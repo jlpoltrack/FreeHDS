@@ -1,5 +1,5 @@
-// scope.c's trigger coupling on a fake FPGA, against stock's writes for the same steps (Tools-Bench
-// fpgasweep.py, 2026-11-30): 0x2F, and the levels 0x33/0x34 kept per coupling, AC's without the position.
+// scope.c's trigger coupling on a fake FPGA, against stock's writes for the same steps
+// (tools/re/fpgasweep.py, 2026-11-30): 0x2F, and the levels 0x33/0x34 kept per coupling, AC's without the position.
 #include <stdarg.h>
 #include <stdio.h>
 

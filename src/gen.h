@@ -6,7 +6,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define GEN_FREQ_MAX_HZ 10e6  // stock caps the sine here
+// Sine 25 MHz (stock 10): -1.6 dB, spurs under -36 dB there (Tools-Bench hds25s/results/bandwidth.md).
+// The other shapes keep stock's limits: square, pulse 5 MHz, ramp 1 MHz (gen_freq_max).
+#define GEN_FREQ_MAX_HZ 25e6
+#define GEN_FREQ_DEBUG_MAX_HZ 50e6  // :DEBug:GEN:FREQuency only: past 35 MHz it is no longer a sine
 #define GEN_AMP_MIN_MV 10
 #define GEN_AMP_MAX_MV 5000   // the record's last calibrated point (5 Vpp, High-Z)
 #define GEN_OFFSET_MAX_MV 2500
@@ -24,13 +27,17 @@ int gen_symmetry(void);
 bool gen_uart(const char *text, long baud);  // ours: 8N1 frames of text (1-64 bytes) as a decode test source
 bool gen_set_duty(int pct);       // pulse: high time in percent, 1-99 (stock's :FUNCtion:DTYCycle)
 int gen_duty(void);
-bool gen_set_freq(double hz);     // false outside (0, 10 MHz]
+double gen_freq_max(enum gen_shape s);  // the shape's limit in Hz
+bool gen_set_freq(double hz);     // false outside (0, the shape's limit]
+double gen_freq_clamp(double hz); // hz within the current shape's limit (menus)
 bool gen_set_amplitude(long mv);  // Vpp at a High-Z load; false outside the limits or with a fallback record
 bool gen_set_offset(long mv);
 void gen_output(bool on);         // loads the sine first if it isn't
 bool gen_is_on(void);
 bool gen_levels_fixed(void);      // fallback record: amplitude and offset stay at 1 Vpp, 0 V
 double gen_freq(void);
+bool gen_debug_freq(double hz);   // sine only, up to 50 MHz, not saved; false for another shape or nothing loaded
+double gen_debug_freq_now(void);  // the override in Hz, 0 when none
 long gen_amplitude_mv(void);
 long gen_offset_mv(void);
 

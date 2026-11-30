@@ -1,4 +1,4 @@
-// Scope screen: stock's FPGA boot setup (Tools-Bench hds25s/docs/fpga-registers.md, "Sequences"), in the order
+// Scope screen: stock's FPGA boot setup (docs/re/fpga-registers.md, "Sequences"), in the order
 // of the stock boot logged over SWD (out/firmware/swd-boot.log lines 1-234, generator table left out).
 #include "scope.h"
 
@@ -6,6 +6,7 @@
 #include "cal.h"
 #include "fpga.h"
 #include "log.h"
+#include "screenfreq.h"
 #include "timebase.h"
 
 static uint16_t rec16(uint32_t off) { return (uint16_t)(CAL_REC[off] | CAL_REC[off + 1] << 8); }
@@ -24,21 +25,26 @@ static int16_t rec_s16(uint32_t off) { return (int16_t)rec16(off); }
 #define REC_D0 0x1EAU
 
 #define COUNTS_PER_DIV 25
-#define RANGE_MIN 5  // 500 mV: lower ranges need the attenuator switched (reg 0x2A, likely a relay): not here
+#define RANGE_COUNT 10
+#define ATT_FROM 5  // 500 mV and up have the attenuator bit in reg 0x2A set (stock's table 0804705C, byte 0)
+// Stock switches the attenuator (a change of 0x2A) between a 0xAE/0x7F pulse: both 1, 100 ms before 0x2A and 0x58
+// are written, back to 0 about 400 ms after that from the main loop (08015E1C, 080235C8; swept in emulation)
+#define RELAY_SETTLE_MS 100U
+#define RELAY_HOLD_MS 400U
 
 static const struct {
     const char *name;
     uint16_t mv;
     uint8_t gain;  // reg 0x58 code at the BNC (fpga-registers.md, channel front end), same for CH2
-} ranges[10] = {
+} ranges[RANGE_COUNT] = {
     {"10mV", 10, 3},   {"20mV", 20, 0}, {"50mV", 50, 2}, {"100mV", 100, 6}, {"200mV", 200, 4},
     {"500mV", 500, 3}, {"1V", 1000, 0}, {"2V", 2000, 1}, {"5V", 5000, 6},   {"10V", 10000, 4},
 };
 
 // Stock's values on this unit (swd-boot.log, sweep-vdiv.txt), used only if the record looks wrong
-static const uint16_t fb_trim[10] = {0x3B5, 0x3AA, 0x3B3, 0x3AC, 0x3B5, 0x3AE, 0x3B3, 0x3AF, 0x3AC, 0x3A7};
-static const uint16_t fb_trim_ch2[10] = {0x3AA, 0x3AD, 0x3AD, 0x3AC, 0x3A8, 0x3AB, 0x3B0, 0x3AC, 0x3AA, 0x39F};
-static const uint16_t fb_pos_ch1[10] = {0x3AAF, 0x3AA5, 0x3A79, 0x3A43, 0x39CA,
+static const uint16_t fb_trim[RANGE_COUNT] = {0x3B5, 0x3AA, 0x3B3, 0x3AC, 0x3B5, 0x3AE, 0x3B3, 0x3AF, 0x3AC, 0x3A7};
+static const uint16_t fb_trim_ch2[RANGE_COUNT] = {0x3AA, 0x3AD, 0x3AD, 0x3AC, 0x3A8, 0x3AB, 0x3B0, 0x3AC, 0x3AA, 0x39F};
+static const uint16_t fb_pos_ch1[RANGE_COUNT] = {0x3AAF, 0x3AA5, 0x3A79, 0x3A43, 0x39CA,
                                         0x3AB0, 0x3AA3, 0x3A89, 0x3A3C, 0x39C8};
 #define FB_TRIM_HALF (-15)
 #define FB_POS_CH2 0x3E7BU  // at CH2's boot setting, 100 mV and -50 counts
@@ -48,13 +54,13 @@ static const uint16_t fb_pos_ch1[10] = {0x3AAF, 0x3AA5, 0x3A79, 0x3A43, 0x39CA,
 struct chan {
     uint8_t range;
     int16_t pos;      // counts, 25 per division
-    int32_t trig_mv;  // trigger level of this channel at the BNC (10 V/div x 4 div overflows 16 bits)
+    int32_t trig_uv;  // trigger level at the BNC in microvolts, as stock keeps it (2.80 mV at 10 mV/div)
     bool on;
     uint8_t probe;    // 1, 10, 100: scales only what is shown and replied
-    int32_t trig_ac_mv;  // level for AC trigger coupling, at the BNC: relative to the signal, not the position
+    int32_t trig_ac_uv;  // level for AC trigger coupling, at the BNC: relative to the signal, not the position
 };
 // Stock's saved settings on this unit: CH1 1 V DC, trigger 480 mV rising auto (AC level 0); CH2 off at 100 mV, -2 div
-static struct chan ch1 = {6, 0, 480, true, 1, 0}, ch2 = {3, -50, 0, false, 1, 0};
+static struct chan ch1 = {6, 0, 480000, true, 1, 0}, ch2 = {3, -50, 0, false, 1, 0};
 static struct {
     uint8_t source;
     bool falling;
@@ -82,8 +88,13 @@ static struct {
 
 static unsigned tb = TB_BOOT, tb_applied = TB_BOOT;
 static bool running, ch2_applied;
+static struct {  // attenuator relays: reg 0x2A as written, and the pulse that switches them
+    uint16_t att;
+    bool armed, pulsing;  // armed once the boot setup is done (stock's boot pulses nothing)
+    uint32_t off_at;
+} relay;
 
-// Horizontal position (docs/horizontal-position.md in Tools-Bench): h in display columns, 25 per division,
+// Horizontal position (docs/re/horizontal-position.md): h in display columns, 25 per division,
 // positive = trigger left of centre; the time is kept so a timebase change keeps the trigger where it was
 #define ROLL_H 50  // what stock forces while rolling
 static int32_t hoff, roll_h, h_win;  // setting at tb; the value shown while rolling; the window on screen
@@ -156,9 +167,34 @@ static uint16_t gain_code(void) {
     return (uint16_t)(ranges[ch1.range].gain | (ch2_applied ? ranges[ch2.range].gain << 3 : 0));
 }
 
-// CH2's code joins 0x58 only once CH2's settings are applied, as at stock's boot (swd-boot.log line 57)
+// Stock's pulse (08015E1C mode 0): after the trims, before 0x2A and 0x58; blocks as stock does (the watchdog is fed)
+static void relay_pulse(void) {
+    wr(0xAE, 1);
+    wr(0x7F, 1);
+    wait_ms(RELAY_SETTLE_MS);
+    relay.off_at = board_millis() + RELAY_HOLD_MS;
+    relay.pulsing = true;
+}
+
+// Stock's main loop ends the pulse (08015E1C mode 2); in every screen, so a switch away does not hold the coils on
+void scope_relay_poll(void) {
+    if (relay.pulsing && (int32_t)(board_millis() - relay.off_at) >= 0) scope_relay_release();
+}
+
+void scope_relay_release(void) {
+    if (!relay.pulsing) return;
+    wr(0xAE, 0);
+    wr(0x7F, 0);
+    relay.pulsing = false;
+}
+
+// CH2's code joins 0x58 only once CH2's settings are applied, as at stock's boot (swd-boot.log line 57). The
+// attenuator bits follow the ranges; the pulse comes only when they change (500 mV-10 V steps leave 0x2A alone).
 static void fe_gain(void) {
-    wr(0x2A, (uint16_t)((ch1.range >= RANGE_MIN ? 1U : 0U) | (ch2.range >= RANGE_MIN ? 2U : 0U)));
+    uint16_t att = (uint16_t)((ch1.range >= ATT_FROM ? 1U : 0U) | (ch2.range >= ATT_FROM ? 2U : 0U));
+    if (relay.armed && att != relay.att) relay_pulse();
+    wr(0x2A, att);
+    relay.att = att;
     wr(0x58, gain_code());
 }
 
@@ -184,7 +220,7 @@ static void fe_interleave(void) {
 
 // Stock keeps a level per channel and coupling (settings +0x44); in AC its counts exclude the position
 // (080212C0, 08021454; emulated: an AC level stayed put when the position moved)
-static int32_t *level_of(struct chan *c) { return trig.ac ? &c->trig_ac_mv : &c->trig_mv; }
+static int32_t *level_of(struct chan *c) { return trig.ac ? &c->trig_ac_uv : &c->trig_uv; }
 static int level_pos(const struct chan *c) { return trig.ac ? 0 : c->pos; }
 
 // Stock's 08021278 (cal.c): level counts + position, clamped, 12-count hysteresis on the edge's side
@@ -413,6 +449,7 @@ void scope_init(void) {
     layers = 3;
     wr(0xAE, 0);  // relay drive (likely) idle, as stock's loop leaves it
     wr(0x7F, 0);
+    relay.armed = true;
     running = true;
     info.running = true;
     log_printf("scope_init: %lu writes, trace at 0x%08lX", trace_n, (uint32_t)(uintptr_t)trace);
@@ -431,6 +468,7 @@ static void meas_levels(int16_t max, int16_t min, int k) {
 // Stock's 08021584: Auto shows TRIG or AUTo; Normal TRIG or READy, trace layer on at the first trigger;
 // Single READy until the FPGA stops (0x3E = 1, likely), then STOP with the captured trace shown.
 void scope_poll(void) {
+    scope_relay_poll();
     uint16_t s = fpga_read(0x3E), t = fpga_read(0x3C);
     info.r3e = s;
     info.r3c = t;
@@ -502,8 +540,8 @@ void scope_resume(bool run) {
 
 bool scope_set_range_ch(int ch, int r) {
     struct chan *c = chan_of(ch);
-    if (r < RANGE_MIN || r > 9) {
-        log_printf("CH%d V/div stays %s: limit (500mV-10V without the attenuator relay)", ch, ranges[c->range].name);
+    if (r < 0 || r >= RANGE_COUNT) {
+        log_printf("CH%d V/div stays %s: no such range", ch, ranges[c->range].name);
         return false;
     }
     c->range = (uint8_t)r;
@@ -595,16 +633,23 @@ static int level_clamp(int pos, int n) {
     return n;
 }
 
-// Kept to whole counts (stock: 250 mV at 200 mV/div reads back 248 mV), the level within +-4 div on screen
-void scope_set_trigger_mv(int mv) {
+// Microvolts of n counts at a range (25 per division): exact, 400 uV a count at 10 mV/div
+static int32_t counts_uv(int n, long vdiv_mv) { return (int32_t)((long long)n * vdiv_mv * 1000 / COUNTS_PER_DIV); }
+
+// Kept to whole counts (stock: 250 mV at 200 mV/div reads back 248 mV, 3 mV at 10 mV/div 2.80 mV), the level
+// within +-4 div on screen. At the probe tip, in microvolts.
+void scope_set_trigger_uv(int64_t uv) {
     struct chan *c = chan_of(trig.source);
     long vdiv = ranges[c->range].mv;
-    int n = level_clamp(level_pos(c), cal_trig_counts(mv, vdiv * c->probe));
-    *level_of(c) = (int32_t)(n * vdiv / COUNTS_PER_DIV);
+    uv = uv > 10000000000LL ? 10000000000LL : uv < -10000000000LL ? -10000000000LL : uv;  // 10 kV: beyond any level
+    int n = level_clamp(level_pos(c), cal_trig_counts(uv, vdiv * c->probe));
+    *level_of(c) = counts_uv(n, vdiv);
     fe_levels(trig.source);
-    log_printf("trigger level CH%d %ld mV at the BNC (%d counts, %s)", trig.source, (long)*level_of(c), n,
+    log_printf("trigger level CH%d %ld uV at the BNC (%d counts, %s)", trig.source, (long)*level_of(c), n,
                trig.ac ? "AC" : "DC");
 }
+
+void scope_set_trigger_mv(int mv) { scope_set_trigger_uv((int64_t)mv * 1000); }
 
 // Stock writes the source's levels only; both here, so a later source change finds the other one right
 void scope_set_coupling(bool ac) {
@@ -629,8 +674,8 @@ bool scope_set_pos(int ch, int counts) {
     if ((ch != 1 && ch != 2) || counts < -100 || counts > 100 || !running) return false;
     c->pos = (int16_t)counts;
     long vdiv = ranges[c->range].mv;
-    int n = cal_trig_counts(c->trig_mv, vdiv), m = level_clamp(c->pos, n);
-    if (m != n) c->trig_mv = (int32_t)(m * vdiv / COUNTS_PER_DIV);
+    int n = cal_trig_counts(c->trig_uv, vdiv), m = level_clamp(c->pos, n);
+    if (m != n) c->trig_uv = counts_uv(m, vdiv);
     fe_link();
     fe_pos(ch, false);
     fe_levels(ch);
@@ -643,9 +688,13 @@ void scope_trigger(struct scope_trigger *t) {
     t->source = trig.source;
     t->falling = trig.falling;
     t->sweep = trig.sweep;
-    t->level_mv = (int)(*level_of(c) * c->probe);
+    t->level_uv = (int64_t)*level_of(c) * c->probe;
+    t->level_mv = (int)(t->level_uv >= 0 ? (t->level_uv + 500) / 1000 : -((-t->level_uv + 500) / 1000));
     t->ac = trig.ac;
 }
+
+#define SCR_FREQ_LAST_TB 8U  // 2 us/div: the screen holds a measurable period only up to about 3 MHz there
+static double screen_hz(int ch, int max, int min);
 
 // Reads only; stock reads the same registers for :MEASurement (0803885C), the scaling is oscfmt.c's
 void scope_measure(int ch, struct scope_meas *m) {
@@ -672,13 +721,15 @@ void scope_measure(int ch, struct scope_meas *m) {
     m->ft_n = (int16_t)fpga_read((uint8_t)(w + 7));
     m->pos = c->pos;
     m->mv = ranges[c->range].mv * c->probe;
-    m->rate_hz = 125000000UL * a.mul / a.div;
+    // The FPGA's span counts interpolated samples at 100 ns/div and faster: 20 ns showed 40 MHz as 8 (2026-11-30)
+    m->rate_hz = 125e6 * a.mul / a.div * (a.step == 1 ? a.interp : 1U);
     m->values = (uint16_t)a.count;
+    m->scr_hz = tb_applied <= SCR_FREQ_LAST_TB && !a.roll ? screen_hz(ch, m->max, m->min) : 0;
 }
 
-// Stock's screen readout (fpga-registers.md, "Screen points"). Its writes bypass the trace, which keeps setups.
-int scope_read_screen(int ch, int8_t *dst, unsigned n) {
-    uint8_t src = ch == 2 ? 0x4C : 0x4B;
+// Stock's readout handshake (fpga-registers.md, "Screen points"); its writes bypass the trace, which keeps setups
+static bool readout_begin(int ch, uint8_t *src) {
+    *src = ch == 2 ? 0x4C : 0x4B;
     fpga_write(0x3A, 1);
     if (!running) fpga_write(0x11, 1);  // stopped: the FPGA resamples the stored record
     uint32_t t0 = board_millis();
@@ -691,13 +742,48 @@ int scope_read_screen(int ch, int8_t *dst, unsigned n) {
         fpga_write(0x4D, 1);
         info.readout_timeouts++;
         log_printf("readout CH%d: 3B not 1 after %lu ms", ch, info.readout_wait_ms);
-        return -1;
+        return false;
     }
-    (void)fpga_read(src);  // stock discards the first value
-    for (unsigned i = 0; i < n; i++) dst[i] = (int8_t)(uint8_t)fpga_read(src);
+    (void)fpga_read(*src);  // stock discards the first value
+    return true;
+}
+
+// At 100 ns/div and faster the FPGA gives 300 values, one per column, and the other 300 reads repeat them
+// (2026-11-30): sent as (v, v) pairs the reply covers the screen once, as at every other timebase.
+int scope_read_screen(int ch, int8_t *dst, unsigned n) {
+    uint8_t src;
+    if (!readout_begin(ch, &src)) return -1;
+    struct acq a;
+    acq_of(tb_applied, 0, &a);
+    if (a.count < SCOPE_SCREEN_POINTS) {
+        for (unsigned i = 0; i < n / 2; i++) dst[2 * i] = dst[2 * i + 1] = (int8_t)(uint8_t)fpga_read(src);
+    } else {
+        for (unsigned i = 0; i < n; i++) dst[i] = (int8_t)(uint8_t)fpga_read(src);
+    }
     fpga_write(0x4D, 1);
     info.readouts++;
     return (int)n;
+}
+
+// The signal's frequency from the period the screen shows, 0 if it shows no period (screenfreq.h). Streams the
+// readout, so it needs no buffer.
+static double screen_hz(int ch, int max, int min) {
+    struct sf f;
+    sf_init(&f, max, min);
+    uint8_t src;
+    if (!f.ok || !readout_begin(ch, &src)) return 0;
+    struct acq a;
+    acq_of(tb_applied, 0, &a);
+    bool single = a.count < SCOPE_SCREEN_POINTS;
+    for (unsigned c = 0; c < SCOPE_SCREEN_POINTS / 2; c++) {
+        int v = (int8_t)(uint8_t)fpga_read(src);
+        if (!single) v = (v + (int8_t)(uint8_t)fpga_read(src)) / 2;
+        sf_push(&f, v);
+    }
+    fpga_write(0x4D, 1);
+    float cols;
+    if (!sf_period(&f, single ? SF_MIN_COLS : SF_MIN_COLS_PAIRS, &cols)) return 0;
+    return 1e12 / ((double)cols * (double)timebase_col_ps(tb_applied));
 }
 
 void scope_info(struct scope_info *s) {
@@ -708,12 +794,16 @@ void scope_info(struct scope_info *s) {
 const char *scope_vdiv_name(void) { return ranges[ch1.range].name; }
 const char *scope_timebase_name(void) { return timebase_name(tb); }
 bool scope_timebase_verified(void) { return timebase_verified(tb); }
-int scope_trigger_mv(void) { return (int)(*level_of(chan_of(trig.source)) * chan_of(trig.source)->probe); }
+int scope_trigger_mv(void) {
+    struct scope_trigger t;
+    scope_trigger(&t);
+    return t.level_mv;
+}
 
-unsigned scope_range_count(void) { return 10; }
-bool scope_range_settable(int r) { return r >= RANGE_MIN && r <= 9; }
-uint32_t scope_range_mv(int r) { return r >= 0 && r <= 9 ? ranges[r].mv : 0; }
-const char *scope_range_name(int r) { return r >= 0 && r <= 9 ? ranges[r].name : "?"; }
+unsigned scope_range_count(void) { return RANGE_COUNT; }
+bool scope_range_settable(int r) { return r >= 0 && r < RANGE_COUNT; }
+uint32_t scope_range_mv(int r) { return scope_range_settable(r) ? ranges[r].mv : 0; }
+const char *scope_range_name(int r) { return scope_range_settable(r) ? ranges[r].name : "?"; }
 unsigned scope_timebase_count(void) { return TB_COUNT; }
 uint64_t scope_timebase_ns(unsigned i) { return timebase_ns(i); }
 
@@ -743,11 +833,12 @@ void scope_window(struct scope_window *w) {
     struct acq a;
     acq_of(tb_applied, 0, &a);
     if (pan.on) a.start = (uint32_t)pan.start;
-    // Readout column 0 in the deep record: 1C + 22 + 7 columns - 5, exact from 200 ns to 50 ms/div with
-    // 1E = 2-25 (Tools-Bench deepcheck.py window, 2026-11-30); faster (interpolated) timebases unchecked
-    w->start = (int32_t)a.start + a.shift + 7 * (int32_t)a.step - 5;
+    // Readout column 0 in the deep record: 1C + 22 + 7 columns - 5, exact from 200 ns to 50 ms/div with 1E = 2-25
+    // (Tools-Bench deepcheck.py window, 2026-11-30); 100 ns (one value a column) is 1C + 22 + 4, exact on the scope
+    // (2026-11-30); 50 ns and faster (interpolated) unchecked
+    w->start = (int32_t)a.start + a.shift + (a.step == 1 && a.interp == 1 ? 4 : 7 * (int32_t)a.step - 5);
     w->step = a.step;
-    w->columns = a.count / 2;  // 600 values are 300 (max, min) pairs
+    w->columns = 300;
     w->rate_hz = timebase_rate(tb_applied, !two());  // nominal: stock's slow dividers are one below
     w->len = a.len;
     w->roll = a.roll != 0;

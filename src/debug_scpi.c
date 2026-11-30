@@ -6,6 +6,7 @@
 #include "board.h"
 #include "deepread.h"
 #include "fpga.h"
+#include "gen.h"
 #include "keyev.h"
 #include "log.h"
 #include "meterfmt.h"
@@ -218,6 +219,21 @@ static int q_window(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// The sine past the generator's 10 MHz limit, for finding where the DDS and the scope's input stop following it:
+// not in the menus, not saved, gone at power-up; any normal frequency or shape change ends it
+static int s_gen_freq(const scpi_req_t *req) {
+    double hz;
+    if (!scpi_param_number(req->params, &hz, NULL)) return SCPI_ERR_DATA_TYPE;
+    log_printf("debug: generator sine %lu Hz", (unsigned long)hz);
+    return gen_debug_freq(hz) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+}
+
+static int q_gen_freq(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, (long)(gen_debug_freq_now() + 0.5));  // 0: no override
+    return SCPI_OK;
+}
+
 static const scpi_cmd_t cmds[] = {
     {":KEY", s_key, NULL, NULL},
     {":SYSTem:KEY", s_key, NULL, NULL},
@@ -226,6 +242,7 @@ static const scpi_cmd_t cmds[] = {
     {":DEBug:SCReen", NULL, q_screen, NULL},
     {":DEBug:FPGA", s_fpga, q_fpga, NULL},
     {":DEBug:WINDow", NULL, q_window, NULL},
+    {":DEBug:GEN:FREQuency", s_gen_freq, q_gen_freq, NULL},
 };
 
 void debug_scpi_register(const volatile void *status, size_t len, volatile uint32_t *inject_key) {

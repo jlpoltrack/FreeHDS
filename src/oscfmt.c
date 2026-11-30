@@ -63,14 +63,24 @@ void oscfmt_rate(scpi_out_t *out, double sa_s) {
     scpi_out_str(out, div == 1e9 ? "GSa/s" : div == 1e6 ? "MSa/s" : div == 1e3 ? "KSa/s" : "Sa/s");
 }
 
-void oscfmt_level(scpi_out_t *out, long mv) {
-    if (mv <= -1000 || mv >= 1000) {
-        oscfmt_fixed2(out, mv < 0 ? -((-mv + 5) / 10) : (mv + 5) / 10);
-        scpi_out_str(out, "V");
-    } else {
-        scpi_out_int(out, mv);
-        scpi_out_str(out, "mV");
+// Stock's trigger level text (emulated, 2026-11-30): three significant digits, none after the point from 100:
+// "0.00mV", "2.80mV", "20.0mV", "480mV", "1.40V", "12.0V", "40.0V"
+void oscfmt_level(scpi_out_t *out, long long uv) {
+    if (uv < 0) {
+        scpi_out_str(out, "-");
+        uv = -uv;
     }
+    bool volts = uv >= 1000000LL;
+    long long unit = volts ? 1000000LL : 1000LL;  // microvolts in the unit shown
+    unsigned dec = uv < 10 * unit ? 2U : uv < 100 * unit ? 1U : 0U;
+    long long step = unit / (dec == 2U ? 100 : dec == 1U ? 10 : 1), n = (uv + step / 2) / step;
+    long long per = dec == 2U ? 100 : dec == 1U ? 10 : 1;
+    scpi_out_int(out, (long)(n / per));
+    if (dec) {
+        char frac[4] = {'.', (char)('0' + (n % per) / (per / 10)), dec == 2U ? (char)('0' + n % 10) : 0, 0};
+        scpi_out_str(out, frac);
+    }
+    scpi_out_str(out, volts ? "V" : "mV");
 }
 
 static void key_str(scpi_out_t *out, const char *key, const char *val) {
@@ -119,7 +129,7 @@ void oscfmt_head(scpi_out_t *out, const struct oscfmt_head *h) {
     scpi_out_str(out, ",\"Trig\":{\"Mode\":\"SINGle\",\"Type\":\"Edge\",\"Items\":{\"Channel\":\"");
     scpi_out_str(out, h->trig_source == 2 ? "CH2" : "CH1");
     scpi_out_str(out, "\",\"Level\":\"");
-    oscfmt_level(out, h->trig_mv);
+    oscfmt_level(out, h->trig_uv);
     scpi_out_str(out, "\",\"Edge\":\"");
     scpi_out_str(out, h->trig_falling ? "FALL" : "RISe");
     scpi_out_str(out, "\",\"Coupling\":\"");
@@ -148,7 +158,10 @@ static double sqrt_d(double x) {  // Newton, so no libm: x >= 0
 }
 
 #define SCREEN_LIMIT 100  // likely: +-4 div of counts on screen (stock 0801345C: half of two settings' product)
-#define FREQ_MAX 30e6     // stock 08018458 on this model
+// Stock's 08018458 stops at 30 MHz; our front end is -3 dB at 32 MHz (bandwidth.md), so 35. Above it only with
+// 3 samples a period (the counter held 40 MHz at 250 MS/s).
+#define FREQ_MAX 35e6
+#define FREQ_AGREE 0.15   // the counter and the screen's period may differ by this much before the screen wins
 
 static void sci_prefixed(scpi_out_t *out, char prefix, double v) {
     if (prefix) scpi_out_bytes(out, &prefix, 1);
@@ -168,7 +181,7 @@ static int clip(int v, char *flag, bool directional) {
 }
 
 // Sum over n events in samples, n 1-40 (stock's limit), to picoseconds at the running rate
-static bool width_ps(int16_t sum, int16_t n, uint32_t rate_hz, double *ps) {
+static bool width_ps(int16_t sum, int16_t n, double rate_hz, double *ps) {
     if (n < 1 || n > 40 || sum <= 0 || !rate_hz) return false;
     float samples = (float)sum / (float)n;
     *ps = (double)samples * 1e12 / rate_hz;
@@ -201,10 +214,16 @@ bool oscfmt_measure_value(enum oscfmt_item item, const struct scope_meas *m, dou
         return true;
     case OSCFMT_FREQ:
     case OSCFMT_PERIOD: {
-        if (m->periods < 1 || m->span < 1 || !m->rate_hz) return false;
-        float per = (float)m->span / (float)m->periods;  // samples per period
-        double hz = (double)m->rate_hz / per;
-        if (!(hz > 2.0 && hz <= FREQ_MAX)) return false;
+        // The counter's periods and span are read at different moments: at 200 ns/div and faster they flickered
+        // between two values, so the screen's own period decides when the two disagree
+        double hz = 0;
+        if (m->periods >= 1 && m->span >= 1 && m->rate_hz > 0) {
+            float per = (float)m->span / (float)m->periods;  // samples per period
+            hz = m->rate_hz / per;
+        }
+        if (m->scr_hz > 0 && (hz < m->scr_hz * (1 - FREQ_AGREE) || hz > m->scr_hz * (1 + FREQ_AGREE))) hz = m->scr_hz;
+        double top = m->rate_hz / 3 > FREQ_MAX ? m->rate_hz / 3 : FREQ_MAX;
+        if (!(hz > 2.0 && hz <= top)) return false;
         *v = item == OSCFMT_FREQ ? hz : 1e12 / hz;
         return true;
     }

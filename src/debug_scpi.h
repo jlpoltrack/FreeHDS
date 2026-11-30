@@ -1,5 +1,5 @@
 // Debug commands over USB, so day-to-day testing needs no probe: key presses, the status block, the log,
-// a screenshot and guarded FPGA register access (README "Debug commands").
+// a screenshot and guarded FPGA register access (docs/scpi.md "Debug commands").
 #ifndef DEBUG_SCPI_H
 #define DEBUG_SCPI_H
 

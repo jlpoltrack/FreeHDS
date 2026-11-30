@@ -1,5 +1,6 @@
-// The main image writes the loader slot that stage 0 is not using, from the loader it carries (README "Loader").
-// Hardware-free: flash goes through the ops below (flash.c on the scope, a fake in tests/test_loader_update.c).
+// The main image writes the loader slot that stage 0 is not using, from the loader it carries
+// (docs/loader-and-updates.md). Hardware-free: flash goes through the ops below (flash.c on the scope, a fake in
+// tests/test_loader_update.c).
 // Order: the target's header page is erased first (the slot is invalid from then on), the image pages are
 // erased and programmed, the image is read back against its CRC-32, and the header is programmed last. A cut
 // anywhere leaves the other slot as it was, so a bootable loader always exists.

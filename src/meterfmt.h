@@ -11,17 +11,20 @@
 enum meter_func {
     METER_DCV, METER_ACV, METER_DCMV, METER_ACMV, METER_OHM, METER_CONT, METER_DIODE, METER_CAP,
     METER_DCA, METER_ACA, METER_DCMA, METER_ACMA,  // current: never without allow_current
+    METER_FREQ,                                    // AC V read as frequency (U15 command 05, meter.h)
     METER_FUNC_COUNT,                              // also "not known"
 };
 
-enum meter_base { BASE_V, BASE_A, BASE_OHM, BASE_F };
+enum meter_base { BASE_V, BASE_A, BASE_OHM, BASE_F, BASE_HZ };
 
 struct meter_decoded {
     uint8_t fn, range;        // byte 1 high and low nibble
     uint16_t count;           // bytes 2-3, big-endian; 0xFFFF = OL
     uint8_t decimals;         // digits after the point: count / 10^decimals (byte 4 bits 3-5, else 1)
     bool ol, negative, ac, autorange;
-    bool chip_flag;           // byte 7 bit 6: stock stops updating its display and reports it as REL? (*likely*)
+    bool freq;                // byte 5 bit 2 in volts: U15 shows the frequency, count and prefix bits as for ohms
+    bool chip_flag;           // byte 7 bit 6: U15's own relative mode is on (stock's flag 2000194C+0x29, set from
+                              // this bit, cleared by command 02): the shown value is a delta, so not a reading
     bool valid;               // function and unit known, and chip_flag clear: usable as a reading
     enum meter_func func;     // what the frame says U15 measures, METER_FUNC_COUNT if unknown
     const char *unit;         // screen unit in the LCD font: "V", "mV", "OHM", "kOHM", "nF", ... or "?"
@@ -32,7 +35,8 @@ struct meter_decoded {
 };
 
 void meterfmt_decode(const uint8_t raw[METER_FRAME_LEN], struct meter_decoded *d);
-uint8_t meterfmt_frame_sub(const uint8_t *raw);  // 0 DC/Ω, 1 AC/continuity, 2 diode
+uint8_t meterfmt_frame_sub(const uint8_t *raw);  // 0 DC/Ω, 1 AC/continuity, 2 diode; frequency frames count as AC
+bool meterfmt_frame_is_freq(const uint8_t *raw);  // function 3 (volts) with byte 5 bit 2
 enum meter_func meterfmt_frame_func(const uint8_t *raw);
 uint8_t meterfmt_func_fn(enum meter_func f);     // byte 1 high nibble U15 sends in f
 uint8_t meterfmt_func_sub(enum meter_func f);

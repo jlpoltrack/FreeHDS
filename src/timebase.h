@@ -8,7 +8,7 @@
 #define TIMEBASE_BOOT 16U     // 1 ms, stock's saved setting
 #define TIMEBASE_DEPTH 8000U  // 8K record (regs 1A/1B)
 
-// One full setup's timebase registers at 8K depth (Tools-Bench hds25s/docs/fpga-registers.md)
+// One full setup's timebase registers at 8K depth (docs/re/fpga-registers.md)
 struct timebase_acq {
     uint32_t div, start, step, count, pre, post;  // regs 12, 1C, 1E, 20, 15, 17
     uint16_t mul, interp;                          // regs 14, 25

@@ -28,7 +28,7 @@ static const struct {
     uint8_t decimals, digits;
     const char *unit;
 } nums[] = {
-    [UI_GEN_ROW_FREQ] = {1, 10000000, 0, 8, "Hz"},  // gen.h: up to 10 MHz, whole hertz here as in the menu
+    [UI_GEN_ROW_FREQ] = {1, 25000000, 0, 8, "Hz"},  // gen.h: the sine's limit; other shapes clamped lower
     [UI_GEN_ROW_AMP] = {GEN_AMP_MIN_MV, GEN_AMP_MAX_MV, 3, 4, "Vpp"},
     [UI_GEN_ROW_OFFSET] = {-GEN_OFFSET_MAX_MV, GEN_OFFSET_MAX_MV, 3, 4, "V"},
     [UI_GEN_ROW_DUTY] = {1, 99, 0, 2, "%"},
@@ -48,7 +48,7 @@ static int32_t value_of(uint8_t row) {
 
 static void apply(uint8_t row, int32_t v) {
     switch (row) {
-    case UI_GEN_ROW_FREQ: gen_set_freq((double)v); break;
+    case UI_GEN_ROW_FREQ: gen_set_freq(gen_freq_clamp((double)v)); break;
     case UI_GEN_ROW_AMP: gen_set_amplitude(v); break;
     case UI_GEN_ROW_OFFSET: gen_set_offset(v); break;
     case UI_GEN_ROW_DUTY: gen_set_duty((int)v); break;
@@ -66,6 +66,7 @@ static void fill(ui_gen_view_t *v) {
     v->usb = usb_configured();
     v->battery = battery_percent();
     v->battery_low = powermgr_battery_low();
+    v->battery_charging = battery_charging();
     v->shape = (uint8_t)gen_shape_now();
     v->freq_hz = (int32_t)(gen_freq() + 0.5);
     v->amp_mv = (int32_t)gen_amplitude_mv();

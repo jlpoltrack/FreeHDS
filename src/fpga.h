@@ -5,7 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Register indexes from the stock firmware (Tools-Bench hds25s/docs/bringup-notes.md, sections 5-6)
+// Register indexes from the stock firmware (docs/re/bringup-notes.md, sections 5-6)
 enum {
     FPGA_LCD_DATA = 0x01,   // frame half-words are streamed here
     FPGA_LCD_WRITE = 0x02,  // 1 while a frame is streamed

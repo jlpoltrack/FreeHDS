@@ -1,5 +1,5 @@
-// Calibration-derived FPGA values from the unit's TXT record, as stock V8.8.0 computes them (Tools-Bench
-// hds25s/docs/fpga-registers.md, "Calibration formulas"; tools/calformulas.py). Pure C: host-tested.
+// Calibration-derived FPGA values from the unit's TXT record, as stock V8.8.0 computes them (docs/re/fpga-registers.md,
+// "Calibration formulas"; tools/re/calformulas.py). Pure C: host-tested.
 #ifndef CAL_H
 #define CAL_H
 
@@ -40,9 +40,9 @@ struct cal_tdelay {
 bool cal_tdelay(const uint8_t *rec, double rate_msps, uint32_t zip, uint32_t interp, bool depth8k, int hoff,
                 struct cal_tdelay *t);
 
-// Trigger thresholds 33/34 (35/36) in counts: level and V/div in mV, position in counts (25 per division)
-void cal_trig(long level_mv, long vdiv_mv, int pos, bool falling, int16_t *upper, int16_t *lower);
-int cal_trig_counts(long level_mv, long vdiv_mv);  // trunc(level / (V/div) x 25), before position and clamp
+// Trigger thresholds 33/34 (35/36) in counts: level in uV (stock's unit), V/div in mV, position in counts (25 per division)
+void cal_trig(long long level_uv, long vdiv_mv, int pos, bool falling, int16_t *upper, int16_t *lower);
+int cal_trig_counts(long long level_uv, long vdiv_mv);  // trunc(level / (V/div) x 25), before position and clamp
 
 // Stock's loop writes these every pass (08045528). Period comparator (D6/D7, D8/D9): midpoint of max and min
 // +-4 counts; left at the FPGA's reset values, noise on a slow edge counts as extra periods.

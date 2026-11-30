@@ -1,6 +1,6 @@
-// The resident loader, linked once for each slot (README "Loader"): started by stage 0, it starts the main image
-// when it is committed and intact, else stays, shows why, and takes a new one over USB or USART0 (the BLE
-// bridge). It can't write its own pages or the other slot.
+// The resident loader, linked once for each slot (docs/loader-and-updates.md): started by stage 0, it starts
+// the main image when it is committed and intact, else stays, shows why, and takes a new one over USB or USART0
+// (the BLE bridge). It can't write its own pages or the other slot.
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -26,7 +26,7 @@
 #else
 #define SLOT_LETTER "B"
 #endif
-#define VERSION "loader " STR(LOADER_VERSION) " slot " SLOT_LETTER  // *IDN?'s last field and the screen's corner
+#define VERSION "loader V" STR(LOADER_VERSION) " slot " SLOT_LETTER  // *IDN?'s last field and the screen's corner
 #define DRAW_EVERY_MS 150U   // the screen follows an update at most this often
 #define UART_GAP_MS 10U      // no screen work while bytes arrive on USART0: a line is 15 ms of them
 #define STAY_KEY KEY_F1      // held at power-on: stay in the loader

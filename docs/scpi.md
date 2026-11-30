@@ -1,0 +1,125 @@
+# SCPI reference
+
+Commands the main image answers over USB (`1209:0002`, product string `OpenScopemeter HDS25S`) and over USART0, the
+BLE bridge's link. The scope and meter commands use stock's names and reply formats, so Tools-Bench `hds.py` works
+unchanged; the decode, deep-memory and debug commands are ours. End every command with `\n`. The loader's commands and
+`:SYSTem:LOADer...` are in [loader-and-updates.md](loader-and-updates.md). Tools-Bench `hds25s/tools/` (`hds.py`,
+`oscm.py`) are the clients.
+
+A fixed setting accepts only its current value when set; anything else is refused (`:SYSTem:ERRor?` gives `-224`) and
+changes nothing, where stock silently ignores what it cannot do.
+
+## Scope and generator
+
+`src/osc_scpi.c`:
+
+| Command | Reply / effect |
+|---|---|
+| `*IDN?` | `OpenScopemeter,HDS25S,<serial>,0.6` (the firmware version; the loader's `*IDN?` ends in `loader V<version> slot <A\|B>`) |
+| `:DATa:WAVe:SCReen:HEAD?` | 4-byte LE length + stock's JSON (keys, order, units as stock); `TIMEBASE` is the one the data was taken at |
+| `:DATa:WAVe:SCReen:CH1?`, `CH2?` (bare form: CH1) | 4-byte LE length + 600 signed 8-bit values as 300 (max, min) pairs: stock's readout (`0x3A`, `0x3B` up to 300 ms, `0x4B`/`0x4C`, `0x4D`); at 100 ns/div and faster the FPGA gives one value per column and each is sent twice; `error` if the FPGA isn't ready |
+| `:HORizontal:SCALe <t>`, `?` | Stock's 35 steps, 5 ns-1000 s, by name or number (`5.0ns`, `200us`, `1.0ms`, `1e-3`, `1000s`); `?` as stock: `1e-03` |
+| `:CHn:SCALe <V>`, `?` | 10 mV-10 V at the BNC in 1-2-5 steps, both channels; both at the probe tip, as stock's query (`5e+00` at 500 mV, 10X; stock's set side with a probe isn't recorded). A set across 200 mV / 500 mV waits 0.1 s for the attenuator relay |
+| `:CHn:PROBe 1X\|10X\|100X`, `?` | The probe factor (software only); the header's `PROBE` follows, its `SCALE` stays at the BNC (`hds25s.py` multiplies them) |
+| `:CHn:OFFSet <div>`, `?` | Position in divisions, +-4, 0.04 steps (`0.00`, `-2.00`); refused (`-200`) while stopped |
+| `:HORizontal:OFFSet <div>`, `?` | Horizontal position in divisions, whole columns of 0.04 (the value x 25 cut toward zero: `0.05` sets `0.04`); `?` as `%.2f` (`1.00`); clamped at the limits with `-224` (stock's error, the limit is kept); the header's `HOFFSET` is the columns (25 = 1 div). Behaviour: [user guide](user-guide.md#scope-screen) |
+| `:CHn:DISPlay?`, `COUPling?` | `ON`/`OFF`, fixed `DC` |
+| `:ACQuire:MODe?`, `DEPMem?` | `SAMPle`, `8K` |
+| `:TRIGger:STATus?` | `AUTo`, `TRIG` or `STOP` |
+| `:TRIGger[:SINGle]:EDGe?`, `...:EDGe:LEVel?`, `:TRIGger:SOURce?`, `SWEep?` | `RISe`, `480mV` (at the probe tip, also in the header; stock's text, three significant digits: `0.00mV`, `2.80mV`, `20.0mV`, `480mV`, `1.40V`, `12.0V`), `CH1`, `AUTo` |
+| `:TRIGger:COUPling DC\|AC`, `?` | Trigger coupling, as the menu (also the header's `Coupling`); stock has no `:TRIGger:SINGle:COUPling` |
+| `:MEASurement:CHn:<item>?` | All 12 items from the FPGA's measurement registers, stock's formats, voltages at the probe tip; `  ?` invalid, `OFF` channel off |
+| `:RUNNing RUN\|STOP`, `?`; `:CHANnel ON\|OFF`, `?` | Run/stop; generator output on/off |
+| `:FUNCtion SINe\|SQUare\|RAMP\|PULSe`, `?` | Generator shape (turns the output on, as stock) |
+| `:FUNCtion:FREQuency`, `:AMPLitude`, `:OFFSet`, `:SYMMetry` (ramp), `:DTYCycle` (pulse) | Stock's names and `%e` replies; frequency up to 25 MHz for the sine (stock 10), 5 MHz square and pulse, 1 MHz ramp; a shape change lowers it to the shape's limit; amplitude and offset from the unit's calibration record |
+| `:FUNCtion:UART <baud>,"<text>"` | Ours: 8N1 frames of the text (1-64 bytes) plus 12 idle bits, a test source for serial decode |
+| `:MODe OSC\|DMM\|AG`, `?` | Switch screen (scope, meter, generator), as stock |
+
+## Meter
+
+`src/meter_scpi.c`. Range commands wait until the meter chip (U15) is idle (500 ms after the last byte).
+
+| Command | Reply / effect |
+|---|---|
+| `:DMM:CONFigure RESistance\|DIODe\|CONTinuity\|CAPacitance` (also bare `:DMM`) | Switch; `?` gives the name, `error` in volts or current |
+| `:DMM:CONFigure:VOLTage DC\|AC`, `?` | Volts (keeps mV); `?` `DC`/`AC`, `error` elsewhere |
+| `:DMM:CONFigure:CURRent DC\|AC`, `?` | Enters current from any function (10 A; keeps A/mA once in current); `?` `DC`/`AC` |
+| `:DMM:RANGE ON` | Range step (`03`) |
+| `:DMM:RANGE mV\|V`, `mA\|A` | 200 mV / volts; 200 mA / 10 A, from any function (as stock) |
+| `:DMM:RANGE 200mV\|2V\|20V\|200V\|1000V\|750V(AC)`, `200Ω`...`100MΩ` (or `OHM`) | Switches to volts or ohms if needed, `06`, then `03` until the frames show that range in manual |
+| `:DMM:RANGE?` = `:DMM:AUTO?` | Stock's labels, `Ω` in UTF-8, `" "` in diode and continuity |
+| `:DMM:AUTO ON\|OFF` | `06`; OFF: `03` if in autorange (manual at the present range) |
+| `:DMM:MEAS?` | `%.4e` in V, A, Ω, F (mV in volts); frozen by hold, offset by relative |
+| `:DMM:HOLD ON\|OFF`, `?`; `:DMM:REL ON\|OFF`, `?` | MCU-side; `ON`/`OFF` |
+| `:DMM:STATistics?`, `:DMM:STATistics:CLEar` | Ours: `<min>,<max>,<avg>,<count>`; `9.91e+37` when empty |
+
+Where it differs from stock, on purpose: `:DMM:RANGE <label>` checks the frames instead of counting `03`s from
+autorange (stock assumes autorange sits at the lowest range); `:DMM:RANGE?` reads the newest frame (stock's lags by
+seconds); `:DMM:AUTO OFF` works (stock: error); relative works; OL reads `9.9e+37` in volts and current, where stock's
+0 is also a real reading (in ohms, continuity, diode and capacitance it stays 0, as `hds.py` expects); function
+queries answer for the function asked for, not the one in the lagging frames; and `:DMM:CONFigure:CURRent` from
+another function picks the 10 A range. Current is never selected unasked: only by this command, `:DMM:RANGE mA|A|200mA|10A`
+or the double HOR press.
+
+## Serial decode and deep memory
+
+Ours, not in stock (`src/decode_scpi.c`). Behaviour on the screen: [user guide](user-guide.md#serial-decode).
+
+| Command | Reply / effect |
+|---|---|
+| `:DATa:WAVe:DEPMem:CH1?`, `CH2?` (bare form: CH1) | 4-byte LE length + 8000 signed 8-bit values, the whole record (screen data's format and scale) |
+| `:DECode:UART?`, `:DECode:I2C?`, `:DECode:SPI?` | Captures, decodes and replies hex bytes: `48 69 0A`; `!` framing error or cut-short word, `?` parity error; I2C `S50W+ 12+ 34-P` (S start, 7-bit address and R/W, + ACK, - NACK, P stop); `NONE` if nothing decoded; `error` if the FPGA didn't answer |
+| `:DECode:UART:BAUD <n>\|AUTO`, `?` | Baud (50-10M) or detection (default `AUTO`) |
+| `:DECode:UART:FORMat 8N1\|8E1\|7O2...`, `?` | Data bits 5-8, parity N/E/O, stop bits 1-2 (default `8N1`) |
+| `:DECode:UART:POLarity NORMal\|INVerted`, `:DECode:UART:SOURce CH1\|CH2` | Idle high or low; channel |
+| `:DECode:I2C:SDA CH1\|CH2` | SDA's channel; SCL is the other (default SDA on CH1) |
+| `:DECode:SPI:CLK CH1\|CH2`, `:DECode:SPI:MODE 0-3`, `:DECode:SPI:ORDer MSB\|LSB` | Clock's channel (data on the other), mode, bit order |
+| `:DECode:PROTocol OFF\|UART\|I2C\|SPI`, `?` | Protocol for the screen's captures (a decode query sets it too) |
+| `:DECode:STATus?` | `<protocol>,<frames>,<rate Hz>,<baud>,<low>,<high>,<low2>,<high2>,<state>`; levels in counts; state `OK`, `NOSIGNAL`, `SLOW` (under 4 samples per bit), `TIMEOUT`, `BUSY`, `OVERFLOW`, `NONE` |
+| `:DECode:LIST?` | Last decode: `<start>,<end>,<hex>,<flags>;...` (record samples; flags as `decode.h`'s `DEC_F_*`) |
+
+## Debug commands
+
+`src/debug_scpi.c`; over USB or BLE, so day-to-day testing needs no probe. Tools-Bench `hds25s/tools/oscm.py` wraps
+them.
+
+| Command | Does |
+|---|---|
+| `:KEY <n>[,<ms>]`, `:SYSTem:KEY <name>[,<ms>]` | A press of key n (1-18, `keys.h`) or its name (OpenOSC's, `keyev.h`: F1..F4, MODE, CH12, HOR, BACK, SYSTEM or MENU, SAVE, UP, DOWN, LEFT, RIGHT, MEASURE, AUTO, TRIG or REL, PLAY or HOLD) held `ms` (default 100, 30-10000) through the real key path: 1 s or more is a hold, an arrow held 0.4 s repeats ([user guide](user-guide.md#scope-keys)). The same as the SWD write to `status.inject_key` (key in the low byte, ms << 8); `-200` while the last press is still pending |
+| `:DEBug:STATus?` | The status block (`main.c` `struct status`) as an IEEE block, `#3160` + 160 bytes |
+| `:DEBug:LOG?` | The waiting log lines, then `LOG END <bytes> <dropped lines>`: the same ring as `LOG?` on USART0 ([development.md](development.md#debug-log)) |
+| `:DEBug:SCReen?` | The composed screen (MCU layer plus traces) read back through FPGA `A0`-`A5`: `#6153600`, 320x240 RGB565 little-endian, top row first; about 0.9 s over USB, about 18 s over BLE. The screen isn't redrawn meanwhile |
+| `:DEBug:GEN:FREQuency <Hz>`, `?` | The sine above the normal 25 MHz limit, up to 50 MHz, for finding where the DDS and the scope's input stop following it: needs the sine loaded, is not in the menus or the settings record, ends with any frequency or shape change and at power-up; `?` replies the override in Hz, 0 when none |
+| `:DEBug:WINDow?` | The screen's window as `scope.c` sets it (`1C`-`26` are write-only): `<start>,<22>,<1E>,<columns>,<length>,<roll>`, start being readout column 0's sample in the deep record |
+| `:DEBug:FPGA? <reg>`, `:DEBug:FPGA <reg>,<value>` | Read any FPGA register (hex with `0x`, or decimal); writes are refused (`-224`) for the input relays and attenuator (`2A`, `7F`, `AE`), U15's power (`AA`), the generator output (`90`, `B8`), the panel driver (`FC`), the read-back (`A0`-`A5`), and a backlight (`AD`) above 1000 |
+
+The screenshot is longer than RAM: it goes out in 40 blocks of 6 rows, each read into the record buffer while the last
+is sent (`scpi_out_t.more`, `usb.c` `stream_refill`).
+
+## Over BLE (USART0)
+
+Every command the main image accepts over USB works on USART0 too, so with the cable unplugged Tools-Bench `oscm.py
+--ble ...` and `hds.py --ble ...` do what they do over USB (`src/uart_scpi.c`, `tests/test_uart_scpi.c`).
+
+- *Lines.* `\n` ends a line, `\r` is ignored, up to 256 characters. The main loop runs one line at a time through the
+  same tables as USB and sends the reply before taking the next. A line that is too long, arrives with the ring full
+  or after a receive error is dropped whole and queues `-363` (`:SYSTem:ERRor?`); its reply never comes.
+- *Replies.* Text replies end in `\r\n`, as the loader and stock's UART. `LOG?` (exactly that line: the log's waiting
+  lines, then `LOG END`) and `:SYSTem:LOADer` alone on a line (no reply, into the loader over UART) are caught before
+  the tables. A `:SYSTem:LOADer` joined to other commands with `;` is not supported.
+- *Binary replies.* The bridge's UART path cuts binary at the first zero byte, so a reply with a binary block, a part
+  sent by pointer (screenshot, waveform and header, `:DEBug:LOG?`), a streamed one, or a control character other than
+  CR, LF and TAB (`:DEBug:STATus?`) goes out as one line `B64 <base64>\r\n`: standard padded base64 of exactly the
+  bytes USB would carry, including the `\n` after a block. Tools-Bench's `hds25s_ble.py` turns the line back into
+  those bytes, so `query_ieee()` and `query_block()` work unchanged. A damaged line (bytes lost on the way) fails the
+  base64 decode and never gives a short block. UTF-8 text such as `2kΩ` stays text.
+- *Timing.* `:DEBug:SCReen?` takes about 18 s (153,608 bytes are 204,816 characters at 115200 baud) and holds USB and
+  screen redraws off meanwhile; `:DEBug:STATus?` 0.2 s; a deep record (8,004 bytes) 0.9 s.
+- *Flash stalls.* Settings writes and loader-slot writes stall the CPU up to 800 ms and the bridge has no flow
+  control, so bytes arriving meanwhile are lost (a command goes unanswered, and the host asks again). Send nothing for
+  about 12 s after `:SYSTem:LOADer:UPDate` or the 5 s after boot at which the loader update runs.
+
+Checked on the scope on battery: `*IDN?`, `:SYSTem:LOADer:SLOTs?`, scope queries, `LOG?`, `:KEY`, `:DEBug:STATus?`,
+the deep record, and five `:DEBug:SCReen?` in a row (18.0-18.1 s each, no loss) with the fixed bridge image (the
+scope-off check needs the line low for 1 ms: Tools-Bench `hds25s/docs/bridge-ota.md`). How the link is built (rings,
+RAM, pacing): [internals.md](internals.md#scpi-over-usart0).

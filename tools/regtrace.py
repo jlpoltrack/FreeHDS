@@ -3,7 +3,7 @@
 compares them. For refactors that must leave hardware behaviour alone (e.g. a driver swap).
 
     uv run --no-project --with unicorn --with pyelftools tools/regtrace.py OLD.elf [NEW.elf]
-        [--flash ../Tools-Bench/hds25s/out/firmware/gd32f303-flash-a.bin] [-v]
+        [--flash out/firmware/gd32f303-flash-a.bin] [-v]
 
 Scenarios: "boot" runs reset_handler until the cap (no interrupts, millis stays 0, so it stops in the first
 wait on time); "drivers" calls the init functions, keys_tick x20, usb_poll at 1000 ms and board_power_off.
@@ -139,7 +139,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("elf", type=pathlib.Path, nargs="+")
     ap.add_argument("--flash", type=pathlib.Path,
-                    default=ROOT.parent / "Tools-Bench/hds25s/out/firmware/gd32f303-flash-a.bin")
+                    default=ROOT / "out/firmware/gd32f303-flash-a.bin")
     ap.add_argument("--cap", type=int, default=20_000_000, help="instructions for the boot scenario")
     ap.add_argument("-v", action="store_true", help="print the traces")
     args = ap.parse_args()

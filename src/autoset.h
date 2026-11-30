@@ -1,8 +1,8 @@
 // Auto Setup (the AUTO key on the scope, as OpenOSC's Quick profile): V/div for each channel that is on, a timebase
 // that shows about 2.5 periods, the trigger on the larger channel at the middle of its signal. A state machine over
 // scope.c's measurements (max, min, frequency), run from the screen's poll; hardware-free, host-tested.
-// Bounded: AUTOSET_ROUNDS measurements, AUTOSET_TIMEOUT_MS, and only the V/div steps scope.c settles without the
-// attenuator relays (500 mV-10 V at the BNC). Channel positions and coupling stay as they are.
+// Bounded: AUTOSET_ROUNDS measurements and AUTOSET_TIMEOUT_MS, so at most one attenuator relay pulse (200 mV <->
+// 500 mV at the BNC) per channel and round. Channel positions and coupling stay as they are.
 #ifndef AUTOSET_H
 #define AUTOSET_H
 

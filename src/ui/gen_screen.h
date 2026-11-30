@@ -18,6 +18,7 @@ typedef struct {
     bool on, usb;
     int battery;            // percent, < 0 unknown
     bool battery_low;       // below the warning threshold: the icon in red
+    bool battery_charging;  // PB0 low: a bolt on the icon
     uint8_t shape;          // UI_GEN_*
     int32_t freq_hz, amp_mv, offset_mv;
     uint8_t duty, symmetry;  // percent: pulse high time, ramp rise time

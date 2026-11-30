@@ -43,11 +43,13 @@ typedef struct {
     const char *rate;        // e.g. "250MS/s"; NULL to leave out
     int battery;             // percent; < 0 unknown
     bool battery_low;        // red icon
+    bool battery_charging;   // a bolt over the icon
     bool usb, gen;
 } ui_status_t;
 
 void ui_status_bar(const ui_status_t *s);
-void ui_battery(int x, int y, int percent, bool low);  // 17x9 icon; red when LOW (powermgr.h's threshold)
+// 17x9 icon; red when LOW (powermgr.h's threshold); a white bolt over it while CHARGING (not drawn when unknown)
+void ui_battery(int x, int y, int percent, bool low, bool charging);
 
 // Rounded tag with text; returns the x after it
 int ui_tag(int x, int y, int h, const char *text, const gfx_font_t *f, uint8_t bg, uint8_t fg);

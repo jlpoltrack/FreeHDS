@@ -1,5 +1,5 @@
-// Our deep-memory and decode commands (not stock's: README "Serial decode"), and the decode results for the
-// screen. Captures go through deepread.c; decoding is src/decode/.
+// Our deep-memory and decode commands (not stock's: docs/scpi.md "Serial decode and deep memory"), and the
+// decode results for the screen. Captures go through deepread.c; decoding is src/decode/.
 #ifndef DECODE_SCPI_H
 #define DECODE_SCPI_H
 

@@ -26,13 +26,14 @@ while(CMSIS_FILES)
   endif()
 endwhile()
 
-add_executable(app src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/keys.c src/log.c
+add_executable(app src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/keys.c
   src/meter.c src/scope.c src/gen.c src/scope_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/handoff.c
-  src/powermgr.c src/settings.c src/flash.c)
+  src/powermgr.c src/settings.c src/settings_level.c src/flash.c)
 target_sources(app PRIVATE src/flash_policy.c src/slots.c src/loader_update.c src/loader_mgr.c)  # the first 3: host-tested
-target_sources(app PRIVATE src/settings_log.c src/crc32.c)  # host-tested
+target_sources(app PRIVATE src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c)  # host-tested
+target_sources(app PRIVATE src/uart_link.c)  # USART0's interrupt and pins
 target_compile_definitions(app PRIVATE FLASH_FOR_APP)  # flash.c: the settings pages only
-target_sources(app PRIVATE src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/cal.c src/timebase.c)  # these 4: host-tested
+target_sources(app PRIVATE src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/cal.c src/timebase.c src/screenfreq.c)  # these 5: host-tested
 target_sources(app PRIVATE src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
   src/ui/scope_screen.c src/ui/meter_screen.c src/ui/gen_screen.c)  # UI toolkit, host-tested
 target_sources(app PRIVATE src/meterfmt.c src/meter_scpi.c src/meter_ui.c)  # meterfmt, meter_scpi: host-tested
@@ -40,6 +41,16 @@ target_sources(app PRIVATE src/deepread.c src/decode_scpi.c src/decode/decode.c 
   src/decode/spi.c)  # deep read and serial decode; deepread, decode_scpi, decode/: host-tested
 if(BOOT_MODE)  # the first screen: MODE_SCOPE (default), MODE_METER or MODE_GEN
   target_compile_definitions(app PRIVATE BOOT_MODE=${BOOT_MODE})
+endif()
+# U15 command 05 (AC V as frequency) and PB0 as the charger input, both checked on the scope 2026-11-30
+# (docs/re/hds2102s-custom-firmware.md, bringup-notes.md section 9); OFF compiles them out
+option(METER_FREQ "Build with U15 command 05 (frequency on AC V)" ON)
+option(BATTERY_PB0 "Build with PB0 read as the charger input" ON)
+if(NOT METER_FREQ)
+  target_compile_definitions(app PRIVATE METER_FREQ_ENABLE=0)
+endif()
+if(NOT BATTERY_PB0)
+  target_compile_definitions(app PRIVATE BATTERY_PB0_ENABLE=0)
 endif()
 # Linker scripts are preprocessed with src/layout.h, the one place the flash addresses live
 function(preprocess_ld in out)
@@ -84,10 +95,10 @@ add_custom_command(TARGET stage0 POST_BUILD
   COMMAND ${CMAKE_OBJCOPY} -O binary stage0.elf stage0.bin
   COMMAND ${CMAKE_SIZE} stage0.elf)
 
-# The resident loader (src/loader/, README "Loader"), linked once per slot: loader_a.bin, loader_b.bin
+# The resident loader (src/loader/, docs/loader-and-updates.md), linked once per slot: loader_a.bin, loader_b.bin
 function(add_loader name slot)
   preprocess_ld(loader.ld.in ${name}.ld DEFS -DLOADER_SLOT=${slot})
-  add_executable(${name} src/loader/loader.c src/loader/update.c src/loader/log_stub.c src/startup.c src/board.c
+  add_executable(${name} src/loader/loader.c src/loader/update.c src/line_rx.c src/loader/log_stub.c src/startup.c src/board.c
     src/hw.c src/keys.c src/usb.c src/scpi.c src/flash.c src/flash_policy.c src/crc32.c src/handoff.c src/lcd.c
     src/fpga.c src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/loader_screen.c)
   add_dependencies(${name} ${name}.ld_target)

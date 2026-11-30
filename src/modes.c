@@ -4,7 +4,7 @@
 //   keep-alive 200003C0 ran out (then reloaded, 0803F5C4), else left running; acquisition stopped (0801050C(1)).
 // - AG: RX interrupt off, acquisition stopped (0801050C(1)); PB9 high, so the Play/Pause light is off.
 // Outside DMM stock's loop clears 0xAA bit 0 once the keep-alive is over (08035A78). The generator output is
-// left as it is by every switch. Details and our differences: README "Modes".
+// left as it is by every switch. Details and our differences: docs/internals.md "Mode switching versus stock".
 #include "modes.h"
 
 #include "autoset.h"
@@ -20,6 +20,7 @@
 #include "scope.h"
 #include "scope_ui.h"
 #include "scpi.h"
+#include "uart_scpi.h"
 
 #define SCOPE_POLL_MS 20U  // about stock's main-loop pass, which reads 0x3E and 0x3C once
 
@@ -98,6 +99,7 @@ void modes_init(enum app_mode boot, const char *version) {
 
 void modes_poll(uint32_t now) {
     meter_poll();  // also in the other modes: U15's keep-alive
+    scope_relay_poll();  // and the attenuator pulse's end (stock's loop does it in every screen)
     if (mode == MODE_SCOPE) {
         if (now - last_poll >= SCOPE_POLL_MS) {
             scope_poll();
@@ -195,7 +197,8 @@ static int gen_query(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static bool decode_allowed(void) { return mode == MODE_SCOPE; }
+// Not while a USART0 reply is still sent from the record buffer (the USB side checks usb_tx_busy() itself)
+static bool decode_allowed(void) { return mode == MODE_SCOPE && !uart_scpi_busy(); }
 
 static const scpi_cmd_t cmds[] = {
     {":RUNNing", run_set, run_query, NULL},

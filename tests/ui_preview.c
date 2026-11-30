@@ -356,7 +356,27 @@ static void meter_screens(const char *dir) {
     ui_meter_draw(&mv);
     save(dir, "meter-big-widest");
 
+    meter_view("DC V", "DC voltage", 0, "20V", "3.951", "V", ui_meter_permille(3.951, "20V"));  // charging: the bolt
+    group("DC voltage", "DC millivolts", NULL, 0);
+    mv.battery = 50;
+    mv.battery_charging = true;
+    mv.key_value[0] = "V";
+    ui_meter_draw(&mv);
+    save(dir, "meter-charging");
+
+    meter_view("AC Hz", "AC frequency", 1, "", "1.4998", "MHz", -1);  // command 05 enabled: F2 cycles V, mV, Hz
+    group("AC voltage", "AC millivolts", "AC frequency", 2);
+    mv.key_value[1] = "Hz";
+    strcpy(mv.min, "1.4991 MHz");
+    strcpy(mv.max, "1.5002 MHz");
+    strcpy(mv.avg, "1.4997 MHz");
+    history(TREND_SLOTS, 1.4998e6f, 0.0003e6f, 0.0002e6f, 8);
+    mv.trend.unit = "Hz";
+    ui_meter_draw(&mv);
+    save(dir, "meter-ac-hz");
+
     meter_view("DC V", "DC voltage", 0, "", "", "", -1);
+    mv.key_value[1] = "V/mV/Hz";
     mv.have = mv.have_frame = false;
     mv.link = UI_LINK_DOWN;
     mv.armed = true;
@@ -523,7 +543,7 @@ int main(int argc, char **argv) {
     save(argv[1], "toast");
 
     // The loader's screens, and the power-off box beside the update box: one progress design
-    ui_loader_view_t lv = {.state = UI_LOADER_IDLE, .version = "loader 4 slot A", .why = "key held at power-on",
+    ui_loader_view_t lv = {.state = UI_LOADER_IDLE, .version = "loader V5 slot A", .why = "key held at power-on",
                            .can_start = true};
     ui_loader_screen(&lv);
     save(argv[1], "loader-idle");

@@ -55,7 +55,7 @@ static bool uart_ok(float spb, const struct uart_fmt *f, unsigned count) {
     }
     unsigned frame = 1U + f->bits + (f->parity ? 1U : 0U) + f->stop;
     unsigned fit = (unsigned)((N - 38) / (spb * (float)frame)), want = count < fit ? count : fit;
-    return res.n == want || (want == fit && res.n + 1 == want);  // the last may touch the record's end
+    return res.n == (int)want || (want == fit && res.n + 1 == (int)want);  // the last may touch the record's end
 }
 
 static void test_levels(void) {

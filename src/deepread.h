@@ -1,5 +1,5 @@
 // Deep-memory read: the whole acquisition record of one channel, as stock's CSV export reads it (08023F00).
-// Sequence and evidence: Tools-Bench hds25s/docs/fpga-registers.md, "Whole record". Not in stock's SCPI.
+// Sequence and evidence: docs/re/fpga-registers.md, "Whole record". Not in stock's SCPI.
 #ifndef DEEPREAD_H
 #define DEEPREAD_H
 

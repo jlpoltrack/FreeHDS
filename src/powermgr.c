@@ -1,7 +1,9 @@
 #include "powermgr.h"
 
+#include "battery.h"
 #include "lcd.h"
 #include "log.h"
+#include "uart_scpi.h"
 #include "scpi.h"
 
 #define DIM_DUTY 60U  // stock's backlight formula at level 0; how dim it looks is unchecked
@@ -11,7 +13,7 @@ static const uint32_t off_ms[PM_OFF_CHOICES] = {0, 600000U, 1800000U, 3600000U};
 
 static int level = 5;  // lcd_init's duty 300 is about 5
 static int dim_i, off_i;
-static bool dimmed, low, warned, crit;
+static bool dimmed, low, warned, crit, saving;
 static uint32_t active_at, idle_since, crit_since, lines_seen;
 
 // Stock's 08031F24 with b = 10 x the level: b * (b / 10) + 60, at most 1000
@@ -20,16 +22,23 @@ static uint16_t duty(int l) {
     return (uint16_t)(d > 1000U ? 1000U : d);
 }
 
+// The set level's duty, halved while the battery is nearly flat (never below the dim duty)
+static uint16_t bright(void) {
+    uint16_t d = duty(level);
+    if (saving) d = d / 2U > DIM_DUTY ? (uint16_t)(d / 2U) : (uint16_t)DIM_DUTY;
+    return d;
+}
+
 void powermgr_init(uint32_t now) {
     active_at = idle_since = now;
-    lines_seen = scpi_lines() + log_rx_lines();
+    lines_seen = scpi_lines() + uart_scpi_lines();
 }
 
 void powermgr_activity(uint32_t now) {
     active_at = idle_since = now;
     if (dimmed) {
         dimmed = false;
-        lcd_backlight(duty(level));
+        lcd_backlight(bright());
     }
 }
 
@@ -42,7 +51,7 @@ bool powermgr_key(uint32_t now) {
 void powermgr_set_brightness(int l) {
     if (l < 1 || l > 10) return;
     level = l;
-    if (!dimmed) lcd_backlight(duty(level));
+    if (!dimmed) lcd_backlight(bright());
 }
 
 int powermgr_brightness(void) { return level; }
@@ -65,14 +74,22 @@ static enum pm_event battery(uint32_t now, int mv) {
     if (mv < PM_BATT_WARN_MV) low = true;
     else if (mv >= PM_BATT_CLEAR_MV) low = false;
     if (mv >= PM_BATT_REARM_MV) warned = false;
-    if (mv >= PM_BATT_CRIT_MV) {
+    int pct = battery_mv_to_percent(mv);
+    bool save = saving ? pct <= PM_BATT_SAVE_CLEAR_PCT : pct <= PM_BATT_SAVE_PCT;
+    if (save != saving) {
+        saving = save;
+        if (!dimmed) lcd_backlight(bright());
+        log_printf("battery: %d mV, %d%%: backlight %s", mv, pct, saving ? "halved" : "back to the set level");
+    }
+    // Starts below the threshold; only a reading the hysteresis above it cancels a running count (±3 mV jitter)
+    if (mv >= PM_BATT_CRIT_MV + PM_BATT_CRIT_HYST_MV) {
         crit = false;
-    } else if (!crit) {
+    } else if (!crit && mv < PM_BATT_CRIT_MV) {
         crit = true;
         crit_since = now;
         log_printf("battery: %d mV, below %d mV: off in %u s unless it recovers", mv, PM_BATT_CRIT_MV,
                    PM_BATT_CRIT_MS / 1000U);
-    } else if (now - crit_since >= PM_BATT_CRIT_MS) {
+    } else if (crit && now - crit_since >= PM_BATT_CRIT_MS) {
         return PM_BATTERY_OFF;
     }
     if (low && !warned) {
@@ -84,7 +101,7 @@ static enum pm_event battery(uint32_t now, int mv) {
 }
 
 enum pm_event powermgr_poll(uint32_t now, int mv, bool keep_on) {
-    uint32_t lines = scpi_lines() + log_rx_lines();
+    uint32_t lines = scpi_lines() + uart_scpi_lines();
     if (lines != lines_seen) {
         lines_seen = lines;
         powermgr_activity(now);

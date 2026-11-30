@@ -1,5 +1,5 @@
-// Loader slots A and B and the boot choice (README "Loader"). Hardware-free: shared by stage 0, the main image's
-// slot writer and the host tests, so all of them judge a slot the same way.
+// Loader slots A and B and the boot choice (docs/loader-and-updates.md). Hardware-free: shared by stage 0, the
+// main image's slot writer and the host tests, so all of them judge a slot the same way.
 // Flash is read through MEM, the bytes at STAGE0_BASE up to FLASH_END as the CPU sees them.
 #ifndef SLOTS_H
 #define SLOTS_H

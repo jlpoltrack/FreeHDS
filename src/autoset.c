@@ -7,25 +7,40 @@
 #include "ui/menu_scope.h"
 #include "ui/widgets.h"
 
-#define MIN_PP_COUNTS 3     // less swing than this (0.12 div) is no signal
+#define MIN_PP_COUNTS 5     // less swing than this (0.2 div) is no signal: 1 V/div read 2-3 counts of noise on the scope
 #define SETTLE_MIN_MS 300U  // after a change: at least this, or the window's time twice over, at most 2.5 s
 #define SETTLE_MAX_MS 2500U
 #define SETTLE_WINDOWS 2.2
+// A search step waits this much more: max and min were still the old range's 300 ms after one at 1 ms/div (scope)
+#define SEARCH_WAIT_MS 1500U
+#define RELAY_MS 100U       // what a change across the attenuator costs inside scope_set_range_ch, before `now` moves
 #define KEEP_SCORE 1.15     // the current timebase stays if it is within 15 % of the best one's fit
 
 // Timebases to try, in this order, while no frequency can be measured: 1 ms, 100 us, 10 ms, 10 us, 100 ms, 1 us
 static const uint8_t ladder[] = {16, 13, 19, 10, 22, 7};
 
+// The first rounds look at the screen's period at 100 ns and 2 us/div, where a signal from 83 kHz to 55 MHz shows
+// two periods at 250 MS/s: a counter at 1 ms/div (500 kS/s) takes 40 MHz for 416 Hz, and the aliased value looks fine
+static const uint8_t survey[] = {4, 8};
+#define SURVEY_N ((uint8_t)sizeof survey)
+#define MIN_AUTO_TB 1  // 10 ns/div: at 5 ns the screen holds 2.4 periods of a 20 times interpolated trace
+#define KNOWN_AGREE 0.25  // a later measurement within this of the surveyed frequency replaces it
+
+// No signal at the range the scope was on: look again at these V/div (50 mV, 10 mV) and the user's timebase (at the
+// survey's 100 ns a slow signal's swing is nothing) before giving up; 20 mVpp is half a count at 1 V/div
+static const uint8_t search[] = {2, 0};
+
 struct sig {
     bool on, valid, clipped, has_hz;
-    double pp, maxabs, hi, lo, hz;
+    double pp, maxabs, hi, lo, hz, scr_hz;
     int probe;
 };
 
 static struct {
     bool active;
-    uint8_t round, ladder;
-    uint32_t round_start, ready_at, start;
+    uint8_t round, ladder, survey, search, seen;  // seen: bit per channel that has shown a signal
+    double known_hz;  // from the survey, 0 until seen
+    uint32_t round_start, ready_at, start, extra;  // extra: blocking time of this round's changes, not in `now`
     int progress;
     struct {
         uint8_t tb, range[2];
@@ -55,8 +70,8 @@ static double fit(unsigned i, double ideal_s) {  // 1 for a perfect timebase, la
 
 unsigned autoset_pick_timebase(double hz, unsigned cur) {
     double ideal = AUTOSET_PERIODS / (12.0 * hz);
-    unsigned best = 0;
-    for (unsigned i = 1; i < scope_timebase_count(); i++) {
+    unsigned best = MIN_AUTO_TB;
+    for (unsigned i = MIN_AUTO_TB + 1; i < scope_timebase_count(); i++) {
         if (fit(i, ideal) < fit(best, ideal)) best = i;
     }
     return cur < scope_timebase_count() && fit(cur, ideal) <= fit(best, ideal) * KEEP_SCORE ? cur : best;
@@ -82,8 +97,40 @@ static void read_sig(int ch, struct sig *s) {
     s->maxabs = dabs(hi) > dabs(lo) ? dabs(hi) : dabs(lo);
     s->clipped = f1 || f2;
     s->valid = m.max - m.min >= MIN_PP_COUNTS;
+    log_printf("auto setup: CH%d raw max %d min %d, V/div %lu mV, %s", ch, m.max, m.min, (unsigned long)m.mv,
+               s->valid ? "signal" : "none");
     s->has_hz = s->valid && oscfmt_measure_value(OSCFMT_FREQ, &m, &hz, &f3);
     if (s->has_hz) s->hz = hz;
+    if (s->valid) s->scr_hz = m.scr_hz;
+}
+
+// True when it moved a channel (and the timebase back) to look again
+static void range_to(int ch, int r) {  // a V/div change, counting the relay's wait
+    struct scope_channel c;
+    scope_channel(ch, &c);
+    if ((c.range >= 5) != (r >= 5)) st.extra += RELAY_MS;
+    scope_set_range_ch(ch, r);
+}
+
+static bool search_down(uint32_t now) {
+    while (st.search < sizeof search && now - st.start < AUTOSET_TIMEOUT_MS) {
+        bool moved = false;
+        for (int ch = 1; ch <= 2; ch++) {
+            struct scope_channel c;
+            scope_channel(ch, &c);
+            if (c.on && c.range > search[st.search]) {
+                range_to(ch, search[st.search]);
+                moved = true;
+            }
+        }
+        st.search++;
+        if (moved) {
+            scope_set_timebase(st.was.tb);
+            st.extra += SEARCH_WAIT_MS;
+            return true;
+        }
+    }
+    return false;
 }
 
 static void restore(void) {
@@ -113,8 +160,10 @@ void autoset_start(uint32_t now) {
         st.was.range[ch - 1] = c.range;
     }
     scope_set_sweep(SCOPE_SWEEP_AUTO);  // also runs: a Normal or Single sweep without a trigger measures nothing
+    scope_set_timebase(survey[0]);
     st.active = true;
-    st.round = st.ladder = 0;
+    st.round = st.ladder = st.survey = st.search = st.seen = 0;
+    st.known_hz = 0;
     st.start = st.round_start = now;
     st.ready_at = now + settle_ms();
     st.progress = 0;
@@ -146,8 +195,8 @@ static void finish(const struct sig sg[2], int lead, char *toast, size_t n) {
     struct scope_channel c;
     scope_trigger(&tr);
     scope_set_source(lead);
-    double mid = tr.ac ? 0 : (sg[lead - 1].hi + sg[lead - 1].lo) / 2 * 1000;
-    scope_set_trigger_mv((int)(mid < 0 ? mid - 0.5 : mid + 0.5));
+    double mid = tr.ac ? 0 : (sg[lead - 1].hi + sg[lead - 1].lo) / 2 * 1e6;
+    scope_set_trigger_uv((int64_t)(mid < 0 ? mid - 0.5 : mid + 0.5));
     scope_set_hoff(0);
     st.active = false;
     scope_channel(lead, &c);
@@ -174,16 +223,34 @@ static int step_ranges(const struct sig sg[2]) {  // returns the number of V/div
         const struct sig *s = &sg[ch - 1];
         struct scope_channel c;
         scope_channel(ch, &c);
+        if (s->valid) st.seen |= (uint8_t)(1U << (ch - 1));
+        if (s->on && !s->valid && !(st.seen >> (ch - 1) & 1U) && c.range != st.was.range[ch - 1]) {
+            range_to(ch, st.was.range[ch - 1]);  // the search lowered it and found nothing here: back to what it was
+            changed++;
+        }
         if (!s->on || !s->valid) continue;
         int want = autoset_pick_range(s->pp, s->maxabs, s->probe);
         if (s->clipped && want <= c.range) want = c.range + 1;  // the extremes are only lower bounds
         if (want > c.range && !scope_range_settable(want)) continue;
         if (want != c.range && scope_range_settable(want)) {
-            scope_set_range_ch(ch, want);
+            range_to(ch, want);
             changed++;
         }
     }
     return changed;
+}
+
+// The survey's look at the screen: the first period seen fixes the frequency; else the next survey timebase, and
+// after the last one the timebase it started with. True when it changed the timebase.
+static bool step_survey(const struct sig *lead) {
+    if (lead->scr_hz > 0) {
+        st.known_hz = lead->scr_hz;
+        st.survey = SURVEY_N;
+        return false;
+    }
+    st.survey++;
+    scope_set_timebase(st.survey < SURVEY_N ? survey[st.survey] : st.was.tb);
+    return true;
 }
 
 // Timebase: from the lead channel's frequency; none measurable: the next one of the ladder
@@ -229,6 +296,13 @@ bool autoset_poll(uint32_t now, char *toast, size_t n) {
     for (int i = 0; i < 2; i++) {
         if (sg[i].valid && (!lead || sg[i].pp > sg[lead - 1].pp)) lead = i + 1;
     }
+    st.extra = 0;
+    if (!lead && search_down(now)) {
+        st.round++;
+        st.round_start = now;
+        st.ready_at = now + settle_ms() + st.extra;
+        return false;
+    }
     if (!lead) {
         st.active = false;
         restore();
@@ -237,12 +311,22 @@ bool autoset_poll(uint32_t now, char *toast, size_t n) {
         return true;
     }
     bool changed = step_ranges(sg) > 0;
-    changed |= step_timebase(&sg[lead - 1]);
+    struct sig *ls = &sg[lead - 1];
+    if (st.survey < SURVEY_N && step_survey(ls)) {
+        changed = true;  // another timebase: look again before deciding anything
+    } else {
+        if (st.known_hz > 0) {  // the surveyed frequency, unless a later reading refines it
+            bool near = ls->has_hz && dabs(ls->hz / st.known_hz - 1) <= KNOWN_AGREE;
+            ls->hz = near ? ls->hz : st.known_hz;
+            ls->has_hz = true;
+        }
+        changed |= step_timebase(ls);
+    }
     bool last = st.round + 1U >= AUTOSET_ROUNDS || now - st.start >= AUTOSET_TIMEOUT_MS;
     if (changed && !last) {
         st.round++;
         st.round_start = now;
-        st.ready_at = now + settle_ms();
+        st.ready_at = now + settle_ms() + st.extra;
         return false;
     }
     finish(sg, lead, toast, n);

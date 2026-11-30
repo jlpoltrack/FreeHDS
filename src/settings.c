@@ -10,11 +10,13 @@
 #include "hw.h"
 #include "layout.h"
 #include "log.h"
+#include "uart_scpi.h"
 #include "meter.h"
 #include "powermgr.h"
 #include "scope.h"
 #include "scope_ui.h"
 #include "scpi.h"
+#include "settings_level.h"
 #include "settings_log.h"
 
 #define VERSION 1           // change it whenever struct settings changes: older records then give defaults
@@ -27,7 +29,7 @@ struct settings {
     double gen_freq_hz;
     int32_t gen_amp_mv, gen_offset_mv;
     uint32_t dec_baud;       // 0: detect
-    int16_t trig_mv;         // of the trigger source
+    int16_t trig_mv;         // of the trigger source: counts (settings_level.h), or mV in older records
     uint16_t meas_on;        // scope_ui.c's panel items, bit = row
     uint8_t boot_mode;       // enum app_mode: the screen last shown
     uint8_t timebase;        // timebase.c's index
@@ -71,7 +73,9 @@ static void collect(struct settings *s) {
     s->trig_falling = t.falling;
     s->trig_sweep = (uint8_t)t.sweep;
     s->trig_ac = t.ac;
-    s->trig_mv = (int16_t)t.level_mv;
+    struct scope_channel src;  // the source's V/div at the tip (the probe itself is not kept)
+    scope_channel(t.source, &src);
+    s->trig_mv = settings_level_pack(t.level_uv, (long)scope_range_mv(src.range) * src.probe);
     s->hoff = scope_hoff_setting();
     bool readouts;
     scope_ui_prefs(&s->meas_on, &s->meas_ch, &readouts);
@@ -94,10 +98,9 @@ static void collect(struct settings *s) {
 static bool valid(const struct settings *s) {
     return s->boot_mode < MODE_COUNT && s->timebase < scope_timebase_count() &&
            s->ch1_range < scope_range_count() && scope_range_settable(s->ch1_range) &&
-           s->ch2_range < scope_range_count() &&
-           (scope_range_settable(s->ch2_range) || s->ch2_range == defaults.ch2_range) && s->ch2_on <= 1 &&
+           scope_range_settable(s->ch2_range) && s->ch2_on <= 1 &&
            (s->trig_source == 1 || (s->trig_source == 2 && s->ch2_on)) && s->trig_falling <= 1 &&
-           s->trig_sweep <= SCOPE_SWEEP_SINGLE && s->trig_ac <= 1 && s->hoff >= -250000000 && s->hoff <= 250000000 && s->trig_mv >= -10000 && s->trig_mv <= 10000 &&
+           s->trig_sweep <= SCOPE_SWEEP_SINGLE && s->trig_ac <= 1 && s->hoff >= -250000000 && s->hoff <= 250000000 && settings_level_valid(s->trig_mv) &&
            s->meas_on < (1U << SCOPE_UI_MEAS_ITEMS) && (s->meas_ch == 1 || s->meas_ch == 2) && s->readouts <= 1 &&
            s->brightness >= 1 && s->brightness <= 10 && s->dim < PM_DIM_CHOICES && s->autooff < PM_OFF_CHOICES &&
            s->meter_func < METER_FUNC_COUNT && s->gen_shape <= GEN_PULSE && s->gen_duty >= 1 && s->gen_duty <= 99 &&
@@ -119,7 +122,7 @@ static void apply(const struct settings *s) {
     scope_channel(1, &c);
     if (s->ch1_range != c.range) scope_set_range_ch(1, s->ch1_range);
     scope_channel(2, &c);
-    if (s->ch2_range != c.range) scope_set_range_ch(2, s->ch2_range);  // CH2's boot 100 mV can't be set: stays
+    if (s->ch2_range != c.range) scope_set_range_ch(2, s->ch2_range);
     scope_info(&si);
     if (s->timebase != si.timebase) scope_set_timebase(s->timebase);
     if (s->hoff != scope_hoff_setting()) scope_hoff_restore(s->hoff);  // after the timebase: columns at that one
@@ -129,7 +132,9 @@ static void apply(const struct settings *s) {
     if (s->trig_falling != t.falling) scope_set_edge(s->trig_falling);
     if (s->trig_ac != t.ac) scope_set_coupling(s->trig_ac);  // before the level: one is kept per coupling
     scope_trigger(&t);
-    if (s->trig_mv != t.level_mv) scope_set_trigger_mv(s->trig_mv);
+    scope_channel(t.source, &c);
+    int64_t uv = settings_level_unpack(s->trig_mv, (long)scope_range_mv(c.range) * c.probe);
+    if (uv != t.level_uv) scope_set_trigger_uv(uv);
     if (s->trig_sweep != t.sweep) scope_set_sweep((enum scope_sweep)s->trig_sweep);
     scope_ui_set_prefs(s->meas_on, s->meas_ch, s->readouts);
 
@@ -183,13 +188,13 @@ enum app_mode settings_init(enum app_mode boot) {
         log_printf("settings: defaults (no valid record of version %d)", VERSION);
     }
     seen = stored;
-    lines_seen = scpi_lines() + log_rx_lines();
+    lines_seen = scpi_lines() + uart_scpi_lines();
     changed_at = lines_at = board_millis();
     return (enum app_mode)stored.boot_mode;
 }
 
 void settings_poll(uint32_t now, bool quiet) {
-    uint32_t lines = scpi_lines() + log_rx_lines();
+    uint32_t lines = scpi_lines() + uart_scpi_lines();
     if (lines != lines_seen) {
         lines_seen = lines;
         lines_at = now;

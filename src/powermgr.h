@@ -1,19 +1,22 @@
-// Backlight level, dim and auto-off after inactivity, and the low-battery watch (README "Power and battery").
-// Activity: any key, and any command line over USB (SCPI) or USART0.
+// Backlight level, dim and auto-off after inactivity, and the low-battery watch
+// (docs/user-guide.md "Power and battery"). Activity: any key, and any command line over USB (SCPI) or USART0.
 #ifndef POWERMGR_H
 #define POWERMGR_H
 
 #include <stdbool.h>
 #include <stdint.h>
 
-// Unverified thresholds, on our reading of the cell (battery.c), which runs ~0.1 V high while charging and is
-// unchecked below 3.9 V. Stock warns near 3.85 V and the board cuts out near 3.65 V at the cell terminals
-// (Tools-Bench hds25s/results/scope_battery.md).
-#define PM_BATT_WARN_MV 3800    // red icon and a one-time toast below this
-#define PM_BATT_CLEAR_MV 3850   // the icon turns back above this
-#define PM_BATT_REARM_MV 3900   // the toast comes again only after the reading has been above this
-#define PM_BATT_CRIT_MV 3680    // below this for PM_BATT_CRIT_MS: "Battery low" and a clean power-off
+// Thresholds at the cell terminals (battery.c's scale, checked against the meter on the cell; ~0.1 V high while
+// charging). Stock (table 0) warns at 3.73 V and switches off at 3.51 V on this scale; the board's own cut-out is
+// unmeasured. Ours 50 mV below the first run-down's (owner, 2026-11-30): confirm at the next run-down.
+#define PM_BATT_WARN_MV 3750    // red icon and a one-time toast below this
+#define PM_BATT_CLEAR_MV 3800   // the icon turns back above this
+#define PM_BATT_REARM_MV 3850   // the toast comes again only after the reading has been above this
+#define PM_BATT_CRIT_MV 3610    // below this for PM_BATT_CRIT_MS: "Battery low" and a clean power-off
+#define PM_BATT_CRIT_HYST_MV 15 // the 10 s count restarts only once the reading is this far back above (±3 mV jitter)
 #define PM_BATT_CRIT_MS 10000U
+#define PM_BATT_SAVE_PCT 5        // at or below: backlight at half the set level's duty (owner, 2026-11-30)
+#define PM_BATT_SAVE_CLEAR_PCT 8  // back to the set level above this (charging, or a recovering reading)
 
 #define PM_DIM_CHOICES 4  // "Dim after" (menu_scope.c): Never, 30 s, 1 min, 5 min
 #define PM_OFF_CHOICES 4  // "Auto off": Never, 10 min, 30 min, 1 h

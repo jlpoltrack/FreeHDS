@@ -56,6 +56,11 @@ static const uint8_t F_MF_R7[] = FRAME(0xE7, 0x10, 0xC9, 0x08, 0x00, 0x20, 0x80)
 static const uint8_t F_UF[] = FRAME(0xE3, 0x04, 0xD2, 0x10, 0x00, 0x60, 0x80);         // 1.234 uF
 static const uint8_t F_CAP_NOUNIT[] = FRAME(0xE0, 0x00, 0x10, 0x08, 0x00, 0xA0, 0x00);  // no byte 7 bit 7
 static const uint8_t F_FN9[] = FRAME(0x90, 0x00, 0x10, 0x20, 0x01, 0x00, 0x00);        // µA: no function here
+// AC V as frequency (command 05): the three frames dbscrN measured on an HDS2102S (hds2102s-custom-firmware.md)
+static const uint8_t F_HZ_50[] = FRAME(0x30, 0x13, 0x85, 0x20, 0x04, 0x30, 0x00);    // 49.97 Hz
+static const uint8_t F_HZ_2K[] = FRAME(0x30, 0x4E, 0x1D, 0x08, 0x04, 0x20, 0x01);    // 1.9997 kHz
+static const uint8_t F_HZ_1M5[] = FRAME(0x30, 0x3A, 0x96, 0x08, 0x04, 0x30, 0x04);   // 1.4998 MHz
+static const uint8_t F_HZ_OL[] = FRAME(0x30, 0xFF, 0xFF, 0x20, 0x04, 0x20, 0x00);    // synthetic: OL
 static const uint8_t F_CHIPFLAG[] = FRAME(0x31, 0x00, 0x05, 0x0C, 0x01, 0x20, 0x40);   // byte 7 bit 6
 
 static struct meter_decoded dec(const uint8_t *raw) {
@@ -284,6 +289,65 @@ static void test_session(void) {
     vol[1] = vol[2] = 0xFF;
     feed(&s, vol);
     CHECK(s.ol && meterfmt_session_meas(&s) == 9.9e37);  // OL in volts: not 0, which is a reading there
+}
+
+static void test_freq(void) {
+    struct meter_decoded d = dec(F_HZ_50);
+    CHECK(d.func == METER_FREQ && d.freq && d.valid && d.ac && !d.ol && d.autorange);
+    CHECK_STR(d.text, "49.97");
+    CHECK_STR(d.unit, "Hz");
+    CHECK_STR(d.range_label, "");
+    CHECK(near(d.value, 49.97));
+    d = dec(F_HZ_2K);
+    CHECK(d.func == METER_FREQ && d.valid);
+    CHECK_STR(d.text, "1.9997");
+    CHECK_STR(d.unit, "kHz");
+    CHECK(near(d.value, 1999.7));
+    d = dec(F_HZ_1M5);
+    CHECK_STR(d.text, "1.4998");
+    CHECK_STR(d.unit, "MHz");
+    CHECK(near(d.value, 1499800));
+    d = dec(F_HZ_OL);
+    CHECK(d.func == METER_FREQ && d.ol && d.valid);
+    CHECK_STR(d.text, "OL");
+
+    // Only volts frames carry it: the same bit elsewhere is not a frequency, and AC V frames are unchanged
+    CHECK(meterfmt_frame_is_freq(F_HZ_50) && !meterfmt_frame_is_freq(F_ACV_0064) && !meterfmt_frame_is_freq(F_DCV_2948));
+    CHECK(meterfmt_frame_sub(F_HZ_50) == 1 && meterfmt_frame_func(F_HZ_50) == METER_FREQ);
+    uint8_t other[METER_FRAME_LEN];
+    memcpy(other, F_HZ_50, sizeof other);
+    other[0] = 0x10;  // millivolts function with the bit set
+    CHECK(!meterfmt_frame_is_freq(other) && !dec(other).freq && dec(other).unit[0] != 'H');
+    memcpy(other, F_OHM_OL, sizeof other);
+    other[4] |= 0x04;
+    CHECK(!dec(other).freq && dec(other).func == METER_OHM);
+
+    CHECK_STR(meterfmt_func_name(METER_FREQ), "AC Hz");
+    CHECK(meterfmt_func_base(METER_FREQ) == BASE_HZ && meterfmt_func_fn(METER_FREQ) == 0x3);
+    CHECK(meterfmt_is_ac(METER_FREQ) && !meterfmt_is_volts(METER_FREQ) && !meterfmt_is_current(METER_FREQ));
+    CHECK(meterfmt_range_label(METER_FREQ, 0) == NULL);
+    CHECK(meterfmt_range_find(METER_FREQ, "2V") == -1);
+    char b[24];
+    meterfmt_eng(b, sizeof b, 1499800, BASE_HZ);
+    CHECK_STR(b, "1.500 MHz");
+    meterfmt_eng(b, sizeof b, 49.97, BASE_HZ);
+    CHECK_STR(b, "49.97 Hz");
+
+    // A session follows the function: V and Hz readings never share statistics
+    struct meter_session s;
+    meterfmt_session_reset(&s, METER_FUNC_COUNT);
+    feed(&s, F_ACV_0064);
+    feed(&s, F_HZ_50);
+    CHECK(s.func == METER_FREQ && s.n == 1 && near(s.min, 49.97) && near(s.max, 49.97));
+    CHECK_STR(s.text, "49.97");
+    feed(&s, F_HZ_2K);
+    CHECK(s.n == 2 && near(s.max, 1999.7));
+    CHECK(near(meterfmt_session_meas(&s), 1999.7));
+    feed(&s, F_ACV_0064);
+    CHECK(s.func == METER_ACV && s.n == 1);
+    meterfmt_session_reset(&s, METER_FUNC_COUNT);
+    feed(&s, F_HZ_OL);
+    CHECK(s.ol && s.n == 0 && meterfmt_session_meas(&s) == 0);
 }
 
 // --- fake meter.c ------------------------------------------------------------------------------------------
@@ -523,6 +587,7 @@ static void test_trend(void) {
 int main(void) {
     test_decode();
     test_tables();
+    test_freq();
     test_numbers();
     test_session();
     test_trend();

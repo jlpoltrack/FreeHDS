@@ -1,5 +1,5 @@
 // Oscilloscope through Owon's stock FPGA bitstream: CH1/CH2 front end, acquisition, trigger and run state.
-// Evidence: Tools-Bench hds25s/docs/fpga-registers.md and the stock boot log out/firmware/swd-boot.log.
+// Evidence: docs/re/fpga-registers.md and the stock boot log out/firmware/swd-boot.log.
 #ifndef SCOPE_H
 #define SCOPE_H
 
@@ -37,7 +37,8 @@ struct scope_trigger {
     uint8_t source;  // 1 or 2
     bool falling;
     enum scope_sweep sweep;
-    int level_mv;  // of the source channel, at the probe tip; the level of the coupling in use
+    int64_t level_uv;  // of the source channel, at the probe tip, in microvolts as stock keeps it; the coupling in use
+    int level_mv;      // the same in whole mV
     bool ac;       // trigger coupling AC (reg 0x2F = 1), else DC
 };
 
@@ -51,8 +52,9 @@ struct scope_meas {
     int16_t pw_sum, pw_n, nw_sum, nw_n, rt_sum, rt_n, ft_sum, ft_n;  // E0-E7 (E9-F0): sum and count pairs
     int16_t pos;              // channel position, counts
     uint32_t mv;              // V/div in mV at the probe tip
-    uint32_t rate_hz;         // sample rate of the running acquisition
+    double rate_hz;           // rate of the data the FPGA measures on: the sample rate times the interpolation
     uint16_t values;          // values per screen readout (600, or 300 at one sample per column)
+    double scr_hz;            // frequency from the screen readout's period (screenfreq.h); 0: none seen
 };
 
 #define SCOPE_SCREEN_POINTS 600U       // values per channel in stock's :DATa:WAVe:SCReen:CHn?
@@ -64,15 +66,19 @@ void scope_init(void);       // after fpga_wait_ready and lcd_init: stock's boot
 void scope_poll(void);       // every main-loop pass: 0x3E/0x3C reads and D6-D9, F2/F3 writes as stock's loop
 void scope_run(bool run);    // 0x2D; Run also rewrites the full acquisition setup, as stock does
 void scope_resume(bool run);  // back from the meter or generator: front ends, trigger, then run or stopped window
-void scope_vdiv_step(int dir);       // CH1 V/div, within 500 mV-10 V (no attenuator relay change)
-bool scope_set_range(int r);         // CH1 range index; false outside 500 mV-10 V
+void scope_vdiv_step(int dir);       // CH1 V/div one range up or down (stops at 10 mV and 10 V)
+bool scope_set_range(int r);         // CH1 range index 0 (10 mV) to 9 (10 V); false outside
+// Crossing 200 mV <-> 500 mV switches the attenuator relay as stock does: 0xAE/0x7F high, 100 ms (this call waits),
+// 0x2A and 0x58, the pulse ended by scope_poll or scope_relay_poll 400 ms later
 bool scope_set_range_ch(int ch, int r);
+void scope_relay_poll(void);         // ends the relay pulse when its time is up; every pass, in every screen
+void scope_relay_release(void);      // ends it now (before a hand-over to the loader)
 bool scope_set_display(int ch, bool on);  // CH2 only: CH1 stays on
 bool scope_set_probe(int ch, int factor);  // 1, 10 or 100; no register changes (the level keeps its counts)
 // Counts, within +-100 (4 div): stock's position writes. Refused while stopped (the record wouldn't follow).
 bool scope_set_pos(int ch, int counts);
-// Horizontal position h, columns (25 per div), positive = trigger point left of centre: README "Horizontal position".
-// Running it sets 15/17, stopped it pans the record, rolling it is only stored; pending: it waits for Run.
+// Horizontal position h, columns (25 per div), + = trigger point left of centre (docs/internals.md "Horizontal position").
+// Running: sets 15/17; stopped: pans the record; rolling: only stored; pending: it waits for Run.
 bool scope_set_hoff(int32_t h);       // clamped to the limits; false if it was (the limit is kept, as stock)
 bool scope_hoff_step(int32_t columns);  // by COLUMNS from the setting; false if nothing changed (limit, rolling)
 int32_t scope_hoff(void);             // what :HORizontal:OFFSet? says: the setting, or while rolling the stored value
@@ -88,10 +94,12 @@ void scope_set_edge(bool falling);
 bool scope_set_source(int ch);       // CH2 only while it is on
 void scope_set_sweep(enum scope_sweep s);  // also starts the acquisition, as stock does
 void scope_set_trigger_mv(int mv);   // source channel, at the probe tip; whole counts, clamped to +-4 div on screen
+void scope_set_trigger_uv(int64_t uv);  // the same in microvolts: a count is 0.4 mV at 10 mV/div
 // Stock's 08041C6C: 0x2F and the levels. Each channel keeps one level per coupling; AC's excludes the position.
 void scope_set_coupling(bool ac);
 void scope_measure(int ch, struct scope_meas *m);
-// Stock's screen readout: n values of CH1 or CH2 (n = SCOPE_SCREEN_POINTS); -1 if the FPGA isn't ready in time
+// Stock's screen readout: n values of CH1 or CH2 (n = SCOPE_SCREEN_POINTS) as 300 (max, min) pairs; -1 if the FPGA
+// isn't ready in time. Where the FPGA gives one value per column (100 ns/div and faster) each is sent twice.
 int scope_read_screen(int ch, int8_t *dst, unsigned n);
 void scope_channel(int ch, struct scope_channel *c);
 unsigned scope_range_count(void);
@@ -107,7 +115,7 @@ void scope_info(struct scope_info *s);
 const char *scope_vdiv_name(void);
 const char *scope_timebase_name(void);
 bool scope_timebase_verified(void);  // false: values from the emulator only
-int scope_trigger_mv(void);  // at the probe tip
+int scope_trigger_mv(void);  // at the probe tip, whole mV
 const char *scope_state_name(enum scope_state s);
 // The first 256 register writes scope.c made, (reg << 16) | value, in order, for reading over SWD
 const volatile uint32_t *scope_trace(uint32_t *count);
@@ -116,7 +124,7 @@ const volatile uint32_t *scope_trace(uint32_t *count);
 struct scope_window {
     int32_t start;     // deep-record sample at readout column 0: 0x1C + 0x22 + 7 x 0x1E - 5 (measured)
     uint32_t step;     // record samples per column (0x1E)
-    uint32_t columns;  // 300
+    uint32_t columns;  // 300 (at 50 ns/div and faster a column is under one sample: step and columns then don't map)
     double rate_hz;    // record samples per second (stock's nominal rate)
     uint32_t len;      // record length (0x1A)
     bool roll;         // roll mode (100 ms/div and slower): the record's order is not known yet

@@ -18,7 +18,10 @@ void ui_panel(int x, int y, int w, int h) {
     gfx_rect(x, y, w, h, UI_FRAME);
 }
 
-void ui_battery(int x, int y, int percent, bool low) {
+// The charging bolt, 5x5, our own drawing (stock draws an 8x14 bitmap); the icon's inside is 11x5
+static const uint8_t bolt[5] = {0x06, 0x0C, 0x0E, 0x06, 0x0C};
+
+void ui_battery(int x, int y, int percent, bool low, bool charging) {
     uint8_t frame = low ? UI_RED : UI_TEXT;
     gfx_rect(x, y, 15, 9, frame);
     gfx_fill(x + 15, y + 2, 2, 5, frame);
@@ -29,6 +32,13 @@ void ui_battery(int x, int y, int percent, bool low) {
     int fill = (percent > 100 ? 100 : percent) * 11 / 100;
     if (low && fill < 2) fill = 2;  // the red stays visible however low the curve puts the percentage
     gfx_fill(x + 2, y + 2, fill, 5, low ? UI_RED : percent < 40 ? UI_CH1 : UI_GREEN);  // yellow below 40 %
+    if (charging) {
+        for (int r = 0; r < 5; r++) {
+            for (int c = 0; c < 5; c++) {
+                if (bolt[r] & (0x10 >> c)) gfx_pixel(x + 5 + c, y + 2 + r, UI_WHITE);
+            }
+        }
+    }
 }
 
 // Text in the status bar's medium font, vertically centred; returns the x after it
@@ -63,7 +73,7 @@ void ui_status_bar(const ui_status_t *s) {
         }
     }
     int r = GFX_W - 2 - 17;
-    ui_battery(r, 5, s->battery, s->battery_low);
+    ui_battery(r, 5, s->battery, s->battery_low, s->battery_charging);
     r -= 4;
     if (s->gen) {
         r -= gfx_text_width("GEN", &font_small) + 6;

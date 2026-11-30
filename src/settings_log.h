@@ -1,5 +1,5 @@
-// Append-only log of versioned, CRC-checked records across two flash pages (README "Settings"). Hardware-free:
-// flash goes through the ops below (flash.c on the scope, a fake in tests/test_settings_log.c).
+// Append-only log of versioned, CRC-checked records across two flash pages (docs/internals.md "Settings
+// storage"). Hardware-free: flash goes through the ops below (flash.c on the scope, a fake in tests/test_settings_log.c).
 // Record: magic, sequence, version, length, payload padded to 4 bytes, CRC-32 of all before it. The valid record
 // with the highest sequence wins. A full or damaged page: the new record goes to the other page (erased first if
 // needed), then the old page is erased. A power cut at any point leaves the previous record readable.

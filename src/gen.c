@@ -4,7 +4,7 @@
 #include "fpga.h"
 #include "log.h"
 
-// Registers (Tools-Bench hds25s/docs/fpga-registers.md, "Signal generator"); sequence checked on the scope
+// Registers (docs/re/fpga-registers.md, "Signal generator"); sequence checked on the scope
 // with tools/gentest.py: 83 = 1, table into 84, 8C-8E = 0, step 80-82, 54/5B/56, 8B = 0, then 90/B8.
 enum {
     GEN_STEP = 0x80,      // 80-82: phase step = f * 2^48 / 125 MHz, low half first
@@ -28,6 +28,7 @@ static enum gen_shape shape = GEN_SINE;
 static int symmetry = 100, duty = 50;
 static double freq = 1000.0;
 static long amp_mv = 1000, off_mv = 0;  // stock's saved 1 Vpp, 0 V; frequency ours (stock: 100 kHz square)
+static double over;  // :DEBug:GEN:FREQuency: the sine's frequency past GEN_FREQ_MAX_HZ, 0 = none; never saved
 
 static void write_levels(bool out_on);
 static void write_output(bool want);
@@ -40,6 +41,8 @@ void gen_init(void) {
     write_output(false);
     write_levels(false);
 }
+
+static double fnow(void) { return over > 0 ? over : freq; }
 
 static void load_sine(void) {
     // Rotation recurrence instead of sin(): one step of 2*pi/8192, renormalised every 1024 points.
@@ -115,24 +118,24 @@ static void write_step(void) {
         // Fixed step through the edge table; the half period in 8 ns steps sets the frequency.
         // 125 MHz / (2f) - 10 matches stock's F41A at 1 kHz and 0267 at 100 kHz.
         write48(GEN_STEP, 0x0E38E38E38E3ULL);
-        long half = (long)(125e6 / (2.0 * freq) + 0.5) - 10;
+        long half = (long)(125e6 / (2.0 * freq) + 0.5) - 10;  // the override is sine only
         if (half < 1) half = 1;
         write48(0x85, (uint64_t)half);
         write48(0x88, (uint64_t)half);
         return;
     }
-    write48(GEN_STEP, (uint64_t)(freq * 2251799.8136852480 + 0.5));  // 2^48 / 125e6
+    write48(GEN_STEP, (uint64_t)(fnow() * 2251799.8136852480 + 0.5));  // 2^48 / 125e6
 }
 
 // Stock's one writer of 54, 5B, 56 (0801E554); 56 holds the 0 V code while the output is off
 static void write_levels(bool out_on) {
     struct cal_gen g = {FB_RANGE, FB_AMP, FB_OFFSET, 1, 1000, 0};
-    if (cal_ok) cal_gen(CAL_REC, amp_mv, off_mv, freq, 0, out_on, &g);
+    if (cal_ok) cal_gen(CAL_REC, amp_mv, off_mv, fnow(), 0, out_on, &g);
     fpga_write(GEN_RANGE, g.r54);
     fpga_write(GEN_AMP, g.r5b);
     fpga_write(GEN_OFFSET, g.r56);
     log_printf("gen: %ld mVpp %ld mV %lu Hz output %s: 54=%04X 5B=%04X 56=%04X%s", amp_mv, off_mv,
-               (unsigned long)freq, out_on ? "on" : "off", g.r54, g.r5b, g.r56, cal_ok ? "" : " (FALLBACK)");
+               (unsigned long)fnow(), out_on ? "on" : "off", g.r54, g.r5b, g.r56, cal_ok ? "" : " (FALLBACK)");
 }
 
 static void write_output(bool want) {
@@ -142,10 +145,22 @@ static void write_output(bool want) {
     log_printf("gen: output %s", want ? "ON" : "off");
 }
 
+double gen_freq_max(enum gen_shape s) {
+    return s == GEN_SINE ? GEN_FREQ_MAX_HZ : s == GEN_RAMP ? 1e6 : 5e6;  // square's engine fails past ~5.7 MHz
+}
+
+double gen_freq_clamp(double hz) { return hz > gen_freq_max(shape) ? gen_freq_max(shape) : hz; }
+
+static void set_shape(enum gen_shape s) {
+    shape = s;
+    over = 0;
+    if (freq > gen_freq_max(s)) freq = gen_freq_max(s);  // ours: stock's behaviour here isn't known
+}
+
 bool gen_load(enum gen_shape s, bool out) {
     static const char *const names[] = {"sine", "square", "ramp", "pulse"};
     if (s > GEN_PULSE) return false;
-    shape = s;
+    set_shape(s);
     if (s == GEN_SQUARE) load_square();
     else if (s == GEN_RAMP) load_ramp();
     else if (s == GEN_PULSE) load_pulse();
@@ -163,7 +178,7 @@ bool gen_shape(enum gen_shape s) { return gen_load(s, true); }
 bool gen_select_shape(enum gen_shape s) {
     if (s > GEN_PULSE) return false;
     if (loaded) return gen_load(s, on);
-    shape = s;  // loaded by the first gen_output(true)
+    set_shape(s);  // loaded by the first gen_output(true)
     return true;
 }
 
@@ -186,6 +201,7 @@ bool gen_uart(const char *text, long baud) {
     for (int r = 0x8C; r <= 0x8E; r++) fpga_write((uint8_t)r, 0);
     loaded = true;
     shape = GEN_SINE;  // table engine; reported as the arbitrary table it is
+    over = 0;
     freq = f;
     write_step();
     write_levels(true);
@@ -220,8 +236,9 @@ bool gen_set_symmetry(int pct) {
 int gen_symmetry(void) { return symmetry; }
 
 bool gen_set_freq(double hz) {
-    if (!(hz > 0 && hz <= GEN_FREQ_MAX_HZ)) return false;
+    if (!(hz > 0 && hz <= gen_freq_max(shape))) return false;
     freq = hz;
+    over = 0;
     if (loaded) {
         if (shape == GEN_PULSE) load_pulse();  // edge length in points follows the frequency
         write_step();
@@ -229,6 +246,19 @@ bool gen_set_freq(double hz) {
     }
     return true;
 }
+
+// Debug only (:DEBug:GEN:FREQuency): a loaded sine above the normal limit. The setting, the menus and the saved
+// record keep their own frequency, and any normal frequency or shape change ends it.
+bool gen_debug_freq(double hz) {
+    if (!(hz > 0 && hz <= GEN_FREQ_DEBUG_MAX_HZ) || !loaded || shape != GEN_SINE) return false;
+    over = hz > GEN_FREQ_MAX_HZ ? hz : 0;
+    if (over == 0) freq = hz;
+    write_step();
+    write_levels(on);
+    return true;
+}
+
+double gen_debug_freq_now(void) { return over; }
 
 bool gen_set_amplitude(long mv) {
     if (mv < GEN_AMP_MIN_MV || mv > GEN_AMP_MAX_MV || (!cal_ok && mv != 1000)) return false;

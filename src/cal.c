@@ -1,4 +1,4 @@
-// Step for step as Tools-Bench hds25s/tools/calformulas.py: C truncation, float where stock uses single precision.
+// Step for step as tools/re/calformulas.py: C truncation, float where stock uses single precision.
 #include "cal.h"
 
 static uint16_t u16(const uint8_t *r, uint32_t off) { return (uint16_t)(r[off] | r[off + 1] << 8); }
@@ -227,12 +227,13 @@ bool cal_tdelay(const uint8_t *r, double rate, uint32_t zip, uint32_t interp, bo
 
 // ---- trigger level 33-36 (08021278) ----
 
-int cal_trig_counts(long level_mv, long vdiv_mv) {
-    return (int)(float)((double)level_mv / 1000.0 / ((double)vdiv_mv / 1000.0) * 25);
+// The level in microvolts, as stock keeps it (an integer mV level gives the same counts as before)
+int cal_trig_counts(long long level_uv, long vdiv_mv) {
+    return (int)(float)((double)level_uv / 1e6 / ((double)vdiv_mv / 1000.0) * 25);
 }
 
-void cal_trig(long level_mv, long vdiv_mv, int pos, bool falling, int16_t *upper, int16_t *lower) {
-    int l = cal_trig_counts(level_mv, vdiv_mv) + pos;
+void cal_trig(long long level_uv, long vdiv_mv, int pos, bool falling, int16_t *upper, int16_t *lower) {
+    int l = cal_trig_counts(level_uv, vdiv_mv) + pos;
     l = l < -100 ? -100 : l > 100 ? 100 : l;  // likely: stock clamps the level to the screen (+-4 div)
     *upper = (int16_t)(falling ? l + 12 : l);
     *lower = (int16_t)(falling ? l : l - 12);

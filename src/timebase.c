@@ -1,5 +1,5 @@
 // Stock's timebase list: names from 08020A8C (its RAM table 20001B58), dividers and trigger-delay values from
-// Tools-Bench out/firmware/sweep-timebase.txt (emulated), checked on the scope where `verified`.
+// out/firmware/sweep-timebase.txt (emulated), checked on the scope where `verified`.
 #include "timebase.h"
 
 #define FAST_LAST 8U  // 2 us
@@ -100,7 +100,7 @@ int timebase_find(double s) {
     return -1;
 }
 
-// ---- horizontal position (Tools-Bench hds25s/docs/horizontal-position.md) ----
+// ---- horizontal position (docs/re/horizontal-position.md) ----
 
 // Single-precision steps as stock makes them: a volatile result keeps the compiler from fusing or widening
 static float f32mul(float a, float b) {

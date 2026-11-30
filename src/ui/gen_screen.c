@@ -68,7 +68,7 @@ static void status_bar(const ui_gen_view_t *v) {
     gfx_text(x, bar_y(&font_medium), ui_fmt_si_short(f, v->freq_hz, "Hz"), &font_medium, UI_TEXT);
 
     int r = GFX_W - 2 - 17;
-    ui_battery(r, 5, v->battery, v->battery_low);
+    ui_battery(r, 5, v->battery, v->battery_low, v->battery_charging);
     r -= 4;
     if (v->usb) {
         r -= gfx_text_width("USB", &font_small);

@@ -1,5 +1,5 @@
-// Which flash ranges each image may write (README "Loader"). Hardware-free so tests can walk every boundary;
-// flash.c applies it, and nothing else decides. Never allowed: Owon's bootloader, stage 0, the per-unit pages.
+// Which flash ranges each image may write (docs/loader-and-updates.md). Hardware-free so tests can walk every
+// boundary; flash.c applies it, and nothing else decides. Never allowed: Owon's bootloader, stage 0, the per-unit pages.
 #ifndef FLASH_POLICY_H
 #define FLASH_POLICY_H
 

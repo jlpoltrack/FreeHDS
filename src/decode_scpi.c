@@ -1,4 +1,4 @@
-// Deep-memory data and serial decode over SCPI: our own command names, documented in README "Serial decode"
+// Deep-memory data and serial decode over SCPI: our own command names (docs/scpi.md "Serial decode and deep memory")
 #include "decode_scpi.h"
 
 #include "deepread.h"

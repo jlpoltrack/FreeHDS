@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Host check of scope_init(): builds src/scope.c against stub headers, runs it with this unit's calibration
-record, and compares its FPGA writes with stock's boot logged over SWD (Tools-Bench hds25s/out/firmware).
+record, and compares its FPGA writes with stock's boot logged over SWD (out/firmware, git-ignored).
 
-    tools/scope_boot_check.py [--bench ../Tools-Bench/hds25s/out/firmware]
+    tools/scope_boot_check.py [--dumps out/firmware]
 
 Stock writes left out on purpose: the generator table and DACs, LCD (frame, palette, backlight, 0xFC list), 0xAA.
 """
@@ -72,20 +72,20 @@ def stock_writes(log: pathlib.Path) -> list[tuple[int, int]]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bench", type=pathlib.Path, default=ROOT.parent / "Tools-Bench/hds25s/out/firmware")
+    ap.add_argument("--dumps", type=pathlib.Path, default=ROOT / "out" / "firmware")
     args = ap.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         t = pathlib.Path(tmp)
         for name, text in STUBS.items():
             (t / name).write_text(text)
-        for name in ("scope.c", "scope.h", "cal.c", "cal.h", "timebase.c", "timebase.h"):
+        for name in ("scope.c", "scope.h", "cal.c", "cal.h", "timebase.c", "timebase.h", "screenfreq.c", "screenfreq.h"):
             (t / name).write_text((ROOT / "src" / name).read_text())
         (t / "rec.h").write_text("#include <stdint.h>\nextern uint8_t rec_image[];\n")
         exe = t / "host"
         subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffp-contract=off", "-include",
                         str(t / "rec.h"), "-DREC_BASE=((uintptr_t)rec_image)", f"-I{t}", str(t / "scope.c"),
-                        str(t / "cal.c"), str(t / "timebase.c"), str(t / "host.c"), "-o", str(exe)], check=True)
-        run = subprocess.run([str(exe), str(args.bench / "gd32f303-flash-a.bin")], capture_output=True,
+                        str(t / "cal.c"), str(t / "timebase.c"), str(t / "screenfreq.c"), str(t / "host.c"), "-o", str(exe)], check=True)
+        run = subprocess.run([str(exe), str(args.dumps / "gd32f303-flash-a.bin")], capture_output=True,
                              text=True, check=True)
     ours, notes = [], []
     for line in run.stdout.splitlines():
@@ -94,7 +94,7 @@ def main() -> int:
             ours.append((int(r, 16), int(v, 16)))
         else:
             notes.append(line)
-    stock = stock_writes(args.bench / "swd-boot.log")
+    stock = stock_writes(args.dumps / "swd-boot.log")
     print("\n".join(notes))
     bad = 0
     for i in range(max(len(ours), len(stock))):

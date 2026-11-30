@@ -1,5 +1,5 @@
 // The scope screen's F1-F4 modes (Scale, Position, Trigger, Analyze) and the arrow keys, hardware-free over scope.c.
-// Behaviour follows OpenOSC's focus scheme (README "Scope keys"); the code is our own.
+// Behaviour follows OpenOSC's focus scheme (docs/user-guide.md "Scope keys"); the code is our own.
 #ifndef SCOPE_KEYS_H
 #define SCOPE_KEYS_H
 
@@ -44,7 +44,7 @@ void sk_cursors_set(bool on);       // on: the arrows move them (Analyze mode); 
 const char *sk_cursor_name(void);   // the selected line: "T1", "T2", "T1+2", "V1", "V2", "V1+2"
 unsigned sk_step(unsigned rep);     // positions moved per press or repeat: 1, doubling every 4 repeats up to 25
 
-// Shared with the menus and the screen: probe-aware names, the V/div step that skips unsettable ranges
+// Shared with the menus and the screen: probe-aware names, the V/div step (none past 10 mV or 10 V)
 int sk_probe_idx(const struct scope_channel *c);                // 0, 1, 2 for 1X, 10X, 100X
 const char *sk_vdiv_name(const struct scope_channel *c);        // at the probe tip
 long sk_tip_mv(const struct scope_channel *c);                  // V/div in mV at the probe tip

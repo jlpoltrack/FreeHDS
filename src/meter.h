@@ -8,6 +8,12 @@
 
 #include "meterfmt.h"
 
+// U15's command 05 (AC V as frequency, from dbscrN's HDS2102S notes; toggled cleanly on this unit 2026-11-30, real
+// readings with a signal untested). -DMETER_FREQ=OFF compiles it out and METER_FREQ is then refused.
+#ifndef METER_FREQ_ENABLE
+#define METER_FREQ_ENABLE 1
+#endif
+
 enum meter_link { METER_LINK_STARTING, METER_LINK_OK, METER_LINK_STALLED, METER_LINK_DOWN };
 
 struct meter_reading {
@@ -49,6 +55,7 @@ enum meter_func meter_target(void);
 bool meter_busy(void);       // starting, switching, seeking a range, or a range request waiting
 bool meter_failed(void);     // the last switch or range seek didn't reach its target
 bool meter_is_current(enum meter_func f);
+bool meter_freq_enabled(void);  // METER_FREQ can be selected: AC V cycles on to frequency
 const char *meter_func_name(enum meter_func f);
 
 #endif

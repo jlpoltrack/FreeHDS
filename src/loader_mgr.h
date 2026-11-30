@@ -1,5 +1,5 @@
-// The main image's side of loader updates (README "Loader"): keeps the loader slots as new as the loader this
-// image carries, at a quiet moment after boot or on request, and tells what it knows over SCPI.
+// The main image's side of loader updates (docs/loader-and-updates.md): keeps the loader slots as new as the
+// loader this image carries, at a quiet moment after boot or on request, and tells what it knows over SCPI.
 #ifndef LOADER_MGR_H
 #define LOADER_MGR_H
 

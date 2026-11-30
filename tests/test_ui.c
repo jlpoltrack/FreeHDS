@@ -47,6 +47,23 @@ static void test_layout(void) {
 }
 
 // The FPGA colours its trace and grid from C2 and C7 (fpgashot of image 3): those must stay stock's
+static void test_battery_icon(void) {
+    gfx_init(frame);
+    gfx_clear(0);
+    ui_battery(10, 10, 50, false, false);
+    CHECK(count(UI_WHITE) == 0);  // no bolt: the icon uses the text colour for its frame only
+    gfx_clear(0);
+    ui_battery(10, 10, 50, false, true);
+    int white = 0;
+    for (int y = 10; y < 19; y++) {
+        for (int x = 10; x < 27; x++) white += gfx_get(x, y) == UI_WHITE;
+    }
+    CHECK(white == 11 && count(UI_WHITE) == 11);  // the bolt's 11 pixels, inside the icon's 11x5 interior
+    gfx_clear(0);
+    ui_battery(10, 10, -1, false, true);  // unknown level: no bolt
+    CHECK(count(UI_WHITE) == 0);
+}
+
 static void test_palette(void) {
     CHECK(gfx_rgb565(UI_CH1) == 0xFF20 && UI_CH1 == 5);    // C2
     CHECK(gfx_rgb565(UI_CH2) == 0x6E3E && UI_CH2 == 6);    // C3
@@ -551,7 +568,7 @@ static void test_progress_geometry(void) {
 }
 
 static void test_loader_screen(void) {
-    ui_loader_view_t v = {.state = UI_LOADER_IDLE, .version = "loader 4 slot A", .why = "key held at power-on",
+    ui_loader_view_t v = {.state = UI_LOADER_IDLE, .version = "loader V5 slot A", .why = "key held at power-on",
                           .can_start = true};
     gfx_clear(UI_CLEAR);
     ui_loader_screen(&v);
@@ -578,9 +595,10 @@ static void test_loader_screen(void) {
     ui_loader_screen(&v);
     CHECK(bar_fill() == 0);
 
-    v.state = UI_LOADER_DONE;
+    v.state = UI_LOADER_DONE;  // the progress box, full, whatever the counts say
+    v.received = v.length = 0;
     ui_loader_screen(&v);
-    CHECK(count(UI_GREEN) > 50);
+    CHECK(bar_fill() == (UI_PROGRESS_W - 36) * 8);
     v.state = UI_LOADER_FAILED;
     v.detail = "CRC mismatch after writing";
     ui_loader_screen(&v);
@@ -639,6 +657,7 @@ int main(void) {
     test_progress_geometry();
     test_loader_screen();
     test_layout();
+    test_battery_icon();
     test_palette();
     test_fill_edges();
     test_clipping();

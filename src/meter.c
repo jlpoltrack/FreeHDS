@@ -18,6 +18,8 @@
 #define CMD_STEP 0x00        // steps the sub-mode: DC -> AC, Ω -> continuity -> diode -> Ω
 #define CMD_RANGE 0x03
 #define CMD_AUTO 0x06
+#define CMD_FREQ 0x05        // toggles AC V between voltage and frequency (dbscrN's HDS2102S notes); never sent unless
+                             // METER_FREQ_ENABLE, only in AC V or to leave frequency
 #define CMD_START 0xEE       // never 0xCC: stock sends it only for DMM calibration, and it upset U15 until power-off
 // Stock keeps U15 on for a while after the meter screen: 300000 ticks (0803F5C4, likely ms), then clears reg
 // 0xAA bit 0 from its loop outside the meter (08035A78). No byte is sent to stop it.
@@ -42,6 +44,7 @@ static const uint8_t func_pattern[METER_FUNC_COUNT] = {
     [METER_DCV] = PAT_V,    [METER_ACV] = PAT_V,    [METER_DCMV] = PAT_MV,   [METER_ACMV] = PAT_MV,
     [METER_OHM] = PAT_OHM,  [METER_CONT] = PAT_OHM, [METER_DIODE] = PAT_OHM, [METER_CAP] = PAT_CAP,
     [METER_DCA] = PAT_A,    [METER_ACA] = PAT_A,    [METER_DCMA] = PAT_MA,   [METER_ACMA] = PAT_MA,
+    [METER_FREQ] = PAT_V,
 };
 
 // --- receive (IRQ) -----------------------------------------------------------------------------------------
@@ -117,7 +120,7 @@ static enum { REQ_NONE, REQ_STEP, REQ_AUTO, REQ_MANUAL, REQ_SEEK } request;
 static uint32_t state_ms, mark, holdoff_until, range0_tries, session_seq;
 static uint8_t cur_pattern, steps, last_sent, seek_want;
 static enum meter_func target, resume_func = METER_DCV;
-static bool failed, suspended;
+static bool failed, suspended, freq_sent;
 static struct meter_session session;
 static uint16_t aa;  // reg 0xAA as last written (stock's shadow 2000194C+0x44): bit 0 U15 on, bit 1 function line
 static uint32_t suspended_at, link_since;
@@ -171,6 +174,7 @@ static void begin_switch(void) {
     log_printf("meter: stock case %u for %s", patterns[cur_pattern].stock_case, meter_func_name(target));
     steps = 0;
     failed = false;
+    freq_sent = false;
     mark = frames;
     enter(ST_SETTLE);
 }
@@ -195,6 +199,21 @@ static void settle(uint32_t now) {
     uint8_t fn = meterfmt_func_fn(target);
     if ((raw[0] >> 4) != fn) {
         if (now - state_ms > VERIFY_TIMEOUT_MS) finish(false, "frames show another function");
+        return;
+    }
+    // 05 toggles, so one send per switch, then wait for the frames to show it (frequency needs a gate time)
+    bool want_freq = target == METER_FREQ, is_freq = meterfmt_frame_is_freq(raw);
+    bool sub_ok = meterfmt_frame_sub(raw) == meterfmt_func_sub(target);
+    if (METER_FREQ_ENABLE && want_freq != is_freq && (is_freq || sub_ok)) {
+        if (freq_sent) {
+            if (now - state_ms > VERIFY_TIMEOUT_MS) finish(false, "05 didn't change the reading");
+            return;
+        }
+        send(CMD_FREQ);
+        freq_sent = true;
+        log_printf("meter: sent 05 (%s)", want_freq ? "to frequency" : "back to voltage");
+        mark = seq;
+        enter(ST_SETTLE);
         return;
     }
     if (fn == 0xE || meterfmt_frame_sub(raw) == meterfmt_func_sub(target)) {
@@ -388,11 +407,16 @@ void meter_init(bool start) {
     }
 }
 
+// What the meter screen comes back to: never current, and frequency as AC V (U15 may have been switched off)
+static enum meter_func resume_of(enum meter_func f) {
+    return meterfmt_is_current(f) ? METER_DCV : f == METER_FREQ ? METER_ACV : f;
+}
+
 // Leaving the meter: volts first (never a shunt across the leads while another screen shows), then stop
 // receiving, as stock's :MODe disables the USART1 RX interrupt (0801C3D0). U15 stays on for KEEPALIVE_MS.
 void meter_suspend(void) {
     if (suspended) return;
-    resume_func = meter_is_current(target) ? METER_DCV : target;
+    resume_func = resume_of(target);
     if (state == ST_STARTING) write_aa(aa & ~1U);  // EE not sent yet: off now, so re-entry starts it afresh
     if (target != METER_DCV || cur_pattern != PAT_V) {
         target = METER_DCV;
@@ -429,18 +453,22 @@ bool meter_suspended(void) { return suspended; }
 
 // The stored setting (settings.c): a current function is never taken up again, DC V instead (owner, 2026-11-30)
 void meter_set_resume(enum meter_func f) {
-    if (f >= METER_FUNC_COUNT || meter_is_current(f)) f = METER_DCV;
-    resume_func = f;
+    resume_func = f >= METER_FUNC_COUNT ? METER_DCV : resume_of(f);
 }
 
 enum meter_func meter_saved_func(void) { return suspended ? resume_func : target; }
 
 bool meter_is_current(enum meter_func f) { return meterfmt_is_current(f); }
+bool meter_freq_enabled(void) { return METER_FREQ_ENABLE; }
 
 bool meter_select(enum meter_func f, bool allow_current) {
     if (f >= METER_FUNC_COUNT) return false;
     if (suspended) {  // the screen must show what is selected, current above all
         log_printf("meter: refused %s outside the meter screen", meter_func_name(f));
+        return false;
+    }
+    if (f == METER_FREQ && !METER_FREQ_ENABLE) {
+        log_printf("meter: refused %s, command 05 not enabled in this build", meter_func_name(f));
         return false;
     }
     if (meter_is_current(f) && !allow_current) {
@@ -457,6 +485,10 @@ bool meter_select(enum meter_func f, bool allow_current) {
 
 static bool queue(int req) {
     if (suspended) return false;
+    if (target == METER_FREQ) {  // no range in frequency; U15's reply to 03 or 06 there is unknown
+        log_printf("meter: no range request in %s", meter_func_name(target));
+        return false;
+    }
     if (req == REQ_STEP && (target == METER_DCMV || target == METER_ACMV || target == METER_DCMA ||
                             target == METER_ACMA || target == METER_DIODE || target == METER_CONT)) {
         log_printf("meter: no range step in %s", meter_func_name(target));

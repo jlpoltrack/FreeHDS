@@ -150,7 +150,7 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
     ui_status_t s = {
         .running = v->running, .state = v->state, .timebase = v->timebase, .trig_ch = v->trig_ch,
         .trig_rising = v->trig_rising, .trig_level = v->trig_level, .rate = v->rate, .battery = v->battery,
-        .battery_low = v->battery_low, .usb = v->usb, .gen = v->gen,
+        .battery_low = v->battery_low, .battery_charging = v->battery_charging, .usb = v->usb, .gen = v->gen,
     };
     ui_status_bar(&s);
 

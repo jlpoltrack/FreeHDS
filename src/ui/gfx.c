@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-// Palette chosen for the UI (README "UI toolkit"); C2, C3 and C7 are stock's, as the FPGA layer uses them
+// Palette chosen for the UI (docs/internals.md "UI toolkit"); C2, C3 and C7 are stock's, as the FPGA layer uses them
 const uint16_t gfx_palette[13] = {
     0x0884, 0x1927, 0xFF20, 0x6E3E, 0x228F, 0xE75E, 0x8CD6,
     0x4A69, 0xFC87, 0x4EF0, 0xEA28, 0xA45F, 0xF396,

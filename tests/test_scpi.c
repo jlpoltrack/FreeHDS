@@ -379,11 +379,18 @@ static void test_oscfmt(void) {
     EXPECT_FMT(oscfmt_rate(o, 500000), "500KSa/s");  // stock's strings: capital K (08076020-08076094)
     EXPECT_FMT(oscfmt_rate(o, 50000), "50KSa/s");
     EXPECT_FMT(oscfmt_rate(o, 999), "999Sa/s");
-    EXPECT_FMT(oscfmt_level(o, 1400), "1.40V");  // header "Level" as stock
-    EXPECT_FMT(oscfmt_level(o, 480), "480mV");
-    EXPECT_FMT(oscfmt_level(o, 248), "248mV");
-    EXPECT_FMT(oscfmt_level(o, -1250), "-1.25V");
-    EXPECT_FMT(oscfmt_level(o, 0), "0mV");
+    // :TRIGger:SINGle:EDGe:LEVel? and the header's "Level" as stock replies (emulated, 2026-11-30): three
+    // significant digits from microvolts, none after the point from 100 units
+    static const struct { long long uv; const char *text; } levels[] = {
+        {1400000, "1.40V"}, {480000, "480mV"}, {248000, "248mV"}, {-1250000, "-1.25V"}, {0, "0.00mV"},
+        {400, "0.40mV"}, {800, "0.80mV"}, {2800, "2.80mV"}, {8800, "8.80mV"}, {9600, "9.60mV"}, {10000, "10.0mV"},
+        {10400, "10.4mV"}, {20000, "20.0mV"}, {80000, "80.0mV"}, {96000, "96.0mV"}, {400000, "400mV"},
+        {800000, "800mV"}, {900000, "900mV"}, {2000000, "2.00V"}, {2800000, "2.80V"}, {3200000, "3.20V"},
+        {12000000, "12.0V"}, {36000000, "36.0V"}, {40000000, "40.0V"}, {-2800, "-2.80mV"},
+    };
+    for (unsigned i = 0; i < sizeof levels / sizeof levels[0]; i++) {
+        EXPECT_FMT(oscfmt_level(o, levels[i].uv), levels[i].text);
+    }
 
     double v;
     CHECK(oscfmt_parse("200us", "s", &v) && v == 200 * 1e-6);
@@ -420,7 +427,7 @@ static void test_oscfmt(void) {
     struct oscfmt_head h = {
         .timebase = "20us", .rate_hz = 25000000, .run = "AUTo",
         .ch = {{true, "200mV", -75, 1}, {false, "100mV", -50, 0}},
-        .trig_mv = 1400, .trig_source = 1, .sweep = "AUTo", .idn = "owon_v1.2", .model = "HDS2-25-2S_1",
+        .trig_uv = 1400000, .trig_source = 1, .sweep = "AUTo", .idn = "owon_v1.2", .model = "HDS2-25-2S_1",
     };
     EXPECT_FMT(oscfmt_head(o, &h), stock);
     h.hoffset = -50;  // columns, 25 per division: stock's header (protocol.md: +1 div gives 25)
@@ -449,7 +456,7 @@ static void test_oscfmt(void) {
     CHECK(tiny.overflow);  // the caller reports it instead of sending a cut header
 }
 
-// Stock's replies in emulation (Tools-Bench fpgasweep.py --set) with these register answers at 1 ms/div, 1 V/div
+// Stock's replies in emulation (tools/re/fpgasweep.py --set) with these register answers at 1 ms/div, 1 V/div
 static void test_measure(void) {
     struct scope_meas m = {
         .on = true, .max = 0x30, .min = -16, .vamp = 0x20, .avg_sum = 6000, .rms_sum = 24000,
@@ -493,6 +500,48 @@ static void test_measure(void) {
     m.mv = 10000;
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_MAX, &m), "1.9200e+01");
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_PKPK, &m), "2.5600e+01");
+    // 40 MHz at 20 ns/div, read on the scope: periods 17 and span 526 are in interpolated samples (250 MS/s x 5);
+    // plain 250 MS/s gave 8.08 MHz. The same pair flickered as 9 / 526.
+    struct scope_meas fast = {.on = true, .max = 19, .min = -22, .mv = 500, .periods = 17, .span = 526,
+                              .rate_hz = 1.25e9, .values = 300};
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &fast), " 4.0400e+07");
+    fast.periods = 9;  // the flicker: 4.3 MHz at 1.25 GS/s is no frequency anyone sent; the screen's period decides
+    fast.scr_hz = 39.99e6;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &fast), " 3.9990e+07");
+    fast.periods = 2;  // 5 ns/div: 2 periods in 250 samples at 5 GS/s
+    fast.span = 250;
+    fast.rate_hz = 5e9;
+    fast.scr_hz = 0;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &fast), " 4.0000e+07");
+    fast.scr_hz = 40.6e6;  // within 15 %: the counter's value stands
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &fast), " 4.0000e+07");
+    fast.periods = 0;  // no counter value: the screen's
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_PERIOD, &fast), " 2.4630e+04");
+    // 30 MHz, the front end's reach: 5 us/div at 125 MS/s (1800 periods, span 7500), 200 ns/div at 250 MS/s where the
+    // counter's pair flickers and the screen's period decides (4.17 columns)
+    struct scope_meas f30 = {.on = true, .max = 20, .min = -20, .mv = 500, .periods = 1800, .span = 7500,
+                             .rate_hz = 125e6, .values = 600};
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &f30), " 3.0000e+07");
+    f30.rate_hz = 250e6;
+    f30.periods = 72;
+    f30.span = 600;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &f30), " 3.0000e+07");
+    f30.periods = 36;  // the flicker: 15 MHz
+    f30.scr_hz = 30.04e6;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &f30), " 3.0040e+07");
+    // 62.5 MS/s (10 us/div) is under three samples a period at 30 MHz: stock's cap, widened to the front end's 35 MHz
+    struct scope_meas slow = {.on = true, .max = 20, .min = -20, .mv = 500, .periods = 3600, .span = 7500,
+                              .rate_hz = 62.5e6, .values = 600};
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &slow), " 3.0000e+07");
+    slow.span = 7000;  // 33.5 MHz
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &slow), " 3.2140e+07");
+    slow.span = 6000;  // 39 MHz: past the cap and a third of the rate
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &slow), "  ?");
+    fast.rate_hz = 500000;  // 60 MHz claimed at 500 kS/s is above a third of the rate and stock's 30 MHz
+    fast.scr_hz = 0;
+    fast.periods = 120;
+    fast.span = 1;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &fast), "  ?");
     struct scope_meas zero = {.on = true, .mv = 1000, .rate_hz = 500000, .values = 600};
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_PKPK, &zero), "0.0000e+00");
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_RMS, &zero), "0.0000e+00");

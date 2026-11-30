@@ -1,5 +1,5 @@
-// Stage 0, the page Owon's bootloader jumps to (README "Loader"). It is never updated: no USB, no flash writes,
-// no peripherals beyond the power hold. It picks the loader slot to start (slots.c), else the main image.
+// Stage 0, the page Owon's bootloader jumps to (docs/loader-and-updates.md). It is never updated: no USB, no
+// flash writes, no peripherals beyond the power hold. It picks the loader slot to start (slots.c), else the main image.
 // Mailbox and RAM above the stack are left alone for whoever it starts.
 #include <stdint.h>
 

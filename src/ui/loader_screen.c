@@ -51,8 +51,8 @@ void ui_loader_screen(const ui_loader_view_t *v) {
         gfx_text_box(0, GFX_H / 2 + UI_PROGRESS_H / 2 + 10, GFX_W, 14, "Do not switch off", &font_small, UI_MUTED, GFX_CENTRE);
         break;
     }
-    case UI_LOADER_DONE:
-        ui_msgbox("Update done", "Image committed.\nStarting it.", UI_GREEN);
+    case UI_LOADER_DONE:  // the same box at 100 %: a separate screen only flashed before the image started
+        ui_progress_box("Updating", 1000, "Update done, rebooting");
         break;
     case UI_LOADER_FAILED: {
         char text[64] = "";

@@ -1,0 +1,98 @@
+# Development
+
+Building, testing, tools and the source layout. Rules (what may be written where, what must stay identical) are in
+[AGENTS.md](../AGENTS.md).
+
+## Build
+
+Needs CMake 3.25+ and `arm-none-eabi-gcc` (Homebrew cask `gcc-arm-embedded`). CMake downloads ARM's CMSIS 5.9.0 Core
+headers into `third_party/` (each file checked against its SHA-256). The microcontroller's registers are defined in
+`src/gd32f303.h`, written from GigaDevice's GD32F30x User Manual; no GigaDevice library code is used.
+
+    cmake -S . -B build
+    cmake --build build        # build/app.bin (main image), stage0.bin, loader_a.bin, loader_b.bin, install.bin
+    cmake -S . -B build -DLOADER_VERSION=7 && cmake --build build   # a loader version other than layout.h's default (hardware tests)
+    cmake -S . -B build-meter -DBOOT_MODE=MODE_METER && cmake --build build-meter   # boots into the meter
+
+Two features are on by default and can be compiled out: `-DMETER_FREQ=OFF` (U15 command `05`, frequency on AC V)
+and `-DBATTERY_PB0=OFF` (PB0 as the charger input, charging bolt and offset). Both were checked on the scope on
+2026-11-30.
+
+Our code builds with `-Wall -Wextra -Werror`. `tools/build_hashes.sh` does a clean build and prints the SHA-256 of
+each image: run it on a `git archive HEAD` copy and on the working tree after a refactor, and the hashes must match.
+
+## Tests
+
+    cmake -S tests -B build-host && cmake --build build-host && ctest --test-dir build-host   # host tests, no ARM
+
+The host tests are their own CMake project for the host compiler; the `tests/` row of the layout table below lists
+what each covers. They must also build warning-free with GCC, as CI does on Linux:
+`cmake -S tests -B <dir> -DCMAKE_C_COMPILER=/opt/homebrew/bin/gcc-16`. Some tests skip without the stock flash dump in
+`out/firmware/` (`test_cal`, the trigger-delay part of `test_timebase`, the `scope_vdiv_*` ones), and the `layout` test skips without
+Tools-Bench beside this repo.
+
+## Tools
+
+| Tool | Does |
+|---|---|
+| `tools/build_hashes.sh` | Clean build, SHA-256 of each image |
+| `tools/scope_boot_check.py` | Host run of `scope_init()` against stock's boot log (needs `out/firmware/swd-boot.log`); must report 0 differences |
+| `tools/regtrace.py` | Emulates an image and lists or compares its peripheral and FPGA writes: `uv run --no-project --with unicorn --with pyelftools tools/regtrace.py old.elf build/app.elf` |
+| `tools/check_layout.py` | The linker scripts, `tools/re/mcuflash.py` and Tools-Bench's `oscupdate.py` against `layout.h` (ctest `layout`) |
+| `tools/mkinstall.py`, `mkslots.py`, `oslayout.py` | `build/install.bin`, the loader blobs the main image carries, and the layout reader they share |
+| `tools/gen_cal_cases.py`, `gen_hpos_cases.py`, `gen_vdiv_cases.py` | Write `tests/cal_cases.h`, `tests/hpos_cases.h` and `tests/vdiv_cases.h` from the stock emulator (the second takes ten minutes, the third eight) |
+| `tools/ui_fonts.py` | Writes `src/ui/fonts.c`: `tools/ui_fonts.py <folder with 6x10.bdf and 7x13B.bdf>` |
+| `tools/re/` | Stock-firmware analysis, the emulator and the SWD tools (see the layout table) |
+
+## UI previews
+
+The host build renders mock screens to PNG (needs zlib), with a made-up FPGA layer under pixel value 0. Look at them
+before committing a UI change:
+
+    build-host/ui_preview build-host/ui-preview 2     # after the host build above; the number is the scale
+
+## Flashing and debugging
+
+Day to day, over USB or BLE through the loader (no probe), from Tools-Bench `hds25s/` with its venv, scope on:
+
+    python tools/oscupdate.py ../../Hardware-OpenScopemeter/build/app.bin           # USB, about 4 s
+    python tools/oscupdate.py --ble ../../Hardware-OpenScopemeter/build/app.bin     # no cable, through the BLE bridge
+    python tools/oscm.py status|log [-f]|shot|key 5|fpga 49 [value]                 # debug commands (scpi.md)
+    python tools/blelog.py                                                          # the log over BLE, to out/blelog/
+
+First install, a layout change (stage 0, slot sizes) and restore need the debugprobe on the MCU's SWD pads, from this
+repo's root:
+
+    tools/re/mcuflash.py write-app build/install.bin
+    tools/re/mcuflash.py restore-app out/firmware/gd32f303-flash-a.bin --force      # back to stock
+    tools/re/swdlog.py                                                              # the log over SWD with the case open, to out/swdlog/
+
+Prefer USB to SWD (AGENTS.md). The status block (`main.c` `struct status`, pinned at `0x20000004`) can be read over
+SWD or with `:DEBug:STATus?` ([internals.md](internals.md#status-block)).
+
+### Debug log
+
+`log_printf()` (`src/log.c`) keeps lines in a 2 KiB buffer and sends them on USART0 (the internal 3-pin header, 115200
+8N1) only when asked with `LOG?`, because the ESP32-C3 BLE bridge on that header sleeps between commands.
+`python tools/blelog.py` (Tools-Bench `hds25s/`) polls it over BLE, prints each line with the time and saves it to
+`out/blelog/`. Reply format: the buffered lines (`<uptime ms> <text>\r\n`), then `LOG END <bytes> <dropped lines>\r\n`.
+The log records every meter function change, every byte sent to U15 and, once a second, the raw meter frame with its
+decoded value.
+
+## Source layout
+
+| Path | Contents |
+|---|---|
+| `src/` | Firmware: `gd32f303.h` (our register definitions, IRQ numbers, CMSIS setup), `hw.c` (GPIO, USART and clock-query drivers), `startup.c` (vector table, reset), `board.c` (power, watchdog, tick), `fpga.c`, `lcd.c`, `keys.c`, `log.c` (debug log ring, hardware-free), `uart_scpi.c` (SCPI over USART0 for BLE: line ring, replies, base64 for binary ones, `LOG?`; hardware-free), `uart_link.c` (USART0 interrupt and pins), `line_rx.c` (the line ring, shared with the loader's `update.c`), `battery.c` (PC5 on ADC0 as the bootloader sets it up, averaged, mV and percent), `meter.c` (meter chip U15 on USART1, input-path lines), `meterfmt.c` (frame decoding, range labels, hold/relative/statistics, hardware-free), `meter_scpi.c` (stock's `:DMM` commands), `meter_ui.c` (the meter screen on the UI toolkit, and keys), `scope_ui.c` (the scope screen, keys and menus on the UI toolkit), `scope_keys.c` (F1-F4 modes, what the arrows do in each, the cursor lines and the holds, hardware-free over `scope.c`), `keyev.c` (press, hold, repeat, release and injected presses from the polled key number, key names, hardware-free), `autoset.c` (Auto Setup state machine over `scope.c`'s measurements, hardware-free), `screenfreq.c` (the period of the screen's trace in columns, hardware-free), `scope.c` (FPGA scope setup, trigger, CH2, measurement reads), `cal.c` (stock's calibration formulas from the unit's record, hardware-free), `timebase.c` (stock's 35 timebases and their acquisition window, and the horizontal position's formulas: pre/post counts, limits, stopped pan; hardware-free), `gen.c` (generator), `usb.c` (USB device, own stack), `scpi.c` (SCPI parser, hardware-free), `oscfmt.c` (stock's scope reply formats, hardware-free), `osc_scpi.c` (stock's scope commands on `scope.c`), `deepread.c` (stock's whole-record read), `decode_scpi.c` (our deep-memory and decode commands, results for the screen), `modes.c` (the three screens and the switch between them), `gen_ui.c` (generator screen and keys), `debug_scpi.c` (`:KEY`, `:SYSTem:KEY`, `:DEBug:*` over USB: `scpi.md` "Debug commands"), `settings.c` (settings kept over power-off: collect, check, apply, lazy write; `user-guide.md` "Settings kept over power-off"), `settings_log.c` (their record log over two flash pages, hardware-free), `powermgr.c` (brightness, dim, auto-off, low battery: `user-guide.md` "Power and battery"), `main.c` (boot, loop, status block) |
+| `src/loader/`, `layout.h`, `flash.c`, `flash_policy.c`, `crc32.c`, `handoff.c` | The resident loader (`loader.c`, its own image linked once per slot, with `update.c`: the update commands and the USART0 line receiver, hardware-free, and its screen `ui/loader_screen.c`; sharing `startup.c`, `board.c`, `hw.c`, `keys.c`, `usb.c`, `scpi.c`, `lcd.c`, `fpga.c`, `ui/gfx.c`, `ui/widgets.c`; `log_stub.c` swallows `lcd.c`'s log lines); the shared flash/RAM layout (the single source: linker scripts and tools read it); FMC page erase and program, with a range per image decided in `flash_policy.c` (`FLASH_FOR_LOADER`: main image and commit pages; `FLASH_FOR_APP`: settings pages and the one armed loader slot); zlib's CRC-32 (host-tested); the jump between stage 0, loader and main image |
+| `src/stage0/`, `slots.c`, `loader_update.c`, `loader_mgr.c`, `loader_blobs.h` | Stage 0 (`stage0.c`: power hold, slot choice, jump; never updated) with `slots.c` (slot validity and the boot choice, shared and hardware-free); the main image's loader updater (`loader_update.c`: the write order, hardware-free; `loader_mgr.c`: when it runs, the `:SYSTem:LOADer:UPDate`/`SLOTs?`/`:DEBug:LOADer:CUT` commands) and the loader it carries (`loader_blobs.c`, generated by `tools/mkslots.py`) |
+| `src/ui/` | UI toolkit, hardware-free (`internals.md` "UI toolkit"): `gfx.c` (drawing, clipping, palette, dirty rows), `fonts.c` (generated), `widgets.c`, `menu.c` (menu engine), `menu_scope.c` (scope settings tables), `scope_screen.c` (the scope screen from a view struct), `meter_screen.c` (the meter's), `gen_screen.c` (generator screen) |
+| `src/decode/` | Serial decoders, hardware-free: `decode.c` (thresholding, results, screen columns), `uart.c`, `i2c.c`, `spi.c` |
+| `tests/` | Host unit tests, their own CMake project for the host compiler: `test_scpi.c` (also covers `oscfmt.c`), `test_cal.c` (`cal.c` against `tools/re/calformulas.py`: fixed cases plus `cal_cases.h`; skipped without the flash dump in `out/firmware/`); `test_mcuflash.py` (what `tools/re/mcuflash.py write-app` accepts, no probe); `test_meter.c` (`meterfmt.c`, and `meter_scpi.c` on a fake meter); `test_timebase.c` (`timebase.c` against stock's emulated sweep, the menu's list, `cal.c`'s trigger delay per timebase with the dump, and the horizontal position against `hpos_cases.h`: emulated stock writes, generated by `tools/gen_hpos_cases.py`); `test_scope_vdiv.c` (`scope.c`'s V/div ladder, attenuator relay pulse and trigger levels against `vdiv_cases.h`, stock emulated by `tools/gen_vdiv_cases.py`: all ordered range pairs, one and two channels; needs the flash dump; one process per scenario); `test_scope_hoff.c` (`scope.c`'s horizontal position on a fake FPGA: running, time kept over timebase changes, roll, stopped pan); `test_scope_keys.c` (`scope_keys.c` on the same fake: modes, arrows, repeat steps, cycling, cursor lines, holds, probe); `test_keyev.c` (`keyev.c`: timings, a missed scan, key changes, injection, names); `test_autoset.c` (`autoset.c` on `scope.c` with a fake FPGA that reports a synthetic signal, aliasing and screen readout included: ranges, survey of fast signals, timebase ladder, no signal, cancel, bounds); `test_screenfreq.c` (`screenfreq.c`: the screen's period on synthetic sines); `test_scope_screen.c` (`scope.c`'s screen readout as pairs at 100 ns/div, the counter's rate and the screen frequency at 5-100 ns, the window start); `test_ui.c` (also the menus' jump rows and the progress bar); `test_decode.c` (decoders on synthetic records from `synth.h`), `test_deepread.c` (on a fake FPGA, `fake_fpga.h`), `test_decode_scpi.c`; `test_settings_log.c` (`settings_log.c` on a fake flash, power cut at every step); `test_scope_trig.c` (`scope.c`'s trigger coupling on a fake FPGA, `fake_scope_env.h`, against stock's emulated writes); `test_slots.c` (stage 0's slot choice: every kind of damage, every header bit), `test_loader_update.c` (`loader_update.c` with a power cut at every step, and the flash ranges it may touch), `test_loader_mgr.c` (`loader_mgr.c`: delay, quiet, battery, the cut hook, the commands), `test_flash_policy.c` (every page against each image's range), `test_mkinstall.py` and `test_install_image.c` (`mkinstall.py`'s layout, read back by `slots.c`), `test_update.c` (the loader's `update.c` on a fake flash: the DATA forms and base64 PUT windows, damaged, lost and repeated lines, the line receiver's ring, erase timing), `test_uart_scpi.c` (`uart_scpi.c` on a fake UART: line ring, long and dropped lines, replies through a slowly drained TX ring, base64 of block and streamed replies, `LOG?` and interleaved lines, keys, the loader request); `ui_preview.c` renders mock screens to PNG (`build-host/ui-preview/`) |
+| `ld/app.ld.in`, `ld/loader.ld.in`, `ld/stage0.ld.in` | Linker scripts, preprocessed with `layout.h` by CMake (no addresses of their own): the main image at `0x08025000` (up to `0x0807B800`: settings pages, then the commit page), the loader once per slot (`LOADER_SLOT`, 46 KB image, tag at `0x100`) and stage 0 (one page); all keep the top 16 bytes of RAM (mailbox) and the images with RAM assert a 2 KB stack reservation |
+| `cmake/` | arm-none-eabi toolchain file |
+| `third_party/` | ARM CMSIS 5.9.0 Core headers (`core_cm4.h` and the four it includes) and their licence, downloaded by CMake from ARM's repository, each file pinned by SHA-256 (git-ignored) |
+| `tools/` | `oslayout.py` (reads `layout.h` for the tools), `mkinstall.py` (`build/install.bin`: stage 0, both loader slots with headers, main image, commit record), `mkslots.py` (the loader blobs the main image carries), `check_layout.py` (linker scripts, `tools/re/mcuflash.py` and Tools-Bench's `oscupdate.py` against `layout.h`), `build_hashes.sh`, `scope_boot_check.py` (host run of `scope_init()` against stock's boot log), `regtrace.py` (emulates an image and lists or compares its peripheral and FPGA writes), `gen_cal_cases.py` (writes `tests/cal_cases.h` from `tools/re/calformulas.py`), `gen_hpos_cases.py` (writes `tests/hpos_cases.h` from `tools/re/fpgaemu.py`, ten minutes), `gen_vdiv_cases.py` (writes `tests/vdiv_cases.h`, eight minutes), `ui_fonts.py` (writes `src/ui/fonts.c`) |
+| `tools/re/` | Reverse engineering and SWD (from Tools-Bench, 2026-11-30): stock-firmware analysis `fwdis.py`, `fwfuncs.py`, `fwscan.py`, `fwscpi.py`, `fpgaxref.py`; the stock-app emulator `fpgaemu.py` (with `fpgamodel.py`, `fpgasweep.py`, `fpgacaldep.py`); `calformulas.py` (stock's calibration formulas); over SWD (OpenOCD, debugprobe): `meterlink.py` (`Ocd`, the meter-chip log and key presses), `fpglog.py` (stock's FPGA writes), `fpgashot.py` (screen read-back), `lcdtest.py`, `gentest.py` (generator), `swdlog.py` (our log ring), `spiflash.py` (+ `spi_xfer.S`: SPI flash backups), `mcuflash.py` (the only MCU flash writer); `fpgalog.py` and `meterlink.py` import Tools-Bench `hds25s.py` only for stock's SCPI |
+| `docs/` | `user-guide.md`, `scpi.md`, `loader-and-updates.md`, `internals.md`, `development.md` (this file); `plan-open-firmware.md` (historical), `install-recovery.md` (loader design, section 6 as built), `ui-openosc-compare.md`, `feature-wishlist.md`, `todo.md`; `re/` records of the stock firmware (`firmware-analysis.md`, `fpga-registers.md`, `fpga-own-design.md`, `bringup-notes.md`, `meter-chip-candidates.md`, `horizontal-position.md`); `hardware/` teardown, debug access, photos, backups' hashes |
+| `out/` | Git-ignored: `out/firmware/` the stock dumps and emulator logs (copies; the originals are Tools-Bench `hds25s/out/firmware/`), `out/swdlog/`, `out/screens/` |

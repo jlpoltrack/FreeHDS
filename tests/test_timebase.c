@@ -1,5 +1,5 @@
-// Host test of src/timebase.c against stock's register writes per timebase (Tools-Bench
-// out/firmware/sweep-timebase.txt, emulated, CH1 only, 8K), its names and rate strings, and the menu's list;
+// Host test of src/timebase.c against stock's register writes per timebase
+// (out/firmware/sweep-timebase.txt, emulated, CH1 only, 8K), its names and rate strings, and the menu's list;
 // and the horizontal position (running 15/17, limits, stopped pan) against hpos_cases.h (emulated too).
 #include <stdio.h>
 #include <string.h>
@@ -267,7 +267,7 @@ int main(int argc, char **argv) {
     test_two_channels();
     test_rate_strings();
     test_menu();
-    const char *path = argc > 1 ? argv[1] : BENCH_FLASH;
+    const char *path = argc > 1 ? argv[1] : FLASH_DUMP;
     test_tdelay(path);
     static uint8_t rec[CAL_REC_LEN];
     FILE *f = fopen(path, "rb");

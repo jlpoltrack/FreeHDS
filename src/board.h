@@ -1,4 +1,4 @@
-// HDS25S board (HDS200-MAIN-V3.3.2): pins and board-level control. Evidence: Tools-Bench hds25s/docs/.
+// HDS25S board (HDS200-MAIN-V3.3.2): pins and board-level control. Evidence: docs/re/ and docs/hardware/.
 #ifndef BOARD_H
 #define BOARD_H
 
@@ -24,5 +24,6 @@ void board_run_led(bool running);
 void board_watchdog_feed(void);
 void board_tick_start(void);
 uint32_t board_millis(void);
+void board_idle(void);
 
 #endif

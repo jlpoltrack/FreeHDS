@@ -24,21 +24,12 @@ int sk_probe_idx(const struct scope_channel *c) { return c->probe >= 100 ? 2 : c
 const char *sk_vdiv_name(const struct scope_channel *c) { return ui_vdiv_names[c->range + 3 * sk_probe_idx(c)]; }
 long sk_tip_mv(const struct scope_channel *c) { return (long)scope_range_mv(c->range) * c->probe; }
 
-// One step; from an unsettable range (CH2's boot 100 mV) any step lands on the lowest settable one
+// A step to range `want` (0 = 10 mV ... 9 = 10 V); false if it is off the ladder, so the range did not change
 bool sk_range_to(int ch, int want) {
     struct scope_channel c;
     scope_channel(ch, &c);
     int old = c.range;
-    if (scope_range_settable(want)) {
-        scope_set_range_ch(ch, want);
-    } else if (!scope_range_settable(c.range)) {
-        for (int r = 0; r < (int)scope_range_count(); r++) {
-            if (scope_range_settable(r)) {
-                scope_set_range_ch(ch, r);
-                break;
-            }
-        }
-    }
+    if (scope_range_settable(want)) scope_set_range_ch(ch, want);
     scope_channel(ch, &c);
     return c.range != old;
 }
@@ -159,13 +150,14 @@ static void level_key(int key, unsigned rep, char *t, size_t n) {
     scope_trigger(&tr);
     scope_channel(tr.source, &src);
     unsigned mult = sk_step(rep) > LEVEL_MULT_MAX ? LEVEL_MULT_MAX : sk_step(rep);
-    long step = sk_tip_mv(&src) * LEVEL_STEP / COUNTS_PER_DIV * (long)mult;
+    long long step = (long long)sk_tip_mv(&src) * 1000 * LEVEL_STEP / COUNTS_PER_DIV * (long long)mult;  // uV
     if (step < 1) step = 1;
     // to the next multiple of the step, so levels stay on 0, 200 mV, 400 mV... (owner, 2026-11-30)
-    long v = tr.level_mv, k = v >= 0 ? v / step : -((-v + step - 1) / step);  // floor(v / step)
-    long next = key == KEY_UP ? (k + 1) * step : (v == k * step ? (k - 1) * step : k * step);
-    scope_set_trigger_mv((int)next);
-    cat(t, n, "Trigger level ", ui_fmt_si_short(buf, scope_trigger_mv() * 1e-3, "V"), 0);
+    long long v = tr.level_uv, k = v >= 0 ? v / step : -((-v + step - 1) / step);  // floor(v / step)
+    long long next = key == KEY_UP ? (k + 1) * step : (v == k * step ? (k - 1) * step : k * step);
+    scope_set_trigger_uv(next);
+    scope_trigger(&tr);
+    cat(t, n, "Trigger level ", ui_fmt_si_short(buf, (double)tr.level_uv * 1e-6, "V"), 0);
 }
 
 static void scale_key(int key, char *t, size_t n) {
@@ -173,17 +165,9 @@ static void scale_key(int key, char *t, size_t n) {
     scope_channel(sel, &c);
     char ch[5] = {'C', 'H', (char)('0' + sel), ' ', 0};
     if (key == KEY_UP || key == KEY_DOWN) {
-        if (sk_range_to(sel, c.range + (key == KEY_UP ? 1 : -1))) {
-            scope_channel(sel, &c);
-            cat(t, n, ch, sk_vdiv_name(&c), 0);
-        } else {  // the settable ranges, 500 mV-10 V at the BNC, as the probe shows them
-            int p = 3 * sk_probe_idx(&c);
-            char lo[24];
-            cat(lo, sizeof lo, ui_vdiv_names[5 + p], "-", ui_vdiv_names[9 + p]);
-            char head[16];
-            cat(head, sizeof head, ch, "V/div: ", 0);
-            cat(t, n, head, lo, 0);
-        }
+        bool ok = sk_range_to(sel, c.range + (key == KEY_UP ? 1 : -1));
+        scope_channel(sel, &c);
+        cat(t, n, ch, sk_vdiv_name(&c), ok ? "" : ", limit");
         return;
     }
     struct scope_info si;
@@ -316,8 +300,8 @@ static bool level_midpoint(void) {
     }
     scope_measure(tr.source, &m);
     if (!m.on || !oscfmt_measure_value(OSCFMT_MAX, &m, &hi, &f) || !oscfmt_measure_value(OSCFMT_MIN, &m, &lo, &f)) return false;
-    double mid = (hi + lo) / 2 * 1000;
-    scope_set_trigger_mv((int)(mid < 0 ? mid - 0.5 : mid + 0.5));
+    double mid = (hi + lo) / 2 * 1e6;
+    scope_set_trigger_uv((int64_t)(mid < 0 ? mid - 0.5 : mid + 0.5));
     return true;
 }
 

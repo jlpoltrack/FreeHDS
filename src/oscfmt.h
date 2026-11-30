@@ -22,7 +22,7 @@ struct oscfmt_head {
     int hoffset;           // horizontal position in columns, 25 per division
     const char *run;  // "AUTo", "TRIG", "STOP", "READy"
     struct oscfmt_chan ch[2];
-    long trig_mv;
+    long long trig_uv;    // level at the probe tip, microvolts
     int trig_source;      // 1 or 2
     bool trig_falling;
     bool trig_ac;         // trigger coupling: "AC", else "DC"
@@ -46,7 +46,7 @@ void oscfmt_head(scpi_out_t *out, const struct oscfmt_head *h);
 void oscfmt_fixed2(scpi_out_t *out, long hundredths);  // -300 -> "-3.00" (stock's offsets in divisions)
 // Stock's rate strings (08075F70-0807611C): "25MSa/s", "62.5MSa/s", "500KSa/s", "0.025Sa/s"; 3 decimals at most
 void oscfmt_rate(scpi_out_t *out, double sa_s);
-void oscfmt_level(scpi_out_t *out, long mv);          // "480mV", "1.40V"
+void oscfmt_level(scpi_out_t *out, long long uv);     // microvolts as stock's text: "2.80mV", "480mV", "1.40V"
 // A number with an optional SI prefix (n u µ m k) and unit, any case: "200us", "0.5", "500 mV" -> base units
 bool oscfmt_parse(const char *tok, const char *unit, double *v);
 long oscfmt_round(double v);

@@ -200,16 +200,18 @@ static int s_trig_edge(const scpi_req_t *req) {
 
 static int q_trig_level(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
-    oscfmt_level(out, scope_trigger_mv());
+    struct scope_trigger t;
+    scope_trigger(&t);
+    oscfmt_level(out, t.level_uv);
     return SCPI_OK;
 }
 
 static int s_trig_level(const scpi_req_t *req) {
     double v;
     if (!oscfmt_parse(req->params, "V", &v)) return SCPI_ERR_DATA_TYPE;
-    long mv = oscfmt_round(v * 1e3);
-    if (mv < -10000000 || mv > 10000000) return SCPI_ERR_ILLEGAL_VALUE;  // at the probe tip, up to 100X
-    scope_set_trigger_mv((int)mv);
+    double uv = v * 1e6;
+    if (!(uv >= -1e10 && uv <= 1e10)) return SCPI_ERR_ILLEGAL_VALUE;  // 10 kV at the probe tip, up to 100X; NaN too
+    scope_set_trigger_uv((int64_t)(uv < 0 ? uv - 0.5 : uv + 0.5));
     return SCPI_OK;
 }
 
@@ -278,7 +280,7 @@ static int q_head(const scpi_req_t *req, scpi_out_t *out) {
         .run = run_status(),
         .ch = {{c1.on, scope_range_name(c1.range), c1.pos, c1.probe},
                {c2.on, scope_range_name(c2.range), c2.pos, c2.probe}},
-        .trig_mv = t.level_mv,
+        .trig_uv = t.level_uv,
         .trig_source = t.source,
         .trig_falling = t.falling,
         .trig_ac = t.ac,

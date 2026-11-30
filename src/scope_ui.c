@@ -88,9 +88,9 @@ static int meas_row(uint16_t id) {
 // ---- channels ----
 
 static int level_counts(const struct scope_trigger *t, const struct scope_channel *src) {
-    long mv = sk_tip_mv(src);
-    long n = (long)t->level_mv * COUNTS_PER_DIV;
-    return (int)((n + (n < 0 ? -mv / 2 : mv / 2)) / mv);
+    long long uv = sk_tip_mv(src) * 1000LL;  // a division, in microvolts
+    long long n = t->level_uv * COUNTS_PER_DIV;
+    return (int)((n + (n < 0 ? -uv / 2 : uv / 2)) / uv);
 }
 
 // ---- toasts ----
@@ -104,7 +104,7 @@ static void toast(const char *a, const char *b, uint32_t now) {
     force = true;
 }
 
-static const char *level_text(char *buf, int mv) { return ui_fmt_si_short(buf, mv * 1e-3, "V"); }
+static const char *level_text(char *buf, int64_t uv) { return ui_fmt_si_short(buf, (double)uv * 1e-6, "V"); }
 
 // ---- menu ops ----
 
@@ -192,7 +192,7 @@ static void op_set(uint16_t id, int32_t v) {
     case UI_GEN_SHAPE:
         if (v >= GEN_SINE && v <= GEN_PULSE) gen_shape((enum gen_shape)v);  // turns the output on, as stock
         break;
-    case UI_GEN_FREQ: gen_set_freq((double)v); break;
+    case UI_GEN_FREQ: gen_set_freq(gen_freq_clamp((double)v)); break;
     case UI_GEN_AMP: gen_set_amplitude(v); break;
     case UI_GEN_OFFSET: gen_set_offset(v); break;
     case UI_DEC_PROTO: decode_set_proto((enum decode_proto)v); last_decode = 0; break;
@@ -358,7 +358,7 @@ static void fill(ui_scope_view_t *v) {
     ui_fmt_si_short(v->rate, scope_timebase_rate_hz(scope_timebase_applied()), "S/s");
     v->trig_ch = t.source;
     v->trig_rising = !t.falling;
-    level_text(v->trig_level, t.level_mv);
+    level_text(v->trig_level, t.level_uv);
     const struct scope_channel *src = &c[t.source == 2 ? 1 : 0];
     v->trig_y = (int16_t)(level_counts(&t, src) + src->pos);
     int32_t hs = scope_hoff_shown();  // columns = pixels: the trigger point is that far left of the centre
@@ -366,6 +366,7 @@ static void fill(ui_scope_view_t *v) {
     v->trig_hidden = scope_hoff_rolling();
     v->battery = battery_percent();
     v->battery_low = powermgr_battery_low();
+    v->battery_charging = battery_charging();
     v->usb = usb_configured();
     v->gen = gen_is_on();
     for (int i = 0; i < 2; i++) {

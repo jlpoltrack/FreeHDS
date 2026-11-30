@@ -81,11 +81,11 @@ static void copy(char *dst, size_t n, const char *src) {
 
 // Status-bar tag and function-row title per enum meter_func
 static const char *const tags[METER_FUNC_COUNT] = {
-    "DC V", "AC V", "DC mV", "AC mV", UI_OHM, "CONT", "DIODE", "CAP", "DC A", "AC A", "DC mA", "AC mA",
+    "DC V", "AC V", "DC mV", "AC mV", UI_OHM, "CONT", "DIODE", "CAP", "DC A", "AC A", "DC mA", "AC mA", "AC Hz",
 };
 static const char *const titles[METER_FUNC_COUNT] = {
     "DC voltage", "AC voltage", "DC millivolts", "AC millivolts", "Resistance", "Continuity", "Diode test",
-    "Capacitance", "DC, 10 A input", "AC, 10 A input", "DC, mA input", "AC, mA input",
+    "Capacitance", "DC, 10 A input", "AC, 10 A input", "DC, mA input", "AC, mA input", "AC frequency",
 };
 
 static void eng(char *out, size_t n, double v, enum meter_base base) {
@@ -107,9 +107,9 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     bool tf = t < METER_FUNC_COUNT;
     copy(v->func, sizeof v->func, tf ? tags[t] : "?");
     v->title = tf ? titles[t] : "";
-    static const enum meter_func groups[][3] = {  // each soft key's cycle (on_key), shown whole
+    const enum meter_func groups[][3] = {  // each soft key's cycle (on_key), shown whole
         {METER_DCV, METER_DCMV, METER_FUNC_COUNT},
-        {METER_ACV, METER_ACMV, METER_FUNC_COUNT},
+        {METER_ACV, METER_ACMV, meter_freq_enabled() ? METER_FREQ : METER_FUNC_COUNT},
         {METER_OHM, METER_CONT, METER_DIODE},
     };
     for (unsigned g = 0; g < sizeof groups / sizeof groups[0] && !v->group_n; g++) {
@@ -139,6 +139,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     v->link = (uint8_t)meter_link();
     v->battery = battery_percent();
     v->battery_low = powermgr_battery_low();
+    v->battery_charging = battery_charging();
     if ((int32_t)(now - toast_until) < 0) copy(v->toast, sizeof v->toast, toast);
 
     enum meter_base base = meterfmt_func_base(s.func);
@@ -168,7 +169,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     v->bad = st.bad;
     v->debug = debug;
     if (debug) v->frames = st.frames;  // only then: it would redraw the screen on every frame
-    static const char *const base_units[] = {"V", "A", UI_OHM, "F"};
+    static const char *const base_units[] = {"V", "A", UI_OHM, "F", "Hz"};
     if (!big) {  // else not drawn: a trend change mustn't cause a redraw
         v->trend = (ui_trend_t){trend->v, METER_TREND_N, trend->first, trend->n, METER_TREND_N, trend_min_span(&s),
                                 base_units[base], "60 s", v->current ? UI_RED : UI_CH2};
@@ -182,13 +183,15 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
         v->key_value[1] = t == METER_ACA ? "A" : t == METER_ACMA ? "mA" : "A/mA";
     } else {
         v->key_value[0] = t == METER_DCV ? "V" : t == METER_DCMV ? "mV" : "V/mV";
-        v->key_value[1] = t == METER_ACV ? "V" : t == METER_ACMV ? "mV" : "V/mV";
+        v->key_value[1] = t == METER_ACV ? "V" : t == METER_ACMV ? "mV" : t == METER_FREQ ? "Hz"
+                          : meter_freq_enabled() ? "V/mV/Hz" : "V/mV";
     }
     v->key_value[2] = t == METER_OHM ? UI_OHM_WIDE : t == METER_CONT ? UI_SPEAKER : t == METER_DIODE ? UI_DIODE
                       : UI_OHM_WIDE UI_SPEAKER UI_DIODE;  // the cycle when another key is active
     v->key_value[3] = "F";
     v->key_sel = (int8_t)(t == METER_DCV || t == METER_DCMV || t == METER_DCA || t == METER_DCMA ? 0
-                          : t == METER_ACV || t == METER_ACMV || t == METER_ACA || t == METER_ACMA ? 1
+                          : t == METER_ACV || t == METER_ACMV || t == METER_ACA || t == METER_ACMA ||
+                            t == METER_FREQ ? 1
                           : t == METER_OHM || t == METER_CONT || t == METER_DIODE ? 2 : t == METER_CAP ? 3 : -1);
 }
 
@@ -277,7 +280,8 @@ static int on_key(int key, uint32_t now, int armed) {
             if (cur) {
                 meter_select(t == METER_ACA ? METER_ACMA : METER_ACA, true);
             } else {
-                choose(t == METER_ACV ? METER_ACMV : METER_ACV);
+                // AC V, then mV, then (once command 05 is enabled) frequency, and back
+                choose(t == METER_ACV ? METER_ACMV : t == METER_ACMV && meter_freq_enabled() ? METER_FREQ : METER_ACV);
             }
             break;
         case KEY_F3: choose(t == METER_OHM ? METER_CONT : t == METER_CONT ? METER_DIODE : METER_OHM); break;

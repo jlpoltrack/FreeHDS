@@ -47,6 +47,7 @@ typedef struct {
     bool trig_hidden;  // rolling: no trigger point
     int battery;     // percent, < 0 unknown
     bool battery_low;  // below the warning threshold: the icon in red
+    bool battery_charging;  // PB0 low: a bolt on the icon
     bool usb, gen;
     ui_scope_ch_t ch[2];
     const char *sweep;  // footer: "Auto", "Normal", "Single"

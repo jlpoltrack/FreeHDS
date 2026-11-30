@@ -1,5 +1,5 @@
 // Stock registers DMM, CONFigure, VOLTage, CURRent, REL, RANGe, AUTo, MEAS, HOLD at 0801DE18-0801DE84.
-// Differences from stock are deliberate and listed in README.md (Image 2: SCPI).
+// Differences from stock are deliberate and listed in docs/scpi.md (Meter).
 #include "meter_scpi.h"
 
 #include <stddef.h>

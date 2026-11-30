@@ -1,6 +1,6 @@
 // scope.c's horizontal position on a fake FPGA (zeroed record: the fallbacks): running 15/17, the time kept over
-// timebase changes, rolling, the stopped pan (1C, 60, 61, 11) and what waits for Run. Numbers: Tools-Bench
-// hds25s/docs/horizontal-position.md (emulated stock); the formulas themselves are test_timebase's.
+// timebase changes, rolling, the stopped pan (1C, 60, 61, 11) and what waits for Run. Numbers:
+// docs/re/horizontal-position.md (emulated stock); the formulas themselves are test_timebase's.
 #include <stdarg.h>
 #include <stdio.h>
 

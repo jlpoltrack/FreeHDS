@@ -26,6 +26,7 @@ typedef struct {
     uint8_t link;          // UI_LINK_*
     int battery;           // percent, < 0 unknown
     bool battery_low;      // below the warning threshold: the icon in red
+    bool battery_charging; // PB0 low: a bolt on the icon
     bool have;             // a reading is shown
     bool ol;
     char reading[14];      // "-2.948", "OL"

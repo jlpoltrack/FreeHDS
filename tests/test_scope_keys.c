@@ -134,10 +134,23 @@ static void test_scale(void) {
     press(KEY_DOWN);
     CHECK(range_of(1) == 5, "Down twice: 500 mV: %d", range_of(1));
     press(KEY_DOWN);
-    CHECK(range_of(1) == 5 && strstr(toast, "V/div: 500mV-10V"), "the lowest settable range holds (%s)", toast);
+    CHECK(range_of(1) == 4 && strstr(toast, "CH1 200mV"), "Down again: 200 mV, across the attenuator (%s)", toast);
+    scope_set_range_ch(1, 1);
+    press(KEY_DOWN);
+    CHECK(range_of(1) == 0 && strstr(toast, "CH1 10mV") && !strstr(toast, "limit"), "Down: 10 mV (%s)", toast);
+    press(KEY_DOWN);
+    CHECK(range_of(1) == 0 && strstr(toast, "CH1 10mV, limit"), "the lowest range holds (%s)", toast);
     scope_set_range_ch(1, 9);
     press(KEY_UP);
-    CHECK(range_of(1) == 9, "and the highest");
+    CHECK(range_of(1) == 9 && strstr(toast, "CH1 10V, limit"), "and the highest (%s)", toast);
+    scope_set_probe(1, 10);  // names at the probe tip: the same ladder, 100 mV to 100 V
+    press(KEY_DOWN);
+    CHECK(range_of(1) == 8 && strstr(toast, "CH1 50V"), "10X: 5 V at the BNC is 50 V (%s)", toast);
+    scope_set_range_ch(1, 0);
+    press(KEY_DOWN);
+    CHECK(strstr(toast, "CH1 100mV, limit"), "10X: the lowest is 100 mV at the tip (%s)", toast);
+    scope_set_probe(1, 1);
+    scope_set_range_ch(1, 9);
 
     press(KEY_RIGHT);
     CHECK(tb_index() == TB_1MS + 1 && strstr(toast, "Timebase 2ms"), "Right: next timebase: %u (%s)", tb_index(), toast);
@@ -152,16 +165,17 @@ static void test_scale(void) {
     CHECK(tb_index() == TB_1000S && strstr(toast, "limit"), "last timebase holds (%s)", toast);
     scope_set_timebase(TB_1MS);
 
-    // F1 again: CH2 when on (it boots at 100 mV: any step goes to the lowest settable one)
+    // F1 again: CH2 when on (it boots at 100 mV)
     press(KEY_F1);
     CHECK(sk_channel() == 1 && strstr(toast, "CH2 is off"), "CH2 off: stays on CH1 (%s)", toast);
     scope_set_display(2, true);
     press(KEY_F1);
     CHECK(sk_channel() == 2 && strstr(toast, "CH2 scale"), "F1 again: CH2 (%s)", toast);
     press(KEY_UP);
-    CHECK(range_of(2) == 5 && range_of(1) == 9, "CH2 from 100 mV: 500 mV: %d, CH1 kept %d", range_of(2), range_of(1));
+    CHECK(range_of(2) == 4 && range_of(1) == 9, "CH2 from 100 mV: 200 mV: %d, CH1 kept %d", range_of(2), range_of(1));
     press(KEY_UP);
-    CHECK(range_of(2) == 6, "then 1 V");
+    press(KEY_UP);
+    CHECK(range_of(2) == 6, "then 500 mV and 1 V");
     press(KEY_F1);
     CHECK(sk_channel() == 1, "F1 again: back to CH1");
     press(KEY_F1);

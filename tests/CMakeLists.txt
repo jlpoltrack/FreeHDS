@@ -35,13 +35,13 @@ foreach(t decode deepread decode_scpi)
   add_test(NAME ${t} COMMAND test_${t})
 endforeach()
 
-# Calibration formulas against this unit's record from Tools-Bench (skipped when the dump isn't there)
-set(BENCH_FLASH ${CMAKE_CURRENT_SOURCE_DIR}/../../Tools-Bench/hds25s/out/firmware/gd32f303-flash-a.bin
+# Calibration formulas against this unit's record from the flash dump (out/firmware, git-ignored; skipped without it)
+set(FLASH_DUMP ${CMAKE_CURRENT_SOURCE_DIR}/../out/firmware/gd32f303-flash-a.bin
   CACHE FILEPATH "MCU flash dump holding the calibration record at 0x7D800")
 add_executable(test_cal test_cal.c ../src/cal.c)
 target_include_directories(test_cal PRIVATE ../src)
 target_compile_options(test_cal PRIVATE ${HOST_FLAGS})
-target_compile_definitions(test_cal PRIVATE BENCH_FLASH="${BENCH_FLASH}")
+target_compile_definitions(test_cal PRIVATE FLASH_DUMP="${FLASH_DUMP}")
 target_link_options(test_cal PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_cal PROPERTIES C_STANDARD 11)
 add_test(NAME cal COMMAND test_cal)
@@ -52,13 +52,13 @@ add_executable(test_timebase test_timebase.c ../src/timebase.c ../src/oscfmt.c .
   ../src/ui/menu_scope.c)
 target_include_directories(test_timebase PRIVATE ../src)
 target_compile_options(test_timebase PRIVATE ${HOST_FLAGS})
-target_compile_definitions(test_timebase PRIVATE BENCH_FLASH="${BENCH_FLASH}")
+target_compile_definitions(test_timebase PRIVATE FLASH_DUMP="${FLASH_DUMP}")
 target_link_options(test_timebase PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_timebase PROPERTIES C_STANDARD 11)
 add_test(NAME timebase COMMAND test_timebase)
 
 # scope.c's trigger coupling on a fake FPGA, board and log (zeroed record: its fallbacks)
-add_executable(test_scope_trig test_scope_trig.c ../src/scope.c ../src/cal.c ../src/timebase.c)
+add_executable(test_scope_trig test_scope_trig.c ../src/scope.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c)
 target_include_directories(test_scope_trig PRIVATE ../src)
 target_compile_options(test_scope_trig PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
@@ -67,13 +67,50 @@ set_target_properties(test_scope_trig PROPERTIES C_STANDARD 11)
 add_test(NAME scope_trig COMMAND test_scope_trig)
 
 # scope.c's horizontal position: 15/17 running, the time over timebase changes, roll, the stopped pan
-add_executable(test_scope_hoff test_scope_hoff.c ../src/scope.c ../src/cal.c ../src/timebase.c)
+add_executable(test_scope_hoff test_scope_hoff.c ../src/scope.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c)
 target_include_directories(test_scope_hoff PRIVATE ../src)
 target_compile_options(test_scope_hoff PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
 target_link_options(test_scope_hoff PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_scope_hoff PROPERTIES C_STANDARD 11)
 add_test(NAME scope_hoff COMMAND test_scope_hoff)
+
+# scope.c's V/div ladder, attenuator relay pulse and trigger levels against stock's emulated steps (vdiv_cases.h) with
+# this unit's record from the flash dump (skipped without it); one process per scenario, scope.c keeps its state
+add_executable(test_scope_vdiv test_scope_vdiv.c ../src/scope.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c
+  ../src/oscfmt.c ../src/scpi.c)
+target_include_directories(test_scope_vdiv PRIVATE ../src)
+target_compile_options(test_scope_vdiv PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+target_compile_definitions(test_scope_vdiv PRIVATE FLASH_DUMP="${FLASH_DUMP}")
+target_link_options(test_scope_vdiv PRIVATE -fsanitize=address,undefined)
+target_link_libraries(test_scope_vdiv PRIVATE m)
+set_target_properties(test_scope_vdiv PROPERTIES C_STANDARD 11)
+foreach(i 0 1 2 3 4 5 levels)
+  add_test(NAME scope_vdiv_${i} COMMAND test_scope_vdiv ${i})
+  set_tests_properties(scope_vdiv_${i} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
+
+# The trigger level in the settings record: every level round-trips at every probe and range, old records load
+add_executable(test_settings_level test_settings_level.c ../src/settings_level.c ../src/scope.c ../src/cal.c
+  ../src/timebase.c ../src/screenfreq.c)
+target_include_directories(test_settings_level PRIVATE ../src)
+target_compile_options(test_settings_level PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+target_link_options(test_settings_level PRIVATE -fsanitize=address,undefined)
+target_link_libraries(test_settings_level PRIVATE m)
+set_target_properties(test_settings_level PROPERTIES C_STANDARD 11)
+add_test(NAME settings_level COMMAND test_settings_level)
+
+# scope.c's screen readout (pairs at one value per column) and the fast timebases' frequency measurements
+add_executable(test_scope_screen test_scope_screen.c ../src/scope.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c)
+target_include_directories(test_scope_screen PRIVATE ../src)
+target_compile_options(test_scope_screen PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+target_link_options(test_scope_screen PRIVATE -fsanitize=address,undefined)
+target_link_libraries(test_scope_screen PRIVATE m)
+set_target_properties(test_scope_screen PROPERTIES C_STANDARD 11)
+add_test(NAME scope_screen COMMAND test_scope_screen)
 
 add_executable(test_battery test_battery.c ../src/battery.c)
 target_include_directories(test_battery PRIVATE ../src)
@@ -88,7 +125,15 @@ target_compile_options(test_crc32 PRIVATE ${HOST_FLAGS})
 target_link_options(test_crc32 PRIVATE -fsanitize=address,undefined)
 add_test(NAME crc32 COMMAND test_crc32)
 
-add_executable(test_update test_update.c ../src/loader/update.c ../src/scpi.c ../src/crc32.c)  # fake flash
+# SCPI over USART0: the line ring, replies through the TX ring, base64 for binary ones, LOG?, on a fake UART
+add_executable(test_uart_scpi test_uart_scpi.c ../src/uart_scpi.c ../src/line_rx.c ../src/log.c ../src/scpi.c)
+target_include_directories(test_uart_scpi PRIVATE ../src)
+target_compile_options(test_uart_scpi PRIVATE ${HOST_FLAGS})
+target_link_options(test_uart_scpi PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_uart_scpi PROPERTIES C_STANDARD 11)
+add_test(NAME uart_scpi COMMAND test_uart_scpi)
+
+add_executable(test_update test_update.c ../src/loader/update.c ../src/line_rx.c ../src/scpi.c ../src/crc32.c)  # fake flash
 target_include_directories(test_update PRIVATE ../src ../src/loader)
 target_compile_options(test_update PRIVATE ${HOST_FLAGS})
 target_link_options(test_update PRIVATE -fsanitize=address,undefined)
@@ -147,10 +192,14 @@ add_test(NAME install_image COMMAND test_install_image ${CMAKE_CURRENT_BINARY_DI
 set_tests_properties(install_image_write PROPERTIES FIXTURES_SETUP fake_install)
 set_tests_properties(install_image PROPERTIES FIXTURES_REQUIRED fake_install)
 
-# The layout lives in src/layout.h only: linker scripts and Tools-Bench's constants are checked against it
-set(BENCH_TOOLS ${CMAKE_CURRENT_SOURCE_DIR}/../../Tools-Bench/hds25s/tools CACHE PATH "Tools-Bench hds25s/tools (mcuflash.py, oscupdate.py)")
+# The layout lives in src/layout.h only: linker scripts, tools/re/mcuflash.py and Tools-Bench oscupdate.py are
+# checked against it
+set(BENCH_TOOLS ${CMAKE_CURRENT_SOURCE_DIR}/../../Tools-Bench/hds25s/tools CACHE PATH "Tools-Bench hds25s/tools (oscupdate.py)")
 add_test(NAME layout COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_layout.py --bench ${BENCH_TOOLS})
 set_tests_properties(layout PROPERTIES SKIP_RETURN_CODE 77)
+
+# mcuflash.py's check of what write-app may flash (synthetic images, no probe)
+add_test(NAME mcuflash COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_mcuflash.py)
 
 # UI toolkit (src/ui/): drawing, fonts, widgets, menus
 set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/widgets.c ../src/ui/menu.c ../src/ui/menu_scope.c
@@ -176,7 +225,7 @@ endif()
 
 # scope_keys.c (F1-F3 modes, arrows, holds) on scope.c with a fake FPGA; the UI sources give the names and number formats
 add_executable(test_scope_keys test_scope_keys.c ../src/scope_keys.c ../src/scope.c ../src/cal.c ../src/timebase.c
-  ../src/oscfmt.c ../src/scpi.c ${UI_SOURCES})
+  ../src/oscfmt.c ../src/scpi.c ../src/screenfreq.c ${UI_SOURCES})
 target_include_directories(test_scope_keys PRIVATE ../src)
 target_compile_options(test_scope_keys PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
@@ -192,9 +241,19 @@ target_link_options(test_keyev PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_keyev PROPERTIES C_STANDARD 11)
 add_test(NAME keyev COMMAND test_keyev)
 
+# screenfreq.c: the period of synthetic screens
+add_executable(test_screenfreq test_screenfreq.c ../src/screenfreq.c)
+target_include_directories(test_screenfreq PRIVATE ../src)
+target_compile_options(test_screenfreq PRIVATE ${HOST_FLAGS})
+target_link_options(test_screenfreq PRIVATE -fsanitize=address,undefined)
+target_link_libraries(test_screenfreq PRIVATE m)
+set_target_properties(test_screenfreq PROPERTIES C_STANDARD 11)
+add_test(NAME screenfreq COMMAND test_screenfreq)
+
 # autoset.c on scope.c with a fake FPGA reporting a synthetic signal
 add_executable(test_autoset test_autoset.c ../src/autoset.c ../src/scope_keys.c ../src/scope.c ../src/cal.c ../src/timebase.c
-  ../src/oscfmt.c ../src/scpi.c ${UI_SOURCES})
+  ../src/oscfmt.c ../src/scpi.c ../src/screenfreq.c ${UI_SOURCES})
+target_link_libraries(test_autoset PRIVATE m)
 target_include_directories(test_autoset PRIVATE ../src)
 target_compile_options(test_autoset PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")

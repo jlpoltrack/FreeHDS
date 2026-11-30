@@ -350,7 +350,7 @@ static void loader_poll(void) {  // as loader.c's uart_poll
         scpi_out_t out = {.buf = reply, .cap = sizeof reply};
         if (scpi_execute((char *)(uintptr_t)l, strlen(l), &out)) {
             reply[out.len] = '\0';
-            snprintf(ack, sizeof ack, "%s", reply);
+            CHECK(snprintf(ack, sizeof ack, "%s", reply) < (int)sizeof ack);
             got_ack = true;
         }
         line_rx_release(&rx);
@@ -386,7 +386,7 @@ static int windowed(const uint8_t *img, size_t n, size_t window, struct faults f
             size_t k = end - o < UPDATE_PUT_MAX ? end - o : UPDATE_PUT_MAX;
             put_line(img, o, k, o + k == end);
             char text[SCPI_LINE_MAX + 2];
-            snprintf(text, sizeof text, "%s", line);
+            CHECK(snprintf(text, sizeof text, "%s", line) < (int)sizeof text);
             (*lines)++;
             bool lose_byte = chance(f.lose_byte);
             if (chance(f.drop)) {

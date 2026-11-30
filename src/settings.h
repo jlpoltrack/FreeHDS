@@ -1,5 +1,5 @@
-// Settings that survive power-off (README "Settings"): collected from the modules, kept in the record log of
-// settings_log.c on the two pages at SETTINGS_BASE, and applied at boot.
+// Settings that survive power-off (docs/user-guide.md "Settings kept over power-off"): collected from the
+// modules, kept in the record log of settings_log.c on the two pages at SETTINGS_BASE, and applied at boot.
 #ifndef SETTINGS_H
 #define SETTINGS_H
 

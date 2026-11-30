@@ -83,7 +83,7 @@ static void status_bar(const ui_meter_view_t *v) {
     }
 
     int r = GFX_W - 2 - 17, sy = bar_y(&font_small);
-    ui_battery(r, 5, v->battery, v->battery_low);
+    ui_battery(r, 5, v->battery, v->battery_low, v->battery_charging);
     r -= 3;
     if (v->battery >= 0) {
         char pct[8];

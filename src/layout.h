@@ -1,6 +1,6 @@
-// Flash and RAM layout shared by stage 0, the loader slots, the main image and the tools (README "Loader").
+// Flash and RAM layout shared by stage 0, the loader slots, the main image and the tools (docs/loader-and-updates.md).
 // The single source of truth: the linker scripts (ld/*.ld, preprocessed with this file) and tools/mkinstall.py
-// read it; tools/check_layout.py compares Tools-Bench's copies of the addresses.
+// read it; tools/check_layout.py compares tools/re/mcuflash.py and Tools-Bench oscupdate.py.
 #ifndef LAYOUT_H
 #define LAYOUT_H
 
@@ -30,7 +30,7 @@
 #define APP_MAX (SETTINGS_BASE - APP_BASE)
 #define FLASH_END (COMMIT_PAGE + FLASH_PAGE)  // Owon's per-unit pages follow: never ours
 
-#define LOADER_VERSION_DEFAULT 4  // cmake -DLOADER_VERSION=n overrides; bump with every loader change
+#define LOADER_VERSION_DEFAULT 6  // cmake -DLOADER_VERSION=n overrides; bump with every loader change
 
 #ifndef LINKER_SCRIPT
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks that nothing repeats the flash layout out of step with src/layout.h: the linker scripts take it from the
-header (no addresses of their own), and Tools-Bench's mcuflash.py and oscupdate.py (the only other copies) agree
-on every constant they share by name. Exit 77 when Tools-Bench isn't beside this repo (ctest: skipped).
+header (no addresses of their own), and tools/re/mcuflash.py and Tools-Bench's oscupdate.py (the only other
+copies) agree on every constant they share by name. Exit 77 when Tools-Bench isn't beside this repo (ctest: skipped).
 
     tools/check_layout.py [--bench ../Tools-Bench/hds25s/tools]
 """
@@ -14,7 +14,6 @@ from pathlib import Path
 import oslayout as L
 
 ROOT = Path(__file__).resolve().parent.parent
-BENCH_FILES = ("mcuflash.py", "oscupdate.py")
 
 
 def assignments(path: Path) -> dict:
@@ -48,11 +47,14 @@ def main() -> int:
         if '#include "layout.h"' not in code or re.search(r"0x0[0-9A-Fa-f]{7}\b", code):
             print(f"ld/{name}.ld.in: must take its addresses from layout.h")
             bad += 1
-    if not args.bench.is_dir():
-        print(f"Tools-Bench tools not found at {args.bench}: linker scripts only")
-        return 1 if bad else 77
-    for fname in BENCH_FILES:
-        theirs = assignments(args.bench / fname)
+    copies = [("tools/re/mcuflash.py", ROOT / "tools" / "re" / "mcuflash.py")]
+    missing = not args.bench.is_dir()
+    if missing:
+        print(f"Tools-Bench tools not found at {args.bench}: oscupdate.py not checked")
+    else:
+        copies.append(("oscupdate.py", args.bench / "oscupdate.py"))
+    for fname, path in copies:
+        theirs = assignments(path)
         shared = sorted(set(theirs) & set(layout))
         if not shared:
             print(f"{fname}: shares no layout constant (expected some)")
@@ -62,6 +64,8 @@ def main() -> int:
                 print(f"{fname}: {k} = {theirs[k]:#x}, layout.h says {layout[k]:#x}")
                 bad += 1
         print(f"{fname}: {len(shared)} constants agree" if shared else "")
+    if missing and not bad:
+        return 77
     print("layout: OK" if not bad else "layout: MISMATCH")
     return 1 if bad else 0
 

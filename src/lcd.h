@@ -1,5 +1,5 @@
 // 320x240 display, 4 bits per pixel, fed through the FPGA. Pixel value 0 shows the FPGA layer, 1 white, 2 black,
-// 3-15 palette registers 0xC0-0xCC (measured, Tools-Bench bringup-notes section 6).
+// 3-15 palette registers 0xC0-0xCC (measured, docs/re/bringup-notes.md section 6).
 #ifndef LCD_DISPLAY_H
 #define LCD_DISPLAY_H
 

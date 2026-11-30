@@ -27,6 +27,7 @@
 #include "scope_ui.h"
 #include "scpi.h"
 #include "settings.h"
+#include "uart_scpi.h"
 #include "usb.h"
 
 #ifndef BOOT_MODE  // the first screen without stored settings; with them, the one last shown (as stock)
@@ -144,7 +145,7 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (stock's command names, so Tools-Bench hds25s.py works) ----
 
-#define VERSION "0.5"
+#define VERSION "0.6"
 
 static bool loader_requested, uart_loader_requested;
 
@@ -224,7 +225,7 @@ static void log_reset_cause(void) {
 int main(void) {
     board_power_hold();
     board_watchdog_feed();
-    log_init();  // early: the bridge sleeps while the scope's TX line is low
+    uart_link_init();  // early: the bridge sleeps while the scope's TX line is low
     keys_init();
     board_tick_start();
     status.magic = 0x4F53434DU;
@@ -260,14 +261,18 @@ int main(void) {
     keyev_init(&kev);
     for (;;) {
         board_watchdog_feed();
-        usb_poll();
-        if (log_take_loader_request()) {  // over USART0 (BLE): the loader listens there too
+        // One of the two links at a time owns the record buffer: a USART0 reply holds USB off (a screenshot over
+        // BLE takes 20 s), and a line from USART0 waits for the USB reply in progress.
+        if (!uart_scpi_busy()) usb_poll();
+        uart_scpi_poll(!usb_tx_busy());
+        if (uart_scpi_take_loader_request()) {  // over USART0 (BLE): the loader listens there too
             if (loader_mgr_ready()) uart_loader_requested = true;
             else log_printf("no loader installed: :SYSTem:LOADer ignored");
         }
-        if ((loader_requested && !usb_tx_busy()) || (uart_loader_requested && !log_tx_busy())) {
+        if ((loader_requested && !usb_tx_busy()) || (uart_loader_requested && !uart_scpi_busy())) {
             log_printf("into the loader (%s)", loader_requested ? "USB" : "UART");
             if (gen_is_on()) gen_output(false);  // the loader drives nothing: leave the output off
+            scope_relay_release();  // nor the relay pulse (400 ms at most) held on
             handoff_jump(STAGE0_BASE, loader_requested ? MAILBOX_LOADER : MAILBOX_LOADER_UART);
         }
         uint32_t now = board_millis();
@@ -289,7 +294,9 @@ int main(void) {
             key_event(&kev, &kev_ev, code, now);
         }
 
-        if (!power_ui_shown() && !debug_screen_busy() && modes_draw(now)) status.frames++;  // shown screen, on change, <= 10 Hz; not under the power box
+        // Shown screen, on change, <= 10 Hz; not under the power box, a screenshot or a USART0 reply (a frame
+        // would gap the bytes the bridge waits for)
+        if (!power_ui_shown() && !debug_screen_busy() && !uart_scpi_busy() && modes_draw(now)) status.frames++;
         enum app_mode m = modes_current();
         if (status.mode != m) {  // by key or :MODe
             status.mode = m;
@@ -321,9 +328,10 @@ int main(void) {
 
         // A flash write stalls the CPU (an erase up to 800 ms): not while a key is down, a reply goes out
         // or the power box is up
-        bool quiet = code == KEYS_IDLE && !key && !usb_tx_busy() && !power_ui_shown() && !loader_requested &&
+        bool quiet = code == KEYS_IDLE && !key && !usb_tx_busy() && !uart_scpi_busy() && !power_ui_shown() && !loader_requested &&
                      !uart_loader_requested;
         settings_poll(now, quiet);
         loader_mgr_poll(now, quiet, battery_mv(), usb_configured());  // keeps the loader slots current
+        board_idle();  // USB, USART0 and the 1 ms tick wake it
     }
 }

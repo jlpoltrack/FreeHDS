@@ -1,4 +1,4 @@
-// Host test of src/cal.c against Tools-Bench hds25s/tools/calformulas.py: its 48 fixed cases (this unit's stock
+// Host test of src/cal.c against tools/re/calformulas.py: its 48 fixed cases (this unit's stock
 // values, SWD and emulation) and random cases it generated (cal_cases.h, tools/gen_cal_cases.py). Needs the record.
 #include <stdio.h>
 #include <string.h>
@@ -111,14 +111,14 @@ static void run_td(const struct td_case *c, unsigned n) {
 static void run_trig(const struct trig_case *c, unsigned n) {
     for (unsigned i = 0; i < n; i++, c++) {
         int16_t u, l;
-        cal_trig(c->level_mv, c->vdiv_mv, c->pos, c->fall, &u, &l);
+        cal_trig(c->level_mv * 1000LL, c->vdiv_mv, c->pos, c->fall, &u, &l);
         CHECK((uint16_t)u == c->upper && (uint16_t)l == c->lower, "trig %s: %04X %04X, want %04X %04X", c->name,
               (uint16_t)u, (uint16_t)l, c->upper, c->lower);
     }
 }
 
 int main(int argc, char **argv) {
-    const char *path = argc > 1 ? argv[1] : BENCH_FLASH;
+    const char *path = argc > 1 ? argv[1] : FLASH_DUMP;
     FILE *f = fopen(path, "rb");
     if (!f || fseek(f, 0x7D800, SEEK_SET) || fread(rec, 1, sizeof rec, f) != sizeof rec) {
         printf("SKIP: no calibration record in %s\n", path);

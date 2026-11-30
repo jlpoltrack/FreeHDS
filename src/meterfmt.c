@@ -17,6 +17,7 @@ static const struct func_info funcs[METER_FUNC_COUNT] = {
     [METER_DIODE] = {"DIODE", 0xB, SUB_DIODE, BASE_V},    [METER_CAP] = {"CAPACITANCE", 0xE, 0, BASE_F},
     [METER_DCA] = {"DC A", 0x5, SUB_DC, BASE_A},          [METER_ACA] = {"AC A", 0x5, SUB_AC, BASE_A},
     [METER_DCMA] = {"DC mA", 0x7, SUB_DC, BASE_A},        [METER_ACMA] = {"AC mA", 0x7, SUB_AC, BASE_A},
+    [METER_FREQ] = {"AC Hz", 0x3, SUB_AC, BASE_HZ},
 };
 
 // Stock's :DMM:RANGE? tables (08036380 indexes them by function): DC 08047540, AC 08047560, current
@@ -38,17 +39,23 @@ enum meter_base meterfmt_func_base(enum meter_func f) {
 bool meterfmt_is_current(enum meter_func f) { return f >= METER_DCA && f <= METER_ACMA; }
 bool meterfmt_is_volts(enum meter_func f) { return f <= METER_ACMV; }
 bool meterfmt_is_ac(enum meter_func f) {
-    return f == METER_ACV || f == METER_ACMV || f == METER_ACA || f == METER_ACMA;
+    return f == METER_ACV || f == METER_ACMV || f == METER_ACA || f == METER_ACMA || f == METER_FREQ;
 }
+
+// Byte 5 bit 2 in the volts function: the 50 Hz, 2 kHz and 1.5 MHz frames of dbscrN's HDS2102S notes, which
+// stock's parser (080194E8) never reads. Those frames carry neither the DC nor the AC bit.
+bool meterfmt_frame_is_freq(const uint8_t *raw) { return (raw[0] >> 4) == 0x3 && (raw[4] & 0x04); }
 
 uint8_t meterfmt_frame_sub(const uint8_t *raw) {
     uint8_t fn = raw[0] >> 4;
+    if (meterfmt_frame_is_freq(raw)) return SUB_AC;  // 05 is only taken in AC V
     if (fn == 0xB) return (raw[6] & 0x02) ? SUB_DIODE : (raw[6] & 0x08) ? SUB_CONT : SUB_OHM;  // 080198A8
     return (raw[4] & 0x01) ? SUB_DC : (raw[4] & 0x02) ? SUB_AC : SUB_DC;                       // 080197EE
 }
 
 enum meter_func meterfmt_frame_func(const uint8_t *raw) {
     uint8_t fn = raw[0] >> 4, sub = meterfmt_frame_sub(raw);
+    if (meterfmt_frame_is_freq(raw)) return METER_FREQ;
     for (int f = 0; f < METER_FUNC_COUNT; f++) {
         if (funcs[f].fn == fn && (fn == 0xE || funcs[f].sub == sub)) return (enum meter_func)f;
     }
@@ -142,7 +149,7 @@ void meterfmt_fixed(char *out, int cap, double v, int decimals) {
     if (cap > 0) out[k] = 0;
 }
 
-static const char *const base_names[] = {"V", "A", "OHM", "F"};
+static const char *const base_names[] = {"V", "A", "OHM", "F", "Hz"};
 
 void meterfmt_eng(char *out, int cap, double v, enum meter_base base) {
     static const char prefixes[] = "pnum kM";  // 1e-12 ... 1e6; ' ' = none
@@ -184,7 +191,11 @@ static void decode_unit(const uint8_t *raw, struct meter_decoded *d) {
     switch (d->fn) {
         case 0x1:
         case 0x3:
-            if (raw[3] & 0x02) set_unit(d, "mV", 1e-3);
+            if (d->freq) {  // the prefix bits are the resistance's (byte 7 bits 0 and 2)
+                if (raw[6] & 0x01) set_unit(d, "kHz", 1e3);
+                else if (raw[6] & 0x04) set_unit(d, "MHz", 1e6);
+                else set_unit(d, "Hz", 1);
+            } else if (raw[3] & 0x02) set_unit(d, "mV", 1e-3);
             else set_unit(d, "V", 1);
             break;
         case 0x5: set_unit(d, "A", 1); break;
@@ -220,7 +231,8 @@ void meterfmt_decode(const uint8_t raw[METER_FRAME_LEN], struct meter_decoded *d
     d->ol = d->count == 0xFFFF;
     d->negative = raw[3] & 0x01;
     d->decimals = (raw[3] & 0x08) ? 4 : (raw[3] & 0x10) ? 3 : (raw[3] & 0x20) ? 2 : 1;
-    d->ac = raw[4] & 0x02;
+    d->freq = meterfmt_frame_is_freq(raw);
+    d->ac = (raw[4] & 0x02) || d->freq;
     d->autorange = (raw[5] & 0x20) || d->fn == 0xE;  // stock's AUTO flag (080199B0)
     d->chip_flag = raw[6] & 0x40;
     d->func = meterfmt_frame_func(raw);

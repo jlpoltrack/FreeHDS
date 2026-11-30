@@ -47,6 +47,12 @@ void board_tick_start(void) {
 
 uint32_t board_millis(void) { return millis; }
 
+// Sleep until the next interrupt (the 1 ms tick at the latest). Not with a debugger attached: SWD reads of a
+// sleeping core can fail, and C_DEBUGEN stays set until a power cycle.
+void board_idle(void) {
+    if (!(CoreDebug->DHCSR & CoreDebug_DHCSR_C_DEBUGEN_Msk)) __WFI();
+}
+
 void SysTick_Handler(void) {
     millis++;
     keys_tick();
