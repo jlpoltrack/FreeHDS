@@ -1,0 +1,481 @@
+// Host test of src/scpi.c and src/oscfmt.c: cmake -S tests -B build-host && cmake --build build-host && ctest --test-dir build-host
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "oscfmt.h"
+#include "scpi.h"
+
+static int failures, checks;
+
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        checks++;                                                       \
+        if (!(cond)) {                                                  \
+            failures++;                                                 \
+            printf("%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); \
+        }                                                               \
+    } while (0)
+
+static char buf[512];
+static scpi_out_t out = {.buf = buf, .cap = sizeof buf};
+static char reply[1024];
+static size_t reply_len;
+
+// Runs a line; returns the reply as the transport would send it ("" when none).
+static const char *run(const char *line) {
+    reply_len = 0;
+    if (scpi_execute(line, strlen(line), &out)) {
+        memcpy(reply, out.buf, out.len);
+        reply_len = out.len;
+        if (out.ext) {
+            memcpy(reply + reply_len, out.ext, out.ext_len);
+            reply_len += out.ext_len;
+        }
+        if (out.tail_nl) reply[reply_len++] = '\n';
+    }
+    reply[reply_len] = '\0';
+    return reply;
+}
+
+#define EXPECT(line, want)                                                         \
+    do {                                                                           \
+        const char *got_ = run(line);                                              \
+        checks++;                                                                  \
+        if (strcmp(got_, want) != 0) {                                             \
+            failures++;                                                            \
+            printf("%s:%d: %s -> \"%s\", want \"%s\"\n", __FILE__, __LINE__, line, got_, want); \
+        }                                                                          \
+    } while (0)
+
+static double hscale = 1e-3;
+static int last_suffix[SCPI_MAX_SUFFIX], last_nsuffix;
+static char last_param[64];
+static const char *mode = "OSC";
+
+static int set_hscale(const scpi_req_t *req) {
+    double v;
+    const char *unit;
+    if (!scpi_param_number(req->params, &v, &unit)) return SCPI_ERR_DATA_TYPE;
+    if (strcmp(unit, "us") == 0) v *= 1e-6;
+    hscale = v;
+    return SCPI_OK;
+}
+
+static int q_hscale(const scpi_req_t *req, scpi_out_t *o) {
+    (void)req;
+    scpi_out_sci(o, hscale, 0);
+    return SCPI_OK;
+}
+
+static int set_ch(const scpi_req_t *req) {
+    memcpy(last_suffix, req->suffix, sizeof last_suffix);
+    last_nsuffix = req->nsuffix;
+    snprintf(last_param, sizeof last_param, "%s", req->params);
+    return SCPI_OK;
+}
+
+static int q_ch(const scpi_req_t *req, scpi_out_t *o) {
+    scpi_out_str(o, "CH");
+    scpi_out_int(o, req->suffix[0]);
+    scpi_out_str(o, req->nsuffix == 2 ? ":" : "");
+    if (req->nsuffix == 2) scpi_out_int(o, req->suffix[1]);
+    return SCPI_OK;
+}
+
+static int q_chan(const scpi_req_t *req, scpi_out_t *o) {
+    (void)req;
+    scpi_out_str(o, "ON");
+    return SCPI_OK;
+}
+
+static const char *get_mode(void) { return mode; }
+static int set_mode(const char *m) {
+    static const char *const modes[] = {"OSC", "DMM", "AG", NULL};
+    int i = scpi_param_choice(m, modes);
+    if (i < 0) return SCPI_ERR_ILLEGAL_VALUE;
+    mode = modes[i];
+    return SCPI_OK;
+}
+
+static uint8_t big[600];
+static int q_wave(const scpi_req_t *req, scpi_out_t *o) {
+    (void)req;
+    scpi_out_block_le32(o, big, sizeof big);
+    return SCPI_OK;
+}
+static int q_small_le(const scpi_req_t *req, scpi_out_t *o) {
+    (void)req;
+    scpi_out_block_le32(o, "ab", 2);
+    return SCPI_OK;
+}
+static int q_ieee(const scpi_req_t *req, scpi_out_t *o) {
+    (void)req;
+    scpi_out_block(o, "hello", 5);
+    return SCPI_OK;
+}
+static int q_ieee_big(const scpi_req_t *req, scpi_out_t *o) {
+    (void)req;
+    scpi_out_block(o, big, sizeof big);
+    return SCPI_OK;
+}
+static int q_flood(const scpi_req_t *req, scpi_out_t *o) {
+    (void)req;
+    for (int i = 0; i < 100; i++) scpi_out_str(o, "0123456789");
+    return SCPI_OK;
+}
+static int q_fail(const scpi_req_t *req, scpi_out_t *o) {
+    (void)req;
+    scpi_out_str(o, "partial");
+    return SCPI_ERR_EXEC;
+}
+
+static void setup(void) {
+    scpi_init("SER123", "0.1");
+    CHECK(scpi_register(":HORizontal:SCALe", set_hscale, q_hscale, NULL));
+    CHECK(scpi_register(":CH#:SCALe", set_ch, q_ch, NULL));
+    CHECK(scpi_register(":MEASurement:CH#:ITEM#", NULL, q_ch, NULL));
+    CHECK(scpi_register(":CHANnel", NULL, q_chan, NULL));
+    CHECK(scpi_register(":DATA:WAVE:SCREEN:CH#", NULL, q_wave, NULL));
+    CHECK(scpi_register(":TEST:SMALl", NULL, q_small_le, NULL));
+    CHECK(scpi_register(":TEST:IEEE", NULL, q_ieee, NULL));
+    CHECK(scpi_register(":TEST:BIG", NULL, q_ieee_big, NULL));
+    CHECK(scpi_register(":TEST:FLOOD", NULL, q_flood, NULL));
+    CHECK(scpi_register(":TEST:FAIL", NULL, q_fail, NULL));
+}
+
+static void test_basics(void) {
+    setup();
+    EXPECT("*IDN?", "OpenScopemeter,HDS25S,SER123,0.1\n");
+    EXPECT("*idn?\r", "OpenScopemeter,HDS25S,SER123,0.1\n");
+    EXPECT("  *IDN?  ", "OpenScopemeter,HDS25S,SER123,0.1\n");
+    EXPECT("*IDN", "");                       // no set form: error queued, no reply
+    EXPECT(":SYST:ERR?", "-113,\"Undefined header\"\n");
+    EXPECT(":SYSTem:ERRor:NEXT?", "0,\"No error\"\n");
+    EXPECT("*OPC?", "1\n");
+    EXPECT("", "");
+    EXPECT(";;", "");
+}
+
+static void test_mnemonics(void) {
+    setup();
+    EXPECT(":HORizontal:SCALe?", "1e-03\n");
+    EXPECT(":hor:scal 2e-5", "");
+    EXPECT(":HOR:SCAL?", "2e-05\n");
+    EXPECT(":HORIzontal:SCALe 20us", "");     // the form hds25s.py sends
+    EXPECT("HORIZONTAL:SCALE?", "2e-05\n");
+    EXPECT(":Hori:Sca?", "error\n");          // SCA is shorter than SCAL
+    EXPECT(":HO:SCAL?", "error\n");
+    EXPECT(":HORIZONTALS:SCAL?", "error\n");
+    EXPECT(":HOR?", "error\n");
+    EXPECT(":HOR:SCAL:X?", "error\n");
+    EXPECT(":SYST:ERR?", "-113,\"Undefined header\"\n");
+    CHECK(scpi_mnemonic_match("SCREEN", 6, "screen", 6));
+    CHECK(!scpi_mnemonic_match("SCREEN", 6, "SCR", 3));
+}
+
+static void test_suffix(void) {
+    setup();
+    EXPECT(":CH2:SCAL?", "CH2\n");
+    EXPECT(":CH:SCAL?", "CH1\n");
+    EXPECT(":ch1:scale?", "CH1\n");
+    EXPECT(":CH2:SCALe 0.5", "");
+    CHECK(last_suffix[0] == 2 && last_nsuffix == 1 && strcmp(last_param, "0.5") == 0);
+    EXPECT(":MEAS:CH2:ITEM3?", "CH2:3\n");
+    EXPECT(":MEASurement:CH1:ITEM12?", "CH1:12\n");
+    EXPECT(":CHAN?", "ON\n");                 // not CH# with nothing after it
+    EXPECT(":CHANnel?", "ON\n");
+    EXPECT(":CH12345:SCAL?", "error\n");      // more than four suffix digits
+}
+
+static void test_mode(void) {
+    setup();
+    EXPECT(":MODe?", "error\n");              // no hooks yet
+    scpi_mode_hooks(get_mode, set_mode);
+    EXPECT(":MODe?", "OSC\n");
+    EXPECT(":MOD DMM", "");
+    EXPECT(":mode?", "DMM\n");
+    EXPECT(":MODe nonsense", "");
+    EXPECT(":SYST:ERR?", "-200,\"Execution error\"\n");  // from the first :MODe? without hooks
+    EXPECT(":SYST:ERR?", "-224,\"Illegal parameter value\"\n");
+    EXPECT(":MODe", "");
+    EXPECT(":SYST:ERR?", "-109,\"Missing parameter\"\n");
+}
+
+static void test_compound(void) {
+    setup();
+    scpi_mode_hooks(get_mode, set_mode);
+    mode = "OSC";
+    EXPECT("*IDN?;:MOD?", "OpenScopemeter,HDS25S,SER123,0.1;OSC\n");
+    EXPECT(":MOD AG;:MOD?", "AG\n");
+    EXPECT(":CH1:SCAL \"a;b\";:CH2:SCAL?", "CH2\n");
+    CHECK(strcmp(last_param, "\"a;b\"") == 0);
+    EXPECT(":BOGUS?;*OPC?", "error;1\n");
+}
+
+static void test_blocks(void) {
+    setup();
+    for (size_t i = 0; i < sizeof big; i++) big[i] = (uint8_t)i;
+    run(":DATA:WAVE:SCREEN:CH1?");
+    CHECK(reply_len == 604 && out.raw && !out.tail_nl);
+    CHECK(reply[0] == 0x58 && reply[1] == 0x02 && reply[2] == 0 && reply[3] == 0);  // 600, little-endian
+    CHECK(out.ext == big && out.ext_len == 600);  // large data is not copied
+    CHECK(memcmp(reply + 4, big, 600) == 0);
+    run(":TEST:SMAL?");
+    CHECK(reply_len == 6 && memcmp(reply, "\x02\0\0\0ab", 6) == 0 && out.ext == NULL);
+    EXPECT(":TEST:IEEE?", "#15hello\n");
+    run(":TEST:BIG?");
+    CHECK(reply_len == 5 + 600 + 1 && memcmp(reply, "#3600", 5) == 0 && reply[605] == '\n' && out.tail_nl);
+    EXPECT(":TEST:SMAL?;*OPC?", "\x02");      // a binary reply must be last: *OPC? is dropped
+    CHECK(reply_len == 6);
+    EXPECT(":SYST:ERR?", "-223,\"Too much data\"\n");
+}
+
+static void test_errors(void) {
+    setup();
+    EXPECT(":TEST:FLOOD?", "error\n");
+    EXPECT(":SYST:ERR?", "-223,\"Too much data\"\n");
+    EXPECT(":TEST:FAIL?", "error\n");
+    EXPECT(":SYST:ERR?", "-200,\"Execution error\"\n");
+    char line[400];
+    memset(line, 'A', sizeof line);
+    line[sizeof line - 2] = '?';
+    line[sizeof line - 1] = '\0';
+    EXPECT(line, "error\n");
+    EXPECT(":SYST:ERR?", "-363,\"Input buffer overrun\"\n");
+    for (int i = 0; i < 12; i++) run(":NOPE");
+    for (int i = 0; i < SCPI_ERR_QUEUE - 1; i++) CHECK(scpi_error_pop() == SCPI_ERR_UNDEFINED_HEADER);
+    CHECK(scpi_error_pop() == SCPI_ERR_QUEUE_OVERFLOW);
+    CHECK(scpi_error_pop() == 0);
+    EXPECT("*IDN 5", "");
+    EXPECT("*CLS", "");
+    EXPECT(":SYST:ERR?", "0,\"No error\"\n");
+}
+
+static void test_sci(void) {
+    static const double values[] = {0.0, 1.0, -1.0, 2e-5, 0.2, 1.6e-2, 123456.789, 9.99999, 9.5, 0.000099,
+                                    1e-12, 3.3e9, 6.02214076e23, 1.0 / 3.0, 2.0 / 3.0, 25e6, 0.1, 1e100};
+    for (size_t i = 0; i < sizeof values / sizeof values[0]; i++) {
+        for (int d = 0; d <= 6; d++) {
+            char want[64];
+            snprintf(want, sizeof want, "%.*e", d, values[i]);
+            out.len = 0;
+            out.overflow = false;
+            scpi_out_sci(&out, values[i], d);
+            out.buf[out.len] = '\0';
+            checks++;
+            if (strcmp(out.buf, want) != 0) {
+                failures++;
+                printf("sci(%g, %d) = %s, want %s\n", values[i], d, out.buf, want);
+            }
+        }
+    }
+    out.len = 0;
+    scpi_out_sci(&out, 0.0 / 0.0, 3);
+    out.buf[out.len] = '\0';
+    CHECK(strcmp(out.buf, "9.91e+37") == 0);
+    out.len = 0;
+    scpi_out_int(&out, -2147483647L - 1);
+    out.buf[out.len] = '\0';
+    CHECK(strcmp(out.buf, "-2147483648") == 0);
+}
+
+static void test_params(void) {
+    char tok[16];
+    const char *p = " 1.5 , \"a,b\" ,OFF,,x";
+    CHECK(scpi_param_next(&p, tok, sizeof tok) && strcmp(tok, "1.5") == 0);
+    CHECK(scpi_param_next(&p, tok, sizeof tok) && strcmp(tok, "a,b") == 0);
+    CHECK(scpi_param_next(&p, tok, sizeof tok) && strcmp(tok, "OFF") == 0);
+    CHECK(scpi_param_next(&p, tok, sizeof tok) && strcmp(tok, "") == 0);
+    CHECK(scpi_param_next(&p, tok, sizeof tok) && strcmp(tok, "x") == 0);
+    CHECK(!scpi_param_next(&p, tok, sizeof tok));
+    p = "waytoolongforthebuffer";
+    CHECK(!scpi_param_next(&p, tok, sizeof tok));
+
+    long l;
+    CHECK(scpi_param_long("42", &l) && l == 42);
+    CHECK(scpi_param_long("-7 ", &l) && l == -7);
+    CHECK(!scpi_param_long("4x", &l));
+    CHECK(!scpi_param_long("", &l));
+    CHECK(!scpi_param_long("99999999999999999999", &l));
+
+    static const char *const nums[] = {"0", "1", "-2.5", "+3e2", "1.5e-3", "0.000099", "123456789.123",
+                                       "2e-05", ".5", "7.", "1E+10", "6.02214076e23", "1e-300", "25000000"};
+    for (size_t i = 0; i < sizeof nums / sizeof nums[0]; i++) {
+        double v = -1, want = strtod(nums[i], NULL);
+        CHECK(scpi_param_number(nums[i], &v, NULL));
+        checks++;
+        if (v != want) {  // exact here; allow none: these are all short decimals
+            failures++;
+            printf("number(%s) = %.17g, want %.17g\n", nums[i], v, want);
+        }
+    }
+    double v;
+    const char *unit;
+    CHECK(scpi_param_number("200mV", &v, &unit) && v == 200 && strcmp(unit, "mV") == 0);
+    CHECK(scpi_param_number("20 us", &v, &unit) && v == 20 && strcmp(unit, "us") == 0);
+    CHECK(scpi_param_number("1e", &v, &unit) && v == 1 && strcmp(unit, "e") == 0);
+    CHECK(!scpi_param_number("abc", &v, &unit));
+    CHECK(!scpi_param_number("-", &v, &unit));
+    CHECK(!scpi_param_number("5V", &v, NULL));
+
+    bool b;
+    CHECK(scpi_param_bool("on", &b) && b);
+    CHECK(scpi_param_bool("OFF", &b) && !b);
+    CHECK(scpi_param_bool("1", &b) && b);
+    CHECK(!scpi_param_bool("maybe", &b));
+    static const char *const ch[] = {"SINE", "SQUare", "AmpALT", NULL};
+    CHECK(scpi_param_choice("squ", ch) == 1);
+    CHECK(scpi_param_choice("SQUARE", ch) == 1);
+    CHECK(scpi_param_choice("SQ", ch) == -1);
+    CHECK(scpi_param_choice("sine", ch) == 0);
+}
+
+// Formats a value into a fresh buffer with one of oscfmt's writers
+static char fmt_buf[1024];
+#define FMT(call)                                                         \
+    do {                                                                  \
+        scpi_out_t o_ = {.buf = fmt_buf, .cap = sizeof fmt_buf - 1};      \
+        scpi_out_t *o = &o_;                                              \
+        call;                                                             \
+        fmt_buf[o_.len] = '\0';                                           \
+    } while (0)
+#define EXPECT_FMT(call, want)                                                               \
+    do {                                                                                     \
+        FMT(call);                                                                           \
+        checks++;                                                                            \
+        if (strcmp(fmt_buf, want) != 0) {                                                    \
+            failures++;                                                                      \
+            printf("%s:%d: %s -> \"%s\", want \"%s\"\n", __FILE__, __LINE__, #call, fmt_buf, want); \
+        }                                                                                    \
+    } while (0)
+
+static void test_oscfmt(void) {
+    EXPECT_FMT(oscfmt_fixed2(o, 0), "0.00");
+    EXPECT_FMT(oscfmt_fixed2(o, -300), "-3.00");  // protocol.md: :CH1:OFFSet? at -75 counts
+    EXPECT_FMT(oscfmt_fixed2(o, 100), "1.00");    // :HORIzontal:OFFSet? after 1
+    EXPECT_FMT(oscfmt_fixed2(o, -5), "-0.05");
+    EXPECT_FMT(oscfmt_rate(o, 25000000), "25MSa/s");  // header at 20 us/div
+    EXPECT_FMT(oscfmt_rate(o, 125000000), "125MSa/s");
+    EXPECT_FMT(oscfmt_rate(o, 12500000), "12.5MSa/s");
+    EXPECT_FMT(oscfmt_rate(o, 2500000), "2.5MSa/s");
+    EXPECT_FMT(oscfmt_rate(o, 500000), "500KSa/s");  // stock's strings: capital K (08076020-08076094)
+    EXPECT_FMT(oscfmt_rate(o, 50000), "50KSa/s");
+    EXPECT_FMT(oscfmt_rate(o, 999), "999Sa/s");
+    EXPECT_FMT(oscfmt_level(o, 1400), "1.40V");  // header "Level" as stock
+    EXPECT_FMT(oscfmt_level(o, 480), "480mV");
+    EXPECT_FMT(oscfmt_level(o, 248), "248mV");
+    EXPECT_FMT(oscfmt_level(o, -1250), "-1.25V");
+    EXPECT_FMT(oscfmt_level(o, 0), "0mV");
+
+    double v;
+    CHECK(oscfmt_parse("200us", "s", &v) && v == 200 * 1e-6);
+    CHECK(oscfmt_parse("200US", "s", &v) && v == 200 * 1e-6);
+    CHECK(oscfmt_parse("1ms", "s", &v) && v == 1e-3);
+    CHECK(oscfmt_parse("2e-05", "s", &v) && v == 2e-5);  // stock's own reply format
+    CHECK(oscfmt_parse("5 ns", "s", &v) && v == 5e-9);
+    CHECK(oscfmt_parse("20\xC2\xB5s", "s", &v) && oscfmt_round(v * 1e9) == 20000);
+    CHECK(oscfmt_parse("500mV", "V", &v) && v == 500 * 1e-3);
+    CHECK(oscfmt_parse("1.4v", "V", &v) && v == 1.4);
+    CHECK(oscfmt_parse("0.5", "V", &v) && v == 0.5);
+    CHECK(oscfmt_parse("2V", "V", &v) && v == 2);
+    CHECK(oscfmt_parse("250mv", "V", &v) && oscfmt_round(v * 1e3) == 250);
+    CHECK(!oscfmt_parse("500mA", "V", &v));
+    CHECK(!oscfmt_parse("1Vx", "V", &v));
+    CHECK(!oscfmt_parse("fast", "s", &v));
+    CHECK(!oscfmt_parse("5\xC2", "s", &v));
+    CHECK(oscfmt_round(4.9999) == 5 && oscfmt_round(-2.5) == -3 && oscfmt_round(0.2) == 0);
+    CHECK(oscfmt_parse("1e30", "s", &v) && oscfmt_round(v * 1e9) == 2000000000L);  // no overflow
+    CHECK(oscfmt_round(-1e300) == -2000000000L && oscfmt_round(0.0 / 0.0) == 2000000000L);
+
+    // The fixture from protocol.md ("Header JSON"), with stock's values: identical byte for byte
+    static const char stock[] =
+        "{\"TIMEBASE\":{\"SCALE\":\"20us\",\"HOFFSET\":0},"
+        "\"SAMPLE\":{\"FULLSCREEN\":600,\"SLOWMOVE\":-1,\"DATALEN\":600,\"SAMPLERATE\":\"25MSa/s\",\"TYPE\":\"SAMPle\","
+        "\"DEPMEM\":\"8K\"},"
+        "\"CHANNEL\":[{\"NAME\":\"CH1\",\"DISPLAY\":\"ON\",\"COUPLING\":\"DC\",\"PROBE\":\"1X\",\"SCALE\":\"200mV\","
+        "\"OFFSET\":-75,\"FREQUENCE\":0.00000},"
+        "{\"NAME\":\"CH2\",\"DISPLAY\":\"OFF\",\"COUPLING\":\"DC\",\"PROBE\":\"1X\",\"SCALE\":\"100mV\","
+        "\"OFFSET\":-50,\"FREQUENCE\":0.00000}],"
+        "\"DATATYPE\":\"SCREEN\",\"RUNSTATUS\":\"AUTo\",\"IDN\":\"owon_v1.2\",\"MODEL\":\"HDS2-25-2S_1\","
+        "\"Trig\":{\"Mode\":\"SINGle\",\"Type\":\"Edge\",\"Items\":{\"Channel\":\"CH1\",\"Level\":\"1.40V\","
+        "\"Edge\":\"RISe\",\"Coupling\":\"DC\",\"Sweep\":\"AUTo\"}}}";
+    struct oscfmt_head h = {
+        .timebase = "20us", .rate_hz = 25000000, .run = "AUTo",
+        .ch = {{true, "200mV", -75}, {false, "100mV", -50}},
+        .trig_mv = 1400, .trig_source = 1, .sweep = "AUTo", .idn = "owon_v1.2", .model = "HDS2-25-2S_1",
+    };
+    EXPECT_FMT(oscfmt_head(o, &h), stock);
+    h.trig_source = 2;
+    h.trig_falling = true;
+    h.sweep = "NORMal";
+    FMT(oscfmt_head(o, &h));
+    CHECK(strstr(fmt_buf, "\"Channel\":\"CH2\",\"Level\":\"1.40V\",\"Edge\":\"FALL\",\"Coupling\":\"DC\","
+                          "\"Sweep\":\"NORMal\"}}}") != NULL);
+    char small[64];
+    scpi_out_t tiny = {.buf = small, .cap = sizeof small};
+    oscfmt_head(&tiny, &h);
+    CHECK(tiny.overflow);  // the caller reports it instead of sending a cut header
+}
+
+// Stock's replies in emulation (Tools-Bench fpgasweep.py --set) with these register answers at 1 ms/div, 1 V/div
+static void test_measure(void) {
+    struct scope_meas m = {
+        .on = true, .max = 0x30, .min = -16, .vamp = 0x20, .avg_sum = 6000, .rms_sum = 24000,
+        .periods = 5, .span = 1000, .pw_sum = 100, .pw_n = 2, .nw_sum = 200, .nw_n = 4,
+        .rt_sum = 10, .rt_n = 1, .ft_sum = 20, .ft_n = 2, .pos = 0, .mv = 1000, .rate_hz = 500000, .values = 600,
+    };
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_MAX, &m), "1.9200e+00");
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_MIN, &m), "-6.4000e-01");
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_PKPK, &m), "2.5600e+00");
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_VAMP, &m), "1.2800e+00");
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_AVERAGE, &m), "4.0000e-01");
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_RMS, &m), "2.5300e-01");
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &m), " 2.5000e+03");
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_PERIOD, &m), " 4.0000e+08");
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_PWIDTH, &m), " 1.0000e+08");
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_NWIDTH, &m), " 1.0000e+08");
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_RTIME, &m), " 2.0000e+07");
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FTIME, &m), " 2.0000e+07");
+    // protocol.md: 1 kHz loopback gave FREQuency " 9.9940e+02", PERiod " 1.0000e+09"
+    m.periods = 16;
+    m.span = 8005;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &m), " 9.9940e+02");
+    m.span = 8000;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_PERIOD, &m), " 1.0000e+09");
+    m.pos = 25;  // +1 div: levels relative to the position
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_MAX, &m), "9.2000e-01");
+    m.max = 120;  // above the screen
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_MAX, &m), ">3.0000e+00");
+    double v;
+    char flag;
+    CHECK(oscfmt_measure_value(OSCFMT_MAX, &m, &v, &flag) && flag == '>' && v > 2.99 && v < 3.01);
+    CHECK(oscfmt_measure_value(OSCFMT_PERIOD, &m, &v, &flag) && !flag && v > 0.99e9 && v < 1.01e9);  // ps
+    m.periods = 0;  // no signal: stock's replies with all-zero registers (sweep-readout.txt)
+    m.pw_n = 0;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &m), "  ?");
+    CHECK(!oscfmt_measure_value(OSCFMT_FREQ, &m, &v, &flag));
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_PERIOD, &m), "  ?");
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_PWIDTH, &m), "  ?");
+    struct scope_meas zero = {.on = true, .mv = 1000, .rate_hz = 500000, .values = 600};
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_PKPK, &zero), "0.0000e+00");
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_RMS, &zero), "0.0000e+00");
+    zero.on = false;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_MAX, &zero), "OFF");
+}
+
+int main(void) {
+    test_oscfmt();
+    test_measure();
+    test_basics();
+    test_mnemonics();
+    test_suffix();
+    test_mode();
+    test_compound();
+    test_blocks();
+    test_errors();
+    test_sci();
+    test_params();
+    printf("%d checks, %d failed\n", checks, failures);
+    return failures ? 1 : 0;
+}

@@ -1,0 +1,12 @@
+// Stands in for src/fpga.h in host tests (forced with -include; its guard keeps the real one out):
+// register access goes to functions the test defines.
+#ifndef FPGA_H
+#define FPGA_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+void fpga_write(uint8_t index, uint16_t value);
+uint16_t fpga_read(uint8_t index);
+
+#endif

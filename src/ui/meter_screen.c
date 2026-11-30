@@ -1,0 +1,221 @@
+#include "meter_screen.h"
+
+// Rows below the status bar: function row (or the current band), reading, note, bar, statistics, trend, keys
+#define BAND_Y 20
+#define BAND_H 26
+#define READING_Y 53
+#define NOTE_Y 122
+#define BAR_Y 139
+#define STATS_Y 151
+#define TREND_Y 164
+#define KEYS_H 16
+#define KEYS_Y (GFX_H - KEYS_H)
+#define TREND_H (KEYS_Y - 5 - TREND_Y)
+#define MARGIN 8
+
+static bool is_ohm(const char *s) {
+    return (s[0] == 'O' && s[1] == 'H' && s[2] == 'M') || ((uint8_t)s[0] == 0xCE && (uint8_t)s[1] == 0xA9);
+}
+
+void ui_meter_text(char *out, int cap, const char *in) {
+    int k = 0;
+    for (const char *s = in ? in : ""; *s && k + 1 < cap; s++) {
+        if (is_ohm(s)) {
+            out[k++] = UI_OHM[0];
+            s += s[0] == 'O' ? 2 : 1;
+        } else if (s[0] == 'u' && (s[1] == 'F' || s[1] == 'A' || s[1] == 'V' || is_ohm(s + 1))) {
+            out[k++] = UI_MICRO[0];
+        } else {
+            out[k++] = *s;
+        }
+    }
+    if (cap > 0) {
+        out[k] = 0;
+    }
+}
+
+int ui_meter_permille(double value, const char *label) {
+    if (!label) {
+        return -1;
+    }
+    double fs = 0;
+    const char *s = label;
+    while (*s >= '0' && *s <= '9') {
+        fs = fs * 10 + (*s++ - '0');
+    }
+    switch (*s) {
+    case 'p': fs *= 1e-12; break;
+    case 'n': fs *= 1e-9; break;
+    case 'u': fs *= 1e-6; break;
+    case 'm': fs *= 1e-3; break;
+    case 'k': fs *= 1e3; break;
+    case 'M': fs *= 1e6; break;
+    default: break;
+    }
+    double a = value < 0 ? -value : value;
+    if (fs <= 0 || !(a >= 0)) {
+        return -1;
+    }
+    return a >= fs ? 1000 : (int)(a / fs * 1000.0 + 0.5);
+}
+
+static int bar_y(const gfx_font_t *f) { return (UI_STATUS_H - 1 - f->height) / 2 + 1; }
+
+static void status_bar(const ui_meter_view_t *v) {
+    gfx_fill(0, 0, GFX_W, UI_STATUS_H - 1, UI_BG);
+    gfx_hline(0, UI_STATUS_H - 1, GFX_W, UI_FRAME);
+    int x = ui_tag(2, 2, 14, v->func, &font_medium, v->current ? UI_RED : UI_CH1,
+                   v->current ? UI_WHITE : UI_BLACK) + 6;
+    if (v->have_frame) {
+        x = gfx_text(x, bar_y(&font_medium), v->autorange ? "AUTO" : "MANUAL", &font_medium,
+                     v->autorange ? UI_TEXT : UI_ACCENT) + 6;
+    }
+    if (v->hold) {
+        x = ui_tag(x, 2, 14, "HOLD", &font_medium, UI_ACCENT, UI_BLACK) + 4;
+    }
+    if (v->rel) {
+        ui_tag(x, 2, 14, "REL", &font_medium, UI_VIOLET, UI_BLACK);
+    }
+
+    int r = GFX_W - 2 - 17, sy = bar_y(&font_small);
+    ui_battery(r, 5, v->battery);
+    r -= 3;
+    if (v->battery >= 0) {
+        char pct[8];
+        ui_fmt_fixed(pct, v->battery > 100 ? 100 : v->battery, 0);
+        int n = 0;
+        while (pct[n]) {
+            n++;
+        }
+        pct[n] = '%';
+        pct[n + 1] = 0;
+        r -= gfx_text_width(pct, &font_small);
+        gfx_text(r, sy, pct, &font_small, UI_TEXT);
+        r -= 6;
+    }
+    if (v->usb) {
+        r -= gfx_text_width("USB", &font_small);
+        gfx_text(r, sy, "USB", &font_small, UI_TEXT);
+        r -= 6;
+    }
+    static const char *const links[] = {"STARTING", "LINK", "STALLED", "NO LINK"};
+    const char *ln = links[v->link & 3];
+    if (v->link == UI_LINK_DOWN) {
+        r -= gfx_text_width(ln, &font_small) + 6;
+        ui_tag(r, 4, 11, ln, &font_small, UI_RED, UI_WHITE);
+    } else {
+        r -= gfx_text_width(ln, &font_small);
+        gfx_text(r, sy, ln, &font_small, v->link == UI_LINK_OK ? UI_GREEN : UI_ACCENT);
+    }
+}
+
+// Function and range; in current mode a red band nobody can miss
+static void function_row(const ui_meter_view_t *v) {
+    int ty = BAND_Y + (BAND_H - font_medium.height) / 2;
+    const char *title = v->title ? v->title : "";
+    if (v->current) {
+        gfx_fill(0, BAND_Y, GFX_W, BAND_H, UI_RED);
+        int x = gfx_text_scaled(6, BAND_Y + 1, "CURRENT", &font_medium, UI_WHITE, 2) + 10;
+        gfx_text_box(x, BAND_Y, GFX_W - 6 - x, BAND_H, title, &font_medium, UI_WHITE, GFX_RIGHT);
+        return;
+    }
+    if (v->armed) {
+        gfx_fill(0, BAND_Y, GFX_W, BAND_H, UI_ACCENT);
+        gfx_text_box(0, BAND_Y, GFX_W, BAND_H, "HOR again within 3 s: current mode", &font_medium, UI_BLACK,
+                     GFX_CENTRE);
+        return;
+    }
+    gfx_text(8, ty, title, &font_medium, UI_TEXT);
+    if (v->have_frame && v->range[0]) {
+        int w = gfx_text_width(v->range, &font_medium);
+        gfx_text(GFX_W - 8 - w, ty, v->range, &font_medium, UI_TEXT);
+        int lw = gfx_text_width("Range", &font_small);
+        gfx_text(GFX_W - 8 - w - 5 - lw, ty + 2, "Range", &font_small, UI_MUTED);
+    }
+    gfx_hline(0, BAND_Y + BAND_H, GFX_W, UI_FRAME);
+}
+
+static void reading(const ui_meter_view_t *v) {
+    uint8_t c = v->current ? UI_RED : !v->have ? UI_MUTED : v->ol ? UI_ACCENT : UI_TEXT;
+    ui_meter_reading(MARGIN, READING_Y, GFX_W - 2 * MARGIN, v->have ? v->reading : "----",
+                     v->have && v->unit[0] ? v->unit : 0, c);
+    if (v->rel) {
+        int x = gfx_text(MARGIN, NOTE_Y, "REL", &font_medium, UI_VIOLET) + 6;
+        gfx_text(x, NOTE_Y, v->rel_ref, &font_medium, UI_TEXT);
+    }
+    int r = GFX_W - MARGIN;  // notes right-aligned, the newest condition outermost
+    if (v->note) {
+        r -= gfx_text_width(v->note, &font_medium);
+        gfx_text(r, NOTE_Y, v->note, &font_medium, v->note_colour ? v->note_colour : UI_ACCENT);
+        r -= 12;
+    }
+    if (v->bad) {
+        char b[24];
+        ui_fmt_fixed(b, (int32_t)v->bad, 0);
+        int n = 0;
+        while (b[n]) n++;
+        const char *s = v->bad == 1 ? " bad frame" : " bad frames";
+        for (int i = 0; s[i] && n < (int)sizeof b - 1; i++) b[n++] = s[i];
+        b[n] = 0;
+        r -= gfx_text_width(b, &font_small);
+        gfx_text(r, NOTE_Y + 2, b, &font_small, UI_RED);
+    }
+    if (v->bar >= 0) {
+        ui_bar(MARGIN, BAR_Y, GFX_W - 2 * MARGIN, 5, v->bar, v->current ? UI_RED : v->ol ? UI_ACCENT : UI_CH1);
+    }
+}
+
+// Value text without the space before its unit, so four fit on one small-font line
+static void compact(char *out, int cap, const char *in) {
+    int k = 0;
+    for (; *in && k + 1 < cap; in++) {
+        if (*in != ' ') out[k++] = *in;
+    }
+    out[k] = 0;
+}
+
+// Min, max, average and count on one line: labels muted, values in text colour
+static void stats(const ui_meter_view_t *v) {
+    char b[4][16];
+    compact(b[0], 16, v->min);
+    compact(b[1], 16, v->max);
+    compact(b[2], 16, v->avg);
+    ui_fmt_fixed(b[3], (int32_t)v->n, 0);
+    static const char *const labels[4] = {"Min", "Max", "Avg", "n"};
+    static const int cols[4] = {MARGIN, 88, 168, 248};  // a column per item; a long value pushes the next on
+    int x = MARGIN;
+    for (int i = 0; i < 4; i++) {
+        x = gfx_text(x > cols[i] ? x : cols[i], STATS_Y, labels[i], &font_small, UI_MUTED) + 4;
+        int end = x + gfx_text_width(b[i], &font_small);
+        gfx_text_box(x, STATS_Y, GFX_W - MARGIN - x, 10, b[i], &font_small, v->n ? UI_TEXT : UI_MUTED, GFX_LEFT);
+        x = end + 8;
+    }
+}
+
+// Bring-up counters (debug only): frames, bad frames and the newest raw frame
+static int debug_line(const ui_meter_view_t *v, int y) {
+    char b[14];
+    int x = gfx_text(MARGIN, y, "Frames ", &font_small, UI_MUTED);
+    x = gfx_text(x, y, ui_fmt_fixed(b, (int32_t)v->frames, 0), &font_small, UI_TEXT);
+    x = gfx_text(x, y, "  Bad ", &font_small, UI_MUTED);
+    gfx_text(x, y, ui_fmt_fixed(b, (int32_t)v->bad, 0), &font_small, v->bad ? UI_RED : UI_TEXT);
+    gfx_text_box(130, y, GFX_W - MARGIN - 130, 10, v->frame_hex, &font_small, UI_MUTED, GFX_RIGHT);
+    return 12;
+}
+
+void ui_meter_draw(const ui_meter_view_t *v) {
+    gfx_clip_reset();
+    gfx_clear(UI_BG);  // never 0: the FPGA layer stays hidden on this screen
+    status_bar(v);
+    function_row(v);
+    reading(v);
+    stats(v);
+    int ty = TREND_Y;
+    if (v->debug) ty += debug_line(v, ty);
+    ui_trend(MARGIN, ty, GFX_W - 2 * MARGIN, TREND_H - (ty - TREND_Y), &v->trend);
+    ui_key_t k[4];
+    for (int i = 0; i < 4; i++) {
+        k[i] = (ui_key_t){v->key_title[i], v->key_value[i], 0, v->key_title[i] != 0};
+    }
+    ui_softkeys(k, KEYS_Y, KEYS_H, v->key_sel);
+}

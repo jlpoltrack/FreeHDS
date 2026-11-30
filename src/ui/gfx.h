@@ -1,0 +1,91 @@
+// UI drawing on the 4-bpp frame lcd_flush() sends: 320x240, two pixels per byte, even column in the high nibble.
+// Hardware-free: the caller hands over the frame buffer (lcd's, or a host buffer in the preview and tests).
+#ifndef UI_GFX_H
+#define UI_GFX_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define GFX_W 320
+#define GFX_H 240
+#define GFX_FRAME_BYTES (GFX_W * GFX_H / 2)
+
+// Pixel values. 0 shows the FPGA layer (graticule, traces), 1 and 2 are fixed, 3-15 are palette regs C0-CC.
+// The FPGA colours its own layer from C2 (CH1 trace), C7 (grid) and likely C3 (CH2 trace): those keep stock's.
+enum {
+    UI_CLEAR = 0,   // transparent: the FPGA's layer, black where it draws nothing
+    UI_WHITE = 1,   // fixed FFFF
+    UI_BLACK = 2,   // fixed 0000
+    UI_BG = 3,      // C0: bars and screen background
+    UI_PANEL = 4,   // C1: menu and panel surface
+    UI_CH1 = 5,     // C2: channel 1, stock's yellow, also the FPGA's CH1 trace
+    UI_CH2 = 6,     // C3: channel 2, stock's light blue (likely the FPGA's CH2 trace)
+    UI_SELECT = 7,  // C4: selected row, live key fill
+    UI_TEXT = 8,    // C5: normal text
+    UI_MUTED = 9,   // C6: labels, secondary text
+    UI_FRAME = 10,  // C7: borders, separators, inert key frames; stock's grey, also the FPGA's grid
+    UI_ACCENT = 11, // C8: focus: titles, selected value, cursor digit; also the generator
+    UI_GREEN = 12,  // C9: RUN, ON, OK
+    UI_RED = 13,    // CA: STOP, errors, current-mode warning
+    UI_VIOLET = 14, // CB: math, reference
+    UI_PINK = 15,   // CC: cursors
+};
+
+// RGB565 for regs C0-CC (pixel values 3-15), written by the application (lcd_palette)
+extern const uint16_t gfx_palette[13];
+// Reg CD: no pixel value reaches it, but the FPGA draws the grid's dots in it (stock's value)
+#define GFX_PALETTE_CD 0x9CD3U
+// RGB565 of a pixel value as the panel shows it; 0 gives black (no FPGA layer known here)
+uint16_t gfx_rgb565(uint8_t value);
+
+typedef struct {
+    uint8_t height;         // rows per glyph
+    uint8_t width;          // cell width (monospace) or widest glyph
+    uint8_t row_bytes;      // bytes per glyph row, MSB is the leftmost pixel
+    uint8_t spacing;        // columns added after each glyph
+    uint8_t ascent;         // baseline row from the top
+    uint8_t extra;          // glyphs after 0x20-0x7E, coded 0x80 upwards (chars == NULL)
+    const char *chars;      // if set: the only characters, glyph i is chars[i]
+    const uint8_t *widths;  // if set: per-glyph advance (before spacing)
+    const uint8_t *bits;    // glyph g starts at g * height * row_bytes
+} gfx_font_t;
+
+typedef struct {
+    int16_t x0, y0, x1, y1;  // inclusive
+} gfx_rect_t;
+
+void gfx_init(uint8_t *frame);  // frame of GFX_FRAME_BYTES; clip reset, all rows dirty
+uint8_t *gfx_frame(void);
+
+void gfx_clip(int x, int y, int w, int h);  // intersected with the screen
+void gfx_clip_reset(void);
+gfx_rect_t gfx_clip_get(void);
+void gfx_clip_set(gfx_rect_t r);            // restore one from gfx_clip_get()
+
+void gfx_clear(uint8_t c);
+void gfx_pixel(int x, int y, uint8_t c);
+uint8_t gfx_get(int x, int y);  // 0 outside the screen
+void gfx_hline(int x, int y, int w, uint8_t c);
+void gfx_vline(int x, int y, int h, uint8_t c);
+void gfx_line(int x0, int y0, int x1, int y1, uint8_t c);
+void gfx_rect(int x, int y, int w, int h, uint8_t c);
+void gfx_fill(int x, int y, int w, int h, uint8_t c);
+void gfx_round_fill(int x, int y, int w, int h, uint8_t c);  // corners cut by one pixel
+void gfx_hdots(int x, int y, int w, int step, uint8_t c);    // dotted line, one pixel every STEP
+
+// Text. Glyph pixels only: the background stays (fill first). Returns the x after the text.
+int gfx_text(int x, int y, const char *s, const gfx_font_t *f, uint8_t c);
+int gfx_text_scaled(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int scale);
+int gfx_text_width(const char *s, const gfx_font_t *f);
+int gfx_char_width(char ch, const gfx_font_t *f);
+enum { GFX_LEFT, GFX_CENTRE, GFX_RIGHT };
+// Text aligned in the box x..x+w, centred vertically in h; clipped to the box
+int gfx_text_box(int x, int y, int w, int h, const char *s, const gfx_font_t *f, uint8_t c, int align);
+
+// Dirty rows since the last gfx_dirty_clear(): lets lcd_flush() send only changed rows
+bool gfx_row_dirty(int y);
+bool gfx_dirty_span(int *first, int *last);  // false if nothing changed
+void gfx_dirty_clear(void);
+void gfx_dirty_all(void);
+
+#endif

@@ -1,0 +1,314 @@
+#include "meterfmt.h"
+
+#include <stddef.h>
+#include <string.h>
+
+enum { SUB_DC = 0, SUB_AC = 1, SUB_OHM = 0, SUB_CONT = 1, SUB_DIODE = 2 };
+
+struct func_info {
+    const char *name;
+    uint8_t fn, sub;  // byte 1 high nibble and sub-mode in U15's frames
+    uint8_t base;
+};
+static const struct func_info funcs[METER_FUNC_COUNT] = {
+    [METER_DCV] = {"DC V", 0x3, SUB_DC, BASE_V},          [METER_ACV] = {"AC V", 0x3, SUB_AC, BASE_V},
+    [METER_DCMV] = {"DC mV", 0x1, SUB_DC, BASE_V},        [METER_ACMV] = {"AC mV", 0x1, SUB_AC, BASE_V},
+    [METER_OHM] = {"OHM", 0xB, SUB_OHM, BASE_OHM},        [METER_CONT] = {"CONTINUITY", 0xB, SUB_CONT, BASE_OHM},
+    [METER_DIODE] = {"DIODE", 0xB, SUB_DIODE, BASE_V},    [METER_CAP] = {"CAPACITANCE", 0xE, 0, BASE_F},
+    [METER_DCA] = {"DC A", 0x5, SUB_DC, BASE_A},          [METER_ACA] = {"AC A", 0x5, SUB_AC, BASE_A},
+    [METER_DCMA] = {"DC mA", 0x7, SUB_DC, BASE_A},        [METER_ACMA] = {"AC mA", 0x7, SUB_AC, BASE_A},
+};
+
+// Stock's :DMM:RANGE? tables (08036380 indexes them by function): DC 08047540, AC 08047560, current
+// 08047554/08047574, ohms 08047580, capacitance 0804759C, diode and continuity 08047618/0804762C (" ").
+static const char *const range_dcv[] = {"200mV", "2V", "20V", "200V", "1000V", NULL};
+static const char *const range_acv[] = {"200mV", "2V", "20V", "200V", "750V", NULL};
+static const char *const range_amps[] = {"200mA", "2A", "10A", NULL};
+static const char *const range_ohm[] = {"200\xCE\xA9", "2k\xCE\xA9", "20k\xCE\xA9", "200k\xCE\xA9",
+                                        "2M\xCE\xA9", "20M\xCE\xA9", "100M\xCE\xA9", NULL};
+static const char *const range_cap[] = {"20nF", "20nF", "200nF", "2uF", "20uF", "200uF", "2mF", "20mF", NULL};
+#define CAP_MAX_RANGE 6  // stock caps the index at 2mF unless the model string has an 'E' (08019A50, 08016B98)
+
+uint8_t meterfmt_func_fn(enum meter_func f) { return f < METER_FUNC_COUNT ? funcs[f].fn : 0; }
+uint8_t meterfmt_func_sub(enum meter_func f) { return f < METER_FUNC_COUNT ? funcs[f].sub : 0; }
+const char *meterfmt_func_name(enum meter_func f) { return f < METER_FUNC_COUNT ? funcs[f].name : "?"; }
+enum meter_base meterfmt_func_base(enum meter_func f) {
+    return f < METER_FUNC_COUNT ? (enum meter_base)funcs[f].base : BASE_V;
+}
+bool meterfmt_is_current(enum meter_func f) { return f >= METER_DCA && f <= METER_ACMA; }
+bool meterfmt_is_volts(enum meter_func f) { return f <= METER_ACMV; }
+bool meterfmt_is_ac(enum meter_func f) {
+    return f == METER_ACV || f == METER_ACMV || f == METER_ACA || f == METER_ACMA;
+}
+
+uint8_t meterfmt_frame_sub(const uint8_t *raw) {
+    uint8_t fn = raw[0] >> 4;
+    if (fn == 0xB) return (raw[6] & 0x02) ? SUB_DIODE : (raw[6] & 0x08) ? SUB_CONT : SUB_OHM;  // 080198A8
+    return (raw[4] & 0x01) ? SUB_DC : (raw[4] & 0x02) ? SUB_AC : SUB_DC;                       // 080197EE
+}
+
+enum meter_func meterfmt_frame_func(const uint8_t *raw) {
+    uint8_t fn = raw[0] >> 4, sub = meterfmt_frame_sub(raw);
+    for (int f = 0; f < METER_FUNC_COUNT; f++) {
+        if (funcs[f].fn == fn && (fn == 0xE || funcs[f].sub == sub)) return (enum meter_func)f;
+    }
+    return METER_FUNC_COUNT;
+}
+
+static const char *const *range_table(enum meter_func f) {
+    switch (f) {
+        case METER_DCV: case METER_DCMV: return range_dcv;
+        case METER_ACV: case METER_ACMV: return range_acv;
+        case METER_OHM: return range_ohm;
+        case METER_CAP: return range_cap;
+        case METER_DCA: case METER_ACA: case METER_DCMA: case METER_ACMA: return range_amps;
+        default: return NULL;
+    }
+}
+
+const char *meterfmt_range_label(enum meter_func f, uint8_t range) {
+    if (f == METER_DIODE || f == METER_CONT) return " ";
+    if (f == METER_DCMV || f == METER_ACMV || f == METER_DCMA || f == METER_ACMA) range = 0;  // 080199FC
+    if (f == METER_DCA || f == METER_ACA) range = 2;                                         // 08019A3C
+    if (f == METER_CAP && range > CAP_MAX_RANGE) range = CAP_MAX_RANGE;
+    const char *const *t = range_table(f);
+    if (!t) return NULL;
+    for (uint8_t i = 0; t[i]; i++) {
+        if (i == range) return t[i];
+    }
+    return NULL;
+}
+
+void meterfmt_lcd_label(const char *label, char *out, int cap) {
+    int k = 0;
+    for (const char *s = label ? label : ""; *s && k + 1 < cap; s++) {
+        if ((uint8_t)s[0] == 0xCE && (uint8_t)s[1] == 0xA9) {
+            for (const char *o = "OHM"; *o && k + 1 < cap; o++) out[k++] = *o;
+            s++;
+        } else {
+            out[k++] = *s;
+        }
+    }
+    if (cap > 0) out[k] = 0;
+}
+
+static char upper(char c) { return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c; }
+
+static bool label_eq(const char *table, const char *want) {
+    char a[16], b[16];
+    meterfmt_lcd_label(table, a, sizeof a);
+    meterfmt_lcd_label(want, b, sizeof b);
+    size_t i = 0;
+    for (; a[i] && b[i]; i++) {
+        if (upper(a[i]) != upper(b[i])) return false;
+    }
+    return a[i] == b[i];
+}
+
+int meterfmt_range_find(enum meter_func f, const char *label) {
+    const char *const *t = range_table(f);
+    if (!t || !label) return -1;
+    for (int i = 0; t[i]; i++) {
+        if (f == METER_CAP && i == 0) continue;  // the duplicate 20nF
+        if (label_eq(t[i], label)) return i;
+    }
+    return -1;
+}
+
+// --- numbers ---------------------------------------------------------------------------------------------
+
+static double pow10i(int n) {
+    double p = 1;
+    for (; n > 0; n--) p *= 10;
+    for (; n < 0; n++) p /= 10;
+    return p;
+}
+
+void meterfmt_fixed(char *out, int cap, double v, int decimals) {
+    char d[24];
+    int n = 0, k = 0;
+    bool neg = v < 0;
+    unsigned long long u = (unsigned long long)((neg ? -v : v) * pow10i(decimals) + 0.5);
+    if (u == 0) neg = false;
+    do {
+        d[n++] = (char)('0' + u % 10);
+        u /= 10;
+    } while ((u || n <= decimals) && n < (int)sizeof d);
+    if (neg && k + 1 < cap) out[k++] = '-';
+    for (int i = n - 1; i >= 0 && k + 1 < cap; i--) {
+        out[k++] = d[i];
+        if (i == decimals && i && k + 1 < cap) out[k++] = '.';
+    }
+    if (cap > 0) out[k] = 0;
+}
+
+static const char *const base_names[] = {"V", "A", "OHM", "F"};
+
+void meterfmt_eng(char *out, int cap, double v, enum meter_base base) {
+    static const char prefixes[] = "pnum kM";  // 1e-12 ... 1e6; ' ' = none
+    if (v != v) {  // NaN: no readings
+        if (cap > 4) memcpy(out, "----", 5);
+        else if (cap > 0) out[0] = 0;
+        return;
+    }
+    double a = v < 0 ? -v : v;
+    int p = 4;  // no prefix
+    while (a > 0 && p > 0 && a < pow10i((p - 4) * 3)) p--;
+    while (p < 6 && a >= pow10i((p - 4) * 3 + 3)) p++;
+    double m = v / pow10i((p - 4) * 3), am = m < 0 ? -m : m;
+    int dec = am < 9.9995 ? 3 : am < 99.995 ? 2 : 1;
+    if (am >= 999.95 && p < 6) {
+        p++;
+        m /= 1000;
+        dec = 3;
+    }
+    char num[20];
+    meterfmt_fixed(num, sizeof num, m, dec);
+    int k = 0;
+    for (const char *s = num; *s && k + 1 < cap; s++) out[k++] = *s;
+    if (k + 1 < cap) out[k++] = ' ';
+    if (prefixes[p] != ' ' && k + 1 < cap) out[k++] = prefixes[p];
+    for (const char *s = base_names[base]; *s && k + 1 < cap; s++) out[k++] = *s;
+    if (cap > 0) out[k] = 0;
+}
+
+// --- decoding (stock's parser 080194E8; unit table 080465E4) ----------------------------------------------
+
+static void set_unit(struct meter_decoded *d, const char *unit, double scale) {
+    d->unit = unit;
+    d->scale = scale;
+}
+
+static void decode_unit(const uint8_t *raw, struct meter_decoded *d) {
+    set_unit(d, "?", 1);
+    switch (d->fn) {
+        case 0x1:
+        case 0x3:
+            if (raw[3] & 0x02) set_unit(d, "mV", 1e-3);
+            else set_unit(d, "V", 1);
+            break;
+        case 0x5: set_unit(d, "A", 1); break;
+        case 0x7: set_unit(d, "mA", 1e-3); break;
+        case 0x9: set_unit(d, "uA", 1e-6); break;
+        case 0xB:
+            if (d->func == METER_DIODE) {
+                if (raw[3] & 0x02) set_unit(d, "mV", 1e-3);
+                else if (raw[5] & 0x40) set_unit(d, "uV", 1e-6);
+                else set_unit(d, "V", 1);
+            } else if (raw[6] & 0x01) {
+                set_unit(d, "kOHM", 1e3);
+            } else if (raw[6] & 0x04) {
+                set_unit(d, "MOHM", 1e6);
+            } else {
+                set_unit(d, "OHM", 1);
+            }
+            break;
+        case 0xE:
+            if (!(raw[6] & 0x80)) break;  // stock: no unit without byte 7 bit 7
+            if (raw[5] & 0x40) set_unit(d, "uF", 1e-6);
+            else if (raw[5] & 0x80) set_unit(d, "nF", 1e-9);
+            else set_unit(d, "mF", 1e-3);
+            break;
+        default: break;
+    }
+}
+
+void meterfmt_decode(const uint8_t raw[METER_FRAME_LEN], struct meter_decoded *d) {
+    d->fn = raw[0] >> 4;
+    d->range = raw[0] & 0x0F;
+    d->count = (uint16_t)((raw[1] << 8) | raw[2]);
+    d->ol = d->count == 0xFFFF;
+    d->negative = raw[3] & 0x01;
+    d->decimals = (raw[3] & 0x08) ? 4 : (raw[3] & 0x10) ? 3 : (raw[3] & 0x20) ? 2 : 1;
+    d->ac = raw[4] & 0x02;
+    d->autorange = (raw[5] & 0x20) || d->fn == 0xE;  // stock's AUTO flag (080199B0)
+    d->chip_flag = raw[6] & 0x40;
+    d->func = meterfmt_frame_func(raw);
+    decode_unit(raw, d);
+    d->valid = d->func != METER_FUNC_COUNT && d->unit[0] != '?' && !d->chip_flag;
+    const char *label = meterfmt_range_label(d->func, d->range);
+    d->range_label = label ? label : "";
+    if (d->ol) {
+        memcpy(d->text, "OL", 3);
+        d->value = 0;
+        return;
+    }
+    double v = d->count / pow10i(d->decimals);
+    d->value = (d->negative ? -v : v) * d->scale;
+    meterfmt_fixed(d->text, sizeof d->text, d->negative ? -v : v, d->decimals);
+}
+
+// --- session ---------------------------------------------------------------------------------------------
+
+void meterfmt_session_reset(struct meter_session *s, enum meter_func f) {
+    memset(s, 0, sizeof *s);
+    s->func = f;
+}
+
+void meterfmt_session_clear_stats(struct meter_session *s) {
+    s->n = 0;
+    s->min = s->max = s->sum = 0;
+}
+
+static void show(struct meter_session *s) {
+    if (s->ol) {
+        s->shown = 0;
+        memcpy(s->text, "OL", 3);
+        return;
+    }
+    s->shown = s->raw_value - (s->rel ? s->rel_ref : 0);
+    if (s->rel) meterfmt_fixed(s->text, sizeof s->text, s->shown / s->last.scale, s->last.decimals);
+    else memcpy(s->text, s->last.text, sizeof s->last.text);
+}
+
+void meterfmt_session_feed(struct meter_session *s, const struct meter_decoded *d) {
+    if (d->func == METER_FUNC_COUNT) return;
+    if (d->func != s->func) meterfmt_session_reset(s, d->func);
+    if (s->hold || !d->valid) return;
+    s->last = *d;
+    s->have = true;
+    s->ol = d->ol;
+    s->raw_value = d->value;
+    show(s);
+    if (s->ol) return;
+    if (!s->n || s->shown < s->min) s->min = s->shown;
+    if (!s->n || s->shown > s->max) s->max = s->shown;
+    s->sum += s->shown;
+    s->n++;
+}
+
+void meterfmt_session_hold(struct meter_session *s, bool on) { s->hold = on; }
+
+bool meterfmt_session_rel(struct meter_session *s, bool on) {
+    if (on && (!s->have || s->ol)) return false;
+    s->rel = on;
+    s->rel_ref = on ? s->raw_value : 0;
+    if (s->have) show(s);
+    meterfmt_session_clear_stats(s);  // the readings now mean something else
+    return true;
+}
+
+double meterfmt_session_avg(const struct meter_session *s) { return s->n ? s->sum / s->n : __builtin_nan(""); }
+
+double meterfmt_session_meas(const struct meter_session *s) {
+    if (!s->ol) return s->shown;
+    enum meter_base b = meterfmt_func_base(s->func);
+    return (b == BASE_V && s->func != METER_DIODE) || b == BASE_A ? 9.9e37 : 0;
+}
+
+// --- trend -----------------------------------------------------------------------------------------------
+
+void meterfmt_trend_reset(struct meter_trend *t) {
+    t->first = t->n = 0;
+    t->seq++;
+}
+
+void meterfmt_trend_push(struct meter_trend *t, float v) {
+    if (t->n < METER_TREND_N) {
+        t->v[(t->first + t->n++) % METER_TREND_N] = v;
+    } else {
+        t->v[t->first] = v;  // overwrite the oldest
+        t->first = (uint16_t)((t->first + 1) % METER_TREND_N);
+    }
+    t->seq++;
+}

@@ -1,0 +1,493 @@
+#include "widgets.h"
+
+#include "../keys.h"
+
+static const int32_t pow10[10] = {1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000};
+
+uint8_t ui_channel_colour(int ch) { return ch == 2 ? UI_CH2 : UI_CH1; }
+
+int ui_tag(int x, int y, int h, const char *text, const gfx_font_t *f, uint8_t bg, uint8_t fg) {
+    int w = gfx_text_width(text, f) + 6;
+    gfx_round_fill(x, y, w, h, bg);
+    gfx_text_box(x, y, w, h, text, f, fg, GFX_CENTRE);
+    return x + w;
+}
+
+void ui_panel(int x, int y, int w, int h) {
+    gfx_fill(x + 1, y + 1, w - 2, h - 2, UI_PANEL);
+    gfx_rect(x, y, w, h, UI_FRAME);
+}
+
+void ui_battery(int x, int y, int percent) {
+    gfx_rect(x, y, 15, 9, UI_TEXT);
+    gfx_fill(x + 15, y + 2, 2, 5, UI_TEXT);
+    if (percent < 0) {
+        gfx_text_box(x + 1, y, 13, 9, "?", &font_small, UI_MUTED, GFX_CENTRE);
+        return;
+    }
+    int fill = (percent > 100 ? 100 : percent) * 11 / 100;
+    gfx_fill(x + 2, y + 2, fill, 5, percent <= 15 ? UI_RED : UI_GREEN);
+}
+
+// Text in the status bar's medium font, vertically centred; returns the x after it
+static int bar_text(int x, const char *s, uint8_t c) {
+    return gfx_text(x, (UI_STATUS_H - 1 - font_medium.height) / 2 + 1, s, &font_medium, c);
+}
+
+void ui_status_bar(const ui_status_t *s) {
+    gfx_fill(0, 0, GFX_W, UI_STATUS_H - 1, UI_BG);
+    gfx_hline(0, UI_STATUS_H - 1, GFX_W, UI_FRAME);
+    int x = ui_tag(2, 2, 14, s->running ? "RUN" : "STOP", &font_medium, s->running ? UI_GREEN : UI_RED,
+                   s->running ? UI_BLACK : UI_WHITE) + 4;
+    if (s->state) {
+        uint8_t c = s->state[0] == 'T' ? UI_GREEN : s->state[0] == 'W' ? UI_ACCENT : s->state[0] == 'S' ? UI_RED
+                                                                                                         : UI_TEXT;
+        x = bar_text(x, s->state, c) + 8;
+    }
+    if (s->mode) {
+        x = bar_text(x, s->mode, UI_ACCENT) + 8;
+    }
+    if (s->timebase) {
+        x = bar_text(x, "H", UI_MUTED) + 2;
+        x = bar_text(x, s->timebase, UI_TEXT) + 8;
+    }
+    if (s->trig_ch) {
+        char tag[2] = {(char)('0' + s->trig_ch), 0};
+        x = bar_text(x, "T", UI_MUTED) + 2;
+        x = ui_tag(x, 3, 12, tag, &font_small, ui_channel_colour(s->trig_ch), UI_BLACK) + 1;
+        x = bar_text(x, s->trig_rising ? UI_EDGE_RISE : UI_EDGE_FALL, UI_TEXT) + 1;
+        if (s->trig_level) {
+            bar_text(x, s->trig_level, UI_TEXT);
+        }
+    }
+    int r = GFX_W - 2 - 17;
+    ui_battery(r, 5, s->battery);
+    r -= 4;
+    if (s->gen) {
+        r -= gfx_text_width("GEN", &font_small) + 6;
+        ui_tag(r, 4, 11, "GEN", &font_small, UI_ACCENT, UI_BLACK);
+        r -= 3;
+    }
+    if (s->usb) {
+        r -= gfx_text_width("USB", &font_small);
+        gfx_text(r, 5, "USB", &font_small, UI_TEXT);
+        r -= 5;
+    }
+    if (s->rate) {
+        r -= gfx_text_width(s->rate, &font_small);
+        gfx_text(r, 5, s->rate, &font_small, UI_MUTED);
+    }
+}
+
+void ui_softkeys(const ui_key_t keys[4], int y, int h, int selected) {
+    gfx_fill(0, y, GFX_W, h, UI_BG);
+    bool cards = h >= 26;
+    for (int i = 0; i < 4; i++) {
+        const ui_key_t *k = &keys[i];
+        int x = 2 + i * (UI_KEY_W + UI_KEY_GAP);
+        int cy = y + 1, ch = h - 1;
+        bool empty = !k->title || !k->title[0];
+        uint8_t fill = i == selected ? UI_SELECT : k->live && !empty ? UI_PANEL : UI_BG;
+        gfx_round_fill(x, cy, UI_KEY_W, ch, i == selected ? UI_ACCENT : UI_FRAME);
+        gfx_fill(x + 1, cy + 1, UI_KEY_W - 2, ch - 2, fill);
+        if (empty) {
+            continue;
+        }
+        uint8_t tc = k->live ? UI_MUTED : UI_FRAME;
+        uint8_t vc = !k->live ? UI_MUTED : k->colour ? k->colour : UI_TEXT;
+        if (cards) {
+            gfx_text_box(x + 3, cy + 1, UI_KEY_W - 6, 11, k->title, &font_small, k->value ? tc : vc, GFX_LEFT);
+            if (k->value) {
+                gfx_text_box(x + 3, cy + 12, UI_KEY_W - 6, ch - 13, k->value, &font_medium, vc, GFX_LEFT);
+            }
+        } else {
+            int tw = gfx_text_width(k->title, &font_small);
+            gfx_text_box(x + 3, cy, UI_KEY_W - 6, ch, k->title, &font_small, k->value ? tc : vc, GFX_LEFT);
+            if (k->value) {
+                gfx_text_box(x + 6 + tw, cy, UI_KEY_W - 9 - tw, ch, k->value, &font_medium, vc, GFX_LEFT);
+            }
+        }
+    }
+}
+
+void ui_channel_readout(int x, int y, int w, int ch, bool on, const char *vdiv, const char *coupling,
+                        const char *probe) {
+    gfx_rect_t old = gfx_clip_get();
+    gfx_clip(x, y, w, UI_FOOT_H);
+    char tag[2] = {(char)('0' + ch), 0};
+    uint8_t c = on ? ui_channel_colour(ch) : UI_MUTED;
+    int tx = ui_tag(x, y + 3, 13, tag, &font_medium, on ? c : UI_FRAME, on ? UI_BLACK : UI_MUTED) + 4;
+    int ty = y + (UI_FOOT_H - font_medium.height) / 2 + 1;
+    if (!on) {
+        gfx_text(tx, ty, "OFF", &font_medium, UI_MUTED);
+    } else {
+        tx = gfx_text(tx, ty, vdiv, &font_medium, c) + 5;
+        tx = gfx_text(tx, ty + 2, coupling, &font_small, UI_TEXT) + 5;
+        if (probe) {
+            gfx_text(tx, ty + 2, probe, &font_small, UI_MUTED);
+        }
+    }
+    gfx_clip_set(old);
+}
+
+void ui_readout(int x, int y, int w, const char *label, const char *value, uint8_t colour) {
+    gfx_text_box(x, y, w, 10, label, &font_small, UI_MUTED, GFX_LEFT);
+    gfx_text_box(x, y + 10, w, 13, value, &font_medium, colour ? colour : UI_TEXT, GFX_LEFT);
+}
+
+void ui_readout_row(int x, int y, int w, const char *label, const char *value, uint8_t colour) {
+    int lw = gfx_text_width(label, &font_small);
+    gfx_text_box(x, y, w, 12, label, &font_small, UI_MUTED, GFX_LEFT);
+    gfx_text_box(x + lw + 4, y, w - lw - 4, 12, value, &font_small, colour ? colour : UI_TEXT, GFX_RIGHT);
+}
+
+int ui_meas_panel(int x, int y, int w, const char *title, const ui_meas_t *items, int n) {
+    int h = 4 + 12 * n + (title ? 12 : 0);
+    ui_panel(x, y, w, h);
+    int ry = y + 2;
+    if (title) {
+        gfx_text_box(x + 4, ry, w - 8, 12, title, &font_small, UI_ACCENT, GFX_LEFT);
+        gfx_hline(x + 1, ry + 11, w - 2, UI_FRAME);
+        ry += 12;
+    }
+    for (int i = 0; i < n; i++, ry += 12) {
+        ui_readout_row(x + 4, ry, w - 8, items[i].name, items[i].value, items[i].colour);
+    }
+    return h;
+}
+
+int ui_meter_reading(int x, int y, int w, const char *value, const char *unit, uint8_t colour) {
+    const int us = 3;  // unit: medium font at 3x, cap height about half the digits'
+    int uw = unit ? gfx_text_width(unit, &font_medium) * us : 0;
+    int vw = gfx_text_width(value, &font_large);
+    int vx = x + w - uw - (unit ? 8 : 0) - vw;
+    gfx_text(vx, y, value, &font_large, colour);
+    if (unit) {
+        gfx_text_scaled(x + w - uw, y + font_large.height - us * font_medium.ascent, unit, &font_medium, colour,
+                        us);
+    }
+    return font_large.height;
+}
+
+void ui_bar(int x, int y, int w, int h, int permille, uint8_t colour) {
+    gfx_rect(x, y, w, h, UI_FRAME);
+    gfx_fill(x + 1, y + 1, w - 2, h - 2, UI_BG);
+    int p = permille < 0 ? 0 : permille > 1000 ? 1000 : permille;
+    gfx_fill(x + 1, y + 1, (w - 2) * p / 1000, h - 2, colour);
+    for (int i = 0; i <= 10; i++) {
+        gfx_vline(x + (w - 1) * i / 10, y + h, i % 5 ? 2 : 4, UI_MUTED);
+    }
+}
+
+static bool is_finite(float v) { return v == v && v < 3e38f && v > -3e38f; }
+
+void ui_trend(int x, int y, int w, int h, const ui_trend_t *t) {
+    const int lw = 48;  // scale labels at the right: "-183.3mV"
+    int gw = w - lw - 4, ox = x + 1, ow = gw - 2, oy = y + 2, oh = h - 4;
+    gfx_fill(x, y, w, h, UI_BG);
+    gfx_rect(x, y, gw, h, UI_FRAME);
+    float lo = 0, hi = 0;
+    bool have = false;
+    for (int i = 0; i < t->n; i++) {
+        float v = t->ring[(t->first + i) % t->cap];
+        if (is_finite(v)) {
+            lo = !have || v < lo ? v : lo;
+            hi = !have || v > hi ? v : hi;
+            have = true;
+        }
+    }
+    if (!have) {
+        gfx_text_box(x, y, gw, h, t->n ? "OL" : "no readings yet", &font_small, t->n ? UI_ACCENT : UI_MUTED,
+                     GFX_CENTRE);
+        return;
+    }
+    float span = hi - lo, min = t->min_span > 0 ? t->min_span : 1e-9f;
+    if (span < min) {
+        float mid = (hi + lo) / 2;
+        lo = mid - min / 2;
+        hi = mid + min / 2;
+        span = min;
+    }
+    lo -= span / 8;  // headroom
+    hi += span / 8;
+    float k = (oh - 1) / (hi - lo);
+    if (lo < 0 && hi > 0) {
+        gfx_hdots(ox, oy + oh - 1 - (int)(-lo * k + 0.5f), ow, 3, UI_MUTED);  // zero
+    }
+    int px = 0, py = 0;
+    bool prev = false;
+    for (int i = 0; i < t->n; i++) {
+        float v = t->ring[(t->first + i) % t->cap];
+        int cx = ox + ow - 1 - (t->n - 1 - i) * (ow - 1) / (t->slots > 1 ? t->slots - 1 : 1);
+        if (is_finite(v)) {
+            int cy = oy + oh - 1 - (int)((v - lo) * k + 0.5f);
+            if (prev) {
+                gfx_line(px, py, cx, cy, t->colour);
+            } else {
+                gfx_pixel(cx, cy, t->colour);
+            }
+            px = cx;
+            py = cy;
+            prev = true;
+        } else {
+            if (v > 0) {
+                gfx_vline(cx, y + 1, 3, UI_ACCENT);  // OL at the top edge
+            }
+            prev = false;
+        }
+    }
+    char lab[24];
+    int lx = x + gw + 4;
+    gfx_text_box(lx, y, lw, 10, ui_fmt_si_short(lab, hi, t->unit), &font_small, UI_MUTED, GFX_LEFT);
+    gfx_text_box(lx, y + h - 10, lw, 10, ui_fmt_si_short(lab, lo, t->unit), &font_small, UI_MUTED, GFX_LEFT);
+    if (t->span) {
+        gfx_text_box(lx, y + (h - 10) / 2, lw, 10, t->span, &font_small, UI_FRAME, GFX_LEFT);
+    }
+}
+
+void ui_msgbox(const char *title, const char *text, uint8_t accent) {
+    int lines = 1;
+    for (const char *p = text; *p; p++) {
+        lines += *p == '\n';
+    }
+    const int w = 240, lh = 14;
+    int h = 18 + lines * lh + 8;
+    int x = (GFX_W - w) / 2, y = (GFX_H - h) / 2;
+    gfx_fill(x + 3, y + 3, w, h, UI_BLACK);  // shadow
+    gfx_fill(x, y, w, h, UI_PANEL);
+    gfx_rect(x, y, w, h, accent);
+    gfx_fill(x + 1, y + 1, w - 2, 16, accent);
+    gfx_text_box(x + 6, y + 1, w - 12, 16, title, &font_medium, UI_BLACK, GFX_LEFT);
+    char line[48];
+    int ly = y + 22;
+    const char *p = text;
+    while (*p || p == text) {
+        int n = 0;
+        while (*p && *p != '\n' && n < (int)sizeof line - 1) {
+            line[n++] = *p++;
+        }
+        line[n] = 0;
+        gfx_text_box(x + 8, ly, w - 16, lh, line, &font_medium, UI_TEXT, GFX_LEFT);
+        ly += lh;
+        if (*p != '\n') {
+            break;
+        }
+        p++;
+    }
+}
+
+void ui_toast(const char *text, uint8_t colour) { ui_toast_at(text, colour, UI_FOOT_Y - 18 - 6); }
+
+void ui_toast_at(const char *text, uint8_t colour, int y) {
+    int w = gfx_text_width(text, &font_medium) + 16, h = 18;
+    int x = (GFX_W - w) / 2;
+    gfx_round_fill(x, y, w, h, colour);
+    gfx_fill(x + 1, y + 1, w - 2, h - 2, UI_PANEL);
+    gfx_text_box(x, y, w, h, text, &font_medium, colour, GFX_CENTRE);
+}
+
+char *ui_fmt_fixed(char *out, int32_t v, uint8_t decimals) {
+    char tmp[12];
+    int n = 0;
+    uint32_t u = v < 0 ? 0U - (uint32_t)v : (uint32_t)v;
+    do {
+        tmp[n++] = (char)('0' + u % 10);
+        u /= 10;
+    } while (u || n <= decimals);
+    char *o = out;
+    if (v < 0) {
+        *o++ = '-';
+    }
+    while (n--) {
+        *o++ = tmp[n];
+        if (n == decimals && decimals) {
+            *o++ = '.';
+        }
+    }
+    *o = 0;
+    return out;
+}
+
+static char *fmt_si(char *out, double v, const char *unit, bool trim);
+
+char *ui_fmt_si(char *out, double v, const char *unit) { return fmt_si(out, v, unit, false); }
+char *ui_fmt_si_short(char *out, double v, const char *unit) { return fmt_si(out, v, unit, true); }
+
+static char *fmt_si(char *out, double v, const char *unit, bool trim) {
+    static const char *const prefixes[] = {"p", "n", UI_MICRO, "m", "", "k", "M", "G"};
+    char *o = out;
+    double a = v < 0 ? -v : v;
+    if (v < 0) {
+        *o++ = '-';
+    }
+    int p = 0;  // a = mant * 10^p, mant 1000-9999
+    if (a < 1e-12) {
+        a = 0;
+        p = -3;
+    } else {
+        while (a >= 10000.0 && p < 40) {
+            a /= 10.0;
+            p++;
+        }
+        while (a < 1000.0 && p > -40) {
+            a *= 10.0;
+            p--;
+        }
+    }
+    uint32_t mant = (uint32_t)(a + 0.5);
+    if (mant >= 10000) {
+        mant /= 10;
+        p++;
+    }
+    int e = p + 3, k = (e >= 0 ? e : e - 2) / 3;  // leading digit's power of ten; prefix group, floored
+    if (k < -4) {
+        k = -4;
+    } else if (k > 3) {
+        k = 3;
+    }
+    int ints = e - 3 * k + 1;  // integer digits, 1-3 within the prefix range
+    if (ints < 1 || ints > 3) {
+        ints = 1;
+    }
+    char d[4] = {(char)('0' + mant / 1000), (char)('0' + mant / 100 % 10), (char)('0' + mant / 10 % 10),
+                 (char)('0' + mant % 10)};
+    int last = 3;  // last digit written
+    while (trim && last >= ints && d[last] == '0') {
+        last--;
+    }
+    for (int i = 0; i <= last; i++) {
+        if (i == ints) {
+            *o++ = '.';
+        }
+        *o++ = d[i];
+    }
+    for (const char *s = prefixes[k + 4]; *s; s++) {
+        *o++ = *s;
+    }
+    for (const char *s = unit; s && *s; s++) {
+        *o++ = *s;
+    }
+    *o = 0;
+    return out;
+}
+
+static uint32_t mag(int32_t v) { return v < 0 ? 0U - (uint32_t)v : (uint32_t)v; }
+
+// Index of the leading digit of U (0 for 0-9)
+static int lead(uint32_t u) {
+    int t = 0;
+    while (t < 9 && u >= (uint32_t)pow10[t + 1]) {
+        t++;
+    }
+    return t;
+}
+
+// Highest digit the cursor may reach: one the limits can still change
+static int reach(const ui_numedit_t *e) {
+    uint32_t a = mag(e->min), b = mag(e->max);
+    int t = lead(a > b ? a : b);
+    return t < e->digits - 1 ? t : e->digits - 1;
+}
+
+void ui_numedit_begin(ui_numedit_t *e, int32_t value, int32_t min, int32_t max, uint8_t decimals,
+                      uint8_t digits, const char *unit) {
+    e->value = e->start = value;
+    e->min = min;
+    e->max = max;
+    e->decimals = decimals;
+    e->digits = digits > 9 ? 9 : digits < 1 ? 1 : digits;
+    e->unit = unit;
+    // One below the leading digit, so a step moves the value by about a tenth (480 mV: 10 mV, never past 0);
+    // from 0, two below the limits' leading digit
+    int c = value ? lead(mag(value)) - 1 : reach(e) - 2;
+    int r = reach(e);
+    e->cursor = (uint8_t)(c < 0 ? 0 : c > r ? r : c);
+}
+
+static int32_t clamp(int64_t v, int32_t lo, int32_t hi) {
+    return v < lo ? lo : v > hi ? hi : (int32_t)v;
+}
+
+int ui_numedit_key(ui_numedit_t *e, int key) {
+    int32_t old = e->value;
+    switch (key) {
+    case KEY_LEFT:  // the cursor moves the way the key points: Left to the more significant digit
+        if (e->cursor < reach(e)) {
+            e->cursor++;
+            return UI_EDIT_CHANGED;
+        }
+        return UI_EDIT_NONE;
+    case KEY_RIGHT:
+        if (e->cursor > 0) {
+            e->cursor--;
+            return UI_EDIT_CHANGED;
+        }
+        return UI_EDIT_NONE;
+    case KEY_UP:
+        e->value = clamp((int64_t)e->value + pow10[e->cursor], e->min, e->max);
+        break;
+    case KEY_DOWN:
+        e->value = clamp((int64_t)e->value - pow10[e->cursor], e->min, e->max);
+        break;
+    case KEY_F2:
+        if (e->min < 0) {
+            e->value = clamp(-(int64_t)e->value, e->min, e->max);
+        }
+        break;
+    case KEY_F1:
+        return UI_EDIT_DONE;
+    case KEY_F4:
+    case KEY_BACK:
+        e->value = e->start;
+        return UI_EDIT_CANCEL;
+    default:
+        return UI_EDIT_NONE;
+    }
+    return e->value != old ? UI_EDIT_CHANGED : UI_EDIT_NONE;
+}
+
+int ui_numedit_draw(const ui_numedit_t *e, int x, int y, int w, int h, const gfx_font_t *f) {
+    int cw = gfx_char_width('0', f), ty = y + (h - f->height) / 2;
+    int r = x + w;
+    if (e->unit) {
+        r -= gfx_text_width(e->unit, f);
+        gfx_text(r, ty, e->unit, f, UI_MUTED);
+        r -= 2;
+    }
+    uint32_t u = e->value < 0 ? 0U - (uint32_t)e->value : (uint32_t)e->value;
+    int top = 0;  // most significant non-zero digit, at least the units digit
+    for (int i = 0; i < e->digits; i++) {
+        if ((u / (uint32_t)pow10[i]) % 10) {
+            top = i;
+        }
+    }
+    if (top < e->decimals) {
+        top = e->decimals;
+    }
+    for (int i = 0; i < e->digits; i++) {
+        if (i == e->decimals && e->decimals) {
+            r -= gfx_char_width('.', f);
+            gfx_text(r, ty, ".", f, UI_TEXT);
+        }
+        r -= cw;
+        char d[2] = {(char)('0' + (u / (uint32_t)pow10[i]) % 10), 0};
+        if (i == e->cursor) {
+            gfx_fill(r, y + 1, cw, h - 2, UI_ACCENT);
+            gfx_text(r, ty, d, f, UI_BLACK);
+        } else {
+            gfx_text(r, ty, d, f, i > top ? UI_FRAME : UI_TEXT);
+        }
+    }
+    if (e->min < 0) {
+        r -= cw;
+        gfx_text(r, ty, e->value < 0 ? "-" : "+", f, UI_TEXT);
+    }
+    return r;
+}
+
+void ui_numedit_keys(const ui_numedit_t *e, ui_key_t keys[4]) {
+    keys[0] = (ui_key_t){"Apply", "OK", UI_GREEN, true};
+    keys[1] = e->min < 0 ? (ui_key_t){"Sign", UI_PLUSMINUS, 0, true} : (ui_key_t){0};
+    keys[2] = (ui_key_t){"Adjust", UI_ARROW_LEFT UI_ARROW_RIGHT " " UI_ARROW_UP UI_ARROW_DOWN, 0, false};
+    keys[3] = (ui_key_t){"Discard", "Cancel", 0, true};
+}

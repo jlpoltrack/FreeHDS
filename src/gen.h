@@ -1,0 +1,36 @@
+// Signal generator: the FPGA's DDS (125 MHz, 48-bit phase step, 8192-entry 14-bit table) and output switch.
+// Amplitude, offset and frequency go through the unit's calibration (cal.c), as stock's 0801E554.
+#ifndef GEN_H
+#define GEN_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define GEN_FREQ_MAX_HZ 10e6  // stock caps the sine here
+#define GEN_AMP_MIN_MV 10
+#define GEN_AMP_MAX_MV 5000   // the record's last calibrated point (5 Vpp, High-Z)
+#define GEN_OFFSET_MAX_MV 2500
+
+enum gen_shape { GEN_SINE, GEN_SQUARE, GEN_RAMP, GEN_PULSE };  // values are the FPGA engine numbers
+
+void gen_init(void);              // checks the record; the output stays off
+bool gen_sine(void);              // load the sine and its settings, then output on (as stock's :FUNCtion)
+bool gen_shape(enum gen_shape s); // load a shape and its settings, then output on
+bool gen_load(enum gen_shape s, bool out);  // the same with the output left on or off (generator screen)
+enum gen_shape gen_shape_now(void);
+bool gen_set_symmetry(int pct);   // ramp: percent of the period spent rising, 0-100 (stock's default 100)
+int gen_symmetry(void);
+bool gen_uart(const char *text, long baud);  // ours: 8N1 frames of text (1-64 bytes) as a decode test source
+bool gen_set_duty(int pct);       // pulse: high time in percent, 1-99 (stock's :FUNCtion:DTYCycle)
+int gen_duty(void);
+bool gen_set_freq(double hz);     // false outside (0, 10 MHz]
+bool gen_set_amplitude(long mv);  // Vpp at a High-Z load; false outside the limits or with a fallback record
+bool gen_set_offset(long mv);
+void gen_output(bool on);         // loads the sine first if it isn't
+bool gen_is_on(void);
+bool gen_levels_fixed(void);      // fallback record: amplitude and offset stay at 1 Vpp, 0 V
+double gen_freq(void);
+long gen_amplitude_mv(void);
+long gen_offset_mv(void);
+
+#endif

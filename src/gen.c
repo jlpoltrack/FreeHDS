@@ -1,0 +1,259 @@
+#include "gen.h"
+
+#include "cal.h"
+#include "fpga.h"
+#include "log.h"
+
+// Registers (Tools-Bench hds25s/docs/fpga-registers.md, "Signal generator"); sequence checked on the scope
+// with tools/gentest.py: 83 = 1, table into 84, 8C-8E = 0, step 80-82, 54/5B/56, 8B = 0, then 90/B8.
+enum {
+    GEN_STEP = 0x80,      // 80-82: phase step = f * 2^48 / 125 MHz, low half first
+    GEN_TABLE_RST = 0x83,
+    GEN_TABLE = 0x84,     // 14-bit unsigned values, 8192 of them
+    GEN_ENGINE = 0x8B,    // 0 table, 1 square, 2 ramp, 3 pulse
+    GEN_ON = 0x90,
+    GEN_OFF = 0xB8,       // always the complement of GEN_ON
+    GEN_RANGE = 0x54,
+    GEN_AMP = 0x5B,
+    GEN_OFFSET = 0x56,
+};
+#define TABLE_LEN 8192
+// Stock's values on this unit at 1 Vpp, 0 V (both output states): FALLBACK if the record's generator part is bad
+#define FB_RANGE 0x0A8Cu
+#define FB_AMP 0x29BEu
+#define FB_OFFSET 0x1B0Bu
+
+static bool on, loaded, cal_ok;
+static enum gen_shape shape = GEN_SINE;
+static int symmetry = 100, duty = 50;
+static double freq = 1000.0;
+static long amp_mv = 1000, off_mv = 0;  // stock's saved 1 Vpp, 0 V; frequency ours (stock: 100 kHz square)
+
+static void write_levels(bool out_on);
+static void write_output(bool want);
+
+// Output off and the 0 V levels at boot: after a power-up the offset DAC otherwise sat at its reset
+// value and Gen Out showed about +3.5 V DC with the output "off" (measured 2026-11-29).
+void gen_init(void) {
+    cal_ok = !(cal_check(CAL_REC) & CAL_BAD_GEN);
+    if (!cal_ok) log_printf("gen: record implausible: FALLBACK to stock's 1 Vpp, 0 V values only");
+    write_output(false);
+    write_levels(false);
+}
+
+static void load_sine(void) {
+    // Rotation recurrence instead of sin(): one step of 2*pi/8192, renormalised every 1024 points.
+    const double c = 0.99999970586288223, s = 7.6699031874270453e-4;
+    double x = 1.0, y = 0.0;
+    fpga_write(GEN_TABLE_RST, 1);
+    volatile uint16_t *t = fpga_reg(GEN_TABLE);
+    for (int i = 0; i < TABLE_LEN; i++) {
+        int v = (int)(8192.0 - 8191.0 * y + 0.5);  // always 1..16383, so +0.5 rounds
+        *t = (uint16_t)(v < 0 ? 0 : v > 0x3FFF ? 0x3FFF : v);  // starts at 0x2000, goes down first as stock
+        double nx = x * c - y * s, ny = x * s + y * c;
+        x = nx;
+        y = ny;
+        if ((i & 1023) == 1023) {
+            double r = 1.5 - 0.5 * (x * x + y * y);  // one Newton step keeps the radius at 1
+            x *= r;
+            y *= r;
+        }
+    }
+    for (int r = 0x8C; r <= 0x8E; r++) fpga_write((uint8_t)r, 0);
+    loaded = true;
+}
+
+// Square as stock: 2296 low, an 1800-step rise, 2296 high, an 1800-step fall (fpga-registers.md, "Table shapes")
+static void load_square(void) {
+    fpga_write(GEN_TABLE_RST, 1);
+    volatile uint16_t *t = fpga_reg(GEN_TABLE);
+    for (int i = 0; i < 2296; i++) *t = 0;
+    for (int i = 0; i < 1800; i++) *t = (uint16_t)((i * 0x3FFF + 900) / 1800);
+    for (int i = 0; i < 2296; i++) *t = 0x3FFF;
+    for (int i = 0; i < 1800; i++) *t = (uint16_t)(0x3FFF - (i * 0x3FFF + 900) / 1800);
+    loaded = true;
+}
+
+// Ramp as stock: 8191 points, a fall for (100 - symmetry) % of the period, then the rise
+static void load_ramp(void) {
+    const int n = 8191, fall = n * (100 - symmetry) / 100, rise = n - fall;
+    fpga_write(GEN_TABLE_RST, 1);
+    volatile uint16_t *t = fpga_reg(GEN_TABLE);
+    for (int i = 0; i < fall; i++) *t = (uint16_t)(0x3FFF - (long)i * 0x3FFF / fall);
+    for (int i = 0; i < rise; i++) *t = (uint16_t)((long)i * 0x3FFF / (rise > 1 ? rise - 1 : 1));
+    for (int r = 0x8C; r <= 0x8E; r++) fpga_write((uint8_t)r, 0);
+    loaded = true;
+}
+
+// Pulse as stock: rise edge, high, fall edge, low in one 8192-entry period. Our edges are about 20 ns
+// (stock's edge time is not decoded); the table depends on the frequency, so it is rebuilt with it.
+static void load_pulse(void) {
+    int edge = (int)(8192.0 * freq * 20e-9 + 0.5);
+    if (edge < 1) edge = 1;
+    if (edge > 400) edge = 400;
+    int high = (int)(8192L * duty / 100) - edge, low = 8192 - 2 * edge - high;
+    if (high < 0) high = 0;
+    if (low < 0) low = 0;
+    fpga_write(GEN_TABLE_RST, 1);
+    volatile uint16_t *t = fpga_reg(GEN_TABLE);
+    for (int i = 0; i < edge; i++) *t = (uint16_t)((long)(i + 1) * 0x3FFF / (edge + 1));
+    for (int i = 0; i < high; i++) *t = 0x3FFF;
+    for (int i = 0; i < edge; i++) *t = (uint16_t)(0x3FFF - (long)(i + 1) * 0x3FFF / (edge + 1));
+    for (int i = 0; i < low; i++) *t = 0;
+    for (int r = 0x8C; r <= 0x8E; r++) fpga_write((uint8_t)r, 0);
+    loaded = true;
+}
+
+static void write48(uint8_t reg, uint64_t v) {
+    fpga_write(reg, (uint16_t)v);
+    fpga_write((uint8_t)(reg + 1), (uint16_t)(v >> 16));
+    fpga_write((uint8_t)(reg + 2), (uint16_t)(v >> 32));
+}
+
+static void write_step(void) {
+    if (shape == GEN_SQUARE) {
+        // Fixed step through the edge table; the half period in 8 ns steps sets the frequency.
+        // 125 MHz / (2f) - 10 matches stock's F41A at 1 kHz and 0267 at 100 kHz.
+        write48(GEN_STEP, 0x0E38E38E38E3ULL);
+        long half = (long)(125e6 / (2.0 * freq) + 0.5) - 10;
+        if (half < 1) half = 1;
+        write48(0x85, (uint64_t)half);
+        write48(0x88, (uint64_t)half);
+        return;
+    }
+    write48(GEN_STEP, (uint64_t)(freq * 2251799.8136852480 + 0.5));  // 2^48 / 125e6
+}
+
+// Stock's one writer of 54, 5B, 56 (0801E554); 56 holds the 0 V code while the output is off
+static void write_levels(bool out_on) {
+    struct cal_gen g = {FB_RANGE, FB_AMP, FB_OFFSET, 1, 1000, 0};
+    if (cal_ok) cal_gen(CAL_REC, amp_mv, off_mv, freq, 0, out_on, &g);
+    fpga_write(GEN_RANGE, g.r54);
+    fpga_write(GEN_AMP, g.r5b);
+    fpga_write(GEN_OFFSET, g.r56);
+    log_printf("gen: %ld mVpp %ld mV %lu Hz output %s: 54=%04X 5B=%04X 56=%04X%s", amp_mv, off_mv,
+               (unsigned long)freq, out_on ? "on" : "off", g.r54, g.r5b, g.r56, cal_ok ? "" : " (FALLBACK)");
+}
+
+static void write_output(bool want) {
+    fpga_write(GEN_ON, want ? 1 : 0);
+    fpga_write(GEN_OFF, want ? 0 : 1);
+    on = want;
+    log_printf("gen: output %s", want ? "ON" : "off");
+}
+
+bool gen_load(enum gen_shape s, bool out) {
+    static const char *const names[] = {"sine", "square", "ramp", "pulse"};
+    if (s > GEN_PULSE) return false;
+    shape = s;
+    if (s == GEN_SQUARE) load_square();
+    else if (s == GEN_RAMP) load_ramp();
+    else if (s == GEN_PULSE) load_pulse();
+    else load_sine();
+    write_step();
+    write_levels(out);
+    fpga_write(GEN_ENGINE, (uint16_t)s);  // engine numbers follow the enum: 0 table, 1 square, 2 ramp, 3 pulse
+    write_output(out);
+    log_printf("gen: shape %s", names[s]);
+    return true;
+}
+
+bool gen_shape(enum gen_shape s) { return gen_load(s, true); }
+
+// Test source for serial decode: the table holds 8N1 frames of text plus idle, repeated at baud / bits.
+// Not a stock feature; levels are the table's full scale (idle high), so set amplitude/offset for logic levels.
+bool gen_uart(const char *text, long baud) {
+    int n = 0;
+    while (text[n] && n < 64) n++;
+    if (n == 0 || baud < 50 || baud > 1000000) return false;
+    int bits = n * 10 + 12;  // 12 idle bits after the text, so a decoder can find the frame start
+    double f = (double)baud / bits;
+    if (f > GEN_FREQ_MAX_HZ) return false;
+    fpga_write(GEN_TABLE_RST, 1);
+    volatile uint16_t *t = fpga_reg(GEN_TABLE);
+    for (int i = 0; i < TABLE_LEN; i++) {
+        int bit = i * bits / TABLE_LEN, ch = bit / 10, pos = bit % 10, level = 1;
+        if (ch < n) level = pos == 0 ? 0 : pos == 9 ? 1 : ((unsigned char)text[ch] >> (pos - 1)) & 1;
+        *t = level ? 0x3FFF : 0;
+    }
+    for (int r = 0x8C; r <= 0x8E; r++) fpga_write((uint8_t)r, 0);
+    loaded = true;
+    shape = GEN_SINE;  // table engine; reported as the arbitrary table it is
+    freq = f;
+    write_step();
+    write_levels(true);
+    fpga_write(GEN_ENGINE, 0);
+    write_output(true);
+    log_printf("gen: UART test signal, %d bytes at %ld baud, table repeats at %ld mHz", n, baud, (long)(f * 1000));
+    return true;
+}
+
+bool gen_set_duty(int pct) {
+    if (pct < 1 || pct > 99) return false;
+    duty = pct;
+    if (loaded && shape == GEN_PULSE) load_pulse();
+    return true;
+}
+
+int gen_duty(void) { return duty; }
+
+bool gen_sine(void) { return gen_shape(GEN_SINE); }
+enum gen_shape gen_shape_now(void) { return shape; }
+
+bool gen_set_symmetry(int pct) {
+    if (pct < 0 || pct > 100) return false;
+    symmetry = pct;
+    if (loaded && shape == GEN_RAMP) {
+        load_ramp();
+        fpga_write(GEN_ENGINE, 2);
+    }
+    return true;
+}
+
+int gen_symmetry(void) { return symmetry; }
+
+bool gen_set_freq(double hz) {
+    if (!(hz > 0 && hz <= GEN_FREQ_MAX_HZ)) return false;
+    freq = hz;
+    if (loaded) {
+        if (shape == GEN_PULSE) load_pulse();  // edge length in points follows the frequency
+        write_step();
+        write_levels(on);  // flatness follows the frequency
+    }
+    return true;
+}
+
+bool gen_set_amplitude(long mv) {
+    if (mv < GEN_AMP_MIN_MV || mv > GEN_AMP_MAX_MV || (!cal_ok && mv != 1000)) return false;
+    amp_mv = mv;
+    if (loaded) write_levels(on);
+    return true;
+}
+
+bool gen_set_offset(long mv) {
+    if (mv < -GEN_OFFSET_MAX_MV || mv > GEN_OFFSET_MAX_MV || (!cal_ok && mv != 0)) return false;
+    off_mv = mv;
+    if (loaded) write_levels(on);
+    return true;
+}
+
+// Stock switches only 90/B8 and leaves 56 at the code of its last write; here 56 follows the output state
+void gen_output(bool want) {
+    if (want && !loaded) {
+        gen_shape(shape);  // the shape chosen so far, sine at first
+        return;
+    }
+    if (want) {
+        write_levels(true);
+        write_output(true);
+    } else {
+        write_output(false);
+        if (loaded) write_levels(false);
+    }
+}
+
+bool gen_is_on(void) { return on; }
+bool gen_levels_fixed(void) { return !cal_ok; }
+double gen_freq(void) { return freq; }
+long gen_amplitude_mv(void) { return amp_mv; }
+long gen_offset_mv(void) { return off_mv; }

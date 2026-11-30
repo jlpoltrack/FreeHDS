@@ -1,0 +1,111 @@
+// Oscilloscope through Owon's stock FPGA bitstream: CH1/CH2 front end, acquisition, trigger and run state.
+// Evidence: Tools-Bench hds25s/docs/fpga-registers.md and the stock boot log out/firmware/swd-boot.log.
+#ifndef SCOPE_H
+#define SCOPE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+enum scope_state { SCOPE_STOP, SCOPE_AUTO, SCOPE_TRIG, SCOPE_READY };
+enum scope_sweep { SCOPE_SWEEP_AUTO, SCOPE_SWEEP_NORMAL, SCOPE_SWEEP_SINGLE };
+
+// Bits in scope_info.fallbacks: values taken from what stock wrote on this unit instead of the record
+enum {
+    SCOPE_FB_RECORD = 1U << 0,  // front-end part of the record implausible: trims, position DACs, interleave
+    SCOPE_FB_SHIFT = 1U << 1,   // trigger-delay table implausible: 22/23 and 24 are stock's values by column step
+};
+
+struct scope_info {
+    enum scope_state state;
+    uint16_t r3e, r3c;      // last reads of 0x3E (stopped) and 0x3C (triggered)
+    int16_t max, min;       // regs 0x62, 0x63: CH1 maximum and minimum, counts
+    uint32_t polls, trig_polls;
+    bool running;
+    uint8_t timebase, range;  // index into scope.c's timebase list; CH1 range, 0 = 10 mV ... 9 = 10 V
+    uint32_t fallbacks;
+    uint32_t readouts, readout_timeouts, readout_wait_ms;  // screen readouts done, given up, last wait for 0x3B
+};
+
+struct scope_channel {
+    bool on;
+    uint8_t range;  // 0 = 10 mV ... 9 = 10 V per division
+    int16_t pos;    // counts, 25 per division: the OFFSET of stock's header
+};
+
+struct scope_trigger {
+    uint8_t source;  // 1 or 2
+    bool falling;
+    enum scope_sweep sweep;
+    int level_mv;  // of the source channel
+};
+
+// FPGA measurement registers of one channel (fpga-registers.md, "Measurements and counters"), plus scaling
+struct scope_meas {
+    bool on;
+    int16_t max, min;         // 62/63 (CH2 65/66), counts
+    uint16_t vamp;            // B0 (B1)
+    int32_t avg_sum, rms_sum;  // 68/69 (6A/6B), F4/F5 (F6/F7)
+    int16_t periods, span;    // D4 (D5), DE (DF): whole periods and their span in samples
+    int16_t pw_sum, pw_n, nw_sum, nw_n, rt_sum, rt_n, ft_sum, ft_n;  // E0-E7 (E9-F0): sum and count pairs
+    int16_t pos;              // channel position, counts
+    uint32_t mv;              // V/div in mV
+    uint32_t rate_hz;         // sample rate of the running acquisition
+    uint16_t values;          // values per screen readout (600, or 300 at one sample per column)
+};
+
+#define SCOPE_SCREEN_POINTS 600U       // values per channel in stock's :DATa:WAVe:SCReen:CHn?
+// Stock polls 0x3B up to 1 s. 300 ms failed right after a V/div change at 1 ms/div (2026-11-29),
+// so wait as stock does; the watchdog is fed while waiting.
+#define SCOPE_READOUT_TIMEOUT_MS 1000U
+
+void scope_init(void);       // after fpga_wait_ready and lcd_init: stock's boot order, then running in Auto
+void scope_poll(void);       // every main-loop pass: 0x3E/0x3C reads and D6-D9, F2/F3 writes as stock's loop
+void scope_run(bool run);    // 0x2D; Run also rewrites the full acquisition setup, as stock does
+void scope_resume(bool run);  // back from the meter or generator: front ends, trigger, then run or stopped window
+void scope_vdiv_step(int dir);       // CH1 V/div, within 500 mV-10 V (no attenuator relay change)
+bool scope_set_range(int r);         // CH1 range index; false outside 500 mV-10 V
+bool scope_set_range_ch(int ch, int r);
+bool scope_set_display(int ch, bool on);  // CH2 only: CH1 stays on
+void scope_timebase_step(void);      // next timebase (wrapping); while stopped it applies at Run
+bool scope_set_timebase(unsigned i);  // index into the timebase list; false if out of range
+void scope_trigger(struct scope_trigger *t);
+void scope_set_edge(bool falling);
+bool scope_set_source(int ch);       // CH2 only while it is on
+void scope_set_sweep(enum scope_sweep s);  // also starts the acquisition, as stock does
+void scope_set_trigger_mv(int mv);   // source channel; kept to whole counts, clamped to +-4 div on screen
+void scope_measure(int ch, struct scope_meas *m);
+// Stock's screen readout: n values of CH1 or CH2 (n = SCOPE_SCREEN_POINTS); -1 if the FPGA isn't ready in time
+int scope_read_screen(int ch, int8_t *dst, unsigned n);
+void scope_channel(int ch, struct scope_channel *c);
+unsigned scope_range_count(void);
+bool scope_range_settable(int r);
+uint32_t scope_range_mv(int r);
+const char *scope_range_name(int r);  // "500mV", "1V": as stock's header writes V/div
+unsigned scope_timebase_count(void);
+uint64_t scope_timebase_ns(unsigned i);  // timebase.c's list, 5 ns ... 1000 s
+unsigned scope_timebase_applied(void);  // the timebase the FPGA runs (differs while stopped after a change)
+double scope_timebase_rate_hz(unsigned i);  // nominal Sa/s with the channels now on (0.5 at 1000 s)
+const char *scope_timebase_name_of(unsigned i);
+void scope_info(struct scope_info *s);
+const char *scope_vdiv_name(void);
+const char *scope_timebase_name(void);
+bool scope_timebase_verified(void);  // false: values from the emulator only
+int scope_trigger_mv(void);
+const char *scope_state_name(enum scope_state s);
+// The first 512 register writes scope.c made, (reg << 16) | value, in order, for reading over SWD
+const volatile uint32_t *scope_trace(uint32_t *count);
+
+// For deepread.c and the decoders: the record and the screen's window into it
+struct scope_window {
+    int32_t start;     // record sample at the first column: 0x1C + the 0x22 shift (likely, not yet checked)
+    uint32_t step;     // record samples per column (0x1E)
+    uint32_t columns;  // 300
+    double rate_hz;    // record samples per second (stock's nominal rate)
+    uint32_t len;      // record length (0x1A)
+    bool roll;         // roll mode (100 ms/div and slower): the record's order is not known yet
+};
+void scope_window(struct scope_window *w);  // of the acquisition the FPGA runs (the applied timebase)
+bool scope_redraw_needed(void);  // stopped or waiting for a trigger: the FPGA must resample (0x11 = 1)
+void scope_deep_restore(void);   // after a deep read: running, a full setup; stopped, the screen's window
+
+#endif

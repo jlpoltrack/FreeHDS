@@ -1,0 +1,196 @@
+#include "gen_ui.h"
+
+#include <string.h>
+
+#include "battery.h"
+#include "gen.h"
+#include "keys.h"
+#include "lcd.h"
+#include "log.h"
+#include "ui/gen_screen.h"
+#include "usb.h"
+
+#define DRAW_MS 100U  // at most 10 frames a second, as the other screens
+#define CHECK_MS 20U
+#define TOAST_MS 1500U
+
+static ui_gen_view_t view, shown;
+static bool force = true;
+static uint32_t last_draw, last_check, toast_until;
+static uint8_t sel;     // index into ui_gen_rows()
+static bool editing;
+static ui_numedit_t edit;
+
+static const struct {
+    int32_t min, max;
+    uint8_t decimals, digits;
+    const char *unit;
+} nums[] = {
+    [UI_GEN_ROW_FREQ] = {1, 10000000, 0, 8, "Hz"},  // gen.h: up to 10 MHz, whole hertz here as in the menu
+    [UI_GEN_ROW_AMP] = {GEN_AMP_MIN_MV, GEN_AMP_MAX_MV, 3, 4, "Vpp"},
+    [UI_GEN_ROW_OFFSET] = {-GEN_OFFSET_MAX_MV, GEN_OFFSET_MAX_MV, 3, 4, "V"},
+    [UI_GEN_ROW_DUTY] = {1, 99, 0, 2, "%"},
+    [UI_GEN_ROW_SYM] = {0, 100, 0, 3, "%"},
+};
+
+static int32_t value_of(uint8_t row) {
+    switch (row) {
+    case UI_GEN_ROW_FREQ: return (int32_t)(gen_freq() + 0.5);
+    case UI_GEN_ROW_AMP: return (int32_t)gen_amplitude_mv();
+    case UI_GEN_ROW_OFFSET: return (int32_t)gen_offset_mv();
+    case UI_GEN_ROW_DUTY: return gen_duty();
+    case UI_GEN_ROW_SYM: return gen_symmetry();
+    default: return 0;
+    }
+}
+
+static void apply(uint8_t row, int32_t v) {
+    switch (row) {
+    case UI_GEN_ROW_FREQ: gen_set_freq((double)v); break;
+    case UI_GEN_ROW_AMP: gen_set_amplitude(v); break;
+    case UI_GEN_ROW_OFFSET: gen_set_offset(v); break;
+    case UI_GEN_ROW_DUTY: gen_set_duty((int)v); break;
+    case UI_GEN_ROW_SYM: gen_set_symmetry((int)v); break;
+    default: break;
+    }
+}
+
+static void fill(ui_gen_view_t *v) {
+    char toast[sizeof v->toast];
+    memcpy(toast, v->toast, sizeof toast);
+    memset(v, 0, sizeof *v);
+    memcpy(v->toast, toast, sizeof toast);
+    v->on = gen_is_on();
+    v->usb = usb_configured();
+    v->battery = battery_percent();
+    v->shape = (uint8_t)gen_shape_now();
+    v->freq_hz = (int32_t)(gen_freq() + 0.5);
+    v->amp_mv = (int32_t)gen_amplitude_mv();
+    v->offset_mv = (int32_t)gen_offset_mv();
+    v->duty = (uint8_t)gen_duty();
+    v->symmetry = (uint8_t)gen_symmetry();
+    v->levels_fixed = gen_levels_fixed();
+    uint8_t rows[UI_GEN_ROWS_MAX];
+    int n = ui_gen_rows(v, rows);
+    if (sel >= n) sel = (uint8_t)(n - 1);
+    v->sel = sel;
+    v->editing = editing;
+    if (editing) v->edit = edit;
+}
+
+static uint8_t row_at(uint8_t i) {
+    uint8_t rows[UI_GEN_ROWS_MAX];
+    int n = ui_gen_rows(&view, rows);
+    return rows[i < n ? i : n - 1];
+}
+
+static void toast(const char *a, const char *b, uint32_t now) {
+    size_t n = 0;
+    for (const char *s = a; *s && n + 1 < sizeof view.toast; s++) view.toast[n++] = *s;
+    for (const char *s = b; *s && n + 1 < sizeof view.toast; s++) view.toast[n++] = *s;
+    view.toast[n] = 0;
+    toast_until = now + TOAST_MS;
+}
+
+static void output_toggle(uint32_t now) {
+    gen_output(!gen_is_on());
+    toast("Output ", gen_is_on() ? "ON" : "OFF", now);
+}
+
+static void shape_step(int dir) {
+    int s = ((int)gen_shape_now() + dir + 4) % 4;
+    gen_load((enum gen_shape)s, gen_is_on());  // the output stays as it was (gen_shape would switch it on)
+}
+
+static void begin_edit(uint8_t row) {
+    if (row >= sizeof nums / sizeof nums[0] || !nums[row].unit) return;
+    if (gen_levels_fixed() && (row == UI_GEN_ROW_AMP || row == UI_GEN_ROW_OFFSET)) return;
+    ui_numedit_begin(&edit, value_of(row), nums[row].min, nums[row].max, nums[row].decimals, nums[row].digits,
+                     nums[row].unit);
+    editing = true;
+}
+
+static void select_row(uint8_t want) {
+    uint8_t rows[UI_GEN_ROWS_MAX];
+    int n = ui_gen_rows(&view, rows);
+    for (int i = 0; i < n; i++) {
+        if (rows[i] == want) sel = (uint8_t)i;
+    }
+}
+
+// Settings change as they are edited, as in the scope's menus; a refused value snaps back to gen.c's
+static void edit_key(int key, uint32_t now) {
+    uint8_t row = row_at(sel);
+    int r = ui_numedit_key(&edit, key);
+    if (r == UI_EDIT_CHANGED || r == UI_EDIT_CANCEL) {
+        apply(row, edit.value);
+        edit.value = value_of(row);
+    }
+    if (r == UI_EDIT_DONE || r == UI_EDIT_CANCEL) editing = false;
+    if (r == UI_EDIT_NONE && (key == KEY_PLAY || key == KEY_AUTO)) output_toggle(now);
+}
+
+void gen_ui_key(int key, uint32_t now) {
+    force = true;
+    if (editing) {
+        edit_key(key, now);
+        return;
+    }
+    uint8_t rows[UI_GEN_ROWS_MAX];
+    int n = ui_gen_rows(&view, rows);
+    uint8_t row = rows[sel < n ? sel : n - 1];
+    switch (key) {
+    case KEY_UP: sel = (uint8_t)((sel + n - 1) % n); break;
+    case KEY_DOWN: sel = (uint8_t)((sel + 1) % n); break;
+    case KEY_RIGHT:
+        if (row == UI_GEN_ROW_SHAPE) shape_step(1);
+        else if (row == UI_GEN_ROW_OUTPUT) output_toggle(now);
+        else begin_edit(row);
+        break;
+    case KEY_LEFT:
+        if (row == UI_GEN_ROW_SHAPE) shape_step(-1);
+        break;
+    case KEY_F1:
+        select_row(UI_GEN_ROW_SHAPE);
+        shape_step(1);
+        break;
+    case KEY_F2:
+        select_row(UI_GEN_ROW_FREQ);
+        begin_edit(UI_GEN_ROW_FREQ);
+        break;
+    case KEY_F3:
+        select_row(UI_GEN_ROW_AMP);
+        begin_edit(UI_GEN_ROW_AMP);
+        break;
+    case KEY_F4: case KEY_PLAY: case KEY_AUTO: output_toggle(now); break;
+    case KEY_BACK: view.toast[0] = 0; break;
+    default: force = false; break;
+    }
+}
+
+void gen_ui_enter(void) {
+    uint16_t pal[14];
+    memcpy(pal, gfx_palette, sizeof gfx_palette);
+    pal[13] = GFX_PALETTE_CD;
+    lcd_palette(pal, 14);  // the toolkit's colours, as the other screens load them
+    gfx_init(lcd_frame());
+    editing = false;
+    view.toast[0] = 0;
+    fill(&view);  // the rows the first key acts on
+    force = true;
+}
+
+bool gen_ui_poll(uint32_t now) {
+    if (view.toast[0] && (int32_t)(now - toast_until) >= 0) view.toast[0] = 0;
+    if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS)) return false;
+    last_check = now;
+    fill(&view);
+    if (!force && !memcmp(&view, &shown, sizeof view)) return false;
+    ui_gen_draw(&view);
+    lcd_flush();
+    gfx_dirty_clear();
+    shown = view;
+    force = false;
+    last_draw = now;
+    return true;
+}

@@ -1,0 +1,83 @@
+// SCPI command parser: one line per call, case-insensitive mnemonics. Pure C, no hardware: host-tested
+// (tests/test_scpi.c). Transport-independent; usb.c feeds it lines and sends the replies.
+#ifndef SCPI_H
+#define SCPI_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define SCPI_MAX_CMDS 96     // registered commands (stock registers 122 nodes, a tree; these are leaves)
+#define SCPI_LINE_MAX 256    // longest command line, without its '\n'
+#define SCPI_MAX_SUFFIX 4    // numeric suffixes per header (":CH2:..." -> 2)
+#define SCPI_ERR_QUEUE 8
+
+// SCPI error numbers (SCPI-99 vol. 2, chapter 21) returned by handlers and queued for :SYSTem:ERRor?
+enum {
+    SCPI_OK = 0,
+    SCPI_ERR_DATA_TYPE = -104,
+    SCPI_ERR_PARAM_NOT_ALLOWED = -108,
+    SCPI_ERR_MISSING_PARAM = -109,
+    SCPI_ERR_UNDEFINED_HEADER = -113,
+    SCPI_ERR_EXEC = -200,
+    SCPI_ERR_TOO_MUCH_DATA = -223,
+    SCPI_ERR_ILLEGAL_VALUE = -224,
+    SCPI_ERR_QUEUE_OVERFLOW = -350,
+    SCPI_ERR_INPUT_OVERRUN = -363,
+};
+
+// A reply: text in buf, then optionally ext (zero-copy binary data, which must stay valid until sent).
+typedef struct {
+    char *buf;
+    size_t cap, len;
+    const uint8_t *ext;
+    size_t ext_len;
+    bool raw;       // no '\n' at the end (stock-style length-prefixed binary)
+    bool tail_nl;   // send '\n' after ext (set by scpi_execute for IEEE blocks)
+    bool overflow;  // buf was too small: the reply is replaced by "error"
+} scpi_out_t;
+
+typedef struct {
+    int suffix[SCPI_MAX_SUFFIX];  // numeric suffixes in pattern order; 1 where the command left it out
+    int nsuffix;
+    const char *params;  // text after the header, blanks trimmed, NUL-terminated ("" if none)
+    void *ctx;           // as registered
+} scpi_req_t;
+
+typedef int (*scpi_set_fn)(const scpi_req_t *req);
+typedef int (*scpi_query_fn)(const scpi_req_t *req, scpi_out_t *out);
+
+// serial and version are kept by pointer and appear in *IDN? as OpenScopemeter,HDS25S,<serial>,<version>.
+void scpi_init(const char *serial, const char *version);
+
+// pattern: ":HORizontal:SCALe", "*TRG", ":CH#:SCALe" ('#' = numeric suffix). Upper case marks the short form;
+// a command node matches any prefix of the long form at least as long as the short form, in any case.
+bool scpi_register(const char *pattern, scpi_set_fn set, scpi_query_fn query, void *ctx);
+
+// Built-in ":MODe" (stock: OSC|DMM|AG) calls these; unset, it answers "error".
+void scpi_mode_hooks(const char *(*get)(void), int (*set)(const char *name));
+
+// Runs one line (no '\n' needed; a trailing '\r' is ignored), ';'-separated commands each from the root.
+// Returns true when out holds a reply to send. Unknown or failed queries reply "error" (as stock under :DMM).
+bool scpi_execute(const char *line, size_t len, scpi_out_t *out);
+
+int scpi_error_pop(void);  // oldest queued error, 0 when none
+void scpi_error_push(int code);
+
+// Reply helpers; text goes to buf, setting overflow when it doesn't fit.
+void scpi_out_bytes(scpi_out_t *out, const void *data, size_t n);
+void scpi_out_str(scpi_out_t *out, const char *s);
+void scpi_out_int(scpi_out_t *out, long v);
+void scpi_out_sci(scpi_out_t *out, double v, int digits);  // as printf "%.*e"; NaN -> 9.91e+37 (SCPI)
+void scpi_out_block(scpi_out_t *out, const void *data, size_t n);       // IEEE 488.2 "#<d><len>" + data
+void scpi_out_block_le32(scpi_out_t *out, const void *data, size_t n);  // stock: 4-byte LE length + data
+
+// Parameter helpers. scpi_param_next() copies the next comma-separated parameter (quotes removed) to tok.
+bool scpi_param_next(const char **p, char *tok, size_t cap);
+bool scpi_param_long(const char *tok, long *v);
+bool scpi_param_number(const char *tok, double *v, const char **unit);  // unit: the text after the number
+bool scpi_param_bool(const char *tok, bool *v);                          // ON|OFF|1|0
+int scpi_param_choice(const char *tok, const char *const *choices);      // NULL-terminated list, -1 if none
+bool scpi_mnemonic_match(const char *node, size_t node_len, const char *tok, size_t tok_len);
+
+#endif

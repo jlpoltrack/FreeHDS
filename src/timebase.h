@@ -1,0 +1,28 @@
+// Stock's timebases (5 ns ... 1000 s per division) and the acquisition window each sets up; hardware-free
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define TIMEBASE_COUNT 35U
+#define TIMEBASE_BOOT 16U     // 1 ms, stock's saved setting
+#define TIMEBASE_DEPTH 8000U  // 8K record (regs 1A/1B)
+
+// One full setup's timebase registers at 8K depth (Tools-Bench hds25s/docs/fpga-registers.md)
+struct timebase_acq {
+    uint32_t div, start, step, count, pre, post;  // regs 12, 1C, 1E, 20, 15, 17
+    uint16_t mul, interp;                          // regs 14, 25
+    bool roll;                                     // reg 26
+    double rate_msps;                              // 125 x mul / div, as cal_tdelay() takes it
+};
+
+const char *timebase_name(unsigned i);  // stock's names: "5.0ns", "20us", "1.0ms", "1000s"; "?" out of range
+uint64_t timebase_ns(unsigned i);       // per division
+double timebase_seconds(unsigned i);
+bool timebase_verified(unsigned i);  // every register matched stock on the scope
+bool timebase_fast(unsigned i);      // 2 us/div and faster: 250 MS/s with one channel on
+bool timebase_roll(unsigned i);      // 100 ms/div and slower
+double timebase_rate(unsigned i, bool one_channel);  // nominal Sa/s, as stock shows it (0.5 at 1000 s)
+void timebase_acq(unsigned i, bool one_channel, struct timebase_acq *a);
+int timebase_find(double seconds);  // index of the step within 0.1 %, else -1
+void timebase_fallback_shift(unsigned i, int32_t *r22, uint16_t *r24);  // stock's on this unit, one channel

@@ -1,0 +1,134 @@
+#include "menu_scope.h"
+
+#define COUNT(a) ((uint8_t)(sizeof(a) / sizeof((a)[0])))
+#define PAGE(name, title, items) const ui_page_t name = {title, items, COUNT(items)}
+
+const char *const ui_vdiv_names[] = {"10mV", "20mV", "50mV", "100mV", "200mV", "500mV", "1V", "2V", "5V", "10V", 0};
+const char *const ui_timebase_names[] = {
+    "5ns", "10ns", "20ns", "50ns", "100ns", "200ns", "500ns",
+    "1" UI_MICRO "s", "2" UI_MICRO "s", "5" UI_MICRO "s", "10" UI_MICRO "s", "20" UI_MICRO "s", "50" UI_MICRO "s",
+    "100" UI_MICRO "s", "200" UI_MICRO "s", "500" UI_MICRO "s",
+    "1ms", "2ms", "5ms", "10ms", "20ms", "50ms", "100ms", "200ms", "500ms",
+    "1s", "2s", "5s", "10s", "20s", "50s", "100s", "200s", "500s", "1000s", 0,
+};
+const char *const ui_coupling_names[] = {"DC", "AC", 0};
+const char *const ui_probe_names[] = {"1X", "10X", "100X", 0};
+const char *const ui_sweep_names[] = {"Auto", "Normal", "Single", 0};
+const char *const ui_shape_names[] = {"Sine", "Square", "Ramp", "Pulse", 0};
+static const char *const sources[] = {"CH1", "CH2", 0};
+static const char *const edges[] = {"Rising", "Falling", 0};
+static const char *const tb_modes[] = {"Normal", "Roll", 0};
+static const char *const acq_modes[] = {"Sample", "Peak", "Average", 0};
+static const char *const averages[] = {"2", "4", "8", "16", "32", "64", "128", 0};
+static const char *const depths[] = {"4K", "8K", 0};
+static const char *const spans[] = {"Screen", "Record", 0};
+static const char *const persist[] = {"Off", "0.2s", "0.5s", "1s", "5s", "Infinite", 0};
+static const char *const grids[] = {"Full", "Axes", "Off", 0};
+static const char *const dim[] = {"Never", "30s", "1min", "5min", 0};
+static const char *const autooff[] = {"Never", "10min", "30min", "1h", 0};
+
+static const ui_num_t ch_pos = {-400, 400, 2, 3, "div"};
+static const ui_num_t tb_pos = {-5000, 5000, 2, 4, "div"};
+static const ui_num_t trig_level = {-10000, 10000, 3, 5, "V"};
+static const ui_num_t gen_freq = {1, 10000000, 0, 8, "Hz"};
+static const ui_num_t gen_amp = {10, 5000, 3, 4, "Vpp"};  // mV, at a High-Z load
+static const ui_num_t gen_offset = {-2500, 2500, 3, 4, "V"};
+static const ui_num_t brightness = {1, 10, 0, 2, 0};
+static const ui_num_t powerkey = {5, 30, 1, 2, "s"};
+
+#define CHANNEL_ITEMS(n, base)                                                              \
+    static const ui_item_t ch##n##_items[] = {                                              \
+        {"Display", UI_ITEM_TOGGLE, base + 0, 0},                                           \
+        {"V/div", UI_ITEM_CHOICE, base + 1, ui_vdiv_names},                                 \
+        {"Coupling", UI_ITEM_CHOICE, base + 2, ui_coupling_names},                          \
+        {"Probe", UI_ITEM_CHOICE, base + 3, ui_probe_names},                                \
+        {"Position", UI_ITEM_NUMBER, base + 4, &ch_pos},                                    \
+        {"Invert", UI_ITEM_TOGGLE, base + 5, 0},                                            \
+        {"BW limit", UI_ITEM_TOGGLE, base + 6, 0},                                          \
+    };                                                                                      \
+    PAGE(ui_ch##n##_menu, "Channel " #n, ch##n##_items)
+
+CHANNEL_ITEMS(1, UI_CH1_ON);
+CHANNEL_ITEMS(2, UI_CH2_ON);
+
+static const ui_item_t tb_items[] = {
+    {"Scale", UI_ITEM_CHOICE, UI_TB_SCALE, ui_timebase_names},
+    {"Position", UI_ITEM_NUMBER, UI_TB_POS, &tb_pos},
+    {"Mode", UI_ITEM_CHOICE, UI_TB_MODE, tb_modes},
+};
+static PAGE(tb_page, "Timebase", tb_items);
+
+static const ui_item_t trig_items[] = {
+    {"Source", UI_ITEM_CHOICE, UI_TRIG_SOURCE, sources},
+    {"Edge", UI_ITEM_CHOICE, UI_TRIG_EDGE, edges},
+    {"Level", UI_ITEM_NUMBER, UI_TRIG_LEVEL, &trig_level},
+    {"Sweep", UI_ITEM_CHOICE, UI_TRIG_SWEEP, ui_sweep_names},
+    {"Coupling", UI_ITEM_CHOICE, UI_TRIG_COUPLING, ui_coupling_names},
+    {"Noise reject", UI_ITEM_TOGGLE, UI_TRIG_NOISE, 0},
+};
+PAGE(ui_trigger_menu, "Trigger", trig_items);
+
+static const ui_item_t acq_items[] = {
+    {"Mode", UI_ITEM_CHOICE, UI_ACQ_MODE, acq_modes},
+    {"Averages", UI_ITEM_CHOICE, UI_ACQ_AVERAGES, averages},
+    {"Depth", UI_ITEM_CHOICE, UI_ACQ_DEPTH, depths},
+};
+static PAGE(acq_page, "Acquire", acq_items);
+
+static const ui_item_t meas_items[] = {
+    {"Source", UI_ITEM_CHOICE, UI_MEAS_SOURCE, sources},
+    {"Span", UI_ITEM_CHOICE, UI_MEAS_SPAN, spans},
+    {"Counter", UI_ITEM_TOGGLE, UI_MEAS_COUNTER, 0},
+    {"Frequency", UI_ITEM_TOGGLE, UI_MEAS_FREQ, 0},
+    {"Period", UI_ITEM_TOGGLE, UI_MEAS_PERIOD, 0},
+    {"Peak-peak", UI_ITEM_TOGGLE, UI_MEAS_PKPK, 0},
+    {"Maximum", UI_ITEM_TOGGLE, UI_MEAS_MAX, 0},
+    {"Minimum", UI_ITEM_TOGGLE, UI_MEAS_MIN, 0},
+    {"Mean", UI_ITEM_TOGGLE, UI_MEAS_MEAN, 0},
+    {"RMS", UI_ITEM_TOGGLE, UI_MEAS_RMS, 0},
+    {"Rise time", UI_ITEM_TOGGLE, UI_MEAS_RISE, 0},
+    {"Fall time", UI_ITEM_TOGGLE, UI_MEAS_FALL, 0},
+    {"Duty", UI_ITEM_TOGGLE, UI_MEAS_DUTY, 0},
+};
+PAGE(ui_measure_menu, "Measure", meas_items);
+
+static const ui_item_t gen_items[] = {
+    {"Output", UI_ITEM_TOGGLE, UI_GEN_OUTPUT, 0},
+    {"Shape", UI_ITEM_CHOICE, UI_GEN_SHAPE, ui_shape_names},
+    {"Frequency", UI_ITEM_NUMBER, UI_GEN_FREQ, &gen_freq},
+    {"Amplitude", UI_ITEM_NUMBER, UI_GEN_AMP, &gen_amp},
+    {"Offset", UI_ITEM_NUMBER, UI_GEN_OFFSET, &gen_offset},
+};
+PAGE(ui_gen_menu, "Generator", gen_items);
+
+static const ui_item_t disp_items[] = {
+    {"Persistence", UI_ITEM_CHOICE, UI_DISP_PERSIST, persist},
+    {"Grid", UI_ITEM_CHOICE, UI_DISP_GRID, grids},
+    {"Readouts", UI_ITEM_TOGGLE, UI_DISP_READOUTS, 0},
+    {"Cursors", UI_ITEM_TOGGLE, UI_DISP_CURSORS, 0},
+};
+static PAGE(disp_page, "Display", disp_items);
+
+static const ui_item_t sys_items[] = {
+    {"Brightness", UI_ITEM_NUMBER, UI_SYS_BRIGHTNESS, &brightness},
+    {"Dim after", UI_ITEM_CHOICE, UI_SYS_DIM, dim},
+    {"Auto off", UI_ITEM_CHOICE, UI_SYS_AUTOOFF, autooff},
+    {"Power key hold", UI_ITEM_NUMBER, UI_SYS_POWERKEY, &powerkey},
+    {"Key beep", UI_ITEM_TOGGLE, UI_SYS_BEEP, 0},
+    {"Restore defaults", UI_ITEM_ACTION, UI_SYS_DEFAULTS, 0},
+    {"About", UI_ITEM_ACTION, UI_SYS_ABOUT, 0},
+};
+static PAGE(sys_page, "System", sys_items);
+
+static const ui_item_t root_items[] = {
+    {"Channel 1", UI_ITEM_MENU, 0, &ui_ch1_menu},
+    {"Channel 2", UI_ITEM_MENU, 0, &ui_ch2_menu},
+    {"Timebase", UI_ITEM_MENU, 0, &tb_page},
+    {"Trigger", UI_ITEM_MENU, 0, &ui_trigger_menu},
+    {"Acquire", UI_ITEM_MENU, 0, &acq_page},
+    {"Measure", UI_ITEM_MENU, 0, &ui_measure_menu},
+    {"Generator", UI_ITEM_MENU, 0, &ui_gen_menu},
+    {"Display", UI_ITEM_MENU, 0, &disp_page},
+    {"System", UI_ITEM_MENU, 0, &sys_page},
+};
+PAGE(ui_scope_menu, "Menu", root_items);

@@ -1,0 +1,539 @@
+#include "scpi.h"
+
+#include <limits.h>
+#include <string.h>
+
+typedef struct {
+    const char *pattern;
+    scpi_set_fn set;
+    scpi_query_fn query;
+    void *ctx;
+} entry_t;
+
+static entry_t cmds[SCPI_MAX_CMDS];
+static size_t ncmds;
+static const char *idn_serial = "0", *idn_version = "0";
+static const char *(*mode_get)(void);
+static int (*mode_set)(const char *name);
+static int errq[SCPI_ERR_QUEUE];
+static size_t err_head, err_count;
+
+static char upper(char c) { return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c; }
+static bool is_digit(char c) { return c >= '0' && c <= '9'; }
+static bool is_blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+static bool is_short(char c) { return (c >= 'A' && c <= 'Z') || is_digit(c); }
+
+static bool caseeq(const char *a, const char *b, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (upper(a[i]) != upper(b[i])) return false;
+    }
+    return true;
+}
+
+// --- errors ----------------------------------------------------------------------------------------------
+
+void scpi_error_push(int code) {
+    if (code == 0) return;
+    if (err_count == SCPI_ERR_QUEUE) {  // full: the newest slot reports the overflow (SCPI-99 21.8)
+        errq[(err_head + SCPI_ERR_QUEUE - 1) % SCPI_ERR_QUEUE] = SCPI_ERR_QUEUE_OVERFLOW;
+        return;
+    }
+    errq[(err_head + err_count) % SCPI_ERR_QUEUE] = code;
+    err_count++;
+}
+
+int scpi_error_pop(void) {
+    if (err_count == 0) return 0;
+    int code = errq[err_head];
+    err_head = (err_head + 1) % SCPI_ERR_QUEUE;
+    err_count--;
+    return code;
+}
+
+static const char *error_text(int code) {
+    switch (code) {
+    case 0: return "No error";
+    case SCPI_ERR_DATA_TYPE: return "Data type error";
+    case SCPI_ERR_PARAM_NOT_ALLOWED: return "Parameter not allowed";
+    case SCPI_ERR_MISSING_PARAM: return "Missing parameter";
+    case SCPI_ERR_UNDEFINED_HEADER: return "Undefined header";
+    case SCPI_ERR_TOO_MUCH_DATA: return "Too much data";
+    case SCPI_ERR_ILLEGAL_VALUE: return "Illegal parameter value";
+    case SCPI_ERR_QUEUE_OVERFLOW: return "Queue overflow";
+    case SCPI_ERR_INPUT_OVERRUN: return "Input buffer overrun";
+    default: return "Execution error";
+    }
+}
+
+// --- output ----------------------------------------------------------------------------------------------
+
+void scpi_out_bytes(scpi_out_t *out, const void *data, size_t n) {
+    if (out->overflow || n > out->cap - out->len) {
+        out->overflow = true;
+        return;
+    }
+    memcpy(out->buf + out->len, data, n);
+    out->len += n;
+}
+
+void scpi_out_str(scpi_out_t *out, const char *s) { scpi_out_bytes(out, s, strlen(s)); }
+
+static size_t utoa_rev(unsigned long long v, char *b) {  // digits in reverse order
+    size_t n = 0;
+    do {
+        b[n++] = (char)('0' + v % 10U);
+        v /= 10U;
+    } while (v);
+    return n;
+}
+
+static void out_udec(scpi_out_t *out, unsigned long long v, size_t min_digits) {
+    char r[24], b[24];
+    size_t n = utoa_rev(v, r);
+    while (n < min_digits) r[n++] = '0';
+    for (size_t i = 0; i < n; i++) b[i] = r[n - 1 - i];
+    scpi_out_bytes(out, b, n);
+}
+
+void scpi_out_int(scpi_out_t *out, long v) {
+    unsigned long long u = (unsigned long long)v;
+    if (v < 0) {
+        scpi_out_bytes(out, "-", 1);
+        u = 0ULL - u;
+    }
+    out_udec(out, u, 1);
+}
+
+void scpi_out_sci(scpi_out_t *out, double v, int digits) {
+    if (digits < 0) digits = 0;
+    if (digits > 15) digits = 15;
+    if (v != v) {
+        scpi_out_str(out, "9.91e+37");  // SCPI's NaN
+        return;
+    }
+    if (v < 0) {
+        scpi_out_bytes(out, "-", 1);
+        v = -v;
+    }
+    if (v > 1.7976931348623157e308) {
+        scpi_out_str(out, "9.9e+37");  // SCPI's infinity
+        return;
+    }
+    int e = 0;
+    double scaled = 0;
+    if (v >= 1e-300) {  // smaller (and zero) prints as zero
+        double p = 1.0;  // exact powers of ten up to 1e22 keep the scaling to one rounding
+        if (v >= 1.0) {
+            while (v >= p * 10.0) {
+                p *= 10.0;
+                e++;
+            }
+            scaled = v / p;
+        } else {
+            while (v * p < 1.0) {
+                p *= 10.0;
+                e--;
+            }
+            scaled = v * p;
+        }
+    }
+    unsigned long long lim = 1, m;
+    for (int i = 0; i < digits; i++) lim *= 10U;
+    double t = scaled * (double)lim;
+    m = (unsigned long long)t;
+    double frac = t - (double)m;
+    if (frac > 0.5 || (frac == 0.5 && (m & 1U))) m++;  // ties to even, as printf
+    if (m >= lim * 10U) {  // rounded up to 10.0...
+        m /= 10U;
+        e++;
+    }
+    char r[24];
+    size_t n = utoa_rev(m, r);
+    while (n < (size_t)digits + 1) r[n++] = '0';
+    scpi_out_bytes(out, &r[n - 1], 1);
+    if (digits > 0) {
+        scpi_out_bytes(out, ".", 1);
+        for (size_t i = n - 1; i-- > 0;) scpi_out_bytes(out, &r[i], 1);
+    }
+    scpi_out_bytes(out, e < 0 ? "e-" : "e+", 2);
+    out_udec(out, (unsigned long long)(e < 0 ? -e : e), 2);
+}
+
+// Small data is copied into buf; larger data is sent from where it is, so it must outlive the transfer.
+static void out_data(scpi_out_t *out, const void *data, size_t n) {
+    if (n <= out->cap - out->len && !out->overflow) {
+        scpi_out_bytes(out, data, n);
+    } else {
+        out->ext = data;
+        out->ext_len = n;
+    }
+}
+
+void scpi_out_block(scpi_out_t *out, const void *data, size_t n) {
+    char r[24];
+    size_t d = utoa_rev(n, r);
+    scpi_out_bytes(out, "#", 1);
+    char c = (char)('0' + d);  // d <= 9 for any size_t below 1e9
+    scpi_out_bytes(out, &c, 1);
+    out_udec(out, n, 1);
+    out_data(out, data, n);
+}
+
+void scpi_out_block_le32(scpi_out_t *out, const void *data, size_t n) {
+    uint8_t h[4] = {(uint8_t)n, (uint8_t)(n >> 8), (uint8_t)(n >> 16), (uint8_t)(n >> 24)};
+    scpi_out_bytes(out, h, 4);
+    out_data(out, data, n);
+    out->raw = true;
+}
+
+// --- parameters ------------------------------------------------------------------------------------------
+
+bool scpi_param_next(const char **p, char *tok, size_t cap) {
+    const char *s = *p;
+    while (is_blank(*s)) s++;
+    if (*s == '\0' || cap == 0) return false;
+    size_t n = 0;
+    if (*s == '"' || *s == '\'') {
+        char q = *s++;
+        while (*s && *s != q) {
+            if (n + 1 >= cap) return false;
+            tok[n++] = *s++;
+        }
+        if (*s == q) s++;
+        while (*s && *s != ',') s++;
+    } else {
+        while (*s && *s != ',') {
+            if (n + 1 >= cap) return false;
+            tok[n++] = *s++;
+        }
+        while (n > 0 && is_blank(tok[n - 1])) n--;
+    }
+    tok[n] = '\0';
+    if (*s == ',') s++;
+    *p = s;
+    return true;
+}
+
+static bool only_blanks(const char *s) {
+    while (is_blank(*s)) s++;
+    return *s == '\0';
+}
+
+static double pow10_exact(int n) {  // exact up to 1e22
+    double p = 1.0;
+    while (n-- > 0) p *= 10.0;
+    return p;
+}
+
+// Decimal number with optional sign, fraction and exponent (newlib's strtod pulls in its stdio stubs).
+static const char *parse_number(const char *s, double *v) {
+    const char *p = s;
+    bool neg = *p == '-';
+    if (*p == '+' || *p == '-') p++;
+    unsigned long long m = 0;
+    int scale = 0, digits = 0;
+    for (; is_digit(*p); p++, digits++) {
+        if (m < 100000000000000000ULL) m = m * 10U + (unsigned)(*p - '0');
+        else scale++;
+    }
+    if (*p == '.') {
+        for (p++; is_digit(*p); p++, digits++) {
+            if (m < 100000000000000000ULL) {
+                m = m * 10U + (unsigned)(*p - '0');
+                scale--;
+            }
+        }
+    }
+    if (digits == 0) return s;
+    if (*p == 'e' || *p == 'E') {
+        const char *q = p + 1;
+        bool eneg = *q == '-';
+        if (*q == '+' || *q == '-') q++;
+        if (is_digit(*q)) {
+            int e = 0;
+            for (; is_digit(*q); q++) {
+                if (e < 1000) e = e * 10 + (*q - '0');
+            }
+            scale += eneg ? -e : e;
+            p = q;
+        }
+    }
+    double x = (double)m;
+    while (scale > 22) {
+        x *= 1e22;
+        scale -= 22;
+    }
+    while (scale < -22) {
+        x /= 1e22;
+        scale += 22;
+    }
+    x = scale >= 0 ? x * pow10_exact(scale) : x / pow10_exact(-scale);
+    *v = neg ? -x : x;
+    return p;
+}
+
+bool scpi_param_long(const char *tok, long *v) {
+    const char *p = tok;
+    bool neg = *p == '-';
+    if (*p == '+' || *p == '-') p++;
+    if (!is_digit(*p)) return false;
+    unsigned long x = 0;
+    for (; is_digit(*p); p++) {
+        unsigned long d = (unsigned long)(*p - '0');
+        if (x > ((unsigned long)LONG_MAX - d) / 10U) return false;
+        x = x * 10U + d;
+    }
+    if (!only_blanks(p)) return false;
+    *v = neg ? -(long)x : (long)x;
+    return true;
+}
+
+bool scpi_param_number(const char *tok, double *v, const char **unit) {
+    double x;
+    const char *end = parse_number(tok, &x);
+    if (end == tok) return false;
+    while (is_blank(*end)) end++;
+    if (unit) {
+        *unit = end;
+    } else if (*end) {
+        return false;
+    }
+    *v = x;
+    return true;
+}
+
+bool scpi_mnemonic_match(const char *node, size_t node_len, const char *tok, size_t tok_len) {
+    size_t short_len = 0;
+    while (short_len < node_len && is_short(node[short_len])) short_len++;
+    if (short_len == 0) short_len = node_len;
+    return tok_len >= short_len && tok_len <= node_len && caseeq(node, tok, tok_len);
+}
+
+int scpi_param_choice(const char *tok, const char *const *choices) {
+    size_t n = strlen(tok);
+    for (int i = 0; choices[i]; i++) {
+        if (scpi_mnemonic_match(choices[i], strlen(choices[i]), tok, n)) return i;
+    }
+    return -1;
+}
+
+bool scpi_param_bool(const char *tok, bool *v) {
+    static const char *const words[] = {"OFF", "ON", "0", "1", NULL};
+    int i = scpi_param_choice(tok, words);
+    if (i < 0) return false;
+    *v = (i & 1) != 0;
+    return true;
+}
+
+// --- matching and execution ------------------------------------------------------------------------------
+
+static bool match(const char *pat, const char *h, size_t hlen, scpi_req_t *req) {
+    if (pat[0] == '*' || h[0] == '*') return hlen == strlen(pat) && caseeq(pat, h, hlen);
+    const char *hend = h + hlen;
+    if (*pat == ':') pat++;
+    if (h < hend && *h == ':') h++;
+    req->nsuffix = 0;
+    for (;;) {
+        const char *pe = pat, *he = h;
+        while (*pe && *pe != ':') pe++;
+        while (he < hend && *he != ':') he++;
+        size_t pl = (size_t)(pe - pat), tl = (size_t)(he - h);
+        if (pl > 0 && pat[pl - 1] == '#') {
+            pl--;
+            size_t d = tl;
+            while (d > 0 && is_digit(h[d - 1])) d--;
+            int val = 1;
+            if (d < tl) {
+                if (tl - d > 4) return false;
+                val = 0;
+                for (size_t i = d; i < tl; i++) val = val * 10 + (h[i] - '0');
+            }
+            if (req->nsuffix < SCPI_MAX_SUFFIX) req->suffix[req->nsuffix++] = val;
+            tl = d;
+        }
+        if (!scpi_mnemonic_match(pat, pl, h, tl)) return false;
+        bool pmore = *pe == ':', hmore = he < hend;
+        if (pmore != hmore) return false;
+        if (!pmore) return true;
+        pat = pe + 1;
+        h = he + 1;
+    }
+}
+
+static void reply_error(scpi_out_t *out, size_t mark) {
+    out->len = mark;
+    out->overflow = false;
+    out->ext = NULL;
+    out->ext_len = 0;
+    out->raw = false;
+    scpi_out_str(out, "error");
+}
+
+static void run(char *cmd, scpi_out_t *out, bool *replied) {
+    while (is_blank(*cmd)) cmd++;
+    size_t n = strlen(cmd);
+    while (n > 0 && is_blank(cmd[n - 1])) cmd[--n] = '\0';
+    if (n == 0) return;
+    char *e = cmd;
+    while (*e && !is_blank(*e)) e++;
+    size_t hlen = (size_t)(e - cmd);
+    char *params = e;
+    while (is_blank(*params)) params++;
+    bool query = cmd[hlen - 1] == '?';
+    if (query) hlen--;
+
+    scpi_req_t req = {.suffix = {1, 1, 1, 1}, .params = params};
+    const entry_t *hit = NULL;
+    for (size_t i = 0; i < ncmds && hlen > 0 && !hit; i++) {
+        if (match(cmds[i].pattern, cmd, hlen, &req)) hit = &cmds[i];
+    }
+    if (!query) {
+        if (!hit || !hit->set) {
+            scpi_error_push(SCPI_ERR_UNDEFINED_HEADER);
+            return;
+        }
+        req.ctx = hit->ctx;
+        scpi_error_push(hit->set(&req));
+        return;
+    }
+    if (out->ext || out->raw) {  // a binary reply must be the last one on its line
+        scpi_error_push(SCPI_ERR_TOO_MUCH_DATA);
+        return;
+    }
+    if (*replied) scpi_out_bytes(out, ";", 1);
+    *replied = true;
+    size_t mark = out->len;
+    if (!hit || !hit->query) {
+        scpi_error_push(SCPI_ERR_UNDEFINED_HEADER);
+        reply_error(out, mark);
+        return;
+    }
+    req.ctx = hit->ctx;
+    int r = hit->query(&req, out);
+    if (r == 0 && out->overflow) r = SCPI_ERR_TOO_MUCH_DATA;
+    if (r != 0) {
+        scpi_error_push(r);
+        reply_error(out, mark);
+    }
+}
+
+bool scpi_execute(const char *line, size_t len, scpi_out_t *out) {
+    static char work[SCPI_LINE_MAX + 1];
+    out->len = 0;
+    out->ext = NULL;
+    out->ext_len = 0;
+    out->raw = out->tail_nl = out->overflow = false;
+    while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == '\n')) len--;
+    if (out->cap < 8) return false;
+    if (len > SCPI_LINE_MAX) {
+        scpi_error_push(SCPI_ERR_INPUT_OVERRUN);
+        if (!memchr(line, '?', len)) return false;
+        scpi_out_str(out, "error\n");
+        return true;
+    }
+    memcpy(work, line, len);
+    work[len] = '\0';
+
+    out->cap--;  // room for the final '\n'
+    bool replied = false;
+    char quote = 0, *seg = work;
+    for (char *c = work;; c++) {
+        char ch = *c;
+        if (quote) {
+            if (ch == quote) {
+                quote = 0;
+            } else if (ch) {
+                continue;
+            }
+        } else if (ch == '"' || ch == '\'') {
+            quote = ch;
+            continue;
+        }
+        if (ch == ';' || ch == '\0') {
+            *c = '\0';
+            run(seg, out, &replied);
+            if (ch == '\0') break;
+            seg = c + 1;
+        }
+    }
+    out->cap++;
+    if (!replied) return false;
+    if (out->ext) {
+        out->tail_nl = !out->raw;
+    } else if (!out->raw) {
+        out->buf[out->len++] = '\n';
+    }
+    return true;
+}
+
+// --- registry and built-ins ------------------------------------------------------------------------------
+
+bool scpi_register(const char *pattern, scpi_set_fn set, scpi_query_fn query, void *ctx) {
+    if (ncmds == SCPI_MAX_CMDS || !pattern || !pattern[0]) return false;
+    cmds[ncmds++] = (entry_t){pattern, set, query, ctx};
+    return true;
+}
+
+void scpi_mode_hooks(const char *(*get)(void), int (*set)(const char *name)) {
+    mode_get = get;
+    mode_set = set;
+}
+
+static int q_idn(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, "OpenScopemeter,HDS25S,");
+    scpi_out_str(out, idn_serial);
+    scpi_out_str(out, ",");
+    scpi_out_str(out, idn_version);
+    return SCPI_OK;
+}
+
+static int s_cls(const scpi_req_t *req) {
+    (void)req;
+    err_head = err_count = 0;
+    return SCPI_OK;
+}
+
+static int q_opc(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, "1");
+    return SCPI_OK;
+}
+
+static int q_err(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    int code = scpi_error_pop();
+    scpi_out_int(out, code);
+    scpi_out_str(out, ",\"");
+    scpi_out_str(out, error_text(code));
+    scpi_out_str(out, "\"");
+    return SCPI_OK;
+}
+
+static int q_mode(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    const char *m = mode_get ? mode_get() : NULL;
+    if (!m) return SCPI_ERR_EXEC;
+    scpi_out_str(out, m);
+    return SCPI_OK;
+}
+
+static int s_mode(const scpi_req_t *req) {
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    return mode_set ? mode_set(req->params) : SCPI_ERR_EXEC;
+}
+
+void scpi_init(const char *serial, const char *version) {
+    ncmds = 0;
+    err_head = err_count = 0;
+    mode_get = NULL;
+    mode_set = NULL;
+    idn_serial = serial ? serial : "0";
+    idn_version = version ? version : "0";
+    scpi_register("*IDN", NULL, q_idn, NULL);
+    scpi_register("*CLS", s_cls, NULL, NULL);
+    scpi_register("*OPC", NULL, q_opc, NULL);
+    scpi_register(":SYSTem:ERRor", NULL, q_err, NULL);
+    scpi_register(":SYSTem:ERRor:NEXT", NULL, q_err, NULL);
+    scpi_register(":MODe", s_mode, q_mode, NULL);
+}

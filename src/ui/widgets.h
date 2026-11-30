@@ -1,0 +1,123 @@
+// UI widgets over gfx: status bar, soft keys, readouts, meter digits, numeric editor, message box, toast.
+// Immediate mode: each call draws from the state it is given; the caller redraws what changed.
+#ifndef UI_WIDGETS_H
+#define UI_WIDGETS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "fonts.h"
+#include "gfx.h"
+
+// Screen layout. The FPGA's graticule is fixed at x 10-311, y 19-220 (stock's), so bars sit above and below it.
+#define UI_STATUS_H 19                  // rows 0-18
+#define UI_GRID_X 10
+#define UI_GRID_Y 19
+#define UI_GRID_W 302
+#define UI_GRID_H 202
+#define UI_FOOT_Y 221                   // rows 221-239: scope readouts or one-line keys
+#define UI_FOOT_H 19
+#define UI_KEYS_H 30                    // card keys (menus, meter): over the grid's lowest rows
+#define UI_KEYS_Y (GFX_H - UI_KEYS_H)
+#define UI_KEY_GAP 4
+#define UI_KEY_W ((GFX_W - 4 - 3 * UI_KEY_GAP) / 4)  // 76, as OpenOSC's cards
+
+typedef struct {
+    const char *title;  // NULL or "": an empty card
+    const char *value;  // second line on cards, after the title on one-line keys; may be NULL
+    uint8_t colour;     // value colour, 0 for UI_TEXT
+    bool live;          // the key does something now; inert keys are drawn muted
+} ui_key_t;
+
+// Four keys for F1-F4 at row Y, H high: cards (title over value) when H >= 26, else one line each
+void ui_softkeys(const ui_key_t keys[4], int y, int h, int selected);
+
+typedef struct {
+    bool running;
+    const char *state;       // "AUTO", "TRIG", "WAIT", "STOP"...
+    const char *mode;        // "SCOPE", "METER", "GEN"; NULL to leave out
+    const char *timebase;    // e.g. "1.00ms"; NULL to leave out
+    uint8_t trig_ch;         // 1 or 2; 0: no trigger shown
+    bool trig_rising;
+    const char *trig_level;  // e.g. "480mV"
+    const char *rate;        // e.g. "250MS/s"; NULL to leave out
+    int battery;             // percent; < 0 unknown
+    bool usb, gen;
+} ui_status_t;
+
+void ui_status_bar(const ui_status_t *s);
+void ui_battery(int x, int y, int percent);  // 17x9 icon
+
+// Rounded tag with text; returns the x after it
+int ui_tag(int x, int y, int h, const char *text, const gfx_font_t *f, uint8_t bg, uint8_t fg);
+uint8_t ui_channel_colour(int ch);
+
+// Scope footer cell: channel tag, V/div, coupling, probe; muted when off
+void ui_channel_readout(int x, int y, int w, int ch, bool on, const char *vdiv, const char *coupling,
+                        const char *probe);
+
+// Label (muted) over a value, or both on one row (ui_readout_row: label left, value right)
+void ui_readout(int x, int y, int w, const char *label, const char *value, uint8_t colour);
+void ui_readout_row(int x, int y, int w, const char *label, const char *value, uint8_t colour);
+
+typedef struct {
+    const char *name;
+    const char *value;
+    uint8_t colour;  // 0 for UI_TEXT
+} ui_meas_t;
+
+// Panel of measurement rows (12 px each) with an optional title; returns its height
+int ui_meas_panel(int x, int y, int w, const char *title, const ui_meas_t *items, int n);
+void ui_panel(int x, int y, int w, int h);  // surface with a frame
+
+// Meter: seven-segment reading right-aligned in x..x+w, unit after it; returns the reading's height
+int ui_meter_reading(int x, int y, int w, const char *value, const char *unit, uint8_t colour);
+void ui_bar(int x, int y, int w, int h, int permille, uint8_t colour);  // bar graph with ticks
+
+// Trend of the N newest points of a ring (CAP slots, oldest at FIRST; NaN a gap, +inf OL) in a graph of
+// SLOTS points, newest at the right; autoscaled to at least MIN_SPAN, scale labels in UNIT at the right
+typedef struct {
+    const float *ring;
+    int cap, first, n, slots;
+    float min_span;
+    const char *unit;
+    const char *span;  // the graph's time span, e.g. "60 s"; NULL for none
+    uint8_t colour;
+} ui_trend_t;
+
+void ui_trend(int x, int y, int w, int h, const ui_trend_t *t);
+
+// Message box centred on the screen; TEXT may hold '\n'
+void ui_msgbox(const char *title, const char *text, uint8_t accent);
+// Toast: one line in a pill, centred above the footer
+void ui_toast(const char *text, uint8_t colour);
+void ui_toast_at(const char *text, uint8_t colour, int y);  // the same, 18 px high from row Y
+
+// Fixed-point number editor: Left/Right pick the digit (first: one below the value's leading digit), Up/Down
+// change it, F1 confirms, F4/Back cancels
+typedef struct {
+    int32_t value, min, max;  // in units of 10^-decimals
+    int32_t start;            // value when editing began, restored on cancel
+    uint8_t decimals;
+    uint8_t digits;           // digits shown, integer and fraction together
+    uint8_t cursor;           // digit being changed, 0 = least significant
+    const char *unit;
+} ui_numedit_t;
+
+enum { UI_EDIT_NONE, UI_EDIT_CHANGED, UI_EDIT_DONE, UI_EDIT_CANCEL };
+
+void ui_numedit_begin(ui_numedit_t *e, int32_t value, int32_t min, int32_t max, uint8_t decimals,
+                      uint8_t digits, const char *unit);
+int ui_numedit_key(ui_numedit_t *e, int key);
+// Draws the digits right-aligned in x..x+w, the cursor digit highlighted; returns the left edge used
+int ui_numedit_draw(const ui_numedit_t *e, int x, int y, int w, int h, const gfx_font_t *f);
+void ui_numedit_keys(const ui_numedit_t *e, ui_key_t keys[4]);
+
+// "-12.34" from -1234 with 2 decimals; OUT holds at least 14 bytes. Returns OUT.
+char *ui_fmt_fixed(char *out, int32_t v, uint8_t decimals);
+// 4 significant digits with an SI prefix (p n µ m k M G) and UNIT: 0.48 "V" -> "480.0mV"; no printf.
+// OUT holds at least 12 bytes plus the unit. Returns OUT.
+char *ui_fmt_si(char *out, double v, const char *unit);
+char *ui_fmt_si_short(char *out, double v, const char *unit);  // trailing zeros dropped: "500kS/s", "12.5MHz"
+
+#endif

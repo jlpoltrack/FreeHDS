@@ -1,0 +1,230 @@
+#include "oscfmt.h"
+
+static char upper(char c) { return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c; }
+
+static bool caseeq(const char *a, const char *b) {
+    for (; *a && *b; a++, b++) {
+        if (upper(*a) != upper(*b)) return false;
+    }
+    return *a == *b;
+}
+
+long oscfmt_round(double v) {
+    if (!(v > -2e9 && v < 2e9)) return v < 0 ? -2000000000L : 2000000000L;  // NaN too: no step matches it
+    return (long)(v < 0 ? v - 0.5 : v + 0.5);
+}
+
+bool oscfmt_parse(const char *tok, const char *unit, double *v) {
+    double x;
+    const char *u;
+    if (!scpi_param_number(tok, &x, &u)) return false;
+    double scale = 1.0;
+    switch (*u) {  // the units here (s, V) are no prefix letters, so a leading letter is unambiguous
+    case 'n': case 'N': scale = 1e-9; u++; break;
+    case 'u': case 'U': scale = 1e-6; u++; break;
+    case 'm': case 'M': scale = 1e-3; u++; break;  // SCPI: M is milli
+    case 'k': case 'K': scale = 1e3; u++; break;
+    case '\xC2':
+        if (u[1] != '\xB5') return false;  // UTF-8 µ
+        scale = 1e-6;
+        u += 2;
+        break;
+    default: break;
+    }
+    if (*u && !caseeq(u, unit)) return false;
+    *v = x * scale;
+    return true;
+}
+
+void oscfmt_fixed2(scpi_out_t *out, long hundredths) {
+    if (hundredths < 0) {
+        scpi_out_str(out, "-");
+        hundredths = -hundredths;
+    }
+    scpi_out_int(out, hundredths / 100);
+    char frac[4] = {'.', (char)('0' + hundredths / 10 % 10), (char)('0' + hundredths % 10), 0};
+    scpi_out_str(out, frac);
+}
+
+void oscfmt_rate(scpi_out_t *out, double sa_s) {
+    if (!(sa_s > 0)) sa_s = 0;
+    double div = sa_s >= 1e9 ? 1e9 : sa_s >= 1e6 ? 1e6 : sa_s >= 1e3 ? 1e3 : 1.0;
+    uint64_t m = (uint64_t)(sa_s / div * 1000.0 + 0.5);  // thousandths of the shown unit
+    scpi_out_int(out, (long)(m / 1000U));
+    uint32_t rest = (uint32_t)(m % 1000U);
+    if (rest) {  // decimals, trailing zeros dropped
+        scpi_out_str(out, ".");
+        for (uint32_t d = 100U; d && rest; d /= 10U) {
+            char c = (char)('0' + rest / d);
+            scpi_out_bytes(out, &c, 1);
+            rest %= d;
+        }
+    }
+    scpi_out_str(out, div == 1e9 ? "GSa/s" : div == 1e6 ? "MSa/s" : div == 1e3 ? "KSa/s" : "Sa/s");
+}
+
+void oscfmt_level(scpi_out_t *out, long mv) {
+    if (mv <= -1000 || mv >= 1000) {
+        oscfmt_fixed2(out, mv < 0 ? -((-mv + 5) / 10) : (mv + 5) / 10);
+        scpi_out_str(out, "V");
+    } else {
+        scpi_out_int(out, mv);
+        scpi_out_str(out, "mV");
+    }
+}
+
+static void key_str(scpi_out_t *out, const char *key, const char *val) {
+    scpi_out_str(out, "\"");
+    scpi_out_str(out, key);
+    scpi_out_str(out, "\":\"");
+    scpi_out_str(out, val);
+    scpi_out_str(out, "\"");
+}
+
+static void key_int(scpi_out_t *out, const char *key, long val) {
+    scpi_out_str(out, "\"");
+    scpi_out_str(out, key);
+    scpi_out_str(out, "\":");
+    scpi_out_int(out, val);
+}
+
+void oscfmt_head(scpi_out_t *out, const struct oscfmt_head *h) {
+    scpi_out_str(out, "{\"TIMEBASE\":{");
+    key_str(out, "SCALE", h->timebase);
+    scpi_out_str(out, ",");
+    key_int(out, "HOFFSET", 0);
+    scpi_out_str(out, "},\"SAMPLE\":{\"FULLSCREEN\":600,\"SLOWMOVE\":-1,\"DATALEN\":600,\"SAMPLERATE\":\"");
+    oscfmt_rate(out, h->rate_hz);
+    scpi_out_str(out, "\",\"TYPE\":\"SAMPle\",\"DEPMEM\":\"8K\"},\"CHANNEL\":[");
+    for (int i = 0; i < 2; i++) {
+        const struct oscfmt_chan *c = &h->ch[i];
+        scpi_out_str(out, i ? ",{" : "{");
+        key_str(out, "NAME", i ? "CH2" : "CH1");
+        scpi_out_str(out, ",");
+        key_str(out, "DISPLAY", c->on ? "ON" : "OFF");
+        scpi_out_str(out, ",\"COUPLING\":\"DC\",\"PROBE\":\"1X\",");
+        key_str(out, "SCALE", c->scale);
+        scpi_out_str(out, ",");
+        key_int(out, "OFFSET", c->offset);
+        scpi_out_str(out, ",\"FREQUENCE\":0.00000}");
+    }
+    scpi_out_str(out, "],\"DATATYPE\":\"SCREEN\",");
+    key_str(out, "RUNSTATUS", h->run);
+    scpi_out_str(out, ",");
+    key_str(out, "IDN", h->idn);
+    scpi_out_str(out, ",");
+    key_str(out, "MODEL", h->model);
+    scpi_out_str(out, ",\"Trig\":{\"Mode\":\"SINGle\",\"Type\":\"Edge\",\"Items\":{\"Channel\":\"");
+    scpi_out_str(out, h->trig_source == 2 ? "CH2" : "CH1");
+    scpi_out_str(out, "\",\"Level\":\"");
+    oscfmt_level(out, h->trig_mv);
+    scpi_out_str(out, "\",\"Edge\":\"");
+    scpi_out_str(out, h->trig_falling ? "FALL" : "RISe");
+    scpi_out_str(out, "\",\"Coupling\":\"DC\",\"Sweep\":\"");
+    scpi_out_str(out, h->sweep);
+    scpi_out_str(out, "\"}}}");
+}
+
+// Stock formats its screen text (4 significant digits, e.g. "999.4Hz") and converts that back (0802E608)
+static double sig4(double v) {
+    double a = v < 0 ? -v : v, p = 1.0;  // a scaled by exact powers of ten into [1000, 10000)
+    if (a < 1e-20 || a > 1e20) return v;
+    bool down = a >= 10000.0;
+    while (down ? a / p >= 10000.0 : a * p < 1000.0) p *= 10.0;
+    double r = (double)(long long)((down ? a / p : a * p) + 0.5);
+    r = down ? r * p : r / p;
+    return v < 0 ? -r : r;
+}
+
+static double sqrt_d(double x) {  // Newton, so no libm: x >= 0
+    if (x <= 0) return 0;
+    double r = x > 1 ? x : 1;
+    for (int i = 0; i < 60; i++) r = 0.5 * (r + x / r);
+    return r;
+}
+
+#define SCREEN_LIMIT 100  // likely: +-4 div of counts on screen (stock 0801345C: half of two settings' product)
+#define FREQ_MAX 30e6     // stock 08018458 on this model
+
+static void sci_prefixed(scpi_out_t *out, char prefix, double v) {
+    if (prefix) scpi_out_bytes(out, &prefix, 1);
+    scpi_out_sci(out, sig4(v), 4);
+}
+
+static int clip(int v, char *flag, bool directional) {
+    if (v > SCREEN_LIMIT) {
+        *flag = '>';
+        return SCREEN_LIMIT;
+    }
+    if (v < -SCREEN_LIMIT) {
+        *flag = directional ? '<' : '>';
+        return -SCREEN_LIMIT;
+    }
+    return v;
+}
+
+// Sum over n events in samples, n 1-40 (stock's limit), to picoseconds at the running rate
+static bool width_ps(int16_t sum, int16_t n, uint32_t rate_hz, double *ps) {
+    if (n < 1 || n > 40 || sum <= 0 || !rate_hz) return false;
+    float samples = (float)sum / (float)n;
+    *ps = (double)samples * 1e12 / rate_hz;
+    return true;
+}
+
+bool oscfmt_measure_value(enum oscfmt_item item, const struct scope_meas *m, double *v, char *flag) {
+    double v_per_count = m->mv / 25.0 / 1000.0;
+    *flag = 0;
+    switch (item) {
+    case OSCFMT_MAX:
+        *v = (clip(m->max, flag, true) - m->pos) * v_per_count;
+        return true;
+    case OSCFMT_MIN:
+        *v = (clip(m->min, flag, true) - m->pos) * v_per_count;
+        return true;
+    case OSCFMT_PKPK: {
+        int hi = clip(m->max, flag, false), lo = clip(m->min, flag, false);
+        *v = (hi - lo) * v_per_count;
+        return true;
+    }
+    case OSCFMT_VAMP:  // stock keeps the low byte, unsigned (08038810)
+        *v = (m->vamp & 0xFFU) * v_per_count;
+        return true;
+    case OSCFMT_AVERAGE:  // sum over the 600 screen values (08038C0C)
+        *v = ((double)((float)m->avg_sum / 600.0f) - m->pos) * v_per_count;
+        return true;
+    case OSCFMT_RMS:  // likely relative to the position already: stock subtracts nothing (0803A034)
+        *v = sqrt_d((double)((float)m->rms_sum / (m->values > 300 ? 600.0f : 300.0f))) * v_per_count;
+        return true;
+    case OSCFMT_FREQ:
+    case OSCFMT_PERIOD: {
+        if (m->periods < 1 || m->span < 1 || !m->rate_hz) return false;
+        float per = (float)m->span / (float)m->periods;  // samples per period
+        double hz = (double)m->rate_hz / per;
+        if (!(hz > 2.0 && hz <= FREQ_MAX)) return false;
+        *v = item == OSCFMT_FREQ ? hz : 1e12 / hz;
+        return true;
+    }
+    case OSCFMT_PWIDTH: return width_ps(m->pw_sum, m->pw_n, m->rate_hz, v);
+    case OSCFMT_NWIDTH: return width_ps(m->nw_sum, m->nw_n, m->rate_hz, v);
+    case OSCFMT_RTIME: return width_ps(m->rt_sum, m->rt_n, m->rate_hz, v);
+    case OSCFMT_FTIME: return width_ps(m->ft_sum, m->ft_n, m->rate_hz, v);
+    }
+    return false;
+}
+
+void oscfmt_measure(scpi_out_t *out, enum oscfmt_item item, const struct scope_meas *m) {
+    if (!m->on) {
+        scpi_out_str(out, "OFF");
+        return;
+    }
+    double v;
+    char flag;
+    if (!oscfmt_measure_value(item, m, &v, &flag)) {
+        scpi_out_str(out, "  ?");
+    } else if (item >= OSCFMT_FREQ) {
+        scpi_out_str(out, " ");
+        scpi_out_sci(out, sig4(v), 4);
+    } else {
+        sci_prefixed(out, flag, v);
+    }
+}
