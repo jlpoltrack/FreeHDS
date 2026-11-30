@@ -7,6 +7,9 @@
 #include "log.h"
 #include "modes.h"
 #include "scpi.h"
+#ifdef MIGRATE_FROM_V1
+#include "slots_v1.h"
+#endif
 
 const uint8_t *loader_mgr_mem = SLOTS_MEM;  // the flash; a host test points it at a fake
 
@@ -48,7 +51,11 @@ void loader_mgr_reset(void) {
 
 bool loader_mgr_ready(void) {
     struct slots s;
+#ifdef MIGRATE_FROM_V1
+    v1_slots_scan(loader_mgr_mem, &s);  // the old stage 0 is still the one that starts a loader
+#else
     slots_scan(loader_mgr_mem, &s);
+#endif
     return s.active >= 0;
 }
 

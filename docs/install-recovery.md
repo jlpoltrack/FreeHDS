@@ -356,7 +356,7 @@ the host tests (`test_loader_update.c`), and the old loader always stays bootabl
    does what it always did: halts the core, freezes the watchdog, drives PA1 high, resets the core only, **erases
    `0800C800`-`0807CFFF` in 16-page groups (225 pages, the watchdog fed between them)**, programs the image in
    32 KB chunks, reads the range back and compares it, resets the core. About a minute. It erases the old loader,
-   the old main image and **the settings pages (`0807B800`-`0807C7FF`): settings go back to defaults**. Nothing
+   the old main image and the internal settings pages (`0807B800`-`0807C7FF`): since C1 those are only a frozen copy, the settings live in the SPI0 data flash and survive; a unit that never ran C1 starts at defaults. Nothing
    outside `0800C800`-`0807CFFF` is written.
 4. The scope restarts into stage 0, slot A, then the main image. Check, from Tools-Bench `hds25s/`: `python tools/oscm.py slots` answers
    `booting slot A; slot A version 5, slot B version 5 ...; plan CURRENT`.
@@ -389,3 +389,74 @@ V5, 0.4 s). Steps 3-8 are not recorded as done.
 7. **Battery gate (optional):** USB unplugged and the cell below 3750 mV: no write, `slots` says `BATTERY`.
 8. **Both slots invalid (optional, needs SWD):** erase only the two header pages `08018800` and `08024800` with
    OpenOCD; the main image must start (stage 0 falls back) and rewrite both slots at the 5 s mark.
+
+## 7. Layout V2 and the migration (built 2026-11-30, host-tested; not yet run on the scope)
+
+The design and its reasons are in `plan-layout.md`; this section is what exists and the operator's runbook for the owner's
+unit. Everything runs over USB (or BLE) except the one case marked SWD. V1 is the layout of section 6 (loader slots
+first, main image at `0x08025000`); V2 puts the main image at `0x0800D000` right after stage 0 and the loader slots A'
+(`0x08064800`) and B' (`0x08070800`) below the commit page (`src/layout.h`; the frozen V1 names are `src/layout_v1.h`).
+
+### What the pieces are
+
+| Piece | What it is |
+|---|---|
+| `build/app.bin` (N) | the V2 main image, linked at `0x0800D000` (184,108 B, ends `0x08039F2C`, all of it in the zero-wait flash) |
+| `build/migrate.bin` (M) | the same firmware linked at the V1 address (an old loader installs it as any main image). Writes A' and B' once the settings are safe in the data flash, measures (`:DEBug:BENCH?`, scan times), rehearses, and rewrites stage 0 only on `:SYSTem:MIGRate:STAGE0 <crc>` |
+| `build/stage0.bin` (stage 0') | stage 0 with the V2 slot addresses and a version tag (`OSS0`, version 2) at page offset `0x7F0`; 2,040 bytes |
+| loader V7 (`loader_a.bin`, `loader_b.bin`) | for A' and B': answers `:LOADer:LAYout?`; has a rehearsal mode that writes no flash |
+| `tools/stage0_old/*.bin` | every stage 0 build that was ever installed (`tools/stage0_history.sh`: all 60 commits since stage 0 existed give the same 1,280 bytes, sha256 `6aa7100d4638...`); M accepts only these pages and puts one back if the rewrite fails |
+
+### The runbook (the owner's unit: V1, C1 done, loaders V6)
+
+Needs: both repos' `c2` branches built (`cmake -S . -B build && cmake --build build` here; `tools/build_hashes.sh` prints the
+hashes), Tools-Bench `hds25s/` with its venv, the scope on USB power (the rewrite also works on the cell alone at 3900 mV
+or more), the backups of section 6 checked, and the debugprobe at hand only for the recovery below. Do not touch the keys
+during steps 4-6.
+
+| # | Command | Success looks like | If not |
+|---|---|---|---|
+| 0 | `python tools/oscm.py dflash` | `store=data flash ring`, `errors=0`; note `ring=v1:...:<crc>` | C1 is not in place: stop, install C1 first (`todo.md` item 17) |
+| 1 | `python tools/oscupdate.py ../../Hardware-OpenScopemeter/build/migrate.bin` | `loader: ... loader V6 slot A`, then 100 % in about 4 s, `running: OpenScopemeter,HDS25S,...` (the old loader is layout V1: `oscupdate.py` checks the image is linked at `0x08025000`) | a cut-short update leaves the old loader in charge: run it again. `oscupdate.py: ... linked for layout V2`: you gave it `app.bin` |
+| 2 | wait 10 s; `python tools/oscm.py bench` | a table of fast and slow cycle counts and the word-read penalty beyond `0x08040000` (H1) | if the slow-flash numbers look wrong to you (a word read costing thousands of cycles), say so before step 5; the plan has a fallback (word-wise CRC, one slot checked) |
+| 3 | `python tools/oscm.py migrate` | `import=ok`, `slotA=7,slotB=7` (M wrote them about 5 s after booting, toast "Updating loader"; slow-flash scan time `scan_us`), `old_slotA=6,old_slotB=6`, `stage0=known-old`, `ready=yes`, and the CRC to type: `blob_crc=F662F8CA` | `slotA=0`: not written yet (cell below 3750 mV without USB, or `import=no`: the data flash is not used, see `why=`); `stage0=unknown`: this unit's stage 0 is not a known build: stop (SWD read of `0x0800C800`-`0x0800CFFF`, add it to `tools/stage0_old/`, rebuild); `ready=no`: `why=` lists every reason |
+| 4 | optional rehearsal: `python tools/oscm.py migrate rehearse`, then `python tools/oscupdate.py --status`, then `python tools/oscupdate.py --rehearse ../../Hardware-OpenScopemeter/build/app.bin` | the scope shows the new loader's screen ("rehearsal: nothing is written", from A', in the slow flash: H2, H16); `--status` says `layout V2 ... REHEARSAL`; the rehearsal reports its time (compare 4.2 s) and `nothing was written`. A power cycle (hold the power key, switch on) returns through the old stage 0 to M: repeat step 3 | no screen or no USB from A': power-cycle and do not go on; the slow-flash loader is not usable |
+| 5 | `python tools/oscm.py migrate stage0 F662F8CA` (the CRC step 3 printed) | `accepted`, the screen says "Layout update: do not power off", and within a second `DONE: ... loader V7 slot A; layout V2, image at 0x0800D000` | `refused: ...` / `last=`: a gate failed (cell below 3900 mV, a slot not valid, ...): nothing was written, fix it and repeat. `last=failed: the old stage 0 is back`: the new page could not be written three times and the old one was restored and verified: the old layout still works; send me `oscm.py log` before trying again. No answer for 60 s, a dark screen: see the SWD window below |
+| 6 | `python tools/oscupdate.py ../../Hardware-OpenScopemeter/build/app.bin` (the loader is layout V2 now; it asks and checks) | 100 %, `running: OpenScopemeter,HDS25S,...` | the unit stays in the loader (blinking light) until N is in; rerun, over USB or BLE |
+| 7 | `python tools/oscm.py slots`, `python tools/oscm.py dflash` | `slot A version 7, slot B version 7 ... CURRENT`; the ring's record CRC as before the migration | |
+
+After step 6 there is no migration code left on the scope (the later cleanup commit deletes `src/migrate/` and keeps the tag
+`layout-v1-migration`).
+
+### The single SWD-only window
+
+Only one moment needs the probe: **from the start of the erase of the stage 0 page to the end of the stack word's last
+half-word**, inside step 5. The page is rewritten as: erase (45 ms typical, 800 ms worst), the code half-words, the reset
+vector, then the stack word last (low half, then the high half: the commit). For the real page: 646 half-words, the whole
+window **about 76 ms typical and 0.94 s at the datasheet's worst** (`tests/test_stage0_update.c` counts the steps). A power
+cut or a reset in it leaves a page that Owon's bootloader refuses (it idles and the board switches off) or, with
+probability about 15 in 32,768 for a cut inside the last half-word and 255 in 524,288 inside the first erase step, junk
+that runs; both need the probe. Before the erase and after the commit nothing is lost: a cut before it leaves the old
+layout intact and M boots again (step 3 and a new step 5); a cut after it boots the new loader. The window is entered only
+after every check passed (all in `stage0_update.c`, repeated just before it), so a refusal never opens it. A failed write is
+retried three times, then the old stage 0 is written the same way (the window then repeats with the old page); only if that
+fails too does M stop with the watchdog fed and the power held (SWD).
+
+SWD recovery, in this repo with the debugprobe on the MCU header (`docs/hardware/README.md`: hold the power key first):
+
+    tools/re/mcuflash.py hold-power                        # key held; releases the power key after "PA1 high"
+    tools/re/mcuflash.py write-stage0 build/stage0.bin     # erases and writes only 0x0800C800-0x0800CFFF, same order, verifies
+
+Nothing else is rewritten: the settings are in the data flash, and the loader slots A' and B' were complete before the window
+could open (a gate), so the unit boots the new loader afterwards; then do step 6. The same command recovers a cut inside the
+restore of the old page.
+
+### Rules M keeps (`test_stage0_update.c`, `test_migrate.c`, `test_migration_flow.c`)
+
+1. No write to the V2 slot area before the ring holds the settings record, read back (B' covers the old settings pages).
+2. No stage 0 write unless: the page is a known old build, the blob's own CRC and vectors and tag are right, both V2 slots are
+   valid and stage 0' would start one, the import is verified, the cell is at 3900 mV or more, the moment is quiet (no key,
+   no reply, no calibration), and the command carried the blob's CRC. Rechecked at the window.
+3. M never writes the old slots, the old main image, the commit page, Owon's pages or the FAT area; its only flash writes are the
+   two V2 slots (through `flash_arm_slot`) and the stage 0 page (through `flash_arm_stage0`, only inside the window).
+4. A rewrite happens once: the new page is no longer a known old one.

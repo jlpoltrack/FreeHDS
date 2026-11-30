@@ -5,6 +5,7 @@
 
 #include "board.h"
 #include "deepread.h"
+#include "dflash_etest.h"
 #include "fpga.h"
 #include "gen.h"
 #include "ilv.h"
@@ -13,6 +14,7 @@
 #include "meterfmt.h"
 #include "scope.h"
 #include "scpi.h"
+#include "settings.h"
 
 // Replies are built in the start of the record buffer; the meter's trend may occupy its end (modes.c).
 #define BUF_CAP DEEP_REPLY_CAP
@@ -292,12 +294,38 @@ static int s_ilv_clear(const scpi_req_t *req) {
     return ilv_set(&c);
 }
 
+// --- :DEBug:DFLASH?: the data flash and where the settings are (dflash_report.c) ---
+
+static int q_dflash(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    char *text = (char *)deep_buffer();  // built there like :DEBug:LOG?, copied into the reply
+    settings_dflash_report(text, 512);
+    scpi_out_str(out, text);
+    return SCPI_OK;
+}
+
+// :DEBug:DFLASH:ETEST starts the erase soak on the spare sector (dflash_etest.c); ETEST? is its result so far
+static int s_etest(const scpi_req_t *req) {
+    (void)req;
+    return dflash_etest_start() ? SCPI_OK : SCPI_ERR_EXEC;
+}
+
+static int q_etest(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    char text[ETEST_REPORT_MIN];
+    dflash_etest_report(text, sizeof text);
+    scpi_out_str(out, text);
+    return SCPI_OK;
+}
+
 static const scpi_cmd_t cmds[] = {
     {":KEY", s_key, NULL, NULL},
     {":SYSTem:KEY", s_key, NULL, NULL},
     {":DEBug:STATus", NULL, q_status, NULL},
     {":DEBug:LOG", NULL, q_log, NULL},
     {":DEBug:SCReen", NULL, q_screen, NULL},
+    {":DEBug:DFLASH:ETEST", s_etest, q_etest, NULL},
+    {":DEBug:DFLASH", NULL, q_dflash, NULL},
     {":DEBug:FPGA", s_fpga, q_fpga, NULL},
     {":DEBug:WINDow", NULL, q_window, NULL},
     {":DEBug:GEN:FREQuency", s_gen_freq, q_gen_freq, NULL},

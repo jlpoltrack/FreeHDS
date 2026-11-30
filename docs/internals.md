@@ -313,9 +313,14 @@ instruction-cache switch in the FMC. One bit is unexplained: `0x4002103C` bit 7,
 enhancement" (0 = default; "System configuration registers", PDF p. 42), with no further text. Stock leaves it at 0
 (no write to that address in its flash), and we do too: it is untested (a hardware experiment is in `docs/todo.md`).
 
-Our layout: stage 0 and both loader slots end at `0x08024FFF` (all fast); the main image starts at `0x08025000`, so only
-its first 108 KB (up to `0x0803FFFF`, `FLASH_ZERO_WAIT_END` in `layout.h`) is fast. The image is 173 KB, so about 63 KB
-sit in the slow area. A flat link (`*(.text*) *(.rodata*)`) put all code first and every constant after it, so the
+Our layout (V2): stage 0 ends at `0x0800CFFF` and the main image follows at `0x0800D000`, so the whole image is fast:
+184 KB (`_image_end` `0x08039F2C`), 24 KB below `FLASH_ZERO_WAIT_END` (`0x08040000`, `layout.h`), and the link asserts it.
+Only the loader slots A' and B' (`0x08064800`-`0x0807C7FF`) and the commit and calibration pages lie in the slow area,
+and stage 0 reads both slots at every boot. In layout V1 the image started at `0x08025000` and only its first 108 KB were
+fast (the migration image M still is, 63 KB beyond; it carries no hot assert, only its benchmark's fast kernel). How slow
+the slow area really is on this unit is open: `:DEBug:BENCH?` in M measures it before the stage 0 rewrite
+(`docs/todo.md` item 18). The hot/cold ordering below stays as headroom for growth.
+In layout V1 a flat link (`*(.text*) *(.rodata*)`) put all code first and every constant after it, so the
 fonts (8.5 KB, read as glyph rows), the timebase table, the strings and the SCPI tables were all read from the slow area.
 `ld/app.ld.in` now orders the image: vectors, hot code (everything except the cold files), the hot constants (fonts, the
 UI files' own `.rodata` with their strings, timebase and V/div, calibration, CRC and decoder tables), then the cold code
@@ -582,12 +587,54 @@ and coupling before the level), and the meter's function is set before `modes_in
 position (as columns at the saved timebase, so the time is exact) and the trigger coupling each took spare bytes of the
 record (0 in older records), so the record version stayed 1.
 
-Storage: the two 2 KB pages at `0x0807B800`-`0x0807C7FF`, just below the loader's commit page (`src/layout.h`
-`SETTINGS_BASE`), as an append-only log (`src/settings_log.c`, hardware-free): each record is magic, sequence, version,
-length, the payload and a CRC-32; the valid record with the highest sequence wins. When a page is full or
-damaged, the new record goes to the other page (erased first unless blank), then the old page is erased, so a power cut
-at any step leaves the previous settings readable (`tests/test_settings_log.c` cuts the power at every half-word and in
-the middle of every erase). A record of another version gives the defaults. The payload is a run of **blocks**, each
+Storage (since C1, 2026-11-30): the SPI0 data flash's **settings ring**, 16 sectors of 4 KB at `0x701000`-`0x710FFF`,
+after a superblock at `0x700000` ("OSDF": magic, version, region table, FAT state 0 = stock's volume, CRC-32; written
+once). Nothing below `0x700000` (stock's FAT) and nothing above `0x711000` is ever written
+(`src/dataflash_policy.c`). It is the same append-only log as before (`src/settings_log.c`, hardware-free), now over
+N units: each record is magic, sequence, version, length, the payload and a CRC-32, and the valid record with the
+highest sequence wins. Records go to the unit of the newest one (a record crossing a 256-byte page is two programs;
+a cut between them leaves a torn record the CRC rejects and the scan skips by its header's length); when it cannot
+hold another record the next unit is used, which was erased ahead of need (`slog_try_write` starts the erase of the
+next unit right after the write that fills the current one and returns at once; a save that finds a unit still
+erasing answers `SLOG_BUSY` and `settings_poll` tries again at its next pass, so the main loop never waits for a
+sector erase; power-off and Restore defaults use the blocking `slog_write`). The ring is its own wear leveling:
+a sector erases once per 28 saves, no unit is ever erased right after use. The boot scan reads the first 12 bytes of
+every unit and walks only the two with the highest first sequence (about 5 ms at 15 MHz). A record is numbered past
+every header the scan saw, torn ones too, or it could tie with an older unit's first record and fall out of those two.
+
+*The data flash driver* (`src/dataflash.c`, hardware-free over `struct df_bus`; `src/spi_hw.c` is SPI0 as master,
+mode 0, PCLK2/8 = 15 MHz with the clock tree the bootloader leaves, software NSS, polled): the commands it ever sends
+are `9F`, `05`, `35`, `03`, `06` + `02`, `06` + `20`. Busy is read from the status register, never waited out by a
+fixed delay; every wait feeds the watchdog and is bounded (program 20 ms, sector erase 2 s, against the datasheet's
+4 ms and 800 ms), and the program is read back. `df_open` accepts the chip only as JEDEC `C8 40 17`, reads both
+status registers, and finds or creates the superblock: a blank region (the superblock sector beyond its first 64 bytes
+and the whole ring read as `FF`) gets one; a torn one of ours (bad CRC, damage inside its 64 bytes, ring blank) is
+erased and written again; anything else leaves `DF_NOT_OURS`, and a program that does not read back (block protect
+set) `DF_READ_ONLY`, with nothing written. `WRSR` is never sent, so the protection bits stay as stock left them.
+
+*Where the settings come from* (`src/settings_import.c`, hardware-free, `tests/test_settings_import.c`): at boot, if the
+chip passed the gate, the ring's newest record is used. If the ring holds none (the first boot of C1), the newest valid
+record of the two internal pages (any version, any length: trims, MCU temperature offset, every block, unknown ones
+too) is copied into the ring with `slog_write`, read back from the chip and compared, and only an equal copy lets the
+ring take over; the internal pages are then a frozen copy that C1 never writes or erases (they are erased only by a
+probe install). A chip that fails the gate, a failed copy or a copy that does not read back leaves the internal pages
+in use, as before C1 (`settings: from the internal pages ...` in the log). A power cut at any step leaves the ring
+without a valid record (the next boot copies again) or with the whole copy, and the internal pages untouched, so the
+unit always starts with its trims (`test_settings_import.c` cuts at every step of the first boot, and again at every
+step of the second, with torn bytes and with scattered ones). One limit: if the chip is later unusable for a boot
+(and the internal pages then take saves), a later boot with the chip back reads the ring, which has the older record.
+`:DEBug:DFLASH?` ([scpi.md](scpi.md)) shows state, JEDEC, status registers, write times and the CRC of the newest record
+in the ring and in the internal pages: equal CRCs right after the first boot mean the trims came across.
+
+*Layout V2 (C2, 2026-11-30):* the main image has no internal pages: the old ones (`0x0807B800`-`0x0807C7FF`) lie inside loader
+slot B', so only the migration image (built with `SETTINGS_IMPORT_V1`) still knows them, reads them (the flash policy has
+no range there: never written) and imports once if C1 was skipped; the main image passes `NULL` as the internal log, and
+without the chip (`STORE_NONE`) the settings are defaults at every boot and nothing is kept. M's slot writes wait for
+`settings_import_done` (the ring is the store, or no record exists anywhere), because the first erase of B' is the old
+page 2. The ring has one more sector of ours past it: `0x711000`, erased, programmed and erased again by
+`:DEBug:DFLASH:ETEST` (a quick check of the erase path), the only other address `dataflash_policy.c` allows.
+
+A record of another version gives the defaults. The payload is a run of **blocks**, each
 appended by a later build and never changed: the core (bytes 0-47: the scope, meter, generator, power and decode
 settings), `ilv` (48-111), `tc` (112-119) and the trend span (120), `blocks[]` in `settings.c`. A record of any length loads (`slog_read_any`,
 `slog_merge`): the blocks lying whole inside it are copied over the boot defaults, the later ones keep the defaults
@@ -595,14 +642,16 @@ settings), `ilv` (48-111), `tc` (112-119) and the trend span (120), `blocks[]` i
 build's length), a block whose own check fails (`ilv_valid`, `tcmeter_cfg_valid`) takes its defaults alone, and a bad
 core refuses the whole record. This replaced exact-length reads, which dropped a 120-byte record's trims in a build that
 knew 112 bytes. A record with a *foreign unit's* trims is handled after the load (`scope_ilv_foreign`, which
-refuses trims tagged with another unit and passes untagged and all-zero ones), whatever its length. Pages hold 14 records (144 bytes with header and CRC), so a page erase comes about every 14 saves.
+refuses trims tagged with another unit and passes untagged and all-zero ones), whatever its length. An internal page holds 14 records (144 bytes with header and CRC), a ring sector 28.
 
 Writing is lazy: the settings are compared every 250 ms, and written once nothing has changed for 3 s, no key is down,
-no USB reply is going out, no command line has come over USB or USART0 for 1 s, and the power box is not up. An append
-takes a few milliseconds; a page erase stalls the CPU (one flash bank) for 45 ms typically, 800 ms at most, during
-which interrupts wait (USB is NAKed by the hardware, a meter frame or two may be lost). Every way off (power key, auto
-off, low battery) writes a pending change first. The log shows each write and its time (`settings: saved, appended, ...
-us`). The flash ranges each image may write are in `src/flash_policy.c` ([loader-and-updates.md](loader-and-updates.md)).
+no USB reply is going out, no command line has come over USB or USART0 for 1 s, and the power box is not up (these
+conditions date from the internal flash, where an erase stalled the CPU for 45 ms typically and 800 ms at most; they
+are kept). An append to the ring takes the scan (a few ms of SPI with interrupts running) and one page program
+(0.5 ms typical, 4 ms at most); the internal fallback still stalls the CPU in an erase. Every way off (power key, auto
+off, low battery) writes a pending change first. The log shows each write and its time (`settings: saved to data
+flash, ... us`). The flash ranges each image may write are in `src/flash_policy.c` and `src/dataflash_policy.c`
+([loader-and-updates.md](loader-and-updates.md)).
 
 ## UI toolkit
 

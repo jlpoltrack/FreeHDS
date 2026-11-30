@@ -26,39 +26,32 @@ while(CMSIS_FILES)
   endif()
 endwhile()
 
-add_executable(app src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/keys.c
+# The firmware's sources, shared by the main image (app, layout V2) and the migration image (migrate: the same code
+# linked at the V1 address, docs/plan-layout.md 3.1). Host-tested ones: see tests/CMakeLists.txt.
+set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/keys.c
   src/meter.c src/scope.c src/gen.c src/scope_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/handoff.c
-  src/powermgr.c src/settings.c src/settings_level.c src/flash.c)
-target_sources(app PRIVATE src/flash_policy.c src/slots.c src/loader_update.c src/loader_mgr.c)  # the first 3: host-tested
-target_sources(app PRIVATE src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c)  # host-tested
-target_sources(app PRIVATE src/uart_link.c)  # USART0's interrupt and pins
-target_compile_definitions(app PRIVATE FLASH_FOR_APP)  # flash.c: the settings pages only
-target_sources(app PRIVATE src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/cal.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c)  # these 7: host-tested
-target_sources(app PRIVATE src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
-  src/ui/scope_screen.c src/ui/meter_screen.c src/ui/gen_screen.c)  # UI toolkit, host-tested
-target_sources(app PRIVATE src/meterfmt.c src/meter_scpi.c src/meter_ui.c src/tc.c src/tcmeter.c)  # meterfmt, meter_scpi, tc, tcmeter: host-tested
-target_sources(app PRIVATE src/deepread.c src/decode_scpi.c src/decode/decode.c src/decode/uart.c src/decode/i2c.c
-  src/decode/spi.c)  # deep read and serial decode; deepread, decode_scpi, decode/: host-tested
-if(BOOT_MODE)  # the first screen: MODE_SCOPE (default), MODE_METER or MODE_GEN
-  target_compile_definitions(app PRIVATE BOOT_MODE=${BOOT_MODE})
-endif()
+  src/powermgr.c src/settings.c src/settings_level.c src/flash.c
+  src/flash_policy.c src/slots.c src/loader_update.c src/loader_mgr.c
+  src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c
+  src/dataflash.c src/dataflash_policy.c src/settings_import.c src/dflash_report.c src/dflash_etest.c  # the data flash's settings ring
+  src/spi_hw.c  # SPI0 and its pins
+  src/uart_link.c  # USART0's interrupt and pins
+  src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/cal.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c
+  src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
+  src/ui/scope_screen.c src/ui/meter_screen.c src/ui/gen_screen.c  # UI toolkit, host-tested
+  src/meterfmt.c src/meter_scpi.c src/meter_ui.c src/tc.c src/tcmeter.c
+  src/deepread.c src/decode_scpi.c src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c)
 # U15 command 05 (AC V as frequency) and PB0 as the charger input, both checked on the scope 2026-11-30
 # (docs/re/hds2102s-custom-firmware.md, bringup-notes.md section 9); OFF compiles them out
 option(METER_FREQ "Build with U15 command 05 (frequency on AC V)" ON)
 option(BATTERY_PB0 "Build with PB0 read as the charger input" ON)
-if(NOT METER_FREQ)
-  target_compile_definitions(app PRIVATE METER_FREQ_ENABLE=0)
-endif()
-if(NOT BATTERY_PB0)
-  target_compile_definitions(app PRIVATE BATTERY_PB0_ENABLE=0)
-endif()
 # Linker scripts are preprocessed with src/layout.h, the one place the flash addresses live
 function(preprocess_ld in out)
   cmake_parse_arguments(P "" "" "DEFS" ${ARGN})
   add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/${out}
     COMMAND ${CMAKE_C_COMPILER} -E -P -x c -DLINKER_SCRIPT ${P_DEFS} -I${CMAKE_SOURCE_DIR}/src
       ${CMAKE_SOURCE_DIR}/ld/${in} -o ${CMAKE_BINARY_DIR}/${out}
-    DEPENDS ${CMAKE_SOURCE_DIR}/ld/${in} ${CMAKE_SOURCE_DIR}/src/layout.h VERBATIM)
+    DEPENDS ${CMAKE_SOURCE_DIR}/ld/${in} ${CMAKE_SOURCE_DIR}/src/layout.h ${CMAKE_SOURCE_DIR}/src/layout_v1.h VERBATIM)
   add_custom_target(${out}_target DEPENDS ${CMAKE_BINARY_DIR}/${out})
 endfunction()
 
@@ -68,26 +61,6 @@ if(LOADER_VERSION)
   set(LOADER_DEFS LOADER_VERSION=${LOADER_VERSION})
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-
-preprocess_ld(app.ld.in app.ld)
-add_dependencies(app app.ld_target)
-target_compile_options(app PRIVATE -fstack-usage)  # .su files beside the objects, for the stack check
-target_include_directories(app SYSTEM PRIVATE ${CMSIS_DIR}/CMSIS/Core/Include)
-target_compile_options(app PRIVATE -Wall -Wextra -Werror -Wdouble-promotion -fno-merge-constants)  # strings stay in their file's .rodata: ld/app.ld.in places by file
-# Optimisation: CMake adds its own -O3 after the toolchain's flags, so every image was built at -O3. The app is -Os
-# now (a third smaller); the files below, timed by hardware (bus, flash, USB, handoff spin, readouts), stay -O3,
-# and HOT (src/hot.h) keeps single functions of other files there.
-target_compile_options(app PRIVATE -Os)
-set(O3_FILES src/startup.c src/board.c src/keys.c src/fpga.c src/lcd.c src/usb.c src/uart_link.c src/line_rx.c
-  src/flash.c src/crc32.c src/handoff.c src/battery.c src/gen.c src/deepread.c src/decode_scpi.c src/screenfreq.c
-  src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c src/ui/gfx.c)
-set_source_files_properties(${O3_FILES} PROPERTIES COMPILE_OPTIONS -O3)
-target_link_options(app PRIVATE -T${CMAKE_BINARY_DIR}/app.ld -Wl,-Map=app.map -Wl,--gc-sections
-  -nostartfiles --specs=nano.specs --specs=nosys.specs)
-set_target_properties(app PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_BINARY_DIR}/app.ld)
-add_custom_command(TARGET app POST_BUILD
-  COMMAND ${CMAKE_OBJCOPY} -O binary app.elf app.bin
-  COMMAND ${CMAKE_SIZE} app.elf)
 
 # Stage 0 (src/stage0/): the page Owon's bootloader jumps to, never updated; it picks a loader slot
 preprocess_ld(stage0.ld.in stage0.ld)
@@ -100,7 +73,7 @@ target_link_options(stage0 PRIVATE -T${CMAKE_BINARY_DIR}/stage0.ld -Wl,-Map=stag
   -nostartfiles -nostdlib)
 set_target_properties(stage0 PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_BINARY_DIR}/stage0.ld)
 add_custom_command(TARGET stage0 POST_BUILD
-  COMMAND ${CMAKE_OBJCOPY} -O binary stage0.elf stage0.bin
+  COMMAND ${CMAKE_OBJCOPY} -O binary --gap-fill 0xFF stage0.elf stage0.bin
   COMMAND ${CMAKE_SIZE} stage0.elf)
 
 # The resident loader (src/loader/, docs/loader-and-updates.md), linked once per slot: loader_a.bin, loader_b.bin
@@ -128,12 +101,71 @@ add_loader(loader_b 1)
 add_custom_command(OUTPUT loader_blobs.c
   COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkslots.py loader_a.bin loader_b.bin loader_blobs.c
   DEPENDS loader_a loader_b ${CMAKE_SOURCE_DIR}/tools/mkslots.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
-target_sources(app PRIVATE ${CMAKE_BINARY_DIR}/loader_blobs.c)
+add_custom_target(loader_blobs DEPENDS ${CMAKE_BINARY_DIR}/loader_blobs.c)
 set_source_files_properties(${CMAKE_BINARY_DIR}/loader_blobs.c PROPERTIES GENERATED TRUE)
-target_include_directories(app PRIVATE src)
+
+# One image from APP_SOURCES: NAME (app or migrate), its linker script and what is defined for it
+function(add_app name)
+  cmake_parse_arguments(A "" "" "EXTRA_SOURCES;DEFS" ${ARGN})
+  add_executable(${name} ${APP_SOURCES} ${A_EXTRA_SOURCES} ${CMAKE_BINARY_DIR}/loader_blobs.c)
+  add_dependencies(${name} loader_blobs)
+  target_compile_definitions(${name} PRIVATE FLASH_FOR_APP ${A_DEFS})  # flash.c: one loader slot (dataflash.c: dataflash_policy.c)
+  if(BOOT_MODE)  # the first screen: MODE_SCOPE (default), MODE_METER or MODE_GEN
+    target_compile_definitions(${name} PRIVATE BOOT_MODE=${BOOT_MODE})
+  endif()
+  if(NOT METER_FREQ)
+    target_compile_definitions(${name} PRIVATE METER_FREQ_ENABLE=0)
+  endif()
+  if(NOT BATTERY_PB0)
+    target_compile_definitions(${name} PRIVATE BATTERY_PB0_ENABLE=0)
+  endif()
+  set(defs "")
+  if("MIGRATE_FROM_V1" IN_LIST A_DEFS)
+    set(defs DEFS -DMIGRATE_FROM_V1)
+  endif()
+  preprocess_ld(app.ld.in ${name}.ld ${defs})
+  add_dependencies(${name} ${name}.ld_target)
+  target_include_directories(${name} PRIVATE src)
+  target_compile_options(${name} PRIVATE -fstack-usage)  # .su files beside the objects, for the stack check
+  target_include_directories(${name} SYSTEM PRIVATE ${CMSIS_DIR}/CMSIS/Core/Include)
+  target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -Wdouble-promotion -fno-merge-constants)  # strings stay in their file's .rodata: ld/app.ld.in places by file
+  # Optimisation: CMake adds its own -O3 after the toolchain's flags, so every image was built at -O3. The app is -Os
+  # now (a third smaller); the files below, timed by hardware (bus, flash, USB, handoff spin, readouts), stay -O3,
+  # and HOT (src/hot.h) keeps single functions of other files there.
+  target_compile_options(${name} PRIVATE -Os)
+  target_link_options(${name} PRIVATE -T${CMAKE_BINARY_DIR}/${name}.ld -Wl,-Map=${name}.map -Wl,--gc-sections
+    -nostartfiles --specs=nano.specs --specs=nosys.specs)
+  set_target_properties(${name} PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_BINARY_DIR}/${name}.ld)
+  add_custom_command(TARGET ${name} POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary ${name}.elf ${name}.bin
+    COMMAND ${CMAKE_SIZE} ${name}.elf)
+endfunction()
+set(O3_FILES src/startup.c src/board.c src/keys.c src/fpga.c src/lcd.c src/usb.c src/uart_link.c src/line_rx.c
+  src/flash.c src/crc32.c src/handoff.c src/battery.c src/gen.c src/deepread.c src/decode_scpi.c src/screenfreq.c
+  src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c src/ui/gfx.c)
+set_source_files_properties(${O3_FILES} PROPERTIES COMPILE_OPTIONS -O3)
+
+add_app(app)
+
+# The migration image M (docs/plan-layout.md 3.1, docs/install-recovery.md section 7): the same firmware linked at the
+# V1 main image address, so an old loader installs it; it writes the V2 loader slots, may rewrite stage 0 on command
+# and imports the V1 settings pages. The stage 0 blobs come from tools/mkstage0.py (the new page, the known old ones).
+add_custom_command(OUTPUT stage0_blobs.c
+  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkstage0.py stage0.bin ${CMAKE_SOURCE_DIR}/tools/stage0_old
+    stage0_blobs.c
+  DEPENDS stage0 ${CMAKE_SOURCE_DIR}/tools/mkstage0.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
+set_source_files_properties(${CMAKE_BINARY_DIR}/stage0_blobs.c PROPERTIES GENERATED TRUE)
+add_app(migrate DEFS MIGRATE_FROM_V1 SETTINGS_IMPORT_V1
+  EXTRA_SOURCES src/migrate/migrate.c src/migrate/stage0_update.c src/migrate/bench.c src/slots_v1.c
+    ${CMAKE_BINARY_DIR}/stage0_blobs.c)
 
 add_custom_command(OUTPUT install.bin
   COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkinstall.py stage0.bin loader_a.bin loader_b.bin app.bin
     install.bin
   DEPENDS stage0 loader_a loader_b app ${CMAKE_SOURCE_DIR}/tools/mkinstall.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
 add_custom_target(install_image ALL DEPENDS install.bin)
+add_custom_command(OUTPUT migrate_check.stamp
+  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkmigrate.py migrate.bin stage0.bin loader_a.bin
+  COMMAND ${CMAKE_COMMAND} -E touch migrate_check.stamp
+  DEPENDS migrate stage0 loader_a ${CMAKE_SOURCE_DIR}/tools/mkmigrate.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
+add_custom_target(migrate_image ALL DEPENDS migrate_check.stamp)

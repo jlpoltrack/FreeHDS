@@ -123,6 +123,8 @@ them.
 | Command | Does |
 |---|---|
 | `:KEY <n>[,<ms>]`, `:SYSTem:KEY <name>[,<ms>]` | A press of key n (1-18, `keys.h`) or its name (OpenOSC's, `keyev.h`: F1..F4, MODE, CH12, HOR, BACK, SYSTEM or MENU, SAVE, UP, DOWN, LEFT, RIGHT, MEASURE, AUTO, TRIG or REL, PLAY or HOLD) held `ms` (default 100, 30-10000) through the real key path: 1 s or more is a hold, an arrow held 0.4 s repeats ([user guide](user-guide.md#scope-keys)). The same as the SWD write to `status.inject_key` (key in the low byte, ms << 8); `-200` while the last press is still pending |
+| `:DEBug:DFLASH?` | The data flash and where the settings are, as `key=value` pairs: `jedec` (must be `C84017`), `state` (`ready`, `absent`, `wrong id`, `region not ours`, `read only`, `fault`), `sr` (status registers 1 and 2, hex), `store` (which log the settings came from: the ring, imported from the internal pages, empty, or the internal pages and why), `sck` (Hz), `prog_us` and `erase_us` (last/longest page program and sector erase; an erase is timed to the poll that saw it end, about a millisecond), `progs`, `erases`, `errors`, `refused` (writes the policy refused), `ring` and `internal` (`v<version>:<length>:<CRC-32 of the payload>` of the newest valid record in the ring and in the frozen internal pages, or `none`: equal values mean the trims came across the import). Reads only the status registers and, for `ring` and `internal`, the records |
+| `:DEBug:DFLASH:ETEST` and `?` | A soak of the data flash's erase on one spare sector (`0x711000`, just past the ring): the set form starts it (error if the chip is not ready or a run or an erase is going), `?` gives `state=idle\|running\|done\|failed`, `why` (when failed), `erase_us=<first>/<second>` (each erase, start to the poll that saw it end), `prog_us` (one 256-byte page), `verify` (read back equals the pattern), `blank=<after the first erase>/<after the second>`, `polls` (main-loop polls while an erase ran), `max_gap_us` (the longest time between two polls of the test) and `loop=ok\|stalled` (a gap over 10 ms). The erases are started and polled like the ring's, never waited out; a run takes about 0.2 s. The sector is left erased. Do not change a setting during a run: a ring save would wait for the erase |
 | `:DEBug:STATus?` | The status block (`main.c` `struct status`) as an IEEE block, `#3160` + 160 bytes |
 | `:DEBug:LOG?` | The waiting log lines, then `LOG END <bytes> <dropped lines>`: the same ring as `LOG?` on USART0 ([development.md](development.md#debug-log)) |
 | `:DEBug:SCReen?` | The composed screen (MCU layer plus traces) read back through FPGA `A0`-`A5`: `#6153600`, 320x240 RGB565 little-endian, top row first; about 0.9 s over USB, about 18 s over BLE. The screen isn't redrawn meanwhile |
@@ -137,6 +139,18 @@ them.
 
 The screenshot is longer than RAM: it goes out in 40 blocks of 6 rows, each read into the record buffer while the last
 is sent (`scpi_out_t.more`, `usb.c` `stream_refill`).
+
+## Migration image (`build/migrate.bin` only)
+
+The migration image (`docs/install-recovery.md` section 7) adds these over USB or BLE; the main image has none of them.
+Tools-Bench `oscm.py migrate` and `oscm.py bench` wrap them.
+
+| Command | Does |
+|---|---|
+| `:SYSTem:MIGRate?` | Where the migration stands, as `key=value` pairs: `import` (`ok`: the settings are safe in the data flash), `slotA`, `slotB` (the V2 loader slots' versions, 0 = not valid), `old_slotA`, `old_slotB` (the V1 slots), `scan_us`, `old_scan_us` (what stage 0's slot scan of the V2 and V1 slots costs, measured with DWT), `stage0` (`known-old`, `new`, `newer`, `blank`, `unknown`), `page_crc` (CRC-32 of the page at `0x0800C800`), `blob_crc` (the CRC-32 to type, and `blob_ver`), `cell_mv`, `usb`, `ready` (`yes`: the rewrite would pass every gate now) and `why` (every reason, `; `-separated), `last` (the last result: `none`, `waiting for a quiet moment`, `rewritten`, `failed: the old stage 0 is back`, `FAILED: stage 0 needs SWD`, or a refusal) and `rewrite_us` (the window's time) |
+| `:SYSTem:MIGRate:REHearse` | Into loader A' with the rehearsal mailbox (a toast first): the loader takes an image and writes no flash; a power cycle returns. Error if A' is not valid |
+| `:SYSTem:MIGRate:STAGE0 <blob CRC-32 hex>` | The one rewrite of stage 0, at the next quiet moment 300 ms after a toast "Layout update: do not power off". Error `-224` for a wrong CRC, `-200` for any other refusal (`last` says which: a page that is not a known old stage 0, a V2 slot invalid, settings not safe, the cell below 3900 mV, not quiet); every gate is checked again at the window |
+| `:DEBug:BENCH?` | The zero-wait flash against the slow flash (H1-H3), `key=value`: `hclk`, `fmc_ws`, `fmc_wsen`, the kernels' and regions' addresses, and milli-cycles per byte (per word for `w_`) of `exec_fast`/`exec_slow` (a CRC kernel run from a copy in each zone, data in RAM), `rd_fast`/`rd_slow` (the fast kernel reading 8 KB of flash below and above `0x08040000`), `w_fast`/`w_slow` (word reads), with `n_<name>` the bytes used and `crc_equal` |
 
 ## Over BLE (USART0)
 

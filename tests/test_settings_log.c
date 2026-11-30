@@ -16,7 +16,7 @@ static int fails;
 
 #define BASE 0x0807B800U
 #define MAXPAGE 2048U
-static uint8_t mem[2 * MAXPAGE];
+static uint8_t mem[2 * MAXPAGE];  // two pages, or a ring of 16 units of 256 bytes
 static long budget = -1;  // steps left before the power cut; -1 unlimited
 static bool cut;
 static unsigned seed = 1;
@@ -41,7 +41,7 @@ static struct slog_flash fl;
 
 static bool fake_erase(uint32_t addr) {
     uint32_t off = addr - BASE, half = fl.page / 2;
-    if (off % fl.page || off >= 2 * fl.page) return false;
+    if (off % fl.page || off >= fl.page * (fl.units ? fl.units : 2U)) return false;
     erases++;
     if (erase_fail) return false;
     for (uint32_t h = 0; h < 2; h++) {
@@ -58,7 +58,7 @@ static bool fake_erase(uint32_t addr) {
 static bool fake_program(uint32_t addr, const void *data, size_t n) {
     uint32_t off = addr - BASE;
     const uint8_t *d = data;
-    if (off % 2 || n % 2 || off + n > 2 * fl.page) return false;
+    if (off % 2 || n % 2 || off + n > fl.page * (fl.units ? fl.units : 2U)) return false;
     for (size_t i = 0; i < n; i += 2) {
         if (!step()) return false;
         mem[off + i] &= d[i];
@@ -67,9 +67,27 @@ static bool fake_program(uint32_t addr, const void *data, size_t n) {
     return memcmp(mem + off, data, n) == 0;
 }
 
+// A ring's erase: done at once (torn if the power is cut), then the chip reports busy for a few polls
+static int busy_polls;
+static bool fake_erase_start(uint32_t addr) {
+    busy_polls = 3;
+    return fake_erase(addr);
+}
+static bool fake_busy(void) { return busy_polls > 0 && busy_polls--; }
+
+static void reset_ring(void) {
+    memset(mem, 0xFF, sizeof mem);
+    fl = (struct slog_flash){.mem = mem, .addr = BASE, .page = 256, .erase = fake_erase, .program = fake_program,
+                             .units = 16, .erase_start = fake_erase_start, .busy = fake_busy};
+    budget = -1;
+    cut = false;
+    erase_fail = 0;
+    busy_polls = 0;
+}
+
 static void reset(uint32_t page) {
     memset(mem, 0xFF, sizeof mem);
-    fl = (struct slog_flash){mem, BASE, page, fake_erase, fake_program};
+    fl = (struct slog_flash){.mem = mem, .addr = BASE, .page = page, .erase = fake_erase, .program = fake_program};
     budget = -1;
     cut = false;
     erase_fail = 0;
@@ -309,6 +327,104 @@ static void bad_block(void) {
     CHECK(!slog_read_any(&fl, 2, raw, sizeof raw, &got));
 }
 
+
+// --- a ring of 16 units (the data flash's, at 256 bytes a unit so that it wraps often): 4 records of 56 bytes a unit ---
+
+static enum slog_result try_n(uint32_t n, unsigned *busy) {
+    struct payload p = make(n);
+    enum slog_result r;
+    while ((r = slog_try_write(&fl, 1, &p, sizeof p)) == SLOG_BUSY) {
+        if (busy) (*busy)++;
+    }
+    return r;
+}
+
+static void ring_basics(void) {
+    reset_ring();
+    CHECK(read_n() == 0 && !slog_write_erases(&fl, sizeof(struct payload)));
+    unsigned busy = 0;
+    int e0 = erases;
+    for (uint32_t n = 1; n <= 400; n++) {
+        CHECK(try_n(n, &busy) == SLOG_OK);
+        CHECK(read_n() == n);
+        busy_polls = 0;  // the erase of the next unit is long over before the next save, 3 s later
+    }
+    CHECK(busy == 0);  // every erase was done ahead of need
+    CHECK(erases - e0 >= 400 / 4 - 16 && erases - e0 <= 400 / 4);
+    // the same through the blocking call; and a write that finds its unit still erasing is told to wait
+    reset_ring();
+    for (uint32_t n = 1; n <= 70; n++) CHECK(write_n(n) && read_n() == n);
+    CHECK(slog_write_erases(&fl, sizeof(struct payload)) || read_n() == 70);
+    reset_ring();
+    for (uint32_t n = 1; n <= 62; n++) CHECK(try_n(n, NULL) == SLOG_OK);
+    // the 63rd record leaves unit 15 less room than a record can need: the erase of unit 0 starts, the chip is busy
+    CHECK(try_n(63, NULL) == SLOG_OK);
+    CHECK(busy_polls == 3);
+    struct payload p = make(64);
+    CHECK(slog_try_write(&fl, 1, &p, sizeof p) == SLOG_BUSY);  // not yet: the chip is still erasing
+    CHECK(read_n() == 63);
+    busy_polls = 0;
+    CHECK(try_n(64, NULL) == SLOG_OK && read_n() == 64);
+    CHECK(try_n(65, NULL) == SLOG_OK && read_n() == 65);  // the 65th goes to the erased unit 0
+    // records of other lengths: a 12-byte payload (24 bytes a record) fits ten to a unit
+    reset_ring();
+    uint8_t small[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, back[12];
+    for (int i = 0; i < 300; i++) {
+        small[0] = (uint8_t)i;
+        CHECK(slog_write(&fl, 1, small, sizeof small));
+        CHECK(slog_read(&fl, 1, back, sizeof back) && memcmp(back, small, sizeof back) == 0);
+    }
+}
+
+// A torn record leaves its header's sequence number behind; the next record must number past it, or it ties with the
+// first record of an older unit and falls out of the two units the scan reads (found by a second cut in the reboot)
+static void ring_torn_numbers(void) {
+    reset_ring();
+    for (uint32_t n = 1; n <= 15; n++) {
+        CHECK(write_n(n));  // with no valid record the ring starts in its first blank unit: this one
+        mem[(n - 1) * 256 + 40] ^= 0x01;  // and the record just written is torn
+        CHECK(read_n() == 0);
+    }
+    CHECK(write_n(77) && read_n() == 77);
+    for (uint32_t n = 1; n <= 9; n++) CHECK(write_n(80 + n) && read_n() == 80 + n);
+    // the newest unit's first record torn while an older unit holds the newest valid one
+    reset_ring();
+    for (uint32_t n = 1; n <= 5; n++) CHECK(write_n(n));  // unit 0 full, unit 1 has record 5
+    mem[256 + 40] ^= 0x01;
+    CHECK(read_n() == 4);
+    for (uint32_t n = 6; n <= 30; n++) CHECK(write_n(n) && read_n() == n);
+}
+
+static void ring_power_cuts(void) {
+    uint32_t starts[] = {0, 1, 3, 4, 5, 62, 63, 64, 65, 67, 68, 127, 128, 129};
+    int cases = 0;
+    for (unsigned s = 0; s < sizeof starts / sizeof starts[0]; s++) {
+        for (int tear = 0; tear < 2; tear++) {
+            for (long k = 0;; k++) {
+                reset_ring();
+                for (uint32_t n = 1; n <= starts[s]; n++) CHECK(write_n(n));
+                uint32_t old = starts[s], now = old + 1;
+                budget = k;
+                seed = 1U + (uint32_t)k + (uint32_t)tear * 977U;
+                bool ok = write_n(now);
+                bool was_cut = cut;
+                budget = -1;
+                cut = false;
+                busy_polls = 0;
+                uint32_t got = read_n();
+                if (ok) CHECK(got == now);
+                else CHECK(got == old || got == now);
+                if (!(got == old || got == now)) printf("  ring start %u, cut after %ld steps: read %u\n", old, k, got);
+                for (uint32_t j = 1; j <= 6; j++) CHECK(write_n(now + j) && read_n() == now + j);
+                cases++;
+                if (!was_cut) break;
+            }
+            (void)tear;
+        }
+    }
+    CHECK(cases > 800);
+}
+
 int main(void) {
     basics();
     rollover(256);
@@ -319,6 +435,9 @@ int main(void) {
     bad_block();
     power_cuts(256);
     power_cuts(MAXPAGE);
+    ring_basics();
+    ring_torn_numbers();
+    ring_power_cuts();
     printf("%s\n", fails ? "settings_log: FAILED" : "settings_log: OK");
     return fails != 0;
 }

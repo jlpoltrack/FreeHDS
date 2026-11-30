@@ -18,6 +18,88 @@ Terms: **V1** = the layout on the unit today. **V2** = the new layout. **M** = t
 at the V1 main-image address, the only bridge between the two. **N** = the normal V2 main image. **A', B'** = the V2 loader
 slots; stage 0' = the rewritten stage 0.
 
+**C1 status (2026-11-30): built and host-tested, not yet run on the scope.** Commit 1 of section 6 as planned, with these
+differences and findings (what was learned while building it):
+
+- *Names.* `:DEBug:DFLASH?` (as planned) replies `key=value` pairs and also carries the CRC-32 of the newest record in the
+  ring and in the frozen internal pages (the way to see that the trims came across); `:DEBug:SETTings?` and `:DEBug:BENCH?`
+  (H1-H3) are not built (C1 only: owner's brief). Registers `SPI0` and `RCU_APB2_SPI0` are in `gd32f303.h`; the layout of
+  the data flash is `src/dflash_layout.h`, not `layout.h` (the linker scripts and `oslayout.py` read that one).
+- *SPI clock:* PCLK2/8, the SWD tools' proven setting (`tools/re/spi_xfer.S` `0x354`): 15 MHz if the bootloader leaves PCLK2 at
+  120 MHz (logged at boot). The read command is allowed 80 MHz and the others 104 MHz by the datasheet, so /4 stays a later option.
+- *No block-protect gate:* the plan said to check the protection bits. The driver reads both status registers (shown in the log and
+  `:DEBug:DFLASH?`) but decides by evidence: the superblock is read back, and a chip that ignores the program is `read only`
+  and left alone. `WRSR` is never sent. Reason: decoding the BP/CMP tables could be wrong either way, a read-back cannot.
+- *Asynchronous erases:* `slog_try_write` never waits for a sector erase. The erase of the next unit starts right after the write
+  that leaves less room than the largest record (144 bytes), is polled by `settings_poll` (so its time is measured), and a save
+  that still finds it running answers `SLOG_BUSY`. Programs (at most 4 ms a page) and the ring scan (about 5 ms of SPI) are waited
+  for with the watchdog fed and interrupts running. Power-off and Restore defaults use the blocking call.
+- *Ring numbers.* A new record is numbered past every header the scan saw, torn ones too (section 5.3 said "best + 1"). With "best
+  + 1", a cut during the first record of a unit, a second cut in the next boot and a third boot gave the new record the same number as
+  the torn header of an older unit; the scan reads only the two units with the highest first sequence and then missed the new
+  record. Found by the double-cut import test; `ring_torn_numbers` holds it.
+- *The superblock is written before the import,* in the same first boot; a torn one (damage inside its 64 bytes, ring blank) is
+  erased and written again, which is the only time C1 erases the superblock sector. Anything else in the region (`DF_NOT_OURS`) or a
+  chip that does not hold a program (`DF_READ_ONLY`) means the internal pages stay in use and the chip is not written.
+- *Hot zone:* all new code is in cold files (`ld/app.ld.in`: `settings_import`, `dataflash`, `dataflash_policy`, `spi_hw`,
+  `dflash_report`); only the `:DEBug:DFLASH?` handler (about 40 bytes) is hot.
+- *Fallback and its limit:* if the chip is unusable at a boot the internal pages take the saves again as before C1; a later boot
+  with the chip back reads the ring, which then has the older record (the two logs are not reconciled).
+- *Tests:* `fake_dataflash.h` (bit-exact page and sector rules, busy time, power cut at any byte or 256-byte chunk with torn bytes, or
+  scattered bytes), `test_dataflash.c`, `test_dataflash_store.c`, `test_settings_import.c` (`full` variants), `test_settings_log.c`
+  (ring part); a probe's `selftest` was the only prior hardware evidence (H5 under the stock clock tree). Hardware checks: `todo.md` item 17.
+
+**C2 status (2026-11-30): built and host-tested, nothing run on the scope.** Commits 2 and 3 of section 6 (layout V2 with loader V7, the
+migration image M and the stage 0 rewrite), one branch (`c2`, one commit each). The operator's runbook, the single SWD-only window and the recovery
+command are in `install-recovery.md` section 7; this is what differs from the plan, and what the hardware has to settle.
+
+- *Names and shapes as built.* `layout.h` is V2 (`APP_BASE` `0x0800D000`, `APP_MAX` `0x57800`, A' `0x08064800`, B' `0x08070800`,
+  commit page `0x0807C800`); the frozen V1 names are `layout_v1.h` (`V1_*`), selected by `-DLAYOUT_V1` for the host tests only
+  (`slots_v1.c` is `slots.c` compiled under V1: the migration image and `boot_sim.h` judge the old layout with the very code
+  the old stage 0 ran). `MIGRATE_FROM_V1` links the firmware at `V1_APP_BASE` (`APP_LINK_BASE`). `:LOADer:LAYout?` replies
+  `0800D000,358400,2,<0|1 in a rehearsal>`; the rehearsal is mailbox `LOAT` set by M's `:SYSTem:MIGRate:REHearse`. M's commands:
+  `:SYSTem:MIGRate?` (key=value pairs), `:SYSTem:MIGRate:REHearse`, `:SYSTem:MIGRate:STAGE0 <crc>`; `:DEBug:BENCH?` (M only). Tools-Bench:
+  `oscm.py bench|migrate|dflash|dflash-etest`, `oscupdate.py --rehearse` and the layout check. `:DEBug:MIGRate:CUT` is not built: a simulated cut inside
+  the stage 0 window would really leave the page dead; the slot writes keep `:DEBug:LOADer:CUT`, and the retry and restore
+  paths are tested on the host with injected errors only. Measuring slow flash is done with **M**, not a V1 build: M's second
+  copy of the kernel lies beyond `0x08040000` by the linker (`.slowbench`), and the numbers need no flash writes.
+- *Sizes.* N 184,108 B, ends `0x08039F2C`, 24,788 B inside the zero-wait flash (the link asserts `_image_end`); M 193,844 B at `0x08025000`, ends `0x08054534`,
+  66 KB below A' (limit 254 KB); loader V7 29,500 B (28,860 + 640 for the rehearsal and `LAYout?`); stage 0' 2,040 B (code 1.3 KB, tag at `+0x7F0`). `install.bin` is 458,768 B as before.
+- *Hashes of this build* (`tools/build_hashes.sh`, arm-none-eabi-gcc 15.3.1, SHA-256): `stage0.bin` `480b85ceda8c7449425a4e25e767ab7e71e1617558731bdb8e3765b850ad591d` (page CRC-32 `F662F8CA`, the CRC `oscm.py migrate stage0` takes), `loader_a.bin` `eb8738b5b66f15c511a4245b1d70e33ed3891c2f2e557180616adb940d7957df`, `loader_b.bin` `1af90074cdfda6275a31ebf9e432078e1016157e7bc5c823391dfda7abb50974`, `app.bin` `1978cbe3dea7b0e83ae8e9795405b217bf520a28e179dcce2eb4eae419cf2274`, `migrate.bin` `e8b469d046e2d24abb137bf97963806f6cfead31af233b4408126d8289739b43`, `install.bin` `7528a296d1dc5cbbdbd10eb7a5a24ed467942948259ea5f7691b0f20448c2288`; the old stage 0 (`tools/stage0_old/6aa7100d4638.bin`) `6aa7100d46385790f934d96b7e43e846a6d422822f09d02d08e089e4c5e08ce1`. `tools/release_check.sh` (ARM build warning-free, every host test with clang and GCC-16, `scope_boot_check.py`: 0 differences) passed on it.
+- *The classification table has one entry.* `tools/stage0_history.sh` built `stage0.bin` at all 60 commits since stage 0 existed: one distinct image
+  (1,280 B, `6aa7100d4638...`, equal to the owner's `build/stage0.bin`). M accepts a page only if it equals a file in `tools/stage0_old/`.
+- *The settings after the move.* The V2 firmware has no internal fallback (`settings_pick_store(spi, NULL)`: `STORE_NONE` keeps nothing without the chip); only M
+  reads the old pages (`SETTINGS_IMPORT_V1`, read-only: the flash policy has no range there). M writes A' and B' only when the store is the ring
+  (`settings_store_import_done`: ring, just imported, or no record anywhere), and the host test checks that the ring holds the record before the first write into the slot area.
+- *The gate is the cell, not USB* (owner's recommendation, section 8 question 2): 3900 mV or more, USB or not; the status shows `cell_mv` and `usb`.
+- *Plain commit order, no hardening.* The stack word is written low half, then high half (H9, the single-bit commit, is a guess and is not used). The torn cases are
+  counted exactly in `test_stage0_update.c`: 15 of 32,768 patterns of the commit half-word, and 255 of 524,288 of the first erase step, pass Owon's check without
+  being the right word (junk runs: SWD); every other cut inside the window is a clean refusal by the bootloader.
+- *`:DEBug:DFLASH:ETEST`* (owner, 2026-11-30): the polled erase soak of the spare sector `0x711000` (`dataflash_policy.c` allows exactly that sector beside the superblock and
+  the ring), so the real erase can be tested in seconds (`oscm.py dflash-etest`); not part of the migration.
+- *Tests* (all in `ctest`; `migration_flow` and `stage0_update` are labelled `full`): `test_stage0_update` (classification, every refusal, order, retries, restore, a cut at all 613
+  steps of its fake page (the real one has 646 half-words, 648 steps), SWD order), `test_migrate` (gates, status, commands, rehearsal, M's writes only in A', B' and the stage 0 page), `test_migration_flow` (46,590 cases: a cut at each of 200
+  data flash steps with two tear models, each of 3,032 slot-write steps and each of 613 window steps, a reboot through `boot_sim.h` and the resume; the record byte-identical in the
+  ring throughout; the unit never dead outside the window; the end state accepts N), `test_layout` (static assertions of section 6's relations), `test_update` (`LAYout?`, the rehearsal),
+  `test_flash_policy` (V2), `test_mkinstall.py`, `test_mcuflash.py` (V1 images refused, `write-stage0`'s order), `test_mkstage0.py`; Tools-Bench `test_oscupdate.py`, `test_oscm.py`.
+
+**C2 hardware assumptions** (standing rule; *measured* = seen on this unit, *datasheet*, *static* = from the code or dumps, *guess*): each with the check that settles it before step 5 of the runbook.
+
+| Assumption | Status | Check before the irreversible step |
+|---|---|---|
+| Reads beyond `0x08040000` cost 56-4176 hclks (H1) | datasheet, unmeasured | `oscm.py bench` (step 2) |
+| The V7 loader runs from A' in the slow flash: screen, USB, 4 KB windows fast enough (H2, H16) | guess | step 4: `oscm.py migrate rehearse`, then `oscupdate.py --rehearse app.bin` and its time against 4.2 s |
+| Stage 0's scan of A' and B' at every boot is short (H3) | guess | `scan_us` in `oscm.py migrate` after the slots exist (step 3), against `old_scan_us` |
+| The unit's stage 0 is the 1,280-byte build (H14) | static: 60 commits give one image, equal to the owner's build dir | `stage0=known-old` in step 3 (M compares the whole 2 KB page) |
+| An old V6 loader takes M as a main image (H15) | static: linked at `0x08025000`, 193,844 B, vectors valid | `oscupdate.py` checks it; the loader's `END?` checks CRC and vectors |
+| The cell stays at 3900 mV or more through the 76 ms window, a flash stall with no radio or backlight change (H13) | guess for the sag; the gate is on the reading before | `cell_mv` in step 3 and 5; M logs it at the window (`oscm.py log`) |
+| Owon's bootloader jumps iff `(first word & 0x2FFE0000) == 0x20000000`, without a CRC, and idles otherwise (H10) | static; measured for the erased page | only matters for a cut; no check possible, the SWD recovery covers it |
+| Erase 45 ms typ / 800 ms max, half-word program 47.5 us typ / 215 us max, the CPU stalls meanwhile (H8) | datasheet; slot writes measured (0.4 s) | M's slot writes in step 3 (log lines); the rewrite reports `rewrite_us` |
+| The FMC accepts each half-word of the page once, in any order, on an erased page | datasheet; used the same way by `mcuflash.py selftest` and slot writes | none needed |
+| Interrupts off for 76 ms (up to 0.94 s) and the watchdog fed (about 12.8 s minimum) do no harm | static | none needed |
+| `handoff_jump(STAGE0_BASE, LOAD)` into the new stage 0 works as into the old one | measured for V1 | step 4 does the same jump into A' |
+| GD25Q64E erase and program as in the datasheet (H4); partial page programs (H6) | datasheet | `oscm.py dflash-etest` (`erase_us` about 45000, loop ok) and `dflash` (C1 checks) |
+
 ---------------------------------------------------------------------------------------------------------------------
 
 ## 1. Summary of the plan and of what I recommend
@@ -356,7 +438,7 @@ Written once by C1/M after: JEDEC OK and the 4 KB sector at `0x700000` and the r
 
 Each commit builds warning-free, passes `ctest` (clang and GCC), and leaves the repo deployable as stated.
 
-### Commit 1: settings in the SPI data flash (V1 layout; deployable on its own: this is firmware "C1")
+### Commit 1: settings in the SPI data flash (V1 layout; deployable on its own: this is firmware "C1") -- DONE 2026-11-30, see the status at the top
 
 Files: `src/gd32f303.h` (SPI0 registers, RCU bit), `src/spi_hw.c`, `src/dataflash.c/.h`, `src/dataflash_policy.c/.h`,
 `src/settings_log.c/.h` (units, `read` op), `src/settings.c` (backend, `SETTINGS_IMPORT_V1`), `src/settings_import.c`, debug
@@ -377,7 +459,7 @@ Host tests (all new unless noted):
 - `test_dataflash_policy.c`: every sector against each image kind.
 Hardware: H3-H6, H11 (section 9); `oscm.py bench`, `oscm.py settings`.
 
-### Commit 2: layout V2, stage 0' tag, loader V7, tools (not deployable alone: needs the migration)
+### Commit 2: layout V2, stage 0' tag, loader V7, tools (not deployable alone: needs the migration) -- DONE 2026-11-30, see the C2 status at the top
 
 Files: `src/layout.h` (V2, `FLASH_ZERO_WAIT_END` kept, derivation above), `src/layout_v1.h` (frozen old constants), `ld/app.ld.in`
 (link at `APP_LINK_BASE`, whole-image zero-wait assert, M's under-A' assert), `ld/stage0.ld.in` (tag section at `+0x7F0`),
@@ -402,7 +484,7 @@ Host tests:
   the page; for a tag-less known-old page the V1 judgement from `slots.c` compiled twice, once with `-DLAYOUT_V1` and renamed
   symbols; for a V2 page the V2 judgement), used to assert "boots a loader or main image, or is dead".
 
-### Commit 3: the migration image M and the stage 0 rewrite (deployable; the only way to V2)
+### Commit 3: the migration image M and the stage 0 rewrite (deployable; the only way to V2) -- DONE 2026-11-30, see the C2 status at the top
 
 Files: `src/migrate/stage0_update.c/.h` (classify, preconditions, the window, retry and restore), `src/migrate/migrate.c/.h` (state
 machine, gating of `loader_mgr`, SCPI `:SYSTem:MIGRate?`, `:SYSTem:MIGRate:REHearse`, `:SYSTem:MIGRate:STAGE0 <crc>`, `:DEBug:MIGRate:CUT <n>` like

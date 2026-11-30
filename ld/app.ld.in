@@ -1,13 +1,14 @@
-/* Main image for the HDS25S GD32F303VE, started by our loader (src/layout.h: APP_BASE up to SETTINGS_BASE;
-   settings and commit pages above). 0x08000000-0x0800C7FF bootloader and 0x0807D000-0x0807FFFF per-unit pages
-   are never ours. Preprocessed with layout.h. */
+/* Main image for the HDS25S GD32F303VE, started by our loader (src/layout.h: APP_LINK_BASE up to the loader slot
+   A; MIGRATE_FROM_V1: the migration image, linked at the V1 address). 0x08000000-0x0800C7FF bootloader and
+   0x0807D000-0x0807FFFF per-unit pages are never ours. Preprocessed with layout.h. */
 #include "layout.h"
 /* Cold code (rare or on user action: self calibration, loader updater, thermocouples, meter SCPI, Auto Setup, settings)
    comes after the hot constants, the least rare first. Only the order differs; the sources are the same. */
 #define OBJ(f) */f.c.obj
 #define OBJ_TEXT(f) */f.c.obj(.text*)
-#define COLD_FILES(X) X(settings) X(settings_log) X(settings_level) X(autoset) X(meter_scpi) X(tcmeter) X(tc) \
-  X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update)
+#define COLD_FILES(X) X(settings) X(settings_log) X(settings_import) X(dataflash) X(dataflash_policy) X(spi_hw) X(dflash_report) X(dflash_etest) \
+  X(settings_level) X(autoset) X(meter_scpi) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update) \
+  X(migrate) X(stage0_update) X(slots_v1)
 /* Constants the hot code reads per frame, poll or sample: the UI files' own (their strings stay with them: the app is
    built with -fno-merge-constants), the fonts, and the timebase, V/div, calibration, CRC, decoder, trim and meter tables */
 #define UI_FILES(X) X(widgets) X(scope_screen) X(meter_screen) X(gen_screen) X(menu) X(scope_ui) X(meter_ui) X(gen_ui) \
@@ -20,7 +21,7 @@
 
 MEMORY
 {
-  FLASH (rx)  : ORIGIN = APP_BASE, LENGTH = SETTINGS_BASE - APP_BASE
+  FLASH (rx)  : ORIGIN = APP_LINK_BASE, LENGTH = APP_LINK_END - APP_LINK_BASE
   RAM   (rwx) : ORIGIN = RAM_BASE, LENGTH = MAILBOX_ADDR - RAM_BASE
 }
 
@@ -34,6 +35,11 @@ SECTIONS
      hot code comes first, then the constants it reads every frame or poll; cold code and the other constants (strings,
      tables) follow, the loader blobs last. Lists: docs/development.md "Flash zones". */
   .text : {
+#ifdef MIGRATE_FROM_V1
+    _bench_fast_start = .;  /* :DEBug:BENCH?'s fast kernel first, so it is certainly in the zero-wait flash */
+    *(.text.bench_fast)
+    _bench_fast_end = .;
+#endif
     *(EXCLUDE_FILE(COLD_FILES(OBJ)) .text*)
     HOT_RODATA
     . = ALIGN(4);
@@ -43,7 +49,17 @@ SECTIONS
     *(.rodata*)
     . = ALIGN(4);
   } > FLASH
+#ifndef MIGRATE_FROM_V1
   ASSERT(_hot_end <= FLASH_ZERO_WAIT_END, "hot code and constants no longer fit the zero-wait flash: make a file cold (ld/app.ld.in)")
+#else
+  /* The migration image runs once, linked at the V1 address where only 108 KB are fast: no hot assert, but its
+     benchmark's fast kernel must be */
+  ASSERT(_bench_fast_end <= FLASH_ZERO_WAIT_END, "the benchmark's fast kernel is not in the zero-wait flash")
+#endif
+#ifdef MIGRATE_FROM_V1
+  /* :DEBug:BENCH?'s copy of its kernel, certainly beyond the zero-wait flash (migrate/bench.c) */
+  .slowbench MAX(., FLASH_ZERO_WAIT_END + 0x100) : { *(.slowbench) } > FLASH
+#endif
   .ARM.exidx : { *(.ARM.exidx*) } > FLASH
 
   /* .bss first so main.c's status sits at 0x20000004 whatever .data holds: SWD tools read it there */
@@ -52,6 +68,10 @@ SECTIONS
   _sidata = LOADADDR(.data);
   .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
   _image_end = LOADADDR(.data) + SIZEOF(.data);
+#ifndef MIGRATE_FROM_V1
+  /* From APP_BASE the whole image is fast flash (docs/plan-layout.md 2.1); the hot/cold order stays as headroom */
+  ASSERT(_image_end <= FLASH_ZERO_WAIT_END, "the main image no longer fits the zero-wait flash")
+#endif
   /* Worst-case stack 1412 B (decode query, SysTick and one IRQ: IRQ_PRIO; 1668 B if all nested) plus margin */
   _min_stack = 0x800;
   ASSERT(_edata + _min_stack <= _estack, "static RAM has grown into the 2 KB stack reservation")

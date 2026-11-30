@@ -14,12 +14,18 @@ static uint32_t base;
 static uint8_t win[UPDATE_WINDOW];
 static uint8_t chunk[UPDATE_PUT_MAX];
 static bool run_requested;
+// The migration image's rehearsal (mailbox MAILBOX_LOADER_DRY): every check runs, nothing is erased or programmed
+static bool dry;
+static uint32_t dry_crc;  // CRC-32 of the bytes "written" so far
+static uint8_t dry_head[8];  // the image's vector words
 
 _Static_assert(UPDATE_WINDOW % FLASH_PAGE == 0, "the window holds whole pages");
 _Static_assert(UPDATE_DATA_MAX <= UPDATE_PUT_MAX, "chunk holds either form");
 
 bool update_receiving(void) { return state == RECEIVING; }
 bool update_run_requested(void) { return run_requested; }
+void update_set_dry_run(bool on) { dry = on; }
+bool update_dry_run(void) { return dry; }
 
 void update_progress(struct update_progress *p) {
     p->state = (enum update_state)state;  // the same order
@@ -94,6 +100,11 @@ static size_t b64_decode(const char *s, size_t n, uint8_t *out, size_t cap) {
 static bool sync(void) {
     uint32_t whole = (received - base) / FLASH_PAGE * FLASH_PAGE;
     for (uint32_t i = 0; i < whole; i += FLASH_PAGE) {
+        if (dry) {
+            if (base + i == 0) memcpy(dry_head, win, sizeof dry_head);
+            dry_crc = crc32(dry_crc, win + i, FLASH_PAGE);
+            continue;
+        }
         update_feed();
         bool ok = flash_erase_page(APP_BASE + base + i);
         update_feed();
@@ -108,6 +119,11 @@ static bool sync(void) {
 static bool flush_tail(void) {
     uint32_t n = received - base;  // below FLASH_PAGE after sync()
     if (n == 0) return true;
+    if (dry) {
+        if (base == 0) memcpy(dry_head, win, n < sizeof dry_head ? n : sizeof dry_head);
+        dry_crc = crc32(dry_crc, win, n);
+        return true;
+    }
     if (n % 2U) win[n++] = 0xFF;
     update_feed();
     bool ok = flash_erase_page(APP_BASE + base);
@@ -125,7 +141,8 @@ static int s_begin(const scpi_req_t *req) {
     if (!scpi_param_next(&p, tok, sizeof tok) || !parse_hex(tok, &c)) return SCPI_ERR_MISSING_PARAM;
     if (n < 8 || (unsigned long)n > APP_MAX) return SCPI_ERR_ILLEGAL_VALUE;
     update_feed();
-    if (!flash_erase_page(COMMIT_PAGE)) return fail("commit page erase failed");
+    if (!dry && !flash_erase_page(COMMIT_PAGE)) return fail("commit page erase failed");
+    dry_crc = 0;
     length = (uint32_t)n;
     crc = c;
     received = base = 0;
@@ -232,12 +249,28 @@ static int q_window(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// The rehearsal's end: the CRC over what was received, the vectors from its first bytes; nothing is committed
+static int end_dry(scpi_out_t *out) {
+    uint32_t sp = (uint32_t)(dry_head[0] | dry_head[1] << 8 | dry_head[2] << 16 | (uint32_t)dry_head[3] << 24);
+    uint32_t reset = (uint32_t)(dry_head[4] | dry_head[5] << 8 | dry_head[6] << 16 | (uint32_t)dry_head[7] << 24);
+    if (dry_crc != crc) return fail("CRC mismatch (rehearsal)");
+    if (!(sp > RAM_BASE && sp <= MAILBOX_ADDR && sp % 8U == 0 && (reset & 1U) && reset - 1U >= APP_BASE &&
+          reset - 1U < APP_BASE + length)) {
+        return fail("not an image linked at APP_BASE");
+    }
+    state = DONE;
+    reason = "rehearsal done, nothing written";
+    scpi_out_str(out, "OK");
+    return SCPI_OK;
+}
+
 // :LOADer:END?: last page, CRC over the flash, vectors, then the commit record. "OK" or error.
 static int q_end(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     if (state != RECEIVING) return SCPI_ERR_EXEC;
     if (received != length) return fail("fewer bytes than announced");
     if (!sync() || !flush_tail()) return fail("page write failed");
+    if (dry) return end_dry(out);
     update_feed();
     if (crc32(0, update_flash(APP_BASE), length) != crc) return fail("CRC mismatch after writing");
     if (!update_vectors_ok(APP_BASE, APP_BASE + length)) return fail("not an image linked at APP_BASE");
@@ -254,9 +287,26 @@ static int q_end(const scpi_req_t *req, scpi_out_t *out) {
 // :LOADer:RUN: start the committed image (after this command's line is done)
 static int s_run(const scpi_req_t *req) {
     (void)req;
+    if (dry) return fail("rehearsal: nothing to start");
     const char *why;
     if (!update_image_ok(&why)) return fail(why);
     run_requested = true;
+    return SCPI_OK;
+}
+
+// :LOADer:LAYout? -> <main image base, 8 hex digits>,<its most bytes>,<layout number>,<1 in a rehearsal else 0>: where
+// this loader puts the image (an older loader answers with an error: layout 1, base 0x08025000)
+static int q_layout(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    char hex[9];
+    for (int i = 0; i < 8; i++) hex[i] = "0123456789ABCDEF"[(APP_BASE >> (28 - 4 * i)) & 15U];
+    hex[8] = 0;
+    scpi_out_str(out, hex);
+    scpi_out_str(out, ",");
+    scpi_out_int(out, (long)APP_MAX);
+    scpi_out_str(out, ",");
+    scpi_out_int(out, LAYOUT_NUMBER);
+    scpi_out_str(out, dry ? ",1" : ",0");
     return SCPI_OK;
 }
 
@@ -280,6 +330,7 @@ static const scpi_cmd_t cmds[] = {
     {":LOADer:DATA", s_data, q_data, NULL},
     {":LOADer:PUT", s_put, q_put, NULL},
     {":LOADer:WINdow", NULL, q_window, NULL},
+    {":LOADer:LAYout", NULL, q_layout, NULL},
     {":LOADer:END", NULL, q_end, NULL},
     {":LOADer:RUN", s_run, NULL, NULL},
     {":LOADer:STATus", NULL, q_status, NULL},

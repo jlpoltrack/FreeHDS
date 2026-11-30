@@ -2,8 +2,9 @@
 
 Open-source firmware for the Owon HDS25S handheld oscilloscope (GD32F303VET6 MCU, Anlogic EG4X20 FPGA), modelled
 on [OpenOSC](https://github.com/bve/OpenOSC) but independent of it. It replaces Owon's application at
-`0x0800C800` with our stage 0 there, the resident loader in two slots after it and the main image at `0x08025000`
-(`src/layout.h`, `docs/loader-and-updates.md`); Owon's bootloader and the unit's calibration stay untouched. Users:
+`0x0800C800` with our stage 0 there, the main image right after it at `0x0800D000` and the resident loader in two slots
+A' and B' below the commit page (layout V2, `src/layout.h`, `docs/loader-and-updates.md`; a unit still in the first layout V1
+is moved over by the migration image, `docs/install-recovery.md` section 7); Owon's bootloader and the unit's calibration stay untouched. Users:
 `README.md` and `docs/user-guide.md`. The stock firmware analysis, hardware notes, historical plan and the SWD tools are
 here too (`docs/re/`, `docs/hardware/`, `docs/plan-open-firmware.md`, `tools/re/`), moved from Tools-Bench on
 2026-11-30 (owner; relicensed GPL-3.0 by the move). Tools-Bench `hds25s/`
@@ -22,15 +23,24 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
   recover from (owner, 2026-11-29).
 - **Flash writes from our code go through `flash.c`, with the narrowest range per image, decided only in
   `flash_policy.c`** (scope: the loader, the main image, any future writer): the loader the main image's pages
-  `0x08025000`-`0x0807B7FF` and the commit page `0x0807C800`-`0x0807CFFF`; the main image the settings pages
-  `0x0807B800`-`0x0807C7FF` and, between `flash_arm_slot` calls, the one loader slot being written. Never stage 0
-  (`0x0800C800`-`0x0800CFFF`), never the slot that boots, never a slot from the loader. The loader must never rewrite
+  `0x0800D000`-`0x08064FFF` (below slot A') and the commit page `0x0807C800`-`0x0807CFFF`; the main image only, between
+  `flash_arm_slot` calls, the one loader slot being written (A' `0x08064800`-`0x080707FF`, B' `0x08070800`-`0x0807C7FF`; no
+  settings pages since V2); the migration image (`MIGRATE_FROM_V1`) in addition the stage 0 page, only between
+  `flash_arm_stage0` calls inside `stage0_update.c`. Writes to the SPI0 data flash are decided only in `dataflash_policy.c` (the
+  superblock sector `0x700000`, the settings ring `0x701000`-`0x710FFF` and the one test sector `0x711000` of
+  `:DEBug:DFLASH:ETEST`; no chip or block erase exists) and the
+  loaders have no SPI code at all (`tests/test_dataflash.c` walks every sector). Never stage 0
+  (`0x0800C800`-`0x0800CFFF`) except in that window, never the slot that boots, never a slot from the loader. The loader must never rewrite
   itself, so a failed update always leaves it in charge; an update never touches the settings. The commit record
   and a slot header are erased first and programmed last. `tests/test_flash_policy.c` walks every page.
-- **Stage 0 is never updated, and loader slots are written only by the main image (`loader_update.c`) or SWD**
-  (scope: `src/stage0/`, `slots.c`, `layout.h`'s STAGE0_*/SLOT_* values; owner, 2026-11-30). It is the one part
-  that can't be fixed without a probe, so it stays tiny (1.3 KB of its page), has no USB and no flash writes, and
-  changes only with a layout change installed over SWD. Its slot judgement lives in `slots.c`, shared with the
+- **Stage 0 is rewritten once, by the migration image on the owner's command, otherwise only over SWD; loader slots are
+  written only by the main image (`loader_update.c`) or SWD** (scope: `src/stage0/`, `slots.c`, `src/migrate/stage0_update.c`,
+  `layout.h`'s STAGE0_*/SLOT_* values; owner, 2026-11-30). It is the one part that can't be fixed without a probe, so it
+  stays tiny (1.3 KB of its 2 KB page, then the version tag at `+0x7F0`), has no USB and no flash writes, and changes only
+  with a layout change. The rewrite (`docs/install-recovery.md` section 7) runs only on `:SYSTem:MIGRate:STAGE0 <blob CRC>`
+  with the page a known old build, both V2 slots valid, the settings verified in the data flash, the cell at 3900 mV or more
+  and a quiet moment, all checked again just before the window; erase, body, reset vector, the stack word last (low half,
+  then high half), read-back, three tries, then the old page back. Any later change to stage 0 needs `mcuflash.py write-stage0`. Its slot judgement lives in `slots.c`, shared with the
   writer and host-tested; change it only with `tests/test_slots.c`. Bump `LOADER_VERSION` with every loader change
   (an equal version is never rewritten), and write a new slot only in the order header erase, image, read-back
   CRC, header last (`tests/test_loader_update.c` cuts power at every step).
@@ -41,9 +51,12 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
   defaults for the rest, so older records and records of newer builds both load (`slog_merge`,
   `tests/test_settings_log.c`); a block that fails its check takes its defaults alone, the core (first 48 bytes) refuses
   the record. Anything else that changes a layout needs a new `VERSION`: an older record then gives the defaults.
-- **Write settings flash only from `settings_poll`'s quiet moments or at power-off** (scope: `settings.c`): an
-  erase stalls the whole CPU up to 800 ms (one flash bank, vectors in flash), so not while a key is down, a USB
-  reply streams, commands arrive or the power box is up.
+- **Write settings only from `settings_poll`'s quiet moments or at power-off** (scope: `settings.c`): on the internal
+  flash an erase stalls the whole CPU up to 800 ms (one flash bank, vectors in flash), so not while a key is down, a
+  USB reply streams, commands arrive or the power box is up. Since C1 the settings go to the data flash (layout V2 has no internal copy: without the chip nothing is kept), where an
+  erase stalls nothing and is started ahead of need and polled (`slog_try_write`, never a wait in the main loop), so
+  these conditions could be relaxed; they stay until someone needs that (2026-11-30). Power-off and Restore defaults
+  still wait (`slog_write`, bounded).
 - **The loader draws only between bytes** (scope: `loader.c` `ui_poll`; owner, 2026-11-30): a frame only when the
   state or the percentage changed, at most every 150 ms, with no UART byte for 10 ms, no queued line and no USB reply
   out. The loader screen is hardware-free (`ui/loader_screen.c`); `lcd.c`'s log lines go to `log_stub.c`, since
@@ -51,11 +64,11 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
 - **Pass between stage 0, loader and main image with `handoff_jump`, never a system reset** (scope: `handoff.c`, any
   restart): a reset returns the GPIOs to inputs, PA1 included, and *likely* powers the board off before Owon's
   bootloader drives PA1 again (untested on purpose). `mcuflash.py` resets only the core for the same reason.
-- **`src/layout.h` is the single source of the flash layout** (scope: every address): the linker scripts
-  (`ld/*.ld.in`, preprocessed with it) and `tools/oslayout.py` (`mkinstall.py`, `mkslots.py`) read it; Tools-Bench
-  `oscupdate.py` and `tools/re/mcuflash.py` repeat some constants, and `tools/check_layout.py` (ctest `layout`) fails when
-  they differ. Change the layout there, then those two files, then run the checks; a layout change needs a new
-  `install.bin` over SWD.
+- **`src/layout.h` is the single source of the flash layout** (scope: every address; V2 since C2, the frozen first layout is
+  `src/layout_v1.h` as `V1_*`): the linker scripts (`ld/*.ld.in`, preprocessed with it) and `tools/oslayout.py` (`mkinstall.py`,
+  `mkslots.py`, `mkstage0.py`) read both; Tools-Bench `oscupdate.py` and `tools/re/mcuflash.py` repeat some constants (V2 and
+  `V1_*`), and `tools/check_layout.py` (ctest `layout`) fails when they differ. Change the layout there, then those two
+  files, then run the checks; a layout change needs the migration (or a new `install.bin` over SWD).
 - **Set the power hold (PA1) first and feed the watchdog from the start** (scope: startup and every blocking
   loop). The bootloader starts FWDGT (about 19 s) before jumping to us, and the board switches off when PA1 drops,
   even on USB power (`docs/hardware/README.md`, 2026-11-29).
@@ -63,15 +76,20 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
   (scope: any MCU flash write; development): mcuflash refuses pages outside the app range, keeps PA1 (power hold)
   high and resets only the core before running a flash algorithm. Halting the stock firmware and erasing under it
   hung the algorithm and the scope switched itself off, even on USB (2026-11-29; recovery in
-  `docs/hardware/README.md`). It takes only a complete `install.bin` (stage 0 first, then loader slots A and B,
-  the main image and its commit record, all checked): it refuses a bare loader, a bare main image and an
-  old-layout image (2026-11-30). Never erase the loader slots or stage 0 by hand (`docs/install-recovery.md`
+  `docs/hardware/README.md`). It takes only a complete V2 `install.bin` (stage 0 with its version tag, the main image, loader slots A' and B',
+  the commit record, all checked): it refuses a bare loader, a bare main image and a V1 image; `write-stage0` rewrites only
+  the stage 0 page (2026-11-30). Never erase the loader slots or stage 0 by hand (`docs/install-recovery.md`
   section 6).
-- **Never erase MCU flash `0x0807D000`-`0x0807FFFF` or drive `1:`** (scope: any flashing or replacement firmware):
-  per-unit record (serial, tables), upgrade flag and calibration files live there; the stock firmware reformats `1:`
-  if mounting fails.
+- **Never erase MCU flash `0x0807D000`-`0x0807FFFF`; never touch `0x000000`-`0x6FFFFF` of the data flash** (scope:
+  any flashing or replacement firmware; owner, 2026-11-30): the per-unit record (serial, tables), upgrade flag and
+  calibration files live in the MCU pages; stock's FAT volume `1:` fills the data flash's first 7 MB, and stock
+  reformats it if mounting fails (so this unit never goes back to stock). Our raw region `0x700000`-`0x7FFFFF` of the
+  data flash is ours: the superblock, the 64 KB settings ring, one test sector (erased again after every run), and the
+  rest stays erased for later (FatFs, logs).
+  The FPGA's SPI1 flash is never addressed by any firmware.
 - **The first install of the open firmware requires a probe; later ones go over USB or BLE** (scope: install and
-  recovery work; owner, 2026-11-29). Updates, the loader's own included, are in `docs/loader-and-updates.md`. This unit
+  recovery work; owner, 2026-11-29). Settings live in the data
+  flash since C1, so a probe install no longer resets them (the internal pages it erases were only a frozen copy). Updates, the loader's own included, are in `docs/loader-and-updates.md`. This unit
   stays on OpenScopemeter (owner, 2026-11-30: never back to stock), so SWD is kept only for the first install, the
   flash backups and a stock restore; plan updates and recovery without it. Never build or publish an Owon-format
   `.upp` package: Owon's bootloader erases stock before our code runs, so no backup is possible
@@ -183,11 +201,13 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
   (`Selfcorrec`, `AUTocalibration`, `:INTernal`, ...), which it must never send; the zero step moves only the position DAC
   (`50`/`51`) and the image step only `5A`. The trims carry a tag of this unit (a hash of its calibration record, `scope_unit_tag`):
   trims with another unit's tag are never applied (`scope_ilv_foreign`). `tests/test_selfcal_hw.c` compares every setting before and after.
-- **Only the first 256 KB of flash is read without a delay: keep hot code and its constants below `0x08040000`** (scope:
-  `ld/app.ld.in`, new files; 2026-11-30): beyond it each read costs 56-4176 hclks (datasheet table 4-21), and the main
-  image starts at `0x08025000`, so only its first 108 KB is fast. The link asserts it (`_hot_end`); a file whose code runs
-  rarely or by user action goes in `COLD_FILES`, a UI file's constants in `UI_FILES`, never a loop that runs on every
-  frame, readout or USB packet. `tools/flash_zones.py build/app.map` shows what is beyond. Not measured on the scope yet.
+- **Only the first 256 KB of flash is read without a delay: keep the main image below `0x08040000`** (scope:
+  `ld/app.ld.in`, new files; 2026-11-30): beyond it each read costs 56-4176 hclks (datasheet table 4-21). Since V2 the image
+  starts at `0x0800D000`, so all of it is fast (184 KB, 24 KB to spare) and the link asserts `_image_end <= FLASH_ZERO_WAIT_END`;
+  the hot/cold order stays as headroom (`_hot_end`, asserted in the main image; the migration image, linked at `0x08025000`,
+  asserts only its benchmark's fast kernel). A file whose code runs rarely goes in `COLD_FILES`, a UI file's constants in
+  `UI_FILES`. The loaders in A' and B' run from the slow flash: `:DEBug:BENCH?` (migration image) and `oscupdate.py --rehearse`
+  measure it. `tools/flash_zones.py build/app.map` shows what is beyond. Not measured on the scope yet.
 - **Use float; double only where `docs/internals.md` "Floating point" lists it** (scope: new code; 2026-11-30): the FPU is
   single precision, so a double is a libgcc call (about 3.5 KB of soft-float code, 628 call sites). Suffix literals (`1e-3f`),
   divide instead of multiplying by an inexact constant, cast every deliberate promotion (`-Wdouble-promotion` is on). Calibration
@@ -202,6 +222,22 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
 ## Learnings
 
 Record lessons here with scope and reason; delete those whose reason no longer holds.
+
+- **Linker `.` inside an output section counts from the section's start** (scope: `ld/*.ld.in`; 2026-11-30): `. = MAX(., 0x08040100)`
+  moved the location counter 134 MB (the value is read as an offset). A section that must lie beyond an address is an
+  output section of its own with the address as its start (`.slowbench MAX(., FLASH_ZERO_WAIT_END + 0x100) : {...}`).
+  `objcopy -O binary` fills gaps between sections with 0, so stage 0 is converted with `--gap-fill 0xFF`.
+- **`tools/oslayout.py` reads `#define`s with `[ \t]+`, never `\s+`** (scope: its regex; 2026-11-30): a bare `#define GUARD` followed
+  by a line swallowed the next `#define` as its value, and `V1_STAGE0_BASE` vanished.
+- **All 60 commits since stage 0 existed build the same 1,280-byte stage 0** (scope: `tools/stage0_history.sh`, `tools/stage0_old/`;
+  2026-11-30), sha256 `6aa7100d4638...` with arm-none-eabi-gcc 15.3.1, equal to the owner's `build/stage0.bin`. A unit installed
+  with a different compiler may differ: the migration image refuses an unknown page (`stage0=unknown`), and the page has to
+  be read over SWD and added to `tools/stage0_old/`.
+- **The stage 0 window's SWD cases are countable** (scope: `tests/test_stage0_update.c`; 2026-11-30): in the commit half-word
+  (0xFFFF to 0x2000) 15 of the 32,768 torn patterns pass Owon's check without being the final word, and in the first erase
+  step 255 of 524,288 patterns of the old stack word do (the rest are a clean refusal); every cut from the end of the
+  erase to the stack word's low half is a clean refusal (the word is still erased). The documented window (about 76 ms
+  typical for the real 646 half-words, 0.94 s worst) is the whole of it.
 
 - **At 100 ns/div and faster the screen readout is 300 values, not 300 pairs** (scope: `scope_read_screen`,
   `screenfreq.c`, anything splitting the reply; 2026-11-30): `20` = 300 gives one value per column and the other
@@ -282,8 +318,9 @@ Record lessons here with scope and reason; delete those whose reason no longer h
 - **RAM is tight: check `arm-none-eabi-size` before adding buffers** (scope: all statics). The frame takes
   38.4 KB and the deep read's 8000-byte record most of the rest. Worst stack case by call graph: 1,060 B in main
   (a decode query) plus 352 B for SysTick and one peripheral IRQ (equal priorities, `IRQ_PRIO`: they no longer
-  nest; 608 B if they did), so `ld/app.ld` asserts 2 KB stays free (2026-11-30; a settings write's stack path,
-  about 600 B, stays below the decode query's). The `ram-savings` work (2026-11-30) took static RAM from 61,576
+  nest; 608 B if they did), so `ld/app.ld` asserts 2 KB stays free (2026-11-30; since C1 the settings paths through the data flash,
+  the boot copy and a save, are about 1.1 KB by the frame list (`tools/stack_depth.py` does not follow function pointers),
+  still below 2 KB with the 352 B of interrupts; keep them in frames of their own and read records in pieces). The `ram-savings` work (2026-11-30) took static RAM from 61,576
   to 55,496 B, about 7.8 KB above the reservation, with no change on screen or over SCPI: the record buffer
   also holds every long USB reply (screen header and data included), the meter's trend and the second decode
   channel's bits (ownership in `deepread.h`); screens keep a hash of the last drawn view, not a copy; SCPI
@@ -371,3 +408,14 @@ Record lessons here with scope and reason; delete those whose reason no longer h
   significant digits, a leading space on frequency and times, and times in picoseconds only in stock's us
   display range (0802E608 multiplies the shown number by 1e3/1e6/1e9 for ms/us/ns). Ours are picoseconds
   throughout, which is what Tools-Bench `hds25s.py` assumes (2026-11-29).
+
+- **A settings ring numbers its records past every header it holds, torn ones included** (scope: `settings_log.c` rings,
+  C1; found by the double-cut import test, 2026-11-30): the scan reads only the two units whose first record has the
+  highest sequence, so a new record that ties with a torn one's number (the torn header survives a cut) can fall out
+  of them and the unit boots with older settings. `tests/test_settings_log.c` `ring_torn_numbers` and the second cut in
+  `test_settings_import.c full` hold it.
+- **The data flash is probed by JEDEC `C8 40 17` and written only after a read-back of the superblock** (scope:
+  `dataflash.c`): another ID, an empty bus, a region that is not blank or not ours, or a program that does not read
+  back (block protect) leaves the internal pages in use and writes nothing; `:DEBug:DFLASH?` shows the state, the
+  status registers, the write times and the CRC-32 of the newest record in the ring and in the frozen internal copy.
+  No SPI timing is measured on the scope yet (`docs/todo.md`, C1 checks).

@@ -7,10 +7,14 @@
                           First checks what is there; --force writes even when it differs from IMAGE.
   write-app BIN:          erase the app range and write OpenScopemeter's install.bin (stage 0, loader slots A and B,
                           main image, commit record), verify it, reset. Anything else is refused.
+  write-stage0 BIN:       erase and program only the stage 0 page (0x0800C800-0x0800CFFF) from build/stage0.bin (or a
+                          page image), body first and the stack word last, verify it, reset: the way back when the
+                          migration image's rewrite of stage 0 was cut (docs/install-recovery.md section 7).
   hold-power:             with the power key held, halt the MCU and drive PA1 (power hold) high.
 
 Refuses any page outside 0x0800C800-0x0807CFFF: the Owon bootloader and the per-unit pages
-(0x0807D000-0x0807FFFF) are never written (docs/plan-open-firmware.md).
+(0x0807D000-0x0807FFFF) are never written (docs/plan-open-firmware.md). Layout V2 (src/layout.h): write-app takes
+only a V2 install.bin; the V1 constants stay (V1_*) for what must recognise an old image.
 """
 import argparse
 import hashlib
@@ -24,30 +28,41 @@ HERE = Path(__file__).resolve().parent
 OUT = HERE.parents[1] / "out" / "firmware" / "restore"
 FLASH = 0x08000000
 APP_START, APP_END = 0x0800C800, 0x0807D000  # end exclusive
-# The layout, repeated from src/layout.h (tools/check_layout.py compares them):
-# stage 0 where Owon's bootloader jumps, loader slots A and B, then the main image
+# The layout (V2), repeated from src/layout.h (tools/check_layout.py compares them): stage 0 where Owon's
+# bootloader jumps, the main image right after it, the loader slots A' and B' below the commit page
 STAGE0_BASE = 0x0800C800
 STAGE0_SIZE = 0x800
 SLOT_SIZE = 0xC000
-SLOT_A_BASE = STAGE0_BASE + STAGE0_SIZE
-SLOT_B_BASE = SLOT_A_BASE + SLOT_SIZE
+COMMIT_PAGE = 0x0807C800
+SLOT_B_BASE = COMMIT_PAGE - SLOT_SIZE
+SLOT_A_BASE = SLOT_B_BASE - SLOT_SIZE
 SLOT_IMAGE_MAX = SLOT_SIZE - 0x800
 SLOT_HEADER_OFF = SLOT_IMAGE_MAX
 LOADER_TAG_OFF = 0x100
 SLOT_MAGIC, LOADER_TAG_MAGIC, COMMIT_MAGIC = 0x4F534C53, 0x4F534C54, 0x4F53434C
-APP_BASE = SLOT_B_BASE + SLOT_SIZE
-SETTINGS_BASE = 0x0807B800
-COMMIT_PAGE = 0x0807C800
-APP_MAX = SETTINGS_BASE - APP_BASE
+APP_BASE = STAGE0_BASE + STAGE0_SIZE
+APP_MAX = SLOT_A_BASE - APP_BASE
 FLASH_END = APP_END
-# OpenScopemeter's settings live at 0x0807B800-0x0807C7FF: write-app (and selftest's default page) clear them,
-# so its stored settings go back to defaults; oscupdate.py updates leave them alone
+STAGE0_TAG_OFF = 0x7F0
+STAGE0_TAG_MAGIC = 0x4F535330
+STAGE0_VERSION = 2
+# The frozen first layout, to tell an old install.bin from a new one (src/layout_v1.h; check_layout.py compares)
+V1_STAGE0_BASE = 0x0800C800
+V1_SLOT_SIZE = 0xC000
+V1_SLOT_A_BASE = 0x0800D000
+V1_SLOT_B_BASE = 0x08019000
+V1_APP_BASE = 0x08025000
+V1_SETTINGS_BASE = 0x0807B800
+V1_COMMIT_PAGE = 0x0807C800
+V1_APP_MAX = V1_SETTINGS_BASE - V1_APP_BASE
+# V2 keeps the settings in the SPI data flash; the old internal settings pages (0x0807B800-0x0807C7FF) lie inside
+# slot B', so write-app and selftest's page below erase them: a unit that never ran C1 starts at defaults
 PAGE = 0x800
 CHUNK = 0x8000  # programmed per algorithm run; the watchdog is fed between chunks (19 s timeout)
 FMC = 0x40022000  # KEY0 +0x04, STAT0 +0x0C, CTL0 +0x10, ADDR0 +0x14
 PATTERN = [0x1234, 0x5678, 0x9ABC, 0xDEF0, 0x0F0F, 0xA55A, 0x0000, 0xFFFE]
 
-PREAMBLE = """transport select swd
+PREAMBLE_HEAD = """transport select swd
 adapter speed {speed}
 swd newdap chip cpu -enable
 dap create chip.dap -chain-position chip.cpu
@@ -59,7 +74,8 @@ init
 halt
 # FWDGT_HOLD: freeze the watchdog while halted
 mww 0xE0042004 [expr {{[lindex [read_memory 0xE0042004 32 1] 0] | 0x100}}]
-proc rd32 {{a}} {{ return [lindex [read_memory $a 32 1] 0] }}
+"""
+FMC_PROCS = """proc rd32 {{a}} {{ return [lindex [read_memory $a 32 1] 0] }}
 proc fmc_wait {{}} {{
   for {{set i 0}} {{$i < 100000}} {{incr i}} {{ if {{!([rd32 0x4002200C] & 1)}} return }}
   error "FMC busy timeout"
@@ -83,6 +99,7 @@ proc page_erase {{p}} {{
   fmc_wait; mww 0x40022010 0; fmc_check "erase [format 0x%08x $p]"
 }}
 """
+PREAMBLE = PREAMBLE_HEAD + FMC_PROCS
 
 
 def selftest_script(page: int, speed: int) -> str:
@@ -201,25 +218,58 @@ def _vectors_ok(img: bytes, base: int, length: int) -> bool:
     return 0x20000000 < sp <= 0x2000FFF0 and sp % 8 == 0 and reset & 1 and base <= reset - 1 < base + length
 
 
+def check_stage0(page: bytes) -> list[str]:
+    """Why PAGE (build/stage0.bin or a page image) is not a stage 0 of the current layout, empty if it is: vectors
+    inside its page, below its version tag, and a tag of version 2 or later."""
+    why = []
+    if not 8 <= len(page) <= STAGE0_SIZE:
+        return [f"{len(page)} bytes; a stage 0 is at most one page ({STAGE0_SIZE})"]
+    if not _vectors_ok(page, STAGE0_BASE, STAGE0_SIZE):
+        why.append("no stage 0 vectors (stack word, and an entry inside its own page)")
+    elif struct.unpack_from("<I", page, 4)[0] - 1 >= STAGE0_BASE + STAGE0_TAG_OFF:
+        why.append("the entry point lies in or past the version tag")
+    tag = struct.unpack_from("<II", page.ljust(STAGE0_SIZE, b"\xff"), STAGE0_TAG_OFF)
+    if tag[0] != STAGE0_TAG_MAGIC or tag[1] < STAGE0_VERSION:
+        why.append(f"no stage 0 version tag of {STAGE0_VERSION} at page offset {STAGE0_TAG_OFF:#x} "
+                   "(a stage 0 of the first layout?)")
+    return why
+
+
+def _slot_ok(img: bytes, base: int) -> int | None:
+    """The slot's loader version when its header, vectors, tag and CRC check out as stage 0 would judge it."""
+    magic, version, length, crc, check = struct.unpack_from("<5I", img, SLOT_HEADER_OFF)
+    ok = (magic == SLOT_MAGIC and check == ~(magic ^ version ^ length ^ crc) & 0xFFFFFFFF and version != 0
+          and LOADER_TAG_OFF + 8 <= length <= SLOT_IMAGE_MAX and _vectors_ok(img, base, length)
+          and struct.unpack_from("<II", img, LOADER_TAG_OFF) == (LOADER_TAG_MAGIC, version)
+          and zlib.crc32(img[:length]) == crc)
+    return version if ok else None
+
+
+def _is_v1_install(data: bytes) -> bool:
+    """True when DATA is a complete install image of the first layout (so the refusal can say what it is)."""
+    for base in (V1_SLOT_A_BASE, V1_SLOT_B_BASE):
+        if _slot_ok(data[base - STAGE0_BASE:base - STAGE0_BASE + V1_SLOT_SIZE], base) is None:
+            return False
+    return True
+
+
 def check_install(data: bytes) -> list[str]:
-    """Why DATA is not a complete OpenScopemeter install image (build/install.bin), empty if it is: stage 0 whose
-    entry lies in its page, at least one loader slot that stage 0 would start (header, vectors, tag, CRC), and the
-    main image with a matching commit record. Bare loaders, bare main images and old-layout images fail."""
+    """Why DATA is not a complete OpenScopemeter install image (build/install.bin, layout V2), empty if it is: stage 0
+    of version 2 or later whose entry lies in its page, at least one loader slot that stage 0 would start (header,
+    vectors, tag, CRC), and the main image with a matching commit record. Bare loaders, bare main images and
+    images of the first layout fail."""
     why = []
     if len(data) != COMMIT_PAGE + 16 - STAGE0_BASE:
         return [f"{len(data)} bytes; an install image is {COMMIT_PAGE + 16 - STAGE0_BASE} (stage 0 up to the commit record)"]
-    if not _vectors_ok(data, STAGE0_BASE, STAGE0_SIZE):
-        why.append("no stage 0 at the start (its entry must lie in its own page)")
+    if _is_v1_install(data):
+        return ["an install image of the first layout (V1): a new unit needs the V2 build, an unmigrated unit "
+                "the migration image (docs/install-recovery.md section 7)"]
+    why += [f"stage 0: {w}" for w in check_stage0(data[:STAGE0_SIZE].rstrip(b"\xff") or data[:8])]
     versions = []
     for name, base in (("A", SLOT_A_BASE), ("B", SLOT_B_BASE)):
-        img = data[base - STAGE0_BASE:base - STAGE0_BASE + SLOT_SIZE]
-        magic, version, length, crc, check = struct.unpack_from("<5I", img, SLOT_HEADER_OFF)
-        ok = (magic == SLOT_MAGIC and check == ~(magic ^ version ^ length ^ crc) & 0xFFFFFFFF and version != 0
-              and LOADER_TAG_OFF + 8 <= length <= SLOT_IMAGE_MAX and _vectors_ok(img, base, length)
-              and struct.unpack_from("<II", img, LOADER_TAG_OFF) == (LOADER_TAG_MAGIC, version)
-              and zlib.crc32(img[:length]) == crc)
-        versions.append(version if ok else None)
-        if not ok:
+        v = _slot_ok(data[base - STAGE0_BASE:base - STAGE0_BASE + SLOT_SIZE], base)
+        versions.append(v)
+        if v is None:
             why.append(f"loader slot {name} is not a valid loader slot")
     if all(v is None for v in versions):
         why.append("no valid loader slot: stage 0 would have nothing to start")
@@ -230,6 +280,53 @@ def check_install(data: bytes) -> list[str]:
             and _vectors_ok(app, APP_BASE, length) and zlib.crc32(app) == crc):
         why.append("no intact main image with a matching commit record")
     return why
+
+
+def write_stage0_script(page: bytes, speed: int, after: Path) -> str:
+    """The OpenOCD script that rewrites only the stage 0 page, as the migration image does: erase, the body from
+    offset 8 up, the reset vector, then the stack word last (low half, then high half: the commit). Power is held
+    (PA1) and the core is reset-halted first; the watchdog is frozen while halted."""
+    page = page.ljust(STAGE0_SIZE, b"\xff")
+    words = [struct.unpack_from("<H", page, o)[0] for o in range(0, STAGE0_SIZE, 2)]
+    # half-word indexes: the body from offset 8 up, the reset vector (offset 4-7), the stack word's low half, then its
+    # high half last: the commit
+    order = list(range(4, STAGE0_SIZE // 2)) + [2, 3, 0, 1]
+    body_lines = [f"mwh {STAGE0_BASE + 2 * i:#x} {words[i]:#06x}; fmc_wait" for i in order if words[i] != 0xFFFF]
+    return (SESSION.format(speed=speed) + FMC_PROCS.format() + f"""
+hold_power
+reset halt
+hold_power
+reg primask 1
+feed
+fmc_unlock
+page_erase {STAGE0_BASE:#x}
+mww 0x40022010 0x1
+""" + "\n".join(body_lines) + f"""
+mww 0x40022010 0; fmc_check program
+fmc_lock
+feed
+dump_image {{{after}}} {STAGE0_BASE:#x} {STAGE0_SIZE:#x}
+reset run
+shutdown
+""")
+
+
+def write_stage0(args) -> int:
+    page = Path(args.image).read_bytes()
+    problems = check_stage0(page)
+    if problems:
+        print(f"refused: {args.image} is not a stage 0 of the current layout: " + "; ".join(problems))
+        return 2
+    OUT.mkdir(parents=True, exist_ok=True)
+    after = OUT / "stage0_after.bin"
+    after.unlink(missing_ok=True)
+    proc = openocd(args.interface, write_stage0_script(page, args.speed, after))
+    want = page.ljust(STAGE0_SIZE, b"\xff")
+    if proc.returncode or not after.exists() or after.read_bytes() != want:
+        print("FAIL: the stage 0 page does not match the image; rerun to retry (nothing else was written)")
+        return 1
+    print(f"PASS: stage 0 page written and verified, sha256 {hashlib.sha256(want).hexdigest()}; reset")
+    return 0
 
 
 def write_app(args) -> int:
@@ -250,11 +347,14 @@ def main() -> int:
     ap.add_argument("--speed", type=int, default=500, help="SWD clock in kHz")
     sub = ap.add_subparsers(dest="cmd", required=True)
     st = sub.add_parser("selftest", help="program, verify and erase one blank page")
-    st.add_argument("--page", type=lambda s: int(s, 0), default=0x0807C000)
+    st.add_argument("--page", type=lambda s: int(s, 0), default=APP_BASE + APP_MAX - PAGE,
+                    help="a blank page; default: the last of the main image's room, below slot A'")
     ra = sub.add_parser("restore-app", help="write the app range from a full 512 KB dump")
     ra.add_argument("image")
     ra.add_argument("--force", action="store_true", help="write even if the app range differs from IMAGE")
     ra.add_argument("--no-precheck", action="store_true", help="skip the read-only check (with --force)")
+    ws = sub.add_parser("write-stage0", help="rewrite only the stage 0 page from build/stage0.bin")
+    ws.add_argument("image", help="Hardware-OpenScopemeter build/stage0.bin (or a page image)")
     sub.add_parser("hold-power", help="halt the MCU and drive PA1 (power hold) high; hold the power key first")
     wa = sub.add_parser("write-app", help="erase the app range and write OpenScopemeter's install.bin")
     wa.add_argument("image", help="Hardware-OpenScopemeter build/install.bin")
@@ -263,6 +363,8 @@ def main() -> int:
         return restore_app(args)
     if args.cmd == "write-app":
         return write_app(args)
+    if args.cmd == "write-stage0":
+        return write_stage0(args)
     if args.cmd == "hold-power":
         proc = openocd(args.interface, SESSION.format(speed=args.speed) +
                        "hold_power\necho \"PA1 high: power key can be released\"\nshutdown\n")

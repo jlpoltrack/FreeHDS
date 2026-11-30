@@ -64,7 +64,7 @@ static int load(const struct slog_flash *fl, struct record *out, const struct re
 }
 
 int main(void) {
-    const struct slog_flash fl = {mem, BASE, 2048, fake_erase, fake_program};
+    const struct slog_flash fl = {.mem = mem, .addr = BASE, .page = 2048, .erase = fake_erase, .program = fake_program};
     struct record defaults, w, r;
     memset(&defaults, 0, sizeof defaults);
     memset(defaults.core, 0x11, sizeof defaults.core);

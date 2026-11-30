@@ -22,9 +22,12 @@ def loader(slot: int, version: int = 4, size: int = 3000) -> bytes:
     return bytes(img)
 
 
-def stage0(size: int = 1200) -> bytes:
-    img = bytearray(size)
+def stage0(size: int = 1200, tag: int | None = L.STAGE0_VERSION) -> bytes:
+    """A stage 0 of SIZE bytes (at least up to its version tag at the end of the page unless it is shorter)."""
+    img = bytearray(max(size, L.STAGE0_TAG_OFF + 8) if tag else size)
     struct.pack_into("<II", img, 0, L.MAILBOX_ADDR, L.STAGE0_BASE + 0x19)
+    if tag:
+        struct.pack_into("<II", img, L.STAGE0_TAG_OFF, L.STAGE0_TAG_MAGIC, tag)
     return bytes(img)
 
 
@@ -43,8 +46,9 @@ class Layout(unittest.TestCase):
         out = fake()
         self.assertEqual(len(out), L.COMMIT_PAGE - L.STAGE0_BASE + 16)
         at = lambda addr, n: out[addr - L.STAGE0_BASE:addr - L.STAGE0_BASE + n]  # noqa: E731
-        self.assertEqual(at(L.STAGE0_BASE, 1200), stage0())
-        self.assertEqual(at(L.STAGE0_BASE + 1200, 8), b"\xff" * 8)
+        self.assertEqual(at(L.STAGE0_BASE, len(stage0())), stage0())
+        self.assertEqual(at(L.STAGE0_BASE + len(stage0()), 8), b"\xff" * 8)
+        self.assertEqual(at(L.APP_BASE + 9000, 8), b"\xff" * 8)  # the main image's room up to slot A' is FF
         for slot in (0, 1):
             base = L.SLOT_BASES[slot]
             self.assertEqual(at(base, 3000), loader(slot))
@@ -53,7 +57,8 @@ class Layout(unittest.TestCase):
             self.assertEqual(at(base + L.SLOT_HEADER_OFF + 20, L.FLASH_PAGE - 20), b"\xff" * (L.FLASH_PAGE - 20))
         self.assertEqual(at(L.APP_BASE, 9000), app())
         self.assertEqual(at(L.COMMIT_PAGE, 16), L.commit_record(app()))
-        self.assertEqual(at(L.SETTINGS_BASE, 2 * L.FLASH_PAGE), b"\xff" * (2 * L.FLASH_PAGE))  # settings: defaults
+        self.assertEqual(at(L.SLOT_A_BASE - 8, 8), b"\xff" * 8)
+        self.assertEqual(len(out), 458768)  # as in layout V1: the same bytes from stage 0 to the commit record
 
     def test_header_format(self):
         h = struct.unpack("<5I", L.slot_header(7, b"abc"))
@@ -63,13 +68,34 @@ class Layout(unittest.TestCase):
 
     def test_geometry(self):
         self.assertEqual(L.STAGE0_BASE, 0x0800C800)  # where Owon's bootloader jumps
-        self.assertEqual(L.SLOT_BASES[0], L.STAGE0_BASE + L.STAGE0_SIZE)
+        self.assertEqual(L.APP_BASE, L.STAGE0_BASE + L.STAGE0_SIZE)  # V2: the main image right after stage 0
+        self.assertEqual(L.APP_MAX, 0x57800)
+        self.assertEqual(L.SLOT_BASES, (0x08064800, 0x08070800))
+        self.assertEqual(L.SLOT_BASES[0], L.APP_BASE + L.APP_MAX)
         self.assertEqual(L.SLOT_BASES[1], L.SLOT_BASES[0] + L.SLOT_SIZE)
-        self.assertEqual(L.APP_BASE, L.SLOT_BASES[1] + L.SLOT_SIZE)
+        self.assertEqual(L.SLOT_BASES[1] + L.SLOT_SIZE, L.COMMIT_PAGE)  # slot B' ends at the commit page
         self.assertEqual(L.SLOT_HEADER_OFF + L.FLASH_PAGE, L.SLOT_SIZE)
         self.assertEqual(L.FLASH_END, 0x0807D000)  # the per-unit pages follow
-        for a in (L.STAGE0_BASE, *L.SLOT_BASES, L.APP_BASE, L.SETTINGS_BASE, L.COMMIT_PAGE):
+        for a in (L.STAGE0_BASE, *L.SLOT_BASES, L.APP_BASE, L.COMMIT_PAGE):
             self.assertEqual(a % L.FLASH_PAGE, 0)
+        self.assertFalse(hasattr(L, "SETTINGS_BASE"))  # the settings pages are gone from V2
+
+    def test_v1_constants_are_frozen(self):
+        self.assertEqual((L.V1_STAGE0_BASE, L.V1_SLOT_A_BASE, L.V1_SLOT_B_BASE, L.V1_APP_BASE, L.V1_SETTINGS_BASE,
+                          L.V1_COMMIT_PAGE, L.V1_APP_MAX),
+                         (0x0800C800, 0x0800D000, 0x08019000, 0x08025000, 0x0807B800, 0x0807C800, 0x56800))
+        # M, linked at the V1 address, ends below loader slot A' (docs/plan-layout.md 2.1)
+        self.assertEqual(L.SLOT_BASES[0] - L.V1_APP_BASE, 0x3F800)
+        self.assertEqual(L.APP_LINK_END, L.SLOT_BASES[0])
+        # the old settings pages lie inside slot B', and the commit page is shared
+        self.assertTrue(L.SLOT_BASES[1] <= L.V1_SETTINGS_BASE < L.SLOT_BASES[1] + L.SLOT_SIZE)
+        self.assertTrue(L.V1_SETTINGS_BASE + 2 * L.FLASH_PAGE <= L.SLOT_BASES[1] + L.SLOT_SIZE)
+        self.assertEqual(L.V1_COMMIT_PAGE, L.COMMIT_PAGE)
+
+    def test_stage0_tag(self):
+        self.assertEqual(L.stage0_tag(stage0()), L.STAGE0_VERSION)
+        self.assertEqual(L.stage0_tag(stage0(tag=None)), 1)  # the first build has no tag: version 1
+        self.assertEqual(L.STAGE0_TAG_OFF + 8, 0x7F8)
 
     def test_refusals(self):
         bad = [
@@ -78,6 +104,8 @@ class Layout(unittest.TestCase):
             (stage0(), loader(0, size=L.SLOT_IMAGE_MAX + 2), loader(1), app()),
             (b"\x00" * 100, loader(0), loader(1), app()),          # stage 0 without vectors
             (stage0(L.STAGE0_SIZE + 2), loader(0), loader(1), app()),
+            (stage0(tag=None), loader(0), loader(1), app()),       # a stage 0 without its version tag (V1's)
+            (stage0(tag=1), loader(0), loader(1), app()),
             (stage0(), loader(0), loader(1), app()[:7]),
             (stage0(), loader(0), loader(1), app(L.APP_MAX + 2)),
         ]
@@ -93,7 +121,7 @@ class Layout(unittest.TestCase):
             mkinstall.build(stage0(), bytes(main_as_loader), loader(1), app())
 
     def test_sizes_at_the_limits(self):
-        mkinstall.build(stage0(L.STAGE0_SIZE), loader(0, size=L.SLOT_IMAGE_MAX), loader(1, size=L.SLOT_IMAGE_MAX),
+        mkinstall.build(stage0(L.STAGE0_TAG_OFF + 8), loader(0, size=L.SLOT_IMAGE_MAX), loader(1, size=L.SLOT_IMAGE_MAX),
                         app(L.APP_MAX))
 
 

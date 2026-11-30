@@ -145,6 +145,9 @@ In `out/firmware/` (git-ignored: Owon's firmware stays out of git). Firmware rep
 - Data flash (SPI0, CS PA4): JEDEC `C8 40 17`, GigaDevice 64 Mbit (the firmware analysis expected Macronix
   `C2 20 17`). 1743 of 2048 4 KB blocks blank; FAT entries include `TABLE.BIN` (*likely* calibration) and
   `WPSETT~1.DAT`.
+- **Our region** (C1, 2026-11-30): `0x700000`-`0x7FFFFF` of this chip is ours (superblock `0x700000`, settings ring
+  `0x701000`-`0x710FFF`, the rest reserved and erased); `0x000000`-`0x6FFFFF` is stock's FAT volume and is never written.
+  `:DEBug:DFLASH?` shows the chip's state. SPI0 runs at PCLK2/8 (15 MHz with 120 MHz).
 - FPGA flash (SPI1, CS PB12, the "GD" part beside U3): JEDEC `C8 40 15`, GigaDevice 16 Mbit. Read with the FPGA
   running, as the stock app does: the tool sets PB12-15 up and restores them. Bitstream at offset `0x20` after
   `FF` padding: sync `CC 55 AA 33`, then `F0 00 00 06 00 01 4C 35` (the FPGA's IDCODE), ending at `0xB5425`

@@ -27,7 +27,7 @@ static int erases, bad_writes;
 static void (*erase_hook)(void);  // runs at each erase, where the real CPU stalls up to 800 ms
 
 static bool writable(uint32_t addr, size_t n) {  // FLASH_FOR_LOADER's ranges
-    return (addr >= APP_BASE && addr + n <= SETTINGS_BASE) || (addr >= COMMIT_PAGE && addr + n <= FAKE_END);
+    return (addr >= APP_BASE && addr + n <= SLOT_A_BASE) || (addr >= COMMIT_PAGE && addr + n <= FAKE_END);
 }
 
 bool flash_erase_page(uint32_t addr) {
@@ -462,6 +462,83 @@ static void test_window(void) {
     }
 }
 
+// --- :LOADer:LAYout? and the rehearsal (the migration image's mailbox LOAT: every check as real, no flash touched) ---
+
+static void send_image(const uint8_t *img, size_t n) {  // the acknowledged one-line-at-a-time form
+    char want[16];
+    for (uint32_t off = 0; off < n;) {
+        size_t k = n - off < 112 ? n - off : 112;
+        snprintf(want, sizeof want, "%lu", (unsigned long)(off + k));
+        CHECK(replies(data_line(img, off, k, true), want));
+        off += (uint32_t)k;
+    }
+}
+
+static void test_layout_and_rehearsal(void) {
+    CHECK(replies(":LOADer:LAYout?", "0800D000,358400,2,0"));  // V2: the image at 0x0800D000, up to slot A'
+    static uint8_t before[sizeof mem];
+    size_t n = 60001;
+    uint8_t *img = make_image(n);
+    update_set_dry_run(true);
+    CHECK(update_dry_run() && replies(":LOADer:LAYout?", "0800D000,358400,2,1"));
+    // a good image: counted and checked as real, nothing erased or programmed, the commit page as it was
+    memset(mem, 0xFF, sizeof mem);
+    memcpy(before, mem, sizeof mem);
+    int e0 = erases;
+    begin(img, n);
+    send_image(img, n);
+    CHECK(replies(":LOADer:END?", "OK"));
+    CHECK(replies(":LOADer:STATus?", "DONE,60001,60001,\"rehearsal done, nothing written\""));
+    CHECK(memcmp(before, mem, sizeof mem) == 0 && erases == e0 && bad_writes == 0);
+    CHECK(run(":LOADer:RUN") == NULL && !update_run_requested());  // nothing to start
+    CHECK(replies(":LOADer:STATus?", "FAILED,60001,60001,\"rehearsal: nothing to start\""));
+    while (scpi_error_pop()) {
+    }
+    // the same through the windowed form
+    begin(img, n);
+    char want[16];
+    for (uint32_t off = 0; off < n;) {  // PUT lines, a PUT? at the end of each 4 KB
+        uint32_t end = off + 4096 < n ? off + 4096 : (uint32_t)n;
+        for (uint32_t o = off; o < end; o += 171) {
+            size_t k = end - o < 171 ? end - o : 171;
+            run(put_line(img, o, k, o + 171 >= end));
+        }
+        off = end;
+        snprintf(want, sizeof want, "%lu", (unsigned long)off);
+        CHECK(strcmp(reply, want) == 0);
+    }
+    CHECK(replies(":LOADer:END?", "OK") && memcmp(before, mem, sizeof mem) == 0);
+    // a wrong CRC, and an image linked at the V1 address, are refused as for a real update
+    uint8_t *bad = make_image(n);
+    bad[30000] ^= 1;
+    char cmd[64];
+    snprintf(cmd, sizeof cmd, ":LOADer:BEGin %zu,%08X", n, (unsigned)crc32(0, img, n));
+    CHECK(run(cmd) == NULL);
+    send_image(bad, n);
+    CHECK(replies(":LOADer:END?", "error"));
+    CHECK(replies(":LOADer:STATus?", "FAILED,60001,60001,\"CRC mismatch (rehearsal)\""));
+    uint8_t *v1 = make_image(n);
+    uint32_t reset = 0x08025000U + 0x101U;  // the migration image's own link address
+    memcpy(v1 + 4, &reset, 4);
+    snprintf(cmd, sizeof cmd, ":LOADer:BEGin %zu,%08X", n, (unsigned)crc32(0, v1, n));
+    CHECK(run(cmd) == NULL);
+    send_image(v1, n);
+    CHECK(replies(":LOADer:END?", "error"));
+    CHECK(replies(":LOADer:STATus?", "FAILED,60001,60001,\"not an image linked at APP_BASE\""));
+    CHECK(memcmp(before, mem, sizeof mem) == 0);  // still nothing written
+    while (scpi_error_pop()) {
+    }
+    update_set_dry_run(false);
+    CHECK(replies(":LOADer:LAYout?", "0800D000,358400,2,0"));
+    // and out of the rehearsal an update writes as before
+    begin(img, n);
+    send_image(img, n);
+    CHECK(replies(":LOADer:END?", "OK") && committed(img, n));
+    free(img);
+    free(bad);
+    free(v1);
+}
+
 int main(void) {
     memset(mem, 0xFF, sizeof mem);
     scpi_init("SER", "loader test");
@@ -478,6 +555,7 @@ int main(void) {
     test_b64();
     test_put_no_erase();
     test_window();
+    test_layout_and_rehearsal();
     printf("%s\n", fails ? "update: FAILED" : "update: OK");
     return fails != 0;
 }

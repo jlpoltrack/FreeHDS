@@ -9,7 +9,9 @@
 
 // The loader: the main image's pages and the commit page; never a loader slot, so it can't rewrite itself
 bool flash_policy_loader(uint32_t addr, size_t n);
-// The main image: the settings pages, and the one loader slot named by SLOT (0 A, 1 B; -1 none: settings only)
+// The main image: the one loader slot named by SLOT (0 A, 1 B; -1 none: nothing)
 bool flash_policy_app(uint32_t addr, size_t n, int slot);
+// The migration image only, and only inside stage0_update.c's window: the stage 0 page (docs/plan-layout.md 4.2)
+bool flash_policy_stage0(uint32_t addr, size_t n);
 
 #endif

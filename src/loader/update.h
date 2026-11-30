@@ -14,12 +14,14 @@
 #define UPDATE_PUT_MAX 171U   // bytes per :LOADer:PUT line (228 base64 characters; the line is 254 with its CRC)
 #define UPDATE_WINDOW 8192U   // RAM for bytes received but not yet programmed (a multiple of FLASH_PAGE)
 
-// Registers :LOADer:BEGin, :DATA, :DATA?, :PUT, :PUT?, :WINdow?, :END?, :RUN and :STATus?; reason: why the
+// Registers :LOADer:BEGin, :DATA, :DATA?, :PUT, :PUT?, :WINdow?, :LAYout?, :END?, :RUN and :STATus?; reason: why the
 // loader stayed.
 void update_register(const char *reason);
 bool update_image_ok(const char **why);  // committed, plausible vectors, CRC over the flash matches
 bool update_receiving(void);             // between BEGin and END?
 bool update_run_requested(void);         // :LOADer:RUN accepted
+void update_set_dry_run(bool on);        // a rehearsal: every check and count as real, no flash erased or programmed
+bool update_dry_run(void);
 
 // For the loader's screen
 enum update_state { UPDATE_IDLE, UPDATE_RECEIVING, UPDATE_DONE, UPDATE_FAILED };

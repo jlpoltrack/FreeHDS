@@ -1,0 +1,14 @@
+// Which data-flash addresses the main image may write (docs/plan-layout.md 5.1): the superblock sector, the settings
+// ring and the one test sector of :DEBug:DFLASH:ETEST, nothing else. Stock's FAT volume (0x000000-0x6FFFFF) and the reserved rest of our region are never written, and
+// there is no chip or block erase in the code. Hardware-free so tests can walk every sector; dataflash.c applies it.
+#ifndef DATAFLASH_POLICY_H
+#define DATAFLASH_POLICY_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+bool dataflash_policy_write(uint32_t addr, size_t n);  // a program of N bytes at ADDR (N > 0)
+bool dataflash_policy_erase(uint32_t addr);            // a 4 KB sector erase starting at ADDR
+
+#endif

@@ -159,6 +159,29 @@ target_link_options(test_settings_log PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_settings_log PROPERTIES C_STANDARD 11)
 add_test(NAME settings_log COMMAND test_settings_log)
 
+# The data flash: driver and write policy on a fake GD25Q64E (fake_dataflash.h: page and sector rules, busy time, power
+# cuts that tear the op in progress), the settings ring over it, and the first boot's import of the internal pages.
+# The "full" runs add the scatter tear model with more seeds and a second cut in the reboot.
+add_executable(test_dataflash test_dataflash.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c)
+add_executable(test_dataflash_store test_dataflash_store.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c
+  ../src/crc32.c)
+add_executable(test_settings_import test_settings_import.c ../src/settings_import.c ../src/dflash_report.c ../src/dataflash.c
+  ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c)
+add_executable(test_dflash_etest test_dflash_etest.c ../src/dflash_etest.c ../src/dataflash.c ../src/dataflash_policy.c
+  ../src/settings_log.c ../src/crc32.c)
+foreach(t dataflash dataflash_store settings_import dflash_etest)
+  target_include_directories(test_${t} PRIVATE ../src)
+  target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
+  target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
+  set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
+endforeach()
+add_test(NAME dataflash COMMAND test_dataflash)
+add_test(NAME dataflash_store COMMAND test_dataflash_store)
+add_test(NAME dataflash_store_full COMMAND test_dataflash_store full)
+add_test(NAME dflash_etest COMMAND test_dflash_etest)
+add_test(NAME settings_import COMMAND test_settings_import)
+add_test(NAME settings_import_full COMMAND test_settings_import full)
+
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # The loader slots: stage 0's choice, the main image's slot writer with a power cut at every step, the flash ranges
@@ -183,7 +206,13 @@ endforeach()
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c ${CMAKE_CURRENT_BINARY_DIR}/fake_b.bin
   COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/make_fake_blobs.py ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c
     ${CMAKE_CURRENT_BINARY_DIR}/fake_b.bin
-  DEPENDS make_fake_blobs.py ../tools/mkslots.py ../tools/oslayout.py ../src/layout.h)
+  DEPENDS make_fake_blobs.py ../tools/mkslots.py ../tools/oslayout.py ../src/layout.h ../src/layout_v1.h)
+add_custom_target(fake_blobs_gen DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c ${CMAKE_CURRENT_BINARY_DIR}/fake_b.bin)
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c
+  COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/make_fake_stage0.py ${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c
+  DEPENDS make_fake_stage0.py ../tools/mkstage0.py ../tools/oslayout.py ../src/layout.h ../src/layout_v1.h)
+add_custom_target(fake_stage0_gen DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c)
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c ${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c PROPERTIES GENERATED TRUE)
 add_executable(test_loader_mgr test_loader_mgr.c ../src/loader_mgr.c ../src/loader_update.c ../src/slots.c
   ../src/flash_policy.c ../src/crc32.c ../src/scpi.c ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c)
 target_include_directories(test_loader_mgr PRIVATE ../src)
@@ -191,7 +220,33 @@ target_compile_definitions(test_loader_mgr PRIVATE FAKE_B_BIN="${CMAKE_CURRENT_B
 target_compile_options(test_loader_mgr PRIVATE ${HOST_FLAGS})
 target_link_options(test_loader_mgr PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_loader_mgr PROPERTIES C_STANDARD 11)
+add_dependencies(test_loader_mgr fake_blobs_gen)
 add_test(NAME loader_mgr COMMAND test_loader_mgr)
+
+# The migration image (docs/plan-layout.md 3, 4): stage0_update.c's classification, refusals, window order, retries,
+# restore and a power cut at every step (boot_sim.h: what the unit does after each); then migrate.c and the whole flow
+add_executable(test_stage0_update test_stage0_update.c ../src/migrate/stage0_update.c ../src/slots.c ../src/slots_v1.c
+  ../src/crc32.c ../src/flash_policy.c)
+target_include_directories(test_stage0_update PRIVATE ../src)
+target_compile_options(test_stage0_update PRIVATE ${HOST_FLAGS})
+target_link_options(test_stage0_update PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_stage0_update PROPERTIES C_STANDARD 11)
+add_test(NAME stage0_update COMMAND test_stage0_update)
+
+set(MIGRATE_SOURCES ../src/migrate/migrate.c ../src/migrate/stage0_update.c ../src/loader_mgr.c ../src/loader_update.c
+  ../src/slots.c ../src/slots_v1.c ../src/flash_policy.c ../src/crc32.c ../src/scpi.c ../src/dataflash.c
+  ../src/dataflash_policy.c ../src/settings_import.c ../src/settings_log.c ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c
+  ${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c)
+foreach(t migrate migration_flow)
+  add_executable(test_${t} test_${t}.c ${MIGRATE_SOURCES})
+  add_dependencies(test_${t} fake_blobs_gen fake_stage0_gen)
+  target_include_directories(test_${t} PRIVATE ../src)
+  target_compile_definitions(test_${t} PRIVATE MIGRATE_FROM_V1 MIGRATE_HOST_TEST)
+  target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
+  target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
+  set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
+  add_test(NAME ${t} COMMAND test_${t})
+endforeach()
 
 # mkinstall.py's image, read back by slots.c
 add_executable(test_install_image test_install_image.c ../src/slots.c ../src/crc32.c)
@@ -211,6 +266,14 @@ set_tests_properties(install_image PROPERTIES FIXTURES_REQUIRED fake_install)
 set(BENCH_TOOLS ${CMAKE_CURRENT_SOURCE_DIR}/../../Tools-Bench/hds25s/tools CACHE PATH "Tools-Bench hds25s/tools (oscupdate.py)")
 add_test(NAME layout COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_layout.py --bench ${BENCH_TOOLS})
 set_tests_properties(layout PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(test_layout_c test_layout.c)
+target_include_directories(test_layout_c PRIVATE ../src)
+target_compile_options(test_layout_c PRIVATE ${HOST_FLAGS})
+target_link_options(test_layout_c PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_layout_c PROPERTIES C_STANDARD 11)
+add_test(NAME layout_relations COMMAND test_layout_c)
+add_test(NAME mkstage0 COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_mkstage0.py)
 
 # mcuflash.py's check of what write-app may flash (synthetic images, no probe)
 add_test(NAME mcuflash COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_mcuflash.py)
@@ -339,7 +402,7 @@ add_test(NAME ctrfilter COMMAND test_ctrfilter)
 
 # Label "full": slow, or needing the unit's flash dump or Tools-Bench. CI runs `ctest -LE full`;
 # tools/release_check.sh runs everything before a release (owner, 2026-11-30).
-set(FULL_TESTS cal layout selfcal_hw loader_update)
+set(FULL_TESTS cal layout selfcal_hw loader_update dataflash_store_full settings_import_full migration_flow stage0_update)
 foreach(i 0 1 2 3 4 5 levels)
   list(APPEND FULL_TESTS scope_vdiv_${i})
 endforeach()

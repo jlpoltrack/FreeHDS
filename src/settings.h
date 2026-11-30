@@ -1,9 +1,10 @@
-// Settings that survive power-off (docs/user-guide.md "Settings kept over power-off"): collected from the
-// modules, kept in the record log of settings_log.c on the two pages at SETTINGS_BASE, and applied at boot.
+// Settings that survive power-off (docs/user-guide.md "Settings kept over power-off"), kept in settings_log.c's log:
+// the data flash's ring (none without the chip in layout V2; the migration image falls back to the V1 pages, read-only). Collected from the modules, applied at boot.
 #ifndef SETTINGS_H
 #define SETTINGS_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "modes.h"
@@ -16,6 +17,13 @@ enum app_mode settings_init(enum app_mode boot);
 void settings_poll(uint32_t now, bool quiet);
 void settings_flush(void);     // before power-off: writes a pending change now
 void settings_defaults(void);  // System > Restore defaults: applies the boot defaults and stores them at once
+
+// :DEBug:DFLASH? text into BUF (512 bytes or more, dflash_report.h): the data flash's state, write times, where the settings live
+size_t settings_dflash_report(char *buf, size_t cap);
+
+// The settings sit in the data flash's ring (so the V1 internal pages hold nothing that is not also there): the
+// migration image's gate before it writes over those pages
+bool settings_import_done(void);
 
 #define SETTINGS_SAVE_MS 3000U
 

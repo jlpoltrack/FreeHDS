@@ -1,6 +1,7 @@
-// Stage 0, the page Owon's bootloader jumps to (docs/loader-and-updates.md). It is never updated: no USB, no
-// flash writes, no peripherals beyond the power hold. It picks the loader slot to start (slots.c), else the main image.
-// Mailbox and RAM above the stack are left alone for whoever it starts.
+// Stage 0, the page Owon's bootloader jumps to (docs/loader-and-updates.md). Changed only with a layout change (once
+// by the migration image, else over SWD): no USB, no flash writes, no peripherals beyond the power hold. It picks the
+// loader slot to start (slots.c), else the main image. Mailbox and RAM above the stack are left alone for whoever
+// it starts.
 #include <stdint.h>
 
 #include "gd32f303.h"
@@ -11,6 +12,9 @@ extern uint32_t _estack;
 void stage0_reset(void);
 
 __attribute__((section(".vectors"), used)) static const void *const vectors[2] = {&_estack, stage0_reset};
+
+// Read by the migration image (stage0_update.c) and the tools: the page's version, 1 for the first build without it
+const struct stage0_tag stage0_tag __attribute__((section(".stage0_tag"), used)) = {STAGE0_TAG_MAGIC, STAGE0_VERSION};
 
 static void feed(void) { FWDGT_CTL = FWDGT_KEY_RELOAD; }
 

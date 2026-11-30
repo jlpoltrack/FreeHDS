@@ -29,6 +29,10 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
    setup, which pulses nothing (stock's boot does not either), so a relay left the other way would show here.
 5. **Battery off USB** at low charge, for linearity below 3.9 V and the thresholds in `powermgr.h` (a run-down log over
    BLE with Tools-Bench `hds25s/tools/battlog.py` is the way). After a power cycle the icon should show a value.
+   **PB0 never went high at full charge** (2026-11-30: cell 4.19-4.21 V on the meter for over an hour, PB0 still low, ADC still
+   about 70 mV above the cell): likely the running scope's own draw keeps the charger out of termination, or PB0 means
+   "USB present". Identify the charger IC (photo near the USB socket or the cell connector) and watch PB0 with the load low.
+   Effect today: the bolt stays on USB, and the -90 mV correction reads about 20 mV low near full.
 6. **The power key during an update:** whether holding it can cut power in hardware (the loader ignores it then).
 7. **The loader screen:** the backlight and panel coming up after F1 at power-on (not yet seen); the hardware test plan
    in `install-recovery.md` section 6, steps 3-8.
@@ -50,7 +54,8 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
     resolution against a slow warm-up (does the 3 s filter show 0.01 degC changes, and does the latched junction keep
     the trend flat while the board warms). Not done: VREFINT (ch17) to correct the sensor for VDDA, a thermocouple
     zero (shorted leads), type N/R/S/B. °F is built (Right key, `:DMM:TEMPerature:UNIT`): check its screen and the REL delta (x1.8).
-12. **Flash zones** (built 2026-11-30 from the manual, `internals.md` "Flash speed"; not measured): after a power cycle the
+12. **Flash zones** (built 2026-11-30 from the manual, `internals.md` "Flash speed"; not measured; since V2 the whole image is in the fast
+    area, so this checks the loaders instead: item 18): after a power cycle the
     log's `ui: draw N us` should be lower than before (6.5-8.8 ms in the earlier logs; `flush` stays 3.2 ms), and
     `status.loops` per second no worse. Optional: set `0x4002103C` bit 7 over SWD (`CEE`, untested, undocumented; read
     first, write only that bit) and compare `ui: draw` after a re-boot of the screen; clear it again if anything looks off.
@@ -69,6 +74,17 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
     replaces the held one after a second; a drift of a few mV (inside 10 counts) does not; Back clears Min/Max/Avg; Play (tap) lets go;
     held again turns it off. Check `:DMM:HOLD:AUTO?` over USB and, in resistance, a resistor then the open leads. Judge whether 3 counts is steady enough on this
     meter's noise (`METER_AH_STABLE_COUNTS`) and 1 s long enough (`METER_AH_STABLE_MS`).
+17. **C1: settings in the data flash: done** (2026-11-30, on the scope): JEDEC C84017 at 15 MHz, the record came across
+    byte for byte (`ring=` and `internal=` equal), trims, MCU offset and unit tag unchanged, a change kept over a reboot,
+    85 saves with no error (program about 0.1 ms). Left: H7 (a power cut during a save) is host-tested only.
+
+18. **C2: layout V2 and the migration: done** (2026-11-30, all over BLE on the cell at 4.04 V): the data-flash erase
+    15-31 ms (`dflash-etest` verify ok; its `loop=stalled` was a 15.6 ms gap, one UI frame, shorter than the 31 ms
+    erase, so the loop kept running: read the verdict against `erase_us`); slow flash about 2-4x the zero-wait area
+    (a word read about 19 cycles more), slot scan 10.2 ms (V1: 7.8); the V7 loader rehearsed from A' at 6.8 kB/s; stage 0
+    rewritten, N installed, slots 7/7, settings ring unchanged, trims kept, draw 6.6 ms. Left: a power cycle and F1/F2 at
+    power-on in the new layout; then delete `src/migrate/`, `layout_v1.h`'s users and the import (`plan-layout.md`
+    section 6) and tag `layout-v1-migration`.
 
 ## Open, without the owner (Gen Out on CH1, USB, SWD)
 

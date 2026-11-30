@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks that nothing repeats the flash layout out of step with src/layout.h: the linker scripts take it from the
 header (no addresses of their own), and tools/re/mcuflash.py and Tools-Bench's oscupdate.py (the only other
-copies) agree on every constant they share by name. Exit 77 when Tools-Bench isn't beside this repo (ctest: skipped).
+copies) agree on every constant they share by name: the V2 layout of layout.h, and the frozen first layout's V1_*
+names of layout_v1.h. Exit 77 when Tools-Bench isn't beside this repo (ctest: skipped).
 
     tools/check_layout.py [--bench ../Tools-Bench/hds25s/tools]
 """
@@ -40,7 +41,7 @@ def main() -> int:
     ap.add_argument("--bench", type=Path, default=ROOT.parent / "Tools-Bench" / "hds25s" / "tools")
     args = ap.parse_args()
     bad = 0
-    layout = {k: v for k, v in L.parse().items() if k.isupper()}
+    layout = {k: v for k, v in {**L.parse(), **L.parse(L.LAYOUT_V1_H)}.items() if k.isupper()}
     for name in ("app", "loader", "stage0"):
         text = (ROOT / "ld" / f"{name}.ld.in").read_text()
         code = re.sub(r"/\*.*?\*/", "", text, flags=re.S)

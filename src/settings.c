@@ -4,7 +4,9 @@
 #include <string.h>
 
 #include "board.h"
+#include "dataflash.h"
 #include "decode_scpi.h"
+#include "dflash_report.h"
 #include "flash.h"
 #include "gd32f303.h"
 #include "gen.h"
@@ -19,14 +21,17 @@
 #include "scope.h"
 #include "scope_ui.h"
 #include "scpi.h"
+#include "settings_import.h"
 #include "settings_level.h"
 #include "settings_log.h"
+#include "spi_hw.h"
 #include "tcmeter.h"
 
 #define VERSION 1           // change it whenever struct settings changes: older records then give defaults
 #define CHECK_MS 250U       // compare with the stored copy this often
 #define QUIET_MS 1000U      // no command line over USB or USART0 for this long before a write
 #define RETRY_MS 60000U     // after a failed write
+#define BUSY_MAX_MS 3000U   // a ring save still waiting on an erase after this long has failed
 
 // Laid out without padding, so two copies compare with memcmp
 struct settings {
@@ -58,16 +63,25 @@ _Static_assert(sizeof(struct settings) == 128, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
 
 static struct settings defaults, stored, seen;
-static uint32_t changed_at, last_check, retry_at, lines_seen, lines_at;
+static uint32_t changed_at, last_check, retry_at, lines_seen, lines_at, busy_since;
 
-static bool erase(uint32_t addr) {  // up to 800 ms with the CPU stalled (one flash bank): feed around it
+#ifdef SETTINGS_IMPORT_V1
+// The migration image only: the V1 internal pages, the settings' home before C1, now a frozen copy. The flash policy
+// has no write range there (they lie inside loader slot B' in layout V2), so this log is read, never written.
+static bool erase(uint32_t addr) {
     board_watchdog_feed();
     bool ok = flash_erase_page(addr);
     board_watchdog_feed();
     return ok;
 }
-
-static const struct slog_flash fl = {(const uint8_t *)SETTINGS_BASE, SETTINGS_BASE, FLASH_PAGE, erase, flash_program};
+static const struct slog_flash fl_int = {.mem = (const uint8_t *)V1_SETTINGS_BASE, .addr = V1_SETTINGS_BASE,
+                                         .page = FLASH_PAGE, .erase = erase, .program = flash_program};
+#define FL_INT (&fl_int)
+#else
+#define FL_INT NULL  // layout V2: no internal copy
+#endif
+static const struct slog_flash *fl = FL_INT;  // the log in use: the data flash's ring (NULL: nothing is kept)
+static struct settings_store store;
 
 static void collect(struct settings *s) {
     struct scope_info si;
@@ -196,27 +210,53 @@ static void apply(const struct settings *s) {
     meter_ui_set_trend_span(s->trend_span);
 }
 
-static void save(const struct settings *s, uint32_t now) {
-    bool erases = slog_write_erases(&fl, sizeof *s);
+// True when the save is over (written or failed); false when it waits on a running erase (ring only, never with WAIT)
+static bool save(const struct settings *s, uint32_t now, bool wait) {
+    if (!fl) {  // no data flash: the settings are not kept; count it as saved so nothing is retried
+        stored = *s;
+        return true;
+    }
+    bool ring = settings_store_is_ring(store.src);
+    bool erases = !ring && slog_write_erases(fl, sizeof *s);
     uint32_t c0 = DWT->CYCCNT;  // counts on through the flash stall, unlike the SysTick
-    bool ok = slog_write(&fl, VERSION, s, sizeof *s);
+    enum slog_result r;
+    if (ring && !wait) r = slog_try_write(fl, VERSION, s, sizeof *s);
+    else r = slog_write(fl, VERSION, s, sizeof *s) ? SLOG_OK : SLOG_FAILED;
+    if (r == SLOG_BUSY) {
+        if (!busy_since) busy_since = now | 1U;
+        if (now - busy_since < BUSY_MAX_MS) return false;
+        r = SLOG_FAILED;
+    }
+    busy_since = 0;
     uint32_t us = (DWT->CYCCNT - c0) / (rcu_ck_sys() / 1000000U);
-    log_printf("settings: %s, %s, %lu us", ok ? "saved" : "save FAILED", erases ? "page change" : "appended",
-               (unsigned long)us);
-    if (ok) stored = *s;
+    log_printf("settings: %s %s%s, %lu us", r == SLOG_OK ? "saved to" : "save FAILED to", ring ? "data flash" : "internal",
+               erases ? " (page change)" : "", (unsigned long)us);
+    if (r == SLOG_OK) stored = *s;
     else retry_at = now + RETRY_MS;
+    return true;
 }
 
-enum app_mode settings_init(enum app_mode boot) {
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;  // the cycle counter for save()'s timing
-    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+// The data flash and which log the settings come from (a frame of its own: the boot stack stays short)
+static __attribute__((noinline)) void open_store(void) {
+    spi_hw_init();
+    df_init(&spi_hw_bus);
+    enum df_state dfs = df_open();
+    const struct df_info *di = df_info();
+    log_printf("data flash: %s, jedec %02X%02X%02X, status %02X %02X, sck %lu Hz", df_state_name(dfs), di->jedec[0],
+               di->jedec[1], di->jedec[2], di->sr1, di->sr2, (unsigned long)spi_hw_hz());
+    settings_pick_store(dfs == DF_READY ? df_ring() : NULL, FL_INT, &store);
+    fl = store.log;
+    log_printf("settings: from the %s", settings_store_text(store.src));
+}
+
+static __attribute__((noinline)) enum app_mode load_settings(enum app_mode boot) {
     collect(&defaults);  // the modules' boot state
     defaults.boot_mode = (uint8_t)boot;
     defaults.meter_func = METER_DCV;
     struct settings s;
     uint8_t raw[SLOG_MAX];
     uint16_t len = 0;
-    int taken = slog_read_any(&fl, VERSION, raw, sizeof raw, &len)
+    int taken = fl && slog_read_any(fl, VERSION, raw, sizeof raw, &len)
                     ? slog_merge(&s, &defaults, sizeof s, blocks, (int)(sizeof blocks / sizeof blocks[0]), raw, len)
                     : -1;
     if (taken > 0) {
@@ -241,7 +281,15 @@ enum app_mode settings_init(enum app_mode boot) {
     return (enum app_mode)stored.boot_mode;
 }
 
+enum app_mode settings_init(enum app_mode boot) {
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;  // the cycle counter for save()'s timing
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    open_store();
+    return load_settings(boot);
+}
+
 void settings_poll(uint32_t now, bool quiet) {
+    if (settings_store_is_ring(store.src)) df_busy();  // sees an erase end at once: DFLASH? shows its time
     uint32_t lines = scpi_lines() + uart_scpi_lines();
     if (lines != lines_seen) {
         lines_seen = lines;
@@ -259,13 +307,13 @@ void settings_poll(uint32_t now, bool quiet) {
         now - lines_at < QUIET_MS || (int32_t)(now - retry_at) < 0) {
         return;
     }
-    save(&cur, now);
+    save(&cur, now, false);
 }
 
 void settings_flush(void) {
     struct settings cur;
     collect(&cur);
-    if (memcmp(&cur, &stored, sizeof cur)) save(&cur, board_millis());
+    if (memcmp(&cur, &stored, sizeof cur)) save(&cur, board_millis(), true);
 }
 
 void settings_defaults(void) {
@@ -276,6 +324,12 @@ void settings_defaults(void) {
     struct settings cur;
     collect(&cur);
     log_printf("settings: defaults restored");
-    save(&cur, board_millis());
+    save(&cur, board_millis(), true);
     seen = cur;
 }
+
+size_t settings_dflash_report(char *buf, size_t cap) {
+    return dflash_report(buf, cap, settings_store_text(store.src), FL_INT, spi_hw_hz());
+}
+
+bool settings_import_done(void) { return settings_store_import_done(store.src); }

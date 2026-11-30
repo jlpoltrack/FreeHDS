@@ -8,12 +8,14 @@ import zlib
 from pathlib import Path
 
 LAYOUT_H = Path(__file__).resolve().parent.parent / "src" / "layout.h"
+LAYOUT_V1_H = LAYOUT_H.with_name("layout_v1.h")  # the frozen first layout: V1_* names
 
 
 def parse(path: Path = LAYOUT_H) -> dict:
-    """Every object-like #define that evaluates to an integer, with UL(x) as x and earlier names substituted."""
+    """Every object-like #define that evaluates to an integer, with UL(x) as x and earlier names substituted. Where a
+    name is defined twice (under #ifdef) the first definition counts: layout.h lists V2 before its LAYOUT_V1 copy."""
     defs = {}
-    for m in re.finditer(r"^#define\s+(\w+)\s+(.+?)\s*(?://.*)?$", path.read_text(), re.M):
+    for m in re.finditer(r"^#define[ \t]+(\w+)[ \t]+(.+?)[ \t]*(?://.*)?$", path.read_text(), re.M):
         defs.setdefault(m.group(1), m.group(2))
     values: dict = {}
     for _ in range(len(defs)):  # repeat until the dependencies resolve
@@ -30,6 +32,7 @@ def parse(path: Path = LAYOUT_H) -> dict:
 
 
 _L = parse()
+_L.update(parse(LAYOUT_V1_H))
 globals().update({k: v for k, v in _L.items() if k.isupper()})
 
 LOADER_VERSION = _L["LOADER_VERSION_DEFAULT"]
@@ -74,6 +77,15 @@ def slot_page(image: bytes, slot: int) -> bytes:
     version = check_loader(image, slot, f"slot {'AB'[slot]} loader")
     out = image + b"\xff" * (_L["SLOT_HEADER_OFF"] - len(image)) + slot_header(version, image)
     return out + b"\xff" * (_L["SLOT_SIZE"] - len(out))
+
+
+def stage0_tag(page: bytes) -> int:
+    """The stage 0 version from its tag at STAGE0_TAG_OFF; 1 for a stage 0 without one (the first build)."""
+    off = _L["STAGE0_TAG_OFF"]
+    if len(page) < off + 8:
+        return 1
+    magic, version = struct.unpack_from("<II", page, off)
+    return version if magic == _L["STAGE0_TAG_MAGIC"] else 1
 
 
 def commit_record(app: bytes) -> bytes:

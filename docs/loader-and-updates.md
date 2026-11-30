@@ -7,13 +7,16 @@ small loader that makes later updates safe. The design record and the stock boot
 ## Install and update
 
 - **First install** (over SWD, after a full backup of the unit; debugprobe on the MCU header, scope on):
-  `tools/re/mcuflash.py write-app build/install.bin`. `install.bin` holds stage 0, both loader slots, the main image
-  and its commit record. Only the application area `0x0800C800`-`0x0807CFFF` is touched, and the settings go back to
-  defaults. `mcuflash.py` refuses anything but a complete `install.bin`. Steps and checks:
-  [install-recovery.md](install-recovery.md#6-as-built-2026-11-30-stage-0-two-loader-slots-loader-updated-from-the-main-image).
+  `tools/re/mcuflash.py write-app build/install.bin`. `install.bin` holds stage 0, the main image, both loader slots
+  and the commit record (layout V2). Only the application area `0x0800C800`-`0x0807CFFF` is touched; the settings live in
+  the data flash and survive. `mcuflash.py` refuses anything but a complete V2 `install.bin` (a V1 image too). Steps and
+  checks: [install-recovery.md](install-recovery.md#6-as-built-2026-11-30-stage-0-two-loader-slots-loader-updated-from-the-main-image).
+- **A unit in the first layout (V1)** is moved to V2 without a probe by the migration image: `oscupdate.py build/migrate.bin`,
+  then `oscm.py migrate ...`, then `oscupdate.py build/app.bin` ([install-recovery.md](install-recovery.md#7-layout-v2-and-the-migration-built-2026-11-30-host-tested-not-yet-run-on-the-scope)).
 - **Updates** of the main image, and of the loader inside it, go through the loader with Tools-Bench `hds25s/`:
   `python tools/oscupdate.py ../../Hardware-OpenScopemeter/build/app.bin` over USB (about 4 s), or `--ble` through the
-  BLE bridge (no cable; about 37 s for the 220 KB image, scope on). Settings are kept.
+  BLE bridge (no cable; about 37 s for the 220 KB image, scope on). Settings are kept. `oscupdate.py` asks the loader
+  for its layout (`:LOADer:LAYout?`, an older loader answers with an error: V1) and refuses an image linked for the other.
 - **Loader recovery:** hold F1 at power-on to stay in the loader (Play/Pause light blinking); an update that was cut
   short leaves the loader in charge, and rerunning `oscupdate.py` finishes it. A loader that boots but misbehaves:
   hold F2 at power-on to start the other slot, then update the main image.
@@ -24,23 +27,29 @@ small loader that makes later updates safe. The design record and the stock boot
 
 ## Flash layout
 
-`src/layout.h` is the one source: the linker scripts are preprocessed with it, `tools/mkinstall.py` reads it, and
-`tools/check_layout.py` compares `tools/re/mcuflash.py` and Tools-Bench's `oscupdate.py` with it.
+`src/layout.h` is the one source (layout V2; the frozen first layout is `src/layout_v1.h`): the linker scripts are
+preprocessed with it, `tools/mkinstall.py` reads it, and `tools/check_layout.py` compares `tools/re/mcuflash.py` and
+Tools-Bench's `oscupdate.py` with it.
 
 | Range | Size | Contents |
 |---|---|---|
 | `0x08000000`-`0x0800C7FF` | 50 KB | Owon's bootloader: never ours |
-| `0x0800C800`-`0x0800CFFF` | 2 KB | **Stage 0**, 1.3 KB: where Owon's bootloader jumps. Never updated |
-| `0x0800D000`-`0x08018FFF` | 46 KB + header page | **Loader slot A**: the loader image, then its header page (`0x08018800`) |
-| `0x08019000`-`0x08024FFF` | 46 KB + header page | **Loader slot B** (header at `0x08024800`) |
-| `0x08025000`-`0x0807B7FF` | 346 KB (`APP_MAX`) | Main image (about 215 KB now, loaders included) |
-| `0x0807B800`-`0x0807C7FF` | 4 KB | Settings: two pages |
+| `0x0800C800`-`0x0800CFFF` | 2 KB | **Stage 0**, 1.3 KB of code and a version tag at `+0x7F0`: where Owon's bootloader jumps. Rewritten once by the migration image, else only over SWD |
+| `0x0800D000`-`0x080647FF` | 350 KB (`APP_MAX`) | **Main image** (184 KB now, loaders included; all of it below `0x08040000`, the zero-wait flash) |
+| `0x08064800`-`0x080707FF` | 48 KB | **Loader slot A'**: the loader image (up to 46 KB), then its header page (`0x08070000`) |
+| `0x08070800`-`0x0807C7FF` | 48 KB | **Loader slot B'** (header page `0x0807C000`) |
 | `0x0807C800`-`0x0807CFFF` | 2 KB | Commit record of the main image |
 | `0x0807D000`-`0x0807FFFF` | 12 KB | Owon's per-unit pages: never ours |
 
+The settings are not in this flash any more (layout V1 kept them in two pages at `0x0807B800`; they now lie inside B' and
+the migration image is the only one that reads them, once, if the data flash has no record yet). Layout V1, still the
+layout of a unit before its migration and of every loader up to V6: stage 0, slot A `0x0800D000`, slot B `0x08019000`,
+the main image `0x08025000`-`0x0807B7FF`, the settings, the commit record.
+
 ## Stage 0
 
-`src/stage0/stage0.c`, `src/slots.c`. Stage 0 has no USB, writes no flash and is never updated. It disables interrupts,
+`src/stage0/stage0.c`, `src/slots.c`. Stage 0 has no USB and writes no flash; it changes only with a layout change (once,
+by the migration image, or over SWD: `write-stage0`). It disables interrupts,
 sets the power hold (PA1) and feeds the watchdog, then judges both loader slots: a slot is valid when its header page
 has the magic, a check word, a version of 1 or more, a length that fits, the CRC-32 of the image matches, the image's
 vector table points inside the slot, and the loader tag at image offset `0x100` (magic and version) matches the
@@ -51,17 +60,20 @@ intact (which then writes the slots again); with nothing valid it holds the powe
 fast until the power key has been held about a second. The mailbox and RAM above the stacks are left alone, so
 `:SYSTem:LOADer` (the main image jumps to stage 0 with the mailbox set) and F1 at power-on reach the loader. Slot
 header (`struct slot_header`): magic, version, length, CRC-32, check word, in the slot's last page, erased first and
-programmed last by every slot write.
+programmed last by every slot write. The slots lie in the slow flash (beyond `0x08040000`), so the scan at every boot
+reads 2 x 29 KB at its speed: `:SYSTem:MIGRate?` reports it (`scan_us`) before the rewrite. The version tag
+(`struct stage0_tag`, magic `OSS0`, version 2) lets the migration image tell a page of this build from an old one; the
+first build has none and counts as version 1.
 
 ## The resident loader
 
-`src/loader/`, 28.8 KB of the slot's 46 KB; linked once per slot (`loader_a.bin`, `loader_b.bin`, same code and
-version). It starts the main image at `0x08025000` only when the commit record at `0x0807C800` is valid and the
+`src/loader/`, 29.5 KB of the slot's 46 KB; linked once per slot (`loader_a.bin`, `loader_b.bin`, same code and
+version), in the slow flash. It starts the main image at `0x0800D000` only when the commit record at `0x0807C800` is valid and the
 image's CRC-32 and vector table check out (about 30 ms); otherwise, when F1 is held at power-on, or when the main
 image asked for it (`:SYSTem:LOADer`, through a RAM mailbox at `0x2000FFF0`), it stays: Play/Pause light blinking,
 listening on USB and on USART0 (the internal header, where the BLE bridge sits), and showing its screen (FPGA and LCD
 brought up only then, up to 0.6 s after the stay is decided). The screen says why the loader stayed and how to leave it
-(F1 starts an intact image, the power key held switches off), shows its version (`V5`) in a corner, and during an
+(F1 starts an intact image, the power key held switches off), shows its version (`V7`) in a corner, and during an
 update shows the progress box with the bytes received and the announced length. It draws only between bytes
 (AGENTS.md, "The loader draws only between bytes"). *Not yet verified on the scope: the backlight and panel coming up
 in the loader (`lcd_init` as the main image).* A command line gets its reply on the link it came in on. `*IDN?` ends in
@@ -75,14 +87,19 @@ in the loader (`lcd_init` as the main image).* A command line gets its reply on 
 | `:LOADer:PUT <offset>,<base64>,<crc32 hex>` | (UART window; since the windowed loader) At most 171 bytes a line as unpadded base64 (a 254-character line), no reply and no flash write: a whole, in-order line goes into the 8 KB RAM window, anything else is ignored |
 | `:LOADer:PUT? <offset>,<base64>,<crc32 hex>` | The same line as `PUT`, then erases, programs and compares every complete page of the window, and replies with the bytes received in order. Without parameters it only does the second part (a host whose reply was lost asks this) |
 | `:LOADer:WINdow?` | `<window bytes>,<most bytes in a PUT line>` (`8192,171`); an older loader answers `error`, which tells the host to use `DATA?` |
+| `:LOADer:LAYout?` | (V7 and later) `<main image base, 8 hex digits>,<most bytes>,<layout number>,<1 in a rehearsal else 0>`: `0800D000,358400,2,0`. An older loader answers `error`: layout V1, base `0x08025000`, 354,304 bytes |
 | `:LOADer:END?` | Last page, CRC over the flash, vector check, then the commit record: `OK`, or `error` |
 | `:LOADer:RUN` | Starts the committed image (refused without one) |
 | `:LOADer:STATus?` | `IDLE`/`RECEIVING`/`DONE`/`FAILED,<received>,<length>,"<reason>"` |
 
 Loaders before the slot design were numbered 0.1 (USB only), 0.2 (`DATA?` over UART) and 0.3 (`PUT`/`WINdow?`); the
-versions since are integers (4 was the first, 5 now), and all have every command above. The loader can't write any
-loader slot, stage 0, the bootloader, the settings or the per-unit pages (its `flash.c` takes only
-`0x08025000`-`0x0807B7FF` and the commit page `0x0807C800`); the main image may be at most 346 KB (`APP_MAX`). Control
+versions since are integers (4 was the first, 7 now), and all have every command above (`LAYout?` since 7). The loader
+can't write any loader slot, stage 0, the bootloader, the settings or the per-unit pages (its `flash.c` takes only
+`0x0800D000`-`0x08064FFF` and the commit page `0x0807C800`); the main image may be at most 350 KB (`APP_MAX`, 358,400 bytes).
+**Rehearsal** (V7): started by the migration image with mailbox `LOAT`, the loader answers `LAYout?` with the last field 1,
+shows "rehearsal: nothing is written", and takes an image through the real line protocol (BEGin, DATA/PUT, END?) with every
+CRC and count checked while it erases and programs nothing, never touches the commit page and refuses `:LOADer:RUN`;
+`oscupdate.py --rehearse` times the whole transfer from the slow flash. A power cycle ends it. Control
 passes between stage 0, loader and main image by a jump with USB detached, never a system reset: that returns PA1 (power
 hold) to an input.
 

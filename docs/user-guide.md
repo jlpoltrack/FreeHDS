@@ -361,11 +361,10 @@ coupling in use) and sweep, the measurement panel's items and channel, Readouts,
 meter's function (never a current one), the trend's span and thermocouple settings (type, junction source and fixed value, view, unit), the generator's shape, frequency, amplitude, offset, duty and symmetry (its
 output always starts off), the decode protocol, source and UART baud, and the horizontal position. Also kept, and not touched by
 Restore defaults: the unit's trims, the interleave trims (`:DEBug:ILV`, [internals.md](internals.md#interleave-correction)),
-the zero and `5A` trims of Self calibration and the MCU temperature sensor's offset (`:DEBug:TEMP:OFFSet`); a first
-install by probe loses them. Channel positions
+the zero and `5A` trims of Self calibration and the MCU temperature sensor's offset (`:DEBug:TEMP:OFFSet`). Channel positions
 are not settable yet, so they are not kept. Settings are written a few seconds after the last change and before every
-power-off; Settings > System > Restore defaults asks first, then writes the boot defaults at once. A first install by
-probe resets them; updates over USB or BLE keep them. Record format and write rules:
+power-off; Settings > System > Restore defaults asks first, then writes the boot defaults at once. They are kept in the scope's data flash (the settings from before are copied there once, at the first start of this build), so
+neither an update over USB or BLE nor a first install by probe resets them. Record format and write rules:
 [internals.md](internals.md#settings-storage).
 
 ## Power and battery

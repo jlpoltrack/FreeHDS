@@ -6,9 +6,13 @@
 #include "battery.h"
 #include "board.h"
 #include "debug_scpi.h"
+#include "dflash_etest.h"
 #include "handoff.h"
 #include "layout.h"
 #include "loader_mgr.h"
+#ifdef MIGRATE_FROM_V1
+#include "migrate/migrate.h"
+#endif
 #include "fpga.h"
 #include "gen.h"
 #include "hw.h"
@@ -153,6 +157,15 @@ static void scope_log(void) {
 
 static bool loader_requested, uart_loader_requested;
 
+// Into a loader (or the migration image's rehearsal in slot A') through a jump: every output off first, since the
+// loader drives nothing, and the self calibration's settings and trims back
+static __attribute__((noreturn)) void leave_for_loader(uint32_t base, uint32_t mailbox) {
+    selfcal_cancel();
+    if (gen_is_on()) gen_output(false);  // the loader drives nothing: leave the output off
+    scope_relay_release();               // nor the relay pulse (400 ms at most) held on
+    handoff_jump(base, mailbox);
+}
+
 // :SYSTem:LOADer: into the resident loader for an update (main loop, after this line), through stage 0
 static int s_loader(const scpi_req_t *req) {
     (void)req;
@@ -173,6 +186,9 @@ static void usb_start(void) {
     selfcal_scpi_register();  // :SYSTem:TRIM:*
     SCPI_REGISTER(loader_cmd);
     loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
+#ifdef MIGRATE_FROM_V1
+    migrate_register(leave_for_loader);  // :SYSTem:MIGRate*, :DEBug:BENCH?
+#endif
     log_printf("usb %s, serial %s", usb_init() ? "started" : "NOT started (clock check)", usb_serial());
 }
 
@@ -278,10 +294,7 @@ int main(void) {
         }
         if ((loader_requested && !usb_tx_busy()) || (uart_loader_requested && !uart_scpi_busy())) {
             log_printf("into the loader (%s)", loader_requested ? "USB" : "UART");
-            selfcal_cancel();  // its settings and trims back (it may have the generator on)
-            if (gen_is_on()) gen_output(false);  // the loader drives nothing: leave the output off
-            scope_relay_release();  // nor the relay pulse (400 ms at most) held on
-            handoff_jump(STAGE0_BASE, loader_requested ? MAILBOX_LOADER : MAILBOX_LOADER_UART);
+            leave_for_loader(STAGE0_BASE, loader_requested ? MAILBOX_LOADER : MAILBOX_LOADER_UART);
         }
         uint32_t now = board_millis();
         status.loops++;
@@ -340,7 +353,12 @@ int main(void) {
         bool quiet = code == KEYS_IDLE && !key && !usb_tx_busy() && !uart_scpi_busy() && !power_ui_shown() && !loader_requested &&
                      !uart_loader_requested && !selfcal_active();  // its temporary settings are never stored
         settings_poll(now, quiet);
+        dflash_etest_poll();  // :DEBug:DFLASH:ETEST: a polled erase soak, a small step a pass
+#ifdef MIGRATE_FROM_V1
+        migrate_poll(now, quiet, battery_mv(), usb_configured());  // the V2 loader slots, once the settings are safe
+#else
         loader_mgr_poll(now, quiet, battery_mv(), usb_configured());  // keeps the loader slots current
+#endif
         board_idle();  // USB, USART0 and the 1 ms tick wake it
     }
 }

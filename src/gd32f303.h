@@ -62,6 +62,7 @@ typedef enum {
 #define RCU_APB2_PD (1U << 5)
 #define RCU_APB2_PE (1U << 6)
 #define RCU_APB2_USART0 (1U << 14)
+#define RCU_APB2_SPI0 (1U << 12)  // same bit in APB2EN and APB2RST
 #define RCU_APB1_USART1 (1U << 17)  // same bit in APB1EN and APB1RST
 #define RCU_APB1_USBD (1U << 23)
 #define RCU_AHBEN_EXMC (1U << 8)
@@ -113,6 +114,7 @@ typedef enum {
 #define GPIO_PIN_1 GPIO_PIN(1)
 #define GPIO_PIN_2 GPIO_PIN(2)
 #define GPIO_PIN_3 GPIO_PIN(3)
+#define GPIO_PIN_4 GPIO_PIN(4)
 #define GPIO_PIN_5 GPIO_PIN(5)
 #define GPIO_PIN_6 GPIO_PIN(6)
 #define GPIO_PIN_7 GPIO_PIN(7)
@@ -142,6 +144,20 @@ typedef enum {
 #define USART_CTL0_RBNEIE (1U << 5)
 #define USART_CTL0_TBEIE (1U << 7)
 #define USART_CTL0_UEN (1U << 13)
+
+// SPI0 (19.5): the data flash's bus, PA4 CS, PA5 SCK, PA6 MISO, PA7 MOSI. Same layout as tools/re/spi_xfer.S uses.
+#define SPI0 0x40013000U
+#define SPI_CTL0(s) REG32((s) + 0x00U)
+#define SPI_STAT(s) REG32((s) + 0x08U)
+#define SPI_DATA(s) REG32((s) + 0x0CU)
+#define SPI_CTL0_MSTMOD (1U << 2)
+#define SPI_CTL0_PSC_DIV8 (2U << 3)  // PSC[2:0] = 2: PCLK/8
+#define SPI_CTL0_SPIEN (1U << 6)
+#define SPI_CTL0_SWNSS (1U << 8)
+#define SPI_CTL0_SWNSSEN (1U << 9)
+#define SPI_STAT_RBNE (1U << 0)
+#define SPI_STAT_TBE (1U << 1)
+#define SPI_STAT_TRANS (1U << 7)
 
 // FWDGT (14.1.4)
 #define FWDGT_CTL REG32(0x40003000U)

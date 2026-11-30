@@ -50,9 +50,9 @@ through its registers and draws everything else into the 320x240, 4-bit frame. T
 | Address | Contents |
 |---|---|
 | `0x08000000` | Owon's bootloader (never written) |
-| `0x0800C800` | Stage 0 (1.3 KB, never updated), then loader slots A and B (46 KB each) |
-| `0x08025000` | Main image (about 215 KB of 346 KB) |
-| `0x0807B800` | Settings (two pages), then the main image's commit record |
+| `0x0800C800` | Stage 0 (1.3 KB; changed only with a layout change) |
+| `0x0800D000` | Main image (184 KB of 350 KB, all in the zero-wait flash) |
+| `0x08064800` | Loader slots A and B (46 KB each, the settings are in the SPI data flash), then the main image's commit record |
 | `0x0807D000` | Owon's per-unit pages: serial, calibration (never written) |
 
 ## Install and update

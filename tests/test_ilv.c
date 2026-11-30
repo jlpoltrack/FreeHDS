@@ -35,7 +35,7 @@ static bool fake_program(uint32_t addr, const void *data, size_t n) {
 }
 
 static void test_record(void) {
-    const struct slog_flash fl = {mem, BASE, 2048, fake_erase, fake_program};
+    const struct slog_flash fl = {.mem = mem, .addr = BASE, .page = 2048, .erase = fake_erase, .program = fake_program};
     memset(mem, 0xFF, sizeof mem);
     struct record w, r;
     memset(&w, 0, sizeof w);

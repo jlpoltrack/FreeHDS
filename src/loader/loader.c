@@ -123,7 +123,7 @@ static void draw(const struct update_progress *p, uint32_t now) {
         .state = (uint8_t)p->state,
         .version = VERSION,
         .why = stay_why,
-        .can_start = p->state == UPDATE_DONE || (p->state == UPDATE_IDLE && image_ok),
+        .can_start = !update_dry_run() && (p->state == UPDATE_DONE || (p->state == UPDATE_IDLE && image_ok)),
         .received = p->received,
         .length = p->length,
         .detail = p->reason,
@@ -156,7 +156,7 @@ static void start_poll(bool *armed) {
     if (!f1) *armed = true;
     struct update_progress p;
     update_progress(&p);
-    bool can = p.state == UPDATE_DONE || (p.state == UPDATE_IDLE && image_ok);
+    bool can = !update_dry_run() && (p.state == UPDATE_DONE || (p.state == UPDATE_IDLE && image_ok));
     if (f1 && *armed && can && ui_ok) handoff_jump(APP_BASE, 0);
 }
 
@@ -164,7 +164,8 @@ int main(void) {
     board_power_hold();
     board_watchdog_feed();
     uint32_t mail = MAILBOX[0];
-    bool asked = (mail == MAILBOX_LOADER || mail == MAILBOX_LOADER_UART) && MAILBOX[1] == ~mail;
+    bool dry = mail == MAILBOX_LOADER_DRY && MAILBOX[1] == ~mail;  // the migration image's rehearsal
+    bool asked = (mail == MAILBOX_LOADER || mail == MAILBOX_LOADER_UART || dry) && MAILBOX[1] == ~mail;
     MAILBOX[0] = MAILBOX[1] = 0;
     keys_init();
     board_tick_start();
@@ -172,7 +173,8 @@ int main(void) {
     bool key = keys_number(keys_code()) == STAY_KEY;
 
     const char *why = "";
-    if (asked) why = mail == MAILBOX_LOADER ? "asked over USB" : "asked over UART";
+    if (dry) why = "rehearsal: nothing is written";
+    else if (asked) why = mail == MAILBOX_LOADER ? "asked over USB" : "asked over UART";
     else if (key) why = "key held at power-on";
     else if (update_image_ok(&why)) handoff_jump(APP_BASE, 0);
 
@@ -180,6 +182,7 @@ int main(void) {
     board_run_led_init(false);
     scpi_init(usb_serial(), VERSION);
     update_register(why);
+    update_set_dry_run(dry);
     usb_init();
     stay_why = why;
     display_init();
