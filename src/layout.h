@@ -1,0 +1,78 @@
+// Flash and RAM layout shared by stage 0, the loader slots, the main image and the tools (README "Loader").
+// The single source of truth: the linker scripts (ld/*.ld, preprocessed with this file) and tools/mkinstall.py
+// read it; tools/check_layout.py compares Tools-Bench's copies of the addresses.
+#ifndef LAYOUT_H
+#define LAYOUT_H
+
+#ifdef LINKER_SCRIPT  // the linker has no U suffix
+#define UL(x) x
+#else
+#define UL(x) x##U
+#endif
+
+#define FLASH_PAGE UL(2048)
+#define RAM_BASE UL(0x20000000)
+#define MAILBOX_ADDR UL(0x2000FFF0)  // 16 bytes above every stack, kept across a jump
+
+// Owon's bootloader jumps to STAGE0_BASE; page-aligned, in this order:
+#define STAGE0_BASE UL(0x0800C800)  // stage 0: never rewritten (one page)
+#define STAGE0_SIZE FLASH_PAGE
+#define SLOT_SIZE UL(0xC000)        // a loader slot (48 KB): image pages, then the header page
+#define SLOT_A_BASE (STAGE0_BASE + STAGE0_SIZE)
+#define SLOT_B_BASE (SLOT_A_BASE + SLOT_SIZE)
+#define SLOT_IMAGE_MAX (SLOT_SIZE - FLASH_PAGE)  // the header page is the slot's last
+#define SLOT_HEADER_OFF SLOT_IMAGE_MAX
+#define LOADER_TAG_OFF UL(0x100)    // a loader image's tag sits here, after its vector table (ld/loader.ld)
+#define APP_BASE (SLOT_B_BASE + SLOT_SIZE)  // main image: vector table first
+#define SETTINGS_BASE UL(0x0807B800)  // two pages of settings records (settings.c); also the end of the main image
+#define SETTINGS_PAGES UL(2)
+#define COMMIT_PAGE (SETTINGS_BASE + SETTINGS_PAGES * FLASH_PAGE)  // commit record, written last by an update
+#define APP_MAX (SETTINGS_BASE - APP_BASE)
+#define FLASH_END (COMMIT_PAGE + FLASH_PAGE)  // Owon's per-unit pages follow: never ours
+
+#define LOADER_VERSION_DEFAULT 4  // cmake -DLOADER_VERSION=n overrides; bump with every loader change
+
+#ifndef LINKER_SCRIPT
+
+#include <stdint.h>
+
+#ifndef LOADER_VERSION
+#define LOADER_VERSION LOADER_VERSION_DEFAULT
+#endif
+
+_Static_assert(SETTINGS_BASE + SETTINGS_PAGES * FLASH_PAGE == COMMIT_PAGE, "settings sit just below the commit page");
+_Static_assert(STAGE0_BASE % FLASH_PAGE == 0 && SLOT_SIZE % FLASH_PAGE == 0 && APP_BASE % FLASH_PAGE == 0, "pages");
+
+// 16 bytes above both stacks, kept across a jump: [0] MAILBOX_LOADER or _UART, [1] its complement
+#define MAILBOX ((volatile uint32_t *)MAILBOX_ADDR)
+#define MAILBOX_LOADER 0x4C4F4144U       // "LOAD": stay in the loader (asked over USB)
+#define MAILBOX_LOADER_UART 0x4C4F4155U  // "LOAU": the same, asked over USART0; an older loader ignores it
+
+#define COMMIT_MAGIC 0x4F53434CU  // "OSCL"
+
+struct commit {  // at COMMIT_PAGE
+    uint32_t magic;
+    uint32_t length;  // bytes from APP_BASE
+    uint32_t crc;     // CRC-32 (zlib) of those bytes
+    uint32_t check;   // ~(magic ^ length ^ crc)
+};
+
+#define SLOT_MAGIC 0x4F534C53U  // "OSLS"
+
+struct slot_header {  // at SLOT_x_BASE + SLOT_HEADER_OFF: erased first, programmed last by a slot write
+    uint32_t magic;
+    uint32_t version;  // the loader's LOADER_VERSION (1 or more); the higher valid slot boots, A on a tie
+    uint32_t length;   // bytes of the loader image from the slot's base
+    uint32_t crc;      // CRC-32 (zlib) of those bytes
+    uint32_t check;    // ~(magic ^ version ^ length ^ crc)
+};
+
+#define LOADER_TAG_MAGIC 0x4F534C54U  // "OSLT"
+
+struct loader_tag {  // at LOADER_TAG_OFF in every loader image (loader.c): its own version, as the slot header's
+    uint32_t magic;
+    uint32_t version;
+};
+
+#endif
+#endif

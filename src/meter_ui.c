@@ -3,10 +3,12 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include "battery.h"
 #include "keys.h"
 #include "lcd.h"
 #include "log.h"
 #include "meter.h"
+#include "powermgr.h"
 #include "ui/meter_screen.h"
 #include "usb.h"
 
@@ -14,15 +16,14 @@
 #define DRAW_MS 100U          // at most 10 frames a second, as scope_ui.c
 #define CHECK_MS 20U          // look for changes this often
 #define TREND_MS 250U         // one trend point per 250 ms: METER_TREND_N of them span 60 s
-
-int battery_percent(void);  // battery.c: percent, -1 when unknown
-// Until battery.c is linked in: unknown
-__attribute__((weak)) int battery_percent(void) { return -1; }
+#define TOAST_MS 1500U
 
 static int current_armed;
-static uint32_t armed_at;
-static ui_meter_view_t view, shown;
-static bool inited, force = true, debug;
+static uint32_t armed_at, toast_until;
+static char toast[sizeof((ui_meter_view_t *)0)->toast];
+static ui_meter_view_t view;
+static uint64_t shown;  // gfx_view_hash of the view last drawn
+static bool inited, force = true, debug, big = true;  // big: the view without the trend (default; CH1/2)
 static uint32_t last_draw, last_check;
 
 static struct meter_trend *trend;  // lent by meter_ui_enter() for the time on the meter screen
@@ -106,6 +107,22 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     bool tf = t < METER_FUNC_COUNT;
     copy(v->func, sizeof v->func, tf ? tags[t] : "?");
     v->title = tf ? titles[t] : "";
+    static const enum meter_func groups[][3] = {  // each soft key's cycle (on_key), shown whole
+        {METER_DCV, METER_DCMV, METER_FUNC_COUNT},
+        {METER_ACV, METER_ACMV, METER_FUNC_COUNT},
+        {METER_OHM, METER_CONT, METER_DIODE},
+    };
+    for (unsigned g = 0; g < sizeof groups / sizeof groups[0] && !v->group_n; g++) {
+        int sel = -1, n = 0;
+        for (; n < 3 && groups[g][n] != METER_FUNC_COUNT; n++) {
+            if (groups[g][n] == t) sel = n;
+        }
+        if (sel < 0) continue;
+        for (int i = 0; i < n; i++) v->group[i] = groups[g][i] == METER_DIODE ? "Diode" : titles[groups[g][i]];
+        v->group_n = (int8_t)n;
+        v->group_sel = (int8_t)sel;
+    }
+    v->big = big;
     v->current = meter_is_current(t) || (have && meterfmt_is_current(r.d.func));  // either says current: band
     v->armed = !v->current && current_armed && now - armed_at <= CURRENT_ARM_MS;
     v->have_frame = have;
@@ -121,6 +138,8 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     v->usb = usb_configured();
     v->link = (uint8_t)meter_link();
     v->battery = battery_percent();
+    v->battery_low = powermgr_battery_low();
+    if ((int32_t)(now - toast_until) < 0) copy(v->toast, sizeof v->toast, toast);
 
     enum meter_base base = meterfmt_func_base(s.func);
     v->have = s.have;
@@ -150,17 +169,26 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     v->debug = debug;
     if (debug) v->frames = st.frames;  // only then: it would redraw the screen on every frame
     static const char *const base_units[] = {"V", "A", UI_OHM, "F"};
-    v->trend = (ui_trend_t){trend->v, METER_TREND_N, trend->first, trend->n, METER_TREND_N, trend_min_span(&s),
-                            base_units[base], "60 s", v->current ? UI_RED : UI_CH2};
-    v->trend_seq = trend->seq;
+    if (!big) {  // else not drawn: a trend change mustn't cause a redraw
+        v->trend = (ui_trend_t){trend->v, METER_TREND_N, trend->first, trend->n, METER_TREND_N, trend_min_span(&s),
+                                base_units[base], "60 s", v->current ? UI_RED : UI_CH2};
+        v->trend_seq = trend->seq;
+    }
 
-    static const char *const key_titles[4] = {"DC", "AC", "Ohm", "Cap"};
+    static const char *const key_titles[4] = {"DC", "AC", "Res", "Cap"};
     for (int i = 0; i < 4; i++) v->key_title[i] = key_titles[i];
-    v->key_value[0] = t == METER_DCV ? "V" : t == METER_DCMV ? "mV" : "V/mV";
-    v->key_value[1] = t == METER_ACV ? "V" : t == METER_ACMV ? "mV" : "V/mV";
-    v->key_value[2] = t == METER_CONT ? "Cont" : t == METER_DIODE ? "Diode" : UI_OHM;
+    if (meter_is_current(t)) {  // F1/F2 pick DC or AC current and A or mA
+        v->key_value[0] = t == METER_DCA ? "A" : t == METER_DCMA ? "mA" : "A/mA";
+        v->key_value[1] = t == METER_ACA ? "A" : t == METER_ACMA ? "mA" : "A/mA";
+    } else {
+        v->key_value[0] = t == METER_DCV ? "V" : t == METER_DCMV ? "mV" : "V/mV";
+        v->key_value[1] = t == METER_ACV ? "V" : t == METER_ACMV ? "mV" : "V/mV";
+    }
+    v->key_value[2] = t == METER_OHM ? UI_OHM_WIDE : t == METER_CONT ? UI_SPEAKER : t == METER_DIODE ? UI_DIODE
+                      : UI_OHM_WIDE UI_SPEAKER UI_DIODE;  // the cycle when another key is active
     v->key_value[3] = "F";
-    v->key_sel = (int8_t)(t == METER_DCV || t == METER_DCMV ? 0 : t == METER_ACV || t == METER_ACMV ? 1
+    v->key_sel = (int8_t)(t == METER_DCV || t == METER_DCMV || t == METER_DCA || t == METER_DCMA ? 0
+                          : t == METER_ACV || t == METER_ACMV || t == METER_ACA || t == METER_ACMA ? 1
                           : t == METER_OHM || t == METER_CONT || t == METER_DIODE ? 2 : t == METER_CAP ? 3 : -1);
 }
 
@@ -191,17 +219,23 @@ bool meter_ui_poll(uint32_t now) {
     if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS)) return false;
     last_check = now;
     fill(&view, now);
-    if (!force && !memcmp(&view, &shown, sizeof view)) return false;
+    if (!force && gfx_view_hash(&view, sizeof view) == shown) return false;
     ui_meter_draw(&view);
     lcd_flush();
     gfx_dirty_clear();
-    shown = view;
+    shown = gfx_view_hash(&view, sizeof view);
     force = false;
     last_draw = now;
     return true;
 }
 
 void meter_ui_redraw(void) { force = true; }  // after an overlay drawn by someone else (power_ui.c)
+
+void meter_ui_toast(const char *text, uint32_t now) {
+    copy(toast, sizeof toast, text);
+    toast_until = now + TOAST_MS;
+    force = true;
+}
 
 void meter_ui_log(void) {
     struct meter_reading r;
@@ -223,23 +257,29 @@ void meter_ui_log(void) {
 
 static void choose(enum meter_func f) { meter_select(f, false); }
 
-static enum meter_func next_current(enum meter_func t) {
-    switch (t) {
-        case METER_DCA: return METER_ACA;
-        case METER_ACA: return METER_DCMA;
-        case METER_DCMA: return METER_ACMA;
-        default: return METER_DCA;
-    }
-}
+static enum meter_func before_current = METER_DCV;  // where a single HOR press leaves current for
 
 // Returns the new "armed" state of the current key.
 static int on_key(int key, uint32_t now, int armed) {
     enum meter_func t = meter_target();
+    bool cur = meter_is_current(t);
     struct meter_session s;
     meter_session(&s);
     switch (key) {
-        case KEY_F1: choose(t == METER_DCV ? METER_DCMV : METER_DCV); break;
-        case KEY_F2: choose(t == METER_ACV ? METER_ACMV : METER_ACV); break;
+        case KEY_F1:
+            if (cur) {
+                meter_select(t == METER_DCA ? METER_DCMA : METER_DCA, true);  // A and mA: different jacks
+            } else {
+                choose(t == METER_DCV ? METER_DCMV : METER_DCV);
+            }
+            break;
+        case KEY_F2:
+            if (cur) {
+                meter_select(t == METER_ACA ? METER_ACMA : METER_ACA, true);
+            } else {
+                choose(t == METER_ACV ? METER_ACMV : METER_ACV);
+            }
+            break;
         case KEY_F3: choose(t == METER_OHM ? METER_CONT : t == METER_CONT ? METER_DIODE : METER_OHM); break;
         case KEY_F4: choose(METER_CAP); break;
         case KEY_MEASURE: meter_range_step(); break;
@@ -248,10 +288,12 @@ static int on_key(int key, uint32_t now, int armed) {
         case KEY_TRIG: meter_rel(!s.rel); break;    // stock's relative key (key 17)
         case KEY_BACK: meter_clear_stats(); meterfmt_trend_reset(trend); break;
         case KEY_SYSTEM: debug = !debug; break;  // frame counters and the raw frame, for bring-up
+        case KEY_CH12: big = !big; break;        // with or without the trend graph
         case KEY_HOR:
-            if (meter_is_current(t)) {
-                meter_select(next_current(t), true);
+            if (cur) {
+                choose(before_current);  // leaving is always safe: one press
             } else if (armed && now - armed_at <= CURRENT_ARM_MS) {
+                before_current = t;
                 meter_select(METER_DCA, true);
             } else {
                 log_printf("current armed: HOR again within 3 s");

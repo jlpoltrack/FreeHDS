@@ -1,5 +1,5 @@
 // Host test of src/deepread.c on a fake FPGA and fake scope.c: stock's register sequence (08023F00), the
-// discarded reads per block, timeouts, and the stop/restart around a two-channel read.
+// two reads discarded at the start (not per block), timeouts, and the stop/restart around a two-channel read.
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -34,7 +34,7 @@ void log_printf(const char *fmt, ...) {
 
 static bool running = true, waiting, never_4e, never_3b;
 static unsigned restores, runs, stops;
-void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, 500000, 8000, false}; }
+void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, 500000, 8000, false, -147}; }
 bool scope_redraw_needed(void) { return !running || waiting; }
 void scope_deep_restore(void) { restores++; }
 void scope_info(struct scope_info *s) {
@@ -63,9 +63,10 @@ uint16_t fpga_read(uint8_t r) {
     case 0x3B: return !never_3b && regs[0x3A] == 1;
     case 0x3E: return !running;
     case 0x4B:
-    case 0x4C: {
+    case 0x4C: {  // as measured: two reads that aren't samples (0, stale), then sample 0, 1, ... in order
         uint32_t k = stream[r - 0x4B]++;
-        return (uint16_t)(0xFF00 | (uint8_t)(k * 7 + (r == 0x4C ? 100 : 0)));  // high byte ignored
+        if (k < 2) return 0xFF00 | (k ? 0x5A : 0);
+        return (uint16_t)(0xFF00 | (uint8_t)((k - 2) * 7 + (r == 0x4C ? 100 : 0)));  // high byte ignored
     }
     default: return 0;
     }
@@ -92,9 +93,9 @@ static void test_sequence(void) {
                                     0x201F40, 0x210000, 0x250001, 0x110001, 0x3A0001, 0x390000, 0x4D0001};
     CHECK(nwrites == sizeof want / sizeof want[0] && memcmp(writes, want, sizeof want) == 0);
     CHECK(restores == 1 && stops == 1 && runs == 1 && running);
-    // Two discarded reads before each block of 600: value i is stream index i + 2 * (i / 600 + 1)
+    // Two discarded reads at the start only: every sample in order, none lost between blocks of 600
     bool ok = true;
-    for (uint32_t i = 0; i < DEEP_LEN; i++) ok = ok && out[i] == value(1, i + 2 * (i / DEEP_BLOCK + 1));
+    for (uint32_t i = 0; i < DEEP_LEN; i++) ok = ok && out[i] == value(1, i);
     CHECK(ok);
 
     // Stopped (or waiting): 11 = 1 after the window, before 3A
@@ -102,13 +103,7 @@ static void test_sequence(void) {
     running = false;
     CHECK(deep_read(2, out, 100) == 100);
     CHECK(writes[9] == 0x250001 && writes[10] == 0x110001 && writes[11] == 0x3A0001);
-    CHECK(out[0] == value(2, 2) && out[99] == value(2, 101));
-
-    // One block for the whole record: only 2 values lost at its start
-    reset();
-    CHECK(deep_set_block(DEEP_LEN) && !deep_set_block(0) && !deep_set_block(DEEP_LEN + 1));
-    CHECK(deep_read(1, out, DEEP_LEN) == (int)DEEP_LEN && out[7999] == value(1, 8001));
-    deep_set_block(DEEP_BLOCK);
+    CHECK(out[0] == value(2, 0) && out[99] == value(2, 99));
 }
 
 static void test_timeouts(void) {

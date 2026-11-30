@@ -7,6 +7,7 @@
 // left as it is by every switch. Details and our differences: README "Modes".
 #include "modes.h"
 
+#include "autoset.h"
 #include "board.h"
 #include "decode_scpi.h"
 #include "deepread.h"
@@ -50,6 +51,7 @@ static bool scope_running(void) {
 static void leave(enum app_mode m) {
     switch (m) {
     case MODE_SCOPE:
+        autoset_cancel();  // its measurements would stop with this screen
         scope_wish = scope_running();
         if (scope_wish) scope_run(false);  // stock stops the acquisition for the other screens
         run_led(false);
@@ -123,6 +125,21 @@ void modes_key(int key, uint32_t now) {
     }
 }
 
+void modes_key_hold(int key, uint32_t now) {
+    if (mode == MODE_SCOPE) scope_ui_hold(key, now);
+}
+
+void modes_key_repeat(int key, unsigned n, uint32_t now) {
+    if (mode == MODE_SCOPE) scope_ui_repeat(key, n, now);
+    else if (mode == MODE_GEN) gen_ui_repeat(key, now);
+}
+
+void modes_toast(const char *text, uint32_t now) {
+    if (mode == MODE_SCOPE) scope_ui_toast(text, now);
+    else if (mode == MODE_METER) meter_ui_toast(text, now);
+    else gen_ui_toast(text, now);
+}
+
 enum app_mode modes_current(void) { return mode; }
 uint32_t modes_frames(void) { return frames; }
 bool modes_run_led(void) { return led_on; }
@@ -180,9 +197,13 @@ static int gen_query(const scpi_req_t *req, scpi_out_t *out) {
 
 static bool decode_allowed(void) { return mode == MODE_SCOPE; }
 
+static const scpi_cmd_t cmds[] = {
+    {":RUNNing", run_set, run_query, NULL},
+    {":CHANnel", gen_set, gen_query, NULL},
+};
+
 void modes_scpi_register(void) {
     scpi_mode_hooks(mode_get, mode_set);
-    scpi_register(":RUNNing", run_set, run_query, NULL);
-    scpi_register(":CHANnel", gen_set, gen_query, NULL);
+    SCPI_REGISTER(cmds);
     decode_scpi_gate(decode_allowed);
 }

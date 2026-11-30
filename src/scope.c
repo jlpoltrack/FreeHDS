@@ -48,16 +48,19 @@ static const uint16_t fb_pos_ch1[10] = {0x3AAF, 0x3AA5, 0x3A79, 0x3A43, 0x39CA,
 struct chan {
     uint8_t range;
     int16_t pos;      // counts, 25 per division
-    int16_t trig_mv;  // trigger level of this channel
+    int32_t trig_mv;  // trigger level of this channel at the BNC (10 V/div x 4 div overflows 16 bits)
     bool on;
+    uint8_t probe;    // 1, 10, 100: scales only what is shown and replied
+    int32_t trig_ac_mv;  // level for AC trigger coupling, at the BNC: relative to the signal, not the position
 };
-// Stock's saved settings on this unit: CH1 1 V DC, trigger 480 mV rising auto; CH2 off at 100 mV, -2 div
-static struct chan ch1 = {6, 0, 480, true}, ch2 = {3, -50, 0, false};
+// Stock's saved settings on this unit: CH1 1 V DC, trigger 480 mV rising auto (AC level 0); CH2 off at 100 mV, -2 div
+static struct chan ch1 = {6, 0, 480, true, 1, 0}, ch2 = {3, -50, 0, false, 1, 0};
 static struct {
     uint8_t source;
     bool falling;
+    bool ac;  // trigger coupling (settings +0x41 in stock)
     enum scope_sweep sweep;
-} trig = {1, false, SCOPE_SWEEP_AUTO};
+} trig = {1, false, false, SCOPE_SWEEP_AUTO};
 
 // Acquisition setup (fpga-registers.md, "Full acquisition setup"); 8K record
 struct acq {
@@ -79,11 +82,28 @@ static struct {
 
 static unsigned tb = TB_BOOT, tb_applied = TB_BOOT;
 static bool running, ch2_applied;
+
+// Horizontal position (docs/horizontal-position.md in Tools-Bench): h in display columns, 25 per division,
+// positive = trigger left of centre; the time is kept so a timebase change keeps the trigger where it was
+#define ROLL_H 50  // what stock forces while rolling
+static int32_t hoff, roll_h, h_win;  // setting at tb; the value shown while rolling; the window on screen
+static int64_t hoff_ps;
+static bool roll_on;
+static struct {  // the capture's setup, at Stop
+    bool valid, one;
+    unsigned tb;
+    int32_t h;
+} cap;
+static struct {  // stopped pan: the window over the stored record
+    bool on;
+    int32_t start;
+    uint16_t first, last;
+} pan;
 static int roll_reg = -1;  // last reg 0x26, -1 before the first setup
 static uint16_t layers;  // last reg 0x03
 static struct scope_info info;
 
-#define TRACE_LEN 512U
+#define TRACE_LEN 256U  // the boot setup is 220 writes (scope_boot_check.py)
 static volatile uint32_t trace[TRACE_LEN];
 static uint32_t trace_n;
 
@@ -162,11 +182,16 @@ static void fe_interleave(void) {
     wr(0xB7, (uint16_t)-m);
 }
 
+// Stock keeps a level per channel and coupling (settings +0x44); in AC its counts exclude the position
+// (080212C0, 08021454; emulated: an AC level stayed put when the position moved)
+static int32_t *level_of(struct chan *c) { return trig.ac ? &c->trig_ac_mv : &c->trig_mv; }
+static int level_pos(const struct chan *c) { return trig.ac ? 0 : c->pos; }
+
 // Stock's 08021278 (cal.c): level counts + position, clamped, 12-count hysteresis on the edge's side
 static void fe_levels(int ch) {
-    const struct chan *c = chan_of(ch);
+    struct chan *c = chan_of(ch);
     int16_t up, lo;
-    cal_trig(c->trig_mv, ranges[c->range].mv, c->pos, trig.falling, &up, &lo);
+    cal_trig(*level_of(c), ranges[c->range].mv, level_pos(c), trig.falling, &up, &lo);
     wr(ch == 1 ? 0x33 : 0x35, (uint16_t)up);
     wr(ch == 1 ? 0x34 : 0x36, (uint16_t)lo);
 }
@@ -197,13 +222,14 @@ static void fe_apply(int ch) {
 }
 
 // 250 MS/s (0x14 = 2) only with one channel on; trigger delay from the record (08038EA4) per timebase
-static void acq_of(unsigned t, struct acq *a) {
+static void acq_of(unsigned t, int32_t h, struct acq *a) {
     struct timebase_acq w;
     timebase_acq(t, !two(), &w);
     *a = (struct acq){w.div, w.start, w.step, w.count, w.pre, w.post, TIMEBASE_DEPTH, 0, w.mul, w.interp, 0,
                       w.roll ? 1 : 0};
+    timebase_trigger(t, !two(), TIMEBASE_DEPTH, h, &a->pre, &a->post);
     struct cal_tdelay d;
-    if (cal.tdelay_ok && cal_tdelay(CAL_REC, w.rate_msps, w.step, w.interp, true, 0, &d)) {
+    if (cal.tdelay_ok && cal_tdelay(CAL_REC, w.rate_msps, w.step, w.interp, true, h, &d)) {
         a->shift = d.shift;
         a->comp = d.r24;
     } else {
@@ -244,20 +270,97 @@ static void setup(const struct acq *a, uint16_t lay) {
     wr(0x27, chan_mask());
 }
 
+// A full setup: the offset in 15/17 (and 24 at interpolated timebases); rolling, stock keeps the last ones
+// (here those of h = 0). It ends any stopped pan and capture.
 static void setup_with(uint16_t lay) {
     struct acq a;
-    acq_of(tb, &a);
+    h_win = timebase_roll(tb) ? 0 : hoff;
+    acq_of(tb, h_win, &a);
     setup(&a, lay);
     tb_applied = tb;
+    cap.valid = false;
+    pan.on = false;
 }
 
 // Trace layer off while Single waits for its capture, as stock (080413AE); on otherwise
 static void setup_current(void) { setup_with(trig.sweep == SCOPE_SWEEP_SINGLE ? 1 : 3); }
 
-// Trigger word (08041BE8): edge bit 0, sweep bits 13:12, source bit 14; then coupling 0x2F (DC)
+// Trigger word (08041BE8): edge bit 0, sweep bits 13:12, source bit 14; then coupling 0x2F (0 DC, 1 AC)
 static void write_trigger(void) {
     wr32(0x31, (trig.falling ? 1U : 0U) | (uint32_t)trig.sweep << 12 | (uint32_t)(trig.source - 1) << 14);
-    wr(0x2F, 0);
+    wr(0x2F, trig.ac ? 1U : 0U);
+}
+
+// ---- horizontal position ----
+
+static bool roll_now(void) {
+    bool r = running && timebase_roll(tb);
+    if (r && !roll_on) roll_h = ROLL_H;
+    roll_on = r;
+    return r;
+}
+
+// What the stopped record was taken with, for the pan
+static void capture_note(void) {
+    cap.valid = true;
+    cap.one = !two();
+    cap.tb = tb_applied;
+    cap.h = h_win;
+    pan.on = false;
+}
+
+// Stopped, the record can be panned at the timebase it was taken with when a column is a whole sample or more
+static bool pannable(void) {
+    return !running && cap.valid && cap.tb == tb && tb_applied == tb && cap.one == !two() && !timebase_roll(tb) &&
+           !timebase_interp(tb, cap.one);
+}
+
+static void hoff_limits(int32_t *lo, int32_t *hi) {
+    if (pannable()) {
+        struct timebase_pan p;
+        timebase_pan(tb, cap.one, TIMEBASE_DEPTH, cap.h, hoff, &p);
+        *lo = p.lo;
+        *hi = p.hi;
+    } else {
+        timebase_hlimits(tb, !two(), TIMEBASE_DEPTH, lo, hi);
+    }
+}
+
+static int32_t hclamp(int64_t h) {
+    int32_t lo, hi;
+    hoff_limits(&lo, &hi);
+    return h < lo ? lo : h > hi ? hi : (int32_t)h;
+}
+
+static int64_t ps_of(int32_t h, unsigned t) {  // saturating: 1000 s/div x 250,000 columns passes 2^63
+    int64_t col = (int64_t)timebase_col_ps(t);
+    if (h > INT64_MAX / col) return INT64_MAX;
+    if (h < -(INT64_MAX / col)) return -INT64_MAX;
+    return h * col;
+}
+
+// After a timebase or channel change: the same trigger time in the new columns (truncated, as stock), clamped
+// to the new limits; the time itself stays, so going back restores the column count
+static void hoff_recompute(void) { hoff = hclamp(hoff_ps / (int64_t)timebase_col_ps(tb)); }
+
+static void pan_apply(void) {
+    struct timebase_pan p;
+    timebase_pan(tb, cap.one, TIMEBASE_DEPTH, cap.h, hoff, &p);
+    pan.on = true;
+    pan.start = p.start;
+    pan.first = p.first;
+    pan.last = p.last;
+    h_win = hoff;
+    scope_deep_restore();  // the window over the stored record, then 11 = 1
+}
+
+// Running: a full setup. Stopped: the pan, where there is one; else it waits for Run.
+static void hoff_commit(void) {
+    if (running) {
+        setup_current();
+    } else if (pannable()) {
+        pan_apply();
+    }
 }
 
 void scope_init(void) {
@@ -275,7 +378,7 @@ void scope_init(void) {
         log_printf("cal record 0x0807D800 plausible: values from it");
     }
     struct acq a;
-    acq_of(TB_BOOT, &a);
+    acq_of(TB_BOOT, 0, &a);
     log_printf("cal 59=%04X 5A=%04X 50=%04X 51=%04X B3=%04X D0=%02X 22=%d 24=%04X (stock: 03B3 03A4 3AA3 3E7B "
                "FFF7 12 -147 0000)",
                trim(ch1.range), (uint16_t)(trim(ch1.range) + cal.trim_half), pos_dac(1, &ch1), pos_dac(2, &ch2),
@@ -343,6 +446,7 @@ void scope_poll(void) {
             info.running = false;
             wr(0x03, 3);
             layers = 3;
+            capture_note();
             log_printf("single capture done (3E=1, 3C=%04X)", t);
         }
         info.state = SCOPE_STOP;
@@ -369,6 +473,7 @@ void scope_run(bool run) {
         setup_current();
     } else {
         wr(0x2D, 1);
+        if (running) capture_note();
     }
     running = run;
     info.running = run;
@@ -436,6 +541,7 @@ bool scope_set_display(int ch, bool on) {
             write_trigger();
         }
     }
+    hoff_recompute();  // 125 MS/s with two channels: other limits
     if (running) {
         setup_current();
     }
@@ -446,9 +552,8 @@ bool scope_set_display(int ch, bool on) {
 bool scope_set_timebase(unsigned i) {
     if (i >= TB_COUNT) return false;
     tb = i;
-    if (running) {
-        setup_current();
-    }
+    hoff_recompute();
+    hoff_commit();
     log_printf("timebase %s%s%s%s", timebase_name(tb), timebase_verified(tb) ? "" : " (emulated values)",
                timebase_roll(tb) ? ", roll" : "", running ? "" : ", applies at run");
     return true;
@@ -484,23 +589,62 @@ void scope_set_sweep(enum scope_sweep s) {
     log_printf("trigger sweep %s", s == SCOPE_SWEEP_AUTO ? "AUTO" : s == SCOPE_SWEEP_NORMAL ? "NORMAL" : "SINGLE");
 }
 
+static int level_clamp(int pos, int n) {
+    if (n + pos > 100) n = 100 - pos;
+    if (n + pos < -100) n = -100 - pos;
+    return n;
+}
+
 // Kept to whole counts (stock: 250 mV at 200 mV/div reads back 248 mV), the level within +-4 div on screen
 void scope_set_trigger_mv(int mv) {
     struct chan *c = chan_of(trig.source);
     long vdiv = ranges[c->range].mv;
-    int n = cal_trig_counts(mv, vdiv);
-    if (n + c->pos > 100) n = 100 - c->pos;
-    if (n + c->pos < -100) n = -100 - c->pos;
-    c->trig_mv = (int16_t)(n * vdiv / COUNTS_PER_DIV);
+    int n = level_clamp(level_pos(c), cal_trig_counts(mv, vdiv * c->probe));
+    *level_of(c) = (int32_t)(n * vdiv / COUNTS_PER_DIV);
     fe_levels(trig.source);
-    log_printf("trigger level CH%d %d mV (%d counts)", trig.source, c->trig_mv, n);
+    log_printf("trigger level CH%d %ld mV at the BNC (%d counts, %s)", trig.source, (long)*level_of(c), n,
+               trig.ac ? "AC" : "DC");
+}
+
+// Stock writes the source's levels only; both here, so a later source change finds the other one right
+void scope_set_coupling(bool ac) {
+    trig.ac = ac;
+    fe_levels(1);
+    fe_levels(2);
+    write_trigger();
+    log_printf("trigger coupling %s", ac ? "AC" : "DC");
+}
+
+bool scope_set_probe(int ch, int factor) {
+    if ((ch != 1 && ch != 2) || (factor != 1 && factor != 10 && factor != 100)) return false;
+    chan_of(ch)->probe = (uint8_t)factor;
+    log_printf("CH%d probe %dX", ch, factor);
+    return true;
+}
+
+// Stock's position change (fpga-registers.md "Vertical"): 37/38, 29, 50 or 51 (with B2-B7), levels. The level
+// keeps its volts unless the new position pushes it past +-4 div. The AC level ignores the position.
+bool scope_set_pos(int ch, int counts) {
+    struct chan *c = chan_of(ch);
+    if ((ch != 1 && ch != 2) || counts < -100 || counts > 100 || !running) return false;
+    c->pos = (int16_t)counts;
+    long vdiv = ranges[c->range].mv;
+    int n = cal_trig_counts(c->trig_mv, vdiv), m = level_clamp(c->pos, n);
+    if (m != n) c->trig_mv = (int32_t)(m * vdiv / COUNTS_PER_DIV);
+    fe_link();
+    fe_pos(ch, false);
+    fe_levels(ch);
+    log_printf("CH%d position %d counts: 5%d=%04X", ch, counts, ch == 1 ? 0 : 1, pos_dac(ch, c));
+    return true;
 }
 
 void scope_trigger(struct scope_trigger *t) {
+    struct chan *c = chan_of(trig.source);
     t->source = trig.source;
     t->falling = trig.falling;
     t->sweep = trig.sweep;
-    t->level_mv = chan_of(trig.source)->trig_mv;
+    t->level_mv = (int)(*level_of(c) * c->probe);
+    t->ac = trig.ac;
 }
 
 // Reads only; stock reads the same registers for :MEASurement (0803885C), the scaling is oscfmt.c's
@@ -508,7 +652,7 @@ void scope_measure(int ch, struct scope_meas *m) {
     const struct chan *c = chan_of(ch);
     int k = ch == 2 ? 1 : 0;
     struct acq a;
-    acq_of(tb_applied, &a);
+    acq_of(tb_applied, 0, &a);
     m->on = c->on;
     m->max = (int16_t)fpga_read((uint8_t)(0x62 + 3 * k));
     m->min = (int16_t)fpga_read((uint8_t)(0x63 + 3 * k));
@@ -527,7 +671,7 @@ void scope_measure(int ch, struct scope_meas *m) {
     m->ft_sum = (int16_t)fpga_read((uint8_t)(w + 6));
     m->ft_n = (int16_t)fpga_read((uint8_t)(w + 7));
     m->pos = c->pos;
-    m->mv = ranges[c->range].mv;
+    m->mv = ranges[c->range].mv * c->probe;
     m->rate_hz = 125000000UL * a.mul / a.div;
     m->values = (uint16_t)a.count;
 }
@@ -564,7 +708,7 @@ void scope_info(struct scope_info *s) {
 const char *scope_vdiv_name(void) { return ranges[ch1.range].name; }
 const char *scope_timebase_name(void) { return timebase_name(tb); }
 bool scope_timebase_verified(void) { return timebase_verified(tb); }
-int scope_trigger_mv(void) { return chan_of(trig.source)->trig_mv; }
+int scope_trigger_mv(void) { return (int)(*level_of(chan_of(trig.source)) * chan_of(trig.source)->probe); }
 
 unsigned scope_range_count(void) { return 10; }
 bool scope_range_settable(int r) { return r >= RANGE_MIN && r <= 9; }
@@ -578,6 +722,7 @@ void scope_channel(int ch, struct scope_channel *c) {
     c->on = s->on;
     c->range = s->range;
     c->pos = s->pos;
+    c->probe = s->probe;
 }
 
 unsigned scope_timebase_applied(void) { return tb_applied; }
@@ -596,13 +741,17 @@ const volatile uint32_t *scope_trace(uint32_t *count) {
 
 void scope_window(struct scope_window *w) {
     struct acq a;
-    acq_of(tb_applied, &a);
-    w->start = (int32_t)a.start + a.shift;
+    acq_of(tb_applied, 0, &a);
+    if (pan.on) a.start = (uint32_t)pan.start;
+    // Readout column 0 in the deep record: 1C + 22 + 7 columns - 5, exact from 200 ns to 50 ms/div with
+    // 1E = 2-25 (Tools-Bench deepcheck.py window, 2026-11-30); faster (interpolated) timebases unchecked
+    w->start = (int32_t)a.start + a.shift + 7 * (int32_t)a.step - 5;
     w->step = a.step;
     w->columns = a.count / 2;  // 600 values are 300 (max, min) pairs
     w->rate_hz = timebase_rate(tb_applied, !two());  // nominal: stock's slow dividers are one below
     w->len = a.len;
     w->roll = a.roll != 0;
+    w->shift = a.shift;
 }
 
 // Stock: 0x11 when stopped or waiting for a trigger (0804165E, 0803F052)
@@ -616,17 +765,17 @@ void scope_deep_restore(void) {
         return;
     }
     struct acq a;
-    acq_of(tb_applied, &a);
+    acq_of(tb_applied, h_win, &a);
     wr(0x03, layers);
     wr32(0x22, (uint32_t)a.shift);
-    wr32(0x1C, a.start);
+    wr32(0x1C, pan.on ? (uint32_t)pan.start : a.start);
     wr32(0x1E, a.step);
     wr32(0x20, a.count);
     wr(0x25, a.interp);
     wr(0x24, a.comp);
     wr(0x27, chan_mask());
-    wr(0x60, 0);
-    wr(0x61, 0x12B);
+    wr(0x60, pan.on ? pan.first : 0);
+    wr(0x61, pan.on ? pan.last : 0x12B);
     wr(0x6C, 0x400);
     wr(0x6E, 0);
     wr(0x70, 0);
@@ -634,4 +783,43 @@ void scope_deep_restore(void) {
     wr(0x6F, 0);
     wr(0x71, 0);
     wr(0x11, 1);
+}
+
+// ---- horizontal position: the interface ----
+
+int32_t scope_hoff(void) { return roll_now() ? roll_h : hoff; }
+int32_t scope_hoff_setting(void) { return hoff; }
+bool scope_hoff_rolling(void) { return roll_now(); }
+int32_t scope_hoff_shown(void) { return h_win; }
+bool scope_hoff_pending(void) { return !roll_now() && !running && hoff != h_win; }
+
+bool scope_set_hoff(int32_t h) {
+    if (roll_now()) {  // stock: keys do nothing and a SCPI value is only kept until the roll ends
+        roll_h = h;
+        return true;
+    }
+    int32_t lo, hi;
+    hoff_limits(&lo, &hi);
+    hoff = h < lo ? lo : h > hi ? hi : h;
+    hoff_ps = ps_of(hoff, tb);
+    hoff_commit();
+    log_printf("horizontal position %ld columns (%ld requested), 15/17 for %s", (long)hoff, (long)h,
+               timebase_name(tb));
+    return h >= lo && h <= hi;
+}
+
+// The saved setting comes back whatever the screen is doing now; the clamp is the running one
+void scope_hoff_restore(int32_t h) {
+    int32_t lo, hi;
+    timebase_hlimits(tb, !two(), TIMEBASE_DEPTH, &lo, &hi);
+    hoff = h < lo ? lo : h > hi ? hi : h;
+    hoff_ps = ps_of(hoff, tb);
+    if (running) setup_current();
+}
+
+bool scope_hoff_step(int32_t columns) {
+    if (roll_now()) return false;
+    int32_t before = hoff;
+    scope_set_hoff((int32_t)hclamp((int64_t)hoff + columns));
+    return hoff != before;
 }

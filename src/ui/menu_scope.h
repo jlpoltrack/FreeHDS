@@ -18,18 +18,27 @@ enum {
     UI_SYS_BRIGHTNESS = 0x80, UI_SYS_DIM, UI_SYS_AUTOOFF, UI_SYS_POWERKEY, UI_SYS_BEEP, UI_SYS_DEFAULTS,
     UI_SYS_ABOUT,
     UI_GEN_OUTPUT = 0x90, UI_GEN_SHAPE, UI_GEN_FREQ, UI_GEN_AMP, UI_GEN_OFFSET,
+    UI_DEC_PROTO = 0xA0, UI_DEC_SOURCE, UI_DEC_BAUD,
+    UI_AN_AUTOSET = 0xB0, UI_AN_HOME, UI_AN_LEVEL50,
 };
 
+extern const char *const ui_decode_names[];  // Off, UART, I2C, SPI (decode_scpi.h's order)
+#define UI_BAUD_N 12
+extern const long ui_baud_rates[UI_BAUD_N];  // row i of the Baud choice: 0 = Auto, then 1200 ... 921600
+
 // Choice lists (index = value), NULL-terminated
-extern const char *const ui_vdiv_names[];      // 10mV ... 10V
+// 10mV ... 1kV, 1-2-5: range r (0 = 10 mV ... 9 = 10 V) with probe 10^p is entry r + 3p
+extern const char *const ui_vdiv_names[];
 extern const char *const ui_timebase_names[];  // 5ns ... 1000s, 1-2-5: row i is timebase.c's index i
 extern const char *const ui_coupling_names[];  // DC, AC
 extern const char *const ui_probe_names[];     // 1X, 10X, 100X
 extern const char *const ui_sweep_names[];     // Auto, Normal, Single
 extern const char *const ui_shape_names[];     // Sine, Square, Ramp, Pulse
 
-// Root: channels, timebase, trigger, acquire, measure, generator, display, system; the others open directly
-extern const ui_page_t ui_scope_menu;
+// Root: channels, timebase, trigger, acquire, measure, decode, generator, display, system; the others open directly
+extern const ui_page_t ui_settings_menu;
 extern const ui_page_t ui_ch1_menu, ui_ch2_menu, ui_trigger_menu, ui_measure_menu, ui_gen_menu;
+// F4's Analyze menu: cursors, measurements, decode, Auto Setup, Home view, trigger level 50 %, readouts
+extern const ui_page_t ui_analyze_menu;
 
 #endif

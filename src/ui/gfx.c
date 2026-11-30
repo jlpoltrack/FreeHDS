@@ -205,27 +205,37 @@ int gfx_text_width(const char *s, const gfx_font_t *f) {
     return w > 0 ? w - f->spacing : 0;
 }
 
-int gfx_text_scaled(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int scale) {
+int gfx_text_zoom_xy(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int xn, int xd, int yn, int yd) {
     for (; *s; s++) {
         int g = glyph(f, *s);
         if (g >= 0) {
             const uint8_t *b = &f->bits[(unsigned)g * f->height * f->row_bytes];
             int gw = f->widths ? f->widths[g] : f->width;
             for (int r = 0; r < f->height; r++, b += f->row_bytes) {
+                int y0 = r * yn / yd, y1 = (r + 1) * yn / yd;  // source pixel -> block, edges by rounding down
                 for (int col = 0; col < gw; col++) {
                     if (b[col >> 3] & (0x80U >> (col & 7))) {
-                        if (scale == 1) {
+                        int x0 = col * xn / xd, x1 = (col + 1) * xn / xd;
+                        if (xn == xd && yn == yd) {
                             gfx_pixel(x + col, y + r, c);
                         } else {
-                            gfx_fill(x + col * scale, y + r * scale, scale, scale, c);
+                            gfx_fill(x + x0, y + y0, x1 - x0, y1 - y0, c);
                         }
                     }
                 }
             }
         }
-        x += gfx_char_width(*s, f) * scale;
+        x += gfx_char_width(*s, f) * xn / xd;
     }
     return x;
+}
+
+int gfx_text_zoom(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int num, int den) {
+    return gfx_text_zoom_xy(x, y, s, f, c, num, den, num, den);
+}
+
+int gfx_text_scaled(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int scale) {
+    return gfx_text_zoom(x, y, s, f, c, scale, 1);
 }
 
 int gfx_text(int x, int y, const char *s, const gfx_font_t *f, uint8_t c) {
@@ -275,3 +285,10 @@ bool gfx_dirty_span(int *first, int *last) {
 
 void gfx_dirty_clear(void) { memset(dirty, 0, sizeof dirty); }
 void gfx_dirty_all(void) { memset(dirty, 0xFF, sizeof dirty); }
+
+uint64_t gfx_view_hash(const void *view, size_t n) {
+    const uint8_t *p = view;
+    uint64_t h = 0xCBF29CE484222325ULL;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 0x100000001B3ULL;
+    return h;
+}

@@ -36,4 +36,12 @@ void decode_status(struct decode_status *s);
 // The last capture's frames in the screen's columns (0-299 of the applied timebase's window)
 unsigned decode_labels(struct dec_label *out, unsigned max);
 
+// Settings shared with the :DECode commands, for the scope's Decode menu
+enum decode_proto decode_proto(void);
+void decode_set_proto(enum decode_proto p);
+uint32_t decode_baud(void);  // 0: detect
+void decode_set_baud(uint32_t baud);
+int decode_source(void);  // the protocol's own line: UART data, I2C SDA, SPI clock (the other line on the other channel)
+void decode_set_source(int ch);
+
 #endif

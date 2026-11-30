@@ -25,10 +25,15 @@ typedef struct {
     const void *ref;   // MENU: ui_page_t; CHOICE: NULL-terminated const char *[]; NUMBER: ui_num_t
 } ui_item_t;
 
+#define UI_NO_JUMP 0xFFU
+
 struct ui_page {
     const char *title;
     const ui_item_t *items;
     uint8_t count;
+    // Optional: the row F1-F3 jump to and open (F4 stays Back); UI_NO_JUMP leaves the key as it is. Their cards
+    // show those rows. A short way into a long list.
+    const uint8_t *jump;
 };
 
 typedef struct {

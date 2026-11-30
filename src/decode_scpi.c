@@ -15,7 +15,7 @@ static struct {
     struct spi_cfg spi;
 } cfg = {DECODE_OFF, 0, {8, UART_PARITY_NONE, 1}, false, 1, 1, 1, {0, false, 8}};
 
-static uint8_t bits[2][(DEEP_LEN + 7) / 8];
+static uint8_t bits0[(DEEP_LEN + 7) / 8];  // the first channel; the second is thresholded in place in the record
 static struct dec_item items[DECODE_MAX];
 static struct dec_result res = {items, DECODE_MAX, 0, false};
 static struct decode_status st;
@@ -27,15 +27,32 @@ static bool closed(void) { return gate && !gate(); }
 const struct dec_result *decode_last(void) { return &res; }
 void decode_status(struct decode_status *s) { *s = st; }
 
-// One channel of the record, thresholded into bits[slot]
+enum decode_proto decode_proto(void) { return cfg.proto; }
+void decode_set_proto(enum decode_proto p) { cfg.proto = p; }
+uint32_t decode_baud(void) { return cfg.baud; }
+void decode_set_baud(uint32_t baud) { cfg.baud = baud; }
+
+int decode_source(void) {
+    return cfg.proto == DECODE_I2C ? cfg.sda : cfg.proto == DECODE_SPI ? cfg.clk : cfg.uart_src;
+}
+
+void decode_set_source(int ch) {
+    if (ch != 1 && ch != 2) return;
+    if (cfg.proto == DECODE_I2C) cfg.sda = (uint8_t)ch;
+    else if (cfg.proto == DECODE_SPI) cfg.clk = (uint8_t)ch;
+    else cfg.uart_src = (uint8_t)ch;
+}
+
+// One channel of the record, thresholded into bits0 (slot 0) or in place over the record (slot 1, read last)
 static enum decode_state grab(int ch, int slot, bool invert, struct dig *d) {
     int8_t *raw = deep_buffer();
     int n = deep_read(ch, raw, DEEP_LEN);
     if (n < 0) return DECODE_TIMEOUT;
-    d->bits = bits[slot];
+    uint8_t *b = slot ? (uint8_t *)raw : bits0;
+    d->bits = b;
     d->n = (uint32_t)n;
     if (!dig_levels(raw, (uint32_t)n, &st.lv[slot])) return DECODE_NOSIGNAL;
-    dig_threshold(raw, (uint32_t)n, &st.lv[slot], invert, bits[slot]);
+    dig_threshold(raw, (uint32_t)n, &st.lv[slot], invert, b);
     return DECODE_OK;
 }
 
@@ -302,38 +319,24 @@ static int q_deep(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_block(const scpi_req_t *req) {
-    long v;
-    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
-    if (!scpi_param_long(req->params, &v)) return SCPI_ERR_DATA_TYPE;
-    return v > 0 && deep_set_block((unsigned)v) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
-}
+static const scpi_cmd_t cmds[] = {
+    {":DATa:WAVe:DEPMem:CH#", NULL, q_deep, NULL},
+    {":DATa:WAVe:DEPMem", NULL, q_deep, NULL},  // CH1, as the screen's bare form
 
-static int q_block(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    struct deep_info i;
-    deep_info(&i);
-    scpi_out_int(out, i.block);
-    return SCPI_OK;
-}
+    {":DECode:PROTocol", s_proto, q_proto, NULL},
+    {":DECode:STATus", NULL, q_status, NULL},
+    {":DECode:LIST", NULL, q_list, NULL},
+    {":DECode:UART", NULL, q_decode, (void *)(intptr_t)DECODE_UART},
+    {":DECode:UART:BAUD", s_baud, q_baud, NULL},
+    {":DECode:UART:FORMat", s_format, q_format, NULL},
+    {":DECode:UART:POLarity", s_choice, q_choice, (void *)&pol},
+    {":DECode:UART:SOURce", s_choice, q_choice, (void *)&ch_uart},
+    {":DECode:I2C", NULL, q_decode, (void *)(intptr_t)DECODE_I2C},
+    {":DECode:I2C:SDA", s_choice, q_choice, (void *)&ch_sda},
+    {":DECode:SPI", NULL, q_decode, (void *)(intptr_t)DECODE_SPI},
+    {":DECode:SPI:CLK", s_choice, q_choice, (void *)&ch_clk},
+    {":DECode:SPI:MODE", s_spimode, q_spimode, NULL},
+    {":DECode:SPI:ORDer", s_choice, q_choice, (void *)&order},
+};
 
-void decode_scpi_register(void) {
-    scpi_register(":DATa:WAVe:DEPMem:CH#", NULL, q_deep, NULL);
-    scpi_register(":DATa:WAVe:DEPMem", NULL, q_deep, NULL);  // CH1, as the screen's bare form
-    scpi_register(":DATa:WAVe:DEPMem:BLOCk", s_block, q_block, NULL);
-
-    scpi_register(":DECode:PROTocol", s_proto, q_proto, NULL);
-    scpi_register(":DECode:STATus", NULL, q_status, NULL);
-    scpi_register(":DECode:LIST", NULL, q_list, NULL);
-    scpi_register(":DECode:UART", NULL, q_decode, (void *)(intptr_t)DECODE_UART);
-    scpi_register(":DECode:UART:BAUD", s_baud, q_baud, NULL);
-    scpi_register(":DECode:UART:FORMat", s_format, q_format, NULL);
-    scpi_register(":DECode:UART:POLarity", s_choice, q_choice, (void *)&pol);
-    scpi_register(":DECode:UART:SOURce", s_choice, q_choice, (void *)&ch_uart);
-    scpi_register(":DECode:I2C", NULL, q_decode, (void *)(intptr_t)DECODE_I2C);
-    scpi_register(":DECode:I2C:SDA", s_choice, q_choice, (void *)&ch_sda);
-    scpi_register(":DECode:SPI", NULL, q_decode, (void *)(intptr_t)DECODE_SPI);
-    scpi_register(":DECode:SPI:CLK", s_choice, q_choice, (void *)&ch_clk);
-    scpi_register(":DECode:SPI:MODE", s_spimode, q_spimode, NULL);
-    scpi_register(":DECode:SPI:ORDer", s_choice, q_choice, (void *)&order);
-}
+void decode_scpi_register(void) { SCPI_REGISTER(cmds); }

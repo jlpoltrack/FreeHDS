@@ -13,16 +13,19 @@ struct oscfmt_chan {
     bool on;
     const char *scale;  // V/div as stock writes it: "200mV", "1V"
     int offset;         // position in counts, 25 per division
+    int probe;          // 1, 10, 100 ("PROBE"; SCALE stays at the BNC: hds25s.py multiplies them); 0 = 1
 };
 
 struct oscfmt_head {
     const char *timebase;  // "20us", "1.0ms"
     double rate_hz;        // Sa/s
+    int hoffset;           // horizontal position in columns, 25 per division
     const char *run;  // "AUTo", "TRIG", "STOP", "READy"
     struct oscfmt_chan ch[2];
     long trig_mv;
     int trig_source;      // 1 or 2
     bool trig_falling;
+    bool trig_ac;         // trigger coupling: "AC", else "DC"
     const char *sweep;    // "AUTo", "NORMal", "SINGle"
     const char *idn, *model;
 };

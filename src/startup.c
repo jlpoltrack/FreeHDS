@@ -1,12 +1,12 @@
-// Reset and vector table for the application at 0x0800C800 (Owon's bootloader jumps here).
+// Reset and vector table, shared by the loader at 0x0800C800 (Owon's bootloader jumps there) and the main image.
 #include <stdint.h>
 #include "gd32f303.h"
 
 extern uint32_t _estack, _sidata, _sdata, _edata, _sbss, _ebss;
 extern int main(void);
 extern void SysTick_Handler(void);
-extern void USART0_IRQHandler(void);
-extern void USART1_IRQHandler(void);
+extern void USART0_IRQHandler(void) __attribute__((weak));  // both images (log.c, loader.c)
+extern void USART1_IRQHandler(void) __attribute__((weak));  // the loader has none: vector 0, never enabled
 extern void USBD_LP_CAN0_RX0_IRQHandler(void);
 void reset_handler(void);
 
@@ -25,7 +25,7 @@ __attribute__((section(".vectors"), used)) static const void *const vectors[16 +
 };
 
 void reset_handler(void) {
-    // The bootloader jumps here with SysTick running and interrupts unmasked (bringup-notes, risk 1).
+    // Owon's bootloader jumps here with SysTick running and interrupts unmasked (bringup-notes, risk 1).
     __disable_irq();
     SysTick->CTRL = 0;
     for (int i = 0; i < 8; i++) {

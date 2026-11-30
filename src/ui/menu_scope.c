@@ -1,9 +1,10 @@
 #include "menu_scope.h"
 
 #define COUNT(a) ((uint8_t)(sizeof(a) / sizeof((a)[0])))
-#define PAGE(name, title, items) const ui_page_t name = {title, items, COUNT(items)}
+#define PAGE(name, title, items) const ui_page_t name = {title, items, COUNT(items), 0}
 
-const char *const ui_vdiv_names[] = {"10mV", "20mV", "50mV", "100mV", "200mV", "500mV", "1V", "2V", "5V", "10V", 0};
+const char *const ui_vdiv_names[] = {"10mV", "20mV", "50mV", "100mV", "200mV", "500mV", "1V", "2V", "5V",
+                                     "10V",  "20V",  "50V",  "100V",  "200V",  "500V",  "1kV", 0};
 const char *const ui_timebase_names[] = {
     "5ns", "10ns", "20ns", "50ns", "100ns", "200ns", "500ns",
     "1" UI_MICRO "s", "2" UI_MICRO "s", "5" UI_MICRO "s", "10" UI_MICRO "s", "20" UI_MICRO "s", "50" UI_MICRO "s",
@@ -29,12 +30,12 @@ static const char *const autooff[] = {"Never", "10min", "30min", "1h", 0};
 
 static const ui_num_t ch_pos = {-400, 400, 2, 3, "div"};
 static const ui_num_t tb_pos = {-5000, 5000, 2, 4, "div"};
-static const ui_num_t trig_level = {-10000, 10000, 3, 5, "V"};
+static const ui_num_t trig_level = {-4000000, 4000000, 3, 7, "V"};  // mV at the tip: 4 div at 10 V/div, 100X
 static const ui_num_t gen_freq = {1, 10000000, 0, 8, "Hz"};
 static const ui_num_t gen_amp = {10, 5000, 3, 4, "Vpp"};  // mV, at a High-Z load
 static const ui_num_t gen_offset = {-2500, 2500, 3, 4, "V"};
 static const ui_num_t brightness = {1, 10, 0, 2, 0};
-static const ui_num_t powerkey = {5, 30, 1, 2, "s"};
+static const ui_num_t powerkey = {5, 30, 1, 2, "s"};  // tenths
 
 #define CHANNEL_ITEMS(n, base)                                                              \
     static const ui_item_t ch##n##_items[] = {                                              \
@@ -64,7 +65,6 @@ static const ui_item_t trig_items[] = {
     {"Level", UI_ITEM_NUMBER, UI_TRIG_LEVEL, &trig_level},
     {"Sweep", UI_ITEM_CHOICE, UI_TRIG_SWEEP, ui_sweep_names},
     {"Coupling", UI_ITEM_CHOICE, UI_TRIG_COUPLING, ui_coupling_names},
-    {"Noise reject", UI_ITEM_TOGGLE, UI_TRIG_NOISE, 0},
 };
 PAGE(ui_trigger_menu, "Trigger", trig_items);
 
@@ -101,6 +101,31 @@ static const ui_item_t gen_items[] = {
 };
 PAGE(ui_gen_menu, "Generator", gen_items);
 
+const char *const ui_decode_names[] = {"Off", "UART", "I2C", "SPI", 0};
+static const char *const bauds[] = {"Auto", "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200",
+                                    "230400", "460800", "921600", 0};
+const long ui_baud_rates[UI_BAUD_N] = {0, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600};
+_Static_assert(sizeof bauds / sizeof bauds[0] == UI_BAUD_N + 1, "one name per rate");
+static const ui_item_t dec_items[] = {
+    {"Protocol", UI_ITEM_CHOICE, UI_DEC_PROTO, ui_decode_names},
+    {"Source", UI_ITEM_CHOICE, UI_DEC_SOURCE, sources},  // UART data, I2C SDA or SPI clock
+    {"Baud", UI_ITEM_CHOICE, UI_DEC_BAUD, bauds},
+};
+static PAGE(dec_page, "Decode", dec_items);
+
+// Cursors, Measurements and Decode on F1-F3 (F4 closes)
+static const ui_item_t analyze_items[] = {
+    {"Cursors", UI_ITEM_TOGGLE, UI_DISP_CURSORS, 0},
+    {"Measurements", UI_ITEM_MENU, 0, &ui_measure_menu},
+    {"Decode", UI_ITEM_MENU, 0, &dec_page},
+    {"Auto Setup", UI_ITEM_ACTION, UI_AN_AUTOSET, 0},
+    {"Home view", UI_ITEM_ACTION, UI_AN_HOME, 0},
+    {"Trigger 50%", UI_ITEM_ACTION, UI_AN_LEVEL50, 0},
+    {"Readouts", UI_ITEM_TOGGLE, UI_DISP_READOUTS, 0},
+};
+static const uint8_t analyze_jump[3] = {0, 1, 2};
+const ui_page_t ui_analyze_menu = {"Analyze", analyze_items, COUNT(analyze_items), analyze_jump};
+
 static const ui_item_t disp_items[] = {
     {"Persistence", UI_ITEM_CHOICE, UI_DISP_PERSIST, persist},
     {"Grid", UI_ITEM_CHOICE, UI_DISP_GRID, grids},
@@ -123,12 +148,15 @@ static PAGE(sys_page, "System", sys_items);
 static const ui_item_t root_items[] = {
     {"Channel 1", UI_ITEM_MENU, 0, &ui_ch1_menu},
     {"Channel 2", UI_ITEM_MENU, 0, &ui_ch2_menu},
-    {"Timebase", UI_ITEM_MENU, 0, &tb_page},
     {"Trigger", UI_ITEM_MENU, 0, &ui_trigger_menu},
+    {"Timebase", UI_ITEM_MENU, 0, &tb_page},
     {"Acquire", UI_ITEM_MENU, 0, &acq_page},
     {"Measure", UI_ITEM_MENU, 0, &ui_measure_menu},
-    {"Generator", UI_ITEM_MENU, 0, &ui_gen_menu},
+    {"Decode", UI_ITEM_MENU, 0, &dec_page},
     {"Display", UI_ITEM_MENU, 0, &disp_page},
+    {"Generator", UI_ITEM_MENU, 0, &ui_gen_menu},
     {"System", UI_ITEM_MENU, 0, &sys_page},
 };
-PAGE(ui_scope_menu, "Menu", root_items);
+// System opens Settings; F1-F3 jump to Channel 1, Channel 2 and Trigger (two presses), the rest by Up/Down
+static const uint8_t root_jump[3] = {0, 1, 2};
+const ui_page_t ui_settings_menu = {"Settings", root_items, COUNT(root_items), root_jump};

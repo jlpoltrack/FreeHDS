@@ -5,14 +5,16 @@
 #include <stdint.h>
 
 #include "decode_scpi.h"
+#include "deepread.h"
 #include "gen.h"
 #include "oscfmt.h"
 #include "scope.h"
 #include "scpi.h"
 #include "timebase.h"
 
-static int8_t wave[SCOPE_SCREEN_POINTS];  // sent from here: usb.c takes no new line until the reply is out
-static char head_buf[720];
+// Header and screen data are built in the record buffer and sent from there (deepread.h): any screen
+#define HEAD_CAP 720U
+_Static_assert(HEAD_CAP <= DEEP_REPLY_CAP && SCOPE_SCREEN_POINTS <= DEEP_REPLY_CAP, "below the meter's trend");
 static char idn[24] = "OpenScopemeter_v";
 
 static int channel(const scpi_req_t *req) {
@@ -62,14 +64,18 @@ static int s_hscale(const scpi_req_t *req) {
 
 static int q_hoffset(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
-    oscfmt_fixed2(out, 0);
+    oscfmt_fixed2(out, scope_hoff() * 4L);  // divisions: 25 columns = 1.00
     return SCPI_OK;
 }
 
+// Whole columns, 0.04 div each: the value x 25 cut toward zero, as stock (0.05 sets 0.04). Past a limit the
+// limit is kept and the command fails, as stock's error 4.
 static int s_hoffset(const scpi_req_t *req) {
     double v;
     if (!scpi_param_number(req->params, &v, NULL)) return SCPI_ERR_DATA_TYPE;
-    return oscfmt_round(v * 25) == 0 ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+    v *= 25;
+    int32_t n = v > 2e9 ? 2000000000 : v < -2e9 ? -2000000000 : (int32_t)v;
+    return scope_set_hoff(n) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
 }
 
 // --- channels ----------------------------------------------------------------------------------------------
@@ -79,16 +85,19 @@ static int q_chscale(const scpi_req_t *req, scpi_out_t *out) {
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
     struct scope_channel c;
     scope_channel(ch, &c);
-    scpi_out_sci(out, scope_range_mv(c.range) * 1e-3, 0);  // stock: "2e-01", probe 1X
+    scpi_out_sci(out, scope_range_mv(c.range) * c.probe * 1e-3, 0);  // stock: "2e-01"; "5e+00" at 500 mV, 10X
     return SCPI_OK;
 }
 
+// At the probe tip, as the query (stock's set side with a probe isn't recorded)
 static int s_chscale(const scpi_req_t *req) {
     double v;
     int ch = channel(req);
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
     if (!oscfmt_parse(req->params, "V", &v)) return SCPI_ERR_DATA_TYPE;
-    long mv = oscfmt_round(v * 1e3);
+    struct scope_channel c;
+    scope_channel(ch, &c);
+    long mv = oscfmt_round(v * 1e3 / c.probe);
     for (unsigned r = 0; r < scope_range_count(); r++) {
         if ((long)scope_range_mv((int)r) == mv) {
             return scope_range_settable((int)r) && scope_set_range_ch(ch, (int)r) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
@@ -111,9 +120,29 @@ static int s_choffset(const scpi_req_t *req) {
     double v;
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
     if (!scpi_param_number(req->params, &v, NULL)) return SCPI_ERR_DATA_TYPE;
+    long n = oscfmt_round(v * 25);  // divisions, as stock
+    if (n < -100 || n > 100) return SCPI_ERR_ILLEGAL_VALUE;
+    return scope_set_pos(ch, (int)n) ? SCPI_OK : SCPI_ERR_EXEC;  // refused while stopped
+}
+
+static const char *const probe_names[] = {"1X", "10X", "100X", NULL};
+
+static int q_chprobe(const scpi_req_t *req, scpi_out_t *out) {
+    int ch = channel(req);
+    if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
     struct scope_channel c;
     scope_channel(ch, &c);
-    return oscfmt_round(v * 25) == c.pos ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+    scpi_out_str(out, c.probe == 100 ? "100X" : c.probe == 10 ? "10X" : "1X");
+    return SCPI_OK;
+}
+
+static int s_chprobe(const scpi_req_t *req) {
+    int ch = channel(req);
+    if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    int c = scpi_param_choice(req->params, probe_names);
+    if (c < 0) return SCPI_ERR_ILLEGAL_VALUE;
+    return scope_set_probe(ch, c == 2 ? 100 : c == 1 ? 10 : 1) ? SCPI_OK : SCPI_ERR_EXEC;
 }
 
 static int q_chdisp(const scpi_req_t *req, scpi_out_t *out) {
@@ -179,7 +208,7 @@ static int s_trig_level(const scpi_req_t *req) {
     double v;
     if (!oscfmt_parse(req->params, "V", &v)) return SCPI_ERR_DATA_TYPE;
     long mv = oscfmt_round(v * 1e3);
-    if (mv < -100000 || mv > 100000) return SCPI_ERR_ILLEGAL_VALUE;
+    if (mv < -10000000 || mv > 10000000) return SCPI_ERR_ILLEGAL_VALUE;  // at the probe tip, up to 100X
     scope_set_trigger_mv((int)mv);
     return SCPI_OK;
 }
@@ -214,6 +243,24 @@ static int s_trig_sweep(const scpi_req_t *req) {
     return SCPI_OK;
 }
 
+// Stock's :TRIGger:COUPling (0801C530): tokens DC, AC (080464D4), then levels and 0x2F as the menu
+static const char *const coupling_names[] = {"DC", "AC", NULL};
+
+static int q_trig_coupling(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_trigger t;
+    scope_trigger(&t);
+    scpi_out_str(out, coupling_names[t.ac]);
+    return SCPI_OK;
+}
+
+static int s_trig_coupling(const scpi_req_t *req) {
+    int c = scpi_param_choice(req->params, coupling_names);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    scope_set_coupling(c == 1);
+    return SCPI_OK;
+}
+
 // --- waveform data -----------------------------------------------------------------------------------------
 
 static int q_head(const scpi_req_t *req, scpi_out_t *out) {
@@ -227,25 +274,29 @@ static int q_head(const scpi_req_t *req, scpi_out_t *out) {
     struct oscfmt_head h = {
         .timebase = scope_timebase_name_of(tb),
         .rate_hz = scope_timebase_rate_hz(tb),
+        .hoffset = scope_hoff_rolling() ? scope_hoff() : scope_hoff_shown(),  // that of the data, not a pending one
         .run = run_status(),
-        .ch = {{c1.on, scope_range_name(c1.range), c1.pos}, {c2.on, scope_range_name(c2.range), c2.pos}},
+        .ch = {{c1.on, scope_range_name(c1.range), c1.pos, c1.probe},
+               {c2.on, scope_range_name(c2.range), c2.pos, c2.probe}},
         .trig_mv = t.level_mv,
         .trig_source = t.source,
         .trig_falling = t.falling,
+        .trig_ac = t.ac,
         .sweep = sweep_names[t.sweep],
         .idn = idn,
         .model = "HDS2-25-2S_1",
     };
-    scpi_out_t j = {.buf = head_buf, .cap = sizeof head_buf};
+    scpi_out_t j = {.buf = (char *)deep_buffer(), .cap = HEAD_CAP};
     oscfmt_head(&j, &h);
     if (j.overflow) return SCPI_ERR_TOO_MUCH_DATA;
-    scpi_out_block_le32(out, head_buf, j.len);
+    scpi_out_block_le32(out, j.buf, j.len);
     return SCPI_OK;
 }
 
 static int q_wave(const scpi_req_t *req, scpi_out_t *out) {
     int ch = channel(req);
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
+    int8_t *wave = deep_buffer();
     int n = scope_read_screen(ch, wave, SCOPE_SCREEN_POINTS);
     if (n < 0) return SCPI_ERR_EXEC;
     scpi_out_block_le32(out, wave, (size_t)n);
@@ -338,61 +389,58 @@ static int s_gen(const scpi_req_t *req) {
     return ok ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
 }
 
+#define MEAS(name, item) {":MEASurement:CH#:" name, NULL, q_meas, (void *)(intptr_t)(item)}
+
+static const scpi_cmd_t cmds[] = {
+    {":HORizontal:SCALe", s_hscale, q_hscale, NULL},
+    {":HORizontal:OFFSet", s_hoffset, q_hoffset, NULL},
+    {":CH#:SCALe", s_chscale, q_chscale, NULL},
+    {":CH#:OFFSet", s_choffset, q_choffset, NULL},
+    {":CH#:DISPlay", s_chdisp, q_chdisp, NULL},
+    {":CH#:COUPling", s_chfixed, q_chfixed, (void *)"DC"},
+    {":CH#:PROBe", s_chprobe, q_chprobe, NULL},
+    {":ACQuire:MODe", s_text, q_text, (void *)"SAMPle"},
+    {":ACQuire:DEPMem", s_text, q_text, (void *)"8K"},
+
+    // Stock's tree: the SINGle and plain forms share handlers; one source handler for all three names
+    {":TRIGger:STATus", NULL, q_trig_status, NULL},
+    {":TRIGger:SINGle:EDGe", s_trig_edge, q_trig_edge, NULL},
+    {":TRIGger:EDGe", s_trig_edge, q_trig_edge, NULL},
+    {":TRIGger:SINGle:EDGe:LEVel", s_trig_level, q_trig_level, NULL},
+    {":TRIGger:EDGe:LEVel", s_trig_level, q_trig_level, NULL},
+    {":TRIGger:SINGle:EDGe:SOURce", s_trig_source, q_trig_source, NULL},
+    {":TRIGger:EDGe:SOURce", s_trig_source, q_trig_source, NULL},
+    {":TRIGger:SOURce", s_trig_source, q_trig_source, NULL},
+    {":TRIGger:SWEep", s_trig_sweep, q_trig_sweep, NULL},
+    {":TRIGger:COUPling", s_trig_coupling, q_trig_coupling, NULL},
+
+    {":DATa:WAVe:SCReen:HEAD", NULL, q_head, NULL},
+    {":DATa:WAVe:SCReen:CH#", NULL, q_wave, NULL},
+    {":DATa:WAVe:SCReen", NULL, q_wave, NULL},  // stock: the bare form is CH1
+
+    MEAS("MAX", OSCFMT_MAX),         MEAS("MIN", OSCFMT_MIN),
+    MEAS("PKPK", OSCFMT_PKPK),       MEAS("VAMP", OSCFMT_VAMP),
+    MEAS("AVERage", OSCFMT_AVERAGE), MEAS("RMS", OSCFMT_RMS),
+    MEAS("FREQuency", OSCFMT_FREQ),  MEAS("PERiod", OSCFMT_PERIOD),
+    MEAS("PWIDth", OSCFMT_PWIDTH),   MEAS("NWIDth", OSCFMT_NWIDTH),
+    MEAS("RTime", OSCFMT_RTIME),     MEAS("FTime", OSCFMT_FTIME),
+
+    {":FUNCtion", s_func, q_func, NULL},
+    {":FUNCtion:SYMMetry", s_sym, q_sym, NULL},
+    {":FUNCtion:DTYCycle", s_duty, q_duty, NULL},
+    {":FUNCtion:UART", s_uart, NULL, NULL},
+    {":FUNCtion:FREQuency", s_gen, q_gen, (void *)(intptr_t)G_FREQ},
+    {":FUNCtion:AMPLitude", s_gen, q_gen, (void *)(intptr_t)G_AMP},
+    {":FUNCtion:OFFSet", s_gen, q_gen, (void *)(intptr_t)G_OFFSET},
+    {":FUNCtion:HIGHt", NULL, q_gen, (void *)(intptr_t)G_HIGH},  // read only: hds25s.py awg_get
+    {":FUNCtion:LOW", NULL, q_gen, (void *)(intptr_t)G_LOW},
+    {":FUNCtion:LOAD", s_text, q_text, (void *)"INF"},
+};
+
 void osc_scpi_register(const char *version) {
     size_t n = 16;  // after "OpenScopemeter_v"
     for (const char *v = version; *v && n + 1 < sizeof idn; v++) idn[n++] = *v;
     idn[n] = 0;
-
-    scpi_register(":HORizontal:SCALe", s_hscale, q_hscale, NULL);
-    scpi_register(":HORizontal:OFFSet", s_hoffset, q_hoffset, NULL);
-    scpi_register(":CH#:SCALe", s_chscale, q_chscale, NULL);
-    scpi_register(":CH#:OFFSet", s_choffset, q_choffset, NULL);
-    scpi_register(":CH#:DISPlay", s_chdisp, q_chdisp, NULL);
-    scpi_register(":CH#:COUPling", s_chfixed, q_chfixed, (void *)"DC");
-    scpi_register(":CH#:PROBe", s_chfixed, q_chfixed, (void *)"1X");
-    scpi_register(":ACQuire:MODe", s_text, q_text, (void *)"SAMPle");
-    scpi_register(":ACQuire:DEPMem", s_text, q_text, (void *)"8K");
-
-    // Stock's tree: the SINGle and plain forms share handlers; one source handler for all three names
-    scpi_register(":TRIGger:STATus", NULL, q_trig_status, NULL);
-    scpi_register(":TRIGger:SINGle:EDGe", s_trig_edge, q_trig_edge, NULL);
-    scpi_register(":TRIGger:EDGe", s_trig_edge, q_trig_edge, NULL);
-    scpi_register(":TRIGger:SINGle:EDGe:LEVel", s_trig_level, q_trig_level, NULL);
-    scpi_register(":TRIGger:EDGe:LEVel", s_trig_level, q_trig_level, NULL);
-    scpi_register(":TRIGger:SINGle:EDGe:SOURce", s_trig_source, q_trig_source, NULL);
-    scpi_register(":TRIGger:EDGe:SOURce", s_trig_source, q_trig_source, NULL);
-    scpi_register(":TRIGger:SOURce", s_trig_source, q_trig_source, NULL);
-    scpi_register(":TRIGger:SWEep", s_trig_sweep, q_trig_sweep, NULL);
-    scpi_register(":TRIGger:COUPling", s_text, q_text, (void *)"DC");
-
-    scpi_register(":DATa:WAVe:SCReen:HEAD", NULL, q_head, NULL);
-    scpi_register(":DATa:WAVe:SCReen:CH#", NULL, q_wave, NULL);
-    scpi_register(":DATa:WAVe:SCReen", NULL, q_wave, NULL);  // stock: the bare form is CH1
-
-    static const struct {
-        const char *name;
-        enum oscfmt_item item;
-    } meas[] = {
-        {":MEASurement:CH#:MAX", OSCFMT_MAX},         {":MEASurement:CH#:MIN", OSCFMT_MIN},
-        {":MEASurement:CH#:PKPK", OSCFMT_PKPK},       {":MEASurement:CH#:VAMP", OSCFMT_VAMP},
-        {":MEASurement:CH#:AVERage", OSCFMT_AVERAGE}, {":MEASurement:CH#:RMS", OSCFMT_RMS},
-        {":MEASurement:CH#:FREQuency", OSCFMT_FREQ},  {":MEASurement:CH#:PERiod", OSCFMT_PERIOD},
-        {":MEASurement:CH#:PWIDth", OSCFMT_PWIDTH},   {":MEASurement:CH#:NWIDth", OSCFMT_NWIDTH},
-        {":MEASurement:CH#:RTime", OSCFMT_RTIME},     {":MEASurement:CH#:FTime", OSCFMT_FTIME},
-    };
-    for (unsigned i = 0; i < sizeof meas / sizeof meas[0]; i++) {
-        scpi_register(meas[i].name, NULL, q_meas, (void *)(intptr_t)meas[i].item);
-    }
-
-    scpi_register(":FUNCtion", s_func, q_func, NULL);
-    scpi_register(":FUNCtion:SYMMetry", s_sym, q_sym, NULL);
-    scpi_register(":FUNCtion:DTYCycle", s_duty, q_duty, NULL);
-    scpi_register(":FUNCtion:UART", s_uart, NULL, NULL);
-    scpi_register(":FUNCtion:FREQuency", s_gen, q_gen, (void *)(intptr_t)G_FREQ);
-    scpi_register(":FUNCtion:AMPLitude", s_gen, q_gen, (void *)(intptr_t)G_AMP);
-    scpi_register(":FUNCtion:OFFSet", s_gen, q_gen, (void *)(intptr_t)G_OFFSET);
-    scpi_register(":FUNCtion:HIGHt", NULL, q_gen, (void *)(intptr_t)G_HIGH);  // read only: hds25s.py awg_get
-    scpi_register(":FUNCtion:LOW", NULL, q_gen, (void *)(intptr_t)G_LOW);
-    scpi_register(":FUNCtion:LOAD", s_text, q_text, (void *)"INF");
+    SCPI_REGISTER(cmds);
     decode_scpi_register();  // ours: deep memory and serial decode
 }

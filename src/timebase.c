@@ -81,7 +81,7 @@ void timebase_acq(unsigned i, bool one, struct timebase_acq *a) {
     a->roll = timebase_roll(i);
     a->start = a->roll ? ROLL_START : (uint32_t)((TIMEBASE_DEPTH * 1000ULL - n) / 2000U - 1U);
     if (n >= 600000U) {  // two or more samples per column
-        a->step = (uint32_t)(n / 300000U);
+        a->step = (uint32_t)((n + 299999U) / 300000U);  // 2.5 samples a column (500 ns, two channels): 3, as stock
         a->interp = 1;
     } else {
         a->step = 1;
@@ -98,6 +98,82 @@ int timebase_find(double s) {
         if (s > t * 0.999 && s < t * 1.001) return (int)i;
     }
     return -1;
+}
+
+// ---- horizontal position (Tools-Bench hds25s/docs/horizontal-position.md) ----
+
+// Single-precision steps as stock makes them: a volatile result keeps the compiler from fusing or widening
+static float f32mul(float a, float b) {
+    volatile float r = a * b;
+    return r;
+}
+
+static float f32div(float a, float b) {
+    volatile float r = a / b;
+    return r;
+}
+
+// f0 = nominal samples per column (2.5 at 500 ns, two channels), f4 its inverse; stock's own at 5 ns, 200 ns and
+// 2 us read differently on the scope (horizontal-position.md, open questions)
+static void spc(unsigned i, bool one, float *f0, float *f4) {
+    *f0 = (float)((double)rate_milli(i, one) * (double)tbs[i].ns * 12.0 / 1e9 / 300000.0);
+    *f4 = f32div(1.0f, *f0);
+}
+
+uint64_t timebase_col_ps(unsigned i) { return timebase_ns(i) * 40U; }  // s/div / 25, in ps
+
+bool timebase_interp(unsigned i, bool one) {
+    struct timebase_acq a;
+    timebase_acq(i, one, &a);
+    return a.step == 1 && a.interp > 1;
+}
+
+// Stock's 08020E1C, HDS25S branch: D' = D + 2 x (48 - D/2 mod 48); s = ADC samples per 125 MHz clock
+void timebase_trigger(unsigned i, bool one, unsigned depth, int32_t h, uint32_t *pre, uint32_t *post) {
+    float f0, f4;
+    spc(i, one, &f0, &f4);
+    struct timebase_acq a;
+    timebase_acq(i, one, &a);
+    int32_t s = a.div == 1 ? a.mul : 0;
+    int32_t half = (int32_t)(depth / 2), dp = (int32_t)depth + 2 * (48 - half % 48);
+    double x = dp / 2.0;
+    if (f4 > 0.9f) {  // one column per sample or finer
+        int32_t n = (int32_t)f4, r = n - (n ? 150 % n : 150) + 1;
+        x -= (double)f32div((float)(h + r), f4);
+        int32_t m = (int32_t)f32mul(f4, (float)s);
+        if (m == 0 || 150 % m == 0) x += 1.0;
+    } else {
+        x -= (double)f32mul((float)h, f0) + 1.0;
+    }
+    int64_t p = (int64_t)x;
+    if (s > 1) p = p / s * s;
+    if (p > dp) p = dp;
+    *post = (uint32_t)(dp - p);
+    *pre = p < 0 ? 0U : (uint32_t)p;
+}
+
+// Stock's 08016594: from half a record right of centre to 5 M samples of trigger delay, in columns
+void timebase_hlimits(unsigned i, bool one, unsigned depth, int32_t *lo, int32_t *hi) {
+    float f0, f4;
+    spc(i, one, &f0, &f4);
+    *lo = -(int32_t)f32div((float)(depth / 2), f0);
+    *hi = (int32_t)f32div(5000000.0f, f0);
+}
+
+// Stopped: the window over the record kept at offset H_CAP, moved to H (stock 0803FE0C and 0803B758)
+void timebase_pan(unsigned i, bool one, unsigned depth, int32_t h_cap, int32_t h, struct timebase_pan *p) {
+    float f0, f4;
+    spc(i, one, &f0, &f4);
+    double c = depth / 2.0 - 1.0;
+    p->lo = (int32_t)((double)h_cap - c * f4);
+    p->hi = (int32_t)((double)h_cap + ((double)depth - c) * f4);
+    float s = (float)((double)f4 * c - 150.0 + (double)(h - h_cap));
+    p->start = (int32_t)f32div(s, f4);
+    int32_t col = (int32_t)s, rec = (int32_t)f32mul((float)depth, f4);  // first record column on screen, record columns
+    int32_t first = col < 0 ? -col + 1 : 0, n = rec - col > 300 ? 300 : rec - col;  // no data left of it, or past the end
+    int32_t last = first + n - 1;
+    p->first = (uint16_t)(first > 299 ? 299 : first);
+    p->last = (uint16_t)(last > 299 ? 299 : last < 0 ? 0 : last);
 }
 
 void timebase_fallback_shift(unsigned i, int32_t *r22, uint16_t *r24) {

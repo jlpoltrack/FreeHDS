@@ -5,14 +5,16 @@
 #include "keys.h"
 #include "ui/fonts.h"
 #include "ui/gen_screen.h"
+#include "ui/loader_screen.h"
 #include "ui/gfx.h"
 #include "ui/menu.h"
 #include "ui/menu_scope.h"
 #include "ui/meter_screen.h"
+#include "ui/scope_screen.h"
 #include "ui/widgets.h"
 
 static int failures;
-#define CHECK(c)                                                       \
+#define CHECK(c, ...) /* the optional text after the condition only documents it */ \
     do {                                                               \
         if (!(c)) {                                                    \
             printf("%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); \
@@ -152,6 +154,21 @@ static void test_dirty(void) {
     gfx_clip_reset();
     gfx_clear(0);
     CHECK(gfx_dirty_span(&a, &b) && a == 0 && b == GFX_H - 1);
+
+    ui_scope_view_t v1, v2;  // the redraw check: equal views hash equal, any one-bit change differs
+    memset(&v1, 0, sizeof v1);
+    v2 = v1;
+    uint64_t h = gfx_view_hash(&v1, sizeof v1);
+    CHECK(gfx_view_hash(&v2, sizeof v2) == h);
+    bool all_differ = true;
+    for (size_t i = 0; i < sizeof v2; i++) {
+        for (int bit = 0; bit < 8; bit++) {
+            ((uint8_t *)&v2)[i] ^= (uint8_t)(1U << bit);
+            if (gfx_view_hash(&v2, sizeof v2) == h) all_differ = false;
+            ((uint8_t *)&v2)[i] ^= (uint8_t)(1U << bit);
+        }
+    }
+    CHECK(all_differ);
 }
 
 static void test_fmt(void) {
@@ -272,10 +289,14 @@ static void test_meter_screen(void) {
     v.current = false;
     ui_meter_draw(&v);
     CHECK(count(UI_RED) == 0);
-    v.bad = 3;  // bad frames: a red note, only when there are some
+    v.bad = 3;  // bad frames: only in the debug line (owner: a count after every switch was noise)
+    ui_meter_draw(&v);
+    CHECK(count(UI_RED) == 0);
+    v.debug = true;
     ui_meter_draw(&v);
     CHECK(count(UI_RED) > 0);
     v.bad = 0;
+    v.debug = false;
 
     // Trend: a ramp then OL (top edge, accent) then a gap; nothing outside its box
     static float ring[8] = {1, 2, 3, 4, 5, 0, 0, 0};
@@ -336,17 +357,83 @@ static void test_gen_screen(void) {
     CHECK(count(UI_CLEAR) == 0);
 }
 
+// Cursors: lines in the cursor colour over the grid, solid when selected, dotted otherwise; none when off
+static void test_scope_cursors(void) {
+    static ui_scope_view_t v;
+    memset(&v, 0, sizeof v);
+    v.state = "AUTO";
+    v.ch[0] = (ui_scope_ch_t){true, "1V", "DC", "1X", 0};
+    v.trig_ch = 1;
+    ui_scope_draw(&v, NULL);
+    CHECK(count(UI_PINK) == 0);
+    v.cursors = true;
+    v.cur_ch = 1;
+    v.cur_x[0] = 150;  // the grid's centre column
+    v.cur_x[1] = 250;
+    v.cur_y[0] = 50;
+    v.cur_y[1] = -60;
+    v.cur_s_per_col = 1e-3f / 25;
+    v.cur_v_per_count = 0.04f;
+    memset(frame + GFX_FRAME_BYTES, 0x55, 16);
+    ui_scope_draw(&v, NULL);
+    CHECK(frame[GFX_FRAME_BYTES] == 0x55);
+    CHECK(UI_SCOPE_CX == 160 && UI_SCOPE_CY == 119);  // the FPGA grid's centre lines, read back on the scope
+    int x1 = UI_SCOPE_CX, x2 = UI_GRID_X + 250, y = UI_SCOPE_CY + 30;  // below the readout box
+    CHECK(gfx_get(x1, y) == UI_PINK && gfx_get(x1, y + 1) == UI_PINK);    // cursor 1 selected: solid
+    CHECK(gfx_get(199, UI_SCOPE_CY + 60) == UI_PINK && gfx_get(200, UI_SCOPE_CY + 60) == UI_CLEAR);  // V2 dotted
+    int dots = 0;
+    for (int i = 0; i < 6; i++) dots += gfx_get(x2, y + i) == UI_PINK;
+    CHECK(dots == 2);                                                       // cursor 2: one pixel in three
+    CHECK(gfx_get(199, UI_SCOPE_CY - 50) == UI_PINK && gfx_get(200, UI_SCOPE_CY - 50) == UI_CLEAR);  // V1: the time pair is selected
+    v.cur_axis = 1;  // the voltage pair: V1 solid, the time lines dotted
+    ui_scope_draw(&v, NULL);
+    CHECK(gfx_get(200, UI_SCOPE_CY - 50) == UI_PINK && gfx_get(201, UI_SCOPE_CY - 50) == UI_PINK &&
+          gfx_get(200, UI_SCOPE_CY - 49) == UI_CLEAR);
+    CHECK(gfx_get(x1, y) != gfx_get(x1, y + 1) || gfx_get(x1, y + 1) != gfx_get(x1, y + 2));  // T1 dotted now
+    v.cur_axis = 0;
+    v.cur_sel = 2;  // both: both solid
+    ui_scope_draw(&v, NULL);
+    for (int i = 0; i < 6; i++) CHECK(gfx_get(x2, y + i) == UI_PINK);
+    v.cur_x[1] = 400;  // out of range: clamped to the grid's last line
+    v.cur_y[1] = 300;
+    ui_scope_draw(&v, NULL);
+    CHECK(gfx_get(UI_GRID_X + UI_CURSOR_COLS, y) == UI_PINK && gfx_get(UI_GRID_X + UI_CURSOR_COLS + 1, y) != UI_PINK);
+    v.cur_axis = 1;
+    ui_scope_draw(&v, NULL);
+    CHECK(gfx_get(150, UI_SCOPE_CY - 100) == UI_PINK && gfx_get(150, UI_SCOPE_CY - 101) != UI_PINK);  // top line
+}
+
+// Soft keys: the card of the F key that owns the arrows has the accent border; none lit when the cursors have them
+static void test_scope_softkeys(void) {
+    static ui_scope_view_t v;
+    memset(&v, 0, sizeof v);
+    v.state = "AUTO";
+    v.trig_ch = 1;
+    static const char *const titles[4] = {"Scale", "Pos", "Trig", "Gen"};
+    for (int i = 0; i < 4; i++) v.key_title[i] = titles[i];
+    int y = UI_SCOPE_KEYS_Y + 1 + (UI_SCOPE_KEYS_H - 1) / 2;
+    for (int sel = 0; sel <= 3; sel++) {
+        v.key_sel = (uint8_t)sel;
+        ui_scope_draw(&v, NULL);
+        for (int k = 0; k < 4; k++) {
+            uint8_t edge = (uint8_t)gfx_get(2 + k * (UI_KEY_W + UI_KEY_GAP), y);
+            CHECK((edge == UI_ACCENT) == (k == sel - 1));
+        }
+    }
+}
+
 static int32_t store[256];
 static int actions;
 static int32_t get(uint16_t id) { return store[id & 0xFF]; }
 static void set(uint16_t id, int32_t v) { store[id & 0xFF] = v; }
 static void act(uint16_t id) { actions += id == UI_SYS_DEFAULTS; }
-static bool enabled(uint16_t id) { return id != UI_ACQ_AVERAGES; }
+// As scope_ui.c: unknown ids (submenu rows have 0) are disabled, yet submenus must open
+static bool enabled(uint16_t id) { return id != UI_ACQ_AVERAGES && id != 0; }
 static const ui_menu_ops_t ops = {get, set, act, enabled};
 
 static void test_menu(void) {
     ui_menu_t m;
-    ui_menu_open(&m, &ui_scope_menu, &ops);
+    ui_menu_open(&m, &ui_settings_menu, &ops);
     CHECK(ui_menu_is_open(&m) && !strcmp(ui_menu_item(&m)->name, "Channel 1"));
     CHECK(ui_menu_key(&m, KEY_UP) == UI_MENU_REDRAW && !strcmp(ui_menu_item(&m)->name, "System"));  // wraps
     ui_menu_key(&m, KEY_DOWN);
@@ -358,9 +445,10 @@ static void test_menu(void) {
     ui_menu_key(&m, KEY_DOWN);  // V/div
     store[UI_CH1_VDIV] = 0;
     ui_menu_key(&m, KEY_LEFT);
-    CHECK(store[UI_CH1_VDIV] == 9);  // wraps to 10V
+    CHECK(store[UI_CH1_VDIV] == 15);  // wraps to 1kV: the list runs to 10 V at 100X
     char buf[24];
-    CHECK(!strcmp(ui_menu_value(&m, ui_menu_item(&m), buf), "10V"));
+    CHECK(!strcmp(ui_menu_value(&m, ui_menu_item(&m), buf), "1kV"));
+    CHECK(!strcmp(ui_vdiv_names[5 + 3], "5V") && !strcmp(ui_vdiv_names[9 + 6], "1kV"));  // 500 mV at 10X, 10 V at 100X
     ui_menu_key(&m, KEY_F1);
     CHECK(store[UI_CH1_VDIV] == 0);
     ui_menu_key(&m, KEY_DOWN);
@@ -379,7 +467,7 @@ static void test_menu(void) {
     CHECK(ui_menu_key(&m, KEY_PLAY) == UI_MENU_IGNORED);
 
     // Acquire > Averages is disabled: no change
-    ui_menu_open(&m, &ui_scope_menu, &ops);
+    ui_menu_open(&m, &ui_settings_menu, &ops);
     for (int i = 0; i < 4; i++) {
         ui_menu_key(&m, KEY_DOWN);
     }
@@ -390,7 +478,7 @@ static void test_menu(void) {
     CHECK(ui_menu_key(&m, KEY_LEFT) == UI_MENU_IGNORED);
 
     // Measure has more rows than fit: the first row shown follows the selection
-    ui_menu_open(&m, &ui_scope_menu, &ops);
+    ui_menu_open(&m, &ui_settings_menu, &ops);
     for (int i = 0; i < 5; i++) {
         ui_menu_key(&m, KEY_DOWN);
     }
@@ -405,9 +493,9 @@ static void test_menu(void) {
     ui_menu_key(&m, KEY_F4);
     CHECK(!ui_menu_is_open(&m));
 
-    // Generator, between Measure and Display; its pages open directly too
-    ui_menu_open(&m, &ui_scope_menu, &ops);
-    for (int i = 0; i < 6; i++) {
+    // Generator, after Display (Settings is 10 pages); its page opens directly too
+    ui_menu_open(&m, &ui_settings_menu, &ops);
+    for (int i = 0; i < 8; i++) {
         ui_menu_key(&m, KEY_DOWN);
     }
     ui_menu_key(&m, KEY_RIGHT);
@@ -418,7 +506,7 @@ static void test_menu(void) {
     CHECK(ui_menu_item(&m)->id == UI_CH2_ON && ui_menu_key(&m, KEY_BACK) == UI_MENU_CLOSED);
 
     // System > Restore defaults runs the action; drawing a menu touches only the frame
-    ui_menu_open(&m, &ui_scope_menu, &ops);
+    ui_menu_open(&m, &ui_settings_menu, &ops);
     ui_menu_key(&m, KEY_UP);
     ui_menu_key(&m, KEY_RIGHT);
     for (int i = 0; i < 5; i++) {
@@ -433,8 +521,123 @@ static void test_menu(void) {
     CHECK(!strcmp(k[0].value, "Run") && !strcmp(k[3].value, "Back"));
 }
 
+// Accent pixels inside the bar's inner rectangle (the box's centre is at 160,120)
+static int bar_fill(void) {
+    int n = 0;
+    const int x = (GFX_W - UI_PROGRESS_W) / 2 + 18, y = (GFX_H - UI_PROGRESS_H) / 2 + 36;
+    for (int j = 0; j < 8; j++) {
+        for (int i = 0; i < UI_PROGRESS_W - 36; i++) n += gfx_get(x + i, y + j) == UI_ACCENT;
+    }
+    return n;
+}
+
+static void test_progress_geometry(void) {
+    const int bx = (GFX_W - UI_PROGRESS_W) / 2, by = (GFX_H - UI_PROGRESS_H) / 2;
+    gfx_clear(UI_BG);
+    ui_progress_box("Hold to power off", 0, "release to cancel");
+    CHECK(gfx_get(bx + 5, by + 5) == UI_PANEL && gfx_get(bx, by) == UI_ACCENT);
+    CHECK(gfx_get(bx + 16, by + 34) == UI_FRAME && gfx_get(bx + UI_PROGRESS_W - 17, by + 45) == UI_FRAME);
+    CHECK(bar_fill() == 0);
+    ui_progress_box("x", 500, NULL);
+    CHECK(bar_fill() == (UI_PROGRESS_W - 36) / 2 * 8);
+    ui_progress_box("x", 1000, NULL);
+    CHECK(bar_fill() == (UI_PROGRESS_W - 36) * 8);
+    ui_progress_box("x", 5000, NULL);  // clamped
+    CHECK(bar_fill() == (UI_PROGRESS_W - 36) * 8);
+    gfx_clear(UI_BG);
+    ui_progress_box("Powering off", -1, "never shown");  // title only: no bar, no caption
+    CHECK(gfx_get(bx + 16, by + 34) == UI_PANEL && bar_fill() == 0);
+    CHECK(count(UI_MUTED) == 0);
+}
+
+static void test_loader_screen(void) {
+    ui_loader_view_t v = {.state = UI_LOADER_IDLE, .version = "loader 4 slot A", .why = "key held at power-on",
+                          .can_start = true};
+    gfx_clear(UI_CLEAR);
+    ui_loader_screen(&v);
+    CHECK(count(UI_CLEAR) == 0);  // every pixel is ours: no FPGA layer under the loader's screen
+    CHECK(gfx_get(5, 100) == UI_BG && gfx_get(5, 5) == UI_PANEL);
+    int green = count(UI_GREEN), red = count(UI_RED);
+    CHECK(green > 50 && red == 0);  // "F1: start the image"
+    v.can_start = false;
+    ui_loader_screen(&v);
+    CHECK(count(UI_GREEN) == 0 && count(UI_RED) > 50);
+
+    v.state = UI_LOADER_RECEIVING;
+    v.length = 140924;
+    v.received = 0;
+    ui_loader_screen(&v);
+    CHECK(bar_fill() == 0);
+    v.received = 70462;
+    ui_loader_screen(&v);
+    CHECK(bar_fill() == (UI_PROGRESS_W - 36) / 2 * 8);  // the same bar as the power-off box
+    v.received = v.length;
+    ui_loader_screen(&v);
+    CHECK(bar_fill() == (UI_PROGRESS_W - 36) * 8);
+    v.length = 0;  // an update not yet announced: no division by zero
+    ui_loader_screen(&v);
+    CHECK(bar_fill() == 0);
+
+    v.state = UI_LOADER_DONE;
+    ui_loader_screen(&v);
+    CHECK(count(UI_GREEN) > 50);
+    v.state = UI_LOADER_FAILED;
+    v.detail = "CRC mismatch after writing";
+    ui_loader_screen(&v);
+    CHECK(count(UI_RED) > 50);
+    v.detail = NULL;
+    ui_loader_screen(&v);  // no reason given
+}
+
+// Pages with jump rows: F1-F3 open their row at once and their cards name them; F4 stays Back
+static void test_menu_jump(void) {
+    ui_menu_t m;
+    ui_menu_open(&m, &ui_analyze_menu, &ops);
+    ui_key_t k[4];
+    ui_menu_keys(&m, k);
+    CHECK(!strcmp(k[0].title, "Cursors") && !strcmp(k[1].title, "Measurements") && !strcmp(k[2].title, "Decode") &&
+          !strcmp(k[3].value, "Close"));
+    store[UI_DISP_CURSORS & 0xFF] = 0;
+    CHECK(ui_menu_key(&m, KEY_F1) == UI_MENU_CHANGED && store[UI_DISP_CURSORS & 0xFF] == 1 && m.depth == 1);  // a toggle
+    CHECK(ui_menu_key(&m, KEY_F2) == UI_MENU_REDRAW && m.depth == 2 && !strcmp(m.stack[1].page->title, "Measure"));
+    CHECK(ui_menu_key(&m, KEY_BACK) == UI_MENU_REDRAW && m.depth == 1 && m.stack[0].sel == 1);
+    CHECK(ui_menu_key(&m, KEY_F3) == UI_MENU_REDRAW && m.depth == 2 && !strcmp(m.stack[1].page->title, "Decode"));
+    ui_menu_key(&m, KEY_F4);
+    CHECK(m.depth == 1 && ui_menu_key(&m, KEY_F4) == UI_MENU_CLOSED, "F4 leaves, as Back");
+    // Settings: ten pages in the owner's order, F1-F3 open Channel 1, Channel 2 and Trigger from the root
+    ui_menu_open(&m, &ui_settings_menu, &ops);
+    CHECK(!strcmp(ui_settings_menu.title, "Settings") && ui_settings_menu.count == 10);
+    static const char *const order[10] = {"Channel 1", "Channel 2", "Trigger", "Timebase", "Acquire",
+                                          "Measure",   "Decode",    "Display", "Generator", "System"};
+    for (int i = 0; i < 10; i++) CHECK(!strcmp(ui_settings_menu.items[i].name, order[i]));
+    ui_menu_keys(&m, k);
+    CHECK(!strcmp(k[0].title, "Channel 1") && !strcmp(k[1].title, "Channel 2") && !strcmp(k[2].title, "Trigger"));
+    CHECK(ui_menu_key(&m, KEY_F3) == UI_MENU_REDRAW && m.depth == 2 && !strcmp(m.stack[1].page->title, "Trigger"));
+    ui_menu_key(&m, KEY_BACK);
+    CHECK(m.depth == 1 && m.stack[0].sel == 2);
+    CHECK(ui_menu_key(&m, KEY_F2) == UI_MENU_REDRAW && !strcmp(m.stack[1].page->title, "Channel 2"));
+    // a page without jump rows is not affected: F1 enters the selected row
+    ui_menu_open(&m, &ui_trigger_menu, &ops);
+    CHECK(ui_menu_key(&m, KEY_F1) == UI_MENU_CHANGED && m.depth == 1);
+}
+
+// The one progress bar (power-off box, Auto Setup): frame, empty and full
+static void test_progress(void) {
+    gfx_clear(UI_BG);
+    ui_progress_bar(20, 30, 100, 0);
+    CHECK(gfx_get(20, 30) == UI_FRAME && gfx_get(21, 36) == UI_BG && gfx_get(22, 32) == UI_BG, "empty");
+    ui_progress_bar(20, 30, 100, 500);
+    CHECK(gfx_get(22, 32) == UI_ACCENT && gfx_get(22 + 47, 39) == UI_ACCENT && gfx_get(22 + 48, 36) == UI_BG, "half: 48 of 96");
+    ui_progress_bar(20, 30, 100, 5000);
+    CHECK(gfx_get(22 + 95, 36) == UI_ACCENT && gfx_get(119, 36) == UI_FRAME, "clamped at full");
+    ui_progress_box("Auto Setup", 250, "AUTO cancels");
+    CHECK(gfx_get((GFX_W - 200) / 2, (GFX_H - 64) / 2) == UI_ACCENT, "box border");
+}
+
 int main(void) {
     gfx_init(frame);
+    test_progress_geometry();
+    test_loader_screen();
     test_layout();
     test_palette();
     test_fill_edges();
@@ -445,7 +648,11 @@ int main(void) {
     test_numedit();
     test_meter_screen();
     test_gen_screen();
+    test_scope_cursors();
+    test_scope_softkeys();
     test_menu();
+    test_menu_jump();
+    test_progress();
     if (failures) {
         printf("%d failures\n", failures);
         return 1;

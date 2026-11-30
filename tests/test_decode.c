@@ -68,6 +68,13 @@ static void test_levels(void) {
     raw[100] = 127;  // one spike is dropped as an outlier
     raw[200] = -128;
     CHECK(dig_levels(raw, N, &lv) && lv.high == 40 && lv.low == -40);
+    for (int inv = 0; inv < 2; inv++) {  // in place, as decode_scpi.c's second channel: the same bits
+        make_uart(3, 0.4f, 6, &F8N1, 200);
+        dig_levels(raw, N, &lv);
+        dig_threshold(raw, N, &lv, inv, bits);
+        dig_threshold(raw, N, &lv, inv, (uint8_t *)raw);
+        CHECK(!memcmp(bits, raw, sizeof bits));
+    }
 }
 
 static void test_uart_basic(void) {

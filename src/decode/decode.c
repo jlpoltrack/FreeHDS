@@ -37,6 +37,7 @@ bool dig_levels(const int8_t *s, uint32_t n, struct dig_level *lv) {
     return swing >= DIG_MIN_SWING;
 }
 
+// BITS may be S itself: byte i/8 is written only after sample i is read (i/8 <= i)
 void dig_threshold(const int8_t *s, uint32_t n, const struct dig_level *lv, bool invert, uint8_t *bits) {
     int state = s[0] > (lv->lo + lv->hi) / 2;
     for (uint32_t i = 0; i < n; i++) {

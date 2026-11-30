@@ -12,6 +12,10 @@
 #define RUN_LED_PORT GPIOB  // PB9: the Play/Pause key's light, lit while low (owner, 2026-11-29)
 #define RUN_LED_PIN GPIO_PIN_9
 
+// Every peripheral IRQ gets this priority, so none preempts another; SysTick (15) sits below them. Set before
+// enabling: the bootloader may leave other values. Bounds the stack (ld/app.ld reservation).
+#define IRQ_PRIO 8U
+
 void board_power_hold(void);
 void board_power_off(void);
 bool board_power_key(void);

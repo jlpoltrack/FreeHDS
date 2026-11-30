@@ -10,10 +10,14 @@
 #include "widgets.h"
 
 #define UI_SCOPE_MEAS 8           // measurement rows at most
+#define UI_SCOPE_LABELS 24        // decode labels on the screen at most
+#define UI_DECODE_Y (UI_SCOPE_KEYS_Y - 14)  // the decode strip: just above the soft keys, over the grid
 #define UI_SCOPE_KEYS_H 15        // one-line soft keys, over the grid's lowest rows
 #define UI_SCOPE_KEYS_Y (UI_FOOT_Y - UI_SCOPE_KEYS_H)
-#define UI_SCOPE_CY (UI_GRID_Y + UI_GRID_H / 2)  // screen row of 0 V at position 0: 1 px per count
-#define UI_SCOPE_CX (UI_GRID_X + UI_GRID_W / 2)  // trigger point with no horizontal offset
+// The FPGA's grid lines are 25 px apart from (UI_GRID_X, UI_GRID_Y): centre row 119, column 160 (read back)
+#define UI_SCOPE_CY (UI_GRID_Y + 4 * 25)  // screen row of 0 V at position 0: 1 px per count
+#define UI_SCOPE_CX (UI_GRID_X + 6 * 25)  // trigger point with no horizontal offset
+#define UI_TRACE_X0 (UI_GRID_X + 2)       // screen x of readout column 0: the FPGA draws column c at 12 + c
 
 typedef struct {
     bool on;
@@ -23,7 +27,13 @@ typedef struct {
     int16_t pos;           // counts above the centre, 25 per division
 } ui_scope_ch_t;
 
-// Plain data, no pointers into itself, so two views compare with memcmp (clear it before filling)
+typedef struct {
+    int16_t x0, x1;  // the frame's first and last readout column, 0-299 (at UI_TRACE_X0 + column)
+    char text[4];    // "48", "50W"
+    bool error;      // framing, parity or a missing ACK: drawn red
+} ui_dec_label_t;
+
+// Plain data, no pointers into itself, so views compare by their bytes (gfx_view_hash; clear it before filling)
 typedef struct {
     bool running;
     const char *state;  // "AUTO", "TRIG", "WAIT", "STOP"
@@ -33,8 +43,10 @@ typedef struct {
     bool trig_rising;
     char trig_level[12];
     int16_t trig_y;  // trigger level, counts above the centre (source's level plus its position)
-    int16_t trig_x;  // trigger point, pixels right of the grid's centre
+    int16_t trig_x;  // trigger point, pixels right of the grid's centre; past the grid's edge: an arrow there
+    bool trig_hidden;  // rolling: no trigger point
     int battery;     // percent, < 0 unknown
+    bool battery_low;  // below the warning threshold: the icon in red
     bool usb, gen;
     ui_scope_ch_t ch[2];
     const char *sweep;  // footer: "Auto", "Normal", "Single"
@@ -47,10 +59,29 @@ typedef struct {
     const char *key_title[4];  // soft keys F1-F4 while no menu is open
     char key_value[4][12];
     uint8_t key_colour[4];
+    uint8_t key_sel;           // 1-4: F1-F4 owns the arrows (drawn selected); 0 none
     int32_t gen_hz, gen_mvpp, gen_offset_mv;  // not drawn here: an open generator menu shows them
+    char decode[24];      // decode strip's tag ("UART 9600", "I2C: no signal"); "" = decode off, no strip
+    uint8_t dec_colour;   // the decoded channel's colour
+    uint8_t nlabels;
+    ui_dec_label_t labels[UI_SCOPE_LABELS];
     char toast[32];
     const char *msg_title, *msg_text;  // message box over everything when MSG_TITLE is set
+    bool autoset;            // Auto Setup runs: the progress box (the power-off box's bar), PROGRESS permille
+    int16_t progress;
+    bool msg_confirm;        // the box asks: F1 Restore and F4 Cancel cards under it
+    bool cursors;            // two time and two voltage cursors with their readout
+    uint8_t cur_sel;         // the arrows move line 1 (0), line 2 (1) or both (2) of the pair CUR_AXIS names
+    uint8_t cur_axis;        // 0 the time lines, 1 the voltage lines
+    uint8_t cur_ch;          // channel the voltage cursors read: 1 or 2
+    int16_t cur_x[2];        // time cursors, 0-UI_CURSOR_COLS: grid line to grid line, 150 the centre
+    int16_t cur_y[2];        // voltage cursors, counts above the centre, -100..100
+    float cur_s_per_col;     // seconds per column: timebase / 25
+    float cur_v_per_count;   // volts per count of CUR_CH at the probe tip
 } ui_scope_view_t;
+
+#define UI_CURSOR_COLS 300  // time cursors' last column (x = UI_GRID_X + column), 25 per division
+#define UI_CURSOR_MAX 100   // voltage cursors: +-4 div
 
 // The whole frame from V; MENU (may be NULL) drawn over the grid, with its card keys over the footer
 void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu);

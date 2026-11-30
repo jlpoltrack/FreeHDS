@@ -27,7 +27,11 @@ while(CMSIS_FILES)
 endwhile()
 
 add_executable(app src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/keys.c src/log.c
-  src/meter.c src/scope.c src/gen.c src/scope_ui.c src/gen_ui.c src/battery.c src/power_ui.c)
+  src/meter.c src/scope.c src/gen.c src/scope_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/handoff.c
+  src/powermgr.c src/settings.c src/flash.c)
+target_sources(app PRIVATE src/flash_policy.c src/slots.c src/loader_update.c src/loader_mgr.c)  # the first 3: host-tested
+target_sources(app PRIVATE src/settings_log.c src/crc32.c)  # host-tested
+target_compile_definitions(app PRIVATE FLASH_FOR_APP)  # flash.c: the settings pages only
 target_sources(app PRIVATE src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/cal.c src/timebase.c)  # these 4: host-tested
 target_sources(app PRIVATE src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
   src/ui/scope_screen.c src/ui/meter_screen.c src/ui/gen_screen.c)  # UI toolkit, host-tested
@@ -37,12 +41,80 @@ target_sources(app PRIVATE src/deepread.c src/decode_scpi.c src/decode/decode.c 
 if(BOOT_MODE)  # the first screen: MODE_SCOPE (default), MODE_METER or MODE_GEN
   target_compile_definitions(app PRIVATE BOOT_MODE=${BOOT_MODE})
 endif()
+# Linker scripts are preprocessed with src/layout.h, the one place the flash addresses live
+function(preprocess_ld in out)
+  cmake_parse_arguments(P "" "" "DEFS" ${ARGN})
+  add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/${out}
+    COMMAND ${CMAKE_C_COMPILER} -E -P -x c -DLINKER_SCRIPT ${P_DEFS} -I${CMAKE_SOURCE_DIR}/src
+      ${CMAKE_SOURCE_DIR}/ld/${in} -o ${CMAKE_BINARY_DIR}/${out}
+    DEPENDS ${CMAKE_SOURCE_DIR}/ld/${in} ${CMAKE_SOURCE_DIR}/src/layout.h VERBATIM)
+  add_custom_target(${out}_target DEPENDS ${CMAKE_BINARY_DIR}/${out})
+endfunction()
+
+set(LOADER_VERSION "" CACHE STRING "Loader version for this build; empty: layout.h's LOADER_VERSION_DEFAULT")
+set(LOADER_DEFS "")
+if(LOADER_VERSION)
+  set(LOADER_DEFS LOADER_VERSION=${LOADER_VERSION})
+endif()
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+preprocess_ld(app.ld.in app.ld)
+add_dependencies(app app.ld_target)
 target_compile_options(app PRIVATE -fstack-usage)  # .su files beside the objects, for the stack check
 target_include_directories(app SYSTEM PRIVATE ${CMSIS_DIR}/CMSIS/Core/Include)
 target_compile_options(app PRIVATE -Wall -Wextra -Werror)
-target_link_options(app PRIVATE -T${CMAKE_CURRENT_SOURCE_DIR}/ld/app.ld -Wl,-Map=app.map -Wl,--gc-sections
+target_link_options(app PRIVATE -T${CMAKE_BINARY_DIR}/app.ld -Wl,-Map=app.map -Wl,--gc-sections
   -nostartfiles --specs=nano.specs --specs=nosys.specs)
-set_target_properties(app PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ld/app.ld)
+set_target_properties(app PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_BINARY_DIR}/app.ld)
 add_custom_command(TARGET app POST_BUILD
   COMMAND ${CMAKE_OBJCOPY} -O binary app.elf app.bin
   COMMAND ${CMAKE_SIZE} app.elf)
+
+# Stage 0 (src/stage0/): the page Owon's bootloader jumps to, never updated; it picks a loader slot
+preprocess_ld(stage0.ld.in stage0.ld)
+add_executable(stage0 src/stage0/stage0.c src/slots.c src/crc32.c)
+add_dependencies(stage0 stage0.ld_target)
+target_include_directories(stage0 PRIVATE src)
+target_include_directories(stage0 SYSTEM PRIVATE ${CMSIS_DIR}/CMSIS/Core/Include)
+target_compile_options(stage0 PRIVATE -Wall -Wextra -Werror -ffreestanding)
+target_link_options(stage0 PRIVATE -T${CMAKE_BINARY_DIR}/stage0.ld -Wl,-Map=stage0.map -Wl,--gc-sections
+  -nostartfiles -nostdlib)
+set_target_properties(stage0 PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_BINARY_DIR}/stage0.ld)
+add_custom_command(TARGET stage0 POST_BUILD
+  COMMAND ${CMAKE_OBJCOPY} -O binary stage0.elf stage0.bin
+  COMMAND ${CMAKE_SIZE} stage0.elf)
+
+# The resident loader (src/loader/, README "Loader"), linked once per slot: loader_a.bin, loader_b.bin
+function(add_loader name slot)
+  preprocess_ld(loader.ld.in ${name}.ld DEFS -DLOADER_SLOT=${slot})
+  add_executable(${name} src/loader/loader.c src/loader/update.c src/loader/log_stub.c src/startup.c src/board.c
+    src/hw.c src/keys.c src/usb.c src/scpi.c src/flash.c src/flash_policy.c src/crc32.c src/handoff.c src/lcd.c
+    src/fpga.c src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/loader_screen.c)
+  add_dependencies(${name} ${name}.ld_target)
+  target_include_directories(${name} PRIVATE src)
+  target_compile_definitions(${name} PRIVATE FLASH_FOR_LOADER LOADER_SLOT=${slot} ${LOADER_DEFS})
+  target_include_directories(${name} SYSTEM PRIVATE ${CMSIS_DIR}/CMSIS/Core/Include)
+  target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -fstack-usage)
+  target_link_options(${name} PRIVATE -T${CMAKE_BINARY_DIR}/${name}.ld -Wl,-Map=${name}.map
+    -Wl,--gc-sections -nostartfiles --specs=nano.specs --specs=nosys.specs)
+  set_target_properties(${name} PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_BINARY_DIR}/${name}.ld)
+  add_custom_command(TARGET ${name} POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary ${name}.elf ${name}.bin
+    COMMAND ${CMAKE_SIZE} ${name}.elf)
+endfunction()
+add_loader(loader_a 0)
+add_loader(loader_b 1)
+
+# The main image carries both links, to write the slot stage 0 is not using (src/loader_mgr.c)
+add_custom_command(OUTPUT loader_blobs.c
+  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkslots.py loader_a.bin loader_b.bin loader_blobs.c
+  DEPENDS loader_a loader_b ${CMAKE_SOURCE_DIR}/tools/mkslots.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
+target_sources(app PRIVATE ${CMAKE_BINARY_DIR}/loader_blobs.c)
+set_source_files_properties(${CMAKE_BINARY_DIR}/loader_blobs.c PROPERTIES GENERATED TRUE)
+target_include_directories(app PRIVATE src)
+
+add_custom_command(OUTPUT install.bin
+  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkinstall.py stage0.bin loader_a.bin loader_b.bin app.bin
+    install.bin
+  DEPENDS stage0 loader_a loader_b app ${CMAKE_SOURCE_DIR}/tools/mkinstall.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
+add_custom_target(install_image ALL DEPENDS install.bin)

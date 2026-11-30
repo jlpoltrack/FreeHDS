@@ -22,5 +22,8 @@ extern const gfx_font_t font_large;   // seven-segment 36x64: "0123456789-.: OLE
 #define UI_TRI_RIGHT "\x8A"
 #define UI_EDGE_RISE "\x8B"
 #define UI_EDGE_FALL "\x8C"
+#define UI_SPEAKER "\x8D\x8E"  // continuity, two cells wide
+#define UI_DIODE "\x8F\x90"    // diode, two cells wide
+#define UI_OHM_WIDE "\x91\x92"  // the meter F3 key's omega, two cells wide
 
 #endif

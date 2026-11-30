@@ -42,11 +42,12 @@ typedef struct {
     const char *trig_level;  // e.g. "480mV"
     const char *rate;        // e.g. "250MS/s"; NULL to leave out
     int battery;             // percent; < 0 unknown
+    bool battery_low;        // red icon
     bool usb, gen;
 } ui_status_t;
 
 void ui_status_bar(const ui_status_t *s);
-void ui_battery(int x, int y, int percent);  // 17x9 icon
+void ui_battery(int x, int y, int percent, bool low);  // 17x9 icon; red when LOW (powermgr.h's threshold)
 
 // Rounded tag with text; returns the x after it
 int ui_tag(int x, int y, int h, const char *text, const gfx_font_t *f, uint8_t bg, uint8_t fg);
@@ -70,8 +71,9 @@ typedef struct {
 int ui_meas_panel(int x, int y, int w, const char *title, const ui_meas_t *items, int n);
 void ui_panel(int x, int y, int w, int h);  // surface with a frame
 
-// Meter: seven-segment reading right-aligned in x..x+w, unit after it; returns the reading's height
-int ui_meter_reading(int x, int y, int w, const char *value, const char *unit, uint8_t colour);
+// Meter: seven-segment reading right-aligned in x..x+w, unit after it; returns the reading's height.
+// big: up to 3/2 size, as large as fits w (the view without the trend).
+int ui_meter_reading(int x, int y, int w, const char *value, const char *unit, uint8_t colour, bool big);
 void ui_bar(int x, int y, int w, int h, int permille, uint8_t colour);  // bar graph with ticks
 
 // Trend of the N newest points of a ring (CAP slots, oldest at FIRST; NaN a gap, +inf OL) in a graph of
@@ -89,6 +91,13 @@ void ui_trend(int x, int y, int w, int h, const ui_trend_t *t);
 
 // Message box centred on the screen; TEXT may hold '\n'
 void ui_msgbox(const char *title, const char *text, uint8_t accent);
+// The firmware's one progress bar (power-off box, Auto Setup): a 12 px frame with the fill inside, PERMILLE 0-1000
+void ui_progress_bar(int x, int y, int w, int permille);
+// Box centred on the screen with a title, the bar, and a hint line under it (as the power-off box); the loader's
+// update box is this one too, with the byte count as the hint
+#define UI_PROGRESS_W 200
+#define UI_PROGRESS_H 64
+void ui_progress_box(const char *title, int permille, const char *hint);
 // Toast: one line in a pill, centred above the footer
 void ui_toast(const char *text, uint8_t colour);
 void ui_toast_at(const char *text, uint8_t colour, int y);  // the same, 18 px high from row Y

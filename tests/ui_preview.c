@@ -10,6 +10,7 @@
 #include "ui/fonts.h"
 #include "ui/gen_screen.h"
 #include "ui/gfx.h"
+#include "ui/loader_screen.h"
 #include "ui/menu.h"
 #include "ui/menu_scope.h"
 #include "ui/meter_screen.h"
@@ -172,14 +173,14 @@ static void mock_view(void) {
         strcpy(v->meas_value[i], values[i]);
     }
     v->nmeas = 4;
-    static const char *const titles[] = {"CH1", "CH2", "Trig", "Gen"};
-    static const char *const kv[] = {"1V DC", "500mV", "Auto", "OFF"};
+    static const char *const titles[] = {"Scale", "Pos", "Trig", "Analyze"};
+    static const char *const kv[] = {"1V", "+2.00", "Auto", ""};  // CH1 selected, at +2 div; Trigger mode
     for (int i = 0; i < 4; i++) {
         v->key_title[i] = titles[i];
         strcpy(v->key_value[i], kv[i]);
     }
-    v->key_colour[0] = UI_CH1;
-    v->key_colour[1] = UI_CH2;
+    v->key_colour[0] = v->key_colour[1] = UI_CH1;
+    v->key_sel = 3;
 }
 
 static void scope_screen(void) { ui_scope_draw(&view, NULL); }
@@ -202,7 +203,7 @@ static void history(int n, float mid, float swing, float noise, unsigned seed) {
 
 static void meter_view(const char *func, const char *title, int sel, const char *range, const char *reading,
                        const char *unit, int bar) {
-    static const char *const titles[4] = {"DC", "AC", "Ohm", "Cap"};
+    static const char *const titles[4] = {"DC", "AC", "Res", "Cap"};
     memset(&mv, 0, sizeof mv);
     strcpy(mv.func, func);
     mv.title = title;
@@ -223,13 +224,23 @@ static void meter_view(const char *func, const char *title, int sel, const char 
         mv.key_title[i] = titles[i];
     }
     mv.key_value[0] = mv.key_value[1] = "V/mV";
-    mv.key_value[2] = UI_OHM;
+    mv.key_value[2] = UI_OHM_WIDE UI_SPEAKER UI_DIODE;
     mv.key_value[3] = "F";
     mv.key_sel = (int8_t)sel;
 }
 
+// The soft key's cycle in the function row, as meter_ui.c fills it
+static void group(const char *a, const char *b, const char *c, int sel) {
+    mv.group[0] = a;
+    mv.group[1] = b;
+    mv.group[2] = c;
+    mv.group_n = (int8_t)(c ? 3 : 2);
+    mv.group_sel = (int8_t)sel;
+}
+
 static void meter_screens(const char *dir) {
     meter_view("DC V", "DC voltage", 0, "20V", "12.345", "V", ui_meter_permille(12.345, "20V"));
+    group("DC voltage", "DC millivolts", NULL, 0);
     mv.key_value[0] = "V";
     history(TREND_SLOTS, 12.34f, 0.03f, 0.006f, 1);
     mv.trend_seq = 1;
@@ -240,7 +251,32 @@ static void meter_screens(const char *dir) {
     ui_meter_draw(&mv);
     save(dir, "meter-debug");
 
+    mv.debug = false;
+    mv.big = true;  // the view without the trend (CH1/2)
+    ui_meter_draw(&mv);
+    save(dir, "meter-big");
+
+    meter_view("CONT", "Continuity", 2, "", "12.4", UI_OHM, -1);
+    group("Resistance", "Continuity", "Diode", 1);
+    mv.key_value[2] = UI_SPEAKER;
+    mv.big = true;
+    ui_meter_draw(&mv);
+    save(dir, "meter-big-cont");
+
+    meter_view("CAP", "Capacitance", 3, "20nF", "10.885", "nF", ui_meter_permille(10.885, "20nF"));
+    mv.big = true;  // five digits and a two-letter unit: as wide as fits, not 1x
+    ui_meter_draw(&mv);
+    save(dir, "meter-big-cap");
+
+    meter_view("DIODE", "Diode", 2, "", "0.5832", "V", -1);
+    group("Resistance", "Continuity", "Diode", 2);
+    mv.key_value[2] = UI_DIODE;
+    history(TREND_SLOTS, 0.583f, 0.001f, 0.0005f, 3);
+    ui_meter_draw(&mv);
+    save(dir, "meter-diode");
+
     meter_view(UI_OHM, "Resistance", 2, "20M" UI_OHM, "OL", "M" UI_OHM, 1000);
+    group("Resistance", "Continuity", "Diode", 0);
     mv.ol = true;
     mv.autorange = false;
     strcpy(mv.min, "4.702 k" UI_OHM);
@@ -256,19 +292,26 @@ static void meter_screens(const char *dir) {
     ui_meter_draw(&mv);
     save(dir, "meter-ohm-ol");
 
-    meter_view("DC A", "DC, 10 A input", -1, "10A", "0.512", "A", ui_meter_permille(0.512, "10A"));
+    meter_view("DC A", "DC, 10 A input", 0, "10A", "0.512", "A", ui_meter_permille(0.512, "10A"));
+    mv.key_value[0] = "A";  // in current, F1/F2 choose DC/AC and A/mA
+    mv.key_value[1] = "A/mA";
     strcpy(mv.min, "0.498 A");
     strcpy(mv.max, "0.530 A");
     strcpy(mv.avg, "0.511 A");
     mv.current = true;
     mv.bad = 2;
     mv.battery = 12;
+    mv.battery_low = true;
+    strcpy(mv.toast, "Battery low");
     history(90, 0.512f, 0.012f, 0.004f, 3);
     mv.trend.unit = "A";
     mv.trend.min_span = 0.01f;
     mv.trend.colour = UI_RED;
     ui_meter_draw(&mv);
     save(dir, "meter-current");
+    mv.big = true;
+    ui_meter_draw(&mv);
+    save(dir, "meter-big-current");
 
     meter_view("DC mV", "DC millivolts", 0, "200mV", "-0.42", "mV", ui_meter_permille(-0.42e-3, "200mV"));
     mv.key_value[0] = "mV";
@@ -305,8 +348,13 @@ static void meter_screens(const char *dir) {
     strcpy(mv.avg, "-190.47 mV");
     mv.n = 20;
     history(20, -0.19f, 0.002f, 0.004f, 6);
+    group("DC voltage", "DC millivolts", NULL, 1);
     ui_meter_draw(&mv);
     save(dir, "meter-widest");
+
+    mv.big = true;  // too wide for 3/2: a smaller step
+    ui_meter_draw(&mv);
+    save(dir, "meter-big-widest");
 
     meter_view("DC V", "DC voltage", 0, "", "", "", -1);
     mv.have = mv.have_frame = false;
@@ -363,6 +411,8 @@ static void gen_screens(const char *dir) {
     save(dir, "gen-ramp-off");
 
     g.toast[0] = 0;
+    g.battery = 5;
+    g.battery_low = true;
     g.shape = UI_GEN_SQUARE;  // a fallback record: amplitude and offset fixed
     g.levels_fixed = true;
     g.amp_mv = 1000;
@@ -416,9 +466,9 @@ int main(int argc, char **argv) {
     save(argv[1], "scope");
 
     ui_menu_t m;
-    ui_menu_open(&m, &ui_scope_menu, &ops);
-    static const int to_level[] = {KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_RIGHT, KEY_DOWN, KEY_DOWN};
-    press(&m, to_level, 6);
+    ui_menu_open(&m, &ui_settings_menu, &ops);
+    static const int to_level[] = {KEY_DOWN, KEY_DOWN, KEY_RIGHT, KEY_DOWN, KEY_DOWN};
+    press(&m, to_level, 5);
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-trigger");
 
@@ -427,20 +477,24 @@ int main(int argc, char **argv) {
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-edit");
 
-    ui_menu_open(&m, &ui_scope_menu, &ops);
+    ui_menu_open(&m, &ui_settings_menu, &ops);
     static const int to_meas[] = {KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_RIGHT,
                                   KEY_UP, KEY_UP, KEY_UP};
     press(&m, to_meas, 9);
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-measure");
 
-    ui_menu_open(&m, &ui_scope_menu, &ops);
+    ui_menu_open(&m, &ui_settings_menu, &ops);
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-root");
 
     ui_menu_open(&m, &ui_gen_menu, &ops);
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-gen");
+
+    ui_menu_open(&m, &ui_analyze_menu, &ops);  // F4 with the cursors off
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-analyze");
 
     // CH2 off, stopped, generator on, the slowest timebase (widest status-bar text), from the emulator only
     strcpy(view.timebase, "1000s");
@@ -451,23 +505,212 @@ int main(int argc, char **argv) {
     view.gen = true;
     view.emu = true;
     view.sweep = "Single";
-    strcpy(view.key_value[1], "OFF");
-    strcpy(view.key_value[3], "ON");
-    view.key_colour[3] = UI_GREEN;
+    strcpy(view.key_value[2], "Single");
     scope_screen();
     save(argv[1], "scope-stopped");
     mock_view();
 
+    view.msg_title = "Restore defaults?";  // as scope_ui.c fills it for System > Restore defaults
+    view.msg_text = "All settings go back to their\nfactory values; the generator\noutput turns off.";
+    view.msg_confirm = true;
     scope_screen();
-    ui_msgbox("Restore defaults?", "All scope and meter settings\ngo back to factory values.\nF1 Restore   F4 Cancel",
-              UI_ACCENT);
-    ui_key_t k[4] = {{"Defaults", "Restore", UI_RED, true}, {0}, {0}, {"Dialog", "Cancel", 0, true}};
-    ui_softkeys(k, UI_KEYS_Y, UI_KEYS_H, -1);
     save(argv[1], "dialog");
+    view.msg_title = view.msg_text = 0;
+    view.msg_confirm = false;
 
     strcpy(view.toast, "Trigger level 480mV");
     scope_screen();
     save(argv[1], "toast");
+
+    // The loader's screens, and the power-off box beside the update box: one progress design
+    ui_loader_view_t lv = {.state = UI_LOADER_IDLE, .version = "loader 4 slot A", .why = "key held at power-on",
+                           .can_start = true};
+    ui_loader_screen(&lv);
+    save(argv[1], "loader-idle");
+    lv.can_start = false;
+    lv.why = "no committed image";
+    ui_loader_screen(&lv);
+    save(argv[1], "loader-idle-no-image");
+    lv.state = UI_LOADER_RECEIVING;
+    lv.received = 61440;
+    lv.length = 140924;
+    ui_loader_screen(&lv);
+    save(argv[1], "loader-updating");
+    lv.state = UI_LOADER_DONE;
+    ui_loader_screen(&lv);
+    save(argv[1], "loader-done");
+    lv.state = UI_LOADER_FAILED;
+    lv.detail = "CRC mismatch after writing";
+    ui_loader_screen(&lv);
+    save(argv[1], "loader-failed");
+    gfx_clear(UI_BG);
+    ui_progress_box("Hold to power off", 430, "release to cancel");
+    save(argv[1], "power-off-box");
+
+    view.battery = 8;  // below the warning threshold: red icon, the one-time toast
+    view.battery_low = true;
+    strcpy(view.toast, "Battery low");
+    scope_screen();
+    save(argv[1], "scope-battery-low");
+    view.battery = -1;
+    view.battery_low = false;
+    view.toast[0] = 0;
+
+    ui_menu_open(&m, &ui_settings_menu, &ops);  // System page: Dim after, Auto off, Restore defaults
+    static const int to_sys[] = {KEY_UP, KEY_RIGHT, KEY_DOWN, KEY_DOWN};
+    store[UI_SYS_DIM] = 1;
+    store[UI_SYS_AUTOOFF] = 2;
+    press(&m, to_sys, 4);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-system");
+
+    // Decode strip: UART at 9600 baud, "Hi" frames of 26 columns repeating, one framing error; a clipped frame
+    strcpy(view.decode, "UART 9600");
+    view.dec_colour = UI_CH1;
+    for (int i = 0; i < 9; i++) {
+        ui_dec_label_t *l = &view.labels[view.nlabels++];
+        l->x0 = (int16_t)(8 + i * 33);
+        l->x1 = (int16_t)(l->x0 + 25 > 299 ? 299 : l->x0 + 25);
+        strcpy(l->text, i % 2 ? "69" : "48");
+        l->error = i == 5;
+    }
+    scope_screen();
+    save(argv[1], "scope-decode");
+
+    strcpy(view.decode, "I2C no signal");  // nothing decoded: the tag alone
+    view.nlabels = 0;
+    scope_screen();
+    save(argv[1], "scope-decode-none");
+    mock_view();
+
+    // Cursors (Display > Cursors) at 1 ms/div on CH1 (1 V/div, +2 div), cursor 1 selected; then both, CH2 at 10X
+    view.cursors = true;
+    view.key_sel = 4;  // Analyze has the arrows: the F4 card shows the line
+    strcpy(view.key_value[3], "T1");
+    view.key_colour[3] = UI_PINK;
+    view.cur_ch = 1;
+    view.cur_x[0] = 75;
+    view.cur_x[1] = 175;
+    view.cur_y[0] = 95;
+    view.cur_y[1] = 5;
+    view.cur_s_per_col = 1e-3f / 25;
+    view.cur_v_per_count = 0.04f;
+    scope_screen();
+    save(argv[1], "scope-cursors");
+    view.cur_sel = 2;
+    strcpy(view.key_value[3], "T1+2");
+    view.cur_ch = 2;
+    view.cur_y[0] = -20;
+    view.cur_y[1] = -60;
+    view.cur_v_per_count = 0.2f;  // 500 mV/div at the BNC, 10X: 5 V/div
+    view.ch[1].probe = "10X";
+    strcpy(view.ch[1].vdiv, "5V");
+    strcpy(view.key_value[0], "5V");
+    view.key_colour[0] = view.key_colour[1] = UI_CH2;
+    view.readouts = false;
+    strcpy(view.toast, "Cursor T1+2: Left/Right");
+    scope_screen();
+    save(argv[1], "scope-cursors-both");
+    view.cur_axis = 1;  // F4 stepped to the voltage lines: V1 solid, the time lines dotted
+    view.cur_sel = 0;
+    view.cur_ch = 1;
+    view.cur_y[0] = 95;
+    view.cur_y[1] = 5;
+    view.cur_v_per_count = 0.04f;
+    strcpy(view.key_value[3], "V1");
+    strcpy(view.toast, "Cursor V1: Up/Down");
+    view.ch[1].probe = "1X";
+    strcpy(view.ch[1].vdiv, "500mV");
+    strcpy(view.key_value[0], "1V");
+    view.key_colour[0] = view.key_colour[1] = UI_CH1;
+    scope_screen();
+    save(argv[1], "scope-cursors-voltage");
+    mock_view();
+
+    // Auto Setup running: the progress box, the power-off box's bar
+    view.autoset = true;
+    view.progress = 420;
+    scope_screen();
+    save(argv[1], "scope-autoset");
+    mock_view();
+
+    // F1-F3 modes (the selected card is drawn lit; its value is the selected channel's)
+    view.key_sel = 1;
+    strcpy(view.toast, "CH1 scale: Up/Dn V, L/R time");
+    scope_screen();
+    save(argv[1], "scope-key-scale");
+    strcpy(view.key_value[0], "500mV");  // F1 again: CH2
+    view.key_colour[0] = view.key_colour[1] = UI_CH2;
+    strcpy(view.key_value[1], "-1.60");
+    strcpy(view.toast, "CH2 500mV");
+    scope_screen();
+    save(argv[1], "scope-key-scale-ch2");
+    mock_view();
+    view.key_sel = 2;
+    strcpy(view.toast, "CH1 pos 2.00 div");
+    scope_screen();
+    save(argv[1], "scope-key-pos");
+    mock_view();
+    strcpy(view.key_value[2], "Normal");  // F3 again: the sweep
+    view.sweep = "Normal";
+    strcpy(view.toast, "Sweep Normal");
+    scope_screen();
+    save(argv[1], "scope-key-trig");
+    // Cursors drawn, F1 taken the arrows back
+    view.cursors = true;
+    view.cur_ch = 1;
+    view.cur_x[0] = 75;
+    view.cur_x[1] = 175;
+    view.cur_y[0] = 95;
+    view.cur_y[1] = 5;
+    view.cur_s_per_col = 1e-3f / 25;
+    view.cur_v_per_count = 0.04f;
+    view.key_sel = 1;
+    strcpy(view.key_value[3], "T1");
+    view.key_colour[3] = UI_PINK;
+    view.toast[0] = 0;
+    scope_screen();
+    save(argv[1], "scope-key-cursors-off-focus");
+    mock_view();
+
+    // Horizontal position: +2 div (the marker 50 px left of the centre); off the grid; rolling
+    view.trig_x = -50;
+    view.key_sel = 2;
+    strcpy(view.toast, "H pos 2.00 div");
+    scope_screen();
+    save(argv[1], "scope-hpos");
+    view.trig_x = 180;  // 7.2 div right of the centre: the grid ends at 6
+    strcpy(view.toast, "H pos -7.20 div");
+    scope_screen();
+    save(argv[1], "scope-hpos-right");
+    view.trig_x = -400;
+    view.toast[0] = 0;
+    scope_screen();
+    save(argv[1], "scope-hpos-left");
+    view.trig_hidden = true;  // rolling
+    scope_screen();
+    save(argv[1], "scope-hpos-roll");
+    mock_view();
+
+    ui_menu_open(&m, &ui_settings_menu, &ops);
+    store[UI_TB_POS] = 200;
+    press(&m, (const int[]){KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_RIGHT, KEY_DOWN}, 5);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-timebase-pos");
+
+    ui_menu_open(&m, &ui_ch1_menu, &ops);  // probe 10X: V/div named at the tip
+    store[UI_CH1_VDIV] = 6 + 3;
+    store[UI_CH1_POS] = 200;
+    press(&m, (const int[]){KEY_DOWN, KEY_DOWN, KEY_DOWN}, 3);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-ch1-probe");
+
+    ui_menu_open(&m, &ui_settings_menu, &ops);
+    static const int to_dec[] = {KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_RIGHT};
+    store[UI_DEC_PROTO] = 1;
+    press(&m, to_dec, 7);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-decode");
 
     meter_screens(argv[1]);
     gen_screens(argv[1]);

@@ -7,6 +7,7 @@
 #include "keys.h"
 #include "lcd.h"
 #include "log.h"
+#include "powermgr.h"
 #include "ui/gen_screen.h"
 #include "usb.h"
 
@@ -14,7 +15,8 @@
 #define CHECK_MS 20U
 #define TOAST_MS 1500U
 
-static ui_gen_view_t view, shown;
+static ui_gen_view_t view;
+static uint64_t shown;  // gfx_view_hash of the view last drawn
 static bool force = true;
 static uint32_t last_draw, last_check, toast_until;
 static uint8_t sel;     // index into ui_gen_rows()
@@ -63,6 +65,7 @@ static void fill(ui_gen_view_t *v) {
     v->on = gen_is_on();
     v->usb = usb_configured();
     v->battery = battery_percent();
+    v->battery_low = powermgr_battery_low();
     v->shape = (uint8_t)gen_shape_now();
     v->freq_hz = (int32_t)(gen_freq() + 0.5);
     v->amp_mv = (int32_t)gen_amplitude_mv();
@@ -168,6 +171,15 @@ void gen_ui_key(int key, uint32_t now) {
     }
 }
 
+void gen_ui_repeat(int key, uint32_t now) {
+    if (editing || key == KEY_UP || key == KEY_DOWN) gen_ui_key(key, now);
+}
+
+void gen_ui_toast(const char *text, uint32_t now) {
+    toast(text, "", now);
+    force = true;
+}
+
 void gen_ui_enter(void) {
     uint16_t pal[14];
     memcpy(pal, gfx_palette, sizeof gfx_palette);
@@ -185,11 +197,11 @@ bool gen_ui_poll(uint32_t now) {
     if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS)) return false;
     last_check = now;
     fill(&view);
-    if (!force && !memcmp(&view, &shown, sizeof view)) return false;
+    if (!force && gfx_view_hash(&view, sizeof view) == shown) return false;
     ui_gen_draw(&view);
     lcd_flush();
     gfx_dirty_clear();
-    shown = view;
+    shown = gfx_view_hash(&view, sizeof view);
     force = false;
     last_draw = now;
     return true;

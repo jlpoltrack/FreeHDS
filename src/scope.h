@@ -30,13 +30,15 @@ struct scope_channel {
     bool on;
     uint8_t range;  // 0 = 10 mV ... 9 = 10 V per division
     int16_t pos;    // counts, 25 per division: the OFFSET of stock's header
+    uint8_t probe;  // 1, 10 or 100: software only, every voltage shown or replied is scaled by it
 };
 
 struct scope_trigger {
     uint8_t source;  // 1 or 2
     bool falling;
     enum scope_sweep sweep;
-    int level_mv;  // of the source channel
+    int level_mv;  // of the source channel, at the probe tip; the level of the coupling in use
+    bool ac;       // trigger coupling AC (reg 0x2F = 1), else DC
 };
 
 // FPGA measurement registers of one channel (fpga-registers.md, "Measurements and counters"), plus scaling
@@ -48,7 +50,7 @@ struct scope_meas {
     int16_t periods, span;    // D4 (D5), DE (DF): whole periods and their span in samples
     int16_t pw_sum, pw_n, nw_sum, nw_n, rt_sum, rt_n, ft_sum, ft_n;  // E0-E7 (E9-F0): sum and count pairs
     int16_t pos;              // channel position, counts
-    uint32_t mv;              // V/div in mV
+    uint32_t mv;              // V/div in mV at the probe tip
     uint32_t rate_hz;         // sample rate of the running acquisition
     uint16_t values;          // values per screen readout (600, or 300 at one sample per column)
 };
@@ -66,13 +68,28 @@ void scope_vdiv_step(int dir);       // CH1 V/div, within 500 mV-10 V (no attenu
 bool scope_set_range(int r);         // CH1 range index; false outside 500 mV-10 V
 bool scope_set_range_ch(int ch, int r);
 bool scope_set_display(int ch, bool on);  // CH2 only: CH1 stays on
+bool scope_set_probe(int ch, int factor);  // 1, 10 or 100; no register changes (the level keeps its counts)
+// Counts, within +-100 (4 div): stock's position writes. Refused while stopped (the record wouldn't follow).
+bool scope_set_pos(int ch, int counts);
+// Horizontal position h, columns (25 per div), positive = trigger point left of centre: README "Horizontal position".
+// Running it sets 15/17, stopped it pans the record, rolling it is only stored; pending: it waits for Run.
+bool scope_set_hoff(int32_t h);       // clamped to the limits; false if it was (the limit is kept, as stock)
+bool scope_hoff_step(int32_t columns);  // by COLUMNS from the setting; false if nothing changed (limit, rolling)
+int32_t scope_hoff(void);             // what :HORizontal:OFFSet? says: the setting, or while rolling the stored value
+int32_t scope_hoff_setting(void);     // the setting at the timebase (settings record)
+int32_t scope_hoff_shown(void);       // the offset of the window on screen: where the trigger marker belongs
+bool scope_hoff_rolling(void);        // rolling: the offset is ignored
+bool scope_hoff_pending(void);        // stopped and not yet on screen: it applies at Run
+void scope_hoff_restore(int32_t h);   // the settings record's value, at boot
 void scope_timebase_step(void);      // next timebase (wrapping); while stopped it applies at Run
 bool scope_set_timebase(unsigned i);  // index into the timebase list; false if out of range
 void scope_trigger(struct scope_trigger *t);
 void scope_set_edge(bool falling);
 bool scope_set_source(int ch);       // CH2 only while it is on
 void scope_set_sweep(enum scope_sweep s);  // also starts the acquisition, as stock does
-void scope_set_trigger_mv(int mv);   // source channel; kept to whole counts, clamped to +-4 div on screen
+void scope_set_trigger_mv(int mv);   // source channel, at the probe tip; whole counts, clamped to +-4 div on screen
+// Stock's 08041C6C: 0x2F and the levels. Each channel keeps one level per coupling; AC's excludes the position.
+void scope_set_coupling(bool ac);
 void scope_measure(int ch, struct scope_meas *m);
 // Stock's screen readout: n values of CH1 or CH2 (n = SCOPE_SCREEN_POINTS); -1 if the FPGA isn't ready in time
 int scope_read_screen(int ch, int8_t *dst, unsigned n);
@@ -90,19 +107,20 @@ void scope_info(struct scope_info *s);
 const char *scope_vdiv_name(void);
 const char *scope_timebase_name(void);
 bool scope_timebase_verified(void);  // false: values from the emulator only
-int scope_trigger_mv(void);
+int scope_trigger_mv(void);  // at the probe tip
 const char *scope_state_name(enum scope_state s);
-// The first 512 register writes scope.c made, (reg << 16) | value, in order, for reading over SWD
+// The first 256 register writes scope.c made, (reg << 16) | value, in order, for reading over SWD
 const volatile uint32_t *scope_trace(uint32_t *count);
 
 // For deepread.c and the decoders: the record and the screen's window into it
 struct scope_window {
-    int32_t start;     // record sample at the first column: 0x1C + the 0x22 shift (likely, not yet checked)
+    int32_t start;     // deep-record sample at readout column 0: 0x1C + 0x22 + 7 x 0x1E - 5 (measured)
     uint32_t step;     // record samples per column (0x1E)
     uint32_t columns;  // 300
     double rate_hz;    // record samples per second (stock's nominal rate)
     uint32_t len;      // record length (0x1A)
     bool roll;         // roll mode (100 ms/div and slower): the record's order is not known yet
+    int32_t shift;     // the 0x22 part of start
 };
 void scope_window(struct scope_window *w);  // of the acquisition the FPGA runs (the applied timebase)
 bool scope_redraw_needed(void);  // stopped or waiting for a trigger: the FPGA must resample (0x11 = 1)

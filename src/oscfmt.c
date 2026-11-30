@@ -92,7 +92,7 @@ void oscfmt_head(scpi_out_t *out, const struct oscfmt_head *h) {
     scpi_out_str(out, "{\"TIMEBASE\":{");
     key_str(out, "SCALE", h->timebase);
     scpi_out_str(out, ",");
-    key_int(out, "HOFFSET", 0);
+    key_int(out, "HOFFSET", h->hoffset);
     scpi_out_str(out, "},\"SAMPLE\":{\"FULLSCREEN\":600,\"SLOWMOVE\":-1,\"DATALEN\":600,\"SAMPLERATE\":\"");
     oscfmt_rate(out, h->rate_hz);
     scpi_out_str(out, "\",\"TYPE\":\"SAMPle\",\"DEPMEM\":\"8K\"},\"CHANNEL\":[");
@@ -102,7 +102,9 @@ void oscfmt_head(scpi_out_t *out, const struct oscfmt_head *h) {
         key_str(out, "NAME", i ? "CH2" : "CH1");
         scpi_out_str(out, ",");
         key_str(out, "DISPLAY", c->on ? "ON" : "OFF");
-        scpi_out_str(out, ",\"COUPLING\":\"DC\",\"PROBE\":\"1X\",");
+        scpi_out_str(out, ",\"COUPLING\":\"DC\",");
+        key_str(out, "PROBE", c->probe == 100 ? "100X" : c->probe == 10 ? "10X" : "1X");
+        scpi_out_str(out, ",");
         key_str(out, "SCALE", c->scale);
         scpi_out_str(out, ",");
         key_int(out, "OFFSET", c->offset);
@@ -120,7 +122,9 @@ void oscfmt_head(scpi_out_t *out, const struct oscfmt_head *h) {
     oscfmt_level(out, h->trig_mv);
     scpi_out_str(out, "\",\"Edge\":\"");
     scpi_out_str(out, h->trig_falling ? "FALL" : "RISe");
-    scpi_out_str(out, "\",\"Coupling\":\"DC\",\"Sweep\":\"");
+    scpi_out_str(out, "\",\"Coupling\":\"");
+    scpi_out_str(out, h->trig_ac ? "AC" : "DC");
+    scpi_out_str(out, "\",\"Sweep\":\"");
     scpi_out_str(out, h->sweep);
     scpi_out_str(out, "\"}}}");
 }

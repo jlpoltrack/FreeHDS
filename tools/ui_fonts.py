@@ -14,6 +14,8 @@ EXTRAS = [
     ("LEFT", 0x2190), ("UP", 0x2191), ("RIGHT", 0x2192), ("DOWN", 0x2193),
     ("TRI_UP", 0x25B2), ("TRI_DOWN", 0x25BC), ("TRI_RIGHT", 0x25B6),
     ("RISE", None), ("FALL", None),
+    ("SPEAKER_L", None), ("SPEAKER_R", None), ("DIODE_L", None), ("DIODE_R", None),  # two cells each
+    ("OHM_L", None), ("OHM_R", None),
 ]
 
 SEG_CHARS = "0123456789-.: OLEr"
@@ -91,6 +93,58 @@ def triangle(w, h, asc, kind):
     return cell
 
 
+def icon(w, h, asc, kind):
+    """Our continuity (speaker) and diode icons, two cells wide, cap height tall; split into halves by the caller."""
+    cell = [[False] * (2 * w) for _ in range(h)]
+    top, bot = asc - (asc * 3) // 4 - 1, asc - 1
+    mid, hh, right = (top + bot) // 2, (bot - top) // 2, 2 * w - 2  # the last column stays free
+
+    def col(c, k):
+        for r in range(mid - k, mid + k + 1):
+            cell[r][c] = True
+
+    if kind == "OHM":  # a wide omega for the meter's F3 key: a ring open at the bottom, legs, outward feet
+        cx, cy = right / 2, top + (bot - top) * 0.42
+        rx, ry, thick = right / 2 - 2.2, (bot - top) * 0.40 + 0.3, 0.36 if h > 10 else 0.42
+        foot_y = bot
+        for r in range(top, bot + 1):
+            for c in range(0, right + 1):
+                nx, ny = (c - cx) / rx, (r - cy) / ry
+                d = (nx * nx + ny * ny) ** 0.5
+                if 1 - thick < d <= 1.05 and not (ny > 0.55 and abs(nx) < 0.6):
+                    cell[r][c] = True
+        legs = [round(cx - rx * 0.62), round(cx + rx * 0.62)]
+        for i, x in enumerate(legs):
+            for r in range(round(cy + ry * 0.6), foot_y + 1):
+                cell[r][x] = True
+            for c in range(min(x, x + (-2 if i == 0 else 2)), max(x, x + (-2 if i == 0 else 2)) + 1):
+                cell[foot_y][max(0, min(right, c))] = True
+    elif kind == "DIODE":  # lead, triangle pointing right, cathode bar, lead
+        xa = (right + 1 - (2 * hh + 1)) // 2
+        for c in range(xa - 1, xa + 2 * hh + 2):
+            cell[mid][c] = True
+        for i in range(2 * hh):
+            col(xa + i, (2 * hh - i) // 2)
+        col(xa + 2 * hh, hh)
+    else:  # speaker: box, cone, one sound arc (a second one read as a bracket, owner 2026-11-30)
+        b = max(1, hh // 2)
+        for c in range(0, 2):
+            col(c, b)
+        cone = hh + 1
+        for i in range(cone):
+            col(2 + i, b + (hh - b) * (i + 1) // cone)
+        cx = 1 + cone
+        for r_arc in ((right - cx) / 2 + 1.0,):
+            for r in range(top, bot + 1):
+                for c in range(cx + 1, right + 1):
+                    d = ((c - cx) ** 2 + (r - mid) ** 2) ** 0.5
+                    if abs(d - r_arc) < 0.55 and abs(r - mid) <= hh - 1:
+                        cell[r][c] = True
+    used = [c for c in range(2 * w) if any(row[c] for row in cell)]
+    shift = (2 * w - (used[-1] - used[0] + 1)) // 2 - used[0]  # centred, so neighbours keep a gap
+    return [[row[c - shift] if 0 <= c - shift < 2 * w else False for c in range(2 * w)] for row in cell]
+
+
 def bdf_font(path):
     w, h, asc, glyphs = read_bdf(path)
     out, missing = [], []
@@ -99,6 +153,9 @@ def bdf_font(path):
     for name, cp in EXTRAS:
         if cp is not None and cp in glyphs:
             out.append(raster(w, h, asc, glyphs[cp]))
+        elif name[:-2] in ("SPEAKER", "DIODE", "OHM"):
+            half = 0 if name.endswith("_L") else w
+            out.append([row[half:half + w] for row in icon(w, h, asc, name[:-2])])
         elif name in ("RISE", "FALL"):
             out.append(edge(w, h, asc, name == "RISE"))
         elif name.startswith("TRI_"):

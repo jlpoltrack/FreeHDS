@@ -13,5 +13,6 @@ bool meter_ui_poll(uint32_t now);   // call often: trend points, redraws only on
 void meter_ui_key(int key, uint32_t now);
 void meter_ui_log(void);
 void meter_ui_redraw(void);          // full redraw on the next poll (after an overlay)
+void meter_ui_toast(const char *text, uint32_t now);
 
 #endif

@@ -14,8 +14,9 @@
 int battery_counts_to_mv(int counts) { return (int)(((long)counts * UV_PER_COUNT + 500) / 1000); }
 
 // Typical Li-ion open-circuit curve under light load; stock's level thresholds span 3.54-4.06 V.
-static const int16_t curve_mv[] = {3300, 3500, 3600, 3700, 3750, 3800, 3900, 4000, 4100, 4180};
-static const int8_t curve_pc[] = {0, 5, 10, 25, 40, 50, 65, 80, 92, 100};
+// Under load, 0 % where the board cuts out (~3.65 V, measured); the points between are unverified
+static const int16_t curve_mv[] = {3650, 3700, 3750, 3800, 3850, 3900, 4000, 4100, 4180};
+static const int8_t curve_pc[] = {0, 5, 12, 20, 30, 42, 65, 85, 100};
 
 int battery_mv_to_percent(int mv) {
     const int n = (int)(sizeof curve_mv / sizeof curve_mv[0]);

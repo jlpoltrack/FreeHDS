@@ -8,7 +8,7 @@
 #include "scope.h"
 
 static int8_t buf[DEEP_LEN] __attribute__((aligned(8)));  // aligned: lent to the meter's trend outside the scope
-static struct deep_info info = {.block = DEEP_BLOCK};
+static struct deep_info info;
 
 int8_t *deep_buffer(void) { return buf; }
 
@@ -52,10 +52,12 @@ int deep_read(int ch, int8_t *dst, unsigned n) {
         ok = wait_flag(0x3B, &info.ready_wait_ms);
     }
     if (ok) {
+        // The first two reads aren't samples; every later read is the next one, so stock's two discards
+        // per block of 600 drop 2 samples each (loopback, 2026-11-30). Blocks only pace the watchdog.
+        (void)fpga_read(src);
+        (void)fpga_read(src);
         for (unsigned done = 0; done < n;) {
-            unsigned k = n - done < info.block ? n - done : info.block;
-            (void)fpga_read(src);  // stock discards two reads per block
-            (void)fpga_read(src);
+            unsigned k = n - done < DEEP_BLOCK ? n - done : DEEP_BLOCK;
             for (unsigned i = 0; i < k; i++) dst[done + i] = (int8_t)(uint8_t)fpga_read(src);
             done += k;
             board_watchdog_feed();
@@ -88,12 +90,6 @@ bool deep_hold(void) {
 
 void deep_resume(bool was_running) {
     if (was_running) scope_run(true);
-}
-
-bool deep_set_block(unsigned n) {
-    if (n < 1 || n > DEEP_LEN) return false;
-    info.block = (uint16_t)n;
-    return true;
 }
 
 void deep_info(struct deep_info *i) { *i = info; }

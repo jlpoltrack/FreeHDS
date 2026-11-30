@@ -2,7 +2,10 @@
 
 #include <string.h>
 
+#include "autoset.h"
 #include "battery.h"
+#include "board.h"
+#include "decode_scpi.h"
 #include "gd32f303.h"
 #include "gen.h"
 #include "hw.h"
@@ -10,7 +13,10 @@
 #include "lcd.h"
 #include "log.h"
 #include "oscfmt.h"
+#include "powermgr.h"
 #include "scope.h"
+#include "scope_keys.h"
+#include "settings.h"
 #include "ui/menu_scope.h"
 #include "ui/scope_screen.h"
 #include "usb.h"
@@ -19,22 +25,27 @@
 #define CHECK_MS 20U     // look for changes this often (about scope_poll's rate)
 #define MEAS_MS 500U     // measurement panel refresh
 #define TOAST_MS 1500U
-#define LEVEL_STEP 5     // Up/Down move the trigger level by 0.2 div (counts)
+#define DECODE_MS 500U   // a decode capture this often while a protocol is chosen (each stops acquisition briefly)
+#define LIST_X0 80       // running: decoded frames listed from here (columns), after the tag,
+#define LIST_PITCH 23    // one box per frame,
+#define LIST_W 21        // wide enough for "4F" or "50W"
 #define COUNTS_PER_DIV 25
 
 static ui_menu_t menu;
-static ui_scope_view_t view, shown;
+static ui_scope_view_t view;
+static uint64_t shown;  // gfx_view_hash of the view last drawn
 static bool force = true;
-static uint32_t last_draw, last_check, last_meas, toast_until, flush_us, cycles_per_us;
-static bool timed;
+static uint32_t last_draw, last_check, last_meas, last_decode, toast_until, flush_us, cycles_per_us;
+static bool timed, dec_running = true;
 static const char *about_text;
 static char about_buf[64];
+static bool confirm;  // the message box asks Restore defaults: F1 does it, any other key cancels
+static const char defaults_text[] = "All settings go back to their\nfactory values; the generator\noutput turns off.";
 
-// Settings kept here: what the panel measures, and the screen
+// Settings kept here: what the panel measures, and the screen (brightness, dim, auto-off: powermgr.c)
 static uint8_t meas_ch = 1;
 static uint16_t meas_on = 1U << 0 | 1U << 2 | 1U << 3 | 1U << 4;  // Freq, Pk-pk, Max, Min (bit = row in MEAS)
 static bool readouts = true;
-static int32_t brightness = 5;  // stock's scale 1-10; boot duty 300 is about 5
 
 static const struct {
     uint16_t id;
@@ -49,7 +60,22 @@ static const struct {
     {UI_MEAS_FALL, "Fall", OSCFMT_FTIME, "s"},
 };
 #define MEAS_N (sizeof MEAS / sizeof MEAS[0])
+_Static_assert(MEAS_N == SCOPE_UI_MEAS_ITEMS, "settings.c checks the panel's bits against SCOPE_UI_MEAS_ITEMS");
 static char meas_text[MEAS_N][14];
+
+void scope_ui_prefs(uint16_t *on, uint8_t *ch, bool *shown_panel) {
+    *on = meas_on;
+    *ch = meas_ch;
+    *shown_panel = readouts;
+}
+
+void scope_ui_set_prefs(uint16_t on, uint8_t ch, bool shown_panel) {
+    meas_on = (uint16_t)(on & ((1U << MEAS_N) - 1U));
+    meas_ch = ch == 2 ? 2 : 1;
+    readouts = shown_panel;
+    last_meas = 0;
+    force = true;
+}
 
 static int meas_row(uint16_t id) {
     for (unsigned i = 0; i < MEAS_N; i++) {
@@ -61,25 +87,8 @@ static int meas_row(uint16_t id) {
 
 // ---- channels ----
 
-// The menu steps one range; scope.c refuses those below 500 mV. From an unsettable range (CH2's boot 100 mV)
-// any step lands on the lowest settable one.
-static void range_step_to(int ch, int want) {
-    struct scope_channel c;
-    scope_channel(ch, &c);
-    if (scope_range_settable(want)) {
-        scope_set_range_ch(ch, want);
-    } else if (!scope_range_settable(c.range)) {
-        for (int r = 0; r < (int)scope_range_count(); r++) {
-            if (scope_range_settable(r)) {
-                scope_set_range_ch(ch, r);
-                break;
-            }
-        }
-    }
-}
-
 static int level_counts(const struct scope_trigger *t, const struct scope_channel *src) {
-    long mv = (long)scope_range_mv(src->range);
+    long mv = sk_tip_mv(src);
     long n = (long)t->level_mv * COUNTS_PER_DIV;
     return (int)((n + (n < 0 ? -mv / 2 : mv / 2)) / mv);
 }
@@ -112,23 +121,39 @@ static int32_t op_get(uint16_t id) {
     if (row >= 0) return (meas_on >> row) & 1U;
     switch (id) {
     case UI_CH1_ON: case UI_CH2_ON: return c.on;
-    case UI_CH1_VDIV: case UI_CH2_VDIV: return c.range;
+    case UI_CH1_VDIV: case UI_CH2_VDIV: return c.range + 3 * sk_probe_idx(&c);  // the name at the probe tip
+    case UI_CH1_PROBE: case UI_CH2_PROBE: return sk_probe_idx(&c);
     case UI_CH1_POS: case UI_CH2_POS: return c.pos * 4;  // hundredths of a division
+    case UI_DISP_CURSORS: return sk_cursors()->on;
     case UI_TB_SCALE: return si.timebase;  // menu row = scope.c's index (test_timebase checks the lists)
+    case UI_TB_POS: {  // hundredths of a division, within the editor's range
+        int32_t h = scope_hoff();
+        return h > 250000 ? 1000000 : h < -250000 ? -1000000 : h * 4;
+    }
     case UI_TRIG_SOURCE: return t.source - 1;
     case UI_TRIG_EDGE: return t.falling;
     case UI_TRIG_LEVEL: return t.level_mv;
     case UI_TRIG_SWEEP: return t.sweep;
+    case UI_TRIG_COUPLING: return t.ac;  // ui_coupling_names: DC, AC
     case UI_ACQ_DEPTH: return 1;  // 8K
     case UI_MEAS_SOURCE: return meas_ch - 1;
     case UI_DISP_READOUTS: return readouts;
-    case UI_SYS_BRIGHTNESS: return brightness;
-    case UI_SYS_POWERKEY: return 20;  // 2.0 s, main.c's POWER_OFF_MS
+    case UI_SYS_BRIGHTNESS: return powermgr_brightness();
+    case UI_SYS_DIM: return powermgr_dim();
+    case UI_SYS_AUTOOFF: return powermgr_autooff();
+    case UI_SYS_POWERKEY: return 10;  // 1.0 s, main.c's POWER_OFF_MS
     case UI_GEN_OUTPUT: return gen_is_on();
     case UI_GEN_SHAPE: return (int32_t)gen_shape_now();  // menu order: sine, square, ramp (pulse not yet)
     case UI_GEN_FREQ: return (int32_t)(gen_freq() + 0.5);
     case UI_GEN_AMP: return (int32_t)gen_amplitude_mv();
     case UI_GEN_OFFSET: return (int32_t)gen_offset_mv();
+    case UI_DEC_PROTO: return decode_proto();
+    case UI_DEC_SOURCE: return decode_source() - 1;
+    case UI_DEC_BAUD:
+        for (int i = 0; i < UI_BAUD_N; i++) {
+            if (ui_baud_rates[i] == (long)decode_baud()) return i;
+        }
+        return 0;  // a rate set over SCPI that the list lacks: shown as Auto
     default: return 0;
     }
 }
@@ -142,20 +167,27 @@ static void op_set(uint16_t id, int32_t v) {
     }
     switch (id) {
     case UI_CH2_ON: scope_set_display(2, v != 0); break;
-    case UI_CH1_VDIV: case UI_CH2_VDIV: range_step_to(ch_of(id), (int)v); break;
+    case UI_CH1_VDIV: case UI_CH2_VDIV: {
+        struct scope_channel c;
+        scope_channel(ch_of(id), &c);
+        sk_range_to(ch_of(id), (int)v - 3 * sk_probe_idx(&c));
+        break;
+    }
+    case UI_CH1_PROBE: case UI_CH2_PROBE: scope_set_probe(ch_of(id), v == 2 ? 100 : v == 1 ? 10 : 1); break;
+    case UI_CH1_POS: case UI_CH2_POS: scope_set_pos(ch_of(id), (int)((v + (v < 0 ? -2 : 2)) / 4)); break;
+    case UI_DISP_CURSORS: sk_cursors_set(v != 0); break;  // on: the arrows move them
     case UI_TB_SCALE: scope_set_timebase((unsigned)v); break;
+    case UI_TB_POS: scope_set_hoff((int32_t)((v + (v < 0 ? -2 : 2)) / 4)); break;  // 0.04 div per column
     case UI_TRIG_SOURCE: scope_set_source((int)v + 1); break;
     case UI_TRIG_EDGE: scope_set_edge(v != 0); break;
     case UI_TRIG_LEVEL: scope_set_trigger_mv((int)v); break;
     case UI_TRIG_SWEEP: scope_set_sweep((enum scope_sweep)v); break;
+    case UI_TRIG_COUPLING: scope_set_coupling(v != 0); break;
     case UI_MEAS_SOURCE: meas_ch = (uint8_t)(v + 1); last_meas = 0; break;
     case UI_DISP_READOUTS: readouts = v != 0; break;
-    case UI_SYS_BRIGHTNESS: {
-        uint32_t b = (uint32_t)v * 10U;  // stock's 08031F24: b * (b / 10) + 60 for 10 x the setting
-        brightness = v;
-        lcd_backlight((uint16_t)(b * (b / 10U) + 60U > 1000U ? 1000U : b * (b / 10U) + 60U));
-        break;
-    }
+    case UI_SYS_BRIGHTNESS: powermgr_set_brightness((int)v); break;
+    case UI_SYS_DIM: powermgr_set_dim((int)v); break;
+    case UI_SYS_AUTOOFF: powermgr_set_autooff((int)v); break;
     case UI_GEN_OUTPUT: gen_output(v != 0); break;
     case UI_GEN_SHAPE:
         if (v >= GEN_SINE && v <= GEN_PULSE) gen_shape((enum gen_shape)v);  // turns the output on, as stock
@@ -163,14 +195,34 @@ static void op_set(uint16_t id, int32_t v) {
     case UI_GEN_FREQ: gen_set_freq((double)v); break;
     case UI_GEN_AMP: gen_set_amplitude(v); break;
     case UI_GEN_OFFSET: gen_set_offset(v); break;
+    case UI_DEC_PROTO: decode_set_proto((enum decode_proto)v); last_decode = 0; break;
+    case UI_DEC_SOURCE: decode_set_source((int)v + 1); last_decode = 0; break;
+    case UI_DEC_BAUD: decode_set_baud((uint32_t)ui_baud_rates[v]); last_decode = 0; break;
     default: break;
     }
 }
 
+static void auto_toggle(uint32_t now);
+
 static void op_action(uint16_t id) {
-    if (id == UI_SYS_ABOUT) {
+    char buf[32];
+    if (id == UI_AN_AUTOSET) {
+        menu.depth = 0;
+        auto_toggle(board_millis());
+    } else if (id == UI_AN_HOME || id == UI_AN_LEVEL50) {  // the same as the F2 and F3 holds; the menu closes
+        if (id == UI_AN_HOME) sk_home_view(buf, sizeof buf);
+        else sk_level_50(buf, sizeof buf);
+        menu.depth = 0;
+        toast(buf, "", board_millis());
+    } else if (id == UI_SYS_ABOUT) {
         view.msg_title = "About";
         about_text = about_buf;
+        confirm = false;
+        force = true;
+    } else if (id == UI_SYS_DEFAULTS) {
+        view.msg_title = "Restore defaults?";
+        about_text = defaults_text;
+        confirm = true;
         force = true;
     }
 }
@@ -185,10 +237,20 @@ static bool op_enabled(uint16_t id) {
     if (meas_row(id) >= 0) return true;
     switch (id) {
     case UI_CH2_ON: case UI_CH1_VDIV: case UI_CH2_VDIV: case UI_TB_SCALE: case UI_TRIG_EDGE: case UI_TRIG_LEVEL:
-    case UI_TRIG_SWEEP: case UI_DISP_READOUTS: case UI_SYS_BRIGHTNESS: case UI_SYS_ABOUT: case UI_GEN_OUTPUT:
-    case UI_GEN_FREQ: case UI_GEN_AMP: case UI_GEN_OFFSET: case UI_GEN_SHAPE:
+    case UI_TRIG_SWEEP: case UI_TRIG_COUPLING: case UI_DISP_READOUTS: case UI_SYS_BRIGHTNESS: case UI_SYS_ABOUT:
+    case UI_GEN_OUTPUT: case UI_SYS_DIM: case UI_SYS_AUTOOFF: case UI_SYS_DEFAULTS:
+    case UI_GEN_FREQ: case UI_GEN_AMP: case UI_GEN_OFFSET: case UI_GEN_SHAPE: case UI_DEC_PROTO:
         return true;
+    case UI_DEC_SOURCE: return decode_proto() != DECODE_OFF;
+    case UI_DEC_BAUD: return decode_proto() == DECODE_UART;
     case UI_TRIG_SOURCE: case UI_MEAS_SOURCE: return ch2_on();
+    case UI_CH1_PROBE: case UI_CH2_PROBE: case UI_DISP_CURSORS: case UI_AN_HOME: case UI_AN_LEVEL50: case UI_AN_AUTOSET: return true;
+    case UI_TB_POS: return !scope_hoff_rolling();  // stock ignores the offset while rolling
+    case UI_CH1_POS: case UI_CH2_POS: {  // stopped, the stored record wouldn't follow (6E/6F not decoded)
+        struct scope_info si;
+        scope_info(&si);
+        return si.running;
+    }
     default: return false;  // not in image 3 yet: shown with its fixed value, muted
     }
 }
@@ -220,6 +282,53 @@ static void copy(char *dst, size_t n, const char *src) {
     dst[i] = 0;
 }
 
+static void hex2(char *o, unsigned v) {
+    o[0] = "0123456789ABCDEF"[v >> 4 & 15];
+    o[1] = "0123456789ABCDEF"[v & 15];
+}
+
+// The decode strip from the last capture: a tag (protocol and baud, or why nothing decoded) and the frames
+static void fill_decode(ui_scope_view_t *v, bool live) {
+    enum decode_proto p = decode_proto();
+    if (p == DECODE_OFF) return;
+    struct decode_status s;
+    decode_status(&s);
+    static const char *const protos[] = {"", "UART", "I2C", "SPI"};
+    static const char *const why[] = {"", "", " no signal", " timeout", " too slow", " busy"};
+    char *o = v->decode;
+    for (const char *t = protos[p]; *t; t++) *o++ = *t;
+    if (s.proto == p && s.state != DECODE_OK && s.state != DECODE_NONE) {
+        for (const char *t = why[s.state]; *t; t++) *o++ = *t;
+    } else if (p == DECODE_UART && s.proto == p && s.baud) {
+        *o++ = ' ';
+        ui_fmt_fixed(o, (int32_t)s.baud, 0);
+    }
+    v->dec_colour = ui_channel_colour(decode_source());
+    if (s.proto != p || s.state != DECODE_OK) return;
+    struct dec_label l[UI_SCOPE_LABELS];
+    unsigned n = decode_labels(l, UI_SCOPE_LABELS);
+    // Running, the capture is another acquisition than the drawn one (its trigger may sit on another edge of
+    // the pattern), so boxes can't be placed: list the frames in order. Stopped, the record is the drawn one.
+    unsigned nl = 0;
+    for (unsigned i = 0; i < n; i++) {
+        ui_dec_label_t *d = &v->labels[nl];
+        if (live) {
+            d->x0 = (int16_t)(LIST_X0 + (int)nl * LIST_PITCH);
+            d->x1 = (int16_t)(d->x0 + LIST_W - 1);
+            if (d->x1 > 299) break;
+        } else {
+            d->x0 = (int16_t)l[i].x0;
+            d->x1 = (int16_t)l[i].x1;
+        }
+        nl++;
+        bool addr = p == DECODE_I2C && (l[i].flags & DEC_F_ADDR);
+        hex2(d->text, addr ? l[i].value >> 1 : l[i].value);
+        if (addr) d->text[2] = l[i].flags & DEC_F_READ ? 'R' : 'W';
+        d->error = (l[i].flags & (DEC_F_FRAMING | DEC_F_PARITY)) != 0;
+    }
+    v->nlabels = (uint8_t)nl;
+}
+
 static void fill(ui_scope_view_t *v) {
     struct scope_info si;
     struct scope_trigger t;
@@ -235,6 +344,9 @@ static void fill(ui_scope_view_t *v) {
     memcpy(v->toast, toast_keep, sizeof toast_keep);
     v->msg_title = msg;
     v->msg_text = msg ? about_text : 0;
+    v->msg_confirm = msg && confirm;
+    v->autoset = autoset_active();
+    v->progress = (int16_t)autoset_progress();
 
     v->running = si.running;
     static const char *const states[] = {"STOP", "AUTO", "TRIG", "WAIT"};
@@ -249,15 +361,18 @@ static void fill(ui_scope_view_t *v) {
     level_text(v->trig_level, t.level_mv);
     const struct scope_channel *src = &c[t.source == 2 ? 1 : 0];
     v->trig_y = (int16_t)(level_counts(&t, src) + src->pos);
-    v->trig_x = 0;  // stock's horizontal offset 0: the trigger point sits at the grid's centre (likely)
+    int32_t hs = scope_hoff_shown();  // columns = pixels: the trigger point is that far left of the centre
+    v->trig_x = (int16_t)(hs > 400 ? -400 : hs < -400 ? 400 : -hs);
+    v->trig_hidden = scope_hoff_rolling();
     v->battery = battery_percent();
+    v->battery_low = powermgr_battery_low();
     v->usb = usb_configured();
     v->gen = gen_is_on();
     for (int i = 0; i < 2; i++) {
         v->ch[i].on = c[i].on;
-        copy(v->ch[i].vdiv, sizeof v->ch[i].vdiv, scope_range_name(c[i].range));
+        copy(v->ch[i].vdiv, sizeof v->ch[i].vdiv, sk_vdiv_name(&c[i]));
         v->ch[i].coupling = "DC";
-        v->ch[i].probe = "1X";
+        v->ch[i].probe = ui_probe_names[sk_probe_idx(&c[i])];
         v->ch[i].pos = c[i].pos;
     }
     v->sweep = ui_sweep_names[t.sweep];
@@ -272,18 +387,35 @@ static void fill(ui_scope_view_t *v) {
             v->nmeas++;
         }
     }
-    static const char *const titles[4] = {"CH1", "CH2", "Trig", "Gen"};
+    static const char *const titles[4] = {"Scale", "Pos", "Trig", "Analyze"};
     for (int i = 0; i < 4; i++) v->key_title[i] = titles[i];
-    copy(v->key_value[0], sizeof v->key_value[0], scope_range_name(c[0].range));
-    copy(v->key_value[1], sizeof v->key_value[1], c[1].on ? scope_range_name(c[1].range) : "OFF");
+    int sc = sk_channel();  // F1 and F2 act on this channel
+    const struct scope_channel *cs = &c[sc - 1];
+    char *pv = v->key_value[1];
+    if (cs->pos > 0) *pv++ = '+';
+    ui_fmt_fixed(pv, cs->pos * 4, 2);
+    copy(v->key_value[0], sizeof v->key_value[0], sk_vdiv_name(cs));
     copy(v->key_value[2], sizeof v->key_value[2], ui_sweep_names[t.sweep]);
-    copy(v->key_value[3], sizeof v->key_value[3], v->gen ? "ON" : "OFF");
-    v->key_colour[0] = UI_CH1;
-    v->key_colour[1] = c[1].on ? UI_CH2 : 0;
-    v->key_colour[3] = v->gen ? UI_GREEN : 0;
+    const struct sk_cursors *cu = sk_cursors();
+    if (cu->on) copy(v->key_value[3], sizeof v->key_value[3], sk_cursor_name());  // the line the arrows move
+    v->key_colour[0] = v->key_colour[1] = sc == 2 ? UI_CH2 : UI_CH1;
+    v->key_colour[3] = cu->on ? UI_PINK : 0;
+    v->key_sel = (uint8_t)(sk_focus() + 1);  // the arrows' owner
     v->gen_hz = (int32_t)(gen_freq() + 0.5);
     v->gen_mvpp = (int32_t)gen_amplitude_mv();
     v->gen_offset_mv = (int32_t)gen_offset_mv();
+    fill_decode(v, si.running);
+    if (cu->on) {  // the applied timebase: a change while stopped shows only at Run
+        int k = meas_ch == 2 && c[1].on ? 1 : 0;
+        v->cursors = true;
+        v->cur_sel = cu->line % 3U;
+        v->cur_axis = cu->line / 3U;
+        v->cur_ch = (uint8_t)(k + 1);
+        memcpy(v->cur_x, cu->x, sizeof cu->x);
+        memcpy(v->cur_y, cu->y, sizeof cu->y);
+        v->cur_s_per_col = (float)(scope_timebase_ns(scope_timebase_applied()) * 1e-9 / 25.0);
+        v->cur_v_per_count = (float)(sk_tip_mv(&c[k]) * 1e-3 / COUNTS_PER_DIV);
+    }
 }
 
 static uint32_t cycles(void) { return DWT->CYCCNT; }
@@ -300,12 +432,15 @@ static void redraw(uint32_t now) {
         log_printf("ui: draw %lu us, full-frame flush %lu us", (t1 - t0) / cycles_per_us, flush_us);
         timed = true;
     }
-    shown = view;
+    shown = gfx_view_hash(&view, sizeof view);
     force = false;
     last_draw = now;
 }
 
 void scope_ui_init(const char *version) {
+    static bool keys_ready;  // the mode and the cursors stay as they were over a trip to the meter
+    if (!keys_ready) sk_init();
+    keys_ready = true;
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;  // cycle counter for the flush timing
     DWT->CYCCNT = 0;
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
@@ -330,26 +465,35 @@ void scope_ui_init(const char *version) {
 
 // ---- keys ----
 
-static void direct_key(int key, uint32_t now) {
+// AUTO: starts Auto Setup, or cancels it while it runs (settings back as they were)
+static void auto_toggle(uint32_t now) {
+    if (autoset_active()) {
+        autoset_cancel();
+        toast("Auto Setup cancelled", "", now);
+    } else {
+        autoset_start(now);
+        view.toast[0] = 0;
+    }
+    force = true;
+}
+
+static void direct_key(int key, unsigned rep, uint32_t now) {
     struct scope_info si;
     struct scope_trigger t;
-    struct scope_channel c1;
-    char buf[24];
+    char buf[32];
+    if (sk_key(key, rep, now, buf, sizeof buf)) {
+        if (buf[0]) toast(buf, "", now);
+        force = true;
+        return;
+    }
     scope_info(&si);
     scope_trigger(&t);
-    scope_channel(1, &c1);
     switch (key) {
-    case KEY_F1: ui_menu_open(&menu, &ui_ch1_menu, &ops); break;
-    case KEY_F2: ui_menu_open(&menu, &ui_ch2_menu, &ops); break;
-    case KEY_F3: ui_menu_open(&menu, &ui_trigger_menu, &ops); break;
-    case KEY_F4: ui_menu_open(&menu, &ui_gen_menu, &ops); break;
+    case KEY_F4: ui_menu_open(&menu, &ui_analyze_menu, &ops); break;  // with the cursors off
     case KEY_MEASURE: ui_menu_open(&menu, &ui_measure_menu, &ops); break;
-    case KEY_SYSTEM: ui_menu_open(&menu, &ui_scope_menu, &ops); break;
+    case KEY_SYSTEM: ui_menu_open(&menu, &ui_settings_menu, &ops); break;
     case KEY_PLAY: scope_run(!si.running); break;
-    case KEY_AUTO:
-        gen_output(!gen_is_on());
-        toast("Generator ", gen_is_on() ? "ON" : "OFF", now);
-        break;
+    case KEY_AUTO: auto_toggle(now); break;
     case KEY_CH12:
         scope_set_display(2, !ch2_on());
         toast("CH2 ", ch2_on() ? "ON" : "OFF", now);
@@ -363,26 +507,10 @@ static void direct_key(int key, uint32_t now) {
         scope_set_edge(!t.falling);
         toast("Trigger ", t.falling ? "rising" : "falling", now);
         break;
-    case KEY_UP:
-    case KEY_DOWN: {
-        struct scope_channel src;
-        scope_channel(t.source, &src);
-        int step = (int)(scope_range_mv(src.range) * LEVEL_STEP / COUNTS_PER_DIV);
-        scope_set_trigger_mv(t.level_mv + (key == KEY_UP ? step : -step));
-        toast("Trigger level ", level_text(buf, scope_trigger_mv()), now);
-        break;
-    }
-    case KEY_LEFT:
-    case KEY_RIGHT:
-        if (scope_set_range(c1.range + (key == KEY_RIGHT ? 1 : -1))) {
-            scope_channel(1, &c1);
-            toast("CH1 ", scope_range_name(c1.range), now);
-        } else {
-            toast("CH1 V/div: 500mV-10V", "", now);
-        }
-        break;
-    case KEY_BACK:
-        view.toast[0] = 0;
+    case KEY_BACK:  // closes what is open: an Auto Setup, the cursors, else a toast
+        if (autoset_active()) auto_toggle(now);
+        else if (sk_back(buf, sizeof buf)) toast(buf, "", now);
+        else view.toast[0] = 0;
         break;
     default: return;
     }
@@ -390,13 +518,21 @@ static void direct_key(int key, uint32_t now) {
 }
 
 void scope_ui_key(int key, uint32_t now) {
-    if (view.msg_title) {  // any key closes the message box
+    if (view.msg_title) {  // any key closes the message box; F1 confirms Restore defaults
         view.msg_title = 0;
         force = true;
+        if (confirm && key == KEY_F1) {
+            confirm = false;
+            settings_defaults();
+            menu.depth = 0;  // close the menu: its rows would show the old values for a moment
+            toast("Defaults restored", "", now);
+        }
+        confirm = false;
         return;
     }
+    if (autoset_active() && key != KEY_AUTO && key != KEY_BACK) return;  // the bar says what cancels it
     if (!ui_menu_is_open(&menu)) {
-        direct_key(key, now);
+        direct_key(key, 0, now);
         return;
     }
     int r = ui_menu_key(&menu, key);
@@ -406,16 +542,58 @@ void scope_ui_key(int key, uint32_t now) {
     }
     switch (key) {  // keys the menu doesn't use keep their direct meaning
     case KEY_PLAY: case KEY_AUTO: case KEY_CH12: case KEY_HOR: case KEY_TRIG: case KEY_MEASURE: case KEY_SYSTEM:
-        direct_key(key, now);
+        direct_key(key, 0, now);
         break;
     default: break;
     }
 }
 
+// A held arrow repeating: it steps the mode's value; in a menu only Up/Down and the number editor take it
+void scope_ui_repeat(int key, unsigned n, uint32_t now) {
+    if (view.msg_title || autoset_active()) return;
+    if (!ui_menu_is_open(&menu)) {
+        direct_key(key, n, now);
+    } else if (menu.editing || key == KEY_UP || key == KEY_DOWN) {
+        if (ui_menu_key(&menu, key) != UI_MENU_IGNORED) force = true;
+    }
+}
+
+// F1-F4 or Play held (main.c): the tap that began the hold has already acted, and the hold takes it back
+void scope_ui_hold(int key, uint32_t now) {
+    char buf[32];
+    if (view.msg_title || ui_menu_is_open(&menu) || autoset_active()) return;
+    if (sk_hold(key, now, buf, sizeof buf)) {
+        if (key == KEY_F4) ui_menu_open(&menu, &ui_analyze_menu, &ops);  // cursors on: F4 stepped them, now the menu
+        else toast(buf, "", now);
+        force = true;
+    } else if (key == KEY_PLAY) {  // Run/Stop back, and the generator output the other way
+        struct scope_info si;
+        scope_info(&si);
+        scope_run(!si.running);
+        gen_output(!gen_is_on());
+        toast("Generator ", gen_is_on() ? "ON" : "OFF", now);
+        force = true;
+    }
+}
+
 bool scope_ui_poll(uint32_t now) {
+    if (autoset_active()) {
+        char buf[32];
+        if (autoset_poll(now, buf, sizeof buf)) toast(buf, "", now);  // finished: the result
+    }
     if (now - last_meas >= MEAS_MS || last_meas == 0) {
         measure_refresh();
         last_meas = now ? now : 1;
+    }
+    struct scope_info si;
+    scope_info(&si);
+    if (si.running != dec_running) {  // run/stop: the record on screen changes; decode it now
+        dec_running = si.running;
+        last_decode = 0;
+    }
+    if (decode_proto() != DECODE_OFF && (now - last_decode >= DECODE_MS || last_decode == 0)) {
+        decode_capture();  // the result (or why none) shows in the next fill
+        last_decode = now ? now : 1;
     }
     if (view.toast[0] && (int32_t)(now - toast_until) >= 0) {
         view.toast[0] = 0;
@@ -425,7 +603,7 @@ bool scope_ui_poll(uint32_t now) {
     }
     last_check = now;
     fill(&view);
-    if (!force && !memcmp(&view, &shown, sizeof view)) {
+    if (!force && gfx_view_hash(&view, sizeof view) == shown) {
         return false;
     }
     redraw(now);
@@ -435,6 +613,8 @@ bool scope_ui_poll(uint32_t now) {
 uint32_t scope_ui_flush_us(void) { return flush_us; }
 
 void scope_ui_redraw(void) { force = true; }  // after an overlay drawn by someone else (power_ui.c)
+
+void scope_ui_toast(const char *text, uint32_t now) { toast(text, "", now); }
 
 uint32_t scope_ui_state(void) {
     const ui_item_t *it = ui_menu_item(&menu);

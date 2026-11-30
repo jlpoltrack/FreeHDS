@@ -160,6 +160,13 @@ bool gen_load(enum gen_shape s, bool out) {
 
 bool gen_shape(enum gen_shape s) { return gen_load(s, true); }
 
+bool gen_select_shape(enum gen_shape s) {
+    if (s > GEN_PULSE) return false;
+    if (loaded) return gen_load(s, on);
+    shape = s;  // loaded by the first gen_output(true)
+    return true;
+}
+
 // Test source for serial decode: the table holds 8N1 frames of text plus idle, repeated at baud / bits.
 // Not a stock feature; levels are the table's full scale (idle high), so set amplitude/offset for logic levels.
 bool gen_uart(const char *text, long baud) {

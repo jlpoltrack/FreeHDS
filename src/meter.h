@@ -28,6 +28,9 @@ void meter_poll(void);     // every main-loop pass, in every mode; never blocks 
 void meter_suspend(void);  // leaving the meter screen: volts, receive off; U15 off after stock's 300 s
 void meter_resume(void);   // entering it: restart U15 if it was switched off, else the last non-current function
 bool meter_suspended(void);  // while suspended, selections and range requests are refused
+// The function meter_resume() comes back to: the stored setting at boot. Current functions give DC V instead.
+void meter_set_resume(enum meter_func f);
+enum meter_func meter_saved_func(void);  // the function in use, or the one the meter screen comes back to
 // Starts switching; false if refused (current without allow_current). Logs the change; cancels range requests.
 bool meter_select(enum meter_func f, bool allow_current);
 // Range requests are queued and sent once U15 is idle (500 ms after the last byte, as stock waits).

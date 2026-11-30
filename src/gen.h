@@ -17,6 +17,7 @@ void gen_init(void);              // checks the record; the output stays off
 bool gen_sine(void);              // load the sine and its settings, then output on (as stock's :FUNCtion)
 bool gen_shape(enum gen_shape s); // load a shape and its settings, then output on
 bool gen_load(enum gen_shape s, bool out);  // the same with the output left on or off (generator screen)
+bool gen_select_shape(enum gen_shape s);    // the output as it is; before the first load only noted (settings.c)
 enum gen_shape gen_shape_now(void);
 bool gen_set_symmetry(int pct);   // ramp: percent of the period spent rising, 0-100 (stock's default 100)
 int gen_symmetry(void);

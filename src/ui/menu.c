@@ -33,7 +33,8 @@ static int choice_count(const ui_item_t *it) {
 }
 
 static bool enabled(const ui_menu_t *m, const ui_item_t *it) {
-    return !m->ops->enabled || m->ops->enabled(it->id);
+    // A submenu row has no setting (id 0), so it always opens
+    return it->kind == UI_ITEM_MENU || !m->ops->enabled || m->ops->enabled(it->id);
 }
 
 const char *ui_menu_value(const ui_menu_t *m, const ui_item_t *it, char *buf) {
@@ -127,6 +128,15 @@ static int edit_key(ui_menu_t *m, const ui_item_t *it, int key) {
     }
 }
 
+static void select(ui_menu_level_t *s, int row) {
+    s->sel = (uint8_t)row;
+    if (s->sel < s->top) {
+        s->top = s->sel;
+    } else if (s->sel >= s->top + ROWS) {
+        s->top = (uint8_t)(s->sel - ROWS + 1);
+    }
+}
+
 int ui_menu_key(ui_menu_t *m, int key) {
     if (!m->depth) {
         return UI_MENU_IGNORED;
@@ -137,15 +147,15 @@ int ui_menu_key(ui_menu_t *m, int key) {
     }
     ui_menu_level_t *s = &m->stack[m->depth - 1];
     int n = s->page->count;
+    if (s->page->jump && key >= KEY_F1 && key <= KEY_F3 && s->page->jump[key - KEY_F1] < n) {
+        select(s, s->page->jump[key - KEY_F1]);
+        it = ui_menu_item(m);
+        return enabled(m, it) ? enter(m, it) : UI_MENU_REDRAW;
+    }
     switch (key) {
     case KEY_UP:
     case KEY_DOWN:
-        s->sel = (uint8_t)((s->sel + (key == KEY_UP ? n - 1 : 1)) % n);
-        if (s->sel < s->top) {
-            s->top = s->sel;
-        } else if (s->sel >= s->top + ROWS) {
-            s->top = (uint8_t)(s->sel - ROWS + 1);
-        }
+        select(s, (s->sel + (key == KEY_UP ? n - 1 : 1)) % n);
         return UI_MENU_REDRAW;
     case KEY_RIGHT:
     case KEY_F1:
@@ -274,9 +284,17 @@ void ui_menu_keys(const ui_menu_t *m, ui_key_t keys[4]) {
     }
     bool on = enabled(m, it);
     static const char *const verbs[] = {"Open", "Next", "Switch", "Edit", "Run"};
-    keys[0] = (ui_key_t){it->name, verbs[it->kind], UI_ACCENT, on};
-    if (it->kind == UI_ITEM_CHOICE) {
-        keys[1] = (ui_key_t){it->name, "Previous", 0, on};
+    const ui_page_t *p = m->stack[m->depth - 1].page;
+    if (p->jump) {  // F1-F3 name the rows they jump to
+        for (int i = 0; i < 3; i++) {
+            const ui_item_t *j = p->jump[i] < p->count ? &p->items[p->jump[i]] : 0;
+            if (j) keys[i] = (ui_key_t){j->name, verbs[j->kind], 0, enabled(m, j)};
+        }
+    } else {
+        keys[0] = (ui_key_t){it->name, verbs[it->kind], UI_ACCENT, on};
+        if (it->kind == UI_ITEM_CHOICE) {
+            keys[1] = (ui_key_t){it->name, "Previous", 0, on};
+        }
     }
     keys[3] = (ui_key_t){"Menu", m->depth > 1 ? "Back" : "Close", 0, true};
 }

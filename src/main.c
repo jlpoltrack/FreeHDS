@@ -5,9 +5,14 @@
 
 #include "battery.h"
 #include "board.h"
+#include "debug_scpi.h"
+#include "handoff.h"
+#include "layout.h"
+#include "loader_mgr.h"
 #include "fpga.h"
 #include "gen.h"
 #include "hw.h"
+#include "keyev.h"
 #include "keys.h"
 #include "lcd.h"
 #include "log.h"
@@ -17,12 +22,14 @@
 #include "meter_ui.h"
 #include "modes.h"
 #include "osc_scpi.h"
+#include "powermgr.h"
 #include "scope.h"
 #include "scope_ui.h"
 #include "scpi.h"
+#include "settings.h"
 #include "usb.h"
 
-#ifndef BOOT_MODE  // the screen shown first: stock boots into its saved mode, ours is the scope
+#ifndef BOOT_MODE  // the first screen without stored settings; with them, the one last shown (as stock)
 #define BOOT_MODE MODE_SCOPE  // cmake -DBOOT_MODE=MODE_METER (or MODE_GEN) for another
 #endif
 #define IMAGE_MERGED 4U  // status.image: one image with all three screens (was 2 meter, 3 scope)
@@ -44,7 +51,7 @@ struct status {
     uint32_t meter_target;  // enum meter_func asked for
     uint32_t meter_link;    // enum meter_link: 0 starting, 1 ok, 2 heartbeat stalled, 3 down
     uint8_t meter_frame[12];  // bytes 1-9 of the latest frame (after "66 20"), then ack, last sent, busy
-    uint32_t inject_key;      // +0x3C: a debugger writes a key number 1-18; main presses it once and clears it
+    uint32_t inject_key;      // +0x3C: a debugger writes a key number 1-18 (ms << 8: held that long, default 100); main presses it and clears it
     uint32_t image;           // +0x40: 2 meter, 3 scope (bring-up images); 4 all three screens (IMAGE_MERGED)
     uint32_t scope_state;     // +0x44: enum scope_state, 0 stop, 1 auto, 2 trig (from the 0x3E/0x3C reads)
     uint32_t scope_regs;      // +0x48: last 0x3E read (low half), last 0x3C read (high half)
@@ -139,18 +146,70 @@ static void scope_log(void) {
 
 #define VERSION "0.5"
 
+static bool loader_requested, uart_loader_requested;
+
+// :SYSTem:LOADer: into the resident loader for an update (main loop, after this line), through stage 0
+static int s_loader(const scpi_req_t *req) {
+    (void)req;
+    if (!loader_mgr_ready()) return SCPI_ERR_EXEC;  // no loader slot boots (installed without one)
+    loader_requested = true;
+    return SCPI_OK;
+}
+
+static const scpi_cmd_t loader_cmd[] = {{":SYSTem:LOADer", s_loader, NULL, NULL}};
+
 // Every command set in every mode, as stock's table; meter changes are refused off the meter screen (meter.c)
 static void usb_start(void) {
     scpi_init(usb_serial(), VERSION);
     modes_scpi_register();  // :MODe, :RUNNing, :CHANnel
     osc_scpi_register(VERSION);
     meter_scpi_register();
+    debug_scpi_register(&status, sizeof status, &status.inject_key);  // :KEY, :DEBug:*
+    SCPI_REGISTER(loader_cmd);
+    loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
     log_printf("usb %s, serial %s", usb_init() ? "started" : "NOT started (clock check)", usb_serial());
 }
 
 // ---- Shared ----
 
-static void on_key(int key, uint32_t now) { modes_key(key, now); }
+// One event from the key layer (keyev.c): a tap acts on press, a hold or repeat is another event after it.
+// A press that only woke the dimmed screen does nothing, and nor do its hold and repeats; an injected one acts.
+static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint32_t now) {
+    switch (ev->type) {
+    case KEYEV_PRESS:
+        if (ev->injected) {
+            log_printf("key %d injected", ev->key);
+            powermgr_activity(now);
+        } else {
+            status.key_count++;
+            status.key_code = code;
+            log_printf("key %d code 0x%03X", ev->key, code);
+            if (powermgr_key(now)) {
+                keyev_cancel(kev);
+                return;
+            }
+        }
+        modes_key(ev->key, now);
+        break;
+    case KEYEV_HOLD:
+        powermgr_activity(now);
+        modes_key_hold(ev->key, now);
+        break;
+    case KEYEV_REPEAT:
+        powermgr_activity(now);
+        modes_key_repeat(ev->key, ev->n, now);
+        break;
+    default: break;
+    }
+}
+
+// Every way off ends here: the last frame, a pending settings change written, then the power hold released
+static void power_off(const char *why, const char *title) {
+    log_printf("power off: %s", why);  // only read if a poll lands before the rail drops
+    power_ui_final(title);
+    settings_flush();
+    board_power_off();
+}
 
 // Reset flags as the bootloader left them (it doesn't clear them, likely); cleared so the next boot shows its own.
 static void log_reset_cause(void) {
@@ -189,15 +248,28 @@ int main(void) {
     status.trace_addr = (uint32_t)(uintptr_t)scope_trace(&n);
     status.trace_count = n;
     usb_start();
-    modes_init(BOOT_MODE, VERSION);  // after usb_start: the screen shows the USB state
+    // Stored settings over the modules' boot state (the defaults), the meter's function before modes_init
+    enum app_mode boot = settings_init(BOOT_MODE);
+    modes_init(boot, VERSION);  // after usb_start: the screen shows the USB state
+    powermgr_init(board_millis());
     status.mode = modes_current();
 
     uint32_t last_draw = 0, last_log = 0;
     int power_armed = 0;
-    uint16_t prev = KEYS_IDLE;
+    keyev_t kev;
+    keyev_init(&kev);
     for (;;) {
         board_watchdog_feed();
         usb_poll();
+        if (log_take_loader_request()) {  // over USART0 (BLE): the loader listens there too
+            if (loader_mgr_ready()) uart_loader_requested = true;
+            else log_printf("no loader installed: :SYSTem:LOADer ignored");
+        }
+        if ((loader_requested && !usb_tx_busy()) || (uart_loader_requested && !log_tx_busy())) {
+            log_printf("into the loader (%s)", loader_requested ? "USB" : "UART");
+            if (gen_is_on()) gen_output(false);  // the loader drives nothing: leave the output off
+            handoff_jump(STAGE0_BASE, loader_requested ? MAILBOX_LOADER : MAILBOX_LOADER_UART);
+        }
         uint32_t now = board_millis();
         status.loops++;
         status.millis = now;
@@ -207,22 +279,17 @@ int main(void) {
         modes_poll(now);  // U15, the scope's status reads and the run light
 
         uint16_t code = keys_code();
-        if (code != prev && code != KEYS_IDLE) {  // a new press
-            int key = keys_number(code);
-            status.key_count++;
-            status.key_code = code;
-            log_printf("key %d code 0x%03X", key, code);
-            on_key(key, now);
+        uint32_t inj = status.inject_key;  // from SWD or :KEY / :SYSTem:KEY: key | ms << 8, for unattended tests
+        if (inj) {
+            if ((inj & 0xFFU) < 1U || (inj & 0xFFU) > KEYEV_KEYS) status.inject_key = 0;
+            else if (keyev_inject(&kev, (int)(inj & 0xFFU), inj >> 8 & 0xFFFFU, now)) status.inject_key = 0;
         }
-        prev = code;
-        if (status.inject_key >= 1U && status.inject_key <= 18U) {  // a press from SWD, for unattended tests
-            int key = (int)status.inject_key;
-            status.inject_key = 0;
-            log_printf("key %d injected over SWD", key);
-            on_key(key, now);
+        keyev_event_t kev_ev;
+        while (keyev_poll(&kev, code != KEYS_IDLE ? keys_number(code) : 0, now, &kev_ev)) {
+            key_event(&kev, &kev_ev, code, now);
         }
 
-        if (!power_ui_shown() && modes_draw(now)) status.frames++;  // shown screen, on change, <= 10 Hz; not under the power box
+        if (!power_ui_shown() && !debug_screen_busy() && modes_draw(now)) status.frames++;  // shown screen, on change, <= 10 Hz; not under the power box
         enum app_mode m = modes_current();
         if (status.mode != m) {  // by key or :MODe
             status.mode = m;
@@ -243,10 +310,20 @@ int main(void) {
         // The key that switched the scope on may still be down: arm power-off only after a release.
         bool key = board_power_key();
         if (!key) power_armed = 1;
-        if (power_ui_poll(key && power_armed, now, POWER_OFF_MS)) {
-            log_printf("power off");  // only read if a poll lands before the rail drops
-            power_ui_final();
-            board_power_off();
-        }
+        if (key && power_armed) powermgr_activity(now);
+        if (power_ui_poll(key && power_armed, now, POWER_OFF_MS)) power_off("power key", "Powering off");
+
+        // Auto-off waits while a host has configured USB or the generator drives its output
+        enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on());
+        if (pe == PM_BATTERY_WARN) modes_toast("Battery low", now);
+        else if (pe == PM_AUTO_OFF) power_off("auto off", "Powering off");
+        else if (pe == PM_BATTERY_OFF) power_off("battery low", "Battery low");
+
+        // A flash write stalls the CPU (an erase up to 800 ms): not while a key is down, a reply goes out
+        // or the power box is up
+        bool quiet = code == KEYS_IDLE && !key && !usb_tx_busy() && !power_ui_shown() && !loader_requested &&
+                     !uart_loader_requested;
+        settings_poll(now, quiet);
+        loader_mgr_poll(now, quiet, battery_mv(), usb_configured());  // keeps the loader slots current
     }
 }

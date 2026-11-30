@@ -11,7 +11,8 @@
 #define SETTLE_MS 500U       // stock waits 500 ms after a function key (08034B38)
 #define AUTO_SETTLE_MS 600U  // stock's :DMM:RANGE <label> waits 600 ms after 0x06 (08035FA0)
 #define VERIFY_TIMEOUT_MS 3000U
-#define MAX_STEPS 3          // 0x00 steps per switch; Ω -> diode is the longest (two)
+#define MAX_STEPS 5          // 0x00 steps per switch: two at most (Ω -> diode), plus a full cycle when U15 ignores
+                             // one (it did right after its start, 2026-11-30); an extra step only cycles on
 #define SEEK_MAX_STEPS 8     // 0x03 steps per range seek: one into manual, then up to seven ranges (Ω)
 #define LINK_DOWN_MS 2000U
 #define CMD_STEP 0x00        // steps the sub-mode: DC -> AC, Ω -> continuity -> diode -> Ω
@@ -51,8 +52,10 @@ static uint32_t rx_n;
 static volatile uint8_t latest[METER_FRAME_LEN];
 static volatile uint32_t frames, bad, acks, hb_repeats, hb_run, line_errors, last_frame_ms;
 static volatile uint8_t last_ack;
+static volatile bool latest_stale;  // from before a suspend: not shown (it flashed the current band, 2026-11-30)
 
 static void publish(void) {
+    latest_stale = false;
     if (frames && ((rx_buf[5] ^ latest[5]) & 0x10U) == 0) {  // byte 6 bit 4 repeats: a statistic only
         hb_repeats++;
         hb_run++;
@@ -297,13 +300,16 @@ static void range0_rule(uint32_t now) {
     log_printf("meter: fn %X at range 0, sent 03 as stock does (%lu)", fn, range0_tries);
 }
 
-static void update_session(void) {
+// Frames taken while switching or within SETTLE_MS after any change skip the reading and statistics:
+// they showed half-switched values (owner, 2026-11-29: 0.000 Ω in min/max after switching to ohms).
+static void update_session(uint32_t now) {
     uint32_t seq;
     uint8_t raw[METER_FRAME_LEN];
     struct meter_decoded d;
     snapshot(raw, &seq);
     if (!seq || seq == session_seq) return;
     session_seq = seq;
+    if (state != ST_IDLE || (int32_t)(now - holdoff_until) < 0) return;
     meterfmt_decode(raw, &d);
     meterfmt_session_feed(&session, &d);
 }
@@ -317,7 +323,7 @@ void meter_poll(void) {
         }
         return;
     }
-    update_session();
+    update_session(now);
     switch (state) {
         case ST_STARTING:
             if (now - state_ms >= POWER_STEP_MS) {
@@ -373,6 +379,7 @@ void meter_init(bool start) {
     target = METER_DCV;
     meterfmt_session_reset(&session, METER_FUNC_COUNT);
     if (start) {
+        NVIC_SetPriority(USART1_IRQn, IRQ_PRIO);
         NVIC_EnableIRQ(USART1_IRQn);
         start_u15();
     } else {
@@ -404,8 +411,10 @@ void meter_resume(void) {
     if (!suspended) return;
     suspended = false;
     rx_state = RX_IDLE;
+    latest_stale = true;
     target = resume_func;
     meterfmt_session_reset(&session, METER_FUNC_COUNT);
+    NVIC_SetPriority(USART1_IRQn, IRQ_PRIO);
     NVIC_EnableIRQ(USART1_IRQn);
     if (!(aa & 1U)) {
         start_u15();
@@ -417,6 +426,14 @@ void meter_resume(void) {
 }
 
 bool meter_suspended(void) { return suspended; }
+
+// The stored setting (settings.c): a current function is never taken up again, DC V instead (owner, 2026-11-30)
+void meter_set_resume(enum meter_func f) {
+    if (f >= METER_FUNC_COUNT || meter_is_current(f)) f = METER_DCV;
+    resume_func = f;
+}
+
+enum meter_func meter_saved_func(void) { return suspended ? resume_func : target; }
 
 bool meter_is_current(enum meter_func f) { return meterfmt_is_current(f); }
 
@@ -461,7 +478,7 @@ bool meter_seek_range(uint8_t range) {
 
 bool meter_latest(struct meter_reading *r) {
     snapshot(r->raw, &r->seq);
-    if (!r->seq) return false;
+    if (!r->seq || latest_stale) return false;
     meterfmt_decode(r->raw, &r->d);
     return true;
 }

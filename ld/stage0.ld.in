@@ -1,0 +1,17 @@
+/* Stage 0: the page Owon's bootloader jumps to (src/layout.h STAGE0_BASE, one page). Preprocessed with layout.h.
+   0x08000000-0x0800C7FF bootloader and 0x0807D000-0x0807FFFF per-unit pages are never ours. */
+#include "layout.h"
+MEMORY
+{
+  FLASH (rx)  : ORIGIN = STAGE0_BASE, LENGTH = STAGE0_SIZE
+}
+
+ENTRY(stage0_reset)
+_estack = MAILBOX_ADDR;  /* the stack grows down from just below the mailbox; stage 0 uses no static RAM */
+
+SECTIONS
+{
+  .vectors : { KEEP(*(.vectors)) } > FLASH
+  .text : { *(.text*) *(.rodata*) . = ALIGN(4); } > FLASH
+  /DISCARD/ : { *(.ARM.exidx*) *(.data*) *(.bss*) }
+}

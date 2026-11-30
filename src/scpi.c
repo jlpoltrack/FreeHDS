@@ -3,15 +3,11 @@
 #include <limits.h>
 #include <string.h>
 
-typedef struct {
-    const char *pattern;
-    scpi_set_fn set;
-    scpi_query_fn query;
-    void *ctx;
-} entry_t;
-
-static entry_t cmds[SCPI_MAX_CMDS];
-static size_t ncmds;
+static struct {
+    const scpi_cmd_t *cmd;
+    size_t n;
+} tables[SCPI_MAX_TABLES];
+static size_t ntables;
 static const char *idn_serial = "0", *idn_version = "0";
 static const char *(*mode_get)(void);
 static int (*mode_set)(const char *name);
@@ -365,6 +361,7 @@ static void reply_error(scpi_out_t *out, size_t mark) {
     out->overflow = false;
     out->ext = NULL;
     out->ext_len = 0;
+    out->more = NULL;
     out->raw = false;
     scpi_out_str(out, "error");
 }
@@ -383,9 +380,11 @@ static void run(char *cmd, scpi_out_t *out, bool *replied) {
     if (query) hlen--;
 
     scpi_req_t req = {.suffix = {1, 1, 1, 1}, .params = params};
-    const entry_t *hit = NULL;
-    for (size_t i = 0; i < ncmds && hlen > 0 && !hit; i++) {
-        if (match(cmds[i].pattern, cmd, hlen, &req)) hit = &cmds[i];
+    const scpi_cmd_t *hit = NULL;
+    for (size_t t = 0; t < ntables && hlen > 0 && !hit; t++) {
+        for (size_t i = 0; i < tables[t].n && !hit; i++) {
+            if (match(tables[t].cmd[i].pattern, cmd, hlen, &req)) hit = &tables[t].cmd[i];
+        }
     }
     if (!query) {
         if (!hit || !hit->set) {
@@ -417,11 +416,16 @@ static void run(char *cmd, scpi_out_t *out, bool *replied) {
     }
 }
 
-bool scpi_execute(const char *line, size_t len, scpi_out_t *out) {
-    static char work[SCPI_LINE_MAX + 1];
+static uint32_t lines;
+
+uint32_t scpi_lines(void) { return lines; }
+
+bool scpi_execute(char *line, size_t len, scpi_out_t *out) {
+    lines++;
     out->len = 0;
     out->ext = NULL;
     out->ext_len = 0;
+    out->more = NULL;
     out->raw = out->tail_nl = out->overflow = false;
     while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == '\n')) len--;
     if (out->cap < 8) return false;
@@ -431,13 +435,12 @@ bool scpi_execute(const char *line, size_t len, scpi_out_t *out) {
         scpi_out_str(out, "error\n");
         return true;
     }
-    memcpy(work, line, len);
-    work[len] = '\0';
+    line[len] = '\0';  // parsed in place
 
     out->cap--;  // room for the final '\n'
     bool replied = false;
-    char quote = 0, *seg = work;
-    for (char *c = work;; c++) {
+    char quote = 0, *seg = line;
+    for (char *c = line;; c++) {
         char ch = *c;
         if (quote) {
             if (ch == quote) {
@@ -468,9 +471,13 @@ bool scpi_execute(const char *line, size_t len, scpi_out_t *out) {
 
 // --- registry and built-ins ------------------------------------------------------------------------------
 
-bool scpi_register(const char *pattern, scpi_set_fn set, scpi_query_fn query, void *ctx) {
-    if (ncmds == SCPI_MAX_CMDS || !pattern || !pattern[0]) return false;
-    cmds[ncmds++] = (entry_t){pattern, set, query, ctx};
+bool scpi_register_table(const scpi_cmd_t *table, size_t n) {
+    if (ntables == SCPI_MAX_TABLES || !table) return false;
+    for (size_t i = 0; i < n; i++) {
+        if (!table[i].pattern || !table[i].pattern[0]) return false;
+    }
+    tables[ntables].cmd = table;
+    tables[ntables++].n = n;
     return true;
 }
 
@@ -479,12 +486,22 @@ void scpi_mode_hooks(const char *(*get)(void), int (*set)(const char *name)) {
     mode_set = set;
 }
 
+// "OpenScopemeter,HDS25S,<serial>,<version>", cut to fit CAP (NUL included); the length without the NUL
+size_t scpi_idn(char *buf, size_t cap) {
+    const char *parts[] = {"OpenScopemeter,HDS25S,", idn_serial, ",", idn_version};
+    size_t n = 0;
+    for (unsigned i = 0; i < sizeof parts / sizeof parts[0]; i++) {
+        for (const char *p = parts[i]; *p && n + 1 < cap; p++) buf[n++] = *p;
+    }
+    if (cap) buf[n] = '\0';
+    return n;
+}
+
 static int q_idn(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
-    scpi_out_str(out, "OpenScopemeter,HDS25S,");
-    scpi_out_str(out, idn_serial);
-    scpi_out_str(out, ",");
-    scpi_out_str(out, idn_version);
+    char idn[96];
+    scpi_idn(idn, sizeof idn);
+    scpi_out_str(out, idn);
     return SCPI_OK;
 }
 
@@ -523,17 +540,21 @@ static int s_mode(const scpi_req_t *req) {
     return mode_set ? mode_set(req->params) : SCPI_ERR_EXEC;
 }
 
+static const scpi_cmd_t builtins[] = {
+    {"*IDN", NULL, q_idn, NULL},
+    {"*CLS", s_cls, NULL, NULL},
+    {"*OPC", NULL, q_opc, NULL},
+    {":SYSTem:ERRor", NULL, q_err, NULL},
+    {":SYSTem:ERRor:NEXT", NULL, q_err, NULL},
+    {":MODe", s_mode, q_mode, NULL},
+};
+
 void scpi_init(const char *serial, const char *version) {
-    ncmds = 0;
+    ntables = 0;
     err_head = err_count = 0;
     mode_get = NULL;
     mode_set = NULL;
     idn_serial = serial ? serial : "0";
     idn_version = version ? version : "0";
-    scpi_register("*IDN", NULL, q_idn, NULL);
-    scpi_register("*CLS", s_cls, NULL, NULL);
-    scpi_register("*OPC", NULL, q_opc, NULL);
-    scpi_register(":SYSTem:ERRor", NULL, q_err, NULL);
-    scpi_register(":SYSTem:ERRor:NEXT", NULL, q_err, NULL);
-    scpi_register(":MODe", s_mode, q_mode, NULL);
+    SCPI_REGISTER(builtins);
 }

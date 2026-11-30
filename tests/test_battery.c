@@ -17,11 +17,11 @@ int main(void) {
     CHECK(battery_counts_to_mv(3481) == 4156);  // measured 4.158 V
     CHECK(battery_counts_to_mv(0) == 0);
     CHECK(battery_mv_to_percent(3000) == 0);
-    CHECK(battery_mv_to_percent(3300) == 0);
+    CHECK(battery_mv_to_percent(3650) == 0);
     CHECK(battery_mv_to_percent(4180) == 100);
     CHECK(battery_mv_to_percent(4300) == 100);
-    CHECK(battery_mv_to_percent(3800) == 50);
-    CHECK(battery_mv_to_percent(3850) == 57);
+    CHECK(battery_mv_to_percent(3800) == 20);
+    CHECK(battery_mv_to_percent(3850) == 30);
     int prev = 0;
     for (int mv = 3000; mv <= 4300; mv++) {  // monotonic, within 0-100
         int p = battery_mv_to_percent(mv);

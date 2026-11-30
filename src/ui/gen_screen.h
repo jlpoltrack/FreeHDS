@@ -13,10 +13,11 @@ enum { UI_GEN_ROW_SHAPE, UI_GEN_ROW_FREQ, UI_GEN_ROW_AMP, UI_GEN_ROW_OFFSET, UI_
        UI_GEN_ROW_OUTPUT };
 #define UI_GEN_ROWS_MAX 6
 
-// Plain data, compared with memcmp (clear it before filling)
+// Plain data, compared by its bytes (gfx_view_hash; clear it before filling)
 typedef struct {
     bool on, usb;
     int battery;            // percent, < 0 unknown
+    bool battery_low;       // below the warning threshold: the icon in red
     uint8_t shape;          // UI_GEN_*
     int32_t freq_hz, amp_mv, offset_mv;
     uint8_t duty, symmetry;  // percent: pulse high time, ramp rise time

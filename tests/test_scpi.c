@@ -24,8 +24,12 @@ static size_t reply_len;
 
 // Runs a line; returns the reply as the transport would send it ("" when none).
 static const char *run(const char *line) {
+    static char lb[2048];  // scpi_execute parses in place
+    size_t n = strlen(line);
+    CHECK(n < sizeof lb);
+    memcpy(lb, line, n + 1);
     reply_len = 0;
-    if (scpi_execute(line, strlen(line), &out)) {
+    if (scpi_execute(lb, n, &out)) {
         memcpy(reply, out.buf, out.len);
         reply_len = out.len;
         if (out.ext) {
@@ -130,23 +134,36 @@ static int q_fail(const scpi_req_t *req, scpi_out_t *o) {
     return SCPI_ERR_EXEC;
 }
 
+static const scpi_cmd_t cmds[] = {
+    {":HORizontal:SCALe", set_hscale, q_hscale, NULL},
+    {":CH#:SCALe", set_ch, q_ch, NULL},
+    {":MEASurement:CH#:ITEM#", NULL, q_ch, NULL},
+    {":CHANnel", NULL, q_chan, NULL},
+    {":DATA:WAVE:SCREEN:CH#", NULL, q_wave, NULL},
+    {":TEST:SMALl", NULL, q_small_le, NULL},
+    {":TEST:IEEE", NULL, q_ieee, NULL},
+};
+static const scpi_cmd_t more_cmds[] = {  // a second table, matched after the first
+    {":TEST:BIG", NULL, q_ieee_big, NULL},
+    {":TEST:FLOOD", NULL, q_flood, NULL},
+    {":TEST:FAIL", NULL, q_fail, NULL},
+};
+static const scpi_cmd_t empty_pattern[] = {{"", NULL, q_fail, NULL}};
+
 static void setup(void) {
     scpi_init("SER123", "0.1");
-    CHECK(scpi_register(":HORizontal:SCALe", set_hscale, q_hscale, NULL));
-    CHECK(scpi_register(":CH#:SCALe", set_ch, q_ch, NULL));
-    CHECK(scpi_register(":MEASurement:CH#:ITEM#", NULL, q_ch, NULL));
-    CHECK(scpi_register(":CHANnel", NULL, q_chan, NULL));
-    CHECK(scpi_register(":DATA:WAVE:SCREEN:CH#", NULL, q_wave, NULL));
-    CHECK(scpi_register(":TEST:SMALl", NULL, q_small_le, NULL));
-    CHECK(scpi_register(":TEST:IEEE", NULL, q_ieee, NULL));
-    CHECK(scpi_register(":TEST:BIG", NULL, q_ieee_big, NULL));
-    CHECK(scpi_register(":TEST:FLOOD", NULL, q_flood, NULL));
-    CHECK(scpi_register(":TEST:FAIL", NULL, q_fail, NULL));
+    CHECK(SCPI_REGISTER(cmds));
+    CHECK(!SCPI_REGISTER(empty_pattern));
+    CHECK(SCPI_REGISTER(more_cmds));
 }
 
 static void test_basics(void) {
     setup();
     EXPECT("*IDN?", "OpenScopemeter,HDS25S,SER123,0.1\n");
+    char idn[64];  // the text USART0 answers too (log.c): the same on both links
+    CHECK(scpi_idn(idn, sizeof idn) == 32 && strcmp(idn, "OpenScopemeter,HDS25S,SER123,0.1") == 0);
+    CHECK(scpi_idn(idn, 20) == 19 && strcmp(idn, "OpenScopemeter,HDS2") == 0);  // cut to the buffer
+    CHECK(scpi_idn(idn, 0) == 0);
     EXPECT("*idn?\r", "OpenScopemeter,HDS25S,SER123,0.1\n");
     EXPECT("  *IDN?  ", "OpenScopemeter,HDS25S,SER123,0.1\n");
     EXPECT("*IDN", "");                       // no set form: error queued, no reply
@@ -402,16 +419,30 @@ static void test_oscfmt(void) {
         "\"Edge\":\"RISe\",\"Coupling\":\"DC\",\"Sweep\":\"AUTo\"}}}";
     struct oscfmt_head h = {
         .timebase = "20us", .rate_hz = 25000000, .run = "AUTo",
-        .ch = {{true, "200mV", -75}, {false, "100mV", -50}},
+        .ch = {{true, "200mV", -75, 1}, {false, "100mV", -50, 0}},
         .trig_mv = 1400, .trig_source = 1, .sweep = "AUTo", .idn = "owon_v1.2", .model = "HDS2-25-2S_1",
     };
     EXPECT_FMT(oscfmt_head(o, &h), stock);
+    h.hoffset = -50;  // columns, 25 per division: stock's header (protocol.md: +1 div gives 25)
+    FMT(oscfmt_head(o, &h));
+    CHECK(strstr(fmt_buf, "\"SCALE\":\"20us\",\"HOFFSET\":-50},") != NULL);
+    h.hoffset = 0;
+    h.ch[0].probe = 10;  // SCALE stays at the BNC, PROBE carries the factor (hds25s.py multiplies them)
+    FMT(oscfmt_head(o, &h));
+    CHECK(strstr(fmt_buf, "\"PROBE\":\"10X\",\"SCALE\":\"200mV\"") != NULL);
+    h.ch[0].probe = 100;
+    FMT(oscfmt_head(o, &h));
+    CHECK(strstr(fmt_buf, "\"PROBE\":\"100X\"") != NULL);
+    h.ch[0].probe = 1;
     h.trig_source = 2;
     h.trig_falling = true;
     h.sweep = "NORMal";
     FMT(oscfmt_head(o, &h));
     CHECK(strstr(fmt_buf, "\"Channel\":\"CH2\",\"Level\":\"1.40V\",\"Edge\":\"FALL\",\"Coupling\":\"DC\","
                           "\"Sweep\":\"NORMal\"}}}") != NULL);
+    h.trig_ac = true;  // stock's names for trigger coupling (080464D4)
+    FMT(oscfmt_head(o, &h));
+    CHECK(strstr(fmt_buf, "\"Edge\":\"FALL\",\"Coupling\":\"AC\",\"Sweep\"") != NULL);
     char small[64];
     scpi_out_t tiny = {.buf = small, .cap = sizeof small};
     oscfmt_head(&tiny, &h);
@@ -457,6 +488,11 @@ static void test_measure(void) {
     CHECK(!oscfmt_measure_value(OSCFMT_FREQ, &m, &v, &flag));
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_PERIOD, &m), "  ?");
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_PWIDTH, &m), "  ?");
+    m.max = 0x30;  // probe 10X: scope_measure hands the V/div at the tip, so every voltage scales (protocol.md)
+    m.pos = 0;
+    m.mv = 10000;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_MAX, &m), "1.9200e+01");
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_PKPK, &m), "2.5600e+01");
     struct scope_meas zero = {.on = true, .mv = 1000, .rate_hz = 500000, .values = 600};
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_PKPK, &zero), "0.0000e+00");
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_RMS, &zero), "0.0000e+00");

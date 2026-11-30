@@ -12,6 +12,11 @@
 #define KEYS_Y (GFX_H - KEYS_H)
 #define TREND_H (KEYS_Y - 5 - TREND_Y)
 #define MARGIN 8
+// The big view (no trend): the reading up to 3/2 size, the rest moved down
+#define BIG_NOTE_Y 157
+#define BIG_BAR_Y 174
+#define BIG_STATS_Y 186
+#define BIG_HINT_Y 206  // the keys for the trend and current, above the soft keys
 
 static bool is_ohm(const char *s) {
     return (s[0] == 'O' && s[1] == 'H' && s[2] == 'M') || ((uint8_t)s[0] == 0xCE && (uint8_t)s[1] == 0xA9);
@@ -78,7 +83,7 @@ static void status_bar(const ui_meter_view_t *v) {
     }
 
     int r = GFX_W - 2 - 17, sy = bar_y(&font_small);
-    ui_battery(r, 5, v->battery);
+    ui_battery(r, 5, v->battery, v->battery_low);
     r -= 3;
     if (v->battery >= 0) {
         char pct[8];
@@ -125,7 +130,18 @@ static void function_row(const ui_meter_view_t *v) {
                      GFX_CENTRE);
         return;
     }
-    gfx_text(8, ty, title, &font_medium, UI_TEXT);
+    if (v->group_n > 1) {  // the key's whole cycle, the current one marked: F3 steps through all three
+        int x = 4;
+        for (int i = 0; i < v->group_n; i++) {
+            if (i == v->group_sel) {
+                x = ui_tag(x, BAND_Y + (BAND_H - 16) / 2, 16, v->group[i], &font_medium, UI_CH1, UI_BLACK) + 6;
+            } else {
+                x = gfx_text(x + 4, ty, v->group[i], &font_medium, UI_MUTED) + 10;
+            }
+        }
+    } else {
+        gfx_text(8, ty, title, &font_medium, UI_TEXT);
+    }
     if (v->have_frame && v->range[0]) {
         int w = gfx_text_width(v->range, &font_medium);
         gfx_text(GFX_W - 8 - w, ty, v->range, &font_medium, UI_TEXT);
@@ -137,31 +153,19 @@ static void function_row(const ui_meter_view_t *v) {
 
 static void reading(const ui_meter_view_t *v) {
     uint8_t c = v->current ? UI_RED : !v->have ? UI_MUTED : v->ol ? UI_ACCENT : UI_TEXT;
-    ui_meter_reading(MARGIN, READING_Y, GFX_W - 2 * MARGIN, v->have ? v->reading : "----",
-                     v->have && v->unit[0] ? v->unit : 0, c);
+    int note_y = v->big ? BIG_NOTE_Y : NOTE_Y, bar_y = v->big ? BIG_BAR_Y : BAR_Y;
+    ui_meter_reading(MARGIN, READING_Y + (v->big ? 3 : 0), GFX_W - 2 * MARGIN, v->have ? v->reading : "----",
+                     v->have && v->unit[0] ? v->unit : 0, c, v->big);
     if (v->rel) {
-        int x = gfx_text(MARGIN, NOTE_Y, "REL", &font_medium, UI_VIOLET) + 6;
-        gfx_text(x, NOTE_Y, v->rel_ref, &font_medium, UI_TEXT);
+        int x = gfx_text(MARGIN, note_y, "REL", &font_medium, UI_VIOLET) + 6;
+        gfx_text(x, note_y, v->rel_ref, &font_medium, UI_TEXT);
     }
-    int r = GFX_W - MARGIN;  // notes right-aligned, the newest condition outermost
-    if (v->note) {
-        r -= gfx_text_width(v->note, &font_medium);
-        gfx_text(r, NOTE_Y, v->note, &font_medium, v->note_colour ? v->note_colour : UI_ACCENT);
-        r -= 12;
-    }
-    if (v->bad) {
-        char b[24];
-        ui_fmt_fixed(b, (int32_t)v->bad, 0);
-        int n = 0;
-        while (b[n]) n++;
-        const char *s = v->bad == 1 ? " bad frame" : " bad frames";
-        for (int i = 0; s[i] && n < (int)sizeof b - 1; i++) b[n++] = s[i];
-        b[n] = 0;
-        r -= gfx_text_width(b, &font_small);
-        gfx_text(r, NOTE_Y + 2, b, &font_small, UI_RED);
+    if (v->note) {  // right-aligned
+        int w = gfx_text_width(v->note, &font_medium);
+        gfx_text(GFX_W - MARGIN - w, note_y, v->note, &font_medium, v->note_colour ? v->note_colour : UI_ACCENT);
     }
     if (v->bar >= 0) {
-        ui_bar(MARGIN, BAR_Y, GFX_W - 2 * MARGIN, 5, v->bar, v->current ? UI_RED : v->ol ? UI_ACCENT : UI_CH1);
+        ui_bar(MARGIN, bar_y, GFX_W - 2 * MARGIN, 5, v->bar, v->current ? UI_RED : v->ol ? UI_ACCENT : UI_CH1);
     }
 }
 
@@ -175,7 +179,7 @@ static void compact(char *out, int cap, const char *in) {
 }
 
 // Min, max, average and count on one line: labels muted, values in text colour
-static void stats(const ui_meter_view_t *v) {
+static void stats(const ui_meter_view_t *v, int y) {
     char b[4][16];
     compact(b[0], 16, v->min);
     compact(b[1], 16, v->max);
@@ -185,9 +189,9 @@ static void stats(const ui_meter_view_t *v) {
     static const int cols[4] = {MARGIN, 88, 168, 248};  // a column per item; a long value pushes the next on
     int x = MARGIN;
     for (int i = 0; i < 4; i++) {
-        x = gfx_text(x > cols[i] ? x : cols[i], STATS_Y, labels[i], &font_small, UI_MUTED) + 4;
+        x = gfx_text(x > cols[i] ? x : cols[i], y, labels[i], &font_small, UI_MUTED) + 4;
         int end = x + gfx_text_width(b[i], &font_small);
-        gfx_text_box(x, STATS_Y, GFX_W - MARGIN - x, 10, b[i], &font_small, v->n ? UI_TEXT : UI_MUTED, GFX_LEFT);
+        gfx_text_box(x, y, GFX_W - MARGIN - x, 10, b[i], &font_small, v->n ? UI_TEXT : UI_MUTED, GFX_LEFT);
         x = end + 8;
     }
 }
@@ -203,19 +207,40 @@ static int debug_line(const ui_meter_view_t *v, int y) {
     return 12;
 }
 
+// Key hints for what the soft keys don't show: key names in text colour, their action muted
+static void hints(const ui_meter_view_t *v, int y) {
+    const char *const parts[] = {"CH1/2", " Trend      ", "HOR", v->current ? " Leave current" : " Current"};
+    int w = 0;
+    for (int i = 0; i < 4; i++) w += gfx_text_width(parts[i], &font_small);
+    int x = (GFX_W - w) / 2;  // centred
+    for (int i = 0; i < 4; i++) x = gfx_text(x, y, parts[i], &font_small, i % 2 ? UI_MUTED : UI_TEXT);
+}
+
 void ui_meter_draw(const ui_meter_view_t *v) {
     gfx_clip_reset();
     gfx_clear(UI_BG);  // never 0: the FPGA layer stays hidden on this screen
     status_bar(v);
     function_row(v);
     reading(v);
-    stats(v);
-    int ty = TREND_Y;
-    if (v->debug) ty += debug_line(v, ty);
-    ui_trend(MARGIN, ty, GFX_W - 2 * MARGIN, TREND_H - (ty - TREND_Y), &v->trend);
+    if (v->big) {
+        stats(v, BIG_STATS_Y);
+        if (v->debug) {
+            debug_line(v, BIG_HINT_Y);
+        } else {
+            hints(v, BIG_HINT_Y);
+        }
+    } else {
+        stats(v, STATS_Y);
+        int ty = TREND_Y;
+        if (v->debug) ty += debug_line(v, ty);
+        ui_trend(MARGIN, ty, GFX_W - 2 * MARGIN, TREND_H - (ty - TREND_Y), &v->trend);
+    }
     ui_key_t k[4];
     for (int i = 0; i < 4; i++) {
         k[i] = (ui_key_t){v->key_title[i], v->key_value[i], 0, v->key_title[i] != 0};
     }
     ui_softkeys(k, KEYS_Y, KEYS_H, v->key_sel);
+    if (v->toast[0]) {
+        ui_toast_at(v->toast, UI_ACCENT, KEYS_Y - 18 - 4);
+    }
 }

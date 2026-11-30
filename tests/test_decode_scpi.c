@@ -26,7 +26,6 @@ static int failures, checks;
 static int8_t rec[2][DEEP_LEN], buf[DEEP_LEN];
 static bool fail_read, tx_busy, was_held;
 static unsigned holds, resumes, reads;
-static uint16_t block = DEEP_BLOCK;
 
 int8_t *deep_buffer(void) { return buf; }
 int deep_read(int ch, int8_t *dst, unsigned n) {
@@ -43,17 +42,8 @@ void deep_resume(bool r) {
     resumes++;
     was_held = r;
 }
-bool deep_set_block(unsigned n) {
-    if (n < 1 || n > DEEP_LEN) return false;
-    block = (uint16_t)n;
-    return true;
-}
-void deep_info(struct deep_info *i) {
-    memset(i, 0, sizeof *i);
-    i->block = block;
-}
 static uint32_t rate = 500000;
-void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, rate, 8000, false}; }
+void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, rate, 8000, false, -147}; }
 bool usb_tx_busy(void) { return tx_busy; }
 
 // --- helpers -------------------------------------------------------------------------------------------
@@ -61,10 +51,18 @@ bool usb_tx_busy(void) { return tx_busy; }
 static char reply[600];
 static size_t reply_len;
 
+static bool exec(const char *line, scpi_out_t *out) {  // scpi_execute parses in place
+    static char lb[SCPI_LINE_MAX + 1];
+    size_t n = strlen(line);
+    if (n >= sizeof lb) return false;
+    memcpy(lb, line, n + 1);
+    return scpi_execute(lb, n, out);
+}
+
 static const char *q(const char *line) {
     static char tb[512];
     scpi_out_t out = {.buf = tb, .cap = sizeof tb};
-    if (!scpi_execute(line, strlen(line), &out)) return "";
+    if (!exec(line, &out)) return "";
     reply_len = 0;
     memcpy(reply, tb, out.len);
     reply_len = out.len;
@@ -90,7 +88,7 @@ static const char *q(const char *line) {
 
 static void set(const char *line) {
     scpi_out_t out = {.buf = reply, .cap = sizeof reply};
-    scpi_execute(line, strlen(line), &out);
+    exec(line, &out);
     int e = scpi_error_pop();
     CHECK(e == 0);
     if (e) printf("  %s: error %d\n", line, e);
@@ -233,14 +231,9 @@ int main(void) {
     // Deep memory: 4-byte LE length, then the values
     memset(rec[1], -5, DEEP_LEN);
     scpi_out_t out = {.buf = reply, .cap = sizeof reply};
-    CHECK(scpi_execute(":DATa:WAVe:DEPMem:CH2?", 22, &out));
+    CHECK(exec(":DATa:WAVe:DEPMem:CH2?", &out));
     CHECK(out.len == 4 && (uint8_t)reply[0] == 0x40 && (uint8_t)reply[1] == 0x1F && out.ext == (const uint8_t *)buf &&
           out.ext_len == DEEP_LEN && out.raw && !out.tail_nl && buf[7999] == -5);
-    CHECK_Q(":DATa:WAVe:DEPMem:BLOCk?", "600");
-    set(":DATa:WAVe:DEPMem:BLOCk 8000");
-    CHECK_Q(":DATa:WAVe:DEPMem:BLOCk?", "8000");
-    q(":DATa:WAVe:DEPMem:BLOCk 0");
-    CHECK(scpi_error_pop() == SCPI_ERR_ILLEGAL_VALUE);
 
     // Gate closed (the meter screen holds the buffer): no read, decode or list touches it
     decode_scpi_gate(gate_closed);

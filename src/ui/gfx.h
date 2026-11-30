@@ -4,6 +4,7 @@
 #define UI_GFX_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define GFX_W 320
@@ -76,6 +77,9 @@ void gfx_hdots(int x, int y, int w, int step, uint8_t c);    // dotted line, one
 // Text. Glyph pixels only: the background stays (fill first). Returns the x after the text.
 int gfx_text(int x, int y, const char *s, const gfx_font_t *f, uint8_t c);
 int gfx_text_scaled(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int scale);
+// num/den times (e.g. 3/2), nearest pixel; each character advances by its width * num / den
+int gfx_text_zoom(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int num, int den);
+int gfx_text_zoom_xy(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int xn, int xd, int yn, int yd);
 int gfx_text_width(const char *s, const gfx_font_t *f);
 int gfx_char_width(char ch, const gfx_font_t *f);
 enum { GFX_LEFT, GFX_CENTRE, GFX_RIGHT };
@@ -87,5 +91,8 @@ bool gfx_row_dirty(int y);
 bool gfx_dirty_span(int *first, int *last);  // false if nothing changed
 void gfx_dirty_clear(void);
 void gfx_dirty_all(void);
+
+// FNV-1a 64 of a view struct: screens keep this of the last drawn view instead of a copy (redraw on change)
+uint64_t gfx_view_hash(const void *view, size_t n);
 
 #endif

@@ -174,16 +174,18 @@ static int s_stats_clear(const scpi_req_t *req) {
     return SCPI_OK;
 }
 
-void meter_scpi_register(void) {
-    scpi_register(":DMM", s_conf, q_conf, NULL);  // stock: the same handlers as CONFigure (0801DE18)
-    scpi_register(":DMM:CONFigure", s_conf, q_conf, NULL);
-    scpi_register(":DMM:CONFigure:VOLTage", s_volt, q_volt, NULL);
-    scpi_register(":DMM:CONFigure:CURRent", s_curr, q_curr, NULL);
-    scpi_register(":DMM:RANGe", s_range, q_range, NULL);
-    scpi_register(":DMM:AUTo", s_auto, q_range, NULL);  // stock: AUTo? is RANGe? (08035AC8)
-    scpi_register(":DMM:MEAS", NULL, q_meas, NULL);
-    scpi_register(":DMM:REL", s_onoff, q_onoff, (void *)1);
-    scpi_register(":DMM:HOLD", s_onoff, q_onoff, NULL);
-    scpi_register(":DMM:STATistics", NULL, q_stats, NULL);
-    scpi_register(":DMM:STATistics:CLEar", s_stats_clear, NULL, NULL);
-}
+static const scpi_cmd_t cmds[] = {
+    {":DMM", s_conf, q_conf, NULL},  // stock: the same handlers as CONFigure (0801DE18)
+    {":DMM:CONFigure", s_conf, q_conf, NULL},
+    {":DMM:CONFigure:VOLTage", s_volt, q_volt, NULL},
+    {":DMM:CONFigure:CURRent", s_curr, q_curr, NULL},
+    {":DMM:RANGe", s_range, q_range, NULL},
+    {":DMM:AUTo", s_auto, q_range, NULL},  // stock: AUTo? is RANGe? (08035AC8)
+    {":DMM:MEAS", NULL, q_meas, NULL},
+    {":DMM:REL", s_onoff, q_onoff, (void *)1},
+    {":DMM:HOLD", s_onoff, q_onoff, NULL},
+    {":DMM:STATistics", NULL, q_stats, NULL},
+    {":DMM:STATistics:CLEar", s_stats_clear, NULL, NULL},
+};
+
+void meter_scpi_register(void) { SCPI_REGISTER(cmds); }

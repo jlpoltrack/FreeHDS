@@ -348,8 +348,12 @@ static scpi_out_t out = {.buf = buf, .cap = sizeof buf};
 static char reply[600];
 
 static const char *run(const char *line) {
+    static char lb[SCPI_LINE_MAX + 1];  // scpi_execute parses in place
+    size_t n = strlen(line);
     reply[0] = 0;
-    if (scpi_execute(line, strlen(line), &out)) {
+    if (n >= sizeof lb) return reply;
+    memcpy(lb, line, n + 1);
+    if (scpi_execute(lb, n, &out)) {
         memcpy(reply, out.buf, out.len);
         reply[out.len] = 0;
     }

@@ -19,6 +19,7 @@ bool usb_init(void);
 // From the main loop: runs received SCPI lines and starts their replies. Never waits on the bus.
 void usb_poll(void);
 
+bool usb_detach(void);      // pull-up off, peripheral reset: the host sees the device leave; false if never started
 bool usb_configured(void);  // the host has set configuration 1
 bool usb_tx_busy(void);     // a reply is still going out (keep data passed to scpi_out_block() until false)
 const char *usb_serial(void);  // 24 hex digits of the MCU unique ID, also the iSerial string

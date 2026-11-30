@@ -95,6 +95,8 @@ static const uint8_t *seg_p[3];
 static size_t seg_n[3], seg_i, seg_off;
 static volatile bool tx_busy;
 static bool tx_last_full;
+static size_t (*stream)(const uint8_t *rest, size_t rest_n, const uint8_t **next);  // out.more of the reply
+static volatile bool need_more;  // the IRQ paused the reply: stream_refill() gets the next piece
 
 // --- helpers ---------------------------------------------------------------------------------------------
 
@@ -168,6 +170,13 @@ const char *usb_serial(void) {
 // --- bulk IN (replies) -----------------------------------------------------------------------------------
 
 static void tx_load(void) {  // IRQ context, or main with interrupts off
+    if (stream && seg_i <= 1) {  // a short packet would end the host's read: wait for more data instead
+        size_t left = seg_i == 0 ? seg_n[0] - seg_off + seg_n[1] : seg_n[1] - seg_off;
+        if (left < MPS) {
+            need_more = true;
+            return;
+        }
+    }
     uint8_t pkt[MPS];
     size_t n = 0;
     while (n < MPS && seg_i < 3) {
@@ -203,7 +212,30 @@ static void tx_start(void) {
         seg_n[2] = out.tail_nl ? 1 : 0;
         seg_i = seg_off = 0;
         tx_last_full = false;
+        stream = out.more;
+        need_more = false;
         tx_busy = true;
+        tx_load();
+    }
+    irq_unlock(m);
+}
+
+// Main context. stream(rest, rest_n, &next) moves the unsent rest of ext (under one packet) to the start of
+// its buffer, appends the next piece and returns the total length; returning rest_n means the reply is done.
+static void stream_refill(void) {
+    need_more = false;
+    size_t off = seg_i == 1 ? seg_off : 0, rest_n = seg_n[1] - off;
+    const uint8_t *next = seg_p[1];
+    size_t n = stream(rest_n ? seg_p[1] + off : NULL, rest_n, &next);
+    uint32_t m = irq_lock();
+    if (tx_busy) {  // else a reset dropped the reply meanwhile: usb_poll tells the producer
+        if (n == rest_n) {
+            stream = NULL;
+        } else {
+            seg_p[1] = next;
+            seg_n[1] = n;
+            if (seg_i == 1) seg_off = 0;
+        }
         tx_load();
     }
     irq_unlock(m);
@@ -238,6 +270,7 @@ static void ep1_reset_state(bool on) {
     configured = on;
     halted_out = false;
     tx_busy = false;
+    need_more = false;
     need_flush = true;  // usb_poll empties the line buffer and arms OUT
 }
 
@@ -458,10 +491,21 @@ bool usb_init(void) {
     U_INTF = 0;
     bus_reset();
     U_CTL = CTL_STIE | CTL_RSTIE;
+    NVIC_SetPriority(USBD_LP_CAN0_RX0_IRQn, IRQ_PRIO);
     NVIC_EnableIRQ(USBD_LP_CAN0_RX0_IRQn);
     attach_at = board_millis() + ATTACH_DELAY_MS;
     attached = false;
     started = true;
+    return true;
+}
+
+bool usb_detach(void) {
+    if (!started) return false;
+    NVIC_DisableIRQ(USBD_LP_CAN0_RX0_IRQn);
+    gpio_set(PULLUP_PORT, PULLUP_PIN);
+    RCU_APB1RST |= RCU_APB1_USBD;
+    RCU_APB1RST &= ~RCU_APB1_USBD;
+    configured = attached = started = false;
     return true;
 }
 
@@ -485,6 +529,12 @@ void usb_poll(void) {
         attached = true;
     }
     if (need_flush) flush();
+    if (stream && !tx_busy) {  // a reset or halt dropped a streamed reply before its end
+        stream(NULL, 0, NULL);
+        stream = NULL;
+        need_more = false;
+    }
+    if (need_more && stream) stream_refill();
     if (!configured || tx_busy || !rx_ready) return;
     __asm volatile("" ::: "memory");  // rx_buf was filled by the IRQ
 
@@ -495,7 +545,7 @@ void usb_poll(void) {
         size_t end = (size_t)(nl - rx_buf);
         bool drop = discarding;
         discarding = false;
-        bool reply = !drop && scpi_execute((const char *)rx_buf + start, end - start, &out);
+        bool reply = !drop && scpi_execute((char *)rx_buf + start, end - start, &out);
         start = end + 1;
         if (reply) tx_start();  // the next line waits until this reply is out
     }

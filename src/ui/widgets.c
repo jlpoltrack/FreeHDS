@@ -18,15 +18,17 @@ void ui_panel(int x, int y, int w, int h) {
     gfx_rect(x, y, w, h, UI_FRAME);
 }
 
-void ui_battery(int x, int y, int percent) {
-    gfx_rect(x, y, 15, 9, UI_TEXT);
-    gfx_fill(x + 15, y + 2, 2, 5, UI_TEXT);
+void ui_battery(int x, int y, int percent, bool low) {
+    uint8_t frame = low ? UI_RED : UI_TEXT;
+    gfx_rect(x, y, 15, 9, frame);
+    gfx_fill(x + 15, y + 2, 2, 5, frame);
     if (percent < 0) {
         gfx_text_box(x + 1, y, 13, 9, "?", &font_small, UI_MUTED, GFX_CENTRE);
         return;
     }
     int fill = (percent > 100 ? 100 : percent) * 11 / 100;
-    gfx_fill(x + 2, y + 2, fill, 5, percent <= 15 ? UI_RED : UI_GREEN);
+    if (low && fill < 2) fill = 2;  // the red stays visible however low the curve puts the percentage
+    gfx_fill(x + 2, y + 2, fill, 5, low ? UI_RED : percent < 40 ? UI_CH1 : UI_GREEN);  // yellow below 40 %
 }
 
 // Text in the status bar's medium font, vertically centred; returns the x after it
@@ -61,7 +63,7 @@ void ui_status_bar(const ui_status_t *s) {
         }
     }
     int r = GFX_W - 2 - 17;
-    ui_battery(r, 5, s->battery);
+    ui_battery(r, 5, s->battery, s->battery_low);
     r -= 4;
     if (s->gen) {
         r -= gfx_text_width("GEN", &font_small) + 6;
@@ -156,17 +158,29 @@ int ui_meas_panel(int x, int y, int w, const char *title, const ui_meas_t *items
     return h;
 }
 
-int ui_meter_reading(int x, int y, int w, const char *value, const char *unit, uint8_t colour) {
-    const int us = 3;  // unit: medium font at 3x, cap height about half the digits'
-    int uw = unit ? gfx_text_width(unit, &font_medium) * us : 0;
-    int vw = gfx_text_width(value, &font_large);
-    int vx = x + w - uw - (unit ? 8 : 0) - vw;
-    gfx_text(vx, y, value, &font_large, colour);
-    if (unit) {
-        gfx_text_scaled(x + w - uw, y + font_large.height - us * font_medium.ascent, unit, &font_medium, colour,
-                        us);
+int ui_meter_reading(int x, int y, int w, const char *value, const char *unit, uint8_t colour, bool big) {
+    // big: digits 3/2 tall and exactly as wide as fits, up to 3/2 (fixed steps left "nF" readings at 1x, thin)
+    int yn = big ? 3 : 1, yd = big ? 2 : 1, xd = 32, xn = 32;
+    // unit: medium font at 3x the width zoom, cap height about half the digits'; a clear gap before it
+    int uw1 = unit ? gfx_text_width(unit, &font_medium) * 3 : 0, gap1 = unit ? 14 : 0;
+    int total = gfx_text_width(value, &font_large) + gap1 + uw1;
+    if (big && total > 0) {
+        xn = w * xd / total;
+        xn = xn > 48 ? 48 : xn < 32 ? 32 : xn;
     }
-    return font_large.height;
+    int uw = uw1 * xn / xd, vw = gfx_text_width(value, &font_large) * xn / xd, gap = gap1 * xn / xd;
+    while (big && xn > 32 && vw + gap + uw > w) {  // rounding of the separate parts
+        xn--;
+        uw = uw1 * xn / xd;
+        vw = gfx_text_width(value, &font_large) * xn / xd;
+        gap = gap1 * xn / xd;
+    }
+    gfx_text_zoom_xy(x + w - uw - gap - vw, y, value, &font_large, colour, xn, xd, yn, yd);
+    int h = font_large.height * yn / yd;
+    if (unit) {
+        gfx_text_zoom(x + w - uw, y + h - 3 * font_medium.ascent * xn / xd, unit, &font_medium, colour, 3 * xn, xd);
+    }
+    return h;
 }
 
 void ui_bar(int x, int y, int w, int h, int permille, uint8_t colour) {
@@ -284,6 +298,23 @@ void ui_toast_at(const char *text, uint8_t colour, int y) {
     gfx_round_fill(x, y, w, h, colour);
     gfx_fill(x + 1, y + 1, w - 2, h - 2, UI_PANEL);
     gfx_text_box(x, y, w, h, text, &font_medium, colour, GFX_CENTRE);
+}
+
+void ui_progress_bar(int x, int y, int w, int permille) {
+    permille = permille < 0 ? 0 : permille > 1000 ? 1000 : permille;
+    gfx_rect(x, y, w, 12, UI_FRAME);
+    gfx_fill(x + 2, y + 2, (w - 4) * permille / 1000, 8, UI_ACCENT);
+}
+
+void ui_progress_box(const char *title, int permille, const char *hint) {
+    int x = (GFX_W - UI_PROGRESS_W) / 2, y = (GFX_H - UI_PROGRESS_H) / 2;
+    gfx_fill(x, y, UI_PROGRESS_W, UI_PROGRESS_H, UI_PANEL);
+    gfx_rect(x, y, UI_PROGRESS_W, UI_PROGRESS_H, UI_ACCENT);
+    gfx_text_box(x, y + 8, UI_PROGRESS_W, 16, title, &font_medium, UI_TEXT, GFX_CENTRE);
+    if (permille >= 0) {
+        ui_progress_bar(x + 16, y + 34, UI_PROGRESS_W - 32, permille);
+        if (hint) gfx_text_box(x, y + 48, UI_PROGRESS_W, 12, hint, &font_small, UI_MUTED, GFX_CENTRE);
+    }
 }
 
 char *ui_fmt_fixed(char *out, int32_t v, uint8_t decimals) {

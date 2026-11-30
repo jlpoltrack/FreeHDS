@@ -6,11 +6,19 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define SCOPE_UI_MEAS_ITEMS 9  // measurement panel items (bits of the panel's selection)
+
 void scope_ui_init(const char *version);  // after lcd_init and scope_init: palette, frame, first draw
 void scope_ui_key(int key, uint32_t now);
+void scope_ui_hold(int key, uint32_t now);  // F1-F4 or Play held 1 s (main.c); the tap already acted
+void scope_ui_repeat(int key, unsigned n, uint32_t now);  // a held arrow: the nth repeat
 bool scope_ui_poll(uint32_t now);  // every main-loop pass; true when it sent a frame
 uint32_t scope_ui_flush_us(void);  // the last frame's lcd_flush time
 void scope_ui_redraw(void);          // full redraw on the next poll (after an overlay)
 uint32_t scope_ui_state(void);     // menu depth | editing << 7 | selected item id << 16; 0 when closed
+void scope_ui_toast(const char *text, uint32_t now);
+// The screen's own settings (settings.c): measurement panel items (bit = row), its channel, panel shown
+void scope_ui_prefs(uint16_t *meas_on, uint8_t *meas_ch, bool *readouts);
+void scope_ui_set_prefs(uint16_t meas_on, uint8_t meas_ch, bool readouts);
 
 #endif

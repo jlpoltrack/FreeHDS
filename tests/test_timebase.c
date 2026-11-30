@@ -1,5 +1,6 @@
 // Host test of src/timebase.c against stock's register writes per timebase (Tools-Bench
-// out/firmware/sweep-timebase.txt, emulated, CH1 only, 8K), its names and rate strings, and the menu's list.
+// out/firmware/sweep-timebase.txt, emulated, CH1 only, 8K), its names and rate strings, and the menu's list;
+// and the horizontal position (running 15/17, limits, stopped pan) against hpos_cases.h (emulated too).
 #include <stdio.h>
 #include <string.h>
 
@@ -7,6 +8,24 @@
 #include "oscfmt.h"
 #include "timebase.h"
 #include "ui/menu_scope.h"
+
+struct hpos_run {
+    uint8_t tb, nch;
+    int32_t req, h;
+    uint32_t pre, post;
+    uint16_t r24, r22;
+};
+struct hpos_lim {
+    uint8_t tb, nch;
+    int32_t lo, hi;
+};
+struct hpos_stop {
+    uint8_t tb;
+    int32_t hrun, req, h, r1c;
+    uint16_t r60, r61, r24;
+    uint8_t r11;
+};
+#include "hpos_cases.h"
 
 static int failures, checks;
 
@@ -124,6 +143,8 @@ static void test_two_channels(void) {
     timebase_acq(7, false, &a);
     CHECK(a.mul == 1 && a.step == 5 && a.start == 0xCB1 && a.count == 600 && a.pre == 0xFBF, "1us two");
     CHECK(!strcmp(rate_str(timebase_rate(7, false)), "125MSa/s"), "1us two rate %s", outbuf);
+    timebase_acq(6, false, &a);  // 2.5 samples a column: stock writes 1E = 3 (emulated, 2026-11-30)
+    CHECK(a.step == 3 && a.start == 3624 && a.count == 600, "500ns two: 1E %u 1C %u", a.step, a.start);
     timebase_acq(0, false, &a);
     CHECK(a.mul == 1 && a.step == 1 && a.interp == 40 && a.count == 300, "5ns two: interp %u", a.interp);
     timebase_acq(16, false, &a);
@@ -168,12 +189,91 @@ static void test_tdelay(const char *path) {
     }
 }
 
+static int32_t clamp32(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+// h = 0 is what timebase_acq() says; the rest is stock's emulated writes. REC is the unit's record or NULL.
+static void test_hpos(const uint8_t *rec) {
+    for (unsigned i = 0; i < TIMEBASE_COUNT; i++) {
+        for (int one = 0; one < 2; one++) {
+            struct timebase_acq a;
+            uint32_t pre, post;
+            timebase_acq(i, one, &a);
+            timebase_trigger(i, one, TIMEBASE_DEPTH, 0, &pre, &post);
+            CHECK(pre == a.pre && post == a.post, "%s one=%d h=0: %u/%u, acq %u/%u", want[i].name, one, pre, post,
+                  a.pre, a.post);
+        }
+    }
+    unsigned ok = 0, tdelay = 0;
+    for (unsigned k = 0; k < sizeof hpos_run / sizeof hpos_run[0]; k++) {
+        const struct hpos_run *c = &hpos_run[k];
+        unsigned depth = TIMEBASE_DEPTH;
+        bool one = c->nch == 1;
+        int32_t lo, hi, pre_ok = 1;
+        uint32_t pre, post;
+        timebase_hlimits(c->tb, one, depth, &lo, &hi);
+        int32_t h = clamp32(c->req, lo, hi);
+        timebase_trigger(c->tb, one, depth, c->h, &pre, &post);
+        if (h != c->h || pre != c->pre || post != c->post) {
+            pre_ok = 0;
+            CHECK(0, "%s ch%d req %d: h %d (stock %d, limits %d..%d) pre/post %u/%u, stock %u/%u", want[c->tb].name,
+                  c->nch, c->req, h, c->h, lo, hi, pre, post, c->pre, c->post);
+        }
+        ok += (unsigned)pre_ok;
+        checks++;
+        if (rec && !(c->tb == 6 && !one)) {  // not 500 ns with two channels: stock's 22 there uses 2.5 samples a column
+            struct timebase_acq a;
+            struct cal_tdelay d;
+            timebase_acq(c->tb, one, &a);
+            bool good = cal_tdelay(rec, a.rate_msps, a.step, a.interp, true, c->h, &d);
+            CHECK(good && (uint16_t)d.shift == c->r22 && d.r24 == c->r24, "%s ch%d h %d: 22 %04X 24 %04X, stock %04X %04X",
+                  want[c->tb].name, c->nch, c->h, (uint16_t)d.shift, d.r24, c->r22, c->r24);
+            tdelay++;
+        }
+    }
+    for (unsigned k = 0; k < sizeof hpos_lim / sizeof hpos_lim[0]; k++) {
+        const struct hpos_lim *c = &hpos_lim[k];
+        int32_t lo, hi;
+        timebase_hlimits(c->tb, c->nch == 1, TIMEBASE_DEPTH, &lo, &hi);
+        CHECK((!c->lo || lo == c->lo) && (!c->hi || hi == c->hi), "%s ch%d limits %d..%d, stock %d..%d (0: not reached)", want[c->tb].name, c->nch, lo, hi, c->lo,
+              c->hi);
+    }
+    unsigned pans = 0;
+    for (unsigned k = 0; k < sizeof hpos_stop / sizeof hpos_stop[0]; k++) {
+        const struct hpos_stop *c = &hpos_stop[k];
+        struct timebase_pan p;
+        timebase_pan(c->tb, true, TIMEBASE_DEPTH, c->hrun, c->hrun, &p);
+        int32_t h = clamp32(c->req, p.lo, p.hi);
+        timebase_pan(c->tb, true, TIMEBASE_DEPTH, c->hrun, h, &p);
+        CHECK(h == c->h && p.start == c->r1c && p.first == c->r60 && p.last == c->r61 && c->r11 == 1,
+              "%s stopped at h %d, req %d: h %d (stock %d) 1C %d (%d) 60/61 %u/%u (%u/%u)", want[c->tb].name, c->hrun, c->req, h,
+              c->h, p.start, c->r1c, p.first, p.last, c->r60, c->r61);
+        pans++;
+        if (rec) {  // 24 stays the calibration value where a column is a whole sample or more
+            struct timebase_acq a;
+            struct cal_tdelay d;
+            timebase_acq(c->tb, true, &a);
+            CHECK(cal_tdelay(rec, a.rate_msps, a.step, a.interp, true, 0, &d) && d.r24 == c->r24,
+                  "%s stopped: 24 %04X, stock %04X", want[c->tb].name, d.r24, c->r24);
+        }
+    }
+    printf("horizontal position: %u of %zu running cases, %u of %zu stopped pans checked%s\n", ok,
+           sizeof hpos_run / sizeof hpos_run[0], pans, sizeof hpos_stop / sizeof hpos_stop[0],
+           rec ? "" : " (22/24 skipped: no record)");
+    (void)tdelay;
+}
+
 int main(int argc, char **argv) {
     test_table();
     test_two_channels();
     test_rate_strings();
     test_menu();
-    test_tdelay(argc > 1 ? argv[1] : BENCH_FLASH);
+    const char *path = argc > 1 ? argv[1] : BENCH_FLASH;
+    test_tdelay(path);
+    static uint8_t rec[CAL_REC_LEN];
+    FILE *f = fopen(path, "rb");
+    bool have = f && !fseek(f, 0x7D800, SEEK_SET) && fread(rec, 1, sizeof rec, f) == sizeof rec;
+    if (f) fclose(f);
+    test_hpos(have ? rec : NULL);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

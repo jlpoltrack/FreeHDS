@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SCPI_MAX_CMDS 96     // registered commands (stock registers 122 nodes, a tree; these are leaves)
+#define SCPI_MAX_TABLES 12   // registered command tables (stock registers 122 nodes, a tree; ours are leaves)
 #define SCPI_LINE_MAX 256    // longest command line, without its '\n'
 #define SCPI_MAX_SUFFIX 4    // numeric suffixes per header (":CH2:..." -> 2)
 #define SCPI_ERR_QUEUE 8
@@ -35,6 +35,9 @@ typedef struct {
     bool raw;       // no '\n' at the end (stock-style length-prefixed binary)
     bool tail_nl;   // send '\n' after ext (set by scpi_execute for IEEE blocks)
     bool overflow;  // buf was too small: the reply is replaced by "error"
+    // Optional, for binary replies longer than RAM: ext is the first piece; the transport calls this for the
+    // next (contract in usb.c, stream_refill). Called with (NULL, 0, NULL) when the reply is dropped.
+    size_t (*more)(const uint8_t *rest, size_t rest_n, const uint8_t **next);
 } scpi_out_t;
 
 typedef struct {
@@ -49,17 +52,30 @@ typedef int (*scpi_query_fn)(const scpi_req_t *req, scpi_out_t *out);
 
 // serial and version are kept by pointer and appear in *IDN? as OpenScopemeter,HDS25S,<serial>,<version>.
 void scpi_init(const char *serial, const char *version);
+// The *IDN? text, for links that answer it without the parser (log.c on USART0): the same on every link
+size_t scpi_idn(char *buf, size_t cap);
 
 // pattern: ":HORizontal:SCALe", "*TRG", ":CH#:SCALe" ('#' = numeric suffix). Upper case marks the short form;
 // a command node matches any prefix of the long form at least as long as the short form, in any case.
-bool scpi_register(const char *pattern, scpi_set_fn set, scpi_query_fn query, void *ctx);
+typedef struct {
+    const char *pattern;
+    scpi_set_fn set;
+    scpi_query_fn query;
+    void *ctx;
+} scpi_cmd_t;
+
+// Tables stay in flash and are kept by pointer; matched in registration order, the first hit wins
+bool scpi_register_table(const scpi_cmd_t *table, size_t n);
+#define SCPI_REGISTER(table) scpi_register_table(table, sizeof(table) / sizeof((table)[0]))
 
 // Built-in ":MODe" (stock: OSC|DMM|AG) calls these; unset, it answers "error".
 void scpi_mode_hooks(const char *(*get)(void), int (*set)(const char *name));
 
 // Runs one line (no '\n' needed; a trailing '\r' is ignored), ';'-separated commands each from the root.
 // Returns true when out holds a reply to send. Unknown or failed queries reply "error" (as stock under :DMM).
-bool scpi_execute(const char *line, size_t len, scpi_out_t *out);
+// LINE is parsed in place: writable for len + 1 bytes, changed (usb.c passes its receive buffer).
+bool scpi_execute(char *line, size_t len, scpi_out_t *out);
+uint32_t scpi_lines(void);  // lines run so far (activity for auto-off)
 
 int scpi_error_pop(void);  // oldest queued error, 0 when none
 void scpi_error_push(int code);

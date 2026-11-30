@@ -57,6 +57,24 @@ target_link_options(test_timebase PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_timebase PROPERTIES C_STANDARD 11)
 add_test(NAME timebase COMMAND test_timebase)
 
+# scope.c's trigger coupling on a fake FPGA, board and log (zeroed record: its fallbacks)
+add_executable(test_scope_trig test_scope_trig.c ../src/scope.c ../src/cal.c ../src/timebase.c)
+target_include_directories(test_scope_trig PRIVATE ../src)
+target_compile_options(test_scope_trig PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+target_link_options(test_scope_trig PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_scope_trig PROPERTIES C_STANDARD 11)
+add_test(NAME scope_trig COMMAND test_scope_trig)
+
+# scope.c's horizontal position: 15/17 running, the time over timebase changes, roll, the stopped pan
+add_executable(test_scope_hoff test_scope_hoff.c ../src/scope.c ../src/cal.c ../src/timebase.c)
+target_include_directories(test_scope_hoff PRIVATE ../src)
+target_compile_options(test_scope_hoff PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+target_link_options(test_scope_hoff PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_scope_hoff PROPERTIES C_STANDARD 11)
+add_test(NAME scope_hoff COMMAND test_scope_hoff)
+
 add_executable(test_battery test_battery.c ../src/battery.c)
 target_include_directories(test_battery PRIVATE ../src)
 target_compile_options(test_battery PRIVATE ${HOST_FLAGS})
@@ -64,9 +82,79 @@ target_compile_definitions(test_battery PRIVATE BATTERY_HOST_TEST)
 target_link_options(test_battery PRIVATE -fsanitize=address,undefined)
 add_test(NAME battery COMMAND test_battery)
 
+add_executable(test_crc32 test_crc32.c ../src/crc32.c)  # the loader's image check
+target_include_directories(test_crc32 PRIVATE ../src)
+target_compile_options(test_crc32 PRIVATE ${HOST_FLAGS})
+target_link_options(test_crc32 PRIVATE -fsanitize=address,undefined)
+add_test(NAME crc32 COMMAND test_crc32)
+
+add_executable(test_update test_update.c ../src/loader/update.c ../src/scpi.c ../src/crc32.c)  # fake flash
+target_include_directories(test_update PRIVATE ../src ../src/loader)
+target_compile_options(test_update PRIVATE ${HOST_FLAGS})
+target_link_options(test_update PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_update PROPERTIES C_STANDARD 11)
+add_test(NAME update COMMAND test_update)
+
+add_executable(test_settings_log test_settings_log.c ../src/settings_log.c ../src/crc32.c)  # on a fake flash
+target_include_directories(test_settings_log PRIVATE ../src)
+target_compile_options(test_settings_log PRIVATE ${HOST_FLAGS})
+target_link_options(test_settings_log PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_settings_log PROPERTIES C_STANDARD 11)
+add_test(NAME settings_log COMMAND test_settings_log)
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+# The loader slots: stage 0's choice, the main image's slot writer with a power cut at every step, the flash ranges
+foreach(t slots loader_update flash_policy)
+  set(extra "")
+  if(t STREQUAL slots)
+    set(extra ../src/slots.c ../src/crc32.c)
+  elseif(t STREQUAL loader_update)
+    set(extra ../src/loader_update.c ../src/slots.c ../src/crc32.c ../src/flash_policy.c)
+  else()
+    set(extra ../src/flash_policy.c ../src/slots.c ../src/crc32.c)
+  endif()
+  add_executable(test_${t} test_${t}.c ${extra})
+  target_include_directories(test_${t} PRIVATE ../src)
+  target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
+  target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
+  set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
+  add_test(NAME ${t} COMMAND test_${t})
+endforeach()
+
+# loader_mgr.c: the main image's slot update policy, on a fake flash and the real mkslots.py's blobs
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c
+  COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/make_fake_blobs.py ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c
+  DEPENDS make_fake_blobs.py ../tools/mkslots.py ../tools/oslayout.py ../src/layout.h)
+add_executable(test_loader_mgr test_loader_mgr.c ../src/loader_mgr.c ../src/loader_update.c ../src/slots.c
+  ../src/flash_policy.c ../src/crc32.c ../src/scpi.c ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c)
+target_include_directories(test_loader_mgr PRIVATE ../src)
+target_compile_options(test_loader_mgr PRIVATE ${HOST_FLAGS})
+target_link_options(test_loader_mgr PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_loader_mgr PROPERTIES C_STANDARD 11)
+add_test(NAME loader_mgr COMMAND test_loader_mgr)
+
+# mkinstall.py's image, read back by slots.c
+add_executable(test_install_image test_install_image.c ../src/slots.c ../src/crc32.c)
+target_include_directories(test_install_image PRIVATE ../src)
+target_compile_options(test_install_image PRIVATE ${HOST_FLAGS})
+target_link_options(test_install_image PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_install_image PROPERTIES C_STANDARD 11)
+add_test(NAME mkinstall COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_mkinstall.py)
+add_test(NAME install_image_write COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_mkinstall.py
+  --write ${CMAKE_CURRENT_BINARY_DIR}/fake_install.bin)
+add_test(NAME install_image COMMAND test_install_image ${CMAKE_CURRENT_BINARY_DIR}/fake_install.bin)
+set_tests_properties(install_image_write PROPERTIES FIXTURES_SETUP fake_install)
+set_tests_properties(install_image PROPERTIES FIXTURES_REQUIRED fake_install)
+
+# The layout lives in src/layout.h only: linker scripts and Tools-Bench's constants are checked against it
+set(BENCH_TOOLS ${CMAKE_CURRENT_SOURCE_DIR}/../../Tools-Bench/hds25s/tools CACHE PATH "Tools-Bench hds25s/tools (mcuflash.py, oscupdate.py)")
+add_test(NAME layout COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_layout.py --bench ${BENCH_TOOLS})
+set_tests_properties(layout PROPERTIES SKIP_RETURN_CODE 77)
+
 # UI toolkit (src/ui/): drawing, fonts, widgets, menus
 set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/widgets.c ../src/ui/menu.c ../src/ui/menu_scope.c
-  ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c)
+  ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c ../src/ui/loader_screen.c)
 add_executable(test_ui test_ui.c ${UI_SOURCES})
 target_include_directories(test_ui PRIVATE ../src)
 target_compile_options(test_ui PRIVATE ${HOST_FLAGS})
@@ -85,3 +173,31 @@ if(ZLIB_FOUND)
   file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/ui-preview)
   add_test(NAME ui_preview COMMAND ui_preview ${CMAKE_CURRENT_BINARY_DIR}/ui-preview)
 endif()
+
+# scope_keys.c (F1-F3 modes, arrows, holds) on scope.c with a fake FPGA; the UI sources give the names and number formats
+add_executable(test_scope_keys test_scope_keys.c ../src/scope_keys.c ../src/scope.c ../src/cal.c ../src/timebase.c
+  ../src/oscfmt.c ../src/scpi.c ${UI_SOURCES})
+target_include_directories(test_scope_keys PRIVATE ../src)
+target_compile_options(test_scope_keys PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+target_link_options(test_scope_keys PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_scope_keys PROPERTIES C_STANDARD 11)
+add_test(NAME scope_keys COMMAND test_scope_keys)
+
+# keyev.c: press, hold, repeat, release, injection
+add_executable(test_keyev test_keyev.c ../src/keyev.c)
+target_include_directories(test_keyev PRIVATE ../src)
+target_compile_options(test_keyev PRIVATE ${HOST_FLAGS})
+target_link_options(test_keyev PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_keyev PROPERTIES C_STANDARD 11)
+add_test(NAME keyev COMMAND test_keyev)
+
+# autoset.c on scope.c with a fake FPGA reporting a synthetic signal
+add_executable(test_autoset test_autoset.c ../src/autoset.c ../src/scope_keys.c ../src/scope.c ../src/cal.c ../src/timebase.c
+  ../src/oscfmt.c ../src/scpi.c ${UI_SOURCES})
+target_include_directories(test_autoset PRIVATE ../src)
+target_compile_options(test_autoset PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+target_link_options(test_autoset PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_autoset PROPERTIES C_STANDARD 11)
+add_test(NAME autoset COMMAND test_autoset)

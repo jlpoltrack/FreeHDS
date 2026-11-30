@@ -10,10 +10,13 @@
 
 enum { UI_LINK_STARTING, UI_LINK_OK, UI_LINK_STALLED, UI_LINK_DOWN };  // meter.c's enum meter_link order
 
-// Plain data; pointers only to static strings, so two views compare with memcmp (clear it before filling)
+// Plain data; pointers only to static strings, so views compare by their bytes (gfx_view_hash; clear it before filling)
 typedef struct {
     char func[8];          // status-bar tag: "DC V", "AC mA", "OHM"...
     const char *title;     // function row: "DC voltage"
+    const char *group[3];  // the soft key's functions in its cycle order ("Resistance", "Continuity", "Diode"),
+    int8_t group_n, group_sel;  // shown in the function row instead of the title when group_n > 1
+    bool big;              // no trend graph, the reading larger
     bool current;          // a current path is selected: red band, reading in red
     bool armed;            // HOR pressed once: the next HOR selects current
     bool have_frame;       // range and autorange below are known
@@ -22,6 +25,7 @@ typedef struct {
     bool hold, rel, usb;
     uint8_t link;          // UI_LINK_*
     int battery;           // percent, < 0 unknown
+    bool battery_low;      // below the warning threshold: the icon in red
     bool have;             // a reading is shown
     bool ol;
     char reading[14];      // "-2.948", "OL"
@@ -31,14 +35,15 @@ typedef struct {
     uint8_t note_colour;
     int16_t bar;           // permille of the range, < 0: no bar (no range known)
     char min[16], max[16], avg[16];
-    uint32_t n, frames, bad;  // bad frames are shown only when non-zero
+    uint32_t n, frames, bad;  // frame counts: shown in the debug line only
     ui_trend_t trend;      // recent readings (trend.n == 0: none yet)
-    uint32_t trend_seq;    // changes with the trend's contents, so memcmp sees them
+    uint32_t trend_seq;    // changes with the trend's contents, so the view hash sees them
     bool debug;            // show the frame count and the raw frame
     char frame_hex[28];    // the latest frame's 9 bytes
     const char *key_title[4];
     const char *key_value[4];
     int8_t key_sel;        // soft key of the function shown, -1 none
+    char toast[32];        // "" for none
 } ui_meter_view_t;
 
 void ui_meter_draw(const ui_meter_view_t *v);

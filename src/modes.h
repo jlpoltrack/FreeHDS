@@ -13,11 +13,14 @@ void modes_init(enum app_mode boot, const char *version);
 void modes_poll(uint32_t now);  // every pass, before the keys: U15 keep-alive, the scope's status and run light
 bool modes_draw(uint32_t now);  // every pass, after the keys: the shown screen redraws on change; true: sent
 void modes_key(int key, uint32_t now);   // Mode: next screen; other keys go to the screen shown
+void modes_key_hold(int key, uint32_t now);  // a key held 1 s (after its press): the scope uses F1-F4 and Play
+void modes_key_repeat(int key, unsigned n, uint32_t now);  // the nth auto-repeat of a held arrow (keyev.h)
 bool modes_run_led(void);                // the Play/Pause light is lit (only while the scope runs)
 bool modes_set(enum app_mode m, uint32_t now);  // false if M is not a mode
 enum app_mode modes_current(void);
 const char *modes_name(enum app_mode m);  // "OSC", "DMM", "AG"
 uint32_t modes_frames(void);              // LCD frames sent, all screens
+void modes_toast(const char *text, uint32_t now);  // on the screen shown
 
 // :RUNNing outside the scope: recorded and applied on return (the acquisition stays stopped meanwhile)
 void modes_scope_run(bool run);

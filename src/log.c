@@ -8,6 +8,7 @@
 
 #include "board.h"
 #include "hw.h"
+#include "scpi.h"
 
 #define RING_SIZE 2048U  // power of two; at 115200 a full dump takes about 180 ms
 #define LINE_MAX 120U
@@ -18,10 +19,21 @@ static volatile uint32_t dropped;     // lines lost to a full ring, counted in l
 static uint32_t reported;             // the rest is IRQ-only state
 static uint32_t dump_start, dump_end;
 static enum { IDLE, BODY, TRAILER } state;
-static char trailer[40];
+static char trailer[96];  // also holds *IDN?'s reply
 static size_t trailer_len, trailer_pos;
-static char rx[8];
+static char rx[16];
 static size_t rx_len;
+static volatile uint32_t rx_lines;  // command lines received (activity for auto-off)
+static volatile bool loader_asked;
+
+uint32_t log_rx_lines(void) { return rx_lines; }
+bool log_tx_busy(void) { return state != IDLE; }
+
+bool log_take_loader_request(void) {
+    bool asked = loader_asked;
+    loader_asked = false;
+    return asked;
+}
 
 // --- formatter ---------------------------------------------------------------------------------------------
 
@@ -142,6 +154,22 @@ void log_printf(const char *fmt, ...) {
     head = h + n;
 }
 
+size_t log_take(char *dst, size_t cap, uint32_t *lost) {
+    uint32_t m = __get_PRIMASK();
+    __disable_irq();
+    size_t n = 0;
+    if (state == IDLE) {  // a UART dump owns the ring until it ends
+        uint32_t d = dropped;
+        while (n < cap && tail != head) dst[n++] = ring[tail++ & (RING_SIZE - 1U)];
+        *lost = d - reported;
+        reported = d;
+    } else {
+        *lost = 0;
+    }
+    __set_PRIMASK(m);
+    return n;
+}
+
 static void reply(const char *text, size_t len) {
     memcpy(trailer, text, len);
     trailer_len = len;
@@ -150,7 +178,18 @@ static void reply(const char *text, size_t len) {
     USART_CTL0(USART0) |= USART_CTL0_TBEIE;
 }
 
+// ":SYSTem:LOADer" in its long or short form, any case (a line cut at sizeof rx matches nothing)
+static bool is_loader_command(void) {
+    if (rx_len == sizeof rx) return false;
+    const char *p = rx, *end = rx + rx_len;
+    if (p < end && *p == ':') p++;
+    const char *colon = memchr(p, ':', (size_t)(end - p));
+    return colon && scpi_mnemonic_match("SYSTem", 6, p, (size_t)(colon - p)) &&
+           scpi_mnemonic_match("LOADer", 6, colon + 1, (size_t)(end - colon - 1));
+}
+
 static void command(void) {
+    if (is_loader_command()) loader_asked = true;  // no reply, as over USB; main jumps to the loader
     if (state != IDLE) return;  // one reply at a time
     if (rx_len == 4 && memcmp(rx, "LOG?", 4) == 0) {
         dump_start = tail;
@@ -158,7 +197,11 @@ static void command(void) {
         state = BODY;
         USART_CTL0(USART0) |= USART_CTL0_TBEIE;
     } else if (rx_len == 5 && memcmp(rx, "*IDN?", 5) == 0) {
-        reply(LOG_IDN, sizeof LOG_IDN - 1);
+        char idn[sizeof trailer];  // the same text as over USB: serial and version
+        size_t n = scpi_idn(idn, sizeof idn - 2);
+        idn[n++] = '\r';
+        idn[n++] = '\n';
+        reply(idn, n);
     }
 }
 
@@ -192,6 +235,7 @@ void USART0_IRQHandler(void) {
         if (c == '\n') {
             command();
             rx_len = 0;
+            rx_lines++;
         } else if (c != '\r' && rx_len < sizeof rx) {
             rx[rx_len++] = c;  // a longer line stays at sizeof rx and matches nothing
         }
@@ -206,5 +250,6 @@ void log_init(void) {
     // TX idles high once the pin is the USART's: the bridge reads a low line as "scope off" and sleeps
     gpio_config(GPIOA, GPIO_PIN_9, GPIO_AF_PP | GPIO_50MHZ);
     gpio_config(GPIOA, GPIO_PIN_10, GPIO_IN_FLOATING);
+    NVIC_SetPriority(USART0_IRQn, IRQ_PRIO);
     NVIC_EnableIRQ(USART0_IRQn);
 }
