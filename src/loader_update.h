@@ -13,9 +13,13 @@
 
 #include "slots.h"
 
+// With a patch, slot B's image is img[0] with the patch applied (img[1] unused, length[1] = length[0]): a list of
+// (gap u16 LE from the end of the previous run, length u8, bytes). It is rebuilt a chunk at a time, so no RAM holds it.
 struct lu_blob {
     const uint8_t *img[2];  // the loader linked for slot A and for slot B
     uint32_t length[2];
+    const uint8_t *patch;  // NULL: img[1] is slot B's image as it is
+    uint32_t patch_len;
 };
 
 struct lu_flash {

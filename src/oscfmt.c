@@ -219,7 +219,7 @@ bool oscfmt_measure_value(enum oscfmt_item item, const struct scope_meas *m, dou
         double hz = 0;
         if (m->periods >= 1 && m->span >= 1 && m->rate_hz > 0) {
             float per = (float)m->span / (float)m->periods;  // samples per period
-            hz = m->rate_hz / per;
+            hz = m->rate_hz / (double)per;
         }
         if (m->scr_hz > 0 && (hz < m->scr_hz * (1 - FREQ_AGREE) || hz > m->scr_hz * (1 + FREQ_AGREE))) hz = m->scr_hz;
         double top = m->rate_hz / 3 > FREQ_MAX ? m->rate_hz / 3 : FREQ_MAX;

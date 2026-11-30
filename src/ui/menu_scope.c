@@ -141,6 +141,9 @@ static const ui_item_t sys_items[] = {
     {"Power key hold", UI_ITEM_NUMBER, UI_SYS_POWERKEY, &powerkey},
     {"Key beep", UI_ITEM_TOGGLE, UI_SYS_BEEP, 0},
     {"Restore defaults", UI_ITEM_ACTION, UI_SYS_DEFAULTS, 0},
+    {"Self calibration", UI_ITEM_ACTION, UI_SYS_SELFCAL, 0},
+    {"Trim results", UI_ITEM_ACTION, UI_SYS_TRIMS, 0},
+    {"Reset trims", UI_ITEM_ACTION, UI_SYS_TRIMRESET, 0},
     {"About", UI_ITEM_ACTION, UI_SYS_ABOUT, 0},
 };
 static PAGE(sys_page, "System", sys_items);

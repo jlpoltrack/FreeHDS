@@ -2,6 +2,22 @@
    settings and commit pages above). 0x08000000-0x0800C7FF bootloader and 0x0807D000-0x0807FFFF per-unit pages
    are never ours. Preprocessed with layout.h. */
 #include "layout.h"
+/* Cold code (rare or on user action: self calibration, loader updater, thermocouples, meter SCPI, Auto Setup, settings)
+   comes after the hot constants, the least rare first. Only the order differs; the sources are the same. */
+#define OBJ(f) */f.c.obj
+#define OBJ_TEXT(f) */f.c.obj(.text*)
+#define COLD_FILES(X) X(settings) X(settings_log) X(settings_level) X(autoset) X(meter_scpi) X(tcmeter) X(tc) \
+  X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update)
+/* Constants the hot code reads per frame, poll or sample: the UI files' own (their strings stay with them: the app is
+   built with -fno-merge-constants), the fonts, and the timebase, V/div, calibration, CRC, decoder, trim and meter tables */
+#define UI_FILES(X) X(widgets) X(scope_screen) X(meter_screen) X(gen_screen) X(menu) X(scope_ui) X(meter_ui) X(gen_ui) \
+  X(modes) X(scope_keys)
+#define OBJ_RODATA(f) */f.c.obj(.rodata*)
+#define HOT_RODATA \
+  */fonts.c.obj(.rodata*) UI_FILES(OBJ_RODATA) */timebase.c.obj(.rodata.tbs*) */scope.c.obj(.rodata.ranges*) \
+  */cal.c.obj(.rodata.bands*) */crc32.c.obj(.rodata.nibble*) */uart.c.obj(.rodata.std*) */ilv.c.obj(.rodata.zero*) \
+  */meter.c.obj(.rodata.patterns*)
+
 MEMORY
 {
   FLASH (rx)  : ORIGIN = APP_BASE, LENGTH = SETTINGS_BASE - APP_BASE
@@ -14,7 +30,20 @@ _estack = ORIGIN(RAM) + LENGTH(RAM);  /* the top 16 bytes are the mailbox (layou
 SECTIONS
 {
   .vectors : { KEEP(*(.vectors)) } > FLASH
-  .text : { *(.text*) *(.rodata*) . = ALIGN(4); } > FLASH
+  /* The first 256 KB of flash run at full speed, the rest costs a long delay per read (FLASH_ZERO_WAIT_END). So the
+     hot code comes first, then the constants it reads every frame or poll; cold code and the other constants (strings,
+     tables) follow, the loader blobs last. Lists: docs/development.md "Flash zones". */
+  .text : {
+    *(EXCLUDE_FILE(COLD_FILES(OBJ)) .text*)
+    HOT_RODATA
+    . = ALIGN(4);
+    _hot_end = .;
+    COLD_FILES(OBJ_TEXT)
+    *(EXCLUDE_FILE(*/loader_blobs.c.obj) .rodata*)
+    *(.rodata*)
+    . = ALIGN(4);
+  } > FLASH
+  ASSERT(_hot_end <= FLASH_ZERO_WAIT_END, "hot code and constants no longer fit the zero-wait flash: make a file cold (ld/app.ld.in)")
   .ARM.exidx : { *(.ARM.exidx*) } > FLASH
 
   /* .bss first so main.c's status sits at 0x20000004 whatever .data holds: SWD tools read it there */

@@ -16,7 +16,7 @@ import sys
 
 from elftools.elf.elffile import ELFFile
 from unicorn import UC_ARCH_ARM, UC_HOOK_MEM_WRITE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc, UcError
-from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_SP
+from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_SP
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RET = 0x30000000  # return pad: functions called with LR here stop the run
@@ -85,18 +85,39 @@ class Machine:
         old = int.from_bytes(uc.mem_read(addr, size), "little")
         self.trace.append((addr, size, value & ((1 << 8 * size) - 1), old))
 
-    def call(self, fn: str, cap: int) -> None:
+    def call(self, fn: str, cap: int, args: tuple = (), tick: int = 0) -> int:
+        """Runs fn(args); with tick, the millisecond counter advances every `tick` instructions. Returns r0."""
         if fn not in self.sym:
             self.trace.append((0, -1, 0, 0))  # absent from this image (meter_init before the merged image)
-            return
-        self.uc.reg_write(UC_ARM_REG_SP, 0x20010000)
-        self.uc.reg_write(UC_ARM_REG_LR, RET | 1)
+            return 0
+        uc = self.uc
+        uc.reg_write(UC_ARM_REG_SP, 0x20010000)
+        uc.reg_write(UC_ARM_REG_LR, RET | 1)
+        for i, a in enumerate(args):
+            uc.reg_write(UC_ARM_REG_R0 + i, a & 0xFFFFFFFF)
+        pc, left = self.sym[fn] | 1, cap
         try:
-            self.uc.emu_start(self.sym[fn] | 1, RET, count=cap)
+            while left > 0:
+                n = min(left, tick) if tick else left
+                uc.emu_start(pc, RET, count=n)
+                pc = uc.reg_read(UC_ARM_REG_PC)
+                if pc & ~1 == RET:
+                    break
+                pc |= 1
+                left -= n
+                if tick:
+                    uc.mem_write(self.sym["millis"], (self.millis() + 1).to_bytes(4, "little"))
         except UcError as e:
-            pc = self.uc.reg_read(UC_ARM_REG_PC)
             self.trace.append((0, 0, 0, 0))
-            print(f"  {fn}: {e} at {pc:08X}", file=sys.stderr)
+            print(f"  {fn}: {e} at {uc.reg_read(UC_ARM_REG_PC):08X}", file=sys.stderr)
+        return uc.reg_read(UC_ARM_REG_R0)
+
+    def millis(self) -> int:
+        return int.from_bytes(self.uc.mem_read(self.sym["millis"], 4), "little")
+
+    def note(self, tag: int, value: int) -> None:
+        """Puts a returned value or a buffer word into the trace, so the scenarios compare results too."""
+        self.trace.append((0xF0000000 + 4 * tag, 4, value & 0xFFFFFFFF, (value ^ 1) & 0xFFFFFFFF))
 
     def text(self, sym: str, length_sym: str) -> str:
         n = int.from_bytes(self.uc.mem_read(self.sym[length_sym], 4), "little")
@@ -119,7 +140,100 @@ def run(elf: pathlib.Path, flash: pathlib.Path | None, cap: int):
     m.call("usb_poll", 100_000)
     m.call("board_power_off", 200)
     out["drivers"] = (m.trace, "")
+    out["scope"] = (scope_scenario(Machine(elf, flash)).trace, "")
+    out["ui"] = (ui_scenario(Machine(elf, flash)).trace, "")
     return out
+
+
+def ui_scenario(m: "Machine") -> "Machine":
+    """The three screens through modes_draw() and key presses (menus, number editing, meter functions, generator
+    shapes): the frame buffer's CRC after every step, plus every FPGA, LCD and U15 write."""
+    import zlib
+    fp = lambda reg, v: m.uc.mem_write(0x60000000 + (reg << 17), v.to_bytes(2, "little"))
+    for fn in ("board_power_hold", "log_init", "board_tick_start", "fpga_bus_init", "lcd_init", "scope_init",
+               "gen_init", "meter_init"):
+        m.call(fn, 20_000_000, tick=20000)
+    m.uc.mem_write(BUF, b"T\0")
+    fp(0x3B, 1)
+    fp(0x62, 0x30)
+    fp(0x63, 0xFFD0)
+    now = [1000]
+    frame, size = m.sym["frame"], 38400
+
+    def step(fn, *a):
+        now[0] += 250
+        m.uc.mem_write(m.sym["millis"], now[0].to_bytes(4, "little"))
+        m.call(fn, 20_000_000, (*a, now[0]) if fn != "modes_draw" else (now[0],), tick=50000)
+        m.note(4, zlib.crc32(bytes(m.uc.mem_read(frame, size))))
+
+    m.call("modes_init", 20_000_000, (0, BUF), tick=20000)
+    keys = {0: [1, 2, 3, 4, 14, 14, 13, 11, 12, 7, 8, 5], 1: [1, 2, 3, 4, 14, 11, 5], 2: [1, 2, 3, 14, 11, 4, 5]}
+    for ks in keys.values():  # scope, meter, generator: the last key of each list (Mode) goes to the next screen
+        step("modes_draw")
+        for k in ks:
+            step("modes_key", k)
+            step("modes_draw")
+            step("modes_draw")
+    return m
+
+
+BUF = 0x2000EA00  # scratch for results, above the image's statics and below the stack
+
+
+def scope_scenario(m: "Machine") -> "Machine":
+    """scope.c on plain-memory FPGA registers, with the clock running: setup, ranges, timebases, trigger,
+    position, run/stop, the polls and the readouts. Every FPGA write, every return value and result buffer counts."""
+    fp = lambda reg, v: m.uc.mem_write(0x60000000 + (reg << 17), v.to_bytes(2, "little"))
+    for fn in ("board_power_hold", "log_init", "board_tick_start", "fpga_bus_init"):
+        m.call(fn, 2_000_000)
+    fp(0x3B, 1)  # readout ready
+    fp(0x3E, 1)
+    fp(0x62, 0x30)
+    fp(0x63, 0xFFD0)
+    returns = {"scope_set_timebase", "scope_set_display", "scope_set_range_ch", "scope_set_source", "scope_set_pos",
+               "scope_set_hoff", "scope_hoff_step", "scope_read_screen"}  # the others return void
+
+    def c(fn, *a, n=3_000_000):
+        r = m.call(fn, n, a, tick=20000)
+        if fn in returns:
+            m.note(0, r & 0xFF if fn != "scope_read_screen" else r)
+    c("scope_init", n=20_000_000)
+    for tb in range(0, 35, 2):
+        c("scope_set_timebase", tb)
+        c("scope_poll")
+    c("scope_set_display", 2, 1)
+    for ch in (1, 2):
+        for r in (0, 3, 4, 5, 9, 2):
+            c("scope_set_range_ch", ch, r)
+            c("scope_set_pos", ch, 10 * r - 20)
+            c("scope_poll")
+        c("scope_set_probe", ch, 10)
+    for sweep in (1, 2, 0):
+        c("scope_set_sweep", sweep)
+    for uv in (0, 1_000_000, -2_500_000, 123_456):
+        c("scope_set_trigger_uv", uv, uv >> 32)
+    for ac in (1, 0):
+        c("scope_set_coupling", ac)
+    c("scope_set_source", 2)
+    c("scope_set_source", 1)
+    c("scope_set_edge", 1)
+    for h in (0, 50, -50, 700):
+        c("scope_set_hoff", h)
+    c("scope_hoff_step", 3)
+    c("scope_run", 0)
+    c("scope_run", 1)
+    c("scope_resume", 1)
+    for ch in (1, 2):
+        c("scope_measure", ch, BUF)
+        for i in range(0, 0x80, 4):
+            m.note(1, int.from_bytes(m.uc.mem_read(BUF + i, 4), "little"))
+        c("scope_read_screen", ch, BUF + 0x100, 600)
+        for i in range(0, 600, 4):
+            m.note(2, int.from_bytes(m.uc.mem_read(BUF + 0x100 + i, 4), "little"))
+    c("scope_window", BUF)
+    for i in range(0, 0x20, 4):
+        m.note(3, int.from_bytes(m.uc.mem_read(BUF + i, 4), "little"))
+    return m
 
 
 def lines(trace, effective: bool) -> list[str]:

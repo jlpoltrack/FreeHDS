@@ -34,9 +34,13 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
   writer and host-tested; change it only with `tests/test_slots.c`. Bump `LOADER_VERSION` with every loader change
   (an equal version is never rewritten), and write a new slot only in the order header erase, image, read-back
   CRC, header last (`tests/test_loader_update.c` cuts power at every step).
-- **Settings records change only with a new `VERSION`** (scope: `struct settings` in `settings.c`): an older
-  record must give the defaults, never be read with the new layout. Every field is range-checked on load; a new
-  setting gets its check in `valid()` and goes through its module's own setter in `apply()`.
+- **Settings records change only with a new `VERSION`, or by appending a block** (scope: `struct settings` in
+  `settings.c`): existing bytes keep their place and meaning; a new field goes at the end as a new entry of `blocks[]`
+  with a check of its own (zero or the module's default must be right for an older record that lacks it), and
+  through its module's own setter in `apply()`. A record of any length loads the blocks it holds whole and the
+  defaults for the rest, so older records and records of newer builds both load (`slog_merge`,
+  `tests/test_settings_log.c`); a block that fails its check takes its defaults alone, the core (first 48 bytes) refuses
+  the record. Anything else that changes a layout needs a new `VERSION`: an older record then gives the defaults.
 - **Write settings flash only from `settings_poll`'s quiet moments or at power-off** (scope: `settings.c`): an
   erase stalls the whole CPU up to 800 ms (one flash bank, vectors in flash), so not while a key is down, a USB
   reply streams, commands arrive or the power box is up.
@@ -170,6 +174,26 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
   per channel and round), `2A`/`AE`/`7F` stay refused by `:DEBug:FPGA`, never hold `AE`/`7F` past the 400 ms (the
   loader hand-over releases them). `tests/test_scope_vdiv.c` (stock's emulated steps,
   `tools/gen_vdiv_cases.py`) holds the order, the 100 ms and the 400 ms; a hardware check is in `docs/todo.md`.
+- **Self calibration borrows the live settings and gives them back on every exit** (scope: `selfcal.c`, `selfcal_hw.c`, any
+  procedure that changes ranges, CH2, timebase, positions or the generator; owner, 2026-11-30): a refusal, Back, `:SYSTem:TRIM:ABORt`,
+  a screen change, power-off and the loader's request all end in `selfcal_cancel` (the trims as before, then `hw_end`: ranges,
+  timebase, CH2, sweep, trigger source, positions, run state, the generator's every setting and its output off first), and a
+  failed run stores nothing. The settings are not saved and auto-off waits while it runs (`main.c`), and the record buffer
+  is used only when no reply is going out (`hw_ready`). Its SCPI names are `:SYSTem:TRIM:*`, never stock's factory commands'
+  (`Selfcorrec`, `AUTocalibration`, `:INTernal`, ...), which it must never send; the zero step moves only the position DAC
+  (`50`/`51`) and the image step only `5A`. The trims carry a tag of this unit (a hash of its calibration record, `scope_unit_tag`):
+  trims with another unit's tag are never applied (`scope_ilv_foreign`). `tests/test_selfcal_hw.c` compares every setting before and after.
+- **Only the first 256 KB of flash is read without a delay: keep hot code and its constants below `0x08040000`** (scope:
+  `ld/app.ld.in`, new files; 2026-11-30): beyond it each read costs 56-4176 hclks (datasheet table 4-21), and the main
+  image starts at `0x08025000`, so only its first 108 KB is fast. The link asserts it (`_hot_end`); a file whose code runs
+  rarely or by user action goes in `COLD_FILES`, a UI file's constants in `UI_FILES`, never a loop that runs on every
+  frame, readout or USB packet. `tools/flash_zones.py build/app.map` shows what is beyond. Not measured on the scope yet.
+- **Use float; double only where `docs/internals.md` "Floating point" lists it** (scope: new code; 2026-11-30): the FPU is
+  single precision, so a double is a libgcc call (about 3.5 KB of soft-float code, 628 call sites). Suffix literals (`1e-3f`),
+  divide instead of multiplying by an inexact constant, cast every deliberate promotion (`-Wdouble-promotion` is on). Calibration
+  (`cal.c`), the timebase's window, the generator's DDS, thermocouple maths, Self calibration's sums and the SCPI text stay
+  double: results are compared with stock's or sit at 1e-7 of a signal. Check a conversion with the host tests, the
+  `ui_preview` PNGs and `tools/regtrace.py`; count with `tools/double_sites.py`.
 - **Refactors keep images identical**: run `tools/build_hashes.sh` on a `git archive HEAD` copy and on the working
   tree and `diff` the outputs. A change that must alter the code but not the hardware behaviour (a driver
   rewrite, a compiler update) passes `tools/regtrace.py old.elf new.elf` instead: equal "effective" writes
@@ -195,9 +219,65 @@ Record lessons here with scope and reason; delete those whose reason no longer h
   40 MHz as 416 Hz and every check at that rate agreed. Auto Setup surveys at 100 ns and 2 us/div first, where a
   period shows twice on the screen.
 
+- **The 250 MS/s interleave image is the gain difference stock leaves, and `5A` trims it** (scope: `ilv.c`, `scope.c`
+  `fe_trim`, `fe_interleave`; 2026-11-30): stock corrects the second ADC half once per unit (`B3` one record pair,
+  position only, whole counts; `5A` one record word; `D0` the factory menu's "clock phase"), not per range, and leaves 1.2-1.5 %
+  of gain on 10-500 mV (image -42..-44 dB). `ilv_cal` adds per-range `db3` and `d5a` on top (0.14 % a step, linear), zero =
+  stock's registers (`scope_boot_check.py` 0 differences); this unit's `d5a` brought the image to -62..-70 dB
+  (Tools-Bench `results/interleave.md`, `ilvcheck.py`). The loopback's generator is locked to the ADC clock and its DAC
+  image at 125 MHz - f looks exactly like a gain error, so gain is judged at 0.2 MHz, never by the 10 MHz line alone.
+- **A record's odd samples are not always the same converter** (scope: any analysis of the 250 MS/s deep record;
+  2026-11-30): the record starts at the trigger sample, which is either half's; the same signal gave +1.45 % and -1.45 %
+  gain difference in different records. Never average odd-minus-even over records without aligning them
+  (`ilvcheck.py` drops the first sample of those on the other converter). Register trims need no parity. A software
+  correction of the record (offset and gain of one half) was built and dropped: a quarter-count offset rounds away on 8-bit
+  samples, and it needed a per-record guess of the parity (`docs/internals.md`, "Not done").
+- **Self calibration measures the image as |I|^2/|T|^2 of a tone that is one period of the record** (scope: `selfcal.c`;
+  2026-11-30, built on a model, not yet on the scope): 31.25 kHz at 250 MS/s is 1/8000 of the rate, so the 8000-sample deep
+  record holds one period and the tone, the image bin, the mean and the offset line are exactly orthogonal; the ratio does not
+  depend on which half starts the record, and a low tone keeps the generator's DAC image (the same bin, 0.025 % of the tone)
+  below one `5A` step. Its zero trims live in the four bytes per range that `struct ilv_trim` had reserved, so the settings
+  record kept its 112 bytes and its `VERSION`; an older record reads zero trims (`tests/test_ilv.c`).
+- **A deep read restarts the acquisition, so the next record is not fresh** (scope: `selfcal.c`, any code that reads records
+  back to back; hardware test 2026-11-30): a second read right after the first, or after a range or DAC change, returned a
+  half-refilled record (12 counts peak-peak on a quiet 10 mV input). Self calibration waits 0.4 s (10 ms/div) between records
+  and judges each alone. Gen Out is not 0 V when off (-8.7 counts at 10 mV/div into CH1): a zero step must have it
+  unconnected, a terminator or a probe tip on its ground clip.
+- **Frequency counter reads are filtered by agreement** (scope: `scope_measure`, `ctrfilter.c`; 2026-11-30): the (periods,
+  span) pair was far off in 12 of 30 reads at 30 MHz and 500 ns/div, so the largest group of reads within 3 % wins (3-5 reads of
+  the last second at the same settings). It can't fix a pair that is wrong in most reads; test with `freqrep.py`.
+- **A settings read must not need the record's exact length** (scope: `settings.c`, `settings_log.c`; owner, 2026-11-30):
+  `slog_read` wanted the exact size, so a build that knew 112 bytes dropped a 120-byte record (the stored interleave
+  trims with it) after a flash of another branch. Now `slog_read_any` + `slog_merge` take what the record holds (48, 112,
+  120, or longer from a newer build), block by block. `ilv` (record 48 to 112) and `tc` (112 to 120) are blocks; a branch
+  that adds length adds a block, one that uses reserved bytes adds none (self-calibration's unit tag in `ilv`). `SLOG_MAX`
+  is 128: a record past it needs the log's format widened first.
+- **An open thermocouple can't be detected, and U15 converts twice a second** (scope: `tcmeter.c`; owner's demo, 2026-11-30):
+  an open input reads about 0.1 mV (a temperature near the junction's), OL is over range, and the 30 frames a second
+  repeat each conversion; so the normal view averages two conversions once a second and never says "open".
+- **Thermocouple mode sends U15 nothing new** (scope: `meter.c` `METER_TEMP`, `tcmeter.c`; owner, 2026-11-30): it is DC mV
+  (stock's one 200 mV range, no range key) with the frames turned into degC in the MCU; keep it that way (the U15 rule
+  above) and refuse range requests there. The MCU sensor is ADC0 channel 16, the third inserted rank after ch15 and ch13
+  (`battery.c`): keep IDATA0 the battery's.
+- **Don't lower `SF_MIN_COLS_PAIRS` below 8** (scope: `screenfreq.h`; 2026-11-30): a crossing count under about 4
+  columns aliases (a 40 MHz sine at 200 ns/div, 3.1 columns, reads 4-5 columns), and the screen's period overrides the
+  counter when they differ, so the wrong value would win. 30 MHz at 200 ns/div (4.2 columns) stays with the counter.
+
+- **CMake adds `-O3` after the toolchain's flags, so a "release `-Os`" in the toolchain file never applied** (scope:
+  `cmake/arm-none-eabi.cmake`, `CMakeLists.txt`; 2026-11-30): stage 0 and the loaders still build at `-O3` (their hashes
+  are the installed binaries), the main image at `-Os` since the trimming pass (261,292 to 173,136 B with the loader
+  patch). Files and functions timed by hardware stay `-O3` (`O3_FILES`, `HOT`): see `docs/development.md` "Build". Check an
+  optimisation change with `tools/regtrace.py old.elf new.elf` (scope and ui scenarios), `tools/stack_depth.py` and the
+  logged `ui: draw` / `status.loops` on the scope.
+- **The main image holds slot B's loader only as a patch on slot A's** (scope: `loader_blobs.c`, `loader_update.c`,
+  `tools/mkslots.py`): the links differ in about 400 address bytes. Keep `mkslots.py`'s check that the patch rebuilds B;
+  `tests/test_loader_update.c` and `test_loader_mgr.c` compare the written slot with B's image byte for byte.
 - **Host tests must build warning-free with GCC as well as Apple clang** (scope: `tests/`): CI builds them with
   GCC on Linux, which flags sign comparisons and possible `snprintf` truncation that clang accepts (first CI run,
   2026-11-30). Check before pushing: `cmake -S tests -B <dir> -DCMAKE_C_COMPILER=/opt/homebrew/bin/gcc-16`, build.
+- **CI stays minimal; the full checks run locally before a release** (owner, 2026-11-30): CI only builds the host
+  tests and runs those not labelled `full`. Label a new test `full` (in `tests/CMakeLists.txt`) when it is slow or
+  needs the dump or Tools-Bench, and run `tools/release_check.sh` before tagging a release.
 
 - **RAM is tight: check `arm-none-eabi-size` before adding buffers** (scope: all statics). The frame takes
   38.4 KB and the deep read's 8000-byte record most of the rest. Worst stack case by call graph: 1,060 B in main

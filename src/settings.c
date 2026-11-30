@@ -1,5 +1,6 @@
 #include "settings.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #include "board.h"
@@ -8,6 +9,7 @@
 #include "gd32f303.h"
 #include "gen.h"
 #include "hw.h"
+#include "ilv.h"
 #include "layout.h"
 #include "log.h"
 #include "uart_scpi.h"
@@ -18,6 +20,7 @@
 #include "scpi.h"
 #include "settings_level.h"
 #include "settings_log.h"
+#include "tcmeter.h"
 
 #define VERSION 1           // change it whenever struct settings changes: older records then give defaults
 #define CHECK_MS 250U       // compare with the stored copy this often
@@ -39,8 +42,14 @@ struct settings {
     uint8_t autooff, meter_func, gen_shape, gen_duty;
     uint8_t gen_symmetry, dec_proto, dec_source, trig_ac;  // trig_ac: a spare byte, 0 (DC) before
     int32_t hoff;            // horizontal position in columns at `timebase`; the spare bytes' place, 0 before
+    struct ilv_cal ilv;      // this unit's interleave trims: kept over Restore defaults; a 48-byte record reads as zero
+    struct tcmeter_cfg tc;   // thermocouple mode (zero = defaults); its MCU offset is this unit's, kept like `ilv`
 };
-_Static_assert(sizeof(struct settings) == 48, "struct settings has padding");
+#define SETTINGS_V1_LEN 48U   // the record before `ilv`: same VERSION, same first 48 bytes
+#define SETTINGS_V1B_LEN 112U // the record before `tc`: the same first 112 bytes
+_Static_assert(offsetof(struct settings, ilv) == SETTINGS_V1_LEN, "ilv follows the 48-byte record");
+_Static_assert(offsetof(struct settings, tc) == SETTINGS_V1B_LEN, "tc follows the 112-byte record");
+_Static_assert(sizeof(struct settings) == 120, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
 
 static struct settings defaults, stored, seen;
@@ -93,9 +102,13 @@ static void collect(struct settings *s) {
     s->dec_proto = (uint8_t)decode_proto();
     s->dec_source = (uint8_t)decode_source();
     s->dec_baud = decode_baud();
+    s->ilv = *scope_ilv();
+    s->tc = *tcmeter_cfg();
 }
 
-static bool valid(const struct settings *s) {
+// The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
+static bool core_valid(const void *block) {
+    const struct settings *s = block;
     return s->boot_mode < MODE_COUNT && s->timebase < scope_timebase_count() &&
            s->ch1_range < scope_range_count() && scope_range_settable(s->ch1_range) &&
            scope_range_settable(s->ch2_range) && s->ch2_on <= 1 &&
@@ -110,6 +123,18 @@ static bool valid(const struct settings *s) {
            s->dec_proto <= DECODE_SPI && (s->dec_source == 1 || s->dec_source == 2) &&
            (s->dec_baud == 0 || (s->dec_baud >= 50 && s->dec_baud <= 10000000));
 }
+
+static bool ilv_block_valid(const void *block) { return ilv_valid(block); }
+static bool tc_block_valid(const void *block) { return tcmeter_cfg_valid(block); }
+
+// The record is a run of blocks, each appended by a later build and never changed (AGENTS.md): a record of any
+// length gives the blocks it holds whole and the defaults for the rest, and a block that fails its check gives its
+// defaults alone. A new field is a new block here, with its own check.
+static const struct slog_block blocks[] = {
+    {SETTINGS_V1_LEN, core_valid},
+    {SETTINGS_V1B_LEN, ilv_block_valid},
+    {sizeof(struct settings), tc_block_valid},
+};
 
 // Each setting through the setter its menu, key or SCPI command uses, only where it differs (an unchanged
 // boot writes nothing new to the FPGA): CH2 before its range and the trigger source, the source before its level.
@@ -159,6 +184,8 @@ static void apply(const struct settings *s) {
     decode_set_proto((enum decode_proto)s->dec_proto);
     decode_set_source(s->dec_source);
     decode_set_baud(s->dec_baud);
+    if (memcmp(&s->ilv, scope_ilv(), sizeof s->ilv)) scope_set_ilv(&s->ilv);
+    tcmeter_set_cfg(&s->tc);
 }
 
 static void save(const struct settings *s, uint32_t now) {
@@ -179,7 +206,20 @@ enum app_mode settings_init(enum app_mode boot) {
     defaults.boot_mode = (uint8_t)boot;
     defaults.meter_func = METER_DCV;
     struct settings s;
-    if (slog_read(&fl, VERSION, &s, sizeof s) && valid(&s)) {
+    uint8_t raw[SLOG_MAX];
+    uint16_t len = 0;
+    int taken = slog_read_any(&fl, VERSION, raw, sizeof raw, &len)
+                    ? slog_merge(&s, &defaults, sizeof s, blocks, (int)(sizeof blocks / sizeof blocks[0]), raw, len)
+                    : -1;
+    if (taken > 0) {
+        if (scope_ilv_foreign(&s.ilv)) {  // made on another unit (a copied flash): not applied, replaced at the next save
+            memset(&s.ilv, 0, sizeof s.ilv);
+            log_printf("settings: trims of another unit ignored");
+        }
+        if (len != sizeof s) {
+            log_printf("settings: record of %u bytes, %d blocks taken (this build writes %u)", len, taken,
+                       (unsigned)sizeof s);
+        }
         apply(&s);
         stored = s;
         log_printf("settings: loaded (screen %s)", modes_name((enum app_mode)s.boot_mode));
@@ -222,6 +262,8 @@ void settings_flush(void) {
 
 void settings_defaults(void) {
     if (gen_is_on()) gen_output(false);  // the default state, as at boot
+    defaults.ilv = *scope_ilv();         // the unit's trims are not a user setting
+    defaults.tc.mcu_offset_c100 = tcmeter_cfg()->mcu_offset_c100;  // nor is its temperature sensor's offset
     apply(&defaults);
     struct settings cur;
     collect(&cur);

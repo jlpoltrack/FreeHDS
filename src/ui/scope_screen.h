@@ -68,9 +68,11 @@ typedef struct {
     ui_dec_label_t labels[UI_SCOPE_LABELS];
     char toast[32];
     const char *msg_title, *msg_text;  // message box over everything when MSG_TITLE is set
-    bool autoset;            // Auto Setup runs: the progress box (the power-off box's bar), PROGRESS permille
+    char prog_title[24];     // a procedure runs (Auto Setup, Self calibration): the progress box with this title, PROGRESS permille
+    const char *prog_hint;
     int16_t progress;
     bool msg_confirm;        // the box asks: F1 Restore and F4 Cancel cards under it
+    const ui_key_t *msg_keys;  // four cards under the message box instead (static array)
     bool cursors;            // two time and two voltage cursors with their readout
     uint8_t cur_sel;         // the arrows move line 1 (0), line 2 (1) or both (2) of the pair CUR_AXIS names
     uint8_t cur_axis;        // 0 the time lines, 1 the voltage lines

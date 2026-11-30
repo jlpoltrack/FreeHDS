@@ -1,6 +1,32 @@
 #include "loader_update.h"
 
+#include <string.h>
+
 #include "crc32.h"
+
+#define CHUNK 256U  // a patched image is rebuilt this much at a time
+
+static bool patched(const struct lu_blob *b, int slot) { return slot == 1 && b->patch; }
+
+// Bytes [off, off + n) of the image linked for SLOT, with the patch applied when it has one
+static void blob_read(const struct lu_blob *b, int slot, uint32_t off, uint8_t *out, uint32_t n) {
+    bool pat = patched(b, slot);
+    memcpy(out, b->img[pat ? 0 : slot] + off, n);
+    if (!pat) return;
+    const uint8_t *p = b->patch, *end = p + b->patch_len;
+    uint32_t pos = 0;
+    while (end - p >= 3 && pos < off + n) {
+        pos += (uint32_t)(p[0] | p[1] << 8);
+        uint32_t len = p[2];
+        p += 3;
+        if (len > (uint32_t)(end - p)) return;  // malformed (mkslots.py never writes one): stop
+        for (uint32_t k = 0; k < len; k++) {
+            if (pos + k >= off && pos + k < off + n) out[pos + k - off] = p[k];
+        }
+        p += len;
+        pos += len;
+    }
+}
 
 void lu_plan(const struct lu_flash *f, const struct lu_blob *b, struct lu_plan *p) {
     p->status = LU_BAD_BLOB;
@@ -9,7 +35,15 @@ void lu_plan(const struct lu_flash *f, const struct lu_blob *b, struct lu_plan *
     slots_scan(f->mem, &p->slots);
     uint32_t v[2] = {0, 0};
     for (int i = 0; i < 2; i++) {
-        if (!b->img[i] || !slots_image_ok(b->img[i], b->length[i], i, &v[i])) return;
+        const uint8_t *img = b->img[patched(b, i) ? 0 : i];
+        uint8_t head[LOADER_TAG_OFF + sizeof(struct loader_tag)];  // all slots_image_ok reads of a patched image
+        if (!img) return;
+        if (patched(b, i)) {
+            if (b->length[i] < sizeof head) return;
+            blob_read(b, i, 0, head, sizeof head);
+            img = head;
+        }
+        if (!slots_image_ok(img, b->length[i], i, &v[i])) return;
     }
     if (v[0] != v[1]) return;  // the two links of one build
     p->blob_version = v[0];
@@ -35,13 +69,38 @@ static bool program_chunk(const struct lu_flash *f, uint32_t addr, const uint8_t
     return true;
 }
 
+// The CRC-32 of the whole image, as it will be programmed
+static uint32_t blob_crc(const struct lu_blob *b, int slot, uint32_t len) {
+    if (!patched(b, slot)) return crc32(0, b->img[slot], len);
+    uint8_t buf[CHUNK];
+    uint32_t crc = 0;
+    for (uint32_t off = 0; off < len; off += CHUNK) {
+        uint32_t n = len - off < CHUNK ? len - off : CHUNK;
+        blob_read(b, slot, off, buf, n);
+        crc = crc32(crc, buf, n);
+    }
+    return crc;
+}
+
+// One page (or what is left of the image in it) of the image
+static bool program_page(const struct lu_flash *f, const struct lu_blob *b, int slot, uint32_t base, uint32_t off,
+                         uint32_t n) {
+    if (!patched(b, slot)) return program_chunk(f, base + off, b->img[slot] + off, n);
+    uint8_t buf[CHUNK];
+    for (uint32_t done = 0; done < n; done += CHUNK) {
+        uint32_t k = n - done < CHUNK ? n - done : CHUNK;
+        blob_read(b, slot, off + done, buf, k);
+        if (!program_chunk(f, base + off + done, buf, k)) return false;
+    }
+    return true;
+}
+
 bool lu_write(const struct lu_flash *f, const struct lu_blob *b, const struct lu_plan *p) {
     if (p->status != LU_NEEDED) return false;
     // The one slot that doesn't boot (or A when none does): never the active one
     int slot = p->target;
     if (p->slots.active >= 0 && slot == p->slots.active) return false;
-    const uint8_t *img = b->img[slot];
-    uint32_t len = b->length[slot], base = SLOT_BASE(slot), crc = crc32(0, img, len);
+    uint32_t len = b->length[slot], base = SLOT_BASE(slot), crc = blob_crc(b, slot, len);
     if (f->arm) f->arm(slot);
     bool ok = true;
     f->feed();
@@ -50,7 +109,7 @@ bool lu_write(const struct lu_flash *f, const struct lu_blob *b, const struct lu
         f->feed();
         ok = f->erase(base + off);
         f->feed();
-        ok = ok && program_chunk(f, base + off, img + off, len - off < FLASH_PAGE ? len - off : FLASH_PAGE);
+        ok = ok && program_page(f, b, slot, base, off, len - off < FLASH_PAGE ? len - off : FLASH_PAGE);
     }
     f->feed();
     ok = ok && crc32(0, f->mem + (base - STAGE0_BASE), len) == crc;  // what the CPU reads back

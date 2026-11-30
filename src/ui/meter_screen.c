@@ -39,29 +39,29 @@ void ui_meter_text(char *out, int cap, const char *in) {
     }
 }
 
-int ui_meter_permille(double value, const char *label) {
+int ui_meter_permille(float value, const char *label) {
     if (!label) {
         return -1;
     }
-    double fs = 0;
+    float fs = 0;
     const char *s = label;
     while (*s >= '0' && *s <= '9') {
-        fs = fs * 10 + (*s++ - '0');
+        fs = fs * 10.0f + (float)(*s++ - '0');
     }
     switch (*s) {
-    case 'p': fs *= 1e-12; break;
-    case 'n': fs *= 1e-9; break;
-    case 'u': fs *= 1e-6; break;
-    case 'm': fs *= 1e-3; break;
-    case 'k': fs *= 1e3; break;
-    case 'M': fs *= 1e6; break;
+    case 'p': fs *= 1e-12f; break;
+    case 'n': fs *= 1e-9f; break;
+    case 'u': fs *= 1e-6f; break;
+    case 'm': fs *= 1e-3f; break;
+    case 'k': fs *= 1e3f; break;
+    case 'M': fs *= 1e6f; break;
     default: break;
     }
-    double a = value < 0 ? -value : value;
+    float a = value < 0 ? -value : value;
     if (fs <= 0 || !(a >= 0)) {
         return -1;
     }
-    return a >= fs ? 1000 : (int)(a / fs * 1000.0 + 0.5);
+    return a >= fs ? 1000 : (int)(a / fs * 1000.0f + 0.5f);
 }
 
 static int bar_y(const gfx_font_t *f) { return (UI_STATUS_H - 1 - f->height) / 2 + 1; }
@@ -166,6 +166,8 @@ static void reading(const ui_meter_view_t *v) {
     }
     if (v->bar >= 0) {
         ui_bar(MARGIN, bar_y, GFX_W - 2 * MARGIN, 5, v->bar, v->current ? UI_RED : v->ol ? UI_ACCENT : UI_CH1);
+    } else if (v->info[0]) {
+        gfx_text(MARGIN, bar_y - 1, v->info, &font_small, UI_MUTED);
     }
 }
 
@@ -210,10 +212,12 @@ static int debug_line(const ui_meter_view_t *v, int y) {
 // Key hints for what the soft keys don't show: key names in text colour, their action muted
 static void hints(const ui_meter_view_t *v, int y) {
     const char *const parts[] = {"CH1/2", " Trend      ", "HOR", v->current ? " Leave current" : " Current"};
-    int w = 0;
-    for (int i = 0; i < 4; i++) w += gfx_text_width(parts[i], &font_small);
+    const char *const tparts[] = {"Meas", " Hi-res  ", "Auto", " Type  ", "Left", " CJ  ", "Right", " Unit"};
+    const char *const *p = v->temp ? tparts : parts;
+    int n = v->temp ? 8 : 4, w = 0;
+    for (int i = 0; i < n; i++) w += gfx_text_width(p[i], &font_small);
     int x = (GFX_W - w) / 2;  // centred
-    for (int i = 0; i < 4; i++) x = gfx_text(x, y, parts[i], &font_small, i % 2 ? UI_MUTED : UI_TEXT);
+    for (int i = 0; i < n; i++) x = gfx_text(x, y, p[i], &font_small, i % 2 ? UI_MUTED : UI_TEXT);
 }
 
 void ui_meter_draw(const ui_meter_view_t *v) {

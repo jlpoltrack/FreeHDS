@@ -173,7 +173,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Trend | Span selectable with Up/Down; session log to file | 60 s fixed, autoscaled, OL marks | Span yes; files no | Adopt span steps (60 s, 5 min, 30 min within RAM, **guess**: trend buffer is borrowed from the record buffer) | S | P3 |
 | Analog dial view | Dial with ticks, selectable by Left/Right | None | MCU drawing | Optional; only if the owner wants it | M | P4 |
 | Charge counter | mAh in DC mA/A, signed, pauses over gaps over 2 s | None | Yes | Adopt (integrate readings) | S | P2 |
-| Type K | Junction source, units | Not applicable (no thermocouple input known; **guess**) | No | Skip | - | - |
+| Type K | Junction source, units | F1 group: DC V, DC mV, °C (types K, J, T, E; junction from the MCU sensor plus an offset, or fixed; normal and high-resolution views; °C or °F) | Yes | Built 2026-11-30 (`user-guide.md`, "Thermocouple mode") | - | - |
 | Logging | CSV to storage, session log | None on device | No storage | Host side: `hds.py dmm` streams already | - | - |
 | Menu | MENU opens a panel (Range, Display, Appearance, Layout, Statistics, Bar, Relative, Hold, Logging, Serial) | None; System = debug line | Yes | Adopt a small panel (item 4); move the debug line into it | M | P1 |
 | Reading states | `LIVE`, `NO VALUE`, `OVERLOAD`, `INVALID`, `NO DATA/STALE` | `LINK`, `STARTING`, `STALLED`, `NO LINK`, `OL` | Yes | Keep | - | - |

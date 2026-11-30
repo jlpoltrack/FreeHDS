@@ -165,8 +165,8 @@ void timebase_pan(unsigned i, bool one, unsigned depth, int32_t h_cap, int32_t h
     float f0, f4;
     spc(i, one, &f0, &f4);
     double c = depth / 2.0 - 1.0;
-    p->lo = (int32_t)((double)h_cap - c * f4);
-    p->hi = (int32_t)((double)h_cap + ((double)depth - c) * f4);
+    p->lo = (int32_t)((double)h_cap - c * (double)f4);
+    p->hi = (int32_t)((double)h_cap + ((double)depth - c) * (double)f4);
     float s = (float)((double)f4 * c - 150.0 + (double)(h - h_cap));
     p->start = (int32_t)f32div(s, f4);
     int32_t col = (int32_t)s, rec = (int32_t)f32mul((float)depth, f4);  // first record column on screen, record columns

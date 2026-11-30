@@ -12,10 +12,11 @@ enum meter_func {
     METER_DCV, METER_ACV, METER_DCMV, METER_ACMV, METER_OHM, METER_CONT, METER_DIODE, METER_CAP,
     METER_DCA, METER_ACA, METER_DCMA, METER_ACMA,  // current: never without allow_current
     METER_FREQ,                                    // AC V read as frequency (U15 command 05, meter.h)
+    METER_TEMP,  // thermocouple: U15 in DC mV, frames turned into degC by tcmeter.c (frames never decode to it)
     METER_FUNC_COUNT,                              // also "not known"
 };
 
-enum meter_base { BASE_V, BASE_A, BASE_OHM, BASE_F, BASE_HZ };
+enum meter_base { BASE_V, BASE_A, BASE_OHM, BASE_F, BASE_HZ, BASE_C };
 
 struct meter_decoded {
     uint8_t fn, range;        // byte 1 high and low nibble

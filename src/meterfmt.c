@@ -18,6 +18,7 @@ static const struct func_info funcs[METER_FUNC_COUNT] = {
     [METER_DCA] = {"DC A", 0x5, SUB_DC, BASE_A},          [METER_ACA] = {"AC A", 0x5, SUB_AC, BASE_A},
     [METER_DCMA] = {"DC mA", 0x7, SUB_DC, BASE_A},        [METER_ACMA] = {"AC mA", 0x7, SUB_AC, BASE_A},
     [METER_FREQ] = {"AC Hz", 0x3, SUB_AC, BASE_HZ},
+    [METER_TEMP] = {"TEMP", 0x1, SUB_DC, BASE_C},  // after DC mV, which owns these frames
 };
 
 // Stock's :DMM:RANGE? tables (08036380 indexes them by function): DC 08047540, AC 08047560, current
@@ -64,7 +65,7 @@ enum meter_func meterfmt_frame_func(const uint8_t *raw) {
 
 static const char *const *range_table(enum meter_func f) {
     switch (f) {
-        case METER_DCV: case METER_DCMV: return range_dcv;
+        case METER_DCV: case METER_DCMV: case METER_TEMP: return range_dcv;
         case METER_ACV: case METER_ACMV: return range_acv;
         case METER_OHM: return range_ohm;
         case METER_CAP: return range_cap;
@@ -75,7 +76,7 @@ static const char *const *range_table(enum meter_func f) {
 
 const char *meterfmt_range_label(enum meter_func f, uint8_t range) {
     if (f == METER_DIODE || f == METER_CONT) return " ";
-    if (f == METER_DCMV || f == METER_ACMV || f == METER_DCMA || f == METER_ACMA) range = 0;  // 080199FC
+    if (f == METER_DCMV || f == METER_ACMV || f == METER_DCMA || f == METER_ACMA || f == METER_TEMP) range = 0;  // 080199FC
     if (f == METER_DCA || f == METER_ACA) range = 2;                                         // 08019A3C
     if (f == METER_CAP && range > CAP_MAX_RANGE) range = CAP_MAX_RANGE;
     const char *const *t = range_table(f);
@@ -149,7 +150,7 @@ void meterfmt_fixed(char *out, int cap, double v, int decimals) {
     if (cap > 0) out[k] = 0;
 }
 
-static const char *const base_names[] = {"V", "A", "OHM", "F", "Hz"};
+static const char *const base_names[] = {"V", "A", "OHM", "F", "Hz", "C"};
 
 void meterfmt_eng(char *out, int cap, double v, enum meter_base base) {
     static const char prefixes[] = "pnum kM";  // 1e-12 ... 1e6; ' ' = none
@@ -305,7 +306,7 @@ double meterfmt_session_avg(const struct meter_session *s) { return s->n ? s->su
 double meterfmt_session_meas(const struct meter_session *s) {
     if (!s->ol) return s->shown;
     enum meter_base b = meterfmt_func_base(s->func);
-    return (b == BASE_V && s->func != METER_DIODE) || b == BASE_A ? 9.9e37 : 0;
+    return (b == BASE_V && s->func != METER_DIODE) || b == BASE_A || b == BASE_C ? 9.9e37 : 0;
 }
 
 // --- trend -----------------------------------------------------------------------------------------------

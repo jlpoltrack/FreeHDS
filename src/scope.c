@@ -4,10 +4,15 @@
 
 #include "board.h"
 #include "cal.h"
+#include "ctrfilter.h"
 #include "fpga.h"
+#include "hot.h"
+#include "ilv.h"
 #include "log.h"
 #include "screenfreq.h"
 #include "timebase.h"
+
+#include <string.h>
 
 static uint16_t rec16(uint32_t off) { return (uint16_t)(CAL_REC[off] | CAL_REC[off + 1] << 8); }
 static int16_t rec_s16(uint32_t off) { return (int16_t)rec16(off); }
@@ -86,6 +91,8 @@ static struct {
     uint8_t d0;
 } cal;
 
+static struct ilv_cal ilv;  // the unit's trims (ilv.h): zero = stock's registers
+static uint8_t unit_tag[3];  // names this unit, from its calibration record: trims made on another are refused
 static unsigned tb = TB_BOOT, tb_applied = TB_BOOT;
 static bool running, ch2_applied;
 static struct {  // attenuator relays: reg 0x2A as written, and the pulse that switches them
@@ -141,12 +148,33 @@ static struct chan *chan_of(int ch) { return ch == 2 ? &ch2 : &ch1; }
 static uint16_t trim(uint8_t range) { return cal.ok ? rec16(REC_TRIM_CH1 + 2U * range) : fb_trim[range]; }
 static uint16_t trim_ch2(uint8_t range) { return cal.ok ? rec16(REC_TRIM_CH2 + 2U * range) : fb_trim_ch2[range]; }
 
-// Linear between the record's DAC values at -75 and +75 counts; truncation as stock (matches every logged value)
+static const struct ilv_trim *ilv_now(void) { return &ilv.r[ch1.range < ILV_RANGES ? ch1.range : ILV_RANGES - 1]; }
+// Reg D0 as stock's: the record's phase byte, signed and kept within +-64 (the factory menu's limit), plus the trim
+static uint16_t d0_value(void) {
+    if (!ilv.d0) return cal.d0;  // as stock wrote it, whatever the byte
+    int v = (int8_t)cal.d0 + ilv.d0;
+    return (uint8_t)(v > 64 ? 64 : v < -64 ? -64 : v);
+}
+
+// Linear between the record's DAC values at -75 and +75 counts; truncation as stock (matches every logged value).
+// The unit's zero trim (Self calibration) is added last: zero = stock's value.
 static uint16_t pos_dac(int ch, const struct chan *c) {
-    if (!cal.ok) return ch == 1 ? fb_pos_ch1[c->range] : FB_POS_CH2;
+    int32_t zero = ilv.r[c->range < ILV_RANGES ? c->range : ILV_RANGES - 1].zero[ch - 1];
+    if (!cal.ok) return (uint16_t)((ch == 1 ? fb_pos_ch1[c->range] : FB_POS_CH2) + zero);
     int32_t a = rec16((ch == 1 ? REC_POS_A_CH1 : REC_POS_A_CH2) + 2U * c->range);
     int32_t b = rec16((ch == 1 ? REC_POS_B_CH1 : REC_POS_B_CH2) + 2U * c->range);
-    return (uint16_t)(a + (c->pos + 3 * COUNTS_PER_DIV) * (b - a) / (6 * COUNTS_PER_DIV));
+    return (uint16_t)(a + (c->pos + 3 * COUNTS_PER_DIV) * (b - a) / (6 * COUNTS_PER_DIV) + zero);
+}
+
+// Position DAC units per count of the channel's range (the record's two points; this unit's values when it is
+// implausible): how far a zero trim moves the trace
+static const float fb_dac_per_count[RANGE_COUNT] = {1.86f, 3.71f, 9.28f, 18.45f, 36.67f, 1.87f, 3.71f, 7.44f, 18.55f, 37.61f};
+float scope_dac_per_count(int ch, int range) {
+    if (range < 0 || range >= RANGE_COUNT) return 0;
+    if (!cal.ok) return fb_dac_per_count[range];
+    int32_t a = rec16((ch == 1 ? REC_POS_A_CH1 : REC_POS_A_CH2) + 2U * (unsigned)range);
+    int32_t b = rec16((ch == 1 ? REC_POS_B_CH1 : REC_POS_B_CH2) + 2U * (unsigned)range);
+    return (float)(a - b) / (6 * COUNTS_PER_DIV);
 }
 
 // 0x29: DC (1) per channel; with one channel on, CH2's field carries CH1's code and 0x38 CH1's position
@@ -160,7 +188,7 @@ static void fe_link(void) {
 static void fe_trim(void) {
     uint16_t t = trim(ch1.range);
     wr(0x59, t);
-    wr(0x5A, two() ? trim_ch2(ch2.range) : (uint16_t)(t + cal.trim_half));
+    wr(0x5A, two() ? trim_ch2(ch2.range) : (uint16_t)(t + cal.trim_half + ilv_now()->d5a));
 }
 
 static uint16_t gain_code(void) {
@@ -205,7 +233,7 @@ static void fe_interleave(void) {
     if (!two()) {
         int32_t p = ch1.pos + 3 * COUNTS_PER_DIV;
         if (p < 0) p = -p;
-        off = cal.il_a + (p * (cal.il_b - cal.il_a) / 2) / (3 * COUNTS_PER_DIV);
+        off = cal.il_a + (p * (cal.il_b - cal.il_a) / 2) / (3 * COUNTS_PER_DIV) + ilv_now()->db3;
         int32_t hi = 127 - off > 127 ? 127 : 127 - off;
         int32_t lo = -127 - off < -127 ? -127 : -127 - off;
         m = hi < -lo ? hi : -lo;
@@ -399,7 +427,19 @@ static void hoff_commit(void) {
     }
 }
 
+// FNV-1a over the record, 24 bits, never 0 (0 means untagged)
+static void compute_unit_tag(void) {
+    uint32_t h = 2166136261U;
+    for (uint32_t i = 0; i < CAL_REC_LEN; i++) h = (h ^ CAL_REC[i]) * 16777619U;
+    h = (h ^ h >> 24) & 0xFFFFFFU;
+    if (!h) h = 1;
+    unit_tag[0] = (uint8_t)h;
+    unit_tag[1] = (uint8_t)(h >> 8);
+    unit_tag[2] = (uint8_t)(h >> 16);
+}
+
 void scope_init(void) {
+    compute_unit_tag();
     unsigned bad = cal_check(CAL_REC);
     cal.ok = !(bad & CAL_BAD_FRONT);
     cal.tdelay_ok = !(bad & CAL_BAD_TDELAY);
@@ -431,7 +471,7 @@ void scope_init(void) {
     wr(0x27, chan_mask());
     fe_link();
     wr(0x2D, 0);  // run
-    wr(0xD0, cal.d0);
+    wr(0xD0, d0_value());
     wait_ms(2);
     wr(0xD1, 1);
     setup_with(1);  // stock's boot setups keep the trace layer off; its loop turns it on below
@@ -457,7 +497,7 @@ void scope_init(void) {
 
 // Stock's loop, every pass (08045528, emu-idle.log): period comparator D6/D7 (CH1), D8/D9 (CH2) from max/min,
 // F2/F3 from E8/F1. Bypasses the trace, as the readout does. Without them a sine's noise counted as periods.
-static void meas_levels(int16_t max, int16_t min, int k) {
+static HOT void meas_levels(int16_t max, int16_t min, int k) {
     int16_t up, lo;
     cal_period_levels(max, min, &up, &lo);
     fpga_write((uint8_t)(0xD6 + 2 * k), (uint16_t)up);
@@ -467,7 +507,7 @@ static void meas_levels(int16_t max, int16_t min, int k) {
 
 // Stock's 08021584: Auto shows TRIG or AUTo; Normal TRIG or READy, trace layer on at the first trigger;
 // Single READy until the FPGA stops (0x3E = 1, likely), then STOP with the captured trace shown.
-void scope_poll(void) {
+HOT void scope_poll(void) {
     scope_relay_poll();
     uint16_t s = fpga_read(0x3E), t = fpga_read(0x3C);
     info.r3e = s;
@@ -683,6 +723,42 @@ bool scope_set_pos(int ch, int counts) {
     return true;
 }
 
+const struct ilv_cal *scope_ilv(void) { return &ilv; }
+
+uint32_t scope_unit_tag(void) { return (uint32_t)unit_tag[0] | (uint32_t)unit_tag[1] << 8 | (uint32_t)unit_tag[2] << 16; }
+
+// Trims carrying another unit's tag; untagged ones (set by hand before the tag existed) and all-zero ones pass
+bool scope_ilv_foreign(const struct ilv_cal *c) {
+    return !ilv_is_zero(c) && (c->unit[0] | c->unit[1] | c->unit[2]) && memcmp(c->unit, unit_tag, sizeof unit_tag) != 0;
+}
+
+// The trims reach the FPGA through the registers stock writes them to: 5A and B3 again for CH1's range (no relay,
+// no attenuator), D0 with its strobe when it moved. A bad record is refused.
+bool scope_set_ilv(const struct ilv_cal *c) {
+    if (!ilv_valid(c) || scope_ilv_foreign(c)) return false;
+    bool d0_moved = c->d0 != ilv.d0;
+    bool zero_moved[2];
+    for (int k = 0; k < 2; k++) {
+        const struct chan *ch = chan_of(k + 1);
+        unsigned r = ch->range < ILV_RANGES ? ch->range : ILV_RANGES - 1;
+        zero_moved[k] = c->r[r].zero[k] != ilv.r[r].zero[k];
+    }
+    ilv = *c;
+    memcpy(ilv.unit, unit_tag, sizeof ilv.unit);  // trims in use are this unit's; none set, no tag
+    if (ilv_is_zero(&ilv)) memset(ilv.unit, 0, sizeof ilv.unit);
+    if (d0_moved) {
+        wr(0xD0, d0_value());
+        wait_ms(2);
+        wr(0xD1, 1);
+    }
+    fe_trim();
+    if (zero_moved[0]) fe_pos(1, false);  // the position DAC takes the zero trim (and rewrites B2-B7, unchanged)
+    if (zero_moved[1]) fe_pos(2, false);
+    fe_interleave();
+    log_printf("interleave trims: %s b3 %d 5a %d, d0 %d", ranges[ch1.range].name, ilv_now()->db3, ilv_now()->d5a, ilv.d0);
+    return true;
+}
+
 void scope_trigger(struct scope_trigger *t) {
     struct chan *c = chan_of(trig.source);
     t->source = trig.source;
@@ -696,8 +772,58 @@ void scope_trigger(struct scope_trigger *t) {
 #define SCR_FREQ_LAST_TB 8U  // 2 us/div: the screen holds a measurable period only up to about 3 MHz there
 static double screen_hz(int ch, int max, int min);
 
+// The period counter's (periods, span): the reads of the last second at these settings, and enough of them (3) to
+// take the group that agrees (ctrfilter.h). The pair flickers at fast timebases; a few ms apart the reads differ.
+#define CTR_AGE_MS 1000U
+#define CTR_MIN_READS 3U
+#define CTR_GAP_MS 2U
+static struct {
+    int16_t per[CTR_HIST], span[CTR_HIST];
+    uint32_t at[CTR_HIST], key;
+    unsigned n;
+} ctr[2];
+
+static HOT void ctr_push(int k, uint32_t now, int16_t per, int16_t span) {
+    if (ctr[k].n == CTR_HIST) {
+        for (unsigned i = 1; i < CTR_HIST; i++) {
+            ctr[k].per[i - 1] = ctr[k].per[i];
+            ctr[k].span[i - 1] = ctr[k].span[i];
+            ctr[k].at[i - 1] = ctr[k].at[i];
+        }
+        ctr[k].n--;
+    }
+    unsigned i = ctr[k].n++;
+    ctr[k].per[i] = per;
+    ctr[k].span[i] = span;
+    ctr[k].at[i] = now;
+}
+
+static HOT void ctr_read(int k, const struct chan *c, int16_t *per, int16_t *span) {
+    uint32_t now = board_millis();
+    uint32_t key = tb_applied | (uint32_t)c->range << 8 | (uint32_t)running << 16 | (uint32_t)two() << 17;
+    unsigned keep = 0;  // forget what is old, or taken at other settings
+    for (unsigned i = 0; i < ctr[k].n; i++) {
+        if (ctr[k].key == key && now - ctr[k].at[i] <= CTR_AGE_MS) {
+            ctr[k].per[keep] = ctr[k].per[i];
+            ctr[k].span[keep] = ctr[k].span[i];
+            ctr[k].at[keep++] = ctr[k].at[i];
+        }
+    }
+    ctr[k].n = keep;
+    ctr[k].key = key;
+    for (;;) {
+        ctr_push(k, now, (int16_t)fpga_read((uint8_t)(0xD4 + k)), (int16_t)fpga_read((uint8_t)(0xDE + k)));
+        if (ctr[k].n >= CTR_MIN_READS) break;
+        wait_ms(CTR_GAP_MS);
+        now = board_millis();
+    }
+    unsigned best = ctr_pick(ctr[k].per, ctr[k].span, ctr[k].n);
+    *per = ctr[k].per[best];
+    *span = ctr[k].span[best];
+}
+
 // Reads only; stock reads the same registers for :MEASurement (0803885C), the scaling is oscfmt.c's
-void scope_measure(int ch, struct scope_meas *m) {
+HOT void scope_measure(int ch, struct scope_meas *m) {
     const struct chan *c = chan_of(ch);
     int k = ch == 2 ? 1 : 0;
     struct acq a;
@@ -708,8 +834,7 @@ void scope_measure(int ch, struct scope_meas *m) {
     m->vamp = fpga_read((uint8_t)(0xB0 + k));
     m->avg_sum = (int32_t)rd32((uint8_t)(0x68 + 2 * k));
     m->rms_sum = (int32_t)rd32((uint8_t)(0xF4 + 2 * k));
-    m->periods = (int16_t)fpga_read((uint8_t)(0xD4 + k));
-    m->span = (int16_t)fpga_read((uint8_t)(0xDE + k));
+    ctr_read(k, c, &m->periods, &m->span);
     uint8_t w = ch == 2 ? 0xE9 : 0xE0;  // sum, count pairs: PWID, NWID, RTime, FTime
     m->pw_sum = (int16_t)fpga_read(w);
     m->pw_n = (int16_t)fpga_read((uint8_t)(w + 1));
@@ -728,7 +853,7 @@ void scope_measure(int ch, struct scope_meas *m) {
 }
 
 // Stock's readout handshake (fpga-registers.md, "Screen points"); its writes bypass the trace, which keeps setups
-static bool readout_begin(int ch, uint8_t *src) {
+static HOT bool readout_begin(int ch, uint8_t *src) {
     *src = ch == 2 ? 0x4C : 0x4B;
     fpga_write(0x3A, 1);
     if (!running) fpga_write(0x11, 1);  // stopped: the FPGA resamples the stored record
@@ -750,7 +875,7 @@ static bool readout_begin(int ch, uint8_t *src) {
 
 // At 100 ns/div and faster the FPGA gives 300 values, one per column, and the other 300 reads repeat them
 // (2026-11-30): sent as (v, v) pairs the reply covers the screen once, as at every other timebase.
-int scope_read_screen(int ch, int8_t *dst, unsigned n) {
+HOT int scope_read_screen(int ch, int8_t *dst, unsigned n) {
     uint8_t src;
     if (!readout_begin(ch, &src)) return -1;
     struct acq a;
@@ -767,7 +892,7 @@ int scope_read_screen(int ch, int8_t *dst, unsigned n) {
 
 // The signal's frequency from the period the screen shows, 0 if it shows no period (screenfreq.h). Streams the
 // readout, so it needs no buffer.
-static double screen_hz(int ch, int max, int min) {
+static HOT double screen_hz(int ch, int max, int min) {
     struct sf f;
     sf_init(&f, max, min);
     uint8_t src;

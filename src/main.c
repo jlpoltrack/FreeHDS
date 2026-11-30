@@ -26,7 +26,11 @@
 #include "scope.h"
 #include "scope_ui.h"
 #include "scpi.h"
+#include "selfcal.h"
+#include "selfcal_hw.h"
+#include "selfcal_scpi.h"
 #include "settings.h"
+#include "tcmeter.h"
 #include "uart_scpi.h"
 #include "usb.h"
 
@@ -166,6 +170,7 @@ static void usb_start(void) {
     osc_scpi_register(VERSION);
     meter_scpi_register();
     debug_scpi_register(&status, sizeof status, &status.inject_key);  // :KEY, :DEBug:*
+    selfcal_scpi_register();  // :SYSTem:TRIM:*
     SCPI_REGISTER(loader_cmd);
     loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
     log_printf("usb %s, serial %s", usb_init() ? "started" : "NOT started (clock check)", usb_serial());
@@ -207,6 +212,7 @@ static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint
 // Every way off ends here: the last frame, a pending settings change written, then the power hold released
 static void power_off(const char *why, const char *title) {
     log_printf("power off: %s", why);  // only read if a poll lands before the rail drops
+    selfcal_cancel();  // else the settings written below would be its temporary ones
     power_ui_final(title);
     settings_flush();
     board_power_off();
@@ -245,6 +251,7 @@ int main(void) {
     log_printf("lcd up");
     scope_init();  // the scope's setup at every boot, as stock's (boot_check); running in Auto
     gen_init();
+    selfcal_hw_init();
     uint32_t n;
     status.trace_addr = (uint32_t)(uintptr_t)scope_trace(&n);
     status.trace_count = n;
@@ -271,6 +278,7 @@ int main(void) {
         }
         if ((loader_requested && !usb_tx_busy()) || (uart_loader_requested && !uart_scpi_busy())) {
             log_printf("into the loader (%s)", loader_requested ? "USB" : "UART");
+            selfcal_cancel();  // its settings and trims back (it may have the generator on)
             if (gen_is_on()) gen_output(false);  // the loader drives nothing: leave the output off
             scope_relay_release();  // nor the relay pulse (400 ms at most) held on
             handoff_jump(STAGE0_BASE, loader_requested ? MAILBOX_LOADER : MAILBOX_LOADER_UART);
@@ -281,6 +289,7 @@ int main(void) {
         battery_poll(now);
         status.battery_raw = battery_raw();
         status.battery_mv = battery_mv();
+        tcmeter_set_mcu(battery_temp_counts(), now);  // the thermocouple mode's cold junction
         modes_poll(now);  // U15, the scope's status reads and the run light
 
         uint16_t code = keys_code();
@@ -321,7 +330,7 @@ int main(void) {
         if (power_ui_poll(key && power_armed, now, POWER_OFF_MS)) power_off("power key", "Powering off");
 
         // Auto-off waits while a host has configured USB or the generator drives its output
-        enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on());
+        enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on() || selfcal_active());
         if (pe == PM_BATTERY_WARN) modes_toast("Battery low", now);
         else if (pe == PM_AUTO_OFF) power_off("auto off", "Powering off");
         else if (pe == PM_BATTERY_OFF) power_off("battery low", "Battery low");
@@ -329,7 +338,7 @@ int main(void) {
         // A flash write stalls the CPU (an erase up to 800 ms): not while a key is down, a reply goes out
         // or the power box is up
         bool quiet = code == KEYS_IDLE && !key && !usb_tx_busy() && !uart_scpi_busy() && !power_ui_shown() && !loader_requested &&
-                     !uart_loader_requested;
+                     !uart_loader_requested && !selfcal_active();  // its temporary settings are never stored
         settings_poll(now, quiet);
         loader_mgr_poll(now, quiet, battery_mv(), usb_configured());  // keeps the loader slots current
         board_idle();  // USB, USART0 and the 1 ms tick wake it

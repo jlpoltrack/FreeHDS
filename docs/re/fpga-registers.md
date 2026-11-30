@@ -67,7 +67,8 @@ the four write accessors, about 50 ms per hit, watchdog frozen while halted. In 
    record length and the display window, then `0x10` = 1. Run/stop is `0x2D`; the status comes from `0x3E`
    (stopped) and `0x3C` (triggered). No trigger position is read back: the MCU sets it (pre-trigger count).
 4. **Sample clock 125 MHz** (rate = 125 MS/s / divider in `0x12`/`0x13`); `0x14` = 2 selects 250 MS/s, used only
-   with one channel on (*likely* both halves of the MXT2088 interleaved on one input). The generator is a DDS
+   with one channel on (both halves of the MXT2088 interleaved on one input: `B3` offset, `5A` trim and `D0` clock phase are
+   the per-unit corrections; what is left is in [internals.md](../internals.md#interleave-correction)). The generator is a DDS
    on the same 125 MHz: 48-bit phase step, 8192-entry 14-bit table.
 5. **Calibration comes from RAM `20001E30`** (the 0x674-byte TXT record). `1:/system/table.bin` (0x83C bytes) is
    the settings block (`20001C70`, 0x1C0 bytes), then a copy of that record, then a checksum; it lands in RAM
@@ -138,7 +139,7 @@ Direction is from the MCU. Values in backticks are hexadecimal, plain numbers de
 | `2C` | `6E` | W | 16 | XY display: 0 off, 1 on | `080244AE`; `:HORizontal:XY` | E |
 | `2D` | `13` | W | 16 | 1 = stop, 0 = run | `0803F6D0`; `:RUNNing`, Run/Stop key | E |
 | `60`, `61` | `3C`, `3D` | W | 16 | First and last display column: 0 and `0x12B` (299) | `08041526`, `08041536` | E value, *likely* meaning |
-| `D0` | `9D` | W | 16 | Calibration byte (record +0x1EA, `0x12` on this unit), written only when a model check fails (it does here), then `D1`. *Likely* the phase between the two ADC clocks for interleaving | `08027C18`, `080277F8` | E value, *likely* meaning |
+| `D0` | `9D` | W | 16 | Calibration byte (record +0x1EA, `0x12` on this unit), written only when a model check fails (it does here), then `D1`. The factory menu's "clock phase" item (`08011C10`, key handler `0802FC7E`) changes it as a signed byte clamped to +-64 and writes it with `D1` after 2 ms: the phase between the two ADC clocks for interleaving, set per unit | `08027C18`, `080277F8` | E value, *likely* meaning |
 | `D1` | `9E` | W | 16 | 1 = strobe for `D0` (2 ms after it) | `08027C2A` and six more | E |
 
 Timebase table, 8K depth, CH1 only, from `fpgasweep.py --group timebase` (E); decimal except the `1C` column:
@@ -175,7 +176,7 @@ With both channels on, 250 MS/s is not used: 1 us/div gives `14` = 1, `1E` = 5, 
 | `59`, `5A` | `0C`, `0E` | W | 16 | Per-range trim (values near `0x3B0`), used as stored in the calibration record (+0x280 for `59`, +0x2A0 for `5A`). Two channels: `59` follows CH1's range, `5A` CH2's. One channel: both follow that channel's range (`5A` = `59` − `0xF` here), one per ADC half. *Likely* a gain or balance DAC | `0801E4C8` | E, calibration |
 | `50`, `51` | `03`, `04` | W | 16 | Vertical position DAC, CH1 and CH2 (`0x3AA3`, `0x3E7B` at these settings); +1 div lowers it by `0x5D` at 1 V/div. Zero and gain from the record (+0x200 … +0x27F); a slow correction (`08016318`) can rewrite it from the main loop | `08023338`; `:CHn:OFFSet` | E, calibration |
 | `37`, `38` | `30`, `31` | W | 16 | Channel position told to the FPGA, in counts (25/div, clamped ±127), CH1 and CH2; with one channel on both carry that channel's | `08012714` | E |
-| `B2`, `B3` | `05`, `06` | W | 16 | Offset correction for the first and second ADC half. Both 0 with two channels; with CH1 alone `B3` = −9, with CH2 alone `B2` = +9 (record +0x4B0/+0x4B8, scaled by position): the interleave mismatch | `08023338` | E value, *likely* meaning |
+| `B2`, `B3` | `05`, `06` | W | 16 | Offset correction for the first and second ADC half. Both 0 with two channels; with CH1 alone `B3` = −9, with CH2 alone `B2` = +9 (record +0x4B0/+0x4B8, scaled by position): the interleave mismatch. Static (`08023338`): CH1 alone `B3` = a + (\|pos + 75\| x (b - a) / 2) / 75 with a, b the record words +0x4B0 and +0x4B8 (-9 and -9 here), `B2` = 0, clips `B4`-`B7` = +-(127 - \|B3\|); CH2 alone the mirror (`B2` = -value); two channels all 0 and +-127. A function of position only, not of V/div | `08023338` | E value, *likely* meaning |
 | `B4`, `B5` | `07`, `08` | W | 16 | Upper clip limits (`0x7F` with two channels, `0x76` with one) | `08023338` | E value, *likely* meaning |
 | `B6`, `B7` | `09`, `0A` | W | 16 | Lower clip limits (`FF81`, `FF8A`) | `08023338` | E value, *likely* meaning |
 | `AE`, `7F` | `7C`, `7D` | W | 16 | Both 1 on a V/div change (right after the trims, 100 ms wait, then `2A` and `58`), back to 0 from the main loop 400 ms after those (501 ms in all, emulated at every range and both channels); `AE` alone, 50 ms wait, in the coupling path (`08015E1C` mode 1; not emulated). *Likely* relay coil drive for latching relays: our firmware pulses them as stock does, when `2A` changes | `08015E1C` (modes 0, 1, 2), `080235C8` | E value, *likely* meaning |
@@ -597,7 +598,7 @@ reads the UI shows "Vpp=0.000mV", so the measurement paths ran only as far as th
 | ~~Is pixel value 0 the key colour?~~ **Settled 2026-11-29: yes.** Does `03` bit 1 switch the trace layer? | Toggle `03` between 1 and 3 under a test frame |
 | What do `10` and `11` need beforehand (order, delays)? Stock writes them last, with no delay | SWD breakpoint log on `080153EE`/`080153FA` (watchdog frozen) while changing the timebase: compare with `emu-boot.log` |
 | `22`/`23`, `24` units | Shift them by hand on a stopped edge and watch the trace move |
-| `14` = 2: interleaved single channel? What happens with two channels on? | Capture a 10 MHz sine at 1 us/div with one and two channels; look for the interleave spur with `B2`/`B3` changed |
+| ~~`14` = 2: interleaved single channel?~~ **Yes** (125 MHz line, -44 dB, in the 250 MS/s deep record, 2026-11-30). Sensitivity of `B3`, `5A` and `D0`, which half is odd or even in the record | Tools-Bench `ilvcheck.py` with `:DEBug:ILV` steps |
 | `59`/`5A`: gain or balance? `AE`/`7F`: relay drive? | Scope the front end, or step `59` while reading a DC level |
 | `D0`/`D1`, `F8`, `30`, `76`, `8C`-`8E`, `E8`/`F1`/`F2`/`F3`, `70`/`71` | SWD log during the matching menu action (trigger 50%, autoset, generator modulation if any) |
 | `FC` target (LCD driver?) | Skip the list in our firmware and look at the picture; or trace the FPGA balls with the DS300 map |

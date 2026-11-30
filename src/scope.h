@@ -6,6 +6,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "ilv.h"
+
 enum scope_state { SCOPE_STOP, SCOPE_AUTO, SCOPE_TRIG, SCOPE_READY };
 enum scope_sweep { SCOPE_SWEEP_AUTO, SCOPE_SWEEP_NORMAL, SCOPE_SWEEP_SINGLE };
 
@@ -119,6 +121,16 @@ int scope_trigger_mv(void);  // at the probe tip, whole mV
 const char *scope_state_name(enum scope_state s);
 // The first 256 register writes scope.c made, (reg << 16) | value, in order, for reading over SWD
 const volatile uint32_t *scope_trace(uint32_t *count);
+
+// Interleave trims of the 250 MS/s mode (ilv.h, docs/internals.md "Interleave correction"): the unit's residuals
+// after stock's own B3/5A/D0 values. Set rewrites 5A and B3 for CH1's range, the position DACs when the zero trim of a channel's range changed,
+// and D0 when it changed; false if invalid.
+const struct ilv_cal *scope_ilv(void);
+bool scope_set_ilv(const struct ilv_cal *c);  // also false for trims tagged with another unit
+bool scope_ilv_foreign(const struct ilv_cal *c);  // tagged with another unit: not to be applied (settings.c)
+uint32_t scope_unit_tag(void);  // this unit's 24-bit tag from its calibration record (the trims in use carry it)
+// Position DAC units a count is worth at CH1's or CH2's range (regs 50/51; for Self calibration's zero trims)
+float scope_dac_per_count(int ch, int range);
 
 // For deepread.c and the decoders: the record and the screen's window into it
 struct scope_window {

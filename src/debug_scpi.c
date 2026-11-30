@@ -7,6 +7,7 @@
 #include "deepread.h"
 #include "fpga.h"
 #include "gen.h"
+#include "ilv.h"
 #include "keyev.h"
 #include "log.h"
 #include "meterfmt.h"
@@ -234,6 +235,63 @@ static int q_gen_freq(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// --- :DEBug:ILV <range>,<db3>,<d5a>: the interleave trims (ilv.h) of CH1 range 0-9 (10 mV-10 V),
+// :DEBug:ILV:D0 <n>, :DEBug:ILV:CLEar. Applied at once, kept with the settings.
+
+static int ilv_set(const struct ilv_cal *c) {
+    log_printf("debug: interleave trims set over the link");
+    return scope_set_ilv(c) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+}
+
+static int s_ilv(const scpi_req_t *req) {
+    const char *p = req->params;
+    char tok[16];
+    long v[3];
+    for (unsigned i = 0; i < 3; i++) {
+        if (!scpi_param_next(&p, tok, sizeof tok) || !scpi_param_long(tok, &v[i])) return SCPI_ERR_MISSING_PARAM;
+    }
+    if (v[0] < 0 || v[0] >= ILV_RANGES || v[1] < -127 || v[1] > 127 || v[2] < -127 || v[2] > 127) {
+        return SCPI_ERR_ILLEGAL_VALUE;
+    }
+    struct ilv_cal c = *scope_ilv();
+    c.r[v[0]].db3 = (int8_t)v[1];
+    c.r[v[0]].d5a = (int8_t)v[2];
+    return ilv_set(&c);
+}
+
+static int q_ilv(const scpi_req_t *req, scpi_out_t *out) {
+    long r;
+    if (!scpi_param_long(req->params, &r)) return SCPI_ERR_MISSING_PARAM;
+    if (r < 0 || r >= ILV_RANGES) return SCPI_ERR_ILLEGAL_VALUE;
+    const struct ilv_trim *t = &scope_ilv()->r[r];
+    scpi_out_int(out, t->db3);
+    scpi_out_str(out, ",");
+    scpi_out_int(out, t->d5a);
+    return SCPI_OK;
+}
+
+static int s_ilv_d0(const scpi_req_t *req) {
+    long d;
+    if (!scpi_param_long(req->params, &d)) return SCPI_ERR_MISSING_PARAM;
+    if (d < -127 || d > 127) return SCPI_ERR_ILLEGAL_VALUE;
+    struct ilv_cal c = *scope_ilv();
+    c.d0 = (int8_t)d;
+    return ilv_set(&c);
+}
+
+static int q_ilv_d0(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, scope_ilv()->d0);
+    return SCPI_OK;
+}
+
+static int s_ilv_clear(const scpi_req_t *req) {
+    (void)req;
+    struct ilv_cal c;
+    memset(&c, 0, sizeof c);
+    return ilv_set(&c);
+}
+
 static const scpi_cmd_t cmds[] = {
     {":KEY", s_key, NULL, NULL},
     {":SYSTem:KEY", s_key, NULL, NULL},
@@ -243,6 +301,9 @@ static const scpi_cmd_t cmds[] = {
     {":DEBug:FPGA", s_fpga, q_fpga, NULL},
     {":DEBug:WINDow", NULL, q_window, NULL},
     {":DEBug:GEN:FREQuency", s_gen_freq, q_gen_freq, NULL},
+    {":DEBug:ILV:D0", s_ilv_d0, q_ilv_d0, NULL},
+    {":DEBug:ILV:CLEar", s_ilv_clear, NULL, NULL},
+    {":DEBug:ILV", s_ilv, q_ilv, NULL},
 };
 
 void debug_scpi_register(const volatile void *status, size_t len, volatile uint32_t *inject_key) {

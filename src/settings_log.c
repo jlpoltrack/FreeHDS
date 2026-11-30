@@ -63,6 +63,48 @@ bool slog_read(const struct slog_flash *f, uint16_t version, void *out, uint16_t
     return true;
 }
 
+uint16_t slog_newest_len(const struct slog_flash *f, uint16_t version) {
+    struct scan s;
+    scan(f, &s);
+    if (s.best < 0) return 0;
+    const uint8_t *r = f->mem + (uint32_t)s.best * f->page + s.best_off;
+    return (r[8] | r[9] << 8) == version ? (uint16_t)(r[10] | r[11] << 8) : 0;
+}
+
+bool slog_read_any(const struct slog_flash *f, uint16_t version, void *out, uint16_t cap, uint16_t *len) {
+    struct scan s;
+    scan(f, &s);
+    if (s.best < 0) return false;
+    const uint8_t *r = f->mem + (uint32_t)s.best * f->page + s.best_off;
+    uint16_t n = (uint16_t)(r[10] | r[11] << 8);
+    if ((r[8] | r[9] << 8) != version) return false;
+    memcpy(out, r + SLOG_HEADER, n < cap ? n : cap);
+    *len = n;
+    return true;
+}
+
+int slog_merge(void *dst, const void *defaults, uint16_t total, const struct slog_block *blocks, int n, const void *rec,
+               uint16_t len) {
+    uint8_t *d = dst;
+    const uint8_t *r = rec;
+    memcpy(d, defaults, total);
+    int taken = 0;
+    uint16_t start = 0;
+    for (int i = 0; i < n; i++) {
+        uint16_t end = blocks[i].end;
+        if (end > len || end > total) break;  // a block is taken whole or not at all
+        memcpy(d + start, r + start, (size_t)(end - start));
+        if (blocks[i].valid && !blocks[i].valid(d + start)) {
+            if (i == 0) return -1;
+            memcpy(d + start, (const uint8_t *)defaults + start, (size_t)(end - start));
+        } else {
+            taken++;
+        }
+        start = end;
+    }
+    return taken ? taken : -1;
+}
+
 bool slog_write_erases(const struct slog_flash *f, uint16_t len) {
     struct scan s;
     scan(f, &s);

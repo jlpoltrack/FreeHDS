@@ -39,6 +39,21 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
    Hz/kHz/MHz prefixes and the readings. Stock's `02` (U15 relative, byte 7 bit 6) could be tried on DC V.
 10. **Charging bolt on the real screen:** the 5x5 white bolt over the battery icon (drawn only while PB0 is low) is
     small; judge it by eye and say if it needs a bigger or different mark.
+11. **Thermocouple mode and the MCU sensor** (built 2026-11-30, host-tested only): after a power cycle, `:DEBug:TEMP?`
+    must answer about `<room degC>,1800` (counts near 1800 at 25 degC; a reading of 0 or 4095, or one equal to ch13's
+    count, means IDATA2 is not the third rank or the sensor is off: `battery_init`'s `ADC0_ISQ` = `0x2835E0`) and the
+    battery percentage must read as before. Set `:DEBug:TEMP:OFFSet` against another thermometer. Then a type K
+    thermocouple in V/COM (polarity both ways), F1 to `°C`: room temperature within the sensor's offset, a warm
+    finger on the tip rises (about 0.25 degC a count); an unplugged thermocouple reads about 0.1 mV (not detectable); a mV source (the 6632B through a
+    divider) at 4.10 mV with a fixed 25.0 junction should read 100.1 degC on K; the offset of U15's DC mV
+    (0.12 mV with open leads: shorted leads would show the real zero, and a zero setting is not built); high
+    resolution against a slow warm-up (does the 3 s filter show 0.01 degC changes, and does the latched junction keep
+    the trend flat while the board warms). Not done: VREFINT (ch17) to correct the sensor for VDDA, a thermocouple
+    zero (shorted leads), type N/R/S/B. °F is built (Right key, `:DMM:TEMPerature:UNIT`): check its screen and the REL delta (x1.8).
+12. **Flash zones** (built 2026-11-30 from the manual, `internals.md` "Flash speed"; not measured): after a power cycle the
+    log's `ui: draw N us` should be lower than before (6.5-8.8 ms in the earlier logs; `flush` stays 3.2 ms), and
+    `status.loops` per second no worse. Optional: set `0x4002103C` bit 7 over SWD (`CEE`, untested, undocumented; read
+    first, write only that bit) and compare `ui: draw` after a re-boot of the screen; clear it again if anything looks off.
 
 ## Open, without the owner (Gen Out on CH1, USB, SWD)
 
@@ -47,6 +62,28 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
 - **Decode:** a frame starting under the tag is not shown; a decode that holds a frozen display and refreshes it (about
   2 Hz), if boxes are wanted while running (`internals.md`, "Deep read and decode alignment"); timebases under 200 ns
   in the deep read.
+- **Interleave trims:** the 5A trims are in (`ilv.c`, `:DEBug:ILV`, [internals.md](internals.md#interleave-correction)); this
+  unit's 10 mV-1 V are set by hand (Tools-Bench `results/interleave.md`), 2 V, 5 V and 10 V are not (2 V has a 2.2 % gain
+  difference, more than the +-24 limit's 1.7 %; 5 V and 10 V have too few counts from our 5 Vpp generator). Self calibration
+  (below) now finds them in the firmware (its 5A trims 12/15/16/16/14/15/13/12 beat the hand values, measured 2026-11-30:
+  the hand +24 at 2 V left 0.53 % where its 12 reaches 0.09 %, and that hand measurement was confounded); a second unit
+  needs it. The offset difference
+  (0.25-0.45 count) and any timing skew are untouched. A CH2-alone mode with its own interleave step is decided against
+  (owner, 2026-11-30: stock can do it, with its own interleave correction on CH2).
+- **Self calibration on the scope** (built 2026-11-30 on a model; hardware runs 1 and 2 the same day found three faults (a 120-byte settings record from the thermocouple branch was not read, a cabled Gen Out was zeroed in, and a quiet input read 12 counts peak-peak from stale records), fixed; run 3 passed: zero step 30 s, all ranges within 0.16 count, 0.09 / 0.21 count verified; image step 22 s, image -64..-82 dB, results in [internals.md](internals.md#self-calibration); a second unit, and the merged build's settings load with the trims intact, are not yet run; user guide "Self calibration",
+  [scpi.md](scpi.md#self-calibration), [internals.md](internals.md#self-calibration)). Test plan, from Tools-Bench `hds25s/`
+  with the venv (`oscm.py` talks SCPI): 1. before: with the open BNCs (generator off) the deep-record mean at 10 ms/div per
+  range and channel at position 0 (`deepcheck.py` or `:DATa:...`); 2. `:SYSTem:TRIM:RUN ZERO` with both inputs open, poll
+  `:SYSTem:TRIM:STATe?` to DONE, `:MESSage?`, `:RESults?`; repeat the means: every range within 0.3-0.5 count, CH1 also at 2
+  us/div (250 MS/s) for the half-offset check; the position moved at the end must be as the user left it; 3. with a signal
+  on CH2 or a battery on CH1 the run must refuse and `:RESults?` stay as it was; 4. Gen Out to CH1 by BNC (and once through
+  the 50 ohm feed-through), `:SYSTem:TRIM:RUN IMAGE`, DONE, compare `5A` with this unit's 13/13/13/12/14/10/8 (24 at 2 V,
+  5 V and 10 V copied, `c`) and the image levels with `ilvcheck.py measure` at 0.2 MHz (-62..-70 dB expected, stock -42..-44);
+  5. no cable: refuses with `no signal` at 10 mV; 6. Back during each step on the screen: settings, generator off and
+  the ranges back; 7. a power cycle: trims kept, trace and trigger unchanged, `:SYSTem:TRIM:UNIT?` the same before and after (the tag is a hash of the calibration record); 8. the time each step takes and the noise
+  (`:RESults?` gives each range's peak-peak) at 10 mV/div with open inputs against the 10-count refusal limit.
+- **Counter filter at 500 ns/div:** `freqrep.py 500ns` with 30 MHz on the new image: it read 12 of 30 outside 3 % before
+  (`ctrfilter.c`); if the bad reads come in runs longer than a second, the filter cannot help.
 - **Measurements:** a 200 mVpp sine at 1 V/div against stock (below the period comparator's 8-count band). At the new
   lowest ranges one count is 0.4 mV, so the 8-count band is 3.2 mVpp: check frequency on a 10 mVpp signal there.
 - **Offset at 0 V input on the lower ranges** (scope, generator off, 1 kHz deep record mean / `:MEASurement:AVERage?`,
@@ -56,7 +93,8 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
   +60 with this unit's record, 360 steps), so the offsets come from the record's position DAC points as stock uses
   them, not from our code: whether stock reads the same on this unit is not known. Check by flashing stock back is
   ruled out, so compare against the owner's memory or a second unit; a per-range offset trim (the ADC's zero) is
-  what stock's own self-calibration would fill, and it must not be run (AGENTS.md).
+  what stock's own self-calibration would fill, and it must not be run (AGENTS.md). Self calibration's zero step now fills
+  it (above).
 - **V/div while stopped and in roll mode:** stock rescales the stored record with `6C`/`6D` (and `6E`/`6F`, `70`/`71`)
   after a V/div change while stopped, and restarts the acquisition 300 ms after one in roll mode (`internals.md`,
   "Vertical ranges"); ours does neither, which a thousandfold step makes visible.

@@ -157,7 +157,7 @@ static void level_key(int key, unsigned rep, char *t, size_t n) {
     long long next = key == KEY_UP ? (k + 1) * step : (v == k * step ? (k - 1) * step : k * step);
     scope_set_trigger_uv(next);
     scope_trigger(&tr);
-    cat(t, n, "Trigger level ", ui_fmt_si_short(buf, (double)tr.level_uv * 1e-6, "V"), 0);
+    cat(t, n, "Trigger level ", ui_fmt_si_short(buf, (float)tr.level_uv / 1e6f, "V"), 0);
 }
 
 static void scale_key(int key, char *t, size_t n) {

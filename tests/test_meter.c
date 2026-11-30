@@ -7,6 +7,7 @@
 #include "meter.h"
 #include "meter_scpi.h"
 #include "scpi.h"
+#include "tcmeter.h"
 
 static int failures, checks;
 
@@ -370,7 +371,7 @@ bool meter_select(enum meter_func f, bool allow_current) {
 }
 bool meter_range_step(void) {
     action("step");
-    return target != METER_DCMV && target != METER_DIODE;
+    return target != METER_DCMV && target != METER_DIODE && target != METER_TEMP;
 }
 bool meter_autorange(void) {
     action("auto");
@@ -398,10 +399,17 @@ bool meter_rel(bool on) { return meterfmt_session_rel(&session, on); }
 void meter_clear_stats(void) { meterfmt_session_clear_stats(&session); }
 enum meter_func meter_target(void) { return target; }
 
+static uint32_t clock_ms;
+
 static void receive(const uint8_t *raw) {
     memcpy(frame, raw, sizeof frame);
     have_frame = true;
-    struct meter_decoded d = dec(raw);
+    struct meter_decoded d = dec(raw), t;
+    if (target == METER_TEMP) {  // as meter.c's update_session
+        if (tcmeter_take_changed()) meterfmt_session_rel(&session, false);
+        if (tcmeter_convert(&d, clock_ms += 1200, &t)) meterfmt_session_feed(&session, &t);
+        return;
+    }
     meterfmt_session_feed(&session, &d);
 }
 
@@ -431,6 +439,89 @@ static const char *run(const char *line) {
         run(line);                                \
         CHECK(scpi_error_pop() == (code));        \
     } while (0)
+
+// Thermocouple mode over SCPI: selection, type, junction, view, readings, and the MCU sensor's debug commands
+static void test_scpi_temp(void) {
+    struct tcmeter_cfg zero;
+    memset(&zero, 0, sizeof zero);
+    tcmeter_set_cfg(&zero);
+    target = METER_DCV;
+    EXPECT_ERR(":DMM:CONFigure TEMPerature", 0);
+    CHECK(target == METER_TEMP);
+    EXPECT(":DMM:CONFigure?", "TEMPerature\n");
+    EXPECT(":DMM?", "TEMPerature\n");
+    EXPECT(":DMM:CONFigure:VOLTage?", "error\n");
+    EXPECT_ERR(":DMM:CONF temp", 0);  // the short form, any case
+    EXPECT(":DMM:TEMPerature:TYPE?", "K\n");
+    EXPECT_ERR(":DMM:TEMPerature:TYPE j", 0);
+    EXPECT(":DMM:TEMP:TYPE?", "J\n");
+    EXPECT_ERR(":DMM:TEMPerature:TYPE N", SCPI_ERR_ILLEGAL_VALUE);
+    EXPECT_ERR(":DMM:TEMPerature:TYPE", SCPI_ERR_MISSING_PARAM);
+    EXPECT_ERR(":DMM:TEMPerature:TYPE K", 0);
+    EXPECT(":DMM:TEMPerature:RESolution?", "NORMal\n");
+    EXPECT(":DMM:TEMPerature:UNIT?", "C\n");
+    EXPECT(":DMM:TEMPerature:CJ:SOURce?", "MCU\n");
+    EXPECT(":DMM:TEMPerature:CJ?", "error\n");  // no sensor reading yet
+
+    // the sensor: counts for 25.00 degC, and the offset that matches it to another meter
+    tcmeter_set_mcu(1799.76, 1000);
+    EXPECT(":DEBug:TEMP?", "25.0,1799.76\n");
+    EXPECT(":DEBug:TEMP:OFFSet?", "0.00\n");
+    EXPECT_ERR(":DEBug:TEMP:OFFSet -1.5", 0);
+    EXPECT(":DEBug:TEMP:OFFSet?", "-1.50\n");
+    EXPECT(":DEBug:TEMP?", "23.5,1799.76\n");
+    EXPECT_ERR(":DEBug:TEMP:OFFSet 51", SCPI_ERR_ILLEGAL_VALUE);
+    EXPECT_ERR(":DEBug:TEMP:OFFSet x", SCPI_ERR_DATA_TYPE);
+    EXPECT_ERR(":DEBug:TEMP:OFFSet", SCPI_ERR_MISSING_PARAM);
+    EXPECT_ERR(":DEBug:TEMP:OFFSet 0", 0);
+    EXPECT(":DMM:TEMPerature:CJ?", "2.5000e+01\n");
+    tcmeter_set_mcu(-1, 1100);
+    EXPECT_ERR(":DEBug:TEMP?", SCPI_ERR_EXEC);
+
+    // readings: 3.10 mV on type K against a fixed 25.0 degC junction is 100.1 degC
+    EXPECT_ERR(":DMM:TEMPerature:CJ:SOURce FIXed", 0);
+    EXPECT(":DMM:TEMPerature:CJ:SOURce?", "FIXed\n");
+    EXPECT_ERR(":DMM:TEMPerature:CJ:FIXed 25", 0);
+    EXPECT(":DMM:TEMPerature:CJ:FIXed?", "2.5000e+01\n");
+    EXPECT_ERR(":DMM:TEMPerature:CJ:FIXed 120", SCPI_ERR_ILLEGAL_VALUE);
+    EXPECT(":DMM:TEMPerature:CJ?", "2.5000e+01\n");
+    static const uint8_t F_TC_310[] = FRAME(0x10, 0x01, 0x36, 0x22, 0x01, 0x20, 0x00);  // 3.10 mV on the 200 mV range
+    static const uint8_t F_TC_OL[] = FRAME(0x10, 0xFF, 0xFF, 0x22, 0x01, 0x20, 0x00);
+    receive(F_TC_310);
+    receive(F_TC_310);
+    EXPECT(":DMM:MEAS?", "1.0010e+02\n");
+    EXPECT(":DMM:STATistics?", "1.0010e+02,1.0010e+02,1.0010e+02,2\n");
+    EXPECT_ERR(":DMM:TEMPerature:CJ:FIXed 30", 0);  // a new junction ends the statistics
+    receive(F_TC_310);
+    EXPECT(":DMM:STATistics?", "1.0501e+02,1.0501e+02,1.0501e+02,1\n");  // 3.10 mV + E(30 degC) = 4.30 mV
+    EXPECT_ERR(":DMM:TEMPerature:RESolution HIGH", 0);
+    EXPECT(":DMM:TEMPerature:RESolution?", "HIGH\n");
+    EXPECT_ERR(":DMM:TEMPerature:RESolution NORM", 0);
+    EXPECT_ERR(":DMM:TEMPerature:RESolution fast", SCPI_ERR_ILLEGAL_VALUE);
+
+    // degF: readings, statistics, the junction and its query follow the unit; the debug sensor stays in degC
+    EXPECT_ERR(":DMM:TEMPerature:UNIT F", 0);
+    EXPECT(":DMM:TEMPerature:UNIT?", "F\n");
+    EXPECT_ERR(":DMM:TEMPerature:UNIT K", SCPI_ERR_ILLEGAL_VALUE);
+    EXPECT_ERR(":DMM:TEMPerature:UNIT", SCPI_ERR_MISSING_PARAM);
+    EXPECT(":DMM:TEMPerature:CJ:FIXed?", "8.6000e+01\n");  // 30 degC
+    EXPECT(":DMM:TEMPerature:CJ?", "8.6000e+01\n");
+    EXPECT_ERR(":DMM:TEMPerature:CJ:FIXed 77", 0);
+    EXPECT(":DMM:TEMPerature:CJ?", "7.7000e+01\n");
+    EXPECT_ERR(":DMM:TEMPerature:CJ:FIXed 213", SCPI_ERR_ILLEGAL_VALUE);  // 100.6 degC
+    receive(F_TC_310);
+    receive(F_TC_310);
+    EXPECT(":DMM:MEAS?", "2.1217e+02\n");  // 100.097 degC
+    EXPECT(":DMM:STATistics?", "2.1217e+02,2.1217e+02,2.1217e+02,2\n");
+    tcmeter_set_mcu(1799.76, 5000);
+    EXPECT(":DEBug:TEMP?", "25.0,1799.76\n");
+    EXPECT_ERR(":DMM:TEMPerature:UNIT C", 0);
+    receive(F_TC_OL);
+    EXPECT(":DMM:MEAS?", "9.9000e+37\n");  // over range: overload as in volts
+    EXPECT(":DMM:RANGE?", "200mV\n");
+    EXPECT_ERR(":DMM:RANGE ON", SCPI_ERR_ILLEGAL_VALUE);  // held on the 200 mV range
+    target = METER_DCV;
+}
 
 static void test_scpi(void) {
     scpi_init("0", "t");
@@ -568,9 +659,23 @@ static void test_scpi(void) {
     EXPECT(":DMM:MEAS?", "1.2000e-04\n");  // mV ranges reply in volts, as stock
     EXPECT(":DMM:RANGE?", "200mV\n");
     EXPECT(":MODe?", "error\n");  // main.c's hooks, not set here
+    test_scpi_temp();
 }
 
 // The trend ring keeps the newest METER_TREND_N points, oldest first from .first
+static void test_temp_func(void) {
+    CHECK_STR(meterfmt_func_name(METER_TEMP), "TEMP");
+    CHECK(meterfmt_func_base(METER_TEMP) == BASE_C && meterfmt_func_fn(METER_TEMP) == 0x1 && meterfmt_func_sub(METER_TEMP) == 0);
+    CHECK(!meterfmt_is_current(METER_TEMP) && !meterfmt_is_volts(METER_TEMP) && !meterfmt_is_ac(METER_TEMP));
+    CHECK(METER_TEMP < METER_FUNC_COUNT);
+    // U15's DC mV frames are DC mV: the thermocouple function is only ever the target, never what a frame decodes to
+    CHECK(meterfmt_frame_func(F_DCMV_012) == METER_DCMV && dec(F_DCMV_012).func == METER_DCMV);
+    CHECK_STR(meterfmt_range_label(METER_TEMP, 0), "200mV");
+    char b[24];
+    meterfmt_eng(b, sizeof b, 21.5, BASE_C);
+    CHECK_STR(b, "21.50 C");
+}
+
 static void test_trend(void) {
     static struct meter_trend t;
     meterfmt_trend_reset(&t);
@@ -588,6 +693,7 @@ int main(void) {
     test_decode();
     test_tables();
     test_freq();
+    test_temp_func();
     test_numbers();
     test_session();
     test_trend();

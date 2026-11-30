@@ -66,10 +66,42 @@ static void fake_feed(void) { feeds++; }
 static const struct lu_flash fl = {mem, fake_erase, fake_program, fake_arm, fake_feed};
 static struct lu_blob blob;
 
+// Slot B's link as a patch on slot A's (the format of loader_update.h), a run at most 255 bytes
+static uint32_t make_patch(uint8_t *out, const uint8_t *a, const uint8_t *b, uint32_t len) {
+    uint32_t n = 0, pos = 0, i = 0;
+    while (i < len) {
+        if (a[i] == b[i]) {
+            i++;
+            continue;
+        }
+        uint32_t s = i;
+        while (i < len && i - s < 255 && a[i] != b[i]) i++;
+        out[n++] = (uint8_t)(s - pos);
+        out[n++] = (uint8_t)((s - pos) >> 8);
+        out[n++] = (uint8_t)(i - s);
+        memcpy(out + n, b + s, i - s);
+        n += i - s;
+        pos = i;
+    }
+    return n;
+}
+
+static bool patched_mode;  // the blob carries B as a patch on A, as the main image does
+static uint8_t patch_buf[3 * SLOT_IMAGE_MAX];
 static void make_blob(uint32_t len, uint32_t version) {
     make_loader(img[0], len, 0, version);
-    make_loader(img[1], len, 1, version);
-    blob = (struct lu_blob){{img[0], img[1]}, {len, len}};
+    if (!patched_mode) {
+        make_loader(img[1], len, 1, version);
+        blob = (struct lu_blob){{img[0], img[1]}, {len, len}, NULL, 0};
+        return;
+    }
+    memcpy(img[1], img[0], len);
+    put32(img[1] + 4, SLOT_BASE(1) + 0x41U);  // the links differ in a few addresses
+    for (uint32_t i = 300; i < len; i += 61 + i % 7) img[1][i] ^= 0xA5;
+    for (uint32_t i = 1000; i < 1400 && i < len; i++) img[1][i] ^= 0x3C;  // a run over 255 bytes, over a chunk edge
+    img[1][len - 1] ^= 1;
+    uint32_t n = make_patch(patch_buf, img[0], img[1], len);
+    blob = (struct lu_blob){{img[0], NULL}, {len, len}, patch_buf, n};
 }
 
 // Flash with slot A at version VA and slot B at VB (0: erased), each image LEN bytes, no main image
@@ -142,6 +174,7 @@ static void plain(void) {
         slots_scan(mem, &s);
         CHECK(s.slot[c->target].valid && s.slot[c->target].version == c->blob_v);
         CHECK(s.slot[c->target].length == len);
+        CHECK(memcmp(mem + (SLOT_BASE(c->target) - STAGE0_BASE), img[c->target], len) == 0);  // the link, byte for byte
         uint32_t was = c->va > c->vb ? c->va : c->vb;
         CHECK(s.active >= 0);
         if (c->blob_v > was) CHECK(s.active == c->target);  // newer than everything: it boots
@@ -171,24 +204,42 @@ static void refusals(void) {
     make_blob(4000, 4);
     memcpy(tmp[0], img[0], 4000);
     memcpy(tmp[1], img[1], 4000);
-    bad = (struct lu_blob){{tmp[0], tmp[1]}, {4000, 4000}};
+    bad = (struct lu_blob){{tmp[0], tmp[1]}, {4000, 4000}, NULL, 0};
     lu_plan(&fl, &bad, &p);
     CHECK(p.status == LU_NEEDED);
-    bad = (struct lu_blob){{tmp[1], tmp[0]}, {4000, 4000}};  // swapped links
+    bad = (struct lu_blob){{tmp[1], tmp[0]}, {4000, 4000}, NULL, 0};  // swapped links
     lu_plan(&fl, &bad, &p);
     CHECK(p.status == LU_BAD_BLOB);
     CHECK(!lu_write(&fl, &bad, &p));
-    bad = (struct lu_blob){{tmp[0], tmp[1]}, {4000, SLOT_IMAGE_MAX + 2U}};
+    bad = (struct lu_blob){{tmp[0], tmp[1]}, {4000, SLOT_IMAGE_MAX + 2U}, NULL, 0};
     lu_plan(&fl, &bad, &p);
     CHECK(p.status == LU_BAD_BLOB);
     tmp[1][LOADER_TAG_OFF + 4] = 9;  // versions differ between the links
-    bad = (struct lu_blob){{tmp[0], tmp[1]}, {4000, 4000}};
+    bad = (struct lu_blob){{tmp[0], tmp[1]}, {4000, 4000}, NULL, 0};
     lu_plan(&fl, &bad, &p);
     CHECK(p.status == LU_BAD_BLOB);
     tmp[1][LOADER_TAG_OFF] ^= 1;  // no tag
     lu_plan(&fl, &bad, &p);
     CHECK(p.status == LU_BAD_BLOB);
-    bad = (struct lu_blob){{NULL, tmp[1]}, {0, 4000}};
+    make_blob(4000, 4);
+    memcpy(tmp[0], img[0], 4000);
+    // B's entry point, as linked for B (A's has A's address), then optionally a version in the tag
+    uint8_t pp[12] = {4, 0, 4};
+    put32(pp + 3, SLOT_BASE(1) + 0x41U);
+    bad = (struct lu_blob){{tmp[0], NULL}, {4000, 4000}, pp, 7};
+    lu_plan(&fl, &bad, &p);
+    CHECK(p.status == LU_NEEDED);  // the patch is all that makes B's vectors right
+    bad = (struct lu_blob){{tmp[0], NULL}, {4000, 4000}, pp, 0};
+    lu_plan(&fl, &bad, &p);
+    CHECK(p.status == LU_BAD_BLOB);  // without it B's entry is A's
+    pp[7] = LOADER_TAG_OFF + 4 - 8, pp[8] = 0, pp[9] = 1, pp[10] = 9;  // from the entry to the tag: B says 9, A 4
+    bad = (struct lu_blob){{tmp[0], NULL}, {4000, 4000}, pp, 11};
+    lu_plan(&fl, &bad, &p);
+    CHECK(p.status == LU_BAD_BLOB);  // the links disagree on the version
+    pp[10] = 4;
+    lu_plan(&fl, &bad, &p);
+    CHECK(p.status == LU_NEEDED);
+    bad = (struct lu_blob){{NULL, tmp[1]}, {0, 4000}, NULL, 0};
     lu_plan(&fl, &bad, &p);
     CHECK(p.status == LU_BAD_BLOB);
     CHECK(memcmp(mem, before, sizeof mem) == 0);
@@ -239,15 +290,18 @@ static void power_cuts(const struct scenario *c, uint32_t len, long stride) {
 }
 
 int main(void) {
-    plain();
-    refusals();
-    for (unsigned i = 0; i < sizeof scenarios / sizeof scenarios[0]; i++) {
-        if (scenarios[i].target < 0) continue;
-        power_cuts(&scenarios[i], 2600, 1);     // two pages, a partial last one: every step
-        power_cuts(&scenarios[i], 4096, 37);    // exactly two pages
-        power_cuts(&scenarios[i], SLOT_IMAGE_MAX, 997);  // the largest image: spread over its pages
+    for (int pass = 0; pass < 2; pass++) {  // slot B's image as it is, then rebuilt from the patch
+        patched_mode = pass;
+        plain();
+        refusals();
+        for (unsigned i = 0; i < sizeof scenarios / sizeof scenarios[0]; i++) {
+            if (scenarios[i].target < 0) continue;
+            power_cuts(&scenarios[i], 2600, 1);     // two pages, a partial last one: every step
+            power_cuts(&scenarios[i], 4096, 37);    // exactly two pages
+            power_cuts(&scenarios[i], SLOT_IMAGE_MAX, 997);  // the largest image: spread over its pages
+        }
     }
-    CHECK(cut_cases > 5000);
+    CHECK(cut_cases > 10000);
     CHECK(violations == 0);
     printf("%s (%d cut cases)\n", fails ? "loader_update: FAILED" : "loader_update: OK", cut_cases);
     return fails != 0;

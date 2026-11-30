@@ -6,9 +6,11 @@
 
 #include "meter.h"
 #include "scpi.h"
+#include "tcmeter.h"
 
-static const char *const conf_names[] = {"RESistance", "DIODe", "CONTinuity", "CAPacitance", NULL};  // 080474C8
-static const enum meter_func conf_funcs[] = {METER_OHM, METER_DIODE, METER_CONT, METER_CAP};
+// TEMPerature is ours: the thermocouple mode (DC mV from U15, shown as degC)
+static const char *const conf_names[] = {"RESistance", "DIODe", "CONTinuity", "CAPacitance", "TEMPerature", NULL};
+static const enum meter_func conf_funcs[] = {METER_OHM, METER_DIODE, METER_CONT, METER_CAP, METER_TEMP};
 
 static bool target_is(enum meter_func a, enum meter_func b) {
     enum meter_func t = meter_target();
@@ -174,6 +176,118 @@ static int s_stats_clear(const scpi_req_t *req) {
     return SCPI_OK;
 }
 
+// --- thermocouple mode (ours): :DMM:TEMPerature:..., and the MCU sensor's :DEBug:TEMP ---------------------------
+
+static int number(const scpi_req_t *req, double *v) {
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    return scpi_param_number(req->params, v, NULL) ? SCPI_OK : SCPI_ERR_DATA_TYPE;
+}
+
+static int s_tc_type(const scpi_req_t *req) {
+    static const char *const names[] = {"K", "J", "T", "E", NULL};  // enum tc_type order
+    int c = scpi_param_choice(req->params, names);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    return tcmeter_set_type(c) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+}
+
+static int q_tc_type(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, tc_type_name((enum tc_type)tcmeter_cfg()->type));
+    return SCPI_OK;
+}
+
+static int s_tc_res(const scpi_req_t *req) {
+    static const char *const names[] = {"NORMal", "HIGH", NULL};
+    int c = scpi_param_choice(req->params, names);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    return tcmeter_set_hires(c == 1) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+}
+
+static int q_tc_res(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, tcmeter_cfg()->hires ? "HIGH" : "NORMal");
+    return SCPI_OK;
+}
+
+static int s_tc_cjsrc(const scpi_req_t *req) {
+    static const char *const names[] = {"MCU", "FIXed", NULL};  // enum tc_cj_source order
+    int c = scpi_param_choice(req->params, names);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    return tcmeter_set_cj_source(c) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+}
+
+static int q_tc_cjsrc(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, tcmeter_cfg()->cj_source == TC_CJ_FIXED ? "FIXed" : "MCU");
+    return SCPI_OK;
+}
+
+static int s_tc_unit(const scpi_req_t *req) {
+    static const char *const names[] = {"C", "F", NULL};
+    int c = scpi_param_choice(req->params, names);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    return tcmeter_set_unit(c) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+}
+
+static int q_tc_unit(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, tcmeter_cfg()->unit ? "F" : "C");
+    return SCPI_OK;
+}
+
+// The fixed junction in the unit chosen (:DMM:TEMPerature:UNIT), like the readings
+static int s_tc_cjfixed(const scpi_req_t *req) {
+    double v;
+    int e = number(req, &v);
+    if (e) return e;
+    return tcmeter_set_cj_fixed(tcmeter_from_unit(v)) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+}
+
+static int q_tc_cjfixed(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_sci(out, tcmeter_to_unit(tcmeter_cj_fixed()), 4);
+    return SCPI_OK;
+}
+
+// The junction temperature the readings use now (the latched one in high resolution), in the unit chosen
+static int q_tc_cj(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    double c;
+    if (!tcmeter_cj_c(&c)) return SCPI_ERR_EXEC;
+    scpi_out_sci(out, tcmeter_to_unit(c), 4);
+    return SCPI_OK;
+}
+
+static void fixed_str(scpi_out_t *out, double v, int decimals) {
+    char b[24];
+    meterfmt_fixed(b, sizeof b, v, decimals);
+    scpi_out_str(out, b);
+}
+
+// "<MCU degC with the offset, one decimal>,<averaged ADC counts, two decimals>"
+static int q_dbg_temp(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    double counts = tcmeter_mcu_counts(), c;
+    if (counts < 0 || !tcmeter_mcu_c(&c)) return SCPI_ERR_EXEC;  // none yet, or counts nobody believes
+    fixed_str(out, c, 1);
+    scpi_out_str(out, ",");
+    fixed_str(out, counts, 2);
+    return SCPI_OK;
+}
+
+static int s_dbg_offset(const scpi_req_t *req) {
+    double c;
+    int e = number(req, &c);
+    if (e) return e;
+    return tcmeter_set_mcu_offset(c) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+}
+
+static int q_dbg_offset(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    fixed_str(out, tcmeter_mcu_offset(), 2);
+    return SCPI_OK;
+}
+
 static const scpi_cmd_t cmds[] = {
     {":DMM", s_conf, q_conf, NULL},  // stock: the same handlers as CONFigure (0801DE18)
     {":DMM:CONFigure", s_conf, q_conf, NULL},
@@ -186,6 +300,14 @@ static const scpi_cmd_t cmds[] = {
     {":DMM:HOLD", s_onoff, q_onoff, NULL},
     {":DMM:STATistics", NULL, q_stats, NULL},
     {":DMM:STATistics:CLEar", s_stats_clear, NULL, NULL},
+    {":DMM:TEMPerature:TYPE", s_tc_type, q_tc_type, NULL},
+    {":DMM:TEMPerature:RESolution", s_tc_res, q_tc_res, NULL},
+    {":DMM:TEMPerature:UNIT", s_tc_unit, q_tc_unit, NULL},
+    {":DMM:TEMPerature:CJ:SOURce", s_tc_cjsrc, q_tc_cjsrc, NULL},
+    {":DMM:TEMPerature:CJ:FIXed", s_tc_cjfixed, q_tc_cjfixed, NULL},
+    {":DMM:TEMPerature:CJ", NULL, q_tc_cj, NULL},
+    {":DEBug:TEMP:OFFSet", s_dbg_offset, q_dbg_offset, NULL},
+    {":DEBug:TEMP", NULL, q_dbg_temp, NULL},
 };
 
 void meter_scpi_register(void) { SCPI_REGISTER(cmds); }

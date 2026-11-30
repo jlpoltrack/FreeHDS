@@ -349,33 +349,33 @@ char *ui_fmt_fixed(char *out, int32_t v, uint8_t decimals) {
     return out;
 }
 
-static char *fmt_si(char *out, double v, const char *unit, bool trim);
+static char *fmt_si(char *out, float v, const char *unit, bool trim);
 
-char *ui_fmt_si(char *out, double v, const char *unit) { return fmt_si(out, v, unit, false); }
-char *ui_fmt_si_short(char *out, double v, const char *unit) { return fmt_si(out, v, unit, true); }
+char *ui_fmt_si(char *out, float v, const char *unit) { return fmt_si(out, v, unit, false); }
+char *ui_fmt_si_short(char *out, float v, const char *unit) { return fmt_si(out, v, unit, true); }
 
-static char *fmt_si(char *out, double v, const char *unit, bool trim) {
+static char *fmt_si(char *out, float v, const char *unit, bool trim) {
     static const char *const prefixes[] = {"p", "n", UI_MICRO, "m", "", "k", "M", "G"};
     char *o = out;
-    double a = v < 0 ? -v : v;
+    float a = v < 0 ? -v : v;
     if (v < 0) {
         *o++ = '-';
     }
     int p = 0;  // a = mant * 10^p, mant 1000-9999
-    if (a < 1e-12) {
+    if (a < 1e-12f) {
         a = 0;
         p = -3;
     } else {
-        while (a >= 10000.0 && p < 40) {
-            a /= 10.0;
+        while (a >= 10000.0f && p < 40) {
+            a /= 10.0f;
             p++;
         }
-        while (a < 1000.0 && p > -40) {
-            a *= 10.0;
+        while (a < 1000.0f && p > -40) {
+            a *= 10.0f;
             p--;
         }
     }
-    uint32_t mant = (uint32_t)(a + 0.5);
+    uint32_t mant = (uint32_t)(a + 0.5f);
     if (mant >= 10000) {
         mant /= 10;
         p++;

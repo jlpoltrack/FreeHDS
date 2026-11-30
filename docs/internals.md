@@ -101,8 +101,11 @@ counter (`D4`, `DE`) counts the interpolated data at 100 ns and faster: the meas
 (periods and span are read at different moments). So `scope_measure` also reads the screen's period (`screenfreq.c`:
 rising crossings of the middle with hysteresis, streamed from the readout while running, up to 2 us/div, one value per
 column from 4.5 columns a period, pairs from 8) and `oscfmt` shows the screen's frequency where the counter's differs
-by more than 15 %. The counter was exact at 1 us and 5 us (40.00 MHz); stock's 30 MHz cap is kept unless the rate is
-over three samples a period (`rate / 3`).
+by more than 15 %. The counter was exact at 1 us and 5 us (40.00 MHz); stock's 30 MHz cap is raised to 35 MHz (the front end is -3 dB
+at 32 MHz, `results/bandwidth.md` in Tools-Bench) and lifted when the rate is over three samples a period (`rate / 3`).
+At 200 ns/div the screen's period needs 8 columns (15 MHz): a crossing count under about 4 columns aliases (a 40 MHz
+sine, 3.1 columns, read 4-5), so a 25-35 MHz signal there is left to the counter, which flickers at 5-500 ns/div
+(`freqrep.py`; 30 MHz at 200 ns/div was steady, at 500 ns/div 12 of 30 reads were off: see "Interleave correction", counter flicker).
 
 ## Horizontal position
 
@@ -156,6 +159,214 @@ when a round changes nothing (usually the third), after 8 rounds or 15 s: the tr
 div) all settings come back. Progress shows in the same box and bar as the power-off box. A step across 200 mV / 500 mV
 pulses the attenuator relay (below), at most once per channel and round.
 
+## Interleave correction
+
+One channel at 2 us/div and faster runs `14` = 2: the two halves of the MXT2088 (dual 8-bit, clocked at 125 MHz each,
+data-align mode, the clock phase between them `D0`) alternate in the record, 250 MS/s. With CH2 on there is no
+interleaving (125 MS/s each, `B2`/`B3` = 0). (CH2 alone also interleaves in stock, with `B2` = +9, `B3` = 0 and `59` = `5A`
++ 15: the mirror. Our firmware cannot turn CH1 off and will not be given a CH2-alone mode: decided against by the owner,
+2026-11-30, since stock can do it with its own interleave correction on CH2. The interleave trims and Self calibration's
+image step are CH1 only, permanently.) The halves differ a little, so a sine shows an image at fs/2 - f
+(the gain difference over two, plus pi f x the timing skew) and a line at fs/2 = 125 MHz (half the offset difference);
+the datasheet allows +-1.5 % FS gain and +-15 mV offset match.
+
+**What stock does** (static, `fpga-registers.md`): the factory sets three things per unit, which we copy. `B3` (CH1
+alone; `B2` with CH2 alone) is an offset correction for the second half, computed by `08023338` from two record words
+(+0x4B0 at -75 counts position, +0x4B8 at +75, linear between; -9 and -9 here): a function of position only, not of
+V/div, whole counts, with the clip limits `B4`-`B7` symmetric around it. `5A` is the second half's trim: CH1's per-range
+value (`59`) plus one record word (+0x668, -15 here), also not per range. `D0` is the "clock phase" item of the factory
+menu (`08011C10`): a signed byte, +-64, record +0x1EA (+0x12 here), written with the `D1` strobe.
+
+**What it leaves** (loopback, 8 records a case, Tools-Bench `results/interleave.md`): a gain difference of 1.2-1.5 % on every
+range from 10 mV to 500 mV (0.9 % at 1 V, 2.2 % at 2 V), an image of -42 to -44 dB; and an offset difference of
+0.25-0.5 count. (The "125 MHz line at -44 dB" first seen at 100 kHz was this image at 125 MHz - f, not an offset.)
+
+**What we add** (`src/ilv.c`, hardware-free, `tests/test_ilv.c`, `test_scope_ilv.c`): per CH1 range (10 mV-10 V) `db3`
+(counts added to `B3`) and `d5a` (added to `5A`), and globally `d0` (added to the record's clock phase, +-8), set with
+`:DEBug:ILV <range 0-9>,<db3>,<d5a>`, `:DEBug:ILV:D0` and `:DEBug:ILV:CLEar` (`scpi.md`), stored with the settings (`ilv`
+at the end of the record: 112 bytes; a 48-byte record from before reads as zero trims; Restore defaults leaves them
+alone; the first install by probe loses them). All zero is stock's registers (`scope_boot_check.py` 0 differences).
+Measured on this unit, one step of `5A` is 0.13-0.15 % of gain on the half it acts on, linear, with no offset change;
+one step of `B3` is 0.9 count of offset (and 0.025 % gain); a step of `D0` was 2.5 ps with no measurable effect. The
+gain trims in `results/interleave.md` (`d5a` 8-14, by range) brought the image from -42..-44 dB to -62..-70 dB at
+0.2 MHz. Trimming a unit: by hand with Tools-Bench `ilvcheck.py measure`, `steps`, `set` (the docstring and results file say how), or
+by the firmware's own Self calibration below.
+
+Not done, and why:
+
+- **A software correction of the deep record** (offset and gain of one half, rounded to 8 bits) was built, tested on
+  synthetic records and removed. After the `5A` trim the offset difference is 0.25 count, and a fractional offset under
+  half a count rounds away on integer samples (`x - 0.25` rounds to `x`); a gain left of 0.05-0.15 % is 0.1 count on a
+  60-count sine. On the loopback data it would have changed nothing measurable. It also needs to know which half is
+  which, and that changes from record to record (below), so it was a per-record guess. The settings record keeps the
+  bytes it used; since Self calibration those four bytes of each range hold its zero trims (`int16` per channel).
+- **`B3`** has the whole-count step only: its 0.9 count a step is more than the 0.25-0.45 count to remove, so `db3` stays
+  zero on this unit.
+- What no trim can reach: the timing skew (`D0` showed no effect in its +-2 steps) and what the FPGA computes from raw
+  samples, which sees only the register trims.
+
+**Which record sample is which converter is not fixed** (loopback, 2026-11-30): the record starts at the trigger sample,
+which is either half's, so with the same signal and settings the odd samples are one converter in a record and the
+other in the next. At 0.2 MHz (a slow edge, so the trigger sample jitters by +-2) the gain difference read +1.45 % in
+most records and -1.45 % in others, with the offset and skew flipping with it; the sine's position in the record (an
+even number of samples from the generator's phase) predicted the sign in every record from 10 mV to 2 V/div. At 10 MHz
+the trigger sample is the same every time, so the sign was steady within a range but differed from range to range. The
+register trims act on the converter itself and need no parity; anything that averages odd-minus-even over records must
+align them first (`ilvcheck.py` does).
+
+**Counter flicker.** The frequency counter's (periods, span) pair is read at two moments and is far off in some reads
+at fast timebases (30 MHz at 500 ns/div: 12 of 30 reads, the lowest 5.2 MHz). `scope_measure` keeps the reads of the last
+second at the same settings (at least three, taken 2 ms apart if need be, at most five) and gives the pair from the
+largest group whose periods per sample agree within 3 % (`ctrfilter.c`, `tests/test_ctrfilter.c`, `test_scope_screen.c`).
+It cannot help if the bad reads are the majority or if the pair stays wrong for a whole second; check with `freqrep.py`.
+
+## Self calibration
+
+`src/selfcal.c` (a stepped state machine, hardware-free over `struct selfcal_ops`, host-tested on a model of the unit in
+`tests/test_selfcal.c`), `selfcal_hw.c` (the ops on `scope.c`, `deepread.c`, `gen.c`; `tests/test_selfcal_hw.c` runs both
+on a fake FPGA with this unit's record), `selfcal_scpi.c` (`:SYSTem:TRIM`), the prompts and results in `scope_ui.c`.
+`selfcal_poll` is called from the scope screen's poll; it never waits: each call makes one change (a range, a trim) and sets
+a time to wait, or reads and analyses one record (about the deep read's time, blocking), and the record buffer is only
+used when no reply is going out (`ready`). Back, a screen change, power-off and the loader's request cancel it; every end
+that is not success puts the trims (`struct ilv_cal`, 64 bytes) and the scope's and generator's settings back (`hw_end`:
+ranges, timebase, CH2, sweep, trigger source, positions, run state, the generator's shape, frequency, amplitude, offset,
+duty, symmetry and output). Settings are not stored while it runs (`main.c` `quiet`), and auto-off waits.
+
+**Zero.** CH2 on, positions 0, 10 ms/div (8000 samples at 50 kS/s: 160 ms, checked against `scope_window` at the start), Auto
+sweep, the generator off, and every zero trim cleared first (measured from stock's registers: hardware test 2026-11-30, a
+wrong earlier trim and a cabled Gen Out gave a bad first case). One record per call: a deep read stops and restarts the
+acquisition, so a record read right after another, or after a range or DAC change, is partly stale (the first version read the
+two channels back to back and saw 12 counts peak-peak on a quiet input). It waits 1 s after a range change (relay, first
+records), 0.5 s after a trim, 0.4 s between records (over two 160 ms records), and judges every record alone. The reading is
+the mean of its first 5000 samples, 100 ms, a whole number of periods of 50 and of 60 Hz. A clipped sample or more than 10
+counts peak-peak refuses, except at 10-50 mV/div (an open BNC's hum, 12 counts at 10 mV), where up to 30 pass if three records,
+each 0.4 s apart, agree on that mean within 0.3 count (a slow signal fails the spread; a small steady one at those ranges
+cannot be told from hum); a mean beyond 20 counts is a level. Else the trim `t` (DAC units added to `50`/`51`, `scope.c`
+`pos_dac`) becomes `t + round(m * s)` for a mean `m` in counts and `s` the DAC units a count is worth
+(`scope_dac_per_count`: the record's two position points over 150 counts, 1.86 at 10 mV/div to 37.6 at 10 V/div here; after
+the first correction `s` is the measured `step / change`, so a DAC unlike the record's still converges), then it reads again;
+done within 0.3 count or when a DAC unit is more than the reading, at most 4 corrections, refused if more than 1 count is
+left. The zero is always the DAC's: trace, measurements and trigger level (counts) all follow, nothing in the record is
+rewritten. A DAC unit is 0.54 count at 10 mV/div and 0.027 at 10 V/div, so the trim is within 0.27 count. CH1 is measured
+with CH2 on (125 MS/s, each ADC half its own channel); CH1 alone at 250 MS/s averages two halves whose offsets differ by
+0.25-0.45 count, so check it there (hardware test plan, `todo.md`). The image step waits 0.1 s between records and after a
+trim for the same reason (2 us/div refills fast, the Auto trigger's timeout is not known).
+
+**Image.** CH2 off (250 MS/s), positions 0, 2 us/div, the generator's sine at 31.25 kHz = 1/8000 of the sample rate, so the
+8000-sample record holds exactly one period (`SELFCAL_TONE_HZ`), 6 divisions peak-peak per range within the generator's
+10 mV-5 Vpp. The tone is `T = sum x[n] e^(-j 2 pi n/8000)`; a gain difference `g` between the halves puts an image at
+1/2 - 1/8000 cycles a sample (125 MHz - 31.25 kHz) of `I = sum (-1)^n x[n] e^(+j 2 pi n/8000)`, and `I / conj(T)` is
+`-g/2` whichever half the record starts on (the sign flip seen between records; only `|I|^2 / |T|^2` is used, so it needs
+no alignment). One period makes every other bin exactly orthogonal: the mean, the offset difference's line at 125 MHz and the
+tone's own leakage fall in neither bin (a 200 kHz tone, 6.4 periods in the record, would leave a bias of about 0.2 step).
+A low tone also keeps down the generator's DAC image (125 MHz - f, the same bin and the same look as a gain error;
+AGENTS.md Learnings): f / (125 MHz - f) = 0.025 % of the tone here, at most 0.36 step, against 0.7 at 200 kHz. `|I|^2/|T|^2` is
+quadratic in the `5A` trim `d` with its vertex at the best `d` (the quadrature part, from timing skew and the DAC image,
+is its floor), so it is measured at -12, 0, +12 (2 records each, 4 below 40 counts of amplitude), a least-squares
+quadratic gives the vertex, which is measured too, refitted once, and the measured `d` with the lowest power is kept
+(within +-24; 6 points at most; a vertex beyond the limit gives the limit and the `*`). The first record of a range refuses a
+clipped sample, and "no signal" when the tone is under 15 % of what was asked for at ranges where 30 counts or more were
+asked; a tone under 20 counts has no usable image (5 V and 10 V from 5 Vpp; 2 V with a feed-through), and that range takes
+the nearest measured one's trim. The model test (gain steps of 0.14 %, 0.07 % at 2 V, halves starting either way, 0.8 count
+of noise, a half offset, a DAC image of 0.025 % at a fixed phase) lands within one step of the true vertex on every range.
+
+**Unit tag.** The trims are one unit's: `struct ilv_cal`'s last three bytes hold a 24-bit FNV-1a of the calibration record
+(`scope.c` `compute_unit_tag`; the record is per-unit calibration, and read anyway). `scope_set_ilv` stamps it whenever a trim
+is non-zero, `scope_ilv_foreign` is true for trims with another non-zero tag, those are refused there and zeroed at boot in
+`settings_init` (log: `trims of another unit ignored`), and all-zero or untagged trims pass (those set by hand before the tag
+existed). A recalibrated record changes the tag, which is meant: its position DAC points moved. The MCU's unique ID was the
+alternative; its address is not in our register file, and a wrong one would fault. What the zero trim cannot do: Vpp, Max and
+Min include the ADC and front-end noise (a few counts at 10 mV/div), only Mean, RMS, the position and the trigger level are
+centred by it. Checks never latch: a refused or cancelled run keeps only its message, and the next starts from the stored trims
+(`tests/test_selfcal.c`). Not done: matching CH1 and CH2 gain by swapping a probe between the channels (OpenOSC's step; ours
+are within 1 %).
+
+**Results on this unit** (measured on the scope, 2026-11-30, after the fixes in the build the third hardware run used). Zero
+step: 30 s, every range within 0.16 count afterwards and 0.09 / 0.21 count (CH1 / CH2) in the verifying pass. Image step:
+22 s, 8 ranges measured and 2 copied (5 V and 10 V take 2 V's trim); an independent `ilvcheck.py` run (Tools-Bench) gave a
+gain difference of 0.02-0.12 % at 10 mV-2 V and an image of -64..-82 dB (stock: -42..-44 dB). The routine's `5A` trims
+(12/15/16/16/14/15/13/12 for 10 mV-2 V, 12/12 copied at 5 V and 10 V) beat the hand values (13/13/13/12/14/10/8 and 24 at
+2 V, 5 V, 10 V): at 2 V it reaches 0.09 % at 12, where the hand +24 left 0.53 % (that hand measurement was confounded, so
+the hand values at 2 V and above are not a check). The Gen Out off-level finding that the zero step guards against: with
+a cable on Gen Out (not 0 V when the generator is off: CH1 -8.7 counts at 10 mV/div) the step must not run, hence the
+prompt and the refusal.
+
+Limits and assumptions, to be checked on the scope: the model's timing (the real deep read and settle times), whether `5A`
+moves the image linearly at 2 V and up, whether the real zero is independent of the position (the DAC's two record points
+say so), and the noise at 10 mV/div with open inputs against the 10-count limit (each range's peak-peak is in `:SYSTem:TRIM:RESults?`).
+Memory: 1.3 KB of static RAM (58,984 B, from 57,680) and 23.4 KB of flash (release text 249,868 B, from 226,424; the app is 253 KB of 354 KB).
+
+## Flash speed
+
+The Cortex-M4 has no cache. The GD32F303 flash has two areas: the first 256 KB (`0x08000000`-`0x0803FFFF`, "code area")
+runs at CPU speed with no wait states, and everything above is a "data area" read with a long delay (User Manual Rev 3.4,
+sections 2.1 and 2.2, PDF p. 43: "no waiting time within first 256K bytes when CPU executes instructions. A long
+delay when CPU fetches the instructions out of the range"; datasheet Rev 3.5 sec. 3.2, PDF p. 46, and p. 8: the code flash is
+accessed at CPU speed with zero wait states, "an extra data Flash is also included for storing data mainly"; table 4-21,
+PDF p. 69: read time 1 hclk in the code area, 56 to 4176 hclks in the data area). The 512 KB part (GD32F303VE, table 2-2)
+has 256 KB of each. Nothing here depends on the CPU clock: `FMC_WS` (wait-state count) takes effect only when `FMC_WSEN`
+bit 0 is set (reset: 0, no wait states added; manual PDF pp. 53 and 61), neither stock nor we program them, and the
+datasheet rates the code area at 120 MHz with zero wait states, so leaving them is right. There is no prefetch or
+instruction-cache switch in the FMC. One bit is unexplained: `0x4002103C` bit 7, "CEE: code execution efficiency
+enhancement" (0 = default; "System configuration registers", PDF p. 42), with no further text. Stock leaves it at 0
+(no write to that address in its flash), and we do too: it is untested (a hardware experiment is in `docs/todo.md`).
+
+Our layout: stage 0 and both loader slots end at `0x08024FFF` (all fast); the main image starts at `0x08025000`, so only
+its first 108 KB (up to `0x0803FFFF`, `FLASH_ZERO_WAIT_END` in `layout.h`) is fast. The image is 173 KB, so about 63 KB
+sit in the slow area. A flat link (`*(.text*) *(.rodata*)`) put all code first and every constant after it, so the
+fonts (8.5 KB, read as glyph rows), the timebase table, the strings and the SCPI tables were all read from the slow area.
+`ld/app.ld.in` now orders the image: vectors, hot code (everything except the cold files), the hot constants (fonts, the
+UI files' own `.rodata` with their strings, timebase and V/div, calibration, CRC and decoder tables), then the cold code
+(settings, Auto Setup, meter SCPI, thermocouples, self calibration, the loader updater), the other constants and the
+loader blobs (30 KB, read only when a loader slot is written) last. `ASSERT(_hot_end <= FLASH_ZERO_WAIT_END)` fails
+the link when the hot part outgrows the fast area (3.3 KB of room at the time of writing); then make another file cold.
+The app is built with `-fno-merge-constants` so that string literals stay in their own file's `.rodata` and can be
+placed by file (+1 KB; merged, all 10 KB of strings sit in one block that cannot be split). `tools/flash_zones.py
+build/app.map` lists what is beyond the boundary. SRAM execution would not be faster than the code area and the
+spare RAM is about 4 KB, so no function is copied there.
+In the emulated `ui` scenario (`tools/zoneprof.py`, which counts what `regtrace.py` reads from flash) the code executed
+beyond `0x08040000` fell from 9.86 million bytes to 1,020 (the soft-float routines of libgcc sat there) and the data words
+read there from 309,000 to 6,400; in the `scope` scenario 612,000 code bytes to none (8,000 data reads remain: the unit's
+calibration record at `0x0807D800`, which cannot move).
+
+What this should speed up (not measured: no scope access when it was built): `ui: draw` (every glyph row came from the
+slow area before), and anything walking the timebase table. It cannot slow code that was
+fast before, except the cold files: their first 3 KB or so still fit the fast area and the rest runs from the slow one
+(a state machine step per user action, settings and flash writes that stall the CPU anyway, thermocouple maths at 2 Hz).
+Code that loops over data in a hot path (readouts, USB copy, decoders, `:DEBug:SCReen`) was kept hot on purpose.
+
+## Floating point
+
+The core has a single-precision FPU (`-mfpu=fpv4-sp-d16 -mfloat-abi=hard`): a float add or multiply is one instruction, a
+double one a call into libgcc (about 50 to 250 cycles, estimated, and 3.5 KB of soft-float code, which stays as long as any
+file needs double). The code has no libm calls (no `sqrt`, `pow`, `exp`, `log`: `tc_exp`, `sqrt_d` and `selfcal_tenth_db`
+are our own), no `printf` of floats, and `-std=c11` keeps `-ffp-contract=off`, so there are no fused multiply-adds to
+disturb bit-exact steps. `-Wdouble-promotion` is on (no float is promoted by accident; the intended ones have a cast), and
+`-fsingle-precision-constant` is not: it would turn `cal.c`'s, `gen.c`'s and `timebase.c`'s literals into float. `tools/
+double_sites.py` counts the library calls per file and function: 684 call sites in 26 files before the UI conversion
+below, 628 after.
+
+Where double stays, and why (call sites after the conversion; "hot" = every frame, readout or frame from the meter):
+
+| File | Double is used for | Runs | Why double |
+|---|---|---|---|
+| `selfcal.c` (122) | sums over the 8000-sample record, power ratios, 10 log10 | cold, user-started | the image is 1e-7 of the tone's power; float sums lose it |
+| `oscfmt.c` (68), `scpi.c` (25), `osc_scpi.c` (26) | stock's four-digit text, `%.*e` output, unit parsing, setters | per SCPI command, 2 Hz measures | text is compared with stock's and with the host's libc; ties round the same way only in double |
+| `tc.c` (59), `tcmeter.c` (49), `battery.c` (9) | NIST ITS-90 polynomials, cold junction, sensor counts | cold: 2 Hz in thermocouple mode | 0.01 degC resolution after high-order polynomials |
+| `gen.c` (52) | 48-bit DDS step, table rotation, levels | on a setting change | exact steps; the tables are what the DAC outputs |
+| `cal.c` (51), `timebase.c` (44) | stock's calibration formulas, window start | setup, setting change | bit-exact with stock (`cal_cases.h`, `hpos_cases.h`) |
+| `autoset.c` (44) | ratios, settle times | cold, a few times a second while running | cheap; it is a cold file |
+| `meterfmt.c` (28) | counts times scale, digit formatting, session sum and average | hot: every U15 frame (30 a second) | a sum of thousands of readings and six digits need more than float |
+| `scope.c` (10), `scope_keys.c` (7), `decode_scpi.c`, `debug_scpi.c`, `settings.c`, `selfcal_hw.c`, `meter_scpi.c`, `gen_ui.c` | sample rate and frequency fields, trigger level in microvolts, the generator frequency | per measurement or key | the values come from, or feed, the double code above |
+
+Converted to float (the screens' arithmetic, 56 call sites, 344 B): `ui_fmt_si`/`ui_fmt_si_short` (four digits), the
+cursor box, the generator screen's labels, `ui_meter_permille`, the per-column scales. Their results are checked by the
+host tests, every `ui_preview` PNG and `tools/regtrace.py` (frame CRCs). Doubles that feed them are narrowed at the call.
+Speed: the `ui` scenario of `regtrace.py` executes 0.2 % fewer instructions; the saving is a few hundred cycles per label
+and small against a 6.5 ms redraw, so the size and the guard (`-Wdouble-promotion`) are the point, not speed. What cost
+real time was soft-float code sitting in the slow flash (see "Flash speed"): `tools/zoneprof.py` counted 9.9 million
+bytes of code executed beyond `0x08040000` in the `ui` scenario before the reorder and about a thousand after.
+
 ## Redraw cadence
 
 The frame is redrawn only when what it shows changes (keys, menus, SCPI, the FPGA's state, the 2 Hz measurements),
@@ -195,6 +406,72 @@ frames keep function nibble 3 but carry byte 5 bit 2 (no DC or AC bit), and the 
 waits 3 s for the frames before giving up (`05` toggles, so no retry). F2 cycles AC V, AC mV, AC Hz; no range, auto or
 manual in frequency. The screen's resume function maps frequency to AC V. Real readings with a signal (and the k and M
 prefixes) are untested. `-DMETER_FREQ=OFF` compiles it out: `meter_select(METER_FREQ)` is then refused.
+
+## Thermocouple mode
+
+`METER_TEMP` is a function that U15 never reports: its pins and bytes are DC mV's (`PAT_MV`; `settle()` sends the
+same `00` steps to reach DC from AC, nothing else), and frames still decode as DC mV (`meterfmt_frame_func` finds
+`METER_DCMV` first). In `meter.c` `update_session`, while the target is `METER_TEMP`, each DC mV frame goes through
+`tcmeter_convert` (`src/tcmeter.c`, hardware-free, `tests/test_tcmeter.c`) and the result, a `meter_decoded` with
+`func = METER_TEMP`, unit `C`, scale 1 and 1 or 2 decimals, is fed to the same session as every other function, so hold,
+relative, Min/Max/Avg, the trend and `:DMM:MEAS?` work unchanged (`meterfmt_session_meas` gives `9.9e37` for OL as in
+volts). Stock's mV function has no range key (`03` is skipped in fn 1, `080351A8`) and `range0_rule` is stock's, so there
+is nothing to hold: a frame is believed only if its unit is mV and its decimals are 2 (20,000 counts on 200 mV), else
+the note says `NOT 200mV` and the frame is not shown. `queue()` refuses all range requests in the mode. An open
+thermocouple is not detectable: measured 2026-11-30 (owner), an open input reads about 0.1 mV, so a reading near the
+junction temperature; U15's OL is over range (4.1 V from the cell wires), shown as `OVER RANGE`. OpenOSC found the same.
+
+*Conversions.* U15 converts about every 520 ms (about 2 a second); the other of its 30 frames a second repeat the
+result (no frame marker for a new conversion is known, `meter.c` found byte 6 bit 4 no heartbeat). The normal view treats a frame whose count or
+sign differs from the one before as a new conversion, takes the mean of the last two (a reading unchanged for 1.1 s counts as
+two equal ones, since two conversions have passed) and hands the session a value at most once a second, so the
+statistics, the trend and `:DMM:MEAS?` move at that rate; OL, a wrong-range frame and the first frame after a
+change are given at once. High resolution takes every frame into the filter, as a held sample.
+
+*Temperature.* `src/tc.c` evaluates NIST ITS-90 E(T) for K, J, T and E (SRD 60 coefficients, highest power first; K above
+0 degC has the Gaussian term, evaluated with our own `tc_exp`, no libm). The inverse is not NIST's inverse polynomials
+(about 0.02-0.06 degC from the reference function) but a bracketed Newton solve on the same forward polynomials, to
+1e-5 degC, so one table per type serves both ways and nothing needs transcribing twice.
+Temperature = inverse(measured mV + E(T_cj)). `tests/test_tc.c` checks E(T) against 63 NIST table points (within
+0.6 uV), the table's mV back to its temperature (within 0.05 degC) and a round trip every 0.5 degC over each range (1e-7).
+
+*Cold junction.* Default: the MCU's temperature sensor, `battery.c` ADC0 channel 16 (below), smoothed with a 10 s
+time constant (a step every 100 ms from the main loop's calls, `tcmeter_set_mcu`), plus the stored user offset; or a fixed
+value. A junction outside -50..100 degC (what a fixed value may be; a large offset can push the sensor out) gives no
+value (`NO CJ`), so the validation and conversion windows are the same (OpenOSC's #153 review found them differ). The sensor is on the die, not at the jacks, so it is a proxy: the offset, set once against
+another thermometer, absorbs the difference (the first unit read 40 degC in an 18 degC room after hours on and charging:
+-22.1 degC; self-heating and the datasheet's typical V25 and slope; from a cold start the sensor reads low until warm), and `battery_temp_plausible` rejects counts outside about -44..113 degC (1350-2150: `NO CJ`).
+
+*High resolution.* A first-order filter on the *voltage* (before the temperature is solved: the conversion is nearly
+linear over a few degrees, and filtering volts keeps one code path), alpha = 1 - exp(-dt/3 s) from the frames' arrival
+times, so the constant holds at any frame rate; restarted by a step over 0.25 mV (a real change, not noise), a gap over
+6 s, OL, a function change or a change of setting. The cold junction is latched at the first frame of the run: the MCU
+warms by a degree or two after power-up, and a drifting junction would show as a trend that is not the thermocouple's.
+The normal view takes the live sensor on every frame. Relative is the session's: the reference is the smoothed
+reading shown at the press (two decimals), the delta is smoothed too.
+
+*MCU sensor.* `battery_init` adds the sensor as the third inserted rank (`ADC0_ISQ` = `0x2835E0`: IL = 2, ISQ1 = ch15,
+ISQ2 = ch13, ISQ3 = ch16), so IDATA0 and the battery reading are as before and the sensor is IDATA2; `TSVREN` (CTL1 bit
+23) on, ch16 at 239.5 cycles (24 us at the 10 MHz ADC clock; the sensor needs 17.1 us). The same 64-sample, 5 ms
+average as the battery. These registers are written whether or not the bootloader left the ADC on. T = 25 + (1.45 V -
+counts x 3.3 V / 4096) / 4.1 mV, the GD32F303 datasheet's typical V25 and average slope against VDDA = 3.3 V (not
+measured: VREFINT, channel 17, was left out; the chip's V25 spreads from 1.34 to 1.52 V, which is why the user offset
+exists). One count is 0.2 degC. *Not yet checked on the scope:* that IDATA2 holds the third conversion (IDATA0 and the
+inserted-group layout were checked on the chip, a third rank was not) and the counts near 1800 at room temperature
+(`docs/todo.md`).
+
+*Unit.* degF is a display of the same degC solution: value x 1.8 + 32 in `tcmeter_convert` (before the session, so Min/Max/Avg,
+the trend, REL and `:DMM:MEAS?` are in it, and a REL delta is x 1.8 with no offset by arithmetic), decimals 1 or 2 as
+before; the fixed junction and its SCPI queries convert at the edge (`tcmeter_to_unit`, `tcmeter_from_unit`; stored in
+degC, tenths), `:DEBug:TEMP` and its offset stay degC.
+
+*Settings.* `struct tcmeter_cfg` (8 bytes: MCU offset in 0.01 degC, fixed junction in 0.1 degC above 25.0, type, source,
+view, unit) ends `struct settings`, which is now 120 bytes: the third block of the record (see Settings storage). All zero
+is the defaults (K, MCU junction, 25.0, normal, no offset); the MCU offset is the unit's, kept over Restore defaults like
+the interleave trims.
+
+*Cost* (against the build before it): +12.2 KB of flash (226,424 to 238,652 B of text; the coefficient tables are 1 KB, the rest is
+double-precision code, the screen and the commands) and +180 B of RAM (160 bss, 20 data; static RAM 57,680 to 57,840 B).
 
 ## Status block
 
@@ -272,7 +549,7 @@ the waveform's 300 columns (`src/decode_scpi.h`); `scope_ui.c` draws them as the
 
 ## Settings storage
 
-`src/settings.c` collects the modules' state into a 48-byte record. At boot, after `scope_init`, `gen_init` and
+`src/settings.c` collects the modules' state into a 120-byte record in three blocks: 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims) and at offset 112 the thermocouple mode's `tcmeter_cfg` (8). A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
 `usb_start`, the modules' state is taken as the defaults; then the stored record, if valid, is applied through the same
 setters the keys, menus and SCPI use, only where it differs (CH2 before its range and the trigger source, the source
 and coupling before the level), and the meter's function is set before `modes_init` enters a screen. The horizontal
@@ -281,11 +558,18 @@ record (0 in older records), so the record version stayed 1.
 
 Storage: the two 2 KB pages at `0x0807B800`-`0x0807C7FF`, just below the loader's commit page (`src/layout.h`
 `SETTINGS_BASE`), as an append-only log (`src/settings_log.c`, hardware-free): each record is magic, sequence, version,
-length, the 48-byte payload and a CRC-32; the valid record with the highest sequence wins. When a page is full or
+length, the payload and a CRC-32; the valid record with the highest sequence wins. When a page is full or
 damaged, the new record goes to the other page (erased first unless blank), then the old page is erased, so a power cut
 at any step leaves the previous settings readable (`tests/test_settings_log.c` cuts the power at every half-word and in
-the middle of every erase). A record of another version, or one whose values fail the range checks, gives the defaults.
-Pages hold 32 records, so a page erase comes about every 32 saves.
+the middle of every erase). A record of another version gives the defaults. The payload is a run of **blocks**, each
+appended by a later build and never changed: the core (bytes 0-47: the scope, meter, generator, power and decode
+settings), `ilv` (48-111) and `tc` (112-119), `blocks[]` in `settings.c`. A record of any length loads (`slog_read_any`,
+`slog_merge`): the blocks lying whole inside it are copied over the boot defaults, the later ones keep the defaults
+(an older record), the bytes past the struct are ignored (a newer build's record; the next save rewrites it at this
+build's length), a block whose own check fails (`ilv_valid`, `tcmeter_cfg_valid`) takes its defaults alone, and a bad
+core refuses the whole record. This replaced exact-length reads, which dropped a 120-byte record's trims in a build that
+knew 112 bytes. A record with a *foreign unit's* trims is handled after the load (`scope_ilv_foreign`, which
+refuses trims tagged with another unit and passes untagged and all-zero ones), whatever its length. Pages hold 15 records (136 bytes with header and CRC), so a page erase comes about every 15 saves.
 
 Writing is lazy: the settings are compared every 250 ms, and written once nothing has changed for 3 s, no key is down,
 no USB reply is going out, no command line has come over USB or USART0 for 1 s, and the power box is not up. An append

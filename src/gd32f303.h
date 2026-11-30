@@ -87,11 +87,14 @@ typedef enum {
 #define ADC0_SAMPT0 REG32(ADC0_BASE + 0x0CU)  // channels 10-17, 3 bits each
 #define ADC0_ISQ REG32(ADC0_BASE + 0x38U)     // inserted sequence: IL[21:20], ranks in 5-bit fields
 #define ADC0_IDATA0 REG32(ADC0_BASE + 0x3CU)
+#define ADC0_IDATA1 REG32(ADC0_BASE + 0x40U)  // the second and third inserted conversions, in sequence order
+#define ADC0_IDATA2 REG32(ADC0_BASE + 0x44U)
 #define ADC_STAT_EOIC (1U << 2)
 #define ADC_CTL1_ADCON (1U << 0)
 #define ADC_CTL1_CLB (1U << 2)     // calibration, cleared by hardware when done
 #define ADC_CTL1_RSTCLB (1U << 3)  // reset calibration, cleared by hardware
 #define ADC_CTL1_SWICST (1U << 21)
+#define ADC_CTL1_TSVREN (1U << 23)  // channels 16 (temperature sensor) and 17 (VREFINT) of ADC0
 
 // GPIO (8.5): ports are base addresses
 #define GPIOA 0x40010800U

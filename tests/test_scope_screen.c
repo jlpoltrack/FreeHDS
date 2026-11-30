@@ -29,7 +29,21 @@ void fpga_write(uint8_t index, uint16_t value) {
     if (index == 0x3A) reads = 0;
 }
 
+// The period counter: (periods, span) of 30 MHz at 500 ns/div (180 periods in 1500 samples), and with `flicker` two
+// reads in five far off, as the scope gave at 500 ns/div (12 of 30 reads, 2026-11-30)
+static bool flicker;
+static unsigned ctr_reads, bad_reads;
+
 uint16_t fpga_read(uint8_t index) {
+    if (index == 0xD4 || index == 0xDE) {
+        bool bad = flicker && (ctr_reads % 5 == 1 || ctr_reads % 5 == 3);
+        if (index == 0xD4) {
+            bad_reads += bad;
+            ctr_reads++;
+            return (uint16_t)(bad ? 31 + ctr_reads : 180);
+        }
+        return 1500;
+    }
     if (index == 0x3B || index == 0x4E) return 1;
     if (index == 0x62) return sine_cols > 0 ? 20 : 0;
     if (index == 0x63) return sine_cols > 0 ? (uint16_t)-20 : 0;
@@ -95,9 +109,31 @@ static void test_measure(void) {
     CHECK(m.scr_hz == 0, "roll: none");
 }
 
+// 30 MHz at 500 ns/div: 40 % of the counter's reads are far off; the group that agrees is what scope_measure gives
+static void test_counter_flicker(void) {
+    scope_init();
+    struct scope_meas m;
+    scope_set_timebase(6);  // 500 ns
+    sine_cols = 0;
+    flicker = true;
+    ctr_reads = bad_reads = 0;
+    unsigned wrong = 0;
+    for (int i = 0; i < 30; i++) {
+        scope_measure(1, &m);
+        wrong += m.periods != 180 || m.span != 1500;
+    }
+    CHECK(bad_reads >= 10 && wrong == 0, "%u bad reads in all, %u wrong results of 30", bad_reads, wrong);
+    flicker = false;
+    ctr_reads = 0;
+    scope_set_timebase(7);  // other settings: the old reads are forgotten, a new group
+    scope_measure(1, &m);
+    CHECK(m.periods == 180 && m.span == 1500 && ctr_reads == 3, "a clean counter: %u reads", ctr_reads);
+}
+
 int main(void) {
     test_readout();
     test_measure();
+    test_counter_flicker();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

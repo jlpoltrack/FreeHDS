@@ -104,7 +104,7 @@ static void preview(const ui_gen_view_t *v) {
     static const char *const names[2] = {"Low ", "High "};
     int r = PREV_X + PREV_W - 6, ty = PREV_Y + 3;
     for (int i = 0; i < 2; i++) {
-        r -= gfx_text_width(ui_fmt_si_short(a, level[i] * 1e-3, "V"), &font_small);
+        r -= gfx_text_width(ui_fmt_si_short(a, (float)level[i] / 1000.0f, "V"), &font_small);
         gfx_text(r, ty, a, &font_small, UI_TEXT);
         r -= gfx_text_width(names[i], &font_small);
         gfx_text(r, ty, names[i], &font_small, UI_MUTED);
@@ -113,7 +113,7 @@ static void preview(const ui_gen_view_t *v) {
 
     if (v->freq_hz > 0) {
         char t[24];
-        ui_fmt_si_short(t, 1.0 / v->freq_hz, "s");
+        ui_fmt_si_short(t, 1.0f / (float)v->freq_hz, "s");
         int x = PREV_X + PREV_W - 6 - gfx_text_width(t, &font_small);
         int y = PREV_Y + PREV_H - 3 - font_small.height;
         gfx_text(x, y, t, &font_small, UI_TEXT);
@@ -137,8 +137,8 @@ static const char *row_value(const ui_gen_view_t *v, uint8_t row, char *buf) {
     switch (row) {
     case UI_GEN_ROW_SHAPE: return ui_shape_names[v->shape & 3];
     case UI_GEN_ROW_FREQ: return ui_fmt_si_short(buf, v->freq_hz, "Hz");
-    case UI_GEN_ROW_AMP: return ui_fmt_si_short(buf, v->amp_mv * 1e-3, "Vpp");
-    case UI_GEN_ROW_OFFSET: return ui_fmt_si_short(buf, v->offset_mv * 1e-3, "V");
+    case UI_GEN_ROW_AMP: return ui_fmt_si_short(buf, (float)v->amp_mv / 1000.0f, "Vpp");
+    case UI_GEN_ROW_OFFSET: return ui_fmt_si_short(buf, (float)v->offset_mv / 1000.0f, "V");
     case UI_GEN_ROW_DUTY:
     case UI_GEN_ROW_SYM: {
         ui_fmt_fixed(buf, row == UI_GEN_ROW_DUTY ? v->duty : v->symmetry, 0);
@@ -207,7 +207,7 @@ void ui_gen_draw(const ui_gen_view_t *v) {
     } else {
         k[0] = (ui_key_t){"Shape", ui_shape_names[v->shape & 3], 0, true};
         k[1] = (ui_key_t){"Freq", ui_fmt_si_short(f, v->freq_hz, "Hz"), 0, true};
-        k[2] = (ui_key_t){"Ampl", ui_fmt_si_short(a, v->amp_mv * 1e-3, "V"), 0, !v->levels_fixed};
+        k[2] = (ui_key_t){"Ampl", ui_fmt_si_short(a, (float)v->amp_mv / 1000.0f, "V"), 0, !v->levels_fixed};
         k[3] = (ui_key_t){"Output", v->on ? "ON" : "OFF", v->on ? UI_GREEN : 0, true};
     }
     ui_softkeys(k, UI_KEYS_Y, UI_KEYS_H, -1);

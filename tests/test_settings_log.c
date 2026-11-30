@@ -225,12 +225,98 @@ static void power_cuts(uint32_t page) {
     CHECK(cases > 100);
 }
 
+// --- records of any length: blocks appended by later builds (settings.c's scheme, on a three-block struct) ---
+
+struct rec3 {
+    uint8_t core[12];  // block 0: must be 1..9 each; a bad one refuses the record
+    uint8_t mid[8];    // block 1: bytes below 100
+    uint8_t tail[4];   // block 2: bytes below 100
+};
+
+static bool core_ok(const void *b) {
+    const uint8_t *p = b;
+    for (int i = 0; i < 12; i++) {
+        if (p[i] < 1 || p[i] > 9) return false;
+    }
+    return true;
+}
+
+static bool low_ok(const void *b) {
+    const uint8_t *p = b;
+    return p[0] < 100 && p[1] < 100 && p[2] < 100 && p[3] < 100;  // the first four bytes of the block
+}
+
+static const struct slog_block blk[] = {{12, core_ok}, {20, low_ok}, {24, low_ok}};
+static const struct rec3 defs = {{9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9}, {50, 50, 50, 50, 50, 50, 50, 50}, {60, 60, 60, 60}};
+
+// A stored record of LEN bytes (a prefix of a 40-byte pattern, 3 for the core, 4 for the rest), loaded
+static int load_len(uint16_t len, struct rec3 *out, bool (*patch)(uint8_t *)) {
+    uint8_t pat[40];
+    for (int i = 0; i < 40; i++) pat[i] = (uint8_t)(i < 12 ? 3 : 4 + i % 4);
+    if (patch) patch(pat);
+    reset(MAXPAGE);
+    CHECK(slog_write(&fl, 1, pat, len));
+    uint8_t raw[SLOG_MAX];
+    uint16_t got = 0;
+    CHECK(slog_read_any(&fl, 1, raw, sizeof raw, &got) && got == len);
+    return slog_merge(out, &defs, sizeof *out, blk, 3, raw, got);
+}
+
+static void any_length(void) {
+    struct rec3 r;
+    // 12 bytes: the core only; the mid and tail blocks keep their defaults
+    CHECK(load_len(12, &r, NULL) == 1);
+    CHECK(r.core[0] == 3 && r.core[11] == 3 && memcmp(r.mid, defs.mid, 8) == 0 && memcmp(r.tail, defs.tail, 4) == 0);
+    // 20 bytes: core and mid
+    CHECK(load_len(20, &r, NULL) == 2);
+    CHECK(r.core[5] == 3 && r.mid[0] == 4 + 12 % 4 && memcmp(r.tail, defs.tail, 4) == 0);
+    // 24 bytes: all of it
+    CHECK(load_len(24, &r, NULL) == 3);
+    CHECK(r.mid[7] == 4 + 19 % 4 && r.tail[0] == 4 + 20 % 4 && r.tail[3] == 4 + 23 % 4);
+    // longer than this build knows (a newer one's 40 bytes): the known prefix, the rest ignored
+    CHECK(load_len(40, &r, NULL) == 3);
+    CHECK(r.core[0] == 3 && r.tail[3] == 4 + 23 % 4);
+    // cut inside a block (16 bytes: the mid block is half there): the half block is not used
+    CHECK(load_len(16, &r, NULL) == 1);
+    CHECK(memcmp(r.mid, defs.mid, 8) == 0 && memcmp(r.tail, defs.tail, 4) == 0);
+    // fewer bytes than the core: refused
+    CHECK(load_len(8, &r, NULL) == -1);
+}
+
+static bool break_mid(uint8_t *p) { p[13] = 200; return true; }  // inside block 1's checked bytes
+static bool break_tail(uint8_t *p) { p[21] = 255; return true; }
+static bool break_core(uint8_t *p) { p[3] = 0; return true; }
+
+static void bad_block(void) {
+    struct rec3 r;
+    // a bad mid block takes its defaults alone; the core and the tail load
+    CHECK(load_len(24, &r, break_mid) == 2);
+    CHECK(r.core[0] == 3 && memcmp(r.mid, defs.mid, 8) == 0 && r.tail[0] == 4 + 20 % 4);
+    // a bad tail takes its defaults alone
+    CHECK(load_len(24, &r, break_tail) == 2);
+    CHECK(r.core[0] == 3 && r.mid[0] == 4 + 12 % 4 && memcmp(r.tail, defs.tail, 4) == 0);
+    // a bad core refuses everything
+    CHECK(load_len(24, &r, break_core) == -1);
+    // slog_read_any follows the version and the record's checksum like slog_read
+    uint8_t raw[SLOG_MAX];
+    uint16_t got = 0;
+    reset(MAXPAGE);
+    CHECK(!slog_read_any(&fl, 1, raw, sizeof raw, &got));
+    uint8_t pat[24] = {1};
+    CHECK(slog_write(&fl, 2, pat, sizeof pat));
+    CHECK(!slog_read_any(&fl, 1, raw, sizeof raw, &got) && slog_read_any(&fl, 2, raw, 10, &got) && got == 24);
+    mem[SLOG_HEADER + 3] ^= 0x01;  // a flipped payload bit: the record is invalid, none is read
+    CHECK(!slog_read_any(&fl, 2, raw, sizeof raw, &got));
+}
+
 int main(void) {
     basics();
     rollover(256);
     rollover(MAXPAGE);
     version_change();
     corrupt();
+    any_length();
+    bad_block();
     power_cuts(256);
     power_cuts(MAXPAGE);
     printf("%s\n", fails ? "settings_log: FAILED" : "settings_log: OK");

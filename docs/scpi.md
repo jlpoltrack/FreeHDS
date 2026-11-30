@@ -41,7 +41,7 @@ changes nothing, where stock silently ignores what it cannot do.
 
 | Command | Reply / effect |
 |---|---|
-| `:DMM:CONFigure RESistance\|DIODe\|CONTinuity\|CAPacitance` (also bare `:DMM`) | Switch; `?` gives the name, `error` in volts or current |
+| `:DMM:CONFigure RESistance\|DIODe\|CONTinuity\|CAPacitance\|TEMPerature` (also bare `:DMM`) | Switch; `?` gives the name, `error` in volts or current. `TEMPerature` is ours: the thermocouple mode (below) |
 | `:DMM:CONFigure:VOLTage DC\|AC`, `?` | Volts (keeps mV); `?` `DC`/`AC`, `error` elsewhere |
 | `:DMM:CONFigure:CURRent DC\|AC`, `?` | Enters current from any function (10 A; keeps A/mA once in current); `?` `DC`/`AC` |
 | `:DMM:RANGE ON` | Range step (`03`) |
@@ -52,6 +52,20 @@ changes nothing, where stock silently ignores what it cannot do.
 | `:DMM:MEAS?` | `%.4e` in V, A, Ω, F (mV in volts); frozen by hold, offset by relative |
 | `:DMM:HOLD ON\|OFF`, `?`; `:DMM:REL ON\|OFF`, `?` | MCU-side; `ON`/`OFF` |
 | `:DMM:STATistics?`, `:DMM:STATistics:CLEar` | Ours: `<min>,<max>,<avg>,<count>`; `9.91e+37` when empty |
+| `:DMM:TEMPerature:TYPE K\|J\|T\|E`, `?` | Ours: the thermocouple type (default K); ends the statistics and relative |
+| `:DMM:TEMPerature:RESolution NORMal\|HIGH`, `?` | Ours: 0.1 degC from every frame, or 0.01 degC from a smoothed reading (below) |
+| `:DMM:TEMPerature:UNIT C\|F`, `?` | Ours: the unit of the readings, statistics, `:DMM:MEAS?` and the two junction commands below (default C); ends the statistics and relative |
+| `:DMM:TEMPerature:CJ:SOURce MCU\|FIXed`, `?` | Ours: the cold junction from the MCU's sensor (default) or a fixed value |
+| `:DMM:TEMPerature:CJ:FIXed <value>`, `?` | Ours: the fixed cold junction in the unit chosen, -50 to 100 degC (-58 to 212 degF) in 0.1 degC steps (default 25 degC = 77 degF); `-224` outside |
+| `:DMM:TEMPerature:CJ?` | Ours: the cold junction the readings use now, `%.4e` in the unit chosen (in high resolution the one latched at its start); `-200` with no sensor reading |
+
+**Thermocouple mode** (`TEMPerature`, ours; [user guide](user-guide.md#thermocouple-mode-c), [internals.md](internals.md#thermocouple-mode)).
+U15 stays in DC mV on its one 200 mV range and sends nothing new. `:DMM:MEAS?` replies degC or degF as chosen (`%.4e`, relative and hold
+apply; a relative delta is in the unit, x1.8 for degF), `9.9e+37` when U15 reads OL (over range; an open thermocouple is not detected, it reads about 0.1 mV) or the voltage is
+beyond the type's range; the value changes once a second in the normal view (mean of U15's last two conversions);
+`:DMM:RANGE?` still replies `200mV`; the stepping commands (`:DMM:RANGE ON`, `:DMM:AUTO ON|OFF`) are refused with `-224`
+and `-200` because the range is held, while a range label (`:DMM:RANGE 2V`) leaves the mode for that function, as from
+any other. `:DMM:CONFigure:VOLTage?` replies `error`. The setting commands are kept over power-off.
 
 Where it differs from stock, on purpose: `:DMM:RANGE <label>` checks the frames instead of counting `03`s from
 autorange (stock assumes autorange sits at the lowest range); `:DMM:RANGE?` reads the newest frame (stock's lags by
@@ -78,6 +92,27 @@ Ours, not in stock (`src/decode_scpi.c`). Behaviour on the screen: [user guide](
 | `:DECode:STATus?` | `<protocol>,<frames>,<rate Hz>,<baud>,<low>,<high>,<low2>,<high2>,<state>`; levels in counts; state `OK`, `NOSIGNAL`, `SLOW` (under 4 samples per bit), `TIMEOUT`, `BUSY`, `OVERFLOW`, `NONE` |
 | `:DECode:LIST?` | Last decode: `<start>,<end>,<hex>,<flags>;...` (record samples; flags as `decode.h`'s `DEC_F_*`) |
 
+## Self calibration
+
+`src/selfcal_scpi.c`: the two steps of Settings > System > Self calibration (user guide), without their prompts. The caller
+does what the step asks (zero: both inputs open or grounded; image: Gen Out on CH1 by a BNC cable, a 50 ohm feed-through
+is fine), runs the step, polls the state and reads the trims. The names are ours and share nothing with stock's factory
+calibration commands, which are never sent. Only on the scope screen; nothing needs a terminator.
+
+| Command | Reply / effect |
+|---|---|
+| `:SYSTem:TRIM:RUN ZERO\|IMAGe` | Starts a step (about 30 s each by the model's waits, not timed on the scope): `-200` if a step runs, a prompt or Auto Setup is up, another screen is shown, or the step cannot start (`:MESSage?` says why, e.g. the generator's amplitude is fixed by a fallback record) |
+| `:SYSTem:TRIM:STATe?` | `<IDLE\|RUNNING\|DONE\|FAILED\|CANCELLED>,<NONE\|ZERO\|IMAGE>,<progress in permille>` |
+| `:SYSTem:TRIM:MESSage?` | Why the last run stopped (`CH2 500mV: signal on the input; (12 counts peak-peak); Disconnect it and retry`, `CH1 10mV: no signal; Connect Gen Out to CH1`) or what it did (`Zero offsets stored; largest reading left 0.21 counts`); lines joined with `; ` |
+| `:SYSTem:TRIM:ABORt` | Cancels a running step: the trims and every setting back as before |
+| `:SYSTem:TRIM:CLEar` | The zero and `5A` trims to zero (stock's registers); `B3` and `D0` trims are left; `-200` while a step runs |
+| `:SYSTem:TRIM:UNIT?` | This unit's trim tag, six hex digits (FNV-1a of its calibration record at `0x0807D800`): trims carry it; trims tagged with another unit are not applied at boot and `:DEBug:ILV` and the steps refuse them. Untagged trims (set before the tag existed) are accepted and tagged |
+| `:SYSTem:TRIM:RESults?` | Ten entries joined with `;`, 10 mV first, each `<zero CH1>,<zero CH2>,<5A>,<offset CH1>,<offset CH2>,<noise CH1>,<noise CH2>,<image before>,<image after>,<flags>`: the stored zero trims (position DAC units) and `5A` trims, the offsets they remove (tenths of a millivolt at the BNC, from the DAC's size in the unit's record), then from the runs since power-on the peak-peak noise of each quiet input in counts (0: not measured), the image at `5A` 0 and at the trim in tenths of a dB below the tone (`32767`: not measured) and flags 1 zero measured, 2 image measured, 4 `5A` copied from a neighbour, 8 at its limit |
+
+A step ends with the scope's settings, the generator and the trims as they were (a refusal, `:ABORt`, a screen change or
+power-off included), apart from the trims it found. While one runs the settings are not stored and keys other than Back are
+ignored.
+
 ## Debug commands
 
 `src/debug_scpi.c`; over USB or BLE, so day-to-day testing needs no probe. Tools-Bench `hds25s/tools/oscm.py` wraps
@@ -90,6 +125,11 @@ them.
 | `:DEBug:LOG?` | The waiting log lines, then `LOG END <bytes> <dropped lines>`: the same ring as `LOG?` on USART0 ([development.md](development.md#debug-log)) |
 | `:DEBug:SCReen?` | The composed screen (MCU layer plus traces) read back through FPGA `A0`-`A5`: `#6153600`, 320x240 RGB565 little-endian, top row first; about 0.9 s over USB, about 18 s over BLE. The screen isn't redrawn meanwhile |
 | `:DEBug:GEN:FREQuency <Hz>`, `?` | The sine above the normal 25 MHz limit, up to 50 MHz, for finding where the DDS and the scope's input stop following it: needs the sine loaded, is not in the menus or the settings record, ends with any frequency or shape change and at power-up; `?` replies the override in Hz, 0 when none |
+| `:DEBug:ILV <range>,<db3>,<d5a>`, `:DEBug:ILV? <range>` | The interleave trims of the 250 MS/s mode for CH1 range 0-9 (10 mV-10 V/div), applied at once and kept with the settings ([internals.md](internals.md#interleave-correction)): counts added to `B3` (the second ADC half's offset), steps added to `5A` (its gain trim, about 0.14 % a step). `-224` outside the limits (`ilv.h`) |
+| `:DEBug:ILV:D0 <n>`, `?` | Steps added to the ADC clock phase `D0` (+-8; the unit's own is the record's +0x12) |
+| `:DEBug:ILV:CLEar` | All trims to zero, Self calibration's zero trims included: stock's registers and an untouched record |
+| `:DEBug:TEMP?` | The MCU's own temperature sensor (ADC0 channel 16, the thermocouple mode's cold junction): `<degC, smoothed over 10 s, with the offset, one decimal>,<the last 0.3 s average of ADC counts, two decimals>`, e.g. `24.3,1801.50`; `-200` until the first average (0.3 s after boot) or when the counts are not believable (under 1350 or over 2150) |
+| `:DEBug:TEMP:OFFSet <degC>`, `?` | The user offset (always degC, as `:DEBug:TEMP?`) added to that temperature, +-50 degC in 0.01 steps, default 0, kept with the settings and over Restore defaults (it belongs to this unit's sensor): set it once, after warm-up, so `:DEBug:TEMP?` matches a thermometer at the board (the offset is large: -22.1 on the unit tried, where the sensor read 40 °C in an 18 °C room). `-224` outside; `?` replies with two decimals |
 | `:DEBug:WINDow?` | The screen's window as `scope.c` sets it (`1C`-`26` are write-only): `<start>,<22>,<1E>,<columns>,<length>,<roll>`, start being readout column 0's sample in the deep record |
 | `:DEBug:FPGA? <reg>`, `:DEBug:FPGA <reg>,<value>` | Read any FPGA register (hex with `0x`, or decimal); writes are refused (`-224`) for the input relays and attenuator (`2A`, `7F`, `AE`), U15's power (`AA`), the generator output (`90`, `B8`), the panel driver (`FC`), the read-back (`A0`-`A5`), and a backlight (`AD`) above 1000 |
 

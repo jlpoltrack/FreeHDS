@@ -13,6 +13,15 @@
 #define AVG_N 64
 #define PERIOD_MS 5
 
+// GD32F303 internal sensor (datasheet typical values: 1.45 V at 25 degC, 4.1 mV/degC), read against VDDA 3.3 V. A chip's
+// V25 spreads over 1.34-1.52 V, so the absolute value is only as good as the user offset (:DEBug:TEMP:OFFSet).
+double battery_temp_counts_to_c(double counts) {
+    double mv = counts * BATTERY_TEMP_VDDA_MV / 4096.0;
+    return 25.0 + (BATTERY_TEMP_V25_MV - mv) / BATTERY_TEMP_SLOPE_MV;
+}
+
+bool battery_temp_plausible(double counts) { return counts >= BATTERY_TEMP_MIN_COUNTS && counts <= BATTERY_TEMP_MAX_COUNTS; }
+
 int battery_counts_to_mv(int counts) {
     long v = (long)counts * UV10_PER_COUNT + OFFSET_UV10;
     return v <= 0 ? 0 : (int)((v + 5000L) / 10000L);
@@ -59,13 +68,14 @@ int battery_mv_to_percent(int mv) {
 
 #ifndef BATTERY_HOST_TEST
 
-static uint32_t sum, count, last_ms, log_ms;
-static int raw_avg = -1;
+static uint32_t sum, tsum, count, last_ms, log_ms;
+static int raw_avg = -1, temp_sum = -1;  // temp_sum: the last AVG_N temperature samples added up
 static int busy;
 static struct battery_charge charge;
 
 // Stock's setup, as read from the chip while stock's app had run (it does not survive a power cycle):
-// PC3/PC5 analog, scan mode, inserted ranks ch15 then ch13, long sample times, software trigger.
+// PC3/PC5 analog, scan mode, inserted ranks ch15 then ch13, long sample times, software trigger. Ours adds the
+// temperature sensor (ch16) as a third rank, so IDATA0 and the battery reading are as before.
 void battery_init(void) {
     RCU_APB2EN |= RCU_APB2_ADC0 | RCU_APB2_PC;
     // Stock's ADC clock APB2/12 = 10 MHz (ADCPSC 0101); left alone it is /2 = 60 MHz, above the 40 MHz limit
@@ -83,6 +93,10 @@ void battery_init(void) {
         for (int i = 0; i < 100000 && (ADC0_CTL1 & ADC_CTL1_CLB); i++) {}
         log_printf("battery: ADC0 set up and calibrated (CTL1 %08lX)", (unsigned long)ADC0_CTL1);
     }
+    ADC0_SAMPT0 |= 7U << 18;    // ch16: 239.5 cycles, 24 us at 10 MHz (the sensor wants 17.1 us)
+    ADC0_ISQ = 0x2835E0U;       // three inserted conversions: ch15, ch13, ch16 (IL = 2, ISQ1-ISQ3)
+    ADC0_CTL1 |= ADC_CTL1_TSVREN;
+    for (volatile int i = 0; i < 2000; i++) {}  // the sensor's start-up time (10 us)
     ADC0_STAT = 0;
     ADC0_CTL1 |= ADC_CTL1_SWICST;
     busy = 1;
@@ -104,12 +118,15 @@ void battery_poll(uint32_t now) {
     if (!busy || now - last_ms < PERIOD_MS || !(ADC0_STAT & ADC_STAT_EOIC)) return;
     last_ms = now;
     sum += ADC0_IDATA0 & 0xFFFU;
+    tsum += ADC0_IDATA2 & 0xFFFU;
     if (++count == AVG_N) {
         raw_avg = (int)((sum + AVG_N / 2) / AVG_N);
-        sum = count = 0;
+        temp_sum = (int)tsum;
+        sum = tsum = count = 0;
         if (now - log_ms >= 60000U || log_ms == 0) {
             log_ms = now ? now : 1;
-            log_printf("battery: %d counts, %d mV, %d%%", raw_avg, battery_mv(), battery_percent());
+            log_printf("battery: %d counts, %d mV, %d%%; sensor %d.%02d counts", raw_avg, battery_mv(), battery_percent(),
+                       temp_sum / AVG_N, temp_sum % AVG_N * 100 / AVG_N);
         }
     }
     ADC0_STAT = 0;
@@ -117,6 +134,7 @@ void battery_poll(uint32_t now) {
 }
 
 int battery_raw(void) { return raw_avg; }
+double battery_temp_counts(void) { return temp_sum < 0 ? -1.0 : (double)temp_sum / AVG_N; }
 int battery_mv(void) {
     return raw_avg < 0 ? -1 : battery_mv_uncharged(battery_counts_to_mv(raw_avg), battery_charging());
 }

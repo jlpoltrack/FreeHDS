@@ -89,8 +89,11 @@ hold) to an input.
 ## Updating the loader from the main image
 
 `src/loader_mgr.c`, `src/loader_update.c`, hardware-free and host-tested with a power cut at every step. The main image
-carries the loader as built for slot A and for slot B (`tools/mkslots.py` turns `loader_a.bin`/`loader_b.bin` into
-`loader_blobs.c`; the version comes from the image's own tag). Rules:
+carries the loader as built for slot A, and slot B's link as a patch on it (the two differ in about 400 bytes of absolute
+addresses: `tools/mkslots.py` turns `loader_a.bin`/`loader_b.bin` into `loader_blobs.c` and refuses a patch that does
+not rebuild B; the version comes from the image's own tag). A slot B write rebuilds the image 256 bytes at a time
+(`loader_update.c`), so it programs in 256-byte calls instead of one per page; the CRC and the read-back are the same.
+Rules:
 
 - *When:* about 5 s after boot, at a quiet moment (no key down, no USB reply going out, no power box, not about to jump
   to the loader), once per boot; or on `:SYSTem:LOADer:UPDate` at the next quiet moment. A toast ("Updating loader")

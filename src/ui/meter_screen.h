@@ -32,6 +32,8 @@ typedef struct {
     char reading[14];      // "-2.948", "OL"
     char unit[10];         // "mV", "k" UI_OHM
     char rel_ref[16];      // reference while REL is on, e.g. "1.234 V"
+    bool temp;             // thermocouple mode: its key hints, and `info` in the bar's place
+    char info[40];         // thermocouple type, cold junction and view, small text under the reading
     const char *note;      // "SWITCHING", "FAILED", "MISMATCH"; NULL for none
     uint8_t note_colour;
     int16_t bar;           // permille of the range, < 0: no bar (no range known)
@@ -52,6 +54,6 @@ void ui_meter_draw(const ui_meter_view_t *v);
 // Meter text in the UI fonts: "OHM" and the UTF-8 ohm sign become UI_OHM, a 'u' prefix UI_MICRO
 void ui_meter_text(char *out, int cap, const char *in);
 // |VALUE| (base units) against a range label's full scale ("20V", "2kΩ", "200mA", "2uF"), 0-1000; -1 unknown
-int ui_meter_permille(double value, const char *range_label);
+int ui_meter_permille(float value, const char *range_label);
 
 #endif

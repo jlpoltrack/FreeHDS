@@ -93,6 +93,11 @@ int main(void) {
     CHECK(writes > 0 && violations == 0 && armed == -1);
     CHECK(strcmp(toast_text, "Loader updated") == 0);
     slots_query("B,4,5,5,CURRENT,DONE");
+    uint8_t want_b[3000];  // slot B was rebuilt from A's image and the patch: it must be B's link exactly
+    FILE *fb = fopen(FAKE_B_BIN, "rb");
+    CHECK(fb && fread(want_b, 1, sizeof want_b, fb) == sizeof want_b);
+    if (fb) fclose(fb);
+    CHECK(memcmp(mem + (SLOT_B_BASE - STAGE0_BASE), want_b, sizeof want_b) == 0);
     int w = writes;
     settle(7000, 4000, false);
     CHECK(writes == w);  // once only

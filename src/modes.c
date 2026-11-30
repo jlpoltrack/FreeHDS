@@ -8,6 +8,7 @@
 #include "modes.h"
 
 #include "autoset.h"
+#include "selfcal.h"
 #include "board.h"
 #include "decode_scpi.h"
 #include "deepread.h"
@@ -53,6 +54,7 @@ static void leave(enum app_mode m) {
     switch (m) {
     case MODE_SCOPE:
         autoset_cancel();  // its measurements would stop with this screen
+        selfcal_cancel();
         scope_wish = scope_running();
         if (scope_wish) scope_run(false);  // stock stops the acquisition for the other screens
         run_led(false);
@@ -198,7 +200,7 @@ static int gen_query(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 // Not while a USART0 reply is still sent from the record buffer (the USB side checks usb_tx_busy() itself)
-static bool decode_allowed(void) { return mode == MODE_SCOPE && !uart_scpi_busy(); }
+static bool decode_allowed(void) { return mode == MODE_SCOPE && !uart_scpi_busy() && !selfcal_active(); }
 
 static const scpi_cmd_t cmds[] = {
     {":RUNNing", run_set, run_query, NULL},

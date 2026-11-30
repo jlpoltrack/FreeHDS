@@ -9,6 +9,7 @@
 #include "log.h"
 #include "meter.h"
 #include "powermgr.h"
+#include "tcmeter.h"
 #include "ui/meter_screen.h"
 #include "usb.h"
 
@@ -79,14 +80,52 @@ static void copy(char *dst, size_t n, const char *src) {
     dst[i] = 0;
 }
 
+#define DEG_C UI_DEGREE "C"
+#define DEG_F UI_DEGREE "F"
+
 // Status-bar tag and function-row title per enum meter_func
 static const char *const tags[METER_FUNC_COUNT] = {
     "DC V", "AC V", "DC mV", "AC mV", UI_OHM, "CONT", "DIODE", "CAP", "DC A", "AC A", "DC mA", "AC mA", "AC Hz",
+    DEG_C,
 };
 static const char *const titles[METER_FUNC_COUNT] = {
     "DC voltage", "AC voltage", "DC millivolts", "AC millivolts", "Resistance", "Continuity", "Diode test",
     "Capacitance", "DC, 10 A input", "AC, 10 A input", "DC, mA input", "AC, mA input", "AC frequency",
+    "Thermocouple",
 };
+#define TEMP_GROUP "Temp"  // the title is too long beside DC voltage and DC millivolts
+
+// A temperature with its unit: "-12.3" DEG_C or DEG_F; "----" for none
+static void deg(char *out, size_t n, double v, int decimals, bool fahrenheit) {
+    char b[16];
+    if (v != v) {
+        copy(out, n, "----");
+        return;
+    }
+    meterfmt_fixed(b, sizeof b, v, decimals);
+    copy(out, n, b);
+    size_t k = strlen(out);
+    if (k + 3 <= n) memcpy(out + k, fahrenheit ? DEG_F : DEG_C, 3);
+}
+
+// The thermocouple line: type, cold junction and its source, the view
+static void tc_info(char *out, size_t n) {
+    char cj[24];
+    double c;
+    if (tcmeter_cj_c(&c)) deg(cj, sizeof cj, tcmeter_to_unit(c), 1, tcmeter_cfg()->unit);
+    else copy(cj, sizeof cj, "none");
+    const struct tcmeter_cfg *cfg = tcmeter_cfg();
+    const char *const parts[] = {"Type ", tc_type_name((enum tc_type)cfg->type), "  CJ ", cj,
+                                 cfg->cj_source == TC_CJ_FIXED ? " fixed" : " MCU", cfg->hires ? "  HI-RES" : ""};
+    size_t used = 0;
+    out[0] = 0;
+    for (unsigned i = 0; i < sizeof parts / sizeof parts[0]; i++) {
+        size_t l = strlen(parts[i]);
+        if (used + l + 1 > n) break;
+        memcpy(out + used, parts[i], l + 1);
+        used += l;
+    }
+}
 
 static void eng(char *out, size_t n, double v, enum meter_base base) {
     char buf[24];
@@ -105,10 +144,10 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     memset(v, 0, sizeof *v);
 
     bool tf = t < METER_FUNC_COUNT;
-    copy(v->func, sizeof v->func, tf ? tags[t] : "?");
+    copy(v->func, sizeof v->func, !tf ? "?" : t == METER_TEMP && tcmeter_cfg()->unit ? DEG_F : tags[t]);
     v->title = tf ? titles[t] : "";
     const enum meter_func groups[][3] = {  // each soft key's cycle (on_key), shown whole
-        {METER_DCV, METER_DCMV, METER_FUNC_COUNT},
+        {METER_DCV, METER_DCMV, METER_TEMP},
         {METER_ACV, METER_ACMV, meter_freq_enabled() ? METER_FREQ : METER_FUNC_COUNT},
         {METER_OHM, METER_CONT, METER_DIODE},
     };
@@ -118,7 +157,9 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
             if (groups[g][n] == t) sel = n;
         }
         if (sel < 0) continue;
-        for (int i = 0; i < n; i++) v->group[i] = groups[g][i] == METER_DIODE ? "Diode" : titles[groups[g][i]];
+        for (int i = 0; i < n; i++) {
+            v->group[i] = groups[g][i] == METER_DIODE ? "Diode" : groups[g][i] == METER_TEMP ? TEMP_GROUP : titles[groups[g][i]];
+        }
         v->group_n = (int8_t)n;
         v->group_sel = (int8_t)sel;
     }
@@ -128,11 +169,12 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     v->have_frame = have;
     if (have) {
         v->autorange = r.d.autorange;
-        if (r.d.range_label && r.d.range_label[0] != ' ') {
+        if (t != METER_TEMP && r.d.range_label && r.d.range_label[0] != ' ') {
             ui_meter_text(v->range, sizeof v->range, r.d.range_label);
         }
         if (debug) frame_hex(v->frame_hex, r.raw);
     }
+    if (t == METER_TEMP) v->have_frame = v->autorange = false;  // the range is held: no AUTO or MANUAL tag
     v->hold = s.hold;
     v->rel = s.rel;
     v->usb = usb_configured();
@@ -143,33 +185,50 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     if ((int32_t)(now - toast_until) < 0) copy(v->toast, sizeof v->toast, toast);
 
     enum meter_base base = meterfmt_func_base(s.func);
+    bool temp = t == METER_TEMP;  // the session is in degrees only once its first frame came (s.func follows it)
+    v->temp = temp;
     v->have = s.have;
     v->ol = s.ol;
     if (s.have) {
         copy(v->reading, sizeof v->reading, s.text);
-        ui_meter_text(v->unit, sizeof v->unit, s.last.unit);
-        v->bar = (int16_t)(s.ol ? 1000 : ui_meter_permille(s.last.value, s.last.range_label));
+        if (s.func == METER_TEMP) copy(v->unit, sizeof v->unit, s.last.unit[0] == 'F' ? DEG_F : DEG_C);
+        else ui_meter_text(v->unit, sizeof v->unit, s.last.unit);
+        v->bar = (int16_t)(s.func == METER_TEMP ? -1 : s.ol ? 1000 : ui_meter_permille(s.last.value, s.last.range_label));
     } else {
         v->bar = -1;
     }
-    if (s.rel) eng(v->rel_ref, sizeof v->rel_ref, s.rel_ref, base);
+    bool deg_view = s.func == METER_TEMP, fahr = s.last.unit && s.last.unit[0] == 'F';
+    int dec = s.last.decimals;
+    if (temp) tc_info(v->info, sizeof v->info);
+    if (s.rel) {
+        if (deg_view) deg(v->rel_ref, sizeof v->rel_ref, s.rel_ref, dec, fahr);
+        else eng(v->rel_ref, sizeof v->rel_ref, s.rel_ref, base);
+    }
     if (meter_failed()) {
         v->note = "FAILED";
         v->note_colour = UI_RED;
     } else if (meter_busy()) {
         v->note = "SWITCHING";
-    } else if (have && r.d.func != t) {
+    } else if (have && r.d.func != (temp ? METER_DCMV : t)) {
         v->note = "MISMATCH";
+    } else if (temp && tcmeter_status() != TC_OK) {
+        v->note = tcmeter_status_text(tcmeter_status());
     }
     double nan = __builtin_nan("");
-    eng(v->min, sizeof v->min, s.n ? s.min : nan, base);
-    eng(v->max, sizeof v->max, s.n ? s.max : nan, base);
-    eng(v->avg, sizeof v->avg, meterfmt_session_avg(&s), base);
+    if (deg_view) {
+        deg(v->min, sizeof v->min, s.n ? s.min : nan, dec, fahr);
+        deg(v->max, sizeof v->max, s.n ? s.max : nan, dec, fahr);
+        deg(v->avg, sizeof v->avg, meterfmt_session_avg(&s), dec, fahr);
+    } else {
+        eng(v->min, sizeof v->min, s.n ? s.min : nan, base);
+        eng(v->max, sizeof v->max, s.n ? s.max : nan, base);
+        eng(v->avg, sizeof v->avg, meterfmt_session_avg(&s), base);
+    }
     v->n = s.n;
     v->bad = st.bad;
     v->debug = debug;
     if (debug) v->frames = st.frames;  // only then: it would redraw the screen on every frame
-    static const char *const base_units[] = {"V", "A", UI_OHM, "F", "Hz"};
+    const char *const base_units[] = {"V", "A", UI_OHM, "F", "Hz", fahr ? DEG_F : DEG_C};
     if (!big) {  // else not drawn: a trend change mustn't cause a redraw
         v->trend = (ui_trend_t){trend->v, METER_TREND_N, trend->first, trend->n, METER_TREND_N, trend_min_span(&s),
                                 base_units[base], "60 s", v->current ? UI_RED : UI_CH2};
@@ -182,14 +241,14 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
         v->key_value[0] = t == METER_DCA ? "A" : t == METER_DCMA ? "mA" : "A/mA";
         v->key_value[1] = t == METER_ACA ? "A" : t == METER_ACMA ? "mA" : "A/mA";
     } else {
-        v->key_value[0] = t == METER_DCV ? "V" : t == METER_DCMV ? "mV" : "V/mV";
+        v->key_value[0] = t == METER_DCV ? "V" : t == METER_DCMV ? "mV" : t == METER_TEMP ? (tcmeter_cfg()->unit ? DEG_F : DEG_C) : "V/mV/" DEG_C;
         v->key_value[1] = t == METER_ACV ? "V" : t == METER_ACMV ? "mV" : t == METER_FREQ ? "Hz"
                           : meter_freq_enabled() ? "V/mV/Hz" : "V/mV";
     }
     v->key_value[2] = t == METER_OHM ? UI_OHM_WIDE : t == METER_CONT ? UI_SPEAKER : t == METER_DIODE ? UI_DIODE
                       : UI_OHM_WIDE UI_SPEAKER UI_DIODE;  // the cycle when another key is active
     v->key_value[3] = "F";
-    v->key_sel = (int8_t)(t == METER_DCV || t == METER_DCMV || t == METER_DCA || t == METER_DCMA ? 0
+    v->key_sel = (int8_t)(t == METER_DCV || t == METER_DCMV || t == METER_TEMP || t == METER_DCA || t == METER_DCMA ? 0
                           : t == METER_ACV || t == METER_ACMV || t == METER_ACA || t == METER_ACMA ||
                             t == METER_FREQ ? 1
                           : t == METER_OHM || t == METER_CONT || t == METER_DIODE ? 2 : t == METER_CAP ? 3 : -1);
@@ -262,6 +321,49 @@ static void choose(enum meter_func f) { meter_select(f, false); }
 
 static enum meter_func before_current = METER_DCV;  // where a single HOR press leaves current for
 
+// The thermocouple mode's keys (the range keys do nothing there): Measure the high-resolution view, Auto the type,
+// Left the cold junction's source, Right the unit (degC or degF), Up and Down the fixed value (0.5 degC, 1 degF).
+// Each ends the statistics and the trend.
+static void temp_key(int key, uint32_t now) {
+    const struct tcmeter_cfg *c = tcmeter_cfg();
+    char msg[32], num[16];
+    size_t k;
+    msg[0] = 0;
+    switch (key) {
+        case KEY_MEASURE:
+            tcmeter_set_hires(!c->hires);
+            copy(msg, sizeof msg, c->hires ? "Hi-res: 0.01 " UI_DEGREE "C, smoothed" : "Normal: 0.1 " UI_DEGREE "C");
+            break;
+        case KEY_AUTO:
+            tcmeter_set_type((c->type + 1) % TC_TYPES);
+            copy(msg, sizeof msg, "Thermocouple type ");
+            copy(msg + 18, sizeof msg - 18, tc_type_name((enum tc_type)c->type));
+            break;
+        case KEY_RIGHT:
+            tcmeter_set_unit(!c->unit);
+            copy(msg, sizeof msg, c->unit ? "Unit: " DEG_F : "Unit: " DEG_C);
+            break;
+        case KEY_LEFT:
+            tcmeter_set_cj_source(c->cj_source == TC_CJ_MCU ? TC_CJ_FIXED : TC_CJ_MCU);
+            copy(msg, sizeof msg, c->cj_source == TC_CJ_MCU ? "Junction: MCU sensor" : "Junction: fixed value");
+            break;
+        default:  // Up, Down: the fixed value in half degrees
+            if (c->cj_source != TC_CJ_FIXED) {
+                copy(msg, sizeof msg, "Left selects the fixed junction");
+                break;
+            }
+            tcmeter_set_cj_fixed(tcmeter_from_unit(tcmeter_to_unit(tcmeter_cj_fixed()) + (c->unit ? 1.0 : 0.5) * (key == KEY_UP ? 1 : -1)));
+            meterfmt_fixed(num, sizeof num, tcmeter_to_unit(tcmeter_cj_fixed()), 1);
+            copy(msg, sizeof msg, "Fixed junction ");
+            copy(msg + 15, sizeof msg - 15, num);
+            k = strlen(msg);
+            if (k + 3 <= sizeof msg) memcpy(msg + k, c->unit ? DEG_F : DEG_C, 3);
+            break;
+    }
+    meterfmt_trend_reset(trend);
+    meter_ui_toast(msg, now);
+}
+
 // Returns the new "armed" state of the current key.
 static int on_key(int key, uint32_t now, int armed) {
     enum meter_func t = meter_target();
@@ -273,7 +375,7 @@ static int on_key(int key, uint32_t now, int armed) {
             if (cur) {
                 meter_select(t == METER_DCA ? METER_DCMA : METER_DCA, true);  // A and mA: different jacks
             } else {
-                choose(t == METER_DCV ? METER_DCMV : METER_DCV);
+                choose(t == METER_DCV ? METER_DCMV : t == METER_DCMV ? METER_TEMP : METER_DCV);  // DC V, mV, degC
             }
             break;
         case KEY_F2:
@@ -286,8 +388,17 @@ static int on_key(int key, uint32_t now, int armed) {
             break;
         case KEY_F3: choose(t == METER_OHM ? METER_CONT : t == METER_CONT ? METER_DIODE : METER_OHM); break;
         case KEY_F4: choose(METER_CAP); break;
-        case KEY_MEASURE: meter_range_step(); break;
-        case KEY_AUTO: meter_autorange(); break;
+        case KEY_MEASURE:
+            if (t == METER_TEMP) temp_key(key, now);
+            else meter_range_step();
+            break;
+        case KEY_AUTO:
+            if (t == METER_TEMP) temp_key(key, now);
+            else meter_autorange();
+            break;
+        case KEY_LEFT: case KEY_RIGHT: case KEY_UP: case KEY_DOWN:
+            if (t == METER_TEMP) temp_key(key, now);
+            break;
         case KEY_PLAY: meter_hold(!s.hold); break;  // stock's hold key (080350A8, key 18)
         case KEY_TRIG: meter_rel(!s.rel); break;    // stock's relative key (key 17)
         case KEY_BACK: meter_clear_stats(); meterfmt_trend_reset(trend); break;

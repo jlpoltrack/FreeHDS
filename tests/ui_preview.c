@@ -375,6 +375,61 @@ static void meter_screens(const char *dir) {
     ui_meter_draw(&mv);
     save(dir, "meter-ac-hz");
 
+    // Thermocouple mode (meter_ui.c): type, junction and view under the reading, no bar, its own key hints
+    meter_view(UI_DEGREE "C", "Thermocouple", 0, "", "100.1", UI_DEGREE "C", -1);
+    group("DC voltage", "DC millivolts", "Temp", 2);
+    mv.key_value[0] = UI_DEGREE "C";
+    mv.range[0] = 0;
+    mv.have_frame = mv.autorange = false;
+    mv.temp = true;
+    mv.big = true;
+    strcpy(mv.info, "Type K  CJ 24.3" UI_DEGREE "C MCU");
+    strcpy(mv.min, "99.8" UI_DEGREE "C");
+    strcpy(mv.max, "100.3" UI_DEGREE "C");
+    strcpy(mv.avg, "100.0" UI_DEGREE "C");
+    ui_meter_draw(&mv);
+    save(dir, "meter-temp");
+
+    strcpy(mv.reading, "24.37");  // high resolution, relative to a reference
+    strcpy(mv.info, "Type K  CJ 24.3" UI_DEGREE "C MCU  HI-RES");
+    mv.rel = true;
+    strcpy(mv.rel_ref, "100.00" UI_DEGREE "C");
+    strcpy(mv.reading, "-1.38");
+    strcpy(mv.min, "-1.52" UI_DEGREE "C");
+    strcpy(mv.max, "0.04" UI_DEGREE "C");
+    strcpy(mv.avg, "-0.81" UI_DEGREE "C");
+    ui_meter_draw(&mv);
+    save(dir, "meter-temp-hires-rel");
+
+    mv.rel = false;
+    mv.big = false;
+    history(TREND_SLOTS, 100.0f, 0.4f, 0.05f, 11);
+    mv.trend.unit = UI_DEGREE "C";
+    mv.trend_seq = 2;
+    ui_meter_draw(&mv);
+    save(dir, "meter-temp-trend");
+
+    strcpy(mv.reading, "OL");  // over range (an open thermocouple does not show this)
+    mv.ol = true;
+    mv.big = true;
+    mv.note = "OVER RANGE";
+    ui_meter_draw(&mv);
+    save(dir, "meter-temp-ol");
+
+    strcpy(mv.func, UI_DEGREE "F");  // the same in degF
+    strcpy(mv.reading, "212.2");
+    mv.ol = false;
+    mv.note = NULL;
+    mv.big = true;
+    mv.key_value[0] = UI_DEGREE "F";
+    strcpy(mv.info, "Type K  CJ 75.7" UI_DEGREE "F MCU");
+    strcpy(mv.unit, UI_DEGREE "F");
+    strcpy(mv.min, "211.6" UI_DEGREE "F");
+    strcpy(mv.max, "212.5" UI_DEGREE "F");
+    strcpy(mv.avg, "212.0" UI_DEGREE "F");
+    ui_meter_draw(&mv);
+    save(dir, "meter-temp-f");
+
     meter_view("DC V", "DC voltage", 0, "", "", "", -1);
     mv.key_value[1] = "V/mV/Hz";
     mv.have = mv.have_frame = false;
@@ -538,6 +593,30 @@ int main(int argc, char **argv) {
     view.msg_title = view.msg_text = 0;
     view.msg_confirm = false;
 
+    // Self calibration: the prompt with its cards, the progress box, and the results (scope_ui.c's text, by hand)
+    static const ui_key_t sc_keys[4] = {{"Start", "Zero", 0, true}, {"Skip", "Step 1", 0, true}, {0}, {"Back", "Quit", 0, true}};
+    view.msg_title = "Self calibration 1/2";
+    view.msg_text = "Disconnect both inputs (or\nput each probe tip on its\nground). Nothing may drive\nthem.";
+    view.msg_keys = sc_keys;
+    scope_screen();
+    save(argv[1], "selfcal-prompt");
+    view.msg_title = view.msg_text = 0;
+    view.msg_keys = 0;
+    strcpy(view.prog_title, "Zero offset 4/10");
+    view.prog_hint = "Back cancels";
+    view.progress = 380;
+    scope_screen();
+    save(argv[1], "selfcal-progress");
+    view.prog_title[0] = 0;
+    view.msg_title = "Trim results";
+    view.msg_text = "Range   CH1mV  CH2mV   5A    dB\n10mV      -2.8   -2.8   12 -62.1\n20mV      -3.2   -3.4   13 -64.0\n"
+                    "50mV      -1.9   -2.6   13 -66.3\n100mV     -3.4   -5.0   12 -63.8\n200mV     -4.5   -6.9   14 -65.0\n"
+                    "500mV    -11.0  -28.0   10 -60.2\n1V        0.6    4.6    8 -58.7\n2V        3.4   21.7   24* -47.5\n"
+                    "5V       10.0   65.0  24c     --\n10V      20.0  100.0  24c     --";
+    scope_screen();
+    save(argv[1], "selfcal-results");
+    view.msg_title = view.msg_text = 0;
+
     strcpy(view.toast, "Trigger level 480mV");
     scope_screen();
     save(argv[1], "toast");
@@ -648,7 +727,8 @@ int main(int argc, char **argv) {
     mock_view();
 
     // Auto Setup running: the progress box, the power-off box's bar
-    view.autoset = true;
+    strcpy(view.prog_title, "Auto Setup");
+    view.prog_hint = "AUTO or Back cancels";
     view.progress = 420;
     scope_screen();
     save(argv[1], "scope-autoset");

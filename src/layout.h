@@ -29,6 +29,8 @@
 #define COMMIT_PAGE (SETTINGS_BASE + SETTINGS_PAGES * FLASH_PAGE)  // commit record, written last by an update
 #define APP_MAX (SETTINGS_BASE - APP_BASE)
 #define FLASH_END (COMMIT_PAGE + FLASH_PAGE)  // Owon's per-unit pages follow: never ours
+// GD32F30x: only the first 256 KB of flash run without wait states, reads beyond cost a long delay (manual 2.1)
+#define FLASH_ZERO_WAIT_END UL(0x08040000)
 
 #define LOADER_VERSION_DEFAULT 6  // cmake -DLOADER_VERSION=n overrides; bump with every loader change
 

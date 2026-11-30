@@ -146,11 +146,48 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 | Measure | Source (with CH2 on), Frequency, Period, Peak-peak, Maximum, Minimum, Mean, RMS, Rise time, Fall time | Span, Counter, Duty |
 | Generator (Settings > Generator; the screen is Mode twice) | Output, Frequency (sine 1 Hz-25 MHz; square and pulse to 5 MHz, ramp to 1 MHz), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record) | Shape (Sine) |
 | Display | Readouts (measurement panel), Cursors (also in Analyze) | Persistence, Grid |
-| System | Brightness (1-10), Dim after, Auto off, Power key hold, Restore defaults (asks first: F1 Restore, any other key cancels), About | Key beep |
+| System | Brightness (1-10), Dim after, Auto off, Power key hold, Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration, Trim results, Reset trims (asks first), About | Key beep |
 
 Trigger coupling is DC or AC, as in stock (no HF, LF or noise reject). Each channel keeps one level per coupling, so
 switching brings back that coupling's level (AC starts at 0 V). AC removes the signal's mean before the comparator
 (checked on the loopback; not with a moved position).
+
+## Self calibration
+
+Settings > System > **Self calibration** trims this unit's own errors, in two steps, each with a prompt (F1 starts it, F2
+skips it, Back or any other key quits). It needs no terminators and sends nothing stock's factory calibration does
+(AGENTS.md); about 30 s a step by the waits it makes (not timed on the scope). Not run on the scope yet (todo.md has the test plan).
+
+1. **Zero** (prompt "Disconnect both inputs"): no cable from Gen Out (its off level is not 0 V: -8.7 counts at 10 mV/div on
+   this unit), best a 50 ohm terminator on each BNC or each probe tip on its ground clip; open BNCs work but pick up hum. The
+   generator output is turned off. Per range, 10 mV to 10 V, CH2 is turned on and both channels are read at position 0 at
+   10 ms/div, starting from stock's registers (any earlier zero trim is cleared first, so a wrong one cannot make it refuse).
+   After every range or trim change it waits (1 s), and between records 0.4 s, so each record is a fresh one. The mean of the
+   first 100 ms of a record (a whole number of 50 and of 60 Hz periods) is the reading; the routine moves the position DAC
+   (`50`/`51`) until a 0 V input reads 0 (within 0.3 count, up to 4 corrections) and keeps the step as that range's zero trim,
+   so the trace, the measurements and the trigger all read from the right zero. Refused, with nothing stored: a clipped input;
+   a record with more than 10 counts peak-peak (30 at 10-50 mV/div, where an open BNC picks up mains hum: there it is read
+   three times and the means must agree within 0.3 count); a mean more than 20 counts from 0. The box names the channel and
+   range. A step takes about 30 s.
+2. **Image** (prompt "Connect Gen Out to CH1"; a plain BNC cable, a 50 ohm feed-through on it is fine). CH2 is turned off
+   (250 MS/s needs one channel), the generator gives a 31.25 kHz sine of about 6 divisions at each range (up to its 5 Vpp)
+   and per range the routine finds the `5A` trim (+-24) that minimises the image at 125 MHz - 31.25 kHz that the two ADC
+   halves' gain difference makes (about -43 dB stock; this unit's hand-found trims bring it to -62..-70 dB;
+   [internals.md](internals.md#self-calibration)). A range where the tone is under 20 counts (5 V and 10 V from 5 Vpp, 2 V
+   through a feed-through) takes the nearest measured range's trim, marked `c`; `*` marks a trim at its limit (2 V:
+   the gain difference is more than 24 steps). No signal, a clipped one, or no range with 20 counts is refused with
+   nothing stored; the generator is off afterwards and its own settings are back.
+
+While a step runs the progress box shows it (Back cancels everything: trims and every setting come back); after the
+second step, **Trim results** shows per range the offset each zero trim removes (mV at the BNC, from the stored trim),
+the `5A` trim and the image after it (dB below the tone, from the last run since power-on, else `--`). **Reset trims**
+(asks first) sets all zero and `5A` trims to zero, which are stock's registers. The zero trim fixes what is read from the mean (Mean, RMS, the position and the trigger level) but not Vpp, Max or Min, which
+include the noise (kept per range: `:SYSTem:TRIM:RESults?`). The trims are kept over power-off (not touched by Restore
+defaults), are the ones `:DEBug:ILV` shows, and carry a tag of this unit made from its calibration record: trims from another
+unit (a copied flash) are ignored at boot and refused by every command. A refused or cancelled run leaves nothing behind:
+the next one starts from the stored trims; commands: [scpi.md](scpi.md#self-calibration).
+The screen is used meanwhile: the scope's settings, positions, CH2, timebase, sweep and the generator are put back
+after each step, and a screen or power change, or the loader, cancels it the same way.
 
 ## Generator screen
 
@@ -201,6 +238,13 @@ The front end (CH1, 50-ohm source, 500 mV/div) was measured with the generator o
 32 MHz, flat within 0.5 dB to 10 MHz, and a 10-90 % rise of 11.5 ns (0.35 / tr = 30 MHz). Both include the generator, so
 they are lower bounds; the data is in Tools-Bench `hds25s/results/bandwidth.md`.
 
+At 250 MS/s the two converters differ in gain by 1.2-1.5 % on stock's calibration, which puts a copy of the signal
+about 43 dB down at 125 MHz minus its frequency (it shows in the deep record and in a spectrum, not on the screen). This
+unit's `5A` trims (`:DEBug:ILV`, kept with the settings) bring it to -62..-70 dB on 10 mV-1 V/div; 2 V and above are not
+trimmed yet. What is left is an offset difference of a quarter to a half count (a line at 125 MHz, -53 to -57 dB).
+Details and how to trim another unit: [internals.md](internals.md#interleave-correction), Tools-Bench
+`hds25s/results/interleave.md`.
+
 So 9600 baud wants 200 us-1 ms, 115200 baud 20-100 us; I2C at 100 kHz 200 us (25 samples per clock, about 35 bytes per
 record), at 400 kHz 50-200 us. "Baud detected from": below it a bit is longer than the 511 samples detection counts, so
 set the baud.
@@ -228,14 +272,15 @@ and Back restart the statistics. OL readings are left out of them, and so are fr
 
 | Key | Does |
 |---|---|
-| F1 | DC V; again: DC mV. In current mode: DC A; again: DC mA (and back) |
+| F1 | DC V; again: DC mV; again: temperature (thermocouple, below); again: DC V. In current mode: DC A; again: DC mA (and back) |
 | F2 | AC V; again: AC mV; again: AC Hz (frequency of the AC input, with Hz, kHz or MHz; no range keys there). In current mode: AC A; again: AC mA (and back) |
 | F3 | Resistance, then continuity, then diode. In current mode: leaves it |
 | F4 | Capacitance. In current mode: leaves it |
 | HOR twice within 3 s | Current, DC 10 A (an orange band after the first press asks for the second) |
 | HOR, in current mode | Leaves current, back to the function used before it (one press: leaving is always safe) |
-| Measure | Range step (manual, then the next range, as Owon's key does) |
-| Auto | Autorange |
+| Measure | Range step (manual, then the next range, as Owon's key does). In temperature: normal or high resolution |
+| Auto | Autorange. In temperature: the thermocouple type (K, J, T, E) |
+| Left, Right, Up, Down | In temperature only: Left picks the cold junction's source (MCU sensor or a fixed value), Right the unit (°C or °F), Up and Down change the fixed value by 0.5 °C (1 °F) |
 | Play/Pause | Hold on/off (the trend freezes too) |
 | Trig | Relative on/off (to the reading shown) |
 | Back | Clear min/max/average and the trend |
@@ -243,14 +288,67 @@ and Back restart the statistics. OL readings are left out of them, and so are fr
 | System | Debug line on/off |
 | Power, held 1 s | Off |
 
+### Thermocouple mode (°C)
+
+A thermocouple turns the scope into a thermometer. Plug it into the **V and COM jacks** (the same two as DC V; mind the
+polarity: on the American colour code the red lead is the negative one) and press **F1** until the
+status bar says `°C` (DC V, DC mV, then °C; Right switches to °F). The meter chip stays in DC mV on its one 200 mV range (0.01 mV a count,
+about 0.25 °C on type K), so it sends nothing it does not send for DC mV; the firmware turns the millivolts into a
+temperature with the NIST ITS-90 reference functions for the type chosen (K by default; Auto steps K, J, T, E).
+
+A thermocouple measures the *difference* between its hot tip and its other end at the jacks, so the reading needs the
+temperature of the jacks (the cold junction). The default is the **MCU's own temperature sensor** (inside the case, not at
+the jacks), smoothed with a 10 s time constant. It reads well above the room (40 °C in an 18 °C room after hours on and
+charging: the chip heats itself, and the datasheet's typical values are only typical), so **the offset is large, -22 °C on
+the first unit tried. Set it once, after the scope has warmed up** (on a while, a few minutes at least; from a cold start
+the sensor reads low until the board is warm, and the cold junction with it): put the scope next to another thermometer
+at room temperature, then send `:DEBug:TEMP:OFFSet <degC>` so that `:DEBug:TEMP?` shows that thermometer's value (the
+offset is the difference, e.g. `-22.1`); it is kept over power-off and Restore defaults. The sensor tracks the board's
+warming but not the jacks' own temperature, so a reading is best with the scope settled. For a
+quick check with no offset, press Left to use a **fixed junction** instead (25.0 °C by default; Up and Down set it,
+or `:DMM:TEMPerature:CJ:FIXed`) and enter the room temperature at the jacks.
+
+The screen: the reading in °C with 0.1 resolution, the type, the cold junction and its source under it, and the
+usual Min, Max, Avg and count (in °C), trend graph, hold and relative. The meter chip converts about twice a second
+and repeats each result in its 30 frames a second, so the normal view takes **the mean of the last two conversions and
+shows a new value (and a statistics point) once a second**; `:DMM:MEAS?` follows it. `OL` with `OVER RANGE` means the
+meter input is over range (4.1 V from the cell wires gave it), **not an open thermocouple: an open input reads about
+0.1 mV, a temperature near the cold junction's, and cannot be told from a real reading** (OpenOSC found the same on
+its meter). A thermocouple that reads the junction temperature after warming it is probably not connected. `LIMIT` is a
+voltage beyond the type's range; `NO CJ` no believable sensor reading (or a junction outside -50 to 100 °C, e.g. a
+large offset on a hot sensor); `NOT 200mV` a frame not on the 200 mV scale. No range keys: the range is held. A change
+of type, source, view or unit ends relative and the statistics.
+
+**°C or °F** (Right, `:DMM:TEMPerature:UNIT C|F`, kept over power-off): the reading, Min/Max/Avg, the trend, the fixed
+junction and its Up/Down step, `:DMM:MEAS?` and the SCPI junction commands are all in the unit chosen; high resolution
+still shows 0.01. A relative delta (REL) is the temperature change in that unit, so 1 °C of change reads 1.8 °F, with no
+32 °F offset. The offset of the MCU sensor and `:DEBug:TEMP?` stay in °C.
+
+**High resolution** (Measure key, `:DMM:TEMPerature:RESolution HIGH`): shows 0.01 °C, to watch changes rather than for
+absolute accuracy. The extra digit comes from averaging: the voltage is smoothed with a first-order filter of
+**3 s time constant** (a step reaches 63 % in 3 s and 95 % in 9 s; a jump over 0.25 mV, about 6 °C, restarts it at
+the new value, as does a pause over 6 s) and the cold junction is **frozen at the (smoothed) value it had when the view
+was chosen or the mode entered**, so the sensor's own warming cannot drift the reading. Every frame updates this view, 30
+a second; the filter makes it smooth. Press **Trig** to zero it: the screen then shows the
+change in °C since that moment, with two decimals (REL, as everywhere; the reference stays in view). The statistics
+and trend use the smoothed readings. The last digit means something only if the thermocouple's own noise moves the
+count by a count or two; with a perfectly steady voltage it stays at one of the 0.25 °C steps.
+
+Accuracy to expect: U15's DC mV has an offset (000.12 mV with open leads, about 3 °C on type K), a type K
+thermocouple is good to about 2 °C anyway, and the MCU sensor adds its own offset; so absolute values are for a
+rough check, differences are good.
+
 Commands for the meter are in [scpi.md](scpi.md#meter).
 
 ## Settings kept over power-off
 
 Kept: the screen last shown, timebase, CH1 and CH2 V/div, CH2 on, trigger source, edge, coupling, level (of the
 coupling in use) and sweep, the measurement panel's items and channel, Readouts, brightness, Dim after, Auto off, the
-meter's function (never a current one), the generator's shape, frequency, amplitude, offset, duty and symmetry (its
-output always starts off), the decode protocol, source and UART baud, and the horizontal position. Channel positions
+meter's function (never a current one) and thermocouple settings (type, junction source and fixed value, view, unit), the generator's shape, frequency, amplitude, offset, duty and symmetry (its
+output always starts off), the decode protocol, source and UART baud, and the horizontal position. Also kept, and not touched by
+Restore defaults: the unit's trims, the interleave trims (`:DEBug:ILV`, [internals.md](internals.md#interleave-correction)),
+the zero and `5A` trims of Self calibration and the MCU temperature sensor's offset (`:DEBug:TEMP:OFFSet`); a first
+install by probe loses them. Channel positions
 are not settable yet, so they are not kept. Settings are written a few seconds after the last change and before every
 power-off; Settings > System > Restore defaults asks first, then writes the boot defaults at once. A first install by
 probe resets them; updates over USB or BLE keep them. Record format and write rules:

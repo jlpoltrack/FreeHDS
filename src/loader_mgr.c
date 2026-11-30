@@ -23,7 +23,8 @@ static long cut_budget, cut_left;  // :DEBug:LOADer:CUT: flash operations allowe
 static bool cut_hit;
 
 static struct lu_blob blob_now(void) {
-    return (struct lu_blob){{loader_blob_a, loader_blob_b}, {loader_blob_a_len, loader_blob_b_len}};
+    return (struct lu_blob){{loader_blob_a, NULL}, {loader_blob_a_len, loader_blob_a_len}, loader_blob_b_patch,
+                            loader_blob_b_patch_len};
 }
 
 // The test hook: counts erases and programs of a slot write, then fails every one (the header is never written)

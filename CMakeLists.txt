@@ -27,16 +27,16 @@ while(CMSIS_FILES)
 endwhile()
 
 add_executable(app src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/keys.c
-  src/meter.c src/scope.c src/gen.c src/scope_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/handoff.c
+  src/meter.c src/scope.c src/gen.c src/scope_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/handoff.c
   src/powermgr.c src/settings.c src/settings_level.c src/flash.c)
 target_sources(app PRIVATE src/flash_policy.c src/slots.c src/loader_update.c src/loader_mgr.c)  # the first 3: host-tested
 target_sources(app PRIVATE src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c)  # host-tested
 target_sources(app PRIVATE src/uart_link.c)  # USART0's interrupt and pins
 target_compile_definitions(app PRIVATE FLASH_FOR_APP)  # flash.c: the settings pages only
-target_sources(app PRIVATE src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/cal.c src/timebase.c src/screenfreq.c)  # these 5: host-tested
+target_sources(app PRIVATE src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/cal.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c)  # these 7: host-tested
 target_sources(app PRIVATE src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
   src/ui/scope_screen.c src/ui/meter_screen.c src/ui/gen_screen.c)  # UI toolkit, host-tested
-target_sources(app PRIVATE src/meterfmt.c src/meter_scpi.c src/meter_ui.c)  # meterfmt, meter_scpi: host-tested
+target_sources(app PRIVATE src/meterfmt.c src/meter_scpi.c src/meter_ui.c src/tc.c src/tcmeter.c)  # meterfmt, meter_scpi, tc, tcmeter: host-tested
 target_sources(app PRIVATE src/deepread.c src/decode_scpi.c src/decode/decode.c src/decode/uart.c src/decode/i2c.c
   src/decode/spi.c)  # deep read and serial decode; deepread, decode_scpi, decode/: host-tested
 if(BOOT_MODE)  # the first screen: MODE_SCOPE (default), MODE_METER or MODE_GEN
@@ -73,7 +73,15 @@ preprocess_ld(app.ld.in app.ld)
 add_dependencies(app app.ld_target)
 target_compile_options(app PRIVATE -fstack-usage)  # .su files beside the objects, for the stack check
 target_include_directories(app SYSTEM PRIVATE ${CMSIS_DIR}/CMSIS/Core/Include)
-target_compile_options(app PRIVATE -Wall -Wextra -Werror)
+target_compile_options(app PRIVATE -Wall -Wextra -Werror -Wdouble-promotion -fno-merge-constants)  # strings stay in their file's .rodata: ld/app.ld.in places by file
+# Optimisation: CMake adds its own -O3 after the toolchain's flags, so every image was built at -O3. The app is -Os
+# now (a third smaller); the files below, timed by hardware (bus, flash, USB, handoff spin, readouts), stay -O3,
+# and HOT (src/hot.h) keeps single functions of other files there.
+target_compile_options(app PRIVATE -Os)
+set(O3_FILES src/startup.c src/board.c src/keys.c src/fpga.c src/lcd.c src/usb.c src/uart_link.c src/line_rx.c
+  src/flash.c src/crc32.c src/handoff.c src/battery.c src/gen.c src/deepread.c src/decode_scpi.c src/screenfreq.c
+  src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c src/ui/gfx.c)
+set_source_files_properties(${O3_FILES} PROPERTIES COMPILE_OPTIONS -O3)
 target_link_options(app PRIVATE -T${CMAKE_BINARY_DIR}/app.ld -Wl,-Map=app.map -Wl,--gc-sections
   -nostartfiles --specs=nano.specs --specs=nosys.specs)
 set_target_properties(app PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_BINARY_DIR}/app.ld)

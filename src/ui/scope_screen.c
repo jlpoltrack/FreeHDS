@@ -112,11 +112,11 @@ static void cursor_tags(const ui_scope_view_t *v) {
 // channel's 0 V, dV = V2 - V1
 static void cursor_box(const ui_scope_view_t *v) {
     char t[5][20];
-    double dt = (v->cur_x[1] - v->cur_x[0]) * (double)v->cur_s_per_col;
+    float dt = (float)(v->cur_x[1] - v->cur_x[0]) * v->cur_s_per_col;
     int pos = v->ch[v->cur_ch == 2 ? 1 : 0].pos;
-    double vpc = v->cur_v_per_count, v1 = (v->cur_y[0] - pos) * vpc, v2 = (v->cur_y[1] - pos) * vpc;
+    float vpc = v->cur_v_per_count, v1 = (float)(v->cur_y[0] - pos) * vpc, v2 = (float)(v->cur_y[1] - pos) * vpc;
     ui_fmt_si(t[0], dt, "s");
-    const char *inv = dt != 0 ? ui_fmt_si(t[1], 1.0 / (dt < 0 ? -dt : dt), "Hz") : "----";
+    const char *inv = dt != 0 ? ui_fmt_si(t[1], 1.0f / (dt < 0 ? -dt : dt), "Hz") : "----";
     ui_fmt_si(t[2], v1, "V");
     ui_fmt_si(t[3], v2, "V");
     ui_fmt_si(t[4], v2 - v1, "V");
@@ -192,10 +192,12 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
     if (v->toast[0]) {
         ui_toast_at(v->toast, UI_ACCENT, UI_SCOPE_KEYS_Y - 18 - 6);
     }
-    if (v->autoset) ui_progress_box("Auto Setup", v->progress, "AUTO or Back cancels");
+    if (v->prog_title[0]) ui_progress_box(v->prog_title, v->progress, v->prog_hint);
     if (v->msg_title) {
         ui_msgbox(v->msg_title, v->msg_text ? v->msg_text : "", UI_ACCENT);
-        if (v->msg_confirm) {
+        if (v->msg_keys) {
+            ui_softkeys(v->msg_keys, UI_KEYS_Y, UI_KEYS_H, -1);
+        } else if (v->msg_confirm) {
             ui_key_t k[4] = {{"Defaults", "Restore", UI_RED, true}, {0}, {0}, {"Dialog", "Cancel", 0, true}};
             ui_softkeys(k, UI_KEYS_Y, UI_KEYS_H, -1);
         }
