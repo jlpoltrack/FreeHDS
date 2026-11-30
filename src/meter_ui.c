@@ -11,6 +11,7 @@
 #include "powermgr.h"
 #include "tcmeter.h"
 #include "ui/meter_screen.h"
+#include "ui_time.h"
 #include "usb.h"
 
 #define CURRENT_ARM_MS 3000U  // the current key must be pressed twice within this time
@@ -90,11 +91,11 @@ static const char *const tags[METER_FUNC_COUNT] = {
     DEG_C,
 };
 static const char *const titles[METER_FUNC_COUNT] = {
-    "DC voltage", "AC voltage", "DC millivolts", "AC millivolts", "Resistance", "Continuity", "Diode test",
+    "DC volts", "AC volts", "DC millivolts", "AC millivolts", "Resistance", "Continuity", "Diode test",
     "Capacitance", "DC current", "AC current", "DC current", "AC current", "AC frequency",
     "Thermocouple",
 };
-#define TEMP_GROUP "Temp"  // the title is too long beside DC voltage and DC millivolts
+#define TEMP_GROUP "Temp"  // the title is too long beside DC volts and DC millivolts
 
 // A temperature with its unit: "-12.3" DEG_C or DEG_F; "----" for none
 static void deg(char *out, size_t n, double v, int decimals, bool fahrenheit) {
@@ -212,7 +213,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
         v->note = "FAILED";
         v->note_colour = UI_RED;
     } else if (meter_busy()) {
-        v->note = "SWITCHING";
+        v->note = "SETTLING";  // U15 switching relays: readings not valid yet
     } else if (have && r.d.func != (temp ? METER_DCMV : t)) {
         v->note = "MISMATCH";
     } else if (temp && tcmeter_status() != TC_OK) {
@@ -235,7 +236,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     const char *const base_units[] = {"V", "A", UI_OHM, "F", "Hz", fahr ? DEG_F : DEG_C};
     if (!big) {  // else not drawn: a trend change mustn't cause a redraw
         v->trend = (ui_trend_t){trend->lo, trend->hi, METER_TREND_N, trend->first, trend->n, METER_TREND_N,
-                                trend_min_span(&s), base_units[base], meterfmt_span_name(span), v->current ? UI_RED : UI_CH2};
+                                trend_min_span(&s), base_units[base], meterfmt_span_name(span), UI_CH2};
         v->trend_seq = trend->seq;
     }
 
@@ -282,12 +283,14 @@ bool meter_ui_poll(uint32_t now) {
     if (!trend) return false;  // not entered yet
     if (!inited) meter_ui_init();
     trend_tick(now);
-    if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS)) return false;
+    if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS) || lcd_flush_busy()) return false;
     last_check = now;
     fill(&view, now);
     if (!force && gfx_view_hash(&view, sizeof view) == shown) return false;
+    ui_time_begin(UI_TIME_METER);
     ui_meter_draw(&view);
-    lcd_flush();
+    ui_time_end(UI_TIME_METER);
+    lcd_flush_begin();
     gfx_dirty_clear();
     shown = gfx_view_hash(&view, sizeof view);
     force = false;

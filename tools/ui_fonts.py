@@ -16,6 +16,7 @@ EXTRAS = [
     ("RISE", None), ("FALL", None),
     ("SPEAKER_L", None), ("SPEAKER_R", None), ("DIODE_L", None), ("DIODE_R", None),  # two cells each
     ("OHM_L", None), ("OHM_R", None),
+    ("M_L", None), ("M_R", None),  # a two-cell m for the meter's big unit: one cell fits only two bold stems
 ]
 
 SEG_CHARS = "0123456789-.: OLEr"
@@ -145,6 +146,18 @@ def icon(w, h, asc, kind):
     return [[row[c - shift] if 0 <= c - shift < 2 * w else False for c in range(2 * w)] for row in cell]
 
 
+def wide_m(w, h, asc, glyphs):
+    """The font's own n with a second arch on its right stem, centred in two cells."""
+    n = raster(w, h, asc, glyphs[0x6E])
+    base = next(row for row in reversed(n) if any(row))  # a row through both stems
+    starts = [c for c in range(w) if base[c] and (c == 0 or not base[c - 1])]
+    k = starts[-1] - starts[0]
+    cell = [[(c < w and row[c]) or (k <= c < k + w and row[c - k]) for c in range(2 * w)] for row in n]
+    used = [c for c in range(2 * w) if any(row[c] for row in cell)]
+    shift = (2 * w - (used[-1] - used[0] + 1)) // 2 - used[0]
+    return [[row[c - shift] if 0 <= c - shift < 2 * w else False for c in range(2 * w)] for row in cell]
+
+
 def bdf_font(path):
     w, h, asc, glyphs = read_bdf(path)
     out, missing = [], []
@@ -156,6 +169,9 @@ def bdf_font(path):
         elif name[:-2] in ("SPEAKER", "DIODE", "OHM"):
             half = 0 if name.endswith("_L") else w
             out.append([row[half:half + w] for row in icon(w, h, asc, name[:-2])])
+        elif name in ("M_L", "M_R"):
+            half = 0 if name.endswith("_L") else w
+            out.append([row[half:half + w] for row in wide_m(w, h, asc, glyphs)])
         elif name in ("RISE", "FALL"):
             out.append(edge(w, h, asc, name == "RISE"))
         elif name.startswith("TRI_"):

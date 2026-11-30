@@ -15,10 +15,11 @@ import pathlib
 import sys
 
 from elftools.elf.elffile import ELFFile
-from unicorn import UC_ARCH_ARM, UC_HOOK_MEM_WRITE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc, UcError
+from unicorn import UC_ARCH_ARM, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc, UcError
 from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_SP
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+DMA0 = 0x40020000
 RET = 0x30000000  # return pad: functions called with LR here stop the run
 CFG0_120MHZ = 0x0021040A  # as the bootloader leaves it: PLL from 12 MHz HXTAL x10, APB1 /2
 REGS = {
@@ -79,11 +80,35 @@ class Machine:
         uc.mem_write(0x60000000 + (0x49 << 17), (1).to_bytes(2, "little"))  # FPGA ready
         uc.mem_write(RET, b"\xfe\xe7")
         self.trace = []
+        self.dma_pending = False
         uc.hook_add(UC_HOOK_MEM_WRITE, self._write, begin=0x40000000, end=0xFFFFFFFF)
+        uc.hook_add(UC_HOOK_MEM_READ, self._dma_read, begin=DMA0, end=DMA0 + 0x3FF)
+
+    def _dma_read(self, uc, _access, _addr, _size, _value, _data):
+        """DMA0 channel 0 as memory to memory: the transfer happens at the first read of a DMA register after the
+        enable (a hook runs before its access, so the firmware's poll sees the finished state)."""
+        if not self.dma_pending:
+            return
+        self.dma_pending = False
+        rd = lambda a: int.from_bytes(uc.mem_read(a, 4), "little")
+        ctl, n, src, dst = rd(DMA0 + 8), rd(DMA0 + 0x0C), rd(DMA0 + 0x10), rd(DMA0 + 0x14)
+        pw, mw = 1 << (ctl >> 8 & 3), 1 << (ctl >> 10 & 3)
+        for i in range(n):
+            data = bytes(uc.mem_read(src + (i * pw if ctl & 0x40 else 0), pw))
+            data = (int.from_bytes(data, "little") & ((1 << 8 * mw) - 1)).to_bytes(mw, "little")
+            at = dst + (i * mw if ctl & 0x80 else 0)
+            if at >= 0x40000000:
+                self.trace.append((at, mw, int.from_bytes(data, "little"), int.from_bytes(uc.mem_read(at, mw), "little")))
+            uc.mem_write(at, data)
+        uc.mem_write(DMA0 + 0x0C, (0).to_bytes(4, "little"))
+        uc.mem_write(DMA0, (rd(DMA0) | 2).to_bytes(4, "little"))  # INTF: full transfer finish of channel 0
+        uc.mem_write(DMA0 + 8, (ctl & ~1).to_bytes(4, "little"))
 
     def _write(self, uc, _access, addr, size, value, _data):
         old = int.from_bytes(uc.mem_read(addr, size), "little")
         self.trace.append((addr, size, value & ((1 << 8 * size) - 1), old))
+        if addr == DMA0 + 8 and size == 4 and value & 1:  # channel 0 enabled
+            self.dma_pending = True
 
     def call(self, fn: str, cap: int, args: tuple = (), tick: int = 0) -> int:
         """Runs fn(args); with tick, the millisecond counter advances every `tick` instructions. Returns r0."""
@@ -164,6 +189,8 @@ def ui_scenario(m: "Machine") -> "Machine":
         now[0] += 250
         m.uc.mem_write(m.sym["millis"], now[0].to_bytes(4, "little"))
         m.call(fn, 20_000_000, (*a, now[0]) if fn != "modes_draw" else (now[0],), tick=50000)
+        if "lcd_poll" in m.sym:  # images that send the frame by DMA: the main loop's poll ends the transfer
+            m.call("lcd_poll", 1_000_000, tick=50000)
         m.note(4, zlib.crc32(bytes(m.uc.mem_read(frame, size))))
 
     m.call("modes_init", 20_000_000, (0, BUF), tick=20000)
@@ -236,9 +263,11 @@ def scope_scenario(m: "Machine") -> "Machine":
     return m
 
 
-def lines(trace, effective: bool) -> list[str]:
+def lines(trace, effective: bool, fpga_only: bool = False) -> list[str]:
     res, prev = [], None
     for addr, size, val, old in trace:
+        if fpga_only and not (0x60000000 <= addr < 0x62000000 or addr >= 0xF0000000):
+            continue  # a change that adds peripheral writes (DMA): what the FPGA and the notes see must stay equal
         if (addr, size, val) == prev:
             continue  # repeats in a loop (watchdog feeds, polls): the count depends on code speed
         prev = (addr, size, val)
@@ -256,13 +285,15 @@ def main() -> int:
                     default=ROOT / "out/firmware/gd32f303-flash-a.bin")
     ap.add_argument("--cap", type=int, default=20_000_000, help="instructions for the boot scenario")
     ap.add_argument("-v", action="store_true", help="print the traces")
+    ap.add_argument("--fpga-only", action="store_true",
+                    help="compare only FPGA writes (the LCD stream included) and the notes (frame CRCs, results)")
     args = ap.parse_args()
     flash = args.flash if args.flash.exists() else None
     runs = [run(e, flash, args.cap) for e in args.elf]
     bad = 0
     for sc in runs[0]:
         for eff in (False, True):
-            ls = [lines(r[sc][0], eff) for r in runs]
+            ls = [lines(r[sc][0], eff, args.fpga_only) for r in runs]
             kind = "effective" if eff else "all"
             print(f"{sc}, {kind} writes: " + ", ".join(str(len(x)) for x in ls))
             if args.v or len(ls) == 1:

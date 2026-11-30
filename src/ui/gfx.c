@@ -12,6 +12,46 @@ static uint8_t *fb;
 static gfx_rect_t clip = {0, 0, GFX_W - 1, GFX_H - 1};
 static uint8_t dirty[(GFX_H + 7) / 8];
 
+#ifdef GFX_FAST
+// Timing of the outermost call into clear, fill (lines and rectangles too) and text, for the draw log line
+enum { PROF_CLEAR, PROF_FILL, PROF_TEXT };
+static uint32_t (*prof_clock)(void);
+static uint32_t prof_sum[3];
+static bool prof_in;
+typedef struct {
+    uint32_t t0;
+    uint8_t cat;
+    bool on;
+} prof_t;
+static inline prof_t prof_enter(uint8_t cat) {
+    prof_t p = {0, cat, false};
+    if (prof_clock && !prof_in) {
+        prof_in = p.on = true;
+        p.t0 = prof_clock();
+    }
+    return p;
+}
+static inline void prof_leave(prof_t *p) {
+    if (p->on) {
+        prof_sum[p->cat] += prof_clock() - p->t0;
+        prof_in = false;
+    }
+}
+#define PROF(cat) prof_t prof_ __attribute__((cleanup(prof_leave))) = prof_enter(cat)
+
+void gfx_prof_start(uint32_t (*cycles)(void)) {
+    prof_clock = cycles;
+    prof_sum[0] = prof_sum[1] = prof_sum[2] = 0;
+    prof_in = false;
+}
+gfx_prof_t gfx_prof_stop(void) {
+    prof_clock = 0;
+    return (gfx_prof_t){prof_sum[PROF_CLEAR], prof_sum[PROF_FILL], prof_sum[PROF_TEXT]};
+}
+#else
+#define PROF(cat)
+#endif
+
 uint16_t gfx_rgb565(uint8_t value) {
     value &= 0x0F;
     return value == UI_WHITE ? 0xFFFF : value >= UI_BG ? gfx_palette[value - UI_BG] : 0x0000;
@@ -52,6 +92,7 @@ static inline void put(int x, int y, uint8_t c) {
 }
 
 void gfx_clear(uint8_t c) {
+    PROF(PROF_CLEAR);
     c &= 0x0F;
     memset(fb, (c << 4) | c, GFX_FRAME_BYTES);
     gfx_dirty_all();
@@ -87,6 +128,7 @@ static void span(int x0, int x1, int y, uint8_t c) {
 }
 
 void gfx_fill(int x, int y, int w, int h, uint8_t c) {
+    PROF(PROF_FILL);
     int x0 = x < clip.x0 ? clip.x0 : x, x1 = x + w - 1 > clip.x1 ? clip.x1 : x + w - 1;
     int y0 = y < clip.y0 ? clip.y0 : y, y1 = y + h - 1 > clip.y1 ? clip.y1 : y + h - 1;
     if (x0 > x1 || y0 > y1) {
@@ -101,6 +143,7 @@ void gfx_fill(int x, int y, int w, int h, uint8_t c) {
 void gfx_hline(int x, int y, int w, uint8_t c) { gfx_fill(x, y, w, 1, c); }
 
 void gfx_vline(int x, int y, int h, uint8_t c) {
+    PROF(PROF_FILL);
     if (x < clip.x0 || x > clip.x1) {
         return;
     }
@@ -114,6 +157,7 @@ void gfx_vline(int x, int y, int h, uint8_t c) {
 }
 
 void gfx_line(int x0, int y0, int x1, int y1, uint8_t c) {
+    PROF(PROF_FILL);
     if (y0 == y1) {
         gfx_hline(x0 < x1 ? x0 : x1, y0, (x0 < x1 ? x1 - x0 : x0 - x1) + 1, c);
         return;
@@ -205,12 +249,87 @@ int gfx_text_width(const char *s, const gfx_font_t *f) {
     return w > 0 ? w - f->spacing : 0;
 }
 
+#ifdef GFX_FAST
+// Column k of a font byte (bit 7 - k) as the nibble mask 0xF << 4k: a row's 8 pixels in one table read
+#define CN(b, k) ((((b) >> (7 - (k))) & 1U) * (0xFU << (4 * (k))))
+#define CE(b) (CN(b, 0) | CN(b, 1) | CN(b, 2) | CN(b, 3) | CN(b, 4) | CN(b, 5) | CN(b, 6) | CN(b, 7))
+#define CR4(b) CE(b), CE((b) + 1), CE((b) + 2), CE((b) + 3)
+#define CR16(b) CR4(b), CR4((b) + 4), CR4((b) + 8), CR4((b) + 12)
+#define CR64(b) CR16(b), CR16((b) + 16), CR16((b) + 32), CR16((b) + 48)
+static const uint32_t col_nibbles[256] = {CR64(0), CR64(64), CR64(128), CR64(192)};
+
+typedef uint32_t __attribute__((may_alias, aligned(1))) word_u;
+
+// Nibble k of the mask moves to pixel k of the row: pixel 2j is the high nibble of byte j, so swap each byte's nibbles
+static inline uint32_t swap_nibbles(uint32_t m) { return (m << 4 & 0xF0F0F0F0U) | (m >> 4 & 0x0F0F0F0FU); }
+
+// One glyph at 1:1, whole inside the clip and with its word writes inside the frame: each 8 columns of a row are one
+// masked read-modify-write of 4 bytes (5 when x is odd). A row is marked dirty only if it drew, as gfx_pixel did.
+// Anywhere else: gfx_pixel per set bit, as before.
+static void glyph_1to1(int x, int y, const uint8_t *b, int gw, const gfx_font_t *f, uint8_t c) {
+    int rb = f->row_bytes, h = f->height;
+    bool fast = x >= clip.x0 && x + gw - 1 <= clip.x1 && y >= clip.y0 && y + h - 1 <= clip.y1 &&
+                ((y + h - 1) * GFX_W + x) / 2 + 4 * rb + 1 <= GFX_FRAME_BYTES;
+    c &= 0x0F;
+    uint32_t cc = c * 0x11111111U;
+    for (int r = 0; r < h; r++, b += rb) {
+        if (!fast) {
+            for (int col = 0; col < gw; col++) {
+                if (b[col >> 3] & (0x80U >> (col & 7))) gfx_pixel(x + col, y + r, c);
+            }
+            continue;
+        }
+        uint8_t *p = &fb[((y + r) * GFX_W + x) >> 1];
+        bool any = false;
+        for (int k = 0; k < rb && gw > 8 * k; k++) {
+            int n = gw - 8 * k;  // this byte's columns that belong to the glyph
+            unsigned v = b[k] & (n >= 8 ? 0xFFU : 0xFF00U >> n & 0xFFU);
+            if (!v) continue;
+            any = true;
+            uint32_t t = col_nibbles[v], m;
+            uint8_t *q = p + 4 * k;
+            if (x & 1) {
+                m = swap_nibbles(t << 4);
+                if (t >> 28) q[4] = (uint8_t)((q[4] & 0x0F) | c << 4);  // column 7 lands in the next byte
+            } else {
+                m = swap_nibbles(t);
+            }
+            *(word_u *)q = (*(word_u *)q & ~m) | (cc & m);
+        }
+        if (any) dirty[(y + r) >> 3] |= (uint8_t)(1U << ((y + r) & 7));
+    }
+}
+
+// Scaled: a run of set columns is one block (the blocks of neighbouring columns touch), so one fill
+static void glyph_zoom(int x, int y, const uint8_t *b, int gw, const gfx_font_t *f, uint8_t c, int xn, int xd, int yn,
+                       int yd) {
+    for (int r = 0; r < f->height; r++, b += f->row_bytes) {
+        int y0 = r * yn / yd, y1 = (r + 1) * yn / yd;
+        for (int col = 0; col < gw;) {
+            if (!(b[col >> 3] & (0x80U >> (col & 7)))) {
+                col++;
+                continue;
+            }
+            int a = col;
+            while (col < gw && (b[col >> 3] & (0x80U >> (col & 7)))) col++;
+            int x0 = a * xn / xd, x1 = col * xn / xd;
+            gfx_fill(x + x0, y + y0, x1 - x0, y1 - y0, c);
+        }
+    }
+}
+#endif
+
 int gfx_text_zoom_xy(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int xn, int xd, int yn, int yd) {
+    PROF(PROF_TEXT);
     for (; *s; s++) {
         int g = glyph(f, *s);
         if (g >= 0) {
             const uint8_t *b = &f->bits[(unsigned)g * f->height * f->row_bytes];
             int gw = f->widths ? f->widths[g] : f->width;
+#ifdef GFX_FAST
+            if (xn == xd && yn == yd) glyph_1to1(x, y, b, gw, f, c);
+            else glyph_zoom(x, y, b, gw, f, c, xn, xd, yn, yd);
+#else
             for (int r = 0; r < f->height; r++, b += f->row_bytes) {
                 int y0 = r * yn / yd, y1 = (r + 1) * yn / yd;  // source pixel -> block, edges by rounding down
                 for (int col = 0; col < gw; col++) {
@@ -224,6 +343,7 @@ int gfx_text_zoom_xy(int x, int y, const char *s, const gfx_font_t *f, uint8_t c
                     }
                 }
             }
+#endif
         }
         x += gfx_char_width(*s, f) * xn / xd;
     }

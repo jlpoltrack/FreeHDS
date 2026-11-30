@@ -16,6 +16,8 @@
 #include "scpi.h"
 #include "ui/gfx.h"
 #include "ui/loader_screen.h"
+#include "uart_baud.h"
+#include "uart_dma.h"
 #include "update.h"
 #include "usb.h"
 
@@ -40,29 +42,26 @@ const uint8_t *update_flash(uint32_t addr) { return (const uint8_t *)(uintptr_t)
 bool update_vectors_ok(uint32_t base, uint32_t limit) { return handoff_vectors_ok(base, limit); }
 void update_feed(void) { board_watchdog_feed(); }
 
-// --- USART0: the internal header, where the BLE bridge sits (115200 8N1, replies only, "\r\n" as stock) ----
+// --- USART0: the internal header, where the BLE bridge sits (8N1 at UART_LINK_BAUD, replies only, "\r\n" as stock) ----
 
 static struct line_rx uart;
-static volatile uint32_t uart_rx_ms;  // when a byte last arrived
+static volatile uint32_t uart_rx_ms;  // when a byte last arrived (the pass that took it from the DMA ring)
 static char uart_reply[128];
 
-void USART0_IRQHandler(void) {
-    uint32_t stat = USART_STAT0(USART0);
-    if (stat & (USART_STAT0_RBNE | USART_STAT0_ORERR)) {  // reading DATA after STAT0 clears both
-        uart_rx_ms = board_millis();
-        char c = (char)USART_DATA(USART0);
-        line_rx_byte(&uart, c, (stat & (USART_STAT0_ORERR | USART_STAT0_FERR | USART_STAT0_NERR)) != 0);
-    }
+// What the DMA stored in its ring (uart_dma.c) is taken here by polling: no interrupt per byte
+static void uart_sink(char c, bool error) { line_rx_byte(&uart, c, error); }
+
+static void uart_drain(void) {
+    if (uart_dma_poll(uart_sink)) uart_rx_ms = board_millis();
 }
 
 static void uart_init(void) {  // as the main image's log_init: USART first, so TX idles high on the pin
     RCU_APB2EN |= RCU_APB2_PA;
     RCU_APB2EN |= RCU_APB2_USART0;
-    usart_init(USART0, 115200U);
+    usart_init(USART0, UART_LINK_BAUD);
     gpio_config(GPIOA, GPIO_PIN_9, GPIO_AF_PP | GPIO_50MHZ);
     gpio_config(GPIOA, GPIO_PIN_10, GPIO_IN_FLOATING);
-    NVIC_SetPriority(USART0_IRQn, IRQ_PRIO);
-    NVIC_EnableIRQ(USART0_IRQn);
+    uart_dma_start();  // no USART0 interrupt in the loader: its replies are sent polled
 }
 
 static void uart_put(char c) {
@@ -74,14 +73,20 @@ static void uart_put(char c) {
 // Waiting lines: run each, send its reply (polled, at most ~11 ms). Lines come back to back only inside an
 // update window, whose lines have no reply; the host sends nothing during a reply or a flash write.
 static void uart_poll(void) {
+    uart_drain();
     if (uart.lost) {
         uart.lost = 0;
         scpi_error_push(SCPI_ERR_INPUT_OVERRUN);
     }
     char *line;
     while ((line = (char *)line_rx_peek(&uart)) != NULL) {  // executed in place: the slot is ours until released
+        size_t len = strlen(line);
         scpi_out_t out = {.buf = uart_reply, .cap = sizeof uart_reply};
-        if (scpi_execute(line, strlen(line), &out)) {
+        if (ub_line(uart_dma_stats(), line, len, uart_reply, sizeof uart_reply)) {
+            for (const char *s = uart_reply; *s; s++) uart_put(*s);
+            uart_put('\r');
+            uart_put('\n');
+        } else if (scpi_execute(line, len, &out)) {
             size_t n = out.overflow ? 0 : out.len;
             if (n && out.buf[n - 1] == '\n') n--;
             for (size_t i = 0; i < n; i++) uart_put(out.buf[i]);
@@ -93,6 +98,7 @@ static void uart_poll(void) {
         }
         line_rx_release(&uart);
         board_watchdog_feed();
+        uart_drain();  // the next line of a window arrives while this one runs
     }
 }
 

@@ -159,9 +159,22 @@ write unless the reply has started, and a worst-case erase plus program is about
 inside it. The bridge paces the host through the radio's own flow control (the 244-byte writes block until the bytes
 are out of the UART). 140,924 bytes took 23.9, 23.8 and 23.8 s in 4 KB windows (5.9 kB/s, 0 resent), so the 220 KB
 image takes about 37 s; over USB the same image takes 4.2 s. The UART alone is the floor (255 characters a line at
-115200 baud, 18.3 s of the 24 s; flash about 3 s, acks 35 ms each). A faster USART0 would cut it in proportion (about
-14 s at 230400, 11 s at 460800) but needs the bridge, and stock, changed too: not done. A BLE update killed at 14 s and
+115200 baud, 18.3 s of the 24 s; flash about 3 s, acks 35 ms each). The link is 460800 baud since loader V9 (below): the lines then take 6 s.
+A BLE update killed at 14 s and
 11 s left the scope in the loader (`RECEIVING,<n>,140924`), and a rerun over BLE, and one over USB, each finished it.
+
+### The fixed 460800 baud link (loader V9 and the main image of the same build)
+
+Main image, loader and the BLE bridge all run USART0 at 460800 from start-up (`docs/scpi.md` "Link rate"); nothing is negotiated.
+The lines of an update take 6 s instead of 24, so the 184 KB image should take about 12-14 s over BLE (flash about 4 s and the
+acknowledgements stay; 31 s before; unmeasured). **Deployment order, not interchangeable:** the scope first, over BLE at the old rate
+(the bridge is still at 115200; this update carries the new main image and loader V9); it reboots at 460800 and about 5 s later
+writes loader V9 into the spare slot (a second boot makes stage 0 take it: `oscm.py slots`). Until the bridge is updated BLE reaches the
+scope as nothing. Then the bridge by BLE OTA (`c3update.py`, which does not use the UART; its self-test then talks to the scope's
+main image at 460800 and rolls back by itself if it does not answer). The loaders V7 and V8 in the slots still speak 115200: an
+update through them is possible only with the old bridge, so between the two steps the scope is reached over USB (recovery at
+any time: USB, `oscupdate.py` without `--ble`, or SWD for the first install). A bridge flashed before the scope leaves the
+bridge's self-test at 460800 against a scope at 115200: it fails and rolls back.
 
 Not yet seen on the scope: a resent line (the model tests cover them); an update over BLE on battery without USB
 (needs the owner).

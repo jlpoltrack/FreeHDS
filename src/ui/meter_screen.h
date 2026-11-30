@@ -13,7 +13,7 @@ enum { UI_LINK_STARTING, UI_LINK_OK, UI_LINK_STALLED, UI_LINK_DOWN };  // meter.
 // Plain data; pointers only to static strings, so views compare by their bytes (gfx_view_hash; clear it before filling)
 typedef struct {
     char func[8];          // status-bar tag: "DC V", "AC mA", "OHM"...
-    const char *title;     // function row: "DC voltage"
+    const char *title;     // function row: "DC volts"
     const char *group[3];  // the soft key's functions in its cycle order ("Resistance", "Continuity", "Diode"),
     int8_t group_n, group_sel;  // shown in the function row instead of the title when group_n > 1
     bool big;              // no trend graph, the reading larger
@@ -36,7 +36,7 @@ typedef struct {
     char rel_ref[16];      // reference while REL is on, e.g. "1.234 V"
     bool temp;             // thermocouple mode: its key hints, and `info` in the bar's place
     char info[40];         // thermocouple type, cold junction and view, small text under the reading
-    const char *note;      // "SWITCHING", "FAILED", "MISMATCH"; NULL for none
+    const char *note;      // "SETTLING", "FAILED", "MISMATCH"; NULL for none
     uint8_t note_colour;
     int16_t bar;           // permille of the range, < 0: no bar (no range known)
     char min[16], max[16], avg[16];

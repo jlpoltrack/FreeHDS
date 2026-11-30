@@ -77,7 +77,7 @@ void ui_status_bar(const ui_status_t *s) {
     r -= 4;
     if (s->gen) {
         r -= gfx_text_width("GEN", &font_small) + 6;
-        ui_tag(r, 4, 11, "GEN", &font_small, UI_ACCENT, UI_BLACK);
+        ui_tag(r, 4, 11, "GEN", &font_small, UI_GREEN, UI_BLACK);  // output on: green, as ON everywhere
         r -= 3;
     }
     if (s->usb) {
@@ -110,13 +110,13 @@ void ui_softkeys(const ui_key_t keys[4], int y, int h, int selected) {
         if (cards) {
             gfx_text_box(x + 3, cy + 1, UI_KEY_W - 6, 11, k->title, &font_small, k->value ? tc : vc, GFX_LEFT);
             if (k->value) {
-                gfx_text_box(x + 3, cy + 12, UI_KEY_W - 6, ch - 13, k->value, &font_medium, vc, GFX_LEFT);
+                gfx_text_box(x + 3, cy + 12, UI_KEY_W - 6, ch - 13, k->value, &font_medium, vc, GFX_CENTRE);
             }
         } else {
             int tw = gfx_text_width(k->title, &font_small);
             gfx_text_box(x + 3, cy, UI_KEY_W - 6, ch, k->title, &font_small, k->value ? tc : vc, GFX_LEFT);
             if (k->value) {
-                gfx_text_box(x + 6 + tw, cy, UI_KEY_W - 9 - tw, ch, k->value, &font_medium, vc, GFX_LEFT);
+                gfx_text_box(x + 6 + tw, cy, UI_KEY_W - 9 - tw, ch, k->value, &font_medium, vc, GFX_CENTRE);  // owner
             }
         }
     }
@@ -172,6 +172,20 @@ int ui_meter_reading(int x, int y, int w, const char *value, const char *unit, u
     // big: digits 3/2 tall and exactly as wide as fits, up to 3/2 (fixed steps left "nF" readings at 1x, thin)
     int yn = big ? 3 : 1, yd = big ? 2 : 1, xd = 32, xn = 32;
     // unit: medium font at 3x the width zoom, cap height about half the digits'; a clear gap before it
+    char wide[16];  // the unit with each m as the two-cell glyph: one cell's m blurs at 3x
+    if (unit) {
+        size_t n = 0;
+        for (const char *s = unit; *s && n + 3 < sizeof wide; s++) {
+            if (*s == 'm') {
+                wide[n++] = UI_M_WIDE[0];
+                wide[n++] = UI_M_WIDE[1];
+            } else {
+                wide[n++] = *s;
+            }
+        }
+        wide[n] = 0;
+        unit = wide;
+    }
     int uw1 = unit ? gfx_text_width(unit, &font_medium) * 3 : 0, gap1 = unit ? 14 : 0;
     int total = gfx_text_width(value, &font_large) + gap1 + uw1;
     if (big && total > 0) {

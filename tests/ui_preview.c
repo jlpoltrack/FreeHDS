@@ -239,8 +239,8 @@ static void group(const char *a, const char *b, const char *c, int sel) {
 }
 
 static void meter_screens(const char *dir) {
-    meter_view("DC V", "DC voltage", 0, "20V", "12.345", "V", ui_meter_permille(12.345, "20V"));
-    group("DC voltage", "DC millivolts", NULL, 0);
+    meter_view("DC V", "DC volts", 0, "20V", "12.345", "V", ui_meter_permille(12.345, "20V"));
+    group("DC volts", "DC millivolts", NULL, 0);
     mv.key_value[0] = "V";
     history(TREND_SLOTS, 12.34f, 0.03f, 0.006f, 1);
     mv.trend_seq = 1;
@@ -327,7 +327,7 @@ static void meter_screens(const char *dir) {
     history(90, 0.512f, 0.012f, 0.004f, 3);
     mv.trend.unit = "A";
     mv.trend.min_span = 0.01f;
-    mv.trend.colour = UI_RED;
+    mv.trend.colour = UI_CH2;
     ui_meter_draw(&mv);
     save(dir, "meter-current");
     mv.big = true;
@@ -345,7 +345,7 @@ static void meter_screens(const char *dir) {
     history(90, 51.2f, 1.2f, 0.4f, 3);
     mv.trend.unit = "mA";
     mv.trend.min_span = 1.0f;
-    mv.trend.colour = UI_RED;
+    mv.trend.colour = UI_CH2;
     ui_meter_draw(&mv);
     save(dir, "meter-big-current-ma");
     mv.jack = 0;
@@ -357,13 +357,13 @@ static void meter_screens(const char *dir) {
     strcpy(mv.min, "-0.51 mV");
     strcpy(mv.max, "0.37 mV");
     strcpy(mv.avg, "-0.05 mV");
-    mv.note = "SWITCHING";
+    mv.note = "SETTLING";
     history(60, -0.00005f, 0.0003f, 0.0003f, 4);
     mv.trend.min_span = 0.0002f;
     ui_meter_draw(&mv);
     save(dir, "meter-hold-rel");
 
-    meter_view("AC V", "AC voltage", 1, "200V", "-199.99", "mV", ui_meter_permille(230.4, "200V"));
+    meter_view("AC V", "AC volts", 1, "200V", "-199.99", "mV", ui_meter_permille(230.4, "200V"));
     strcpy(mv.reading, "230.4");
     strcpy(mv.unit, "V");
     mv.key_value[1] = "V";
@@ -385,7 +385,7 @@ static void meter_screens(const char *dir) {
     strcpy(mv.avg, "-190.47 mV");
     mv.n = 20;
     history(20, -0.19f, 0.002f, 0.004f, 6);
-    group("DC voltage", "DC millivolts", NULL, 1);
+    group("DC volts", "DC millivolts", NULL, 1);
     ui_meter_draw(&mv);
     save(dir, "meter-widest");
 
@@ -393,8 +393,8 @@ static void meter_screens(const char *dir) {
     ui_meter_draw(&mv);
     save(dir, "meter-big-widest");
 
-    meter_view("DC V", "DC voltage", 0, "20V", "3.951", "V", ui_meter_permille(3.951, "20V"));  // charging: the bolt
-    group("DC voltage", "DC millivolts", NULL, 0);
+    meter_view("DC V", "DC volts", 0, "20V", "3.951", "V", ui_meter_permille(3.951, "20V"));  // charging: the bolt
+    group("DC volts", "DC millivolts", NULL, 0);
     mv.battery = 50;
     mv.battery_charging = true;
     mv.key_value[0] = "V";
@@ -402,7 +402,7 @@ static void meter_screens(const char *dir) {
     save(dir, "meter-charging");
 
     meter_view("AC Hz", "AC frequency", 1, "", "1.4998", "MHz", -1);  // command 05 enabled: F2 cycles V, mV, Hz
-    group("AC voltage", "AC millivolts", "AC frequency", 2);
+    group("AC volts", "AC millivolts", "AC frequency", 2);
     mv.key_value[1] = "Hz";
     strcpy(mv.min, "1.4991 MHz");
     strcpy(mv.max, "1.5002 MHz");
@@ -414,7 +414,7 @@ static void meter_screens(const char *dir) {
 
     // Thermocouple mode (meter_ui.c): type, junction and view under the reading, no bar, its own key hints
     meter_view(UI_DEGREE "C", "Thermocouple", 0, "", "100.1", UI_DEGREE "C", -1);
-    group("DC voltage", "DC millivolts", "Temp", 2);
+    group("DC volts", "DC millivolts", "Temp", 2);
     mv.key_value[0] = UI_DEGREE "C";
     mv.range[0] = 0;
     mv.have_frame = mv.autorange = false;
@@ -467,7 +467,7 @@ static void meter_screens(const char *dir) {
     ui_meter_draw(&mv);
     save(dir, "meter-temp-f");
 
-    meter_view("DC V", "DC voltage", 0, "", "", "", -1);
+    meter_view("DC V", "DC volts", 0, "", "", "", -1);
     mv.key_value[1] = "V/mV/Hz";
     mv.have = mv.have_frame = false;
     mv.link = UI_LINK_DOWN;

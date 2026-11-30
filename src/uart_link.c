@@ -1,31 +1,33 @@
-// USART0 (PA9 TX, PA10 RX, 115200 8N1) on the internal header, where the BLE bridge sits: the interrupt moves
-// bytes between the USART and uart_scpi.c's rings; nothing else happens here.
+// USART0 (PA9 TX, PA10 RX, 8N1 at UART_LINK_BAUD) on the internal header, where the BLE bridge sits. Reception is DMA
+// into a ring (uart_dma.c) that the main loop drains with uart_link_poll(); the transmit interrupt moves bytes from
+// uart_scpi.c's ring to the USART, nothing else happens here.
 #include "board.h"
 #include "hw.h"
+#include "uart_baud.h"
+#include "uart_dma.h"
 #include "uart_scpi.h"
 
 void uart_scpi_kick(void) { USART_CTL0(USART0) |= USART_CTL0_TBEIE; }
 
-void USART0_IRQHandler(void) {
-    uint32_t stat = USART_STAT0(USART0);
-    if (stat & (USART_STAT0_RBNE | USART_STAT0_ORERR)) {  // reading DATA after STAT0 clears both
-        char c = (char)USART_DATA(USART0);
-        uart_scpi_rx(c, (stat & (USART_STAT0_ORERR | USART_STAT0_FERR | USART_STAT0_NERR)) != 0);
-    }
-    if ((USART_CTL0(USART0) & USART_CTL0_TBEIE) && (stat & USART_STAT0_TBE)) {
+void USART0_IRQHandler(void) {  // transmit only: RBNEIE is off
+    if ((USART_CTL0(USART0) & USART_CTL0_TBEIE) && (USART_STAT0(USART0) & USART_STAT0_TBE)) {
         uint8_t b;
         if (uart_scpi_tx_pop(&b)) USART_DATA(USART0) = b;
         else USART_CTL0(USART0) &= ~USART_CTL0_TBEIE;
     }
 }
 
+void uart_link_poll(void) { uart_dma_poll(uart_scpi_rx); }
+const struct uart_stats *uart_link_stats(void) { return uart_dma_stats(); }
+
 void uart_link_init(void) {
     RCU_APB2EN |= RCU_APB2_PA;
     RCU_APB2EN |= RCU_APB2_USART0;
-    usart_init(USART0, 115200U);  // RCU reset first: drops whatever the bootloader left
+    usart_init(USART0, UART_LINK_BAUD);  // RCU reset first: drops whatever the bootloader left
     // TX idles high once the pin is the USART's: the bridge reads a low line as "scope off" and sleeps
     gpio_config(GPIOA, GPIO_PIN_9, GPIO_AF_PP | GPIO_50MHZ);
     gpio_config(GPIOA, GPIO_PIN_10, GPIO_IN_FLOATING);
+    uart_dma_start();
     NVIC_SetPriority(USART0_IRQn, IRQ_PRIO);
     NVIC_EnableIRQ(USART0_IRQn);
 }

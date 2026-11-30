@@ -122,6 +122,10 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
   so the owner had it replaced (2026-11-29).
 - **Never copy Owon code or the FPGA bitstream into this repo** (scope: everything committed): the bitstream stays
   in each unit's own SPI flash.
+- **Never draw into the frame while `lcd_flush_busy()`** (scope: `scope_ui.c`, `meter_ui.c`, `gen_ui.c`, `power_ui.c`, anything
+  that writes the frame or `gfx_*`; 2026-11-30): the DMA channel reads it for about 3.3 ms after `lcd_flush_begin()`. A draw
+  starts only when it is false (else the next pass), `lcd_flush()` and `lcd_flush_wait()` wait, and the main loop calls
+  `lcd_poll()`. One buffer, because RAM has no room for two. `-DLCD_DMA=OFF` is the way back to the CPU loop.
 - **Our code builds warning-free** (`-Wall -Wextra -Werror`); the CMSIS headers are included as system headers.
 - **Nothing is in flight on USART0 while the loader writes flash** (scope: the loader's UART link,
   `oscupdate.py --ble`): no flow control, and a flash erase stalls the CPU up to 800 ms, so bytes sent meanwhile
@@ -130,6 +134,12 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
   only after that reply (`DATA?` is the same one line at a time), and set commands are joined to a query in one
   line. Flash is written only in `update.c` `sync()` and `END?`. A loader change goes in through the main image (`loader_mgr.c`) or, for a layout change, the probe
   (`mcuflash.py write-app build/install.bin`).
+- **USART0 runs at one fixed rate, `UART_LINK_BAUD` (460800), received by DMA** (scope: `uart_baud.h`, `uart_rx.c`, `uart_dma.c`,
+  `uart_link.c`, `loader.c`; owner, 2026-11-30: development, no mixed generations): the same constant as Tools-Bench's
+  `ble_bridge/main/link_baud.h` (`tools/check_layout.py` compares them; change both, then rebuild and update the scope before the
+  bridge). Reception is DMA0 channel 4 into a 2 KB ring, polled in the main loop (`uart_link_poll()`, the loader's `uart_drain()`),
+  at the highest DMA priority: keep it above the LCD flush (channel 0) and never add a per-byte receive interrupt. The loader's
+  flash writes stall the poll (the host sends nothing then). 921600 only as a `-DUART_BAUD` experiment.
 - **USART0 sends only replies, never unsolicited output** (scope: `uart_scpi.c`, `loader.c`, anything else on PA9): the BLE
   bridge light-sleeps between commands and drops bytes that arrive then; it stays awake only from a write until
   its reply has been quiet 30 ms (Tools-Bench `hds25s/firmware/ble_bridge/main/main.c`). Init USART0 early:
@@ -315,6 +325,14 @@ Record lessons here with scope and reason; delete those whose reason no longer h
   tests and runs those not labelled `full`. Label a new test `full` (in `tests/CMakeLists.txt`) when it is slow or
   needs the dump or Tools-Bench, and run `tools/release_check.sh` before tagging a release.
 
+- **newlib-nano's `memset` and `memcpy` are byte loops** (scope: the main image; 2026-11-30): 4 instructions a byte made `gfx_clear` and
+  the grid fill about 4 ms of the 6.6 ms first redraw (and why `-O3` on the widgets changed nothing). `fastmem.c` overrides
+  `memset` (main image only; built with `-ffreestanding -fno-tree-loop-distribute-patterns`, or GCC turns the loops back into
+  a call to itself). `memcpy` is still the byte loop. Find such costs with `tools/drawprof.py` before guessing.
+- **Loader-shared UI code changes only under `GFX_FAST`/`LCD_DMA` ifdefs, or the loaders need a `LOADER_VERSION` bump** (scope:
+  `ui/gfx.c`, `lcd.c`, `fonts.c`, `widgets.c`; 2026-11-30): the loaders compile these files, and any change in their bytes is a
+  loader change. The speedups of 2026-11-30 are ifdef'd (main image and host tests define them), and the loader hashes were
+  checked equal before and after.
 - **RAM is tight: check `arm-none-eabi-size` before adding buffers** (scope: all statics). The frame takes
   38.4 KB and the deep read's 8000-byte record most of the rest. Worst stack case by call graph: 1,060 B in main
   (a decode query) plus 352 B for SysTick and one peripheral IRQ (equal priorities, `IRQ_PRIO`: they no longer

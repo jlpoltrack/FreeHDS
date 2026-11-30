@@ -5,6 +5,12 @@ lean on its design. Written 2026-11-30 from OpenOSC's README, wiki, docs, screen
 copied) and from our README, AGENTS.md, UI previews and real screenshots. No hardware was touched. Statements
 marked **(guess)** are not checked against code or the scope.
 
+**Read at:** OpenOSC main `83af8b8` (2026-11-30 13:51 UTC, "DMM trend: Ω unit, break curve at OL, thicker line"; after release
+v0.22.10, before v0.22.11), reconstructed from commit times: the last main commit before this file was added at 15:13 UTC.
+Later reads: [openosc-prs-issues.md](openosc-prs-issues.md) (`b6f90b3`, v0.22.12) and its evening delta (`2ada125`, v0.22.13).
+Since then: OpenOSC's menu plan keeps one fixed structure with every path unchanged (item 6 and per-area section 2,
+"Menu structure"; see its delta, #201), and 20:1 and 200:1 probe presets shipped (section 2, "Probe"; our owner decision stands).
+
 Licence note: OpenOSC is GPL-3.0 (its README), and our repo is GPL-3.0 too (Hardware-OpenScopemeter AGENTS.md:
 chosen so OpenOSC code can be reused, with notices kept). Behaviour descriptions here are our own words either way.
 

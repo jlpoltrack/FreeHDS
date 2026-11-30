@@ -374,12 +374,61 @@ and small against a 6.5 ms redraw, so the size and the guard (`-Wdouble-promotio
 real time was soft-float code sitting in the slow flash (see "Flash speed"): `tools/zoneprof.py` counted 9.9 million
 bytes of code executed beyond `0x08040000` in the `ui` scenario before the reorder and about a thousand after.
 
-## Redraw cadence
+## Frame path
 
-The frame is redrawn only when what it shows changes (keys, menus, SCPI, the FPGA's state, the 2 Hz measurements),
-checked every 20 ms and sent at most 10 times a second as a full frame. The log reports the first frame's draw and
-`lcd_flush` times once (`ui: draw ... us, full-frame flush ... us`, DWT cycle counter); `status.flush_us` holds the
-last flush time.
+**Format and place.** The frame is one static buffer in SRAM (`lcd.c` `frame`, 38,400 B, 320x240 at 4 bits a pixel, even
+column in the high nibble): exactly what the FPGA's data register takes, 19,200 half-words, so nothing is converted on
+the way out. The screens draw the whole frame into it (`gfx_clear` to `UI_BG`, a transparent hole for the FPGA's graticule
+and traces, then widgets and text); the MCU draws no trace. Free RAM is about 3.8 KB, so there is no second frame; a band
+buffer would only help if the flush converted something.
+
+**Redraw cadence.** The frame is redrawn only when what it shows changes (keys, menus, SCPI, the FPGA's state, the 2 Hz
+measurements), checked every 20 ms and sent at most 10 times a second as a full frame. The log reports the first draw of
+each screen once (`ui: scope draw N us = clear a + fill b + text c + rest d`, `ui_time.c`: DWT cycles, split by `gfx.c`;
+rest is the screen's own work, formatting and widgets) and the first frame's transfer (`lcd: first frame by DMA in N us`);
+`status.flush_us` holds the last frame's transfer time.
+
+**Where the 6.6 ms went** (measured on the scope, 2026-11-30: draw 6.6 ms, flush 3.2 ms; found with `tools/drawprof.py`,
+instructions per function in regtrace's `ui` scenario). newlib-nano's `memset` is a byte loop (`cmp, bne, strb, b`: about
+6 cycles a byte). `gfx_clear` (38.4 KB) and the waveform area's fill (202 rows of 150 B) sent about 84k bytes through it:
+334k of the first scope frame's 549k instructions, about 4.2 ms of the 6.6. Text (a clip test, a read-modify-write and a dirty
+mark per pixel, 171k instructions) was most of the rest. That is why building the widgets at `-O3` changed nothing: the
+time was in libc and in `gfx.c`'s per-pixel path, not in the compiler's code. Now: `fastmem.c` (word-wide `memset`, main
+image only) takes the scope frame's memset to about 38k instructions, `GFX_FAST` text to 75k; the whole first scope draw is
+165k instructions, expected near 2 ms (6.6 ms before; instruction counts, not cycles: read `ui_time`'s line on the scope).
+The meter and generator screens have more text (459k and 296k instructions, from 1.15M and 0.95M).
+
+**Flush by DMA** (`lcd.c`, `lcd_stream.c`; `-DLCD_DMA=OFF` sends it by the CPU as before). `lcd_flush_begin()` writes
+`LCD_WRITE` = 1 and starts DMA0 channel 0 in memory-to-memory mode: 19,200 16-bit transfers from the frame (source,
+incrementing) to FPGA register 1 (`0x60020000`, destination fixed); `lcd_poll()` (every main-loop pass) and
+`lcd_flush_busy()` notice the full-transfer flag, stop the channel and write `LCD_WRITE` = 0. The transfer runs at the EXMC
+write cycle (about 167 ns a half-word, so about the 3.2 ms the loop took), but the CPU is free for it: the main loop, USB
+and USART0 run during it. **The frame is not touched while it is read:** the scope, meter and generator screens draw only
+when `lcd_flush_busy()` is false (else the next pass tries again, about every 1 ms), the power-off box (`power_ui.c`)
+skips its periodic update or, for the last frame, waits and sends by the CPU, and `:DEBug:SCReen?` waits first. Nothing
+draws into the frame while the channel reads it, which is why one buffer is enough. `lcd_stream.c` is the state machine
+(host-tested on a fake channel: no tearing under that rule, an error or a hang, tick wrap): an error flag, or a transfer
+over 30 ms, stops the channel, sends the same frame by the CPU and leaves DMA off (`lcd: DMA transfer hung, ...` in the
+log). `lcd_init()` first moves 8 half-words RAM to RAM through the channel: the channel works and `PADDR` is the source (the
+manual does not say which of the pair is which in memory-to-memory mode); on a failure the frames go by the CPU
+(`lcd: DMA self-test FAILED`). The first frame is waited for, to time it. No partial flush exists: the dirty rows
+(`gfx_dirty_*`) are tracked but the FPGA's stream always starts at the frame's start, and whether it accepts a short
+frame is not known.
+
+**Hardware assumptions** (the checks are `todo.md` item 19):
+
+| Assumption | Basis |
+|---|---|
+| DMA0 reaches EXMC (`0x60000000`) as a destination | datasheet: table 1-1 of the User Manual (DMA0 and DMA1 on the bus matrix to EXMC); stock never used DMA |
+| Memory to memory: `PADDR` source (incrementing), `MADDR` destination (fixed), `DIR` = 0 | guess (the STM32F1 convention this DMA copies; the manual is silent); the RAM self-test checks it at every boot |
+| A 16-bit transfer is one 16-bit EXMC write at the same timing as the CPU's (`SNTCFG0` is the same) | datasheet |
+| The DMA keeps running while the CPU sleeps in `WFI` (`board_idle`) | datasheet (AHB clocks stay on in sleep; `SRAMSPEN` and `FMCSPEN` are set at reset); not measured |
+| The FPGA takes other register accesses between the frame's half-words (the main loop reads and writes FPGA registers during the 3.3 ms) | guess: stock never did it; a glitch in a screenshot would show it |
+| `LCD_WRITE` = 0 up to 1 ms after the last half-word (the poll's latency) is fine | guess; stock wrote it at once |
+| The write to `LCD_WRITE` after the channel's last transfer lands after its last half-word | datasheet-level: one EXMC bank executes in order |
+
+The loaders do not define `LCD_DMA` or `GFX_FAST`: their images are byte-identical to the build before (and so is
+`LOADER_VERSION`), and they send the frame by the CPU as ever.
 
 ## Trigger coupling
 
@@ -508,7 +557,7 @@ double-precision code, the screen and the commands) and +180 B of RAM (160 bss, 
 
 Over SWD, or over USB with `:DEBug:STATus?` ([scpi.md](scpi.md#debug-commands)): the status block at `0x20000004`
 (state, last `0x3E`/`0x3C` reads, CH1 max/min, settings, frames sent, screen readouts and their last wait for `0x3B` at
-+0x6C-0x77, the last flush time in microseconds at +0x88, and at +0x8C the open menu: depth, editing (bit 7),
++0x6C-0x77, the last frame's transfer time in microseconds at +0x88, and at +0x8C the open menu: depth, editing (bit 7),
 selected item's id from `menu_scope.h` in the high half) and, from `status.trace_addr`, the first 256 FPGA register
 writes (the boot setup is 220) `scope.c` made, in order (`status.trace_count` of them, one word each: register in the
 high half, value in the low half).
@@ -655,14 +704,14 @@ flash, ... us`). The flash ranges each image may write are in `src/flash_policy.
 
 ## UI toolkit
 
-`src/ui/`: drawing, fonts, widgets and menus on the same 4-bpp frame `lcd_flush()` sends, all hardware-free and
+`src/ui/`: drawing, fonts, widgets and menus on the same 4-bpp frame the flush sends, all hardware-free and
 host-tested. The layout and workflow follow [OpenOSC](https://github.com/bve/OpenOSC)'s closely (20-px status bar with
 a RUN/STOP pill, four soft-key cards of 76 px over F1-F4, menu rows with the name left and the value right, the field
 being edited shown in place); the code is our own.
 
 | File | Contents |
 |---|---|
-| `gfx.c` | Pixels, lines (fast horizontal and vertical paths), rectangles, fills, a clip rectangle, text, the palette, dirty-row tracking for a later partial flush |
+| `gfx.c` | Pixels, lines (fast horizontal and vertical paths), rectangles, fills, a clip rectangle, text, the palette, dirty-row tracking for a later partial flush, the draw timing hook (`gfx_prof_*`); `GFX_FAST` (main image and host) blits glyph rows by masked word writes |
 | `fonts.c` | Generated by `tools/ui_fonts.py`: `font_small` (6x10) and `font_medium` (7x13 bold) from X11 misc-fixed (public domain, [xorg/font/misc-misc](https://gitlab.freedesktop.org/xorg/font/misc-misc)), plus µ, Ω, °, ±, arrows, triangles and our trigger-edge glyphs; `font_large`, our own 36x64 seven-segment digits for the meter (a narrower minus, so `-199.99 mV` fits) |
 | `widgets.c` | Status bar, soft keys (cards or one line), channel readouts, measurement panel, meter reading, bar graph and trend graph, message box, toast, the progress bar and box (power-off, Auto Setup, loader), fixed-point number editor (digits, or for a `ui_num_t` with `grid` Up/Down on the 1-2-...-9 x 10^n grid, `ui_grid_step`: the generator frequency, OpenOSC #38; the menu and `gen_ui.c` re-read the applied value after each step, so a shape's limit shows) |
 | `scope_screen.c` | The scope's whole screen from a plain view struct the application fills (the last drawn view is kept as a 64-bit hash, `gfx_view_hash`, so it redraws only on change) |

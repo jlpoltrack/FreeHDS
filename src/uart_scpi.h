@@ -1,5 +1,5 @@
-// SCPI over USART0 (the BLE bridge on the internal header), hardware-free: lines come from the RX interrupt
-// into a ring (line_rx.c), run in the main loop through scpi_execute() like USB's, and the reply goes out
+// SCPI over USART0 (the BLE bridge on the internal header), hardware-free: bytes come from the DMA ring (uart_rx.c)
+// into line_rx.c's ring, run in the main loop through scpi_execute() like USB's, and the reply goes out
 // through a small TX ring the TX interrupt drains. docs/scpi.md "Over BLE (USART0)".
 #ifndef UART_SCPI_H
 #define UART_SCPI_H
@@ -8,11 +8,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "uart_baud.h"
+
 #define UART_SCPI_REPLY_CAP 512U  // as USB's reply buffer: what fits is answered in place, the rest by pointer
-#define UART_TX_RING 256U         // power of two: 22 ms of 115200 baud, so a frame drawn meanwhile can't gap it
+#define UART_TX_RING 1024U        // power of two: 22 ms of 460800 baud, so a slow main-loop pass cannot gap a reply
+
+// Called with each byte uart_link_poll() takes from the DMA ring (main context)
+void uart_scpi_rx(char c, bool error);  // a received byte (error: one before it was lost)
 
 // Interrupt context
-void uart_scpi_rx(char c, bool error);  // a received byte (error: one before it was lost)
 bool uart_scpi_tx_pop(uint8_t *c);      // the next byte to send, false when none
 
 // Main context. buffer_free: nothing else is using the record buffer (no USB reply is going out): a line
@@ -27,6 +31,8 @@ bool uart_scpi_take_loader_request(void);  // ":SYSTem:LOADer\n" received: true 
 // uart_link.c (or a host test): the USART's pins, interrupt and TX start. Call it early: the bridge deep-sleeps
 // after 1 s of PA9 low.
 void uart_link_init(void);
+void uart_link_poll(void);                         // every main-loop pass: what the DMA has received goes to uart_scpi_rx
+const struct uart_stats *uart_link_stats(void);    // the receive counters (:SYSTem:UART:BAUD?)
 void uart_scpi_kick(void);
 
 // Binary replies (an IEEE or length-prefixed block, anything with an ext part, a control character other than

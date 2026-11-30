@@ -316,18 +316,19 @@ static void test_meter_screen(void) {
     v.current = false;
     ui_meter_draw(&v);
     CHECK(count(UI_RED) == 0);
-    // Auto hold in the status bar: muted text while armed, a lit tag while holding, "HOLD" first when held by hand
-    int plain = count(UI_ACCENT), muted = count(UI_MUTED);
+    // Auto hold in the status bar: muted text while armed, a red tag while holding (as the scope's STOP: the
+    // display is frozen), "HOLD" first when held by hand
+    int plain = count(UI_RED), muted = count(UI_MUTED);
     v.autohold = true;
     ui_meter_draw(&v);
-    CHECK(count(UI_MUTED) > muted + 30 && count(UI_ACCENT) == plain);
+    CHECK(count(UI_MUTED) > muted + 30 && count(UI_RED) == plain);
     v.held = true;
     ui_meter_draw(&v);
-    CHECK(count(UI_ACCENT) > plain + 100);
-    int auto_tag = count(UI_ACCENT);
+    CHECK(count(UI_RED) > plain + 100);
+    int auto_tag = count(UI_RED);
     v.hold = true;
     ui_meter_draw(&v);
-    CHECK(count(UI_ACCENT) > plain && count(UI_ACCENT) < auto_tag);  // the shorter "HOLD" tag instead
+    CHECK(count(UI_RED) > plain && count(UI_RED) < auto_tag);  // the shorter "HOLD" tag instead
     v.autohold = v.held = v.hold = false;
     v.bad = 3;  // bad frames: only in the debug line (owner: a count after every switch was noise)
     ui_meter_draw(&v);
@@ -756,8 +757,28 @@ static void test_progress(void) {
     CHECK(gfx_get((GFX_W - 200) / 2, (GFX_H - 64) / 2) == UI_ACCENT, "box border");
 }
 
+// gfx_prof: a fake clock that moves 10 ticks at each read; the outermost call counts once, nested ones not
+static uint32_t fake_ticks;
+static uint32_t fake_clock(void) { return fake_ticks += 10; }
+
+static void test_prof(void) {
+    gfx_clear(0);
+    gfx_prof_start(fake_clock);
+    gfx_clear(UI_BG);                                 // 10
+    gfx_fill(0, 0, 10, 10, UI_TEXT);                  // 10
+    gfx_rect(0, 0, 20, 20, UI_TEXT);                  // four lines, each one entry (the fill inside is nested): 40
+    gfx_text(0, 0, "AB", &font_small, UI_TEXT);       // text; its pixels and fills inside count once: 10
+    gfx_text_scaled(0, 20, "AB", &font_small, UI_TEXT, 2);  // 10
+    gfx_prof_t p = gfx_prof_stop();
+    CHECK(p.clear == 10 && p.fill == 50 && p.text == 20);
+    uint32_t before = fake_ticks;
+    gfx_fill(0, 0, 5, 5, UI_TEXT);  // stopped: the clock is not read
+    CHECK(fake_ticks == before);
+}
+
 int main(void) {
     gfx_init(frame);
+    test_prof();
     test_progress_geometry();
     test_loader_screen();
     test_layout();

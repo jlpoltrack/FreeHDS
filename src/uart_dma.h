@@ -1,0 +1,11 @@
+// USART0 reception by DMA (uart_dma.c): call uart_dma_start() once the USART is set up, uart_dma_poll() every main-loop pass.
+#ifndef UART_DMA_H
+#define UART_DMA_H
+
+#include "uart_rx.h"
+
+void uart_dma_start(void);
+uint32_t uart_dma_poll(uart_rx_sink sink);  // bytes delivered to sink
+const struct uart_stats *uart_dma_stats(void);
+
+#endif

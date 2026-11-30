@@ -66,6 +66,7 @@ typedef enum {
 #define RCU_APB1_USART1 (1U << 17)  // same bit in APB1EN and APB1RST
 #define RCU_APB1_USBD (1U << 23)
 #define RCU_AHBEN_EXMC (1U << 8)
+#define RCU_AHBEN_DMA0 (1U << 0)
 
 #define RCU_RSTSCK_RSTFC (1U << 24)  // write 1: clear the reset flags
 #define RCU_RSTSCK_EPRSTF (1U << 26)
@@ -132,6 +133,8 @@ typedef enum {
 #define USART_DATA(u) REG32((u) + 0x04U)
 #define USART_BAUD(u) REG32((u) + 0x08U)
 #define USART_CTL0(u) REG32((u) + 0x0CU)
+#define USART_CTL2(u) REG32((u) + 0x14U)
+#define USART_CTL2_DENR (1U << 6)  // DMA request on a received byte
 #define USART_STAT0_PERR (1U << 0)
 #define USART_STAT0_FERR (1U << 1)
 #define USART_STAT0_NERR (1U << 2)
@@ -167,6 +170,28 @@ typedef enum {
 #define EXMC_SNCTL0 REG32(0xA0000000U)
 #define EXMC_SNTCFG0 REG32(0xA0000004U)
 #define EXMC_SNWTCFG0 REG32(0xA0000104U)
+
+// DMA0 (10.5), channels 0-6 at 0x14 apart. Memory to memory (M2M): PADDR is the source and MADDR the destination
+// with DIR = 0 (the manual leaves the pair unstated; lcd.c checks it on RAM before using the channel on the bus)
+#define DMA0 0x40020000U
+#define DMA_INTF(d) REG32((d) + 0x00U)
+#define DMA_INTC(d) REG32((d) + 0x04U)
+#define DMA_CHCTL(d, ch) REG32((d) + 0x08U + 0x14U * (ch))
+#define DMA_CHCNT(d, ch) REG32((d) + 0x0CU + 0x14U * (ch))
+#define DMA_CHPADDR(d, ch) REG32((d) + 0x10U + 0x14U * (ch))
+#define DMA_CHMADDR(d, ch) REG32((d) + 0x14U + 0x14U * (ch))
+#define DMA_CHCTL_CHEN (1U << 0)
+#define DMA_CHCTL_CMEN (1U << 5)   // circular: the count reloads
+#define DMA_CHCTL_PNAGA (1U << 6)  // peripheral (source in M2M) address increments
+#define DMA_CHCTL_MNAGA (1U << 7)  // memory (destination in M2M) address increments
+#define DMA_CHCTL_PWIDTH_16 (1U << 8)
+#define DMA_CHCTL_MWIDTH_16 (1U << 10)
+#define DMA_CHCTL_PRIO_HIGH (2U << 12)
+#define DMA_CHCTL_PRIO_VHIGH (3U << 12)
+#define DMA_CHCTL_M2M (1U << 14)
+#define DMA_INTF_FTFIF(ch) (1U << (4U * (ch) + 1U))  // full transfer finish
+#define DMA_INTF_ERRIF(ch) (1U << (4U * (ch) + 3U))  // transfer error
+#define DMA_INTC_ALL(ch) (0xFU << (4U * (ch)))       // clear GIF, FTFIF, HTFIF, ERRIF of the channel
 
 // USBD registers and its 512-byte packet buffer, shared with CAN (24.7, memory map)
 #define USBD_BASE 0x40005C00U

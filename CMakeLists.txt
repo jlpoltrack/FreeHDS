@@ -28,15 +28,15 @@ endwhile()
 
 # The firmware's sources, shared by the main image (app, layout V2) and the migration image (migrate: the same code
 # linked at the V1 address, docs/plan-layout.md 3.1). Host-tested ones: see tests/CMakeLists.txt.
-set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/keys.c
+set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/lcd_stream.c src/ui_time.c src/keys.c
   src/meter.c src/scope.c src/gen.c src/scope_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/handoff.c
   src/powermgr.c src/settings.c src/settings_level.c src/flash.c
   src/flash_policy.c src/slots.c src/loader_update.c src/loader_mgr.c
-  src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c
+  src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c src/uart_baud.c src/uart_rx.c src/uart_dma.c
   src/dataflash.c src/dataflash_policy.c src/settings_import.c src/dflash_report.c src/dflash_etest.c  # the data flash's settings ring
   src/spi_hw.c  # SPI0 and its pins
   src/uart_link.c  # USART0's interrupt and pins
-  src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/cal.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c
+  src/fastmem.c src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/cal.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c
   src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
   src/ui/scope_screen.c src/ui/meter_screen.c src/ui/gen_screen.c  # UI toolkit, host-tested
   src/meterfmt.c src/meter_scpi.c src/meter_ui.c src/tc.c src/tcmeter.c
@@ -45,6 +45,8 @@ set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/
 # (docs/re/hds2102s-custom-firmware.md, bringup-notes.md section 9); OFF compiles them out
 option(METER_FREQ "Build with U15 command 05 (frequency on AC V)" ON)
 option(BATTERY_PB0 "Build with PB0 read as the charger input" ON)
+# The frame goes to the FPGA by DMA (src/lcd_stream.c, docs/internals.md "Frame path"); OFF sends it by the CPU as before
+option(LCD_DMA "Stream the frame to the FPGA by DMA" ON)
 # Linker scripts are preprocessed with src/layout.h, the one place the flash addresses live
 function(preprocess_ld in out)
   cmake_parse_arguments(P "" "" "DEFS" ${ARGN})
@@ -59,6 +61,12 @@ set(LOADER_VERSION "" CACHE STRING "Loader version for this build; empty: layout
 set(LOADER_DEFS "")
 if(LOADER_VERSION)
   set(LOADER_DEFS LOADER_VERSION=${LOADER_VERSION})
+endif()
+# The USART0 rate of the BLE bridge link (src/uart_baud.h: 460800). 921600 is an experiment: the bridge must be built with the
+# same (Tools-Bench hds25s/docs/bridge-ota.md) and tools/check_layout.py then reports the difference from the header's default
+set(UART_BAUD "" CACHE STRING "USART0 rate for this build, both images and loaders; empty: uart_baud.h's default")
+if(UART_BAUD)
+  add_compile_definitions(UART_LINK_BAUD=${UART_BAUD}U)
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
@@ -79,7 +87,7 @@ add_custom_command(TARGET stage0 POST_BUILD
 # The resident loader (src/loader/, docs/loader-and-updates.md), linked once per slot: loader_a.bin, loader_b.bin
 function(add_loader name slot)
   preprocess_ld(loader.ld.in ${name}.ld DEFS -DLOADER_SLOT=${slot})
-  add_executable(${name} src/loader/loader.c src/loader/update.c src/line_rx.c src/loader/log_stub.c src/startup.c src/board.c
+  add_executable(${name} src/loader/loader.c src/loader/update.c src/line_rx.c src/uart_baud.c src/uart_rx.c src/uart_dma.c src/loader/log_stub.c src/startup.c src/board.c
     src/hw.c src/keys.c src/usb.c src/scpi.c src/flash.c src/flash_policy.c src/crc32.c src/handoff.c src/lcd.c
     src/fpga.c src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/loader_screen.c)
   add_dependencies(${name} ${name}.ld_target)
@@ -113,6 +121,10 @@ function(add_app name)
   if(BOOT_MODE)  # the first screen: MODE_SCOPE (default), MODE_METER or MODE_GEN
     target_compile_definitions(${name} PRIVATE BOOT_MODE=${BOOT_MODE})
   endif()
+  if(LCD_DMA)
+    target_compile_definitions(${name} PRIVATE LCD_DMA)
+  endif()
+  target_compile_definitions(${name} PRIVATE GFX_FAST)  # ui/gfx.c's run-based text and its timing hook; the loaders keep the old code
   if(NOT METER_FREQ)
     target_compile_definitions(${name} PRIVATE METER_FREQ_ENABLE=0)
   endif()
@@ -144,6 +156,8 @@ set(O3_FILES src/startup.c src/board.c src/keys.c src/fpga.c src/lcd.c src/usb.c
   src/flash.c src/crc32.c src/handoff.c src/battery.c src/gen.c src/deepread.c src/decode_scpi.c src/screenfreq.c
   src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c src/ui/gfx.c)
 set_source_files_properties(${O3_FILES} PROPERTIES COMPILE_OPTIONS -O3)
+# Our own memset (newlib-nano's is a byte loop): not to be turned back into a call to itself
+set_source_files_properties(src/fastmem.c PROPERTIES COMPILE_OPTIONS "-O3;-ffreestanding;-fno-tree-loop-distribute-patterns")
 
 add_app(app)
 

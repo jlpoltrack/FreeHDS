@@ -138,12 +138,23 @@ target_link_options(test_crc32 PRIVATE -fsanitize=address,undefined)
 add_test(NAME crc32 COMMAND test_crc32)
 
 # SCPI over USART0: the line ring, replies through the TX ring, base64 for binary ones, LOG?, on a fake UART
-add_executable(test_uart_scpi test_uart_scpi.c ../src/uart_scpi.c ../src/line_rx.c ../src/log.c ../src/scpi.c)
+add_executable(test_uart_scpi test_uart_scpi.c ../src/uart_scpi.c ../src/line_rx.c ../src/log.c ../src/scpi.c ../src/uart_baud.c)
 target_include_directories(test_uart_scpi PRIVATE ../src)
 target_compile_options(test_uart_scpi PRIVATE ${HOST_FLAGS})
 target_link_options(test_uart_scpi PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_uart_scpi PROPERTIES C_STANDARD 11)
 add_test(NAME uart_scpi COMMAND test_uart_scpi)
+
+# The USART0 link rate (the fixed constant's register error, the counters' query) and the DMA receive ring on a fake counter
+add_executable(test_uart_baud test_uart_baud.c ../src/uart_baud.c ../src/scpi.c)
+add_executable(test_uart_rx test_uart_rx.c ../src/uart_rx.c ../src/line_rx.c)
+foreach(t uart_baud uart_rx)
+  target_include_directories(test_${t} PRIVATE ../src)
+  target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
+  target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
+  set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
+  add_test(NAME ${t} COMMAND test_${t})
+endforeach()
 
 add_executable(test_update test_update.c ../src/loader/update.c ../src/line_rx.c ../src/scpi.c ../src/crc32.c)  # fake flash
 target_include_directories(test_update PRIVATE ../src ../src/loader)
@@ -278,15 +289,47 @@ add_test(NAME mkstage0 COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/
 # mcuflash.py's check of what write-app may flash (synthetic images, no probe)
 add_test(NAME mcuflash COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_mcuflash.py)
 
+# The main image's word-wide memset, built here as os_memset and compared with the host's
+add_executable(test_fastmem test_fastmem.c ../src/fastmem.c)
+target_compile_definitions(test_fastmem PRIVATE FASTMEM_MEMSET=os_memset)
+target_compile_options(test_fastmem PRIVATE ${HOST_FLAGS})
+target_link_options(test_fastmem PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_fastmem PROPERTIES C_STANDARD 11)
+add_test(NAME fastmem COMMAND test_fastmem)
+
+# lcd_stream.c (the frame's DMA transfer as a state machine) on a fake channel
+add_executable(test_lcd_stream test_lcd_stream.c ../src/lcd_stream.c)
+target_include_directories(test_lcd_stream PRIVATE ../src)
+target_compile_options(test_lcd_stream PRIVATE ${HOST_FLAGS})
+target_link_options(test_lcd_stream PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_lcd_stream PROPERTIES C_STANDARD 11)
+add_test(NAME lcd_stream COMMAND test_lcd_stream)
+
 # UI toolkit (src/ui/): drawing, fonts, widgets, menus
 set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/widgets.c ../src/ui/menu.c ../src/ui/menu_scope.c
   ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c ../src/ui/loader_screen.c)
+# The main image (and so the host tests) draws text with GFX_FAST; the loaders keep the original code
+set_source_files_properties(../src/ui/gfx.c PROPERTIES COMPILE_DEFINITIONS GFX_FAST)
 add_executable(test_ui test_ui.c ${UI_SOURCES})
 target_include_directories(test_ui PRIVATE ../src)
 target_compile_options(test_ui PRIVATE ${HOST_FLAGS})
 target_link_options(test_ui PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_ui PROPERTIES C_STANDARD 11)
 add_test(NAME ui COMMAND test_ui)
+
+# GFX_FAST text against the original code: the same random scene through both, byte for byte (a copy of gfx.c
+# without the define is the reference)
+configure_file(../src/ui/gfx.c ${CMAKE_CURRENT_BINARY_DIR}/gfx_ref.c COPYONLY)
+add_executable(gfx_scene_fast gfx_scene.c ../src/ui/gfx.c ../src/ui/fonts.c)
+add_executable(gfx_scene_ref gfx_scene.c ${CMAKE_CURRENT_BINARY_DIR}/gfx_ref.c ../src/ui/fonts.c)
+foreach(t gfx_scene_fast gfx_scene_ref)
+  target_include_directories(${t} PRIVATE ../src ../src/ui)
+  target_compile_options(${t} PRIVATE ${HOST_FLAGS})
+  target_link_options(${t} PRIVATE -fsanitize=address,undefined)
+  set_target_properties(${t} PROPERTIES C_STANDARD 11)
+endforeach()
+add_test(NAME gfx_fast COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_gfx_fast.py
+  $<TARGET_FILE:gfx_scene_ref> $<TARGET_FILE:gfx_scene_fast>)
 
 # Screen previews to PNG in build-host/ui-preview/ (needs zlib; skipped without it)
 find_package(ZLIB)
@@ -400,9 +443,12 @@ target_link_options(test_ctrfilter PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_ctrfilter PROPERTIES C_STANDARD 11)
 add_test(NAME ctrfilter COMMAND test_ctrfilter)
 
+# docs/keys-*.svg against tools/gen_key_svg.py's data (full: a doc check, not a firmware one)
+add_test(NAME keys_svg COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_keys_svg.py)
+
 # Label "full": slow, or needing the unit's flash dump or Tools-Bench. CI runs `ctest -LE full`;
 # tools/release_check.sh runs everything before a release (owner, 2026-11-30).
-set(FULL_TESTS cal layout selfcal_hw loader_update dataflash_store_full settings_import_full migration_flow stage0_update)
+set(FULL_TESTS keys_svg cal layout selfcal_hw loader_update dataflash_store_full settings_import_full migration_flow stage0_update)
 foreach(i 0 1 2 3 4 5 levels)
   list(APPEND FULL_TESTS scope_vdiv_${i})
 endforeach()

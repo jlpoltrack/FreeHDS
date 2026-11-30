@@ -8,6 +8,7 @@
 
 #include "log.h"
 #include "scpi.h"
+#include "uart_baud.h"
 #include "uart_scpi.h"
 
 static int fails;
@@ -25,6 +26,8 @@ static uint32_t now_ms = 1000;
 uint32_t board_millis(void) { return now_ms; }
 static unsigned kicks;
 void uart_scpi_kick(void) { kicks++; }
+static struct uart_stats link_stats;  // what the DMA side would count
+const struct uart_stats *uart_link_stats(void) { return &link_stats; }
 
 // The test commands: text, small binary (in buf), large block (ext), length-prefixed, streamed, keys
 static uint8_t big[5000];
@@ -372,6 +375,20 @@ static void test_keys(void) {
     CHECK(out_is("0,\"No error\"\r\n"));
 }
 
+// :SYSTem:UART:BAUD? is answered on this link only (the counters come from uart_link_stats), as text, and is not an SCPI table command
+static void test_baud_query(void) {
+    reset_out();
+    ub_add(&link_stats, 100, false, false);
+    ub_add(&link_stats, 0, true, true);
+    feed_str(":SYSTem:UART:BAUD?\n");
+    run(3, true);
+    CHECK(out_is("460800,100,1,1\r\n"));
+    reset_out();
+    feed_str(":SYSTem:UART:BAUD 115200\n:SYSTem:ERRor?\n");  // the set form is not a command
+    run(3, true);
+    CHECK(out_is("-113,\"Undefined header\"\r\n"));
+}
+
 int main(void) {
     scpi_init("SER", "0.5");
     SCPI_REGISTER(cmds);
@@ -383,6 +400,7 @@ int main(void) {
     test_ring_and_long();
     test_wait_and_loader();
     test_keys();
+    test_baud_query();
     CHECK(kicks > 0);
     printf("%s\n", fails ? "uart_scpi: FAILED" : "uart_scpi: OK");
     return fails != 0;

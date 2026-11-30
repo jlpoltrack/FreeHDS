@@ -10,6 +10,7 @@
 #include "gen.h"
 #include "ilv.h"
 #include "keyev.h"
+#include "lcd.h"
 #include "log.h"
 #include "meterfmt.h"
 #include "scope.h"
@@ -161,6 +162,7 @@ static size_t shot_more(const uint8_t *rest, size_t rest_n, const uint8_t **next
 static int q_screen(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     shot_timeouts = shot_nodrop = 0;
+    lcd_flush_wait();  // the last frame by DMA is in the FPGA before it is read back
     fpga_write(0xA5, 1);
     uint32_t t0 = board_millis();
     while (board_millis() - t0 < 100U) {

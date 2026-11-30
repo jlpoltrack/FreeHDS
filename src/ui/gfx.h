@@ -92,6 +92,14 @@ bool gfx_dirty_span(int *first, int *last);  // false if nothing changed
 void gfx_dirty_clear(void);
 void gfx_dirty_all(void);
 
+// Timing of a frame's drawing (the main image and the host build, not the loaders): between gfx_prof_start(cycles)
+// and gfx_prof_stop() the cycles of the outermost calls into gfx_clear, the fills and lines, and the text add up
+typedef struct {
+    uint32_t clear, fill, text;
+} gfx_prof_t;
+void gfx_prof_start(uint32_t (*cycles)(void));
+gfx_prof_t gfx_prof_stop(void);
+
 // FNV-1a 64 of a view struct: screens keep this of the last drawn view instead of a copy (redraw on change)
 uint64_t gfx_view_hash(const void *view, size_t n);
 

@@ -1,5 +1,7 @@
 #include "hw.h"
 
+#include "uart_baud.h"
+
 void gpio_config(uint32_t port, uint32_t pins, uint32_t mode) {
     for (uint32_t i = 0; i < 16U; i++) {
         uint32_t bit = 1U << i;
@@ -24,7 +26,7 @@ void usart_init(uint32_t usart, uint32_t baud) {
         RCU_APB1RST &= ~RCU_APB1_USART1;
         clk = rcu_ck_apb1();
     }
-    USART_BAUD(usart) = ((clk + baud / 2U) / baud) & 0xFFFFU;  // INTDIV[15:4], FRADIV[3:0]
+    USART_BAUD(usart) = ub_div(clk, baud) & 0xFFFFU;  // INTDIV[15:4], FRADIV[3:0]
     USART_CTL0(usart) |= USART_CTL0_REN;  // one bit at a time, UEN last, as the image has always done
     USART_CTL0(usart) |= USART_CTL0_TEN;
     USART_CTL0(usart) |= USART_CTL0_RBNEIE;

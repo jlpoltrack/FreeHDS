@@ -65,6 +65,18 @@ def main() -> int:
                 print(f"{fname}: {k} = {theirs[k]:#x}, layout.h says {layout[k]:#x}")
                 bad += 1
         print(f"{fname}: {len(shared)} constants agree" if shared else "")
+    # The USART0 rate is one constant per repo and the two must agree (the bridge's link_baud.h)
+    mine = re.search(r"#define\s+UART_LINK_BAUD\s+(\d+)U", (ROOT / "src" / "uart_baud.h").read_text())
+    bridge = args.bench.parent / "firmware" / "ble_bridge" / "main" / "link_baud.h"
+    if not bridge.is_file():
+        print(f"{bridge}: not found, the UART rate is not compared")
+    else:
+        theirs = re.search(r"#define\s+LINK_BAUD\s+(\d+)", bridge.read_text())
+        if not mine or not theirs or mine[1] != theirs[1]:
+            print(f"UART rate: uart_baud.h {mine and mine[1]}, link_baud.h {theirs and theirs[1]}")
+            bad += 1
+        else:
+            print(f"UART rate: {mine[1]} baud in both")
     if missing and not bad:
         return 77
     print("layout: OK" if not bad else "layout: MISMATCH")

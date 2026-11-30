@@ -79,7 +79,7 @@ struct status {
     int32_t trigger_mv;         // +0x7C: level of the source channel
     uint32_t channels;          // +0x80: bit 0 CH1 on, bit 1 CH2 on | CH2 range << 8
     uint32_t run_led;           // +0x84: 1 while PB9 is driven low (light on, running)
-    uint32_t flush_us;          // +0x88: image 3: the last frame's lcd_flush, microseconds
+    uint32_t flush_us;          // +0x88: the last frame's transfer to the FPGA, microseconds (DMA: as the loop's poll saw it; 0 without LCD_DMA)
     uint32_t ui_state;          // +0x8C: image 3: menu depth | editing << 7 | selected item id << 16; 0 closed
     int32_t battery_raw;        // +0x90: averaged PC5 counts, -1 unknown
     int32_t battery_mv;         // +0x94: cell voltage (raised ~0.1 V while charging), -1 unknown
@@ -284,9 +284,11 @@ int main(void) {
     keyev_init(&kev);
     for (;;) {
         board_watchdog_feed();
+        lcd_poll();  // ends a frame's DMA transfer as soon as it is done
         // One of the two links at a time owns the record buffer: a USART0 reply holds USB off (a screenshot over
         // BLE takes 20 s), and a line from USART0 waits for the USB reply in progress.
         if (!uart_scpi_busy()) usb_poll();
+        uart_link_poll();  // what the DMA has received from the bridge
         uart_scpi_poll(!usb_tx_busy());
         if (uart_scpi_take_loader_request()) {  // over USART0 (BLE): the loader listens there too
             if (loader_mgr_ready()) uart_loader_requested = true;

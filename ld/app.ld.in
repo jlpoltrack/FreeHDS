@@ -46,6 +46,8 @@ SECTIONS
     _hot_end = .;
     COLD_FILES(OBJ_TEXT)
     *(EXCLUDE_FILE(*/loader_blobs.c.obj) .rodata*)
+    . = ALIGN(4);
+    _fast_end = .;  /* past here only the loader copy and .data's initial values, each read once */
     *(.rodata*)
     . = ALIGN(4);
   } > FLASH
@@ -69,8 +71,8 @@ SECTIONS
   .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
   _image_end = LOADADDR(.data) + SIZEOF(.data);
 #ifndef MIGRATE_FROM_V1
-  /* From APP_BASE the whole image is fast flash (docs/plan-layout.md 2.1); the hot/cold order stays as headroom */
-  ASSERT(_image_end <= FLASH_ZERO_WAIT_END, "the main image no longer fits the zero-wait flash")
+  /* All code and constants in fast flash; the loader copy (read only to rewrite a slot) may run past it */
+  ASSERT(_fast_end <= FLASH_ZERO_WAIT_END, "code and constants no longer fit the zero-wait flash")
 #endif
   /* Worst-case stack 1412 B (decode query, SysTick and one IRQ: IRQ_PRIO; 1668 B if all nested) plus margin */
   _min_stack = 0x800;

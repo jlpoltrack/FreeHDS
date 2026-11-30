@@ -25,5 +25,6 @@ extern const gfx_font_t font_large;   // seven-segment 36x64: "0123456789-.: OLE
 #define UI_SPEAKER "\x8D\x8E"  // continuity, two cells wide
 #define UI_DIODE "\x8F\x90"    // diode, two cells wide
 #define UI_OHM_WIDE "\x91\x92"  // the meter F3 key's omega, two cells wide
+#define UI_M_WIDE "\x93\x94"    // m, two cells wide: the meter's big unit (one cell fits two bold stems)
 
 #endif

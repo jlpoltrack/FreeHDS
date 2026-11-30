@@ -56,7 +56,7 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
     zero (shorted leads), type N/R/S/B. °F is built (Right key, `:DMM:TEMPerature:UNIT`): check its screen and the REL delta (x1.8).
 12. **Flash zones** (built 2026-11-30 from the manual, `internals.md` "Flash speed"; not measured; since V2 the whole image is in the fast
     area, so this checks the loaders instead: item 18): after a power cycle the
-    log's `ui: draw N us` should be lower than before (6.5-8.8 ms in the earlier logs; `flush` stays 3.2 ms), and
+    log's `ui: scope draw N us` should be lower than before (6.5-8.8 ms in the earlier logs; item 19 has the numbers since the memset fix), and
     `status.loops` per second no worse. Optional: set `0x4002103C` bit 7 over SWD (`CEE`, untested, undocumented; read
     first, write only that bit) and compare `ui: draw` after a re-boot of the screen; clear it again if anything looks off.
 13. **Autorange false frame** (built 2026-11-30, host-tested only): no dedicated check planned (owner, 2026-11-30). If a stray
@@ -86,13 +86,35 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
     power-on in the new layout; then delete `src/migrate/`, `layout_v1.h`'s users and the import (`plan-layout.md`
     section 6) and tag `layout-v1-migration`.
 
+19. **Frame by DMA, faster draw** (built 2026-11-30, host-tested and emulated only; assumptions in `internals.md` "Frame path"):
+    flash, power cycle, then `oscm.py log`: `lcd: DMA self-test ok, frames by DMA` (FAILED means the pairing or the channel is
+    not as assumed: frames then go by the CPU and nothing is lost), `lcd: first frame by DMA in N us` (expect about
+    3,200-3,400), and the scope's `ui: scope draw N us = clear + fill + text + rest` (expect about 2,000 total, from 6,600;
+    the meter and generator lines come on their first visit). Then: (a) `status.loops` per second with the screen
+    changing (a signal and the cursors, `oscm.py status` in a loop) against the build before; (b) screenshots (`oscm.py shot`)
+    during menu use and the generator's number editor, every few frames: any torn rows, stripes or old pixels mean the
+    FPGA does not take register accesses between the frame's half-words, or the frame was read while drawn; the
+    escape is `-DLCD_DMA=OFF`, which restores the CPU loop; (c) `lcd: DMA transfer hung` or `transfer error` in the log
+    after a long run means the channel stopped by itself and the CPU took over (DMA off until reboot); (d) the power-off
+    box (hold the power key 0.3 s and let go, then hold to the end) and the first frame after a screen switch. Left: the
+    same speedups for the loaders need a `LOADER_VERSION` bump and the slot rewrite (not done on purpose).
+
+20. **USART0 at 460800 by DMA** (built 2026-11-30, host-tested only: `uart_rx`, `uart_baud`, `uart_scpi` ctests; the same list with
+    the bridge's side and recoveries is in Tools-Bench `hds25s/docs/bridge-ota.md`). In order, scope first: a. update the main image over
+    BLE (the bridge is still at 115200: it carries loader V9), then power-cycle; `oscm.py status` over USB. b. Over USB:
+    `:SYSTem:UART:BAUD?` answers `460800,0,0,0`, and `mdw 0x40013808` is `0x104` over SWD if a probe is on. c. After
+    the bridge update (Tools-Bench check 2): BLE is back, `oscm.py --ble status`; `python tools/baudtest.py` over BLE: 5/5 shots
+    whole, and `:SYSTem:UART:BAUD?` framing flags 0 and overrun flags 0 (a count above 0 while the LCD flushes means the DMA
+    request lost an arbitration: report it). d. The DMA assumptions to confirm: channel 4 is USART0_RX (the ring fills at all);
+    the error flags clear by the DMA's next read of `USART_DATA` (the counts do not run away); the very-high priority really beats
+    the LCD flush (`oscm.py shot` while the menu redraws, counters stay 0). e. `oscm.py slots` shows both slots at 9 after a
+    second boot, then `oscupdate.py --ble build/app.bin` of the image already installed: about 12-14 s, 0 resent. Left: the
+    loader's ring is 2 KB; a longer window needs thought about the line ring's three slots.
+
 ## Open, without the owner (Gen Out on CH1, USB, SWD)
 
-- **Colour review across the three screens** (owner, 2026-11-30): list every colour each of scope, meter and generator
-  uses for the same meaning (channels, warnings, armed/active states, selected soft keys, status tags, toasts) and make
-  them agree where possible, e.g. orange = armed or caution, red = danger/active current. Previews first, then the real screen.
-  Owner: bars may differ per mode, but the reading's digits keep one colour everywhere (today they turn red in current mode,
-  as does the trend line; the red band alone carries the warning).
+- **Settings > System > Power key hold does nothing** (found by the key diagrams, 2026-11-30): the row edits a value, but
+  `scope_ui.c` always reports 10 (1.0 s) and `main.c` uses the fixed `POWER_OFF_MS`. Wire it (setting, saved) or remove the row.
 
 - **I2C and SPI decode on hardware:** only host-tested. The generator gives one line, so wire a board with I2C/SPI on
   CH1/CH2, or check the two-channel record read with two generator signals.
@@ -142,7 +164,8 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
   USB; a faster USART0 (about 14 s at 230400 baud for the 140 KB image, 11 s at 460800) needs the bridge, and stock, to
   change too. Windows over USB are possible but gain little (4.2 s, 3 s of it flash).
 - **Return to stock through the loader** (`install-recovery.md` section 3) is not built; stock is restored over SWD.
-- **UI refresh rate:** stays at 10 Hz for now (full frame about 10 ms: draw 6.7 ms + flush 3.2 ms, measured on 63bce4a, owner,
-  2026-11-30); after the layout project, try 20 and 25 Hz and measure main-loop rate, meter and USB behaviour.
+- **UI refresh rate:** stays at 10 Hz for now (full frame was about 10 ms: draw 6.7 ms + flush 3.2 ms, measured on 63bce4a, owner,
+  2026-11-30; since the DMA flush the CPU spends the draw only, item 19); after the layout project, try 20 and 25 Hz and measure
+  main-loop rate, meter and USB behaviour.
 - **Meter extras, per-channel readouts, a meter panel, decoder table view:** see the backlog in
   `ui-openosc-compare.md` and `feature-wishlist.md`.

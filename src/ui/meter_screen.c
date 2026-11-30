@@ -76,9 +76,9 @@ static void status_bar(const ui_meter_view_t *v) {
                      v->autorange ? UI_TEXT : UI_ACCENT) + 6;
     }
     if (v->hold) {
-        x = ui_tag(x, 2, 14, "HOLD", &font_medium, UI_ACCENT, UI_BLACK) + 4;
+        x = ui_tag(x, 2, 14, "HOLD", &font_medium, UI_RED, UI_WHITE) + 4;  // as the scope's STOP: the same key
     } else if (v->held) {
-        x = ui_tag(x, 2, 14, "AUTO HOLD", &font_medium, UI_ACCENT, UI_BLACK) + 4;
+        x = ui_tag(x, 2, 14, "AUTO HOLD", &font_medium, UI_RED, UI_WHITE) + 4;
     } else if (v->autohold) {
         x = gfx_text(x, bar_y(&font_medium), "AUTO HOLD", &font_medium, UI_MUTED) + 6;  // armed: waiting for a steady reading
     }
@@ -158,7 +158,7 @@ static void function_row(const ui_meter_view_t *v) {
 }
 
 static void reading(const ui_meter_view_t *v) {
-    uint8_t c = v->current ? UI_RED : !v->have ? UI_MUTED : v->ol ? UI_ACCENT : UI_TEXT;
+    uint8_t c = v->have ? UI_TEXT : UI_MUTED;  // one colour in every mode; the band and tags carry the state (owner)
     int note_y = v->big ? BIG_NOTE_Y : NOTE_Y, bar_y = v->big ? BIG_BAR_Y : BAR_Y;
     ui_meter_reading(MARGIN, READING_Y + (v->big ? 3 : 0), GFX_W - 2 * MARGIN, v->have ? v->reading : "----",
                      v->have && v->unit[0] ? v->unit : 0, c, v->big);
@@ -171,7 +171,7 @@ static void reading(const ui_meter_view_t *v) {
         gfx_text(GFX_W - MARGIN - w, note_y, v->note, &font_medium, v->note_colour ? v->note_colour : UI_ACCENT);
     }
     if (v->bar >= 0) {
-        ui_bar(MARGIN, bar_y, GFX_W - 2 * MARGIN, 5, v->bar, v->current ? UI_RED : v->ol ? UI_ACCENT : UI_CH1);
+        ui_bar(MARGIN, bar_y, GFX_W - 2 * MARGIN, 5, v->bar, v->ol ? UI_ACCENT : UI_CH1);
     } else if (v->info[0]) {
         gfx_text(MARGIN, bar_y - 1, v->info, &font_small, UI_MUTED);
     }

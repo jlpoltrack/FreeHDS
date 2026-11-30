@@ -5,6 +5,26 @@ Screens, keys, menus and settings of the OpenScopemeter firmware. Other docs: [s
 [development.md](development.md) (build and tests). Previews of the screens are rendered by the host build
 (`development.md`, "UI previews").
 
+## Keys
+
+One diagram per screen, each key drawn in place with what a tap does and, in orange, what a hold of 1 s does (greyed
+keys do nothing there). The tables below say the same in words. The diagrams are generated from
+`tools/gen_key_svg.py` ([development.md](development.md), "Tools").
+
+![Scope screen keys](keys-scope.svg)
+
+![Meter screen keys](keys-meter.svg)
+
+![Generator screen keys](keys-gen.svg)
+
+![Menu keys](keys-menu.svg)
+
+![Number editor keys](keys-edit.svg)
+
+![Prompt and running-job keys](keys-prompt.svg)
+
+![Power-on keys](keys-power-on.svg)
+
 ## Modes
 
 The Mode key steps scope, meter, generator and back to the scope; `:MODe OSC|DMM|AG` picks one. The scope boots into
@@ -64,6 +84,12 @@ Keys follow OpenOSC's scheme (behaviour only, our own code): F1-F4 each pick a *
 tapping the same F key again cycles something inside it. The mode is Trigger at boot, kept over trips to the other
 screens and not stored. The selected channel (CH1 or CH2, CH2 only while it is on) is used by F1 and F2.
 
+**Colours** mean the same on every screen (owner's review, 2026-11-30): green running, on or OK (RUN, generator `GEN`
+and `ON`, link, battery); red stopped, frozen or danger (STOP, the meter's HOLD and AUTO HOLD, current mode, errors,
+battery low); orange focus and caution (selection, titles, toasts, OL, `EMU`); yellow and blue the channels (yellow is
+also the meter's own colour); violet math, reference and the meter's REL; pink cursors. Readings themselves keep the
+text colour: the tags, bars and bands carry the state.
+
 **Key events.** A tap acts at once, on press. A key other than an arrow held for 1 s is a hold (F1-F4 and Play have
 one: it takes back what the tap changed, then does its own work). An arrow held 0.4 s repeats every 80 ms, and the
 step doubles every 4 repeats (1, 2, 4, 8, 16, then 25 = a division). A press that only woke the dimmed screen starts no
@@ -89,7 +115,7 @@ the scope* (host tests only). `:SYSTem:KEY` sends them: `F2,1200` is a hold, `RI
 | Trig | Trigger edge rise / fall | - |
 | Mode | Next screen (the meter) | - |
 | Save | Nothing yet | - |
-| Power, held 2 s | Off | - |
+| Power, held 1 s | Off | - |
 
 The trigger point is the horizontal position: Left moves it left of the centre (1 column, 0.04 div, per press), Right
 right (more of the record before it); a held arrow accelerates up to a division per repeat (the same for the vertical
@@ -262,7 +288,7 @@ Current is selected only by the double HOR press or an explicit SCPI command.
 The screen shows: status bar with the function, `AUTO` or `MANUAL`, `HOLD` and `REL` tags, the link state (`LINK`,
 `STARTING`, `STALLED`, `NO LINK` after 2 s without a frame), `USB` and the battery; the function with stock's range
 label (`20V`, `2kΩ`, `20nF`), for F1-F3 the key's whole cycle with the current one marked; the reading (`OL` over range)
-in large seven-segment digits with its unit; the relative reference and `SWITCHING`/`FAILED`/`MISMATCH`; a bar graph of
+in large seven-segment digits with its unit; the relative reference and `SETTLING` (U15 switching, readings not valid yet)/`FAILED`/`MISMATCH`; a bar graph of
 the reading against the range; Min, Max, Avg and the count; and a trend graph of 10 s, 1 min, 10 min or 1 h (Up/Down; 1 min at first; 240 columns, each the lowest and
 highest reading of its slice of time, drawn as a bar, so a slow trend keeps its spikes; autoscaled, OL as orange marks along the top, gaps
 without a reading; frozen by hold, restarted by a function change, relative, Back or a change of span). In any current mode a red `CURRENT` band replaces the function row and the reading and trend turn

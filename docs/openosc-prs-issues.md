@@ -18,6 +18,13 @@ argued out, calibration practice, and some measurement arithmetic.
 the thread. *Request*: a user proposal, whether or not it shipped. *Speculation*: marked as such. The maintainer
 owns a ZT703S only; ZT706S fixes are "built, not run" and are not treated as verified.
 
+**Read at:** OpenOSC main `b6f90b3` (2026-11-30 19:01 UTC, "Prepare OpenOSC 0.22.12 pre-release", release v0.22.12),
+highest issue/PR number #245 (reconstructed from commit times: the last main commit before this file was added at 19:10 UTC).
+Later reviews: [Delta 2026-11-30 evening](#delta-2026-11-30-evening-v02212-v02213-246-250), `b6f90b3` to `2ada125`.
+
+**Rule:** every review records the OpenOSC commit it read (short hash, UTC time, release, highest issue/PR number) in a
+"Read at" line, so the next delta starts there.
+
 ## Summary
 
 - **Nothing contradicts our hardware rules.** Two behaviours differ from ours (Auto Setup trigger channel, what the
@@ -373,6 +380,94 @@ Forks (28) are plain copies; the work worth knowing came through pull requests a
 - **bve/OpenOSC-RetroGo**: a Retro-Go dual-boot build, unrelated.
 - The maintainer offers to port to other devices only with the unit on his bench (README "Other devices").
 
+## Delta 2026-11-30 evening (v0.22.12-v0.22.13, #246-#250)
+
+**Read at:** OpenOSC main `2ada125` (2026-11-30 23:01 UTC, "Add the OpenOSC Upstar badge"; release v0.22.13 is `bf6502b`
+at 22:23), highest issue/PR number #250 (highest PR still #239). **Range covered:** from `b6f90b3` (v0.22.12 prepared,
+19:01 UTC, where the review above stopped) to `2ada125`: 13 commits (v0.22.12 itself was already in `b6f90b3`; its
+release notes and the v0.22.11 to v0.22.12 commits are read too, because the review above did not list their Auto Setup,
+MATH, FFT-label and probe changes). Issues and PRs updated after 19:00 UTC: 28 (the API lists 28, not the 38 expected);
+the last event read was the maintainer's menu plan and a reply on #201 at 23:34 UTC. Nothing in this section touched a scope.
+
+What happened: the maintainer shipped two pre-releases (v0.22.12 at 19:03, v0.22.13 at 22:28), then at 21:35-22:15 UTC
+closed a batch of old requests: eleven as *not planned* (#41, #42, #43, #103, #113, #114, #145, #177, #194, #247,
+#180; only #247 and #180 with an explanation), four as duplicates folded into the menu plan on #201 (#206-#209), and
+PR #150 (the DMM as a third scope channel, "deferred": regressions in the scope tests). At 22:29 #249 says the only priorities
+are bug fixes and the next release, and the menu plan on #201 is for "after the current bug-fix release". So expect few
+new features from them soon; the useful part of this delta is the decisions.
+
+### Ranked table
+
+Effort and priority as above (P1 first ... P4 optional). "Ours" is the HDS25S build as of this review.
+
+| # | Item (source) | What OpenOSC decided or built | For us | Eff | Prio |
+|---|---|---|---|---|---|
+| D1 | Saved-file list keys (#206, #207, #209 folded into #201) | In the Screenshots and Waveforms lists: F3 deletes the selected file, a new F1 clears all (only when files exist), both ask first with Cancel preselected; the screenshot preview keeps F2 Fit/1:1 and F4 back; the choice-list pane is opaque, full width, on whole rows, with the field name and the `n/m` counter in its own header | **Adopt when the Save list is built** (Save = PNG to SPI flash, 20 slots): same four keys, ask first with Cancel preselected, no separate Clear entry needed. The pane rule is worth a look at our own choice popups in `ui_preview` | S | P2 |
+| D2 | Auto Setup by signal span, centring (65c7b00 in v0.22.12; #248 open) | Range chosen from the signal's own peak-to-peak span, not its peak from 0 V; a signal riding on a DC offset is moved to the screen centre with the analog position (up to 4 divisions of offset), with hysteresis so a noisy code does not flip ranges. #248 (open, optional, an eevblog user's request) asks that with both channels on each one is centred in its own half, CH1 upper and CH2 lower, trigger reference with it | Span: **already have** (`autoset.c` fits pk-pk in 6.4 of 8 divisions). Centring by position: new, and it **conflicts with our rule that Auto Setup never touches positions** (`AGENTS.md`); our channels are DC-coupled only, so an offset signal is the normal case. Owner decision. Position works only while running (fine for Auto Setup) | M | P2 |
+| D3 | Thermocouple types (#153 merged, #183 closed; v0.22.12) | All eight types B, E, J, K, N, R, S, T from NIST ITS-90; the type in Measurement and over SCPI; a conversion outside the junction window shows no value with the reason; session logs record the type. A user who makes thermocouples uses K, J, T, N, R | We have K, J, T, E. **Adopt N** (about 30 uV per degree, a curve like K's, same 200 mV range). **R, S and B are poor on U15**: at about 6 uV per degree near room temperature (approximate) one 0.01 mV count is about 1.7 degC and U15's 0.12 mV open-lead offset about 20 degC; B is almost flat there (a few uV per degree). Owner decision whether to add them with a note. Take their test cases (note 1 above) | S (N), M (R, S, B) | P3 |
+| D4 | Backlight off at the end of a power hold (#245, commit 2afe1f2; v0.22.13) | Report: power-off shows "Finishing files" for a while. Fix: the backlight goes dark the moment a confirmed power hold completes; settings and file writes finish before power is cut; the display lights again only for a shutdown warning | **Adopt**: our hold fills the shared progress box, then the settings write and PA1 drop; blank the backlight after the box completes, and bring it back if the shutdown is refused (an update or Self calibration running, a write failing). Does not change the progress-bar rule: the bar still shows while the key is held | S | P3 |
+| D5 | Trigger page order (#201 plan) | Trigger menu: Source first, Type second, Trigger 50 % right after Level (after Low level on two-level types); Center trigger and Trigger 50 % stay reachable from both places; hold F3 does both | Ours: Edge, Level, Sweep, Source, Coupling, with Trigger 50 % only in Analyze. **Adopt** Source first and Trigger 50 % after Level, keep the Analyze entry | S | P3 |
+| D6 | Menu stability rule (#201 plan) | One fixed structure for both models, every existing path kept, "alternate ways to the same action" kept; the Menu Map and documented `SYST:KEY` sequences updated whenever a row moves; no user-arranged menus (rejected on complexity, as in the thread) | Same stance as our compare doc item 6. **Adopt as a rule**: our menu paths are used by `:SYSTem:KEY` sequences in scripts and tests, so keep old paths and record row moves in `user-guide.md`; a short Menu Map there | S | P3 |
+| D7 | Hold discoverability (#209 folded; #145, #103 not planned) | Once per power-on, until Settings has been opened, a tip "Hold MENU for Settings"; read-only rows for the F1 and F3 holds in Scope shortcuts; the F1 hold stays the probe picker and F4 is the only configurable hold (a configurable F1 refused) | Ours: System opens Settings directly, holds are listed in the key table. **Already have** the part that matters; **our F1 = probe, no configurable hold is confirmed**. Optional: one `Holds` help line | S | P4 |
+| D8 | Large initialised statics (#231, 15 KB flash copy removed, in v0.22.11) | A 15 KB scratch structure had one field with a non-zero start value (-1), so the whole of it sat in the initialised-data image (a flash copy as well as RAM); removing that start value dropped it (flash 15,388 B smaller, tested on a ZT703S by fletto2) | Check ours: `arm-none-eabi-size` `.data` and the map for big statics with a non-zero initialiser (RAM is tight, `AGENTS.md`). Not a known problem | S | P4 |
+| D9 | Meter beep and continuity (#247 not planned, #250 closed by its author) | The meter chip owns the buzzer on the ZT703S: mode-change beeps can't be muted without losing the continuity tone. #250 wanted a visible continuity cue (yellow backlight, a CONT tag, resistance shown); the author then saw the display does show resistance, 1-2 s after the beep | Probably the same on U15 (`todo.md` item 1 asks when the buzzer sounds). A visible cue (tag or colour) is **owner decision**, only if U15's frame carries a continuity flag or we choose a threshold. Our meter notes stay hidden by default | S | P4 |
+| D10 | Needle motion and dial order (#246, v0.22.13) | The analog dial's needle now moves in sub-pixel steps (it looked as if the top moved before the bottom); the needle stays in front of the scale labels by design | **Not applicable**: no dial (compare doc, P4). If one is built: smooth the needle, draw it over the labels | - | - |
+| D11 | No change for us | #243 FFT labels, #244 MATH scale (FFT and MATH); #150 and #180 DMM as third channel (deferred), #152 trend record (open, depends on #150); #194 AC/DC/AC+DC voltage readout on the scope screen (not planned; ours has Mean and RMS in Measure); #177 mode-switch lost on close (not planned); #113 ESR sweep (not planned); #114 start screen by key at power-on (not planned); #190 high-frequency test call (closed); the MATH, FFT and trigger-scan speedups, NOR reads and CI commits | See notes | - | - |
+
+### Notes
+
+- **Closed as not planned, 21:35-22:15 UTC** (GitHub's reason field; only #247 and #180 carry a maintainer comment): #41 jack hints like the factory firmware, #42 red
+  digits for dangerous AC voltage, #43 option to hide the F1-F4 soft keys, #103 more choices for the F4 hold, #113 Bode of
+  capacitor ESR, #114 start screen by holding a key at power-on, #145 configurable F1 hold, #177, #194, #247, #180. They
+  are old open requests being cleaned out, not new decisions, and none came with an explanation except #247 and #180.
+  What it means for our decisions: **#42 supports our fixed digit colour** (red only on the current-mode band, and the
+  thread's own objection was that a user can colour digits red himself); **#43 and the jack hints support hidden meter
+  notes** and our `A jack` and `mA jack` wording: OpenOSC's meter colour roles name an info line for jacks and RMS, and
+  the factory-style warning was not taken further; **#145 and #103 confirm the fixed F1 hold**. Nothing in this
+  batch asks us to change anything.
+- **#113 (ESR against frequency)**: the maintainer called it low priority, then closed it. The method he describes is a
+  known series resistor with both ends probed, i.e. the Bode machinery (note 10). If our Bode host tool is built, an
+  ESR column is a small extra there (Goertzel at both points), not firmware.
+- **#114 (start screen by key at power-on)**: the maintainer plans to use the F-keys for a future multi-boot mode. Our
+  F1 and F2 at power-on already belong to the loader (`docs/loader-and-updates.md`), so any start-screen choice of ours
+  must use other keys; nothing asked for it here.
+- **#201 menu plan** (22:57 UTC, Nikonist agreed at 23:33): moves for after the current bug-fix release. Besides D5
+  and D6: a confirmation (Cancel preselected) before reloading calibration, "Reading digits size" also in DMM
+  Measurement, Analyze reordered (Acquisition after Display, Decoder before Bode), Scope layout and colours shortcuts under
+  Settings > Display > Appearance. Their Settings paging (#208: F1 and F2 jump a page, Back rows kept) is not
+  ours to copy blindly: **our Settings pages use F1-F3 to jump to rows**, so paging would clash; our two-level menus
+  are short. Revisit only if a page grows past a screen. Nikonist then asked for a "Tools" submenu holding Decoder and
+  Bode; we have no on-device Bode.
+- **Auto Setup (D2) in more detail.** Their hysteresis: a finer range than the target stays while the extent is within
+  3.5 divisions of its 3-division target, near a boundary a second capture confirms the finer range, and the position
+  moves only when it changed by more than four lines (of 160). Ours bounds rounds and time instead (`autoset.c`); the
+  alternation they guard against is what our "stops when a round changes nothing" already handles. #248's request is
+  a taste question (optional on their side too), so it follows the owner's call on D2. Also in v0.22.12: **Keep zoom**
+  (retain zoom after Auto Setup) has no equivalent, since we have no zoom.
+- **Probe presets (#241, v0.22.12)**: 20:1 and 200:1 added to the channel menu and SCPI, between the existing 10, 50, 100,
+  500, 1000 and 10000. Our decision (1X, 10X, 100X, 1000X; 20, 50, 200, 500 and 10000 not wanted; default 10X) stands.
+- **#231**: partly merged by the maintainer: fewer redundant SPI-flash reads and one CRC pass less on legacy updates
+  (5103dea), and CI for the ZT706S host tests (fdb7d1e). Ruled out for now: the DMM trend rewrite (it predates their
+  overload-gap work), a heap bound that leaves zero bytes free on the ZT703S, the ESP32-C3 file transfer without
+  device tests, the compiler-mode change (C++17 stays). Process point worth keeping: they take one focused change per
+  PR and want an issue first for larger ones, and they asked for hardware numbers for any latency or power claim.
+- **#190** closed: the 100 MHz trigger and waveform test call. One tester found the Measurements frequency
+  flickering at 25 MHz and gone from 26 MHz at 25 ns/div while the hardware counter stayed right; that matches our own
+  finding that a frequency from a short window can be wrong (`SF_MIN_COLS_PAIRS`, AGENTS.md learnings), so no action. A
+  proposed test source (a Pi Pico generating signals) needs no firmware work from us: our generator loopback is the
+  reference.
+- **Commits since b6f90b3 not listed above, all not applicable:** MATH projection, FFT decimator and sample-run cursor
+  speedups (9361bf1, 0e2c3b0, 0ec09f9, a8d9cc9, 38ca4a4, b9ca075), the trigger-edge scan of the captured record
+  (ef40b9a: their trigger is software, ours is the FPGA), and the Upstar badge.
+- **0.22.12 and 0.22.13 known issues worth a glance**: on the ZT706S, function memory recalls AC V.F.C. as plain AC V
+  (a ZT706S-only function); formatting the drive removes the font pack (no files here); a waiting high-rate
+  acquisition can delay wireless commands (their ESP32 add-on; our BLE bridge only sends replies, `AGENTS.md`).
+
+**Changes to rows above.** Item 8 (jack hint): #41 is closed as not planned, the hint exists in their info line; ours
+stands. Item 11: 20 and 200 are now in their presets (our decision is unchanged). Item 14: #145 and #103 closed not planned,
+#209 folded into #201 with the tip and info rows described in D7. N/A list: #245 (closed, fixed by D4's change), #177 and
+#113, #114 now closed not planned. Item 1 (thermocouple): all eight types are in v0.22.12; see D3.
+
 ## Sources
 
 All at https://github.com/bve/OpenOSC (issues and pulls by number: `/issues/<n>`, `/pull/<n>`), read 2026-11-30:
@@ -381,3 +476,9 @@ All at https://github.com/bve/OpenOSC (issues and pulls by number: `/issues/<n>`
 #144-#145, #148-#153, #156, #158-#159, #167-#173, #177, #181-#183, #185, #188-#190, #193, #199, #201-#209, #213-#215,
 #218-#219, #222, #224, #226-#228, #230-#231, #234, #236, #238-#241, #245; the README ("Features", "Other devices");
 the remaining items by title and first comment only.
+
+Evening delta (read after 23:34 UTC, `b6f90b3` to `2ada125`; links below are the full list):
+
+- Issues and pulls, with every comment and the closing events: [#41](https://github.com/bve/OpenOSC/issues/41), [#42](https://github.com/bve/OpenOSC/issues/42), [#43](https://github.com/bve/OpenOSC/issues/43), [#103](https://github.com/bve/OpenOSC/issues/103), [#113](https://github.com/bve/OpenOSC/issues/113), [#114](https://github.com/bve/OpenOSC/issues/114), [#145](https://github.com/bve/OpenOSC/issues/145), [#177](https://github.com/bve/OpenOSC/issues/177), [#180](https://github.com/bve/OpenOSC/issues/180), [#183](https://github.com/bve/OpenOSC/issues/183), [#190](https://github.com/bve/OpenOSC/issues/190), [#194](https://github.com/bve/OpenOSC/issues/194), [#201](https://github.com/bve/OpenOSC/issues/201), [#206](https://github.com/bve/OpenOSC/issues/206), [#207](https://github.com/bve/OpenOSC/issues/207), [#208](https://github.com/bve/OpenOSC/issues/208), [#209](https://github.com/bve/OpenOSC/issues/209), [#243](https://github.com/bve/OpenOSC/issues/243), [#244](https://github.com/bve/OpenOSC/issues/244), [#245](https://github.com/bve/OpenOSC/issues/245), [#246](https://github.com/bve/OpenOSC/issues/246), [#247](https://github.com/bve/OpenOSC/issues/247), [#248](https://github.com/bve/OpenOSC/issues/248), [#249](https://github.com/bve/OpenOSC/issues/249), [#250](https://github.com/bve/OpenOSC/issues/250), pulls [#150](https://github.com/bve/OpenOSC/pull/150), [#152](https://github.com/bve/OpenOSC/pull/152), [#231](https://github.com/bve/OpenOSC/pull/231).
+- Releases: [v0.22.11](https://github.com/bve/OpenOSC/releases/tag/v0.22.11), [v0.22.12](https://github.com/bve/OpenOSC/releases/tag/v0.22.12), [v0.22.13](https://github.com/bve/OpenOSC/releases/tag/v0.22.13). Range: [v0.22.11...main](https://github.com/bve/OpenOSC/compare/v0.22.11...main) (24 commits, 90 files; this delta starts at [`b6f90b3`](https://github.com/bve/OpenOSC/commit/b6f90b3) and ends at [`2ada125`](https://github.com/bve/OpenOSC/commit/2ada125)).
+- Commits read in detail: [65c7b00](https://github.com/bve/OpenOSC/commit/65c7b00) (Auto Setup by span, Keep zoom), [2afe1f2](https://github.com/bve/OpenOSC/commit/2afe1f2) (backlight off at power hold), [6490dd2](https://github.com/bve/OpenOSC/commit/6490dd2) (needle), [5103dea](https://github.com/bve/OpenOSC/commit/5103dea) and [fdb7d1e](https://github.com/bve/OpenOSC/commit/fdb7d1e) (from #231).

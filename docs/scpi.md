@@ -169,7 +169,21 @@ Every command the main image accepts over USB works on USART0 too, so with the c
   bytes USB would carry, including the `\n` after a block. Tools-Bench's `hds25s_ble.py` turns the line back into
   those bytes, so `query_ieee()` and `query_block()` work unchanged. A damaged line (bytes lost on the way) fails the
   base64 decode and never gives a short block. UTF-8 text such as `2kΩ` stays text.
-- *Timing.* `:DEBug:SCReen?` takes about 18 s (153,608 bytes are 204,816 characters at 115200 baud) and holds USB and
+- *Link rate* (`src/uart_baud.h`, `uart_rx.c`, `uart_dma.c`). One fixed rate, `UART_LINK_BAUD` = 460800 8N1, set at start-up by the
+  main image and the loader, the same as the bridge's (Tools-Bench `ble_bridge/main/link_baud.h`; `tools/check_layout.py` compares
+  the two). No negotiation, no fall-back: the pair is built and updated together (before 2026-11-30 it was 115200; a scope and a
+  bridge of different generations do not talk). BAUD register at PCLK2 = 120 MHz: `0x104` (+0.16 %); the C3 side divides 40 MHz
+  (-0.002 %, ESP-IDF knowledge). Reception is DMA0 channel 4 (USART0_RX, User Manual 10.3), circular, at the highest software
+  priority so the LCD flush on channel 0 cannot starve it, into a 2 KB RAM ring (44 ms at 460800, 22 ms at 921600) that the
+  main loop drains by reading the channel's remaining-count register: no interrupt per byte, so the USART's one-byte buffer
+  never waits on the CPU (a byte is 21.7 us at 460800, 10.9 us at 921600). 2 KB covers a frame drawn (about 7 ms) or an
+  Auto Setup step. It does not cover a flash erase in the loader (45 ms typical, 800 ms worst) nor the loader-slot write after boot
+  (1-2 s): the host sends nothing then, and a line lost to it is sent again. Transmit stays interrupt driven, one byte a
+  call, with a 1,024-byte ring (22 ms). `:SYSTem:UART:BAUD?` (this link only, alone on its line) answers
+  `<rate>,<bytes received>,<framing or noise flags seen>,<overrun flags seen or ring laps suspected>`: a damaged byte drops
+  its line whole, and the counters say whether the rate is too high. `cmake -DUART_BAUD=921600` builds an experiment
+  (both ends, with the bridge built the same).
+- *Timing.* `:DEBug:SCReen?` took 18 s at 115200 baud (153,608 bytes are 204,816 characters) and holds USB and
   screen redraws off meanwhile; `:DEBug:STATus?` 0.2 s; a deep record (8,004 bytes) 0.9 s.
 - *Flash stalls.* Settings writes and loader-slot writes stall the CPU up to 800 ms and the bridge has no flow
   control, so bytes arriving meanwhile are lost (a command goes unanswered, and the host asks again). Send nothing for

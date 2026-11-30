@@ -20,6 +20,7 @@
 #include "settings.h"
 #include "ui/menu_scope.h"
 #include "ui/scope_screen.h"
+#include "ui_time.h"
 #include "usb.h"
 
 #define DRAW_MS 100U     // at most 10 frames a second
@@ -36,8 +37,8 @@ static ui_menu_t menu;
 static ui_scope_view_t view;
 static uint64_t shown;  // gfx_view_hash of the view last drawn
 static bool force = true;
-static uint32_t last_draw, last_check, last_meas, last_decode, toast_until, flush_us, cycles_per_us;
-static bool timed, dec_running = true;
+static uint32_t last_draw, last_check, last_meas, last_decode, toast_until;
+static bool dec_running = true;
 static const char *about_text;
 static char about_buf[64];
 static bool confirm;  // the message box asks Restore defaults: F1 does it, any other key cancels
@@ -451,20 +452,12 @@ static void fill(ui_scope_view_t *v) {
     }
 }
 
-static uint32_t cycles(void) { return DWT->CYCCNT; }
-
 static void redraw(uint32_t now) {
-    uint32_t t0 = cycles();
+    ui_time_begin(UI_TIME_SCOPE);
     ui_scope_draw(&view, &menu);
-    uint32_t t1 = cycles();
-    lcd_flush();
-    uint32_t t2 = cycles();
+    ui_time_end(UI_TIME_SCOPE);
+    lcd_flush_begin();
     gfx_dirty_clear();
-    flush_us = (t2 - t1) / cycles_per_us;
-    if (!timed) {  // once: the cost of a full redraw
-        log_printf("ui: draw %lu us, full-frame flush %lu us", (t1 - t0) / cycles_per_us, flush_us);
-        timed = true;
-    }
     shown = gfx_view_hash(&view, sizeof view);
     force = false;
     last_draw = now;
@@ -474,12 +467,6 @@ void scope_ui_init(const char *version) {
     static bool keys_ready;  // the mode and the cursors stay as they were over a trip to the meter
     if (!keys_ready) sk_init();
     keys_ready = true;
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;  // cycle counter for the flush timing
-    DWT->CYCCNT = 0;
-    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-    cycles_per_us = rcu_ck_sys() / 1000000U;
-    if (!cycles_per_us) cycles_per_us = 1;
-
     uint16_t pal[14];
     memcpy(pal, gfx_palette, sizeof gfx_palette);
     pal[13] = GFX_PALETTE_CD;
@@ -772,8 +759,8 @@ bool scope_ui_poll(uint32_t now) {
     if (view.toast[0] && (int32_t)(now - toast_until) >= 0) {
         view.toast[0] = 0;
     }
-    if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS)) {
-        return false;
+    if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS) || lcd_flush_busy()) {
+        return false;  // the last frame is still on its way (DMA): the next pass draws
     }
     last_check = now;
     fill(&view);
@@ -784,7 +771,7 @@ bool scope_ui_poll(uint32_t now) {
     return true;
 }
 
-uint32_t scope_ui_flush_us(void) { return flush_us; }
+uint32_t scope_ui_flush_us(void) { return lcd_flush_us(); }
 
 void scope_ui_redraw(void) { force = true; }  // after an overlay drawn by someone else (power_ui.c)
 

@@ -9,6 +9,7 @@
 #include "log.h"
 #include "powermgr.h"
 #include "ui/gen_screen.h"
+#include "ui_time.h"
 #include "usb.h"
 
 #define DRAW_MS 100U  // at most 10 frames a second, as the other screens
@@ -197,12 +198,14 @@ void gen_ui_enter(void) {
 
 bool gen_ui_poll(uint32_t now) {
     if (view.toast[0] && (int32_t)(now - toast_until) >= 0) view.toast[0] = 0;
-    if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS)) return false;
+    if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS) || lcd_flush_busy()) return false;
     last_check = now;
     fill(&view);
     if (!force && gfx_view_hash(&view, sizeof view) == shown) return false;
+    ui_time_begin(UI_TIME_GEN);
     ui_gen_draw(&view);
-    lcd_flush();
+    ui_time_end(UI_TIME_GEN);
+    lcd_flush_begin();
     gfx_dirty_clear();
     shown = gfx_view_hash(&view, sizeof view);
     force = false;

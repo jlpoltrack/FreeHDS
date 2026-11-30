@@ -5,6 +5,7 @@
 #include "line_rx.h"
 #include "log.h"
 #include "scpi.h"
+#include "uart_baud.h"
 
 #define REFILL_AT 192U  // a streamed reply gets its next piece when this much of the last is left (debug_scpi.c:
                         // 3840-byte blocks in a 4096-byte buffer), so the read is done before the ring runs dry
@@ -211,6 +212,10 @@ void uart_scpi_poll(bool buffer_free) {
         size_t len = strlen(line);
         if (is_loader_command(line, len)) {
             loader_asked = true;  // no reply, as over USB; main jumps to the loader
+        } else if (ub_line(uart_link_stats(), line, len, reply_buf, sizeof reply_buf)) {  // only over this link
+            scpi_out_t out = {.buf = reply_buf, .cap = sizeof reply_buf, .len = strlen(reply_buf)};
+            reply_buf[out.len++] = '\n';
+            start_reply(&out);
         } else if (!buffer_free) {
             break;  // the record buffer is in use by a USB reply: the line waits
         } else if (len == 4 && memcmp(line, "LOG?", 4) == 0) {
