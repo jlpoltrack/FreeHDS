@@ -28,9 +28,13 @@ void uart_dma_start(void) {
     USART_CTL2(USART0) |= USART_CTL2_DENR;
 }
 
-const struct uart_stats *uart_dma_stats(void) { return &rx.st; }
+struct uart_stats *uart_dma_stats(void) { return &rx.st; }
+void uart_dma_set_ctl(uart_rx_ctl ctl) { rx.ctl = ctl; }
 
 uint32_t uart_dma_poll(uart_rx_sink sink) {
+    // The error flags are sticky: this read, followed by the DMA's next read of DATA, clears them (GD32F30x User Manual
+    // Rev 3.4 p. 457: FERR, NERR, ORERR). Read before the count: uart_rx_poll counts a flag seen again with no new byte once.
+    uint32_t stat = USART_STAT0(USART0);
     uint32_t cnt, tc, tc2;
     do {  // the flag and the count from one moment: a wrap between the reads is read again
         tc = DMA_INTF(DMA0) & CH_FTF;
@@ -38,8 +42,6 @@ uint32_t uart_dma_poll(uart_rx_sink sink) {
         tc2 = DMA_INTF(DMA0) & CH_FTF;
     } while (tc != tc2);
     if (tc) DMA_INTC(DMA0) = CH_FTF;
-    // The error flags are sticky: this read followed by the DMA's next read of DATA clears them (STAT0 bits FERR, NERR, ORERR, 17.4.1)
-    uint32_t stat = USART_STAT0(USART0);
     return uart_rx_poll(&rx, cnt, tc != 0, (stat & (USART_STAT0_FERR | USART_STAT0_NERR)) != 0,
                         (stat & USART_STAT0_ORERR) != 0, sink);
 }

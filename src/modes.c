@@ -21,7 +21,11 @@
 #include "scope.h"
 #include "scope_ui.h"
 #include "scpi.h"
+#include "scrpng.h"
+#include "shots.h"
 #include "uart_scpi.h"
+#include "usb.h"
+#include "debug_scpi.h"
 
 #define SCOPE_POLL_MS 20U  // about stock's main-loop pass, which reads 0x3E and 0x3C once
 
@@ -117,9 +121,20 @@ bool modes_draw(uint32_t now) {
     return sent;
 }
 
+static void toast_shots(uint32_t now) {  // why a save did not start: Busy, No data flash
+    char m[24];
+    if (shots_take_message(m, sizeof m)) modes_toast(m, now);
+}
+
 void modes_key(int key, uint32_t now) {
     if (key == KEY_MODE) {
         modes_set((enum app_mode)((mode + 1) % MODE_COUNT), now);
+        return;
+    }
+    if (key == KEY_SAVE) {  // a screenshot of whatever is shown, menus and prompts included
+        // It works in the record buffer: not while a reply or a screen read-back uses it, nor a Self calibration
+        if (usb_tx_busy() || uart_scpi_busy() || debug_screen_busy() || selfcal_active()) modes_toast("Busy", now);
+        else if (!shots_request(modes_name(mode), now)) toast_shots(now);
         return;
     }
     switch (mode) {
@@ -201,7 +216,7 @@ static int gen_query(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 // Not while a USART0 reply is still sent from the record buffer (the USB side checks usb_tx_busy() itself)
-static bool decode_allowed(void) { return mode == MODE_SCOPE && !uart_scpi_busy() && !selfcal_active(); }
+static bool decode_allowed(void) { return mode == MODE_SCOPE && !uart_scpi_busy() && !selfcal_active() && !shots_busy() && !scrpng_active(); }
 
 static const scpi_cmd_t cmds[] = {
     {":RUNNing", run_set, run_query, NULL},

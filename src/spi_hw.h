@@ -6,7 +6,11 @@
 
 #include "dataflash.h"
 
-#define SPI_HW_PRESCALER 8U  // SCK = PCLK2 / 8, as the SWD tools proved on the chip (tools/re/spi_xfer.S)
+// SCK = PCLK2 / 4 = 30 MHz (owner, 2026-11-30): GD25Q64E AC table 8.6 allows 80 MHz for read 03h, 104 MHz for the rest.
+// -DSPI_HW_PRESCALER=8U (cmake -DDATAFLASH_SCK_DIV=8) is the fallback, 15 MHz, which the SWD tools proved (spi_xfer.S).
+#ifndef SPI_HW_PRESCALER
+#define SPI_HW_PRESCALER 4U
+#endif
 
 void spi_hw_init(void);                   // clocks, pins, SPI0; CS high
 uint32_t spi_hw_hz(void);                 // SCK as configured

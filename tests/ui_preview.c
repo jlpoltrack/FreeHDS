@@ -7,6 +7,7 @@
 #include <zlib.h>
 
 #include "keys.h"
+#include "png_enc.h"
 #include "ui/fonts.h"
 #include "ui/gen_screen.h"
 #include "ui/gfx.h"
@@ -83,7 +84,53 @@ static void chunk(FILE *f, const char *type, const uint8_t *data, uint32_t len) 
     fwrite(c, 1, 4, f);
 }
 
+// The screen as the firmware's own PNG writer makes it (png_enc.c): the 16 colours black, white, C0-CC and CD, the mock FPGA's
+// pixels mapped back to them. <name>.fw.png, with its pixels in <name>.fw.raw and its palette in <name>.fw.pal for the
+// reader test (test_png_enc.py); the sizes are printed.
+static void save_fw(const char *dir, const char *name) {
+    uint16_t pal[16] = {0x0000, 0xFFFF};
+    for (int i = 0; i < 13; i++) pal[2 + i] = gfx_palette[i];
+    pal[15] = GFX_PALETTE_CD;
+    static uint8_t rows[PNG_H * PNG_ROW_BYTES];
+    for (unsigned y = 0; y < PNG_H; y++) {
+        for (unsigned x = 0; x < PNG_W; x++) {
+            uint8_t v = gfx_get((int)x, (int)y);
+            unsigned idx = 0;
+            if (v) {
+                idx = v == 1 ? 1U : v == 2 ? 0U : (unsigned)v - 1U;  // value 3-15 is palette register C0-CC: our index 2-14
+            } else {
+                for (unsigned k = 2; k < 16U; k++) {
+                    if (rgb888(pal[k]) == fpga[y][x]) idx = k;
+                }
+            }
+            uint8_t *b = &rows[y * PNG_ROW_BYTES + x / 2U];
+            *b = (x & 1U) ? (uint8_t)((*b & 0xF0U) | idx) : (uint8_t)(idx << 4);
+        }
+    }
+    struct png_enc e;
+    static uint8_t file[PNG_FILE_MAX + 2048];
+    size_t n = 0;
+    png_init(&e, pal);
+    for (unsigned r = 0; r < PNG_H; r += PNG_ROWS_PER_PIECE) n += png_rows(&e, rows + r * PNG_ROW_BYTES, PNG_ROWS_PER_PIECE, file + n);
+    char path[512];
+    const char *ext[3] = {"png", "raw", "pal"};
+    const void *data[3] = {file, rows, pal};
+    size_t len[3] = {n, sizeof rows, sizeof pal};
+    for (int k = 0; k < 3; k++) {
+        snprintf(path, sizeof path, "%s/%s.fw.%s", dir, name, ext[k]);
+        FILE *f = fopen(path, "wb");
+        if (!f) {
+            perror(path);
+            exit(1);
+        }
+        fwrite(data[k], 1, len[k], f);
+        fclose(f);
+    }
+    printf("firmware PNG %-28s %6zu bytes\n", name, n);
+}
+
 static void save(const char *dir, const char *name) {
+    save_fw(dir, name);
     int w = GFX_W * scale, h = GFX_H * scale;
     size_t raw_len = (size_t)h * (1 + 3 * (size_t)w);
     uint8_t *raw = malloc(raw_len);
@@ -141,7 +188,6 @@ static void defaults(void) {
     store[UI_MEAS_FREQ] = store[UI_MEAS_PKPK] = store[UI_MEAS_RMS] = 1;
     store[UI_DISP_READOUTS] = 1;
     store[UI_SYS_BRIGHTNESS] = 7;
-    store[UI_SYS_POWERKEY] = 20;
     store[UI_SYS_BEEP] = 1;
 }
 
@@ -357,7 +403,6 @@ static void meter_screens(const char *dir) {
     strcpy(mv.min, "-0.51 mV");
     strcpy(mv.max, "0.37 mV");
     strcpy(mv.avg, "-0.05 mV");
-    mv.note = "SETTLING";
     history(60, -0.00005f, 0.0003f, 0.0003f, 4);
     mv.trend.min_span = 0.0002f;
     ui_meter_draw(&mv);
@@ -379,7 +424,6 @@ static void meter_screens(const char *dir) {
     meter_view("DC mV", "DC millivolts", 0, "200mV", "-199.99", "mV", 1000);  // widest reading
     mv.key_value[0] = "mV";
     mv.bad = 1;
-    mv.note = "MISMATCH";
     strcpy(mv.min, "-199.99 mV");
     strcpy(mv.max, "-185.02 mV");
     strcpy(mv.avg, "-190.47 mV");

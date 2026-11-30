@@ -37,6 +37,8 @@ static void expect_trigger(const char *step, bool ac, int level_mv) {
 
 int main(void) {
     scope_init();  // CH1 1 V/div, 480 mV rising, DC
+    scope_set_probe(1, 1);  // stock's 1X: the expected writes are stock's (the firmware's default is 10X)
+    scope_set_probe(2, 1);
     expect("boot", 0, 0x000C, 0x0000);
     scope_set_coupling(true);  // AC level of this unit's settings: 0
     expect("AC", 1, 0x0000, 0xFFF4);

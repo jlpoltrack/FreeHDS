@@ -32,9 +32,10 @@
 <rect x="40" y="183" width="110" height="55" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
 <text x="48" y="199" font-size="12" font-weight="bold" fill="#aaa">System</text>
 <text x="48" y="213" font-size="10" fill="#aaa">no function</text>
-<rect x="40" y="313" width="110" height="55" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
-<text x="48" y="329" font-size="12" font-weight="bold" fill="#aaa">Save</text>
-<text x="48" y="343" font-size="10" fill="#aaa">no function</text>
+<rect x="40" y="313" width="110" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="329" font-size="12" font-weight="bold" fill="#222">Save</text>
+<text x="48" y="344" font-size="10" fill="#333">screenshot to flash</text>
+<text x="48" y="356.5" font-size="10" fill="#333">(20 slots)</text>
 <rect x="550" y="183" width="110" height="55" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
 <text x="558" y="199" font-size="12" font-weight="bold" fill="#aaa">Measure / Range</text>
 <text x="558" y="213" font-size="10" fill="#aaa">no function</text>

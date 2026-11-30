@@ -6,6 +6,7 @@
 
 void uart_dma_start(void);
 uint32_t uart_dma_poll(uart_rx_sink sink);  // bytes delivered to sink
-const struct uart_stats *uart_dma_stats(void);
+struct uart_stats *uart_dma_stats(void);
+void uart_dma_set_ctl(uart_rx_ctl ctl);  // where XON and XOFF bytes go (the main image); none: dropped (the loader)
 
 #endif

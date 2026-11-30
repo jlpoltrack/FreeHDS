@@ -155,7 +155,6 @@ static int32_t op_get(uint16_t id) {
     case UI_SYS_BRIGHTNESS: return powermgr_brightness();
     case UI_SYS_DIM: return powermgr_dim();
     case UI_SYS_AUTOOFF: return powermgr_autooff();
-    case UI_SYS_POWERKEY: return 10;  // 1.0 s, main.c's POWER_OFF_MS
     case UI_GEN_OUTPUT: return gen_is_on();
     case UI_GEN_SHAPE: return (int32_t)gen_shape_now();  // menu order: sine, square, ramp (pulse not yet)
     case UI_GEN_FREQ: return (int32_t)(gen_freq() + 0.5);

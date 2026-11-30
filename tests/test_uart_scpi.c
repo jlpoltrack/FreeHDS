@@ -9,6 +9,8 @@
 #include "log.h"
 #include "scpi.h"
 #include "uart_baud.h"
+#include "uart_flow.h"
+#include "uart_rx.h"
 #include "uart_scpi.h"
 
 static int fails;
@@ -382,11 +384,53 @@ static void test_baud_query(void) {
     ub_add(&link_stats, 0, true, true);
     feed_str(":SYSTem:UART:BAUD?\n");
     run(3, true);
-    CHECK(out_is("460800,100,1,1\r\n"));
+    CHECK(out_is("460800,100,1,1,0,0,0\r\n"));
     reset_out();
     feed_str(":SYSTem:UART:BAUD 115200\n:SYSTem:ERRor?\n");  // the set form is not a command
     run(3, true);
     CHECK(out_is("-113,\"Undefined header\"\r\n"));
+}
+
+// XOFF from the bridge: the interrupt gets no byte while it holds us, the reply is whole after XON, and a silent bridge cannot
+// hold the link for ever
+static void test_flow(void) {
+    struct uart_stats st = {0};
+    uint32_t t = 10000;
+    reset_out();
+    uart_scpi_flow_tick(t, &st);
+    feed_str(":TEST:TEXT?\n");
+    uart_scpi_poll(true);
+    uint8_t c;
+    CHECK(uart_scpi_tx_pop(&c));  // the reply is on its way: two bytes out ...
+    outbuf[outn++] = c;
+    CHECK(uart_scpi_tx_pop(&c));
+    outbuf[outn++] = c;
+    uart_scpi_flow_ctl(UART_XOFF, &st);  // ... then the bridge says stop
+    CHECK(!uart_scpi_tx_pop(&c) && uart_scpi_busy());
+    unsigned k0 = kicks;
+    for (int i = 0; i < 5; i++) {
+        t += 100;
+        uart_scpi_flow_tick(t, &st);
+        uart_scpi_poll(true);
+        CHECK(!uart_scpi_tx_pop(&c) && st.pauses == 1);
+    }
+    CHECK(kicks == k0);  // nothing to kick while it waits
+    uart_scpi_flow_ctl(UART_XON, &st);
+    uart_scpi_poll(true);
+    CHECK(kicks > k0);  // the transmitter is started again
+    run(5, true);
+    CHECK(out_is("hello 2k\xCE\xA9\r\n") && st.pause_ms_max == 500);
+    // no XON: the timeout ends it
+    reset_out();
+    uart_scpi_flow_ctl(UART_XOFF, &st);
+    feed_str("*IDN?\n");
+    uart_scpi_poll(true);
+    CHECK(!uart_scpi_tx_pop(&c));
+    t += UART_FLOW_TIMEOUT_MS;
+    uart_scpi_flow_tick(t, &st);
+    CHECK(st.pause_timeouts == 1);
+    run(5, true);
+    CHECK(out_is("OpenScopemeter,HDS25S,SER,0.5\r\n"));
 }
 
 int main(void) {
@@ -401,6 +445,7 @@ int main(void) {
     test_wait_and_loader();
     test_keys();
     test_baud_query();
+    test_flow();
     CHECK(kicks > 0);
     printf("%s\n", fails ? "uart_scpi: FAILED" : "uart_scpi: OK");
     return fails != 0;

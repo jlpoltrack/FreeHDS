@@ -36,6 +36,12 @@ static long tip_vdiv(void) {
 
 int main(void) {
     scope_init();
+    {  // the default probe: 10X on both channels at boot (owner, 2026-11-30)
+        struct scope_channel c1, c2;
+        scope_channel(1, &c1);
+        scope_channel(2, &c2);
+        CHECK(c1.probe == 10 && c2.probe == 10 && SCOPE_PROBE_DEFAULT == 10, "default probes %d %d", c1.probe, c2.probe);
+    }
     static const int probes[] = {1, 10, 100, 1000};
     for (unsigned pi = 0; pi < 4; pi++) {
         scope_set_probe(1, probes[pi]);

@@ -144,6 +144,8 @@ static bool run(uint32_t limit_ms, int cancel_after_ms) {
 static void fresh(double hz, double vpp1, double off1, double vpp2, double off2, bool ch2) {
     frame_ms = 0;
     scope_init();  // 1 ms, CH1 1 V/div DC, level 480 mV, Auto
+    scope_set_probe(1, 1);  // the cases are at 1X (the firmware's default is 10X)
+    scope_set_probe(2, 1);
     sk_init();
     scope_set_display(2, ch2);
     scope_set_range_ch(1, 6);
@@ -168,6 +170,8 @@ static unsigned tb_of(void) {
 
 static void test_decisions(void) {
     scope_init();
+    scope_set_probe(1, 1);
+    scope_set_probe(2, 1);
     CHECK(autoset_pick_range(2, 1, 1) == 5, "2 Vpp: 500 mV/div (4 div)");
     CHECK(autoset_pick_range(3.3, 3.3, 1) == 6, "0-3.3 V: 1 V/div: its top fits the screen");
     CHECK(autoset_pick_range(40, 20, 1) == 9, "40 Vpp: 10 V/div");

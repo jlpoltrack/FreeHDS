@@ -84,8 +84,9 @@ SCOPE = dict(
         "power": ([], ["off (1 s)"]),
         "trig": (["trigger edge rising / falling"], []),
         "play": (["run / stop"], ["generator output on / off"]),
+        "save": (["screenshot to flash (20 slots)"], []),
     },
-    off={"save": "nothing yet"},
+
 )
 
 METER = dict(
@@ -111,8 +112,9 @@ METER = dict(
         "power": ([], ["off (1 s)"]),
         "trig": (["relative on / off"], ["auto hold on / off"]),
         "play": (["freeze the reading on / off; in auto hold: let go of it"], []),
+        "save": (["screenshot to flash (20 slots)"], []),
     },
-    off={"save": "nothing yet"},
+
     jacks=[("A", "MAX 10A", "fused", "DC / AC A"),
            ("mA", "MAX 200mA", "fused", "DC / AC mA"),
            ("COM", "", "", "common, all functions"),
@@ -137,8 +139,9 @@ GEN = dict(
         "auto": (["output on / off"], []),
         "power": ([], ["off (1 s)"]),
         "play": (["output on / off"], []),
+        "save": (["screenshot to flash (20 slots)"], []),
     },
-    off={k: "no function" for k in ("ch12", "hor", "system", "save", "measure", "trig")},
+    off={k: "no function" for k in ("ch12", "hor", "system", "measure", "trig")},
 )
 
 MENU = dict(
@@ -164,8 +167,9 @@ MENU = dict(
         "power": ([], ["off (1 s)"]),
         "trig": (["trigger edge rising / falling"], []),
         "play": (["run / stop"], []),
+        "save": (["screenshot to flash (20 slots)"], []),
     },
-    off={"save": "nothing yet"},
+
 )
 
 EDIT = dict(
@@ -185,14 +189,15 @@ EDIT = dict(
         "play": (["as on the screen; generator screen: output on / off"], []),
         "auto": (["as on the screen; generator screen: output on / off"], []),
         "mode": (["next screen"], []),
+        "save": (["screenshot to flash (20 slots)"], []),
     },
-    off={k: "as on the screen" for k in ("f3", "ch12", "hor", "system", "save", "measure", "trig")},
+    off={k: "as on the screen" for k in ("f3", "ch12", "hor", "system", "measure", "trig")},
 )
 
 PROMPT = dict(
     title="Prompts and running jobs (scope screen)",
     notes=["Prompts: Self calibration steps, Restore defaults, Reset trims, About, Trim results and refusals. "
-           "While Auto Setup or Self calibration runs, every other key is ignored."],
+           "While Auto Setup or Self calibration runs, every other key is ignored (Save works)."],
     keys={
         "f1": (["prompt: yes (start the step, restore defaults, reset trims)"], []),
         "f2": (["Self calibration prompt: skip the step"], []),
@@ -200,6 +205,7 @@ PROMPT = dict(
         "auto": (["prompt: closes it", "Auto Setup running: cancels"], []),
         "mode": (["next screen; cancels what runs"], []),
         "power": ([], ["off (1 s)"]),
+        "save": (["screenshot to flash (20 slots)"], []),
     },
     default=(["prompt: closes it", "running: ignored"], []),
 )

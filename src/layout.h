@@ -60,7 +60,7 @@
 #define STAGE0_VERSION 2
 #define LAYOUT_NUMBER 2  // :LOADer:LAYout? tells which layout a loader serves
 
-#define LOADER_VERSION_DEFAULT 9  // cmake -DLOADER_VERSION=n overrides; bump with every loader change
+#define LOADER_VERSION_DEFAULT 10 // cmake -DLOADER_VERSION=n overrides; bump with every loader change
 
 #ifndef LINKER_SCRIPT
 

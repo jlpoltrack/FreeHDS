@@ -36,7 +36,7 @@ typedef struct {
     char rel_ref[16];      // reference while REL is on, e.g. "1.234 V"
     bool temp;             // thermocouple mode: its key hints, and `info` in the bar's place
     char info[40];         // thermocouple type, cold junction and view, small text under the reading
-    const char *note;      // "SETTLING", "FAILED", "MISMATCH"; NULL for none
+    const char *note;      // a note under the reading: "SETTLING", "FAILED", "MISMATCH" (only with -DMETER_NOTES) or a thermocouple status; NULL for none
     uint8_t note_colour;
     int16_t bar;           // permille of the range, < 0: no bar (no range known)
     char min[16], max[16], avg[16];

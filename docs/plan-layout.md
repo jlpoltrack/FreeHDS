@@ -25,8 +25,9 @@ differences and findings (what was learned while building it):
   ring and in the frozen internal pages (the way to see that the trims came across); `:DEBug:SETTings?` and `:DEBug:BENCH?`
   (H1-H3) are not built (C1 only: owner's brief). Registers `SPI0` and `RCU_APB2_SPI0` are in `gd32f303.h`; the layout of
   the data flash is `src/dflash_layout.h`, not `layout.h` (the linker scripts and `oslayout.py` read that one).
-- *SPI clock:* PCLK2/8, the SWD tools' proven setting (`tools/re/spi_xfer.S` `0x354`): 15 MHz if the bootloader leaves PCLK2 at
-  120 MHz (logged at boot). The read command is allowed 80 MHz and the others 104 MHz by the datasheet, so /4 stays a later option.
+- *SPI clock:* PCLK2/8 first, the SWD tools' proven setting (`tools/re/spi_xfer.S` `0x354`): 15 MHz if the bootloader leaves PCLK2 at
+  120 MHz (logged at boot). The read command is allowed 80 MHz and the others 104 MHz (GD25Q64E AC characteristics, section 8.6), so the
+  owner moved it to /4 = 30 MHz on 2026-11-30 (`src/spi_hw.h`, `-DDATAFLASH_SCK_DIV=8` is the way back); the logged and `:DEBug:DFLASH?` `sck` is the real rate.
 - *No block-protect gate:* the plan said to check the protection bits. The driver reads both status registers (shown in the log and
   `:DEBug:DFLASH?`) but decides by evidence: the superblock is read back, and a chip that ignores the program is `read only`
   and left alone. `WRSR` is never sent. Reason: decoding the BP/CMP tables could be wrong either way, a read-back cannot.
@@ -76,7 +77,7 @@ command are in `install-recovery.md` section 7; this is what differs from the pl
   counted exactly in `test_stage0_update.c`: 15 of 32,768 patterns of the commit half-word, and 255 of 524,288 of the first erase step, pass Owon's check without
   being the right word (junk runs: SWD); every other cut inside the window is a clean refusal by the bootloader.
 - *`:DEBug:DFLASH:ETEST`* (owner, 2026-11-30): the polled erase soak of the spare sector `0x711000` (`dataflash_policy.c` allows exactly that sector beside the superblock and
-  the ring), so the real erase can be tested in seconds (`oscm.py dflash-etest`); not part of the migration.
+  the ring; the screenshot slots came later), so the real erase can be tested in seconds (`oscm.py dflash-etest`); not part of the migration.
 - *Tests* (all in `ctest`; `migration_flow` and `stage0_update` are labelled `full`): `test_stage0_update` (classification, every refusal, order, retries, restore, a cut at all 613
   steps of its fake page (the real one has 646 half-words, 648 steps), SWD order), `test_migrate` (gates, status, commands, rehearsal, M's writes only in A', B' and the stage 0 page), `test_migration_flow` (46,590 cases: a cut at each of 200
   data flash steps with two tear models, each of 3,032 slot-write steps and each of 613 window steps, a reboot through `boot_sim.h` and the resume; the record byte-identical in the
@@ -165,7 +166,9 @@ command are in `install-recovery.md` section 7; this is what differs from the pl
 | `0x000000`-`0x6FFFFF` | 7 MB | **FAT area**, reserved for FatFs (section 5.6). In this project it is **not touched**: stock's old volume stays in it (non-blank only in `0x000000`-`0x16EFFF`, 305 sectors, per the 2026-11-29 backup) | no use for it yet; leaving it keeps a second copy of stock's files and avoids an 80 s to 12 min erase |
 | `0x700000`-`0x700FFF` | 4 KB | **superblock** "OSDF": magic, version, region table, FAT state (0 = not ours/stock's, 1 = blank, 2 = formatted), CRC | tools and later firmware can tell this chip is laid out by us; written once, never erased again |
 | `0x701000`-`0x710FFF` | 64 KB | **settings ring**: 16 sectors, append-only records in the existing CRC'd format | see 5.3 |
-| `0x711000`-`0x7FFFFF` | 956 KB | **reserved raw** (logs, a second copy of the trims, whatever comes); stays erased | owner asked for about 1 MB at the end; only 64 KB are needed now |
+| `0x711000`-`0x711FFF` | 4 KB | the test sector of `:DEBug:DFLASH:ETEST` | erased again after every run |
+| `0x712000`-`0x7E3FFF` | 840 KB | **screenshot slots** (2026-11-30): 21 of 10 sectors, `src/shots.c` | the Save key; 20 readable, the 21st is the one erased ahead |
+| `0x7E4000`-`0x7FFFFF` | 112 KB | **reserved raw**; stays erased | whatever comes |
 
 All of `0x700000`-`0x7FFFFF` is blank in the backup (checked: no non-blank 4 KB sector at or above `0x16F000`), and the SWD
 selftest proved a program and erase of sector `0x7FF000` on this chip (2026-11-29), so the chip accepts writes in our

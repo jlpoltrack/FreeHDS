@@ -6,6 +6,8 @@ unchanged; the decode, deep-memory and debug commands are ours. End every comman
 `:SYSTem:LOADer...` are in [loader-and-updates.md](loader-and-updates.md). Tools-Bench `hds25s/tools/` (`hds.py`,
 `oscm.py`) are the clients.
 
+`:SAVe:SHOT:*` lists and fetches the screenshots of the Save key ([below](#screenshots-in-flash)).
+
 A fixed setting accepts only its current value when set; anything else is refused (`:SYSTem:ERRor?` gives `-224`) and
 changes nothing, where stock silently ignores what it cannot do.
 
@@ -127,7 +129,7 @@ them.
 | `:DEBug:DFLASH:ETEST` and `?` | A soak of the data flash's erase on one spare sector (`0x711000`, just past the ring): the set form starts it (error if the chip is not ready or a run or an erase is going), `?` gives `state=idle\|running\|done\|failed`, `why` (when failed), `erase_us=<first>/<second>` (each erase, start to the poll that saw it end), `prog_us` (one 256-byte page), `verify` (read back equals the pattern), `blank=<after the first erase>/<after the second>`, `polls` (main-loop polls while an erase ran), `max_gap_us` (the longest time between two polls of the test) and `loop=ok\|stalled` (a gap over 10 ms). The erases are started and polled like the ring's, never waited out; a run takes about 0.2 s. The sector is left erased. Do not change a setting during a run: a ring save would wait for the erase |
 | `:DEBug:STATus?` | The status block (`main.c` `struct status`) as an IEEE block, `#3160` + 160 bytes |
 | `:DEBug:LOG?` | The waiting log lines, then `LOG END <bytes> <dropped lines>`: the same ring as `LOG?` on USART0 ([development.md](development.md#debug-log)) |
-| `:DEBug:SCReen?` | The composed screen (MCU layer plus traces) read back through FPGA `A0`-`A5`: `#6153600`, 320x240 RGB565 little-endian, top row first; about 0.9 s over USB, about 18 s over BLE. The screen isn't redrawn meanwhile |
+| `:DEBug:SCReen?` | The composed screen (MCU layer plus the FPGA's grid and traces) read back through FPGA `A0`-`A5` and returned as a **PNG file**, raw: no block header, no newline, it ends at its IEND chunk. 320x240, 4-bit indexed, 16 colours (black, white, the UI palette `C0`-`CC` and `CD`), made on the fly by `png_enc.c`; 2-10 KB for real screens, 40.4 KB at the very worst. The read-back takes about 0.3-0.9 s (the settle time is 100 ms; not timed on the scope); the screen isn't redrawn and no command is taken meanwhile. `-200` while a save holds the record buffer. Until 2026-11-30 this was `#6153600` and 153,600 bytes of RGB565 (no other name for the PNG: the command has one form) |
 | `:DEBug:GEN:FREQuency <Hz>`, `?` | The sine above the normal 25 MHz limit, up to 50 MHz, for finding where the DDS and the scope's input stop following it: needs the sine loaded, is not in the menus or the settings record, ends with any frequency or shape change and at power-up; `?` replies the override in Hz, 0 when none |
 | `:DEBug:ILV <range>,<db3>,<d5a>`, `:DEBug:ILV? <range>` | The interleave trims of the 250 MS/s mode for CH1 range 0-9 (10 mV-10 V/div), applied at once and kept with the settings ([internals.md](internals.md#interleave-correction)): counts added to `B3` (the second ADC half's offset), steps added to `5A` (its gain trim, about 0.14 % a step). `-224` outside the limits (`ilv.h`) |
 | `:DEBug:ILV:D0 <n>`, `?` | Steps added to the ADC clock phase `D0` (+-8; the unit's own is the record's +0x12) |
@@ -137,8 +139,22 @@ them.
 | `:DEBug:WINDow?` | The screen's window as `scope.c` sets it (`1C`-`26` are write-only): `<start>,<22>,<1E>,<columns>,<length>,<roll>`, start being readout column 0's sample in the deep record |
 | `:DEBug:FPGA? <reg>`, `:DEBug:FPGA <reg>,<value>` | Read any FPGA register (hex with `0x`, or decimal); writes are refused (`-224`) for the input relays and attenuator (`2A`, `7F`, `AE`), U15's power (`AA`), the generator output (`90`, `B8`), the panel driver (`FC`), the read-back (`A0`-`A5`), and a backlight (`AD`) above 1000 |
 
-The screenshot is longer than RAM: it goes out in 40 blocks of 6 rows, each read into the record buffer while the last
-is sent (`scpi_out_t.more`, `usb.c` `stream_refill`).
+The screenshot is made as it is sent: 40 blocks of 6 rows, each read back into the record buffer, mapped to the 16 colours, encoded
+and sent as one IDAT chunk while the last goes out (`scpi_out_t.more`, `usb.c` `stream_refill`). The reply's length is not known at its start, so it has
+no block header: a host reads to the IEND chunk (`oscm.py` does, over USB and BLE).
+
+## Screenshots in flash
+
+`src/shots_scpi.c`: the shots the Save key stored (user guide, [Screenshots](user-guide.md#screenshots); format and map:
+[internals.md](internals.md#screenshots)). A key press is `:SYSTem:KEY SAVE` (or `:KEY 10`). The picture is the same as `:DEBug:SCReen?` gives (grid and traces in), taken at the key press;
+Binary replies go out as base64 over BLE.
+
+| Command | Reply / effect |
+|---|---|
+| `:SAVe:SHOT:LIST?` | `<count>;<n>,<seq>,<uptime ms>,<screen>;...` oldest first, `n` from 1, `count` at most 20: `0` when empty |
+| `:SAVe:SHOT:DATA? <n>` | The shot's PNG file as it was stored, raw like `:DEBug:SCReen?`'s (ends at its IEND chunk), after its CRC-32 is checked against the slot's header. `-224` for an `n` outside the list, `-200` (reply `error`) when the file fails its CRC. Index `n` shifts when a save drops the oldest: the list's `seq` is the stable number |
+| `:SAVe:SHOT:CLEar` | Erases every slot, polled (about 5 s, no stall); `-200` while a save or a read is going |
+| `:SAVe:SHOT:STATus?` | `state=idle\|erasing\|saving\|clearing\|nochip,count,keep=20,slots=21,next,ready,seq,last=none\|ok\|failed,hold_ms` (the last frozen time), `prep_ms`, `max_poll_us` (the longest save step), `saves`, `fails` |
 
 ## Migration image (`build/migrate.bin` only)
 
@@ -180,16 +196,35 @@ Every command the main image accepts over USB works on USART0 too, so with the c
   Auto Setup step. It does not cover a flash erase in the loader (45 ms typical, 800 ms worst) nor the loader-slot write after boot
   (1-2 s): the host sends nothing then, and a line lost to it is sent again. Transmit stays interrupt driven, one byte a
   call, with a 1,024-byte ring (22 ms). `:SYSTem:UART:BAUD?` (this link only, alone on its line) answers
-  `<rate>,<bytes received>,<framing or noise flags seen>,<overrun flags seen or ring laps suspected>`: a damaged byte drops
-  its line whole, and the counters say whether the rate is too high. `cmake -DUART_BAUD=921600` builds an experiment
-  (both ends, with the bridge built the same).
-- *Timing.* `:DEBug:SCReen?` took 18 s at 115200 baud (153,608 bytes are 204,816 characters) and holds USB and
-  screen redraws off meanwhile; `:DEBug:STATus?` 0.2 s; a deep record (8,004 bytes) 0.9 s.
-- *Flash stalls.* Settings writes and loader-slot writes stall the CPU up to 800 ms and the bridge has no flow
-  control, so bytes arriving meanwhile are lost (a command goes unanswered, and the host asks again). Send nothing for
+  `<rate>,<bytes received>,<framing or noise events>,<overrun events or ring laps suspected>,<XOFF pauses>,<longest pause ms>,<pauses ended
+  by the timeout>`: a damaged byte drops its line whole, and the counters say whether the rate is too high. The error flags are sticky
+  (cleared by reading STAT0 and then DATA, GD32F30x User Manual Rev 3.4 p. 457, and DATA is read by the DMA), so an event is counted
+  once, not at every poll that still sees the flag: the poll reads STAT0 before the DMA count, and a flag seen again with no byte
+  stored in between is the same event (`uart_rx.h`; before 2026-11-30's fix 192 received bytes showed 41,771 flags). `cmake
+  -DUART_BAUD=921600` builds an experiment (both ends, with the bridge built the same).
+- *Flow control (bridge to scope).* The bridge's radio carries less than the line (a screenshot is 46 kB/s of base64; the radio about
+  20-45 kB/s), so the bridge holds the scope back with in-band XON/XOFF: **XOFF (0x13) when its UART FIFO passes a high-water mark,
+  XON (0x11) below a low one** (`ble_bridge/main/flow.h`: high = FIFO size minus the larger of 3 KB and 1/8, low = a quarter of high; 128 KB:
+  114,688 and 28,672 bytes; 8 KB: 5,120 and 1,280). Neither byte is ever part of a command or of base64 or text replies (the replies are
+  printable or CR LF; only `LOG?` and binary go as base64), so the receive path takes them out of the stream before the line ring sees
+  them (`uart_rx.c`, in the loader too); they work anywhere in a line. At XOFF the transmit interrupt stops being fed (`uart_scpi.c`
+  `uart_scpi_tx_pop`: the 1,024-byte TX ring stays queued, only the byte in the data register and the one in the shifter go on:
+  two bytes), at XON the main loop starts it again. The bridge repeats XOFF every 250 ms while it holds the scope and XON twice, 250 ms
+  apart, after it lets go, and **a pause that gets no XOFF for 1 s ends by itself** (`UART_FLOW_TIMEOUT_MS`, counted in the last field of
+  `:SYSTem:UART:BAUD?`), so a lost XON, or a bridge that reset, cannot hang the scope. The bridge sends flow bytes only after its FIFO
+  first passed the high mark: a short reply (the bridge's own `*IDN?` self-test, every ordinary command) never meets one, so a
+  scope or bridge image that doesn't know them is not disturbed by them. What can still arrive after XOFF is the scope's main-loop
+  pass before it sees the byte (a screenshot's passes are a few ms; 10 ms is 0.5 KB) plus whatever the bridge's own TX had queued
+  ahead of the XOFF (0.25 KB), which the 3 KB of headroom and the bridge's 8 KB driver ring cover many times over. The loader sends
+  replies of at most 130 bytes, one per command and only after the host's command, so it neither pauses nor needs to: it only drops the
+  bytes. Host-tested against the bridge's real `flow.h`/`fifo.h` on a model of the wire and a slow radio: `tests/test_flow_link.c`.
+- *Timing.* `:DEBug:SCReen?` is a PNG of 2-10 KB now (13,000 base64 characters at most: 0.3 s at 460800 baud, 40 KB at the very worst: 1.2 s;
+  it took 18 s as 153,608 bytes of RGB565 at 115200) and holds USB and screen redraws off meanwhile; `:DEBug:STATus?` 0.2 s; a deep record (8,004 bytes) 0.9 s.
+- *Flash stalls.* Settings writes and loader-slot writes stall the CPU up to 800 ms and the scope has no flow control toward
+  the bridge (only the bridge can pause the scope), so bytes arriving meanwhile are lost (a command goes unanswered, and the host asks again). Send nothing for
   about 12 s after `:SYSTem:LOADer:UPDate` or the 5 s after boot at which the loader update runs.
 
 Checked on the scope on battery: `*IDN?`, `:SYSTem:LOADer:SLOTs?`, scope queries, `LOG?`, `:KEY`, `:DEBug:STATus?`,
-the deep record, and five `:DEBug:SCReen?` in a row (18.0-18.1 s each, no loss) with the fixed bridge image (the
+the deep record, and (at 115200 baud, as RGB565) five `:DEBug:SCReen?` in a row (18.0-18.1 s each, no loss) with the fixed bridge image (the
 scope-off check needs the line low for 1 ms: Tools-Bench `hds25s/docs/bridge-ota.md`). How the link is built (rings,
 RAM, pacing): [internals.md](internals.md#scpi-over-usart0).

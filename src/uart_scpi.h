@@ -16,8 +16,13 @@
 // Called with each byte uart_link_poll() takes from the DMA ring (main context)
 void uart_scpi_rx(char c, bool error);  // a received byte (error: one before it was lost)
 
+// Flow control from the bridge (uart_flow.h): the main loop's clock before each pass, and the XON or XOFF bytes the receive
+// path takes out of the stream. While the bridge says XOFF the TX interrupt gets no bytes.
+void uart_scpi_flow_tick(uint32_t now_ms, struct uart_stats *st);
+void uart_scpi_flow_ctl(uint8_t c, struct uart_stats *st);
+
 // Interrupt context
-bool uart_scpi_tx_pop(uint8_t *c);      // the next byte to send, false when none
+bool uart_scpi_tx_pop(uint8_t *c);      // the next byte to send, false when none or paused
 
 // Main context. buffer_free: nothing else is using the record buffer (no USB reply is going out): a line
 // runs only then, one reply at a time. Lines are taken in order; "LOG?" and ":SYSTem:LOADer" are handled here.

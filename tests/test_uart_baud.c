@@ -49,12 +49,12 @@ static bool line(const struct uart_stats *u, const char *s, char *reply) {
 static void test_query(void) {
     struct uart_stats u = {0};
     char r[128];
-    CHECK(line(&u, ":SYSTem:UART:BAUD?", r) && !strcmp(r, "460800,0,0,0"));
+    CHECK(line(&u, ":SYSTem:UART:BAUD?", r) && !strcmp(r, "460800,0,0,0,0,0,0"));
     ub_add(&u, 10, false, false);
     ub_add(&u, 1, true, false);
     ub_add(&u, 1, false, true);
     ub_add(&u, 1, true, true);
-    CHECK(line(&u, "syst:uart:baud?", r) && !strcmp(r, "460800,13,2,2"));
+    CHECK(line(&u, "syst:uart:baud?", r) && !strcmp(r, "460800,13,2,2,0,0,0"));
     CHECK(line(&u, "  :SYSTem:UART:BAUD?   ", r));
     // not ours: other nodes, the set form, parameters, other commands
     CHECK(!line(&u, ":SYSTem:UART:BAUD 460800", r));

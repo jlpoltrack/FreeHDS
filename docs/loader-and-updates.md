@@ -163,6 +163,11 @@ image takes about 37 s; over USB the same image takes 4.2 s. The UART alone is t
 A BLE update killed at 14 s and
 11 s left the scope in the loader (`RECEIVING,<n>,140924`), and a rerun over BLE, and one over USB, each finished it.
 
+Loader V10 (2026-11-30): XON and XOFF bytes from the bridge are taken out of the received stream (`uart_rx.c`) and USART0's framing,
+noise and overrun flags are counted once per event instead of at every poll (`docs/scpi.md` "Flow control"); the loader itself never
+pauses (its replies are at most 130 bytes, each only after a host command). V9 loaders in the field keep working with the new bridge:
+the bridge sends flow bytes only after a large reply, which a loader never produces.
+
 ### The fixed 460800 baud link (loader V9 and the main image of the same build)
 
 Main image, loader and the BLE bridge all run USART0 at 460800 from start-up (`docs/scpi.md` "Link rate"); nothing is negotiated.

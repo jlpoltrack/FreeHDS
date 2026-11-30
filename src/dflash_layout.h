@@ -1,6 +1,6 @@
 // Layout of the SPI0 data flash (GigaDevice GD25Q64E, 8 MB, 4 KB sectors; docs/plan-layout.md section 2.2).
 // 0x000000-0x6FFFFF is stock's FAT volume: never touched. Our raw region is the last 1 MB; only its first 68 KB are
-// used so far (superblock, settings ring and one test sector), the rest stays erased.
+// used so far (superblock, settings ring, one test sector and the screenshot slots), the rest stays erased.
 #ifndef DFLASH_LAYOUT_H
 #define DFLASH_LAYOUT_H
 
@@ -15,6 +15,13 @@
 #define DF_RING_END (DF_RING_BASE + DF_RING_UNITS * DF_SECTOR)  // 0x711000; the rest of the raw region is reserved
 #define DF_TEST_BASE DF_RING_END   // one spare sector for :DEBug:DFLASH:ETEST (erase, program, read back, erase)
 #define DF_TEST_END (DF_TEST_BASE + DF_SECTOR)
+
+// Screenshot slots (src/shots.c): 21 of 10 sectors, the 21st always the one being recycled, so 20 stay readable
+#define DF_SHOT_BASE DF_TEST_END
+#define DF_SHOT_SLOT_SECTORS 10U
+#define DF_SHOT_SLOT_BYTES (DF_SHOT_SLOT_SECTORS * DF_SECTOR)
+#define DF_SHOT_SLOTS 21U
+#define DF_SHOT_END (DF_SHOT_BASE + DF_SHOT_SLOTS * DF_SHOT_SLOT_BYTES)  // 0x7E4000; 0x7E4000-0x7FFFFF stays reserved
 
 #define DF_JEDEC_ID 0xC84017U      // GigaDevice, SPI NOR, 8 MB: the gate for every use
 

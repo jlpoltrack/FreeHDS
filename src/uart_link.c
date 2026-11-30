@@ -17,7 +17,10 @@ void USART0_IRQHandler(void) {  // transmit only: RBNEIE is off
     }
 }
 
-void uart_link_poll(void) { uart_dma_poll(uart_scpi_rx); }
+void uart_link_poll(void) {
+    uart_scpi_flow_tick(board_millis(), uart_dma_stats());
+    uart_dma_poll(uart_scpi_rx);
+}
 const struct uart_stats *uart_link_stats(void) { return uart_dma_stats(); }
 
 void uart_link_init(void) {
@@ -28,6 +31,7 @@ void uart_link_init(void) {
     gpio_config(GPIOA, GPIO_PIN_9, GPIO_AF_PP | GPIO_50MHZ);
     gpio_config(GPIOA, GPIO_PIN_10, GPIO_IN_FLOATING);
     uart_dma_start();
+    uart_dma_set_ctl(uart_scpi_flow_ctl);  // XON and XOFF from the bridge
     NVIC_SetPriority(USART0_IRQn, IRQ_PRIO);
     NVIC_EnableIRQ(USART0_IRQn);
 }

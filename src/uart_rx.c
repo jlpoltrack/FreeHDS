@@ -5,18 +5,30 @@ void uart_rx_init(struct uart_rx *r, const volatile uint8_t *buf, uint32_t size)
     r->size = size;
     r->tail = 0;
     r->st = (struct uart_stats){0};
+    r->ctl = NULL;
+    r->prev_bad = r->prev_over = false;
 }
 
 uint32_t uart_rx_poll(struct uart_rx *r, uint32_t cnt, bool tc, bool bad, bool over, uart_rx_sink sink) {
     uint32_t head = (r->size - (cnt > r->size ? r->size : cnt)) % r->size;  // the next byte the DMA will store
     bool behind = head < r->tail;                                          // it has wrapped past the end since the last pass
     uint32_t n = behind ? r->size - r->tail + head : head - r->tail;
-    if (tc != behind) over = true;
+    bool lap = tc != behind;
+    bool new_bad = bad && (!r->prev_bad || n > 0), new_over = over && (!r->prev_over || n > 0);
+    r->prev_bad = bad;
+    r->prev_over = over;
     for (uint32_t i = 0; i < n; i++) {
-        char c = (char)r->buf[r->tail];
+        uint8_t c = r->buf[r->tail];
         r->tail = r->tail + 1U == r->size ? 0U : r->tail + 1U;
-        sink(c, bad && i == n - 1U);
+        bool damaged = new_bad && i == n - 1U;
+        if (c == UART_XON || c == UART_XOFF) {
+            if (damaged) sink('\r', true);  // a flow byte with a framing error is noise: only its damage is kept
+            else if (r->ctl) r->ctl(c, &r->st);
+            continue;
+        }
+        sink((char)c, damaged);
     }
-    ub_add(&r->st, n, bad, over);
+    if (new_bad && n == 0) sink('\r', true);  // the event's byte went by in an earlier pass: the line under way is damaged
+    ub_add(&r->st, n, new_bad, new_over || lap);
     return n;
 }

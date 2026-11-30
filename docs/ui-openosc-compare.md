@@ -79,7 +79,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | MENU (panel of the selected control / Settings) | System (and Measure) | Our System opens the whole tree today. See item 6 |
 | Arrows (repeat 0.4 s, then 80 ms) | Arrows | Repeat needs item 1 |
 | MODE (cycle; hold 1 s: scope <-> generator) | Mode | Same cycle already; hold needs item 1 |
-| HOLD/SAVE (scope Run/Stop, meter Hold, generator output; hold: screenshot) | Play/Pause (and Save) | Ours: Play/Pause = Run/Stop, meter Hold, generator output. Save has no use yet (no file system) |
+| HOLD/SAVE (scope Run/Stop, meter Hold, generator output; hold: screenshot) | Play/Pause (and Save) | Ours: Play/Pause = Run/Stop, meter Hold, generator output. Save takes a screenshot into the scope's data flash (20 PNGs, 2026-11-30), on any screen |
 | AUTO/RANGE (scope Auto Setup or Zoom&Pan hold; meter range step, hold: autorange) | Auto (scope/generator), Measure (meter range step), Auto (meter autorange) | Our Auto is the generator toggle on the scope today |
 | REL (scope footer pages, meter REL; hold: power) | Trig on the meter (REL); Power | No footer pages needed if readouts fit (item 3) |
 | none | CH1/2 | Scope: CH2 on/off today; meter: trend (decided) |
@@ -87,7 +87,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | none | Trig | Scope: edge toggle today; meter: REL |
 | none | Back | Scope: cursor select today; menus: leave. With F4 cycling the cursor line, Back is free again |
 | none | Measure | Scope: measurement menu; meter: range step |
-| none | Save | Nothing yet |
+| none | Save | Screenshot (PNG) into the data flash, on every screen |
 
 ## Per-area comparison
 
@@ -259,7 +259,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 These touched other keys. As built (2026-11-30): F4 is Analyze and the generator output moved to the generator screen,
 the Play/Pause hold and Settings > Generator (points 1, 5); the arrows follow the selected mode and cursors sit on F4
 (points 2, 3); AUTO is Auto Setup; HOR stays a wrap-around next-timebase shortcut (point 4); System opens Settings,
-Measure the Measure page, Trig toggles the edge, CH1/2 toggles CH2, Back closes what is open and Save is reserved
+Measure the Measure page, Trig toggles the edge, CH1/2 toggles CH2, Back closes what is open and Save takes a screenshot
 (point 6). The original list:
 
 1. **F4 Gen card goes** (F4 becomes Analyze/Cursor). The generator output toggle needs a new home on the scope

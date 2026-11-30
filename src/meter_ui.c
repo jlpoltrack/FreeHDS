@@ -14,6 +14,12 @@
 #include "ui_time.h"
 #include "usb.h"
 
+// SETTLING, FAILED and MISMATCH notes on the reading are off (owner, 2026-11-30: no use to the user); readings that would
+// carry one are still left out of the statistics (meter.c, meterfmt.c). cmake -DMETER_NOTES=ON shows them again.
+#ifndef METER_NOTES
+#define METER_NOTES 0
+#endif
+
 #define CURRENT_ARM_MS 3000U  // the current key must be pressed twice within this time
 #define DRAW_MS 100U          // at most 10 frames a second, as scope_ui.c
 #define CHECK_MS 20U          // look for changes this often
@@ -209,6 +215,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
         if (deg_view) deg(v->rel_ref, sizeof v->rel_ref, s.rel_ref, dec, fahr);
         else eng(v->rel_ref, sizeof v->rel_ref, s.rel_ref, base);
     }
+#if METER_NOTES
     if (meter_failed()) {
         v->note = "FAILED";
         v->note_colour = UI_RED;
@@ -216,7 +223,9 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
         v->note = "SETTLING";  // U15 switching relays: readings not valid yet
     } else if (have && r.d.func != (temp ? METER_DCMV : t)) {
         v->note = "MISMATCH";
-    } else if (temp && tcmeter_status() != TC_OK) {
+    } else
+#endif
+    if (temp && tcmeter_status() != TC_OK) {
         v->note = tcmeter_status_text(tcmeter_status());
     }
     double nan = __builtin_nan("");

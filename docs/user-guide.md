@@ -52,7 +52,7 @@ the state the scope returns to.
 - V/div (Channel menu, F1 Up/Down, `:CHn:SCALe`): stock's ten ranges, 10, 20, 50, 100, 200, 500 mV, 1, 2, 5 and 10 V
   per division at the BNC, for both channels. Crossing between 200 mV and 500 mV switches the input attenuator relay (a click, about
   0.1 s; the key press waits for it); every other step is electronic.
-- Probe (Channel menu, `:CHn:PROBe`): 1X, 10X, 100X or 1000X, software only (stock has the first three). The ranges stay 10 mV-10 V at the
+- Probe (Channel menu, `:CHn:PROBe`): 1X, 10X, 100X or 1000X, software only (stock has the first three); **10X on both channels at a fresh start and after Restore defaults** (before 2026-11-30: 1X), and the choice is kept with the other settings. The ranges stay 10 mV-10 V at the
   BNC; everything shown or replied for that channel is at the probe tip (V/div, soft keys, menus, measurements, trigger
   level, `:CHn:SCALe`, cursors), so 10X reads 100 mV to 100 V per division, 100X 1 V to 1 kV and 1000X 10 V to 10 kV (the screen writes `10kV`, `2.5kV`; SCPI stays in volts). The trigger level reaches 4 divisions, 40 kV at 10 kV/div; the saved level is kept in counts, so it holds at any probe. Changing the probe
   keeps the trigger's counts, so its level reads 10 times higher at 10X.
@@ -114,7 +114,7 @@ the scope* (host tests only). `:SYSTem:KEY` sends them: `F2,1200` is a hold, `RI
 | HOR | Next timebase (wrapping); while stopped it applies at Run | - |
 | Trig | Trigger edge rise / fall | - |
 | Mode | Next screen (the meter) | - |
-| Save | Nothing yet | - |
+| Save | **Screenshot** into the scope's flash, on any screen (menus and prompts too): toast `Saved 3/20`; see [Screenshots](#screenshots) | - |
 | Power, held 1 s | Off | - |
 
 The trigger point is the horizontal position: Left moves it left of the centre (1 column, 0.04 div, per press), Right
@@ -175,7 +175,7 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 | Measure | Source (with CH2 on), Frequency, Period, Peak-peak, Maximum, Minimum, Mean, RMS, Rise time, Fall time | Span, Counter, Duty |
 | Generator (Settings > Generator; the screen is Mode twice) | Output, Frequency (sine 1 Hz-25 MHz; square and pulse to 5 MHz, ramp to 1 MHz), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record) | Shape (Sine) |
 | Display | Readouts (measurement panel), Cursors (also in Analyze) | Persistence, Grid |
-| System | Brightness (1-10), Dim after, Auto off, Power key hold, Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration, Trim results, Reset trims (asks first), About | Key beep |
+| System | Brightness (1-10), Dim after, Auto off, Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration, Trim results, Reset trims (asks first), About | Key beep |
 
 Trigger coupling is DC or AC, as in stock (no HF, LF or noise reject). Each channel keeps one level per coupling, so
 switching brings back that coupling's level (AC starts at 0 V). AC removes the signal's mean before the comparator
@@ -288,7 +288,7 @@ Current is selected only by the double HOR press or an explicit SCPI command.
 The screen shows: status bar with the function, `AUTO` or `MANUAL`, `HOLD` and `REL` tags, the link state (`LINK`,
 `STARTING`, `STALLED`, `NO LINK` after 2 s without a frame), `USB` and the battery; the function with stock's range
 label (`20V`, `2kΩ`, `20nF`), for F1-F3 the key's whole cycle with the current one marked; the reading (`OL` over range)
-in large seven-segment digits with its unit; the relative reference and `SETTLING` (U15 switching, readings not valid yet)/`FAILED`/`MISMATCH`; a bar graph of
+in large seven-segment digits with its unit; the relative reference (the notes `SETTLING`, `FAILED` and `MISMATCH` are not shown: build with `-DMETER_NOTES=ON` to see them; the readings they flag stay out of Min, Max and Avg either way); a bar graph of
 the reading against the range; Min, Max, Avg and the count; and a trend graph of 10 s, 1 min, 10 min or 1 h (Up/Down; 1 min at first; 240 columns, each the lowest and
 highest reading of its slice of time, drawn as a bar, so a slow trend keeps its spikes; autoscaled, OL as orange marks along the top, gaps
 without a reading; frozen by hold, restarted by a function change, relative, Back or a change of span). In any current mode a red `CURRENT` band replaces the function row and the reading and trend turn
@@ -392,6 +392,19 @@ are not settable yet, so they are not kept. Settings are written a few seconds a
 power-off; Settings > System > Restore defaults asks first, then writes the boot defaults at once. They are kept in the scope's data flash (the settings from before are copied there once, at the first start of this build), so
 neither an update over USB or BLE nor a first install by probe resets them. Record format and write rules:
 [internals.md](internals.md#settings-storage).
+
+## Screenshots
+
+Save (any screen, any state: menus and prompts too) stores the screen in the scope's data flash: a toast `Saved 3/20`
+(shots kept, of at most 20; the oldest goes when full) or `Save failed`, `Busy`, `No data flash`. It is the whole picture as the
+screen shows it, **the grid and the traces included** (the scope reads it back from the FPGA, as `:DEBug:SCReen?` does), kept as a small PNG
+(2-10 KB, 40 KB at the very worst) with the uptime and the screen's name (OSC, DMM, AG).
+
+The screen freezes for a fraction of a second (about 0.3-0.6 s; keys wait their turn, nothing is lost) while a shot is read back and written; the next slot is
+erased afterwards in the background. `Busy` means a host is reading a reply or Self calibration runs: press again. List and fetch them from a host:
+`oscm.py shots`, `oscm.py shots get 3`, `oscm.py shots get all -o dir` (PNG files, as they are: [scpi.md](scpi.md#screenshots-in-flash)); `oscm.py shot` takes one
+of the live screen without a key. Settings writes wait while a save or the erase after it runs. A cut in power during a save loses that shot only.
+They are not touched by Restore defaults or an update.
 
 ## Power and battery
 

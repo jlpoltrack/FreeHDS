@@ -65,7 +65,8 @@ struct chan {
     int32_t trig_ac_uv;  // level for AC trigger coupling, at the BNC: relative to the signal, not the position
 };
 // Stock's saved settings on this unit: CH1 1 V DC, trigger 480 mV rising auto (AC level 0); CH2 off at 100 mV, -2 div
-static struct chan ch1 = {6, 0, 480000, true, 1, 0}, ch2 = {3, -50, 0, false, 1, 0};
+// (the probes are ours: 10X)
+static struct chan ch1 = {6, 0, 480000, true, SCOPE_PROBE_DEFAULT, 0}, ch2 = {3, -50, 0, false, SCOPE_PROBE_DEFAULT, 0};
 static struct {
     uint8_t source;
     bool falling;

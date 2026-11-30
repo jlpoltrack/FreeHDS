@@ -27,8 +27,8 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
   `flash_arm_slot` calls, the one loader slot being written (A' `0x08064800`-`0x080707FF`, B' `0x08070800`-`0x0807C7FF`; no
   settings pages since V2); the migration image (`MIGRATE_FROM_V1`) in addition the stage 0 page, only between
   `flash_arm_stage0` calls inside `stage0_update.c`. Writes to the SPI0 data flash are decided only in `dataflash_policy.c` (the
-  superblock sector `0x700000`, the settings ring `0x701000`-`0x710FFF` and the one test sector `0x711000` of
-  `:DEBug:DFLASH:ETEST`; no chip or block erase exists) and the
+  superblock sector `0x700000`, the settings ring `0x701000`-`0x710FFF`, the one test sector `0x711000` of
+  `:DEBug:DFLASH:ETEST` and the 21 screenshot slots `0x712000`-`0x7E3FFF` of `shots.c`; no chip or block erase exists) and the
   loaders have no SPI code at all (`tests/test_dataflash.c` walks every sector). Never stage 0
   (`0x0800C800`-`0x0800CFFF`) except in that window, never the slot that boots, never a slot from the loader. The loader must never rewrite
   itself, so a failed update always leaves it in charge; an update never touches the settings. The commit record
@@ -84,8 +84,8 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
   any flashing or replacement firmware; owner, 2026-11-30): the per-unit record (serial, tables), upgrade flag and
   calibration files live in the MCU pages; stock's FAT volume `1:` fills the data flash's first 7 MB, and stock
   reformats it if mounting fails (so this unit never goes back to stock). Our raw region `0x700000`-`0x7FFFFF` of the
-  data flash is ours: the superblock, the 64 KB settings ring, one test sector (erased again after every run), and the
-  rest stays erased for later (FatFs, logs).
+  data flash is ours: the superblock, the 64 KB settings ring, one test sector (erased again after every run), the
+  screenshot slots (840 KB from `0x712000`), and the last 112 KB stay erased for later.
   The FPGA's SPI1 flash is never addressed by any firmware.
 - **The first install of the open firmware requires a probe; later ones go over USB or BLE** (scope: install and
   recovery work; owner, 2026-11-29). Settings live in the data
@@ -122,13 +122,21 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
   so the owner had it replaced (2026-11-29).
 - **Never copy Owon code or the FPGA bitstream into this repo** (scope: everything committed): the bitstream stays
   in each unit's own SPI flash.
+- **A screenshot (Save key, `:DEBug:SCReen?`) is read back from the FPGA into the record buffer, and holds the screen meanwhile** (scope: `main.c`'s draw
+  and command gates, `shots.c`, `scrpng.c`, `debug_scpi.c`; 2026-11-30): while `shots_busy()` or `scrpng_active()` nothing is drawn (the FPGA's picture
+  must not change, no LCD frame during the read-back), no USB or USART0 command is taken, and the record buffer is the job's (3,200 bytes); the power box and
+  power-off abort the save (`shots_abort`). The next slot's erase is done ahead and polled (`df_busy()`), never waited out, and the settings writes wait for it.
+  The picture is a PNG written by our own encoder (`png_enc.c`, fixed Huffman, no library): the slot's 10 sectors hold its worst case (40,431 bytes of stored
+  rows, asserted by `PNG_FILE_MAX`); change the encoder only with `test_png_enc` (zlib reads its files) and keep that bound.
+- **The data flash runs at 30 MHz (PCLK2/4)** (scope: `spi_hw.h`; owner, 2026-11-30): the datasheet allows 80 MHz for read and 104 MHz for the
+  rest; the PCB traces at 30 MHz are not checked. `-DDATAFLASH_SCK_DIV=8` is the way back to 15 MHz.
 - **Never draw into the frame while `lcd_flush_busy()`** (scope: `scope_ui.c`, `meter_ui.c`, `gen_ui.c`, `power_ui.c`, anything
   that writes the frame or `gfx_*`; 2026-11-30): the DMA channel reads it for about 3.3 ms after `lcd_flush_begin()`. A draw
   starts only when it is false (else the next pass), `lcd_flush()` and `lcd_flush_wait()` wait, and the main loop calls
   `lcd_poll()`. One buffer, because RAM has no room for two. `-DLCD_DMA=OFF` is the way back to the CPU loop.
 - **Our code builds warning-free** (`-Wall -Wextra -Werror`); the CMSIS headers are included as system headers.
 - **Nothing is in flight on USART0 while the loader writes flash** (scope: the loader's UART link,
-  `oscupdate.py --ble`): no flow control, and a flash erase stalls the CPU up to 800 ms, so bytes sent meanwhile
+  `oscupdate.py --ble`): no flow control toward the scope's receiver (XOFF only stops its transmitter), and a flash erase stalls the CPU up to 800 ms, so bytes sent meanwhile
   are lost. Hence the windows: `:LOADer:PUT` lines (no reply, no flash write, each with its own CRC-32), then
   `PUT?`, which writes the complete pages and answers with the in-order count; the host sends the next window
   only after that reply (`DATA?` is the same one line at a time), and set commands are joined to a query in one
@@ -140,6 +148,14 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
   bridge). Reception is DMA0 channel 4 into a 2 KB ring, polled in the main loop (`uart_link_poll()`, the loader's `uart_drain()`),
   at the highest DMA priority: keep it above the LCD flush (channel 0) and never add a per-byte receive interrupt. The loader's
   flash writes stall the poll (the host sends nothing then). 921600 only as a `-DUART_BAUD` experiment.
+- **XON (0x11) and XOFF (0x13) from the bridge are never part of USART0 data, and the scope stops transmitting at XOFF** (scope:
+  `uart_rx.c`, `uart_flow.c`, `uart_scpi.c`, `loader.c`; owner, 2026-11-30): the receive path takes both out of the stream before the
+  line ring (loader included, which only drops them, since its replies are at most 130 bytes); never put either byte in a command or
+  reply. A pause not refreshed by XOFF for 1 s ends by itself (counted; `:SYSTem:UART:BAUD?`), so keep the bridge repeating XOFF
+  every 250 ms (`ble_bridge/main/flow.h`; `tests/test_flow_link.c` compares the two sides). The loader changes with it: V10.
+- **A sticky USART error flag is one event** (scope: `uart_rx.c`, `uart_dma.c`; 2026-11-30): it clears only by STAT0 then DATA (manual
+  p. 457) and DATA is the DMA's, so `uart_dma_poll` reads STAT0 before the DMA count and `uart_rx_poll` counts a flag seen again with no
+  byte between as the same event. Reading STAT0 after the count, or counting per poll, gave 41,771 flags for 192 bytes.
 - **USART0 sends only replies, never unsolicited output** (scope: `uart_scpi.c`, `loader.c`, anything else on PA9): the BLE
   bridge light-sleeps between commands and drops bytes that arrive then; it stays awake only from a write until
   its reply has been quiet 30 ms (Tools-Bench `hds25s/firmware/ble_bridge/main/main.c`). Init USART0 early:
@@ -350,7 +366,7 @@ Record lessons here with scope and reason; delete those whose reason no longer h
   loader's), a 512-byte reply buffer (USB's size, so the same replies fit in place) and a 256-byte TX ring; headroom
   above the stack reservation is about 5.9 KB. The ring and the shared `line_rx.c` came from the loader without
   changing its binary (checked: `loader_a.bin` hash identical), so no `LOADER_VERSION` bump. A screenshot over BLE
-  takes about 20 s and holds USB and screen redraws off meanwhile.
+  (a PNG since 2026-11-30, 2-10 KB) takes under a second and holds USB and screen redraws off meanwhile.
 - **Horizontal position: stock's float steps decide the last count** (scope: `timebase.c` `timebase_trigger`,
   `timebase_pan`; 2026-11-30): `f0` is the nominal samples per column (rate x time per column: 2.5 at 500 ns with two
   channels, where `1E` is 3), `f4` its f32 inverse; products go through `volatile` floats so the Cortex-M4's fused

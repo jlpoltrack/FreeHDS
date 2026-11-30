@@ -118,6 +118,8 @@ static void check_step(const char *name, unsigned n, const struct vd_step *st, b
 static int run_scenario(unsigned i) {
     const struct vd_scen *sc = &vd_scens[i];
     scope_init();
+    scope_set_probe(1, 1);  // stock's emulated steps are at 1X (the firmware's default is 10X)
+    scope_set_probe(2, 1);
     now += 1000;
     for (unsigned k = 0; k < sc->nops; k++) apply(&sc->ops[k]);
     now += 1000;
@@ -131,6 +133,8 @@ static int run_scenario(unsigned i) {
 
 static int run_levels(void) {
     scope_init();
+    scope_set_probe(1, 1);
+    scope_set_probe(2, 1);
     for (unsigned i = 0; i < sizeof vd_levels / sizeof vd_levels[0]; i++) {
         const struct vd_level *lv = &vd_levels[i];
         struct scope_channel c;

@@ -602,11 +602,15 @@ The commands are in [scpi.md](scpi.md#over-ble-usart0); `src/uart_scpi.c` is har
   against the 0.1 KB the old `LOG?` handler held: headroom above the stack reservation is about 5.9 KB. Replies that
   point into the record buffer (`deep_buffer()`) are sent from it, so one link owns it at a time: a USART0 line waits
   while a USB reply is going out, `usb_poll()` is not run while a USART0 reply is (a screenshot over BLE holds USB off
-  for 20 s), and no screen is drawn, deep read or decode started (`modes.c` `decode_allowed`) meanwhile.
+  for its time, 0.3-1 s now), and no screen is drawn, deep read or decode started (`modes.c` `decode_allowed`) meanwhile.
 - *Pacing.* The TX interrupt drains a 256-byte ring (22 ms of line time) that the main loop fills; a streamed reply (the
   screenshot's 3,840-byte blocks) reads its next block when 192 bytes of the last are left, 52 ms before the ring would
   run dry against a 20 ms read, because the bridge light-sleeps after 30 ms without UART data and drops what arrives
   then. The main loop sleeps (`WFI`) at most 1 ms, and the USART interrupt wakes it (about 1,000 passes a second idle).
+- *Flow control.* The bridge's XOFF/XON pause the TX interrupt (`uart_flow.c`, `uart_scpi_tx_pop`); the flow bytes are removed by
+  the DMA ring's reader (`uart_rx.c`, `ctl` callback) in the main loop, so the pause starts at the next main-loop pass (a few ms
+  in a screenshot) and the 1 KB TX ring simply stays queued meanwhile. The state is two volatile flags written only in the main
+  loop (`paused`, `resumed`) and a clock; the interrupt only reads `paused`. `docs/scpi.md` "Flow control" has the numbers.
 - *Flash stalls.* The settings write waits for a quiet moment (no USART0 line for 1 s, no reply going out); a
   loader-slot write only waits for no reply going out.
 - *Screenshot over BLE.* Before the bridge fix, six tries lost the BLE link after 2 to 12 s even paced at 5 KB/s: the
@@ -638,7 +642,7 @@ record (0 in older records), so the record version stayed 1.
 
 Storage (since C1, 2026-11-30): the SPI0 data flash's **settings ring**, 16 sectors of 4 KB at `0x701000`-`0x710FFF`,
 after a superblock at `0x700000` ("OSDF": magic, version, region table, FAT state 0 = stock's volume, CRC-32; written
-once). Nothing below `0x700000` (stock's FAT) and nothing above `0x711000` is ever written
+once). Nothing below `0x700000` (stock's FAT) and nothing above the screenshot slots (`0x7E4000`) is ever written
 (`src/dataflash_policy.c`). It is the same append-only log as before (`src/settings_log.c`, hardware-free), now over
 N units: each record is magic, sequence, version, length, the payload and a CRC-32, and the valid record with the
 highest sequence wins. Records go to the unit of the newest one (a record crossing a 256-byte page is two programs;
@@ -648,11 +652,11 @@ next unit right after the write that fills the current one and returns at once; 
 erasing answers `SLOG_BUSY` and `settings_poll` tries again at its next pass, so the main loop never waits for a
 sector erase; power-off and Restore defaults use the blocking `slog_write`). The ring is its own wear leveling:
 a sector erases once per 28 saves, no unit is ever erased right after use. The boot scan reads the first 12 bytes of
-every unit and walks only the two with the highest first sequence (about 5 ms at 15 MHz). A record is numbered past
+every unit and walks only the two with the highest first sequence (about 5 ms at 15 MHz, half that at 30). A record is numbered past
 every header the scan saw, torn ones too, or it could tie with an older unit's first record and fall out of those two.
 
 *The data flash driver* (`src/dataflash.c`, hardware-free over `struct df_bus`; `src/spi_hw.c` is SPI0 as master,
-mode 0, PCLK2/8 = 15 MHz with the clock tree the bootloader leaves, software NSS, polled): the commands it ever sends
+mode 0, PCLK2/4 = 30 MHz with the clock tree the bootloader leaves (the datasheet allows 80 MHz for read, 104 MHz for the rest; `DATAFLASH_SCK_DIV=8` gives the earlier 15 MHz; signal integrity of PA5-PA7 at 30 MHz is a guess until checked), software NSS, polled): the commands it ever sends
 are `9F`, `05`, `35`, `03`, `06` + `02`, `06` + `20`. Busy is read from the status register, never waited out by a
 fixed delay; every wait feeds the watchdog and is bounded (program 20 ms, sector erase 2 s, against the datasheet's
 4 ms and 800 ms), and the program is read back. `df_open` accepts the chip only as JEDEC `C8 40 17`, reads both
@@ -701,6 +705,65 @@ are kept). An append to the ring takes the scan (a few ms of SPI with interrupts
 off, low battery) writes a pending change first. The log shows each write and its time (`settings: saved to data
 flash, ... us`). The flash ranges each image may write are in `src/flash_policy.c` and `src/dataflash_policy.c`
 ([loader-and-updates.md](loader-and-updates.md)).
+
+## Screenshots
+
+*What `:DEBug:SCReen?` reads (checked in `debug_scpi.c`, 2026-11-30).* Not the MCU's frame buffer: the composed screen, read back from the FPGA
+(regs `A0`-`A5`, 40 blocks of 1,920 RGB565 pixels), so it holds the MCU layer (the frame sent through the LCD data register, pixel value 0 transparent)
+merged by the FPGA with its own layer: the graticule, the traces and anything else it draws, coloured from the same palette registers. Black is
+the FPGA's background, white and the 13 UI colours (`C0`-`CC`) and `CD` (the grid) are the rest: 16 colours at most, *if* the FPGA draws only those
+(a guess until the first shots say `inexact=0`; any other colour is given the nearest of the 16 and counted).
+
+*The PNG.* `png_enc.c` (hardware-free; `tests/test_png_enc.c`, read back by `test_png_enc.py` with zlib: every chunk CRC, the Adler-32, the pixels):
+320x240, colour type 3, bit depth 4, `PLTE` of the 16 colours (black, white, `C0`-`CC`, `CD`; RGB565 widened as `screenpng.py` did), filter 0,
+one IDAT chunk per 6-row block (40; the length of a chunk is only known when its block is encoded), our own deflate: fixed Huffman codes, matches only of
+distance 1 (a run) and of 161 (the scanline above, its filter byte included), each row its own block and stored instead when that is smaller
+(noise). The previous scanline (161 bytes) is all the history. About 0.7 KB of code (`png_rows` 648 B, `tokens` 232 B in `-Os`), no zlib or miniz. Worst case
+(every row stored): 40,431 bytes, which a slot of 10 sectors holds with 270 bytes to spare (`PNG_FILE_MAX` 40,600, asserted in `shots.c`; 400 random
+images in the test stay under it). Sizes of the host build's preview screens (mock FPGA layer): scope 8.7 KB, menus 5.3-7.1 KB, meter 3.7-5.8 KB,
+generator 4.6-5.4 KB, loader and power box 2.1-4.5 KB; flat images 1.6 KB (the 40 chunks and 240 copies).
+
+*The job* (`scrpng.c`, hardware-free over `struct scrpng_hw`): `begin` (waits for the last DMA frame, `A5` = 1), 100 ms to settle, then one block a step:
+trigger, 1,920 reads of `A3` in chunks of 80 (160 bytes of stack) mapped to indices (exact match in the 16, a cache of the last pixel, else the
+nearest), 6 rows encoded, a piece of at most 1,280 bytes at the buffer's start (after a reserve the caller keeps, for `usb.c`'s unsent rest), `end` after the
+last. All state is the first 3,200 bytes of the record buffer (the piece, the palette, `struct png_enc`, the 960 bytes of indices) and 40 bytes of statics,
+so the record buffer must be free: `:DEBug:SCReen?` is refused during a save, and a save is refused (toast `Busy`) while a reply streams or Self calibration runs.
+
+*Save key* (`modes.c`, on every screen and state; `shots.c`, hardware-free over `dataflash.h` and `scrpng.h`, `tests/test_shots.c` on the fake chip and a fake
+read-back). Map of our region:
+
+| Range | Contents |
+|---|---|
+| `0x700000` | superblock (one sector) |
+| `0x701000`-`0x710FFF` | settings ring (16 sectors) |
+| `0x711000` | the test sector of `:DEBug:DFLASH:ETEST` |
+| `0x712000`-`0x7E3FFF` | 21 screenshot slots of 10 sectors (`0xA000` each, `DF_SHOT_*`) |
+| `0x7E4000`-`0x7FFFFF` | reserved, erased |
+
+A slot: page 0 is the 80-byte header, programmed last: magic `OSSH`, version 1, sequence number, uptime ms of the key press, screen name (8), the PNG's
+length and CRC-32, the count of inexact pixels, a CRC-32 of the header; the PNG follows from `+0x100` as it is made, a piece (one block) at a time, two pages a
+pass. A slot without a valid header is not a shot, so a power cut at any point leaves the old shots whole and the new slot invalid (sectors erased before the first
+page, the header the commit; the test cuts at 637 points with both tear models). The readable shots are the newest 20 by sequence; slots are used round-robin and the
+21st is always the one after the newest, erased ahead so that the next save has nothing to erase.
+
+*No tearing, no stall.* The picture is read from the FPGA, so the frame buffer is not involved; what must not change is the FPGA's copy: `shots_request()` runs in the
+key handler, before the same pass's draw, and from then `shots_busy()` keeps `modes_draw()` off (`main.c`) and the commands waiting (`usb_poll`, `uart_scpi_poll`: they
+use the record buffer; the power box and power-off abort the save, they draw). Each main-loop pass does one thing: a settle poll, one block (about 1,920 reads and 6 rows
+encoded), two pages of the file, a blank check of 2 KB, or an erase poll; the erase is never waited out (`df_erase_start`, `df_busy`), and a settings-ring erase running
+makes the save wait a pass instead of blocking on it. Settings writes wait while a save or the erase after it runs (`shots_active()`). Expected: the screen is held for the
+settle (100 ms) plus 40 blocks (the read-back is not timed on the scope: `:DEBug:SCReen?` took about 0.9 s over USB, mostly the transfer) plus the writes
+(a 5 KB file is 10 passes): about 0.3-0.6 s, and the longest pass a block's read-back (several ms). If the slot is not yet blank (boot, a failed erase, a save right
+after a save) the frame is held through the erase too, up to 0.3-0.5 s more.
+
+*Readers.* `:SAVe:SHOT:DATA? <n>` checks the file's CRC-32 (reads up to 40 KB, 11 ms at 30 MHz), then streams it raw in 3,840-byte blocks; a reader pins its slot (found by
+slot, not index): its erase and the save that needs it wait, a Clear is refused, and a reader that is silent for 60 s is dropped.
+
+**Hardware assumptions** (checks: `todo.md`, "Screenshot checks"): the composed read-back holds only the 16 colours (guess: `inexact` in `:SAVe:SHOT:STATus?` counts the
+rest); the FPGA keeps its picture still while `A5` = 1 and no frame is sent, running traces included (stock's own screenshot does the same); the read-back's 100 ms
+settle (copied from the old query) is enough and no more is needed; 1,920 reads of `A3` take a few ms (not timed); sector erase 15-31 ms (measured by the owner, up to
+800 ms by the datasheet); page program 0.5 ms typical, 4 ms at most (datasheet); SPI at 30 MHz: read 03h is allowed 80 MHz, every other command 104 MHz (GD25Q64E AC
+table 8.6) while the signal integrity of PA5-PA7 at 30 MHz is a guess (a bad read shows as a failed read-back or a JEDEC mismatch; `-DDATAFLASH_SCK_DIV=8` is the way
+back); a fixed-Huffman block per row with matches to the row above is a valid stream for every decoder (zlib reads the test files).
 
 ## UI toolkit
 

@@ -32,8 +32,9 @@ set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/
   src/meter.c src/scope.c src/gen.c src/scope_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/handoff.c
   src/powermgr.c src/settings.c src/settings_level.c src/flash.c
   src/flash_policy.c src/slots.c src/loader_update.c src/loader_mgr.c
-  src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c src/uart_baud.c src/uart_rx.c src/uart_dma.c
+  src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c src/uart_baud.c src/uart_rx.c src/uart_dma.c src/uart_flow.c
   src/dataflash.c src/dataflash_policy.c src/settings_import.c src/dflash_report.c src/dflash_etest.c  # the data flash's settings ring
+  src/shots.c src/shots_scpi.c src/scrpng.c src/png_enc.c  # the Save key's screenshots (PNG) in the data flash
   src/spi_hw.c  # SPI0 and its pins
   src/uart_link.c  # USART0's interrupt and pins
   src/fastmem.c src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/cal.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c
@@ -44,7 +45,10 @@ set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/
 # U15 command 05 (AC V as frequency) and PB0 as the charger input, both checked on the scope 2026-11-30
 # (docs/re/hds2102s-custom-firmware.md, bringup-notes.md section 9); OFF compiles them out
 option(METER_FREQ "Build with U15 command 05 (frequency on AC V)" ON)
+option(METER_NOTES "Show the meter's SETTLING, FAILED and MISMATCH notes (off: no use to the user)" OFF)
 option(BATTERY_PB0 "Build with PB0 read as the charger input" ON)
+# SPI0 (data flash) clock divider: 4 = 30 MHz (default), 8 = 15 MHz, the fallback (src/spi_hw.h)
+set(DATAFLASH_SCK_DIV 4 CACHE STRING "SPI0 prescaler of the data flash: 4 (30 MHz) or 8 (15 MHz)")
 # The frame goes to the FPGA by DMA (src/lcd_stream.c, docs/internals.md "Frame path"); OFF sends it by the CPU as before
 option(LCD_DMA "Stream the frame to the FPGA by DMA" ON)
 # Linker scripts are preprocessed with src/layout.h, the one place the flash addresses live
@@ -124,9 +128,16 @@ function(add_app name)
   if(LCD_DMA)
     target_compile_definitions(${name} PRIVATE LCD_DMA)
   endif()
+  target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=14)  # 12 on the loaders (their code is unchanged)
   target_compile_definitions(${name} PRIVATE GFX_FAST)  # ui/gfx.c's run-based text and its timing hook; the loaders keep the old code
+  if(NOT DATAFLASH_SCK_DIV EQUAL 4)
+    target_compile_definitions(${name} PRIVATE SPI_HW_PRESCALER=${DATAFLASH_SCK_DIV}U)
+  endif()
   if(NOT METER_FREQ)
     target_compile_definitions(${name} PRIVATE METER_FREQ_ENABLE=0)
+  endif()
+  if(METER_NOTES)
+    target_compile_definitions(${name} PRIVATE METER_NOTES=1)
   endif()
   if(NOT BATTERY_PB0)
     target_compile_definitions(${name} PRIVATE BATTERY_PB0_ENABLE=0)

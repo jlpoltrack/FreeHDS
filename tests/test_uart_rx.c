@@ -117,10 +117,14 @@ static void test_flags(void) {
     hw_write("g", 1);
     pass(true, true);
     CHECK(rx.st.bad_n == 2 && rx.st.over_n == 2);
-    // a flag with nothing to deliver is counted and no byte is blamed
+    // the same flag seen again with no byte stored since is the same event; no byte is blamed
     uint32_t before = errors_seen;
     pass(true, false);
-    CHECK(errors_seen == before && rx.st.bad_n == 3);
+    CHECK(errors_seen == before && rx.st.bad_n == 2);
+    // seen clear, then set with nothing to deliver: a new event whose byte went by earlier: a damaged CR carries it
+    pass(false, false);
+    pass(true, false);
+    CHECK(errors_seen == before + 1 && last_error && rx.st.bad_n == 3);
     // a wrap seen without the flag (read across the wrap): counted, delivered
     reset();
     hw_write("0123456789AB", 12);
@@ -182,6 +186,115 @@ static void test_stream(void) {
     CHECK(rx.st.over_n == 0);
 }
 
+
+// The USART's sticky flags and the DMA's reads of DATA, as the manual describes them (p. 457): a set flag is cleared by a
+// STAT0 read that saw it followed by a DATA read. The DMA reads DATA as each byte lands; our STAT0 read comes in the pass.
+static struct {
+    bool ferr, armed;
+} usart;
+
+static void hw_byte(char c, bool framing_error) {
+    if (framing_error) usart.ferr = true;  // set as the byte is received ...
+    hw_write(&c, 1);                       // ... and the DMA reads DATA at once
+    if (usart.armed) usart.ferr = false, usart.armed = false;
+}
+
+static bool read_stat0(void) {
+    if (usart.ferr) usart.armed = true;
+    return usart.ferr;
+}
+
+// One pass as uart_dma_poll does it: STAT0 first, then the count
+static uint32_t pass_usart(void) {
+    bool bad = read_stat0();
+    return pass(bad, false);
+}
+
+static void test_sticky_flag(void) {
+    memset(&usart, 0, sizeof usart);
+    reset();
+    for (int i = 0; i < 5; i++) pass_usart();
+    hw_byte('a', false);
+    pass_usart();
+    CHECK(rx.st.bad_n == 0);
+    // one damaged byte, then 1000 passes of an idle line: one event (it was 1000 before the fix)
+    hw_byte('b', true);
+    pass_usart();
+    CHECK(rx.st.bad_n == 1);
+    for (int i = 0; i < 1000; i++) pass_usart();
+    CHECK(rx.st.bad_n == 1);
+    // the next good byte completes the clear; a later damaged byte is a second event
+    hw_byte('c', false);
+    pass_usart();
+    CHECK(rx.st.bad_n == 1 && !usart.ferr);
+    hw_byte('d', true);
+    pass_usart();
+    pass_usart();
+    CHECK(rx.st.bad_n == 2);
+    // a damaged byte followed by good ones before the pass: the flag stays until the pass has read it, one event
+    memset(&usart, 0, sizeof usart);
+    reset();
+    hw_byte('x', true);
+    hw_byte('y', false);
+    hw_byte('z', false);
+    pass_usart();
+    CHECK(rx.st.bad_n == 1 && usart.ferr);  // the DMA's reads came before our STAT0 read
+    pass_usart();
+    CHECK(rx.st.bad_n == 1);
+    hw_byte('w', false);
+    pass_usart();
+    CHECK(rx.st.bad_n == 1 && !usart.ferr);
+    // damage seen during steady traffic: one event per damaged stretch, never one per pass
+    memset(&usart, 0, sizeof usart);
+    reset();
+    int events = 0;
+    for (int i = 0; i < 200; i++) {
+        bool bad = i % 40 == 17;
+        events += bad;
+        hw_byte('a', bad);
+        hw_byte('b', false);
+        pass_usart();
+        pass_usart();
+    }
+    CHECK(rx.st.bad_n == (uint32_t)events);
+}
+
+// XON and XOFF go to the flow handler, never to the sink, wherever they fall in the stream
+static unsigned ctl_on, ctl_off;
+static void ctl(uint8_t c, struct uart_stats *st) {
+    (void)st;
+    if (c == UART_XON) ctl_on++;
+    if (c == UART_XOFF) ctl_off++;
+}
+
+static void test_flow_bytes(void) {
+    reset();
+    rx.ctl = ctl;
+    ctl_on = ctl_off = 0;
+    hw_write("ab\x13" "cd\x11" "e", 7);
+    CHECK(pass(false, false) == 7);
+    CHECK(ngot == 5 && !strncmp(got, "abcde", 5) && ctl_on == 1 && ctl_off == 1);
+    // into the line receiver: a command split by flow bytes is one line
+    memset(&lr, 0, sizeof lr);
+    hw_write("*I\x13" "DN\x11" "?\n", 8);
+    uart_rx_poll(&rx, SIZE - dma.pos, dma.tc, false, false, to_lines);
+    CHECK(line_rx_peek(&lr) && !strcmp(line_rx_peek(&lr), "*IDN?"));
+    // no handler (the loader): dropped all the same
+    reset();
+    hw_write("\x13" "a\x11", 3);
+    CHECK(pass(false, false) == 3 && ngot == 1 && got[0] == 'a');
+    // a flow byte with a framing error is noise: not a flow event, and its line is dropped
+    reset();
+    rx.ctl = ctl;
+    ctl_on = ctl_off = 0;
+    memset(&lr, 0, sizeof lr);
+    hw_write("PUT\x13", 4);
+    uart_rx_poll(&rx, SIZE - dma.pos, false, true, false, to_lines);
+    hw_write("\n", 1);
+    uart_rx_poll(&rx, SIZE - dma.pos, false, false, false, to_lines);
+    CHECK(ctl_off == 0 && lr.lost == 1 && !line_rx_peek(&lr));
+}
+
 int main(void) {
     test_basic();
     test_wrap();
@@ -189,6 +302,8 @@ int main(void) {
     test_flags();
     test_lines();
     test_stream();
+    test_sticky_flag();
+    test_flow_bytes();
     printf("%s\n", fails ? "uart_rx: FAILED" : "uart_rx: OK");
     return fails != 0;
 }

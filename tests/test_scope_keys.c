@@ -71,6 +71,8 @@ enum { TB_5NS = 0, TB_500US = 15, TB_1MS = 16, TB_500S = 33, TB_1000S = 34 };
 
 static void test_boot_and_trigger(void) {
     scope_init();  // 1 ms, CH1 only, 480 mV, Auto
+    scope_set_probe(1, 1);  // the names and steps below are at 1X (the firmware's default is 10X)
+    scope_set_probe(2, 1);
     sk_init();
     CHECK(sk_focus() == SK_TRIG && sk_channel() == 1, "boots in Trigger, CH1");
     CHECK(!press(KEY_PLAY) && !press(KEY_BACK) && !press(KEY_F4) && !press(KEY_HOR), "other keys are not ours");

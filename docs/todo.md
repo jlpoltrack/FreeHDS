@@ -74,7 +74,7 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
     replaces the held one after a second; a drift of a few mV (inside 10 counts) does not; Back clears Min/Max/Avg; Play (tap) lets go;
     held again turns it off. Check `:DMM:HOLD:AUTO?` over USB and, in resistance, a resistor then the open leads. Judge whether 3 counts is steady enough on this
     meter's noise (`METER_AH_STABLE_COUNTS`) and 1 s long enough (`METER_AH_STABLE_MS`).
-17. **C1: settings in the data flash: done** (2026-11-30, on the scope): JEDEC C84017 at 15 MHz, the record came across
+17. **C1: settings in the data flash: done** (2026-11-30, on the scope; SPI clock since raised to 30 MHz, to be checked as above): JEDEC C84017 at 15 MHz, the record came across
     byte for byte (`ring=` and `internal=` equal), trims, MCU offset and unit tag unchanged, a change kept over a reboot,
     85 saves with no error (program about 0.1 ms). Left: H7 (a power cut during a save) is host-tested only.
 
@@ -111,10 +111,34 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
     second boot, then `oscupdate.py --ble build/app.bin` of the image already installed: about 12-14 s, 0 resent. Left: the
     loader's ring is 2 KB; a longer window needs thought about the line ring's three slots.
 
+## Screenshot checks (owner, over BLE or USB)
+
+PNG screenshots (`src/png_enc.c`, `scrpng.c`, `shots.c`; built 2026-11-30, host-tested only; the SPI clock is now 30 MHz). 1. Boot log
+`data flash: ready ... sck 30000000 Hz`, `oscm.py dflash`: `jedec=C84017`, `ring=` with the same CRC as before the update, then `oscm.py dflash-etest` `verify=ok`.
+2. `oscm.py shot` (and `--ble shot`): a PNG that opens, grid and trace in it; then `:SAVe:SHOT:STATus?` after a Save: `inexact=0`
+(the composed screen holds only the 16 colours: if it is above 0 say how many and look at the shot), `hold_ms` (expected 300-600) and `max_poll_us`
+(a block's read-back: the first timing of it), `png_bytes` (2-10 KB). 3. `oscm.py key 10` (Save) on each screen and in a menu: toast `Saved n/20`, `oscm.py shots`
+lists them, `oscm.py shots get all -o /tmp/s` gives PNGs equal to the screens, read twice they are byte-identical, and after a power cycle the list is the same.
+4. A scope running with a trace: the save does not break the acquisition (the trace is back after the freeze), and the key and a USB/BLE command sent during it
+are not lost. 5. 22 saves: the count stays 20 and the oldest is gone. 6. `oscm.py shots clear`, then `shots` shows 0. 7. A noise-like screen (the
+decode screen with a fast signal) still fits (the worst case is a 40 KB file, host-tested).
+
+21. **XON/XOFF flow control, bridge to scope, and the error counts** (built 2026-11-30, host-tested only: `uart_rx`, `uart_flow`, `uart_scpi`,
+    `flow_link` (needs Tools-Bench) ctests; loader V10, since `uart_rx.c` is the loader's too; the bridge's side and its hardware checks are
+    in Tools-Bench `hds25s/docs/bridge-ota.md` "Flow control"). Order: the scope first (main image, then loader V10 about 5 s after boot,
+    `oscm.py slots` shows 10 and 10 after a second boot), then the bridge (`c3update.py`). a. Over USB: `:SYSTem:UART:BAUD?` now has seven
+    fields (`460800,<rx>,<bad>,<over>,0,0,0`). b. Over BLE after both updates: `tools/baudtest.py`: 5/5 whole, the scope's last three fields
+    are the pause counters (pauses, longest ms, timeouts: **timeouts must be 0**), framing and overrun events 0 (or a handful, not
+    thousands: the counting fix assumes the DMA's read of `USART_DATA` completes the clear sequence of the manual; if the count
+    still grows with every poll while idle, it does not, and the flag has to be cleared another way). c. Assumptions to confirm
+    on the scope: the pause really stops the line within two bytes (`mdw`/a logic analyser on PA9 after an XOFF: no more than one
+    byte after the XOFF is seen in the DMA ring); the main loop passes during a screenshot stay under 30 ms (`status.loops`). d. Loader:
+    flow bytes sent to it are dropped, not run as part of a line (`oscupdate.py --ble` still 12-14 s, 0 resent).
+
 ## Open, without the owner (Gen Out on CH1, USB, SWD)
 
-- **Settings > System > Power key hold does nothing** (found by the key diagrams, 2026-11-30): the row edits a value, but
-  `scope_ui.c` always reports 10 (1.0 s) and `main.c` uses the fixed `POWER_OFF_MS`. Wire it (setting, saved) or remove the row.
+- **Screenshots in flash (built 2026-11-30, host-tested only): the checks are in the section above** ("Screenshot checks").
+- **Settings > System > Power key hold:** removed (it never did anything; power-off is the fixed 1 s, `POWER_OFF_MS`).
 
 - **I2C and SPI decode on hardware:** only host-tested. The generator gives one line, so wire a board with I2C/SPI on
   CH1/CH2, or check the two-channel record read with two generator signals.

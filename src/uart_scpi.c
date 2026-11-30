@@ -6,6 +6,7 @@
 #include "log.h"
 #include "scpi.h"
 #include "uart_baud.h"
+#include "uart_flow.h"
 
 #define REFILL_AT 192U  // a streamed reply gets its next piece when this much of the last is left (debug_scpi.c:
                         // 3840-byte blocks in a 4096-byte buffer), so the read is done before the ring runs dry
@@ -31,6 +32,7 @@ static struct {
     size_t (*more)(const uint8_t *rest, size_t rest_n, const uint8_t **next);
 } rep;
 static unsigned prefix_sent;
+static struct uart_flow flow;  // XOFF from the bridge: the TX interrupt sends nothing meanwhile
 
 static uint32_t room(void) { return UART_TX_RING - (head - tail); }
 
@@ -45,8 +47,11 @@ void uart_scpi_rx(char c, bool error) {
     if (c == '\n') rx_lines++;
 }
 
+void uart_scpi_flow_tick(uint32_t now_ms, struct uart_stats *st) { uart_flow_tick(&flow, st, now_ms); }
+void uart_scpi_flow_ctl(uint8_t c, struct uart_stats *st) { uart_flow_ctl(&flow, st, c); }
+
 bool uart_scpi_tx_pop(uint8_t *c) {
-    if (tail == head) return false;
+    if (flow.paused || tail == head) return false;  // false also stops the interrupt: the kick after a pause starts it again
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     *c = ring[tail & (UART_TX_RING - 1U)];
     tail = tail + 1U;
@@ -200,6 +205,7 @@ static bool is_loader_command(const char *line, size_t len) {
 }
 
 void uart_scpi_poll(bool buffer_free) {
+    if (uart_flow_take_resume(&flow) && head != tail) uart_scpi_kick();
     uint32_t lost = rx.lost;
     if (lost) {  // a line was dropped whole: the error queue says so
         rx.lost -= lost;

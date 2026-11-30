@@ -35,7 +35,6 @@ static const ui_num_t gen_freq = {1, 25000000, 0, 8, "Hz", true};  // the sine's
 static const ui_num_t gen_amp = {10, 5000, 3, 4, "Vpp", false};  // mV, at a High-Z load
 static const ui_num_t gen_offset = {-2500, 2500, 3, 4, "V", false};
 static const ui_num_t brightness = {1, 10, 0, 2, 0, false};
-static const ui_num_t powerkey = {5, 30, 1, 2, "s", false};  // tenths
 
 #define CHANNEL_ITEMS(n, base)                                                              \
     static const ui_item_t ch##n##_items[] = {                                              \
@@ -138,7 +137,6 @@ static const ui_item_t sys_items[] = {
     {"Brightness", UI_ITEM_NUMBER, UI_SYS_BRIGHTNESS, &brightness},
     {"Dim after", UI_ITEM_CHOICE, UI_SYS_DIM, dim},
     {"Auto off", UI_ITEM_CHOICE, UI_SYS_AUTOOFF, autooff},
-    {"Power key hold", UI_ITEM_NUMBER, UI_SYS_POWERKEY, &powerkey},
     {"Key beep", UI_ITEM_TOGGLE, UI_SYS_BEEP, 0},
     {"Restore defaults", UI_ITEM_ACTION, UI_SYS_DEFAULTS, 0},
     {"Self calibration", UI_ITEM_ACTION, UI_SYS_SELFCAL, 0},

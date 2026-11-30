@@ -6,7 +6,14 @@
 
 #define CS_PIN GPIO_PIN_4
 #define BUS_PINS (GPIO_PIN_5 | GPIO_PIN_7)
-#define SPIN_MAX 200000U  // polls of a flag before giving up (a byte takes 0.5 us)
+#define SPIN_MAX 200000U  // polls of a flag before giving up (a byte takes 0.3-0.5 us)
+#if SPI_HW_PRESCALER == 4U
+#define PSC SPI_CTL0_PSC_DIV4
+#elif SPI_HW_PRESCALER == 8U
+#define PSC SPI_CTL0_PSC_DIV8
+#else
+#error "SPI_HW_PRESCALER must be 4 or 8"
+#endif
 
 void spi_hw_init(void) {
     RCU_APB2EN |= RCU_APB2_PA | RCU_APB2_SPI0;
@@ -17,8 +24,8 @@ void spi_hw_init(void) {
     gpio_config(GPIOA, BUS_PINS, GPIO_AF_PP | GPIO_50MHZ);
     gpio_config(GPIOA, GPIO_PIN_6, GPIO_IN_FLOATING);
     SPI_CTL0(SPI0) = 0;
-    // Master, mode 0, MSB first, software NSS: 0x354 as tools/re/spi_xfer.S
-    SPI_CTL0(SPI0) = SPI_CTL0_MSTMOD | SPI_CTL0_PSC_DIV8 | SPI_CTL0_SWNSS | SPI_CTL0_SWNSSEN | SPI_CTL0_SPIEN;
+    // Master, mode 0, MSB first, software NSS (0x354 as tools/re/spi_xfer.S at /8)
+    SPI_CTL0(SPI0) = SPI_CTL0_MSTMOD | PSC | SPI_CTL0_SWNSS | SPI_CTL0_SWNSSEN | SPI_CTL0_SPIEN;
     (void)SPI_DATA(SPI0);  // drop a stale byte
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;  // the cycle counter behind us()
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;

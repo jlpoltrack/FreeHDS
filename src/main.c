@@ -6,6 +6,7 @@
 #include "battery.h"
 #include "board.h"
 #include "debug_scpi.h"
+#include "deepread.h"
 #include "dflash_etest.h"
 #include "handoff.h"
 #include "layout.h"
@@ -34,7 +35,10 @@
 #include "selfcal_hw.h"
 #include "selfcal_scpi.h"
 #include "settings.h"
+#include "shots.h"
+#include "shots_scpi.h"
 #include "tcmeter.h"
+#include "ui/gfx.h"
 #include "uart_scpi.h"
 #include "usb.h"
 
@@ -184,6 +188,7 @@ static void usb_start(void) {
     meter_scpi_register();
     debug_scpi_register(&status, sizeof status, &status.inject_key);  // :KEY, :DEBug:*
     selfcal_scpi_register();  // :SYSTem:TRIM:*
+    shots_scpi_register();    // :SAVe:SHOT:*
     SCPI_REGISTER(loader_cmd);
     loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
 #ifdef MIGRATE_FROM_V1
@@ -229,6 +234,7 @@ static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint
 static void power_off(const char *why, const char *title) {
     log_printf("power off: %s", why);  // only read if a poll lands before the rail drops
     selfcal_cancel();  // else the settings written below would be its temporary ones
+    shots_abort();     // the last frame is drawn over the one a save holds
     power_ui_final(title);
     settings_flush();
     board_power_off();
@@ -274,6 +280,7 @@ int main(void) {
     usb_start();
     // Stored settings over the modules' boot state (the defaults), the meter's function before modes_init
     enum app_mode boot = settings_init(BOOT_MODE);
+    shots_init(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, GFX_PALETTE_CD);  // after the settings opened the data flash
     modes_init(boot, VERSION);  // after usb_start: the screen shows the USB state
     powermgr_init(board_millis());
     status.mode = modes_current();
@@ -287,9 +294,9 @@ int main(void) {
         lcd_poll();  // ends a frame's DMA transfer as soon as it is done
         // One of the two links at a time owns the record buffer: a USART0 reply holds USB off (a screenshot over
         // BLE takes 20 s), and a line from USART0 waits for the USB reply in progress.
-        if (!uart_scpi_busy()) usb_poll();
+        if (!uart_scpi_busy() && !shots_busy()) usb_poll();  // a save works in the record buffer: no command meanwhile
         uart_link_poll();  // what the DMA has received from the bridge
-        uart_scpi_poll(!usb_tx_busy());
+        uart_scpi_poll(!usb_tx_busy() && !shots_busy());
         if (uart_scpi_take_loader_request()) {  // over USART0 (BLE): the loader listens there too
             if (loader_mgr_ready()) uart_loader_requested = true;
             else log_printf("no loader installed: :SYSTem:LOADer ignored");
@@ -318,9 +325,14 @@ int main(void) {
             key_event(&kev, &kev_ev, code, now);
         }
 
-        // Shown screen, on change, <= 10 Hz; not under the power box, a screenshot or a USART0 reply (a frame
-        // would gap the bytes the bridge waits for)
-        if (!power_ui_shown() && !debug_screen_busy() && !uart_scpi_busy() && modes_draw(now)) status.frames++;
+        // The Save key's write holds the frame (shots.c): drawn again when it is done, with its toast
+        shots_poll(now);
+        char shot_msg[24];
+        if (shots_take_message(shot_msg, sizeof shot_msg)) modes_toast(shot_msg, now);
+
+        // Shown screen, on change, <= 10 Hz; not under the power box, a screenshot, a save or a USART0 reply (a
+        // frame would gap the bytes the bridge waits for)
+        if (!power_ui_shown() && !debug_screen_busy() && !uart_scpi_busy() && !shots_busy() && modes_draw(now)) status.frames++;
         enum app_mode m = modes_current();
         if (status.mode != m) {  // by key or :MODe
             status.mode = m;
@@ -341,6 +353,7 @@ int main(void) {
         // The key that switched the scope on may still be down: arm power-off only after a release.
         bool key = board_power_key();
         if (!key) power_armed = 1;
+        if (key && power_armed && shots_busy()) shots_abort();  // the power box draws into the frame
         if (key && power_armed) powermgr_activity(now);
         if (power_ui_poll(key && power_armed, now, POWER_OFF_MS)) power_off("power key", "Powering off");
 
@@ -353,7 +366,8 @@ int main(void) {
         // A flash write stalls the CPU (an erase up to 800 ms): not while a key is down, a reply goes out
         // or the power box is up
         bool quiet = code == KEYS_IDLE && !key && !usb_tx_busy() && !uart_scpi_busy() && !power_ui_shown() && !loader_requested &&
-                     !uart_loader_requested && !selfcal_active();  // its temporary settings are never stored
+                     !uart_loader_requested && !selfcal_active() &&  // its temporary settings are never stored
+                     !shots_active();  // the data flash is busy with a save or an erase
         settings_poll(now, quiet);
         dflash_etest_poll();  // :DEBug:DFLASH:ETEST: a polled erase soak, a small step a pass
 #ifdef MIGRATE_FROM_V1

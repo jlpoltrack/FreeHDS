@@ -154,6 +154,7 @@ typedef enum {
 #define SPI_STAT(s) REG32((s) + 0x08U)
 #define SPI_DATA(s) REG32((s) + 0x0CU)
 #define SPI_CTL0_MSTMOD (1U << 2)
+#define SPI_CTL0_PSC_DIV4 (1U << 3)  // PSC[2:0] = 1: PCLK/4
 #define SPI_CTL0_PSC_DIV8 (2U << 3)  // PSC[2:0] = 2: PCLK/8
 #define SPI_CTL0_SPIEN (1U << 6)
 #define SPI_CTL0_SWNSS (1U << 8)

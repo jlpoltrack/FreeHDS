@@ -38,8 +38,8 @@ bool ub_line(const struct uart_stats *u, const char *line, size_t len, char *rep
         !scpi_mnemonic_match("BAUD", 4, q, (size_t)(hend - q)))
         return false;
     while (p < end && blank(*p)) p++;
-    if (p != end || cap < 48) return false;  // no parameters
-    const uint32_t v[] = {UART_LINK_BAUD, u->rx_n, u->bad_n, u->over_n};
+    if (p != end || cap < 96) return false;  // no parameters
+    const uint32_t v[] = {UART_LINK_BAUD, u->rx_n, u->bad_n, u->over_n, u->pauses, u->pause_ms_max, u->pause_timeouts};
     char *o = reply;
     for (size_t i = 0; i < sizeof v / sizeof v[0]; i++) {
         if (i) *o++ = ',';

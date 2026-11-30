@@ -17,11 +17,12 @@
 static inline uint32_t ub_div(uint32_t clk, uint32_t baud) { return (clk + baud / 2U) / baud; }
 
 struct uart_stats {
-    uint32_t rx_n, bad_n, over_n;  // bytes, framing or noise flags seen, overrun flags seen or ring laps suspected
+    uint32_t rx_n, bad_n, over_n;  // bytes, framing or noise events seen, overrun events seen or ring laps suspected
+    uint32_t pauses, pause_ms_max, pause_timeouts;  // XOFF pauses of our TX (uart_flow.c): started, the longest in ms, ended by timeout
 };
 
-// Main loop (uart_rx.c): n bytes taken from the DMA ring; bad = a framing or noise flag was seen, over = an overrun flag, or
-// the ring was suspected of lapping
+// Main loop (uart_rx.c): n bytes taken from the DMA ring; bad = a framing or noise event was seen, over = an overrun event, or
+// the ring was suspected of lapping (one event is counted once, however many passes see its sticky flag: uart_rx.c)
 static inline void ub_add(struct uart_stats *u, uint32_t n, bool bad, bool over) {
     u->rx_n += n;
     if (bad) u->bad_n++;
@@ -29,7 +30,7 @@ static inline void ub_add(struct uart_stats *u, uint32_t n, bool bad, bool over)
 }
 
 // A command line from the main loop: true if it was ours (the reply, without line end, is in reply). Over USART0 only:
-//   :SYSTem:UART:BAUD?   ->  <rate>,<bytes received>,<framing or noise errors>,<overruns>
+//   :SYSTem:UART:BAUD?   ->  <rate>,<bytes received>,<framing or noise errors>,<overruns>,<pauses>,<longest pause ms>,<pause timeouts>
 bool ub_line(const struct uart_stats *u, const char *line, size_t len, char *reply, size_t cap);
 
 #endif

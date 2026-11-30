@@ -51,7 +51,8 @@ struct settings {
     struct ilv_cal ilv;      // this unit's interleave trims: kept over Restore defaults; a 48-byte record reads as zero
     struct tcmeter_cfg tc;   // thermocouple mode (zero = defaults); its MCU offset is this unit's, kept like `ilv`
     uint8_t trend_span;      // the meter's trend span, meterfmt.h METER_SPAN_*; a 120-byte record gets the default
-    uint8_t spare[7];        // pads the block (8-byte alignment), zero
+    uint8_t probe[2];        // CH1, CH2: 1 + index of 1X, 10X, 100X, 1000X; 0 (older records) is the default, 10X
+    uint8_t spare[5];        // pads the block (8-byte alignment), zero
 };
 #define SETTINGS_V1_LEN 48U   // the record before `ilv`: same VERSION, same first 48 bytes
 #define SETTINGS_V1B_LEN 112U // the record before `tc`: the same first 112 bytes
@@ -83,6 +84,8 @@ static const struct slog_flash fl_int = {.mem = (const uint8_t *)V1_SETTINGS_BAS
 static const struct slog_flash *fl = FL_INT;  // the log in use: the data flash's ring (NULL: nothing is kept)
 static struct settings_store store;
 
+static unsigned probe_idx(unsigned factor) { return factor >= 1000 ? 3 : factor >= 100 ? 2 : factor >= 10 ? 1 : 0; }
+
 static void collect(struct settings *s) {
     struct scope_info si;
     struct scope_channel c1, c2;
@@ -101,7 +104,7 @@ static void collect(struct settings *s) {
     s->trig_falling = t.falling;
     s->trig_sweep = (uint8_t)t.sweep;
     s->trig_ac = t.ac;
-    struct scope_channel src;  // the source's V/div at the tip (the probe itself is not kept)
+    struct scope_channel src;  // the source's V/div at the tip (the probe is kept apart, `probe[]`)
     scope_channel(t.source, &src);
     s->trig_mv = settings_level_pack(t.level_uv, (long)scope_range_mv(src.range) * src.probe);
     s->hoff = scope_hoff_setting();
@@ -124,6 +127,8 @@ static void collect(struct settings *s) {
     s->ilv = *scope_ilv();
     s->tc = *tcmeter_cfg();
     s->trend_span = meter_ui_trend_span();
+    s->probe[0] = (uint8_t)(1 + probe_idx(c1.probe));
+    s->probe[1] = (uint8_t)(1 + probe_idx(c2.probe));
 }
 
 // The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
@@ -163,6 +168,13 @@ static void apply(const struct settings *s) {
     struct scope_info si;
     struct scope_channel c;
     struct scope_trigger t;
+    for (int ch = 1; ch <= 2; ch++) {  // first: the trigger level below is read at the probe's tip
+        static const uint16_t factor[4] = {1, 10, 100, 1000};
+        unsigned code = s->probe[ch - 1];
+        unsigned f = code >= 1 && code <= 4 ? factor[code - 1] : SCOPE_PROBE_DEFAULT;
+        scope_channel(ch, &c);
+        if (f != c.probe) scope_set_probe(ch, (int)f);
+    }
     scope_channel(2, &c);
     if (s->ch2_on != c.on) scope_set_display(2, s->ch2_on);
     scope_channel(1, &c);

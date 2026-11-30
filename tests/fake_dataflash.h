@@ -14,6 +14,9 @@
 
 #include "dataflash.h"
 
+#ifndef FD_BYTE_NS
+#define FD_BYTE_NS 533
+#endif
 #define FD_SIZE 0x800000U
 #define FD_STOCK_END 0x16F000U  // stock's FAT volume is non-blank up to here, as in the backup
 
@@ -33,7 +36,7 @@ static struct {
     long corrupt_prog;            // the Nth program (1-based) gets one bit flipped after it: a chip that lies; 0 none
     // what happened
     unsigned long steps, progs, erases;
-    unsigned violations, feeds, polls, stray, low_touched;
+    unsigned violations, feeds, polls, stray, low_touched, shot_touched;
     unsigned erase_count[FD_SIZE / DF_SECTOR];  // finished erases per sector
     bool cmd_seen[256];
     // the command in progress
@@ -61,6 +64,7 @@ static inline void fd_restore(uint32_t sector) {
 static inline void fd_mark(uint32_t a) {
     fd_dirty[a / DF_SECTOR] = 1;
     if (a < DF_RAW_BASE) fd.low_touched++;
+    else if (a >= DF_SHOT_BASE && a < DF_SHOT_END) fd.shot_touched++;
     else if (a >= DF_TEST_END) fd.stray++;
 }
 
@@ -193,7 +197,7 @@ static inline void fd_select(bool on) {
 }
 
 static inline uint8_t fd_xfer(uint8_t out) {
-    fd.now_ns += 533;  // 8 bits at 15 MHz
+    fd.now_ns += FD_BYTE_NS;  // 8 bits at 15 MHz (533), or 267 at the 30 MHz of spi_hw.h
     int n = fd.nbytes++;
     if (fd.cut) return 0x00;
     if (n == 0) {
@@ -251,7 +255,9 @@ static inline bool fd_only_known_commands(void) {
     return true;
 }
 
-// Nothing outside the superblock, the ring and the one test sector was written, stock's volume included
-static inline bool fd_clean(void) { return fd.violations == 0 && fd.stray == 0 && fd.low_touched == 0 && fd_only_known_commands(); }
+// Nothing outside the superblock, the ring, the one test sector and the screenshot slots was written, stock's volume included
+static inline bool fd_clean_shots(void) { return fd.violations == 0 && fd.stray == 0 && fd.low_touched == 0 && fd_only_known_commands(); }
+// The same, and the screenshot slots untouched (every test but the screenshots' own)
+static inline bool fd_clean(void) { return fd_clean_shots() && fd.shot_touched == 0; }
 
 #endif

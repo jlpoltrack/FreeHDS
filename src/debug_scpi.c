@@ -15,7 +15,10 @@
 #include "meterfmt.h"
 #include "scope.h"
 #include "scpi.h"
+#include "scrpng.h"
 #include "settings.h"
+#include "shots.h"
+#include "ui/gfx.h"
 
 // Replies are built in the start of the record buffer; the meter's trend may occupy its end (modes.c).
 #define BUF_CAP DEEP_REPLY_CAP
@@ -99,84 +102,78 @@ static int q_log(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// --- :DEBug:SCReen?: the composed screen, 320x240 RGB565 little-endian, rows top first -------------------------
-// FPGA read-back as stock's screenshot (fpga-registers.md): A5 = 1, then per block of 6 rows the pixel address
-// into A1/A2, A0 = 1, wait for A4, 1920 reads of A3. One block per USB refill, read in main context.
+// --- :DEBug:SCReen?: the composed screen as a PNG (scrpng.c), raw: it ends at its IEND chunk ------------------------
+// FPGA read-back as stock's screenshot (fpga-registers.md): A5 = 1, then per block of 6 rows the pixel address into A1/A2,
+// A0 = 1, wait for A4, 1920 reads of A3, here handed to the PNG writer; one block per USB refill, read in main context.
+// The same read-back serves the Save key (shots.c).
 
-#define SHOT_PIXELS (320U * 240U)
 #define SHOT_BLOCK 1920U
-#define SHOT_BLOCKS (SHOT_PIXELS / SHOT_BLOCK)
-_Static_assert(SHOT_BLOCK * 2U + 64U <= BUF_CAP, "a block plus a packet's rest must fit");
 
-static unsigned shot_next = SHOT_BLOCKS;  // next block to read; SHOT_BLOCKS once all are read
-static uint32_t shot_timeouts, shot_nodrop;
+bool debug_screen_busy(void) { return scrpng_active(); }
 
-bool debug_screen_busy(void) { return shot_next < SHOT_BLOCKS; }
-
-static void shot_end(void) {
-    fpga_write(0xA5, 0);
-    shot_next = SHOT_BLOCKS;
+static void sc_begin(void) {
+    lcd_flush_wait();  // the last frame by DMA is in the FPGA before it is read back
+    fpga_write(0xA5, 1);
 }
 
-static void shot_read(uint8_t *dst, unsigned block) {
+// A4 still shows the previous block for a moment: polled at once, the old pixels came back (2026-11-30)
+static bool sc_trigger(unsigned block) {
     uint32_t addr = block * SHOT_BLOCK, t0 = board_millis();
     fpga_write(0xA1, (uint16_t)addr);
     fpga_write(0xA2, (uint16_t)(addr >> 16));
     fpga_write(0xA0, 1);
-    // A4 still shows the previous block for a moment: polled at once, the old pixels came back (2026-11-30)
-    unsigned i = 0;
-    while (fpga_read(0xA4) != 0 && ++i < 5000U) {
+    for (unsigned i = 0; fpga_read(0xA4) != 0 && ++i < 5000U;) {
     }
-    if (i == 5000U) shot_nodrop++;
     while (fpga_read(0xA4) == 0) {
-        if (board_millis() - t0 > 50U) {  // keep the length: the host counts on SHOT_PIXELS values
-            shot_timeouts++;
-            memset(dst, 0, SHOT_BLOCK * 2U);
-            return;
-        }
+        if (board_millis() - t0 > 50U) return false;
     }
-    for (unsigned i = 0; i < SHOT_BLOCK; i++) {
-        uint16_t p = fpga_read(0xA3);
-        dst[2 * i] = (uint8_t)p;
-        dst[2 * i + 1] = (uint8_t)(p >> 8);
-    }
+    return true;
 }
 
-static size_t shot_more(const uint8_t *rest, size_t rest_n, const uint8_t **next) {
+static void sc_pixels(uint16_t *px, unsigned n) {
+    for (unsigned i = 0; i < n; i++) px[i] = fpga_read(0xA3);
+}
+
+static void sc_end(void) { fpga_write(0xA5, 0); }
+
+const struct scrpng_hw debug_screen_hw = {sc_begin, sc_trigger, sc_pixels, sc_end};
+
+static size_t screen_more(const uint8_t *rest, size_t rest_n, const uint8_t **next) {
     if (!next) {  // the reply was dropped
-        shot_end();
+        scrpng_stop();
         return 0;
     }
-    if (shot_next >= SHOT_BLOCKS) return rest_n;
-    uint8_t *b = (uint8_t *)deep_buffer();
+    if (!scrpng_active()) return rest_n;
+    uint8_t *b = (uint8_t *)deep_buffer(), *p;
+    size_t n;
     if (rest_n) memmove(b, rest, rest_n);
-    shot_read(b + rest_n, shot_next++);
-    if (shot_next == SHOT_BLOCKS) {
-        shot_end();
-        log_printf("screenshot: %lu blocks timed out, %lu without A4 dropping", shot_timeouts, shot_nodrop);
+    enum scrpng_r r = scrpng_step(board_millis(), rest_n, &p, &n);
+    if (r != SCRPNG_PIECE && r != SCRPNG_LAST) {  // the FPGA did not answer in time: the file ends short
+        scrpng_stop();
+        return rest_n;
     }
     *next = b;
-    return rest_n + SHOT_BLOCK * 2U;
+    return rest_n + n;
 }
 
 static int q_screen(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
-    shot_timeouts = shot_nodrop = 0;
-    lcd_flush_wait();  // the last frame by DMA is in the FPGA before it is read back
-    fpga_write(0xA5, 1);
-    uint32_t t0 = board_millis();
-    while (board_millis() - t0 < 100U) {
+    if (shots_busy() || scrpng_active()) return SCPI_ERR_EXEC;  // a save or another read-back owns the record buffer
+    scrpng_start(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, GFX_PALETTE_CD, board_millis());
+    uint8_t *p;
+    size_t n;
+    enum scrpng_r r;
+    while ((r = scrpng_step(board_millis(), 0, &p, &n)) == SCRPNG_WAIT) board_watchdog_feed();  // the settle time, 100 ms
+    if (r != SCRPNG_PIECE && r != SCRPNG_LAST) {
+        scrpng_stop();
+        return SCPI_ERR_EXEC;
     }
-    uint8_t *b = (uint8_t *)deep_buffer();
-    shot_next = 0;
-    shot_read(b, shot_next++);
-    scpi_out_str(out, "#6153600");  // SHOT_PIXELS * 2
-    out->ext = b;
-    out->ext_len = SHOT_BLOCK * 2U;
-    out->more = shot_more;
+    out->raw = true;
+    out->ext = p;
+    out->ext_len = n;
+    if (r == SCRPNG_PIECE) out->more = screen_more;
     return SCPI_OK;
 }
-_Static_assert(SHOT_PIXELS * 2U == 153600U, "the block header above");
 
 // --- :DEBug:FPGA <reg>,<value> and :DEBug:FPGA? <reg> --------------------------------------------------------
 // Reads any register. Writes refuse those that can hurt the unit or upset our own state:

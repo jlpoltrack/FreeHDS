@@ -564,7 +564,7 @@ static void test_menu(void) {
     ui_menu_open(&m, &ui_settings_menu, &ops);
     ui_menu_key(&m, KEY_UP);
     ui_menu_key(&m, KEY_RIGHT);
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 4; i++) {
         ui_menu_key(&m, KEY_DOWN);
     }
     CHECK(ui_menu_key(&m, KEY_RIGHT) == UI_MENU_CHANGED && actions == 1);
