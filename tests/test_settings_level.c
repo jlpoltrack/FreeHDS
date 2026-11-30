@@ -36,8 +36,8 @@ static long tip_vdiv(void) {
 
 int main(void) {
     scope_init();
-    static const int probes[] = {1, 10, 100};
-    for (unsigned pi = 0; pi < 3; pi++) {
+    static const int probes[] = {1, 10, 100, 1000};
+    for (unsigned pi = 0; pi < 4; pi++) {
         scope_set_probe(1, probes[pi]);
         for (int r = 0; r < 10; r++) {
             scope_set_range_ch(1, r);
@@ -62,6 +62,16 @@ int main(void) {
     CHECK(t.level_mv > 32767 || t.level_uv > 2000000000LL, "4 kV at the tip: %lld uV", (long long)t.level_uv);
     int16_t v = settings_level_pack(t.level_uv, tip_vdiv());
     CHECK(settings_level_valid(v) && settings_level_unpack(v, tip_vdiv()) == t.level_uv, "4 kV round trip (%d)", v);
+    // 1000X: 10 V/div is 10 kV/div, the level 4 div = 40 kV at the tip (4e10 uV, past 32 bits)
+    scope_set_probe(1, 1000);
+    scope_set_trigger_uv(40000000000LL);
+    scope_trigger(&t);
+    CHECK(t.level_uv == 40000000000LL && t.level_mv == 40000000, "40 kV at the tip: %lld uV", (long long)t.level_uv);
+    v = settings_level_pack(t.level_uv, tip_vdiv());
+    CHECK(settings_level_valid(v) && settings_level_unpack(v, tip_vdiv()) == t.level_uv, "40 kV round trip (%d)", v);
+    scope_set_trigger_uv(-50000000000LL);  // past the screen: clamped to -4 div
+    scope_trigger(&t);
+    CHECK(t.level_uv == -40000000000LL, "clamped to -40 kV: %lld", (long long)t.level_uv);
     // Older records: whole mV, within +-10 V
     CHECK(settings_level_valid(480) && settings_level_valid(-10000) && settings_level_valid(10000), "old values valid");
     CHECK(!settings_level_valid(10001) && !settings_level_valid(-10001) && !settings_level_valid(SL_ZERO + 101) &&

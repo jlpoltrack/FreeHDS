@@ -38,6 +38,9 @@ enum meter_base meterfmt_func_base(enum meter_func f) {
     return f < METER_FUNC_COUNT ? (enum meter_base)funcs[f].base : BASE_V;
 }
 bool meterfmt_is_current(enum meter_func f) { return f >= METER_DCA && f <= METER_ACMA; }
+const char *meterfmt_jack(enum meter_func f) {
+    return f == METER_DCA || f == METER_ACA ? "A jack" : f == METER_DCMA || f == METER_ACMA ? "mA jack" : 0;
+}
 bool meterfmt_is_volts(enum meter_func f) { return f <= METER_ACMV; }
 bool meterfmt_is_ac(enum meter_func f) {
     return f == METER_ACV || f == METER_ACMV || f == METER_ACA || f == METER_ACMA || f == METER_FREQ;
@@ -258,6 +261,12 @@ void meterfmt_session_reset(struct meter_session *s, enum meter_func f) {
     s->func = f;
 }
 
+void meterfmt_session_restart(struct meter_session *s, enum meter_func f) {
+    bool auto_on = s->autohold;  // a mode, like AUTO range: it stays over a change of function
+    meterfmt_session_reset(s, f);
+    s->autohold = auto_on;
+}
+
 void meterfmt_session_clear_stats(struct meter_session *s) {
     s->n = 0;
     s->min = s->max = s->sum = 0;
@@ -276,7 +285,7 @@ static void show(struct meter_session *s) {
 
 void meterfmt_session_feed(struct meter_session *s, const struct meter_decoded *d) {
     if (d->func == METER_FUNC_COUNT) return;
-    if (d->func != s->func) meterfmt_session_reset(s, d->func);
+    if (d->func != s->func) meterfmt_session_restart(s, d->func);
     if (s->hold || !d->valid) return;
     s->last = *d;
     s->have = true;
@@ -291,6 +300,58 @@ void meterfmt_session_feed(struct meter_session *s, const struct meter_decoded *
 }
 
 void meterfmt_session_hold(struct meter_session *s, bool on) { s->hold = on; }
+
+void meterfmt_session_autohold(struct meter_session *s, bool on) {
+    s->autohold = on;
+    s->held = s->ah_cand = false;
+    if (on) s->hold = false;
+}
+
+void meterfmt_session_autohold_release(struct meter_session *s) { s->held = s->ah_cand = false; }
+
+static double dabs(double v) { return v < 0 ? -v : v; }
+
+static void count_in(struct meter_session *s) {
+    if (!s->n || s->shown < s->min) s->min = s->shown;
+    if (!s->n || s->shown > s->max) s->max = s->shown;
+    s->sum += s->shown;
+    s->n++;
+}
+
+bool meterfmt_session_feed_auto(struct meter_session *s, const struct meter_decoded *d, uint32_t now) {
+    if (d->func == METER_FUNC_COUNT) return false;
+    if (d->func != s->func) meterfmt_session_restart(s, d->func);
+    if (s->hold || !d->valid) return false;
+    if (!s->held) {  // the display follows the live reading, the statistics only what is held
+        s->last = *d;
+        s->have = true;
+        s->ol = d->ol;
+        s->raw_value = d->value;
+        show(s);
+    }
+    if (d->ol) {
+        s->ah_cand = false;
+        return false;
+    }
+    double count = d->scale / pow10i(d->decimals);  // base units in one display count
+    if (!s->ah_cand || dabs(d->value - s->ah_anchor) > METER_AH_STABLE_COUNTS * count) {
+        s->ah_cand = true;
+        s->ah_anchor = d->value;
+        s->ah_since = now;
+        return false;
+    }
+    if (now - s->ah_since < METER_AH_STABLE_MS || dabs(s->ah_anchor) <= METER_AH_ZERO_COUNTS * count) return false;
+    if (s->held && dabs(s->ah_anchor - s->ah_held) <= METER_AH_BAND_COUNTS * count) return false;
+    s->held = true;
+    s->ah_held = s->ah_anchor;
+    s->last = *d;
+    s->have = true;
+    s->ol = false;
+    s->raw_value = d->value;
+    show(s);
+    count_in(s);
+    return true;
+}
 
 bool meterfmt_session_rel(struct meter_session *s, bool on) {
     if (on && (!s->have || s->ol)) return false;
@@ -309,19 +370,77 @@ double meterfmt_session_meas(const struct meter_session *s) {
     return (b == BASE_V && s->func != METER_DIODE) || b == BASE_A || b == BASE_C ? 9.9e37 : 0;
 }
 
+void meterfmt_rangewatch_reset(struct meter_rangewatch *w) { w->have = false; w->skip = 0; }
+
+bool meterfmt_rangewatch(struct meter_rangewatch *w, const struct meter_decoded *d) {
+    bool changed = w->have && (d->range != w->range || (!d->ol && !w->ol && d->decimals != w->decimals));
+    w->have = true;
+    w->range = d->range;
+    w->decimals = d->decimals;
+    w->ol = d->ol;
+    if (changed) w->skip = METER_JUMP_SKIP;
+    if (!w->skip) return false;
+    w->skip--;
+    return true;
+}
+
 // --- trend -----------------------------------------------------------------------------------------------
+
+uint32_t meterfmt_span_column_ms(unsigned span) {
+    static const uint16_t ms[METER_SPANS] = {42, 250, 2500, 15000};
+    return ms[span < METER_SPANS ? span : METER_SPAN_DEFAULT];
+}
+
+const char *meterfmt_span_name(unsigned span) {
+    static const char *const names[METER_SPANS] = {"10 s", "1 min", "10 min", "1 h"};
+    return names[span < METER_SPANS ? span : METER_SPAN_DEFAULT];
+}
+
+bool meterfmt_span_valid(const void *block) { return *(const uint8_t *)block < METER_SPANS; }
 
 void meterfmt_trend_reset(struct meter_trend *t) {
     t->first = t->n = 0;
+    t->started = t->onum = t->oov = t->ogap = false;
     t->seq++;
 }
 
-void meterfmt_trend_push(struct meter_trend *t, float v) {
+void meterfmt_trend_push(struct meter_trend *t, float lo, float hi) {
+    unsigned i;
     if (t->n < METER_TREND_N) {
-        t->v[(t->first + t->n++) % METER_TREND_N] = v;
+        i = (t->first + t->n++) % METER_TREND_N;
     } else {
-        t->v[t->first] = v;  // overwrite the oldest
+        i = t->first;  // overwrite the oldest
         t->first = (uint16_t)((t->first + 1) % METER_TREND_N);
     }
+    t->lo[i] = lo;
+    t->hi[i] = hi;
     t->seq++;
+}
+
+static void close_column(struct meter_trend *t) {
+    if (t->onum) meterfmt_trend_push(t, t->olo, t->ohi);
+    else if (t->oov) meterfmt_trend_push(t, __builtin_inff(), __builtin_inff());
+    else if (t->ogap) meterfmt_trend_push(t, __builtin_nanf(""), __builtin_nanf(""));
+    t->onum = t->oov = t->ogap = false;
+}
+
+void meterfmt_trend_step(struct meter_trend *t, uint32_t now, uint32_t col_ms, float v) {
+    if (!t->started) {
+        t->started = true;
+        t->at = now;
+    }
+    if (now - t->at >= col_ms) {  // this sample belongs to the next column
+        close_column(t);
+        t->at += col_ms;
+        if (now - t->at >= col_ms) t->at = now;  // fell behind (a hold, a flash write): no catching up
+    }
+    if (v != v) {
+        t->ogap = true;
+    } else if (v > 3e38f) {
+        t->oov = true;
+    } else {
+        t->olo = !t->onum || v < t->olo ? v : t->olo;
+        t->ohi = !t->onum || v > t->ohi ? v : t->ohi;
+        t->onum = true;
+    }
 }

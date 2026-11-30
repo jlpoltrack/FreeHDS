@@ -190,15 +190,15 @@ static ui_meter_view_t mv;
 
 // A made-up history of N points (4 a second) around MID: slow drift of SWING plus noise of NOISE
 #define TREND_SLOTS 240
-static float hist[TREND_SLOTS];
+static float hist[TREND_SLOTS], hist_hi[TREND_SLOTS];
 
 static void history(int n, float mid, float swing, float noise, unsigned seed) {
     for (int i = 0; i < n; i++) {
         seed = seed * 1103515245U + 12345U;
         float r = (float)((seed >> 16) & 0x7FFF) / 32767.0f - 0.5f;
-        hist[(i + 17) % TREND_SLOTS] = mid + swing * sinf((float)i / 70.0f) + noise * r;
+        hist[(i + 17) % TREND_SLOTS] = hist_hi[(i + 17) % TREND_SLOTS] = mid + swing * sinf((float)i / 70.0f) + noise * r;
     }
-    mv.trend = (ui_trend_t){hist, TREND_SLOTS, 17 % TREND_SLOTS, n, TREND_SLOTS, 0.01f, "V", "60 s", UI_CH2};
+    mv.trend = (ui_trend_t){hist, hist_hi, TREND_SLOTS, 17 % TREND_SLOTS, n, TREND_SLOTS, 0.01f, "V", "1 min", UI_CH2};
 }
 
 static void meter_view(const char *func, const char *title, int sel, const char *range, const char *reading,
@@ -251,10 +251,30 @@ static void meter_screens(const char *dir) {
     ui_meter_draw(&mv);
     save(dir, "meter-debug");
 
+    mv.debug = false;  // a longer span: each column is the lowest and highest reading of 2.5 s (10 min)
+    for (int i = 0; i < TREND_SLOTS; i++) hist_hi[i] = hist[i] + 0.012f + 0.004f * (float)(i % 7);
+    mv.trend.span = "10 min";
+    mv.trend_seq = 2;
+    ui_meter_draw(&mv);
+    save(dir, "meter-trend-10min");
+    for (int i = 0; i < TREND_SLOTS; i++) hist_hi[i] = hist[i];
+    mv.trend.span = "1 min";
+    mv.debug = true;
+
     mv.debug = false;
     mv.big = true;  // the view without the trend (CH1/2)
     ui_meter_draw(&mv);
     save(dir, "meter-big");
+
+    mv.autohold = true;  // auto hold on, waiting for a steady reading: the tag muted
+    ui_meter_draw(&mv);
+    save(dir, "meter-autohold-armed");
+    mv.held = true;  // a reading held: the tag lit (with relative on, the widest status bar)
+    mv.rel = true;
+    strcpy(mv.rel_ref, "12.000 V");
+    ui_meter_draw(&mv);
+    save(dir, "meter-autohold-held");
+    mv.autohold = mv.held = mv.rel = false;
 
     meter_view("CONT", "Continuity", 2, "", "12.4", UI_OHM, -1);
     group("Resistance", "Continuity", "Diode", 1);
@@ -286,13 +306,14 @@ static void meter_screens(const char *dir) {
     mv.battery = -1;
     mv.usb = false;
     history(160, 4710.0f, 4.0f, 3.0f, 2);  // a resistor, then the leads lifted: OL for the last 15 s
-    for (int i = 100; i < 160; i++) hist[(i + 17) % TREND_SLOTS] = i < 104 ? __builtin_nanf("") : INFINITY;
+    for (int i = 100; i < 160; i++) hist[(i + 17) % TREND_SLOTS] = hist_hi[(i + 17) % TREND_SLOTS] = i < 104 ? __builtin_nanf("") : INFINITY;
     mv.trend.unit = UI_OHM;
     mv.trend.min_span = 1.0f;
     ui_meter_draw(&mv);
     save(dir, "meter-ohm-ol");
 
-    meter_view("DC A", "DC, 10 A input", 0, "10A", "0.512", "A", ui_meter_permille(0.512, "10A"));
+    meter_view("DC A", "DC current", 0, "10A", "0.512", "A", ui_meter_permille(0.512, "10A"));
+    mv.jack = "A jack";
     mv.key_value[0] = "A";  // in current, F1/F2 choose DC/AC and A/mA
     mv.key_value[1] = "A/mA";
     strcpy(mv.min, "0.498 A");
@@ -312,6 +333,22 @@ static void meter_screens(const char *dir) {
     mv.big = true;
     ui_meter_draw(&mv);
     save(dir, "meter-big-current");
+    meter_view("DC mA", "DC current", 0, "200mA", "51.20", "mA", ui_meter_permille(0.0512f, "200mA"));
+    mv.jack = "mA jack";  // the other input: mA functions, as meter_ui.c labels them
+    mv.key_value[0] = "mA";
+    mv.key_value[1] = "A/mA";
+    strcpy(mv.min, "49.80 mA");
+    strcpy(mv.max, "53.00 mA");
+    strcpy(mv.avg, "51.10 mA");
+    mv.current = true;
+    mv.big = true;
+    history(90, 51.2f, 1.2f, 0.4f, 3);
+    mv.trend.unit = "mA";
+    mv.trend.min_span = 1.0f;
+    mv.trend.colour = UI_RED;
+    ui_meter_draw(&mv);
+    save(dir, "meter-big-current-ma");
+    mv.jack = 0;
 
     meter_view("DC mV", "DC millivolts", 0, "200mV", "-0.42", "mV", ui_meter_permille(-0.42e-3, "200mV"));
     mv.key_value[0] = "mV";
@@ -471,6 +508,11 @@ static void gen_screens(const char *dir) {
     ui_numedit_key(&g.edit, KEY_LEFT);
     ui_gen_draw(&g);
     save(dir, "gen-pulse-edit");
+
+    ui_numedit_begin(&g.edit, 25000, 1, 10000000, 0, 8, "Hz");  // the same, still on the 1-2-...-9 grid
+    ui_numedit_grid(&g.edit);
+    ui_gen_draw(&g);
+    save(dir, "gen-freq-grid");
 
     memset(&g, 0, sizeof g);  // off, a ramp at 25 % symmetry, negative offset, the toast after F4
     g.battery = -1;
@@ -804,6 +846,18 @@ int main(int argc, char **argv) {
     press(&m, (const int[]){KEY_DOWN, KEY_DOWN, KEY_DOWN}, 3);
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-ch1-probe");
+
+    store[UI_CH1_VDIV] = 9 + 9;  // 1000X: 10 V/div at the BNC is 10 kV/div at the tip, the footer cell names both
+    store[UI_CH1_PROBE] = 3;
+    view.ch[0].probe = "1000X";
+    strcpy(view.ch[0].vdiv, "10kV");
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-ch1-probe-1000x");
+    scope_screen();
+    save(argv[1], "scope-probe-1000x");
+    strcpy(view.meas_value[0], "~250.0Hz");  // the counter and the screen's period disagree: `~` before the frequency
+    scope_screen();
+    save(argv[1], "scope-freq-unsure");
 
     ui_menu_open(&m, &ui_settings_menu, &ops);
     static const int to_dec[] = {KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_RIGHT};

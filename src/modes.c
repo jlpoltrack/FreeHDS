@@ -131,6 +131,7 @@ void modes_key(int key, uint32_t now) {
 
 void modes_key_hold(int key, uint32_t now) {
     if (mode == MODE_SCOPE) scope_ui_hold(key, now);
+    else if (mode == MODE_METER) meter_ui_hold(key, now);
 }
 
 void modes_key_repeat(int key, unsigned n, uint32_t now) {

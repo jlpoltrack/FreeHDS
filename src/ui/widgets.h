@@ -78,10 +78,11 @@ void ui_panel(int x, int y, int w, int h);  // surface with a frame
 int ui_meter_reading(int x, int y, int w, const char *value, const char *unit, uint8_t colour, bool big);
 void ui_bar(int x, int y, int w, int h, int permille, uint8_t colour);  // bar graph with ticks
 
-// Trend of the N newest points of a ring (CAP slots, oldest at FIRST; NaN a gap, +inf OL) in a graph of
-// SLOTS points, newest at the right; autoscaled to at least MIN_SPAN, scale labels in UNIT at the right
+// Trend of the N newest columns of a ring (CAP slots, oldest at FIRST) in a graph of SLOTS columns, newest at the
+// right. A column is its lowest and highest value (a bar when they differ; NaN a gap, +inf OL in both); autoscaled to
+// at least MIN_SPAN, scale labels in UNIT at the right
 typedef struct {
-    const float *ring;
+    const float *lo, *hi;
     int cap, first, n, slots;
     float min_span;
     const char *unit;
@@ -105,13 +106,14 @@ void ui_toast(const char *text, uint8_t colour);
 void ui_toast_at(const char *text, uint8_t colour, int y);  // the same, 18 px high from row Y
 
 // Fixed-point number editor: Left/Right pick the digit (first: one below the value's leading digit), Up/Down
-// change it, F1 confirms, F4/Back cancels
+// change it (or step the grid, below), F1 confirms, F4/Back cancels
 typedef struct {
     int32_t value, min, max;  // in units of 10^-decimals
     int32_t start;            // value when editing began, restored on cancel
     uint8_t decimals;
     uint8_t digits;           // digits shown, integer and fraction together
     uint8_t cursor;           // digit being changed, 0 = least significant
+    bool grid;                // Up/Down step on the 1, 2 ... 9 x 10^n grid until Left/Right pick a digit
     const char *unit;
 } ui_numedit_t;
 
@@ -119,6 +121,11 @@ enum { UI_EDIT_NONE, UI_EDIT_CHANGED, UI_EDIT_DONE, UI_EDIT_CANCEL };
 
 void ui_numedit_begin(ui_numedit_t *e, int32_t value, int32_t min, int32_t max, uint8_t decimals,
                       uint8_t digits, const char *unit);
+// A frequency-like number: Up/Down walk the 1, 2 ... 9 x 10^n grid (a step back returns to the same value, an off-grid
+// value goes to its neighbour in the direction pressed), Left/Right switch to the digits (OpenOSC #38's steps)
+void ui_numedit_grid(ui_numedit_t *e);
+// The next grid value above (DIR > 0) or below V, kept within MIN..MAX
+int32_t ui_grid_step(int32_t v, int dir, int32_t min, int32_t max);
 int ui_numedit_key(ui_numedit_t *e, int key);
 // Draws the digits right-aligned in x..x+w, the cursor digit highlighted; returns the left edge used
 int ui_numedit_draw(const ui_numedit_t *e, int x, int y, int w, int h, const gfx_font_t *f);

@@ -113,7 +113,7 @@ void oscfmt_head(scpi_out_t *out, const struct oscfmt_head *h) {
         scpi_out_str(out, ",");
         key_str(out, "DISPLAY", c->on ? "ON" : "OFF");
         scpi_out_str(out, ",\"COUPLING\":\"DC\",");
-        key_str(out, "PROBE", c->probe == 100 ? "100X" : c->probe == 10 ? "10X" : "1X");
+        key_str(out, "PROBE", c->probe == 1000 ? "1000X" : c->probe == 100 ? "100X" : c->probe == 10 ? "10X" : "1X");
         scpi_out_str(out, ",");
         key_str(out, "SCALE", c->scale);
         scpi_out_str(out, ",");
@@ -188,6 +188,23 @@ static bool width_ps(int16_t sum, int16_t n, double rate_hz, double *ps) {
     return true;
 }
 
+// The counter's frequency from its periods and span (0: none), and whether it matches the screen's period
+static double counter_hz(const struct scope_meas *m) {
+    if (m->periods < 1 || m->span < 1 || m->rate_hz <= 0) return 0;
+    float per = (float)m->span / (float)m->periods;  // samples per period
+    return m->rate_hz / (double)per;
+}
+
+static bool agrees(double hz, double scr_hz) { return hz >= scr_hz * (1 - FREQ_AGREE) && hz <= scr_hz * (1 + FREQ_AGREE); }
+
+// Uncertain: the counter and the screen's period disagree (the screen's value is shown), or the counter's reads had no
+// majority (at most half in the agreeing group) and the screen's period does not back the value up
+bool oscfmt_freq_unsure(const struct scope_meas *m) {
+    double hz = counter_hz(m);
+    if (m->scr_hz > 0 && hz > 0) return !agrees(hz, m->scr_hz);
+    return hz > 0 && m->ctr_reads && (unsigned)m->ctr_group * 2U <= m->ctr_reads;
+}
+
 bool oscfmt_measure_value(enum oscfmt_item item, const struct scope_meas *m, double *v, char *flag) {
     double v_per_count = m->mv / 25.0 / 1000.0;
     *flag = 0;
@@ -216,12 +233,8 @@ bool oscfmt_measure_value(enum oscfmt_item item, const struct scope_meas *m, dou
     case OSCFMT_PERIOD: {
         // The counter's periods and span are read at different moments: at 200 ns/div and faster they flickered
         // between two values, so the screen's own period decides when the two disagree
-        double hz = 0;
-        if (m->periods >= 1 && m->span >= 1 && m->rate_hz > 0) {
-            float per = (float)m->span / (float)m->periods;  // samples per period
-            hz = m->rate_hz / (double)per;
-        }
-        if (m->scr_hz > 0 && (hz < m->scr_hz * (1 - FREQ_AGREE) || hz > m->scr_hz * (1 + FREQ_AGREE))) hz = m->scr_hz;
+        double hz = counter_hz(m);
+        if (m->scr_hz > 0 && !agrees(hz, m->scr_hz)) hz = m->scr_hz;
         double top = m->rate_hz / 3 > FREQ_MAX ? m->rate_hz / 3 : FREQ_MAX;
         if (!(hz > 2.0 && hz <= top)) return false;
         *v = item == OSCFMT_FREQ ? hz : 1e12 / hz;

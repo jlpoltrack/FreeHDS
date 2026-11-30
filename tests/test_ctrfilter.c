@@ -1,6 +1,8 @@
 // ctrfilter.c: the read of the period counter to believe, among reads that flicker
 #include <stdio.h>
 
+#include <stddef.h>
+
 #include "ctrfilter.h"
 
 static int failures, checks;
@@ -19,25 +21,32 @@ static int failures, checks;
 int main(void) {
     int16_t p[CTR_HIST], s[CTR_HIST];
     p[0] = 180; s[0] = 1500;
-    CHECK(ctr_pick(p, s, 1) == 0, "one read is itself");
+    CHECK(ctr_pick(p, s, 1, NULL) == 0, "one read is itself");
     // good, bad, good: the good group, the newer one
     p[1] = 31; s[1] = 1500; p[2] = 181; s[2] = 1500;
-    CHECK(ctr_pick(p, s, 3) == 2, "good, bad, good: the newer good");
+    CHECK(ctr_pick(p, s, 3, NULL) == 2, "good, bad, good: the newer good");
     // within 3 %: 180/1500 and 175/1500 agree (2.8 %), 170/1500 does not (5.6 %)
     p[1] = 175; s[1] = 1500; p[2] = 170; s[2] = 1500;
-    CHECK(ctr_pick(p, s, 3) == 1, "175 agrees with 180, 170 stands alone: index 1");
+    CHECK(ctr_pick(p, s, 3, NULL) == 1, "175 agrees with 180, 170 stands alone: index 1");
     // two bad that differ from each other and from the good ones
     p[0] = 180; p[1] = 31; p[2] = 90; p[3] = 180; p[4] = 33;
     for (int i = 0; i < 5; i++) s[i] = 1500;
-    CHECK(ctr_pick(p, s, 5) == 3, "five reads, two good: the good ones win over scattered bad");
+    CHECK(ctr_pick(p, s, 5, NULL) == 3, "five reads, two good: the good ones win over scattered bad");
     // a different span is the same ratio: 360 periods in 3000 samples agrees with 180 in 1500
     p[0] = 360; s[0] = 3000; p[1] = 180; s[1] = 1500;
-    CHECK(ctr_pick(p, s, 2) == 1, "equal ratios agree");
+    CHECK(ctr_pick(p, s, 2, NULL) == 1, "equal ratios agree");
     // no signal: zeros agree with each other, not with a count
     p[0] = 0; s[0] = 0; p[1] = 0; s[1] = 0; p[2] = 180; s[2] = 1500;
-    CHECK(ctr_pick(p, s, 3) == 1, "two empty reads beat one count");
+    CHECK(ctr_pick(p, s, 3, NULL) == 1, "two empty reads beat one count");
     p[0] = 0; s[0] = 1500; p[1] = 5; s[1] = 0;  // either half missing is empty
-    CHECK(ctr_pick(p, s, 2) == 1, "empties agree");
+    CHECK(ctr_pick(p, s, 2, NULL) == 1, "empties agree");
+    unsigned g;
+    p[0] = 180; p[1] = 31; p[2] = 90; p[3] = 180; p[4] = 33;
+    for (int i = 0; i < 5; i++) s[i] = 1500;
+    CHECK(ctr_pick(p, s, 5, &g) == 3 && g == 2, "the group size: 2 of 5 (%u)", g);
+    p[1] = 181; p[4] = 179;
+    CHECK(ctr_pick(p, s, 5, &g) == 4 && g == 4, "4 of 5 agree (%u)", g);  // 90 stands alone
+    CHECK(ctr_pick(p, s, 1, &g) == 0 && g == 1, "one read: a group of 1");
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

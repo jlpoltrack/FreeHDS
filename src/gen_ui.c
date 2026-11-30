@@ -27,12 +27,13 @@ static const struct {
     int32_t min, max;
     uint8_t decimals, digits;
     const char *unit;
+    bool grid;
 } nums[] = {
-    [UI_GEN_ROW_FREQ] = {1, 25000000, 0, 8, "Hz"},  // gen.h: the sine's limit; other shapes clamped lower
-    [UI_GEN_ROW_AMP] = {GEN_AMP_MIN_MV, GEN_AMP_MAX_MV, 3, 4, "Vpp"},
-    [UI_GEN_ROW_OFFSET] = {-GEN_OFFSET_MAX_MV, GEN_OFFSET_MAX_MV, 3, 4, "V"},
-    [UI_GEN_ROW_DUTY] = {1, 99, 0, 2, "%"},
-    [UI_GEN_ROW_SYM] = {0, 100, 0, 3, "%"},
+    [UI_GEN_ROW_FREQ] = {1, 25000000, 0, 8, "Hz", true},  // gen.h: the sine's limit; other shapes clamped lower
+    [UI_GEN_ROW_AMP] = {GEN_AMP_MIN_MV, GEN_AMP_MAX_MV, 3, 4, "Vpp", false},
+    [UI_GEN_ROW_OFFSET] = {-GEN_OFFSET_MAX_MV, GEN_OFFSET_MAX_MV, 3, 4, "V", false},
+    [UI_GEN_ROW_DUTY] = {1, 99, 0, 2, "%", false},
+    [UI_GEN_ROW_SYM] = {0, 100, 0, 3, "%", false},
 };
 
 static int32_t value_of(uint8_t row) {
@@ -111,6 +112,7 @@ static void begin_edit(uint8_t row) {
     if (gen_levels_fixed() && (row == UI_GEN_ROW_AMP || row == UI_GEN_ROW_OFFSET)) return;
     ui_numedit_begin(&edit, value_of(row), nums[row].min, nums[row].max, nums[row].decimals, nums[row].digits,
                      nums[row].unit);
+    if (nums[row].grid) ui_numedit_grid(&edit);
     editing = true;
 }
 

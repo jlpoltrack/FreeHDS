@@ -16,7 +16,7 @@
 #define CURRENT_ARM_MS 3000U  // the current key must be pressed twice within this time
 #define DRAW_MS 100U          // at most 10 frames a second, as scope_ui.c
 #define CHECK_MS 20U          // look for changes this often
-#define TREND_MS 250U         // one trend point per 250 ms: METER_TREND_N of them span 60 s
+#define SAMPLE_MS 20U         // the reading joins the trend's open column this often (columns: meterfmt.h spans)
 #define TOAST_MS 1500U
 
 static int current_armed;
@@ -31,22 +31,23 @@ static struct meter_trend *trend;  // lent by meter_ui_enter() for the time on t
 static uint32_t trend_at, trend_n;
 static enum meter_func trend_func = METER_FUNC_COUNT;
 static bool trend_rel;
+static uint8_t span = METER_SPAN_DEFAULT;  // the trend's time span (meterfmt.h), kept over power-off
 
-// One point per TREND_MS: the reading shown, +inf for OL, NaN without a live reading; nothing while held.
-// A new function, relative or cleared statistics start the trend again.
+// The reading shown joins the trend every SAMPLE_MS (+inf for OL, NaN without a live reading), nothing while held; a
+// column of the span's slice of time keeps its lowest and highest. A new function, relative or cleared statistics
+// start the trend again.
 static void trend_tick(uint32_t now) {
-    if (now - trend_at < TREND_MS) return;
-    trend_at += TREND_MS;
-    if (now - trend_at >= TREND_MS) trend_at = now;  // fell behind: no catching up
+    if (now - trend_at < SAMPLE_MS) return;
+    trend_at = now;
     struct meter_session s;
     meter_session(&s);
     if (s.func != trend_func || s.rel != trend_rel || s.n < trend_n) meterfmt_trend_reset(trend);
     trend_func = s.func;
     trend_rel = s.rel;
     trend_n = s.n;
-    if (s.hold) return;
+    if (s.hold || s.held) return;
     bool live = s.have && meter_link() == METER_LINK_OK;
-    meterfmt_trend_push(trend, !live ? __builtin_nanf("") : s.ol ? __builtin_inff() : (float)s.shown);
+    meterfmt_trend_step(trend, now, meterfmt_span_column_ms(span), !live ? __builtin_nanf("") : s.ol ? __builtin_inff() : (float)s.shown);
 }
 
 // Ten display counts in base units: the trend's smallest vertical span, so noise in the last digit stays flat
@@ -90,7 +91,7 @@ static const char *const tags[METER_FUNC_COUNT] = {
 };
 static const char *const titles[METER_FUNC_COUNT] = {
     "DC voltage", "AC voltage", "DC millivolts", "AC millivolts", "Resistance", "Continuity", "Diode test",
-    "Capacitance", "DC, 10 A input", "AC, 10 A input", "DC, mA input", "AC, mA input", "AC frequency",
+    "Capacitance", "DC current", "AC current", "DC current", "AC current", "AC frequency",
     "Thermocouple",
 };
 #define TEMP_GROUP "Temp"  // the title is too long beside DC voltage and DC millivolts
@@ -165,6 +166,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     }
     v->big = big;
     v->current = meter_is_current(t) || (have && meterfmt_is_current(r.d.func));  // either says current: band
+    v->jack = meterfmt_jack(meter_is_current(t) ? t : have ? r.d.func : METER_FUNC_COUNT);
     v->armed = !v->current && current_armed && now - armed_at <= CURRENT_ARM_MS;
     v->have_frame = have;
     if (have) {
@@ -176,6 +178,8 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     }
     if (t == METER_TEMP) v->have_frame = v->autorange = false;  // the range is held: no AUTO or MANUAL tag
     v->hold = s.hold;
+    v->autohold = s.autohold;
+    v->held = s.held;
     v->rel = s.rel;
     v->usb = usb_configured();
     v->link = (uint8_t)meter_link();
@@ -230,8 +234,8 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     if (debug) v->frames = st.frames;  // only then: it would redraw the screen on every frame
     const char *const base_units[] = {"V", "A", UI_OHM, "F", "Hz", fahr ? DEG_F : DEG_C};
     if (!big) {  // else not drawn: a trend change mustn't cause a redraw
-        v->trend = (ui_trend_t){trend->v, METER_TREND_N, trend->first, trend->n, METER_TREND_N, trend_min_span(&s),
-                                base_units[base], "60 s", v->current ? UI_RED : UI_CH2};
+        v->trend = (ui_trend_t){trend->lo, trend->hi, METER_TREND_N, trend->first, trend->n, METER_TREND_N,
+                                trend_min_span(&s), base_units[base], meterfmt_span_name(span), v->current ? UI_RED : UI_CH2};
         v->trend_seq = trend->seq;
     }
 
@@ -319,6 +323,25 @@ void meter_ui_log(void) {
 
 static void choose(enum meter_func f) { meter_select(f, false); }
 
+static bool trig_was_rel;  // relative mode before Trig's tap, which a hold takes back
+
+// Trig/REL held 1 s: auto hold on or off (the tap before it toggled relative mode, which goes back to what it was)
+void meter_ui_hold(int key, uint32_t now) {
+    if (key != KEY_TRIG) return;
+    struct meter_session s;
+    meter_session(&s);
+    meter_rel(trig_was_rel);
+    if (s.autohold) {
+        meter_autohold(false);
+        meter_ui_toast("Auto hold off", now);
+    } else {
+        meter_hold(false);
+        meter_autohold(true);
+        meter_ui_toast("Auto hold: holds a steady reading", now);
+    }
+    force = true;
+}
+
 static enum meter_func before_current = METER_DCV;  // where a single HOR press leaves current for
 
 // The thermocouple mode's keys (the range keys do nothing there): Measure the high-resolution view, Auto the type,
@@ -364,6 +387,28 @@ static void temp_key(int key, uint32_t now) {
     meter_ui_toast(msg, now);
 }
 
+// Up = a longer span, Down a shorter one (10 s, 1 min, 10 min, 1 h); each restarts the trend, whose columns change size
+static void span_key(int key, uint32_t now) {
+    char msg[32] = "Trend span ";
+    if (big) {
+        copy(msg, sizeof msg, "CH1/2 shows the trend");
+    } else if ((key == KEY_UP && span + 1 >= METER_SPANS) || (key == KEY_DOWN && span == 0)) {
+        copy(msg + 11, sizeof msg - 11, meterfmt_span_name(span));
+        copy(msg + strlen(msg), sizeof msg - strlen(msg), ", limit");
+    } else {
+        span = (uint8_t)(span + (key == KEY_UP ? 1 : -1));
+        meterfmt_trend_reset(trend);
+        copy(msg + 11, sizeof msg - 11, meterfmt_span_name(span));
+    }
+    meter_ui_toast(msg, now);
+}
+
+uint8_t meter_ui_trend_span(void) { return span; }
+void meter_ui_set_trend_span(uint8_t s) {
+    span = s < METER_SPANS ? s : METER_SPAN_DEFAULT;
+    if (trend) meterfmt_trend_reset(trend);
+}
+
 // Returns the new "armed" state of the current key.
 static int on_key(int key, uint32_t now, int armed) {
     enum meter_func t = meter_target();
@@ -397,10 +442,20 @@ static int on_key(int key, uint32_t now, int armed) {
             else meter_autorange();
             break;
         case KEY_LEFT: case KEY_RIGHT: case KEY_UP: case KEY_DOWN:
-            if (t == METER_TEMP) temp_key(key, now);
+            // Up/Down: the trend's span; in temperature mode they set the fixed junction in the big view and when it is fixed
+            if (key == KEY_UP || key == KEY_DOWN) {
+                if (t == METER_TEMP && (big || tcmeter_cfg()->cj_source == TC_CJ_FIXED)) temp_key(key, now);
+                else span_key(key, now);
+            } else if (t == METER_TEMP) {
+                temp_key(key, now);
+            }
             break;
-        case KEY_PLAY: meter_hold(!s.hold); break;  // stock's hold key (080350A8, key 18)
-        case KEY_TRIG: meter_rel(!s.rel); break;    // stock's relative key (key 17)
+        case KEY_PLAY:  // stock's hold key (080350A8, key 18); in auto hold it lets go of the held reading
+            if (!s.autohold) meter_hold(!s.hold);
+            else if (s.held) meter_autohold_release();
+            else meter_ui_toast("Auto hold: no steady reading", now);
+            break;
+        case KEY_TRIG: trig_was_rel = s.rel; meter_rel(!s.rel); break;  // stock's relative key (key 17)
         case KEY_BACK: meter_clear_stats(); meterfmt_trend_reset(trend); break;
         case KEY_SYSTEM: debug = !debug; break;  // frame counters and the raw frame, for bring-up
         case KEY_CH12: big = !big; break;        // with or without the trend graph

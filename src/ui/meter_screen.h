@@ -18,11 +18,13 @@ typedef struct {
     int8_t group_n, group_sel;  // shown in the function row instead of the title when group_n > 1
     bool big;              // no trend graph, the reading larger
     bool current;          // a current path is selected: red band, reading in red
+    const char *jack;      // in current: the jack to use ("A jack"), under the title in the band; NULL for none
     bool armed;            // HOR pressed once: the next HOR selects current
     bool have_frame;       // range and autorange below are known
     bool autorange;
     char range[12];        // "20V", "2k" UI_OHM; "" in diode and continuity
     bool hold, rel, usb;
+    bool autohold, held;   // auto hold is on (waiting for a steady reading); and a reading is held
     uint8_t link;          // UI_LINK_*
     int battery;           // percent, < 0 unknown
     bool battery_low;      // below the warning threshold: the icon in red

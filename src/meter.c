@@ -25,6 +25,7 @@
 // Stock keeps U15 on for a while after the meter screen: 300000 ticks (0803F5C4, likely ms), then clears reg
 // 0xAA bit 0 from its loop outside the meter (08035A78). No byte is sent to stop it.
 #define KEEPALIVE_MS 300000U
+#define BEEP_MS 100U  // auto hold's beep: the buzzer register high this long, as stock's beep routine (0802E084)
 
 // Line levels (1 = high) of the stock selector 08014174 cases, read from 08014070-08014280 with the
 // wrappers' polarity: PB5, PB6, PB7 and PD6 go low on argument 1 (08014354/080142B4: PB8, PD3 go high).
@@ -323,6 +324,22 @@ static void range0_rule(uint32_t now) {
 
 // Frames taken while switching or within SETTLE_MS after any change skip the reading and statistics:
 // they showed half-switched values (owner, 2026-11-29: 0.000 Ω in min/max after switching to ohms).
+static struct meter_rangewatch rangewatch;  // reset wherever the session is
+static bool beeping;
+static uint32_t beep_at;
+
+static void beep(uint32_t now) {
+    fpga_write(FPGA_BUZZER, 1);
+    beeping = true;
+    beep_at = now;
+}
+
+// A frame into the session: held on a steady reading in auto hold (with a beep), else shown as it is
+static void feed(const struct meter_decoded *d, uint32_t now) {
+    if (!session.autohold) meterfmt_session_feed(&session, d);
+    else if (meterfmt_session_feed_auto(&session, d, now)) beep(now);
+}
+
 static void update_session(uint32_t now) {
     uint32_t seq;
     uint8_t raw[METER_FRAME_LEN];
@@ -340,14 +357,22 @@ static void update_session(uint32_t now) {
                        tc->cj_source == TC_CJ_FIXED ? "fixed" : "MCU", tc->hires ? "high-resolution" : "normal");
             meterfmt_session_rel(&session, false);
         }
-        if (tcmeter_convert(&d, now, &t)) meterfmt_session_feed(&session, &t);
+        if (tcmeter_convert(&d, now, &t)) feed(&t, now);
         return;
     }
-    meterfmt_session_feed(&session, &d);
+    if (meterfmt_rangewatch(&rangewatch, &d)) {  // U15 changed range itself: its first frame can be false
+        log_printf("meter: range now %u (%s), frame left out", d.range, d.range_label);
+        return;
+    }
+    feed(&d, now);
 }
 
 void meter_poll(void) {
     uint32_t now = board_millis();
+    if (beeping && now - beep_at >= BEEP_MS) {
+        fpga_write(FPGA_BUZZER, 0);
+        beeping = false;
+    }
     if (suspended) {
         if ((aa & 1U) && now - suspended_at >= KEEPALIVE_MS) {
             write_aa(aa & ~1U);
@@ -410,6 +435,7 @@ void meter_init(bool start) {
 
     target = METER_DCV;
     meterfmt_session_reset(&session, METER_FUNC_COUNT);
+    meterfmt_rangewatch_reset(&rangewatch);
     if (start) {
         NVIC_SetPriority(USART1_IRQn, IRQ_PRIO);
         NVIC_EnableIRQ(USART1_IRQn);
@@ -450,7 +476,8 @@ void meter_resume(void) {
     rx_state = RX_IDLE;
     latest_stale = true;
     target = resume_func;
-    meterfmt_session_reset(&session, METER_FUNC_COUNT);
+    meterfmt_session_restart(&session, METER_FUNC_COUNT);
+    meterfmt_rangewatch_reset(&rangewatch);
     NVIC_SetPriority(USART1_IRQn, IRQ_PRIO);
     NVIC_EnableIRQ(USART1_IRQn);
     if (!(aa & 1U)) {
@@ -491,7 +518,8 @@ bool meter_select(enum meter_func f, bool allow_current) {
     log_printf("meter: select %s (was %s)", meter_func_name(f), meter_func_name(target));
     target = f;
     request = REQ_NONE;
-    meterfmt_session_reset(&session, session.func);  // hold, relative and statistics end with the function
+    meterfmt_session_restart(&session, session.func);  // hold, relative and statistics end with the function (auto hold stays)
+    meterfmt_rangewatch_reset(&rangewatch);
     if (state >= ST_SETTLE) begin_switch();  // during the start sequence it's taken up afterwards
     return true;
 }
@@ -546,6 +574,13 @@ bool meter_rel(bool on) {
 }
 
 void meter_clear_stats(void) { meterfmt_session_clear_stats(&session); }
+
+void meter_autohold(bool on) {
+    if (session.autohold != on) log_printf("meter: auto hold %s", on ? "on" : "off");
+    meterfmt_session_autohold(&session, on);
+}
+
+void meter_autohold_release(void) { meterfmt_session_autohold_release(&session); }
 
 void meter_stats(struct meter_stats *s) {
     s->frames = frames;

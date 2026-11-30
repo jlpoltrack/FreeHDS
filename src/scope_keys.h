@@ -38,6 +38,7 @@ bool sk_back(char *toast, size_t n);
 // centre (stopped, only the point); the trigger level to the middle of the signal and the point to the centre.
 void sk_home_view(char *toast, size_t n);
 void sk_level_50(char *toast, size_t n);
+int64_t sk_midpoint_uv(double mid_uv, long tip_mv);  // the 50 % level: 0 within half a count, else rounded to uV
 
 const struct sk_cursors *sk_cursors(void);
 void sk_cursors_set(bool on);       // on: the arrows move them (Analyze mode); off: the mode before has the arrows
@@ -45,7 +46,7 @@ const char *sk_cursor_name(void);   // the selected line: "T1", "T2", "T1+2", "V
 unsigned sk_step(unsigned rep);     // positions moved per press or repeat: 1, doubling every 4 repeats up to 25
 
 // Shared with the menus and the screen: probe-aware names, the V/div step (none past 10 mV or 10 V)
-int sk_probe_idx(const struct scope_channel *c);                // 0, 1, 2 for 1X, 10X, 100X
+int sk_probe_idx(const struct scope_channel *c);                // 0, 1, 2, 3 for 1X, 10X, 100X, 1000X
 const char *sk_vdiv_name(const struct scope_channel *c);        // at the probe tip
 long sk_tip_mv(const struct scope_channel *c);                  // V/div in mV at the probe tip
 bool sk_range_to(int ch, int want);                             // false if the range did not change

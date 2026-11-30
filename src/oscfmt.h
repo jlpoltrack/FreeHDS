@@ -13,7 +13,7 @@ struct oscfmt_chan {
     bool on;
     const char *scale;  // V/div as stock writes it: "200mV", "1V"
     int offset;         // position in counts, 25 per division
-    int probe;          // 1, 10, 100 ("PROBE"; SCALE stays at the BNC: hds25s.py multiplies them); 0 = 1
+    int probe;          // 1, 10, 100, 1000 ("PROBE"; SCALE stays at the BNC: hds25s.py multiplies them); 0 = 1
 };
 
 struct oscfmt_head {
@@ -40,6 +40,9 @@ void oscfmt_measure(scpi_out_t *out, enum oscfmt_item item, const struct scope_m
 // The number behind it: volts, Hz, picoseconds (period and widths); false when invalid ("  ?"). FLAG is '>' or
 // '<' for a value clipped at the screen's edge, else 0. Ignores m->on.
 bool oscfmt_measure_value(enum oscfmt_item item, const struct scope_meas *m, double *v, char *flag);
+// A frequency or period readout that is not to be trusted at 4 digits: the counter and the screen's period disagree, or
+// the counter's agreement filter found no majority. The screen shows `~`; SCPI replies stay plain numbers.
+bool oscfmt_freq_unsure(const struct scope_meas *m);
 
 // :DATa:WAVe:SCReen:HEAD? JSON, keys, order and value formats as stock's (protocol.md, "Header JSON")
 void oscfmt_head(scpi_out_t *out, const struct oscfmt_head *h);

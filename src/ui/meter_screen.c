@@ -77,6 +77,10 @@ static void status_bar(const ui_meter_view_t *v) {
     }
     if (v->hold) {
         x = ui_tag(x, 2, 14, "HOLD", &font_medium, UI_ACCENT, UI_BLACK) + 4;
+    } else if (v->held) {
+        x = ui_tag(x, 2, 14, "AUTO HOLD", &font_medium, UI_ACCENT, UI_BLACK) + 4;
+    } else if (v->autohold) {
+        x = gfx_text(x, bar_y(&font_medium), "AUTO HOLD", &font_medium, UI_MUTED) + 6;  // armed: waiting for a steady reading
     }
     if (v->rel) {
         ui_tag(x, 2, 14, "REL", &font_medium, UI_VIOLET, UI_BLACK);
@@ -121,12 +125,14 @@ static void function_row(const ui_meter_view_t *v) {
     if (v->current) {
         gfx_fill(0, BAND_Y, GFX_W, BAND_H, UI_RED);
         int x = gfx_text_scaled(6, BAND_Y + 1, "CURRENT", &font_medium, UI_WHITE, 2) + 10;
-        gfx_text_box(x, BAND_Y, GFX_W - 6 - x, BAND_H, title, &font_medium, UI_WHITE, GFX_RIGHT);
+        int h = v->jack ? font_medium.height : BAND_H;  // the title over the jack to use, else the title alone
+        gfx_text_box(x, BAND_Y, GFX_W - 6 - x, h, title, &font_medium, UI_WHITE, GFX_RIGHT);
+        if (v->jack) gfx_text_box(x, BAND_Y + font_medium.height, GFX_W - 6 - x, font_medium.height, v->jack, &font_medium, UI_WHITE, GFX_RIGHT);
         return;
     }
     if (v->armed) {
         gfx_fill(0, BAND_Y, GFX_W, BAND_H, UI_ACCENT);
-        gfx_text_box(0, BAND_Y, GFX_W, BAND_H, "HOR again within 3 s: current mode", &font_medium, UI_BLACK,
+        gfx_text_box(0, BAND_Y, GFX_W, BAND_H, "HOR again within 3 s: current", &font_medium, UI_BLACK,
                      GFX_CENTRE);
         return;
     }

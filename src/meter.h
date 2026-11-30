@@ -49,6 +49,10 @@ void meter_session(struct meter_session *s);  // what the screen and :DMM:MEAS? 
 void meter_hold(bool on);        // freezes the shown reading (stock's :DMM:HOLD sets only its own flag)
 bool meter_rel(bool on);         // relative to the reading shown now; false without one
 void meter_clear_stats(void);
+// Auto hold (meterfmt.h): holds a reading that stays steady for a second, with a beep (the FPGA's buzzer register 0xAB
+// for 100 ms); on turns the manual hold off. It stays on over a change of function. Never selects anything.
+void meter_autohold(bool on);
+void meter_autohold_release(void);  // let go of the held reading; the next steady one is taken
 void meter_stats(struct meter_stats *s);
 enum meter_link meter_link(void);
 enum meter_func meter_target(void);

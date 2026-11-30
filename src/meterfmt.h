@@ -44,6 +44,9 @@ uint8_t meterfmt_func_sub(enum meter_func f);
 const char *meterfmt_func_name(enum meter_func f);
 enum meter_base meterfmt_func_base(enum meter_func f);
 bool meterfmt_is_current(enum meter_func f);
+// The jack a current function reads through, for the screen: "A jack" (A) or "mA jack" (mA); NULL for the others,
+// which use the V and COM jacks (OpenOSC's jack hint, #41). The words are not checked against the case's marking.
+const char *meterfmt_jack(enum meter_func f);
 bool meterfmt_is_volts(enum meter_func f);  // V and mV, DC or AC
 bool meterfmt_is_ac(enum meter_func f);
 
@@ -66,28 +69,73 @@ struct meter_session {
     double rel_ref;
     struct meter_decoded last;  // the frame shown
     char text[14];             // the number shown, in last.unit
-    uint32_t n;                // readings in the statistics (OL left out)
+    uint32_t n;                // readings in the statistics (OL left out); in auto hold, the readings held
     double min, max, sum;
+    bool autohold, held;       // auto hold on (it survives a change of function); a reading is held now
+    bool ah_cand;              // a steady window has begun: ah_anchor since ah_since
+    double ah_anchor, ah_held;  // base units: the window's first reading, the reading held
+    uint32_t ah_since;
 };
 
-void meterfmt_session_reset(struct meter_session *s, enum meter_func f);
+void meterfmt_session_reset(struct meter_session *s, enum meter_func f);  // everything zero (the session must be initialised)
+void meterfmt_session_restart(struct meter_session *s, enum meter_func f);  // a new function: as reset, auto hold stays on
 void meterfmt_session_feed(struct meter_session *s, const struct meter_decoded *d);
 void meterfmt_session_hold(struct meter_session *s, bool on);
+
+// Auto hold (OpenOSC's settled behaviour, #189): the reading is held once it has stayed within METER_AH_STABLE_COUNTS
+// of its first value for METER_AH_STABLE_MS; the display stays on it and a later one replaces it only if it is more
+// than METER_AH_BAND_COUNTS away and steady again. A reading within METER_AH_ZERO_COUNTS of zero is never taken (leads
+// lifted, or not yet connected), nor is OL. Counts are the frame's display counts, so the bands follow the range.
+// Min, Max, Avg and n then cover the readings held, not the live ones.
+#define METER_AH_STABLE_MS 1000U
+#define METER_AH_STABLE_COUNTS 3
+#define METER_AH_BAND_COUNTS 10
+#define METER_AH_ZERO_COUNTS 10
+void meterfmt_session_autohold(struct meter_session *s, bool on);  // on: manual hold off, nothing held yet
+bool meterfmt_session_feed_auto(struct meter_session *s, const struct meter_decoded *d, uint32_t now);  // true: held a new reading (beep)
+void meterfmt_session_autohold_release(struct meter_session *s);  // let go of the held reading; the next steady one is taken
 bool meterfmt_session_rel(struct meter_session *s, bool on);  // on needs a reading that isn't OL
 void meterfmt_session_clear_stats(struct meter_session *s);
 double meterfmt_session_avg(const struct meter_session *s);   // NaN without readings
 // :DMM:MEAS? value: OL is 0 in Ω, continuity, diode and capacitance (stock), 9.9e37 in volts and current
 double meterfmt_session_meas(const struct meter_session *s);
 
-// Recent readings for the screen's trend graph: a ring of base-unit values, NaN for a gap, +inf for OL
-#define METER_TREND_N 240  // 60 s at one point per 250 ms
+// U15 changes range by itself in autorange, and the first frame after it can be false: 0 or the old digits at the
+// new scale (OpenOSC #151). A watch remembers the range and decimals of the last frame seen.
+#define METER_JUMP_SKIP 1  // frames to leave out after a change of range or decimals
+struct meter_rangewatch {
+    uint8_t range, decimals, skip;
+    bool have, ol;
+};
+void meterfmt_rangewatch_reset(struct meter_rangewatch *w);
+// True if the frame is to be left out: the first METER_JUMP_SKIP frames after its range index (or, for two numbers,
+// its decimals) differs from the frame before. Judged on the frame before, not the AUTO flag, which the switching
+// frame sometimes lacks.
+bool meterfmt_rangewatch(struct meter_rangewatch *w, const struct meter_decoded *d);
+
+// Recent readings for the screen's trend graph: METER_TREND_N columns, each the lowest and highest reading of its slice
+// of the span (so the memory is the same from 10 s to 1 h). Base-unit values; NaN a gap, +inf OL (both lo and hi)
+#define METER_TREND_N 240
+enum { METER_SPAN_10S, METER_SPAN_1MIN, METER_SPAN_10MIN, METER_SPAN_1H, METER_SPANS };
+#define METER_SPAN_DEFAULT METER_SPAN_1MIN
+uint32_t meterfmt_span_column_ms(unsigned span);  // a column's time: 42, 250, 2500, 15000 ms (240 columns span about 10 s ...)
+const char *meterfmt_span_name(unsigned span);    // "10 s", "1 min", "10 min", "1 h"
+bool meterfmt_span_valid(const void *block);      // the settings block: one byte, below METER_SPANS
 struct meter_trend {
-    float v[METER_TREND_N];
-    uint16_t first, n;  // oldest point's index, points held
+    float lo[METER_TREND_N], hi[METER_TREND_N];
+    uint16_t first, n;  // oldest column's index, columns held
     uint32_t seq;       // changes with every push and reset
+    uint32_t at;        // start of the open column, ms
+    float olo, ohi;     // the open column's lowest and highest reading
+    bool started, onum, oov, ogap;  // clock running; the open column holds a number, an OL, a gap
 };
 
 void meterfmt_trend_reset(struct meter_trend *t);
-void meterfmt_trend_push(struct meter_trend *t, float v);
+void meterfmt_trend_push(struct meter_trend *t, float lo, float hi);  // a finished column
+// The reading V at NOW (NaN none, +inf OL) joins the open column, which is closed and pushed first if COL_MS have
+// passed since it began. A caller that stopped feeding it (hold) just resumes: it closes one column, then starts afresh.
+// A column with a number holds its lowest and highest; with no number but an OL it is OL, with only gaps a gap; one
+// with no sample is not pushed.
+void meterfmt_trend_step(struct meter_trend *t, uint32_t now, uint32_t col_ms, float v);
 
 #endif

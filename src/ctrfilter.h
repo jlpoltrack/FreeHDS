@@ -10,7 +10,7 @@
 #define CTR_AGREE_PCT 3  // two reads agree when their periods per sample differ by at most this
 
 // Index of the read in the largest group of agreeing reads (reads with no period or span agree with each other);
-// the newest of equals. n is 1 to CTR_HIST.
-unsigned ctr_pick(const int16_t *periods, const int16_t *span, unsigned n);
+// the newest of equals. n is 1 to CTR_HIST. GROUP (may be NULL) gets that group's size: 2 of 5 or fewer is no majority.
+unsigned ctr_pick(const int16_t *periods, const int16_t *span, unsigned n, unsigned *group);
 
 #endif

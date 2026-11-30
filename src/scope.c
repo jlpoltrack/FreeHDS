@@ -61,7 +61,7 @@ struct chan {
     int16_t pos;      // counts, 25 per division
     int32_t trig_uv;  // trigger level at the BNC in microvolts, as stock keeps it (2.80 mV at 10 mV/div)
     bool on;
-    uint8_t probe;    // 1, 10, 100: scales only what is shown and replied
+    uint16_t probe;   // 1, 10, 100, 1000: scales only what is shown and replied
     int32_t trig_ac_uv;  // level for AC trigger coupling, at the BNC: relative to the signal, not the position
 };
 // Stock's saved settings on this unit: CH1 1 V DC, trigger 480 mV rising auto (AC level 0); CH2 off at 100 mV, -2 div
@@ -681,7 +681,7 @@ static int32_t counts_uv(int n, long vdiv_mv) { return (int32_t)((long long)n * 
 void scope_set_trigger_uv(int64_t uv) {
     struct chan *c = chan_of(trig.source);
     long vdiv = ranges[c->range].mv;
-    uv = uv > 10000000000LL ? 10000000000LL : uv < -10000000000LL ? -10000000000LL : uv;  // 10 kV: beyond any level
+    uv = uv > 50000000000LL ? 50000000000LL : uv < -50000000000LL ? -50000000000LL : uv;  // 50 kV: beyond 4 div at 10 kV/div
     int n = level_clamp(level_pos(c), cal_trig_counts(uv, vdiv * c->probe));
     *level_of(c) = counts_uv(n, vdiv);
     fe_levels(trig.source);
@@ -701,8 +701,8 @@ void scope_set_coupling(bool ac) {
 }
 
 bool scope_set_probe(int ch, int factor) {
-    if ((ch != 1 && ch != 2) || (factor != 1 && factor != 10 && factor != 100)) return false;
-    chan_of(ch)->probe = (uint8_t)factor;
+    if ((ch != 1 && ch != 2) || (factor != 1 && factor != 10 && factor != 100 && factor != 1000)) return false;
+    chan_of(ch)->probe = (uint16_t)factor;
     log_printf("CH%d probe %dX", ch, factor);
     return true;
 }
@@ -798,7 +798,7 @@ static HOT void ctr_push(int k, uint32_t now, int16_t per, int16_t span) {
     ctr[k].at[i] = now;
 }
 
-static HOT void ctr_read(int k, const struct chan *c, int16_t *per, int16_t *span) {
+static HOT void ctr_read(int k, const struct chan *c, int16_t *per, int16_t *span, uint8_t *reads, uint8_t *group) {
     uint32_t now = board_millis();
     uint32_t key = tb_applied | (uint32_t)c->range << 8 | (uint32_t)running << 16 | (uint32_t)two() << 17;
     unsigned keep = 0;  // forget what is old, or taken at other settings
@@ -817,9 +817,11 @@ static HOT void ctr_read(int k, const struct chan *c, int16_t *per, int16_t *spa
         wait_ms(CTR_GAP_MS);
         now = board_millis();
     }
-    unsigned best = ctr_pick(ctr[k].per, ctr[k].span, ctr[k].n);
+    unsigned g = 0, best = ctr_pick(ctr[k].per, ctr[k].span, ctr[k].n, &g);
     *per = ctr[k].per[best];
     *span = ctr[k].span[best];
+    *reads = (uint8_t)ctr[k].n;
+    *group = (uint8_t)g;
 }
 
 // Reads only; stock reads the same registers for :MEASurement (0803885C), the scaling is oscfmt.c's
@@ -834,7 +836,7 @@ HOT void scope_measure(int ch, struct scope_meas *m) {
     m->vamp = fpga_read((uint8_t)(0xB0 + k));
     m->avg_sum = (int32_t)rd32((uint8_t)(0x68 + 2 * k));
     m->rms_sum = (int32_t)rd32((uint8_t)(0xF4 + 2 * k));
-    ctr_read(k, c, &m->periods, &m->span);
+    ctr_read(k, c, &m->periods, &m->span, &m->ctr_reads, &m->ctr_group);
     uint8_t w = ch == 2 ? 0xE9 : 0xE0;  // sum, count pairs: PWID, NWID, RTime, FTime
     m->pw_sum = (int16_t)fpga_read(w);
     m->pw_n = (int16_t)fpga_read((uint8_t)(w + 1));

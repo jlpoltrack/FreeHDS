@@ -204,6 +204,8 @@ static void test_fmt(void) {
     CHECK(!strcmp(ui_fmt_si(s, 12346, "Hz"), "12.35kHz"));
     CHECK(!strcmp(ui_fmt_si(s, 9.99996, "V"), "10.00V"));  // rounding carries into the next digit
     CHECK(!strcmp(ui_fmt_si(s, 999.96, "Hz"), "1.000kHz"));  // and into the next prefix
+    CHECK(!strcmp(ui_fmt_si(s, 10000, "V"), "10.00kV") && !strcmp(ui_fmt_si(s, -40000, "V"), "-40.00kV"));  // 1000X probes
+    CHECK(!strcmp(ui_fmt_si_short(s, 10000, "V"), "10kV") && !strcmp(ui_fmt_si_short(s, 2500, "V"), "2.5kV"));
     CHECK(!strcmp(ui_fmt_si(s, 2.5e-3, "s"), "2.500ms"));
     CHECK(!strcmp(ui_fmt_si(s, 1e-6, "s"), "1.000" UI_MICRO "s"));
     CHECK(!strcmp(ui_fmt_si(s, 4e-7, "s"), "400.0ns"));
@@ -295,7 +297,7 @@ static void test_meter_screen(void) {
     ui_meter_view_t v;
     memset(&v, 0, sizeof v);
     v.current = true;
-    v.title = "DC, 10 A input";
+    v.title = "DC current";
     v.bar = -1;
     v.key_sel = -1;
     memset(frame + GFX_FRAME_BYTES, 0x55, 16);
@@ -303,9 +305,30 @@ static void test_meter_screen(void) {
     CHECK(frame[GFX_FRAME_BYTES] == 0x55);
     CHECK(count(UI_CLEAR) == 0);       // nothing shows the FPGA layer
     CHECK(gfx_get(GFX_W - 1, 30) == UI_RED);  // the current band spans the screen
+    int white = count(UI_WHITE);
+    v.jack = "A jack";  // the jack to use: a second line of white text in the band, nothing outside it
+    memset(frame + GFX_FRAME_BYTES, 0x55, 16);
+    ui_meter_draw(&v);
+    CHECK(frame[GFX_FRAME_BYTES] == 0x55 && count(UI_WHITE) > white + 40 && gfx_get(GFX_W - 1, 30) == UI_RED);
+    v.jack = 0;
+    ui_meter_draw(&v);
+    CHECK(count(UI_WHITE) == white);
     v.current = false;
     ui_meter_draw(&v);
     CHECK(count(UI_RED) == 0);
+    // Auto hold in the status bar: muted text while armed, a lit tag while holding, "HOLD" first when held by hand
+    int plain = count(UI_ACCENT), muted = count(UI_MUTED);
+    v.autohold = true;
+    ui_meter_draw(&v);
+    CHECK(count(UI_MUTED) > muted + 30 && count(UI_ACCENT) == plain);
+    v.held = true;
+    ui_meter_draw(&v);
+    CHECK(count(UI_ACCENT) > plain + 100);
+    int auto_tag = count(UI_ACCENT);
+    v.hold = true;
+    ui_meter_draw(&v);
+    CHECK(count(UI_ACCENT) > plain && count(UI_ACCENT) < auto_tag);  // the shorter "HOLD" tag instead
+    v.autohold = v.held = v.hold = false;
     v.bad = 3;  // bad frames: only in the debug line (owner: a count after every switch was noise)
     ui_meter_draw(&v);
     CHECK(count(UI_RED) == 0);
@@ -320,7 +343,7 @@ static void test_meter_screen(void) {
     ring[5] = __builtin_inff();
     ring[6] = __builtin_nanf("");
     ring[7] = 6;
-    v.trend = (ui_trend_t){ring, 8, 0, 8, 8, 0.1f, "V", 0, UI_CH2};
+    v.trend = (ui_trend_t){ring, ring, 8, 0, 8, 8, 0.1f, "V", 0, UI_CH2};
     gfx_clear(UI_BG);
     ui_trend(20, 100, 200, 50, &v.trend);
     int in = 0, out = 0;
@@ -333,6 +356,18 @@ static void test_meter_screen(void) {
     }
     CHECK(in > 20 && out == 0);
     CHECK(gfx_get(21 + 145 - 2 * 145 / 7, 101) == UI_ACCENT);  // OL point 5 of 8 at the top; plot x 21-166
+    // A column with a low and a high value is a bar between them; with equal values it is a point
+    static float lo[3] = {2, 1, 2}, hi[3] = {2, 3, 2};
+    v.trend = (ui_trend_t){lo, hi, 3, 0, 3, 3, 0.1f, "V", "10 s", UI_CH2};
+    gfx_clear(UI_BG);
+    ui_trend(20, 100, 200, 50, &v.trend);
+    int bar = 0, point = 0;
+    for (int y = 100; y < 150; y++) {
+        bar += gfx_get(94, y) == UI_CH2;   // the middle column of three
+        point += gfx_get(21 + 0, y) == UI_CH2;  // the first
+    }
+    CHECK(bar > 10 && point >= 1 && point <= 2);
+    CHECK(count(UI_FRAME) > 0);  // the span label "10 s" is drawn at the right
     ui_meter_draw(&v);
     CHECK(count(UI_CLEAR) == 0);
 }
@@ -462,10 +497,12 @@ static void test_menu(void) {
     ui_menu_key(&m, KEY_DOWN);  // V/div
     store[UI_CH1_VDIV] = 0;
     ui_menu_key(&m, KEY_LEFT);
-    CHECK(store[UI_CH1_VDIV] == 15);  // wraps to 1kV: the list runs to 10 V at 100X
+    CHECK(store[UI_CH1_VDIV] == 18);  // wraps to 10kV: the list runs to 10 V at 1000X
     char buf[24];
-    CHECK(!strcmp(ui_menu_value(&m, ui_menu_item(&m), buf), "1kV"));
+    CHECK(!strcmp(ui_menu_value(&m, ui_menu_item(&m), buf), "10kV"));
     CHECK(!strcmp(ui_vdiv_names[5 + 3], "5V") && !strcmp(ui_vdiv_names[9 + 6], "1kV"));  // 500 mV at 10X, 10 V at 100X
+    CHECK(!strcmp(ui_vdiv_names[0 + 9], "10V") && !strcmp(ui_vdiv_names[9 + 9], "10kV") && !ui_vdiv_names[19]);  // 1000X
+    CHECK(!strcmp(ui_probe_names[3], "1000X") && !ui_probe_names[4]);
     ui_menu_key(&m, KEY_F1);
     CHECK(store[UI_CH1_VDIV] == 0);
     ui_menu_key(&m, KEY_DOWN);
@@ -536,6 +573,73 @@ static void test_menu(void) {
     ui_key_t k[4];
     ui_menu_keys(&m, k);
     CHECK(!strcmp(k[0].value, "Run") && !strcmp(k[3].value, "Back"));
+}
+
+// The frequency's 1, 2 ... 9 x 10^n steps (OpenOSC #38), in the editor and in the Generator menu
+static int32_t clamped_set_max = 5000000;
+static void set_clamped(uint16_t id, int32_t v) {
+    store[id & 0xFF] = id == UI_GEN_FREQ && v > clamped_set_max ? clamped_set_max : v;  // gen_freq_clamp
+}
+
+static void test_grid(void) {
+    CHECK(ui_grid_step(1000, 1, 1, 25000000) == 2000 && ui_grid_step(2000, -1, 1, 25000000) == 1000);
+    CHECK(ui_grid_step(1000, -1, 1, 25000000) == 900 && ui_grid_step(900, 1, 1, 25000000) == 1000);
+    CHECK(ui_grid_step(9, 1, 1, 100) == 10 && ui_grid_step(10, -1, 1, 100) == 9 && ui_grid_step(2, -1, 1, 100) == 1 && ui_grid_step(1, -1, 1, 100) == 1);
+    CHECK(ui_grid_step(27891, 1, 1, 25000000) == 30000 && ui_grid_step(27891, -1, 1, 25000000) == 20000);  // off the grid
+    CHECK(ui_grid_step(20000000, 1, 1, 25000000) == 25000000 && ui_grid_step(25000000, 1, 1, 25000000) == 25000000);
+    CHECK(ui_grid_step(25000000, -1, 1, 25000000) == 20000000);  // the limit is off the grid; down returns to it
+    CHECK(ui_grid_step(5, -1, 3, 100) == 4 && ui_grid_step(3, -1, 3, 100) == 3 && ui_grid_step(0, 1, 0, 9) == 1);
+    for (int32_t p = 1; p <= 1000000; p *= 10) {  // on the grid, a step and its reverse return to the same value
+        for (int32_t d = 1; d <= 9; d++) {
+            int32_t v = d * p;
+            CHECK(ui_grid_step(ui_grid_step(v, 1, 1, 100000000), -1, 1, 100000000) == v, "up and back from %d", (int)v);
+            if (v > 1) CHECK(ui_grid_step(ui_grid_step(v, -1, 1, 100000000), 1, 1, 100000000) == v, "down and back from %d", (int)v);
+        }
+    }
+    int32_t walk = 1;  // 1 Hz up to 25 MHz: 9 steps a decade
+    int n = 0;
+    while (walk < 25000000 && n < 100) {
+        walk = ui_grid_step(walk, 1, 1, 25000000);
+        n++;
+    }
+    CHECK(n == 7 * 9 + 2 && walk == 25000000);  // 1..9, 10..90 ... 9M, 10M, 20M, then the limit
+
+    ui_numedit_t e;
+    ui_numedit_begin(&e, 1000, 1, 25000000, 0, 8, "Hz");
+    ui_numedit_grid(&e);
+    CHECK(ui_numedit_key(&e, KEY_UP) == UI_EDIT_CHANGED && e.value == 2000);
+    CHECK(ui_numedit_key(&e, KEY_DOWN) == UI_EDIT_CHANGED && e.value == 1000);
+    CHECK(ui_numedit_key(&e, KEY_DOWN) == UI_EDIT_CHANGED && e.value == 900 && e.grid);
+    ui_key_t k[4];
+    ui_numedit_keys(&e, k);
+    CHECK(!strcmp(k[2].title, "Step"));
+    CHECK(ui_numedit_key(&e, KEY_LEFT) == UI_EDIT_CHANGED && !e.grid && e.value == 900 && e.cursor == 1);  // the digits now
+    CHECK(ui_numedit_key(&e, KEY_UP) == UI_EDIT_CHANGED && e.value == 910);  // 10 Hz, one below the 100s digit
+    ui_numedit_keys(&e, k);
+    CHECK(!strcmp(k[2].title, "Adjust"));
+    ui_numedit_begin(&e, 1000, 1, 25000000, 0, 8, "Hz");  // a new edit is not on the grid unless asked
+    CHECK(!e.grid && ui_numedit_key(&e, KEY_UP) == UI_EDIT_CHANGED && e.value == 1100);
+
+    // Settings > Generator > Frequency: Up and Down step the grid, the shape's limit (5 MHz here) wins
+    static const ui_menu_ops_t cops = {get, set_clamped, act, enabled};
+    ui_menu_t m;
+    ui_menu_open(&m, &ui_gen_menu, &cops);
+    ui_menu_key(&m, KEY_DOWN);
+    CHECK(ui_menu_item(&m)->id == UI_GEN_SHAPE);
+    ui_menu_key(&m, KEY_DOWN);
+    CHECK(ui_menu_item(&m)->id == UI_GEN_FREQ);
+    store[UI_GEN_FREQ] = 3000000;
+    ui_menu_key(&m, KEY_RIGHT);
+    CHECK(m.editing && m.edit.grid);
+    ui_menu_key(&m, KEY_UP);
+    CHECK(store[UI_GEN_FREQ] == 4000000);
+    ui_menu_key(&m, KEY_UP);
+    ui_menu_key(&m, KEY_UP);
+    CHECK(store[UI_GEN_FREQ] == 5000000 && m.edit.value == 5000000, "limit: %d, shown %d", (int)store[UI_GEN_FREQ], (int)m.edit.value);
+    ui_menu_key(&m, KEY_DOWN);
+    CHECK(store[UI_GEN_FREQ] == 4000000);
+    ui_menu_key(&m, KEY_BACK);
+    CHECK(!m.editing && store[UI_GEN_FREQ] == 3000000);
 }
 
 // Accent pixels inside the bar's inner rectangle (the box's centre is at 160,120)
@@ -670,6 +774,7 @@ int main(void) {
     test_scope_cursors();
     test_scope_softkeys();
     test_menu();
+    test_grid();
     test_menu_jump();
     test_progress();
     if (failures) {

@@ -213,10 +213,10 @@ void ui_trend(int x, int y, int w, int h, const ui_trend_t *t) {
     float lo = 0, hi = 0;
     bool have = false;
     for (int i = 0; i < t->n; i++) {
-        float v = t->ring[(t->first + i) % t->cap];
-        if (is_finite(v)) {
-            lo = !have || v < lo ? v : lo;
-            hi = !have || v > hi ? v : hi;
+        int k = (t->first + i) % t->cap;
+        if (is_finite(t->lo[k]) && is_finite(t->hi[k])) {
+            lo = !have || t->lo[k] < lo ? t->lo[k] : lo;
+            hi = !have || t->hi[k] > hi ? t->hi[k] : hi;
             have = true;
         }
     }
@@ -241,10 +241,13 @@ void ui_trend(int x, int y, int w, int h, const ui_trend_t *t) {
     int px = 0, py = 0;
     bool prev = false;
     for (int i = 0; i < t->n; i++) {
-        float v = t->ring[(t->first + i) % t->cap];
+        int c = (t->first + i) % t->cap;
+        float v = (t->lo[c] + t->hi[c]) / 2;  // the line follows the middle of a column, a bar spans it
         int cx = ox + ow - 1 - (t->n - 1 - i) * (ow - 1) / (t->slots > 1 ? t->slots - 1 : 1);
-        if (is_finite(v)) {
+        if (is_finite(t->lo[c]) && is_finite(t->hi[c])) {
             int cy = oy + oh - 1 - (int)((v - lo) * k + 0.5f);
+            int y0 = oy + oh - 1 - (int)((t->hi[c] - lo) * k + 0.5f), y1 = oy + oh - 1 - (int)((t->lo[c] - lo) * k + 0.5f);
+            if (y1 > y0) gfx_vline(cx, y0, y1 - y0 + 1, t->colour);
             if (prev) {
                 gfx_line(px, py, cx, cy, t->colour);
             } else {
@@ -254,7 +257,7 @@ void ui_trend(int x, int y, int w, int h, const ui_trend_t *t) {
             py = cy;
             prev = true;
         } else {
-            if (v > 0) {
+            if (t->hi[c] > 0) {
                 gfx_vline(cx, y + 1, 3, UI_ACCENT);  // OL at the top edge
             }
             prev = false;
@@ -430,6 +433,14 @@ static int reach(const ui_numedit_t *e) {
     return t < e->digits - 1 ? t : e->digits - 1;
 }
 
+// One below the leading digit, so a step moves the value by about a tenth (480 mV: 10 mV, never past 0);
+// from 0, two below the limits' leading digit
+static void start_cursor(ui_numedit_t *e) {
+    int c = e->value ? lead(mag(e->value)) - 1 : reach(e) - 2;
+    int r = reach(e);
+    e->cursor = (uint8_t)(c < 0 ? 0 : c > r ? r : c);
+}
+
 void ui_numedit_begin(ui_numedit_t *e, int32_t value, int32_t min, int32_t max, uint8_t decimals,
                       uint8_t digits, const char *unit) {
     e->value = e->start = value;
@@ -438,19 +449,39 @@ void ui_numedit_begin(ui_numedit_t *e, int32_t value, int32_t min, int32_t max, 
     e->decimals = decimals;
     e->digits = digits > 9 ? 9 : digits < 1 ? 1 : digits;
     e->unit = unit;
-    // One below the leading digit, so a step moves the value by about a tenth (480 mV: 10 mV, never past 0);
-    // from 0, two below the limits' leading digit
-    int c = value ? lead(mag(value)) - 1 : reach(e) - 2;
-    int r = reach(e);
-    e->cursor = (uint8_t)(c < 0 ? 0 : c > r ? r : c);
+    e->grid = false;
+    start_cursor(e);
 }
 
 static int32_t clamp(int64_t v, int32_t lo, int32_t hi) {
     return v < lo ? lo : v > hi ? hi : (int32_t)v;
 }
 
+void ui_numedit_grid(ui_numedit_t *e) { e->grid = true; }
+
+int32_t ui_grid_step(int32_t v, int dir, int32_t min, int32_t max) {
+    int64_t p = 1, n;
+    while (p * 10 <= v) p *= 10;  // the decade: 10^floor(log10 v), 1 below 10
+    if (v < 1) n = dir > 0 ? 1 : v;
+    else if (dir > 0) n = (v / p + 1) * p;
+    else if (v % p) n = v / p * p;
+    else n = v / p == 1 ? p / 10 * 9 : (v / p - 1) * p;  // below 1 x 10^n is 9 x 10^(n-1); at 1, 0 (clamped)
+    return clamp(n, min, max);
+}
+
 int ui_numedit_key(ui_numedit_t *e, int key) {
     int32_t old = e->value;
+    if (e->grid) {
+        if (key == KEY_UP || key == KEY_DOWN) {
+            e->value = ui_grid_step(e->value, key == KEY_UP ? 1 : -1, e->min, e->max);
+            return e->value != old ? UI_EDIT_CHANGED : UI_EDIT_NONE;
+        }
+        if (key == KEY_LEFT || key == KEY_RIGHT) {
+            e->grid = false;  // the digits: this press only shows the cursor, one below the value's leading digit
+            start_cursor(e);
+            return UI_EDIT_CHANGED;
+        }
+    }
     switch (key) {
     case KEY_LEFT:  // the cursor moves the way the key points: Left to the more significant digit
         if (e->cursor < reach(e)) {
@@ -512,7 +543,7 @@ int ui_numedit_draw(const ui_numedit_t *e, int x, int y, int w, int h, const gfx
         }
         r -= cw;
         char d[2] = {(char)('0' + (u / (uint32_t)pow10[i]) % 10), 0};
-        if (i == e->cursor) {
+        if (i == e->cursor && !e->grid) {
             gfx_fill(r, y + 1, cw, h - 2, UI_ACCENT);
             gfx_text(r, ty, d, f, UI_BLACK);
         } else {
@@ -529,6 +560,7 @@ int ui_numedit_draw(const ui_numedit_t *e, int x, int y, int w, int h, const gfx
 void ui_numedit_keys(const ui_numedit_t *e, ui_key_t keys[4]) {
     keys[0] = (ui_key_t){"Apply", "OK", UI_GREEN, true};
     keys[1] = e->min < 0 ? (ui_key_t){"Sign", UI_PLUSMINUS, 0, true} : (ui_key_t){0};
-    keys[2] = (ui_key_t){"Adjust", UI_ARROW_LEFT UI_ARROW_RIGHT " " UI_ARROW_UP UI_ARROW_DOWN, 0, false};
+    keys[2] = e->grid ? (ui_key_t){"Step", UI_ARROW_UP UI_ARROW_DOWN " 1-9", 0, false}
+                      : (ui_key_t){"Adjust", UI_ARROW_LEFT UI_ARROW_RIGHT " " UI_ARROW_UP UI_ARROW_DOWN, 0, false};
     keys[3] = (ui_key_t){"Discard", "Cancel", 0, true};
 }

@@ -186,7 +186,7 @@ static void op_set(uint16_t id, int32_t v) {
         sk_range_to(ch_of(id), (int)v - 3 * sk_probe_idx(&c));
         break;
     }
-    case UI_CH1_PROBE: case UI_CH2_PROBE: scope_set_probe(ch_of(id), v == 2 ? 100 : v == 1 ? 10 : 1); break;
+    case UI_CH1_PROBE: case UI_CH2_PROBE: scope_set_probe(ch_of(id), v == 3 ? 1000 : v == 2 ? 100 : v == 1 ? 10 : 1); break;
     case UI_CH1_POS: case UI_CH2_POS: scope_set_pos(ch_of(id), (int)((v + (v < 0 ? -2 : 2)) / 4)); break;
     case UI_DISP_CURSORS: sk_cursors_set(v != 0); break;  // on: the arrows move them
     case UI_TB_SCALE: scope_set_timebase((unsigned)v); break;
@@ -294,6 +294,7 @@ static void measure_refresh(void) {
             continue;
         }
         if (flag) *o++ = flag;
+        else if ((MEAS[i].item == OSCFMT_FREQ || MEAS[i].item == OSCFMT_PERIOD) && oscfmt_freq_unsure(&m)) *o++ = '~';  // counter and screen disagree, or no majority
         ui_fmt_si(o, (float)(MEAS[i].unit[0] == 's' ? v * 1e-12 : v), MEAS[i].unit);  // times come in picoseconds
     }
 }

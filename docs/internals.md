@@ -49,7 +49,7 @@ unit, because its lookup in the record is not decoded yet; the log says so at bo
 ## Vertical ranges and the attenuator relays
 
 Stock's ten ranges, 10 mV to 10 V per division at the BNC (`:CH1:SCALe 5mV` and `20V` are refused there), for both
-channels; with a probe 10X or 100X only the names at the tip change. A step rewrites, in stock's order (`scope.c`
+channels; with a probe 10X, 100X or 1000X only the names at the tip change. A step rewrites, in stock's order (`scope.c`
 `fe_apply`, from `080235C8` and the sweeps in `out/firmware/sweep-vdiv.txt`): the trims `59`/`5A` from the record
 (+0x280, +0x2A0), the attenuator and gain `2A`/`58`, the channel position `37`/`38`/`29`, the position DAC `50`/`51`
 (two record points per range, +0x200 and +0x240) with `B2`-`B7`, and the trigger thresholds `33`-`36`.
@@ -149,13 +149,13 @@ or Single sweep without a trigger measures nothing), then rounds of: wait for a 
 twice over, 0.3-2.5 s), read max, min and frequency of each channel that is on, pick V/div, pick the timebase, apply. Where no channel shows 3 counts, it first drops the channels that are on to 50 mV and then 10 mV/div, at the timebase the user had, and measures again after 1.8 s (a look at 1 ms/div still showed the old range's max and min after 300 ms; two extra rounds, at most one relay change per channel each); only then "no signal", restoring all. A channel the search found empty goes back to the range it started on once another shows a signal.
 For each channel the V/div is the smallest step (10 mV-10 V at the BNC, named at the probe tip) that shows the
 peak-peak in at most 6.4 of the 8 divisions and its largest excursion from 0 V in at most 3.8 of 4; a clipped reading
-steps at least one range up. The timebase is the 1-2-5 step nearest to 2.5 periods in the 12 divisions of the larger
+steps at least one range up. The timebase is the 1-2-5 step nearest to 2.5 periods in the 12 divisions of the lead
 channel's frequency, kept if the current one is within 15 % as good. It starts with a survey at 100 ns and 2 us/div:
 the first screen period seen there (`screenfreq.c`) fixes the frequency, since one counter value at 1 ms/div can be an
 alias that looks consistent (a 40 MHz signal read 416 Hz); a later reading within 25 % refines it. With no frequency to measure (below 2 Hz, noise, a
 DC level) it tries 1 ms, 100 us, 10 ms, 10 us, 100 ms, 1 us in turn, and puts the timebase back if none works. It ends
-when a round changes nothing (usually the third), after 8 rounds or 15 s: the trigger goes to the larger channel
-(peak-peak) at the middle of its signal (AC: 0 V), the trigger point to the centre. With no signal (under 5 counts, 0.2
+when a round changes nothing (usually the third), after 8 rounds or 15 s: the trigger stays on the channel that was the source when Auto Setup started if it shows a signal (OpenOSC #22; else the larger
+one by peak-peak), at the middle of its signal (AC: 0 V), the trigger point to the centre. That channel also decides the timebase. With no signal (under 5 counts, 0.2
 div) all settings come back. Progress shows in the same box and bar as the power-off box. A step across 200 mV / 500 mV
 pulses the attenuator relay (below), at most once per channel and round.
 
@@ -219,6 +219,8 @@ at fast timebases (30 MHz at 500 ns/div: 12 of 30 reads, the lowest 5.2 MHz). `s
 second at the same settings (at least three, taken 2 ms apart if need be, at most five) and gives the pair from the
 largest group whose periods per sample agree within 3 % (`ctrfilter.c`, `tests/test_ctrfilter.c`, `test_scope_screen.c`).
 It cannot help if the bad reads are the majority or if the pair stays wrong for a whole second; check with `freqrep.py`.
+
+**The `~` mark** (OpenOSC's "not clean" mark, #25/#27). `scope_measure` also returns the reads' count and the winning group's size (`ctr_reads`, `ctr_group`); `oscfmt_freq_unsure` is true when the counter's frequency and the screen's period differ by more than 15 % (the screen's value is the one shown, `FREQ_AGREE`), or the group is at most half the reads (no majority) and the screen's period does not back the counter up. The Freq and Period readouts of the measurement panel then start with `~` (still four digits). It is a screen mark only: `:MEASurement:CHn:FREQuency?` and `PERiod?` give the plain number, as stock's format has no place for one, and `oscfmt_measure` is unchanged (hosts that want the doubt can compare the reads themselves). A readout from the screen's period alone (no counter value) is not marked.
 
 ## Self calibration
 
@@ -319,7 +321,7 @@ fonts (8.5 KB, read as glyph rows), the timebase table, the strings and the SCPI
 UI files' own `.rodata` with their strings, timebase and V/div, calibration, CRC and decoder tables), then the cold code
 (settings, Auto Setup, meter SCPI, thermocouples, self calibration, the loader updater), the other constants and the
 loader blobs (30 KB, read only when a loader slot is written) last. `ASSERT(_hot_end <= FLASH_ZERO_WAIT_END)` fails
-the link when the hot part outgrows the fast area (3.3 KB of room at the time of writing); then make another file cold.
+the link when the hot part outgrows the fast area (0.86 KB of room after the nine feature items of 2026-11-30, 3.7 KB before: new code that runs rarely goes in `COLD_FILES`); then make another file cold.
 The app is built with `-fno-merge-constants` so that string literals stay in their own file's `.rodata` and can be
 placed by file (+1 KB; merged, all 10 KB of strings sit in one block that cannot be split). `tools/flash_zones.py
 build/app.map` lists what is beyond the boundary. SRAM execution would not be faster than the code area and the
@@ -396,6 +398,30 @@ SCPI, so hold, relative and the statistics are kept in the MCU (stock's Trig key
 whose "on" bit is frame byte 7 bit 6 = `chip_flag`; we never send it). The log (`log_printf`) records every function change,
 every byte sent to U15, and once a second the raw frame with its decoded value. Range commands wait until U15 is idle
 (500 ms after the last byte), so a key pressed while it switches still counts.
+
+**Auto hold** (`meterfmt_session_feed_auto`, `meter.c` `feed`): per frame, in the session. A window begins at a number and holds while the next ones
+stay within `METER_AH_STABLE_COUNTS` (3) display counts of its first; after `METER_AH_STABLE_MS` (1 s) it is taken if its value is more than
+`METER_AH_ZERO_COUNTS` (10) counts from zero and, with a reading already held, more than `METER_AH_BAND_COUNTS` (10) from that one. A count is `scale / 10^decimals`
+of the frame, so the bands follow the range and the function (a 2 V range count is 1 mV, 10 A is 10 mA). OL ends the window and is never
+taken. While nothing is held the display follows the live reading without statistics; a capture counts once into Min, Max, Avg and n
+and returns true, on which `meter.c` pulses the FPGA buzzer register `0xAB` for `BEEP_MS` (stock's beep routine `0802E084`: 1, a
+delay, 0; the duration is ours and the effect on this unit not yet heard). `autohold` is a mode: `meterfmt_session_restart` (a new function) keeps it. The tap of Play in
+the meter does what it did (the manual hold) and `meter_ui_hold` takes it back when the key is held, so the hold toggles the mode only; the trend stops while a reading is held.
+
+**Trend** (`meterfmt_trend_*`, `meter_ui.c`): a ring of 240 columns, each the lowest and highest reading in its slice of the span
+(42 ms, 250 ms, 2.5 s or 15 s for 10 s, 1 min, 10 min, 1 h), so the memory is the same for every span (1,960 bytes, in the record buffer's
+top as before). `trend_tick` samples the reading shown every 20 ms (U15 converts about twice a second; the frames repeat the
+conversion), and `meterfmt_trend_step` closes a column when its time is up: numbers give the bar, only OL an OL mark, only gaps a gap.
+A hold stops the sampling, and the first sample after it closes one column and starts a fresh one (no catching up). A change of
+span, function, relative, Back or Clear restarts the ring. The span is saved (settings block at offset 120).
+
+**Range changes by U15 itself** (OpenOSC #151: the first frame after an autorange switch can be 0 or the old digits at the new
+scale). `meterfmt_rangewatch` compares each frame's range index (and, for two numbers, its decimals) with the frame before and
+leaves `METER_JUMP_SKIP` (1) frames out of the session, so hold, statistics and the trend never see the false one. It judges the
+frame before, not the AUTO flag (the switching frame is sometimes flagged MANUAL), and an OL frame is compared by range index only.
+Frames inside the 500 ms after our own requests were skipped already; the watch also takes one frame after them (it
+did not see the change). The raw frame stays raw for `meter_latest` and the log, which prints `meter: range now N`. Not checked on
+the scope: that one frame is enough (U15 repeats each conversion in about 15 frames), `docs/todo.md`.
 
 **Frequency (`METER_FREQ`).** U15 command `05` toggles AC V between voltage and frequency (dbscrN's HDS2102S notes;
 stock V8.8.0 never sends it and never reads the frame bit, `re/hds2102s-custom-firmware.md`). Checked on this unit
@@ -549,7 +575,7 @@ the waveform's 300 columns (`src/decode_scpi.h`); `scope_ui.c` draws them as the
 
 ## Settings storage
 
-`src/settings.c` collects the modules' state into a 120-byte record in three blocks: 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims) and at offset 112 the thermocouple mode's `tcmeter_cfg` (8). A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
+`src/settings.c` collects the modules' state into a 128-byte record in four blocks: 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims), at offset 112 the thermocouple mode's `tcmeter_cfg` (8) and at offset 120 the meter trend's span (1 byte, padded to 8; a record of 120 bytes or less gives the 1 min default). A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
 `usb_start`, the modules' state is taken as the defaults; then the stored record, if valid, is applied through the same
 setters the keys, menus and SCPI use, only where it differs (CH2 before its range and the trigger source, the source
 and coupling before the level), and the meter's function is set before `modes_init` enters a screen. The horizontal
@@ -563,13 +589,13 @@ damaged, the new record goes to the other page (erased first unless blank), then
 at any step leaves the previous settings readable (`tests/test_settings_log.c` cuts the power at every half-word and in
 the middle of every erase). A record of another version gives the defaults. The payload is a run of **blocks**, each
 appended by a later build and never changed: the core (bytes 0-47: the scope, meter, generator, power and decode
-settings), `ilv` (48-111) and `tc` (112-119), `blocks[]` in `settings.c`. A record of any length loads (`slog_read_any`,
+settings), `ilv` (48-111), `tc` (112-119) and the trend span (120), `blocks[]` in `settings.c`. A record of any length loads (`slog_read_any`,
 `slog_merge`): the blocks lying whole inside it are copied over the boot defaults, the later ones keep the defaults
 (an older record), the bytes past the struct are ignored (a newer build's record; the next save rewrites it at this
 build's length), a block whose own check fails (`ilv_valid`, `tcmeter_cfg_valid`) takes its defaults alone, and a bad
 core refuses the whole record. This replaced exact-length reads, which dropped a 120-byte record's trims in a build that
 knew 112 bytes. A record with a *foreign unit's* trims is handled after the load (`scope_ilv_foreign`, which
-refuses trims tagged with another unit and passes untagged and all-zero ones), whatever its length. Pages hold 15 records (136 bytes with header and CRC), so a page erase comes about every 15 saves.
+refuses trims tagged with another unit and passes untagged and all-zero ones), whatever its length. Pages hold 14 records (144 bytes with header and CRC), so a page erase comes about every 14 saves.
 
 Writing is lazy: the settings are compared every 250 ms, and written once nothing has changed for 3 s, no key is down,
 no USB reply is going out, no command line has come over USB or USART0 for 1 s, and the power box is not up. An append
@@ -589,7 +615,7 @@ being edited shown in place); the code is our own.
 |---|---|
 | `gfx.c` | Pixels, lines (fast horizontal and vertical paths), rectangles, fills, a clip rectangle, text, the palette, dirty-row tracking for a later partial flush |
 | `fonts.c` | Generated by `tools/ui_fonts.py`: `font_small` (6x10) and `font_medium` (7x13 bold) from X11 misc-fixed (public domain, [xorg/font/misc-misc](https://gitlab.freedesktop.org/xorg/font/misc-misc)), plus µ, Ω, °, ±, arrows, triangles and our trigger-edge glyphs; `font_large`, our own 36x64 seven-segment digits for the meter (a narrower minus, so `-199.99 mV` fits) |
-| `widgets.c` | Status bar, soft keys (cards or one line), channel readouts, measurement panel, meter reading, bar graph and trend graph, message box, toast, the progress bar and box (power-off, Auto Setup, loader), fixed-point number editor |
+| `widgets.c` | Status bar, soft keys (cards or one line), channel readouts, measurement panel, meter reading, bar graph and trend graph, message box, toast, the progress bar and box (power-off, Auto Setup, loader), fixed-point number editor (digits, or for a `ui_num_t` with `grid` Up/Down on the 1-2-...-9 x 10^n grid, `ui_grid_step`: the generator frequency, OpenOSC #38; the menu and `gen_ui.c` re-read the applied value after each step, so a shape's limit shows) |
 | `scope_screen.c` | The scope's whole screen from a plain view struct the application fills (the last drawn view is kept as a 64-bit hash, `gfx_view_hash`, so it redraws only on change) |
 | `meter_screen.c` | The meter's whole screen the same way; unit glyphs and the bar graph's share of the range |
 | `gen_screen.c`, `loader_screen.c` | The generator screen and the loader's screen, the same way |

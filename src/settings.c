@@ -12,6 +12,7 @@
 #include "ilv.h"
 #include "layout.h"
 #include "log.h"
+#include "meter_ui.h"
 #include "uart_scpi.h"
 #include "meter.h"
 #include "powermgr.h"
@@ -44,12 +45,16 @@ struct settings {
     int32_t hoff;            // horizontal position in columns at `timebase`; the spare bytes' place, 0 before
     struct ilv_cal ilv;      // this unit's interleave trims: kept over Restore defaults; a 48-byte record reads as zero
     struct tcmeter_cfg tc;   // thermocouple mode (zero = defaults); its MCU offset is this unit's, kept like `ilv`
+    uint8_t trend_span;      // the meter's trend span, meterfmt.h METER_SPAN_*; a 120-byte record gets the default
+    uint8_t spare[7];        // pads the block (8-byte alignment), zero
 };
 #define SETTINGS_V1_LEN 48U   // the record before `ilv`: same VERSION, same first 48 bytes
 #define SETTINGS_V1B_LEN 112U // the record before `tc`: the same first 112 bytes
+#define SETTINGS_V1C_LEN 120U // the record before `trend_span`: the same first 120 bytes
 _Static_assert(offsetof(struct settings, ilv) == SETTINGS_V1_LEN, "ilv follows the 48-byte record");
 _Static_assert(offsetof(struct settings, tc) == SETTINGS_V1B_LEN, "tc follows the 112-byte record");
-_Static_assert(sizeof(struct settings) == 120, "struct settings has padding");
+_Static_assert(offsetof(struct settings, trend_span) == SETTINGS_V1C_LEN, "trend_span follows the 120-byte record");
+_Static_assert(sizeof(struct settings) == 128, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
 
 static struct settings defaults, stored, seen;
@@ -104,6 +109,7 @@ static void collect(struct settings *s) {
     s->dec_baud = decode_baud();
     s->ilv = *scope_ilv();
     s->tc = *tcmeter_cfg();
+    s->trend_span = meter_ui_trend_span();
 }
 
 // The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
@@ -133,7 +139,8 @@ static bool tc_block_valid(const void *block) { return tcmeter_cfg_valid(block);
 static const struct slog_block blocks[] = {
     {SETTINGS_V1_LEN, core_valid},
     {SETTINGS_V1B_LEN, ilv_block_valid},
-    {sizeof(struct settings), tc_block_valid},
+    {SETTINGS_V1C_LEN, tc_block_valid},
+    {sizeof(struct settings), meterfmt_span_valid},
 };
 
 // Each setting through the setter its menu, key or SCPI command uses, only where it differs (an unchanged
@@ -186,6 +193,7 @@ static void apply(const struct settings *s) {
     decode_set_baud(s->dec_baud);
     if (memcmp(&s->ilv, scope_ilv(), sizeof s->ilv)) scope_set_ilv(&s->ilv);
     tcmeter_set_cfg(&s->tc);
+    meter_ui_set_trend_span(s->trend_span);
 }
 
 static void save(const struct settings *s, uint32_t now) {

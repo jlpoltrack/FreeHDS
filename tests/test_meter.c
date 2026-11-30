@@ -233,6 +233,14 @@ static void feed(struct meter_session *s, const uint8_t *raw) {
     meterfmt_session_feed(s, &d);
 }
 
+static void test_jack(void) {
+    CHECK_STR(meterfmt_jack(METER_DCA), "A jack");
+    CHECK_STR(meterfmt_jack(METER_ACA), "A jack");
+    CHECK_STR(meterfmt_jack(METER_DCMA), "mA jack");
+    CHECK_STR(meterfmt_jack(METER_ACMA), "mA jack");
+    for (int f = 0; f < METER_FUNC_COUNT; f++) CHECK((meterfmt_jack((enum meter_func)f) != 0) == meterfmt_is_current((enum meter_func)f));
+}
+
 static void test_session(void) {
     struct meter_session s;
     meterfmt_session_reset(&s, METER_FUNC_COUNT);
@@ -397,6 +405,10 @@ void meter_session(struct meter_session *s) { *s = session; }
 void meter_hold(bool on) { meterfmt_session_hold(&session, on); }
 bool meter_rel(bool on) { return meterfmt_session_rel(&session, on); }
 void meter_clear_stats(void) { meterfmt_session_clear_stats(&session); }
+void meter_autohold(bool on) { meterfmt_session_autohold(&session, on); }
+static uint8_t trend_span = METER_SPAN_DEFAULT;
+uint8_t meter_ui_trend_span(void) { return trend_span; }
+void meter_ui_set_trend_span(uint8_t span) { trend_span = span; }
 enum meter_func meter_target(void) { return target; }
 
 static uint32_t clock_ms;
@@ -628,6 +640,24 @@ static void test_scpi(void) {
     receive(F_CAP_OL);
     EXPECT_ERR(":DMM:REL ON", SCPI_ERR_EXEC);  // nothing to be relative to
 
+    // Auto hold (ours): a mode; :DMM:HOLD? says ON while it is
+    EXPECT(":DMM:HOLD:AUTO?", "OFF\n");
+    EXPECT_ERR(":DMM:HOLD:AUTO ON", 0);
+    EXPECT(":DMM:HOLD:AUTO?", "ON\n");
+    EXPECT_ERR(":DMM:HOLD:AUTO", SCPI_ERR_MISSING_PARAM);
+    EXPECT_ERR(":DMM:HOLD:AUTO MAYBE", SCPI_ERR_DATA_TYPE);
+    EXPECT_ERR(":DMM:HOLD:AUTO OFF", 0);
+    EXPECT(":DMM:HOLD:AUTO?", "OFF\n");
+    // The trend's span in seconds
+    EXPECT(":DMM:TREND:SPAN?", "60\n");
+    EXPECT_ERR(":DMM:TREND:SPAN 3600", 0);
+    EXPECT(":DMM:TREND:SPAN?", "3600\n");
+    EXPECT_ERR(":DMM:TREND:SPAN 10", 0);
+    CHECK(trend_span == METER_SPAN_10S);
+    EXPECT_ERR(":DMM:TREND:SPAN 30", SCPI_ERR_ILLEGAL_VALUE);
+    EXPECT_ERR(":DMM:TREND:SPAN", SCPI_ERR_MISSING_PARAM);
+    EXPECT_ERR(":DMM:TREND:SPAN 60", 0);
+
     // Statistics (ours)
     meterfmt_session_reset(&session, METER_FUNC_COUNT);
     receive(F_DCV_2948);
@@ -662,7 +692,6 @@ static void test_scpi(void) {
     test_scpi_temp();
 }
 
-// The trend ring keeps the newest METER_TREND_N points, oldest first from .first
 static void test_temp_func(void) {
     CHECK_STR(meterfmt_func_name(METER_TEMP), "TEMP");
     CHECK(meterfmt_func_base(METER_TEMP) == BASE_C && meterfmt_func_fn(METER_TEMP) == 0x1 && meterfmt_func_sub(METER_TEMP) == 0);
@@ -676,17 +705,198 @@ static void test_temp_func(void) {
     CHECK_STR(b, "21.50 C");
 }
 
+// U15 changing range by itself: the first frame at the new range is left out (OpenOSC #151), judged on the frame before
+static void test_rangewatch(void) {
+    // A 2.2 -> 4.5 V ramp across the 2 V / 20 V ranges: the frame after the change shows the old digits at the new scale
+    static const uint8_t r2_2200[] = FRAME(0x32, 0x08, 0x98, 0x14, 0x01, 0x20, 0x00);  // 2.200 V
+    static const uint8_t r2_2300[] = FRAME(0x32, 0x08, 0xFC, 0x14, 0x01, 0x20, 0x00);  // 2.300 V
+    static const uint8_t r3_false[] = FRAME(0x33, 0x08, 0xFC, 0x24, 0x01, 0x20, 0x00);  // 23.00 V: the old digits, new scale
+    static const uint8_t r3_2310[] = FRAME(0x33, 0x00, 0xE7, 0x24, 0x01, 0x00, 0x00);   // 2.31 V; flags differ (MANUAL)
+    static const uint8_t r3_450[] = FRAME(0x33, 0x01, 0xC2, 0x24, 0x01, 0x20, 0x00);    // 4.50 V
+    static const uint8_t r3_ol[] = FRAME(0x33, 0xFF, 0xFF, 0x24, 0x01, 0x20, 0x00);
+    static const uint8_t r4_ol[] = FRAME(0x34, 0xFF, 0xFF, 0x20, 0x01, 0x20, 0x00);
+    struct meter_session s;
+    struct meter_rangewatch w;
+    meterfmt_session_reset(&s, METER_FUNC_COUNT);
+    meterfmt_rangewatch_reset(&w);
+    int skipped = 0;
+    const uint8_t *seq[] = {r2_2200, r2_2200, r2_2300, r3_false, r3_2310, r3_2310, r3_450, r3_450};
+    for (unsigned i = 0; i < sizeof seq / sizeof seq[0]; i++) {
+        struct meter_decoded d = dec(seq[i]);
+        if (meterfmt_rangewatch(&w, &d)) skipped++;
+        else meterfmt_session_feed(&s, &d);
+    }
+    CHECK(skipped == 1);
+    CHECK(s.n == 7 && s.max < 5 && near(s.max, 4.5) && near(s.min, 2.2));  // the 23.00 never reached the statistics
+    CHECK_STR(s.text, "4.50");
+    // The first frame after a reset is taken (no frame before it), whatever its range
+    meterfmt_rangewatch_reset(&w);
+    struct meter_decoded d3 = dec(r3_450);
+    CHECK(!meterfmt_rangewatch(&w, &d3) && !meterfmt_rangewatch(&w, &d3));
+    // Same range, same decimals: nothing skipped, an overload included; OL then a number at the next range: skipped once
+    struct meter_decoded ol3 = dec(r3_ol), ol4 = dec(r4_ol);
+    CHECK(!meterfmt_rangewatch(&w, &ol3) && !meterfmt_rangewatch(&w, &d3));
+    CHECK(!meterfmt_rangewatch(&w, &ol3));
+    CHECK(meterfmt_rangewatch(&w, &ol4) && !meterfmt_rangewatch(&w, &ol4));
+    CHECK(meterfmt_rangewatch(&w, &d3) && !meterfmt_rangewatch(&w, &d3));  // back down to range 3
+    // Decimals alone (an OL frame has none to compare): numbers at one range index with another dot position
+    struct meter_decoded a = dec(r2_2200), b = a;
+    b.decimals = 2;
+    meterfmt_rangewatch_reset(&w);
+    CHECK(!meterfmt_rangewatch(&w, &a) && meterfmt_rangewatch(&w, &b) && !meterfmt_rangewatch(&w, &b));
+    b.ol = true;
+    b.decimals = 4;
+    CHECK(!meterfmt_rangewatch(&w, &b) && !meterfmt_rangewatch(&w, &b));
+}
+
+// The trend: columns of the lowest and highest reading in a time slice, a ring of METER_TREND_N
+// Auto hold: steady for a second holds the reading; a different steady one replaces it, within the band or near 0 does not
+static struct meter_session ah;
+static uint32_t ah_now;
+static int ah_captures;
+
+// Frames of V volts (2.948 V's frame shape: three decimals, so a count is 1 mV) every 33 ms for MS milliseconds
+static void ah_run(double v, unsigned ms) {
+    struct meter_decoded d = dec(F_DCV_2948);
+    d.value = v;
+    for (unsigned t = 0; t < ms; t += 33, ah_now += 33) ah_captures += meterfmt_session_feed_auto(&ah, &d, ah_now);
+}
+
+static void ah_ol(unsigned ms) {
+    struct meter_decoded d = dec(F_DCV_2948);
+    d.ol = true;
+    d.value = 0;
+    for (unsigned t = 0; t < ms; t += 33, ah_now += 33) ah_captures += meterfmt_session_feed_auto(&ah, &d, ah_now);
+}
+
+static void test_autohold(void) {
+    meterfmt_session_reset(&ah, METER_FUNC_COUNT);
+    meterfmt_session_autohold(&ah, true);
+    ah_now = 5000;
+    ah_captures = 0;
+    ah_run(0.0002, 3000);  // open leads: nothing near zero is taken, however steady
+    CHECK(ah_captures == 0 && !ah.held && ah.n == 0 && ah.have);  // the display follows the live reading meanwhile
+    ah_run(4.700, 900);  // steady, but not for a second yet
+    CHECK(ah_captures == 0 && !ah.held && near(ah.shown, 4.7));
+    ah_run(4.700, 300);
+    CHECK(ah_captures == 1 && ah.held && near(ah.shown, 4.7) && ah.n == 1);  // held, once: the caller beeps
+    ah_run(4.700, 3000);
+    CHECK(ah_captures == 1 && ah.n == 1);
+    ah_run(4.703, 2000);  // noise: three counts
+    ah_run(4.698, 2000);
+    CHECK(ah_captures == 1 && near(ah.shown, 4.7));
+    ah_run(4.9, 500);  // moves and settles: the display stays on the held value until the new one is steady
+    CHECK(ah_captures == 1 && near(ah.shown, 4.7) && ah.held);
+    ah_run(4.9, 700);
+    CHECK(ah_captures == 2 && near(ah.shown, 4.9) && ah.n == 2 && near(ah.min, 4.7) && near(ah.max, 4.9));
+    ah_ol(5000);  // leads lifted: OL, then zero: the held reading stays
+    ah_run(0.0, 5000);
+    ah_run(0.004, 5000);  // 4 counts: inside the zero threshold
+    CHECK(ah_captures == 2 && near(ah.shown, 4.9) && ah.held);
+    ah_run(4.905, 3000);  // five counts from the held value: inside the dead band
+    CHECK(ah_captures == 2 && near(ah.shown, 4.9));
+    ah_run(4.93, 1200);  // 30 counts, steady: replaces it
+    CHECK(ah_captures == 3 && near(ah.shown, 4.93) && ah.n == 3 && near(meterfmt_session_avg(&ah), (4.7 + 4.9 + 4.93) / 3));
+    // A ramp that never rests is never held; a reading that settles after it is
+    meterfmt_session_autohold_release(&ah);
+    CHECK(!ah.held);
+    for (int i = 0; i < 200; i++) ah_run(1.0 + 0.02 * i, 33);  // 20 counts a frame
+    CHECK(ah_captures == 3 && !ah.held);
+    ah_run(4.99, 1100);
+    CHECK(ah_captures == 4 && ah.held && near(ah.shown, 4.99));
+    // Relative applies to the held reading; a manual hold overrides; a new function keeps the mode and drops the rest
+    CHECK(meterfmt_session_rel(&ah, true) && near(ah.shown, 0));
+    ah.hold = true;
+    ah_run(2.0, 3000);
+    CHECK(ah_captures == 4 && near(ah.raw_value, 4.99));
+    meterfmt_session_autohold(&ah, true);  // turning it on again: the manual hold goes, nothing is held
+    CHECK(!ah.hold && !ah.held && ah.autohold);
+    struct meter_decoded dc = dec(F_ACV_0064);
+    meterfmt_session_feed_auto(&ah, &dc, ah_now);
+    CHECK(ah.func == METER_ACV && ah.autohold && !ah.held && ah.n == 0 && !ah.rel);
+    meterfmt_session_autohold(&ah, false);
+    CHECK(!ah.autohold && !ah.held);
+    // Bands follow the range: 0.1 ohm a count at 986.7 ohm (decimals 4, kOHM), so 0.5 ohm is five counts, 3 ohm is thirty
+    meterfmt_session_reset(&ah, METER_FUNC_COUNT);
+    meterfmt_session_autohold(&ah, true);
+    ah_captures = 0;
+    struct meter_decoded k = dec(F_KOHM);
+    for (int i = 0; i < 40; i++, ah_now += 33) ah_captures += meterfmt_session_feed_auto(&ah, &k, ah_now);
+    CHECK(ah_captures == 1 && near(ah.shown, 986.7));
+    k.value += 0.5;
+    for (int i = 0; i < 80; i++, ah_now += 33) ah_captures += meterfmt_session_feed_auto(&ah, &k, ah_now);
+    CHECK(ah_captures == 1);
+    k.value += 3.0;
+    for (int i = 0; i < 80; i++, ah_now += 33) ah_captures += meterfmt_session_feed_auto(&ah, &k, ah_now);
+    CHECK(ah_captures == 2 && near(ah.shown, 990.2));
+    // The plain feed is untouched by auto hold's fields
+    struct meter_session plain;
+    meterfmt_session_reset(&plain, METER_FUNC_COUNT);
+    feed(&plain, F_DCV_2948);
+    CHECK(!plain.autohold && !plain.held && plain.n == 1);
+}
+
 static void test_trend(void) {
     static struct meter_trend t;
     meterfmt_trend_reset(&t);
     uint32_t seq = t.seq;
-    for (int i = 0; i < 5; i++) meterfmt_trend_push(&t, (float)i);
-    CHECK(t.n == 5 && t.first == 0 && t.v[4] == 4.0f && t.seq == seq + 5);
-    for (int i = 5; i < METER_TREND_N + 7; i++) meterfmt_trend_push(&t, (float)i);
+    for (int i = 0; i < 5; i++) meterfmt_trend_push(&t, (float)i, (float)i + 0.5f);
+    CHECK(t.n == 5 && t.first == 0 && t.lo[4] == 4.0f && t.hi[4] == 4.5f && t.seq == seq + 5);
+    for (int i = 5; i < METER_TREND_N + 7; i++) meterfmt_trend_push(&t, (float)i, (float)i);
     CHECK(t.n == METER_TREND_N && t.first == 7);
-    CHECK(t.v[t.first] == 7.0f && t.v[(t.first + METER_TREND_N - 1) % METER_TREND_N] == METER_TREND_N + 6);
+    CHECK(t.lo[t.first] == 7.0f && t.lo[(t.first + METER_TREND_N - 1) % METER_TREND_N] == METER_TREND_N + 6);
     meterfmt_trend_reset(&t);
     CHECK(t.n == 0 && t.first == 0);
+
+    // The spans: 240 columns each; the column's time is the span's 240th, 10 s to 1 h
+    CHECK(meterfmt_span_column_ms(METER_SPAN_10S) * METER_TREND_N >= 10000 && meterfmt_span_column_ms(METER_SPAN_10S) * METER_TREND_N < 10200);
+    CHECK(meterfmt_span_column_ms(METER_SPAN_1MIN) * METER_TREND_N == 60000);
+    CHECK(meterfmt_span_column_ms(METER_SPAN_10MIN) * METER_TREND_N == 600000);
+    CHECK(meterfmt_span_column_ms(METER_SPAN_1H) * METER_TREND_N == 3600000);
+    CHECK_STR(meterfmt_span_name(METER_SPAN_10S), "10 s");
+    CHECK_STR(meterfmt_span_name(METER_SPAN_1H), "1 h");
+    CHECK_STR(meterfmt_span_name(9), "1 min");  // out of range: the default
+    uint8_t good = METER_SPANS - 1, bad = METER_SPANS;
+    CHECK(meterfmt_span_valid(&good) && !meterfmt_span_valid(&bad));
+
+    // 100 ms columns, a sample every 50 ms: two to a column; the third (at 100 ms) closes it
+    meterfmt_trend_reset(&t);
+    meterfmt_trend_step(&t, 0, 100, 5.0f);
+    meterfmt_trend_step(&t, 50, 100, 9.0f);
+    CHECK(t.n == 0);
+    meterfmt_trend_step(&t, 100, 100, 7.0f);
+    CHECK(t.n == 1 && t.lo[0] == 5.0f && t.hi[0] == 9.0f);
+    // OL only: an OL column; gaps only: a gap; a number among them wins; no sample: no column
+    meterfmt_trend_reset(&t);
+    meterfmt_trend_step(&t, 0, 100, __builtin_inff());
+    meterfmt_trend_step(&t, 50, 100, __builtin_inff());
+    meterfmt_trend_step(&t, 100, 100, __builtin_nanf(""));
+    meterfmt_trend_step(&t, 150, 100, __builtin_nanf(""));
+    meterfmt_trend_step(&t, 200, 100, -2.0f);
+    meterfmt_trend_step(&t, 250, 100, __builtin_inff());
+    meterfmt_trend_step(&t, 300, 100, 0.0f);
+    CHECK(t.n == 3);
+    CHECK(__builtin_isinf(t.lo[0]) && __builtin_isinf(t.hi[0]));
+    CHECK(t.lo[1] != t.lo[1] && t.hi[1] != t.hi[1]);
+    CHECK(t.lo[2] == -2.0f && t.hi[2] == -2.0f);
+    // Stopped feeding (hold) for a minute: it resumes with one column, not 600 empty ones
+    meterfmt_trend_reset(&t);
+    meterfmt_trend_step(&t, 0, 100, 1.0f);
+    meterfmt_trend_step(&t, 50, 100, 2.0f);
+    meterfmt_trend_step(&t, 60100, 100, 3.0f);
+    CHECK(t.n == 1 && t.lo[0] == 1.0f && t.hi[0] == 2.0f && t.at == 60100);
+    meterfmt_trend_step(&t, 60150, 100, 4.0f);
+    meterfmt_trend_step(&t, 60200, 100, 5.0f);
+    CHECK(t.n == 2 && t.lo[1] == 3.0f && t.hi[1] == 4.0f);
+    // 10 s span: 42 ms columns, a sample every 20 ms; 1 h: 15 s columns hold 750 samples each
+    meterfmt_trend_reset(&t);
+    uint32_t now = 0;
+    for (int i = 0; i < 500; i++, now += 20) meterfmt_trend_step(&t, now, meterfmt_span_column_ms(METER_SPAN_10S), (float)i);
+    CHECK(t.n >= 230 && t.n <= 240 && t.hi[0] - t.lo[0] <= 40.0f);
+    meterfmt_trend_reset(&t);
+    now = 0;
+    for (int i = 0; i < 3000; i++, now += 20) meterfmt_trend_step(&t, now, meterfmt_span_column_ms(METER_SPAN_1H), (float)(i % 100));
+    CHECK(t.n == 3 && t.lo[1] == 0.0f && t.hi[1] == 99.0f);  // 60 s of samples: three 15 s columns closed, a fourth open
 }
 
 int main(void) {
@@ -695,7 +905,10 @@ int main(void) {
     test_freq();
     test_temp_func();
     test_numbers();
+    test_jack();
     test_session();
+    test_rangewatch();
+    test_autohold();
     test_trend();
     test_scpi();
     printf("%d checks, %d failed\n", checks, failures);

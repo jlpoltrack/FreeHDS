@@ -37,6 +37,9 @@ owns a ZT703S only; ZT706S fixes are "built, not run" and are not treated as ver
   browser Web Serial/MIT), an ESP32-C3 companion in their tree (Wi-Fi/BLE SCPI, SWD over Wi-Fi), Rigol-style and XDM1041
   SCPI profiles so ngscopeclient works. Our SCPI is stock Owon names by decision; see item 16.
 
+**Built, owner-approved 2026-11-30** (details in [user-guide.md](user-guide.md) and [internals.md](internals.md)): item 3 (Level 50 %
+snaps to 0 V within half a count), item 4 (self-ranging false frame: `meterfmt_rangewatch`), item 5 (Auto Setup keeps the trigger channel), item 11 in part (probe 1000X; 20, 50, 200, 500 and 10000 not wanted), item 6 in part (the `~` mark only), item 8 in part (jack hint, trend span, auto-hold dead band), item 7 (generator frequency on the 1-2-...-9 grid; the owner asked for Up/Down in the editor, OpenOSC uses Left/Right on its card).
+
 ## Ranked actionable items
 
 Effort: S under a day, M a few days, L a week or more. Confidence (Conf): H/M/L that the item applies and the

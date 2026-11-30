@@ -32,7 +32,7 @@ struct scope_channel {
     bool on;
     uint8_t range;  // 0 = 10 mV ... 9 = 10 V per division
     int16_t pos;    // counts, 25 per division: the OFFSET of stock's header
-    uint8_t probe;  // 1, 10 or 100: software only, every voltage shown or replied is scaled by it
+    uint16_t probe;  // 1, 10, 100 or 1000: software only, every voltage shown or replied is scaled by it
 };
 
 struct scope_trigger {
@@ -51,6 +51,7 @@ struct scope_meas {
     uint16_t vamp;            // B0 (B1)
     int32_t avg_sum, rms_sum;  // 68/69 (6A/6B), F4/F5 (F6/F7)
     int16_t periods, span;    // D4 (D5), DE (DF): whole periods and their span in samples
+    uint8_t ctr_reads, ctr_group;  // the reads the pair was picked from and the agreeing group's size (ctrfilter.h); 0: none
     int16_t pw_sum, pw_n, nw_sum, nw_n, rt_sum, rt_n, ft_sum, ft_n;  // E0-E7 (E9-F0): sum and count pairs
     int16_t pos;              // channel position, counts
     uint32_t mv;              // V/div in mV at the probe tip
@@ -76,7 +77,7 @@ bool scope_set_range_ch(int ch, int r);
 void scope_relay_poll(void);         // ends the relay pulse when its time is up; every pass, in every screen
 void scope_relay_release(void);      // ends it now (before a hand-over to the loader)
 bool scope_set_display(int ch, bool on);  // CH2 only: CH1 stays on
-bool scope_set_probe(int ch, int factor);  // 1, 10 or 100; no register changes (the level keeps its counts)
+bool scope_set_probe(int ch, int factor);  // 1, 10, 100 or 1000; no register changes (the level keeps its counts)
 // Counts, within +-100 (4 div): stock's position writes. Refused while stopped (the record wouldn't follow).
 bool scope_set_pos(int ch, int counts);
 // Horizontal position h, columns (25 per div), + = trigger point left of centre (docs/internals.md "Horizontal position").

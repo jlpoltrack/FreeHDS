@@ -149,6 +149,16 @@ static void test_scale(void) {
     scope_set_range_ch(1, 0);
     press(KEY_DOWN);
     CHECK(strstr(toast, "CH1 100mV, limit"), "10X: the lowest is 100 mV at the tip (%s)", toast);
+    scope_set_probe(1, 1000);  // 1000X: 10 V to 10 kV per division at the tip
+    scope_set_range_ch(1, 9);
+    press(KEY_UP);
+    CHECK(range_of(1) == 9 && strstr(toast, "CH1 10kV, limit"), "1000X: 10 V at the BNC is 10 kV (%s)", toast);
+    press(KEY_DOWN);
+    CHECK(range_of(1) == 8 && strstr(toast, "CH1 5kV"), "1000X: 5 kV (%s)", toast);
+    scope_set_range_ch(1, 0);
+    press(KEY_DOWN);
+    CHECK(strstr(toast, "CH1 10V, limit"), "1000X: the lowest is 10 V at the tip (%s)", toast);
+    CHECK(sk_tip_mv(&(struct scope_channel){.range = 9, .probe = 1000}) == 10000000L, "10 kV/div in mV at the tip");
     scope_set_probe(1, 1);
     scope_set_range_ch(1, 9);
 
@@ -237,6 +247,12 @@ static void test_position(void) {
     scope_set_display(2, false);
 }
 
+static int64_t level_uv(void) {
+    struct scope_trigger t;
+    scope_trigger(&t);
+    return t.level_uv;
+}
+
 static void test_holds(void) {
     sk_init();
     scope_set_timebase(TB_1MS);
@@ -251,6 +267,29 @@ static void test_holds(void) {
     CHECK(sweep() == SCOPE_SWEEP_AUTO, "the hold took the cycle back");
     CHECK(scope_trigger_mv() == 400, "level 50%%: %d mV", scope_trigger_mv());
     CHECK(scope_hoff() == 0, "trigger point centred: %d", (int)scope_hoff());
+    // A midpoint within half a count of 0 V is exactly 0 V, on every range and probe (OpenOSC #55)
+    for (int r = 0; r < 10; r++) {
+        for (int pr = 1; pr <= 100; pr *= 10) {
+            scope_set_range_ch(1, r);
+            scope_set_probe(1, pr);
+            regs[0x62] = 20;  // +20 and -19 counts: the midpoint is half a count
+            regs[0x63] = (uint16_t)-19;
+            sk_hold(KEY_F3, now, toast, sizeof toast);
+            CHECK(level_uv() == 0, "range %d probe %d: half a count snaps to 0: %lld uV", r, pr, (long long)level_uv());
+            regs[0x62] = 20;  // +20 and -18: one count, kept
+            regs[0x63] = (uint16_t)-18;
+            sk_hold(KEY_F3, now, toast, sizeof toast);
+            CHECK(level_uv() != 0, "range %d probe %d: a whole count stays: %lld uV", r, pr, (long long)level_uv());
+        }
+    }
+    scope_set_probe(1, 1);
+    scope_set_range_ch(1, 6);
+    CHECK(sk_midpoint_uv(499, 1000) == 0 && sk_midpoint_uv(-20000, 1000) == 0 && sk_midpoint_uv(20000, 1000) == 0 && sk_midpoint_uv(20001, 1000) == 20001 &&
+              sk_midpoint_uv(-20001.4, 1000) == -20001 && sk_midpoint_uv(200000, 10000) == 0 && sk_midpoint_uv(300000, 10000) == 300000 &&
+              sk_midpoint_uv(-200, 10) == 0 && sk_midpoint_uv(-201, 10) == -201 && sk_midpoint_uv(401, 10) == 401,
+          "snap arithmetic");
+    regs[0x62] = 40;
+    regs[0x63] = (uint16_t)-20;
     scope_set_sweep(SCOPE_SWEEP_SINGLE);
     sk_hold(KEY_F3, now, toast, sizeof toast);  // no tap before it: the sweep stays
     CHECK(sweep() == SCOPE_SWEEP_SINGLE, "no tap to undo: sweep kept");
@@ -294,6 +333,8 @@ static void test_probe_hold(void) {
           "hold F1: 10X (%s)", toast);
     sk_hold(KEY_F1, now, toast, sizeof toast);
     CHECK(probe_of(1) == 100 && strstr(toast, "100X"), "then 100X");
+    sk_hold(KEY_F1, now, toast, sizeof toast);
+    CHECK(probe_of(1) == 1000 && strstr(toast, "CH1 probe 1000X"), "then 1000X (%s)", toast);
     sk_hold(KEY_F1, now, toast, sizeof toast);
     CHECK(probe_of(1) == 1, "and back to 1X");
     CHECK(sk_focus() == SK_SCALE && probe_of(2) == 1, "Scale mode kept, CH2 untouched");

@@ -125,14 +125,14 @@ static int s_choffset(const scpi_req_t *req) {
     return scope_set_pos(ch, (int)n) ? SCPI_OK : SCPI_ERR_EXEC;  // refused while stopped
 }
 
-static const char *const probe_names[] = {"1X", "10X", "100X", NULL};
+static const char *const probe_names[] = {"1X", "10X", "100X", "1000X", NULL};
 
 static int q_chprobe(const scpi_req_t *req, scpi_out_t *out) {
     int ch = channel(req);
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
     struct scope_channel c;
     scope_channel(ch, &c);
-    scpi_out_str(out, c.probe == 100 ? "100X" : c.probe == 10 ? "10X" : "1X");
+    scpi_out_str(out, c.probe == 1000 ? "1000X" : c.probe == 100 ? "100X" : c.probe == 10 ? "10X" : "1X");
     return SCPI_OK;
 }
 
@@ -142,7 +142,7 @@ static int s_chprobe(const scpi_req_t *req) {
     if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
     int c = scpi_param_choice(req->params, probe_names);
     if (c < 0) return SCPI_ERR_ILLEGAL_VALUE;
-    return scope_set_probe(ch, c == 2 ? 100 : c == 1 ? 10 : 1) ? SCPI_OK : SCPI_ERR_EXEC;
+    return scope_set_probe(ch, c == 3 ? 1000 : c == 2 ? 100 : c == 1 ? 10 : 1) ? SCPI_OK : SCPI_ERR_EXEC;
 }
 
 static int q_chdisp(const scpi_req_t *req, scpi_out_t *out) {
@@ -210,7 +210,7 @@ static int s_trig_level(const scpi_req_t *req) {
     double v;
     if (!oscfmt_parse(req->params, "V", &v)) return SCPI_ERR_DATA_TYPE;
     double uv = v * 1e6;
-    if (!(uv >= -1e10 && uv <= 1e10)) return SCPI_ERR_ILLEGAL_VALUE;  // 10 kV at the probe tip, up to 100X; NaN too
+    if (!(uv >= -5e10 && uv <= 5e10)) return SCPI_ERR_ILLEGAL_VALUE;  // 50 kV at the probe tip (4 div at 10 kV, 1000X); NaN too
     scope_set_trigger_uv((int64_t)(uv < 0 ? uv - 0.5 : uv + 0.5));
     return SCPI_OK;
 }

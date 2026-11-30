@@ -14,6 +14,7 @@ typedef struct {
     int32_t min, max;  // in units of 10^-decimals
     uint8_t decimals, digits;
     const char *unit;
+    bool grid;         // the editor starts on the 1-2-...-9 x 10^n grid (ui_numedit_grid); the set function may clamp
 } ui_num_t;
 
 typedef struct ui_page ui_page_t;

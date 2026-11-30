@@ -96,6 +96,7 @@ static int enter(ui_menu_t *m, const ui_item_t *it) {
     case UI_ITEM_NUMBER: {
         const ui_num_t *n = it->ref;
         ui_numedit_begin(&m->edit, m->ops->get(it->id), n->min, n->max, n->decimals, n->digits, n->unit);
+        if (n->grid) ui_numedit_grid(&m->edit);
         m->editing = true;
         return UI_MENU_REDRAW;
     }
@@ -112,6 +113,7 @@ static int edit_key(ui_menu_t *m, const ui_item_t *it, int key) {
     case UI_EDIT_CHANGED:
         if (m->edit.value != m->ops->get(it->id)) {
             m->ops->set(it->id, m->edit.value);  // applied live, so the effect shows while editing
+            if (((const ui_num_t *)it->ref)->grid) m->edit.value = m->ops->get(it->id);  // the next step starts from what applied
             return UI_MENU_CHANGED;
         }
         return UI_MENU_REDRAW;

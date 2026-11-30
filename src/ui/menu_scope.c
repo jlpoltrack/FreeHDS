@@ -4,7 +4,7 @@
 #define PAGE(name, title, items) const ui_page_t name = {title, items, COUNT(items), 0}
 
 const char *const ui_vdiv_names[] = {"10mV", "20mV", "50mV", "100mV", "200mV", "500mV", "1V", "2V", "5V",
-                                     "10V",  "20V",  "50V",  "100V",  "200V",  "500V",  "1kV", 0};
+                                     "10V",  "20V",  "50V",  "100V",  "200V",  "500V",  "1kV",   "2kV",   "5kV",   "10kV", 0};
 const char *const ui_timebase_names[] = {
     "5ns", "10ns", "20ns", "50ns", "100ns", "200ns", "500ns",
     "1" UI_MICRO "s", "2" UI_MICRO "s", "5" UI_MICRO "s", "10" UI_MICRO "s", "20" UI_MICRO "s", "50" UI_MICRO "s",
@@ -13,7 +13,7 @@ const char *const ui_timebase_names[] = {
     "1s", "2s", "5s", "10s", "20s", "50s", "100s", "200s", "500s", "1000s", 0,
 };
 const char *const ui_coupling_names[] = {"DC", "AC", 0};
-const char *const ui_probe_names[] = {"1X", "10X", "100X", 0};
+const char *const ui_probe_names[] = {"1X", "10X", "100X", "1000X", 0};
 const char *const ui_sweep_names[] = {"Auto", "Normal", "Single", 0};
 const char *const ui_shape_names[] = {"Sine", "Square", "Ramp", "Pulse", 0};
 static const char *const sources[] = {"CH1", "CH2", 0};
@@ -28,14 +28,14 @@ static const char *const grids[] = {"Full", "Axes", "Off", 0};
 static const char *const dim[] = {"Never", "30s", "1min", "5min", 0};
 static const char *const autooff[] = {"Never", "10min", "30min", "1h", 0};
 
-static const ui_num_t ch_pos = {-400, 400, 2, 3, "div"};
-static const ui_num_t tb_pos = {-5000, 5000, 2, 4, "div"};
-static const ui_num_t trig_level = {-4000000, 4000000, 3, 7, "V"};  // mV at the tip: 4 div at 10 V/div, 100X
-static const ui_num_t gen_freq = {1, 25000000, 0, 8, "Hz"};  // the sine's limit; other shapes clamped lower
-static const ui_num_t gen_amp = {10, 5000, 3, 4, "Vpp"};  // mV, at a High-Z load
-static const ui_num_t gen_offset = {-2500, 2500, 3, 4, "V"};
-static const ui_num_t brightness = {1, 10, 0, 2, 0};
-static const ui_num_t powerkey = {5, 30, 1, 2, "s"};  // tenths
+static const ui_num_t ch_pos = {-400, 400, 2, 3, "div", false};
+static const ui_num_t tb_pos = {-5000, 5000, 2, 4, "div", false};
+static const ui_num_t trig_level = {-40000000, 40000000, 3, 8, "V", false};  // mV at the tip: 4 div at 10 kV/div, 1000X
+static const ui_num_t gen_freq = {1, 25000000, 0, 8, "Hz", true};  // the sine's limit; other shapes clamped lower
+static const ui_num_t gen_amp = {10, 5000, 3, 4, "Vpp", false};  // mV, at a High-Z load
+static const ui_num_t gen_offset = {-2500, 2500, 3, 4, "V", false};
+static const ui_num_t brightness = {1, 10, 0, 2, 0, false};
+static const ui_num_t powerkey = {5, 30, 1, 2, "s", false};  // tenths
 
 #define CHANNEL_ITEMS(n, base)                                                              \
     static const ui_item_t ch##n##_items[] = {                                              \

@@ -20,7 +20,7 @@ static struct {  // what the last F1-F4 tap changed, so that a hold can take it 
     uint8_t key, prev, focus, line;
 } undo;
 
-int sk_probe_idx(const struct scope_channel *c) { return c->probe >= 100 ? 2 : c->probe >= 10 ? 1 : 0; }
+int sk_probe_idx(const struct scope_channel *c) { return c->probe >= 1000 ? 3 : c->probe >= 100 ? 2 : c->probe >= 10 ? 1 : 0; }
 const char *sk_vdiv_name(const struct scope_channel *c) { return ui_vdiv_names[c->range + 3 * sk_probe_idx(c)]; }
 long sk_tip_mv(const struct scope_channel *c) { return (long)scope_range_mv(c->range) * c->probe; }
 
@@ -287,6 +287,14 @@ bool sk_back(char *t, size_t n) {
     return true;
 }
 
+// The middle of the extremes in uV (V/div at the tip in mV): within half a count (V/div / 50) of 0 V it is 0 V
+// exactly, else the level walks off the grid at 10 V/div (OpenOSC #55)
+int64_t sk_midpoint_uv(double mid_uv, long tip_mv) {
+    double half = (double)tip_mv * 1000 / 50 + 0.5;  // half a count, 0.5 uV for rounding
+    if (mid_uv <= half && mid_uv >= -half) return 0;
+    return (int64_t)(mid_uv < 0 ? mid_uv - 0.5 : mid_uv + 0.5);
+}
+
 // Level at the middle of the signal's extremes (AC: 0, the mean is removed before the comparator)
 static bool level_midpoint(void) {
     struct scope_trigger tr;
@@ -300,8 +308,9 @@ static bool level_midpoint(void) {
     }
     scope_measure(tr.source, &m);
     if (!m.on || !oscfmt_measure_value(OSCFMT_MAX, &m, &hi, &f) || !oscfmt_measure_value(OSCFMT_MIN, &m, &lo, &f)) return false;
-    double mid = (hi + lo) / 2 * 1e6;
-    scope_set_trigger_uv((int64_t)(mid < 0 ? mid - 0.5 : mid + 0.5));
+    struct scope_channel c;
+    scope_channel(tr.source, &c);
+    scope_set_trigger_uv(sk_midpoint_uv((hi + lo) / 2 * 1e6, sk_tip_mv(&c)));
     return true;
 }
 
@@ -332,8 +341,8 @@ bool sk_hold(int key, uint32_t now, char *t, size_t n) {
         sync();
         struct scope_channel c;
         scope_channel(sel, &c);
-        static const uint8_t factor[3] = {1, 10, 100};
-        int next = (sk_probe_idx(&c) + 1) % 3;
+        static const uint16_t factor[4] = {1, 10, 100, 1000};
+        int next = (sk_probe_idx(&c) + 1) % 4;
         scope_set_probe(sel, factor[next]);
         char ch[16] = {'C', 'H', (char)('0' + sel), ' ', 'p', 'r', 'o', 'b', 'e', ' ', 0};
         cat(t, n, ch, ui_probe_names[next], 0);

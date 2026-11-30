@@ -11,7 +11,7 @@ static int agree(int16_t p1, int16_t s1, int16_t p2, int16_t s2) {
     return d * 100 <= m * CTR_AGREE_PCT;
 }
 
-unsigned ctr_pick(const int16_t *periods, const int16_t *span, unsigned n) {
+unsigned ctr_pick(const int16_t *periods, const int16_t *span, unsigned n, unsigned *group) {
     unsigned best = n - 1, best_count = 0;
     for (unsigned i = 0; i < n; i++) {
         unsigned count = 0;
@@ -21,5 +21,6 @@ unsigned ctr_pick(const int16_t *periods, const int16_t *span, unsigned n) {
             best_count = count;
         }
     }
+    if (group) *group = best_count;
     return best;
 }

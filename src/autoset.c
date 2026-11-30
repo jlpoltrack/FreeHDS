@@ -39,6 +39,7 @@ struct sig {
 static struct {
     bool active;
     uint8_t round, ladder, survey, search, seen;  // seen: bit per channel that has shown a signal
+    uint8_t source;                               // the trigger source when it started: kept while it has a signal
     double known_hz;  // from the survey, 0 until seen
     uint32_t round_start, ready_at, start, extra;  // extra: blocking time of this round's changes, not in `now`
     int progress;
@@ -154,6 +155,7 @@ void autoset_start(uint32_t now) {
     st.was.tb = si.timebase;
     st.was.running = si.running;
     st.was.sweep = t.sweep;
+    st.source = (uint8_t)t.source;
     for (int ch = 1; ch <= 2; ch++) {
         struct scope_channel c;
         scope_channel(ch, &c);
@@ -189,7 +191,7 @@ static void cat(char *t, size_t n, const char *a, const char *b, const char *c) 
     t[o] = 0;
 }
 
-// The measured signal decides: the larger channel is the trigger source, its middle the level (AC: 0)
+// The trigger source stays on the user's channel while it has a signal, else the larger one; its middle is the level (AC: 0)
 static void finish(const struct sig sg[2], int lead, char *toast, size_t n) {
     struct scope_trigger tr;
     struct scope_channel c;
@@ -296,6 +298,7 @@ bool autoset_poll(uint32_t now, char *toast, size_t n) {
     for (int i = 0; i < 2; i++) {
         if (sg[i].valid && (!lead || sg[i].pp > sg[lead - 1].pp)) lead = i + 1;
     }
+    if (st.source >= 1 && st.source <= 2 && sg[st.source - 1].valid) lead = st.source;  // the user's choice stays (OpenOSC #22)
     st.extra = 0;
     if (!lead && search_down(now)) {
         st.round++;

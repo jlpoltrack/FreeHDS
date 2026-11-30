@@ -177,6 +177,8 @@ static void test_decisions(void) {
     CHECK(autoset_pick_range(1.0, 0.5, 1) == 4, "1 Vpp: 200 mV/div (5 div)");
     CHECK(autoset_pick_range(1.4, 0.7, 1) == 5, "1.4 Vpp: past 6.4 div at 200 mV, so 500 mV");
     CHECK(autoset_pick_range(0.4, 0.2, 10) == 0, "10X probe: 0.4 Vpp at the tip, 10 mV at the BNC shows 100 mV/div");
+    CHECK(autoset_pick_range(0.4, 0.2, 1000) == 0 && autoset_pick_range(50000, 25000, 1000) == 9,
+          "1000X: the lowest is 10 V/div at the tip; 50 kVpp wants 10 kV/div (6.4 div: 7.8 kV)");
     CHECK(autoset_pick_range(0.4, 0.2, 100) == 0, "100X: the lowest is 1 V/div at the tip, whatever is smaller");
     CHECK(autoset_pick_range(20, 10, 10) == 5, "10X probe: 2 V/div at the tip is 200 mV at the BNC, so 500 mV");
     CHECK(autoset_pick_range(12, 12, 1) == 8, "0-12 V: 5 V/div, its top (2.4 div) fits");
@@ -211,8 +213,38 @@ static void test_two_channels(void) {
     CHECK(range_of(1) == 4 && range_of(2) == 6, "CH1 200 mV, CH2 1 V (%d, %d)", range_of(1), range_of(2));
     struct scope_trigger tr;
     scope_trigger(&tr);
-    CHECK(tr.source == 2 && strstr(toast, "CH2"), "the larger channel triggers: %d (%s)", tr.source, toast);
+    CHECK(tr.source == 1 && strstr(toast, "Auto CH1"), "CH1 stays the trigger source, it has a signal: %d (%s)", tr.source, toast);
+    CHECK(scope_trigger_mv() >= -20 && scope_trigger_mv() <= 20, "its middle, 0 V: %d mV", scope_trigger_mv());
+
+    fresh(1000, 1, 0, 4, 0.5, true);  // the user triggers on CH2: it stays, though CH1 is not the larger one here
+    scope_set_source(2);
+    CHECK(run(10000, -1), "finishes");
+    scope_trigger(&tr);
+    CHECK(tr.source == 2 && strstr(toast, "CH2"), "CH2 selected and with a signal: it triggers (%d, %s)", tr.source, toast);
     CHECK(scope_trigger_mv() >= 460 && scope_trigger_mv() <= 540, "its middle, 0.5 V: %d mV", scope_trigger_mv());
+
+    fresh(1000, 4, 0.5, 1, 0, true);  // the smaller channel selected: still the user's
+    scope_set_source(2);
+    CHECK(run(10000, -1), "finishes");
+    scope_trigger(&tr);
+    CHECK(tr.source == 2 && strstr(toast, "CH2"), "the smaller channel stays the source (%d, %s)", tr.source, toast);
+
+    fresh(1000, 2, 0, 0, 0, true);  // CH2 selected but flat: the source moves to the channel with the signal
+    scope_set_source(2);
+    CHECK(run(10000, -1), "finishes");
+    scope_trigger(&tr);
+    CHECK(tr.source == 1 && strstr(toast, "CH1"), "a flat source gives way to CH1 (%d, %s)", tr.source, toast);
+
+    fresh(1000, 0, 0, 2, 0, true);  // CH1 selected but flat: the source moves to CH2
+    CHECK(run(10000, -1), "finishes");
+    scope_trigger(&tr);
+    CHECK(tr.source == 2 && strstr(toast, "CH2"), "a flat CH1 gives way to CH2 (%d, %s)", tr.source, toast);
+
+    fresh(1000, 2, 0, 0, 0, false);  // CH2 off: the source is CH1 whatever was asked
+    scope_set_source(2);
+    CHECK(run(10000, -1), "finishes");
+    scope_trigger(&tr);
+    CHECK(tr.source == 1, "CH2 off: CH1 (%d)", tr.source);
 }
 
 static void test_clipped_and_slow(void) {

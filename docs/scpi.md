@@ -20,7 +20,7 @@ changes nothing, where stock silently ignores what it cannot do.
 | `:DATa:WAVe:SCReen:CH1?`, `CH2?` (bare form: CH1) | 4-byte LE length + 600 signed 8-bit values as 300 (max, min) pairs: stock's readout (`0x3A`, `0x3B` up to 300 ms, `0x4B`/`0x4C`, `0x4D`); at 100 ns/div and faster the FPGA gives one value per column and each is sent twice; `error` if the FPGA isn't ready |
 | `:HORizontal:SCALe <t>`, `?` | Stock's 35 steps, 5 ns-1000 s, by name or number (`5.0ns`, `200us`, `1.0ms`, `1e-3`, `1000s`); `?` as stock: `1e-03` |
 | `:CHn:SCALe <V>`, `?` | 10 mV-10 V at the BNC in 1-2-5 steps, both channels; both at the probe tip, as stock's query (`5e+00` at 500 mV, 10X; stock's set side with a probe isn't recorded). A set across 200 mV / 500 mV waits 0.1 s for the attenuator relay |
-| `:CHn:PROBe 1X\|10X\|100X`, `?` | The probe factor (software only); the header's `PROBE` follows, its `SCALE` stays at the BNC (`hds25s.py` multiplies them) |
+| `:CHn:PROBe 1X\|10X\|100X\|1000X`, `?` | The probe factor (software only); the header's `PROBE` follows (`1000X` from 2026-11-30, which a host's parser of `PROBE` must accept), its `SCALE` stays at the BNC (`hds25s.py` multiplies them). `:CHn:SCALe?` and the trigger level are at the tip: 10 V/div at 1000X is `1e+04`, the level text `40000V` at 4 div (volts, never kV; levels to 50 kV) |
 | `:CHn:OFFSet <div>`, `?` | Position in divisions, +-4, 0.04 steps (`0.00`, `-2.00`); refused (`-200`) while stopped |
 | `:HORizontal:OFFSet <div>`, `?` | Horizontal position in divisions, whole columns of 0.04 (the value x 25 cut toward zero: `0.05` sets `0.04`); `?` as `%.2f` (`1.00`); clamped at the limits with `-224` (stock's error, the limit is kept); the header's `HOFFSET` is the columns (25 = 1 div). Behaviour: [user guide](user-guide.md#scope-screen) |
 | `:CHn:DISPlay?`, `COUPling?` | `ON`/`OFF`, fixed `DC` |
@@ -28,7 +28,7 @@ changes nothing, where stock silently ignores what it cannot do.
 | `:TRIGger:STATus?` | `AUTo`, `TRIG` or `STOP` |
 | `:TRIGger[:SINGle]:EDGe?`, `...:EDGe:LEVel?`, `:TRIGger:SOURce?`, `SWEep?` | `RISe`, `480mV` (at the probe tip, also in the header; stock's text, three significant digits: `0.00mV`, `2.80mV`, `20.0mV`, `480mV`, `1.40V`, `12.0V`), `CH1`, `AUTo` |
 | `:TRIGger:COUPling DC\|AC`, `?` | Trigger coupling, as the menu (also the header's `Coupling`); stock has no `:TRIGger:SINGle:COUPling` |
-| `:MEASurement:CHn:<item>?` | All 12 items from the FPGA's measurement registers, stock's formats, voltages at the probe tip; `  ?` invalid, `OFF` channel off |
+| `:MEASurement:CHn:<item>?` | All 12 items from the FPGA's measurement registers, stock's formats, voltages at the probe tip; `  ?` invalid, `OFF` channel off; a frequency or period the screen marks `~` (uncertain) is still a plain number here |
 | `:RUNNing RUN\|STOP`, `?`; `:CHANnel ON\|OFF`, `?` | Run/stop; generator output on/off |
 | `:FUNCtion SINe\|SQUare\|RAMP\|PULSe`, `?` | Generator shape (turns the output on, as stock) |
 | `:FUNCtion:FREQuency`, `:AMPLitude`, `:OFFSet`, `:SYMMetry` (ramp), `:DTYCycle` (pulse) | Stock's names and `%e` replies; frequency up to 25 MHz for the sine (stock 10), 5 MHz square and pulse, 1 MHz ramp; a shape change lowers it to the shape's limit; amplitude and offset from the unit's calibration record |
@@ -51,6 +51,8 @@ changes nothing, where stock silently ignores what it cannot do.
 | `:DMM:AUTO ON\|OFF` | `06`; OFF: `03` if in autorange (manual at the present range) |
 | `:DMM:MEAS?` | `%.4e` in V, A, Ω, F (mV in volts); frozen by hold, offset by relative |
 | `:DMM:HOLD ON\|OFF`, `?`; `:DMM:REL ON\|OFF`, `?` | MCU-side; `ON`/`OFF` |
+| `:DMM:HOLD:AUTO ON\|OFF`, `?` | Ours: auto hold (user guide, Meter); ON ends a manual hold. `:DMM:HOLD?` still answers only for the manual hold; `:DMM:MEAS?` and `:DMM:STATistics?` follow what is held |
+| `:DMM:TREND:SPAN 10\|60\|600\|3600`, `?` | Ours: the trend graph's span in seconds (the screen's Up/Down); kept over power-off; `-224` for other values |
 | `:DMM:STATistics?`, `:DMM:STATistics:CLEar` | Ours: `<min>,<max>,<avg>,<count>`; `9.91e+37` when empty |
 | `:DMM:TEMPerature:TYPE K\|J\|T\|E`, `?` | Ours: the thermocouple type (default K); ends the statistics and relative |
 | `:DMM:TEMPerature:RESolution NORMal\|HIGH`, `?` | Ours: 0.1 degC from every frame, or 0.01 degC from a smoothed reading (below) |

@@ -26,15 +26,15 @@ the state the scope returns to.
   colour). Top edge of the grid: the trigger point, at the centre for offset 0 and `h` columns left of it for `h`
   (triangle at the grid's edge when it is beyond it); none while rolling.
 - Measurement panel (top right, Display > Readouts): the Measure menu's items for one channel, refreshed at 2 Hz;
-  `----` when the FPGA has no value, `>`/`<` when clipped at the screen's edge. Default: Freq, Pk-pk, Max, Min of CH1.
+  `----` when the FPGA has no value, `>`/`<` when clipped at the screen's edge, `~` before Freq and Period when the value is uncertain (the counter and the screen's own period disagree, or the counter's reads had no majority: the digits are still four, but the last ones may be wrong; the SCPI replies carry no mark). Default: Freq, Pk-pk, Max, Min of CH1.
 - Footer: CH1 and CH2 readouts (V/div, coupling, probe; `OFF`), the trigger sweep, `EMU` when the timebase's values
   come from the emulator only, `CAL` when the calibration record looked wrong.
 - V/div (Channel menu, F1 Up/Down, `:CHn:SCALe`): stock's ten ranges, 10, 20, 50, 100, 200, 500 mV, 1, 2, 5 and 10 V
   per division at the BNC, for both channels. Crossing between 200 mV and 500 mV switches the input attenuator relay (a click, about
   0.1 s; the key press waits for it); every other step is electronic.
-- Probe (Channel menu, `:CHn:PROBe`): 1X, 10X or 100X, software only, as stock. The ranges stay 10 mV-10 V at the
+- Probe (Channel menu, `:CHn:PROBe`): 1X, 10X, 100X or 1000X, software only (stock has the first three). The ranges stay 10 mV-10 V at the
   BNC; everything shown or replied for that channel is at the probe tip (V/div, soft keys, menus, measurements, trigger
-  level, `:CHn:SCALe`, cursors), so 10X reads 100 mV to 100 V per division and 100X 1 V to 1 kV. Changing the probe
+  level, `:CHn:SCALe`, cursors), so 10X reads 100 mV to 100 V per division, 100X 1 V to 1 kV and 1000X 10 V to 10 kV (the screen writes `10kV`, `2.5kV`; SCPI stays in volts). The trigger level reaches 4 divisions, 40 kV at 10 kV/div; the saved level is kept in counts, so it holds at any probe. Changing the probe
   keeps the trigger's counts, so its level reads 10 times higher at 10X.
 - Vertical position (Channel menu, `:CHn:OFFSet`): +-4 div, 0.04 div per step; the ground marker follows and a trigger
   level pushed past +-4 div is pulled back. Only while running (stopped, the stored record would not move with it).
@@ -74,9 +74,9 @@ the scope* (host tests only). `:SYSTem:KEY` sends them: `F2,1200` is a hold, `RI
 
 | Key (no menu open) | Tap | Hold (1 s) / repeat |
 |---|---|---|
-| F1 | Scale mode: Up/Down the selected channel's V/div (Up = larger, 10 mV-10 V at the BNC, the toast says `limit` at the ends), Left/Right the timebase (previous/next of stock's 35; a stopped scope applies it at Run). Again: CH1 / CH2 | Probe of the selected channel: 1X, 10X, 100X, 1X... (toast) |
+| F1 | Scale mode: Up/Down the selected channel's V/div (Up = larger, 10 mV-10 V at the BNC, the toast says `limit` at the ends), Left/Right the timebase (previous/next of stock's 35; a stopped scope applies it at Run). Again: CH1 / CH2 | Probe of the selected channel: 1X, 10X, 100X, 1000X, 1X... (toast) |
 | F2 | Position mode: Up/Down the selected channel's vertical position (+-4 div, 0.04 per press, running only), Left/Right the trigger point. Again: CH1 / CH2 | Home view: trigger point to the centre, both channel positions to 0 (stopped: only the trigger point) |
-| F3 | Trigger mode: Up/Down the trigger level (0.2 div of the source), Left/Right the trigger point. Again: sweep Auto, Normal, Single | Level to 50 % (middle of the signal's extremes; AC: 0 V) and the trigger point to the centre |
+| F3 | Trigger mode: Up/Down the trigger level (0.2 div of the source), Left/Right the trigger point. Again: sweep Auto, Normal, Single | Level to 50 % (middle of the signal's extremes, exactly 0 V when that is within half a count of it; AC: 0 V) and the trigger point to the centre |
 | F4 | **Analyze.** Cursors off: the Analyze menu. Cursors on: Analyze mode, the arrows move the selected cursor line; again: T1, T2, T1+2, V1, V2, V1+2 | The Analyze menu, with the cursors on |
 | Up, Down, Left, Right | The mode's value: one step | Repeat: steps 1, 2, 4, 8, 16, 25 (the level steps up to 8 times as far) |
 | AUTO | **Auto Setup**; tapped again, or Back, cancels it | - |
@@ -112,8 +112,8 @@ Measurements, Decode, Auto Setup, Home view, Trigger 50 %, Readouts.
 500 mV, trigger at the middle, under a second). It sets the sweep to Auto and first looks at the screen at 100 ns and 2 us/div, where a period from
 83 kHz to 60 MHz shows twice at 250 MS/s: the counter at 1 ms/div (500 kS/s) takes 40 MHz for 416 Hz. Then it
 picks V/div for each channel that is on so the peak-peak fits in 6.4 of the 8 divisions (with no signal at the range it started on, it looks again at 50 mV and 10 mV/div and the starting timebase, so a 20 mVpp signal found from 1 V/div), and the timebase for about
-2.5 periods of the larger channel in the 12 divisions; the trigger goes to the larger channel at the middle of its
-signal (AC: 0 V) and the trigger point to the centre; never 5 ns/div (2.4 periods of a 20 times interpolated trace).
+2.5 periods of the trigger channel (below) in the 12 divisions; the trigger stays on the channel selected as its source when that channel has a signal (only if it has none does it go to the larger one, as OpenOSC does) at the middle of
+its signal (AC: 0 V) and the trigger point to the centre; never 5 ns/div (2.4 periods of a 20 times interpolated trace).
 It stops when a round changes nothing (usually the third), after 8 rounds or 15 s; the toast says `Auto CH2 1V 200us 1kHz`. With no signal (under 5 counts, 0.2 div) all settings come
 back and the toast says so. AUTO, Back or Mode cancels and restores V/div, timebase and sweep. Positions, coupling,
 edge and CH2 on/off are never touched, and it takes at most one attenuator relay change per channel and round. The algorithm:
@@ -133,13 +133,16 @@ Keys in menus: Up/Down select (wrapping); Right or F1 opens a submenu, steps a c
 editing a number or runs an action; Left or F2 steps a choice back (Left on other rows leaves the page); Back or F4
 leaves, closing the menu at the top. The Settings and Analyze pages' F1-F3 jump to their rows instead (their cards say
 so). Editing a number: Left/Right pick the digit (it starts one below the value's leading digit: 480 mV in 10 mV
-steps), Up/Down change it (clamped), F2 changes the sign, F1 applies, Back/F4 restores the old value. Changes apply as
+steps), Up/Down change it (clamped), F2 changes the sign, F1 applies, Back/F4 restores the old value. The generator's Frequency editor (here and on the generator screen) starts on the **1-2-...-9 grid**: Up/Down step 1, 2 ... 9 x 10^n Hz
+(900 Hz, 1 kHz, 2 kHz ... 9 kHz, 10 kHz ...; a step back returns to the same value, a value off the grid goes to its neighbour in the
+direction pressed, and the shape's limit stops it: sine 25 MHz, square and pulse 5 MHz, ramp 1 MHz); Left or Right switches to the digit editor for an exact
+value (the card says which). Changes apply as
 they are made, through the same setters SCPI uses, and a change over SCPI redraws any open menu. Play/Pause, Auto,
 CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and System switch to their menu.
 
 | Menu | Live | Shown, not yet settable (muted) |
 |---|---|---|
-| Channel 1, 2 | V/div (10 mV-10 V at the BNC, named at the probe tip), CH2 Display, Probe (1X, 10X, 100X), Position (+-4 div, while running) | CH1 Display (always on), Coupling (DC), Invert, BW limit |
+| Channel 1, 2 | V/div (10 mV-10 V at the BNC, named at the probe tip), CH2 Display, Probe (1X, 10X, 100X, 1000X), Position (+-4 div, while running) | CH1 Display (always on), Coupling (DC), Invert, BW limit |
 | Timebase | Scale (5 ns-1000 s), Position (0.04 div steps, +-10000 div in the editor, the limits clamp it; muted while rolling) | Mode (roll comes on by itself from 100 ms, as stock) |
 | Trigger | Edge, Level (whole counts, within +-4 div: 0.4 mV at 10 mV/div, shown to 3 digits), Sweep, Source (with CH2 on), Coupling (DC or AC) | - |
 | Acquire | - | Mode (Sample), Averages, Depth (8K) |
@@ -201,7 +204,7 @@ as they are made. Changing the shape leaves the output as it is, unlike `:FUNCti
 | Right | Shape: next; Output: on/off; a number: edit it in place (number editor as in the menus) |
 | Left | Shape: previous |
 | F1 | Next shape |
-| F2, F3 | Edit frequency, amplitude |
+| F2, F3 | Edit frequency (Up/Down on the 1-2-...-9 grid, Left/Right for digits: see Settings and menus), amplitude |
 | F4, Play/Pause, Auto | Output on / off |
 | Mode | Next screen (the scope) |
 
@@ -260,15 +263,24 @@ The screen shows: status bar with the function, `AUTO` or `MANUAL`, `HOLD` and `
 `STARTING`, `STALLED`, `NO LINK` after 2 s without a frame), `USB` and the battery; the function with stock's range
 label (`20V`, `2kΩ`, `20nF`), for F1-F3 the key's whole cycle with the current one marked; the reading (`OL` over range)
 in large seven-segment digits with its unit; the relative reference and `SWITCHING`/`FAILED`/`MISMATCH`; a bar graph of
-the reading against the range; Min, Max, Avg and the count; and a trend graph of the last 60 s (one point per 250 ms,
-autoscaled, OL as orange marks along the top, gaps without a reading; frozen by hold, restarted by a function change,
-relative or Back). In any current mode a red `CURRENT` band replaces the function row and the reading and trend turn
-red; after one HOR press an orange band asks for the second. The default view is big (no trend, digits 1.5x tall);
+the reading against the range; Min, Max, Avg and the count; and a trend graph of 10 s, 1 min, 10 min or 1 h (Up/Down; 1 min at first; 240 columns, each the lowest and
+highest reading of its slice of time, drawn as a bar, so a slow trend keeps its spikes; autoscaled, OL as orange marks along the top, gaps
+without a reading; frozen by hold, restarted by a function change, relative, Back or a change of span). In any current mode a red `CURRENT` band replaces the function row and the reading and trend turn
+red, with the jack to use under the title: `A jack` for A, `mA jack` for mA (the case marks the jacks `A` and `mA`, owner 2026-11-30); after one HOR press an orange band asks for the second. The default view is big (no trend, digits 1.5x tall);
 CH1/2 shows the trend. System shows a debug line (frame and bad-frame counts, the last frame in hex).
+
+**Auto hold** (Trig/Δ held 1 s; the status bar says `AUTO HOLD`, muted while it waits for a reading and lit while one is held): a reading that stays
+within 3 display counts of its first value for 1 s is held (the display stays on it) and the buzzer beeps (100 ms on the FPGA's buzzer register;
+a beep is a guess until checked on the scope). A later reading replaces it only if it is more than 10 counts away and steady for a second; OL
+and readings within 10 counts of zero are never taken, so lifting the leads leaves the last reading on the screen. Counts are the display's, so the
+bands follow the range (10 counts is 10 mV on the 2 V range, 1 ohm at 986 ohm). Min, Max, Avg and n then cover the readings held, not the live ones (Back clears them).
+Play (tap) lets go of the held reading and waits for the next; Trig/Δ held again ends auto hold. REL applies to the held reading, a manual hold (`:DMM:HOLD ON`) overrides it,
+and it stays on over a change of function, so a row of parts can be measured one after another. It also works in thermocouple mode (high resolution
+moves slowly, so it holds when the temperature does not). It is not kept over power-off.
 
 Hold, relative and the statistics are kept in the MCU, from U15's readings. A function change ends all three; relative
 and Back restart the statistics. OL readings are left out of them, and so are frames taken while U15 switches or within
-500 ms after any change (they showed half-switched values). The first reading comes about 1.1 s after a function key.
+500 ms after any change (they showed half-switched values), and the first frame after U15 changes range by itself in autorange (it can show 0 or the old digits at the new scale). The first reading comes about 1.1 s after a function key.
 
 | Key | Does |
 |---|---|
@@ -280,9 +292,11 @@ and Back restart the statistics. OL readings are left out of them, and so are fr
 | HOR, in current mode | Leaves current, back to the function used before it (one press: leaving is always safe) |
 | Measure | Range step (manual, then the next range, as Owon's key does). In temperature: normal or high resolution |
 | Auto | Autorange. In temperature: the thermocouple type (K, J, T, E) |
-| Left, Right, Up, Down | In temperature only: Left picks the cold junction's source (MCU sensor or a fixed value), Right the unit (°C or °F), Up and Down change the fixed value by 0.5 °C (1 °F) |
-| Play/Pause | Hold on/off (the trend freezes too) |
-| Trig | Relative on/off (to the reading shown) |
+| Up, Down | The trend's span, longer or shorter: 10 s, 1 min, 10 min, 1 h (a toast names it, `limit` at the ends; in the big view it says that CH1/2 shows the trend). In temperature they change the fixed cold junction by 0.5 °C (1 °F) in the big view or when the junction is fixed, else the span |
+| Left, Right | In temperature only: Left picks the cold junction's source (MCU sensor or a fixed value), Right the unit (°C or °F) |
+| Play/Pause | Hold on/off (the trend freezes too). In auto hold it lets go of the held reading |
+| Trig/Δ | Relative on/off (to the reading shown): Δ is the key's meter function |
+| Trig/Δ, held 1 s | Auto hold on or off (the tap before it is taken back) |
 | Back | Clear min/max/average and the trend |
 | CH1/2 | Trend view on/off |
 | System | Debug line on/off |
@@ -344,7 +358,7 @@ Commands for the meter are in [scpi.md](scpi.md#meter).
 
 Kept: the screen last shown, timebase, CH1 and CH2 V/div, CH2 on, trigger source, edge, coupling, level (of the
 coupling in use) and sweep, the measurement panel's items and channel, Readouts, brightness, Dim after, Auto off, the
-meter's function (never a current one) and thermocouple settings (type, junction source and fixed value, view, unit), the generator's shape, frequency, amplitude, offset, duty and symmetry (its
+meter's function (never a current one), the trend's span and thermocouple settings (type, junction source and fixed value, view, unit), the generator's shape, frequency, amplitude, offset, duty and symmetry (its
 output always starts off), the decode protocol, source and UART baud, and the horizontal position. Also kept, and not touched by
 Restore defaults: the unit's trims, the interleave trims (`:DEBug:ILV`, [internals.md](internals.md#interleave-correction)),
 the zero and `5A` trims of Self calibration and the MCU temperature sensor's offset (`:DEBug:TEMP:OFFSet`); a first

@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include "meter.h"
+#include "meter_ui.h"
 #include "scpi.h"
 #include "tcmeter.h"
 
@@ -142,6 +143,10 @@ static int q_meas(const scpi_req_t *req, scpi_out_t *out) {
 static int s_onoff(const scpi_req_t *req) {
     bool on;
     if (!scpi_param_bool(req->params, &on)) return req->params[0] ? SCPI_ERR_DATA_TYPE : SCPI_ERR_MISSING_PARAM;
+    if (req->ctx == (void *)2) {  // ours: auto hold, a mode (turning it on ends a manual hold)
+        meter_autohold(on);
+        return SCPI_OK;
+    }
     if (req->ctx) return meter_rel(on) ? SCPI_OK : SCPI_ERR_EXEC;
     meter_hold(on);
     return SCPI_OK;
@@ -150,7 +155,7 @@ static int s_onoff(const scpi_req_t *req) {
 static int q_onoff(const scpi_req_t *req, scpi_out_t *out) {
     struct meter_session s;
     meter_session(&s);
-    scpi_out_str(out, (req->ctx ? s.rel : s.hold) ? "ON" : "OFF");
+    scpi_out_str(out, (req->ctx == (void *)2 ? s.autohold : req->ctx ? s.rel : s.hold) ? "ON" : "OFF");
     return SCPI_OK;
 }
 
@@ -288,6 +293,28 @@ static int q_dbg_offset(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// Ours: the meter trend's span in seconds, 10, 60, 600 or 3600 (the screen's Up/Down)
+static const long span_s[METER_SPANS] = {10, 60, 600, 3600};
+
+static int s_trend_span(const scpi_req_t *req) {
+    double v;
+    int e = number(req, &v);
+    if (e) return e;
+    for (unsigned i = 0; i < METER_SPANS; i++) {
+        if (v == (double)span_s[i]) {
+            meter_ui_set_trend_span((uint8_t)i);
+            return SCPI_OK;
+        }
+    }
+    return SCPI_ERR_ILLEGAL_VALUE;
+}
+
+static int q_trend_span(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, span_s[meter_ui_trend_span() % METER_SPANS]);
+    return SCPI_OK;
+}
+
 static const scpi_cmd_t cmds[] = {
     {":DMM", s_conf, q_conf, NULL},  // stock: the same handlers as CONFigure (0801DE18)
     {":DMM:CONFigure", s_conf, q_conf, NULL},
@@ -298,6 +325,8 @@ static const scpi_cmd_t cmds[] = {
     {":DMM:MEAS", NULL, q_meas, NULL},
     {":DMM:REL", s_onoff, q_onoff, (void *)1},
     {":DMM:HOLD", s_onoff, q_onoff, NULL},
+    {":DMM:HOLD:AUTO", s_onoff, q_onoff, (void *)2},
+    {":DMM:TREND:SPAN", s_trend_span, q_trend_span, NULL},
     {":DMM:STATistics", NULL, q_stats, NULL},
     {":DMM:STATistics:CLEar", s_stats_clear, NULL, NULL},
     {":DMM:TEMPerature:TYPE", s_tc_type, q_tc_type, NULL},

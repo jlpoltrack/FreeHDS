@@ -54,8 +54,29 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
     log's `ui: draw N us` should be lower than before (6.5-8.8 ms in the earlier logs; `flush` stays 3.2 ms), and
     `status.loops` per second no worse. Optional: set `0x4002103C` bit 7 over SWD (`CEE`, untested, undocumented; read
     first, write only that bit) and compare `ui: draw` after a re-boot of the screen; clear it again if anything looks off.
+13. **Autorange false frame** (built 2026-11-30, host-tested only): no dedicated check planned (owner, 2026-11-30). If a stray
+    value ever shows in Min/Max at a range change, raise `METER_JUMP_SKIP` or skip until the count changes.
+14. **Current jack hint** (built 2026-11-30): wording settled, `A jack` and `mA jack` as the case marks them (owner). Left: one look at
+    the red band, which needs the owner's second HOR press with the leads off (AGENTS.md never selects current unasked).
+15. **Trend spans** (built 2026-11-30, host-tested): on the meter screen (CH1/2 for the trend view) Up/Down through 10 s, 1 min, 10 min,
+    1 h with a signal that moves (a pot on the 6632B): the bar of a column should cover the noise at the longer spans; check the 10 s
+    span's 42 ms columns (the reading only changes about twice a second, so most columns are one point) and that the span survives a
+    power cycle (a record of 120 bytes, from an earlier build, must load with the 1 min default).
+16. **Auto hold on the scope** (built 2026-11-30, host-tested; the beep and the timing are guesses): first the buzzer alone, which selects nothing: `oscm.py fpga AB 1`
+    then `oscm.py fpga AB 0` (the guard allows `0xAB`): a short beep is the register the code pulses for 100 ms, none means the buzzer is elsewhere. Then on
+    the meter screen, DC V with a source (the 6632B at 3 V, or a battery): hold Trig/REL 1 s (the toast says `Auto hold`, the bar `AUTO HOLD` muted), connect the source: about a second
+    later the reading holds with a beep and `AUTO HOLD` lights; lift the leads (OL then 0): the reading stays; connect another voltage: it
+    replaces the held one after a second; a drift of a few mV (inside 10 counts) does not; Back clears Min/Max/Avg; Play (tap) lets go;
+    held again turns it off. Check `:DMM:HOLD:AUTO?` over USB and, in resistance, a resistor then the open leads. Judge whether 3 counts is steady enough on this
+    meter's noise (`METER_AH_STABLE_COUNTS`) and 1 s long enough (`METER_AH_STABLE_MS`).
 
 ## Open, without the owner (Gen Out on CH1, USB, SWD)
+
+- **Colour review across the three screens** (owner, 2026-11-30): list every colour each of scope, meter and generator
+  uses for the same meaning (channels, warnings, armed/active states, selected soft keys, status tags, toasts) and make
+  them agree where possible, e.g. orange = armed or caution, red = danger/active current. Previews first, then the real screen.
+  Owner: bars may differ per mode, but the reading's digits keep one colour everywhere (today they turn red in current mode,
+  as does the trend line; the red band alone carries the warning).
 
 - **I2C and SPI decode on hardware:** only host-tested. The generator gives one line, so wire a board with I2C/SPI on
   CH1/CH2, or check the two-channel record read with two generator signals.
@@ -82,6 +103,7 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
   5. no cable: refuses with `no signal` at 10 mV; 6. Back during each step on the screen: settings, generator off and
   the ranges back; 7. a power cycle: trims kept, trace and trigger unchanged, `:SYSTem:TRIM:UNIT?` the same before and after (the tag is a hash of the calibration record); 8. the time each step takes and the noise
   (`:RESults?` gives each range's peak-peak) at 10 mV/div with open inputs against the 10-count refusal limit.
+- **The `~` mark** (built 2026-11-30, host-tested): with 30 MHz at 500 ns/div and 200 ns/div (`freqrep.py`) and a signal that wanders, watch whether `~` appears with the bad reads and not on a steady 1 kHz; a steady signal showing `~` for long means the 15 % or majority rule is too strict. Slow signals and a window with fewer than four periods (OpenOSC's fall-backs) are not done.
 - **Counter filter at 500 ns/div:** `freqrep.py 500ns` with 30 MHz on the new image: it read 12 of 30 outside 3 % before
   (`ctrfilter.c`); if the bad reads come in runs longer than a second, the filter cannot help.
 - **Measurements:** a 200 mVpp sine at 1 V/div against stock (below the period comparator's 8-count band). At the new
@@ -104,5 +126,7 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
   USB; a faster USART0 (about 14 s at 230400 baud for the 140 KB image, 11 s at 460800) needs the bridge, and stock, to
   change too. Windows over USB are possible but gain little (4.2 s, 3 s of it flash).
 - **Return to stock through the loader** (`install-recovery.md` section 3) is not built; stock is restored over SWD.
+- **UI refresh rate:** stays at 10 Hz for now (full frame about 10 ms: draw 6.7 ms + flush 3.2 ms, measured on 63bce4a, owner,
+  2026-11-30); after the layout project, try 20 and 25 Hz and measure main-loop rate, meter and USB behaviour.
 - **Meter extras, per-channel readouts, a meter panel, decoder table view:** see the backlog in
   `ui-openosc-compare.md` and `feature-wishlist.md`.

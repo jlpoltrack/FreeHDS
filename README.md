@@ -27,7 +27,7 @@ Rendered by the host build from mock data (the FPGA's trace layer is imitated).
 
 ## Features
 
-- **Scope:** stock's 35 timebases (5 ns to 1000 s/div), two channels at 10 mV-10 V/div with 1X/10X/100X probes, edge
+- **Scope:** stock's 35 timebases (5 ns to 1000 s/div), two channels at 10 mV-10 V/div with 1X/10X/100X/1000X probes, edge
   trigger (source, level, DC/AC coupling, Auto/Normal/Single), horizontal and vertical position, cursors, the 12
   measurements of stock, Auto Setup. OpenOSC's key scheme: F1 Scale, F2 Position, F3 Trigger and F4 Analyze own the
   arrows, with holds and repeat.

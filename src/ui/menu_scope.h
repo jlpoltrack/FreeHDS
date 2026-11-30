@@ -27,11 +27,11 @@ extern const char *const ui_decode_names[];  // Off, UART, I2C, SPI (decode_scpi
 extern const long ui_baud_rates[UI_BAUD_N];  // row i of the Baud choice: 0 = Auto, then 1200 ... 921600
 
 // Choice lists (index = value), NULL-terminated
-// 10mV ... 1kV, 1-2-5: range r (0 = 10 mV ... 9 = 10 V) with probe 10^p is entry r + 3p
+// 10mV ... 10kV, 1-2-5: range r (0 = 10 mV ... 9 = 10 V) with probe 10^p is entry r + 3p
 extern const char *const ui_vdiv_names[];
 extern const char *const ui_timebase_names[];  // 5ns ... 1000s, 1-2-5: row i is timebase.c's index i
 extern const char *const ui_coupling_names[];  // DC, AC
-extern const char *const ui_probe_names[];     // 1X, 10X, 100X
+extern const char *const ui_probe_names[];     // 1X, 10X, 100X, 1000X
 extern const char *const ui_sweep_names[];     // Auto, Normal, Single
 extern const char *const ui_shape_names[];     // Sine, Square, Ramp, Pulse
 

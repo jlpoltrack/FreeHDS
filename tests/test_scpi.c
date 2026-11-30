@@ -387,6 +387,7 @@ static void test_oscfmt(void) {
         {10400, "10.4mV"}, {20000, "20.0mV"}, {80000, "80.0mV"}, {96000, "96.0mV"}, {400000, "400mV"},
         {800000, "800mV"}, {900000, "900mV"}, {2000000, "2.00V"}, {2800000, "2.80V"}, {3200000, "3.20V"},
         {12000000, "12.0V"}, {36000000, "36.0V"}, {40000000, "40.0V"}, {-2800, "-2.80mV"},
+        {4000000000LL, "4000V"}, {40000000000LL, "40000V"}, {-40000000000LL, "-40000V"},  // 100X and 1000X: still volts
     };
     for (unsigned i = 0; i < sizeof levels / sizeof levels[0]; i++) {
         EXPECT_FMT(oscfmt_level(o, levels[i].uv), levels[i].text);
@@ -440,6 +441,9 @@ static void test_oscfmt(void) {
     h.ch[0].probe = 100;
     FMT(oscfmt_head(o, &h));
     CHECK(strstr(fmt_buf, "\"PROBE\":\"100X\"") != NULL);
+    h.ch[0].probe = 1000;
+    FMT(oscfmt_head(o, &h));
+    CHECK(strstr(fmt_buf, "\"PROBE\":\"1000X\"") != NULL);
     h.ch[0].probe = 1;
     h.trig_source = 2;
     h.trig_falling = true;
@@ -500,6 +504,11 @@ static void test_measure(void) {
     m.mv = 10000;
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_MAX, &m), "1.9200e+01");
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_PKPK, &m), "2.5600e+01");
+    m.mv = 10000000;  // 1000X at 10 V/div: 10 kV/div at the tip, 4 div = 40 kV
+    m.max = 101;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_MAX, &m), ">4.0000e+04");
+    m.max = 50;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_MAX, &m), "2.0000e+04");
     // 40 MHz at 20 ns/div, read on the scope: periods 17 and span 526 are in interpolated samples (250 MS/s x 5);
     // plain 250 MS/s gave 8.08 MHz. The same pair flickered as 9 / 526.
     struct scope_meas fast = {.on = true, .max = 19, .min = -22, .mv = 500, .periods = 17, .span = 526,
@@ -517,6 +526,36 @@ static void test_measure(void) {
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &fast), " 4.0000e+07");
     fast.periods = 0;  // no counter value: the screen's
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_PERIOD, &fast), " 2.4630e+04");
+    // The `~` mark on the screen (oscfmt_freq_unsure); the SCPI replies above stay plain numbers
+    struct scope_meas u = {.on = true, .max = 19, .min = -22, .mv = 500, .periods = 17, .span = 526, .rate_hz = 1.25e9,
+                           .values = 300};
+    CHECK(!oscfmt_freq_unsure(&u));  // no screen period, no read counts: nothing to doubt
+    u.scr_hz = 40.6e6;
+    CHECK(!oscfmt_freq_unsure(&u));  // the counter and the screen agree (within 15 %)
+    u.periods = 9;
+    u.scr_hz = 39.99e6;
+    CHECK(oscfmt_freq_unsure(&u));  // they disagree: the screen's value is shown, marked
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &u), " 3.9990e+07");  // and SCPI still gives the plain number
+    u.scr_hz = 0;
+    u.periods = 17;
+    u.ctr_reads = 5;
+    u.ctr_group = 2;
+    CHECK(oscfmt_freq_unsure(&u));  // 2 of 5 agree, no screen period: no majority
+    u.ctr_group = 3;
+    CHECK(!oscfmt_freq_unsure(&u));  // 3 of 5 is a majority
+    u.ctr_reads = 3;
+    u.ctr_group = 1;
+    CHECK(oscfmt_freq_unsure(&u));  // 1 of 3
+    u.ctr_group = 2;
+    CHECK(!oscfmt_freq_unsure(&u));  // 2 of 3
+    u.ctr_group = 1;
+    u.scr_hz = 40.4e6;
+    CHECK(!oscfmt_freq_unsure(&u));  // no majority, but the screen's period backs the counter up
+    u.scr_hz = 0;
+    u.periods = 0;  // no counter value at all
+    CHECK(!oscfmt_freq_unsure(&u));  // no counter value: not this rule
+    u.scr_hz = 1e6;
+    CHECK(!oscfmt_freq_unsure(&u));  // the screen's value alone is not marked
     // 30 MHz, the front end's reach: 5 us/div at 125 MS/s (1800 periods, span 7500), 200 ns/div at 250 MS/s where the
     // counter's pair flickers and the screen's period decides (4.17 columns)
     struct scope_meas f30 = {.on = true, .max = 20, .min = -20, .mv = 500, .periods = 1800, .span = 7500,
