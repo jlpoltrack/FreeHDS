@@ -137,6 +137,12 @@ target_compile_definitions(test_powermgr PRIVATE BATTERY_HOST_TEST)
 target_link_options(test_powermgr PRIVATE -fsanitize=address,undefined)
 add_test(NAME powermgr COMMAND test_powermgr)
 
+add_executable(test_wake test_wake.c ../src/wake.c)  # System > Wake on: the meter's activity rule
+target_include_directories(test_wake PRIVATE ../src)
+target_compile_options(test_wake PRIVATE ${HOST_FLAGS})
+target_link_options(test_wake PRIVATE -fsanitize=address,undefined)
+add_test(NAME wake COMMAND test_wake)
+
 add_executable(test_crc32 test_crc32.c ../src/crc32.c)  # the loader's image check
 target_include_directories(test_crc32 PRIVATE ../src)
 target_compile_options(test_crc32 PRIVATE ${HOST_FLAGS})

@@ -128,10 +128,14 @@ static const ui_item_t disp_items[] = {
 static PAGE(disp_page, "Display", disp_items);
 
 // The System rows every screen shares (sysmenu.c serves them); the scope's page adds its calibration rows
+// System > Wake on: what restarts Dim after and Auto off besides keys (wake.h's order; OpenOSC #169)
+static const char *const wakes[] = {"Keys only", "Meter", "Scope", "Both", 0};
+
 #define SYSTEM_ROWS                                                  \
     {"Brightness", UI_ITEM_NUMBER, UI_SYS_BRIGHTNESS, &brightness},  \
     {"Dim after", UI_ITEM_CHOICE, UI_SYS_DIM, dim},                  \
     {"Auto off", UI_ITEM_CHOICE, UI_SYS_AUTOOFF, autooff},           \
+    {"Wake on", UI_ITEM_CHOICE, UI_SYS_WAKE, wakes},                 \
     {"Key beep", UI_ITEM_TOGGLE, UI_SYS_BEEP, 0},                    \
     {"Restore defaults", UI_ITEM_ACTION, UI_SYS_DEFAULTS, 0}
 

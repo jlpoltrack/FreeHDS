@@ -30,6 +30,7 @@ bool sysmenu_get(uint16_t id, int32_t *v) {
     case UI_SYS_DIM: *v = powermgr_dim(); return true;
     case UI_SYS_AUTOOFF: *v = powermgr_autooff(); return true;
     case UI_SYS_BEEP: *v = beep_enabled(); return true;
+    case UI_SYS_WAKE: *v = powermgr_wake(); return true;
     default: return false;
     }
 }
@@ -40,6 +41,7 @@ bool sysmenu_set(uint16_t id, int32_t v) {
     case UI_SYS_DIM: powermgr_set_dim((int)v); return true;
     case UI_SYS_AUTOOFF: powermgr_set_autooff((int)v); return true;
     case UI_SYS_BEEP: beep_set(v != 0); return true;
+    case UI_SYS_WAKE: powermgr_set_wake((int)v); return true;
     default: return false;
     }
 }
@@ -53,6 +55,11 @@ bool sysmenu_action(uint16_t id) {
 }
 
 bool sysmenu_msg_shown(void) { return msg_title != 0; }
+
+void sysmenu_msg_close(void) {
+    msg_title = 0;
+    confirm = false;
+}
 
 int sysmenu_msg_key(int key) {
     if (!msg_title) return SYSMENU_KEY_FREE;

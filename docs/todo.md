@@ -26,8 +26,13 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
    TEMP function and screen, `CONF:TEMP` and `SYST:DMM:TEMP:*`, `:DEBug:TEMP`, the settings fields (a `VERSION` bump or a block
    left as spare), the user guide, the host library's TEMP entries.
 5. **Done 2026-12-01:** renamed OpenHDS (repo Hardware-OpenHDS), `CHANGELOG.md`, tag v0.7. Later: the macOS drive does not mount by itself (`diskutil mount`
-   works), the display timeout counting only keys (with OpenOSC's `SYST:DISP:TIM`), a Save hold of 854 ms (expected 300-600)
-   and a 30 ms longest step, waveform CSVs and meter logging on the USB drive.
+   works; **not reproduced 2026-12-01**: it mounted at plug-in and after each of five reboots. Found instead: a Save does not
+   reach a mounted drive on macOS. It sends no command while idle (0 in 10 s), and a read answered "medium changed" or
+   "no medium" only stalls and keeps the old list; only a re-attach shows the new shot. Owner chose to document Eject and replug:
+   user guide, internals), the display timeout counting only keys (**done 2026-12-01**: System > Wake on, `SYST:POW:WAKE`, as OpenOSC #169), a Save hold of 854 ms (expected 300-600)
+   and a 30 ms longest step (**explained 2026-12-01**: 849 ms again, of which 610 ms waiting for the FPGA's A4 flag, about one
+   block of 40 per display refresh, plus the 100 ms settle; the log now says `screen read: 40 blocks, N ms waiting`. The FPGA
+   sets it; the 30 ms step is a block that waited two refreshes, and keys and USART0 queue meanwhile), waveform CSVs and meter logging on the USB drive.
 
 ## For the owner: validate (overnight run 2026-11-30)
 
@@ -108,9 +113,14 @@ On any failure: hold F1 at power-on (loader screen), install the previous image 
 - The first `*IDN?` over BLE after a boot got no reply and USB's error queue then held `-363`; the scope counted one framing
   event. Lead: since P14 a framing error drops every line of its pass, so a glitch as the bridge wakes may cost the first
   command. Check `:SYSTem:UART:BAUD?` counters right after a boot, before and after the first BLE command.
-- zoyi_gui's generator probes (`SOUR:LEV:*`, `SOUR:SQU:DRIV?`) answered `NAN` (step 7 note); its overview strip at connect.
-- The number editor's faint leading zeros (step 7 note); the decade jump is the owner's call.
-- `:DEBug:FPGA` takes a decimal register number: say so in `docs/scpi.md` (a hex-looking `41` wrote `0x29` in this session).
+  **Checked 2026-12-01:** after a power cycle, the first BLE `*IDN?` (minutes later) answered, framing events 0, no error:
+  not reproduced. Guarded on the host: Tools-Bench `HDS25S(ble=...)` asks `*IDN?` first, twice at most (`wake()`).
+- zoyi_gui's generator probes (`SOUR:LEV:*`, `SOUR:SQU:DRIV?`): **done 2026-12-01**, `NAN` and `-241` as OpenOSC on its other model
+  (was `error` and `-113`). Its overview strip at connect: the scope's side checked 2026-12-01 (Tools-Bench
+  `zoyiconnect.py` replays the app's connect sequence: the first `WAV:ENV? 400` holds the whole record, no flat bucket);
+  next, with the app over USB: its console's `.` lines at connect, to see which state leaves the strip flat.
+- The number editor's faint leading zeros: **done 2026-12-01** (muted colour, was the frame colour); the decade jump: **done 2026-12-01** (owner: Left x10, Right /10 on the grid, F2 to digits).
+- `:DEBug:FPGA` takes a decimal register number: **done 2026-12-01** (`docs/scpi.md`).
 - Then the work-order items: the muted rows to build (muted-settings.md "Measured on the scope"), and removing temperature.
 
 **What the run did** (commits `c9a3f2b` to `ed54c07`, all pushed; every one passed `tools/release_check.sh` and the

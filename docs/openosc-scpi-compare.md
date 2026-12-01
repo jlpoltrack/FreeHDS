@@ -84,7 +84,7 @@ work. IDs point into the tables.
 | 9 | `SYST:REM ON|OFF` remote lock | Keys ignored while a script runs, a notice on screen; ours lets the panel and `:KEY` race | key layer | S-M | A8 |
 | 10 | Grouped `ACQ:STAT?` and `ACQ:SETT?` | Eleven and twenty-six replies in one line; worth it over BLE, but only after the Rigol-name aliases exist | MCU only | S-M | B22 |
 | 11 | Hold modes `SYST:DMM:HOLD:MODE` MAN, DEL, STAB, AUTO and their eight settings | We have manual and auto hold only; Delayed and Stable are the UI work first ([ui-openosc-compare.md](ui-openosc-compare.md) item 8) | MCU arithmetic | M | E12, E13 |
-| 12 | Thermocouple types N (then R, S, B) in `SYST:DMM:TEMP:TYPE` | We have K, J, T, E; N is a table like K's; R, S and B are poor on U15 (owner's decision, [openosc-prs-issues.md](openosc-prs-issues.md) D3) | DC mV | S (N), M (R S B) | E18 |
+| 12 | ~~Thermocouple types N, R, S, B~~ | Dropped 2026-12-01: the temperature function was removed (owner) | - | - | E18 |
 | 13 | SPI word nodes (`DEC:SPI:BITS`, `WORD`, `PAUS`, `POIN`), RS-485, LIN | Protocol work on the 8K record; RS-485 needs both channels and a difference | 8K record, two-channel read | M each | G14, G17, G18 |
 | 14 | CAN and CAN FD decode with its six settings | Largest decoder; sample-point logic and bit stuffing; the 8K record limits long frames at slow rates | 8K record | M-L | G19 |
 | 15 | Per-file delete `MMEM:DEL`, and `MMEM:CAT?` and `MMEM:DATA?` as names for the screenshot list | The Save list's own delete is planned ([openosc-prs-issues.md](openosc-prs-issues.md) D1); the aliases are thin | data flash slots | S | A24, A25 |
@@ -122,11 +122,11 @@ the cheap half; the reply format needs a dialect flag per table entry (S per com
 |---|---|
 | Edge trigger only (FPGA trigger word `31`/`32`) | `TRIG:MODE`, `POL`, `WHEN`, `TIME:*`, `LEV:LOW|HIGH`, `VID:*` cannot be offered; no force-trigger bit is known either, so `TFOR` cannot be told apart from a restart |
 | Records of 4000 or 8000 points (`1A`), one rate (`14`) | `ACQ:MDEP` beyond 8000, `WAV:` ranges to 524,288 and `WAV:ENV?` up to that many buckets are limited to 8000; 4000 halves the rate and is not modelled |
-| Roll by itself from 100 ms/div (`26`) | `ACQ:ROLL` can be read, not set |
+| Roll by itself from 100 ms/div (`26`) | `ACQ:ROLL ON|OFF` sets Auto or Normal; `FORCe` (ours) rolls from 20 ms/div (done 2026-12-01) |
 | Interleave by stock's own rule (`14` = 2 on one channel) | `ACQ:INT` cannot be switched; its state follows from the timebase and channels |
 | 12 measurement items per channel from FPGA registers | `WAV:MEAS?`'s 15 fields (duty, rising edges, AC RMS, amplitude, top, bottom) are computed from the 8K record on the MCU (usbdev) |
 | ADC clock fixed at 125 MHz | No performance profiles (`SYST:CLOC:MODE`) |
-| Channels are DC coupled in our code | `CHAN<n>:COUP AC` refused |
+| Coupling DC, AC, GND (reg 29, done 2026-12-01) | `CHAN<n>:COUP` takes all three |
 | Generator table engine, 14-bit, 8192 entries; output off at start (owner) | Arbitrary waveforms yes; `OUTP:STAR REST` no |
 | No file system we may use (`1:` is off limits) | `MMEM:` only for our own screenshot slots; no LOGS, CAPTURES, DECODE or FRA folders |
 | RAM about 7.8 KB above the stack reservation | Blocks (arbitrary data, preview) must stream |
@@ -188,7 +188,7 @@ and its effort. A row's `Ours` text names our command and its differences.
 | B15 | `TIM:VERN` | 1 | Vernier on or off (accepted, no effect, for scopehal) | missing | no vernier | alias (accept, answer `0`) | S |
 | B16 | `ACQ:MDEP` | 1 | Points per channel; sets the record budget | equiv: `:ACQuire:DEPMem?` (`8K`, fixed) | 4000 or 8000 only | usbdev (query as 8000) | - |
 | B17 | `ACQ:SRAT?` | 1 | Planned sample rate | missing; derived from timebase and channels (the header's rate) | yes | usbdev | - |
-| B18 | `ACQ:ROLL` | 1 | Auto roll on or off | missing; roll is automatic from 100 ms/div, flag in `:DEBug:WINDow?` | read only | usbdev (query) | - |
+| B18 | `ACQ:ROLL` | 1 | Auto roll on or off | done 2026-12-01: ON Auto (from 100 ms/div), OFF Normal, FORCe Roll from 20 ms/div | yes | done | - |
 | B19 | `ACQ:FRAM?` | 1 | Sequence number of the newest frame | missing; a read restarts the acquisition, so a counter of our reads | yes | usbdev (as far as `WAV:FRAM?` needs it) | - |
 | B20 | `ACQ:PROG?` | 1 | Capture progress | missing | their DMA pipeline | n/a | - |
 | B21 | `ACQ:INT`, `ACQ:INT:STAT?`, `ACQ:INT:MATC?` | 3 | Interleave switch, state with blocker bits, gain profile match | missing; stock interleaves by rule, our trims are `:DEBug:ILV` | no switch | n/a | - |
@@ -247,7 +247,7 @@ The meter commands work only while the meter screen is up (stock's rule, [AGENTS
 | E15 | `SYST:DMM:STAT?` | 1 | Count, min, max, average, quantity, sequence | equiv: `:DMM:STATistics?` (`<min>,<max>,<avg>,<count>`) | yes | usbdev | - |
 | E16 | `SYST:DMM:STAT:RES` | 1 | Reset statistics | equiv: `:DMM:STATistics:CLEar` | yes | usbdev | - |
 | E17 | `SYST:DMM:PACK?` | 1 | The newest raw meter-chip packet in hex | missing | U15 frames, yes | add | S |
-| E18 | `SYST:DMM:TEMP:TYPE` | 1 | Thermocouple type B, E, J, K, N, R, S, T | equiv: `:DMM:TEMPerature:TYPE` (K, J, T, E) | N yes; R, S, B poor on U15 | add N (S); R, S, B owner's decision (M) | S / M |
+| E18 | `SYST:DMM:TEMP:TYPE` | 1 | Thermocouple type B, E, J, K, N, R, S, T | not offered: temperature removed 2026-12-01 (owner; the MCU sensor cannot serve as cold junction) | no | - | - |
 | E19 | `SYST:DMM:TEMP:CJUN` | 1 | Manual junction -50 to 100 degC, or `NONE` | equiv: `:DMM:TEMPerature:CJ:FIXed` with `CJ:SOURce` | yes | alias | S |
 | E20 | `SYST:DMM:TEMP:UNIT` | 1 | C or F for the screen; readings over SCPI always degC | equiv: `:DMM:TEMPerature:UNIT` (ours also converts the readings) | yes | usbdev | - |
 | E21 | `DMM:<command>` prefix | 1 | A meter command from the scope profile in parallel mode | missing | parallel use unproven | n/a | - |

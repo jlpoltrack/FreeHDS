@@ -111,7 +111,7 @@ static struct settings user_record(void) {
     s.input[0] = SCOPE_IN_AC;
     s.input[1] = SCOPE_IN_GND;
     s.flags = SETTINGS_F_BWL2 | SETTINGS_F_NO_GRID | SETTINGS_F_BEEP;
-    s.disp = SETTINGS_D_SPAN_RECORD;
+    s.disp = SETTINGS_D_SPAN_RECORD | 2;  // Wake on: Scope
     return s;
 }
 

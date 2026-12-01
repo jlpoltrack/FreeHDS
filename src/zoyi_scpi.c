@@ -377,7 +377,6 @@ static int q_bwl(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// OpenOSC's auto roll: ON rolls from 100 ms/div (Auto), OFF never (Normal); the menu's forced Roll reads as 1
 // ON auto roll (OpenOSC), OFF never; FORCe (ours) rolls from 20 ms/div, the menu's Roll. The query reads 1 unless OFF
 static int s_roll(const scpi_req_t *req) {
     static const char *const force[] = {"FORCe", NULL};

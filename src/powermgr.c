@@ -1,5 +1,7 @@
 #include "powermgr.h"
 
+#include "wake.h"
+
 #include "battery.h"
 #include "lcd.h"
 #include "log.h"
@@ -12,7 +14,7 @@ static const uint32_t dim_ms[PM_DIM_CHOICES] = {0, 30000U, 60000U, 300000U};
 static const uint32_t off_ms[PM_OFF_CHOICES] = {0, 600000U, 1800000U, 3600000U};
 
 static int level = 5;  // lcd_init's duty 300 is about 5
-static int dim_i, off_i;
+static int dim_i, off_i, wake_i;  // wake_i: enum wake_on (modes.c counts the measured events)
 static bool dimmed, low, warned, crit, saving, blanked;
 static uint32_t active_at, idle_since, crit_since, lines_seen;
 
@@ -67,6 +69,9 @@ void powermgr_set_dim(int c) {
 }
 
 int powermgr_dim(void) { return dim_i; }
+
+void powermgr_set_wake(int c) { wake_i = c >= 0 && c < WAKE_CHOICES ? c : WAKE_OFF; }
+int powermgr_wake(void) { return wake_i; }
 
 void powermgr_set_autooff(int c) {
     if (c >= 0 && c < PM_OFF_CHOICES) off_i = c;

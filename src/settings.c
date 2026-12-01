@@ -90,7 +90,7 @@ static void collect(struct settings *s) {
     s->flags = (uint8_t)((c1.bwl ? SETTINGS_F_BWL1 : 0U) | (c2.bwl ? SETTINGS_F_BWL2 : 0U) |
                          (scope_ui_grid() ? 0U : SETTINGS_F_NO_GRID) | (beep_enabled() ? SETTINGS_F_BEEP : 0U) |
                          (unsigned)scope_roll_mode() << SETTINGS_F_ROLL_SHIFT | (scope_peak() ? SETTINGS_F_PEAK : 0U));
-    s->disp = (uint8_t)(scope_ui_span_record() ? SETTINGS_D_SPAN_RECORD : 0U);
+    s->disp = (uint8_t)((scope_ui_span_record() ? SETTINGS_D_SPAN_RECORD : 0U) | ((unsigned)powermgr_wake() & SETTINGS_D_WAKE_MASK));
 }
 
 // Each setting through the setter its menu, key or SCPI command uses, only where it differs (an unchanged
@@ -145,6 +145,7 @@ void settings_text(struct tw *w) {
     tw_kvu(w, "brightness", s.brightness);
     tw_kvu(w, "dim_choice", s.dim);
     tw_kvu(w, "auto_off_choice", s.autooff);
+    tw_kv(w, "wake_on", (const char *const[]){"keys", "meter", "scope", "both"}[s.disp & SETTINGS_D_WAKE_MASK]);
     static const char *const rolls[] = {"auto", "roll", "normal", "?"};
     tw_kv(w, "timebase_mode", rolls[(s.flags & SETTINGS_F_ROLL_MASK) >> SETTINGS_F_ROLL_SHIFT]);
     tw_kv(w, "acquire_mode", s.flags & SETTINGS_F_PEAK ? "peak" : "sample");
@@ -198,6 +199,7 @@ static void apply(const struct settings *s) {
     powermgr_set_brightness(s->brightness);
     powermgr_set_dim(s->dim);
     powermgr_set_autooff(s->autooff);
+    powermgr_set_wake(s->disp & SETTINGS_D_WAKE_MASK);
     scope_ui_set_span_record(s->disp & SETTINGS_D_SPAN_RECORD);
     bool grid = !(s->flags & SETTINGS_F_NO_GRID);
     if (grid != scope_ui_grid()) scope_ui_set_grid(grid);

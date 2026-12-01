@@ -160,5 +160,6 @@ void usbfs_poll(uint32_t now, uint32_t last_cmd, bool busy) {
         F.gone = true;
         F.gone_seen = false;
         F.gone_at = now;
+        log_printf("usb drive: medium away for a changed shot list");  // macOS ignores it: docs/todo.md
     }
 }

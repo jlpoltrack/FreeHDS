@@ -23,11 +23,15 @@
 #include "scpi.h"
 #include "scrpng.h"
 #include "shots.h"
+#include "sysmenu.h"
 #include "uart_scpi.h"
 #include "usb.h"
 #include "ui/gfx.h"
 #include "debug_scpi.h"
 #include "res.h"
+#include "powermgr.h"
+#include "ui/meter_screen.h"
+#include "wake.h"
 
 #define SCOPE_POLL_MS 20U  // about stock's main-loop pass, which reads 0x3E and 0x3C once
 
@@ -90,6 +94,7 @@ bool modes_set(enum app_mode m, uint32_t now) {
     if (m == mode) return true;
     log_printf("mode %s -> %s", modes_name(mode), modes_name(m));
     leave(mode);
+    sysmenu_msg_close();  // shared by the meter and generator screens: never left open behind another
     mode = m;
     enter(m, now);
     return true;
@@ -109,6 +114,35 @@ uint32_t modes_ui_state(void) {
     return mode == MODE_METER ? meter_ui_state() : mode == MODE_GEN ? gen_ui_state() : scope_ui_state();
 }
 
+// Wake on measurement: the screen on show had an event of its own (a meter reading that moved a tenth of its range, a
+// triggered capture). Events while another screen stood or the option was off never count later.
+static bool measured(void) {
+    static struct wake_meter wm;
+    static uint32_t frames, trigs;
+    int on = powermgr_wake();
+    struct meter_stats st;
+    struct scope_info si;
+    meter_stats(&st);
+    scope_info(&si);
+    bool new_frame = st.frames != frames, triggered = si.trig_polls != trigs;
+    frames = st.frames;
+    trigs = si.trig_polls;
+    if (mode == MODE_METER && (on == WAKE_METER || on == WAKE_BOTH)) {
+        if (!new_frame) return false;
+        struct meter_session s;
+        meter_session(&s);
+        bool usable = s.have && !s.hold && !s.held && !meter_busy() && s.func != METER_DCMV && s.func != METER_ACMV;
+        // OL counts as past full scale, so leads put on a part (OL to a value) wake too; with no range to scale by
+        // (continuity, diode) a value is 0, so only that change counts
+        int p = s.ol ? 1100 : ui_meter_permille((float)s.shown, s.last.range_label);
+        if (p < 0) p = 0;
+        else if (!s.ol && s.shown < 0) p = -p;
+        return wake_meter_moved(&wm, s.func, s.last.range_label, s.rel, p, usable);
+    }
+    wm.armed = false;
+    return mode == MODE_SCOPE && (on == WAKE_SCOPE || on == WAKE_BOTH) && triggered && si.running;
+}
+
 void modes_poll(uint32_t now) {
     meter_poll();  // also in the other modes: U15's keep-alive
     scope_relay_poll();  // and the attenuator pulse's end (stock's loop does it in every screen)
@@ -119,6 +153,7 @@ void modes_poll(uint32_t now) {
         }
         run_led(scope_running());  // follows a Single capture that stopped by itself, keys and SCPI
     }
+    if (measured()) powermgr_activity(now);
 }
 
 bool modes_draw(uint32_t now) {

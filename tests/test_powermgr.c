@@ -85,6 +85,8 @@ int main(void) {
         {"SYST:DISP:TIM 120;:SYST:ERR?", "-222,\"Data out of range\""}, {"SYST:DISP:DIM?", "6"},
         {"SYST:DISP:DIM 10;:SYST:ERR?", "-222,\"Data out of range\""},  {"SYST:DISP:DIM 6;:SYST:ERR?", "0,\"No error\""},
         {"SYST:POW:TIM 0;:SYST:POW:TIM?", "0"},
+        {"SYST:POW:WAKE?", "OFF"}, {"SYST:POW:WAKE scope;:SYST:POW:WAKE?", "SCOP"}, {"SYST:POW:WAKE BOTH;:SYST:POW:WAKE?", "BOTH"},
+        {"SYST:POW:WAKE ALL;:SYST:ERR?", "-224,\"Illegal parameter value\""}, {"SYST:POW:WAKE OFF;:SYST:POW:WAKE?", "OFF"},
     };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         snprintf(text, sizeof text, "%s", cases[i].cmd);

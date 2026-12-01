@@ -588,8 +588,9 @@ a host may show an old copy.
 *A changing directory.* Files sit at fixed clusters (INFO 2, SETTINGS 4, LOG 6, CAL 10, shot *i* at 34 + 80 *i*), so a new list never
 moves a cluster, but a host caches the directory, so none ever sees one change under it: the list of one mount is a snapshot. When
 a Save changes the list and the host has been quiet for 500 ms the drive answers NOT READY / MEDIUM NOT PRESENT (02/3A/00) for at
-least 1.5 s and until a command has seen it (4 s if none does), then UNIT ATTENTION 06/28/00 and a new snapshot. Hosts read that as an
-eject and a new disk (a mounted folder window closes and reopens); a read of a file whose slot was recycled meanwhile is a MEDIUM
+least 1.5 s and until a command has seen it (4 s if none does), then UNIT ATTENTION 06/28/00 and a new snapshot. Hosts that poll may read that as an
+eject and a new disk; macOS does not (measured 2026-12-01: no command while idle, and a read that meets it stalls and
+keeps the old list), so there the new shot shows only after Eject and replug; a read of a file whose slot was recycled meanwhile is a MEDIUM
 ERROR (03/11/00), never another picture's bytes. Eject (START STOP UNIT) keeps the medium away until a load or a bus reset.
 
 *Serial port.* `scpi_chan.c` cuts lines from the packets (the vendor interface and the CDC port each have a 320- and a 288-byte

@@ -43,8 +43,9 @@ struct settings {
 #define SETTINGS_F_ROLL_MASK 0x30U
 #define SETTINGS_F_PEAK 0x40U     // Acquire > Mode Peak
 #define SETTINGS_F_ALL 0x7FU
+#define SETTINGS_D_WAKE_MASK 0x03U     // System > Wake on: enum wake_on (bits 0-2 were Persistence's, never stored)
 #define SETTINGS_D_SPAN_RECORD 0x08U   // Measure > Span: Record
-#define SETTINGS_D_ALL 0x08U  // bits 0-2 were kept for Persistence, removed: always 0
+#define SETTINGS_D_ALL 0x0BU
 #define SETTINGS_V1_LEN 48U   // the record before `ilv`: same VERSION, same first 48 bytes
 #define SETTINGS_V1B_LEN 112U // the record before `tc`: the same first 112 bytes
 #define SETTINGS_V1C_LEN 120U // the record before `trend_span`: the same first 120 bytes

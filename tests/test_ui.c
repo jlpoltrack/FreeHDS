@@ -568,9 +568,10 @@ static void test_menu(void) {
     ui_menu_open(&m, &ui_settings_menu, &ops);
     ui_menu_key(&m, KEY_UP);
     ui_menu_key(&m, KEY_RIGHT);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {  // Brightness, Dim after, Auto off, Wake on, Key beep, Restore defaults
         ui_menu_key(&m, KEY_DOWN);
     }
+    CHECK(ui_menu_item(&m)->id == UI_SYS_DEFAULTS);
     CHECK(ui_menu_key(&m, KEY_RIGHT) == UI_MENU_CHANGED && actions == 1);
     memset(frame + GFX_FRAME_BYTES, 0x55, 16);
     ui_menu_draw(&m);
@@ -659,8 +660,16 @@ static void test_grid(void) {
     CHECK(ui_numedit_key(&e, KEY_DOWN) == UI_EDIT_CHANGED && e.value == 900 && e.grid);
     ui_key_t k[4];
     ui_numedit_keys(&e, k);
-    CHECK(!strcmp(k[2].title, "Step"));
-    CHECK(ui_numedit_key(&e, KEY_LEFT) == UI_EDIT_CHANGED && !e.grid && e.value == 900 && e.cursor == 1);  // the digits now
+    CHECK(!strcmp(k[2].title, "Step, decade") && !strcmp(k[1].value, "Digits") && k[1].live);
+    CHECK(ui_numedit_key(&e, KEY_LEFT) == UI_EDIT_CHANGED && e.value == 9000 && e.grid);  // a decade up
+    CHECK(ui_numedit_key(&e, KEY_RIGHT) == UI_EDIT_CHANGED && e.value == 900 && e.grid);  // and down
+    e.value = 3;
+    CHECK(ui_numedit_key(&e, KEY_RIGHT) == UI_EDIT_CHANGED && e.value == 1);  // 0.3 Hz: held at the minimum
+    CHECK(ui_numedit_key(&e, KEY_RIGHT) == UI_EDIT_NONE && e.value == 1);
+    e.value = 9000000;
+    CHECK(ui_numedit_key(&e, KEY_LEFT) == UI_EDIT_CHANGED && e.value == 25000000);  // the limit
+    e.value = 900;
+    CHECK(ui_numedit_key(&e, KEY_F2) == UI_EDIT_CHANGED && !e.grid && e.value == 900 && e.cursor == 1);  // the digits now
     CHECK(ui_numedit_key(&e, KEY_UP) == UI_EDIT_CHANGED && e.value == 910);  // 10 Hz, one below the 100s digit
     ui_numedit_keys(&e, k);
     CHECK(!strcmp(k[2].title, "Adjust"));
@@ -685,6 +694,11 @@ static void test_grid(void) {
     CHECK(store[UI_GEN_FREQ] == 5000000 && m.edit.value == 5000000, "limit: %d, shown %d", (int)store[UI_GEN_FREQ], (int)m.edit.value);
     ui_menu_key(&m, KEY_DOWN);
     CHECK(store[UI_GEN_FREQ] == 4000000);
+    ui_menu_key(&m, KEY_RIGHT);  // a decade down, then up to the shape's limit
+    CHECK(store[UI_GEN_FREQ] == 400000 && m.edit.grid);
+    ui_menu_key(&m, KEY_LEFT);
+    ui_menu_key(&m, KEY_LEFT);
+    CHECK(store[UI_GEN_FREQ] == 5000000 && m.edit.value == 5000000);
     ui_menu_key(&m, KEY_BACK);
     CHECK(!m.editing && store[UI_GEN_FREQ] == 3000000);
 }

@@ -483,7 +483,11 @@ int ui_numedit_key(ui_numedit_t *e, int key) {
             e->value = ui_grid_step(e->value, key == KEY_UP ? 1 : -1, e->min, e->max);
             return e->value != old ? UI_EDIT_CHANGED : UI_EDIT_NONE;
         }
-        if (key == KEY_LEFT || key == KEY_RIGHT) {
+        if (key == KEY_LEFT || key == KEY_RIGHT) {  // a decade: Left x10, Right /10 (owner, 2026-12-01)
+            e->value = clamp(key == KEY_LEFT ? (int64_t)e->value * 10 : e->value / 10, e->min, e->max);
+            return e->value != old ? UI_EDIT_CHANGED : UI_EDIT_NONE;
+        }
+        if (key == KEY_F2) {
             e->grid = false;  // the digits: this press only shows the cursor, one below the value's leading digit
             start_cursor(e);
             return UI_EDIT_CHANGED;
@@ -554,7 +558,7 @@ int ui_numedit_draw(const ui_numedit_t *e, int x, int y, int w, int h, const gfx
             gfx_fill(r, y + 1, cw, h - 2, UI_ACCENT);
             gfx_text(r, ty, d, f, UI_BLACK);
         } else {
-            gfx_text(r, ty, d, f, i > top ? UI_FRAME : UI_TEXT);
+            gfx_text(r, ty, d, f, i > top ? UI_MUTED : UI_TEXT);  // leading zeros: seen, but not the value (owner)
         }
     }
     if (e->min < 0) {
@@ -566,8 +570,9 @@ int ui_numedit_draw(const ui_numedit_t *e, int x, int y, int w, int h, const gfx
 
 void ui_numedit_keys(const ui_numedit_t *e, ui_key_t keys[4]) {
     keys[0] = (ui_key_t){"Apply", "OK", UI_GREEN, true};
-    keys[1] = e->min < 0 ? (ui_key_t){"Sign", UI_PLUSMINUS, 0, true} : (ui_key_t){0};
-    keys[2] = e->grid ? (ui_key_t){"Step", UI_ARROW_UP UI_ARROW_DOWN " 1-9", 0, false}
+    keys[1] = e->grid ? (ui_key_t){"Edit", "Digits", 0, true}
+              : e->min < 0 ? (ui_key_t){"Sign", UI_PLUSMINUS, 0, true} : (ui_key_t){0};
+    keys[2] = e->grid ? (ui_key_t){"Step, decade", UI_ARROW_UP UI_ARROW_DOWN " " UI_ARROW_LEFT UI_ARROW_RIGHT, 0, false}
                       : (ui_key_t){"Adjust", UI_ARROW_LEFT UI_ARROW_RIGHT " " UI_ARROW_UP UI_ARROW_DOWN, 0, false};
     keys[3] = (ui_key_t){"Discard", "Cancel", 0, true};
 }

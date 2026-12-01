@@ -20,6 +20,7 @@
 #define U_EPCS(n) UREG(4U * (n))
 #define U_CTL UREG(0x40U)
 #define U_INTF UREG(0x44U)
+#define U_STAT UREG(0x48U)  // FN (bits 0-10): the last start-of-frame number
 #define U_DADDR UREG(0x4CU)
 #define U_BADDR UREG(0x50U)
 #define CTL_STIE (1U << 15)
@@ -689,7 +690,20 @@ bool usb_detach(void) {
     return true;
 }
 
-bool usb_configured(void) { return configured; }
+#define USB_FRAMES_GONE_MS 20U
+static uint16_t frame_no;
+static uint32_t frame_at;
+
+// A pulled cable or a sleeping host stops the frames without a reset (the suspend interrupt is unused)
+bool usb_configured(void) {
+    uint16_t fn = U_STAT & 0x7FFU;
+    uint32_t now = board_millis();
+    if (fn != frame_no) {
+        frame_no = fn;
+        frame_at = now;
+    }
+    return configured && now - frame_at < USB_FRAMES_GONE_MS;
+}
 bool usb_tx_busy(void) { return tx_busy || msc_busy(); }
 
 static void rearm_cb(struct scpi_chan *c) {

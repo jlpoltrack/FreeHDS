@@ -22,14 +22,15 @@ struct scope_info {
     uint16_t r3e, r3c;      // last reads of 0x3E (stopped) and 0x3C (triggered)
     int16_t max, min;       // regs 0x62, 0x63: CH1 maximum and minimum, counts
     uint32_t polls, trig_polls;
+    uint32_t stops;  // captures that ended (Stop, a finished Single): a new stopped record each
     bool running;
     uint8_t timebase, range;  // index into scope.c's timebase list; CH1 range, 0 = 10 mV ... 9 = 10 V
     uint32_t fallbacks;
     uint32_t readouts, readout_timeouts, readout_wait_ms;  // screen readouts done, given up, last wait for 0x3B
 };
 
-enum scope_input { SCOPE_IN_DC, SCOPE_IN_AC, SCOPE_IN_GND };
-enum scope_roll { SCOPE_ROLL_AUTO, SCOPE_ROLL_ON, SCOPE_ROLL_OFF };  // Timebase > Mode: Auto, Roll, Normal  // a channel's input coupling (reg 29)
+enum scope_input { SCOPE_IN_DC, SCOPE_IN_AC, SCOPE_IN_GND };       // a channel's input coupling (reg 29)
+enum scope_roll { SCOPE_ROLL_AUTO, SCOPE_ROLL_ON, SCOPE_ROLL_OFF };  // Timebase > Mode: Auto, Roll, Normal
 
 struct scope_channel {
     bool on;
@@ -85,13 +86,13 @@ void scope_relay_poll(void);         // ends the relay pulse when its time is up
 void scope_relay_release(void);      // ends it now (before a hand-over to the loader)
 bool scope_set_display(int ch, bool on);  // CH2 only: CH1 stays on
 #define SCOPE_PROBE_DEFAULT 10  // both channels at boot and after Restore defaults (owner, 2026-11-30; 1X before)
-bool scope_set_probe(int ch, int factor);
+bool scope_set_probe(int ch, int factor);  // 1, 10, 100 or 1000; no register changes (the level keeps its counts)
 bool scope_set_input(int ch, enum scope_input in);  // DC, AC or GND (reg 29, 2 bits per channel); false if not one
-bool scope_set_bwl(int ch, bool on);
+bool scope_set_bwl(int ch, bool on);  // the bandwidth limit (reg 2E bit ch-1); false for no such channel
 void scope_set_peak(bool on);  // Acquire > Mode: peak detect (reg 2B) or sample
 bool scope_peak(void);
 bool scope_set_roll(enum scope_roll m);  // Auto from 100 ms/div (stock), Roll from 20 ms/div, Normal never; a full setup
-enum scope_roll scope_roll_mode(void);                 // the bandwidth limit (reg 2E bit ch-1); false for no such channel  // 1, 10, 100 or 1000; no register changes (the level keeps its counts)
+enum scope_roll scope_roll_mode(void);
 // Counts, within +-100 (4 div): stock's position writes. Refused while stopped (the record wouldn't follow).
 bool scope_set_pos(int ch, int counts);
 // A channel's DC trigger level (uV at the BNC, whatever the source or coupling). A position change clamps it to +-4 div

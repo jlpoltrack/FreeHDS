@@ -370,6 +370,7 @@ static bool roll_now(void) {
 
 // What the stopped record was taken with, for the pan
 static void capture_note(void) {
+    info.stops++;
     cap.valid = true;
     cap.one = !two();
     cap.tb = tb_applied;

@@ -67,6 +67,8 @@ ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... 
 | `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,DATA=WAVE` |
 | `SYST:MODE?`, `SYST:MODE SCOP\|DMM\|GEN` | the screen (scope, meter, generator); `-221` when the switch is refused |
 | `SYST:POW:TIM`, `SYST:DISP:TIM`, `SYST:DISP:DIM` | the menu's Auto off in minutes (`0`, `10`, `30`, `60`), Dim after in seconds (`0`, `30`, `60`, `300`; keys only restart it), and the dimmed level in percent (`6`, fixed); another value `-222` |
+| `SYST:POW:WAKE OFF\|DMM\|SCOPe\|BOTH`, `?` | Ours (OpenOSC has the setting, #169, not a command): System > Wake on, what restarts Dim after and Auto off besides keys; reply `OFF`, `DMM`, `SCOP`, `BOTH` |
+| `SOUR:LEV:PROF\|LOW\|HIGH\|PATH`, `SOUR:SQU:DRIV` | the ZT703S DAC's level and drive nodes: not this model's, so `-241` and, asked, `NAN` (as OpenOSC on its other model; zoyi_gui asks at connect) |
 | `MEAS:FCNT?`, `CHAN<n>:FCNT?`, `MEAS:FCNT:QUAL?` | the hardware counter alone (no screen fallback) of the trigger source or of channel n, in Hz; the quality as `CLEAN\|FILTERED\|UNVERIFIED\|UNCERTAIN,<agreeing reads>` (all reads agreed, a majority did, one read, no majority or the screen's period disagrees); no count: `NAN` and `-230` Since 2026-12-01 the gate counter answers first (any timebase, `CLEAN,1`); the period counter only when it has no count (below about 4 Hz). |
 | `SYST:PAR?`, `SYST:REM?`, `SYST:VERS?` | `0`, `0`, `1999.0`; `ON` for the first two is refused (`-221`) |
 | `RUN`, `STOP`, `SING`, `AUT` | mapped: run state, sweep Single (starts it), the AUTO key |
@@ -187,7 +189,7 @@ them.
 | `:DEBug:ILV:D0 <n>`, `?` | Steps added to the ADC clock phase `D0` (+-8; the unit's own is the record's +0x12) |
 | `:DEBug:ILV:CLEar` | All trims to zero, Self calibration's zero trims included: stock's registers and an untouched record |
 | `:DEBug:WINDow?` | The screen's window as `scope.c` sets it (`1C`-`26` are write-only): `<start>,<22>,<1E>,<columns>,<length>,<roll>`, start being readout column 0's sample in the deep record |
-| `:DEBug:FPGA? <reg>`, `:DEBug:FPGA <reg>,<value>` | Read any FPGA register (hex with `0x`, or decimal); writes are refused (`-224`) for the input relays and attenuator (`2A`, `7F`, `AE`), U15's power (`AA`), the generator output (`90`, `B8`), the panel driver (`FC`), the read-back (`A0`-`A5`), and a backlight (`AD`) above 1000 |
+| `:DEBug:FPGA? <reg>`, `:DEBug:FPGA <reg>,<value>` | Read any FPGA register (hex with `0x`, or decimal: a bare `41` is register 41 = `0x29`, not `0x41`; Tools-Bench `oscm.py fpga` takes hex and converts); writes are refused (`-224`) for the input relays and attenuator (`2A`, `7F`, `AE`), U15's power (`AA`), the generator output (`90`, `B8`), the panel driver (`FC`), the read-back (`A0`-`A5`), and a backlight (`AD`) above 1000 |
 
 The screenshot is made as it is sent: 40 blocks of 6 rows, each read back into the record buffer, mapped to the 16 colours, encoded
 and sent as one IDAT chunk while the last goes out (`scpi_out_t.more`, `usb.c` `stream_refill`). The reply's length is not known at its start, so it has

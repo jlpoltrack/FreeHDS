@@ -34,6 +34,8 @@ void powermgr_set_brightness(int level);  // 1-10, stock's backlight formula; ap
 int powermgr_brightness(void);
 void powermgr_set_dim(int choice);
 int powermgr_dim(void);
+void powermgr_set_wake(int choice);  // System > Wake on: enum wake_on (wake.h)
+int powermgr_wake(void);
 void powermgr_set_autooff(int choice);
 int powermgr_autooff(void);
 bool powermgr_battery_low(void);  // below the warning threshold: the screens show the battery red

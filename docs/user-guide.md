@@ -161,8 +161,8 @@ leaves, closing the menu at the top. The Settings and Analyze pages' F1-F3 jump 
 so). Editing a number: Left/Right pick the digit (it starts one below the value's leading digit: 480 mV in 10 mV
 steps), Up/Down change it (clamped), F2 changes the sign, F1 applies, Back/F4 restores the old value. The generator's Frequency editor (here and on the generator screen) starts on the **1-2-...-9 grid**: Up/Down step 1, 2 ... 9 x 10^n Hz
 (900 Hz, 1 kHz, 2 kHz ... 9 kHz, 10 kHz ...; a step back returns to the same value, a value off the grid goes to its neighbour in the
-direction pressed, and the shape's limit stops it: sine 25 MHz, square and pulse 5 MHz, ramp 1 MHz); Left or Right switches to the digit editor for an exact
-value (the card says which). Changes apply as
+direction pressed, and the shape's limit stops it: sine 25 MHz, square and pulse 5 MHz, ramp 1 MHz); Left multiplies by ten and Right divides by ten (a decade, within the same limits), and F2 (`Digits`) switches to
+the digit editor for an exact value (the cards say which). Changes apply as
 they are made, through the same setters SCPI uses, and a change over SCPI redraws any open menu. Play/Pause, Auto,
 CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and System switch to their menu.
 
@@ -173,14 +173,14 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 | Trigger | Source (with CH2 on), Edge, Level (whole counts, within +-4 div: 0.4 mV at 10 mV/div, shown to 3 digits), Trigger 50 % (as the F3 hold; closes the menu), Sweep, Coupling (DC or AC) | - |
 | Acquire | Mode (Sample, Peak: the FPGA keeps each interval's extremes, so a 10 us pulse shows at 50 ms/div; the record then holds them too, which shifts its mean); the record is always 8K | |
 | Measure | Source (with CH2 on), Frequency, Period, Peak-peak, Maximum, Minimum, Mean, RMS, Rise time, Fall time, Counter (`Ctr`: the gate counter at 7 digits, e.g. `1.000000kHz`; `----` below about 4 Hz or without a signal), Duty (positive width over the period, in %), Span (Screen; Record: stopped, max, min, pk-pk, mean and RMS come from the whole 8000-sample record, read once a stop, and the panel title says `CH1 Record`; running, the screen as always) | |
+| Generator (Settings > Generator; the screen is Mode twice) | Output, Frequency (sine 1 Hz-25 MHz; square and pulse to 5 MHz, ramp to 1 MHz), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record), Shape | |
+| Display | Grid (On/Off: the frame and the grid dots together, as the FPGA draws them in one colour), Readouts (measurement panel), Cursors (also in Analyze) | |
+| System | Brightness (1-10), Dim after, Auto off, Wake on (what restarts those two timers besides a key: Keys only, Meter, Scope or Both; Meter: a reading that moves a tenth of its range, an autorange step, or OL turning into a value (leads put on a part; the only change continuity and diode count), not in mV or hold; Scope: a triggered capture while running; only the screen on show counts, as OpenOSC #169), Key beep (50 ms a key press, off by default), Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration (it runs DC coupled without the BW limit and puts both back), Trim results, Reset trims (asks first), About | |
 
 Frequency and period come from the FPGA's **gate counter** (whole cycles of the input over a 125 MHz clock, gated about
 67 ms), whatever the timebase: 25 MHz reads right at 1 ms/div, 20 Hz at 1 us/div (measured 2026-12-01). Below about 4 Hz,
 or with no signal, it has no count and the period counter on the samples is used, with the screen's period as a check
 (`~` marks a value they disagree on).
-| Generator (Settings > Generator; the screen is Mode twice) | Output, Frequency (sine 1 Hz-25 MHz; square and pulse to 5 MHz, ramp to 1 MHz), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record) | Shape (Sine) |
-| Display | Grid (On/Off: the frame and the grid dots together, as the FPGA draws them in one colour), Readouts (measurement panel), Cursors (also in Analyze) | |
-| System | Brightness (1-10), Dim after, Auto off, Key beep (50 ms a key press, off by default), Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration (it runs DC coupled without the BW limit and puts both back), Trim results, Reset trims (asks first), About | |
 
 Trigger page row moves (for `:SYSTem:KEY` sequences): Trigger 50 % is row 4, after Level, so Sweep and Coupling are
 one row lower than before; it is still in Analyze as well.
@@ -228,7 +228,7 @@ after each step, and a screen or power change, or the loader, cancels it the sam
 
 ## Generator screen
 
-System opens the **System** page the other screens share (Brightness, Dim after, Auto off, Key beep, Restore defaults, About);
+System opens the **System** page the other screens share (Brightness, Dim after, Auto off, Wake on, Key beep, Restore defaults, About);
 the screen itself shows every generator setting.
 
 Status bar with `GEN`, `ON`/`OFF`, shape and frequency; a preview of two periods on a +-5 V scale with the levels and
@@ -241,7 +241,7 @@ as they are made. Changing the shape leaves the output as it is, here, in Settin
 | Right | Shape: next; Output: on/off; a number: edit it in place (number editor as in the menus) |
 | Left | Shape: previous |
 | F1 | Next shape |
-| F2, F3 | Edit frequency (Up/Down on the 1-2-...-9 grid, Left/Right for digits: see Settings and menus), amplitude |
+| F2, F3 | Edit frequency (Up/Down on the 1-2-...-9 grid, Left/Right a decade, F2 for digits: see Settings and menus), amplitude |
 | F4, Play/Pause, Auto | Output on / off |
 | Mode | Next screen (the scope) |
 
@@ -304,7 +304,7 @@ the reading against the range; Min, Max, Avg and the count; and a trend graph of
 highest reading of its slice of time, drawn as a bar, so a slow trend keeps its spikes; autoscaled, OL as orange marks along the top, gaps
 without a reading; frozen by hold, restarted by a function change, relative, Back or a change of span). In any current mode a red `CURRENT` band replaces the function row and the reading and trend turn
 red, with the jack to use under the title: `A jack` for A, `mA jack` for mA (the case marks the jacks `A` and `mA`, owner 2026-11-30); after one HOR press an orange band asks for the second. The default view is big (no trend, digits 1.5x tall);
-CH1/2 shows the trend. System opens **Settings**: a Meter page (Trend span, Trend graph, Auto hold, Debug line: frame and bad-frame counts, the last frame in hex) and the System page the scope and generator share (Brightness, Dim after, Auto off, Key beep, Restore defaults, About).
+CH1/2 shows the trend. System opens **Settings**: a Meter page (Trend span, Trend graph, Auto hold, Debug line: frame and bad-frame counts, the last frame in hex) and the System page the scope and generator share (Brightness, Dim after, Auto off, Wake on, Key beep, Restore defaults, About).
 
 **Auto hold** (Trig/Δ held 1 s; the status bar says `AUTO HOLD`, muted while it waits for a reading and lit while one is held): a reading that stays
 within 3 display counts of its first value for 1 s is held (the display stays on it) and the buzzer beeps (100 ms on the FPGA's buzzer register;
@@ -345,7 +345,7 @@ Commands for the meter are in [scpi.md](scpi.md#meter).
 ## Settings kept over power-off
 
 Kept: the screen last shown, timebase, CH1 and CH2 V/div, CH2 on, trigger source, edge, coupling, level (of the
-coupling in use) and sweep, the measurement panel's items and channel, Readouts, brightness, Dim after, Auto off, the
+coupling in use) and sweep, the measurement panel's items and channel, Readouts, brightness, Dim after, Auto off, Wake on, the
 meter's function (never a current one), the trend's span, the generator's shape, frequency, amplitude, offset, duty and symmetry (its
 output always starts off), the decode protocol, source and UART baud, and the horizontal position. Also kept, and not touched by
 Restore defaults: the unit's trims, the interleave trims (`:DEBug:ILV`, [internals.md](internals.md#interleave-correction)),
@@ -362,11 +362,13 @@ Save (any screen, any state: menus and prompts too) stores the screen in the sco
 screen shows it, **the grid and the traces included** (the scope reads it back from the FPGA, as `DISP:DATA? PNG` does), kept as a small PNG
 (2-10 KB, 40 KB at the very worst) with the uptime and the screen's name (OSC, DMM, AG).
 
-The screen freezes for a fraction of a second (about 0.3-0.6 s; keys wait their turn, nothing is lost) while a shot is read back and written; the next slot is
+The screen freezes for a fraction of a second (about 0.85 s, set by the FPGA's read-back; keys wait their turn, nothing is lost) while a shot is read back and written; the next slot is
 erased afterwards in the background. `Busy` means a host is reading a reply or Self calibration runs: press again. List and fetch them from a host:
 `oscm.py shots`, `oscm.py shots get 3`, `oscm.py shots get all -o dir` (PNG files, as they are: [scpi.md](scpi.md#screenshots-in-flash)); `oscm.py shot` takes one
 of the live screen without a key. Settings writes wait while a save or the erase after it runs. A cut in power during a save loses that shot only.
 They are not touched by Restore defaults or an update.
+On the USB drive (`OPENHDS`) they are `SHOTnnnn.PNG`, as the drive was when the computer mounted it: on macOS a shot saved
+later appears only after Eject and plugging the cable in again (`oscm.py shots get` always has them all).
 
 ## Power and battery
 

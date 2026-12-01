@@ -59,8 +59,8 @@ static bool grid = true;  // the FPGA's frame and grid dots
 // Measure > Span = Record: stopped, the voltage items come from the stored record, read once per stop and setting
 static bool span_record;
 static struct {
-    bool ok, was_running, shown;  // shown: the last panel refresh used it
-    uint32_t stops, key, stop_seen;
+    bool ok, shown;  // shown: the last panel refresh used it
+    uint32_t key;
     struct wav_meas w;  // wav_calc.c, as WAV:MEAS?: volts at the tip
 } rec;
 
@@ -275,7 +275,7 @@ static bool op_enabled(uint16_t id) {
     switch (id) {
     case UI_CH2_ON: case UI_CH1_VDIV: case UI_CH2_VDIV: case UI_TB_SCALE: case UI_TRIG_EDGE: case UI_TRIG_LEVEL:
     case UI_TRIG_SWEEP: case UI_TRIG_COUPLING: case UI_DISP_READOUTS: case UI_SYS_BRIGHTNESS: case UI_SYS_ABOUT:
-    case UI_GEN_OUTPUT: case UI_SYS_DIM: case UI_SYS_AUTOOFF: case UI_SYS_DEFAULTS:
+    case UI_GEN_OUTPUT: case UI_SYS_DIM: case UI_SYS_AUTOOFF: case UI_SYS_DEFAULTS: case UI_SYS_WAKE:
     case UI_GEN_FREQ: case UI_GEN_AMP: case UI_GEN_OFFSET: case UI_GEN_SHAPE: case UI_DEC_PROTO:
         return true;
     case UI_DEC_SOURCE: return decode_proto() != DECODE_OFF;
@@ -326,15 +326,10 @@ void scope_ui_set_span_record(bool on) {
 static bool record_now(void) {
     struct scope_info si;
     scope_info(&si);
-    if (si.running) rec.was_running = true;
-    else if (rec.was_running) {
-        rec.was_running = false;
-        rec.stops++;
-    }
     if (!span_record || si.running) return false;
     struct scope_channel c;
     scope_channel(meas_ch, &c);
-    uint32_t key = rec.stops << 16 ^ (uint32_t)meas_ch << 12 ^ (uint32_t)c.range << 4 ^ c.probe;
+    uint32_t key = si.stops << 16 ^ (uint32_t)meas_ch << 12 ^ (uint32_t)c.range << 4 ^ c.probe;
     if (rec.ok && rec.key == key) return true;
     if (!res_record_may_read()) return rec.ok && rec.key == key;
     int n = deep_read(meas_ch, deep_buffer(), DEEP_LEN);

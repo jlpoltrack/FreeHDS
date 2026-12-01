@@ -119,6 +119,20 @@ static int q_startup(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// The ZT703S DAC's level profile, codes, path and square drive: not this model's, so -241 and, asked, NAN, as OpenOSC
+// answers on its other model (src/scpi/generator.cpp); zoyi_gui probes them at connect
+static int s_zt703s(const scpi_req_t *req) {
+    (void)req;
+    return ERR_HARDWARE;
+}
+
+static int q_zt703s(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, "NAN");
+    scpi_error_push(ERR_HARDWARE);
+    return SCPI_OK;
+}
+
 static const scpi_cmd_t cmds[] = {
     {":SOURce:FUNCtion", s_shape, q_shape, NULL},
     {":SOURce:FREQuency", s_value, q_value, (void *)(intptr_t)G_FREQ},
@@ -129,6 +143,11 @@ static const scpi_cmd_t cmds[] = {
     {":SOURce:UART", s_uart, NULL, NULL},
     {":OUTPut", s_output, q_output, NULL},
     {":OUTPut:STARtup", s_startup, q_startup, NULL},
+    {":SOURce:LEVel:PROFile", s_zt703s, q_zt703s, NULL},
+    {":SOURce:LEVel:LOW", s_zt703s, q_zt703s, NULL},
+    {":SOURce:LEVel:HIGH", s_zt703s, q_zt703s, NULL},
+    {":SOURce:LEVel:PATH", s_zt703s, q_zt703s, NULL},
+    {":SOURce:SQUare:DRIVe", s_zt703s, q_zt703s, NULL},
 };
 
 void gen_scpi_register(void) { SCPI_REGISTER(cmds); }

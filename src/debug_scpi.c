@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "board.h"
+#include "dataflash.h"
 #include "deepread.h"
 #include "dflash_etest.h"
 #include "fault.h"
@@ -114,14 +115,17 @@ static int q_log(const scpi_req_t *req, scpi_out_t *out) {
 
 bool debug_screen_busy(void) { return scrpng_active(); }
 
+static uint32_t sc_wait_us, sc_blocks;  // time the read-back waited for A4, logged at its end
+
 static void sc_begin(void) {
+    sc_wait_us = sc_blocks = 0;
     lcd_flush_wait();  // the last frame by DMA is in the FPGA before it is read back
     fpga_write(0xA5, 1);
 }
 
 // A4 still shows the previous block for a moment: polled at once, the old pixels came back (2026-11-30)
 static bool sc_trigger(unsigned block) {
-    uint32_t addr = block * SHOT_BLOCK, t0 = board_millis();
+    uint32_t addr = block * SHOT_BLOCK, t0 = board_millis(), u0 = df_now_us();
     fpga_write(0xA1, (uint16_t)addr);
     fpga_write(0xA2, (uint16_t)(addr >> 16));
     fpga_write(0xA0, 1);
@@ -130,6 +134,8 @@ static bool sc_trigger(unsigned block) {
     while (fpga_read(0xA4) == 0) {
         if (board_millis() - t0 > 50U) return false;
     }
+    sc_wait_us += df_now_us() - u0;
+    sc_blocks++;
     return true;
 }
 
@@ -137,7 +143,11 @@ static void sc_pixels(uint16_t *px, unsigned n) {
     for (unsigned i = 0; i < n; i++) px[i] = fpga_read(0xA3);
 }
 
-static void sc_end(void) { fpga_write(0xA5, 0); }
+static void sc_end(void) {
+    fpga_write(0xA5, 0);
+    log_printf("screen read: %lu blocks, %lu ms waiting for the FPGA", (unsigned long)sc_blocks,
+               (unsigned long)(sc_wait_us / 1000U));
+}
 
 const struct scrpng_hw debug_screen_hw = {sc_begin, sc_trigger, sc_pixels, sc_end};
 

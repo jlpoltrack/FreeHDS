@@ -16,6 +16,7 @@ bool sysmenu_set(uint16_t id, int32_t v);
 // Meter and generator screens
 bool sysmenu_action(uint16_t id);  // About or Restore defaults: opens the box; false for other ids
 bool sysmenu_msg_shown(void);
+void sysmenu_msg_close(void);  // without an answer: a mode change, whose screen may not draw it
 enum { SYSMENU_KEY_FREE, SYSMENU_KEY_CLOSED, SYSMENU_KEY_RESTORED };
 int sysmenu_msg_key(int key);  // with the box shown: any key closes it, F1 restores the defaults when asked
 void sysmenu_msg_draw(void);   // after the screen and its menu

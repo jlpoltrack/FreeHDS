@@ -173,17 +173,17 @@ MENU = dict(
 
 EDIT = dict(
     title="Number editor (menus and generator screen)",
-    notes=["Changes apply as they are made. The frequency editor starts on the 1-2-...-9 grid; Left or Right "
-           "switches it to digits for an exact value."],
+    notes=["Changes apply as they are made. The frequency editor starts on the 1-2-...-9 grid; Left and Right "
+           "jump a decade there, F2 switches it to digits for an exact value."],
     keys={
         "f1": (["Apply"], []),
-        "f2": (["change sign (values that can be negative)"], []),
+        "f2": (["change sign (values that can be negative)", "frequency grid: to digits"], []),
         "f4": (["Cancel: old value back"], []),
         "back": (["Cancel: old value back"], []),
         "up": (["digit up (clamped)", "frequency grid: next step"], ["repeats"]),
         "down": (["digit down (clamped)", "frequency grid: previous step"], ["repeats"]),
-        "left": (["more significant digit", "frequency grid: to digits"], ["repeats"]),
-        "right": (["less significant digit", "frequency grid: to digits"], ["repeats"]),
+        "left": (["more significant digit", "frequency grid: x10"], ["repeats"]),
+        "right": (["less significant digit", "frequency grid: /10"], ["repeats"]),
         "power": ([], ["off (1 s)"]),
         "play": (["as on the screen; generator screen: output on / off"], []),
         "auto": (["as on the screen; generator screen: output on / off"], []),

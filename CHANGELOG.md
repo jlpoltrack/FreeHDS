@@ -3,6 +3,18 @@
 Versions are the main image's (`*IDN?`'s last field, System > About). The loader has its own number (`loader V<n>`).
 History before 2026-11-30 was squashed (tag `pre-squash-20261130`).
 
+## 0.8 (2026-12-01)
+
+- System > Wake on (Keys only, Meter, Scope, Both; `SYST:POW:WAKE`): activity on the screen on show restarts Dim after
+  and Auto off, as OpenOSC #169. Meter: a tenth of the range, an autorange step, OL turning into a value.
+- Number editor: leading zeros muted; on the frequency grid Left x10, Right /10, F2 edits digits.
+- ZT703S generator nodes (`SOUR:LEV:PROF|LOW|HIGH|PATH`, `SOUR:SQU:DRIV`) answer NAN and -241, as OpenOSC.
+- USB counts as attached only while the host sends frames: a pulled cable clears the top bar USB tag and no longer
+  keeps the scope from Auto off.
+- Measure Span Record follows every stop (a quick Single kept the previous record's values); the Restore defaults box
+  closes on a mode change (it stayed armed behind the scope screen).
+- On macOS a shot saved while the drive is mounted appears after Eject and replug (documented).
+
 ## 0.7 (2026-12-01)
 
 **Renamed OpenHDS** (was OpenScopemeter; repo Hardware-OpenHDS). `*IDN?` now answers `OpenHDS,HDS25S,<serial>,<version>`,
