@@ -26,6 +26,9 @@ enum pm_event { PM_NONE, PM_BATTERY_WARN, PM_AUTO_OFF, PM_BATTERY_OFF };
 void powermgr_init(uint32_t now);
 void powermgr_activity(uint32_t now);  // also wakes a dimmed screen
 bool powermgr_key(uint32_t now);       // a key press: true when it only woke the dimmed screen (drop the key)
+// Backlight off for good: the power key's hold has completed and the shutdown finishes unseen. There is no way back
+// (a shutdown, once committed, is never refused); nothing relights it, activity included.
+void powermgr_blank(void);
 void powermgr_set_brightness(int level);  // 1-10, stock's backlight formula; applied unless dimmed
 int powermgr_brightness(void);
 void powermgr_set_dim(int choice);

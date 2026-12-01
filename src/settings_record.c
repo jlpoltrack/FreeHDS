@@ -1,0 +1,47 @@
+#include "settings_record.h"
+
+#include <stddef.h>
+
+#include "decode_scpi.h"
+#include "gen.h"
+#include "meterfmt.h"
+#include "modes.h"
+#include "powermgr.h"
+#include "scope.h"
+#include "scope_ui.h"
+#include "settings_level.h"
+
+_Static_assert(offsetof(struct settings, ilv) == SETTINGS_V1_LEN, "ilv follows the 48-byte record");
+_Static_assert(offsetof(struct settings, tc) == SETTINGS_V1B_LEN, "tc follows the 112-byte record");
+_Static_assert(offsetof(struct settings, trend_span) == SETTINGS_V1C_LEN, "trend_span follows the 120-byte record");
+_Static_assert(sizeof(struct settings) == 128, "struct settings has padding");
+_Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
+
+// The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
+static bool core_valid(const void *block) {
+    const struct settings *s = block;
+    return s->boot_mode < MODE_COUNT && s->timebase < scope_timebase_count() &&
+           s->ch1_range < scope_range_count() && scope_range_settable(s->ch1_range) &&
+           scope_range_settable(s->ch2_range) && s->ch2_on <= 1 &&
+           (s->trig_source == 1 || (s->trig_source == 2 && s->ch2_on)) && s->trig_falling <= 1 &&
+           s->trig_sweep <= SCOPE_SWEEP_SINGLE && s->trig_ac <= 1 && s->hoff >= -250000000 && s->hoff <= 250000000 && settings_level_valid(s->trig_mv) &&
+           s->meas_on < (1U << SCOPE_UI_MEAS_ITEMS) && (s->meas_ch == 1 || s->meas_ch == 2) && s->readouts <= 1 &&
+           s->brightness >= 1 && s->brightness <= 10 && s->dim < PM_DIM_CHOICES && s->autooff < PM_OFF_CHOICES &&
+           s->meter_func < METER_FUNC_COUNT && s->gen_shape <= GEN_PULSE && s->gen_duty >= 1 && s->gen_duty <= 99 &&
+           s->gen_symmetry <= 100 && s->gen_freq_hz > 0 && s->gen_freq_hz <= GEN_FREQ_MAX_HZ &&  // NaN fails too
+           s->gen_amp_mv >= GEN_AMP_MIN_MV && s->gen_amp_mv <= GEN_AMP_MAX_MV &&
+           s->gen_offset_mv >= -GEN_OFFSET_MAX_MV && s->gen_offset_mv <= GEN_OFFSET_MAX_MV &&
+           s->dec_proto <= DECODE_SPI && (s->dec_source == 1 || s->dec_source == 2) &&
+           (s->dec_baud == 0 || (s->dec_baud >= 50 && s->dec_baud <= 10000000));
+}
+
+static bool ilv_block_valid(const void *block) { return ilv_valid(block); }
+static bool tc_block_valid(const void *block) { return tcmeter_cfg_valid(block); }
+
+const struct slog_block settings_blocks[] = {
+    {SETTINGS_V1_LEN, core_valid},
+    {SETTINGS_V1B_LEN, ilv_block_valid},
+    {SETTINGS_V1C_LEN, tc_block_valid},
+    {sizeof(struct settings), meterfmt_span_valid},
+};
+const int settings_block_count = (int)(sizeof settings_blocks / sizeof settings_blocks[0]);

@@ -13,7 +13,7 @@ static const uint32_t off_ms[PM_OFF_CHOICES] = {0, 600000U, 1800000U, 3600000U};
 
 static int level = 5;  // lcd_init's duty 300 is about 5
 static int dim_i, off_i;
-static bool dimmed, low, warned, crit, saving;
+static bool dimmed, low, warned, crit, saving, blanked;
 static uint32_t active_at, idle_since, crit_since, lines_seen;
 
 // Stock's 08031F24 with b = 10 x the level: b * (b / 10) + 60, at most 1000
@@ -36,7 +36,7 @@ void powermgr_init(uint32_t now) {
 
 void powermgr_activity(uint32_t now) {
     active_at = idle_since = now;
-    if (dimmed) {
+    if (dimmed && !blanked) {
         dimmed = false;
         lcd_backlight(bright());
     }
@@ -46,6 +46,12 @@ bool powermgr_key(uint32_t now) {
     bool was = dimmed;
     powermgr_activity(now);
     return was;
+}
+
+// Reg 0xAD = 0 is what stock writes when its backlight timer has run out (bring-up notes section 6)
+void powermgr_blank(void) {
+    blanked = dimmed = true;  // dimmed: no other path lights it again (activity checks `blanked`)
+    lcd_backlight(0);
 }
 
 void powermgr_set_brightness(int l) {

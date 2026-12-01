@@ -5,6 +5,7 @@
 #include <stdio.h>
 
 #include "scope.h"
+#include "timebase.h"
 
 uint8_t rec_image[0x674];
 static uint16_t regs[256];
@@ -88,6 +89,14 @@ static void test_roll(void) {
     regs[0x15] = 0x1234;
     CHECK(scope_set_hoff(100) && scope_hoff() == 100 && regs[0x15] == 0x1234, "SCPI only stores: %d", (int)scope_hoff());
     CHECK(!scope_hoff_step(1), "keys do nothing");
+    // C5: a value past the limits is clamped like the others, so `4 * scope_hoff()` (:HORizontal:OFFSet?) fits 32 bits
+    int32_t lo, hi;
+    timebase_hlimits(TB_100MS, true, TIMEBASE_DEPTH, &lo, &hi);
+    CHECK(!scope_set_hoff(2000000000) && scope_hoff() == hi, "roll: +2e9 kept at %d, not %d", (int)hi, (int)scope_hoff());
+    CHECK(!scope_set_hoff(-2000000000) && scope_hoff() == lo, "roll: -2e9 kept at %d, not %d", (int)lo, (int)scope_hoff());
+    CHECK((int64_t)scope_hoff() * 4 <= INT32_MAX && (int64_t)scope_hoff() * 4 >= INT32_MIN, "the reply's x4 fits 32 bits");
+    CHECK(scope_set_hoff(hi) && scope_hoff() == hi && scope_set_hoff(lo) && scope_hoff() == lo, "the limits themselves are kept");
+    CHECK(scope_set_hoff(100) && scope_hoff() == 100, "and 100 again: %d", (int)scope_hoff());
     CHECK(scope_hoff_setting() == 0, "25 columns of 1 ms are 0.25 of 100 ms's: %d", (int)scope_hoff_setting());
     scope_set_timebase(TB_1MS);
     CHECK(!scope_hoff_rolling() && scope_hoff() == 25, "out of roll: %d", (int)scope_hoff());

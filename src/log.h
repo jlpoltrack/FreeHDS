@@ -20,4 +20,12 @@ void log_dump_begin(void);
 size_t log_dump_read(uint8_t *dst, size_t cap);
 size_t log_dump_trailer(char *dst, size_t cap);
 
+// A look at the ring's lines whether or not a reader took them: whole lines, oldest first, as they are now. The view is two
+// positions; bytes the ring has overwritten since read as spaces (LOG.TXT of the USB drive, usb_files.c).
+struct log_view {
+    uint32_t from, to;
+};
+void log_view(struct log_view *v);
+uint32_t log_view_read(const struct log_view *v, uint32_t off, uint8_t *dst, uint32_t n);  // bytes made, 0 past the end
+
 #endif

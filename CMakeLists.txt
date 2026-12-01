@@ -30,14 +30,14 @@ endwhile()
 # linked at the V1 address, docs/plan-layout.md 3.1). Host-tested ones: see tests/CMakeLists.txt.
 set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/lcd_stream.c src/ui_time.c src/keys.c
   src/meter.c src/scope.c src/gen.c src/scope_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/handoff.c
-  src/powermgr.c src/settings.c src/settings_level.c src/flash.c
+  src/powermgr.c src/settings.c src/settings_record.c src/settings_level.c src/flash.c
   src/flash_policy.c src/slots.c src/loader_update.c src/loader_mgr.c
   src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c src/uart_baud.c src/uart_rx.c src/uart_dma.c src/uart_flow.c
   src/dataflash.c src/dataflash_policy.c src/settings_import.c src/dflash_report.c src/dflash_etest.c  # the data flash's settings ring
-  src/shots.c src/shots_scpi.c src/scrpng.c src/png_enc.c  # the Save key's screenshots (PNG) in the data flash
+  src/zoyi_scpi.c src/wav_calc.c src/shots.c src/shots_scpi.c src/scrpng.c src/png_enc.c  # the Save key's screenshots (PNG) in the data flash
   src/spi_hw.c  # SPI0 and its pins
   src/uart_link.c  # USART0's interrupt and pins
-  src/fastmem.c src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/cal.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c
+  src/textwin.c src/fastmem.c src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/cal.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c
   src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
   src/ui/scope_screen.c src/ui/meter_screen.c src/ui/gen_screen.c  # UI toolkit, host-tested
   src/meterfmt.c src/meter_scpi.c src/meter_ui.c src/tc.c src/tcmeter.c
@@ -118,8 +118,13 @@ set_source_files_properties(${CMAKE_BINARY_DIR}/loader_blobs.c PROPERTIES GENERA
 
 # One image from APP_SOURCES: NAME (app or migrate), its linker script and what is defined for it
 function(add_app name)
-  cmake_parse_arguments(A "" "" "EXTRA_SOURCES;DEFS" ${ARGN})
-  add_executable(${name} ${APP_SOURCES} ${A_EXTRA_SOURCES} ${CMAKE_BINARY_DIR}/loader_blobs.c)
+  cmake_parse_arguments(A "COMPOSITE" "" "EXTRA_SOURCES;DEFS" ${ARGN})
+  set(sources ${APP_SOURCES})
+  if(A_COMPOSITE)  # the vendor interface, a read-only drive and a serial port (usb_comp.c) instead of usb.c, which the loaders keep
+    list(REMOVE_ITEM sources src/usb.c)
+    list(APPEND sources src/usb_comp.c src/usb_desc.c src/msc.c src/vfat.c src/usb_files.c src/usb_info.c src/scpi_chan.c)
+  endif()
+  add_executable(${name} ${sources} ${A_EXTRA_SOURCES} ${CMAKE_BINARY_DIR}/loader_blobs.c)
   add_dependencies(${name} loader_blobs)
   target_compile_definitions(${name} PRIVATE FLASH_FOR_APP ${A_DEFS})  # flash.c: one loader slot (dataflash.c: dataflash_policy.c)
   if(BOOT_MODE)  # the first screen: MODE_SCOPE (default), MODE_METER or MODE_GEN
@@ -128,7 +133,10 @@ function(add_app name)
   if(LCD_DMA)
     target_compile_definitions(${name} PRIVATE LCD_DMA)
   endif()
-  target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=14)  # 12 on the loaders (their code is unchanged)
+  if(A_COMPOSITE)
+    target_compile_definitions(${name} PRIVATE USB_COMPOSITE)
+  endif()
+  target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=16)  # 12 on the loaders (their code is unchanged)
   target_compile_definitions(${name} PRIVATE GFX_FAST)  # ui/gfx.c's run-based text and its timing hook; the loaders keep the old code
   if(NOT DATAFLASH_SCK_DIV EQUAL 4)
     target_compile_definitions(${name} PRIVATE SPI_HW_PRESCALER=${DATAFLASH_SCK_DIV}U)
@@ -164,13 +172,13 @@ function(add_app name)
     COMMAND ${CMAKE_SIZE} ${name}.elf)
 endfunction()
 set(O3_FILES src/startup.c src/board.c src/keys.c src/fpga.c src/lcd.c src/usb.c src/uart_link.c src/line_rx.c
-  src/flash.c src/crc32.c src/handoff.c src/battery.c src/gen.c src/deepread.c src/decode_scpi.c src/screenfreq.c
+  src/usb_comp.c src/flash.c src/crc32.c src/handoff.c src/battery.c src/gen.c src/deepread.c src/decode_scpi.c src/screenfreq.c
   src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c src/ui/gfx.c)
 set_source_files_properties(${O3_FILES} PROPERTIES COMPILE_OPTIONS -O3)
 # Our own memset (newlib-nano's is a byte loop): not to be turned back into a call to itself
 set_source_files_properties(src/fastmem.c PROPERTIES COMPILE_OPTIONS "-O3;-ffreestanding;-fno-tree-loop-distribute-patterns")
 
-add_app(app)
+add_app(app COMPOSITE)
 
 # The migration image M (docs/plan-layout.md 3.1, docs/install-recovery.md section 7): the same firmware linked at the
 # V1 main image address, so an old loader installs it; it writes the V2 loader slots, may rewrite stage 0 on command

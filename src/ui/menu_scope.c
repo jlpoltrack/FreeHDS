@@ -62,6 +62,7 @@ static const ui_item_t trig_items[] = {
     {"Source", UI_ITEM_CHOICE, UI_TRIG_SOURCE, sources},
     {"Edge", UI_ITEM_CHOICE, UI_TRIG_EDGE, edges},
     {"Level", UI_ITEM_NUMBER, UI_TRIG_LEVEL, &trig_level},
+    {"Trigger 50%", UI_ITEM_ACTION, UI_AN_LEVEL50, 0},  // also in Analyze; OpenOSC's page order (#201)
     {"Sweep", UI_ITEM_CHOICE, UI_TRIG_SWEEP, ui_sweep_names},
     {"Coupling", UI_ITEM_CHOICE, UI_TRIG_COUPLING, ui_coupling_names},
 };

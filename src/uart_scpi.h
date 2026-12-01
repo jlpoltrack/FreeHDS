@@ -11,7 +11,15 @@
 #include "uart_baud.h"
 
 #define UART_SCPI_REPLY_CAP 512U  // as USB's reply buffer: what fits is answered in place, the rest by pointer
-#define UART_TX_RING 1024U        // power of two: 22 ms of 460800 baud, so a slow main-loop pass cannot gap a reply
+// A streamed reply (scpi_out_t.more) gets its next piece when this much of the last is unsent, so the read is done before the TX ring
+// runs dry. The rest is kept in front of the piece: it must fit the callers' buffers, asserted where each is sized (scrpng.h
+// SCRPNG_RESERVE_MAX in uart_scpi.c, shots_scpi.c's block); USB's refill keeps under 64.
+#define UART_REFILL_AT 192U
+#define UART_TX_RING 1024U       // power of two: 22 ms of 460800 baud, so a slow main-loop pass cannot gap a reply
+
+// The one reply buffer of the USB links, the USART0 link and the USB drive's sector (UART_SCPI_REPLY_CAP bytes): they take
+// turns, so a reply or a transfer never overlaps another (RAM has no room for three)
+char *uart_scpi_reply_buf(void);
 
 // Called with each byte uart_link_poll() takes from the DMA ring (main context)
 void uart_scpi_rx(char c, bool error);  // a received byte (error: one before it was lost)
@@ -30,6 +38,9 @@ void uart_scpi_poll(bool buffer_free);
 // A reply is being produced or its last bytes are still queued: the record buffer, the USB side and flash
 // writes wait (usb_poll isn't run meanwhile, so a long reply holds USB off).
 bool uart_scpi_busy(void);
+// A reply is still being read out of the record or reply buffer (not merely queued in the TX ring, which holds copies): what a
+// query that fills those buffers must wait for. A line that follows another at once finds this false (review L1).
+bool uart_scpi_replying(void);
 uint32_t uart_scpi_lines(void);         // lines received so far (activity for auto-off)
 bool uart_scpi_take_loader_request(void);  // ":SYSTem:LOADer\n" received: true once; no reply is sent
 

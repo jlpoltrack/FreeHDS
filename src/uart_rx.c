@@ -17,6 +17,9 @@ uint32_t uart_rx_poll(struct uart_rx *r, uint32_t cnt, bool tc, bool bad, bool o
     bool new_bad = bad && (!r->prev_bad || n > 0), new_over = over && (!r->prev_over || n > 0);
     r->prev_bad = bad;
     r->prev_over = over;
+#ifndef FLASH_FOR_LOADER  // the loaders keep their bytes until loader V11
+    if (lap) sink('\r', true);  // bytes were lost: the line under way and the one the rest continues are dropped whole
+#endif
     for (uint32_t i = 0; i < n; i++) {
         uint8_t c = r->buf[r->tail];
         r->tail = r->tail + 1U == r->size ? 0U : r->tail + 1U;

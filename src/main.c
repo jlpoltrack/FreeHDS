@@ -41,6 +41,11 @@
 #include "ui/gfx.h"
 #include "uart_scpi.h"
 #include "usb.h"
+#include "zoyi_scpi.h"
+#ifdef USB_COMPOSITE
+#include "usb_comp.h"
+#include "usb_info.h"
+#endif
 
 #ifndef BOOT_MODE  // the first screen without stored settings; with them, the one last shown (as stock)
 #define BOOT_MODE MODE_SCOPE  // cmake -DBOOT_MODE=MODE_METER (or MODE_GEN) for another
@@ -183,6 +188,7 @@ static const scpi_cmd_t loader_cmd[] = {{":SYSTem:LOADer", s_loader, NULL, NULL}
 // Every command set in every mode, as stock's table; meter changes are refused off the meter screen (meter.c)
 static void usb_start(void) {
     scpi_init(usb_serial(), VERSION);
+    zoyi_scpi_register(VERSION, &status.inject_key);  // OpenOSC's desktop commands first: where a header is the same, theirs wins
     modes_scpi_register();  // :MODe, :RUNNing, :CHANnel
     osc_scpi_register(VERSION);
     meter_scpi_register();
@@ -193,6 +199,14 @@ static void usb_start(void) {
     loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
 #ifdef MIGRATE_FROM_V1
     migrate_register(leave_for_loader);  // :SYSTem:MIGRate*, :DEBug:BENCH?
+#endif
+#ifdef USB_COMPOSITE  // the drive and the serial port: usb_comp.c, docs/internals.md "Composite USB"
+    usb_info_init(VERSION);
+    _Static_assert(FLASH_END + 12288U == 0x08080000U, "CAL.BIN is the per-unit pages up to the end of flash");
+    struct usbfs_cfg drive = {.cal = (const uint8_t *)FLASH_END, .info = usb_info_text, .settings = settings_text,
+                              .refresh = usb_info_refresh, .volume_id = 2166136261U};
+    for (const char *c = usb_serial(); *c; c++) drive.volume_id = (drive.volume_id ^ (uint8_t)*c) * 16777619U;  // FNV-1a of the serial
+    usb_composite_files(&drive);
 #endif
     log_printf("usb %s, serial %s", usb_init() ? "started" : "NOT started (clock check)", usb_serial());
 }
@@ -230,12 +244,13 @@ static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint
     }
 }
 
-// Every way off ends here: the last frame, a pending settings change written, then the power hold released
+// Every way off ends here: the last frame (none if TITLE is null), a pending settings change written, then the power
+// hold released
 static void power_off(const char *why, const char *title) {
     log_printf("power off: %s", why);  // only read if a poll lands before the rail drops
     selfcal_cancel();  // else the settings written below would be its temporary ones
     shots_abort();     // the last frame is drawn over the one a save holds
-    power_ui_final(title);
+    if (title) power_ui_final(title);
     settings_flush();
     board_power_off();
 }
@@ -355,7 +370,10 @@ int main(void) {
         if (!key) power_armed = 1;
         if (key && power_armed && shots_busy()) shots_abort();  // the power box draws into the frame
         if (key && power_armed) powermgr_activity(now);
-        if (power_ui_poll(key && power_armed, now, POWER_OFF_MS)) power_off("power key", "Powering off");
+        if (power_ui_poll(key && power_armed, now, POWER_OFF_MS)) {
+            powermgr_blank();  // the hold is done: dark at once (OpenOSC #245), the settings are written unseen
+            power_off("power key", 0);
+        }
 
         // Auto-off waits while a host has configured USB or the generator drives its output
         enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on() || selfcal_active());

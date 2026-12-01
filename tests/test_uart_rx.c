@@ -295,8 +295,39 @@ static void test_flow_bytes(void) {
     CHECK(ctl_off == 0 && lr.lost == 1 && !line_rx_peek(&lr));
 }
 
+// A lap loses the bytes between the two passes: the line under way and the line the next bytes continue are both damaged and
+// are dropped whole, not joined (review C10)
+static void test_lap_drops_the_joined_line(void) {
+    reset();
+    memset(&lr, 0, sizeof lr);
+    hw_write("AB", 2);  // the head of a line, no newline yet
+    uart_rx_poll(&rx, SIZE - dma.pos, dma.tc, false, false, to_lines);
+    dma.tc = false;
+    hw_write("CD\nEFGH\nIJKLMNO\nQRS\n", 20);  // 20 into 16: only its last 4 bytes, the tail of a line, are still there
+    uart_rx_poll(&rx, SIZE - dma.pos, dma.tc, false, false, to_lines);
+    dma.tc = false;
+    CHECK(rx.st.over_n == 1);
+    CHECK(lr.lost == 1 && !line_rx_peek(&lr));  // "ABQRS" is not a command
+    hw_write("*IDN?\n", 6);  // the next line is whole again
+    uart_rx_poll(&rx, SIZE - dma.pos, dma.tc, false, false, to_lines);
+    CHECK(line_rx_peek(&lr) && !strcmp(line_rx_peek(&lr), "*IDN?"));
+    // exactly SIZE bytes, head back at the tail: nothing delivered, the line under way is still damaged
+    reset();
+    memset(&lr, 0, sizeof lr);
+    hw_write("AB", 2);
+    uart_rx_poll(&rx, SIZE - dma.pos, dma.tc, false, false, to_lines);
+    dma.tc = false;
+    hw_write("CDEFGHIJKLMNOPQR", 16);
+    uart_rx_poll(&rx, SIZE - dma.pos, dma.tc, false, false, to_lines);
+    dma.tc = false;
+    hw_write("S\n", 2);
+    uart_rx_poll(&rx, SIZE - dma.pos, dma.tc, false, false, to_lines);
+    CHECK(lr.lost == 1 && !line_rx_peek(&lr));
+}
+
 int main(void) {
     test_basic();
+    test_lap_drops_the_joined_line();
     test_wrap();
     test_full_and_lap();
     test_flags();

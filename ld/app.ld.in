@@ -6,7 +6,7 @@
    comes after the hot constants, the least rare first. Only the order differs; the sources are the same. */
 #define OBJ(f) */f.c.obj
 #define OBJ_TEXT(f) */f.c.obj(.text*)
-#define COLD_FILES(X) X(settings) X(settings_log) X(settings_import) X(dataflash) X(dataflash_policy) X(spi_hw) X(dflash_report) X(dflash_etest) \
+#define COLD_FILES(X) X(settings) X(settings_record) X(settings_log) X(settings_import) X(dataflash) X(dataflash_policy) X(spi_hw) X(dflash_report) X(dflash_etest) \
   X(settings_level) X(autoset) X(meter_scpi) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update) \
   X(migrate) X(stage0_update) X(slots_v1)
 /* Constants the hot code reads per frame, poll or sample: the UI files' own (their strings stay with them: the app is

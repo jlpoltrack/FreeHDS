@@ -31,7 +31,7 @@ bool power_ui_poll(bool held, uint32_t now, uint32_t hold_ms) {
             enum app_mode m = modes_current();  // only the shown screen: the others redraw on entry
             if (m == MODE_SCOPE) scope_ui_redraw();
             else if (m == MODE_METER) meter_ui_redraw();
-            else gen_ui_enter();
+            else gen_ui_redraw();
         }
         since = now;
         return false;

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "board.h"
+#include "busy_wait.h"
 #include "dataflash.h"
 #include "decode_scpi.h"
 #include "dflash_report.h"
@@ -24,47 +25,19 @@
 #include "settings_import.h"
 #include "settings_level.h"
 #include "settings_log.h"
+#include "settings_record.h"
 #include "spi_hw.h"
 #include "tcmeter.h"
 
-#define VERSION 1           // change it whenever struct settings changes: older records then give defaults
+#define VERSION SETTINGS_VERSION  // settings_record.h: changed whenever struct settings changes
 #define CHECK_MS 250U       // compare with the stored copy this often
 #define QUIET_MS 1000U      // no command line over USB or USART0 for this long before a write
 #define RETRY_MS 60000U     // after a failed write
 #define BUSY_MAX_MS 3000U   // a ring save still waiting on an erase after this long has failed
 
-// Laid out without padding, so two copies compare with memcmp
-struct settings {
-    double gen_freq_hz;
-    int32_t gen_amp_mv, gen_offset_mv;
-    uint32_t dec_baud;       // 0: detect
-    int16_t trig_mv;         // of the trigger source: counts (settings_level.h), or mV in older records
-    uint16_t meas_on;        // scope_ui.c's panel items, bit = row
-    uint8_t boot_mode;       // enum app_mode: the screen last shown
-    uint8_t timebase;        // timebase.c's index
-    uint8_t ch1_range, ch2_range;  // 0 = 10 mV ... 9 = 10 V per division
-    uint8_t ch2_on, trig_source, trig_falling, trig_sweep;
-    uint8_t meas_ch, readouts, brightness, dim;
-    uint8_t autooff, meter_func, gen_shape, gen_duty;
-    uint8_t gen_symmetry, dec_proto, dec_source, trig_ac;  // trig_ac: a spare byte, 0 (DC) before
-    int32_t hoff;            // horizontal position in columns at `timebase`; the spare bytes' place, 0 before
-    struct ilv_cal ilv;      // this unit's interleave trims: kept over Restore defaults; a 48-byte record reads as zero
-    struct tcmeter_cfg tc;   // thermocouple mode (zero = defaults); its MCU offset is this unit's, kept like `ilv`
-    uint8_t trend_span;      // the meter's trend span, meterfmt.h METER_SPAN_*; a 120-byte record gets the default
-    uint8_t probe[2];        // CH1, CH2: 1 + index of 1X, 10X, 100X, 1000X; 0 (older records) is the default, 10X
-    uint8_t spare[5];        // pads the block (8-byte alignment), zero
-};
-#define SETTINGS_V1_LEN 48U   // the record before `ilv`: same VERSION, same first 48 bytes
-#define SETTINGS_V1B_LEN 112U // the record before `tc`: the same first 112 bytes
-#define SETTINGS_V1C_LEN 120U // the record before `trend_span`: the same first 120 bytes
-_Static_assert(offsetof(struct settings, ilv) == SETTINGS_V1_LEN, "ilv follows the 48-byte record");
-_Static_assert(offsetof(struct settings, tc) == SETTINGS_V1B_LEN, "tc follows the 112-byte record");
-_Static_assert(offsetof(struct settings, trend_span) == SETTINGS_V1C_LEN, "trend_span follows the 120-byte record");
-_Static_assert(sizeof(struct settings) == 128, "struct settings has padding");
-_Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
-
 static struct settings defaults, stored, seen;
-static uint32_t changed_at, last_check, retry_at, lines_seen, lines_at, busy_since;
+static uint32_t changed_at, last_check, retry_at, lines_seen, lines_at;
+static struct busy_wait busy;
 
 #ifdef SETTINGS_IMPORT_V1
 // The migration image only: the V1 internal pages, the settings' home before C1, now a frozen copy. The flash policy
@@ -131,39 +104,57 @@ static void collect(struct settings *s) {
     s->probe[1] = (uint8_t)(1 + probe_idx(c2.probe));
 }
 
-// The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
-static bool core_valid(const void *block) {
-    const struct settings *s = block;
-    return s->boot_mode < MODE_COUNT && s->timebase < scope_timebase_count() &&
-           s->ch1_range < scope_range_count() && scope_range_settable(s->ch1_range) &&
-           scope_range_settable(s->ch2_range) && s->ch2_on <= 1 &&
-           (s->trig_source == 1 || (s->trig_source == 2 && s->ch2_on)) && s->trig_falling <= 1 &&
-           s->trig_sweep <= SCOPE_SWEEP_SINGLE && s->trig_ac <= 1 && s->hoff >= -250000000 && s->hoff <= 250000000 && settings_level_valid(s->trig_mv) &&
-           s->meas_on < (1U << SCOPE_UI_MEAS_ITEMS) && (s->meas_ch == 1 || s->meas_ch == 2) && s->readouts <= 1 &&
-           s->brightness >= 1 && s->brightness <= 10 && s->dim < PM_DIM_CHOICES && s->autooff < PM_OFF_CHOICES &&
-           s->meter_func < METER_FUNC_COUNT && s->gen_shape <= GEN_PULSE && s->gen_duty >= 1 && s->gen_duty <= 99 &&
-           s->gen_symmetry <= 100 && s->gen_freq_hz > 0 && s->gen_freq_hz <= GEN_FREQ_MAX_HZ &&  // NaN fails too
-           s->gen_amp_mv >= GEN_AMP_MIN_MV && s->gen_amp_mv <= GEN_AMP_MAX_MV &&
-           s->gen_offset_mv >= -GEN_OFFSET_MAX_MV && s->gen_offset_mv <= GEN_OFFSET_MAX_MV &&
-           s->dec_proto <= DECODE_SPI && (s->dec_source == 1 || s->dec_source == 2) &&
-           (s->dec_baud == 0 || (s->dec_baud >= 50 && s->dec_baud <= 10000000));
-}
-
-static bool ilv_block_valid(const void *block) { return ilv_valid(block); }
-static bool tc_block_valid(const void *block) { return tcmeter_cfg_valid(block); }
-
-// The record is a run of blocks, each appended by a later build and never changed (AGENTS.md): a record of any
-// length gives the blocks it holds whole and the defaults for the rest, and a block that fails its check gives its
-// defaults alone. A new field is a new block here, with its own check.
-static const struct slog_block blocks[] = {
-    {SETTINGS_V1_LEN, core_valid},
-    {SETTINGS_V1B_LEN, ilv_block_valid},
-    {SETTINGS_V1C_LEN, tc_block_valid},
-    {sizeof(struct settings), meterfmt_span_valid},
-};
-
 // Each setting through the setter its menu, key or SCPI command uses, only where it differs (an unchanged
 // boot writes nothing new to the FPGA): CH2 before its range and the trigger source, the source before its level.
+void settings_text(struct tw *w) {
+    static const char *const shapes[] = {"sine", "square", "ramp", "pulse"}, *const sweeps[] = {"auto", "normal", "single"};
+    static const char *const protos[] = {"off", "uart", "i2c", "spi"};
+    static const uint16_t factors[] = {1, 10, 100, 1000};
+    struct settings s;
+    struct scope_trigger t;
+    collect(&s);
+    scope_trigger(&t);
+    tw_kv(w, "screen", modes_name((enum app_mode)s.boot_mode));
+    tw_kv(w, "timebase", scope_timebase_name_of(s.timebase));
+    tw_kvi(w, "horizontal_offset_columns", s.hoff);
+    for (unsigned c = 0; c < 2; c++) {
+        char k[24] = "ch1_";
+        k[2] = (char)('1' + c);
+        const char *name[] = {"vdiv", "probe", "on"};
+        unsigned range = c ? s.ch2_range : s.ch1_range;
+        for (unsigned i = 0; i < 3; i++) {
+            unsigned n = 4;
+            for (const char *p = name[i]; *p; p++) k[n++] = *p;
+            k[n] = 0;
+            if (i == 0) tw_kv(w, k, scope_range_name((int)range));
+            else if (i == 1) tw_kvu(w, k, s.probe[c] >= 1 && s.probe[c] <= 4 ? factors[s.probe[c] - 1] : 0);
+            else tw_kv(w, k, c == 0 || s.ch2_on ? "yes" : "no");
+        }
+    }
+    tw_kvu(w, "trigger_source", s.trig_source);
+    tw_kv(w, "trigger_edge", s.trig_falling ? "falling" : "rising");
+    tw_kv(w, "trigger_sweep", sweeps[s.trig_sweep > 2 ? 0 : s.trig_sweep]);
+    tw_kv(w, "trigger_coupling", s.trig_ac ? "ac" : "dc");
+    tw_kvi(w, "trigger_level_mv", t.level_mv);
+    tw_kvu(w, "measure_panel_bits", s.meas_on);
+    tw_kvu(w, "measure_channel", s.meas_ch);
+    tw_kvu(w, "readouts", s.readouts);
+    tw_kv(w, "generator_shape", shapes[s.gen_shape > 3 ? 0 : s.gen_shape]);
+    tw_kvu(w, "generator_hz", (uint32_t)s.gen_freq_hz);
+    tw_kvi(w, "generator_amplitude_mv", s.gen_amp_mv);
+    tw_kvi(w, "generator_offset_mv", s.gen_offset_mv);
+    tw_kvu(w, "generator_duty_pct", s.gen_duty);
+    tw_kvu(w, "generator_symmetry_pct", s.gen_symmetry);
+    tw_kvu(w, "meter_function", s.meter_func);
+    tw_kvu(w, "meter_trend_span", s.trend_span);
+    tw_kv(w, "decode_protocol", protos[s.dec_proto > 3 ? 0 : s.dec_proto]);
+    tw_kvu(w, "decode_source", s.dec_source);
+    tw_kvu(w, "decode_baud", s.dec_baud);
+    tw_kvu(w, "brightness", s.brightness);
+    tw_kvu(w, "dim_choice", s.dim);
+    tw_kvu(w, "auto_off_choice", s.autooff);
+}
+
 static void apply(const struct settings *s) {
     struct scope_info si;
     struct scope_channel c;
@@ -235,11 +226,10 @@ static bool save(const struct settings *s, uint32_t now, bool wait) {
     if (ring && !wait) r = slog_try_write(fl, VERSION, s, sizeof *s);
     else r = slog_write(fl, VERSION, s, sizeof *s) ? SLOG_OK : SLOG_FAILED;
     if (r == SLOG_BUSY) {
-        if (!busy_since) busy_since = now | 1U;
-        if (now - busy_since < BUSY_MAX_MS) return false;
+        if (busy_wait_ok(&busy, now, BUSY_MAX_MS)) return false;
         r = SLOG_FAILED;
     }
-    busy_since = 0;
+    busy_wait_end(&busy);
     uint32_t us = (DWT->CYCCNT - c0) / (rcu_ck_sys() / 1000000U);
     log_printf("settings: %s %s%s, %lu us", r == SLOG_OK ? "saved to" : "save FAILED to", ring ? "data flash" : "internal",
                erases ? " (page change)" : "", (unsigned long)us);
@@ -269,7 +259,7 @@ static __attribute__((noinline)) enum app_mode load_settings(enum app_mode boot)
     uint8_t raw[SLOG_MAX];
     uint16_t len = 0;
     int taken = fl && slog_read_any(fl, VERSION, raw, sizeof raw, &len)
-                    ? slog_merge(&s, &defaults, sizeof s, blocks, (int)(sizeof blocks / sizeof blocks[0]), raw, len)
+                    ? slog_merge(&s, &defaults, sizeof s, settings_blocks, settings_block_count, raw, len)
                     : -1;
     if (taken > 0) {
         if (scope_ilv_foreign(&s.ilv)) {  // made on another unit (a copied flash): not applied, replaced at the next save

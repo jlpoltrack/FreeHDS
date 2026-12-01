@@ -576,6 +576,48 @@ static void test_menu(void) {
     CHECK(!strcmp(k[0].value, "Run") && !strcmp(k[3].value, "Back"));
 }
 
+// C6: Timebase > Position holds more than the editor's +-50 div after arrow keys or SCPI; opening the editor on it would
+// clamp the value to 50 div and apply that on the first key (and Cancel would apply the saturated start value)
+static void test_menu_out_of_range(void) {
+    ui_menu_t m;
+    ui_menu_open(&m, &ui_settings_menu, &ops);
+    int tb = -1;
+    for (int i = 0; i < ui_settings_menu.count; i++) {
+        if (!strcmp(ui_settings_menu.items[i].name, "Timebase")) tb = i;
+    }
+    CHECK(tb >= 0);
+    for (int i = 0; i < tb; i++) ui_menu_key(&m, KEY_DOWN);
+    ui_menu_key(&m, KEY_RIGHT);
+    ui_menu_key(&m, KEY_DOWN);  // Position
+    CHECK(ui_menu_item(&m)->id == UI_TB_POS);
+    for (int32_t v = 5001; v <= 1000000; v *= 10) {  // 50.01 div and on: hundredths of a division
+        store[UI_TB_POS & 0xFF] = v;
+        ui_menu_key(&m, KEY_RIGHT);
+        CHECK(!m.editing, "%d: the editor stays shut on a value past its range", (int)v);
+        ui_menu_key(&m, KEY_UP);
+        ui_menu_key(&m, KEY_DOWN);
+        CHECK(store[UI_TB_POS & 0xFF] == v, "%d: nothing was applied (%d)", (int)v, (int)store[UI_TB_POS & 0xFF]);
+    }
+    ui_key_t k[4];
+    store[UI_TB_POS & 0xFF] = 1000000;
+    ui_menu_keys(&m, k);
+    CHECK(!k[0].live, "the row's key is shown muted");
+    store[UI_TB_POS & 0xFF] = -5001;
+    ui_menu_key(&m, KEY_RIGHT);
+    CHECK(!m.editing, "-50.01 div is past it too");
+    for (int32_t v = -5000; v <= 5000; v += 10000) {  // the limits themselves still edit
+        store[UI_TB_POS & 0xFF] = v;
+        ui_menu_key(&m, KEY_RIGHT);
+        CHECK(m.editing, "%d: the editor opens at its own limit", (int)v);
+        ui_menu_key(&m, KEY_BACK);
+        CHECK(!m.editing && store[UI_TB_POS & 0xFF] == v);
+    }
+    store[UI_TB_POS & 0xFF] = 0;
+    ui_menu_key(&m, KEY_RIGHT);
+    CHECK(m.editing, "an ordinary value edits");
+    ui_menu_key(&m, KEY_F1);
+}
+
 // The frequency's 1, 2 ... 9 x 10^n steps (OpenOSC #38), in the editor and in the Generator menu
 static int32_t clamped_set_max = 5000000;
 static void set_clamped(uint16_t id, int32_t v) {
@@ -742,6 +784,11 @@ static void test_menu_jump(void) {
     // a page without jump rows is not affected: F1 enters the selected row
     ui_menu_open(&m, &ui_trigger_menu, &ops);
     CHECK(ui_menu_key(&m, KEY_F1) == UI_MENU_CHANGED && m.depth == 1);
+    // Trigger page order (OpenOSC #201): Source first, Trigger 50% right after Level, the rest as before
+    static const char *const trig[6] = {"Source", "Edge", "Level", "Trigger 50%", "Sweep", "Coupling"};
+    CHECK(ui_trigger_menu.count == 6);
+    for (int i = 0; i < 6; i++) CHECK(!strcmp(ui_trigger_menu.items[i].name, trig[i]), "trigger row %d", i);
+    CHECK(ui_trigger_menu.items[3].kind == UI_ITEM_ACTION && ui_trigger_menu.items[3].id == UI_AN_LEVEL50);
 }
 
 // The one progress bar (power-off box, Auto Setup): frame, empty and full
@@ -795,6 +842,7 @@ int main(void) {
     test_scope_cursors();
     test_scope_softkeys();
     test_menu();
+    test_menu_out_of_range();
     test_grid();
     test_menu_jump();
     test_progress();

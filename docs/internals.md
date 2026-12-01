@@ -591,6 +591,59 @@ Measured on the loopback (Tools-Bench `hds25s/tools/deepcheck.py`, 2026-11-30):
   found in the record). A signal with one trigger edge per repeat aligns both ways; for the rest only a frozen display
   can. Not done: a decode cycle that keeps the display frozen on its record and refreshes it (about 2 Hz).
 
+## Composite USB
+
+The main image's USB device (`src/usb_comp.c`, which replaces `usb.c` there; the loaders keep `usb.c` and their binaries did not
+change: SHA-256 of `loader_a.bin` and `loader_b.bin` the same before and after, `LOADER_VERSION` stays 10) has four interfaces:
+
+| Interface | Endpoints | Use |
+|---|---|---|
+| 0 vendor (class 0xFF) | `0x81` IN 64, `0x01` OUT 64 | SCPI as before (`hds25s.py` opens interface 0 alt 0) |
+| 1 mass storage (8/6/0x50) | `0x82` IN 64, `0x02` OUT 32 | a read-only FAT12 drive, below |
+| 2 + 3 CDC-ACM (IAD, class 2/2/0 and 0x0A) | `0x83` IN 64, `0x03` OUT 32, `0x84` IN interrupt 8 (never used) | the same SCPI as a serial port |
+
+*Packet memory.* The USBD buffers live in 512 bytes shared with CAN (User Manual 24.6.1, "total capacity 1 KB, but USBD uses
+only 512 bytes"): 8 bytes a table entry for 5 endpoints, EP0 64 + 64, and the buffers of the table above: 496 bytes
+(`usb_desc.h` asserts it; 16 spare). That is why the two new OUT endpoints carry 32 bytes (a command block is 31; a SCPI line
+arrives in packets anyway), the IN endpoints stay at 64 for throughput, and no double buffering is used. The RX count word of a
+32-byte buffer is `0x4000` (16 blocks of 2 bytes), of a 64-byte one the existing `0x8400`.
+
+*One reply buffer.* RAM headroom was 600 bytes, so there is one 512-byte reply buffer for the USB links, USART0 and the drive's
+sector (`uart_scpi_reply_buf()`; usb.c's own went): a reply, a USART0 reply or a drive command holds it, the others wait (`usb_tx_busy()`
+includes the drive, and `usb_poll` runs a SCPI line only when no drive command is in flight). A CDC reply nobody reads for 1 s is
+dropped, so a closed serial port cannot hold the buffer for ever. A drive transfer the host stops taking is dropped after 3 s.
+RAM headroom above the 2 KB stack reservation is 180 bytes after this work (`_edata` 0x2000F73C): the next buffer needs a trade.
+
+*Windows.* The device is class 0xEF/2/1 with an interface association, bcdUSB 2.01 with a BOS descriptor carrying the MS OS 2.0
+platform capability (vendor code `0x4D`): a function subset for interface 0 with compatible ID `WINUSB` and the
+`DeviceInterfaceGUIDs` property `{be32dab6-f05a-44b6-9884-cc6583ddb514}`, so libusb/pyusb find the vendor interface; the drive and
+the serial port keep Windows' class drivers. bcdDevice is 0x0200 (the loader's 0x0100), so Windows treats the composite as a new
+device. Untested on Windows.
+
+*The drive* (`msc.c`, `vfat.c`, `usb_files.c`; host tests `test_msc`, `test_vfat` + `test_vfat.py`, `test_usb_files`). Bulk-only
+transport with INQUIRY, TEST UNIT READY, REQUEST SENSE, READ CAPACITY(10), READ FORMAT CAPACITIES, READ(6) and READ(10), MODE SENSE
+(6) and (10) (write protected), PREVENT ALLOW MEDIUM REMOVAL, START STOP UNIT; WRITE is refused with DATA PROTECT 07/27/00 and the
+output pipe stalled. The volume is FAT12, 512-byte clusters, 1,647 sectors (boot, two FATs of 5 sectors, 64 root entries, 1,632
+clusters): the boot sector, FATs and directory are computed per sector from a snapshot of file sizes, the data is read on demand,
+nothing is written anywhere. `fsck_msdos -n` is clean on its images and macOS mounts one read-only (checked on the host).
+Files: `INFO.TXT` (firmware, serial, layout, loader slot versions and CRCs, data flash JEDEC), `SETTINGS.TXT` (the live settings as
+`key=value`), `LOG.TXT` (the log ring as it is, whether or not a reader took it), `CAL.BIN` (the per-unit pages `0x0807D000`-
+`0x0807FFFF`, read only), and `SHOTnnnn.PNG` for each Save slot as stored (a shot is read through `shots_stream_*`, so its slot is
+held while it is read and let go 200 ms after: a Save never waits for the drive for longer). The three text files have fixed sizes
+(1,024, 1,024, 2,048 bytes, padded with spaces, a line feed at the end) and are made when read, windowed (`textwin.c`): they are live,
+a host may show an old copy.
+
+*A changing directory.* Files sit at fixed clusters (INFO 2, SETTINGS 4, LOG 6, CAL 10, shot *i* at 34 + 80 *i*), so a new list never
+moves a cluster, but a host caches the directory, so none ever sees one change under it: the list of one mount is a snapshot. When
+a Save changes the list and the host has been quiet for 500 ms the drive answers NOT READY / MEDIUM NOT PRESENT (02/3A/00) for at
+least 1.5 s and until a command has seen it (4 s if none does), then UNIT ATTENTION 06/28/00 and a new snapshot. Hosts read that as an
+eject and a new disk (a mounted folder window closes and reopens); a read of a file whose slot was recycled meanwhile is a MEDIUM
+ERROR (03/11/00), never another picture's bytes. Eject (START STOP UNIT) keeps the medium away until a load or a bus reset.
+
+*Serial port.* `scpi_chan.c` cuts lines from the packets (the vendor interface and the CDC port each have a 320- and a 288-byte
+buffer), runs them one reply at a time, round robin, and the reply goes to the link that sent the line. The line coding is stored
+and ignored (the link has no rate); a host need not assert DTR.
+
 ## SCPI over USART0
 
 The commands are in [scpi.md](scpi.md#over-ble-usart0); `src/uart_scpi.c` is hardware-free (`tests/test_uart_scpi.c`),

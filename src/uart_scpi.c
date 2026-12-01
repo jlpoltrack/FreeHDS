@@ -5,16 +5,18 @@
 #include "line_rx.h"
 #include "log.h"
 #include "scpi.h"
+#include "scrpng.h"
 #include "uart_baud.h"
 #include "uart_flow.h"
 
-#define REFILL_AT 192U  // a streamed reply gets its next piece when this much of the last is left (debug_scpi.c:
-                        // 3840-byte blocks in a 4096-byte buffer), so the read is done before the ring runs dry
+#define REFILL_AT UART_REFILL_AT
+_Static_assert(REFILL_AT <= SCRPNG_RESERVE_MAX, "the screenshot's piece fits in front of the encoder's scratch with the rest kept");
 
 static struct line_rx rx;
 static volatile uint32_t rx_lines;
 static bool loader_asked;
 static char reply_buf[UART_SCPI_REPLY_CAP];
+char *uart_scpi_reply_buf(void) { return reply_buf; }
 static char trailer[48];  // "LOG END ..." text
 
 // TX ring: head moves in main, tail in the TX interrupt (free-running)
@@ -59,6 +61,7 @@ bool uart_scpi_tx_pop(uint8_t *c) {
 }
 
 bool uart_scpi_busy(void) { return state != IDLE || head != tail; }
+bool uart_scpi_replying(void) { return state != IDLE; }
 uint32_t uart_scpi_lines(void) { return rx_lines; }
 
 bool uart_scpi_take_loader_request(void) {
@@ -218,12 +221,12 @@ void uart_scpi_poll(bool buffer_free) {
         size_t len = strlen(line);
         if (is_loader_command(line, len)) {
             loader_asked = true;  // no reply, as over USB; main jumps to the loader
+        } else if (!buffer_free) {
+            break;  // a USB reply or the drive is using the shared buffer (and the record buffer): the line waits
         } else if (ub_line(uart_link_stats(), line, len, reply_buf, sizeof reply_buf)) {  // only over this link
             scpi_out_t out = {.buf = reply_buf, .cap = sizeof reply_buf, .len = strlen(reply_buf)};
             reply_buf[out.len++] = '\n';
             start_reply(&out);
-        } else if (!buffer_free) {
-            break;  // the record buffer is in use by a USB reply: the line waits
         } else if (len == 4 && memcmp(line, "LOG?", 4) == 0) {
             log_dump_begin();
             state = LOG_BODY;

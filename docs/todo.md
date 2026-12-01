@@ -5,6 +5,26 @@ Open items only; what is built is in [user-guide.md](user-guide.md), [internals.
 `deepcheck.py` and `camshot.py` are Tools-Bench `hds25s/tools/`; `fpgashot.py`, `mcuflash.py` and the other SWD and
 analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in Tools-Bench `hds25s/docs/todo.md`.
 
+## Order of work (owner, 2026-11-30)
+
+1. **The Fable review, to the end** ([reviews/2026-11-30-codebase.md](reviews/2026-11-30-codebase.md)): done C2-C7 and the
+   stale `test_record` (C8 was a false finding); C10, L1, L2 and the host bugs (`oscupdate.py` RUN check and window,
+   `c3update.py` lock, the bridge's static FIFO), installed 2026-11-30. Noticed then: over BLE, `WAV:FRAM?`'s second
+   8000-point channel doesn't fit the 192-byte rest and goes as zeros (`zoyi_scpi.c` `frame_more`; the GUI is USB-only). Then: migration removal with loader V11 (C1, C9, drop the `GFX_FAST`/`LCD_DMA`
+   forks); the OpenOSC command switch (`openosc-scpi-compare.md`, one command per job, items 1-6 there, `DISP:DATA?` as BMP
+   for zoyi_gui); cleanup (AGENTS.md trim, tests at -O2 and into CI, fault handler, dead code, triage of the 14 "possible"
+   findings); restructuring (one owner per shared buffer, one reply reader, `scope.c`/`scope_ui.c` split, one generator UI).
+2. **Then the muted menu rows** ([muted-settings.md](muted-settings.md)): build CH1 Display, AC/GND coupling, Peak, Averaging,
+   4K/8K depth, record-span measurements, Duty, Key beep, and fix Generator Shape (stale guide; the menu path turns the output
+   on). Investigate on the scope: Invert, BW limit, forced roll, the gate counter, persistence, grid (each row names its test;
+   coupling, BW limit and invert need Gen Out on CH1).
+3. **With them, the menus per screen:** System opens Settings on all three screens, with that screen's pages plus one shared
+   System page (owner's proposal 2026-11-30; meter: trend span, thermocouple, auto-hold, debug line; generator: what its
+   screen doesn't show).
+4. **Then:** rename to OpenHDS, `CHANGELOG.md`, tag 0.7. Later: the macOS drive does not mount by itself (`diskutil mount`
+   works), the display timeout counting only keys (with OpenOSC's `SYST:DISP:TIM`), a Save hold of 854 ms (expected 300-600)
+   and a 30 ms longest step, waveform CSVs and meter logging on the USB drive.
+
 ## Needs the owner at the scope
 
 1. **Meter:** DC V about +2.95 V from the second meter's diode output, then the leads swapped (screen and `hds.py dmm`
@@ -193,3 +213,12 @@ decode screen with a fast signal) still fits (the worst case is a 40 KB file, ho
   main-loop rate, meter and USB behaviour.
 - **Meter extras, per-channel readouts, a meter panel, decoder table view:** see the backlog in
   `ui-openosc-compare.md` and `feature-wishlist.md`.
+
+## Composite USB: hardware checks (branch usbdev, nothing below was run on the scope)
+
+In order: (1) loader still updates the main image over USB (`oscupdate.py`), then `oscm.py status`; (2) macOS: the drive mounts
+read-only (`diskutil list`, `mount`), `INFO.TXT`, `SETTINGS.TXT`, `LOG.TXT`, `CAL.BIN` open, `SHOT*.PNG` open and match
+`:SAVe:SHOT:DATA?`; a Save with the volume mounted closes it and mounts it again with the new file; (3) `ls /dev/cu.usbmodem*` and
+`*IDN?` over it (`screen`/`pyserial`); (4) zoyi_gui against the scope (Show all serial ports): trace, timebase, V/div, trigger, run, single,
+stopped record; (5) frame rate in the app's console line `pump N f/s`; (6) Windows: drive letter, COM port, WinUSB on interface 0 (Zadig
+not needed). Open: `DISP:DATA?` as a BMP; the OpenOSC switch (docs/scpi.md "OpenOSC's desktop commands").

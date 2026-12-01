@@ -724,6 +724,16 @@ bool scope_set_pos(int ch, int counts) {
     return true;
 }
 
+int32_t scope_level_dc_uv(int ch) { return (ch == 1 || ch == 2) ? chan_of(ch)->trig_uv : 0; }
+
+void scope_level_dc_restore(int ch, int32_t uv) {
+    if (ch != 1 && ch != 2) return;
+    struct chan *c = chan_of(ch);
+    if (c->trig_uv == uv) return;
+    c->trig_uv = uv;
+    if (!trig.ac) fe_levels(ch);  // the AC level is what the registers carry in AC
+}
+
 const struct ilv_cal *scope_ilv(void) { return &ilv; }
 
 uint32_t scope_unit_tag(void) { return (uint32_t)unit_tag[0] | (uint32_t)unit_tag[1] << 8 | (uint32_t)unit_tag[2] << 16; }
@@ -1013,11 +1023,12 @@ int32_t scope_hoff_shown(void) { return h_win; }
 bool scope_hoff_pending(void) { return !roll_now() && !running && hoff != h_win; }
 
 bool scope_set_hoff(int32_t h) {
-    if (roll_now()) {  // stock: keys do nothing and a SCPI value is only kept until the roll ends
-        roll_h = h;
-        return true;
-    }
     int32_t lo, hi;
+    if (roll_now()) {  // stock: keys do nothing and a SCPI value is only kept until the roll ends, within the limits
+        hoff_limits(&lo, &hi);
+        roll_h = h < lo ? lo : h > hi ? hi : h;
+        return h >= lo && h <= hi;
+    }
     hoff_limits(&lo, &hi);
     hoff = h < lo ? lo : h > hi ? hi : h;
     hoff_ps = ps_of(hoff, tb);

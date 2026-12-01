@@ -81,6 +81,10 @@ bool scope_set_display(int ch, bool on);  // CH2 only: CH1 stays on
 bool scope_set_probe(int ch, int factor);  // 1, 10, 100 or 1000; no register changes (the level keeps its counts)
 // Counts, within +-100 (4 div): stock's position writes. Refused while stopped (the record wouldn't follow).
 bool scope_set_pos(int ch, int counts);
+// A channel's DC trigger level (uV at the BNC, whatever the source or coupling). A position change clamps it to +-4 div
+// of the new position, so a caller that moves positions and puts them back saves and restores the levels too.
+int32_t scope_level_dc_uv(int ch);
+void scope_level_dc_restore(int ch, int32_t uv);  // after the position is back; writes the registers only if it moved
 // Horizontal position h, columns (25 per div), + = trigger point left of centre (docs/internals.md "Horizontal position").
 // Running: sets 15/17; stopped: pans the record; rolling: only stored; pending: it waits for Run.
 bool scope_set_hoff(int32_t h);       // clamped to the limits; false if it was (the limit is kept, as stock)

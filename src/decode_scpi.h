@@ -26,6 +26,7 @@ struct decode_status {
 void decode_scpi_register(void);  // from osc_scpi_register()
 // ALLOWED false: deep_buffer() is lent out, so deep reads, decodes and :DECode:LIST? answer an execution error
 void decode_scpi_gate(bool (*allowed)(void));
+bool decode_scpi_ready(void);  // the record buffer may be used now (zoyi_scpi.c's waveform commands ask the same)
 
 // Captures and decodes with the protocol last chosen (:DECode:PROTocol or a :DECode:<proto>? query).
 // Returns the frame count, or -1 (status says why). Skips while a USB reply is still sent from the buffer.

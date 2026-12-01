@@ -45,7 +45,7 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
   (an equal version is never rewritten), and write a new slot only in the order header erase, image, read-back
   CRC, header last (`tests/test_loader_update.c` cuts power at every step).
 - **Settings records change only with a new `VERSION`, or by appending a block** (scope: `struct settings` in
-  `settings.c`): existing bytes keep their place and meaning; a new field goes at the end as a new entry of `blocks[]`
+  `settings_record.h`): existing bytes keep their place and meaning; a new field goes at the end as a new entry of `settings_blocks[]` (`settings_record.c`)
   with a check of its own (zero or the module's default must be right for an older record that lacks it), and
   through its module's own setter in `apply()`. A record of any length loads the blocks it holds whole and the
   defaults for the rest, so older records and records of newer builds both load (`slog_merge`,
@@ -245,6 +245,24 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
   rewrite, a compiler update) passes `tools/regtrace.py old.elf new.elf` instead: equal "effective" writes
   for both scenarios. Commands: `docs/development.md`.
 
+- **The main image's USB device is composite (`usb_comp.c`); the loaders keep `usb.c` unchanged** (scope: `usb.c`, `usb_comp.c`,
+  `usb_desc.c`; owner, 2026-11-30): the vendor SCPI interface stays interface 0 with `0x81`/`0x01` of 64 bytes (Tools-Bench
+  `hds25s.py` opens it), the drive is interface 1, the CDC serial port 2 and 3. The loaders' `loader_a.bin` and `loader_b.bin`
+  hashes must not change (`LOADER_VERSION` stays); a fix to the clock, attach or control-endpoint code goes into both files. The packet
+  memory is 512 bytes shared with CAN: `usb_desc.h` asserts the plan (496 used).
+- **The USB links, USART0 and the drive's sector share one 512-byte reply buffer** (scope: `uart_scpi_reply_buf()`, `usb_comp.c`,
+  `msc.c`; RAM headroom is 180 bytes): one holds it at a time (`usb_tx_busy()` covers a drive command; USART0 lines wait on it), a
+  CDC reply nobody reads is dropped after 1 s. A new user of the buffer joins that rule; a new static buffer needs RAM found elsewhere.
+- **The drive writes nothing and reports itself write protected** (scope: `msc.c`, `vfat.c`, `usb_files.c`; owner, 2026-11-30): every
+  WRITE is DATA PROTECT, `CAL.BIN` is a read of `0x0807D000`-`0x0807FFFF`, shots are read through `shots_stream_*` and let go 200 ms
+  after the last read, and the directory of a mount is a snapshot that changes only through the medium-change sequence
+  (`usb_files.h`). Never serve a changed directory to a mounted host.
+- **OpenOSC's desktop commands (zoyi_gui's) keep OpenOSC's names and reply forms, and win where a header equals an Owon-form one**
+  (scope: `zoyi_scpi.c`, registered before the rest; owner, 2026-11-30, the firmware moves to OpenOSC's set): no aliases, no
+  per-interface dialects. What was beaten: `TRIG:STAT?` (`TD|WAIT|AUTO|STOP`, was `AUTo|TRIG|STOP`), `TRIG:SWE?` (`AUTO|NORM|SING`),
+  `TRIG:EDGE:SOUR` (`CHAN1`; the `SINGle` form stays Owon's `CH1`), `TRIG:EDGE:LEV?` (volts, was stock's text). A failed or
+  unsupported query answers `NAN` with its error, as OpenOSC does; check the app's own parser (`core/framepump.cpp`) before changing a reply.
+
 ## Learnings
 
 Record lessons here with scope and reason; delete those whose reason no longer holds.
@@ -388,6 +406,10 @@ Record lessons here with scope and reason; delete those whose reason no longer h
   and restores V/div, timebase and sweep when cancelled or without a signal. Its tests use a model of the measurement
   registers (periods and span from the timebase's window), which is only as good as that model: the FPGA's own
   counts at slow or fast timebases and in roll mode (100 ms/div and slower) are not checked on the scope.
+- **The power key's hold ends in the dark, the other shutdowns lit** (scope: `main.c` `power_off`, `powermgr_blank`; owner, 2026-11-30,
+  OpenOSC #245): backlight reg `0xAD` = 0 (stock's own value when its backlight timer runs out) once the hold box is full, then the
+  settings write; auto off and the battery cut-out keep their "Powering off" / "Battery low" box as a warning. No shutdown is refused
+  after that point, so nothing relights. Duty 0 being fully dark is from stock's code, not yet seen on the scope.
 - **One progress bar in the firmware** (scope: `ui_progress_bar`, `ui_progress_box` in `src/ui/widgets.c`; owner,
   2026-11-30): the power-off box, Auto Setup and the loader's update box use it, so every progress indication,
   including any new one, must too, with the same look.
@@ -453,3 +475,8 @@ Record lessons here with scope and reason; delete those whose reason no longer h
   back (block protect) leaves the internal pages in use and writes nothing; `:DEBug:DFLASH?` shows the state, the
   status registers, the write times and the CRC-32 of the newest record in the ring and in the frozen internal copy.
   No SPI timing is measured on the scope yet (`docs/todo.md`, C1 checks).
+- **zoyi_gui decodes the screenshot with `QImage::fromData(data, "BMP")`, which rejects a PNG** (scope: `DISP:DATA?`; 2026-11-30,
+  checked with PyQt 5.15: a PNG with a BMP hint gives a null image): the app needs a BMP, so `DISP:DATA?` is not built on `:DEBug:SCReen?`'s
+  PNG. A 4-bit top-down BMP of the screen (38,518 bytes, rows streamed in blocks of 6) would do it.
+- **`fsck_msdos -n` and `diskutil mount readOnly` on a raw image check a synthesised FAT** (scope: `vfat.c`; 2026-11-30): `hdiutil attach
+  -imagekey diskimage-class=CRawDiskImage -nomount` on `build-host/vfat-out/full.img`, then those two; the scope is not needed.

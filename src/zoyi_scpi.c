@@ -1,0 +1,762 @@
+#include "zoyi_scpi.h"
+
+#include <string.h>
+
+#include "board.h"
+#include "decode_scpi.h"
+#include "deepread.h"
+#include "keyev.h"
+#include "modes.h"
+#include "oscfmt.h"
+#include "scope.h"
+#include "scpi.h"
+#include "timebase.h"
+#include "usb.h"
+#include "wav_calc.h"
+
+#define NO_HEADER -113
+#define ERR_STATE -221      // not possible in the current state
+#define ERR_RANGE -222      // a value outside its range
+#define ERR_NO_DATA -230
+#define ERR_HARDWARE -241   // the hardware has no such thing
+
+// The waveform session, as OpenOSC keeps it for a link: source, window, point reduction. One for all links: a second client
+// would change the first's window, as the buffer is one too.
+static struct {
+    uint8_t source;
+    uint32_t star, stop, poin;
+    bool peak;
+    uint32_t seq;
+    uint8_t ese;
+    const char *version;
+    volatile uint32_t *inject_key;
+} Z = {.source = 1, .version = "0"};
+
+static bool is_ch(int c) { return c == 1 || c == 2; }
+static int chan(const scpi_req_t *req) { return req->nsuffix && is_ch(req->suffix[0]) ? req->suffix[0] : 0; }
+
+// A query that has no answer: NAN and the error that says why, as OpenOSC
+static int reply_nan(scpi_out_t *out, int err) {
+    scpi_out_str(out, "NAN");
+    scpi_error_push(err);
+    return SCPI_OK;
+}
+
+static int q_nan(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    return reply_nan(out, NO_HEADER);
+}
+
+static int q_text(const scpi_req_t *req, scpi_out_t *out) {
+    scpi_out_str(out, (const char *)req->ctx);
+    return SCPI_OK;
+}
+
+static int q_int(const scpi_req_t *req, scpi_out_t *out) {
+    scpi_out_int(out, (long)(intptr_t)req->ctx);
+    return SCPI_OK;
+}
+
+// A setting that has one value only: accepting it is fine, any other is refused
+static int s_only(const scpi_req_t *req) {
+    const char *const choices[] = {(const char *)req->ctx, NULL};
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    return scpi_param_choice(req->params, choices) == 0 ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+}
+
+// --- system --------------------------------------------------------------------------------------------------
+
+static int q_cap(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, "MODEL=HDS25S,FW=");
+    scpi_out_str(out, Z.version);
+    scpi_out_str(out, ",DATA=WAVE");
+    return SCPI_OK;
+}
+
+static const char *const mode_names[] = {"SCOP", "DMM", "GEN"};
+
+static int q_mode(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, mode_names[modes_current()]);
+    return SCPI_OK;
+}
+
+static int s_mode(const scpi_req_t *req) {
+    static const char *const choices[] = {"SCOPe", "DMM", "GENerator", NULL};
+    int c = scpi_param_choice(req->params, choices);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    return modes_set((enum app_mode)c, board_millis()) ? SCPI_OK : ERR_STATE;
+}
+
+// Parallel use of the screens and the remote lock are not built: they read 0, and only OFF is accepted
+static int s_off_only(const scpi_req_t *req) {
+    bool on;
+    if (!scpi_param_bool(req->params, &on)) return req->params[0] ? SCPI_ERR_DATA_TYPE : SCPI_ERR_MISSING_PARAM;
+    return on ? ERR_STATE : SCPI_OK;
+}
+
+static int s_ese(const scpi_req_t *req) {
+    long v;
+    if (!scpi_param_long(req->params, &v)) return SCPI_ERR_DATA_TYPE;
+    if (v < 0 || v > 255) return ERR_RANGE;
+    Z.ese = (uint8_t)v;
+    return SCPI_OK;
+}
+
+static int q_ese(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, Z.ese);
+    return SCPI_OK;
+}
+
+static int s_none(const scpi_req_t *req) {
+    (void)req;
+    return SCPI_OK;
+}
+
+// --- run control ---------------------------------------------------------------------------------------------
+
+static int s_run(const scpi_req_t *req) {
+    modes_scope_run(req->ctx != NULL);
+    return SCPI_OK;
+}
+
+static int s_single(const scpi_req_t *req) {
+    (void)req;
+    if (modes_current() != MODE_SCOPE) return ERR_STATE;
+    scope_set_sweep(SCOPE_SWEEP_SINGLE);  // also starts the acquisition
+    return SCPI_OK;
+}
+
+static int s_auto(const scpi_req_t *req) {
+    (void)req;
+    if (modes_current() != MODE_SCOPE || !Z.inject_key) return ERR_STATE;
+    *Z.inject_key = (uint32_t)keyev_by_name("AUTO");  // the key, as the panel's
+    return SCPI_OK;
+}
+
+static int s_force(const scpi_req_t *req) {
+    (void)req;
+    return ERR_HARDWARE;  // the trigger word has no force bit we know
+}
+
+static int q_tstat(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_info si;
+    scope_info(&si);
+    const char *w = !si.running || si.state == SCOPE_STOP ? "STOP" : si.state == SCOPE_TRIG ? "TD" : si.state == SCOPE_READY ? "WAIT" : "AUTO";
+    scpi_out_str(out, w);
+    return SCPI_OK;
+}
+
+// --- timebase ------------------------------------------------------------------------------------------------
+
+static double tb_seconds(void) {
+    struct scope_info si;
+    scope_info(&si);
+    return timebase_seconds(si.timebase);
+}
+
+static int q_tscal(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_sci(out, tb_seconds(), 6);
+    return SCPI_OK;
+}
+
+static int s_tscal(const scpi_req_t *req) {
+    double v;
+    if (!oscfmt_parse(req->params, "s", &v)) return SCPI_ERR_DATA_TYPE;
+    if (!(v > 0)) return ERR_RANGE;
+    unsigned best = 0;
+    double bestr = 1e30;  // the nearest step by ratio, as OpenOSC rounds
+    for (unsigned i = 0; i < scope_timebase_count(); i++) {
+        double t = timebase_seconds(i), r = t > v ? t / v : v / t;
+        if (r < bestr) {
+            bestr = r;
+            best = i;
+        }
+    }
+    return scope_set_timebase(best) ? SCPI_OK : ERR_STATE;
+}
+
+// Columns of 1/30 division on the 300-column screen: h > 0 puts the trigger left of the centre
+static int q_toffs(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_sci(out, (double)scope_hoff() * tb_seconds() / 30.0, 6);
+    return SCPI_OK;
+}
+
+static int s_toffs(const scpi_req_t *req) {
+    double v;
+    if (!oscfmt_parse(req->params, "s", &v)) return SCPI_ERR_DATA_TYPE;
+    double h = v * 30.0 / tb_seconds();
+    if (!(h > -2e9 && h < 2e9)) return ERR_RANGE;
+    return scope_set_hoff((int32_t)oscfmt_round(h)) ? SCPI_OK : ERR_RANGE;
+}
+
+static int q_tpos(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_sci(out, 50.0 - (double)scope_hoff() / 3.0, 4);
+    return SCPI_OK;
+}
+
+static int s_tpos(const scpi_req_t *req) {
+    double v;
+    if (!scpi_param_number(req->params, &v, NULL)) return SCPI_ERR_DATA_TYPE;
+    if (!(v >= 0.0 && v <= 100.0)) return ERR_RANGE;
+    return scope_set_hoff((int32_t)oscfmt_round((50.0 - v) * 3.0)) ? SCPI_OK : ERR_RANGE;
+}
+
+// --- channels ------------------------------------------------------------------------------------------------
+
+// Volts a division at the probe tip
+static double vdiv_of(const struct scope_channel *c) { return (double)scope_range_mv(c->range) * c->probe * 1e-3; }
+
+static int q_disp(const scpi_req_t *req, scpi_out_t *out) {
+    int ch = chan(req);
+    struct scope_channel c;
+    if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
+    scope_channel(ch, &c);
+    scpi_out_str(out, c.on ? "1" : "0");
+    return SCPI_OK;
+}
+
+static int s_disp(const scpi_req_t *req) {
+    int ch = chan(req);
+    bool on;
+    if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
+    if (!scpi_param_bool(req->params, &on)) return SCPI_ERR_DATA_TYPE;
+    return scope_set_display(ch, on) ? SCPI_OK : ERR_STATE;  // CH1 stays on
+}
+
+static int q_scal(const scpi_req_t *req, scpi_out_t *out) {
+    int ch = chan(req);
+    struct scope_channel c;
+    if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
+    scope_channel(ch, &c);
+    scpi_out_sci(out, vdiv_of(&c), 6);
+    return SCPI_OK;
+}
+
+static int s_scal(const scpi_req_t *req) {
+    int ch = chan(req);
+    double v;
+    struct scope_channel c;
+    if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
+    if (!oscfmt_parse(req->params, "V", &v)) return SCPI_ERR_DATA_TYPE;
+    if (!(v > 0)) return ERR_RANGE;
+    scope_channel(ch, &c);
+    double mv = v * 1e3 / c.probe, bestr = 1e30;  // the nearest range by ratio
+    int best = -1;
+    for (unsigned r = 0; r < scope_range_count(); r++) {
+        if (!scope_range_settable((int)r)) continue;
+        double a = (double)scope_range_mv((int)r), q = a > mv ? a / mv : mv / a;
+        if (q < bestr) {
+            bestr = q;
+            best = (int)r;
+        }
+    }
+    return best >= 0 && scope_set_range_ch(ch, best) ? SCPI_OK : ERR_STATE;
+}
+
+static int q_offs(const scpi_req_t *req, scpi_out_t *out) {
+    int ch = chan(req);
+    struct scope_channel c;
+    if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
+    scope_channel(ch, &c);
+    scpi_out_sci(out, (double)c.pos / 25.0 * vdiv_of(&c), 6);  // the trace rides this far above the centre line
+    return SCPI_OK;
+}
+
+static int s_offs(const scpi_req_t *req) {
+    int ch = chan(req);
+    double v;
+    struct scope_channel c;
+    if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
+    if (!oscfmt_parse(req->params, "V", &v)) return SCPI_ERR_DATA_TYPE;
+    scope_channel(ch, &c);
+    long n = oscfmt_round(v / vdiv_of(&c) * 25.0);
+    if (n < -100 || n > 100) return ERR_RANGE;
+    return scope_set_pos(ch, (int)n) ? SCPI_OK : ERR_STATE;  // refused while stopped
+}
+
+static int q_prob(const scpi_req_t *req, scpi_out_t *out) {
+    int ch = chan(req);
+    struct scope_channel c;
+    if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
+    scope_channel(ch, &c);
+    scpi_out_int(out, c.probe);
+    return SCPI_OK;
+}
+
+static int s_prob(const scpi_req_t *req) {
+    int ch = chan(req);
+    long v;
+    if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
+    if (!scpi_param_long(req->params, &v)) return SCPI_ERR_DATA_TYPE;
+    if (v != 1 && v != 10 && v != 100 && v != 1000) return SCPI_ERR_ILLEGAL_VALUE;
+    return scope_set_probe(ch, (int)v) ? SCPI_OK : ERR_STATE;
+}
+
+static int s_coup(const scpi_req_t *req) {
+    static const char *const choices[] = {"DC", "AC", NULL};
+    if (!chan(req)) return SCPI_ERR_ILLEGAL_VALUE;
+    int c = scpi_param_choice(req->params, choices);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    return c == 0 ? SCPI_OK : ERR_HARDWARE;  // the inputs are DC coupled
+}
+
+static int q_coup(const scpi_req_t *req, scpi_out_t *out) {
+    if (!chan(req)) return SCPI_ERR_ILLEGAL_VALUE;
+    return q_text(req, out);
+}
+
+// --- trigger -------------------------------------------------------------------------------------------------
+
+static int q_tsour(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_trigger t;
+    scope_trigger(&t);
+    scpi_out_str(out, t.source == 2 ? "CHAN2" : "CHAN1");
+    return SCPI_OK;
+}
+
+static int s_tsour(const scpi_req_t *req) {
+    static const char *const choices[] = {"CHAN1", "CHAN2", NULL};
+    int c = scpi_param_choice(req->params, choices);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    return scope_set_source(c + 1) ? SCPI_OK : ERR_STATE;  // CH2 needs CH2 on
+}
+
+static int q_tslop(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_trigger t;
+    scope_trigger(&t);
+    scpi_out_str(out, t.falling ? "NEG" : "POS");
+    return SCPI_OK;
+}
+
+static int s_tslop(const scpi_req_t *req) {
+    static const char *const choices[] = {"POSitive", "NEGative", NULL};
+    int c = scpi_param_choice(req->params, choices);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    scope_set_edge(c == 1);
+    return SCPI_OK;
+}
+
+static int q_tlev(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_trigger t;
+    scope_trigger(&t);
+    scpi_out_sci(out, (double)t.level_uv * 1e-6, 6);
+    return SCPI_OK;
+}
+
+static int s_tlev(const scpi_req_t *req) {
+    double v;
+    if (!oscfmt_parse(req->params, "V", &v)) return SCPI_ERR_DATA_TYPE;
+    double uv = v * 1e6;
+    if (!(uv >= -5e10 && uv <= 5e10)) return ERR_RANGE;
+    scope_set_trigger_uv((int64_t)(uv < 0 ? uv - 0.5 : uv + 0.5));
+    return SCPI_OK;
+}
+
+static const char *const sweep_names[] = {"AUTO", "NORM", "SING", NULL};
+
+static int q_tswe(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_trigger t;
+    scope_trigger(&t);
+    scpi_out_str(out, sweep_names[t.sweep]);
+    return SCPI_OK;
+}
+
+static int s_tswe(const scpi_req_t *req) {
+    static const char *const choices[] = {"AUTO", "NORMal", "SINGle", NULL};
+    int c = scpi_param_choice(req->params, choices);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    scope_set_sweep((enum scope_sweep)c);
+    return SCPI_OK;
+}
+
+static int s_nrej(const scpi_req_t *req) {
+    bool on;
+    if (!scpi_param_bool(req->params, &on)) return req->params[0] ? SCPI_ERR_DATA_TYPE : SCPI_ERR_MISSING_PARAM;
+    return on ? ERR_HARDWARE : SCPI_OK;  // stock has no noise reject
+}
+
+// --- acquisition telemetry -----------------------------------------------------------------------------------
+
+static int q_srat(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_window w;
+    scope_window(&w);
+    scpi_out_sci(out, w.rate_hz, 6);
+    return SCPI_OK;
+}
+
+static int q_mdep(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_window w;
+    scope_window(&w);
+    scpi_out_int(out, (long)w.len);
+    return SCPI_OK;
+}
+
+static int s_mdep(const scpi_req_t *req) {
+    long v;
+    struct scope_window w;
+    if (!scpi_param_long(req->params, &v)) return SCPI_ERR_DATA_TYPE;
+    scope_window(&w);
+    return v == (long)w.len ? SCPI_OK : ERR_RANGE;  // the record is the stock bitstream's, 8000 or 4000
+}
+
+// --- waveform ------------------------------------------------------------------------------------------------
+
+static int s_wsour(const scpi_req_t *req) {
+    static const char *const choices[] = {"CHANnel1", "CHANnel2", NULL};
+    int c = scpi_param_choice(req->params, choices);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    Z.source = (uint8_t)(c + 1);
+    return SCPI_OK;
+}
+
+static int q_wsour(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, Z.source == 2 ? "CHAN2" : "CHAN1");
+    return SCPI_OK;
+}
+
+static int s_wpoint(const scpi_req_t *req) {  // STAR, STOP (ctx 0, 1) and POIN (2)
+    double v;
+    if (!scpi_param_number(req->params, &v, NULL)) return req->params[0] ? SCPI_ERR_DATA_TYPE : SCPI_ERR_MISSING_PARAM;
+    int which = (int)(intptr_t)req->ctx;
+    if (v != (double)(uint32_t)v) return ERR_RANGE;
+    uint32_t n = (uint32_t)v;
+    if (which < 2) {
+        if (n < 1 || n > DEEP_LEN) return ERR_RANGE;
+        if (which == 0) Z.star = n;
+        else Z.stop = n;
+    } else {
+        if ((n && n < 100) || n > DEEP_LEN) return ERR_RANGE;
+        Z.poin = n;
+    }
+    return SCPI_OK;
+}
+
+static int q_wpoint(const scpi_req_t *req, scpi_out_t *out) {
+    int which = (int)(intptr_t)req->ctx;
+    struct scope_window w;
+    scope_window(&w);
+    scpi_out_int(out, (long)(which == 0 ? (Z.star ? Z.star : 1) : which == 1 ? (Z.stop ? Z.stop : w.len) : Z.poin));
+    return SCPI_OK;
+}
+
+static int s_wmode(const scpi_req_t *req) {
+    static const char *const choices[] = {"STRide", "PEAK", NULL};
+    int c = scpi_param_choice(req->params, choices);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    Z.peak = c == 1;
+    return SCPI_OK;
+}
+
+static int q_wmode(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, Z.peak ? "PEAK" : "STR");
+    return SCPI_OK;
+}
+
+static bool running(void) {
+    struct scope_info si;
+    scope_info(&si);
+    return si.running && si.state != SCOPE_STOP;
+}
+
+static int s_snap(const scpi_req_t *req) {
+    (void)req;
+    if (running()) Z.seq++;  // the next read is another record
+    return SCPI_OK;
+}
+
+static int q_seq(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    if (modes_current() != MODE_SCOPE) return reply_nan(out, ERR_STATE);
+    scpi_out_int(out, (long)Z.seq);
+    return SCPI_OK;
+}
+
+// What one channel's record says to a client
+struct rec {
+    uint32_t len;
+    double xinc, xorig, yinc, yorg;
+    float rate, vdiv;
+    int pos;
+    bool roll;
+};
+
+static bool rec_params(int ch, struct rec *r) {
+    struct scope_window w;
+    struct scope_channel c;
+    scope_window(&w);
+    scope_channel(ch, &c);
+    if (!c.on || !(w.rate_hz > 0)) return false;
+    r->len = w.len;
+    r->rate = (float)w.rate_hz;
+    r->xinc = 1.0 / w.rate_hz;
+    int32_t at = w.roll ? 0 : (int32_t)(w.len / 2U) - 1 - scope_hoff_shown() * (int32_t)w.step;  // the trigger's sample
+    r->xorig = -(double)at * r->xinc;
+    r->vdiv = (float)vdiv_of(&c);
+    r->pos = c.pos;
+    r->yinc = vdiv_of(&c) * 3.0 / 80.0;
+    r->yorg = (double)c.pos * 16.0 / 15.0;
+    r->roll = w.roll;
+    return true;
+}
+
+// "0,<type>,<points>,1,<xinc>,<xorig>,0,<yinc>,<yorg>,128", the window's own when WIN
+static void put_pre(scpi_out_t *out, const struct rec *r, bool peak, uint32_t points, uint32_t stride, uint32_t first) {
+    scpi_out_str(out, peak ? "0,1," : "0,0,");
+    scpi_out_int(out, (long)points);
+    scpi_out_str(out, ",1,");
+    scpi_out_sci(out, r->xinc * stride, 9);
+    scpi_out_str(out, ",");
+    scpi_out_sci(out, r->xorig + r->xinc * first, 9);
+    scpi_out_str(out, ",0,");
+    scpi_out_sci(out, r->yinc, 9);
+    scpi_out_str(out, ",");
+    scpi_out_sci(out, r->yorg, 9);
+    scpi_out_str(out, ",128");
+}
+
+// The scope screen's record buffer is free, and a scope to read
+static bool ready(void) { return modes_current() == MODE_SCOPE && decode_scpi_ready() && !usb_tx_busy(); }
+
+static int q_pre(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct rec r;
+    if (modes_current() != MODE_SCOPE || !rec_params(Z.source, &r)) return reply_nan(out, ERR_NO_DATA);
+    if (!Z.poin) {  // the whole record, whatever the window
+        put_pre(out, &r, false, r.len, 1, 0);
+        return SCPI_OK;
+    }
+    struct wav_span s = wav_span(Z.star, Z.stop, Z.poin, r.len);
+    if (!s.range) return reply_nan(out, ERR_RANGE);
+    put_pre(out, &r, Z.peak && s.stride >= 2, s.sent, s.stride, s.first);
+    return SCPI_OK;
+}
+
+static int q_data(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct rec r;
+    if (!ready() || !rec_params(Z.source, &r)) return reply_nan(out, ERR_NO_DATA);
+    struct wav_span s = wav_span(Z.star, Z.stop, Z.poin, r.len);
+    if (!s.range) return reply_nan(out, ERR_RANGE);
+    bool peak = Z.peak && Z.poin && s.stride >= 2;
+    bool held = deep_hold();
+    int n = deep_read(Z.source, deep_buffer(), s.end);
+    deep_resume(held);
+    if (n < 0) return reply_nan(out, ERR_NO_DATA);
+    if (held) Z.seq++;
+    uint32_t bytes = wav_extract(deep_buffer(), (uint8_t *)deep_buffer(), &s, peak);
+    scpi_out_block(out, deep_buffer(), bytes);
+    return SCPI_OK;
+}
+
+// WAV:FRAM? and WAV:ENV?: "seq,channels\n", a preamble line a channel, then each channel's bytes in one block (#9, LF at its
+// end). One record buffer: the first channel goes out while the second is read behind it (usb.c stream_refill)
+static struct {
+    bool active, held, peak;
+    int ch;  // the second channel
+    struct wav_span s;
+    uint32_t bytes;
+} F;
+
+static size_t frame_more(const uint8_t *rest, size_t rest_n, const uint8_t **next) {
+    uint8_t *b = (uint8_t *)deep_buffer();
+    if (!next || !F.active) {  // dropped, or already done
+        if (F.active) deep_resume(F.held);
+        F.active = false;
+        return rest_n;
+    }
+    F.active = false;
+    if (rest_n) memmove(b, rest, rest_n);
+    size_t room = DEEP_BUF_LEN - rest_n;
+    int n = room >= F.s.end ? deep_read(F.ch, (int8_t *)b + rest_n, F.s.end) : -1;
+    deep_resume(F.held);
+    if (n < 0) {  // the record was lost, or the unsent rest leaves no room (a 192-byte refill over BLE): zeros stand in for it
+        size_t fill = F.bytes < room ? F.bytes : room;
+        memset(b + rest_n, 128, fill);
+        *next = b;
+        return rest_n + fill;
+    }
+    if (F.held) Z.seq++;
+    wav_extract((int8_t *)b + rest_n, b + rest_n, &F.s, F.peak);
+    *next = b;
+    return rest_n + F.bytes;
+}
+
+static int frame_reply(scpi_out_t *out, uint32_t start, uint32_t stop, uint32_t points, bool peak_forced) {
+    struct rec r[2];
+    int chs[2], nch = 0;
+    if (!ready()) return reply_nan(out, ERR_NO_DATA);
+    for (int ch = 1; ch <= 2; ch++) {
+        if (rec_params(ch, &r[nch])) chs[nch++] = ch;
+    }
+    if (nch == 0) return reply_nan(out, ERR_NO_DATA);
+    struct wav_span s = wav_span(start, stop, points, r[0].len);
+    if (!s.range) return reply_nan(out, ERR_RANGE);
+    bool peak = (peak_forced || (Z.peak && points)) && s.stride >= 2;
+    uint32_t bytes = s.sent * (peak ? 2U : 1U);
+    if (peak_forced && s.stride < 2) return reply_nan(out, ERR_RANGE);
+    F.held = deep_hold();
+    int n = deep_read(chs[0], deep_buffer(), s.end);
+    if (n < 0) {
+        deep_resume(F.held);
+        return reply_nan(out, ERR_NO_DATA);
+    }
+    if (F.held) Z.seq++;
+    // the header: "#9" and nine digits for the length, patched when the lines are in
+    scpi_out_str(out, "#9000000000");
+    size_t text0 = out->len;
+    scpi_out_int(out, (long)Z.seq);
+    scpi_out_str(out, nch == 2 ? ",2\n" : ",1\n");
+    for (int i = 0; i < nch; i++) {
+        scpi_out_str(out, chs[i] == 2 ? "CHAN2," : "CHAN1,");
+        put_pre(out, &r[i], peak, s.sent, s.stride, s.first);
+        scpi_out_str(out, "\n");
+    }
+    if (out->overflow) {
+        deep_resume(F.held);
+        return SCPI_ERR_TOO_MUCH_DATA;
+    }
+    uint32_t total = (uint32_t)(out->len - text0) + bytes * (uint32_t)nch;
+    for (int i = 10; i >= 2; i--) {
+        out->buf[i] = (char)('0' + total % 10U);
+        total /= 10U;
+    }
+    wav_extract(deep_buffer(), (uint8_t *)deep_buffer(), &s, peak);
+    out->ext = (const uint8_t *)deep_buffer();
+    out->ext_len = bytes;
+    if (nch == 2) {
+        F.active = true;
+        F.ch = chs[1];
+        F.s = s;
+        F.peak = peak;
+        F.bytes = bytes;
+        out->more = frame_more;
+    } else {
+        deep_resume(F.held);
+    }
+    return SCPI_OK;
+}
+
+static int q_fram(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    return frame_reply(out, Z.star, Z.stop, Z.poin, false);
+}
+
+static int q_env(const scpi_req_t *req, scpi_out_t *out) {
+    double v = 1500;
+    if (req->params[0] && !scpi_param_number(req->params, &v, NULL)) return SCPI_ERR_DATA_TYPE;
+    if (v < 100 || v > 4000 || v != (double)(uint32_t)v) return reply_nan(out, ERR_RANGE);  // 4000 buckets of two samples at most
+    return frame_reply(out, 1, 0, (uint32_t)v, true);
+}
+
+static int q_meas(const scpi_req_t *req, scpi_out_t *out) {
+    static const char *const choices[] = {"SCReen", "RECord", NULL};
+    struct rec r;
+    int basis = 0;
+    if (req->params[0]) {
+        basis = scpi_param_choice(req->params, choices);
+        if (basis < 0) return SCPI_ERR_ILLEGAL_VALUE;
+    }
+    if (!ready() || !rec_params(Z.source, &r)) return reply_nan(out, ERR_NO_DATA);
+    struct wav_span s = wav_span(basis ? 1 : Z.star, basis ? 0 : Z.stop, 0, r.len);
+    if (!s.range) return reply_nan(out, ERR_RANGE);
+    bool held = deep_hold();
+    int n = deep_read(Z.source, deep_buffer(), s.end);
+    deep_resume(held);
+    if (n < 0) return reply_nan(out, ERR_NO_DATA);
+    struct wav_meas m;
+    wav_measure(deep_buffer(), s.first, s.end, r.rate, r.vdiv, r.pos, &m);
+    for (int i = 0; i < 15; i++) {
+        if (i) scpi_out_str(out, ",");
+        if (m.v[i] != m.v[i]) scpi_out_str(out, "NAN");
+        else scpi_out_sci(out, (double)m.v[i], 7);
+    }
+    scpi_out_str(out, m.clipped ? ",1," : ",0,");
+    scpi_out_str(out, m.edge ? "EDGE" : "NONE");
+    return SCPI_OK;
+}
+
+// --- the table -----------------------------------------------------------------------------------------------
+
+static const scpi_cmd_t cmds[] = {
+    {"*ESE", s_ese, q_ese, NULL},
+    {"*ESR", NULL, q_int, (void *)0},
+    {"*STB", NULL, q_int, (void *)0},
+    {"*SRE", s_none, q_int, (void *)0},
+    {"*WAI", s_none, NULL, NULL},
+    {":SYSTem:CAPabilities", NULL, q_cap, NULL},
+    {":SYSTem:MODE", s_mode, q_mode, NULL},
+    {":SYSTem:PARallel", s_off_only, q_int, (void *)0},
+    {":SYSTem:REMote", s_off_only, q_int, (void *)0},
+    {":SYSTem:VERSion", NULL, q_text, (void *)"1999.0"},
+    // diagnostics zoyi_gui probes: not here, answered NAN so it hides what depends on them
+    {":SYSTem:STALl", NULL, q_nan, NULL},
+    {":SYSTem:BOOT", NULL, q_nan, NULL},
+    {":SYSTem:PERFormance", NULL, q_nan, NULL},
+    {":SYSTem:MEMory", NULL, q_nan, NULL},
+    {":SYSTem:CLOCk:MODE", NULL, q_nan, NULL},
+    {":WAVeform:SPECtrum", NULL, q_nan, NULL},
+    {":BODE:STATe", NULL, q_nan, NULL},
+    {":MEASure:FCNT", NULL, q_nan, NULL},
+    {":MEASure:FCNT:QUALity", NULL, q_nan, NULL},
+
+    {"RUN", s_run, NULL, (void *)1},
+    {"STOP", s_run, NULL, NULL},
+    {"SINGle", s_single, NULL, NULL},
+    {"TFORce", s_force, NULL, NULL},
+    {"AUToscale", s_auto, NULL, NULL},
+    {":TRIGger:STATus", NULL, q_tstat, NULL},
+    {":TRIGger:SWEep", s_tswe, q_tswe, NULL},
+    {":TRIGger:EDGE:SOURce", s_tsour, q_tsour, NULL},
+    {":TRIGger:EDGE:SLOPe", s_tslop, q_tslop, NULL},
+    {":TRIGger:EDGE:LEVel", s_tlev, q_tlev, NULL},
+    {":TRIGger:EDGE:NREJect", s_nrej, q_int, (void *)0},
+    {":TRIGger:POSition", s_tpos, q_tpos, NULL},
+    {":TIMebase:SCALe", s_tscal, q_tscal, NULL},
+    {":TIMebase:OFFSet", s_toffs, q_toffs, NULL},
+    {":CHANnel#:DISPlay", s_disp, q_disp, NULL},
+    {":CHANnel#:COUPling", s_coup, q_coup, (void *)"DC"},
+    {":CHANnel#:PROBe", s_prob, q_prob, NULL},
+    {":CHANnel#:SCALe", s_scal, q_scal, NULL},
+    {":CHANnel#:OFFSet", s_offs, q_offs, NULL},
+    {":ACQuire:SRATe", NULL, q_srat, NULL},
+    {":ACQuire:MDEPth", s_mdep, q_mdep, NULL},
+    {":ACQuire:ROLL", s_off_only, q_int, (void *)0},  // roll is automatic from 100 ms/div: not offered to a client
+    {":WAVeform:SOURce", s_wsour, q_wsour, NULL},
+    {":WAVeform:MODE", s_only, q_text, (void *)"RAW"},
+    {":WAVeform:FORMat", s_only, q_text, (void *)"BYTE"},
+    {":WAVeform:STARt", s_wpoint, q_wpoint, (void *)0},
+    {":WAVeform:STOP", s_wpoint, q_wpoint, (void *)1},
+    {":WAVeform:POINts:MODE", s_wmode, q_wmode, NULL},
+    {":WAVeform:POINts", s_wpoint, q_wpoint, (void *)2},
+    {":WAVeform:SNAPshot", s_snap, NULL, NULL},
+    {":WAVeform:SEQuence", NULL, q_seq, NULL},
+    {":WAVeform:PREamble", NULL, q_pre, NULL},
+    {":WAVeform:DATA", NULL, q_data, NULL},
+    {":WAVeform:FRAMe", NULL, q_fram, NULL},
+    {":WAVeform:ENVelope", NULL, q_env, NULL},
+    {":WAVeform:MEASure", NULL, q_meas, NULL},
+};
+
+void zoyi_scpi_register(const char *version, volatile uint32_t *inject_key) {
+    memset(&Z, 0, sizeof Z);
+    Z.source = 1;
+    Z.version = version;
+    Z.inject_key = inject_key;
+    memset(&F, 0, sizeof F);
+    SCPI_REGISTER(cmds);
+}

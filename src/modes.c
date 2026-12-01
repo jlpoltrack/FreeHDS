@@ -215,8 +215,9 @@ static int gen_query(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// Not while a USART0 reply is still sent from the record buffer (the USB side checks usb_tx_busy() itself)
-static bool decode_allowed(void) { return mode == MODE_SCOPE && !uart_scpi_busy() && !selfcal_active() && !shots_busy() && !scrpng_active(); }
+// Not while a USART0 reply is still read out of the record buffer; bytes already in the TX ring don't matter, and a line that
+// follows another at once would answer -200 on them (the USB side checks usb_tx_busy() itself)
+static bool decode_allowed(void) { return mode == MODE_SCOPE && !uart_scpi_replying() && !selfcal_active() && !shots_busy() && !scrpng_active(); }
 
 static const scpi_cmd_t cmds[] = {
     {":RUNNing", run_set, run_query, NULL},

@@ -16,6 +16,7 @@ static struct {
     uint8_t range[2], trig_source;
     bool ch2_on, running, gen_on;
     int16_t pos[2];
+    int32_t level[2];  // DC trigger levels: setting the positions to 0 clamps them to +-4 div of 0
     unsigned tb;
     enum scope_sweep sweep;
     enum gen_shape shape;
@@ -55,6 +56,8 @@ static bool hw_begin(void *ctx, enum selfcal_step step, char *why, size_t cap) {
     sv.range[1] = c2.range;
     sv.pos[0] = c1.pos;
     sv.pos[1] = c2.pos;
+    sv.level[0] = scope_level_dc_uv(1);
+    sv.level[1] = scope_level_dc_uv(2);
     sv.ch2_on = c2.on;
     sv.running = si.running;
     sv.tb = si.timebase;
@@ -114,6 +117,8 @@ static void hw_end(void *ctx) {
     if (sv.trig_source == 2) scope_set_source(2);
     scope_set_pos(1, sv.pos[0]);
     scope_set_pos(2, sv.pos[1]);
+    scope_level_dc_restore(1, sv.level[0]);  // after the positions: valid only at those
+    scope_level_dc_restore(2, sv.level[1]);
     if (!sv.running) scope_run(false);
     log_printf("self calibration: settings restored");
 }

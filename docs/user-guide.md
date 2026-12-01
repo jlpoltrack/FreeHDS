@@ -115,7 +115,7 @@ the scope* (host tests only). `:SYSTem:KEY` sends them: `F2,1200` is a hold, `RI
 | Trig | Trigger edge rise / fall | - |
 | Mode | Next screen (the meter) | - |
 | Save | **Screenshot** into the scope's flash, on any screen (menus and prompts too): toast `Saved 3/20`; see [Screenshots](#screenshots) | - |
-| Power, held 1 s | Off | - |
+| Power, held 1 s | A "Hold to power off" box fills while the key is down (release cancels); when it is full the backlight goes off at once and the settings are written unseen, then the scope switches off | - |
 
 The trigger point is the horizontal position: Left moves it left of the centre (1 column, 0.04 div, per press), Right
 right (more of the record before it); a held arrow accelerates up to a division per repeat (the same for the vertical
@@ -170,12 +170,15 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 |---|---|---|
 | Channel 1, 2 | V/div (10 mV-10 V at the BNC, named at the probe tip), CH2 Display, Probe (1X, 10X, 100X, 1000X), Position (+-4 div, while running) | CH1 Display (always on), Coupling (DC), Invert, BW limit |
 | Timebase | Scale (5 ns-1000 s), Position (0.04 div steps, +-10000 div in the editor, the limits clamp it; muted while rolling) | Mode (roll comes on by itself from 100 ms, as stock) |
-| Trigger | Edge, Level (whole counts, within +-4 div: 0.4 mV at 10 mV/div, shown to 3 digits), Sweep, Source (with CH2 on), Coupling (DC or AC) | - |
+| Trigger | Source (with CH2 on), Edge, Level (whole counts, within +-4 div: 0.4 mV at 10 mV/div, shown to 3 digits), Trigger 50 % (as the F3 hold; closes the menu), Sweep, Coupling (DC or AC) | - |
 | Acquire | - | Mode (Sample), Averages, Depth (8K) |
 | Measure | Source (with CH2 on), Frequency, Period, Peak-peak, Maximum, Minimum, Mean, RMS, Rise time, Fall time | Span, Counter, Duty |
 | Generator (Settings > Generator; the screen is Mode twice) | Output, Frequency (sine 1 Hz-25 MHz; square and pulse to 5 MHz, ramp to 1 MHz), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record) | Shape (Sine) |
 | Display | Readouts (measurement panel), Cursors (also in Analyze) | Persistence, Grid |
 | System | Brightness (1-10), Dim after, Auto off, Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration, Trim results, Reset trims (asks first), About | Key beep |
+
+Trigger page row moves (for `:SYSTem:KEY` sequences): Trigger 50 % is row 4, after Level, so Sweep and Coupling are
+one row lower than before; it is still in Analyze as well.
 
 Trigger coupling is DC or AC, as in stock (no HF, LF or noise reject). Each channel keeps one level per coupling, so
 switching brings back that coupling's level (AC starts at 0 V). AC removes the signal's mean before the comparator
@@ -410,9 +413,12 @@ They are not touched by Restore defaults or an update.
 
 Activity is any key and any command line over USB or USART0 (the BLE bridge). **Dim after** (Never, 30 s, 1 min, 5 min)
 lowers the backlight to duty 60; the next key only wakes it (keys sent with `:KEY` act as well). **Auto off** (Never, 10
-min, 30 min, 1 h) powers down as the power key does ("Powering off" box), but waits while a host has configured USB (a
+min, 30 min, 1 h) powers down like the power key, with the "Powering off" box and the screen lit, but waits while a host has configured USB (a
 session may be logging) or the generator output is on; the full time counts again from then. Both default to Never and
-are stored. At 5 % battery or below the backlight runs at half the set level's duty (never below the dim duty), back
+are stored. At the end of the power key's hold the backlight goes to duty 0 (the value stock writes when its backlight
+timer runs out) before the settings are written, so the screen is dark during the shutdown (OpenOSC #245); auto off and
+the battery cut-out keep their box lit, as a shutdown warning. Nothing refuses a shutdown once the hold is full, so there
+is no relighting. At 5 % battery or below the backlight runs at half the set level's duty (never below the dim duty), back
 above 8 %.
 
 Battery (thresholds in `src/powermgr.h`). The reading is the cell voltage within about 6 mV from 3.66 to 4.17 V,

@@ -122,6 +122,14 @@ unsigned shots_count(void) {
     return listed(l);
 }
 
+uint32_t shots_signature(void) {
+    uint8_t l[SLOTS];
+    unsigned m = listed(l);
+    uint32_t h = m;
+    for (unsigned i = 0; i < m; i++) h = h * 2654435761U + S.seq[l[i]];
+    return h;
+}
+
 // ---- erase ahead: every sector of a slot blank, the header's first, polled ----
 
 static void prep_begin(unsigned slot, uint32_t now) {

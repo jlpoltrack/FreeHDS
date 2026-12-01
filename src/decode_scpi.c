@@ -23,6 +23,7 @@ static bool (*gate)(void);  // false while deep_buffer() is lent to another scre
 
 void decode_scpi_gate(bool (*allowed)(void)) { gate = allowed; }
 static bool closed(void) { return gate && !gate(); }
+bool decode_scpi_ready(void) { return !closed(); }
 
 const struct dec_result *decode_last(void) { return &res; }
 void decode_status(struct decode_status *s) { *s = st; }

@@ -123,11 +123,14 @@ struct snap {
     long amp, off;
     int duty, sym;
     struct ilv_cal trims;
+    int32_t lev[2];  // each channel's DC trigger level: a position change clamps it
 };
 
 static void take(struct snap *s) {
     scope_channel(1, &s->c[0]);
     scope_channel(2, &s->c[1]);
+    s->lev[0] = scope_level_dc_uv(1);
+    s->lev[1] = scope_level_dc_uv(2);
     scope_trigger(&s->t);
     scope_info(&s->si);
     s->gen_on = gen_is_on();
@@ -153,6 +156,7 @@ static void why(const struct snap *a, const struct snap *b) {
     printf("  trig src %d/%d edge %d/%d sweep %d/%d level %lld/%lld ac %d/%d running %d/%d tb %d/%d\n", a->t.source, b->t.source,
            a->t.falling, b->t.falling, a->t.sweep, b->t.sweep, (long long)a->t.level_uv, (long long)b->t.level_uv, a->t.ac, b->t.ac,
            a->si.running, b->si.running, a->si.timebase, b->si.timebase);
+    printf("  DC levels CH1 %ld/%ld CH2 %ld/%ld\n", (long)a->lev[0], (long)b->lev[0], (long)a->lev[1], (long)b->lev[1]);
     printf("  gen on %d/%d shape %d/%d freq %g/%g amp %ld/%ld off %ld/%ld duty %d/%d sym %d/%d\n", a->gen_on, b->gen_on, a->shape,
            b->shape, a->freq, b->freq, a->amp, b->amp, a->off, b->off, a->duty, b->duty, a->sym, b->sym);
 }
@@ -160,14 +164,23 @@ static void why(const struct snap *a, const struct snap *b) {
 static bool same(const struct snap *a, const struct snap *b, bool trims) {
     return same_ch(&a->c[0], &b->c[0]) && same_ch(&a->c[1], &b->c[1]) &&
            a->t.source == b->t.source && a->t.falling == b->t.falling && a->t.sweep == b->t.sweep &&
-           a->t.level_uv == b->t.level_uv && a->t.ac == b->t.ac && a->si.running == b->si.running &&
+           a->t.level_uv == b->t.level_uv && a->lev[0] == b->lev[0] && a->lev[1] == b->lev[1] && a->t.ac == b->t.ac &&
+           a->si.running == b->si.running &&
            a->si.timebase == b->si.timebase && a->gen_on == b->gen_on && a->shape == b->shape && a->freq == b->freq &&
            a->amp == b->amp && a->off == b->off && a->duty == b->duty && a->sym == b->sym &&
            (!trims || memcmp(&a->trims, &b->trims, sizeof a->trims) == 0);
 }
 
+// A trigger level of n counts on a channel (at the probe tip), the source switched to it for the setting
+static void level_counts(int ch, int n) {
+    struct scope_channel c;
+    scope_channel(ch, &c);
+    scope_set_source(ch);
+    scope_set_trigger_uv((int64_t)n * (int64_t)scope_range_mv(c.range) * c.probe * 1000 / 25);
+}
+
 static void user_state(int variant) {
-    if (variant == 0) {  // CH2 on, a trigger on it, a position on each, a slow timebase, Normal sweep
+    if (variant == 0 || variant == 2) {  // CH2 on, a trigger on it, a position on each, a slow timebase, Normal sweep
         scope_set_display(2, true);
         scope_set_range_ch(1, 4);
         scope_set_range_ch(2, 7);
@@ -178,6 +191,11 @@ static void user_state(int variant) {
         scope_set_pos(2, -75);
         gen_set_amplitude(700);
         gen_select_shape(GEN_SINE);
+        if (variant == 2) {  // C3: levels beyond 4 div, valid only at these positions (position 0 would clamp them)
+            level_counts(1, -125);
+            level_counts(2, 170);
+            CHECK(scope_level_dc_uv(1) != 0 && scope_level_dc_uv(2) != 0, "the far levels were taken");
+        }
     } else {  // CH2 off, stopped, the generator on as a 700 mV ramp
         scope_set_display(2, false);
         scope_set_range_ch(1, 8);
@@ -233,10 +251,10 @@ int main(void) {
     }
     fclose(f);
 
-    for (int variant = 0; variant < 2; variant++) {
+    for (int variant = 0; variant < 3; variant++) {
         // the zero step
         boot();
-        model_reset(100 + (unsigned long long)variant);
+        model_reset((variant == 2 ? 300 : 100) + (unsigned long long)variant);  // 102 gave this model's d5a 21 for 24 on 7-9
         user_state(variant);
         struct snap before, after;
         take(&before);

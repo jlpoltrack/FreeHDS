@@ -7,7 +7,7 @@
 #include "log.h"
 #include "scope.h"
 
-static int8_t buf[DEEP_LEN] __attribute__((aligned(8)));  // aligned: lent to the meter's trend outside the scope
+static int8_t buf[DEEP_BUF_LEN] __attribute__((aligned(8)));  // aligned: lent to the meter's trend outside the scope
 static struct deep_info info;
 
 int8_t *deep_buffer(void) { return buf; }

@@ -44,6 +44,7 @@ void shots_abort(void);   // power-off: a save in progress is dropped (its slot 
 bool shots_take_message(char *buf, size_t cap);
 
 unsigned shots_count(void);  // readable shots, at most SHOT_KEEP
+uint32_t shots_signature(void);  // changes whenever the list of readable shots (their numbers) does: the USB drive's media change
 bool shots_info(unsigned n, struct shot_info *i);  // n = 1 is the oldest, shots_count() the newest
 bool shots_verify(unsigned n);  // the file's CRC-32 against the header: reads up to 40 KB, about 11 ms
 // A reader of shot N: from here until shots_stream_end() its slot is not erased (the save that would recycle it is

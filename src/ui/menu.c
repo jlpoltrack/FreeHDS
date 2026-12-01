@@ -34,7 +34,14 @@ static int choice_count(const ui_item_t *it) {
 
 static bool enabled(const ui_menu_t *m, const ui_item_t *it) {
     // A submenu row has no setting (id 0), so it always opens
-    return it->kind == UI_ITEM_MENU || !m->ops->enabled || m->ops->enabled(it->id);
+    if (it->kind == UI_ITEM_MENU) return true;
+    if (m->ops->enabled && !m->ops->enabled(it->id)) return false;
+    if (it->kind == UI_ITEM_NUMBER) {  // a value past the editor's range stays read-only: its first key would clamp and apply it
+        const ui_num_t *n = it->ref;
+        int32_t v = m->ops->get(it->id);
+        return v >= n->min && v <= n->max;
+    }
+    return true;
 }
 
 const char *ui_menu_value(const ui_menu_t *m, const ui_item_t *it, char *buf) {

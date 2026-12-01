@@ -6,8 +6,8 @@
 static int agree(int16_t p1, int16_t s1, int16_t p2, int16_t s2) {
     bool e1 = p1 < 1 || s1 < 1, e2 = p2 < 1 || s2 < 1;
     if (e1 || e2) return e1 && e2;
-    int32_t a = (int32_t)p1 * s2, b = (int32_t)p2 * s1;
-    int32_t d = a > b ? a - b : b - a, m = a > b ? a : b;
+    int64_t a = (int64_t)p1 * s2, b = (int64_t)p2 * s1;  // 64 bits: d * 100 passes 2^31 above 21.5 M
+    int64_t d = a > b ? a - b : b - a, m = a > b ? a : b;
     return d * 100 <= m * CTR_AGREE_PCT;
 }
 

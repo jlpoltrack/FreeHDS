@@ -5,10 +5,11 @@
 #include "deepread.h"
 #include "scpi.h"
 #include "shots.h"
+#include "uart_scpi.h"
 
 // Replies are built in the record buffer like :DEBug:SCReen?'s (the meter's trend sits at its end)
 #define BLOCK 3840U
-_Static_assert(BLOCK + 64U <= DEEP_REPLY_CAP, "a block plus a packet's rest must fit");
+_Static_assert(BLOCK + UART_REFILL_AT <= DEEP_REPLY_CAP, "a block plus the unsent rest (USART0's is the larger, USB's is under 64) must fit");
 static uint32_t pos, total;  // the next PNG offset to read, and the PNG's length
 
 // :SAVe:SHOT:LIST? "<count>;<n>,<seq>,<uptime ms>,<screen>;..." oldest first: about 22 bytes an entry, 20 fit the 512-byte reply

@@ -91,6 +91,18 @@ static int q_stream(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// What a decode or deep-read query asks (modes.c decode_allowed) when its line runs: the record buffer is free once the
+// previous reply is out of it, though the TX ring may still hold its bytes
+static int probes, probe_replying, probe_busy;
+static int q_probe(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    probes++;
+    probe_replying = uart_scpi_replying();
+    probe_busy = uart_scpi_busy();
+    scpi_out_str(out, "probed");
+    return SCPI_OK;
+}
+
 static int s_key(const scpi_req_t *req) {
     strncpy(key_name, req->params, sizeof key_name - 1);
     last_key = 1;
@@ -106,6 +118,7 @@ static const scpi_cmd_t cmds[] = {
     {":TEST:TEXT", NULL, q_text, NULL},     {":TEST:SMALL", NULL, q_small, NULL},
     {":TEST:BIG", NULL, q_big, NULL},       {":TEST:LE32", NULL, q_le32, NULL},
     {":TEST:STREAM", NULL, q_stream, NULL}, {":KEY", s_key, NULL, NULL},
+    {":TEST:PROBE", NULL, q_probe, NULL},
     {":SYSTem:KEY", s_key, NULL, NULL},     {":SYSTem:LOADer:UPDate", s_update, NULL, NULL},
 };
 
@@ -306,6 +319,26 @@ static void test_interleaved(void) {
     CHECK(crlf && strncmp(crlf + 1, "OpenScopemeter,HDS25S,SER,0.5\r\nLOG END ", 39) == 0);
 }
 
+// Two queries back to back (review L1): the second runs while the first's bytes are still in the TX ring, and the record
+// buffer is free then; behind a reply still being produced it waits
+static void test_back_to_back(void) {
+    reset_out();
+    probes = 0;
+    feed_str(":TEST:TEXT?\n:TEST:PROBE?\n");
+    uart_scpi_poll(true);  // nothing drained yet
+    CHECK(probes == 1 && probe_busy && !probe_replying);
+    run(7, true);
+    CHECK(outn > 0 && strstr((char *)outbuf, "probed\r\n") != NULL);
+    // a long reply holds the next line off until the buffer is out of it
+    reset_out();
+    probes = 0;
+    feed_str(":TEST:BIG?\n:TEST:PROBE?\n");
+    uart_scpi_poll(true);
+    CHECK(probes == 0 && uart_scpi_replying());
+    run(5, true);
+    CHECK(probes == 1 && !probe_replying);
+}
+
 static void test_ring_and_long(void) {
     // A line over SCPI_LINE_MAX is dropped whole, with the overrun error queued (no reply), and the next works
     char line[SCPI_LINE_MAX + 40];
@@ -441,6 +474,7 @@ int main(void) {
     test_stream();
     test_log();
     test_interleaved();
+    test_back_to_back();
     test_ring_and_long();
     test_wait_and_loader();
     test_keys();

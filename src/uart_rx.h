@@ -46,7 +46,9 @@ void uart_rx_init(struct uart_rx *r, const volatile uint8_t *buf, uint32_t size)
 // with no byte stored in between is therefore the same event; one seen after bytes arrived, or after a pass that saw it clear,
 // is a new one. That holds because STAT0 is read before cnt: any byte counted by the next pass was read after that STAT0 read.
 // A flag that disagrees with the pointers (wrapped but not behind the tail, or behind it without a wrap) means the ring may
-// have lapped, or that the flag was read just across a wrap: counted as an overrun, the bytes are delivered all the same.
+// have lapped, or that the flag was read just across a wrap: counted as an overrun, the bytes are delivered all the same, after a
+// damaged CR (as for a framing error) so the line receiver drops the line under way and the one the rest continues (the main image;
+// the loaders keep the old behaviour until V11: their update lines carry a CRC and an offset).
 uint32_t uart_rx_poll(struct uart_rx *r, uint32_t cnt, bool tc, bool bad, bool over, uart_rx_sink sink);
 
 #endif

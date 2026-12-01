@@ -196,6 +196,8 @@ void gen_ui_enter(void) {
     force = true;
 }
 
+void gen_ui_redraw(void) { force = true; }  // after an overlay drawn by someone else (power_ui.c): an edit stays open
+
 bool gen_ui_poll(uint32_t now) {
     if (view.toast[0] && (int32_t)(now - toast_until) >= 0) view.toast[0] = 0;
     if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS) || lcd_flush_busy()) return false;

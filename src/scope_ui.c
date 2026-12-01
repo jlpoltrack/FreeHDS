@@ -140,7 +140,7 @@ static int32_t op_get(uint16_t id) {
     case UI_CH1_POS: case UI_CH2_POS: return c.pos * 4;  // hundredths of a division
     case UI_DISP_CURSORS: return sk_cursors()->on;
     case UI_TB_SCALE: return si.timebase;  // menu row = scope.c's index (test_timebase checks the lists)
-    case UI_TB_POS: {  // hundredths of a division, within the editor's range
+    case UI_TB_POS: {  // hundredths of a division, saturated; past the editor's range the row is read-only (menu.c)
         int32_t h = scope_hoff();
         return h > 250000 ? 1000000 : h < -250000 ? -1000000 : h * 4;
     }

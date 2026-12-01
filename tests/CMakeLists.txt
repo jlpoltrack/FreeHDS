@@ -131,6 +131,14 @@ target_compile_definitions(test_battery PRIVATE BATTERY_HOST_TEST)
 target_link_options(test_battery PRIVATE -fsanitize=address,undefined)
 add_test(NAME battery COMMAND test_battery)
 
+# powermgr.c's backlight (dim, wake, low-battery halving, the blank at power-off) against stubbed lcd, log and line counters
+add_executable(test_powermgr test_powermgr.c ../src/powermgr.c ../src/battery.c)
+target_include_directories(test_powermgr PRIVATE ../src)
+target_compile_options(test_powermgr PRIVATE ${HOST_FLAGS})
+target_compile_definitions(test_powermgr PRIVATE BATTERY_HOST_TEST)
+target_link_options(test_powermgr PRIVATE -fsanitize=address,undefined)
+add_test(NAME powermgr COMMAND test_powermgr)
+
 add_executable(test_crc32 test_crc32.c ../src/crc32.c)  # the loader's image check
 target_include_directories(test_crc32 PRIVATE ../src)
 target_compile_options(test_crc32 PRIVATE ${HOST_FLAGS})
@@ -361,6 +369,14 @@ if(ZLIB_FOUND)
   set_tests_properties(ui_preview_png PROPERTIES FIXTURES_REQUIRED preview_images)
 endif()
 
+# power_ui.c and gen_ui.c: releasing the power key leaves a number edit on the generator screen open (C7)
+add_executable(test_power_ui test_power_ui.c ../src/power_ui.c ../src/gen_ui.c ${UI_SOURCES})
+target_include_directories(test_power_ui PRIVATE ../src)
+target_compile_options(test_power_ui PRIVATE ${HOST_FLAGS})
+target_link_options(test_power_ui PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_power_ui PROPERTIES C_STANDARD 11)
+add_test(NAME power_ui COMMAND test_power_ui)
+
 # scope_keys.c (F1-F3 modes, arrows, holds) on scope.c with a fake FPGA; the UI sources give the names and number formats
 add_executable(test_scope_keys test_scope_keys.c ../src/scope_keys.c ../src/scope.c ../src/cal.c ../src/timebase.c
   ../src/oscfmt.c ../src/scpi.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c ${UI_SOURCES})
@@ -405,8 +421,16 @@ target_link_options(test_ilv PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_ilv PROPERTIES C_STANDARD 11)
 add_test(NAME ilv COMMAND test_ilv)
 
-# The record's blocks with the real checks of the trims and the thermocouple settings: records of either branch load intact
-add_executable(test_record test_record.c ../src/ilv.c ../src/tcmeter.c ../src/tc.c ../src/meterfmt.c ../src/battery.c
+# busy_wait.h: the wait of a settings save on a running erase (C2: an even start time failed at once)
+add_executable(test_busy_wait test_busy_wait.c)
+target_include_directories(test_busy_wait PRIVATE ../src)
+target_compile_options(test_busy_wait PRIVATE ${HOST_FLAGS})
+target_link_options(test_busy_wait PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_busy_wait PROPERTIES C_STANDARD 11)
+add_test(NAME busy_wait COMMAND test_busy_wait)
+
+# The settings record loaded through settings.c's real block table (settings_record.c): every length an earlier build wrote
+add_executable(test_record test_record.c ../src/settings_record.c ../src/settings_level.c ../src/ilv.c ../src/tcmeter.c ../src/tc.c ../src/meterfmt.c ../src/battery.c
   ../src/settings_log.c ../src/crc32.c)
 target_include_directories(test_record PRIVATE ../src)
 target_compile_options(test_record PRIVATE ${HOST_FLAGS})
@@ -479,6 +503,27 @@ if(EXISTS ${BENCH_BRIDGE}/flow.h)
 else()
   message(STATUS "flow_link skipped: no Tools-Bench ble_bridge at ${BENCH_BRIDGE}")
 endif()
+
+# The composite USB device (docs/internals.md "Composite USB"): descriptors, FAT image, mass-storage state machine
+add_executable(test_usb_desc test_usb_desc.c ../src/usb_desc.c)
+add_executable(test_vfat test_vfat.c ../src/vfat.c)
+add_executable(test_msc test_msc.c ../src/msc.c)
+add_executable(test_usb_files test_usb_files.c ../src/usb_files.c ../src/vfat.c ../src/msc.c ../src/textwin.c ../src/log.c ../src/shots.c ../src/scrpng.c
+  ../src/png_enc.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c)
+add_executable(test_scpi_chan test_scpi_chan.c ../src/scpi_chan.c ../src/scpi.c)
+add_executable(test_zoyi_scpi test_zoyi_scpi.c ../src/zoyi_scpi.c ../src/wav_calc.c ../src/scpi.c ../src/oscfmt.c)
+foreach(t usb_desc vfat msc usb_files scpi_chan zoyi_scpi)
+  target_include_directories(test_${t} PRIVATE ../src)
+  target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
+  target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
+  set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
+  add_test(NAME ${t} COMMAND test_${t})
+endforeach()
+
+add_test(NAME vfat_image COMMAND test_vfat ${CMAKE_CURRENT_BINARY_DIR}/vfat-out)
+add_test(NAME vfat_read COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_vfat.py ${CMAKE_CURRENT_BINARY_DIR}/vfat-out)
+set_tests_properties(vfat_image PROPERTIES FIXTURES_SETUP vfat_images)
+set_tests_properties(vfat_read PROPERTIES FIXTURES_REQUIRED vfat_images)
 
 # Label "full": slow, or needing the unit's flash dump or Tools-Bench. CI runs `ctest -LE full`;
 # tools/release_check.sh runs everything before a release (owner, 2026-11-30).

@@ -8,6 +8,12 @@ unchanged; the decode, deep-memory and debug commands are ours. End every comman
 
 `:SAVe:SHOT:*` lists and fetches the screenshots of the Save key ([below](#screenshots-in-flash)).
 
+How this set compares with OpenOSC's (every command, what the hardware allows, what to add): [openosc-scpi-compare.md](openosc-scpi-compare.md).
+
+Three interfaces carry the same parser over USB since 2026-11-30: the vendor interface 0 (`hds25s.py`), a CDC serial port (any
+terminal or serial app; `ls /dev/cu.usbmodem*`) and USART0 (BLE). A reply goes back on the link its line came from.
+[OpenOSC's desktop commands](#openoscs-desktop-commands) (zoyi_gui's) are in OpenOSC's names and reply forms on all of them.
+
 A fixed setting accepts only its current value when set; anything else is refused (`:SYSTem:ERRor?` gives `-224`) and
 changes nothing, where stock silently ignores what it cannot do.
 
@@ -36,6 +42,49 @@ changes nothing, where stock silently ignores what it cannot do.
 | `:FUNCtion:FREQuency`, `:AMPLitude`, `:OFFSet`, `:SYMMetry` (ramp), `:DTYCycle` (pulse) | Stock's names and `%e` replies; frequency up to 25 MHz for the sine (stock 10), 5 MHz square and pulse, 1 MHz ramp; a shape change lowers it to the shape's limit; amplitude and offset from the unit's calibration record |
 | `:FUNCtion:UART <baud>,"<text>"` | Ours: 8N1 frames of the text (1-64 bytes) plus 12 idle bits, a test source for serial decode |
 | `:MODe OSC\|DMM\|AG`, `?` | Switch screen (scope, meter, generator), as stock |
+
+## OpenOSC's desktop commands
+
+`src/zoyi_scpi.c`, `src/wav_calc.c` (`tests/test_zoyi_scpi.c`): what [zoyi_gui](https://github.com/fletto2/zoyi_gui) (MIT) sends to a
+ZOYI ZT703S/ZT706S running OpenOSC, in OpenOSC's names and replies (behaviour from its `docs/SCPI_DESKTOP.md` and SCPI wiki page;
+code ours). They are registered ahead of the Owon-form commands: **where a header is the same, this form wins**. zoyi_gui lists only
+ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... > Show all serial ports**.
+
+| zoyi_gui sends | Here |
+|---|---|
+| `*IDN?`, `*CLS`, `SYST:ERR?` | ours as before (`OpenScopemeter,HDS25S,...`); the app only shows the identity |
+| `*ESE <n>`, `*ESE?`, `*ESR?`, `*STB?` | implemented (the app's resync token; the registers read 0) |
+| `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,DATA=WAVE` |
+| `SYST:MODE?`, `SYST:MODE SCOP\|DMM\|GEN` | mapped onto `:MODe` (the screens) |
+| `SYST:PAR?`, `SYST:REM?`, `SYST:VERS?` | `0`, `0`, `1999.0`; `ON` for the first two is refused (`-221`) |
+| `RUN`, `STOP`, `SING`, `AUT` | mapped: run state, sweep Single (starts it), the AUTO key |
+| `TFOR` | refused `-241`: no force bit is known |
+| `TRIG:STAT?` | `STOP`, `AUTO`, `TD` (triggered), `WAIT` |
+| `TRIG:SWE`, `TRIG:EDGE:SOUR\|SLOP\|LEV`, `TRIG:POS` | `AUTO\|NORM\|SING`, `CHAN1\|CHAN2`, `POS\|NEG`, volts at the tip, percent (50 - h/3) |
+| `TRIG:EDGE:NREJ` | reads `0`; `1` refused `-241` (stock has no noise reject) |
+| `TIM:SCAL`, `TIM:OFFS` | the nearest of our 35 steps; seconds = columns x s/div / 30 |
+| `CHAN<n>:DISP\|SCAL\|OFFS\|PROB\|COUP` | on `1\|0`; V/div at the tip (nearest range); volts of the trace's rise (position / 25 x V/div); 1, 10, 100, 1000; `DC` only (`AC` `-241`) |
+| `ACQ:SRAT?`, `ACQ:MDEP?`, `ACQ:ROLL` | the record's rate, 8000; roll reads `0` and `1` is refused (our roll is automatic from 100 ms/div and its record order is not known) |
+| `WAV:SOUR\|MODE\|FORM\|STAR\|STOP\|POIN\|POIN:MODE` | the session, as OpenOSC: `RAW` and `BYTE` only; windows 1-8000; `POIN` 0 or 100-8000 |
+| `WAV:SNAP`, `WAV:SEQ?` | the sequence counts a new record when the scope runs, holds when stopped |
+| `WAV:PRE?`, `WAV:DATA?` | ten-field preamble (the whole record with `POIN 0`, else the window); one channel as `#<d><n>` + bytes + LF |
+| `WAV:FRAM?`, `WAV:ENV? [n]` | one `#9` block: `seq,channels`, a `CHANn,0,type,points,1,xinc,xorig,0,yinc,yorg,128` line each, then the bytes (type 1: min, max pairs). The second channel is read behind the first (one record buffer), the acquisition stopped meanwhile and restarted. `ENV?` 100-4000 buckets |
+| `WAV:MEAS? [SCR\|REC]` | 17 fields (15 readouts, clip, `EDGE\|NONE`) from the record window by a plain algorithm of ours (mid-level crossings with hysteresis, means of the halves for top and bottom); counter and reserved fields `NAN` |
+| `SYST:STAL?`, `BOOT?`, `PERF?`, `MEM?`, `CLOC:MODE?`, `WAV:SPEC?`, `BODE:STAT?`, `MEAS:FCNT?`, `MEAS:FCNT:QUAL?` | unsupported on purpose: `NAN` and `-113`, so the app hides what depends on them |
+| `DISP:DATA?` (Ctrl+P) | **not built**: the app decodes a BMP with `QImage::fromData(data, "BMP")`, which rejects a PNG (checked with Qt 5.15: null image); a 4-bit BMP would be 38,518 bytes, the one duplicate of `:DEBug:SCReen?` that is needed |
+| `CONF:*`, `FUNC?`, `FUNC2`, `AUTO`, `RANG`, `MEAS?`, `READ?`, `SYST:DMM:*`, `SOUR:*`, `OUTP*` | not built (the meter and generator pages of the app): unknown header, reply `error` |
+
+Samples: our record is signed counts, 25 to a division; the app takes 80/3 codes a division from `yinc` (V/div = `yinc` x 80/3), so
+each count goes out as `round(count x 16/15) + 128`, `yinc` = V/div x 3/80, `yorg` = position x 16/15, `yref` 128: a byte is
+`(byte - yorg - yref) x yinc` volts, within half a code. The time axis is `xinc` = 1/rate, `xorig` = -(record sample of the trigger) x
+`xinc` with the trigger at sample `len/2 - 1 - h x step` (*likely*: from the horizontal-position analysis, not checked on the scope).
+A read stops a running acquisition and restarts it ([internals.md](internals.md#deep-read-and-decode-alignment)), so a
+running scope gives each query a fresh record and every frame costs a restart.
+
+What cannot work: records of 512K or 64K points (ours are 8000 or 4000), roll (read as off), peak decimation only from the
+8000-sample record in buckets of two or more samples, a force trigger, noise reject, AC coupling, the counter and quality readouts,
+the meter and generator pages, FFT and Bode, and the BLE link's two-channel frames over 7.8 KB (the unsent rest of a 192-byte refill
+would not fit; zeros stand in).
 
 ## Meter
 

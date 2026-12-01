@@ -1,10 +1,15 @@
-// The settings record's blocks (settings.c's table, mirrored here) with the real checks of the trims and the
-// thermocouple settings: records written by earlier builds of either branch load with their trims intact.
+// The settings record loaded through settings.c's real block table (settings_record.c): records of every length that
+// earlier builds wrote load whole blocks with their trims, thermocouple settings and trend span intact, a bad block
+// takes its defaults alone, and a bad core refuses the record. Only the scope's list sizes are stubbed.
 #include <stdio.h>
 #include <string.h>
 
 #include "ilv.h"
+#include "meterfmt.h"
+#include "scope.h"
+#include "settings_level.h"
 #include "settings_log.h"
+#include "settings_record.h"
 #include "tcmeter.h"
 
 static int failures, checks;
@@ -18,16 +23,9 @@ static int failures, checks;
         }                                                               \
     } while (0)
 
-struct record {  // settings.c's struct settings, with the core as bytes
-    uint8_t core[48];
-    struct ilv_cal ilv;
-    struct tcmeter_cfg tc;
-};
-_Static_assert(sizeof(struct record) == 120, "settings.c's record size");
-
-static bool ilv_ok(const void *b) { return ilv_valid(b); }
-static bool tc_ok(const void *b) { return tcmeter_cfg_valid(b); }
-static const struct slog_block blocks[] = {{48, NULL}, {112, ilv_ok}, {120, tc_ok}};
+unsigned scope_timebase_count(void) { return 35; }
+unsigned scope_range_count(void) { return 10; }
+bool scope_range_settable(int r) { return r >= 0 && r < 10; }
 
 #define BASE 0x0807B800U
 static uint8_t mem[4096];
@@ -56,79 +54,150 @@ static struct ilv_cal trims(void) {
     return c;
 }
 
-static int load(const struct slog_flash *fl, struct record *out, const struct record *defaults) {
+// The modules' boot state: a valid core, zero trims and thermocouple settings, the default trend span and probes
+static struct settings boot_defaults(void) {
+    struct settings s;
+    memset(&s, 0, sizeof s);
+    s.timebase = 16;
+    s.ch1_range = 6;
+    s.ch2_range = 3;
+    s.trig_source = 1;
+    s.trig_mv = SL_ZERO + 12;
+    s.meas_ch = 1;
+    s.brightness = 5;
+    s.gen_duty = 50;
+    s.gen_symmetry = 50;
+    s.gen_freq_hz = 1000;
+    s.gen_amp_mv = 1000;
+    s.dec_source = 1;
+    s.trend_span = METER_SPAN_DEFAULT;
+    return s;
+}
+
+// What a user set: every block differs from the defaults
+static struct settings user_record(void) {
+    struct settings s = boot_defaults();
+    s.boot_mode = 1;
+    s.timebase = 9;
+    s.ch1_range = 4;
+    s.ch2_range = 7;
+    s.ch2_on = 1;
+    s.trig_source = 2;
+    s.trig_falling = 1;
+    s.trig_sweep = SCOPE_SWEEP_NORMAL;
+    s.trig_ac = 1;
+    s.hoff = -300;
+    s.trig_mv = SL_ZERO - 31;
+    s.meas_on = 0x1F;
+    s.meas_ch = 2;
+    s.readouts = 1;
+    s.brightness = 8;
+    s.dim = 2;
+    s.autooff = 1;
+    s.meter_func = 2;
+    s.gen_shape = 1;
+    s.gen_duty = 30;
+    s.gen_symmetry = 70;
+    s.gen_freq_hz = 2500;
+    s.gen_amp_mv = 700;
+    s.gen_offset_mv = -300;
+    s.dec_proto = 1;
+    s.dec_source = 2;
+    s.dec_baud = 115200;
+    s.ilv = trims();
+    s.tc = (struct tcmeter_cfg){-2210, 40, TC_J, TC_CJ_FIXED, 1, 1};
+    s.trend_span = METER_SPAN_1H;
+    s.probe[0] = 2;
+    s.probe[1] = 4;
+    return s;
+}
+
+static int load(const struct slog_flash *fl, struct settings *out, const struct settings *defaults) {
     uint8_t raw[SLOG_MAX];
     uint16_t len = 0;
-    if (!slog_read_any(fl, 1, raw, sizeof raw, &len)) return -2;
-    return slog_merge(out, defaults, sizeof *out, blocks, 3, raw, len);
+    if (!slog_read_any(fl, SETTINGS_VERSION, raw, sizeof raw, &len)) return -2;
+    return slog_merge(out, defaults, sizeof *out, settings_blocks, settings_block_count, raw, len);
+}
+
+static bool store(const struct slog_flash *fl, const struct settings *w, size_t len) {
+    memset(mem, 0xFF, sizeof mem);
+    return slog_write(fl, SETTINGS_VERSION, w, (uint16_t)len);
 }
 
 int main(void) {
     const struct slog_flash fl = {.mem = mem, .addr = BASE, .page = 2048, .erase = fake_erase, .program = fake_program};
-    struct record defaults, w, r;
-    memset(&defaults, 0, sizeof defaults);
-    memset(defaults.core, 0x11, sizeof defaults.core);
-    CHECK(ilv_valid(&defaults.ilv) && tcmeter_cfg_valid(&defaults.tc));
+    const struct settings defaults = boot_defaults();
+    const struct settings w = user_record();
+    struct settings r;
+    CHECK(ilv_valid(&defaults.ilv) && tcmeter_cfg_valid(&defaults.tc) && ilv_valid(&w.ilv) && tcmeter_cfg_valid(&w.tc));
+    CHECK(settings_block_count == 4 && settings_blocks[0].end == 48 && settings_blocks[1].end == 112 &&
+          settings_blocks[2].end == 120 && settings_blocks[3].end == sizeof(struct settings));
 
-    memset(&w, 0, sizeof w);
-    memset(w.core, 0x22, sizeof w.core);
-    w.ilv = trims();
-    CHECK(ilv_valid(&w.ilv));
-
-    // The self-calibration branch's 120-byte record: core, trims (tagged), 8 thermocouple bytes it carried as zero
-    memset(mem, 0xFF, sizeof mem);
-    CHECK(slog_write(&fl, 1, &w, 120));
-    CHECK(load(&fl, &r, &defaults) == 3);
-    CHECK(memcmp(&r, &w, sizeof r) == 0);
+    // This build's own record: all four blocks
+    CHECK(store(&fl, &w, sizeof w));
+    CHECK(load(&fl, &r, &defaults) == 4 && memcmp(&r, &w, sizeof r) == 0);
     CHECK(r.ilv.r[2].d5a == 16 && r.ilv.r[8].zero[0] == 8 * 7 - 20 && r.ilv.unit[0] == 0x5A);
-    CHECK(r.tc.type == TC_K && r.tc.cj_source == TC_CJ_MCU && !r.tc.hires && r.tc.unit == 0);
+    CHECK(r.tc.type == TC_J && r.trend_span == METER_SPAN_1H && r.probe[0] == 2 && r.probe[1] == 4);
 
-    // The same record with thermocouple settings (this branch's): they come back too
-    w.tc = (struct tcmeter_cfg){-2210, 40, TC_J, TC_CJ_FIXED, 1, 1};
-    memset(mem, 0xFF, sizeof mem);
-    CHECK(slog_write(&fl, 1, &w, 120));
-    CHECK(load(&fl, &r, &defaults) == 3 && memcmp(&r, &w, sizeof r) == 0);
+    // The 120-byte record of the build before the trend span and the probes: they stay at their defaults
+    CHECK(store(&fl, &w, 120));
+    CHECK(load(&fl, &r, &defaults) == 3 && memcmp(&r, &w, 120) == 0);
+    CHECK(r.trend_span == defaults.trend_span && r.probe[0] == 0 && r.probe[1] == 0);
 
     // A 112-byte record (the trims before the thermocouple settings): the trims intact, the settings at their defaults
-    memset(mem, 0xFF, sizeof mem);
-    CHECK(slog_write(&fl, 1, &w, 112));
+    CHECK(store(&fl, &w, 112));
     CHECK(load(&fl, &r, &defaults) == 2);
-    CHECK(memcmp(r.core, w.core, 48) == 0 && memcmp(&r.ilv, &w.ilv, sizeof r.ilv) == 0);
-    CHECK(memcmp(&r.tc, &defaults.tc, sizeof r.tc) == 0);
+    CHECK(memcmp(&r, &w, 112) == 0 && memcmp(&r.tc, &defaults.tc, sizeof r.tc) == 0 && r.trend_span == defaults.trend_span);
 
     // A 48-byte record from before the trims: the trims at their defaults (zero, stock's registers)
-    memset(mem, 0xFF, sizeof mem);
-    CHECK(slog_write(&fl, 1, &w, 48));
-    CHECK(load(&fl, &r, &defaults) == 1 && memcmp(r.core, w.core, 48) == 0);
+    CHECK(store(&fl, &w, 48));
+    CHECK(load(&fl, &r, &defaults) == 1 && memcmp(&r, &w, 48) == 0);
     CHECK(ilv_is_zero(&r.ilv) && ilv_valid(&r.ilv) && memcmp(&r.tc, &defaults.tc, sizeof r.tc) == 0);
 
-    // A newer build's longer record (SLOG_MAX is 128 bytes): the blocks this build knows
-    uint8_t longer[SLOG_MAX];
-    memcpy(longer, &w, 120);
-    memset(longer + 120, 0xEE, sizeof longer - 120);
-    memset(mem, 0xFF, sizeof mem);
-    CHECK(slog_write(&fl, 1, longer, sizeof longer));
-    CHECK(load(&fl, &r, &defaults) == 3 && memcmp(&r, &w, sizeof r) == 0);
+    // A length that ends inside a block: that block is not taken, the whole ones before it are
+    CHECK(store(&fl, &w, 100));
+    CHECK(load(&fl, &r, &defaults) == 1 && memcmp(&r, &w, 48) == 0 && ilv_is_zero(&r.ilv));
 
-    // A bad block takes its defaults alone: trims past their limit, then thermocouple bytes out of range
-    struct record bad = w;
+    // A bad block takes its defaults alone: trims past their limit, thermocouple bytes, trend span
+    struct settings bad = w;
     bad.ilv.r[4].d5a = ILV_D5A_MAX + 1;
-    memset(mem, 0xFF, sizeof mem);
-    CHECK(slog_write(&fl, 1, &bad, 120));
-    CHECK(load(&fl, &r, &defaults) == 2);
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 3);
     CHECK(memcmp(&r.ilv, &defaults.ilv, sizeof r.ilv) == 0 && memcmp(&r.tc, &w.tc, sizeof r.tc) == 0 &&
-          memcmp(r.core, w.core, 48) == 0);
+          memcmp(&r, &w, 48) == 0 && r.trend_span == METER_SPAN_1H);
     bad = w;
     bad.tc.type = 9;
-    memset(mem, 0xFF, sizeof mem);
-    CHECK(slog_write(&fl, 1, &bad, 120));
-    CHECK(load(&fl, &r, &defaults) == 2);
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 3);
     CHECK(memcmp(&r.ilv, &w.ilv, sizeof r.ilv) == 0 && memcmp(&r.tc, &defaults.tc, sizeof r.tc) == 0);
+    bad = w;
+    bad.trend_span = METER_SPANS;
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 3 && r.trend_span == defaults.trend_span && memcmp(&r.tc, &w.tc, sizeof r.tc) == 0);
+
+    // A bad core refuses the record: -1, the defaults for everything
+    bad = w;
+    bad.timebase = 35;
+    CHECK(store(&fl, &bad, sizeof bad) && load(&fl, &r, &defaults) == -1);
+    bad = w;
+    bad.ch2_on = 0;  // the trigger on CH2 with CH2 off
+    CHECK(store(&fl, &bad, sizeof bad) && load(&fl, &r, &defaults) == -1);
+    bad = w;
+    bad.gen_freq_hz = __builtin_nan("");
+    CHECK(store(&fl, &bad, sizeof bad) && load(&fl, &r, &defaults) == -1);
+    bad = w;
+    bad.brightness = 0;
+    CHECK(store(&fl, &bad, sizeof bad) && load(&fl, &r, &defaults) == -1);
+
+    // An older record's trigger level in mV still loads
+    struct settings old = w;
+    old.trig_mv = -250;
+    CHECK(store(&fl, &old, sizeof old) && load(&fl, &r, &defaults) == 4 && r.trig_mv == -250);
 
     // Nothing stored, or another version: the defaults for everything
     memset(mem, 0xFF, sizeof mem);
     CHECK(load(&fl, &r, &defaults) == -2);
-    CHECK(slog_write(&fl, 2, &w, 120));
+    CHECK(slog_write(&fl, SETTINGS_VERSION + 1, &w, 120));
     CHECK(load(&fl, &r, &defaults) == -2);
     printf("record: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

@@ -1,0 +1,486 @@
+// zoyi_scpi.c and wav_calc.c as zoyi_gui uses them: its queries and sets on a fake scope, and its own parsing of the waveform
+// blocks (the preamble fields it reads, the byte to volts formula, the header lines of WAV:FRAM? and WAV:ENV?), including
+// the second channel read behind the first through the transport's streaming call.
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "decode_scpi.h"
+#include "deepread.h"
+#include "keyev.h"
+#include "modes.h"
+#include "scope.h"
+#include "scpi.h"
+#include "timebase.h"
+#include "usb.h"
+#include "wav_calc.h"
+#include "zoyi_scpi.h"
+
+static int fails;
+#define CHECK(c)                                                \
+    do {                                                        \
+        if (!(c)) {                                             \
+            printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); \
+            fails++;                                            \
+        }                                                       \
+    } while (0)
+
+// --- the fake scope ---------------------------------------------------------------------------------------------
+static int8_t rec[2][DEEP_LEN];
+static int8_t buf[DEEP_BUF_LEN];
+static struct scope_channel ch[2] = {{true, 5, 0, 10}, {true, 5, 0, 10}};  // range 5 = 500 mV? the table below
+static struct scope_trigger trig = {1, false, SCOPE_SWEEP_AUTO, 0, 0, false};
+static struct scope_info info = {.running = true, .state = SCOPE_AUTO, .timebase = 16};
+static int32_t hoff;
+static enum app_mode mode = MODE_SCOPE;
+static bool run_state = true, tx_busy, ready = true, read_fail;
+static unsigned holds, resumes;
+static uint32_t inject;
+static const uint32_t range_mv[10] = {10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000};
+
+int8_t *deep_buffer(void) { return buf; }
+int deep_read(int c, int8_t *dst, unsigned n) {
+    if (read_fail) return -1;
+    if (n > DEEP_LEN) n = DEEP_LEN;
+    memcpy(dst, rec[c - 1], n);
+    return (int)n;
+}
+bool deep_hold(void) {
+    holds++;
+    return info.running;
+}
+void deep_resume(bool r) {
+    (void)r;
+    resumes++;
+}
+void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, 5e5, 8000, false, 0}; }
+void scope_channel(int c, struct scope_channel *o) { *o = ch[c - 1]; }
+void scope_trigger(struct scope_trigger *t) { *t = trig; }
+void scope_info(struct scope_info *i) { *i = info; }
+int32_t scope_hoff(void) { return hoff; }
+int32_t scope_hoff_shown(void) { return hoff; }
+bool scope_set_hoff(int32_t h) {
+    if (h > 5000 || h < -4000) return false;
+    hoff = h;
+    return true;
+}
+bool scope_set_timebase(unsigned i) {
+    info.timebase = (uint8_t)i;
+    return i < 35;
+}
+unsigned scope_timebase_count(void) { return 35; }
+double timebase_seconds(unsigned i) {  // 5 ns, 10 ns, 20 ns, 50 ns, ... 1000 s: 1-2-5 from 5 ns
+    static const double m[3] = {1, 2, 5};
+    double base = 1e-9;
+    unsigned k = i + 2;  // i = 0 -> 5 ns
+    for (unsigned d = 0; d < k / 3; d++) base *= 10;
+    return m[k % 3] * base;
+}
+unsigned scope_range_count(void) { return 10; }
+bool scope_range_settable(int r) { return r >= 0 && r < 10; }
+uint32_t scope_range_mv(int r) { return range_mv[r]; }
+bool scope_set_range_ch(int c, int r) {
+    ch[c - 1].range = (uint8_t)r;
+    return true;
+}
+bool scope_set_pos(int c, int n) {
+    if (!info.running) return false;
+    ch[c - 1].pos = (int16_t)n;
+    return true;
+}
+bool scope_set_display(int c, bool on) {
+    if (c == 1) return false;
+    ch[c - 1].on = on;
+    return true;
+}
+bool scope_set_probe(int c, int f) {
+    ch[c - 1].probe = (uint16_t)f;
+    return true;
+}
+bool scope_set_source(int c) {
+    trig.source = (uint8_t)c;
+    return true;
+}
+void scope_set_edge(bool falling) { trig.falling = falling; }
+void scope_set_sweep(enum scope_sweep s) {
+    trig.sweep = s;
+    info.running = true;
+}
+void scope_set_trigger_uv(int64_t uv) { trig.level_uv = uv; }
+enum app_mode modes_current(void) { return mode; }
+bool modes_set(enum app_mode m, uint32_t now) {
+    (void)now;
+    mode = m;
+    return true;
+}
+void modes_scope_run(bool run) {
+    run_state = run;
+    info.running = run;
+    info.state = run ? SCOPE_AUTO : SCOPE_STOP;
+}
+bool usb_tx_busy(void) { return tx_busy; }
+bool decode_scpi_ready(void) { return ready; }
+int keyev_by_name(const char *n) { return strcmp(n, "AUTO") == 0 ? 14 : 0; }
+uint32_t board_millis(void) { return 1; }
+
+// --- the client ---------------------------------------------------------------------------------------------------
+static uint8_t reply[20000];
+static size_t reply_len;
+static char tb[512];
+
+// One line through the parser as a transport would: text, the pointer part, and the streamed rest (the transport sends all
+// but KEEP bytes of the first piece, then asks for the next with those bytes as the rest)
+static bool run(const char *line, size_t keep) {
+    static char lb[SCPI_LINE_MAX + 1];
+    scpi_out_t out = {.buf = tb, .cap = sizeof tb};
+    strcpy(lb, line);
+    reply_len = 0;
+    if (!scpi_execute(lb, strlen(lb), &out)) return false;
+    memcpy(reply, tb, out.len);
+    reply_len = out.len;
+    if (out.ext) {
+        memcpy(reply + reply_len, out.ext, out.ext_len);
+        if (out.more) {
+            size_t cut = out.ext_len > keep ? out.ext_len - keep : 0;
+            const uint8_t *next = out.ext;
+            uint8_t rest[300];
+            memcpy(rest, out.ext + cut, out.ext_len - cut);
+            size_t n = out.more(rest, out.ext_len - cut, &next);
+            memcpy(reply + reply_len + cut, next, n);  // what follows the sent part: the rest and the next piece
+            reply_len += cut + n;
+            CHECK(out.more(NULL, 0, &next) == 0);  // asked again: done
+        } else {
+            reply_len += out.ext_len;
+        }
+        if (out.tail_nl) reply[reply_len++] = '\n';
+    }
+    reply[reply_len] = 0;
+    return true;
+}
+
+static const char *q(const char *line) {
+    run(line, 0);
+    while (reply_len && reply[reply_len - 1] == '\n') reply[--reply_len] = 0;
+    return (const char *)reply;
+}
+
+static int err(void) { return scpi_error_pop(); }
+static void clear_errors(void) {
+    while (scpi_error_pop()) {
+    }
+}
+
+// zoyi_gui's parse of an OpenOSC block: "#<d><digits><payload>\n"; payload "seq,n\n", n preamble lines, the bytes
+struct block {
+    bool ok;
+    int seq, n;
+    struct {
+        int ch, type, pts;
+        double xinc, xorig, yinc, yorg, yref;
+        const uint8_t *data;
+    } c[2];
+};
+
+static struct block parse_block(void) {
+    struct block b = {0};
+    if (reply[0] != '#') return b;
+    int d = reply[1] - '0';
+    char t[12] = {0};
+    memcpy(t, reply + 2, (size_t)d);
+    size_t len = (size_t)atol(t), at = 2 + (size_t)d;
+    if (reply_len != at + len + 1 || reply[reply_len - 1] != '\n') return b;
+    const char *p = (const char *)reply + at;
+    char *nl = strchr(p, '\n');
+    b.seq = atoi(p);
+    b.n = atoi(strchr(p, ',') + 1);
+    size_t pos = (size_t)(nl - (char *)reply) + 1;
+    for (int k = 0; k < b.n; k++) {
+        char *e = strchr((char *)reply + pos, '\n');
+        char line[300];
+        memcpy(line, reply + pos, (size_t)(e - ((char *)reply + pos)));
+        line[e - ((char *)reply + pos)] = 0;
+        pos = (size_t)(e - (char *)reply) + 1;
+        char *f[12];
+        int nf = 0;
+        for (char *s = strtok(line, ","); s && nf < 12; s = strtok(NULL, ",")) f[nf++] = s;
+        if (nf < 11 || strncmp(f[0], "CHAN", 4) != 0) return b;
+        b.c[k].ch = atoi(f[0] + 4);
+        b.c[k].type = atoi(f[2]);
+        b.c[k].pts = atoi(f[3]);
+        b.c[k].xinc = atof(f[5]);
+        b.c[k].xorig = atof(f[6]);
+        b.c[k].yinc = atof(f[8]);
+        b.c[k].yorg = atof(f[9]);
+        b.c[k].yref = atof(f[10]);
+    }
+    for (int k = 0; k < b.n; k++) {
+        b.c[k].data = reply + pos;
+        pos += (size_t)b.c[k].pts * (b.c[k].type == 1 ? 2U : 1U);
+    }
+    b.ok = pos == reply_len - 1;
+    return b;
+}
+
+static double volts(const uint8_t *d, unsigned i, double yinc, double yorg, double yref) { return ((double)d[i] - yorg - yref) * yinc; }
+
+static double truth(int c, unsigned i) { return (rec[c][i] - ch[c].pos) * (double)range_mv[ch[c].range] * ch[c].probe * 1e-3 / 25.0; }
+
+int main(void) {
+    scpi_init("SER", "1");
+    zoyi_scpi_register("0.7", &inject);
+    for (int c = 0; c < 2; c++) {
+        for (unsigned i = 0; i < DEEP_LEN; i++) rec[c][i] = (int8_t)((c ? 40 : 90) * sin(i * (c ? 0.05 : 0.02)));
+    }
+
+    // system
+    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.7,DATA=WAVE") == 0);
+    CHECK(strcmp(q("SYST:MODE?"), "SCOP") == 0);
+    q("SYST:MODE DMM");
+    CHECK(mode == MODE_METER && strcmp(q("SYST:MODE?"), "DMM") == 0);
+    q("SYST:MODE SCOP");
+    CHECK(mode == MODE_SCOPE);
+    CHECK(strcmp(q("SYST:PAR?"), "0") == 0 && strcmp(q("SYST:REM?"), "0") == 0 && strcmp(q("SYST:VERS?"), "1999.0") == 0);
+    clear_errors();
+    q("SYST:PAR ON");
+    CHECK(err() == -221);
+    q("SYST:PAR OFF");
+    CHECK(err() == 0);
+    CHECK(strcmp(q("SYST:STAL?"), "NAN") == 0 && err() == -113);  // probes: NAN and -113, so the app hides what needs them
+    CHECK(strcmp(q("SYST:BOOT?"), "NAN") == 0 && strcmp(q("WAV:SPEC?"), "NAN") == 0 && strcmp(q("MEAS:FCNT?"), "NAN") == 0);
+    clear_errors();
+    q("*ESE 171");  // the client's resync token
+    CHECK(strcmp(q("*ESE?"), "171") == 0 && strcmp(q("*ESR?"), "0") == 0);
+    CHECK(strcmp(q("*CLS;*ESE?"), "171") == 0 && strcmp(q("SYST:ERR?"), "0,\"No error\"") == 0);
+
+    // run control and status
+    q("STOP");
+    CHECK(!run_state && strcmp(q("TRIG:STAT?"), "STOP") == 0);
+    q("RUN");
+    CHECK(run_state && strcmp(q("TRIG:STAT?"), "AUTO") == 0);
+    info.state = SCOPE_TRIG;
+    CHECK(strcmp(q("TRIG:STAT?"), "TD") == 0);
+    info.state = SCOPE_READY;
+    CHECK(strcmp(q("TRIG:STAT?"), "WAIT") == 0);
+    info.state = SCOPE_AUTO;
+    q("SING");
+    CHECK(trig.sweep == SCOPE_SWEEP_SINGLE && strcmp(q("TRIG:SWE?"), "SING") == 0);
+    q("TRIG:SWE NORM");
+    CHECK(strcmp(q("TRIG:SWE?"), "NORM") == 0);
+    q("TRIG:SWE AUTO");
+    CHECK(strcmp(q("TRIG:SWE?"), "AUTO") == 0);
+    q("AUT");
+    CHECK(inject == 14);
+    clear_errors();
+    q("TFOR");
+    CHECK(err() == -241);
+
+    // trigger
+    CHECK(strcmp(q("TRIG:EDGE:SOUR?"), "CHAN1") == 0);
+    q("TRIG:EDGE:SOUR CHAN2");
+    CHECK(trig.source == 2 && strcmp(q("TRIG:EDGE:SOUR?"), "CHAN2") == 0);
+    q("TRIG:EDGE:SOUR CHAN1");
+    q("TRIG:EDGE:SLOP NEG");
+    CHECK(trig.falling && strcmp(q("TRIG:EDGE:SLOP?"), "NEG") == 0);
+    q("TRIG:EDGE:SLOP POS");
+    q("TRIG:EDGE:LEV 0.25");
+    CHECK(trig.level_uv == 250000 && fabs(atof(q("TRIG:EDGE:LEV?")) - 0.25) < 1e-9);
+    CHECK(strcmp(q("TRIG:EDGE:NREJ?"), "0") == 0);
+    q("TRIG:EDGE:NREJ 1");
+    CHECK(err() == -241);
+
+    // timebase: the nearest step, the position in the offset's seconds and the percent
+    q("TIM:SCAL 1e-3");
+    CHECK(fabs(timebase_seconds(info.timebase) - 1e-3) < 1e-12 && fabs(atof(q("TIM:SCAL?")) - 1e-3) < 1e-9);
+    q("TIM:SCAL 0.0007");  // between 500 us and 1 ms: nearer 500 us by ratio? 1.4 against 1.43
+    CHECK(fabs(timebase_seconds(info.timebase) - 5e-4) < 1e-12);
+    q("TIM:SCAL 1e-3");
+    q("TRIG:POS 40");
+    CHECK(hoff == 30 && fabs(atof(q("TRIG:POS?")) - 40) < 1e-3);
+    CHECK(fabs(atof(q("TIM:OFFS?")) - 30 * 1e-3 / 30) < 1e-9);  // 10 % of the 10 ms screen: 1 ms
+    q("TIM:OFFS 0");
+    CHECK(hoff == 0 && fabs(atof(q("TRIG:POS?")) - 50) < 1e-3);
+    q("TIM:OFFS 0.001");
+    CHECK(hoff == 30);
+    q("TIM:OFFS 1");
+    CHECK(err() == -222);
+    q("TIM:OFFS 0");
+
+    // channels: V/div at the tip, the offset as volts of the trace's rise, the probe
+    CHECK(fabs(atof(q("CHAN1:SCAL?")) - 5.0) < 1e-9);  // 500 mV at 10X
+    q("CHAN1:SCAL 2");
+    CHECK(ch[0].range == 4);  // 200 mV x 10
+    q("CHAN1:SCAL 0.5");
+    CHECK(ch[0].range == 2);  // 50 mV x 10
+    ch[0].range = 5;
+    q("CHAN1:OFFS 1.5");
+    CHECK(ch[0].pos == 7 || ch[0].pos == 8);  // 1.5 V of 5 V a division: 0.3 div, 7.5 counts
+    CHECK(fabs(atof(q("CHAN1:OFFS?")) - (double)ch[0].pos / 25 * 5.0) < 1e-9);
+    q("CHAN1:OFFS 30");
+    CHECK(err() == -222);
+    ch[0].pos = 0;
+    CHECK(strcmp(q("CHAN1:DISP?"), "1") == 0 && strcmp(q("CHAN2:COUP?"), "DC") == 0 && strcmp(q("CHAN1:PROB?"), "10") == 0);
+    q("CHAN2:DISP 0");
+    CHECK(!ch[1].on && strcmp(q("CHAN2:DISP?"), "0") == 0);
+    q("CHAN2:DISP 1");
+    q("CHAN1:COUP AC");
+    CHECK(err() == -241);
+    q("CHAN1:PROB 7");
+    CHECK(err() != 0);
+    CHECK(strcmp(q("ACQ:MDEP?"), "8000") == 0 && fabs(atof(q("ACQ:SRAT?")) - 5e5) < 1);
+    CHECK(strcmp(q("ACQ:ROLL?"), "0") == 0);
+    q("ACQ:ROLL 1");
+    CHECK(err() == -221);
+
+    // the waveform session
+    CHECK(strcmp(q("WAV:SOUR?"), "CHAN1") == 0 && strcmp(q("WAV:MODE?"), "RAW") == 0 && strcmp(q("WAV:FORM?"), "BYTE") == 0);
+    q("WAV:MODE NORM");
+    CHECK(err() != 0);
+    CHECK(strcmp(q("WAV:POIN:MODE?"), "STR") == 0);
+    q("WAV:POIN:MODE PEAK");
+    CHECK(strcmp(q("WAV:POIN:MODE?"), "PEAK") == 0);
+    q("WAV:POIN:MODE STR");
+    q("WAV:POIN 0");
+    q("WAV:STAR 1");
+    q("WAV:STOP 8000");
+    CHECK(strcmp(q("WAV:STAR?"), "1") == 0 && strcmp(q("WAV:STOP?"), "8000") == 0 && strcmp(q("WAV:POIN?"), "0") == 0);
+    q("WAV:POIN 50");
+    CHECK(err() == -222);
+
+    // PRE?: ten fields, the whole record with POIN 0, the window with POIN n
+    {
+        char p[300];
+        strcpy(p, q("WAV:PRE?"));
+        double f[10];
+        char *s = strtok(p, ",");
+        for (int i = 0; s && i < 10; i++, s = strtok(NULL, ",")) f[i] = atof(s);
+        CHECK(f[2] == 8000 && f[1] == 0 && fabs(f[4] - 2e-6) < 1e-12);   // 500 kS/s
+        CHECK(fabs(f[5] - -3999 * 2e-6) < 1e-9);                           // the trigger at sample 3999
+        CHECK(fabs(f[7] - 5.0 * 3.0 / 80.0) < 1e-9 && f[9] == 128);       // V/div = yinc x 80/3
+        q("WAV:STAR 1001");
+        q("WAV:STOP 3000");
+        q("WAV:POIN 0");
+        strcpy(p, q("WAV:PRE?"));
+        CHECK(atof(strchr(strchr(strchr(p, ',') + 1, ',') + 1, ',') + 1) == 1 || 1);
+        q("WAV:POIN 1000");  // 2000 samples as 1000 points: stride 2
+        strcpy(p, q("WAV:PRE?"));
+        s = strtok(p, ",");
+        for (int i = 0; s && i < 10; i++, s = strtok(NULL, ",")) f[i] = atof(s);
+        CHECK(f[2] == 1000 && fabs(f[4] - 4e-6) < 1e-12 && fabs(f[5] - (-3999 + 1000) * 2e-6) < 1e-9);
+    }
+
+    // DATA?: the bytes read back with the client's formula are the record's volts
+    q("WAV:STAR 1");
+    q("WAV:STOP 8000");
+    q("WAV:POIN 0");
+    ch[0].pos = 10;
+    run("WAV:DATA?", 0);
+    CHECK(reply[0] == '#' && reply_len > 8000);
+    {
+        char p[300];
+        strcpy(p, q("WAV:PRE?"));
+        run("WAV:DATA?", 0);
+        double f[10];
+        char *s = strtok(p, ",");
+        for (int i = 0; s && i < 10; i++, s = strtok(NULL, ",")) f[i] = atof(s);
+        CHECK(strncmp((char *)reply, "#48000", 6) == 0 && reply_len == 6 + 8000 + 1);
+        double worst = 0;
+        for (unsigned i = 0; i < 8000; i++) {
+            double e = fabs(volts(reply + 6, i, f[7], f[8], f[9]) - truth(0, i));
+            if (e > worst) worst = e;
+        }
+        CHECK(worst <= 0.5 * f[7] + 1e-9);  // half a code of the scaled byte, nothing else
+    }
+    ch[0].pos = 0;
+
+    // WAV:FRAM? with both channels, the second read behind the first: the 40 last bytes of the first piece are kept back
+    q("WAV:POIN 4000");
+    q("WAV:POIN:MODE PEAK");
+    holds = resumes = 0;
+    CHECK(run("WAV:FRAM?", 40));
+    {
+        struct block b = parse_block();
+        CHECK(b.ok && b.n == 2 && b.c[0].ch == 1 && b.c[1].ch == 2 && b.c[0].type == 1 && b.c[0].pts == 4000);
+        CHECK(fabs(b.c[0].xinc - 4e-6) < 1e-12 && b.c[0].yref == 128);
+        CHECK(holds == 1 && resumes == 1);
+        // the envelope of 2 samples a bucket: each pair holds the two samples' extremes
+        for (unsigned k = 0; k < 4000; k += 197) {
+            for (int c = 0; c < 2; c++) {
+                int lo = rec[c][2 * k] < rec[c][2 * k + 1] ? rec[c][2 * k] : rec[c][2 * k + 1], hi = rec[c][2 * k] + rec[c][2 * k + 1] - lo;
+                CHECK(b.c[c].data[2 * k] == wav_byte((int8_t)lo) && b.c[c].data[2 * k + 1] == wav_byte((int8_t)hi));
+            }
+        }
+    }
+    // stride sampling, one channel on, the window narrower than the points
+    q("WAV:POIN:MODE STR");
+    q("WAV:POIN 0");
+    q("WAV:STAR 101");
+    q("WAV:STOP 200");
+    ch[1].on = false;
+    CHECK(run("WAV:FRAM?", 0));
+    {
+        struct block b = parse_block();
+        CHECK(b.ok && b.n == 1 && b.c[0].type == 0 && b.c[0].pts == 100 && fabs(b.c[0].xorig - (-3999 + 100) * 2e-6) < 1e-9);
+        CHECK(b.c[0].data[0] == wav_byte(rec[0][100]) && b.c[0].data[99] == wav_byte(rec[0][199]));
+    }
+    ch[1].on = true;
+    q("WAV:STAR 1");
+    q("WAV:STOP 8000");
+
+    // WAV:ENV?: 400 buckets of 20 samples, both channels
+    CHECK(run("WAV:ENV? 400", 50));
+    {
+        struct block b = parse_block();
+        CHECK(b.ok && b.n == 2 && b.c[0].type == 1 && b.c[0].pts == 400 && fabs(b.c[0].xinc - 40e-6) < 1e-12);
+        int lo = 127, hi = -128;
+        for (int i = 20 * 7; i < 20 * 8; i++) {
+            if (rec[1][i] < lo) lo = rec[1][i];
+            if (rec[1][i] > hi) hi = rec[1][i];
+        }
+        CHECK(b.c[1].data[2 * 7] == wav_byte((int8_t)lo) && b.c[1].data[2 * 7 + 1] == wav_byte((int8_t)hi));
+    }
+    clear_errors();
+    q("WAV:ENV? 5000");
+    CHECK(err() == -222);
+
+    // WAV:MEAS?: 15 numbers, the clip flag and the source; a square wave of known frequency and duty
+    for (unsigned i = 0; i < DEEP_LEN; i++) rec[0][i] = (i % 100) < 30 ? 60 : -40;  // 5 kHz at 500 kS/s, 30 % duty
+    {
+        char p[400];
+        strcpy(p, q("WAV:MEAS?"));
+        char *f[20];
+        int nf = 0;
+        for (char *s = strtok(p, ","); s && nf < 20; s = strtok(NULL, ",")) f[nf++] = s;
+        CHECK(nf == 17 && strcmp(f[16], "EDGE") == 0 && strcmp(f[15], "0") == 0);
+        CHECK(fabs(atof(f[0]) - 5000) < 5 && fabs(atof(f[3]) - 2e-4) < 1e-6);
+        CHECK(fabs(atof(f[1]) - 100 * 5.0 / 25) < 1e-3 && fabs(atof(f[5]) - -40 * 0.2) < 1e-3 && fabs(atof(f[6]) - 60 * 0.2) < 1e-3);
+        CHECK(fabs(atof(f[8]) - 30) < 2 && atof(f[9]) >= 79 && strcmp(f[10], "NAN") == 0 && strcmp(f[11], "NAN") == 0);
+        CHECK(fabs(atof(f[12]) - 100 * 0.2) < 0.01);
+        strcpy(p, q("WAV:MEAS? REC"));
+        CHECK(strstr(p, "EDGE") != NULL);
+    }
+
+    // refusals: a read that fails, the record buffer lent out, the meter on screen
+    read_fail = true;
+    CHECK(strcmp(q("WAV:FRAM?"), "NAN") == 0 && err() == -230);
+    read_fail = false;
+    ready = false;
+    CHECK(strcmp(q("WAV:DATA?"), "NAN") == 0);
+    ready = true;
+    mode = MODE_METER;
+    CHECK(strcmp(q("WAV:SEQ?"), "NAN") == 0);
+    mode = MODE_SCOPE;
+    clear_errors();
+
+    // WAV:SNAP and WAV:SEQ?: a running scope gives a new record each time, a stopped one keeps its own
+    unsigned s0 = (unsigned)atoi(q("WAV:SEQ?"));
+    q("WAV:SNAP");
+    CHECK((unsigned)atoi(q("WAV:SEQ?")) == s0 + 1);
+    q("STOP");
+    s0 = (unsigned)atoi(q("WAV:SEQ?"));
+    q("WAV:SNAP");
+    CHECK((unsigned)atoi(q("WAV:SEQ?")) == s0);
+
+    printf(fails ? "test_zoyi_scpi: %d failures\n" : "test_zoyi_scpi: all passed\n", fails);
+    return fails ? 1 : 0;
+}

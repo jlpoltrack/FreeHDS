@@ -161,3 +161,23 @@ size_t log_dump_trailer(char *dst, size_t cap) {
     return n;
 }
 
+
+void log_view(struct log_view *v) {
+    v->to = head;
+    v->from = head > RING_SIZE ? head - RING_SIZE : 0;
+    if (v->from) {  // the oldest line is cut: start at the next one
+        while (v->from < v->to && ring[v->from & (RING_SIZE - 1U)] != '\n') v->from++;
+        if (v->from < v->to) v->from++;
+    }
+}
+
+uint32_t log_view_read(const struct log_view *v, uint32_t off, uint8_t *dst, uint32_t n) {
+    uint32_t len = v->to - v->from, k = 0;
+    if (off >= len) return 0;
+    if (n > len - off) n = len - off;
+    for (; k < n; k++) {
+        uint32_t at = v->from + off + k;
+        dst[k] = head - at > RING_SIZE ? (uint8_t)' ' : (uint8_t)ring[at & (RING_SIZE - 1U)];
+    }
+    return n;
+}

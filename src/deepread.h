@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #define DEEP_LEN 8000U   // values per channel: stock's 8K record (reg 0x1A, table 08046A9C)
+#define DEEP_BUF_LEN (DEEP_LEN + 64U)  // 64 more: a streamed reply's unsent rest plus the next channel's whole record (zoyi_scpi.c)
 #define DEEP_BLOCK 600U  // reads between watchdog feeds (stock's block, 0803EFCC; its discards are left out)
 #define DEEP_TIMEOUT_MS 1000U  // per ready flag (0x4E, 0x3B), as stock's 080237F0
 

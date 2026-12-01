@@ -47,6 +47,14 @@ int main(void) {
     p[1] = 181; p[4] = 179;
     CHECK(ctr_pick(p, s, 5, &g) == 4 && g == 4, "4 of 5 agree (%u)", g);  // 90 stands alone
     CHECK(ctr_pick(p, s, 1, &g) == 0 && g == 1, "one read: a group of 1");
+    // C4: periods x span past 21.5 M overflowed int32 (d * 100): 3300/7500 and 30/7500 are 110 times apart, not equal
+    p[0] = 3300; s[0] = 7500; p[1] = 30; s[1] = 7500;
+    CHECK(ctr_pick(p, s, 2, &g) == 1 && g == 1, "far-off reads at a long span do not agree (%u)", g);
+    p[0] = 3300; p[1] = 3330; p[2] = 30;
+    for (int i = 0; i < 3; i++) s[i] = 7500;
+    CHECK(ctr_pick(p, s, 3, &g) == 1 && g == 2, "the two large reads agree, the small one stands alone (%u)", g);
+    p[0] = 32767; s[0] = 32767; p[1] = 1; s[1] = 32767;  // the largest pair against the smallest
+    CHECK(ctr_pick(p, s, 2, &g) == 1 && g == 1, "extremes do not agree (%u)", g);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
