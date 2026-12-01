@@ -367,12 +367,12 @@ static void temp_key(int key, uint32_t now) {
     switch (key) {
         case KEY_MEASURE:
             tcmeter_set_hires(!c->hires);
-            copy(msg, sizeof msg, c->hires ? "Hi-res: 0.01 " UI_DEGREE "C, smoothed" : "Normal: 0.1 " UI_DEGREE "C");
+            copy(msg, sizeof msg, c->hires ? "Hi-res: 0.01, smoothed" : "Normal: 0.1");  // no unit: C or F (owner)
             break;
         case KEY_AUTO:
             tcmeter_set_type((c->type + 1) % TC_TYPES);
-            copy(msg, sizeof msg, "Thermocouple type ");
-            copy(msg + 18, sizeof msg - 18, tc_type_name((enum tc_type)c->type));
+            copy(msg, sizeof msg, "Type ");
+            copy(msg + 5, sizeof msg - 5, tc_type_name((enum tc_type)c->type));
             break;
         case KEY_RIGHT:
             tcmeter_set_unit(!c->unit);

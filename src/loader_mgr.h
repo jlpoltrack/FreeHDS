@@ -12,6 +12,8 @@ bool loader_mgr_ready(void);     // a loader slot boots: :SYSTem:LOADer has some
 // seconds). The write waits for the cell above LOADER_MIN_MV or a configured USB host.
 void loader_mgr_poll(uint32_t now, bool quiet, int battery_mv, bool usb_power);
 
+// At boot, the mailbox words the loader left (MAILBOX_FROM_A/_B and the complement): the slot never to rewrite
+void loader_mgr_mailbox(uint32_t word, uint32_t check);
 void loader_mgr_reset(void);  // forgets this boot's state (tests: a new boot)
 extern const uint8_t *loader_mgr_mem;  // flash from STAGE0_BASE as the CPU reads it; tests replace it
 

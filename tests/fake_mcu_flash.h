@@ -1,7 +1,7 @@
 // A fake of the GD32's internal flash from STAGE0_BASE to FLASH_END for the migration tests: programming only clears bits,
 // half-word by half-word; an erase takes two steps (half a page each); a power cut can land on any step and leaves a torn
 // half-word or a half-erased page. Every write goes through the policy of the image under test (the loader slot armed by
-// the slot writer, the stage 0 page armed by stage0_update.c), and a write outside it is counted as a violation.
+// the slot writer), and a write outside it is counted as a violation.
 #ifndef FAKE_MCU_FLASH_H
 #define FAKE_MCU_FLASH_H
 
@@ -21,7 +21,6 @@ static struct {
     unsigned long steps;       // steps done so far (an erase is 2, a half-word 1)
     unsigned long writes;      // erase and program calls
     int armed_slot;            // -1 none
-    bool armed_stage0;
     unsigned violations;       // writes the policy did not allow
     unsigned seed;
     long fail_ops[16];         // these calls (1-based; 0 ends the list) return false without writing: an FMC error
@@ -48,7 +47,6 @@ static inline void fm_power_cycle(void) {
     fm.cut = false;
     fm.budget = -1;
     fm.armed_slot = -1;
-    fm.armed_stage0 = false;
 }
 
 static inline bool fm_step(void) {
@@ -63,7 +61,7 @@ static inline bool fm_step(void) {
 }
 
 static inline bool fm_allowed(uint32_t addr, size_t n) {
-    return flash_policy_app(addr, n, fm.armed_slot) || (fm.armed_stage0 && flash_policy_stage0(addr, n));
+    return flash_policy_app(addr, n, fm.armed_slot);
 }
 
 static inline bool fm_call_fails(void) {
@@ -123,6 +121,5 @@ static inline bool fm_program(uint32_t addr, const void *data, size_t n) {
 }
 
 static inline void fm_arm_slot(int slot) { fm.armed_slot = slot; }
-static inline void fm_arm_stage0(bool on) { fm.armed_stage0 = on; }
 
 #endif

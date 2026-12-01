@@ -10,6 +10,7 @@
 #include "timebase.h"
 #include "uart_scpi.h"
 #include "usb.h"
+#include "res.h"
 
 // What a step changes, kept to put it back (the generator's too, as the screen and SCPI left it)
 static struct {
@@ -140,7 +141,7 @@ static bool hw_set_range(void *ctx, int r) {
 // The record buffer is lent to a USB or USART0 reply while one is going out
 static bool hw_ready(void *ctx) {
     (void)ctx;
-    return !usb_tx_busy() && !uart_scpi_busy();
+    return !res_replying();
 }
 
 static const int8_t *hw_read(void *ctx, int ch) {

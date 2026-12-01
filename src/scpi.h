@@ -70,9 +70,6 @@ typedef struct {
 bool scpi_register_table(const scpi_cmd_t *table, size_t n);
 #define SCPI_REGISTER(table) scpi_register_table(table, sizeof(table) / sizeof((table)[0]))
 
-// Built-in ":MODe" (stock: OSC|DMM|AG) calls these; unset, it answers "error".
-void scpi_mode_hooks(const char *(*get)(void), int (*set)(const char *name));
-
 // Runs one line (no '\n' needed; a trailing '\r' is ignored), ';'-separated commands each from the root.
 // Returns true when out holds a reply to send. Unknown or failed queries reply "error" (as stock under :DMM).
 // LINE is parsed in place: writable for len + 1 bytes, changed (usb.c passes its receive buffer).
@@ -80,7 +77,18 @@ bool scpi_execute(char *line, size_t len, scpi_out_t *out);
 uint32_t scpi_lines(void);  // lines run so far (activity for auto-off)
 
 int scpi_error_pop(void);  // oldest queued error, 0 when none
-void scpi_error_push(int code);
+void scpi_error_push(int code);  // also sets the class's bit in the event status register
+
+// IEEE 488.2's event status register (*ESR?) and status byte (*STB?), as OpenOSC keeps them
+#define SCPI_ESR_OPC 0x01U  // *OPC
+#define SCPI_ESR_QYE 0x04U  // query error, -4xx
+#define SCPI_ESR_DDE 0x08U  // device-specific error, -3xx and any other code
+#define SCPI_ESR_EXE 0x10U  // execution error, -2xx
+#define SCPI_ESR_CME 0x20U  // command error, -1xx
+#define SCPI_STB_EAV 0x04U  // the error queue is not empty
+#define SCPI_STB_ESB 0x20U  // an event bit that ESE enables is set
+uint8_t scpi_esr_take(void);       // the register, cleared by the read
+uint8_t scpi_stb(uint8_t ese);     // the status byte for the enable mask ESE
 
 // Reply helpers; text goes to buf, setting overflow when it doesn't fit.
 void scpi_out_bytes(scpi_out_t *out, const void *data, size_t n);

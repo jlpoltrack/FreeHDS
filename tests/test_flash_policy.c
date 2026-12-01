@@ -1,6 +1,6 @@
 // flash_policy.c: every address of the part against each image's rule (layout V2). Never written, by anyone: Owon's
 // bootloader, the per-unit pages from FLASH_END; the loader writes the main image and the commit record and never a
-// slot; the main image only the one slot it has armed; stage 0 only through the migration image's own function.
+// slot; the main image only the one slot it has armed; stage 0 by no image (only over SWD).
 #include "flash_policy.h"
 #include "slot_fixtures.h"
 
@@ -18,13 +18,11 @@ int main(void) {
             bool want = slot >= 0 && in(a, SLOT_BASE(slot), SLOT_BASE(slot) + SLOT_SIZE);
             CHECK(flash_policy_app(a, FLASH_PAGE, slot) == want);
         }
-        CHECK(flash_policy_stage0(a, FLASH_PAGE) == in(a, STAGE0_BASE, STAGE0_BASE + STAGE0_SIZE));
         // never, whatever the slot: the bootloader, stage 0, the per-unit pages
         if (a < STAGE0_BASE + STAGE0_SIZE || a >= FLASH_END) {
             CHECK(!flash_policy_loader(a, 2));
             for (int slot = -1; slot < 2; slot++) CHECK(!flash_policy_app(a, 2, slot));
         }
-        if (!in(a, STAGE0_BASE, STAGE0_BASE + STAGE0_SIZE)) CHECK(!flash_policy_stage0(a, 2));
     }
     // A write may not run past the end of its range
     CHECK(!flash_policy_loader(SLOT_A_BASE - 2U, 4));
@@ -41,13 +39,6 @@ int main(void) {
     CHECK(flash_policy_app(SLOT_B_BASE, 2, 1) && !flash_policy_app(SLOT_B_BASE, 2, 0));
     CHECK(!flash_policy_app(SLOT_A_BASE, 2, 2) && !flash_policy_app(SLOT_A_BASE, 2, -2));
     CHECK(!flash_policy_app(0x0807D000U, 2, 0) && !flash_policy_app(0x0807F800U, 2, 1));
-    // the old settings pages lie inside slot B': the main image may write them only as a part of that slot
-    CHECK(flash_policy_app(V1_SETTINGS_BASE, 2, 1) && !flash_policy_app(V1_SETTINGS_BASE, 2, 0));
-    CHECK(!flash_policy_loader(V1_SETTINGS_BASE, 2));
-    // stage 0: its page and nothing beside it
-    CHECK(flash_policy_stage0(STAGE0_BASE, 2) && flash_policy_stage0(STAGE0_BASE + STAGE0_SIZE - 2U, 2));
-    CHECK(!flash_policy_stage0(STAGE0_BASE + STAGE0_SIZE - 2U, 4) && !flash_policy_stage0(STAGE0_BASE - 2U, 4));
-    CHECK(!flash_policy_stage0(BOOT_START, 2) && !flash_policy_stage0(APP_BASE, 2));
     printf("%s\n", fails ? "flash_policy: FAILED" : "flash_policy: OK");
     return fails != 0;
 }

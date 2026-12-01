@@ -110,8 +110,48 @@ static int q_ese(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+static int q_esr(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, scpi_esr_take());
+    return SCPI_OK;
+}
+
+static int q_stb(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, scpi_stb(Z.ese));
+    return SCPI_OK;
+}
+
 static int s_none(const scpi_req_t *req) {
     (void)req;
+    return SCPI_OK;
+}
+
+// --- the counter: MEAS:FCNT? of the trigger source, CHAN<n>:FCNT? of a channel, and its quality ------------------
+
+static int counter_channel(const scpi_req_t *req) {
+    if (req->nsuffix) return chan(req);
+    struct scope_trigger t;
+    scope_trigger(&t);
+    return t.source == 2 ? 2 : 1;
+}
+
+static int q_fcnt(const scpi_req_t *req, scpi_out_t *out) {
+    int c = counter_channel(req);
+    if (!c) return SCPI_ERR_UNDEFINED_HEADER;  // CHAN3 and the like
+    struct scope_meas m;
+    scope_measure(c, &m);
+    double hz;
+    const char *quality;
+    unsigned group;
+    if (!m.on || !oscfmt_counter(&m, &hz, &quality, &group)) return reply_nan(out, ERR_NO_DATA);
+    if (req->ctx) {  // the quality form
+        scpi_out_str(out, quality);
+        scpi_out_str(out, ",");
+        scpi_out_int(out, (long)group);
+    } else {
+        scpi_out_sci(out, hz, 6);
+    }
     return SCPI_OK;
 }
 
@@ -694,8 +734,8 @@ static int q_meas(const scpi_req_t *req, scpi_out_t *out) {
 
 static const scpi_cmd_t cmds[] = {
     {"*ESE", s_ese, q_ese, NULL},
-    {"*ESR", NULL, q_int, (void *)0},
-    {"*STB", NULL, q_int, (void *)0},
+    {"*ESR", NULL, q_esr, NULL},
+    {"*STB", NULL, q_stb, NULL},
     {"*SRE", s_none, q_int, (void *)0},
     {"*WAI", s_none, NULL, NULL},
     {":SYSTem:CAPabilities", NULL, q_cap, NULL},
@@ -711,8 +751,9 @@ static const scpi_cmd_t cmds[] = {
     {":SYSTem:CLOCk:MODE", NULL, q_nan, NULL},
     {":WAVeform:SPECtrum", NULL, q_nan, NULL},
     {":BODE:STATe", NULL, q_nan, NULL},
-    {":MEASure:FCNT", NULL, q_nan, NULL},
-    {":MEASure:FCNT:QUALity", NULL, q_nan, NULL},
+    {":MEASure:FCNT", NULL, q_fcnt, NULL},
+    {":MEASure:FCNT:QUALity", NULL, q_fcnt, (void *)1},
+    {":CHANnel#:FCNT", NULL, q_fcnt, NULL},
 
     {"RUN", s_run, NULL, (void *)1},
     {"STOP", s_run, NULL, NULL},

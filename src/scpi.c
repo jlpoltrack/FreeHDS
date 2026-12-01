@@ -9,10 +9,9 @@ static struct {
 } tables[SCPI_MAX_TABLES];
 static size_t ntables;
 static const char *idn_serial = "0", *idn_version = "0";
-static const char *(*mode_get)(void);
-static int (*mode_set)(const char *name);
 static int errq[SCPI_ERR_QUEUE];
 static size_t err_head, err_count;
+static uint8_t esr;  // the standard event status register (IEEE 488.2 11.5.1): set by errors and *OPC, cleared by *ESR?
 
 static char upper(char c) { return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c; }
 static bool is_digit(char c) { return c >= '0' && c <= '9'; }
@@ -30,12 +29,25 @@ static bool caseeq(const char *a, const char *b, size_t n) {
 
 void scpi_error_push(int code) {
     if (code == 0) return;
+    // the event bit of the error's class: command -1xx, execution -2xx, device -3xx (and our own), query -4xx
+    esr |= code <= -100 && code > -200 ? SCPI_ESR_CME : code <= -200 && code > -300 ? SCPI_ESR_EXE
+         : code <= -400 && code > -500 ? SCPI_ESR_QYE : SCPI_ESR_DDE;
     if (err_count == SCPI_ERR_QUEUE) {  // full: the newest slot reports the overflow (SCPI-99 21.8)
         errq[(err_head + SCPI_ERR_QUEUE - 1) % SCPI_ERR_QUEUE] = SCPI_ERR_QUEUE_OVERFLOW;
         return;
     }
     errq[(err_head + err_count) % SCPI_ERR_QUEUE] = code;
     err_count++;
+}
+
+uint8_t scpi_esr_take(void) {
+    uint8_t v = esr;
+    esr = 0;
+    return v;
+}
+
+uint8_t scpi_stb(uint8_t ese) {
+    return (uint8_t)((err_count ? SCPI_STB_EAV : 0) | ((esr & ese) ? SCPI_STB_ESB : 0));
 }
 
 int scpi_error_pop(void) {
@@ -55,6 +67,10 @@ static const char *error_text(int code) {
     case SCPI_ERR_UNDEFINED_HEADER: return "Undefined header";
     case SCPI_ERR_TOO_MUCH_DATA: return "Too much data";
     case SCPI_ERR_ILLEGAL_VALUE: return "Illegal parameter value";
+    case -221: return "Settings conflict";  // the codes OpenOSC's commands use (SCPI-99 21.8.9)
+    case -222: return "Data out of range";
+    case -230: return "Data corrupt or stale";
+    case -241: return "Hardware missing";
     case SCPI_ERR_QUEUE_OVERFLOW: return "Queue overflow";
     case SCPI_ERR_INPUT_OVERRUN: return "Input buffer overrun";
     default: return "Execution error";
@@ -299,6 +315,14 @@ bool scpi_param_number(const char *tok, double *v, const char **unit) {
 }
 
 bool scpi_mnemonic_match(const char *node, size_t node_len, const char *tok, size_t tok_len) {
+    size_t nd = node_len, td = tok_len;  // a numeric suffix (CHANnel1) must match whole: CHAN1, CHANNEL1
+    while (nd > 0 && is_digit(node[nd - 1])) nd--;
+    while (td > 0 && is_digit(tok[td - 1])) td--;
+    if (nd > 0 && nd < node_len) {
+        if (node_len - nd != tok_len - td || !caseeq(node + nd, tok + td, node_len - nd)) return false;
+        node_len = nd;
+        tok_len = td;
+    }
     size_t short_len = 0;
     while (short_len < node_len && is_short(node[short_len])) short_len++;
     if (short_len == 0) short_len = node_len;
@@ -481,11 +505,6 @@ bool scpi_register_table(const scpi_cmd_t *table, size_t n) {
     return true;
 }
 
-void scpi_mode_hooks(const char *(*get)(void), int (*set)(const char *name)) {
-    mode_get = get;
-    mode_set = set;
-}
-
 // "OpenScopemeter,HDS25S,<serial>,<version>", cut to fit CAP (NUL included); the length without the NUL
 size_t scpi_idn(char *buf, size_t cap) {
     const char *parts[] = {"OpenScopemeter,HDS25S,", idn_serial, ",", idn_version};
@@ -508,6 +527,14 @@ static int q_idn(const scpi_req_t *req, scpi_out_t *out) {
 static int s_cls(const scpi_req_t *req) {
     (void)req;
     err_head = err_count = 0;
+    esr = 0;
+    return SCPI_OK;
+}
+
+// Every command has finished when the next one runs, so *OPC sets its event bit at once and *OPC? answers 1
+static int s_opc(const scpi_req_t *req) {
+    (void)req;
+    esr |= SCPI_ESR_OPC;
     return SCPI_OK;
 }
 
@@ -527,33 +554,18 @@ static int q_err(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int q_mode(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    const char *m = mode_get ? mode_get() : NULL;
-    if (!m) return SCPI_ERR_EXEC;
-    scpi_out_str(out, m);
-    return SCPI_OK;
-}
-
-static int s_mode(const scpi_req_t *req) {
-    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
-    return mode_set ? mode_set(req->params) : SCPI_ERR_EXEC;
-}
-
 static const scpi_cmd_t builtins[] = {
     {"*IDN", NULL, q_idn, NULL},
     {"*CLS", s_cls, NULL, NULL},
-    {"*OPC", NULL, q_opc, NULL},
+    {"*OPC", s_opc, q_opc, NULL},
     {":SYSTem:ERRor", NULL, q_err, NULL},
     {":SYSTem:ERRor:NEXT", NULL, q_err, NULL},
-    {":MODe", s_mode, q_mode, NULL},
 };
 
 void scpi_init(const char *serial, const char *version) {
     ntables = 0;
     err_head = err_count = 0;
-    mode_get = NULL;
-    mode_set = NULL;
+    esr = 0;
     idn_serial = serial ? serial : "0";
     idn_version = version ? version : "0";
     SCPI_REGISTER(builtins);

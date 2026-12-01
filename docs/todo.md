@@ -25,13 +25,72 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
    works), the display timeout counting only keys (with OpenOSC's `SYST:DISP:TIM`), a Save hold of 854 ms (expected 300-600)
    and a 30 ms longest step, waveform CSVs and meter logging on the USB drive.
 
+## For the owner: validate (overnight run 2026-11-30)
+
+Nothing from the overnight run is on the scope: every main image since loader V11 carries the V11 loader blobs, and
+loader changes are not installed unattended. The scope still runs the image installed before the run (`*IDN?` 0.6,
+loader V10, stock-era `:MODe` dialect); it was left on its meter screen, link up. The generator was not touched.
+Commands run from Tools-Bench `hds25s/` with its venv active; `APP` is
+`../../Hardware-OpenScopemeter/build/release-check/arm/app.bin` (build it with `tools/release_check.sh` at `ed54c07` or later).
+On any failure: hold F1 at power-on (loader screen), install the previous image with `oscupdate.py`, and note it here.
+
+1. **Install (loader V11 rides along):** `python tools/oscupdate.py $APP`, then `python tools/oscm.py status` and
+   `python tools/hds.py query "*IDN?"`: `OpenScopemeter,HDS25S,...`. `python tools/oscm.py slots`: within a minute the
+   slot that did not start this boot holds V11 (`oscm.py log`: the loader manager's write). Power-cycle; `oscm.py slots`:
+   V11 started (7th field). Power-cycle again: both slots at V11.
+2. **F1 at power-on:** the loader screen, backlight and panel up (item 7 below), `V11` in a corner, Play/Pause blinking;
+   F1 again starts the image. **F2 at power-on:** boots through the other slot (`oscm.py slots`, 7th field).
+3. **C9:** right after the F2 boot (the older slot started), leave the scope 2 minutes on USB, then `oscm.py slots` and
+   `oscm.py log`: the slot that started this boot was not rewritten (only the other one may be).
+4. **C1, a stalled update:** `python tools/oscupdate.py $APP` and Ctrl-C after a few seconds of progress. On the scope the
+   power key does nothing for about 30 s, then the loader shows the update failed and the power key works again (hold it:
+   off). Power on: the image is cut, so the loader stays; rerun `oscupdate.py $APP` to finish.
+5. **Fault screen (P10):** `python tools/hds.py query ":DEBug:FAULT"`: a red box with PC, LR, CFSR, HFSR, BFAR (CFSR
+   `00010000`, an undefined instruction), then the scope powers off after about 19 s. Power on: normal boot.
+6. **OpenOSC commands on the scope** (built and host-tested only): `python -m unittest discover -s tests` passes offline;
+   then on the scope `python tools/hds.py status`, `hds.py dmm -n 5 --func DCV` (meter screen first: `hds.py query "SYST:MODE DMM"`),
+   `hds.py awg` (shows the generator; leave `OUTP` off unless Gen Out goes to CH1), `hds.py capture`, `hds.py meas`.
+   With Gen Out on CH1: `python tools/loopcheck.py` and `python tools/deepcheck.py`, both passing as before the switch
+   (decode via `DEC:RES?`/`DEC:DATA?`). A temperature toast: Measure on the thermocouple screen shows `Hi-res: 0.01, smoothed`
+   or `Normal: 0.1` with no unit in degF and degC; the type toast is `Type K`.
+7. **zoyi_gui:** `~/Downloads/ZoyiGUI.app/Contents/MacOS/zoyi_gui cu.usbmodem13403` (Show all serial ports if needed):
+   trace, timebase, V/div, trigger, run, single, stopped record, the meter view; the screenshot is `DISP:DATA?`'s BMP
+   (the app rejects a PNG); `pump N f/s` in its console.
+8. **Generator menu (one generator UI):** Settings > Generator > Shape with the output off: the output stays off (it
+   used to turn on); Frequency/Amplitude/Offset limits as on the generator screen.
+9. **Muted rows** ([muted-settings.md](muted-settings.md), each row names its test), Gen Out on CH1 (1 kHz sine 1 Vpp):
+   Invert, BW limit (`:DEBug:FPGA 2E`), forced roll (`26 1` at 20 ms/div), the gate counter (`41`-`48`), persistence,
+   grid (`:DEBug:FPGA CD 0`), AC/GND coupling.
+10. **Backlight at power-off:** hold the power key to the end of the box: the screen goes fully dark at once (`0xAD` = 0, not
+    yet seen on the scope), then off. Auto off and battery cut-out keep their lit box.
+11. **C3 (Self calibration gives back the trigger level):** trigger level 5 div above 0 V on CH1 (at 1 V/div: `hds.py set --ch 1 --scale 1 --trig-level 5`),
+    System > Self calibration, step 1 with inputs open, Back at step 2: the level is where it was (`hds.py status`).
+    **C7 (power key on the generator screen):** open the number editor on Frequency, tap the power key (0.25-1 s): the edit
+    stays open, only the screen redraws.
+12. **Idle settings:** `hds.py query "SYST:DISP:TIM?" "SYST:DISP:DIM?" "SYST:POW:TIM?"` match the menu; check that the dim
+    timer counts only keys (USB traffic alone should not keep the screen bright).
+13. **Possible-finding fixes needing the scope:** P6, `oscm.py status` `readout_timeouts` in Normal sweep with no trigger
+    for a minute (should stay 0 or count slowly, the screen keeps drawing); P1, `oscupdate.py` over USB and `--ble` both
+    still enter the loader (DMA stopped before the jump); P14, `python tools/baudtest.py` over BLE 5/5.
+
+**What the run did** (commits `c9a3f2b` to `ed54c07`, all pushed; every one passed `tools/release_check.sh` and the
+Tools-Bench hds25s tests): removed layout V1 and the migration (1a); loader V11 with C1 and C9 (1b); moved every SCPI
+command to OpenOSC's set and the host library with it (item 2); the possible findings triaged, nine fixed, a fault screen,
+host tests at -O2 with shots and loader_update in CI, dead code, AGENTS.md 467 to 264 lines (learnings in
+`docs/learnings.md`) (item 3); `res.c` for the shared-resource gates, `scope_meas.c` and `selfcal_ui.c` split out, one
+generator UI (item 4; register writes identical by `regtrace.py`); 1,016 B of RAM back and a candidate list in
+internals.md "Static RAM" (item 5); the thermocouple toasts (item 6). **Left:** one reply reader for USB and USART0 (rewrites
+both reply paths; `usb.c` has no host test, so it waits for a session with the scope); the RAM candidates marked not done;
+AGENTS.md further toward 150 lines (what is left is rules); the Tools-Bench AGENTS.md hds25s part was rewritten for the
+dialect, not shortened.
+
 ## Needs the owner at the scope
 
 1. **Meter:** DC V about +2.95 V from the second meter's diode output, then the leads swapped (screen and `hds.py dmm`
-   agree, range `20V`); a 1 kOhm resistor (about 986.7 Ohm, `RANGE?` `2kΩ`; then `:DMM:RANGE 20kOHM` and `200OHM`: OL on
+   agree, range `20V`); a 1 kOhm resistor (about 986.7 Ohm, `RANG?` `2` (2 kΩ); then `RANG 3` (20 kΩ) and `RANG 1` (200 Ω): OL on
    200 Ohm); diode and continuity with a diode and a short, and **when the buzzer sounds** (our firmware never writes the
    FPGA buzzer register `0xAB`, so a beep means U15 drives it); a capacitor of known value; mA (about 3 mA from a 6632B
-   through 1 kOhm, `--func DCA` then `:DMM:RANGE mA`): the red current band, and that AC mA reads near 0 with the leads
+   through 1 kOhm, `hds.py dmm --func DCMA`): the red current band, and that AC mA reads near 0 with the leads
    open (a 3.97 mA reading appeared once while switching).
 2. **The real screen:** colours (the palette is picked from read-back RGB565 values), legibility, trace colours, menus
    and the key scheme with the real keys: holds, arrow repeat, F4 Analyze, Auto Setup on real signals and on rolling
@@ -73,7 +132,7 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
     (0.12 mV with open leads: shorted leads would show the real zero, and a zero setting is not built); high
     resolution against a slow warm-up (does the 3 s filter show 0.01 degC changes, and does the latched junction keep
     the trend flat while the board warms). Not done: VREFINT (ch17) to correct the sensor for VDDA, a thermocouple
-    zero (shorted leads), type N/R/S/B. °F is built (Right key, `:DMM:TEMPerature:UNIT`): check its screen and the REL delta (x1.8).
+    zero (shorted leads), type N/R/S/B. °F is built (Right key, `SYST:DMM:TEMP:UNIT`): check its screen and the REL delta (x1.8).
 12. **Flash zones** (built 2026-11-30 from the manual, `internals.md` "Flash speed"; not measured; since V2 the whole image is in the fast
     area, so this checks the loaders instead: item 18): after a power cycle the
     log's `ui: scope draw N us` should be lower than before (6.5-8.8 ms in the earlier logs; item 19 has the numbers since the memset fix), and
@@ -92,7 +151,7 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
     the meter screen, DC V with a source (the 6632B at 3 V, or a battery): hold Trig/REL 1 s (the toast says `Auto hold`, the bar `AUTO HOLD` muted), connect the source: about a second
     later the reading holds with a beep and `AUTO HOLD` lights; lift the leads (OL then 0): the reading stays; connect another voltage: it
     replaces the held one after a second; a drift of a few mV (inside 10 counts) does not; Back clears Min/Max/Avg; Play (tap) lets go;
-    held again turns it off. Check `:DMM:HOLD:AUTO?` over USB and, in resistance, a resistor then the open leads. Judge whether 3 counts is steady enough on this
+    held again turns it off. Check `SYST:DMM:HOLD:MODE?` over USB and, in resistance, a resistor then the open leads. Judge whether 3 counts is steady enough on this
     meter's noise (`METER_AH_STABLE_COUNTS`) and 1 s long enough (`METER_AH_STABLE_MS`).
 17. **C1: settings in the data flash: done** (2026-11-30, on the scope; SPI clock since raised to 30 MHz, to be checked as above): JEDEC C84017 at 15 MHz, the record came across
     byte for byte (`ring=` and `internal=` equal), trims, MCU offset and unit tag unchanged, a change kept over a reboot,
@@ -102,9 +161,9 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
     15-31 ms (`dflash-etest` verify ok; its `loop=stalled` was a 15.6 ms gap, one UI frame, shorter than the 31 ms
     erase, so the loop kept running: read the verdict against `erase_us`); slow flash about 2-4x the zero-wait area
     (a word read about 19 cycles more), slot scan 10.2 ms (V1: 7.8); the V7 loader rehearsed from A' at 6.8 kB/s; stage 0
-    rewritten, N installed, slots 7/7, settings ring unchanged, trims kept, draw 6.6 ms. Left: a power cycle and F1/F2 at
-    power-on in the new layout; then delete `src/migrate/`, `layout_v1.h`'s users and the import (`plan-layout.md`
-    section 6) and tag `layout-v1-migration`.
+    rewritten, N installed, slots 7/7, settings ring unchanged, trims kept, draw 6.6 ms. The migration code was deleted
+    on 2026-11-30 (overnight run; tag `layout-v1-migration`, loader and stage 0 bytes unchanged). Left: F1/F2 at
+    power-on in the new layout (in the owner's validation list below).
 
 19. **Frame by DMA, faster draw** (built 2026-11-30, host-tested and emulated only; assumptions in `internals.md` "Frame path"):
     flash, power cycle, then `oscm.py log`: `lcd: DMA self-test ok, frames by DMA` (FAILED means the pairing or the channel is
@@ -114,10 +173,10 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
     changing (a signal and the cursors, `oscm.py status` in a loop) against the build before; (b) screenshots (`oscm.py shot`)
     during menu use and the generator's number editor, every few frames: any torn rows, stripes or old pixels mean the
     FPGA does not take register accesses between the frame's half-words, or the frame was read while drawn; the
-    escape is `-DLCD_DMA=OFF`, which restores the CPU loop; (c) `lcd: DMA transfer hung` or `transfer error` in the log
+    escape was `-DLCD_DMA=OFF` (gone since V11: a fault falls back to the CPU by itself); (c) `lcd: DMA transfer hung` or `transfer error` in the log
     after a long run means the channel stopped by itself and the CPU took over (DMA off until reboot); (d) the power-off
-    box (hold the power key 0.3 s and let go, then hold to the end) and the first frame after a screen switch. Left: the
-    same speedups for the loaders need a `LOADER_VERSION` bump and the slot rewrite (not done on purpose).
+    box (hold the power key 0.3 s and let go, then hold to the end) and the first frame after a screen switch. The
+    loaders take the fast text path from V11 (built 2026-11-30, not installed).
 
 20. **USART0 at 460800 by DMA** (built 2026-11-30, host-tested only: `uart_rx`, `uart_baud`, `uart_scpi` ctests; the same list with
     the bridge's side and recoveries is in Tools-Bench `hds25s/docs/bridge-ota.md`). In order, scope first: a. update the main image over
@@ -190,7 +249,7 @@ decode screen with a fast signal) still fits (the worst case is a 40 KB file, ho
   (`ctrfilter.c`); if the bad reads come in runs longer than a second, the filter cannot help.
 - **Measurements:** a 200 mVpp sine at 1 V/div against stock (below the period comparator's 8-count band). At the new
   lowest ranges one count is 0.4 mV, so the 8-count band is 3.2 mVpp: check frequency on a 10 mVpp signal there.
-- **Offset at 0 V input on the lower ranges** (scope, generator off, 1 kHz deep record mean / `:MEASurement:AVERage?`,
+- **Offset at 0 V input on the lower ranges** (scope, generator off, 1 kHz deep record mean / `:MEASure:CHANnel1:AVERage?`,
   2026-11-30, build 500f8be): 10 mV/div -2.8 / -2.8 mV (0.28 div), 20 mV -3.2, 50 mV -1.9 / -2.6, 100 mV -3.4 / -5.0,
   200 mV -4.5 / -6.9, 500 mV -11 / -18, 1 V +0.6 / +4.6, 2 V +3.4 / +21.7, 5 V +10 / +65 mV. Our `50` at position 0 is
   stock's emulated value at every range (`test_scope_vdiv.c`, which compares `50`/`51` at positions 0, +40, -100 and

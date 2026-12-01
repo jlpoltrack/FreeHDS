@@ -8,6 +8,11 @@
 
 static bool patched(const struct lu_blob *b, int slot) { return slot == 1 && b->patch; }
 
+// The slot never to write: the one whose loader started this boot, else (an older loader) the one stage 0 prefers
+static int kept_slot(const struct lu_flash *f, const struct slots *s) {
+    return f->booted == LU_BOOTED_A ? 0 : f->booted == LU_BOOTED_B ? 1 : s->active;
+}
+
 // Bytes [off, off + n) of the image linked for SLOT, with the patch applied when it has one
 static void blob_read(const struct lu_blob *b, int slot, uint32_t off, uint8_t *out, uint32_t n) {
     bool pat = patched(b, slot);
@@ -53,7 +58,7 @@ void lu_plan(const struct lu_flash *f, const struct lu_blob *b, struct lu_plan *
         p->status = LU_NEEDED;
         return;
     }
-    p->target = 1 - act;
+    p->target = 1 - kept_slot(f, &p->slots);  // after a rollback boot (F2) the newer, rolled-back slot (C9)
     uint32_t have = p->slots.slot[act].version;
     // Newer than what boots, or the same with the other slot gone (restores the spare)
     if (v[0] > have || (v[0] == have && !p->slots.slot[p->target].valid)) p->status = LU_NEEDED;
@@ -97,9 +102,9 @@ static bool program_page(const struct lu_flash *f, const struct lu_blob *b, int 
 
 bool lu_write(const struct lu_flash *f, const struct lu_blob *b, const struct lu_plan *p) {
     if (p->status != LU_NEEDED) return false;
-    // The one slot that doesn't boot (or A when none does): never the active one
-    int slot = p->target;
-    if (p->slots.active >= 0 && slot == p->slots.active) return false;
+    // Never the slot that started this boot (or, not knowing it, the active one); A when none boots
+    int slot = p->target, kept = kept_slot(f, &p->slots);
+    if (p->slots.active >= 0 && slot == kept) return false;
     uint32_t len = b->length[slot], base = SLOT_BASE(slot), crc = blob_crc(b, slot, len);
     if (f->arm) f->arm(slot);
     bool ok = true;

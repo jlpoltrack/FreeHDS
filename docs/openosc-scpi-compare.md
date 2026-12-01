@@ -33,6 +33,16 @@ Effort: S = under a day, M = a few days, L = a week or more (as in the sibling d
   chip, and a generator with a 8192 x 14-bit table engine. Our own FPGA design is not assumed
   ([fpga-own-design.md](re/fpga-own-design.md)).
 
+## Status after the switch (2026-11-30, overnight)
+
+OpenOSC's command set is now the firmware's only dialect (owner): stock's Owon forms (`:HORizontal`, `:CHn`, `:TRIGger:SINGle`,
+`:DATa:WAVe`, `:DMM:*`, `:FUNCtion:*`, `:CHANnel`, `:MODe`, `:RUNNing`, `:DEBug:SCReen?`) are gone and Tools-Bench speaks the
+new names. Done from the ranked list below: 1 (`AUT`; `AUTO` is the meter's, as in OpenOSC's DMM profile), 2, 3, 4, 5, 7 (the
+renames: `DEC:STAT`, `DEC:RES?`, `DEC:DATA?`, `DEC:UART:BITS|PAR|STOP`, `DEC:SPI:SCLK|BITO`; thresholds and RS-232 not), 8,
+11 in part (`SYST:DMM:HOLD:MODE MAN|AUTO`), 16 in part (`RATE`, `SOUR:VOLT`, `SYST:DMM:PACK?`, `SYST:DMM:TEMP:CJUN`) and 17.
+Ours where OpenOSC has none: [scpi.md](scpi.md). The "Dialects" paragraph and the clashes table below describe the state
+before the switch; the tables' `Ours` column was not redone row by row.
+
 ## Summary
 
 OpenOSC has **191 commands** (116 table rows) in main at `2ada125`; counted by the rule above, from `src/scpi/*.cpp` and its
@@ -295,7 +305,7 @@ One line each (all in [scpi.md](scpi.md)).
 - `:DMM:RANGE <label>`, `:DMM:HOLD:AUTO`, `:DMM:TREND:SPAN`, `:DMM:TEMPerature:RESolution`, `:DMM:TEMPerature:CJ:SOURce|FIXed|?`: meter functions OpenOSC has in the menu only.
 - `:SAVe:SHOT:LIST?`, `DATA?`, `CLEar`, `STATus?`: the Save key's PNGs in the data flash.
 - `:SYSTem:TRIM:*` (RUN, STATe?, MESSage?, ABORt, CLEar, UNIT?, RESults?): Self calibration without the front panel.
-- `:SYSTem:LOADer*`, `:SYSTem:UART:BAUD?`, `:SYSTem:MIGRate*`, `LOG?`: loader, bridge link and migration control.
+- `:SYSTem:LOADer*`, `:SYSTem:UART:BAUD?`, `LOG?`: loader and bridge link control.
 - `:KEY <n>[,<ms>]`: numbered keys beside the names.
 - `:DEBug:*`: `STATus?`, `LOG?`, `SCReen?` (PNG), `DFLASH`, `DFLASH:ETEST`, `FPGA`, `WINDow?`, `ILV`, `ILV:D0`, `ILV:CLEar`, `TEMP?`, `TEMP:OFFSet`, `BENCH?`, `LOADer:CUT`: the development and bring-up tools; OpenOSC's nearest are `SYST:STAL?`, `SYST:BOOT?` and `SYST:PERF?`.
 

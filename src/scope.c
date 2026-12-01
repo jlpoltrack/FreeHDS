@@ -4,12 +4,11 @@
 
 #include "board.h"
 #include "cal.h"
-#include "ctrfilter.h"
 #include "fpga.h"
 #include "hot.h"
 #include "ilv.h"
 #include "log.h"
-#include "screenfreq.h"
+#include "scope_priv.h"
 #include "timebase.h"
 
 #include <string.h>
@@ -56,14 +55,6 @@ static const uint16_t fb_pos_ch1[RANGE_COUNT] = {0x3AAF, 0x3AA5, 0x3A79, 0x3A43,
 #define FB_IL (-9)
 #define FB_D0 0x12U
 
-struct chan {
-    uint8_t range;
-    int16_t pos;      // counts, 25 per division
-    int32_t trig_uv;  // trigger level at the BNC in microvolts, as stock keeps it (2.80 mV at 10 mV/div)
-    bool on;
-    uint16_t probe;   // 1, 10, 100, 1000: scales only what is shown and replied
-    int32_t trig_ac_uv;  // level for AC trigger coupling, at the BNC: relative to the signal, not the position
-};
 // Stock's saved settings on this unit: CH1 1 V DC, trigger 480 mV rising auto (AC level 0); CH2 off at 100 mV, -2 div
 // (the probes are ours: 10X)
 static struct chan ch1 = {6, 0, 480000, true, SCOPE_PROBE_DEFAULT, 0}, ch2 = {3, -50, 0, false, SCOPE_PROBE_DEFAULT, 0};
@@ -74,12 +65,6 @@ static struct {
     enum scope_sweep sweep;
 } trig = {1, false, false, SCOPE_SWEEP_AUTO};
 
-// Acquisition setup (fpga-registers.md, "Full acquisition setup"); 8K record
-struct acq {
-    uint32_t div, start, step, count, pre, post, len;
-    int32_t shift;  // regs 0x22/0x23
-    uint16_t mul, interp, comp, roll;
-};
 // The pass stock makes before its settings are loaded (swd-boot.log lines 22-53): fixed numbers
 static const struct acq boot_defaults = {250, 0xFA0, 1, 300, 0xFC0, 0xFC0, 8000, -23, 1, 0, 0x96, 0};
 
@@ -122,7 +107,11 @@ static int roll_reg = -1;  // last reg 0x26, -1 before the first setup
 static uint16_t layers;  // last reg 0x03
 static struct scope_info info;
 
+#ifdef __arm__
+#define TRACE_LEN 1U  // on the scope, a word: the boot check runs on the host (scope_boot_check.py), RAM item 5
+#else
 #define TRACE_LEN 256U  // the boot setup is 220 writes (scope_boot_check.py)
+#endif
 static volatile uint32_t trace[TRACE_LEN];
 static uint32_t trace_n;
 
@@ -594,8 +583,6 @@ bool scope_set_range_ch(int ch, int r) {
 
 bool scope_set_range(int r) { return scope_set_range_ch(1, r); }
 
-void scope_vdiv_step(int dir) { scope_set_range(ch1.range + dir); }
-
 // Stock's :CH2:DISPlay ON/OFF (emulated, sweep-channel.txt): front end for the new channel set, then a full
 // setup. OFF also rewrites B2-B7 for one channel, which stock leaves at the two-channel values.
 bool scope_set_display(int ch, bool on) {
@@ -780,150 +767,6 @@ void scope_trigger(struct scope_trigger *t) {
     t->ac = trig.ac;
 }
 
-#define SCR_FREQ_LAST_TB 8U  // 2 us/div: the screen holds a measurable period only up to about 3 MHz there
-static double screen_hz(int ch, int max, int min);
-
-// The period counter's (periods, span): the reads of the last second at these settings, and enough of them (3) to
-// take the group that agrees (ctrfilter.h). The pair flickers at fast timebases; a few ms apart the reads differ.
-#define CTR_AGE_MS 1000U
-#define CTR_MIN_READS 3U
-#define CTR_GAP_MS 2U
-static struct {
-    int16_t per[CTR_HIST], span[CTR_HIST];
-    uint32_t at[CTR_HIST], key;
-    unsigned n;
-} ctr[2];
-
-static HOT void ctr_push(int k, uint32_t now, int16_t per, int16_t span) {
-    if (ctr[k].n == CTR_HIST) {
-        for (unsigned i = 1; i < CTR_HIST; i++) {
-            ctr[k].per[i - 1] = ctr[k].per[i];
-            ctr[k].span[i - 1] = ctr[k].span[i];
-            ctr[k].at[i - 1] = ctr[k].at[i];
-        }
-        ctr[k].n--;
-    }
-    unsigned i = ctr[k].n++;
-    ctr[k].per[i] = per;
-    ctr[k].span[i] = span;
-    ctr[k].at[i] = now;
-}
-
-static HOT void ctr_read(int k, const struct chan *c, int16_t *per, int16_t *span, uint8_t *reads, uint8_t *group) {
-    uint32_t now = board_millis();
-    uint32_t key = tb_applied | (uint32_t)c->range << 8 | (uint32_t)running << 16 | (uint32_t)two() << 17;
-    unsigned keep = 0;  // forget what is old, or taken at other settings
-    for (unsigned i = 0; i < ctr[k].n; i++) {
-        if (ctr[k].key == key && now - ctr[k].at[i] <= CTR_AGE_MS) {
-            ctr[k].per[keep] = ctr[k].per[i];
-            ctr[k].span[keep] = ctr[k].span[i];
-            ctr[k].at[keep++] = ctr[k].at[i];
-        }
-    }
-    ctr[k].n = keep;
-    ctr[k].key = key;
-    for (;;) {
-        ctr_push(k, now, (int16_t)fpga_read((uint8_t)(0xD4 + k)), (int16_t)fpga_read((uint8_t)(0xDE + k)));
-        if (ctr[k].n >= CTR_MIN_READS) break;
-        wait_ms(CTR_GAP_MS);
-        now = board_millis();
-    }
-    unsigned g = 0, best = ctr_pick(ctr[k].per, ctr[k].span, ctr[k].n, &g);
-    *per = ctr[k].per[best];
-    *span = ctr[k].span[best];
-    *reads = (uint8_t)ctr[k].n;
-    *group = (uint8_t)g;
-}
-
-// Reads only; stock reads the same registers for :MEASurement (0803885C), the scaling is oscfmt.c's
-HOT void scope_measure(int ch, struct scope_meas *m) {
-    const struct chan *c = chan_of(ch);
-    int k = ch == 2 ? 1 : 0;
-    struct acq a;
-    acq_of(tb_applied, 0, &a);
-    m->on = c->on;
-    m->max = (int16_t)fpga_read((uint8_t)(0x62 + 3 * k));
-    m->min = (int16_t)fpga_read((uint8_t)(0x63 + 3 * k));
-    m->vamp = fpga_read((uint8_t)(0xB0 + k));
-    m->avg_sum = (int32_t)rd32((uint8_t)(0x68 + 2 * k));
-    m->rms_sum = (int32_t)rd32((uint8_t)(0xF4 + 2 * k));
-    ctr_read(k, c, &m->periods, &m->span, &m->ctr_reads, &m->ctr_group);
-    uint8_t w = ch == 2 ? 0xE9 : 0xE0;  // sum, count pairs: PWID, NWID, RTime, FTime
-    m->pw_sum = (int16_t)fpga_read(w);
-    m->pw_n = (int16_t)fpga_read((uint8_t)(w + 1));
-    m->nw_sum = (int16_t)fpga_read((uint8_t)(w + 2));
-    m->nw_n = (int16_t)fpga_read((uint8_t)(w + 3));
-    m->rt_sum = (int16_t)fpga_read((uint8_t)(w + 4));
-    m->rt_n = (int16_t)fpga_read((uint8_t)(w + 5));
-    m->ft_sum = (int16_t)fpga_read((uint8_t)(w + 6));
-    m->ft_n = (int16_t)fpga_read((uint8_t)(w + 7));
-    m->pos = c->pos;
-    m->mv = ranges[c->range].mv * c->probe;
-    // The FPGA's span counts interpolated samples at 100 ns/div and faster: 20 ns showed 40 MHz as 8 (2026-11-30)
-    m->rate_hz = 125e6 * a.mul / a.div * (a.step == 1 ? a.interp : 1U);
-    m->values = (uint16_t)a.count;
-    m->scr_hz = tb_applied <= SCR_FREQ_LAST_TB && !a.roll ? screen_hz(ch, m->max, m->min) : 0;
-}
-
-// Stock's readout handshake (fpga-registers.md, "Screen points"); its writes bypass the trace, which keeps setups
-static HOT bool readout_begin(int ch, uint8_t *src) {
-    *src = ch == 2 ? 0x4C : 0x4B;
-    fpga_write(0x3A, 1);
-    if (!running) fpga_write(0x11, 1);  // stopped: the FPGA resamples the stored record
-    uint32_t t0 = board_millis();
-    bool ready;
-    while (!(ready = fpga_read(0x3B) == 1) && board_millis() - t0 < SCOPE_READOUT_TIMEOUT_MS) {
-        board_watchdog_feed();
-    }
-    info.readout_wait_ms = board_millis() - t0;
-    if (!ready) {
-        fpga_write(0x4D, 1);
-        info.readout_timeouts++;
-        log_printf("readout CH%d: 3B not 1 after %lu ms", ch, info.readout_wait_ms);
-        return false;
-    }
-    (void)fpga_read(*src);  // stock discards the first value
-    return true;
-}
-
-// At 100 ns/div and faster the FPGA gives 300 values, one per column, and the other 300 reads repeat them
-// (2026-11-30): sent as (v, v) pairs the reply covers the screen once, as at every other timebase.
-HOT int scope_read_screen(int ch, int8_t *dst, unsigned n) {
-    uint8_t src;
-    if (!readout_begin(ch, &src)) return -1;
-    struct acq a;
-    acq_of(tb_applied, 0, &a);
-    if (a.count < SCOPE_SCREEN_POINTS) {
-        for (unsigned i = 0; i < n / 2; i++) dst[2 * i] = dst[2 * i + 1] = (int8_t)(uint8_t)fpga_read(src);
-    } else {
-        for (unsigned i = 0; i < n; i++) dst[i] = (int8_t)(uint8_t)fpga_read(src);
-    }
-    fpga_write(0x4D, 1);
-    info.readouts++;
-    return (int)n;
-}
-
-// The signal's frequency from the period the screen shows, 0 if it shows no period (screenfreq.h). Streams the
-// readout, so it needs no buffer.
-static HOT double screen_hz(int ch, int max, int min) {
-    struct sf f;
-    sf_init(&f, max, min);
-    uint8_t src;
-    if (!f.ok || !readout_begin(ch, &src)) return 0;
-    struct acq a;
-    acq_of(tb_applied, 0, &a);
-    bool single = a.count < SCOPE_SCREEN_POINTS;
-    for (unsigned c = 0; c < SCOPE_SCREEN_POINTS / 2; c++) {
-        int v = (int8_t)(uint8_t)fpga_read(src);
-        if (!single) v = (v + (int8_t)(uint8_t)fpga_read(src)) / 2;
-        sf_push(&f, v);
-    }
-    fpga_write(0x4D, 1);
-    float cols;
-    if (!sf_period(&f, single ? SF_MIN_COLS : SF_MIN_COLS_PAIRS, &cols)) return 0;
-    return 1e12 / ((double)cols * (double)timebase_col_ps(tb_applied));
-}
-
 void scope_info(struct scope_info *s) {
     *s = info;
     s->timebase = (uint8_t)tb;
@@ -1053,3 +896,15 @@ bool scope_hoff_step(int32_t columns) {
     scope_set_hoff((int32_t)hclamp((int64_t)hoff + columns));
     return hoff != before;
 }
+
+// ---- for scope_meas.c (scope_priv.h) ----
+
+const struct chan *scope_priv_chan(int ch) { return chan_of(ch); }
+bool scope_priv_running(void) { return running; }
+bool scope_priv_two(void) { return two(); }
+unsigned scope_priv_tb(void) { return tb_applied; }
+void scope_priv_acq(struct acq *a) { acq_of(tb_applied, 0, a); }
+uint16_t scope_priv_range_mv(int r) { return ranges[r].mv; }
+struct scope_info *scope_priv_info(void) { return &info; }
+void scope_priv_wait_ms(uint32_t ms) { wait_ms(ms); }
+uint32_t scope_priv_rd32(uint8_t reg) { return rd32(reg); }

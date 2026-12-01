@@ -37,7 +37,7 @@ static const struct {
     [UI_GEN_ROW_SYM] = {0, 100, 0, 3, "%", false},
 };
 
-static int32_t value_of(uint8_t row) {
+int32_t gen_ui_value(uint8_t row) {
     switch (row) {
     case UI_GEN_ROW_FREQ: return (int32_t)(gen_freq() + 0.5);
     case UI_GEN_ROW_AMP: return (int32_t)gen_amplitude_mv();
@@ -48,7 +48,7 @@ static int32_t value_of(uint8_t row) {
     }
 }
 
-static void apply(uint8_t row, int32_t v) {
+void gen_ui_apply(uint8_t row, int32_t v) {
     switch (row) {
     case UI_GEN_ROW_FREQ: gen_set_freq(gen_freq_clamp((double)v)); break;
     case UI_GEN_ROW_AMP: gen_set_amplitude(v); break;
@@ -103,15 +103,14 @@ static void output_toggle(uint32_t now) {
     toast("Output ", gen_is_on() ? "ON" : "OFF", now);
 }
 
-static void shape_step(int dir) {
-    int s = ((int)gen_shape_now() + dir + 4) % 4;
-    gen_load((enum gen_shape)s, gen_is_on());  // the output stays as it was (gen_shape would switch it on)
-}
+void gen_ui_shape(enum gen_shape s) { gen_load(s, gen_is_on()); }  // the output stays as it was, as SOUR:FUNC
+
+static void shape_step(int dir) { gen_ui_shape((enum gen_shape)(((int)gen_shape_now() + dir + 4) % 4)); }
 
 static void begin_edit(uint8_t row) {
     if (row >= sizeof nums / sizeof nums[0] || !nums[row].unit) return;
     if (gen_levels_fixed() && (row == UI_GEN_ROW_AMP || row == UI_GEN_ROW_OFFSET)) return;
-    ui_numedit_begin(&edit, value_of(row), nums[row].min, nums[row].max, nums[row].decimals, nums[row].digits,
+    ui_numedit_begin(&edit, gen_ui_value(row), nums[row].min, nums[row].max, nums[row].decimals, nums[row].digits,
                      nums[row].unit);
     if (nums[row].grid) ui_numedit_grid(&edit);
     editing = true;
@@ -130,8 +129,8 @@ static void edit_key(int key, uint32_t now) {
     uint8_t row = row_at(sel);
     int r = ui_numedit_key(&edit, key);
     if (r == UI_EDIT_CHANGED || r == UI_EDIT_CANCEL) {
-        apply(row, edit.value);
-        edit.value = value_of(row);
+        gen_ui_apply(row, edit.value);
+        edit.value = gen_ui_value(row);
     }
     if (r == UI_EDIT_DONE || r == UI_EDIT_CANCEL) editing = false;
     if (r == UI_EDIT_NONE && (key == KEY_PLAY || key == KEY_AUTO)) output_toggle(now);

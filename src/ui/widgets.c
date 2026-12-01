@@ -142,11 +142,6 @@ void ui_channel_readout(int x, int y, int w, int ch, bool on, const char *vdiv, 
     gfx_clip_set(old);
 }
 
-void ui_readout(int x, int y, int w, const char *label, const char *value, uint8_t colour) {
-    gfx_text_box(x, y, w, 10, label, &font_small, UI_MUTED, GFX_LEFT);
-    gfx_text_box(x, y + 10, w, 13, value, &font_medium, colour ? colour : UI_TEXT, GFX_LEFT);
-}
-
 void ui_readout_row(int x, int y, int w, const char *label, const char *value, uint8_t colour) {
     int lw = gfx_text_width(label, &font_small);
     gfx_text_box(x, y, w, 12, label, &font_small, UI_MUTED, GFX_LEFT);
@@ -316,8 +311,6 @@ void ui_msgbox(const char *title, const char *text, uint8_t accent) {
         p++;
     }
 }
-
-void ui_toast(const char *text, uint8_t colour) { ui_toast_at(text, colour, UI_FOOT_Y - 18 - 6); }
 
 void ui_toast_at(const char *text, uint8_t colour, int y) {
     int w = gfx_text_width(text, &font_medium) + 16, h = 18;

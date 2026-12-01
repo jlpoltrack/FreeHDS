@@ -19,13 +19,11 @@ bool modes_run_led(void);                // the Play/Pause light is lit (only wh
 bool modes_set(enum app_mode m, uint32_t now);  // false if M is not a mode
 enum app_mode modes_current(void);
 const char *modes_name(enum app_mode m);  // "OSC", "DMM", "AG"
-uint32_t modes_frames(void);              // LCD frames sent, all screens
 void modes_toast(const char *text, uint32_t now);  // on the screen shown
 
 // :RUNNing outside the scope: recorded and applied on return (the acquisition stays stopped meanwhile)
 void modes_scope_run(bool run);
-bool modes_scope_running(void);
 
-void modes_scpi_register(void);  // :MODe hooks, :RUNNing, and the decode gate
+void modes_scpi_register(void);  // the decode gate (no commands of its own)
 
 #endif

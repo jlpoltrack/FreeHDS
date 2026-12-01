@@ -18,6 +18,8 @@ static void wr32(uint8_t *p, uint32_t v) {
 
 static uint32_t rec_size(uint32_t len) { return SLOG_HEADER + ((len + 3U) & ~3U) + 4U; }
 
+static bool erase_ahead = true;  // false during slog_write
+
 static uint32_t units_of(const struct slog_flash *f) { return f->units ? f->units : 2U; }
 
 static uint32_t unit_addr(const struct slog_flash *f, uint32_t u) { return f->addr + u * f->page; }
@@ -264,7 +266,7 @@ static enum slog_result ring_write(const struct slog_flash *f, const struct scan
         }
     }
     if (!f->program(unit_addr(f, u) + off, rec, size)) return SLOG_FAILED;
-    if (f->erase_start && f->page - (off + size) < REC_MAX) {  // the next write may change unit: have that one ready
+    if (f->erase_start && erase_ahead && f->page - (off + size) < REC_MAX) {  // the next write may change unit: have it ready
         uint32_t nx = (u + 1U) % n;
         if (!region_erased(f, nx, 0)) f->erase_start(unit_addr(f, nx));  // a failure shows at the next write
     }
@@ -298,12 +300,20 @@ enum slog_result slog_try_write(const struct slog_flash *f, uint16_t version, co
     return plan_write(f, &s, version, data, len);
 }
 
+// The waited write is the power-off flush: no erase ahead, which the power going would cut (review P9); the next
+// write erases the unit when it gets there
 bool slog_write(const struct slog_flash *f, uint16_t version, const void *data, uint16_t len) {
+    erase_ahead = false;
+    bool ok = false;
     for (int i = 0; i < 8; i++) {  // an erase started by one pass is waited for before the next
         enum slog_result r = slog_try_write(f, version, data, len);
-        if (r != SLOG_BUSY) return r == SLOG_OK;
+        if (r != SLOG_BUSY) {
+            ok = r == SLOG_OK;
+            break;
+        }
         while (f->busy && f->busy()) {
         }
     }
-    return false;
+    erase_ahead = true;
+    return ok;
 }

@@ -63,7 +63,7 @@ static bool fake_program(uint32_t addr, const void *data, size_t n) {
 static void fake_arm(int slot) { armed = slot; }
 static void fake_feed(void) { feeds++; }
 
-static const struct lu_flash fl = {mem, fake_erase, fake_program, fake_arm, fake_feed};
+static const struct lu_flash fl = {mem, fake_erase, fake_program, fake_arm, fake_feed, LU_BOOTED_UNKNOWN};
 static struct lu_blob blob;
 
 // Slot B's link as a patch on slot A's (the format of loader_update.h), a run at most 255 bytes
@@ -289,11 +289,64 @@ static void power_cuts(const struct scenario *c, uint32_t len, long stride) {
     }
 }
 
+// Review C9: after a rollback boot (F2) through the older slot, the slot that started this boot is never written: the
+// next loader goes over the newer, rolled-back one. Without the loader's word (an older loader) nothing changes.
+static void rollback(void) {
+    uint32_t len = 5000;
+    struct lu_flash from_a = fl, from_b = fl;
+    from_a.booted = LU_BOOTED_A;
+    from_b.booted = LU_BOOTED_B;
+    struct lu_plan p;
+    // A 9 good, B 10 bad, started through A: the same loader 10 again changes nothing
+    setup(9, 10, len);
+    make_blob(len, 10);
+    memcpy(before, mem, sizeof mem);
+    lu_plan(&from_a, &blob, &p);
+    CHECK(p.status == LU_CURRENT);
+    CHECK(!lu_write(&from_a, &blob, &p) && memcmp(mem, before, sizeof mem) == 0);
+    // loader 11 goes over B, the bad one, and A stays
+    make_blob(len, 11);
+    lu_plan(&from_a, &blob, &p);
+    CHECK(p.status == LU_NEEDED && p.target == 1);
+    CHECK(lu_write(&from_a, &blob, &p) && others_untouched(1));
+    struct slots s;
+    slots_scan(mem, &s);
+    CHECK(s.slot[0].valid && s.slot[0].version == 9 && s.slot[1].valid && s.slot[1].version == 11 && s.active == 1);
+    lu_plan(&from_a, &blob, &p);
+    CHECK(p.status == LU_CURRENT);
+    // the same with the slots the other way round: B 9 good, A 10 bad, started through B
+    setup(10, 9, len);
+    make_blob(len, 11);
+    memcpy(before, mem, sizeof mem);
+    lu_plan(&from_b, &blob, &p);
+    CHECK(p.status == LU_NEEDED && p.target == 0);
+    CHECK(lu_write(&from_b, &blob, &p) && others_untouched(0));
+    // a plan that names the slot that started this boot is refused, even when it is not the active one
+    setup(9, 10, len);
+    make_blob(len, 11);
+    memcpy(before, mem, sizeof mem);
+    lu_plan(&from_a, &blob, &p);
+    p.target = 0;
+    CHECK(!lu_write(&from_a, &blob, &p) && memcmp(mem, before, sizeof mem) == 0);
+    // the normal boot through the newer slot: as without the word (the older slot stays the spare)
+    setup(9, 10, len);
+    make_blob(len, 10);
+    lu_plan(&from_b, &blob, &p);
+    CHECK(p.status == LU_CURRENT);
+    make_blob(len, 11);
+    lu_plan(&from_b, &blob, &p);
+    CHECK(p.status == LU_NEEDED && p.target == 0);
+    // an older loader passes no word: today's rule, the slot that is not active
+    lu_plan(&fl, &blob, &p);
+    CHECK(fl.booted == LU_BOOTED_UNKNOWN && p.status == LU_NEEDED && p.target == 0);
+}
+
 int main(void) {
     for (int pass = 0; pass < 2; pass++) {  // slot B's image as it is, then rebuilt from the patch
         patched_mode = pass;
         plain();
         refusals();
+        rollback();
         for (unsigned i = 0; i < sizeof scenarios / sizeof scenarios[0]; i++) {
             if (scenarios[i].target < 0) continue;
             power_cuts(&scenarios[i], 2600, 1);     // two pages, a partial last one: every step

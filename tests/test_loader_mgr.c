@@ -81,7 +81,7 @@ int main(void) {
     // Boot at version 4 with a version 5 loader in the image: the write waits for the boot delay and the quiet moment
     state(4, 0);
     CHECK(loader_mgr_ready());
-    slots_query("A,4,0,5,NEEDED,NONE");
+    slots_query("A,4,0,5,NEEDED,NONE,?");
     loader_mgr_poll(1000, true, 4000, false);
     loader_mgr_poll(6000, false, 4000, false);  // not quiet: a key is down
     CHECK(writes == 0 && toasts == 0);
@@ -92,7 +92,7 @@ int main(void) {
     loader_mgr_poll(6300, true, 4000, false);
     CHECK(writes > 0 && violations == 0 && armed == -1);
     CHECK(strcmp(toast_text, "Loader updated") == 0);
-    slots_query("B,4,5,5,CURRENT,DONE");
+    slots_query("B,4,5,5,CURRENT,DONE,?");
     uint8_t want_b[3000];  // slot B was rebuilt from A's image and the patch: it must be B's link exactly
     FILE *fb = fopen(FAKE_B_BIN, "rb");
     CHECK(fb && fread(want_b, 1, sizeof want_b, fb) == sizeof want_b);
@@ -106,14 +106,14 @@ int main(void) {
     state(4, 0);
     settle(6000, 3600, false);
     CHECK(writes == 0);
-    slots_query("A,4,0,5,NEEDED,BATTERY");
+    slots_query("A,4,0,5,NEEDED,BATTERY,?");
     run(":SYSTem:LOADer:UPDate");
     settle(30000, 3600, false);
     CHECK(writes == 0);
     run(":SYSTem:LOADer:UPDate");
     settle(40000, 3600, true);  // USB configured
     CHECK(writes > 0);
-    slots_query("B,4,5,5,CURRENT,DONE");
+    slots_query("B,4,5,5,CURRENT,DONE,?");
     state(4, 0);
     run(":SYSTem:LOADer:UPDate");
     settle(2000, -1, false);  // no cell reading yet, no USB: waits
@@ -133,13 +133,13 @@ int main(void) {
     CHECK(loader_mgr_ready());
     settle(6000, 4000, true);
     CHECK(writes > 0);
-    slots_query("A,5,5,5,CURRENT,DONE");
+    slots_query("A,5,5,5,CURRENT,DONE,?");
 
     // Neither slot boots: A, then the spare B, in one go
     state(0, 0);
     CHECK(!loader_mgr_ready());
     settle(6000, 4000, true);
-    slots_query("A,5,5,5,CURRENT,DONE");
+    slots_query("A,5,5,5,CURRENT,DONE,?");
 
     // :DEBug:LOADer:CUT n: the write stops after n flash operations; the old loader still boots; the next run completes
     for (int n = 1; n <= 5; n++) {  // six operations: header erase, two pages (erase, program each), header
@@ -149,14 +149,14 @@ int main(void) {
         run(cmd);
         settle(6000, 4000, true);
         CHECK(armed == -1 && violations == 0);
-        slots_query("A,4,0,5,NEEDED,CUT");
+        slots_query("A,4,0,5,NEEDED,CUT,?");
         CHECK(strcmp(toast_text, "Loader update failed") == 0);
         struct slots s;
         slots_scan(mem, &s);
         CHECK(s.active == 0 && !s.slot[1].valid);
         run(":SYSTem:LOADer:UPDate");  // the cut was for one write only
         settle(40000, 4000, true);
-        slots_query("B,4,5,5,CURRENT,DONE");
+        slots_query("B,4,5,5,CURRENT,DONE,?");
     }
     run(":DEBug:LOADer:CUT 101");
     run(":SYST:ERR?");
@@ -164,6 +164,29 @@ int main(void) {
     run(":DEBug:LOADer:CUT");
     run(":SYST:ERR?");
     CHECK(reply[0] == '-');
+
+    // Review C9 through the mailbox: A 4 good, B 5 bad, the scope started through A (F2): loader 5 is current, the
+    // carried loader goes nowhere, and the bad B is never taken for the spare to keep
+    state(4, 5);
+    loader_mgr_mailbox(MAILBOX_FROM_A, ~MAILBOX_FROM_A);
+    slots_query("B,4,5,5,CURRENT,NONE,A");
+    settle(6000, 4000, true);
+    CHECK(writes == 0);
+    state(4, 5);
+    loader_mgr_mailbox(MAILBOX_FROM_B, ~MAILBOX_FROM_B);
+    slots_query("B,4,5,5,CURRENT,NONE,B");
+    state(4, 5);
+    loader_mgr_mailbox(MAILBOX_FROM_A, MAILBOX_FROM_A);  // no complement: not a word from the loader
+    slots_query("B,4,5,5,CURRENT,NONE,?");
+    state(4, 5);
+    loader_mgr_mailbox(MAILBOX_LOADER, ~MAILBOX_LOADER);  // another word
+    slots_query("B,4,5,5,CURRENT,NONE,?");
+    // A empty, B 4, started through B: loader 5 goes to A as before
+    state(0, 4);
+    loader_mgr_mailbox(MAILBOX_FROM_B, ~MAILBOX_FROM_B);
+    slots_query("B,0,4,5,NEEDED,NONE,B");
+    settle(6000, 4000, true);
+    slots_query("A,5,4,5,CURRENT,DONE,B");
 
     printf("%s\n", fails ? "loader_mgr: FAILED" : "loader_mgr: OK");
     return fails != 0;

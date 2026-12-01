@@ -8,13 +8,13 @@
   write-app BIN:          erase the app range and write OpenScopemeter's install.bin (stage 0, loader slots A and B,
                           main image, commit record), verify it, reset. Anything else is refused.
   write-stage0 BIN:       erase and program only the stage 0 page (0x0800C800-0x0800CFFF) from build/stage0.bin (or a
-                          page image), body first and the stack word last, verify it, reset: the way back when the
-                          migration image's rewrite of stage 0 was cut (docs/install-recovery.md section 7).
+                          page image), body first and the stack word last, verify it, reset: the only way to change
+                          stage 0 (the migration image that rewrote it once is gone, tag layout-v1-migration).
   hold-power:             with the power key held, halt the MCU and drive PA1 (power hold) high.
 
 Refuses any page outside 0x0800C800-0x0807CFFF: the Owon bootloader and the per-unit pages
 (0x0807D000-0x0807FFFF) are never written (docs/plan-open-firmware.md). Layout V2 (src/layout.h): write-app takes
-only a V2 install.bin; the V1 constants stay (V1_*) for what must recognise an old image.
+only a V2 install.bin; the V1 constants (V1_*) stay only so an install.bin of the first layout is refused by name.
 """
 import argparse
 import hashlib
@@ -46,7 +46,7 @@ FLASH_END = APP_END
 STAGE0_TAG_OFF = 0x7F0
 STAGE0_TAG_MAGIC = 0x4F535330
 STAGE0_VERSION = 2
-# The frozen first layout, to tell an old install.bin from a new one (src/layout_v1.h; check_layout.py compares)
+# The first layout, frozen here only to refuse an old install.bin by name (src/layout_v1.h is gone: tag layout-v1-migration)
 V1_STAGE0_BASE = 0x0800C800
 V1_SLOT_SIZE = 0xC000
 V1_SLOT_A_BASE = 0x0800D000
@@ -194,11 +194,12 @@ def program_app(args, data: bytes) -> int:
     # Erase the app pages in groups and program in chunks, feeding the watchdog in between. A core-only
     # reset (vectreset) clears firmware interrupts (an IRQ into erased flash hung the flash algorithm,
     # 2026-11-29) but leaves GPIO alone, and PA1 is driven high anyway so the board stays powered.
-    first, last = (APP_START - FLASH) // PAGE, (APP_END - FLASH) // PAGE - 1
     lines = [SESSION.format(speed=args.speed), "hold_power", "reset halt", "hold_power", "reg primask 1",
              "flash probe 0"]
-    for s in range(first, last + 1, 16):
-        lines.append(f"feed; flash erase_sector 0 {s} {min(s + 15, last)}")
+    # By address, not OpenOCD's sector numbers (right only while it reports 2 KB sectors, review P11): without
+    # "pad", a range that does not start and end on its sectors is refused, never widened into the per-unit pages
+    for a in range(APP_START, APP_END, 16 * PAGE):
+        lines.append(f"feed; flash erase_address {a:#x} {min(16 * PAGE, APP_END - a):#x}")
     for off in range(0, len(data), CHUNK):
         part = OUT / f"app_{off:06x}.bin"
         part.write_bytes(data[off:off + CHUNK])
@@ -262,8 +263,8 @@ def check_install(data: bytes) -> list[str]:
     if len(data) != COMMIT_PAGE + 16 - STAGE0_BASE:
         return [f"{len(data)} bytes; an install image is {COMMIT_PAGE + 16 - STAGE0_BASE} (stage 0 up to the commit record)"]
     if _is_v1_install(data):
-        return ["an install image of the first layout (V1): a new unit needs the V2 build, an unmigrated unit "
-                "the migration image (docs/install-recovery.md section 7)"]
+        return ["an install image of the first layout (V1), no longer supported: build the current install.bin "
+                "(layout V2; docs/install-recovery.md section 7)"]
     why += [f"stage 0: {w}" for w in check_stage0(data[:STAGE0_SIZE].rstrip(b"\xff") or data[:8])]
     versions = []
     for name, base in (("A", SLOT_A_BASE), ("B", SLOT_B_BASE)):

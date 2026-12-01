@@ -539,6 +539,57 @@ static void test_layout_and_rehearsal(void) {
     free(v1);
 }
 
+// Review C1: a job that stops getting lines ends as failed after UPDATE_STALL_MS, so the power key works again; any
+// update line restarts the clock, and an idle or finished loader is never failed by it.
+static void test_stall(void) {
+    size_t n = 5000;
+    uint8_t *img = make_image(n);
+    uint32_t t = 1000U;
+    update_poll(t);
+    CHECK(!update_receiving());
+    begin(img, n);
+    update_poll(t);
+    CHECK(update_receiving());
+    t += UPDATE_STALL_MS - 1U;
+    update_poll(t);
+    CHECK(update_receiving());                               // just short of the limit
+    CHECK(replies(data_line(img, 0, 112, true), "112"));     // a line: the clock starts again
+    update_poll(t);                                          // the loop's next pass
+    t += UPDATE_STALL_MS - 1U;
+    update_poll(t);
+    CHECK(update_receiving());
+    CHECK(replies(":LOADer:STATus?", "RECEIVING,112,5000,\"receiving\""));  // a status query is not progress
+    t += 1U;
+    update_poll(t);
+    CHECK(!update_receiving());
+    CHECK(replies(":LOADer:STATus?", "FAILED,112,5000,\"no data for 30 s\""));
+    CHECK(replies(data_line(img, 112, 112, true), "error"));  // the job is over: BEGin again
+    while (scpi_error_pop()) {
+    }
+    t += 10U * UPDATE_STALL_MS;
+    update_poll(t);
+    CHECK(replies(":LOADer:STATus?", "FAILED,112,5000,\"no data for 30 s\""));
+    begin(img, n);  // the clock starts at BEGin, wherever it stood
+    t += 5U;
+    update_poll(t);
+    t += UPDATE_STALL_MS - 1U;
+    update_poll(t);
+    CHECK(update_receiving());
+    for (uint32_t off = 0; off < n; off += 112) {
+        uint32_t k = n - off < 112 ? (uint32_t)(n - off) : 112U;
+        char want[12];
+        snprintf(want, sizeof want, "%u", (unsigned)(off + k));
+        CHECK(replies(data_line(img, off, k, true), want));
+        update_poll(t);
+        update_poll(t += 20000U);  // 20 s between lines: slow, but never 30 s without one
+        CHECK(update_receiving());
+    }
+    CHECK(replies(":LOADer:END?", "OK") && committed(img, n));
+    update_poll(t += 10U * UPDATE_STALL_MS);
+    CHECK(replies(":LOADer:STATus?", "DONE,5000,5000,\"image committed\""));  // DONE stays DONE
+    free(img);
+}
+
 int main(void) {
     memset(mem, 0xFF, sizeof mem);
     scpi_init("SER", "loader test");
@@ -556,6 +607,7 @@ int main(void) {
     test_put_no_erase();
     test_window();
     test_layout_and_rehearsal();
+    test_stall();
     printf("%s\n", fails ? "update: FAILED" : "update: OK");
     return fails != 0;
 }

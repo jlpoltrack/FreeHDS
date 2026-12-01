@@ -61,24 +61,23 @@ def connect():
 
 
 def deep(s, ch: int) -> np.ndarray:
-    return np.frombuffer(s.query_block(f":DATa:WAVe:DEPMem:CH{ch}?"), dtype=np.int8).astype(float)
+    return s.counts(ch)[1].astype(float)  # WAV:DATA? as counts (codes past +-119 clip)
 
 
 def zero_means(s, label: str):
     """Mean and peak-peak of an 8000-sample record per range and channel at position 0 and 10 ms/div, as the zero step
     sees them. The inputs must be open or grounded and the generator off."""
-    keep = {q: s.query(q) for q in (":CH1:SCALe?", ":CH2:SCALe?", ":CH2:DISPlay?", ":HORizontal:SCALe?", ":CH1:OFFSet?",
-                                    ":CH2:OFFSet?")}
+    keep = {q: s.query(q) for q in ("CHAN1:SCAL?", "CHAN2:SCAL?", "CHAN2:DISP?", "TIM:SCAL?", "CHAN1:OFFS?", "CHAN2:OFFS?")}
     print("found:", keep)
-    s.write(":CH2:DISPlay ON")
-    s.write(":HORizontal:SCALe 10ms")
-    s.write(":CH1:OFFSet 0")
-    s.write(":CH2:OFFSet 0")
+    s.write("CHAN2:DISP 1")
+    s.write("TIM:SCAL 10ms")
+    s.write("CHAN1:OFFS 0")
+    s.write("CHAN2:OFFS 0")
     rows = []
     try:
         for i, name in enumerate(RANGES):
-            s.write(f":CH1:SCALe {name}")
-            s.write(f":CH2:SCALe {name}")
+            s.write(f"CHAN1:SCAL {name}")
+            s.write(f"CHAN2:SCAL {name}")
             time.sleep(1.5)
             row = {"range": name}
             for ch in (1, 2):
@@ -90,10 +89,8 @@ def zero_means(s, label: str):
             print(f"{name:>6}  CH1 {row['mean1']:+6.2f} counts {row['mv1']:+8.2f} mV pp {row['pp1']:4.0f}   "
                   f"CH2 {row['mean2']:+6.2f} counts {row['mv2']:+8.2f} mV pp {row['pp2']:4.0f}")
     finally:
-        for q, v in keep.items():
-            cmd = {":CH1:SCALe?": ":CH1:SCALe", ":CH2:SCALe?": ":CH2:SCALe", ":CH2:DISPlay?": ":CH2:DISPlay",
-                   ":HORizontal:SCALe?": ":HORizontal:SCALe", ":CH1:OFFSet?": ":CH1:OFFSet", ":CH2:OFFSet?": ":CH2:OFFSet"}[q]
-            s.write(f"{cmd} {v}")
+        for q, v in keep.items():  # scales before offsets (an offset is volts at the present scale)
+            s.write(f"{q[:-1]} {v}")
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / f"zero-{label}.json").write_text(json.dumps(rows, indent=1))
     print(f"saved {OUT / f'zero-{label}.json'}")

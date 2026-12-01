@@ -60,7 +60,6 @@ void ui_channel_readout(int x, int y, int w, int ch, bool on, const char *vdiv, 
                         const char *probe);
 
 // Label (muted) over a value, or both on one row (ui_readout_row: label left, value right)
-void ui_readout(int x, int y, int w, const char *label, const char *value, uint8_t colour);
 void ui_readout_row(int x, int y, int w, const char *label, const char *value, uint8_t colour);
 
 typedef struct {
@@ -102,7 +101,6 @@ void ui_progress_bar(int x, int y, int w, int permille);
 #define UI_PROGRESS_H 64
 void ui_progress_box(const char *title, int permille, const char *hint);
 // Toast: one line in a pill, centred above the footer
-void ui_toast(const char *text, uint8_t colour);
 void ui_toast_at(const char *text, uint8_t colour, int y);  // the same, 18 px high from row Y
 
 // Fixed-point number editor: Left/Right pick the digit (first: one below the value's leading digit), Up/Down

@@ -8,6 +8,8 @@
 #include "decode_scpi.h"
 #include "gd32f303.h"
 #include "gen.h"
+#include "gen_ui.h"
+#include "ui/gen_screen.h"
 #include "hw.h"
 #include "keys.h"
 #include "lcd.h"
@@ -17,6 +19,7 @@
 #include "scope.h"
 #include "scope_keys.h"
 #include "selfcal.h"
+#include "selfcal_ui.h"
 #include "settings.h"
 #include "ui/menu_scope.h"
 #include "ui/scope_screen.h"
@@ -43,18 +46,6 @@ static const char *about_text;
 static char about_buf[64];
 static bool confirm;  // the message box asks Restore defaults: F1 does it, any other key cancels
 static const char defaults_text[] = "All settings go back to their\nfactory values; the generator\noutput turns off.";
-
-// Self calibration (System > Self calibration): prompts and results in the message box, the run in the progress box
-enum sc_ui { SCU_NONE, SCU_ASK_ZERO, SCU_ASK_IMAGE, SCU_ASK_RESET, SCU_TEXT };
-static enum sc_ui scu;
-static bool scu_ui_run;  // the run was started from the menu: it goes on to the next step and shows the results
-static char sc_text[420];
-static const ui_key_t keys_zero[4] = {{"Start", "Zero", 0, true}, {"Skip", "Step 1", 0, true}, {0}, {"Back", "Quit", 0, true}};
-static const ui_key_t keys_image[4] = {{"Start", "Image", 0, true}, {"Skip", "Step 2", 0, true}, {0}, {"Back", "Quit", 0, true}};
-static const ui_key_t keys_reset[4] = {{"Reset", "Trims", UI_RED, true}, {0}, {0}, {"Dialog", "Cancel", 0, true}};
-static const char zero_text[] = "Disconnect both inputs. No cable\nfrom Gen Out (its off level is\nnot 0 V). Best: a 50 ohm\nterminator on each BNC, or each\nprobe tip on its ground clip.";
-static const char image_text[] = "Connect Gen Out to CH1 with a\nBNC cable (a 50 ohm feed-\nthrough on the cable is fine).";
-static const char reset_text[] = "The zero and image trims go\nback to zero (stock's values).";
 
 // Settings kept here: what the panel measures, and the screen (brightness, dim, auto-off: powermgr.c)
 static uint8_t meas_ch = 1;
@@ -97,7 +88,6 @@ static int meas_row(uint16_t id) {
     }
     return -1;
 }
-
 
 // ---- channels ----
 
@@ -157,9 +147,9 @@ static int32_t op_get(uint16_t id) {
     case UI_SYS_AUTOOFF: return powermgr_autooff();
     case UI_GEN_OUTPUT: return gen_is_on();
     case UI_GEN_SHAPE: return (int32_t)gen_shape_now();  // menu order: sine, square, ramp (pulse not yet)
-    case UI_GEN_FREQ: return (int32_t)(gen_freq() + 0.5);
-    case UI_GEN_AMP: return (int32_t)gen_amplitude_mv();
-    case UI_GEN_OFFSET: return (int32_t)gen_offset_mv();
+    case UI_GEN_FREQ: return gen_ui_value(UI_GEN_ROW_FREQ);
+    case UI_GEN_AMP: return gen_ui_value(UI_GEN_ROW_AMP);
+    case UI_GEN_OFFSET: return gen_ui_value(UI_GEN_ROW_OFFSET);
     case UI_DEC_PROTO: return decode_proto();
     case UI_DEC_SOURCE: return decode_source() - 1;
     case UI_DEC_BAUD:
@@ -203,11 +193,11 @@ static void op_set(uint16_t id, int32_t v) {
     case UI_SYS_AUTOOFF: powermgr_set_autooff((int)v); break;
     case UI_GEN_OUTPUT: gen_output(v != 0); break;
     case UI_GEN_SHAPE:
-        if (v >= GEN_SINE && v <= GEN_PULSE) gen_shape((enum gen_shape)v);  // turns the output on, as stock
+        if (v >= GEN_SINE && v <= GEN_PULSE) gen_ui_shape((enum gen_shape)v);  // the output stays, as on the generator screen
         break;
-    case UI_GEN_FREQ: gen_set_freq(gen_freq_clamp((double)v)); break;
-    case UI_GEN_AMP: gen_set_amplitude(v); break;
-    case UI_GEN_OFFSET: gen_set_offset(v); break;
+    case UI_GEN_FREQ: gen_ui_apply(UI_GEN_ROW_FREQ, v); break;
+    case UI_GEN_AMP: gen_ui_apply(UI_GEN_ROW_AMP, v); break;
+    case UI_GEN_OFFSET: gen_ui_apply(UI_GEN_ROW_OFFSET, v); break;
     case UI_DEC_PROTO: decode_set_proto((enum decode_proto)v); last_decode = 0; break;
     case UI_DEC_SOURCE: decode_set_source((int)v + 1); last_decode = 0; break;
     case UI_DEC_BAUD: decode_set_baud((uint32_t)ui_baud_rates[v]); last_decode = 0; break;
@@ -216,9 +206,6 @@ static void op_set(uint16_t id, int32_t v) {
 }
 
 static void auto_toggle(uint32_t now);
-static void sc_ask_zero(void);
-static void sc_show_results(void);
-static void sc_reset_ask(void);
 
 static void op_action(uint16_t id) {
     char buf[32];
@@ -237,9 +224,9 @@ static void op_action(uint16_t id) {
         force = true;
     } else if (id == UI_SYS_SELFCAL || id == UI_SYS_TRIMS || id == UI_SYS_TRIMRESET) {
         menu.depth = 0;
-        if (id == UI_SYS_SELFCAL) sc_ask_zero();
-        else if (id == UI_SYS_TRIMS) sc_show_results();
-        else sc_reset_ask();
+        if (id == UI_SYS_SELFCAL) selfcal_ui_ask();
+        else if (id == UI_SYS_TRIMS) selfcal_ui_results();
+        else selfcal_ui_reset_ask();
     } else if (id == UI_SYS_DEFAULTS) {
         view.msg_title = "Restore defaults?";
         about_text = defaults_text;
@@ -482,122 +469,32 @@ void scope_ui_init(const char *version) {
     force = true;
 }
 
-// ---- self calibration ----
+// ---- the message box and toast, for selfcal_ui.c ----
 
-static void sc_show(const char *title, const char *text, enum sc_ui kind, const ui_key_t *keys) {
+void scope_ui_msg(const char *title, const char *text, const ui_key_t *keys) {
     view.msg_title = title;
     about_text = text;
     view.msg_keys = keys;
     confirm = false;
-    scu = kind;
     force = true;
 }
 
-static void sc_ask_zero(void) { sc_show("Self calibration 1/2", zero_text, SCU_ASK_ZERO, keys_zero); }
-static void sc_ask_image(void) { sc_show("Self calibration 2/2", image_text, SCU_ASK_IMAGE, keys_image); }
-static void sc_reset_ask(void) { sc_show("Reset trims?", reset_text, SCU_ASK_RESET, keys_reset); }
-
-static void sc_put(size_t *n, const char *s) {
-    for (; *s && *n + 1 < sizeof sc_text; s++) sc_text[(*n)++] = *s;
-}
-
-static void sc_cell(size_t *n, const char *s, size_t width, bool left) {
-    size_t len = 0;
-    while (s[len]) len++;
-    if (!left) {
-        for (size_t i = len; i < width; i++) sc_put(n, " ");
-    }
-    sc_put(n, s);
-    if (left) {
-        for (size_t i = len; i < width; i++) sc_put(n, " ");
-    }
-}
-
-// Per range: the offset each channel's zero trim removes (mV at the BNC, from the trim and the DAC's size), the 5A trim
-// (c: copied from a neighbour, *: at its limit) and the image after it (dB below the tone), from this run if any
-static void sc_show_results(void) {
-    const struct ilv_cal *t = scope_ilv();
-    const struct selfcal_report *rp = selfcal_report();
-    size_t n = 0;
-    sc_text[0] = 0;
-    sc_cell(&n, "Range", 6, true);
-    sc_cell(&n, "CH1mV", 7, false);
-    sc_cell(&n, "CH2mV", 7, false);
-    sc_cell(&n, "5A", 5, false);
-    sc_cell(&n, "dB", 6, false);
-    for (int r = 0; r < ILV_RANGES; r++) {
-        char cell[14];
-        sc_put(&n, "\n");
-        sc_cell(&n, scope_range_name(r), 6, true);
-        for (int ch = 1; ch <= 2; ch++) {
-            float dpc = scope_dac_per_count(ch, r);
-            long uv = dpc > 0 ? selfcal_offset_uv(t->r[r].zero[ch - 1], dpc, scope_range_mv(r)) : 0;
-            sc_cell(&n, ui_fmt_fixed(cell, (int32_t)(uv / 100), 1), 7, false);
-        }
-        char *o = ui_fmt_fixed(cell, t->r[r].d5a, 0);
-        while (*o) o++;
-        if (rp->r[r].flags & SCR_COPIED) *o++ = 'c';
-        if (rp->r[r].flags & SCR_LIMIT) *o++ = '*';
-        *o = 0;
-        sc_cell(&n, cell, 5, false);
-        sc_cell(&n, rp->r[r].flags & SCR_IMAGE ? ui_fmt_fixed(cell, rp->r[r].db_after, 1) : "--", 6, false);
-    }
-    sc_show("Trim results", sc_text, SCU_TEXT, 0);
-}
-
-static void sc_failed(const char *title) { sc_show(title, selfcal_message(), SCU_TEXT, 0); }
-
-static bool sc_start(enum selfcal_step step, uint32_t now, bool from_menu) {
-    if (!selfcal_start(step, now)) {
-        if (from_menu) sc_failed("Self calibration stopped");
-        return false;
-    }
-    scu_ui_run = from_menu;
-    view.toast[0] = 0;
-    force = true;
-    return true;
-}
-
-// A key at one of the prompts: F1 does what it offers, F2 skips the step, anything else quits
-static void sc_key(int key, uint32_t now) {
-    enum sc_ui s = scu;
+void scope_ui_msg_close(void) {
     view.msg_title = 0;
     view.msg_keys = 0;
-    scu = SCU_NONE;
     force = true;
-    if (s == SCU_ASK_ZERO) {
-        if (key == KEY_F1) sc_start(SELFCAL_ZERO, now, true);
-        else if (key == KEY_F2) sc_ask_image();
-    } else if (s == SCU_ASK_IMAGE) {
-        if (key == KEY_F1) sc_start(SELFCAL_IMAGE, now, true);
-        else if (key == KEY_F2) sc_show_results();
-    } else if (s == SCU_ASK_RESET && key == KEY_F1) {
-        selfcal_reset_trims();
-        toast("Trims reset to zero", "", now);
-    }
 }
 
-// A run ended (by itself): from the menu it leads to the next prompt or the results, else only a toast
-static void sc_finished(uint32_t now) {
-    bool ok = selfcal_state() == SELFCAL_DONE;
-    bool zero = selfcal_step_now() == SELFCAL_ZERO;
-    if (!scu_ui_run) {
-        toast(ok ? "Self calibration done" : "Self calibration failed", "", now);
-    } else if (!ok) {
-        sc_failed("Self calibration stopped");
-    } else if (zero) {
-        sc_ask_image();
-    } else {
-        sc_show_results();
-    }
-    scu_ui_run = false;
+void scope_ui_toast_clear(void) {
+    view.toast[0] = 0;
+    force = true;
 }
 
 // :SYSTem:TRIM:RUN: not under a prompt or Auto Setup; the menu closes
 bool scope_ui_trim_start(enum selfcal_step step, uint32_t now) {
     if (view.msg_title || autoset_active() || selfcal_active()) return false;
     menu.depth = 0;
-    return sc_start(step, now, false);
+    return selfcal_ui_start(step, now, false);
 }
 
 // ---- keys ----
@@ -655,14 +552,8 @@ static void direct_key(int key, unsigned rep, uint32_t now) {
 }
 
 void scope_ui_key(int key, uint32_t now) {
-    if (view.msg_title && scu != SCU_NONE) {
-        if (scu == SCU_TEXT) {
-            view.msg_title = 0;
-            scu = SCU_NONE;
-            force = true;
-        } else {
-            sc_key(key, now);
-        }
+    if (view.msg_title && selfcal_ui_shown()) {
+        selfcal_ui_key(key, now);
         return;
     }
     if (view.msg_title) {  // any key closes the message box; F1 confirms Restore defaults
@@ -680,7 +571,7 @@ void scope_ui_key(int key, uint32_t now) {
     if (selfcal_active()) {  // only Back, which puts everything back
         if (key == KEY_BACK) {
             selfcal_cancel();
-            scu_ui_run = false;
+            selfcal_ui_cancelled();
             toast("Self calibration cancelled", "", now);
         }
         return;
@@ -736,7 +627,7 @@ bool scope_ui_poll(uint32_t now) {
         char buf[32];
         if (autoset_poll(now, buf, sizeof buf)) toast(buf, "", now);  // finished: the result
     }
-    if (selfcal_active() && selfcal_poll(now)) sc_finished(now);
+    if (selfcal_active() && selfcal_poll(now)) selfcal_ui_finished(now);
     if (selfcal_active()) {  // its reads own the FPGA: no measurement, decode or screen readout meanwhile
         last_meas = now ? now : 1;
         last_decode = now ? now : 1;

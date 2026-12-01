@@ -7,8 +7,8 @@ FPGA register numbers in hex.
 
 ## Mode switching versus stock
 
-`src/modes.c` switches the screens: the Mode key steps scope, meter, generator, scope, and `:MODe OSC|DMM|AG` picks
-one (stock's names; `:MODe?` replies with them). It boots into the screen last shown (`BOOT_MODE` in `src/main.c`
+`src/modes.c` switches the screens: the Mode key steps scope, meter, generator, scope, and `SYST:MODE SCOP|DMM|GEN` picks
+one (OpenOSC's names; stock's `:MODe OSC|DMM|AG` is gone). It boots into the screen last shown (`BOOT_MODE` in `src/main.c`
 without stored settings). Each switch leaves one screen, then enters the next. What stock does, from its `:MODe`
 handler (`0801C3A8`, mode byte `20001C70`) and Mode-key paths (`0803515E`, `0803D74E`):
 
@@ -48,7 +48,7 @@ unit, because its lookup in the record is not decoded yet; the log says so at bo
 
 ## Vertical ranges and the attenuator relays
 
-Stock's ten ranges, 10 mV to 10 V per division at the BNC (`:CH1:SCALe 5mV` and `20V` are refused there), for both
+Stock's ten ranges, 10 mV to 10 V per division at the BNC (`CHAN1:SCAL` picks the nearest of them), for both
 channels; with a probe 10X, 100X or 1000X only the names at the tip change. A step rewrites, in stock's order (`scope.c`
 `fe_apply`, from `080235C8` and the sweeps in `out/firmware/sweep-vdiv.txt`): the trims `59`/`5A` from the record
 (+0x280, +0x2A0), the attenuator and gain `2A`/`58`, the channel position `37`/`38`/`29`, the position DAC `50`/`51`
@@ -109,14 +109,14 @@ sine, 3.1 columns, read 4-5), so a 25-35 MHz signal there is left to the counter
 
 ## Horizontal position
 
-`:HORizontal:OFFSet` and Timebase > Position (`src/timebase.c`, `src/scope.c`): the trigger point moves left
+`TIM:OFFS` and Timebase > Position (`src/timebase.c`, `src/scope.c`): the trigger point moves left
 (positive) or right of the screen centre in columns, 25 per division, 0.04 div each. The formulas are stock's
 (`re/horizontal-position.md`, from its app emulated) and `tests/test_timebase.c` checks them against its writes
 (`tests/hpos_cases.h`, `tools/gen_hpos_cases.py`: running pre/post-trigger counts `15`/`17` and `22`/`24` at every
 timebase from 5 ns to 50 ms, 8K and 4K, one and two channels, and the limits and stopped pans). Running, the offset
 changes only `15`/`17` (and `24` at 5-50 ns, where a column is a fraction of a sample); the screen window stays.
 Limits: half a record right of the centre (-8 div at 1 ms) to 5 M samples of trigger delay left of it; past one the
-value is clamped and `:HORizontal:OFFSet` fails (stock's error `-224`), the limit kept. The offset is kept as a time: a
+value is clamped and `TIM:OFFS` fails (`-222`), the limit kept. The offset is kept as a time: a
 timebase change recomputes the columns (truncated, clamped), going back restores them. Stopped, it pans the stored
 record at the timebase it was taken at: `1C`, `60`/`61` (the columns without data stay blank), then `11` = 1; this
 needs a whole sample or more per column (100 ns and slower) and limits the centre to the record (+-8 div at 1 ms). At
@@ -220,7 +220,7 @@ second at the same settings (at least three, taken 2 ms apart if need be, at mos
 largest group whose periods per sample agree within 3 % (`ctrfilter.c`, `tests/test_ctrfilter.c`, `test_scope_screen.c`).
 It cannot help if the bad reads are the majority or if the pair stays wrong for a whole second; check with `freqrep.py`.
 
-**The `~` mark** (OpenOSC's "not clean" mark, #25/#27). `scope_measure` also returns the reads' count and the winning group's size (`ctr_reads`, `ctr_group`); `oscfmt_freq_unsure` is true when the counter's frequency and the screen's period differ by more than 15 % (the screen's value is the one shown, `FREQ_AGREE`), or the group is at most half the reads (no majority) and the screen's period does not back the counter up. The Freq and Period readouts of the measurement panel then start with `~` (still four digits). It is a screen mark only: `:MEASurement:CHn:FREQuency?` and `PERiod?` give the plain number, as stock's format has no place for one, and `oscfmt_measure` is unchanged (hosts that want the doubt can compare the reads themselves). A readout from the screen's period alone (no counter value) is not marked.
+**The `~` mark** (OpenOSC's "not clean" mark, #25/#27). `scope_measure` also returns the reads' count and the winning group's size (`ctr_reads`, `ctr_group`); `oscfmt_freq_unsure` is true when the counter's frequency and the screen's period differ by more than 15 % (the screen's value is the one shown, `FREQ_AGREE`), or the group is at most half the reads (no majority) and the screen's period does not back the counter up. The Freq and Period readouts of the measurement panel then start with `~` (still four digits). It is a screen mark only: `:MEASure:CHANnel<n>:FREQuency?` and `PERiod?` give the plain number; `MEAS:FCNT:QUAL?` gives the doubt as OpenOSC's quality word. A readout from the screen's period alone (no counter value) is not marked.
 
 ## Self calibration
 
@@ -317,9 +317,9 @@ Our layout (V2): stage 0 ends at `0x0800CFFF` and the main image follows at `0x0
 184 KB (`_image_end` `0x08039F2C`), 24 KB below `FLASH_ZERO_WAIT_END` (`0x08040000`, `layout.h`), and the link asserts it.
 Only the loader slots A' and B' (`0x08064800`-`0x0807C7FF`) and the commit and calibration pages lie in the slow area,
 and stage 0 reads both slots at every boot. In layout V1 the image started at `0x08025000` and only its first 108 KB were
-fast (the migration image M still is, 63 KB beyond; it carries no hot assert, only its benchmark's fast kernel). How slow
-the slow area really is on this unit is open: `:DEBug:BENCH?` in M measures it before the stage 0 rewrite
-(`docs/todo.md` item 18). The hot/cold ordering below stays as headroom for growth.
+fast. The migration image measured the slow area on this unit: a word read costs about 19 cycles more beyond
+`0x08040000`, and stage 0's scan of both slots takes 10.2 ms (`docs/todo.md` item 18). The hot/cold ordering below stays
+as headroom for growth.
 In layout V1 a flat link (`*(.text*) *(.rodata*)`) put all code first and every constant after it, so the
 fonts (8.5 KB, read as glyph rows), the timebase table, the strings and the SCPI tables were all read from the slow area.
 `ld/app.ld.in` now orders the image: vectors, hot code (everything except the cold files), the hot constants (fonts, the
@@ -340,7 +340,7 @@ What this should speed up (not measured: no scope access when it was built): `ui
 slow area before), and anything walking the timebase table. It cannot slow code that was
 fast before, except the cold files: their first 3 KB or so still fit the fast area and the rest runs from the slow one
 (a state machine step per user action, settings and flash writes that stall the CPU anyway, thermocouple maths at 2 Hz).
-Code that loops over data in a hot path (readouts, USB copy, decoders, `:DEBug:SCReen`) was kept hot on purpose.
+Code that loops over data in a hot path (readouts, USB copy, decoders, `DISP:DATA?`) was kept hot on purpose.
 
 ## Floating point
 
@@ -394,18 +394,18 @@ instructions per function in regtrace's `ui` scenario). newlib-nano's `memset` i
 334k of the first scope frame's 549k instructions, about 4.2 ms of the 6.6. Text (a clip test, a read-modify-write and a dirty
 mark per pixel, 171k instructions) was most of the rest. That is why building the widgets at `-O3` changed nothing: the
 time was in libc and in `gfx.c`'s per-pixel path, not in the compiler's code. Now: `fastmem.c` (word-wide `memset`, main
-image only) takes the scope frame's memset to about 38k instructions, `GFX_FAST` text to 75k; the whole first scope draw is
+image only) takes the scope frame's memset to about 38k instructions, the fast text path to 75k; the whole first scope draw is
 165k instructions, expected near 2 ms (6.6 ms before; instruction counts, not cycles: read `ui_time`'s line on the scope).
 The meter and generator screens have more text (459k and 296k instructions, from 1.15M and 0.95M).
 
-**Flush by DMA** (`lcd.c`, `lcd_stream.c`; `-DLCD_DMA=OFF` sends it by the CPU as before). `lcd_flush_begin()` writes
+**Flush by DMA** (`lcd.c`, `lcd_stream.c`; a failed self-test, a hang or a transfer error falls back to the CPU). `lcd_flush_begin()` writes
 `LCD_WRITE` = 1 and starts DMA0 channel 0 in memory-to-memory mode: 19,200 16-bit transfers from the frame (source,
 incrementing) to FPGA register 1 (`0x60020000`, destination fixed); `lcd_poll()` (every main-loop pass) and
 `lcd_flush_busy()` notice the full-transfer flag, stop the channel and write `LCD_WRITE` = 0. The transfer runs at the EXMC
 write cycle (about 167 ns a half-word, so about the 3.2 ms the loop took), but the CPU is free for it: the main loop, USB
 and USART0 run during it. **The frame is not touched while it is read:** the scope, meter and generator screens draw only
 when `lcd_flush_busy()` is false (else the next pass tries again, about every 1 ms), the power-off box (`power_ui.c`)
-skips its periodic update or, for the last frame, waits and sends by the CPU, and `:DEBug:SCReen?` waits first. Nothing
+skips its periodic update or, for the last frame, waits and sends by the CPU, and `DISP:DATA? PNG` waits first. Nothing
 draws into the frame while the channel reads it, which is why one buffer is enough. `lcd_stream.c` is the state machine
 (host-tested on a fake channel: no tearing under that rule, an error or a hang, tick wrap): an error flag, or a transfer
 over 30 ms, stops the channel, sends the same frame by the CPU and leaves DMA off (`lcd: DMA transfer hung, ...` in the
@@ -427,8 +427,8 @@ frame is not known.
 | `LCD_WRITE` = 0 up to 1 ms after the last half-word (the poll's latency) is fine | guess; stock wrote it at once |
 | The write to `LCD_WRITE` after the channel's last transfer lands after its last half-word | datasheet-level: one EXMC bank executes in order |
 
-The loaders do not define `LCD_DMA` or `GFX_FAST`: their images are byte-identical to the build before (and so is
-`LOADER_VERSION`), and they send the frame by the CPU as ever.
+Since V11 the loaders build the same `lcd.c` and `gfx.c` (the `LCD_DMA` and `GFX_FAST` forks are gone): they run the
+DMA self-test at start but send the frame only with `lcd_flush()`, by the CPU, and draw text by the fast path.
 
 ## Trigger coupling
 
@@ -494,7 +494,7 @@ same `00` steps to reach DC from AC, nothing else), and frames still decode as D
 `METER_DCMV` first). In `meter.c` `update_session`, while the target is `METER_TEMP`, each DC mV frame goes through
 `tcmeter_convert` (`src/tcmeter.c`, hardware-free, `tests/test_tcmeter.c`) and the result, a `meter_decoded` with
 `func = METER_TEMP`, unit `C`, scale 1 and 1 or 2 decimals, is fed to the same session as every other function, so hold,
-relative, Min/Max/Avg, the trend and `:DMM:MEAS?` work unchanged (`meterfmt_session_meas` gives `9.9e37` for OL as in
+relative, Min/Max/Avg, the trend and `MEAS?` work unchanged (`meterfmt_session_meas` gives `9.9e37` for OL as in
 volts). Stock's mV function has no range key (`03` is skipped in fn 1, `080351A8`) and `range0_rule` is stock's, so there
 is nothing to hold: a frame is believed only if its unit is mV and its decimals are 2 (20,000 counts on 200 mV), else
 the note says `NOT 200mV` and the frame is not shown. `queue()` refuses all range requests in the mode. An open
@@ -505,7 +505,7 @@ junction temperature; U15's OL is over range (4.1 V from the cell wires), shown 
 result (no frame marker for a new conversion is known, `meter.c` found byte 6 bit 4 no heartbeat). The normal view treats a frame whose count or
 sign differs from the one before as a new conversion, takes the mean of the last two (a reading unchanged for 1.1 s counts as
 two equal ones, since two conversions have passed) and hands the session a value at most once a second, so the
-statistics, the trend and `:DMM:MEAS?` move at that rate; OL, a wrong-range frame and the first frame after a
+statistics, the trend and `MEAS?` move at that rate; OL, a wrong-range frame and the first frame after a
 change are given at once. High resolution takes every frame into the filter, as a held sample.
 
 *Temperature.* `src/tc.c` evaluates NIST ITS-90 E(T) for K, J, T and E (SRD 60 coefficients, highest power first; K above
@@ -541,7 +541,7 @@ inserted-group layout were checked on the chip, a third rank was not) and the co
 (`docs/todo.md`).
 
 *Unit.* degF is a display of the same degC solution: value x 1.8 + 32 in `tcmeter_convert` (before the session, so Min/Max/Avg,
-the trend, REL and `:DMM:MEAS?` are in it, and a REL delta is x 1.8 with no offset by arithmetic), decimals 1 or 2 as
+the trend, REL and `MEAS?` are in it, and a REL delta is x 1.8 with no offset by arithmetic), decimals 1 or 2 as
 before; the fixed junction and its SCPI queries convert at the edge (`tcmeter_to_unit`, `tcmeter_from_unit`; stored in
 degC, tenths), `:DEBug:TEMP` and its offset stay degC.
 
@@ -553,14 +553,33 @@ the interleave trims.
 *Cost* (against the build before it): +12.2 KB of flash (226,424 to 238,652 B of text; the coefficient tables are 1 KB, the rest is
 double-precision code, the screen and the commands) and +180 B of RAM (160 bss, 20 data; static RAM 57,680 to 57,840 B).
 
+## Static RAM
+
+The GD32F303VE has 64 KB; `ld/app.ld.in` keeps 2 KB for the stack above the statics (the deepest call chain by
+`tools/stack_depth.py` is 1,416 B plus 304 B of USB interrupt). On 2026-11-30 the statics ended 544 B above that
+reservation; the scope's write trace then went (below), leaving 1,560 B. The candidates, largest saving first within
+each risk (overnight run, item 5):
+
+| Candidate | Saves | Risk | Status |
+|---|---|---|---|
+| `scope.c` write trace: one word on the scope, 256 on the host | 1,016 B | None on screen or over SCPI: its contents were read only over SWD; `scope_boot_check.py` compares the boot setup on the host | Done |
+| `log.c` ring, 2 to 1 KB | 1,024 B | Low: `:DEBug:LOG` and `swdlog.py` keep half the history; a boot's log may no longer fit | Owner's call (debug value) |
+| `selfcal_ui.c` results text (420 B) built in the record buffer | 420 B | Medium: the buffer is lent to replies and decodes while the results box is up; needs a lock or a redraw from the report | Not done |
+| One view for the scope, meter and generator screens (712, 360 and 88 B) | ~440 B | Medium: every cross-mode caller must refill the view on entry (toasts from SCPI, `modes_toast`); needs the preview and the scope | Not done |
+| `uart_scpi.c` line ring, 1,028 to 516 B | 512 B | Medium: lines that arrive while a reply goes out wait there; needs a BLE check (`blelog.py`, `oscm.py --ble`) | Not done |
+| `decode_scpi.c` results (1,200 B) and second channel's bits (1,000 B) in the record buffer | 2,200 B | High: `DEC:DATA?` reads them after the buffer is reused by a reply or the next capture | Not done |
+| `uart_dma.c` receive ring, 2 to 1 KB | 1,024 B | High: the bridge's bursts at 460800 Bd and its XOFF thresholds assume it | Not done |
+| Drawing in bands instead of the 38.4 KB frame | ~30 KB | High: every screen and the screenshot path draw into the whole frame | Not done |
+
 ## Status block
 
 Over SWD, or over USB with `:DEBug:STATus?` ([scpi.md](scpi.md#debug-commands)): the status block at `0x20000004`
 (state, last `0x3E`/`0x3C` reads, CH1 max/min, settings, frames sent, screen readouts and their last wait for `0x3B` at
 +0x6C-0x77, the last frame's transfer time in microseconds at +0x88, and at +0x8C the open menu: depth, editing (bit 7),
-selected item's id from `menu_scope.h` in the high half) and, from `status.trace_addr`, the first 256 FPGA register
-writes (the boot setup is 220) `scope.c` made, in order (`status.trace_count` of them, one word each: register in the
-high half, value in the low half).
+selected item's id from `menu_scope.h` in the high half) and, from `status.trace_addr`, `scope.c`'s first FPGA register
+write (`status.trace_count` words, register in the high half, value in the low half). The scope keeps one word since
+2026-11-30 (1 KB of RAM): the boot setup's 220 writes are compared with stock's on the host (`tools/scope_boot_check.py`),
+whose build keeps 256.
 
 ## Deep read and decode alignment
 
@@ -718,26 +737,12 @@ and the whole ring read as `FF`) gets one; a torn one of ours (bad CRC, damage i
 erased and written again; anything else leaves `DF_NOT_OURS`, and a program that does not read back (block protect
 set) `DF_READ_ONLY`, with nothing written. `WRSR` is never sent, so the protection bits stay as stock left them.
 
-*Where the settings come from* (`src/settings_import.c`, hardware-free, `tests/test_settings_import.c`): at boot, if the
-chip passed the gate, the ring's newest record is used. If the ring holds none (the first boot of C1), the newest valid
-record of the two internal pages (any version, any length: trims, MCU temperature offset, every block, unknown ones
-too) is copied into the ring with `slog_write`, read back from the chip and compared, and only an equal copy lets the
-ring take over; the internal pages are then a frozen copy that C1 never writes or erases (they are erased only by a
-probe install). A chip that fails the gate, a failed copy or a copy that does not read back leaves the internal pages
-in use, as before C1 (`settings: from the internal pages ...` in the log). A power cut at any step leaves the ring
-without a valid record (the next boot copies again) or with the whole copy, and the internal pages untouched, so the
-unit always starts with its trims (`test_settings_import.c` cuts at every step of the first boot, and again at every
-step of the second, with torn bytes and with scattered ones). One limit: if the chip is later unusable for a boot
-(and the internal pages then take saves), a later boot with the chip back reads the ring, which has the older record.
+*Where the settings come from* (`settings.c` `open_store`): at boot, if the chip passed the gate, the ring's newest record
+is used; without the chip the settings are defaults at every boot and nothing is kept (layout V2 has no internal
+pages: the old ones at `0x0807B800`-`0x0807C7FF` lie inside loader slot B'). The one-time copy of those pages into the
+ring (C1) and the migration image's import were removed once the owner's unit had moved (tag `layout-v1-migration`).
 `:DEBug:DFLASH?` ([scpi.md](scpi.md)) shows state, JEDEC, status registers, write times and the CRC of the newest record
-in the ring and in the internal pages: equal CRCs right after the first boot mean the trims came across.
-
-*Layout V2 (C2, 2026-11-30):* the main image has no internal pages: the old ones (`0x0807B800`-`0x0807C7FF`) lie inside loader
-slot B', so only the migration image (built with `SETTINGS_IMPORT_V1`) still knows them, reads them (the flash policy has
-no range there: never written) and imports once if C1 was skipped; the main image passes `NULL` as the internal log, and
-without the chip (`STORE_NONE`) the settings are defaults at every boot and nothing is kept. M's slot writes wait for
-`settings_import_done` (the ring is the store, or no record exists anywhere), because the first erase of B' is the old
-page 2. The ring has one more sector of ours past it: `0x711000`, erased, programmed and erased again by
+in the ring. The ring has one more sector of ours past it: `0x711000`, erased, programmed and erased again by
 `:DEBug:DFLASH:ETEST` (a quick check of the erase path), the only other address `dataflash_policy.c` allows.
 
 A record of another version gives the defaults. The payload is a run of **blocks**, each
@@ -761,7 +766,7 @@ flash, ... us`). The flash ranges each image may write are in `src/flash_policy.
 
 ## Screenshots
 
-*What `:DEBug:SCReen?` reads (checked in `debug_scpi.c`, 2026-11-30).* Not the MCU's frame buffer: the composed screen, read back from the FPGA
+*What `DISP:DATA? PNG` reads (checked in `debug_scpi.c`, 2026-11-30).* Not the MCU's frame buffer: the composed screen, read back from the FPGA
 (regs `A0`-`A5`, 40 blocks of 1,920 RGB565 pixels), so it holds the MCU layer (the frame sent through the LCD data register, pixel value 0 transparent)
 merged by the FPGA with its own layer: the graticule, the traces and anything else it draws, coloured from the same palette registers. Black is
 the FPGA's background, white and the 13 UI colours (`C0`-`CC`) and `CD` (the grid) are the rest: 16 colours at most, *if* the FPGA draws only those
@@ -780,7 +785,7 @@ generator 4.6-5.4 KB, loader and power box 2.1-4.5 KB; flat images 1.6 KB (the 4
 trigger, 1,920 reads of `A3` in chunks of 80 (160 bytes of stack) mapped to indices (exact match in the 16, a cache of the last pixel, else the
 nearest), 6 rows encoded, a piece of at most 1,280 bytes at the buffer's start (after a reserve the caller keeps, for `usb.c`'s unsent rest), `end` after the
 last. All state is the first 3,200 bytes of the record buffer (the piece, the palette, `struct png_enc`, the 960 bytes of indices) and 40 bytes of statics,
-so the record buffer must be free: `:DEBug:SCReen?` is refused during a save, and a save is refused (toast `Busy`) while a reply streams or Self calibration runs.
+so the record buffer must be free: `DISP:DATA? PNG` is refused during a save, and a save is refused (toast `Busy`) while a reply streams or Self calibration runs.
 
 *Save key* (`modes.c`, on every screen and state; `shots.c`, hardware-free over `dataflash.h` and `scrpng.h`, `tests/test_shots.c` on the fake chip and a fake
 read-back). Map of our region:
@@ -804,7 +809,7 @@ key handler, before the same pass's draw, and from then `shots_busy()` keeps `mo
 use the record buffer; the power box and power-off abort the save, they draw). Each main-loop pass does one thing: a settle poll, one block (about 1,920 reads and 6 rows
 encoded), two pages of the file, a blank check of 2 KB, or an erase poll; the erase is never waited out (`df_erase_start`, `df_busy`), and a settings-ring erase running
 makes the save wait a pass instead of blocking on it. Settings writes wait while a save or the erase after it runs (`shots_active()`). Expected: the screen is held for the
-settle (100 ms) plus 40 blocks (the read-back is not timed on the scope: `:DEBug:SCReen?` took about 0.9 s over USB, mostly the transfer) plus the writes
+settle (100 ms) plus 40 blocks (the read-back is not timed on the scope: `DISP:DATA? PNG` took about 0.9 s over USB, mostly the transfer) plus the writes
 (a 5 KB file is 10 passes): about 0.3-0.6 s, and the longest pass a block's read-back (several ms). If the slot is not yet blank (boot, a failed erase, a save right
 after a save) the frame is held through the erase too, up to 0.3-0.5 s more.
 
@@ -827,7 +832,7 @@ being edited shown in place); the code is our own.
 
 | File | Contents |
 |---|---|
-| `gfx.c` | Pixels, lines (fast horizontal and vertical paths), rectangles, fills, a clip rectangle, text, the palette, dirty-row tracking for a later partial flush, the draw timing hook (`gfx_prof_*`); `GFX_FAST` (main image and host) blits glyph rows by masked word writes |
+| `gfx.c` | Pixels, lines (fast horizontal and vertical paths), rectangles, fills, a clip rectangle, text, the palette, dirty-row tracking for a later partial flush, the draw timing hook (`gfx_prof_*`); glyph rows are blitted by masked word writes |
 | `fonts.c` | Generated by `tools/ui_fonts.py`: `font_small` (6x10) and `font_medium` (7x13 bold) from X11 misc-fixed (public domain, [xorg/font/misc-misc](https://gitlab.freedesktop.org/xorg/font/misc-misc)), plus µ, Ω, °, ±, arrows, triangles and our trigger-edge glyphs; `font_large`, our own 36x64 seven-segment digits for the meter (a narrower minus, so `-199.99 mV` fits) |
 | `widgets.c` | Status bar, soft keys (cards or one line), channel readouts, measurement panel, meter reading, bar graph and trend graph, message box, toast, the progress bar and box (power-off, Auto Setup, loader), fixed-point number editor (digits, or for a `ui_num_t` with `grid` Up/Down on the 1-2-...-9 x 10^n grid, `ui_grid_step`: the generator frequency, OpenOSC #38; the menu and `gen_ui.c` re-read the applied value after each step, so a shape's limit shows) |
 | `scope_screen.c` | The scope's whole screen from a plain view struct the application fills (the last drawn view is kept as a 64-bit hash, `gfx_view_hash`, so it redraws only on change) |

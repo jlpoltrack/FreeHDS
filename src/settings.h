@@ -25,10 +25,6 @@ void settings_text(struct tw *w);
 // :DEBug:DFLASH? text into BUF (512 bytes or more, dflash_report.h): the data flash's state, write times, where the settings live
 size_t settings_dflash_report(char *buf, size_t cap);
 
-// The settings sit in the data flash's ring (so the V1 internal pages hold nothing that is not also there): the
-// migration image's gate before it writes over those pages
-bool settings_import_done(void);
-
 #define SETTINGS_SAVE_MS 3000U
 
 #endif

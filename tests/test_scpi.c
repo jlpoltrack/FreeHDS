@@ -5,6 +5,7 @@
 
 #include "oscfmt.h"
 #include "scpi.h"
+#include "stock_fmt.h"
 
 static int failures, checks;
 
@@ -93,14 +94,21 @@ static int q_chan(const scpi_req_t *req, scpi_out_t *o) {
     return SCPI_OK;
 }
 
-static const char *get_mode(void) { return mode; }
-static int set_mode(const char *m) {
+// A choice command registered by a test table, as any module would
+static int set_mode(const scpi_req_t *req) {
     static const char *const modes[] = {"OSC", "DMM", "AG", NULL};
-    int i = scpi_param_choice(m, modes);
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    int i = scpi_param_choice(req->params, modes);
     if (i < 0) return SCPI_ERR_ILLEGAL_VALUE;
     mode = modes[i];
     return SCPI_OK;
 }
+static int q_mode(const scpi_req_t *req, scpi_out_t *o) {
+    (void)req;
+    scpi_out_str(o, mode);
+    return SCPI_OK;
+}
+static const scpi_cmd_t mode_cmds[] = {{":MODe", set_mode, q_mode, NULL}};
 
 static uint8_t big[600];
 static int q_wave(const scpi_req_t *req, scpi_out_t *o) {
@@ -189,6 +197,11 @@ static void test_mnemonics(void) {
     EXPECT(":SYST:ERR?", "-113,\"Undefined header\"\n");
     CHECK(scpi_mnemonic_match("SCREEN", 6, "screen", 6));
     CHECK(!scpi_mnemonic_match("SCREEN", 6, "SCR", 3));
+    static const char *const chans[] = {"CHANnel1", "CHANnel2", NULL};  // a numeric suffix matches whole
+    CHECK(scpi_param_choice("CHAN2", chans) == 1 && scpi_param_choice("channel1", chans) == 0);
+    CHECK(scpi_param_choice("CHAN", chans) < 0 && scpi_param_choice("CHAN12", chans) < 0 && scpi_param_choice("CHA1", chans) < 0);
+    static const char *const bools[] = {"OFF", "ON", "0", "1", NULL};
+    CHECK(scpi_param_choice("1", bools) == 3 && scpi_param_choice("10", bools) < 0);
 }
 
 static void test_suffix(void) {
@@ -207,21 +220,42 @@ static void test_suffix(void) {
 
 static void test_mode(void) {
     setup();
-    EXPECT(":MODe?", "error\n");              // no hooks yet
-    scpi_mode_hooks(get_mode, set_mode);
+    mode = "OSC";
+    SCPI_REGISTER(mode_cmds);
     EXPECT(":MODe?", "OSC\n");
     EXPECT(":MOD DMM", "");
     EXPECT(":mode?", "DMM\n");
     EXPECT(":MODe nonsense", "");
-    EXPECT(":SYST:ERR?", "-200,\"Execution error\"\n");  // from the first :MODe? without hooks
     EXPECT(":SYST:ERR?", "-224,\"Illegal parameter value\"\n");
     EXPECT(":MODe", "");
     EXPECT(":SYST:ERR?", "-109,\"Missing parameter\"\n");
 }
 
+// The event status register and the status byte (*ESR?, *STB? in zoyi_scpi.c): each error class sets its bit, *OPC
+// sets bit 0, a read clears, *CLS clears all
+static void test_status(void) {
+    setup();
+    CHECK(scpi_esr_take() == 0 && scpi_stb(0xFF) == 0);
+    EXPECT(":BOGUS", "");  // -113: a command error
+    CHECK(scpi_stb(0) == SCPI_STB_EAV && scpi_stb(SCPI_ESR_CME) == (SCPI_STB_EAV | SCPI_STB_ESB));
+    CHECK(scpi_stb(SCPI_ESR_EXE) == SCPI_STB_EAV);  // not enabled: no summary
+    CHECK(scpi_esr_take() == SCPI_ESR_CME && scpi_esr_take() == 0);
+    EXPECT(":SYST:ERR?", "-113,\"Undefined header\"\n");
+    CHECK(scpi_stb(0xFF) == 0);
+    scpi_error_push(SCPI_ERR_ILLEGAL_VALUE);
+    scpi_error_push(SCPI_ERR_INPUT_OVERRUN);
+    scpi_error_push(-410);
+    CHECK(scpi_esr_take() == (SCPI_ESR_EXE | SCPI_ESR_DDE | SCPI_ESR_QYE));
+    EXPECT("*OPC", "");
+    CHECK(scpi_esr_take() == SCPI_ESR_OPC);
+    EXPECT("*OPC;:BOGUS", "");
+    EXPECT("*CLS", "");
+    CHECK(scpi_esr_take() == 0 && scpi_stb(0xFF) == 0);
+}
+
 static void test_compound(void) {
     setup();
-    scpi_mode_hooks(get_mode, set_mode);
+    SCPI_REGISTER(mode_cmds);
     mode = "OSC";
     EXPECT("*IDN?;:MOD?", "OpenScopemeter,HDS25S,SER123,0.1;OSC\n");
     EXPECT(":MOD AG;:MOD?", "AG\n");
@@ -368,18 +402,14 @@ static char fmt_buf[1024];
     } while (0)
 
 static void test_oscfmt(void) {
-    EXPECT_FMT(oscfmt_fixed2(o, 0), "0.00");
-    EXPECT_FMT(oscfmt_fixed2(o, -300), "-3.00");  // protocol.md: :CH1:OFFSet? at -75 counts
-    EXPECT_FMT(oscfmt_fixed2(o, 100), "1.00");    // :HORIzontal:OFFSet? after 1
-    EXPECT_FMT(oscfmt_fixed2(o, -5), "-0.05");
-    EXPECT_FMT(oscfmt_rate(o, 25000000), "25MSa/s");  // header at 20 us/div
-    EXPECT_FMT(oscfmt_rate(o, 125000000), "125MSa/s");
-    EXPECT_FMT(oscfmt_rate(o, 12500000), "12.5MSa/s");
-    EXPECT_FMT(oscfmt_rate(o, 2500000), "2.5MSa/s");
-    EXPECT_FMT(oscfmt_rate(o, 500000), "500KSa/s");  // stock's strings: capital K (08076020-08076094)
-    EXPECT_FMT(oscfmt_rate(o, 50000), "50KSa/s");
-    EXPECT_FMT(oscfmt_rate(o, 999), "999Sa/s");
-    // :TRIGger:SINGle:EDGe:LEVel? and the header's "Level" as stock replies (emulated, 2026-11-30): three
+    EXPECT_FMT(stock_rate(o, 25000000), "25MSa/s");  // header at 20 us/div
+    EXPECT_FMT(stock_rate(o, 125000000), "125MSa/s");
+    EXPECT_FMT(stock_rate(o, 12500000), "12.5MSa/s");
+    EXPECT_FMT(stock_rate(o, 2500000), "2.5MSa/s");
+    EXPECT_FMT(stock_rate(o, 500000), "500KSa/s");  // stock's strings: capital K (08076020-08076094)
+    EXPECT_FMT(stock_rate(o, 50000), "50KSa/s");
+    EXPECT_FMT(stock_rate(o, 999), "999Sa/s");
+    // Stock's :TRIGger:SINGle:EDGe:LEVel? and header "Level" (emulated, 2026-11-30): three
     // significant digits from microvolts, none after the point from 100 units
     static const struct { long long uv; const char *text; } levels[] = {
         {1400000, "1.40V"}, {480000, "480mV"}, {248000, "248mV"}, {-1250000, "-1.25V"}, {0, "0.00mV"},
@@ -390,7 +420,7 @@ static void test_oscfmt(void) {
         {4000000000LL, "4000V"}, {40000000000LL, "40000V"}, {-40000000000LL, "-40000V"},  // 100X and 1000X: still volts
     };
     for (unsigned i = 0; i < sizeof levels / sizeof levels[0]; i++) {
-        EXPECT_FMT(oscfmt_level(o, levels[i].uv), levels[i].text);
+        EXPECT_FMT(stock_level(o, levels[i].uv), levels[i].text);
     }
 
     double v;
@@ -412,52 +442,6 @@ static void test_oscfmt(void) {
     CHECK(oscfmt_round(4.9999) == 5 && oscfmt_round(-2.5) == -3 && oscfmt_round(0.2) == 0);
     CHECK(oscfmt_parse("1e30", "s", &v) && oscfmt_round(v * 1e9) == 2000000000L);  // no overflow
     CHECK(oscfmt_round(-1e300) == -2000000000L && oscfmt_round(0.0 / 0.0) == 2000000000L);
-
-    // The fixture from protocol.md ("Header JSON"), with stock's values: identical byte for byte
-    static const char stock[] =
-        "{\"TIMEBASE\":{\"SCALE\":\"20us\",\"HOFFSET\":0},"
-        "\"SAMPLE\":{\"FULLSCREEN\":600,\"SLOWMOVE\":-1,\"DATALEN\":600,\"SAMPLERATE\":\"25MSa/s\",\"TYPE\":\"SAMPle\","
-        "\"DEPMEM\":\"8K\"},"
-        "\"CHANNEL\":[{\"NAME\":\"CH1\",\"DISPLAY\":\"ON\",\"COUPLING\":\"DC\",\"PROBE\":\"1X\",\"SCALE\":\"200mV\","
-        "\"OFFSET\":-75,\"FREQUENCE\":0.00000},"
-        "{\"NAME\":\"CH2\",\"DISPLAY\":\"OFF\",\"COUPLING\":\"DC\",\"PROBE\":\"1X\",\"SCALE\":\"100mV\","
-        "\"OFFSET\":-50,\"FREQUENCE\":0.00000}],"
-        "\"DATATYPE\":\"SCREEN\",\"RUNSTATUS\":\"AUTo\",\"IDN\":\"owon_v1.2\",\"MODEL\":\"HDS2-25-2S_1\","
-        "\"Trig\":{\"Mode\":\"SINGle\",\"Type\":\"Edge\",\"Items\":{\"Channel\":\"CH1\",\"Level\":\"1.40V\","
-        "\"Edge\":\"RISe\",\"Coupling\":\"DC\",\"Sweep\":\"AUTo\"}}}";
-    struct oscfmt_head h = {
-        .timebase = "20us", .rate_hz = 25000000, .run = "AUTo",
-        .ch = {{true, "200mV", -75, 1}, {false, "100mV", -50, 0}},
-        .trig_uv = 1400000, .trig_source = 1, .sweep = "AUTo", .idn = "owon_v1.2", .model = "HDS2-25-2S_1",
-    };
-    EXPECT_FMT(oscfmt_head(o, &h), stock);
-    h.hoffset = -50;  // columns, 25 per division: stock's header (protocol.md: +1 div gives 25)
-    FMT(oscfmt_head(o, &h));
-    CHECK(strstr(fmt_buf, "\"SCALE\":\"20us\",\"HOFFSET\":-50},") != NULL);
-    h.hoffset = 0;
-    h.ch[0].probe = 10;  // SCALE stays at the BNC, PROBE carries the factor (hds25s.py multiplies them)
-    FMT(oscfmt_head(o, &h));
-    CHECK(strstr(fmt_buf, "\"PROBE\":\"10X\",\"SCALE\":\"200mV\"") != NULL);
-    h.ch[0].probe = 100;
-    FMT(oscfmt_head(o, &h));
-    CHECK(strstr(fmt_buf, "\"PROBE\":\"100X\"") != NULL);
-    h.ch[0].probe = 1000;
-    FMT(oscfmt_head(o, &h));
-    CHECK(strstr(fmt_buf, "\"PROBE\":\"1000X\"") != NULL);
-    h.ch[0].probe = 1;
-    h.trig_source = 2;
-    h.trig_falling = true;
-    h.sweep = "NORMal";
-    FMT(oscfmt_head(o, &h));
-    CHECK(strstr(fmt_buf, "\"Channel\":\"CH2\",\"Level\":\"1.40V\",\"Edge\":\"FALL\",\"Coupling\":\"DC\","
-                          "\"Sweep\":\"NORMal\"}}}") != NULL);
-    h.trig_ac = true;  // stock's names for trigger coupling (080464D4)
-    FMT(oscfmt_head(o, &h));
-    CHECK(strstr(fmt_buf, "\"Edge\":\"FALL\",\"Coupling\":\"AC\",\"Sweep\"") != NULL);
-    char small[64];
-    scpi_out_t tiny = {.buf = small, .cap = sizeof small};
-    oscfmt_head(&tiny, &h);
-    CHECK(tiny.overflow);  // the caller reports it instead of sending a cut header
 }
 
 // Stock's replies in emulation (tools/re/fpgasweep.py --set) with these register answers at 1 ms/div, 1 V/div
@@ -595,6 +579,7 @@ int main(void) {
     test_mnemonics();
     test_suffix();
     test_mode();
+    test_status();
     test_compound();
     test_blocks();
     test_errors();

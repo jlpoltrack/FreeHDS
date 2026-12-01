@@ -1,0 +1,134 @@
+// The generator over SCPI in OpenOSC's names (SOURce:FUNCtion|FREQuency|VOLTage|PULSe:DCYCle, OUTPut), on gen.c; our
+// additions (offset, ramp symmetry, the UART test source, the pulse shape) under SOURce where OpenOSC has none.
+#include "gen_scpi.h"
+
+#include <stdint.h>
+
+#include "gen.h"
+#include "oscfmt.h"
+#include "scpi.h"
+
+#define ERR_RANGE -222
+#define ERR_HARDWARE -241
+
+// OpenOSC's shape words where we have the shape; PULSe is ours (its duty: SOURce:PULSe:DCYCle)
+static const char *const shape_names[] = {"SINusoid", "SQUare", "RAMP", "PULSe", "TRIangle", "HALF", "POSitive", "ARBitrary", NULL};
+static const char *const shape_replies[] = {"SIN", "SQU", "RAMP", "PULS"};
+
+// A shape leaves the output as it is (OpenOSC; stock's :FUNCtion turned it on)
+static int s_shape(const scpi_req_t *req) {
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    int c = scpi_param_choice(req->params, shape_names);
+    if (c < 0) return SCPI_ERR_ILLEGAL_VALUE;
+    if (c > GEN_PULSE) return ERR_HARDWARE;  // OpenOSC's shapes we have not built
+    return gen_select_shape((enum gen_shape)c) ? SCPI_OK : ERR_RANGE;
+}
+
+static int q_shape(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, shape_replies[gen_shape_now() & 3]);
+    return SCPI_OK;
+}
+
+enum { G_FREQ, G_AMP, G_OFFSET };
+
+static int s_value(const scpi_req_t *req) {
+    double v;
+    int what = (int)(intptr_t)req->ctx;
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    if (!oscfmt_parse(req->params, what == G_FREQ ? "Hz" : "V", &v)) return SCPI_ERR_DATA_TYPE;
+    bool ok = what == G_FREQ ? gen_set_freq(v)
+              : what == G_AMP ? gen_set_amplitude(oscfmt_round(v * 1e3))
+                              : gen_set_offset(oscfmt_round(v * 1e3));
+    return ok ? SCPI_OK : ERR_RANGE;
+}
+
+// Hz; Vpp and volts at a High-Z load
+static int q_value(const scpi_req_t *req, scpi_out_t *out) {
+    int what = (int)(intptr_t)req->ctx;
+    scpi_out_sci(out, what == G_FREQ ? gen_freq() : (what == G_AMP ? gen_amplitude_mv() : gen_offset_mv()) * 1e-3, 6);
+    return SCPI_OK;
+}
+
+static int percent(const scpi_req_t *req, long *v) {
+    double d;
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    if (!oscfmt_parse(req->params, "%", &d)) return SCPI_ERR_DATA_TYPE;
+    *v = oscfmt_round(d);
+    return SCPI_OK;
+}
+
+static int s_duty(const scpi_req_t *req) {  // the pulse's high time, 1-99 %
+    long v;
+    int e = percent(req, &v);
+    return e ? e : gen_set_duty((int)v) ? SCPI_OK : ERR_RANGE;
+}
+
+static int q_duty(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, gen_duty());
+    return SCPI_OK;
+}
+
+static int s_sym(const scpi_req_t *req) {  // the ramp's rising part, 0-100 %
+    long v;
+    int e = percent(req, &v);
+    return e ? e : gen_set_symmetry((int)v) ? SCPI_OK : ERR_RANGE;
+}
+
+static int q_sym(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, gen_symmetry());
+    return SCPI_OK;
+}
+
+// SOURce:UART <baud>,"<text>": 8N1 frames as a serial-decode test source
+static int s_uart(const scpi_req_t *req) {
+    const char *p = req->params;
+    char tok[72];
+    long baud;
+    if (!scpi_param_next(&p, tok, sizeof tok) || !scpi_param_long(tok, &baud)) return SCPI_ERR_DATA_TYPE;
+    if (!scpi_param_next(&p, tok, sizeof tok)) return SCPI_ERR_MISSING_PARAM;
+    return gen_uart(tok, baud) ? SCPI_OK : ERR_RANGE;
+}
+
+static int s_output(const scpi_req_t *req) {
+    bool on;
+    if (!scpi_param_bool(req->params, &on)) return req->params[0] ? SCPI_ERR_DATA_TYPE : SCPI_ERR_MISSING_PARAM;
+    gen_output(on);
+    return SCPI_OK;
+}
+
+static int q_output(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, gen_is_on());
+    return SCPI_OK;
+}
+
+// The output is always off at power-up here: OFF is the one choice (RESTore -241)
+static int s_startup(const scpi_req_t *req) {
+    static const char *const words[] = {"OFF", "RESTore", NULL};
+    int c = scpi_param_choice(req->params, words);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    return c ? ERR_HARDWARE : SCPI_OK;
+}
+
+static int q_startup(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, "OFF");
+    return SCPI_OK;
+}
+
+static const scpi_cmd_t cmds[] = {
+    {":SOURce:FUNCtion", s_shape, q_shape, NULL},
+    {":SOURce:FREQuency", s_value, q_value, (void *)(intptr_t)G_FREQ},
+    {":SOURce:VOLTage", s_value, q_value, (void *)(intptr_t)G_AMP},
+    {":SOURce:VOLTage:OFFSet", s_value, q_value, (void *)(intptr_t)G_OFFSET},
+    {":SOURce:PULSe:DCYCle", s_duty, q_duty, NULL},
+    {":SOURce:RAMP:SYMMetry", s_sym, q_sym, NULL},
+    {":SOURce:UART", s_uart, NULL, NULL},
+    {":OUTPut", s_output, q_output, NULL},
+    {":OUTPut:STARtup", s_startup, q_startup, NULL},
+};
+
+void gen_scpi_register(void) { SCPI_REGISTER(cmds); }

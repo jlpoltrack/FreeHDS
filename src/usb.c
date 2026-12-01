@@ -203,6 +203,7 @@ static void tx_load(void) {  // IRQ context, or main with interrupts off
 
 static void tx_start(void) {
     uint32_t m = irq_lock();
+    bool dropped = !configured;
     if (configured) {
         seg_p[0] = (const uint8_t *)out.buf;
         seg_n[0] = out.len;
@@ -218,6 +219,7 @@ static void tx_start(void) {
         tx_load();
     }
     irq_unlock(m);
+    if (dropped && out.more) out.more(NULL, 0, NULL);  // tell a streaming producer it was dropped (review P2)
 }
 
 // Main context. stream(rest, rest_n, &next) moves the unsent rest of ext (under one packet) to the start of

@@ -2,8 +2,10 @@
 // the ones in Tools-Bench hds25s/docs/protocol.md; the rest are synthetic, built from stock's parser 080194E8.
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "board.h"
 #include "meter.h"
 #include "meter_scpi.h"
 #include "scpi.h"
@@ -359,14 +361,18 @@ static void test_freq(void) {
     CHECK(s.ol && s.n == 0 && meterfmt_session_meas(&s) == 0);
 }
 
-// --- fake meter.c ------------------------------------------------------------------------------------------
+// --- fake meter.c and board --------------------------------------------------------------------------------
 
 static enum meter_func target = METER_DCV;
 static uint8_t frame[METER_FRAME_LEN];
 static bool have_frame;
+static uint32_t frame_seq;
+static const uint8_t *pending;  // the frame meter_poll() delivers next (READ?)
+static enum meter_link link_state = METER_LINK_OK;
 static struct meter_session session;
 static char last_action[32];
 static int seek_range = -1;
+static uint32_t now_ms;
 
 static void action(const char *s) { snprintf(last_action, sizeof last_action, "%s", s); }
 
@@ -376,10 +382,6 @@ bool meter_select(enum meter_func f, bool allow_current) {
     seek_range = -1;
     snprintf(last_action, sizeof last_action, "select %s", meterfmt_func_name(f));
     return true;
-}
-bool meter_range_step(void) {
-    action("step");
-    return target != METER_DCMV && target != METER_DIODE && target != METER_TEMP;
 }
 bool meter_autorange(void) {
     action("auto");
@@ -397,7 +399,7 @@ bool meter_seek_range(uint8_t range) {
 bool meter_latest(struct meter_reading *r) {
     if (!have_frame) return false;
     memcpy(r->raw, frame, sizeof frame);
-    r->seq = 1;
+    r->seq = frame_seq;
     meterfmt_decode(r->raw, &r->d);
     return true;
 }
@@ -406,16 +408,21 @@ void meter_hold(bool on) { meterfmt_session_hold(&session, on); }
 bool meter_rel(bool on) { return meterfmt_session_rel(&session, on); }
 void meter_clear_stats(void) { meterfmt_session_clear_stats(&session); }
 void meter_autohold(bool on) { meterfmt_session_autohold(&session, on); }
+enum meter_link meter_link(void) { return link_state; }
+bool meter_freq_enabled(void) { return true; }
 static uint8_t trend_span = METER_SPAN_DEFAULT;
 uint8_t meter_ui_trend_span(void) { return trend_span; }
 void meter_ui_set_trend_span(uint8_t span) { trend_span = span; }
 enum meter_func meter_target(void) { return target; }
+uint32_t board_millis(void) { return now_ms += 100; }
+void board_watchdog_feed(void) {}
 
 static uint32_t clock_ms;
 
 static void receive(const uint8_t *raw) {
     memcpy(frame, raw, sizeof frame);
     have_frame = true;
+    frame_seq++;
     struct meter_decoded d = dec(raw), t;
     if (target == METER_TEMP) {  // as meter.c's update_session
         if (tcmeter_take_changed()) meterfmt_session_rel(&session, false);
@@ -423,6 +430,12 @@ static void receive(const uint8_t *raw) {
         return;
     }
     meterfmt_session_feed(&session, &d);
+}
+
+void meter_poll(void) {
+    if (!pending) return;
+    receive(pending);
+    pending = NULL;
 }
 
 // --- SCPI ----------------------------------------------------------------------------------------------------
@@ -451,87 +464,88 @@ static const char *run(const char *line) {
         run(line);                                \
         CHECK(scpi_error_pop() == (code));        \
     } while (0)
+#define EXPECT_PREFIX(line, want) CHECK(strncmp(run(line), (want), strlen(want)) == 0 || (printf("  got %s", reply), 0))
 
-// Thermocouple mode over SCPI: selection, type, junction, view, readings, and the MCU sensor's debug commands
+static bool near_reply(const char *line, double want) {  // a number reply within 1e-3 of want
+    double v = strtod(run(line), NULL);
+    return fabs(v - want) < 1e-3;
+}
+
+// Thermocouple mode: OpenOSC's SYST:DMM:TEMP:* (readings in degC whatever the screen shows) and our extras
 static void test_scpi_temp(void) {
     struct tcmeter_cfg zero;
     memset(&zero, 0, sizeof zero);
     tcmeter_set_cfg(&zero);
     target = METER_DCV;
-    EXPECT_ERR(":DMM:CONFigure TEMPerature", 0);
+    EXPECT_ERR("CONF:TEMP", 0);
     CHECK(target == METER_TEMP);
-    EXPECT(":DMM:CONFigure?", "TEMPerature\n");
-    EXPECT(":DMM?", "TEMPerature\n");
-    EXPECT(":DMM:CONFigure:VOLTage?", "error\n");
-    EXPECT_ERR(":DMM:CONF temp", 0);  // the short form, any case
-    EXPECT(":DMM:TEMPerature:TYPE?", "K\n");
-    EXPECT_ERR(":DMM:TEMPerature:TYPE j", 0);
-    EXPECT(":DMM:TEMP:TYPE?", "J\n");
-    EXPECT_ERR(":DMM:TEMPerature:TYPE N", SCPI_ERR_ILLEGAL_VALUE);
-    EXPECT_ERR(":DMM:TEMPerature:TYPE", SCPI_ERR_MISSING_PARAM);
-    EXPECT_ERR(":DMM:TEMPerature:TYPE K", 0);
-    EXPECT(":DMM:TEMPerature:RESolution?", "NORMal\n");
-    EXPECT(":DMM:TEMPerature:UNIT?", "C\n");
-    EXPECT(":DMM:TEMPerature:CJ:SOURce?", "MCU\n");
-    EXPECT(":DMM:TEMPerature:CJ?", "error\n");  // no sensor reading yet
+    EXPECT("FUNC?", "\"TEMP\"\n");
+    EXPECT("SYST:DMM:TEMP:TYPE?", "K\n");
+    EXPECT_ERR("SYST:DMM:TEMP:TYPE j", 0);
+    EXPECT("SYST:DMM:TEMP:TYPE?", "J\n");
+    EXPECT_ERR("SYST:DMM:TEMP:TYPE N", SCPI_ERR_ILLEGAL_VALUE);  // OpenOSC's B, N, R, S: not with U15's mV
+    EXPECT_ERR("SYST:DMM:TEMP:TYPE", SCPI_ERR_MISSING_PARAM);
+    EXPECT_ERR("SYST:DMM:TEMP:TYPE K", 0);
+    EXPECT("SYST:DMM:TEMP:RES?", "NORM\n");
+    EXPECT("SYST:DMM:TEMP:UNIT?", "C\n");
+    EXPECT_ERR("SYST:DMM:TEMP:CJUN?", -230);  // the MCU's sensor, no fixed value
+    EXPECT_ERR("SYST:DMM:TEMP:CJUN:VAL?", -230);  // no sensor reading yet
 
     // the sensor: counts for 25.00 degC, and the offset that matches it to another meter
     tcmeter_set_mcu(1799.76, 1000);
     EXPECT(":DEBug:TEMP?", "25.0,1799.76\n");
     EXPECT(":DEBug:TEMP:OFFSet?", "0.00\n");
     EXPECT_ERR(":DEBug:TEMP:OFFSet -1.5", 0);
-    EXPECT(":DEBug:TEMP:OFFSet?", "-1.50\n");
     EXPECT(":DEBug:TEMP?", "23.5,1799.76\n");
     EXPECT_ERR(":DEBug:TEMP:OFFSet 51", SCPI_ERR_ILLEGAL_VALUE);
-    EXPECT_ERR(":DEBug:TEMP:OFFSet x", SCPI_ERR_DATA_TYPE);
     EXPECT_ERR(":DEBug:TEMP:OFFSet", SCPI_ERR_MISSING_PARAM);
     EXPECT_ERR(":DEBug:TEMP:OFFSet 0", 0);
-    EXPECT(":DMM:TEMPerature:CJ?", "2.5000e+01\n");
+    CHECK(near_reply("SYST:DMM:TEMP:CJUN:VAL?", 25.0));
     tcmeter_set_mcu(-1, 1100);
     EXPECT_ERR(":DEBug:TEMP?", SCPI_ERR_EXEC);
 
     // readings: 3.10 mV on type K against a fixed 25.0 degC junction is 100.1 degC
-    EXPECT_ERR(":DMM:TEMPerature:CJ:SOURce FIXed", 0);
-    EXPECT(":DMM:TEMPerature:CJ:SOURce?", "FIXed\n");
-    EXPECT_ERR(":DMM:TEMPerature:CJ:FIXed 25", 0);
-    EXPECT(":DMM:TEMPerature:CJ:FIXed?", "2.5000e+01\n");
-    EXPECT_ERR(":DMM:TEMPerature:CJ:FIXed 120", SCPI_ERR_ILLEGAL_VALUE);
-    EXPECT(":DMM:TEMPerature:CJ?", "2.5000e+01\n");
+    EXPECT_ERR("SYST:DMM:TEMP:CJUN 25", 0);
+    CHECK(tcmeter_cfg()->cj_source == TC_CJ_FIXED);
+    EXPECT("SYST:DMM:TEMP:CJUN?", "2.500000e+01\n");
+    EXPECT_ERR("SYST:DMM:TEMP:CJUN 120", -222);
+    EXPECT_ERR("SYST:DMM:TEMP:CJUN x", SCPI_ERR_DATA_TYPE);
     static const uint8_t F_TC_310[] = FRAME(0x10, 0x01, 0x36, 0x22, 0x01, 0x20, 0x00);  // 3.10 mV on the 200 mV range
     static const uint8_t F_TC_OL[] = FRAME(0x10, 0xFF, 0xFF, 0x22, 0x01, 0x20, 0x00);
     receive(F_TC_310);
     receive(F_TC_310);
-    EXPECT(":DMM:MEAS?", "1.0010e+02\n");
-    EXPECT(":DMM:STATistics?", "1.0010e+02,1.0010e+02,1.0010e+02,2\n");
-    EXPECT_ERR(":DMM:TEMPerature:CJ:FIXed 30", 0);  // a new junction ends the statistics
+    CHECK(near_reply("MEAS?", 100.097));
+    EXPECT_PREFIX("SYST:DMM:STAT?", "2,");
+    EXPECT_ERR("SYST:DMM:TEMP:CJUN 30", 0);  // a new junction ends the statistics
     receive(F_TC_310);
-    EXPECT(":DMM:STATistics?", "1.0501e+02,1.0501e+02,1.0501e+02,1\n");  // 3.10 mV + E(30 degC) = 4.30 mV
-    EXPECT_ERR(":DMM:TEMPerature:RESolution HIGH", 0);
-    EXPECT(":DMM:TEMPerature:RESolution?", "HIGH\n");
-    EXPECT_ERR(":DMM:TEMPerature:RESolution NORM", 0);
-    EXPECT_ERR(":DMM:TEMPerature:RESolution fast", SCPI_ERR_ILLEGAL_VALUE);
+    CHECK(near_reply("MEAS?", 105.01));  // 3.10 mV + E(30 degC) = 4.30 mV
+    EXPECT_ERR("SYST:DMM:TEMP:RES HIGH", 0);
+    EXPECT("SYST:DMM:TEMP:RES?", "HIGH\n");
+    EXPECT_ERR("SYST:DMM:TEMP:RES NORM", 0);
+    EXPECT_ERR("SYST:DMM:TEMP:RES fast", SCPI_ERR_ILLEGAL_VALUE);
 
-    // degF: readings, statistics, the junction and its query follow the unit; the debug sensor stays in degC
-    EXPECT_ERR(":DMM:TEMPerature:UNIT F", 0);
-    EXPECT(":DMM:TEMPerature:UNIT?", "F\n");
-    EXPECT_ERR(":DMM:TEMPerature:UNIT K", SCPI_ERR_ILLEGAL_VALUE);
-    EXPECT_ERR(":DMM:TEMPerature:UNIT", SCPI_ERR_MISSING_PARAM);
-    EXPECT(":DMM:TEMPerature:CJ:FIXed?", "8.6000e+01\n");  // 30 degC
-    EXPECT(":DMM:TEMPerature:CJ?", "8.6000e+01\n");
-    EXPECT_ERR(":DMM:TEMPerature:CJ:FIXed 77", 0);
-    EXPECT(":DMM:TEMPerature:CJ?", "7.7000e+01\n");
-    EXPECT_ERR(":DMM:TEMPerature:CJ:FIXed 213", SCPI_ERR_ILLEGAL_VALUE);  // 100.6 degC
+    // degF on the screen: SCPI readings, statistics and the junction stay in degC
+    EXPECT_ERR("SYST:DMM:TEMP:UNIT F", 0);
+    EXPECT("SYST:DMM:TEMP:UNIT?", "F\n");
+    EXPECT_ERR("SYST:DMM:TEMP:UNIT K", SCPI_ERR_ILLEGAL_VALUE);
+    EXPECT("SYST:DMM:TEMP:CJUN?", "3.000000e+01\n");
+    EXPECT_ERR("SYST:DMM:TEMP:CJUN 25", 0);
     receive(F_TC_310);
     receive(F_TC_310);
-    EXPECT(":DMM:MEAS?", "2.1217e+02\n");  // 100.097 degC
-    EXPECT(":DMM:STATistics?", "2.1217e+02,2.1217e+02,2.1217e+02,2\n");
-    tcmeter_set_mcu(1799.76, 5000);
-    EXPECT(":DEBug:TEMP?", "25.0,1799.76\n");
-    EXPECT_ERR(":DMM:TEMPerature:UNIT C", 0);
+    CHECK(near_reply("MEAS?", 100.097));
+    EXPECT_PREFIX("SYST:DMM:RES?", "12,1.000");
+    EXPECT_PREFIX("SYST:DMM:STAT?", "2,1.000");
+    EXPECT_PREFIX("SYST:DMM:STAT?", "2,1.0009");
+    EXPECT_ERR("SYST:DMM:REL ON", 0);  // a relative reading is a difference: x 1/1.8, no offset
+    receive(F_TC_310);
+    CHECK(near_reply("MEAS?", 0));
+    EXPECT_ERR("SYST:DMM:REL OFF", 0);
+    EXPECT_ERR("SYST:DMM:TEMP:UNIT C", 0);
     receive(F_TC_OL);
-    EXPECT(":DMM:MEAS?", "9.9000e+37\n");  // over range: overload as in volts
-    EXPECT(":DMM:RANGE?", "200mV\n");
-    EXPECT_ERR(":DMM:RANGE ON", SCPI_ERR_ILLEGAL_VALUE);  // held on the 200 mV range
+    EXPECT("MEAS?", "1E+9\n");  // OpenOSC's overload
+    EXPECT_ERR("RANG 1", -221);  // held on the 200 mV range
+    EXPECT_ERR("SYST:DMM:TEMP:CJUN NONE", 0);
+    CHECK(tcmeter_cfg()->cj_source == TC_CJ_MCU);
     target = METER_DCV;
 }
 
@@ -540,155 +554,159 @@ static void test_scpi(void) {
     meter_scpi_register();
     meterfmt_session_reset(&session, METER_FUNC_COUNT);
 
-    EXPECT(":DMM:MEAS?", "error\n");  // no frame yet
-    EXPECT(":DMM:RANGE?", "error\n");
+    EXPECT_ERR("MEAS?", -230);  // no frame yet
+    EXPECT("MEAS?", "NAN\n");
+    EXPECT_ERR("RANG?", -230);
+    EXPECT_PREFIX("SYST:DMM:RES?", "0,NAN,1,NAN,0,0,-1,0,0,0,");
     receive(F_DCV_2948);
-    EXPECT(":DMM:MEAS?", "2.9480e+00\n");
-    EXPECT(":dmm:meas?", "2.9480e+00\n");
-    EXPECT(":DMM:RANGE?", "20V\n");
-    EXPECT(":DMM:AUTO?", "20V\n");
-    EXPECT(":DMM:CONFigure?", "error\n");  // stock: error in volts; hds.py then asks VOLTage?
-    EXPECT(":DMM?", "error\n");
-    EXPECT(":DMM:CONFigure:VOLTage?", "DC\n");
-    EXPECT(":DMM:CONFigure:CURRent?", "error\n");
+    EXPECT("MEAS?", "2.948000e+00\n");
+    EXPECT("meas1?", "2.948000e+00\n");
+    EXPECT("FETC?", "2.948000e+00\n");
+    EXPECT("MEAS2?", "NON\n");
+    EXPECT("FUNC?", "\"VOLT\"\n");
+    EXPECT("RANG?", "3\n");  // 20 V: the third volts range (200 mV is the first)
+    EXPECT_PREFIX("SYST:DMM:RES?", "0,2.948000e+00,0,NAN,0,3,");
+    EXPECT("SYST:DMM:RANG:LIST?", "5,2.000000e-01,2.000000e+00,2.000000e+01,2.000000e+02,1.000000e+03\n");
+    CHECK(strlen(run("SYST:DMM:PACK?")) == 2 * METER_FRAME_LEN + 1);  // the frame in hex
+    link_state = METER_LINK_STALLED;
+    EXPECT_ERR("MEAS?", -230);
+    EXPECT_PREFIX("SYST:DMM:RES?", "0,NAN,7,");
+    link_state = METER_LINK_OK;
 
-    // SCPI may enter current (an explicit request, owner 2026-11-29): 10 A first, mA by range
-    EXPECT_ERR(":DMM:CONFigure:CURRent DC", 0);
+    // READ? waits for the next frame, up to 2 s
+    pending = F_DCV_M2948;
+    EXPECT("READ?", "-2.948000e+00\n");
+    EXPECT_ERR("READ?", -230);  // nothing new within 2 s
+
+    // functions: OpenOSC's CONF forms, current included (an explicit request, owner 2026-11-29)
+    EXPECT_ERR("CONF:CURR:DC", 0);
     CHECK(target == METER_DCA);
-    target = METER_DCV;
-    EXPECT_ERR(":DMM:RANGE 200mA", 0);
-    CHECK(target == METER_DCMA);
-    target = METER_DCV;
-    EXPECT_ERR(":DMM:RANGE mA", 0);
-    CHECK(target == METER_DCMA);
-    target = METER_DCV;
-
-    EXPECT_ERR(":DMM:CONFigure:VOLTage AC", 0);
+    EXPECT("FUNC?", "\"CURR\"\n");
+    EXPECT_ERR("CONF:MCUR:AC", 0);
+    CHECK(target == METER_ACMA);
+    EXPECT("FUNC?", "\"CURR AC\"\n");
+    EXPECT_ERR("RANG 1", -221);  // current ranges are the functions
+    EXPECT_ERR("CONF:VOLT:AC", 0);
     CHECK(target == METER_ACV);
-    EXPECT(":DMM:CONFigure:VOLTage?", "AC\n");
-    EXPECT_ERR(":DMM:RANGE mV", 0);
-    CHECK(target == METER_ACMV);
-    EXPECT_ERR(":DMM:CONFigure:VOLTage DC", 0);
-    CHECK(target == METER_DCMV);  // stays in mV
-    EXPECT_ERR(":DMM:RANGE V", 0);
-    CHECK(target == METER_DCV);
-    EXPECT_ERR(":DMM:RANGE 20V", 0);
-    CHECK(target == METER_DCV && seek_range == 2);
-    EXPECT_ERR(":DMM:RANGE 200mV", 0);
+    EXPECT("FUNC?", "\"VOLT AC\"\n");
+    EXPECT_ERR("CONF:VOLT:AC 2", SCPI_ERR_PARAM_NOT_ALLOWED);
+    EXPECT_ERR("FUNC2 FREQ", 0);
+    CHECK(target == METER_FREQ);
+    EXPECT("FUNC2?", "\"FREQ\"\n");
+    EXPECT("FUNC?", "\"VOLT AC\"\n");
+    receive(F_HZ_50);
+    EXPECT("MEAS2?", "4.997000e+01\n");
+    EXPECT_ERR("MEAS?", -230);  // the volts are not read meanwhile
+    EXPECT_PREFIX("SYST:DMM:RES?", "1,NAN,0,4.997000e+01,5,");
+    EXPECT_ERR("FUNC2 NONE", 0);
+    CHECK(target == METER_ACV);
+    EXPECT("FUNC2?", "\"NONe\"\n");
+    EXPECT_ERR("CONF:MVOL:DC", 0);
     CHECK(target == METER_DCMV);
-    EXPECT_ERR(":DMM:RANGE 1000V", 0);
-    CHECK(target == METER_DCV && seek_range == 4);
-    EXPECT_ERR(":DMM:RANGE 750V", SCPI_ERR_ILLEGAL_VALUE);  // DC volts go to 1000 V
-    EXPECT_ERR(":DMM:RANGE ON", 0);
-    CHECK_STR(last_action, "step");
-    EXPECT_ERR(":DMM:RANGE", SCPI_ERR_MISSING_PARAM);
-    EXPECT_ERR(":DMM:AUTO ON", 0);
-    CHECK_STR(last_action, "auto");
-    EXPECT_ERR(":DMM:AUTO OFF", 0);
-    CHECK_STR(last_action, "manual");
-    EXPECT_ERR(":DMM:AUTO maybe", SCPI_ERR_DATA_TYPE);
+    EXPECT("FUNC?", "\"VOLT\"\n");
+    EXPECT_ERR("FUNC2 FREQ", -221);  // AC volts only
 
-    EXPECT_ERR(":DMM:CONFigure RESistance", 0);
+    // ranges: 1-based in the function's table; in volts 1 is the mV range
+    EXPECT_ERR("RANG 3", 0);
+    CHECK(target == METER_DCV && seek_range == 2);
+    EXPECT_ERR("RANG 1", 0);
+    CHECK(target == METER_DCMV);
+    EXPECT_ERR("RANG 5", 0);
+    CHECK(target == METER_DCV && seek_range == 4);
+    EXPECT_ERR("RANG 6", -222);
+    EXPECT_ERR("RANG 0", -222);
+    EXPECT_ERR("RANG", SCPI_ERR_MISSING_PARAM);
+    EXPECT_ERR("RANG x", SCPI_ERR_DATA_TYPE);
+    EXPECT_ERR("AUTO", 0);
+    CHECK_STR(last_action, "auto");
+    EXPECT_ERR("AUTO OFF", 0);
+    CHECK_STR(last_action, "manual");
+    EXPECT_ERR("AUTO ON", 0);
+    CHECK_STR(last_action, "auto");
+    EXPECT_ERR("AUTO maybe", SCPI_ERR_DATA_TYPE);
+    EXPECT_ERR("RATE F", 0);
+    EXPECT_ERR("RATE S", SCPI_ERR_ILLEGAL_VALUE);
+
+    EXPECT_ERR("CONF:RES", 0);
     CHECK(target == METER_OHM);
     receive(F_OHM_OL);
-    EXPECT(":DMM:CONFigure?", "RESistance\n");
-    EXPECT(":DMM?", "RESistance\n");
-    EXPECT(":DMM:CONFigure:VOLTage?", "error\n");
-    EXPECT(":DMM:MEAS?", "0.0000e+00\n");  // OL as stock
-    EXPECT(":DMM:RANGE?", "100M\xCE\xA9\n");
-    EXPECT_ERR(":DMM:RANGE 2k\xCE\xA9", 0);
+    EXPECT("FUNC?", "\"RES\"\n");
+    EXPECT("MEAS?", "1E+9\n");
+    EXPECT_PREFIX("SYST:DMM:RES?", "2,NAN,6,");
+    EXPECT_PREFIX("SYST:DMM:RANG:LIST?", "7,2.000000e+02,2.000000e+03,");
+    EXPECT_ERR("RANG 2", 0);
     CHECK(target == METER_OHM && seek_range == 1);
-    EXPECT_ERR(":DMM:RANGE 20MOHM", 0);
-    CHECK(seek_range == 5);
     receive(F_KOHM);
-    EXPECT(":DMM:MEAS?", "9.8670e+02\n");
-    EXPECT_ERR(":DMM:RANGE 2V", 0);  // a volts label switches to volts, as stock
-    CHECK(target == METER_DCV && seek_range == 1);
+    EXPECT("MEAS?", "9.867000e+02\n");
 
-    EXPECT_ERR(":DMM:CONF DIODe", 0);
+    EXPECT_ERR("CONF:DIOD", 0);
     CHECK(target == METER_DIODE);
     receive(F_DIODE);
-    EXPECT(":DMM:CONFigure?", "DIODe\n");
-    EXPECT(":DMM:RANGE?", " \n");
-    EXPECT(":DMM:MEAS?", "1.0779e+00\n");
-    EXPECT_ERR(":DMM:CONFigure CONTinuity", 0);
+    EXPECT("FUNC?", "\"DIOD\"\n");
+    EXPECT("MEAS?", "1.077900e+00\n");
+    EXPECT_ERR("AUTO", -221);
+    EXPECT("SYST:DMM:RANG:LIST?", "0\n");
+    EXPECT_ERR("CONF:CONT", 0);
     CHECK(target == METER_CONT);
-    EXPECT_ERR(":DMM:CONFigure CAPacitance", 0);
+    EXPECT_ERR("CONF:CAP", 0);
     CHECK(target == METER_CAP);
     receive(F_MF);
-    EXPECT(":DMM:CONFigure?", "CAPacitance\n");
-    EXPECT(":DMM:MEAS?", "4.2970e-04\n");
-    EXPECT(":DMM:RANGE?", "2mF\n");
-    EXPECT_ERR(":DMM:CONFigure FREQuency", SCPI_ERR_ILLEGAL_VALUE);
+    EXPECT("FUNC?", "\"CAP\"\n");
+    EXPECT("MEAS?", "4.297000e-04\n");
 
-    // Hold and relative, MCU-side
-    EXPECT(":DMM:HOLD?", "OFF\n");
-    EXPECT_ERR(":DMM:HOLD ON", 0);
-    EXPECT(":DMM:HOLD?", "ON\n");
+    // hold and relative, MCU-side
+    EXPECT("SYST:DMM:HOLD?", "0\n");
+    EXPECT_ERR("SYST:DMM:HOLD ON", 0);
+    EXPECT("SYST:DMM:HOLD?", "1\n");
     receive(F_UF);
-    EXPECT(":DMM:MEAS?", "4.2970e-04\n");
-    EXPECT_ERR(":DMM:HOLD OFF", 0);
+    EXPECT("MEAS?", "4.297000e-04\n");
+    EXPECT_ERR("READ?", -221);  // held: no new reading to wait for
+    EXPECT_ERR("SYST:DMM:HOLD 0", 0);
     receive(F_UF);
-    EXPECT(":DMM:MEAS?", "1.2340e-06\n");
-    EXPECT(":DMM:REL?", "OFF\n");
-    EXPECT_ERR(":DMM:REL ON", 0);
-    EXPECT(":DMM:REL?", "ON\n");
-    EXPECT(":DMM:MEAS?", "0.0000e+00\n");
-    receive(F_MF);
-    EXPECT(":DMM:MEAS?", "4.2847e-04\n");
-    EXPECT_ERR(":DMM:REL OFF", 0);
+    EXPECT("MEAS?", "1.234000e-06\n");
+    EXPECT("SYST:DMM:REL?", "0\n");
+    EXPECT_ERR("SYST:DMM:REL ON", 0);
+    EXPECT("SYST:DMM:REL?", "1\n");
+    EXPECT("MEAS?", "0.000000e+00\n");
+    EXPECT_ERR("SYST:DMM:REL OFF", 0);
     receive(F_CAP_OL);
-    EXPECT_ERR(":DMM:REL ON", SCPI_ERR_EXEC);  // nothing to be relative to
+    EXPECT_ERR("SYST:DMM:REL ON", -221);  // nothing to be relative to
 
-    // Auto hold (ours): a mode; :DMM:HOLD? says ON while it is
-    EXPECT(":DMM:HOLD:AUTO?", "OFF\n");
-    EXPECT_ERR(":DMM:HOLD:AUTO ON", 0);
-    EXPECT(":DMM:HOLD:AUTO?", "ON\n");
-    EXPECT_ERR(":DMM:HOLD:AUTO", SCPI_ERR_MISSING_PARAM);
-    EXPECT_ERR(":DMM:HOLD:AUTO MAYBE", SCPI_ERR_DATA_TYPE);
-    EXPECT_ERR(":DMM:HOLD:AUTO OFF", 0);
-    EXPECT(":DMM:HOLD:AUTO?", "OFF\n");
-    // The trend's span in seconds
-    EXPECT(":DMM:TREND:SPAN?", "60\n");
-    EXPECT_ERR(":DMM:TREND:SPAN 3600", 0);
-    EXPECT(":DMM:TREND:SPAN?", "3600\n");
-    EXPECT_ERR(":DMM:TREND:SPAN 10", 0);
+    // hold modes: MANual and AUTO (ours: the settled hold); DELayed and STABle are OpenOSC's, not built
+    EXPECT("SYST:DMM:HOLD:MODE?", "MAN\n");
+    EXPECT_ERR("SYST:DMM:HOLD:MODE AUTO", 0);
+    EXPECT("SYST:DMM:HOLD:MODE?", "AUTO\n");
+    EXPECT_ERR("SYST:DMM:HOLD:MODE DEL", -221);
+    EXPECT_ERR("SYST:DMM:HOLD:MODE x", SCPI_ERR_ILLEGAL_VALUE);
+    EXPECT_ERR("SYST:DMM:HOLD:MODE MAN", 0);
+    EXPECT("SYST:DMM:HOLD:MODE?", "MAN\n");
+
+    // the trend's span in seconds (ours)
+    EXPECT("SYST:DMM:TREN:SPAN?", "60\n");
+    EXPECT_ERR("SYST:DMM:TREN:SPAN 10", 0);
     CHECK(trend_span == METER_SPAN_10S);
-    EXPECT_ERR(":DMM:TREND:SPAN 30", SCPI_ERR_ILLEGAL_VALUE);
-    EXPECT_ERR(":DMM:TREND:SPAN", SCPI_ERR_MISSING_PARAM);
-    EXPECT_ERR(":DMM:TREND:SPAN 60", 0);
+    EXPECT_ERR("SYST:DMM:TREN:SPAN 30", -222);
+    EXPECT_ERR("SYST:DMM:TREN:SPAN 60", 0);
 
-    // Statistics (ours)
+    // statistics: count,min,max,average,quantity,sequence
+    target = METER_DCV;
     meterfmt_session_reset(&session, METER_FUNC_COUNT);
     receive(F_DCV_2948);
     receive(F_DCV_M2948);
-    EXPECT(":DMM:STATistics?", "-2.9480e+00,2.9480e+00,0.0000e+00,2\n");
-    EXPECT_ERR(":DMM:STATistics:CLEar", 0);
-    EXPECT(":DMM:STAT?", "9.91e+37,9.91e+37,9.91e+37,0\n");
+    EXPECT_PREFIX("SYST:DMM:STAT?", "2,-2.948000e+00,2.948000e+00,0.000000e+00,1,");
+    EXPECT_ERR("SYST:DMM:STAT:RES", 0);
+    EXPECT_PREFIX("SYST:DMM:STAT?", "0,NAN,NAN,NAN,1,");
 
-    // Current, once entered by the key
-    target = METER_DCA;
-    receive(F_DCA_0);
-    EXPECT(":DMM:CONFigure:CURRent?", "DC\n");
-    EXPECT(":DMM:MEAS?", "0.0000e+00\n");
-    EXPECT(":DMM:RANGE?", "10A\n");
-    EXPECT_ERR(":DMM:CONFigure:CURRent AC", 0);
-    CHECK(target == METER_ACA);
-    EXPECT_ERR(":DMM:RANGE 200mA", 0);
-    CHECK(target == METER_ACMA);
-    EXPECT_ERR(":DMM:RANGE A", 0);
-    CHECK(target == METER_ACA);
-    EXPECT_ERR(":DMM:RANGE 20V", 0);  // leaving current over SCPI is fine
-    CHECK(target == METER_DCV);
+    // current, once entered
     target = METER_DCMA;
     receive(F_DCMA_069);
-    EXPECT(":DMM:MEAS?", "6.9000e-04\n");
-
+    EXPECT("MEAS?", "6.900000e-04\n");
+    EXPECT_PREFIX("SYST:DMM:RES?", "10,6.900000e-04,0,");
     target = METER_DCMV;
     receive(F_DCMV_012);
-    EXPECT(":DMM:MEAS?", "1.2000e-04\n");  // mV ranges reply in volts, as stock
-    EXPECT(":DMM:RANGE?", "200mV\n");
-    EXPECT(":MODe?", "error\n");  // main.c's hooks, not set here
+    EXPECT("MEAS?", "1.200000e-04\n");  // mV in volts
+    EXPECT("RANG?", "1\n");
+    EXPECT(":DMM:MEAS?", "error\n");  // the Owon forms are gone
     test_scpi_temp();
 }
 

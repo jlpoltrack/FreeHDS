@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "selfcal.h"
+#include "ui/widgets.h"
 
 #define SCOPE_UI_MEAS_ITEMS 9  // measurement panel items (bits of the panel's selection)
 
@@ -21,6 +22,10 @@ uint32_t scope_ui_state(void);     // menu depth | editing << 7 | selected item 
 void scope_ui_toast(const char *text, uint32_t now);
 // :SYSTem:TRIM:RUN: starts a Self calibration step unless a prompt, Auto Setup or another run is up; false if not
 bool scope_ui_trim_start(enum selfcal_step step, uint32_t now);
+// The message box and toast, for selfcal_ui.c: a box with its own keys (no Restore-defaults confirm), closed by the caller
+void scope_ui_msg(const char *title, const char *text, const ui_key_t *keys);
+void scope_ui_msg_close(void);
+void scope_ui_toast_clear(void);
 // The screen's own settings (settings.c): measurement panel items (bit = row), its channel, panel shown
 void scope_ui_prefs(uint16_t *meas_on, uint8_t *meas_ch, bool *readouts);
 void scope_ui_set_prefs(uint16_t meas_on, uint8_t meas_ch, bool readouts);

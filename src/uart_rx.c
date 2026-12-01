@@ -23,13 +23,17 @@ uint32_t uart_rx_poll(struct uart_rx *r, uint32_t cnt, bool tc, bool bad, bool o
     for (uint32_t i = 0; i < n; i++) {
         uint8_t c = r->buf[r->tail];
         r->tail = r->tail + 1U == r->size ? 0U : r->tail + 1U;
-        bool damaged = new_bad && i == n - 1U;
+        bool last_bad = new_bad && i == n - 1U;
         if (c == UART_XON || c == UART_XOFF) {
-            if (damaged) sink('\r', true);  // a flow byte with a framing error is noise: only its damage is kept
+            if (last_bad) sink('\r', true);  // a flow byte with a framing error is noise: only its damage is kept
             else if (r->ctl) r->ctl(c, &r->st);
             continue;
         }
-        sink((char)c, damaged);
+#ifndef FLASH_FOR_LOADER  // the event's byte may be any of the pass: every line it touched is dropped (review P14)
+        sink((char)c, new_bad);
+#else
+        sink((char)c, last_bad);
+#endif
     }
     if (new_bad && n == 0) sink('\r', true);  // the event's byte went by in an earlier pass: the line under way is damaged
     ub_add(&r->st, n, new_bad, new_over || lap);

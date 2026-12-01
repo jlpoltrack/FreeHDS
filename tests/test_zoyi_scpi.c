@@ -57,6 +57,8 @@ void deep_resume(bool r) {
 void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, 5e5, 8000, false, 0}; }
 void scope_channel(int c, struct scope_channel *o) { *o = ch[c - 1]; }
 void scope_trigger(struct scope_trigger *t) { *t = trig; }
+static struct scope_meas meas[2];  // the counter: periods and span at rate_hz, the reads it was picked from
+void scope_measure(int c, struct scope_meas *m) { *m = meas[c - 1]; }
 void scope_info(struct scope_info *i) { *i = info; }
 int32_t scope_hoff(void) { return hoff; }
 int32_t scope_hoff_shown(void) { return hoff; }
@@ -249,9 +251,32 @@ int main(void) {
     CHECK(strcmp(q("SYST:STAL?"), "NAN") == 0 && err() == -113);  // probes: NAN and -113, so the app hides what needs them
     CHECK(strcmp(q("SYST:BOOT?"), "NAN") == 0 && strcmp(q("WAV:SPEC?"), "NAN") == 0 && strcmp(q("MEAS:FCNT?"), "NAN") == 0);
     clear_errors();
+    CHECK(strcmp(q("*ESR?"), "48") == 0 && strcmp(q("*ESR?"), "0") == 0);  // -113s (32) and -221 (16) above, read once
     q("*ESE 171");  // the client's resync token
-    CHECK(strcmp(q("*ESE?"), "171") == 0 && strcmp(q("*ESR?"), "0") == 0);
+    CHECK(strcmp(q("*ESE?"), "171") == 0 && strcmp(q("*ESR?"), "0") == 0 && strcmp(q("*STB?"), "0") == 0);
+    q("SYST:BOGUS");
+    CHECK(strcmp(q("*STB?"), "36") == 0);  // an error queued (4) and CME, enabled by 171, summarised (32)
     CHECK(strcmp(q("*CLS;*ESE?"), "171") == 0 && strcmp(q("SYST:ERR?"), "0,\"No error\"") == 0);
+    CHECK(strcmp(q("*STB?"), "0") == 0);
+
+    // the counter: the trigger source's (CH1), or a channel's; 10 periods in 1000 samples at 1 MS/s: 10 kHz
+    meas[0] = (struct scope_meas){.on = true, .periods = 10, .span = 1000, .rate_hz = 1e6, .ctr_reads = 5, .ctr_group = 5};
+    meas[1] = meas[0];
+    meas[1].periods = 20, meas[1].ctr_group = 3;
+    CHECK(strcmp(q("MEAS:FCNT?"), "1.000000e+04") == 0 && strcmp(q("MEAS:FCNT:QUAL?"), "CLEAN,5") == 0);
+    CHECK(strcmp(q("CHAN2:FCNT?"), "2.000000e+04") == 0);
+    trig.source = 2;
+    CHECK(strcmp(q("MEAS:FCNT:QUAL?"), "FILTERED,3") == 0);
+    meas[1].ctr_group = 2;
+    CHECK(strcmp(q("MEAS:FCNT:QUAL?"), "UNCERTAIN,2") == 0);
+    meas[1].scr_hz = 5000;  // the screen's period says 5 kHz
+    meas[1].ctr_group = 5;
+    CHECK(strcmp(q("MEAS:FCNT:QUAL?"), "UNCERTAIN,5") == 0);
+    trig.source = 1;
+    meas[0].span = 0;  // no count
+    CHECK(strcmp(q("MEAS:FCNT?"), "NAN") == 0 && err() == -230);
+    memset(meas, 0, sizeof meas);
+    clear_errors();
 
     // run control and status
     q("STOP");

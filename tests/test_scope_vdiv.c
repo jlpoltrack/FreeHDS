@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "oscfmt.h"
+#include "stock_fmt.h"
 #include "scope.h"
 
 uint8_t rec_image[0x674];
@@ -153,7 +154,7 @@ static int run_levels(void) {
               lv->range, lv->req_uv, regs[0x33], regs[0x34], lv->r33, lv->r34);
         char buf[32];
         scpi_out_t o = {.buf = buf, .cap = sizeof buf - 1};
-        oscfmt_level(&o, t.level_uv);
+        stock_level(&o, t.level_uv);
         buf[o.len] = 0;
         CHECK(!strcmp(buf, lv->text), "range %d, %d uV: reply %s, stock %s", lv->range, lv->req_uv, buf, lv->text);
     }

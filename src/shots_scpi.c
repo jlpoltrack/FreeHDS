@@ -7,34 +7,47 @@
 #include "shots.h"
 #include "uart_scpi.h"
 
-// Replies are built in the record buffer like :DEBug:SCReen?'s (the meter's trend sits at its end)
+// Replies are built in the record buffer like DISP:DATA?'s (the meter's trend sits at its end)
 #define BLOCK 3840U
 _Static_assert(BLOCK + UART_REFILL_AT <= DEEP_REPLY_CAP, "a block plus the unsent rest (USART0's is the larger, USB's is under 64) must fit");
 static uint32_t pos, total;  // the next PNG offset to read, and the PNG's length
 
-// :SAVe:SHOT:LIST? "<count>;<n>,<seq>,<uptime ms>,<screen>;..." oldest first: about 22 bytes an entry, 20 fit the 512-byte reply
+// :SAVe:SHOT:LIST? "<count>;<n>,<seq>,<uptime ms>,<screen>;..." oldest first, about 22 bytes an entry: built in the record
+// buffer, as 20 entries pass the 512-byte reply once the numbers grow (review P5)
 static int q_list(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
+    scpi_out_t t = {.buf = (char *)deep_buffer(), .cap = 1024};
     unsigned n = shots_count();
-    scpi_out_int(out, (long)n);
+    scpi_out_int(&t, (long)n);
     for (unsigned k = 1; k <= n; k++) {
         struct shot_info i;
         if (!shots_info(k, &i)) continue;
-        scpi_out_str(out, ";");
-        scpi_out_int(out, (long)k);
-        scpi_out_str(out, ",");
-        scpi_out_int(out, (long)i.seq);
-        scpi_out_str(out, ",");
-        scpi_out_int(out, (long)i.ms);
-        scpi_out_str(out, ",");
-        scpi_out_str(out, i.screen);
+        scpi_out_str(&t, ";");
+        scpi_out_int(&t, (long)k);
+        scpi_out_str(&t, ",");
+        scpi_out_int(&t, (long)i.seq);
+        scpi_out_str(&t, ",");
+        scpi_out_int(&t, (long)i.ms);
+        scpi_out_str(&t, ",");
+        scpi_out_str(&t, i.screen);
+    }
+    if (t.overflow) return SCPI_ERR_TOO_MUCH_DATA;
+    if (t.len <= out->cap - out->len) {
+        scpi_out_bytes(out, t.buf, t.len);
+    } else {
+        out->ext = (const uint8_t *)t.buf;
+        out->ext_len = t.len;
     }
     return SCPI_OK;
 }
 
+// 0 when the read fails (the shot reader timed out, review P4): the reply ends short, which the host sees
 static size_t read_block(uint8_t *dst) {
     size_t n = total - pos < BLOCK ? total - pos : BLOCK;
-    shots_read(pos, dst, n);
+    if (!shots_read(pos, dst, n)) {
+        pos = total;
+        return 0;
+    }
     pos += (uint32_t)n;
     return n;
 }

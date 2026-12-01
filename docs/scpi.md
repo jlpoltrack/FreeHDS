@@ -1,10 +1,10 @@
 # SCPI reference
 
 Commands the main image answers over USB (`1209:0002`, product string `OpenScopemeter HDS25S`) and over USART0, the
-BLE bridge's link. The scope and meter commands use stock's names and reply formats, so Tools-Bench `hds.py` works
-unchanged; the decode, deep-memory and debug commands are ours. End every command with `\n`. The loader's commands and
-`:SYSTem:LOADer...` are in [loader-and-updates.md](loader-and-updates.md). Tools-Bench `hds25s/tools/` (`hds.py`,
-`oscm.py`) are the clients.
+BLE bridge's link. Since 2026-11-30 OpenOSC's command set is the only dialect (owner): stock's Owon forms are gone, never two
+commands for one thing, and our own names only where OpenOSC has none (decode settings, debug, self calibration, screenshots).
+End every command with `\n`. The loader's commands and `:SYSTem:LOADer...` are in [loader-and-updates.md](loader-and-updates.md).
+Tools-Bench `hds25s/tools/` (`hds.py`, `oscm.py`) and zoyi_gui are the clients.
 
 `:SAVe:SHOT:*` lists and fetches the screenshots of the Save key ([below](#screenshots-in-flash)).
 
@@ -17,45 +17,50 @@ terminal or serial app; `ls /dev/cu.usbmodem*`) and USART0 (BLE). A reply goes b
 A fixed setting accepts only its current value when set; anything else is refused (`:SYSTem:ERRor?` gives `-224`) and
 changes nothing, where stock silently ignores what it cannot do.
 
-## Scope and generator
+## Scope
 
-`src/osc_scpi.c`:
+The scope's settings, trigger, record and measurements are OpenOSC's ([below](#openoscs-desktop-commands): `TIM:*`, `CHAN<n>:*`,
+`TRIG:*`, `ACQ:*`, `WAV:*`, `RUN`, `STOP`, `SING`, `AUT`). Ours, where OpenOSC has none (`src/osc_scpi.c`):
 
 | Command | Reply / effect |
 |---|---|
 | `*IDN?` | `OpenScopemeter,HDS25S,<serial>,0.6` (the firmware version; the loader's `*IDN?` ends in `loader V<version> slot <A\|B>`) |
-| `:DATa:WAVe:SCReen:HEAD?` | 4-byte LE length + stock's JSON (keys, order, units as stock); `TIMEBASE` is the one the data was taken at |
-| `:DATa:WAVe:SCReen:CH1?`, `CH2?` (bare form: CH1) | 4-byte LE length + 600 signed 8-bit values as 300 (max, min) pairs: stock's readout (`0x3A`, `0x3B` up to 300 ms, `0x4B`/`0x4C`, `0x4D`); at 100 ns/div and faster the FPGA gives one value per column and each is sent twice; `error` if the FPGA isn't ready |
-| `:HORizontal:SCALe <t>`, `?` | Stock's 35 steps, 5 ns-1000 s, by name or number (`5.0ns`, `200us`, `1.0ms`, `1e-3`, `1000s`); `?` as stock: `1e-03` |
-| `:CHn:SCALe <V>`, `?` | 10 mV-10 V at the BNC in 1-2-5 steps, both channels; both at the probe tip, as stock's query (`5e+00` at 500 mV, 10X; stock's set side with a probe isn't recorded). A set across 200 mV / 500 mV waits 0.1 s for the attenuator relay |
-| `:CHn:PROBe 1X\|10X\|100X\|1000X`, `?` | The probe factor (software only); the header's `PROBE` follows (`1000X` from 2026-11-30, which a host's parser of `PROBE` must accept), its `SCALE` stays at the BNC (`hds25s.py` multiplies them). `:CHn:SCALe?` and the trigger level are at the tip: 10 V/div at 1000X is `1e+04`, the level text `40000V` at 4 div (volts, never kV; levels to 50 kV) |
-| `:CHn:OFFSet <div>`, `?` | Position in divisions, +-4, 0.04 steps (`0.00`, `-2.00`); refused (`-200`) while stopped |
-| `:HORizontal:OFFSet <div>`, `?` | Horizontal position in divisions, whole columns of 0.04 (the value x 25 cut toward zero: `0.05` sets `0.04`); `?` as `%.2f` (`1.00`); clamped at the limits with `-224` (stock's error, the limit is kept); the header's `HOFFSET` is the columns (25 = 1 div). Behaviour: [user guide](user-guide.md#scope-screen) |
-| `:CHn:DISPlay?`, `COUPling?` | `ON`/`OFF`, fixed `DC` |
-| `:ACQuire:MODe?`, `DEPMem?` | `SAMPle`, `8K` |
-| `:TRIGger:STATus?` | `AUTo`, `TRIG` or `STOP` |
-| `:TRIGger[:SINGle]:EDGe?`, `...:EDGe:LEVel?`, `:TRIGger:SOURce?`, `SWEep?` | `RISe`, `480mV` (at the probe tip, also in the header; stock's text, three significant digits: `0.00mV`, `2.80mV`, `20.0mV`, `480mV`, `1.40V`, `12.0V`), `CH1`, `AUTo` |
-| `:TRIGger:COUPling DC\|AC`, `?` | Trigger coupling, as the menu (also the header's `Coupling`); stock has no `:TRIGger:SINGle:COUPling` |
-| `:MEASurement:CHn:<item>?` | All 12 items from the FPGA's measurement registers, stock's formats, voltages at the probe tip; `  ?` invalid, `OFF` channel off; a frequency or period the screen marks `~` (uncertain) is still a plain number here |
-| `:RUNNing RUN\|STOP`, `?`; `:CHANnel ON\|OFF`, `?` | Run/stop; generator output on/off |
-| `:FUNCtion SINe\|SQUare\|RAMP\|PULSe`, `?` | Generator shape (turns the output on, as stock) |
-| `:FUNCtion:FREQuency`, `:AMPLitude`, `:OFFSet`, `:SYMMetry` (ramp), `:DTYCycle` (pulse) | Stock's names and `%e` replies; frequency up to 25 MHz for the sine (stock 10), 5 MHz square and pulse, 1 MHz ramp; a shape change lowers it to the shape's limit; amplitude and offset from the unit's calibration record |
-| `:FUNCtion:UART <baud>,"<text>"` | Ours: 8N1 frames of the text (1-64 bytes) plus 12 idle bits, a test source for serial decode |
-| `:MODe OSC\|DMM\|AG`, `?` | Switch screen (scope, meter, generator), as stock |
+| `:TRIGger:COUPling DC\|AC`, `?` | Trigger coupling, as the menu |
+| `:MEASure:CHANnel<n>:<item>?` | The FPGA's measurement registers: `MAXimum`, `MINimum`, `PKPK`, `VAMP`, `AVERage`, `RMS` (volts at the probe tip, `%.4e`; `>` or `<` before a value clipped at the screen's edge), `FREQuency` (` %.4e` Hz), `PERiod`, `PWIDth`, `NWIDth`, `RTIMe`, `FTIMe` (` %.4e` **picoseconds**, stock's scaling); `  ?` invalid, `OFF` channel off; a frequency the screen marks `~` is still a plain number. Was `:MEASurement:CHn:<item>?` (stock's) |
+| `:DEBug:WAVe:SCReen<n>?` | Debug: the FPGA's screen readout as an IEEE block of 600 signed bytes, 300 (max, min) pairs (`0x3A`, `0x3B` up to 300 ms, `0x4B`/`0x4C`, `0x4D`; one value a column at 100 ns/div and faster, sent twice), for comparing with the record (Tools-Bench `deepcheck.py`). The record itself: `WAV:DATA?` |
+
+## Generator
+
+`src/gen_scpi.c`, OpenOSC's `SOURce` and `OUTPut` (its `generator.cpp`; Owon's `:FUNCtion:*` and `:CHANnel` are gone since
+2026-11-30). Out of range: `-222`. Replies `%e` with six digits.
+
+| Command | Reply / effect |
+|---|---|
+| `SOUR:FUNC SIN\|SQU\|RAMP\|PULS`, `?` | The shape; it leaves the output as it is (stock's `:FUNCtion` turned it on). `PULS` is ours; OpenOSC's `TRI`, `HALF`, `POS`, `ARB` are `-241` |
+| `SOUR:FREQ <Hz>`, `?` | Up to 25 MHz for the sine (stock 10), 5 MHz square and pulse, 1 MHz ramp; a shape change lowers it to the shape's limit. `MHz` is mega here (SCPI's `MHZ`) |
+| `SOUR:VOLT <Vpp>`, `?` | Amplitude at a High-Z load (`2`, `500mV`), from the unit's calibration record |
+| `SOUR:VOLT:OFFS <V>`, `?` | Ours: the offset |
+| `SOUR:PULS:DCYC <%>`, `?` | The pulse's high time, 1-99 % (OpenOSC's duty, on its square) |
+| `SOUR:RAMP:SYMM <%>`, `?` | Ours: the ramp's rising part, 0-100 % (100 a rising sawtooth, 50 a triangle) |
+| `SOUR:UART <baud>,"<text>"` | Ours: 8N1 frames of the text (1-64 bytes) plus 12 idle bits, a test source for serial decode |
+| `OUTP 0\|1\|ON\|OFF`, `?` | The output; `?` `1`/`0` |
+| `OUTP:STAR OFF`, `?` | The output at power-up: always off here (`REST` `-241`) |
 
 ## OpenOSC's desktop commands
 
 `src/zoyi_scpi.c`, `src/wav_calc.c` (`tests/test_zoyi_scpi.c`): what [zoyi_gui](https://github.com/fletto2/zoyi_gui) (MIT) sends to a
 ZOYI ZT703S/ZT706S running OpenOSC, in OpenOSC's names and replies (behaviour from its `docs/SCPI_DESKTOP.md` and SCPI wiki page;
-code ours). They are registered ahead of the Owon-form commands: **where a header is the same, this form wins**. zoyi_gui lists only
+code ours). zoyi_gui lists only
 ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... > Show all serial ports**.
 
 | zoyi_gui sends | Here |
 |---|---|
 | `*IDN?`, `*CLS`, `SYST:ERR?` | ours as before (`OpenScopemeter,HDS25S,...`); the app only shows the identity |
-| `*ESE <n>`, `*ESE?`, `*ESR?`, `*STB?` | implemented (the app's resync token; the registers read 0) |
+| `*ESE <n>`, `*ESE?`, `*ESR?`, `*STB?`, `*OPC`, `*WAI` | IEEE 488.2: `*ESR?` the events since the last read (1 `*OPC`, 4 query error, 8 device error, 16 execution error, 32 command error; each queued error sets its class's bit), `*STB?` 4 while the error queue holds one, 32 when an event `*ESE` enables is set; `*CLS` clears both. Every command has finished when the next runs, so `*OPC` sets bit 1 at once |
 | `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,DATA=WAVE` |
-| `SYST:MODE?`, `SYST:MODE SCOP\|DMM\|GEN` | mapped onto `:MODe` (the screens) |
+| `SYST:MODE?`, `SYST:MODE SCOP\|DMM\|GEN` | the screen (scope, meter, generator); `-221` when the switch is refused |
+| `SYST:POW:TIM`, `SYST:DISP:TIM`, `SYST:DISP:DIM` | the menu's Auto off in minutes (`0`, `10`, `30`, `60`), Dim after in seconds (`0`, `30`, `60`, `300`; keys only restart it), and the dimmed level in percent (`6`, fixed); another value `-222` |
+| `MEAS:FCNT?`, `CHAN<n>:FCNT?`, `MEAS:FCNT:QUAL?` | the hardware counter alone (no screen fallback) of the trigger source or of channel n, in Hz; the quality as `CLEAN\|FILTERED\|UNVERIFIED\|UNCERTAIN,<agreeing reads>` (all reads agreed, a majority did, one read, no majority or the screen's period disagrees); no count: `NAN` and `-230` |
 | `SYST:PAR?`, `SYST:REM?`, `SYST:VERS?` | `0`, `0`, `1999.0`; `ON` for the first two is refused (`-221`) |
 | `RUN`, `STOP`, `SING`, `AUT` | mapped: run state, sweep Single (starts it), the AUTO key |
 | `TFOR` | refused `-241`: no force bit is known |
@@ -70,9 +75,9 @@ ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... 
 | `WAV:PRE?`, `WAV:DATA?` | ten-field preamble (the whole record with `POIN 0`, else the window); one channel as `#<d><n>` + bytes + LF |
 | `WAV:FRAM?`, `WAV:ENV? [n]` | one `#9` block: `seq,channels`, a `CHANn,0,type,points,1,xinc,xorig,0,yinc,yorg,128` line each, then the bytes (type 1: min, max pairs). The second channel is read behind the first (one record buffer), the acquisition stopped meanwhile and restarted. `ENV?` 100-4000 buckets |
 | `WAV:MEAS? [SCR\|REC]` | 17 fields (15 readouts, clip, `EDGE\|NONE`) from the record window by a plain algorithm of ours (mid-level crossings with hysteresis, means of the halves for top and bottom); counter and reserved fields `NAN` |
-| `SYST:STAL?`, `BOOT?`, `PERF?`, `MEM?`, `CLOC:MODE?`, `WAV:SPEC?`, `BODE:STAT?`, `MEAS:FCNT?`, `MEAS:FCNT:QUAL?` | unsupported on purpose: `NAN` and `-113`, so the app hides what depends on them |
-| `DISP:DATA?` (Ctrl+P) | **not built**: the app decodes a BMP with `QImage::fromData(data, "BMP")`, which rejects a PNG (checked with Qt 5.15: null image); a 4-bit BMP would be 38,518 bytes, the one duplicate of `:DEBug:SCReen?` that is needed |
-| `CONF:*`, `FUNC?`, `FUNC2`, `AUTO`, `RANG`, `MEAS?`, `READ?`, `SYST:DMM:*`, `SOUR:*`, `OUTP*` | not built (the meter and generator pages of the app): unknown header, reply `error` |
+| `SYST:STAL?`, `BOOT?`, `PERF?`, `MEM?`, `CLOC:MODE?`, `WAV:SPEC?`, `BODE:STAT?` | unsupported on purpose: `NAN` and `-113`, so the app hides what depends on them |
+| `DISP:DATA?` (Ctrl+P), `DISP:DATA? PNG` | the composed screen (grid and traces in, read back from the FPGA): bare, a 4-bit BMP of 38,518 bytes in a `#538518` block, top-down rows (negative height), as the app decodes it with `QImage::fromData(data, "BMP")`; with `PNG`, our PNG of 2-10 KB, raw (no block header, no newline: it ends at its IEND chunk), which our tools and BLE use. `-200` while a save or another read-back runs |
+| `CONF:*`, `FUNC?`, `FUNC2`, `AUTO`, `RANG`, `MEAS?`, `READ?`, `SYST:DMM:*`, `SOUR:*`, `OUTP*` | the meter and generator: [Meter](#meter), [Generator](#generator) (the meter's table is registered first, as OpenOSC's DMM profile: `AUTO` is the meter's, `AUT` the autoscale) |
 
 Samples: our record is signed counts, 25 to a division; the app takes 80/3 codes a division from `yinc` (V/div = `yinc` x 80/3), so
 each count goes out as `round(count x 16/15) + 128`, `yinc` = V/div x 3/80, `yorg` = position x 16/15, `yref` 128: a byte is
@@ -88,62 +93,61 @@ would not fit; zeros stand in).
 
 ## Meter
 
-`src/meter_scpi.c`. Range commands wait until the meter chip (U15) is idle (500 ms after the last byte).
+`src/meter_scpi.c`, OpenOSC's DMM commands (its `meter.cpp`; the Owon `:DMM:*` forms are gone since 2026-11-30). Range
+commands wait until the meter chip (U15) is idle (500 ms after the last byte). Changes are refused with `-221` off the meter
+screen. Readings are SI (V, A, Ω, F, Hz, and degC for temperature whatever the screen shows); overload is `1E+9`; no
+reading (none yet, the link stalled) is `NAN` with `-230`.
 
 | Command | Reply / effect |
 |---|---|
-| `:DMM:CONFigure RESistance\|DIODe\|CONTinuity\|CAPacitance\|TEMPerature` (also bare `:DMM`) | Switch; `?` gives the name, `error` in volts or current. `TEMPerature` is ours: the thermocouple mode (below) |
-| `:DMM:CONFigure:VOLTage DC\|AC`, `?` | Volts (keeps mV); `?` `DC`/`AC`, `error` elsewhere |
-| `:DMM:CONFigure:CURRent DC\|AC`, `?` | Enters current from any function (10 A; keeps A/mA once in current); `?` `DC`/`AC` |
-| `:DMM:RANGE ON` | Range step (`03`) |
-| `:DMM:RANGE mV\|V`, `mA\|A` | 200 mV / volts; 200 mA / 10 A, from any function (as stock) |
-| `:DMM:RANGE 200mV\|2V\|20V\|200V\|1000V\|750V(AC)`, `200Ω`...`100MΩ` (or `OHM`) | Switches to volts or ohms if needed, `06`, then `03` until the frames show that range in manual |
-| `:DMM:RANGE?` = `:DMM:AUTO?` | Stock's labels, `Ω` in UTF-8, `" "` in diode and continuity |
-| `:DMM:AUTO ON\|OFF` | `06`; OFF: `03` if in autorange (manual at the present range) |
-| `:DMM:MEAS?` | `%.4e` in V, A, Ω, F (mV in volts); frozen by hold, offset by relative |
-| `:DMM:HOLD ON\|OFF`, `?`; `:DMM:REL ON\|OFF`, `?` | MCU-side; `ON`/`OFF` |
-| `:DMM:HOLD:AUTO ON\|OFF`, `?` | Ours: auto hold (user guide, Meter); ON ends a manual hold. `:DMM:HOLD?` still answers only for the manual hold; `:DMM:MEAS?` and `:DMM:STATistics?` follow what is held |
-| `:DMM:TREND:SPAN 10\|60\|600\|3600`, `?` | Ours: the trend graph's span in seconds (the screen's Up/Down); kept over power-off; `-224` for other values |
-| `:DMM:STATistics?`, `:DMM:STATistics:CLEar` | Ours: `<min>,<max>,<avg>,<count>`; `9.91e+37` when empty |
-| `:DMM:TEMPerature:TYPE K\|J\|T\|E`, `?` | Ours: the thermocouple type (default K); ends the statistics and relative |
-| `:DMM:TEMPerature:RESolution NORMal\|HIGH`, `?` | Ours: 0.1 degC from every frame, or 0.01 degC from a smoothed reading (below) |
-| `:DMM:TEMPerature:UNIT C\|F`, `?` | Ours: the unit of the readings, statistics, `:DMM:MEAS?` and the two junction commands below (default C); ends the statistics and relative |
-| `:DMM:TEMPerature:CJ:SOURce MCU\|FIXed`, `?` | Ours: the cold junction from the MCU's sensor (default) or a fixed value |
-| `:DMM:TEMPerature:CJ:FIXed <value>`, `?` | Ours: the fixed cold junction in the unit chosen, -50 to 100 degC (-58 to 212 degF) in 0.1 degC steps (default 25 degC = 77 degF); `-224` outside |
-| `:DMM:TEMPerature:CJ?` | Ours: the cold junction the readings use now, `%.4e` in the unit chosen (in high resolution the one latched at its start); `-200` with no sensor reading |
+| `CONF:VOLT:DC\|AC`, `CONF:MVOL:DC\|AC`, `CONF:CURR:DC\|AC`, `CONF:MCUR:DC\|AC`, `CONF:RES`, `CONF:CONT`, `CONF:DIOD`, `CONF:CAP`, `CONF:TEMP` | Switch function; current is entered too (an explicit request, owner 2026-11-29). No parameter (`-108`) |
+| `FUNC?` | `"VOLT"`, `"VOLT AC"`, `"CURR"`, `"CURR AC"`, `"RES"`, `"CONT"`, `"DIOD"`, `"CAP"`, `"TEMP"` (mV and mA are the volts and current functions) |
+| `FUNC2 FREQ\|NONE`, `?` | U15's frequency on AC volts (`05`): `FREQ` from AC volts only (`-221` elsewhere); `?` `"FREQ"` or `"NONe"` |
+| `AUTO [ON\|OFF]`, `?` | `06`; OFF: `03` if in autorange (manual at the present range); `?` `1`/`0` from the newest frame. `-221` without ranges (diode, continuity, current, temperature) |
+| `RANG <n>`, `?` | The function's n-th range, 1-based (volts: 1 is 200 mV, then 2 V ... 1000 V or 750 V AC; ohms 200 Ω ... 100 MΩ; capacitance): `06`, then `03` until the frames show it in manual; `-222` past the list. `?` from the newest frame |
+| `RATE F` | Accepted (the one rate); anything else `-224` |
+| `MEAS?` (`MEAS1?`, `FETC?`) | The reading shown: frozen by hold, offset by relative. `NAN` and `-230` while AC volts read frequency |
+| `MEAS2?` | The frequency with `FUNC2 FREQ`, else `NON` |
+| `READ?` | The next frame's reading (up to 2 s; `NAN` and `-230` if none); `-221` while held |
+| `SYST:DMM:RES?` | `function,primary,health,secondary,secondary quantity,range,auto,hold,relative,sequence,time` as OpenOSC: function its index (0 DC V, 1 AC V, 2 Ω, 3 continuity, 4 diode, 5 capacitance, 6 DC A, 7 AC A, 8 DC mV, 9 AC mV, 10 DC mA, 11 AC mA, 12 temperature), health 0 ok, 1 no data, 6 overload, 7 stale; secondary the frequency (quantity 5) with `FUNC2 FREQ`; auto -1 before a frame; time in us since power-up |
+| `SYST:DMM:RANG:LIST?` | `<count>,<full scale 1>,...` of the present function's ranges, SI; `0` without ranges |
+| `SYST:DMM:PACK?` | The newest U15 frame (bytes 1-9) in hex |
+| `SYST:DMM:HOLD 0\|1`, `?`; `SYST:DMM:REL 0\|1`, `?` | MCU-side; `?` `1`/`0`. Hold reads `1` while auto hold holds a reading. Relative needs a reading (`-221`) |
+| `SYST:DMM:HOLD:MODE MAN\|AUTO`, `?` | Manual hold, or auto hold (user guide, Meter; holds a reading steady for a second). OpenOSC's `DEL` and `STAB` are not built: `-221` |
+| `SYST:DMM:STAT?`, `SYST:DMM:STAT:RES` | `count,min,max,average,quantity,sequence` (quantity 1 V, 2 A, 3 Ω, 4 F, 5 Hz, 6 degC); `NAN` when empty |
+| `SYST:DMM:TEMP:TYPE K\|J\|T\|E`, `?` | The thermocouple type (default K; OpenOSC's B, N, R, S `-224`); ends the statistics and relative |
+| `SYST:DMM:TEMP:UNIT C\|F`, `?` | The screen's unit (default C); SCPI readings stay in degC |
+| `SYST:DMM:TEMP:CJUN <degC>\|NONE`, `?` | A fixed cold junction, -50 to 100 degC in 0.1 steps (`-222` outside), or `NONE`: the MCU's sensor (default). `?` the fixed value; `NAN` and `-230` with the sensor |
+| `SYST:DMM:TEMP:CJUN:VAL?` | Ours: the junction the readings use now, degC (in high resolution the one latched at its start); `NAN` and `-230` with no sensor reading |
+| `SYST:DMM:TEMP:RES NORM\|HIGH`, `?` | Ours: 0.1 degC from every frame, or 0.01 degC from a smoothed reading (below) |
+| `SYST:DMM:TREN:SPAN 10\|60\|600\|3600`, `?` | Ours: the trend graph's span in seconds (the screen's Up/Down); kept over power-off; `-222` for other values |
 
-**Thermocouple mode** (`TEMPerature`, ours; [user guide](user-guide.md#thermocouple-mode-c), [internals.md](internals.md#thermocouple-mode)).
-U15 stays in DC mV on its one 200 mV range and sends nothing new. `:DMM:MEAS?` replies degC or degF as chosen (`%.4e`, relative and hold
-apply; a relative delta is in the unit, x1.8 for degF), `9.9e+37` when U15 reads OL (over range; an open thermocouple is not detected, it reads about 0.1 mV) or the voltage is
-beyond the type's range; the value changes once a second in the normal view (mean of U15's last two conversions);
-`:DMM:RANGE?` still replies `200mV`; the stepping commands (`:DMM:RANGE ON`, `:DMM:AUTO ON|OFF`) are refused with `-224`
-and `-200` because the range is held, while a range label (`:DMM:RANGE 2V`) leaves the mode for that function, as from
-any other. `:DMM:CONFigure:VOLTage?` replies `error`. The setting commands are kept over power-off.
+**Thermocouple mode** (`CONF:TEMP`; [user guide](user-guide.md#thermocouple-mode-c), [internals.md](internals.md#thermocouple-mode)).
+U15 stays in DC mV on its one 200 mV range. `MEAS?` replies degC (relative and hold apply; a relative reading is a difference),
+`1E+9` when U15 reads OL (over range; an open thermocouple is not detected, it reads about 0.1 mV) or the voltage is beyond the
+type's range; the value changes once a second in the normal view (mean of U15's last two conversions). `RANG` and `AUTO` are
+refused with `-221` because the range is held. The setting commands are kept over power-off.
 
-Where it differs from stock, on purpose: `:DMM:RANGE <label>` checks the frames instead of counting `03`s from
-autorange (stock assumes autorange sits at the lowest range); `:DMM:RANGE?` reads the newest frame (stock's lags by
-seconds); `:DMM:AUTO OFF` works (stock: error); relative works; OL reads `9.9e+37` in volts and current, where stock's
-0 is also a real reading (in ohms, continuity, diode and capacitance it stays 0, as `hds.py` expects); function
-queries answer for the function asked for, not the one in the lagging frames; and `:DMM:CONFigure:CURRent` from
-another function picks the 10 A range. Current is never selected unasked: only by this command, `:DMM:RANGE mA|A|200mA|10A`
-or the double HOR press.
+Current is never selected unasked: only by `CONF:CURR` or `CONF:MCUR` or the double HOR press.
 
-## Serial decode and deep memory
+## Serial decode
 
-Ours, not in stock (`src/decode_scpi.c`). Behaviour on the screen: [user guide](user-guide.md#serial-decode).
+OpenOSC's `DEC` names (its `decode.cpp`, `decode_settings.cpp`) for what we decode, UART, I2C and SPI (`src/decode_scpi.c`). The
+scope screen decodes the record every 0.5 s while a protocol is on (and at once on Run/Stop); `DEC:DATA?` and `DEC:RES?` give that
+last decode. Behaviour on the screen: [user guide](user-guide.md#serial-decode). A value out of range `-222`; one of OpenOSC's
+that we have not built `-241`.
 
 | Command | Reply / effect |
 |---|---|
-| `:DATa:WAVe:DEPMem:CH1?`, `CH2?` (bare form: CH1) | 4-byte LE length + 8000 signed 8-bit values, the whole record (screen data's format and scale) |
-| `:DECode:UART?`, `:DECode:I2C?`, `:DECode:SPI?` | Captures, decodes and replies hex bytes: `48 69 0A`; `!` framing error or cut-short word, `?` parity error; I2C `S50W+ 12+ 34-P` (S start, 7-bit address and R/W, + ACK, - NACK, P stop); `NONE` if nothing decoded; `error` if the FPGA didn't answer |
-| `:DECode:UART:BAUD <n>\|AUTO`, `?` | Baud (50-10M) or detection (default `AUTO`) |
-| `:DECode:UART:FORMat 8N1\|8E1\|7O2...`, `?` | Data bits 5-8, parity N/E/O, stop bits 1-2 (default `8N1`) |
-| `:DECode:UART:POLarity NORMal\|INVerted`, `:DECode:UART:SOURce CH1\|CH2` | Idle high or low; channel |
-| `:DECode:I2C:SDA CH1\|CH2` | SDA's channel; SCL is the other (default SDA on CH1) |
-| `:DECode:SPI:CLK CH1\|CH2`, `:DECode:SPI:MODE 0-3`, `:DECode:SPI:ORDer MSB\|LSB` | Clock's channel (data on the other), mode, bit order |
-| `:DECode:PROTocol OFF\|UART\|I2C\|SPI`, `?` | Protocol for the screen's captures (a decode query sets it too) |
-| `:DECode:STATus?` | `<protocol>,<frames>,<rate Hz>,<baud>,<low>,<high>,<low2>,<high2>,<state>`; levels in counts; state `OK`, `NOSIGNAL`, `SLOW` (under 4 samples per bit), `TIMEOUT`, `BUSY`, `OVERFLOW`, `NONE` |
-| `:DECode:LIST?` | Last decode: `<start>,<end>,<hex>,<flags>;...` (record samples; flags as `decode.h`'s `DEC_F_*`) |
+| `DEC:PROT OFF\|UART\|I2C\|SPI`, `?` | The protocol (OpenOSC's others, RS232, CAN, LIN ..., `-224`) |
+| `DEC:STAT 0\|1`, `?` | Decoding off, or on with the protocol it had (UART at first) |
+| `DEC:DATA?` | The last decode as a definite block (`#<d><n>`), CSV, one line an item: `start,end,value,flags,text` (record samples, hex, `decode.h`'s `DEC_F_*`, the item as the screen shows it: UART/SPI `48`, `!` framing error or cut-short word, `?` parity error; I2C `S50W+`, `12+`, `34-P`: S start, 7-bit address and R/W, + ACK, - NACK, P stop). An empty block when nothing decoded (`DEC:RES?` says why). `NAN` and `-230` until a decode has run since the last setting change (or it timed out, or the record buffer is lent to the meter); protocol OFF `-221`. Was `:DECode:UART?`, `:DECode:LIST?` |
+| `DEC:RES?` | `status,protocol,events` (OpenOSC's first three fields), then ours: `rate Hz,baud,low,high,low2,high2,overflow` (levels in counts, overflow 1 past `DECODE_MAX` items). Status `OK`, `NONE` (none since the last change), `NOSIGNAL`, `SLOW` (under 4 samples a bit), `TIMEOUT`, `BUSY`. Was `:DECode:STATus?` |
+| `DEC:UART:BAUD <n>\|AUTO`, `?` | Baud (50-10M) or detection (default `AUTO`, ours) |
+| `DEC:UART:BITS 5-8`, `DEC:UART:PAR NONE\|ODD\|EVEN`, `DEC:UART:STOP 1\|2` | The frame (default 8, NONE, 1; OpenOSC's 9 bits `-222`, MARK, SPACe and 1.5 stop bits `-241`). Was `:DECode:UART:FORMat 8N1` |
+| `DEC:UART:POL NORM\|INV`, `DEC:UART:SOUR CHAN1\|CHAN2` | Idle high or low; the channel |
+| `DEC:I2C:SDA CHAN1\|CHAN2` | SDA's channel; SCL is the other (default SDA on CHAN1) |
+| `DEC:SPI:SCLK CHAN1\|CHAN2`, `DEC:SPI:MODE 0-3`, `DEC:SPI:BITO MSBF\|LSBF` | Clock's channel (data on the other), mode, bit order |
 
 ## Self calibration
 
@@ -174,11 +178,12 @@ them.
 | Command | Does |
 |---|---|
 | `:KEY <n>[,<ms>]`, `:SYSTem:KEY <name>[,<ms>]` | A press of key n (1-18, `keys.h`) or its name (OpenOSC's, `keyev.h`: F1..F4, MODE, CH12, HOR, BACK, SYSTEM or MENU, SAVE, UP, DOWN, LEFT, RIGHT, MEASURE, AUTO, TRIG or REL, PLAY or HOLD) held `ms` (default 100, 30-10000) through the real key path: 1 s or more is a hold, an arrow held 0.4 s repeats ([user guide](user-guide.md#scope-keys)). The same as the SWD write to `status.inject_key` (key in the low byte, ms << 8); `-200` while the last press is still pending |
-| `:DEBug:DFLASH?` | The data flash and where the settings are, as `key=value` pairs: `jedec` (must be `C84017`), `state` (`ready`, `absent`, `wrong id`, `region not ours`, `read only`, `fault`), `sr` (status registers 1 and 2, hex), `store` (which log the settings came from: the ring, imported from the internal pages, empty, or the internal pages and why), `sck` (Hz), `prog_us` and `erase_us` (last/longest page program and sector erase; an erase is timed to the poll that saw it end, about a millisecond), `progs`, `erases`, `errors`, `refused` (writes the policy refused), `ring` and `internal` (`v<version>:<length>:<CRC-32 of the payload>` of the newest valid record in the ring and in the frozen internal pages, or `none`: equal values mean the trims came across the import). Reads only the status registers and, for `ring` and `internal`, the records |
+| `:DEBug:DFLASH?` | The data flash and where the settings are, as `key=value` pairs: `jedec` (must be `C84017`), `state` (`ready`, `absent`, `wrong id`, `region not ours`, `read only`, `fault`), `sr` (status registers 1 and 2, hex), `store` (where the settings came from: `data flash ring`, `data flash ring (empty)`, or `none` and why), `sck` (Hz), `prog_us` and `erase_us` (last/longest page program and sector erase; an erase is timed to the poll that saw it end, about a millisecond), `progs`, `erases`, `errors`, `refused` (writes the policy refused), `ring` (`v<version>:<length>:<CRC-32 of the payload>` of the newest valid record in the ring, or `none`). Reads only the status registers and, for `ring`, the record |
 | `:DEBug:DFLASH:ETEST` and `?` | A soak of the data flash's erase on one spare sector (`0x711000`, just past the ring): the set form starts it (error if the chip is not ready or a run or an erase is going), `?` gives `state=idle\|running\|done\|failed`, `why` (when failed), `erase_us=<first>/<second>` (each erase, start to the poll that saw it end), `prog_us` (one 256-byte page), `verify` (read back equals the pattern), `blank=<after the first erase>/<after the second>`, `polls` (main-loop polls while an erase ran), `max_gap_us` (the longest time between two polls of the test) and `loop=ok\|stalled` (a gap over 10 ms). The erases are started and polled like the ring's, never waited out; a run takes about 0.2 s. The sector is left erased. Do not change a setting during a run: a ring save would wait for the erase |
+| `:DEBug:FAULT` | Runs an undefined instruction, to check the fault screen: a red box with PC, LR, CFSR, HFSR and BFAR, then the watchdog resets after about 19 s and the scope powers off (`src/fault.c`; every fault shows it) |
 | `:DEBug:STATus?` | The status block (`main.c` `struct status`) as an IEEE block, `#3160` + 160 bytes |
 | `:DEBug:LOG?` | The waiting log lines, then `LOG END <bytes> <dropped lines>`: the same ring as `LOG?` on USART0 ([development.md](development.md#debug-log)) |
-| `:DEBug:SCReen?` | The composed screen (MCU layer plus the FPGA's grid and traces) read back through FPGA `A0`-`A5` and returned as a **PNG file**, raw: no block header, no newline, it ends at its IEND chunk. 320x240, 4-bit indexed, 16 colours (black, white, the UI palette `C0`-`CC` and `CD`), made on the fly by `png_enc.c`; 2-10 KB for real screens, 40.4 KB at the very worst. The read-back takes about 0.3-0.9 s (the settle time is 100 ms; not timed on the scope); the screen isn't redrawn and no command is taken meanwhile. `-200` while a save holds the record buffer. Until 2026-11-30 this was `#6153600` and 153,600 bytes of RGB565 (no other name for the PNG: the command has one form) |
+| `DISP:DATA? PNG` | The composed screen (MCU layer plus the FPGA's grid and traces) read back through FPGA `A0`-`A5` and returned as a **PNG file**, raw: no block header, no newline, it ends at its IEND chunk. 320x240, 4-bit indexed, 16 colours (black, white, the UI palette `C0`-`CC` and `CD`), made on the fly by `png_enc.c`; 2-10 KB for real screens, 40.4 KB at the very worst. The read-back takes about 0.3-0.9 s (the settle time is 100 ms; not timed on the scope); the screen isn't redrawn and no command is taken meanwhile. `-200` while a save holds the record buffer. Was `:DEBug:SCReen?` until the OpenOSC switch (2026-11-30); bare `DISP:DATA?` is the BMP (system table) |
 | `:DEBug:GEN:FREQuency <Hz>`, `?` | The sine above the normal 25 MHz limit, up to 50 MHz, for finding where the DDS and the scope's input stop following it: needs the sine loaded, is not in the menus or the settings record, ends with any frequency or shape change and at power-up; `?` replies the override in Hz, 0 when none |
 | `:DEBug:ILV <range>,<db3>,<d5a>`, `:DEBug:ILV? <range>` | The interleave trims of the 250 MS/s mode for CH1 range 0-9 (10 mV-10 V/div), applied at once and kept with the settings ([internals.md](internals.md#interleave-correction)): counts added to `B3` (the second ADC half's offset), steps added to `5A` (its gain trim, about 0.14 % a step). `-224` outside the limits (`ilv.h`) |
 | `:DEBug:ILV:D0 <n>`, `?` | Steps added to the ADC clock phase `D0` (+-8; the unit's own is the record's +0x12) |
@@ -195,27 +200,15 @@ no block header: a host reads to the IEND chunk (`oscm.py` does, over USB and BL
 ## Screenshots in flash
 
 `src/shots_scpi.c`: the shots the Save key stored (user guide, [Screenshots](user-guide.md#screenshots); format and map:
-[internals.md](internals.md#screenshots)). A key press is `:SYSTem:KEY SAVE` (or `:KEY 10`). The picture is the same as `:DEBug:SCReen?` gives (grid and traces in), taken at the key press;
+[internals.md](internals.md#screenshots)). A key press is `:SYSTem:KEY SAVE` (or `:KEY 10`). The picture is the same as `DISP:DATA? PNG` gives (grid and traces in), taken at the key press;
 Binary replies go out as base64 over BLE.
 
 | Command | Reply / effect |
 |---|---|
 | `:SAVe:SHOT:LIST?` | `<count>;<n>,<seq>,<uptime ms>,<screen>;...` oldest first, `n` from 1, `count` at most 20: `0` when empty |
-| `:SAVe:SHOT:DATA? <n>` | The shot's PNG file as it was stored, raw like `:DEBug:SCReen?`'s (ends at its IEND chunk), after its CRC-32 is checked against the slot's header. `-224` for an `n` outside the list, `-200` (reply `error`) when the file fails its CRC. Index `n` shifts when a save drops the oldest: the list's `seq` is the stable number |
+| `:SAVe:SHOT:DATA? <n>` | The shot's PNG file as it was stored, raw like `DISP:DATA? PNG`'s (ends at its IEND chunk), after its CRC-32 is checked against the slot's header. `-224` for an `n` outside the list, `-200` (reply `error`) when the file fails its CRC. Index `n` shifts when a save drops the oldest: the list's `seq` is the stable number |
 | `:SAVe:SHOT:CLEar` | Erases every slot, polled (about 5 s, no stall); `-200` while a save or a read is going |
 | `:SAVe:SHOT:STATus?` | `state=idle\|erasing\|saving\|clearing\|nochip,count,keep=20,slots=21,next,ready,seq,last=none\|ok\|failed,hold_ms` (the last frozen time), `prep_ms`, `max_poll_us` (the longest save step), `saves`, `fails` |
-
-## Migration image (`build/migrate.bin` only)
-
-The migration image (`docs/install-recovery.md` section 7) adds these over USB or BLE; the main image has none of them.
-Tools-Bench `oscm.py migrate` and `oscm.py bench` wrap them.
-
-| Command | Does |
-|---|---|
-| `:SYSTem:MIGRate?` | Where the migration stands, as `key=value` pairs: `import` (`ok`: the settings are safe in the data flash), `slotA`, `slotB` (the V2 loader slots' versions, 0 = not valid), `old_slotA`, `old_slotB` (the V1 slots), `scan_us`, `old_scan_us` (what stage 0's slot scan of the V2 and V1 slots costs, measured with DWT), `stage0` (`known-old`, `new`, `newer`, `blank`, `unknown`), `page_crc` (CRC-32 of the page at `0x0800C800`), `blob_crc` (the CRC-32 to type, and `blob_ver`), `cell_mv`, `usb`, `ready` (`yes`: the rewrite would pass every gate now) and `why` (every reason, `; `-separated), `last` (the last result: `none`, `waiting for a quiet moment`, `rewritten`, `failed: the old stage 0 is back`, `FAILED: stage 0 needs SWD`, or a refusal) and `rewrite_us` (the window's time) |
-| `:SYSTem:MIGRate:REHearse` | Into loader A' with the rehearsal mailbox (a toast first): the loader takes an image and writes no flash; a power cycle returns. Error if A' is not valid |
-| `:SYSTem:MIGRate:STAGE0 <blob CRC-32 hex>` | The one rewrite of stage 0, at the next quiet moment 300 ms after a toast "Layout update: do not power off". Error `-224` for a wrong CRC, `-200` for any other refusal (`last` says which: a page that is not a known old stage 0, a V2 slot invalid, settings not safe, the cell below 3900 mV, not quiet); every gate is checked again at the window |
-| `:DEBug:BENCH?` | The zero-wait flash against the slow flash (H1-H3), `key=value`: `hclk`, `fmc_ws`, `fmc_wsen`, the kernels' and regions' addresses, and milli-cycles per byte (per word for `w_`) of `exec_fast`/`exec_slow` (a CRC kernel run from a copy in each zone, data in RAM), `rd_fast`/`rd_slow` (the fast kernel reading 8 KB of flash below and above `0x08040000`), `w_fast`/`w_slow` (word reads), with `n_<name>` the bytes used and `crc_equal` |
 
 ## Over BLE (USART0)
 
@@ -267,13 +260,13 @@ Every command the main image accepts over USB works on USART0 too, so with the c
   ahead of the XOFF (0.25 KB), which the 3 KB of headroom and the bridge's 8 KB driver ring cover many times over. The loader sends
   replies of at most 130 bytes, one per command and only after the host's command, so it neither pauses nor needs to: it only drops the
   bytes. Host-tested against the bridge's real `flow.h`/`fifo.h` on a model of the wire and a slow radio: `tests/test_flow_link.c`.
-- *Timing.* `:DEBug:SCReen?` is a PNG of 2-10 KB now (13,000 base64 characters at most: 0.3 s at 460800 baud, 40 KB at the very worst: 1.2 s;
+- *Timing.* `DISP:DATA? PNG` is a PNG of 2-10 KB now (13,000 base64 characters at most: 0.3 s at 460800 baud, 40 KB at the very worst: 1.2 s;
   it took 18 s as 153,608 bytes of RGB565 at 115200) and holds USB and screen redraws off meanwhile; `:DEBug:STATus?` 0.2 s; a deep record (8,004 bytes) 0.9 s.
 - *Flash stalls.* Settings writes and loader-slot writes stall the CPU up to 800 ms and the scope has no flow control toward
   the bridge (only the bridge can pause the scope), so bytes arriving meanwhile are lost (a command goes unanswered, and the host asks again). Send nothing for
   about 12 s after `:SYSTem:LOADer:UPDate` or the 5 s after boot at which the loader update runs.
 
 Checked on the scope on battery: `*IDN?`, `:SYSTem:LOADer:SLOTs?`, scope queries, `LOG?`, `:KEY`, `:DEBug:STATus?`,
-the deep record, and (at 115200 baud, as RGB565) five `:DEBug:SCReen?` in a row (18.0-18.1 s each, no loss) with the fixed bridge image (the
+the deep record, and (at 115200 baud, as RGB565) five `DISP:DATA? PNG` in a row (18.0-18.1 s each, no loss) with the fixed bridge image (the
 scope-off check needs the line low for 1 ms: Tools-Bench `hds25s/docs/bridge-ota.md`). How the link is built (rings,
 RAM, pacing): [internals.md](internals.md#scpi-over-usart0).

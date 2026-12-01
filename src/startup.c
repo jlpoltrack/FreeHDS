@@ -10,9 +10,18 @@ extern void USART1_IRQHandler(void) __attribute__((weak));  // the loader has no
 extern void USBD_LP_CAN0_RX0_IRQHandler(void);
 void reset_handler(void);
 
-static void default_handler(void) {
+// Faults hand the stacked frame (r0-r3, r12, lr, pc, xpsr) to fault_report() where an image has one (the main image's
+// fault.c shows it); the watchdog then resets, which drops the power hold (review P10)
+void fault_report(const uint32_t *frame) __attribute__((weak));
+
+__attribute__((used, noreturn)) void fault_entry(const uint32_t *frame) {
+    if (fault_report) fault_report(frame);
     for (;;) {
     }
+}
+
+__attribute__((naked)) static void default_handler(void) {
+    __asm volatile("tst lr, #4\n\tite eq\n\tmrseq r0, msp\n\tmrsne r0, psp\n\tb fault_entry\n");
 }
 
 // Core exceptions, then only the peripheral IRQs a driver enables; the others stay 0 and disabled.

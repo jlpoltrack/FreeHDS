@@ -5,9 +5,11 @@ project(openscopemeter_host_tests C)
 enable_testing()
 
 set(HOST_FLAGS -Wall -Wextra -Werror -fsanitize=address,undefined -ffp-contract=off)
+# Every target: optimised (the suite runs in less than half the time, review section 5), and a sanitizer report fails
+add_compile_options(-O2 -fno-sanitize-recover=all)
 link_libraries(m)  # every test: Linux (CI) needs libm named, macOS links it anyway
 
-add_executable(test_scpi test_scpi.c ../src/scpi.c ../src/oscfmt.c)
+add_executable(test_scpi test_scpi.c stock_fmt.c ../src/scpi.c ../src/oscfmt.c)
 target_include_directories(test_scpi PRIVATE ../src)
 target_compile_options(test_scpi PRIVATE ${HOST_FLAGS})
 target_link_options(test_scpi PRIVATE -fsanitize=address,undefined)
@@ -23,6 +25,14 @@ target_compile_definitions(test_meter PRIVATE BATTERY_HOST_TEST)
 target_link_options(test_meter PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_meter PROPERTIES C_STANDARD 11)
 add_test(NAME meter COMMAND test_meter)
+
+# gen_scpi.c (OpenOSC's SOURce and OUTPut) against a fake gen.c in the test
+add_executable(test_gen_scpi test_gen_scpi.c ../src/gen_scpi.c ../src/scpi.c ../src/oscfmt.c)
+target_include_directories(test_gen_scpi PRIVATE ../src)
+target_compile_options(test_gen_scpi PRIVATE -Wall -Wextra -Werror -fsanitize=address,undefined)
+target_link_options(test_gen_scpi PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_gen_scpi PROPERTIES C_STANDARD 11)
+add_test(NAME gen_scpi COMMAND test_gen_scpi)
 
 # The thermocouple functions (tc.c, NIST tables) and the mode on U15's frames (tcmeter.c, with battery.c's sensor formula)
 add_executable(test_tc test_tc.c ../src/tc.c)
@@ -63,7 +73,7 @@ add_test(NAME cal COMMAND test_cal)
 set_tests_properties(cal PROPERTIES SKIP_RETURN_CODE 77)
 
 # Timebase list and windows against stock's sweep; the trigger-delay part needs the record, as test_cal
-add_executable(test_timebase test_timebase.c ../src/timebase.c ../src/oscfmt.c ../src/scpi.c ../src/cal.c
+add_executable(test_timebase test_timebase.c stock_fmt.c ../src/timebase.c ../src/oscfmt.c ../src/scpi.c ../src/cal.c
   ../src/ui/menu_scope.c)
 target_include_directories(test_timebase PRIVATE ../src)
 target_compile_options(test_timebase PRIVATE ${HOST_FLAGS})
@@ -73,7 +83,7 @@ set_target_properties(test_timebase PROPERTIES C_STANDARD 11)
 add_test(NAME timebase COMMAND test_timebase)
 
 # scope.c's trigger coupling on a fake FPGA, board and log (zeroed record: its fallbacks)
-add_executable(test_scope_trig test_scope_trig.c ../src/scope.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
+add_executable(test_scope_trig test_scope_trig.c ../src/scope.c ../src/scope_meas.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_scope_trig PRIVATE ../src)
 target_compile_options(test_scope_trig PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
@@ -82,7 +92,7 @@ set_target_properties(test_scope_trig PROPERTIES C_STANDARD 11)
 add_test(NAME scope_trig COMMAND test_scope_trig)
 
 # scope.c's horizontal position: 15/17 running, the time over timebase changes, roll, the stopped pan
-add_executable(test_scope_hoff test_scope_hoff.c ../src/scope.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
+add_executable(test_scope_hoff test_scope_hoff.c ../src/scope.c ../src/scope_meas.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_scope_hoff PRIVATE ../src)
 target_compile_options(test_scope_hoff PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
@@ -92,7 +102,7 @@ add_test(NAME scope_hoff COMMAND test_scope_hoff)
 
 # scope.c's V/div ladder, attenuator relay pulse and trigger levels against stock's emulated steps (vdiv_cases.h) with
 # this unit's record from the flash dump (skipped without it); one process per scenario, scope.c keeps its state
-add_executable(test_scope_vdiv test_scope_vdiv.c ../src/scope.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c
+add_executable(test_scope_vdiv test_scope_vdiv.c stock_fmt.c ../src/scope.c ../src/scope_meas.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c
   ../src/oscfmt.c ../src/scpi.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_scope_vdiv PRIVATE ../src)
 target_compile_options(test_scope_vdiv PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
@@ -106,7 +116,7 @@ foreach(i 0 1 2 3 4 5 levels)
 endforeach()
 
 # The trigger level in the settings record: every level round-trips at every probe and range, old records load
-add_executable(test_settings_level test_settings_level.c ../src/settings_level.c ../src/scope.c ../src/cal.c
+add_executable(test_settings_level test_settings_level.c ../src/settings_level.c ../src/scope.c ../src/scope_meas.c ../src/cal.c
   ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_settings_level PRIVATE ../src)
 target_compile_options(test_settings_level PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
@@ -116,7 +126,7 @@ set_target_properties(test_settings_level PROPERTIES C_STANDARD 11)
 add_test(NAME settings_level COMMAND test_settings_level)
 
 # scope.c's screen readout (pairs at one value per column) and the fast timebases' frequency measurements
-add_executable(test_scope_screen test_scope_screen.c ../src/scope.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
+add_executable(test_scope_screen test_scope_screen.c ../src/scope.c ../src/scope_meas.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_scope_screen PRIVATE ../src)
 target_compile_options(test_scope_screen PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
@@ -132,7 +142,7 @@ target_link_options(test_battery PRIVATE -fsanitize=address,undefined)
 add_test(NAME battery COMMAND test_battery)
 
 # powermgr.c's backlight (dim, wake, low-battery halving, the blank at power-off) against stubbed lcd, log and line counters
-add_executable(test_powermgr test_powermgr.c ../src/powermgr.c ../src/battery.c)
+add_executable(test_powermgr test_powermgr.c ../src/powermgr.c ../src/power_scpi.c ../src/scpi.c ../src/battery.c)
 target_include_directories(test_powermgr PRIVATE ../src)
 target_compile_options(test_powermgr PRIVATE ${HOST_FLAGS})
 target_compile_definitions(test_powermgr PRIVATE BATTERY_HOST_TEST)
@@ -180,18 +190,17 @@ set_target_properties(test_settings_log PROPERTIES C_STANDARD 11)
 add_test(NAME settings_log COMMAND test_settings_log)
 
 # The data flash: driver and write policy on a fake GD25Q64E (fake_dataflash.h: page and sector rules, busy time, power
-# cuts that tear the op in progress), the settings ring over it, and the first boot's import of the internal pages.
-# The "full" runs add the scatter tear model with more seeds and a second cut in the reboot.
+# cuts that tear the op in progress) and the settings ring over it. The "full" run adds the scatter tear model with more seeds.
 add_executable(test_dataflash test_dataflash.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c)
 add_executable(test_dataflash_store test_dataflash_store.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c
   ../src/crc32.c)
-add_executable(test_settings_import test_settings_import.c ../src/settings_import.c ../src/dflash_report.c ../src/dataflash.c
-  ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c)
 add_executable(test_dflash_etest test_dflash_etest.c ../src/dflash_etest.c ../src/dataflash.c ../src/dataflash_policy.c
+  ../src/settings_log.c ../src/crc32.c)
+add_executable(test_dflash_report test_dflash_report.c ../src/dflash_report.c ../src/dataflash.c ../src/dataflash_policy.c
   ../src/settings_log.c ../src/crc32.c)
 add_executable(test_shots test_shots.c ../src/shots.c ../src/shots_scpi.c ../src/scrpng.c ../src/png_enc.c ../src/scpi.c ../src/dataflash.c ../src/dataflash_policy.c
   ../src/settings_log.c ../src/crc32.c)
-foreach(t dataflash dataflash_store settings_import dflash_etest shots)
+foreach(t dataflash dataflash_store dflash_etest dflash_report shots)
   target_include_directories(test_${t} PRIVATE ../src)
   target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
   target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
@@ -201,9 +210,8 @@ add_test(NAME dataflash COMMAND test_dataflash)
 add_test(NAME dataflash_store COMMAND test_dataflash_store)
 add_test(NAME dataflash_store_full COMMAND test_dataflash_store full)
 add_test(NAME dflash_etest COMMAND test_dflash_etest)
+add_test(NAME dflash_report COMMAND test_dflash_report)
 add_test(NAME shots COMMAND test_shots)
-add_test(NAME settings_import COMMAND test_settings_import)
-add_test(NAME settings_import_full COMMAND test_settings_import full)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
@@ -240,13 +248,9 @@ endforeach()
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c ${CMAKE_CURRENT_BINARY_DIR}/fake_b.bin
   COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/make_fake_blobs.py ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c
     ${CMAKE_CURRENT_BINARY_DIR}/fake_b.bin
-  DEPENDS make_fake_blobs.py ../tools/mkslots.py ../tools/oslayout.py ../src/layout.h ../src/layout_v1.h)
+  DEPENDS make_fake_blobs.py ../tools/mkslots.py ../tools/oslayout.py ../src/layout.h)
 add_custom_target(fake_blobs_gen DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c ${CMAKE_CURRENT_BINARY_DIR}/fake_b.bin)
-add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c
-  COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/make_fake_stage0.py ${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c
-  DEPENDS make_fake_stage0.py ../tools/mkstage0.py ../tools/oslayout.py ../src/layout.h ../src/layout_v1.h)
-add_custom_target(fake_stage0_gen DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c)
-set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c ${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c PROPERTIES GENERATED TRUE)
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c PROPERTIES GENERATED TRUE)
 add_executable(test_loader_mgr test_loader_mgr.c ../src/loader_mgr.c ../src/loader_update.c ../src/slots.c
   ../src/flash_policy.c ../src/crc32.c ../src/scpi.c ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c)
 target_include_directories(test_loader_mgr PRIVATE ../src)
@@ -256,31 +260,6 @@ target_link_options(test_loader_mgr PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_loader_mgr PROPERTIES C_STANDARD 11)
 add_dependencies(test_loader_mgr fake_blobs_gen)
 add_test(NAME loader_mgr COMMAND test_loader_mgr)
-
-# The migration image (docs/plan-layout.md 3, 4): stage0_update.c's classification, refusals, window order, retries,
-# restore and a power cut at every step (boot_sim.h: what the unit does after each); then migrate.c and the whole flow
-add_executable(test_stage0_update test_stage0_update.c ../src/migrate/stage0_update.c ../src/slots.c ../src/slots_v1.c
-  ../src/crc32.c ../src/flash_policy.c)
-target_include_directories(test_stage0_update PRIVATE ../src)
-target_compile_options(test_stage0_update PRIVATE ${HOST_FLAGS})
-target_link_options(test_stage0_update PRIVATE -fsanitize=address,undefined)
-set_target_properties(test_stage0_update PROPERTIES C_STANDARD 11)
-add_test(NAME stage0_update COMMAND test_stage0_update)
-
-set(MIGRATE_SOURCES ../src/migrate/migrate.c ../src/migrate/stage0_update.c ../src/loader_mgr.c ../src/loader_update.c
-  ../src/slots.c ../src/slots_v1.c ../src/flash_policy.c ../src/crc32.c ../src/scpi.c ../src/dataflash.c
-  ../src/dataflash_policy.c ../src/settings_import.c ../src/settings_log.c ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c
-  ${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c)
-foreach(t migrate migration_flow)
-  add_executable(test_${t} test_${t}.c ${MIGRATE_SOURCES})
-  add_dependencies(test_${t} fake_blobs_gen fake_stage0_gen)
-  target_include_directories(test_${t} PRIVATE ../src)
-  target_compile_definitions(test_${t} PRIVATE MIGRATE_FROM_V1 MIGRATE_HOST_TEST)
-  target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
-  target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
-  set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
-  add_test(NAME ${t} COMMAND test_${t})
-endforeach()
 
 # mkinstall.py's image, read back by slots.c
 add_executable(test_install_image test_install_image.c ../src/slots.c ../src/crc32.c)
@@ -307,7 +286,6 @@ target_compile_options(test_layout_c PRIVATE ${HOST_FLAGS})
 target_link_options(test_layout_c PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_layout_c PROPERTIES C_STANDARD 11)
 add_test(NAME layout_relations COMMAND test_layout_c)
-add_test(NAME mkstage0 COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_mkstage0.py)
 
 # mcuflash.py's check of what write-app may flash (synthetic images, no probe)
 add_test(NAME mcuflash COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_mcuflash.py)
@@ -331,28 +309,12 @@ add_test(NAME lcd_stream COMMAND test_lcd_stream)
 # UI toolkit (src/ui/): drawing, fonts, widgets, menus
 set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/widgets.c ../src/ui/menu.c ../src/ui/menu_scope.c
   ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c ../src/ui/loader_screen.c)
-# The main image (and so the host tests) draws text with GFX_FAST; the loaders keep the original code
-set_source_files_properties(../src/ui/gfx.c PROPERTIES COMPILE_DEFINITIONS GFX_FAST)
 add_executable(test_ui test_ui.c ${UI_SOURCES})
 target_include_directories(test_ui PRIVATE ../src)
 target_compile_options(test_ui PRIVATE ${HOST_FLAGS})
 target_link_options(test_ui PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_ui PROPERTIES C_STANDARD 11)
 add_test(NAME ui COMMAND test_ui)
-
-# GFX_FAST text against the original code: the same random scene through both, byte for byte (a copy of gfx.c
-# without the define is the reference)
-configure_file(../src/ui/gfx.c ${CMAKE_CURRENT_BINARY_DIR}/gfx_ref.c COPYONLY)
-add_executable(gfx_scene_fast gfx_scene.c ../src/ui/gfx.c ../src/ui/fonts.c)
-add_executable(gfx_scene_ref gfx_scene.c ${CMAKE_CURRENT_BINARY_DIR}/gfx_ref.c ../src/ui/fonts.c)
-foreach(t gfx_scene_fast gfx_scene_ref)
-  target_include_directories(${t} PRIVATE ../src ../src/ui)
-  target_compile_options(${t} PRIVATE ${HOST_FLAGS})
-  target_link_options(${t} PRIVATE -fsanitize=address,undefined)
-  set_target_properties(${t} PROPERTIES C_STANDARD 11)
-endforeach()
-add_test(NAME gfx_fast COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_gfx_fast.py
-  $<TARGET_FILE:gfx_scene_ref> $<TARGET_FILE:gfx_scene_fast>)
 
 # Screen previews to PNG in build-host/ui-preview/ (needs zlib; skipped without it)
 find_package(ZLIB)
@@ -378,7 +340,7 @@ set_target_properties(test_power_ui PROPERTIES C_STANDARD 11)
 add_test(NAME power_ui COMMAND test_power_ui)
 
 # scope_keys.c (F1-F3 modes, arrows, holds) on scope.c with a fake FPGA; the UI sources give the names and number formats
-add_executable(test_scope_keys test_scope_keys.c ../src/scope_keys.c ../src/scope.c ../src/cal.c ../src/timebase.c
+add_executable(test_scope_keys test_scope_keys.c ../src/scope_keys.c ../src/scope.c ../src/scope_meas.c ../src/cal.c ../src/timebase.c
   ../src/oscfmt.c ../src/scpi.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c ${UI_SOURCES})
 target_include_directories(test_scope_keys PRIVATE ../src)
 target_compile_options(test_scope_keys PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
@@ -404,7 +366,7 @@ set_target_properties(test_screenfreq PROPERTIES C_STANDARD 11)
 add_test(NAME screenfreq COMMAND test_screenfreq)
 
 # autoset.c on scope.c with a fake FPGA reporting a synthetic signal
-add_executable(test_autoset test_autoset.c ../src/autoset.c ../src/scope_keys.c ../src/scope.c ../src/cal.c ../src/timebase.c
+add_executable(test_autoset test_autoset.c ../src/autoset.c ../src/scope_keys.c ../src/scope.c ../src/scope_meas.c ../src/cal.c ../src/timebase.c
   ../src/oscfmt.c ../src/scpi.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c ${UI_SOURCES})
 target_include_directories(test_autoset PRIVATE ../src)
 target_compile_options(test_autoset PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
@@ -440,7 +402,7 @@ set_target_properties(test_record PROPERTIES C_STANDARD 11)
 add_test(NAME record COMMAND test_record)
 
 # scope.c's interleave trims (B3, B4-B7, 5A, D0) on a fake FPGA
-add_executable(test_scope_ilv test_scope_ilv.c ../src/scope.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
+add_executable(test_scope_ilv test_scope_ilv.c ../src/scope.c ../src/scope_meas.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_scope_ilv PRIVATE ../src)
 target_compile_options(test_scope_ilv PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
@@ -466,7 +428,7 @@ add_test(NAME selfcal_scpi COMMAND test_selfcal_scpi)
 
 # The same with the real scope.c, deepread.c and gen.c on a fake FPGA and this unit's record (skipped without the dump):
 # every setting back after a run, a refusal and a cancel
-add_executable(test_selfcal_hw test_selfcal_hw.c ../src/selfcal_hw.c ../src/selfcal.c ../src/scope.c ../src/deepread.c
+add_executable(test_selfcal_hw test_selfcal_hw.c ../src/selfcal_hw.c ../src/selfcal.c ../src/scope.c ../src/scope_meas.c ../src/deepread.c
   ../src/gen.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_selfcal_hw PRIVATE ../src)
 target_compile_options(test_selfcal_hw PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
@@ -527,7 +489,7 @@ set_tests_properties(vfat_read PROPERTIES FIXTURES_REQUIRED vfat_images)
 
 # Label "full": slow, or needing the unit's flash dump or Tools-Bench. CI runs `ctest -LE full`;
 # tools/release_check.sh runs everything before a release (owner, 2026-11-30).
-set(FULL_TESTS shots keys_svg cal layout selfcal_hw loader_update dataflash_store_full settings_import_full migration_flow stage0_update)
+set(FULL_TESTS keys_svg cal layout selfcal_hw dataflash_store_full)  # shots and loader_update run in CI: the only power-cut checks of their kind
 foreach(i 0 1 2 3 4 5 levels)
   list(APPEND FULL_TESTS scope_vdiv_${i})
 endforeach()

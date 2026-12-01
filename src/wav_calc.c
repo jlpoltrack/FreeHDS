@@ -40,22 +40,6 @@ uint32_t wav_extract(const int8_t *rec, uint8_t *dst, const struct wav_span *s, 
     return n;
 }
 
-uint32_t wav_envelope(const int8_t *rec, uint8_t *dst, uint32_t n, uint32_t buckets) {
-    uint32_t o = 0;
-    for (uint32_t k = 0; k < buckets; k++) {
-        uint32_t a = (uint32_t)((uint64_t)n * k / buckets), b = (uint32_t)((uint64_t)n * (k + 1U) / buckets);
-        if (b <= a) b = a + 1U;
-        int8_t lo = rec[a], hi = rec[a];
-        for (uint32_t i = a + 1; i < b && i < n; i++) {
-            if (rec[i] < lo) lo = rec[i];
-            if (rec[i] > hi) hi = rec[i];
-        }
-        dst[o++] = wav_byte(lo);
-        dst[o++] = wav_byte(hi);
-    }
-    return o;
-}
-
 static float sqrt_f(float x) {  // Newton: no libm in the firmware
     if (!(x > 0.0f)) return 0.0f;
     float r = x > 1.0f ? x : 1.0f;

@@ -220,7 +220,6 @@ bool gen_set_duty(int pct) {
 
 int gen_duty(void) { return duty; }
 
-bool gen_sine(void) { return gen_shape(GEN_SINE); }
 enum gen_shape gen_shape_now(void) { return shape; }
 
 bool gen_set_symmetry(int pct) {

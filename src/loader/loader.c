@@ -29,6 +29,7 @@
 #define SLOT_LETTER "B"
 #endif
 #define VERSION "loader V" STR(LOADER_VERSION) " slot " SLOT_LETTER  // *IDN?'s last field and the screen's corner
+#define FROM_ME (LOADER_SLOT == 0 ? MAILBOX_FROM_A : MAILBOX_FROM_B)  // to the main image: never rewrite my slot (C9)
 #define DRAW_EVERY_MS 150U   // the screen follows an update at most this often
 #define UART_GAP_MS 10U      // no screen work while bytes arrive on USART0: a line is 15 ms of them
 #define STAY_KEY KEY_F1      // held at power-on: stay in the loader
@@ -163,7 +164,7 @@ static void start_poll(bool *armed) {
     struct update_progress p;
     update_progress(&p);
     bool can = !update_dry_run() && (p.state == UPDATE_DONE || (p.state == UPDATE_IDLE && image_ok));
-    if (f1 && *armed && can && ui_ok) handoff_jump(APP_BASE, 0);
+    if (f1 && *armed && can && ui_ok) handoff_jump(APP_BASE, FROM_ME);
 }
 
 int main(void) {
@@ -182,7 +183,7 @@ int main(void) {
     if (dry) why = "rehearsal: nothing is written";
     else if (asked) why = mail == MAILBOX_LOADER ? "asked over USB" : "asked over UART";
     else if (key) why = "key held at power-on";
-    else if (update_image_ok(&why)) handoff_jump(APP_BASE, 0);
+    else if (update_image_ok(&why)) handoff_jump(APP_BASE, FROM_ME);
 
     uart_init();  // soon: the bridge sleeps after 1 s of a low TX line
     board_run_led_init(false);
@@ -200,6 +201,7 @@ int main(void) {
         usb_poll();
         uart_poll();
         uint32_t now = board_millis();
+        update_poll(now);  // a stalled job fails after 30 s: the power key below works again (review C1)
         ui_poll(now);
         start_poll(&f1_armed);
         bool down = board_power_key();
@@ -210,7 +212,7 @@ int main(void) {
         if (update_run_requested() && !usb_tx_busy()) {
             while (!(USART_STAT0(USART0) & USART_STAT0_TC)) {  // the last reply byte out of the shift register
             }
-            handoff_jump(APP_BASE, 0);
+            handoff_jump(APP_BASE, FROM_ME);
         }
     }
 }

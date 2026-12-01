@@ -6,6 +6,7 @@
 
 #include "cal.h"
 #include "oscfmt.h"
+#include "stock_fmt.h"
 #include "timebase.h"
 #include "ui/menu_scope.h"
 
@@ -90,7 +91,7 @@ static const struct {
 static char outbuf[64];
 static const char *rate_str(double r) {
     scpi_out_t o = {.buf = outbuf, .cap = sizeof outbuf - 1};
-    oscfmt_rate(&o, r);
+    stock_rate(&o, r);
     outbuf[o.len] = 0;
     return outbuf;
 }

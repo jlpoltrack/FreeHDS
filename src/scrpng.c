@@ -10,7 +10,7 @@ static struct {
     uint8_t *buf;
     uint32_t t0, inexact, timeouts, lastp;
     unsigned block, lasti;
-    bool active, settled;
+    bool active, settled, bmp;
 } J;
 
 // The scratch area, in the record buffer after the piece
@@ -72,6 +72,43 @@ void scrpng_start(const struct scrpng_hw *hw, uint8_t *buf, const uint16_t *pal1
     hw->begin();
 }
 
+void scrpng_start_bmp(const struct scrpng_hw *hw, uint8_t *buf, const uint16_t *pal13, uint16_t pal_cd, uint32_t now_ms) {
+    scrpng_start(hw, buf, pal13, pal_cd, now_ms);
+    J.bmp = true;
+}
+
+static void put_le(uint8_t *p, uint32_t v, unsigned n) {
+    for (unsigned i = 0; i < n; i++) p[i] = (uint8_t)(v >> (8U * i));
+}
+
+// BITMAPFILEHEADER, BITMAPINFOHEADER (height negative: rows top-down, in read-back order) and the 16 colours as BGRA
+static size_t bmp_header(uint8_t *h, const uint16_t *pal) {
+    memset(h, 0, SCRBMP_HEADER);
+    h[0] = 'B';
+    h[1] = 'M';
+    put_le(h + 2, SCRBMP_BYTES, 4);
+    put_le(h + 10, SCRBMP_HEADER, 4);
+    put_le(h + 14, 40U, 4);
+    put_le(h + 18, PNG_W, 4);
+    put_le(h + 22, (uint32_t)-(int32_t)PNG_H, 4);
+    put_le(h + 26, 1U, 2);
+    put_le(h + 28, 4U, 2);
+    put_le(h + 34, SCRBMP_BYTES - SCRBMP_HEADER, 4);
+    put_le(h + 38, 2835U, 4);  // 72 dpi
+    put_le(h + 42, 2835U, 4);
+    put_le(h + 46, 16U, 4);
+    put_le(h + 50, 16U, 4);
+    for (unsigned i = 0; i < 16U; i++) {
+        uint8_t *q = h + 54U + 4U * i;
+        q[0] = (uint8_t)rgb_of(pal[i], 2);
+        q[1] = (uint8_t)rgb_of(pal[i], 1);
+        q[2] = (uint8_t)rgb_of(pal[i], 0);
+    }
+    return SCRBMP_HEADER;
+}
+_Static_assert(SCRPNG_RESERVE_MAX + SCRBMP_HEADER + PNG_ROWS_PER_PIECE * PNG_ROW_BYTES <= SCRATCH, "a BMP piece fits too");
+_Static_assert(PNG_ROW_BYTES % 4U == 0, "BMP rows need no padding");
+
 enum scrpng_r scrpng_step(uint32_t now_ms, size_t reserve, uint8_t **piece, size_t *n) {
     if (!J.active) return SCRPNG_IDLE;
     if (!J.settled) {
@@ -94,9 +131,15 @@ enum scrpng_r scrpng_step(uint32_t now_ms, size_t reserve, uint8_t **piece, size
     }
     uint8_t *out = J.buf + reserve;
     *piece = out;
-    *n = png_rows(&s->enc, s->rows, PNG_ROWS_PER_PIECE, out);
+    if (J.bmp) {  // the indexed rows as they are: the header first
+        size_t h = J.block ? 0 : bmp_header(out, s->pal);
+        memcpy(out + h, s->rows, sizeof s->rows);
+        *n = h + sizeof s->rows;
+    } else {
+        *n = png_rows(&s->enc, s->rows, PNG_ROWS_PER_PIECE, out);
+    }
     J.block++;
-    if (png_done(&s->enc)) {
+    if (J.bmp ? J.block * PNG_ROWS_PER_PIECE >= PNG_H : png_done(&s->enc)) {
         scrpng_stop();
         return SCRPNG_LAST;
     }

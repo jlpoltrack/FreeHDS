@@ -7,9 +7,6 @@
 #include "log.h"
 #include "modes.h"
 #include "scpi.h"
-#ifdef MIGRATE_FROM_V1
-#include "slots_v1.h"
-#endif
 
 const uint8_t *loader_mgr_mem = SLOTS_MEM;  // the flash; a host test points it at a fake
 
@@ -24,6 +21,7 @@ static enum last last_result;
 static uint32_t write_at;
 static long cut_budget, cut_left;  // :DEBug:LOADer:CUT: flash operations allowed before a simulated power cut
 static bool cut_hit;
+static int booted = LU_BOOTED_UNKNOWN;  // whose loader started this boot, from the mailbox (C9)
 
 static struct lu_blob blob_now(void) {
     return (struct lu_blob){{loader_blob_a, NULL}, {loader_blob_a_len, loader_blob_a_len}, loader_blob_b_patch,
@@ -39,10 +37,18 @@ static bool op_erase(uint32_t addr) { return !cut() && flash_erase_page(addr); }
 static bool op_program(uint32_t addr, const void *d, size_t n) { return !cut() && flash_program(addr, d, n); }
 
 static struct lu_flash flash_ops(void) {
-    return (struct lu_flash){loader_mgr_mem, op_erase, op_program, flash_arm_slot, board_watchdog_feed};
+    return (struct lu_flash){loader_mgr_mem, op_erase, op_program, flash_arm_slot, board_watchdog_feed, booted};
+}
+
+void loader_mgr_mailbox(uint32_t word, uint32_t check) {
+    booted = LU_BOOTED_UNKNOWN;
+    if (check != ~word) return;
+    if (word == MAILBOX_FROM_A) booted = LU_BOOTED_A;
+    else if (word == MAILBOX_FROM_B) booted = LU_BOOTED_B;
 }
 
 void loader_mgr_reset(void) {
+    booted = LU_BOOTED_UNKNOWN;
     phase = IDLE;
     auto_done = cut_hit = false;
     last_result = L_NONE;
@@ -51,11 +57,7 @@ void loader_mgr_reset(void) {
 
 bool loader_mgr_ready(void) {
     struct slots s;
-#ifdef MIGRATE_FROM_V1
-    v1_slots_scan(loader_mgr_mem, &s);  // the old stage 0 is still the one that starts a loader
-#else
     slots_scan(loader_mgr_mem, &s);
-#endif
     return s.active >= 0;
 }
 
@@ -117,7 +119,7 @@ static int s_update(const scpi_req_t *req) {
 }
 
 // :SYSTem:LOADer:SLOTs? -> <active A|B|NONE>,<version A>,<version B> (0: not valid),<this image's loader>,
-// <CURRENT|NEEDED|BADBLOB>,<last write NONE|DONE|FAILED|CUT|BATTERY>
+// <CURRENT|NEEDED|BADBLOB>,<last write NONE|DONE|FAILED|CUT|BATTERY>,<A|B|? whose loader started this boot>
 static int q_slots(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct lu_flash f = flash_ops();
@@ -137,6 +139,7 @@ static int q_slots(const scpi_req_t *req, scpi_out_t *out) {
     scpi_out_str(out, status[p.status]);
     scpi_out_str(out, ",");
     scpi_out_str(out, lastname[last_result]);
+    scpi_out_str(out, booted == LU_BOOTED_A ? ",A" : booted == LU_BOOTED_B ? ",B" : ",?");
     return SCPI_OK;
 }
 

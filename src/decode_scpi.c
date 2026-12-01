@@ -1,4 +1,4 @@
-// Deep-memory data and serial decode over SCPI: our own command names (docs/scpi.md "Serial decode and deep memory")
+// Serial decode over SCPI (docs/scpi.md "Serial decode"); the record itself is read with WAV:DATA? (zoyi_scpi.c)
 #include "decode_scpi.h"
 
 #include "deepread.h"
@@ -20,18 +20,29 @@ static struct dec_item items[DECODE_MAX];
 static struct dec_result res = {items, DECODE_MAX, 0, false};
 static struct decode_status st;
 static bool (*gate)(void);  // false while deep_buffer() is lent to another screen (main.c: the meter's trend)
+static bool fresh;          // res and st come from a decode with the present settings (DEC:DATA? replies them)
+
+static void stale(void) {  // a setting changed: the last result no longer answers for it
+    fresh = false;
+    st.state = DECODE_NONE;
+}
 
 void decode_scpi_gate(bool (*allowed)(void)) { gate = allowed; }
 static bool closed(void) { return gate && !gate(); }
 bool decode_scpi_ready(void) { return !closed(); }
 
-const struct dec_result *decode_last(void) { return &res; }
 void decode_status(struct decode_status *s) { *s = st; }
 
 enum decode_proto decode_proto(void) { return cfg.proto; }
-void decode_set_proto(enum decode_proto p) { cfg.proto = p; }
+void decode_set_proto(enum decode_proto p) {
+    cfg.proto = p;
+    stale();
+}
 uint32_t decode_baud(void) { return cfg.baud; }
-void decode_set_baud(uint32_t baud) { cfg.baud = baud; }
+void decode_set_baud(uint32_t baud) {
+    cfg.baud = baud;
+    stale();
+}
 
 int decode_source(void) {
     return cfg.proto == DECODE_I2C ? cfg.sda : cfg.proto == DECODE_SPI ? cfg.clk : cfg.uart_src;
@@ -39,6 +50,7 @@ int decode_source(void) {
 
 void decode_set_source(int ch) {
     if (ch != 1 && ch != 2) return;
+    stale();
     if (cfg.proto == DECODE_I2C) cfg.sda = (uint8_t)ch;
     else if (cfg.proto == DECODE_SPI) cfg.clk = (uint8_t)ch;
     else cfg.uart_src = (uint8_t)ch;
@@ -103,6 +115,7 @@ int decode_capture(void) {
     st.baud = 0;
     st.captures++;
     st.state = cfg.proto == DECODE_OFF ? DECODE_NONE : cfg.proto == DECODE_UART ? run_uart() : run_pair();
+    fresh = cfg.proto != DECODE_OFF && st.state != DECODE_TIMEOUT;
     return st.state == DECODE_OK ? res.n : -1;
 }
 
@@ -114,15 +127,9 @@ unsigned decode_labels(struct dec_label *out, unsigned max) {
 
 // --- replies -------------------------------------------------------------------------------------------
 
-// Long text is built in the record buffer (no longer needed once thresholded) and sent from there
-static void send_text(scpi_out_t *out, const scpi_out_t *t) {
-    if (t->len <= out->cap - out->len) {
-        scpi_out_bytes(out, t->buf, t->len);
-    } else {
-        out->ext = (const uint8_t *)t->buf;
-        out->ext_len = t->len;
-    }
-}
+#define ERR_STATE -221
+#define ERR_RANGE -222
+#define ERR_HARDWARE -241
 
 static void hex2(scpi_out_t *o, unsigned v) {
     static const char h[] = "0123456789ABCDEF";
@@ -130,77 +137,72 @@ static void hex2(scpi_out_t *o, unsigned v) {
     scpi_out_bytes(o, b, 2);
 }
 
-// UART/SPI: "48 69 0A"; '!' after a framing error or cut-short word, '?' after a parity error.
-// I2C: "S50W+ 12+ 34-P": S start, address and R/W, + ACK / - NACK, P stop.
-static void format_items(scpi_out_t *o, enum decode_proto p) {
-    for (unsigned i = 0; i < res.n; i++) {
-        const struct dec_item *it = &res.item[i];
-        if (i) scpi_out_bytes(o, " ", 1);
-        if (p == DECODE_I2C) {
-            if (it->flags & DEC_F_START) scpi_out_bytes(o, "S", 1);
-            hex2(o, it->flags & DEC_F_ADDR ? it->value >> 1 : it->value);
-            if (it->flags & DEC_F_ADDR) scpi_out_bytes(o, it->flags & DEC_F_READ ? "R" : "W", 1);
-            if (!(it->flags & DEC_F_FRAMING)) scpi_out_bytes(o, it->flags & DEC_F_ACK ? "+" : "-", 1);
-            else scpi_out_bytes(o, "!", 1);
-            if (it->flags & DEC_F_STOP) scpi_out_bytes(o, "P", 1);
-        } else {
-            hex2(o, it->value);
-            if (it->flags & DEC_F_FRAMING) scpi_out_bytes(o, "!", 1);
-            if (it->flags & DEC_F_PARITY) scpi_out_bytes(o, "?", 1);
-        }
+// UART/SPI: "48"; '!' after a framing error or cut-short word, '?' after a parity error.
+// I2C: "S50W+", "12+", "34-P": S start, address and R/W, + ACK / - NACK, P stop.
+static void format_item(scpi_out_t *o, const struct dec_item *it, enum decode_proto p) {
+    if (p == DECODE_I2C) {
+        if (it->flags & DEC_F_START) scpi_out_bytes(o, "S", 1);
+        hex2(o, it->flags & DEC_F_ADDR ? it->value >> 1 : it->value);
+        if (it->flags & DEC_F_ADDR) scpi_out_bytes(o, it->flags & DEC_F_READ ? "R" : "W", 1);
+        if (!(it->flags & DEC_F_FRAMING)) scpi_out_bytes(o, it->flags & DEC_F_ACK ? "+" : "-", 1);
+        else scpi_out_bytes(o, "!", 1);
+        if (it->flags & DEC_F_STOP) scpi_out_bytes(o, "P", 1);
+    } else {
+        hex2(o, it->value);
+        if (it->flags & DEC_F_FRAMING) scpi_out_bytes(o, "!", 1);
+        if (it->flags & DEC_F_PARITY) scpi_out_bytes(o, "?", 1);
     }
-    if (res.overflow) scpi_out_str(o, " ...");
-}
-
-static int q_decode(const scpi_req_t *req, scpi_out_t *out) {
-    cfg.proto = (enum decode_proto)(intptr_t)req->ctx;
-    if (decode_capture() < 0) {
-        if (st.state == DECODE_TIMEOUT || st.state == DECODE_BUSY) return SCPI_ERR_EXEC;
-        scpi_out_str(out, "NONE");  // no signal or too slow: :DECode:STATus? says which
-        return SCPI_OK;
-    }
-    if (res.n == 0) {
-        scpi_out_str(out, "NONE");
-        return SCPI_OK;
-    }
-    scpi_out_t t = {.buf = (char *)deep_buffer(), .cap = DEEP_LEN};
-    format_items(&t, cfg.proto);
-    send_text(out, &t);
-    return SCPI_OK;
-}
-
-static int q_list(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    if (closed()) return SCPI_ERR_EXEC;
-    scpi_out_t t = {.buf = (char *)deep_buffer(), .cap = DEEP_LEN};
-    for (unsigned i = 0; i < res.n; i++) {
-        if (i) scpi_out_bytes(&t, ";", 1);
-        scpi_out_int(&t, res.item[i].start);
-        scpi_out_bytes(&t, ",", 1);
-        scpi_out_int(&t, res.item[i].end);
-        scpi_out_bytes(&t, ",", 1);
-        hex2(&t, res.item[i].value);
-        scpi_out_bytes(&t, ",", 1);
-        scpi_out_int(&t, res.item[i].flags);
-    }
-    if (res.n == 0) scpi_out_str(&t, "NONE");
-    send_text(out, &t);
-    return SCPI_OK;
 }
 
 static const char *const proto_names[] = {"OFF", "UART", "I2C", "SPI", NULL};
 static const char *const state_names[] = {"NONE", "OK", "NOSIGNAL", "TIMEOUT", "SLOW", "BUSY"};
+static enum decode_proto last_on = DECODE_UART;  // what DEC:STAT ON turns back on
 
-static int q_status(const scpi_req_t *req, scpi_out_t *out) {
+// DEC:DATA?: the last decode (the scope screen decodes every DECODE_MS while a protocol is on) as a CSV block, one line
+// an item: "start,end,value,flags,text" (record samples, hex, decode.h's DEC_F_*, the item as the screen shows it).
+// Protocol OFF: -221; none since the last settings change (or it timed out): NAN and -230; no signal or too slow: an
+// empty block (DEC:RES? says why).
+static int q_data(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
+    if (cfg.proto == DECODE_OFF) return ERR_STATE;
+    if (!fresh || closed()) {
+        scpi_out_str(out, "NAN");
+        scpi_error_push(-230);
+        return SCPI_OK;
+    }
+    scpi_out_t t = {.buf = (char *)deep_buffer(), .cap = DEEP_LEN};
+    for (unsigned i = 0; i < res.n && st.state == DECODE_OK; i++) {
+        const struct dec_item *it = &res.item[i];
+        scpi_out_int(&t, it->start);
+        scpi_out_bytes(&t, ",", 1);
+        scpi_out_int(&t, it->end);
+        scpi_out_bytes(&t, ",", 1);
+        hex2(&t, it->value);
+        scpi_out_bytes(&t, ",", 1);
+        scpi_out_int(&t, it->flags);
+        scpi_out_bytes(&t, ",", 1);
+        format_item(&t, it, cfg.proto);
+        scpi_out_bytes(&t, "\n", 1);
+    }
+    if (t.overflow) return SCPI_ERR_TOO_MUCH_DATA;
+    scpi_out_block(out, t.buf, t.len);  // copies the header; the data streams from the record buffer
+    return SCPI_OK;
+}
+
+// DEC:RES? -> status,protocol,events (OpenOSC's first three) then ours: rate Hz, baud, low, high, low2, high2 (levels in
+// counts), overflow (1: more items than DECODE_MAX). Status: OK, NONE (nothing captured yet), NOSIGNAL, SLOW (under 4
+// samples a bit), TIMEOUT, BUSY.
+static int q_result(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, state_names[st.state]);
+    scpi_out_bytes(out, ",", 1);
     scpi_out_str(out, proto_names[st.proto]);
-    long v[] = {res.n, (long)(st.rate_hz + 0.5), (long)st.baud, st.lv[0].low, st.lv[0].high, st.lv[1].low, st.lv[1].high};
+    long v[] = {res.n, (long)(st.rate_hz + 0.5), (long)st.baud, st.lv[0].low, st.lv[0].high, st.lv[1].low, st.lv[1].high,
+                res.overflow};
     for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
         scpi_out_bytes(out, ",", 1);
         scpi_out_int(out, v[i]);
     }
-    scpi_out_bytes(out, ",", 1);
-    scpi_out_str(out, res.overflow && st.state == DECODE_OK ? "OVERFLOW" : state_names[st.state]);
     return SCPI_OK;
 }
 
@@ -208,12 +210,30 @@ static int s_proto(const scpi_req_t *req) {
     int c = scpi_param_choice(req->params, proto_names);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
     cfg.proto = (enum decode_proto)c;
+    if (c) last_on = cfg.proto;
     return SCPI_OK;
 }
 
 static int q_proto(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_str(out, proto_names[cfg.proto]);
+    return SCPI_OK;
+}
+
+static int s_state(const scpi_req_t *req) {
+    bool on;
+    if (!scpi_param_bool(req->params, &on)) return req->params[0] ? SCPI_ERR_DATA_TYPE : SCPI_ERR_MISSING_PARAM;
+    if (on && cfg.proto == DECODE_OFF) cfg.proto = last_on;
+    if (!on && cfg.proto != DECODE_OFF) {
+        last_on = cfg.proto;
+        cfg.proto = DECODE_OFF;
+    }
+    return SCPI_OK;
+}
+
+static int q_state(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, cfg.proto != DECODE_OFF);
     return SCPI_OK;
 }
 
@@ -228,7 +248,7 @@ static int s_baud(const scpi_req_t *req) {
         return SCPI_OK;
     }
     if (!scpi_param_long(req->params, &v)) return SCPI_ERR_DATA_TYPE;
-    if (v < 50 || v > 10000000) return SCPI_ERR_ILLEGAL_VALUE;
+    if (v < 50 || v > 10000000) return ERR_RANGE;
     cfg.baud = (uint32_t)v;
     return SCPI_OK;
 }
@@ -240,37 +260,53 @@ static int q_baud(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_format(const scpi_req_t *req) {  // "8N1": data bits 5-8, parity N/E/O, stop bits 1 or 2
-    const char *p = req->params;
-    if (!p[0]) return SCPI_ERR_MISSING_PARAM;
-    char par = (char)(p[1] & ~0x20);
-    if (p[0] < '5' || p[0] > '8' || (par != 'N' && par != 'E' && par != 'O') || (p[2] != '1' && p[2] != '2') ||
-        p[3]) {
-        return SCPI_ERR_ILLEGAL_VALUE;
+// UART:BITS 5-8 (OpenOSC's 9 -222), UART:STOP 1|2 (1.5 -241)
+static int s_frame_num(const scpi_req_t *req) {
+    double v;
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    if (!scpi_param_number(req->params, &v, NULL)) return SCPI_ERR_DATA_TYPE;
+    if (req->ctx) {
+        if (v == 1.5) return ERR_HARDWARE;
+        if (v != 1 && v != 2) return ERR_RANGE;
+        cfg.fmt.stop = (uint8_t)v;
+    } else {
+        if (v < 5 || v > 8 || v != (double)(int)v) return ERR_RANGE;
+        cfg.fmt.bits = (uint8_t)v;
     }
-    cfg.fmt.bits = (uint8_t)(p[0] - '0');
-    cfg.fmt.parity = par == 'N' ? UART_PARITY_NONE : par == 'O' ? UART_PARITY_ODD : UART_PARITY_EVEN;
-    cfg.fmt.stop = (uint8_t)(p[2] - '0');
     return SCPI_OK;
 }
 
-static int q_format(const scpi_req_t *req, scpi_out_t *out) {
+static int q_frame_num(const scpi_req_t *req, scpi_out_t *out) {
+    scpi_out_int(out, req->ctx ? cfg.fmt.stop : cfg.fmt.bits);
+    return SCPI_OK;
+}
+
+static const char *const parity_names[] = {"NONE", "ODD", "EVEN", "MARK", "SPACe", NULL};  // enum uart_parity, then OpenOSC's
+
+static int s_parity(const scpi_req_t *req) {
+    int c = scpi_param_choice(req->params, parity_names);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    if (c > 2) return ERR_HARDWARE;
+    cfg.fmt.parity = (enum uart_parity)c;
+    return SCPI_OK;
+}
+
+static int q_parity(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
-    char b[3] = {(char)('0' + cfg.fmt.bits), "NOE"[cfg.fmt.parity], (char)('0' + cfg.fmt.stop)};
-    scpi_out_bytes(out, b, 3);
+    scpi_out_str(out, parity_names[cfg.fmt.parity]);
     return SCPI_OK;
 }
 
-// A choice stored in a uint8_t field (ctx), values 0.. or channels 1-2
+// A choice stored in a uint8_t field (ctx), values 0.. or channels 1-2; replies the short form
 struct choice {
     uint8_t *field;
-    const char *const *names;
+    const char *const *names, *const *replies;
     uint8_t base;
 };
 
-static const char *const ch_names[] = {"CH1", "CH2", NULL};
-static const char *const pol_names[] = {"NORMal", "INVerted", NULL};
-static const char *const order_names[] = {"MSB", "LSB", NULL};
+static const char *const ch_names[] = {"CHANnel1", "CHANnel2", NULL}, *const ch_replies[] = {"CHAN1", "CHAN2"};
+static const char *const pol_names[] = {"NORMal", "INVerted", NULL}, *const pol_replies[] = {"NORM", "INV"};
+static const char *const order_names[] = {"MSBFirst", "LSBFirst", NULL}, *const order_replies[] = {"MSBF", "LSBF"};
 static uint8_t invert_u8, lsb_u8;
 
 static int s_choice(const scpi_req_t *req) {
@@ -285,19 +321,19 @@ static int s_choice(const scpi_req_t *req) {
 
 static int q_choice(const scpi_req_t *req, scpi_out_t *out) {
     const struct choice *c = req->ctx;
-    scpi_out_str(out, c->names[*c->field - c->base]);
+    scpi_out_str(out, c->replies[*c->field - c->base]);
     return SCPI_OK;
 }
 
-static const struct choice ch_uart = {&cfg.uart_src, ch_names, 1}, ch_sda = {&cfg.sda, ch_names, 1},
-                           ch_clk = {&cfg.clk, ch_names, 1}, pol = {&invert_u8, pol_names, 0},
-                           order = {&lsb_u8, order_names, 0};
+static const struct choice ch_uart = {&cfg.uart_src, ch_names, ch_replies, 1},
+                           ch_sda = {&cfg.sda, ch_names, ch_replies, 1}, ch_clk = {&cfg.clk, ch_names, ch_replies, 1},
+                           pol = {&invert_u8, pol_names, pol_replies, 0}, order = {&lsb_u8, order_names, order_replies, 0};
 
 static int s_spimode(const scpi_req_t *req) {
     long v;
     if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
     if (!scpi_param_long(req->params, &v)) return SCPI_ERR_DATA_TYPE;
-    if (v < 0 || v > 3) return SCPI_ERR_ILLEGAL_VALUE;
+    if (v < 0 || v > 3) return ERR_RANGE;
     cfg.spi.mode = (uint8_t)v;
     return SCPI_OK;
 }
@@ -308,36 +344,36 @@ static int q_spimode(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// --- deep memory ---------------------------------------------------------------------------------------
-
-static int q_deep(const scpi_req_t *req, scpi_out_t *out) {
-    int ch = req->nsuffix ? req->suffix[0] : 1;
-    if (ch != 1 && ch != 2) return SCPI_ERR_ILLEGAL_VALUE;
-    if (usb_tx_busy() || closed()) return SCPI_ERR_EXEC;
-    int n = deep_read(ch, deep_buffer(), DEEP_LEN);
-    if (n < 0) return SCPI_ERR_EXEC;
-    scpi_out_block_le32(out, deep_buffer(), (size_t)n);  // as the screen data: 4-byte LE length, int8 values
-    return SCPI_OK;
-}
+// Every setting command marks the last result stale (DEC:DATA? waits for the next decode)
+#define SET(fn)                                         \
+    static int fn##_stale(const scpi_req_t *req) {      \
+        int e = fn(req);                                \
+        if (!e) stale();                                \
+        return e;                                       \
+    }
+SET(s_state)
+SET(s_proto)
+SET(s_baud)
+SET(s_frame_num)
+SET(s_parity)
+SET(s_choice)
+SET(s_spimode)
 
 static const scpi_cmd_t cmds[] = {
-    {":DATa:WAVe:DEPMem:CH#", NULL, q_deep, NULL},
-    {":DATa:WAVe:DEPMem", NULL, q_deep, NULL},  // CH1, as the screen's bare form
-
-    {":DECode:PROTocol", s_proto, q_proto, NULL},
-    {":DECode:STATus", NULL, q_status, NULL},
-    {":DECode:LIST", NULL, q_list, NULL},
-    {":DECode:UART", NULL, q_decode, (void *)(intptr_t)DECODE_UART},
-    {":DECode:UART:BAUD", s_baud, q_baud, NULL},
-    {":DECode:UART:FORMat", s_format, q_format, NULL},
-    {":DECode:UART:POLarity", s_choice, q_choice, (void *)&pol},
-    {":DECode:UART:SOURce", s_choice, q_choice, (void *)&ch_uart},
-    {":DECode:I2C", NULL, q_decode, (void *)(intptr_t)DECODE_I2C},
-    {":DECode:I2C:SDA", s_choice, q_choice, (void *)&ch_sda},
-    {":DECode:SPI", NULL, q_decode, (void *)(intptr_t)DECODE_SPI},
-    {":DECode:SPI:CLK", s_choice, q_choice, (void *)&ch_clk},
-    {":DECode:SPI:MODE", s_spimode, q_spimode, NULL},
-    {":DECode:SPI:ORDer", s_choice, q_choice, (void *)&order},
+    {":DECode:STATe", s_state_stale, q_state, NULL},
+    {":DECode:PROTocol", s_proto_stale, q_proto, NULL},
+    {":DECode:RESult", NULL, q_result, NULL},
+    {":DECode:DATA", NULL, q_data, NULL},
+    {":DECode:UART:BAUD", s_baud_stale, q_baud, NULL},
+    {":DECode:UART:BITS", s_frame_num_stale, q_frame_num, NULL},
+    {":DECode:UART:PARity", s_parity_stale, q_parity, NULL},
+    {":DECode:UART:STOP", s_frame_num_stale, q_frame_num, (void *)1},
+    {":DECode:UART:POLarity", s_choice_stale, q_choice, (void *)&pol},
+    {":DECode:UART:SOURce", s_choice_stale, q_choice, (void *)&ch_uart},
+    {":DECode:I2C:SDA", s_choice_stale, q_choice, (void *)&ch_sda},
+    {":DECode:SPI:SCLK", s_choice_stale, q_choice, (void *)&ch_clk},
+    {":DECode:SPI:MODE", s_spimode_stale, q_spimode, NULL},
+    {":DECode:SPI:BITOrder", s_choice_stale, q_choice, (void *)&order},
 };
 
 void decode_scpi_register(void) { SCPI_REGISTER(cmds); }

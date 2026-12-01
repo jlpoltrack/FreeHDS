@@ -110,7 +110,8 @@ static void test_full_and_lap(void) {
 static void test_flags(void) {
     reset();
     hw_write("abcd", 4);
-    CHECK(pass(true, false) == 4 && last_error && errors_seen == 1 && rx.st.bad_n == 1);  // only the last byte carries it
+    // every byte of the pass carries it (the event's byte may be any of them, review P14); one event counted
+    CHECK(pass(true, false) == 4 && last_error && errors_seen == 4 && rx.st.bad_n == 1);
     hw_write("ef", 2);
     pass(false, true);
     CHECK(!last_error && rx.st.over_n == 1);

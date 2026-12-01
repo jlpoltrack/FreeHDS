@@ -26,6 +26,7 @@
 #include "uart_scpi.h"
 #include "usb.h"
 #include "debug_scpi.h"
+#include "res.h"
 
 #define SCOPE_POLL_MS 20U  // about stock's main-loop pass, which reads 0x3E and 0x3C once
 
@@ -132,8 +133,7 @@ void modes_key(int key, uint32_t now) {
         return;
     }
     if (key == KEY_SAVE) {  // a screenshot of whatever is shown, menus and prompts included
-        // It works in the record buffer: not while a reply or a screen read-back uses it, nor a Self calibration
-        if (usb_tx_busy() || uart_scpi_busy() || debug_screen_busy() || selfcal_active()) modes_toast("Busy", now);
+        if (!res_save_may_start()) modes_toast("Busy", now);  // it works in the record buffer (res.c)
         else if (!shots_request(modes_name(mode), now)) toast_shots(now);
         return;
     }
@@ -161,7 +161,6 @@ void modes_toast(const char *text, uint32_t now) {
 }
 
 enum app_mode modes_current(void) { return mode; }
-uint32_t modes_frames(void) { return frames; }
 bool modes_run_led(void) { return led_on; }
 
 const char *modes_name(enum app_mode m) {
@@ -174,58 +173,9 @@ void modes_scope_run(bool run) {
     else scope_wish = run;
 }
 
-bool modes_scope_running(void) { return mode == MODE_SCOPE ? scope_running() : scope_wish || scope_running(); }
-
 // ---- SCPI ----
 
-static const char *mode_get(void) { return modes_name(mode); }
+// A line that follows another at once would answer -200 if the gate were the TX ring's (res.c)
+static bool decode_allowed(void) { return mode == MODE_SCOPE && res_decode_may_run(); }
 
-static int mode_set(const char *params) {
-    static const char *const names[] = {"OSC", "DMM", "AG", NULL};
-    int c = scpi_param_choice(params, names);
-    if (c < 0) return SCPI_ERR_ILLEGAL_VALUE;
-    modes_set((enum app_mode)c, board_millis());
-    return SCPI_OK;
-}
-
-static int run_set(const scpi_req_t *req) {
-    static const char *const choices[] = {"RUN", "STOP", NULL};
-    int c = scpi_param_choice(req->params, choices);
-    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
-    modes_scope_run(c == 0);
-    return SCPI_OK;
-}
-
-static int run_query(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    scpi_out_str(out, modes_scope_running() ? "RUN" : "STOP");
-    return SCPI_OK;
-}
-
-static int gen_set(const scpi_req_t *req) {
-    bool on;
-    if (!scpi_param_bool(req->params, &on)) return req->params[0] ? SCPI_ERR_DATA_TYPE : SCPI_ERR_MISSING_PARAM;
-    gen_output(on);
-    return SCPI_OK;
-}
-
-static int gen_query(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    scpi_out_str(out, gen_is_on() ? "ON" : "OFF");
-    return SCPI_OK;
-}
-
-// Not while a USART0 reply is still read out of the record buffer; bytes already in the TX ring don't matter, and a line that
-// follows another at once would answer -200 on them (the USB side checks usb_tx_busy() itself)
-static bool decode_allowed(void) { return mode == MODE_SCOPE && !uart_scpi_replying() && !selfcal_active() && !shots_busy() && !scrpng_active(); }
-
-static const scpi_cmd_t cmds[] = {
-    {":RUNNing", run_set, run_query, NULL},
-    {":CHANnel", gen_set, gen_query, NULL},
-};
-
-void modes_scpi_register(void) {
-    scpi_mode_hooks(mode_get, mode_set);
-    SCPI_REGISTER(cmds);
-    decode_scpi_gate(decode_allowed);
-}
+void modes_scpi_register(void) { decode_scpi_gate(decode_allowed); }

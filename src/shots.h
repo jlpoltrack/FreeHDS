@@ -1,5 +1,5 @@
 // Screenshots kept in the SPI data flash: the Save key stores the composed screen (MCU layer and the FPGA's grid and traces,
-// read back as :DEBug:SCReen? does) as a PNG in one of 21 slots of 10 sectors from DF_SHOT_BASE, the 21st always being the one
+// read back as DISP:DATA? does) as a PNG in one of 21 slots of 10 sectors from DF_SHOT_BASE, the 21st always being the one
 // recycled, so the newest 20 stay readable. Hardware-free over dataflash.h and scrpng.h (tests/test_shots.c on the fake chip and
 // a fake read-back); docs/internals.md "Screenshots".
 //

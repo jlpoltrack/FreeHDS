@@ -30,7 +30,7 @@ static int fails;
 _Static_assert(FLOW_XON == UART_XON && FLOW_XOFF == UART_XOFF, "the two ends send and strip the same bytes");
 _Static_assert(4U * FLOW_REPEAT_MS <= UART_FLOW_TIMEOUT_MS, "the bridge repeats XOFF four times inside the scope's timeout");
 
-// --- the scope's reply: a streamed block, as :DEBug:SCReen? ---------------------------------------------------------
+// --- the scope's reply: a streamed block, as DISP:DATA? ---------------------------------------------------------
 
 #define SHOT 153600U
 #define PIECE 3840U

@@ -13,12 +13,14 @@
 #define UPDATE_DATA_MAX 120U  // bytes per :LOADer:DATA line (240 hex digits fit SCPI_LINE_MAX)
 #define UPDATE_PUT_MAX 171U   // bytes per :LOADer:PUT line (228 base64 characters; the line is 254 with its CRC)
 #define UPDATE_WINDOW 8192U   // RAM for bytes received but not yet programmed (a multiple of FLASH_PAGE)
+#define UPDATE_STALL_MS 30000U  // a job with no update line for this long fails, so the power key works again (C1)
 
 // Registers :LOADer:BEGin, :DATA, :DATA?, :PUT, :PUT?, :WINdow?, :LAYout?, :END?, :RUN and :STATus?; reason: why the
 // loader stayed.
 void update_register(const char *reason);
 bool update_image_ok(const char **why);  // committed, plausible vectors, CRC over the flash matches
-bool update_receiving(void);             // between BEGin and END?
+bool update_receiving(void);             // between BEGin and END?, or until UPDATE_STALL_MS without a line
+void update_poll(uint32_t now_ms);       // every loop pass: ends a stalled job
 bool update_run_requested(void);         // :LOADer:RUN accepted
 void update_set_dry_run(bool on);        // a rehearsal: every check and count as real, no flash erased or programmed
 bool update_dry_run(void);

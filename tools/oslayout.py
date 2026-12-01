@@ -8,12 +8,11 @@ import zlib
 from pathlib import Path
 
 LAYOUT_H = Path(__file__).resolve().parent.parent / "src" / "layout.h"
-LAYOUT_V1_H = LAYOUT_H.with_name("layout_v1.h")  # the frozen first layout: V1_* names
 
 
 def parse(path: Path = LAYOUT_H) -> dict:
     """Every object-like #define that evaluates to an integer, with UL(x) as x and earlier names substituted. Where a
-    name is defined twice (under #ifdef) the first definition counts: layout.h lists V2 before its LAYOUT_V1 copy."""
+    name is defined twice (under #ifdef) the first definition counts."""
     defs = {}
     for m in re.finditer(r"^#define[ \t]+(\w+)[ \t]+(.+?)[ \t]*(?://.*)?$", path.read_text(), re.M):
         defs.setdefault(m.group(1), m.group(2))
@@ -32,7 +31,6 @@ def parse(path: Path = LAYOUT_H) -> dict:
 
 
 _L = parse()
-_L.update(parse(LAYOUT_V1_H))
 globals().update({k: v for k, v in _L.items() if k.isupper()})
 
 LOADER_VERSION = _L["LOADER_VERSION_DEFAULT"]

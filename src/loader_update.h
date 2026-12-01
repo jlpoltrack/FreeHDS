@@ -1,4 +1,4 @@
-// The main image writes the loader slot that stage 0 is not using, from the loader it carries
+// The main image writes the loader slot that did not start this boot, from the loader it carries
 // (docs/loader-and-updates.md). Hardware-free: flash goes through the ops below (flash.c on the scope, a fake in
 // tests/test_loader_update.c).
 // Order: the target's header page is erased first (the slot is invalid from then on), the image pages are
@@ -28,7 +28,12 @@ struct lu_flash {
     bool (*program)(uint32_t addr, const void *data, size_t n);
     void (*arm)(int slot);  // flash.c's slot guard: the one slot being written; -1 when done. May be NULL
     void (*feed)(void);     // the watchdog, between pages
+    int booted;             // the slot whose loader started this boot (LU_BOOTED_*): never written (review C9)
 };
+
+#define LU_BOOTED_UNKNOWN 0  // an older loader passes no word: the slot that is not active is written, as before V11
+#define LU_BOOTED_A 1
+#define LU_BOOTED_B 2
 
 enum lu_status {
     LU_CURRENT,   // the slots are as new as this image's loader (or newer)

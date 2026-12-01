@@ -12,7 +12,6 @@ static uint8_t *fb;
 static gfx_rect_t clip = {0, 0, GFX_W - 1, GFX_H - 1};
 static uint8_t dirty[(GFX_H + 7) / 8];
 
-#ifdef GFX_FAST
 // Timing of the outermost call into clear, fill (lines and rectangles too) and text, for the draw log line
 enum { PROF_CLEAR, PROF_FILL, PROF_TEXT };
 static uint32_t (*prof_clock)(void);
@@ -48,9 +47,6 @@ gfx_prof_t gfx_prof_stop(void) {
     prof_clock = 0;
     return (gfx_prof_t){prof_sum[PROF_CLEAR], prof_sum[PROF_FILL], prof_sum[PROF_TEXT]};
 }
-#else
-#define PROF(cat)
-#endif
 
 uint16_t gfx_rgb565(uint8_t value) {
     value &= 0x0F;
@@ -249,7 +245,6 @@ int gfx_text_width(const char *s, const gfx_font_t *f) {
     return w > 0 ? w - f->spacing : 0;
 }
 
-#ifdef GFX_FAST
 // Column k of a font byte (bit 7 - k) as the nibble mask 0xF << 4k: a row's 8 pixels in one table read
 #define CN(b, k) ((((b) >> (7 - (k))) & 1U) * (0xFU << (4 * (k))))
 #define CE(b) (CN(b, 0) | CN(b, 1) | CN(b, 2) | CN(b, 3) | CN(b, 4) | CN(b, 5) | CN(b, 6) | CN(b, 7))
@@ -317,7 +312,6 @@ static void glyph_zoom(int x, int y, const uint8_t *b, int gw, const gfx_font_t 
         }
     }
 }
-#endif
 
 int gfx_text_zoom_xy(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int xn, int xd, int yn, int yd) {
     PROF(PROF_TEXT);
@@ -326,24 +320,8 @@ int gfx_text_zoom_xy(int x, int y, const char *s, const gfx_font_t *f, uint8_t c
         if (g >= 0) {
             const uint8_t *b = &f->bits[(unsigned)g * f->height * f->row_bytes];
             int gw = f->widths ? f->widths[g] : f->width;
-#ifdef GFX_FAST
             if (xn == xd && yn == yd) glyph_1to1(x, y, b, gw, f, c);
             else glyph_zoom(x, y, b, gw, f, c, xn, xd, yn, yd);
-#else
-            for (int r = 0; r < f->height; r++, b += f->row_bytes) {
-                int y0 = r * yn / yd, y1 = (r + 1) * yn / yd;  // source pixel -> block, edges by rounding down
-                for (int col = 0; col < gw; col++) {
-                    if (b[col >> 3] & (0x80U >> (col & 7))) {
-                        int x0 = col * xn / xd, x1 = (col + 1) * xn / xd;
-                        if (xn == xd && yn == yd) {
-                            gfx_pixel(x + col, y + r, c);
-                        } else {
-                            gfx_fill(x + x0, y + y0, x1 - x0, y1 - y0, c);
-                        }
-                    }
-                }
-            }
-#endif
         }
         x += gfx_char_width(*s, f) * xn / xd;
     }

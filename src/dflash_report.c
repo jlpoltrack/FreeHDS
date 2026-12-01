@@ -31,7 +31,7 @@ static void num(struct rep *r, uint32_t v, uint32_t base, unsigned min) {
 // "v<version>:<length>:<CRC-32 of the payload>" of the newest valid record, or "none"
 static void record(struct rep *r, const struct slog_flash *f, uint8_t *buf) {
     uint16_t ver, len;
-    if (!f || !slog_read_newest(f, &ver, buf, SLOG_MAX, &len)) {
+    if (!slog_read_newest(f, &ver, buf, SLOG_MAX, &len)) {
         str(r, "none");
         return;
     }
@@ -49,7 +49,7 @@ static void pair(struct rep *r, uint32_t a, uint32_t b) {
     num(r, b, 10, 1);
 }
 
-size_t dflash_report(char *buf, size_t cap, const char *store, const struct slog_flash *internal, uint32_t sck_hz) {
+size_t dflash_report(char *buf, size_t cap, const char *store, uint32_t sck_hz) {
     if (cap < REPORT_MIN) return 0;
     uint8_t *scratch = (uint8_t *)buf + cap - SLOG_MAX;  // a record is read there: no buffer on the stack
     struct rep r = {buf, 0, cap - SLOG_MAX};
@@ -82,8 +82,6 @@ size_t dflash_report(char *buf, size_t cap, const char *store, const struct slog
     str(&r, ",ring=");
     if (i->state == DF_READY) record(&r, df_ring(), scratch);
     else str(&r, "none");
-    str(&r, ",internal=");
-    record(&r, internal, scratch);
     r.p[r.n] = 0;
     return r.n;
 }

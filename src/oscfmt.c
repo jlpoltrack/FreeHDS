@@ -22,7 +22,7 @@ bool oscfmt_parse(const char *tok, const char *unit, double *v) {
     switch (*u) {  // the units here (s, V) are no prefix letters, so a leading letter is unambiguous
     case 'n': case 'N': scale = 1e-9; u++; break;
     case 'u': case 'U': scale = 1e-6; u++; break;
-    case 'm': case 'M': scale = 1e-3; u++; break;  // SCPI: M is milli
+    case 'm': case 'M': scale = caseeq(unit, "Hz") && caseeq(u + 1, "Hz") ? 1e6 : 1e-3; u++; break;  // SCPI: M is milli, but MHZ mega
     case 'k': case 'K': scale = 1e3; u++; break;
     case '\xC2':
         if (u[1] != '\xB5') return false;  // UTF-8 µ
@@ -34,109 +34,6 @@ bool oscfmt_parse(const char *tok, const char *unit, double *v) {
     if (*u && !caseeq(u, unit)) return false;
     *v = x * scale;
     return true;
-}
-
-void oscfmt_fixed2(scpi_out_t *out, long hundredths) {
-    if (hundredths < 0) {
-        scpi_out_str(out, "-");
-        hundredths = -hundredths;
-    }
-    scpi_out_int(out, hundredths / 100);
-    char frac[4] = {'.', (char)('0' + hundredths / 10 % 10), (char)('0' + hundredths % 10), 0};
-    scpi_out_str(out, frac);
-}
-
-void oscfmt_rate(scpi_out_t *out, double sa_s) {
-    if (!(sa_s > 0)) sa_s = 0;
-    double div = sa_s >= 1e9 ? 1e9 : sa_s >= 1e6 ? 1e6 : sa_s >= 1e3 ? 1e3 : 1.0;
-    uint64_t m = (uint64_t)(sa_s / div * 1000.0 + 0.5);  // thousandths of the shown unit
-    scpi_out_int(out, (long)(m / 1000U));
-    uint32_t rest = (uint32_t)(m % 1000U);
-    if (rest) {  // decimals, trailing zeros dropped
-        scpi_out_str(out, ".");
-        for (uint32_t d = 100U; d && rest; d /= 10U) {
-            char c = (char)('0' + rest / d);
-            scpi_out_bytes(out, &c, 1);
-            rest %= d;
-        }
-    }
-    scpi_out_str(out, div == 1e9 ? "GSa/s" : div == 1e6 ? "MSa/s" : div == 1e3 ? "KSa/s" : "Sa/s");
-}
-
-// Stock's trigger level text (emulated, 2026-11-30): three significant digits, none after the point from 100:
-// "0.00mV", "2.80mV", "20.0mV", "480mV", "1.40V", "12.0V", "40.0V"
-void oscfmt_level(scpi_out_t *out, long long uv) {
-    if (uv < 0) {
-        scpi_out_str(out, "-");
-        uv = -uv;
-    }
-    bool volts = uv >= 1000000LL;
-    long long unit = volts ? 1000000LL : 1000LL;  // microvolts in the unit shown
-    unsigned dec = uv < 10 * unit ? 2U : uv < 100 * unit ? 1U : 0U;
-    long long step = unit / (dec == 2U ? 100 : dec == 1U ? 10 : 1), n = (uv + step / 2) / step;
-    long long per = dec == 2U ? 100 : dec == 1U ? 10 : 1;
-    scpi_out_int(out, (long)(n / per));
-    if (dec) {
-        char frac[4] = {'.', (char)('0' + (n % per) / (per / 10)), dec == 2U ? (char)('0' + n % 10) : 0, 0};
-        scpi_out_str(out, frac);
-    }
-    scpi_out_str(out, volts ? "V" : "mV");
-}
-
-static void key_str(scpi_out_t *out, const char *key, const char *val) {
-    scpi_out_str(out, "\"");
-    scpi_out_str(out, key);
-    scpi_out_str(out, "\":\"");
-    scpi_out_str(out, val);
-    scpi_out_str(out, "\"");
-}
-
-static void key_int(scpi_out_t *out, const char *key, long val) {
-    scpi_out_str(out, "\"");
-    scpi_out_str(out, key);
-    scpi_out_str(out, "\":");
-    scpi_out_int(out, val);
-}
-
-void oscfmt_head(scpi_out_t *out, const struct oscfmt_head *h) {
-    scpi_out_str(out, "{\"TIMEBASE\":{");
-    key_str(out, "SCALE", h->timebase);
-    scpi_out_str(out, ",");
-    key_int(out, "HOFFSET", h->hoffset);
-    scpi_out_str(out, "},\"SAMPLE\":{\"FULLSCREEN\":600,\"SLOWMOVE\":-1,\"DATALEN\":600,\"SAMPLERATE\":\"");
-    oscfmt_rate(out, h->rate_hz);
-    scpi_out_str(out, "\",\"TYPE\":\"SAMPle\",\"DEPMEM\":\"8K\"},\"CHANNEL\":[");
-    for (int i = 0; i < 2; i++) {
-        const struct oscfmt_chan *c = &h->ch[i];
-        scpi_out_str(out, i ? ",{" : "{");
-        key_str(out, "NAME", i ? "CH2" : "CH1");
-        scpi_out_str(out, ",");
-        key_str(out, "DISPLAY", c->on ? "ON" : "OFF");
-        scpi_out_str(out, ",\"COUPLING\":\"DC\",");
-        key_str(out, "PROBE", c->probe == 1000 ? "1000X" : c->probe == 100 ? "100X" : c->probe == 10 ? "10X" : "1X");
-        scpi_out_str(out, ",");
-        key_str(out, "SCALE", c->scale);
-        scpi_out_str(out, ",");
-        key_int(out, "OFFSET", c->offset);
-        scpi_out_str(out, ",\"FREQUENCE\":0.00000}");
-    }
-    scpi_out_str(out, "],\"DATATYPE\":\"SCREEN\",");
-    key_str(out, "RUNSTATUS", h->run);
-    scpi_out_str(out, ",");
-    key_str(out, "IDN", h->idn);
-    scpi_out_str(out, ",");
-    key_str(out, "MODEL", h->model);
-    scpi_out_str(out, ",\"Trig\":{\"Mode\":\"SINGle\",\"Type\":\"Edge\",\"Items\":{\"Channel\":\"");
-    scpi_out_str(out, h->trig_source == 2 ? "CH2" : "CH1");
-    scpi_out_str(out, "\",\"Level\":\"");
-    oscfmt_level(out, h->trig_uv);
-    scpi_out_str(out, "\",\"Edge\":\"");
-    scpi_out_str(out, h->trig_falling ? "FALL" : "RISe");
-    scpi_out_str(out, "\",\"Coupling\":\"");
-    scpi_out_str(out, h->trig_ac ? "AC" : "DC");
-    scpi_out_str(out, "\",\"Sweep\":\"");
-    scpi_out_str(out, h->sweep);
-    scpi_out_str(out, "\"}}}");
 }
 
 // Stock formats its screen text (4 significant digits, e.g. "999.4Hz") and converts that back (0802E608)
@@ -203,6 +100,21 @@ bool oscfmt_freq_unsure(const struct scope_meas *m) {
     double hz = counter_hz(m);
     if (m->scr_hz > 0 && hz > 0) return !agrees(hz, m->scr_hz);
     return hz > 0 && m->ctr_reads && (unsigned)m->ctr_group * 2U <= m->ctr_reads;
+}
+
+// The hardware counter alone (MEAS:FCNT?): no screen fallback, so a script sees what the counter says and how sure it is
+bool oscfmt_counter(const struct scope_meas *m, double *hz, const char **quality, unsigned *group) {
+    double f = counter_hz(m);
+    double top = m->rate_hz / 3 > FREQ_MAX ? m->rate_hz / 3 : FREQ_MAX;
+    if (!(f > 2.0 && f <= top)) return false;
+    *hz = f;
+    *group = m->ctr_group;
+    if (!m->ctr_reads) *quality = "UNVERIFIED";                                 // one read, nothing to compare
+    else if (m->scr_hz > 0 && !agrees(f, m->scr_hz)) *quality = "UNCERTAIN";   // the screen's period says otherwise
+    else if (m->ctr_group == m->ctr_reads) *quality = "CLEAN";                  // every read agreed
+    else if ((unsigned)m->ctr_group * 2U > m->ctr_reads) *quality = "FILTERED";  // a majority agreed
+    else *quality = "UNCERTAIN";
+    return true;
 }
 
 bool oscfmt_measure_value(enum oscfmt_item item, const struct scope_meas *m, double *v, char *flag) {

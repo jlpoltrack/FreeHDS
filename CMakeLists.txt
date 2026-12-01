@@ -26,21 +26,20 @@ while(CMSIS_FILES)
   endif()
 endwhile()
 
-# The firmware's sources, shared by the main image (app, layout V2) and the migration image (migrate: the same code
-# linked at the V1 address, docs/plan-layout.md 3.1). Host-tested ones: see tests/CMakeLists.txt.
+# The main image's sources. Host-tested ones: see tests/CMakeLists.txt.
 set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/lcd_stream.c src/ui_time.c src/keys.c
-  src/meter.c src/scope.c src/gen.c src/scope_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/handoff.c
-  src/powermgr.c src/settings.c src/settings_record.c src/settings_level.c src/flash.c
+  src/meter.c src/scope.c src/scope_meas.c src/gen.c src/scope_ui.c src/selfcal_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/handoff.c
+  src/powermgr.c src/power_scpi.c src/settings.c src/settings_record.c src/settings_level.c src/flash.c
   src/flash_policy.c src/slots.c src/loader_update.c src/loader_mgr.c
   src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c src/uart_baud.c src/uart_rx.c src/uart_dma.c src/uart_flow.c
-  src/dataflash.c src/dataflash_policy.c src/settings_import.c src/dflash_report.c src/dflash_etest.c  # the data flash's settings ring
+  src/dataflash.c src/dataflash_policy.c src/dflash_report.c src/dflash_etest.c  # the data flash's settings ring
   src/zoyi_scpi.c src/wav_calc.c src/shots.c src/shots_scpi.c src/scrpng.c src/png_enc.c  # the Save key's screenshots (PNG) in the data flash
   src/spi_hw.c  # SPI0 and its pins
   src/uart_link.c  # USART0's interrupt and pins
   src/textwin.c src/fastmem.c src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/cal.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c
   src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
   src/ui/scope_screen.c src/ui/meter_screen.c src/ui/gen_screen.c  # UI toolkit, host-tested
-  src/meterfmt.c src/meter_scpi.c src/meter_ui.c src/tc.c src/tcmeter.c
+  src/meterfmt.c src/meter_scpi.c src/gen_scpi.c src/fault.c src/res.c src/meter_ui.c src/tc.c src/tcmeter.c
   src/deepread.c src/decode_scpi.c src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c)
 # U15 command 05 (AC V as frequency) and PB0 as the charger input, both checked on the scope 2026-11-30
 # (docs/re/hds2102s-custom-firmware.md, bringup-notes.md section 9); OFF compiles them out
@@ -49,15 +48,13 @@ option(METER_NOTES "Show the meter's SETTLING, FAILED and MISMATCH notes (off: n
 option(BATTERY_PB0 "Build with PB0 read as the charger input" ON)
 # SPI0 (data flash) clock divider: 4 = 30 MHz (default), 8 = 15 MHz, the fallback (src/spi_hw.h)
 set(DATAFLASH_SCK_DIV 4 CACHE STRING "SPI0 prescaler of the data flash: 4 (30 MHz) or 8 (15 MHz)")
-# The frame goes to the FPGA by DMA (src/lcd_stream.c, docs/internals.md "Frame path"); OFF sends it by the CPU as before
-option(LCD_DMA "Stream the frame to the FPGA by DMA" ON)
 # Linker scripts are preprocessed with src/layout.h, the one place the flash addresses live
 function(preprocess_ld in out)
   cmake_parse_arguments(P "" "" "DEFS" ${ARGN})
   add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/${out}
     COMMAND ${CMAKE_C_COMPILER} -E -P -x c -DLINKER_SCRIPT ${P_DEFS} -I${CMAKE_SOURCE_DIR}/src
       ${CMAKE_SOURCE_DIR}/ld/${in} -o ${CMAKE_BINARY_DIR}/${out}
-    DEPENDS ${CMAKE_SOURCE_DIR}/ld/${in} ${CMAKE_SOURCE_DIR}/src/layout.h ${CMAKE_SOURCE_DIR}/src/layout_v1.h VERBATIM)
+    DEPENDS ${CMAKE_SOURCE_DIR}/ld/${in} ${CMAKE_SOURCE_DIR}/src/layout.h VERBATIM)
   add_custom_target(${out}_target DEPENDS ${CMAKE_BINARY_DIR}/${out})
 endfunction()
 
@@ -92,7 +89,7 @@ add_custom_command(TARGET stage0 POST_BUILD
 function(add_loader name slot)
   preprocess_ld(loader.ld.in ${name}.ld DEFS -DLOADER_SLOT=${slot})
   add_executable(${name} src/loader/loader.c src/loader/update.c src/line_rx.c src/uart_baud.c src/uart_rx.c src/uart_dma.c src/loader/log_stub.c src/startup.c src/board.c
-    src/hw.c src/keys.c src/usb.c src/scpi.c src/flash.c src/flash_policy.c src/crc32.c src/handoff.c src/lcd.c
+    src/hw.c src/keys.c src/usb.c src/scpi.c src/flash.c src/flash_policy.c src/crc32.c src/handoff.c src/lcd.c src/lcd_stream.c
     src/fpga.c src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/loader_screen.c)
   add_dependencies(${name} ${name}.ld_target)
   target_include_directories(${name} PRIVATE src)
@@ -116,7 +113,7 @@ add_custom_command(OUTPUT loader_blobs.c
 add_custom_target(loader_blobs DEPENDS ${CMAKE_BINARY_DIR}/loader_blobs.c)
 set_source_files_properties(${CMAKE_BINARY_DIR}/loader_blobs.c PROPERTIES GENERATED TRUE)
 
-# One image from APP_SOURCES: NAME (app or migrate), its linker script and what is defined for it
+# One image from APP_SOURCES: NAME, its linker script and what is defined for it
 function(add_app name)
   cmake_parse_arguments(A "COMPOSITE" "" "EXTRA_SOURCES;DEFS" ${ARGN})
   set(sources ${APP_SOURCES})
@@ -130,14 +127,10 @@ function(add_app name)
   if(BOOT_MODE)  # the first screen: MODE_SCOPE (default), MODE_METER or MODE_GEN
     target_compile_definitions(${name} PRIVATE BOOT_MODE=${BOOT_MODE})
   endif()
-  if(LCD_DMA)
-    target_compile_definitions(${name} PRIVATE LCD_DMA)
-  endif()
   if(A_COMPOSITE)
     target_compile_definitions(${name} PRIVATE USB_COMPOSITE)
   endif()
   target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=16)  # 12 on the loaders (their code is unchanged)
-  target_compile_definitions(${name} PRIVATE GFX_FAST)  # ui/gfx.c's run-based text and its timing hook; the loaders keep the old code
   if(NOT DATAFLASH_SCK_DIV EQUAL 4)
     target_compile_definitions(${name} PRIVATE SPI_HW_PRESCALER=${DATAFLASH_SCK_DIV}U)
   endif()
@@ -150,11 +143,7 @@ function(add_app name)
   if(NOT BATTERY_PB0)
     target_compile_definitions(${name} PRIVATE BATTERY_PB0_ENABLE=0)
   endif()
-  set(defs "")
-  if("MIGRATE_FROM_V1" IN_LIST A_DEFS)
-    set(defs DEFS -DMIGRATE_FROM_V1)
-  endif()
-  preprocess_ld(app.ld.in ${name}.ld ${defs})
+  preprocess_ld(app.ld.in ${name}.ld)
   add_dependencies(${name} ${name}.ld_target)
   target_include_directories(${name} PRIVATE src)
   target_compile_options(${name} PRIVATE -fstack-usage)  # .su files beside the objects, for the stack check
@@ -180,25 +169,8 @@ set_source_files_properties(src/fastmem.c PROPERTIES COMPILE_OPTIONS "-O3;-ffree
 
 add_app(app COMPOSITE)
 
-# The migration image M (docs/plan-layout.md 3.1, docs/install-recovery.md section 7): the same firmware linked at the
-# V1 main image address, so an old loader installs it; it writes the V2 loader slots, may rewrite stage 0 on command
-# and imports the V1 settings pages. The stage 0 blobs come from tools/mkstage0.py (the new page, the known old ones).
-add_custom_command(OUTPUT stage0_blobs.c
-  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkstage0.py stage0.bin ${CMAKE_SOURCE_DIR}/tools/stage0_old
-    stage0_blobs.c
-  DEPENDS stage0 ${CMAKE_SOURCE_DIR}/tools/mkstage0.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
-set_source_files_properties(${CMAKE_BINARY_DIR}/stage0_blobs.c PROPERTIES GENERATED TRUE)
-add_app(migrate DEFS MIGRATE_FROM_V1 SETTINGS_IMPORT_V1
-  EXTRA_SOURCES src/migrate/migrate.c src/migrate/stage0_update.c src/migrate/bench.c src/slots_v1.c
-    ${CMAKE_BINARY_DIR}/stage0_blobs.c)
-
 add_custom_command(OUTPUT install.bin
   COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkinstall.py stage0.bin loader_a.bin loader_b.bin app.bin
     install.bin
   DEPENDS stage0 loader_a loader_b app ${CMAKE_SOURCE_DIR}/tools/mkinstall.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
 add_custom_target(install_image ALL DEPENDS install.bin)
-add_custom_command(OUTPUT migrate_check.stamp
-  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkmigrate.py migrate.bin stage0.bin loader_a.bin
-  COMMAND ${CMAKE_COMMAND} -E touch migrate_check.stamp
-  DEPENDS migrate stage0 loader_a ${CMAKE_SOURCE_DIR}/tools/mkmigrate.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
-add_custom_target(migrate_image ALL DEPENDS migrate_check.stamp)

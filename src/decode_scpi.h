@@ -1,4 +1,4 @@
-// Our deep-memory and decode commands (not stock's: docs/scpi.md "Serial decode and deep memory"), and the
+// Our decode commands (docs/scpi.md "Serial decode"), and the
 // decode results for the screen. Captures go through deepread.c; decoding is src/decode/.
 #ifndef DECODE_SCPI_H
 #define DECODE_SCPI_H
@@ -24,14 +24,13 @@ struct decode_status {
 #include <stdbool.h>
 
 void decode_scpi_register(void);  // from osc_scpi_register()
-// ALLOWED false: deep_buffer() is lent out, so deep reads, decodes and :DECode:LIST? answer an execution error
+// ALLOWED false: deep_buffer() is lent out, so captures fail (BUSY) and DEC:DATA? answers NAN
 void decode_scpi_gate(bool (*allowed)(void));
 bool decode_scpi_ready(void);  // the record buffer may be used now (zoyi_scpi.c's waveform commands ask the same)
 
 // Captures and decodes with the protocol last chosen (:DECode:PROTocol or a :DECode:<proto>? query).
 // Returns the frame count, or -1 (status says why). Skips while a USB reply is still sent from the buffer.
 int decode_capture(void);
-const struct dec_result *decode_last(void);
 void decode_status(struct decode_status *s);
 
 // The last capture's frames in the screen's columns (0-299 of the applied timebase's window)

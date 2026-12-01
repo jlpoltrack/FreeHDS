@@ -14,6 +14,7 @@ static uint32_t base;
 static uint8_t win[UPDATE_WINDOW];
 static uint8_t chunk[UPDATE_PUT_MAX];
 static bool run_requested;
+static uint32_t lines, lines_seen, line_ms;  // update lines taken; update_poll's view of them and when they last moved
 // The migration image's rehearsal (mailbox MAILBOX_LOADER_DRY): every check runs, nothing is erased or programmed
 static bool dry;
 static uint32_t dry_crc;  // CRC-32 of the bytes "written" so far
@@ -23,6 +24,17 @@ _Static_assert(UPDATE_WINDOW % FLASH_PAGE == 0, "the window holds whole pages");
 _Static_assert(UPDATE_DATA_MAX <= UPDATE_PUT_MAX, "chunk holds either form");
 
 bool update_receiving(void) { return state == RECEIVING; }
+
+static int fail(const char *why);
+
+void update_poll(uint32_t now_ms) {
+    if (lines != lines_seen) {
+        lines_seen = lines;
+        line_ms = now_ms;
+    } else if (state == RECEIVING && now_ms - line_ms >= UPDATE_STALL_MS) {
+        fail("no data for 30 s");
+    }
+}
 bool update_run_requested(void) { return run_requested; }
 void update_set_dry_run(bool on) { dry = on; }
 bool update_dry_run(void) { return dry; }
@@ -147,6 +159,7 @@ static int s_begin(const scpi_req_t *req) {
     crc = c;
     received = base = 0;
     run_requested = false;
+    lines++;
     state = RECEIVING;
     reason = "receiving";
     return SCPI_OK;
@@ -200,6 +213,7 @@ static int store(size_t n) {
 // :LOADer:DATA <offset>,<hex> (USB): in order, at most UPDATE_DATA_MAX bytes a line; any fault ends the job
 static int s_data(const scpi_req_t *req) {
     if (state != RECEIVING) return SCPI_ERR_EXEC;
+    lines++;
     uint32_t off;
     size_t n = decode(req->params, HEX_PLAIN, &off);
     if (n == 0) return fail("bad data line");
@@ -213,6 +227,7 @@ static int s_data(const scpi_req_t *req) {
 // are written (sync), and the reply is the bytes received in order, so the host resends from there.
 static int ack_line(const scpi_req_t *req, enum form form, scpi_out_t *out) {
     if (state != RECEIVING) return SCPI_ERR_EXEC;
+    lines++;
     uint32_t off;
     size_t n = decode(req->params, form, &off);
     if (n && off == received) {
@@ -234,6 +249,7 @@ static int q_put(const scpi_req_t *req, scpi_out_t *out) { return ack_line(req, 
 // back to back, the last one as PUT?. A damaged, repeated or early line is ignored.
 static int s_put(const scpi_req_t *req) {
     if (state != RECEIVING) return SCPI_ERR_EXEC;
+    lines++;
     uint32_t off;
     size_t n = decode(req->params, B64_CRC, &off);
     if (n && off == received && store(n) < 0) return SCPI_ERR_EXEC;

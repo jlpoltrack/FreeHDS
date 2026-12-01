@@ -489,8 +489,6 @@ void meter_resume(void) {
     begin_switch();  // checks the frames and steps the sub-mode back if needed
 }
 
-bool meter_suspended(void) { return suspended; }
-
 // The stored setting (settings.c): a current function is never taken up again, DC V instead (owner, 2026-11-30)
 void meter_set_resume(enum meter_func f) {
     resume_func = f >= METER_FUNC_COUNT ? METER_DCV : resume_of(f);

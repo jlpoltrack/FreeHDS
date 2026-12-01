@@ -1,5 +1,7 @@
 #include "hw.h"
 
+#include "board.h"
+
 #include "uart_baud.h"
 
 void gpio_config(uint32_t port, uint32_t pins, uint32_t mode) {
@@ -8,10 +10,13 @@ void gpio_config(uint32_t port, uint32_t pins, uint32_t mode) {
         if (!(pins & bit)) continue;
         volatile uint32_t *ctl = i < 8U ? &GPIO_CTL0(port) : &GPIO_CTL1(port);
         uint32_t shift = (i & 7U) * 4U;
+        uint32_t m = __get_PRIMASK();  // SysTick's key scan rewrites ports C and E too (review P8)
+        __disable_irq();
         uint32_t v = (*ctl & ~(0xFU << shift)) | ((mode & 0xFU) << shift);
         if (mode == GPIO_IN_PULLUP) GPIO_BOP(port) = bit;  // the pull follows the OCTL bit
         if (mode == GPIO_IN_PULLDOWN) GPIO_BC(port) = bit;
         *ctl = v;
+        __set_PRIMASK(m);
     }
 }
 

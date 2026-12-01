@@ -78,7 +78,7 @@ def main() -> int:
         t = pathlib.Path(tmp)
         for name, text in STUBS.items():
             (t / name).write_text(text)
-        for name in ("scope.c", "scope.h", "cal.c", "cal.h", "timebase.c", "timebase.h", "screenfreq.c", "screenfreq.h", "ilv.c", "ilv.h", "ctrfilter.c", "ctrfilter.h", "hot.h"):
+        for name in ("scope.c", "scope.h", "scope_priv.h", "cal.c", "cal.h", "timebase.c", "timebase.h", "screenfreq.c", "screenfreq.h", "ilv.c", "ilv.h", "ctrfilter.c", "ctrfilter.h", "hot.h"):
             (t / name).write_text((ROOT / "src" / name).read_text())
         (t / "rec.h").write_text("#include <stdint.h>\nextern uint8_t rec_image[];\n")
         exe = t / "host"

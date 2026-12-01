@@ -11,11 +11,10 @@
 #include "handoff.h"
 #include "layout.h"
 #include "loader_mgr.h"
-#ifdef MIGRATE_FROM_V1
-#include "migrate/migrate.h"
-#endif
 #include "fpga.h"
+#include "gd32f303.h"
 #include "gen.h"
+#include "gen_scpi.h"
 #include "hw.h"
 #include "keyev.h"
 #include "keys.h"
@@ -27,6 +26,7 @@
 #include "meter_ui.h"
 #include "modes.h"
 #include "osc_scpi.h"
+#include "power_scpi.h"
 #include "powermgr.h"
 #include "scope.h"
 #include "scope_ui.h"
@@ -45,6 +45,7 @@
 #ifdef USB_COMPOSITE
 #include "usb_comp.h"
 #include "usb_info.h"
+#include "res.h"
 #endif
 
 #ifndef BOOT_MODE  // the first screen without stored settings; with them, the one last shown (as stock)
@@ -81,14 +82,14 @@ struct status {
     uint32_t frames;           // +0x60: LCD frames sent
     uint32_t trace_addr;       // +0x64: scope.c's write trace, (reg << 16) | value per word
     uint32_t trace_count;      // +0x68: words in it
-    uint32_t readouts;         // +0x6C: screen readouts (:DATa:WAVe:SCReen:CHn?) done
+    uint32_t readouts;         // +0x6C: screen readouts (:DEBug:WAVe:SCReen<n>?) done
     uint32_t readout_timeouts;  // +0x70: of those requested, given up waiting for reg 0x3B
     uint32_t readout_wait_ms;   // +0x74: the last one's wait for 0x3B
     uint32_t trigger;           // +0x78: source (1, 2) | falling << 8 | sweep << 16 (0 auto, 1 normal, 2 single)
     int32_t trigger_mv;         // +0x7C: level of the source channel
     uint32_t channels;          // +0x80: bit 0 CH1 on, bit 1 CH2 on | CH2 range << 8
     uint32_t run_led;           // +0x84: 1 while PB9 is driven low (light on, running)
-    uint32_t flush_us;          // +0x88: the last frame's transfer to the FPGA, microseconds (DMA: as the loop's poll saw it; 0 without LCD_DMA)
+    uint32_t flush_us;          // +0x88: the last frame's transfer to the FPGA, microseconds (DMA: as the loop's poll saw it)
     uint32_t ui_state;          // +0x8C: image 3: menu depth | editing << 7 | selected item id << 16; 0 closed
     int32_t battery_raw;        // +0x90: averaged PC5 counts, -1 unknown
     int32_t battery_mv;         // +0x94: cell voltage (raised ~0.1 V while charging), -1 unknown
@@ -166,12 +167,14 @@ static void scope_log(void) {
 
 static bool loader_requested, uart_loader_requested;
 
-// Into a loader (or the migration image's rehearsal in slot A') through a jump: every output off first, since the
-// loader drives nothing, and the self calibration's settings and trims back
+// Into a loader through a jump: every output and DMA off first, since the loader drives nothing, and the self
+// calibration's settings and trims back
 static __attribute__((noreturn)) void leave_for_loader(uint32_t base, uint32_t mailbox) {
     selfcal_cancel();
     if (gen_is_on()) gen_output(false);  // the loader drives nothing: leave the output off
     scope_relay_release();               // nor the relay pulse (400 ms at most) held on
+    lcd_flush_wait();                    // DMA0 channel 0
+    DMA_CHCTL(DMA0, 4) = 0;  // USART0's receive ring is the loader's RAM until it starts its own (review P1)
     handoff_jump(base, mailbox);
 }
 
@@ -188,18 +191,17 @@ static const scpi_cmd_t loader_cmd[] = {{":SYSTem:LOADer", s_loader, NULL, NULL}
 // Every command set in every mode, as stock's table; meter changes are refused off the meter screen (meter.c)
 static void usb_start(void) {
     scpi_init(usb_serial(), VERSION);
-    zoyi_scpi_register(VERSION, &status.inject_key);  // OpenOSC's desktop commands first: where a header is the same, theirs wins
-    modes_scpi_register();  // :MODe, :RUNNing, :CHANnel
-    osc_scpi_register(VERSION);
-    meter_scpi_register();
-    debug_scpi_register(&status, sizeof status, &status.inject_key);  // :KEY, :DEBug:*
+    meter_scpi_register();  // first, as OpenOSC's DMM profile: AUTO is the meter's (AUToscale matches it as a prefix)
+    zoyi_scpi_register(VERSION, &status.inject_key);
+    gen_scpi_register();    // SOURce:*, OUTPut
+    modes_scpi_register();  // the decode gate
+    osc_scpi_register();
+    debug_scpi_register(&status, sizeof status, &status.inject_key);  // :KEY, :DEBug:*, DISP:DATA?
+    power_scpi_register();  // SYST:POW:TIM, SYST:DISP:TIM, SYST:DISP:DIM
     selfcal_scpi_register();  // :SYSTem:TRIM:*
     shots_scpi_register();    // :SAVe:SHOT:*
     SCPI_REGISTER(loader_cmd);
     loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
-#ifdef MIGRATE_FROM_V1
-    migrate_register(leave_for_loader);  // :SYSTem:MIGRate*, :DEBug:BENCH?
-#endif
 #ifdef USB_COMPOSITE  // the drive and the serial port: usb_comp.c, docs/internals.md "Composite USB"
     usb_info_init(VERSION);
     _Static_assert(FLASH_END + 12288U == 0x08080000U, "CAL.BIN is the per-unit pages up to the end of flash");
@@ -268,6 +270,8 @@ static void log_reset_cause(void) {
 int main(void) {
     board_power_hold();
     board_watchdog_feed();
+    loader_mgr_mailbox(MAILBOX[0], MAILBOX[1]);  // which slot's loader started us (V11 on; review C9)
+    MAILBOX[0] = MAILBOX[1] = 0;
     uart_link_init();  // early: the bridge sleeps while the scope's TX line is low
     keys_init();
     board_tick_start();
@@ -307,11 +311,9 @@ int main(void) {
     for (;;) {
         board_watchdog_feed();
         lcd_poll();  // ends a frame's DMA transfer as soon as it is done
-        // One of the two links at a time owns the record buffer: a USART0 reply holds USB off (a screenshot over
-        // BLE takes 20 s), and a line from USART0 waits for the USB reply in progress.
-        if (!uart_scpi_busy() && !shots_busy()) usb_poll();  // a save works in the record buffer: no command meanwhile
+        if (res_usb_may_read()) usb_poll();  // one link at a time owns the record buffer (res.c)
         uart_link_poll();  // what the DMA has received from the bridge
-        uart_scpi_poll(!usb_tx_busy() && !shots_busy());
+        uart_scpi_poll(res_uart_may_read());
         if (uart_scpi_take_loader_request()) {  // over USART0 (BLE): the loader listens there too
             if (loader_mgr_ready()) uart_loader_requested = true;
             else log_printf("no loader installed: :SYSTem:LOADer ignored");
@@ -345,9 +347,8 @@ int main(void) {
         char shot_msg[24];
         if (shots_take_message(shot_msg, sizeof shot_msg)) modes_toast(shot_msg, now);
 
-        // Shown screen, on change, <= 10 Hz; not under the power box, a screenshot, a save or a USART0 reply (a
-        // frame would gap the bytes the bridge waits for)
-        if (!power_ui_shown() && !debug_screen_busy() && !uart_scpi_busy() && !shots_busy() && modes_draw(now)) status.frames++;
+        // Shown screen, on change, <= 10 Hz, when nothing holds it (res.c)
+        if (res_may_draw() && modes_draw(now)) status.frames++;
         enum app_mode m = modes_current();
         if (status.mode != m) {  // by key or :MODe
             status.mode = m;
@@ -381,18 +382,11 @@ int main(void) {
         else if (pe == PM_AUTO_OFF) power_off("auto off", "Powering off");
         else if (pe == PM_BATTERY_OFF) power_off("battery low", "Battery low");
 
-        // A flash write stalls the CPU (an erase up to 800 ms): not while a key is down, a reply goes out
-        // or the power box is up
-        bool quiet = code == KEYS_IDLE && !key && !usb_tx_busy() && !uart_scpi_busy() && !power_ui_shown() && !loader_requested &&
-                     !uart_loader_requested && !selfcal_active() &&  // its temporary settings are never stored
-                     !shots_active();  // the data flash is busy with a save or an erase
+        // A flash write stalls the CPU (an erase up to 800 ms): not while a key is down or a loader is asked for
+        bool quiet = code == KEYS_IDLE && !key && !loader_requested && !uart_loader_requested && res_flash_may_write();
         settings_poll(now, quiet);
         dflash_etest_poll();  // :DEBug:DFLASH:ETEST: a polled erase soak, a small step a pass
-#ifdef MIGRATE_FROM_V1
-        migrate_poll(now, quiet, battery_mv(), usb_configured());  // the V2 loader slots, once the settings are safe
-#else
         loader_mgr_poll(now, quiet, battery_mv(), usb_configured());  // keeps the loader slots current
-#endif
         board_idle();  // USB, USART0 and the 1 ms tick wake it
     }
 }

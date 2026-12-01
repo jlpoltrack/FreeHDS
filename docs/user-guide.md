@@ -27,14 +27,14 @@ keys do nothing there). The tables below say the same in words. The diagrams are
 
 ## Modes
 
-The Mode key steps scope, meter, generator and back to the scope; `:MODe OSC|DMM|AG` picks one. The scope boots into
+The Mode key steps scope, meter, generator and back to the scope; `SYST:MODE SCOP|DMM|GEN` picks one. The scope boots into
 the screen last shown (stored settings, below), the scope without them. The Play/Pause light is lit only while the
 scope runs on its screen. What each switch does to the hardware, compared with stock, is in
 [internals.md](internals.md#mode-switching-versus-stock).
 
 Every SCPI command answers in every mode, with two limits: meter changes (function, range, autorange) are refused off
 the meter screen, so a current path is never selected without its red band showing, and deep reads and decodes are
-refused off the scope screen (the meter's trend borrows their record buffer). `:RUNNing RUN|STOP` off the scope sets
+refused off the scope screen (the meter's trend borrows their record buffer). `RUN` or `STOP` off the scope sets
 the state the scope returns to.
 
 ## Scope screen
@@ -49,16 +49,16 @@ the state the scope returns to.
   `----` when the FPGA has no value, `>`/`<` when clipped at the screen's edge, `~` before Freq and Period when the value is uncertain (the counter and the screen's own period disagree, or the counter's reads had no majority: the digits are still four, but the last ones may be wrong; the SCPI replies carry no mark). Default: Freq, Pk-pk, Max, Min of CH1.
 - Footer: CH1 and CH2 readouts (V/div, coupling, probe; `OFF`), the trigger sweep, `EMU` when the timebase's values
   come from the emulator only, `CAL` when the calibration record looked wrong.
-- V/div (Channel menu, F1 Up/Down, `:CHn:SCALe`): stock's ten ranges, 10, 20, 50, 100, 200, 500 mV, 1, 2, 5 and 10 V
+- V/div (Channel menu, F1 Up/Down, `CHAN<n>:SCAL`): stock's ten ranges, 10, 20, 50, 100, 200, 500 mV, 1, 2, 5 and 10 V
   per division at the BNC, for both channels. Crossing between 200 mV and 500 mV switches the input attenuator relay (a click, about
   0.1 s; the key press waits for it); every other step is electronic.
-- Probe (Channel menu, `:CHn:PROBe`): 1X, 10X, 100X or 1000X, software only (stock has the first three); **10X on both channels at a fresh start and after Restore defaults** (before 2026-11-30: 1X), and the choice is kept with the other settings. The ranges stay 10 mV-10 V at the
+- Probe (Channel menu, `CHAN<n>:PROB`): 1X, 10X, 100X or 1000X, software only (stock has the first three); **10X on both channels at a fresh start and after Restore defaults** (before 2026-11-30: 1X), and the choice is kept with the other settings. The ranges stay 10 mV-10 V at the
   BNC; everything shown or replied for that channel is at the probe tip (V/div, soft keys, menus, measurements, trigger
-  level, `:CHn:SCALe`, cursors), so 10X reads 100 mV to 100 V per division, 100X 1 V to 1 kV and 1000X 10 V to 10 kV (the screen writes `10kV`, `2.5kV`; SCPI stays in volts). The trigger level reaches 4 divisions, 40 kV at 10 kV/div; the saved level is kept in counts, so it holds at any probe. Changing the probe
+  level, `CHAN<n>:SCAL`, cursors), so 10X reads 100 mV to 100 V per division, 100X 1 V to 1 kV and 1000X 10 V to 10 kV (the screen writes `10kV`, `2.5kV`; SCPI stays in volts). The trigger level reaches 4 divisions, 40 kV at 10 kV/div; the saved level is kept in counts, so it holds at any probe. Changing the probe
   keeps the trigger's counts, so its level reads 10 times higher at 10X.
-- Vertical position (Channel menu, `:CHn:OFFSet`): +-4 div, 0.04 div per step; the ground marker follows and a trigger
+- Vertical position (Channel menu, `CHAN<n>:OFFS`, in volts): +-4 div, 0.04 div per step; the ground marker follows and a trigger
   level pushed past +-4 div is pulled back. Only while running (stopped, the stored record would not move with it).
-- Horizontal position (Timebase > Position, `:HORizontal:OFFSet`, Left/Right in F2 and F3 mode): the trigger point
+- Horizontal position (Timebase > Position, `TIM:OFFS` in seconds, Left/Right in F2 and F3 mode): the trigger point
   moves left (positive) or right of the centre, 0.04 div per column, 25 columns a division. Limits: half a record right
   of the centre (-8 div at 1 ms) to 5 M samples of delay left of it; past one the value is clamped. Running, only the
   trigger point moves; stopped, Left/Right pan the stored record (100 ns/div and slower). At 5-50 ns/div, after a
@@ -68,7 +68,7 @@ the state the scope returns to.
   ([horizontal-position.md](re/horizontal-position.md), "Checks on the scope").
 - Cursors (Analyze > Cursors): two time cursors and two voltage cursors in pink over the grid; the selected line(s)
   solid, the others dotted. A box at the top left shows dT, 1/dT, V1, V2 and dV for the Measure menu's source channel.
-- Rise and fall time (Measure menu, `:MEASurement:CHn:RTime?`/`FTime?`): 10-90 %, within +0.3 to +1.3 % of ramps with
+- Rise and fall time (Measure menu, `:MEASure:CHANnel<n>:RTIMe?`/`FTIMe?`): 10-90 %, within +0.3 to +1.3 % of ramps with
   known slopes from 2 us to 10 ms/div; `?` when the edges are faster than a sample (a square at 1 ms/div).
 - Timebases: stock's 35 steps, 5 ns to 1000 s per division. Only 5 us, 20 us and 1 ms matched stock on the scope
   itself; the footer shows `EMU` on the others (internals: [Timebases](internals.md#timebases)).
@@ -145,7 +145,7 @@ back and the toast says so. AUTO, Back or Mode cancels and restores V/div, timeb
 edge and CH2 on/off are never touched, and it takes at most one attenuator relay change per channel and round. The algorithm:
 [internals.md](internals.md#auto-setup).
 
-The generator output is not on AUTO: use the generator screen (F4, Play/Pause, Auto), `:CHANnel`, Settings >
+The generator output is not on AUTO: use the generator screen (F4, Play/Pause, Auto), `OUTPut`, Settings >
 Generator, or hold Play/Pause on the scope.
 
 ## Settings and menus
@@ -225,7 +225,7 @@ after each step, and a screen or power change, or the loader, cancels it the sam
 
 Status bar with `GEN`, `ON`/`OFF`, shape and frequency; a preview of two periods on a +-5 V scale with the levels and
 the period; rows Shape, Frequency, Amplitude, Offset, Duty (pulse) or Symmetry (ramp), Output; card keys. Changes apply
-as they are made. Changing the shape leaves the output as it is, unlike `:FUNCtion`, which switches it on as stock.
+as they are made. Changing the shape leaves the output as it is, here, in Settings > Generator and with `SOUR:FUNC` (stock's `:FUNCtion` and its menu switched it on).
 
 | Key (generator) | Does |
 |---|---|
@@ -241,7 +241,7 @@ as they are made. Changing the shape leaves the output as it is, unlike `:FUNCti
 
 Not in stock. System > Decode chooses the protocol (Off, UART, I2C, SPI), its source channel (UART data, I2C SDA or SPI
 clock; the other line on the other channel) and the UART baud (Auto or 1200-921600), the same settings as the
-`:DECode` commands. While a protocol is on, the scope screen decodes the record every 500 ms (each read stops the
+`DEC:*` commands (OpenOSC's names; `DEC:DATA?` gives the last decode as CSV). While a protocol is on, the scope screen decodes the record every 500 ms (each read stops the
 acquisition briefly) and shows a strip above the soft keys: a tag with the protocol and baud, or why nothing decoded,
 then a box per frame with the value in hex (I2C addresses with `R`/`W`), red on a framing or parity error. Stopped,
 each box sits under its frame. Running, the frames are listed in order from the left instead, because the capture is
@@ -303,7 +303,7 @@ within 3 display counts of its first value for 1 s is held (the display stays on
 a beep is a guess until checked on the scope). A later reading replaces it only if it is more than 10 counts away and steady for a second; OL
 and readings within 10 counts of zero are never taken, so lifting the leads leaves the last reading on the screen. Counts are the display's, so the
 bands follow the range (10 counts is 10 mV on the 2 V range, 1 ohm at 986 ohm). Min, Max, Avg and n then cover the readings held, not the live ones (Back clears them).
-Play (tap) lets go of the held reading and waits for the next; Trig/Δ held again ends auto hold. REL applies to the held reading, a manual hold (`:DMM:HOLD ON`) overrides it,
+Play (tap) lets go of the held reading and waits for the next; Trig/Δ held again ends auto hold. REL applies to the held reading, a manual hold (`SYST:DMM:HOLD 1`) overrides it,
 and it stays on over a change of function, so a row of parts can be measured one after another. It also works in thermocouple mode (high resolution
 moves slowly, so it holds when the temperature does not). It is not kept over power-off.
 
@@ -349,12 +349,12 @@ at room temperature, then send `:DEBug:TEMP:OFFSet <degC>` so that `:DEBug:TEMP?
 offset is the difference, e.g. `-22.1`); it is kept over power-off and Restore defaults. The sensor tracks the board's
 warming but not the jacks' own temperature, so a reading is best with the scope settled. For a
 quick check with no offset, press Left to use a **fixed junction** instead (25.0 °C by default; Up and Down set it,
-or `:DMM:TEMPerature:CJ:FIXed`) and enter the room temperature at the jacks.
+or `SYST:DMM:TEMP:CJUN <degC>`) and enter the room temperature at the jacks.
 
 The screen: the reading in °C with 0.1 resolution, the type, the cold junction and its source under it, and the
 usual Min, Max, Avg and count (in °C), trend graph, hold and relative. The meter chip converts about twice a second
 and repeats each result in its 30 frames a second, so the normal view takes **the mean of the last two conversions and
-shows a new value (and a statistics point) once a second**; `:DMM:MEAS?` follows it. `OL` with `OVER RANGE` means the
+shows a new value (and a statistics point) once a second**; `MEAS?` follows it. `OL` with `OVER RANGE` means the
 meter input is over range (4.1 V from the cell wires gave it), **not an open thermocouple: an open input reads about
 0.1 mV, a temperature near the cold junction's, and cannot be told from a real reading** (OpenOSC found the same on
 its meter). A thermocouple that reads the junction temperature after warming it is probably not connected. `LIMIT` is a
@@ -362,12 +362,12 @@ voltage beyond the type's range; `NO CJ` no believable sensor reading (or a junc
 large offset on a hot sensor); `NOT 200mV` a frame not on the 200 mV scale. No range keys: the range is held. A change
 of type, source, view or unit ends relative and the statistics.
 
-**°C or °F** (Right, `:DMM:TEMPerature:UNIT C|F`, kept over power-off): the reading, Min/Max/Avg, the trend, the fixed
-junction and its Up/Down step, `:DMM:MEAS?` and the SCPI junction commands are all in the unit chosen; high resolution
+**°C or °F** (Right, `SYST:DMM:TEMP:UNIT C|F`, kept over power-off): the reading, Min/Max/Avg, the trend, the fixed
+junction and its Up/Down step are all in the unit chosen (SCPI readings stay in degC, as OpenOSC); high resolution
 still shows 0.01. A relative delta (REL) is the temperature change in that unit, so 1 °C of change reads 1.8 °F, with no
 32 °F offset. The offset of the MCU sensor and `:DEBug:TEMP?` stay in °C.
 
-**High resolution** (Measure key, `:DMM:TEMPerature:RESolution HIGH`): shows 0.01 °C, to watch changes rather than for
+**High resolution** (Measure key, `SYST:DMM:TEMP:RES HIGH`): shows 0.01 °C, to watch changes rather than for
 absolute accuracy. The extra digit comes from averaging: the voltage is smoothed with a first-order filter of
 **3 s time constant** (a step reaches 63 % in 3 s and 95 % in 9 s; a jump over 0.25 mV, about 6 °C, restarts it at
 the new value, as does a pause over 6 s) and the cold junction is **frozen at the (smoothed) value it had when the view
@@ -400,7 +400,7 @@ neither an update over USB or BLE nor a first install by probe resets them. Reco
 
 Save (any screen, any state: menus and prompts too) stores the screen in the scope's data flash: a toast `Saved 3/20`
 (shots kept, of at most 20; the oldest goes when full) or `Save failed`, `Busy`, `No data flash`. It is the whole picture as the
-screen shows it, **the grid and the traces included** (the scope reads it back from the FPGA, as `:DEBug:SCReen?` does), kept as a small PNG
+screen shows it, **the grid and the traces included** (the scope reads it back from the FPGA, as `DISP:DATA? PNG` does), kept as a small PNG
 (2-10 KB, 40 KB at the very worst) with the uptime and the screen's name (OSC, DMM, AG).
 
 The screen freezes for a fraction of a second (about 0.3-0.6 s; keys wait their turn, nothing is lost) while a shot is read back and written; the next slot is
@@ -411,9 +411,10 @@ They are not touched by Restore defaults or an update.
 
 ## Power and battery
 
-Activity is any key and any command line over USB or USART0 (the BLE bridge). **Dim after** (Never, 30 s, 1 min, 5 min)
-lowers the backlight to duty 60; the next key only wakes it (keys sent with `:KEY` act as well). **Auto off** (Never, 10
-min, 30 min, 1 h) powers down like the power key, with the "Powering off" box and the screen lit, but waits while a host has configured USB (a
+**Dim after** (Never, 30 s, 1 min, 5 min; `SYST:DISP:TIM 0|30|60|300`) counts keys only and lowers the backlight to duty 60
+(`SYST:DISP:DIM?` reads 6 %); the next key only wakes it (keys sent with `:KEY` act as well), a command line neither holds
+the dim back nor wakes the screen. **Auto off** (Never, 10 min, 30 min, 1 h; `SYST:POW:TIM 0|10|30|60`, minutes) counts
+keys and command lines over USB or USART0 (the BLE bridge), and powers down like the power key, with the "Powering off" box and the screen lit, but waits while a host has configured USB (a
 session may be logging) or the generator output is on; the full time counts again from then. Both default to Never and
 are stored. At the end of the power key's hold the backlight goes to duty 0 (the value stock writes when its backlight
 timer runs out) before the settings are written, so the screen is dark during the shutdown (OpenOSC #245); auto off and

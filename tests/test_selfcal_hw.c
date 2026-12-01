@@ -33,8 +33,7 @@ uint32_t board_millis(void) {
 }
 void board_watchdog_feed(void) {}
 void log_printf(const char *fmt, ...) { (void)fmt; }
-bool usb_tx_busy(void) { return false; }
-bool uart_scpi_busy(void) { return false; }
+bool res_replying(void) { return false; }
 
 static uint16_t rec16(unsigned off) { return (uint16_t)(rec_image[off] | rec_image[off + 1] << 8); }
 

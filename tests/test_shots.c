@@ -531,7 +531,7 @@ static void scpi_cmds(void) {
     CHECK(!r);
 }
 
-// The live read-back (:DEBug:SCReen?): the settle time, the piece placed after the reserve the caller keeps (usb.c's unsent
+// The live read-back (DISP:DATA?): the settle time, the piece placed after the reserve the caller keeps (usb.c's unsent
 // rest), the same bytes as the writer's, a stop in the middle ends the read-back
 static void scrpng_direct(void) {
     fd_reset();

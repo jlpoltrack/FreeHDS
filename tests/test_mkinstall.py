@@ -80,17 +80,10 @@ class Layout(unittest.TestCase):
             self.assertEqual(a % L.FLASH_PAGE, 0)
         self.assertFalse(hasattr(L, "SETTINGS_BASE"))  # the settings pages are gone from V2
 
-    def test_v1_constants_are_frozen(self):
-        self.assertEqual((L.V1_STAGE0_BASE, L.V1_SLOT_A_BASE, L.V1_SLOT_B_BASE, L.V1_APP_BASE, L.V1_SETTINGS_BASE,
-                          L.V1_COMMIT_PAGE, L.V1_APP_MAX),
-                         (0x0800C800, 0x0800D000, 0x08019000, 0x08025000, 0x0807B800, 0x0807C800, 0x56800))
-        # M, linked at the V1 address, ends below loader slot A' (docs/plan-layout.md 2.1)
-        self.assertEqual(L.SLOT_BASES[0] - L.V1_APP_BASE, 0x3F800)
+    def test_the_main_image_ends_at_slot_a(self):
+        self.assertEqual(L.APP_LINK_BASE, L.APP_BASE)
         self.assertEqual(L.APP_LINK_END, L.SLOT_BASES[0])
-        # the old settings pages lie inside slot B', and the commit page is shared
-        self.assertTrue(L.SLOT_BASES[1] <= L.V1_SETTINGS_BASE < L.SLOT_BASES[1] + L.SLOT_SIZE)
-        self.assertTrue(L.V1_SETTINGS_BASE + 2 * L.FLASH_PAGE <= L.SLOT_BASES[1] + L.SLOT_SIZE)
-        self.assertEqual(L.V1_COMMIT_PAGE, L.COMMIT_PAGE)
+        self.assertFalse(hasattr(L, "V1_APP_BASE"))  # the first layout is gone (tag layout-v1-migration)
 
     def test_stage0_tag(self):
         self.assertEqual(L.stage0_tag(stage0()), L.STAGE0_VERSION)

@@ -50,7 +50,7 @@ static int q_small(const scpi_req_t *req, scpi_out_t *out) {  // like :DEBug:STA
     return SCPI_OK;
 }
 
-static int q_big(const scpi_req_t *req, scpi_out_t *out) {  // like :DEBug:SCReen?'s size class: ext
+static int q_big(const scpi_req_t *req, scpi_out_t *out) {  // like DISP:DATA?'s size class: ext
     (void)req;
     scpi_out_block(out, big, sizeof big);
     return SCPI_OK;

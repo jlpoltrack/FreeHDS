@@ -6,7 +6,7 @@
 #include "uart_scpi.h"
 #include "scpi.h"
 
-#define DIM_DUTY 60U  // stock's backlight formula at level 0; how dim it looks is unchecked
+#define DIM_DUTY PM_DIM_DUTY
 
 static const uint32_t dim_ms[PM_DIM_CHOICES] = {0, 30000U, 60000U, 300000U};
 static const uint32_t off_ms[PM_OFF_CHOICES] = {0, 600000U, 1800000U, 3600000U};
@@ -108,9 +108,9 @@ static enum pm_event battery(uint32_t now, int mv) {
 
 enum pm_event powermgr_poll(uint32_t now, int mv, bool keep_on) {
     uint32_t lines = scpi_lines() + uart_scpi_lines();
-    if (lines != lines_seen) {
+    if (lines != lines_seen) {  // a command line holds auto-off back; the dim counts keys only (owner, 2026-11-30)
         lines_seen = lines;
-        powermgr_activity(now);
+        idle_since = now;
     }
     enum pm_event e = battery(now, mv);
     if (e != PM_NONE) return e;

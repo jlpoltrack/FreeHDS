@@ -64,7 +64,7 @@ host tool; FFT, X-Y and MATH only as MCU-drawn full-screen views, later.
 | Edge trigger only in our code (stock FPGA trigger word) | No Pulse width, Runt, Rise/fall, Video trigger types, no noise-reject row (already removed, stock has none) |
 | Keys: 18 plus power | Key layer built 2026-11-30 (hold, repeat, release); the power-hold progress bar is the shared progress box |
 | Generator through FPGA, 1 Hz-10 MHz, amplitude and offset set | No AWG, Level profiles or DAC-code rows; amplitude and offset rows stay |
-| Meter chip U15: commands step range upward (0x03), no per-key group model | Range Down is "step until the frames show it" (as `:DMM:RANGE` does); current stays a deliberate two-press |
+| Meter chip U15: commands step range upward (0x03), no per-key group model | Range Down is "step until the frames show it" (as `RANG` does); current stays a deliberate two-press |
 | No file system we may use (`1:` is off limits) | No on-device CSV, screenshots, sessions, waveform files, theme JSON, AWG files; use USB/BLE and host tools |
 | RAM about 7.8 KB above the stack reservation | Table views and decode lists must reuse the record buffer |
 
@@ -159,7 +159,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Views | Wave + annotations, Split (wave over table), Decoder only (table with `t,us ID DATA ST`, cov %, event count, age) | Strip of boxes above the soft keys; running: frames listed in order from the left (not aligned to the trace) | Table and detail are MCU text over the opaque plot area; Split likely feasible by moving the channel position to the top half (**guess**) | Adopt a table view first (no alignment needed, works running), then Split | M | P2 |
 | Cards while decoding | F1 Proto, F2 View, F3 Jump (to event on the held record), F4 Scope | The usual scope cards | Yes | Adopt for the decoder screen only | S | P2 |
 | Event detail | MENU on a row shows the event's full detail | None | Yes | Adopt after the table | S | P3 |
-| Export | Save CSV to flash drive | `:DECode:LIST?` over SCPI | No storage | Keep SCPI/host | - | - |
+| Export | Save CSV to flash drive | `DEC:DATA?` (CSV) over SCPI | No storage | Keep SCPI/host | - | - |
 | Status | `cov100% 9ev age3s`, "rate? MENU" hint | Tag `UART 9600` or reason; `EMU`/`CAL` flags | Yes | Adopt coverage and age text in the table header | S | P3 |
 
 ### 6. Meter screen
@@ -171,7 +171,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Reading size | Large (default) unit above digits, 72/80 px when bar and statistics are off; Normal layout available | Big view default (1.5x tall, as wide as fits), trend view on CH1/2 | Yes | Already aligned: same idea as their large layout | - | - |
 | Jack hint | `COM+V`, `COM+mA` beside the reading | Red `CURRENT` band in current; none otherwise | Yes | Adopt a small jack hint (S); keep the band | S | P2 |
 | Range line | `Range 2.5V` (limit in the function's unit), AC frequency, `AUTO`/`MANUAL` | Range at right of function row, `AUTO`/`MANUAL` at left | AC frequency: **unknown** whether U15 frames carry it | Keep; add frequency only if frames provide it | S | P4 |
-| Ranges | Up/Down change manual range; AUTO/RANGE short = manual then next; hold 2 s = autorange | Measure = range step (command 0x03), Auto = autorange | Chip steps upward only; Down = repeated steps (as `:DMM:RANGE` does) | Adopt Up = same as Measure; Down only if the wrap cost is acceptable (up to 5 steps, 500 ms each); keep keys | S | P3 |
+| Ranges | Up/Down change manual range; AUTO/RANGE short = manual then next; hold 2 s = autorange | Measure = range step (command 0x03), Auto = autorange | Chip steps upward only; Down = repeated steps (as `RANG` does) | Adopt Up = same as Measure; Down only if the wrap cost is acceptable (up to 5 steps, 500 ms each); keep keys | S | P3 |
 | Hold | Manual, Delayed (countdown), Stable, Auto (re-arming); settings in panel | Manual only (Play/Pause), freezes trend | MCU-only (statistics exist) | Adopt all four modes with a Hold page in the meter panel (item 8) | M | P2 |
 | REL | REL key toggles | Trig toggles | Yes | Same | - | - |
 | Statistics | MIN/MAX/AVG with units, reset action, accumulates through OL and range changes, Statistics display (large digits + stats) | Min, Max, Avg, n; Back clears min/max/avg and trend | Yes | Keep; add Reset to the meter panel | S | P2 |

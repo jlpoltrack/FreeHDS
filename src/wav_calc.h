@@ -24,7 +24,6 @@ uint8_t wav_byte(int8_t count);  // the byte a client reads for a count
 // the min and the max byte of each bucket; the bytes written: sent, or 2 x sent. REC is the whole record up to its end.
 uint32_t wav_extract(const int8_t *rec, uint8_t *dst, const struct wav_span *s, bool peak);
 // WAV:ENV?: N samples as BUCKETS buckets of min and max (2 x buckets bytes); BUCKETS <= N / 2
-uint32_t wav_envelope(const int8_t *rec, uint8_t *dst, uint32_t n, uint32_t buckets);
 
 // The fifteen readouts of WAV:MEAS?, volts and seconds; NAN where a value is not known. VDIV: volts per division at the
 // probe tip, POS the channel's position in counts, RATE samples a second.

@@ -22,7 +22,6 @@
 #include "scope.h"
 #include "scope_ui.h"
 #include "scpi.h"
-#include "settings_import.h"
 #include "settings_level.h"
 #include "settings_log.h"
 #include "settings_record.h"
@@ -39,23 +38,8 @@ static struct settings defaults, stored, seen;
 static uint32_t changed_at, last_check, retry_at, lines_seen, lines_at;
 static struct busy_wait busy;
 
-#ifdef SETTINGS_IMPORT_V1
-// The migration image only: the V1 internal pages, the settings' home before C1, now a frozen copy. The flash policy
-// has no write range there (they lie inside loader slot B' in layout V2), so this log is read, never written.
-static bool erase(uint32_t addr) {
-    board_watchdog_feed();
-    bool ok = flash_erase_page(addr);
-    board_watchdog_feed();
-    return ok;
-}
-static const struct slog_flash fl_int = {.mem = (const uint8_t *)V1_SETTINGS_BASE, .addr = V1_SETTINGS_BASE,
-                                         .page = FLASH_PAGE, .erase = erase, .program = flash_program};
-#define FL_INT (&fl_int)
-#else
-#define FL_INT NULL  // layout V2: no internal copy
-#endif
-static const struct slog_flash *fl = FL_INT;  // the log in use: the data flash's ring (NULL: nothing is kept)
-static struct settings_store store;
+static const struct slog_flash *fl;  // the data flash's settings ring; NULL without the chip: nothing is kept
+static const char *store_text = "none (data flash unusable, nothing is kept)";
 
 static unsigned probe_idx(unsigned factor) { return factor >= 1000 ? 3 : factor >= 100 ? 2 : factor >= 10 ? 1 : 0; }
 
@@ -219,11 +203,9 @@ static bool save(const struct settings *s, uint32_t now, bool wait) {
         stored = *s;
         return true;
     }
-    bool ring = settings_store_is_ring(store.src);
-    bool erases = !ring && slog_write_erases(fl, sizeof *s);
-    uint32_t c0 = DWT->CYCCNT;  // counts on through the flash stall, unlike the SysTick
+    uint32_t c0 = DWT->CYCCNT;  // counts on through a waited write, unlike the SysTick
     enum slog_result r;
-    if (ring && !wait) r = slog_try_write(fl, VERSION, s, sizeof *s);
+    if (!wait) r = slog_try_write(fl, VERSION, s, sizeof *s);
     else r = slog_write(fl, VERSION, s, sizeof *s) ? SLOG_OK : SLOG_FAILED;
     if (r == SLOG_BUSY) {
         if (busy_wait_ok(&busy, now, BUSY_MAX_MS)) return false;
@@ -231,8 +213,7 @@ static bool save(const struct settings *s, uint32_t now, bool wait) {
     }
     busy_wait_end(&busy);
     uint32_t us = (DWT->CYCCNT - c0) / (rcu_ck_sys() / 1000000U);
-    log_printf("settings: %s %s%s, %lu us", r == SLOG_OK ? "saved to" : "save FAILED to", ring ? "data flash" : "internal",
-               erases ? " (page change)" : "", (unsigned long)us);
+    log_printf("settings: %s data flash, %lu us", r == SLOG_OK ? "saved to" : "save FAILED to", (unsigned long)us);
     if (r == SLOG_OK) stored = *s;
     else retry_at = now + RETRY_MS;
     return true;
@@ -246,9 +227,13 @@ static __attribute__((noinline)) void open_store(void) {
     const struct df_info *di = df_info();
     log_printf("data flash: %s, jedec %02X%02X%02X, status %02X %02X, sck %lu Hz", df_state_name(dfs), di->jedec[0],
                di->jedec[1], di->jedec[2], di->sr1, di->sr2, (unsigned long)spi_hw_hz());
-    settings_pick_store(dfs == DF_READY ? df_ring() : NULL, FL_INT, &store);
-    fl = store.log;
-    log_printf("settings: from the %s", settings_store_text(store.src));
+    if (dfs == DF_READY) {
+        uint8_t rec[SLOG_MAX];
+        uint16_t ver, len;
+        fl = df_ring();
+        store_text = slog_read_newest(fl, &ver, rec, sizeof rec, &len) ? "data flash ring" : "data flash ring (empty)";
+    }
+    log_printf("settings: from the %s", store_text);
 }
 
 static __attribute__((noinline)) enum app_mode load_settings(enum app_mode boot) {
@@ -291,7 +276,7 @@ enum app_mode settings_init(enum app_mode boot) {
 }
 
 void settings_poll(uint32_t now, bool quiet) {
-    if (settings_store_is_ring(store.src)) df_busy();  // sees an erase end at once: DFLASH? shows its time
+    if (fl) df_busy();  // sees an erase end at once: DFLASH? shows its time
     uint32_t lines = scpi_lines() + uart_scpi_lines();
     if (lines != lines_seen) {
         lines_seen = lines;
@@ -331,7 +316,5 @@ void settings_defaults(void) {
 }
 
 size_t settings_dflash_report(char *buf, size_t cap) {
-    return dflash_report(buf, cap, settings_store_text(store.src), FL_INT, spi_hw_hz());
+    return dflash_report(buf, cap, store_text, spi_hw_hz());
 }
-
-bool settings_import_done(void) { return settings_store_import_done(store.src); }

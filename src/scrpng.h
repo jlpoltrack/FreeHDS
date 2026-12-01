@@ -1,4 +1,4 @@
-// The composed screen (the MCU layer and the FPGA's grid and traces, read back through the FPGA as :DEBug:SCReen? does)
+// The composed screen (the MCU layer and the FPGA's grid and traces, read back through the FPGA as DISP:DATA? does)
 // as a PNG, one 6-row block at a time: pixels are mapped to the 16 colours the screen can show (black, white, the UI
 // palette C0-CC and CD, which the FPGA's own layer uses too) and given to png_enc.c. Hardware-free over struct
 // scrpng_hw. It works in the first SCRPNG_BUF_USED bytes of the record buffer, which the caller owns meanwhile.
@@ -18,15 +18,20 @@ struct scrpng_hw {
     void (*end)(void);
 };
 
-#define SCRPNG_SETTLE_MS 100U       // after begin(), as :DEBug:SCReen? waits
+#define SCRPNG_SETTLE_MS 100U       // after begin(), as DISP:DATA? waits
 #define SCRPNG_RESERVE_MAX 192U     // bytes a caller may keep in front of a piece: USB's rest is under 64, USART0's up to 192 (UART_REFILL_AT)
 #define SCRPNG_BUF_USED 3200U       // of the buffer: piece at the start, scratch from 1,536
 _Static_assert(SCRPNG_RESERVE_MAX + PNG_PIECE_MAX <= 1536U, "a piece and its reserve fit before the scratch");
 
 enum scrpng_r { SCRPNG_IDLE, SCRPNG_WAIT, SCRPNG_PIECE, SCRPNG_LAST, SCRPNG_FAIL };
 
+// The same read-back as a 4-bit BMP (DISP:DATA?, OpenOSC's form): 118 bytes of header and palette, then the rows top-down
+#define SCRBMP_HEADER 118U
+#define SCRBMP_BYTES (SCRBMP_HEADER + PNG_W * PNG_H / 2U)  // 38,518
+
 // Starts a read-back into BUF (at least SCRPNG_BUF_USED bytes). PAL13 are regs C0-CC, PAL_CD reg CD (RGB565).
 void scrpng_start(const struct scrpng_hw *hw, uint8_t *buf, const uint16_t *pal13, uint16_t pal_cd, uint32_t now_ms);
+void scrpng_start_bmp(const struct scrpng_hw *hw, uint8_t *buf, const uint16_t *pal13, uint16_t pal_cd, uint32_t now_ms);
 // One step (about one block: 1,920 reads and 6 encoded rows). WAIT: not ready yet. PIECE/LAST: the next bytes of the file are
 // at *PIECE, N long, placed RESERVE bytes into the buffer; LAST ends the read-back (end() called). The piece stays valid
 // until the next step.

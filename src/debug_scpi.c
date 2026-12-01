@@ -6,6 +6,7 @@
 #include "board.h"
 #include "deepread.h"
 #include "dflash_etest.h"
+#include "fault.h"
 #include "fpga.h"
 #include "gen.h"
 #include "ilv.h"
@@ -19,6 +20,7 @@
 #include "settings.h"
 #include "shots.h"
 #include "ui/gfx.h"
+#include "res.h"
 
 // Replies are built in the start of the record buffer; the meter's trend may occupy its end (modes.c).
 #define BUF_CAP DEEP_REPLY_CAP
@@ -102,7 +104,7 @@ static int q_log(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// --- :DEBug:SCReen?: the composed screen as a PNG (scrpng.c), raw: it ends at its IEND chunk ------------------------
+// --- DISP:DATA?: the composed screen as a BMP block or a raw PNG (scrpng.c) ---------------------------------------------
 // FPGA read-back as stock's screenshot (fpga-registers.md): A5 = 1, then per block of 6 rows the pixel address into A1/A2,
 // A0 = 1, wait for A4, 1920 reads of A3, here handed to the PNG writer; one block per USB refill, read in main context.
 // The same read-back serves the Save key (shots.c).
@@ -156,10 +158,15 @@ static size_t screen_more(const uint8_t *rest, size_t rest_n, const uint8_t **ne
     return rest_n + n;
 }
 
+// DISP:DATA? the composed screen as OpenOSC sends it, a 4-bit BMP in a definite block (zoyi_gui); DISP:DATA? PNG the same
+// screen as our PNG (2-10 KB, so cheap over BLE), raw: its length is not known before the end (it ends at IEND)
 static int q_screen(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    if (shots_busy() || scrpng_active()) return SCPI_ERR_EXEC;  // a save or another read-back owns the record buffer
-    scrpng_start(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, GFX_PALETTE_CD, board_millis());
+    static const char *const formats[] = {"BMP", "PNG", NULL};
+    int f = req->params[0] ? scpi_param_choice(req->params, formats) : 0;
+    if (f < 0) return SCPI_ERR_ILLEGAL_VALUE;
+    if (!res_readback_may_start()) return SCPI_ERR_EXEC;  // a save or another read-back owns the record buffer
+    if (f == 0) scrpng_start_bmp(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, GFX_PALETTE_CD, board_millis());
+    else scrpng_start(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, GFX_PALETTE_CD, board_millis());
     uint8_t *p;
     size_t n;
     enum scrpng_r r;
@@ -168,12 +175,18 @@ static int q_screen(const scpi_req_t *req, scpi_out_t *out) {
         scrpng_stop();
         return SCPI_ERR_EXEC;
     }
-    out->raw = true;
+    if (f == 0) {
+        scpi_out_str(out, "#5");  // 38518: five digits
+        scpi_out_int(out, (long)SCRBMP_BYTES);
+    } else {
+        out->raw = true;
+    }
     out->ext = p;
     out->ext_len = n;
     if (r == SCRPNG_PIECE) out->more = screen_more;
     return SCPI_OK;
 }
+_Static_assert(SCRBMP_BYTES >= 10000U && SCRBMP_BYTES < 100000U, "the block's length has five digits");
 
 // --- :DEBug:FPGA <reg>,<value> and :DEBug:FPGA? <reg> --------------------------------------------------------
 // Reads any register. Writes refuse those that can hurt the unit or upset our own state:
@@ -317,12 +330,20 @@ static int q_etest(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// :DEBug:FAULT: an undefined instruction, to check the fault screen (the scope powers off about 19 s later)
+static int s_fault(const scpi_req_t *req) {
+    (void)req;
+    fault_trigger();
+    return SCPI_OK;
+}
+
 static const scpi_cmd_t cmds[] = {
+    {":DEBug:FAULT", s_fault, NULL, NULL},
     {":KEY", s_key, NULL, NULL},
     {":SYSTem:KEY", s_key, NULL, NULL},
     {":DEBug:STATus", NULL, q_status, NULL},
     {":DEBug:LOG", NULL, q_log, NULL},
-    {":DEBug:SCReen", NULL, q_screen, NULL},
+    {":DISPlay:DATA", NULL, q_screen, NULL},
     {":DEBug:DFLASH:ETEST", s_etest, q_etest, NULL},
     {":DEBug:DFLASH", NULL, q_dflash, NULL},
     {":DEBug:FPGA", s_fpga, q_fpga, NULL},

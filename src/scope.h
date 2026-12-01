@@ -60,7 +60,7 @@ struct scope_meas {
     double scr_hz;            // frequency from the screen readout's period (screenfreq.h); 0: none seen
 };
 
-#define SCOPE_SCREEN_POINTS 600U       // values per channel in stock's :DATa:WAVe:SCReen:CHn?
+#define SCOPE_SCREEN_POINTS 600U       // values per channel in the screen readout (:DEBug:WAVe:SCReen<n>?)
 // Stock polls 0x3B up to 1 s. 300 ms failed right after a V/div change at 1 ms/div (2026-11-29),
 // so wait as stock does; the watchdog is fed while waiting.
 #define SCOPE_READOUT_TIMEOUT_MS 1000U
@@ -69,7 +69,6 @@ void scope_init(void);       // after fpga_wait_ready and lcd_init: stock's boot
 void scope_poll(void);       // every main-loop pass: 0x3E/0x3C reads and D6-D9, F2/F3 writes as stock's loop
 void scope_run(bool run);    // 0x2D; Run also rewrites the full acquisition setup, as stock does
 void scope_resume(bool run);  // back from the meter or generator: front ends, trigger, then run or stopped window
-void scope_vdiv_step(int dir);       // CH1 V/div one range up or down (stops at 10 mV and 10 V)
 bool scope_set_range(int r);         // CH1 range index 0 (10 mV) to 9 (10 V); false outside
 // Crossing 200 mV <-> 500 mV switches the attenuator relay as stock does: 0xAE/0x7F high, 100 ms (this call waits),
 // 0x2A and 0x58, the pulse ended by scope_poll or scope_relay_poll 400 ms later
@@ -89,7 +88,7 @@ void scope_level_dc_restore(int ch, int32_t uv);  // after the position is back;
 // Running: sets 15/17; stopped: pans the record; rolling: only stored; pending: it waits for Run.
 bool scope_set_hoff(int32_t h);       // clamped to the limits; false if it was (the limit is kept, as stock)
 bool scope_hoff_step(int32_t columns);  // by COLUMNS from the setting; false if nothing changed (limit, rolling)
-int32_t scope_hoff(void);             // what :HORizontal:OFFSet? says: the setting, or while rolling the stored value
+int32_t scope_hoff(void);             // the horizontal position (TIM:OFFS? in columns): the setting, or while rolling the stored value
 int32_t scope_hoff_setting(void);     // the setting at the timebase (settings record)
 int32_t scope_hoff_shown(void);       // the offset of the window on screen: where the trigger marker belongs
 bool scope_hoff_rolling(void);        // rolling: the offset is ignored

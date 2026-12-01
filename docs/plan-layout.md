@@ -1,5 +1,9 @@
 # Layout project: settings to the SPI data flash, loaders to the top, main image after stage 0
 
+**Historical: done on the owner's unit 2026-11-30.** The migration image, its stage 0 rewrite and the settings import
+described here were removed afterwards; the code is at tag `layout-v1-migration`. Current layout:
+`loader-and-updates.md`.
+
 Planning document for Hardware-OpenScopemeter (owner decisions of 2026-11-30). Nothing in any repo or on the scope was
 changed or touched while writing it (no USB, BLE or SWD; the stock dumps in `out/firmware/` were read as files).
 
