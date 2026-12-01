@@ -324,7 +324,7 @@ In layout V1 a flat link (`*(.text*) *(.rodata*)`) put all code first and every 
 fonts (8.5 KB, read as glyph rows), the timebase table, the strings and the SCPI tables were all read from the slow area.
 `ld/app.ld.in` now orders the image: vectors, hot code (everything except the cold files), the hot constants (fonts, the
 UI files' own `.rodata` with their strings, timebase and V/div, calibration, CRC and decoder tables), then the cold code
-(settings, Auto Setup, meter SCPI, thermocouples, self calibration, the loader updater), the other constants and the
+(settings, Auto Setup, meter SCPI, self calibration, the loader updater), the other constants and the
 loader blobs (30 KB, read only when a loader slot is written) last. `ASSERT(_hot_end <= FLASH_ZERO_WAIT_END)` fails
 the link when the hot part outgrows the fast area (0.86 KB of room after the nine feature items of 2026-11-30, 3.7 KB before: new code that runs rarely goes in `COLD_FILES`); then make another file cold.
 The app is built with `-fno-merge-constants` so that string literals stay in their own file's `.rodata` and can be
@@ -339,7 +339,7 @@ calibration record at `0x0807D800`, which cannot move).
 What this should speed up (not measured: no scope access when it was built): `ui: draw` (every glyph row came from the
 slow area before), and anything walking the timebase table. It cannot slow code that was
 fast before, except the cold files: their first 3 KB or so still fit the fast area and the rest runs from the slow one
-(a state machine step per user action, settings and flash writes that stall the CPU anyway, thermocouple maths at 2 Hz).
+(a state machine step per user action, settings and flash writes that stall the CPU anyway).
 Code that loops over data in a hot path (readouts, USB copy, decoders, `DISP:DATA?`) was kept hot on purpose.
 
 ## Floating point
@@ -359,7 +359,6 @@ Where double stays, and why (call sites after the conversion; "hot" = every fram
 |---|---|---|---|
 | `selfcal.c` (122) | sums over the 8000-sample record, power ratios, 10 log10 | cold, user-started | the image is 1e-7 of the tone's power; float sums lose it |
 | `oscfmt.c` (68), `scpi.c` (25), `osc_scpi.c` (26) | stock's four-digit text, `%.*e` output, unit parsing, setters | per SCPI command, 2 Hz measures | text is compared with stock's and with the host's libc; ties round the same way only in double |
-| `tc.c` (59), `tcmeter.c` (49), `battery.c` (9) | NIST ITS-90 polynomials, cold junction, sensor counts | cold: 2 Hz in thermocouple mode | 0.01 degC resolution after high-order polynomials |
 | `gen.c` (52) | 48-bit DDS step, table rotation, levels | on a setting change | exact steps; the tables are what the DAC outputs |
 | `cal.c` (51), `timebase.c` (44) | stock's calibration formulas, window start | setup, setting change | bit-exact with stock (`cal_cases.h`, `hpos_cases.h`) |
 | `autoset.c` (44) | ratios, settle times | cold, a few times a second while running | cheap; it is a cold file |
@@ -486,72 +485,6 @@ frames keep function nibble 3 but carry byte 5 bit 2 (no DC or AC bit), and the 
 waits 3 s for the frames before giving up (`05` toggles, so no retry). F2 cycles AC V, AC mV, AC Hz; no range, auto or
 manual in frequency. The screen's resume function maps frequency to AC V. Real readings with a signal (and the k and M
 prefixes) are untested. `-DMETER_FREQ=OFF` compiles it out: `meter_select(METER_FREQ)` is then refused.
-
-## Thermocouple mode
-
-`METER_TEMP` is a function that U15 never reports: its pins and bytes are DC mV's (`PAT_MV`; `settle()` sends the
-same `00` steps to reach DC from AC, nothing else), and frames still decode as DC mV (`meterfmt_frame_func` finds
-`METER_DCMV` first). In `meter.c` `update_session`, while the target is `METER_TEMP`, each DC mV frame goes through
-`tcmeter_convert` (`src/tcmeter.c`, hardware-free, `tests/test_tcmeter.c`) and the result, a `meter_decoded` with
-`func = METER_TEMP`, unit `C`, scale 1 and 1 or 2 decimals, is fed to the same session as every other function, so hold,
-relative, Min/Max/Avg, the trend and `MEAS?` work unchanged (`meterfmt_session_meas` gives `9.9e37` for OL as in
-volts). Stock's mV function has no range key (`03` is skipped in fn 1, `080351A8`) and `range0_rule` is stock's, so there
-is nothing to hold: a frame is believed only if its unit is mV and its decimals are 2 (20,000 counts on 200 mV), else
-the note says `NOT 200mV` and the frame is not shown. `queue()` refuses all range requests in the mode. An open
-thermocouple is not detectable: measured 2026-11-30 (owner), an open input reads about 0.1 mV, so a reading near the
-junction temperature; U15's OL is over range (4.1 V from the cell wires), shown as `OVER RANGE`. OpenOSC found the same.
-
-*Conversions.* U15 converts about every 520 ms (about 2 a second); the other of its 30 frames a second repeat the
-result (no frame marker for a new conversion is known, `meter.c` found byte 6 bit 4 no heartbeat). The normal view treats a frame whose count or
-sign differs from the one before as a new conversion, takes the mean of the last two (a reading unchanged for 1.1 s counts as
-two equal ones, since two conversions have passed) and hands the session a value at most once a second, so the
-statistics, the trend and `MEAS?` move at that rate; OL, a wrong-range frame and the first frame after a
-change are given at once. High resolution takes every frame into the filter, as a held sample.
-
-*Temperature.* `src/tc.c` evaluates NIST ITS-90 E(T) for K, J, T and E (SRD 60 coefficients, highest power first; K above
-0 degC has the Gaussian term, evaluated with our own `tc_exp`, no libm). The inverse is not NIST's inverse polynomials
-(about 0.02-0.06 degC from the reference function) but a bracketed Newton solve on the same forward polynomials, to
-1e-5 degC, so one table per type serves both ways and nothing needs transcribing twice.
-Temperature = inverse(measured mV + E(T_cj)). `tests/test_tc.c` checks E(T) against 63 NIST table points (within
-0.6 uV), the table's mV back to its temperature (within 0.05 degC) and a round trip every 0.5 degC over each range (1e-7).
-
-*Cold junction.* Default: the MCU's temperature sensor, `battery.c` ADC0 channel 16 (below), smoothed with a 10 s
-time constant (a step every 100 ms from the main loop's calls, `tcmeter_set_mcu`), plus the stored user offset; or a fixed
-value. A junction outside -50..100 degC (what a fixed value may be; a large offset can push the sensor out) gives no
-value (`NO CJ`), so the validation and conversion windows are the same (OpenOSC's #153 review found them differ). The sensor is on the die, not at the jacks, so it is a proxy: the offset, set once against
-another thermometer, absorbs the difference (the first unit read 40 degC in an 18 degC room after hours on and charging:
--22.1 degC; self-heating and the datasheet's typical V25 and slope; from a cold start the sensor reads low until warm), and `battery_temp_plausible` rejects counts outside about -44..113 degC (1350-2150: `NO CJ`).
-
-*High resolution.* A first-order filter on the *voltage* (before the temperature is solved: the conversion is nearly
-linear over a few degrees, and filtering volts keeps one code path), alpha = 1 - exp(-dt/3 s) from the frames' arrival
-times, so the constant holds at any frame rate; restarted by a step over 0.25 mV (a real change, not noise), a gap over
-6 s, OL, a function change or a change of setting. The cold junction is latched at the first frame of the run: the MCU
-warms by a degree or two after power-up, and a drifting junction would show as a trend that is not the thermocouple's.
-The normal view takes the live sensor on every frame. Relative is the session's: the reference is the smoothed
-reading shown at the press (two decimals), the delta is smoothed too.
-
-*MCU sensor.* `battery_init` adds the sensor as the third inserted rank (`ADC0_ISQ` = `0x2835E0`: IL = 2, ISQ1 = ch15,
-ISQ2 = ch13, ISQ3 = ch16), so IDATA0 and the battery reading are as before and the sensor is IDATA2; `TSVREN` (CTL1 bit
-23) on, ch16 at 239.5 cycles (24 us at the 10 MHz ADC clock; the sensor needs 17.1 us). The same 64-sample, 5 ms
-average as the battery. These registers are written whether or not the bootloader left the ADC on. T = 25 + (1.45 V -
-counts x 3.3 V / 4096) / 4.1 mV, the GD32F303 datasheet's typical V25 and average slope against VDDA = 3.3 V (not
-measured: VREFINT, channel 17, was left out; the chip's V25 spreads from 1.34 to 1.52 V, which is why the user offset
-exists). One count is 0.2 degC. *Not yet checked on the scope:* that IDATA2 holds the third conversion (IDATA0 and the
-inserted-group layout were checked on the chip, a third rank was not) and the counts near 1800 at room temperature
-(`docs/todo.md`).
-
-*Unit.* degF is a display of the same degC solution: value x 1.8 + 32 in `tcmeter_convert` (before the session, so Min/Max/Avg,
-the trend, REL and `MEAS?` are in it, and a REL delta is x 1.8 with no offset by arithmetic), decimals 1 or 2 as
-before; the fixed junction and its SCPI queries convert at the edge (`tcmeter_to_unit`, `tcmeter_from_unit`; stored in
-degC, tenths), `:DEBug:TEMP` and its offset stay degC.
-
-*Settings.* `struct tcmeter_cfg` (8 bytes: MCU offset in 0.01 degC, fixed junction in 0.1 degC above 25.0, type, source,
-view, unit) ends `struct settings`, which is now 120 bytes: the third block of the record (see Settings storage). All zero
-is the defaults (K, MCU junction, 25.0, normal, no offset); the MCU offset is the unit's, kept over Restore defaults like
-the interleave trims.
-
-*Cost* (against the build before it): +12.2 KB of flash (226,424 to 238,652 B of text; the coefficient tables are 1 KB, the rest is
-double-precision code, the screen and the commands) and +180 B of RAM (160 bss, 20 data; static RAM 57,680 to 57,840 B).
 
 ## Static RAM
 
@@ -705,7 +638,7 @@ the waveform's 300 columns (`src/decode_scpi.h`); `scope_ui.c` draws them as the
 
 ## Settings storage
 
-`src/settings.c` collects the modules' state into a 128-byte record in four blocks: 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims), at offset 112 the thermocouple mode's `tcmeter_cfg` (8) and at offset 120 the meter trend's span (1 byte, padded to 8; a record of 120 bytes or less gives the 1 min default). A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
+`src/settings.c` collects the modules' state into a 128-byte record in four blocks: 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims), at offset 112 eight spare bytes (the thermocouple's settings until 2026-12-01; any content is accepted, a record whose meter function was the thermocouple starts in DC V) and at offset 120 the meter trend's span (1 byte, padded to 8; a record of 120 bytes or less gives the 1 min default). A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
 `usb_start`, the modules' state is taken as the defaults; then the stored record, if valid, is applied through the same
 setters the keys, menus and SCPI use, only where it differs (CH2 before its range and the trigger source, the source
 and coupling before the level), and the meter's function is set before `modes_init` enters a screen. The horizontal
@@ -750,7 +683,7 @@ appended by a later build and never changed: the core (bytes 0-47: the scope, me
 settings), `ilv` (48-111), `tc` (112-119) and the trend span (120), `blocks[]` in `settings.c`. A record of any length loads (`slog_read_any`,
 `slog_merge`): the blocks lying whole inside it are copied over the boot defaults, the later ones keep the defaults
 (an older record), the bytes past the struct are ignored (a newer build's record; the next save rewrites it at this
-build's length), a block whose own check fails (`ilv_valid`, `tcmeter_cfg_valid`) takes its defaults alone, and a bad
+build's length), a block whose own check fails (`ilv_valid`) takes its defaults alone, and a bad
 core refuses the whole record. This replaced exact-length reads, which dropped a 120-byte record's trims in a build that
 knew 112 bytes. A record with a *foreign unit's* trims is handled after the load (`scope_ilv_foreign`, which
 refuses trims tagged with another unit and passes untagged and all-zero ones), whatever its length. An internal page holds 14 records (144 bytes with header and CRC), a ring sector 28.

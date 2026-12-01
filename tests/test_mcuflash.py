@@ -1,4 +1,4 @@
-"""Offline tests: mcuflash's check of what write-app may flash, on synthetic images in OpenScopemeter's layout V2
+"""Offline tests: mcuflash's check of what write-app may flash, on synthetic images in OpenHDS's layout V2
 (stage 0 with its version tag, the main image, loader slots A' and B' with headers, commit record), the refusal of the
 first layout's images, and write-stage0's page check and script order. Nothing touches a probe."""
 import re

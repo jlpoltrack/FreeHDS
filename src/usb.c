@@ -66,7 +66,7 @@ static const uint8_t cfg_desc[32] = {
     7, 5, 0x01, 2, MPS & 0xFF, MPS >> 8, 0,   // bulk OUT 0x01
 };
 
-static const char *const strings[] = {"OpenScopemeter", "OpenScopemeter HDS25S"};
+static const char *const strings[] = {"OpenHDS", "OpenHDS HDS25S"};
 static char serial[25];
 
 // --- state -----------------------------------------------------------------------------------------------

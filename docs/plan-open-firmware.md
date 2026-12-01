@@ -12,7 +12,7 @@ Decisions (owner, 2026-11-29):
 
 - **Independent project, not a fork of OpenOSC**: the hardware differs too much. Portable OpenOSC files are copied
   in with their notices and the source commit recorded.
-- **Repo `Hardware-OpenScopemeter`**, GPL-3.0 (exists since 2026-11-29; the branch `hds25s-teardown` in Tools-Bench is
+- **Repo `Hardware-OpenHDS`**, GPL-3.0 (exists since 2026-11-29; the branch `hds25s-teardown` in Tools-Bench is
   history).
 - **HDS25S only** (`HDS2-25-2S_1`, board HDS200-MAIN-V3.3.2): the only unit on hand.
 - **The DSLogic bus capture is the last resort** for the FPGA register map.
@@ -57,7 +57,7 @@ These extend the rules in `AGENTS.md`:
 - **Our own FPGA design is deferred** (owner, 2026-11-29): the only toolchain that writes EG4 bitstreams is
   Anlogic's closed, licence-locked TangDynasty. The firmware stays on the stock bitstream; research and the plan
   for later: [`fpga-own-design.md`](re/fpga-own-design.md).
-- **Licence: GPL-3.0** in `Hardware-OpenScopemeter`. *(Superseded: no GigaDevice library code is used at all, since
+- **Licence: GPL-3.0** in `Hardware-OpenHDS`. *(Superseded: no GigaDevice library code is used at all, since
   its licence forbids combining it with open-source terms; registers are in our own `src/gd32f303.h`. AGENTS.md.)*
   CMSIS Core headers (Apache-2.0) are fetched at build time. The research notes and tools were first in Tools-Bench
   (MIT) and moved here on 2026-11-30, GPL-3.0 with the repo (owner); Tools-Bench keeps only what drives the scope.

@@ -14,6 +14,8 @@ struct chan {
     bool on;
     uint16_t probe;   // 1, 10, 100, 1000: scales only what is shown and replied
     int32_t trig_ac_uv;  // level for AC trigger coupling, at the BNC: relative to the signal, not the position
+    uint8_t input;       // enum scope_input: 0 (DC) by default
+    bool bwl;
 };
 
 // Acquisition setup (fpga-registers.md, "Full acquisition setup"); 8K record

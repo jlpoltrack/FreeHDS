@@ -66,6 +66,7 @@ void ui_menu_open(ui_menu_t *m, const ui_page_t *root, const ui_menu_ops_t *ops)
 bool ui_menu_is_open(const ui_menu_t *m);
 int ui_menu_key(ui_menu_t *m, int key);
 const ui_item_t *ui_menu_item(const ui_menu_t *m);  // selected row, NULL when closed
+uint32_t ui_menu_state(const ui_menu_t *m);  // depth | editing << 7 | selected row id << 16; 0 when closed
 // Panel between the status bar and the card keys, and the keys for the current row
 void ui_menu_draw(const ui_menu_t *m);
 void ui_menu_keys(const ui_menu_t *m, ui_key_t keys[4]);

@@ -1,4 +1,4 @@
-# Agent guide: Hardware-OpenScopemeter
+# Agent guide: Hardware-OpenHDS
 
 Open-source firmware for the Owon HDS25S handheld oscilloscope (GD32F303VET6 MCU, Anlogic EG4X20 FPGA), modelled
 on [OpenOSC](https://github.com/bve/OpenOSC) but independent of it. It replaces Owon's application at
@@ -85,7 +85,7 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
 - **The first install of the open firmware requires a probe; later ones go over USB or BLE** (scope: install and
   recovery work; owner, 2026-11-29). Settings live in the data
   flash since C1, so a probe install no longer resets them (the internal pages it erases were only a frozen copy). Updates, the loader's own included, are in `docs/loader-and-updates.md`. This unit
-  stays on OpenScopemeter (owner, 2026-11-30: never back to stock), so SWD is kept only for the first install, the
+  stays on OpenHDS (owner, 2026-11-30: never back to stock), so SWD is kept only for the first install, the
   flash backups and a stock restore; plan updates and recovery without it. Never build or publish an Owon-format
   `.upp` package: Owon's bootloader erases stock before our code runs, so no backup is possible
   (`docs/install-recovery.md`).
@@ -235,7 +235,7 @@ The file inventory, build and test commands are in [docs/development.md](docs/de
 - **Use float; double only where `docs/internals.md` "Floating point" lists it** (scope: new code; 2026-11-30): the FPU is
   single precision, so a double is a libgcc call (about 3.5 KB of soft-float code, 628 call sites). Suffix literals (`1e-3f`),
   divide instead of multiplying by an inexact constant, cast every deliberate promotion (`-Wdouble-promotion` is on). Calibration
-  (`cal.c`), the timebase's window, the generator's DDS, thermocouple maths, Self calibration's sums and the SCPI text stay
+  (`cal.c`), the timebase's window, the generator's DDS, Self calibration's sums and the SCPI text stay
   double: results are compared with stock's or sit at 1e-7 of a signal. Check a conversion with the host tests, the
   `ui_preview` PNGs and `tools/regtrace.py`; count with `tools/double_sites.py`.
 - **Refactors keep images identical**: run `tools/build_hashes.sh` on a `git archive HEAD` copy and on the working

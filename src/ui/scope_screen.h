@@ -54,6 +54,7 @@ typedef struct {
     bool emu, cal_fb;   // footer tags: timebase values from the emulator only; calibration fallback
     bool readouts;      // measurement panel shown
     uint8_t meas_ch;
+    bool meas_record;  // the panel measures the stopped record (Measure > Span), not the screen
     uint8_t nmeas;
     const char *meas_name[UI_SCOPE_MEAS];
     char meas_value[UI_SCOPE_MEAS][14];

@@ -32,6 +32,7 @@ uint32_t board_millis(void) { return clock_ms; }
 // --- the fake screen read-back (as test_shots.c) -----------------------------------------------------------------
 static uint16_t pal13[13], pal16[16], scr[PNG_H * PNG_W];
 static const uint16_t PAL_CD = 0x9CD3;
+static uint16_t pal_cd(void) { return PAL_CD; }
 static uint8_t rbuf[8000];
 int8_t *deep_buffer(void) { return (int8_t *)rbuf; }
 static unsigned hw_blk, hw_rd;
@@ -225,7 +226,7 @@ int main(void) {
     fd.erase_us = 25000;
     df_init(&fd_bus);
     CHECK(df_open() == DF_READY);
-    shots_init(&fake_hw, rbuf, pal13, PAL_CD);
+    shots_init(&fake_hw, rbuf, pal13, pal_cd);
     idle();
 
     struct usbfs_cfg cfg = {cal, txt_info, txt_settings, refresh, 0xCAFE0001U};

@@ -1,4 +1,4 @@
-# OpenScopemeter: what's left
+# OpenHDS: what's left
 
 Open items only; what is built is in [user-guide.md](user-guide.md), [internals.md](internals.md) and
 [loader-and-updates.md](loader-and-updates.md). `hds.py`, `oscm.py`, `oscupdate.py`, `blelog.py`, `loopcheck.py`,
@@ -18,10 +18,14 @@ analysis tools are in `tools/re/`. Items about stock or the BLE bridge are in To
    4K/8K depth, record-span measurements, Duty, Key beep, and fix Generator Shape (stale guide; the menu path turns the output
    on). Investigate on the scope: Invert, BW limit, forced roll, the gate counter, persistence, grid (each row names its test;
    coupling, BW limit and invert need Gen Out on CH1).
-3. **With them, the menus per screen:** System opens Settings on all three screens, with that screen's pages plus one shared
+3. **Done 2026-12-01 (installed; owner to try):** System opens Settings on all three screens, with that screen's pages plus one shared
    System page (owner's proposal 2026-11-30; meter: trend span, thermocouple, auto-hold, debug line; generator: what its
    screen doesn't show).
-4. **Then:** rename to OpenHDS, `CHANGELOG.md`, tag 0.7. Later: the macOS drive does not mount by itself (`diskutil mount`
+4. **Done 2026-12-01: all temperature functionality removed** (owner, 2026-12-01; records with the old thermocouple block or function still load): thermocouple mode read
+   about 10 degrees off, and the MCU's sensor can't serve as the cold junction (not a code problem). Goes: `tcmeter.c`, the meter's
+   TEMP function and screen, `CONF:TEMP` and `SYST:DMM:TEMP:*`, `:DEBug:TEMP`, the settings fields (a `VERSION` bump or a block
+   left as spare), the user guide, the host library's TEMP entries.
+5. **Done 2026-12-01:** renamed OpenHDS (repo Hardware-OpenHDS), `CHANGELOG.md`, tag v0.7. Later: the macOS drive does not mount by itself (`diskutil mount`
    works), the display timeout counting only keys (with OpenOSC's `SYST:DISP:TIM`), a Save hold of 854 ms (expected 300-600)
    and a 30 ms longest step, waveform CSVs and meter logging on the USB drive.
 
@@ -31,47 +35,83 @@ Nothing from the overnight run is on the scope: every main image since loader V1
 loader changes are not installed unattended. The scope still runs the image installed before the run (`*IDN?` 0.6,
 loader V10, stock-era `:MODe` dialect); it was left on its meter screen, link up. The generator was not touched.
 Commands run from Tools-Bench `hds25s/` with its venv active; `APP` is
-`../../Hardware-OpenScopemeter/build/release-check/arm/app.bin` (build it with `tools/release_check.sh` at `ed54c07` or later).
+`../../Hardware-OpenHDS/build/release-check/arm/app.bin` (build it with `tools/release_check.sh` at `ed54c07` or later).
 On any failure: hold F1 at power-on (loader screen), install the previous image with `oscupdate.py`, and note it here.
 
 1. **Install (loader V11 rides along):** `python tools/oscupdate.py $APP`, then `python tools/oscm.py status` and
-   `python tools/hds.py query "*IDN?"`: `OpenScopemeter,HDS25S,...`. `python tools/oscm.py slots`: within a minute the
+   `python tools/hds.py query "*IDN?"`: `OpenHDS,HDS25S,...`. `python tools/oscm.py slots`: within a minute the
    slot that did not start this boot holds V11 (`oscm.py log`: the loader manager's write). Power-cycle; `oscm.py slots`:
-   V11 started (7th field). Power-cycle again: both slots at V11.
+   V11 started (7th field). The other slot keeps V10 as the rollback loader (an equal version is never rewritten).
+   *Done 2026-12-01 over BLE (15.7 s, 0 resent): A = V11, B = V10, started by slot A; power-off dark and clean.*
 2. **F1 at power-on:** the loader screen, backlight and panel up (item 7 below), `V11` in a corner, Play/Pause blinking;
    F1 again starts the image. **F2 at power-on:** boots through the other slot (`oscm.py slots`, 7th field).
-3. **C9:** right after the F2 boot (the older slot started), leave the scope 2 minutes on USB, then `oscm.py slots` and
-   `oscm.py log`: the slot that started this boot was not rewritten (only the other one may be).
+3. **C9:** right after the F2 boot through B (V10, which passes no slot word), leave the scope 2 minutes, then `oscm.py slots`:
+   last write `NONE`, A still V11. The C9 path proper (a V11+ loader naming its slot on a rollback boot) needs both slots at
+   V11 or later; it is covered by `test_loader_mgr` until the next loader version is installed.
+   *Done 2026-12-01: F1 showed the V11 loader screen; F2 booted through B (started by `?`), 136 s up: last write NONE, A = V11.*
 4. **C1, a stalled update:** `python tools/oscupdate.py $APP` and Ctrl-C after a few seconds of progress. On the scope the
    power key does nothing for about 30 s, then the loader shows the update failed and the power key works again (hold it:
    off). Power on: the image is cut, so the loader stays; rerun `oscupdate.py $APP` to finish.
+   *Done 2026-12-01 over BLE: killed at 41 %, "Update failed" after the timeout, the power key switched off, the loader stayed
+   at power-on, reinstalled in 17.2 s.*
 5. **Fault screen (P10):** `python tools/hds.py query ":DEBug:FAULT"`: a red box with PC, LR, CFSR, HFSR, BFAR (CFSR
    `00010000`, an undefined instruction), then the scope powers off after about 19 s. Power on: normal boot.
+   *Done 2026-12-01 over BLE: the fault box showed, then the scope powered off (the BLE sender sees the link drop).*
 6. **OpenOSC commands on the scope** (built and host-tested only): `python -m unittest discover -s tests` passes offline;
    then on the scope `python tools/hds.py status`, `hds.py dmm -n 5 --func DCV` (meter screen first: `hds.py query "SYST:MODE DMM"`),
    `hds.py awg` (shows the generator; leave `OUTP` off unless Gen Out goes to CH1), `hds.py capture`, `hds.py meas`.
    With Gen Out on CH1: `python tools/loopcheck.py` and `python tools/deepcheck.py`, both passing as before the switch
-   (decode via `DEC:RES?`/`DEC:DATA?`). A temperature toast: Measure on the thermocouple screen shows `Hi-res: 0.01, smoothed`
-   or `Normal: 0.1` with no unit in degF and degC; the type toast is `Type K`.
+   (decode via `DEC:RES?`/`DEC:DATA?`). The temperature toasts are dropped from the list: the feature goes (work order item 4).
+   *Done 2026-12-01: 80 offline tests; over BLE `status`, `awg`, meter queries and `dmm`; over USB loopcheck timebases (22/22)
+   and decode (4/4), deepcheck gaps (no step) and window (all at the firmware's start), `status`, `meas`, `capture`. Seen: the
+   first `*IDN?` over BLE after a boot got no reply (the retry did), and USB's error queue then held `-363 Input buffer
+   overrun`: look into it.*
 7. **zoyi_gui:** `~/Downloads/ZoyiGUI.app/Contents/MacOS/zoyi_gui cu.usbmodem13403` (Show all serial ports if needed):
    trace, timebase, V/div, trigger, run, single, stopped record, the meter view; the screenshot is `DISP:DATA?`'s BMP
    (the app rejects a PNG); `pump N f/s` in its console.
+   *Done 2026-12-01: trace (1 kHz, 5.04 Vpp, RMS 1.77 V, FC1 1.000000 kHz), controls, stop/single, screenshot (BMP) and the
+   meter view work. The overview strip showed a flat line with a notch until it was clicked, then the record: check which
+   query the app makes for it at connect.*
+   *zoyi_gui's generator panel sends ZOYI-only queries (`SOUR:LEV:HIGH?`, `:LOW?`, `:PATH?`, `:PROF?`, `SOUR:SQU:DRIV?`):
+   -113 here, so the panel shows `Path ERROR`. To do: answer them `NAN` as the other probes in `zoyi_scpi.c`, so the app hides
+   those rows. Its frequency box accepted 10 MHz on Square; the scope kept 1 kHz (refused).*
+   *The number editor's leading zeros are too faint (owner, 2026-12-01: missed at a glance, so a frequency change looked like
+   many presses): draw them so the digits to the left are seen, and mark the selected digit clearly (`src/ui/widgets.c`
+   number editor; check in the preview). Proposed, owner to decide: Left/Right on the 1-2-5 grid jump a decade.*
 8. **Generator menu (one generator UI):** Settings > Generator > Shape with the output off: the output stays off (it
    used to turn on); Frequency/Amplitude/Offset limits as on the generator screen.
+   *Done 2026-12-01: shape changes from the menu left the output off; Square stopped at 5 MHz.*
 9. **Muted rows** ([muted-settings.md](muted-settings.md), each row names its test), Gen Out on CH1 (1 kHz sine 1 Vpp):
    Invert, BW limit (`:DEBug:FPGA 2E`), forced roll (`26 1` at 20 ms/div), the gate counter (`41`-`48`), persistence,
    grid (`:DEBug:FPGA CD 0`), AC/GND coupling.
+   *Done 2026-12-01: results in [muted-settings.md](muted-settings.md) "Measured on the scope". Build: coupling, BW limit,
+   roll both ways, the gate counter, persistence, grid (frame and grid as one), key beep. Invert by display gain fails.*
 10. **Backlight at power-off:** hold the power key to the end of the box: the screen goes fully dark at once (`0xAD` = 0, not
     yet seen on the scope), then off. Auto off and battery cut-out keep their lit box.
+    *Done 2026-12-01 (with step 1's power cycle): dark and off without issues.*
 11. **C3 (Self calibration gives back the trigger level):** trigger level 5 div above 0 V on CH1 (at 1 V/div: `hds.py set --ch 1 --scale 1 --trig-level 5`),
     System > Self calibration, step 1 with inputs open, Back at step 2: the level is where it was (`hds.py status`).
     **C7 (power key on the generator screen):** open the number editor on Frequency, tap the power key (0.25-1 s): the edit
     stays open, only the screen redraws.
+    *Done 2026-12-01: C3 with CH1 at -3 div and the trigger at +6 V (5 div above 0 V needs a moved trace: the level is clamped
+    to the screen): after the zero step (about 30 s) and Back, both came back. C7: the editor stayed open.*
 12. **Idle settings:** `hds.py query "SYST:DISP:TIM?" "SYST:DISP:DIM?" "SYST:POW:TIM?"` match the menu; check that the dim
     timer counts only keys (USB traffic alone should not keep the screen bright).
+    *Done 2026-12-01: 60 s, 6 %, auto off 0; 80 s of USB queries without keys: the screen dimmed.*
 13. **Possible-finding fixes needing the scope:** P6, `oscm.py status` `readout_timeouts` in Normal sweep with no trigger
     for a minute (should stay 0 or count slowly, the screen keeps drawing); P1, `oscupdate.py` over USB and `--ble` both
     still enter the loader (DMA stopped before the jump); P14, `python tools/baudtest.py` over BLE 5/5.
+    *Done 2026-12-01: P6, 60 s of Normal sweep without a trigger at 1 us/div: no new readout or timeout, about 1,000 loops a
+    second. P1: updates entered the loader over BLE (three) and USB (8.7 s). P14: baudtest 5/5 whole, bridge drops 0.*
+
+**Follow-ups from the validation (2026-12-01):**
+- The first `*IDN?` over BLE after a boot got no reply and USB's error queue then held `-363`; the scope counted one framing
+  event. Lead: since P14 a framing error drops every line of its pass, so a glitch as the bridge wakes may cost the first
+  command. Check `:SYSTem:UART:BAUD?` counters right after a boot, before and after the first BLE command.
+- zoyi_gui's generator probes (`SOUR:LEV:*`, `SOUR:SQU:DRIV?`) answered `NAN` (step 7 note); its overview strip at connect.
+- The number editor's faint leading zeros (step 7 note); the decade jump is the owner's call.
+- `:DEBug:FPGA` takes a decimal register number: say so in `docs/scpi.md` (a hex-looking `41` wrote `0x29` in this session).
+- Then the work-order items: the muted rows to build (muted-settings.md "Measured on the scope"), and removing temperature.
 
 **What the run did** (commits `c9a3f2b` to `ed54c07`, all pushed; every one passed `tools/release_check.sh` and the
 Tools-Bench hds25s tests): removed layout V1 and the migration (1a); loader V11 with C1 and C9 (1b); moved every SCPI

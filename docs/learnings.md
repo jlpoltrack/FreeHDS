@@ -60,13 +60,6 @@ reason no longer holds.
   120, or longer from a newer build), block by block. `ilv` (record 48 to 112) and `tc` (112 to 120) are blocks; a branch
   that adds length adds a block, one that uses reserved bytes adds none (self-calibration's unit tag in `ilv`). `SLOG_MAX`
   is 128: a record past it needs the log's format widened first.
-- **An open thermocouple can't be detected, and U15 converts twice a second** (scope: `tcmeter.c`; owner's demo, 2026-11-30):
-  an open input reads about 0.1 mV (a temperature near the junction's), OL is over range, and the 30 frames a second
-  repeat each conversion; so the normal view averages two conversions once a second and never says "open".
-- **Thermocouple mode sends U15 nothing new** (scope: `meter.c` `METER_TEMP`, `tcmeter.c`; owner, 2026-11-30): it is DC mV
-  (stock's one 200 mV range, no range key) with the frames turned into degC in the MCU; keep it that way (the U15 rule
-  above) and refuse range requests there. The MCU sensor is ADC0 channel 16, the third inserted rank after ch15 and ch13
-  (`battery.c`): keep IDATA0 the battery's.
 - **Don't lower `SF_MIN_COLS_PAIRS` below 8** (scope: `screenfreq.h`; 2026-11-30): a crossing count under about 4
   columns aliases (a 40 MHz sine at 200 ns/div, 3.1 columns, reads 4-5 columns), and the screen's period overrides the
   counter when they differ, so the wrong value would win. 30 MHz at 200 ns/div (4.2 columns) stays with the counter.

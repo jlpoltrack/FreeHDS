@@ -4,8 +4,11 @@
 
 #include "autoset.h"
 #include "battery.h"
+#include "beep.h"
 #include "board.h"
 #include "decode_scpi.h"
+#include "res.h"
+#include "deepread.h"
 #include "gd32f303.h"
 #include "gen.h"
 #include "gen_ui.h"
@@ -14,6 +17,7 @@
 #include "keys.h"
 #include "lcd.h"
 #include "log.h"
+#include "modes.h"
 #include "oscfmt.h"
 #include "powermgr.h"
 #include "scope.h"
@@ -24,7 +28,9 @@
 #include "ui/menu_scope.h"
 #include "ui/scope_screen.h"
 #include "ui_time.h"
+#include "sysmenu.h"
 #include "usb.h"
+#include "wav_calc.h"
 
 #define DRAW_MS 100U     // at most 10 frames a second
 #define CHECK_MS 20U     // look for changes this often (about scope_poll's rate)
@@ -43,14 +49,20 @@ static bool force = true;
 static uint32_t last_draw, last_check, last_meas, last_decode, toast_until;
 static bool dec_running = true;
 static const char *about_text;
-static char about_buf[64];
 static bool confirm;  // the message box asks Restore defaults: F1 does it, any other key cancels
-static const char defaults_text[] = "All settings go back to their\nfactory values; the generator\noutput turns off.";
 
 // Settings kept here: what the panel measures, and the screen (brightness, dim, auto-off: powermgr.c)
 static uint8_t meas_ch = 1;
 static uint16_t meas_on = 1U << 0 | 1U << 2 | 1U << 3 | 1U << 4;  // Freq, Pk-pk, Max, Min (bit = row in MEAS)
 static bool readouts = true;
+static bool grid = true;  // the FPGA's frame and grid dots
+// Measure > Span = Record: stopped, the voltage items come from the stored record, read once per stop and setting
+static bool span_record;
+static struct {
+    bool ok, was_running, shown;  // shown: the last panel refresh used it
+    uint32_t stops, key, stop_seen;
+    struct wav_meas w;  // wav_calc.c, as WAV:MEAS?: volts at the tip
+} rec;
 
 static const struct {
     uint16_t id;
@@ -63,6 +75,7 @@ static const struct {
     {UI_MEAS_MIN, "Min", OSCFMT_MIN, "V"},       {UI_MEAS_MEAN, "Mean", OSCFMT_AVERAGE, "V"},
     {UI_MEAS_RMS, "RMS", OSCFMT_RMS, "V"},       {UI_MEAS_RISE, "Rise", OSCFMT_RTIME, "s"},
     {UI_MEAS_FALL, "Fall", OSCFMT_FTIME, "s"},
+    {UI_MEAS_COUNTER, "Ctr", OSCFMT_FREQ, "Hz"},  {UI_MEAS_DUTY, "Duty", OSCFMT_DUTY, "%"},  // 2026-12-01
 };
 #define MEAS_N (sizeof MEAS / sizeof MEAS[0])
 _Static_assert(MEAS_N == SCOPE_UI_MEAS_ITEMS, "settings.c checks the panel's bits against SCOPE_UI_MEAS_ITEMS");
@@ -123,10 +136,18 @@ static int32_t op_get(uint16_t id) {
     scope_info(&si);
     int row = meas_row(id);
     if (row >= 0) return (meas_on >> row) & 1U;
+    int32_t sys;
+    if (sysmenu_get(id, &sys)) return sys;
     switch (id) {
     case UI_CH1_ON: case UI_CH2_ON: return c.on;
     case UI_CH1_VDIV: case UI_CH2_VDIV: return c.range + 3 * sk_probe_idx(&c);  // the name at the probe tip
     case UI_CH1_PROBE: case UI_CH2_PROBE: return sk_probe_idx(&c);
+    case UI_CH1_COUPLING: case UI_CH2_COUPLING: return c.input;  // ui_input_names: DC, AC, GND
+    case UI_CH1_BWLIMIT: case UI_CH2_BWLIMIT: return c.bwl;
+    case UI_DISP_GRID: return grid;
+    case UI_TB_MODE: return scope_roll_mode();
+    case UI_ACQ_MODE: return scope_peak();
+    case UI_MEAS_SPAN: return span_record;
     case UI_CH1_POS: case UI_CH2_POS: return c.pos * 4;  // hundredths of a division
     case UI_DISP_CURSORS: return sk_cursors()->on;
     case UI_TB_SCALE: return si.timebase;  // menu row = scope.c's index (test_timebase checks the lists)
@@ -139,12 +160,8 @@ static int32_t op_get(uint16_t id) {
     case UI_TRIG_LEVEL: return t.level_mv;
     case UI_TRIG_SWEEP: return t.sweep;
     case UI_TRIG_COUPLING: return t.ac;  // ui_coupling_names: DC, AC
-    case UI_ACQ_DEPTH: return 1;  // 8K
     case UI_MEAS_SOURCE: return meas_ch - 1;
     case UI_DISP_READOUTS: return readouts;
-    case UI_SYS_BRIGHTNESS: return powermgr_brightness();
-    case UI_SYS_DIM: return powermgr_dim();
-    case UI_SYS_AUTOOFF: return powermgr_autooff();
     case UI_GEN_OUTPUT: return gen_is_on();
     case UI_GEN_SHAPE: return (int32_t)gen_shape_now();  // menu order: sine, square, ramp (pulse not yet)
     case UI_GEN_FREQ: return gen_ui_value(UI_GEN_ROW_FREQ);
@@ -168,6 +185,7 @@ static void op_set(uint16_t id, int32_t v) {
         last_meas = 0;  // refresh the panel now
         return;
     }
+    if (sysmenu_set(id, v)) return;
     switch (id) {
     case UI_CH2_ON: scope_set_display(2, v != 0); break;
     case UI_CH1_VDIV: case UI_CH2_VDIV: {
@@ -177,6 +195,12 @@ static void op_set(uint16_t id, int32_t v) {
         break;
     }
     case UI_CH1_PROBE: case UI_CH2_PROBE: scope_set_probe(ch_of(id), v == 3 ? 1000 : v == 2 ? 100 : v == 1 ? 10 : 1); break;
+    case UI_CH1_COUPLING: case UI_CH2_COUPLING: scope_set_input(ch_of(id), (enum scope_input)v); break;
+    case UI_CH1_BWLIMIT: case UI_CH2_BWLIMIT: scope_set_bwl(ch_of(id), v != 0); break;
+    case UI_DISP_GRID: scope_ui_set_grid(v != 0); break;
+    case UI_TB_MODE: scope_set_roll((enum scope_roll)v); break;
+    case UI_ACQ_MODE: scope_set_peak(v != 0); break;
+    case UI_MEAS_SPAN: scope_ui_set_span_record(v != 0); break;
     case UI_CH1_POS: case UI_CH2_POS: scope_set_pos(ch_of(id), (int)((v + (v < 0 ? -2 : 2)) / 4)); break;
     case UI_DISP_CURSORS: sk_cursors_set(v != 0); break;  // on: the arrows move them
     case UI_TB_SCALE: scope_set_timebase((unsigned)v); break;
@@ -188,9 +212,6 @@ static void op_set(uint16_t id, int32_t v) {
     case UI_TRIG_COUPLING: scope_set_coupling(v != 0); break;
     case UI_MEAS_SOURCE: meas_ch = (uint8_t)(v + 1); last_meas = 0; break;
     case UI_DISP_READOUTS: readouts = v != 0; break;
-    case UI_SYS_BRIGHTNESS: powermgr_set_brightness((int)v); break;
-    case UI_SYS_DIM: powermgr_set_dim((int)v); break;
-    case UI_SYS_AUTOOFF: powermgr_set_autooff((int)v); break;
     case UI_GEN_OUTPUT: gen_output(v != 0); break;
     case UI_GEN_SHAPE:
         if (v >= GEN_SINE && v <= GEN_PULSE) gen_ui_shape((enum gen_shape)v);  // the output stays, as on the generator screen
@@ -203,6 +224,14 @@ static void op_set(uint16_t id, int32_t v) {
     case UI_DEC_BAUD: decode_set_baud((uint32_t)ui_baud_rates[v]); last_decode = 0; break;
     default: break;
     }
+}
+
+// A menu row read or set from elsewhere (menu_scpi.c): the same path as the menu, then a redraw
+int32_t scope_ui_setting(uint16_t id) { return op_get(id); }
+
+void scope_ui_set_setting(uint16_t id, int32_t v) {
+    op_set(id, v);
+    force = true;
 }
 
 static void auto_toggle(uint32_t now);
@@ -219,7 +248,7 @@ static void op_action(uint16_t id) {
         toast(buf, "", board_millis());
     } else if (id == UI_SYS_ABOUT) {
         view.msg_title = "About";
-        about_text = about_buf;
+        about_text = sysmenu_about();
         confirm = false;
         force = true;
     } else if (id == UI_SYS_SELFCAL || id == UI_SYS_TRIMS || id == UI_SYS_TRIMRESET) {
@@ -229,7 +258,7 @@ static void op_action(uint16_t id) {
         else selfcal_ui_reset_ask();
     } else if (id == UI_SYS_DEFAULTS) {
         view.msg_title = "Restore defaults?";
-        about_text = defaults_text;
+        about_text = sysmenu_defaults_text;
         confirm = true;
         force = true;
     }
@@ -254,6 +283,8 @@ static bool op_enabled(uint16_t id) {
     case UI_TRIG_SOURCE: case UI_MEAS_SOURCE: return ch2_on();
     case UI_CH1_PROBE: case UI_CH2_PROBE: case UI_DISP_CURSORS: case UI_AN_HOME: case UI_AN_LEVEL50: case UI_AN_AUTOSET:
     case UI_SYS_SELFCAL: case UI_SYS_TRIMS: case UI_SYS_TRIMRESET: return true;
+    case UI_CH1_COUPLING: case UI_CH2_COUPLING: case UI_CH1_BWLIMIT: case UI_CH2_BWLIMIT: case UI_DISP_GRID:
+    case UI_SYS_BEEP: case UI_TB_MODE: case UI_ACQ_MODE: case UI_MEAS_SPAN: return true;
     case UI_TB_POS: return !scope_hoff_rolling();  // stock ignores the offset while rolling
     case UI_CH1_POS: case UI_CH2_POS: {  // stopped, the stored record wouldn't follow (6E/6F not decoded)
         struct scope_info si;
@@ -268,15 +299,79 @@ static const ui_menu_ops_t ops = {op_get, op_set, op_action, op_enabled};
 
 // ---- view ----
 
+// 7 significant digits with Hz, kHz or MHz: "1.000000kHz", "25.00000MHz"
+static void counter_text(char *o, const struct scope_meas *m) {
+    double hz;
+    if (!oscfmt_gate_hz(m, &hz)) {
+        strcpy(o, "----");
+        return;
+    }
+    const char *unit = hz >= 1e6 ? "MHz" : hz >= 1e3 ? "kHz" : "Hz";
+    double x = hz >= 1e6 ? hz / 1e6 : hz >= 1e3 ? hz / 1e3 : hz;
+    uint8_t dec = x >= 100 ? 4 : x >= 10 ? 5 : 6;
+    double scale = dec == 4 ? 1e4 : dec == 5 ? 1e5 : 1e6;
+    strcat(ui_fmt_fixed(o, (int32_t)(x * scale + 0.5), dec), unit);
+}
+
+bool scope_ui_span_record(void) { return span_record; }
+
+void scope_ui_set_span_record(bool on) {
+    span_record = on;
+    rec.ok = false;
+    last_meas = 0;
+    force = true;
+}
+
+// The stopped record's voltages, read when the stop, channel, V/div or probe changed and the record buffer is free
+static bool record_now(void) {
+    struct scope_info si;
+    scope_info(&si);
+    if (si.running) rec.was_running = true;
+    else if (rec.was_running) {
+        rec.was_running = false;
+        rec.stops++;
+    }
+    if (!span_record || si.running) return false;
+    struct scope_channel c;
+    scope_channel(meas_ch, &c);
+    uint32_t key = rec.stops << 16 ^ (uint32_t)meas_ch << 12 ^ (uint32_t)c.range << 4 ^ c.probe;
+    if (rec.ok && rec.key == key) return true;
+    if (!res_record_may_read()) return rec.ok && rec.key == key;
+    int n = deep_read(meas_ch, deep_buffer(), DEEP_LEN);
+    rec.ok = n > 0;
+    if (rec.ok) wav_measure(deep_buffer(), 0, (uint32_t)n, 1.0f, (float)sk_tip_mv(&c) / 1000.0f, c.pos, &rec.w);
+    rec.key = key;
+    return rec.ok;
+}
+
+// Max, min, pk-pk, mean and RMS from the record; false for the other items (they keep the FPGA's)
+static bool record_item(enum oscfmt_item item, double *v, char *flag) {
+    static const int8_t idx[] = {[OSCFMT_MAX] = 6, [OSCFMT_MIN] = 5, [OSCFMT_PKPK] = 1, [OSCFMT_AVERAGE] = 4, [OSCFMT_RMS] = 2};
+    if ((unsigned)item >= sizeof idx || !idx[item]) return false;
+    *v = rec.w.v[idx[item]];
+    *flag = rec.w.clipped && item != OSCFMT_AVERAGE && item != OSCFMT_RMS ? '>' : 0;
+    return true;
+}
+
 static void measure_refresh(void) {
     if (meas_ch == 2 && !ch2_on()) meas_ch = 1;
     struct scope_meas m;
     scope_measure(meas_ch, &m);
+    bool from_record = rec.shown = record_now();
     for (unsigned i = 0; i < MEAS_N; i++) {
         double v;
         char flag, *o = meas_text[i];
         if (!(meas_on >> i & 1U)) continue;
-        if (!oscfmt_measure_value(MEAS[i].item, &m, &v, &flag)) {
+        if (MEAS[i].id == UI_MEAS_COUNTER) {  // the gate counter at 7 digits, or nothing
+            counter_text(o, &m);
+            continue;
+        }
+        if (MEAS[i].item == OSCFMT_DUTY) {
+            if (oscfmt_measure_value(OSCFMT_DUTY, &m, &v, &flag)) strcat(ui_fmt_fixed(o, (int32_t)(v * 10 + 0.5), 1), "%");
+            else strcpy(o, "----");
+            continue;
+        }
+        if (!(from_record && record_item(MEAS[i].item, &v, &flag)) && !oscfmt_measure_value(MEAS[i].item, &m, &v, &flag)) {
             strcpy(o, "----");
             continue;
         }
@@ -391,7 +486,7 @@ static void fill(ui_scope_view_t *v) {
     for (int i = 0; i < 2; i++) {
         v->ch[i].on = c[i].on;
         copy(v->ch[i].vdiv, sizeof v->ch[i].vdiv, sk_vdiv_name(&c[i]));
-        v->ch[i].coupling = "DC";
+        v->ch[i].coupling = ui_input_names[c[i].input <= SCOPE_IN_GND ? c[i].input : 0];
         v->ch[i].probe = ui_probe_names[sk_probe_idx(&c[i])];
         v->ch[i].pos = c[i].pos;
     }
@@ -400,6 +495,7 @@ static void fill(ui_scope_view_t *v) {
     v->cal_fb = (si.fallbacks & SCOPE_FB_RECORD) != 0;
     v->readouts = readouts;
     v->meas_ch = meas_ch;
+    v->meas_record = rec.shown;
     for (unsigned i = 0; i < MEAS_N && v->nmeas < UI_SCOPE_MEAS; i++) {
         if (meas_on >> i & 1U) {
             v->meas_name[v->nmeas] = MEAS[i].name;
@@ -449,21 +545,30 @@ static void redraw(uint32_t now) {
     last_draw = now;
 }
 
+// The FPGA draws the frame and the grid's dots in palette entry CD: Grid off makes it black, the background (2026-12-01)
+static void send_palette(void) {
+    uint16_t pal[14];
+    memcpy(pal, gfx_palette, sizeof gfx_palette);
+    pal[13] = scope_ui_palette_cd();
+    lcd_palette(pal, 14);
+}
+
+uint16_t scope_ui_palette_cd(void) { return grid ? GFX_PALETTE_CD : 0; }
+bool scope_ui_grid(void) { return grid; }
+
+void scope_ui_set_grid(bool on) {
+    grid = on;
+    if (modes_current() == MODE_SCOPE) send_palette();
+    force = true;
+}
+
 void scope_ui_init(const char *version) {
     static bool keys_ready;  // the mode and the cursors stay as they were over a trip to the meter
     if (!keys_ready) sk_init();
     keys_ready = true;
-    uint16_t pal[14];
-    memcpy(pal, gfx_palette, sizeof gfx_palette);
-    pal[13] = GFX_PALETTE_CD;
-    lcd_palette(pal, 14);
+    send_palette();
     gfx_init(lcd_frame());
-    size_t n = 0;
-    const char *parts[] = {"OpenScopemeter ", version, "\nScope, meter, generator\nGPL-3.0, no warranty"};
-    for (unsigned p = 0; p < 3; p++) {
-        for (const char *s = parts[p]; *s && n + 1 < sizeof about_buf; s++) about_buf[n++] = *s;
-    }
-    about_buf[n] = 0;
+    sysmenu_init(version);
     measure_refresh();
     last_meas = 0;
     force = true;
@@ -667,8 +772,4 @@ void scope_ui_redraw(void) { force = true; }  // after an overlay drawn by someo
 
 void scope_ui_toast(const char *text, uint32_t now) { toast(text, "", now); }
 
-uint32_t scope_ui_state(void) {
-    const ui_item_t *it = ui_menu_item(&menu);
-    if (!it) return 0;
-    return menu.depth | (menu.editing ? 0x80U : 0U) | (uint32_t)it->id << 16;
-}
+uint32_t scope_ui_state(void) { return ui_menu_state(&menu); }

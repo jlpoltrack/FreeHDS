@@ -94,7 +94,7 @@ METER = dict(
     notes=["Tap acts on press. Only Trig / Δ has a hold here. Current needs HOR twice within 3 s "
            "(an orange band asks for the second press) and is never selected by anything else."],
     keys={
-        "f1": (["DC V, then mV, then thermocouple; again: DC V", "current: DC A / DC mA"], []),
+        "f1": (["DC V, then mV; again: DC V", "current: DC A / DC mA"], []),
         "f2": (["AC V, then mV, then Hz; again: AC V", "current: AC A / AC mA"], []),
         "f3": (["Ω, then continuity, then diode (leaves current)"], []),
         "f4": (["capacitance (leaves current)"], []),
@@ -102,13 +102,11 @@ METER = dict(
         "ch12": (["trend graph on / off"], []),
         "hor": (["twice: current (A jack, DC)", "in current: leave it"], []),
         "back": (["clear Min, Max, Avg and the trend"], []),
-        "system": (["debug line on / off"], []),
-        "up": (["trend span longer (10 s, 1 min, 10 min, 1 h)", "thermocouple: fixed junction +"], []),
-        "down": (["trend span shorter", "thermocouple: fixed junction -"], []),
-        "left": (["thermocouple only: junction source"], []),
-        "right": (["thermocouple only: °C / °F"], []),
-        "measure": (["range step (manual)", "thermocouple: hi-res"], []),
-        "auto": (["autorange", "thermocouple: type K, J, T, E"], []),
+        "system": (["Settings: Meter, System"], []),
+        "up": (["trend span longer (10 s, 1 min, 10 min, 1 h)"], []),
+        "down": (["trend span shorter"], []),
+        "measure": (["range step (manual)"], []),
+        "auto": (["autorange"], []),
         "power": ([], ["off (1 s)"]),
         "trig": (["relative on / off"], ["auto hold on / off"]),
         "play": (["freeze the reading on / off; in auto hold: let go of it"], []),
@@ -132,6 +130,7 @@ GEN = dict(
         "f4": (["output on / off"], []),
         "mode": (["next screen (scope)"], []),
         "back": (["clears the message"], []),
+        "system": (["System page"], []),
         "up": (["select row above"], ["repeats"]),
         "down": (["select row below"], ["repeats"]),
         "left": (["Shape row: previous shape"], []),
@@ -141,7 +140,7 @@ GEN = dict(
         "play": (["output on / off"], []),
         "save": (["screenshot to flash (20 slots)"], []),
     },
-    off={k: "no function" for k in ("ch12", "hor", "system", "measure", "trig")},
+    off={k: "no function" for k in ("ch12", "hor", "measure", "trig")},
 )
 
 MENU = dict(

@@ -130,7 +130,7 @@ static void footer(const ui_scope_view_t *v) {
     gfx_hline(0, UI_FOOT_Y, GFX_W, UI_FRAME);
     for (int i = 0; i < 2; i++) {
         const ui_scope_ch_t *c = &v->ch[i];
-        ui_channel_readout(2 + 102 * i, y, 100, i + 1, c->on, c->vdiv, c->coupling, c->probe);
+        ui_channel_readout(2 + 102 * i, y, 102, i + 1, c->on, c->vdiv, c->coupling, c->probe);  // to 206: Sweep at 208
     }
     int x = gfx_text(208, y + 6, "Sweep", &font_small, UI_MUTED) + 4;
     x = gfx_text(x, y + 4, v->sweep ? v->sweep : "", &font_medium, UI_TEXT) + 4;
@@ -169,7 +169,7 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
         for (int i = 0; i < n; i++) {
             m[i] = (ui_meas_t){v->meas_name[i], v->meas_value[i], ui_channel_colour(v->meas_ch)};
         }
-        const char *title = v->meas_ch == 2 ? "CH2" : "CH1";
+        const char *title = v->meas_record ? (v->meas_ch == 2 ? "CH2 Record" : "CH1 Record") : v->meas_ch == 2 ? "CH2" : "CH1";
         ui_meas_panel(UI_GRID_X + UI_GRID_W - 108, UI_GRID_Y + 7, 104, title, m, n);
     }
     if (v->cursors) {

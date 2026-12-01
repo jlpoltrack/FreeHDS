@@ -35,6 +35,13 @@ static void expect_trigger(const char *step, bool ac, int level_mv) {
     }
 }
 
+static void expect_reg(const char *what, uint8_t reg, uint16_t want) {
+    if (regs[reg] != want) {
+        printf("FAIL %s: reg %02X = %04X, want %04X\n", what, reg, regs[reg], want);
+        failures++;
+    }
+}
+
 int main(void) {
     scope_init();  // CH1 1 V/div, 480 mV rising, DC
     scope_set_probe(1, 1);  // stock's 1X: the expected writes are stock's (the firmware's default is 10X)
@@ -58,5 +65,33 @@ int main(void) {
     scope_set_coupling(false);
     expect("DC falling again", 0, 0x0031, 0x0025);
     if (!failures) printf("trigger coupling: all steps match stock\n");
+
+    // Input coupling (reg 29, 2 bits a channel: 1 DC, 0 AC, 2 GND) and the bandwidth limit (reg 2E), measured 2026-12-01
+    expect_reg("boot", 0x29, 0x5);
+    scope_set_input(1, SCOPE_IN_AC);
+    expect_reg("CH1 AC", 0x29, 0x4);
+    scope_set_input(2, SCOPE_IN_GND);
+    expect_reg("CH2 GND", 0x29, 0x8);
+    scope_set_pos(1, 0);  // a front-end rewrite keeps them
+    expect_reg("kept over a position change", 0x29, 0x8);
+    scope_set_input(1, SCOPE_IN_DC);
+    scope_set_input(2, SCOPE_IN_DC);
+    expect_reg("DC again", 0x29, 0x5);
+    scope_set_bwl(2, true);
+    expect_reg("CH2 BWL", 0x2E, 0x2);
+    scope_set_bwl(1, true);
+    scope_set_bwl(2, false);
+    expect_reg("CH1 BWL", 0x2E, 0x1);
+    if (scope_set_input(3, SCOPE_IN_AC) || scope_set_input(1, (enum scope_input)3) || scope_set_bwl(0, true)) {
+        printf("FAIL: a bad channel or coupling was taken\n");
+        failures++;
+    }
+    expect_reg("after the refusals", 0x29, 0x5);
+    struct scope_channel c;
+    scope_channel(1, &c);
+    if (c.input != SCOPE_IN_DC || !c.bwl) {
+        printf("FAIL scope_channel: input %u bwl %d\n", c.input, c.bwl);
+        failures++;
+    }
     return failures ? 1 : 0;
 }

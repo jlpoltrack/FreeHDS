@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "beep.h"
 #include "board.h"
 #include "busy_wait.h"
 #include "dataflash.h"
@@ -26,7 +27,6 @@
 #include "settings_log.h"
 #include "settings_record.h"
 #include "spi_hw.h"
-#include "tcmeter.h"
 
 #define VERSION SETTINGS_VERSION  // settings_record.h: changed whenever struct settings changes
 #define CHECK_MS 250U       // compare with the stored copy this often
@@ -82,10 +82,15 @@ static void collect(struct settings *s) {
     s->dec_source = (uint8_t)decode_source();
     s->dec_baud = decode_baud();
     s->ilv = *scope_ilv();
-    s->tc = *tcmeter_cfg();
     s->trend_span = meter_ui_trend_span();
     s->probe[0] = (uint8_t)(1 + probe_idx(c1.probe));
     s->probe[1] = (uint8_t)(1 + probe_idx(c2.probe));
+    s->input[0] = c1.input;
+    s->input[1] = c2.input;
+    s->flags = (uint8_t)((c1.bwl ? SETTINGS_F_BWL1 : 0U) | (c2.bwl ? SETTINGS_F_BWL2 : 0U) |
+                         (scope_ui_grid() ? 0U : SETTINGS_F_NO_GRID) | (beep_enabled() ? SETTINGS_F_BEEP : 0U) |
+                         (unsigned)scope_roll_mode() << SETTINGS_F_ROLL_SHIFT | (scope_peak() ? SETTINGS_F_PEAK : 0U));
+    s->disp = (uint8_t)(scope_ui_span_record() ? SETTINGS_D_SPAN_RECORD : 0U);
 }
 
 // Each setting through the setter its menu, key or SCPI command uses, only where it differs (an unchanged
@@ -104,15 +109,18 @@ void settings_text(struct tw *w) {
     for (unsigned c = 0; c < 2; c++) {
         char k[24] = "ch1_";
         k[2] = (char)('1' + c);
-        const char *name[] = {"vdiv", "probe", "on"};
+        static const char *const inputs[] = {"dc", "ac", "gnd"};
+        const char *name[] = {"vdiv", "probe", "on", "coupling", "bw_limit"};
         unsigned range = c ? s.ch2_range : s.ch1_range;
-        for (unsigned i = 0; i < 3; i++) {
+        for (unsigned i = 0; i < 5; i++) {
             unsigned n = 4;
             for (const char *p = name[i]; *p; p++) k[n++] = *p;
             k[n] = 0;
             if (i == 0) tw_kv(w, k, scope_range_name((int)range));
             else if (i == 1) tw_kvu(w, k, s.probe[c] >= 1 && s.probe[c] <= 4 ? factors[s.probe[c] - 1] : 0);
-            else tw_kv(w, k, c == 0 || s.ch2_on ? "yes" : "no");
+            else if (i == 2) tw_kv(w, k, c == 0 || s.ch2_on ? "yes" : "no");
+            else if (i == 3) tw_kv(w, k, inputs[s.input[c] <= 2 ? s.input[c] : 0]);
+            else tw_kv(w, k, s.flags & (c ? SETTINGS_F_BWL2 : SETTINGS_F_BWL1) ? "yes" : "no");
         }
     }
     tw_kvu(w, "trigger_source", s.trig_source);
@@ -137,6 +145,12 @@ void settings_text(struct tw *w) {
     tw_kvu(w, "brightness", s.brightness);
     tw_kvu(w, "dim_choice", s.dim);
     tw_kvu(w, "auto_off_choice", s.autooff);
+    static const char *const rolls[] = {"auto", "roll", "normal", "?"};
+    tw_kv(w, "timebase_mode", rolls[(s.flags & SETTINGS_F_ROLL_MASK) >> SETTINGS_F_ROLL_SHIFT]);
+    tw_kv(w, "acquire_mode", s.flags & SETTINGS_F_PEAK ? "peak" : "sample");
+    tw_kv(w, "measure_span", s.disp & SETTINGS_D_SPAN_RECORD ? "record" : "screen");
+    tw_kv(w, "grid", s.flags & SETTINGS_F_NO_GRID ? "off" : "on");
+    tw_kv(w, "key_beep", s.flags & SETTINGS_F_BEEP ? "on" : "off");
 }
 
 static void apply(const struct settings *s) {
@@ -150,12 +164,22 @@ static void apply(const struct settings *s) {
         scope_channel(ch, &c);
         if (f != c.probe) scope_set_probe(ch, (int)f);
     }
+    for (int ch = 1; ch <= 2; ch++) {
+        bool bwl = s->flags & (ch == 1 ? SETTINGS_F_BWL1 : SETTINGS_F_BWL2);
+        scope_channel(ch, &c);
+        if (s->input[ch - 1] != c.input) scope_set_input(ch, (enum scope_input)s->input[ch - 1]);
+        if (bwl != c.bwl) scope_set_bwl(ch, bwl);
+    }
     scope_channel(2, &c);
     if (s->ch2_on != c.on) scope_set_display(2, s->ch2_on);
     scope_channel(1, &c);
     if (s->ch1_range != c.range) scope_set_range_ch(1, s->ch1_range);
     scope_channel(2, &c);
     if (s->ch2_range != c.range) scope_set_range_ch(2, s->ch2_range);
+    enum scope_roll roll = (enum scope_roll)((s->flags & SETTINGS_F_ROLL_MASK) >> SETTINGS_F_ROLL_SHIFT);
+    if (roll != scope_roll_mode()) scope_set_roll(roll);  // before the timebase and position: it decides the window
+    bool peak = (s->flags & SETTINGS_F_PEAK) != 0;
+    if (peak != scope_peak()) scope_set_peak(peak);
     scope_info(&si);
     if (s->timebase != si.timebase) scope_set_timebase(s->timebase);
     if (s->hoff != scope_hoff_setting()) scope_hoff_restore(s->hoff);  // after the timebase: columns at that one
@@ -174,11 +198,15 @@ static void apply(const struct settings *s) {
     powermgr_set_brightness(s->brightness);
     powermgr_set_dim(s->dim);
     powermgr_set_autooff(s->autooff);
+    scope_ui_set_span_record(s->disp & SETTINGS_D_SPAN_RECORD);
+    bool grid = !(s->flags & SETTINGS_F_NO_GRID);
+    if (grid != scope_ui_grid()) scope_ui_set_grid(grid);
+    beep_set(s->flags & SETTINGS_F_BEEP);
 
     // The meter comes back in its last function, but never in a current one: that puts a shunt across the
     // leads, so DC V instead (AGENTS.md "Never select a current input path unasked"; owner, 2026-11-30).
     enum meter_func f = (enum meter_func)s->meter_func;
-    if (meter_is_current(f)) f = METER_DCV;
+    if (meter_is_current(f) || f >= METER_FUNC_COUNT) f = METER_DCV;  // or the removed thermocouple
     meter_set_resume(f);  // taken up when the meter screen is entered (defaults come only from the scope screen)
 
     // The generator's settings only; its output stays as it is (off at boot)
@@ -193,7 +221,6 @@ static void apply(const struct settings *s) {
     decode_set_source(s->dec_source);
     decode_set_baud(s->dec_baud);
     if (memcmp(&s->ilv, scope_ilv(), sizeof s->ilv)) scope_set_ilv(&s->ilv);
-    tcmeter_set_cfg(&s->tc);
     meter_ui_set_trend_span(s->trend_span);
 }
 
@@ -306,7 +333,6 @@ void settings_flush(void) {
 void settings_defaults(void) {
     if (gen_is_on()) gen_output(false);  // the default state, as at boot
     defaults.ilv = *scope_ilv();         // the unit's trims are not a user setting
-    defaults.tc.mcu_offset_c100 = tcmeter_cfg()->mcu_offset_c100;  // nor is its temperature sensor's offset
     apply(&defaults);
     struct settings cur;
     collect(&cur);

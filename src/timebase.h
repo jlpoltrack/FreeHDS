@@ -24,6 +24,9 @@ bool timebase_fast(unsigned i);      // 2 us/div and faster: 250 MS/s with one c
 bool timebase_roll(unsigned i);      // 100 ms/div and slower
 double timebase_rate(unsigned i, bool one_channel);  // nominal Sa/s, as stock shows it (0.5 at 1000 s)
 void timebase_acq(unsigned i, bool one_channel, struct timebase_acq *a);
+// The same with roll decided by the caller (the scope's Timebase > Mode); roll forced on is tested from 20 ms/div
+void timebase_acq_roll(unsigned i, bool one_channel, bool roll, struct timebase_acq *a);
+#define TIMEBASE_ROLL_FORCE_FIRST 20U  // 20 ms/div: the fastest forced roll seen scrolling on the scope (2026-12-01)
 int timebase_find(double seconds);  // index of the step within 0.1 %, else -1
 void timebase_fallback_shift(unsigned i, int32_t *r22, uint16_t *r24);  // stock's on this unit, one channel
 

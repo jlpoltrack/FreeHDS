@@ -481,7 +481,7 @@ static int32_t get(uint16_t id) { return store[id & 0xFF]; }
 static void set(uint16_t id, int32_t v) { store[id & 0xFF] = v; }
 static void act(uint16_t id) { actions += id == UI_SYS_DEFAULTS; }
 // As scope_ui.c: unknown ids (submenu rows have 0) are disabled, yet submenus must open
-static bool enabled(uint16_t id) { return id != UI_ACQ_AVERAGES && id != 0; }
+static bool enabled(uint16_t id) { return id != UI_ACQ_MODE && id != 0; }  // Mode stands in for a disabled row
 static const ui_menu_ops_t ops = {get, set, act, enabled};
 
 static void test_menu(void) {
@@ -491,11 +491,7 @@ static void test_menu(void) {
     CHECK(ui_menu_key(&m, KEY_UP) == UI_MENU_REDRAW && !strcmp(ui_menu_item(&m)->name, "System"));  // wraps
     ui_menu_key(&m, KEY_DOWN);
     ui_menu_key(&m, KEY_RIGHT);  // Channel 1
-    CHECK(m.depth == 2 && ui_menu_item(&m)->id == UI_CH1_ON);
-    CHECK(ui_menu_key(&m, KEY_RIGHT) == UI_MENU_CHANGED && store[UI_CH1_ON] == 1);  // toggle
-    ui_menu_key(&m, KEY_LEFT);
-    CHECK(store[UI_CH1_ON] == 0 && m.depth == 2);  // Left flips a toggle, doesn't leave
-    ui_menu_key(&m, KEY_DOWN);  // V/div
+    CHECK(m.depth == 2 && ui_menu_item(&m)->id == UI_CH1_VDIV);  // no Display row: CH1 is always on
     store[UI_CH1_VDIV] = 0;
     ui_menu_key(&m, KEY_LEFT);
     CHECK(store[UI_CH1_VDIV] == 18);  // wraps to 10kV: the list runs to 10 V at 1000X
@@ -521,15 +517,23 @@ static void test_menu(void) {
     CHECK(ui_menu_key(&m, KEY_BACK) == UI_MENU_REDRAW && m.depth == 1);
     CHECK(ui_menu_key(&m, KEY_PLAY) == UI_MENU_IGNORED);
 
-    // Acquire > Averages is disabled: no change
+    // Channel 2 starts with Display, a toggle
+    ui_menu_open(&m, &ui_settings_menu, &ops);
+    ui_menu_key(&m, KEY_DOWN);
+    ui_menu_key(&m, KEY_RIGHT);
+    CHECK(m.depth == 2 && ui_menu_item(&m)->id == UI_CH2_ON);
+    CHECK(ui_menu_key(&m, KEY_RIGHT) == UI_MENU_CHANGED && store[UI_CH2_ON & 0xFF] == 1);  // toggle
+    ui_menu_key(&m, KEY_LEFT);
+    CHECK(store[UI_CH2_ON & 0xFF] == 0 && m.depth == 2);  // Left flips a toggle, doesn't leave
+
+    // A disabled row (Acquire > Mode in this fake): no change
     ui_menu_open(&m, &ui_settings_menu, &ops);
     for (int i = 0; i < 4; i++) {
         ui_menu_key(&m, KEY_DOWN);
     }
     ui_menu_key(&m, KEY_RIGHT);
-    ui_menu_key(&m, KEY_DOWN);
-    CHECK(ui_menu_item(&m)->id == UI_ACQ_AVERAGES);
-    CHECK(ui_menu_key(&m, KEY_RIGHT) == UI_MENU_IGNORED && store[UI_ACQ_AVERAGES] == 0);
+    CHECK(ui_menu_item(&m)->id == UI_ACQ_MODE);
+    CHECK(ui_menu_key(&m, KEY_RIGHT) == UI_MENU_IGNORED && store[UI_ACQ_MODE] == 0);
     CHECK(ui_menu_key(&m, KEY_LEFT) == UI_MENU_IGNORED);
 
     // Measure has more rows than fit: the first row shown follows the selection

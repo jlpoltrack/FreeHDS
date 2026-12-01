@@ -339,17 +339,60 @@ static int s_prob(const scpi_req_t *req) {
     return scope_set_probe(ch, (int)v) ? SCPI_OK : ERR_STATE;
 }
 
+// OpenOSC's DC and AC, and GND (the front end has it: reg 29 code 2)
+static const char *const couplings[] = {"DC", "AC", "GND", NULL};
+
 static int s_coup(const scpi_req_t *req) {
-    static const char *const choices[] = {"DC", "AC", NULL};
-    if (!chan(req)) return SCPI_ERR_ILLEGAL_VALUE;
-    int c = scpi_param_choice(req->params, choices);
+    int ch = chan(req);
+    if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
+    int c = scpi_param_choice(req->params, couplings);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
-    return c == 0 ? SCPI_OK : ERR_HARDWARE;  // the inputs are DC coupled
+    return scope_set_input(ch, (enum scope_input)c) ? SCPI_OK : ERR_STATE;
 }
 
 static int q_coup(const scpi_req_t *req, scpi_out_t *out) {
-    if (!chan(req)) return SCPI_ERR_ILLEGAL_VALUE;
-    return q_text(req, out);
+    int ch = chan(req);
+    if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
+    struct scope_channel c;
+    scope_channel(ch, &c);
+    scpi_out_str(out, couplings[c.input <= SCOPE_IN_GND ? c.input : 0]);
+    return SCPI_OK;
+}
+
+// Bandwidth limit (about 20 MHz): OpenOSC's command, which there accepts only OFF
+static int s_bwl(const scpi_req_t *req) {
+    int ch = chan(req);
+    bool on;
+    if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
+    if (!scpi_param_bool(req->params, &on)) return req->params[0] ? SCPI_ERR_DATA_TYPE : SCPI_ERR_MISSING_PARAM;
+    return scope_set_bwl(ch, on) ? SCPI_OK : ERR_STATE;
+}
+
+static int q_bwl(const scpi_req_t *req, scpi_out_t *out) {
+    int ch = chan(req);
+    if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
+    struct scope_channel c;
+    scope_channel(ch, &c);
+    scpi_out_int(out, c.bwl);
+    return SCPI_OK;
+}
+
+// OpenOSC's auto roll: ON rolls from 100 ms/div (Auto), OFF never (Normal); the menu's forced Roll reads as 1
+// ON auto roll (OpenOSC), OFF never; FORCe (ours) rolls from 20 ms/div, the menu's Roll. The query reads 1 unless OFF
+static int s_roll(const scpi_req_t *req) {
+    static const char *const force[] = {"FORCe", NULL};
+    bool on;
+    enum scope_roll m;
+    if (scpi_param_bool(req->params, &on)) m = on ? SCOPE_ROLL_AUTO : SCOPE_ROLL_OFF;
+    else if (scpi_param_choice(req->params, force) == 0) m = SCOPE_ROLL_ON;
+    else return req->params[0] ? SCPI_ERR_DATA_TYPE : SCPI_ERR_MISSING_PARAM;
+    return scope_set_roll(m) ? SCPI_OK : ERR_STATE;
+}
+
+static int q_roll(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, scope_roll_mode() != SCOPE_ROLL_OFF);
+    return SCPI_OK;
 }
 
 // --- trigger -------------------------------------------------------------------------------------------------
@@ -770,13 +813,14 @@ static const scpi_cmd_t cmds[] = {
     {":TIMebase:SCALe", s_tscal, q_tscal, NULL},
     {":TIMebase:OFFSet", s_toffs, q_toffs, NULL},
     {":CHANnel#:DISPlay", s_disp, q_disp, NULL},
-    {":CHANnel#:COUPling", s_coup, q_coup, (void *)"DC"},
+    {":CHANnel#:COUPling", s_coup, q_coup, NULL},
+    {":CHANnel#:BWLimit", s_bwl, q_bwl, NULL},
     {":CHANnel#:PROBe", s_prob, q_prob, NULL},
     {":CHANnel#:SCALe", s_scal, q_scal, NULL},
     {":CHANnel#:OFFSet", s_offs, q_offs, NULL},
     {":ACQuire:SRATe", NULL, q_srat, NULL},
     {":ACQuire:MDEPth", s_mdep, q_mdep, NULL},
-    {":ACQuire:ROLL", s_off_only, q_int, (void *)0},  // roll is automatic from 100 ms/div: not offered to a client
+    {":ACQuire:ROLL", s_roll, q_roll, NULL},
     {":WAVeform:SOURce", s_wsour, q_wsour, NULL},
     {":WAVeform:MODE", s_only, q_text, (void *)"RAW"},
     {":WAVeform:FORMat", s_only, q_text, (void *)"BYTE"},

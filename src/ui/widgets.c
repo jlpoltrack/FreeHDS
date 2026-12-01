@@ -133,8 +133,8 @@ void ui_channel_readout(int x, int y, int w, int ch, bool on, const char *vdiv, 
     if (!on) {
         gfx_text(tx, ty, "OFF", &font_medium, UI_MUTED);
     } else {
-        tx = gfx_text(tx, ty, vdiv, &font_medium, c) + 5;
-        tx = gfx_text(tx, ty + 2, coupling, &font_small, UI_TEXT) + 5;
+        tx = gfx_text(tx, ty, vdiv, &font_medium, c) + 3;  // 3 px: "10kV GND 1000X" fits 102 px
+        tx = gfx_text(tx, ty + 2, coupling, &font_small, UI_TEXT) + 3;
         if (probe) {
             gfx_text(tx, ty + 2, probe, &font_small, UI_MUTED);
         }

@@ -1,7 +1,7 @@
 # Host unit tests for the hardware-free code, built with the host compiler (no ARM toolchain):
 #   cmake -S tests -B build-host && cmake --build build-host && ctest --test-dir build-host --output-on-failure
 cmake_minimum_required(VERSION 3.25)
-project(openscopemeter_host_tests C)
+project(openhds_host_tests C)
 enable_testing()
 
 set(HOST_FLAGS -Wall -Wextra -Werror -fsanitize=address,undefined -ffp-contract=off)
@@ -17,7 +17,7 @@ set_target_properties(test_scpi PROPERTIES C_STANDARD 11)
 add_test(NAME scpi COMMAND test_scpi)
 
 # meterfmt.c and meter_scpi.c, the latter against a fake meter.c (fake_meter in test_meter.c)
-add_executable(test_meter test_meter.c ../src/meterfmt.c ../src/meter_scpi.c ../src/scpi.c ../src/tc.c ../src/tcmeter.c
+add_executable(test_meter test_meter.c ../src/meterfmt.c ../src/meter_scpi.c ../src/scpi.c
   ../src/battery.c)
 target_include_directories(test_meter PRIVATE ../src)
 target_compile_options(test_meter PRIVATE -Wall -Wextra -Werror -fsanitize=address,undefined)
@@ -33,18 +33,6 @@ target_compile_options(test_gen_scpi PRIVATE -Wall -Wextra -Werror -fsanitize=ad
 target_link_options(test_gen_scpi PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_gen_scpi PROPERTIES C_STANDARD 11)
 add_test(NAME gen_scpi COMMAND test_gen_scpi)
-
-# The thermocouple functions (tc.c, NIST tables) and the mode on U15's frames (tcmeter.c, with battery.c's sensor formula)
-add_executable(test_tc test_tc.c ../src/tc.c)
-add_executable(test_tcmeter test_tcmeter.c ../src/tc.c ../src/tcmeter.c ../src/meterfmt.c ../src/battery.c)
-foreach(t tc tcmeter)
-  target_include_directories(test_${t} PRIVATE ../src)
-  target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
-  target_compile_definitions(test_${t} PRIVATE BATTERY_HOST_TEST)
-  target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
-  set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
-  add_test(NAME ${t} COMMAND test_${t})
-endforeach()
 
 # Serial decoders (src/decode/), deepread.c on a fake FPGA, decode_scpi.c on a fake deep read
 set(DECODE_SOURCES ../src/decode/decode.c ../src/decode/uart.c ../src/decode/i2c.c ../src/decode/spi.c)
@@ -392,7 +380,7 @@ set_target_properties(test_busy_wait PROPERTIES C_STANDARD 11)
 add_test(NAME busy_wait COMMAND test_busy_wait)
 
 # The settings record loaded through settings.c's real block table (settings_record.c): every length an earlier build wrote
-add_executable(test_record test_record.c ../src/settings_record.c ../src/settings_level.c ../src/ilv.c ../src/tcmeter.c ../src/tc.c ../src/meterfmt.c ../src/battery.c
+add_executable(test_record test_record.c ../src/settings_record.c ../src/settings_level.c ../src/ilv.c ../src/meterfmt.c ../src/battery.c
   ../src/settings_log.c ../src/crc32.c)
 target_include_directories(test_record PRIVATE ../src)
 target_compile_options(test_record PRIVATE ${HOST_FLAGS})
@@ -474,7 +462,8 @@ add_executable(test_usb_files test_usb_files.c ../src/usb_files.c ../src/vfat.c 
   ../src/png_enc.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c)
 add_executable(test_scpi_chan test_scpi_chan.c ../src/scpi_chan.c ../src/scpi.c)
 add_executable(test_zoyi_scpi test_zoyi_scpi.c ../src/zoyi_scpi.c ../src/wav_calc.c ../src/scpi.c ../src/oscfmt.c)
-foreach(t usb_desc vfat msc usb_files scpi_chan zoyi_scpi)
+add_executable(test_menu_scpi test_menu_scpi.c ../src/menu_scpi.c ../src/scpi.c)
+foreach(t usb_desc vfat msc usb_files scpi_chan zoyi_scpi menu_scpi)
   target_include_directories(test_${t} PRIVATE ../src)
   target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
   target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)

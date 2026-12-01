@@ -28,7 +28,7 @@ static struct {
     const struct scrpng_hw *hw;
     uint8_t *buf;
     const uint16_t *pal;
-    uint16_t cd;
+    uint16_t (*cd)(void);  // palette entry CD now (the grid; Display > Grid)
     bool chip;
     uint32_t seq[SLOTS];  // 0: no valid shot in the slot
     enum phase ph;
@@ -187,7 +187,7 @@ static void cap_begin(void) {
     S.ph = PH_CAP;
     S.woff = S.crc = S.piece_n = S.piece_done = 0;
     S.last_piece = false;
-    scrpng_start(S.hw, S.buf, S.pal, S.cd, S.now);
+    scrpng_start(S.hw, S.buf, S.pal, S.cd(), S.now);
 }
 
 static void prep_poll(void) {
@@ -282,7 +282,7 @@ void shots_poll(uint32_t now_ms) {
     if (us > S.max_poll_us) S.max_poll_us = us;
 }
 
-void shots_init(const struct scrpng_hw *hw, uint8_t *buf, const uint16_t *pal13, uint16_t pal_cd) {
+void shots_init(const struct scrpng_hw *hw, uint8_t *buf, const uint16_t *pal13, uint16_t (*pal_cd)(void)) {
     memset(&S, 0, sizeof S);
     S.hw = hw;
     S.buf = buf;

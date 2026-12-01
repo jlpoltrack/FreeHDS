@@ -14,7 +14,7 @@ small loader that makes later updates safe. The design record and the stock boot
 - **A unit in the first layout (V1)** is installed over SWD as above: the migration image that moved one without a probe
   was removed after it moved the owner's unit (tag `layout-v1-migration`, [install-recovery.md](install-recovery.md) section 7).
 - **Updates** of the main image, and of the loader inside it, go through the loader with Tools-Bench `hds25s/`:
-  `python tools/oscupdate.py ../../Hardware-OpenScopemeter/build/app.bin` over USB (about 4 s), or `--ble` through the
+  `python tools/oscupdate.py ../../Hardware-OpenHDS/build/app.bin` over USB (about 4 s), or `--ble` through the
   BLE bridge (no cable; about 37 s for the 220 KB image, scope on). Settings are kept. `oscupdate.py` asks the loader
   for its layout (`:LOADer:LAYout?`) and refuses a loader that does not answer it (V6 or older) or an image not linked for V2.
 - **Loader recovery:** hold F1 at power-on to stay in the loader (Play/Pause light blinking); an update that was cut

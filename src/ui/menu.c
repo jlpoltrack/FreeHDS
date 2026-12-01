@@ -307,3 +307,9 @@ void ui_menu_keys(const ui_menu_t *m, ui_key_t keys[4]) {
     }
     keys[3] = (ui_key_t){"Menu", m->depth > 1 ? "Back" : "Close", 0, true};
 }
+
+uint32_t ui_menu_state(const ui_menu_t *m) {
+    const ui_item_t *it = ui_menu_item(m);
+    if (!it) return 0;
+    return m->depth | (m->editing ? 0x80U : 0U) | (uint32_t)it->id << 16;
+}

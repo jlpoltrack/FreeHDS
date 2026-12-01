@@ -170,11 +170,7 @@ static void reading(const ui_meter_view_t *v) {
         int w = gfx_text_width(v->note, &font_medium);
         gfx_text(GFX_W - MARGIN - w, note_y, v->note, &font_medium, v->note_colour ? v->note_colour : UI_ACCENT);
     }
-    if (v->bar >= 0) {
-        ui_bar(MARGIN, bar_y, GFX_W - 2 * MARGIN, 5, v->bar, v->ol ? UI_ACCENT : UI_CH1);
-    } else if (v->info[0]) {
-        gfx_text(MARGIN, bar_y - 1, v->info, &font_small, UI_MUTED);
-    }
+    if (v->bar >= 0) ui_bar(MARGIN, bar_y, GFX_W - 2 * MARGIN, 5, v->bar, v->ol ? UI_ACCENT : UI_CH1);
 }
 
 // Value text without the space before its unit, so four fit on one small-font line
@@ -218,9 +214,8 @@ static int debug_line(const ui_meter_view_t *v, int y) {
 // Key hints for what the soft keys don't show: key names in text colour, their action muted
 static void hints(const ui_meter_view_t *v, int y) {
     const char *const parts[] = {"CH1/2", " Trend      ", "HOR", v->current ? " Leave current" : " Current"};
-    const char *const tparts[] = {"Meas", " Hi-res  ", "Auto", " Type  ", "Left", " CJ  ", "Right", " Unit"};
-    const char *const *p = v->temp ? tparts : parts;
-    int n = v->temp ? 8 : 4, w = 0;
+    const char *const *p = parts;
+    int n = 4, w = 0;
     for (int i = 0; i < n; i++) w += gfx_text_width(p[i], &font_small);
     int x = (GFX_W - w) / 2;  // centred
     for (int i = 0; i < n; i++) x = gfx_text(x, y, p[i], &font_small, i % 2 ? UI_MUTED : UI_TEXT);

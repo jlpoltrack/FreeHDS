@@ -9,7 +9,6 @@
 #include "meter.h"
 #include "meter_scpi.h"
 #include "scpi.h"
-#include "tcmeter.h"
 
 static int failures, checks;
 
@@ -413,22 +412,21 @@ bool meter_freq_enabled(void) { return true; }
 static uint8_t trend_span = METER_SPAN_DEFAULT;
 uint8_t meter_ui_trend_span(void) { return trend_span; }
 void meter_ui_set_trend_span(uint8_t span) { trend_span = span; }
+static bool trend_shown, debug_line;
+bool meter_ui_trend_shown(void) { return trend_shown; }
+void meter_ui_show_trend(bool on) { trend_shown = on; }
+bool meter_ui_debug(void) { return debug_line; }
+void meter_ui_set_debug(bool on) { debug_line = on; }
 enum meter_func meter_target(void) { return target; }
 uint32_t board_millis(void) { return now_ms += 100; }
 void board_watchdog_feed(void) {}
 
-static uint32_t clock_ms;
 
 static void receive(const uint8_t *raw) {
     memcpy(frame, raw, sizeof frame);
     have_frame = true;
     frame_seq++;
-    struct meter_decoded d = dec(raw), t;
-    if (target == METER_TEMP) {  // as meter.c's update_session
-        if (tcmeter_take_changed()) meterfmt_session_rel(&session, false);
-        if (tcmeter_convert(&d, clock_ms += 1200, &t)) meterfmt_session_feed(&session, &t);
-        return;
-    }
+    struct meter_decoded d = dec(raw);
     meterfmt_session_feed(&session, &d);
 }
 
@@ -466,87 +464,11 @@ static const char *run(const char *line) {
     } while (0)
 #define EXPECT_PREFIX(line, want) CHECK(strncmp(run(line), (want), strlen(want)) == 0 || (printf("  got %s", reply), 0))
 
-static bool near_reply(const char *line, double want) {  // a number reply within 1e-3 of want
-    double v = strtod(run(line), NULL);
-    return fabs(v - want) < 1e-3;
-}
-
-// Thermocouple mode: OpenOSC's SYST:DMM:TEMP:* (readings in degC whatever the screen shows) and our extras
+// The thermocouple was removed (owner, 2026-12-01): its commands are unknown headers now
 static void test_scpi_temp(void) {
-    struct tcmeter_cfg zero;
-    memset(&zero, 0, sizeof zero);
-    tcmeter_set_cfg(&zero);
-    target = METER_DCV;
-    EXPECT_ERR("CONF:TEMP", 0);
-    CHECK(target == METER_TEMP);
-    EXPECT("FUNC?", "\"TEMP\"\n");
-    EXPECT("SYST:DMM:TEMP:TYPE?", "K\n");
-    EXPECT_ERR("SYST:DMM:TEMP:TYPE j", 0);
-    EXPECT("SYST:DMM:TEMP:TYPE?", "J\n");
-    EXPECT_ERR("SYST:DMM:TEMP:TYPE N", SCPI_ERR_ILLEGAL_VALUE);  // OpenOSC's B, N, R, S: not with U15's mV
-    EXPECT_ERR("SYST:DMM:TEMP:TYPE", SCPI_ERR_MISSING_PARAM);
-    EXPECT_ERR("SYST:DMM:TEMP:TYPE K", 0);
-    EXPECT("SYST:DMM:TEMP:RES?", "NORM\n");
-    EXPECT("SYST:DMM:TEMP:UNIT?", "C\n");
-    EXPECT_ERR("SYST:DMM:TEMP:CJUN?", -230);  // the MCU's sensor, no fixed value
-    EXPECT_ERR("SYST:DMM:TEMP:CJUN:VAL?", -230);  // no sensor reading yet
-
-    // the sensor: counts for 25.00 degC, and the offset that matches it to another meter
-    tcmeter_set_mcu(1799.76, 1000);
-    EXPECT(":DEBug:TEMP?", "25.0,1799.76\n");
-    EXPECT(":DEBug:TEMP:OFFSet?", "0.00\n");
-    EXPECT_ERR(":DEBug:TEMP:OFFSet -1.5", 0);
-    EXPECT(":DEBug:TEMP?", "23.5,1799.76\n");
-    EXPECT_ERR(":DEBug:TEMP:OFFSet 51", SCPI_ERR_ILLEGAL_VALUE);
-    EXPECT_ERR(":DEBug:TEMP:OFFSet", SCPI_ERR_MISSING_PARAM);
-    EXPECT_ERR(":DEBug:TEMP:OFFSet 0", 0);
-    CHECK(near_reply("SYST:DMM:TEMP:CJUN:VAL?", 25.0));
-    tcmeter_set_mcu(-1, 1100);
-    EXPECT_ERR(":DEBug:TEMP?", SCPI_ERR_EXEC);
-
-    // readings: 3.10 mV on type K against a fixed 25.0 degC junction is 100.1 degC
-    EXPECT_ERR("SYST:DMM:TEMP:CJUN 25", 0);
-    CHECK(tcmeter_cfg()->cj_source == TC_CJ_FIXED);
-    EXPECT("SYST:DMM:TEMP:CJUN?", "2.500000e+01\n");
-    EXPECT_ERR("SYST:DMM:TEMP:CJUN 120", -222);
-    EXPECT_ERR("SYST:DMM:TEMP:CJUN x", SCPI_ERR_DATA_TYPE);
-    static const uint8_t F_TC_310[] = FRAME(0x10, 0x01, 0x36, 0x22, 0x01, 0x20, 0x00);  // 3.10 mV on the 200 mV range
-    static const uint8_t F_TC_OL[] = FRAME(0x10, 0xFF, 0xFF, 0x22, 0x01, 0x20, 0x00);
-    receive(F_TC_310);
-    receive(F_TC_310);
-    CHECK(near_reply("MEAS?", 100.097));
-    EXPECT_PREFIX("SYST:DMM:STAT?", "2,");
-    EXPECT_ERR("SYST:DMM:TEMP:CJUN 30", 0);  // a new junction ends the statistics
-    receive(F_TC_310);
-    CHECK(near_reply("MEAS?", 105.01));  // 3.10 mV + E(30 degC) = 4.30 mV
-    EXPECT_ERR("SYST:DMM:TEMP:RES HIGH", 0);
-    EXPECT("SYST:DMM:TEMP:RES?", "HIGH\n");
-    EXPECT_ERR("SYST:DMM:TEMP:RES NORM", 0);
-    EXPECT_ERR("SYST:DMM:TEMP:RES fast", SCPI_ERR_ILLEGAL_VALUE);
-
-    // degF on the screen: SCPI readings, statistics and the junction stay in degC
-    EXPECT_ERR("SYST:DMM:TEMP:UNIT F", 0);
-    EXPECT("SYST:DMM:TEMP:UNIT?", "F\n");
-    EXPECT_ERR("SYST:DMM:TEMP:UNIT K", SCPI_ERR_ILLEGAL_VALUE);
-    EXPECT("SYST:DMM:TEMP:CJUN?", "3.000000e+01\n");
-    EXPECT_ERR("SYST:DMM:TEMP:CJUN 25", 0);
-    receive(F_TC_310);
-    receive(F_TC_310);
-    CHECK(near_reply("MEAS?", 100.097));
-    EXPECT_PREFIX("SYST:DMM:RES?", "12,1.000");
-    EXPECT_PREFIX("SYST:DMM:STAT?", "2,1.000");
-    EXPECT_PREFIX("SYST:DMM:STAT?", "2,1.0009");
-    EXPECT_ERR("SYST:DMM:REL ON", 0);  // a relative reading is a difference: x 1/1.8, no offset
-    receive(F_TC_310);
-    CHECK(near_reply("MEAS?", 0));
-    EXPECT_ERR("SYST:DMM:REL OFF", 0);
-    EXPECT_ERR("SYST:DMM:TEMP:UNIT C", 0);
-    receive(F_TC_OL);
-    EXPECT("MEAS?", "1E+9\n");  // OpenOSC's overload
-    EXPECT_ERR("RANG 1", -221);  // held on the 200 mV range
-    EXPECT_ERR("SYST:DMM:TEMP:CJUN NONE", 0);
-    CHECK(tcmeter_cfg()->cj_source == TC_CJ_MCU);
-    target = METER_DCV;
+    EXPECT_ERR("CONF:TEMP", SCPI_ERR_UNDEFINED_HEADER);
+    EXPECT_ERR("SYST:DMM:TEMP:TYPE?", SCPI_ERR_UNDEFINED_HEADER);
+    EXPECT_ERR(":DEBug:TEMP?", SCPI_ERR_UNDEFINED_HEADER);
 }
 
 static void test_scpi(void) {
@@ -686,6 +608,13 @@ static void test_scpi(void) {
     EXPECT_ERR("SYST:DMM:TREN:SPAN 10", 0);
     CHECK(trend_span == METER_SPAN_10S);
     EXPECT_ERR("SYST:DMM:TREN:SPAN 30", -222);
+    EXPECT_ERR("SYST:DMM:TREN:DISP ON", 0);
+    CHECK(trend_shown);
+    EXPECT("SYST:DMM:TREN:DISP?", "1\n");
+    EXPECT_ERR("SYST:DMM:DEB 1", 0);
+    CHECK(debug_line);
+    EXPECT_ERR("SYST:DMM:DEB MAYBE", -224);
+    EXPECT("SYST:DMM:DEB?", "1\n");
     EXPECT_ERR("SYST:DMM:TREN:SPAN 60", 0);
 
     // statistics: count,min,max,average,quantity,sequence
@@ -711,16 +640,8 @@ static void test_scpi(void) {
 }
 
 static void test_temp_func(void) {
-    CHECK_STR(meterfmt_func_name(METER_TEMP), "TEMP");
-    CHECK(meterfmt_func_base(METER_TEMP) == BASE_C && meterfmt_func_fn(METER_TEMP) == 0x1 && meterfmt_func_sub(METER_TEMP) == 0);
-    CHECK(!meterfmt_is_current(METER_TEMP) && !meterfmt_is_volts(METER_TEMP) && !meterfmt_is_ac(METER_TEMP));
-    CHECK(METER_TEMP < METER_FUNC_COUNT);
     // U15's DC mV frames are DC mV: the thermocouple function is only ever the target, never what a frame decodes to
     CHECK(meterfmt_frame_func(F_DCMV_012) == METER_DCMV && dec(F_DCMV_012).func == METER_DCMV);
-    CHECK_STR(meterfmt_range_label(METER_TEMP, 0), "200mV");
-    char b[24];
-    meterfmt_eng(b, sizeof b, 21.5, BASE_C);
-    CHECK_STR(b, "21.50 C");
 }
 
 // U15 changing range by itself: the first frame at the new range is left out (OpenOSC #151), judged on the frame before

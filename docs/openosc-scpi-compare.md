@@ -108,7 +108,7 @@ These affect the usbdev work and every alias above. Same header, different behav
 | `TRIG:EDGE:SOUR?` | `CHAN1` | `CH1` | `CHAN1` as an argument must be accepted too |
 | `TRIG:EDGE:LEV?` | a number in volts | stock text with units (`480mV`) | Clients parse a float |
 | `:DMM:...` | none (`DMM:` is only the parallel-mode prefix) | our own tree: `:DMM:MEAS?`, `:DMM:RANGE` | `DMM:CONF:VOLT:DC` and ours coexist only if the alias table owns the longer paths |
-| `*IDN?` | `OpenOSC,DS1052|XDM1041,...` | `OpenScopemeter,HDS25S,...` | Keep ours; a client keyed to Rigol names needs the aliases, not the identity |
+| `*IDN?` | `OpenOSC,DS1052|XDM1041,...` | `OpenHDS,HDS25S,...` | Keep ours; a client keyed to Rigol names needs the aliases, not the identity |
 | overload | `1E+9` (Owon's sentinel) | `9.9e+37` in volts and amperes, `0` in ohms | Pick per dialect with the alias, not globally |
 | error codes | `-222` range, `-224` keyword, `-221` state, `-230` no data, `-241` hardware | `-224` for any bad value, `-200` for the rest | An alias layer needs the finer codes only if a client reads them |
 
@@ -141,7 +141,7 @@ and its effort. A row's `Ours` text names our command and its differences.
 
 | ID | OpenOSC | n | What it does | Ours | Hardware | Rec | Eff |
 |---|---|---|---|---|---|---|---|
-| A1 | `*IDN?` | 1 | Identity `OpenOSC,<DS1052 or XDM1041>,<serial>,<version>` by profile | same: `OpenScopemeter,HDS25S,<serial>,<version>` on purpose | yes | - | - |
+| A1 | `*IDN?` | 1 | Identity `OpenOSC,<DS1052 or XDM1041>,<serial>,<version>` by profile | same: `OpenHDS,HDS25S,<serial>,<version>` on purpose | yes | - | - |
 | A2 | `*CLS` | 1 | Clears the error queue and event bits | same | yes | - | - |
 | A3 | `*OPC?` | 1 | Waits for a meter change, a generator confirm or a Single capture, then `1` | same header; answers `1` at once (our commands finish before they reply; a Single is polled with `:TRIGger:STATus?`) | yes | - | - |
 | A4 | `*OPC`, `*WAI` | 2 | Set the operation-complete event; wait | missing | yes | add (no-ops, as `*OPC?`) | S |
@@ -203,12 +203,12 @@ and its effort. A row's `Ours` text names our command and its differences.
 | ID | OpenOSC | n | What it does | Ours | Hardware | Rec | Eff |
 |---|---|---|---|---|---|---|---|
 | C1 | `CHAN<n>:DISP` | 1 | Channel on or off (never the last one off) | equiv: `:CH#:DISPlay` | yes | usbdev | - |
-| C2 | `CHAN<n>:COUP` | 1 | AC or DC | equiv: `:CH#:COUPling` (fixed DC) | DC only | usbdev (query) | - |
+| C2 | `CHAN<n>:COUP` | 1 | AC or DC | done 2026-12-01: DC, AC and GND (reg 29) | yes | done | - |
 | C3 | `CHAN<n>:PROB` | 1 | Probe ratio 1, 10, 50, 100, 500, 1000, 10000 (the 20 and 200 ratios arrived in v0.22.12) | equiv: `:CH#:PROBe 1X\|10X\|100X\|1000X` (owner: no other ratios) | software | usbdev | - |
 | C4 | `CHAN<n>:SCAL` | 1 | Volts per division | equiv: `:CH#:SCALe` (10 mV-10 V) | yes | usbdev | - |
 | C5 | `CHAN<n>:RANG` | 1 | Full range, eight times the scale | missing | yes | alias | S |
 | C6 | `CHAN<n>:OFFS` | 1 | Offset in volts | equiv: `:CH#:OFFSet` (position in divisions, 0.04 steps) | yes | usbdev | - |
-| C7 | `CHAN<n>:BWL` | 1 | Bandwidth limit, only OFF accepted | missing | no limit | alias (accept OFF) | S |
+| C7 | `CHAN<n>:BWL` | 1 | Bandwidth limit, only OFF accepted | done 2026-12-01: ON and OFF (reg 2E, about 20 MHz) | yes | done | - |
 
 ### D. Waveform data
 

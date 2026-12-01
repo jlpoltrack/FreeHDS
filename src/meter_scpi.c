@@ -1,6 +1,6 @@
 // The meter over SCPI in OpenOSC's names (its DMM profile's CONF:*, FUNC?, AUTO, RANG, MEAS?, READ? and SYST:DMM:*), on
 // meter.c; our own additions only where OpenOSC has none. Replies and codes as OpenOSC (docs/scpi.md "Meter"): readings in
-// SI (degC for temperature, whatever the screen shows), overload 1E+9, no reading NAN with -230.
+// SI, overload 1E+9, no reading NAN with -230.
 #include "meter_scpi.h"
 
 #include <stddef.h>
@@ -10,7 +10,6 @@
 #include "meter.h"
 #include "meter_ui.h"
 #include "scpi.h"
-#include "tcmeter.h"
 
 #define ERR_STATE -221
 #define ERR_RANGE -222
@@ -39,7 +38,6 @@ static const struct {
     {"CONFigure:MVOLtage:AC", METER_ACMV}, {"CONFigure:CURRent:DC", METER_DCA},  {"CONFigure:CURRent:AC", METER_ACA},
     {"CONFigure:MCURrent:DC", METER_DCMA}, {"CONFigure:MCURrent:AC", METER_ACMA}, {"CONFigure:RESistance", METER_OHM},
     {"CONFigure:CONTinuity", METER_CONT}, {"CONFigure:DIODe", METER_DIODE},     {"CONFigure:CAPacitance", METER_CAP},
-    {"CONFigure:TEMPerature", METER_TEMP},
 };
 
 // A SCPI command is an explicit request, so it may enter current (owner, 2026-11-29)
@@ -58,7 +56,7 @@ static int func_code(enum meter_func f) {
     static const int8_t code[METER_FUNC_COUNT] = {
         [METER_DCV] = 0, [METER_ACV] = 1, [METER_OHM] = 2, [METER_CONT] = 3, [METER_DIODE] = 4, [METER_CAP] = 5,
         [METER_DCA] = 6, [METER_ACA] = 7, [METER_DCMV] = 8, [METER_ACMV] = 9, [METER_DCMA] = 10, [METER_ACMA] = 11,
-        [METER_FREQ] = 1, [METER_TEMP] = 12,
+        [METER_FREQ] = 1,
     };
     return f < METER_FUNC_COUNT ? code[f] : 13;
 }
@@ -67,9 +65,9 @@ static int func_code(enum meter_func f) {
 static int q_func(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     static const char *const names[] = {"VOLT", "VOLT AC", "RES", "CONT", "DIOD", "CAP", "CURR", "CURR AC",
-                                        "VOLT", "VOLT AC", "CURR", "CURR AC", "TEMP"};
+                                        "VOLT", "VOLT AC", "CURR", "CURR AC"};
     int c = func_code(meter_target());
-    if (c > 12) return nan_reply(out, ERR_NO_DATA);
+    if (c > 11) return nan_reply(out, ERR_NO_DATA);
     scpi_out_str(out, "\"");
     scpi_out_str(out, names[c]);
     scpi_out_str(out, "\"");
@@ -186,13 +184,6 @@ static int s_rate(const scpi_req_t *req) {
 
 // --- readings --------------------------------------------------------------------------------------------------
 
-// A session value in SI: temperatures go back to degC (the session holds the screen's unit), a relative one as a difference
-static double si_value(const struct meter_session *s, double v) {
-    if (s->func != METER_TEMP && meter_target() != METER_TEMP) return v;
-    if (!tcmeter_cfg()->unit) return v;
-    return s->rel ? v / 1.8 : tcmeter_from_unit(v);
-}
-
 // MEAS?, MEAS1?, FETC?: the reading shown (hold freezes it, relative offsets it)
 static int q_meas(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
@@ -204,7 +195,7 @@ static int q_meas(const scpi_req_t *req, scpi_out_t *out) {
         scpi_out_str(out, "1E+9");  // OpenOSC's (Owon's) overload
         return SCPI_OK;
     }
-    num(out, si_value(&s, s.shown));
+    num(out, s.shown);
     return SCPI_OK;
 }
 
@@ -253,8 +244,8 @@ static int q_packet(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int quantity(enum meter_func f) {  // OpenOSC's Quantity: 1 V, 2 A, 3 ohm, 4 F, 5 Hz, 6 degC
-    static const uint8_t q[] = {[BASE_V] = 1, [BASE_A] = 2, [BASE_OHM] = 3, [BASE_F] = 4, [BASE_HZ] = 5, [BASE_C] = 6};
+static int quantity(enum meter_func f) {  // OpenOSC's Quantity: 1 V, 2 A, 3 ohm, 4 F, 5 Hz (6 degC: no thermocouple here)
+    static const uint8_t q[] = {[BASE_V] = 1, [BASE_A] = 2, [BASE_OHM] = 3, [BASE_F] = 4, [BASE_HZ] = 5};
     return f < METER_FUNC_COUNT ? q[meterfmt_func_base(f)] : 0;
 }
 
@@ -272,7 +263,7 @@ static int q_result(const scpi_req_t *req, scpi_out_t *out) {
     double nan = __builtin_nan("");
     scpi_out_int(out, func_code(f));
     scpi_out_str(out, ",");
-    num(out, health == 0 && !freq ? si_value(&s, s.shown) : nan);
+    num(out, health == 0 && !freq ? s.shown : nan);
     scpi_out_str(out, ",");
     scpi_out_int(out, health);
     scpi_out_str(out, ",");
@@ -334,11 +325,11 @@ static int q_stats(const scpi_req_t *req, scpi_out_t *out) {
     double nan = __builtin_nan("");
     scpi_out_int(out, (long)s.n);
     scpi_out_str(out, ",");
-    num(out, s.n ? si_value(&s, s.min) : nan);
+    num(out, s.n ? s.min : nan);
     scpi_out_str(out, ",");
-    num(out, s.n ? si_value(&s, s.max) : nan);
+    num(out, s.n ? s.max : nan);
     scpi_out_str(out, ",");
-    num(out, s.n ? si_value(&s, meterfmt_session_avg(&s)) : nan);
+    num(out, s.n ? meterfmt_session_avg(&s) : nan);
     scpi_out_str(out, ",");
     scpi_out_int(out, quantity(s.have ? s.func : meter_target()));
     scpi_out_str(out, ",");
@@ -352,109 +343,9 @@ static int s_stats_reset(const scpi_req_t *req) {
     return SCPI_OK;
 }
 
-// --- thermocouple ----------------------------------------------------------------------------------------------
-
 static int number(const scpi_req_t *req, double *v) {
     if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
     return scpi_param_number(req->params, v, NULL) ? SCPI_OK : SCPI_ERR_DATA_TYPE;
-}
-
-static int s_tc_type(const scpi_req_t *req) {
-    static const char *const names[] = {"K", "J", "T", "E", NULL};  // enum tc_type order
-    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
-    int c = scpi_param_choice(req->params, names);
-    if (c < 0) return SCPI_ERR_ILLEGAL_VALUE;  // OpenOSC's B, N, R, S: not built (U15's mV)
-    return tcmeter_set_type(c) ? SCPI_OK : ERR_STATE;
-}
-
-static int q_tc_type(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    scpi_out_str(out, tc_type_name((enum tc_type)tcmeter_cfg()->type));
-    return SCPI_OK;
-}
-
-static int s_tc_unit(const scpi_req_t *req) {  // the screen's unit; SCPI readings stay in degC (OpenOSC)
-    static const char *const names[] = {"C", "F", NULL};
-    int c = scpi_param_choice(req->params, names);
-    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
-    return tcmeter_set_unit(c) ? SCPI_OK : ERR_STATE;
-}
-
-static int q_tc_unit(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    scpi_out_str(out, tcmeter_cfg()->unit ? "F" : "C");
-    return SCPI_OK;
-}
-
-// SYST:DMM:TEMP:CJUN <degC>: a fixed junction; NONE: the MCU's sensor. ?: the fixed value, NAN and -230 with the sensor
-static int s_tc_cjun(const scpi_req_t *req) {
-    static const char *const none[] = {"NONE", NULL};
-    if (scpi_param_choice(req->params, none) == 0) return tcmeter_set_cj_source(TC_CJ_MCU) ? SCPI_OK : ERR_STATE;
-    double v;
-    int e = number(req, &v);
-    if (e) return e;
-    if (!tcmeter_set_cj_fixed(v)) return ERR_RANGE;
-    return tcmeter_set_cj_source(TC_CJ_FIXED) ? SCPI_OK : ERR_STATE;
-}
-
-static int q_tc_cjun(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    if (tcmeter_cfg()->cj_source != TC_CJ_FIXED) return nan_reply(out, ERR_NO_DATA);
-    num(out, tcmeter_cj_fixed());
-    return SCPI_OK;
-}
-
-// Ours: the junction temperature the readings use now (the latched one in high resolution), degC
-static int q_tc_cj_now(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    double c;
-    if (!tcmeter_cj_c(&c)) return nan_reply(out, ERR_NO_DATA);
-    num(out, c);
-    return SCPI_OK;
-}
-
-// Ours: the high-resolution filter
-static int s_tc_res(const scpi_req_t *req) {
-    static const char *const names[] = {"NORMal", "HIGH", NULL};
-    int c = scpi_param_choice(req->params, names);
-    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
-    return tcmeter_set_hires(c == 1) ? SCPI_OK : ERR_STATE;
-}
-
-static int q_tc_res(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    scpi_out_str(out, tcmeter_cfg()->hires ? "HIGH" : "NORM");
-    return SCPI_OK;
-}
-
-static void fixed_str(scpi_out_t *out, double v, int decimals) {
-    char b[24];
-    meterfmt_fixed(b, sizeof b, v, decimals);
-    scpi_out_str(out, b);
-}
-
-// "<MCU degC with the offset, one decimal>,<averaged ADC counts, two decimals>"
-static int q_dbg_temp(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    double counts = tcmeter_mcu_counts(), c;
-    if (counts < 0 || !tcmeter_mcu_c(&c)) return SCPI_ERR_EXEC;  // none yet, or counts nobody believes
-    fixed_str(out, c, 1);
-    scpi_out_str(out, ",");
-    fixed_str(out, counts, 2);
-    return SCPI_OK;
-}
-
-static int s_dbg_offset(const scpi_req_t *req) {
-    double c;
-    int e = number(req, &c);
-    if (e) return e;
-    return tcmeter_set_mcu_offset(c) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
-}
-
-static int q_dbg_offset(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    fixed_str(out, tcmeter_mcu_offset(), 2);
-    return SCPI_OK;
 }
 
 // Ours: the meter trend's span in seconds, 10, 60, 600 or 3600 (the screen's Up/Down)
@@ -479,10 +370,24 @@ static int q_trend_span(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// Settings > Meter's two toggles (ours): ctx 0 the trend graph, 1 the debug line
+static int s_meter_flag(const scpi_req_t *req) {
+    bool on;
+    if (!scpi_param_bool(req->params, &on)) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    if (req->ctx) meter_ui_set_debug(on);
+    else meter_ui_show_trend(on);
+    return SCPI_OK;
+}
+
+static int q_meter_flag(const scpi_req_t *req, scpi_out_t *out) {
+    scpi_out_int(out, req->ctx ? meter_ui_debug() : meter_ui_trend_shown());
+    return SCPI_OK;
+}
+
 #define CONF(i) {conf[i].pattern, s_conf, NULL, (void *)(i)}
 
 static const scpi_cmd_t cmds[] = {
-    CONF(0), CONF(1), CONF(2), CONF(3), CONF(4), CONF(5), CONF(6), CONF(7), CONF(8), CONF(9), CONF(10), CONF(11), CONF(12),
+    CONF(0), CONF(1), CONF(2), CONF(3), CONF(4), CONF(5), CONF(6), CONF(7), CONF(8), CONF(9), CONF(10), CONF(11),
     {"FUNCtion", NULL, q_func, NULL},
     {"FUNC2", s_func2, q_func2, NULL},
     {"AUTO", s_auto, q_auto, NULL},  // registered before the scope's AUToscale: AUTO is a prefix of its long form
@@ -501,14 +406,9 @@ static const scpi_cmd_t cmds[] = {
     {":SYSTem:DMM:RELative", s_hold, q_hold, (void *)1},
     {":SYSTem:DMM:STATistics", NULL, q_stats, NULL},
     {":SYSTem:DMM:STATistics:RESet", s_stats_reset, NULL, NULL},
-    {":SYSTem:DMM:TEMPerature:TYPE", s_tc_type, q_tc_type, NULL},
-    {":SYSTem:DMM:TEMPerature:UNIT", s_tc_unit, q_tc_unit, NULL},
-    {":SYSTem:DMM:TEMPerature:CJUNction", s_tc_cjun, q_tc_cjun, NULL},
-    {":SYSTem:DMM:TEMPerature:CJUNction:VALue", NULL, q_tc_cj_now, NULL},
-    {":SYSTem:DMM:TEMPerature:RESolution", s_tc_res, q_tc_res, NULL},
     {":SYSTem:DMM:TRENd:SPAN", s_trend_span, q_trend_span, NULL},
-    {":DEBug:TEMP:OFFSet", s_dbg_offset, q_dbg_offset, NULL},
-    {":DEBug:TEMP", NULL, q_dbg_temp, NULL},
+    {":SYSTem:DMM:TRENd:DISPlay", s_meter_flag, q_meter_flag, (void *)0},
+    {":SYSTem:DMM:DEBug", s_meter_flag, q_meter_flag, (void *)1},
 };
 
 void meter_scpi_register(void) { SCPI_REGISTER(cmds); }

@@ -50,7 +50,7 @@ def check(d, name):
         nm = e[:8].decode().rstrip() + "." + e[8:11].decode().rstrip()
         attr = e[11]
         if attr == 8:
-            assert e[:11] == b"OPENSCOPE  "
+            assert e[:11] == b"OPENHDS    "
             label = True
             continue
         assert attr == 1, "read-only files"

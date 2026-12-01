@@ -28,7 +28,7 @@ static void slot_line(struct tw *w, const char *key, const struct slot_info *s) 
 
 void usb_info_text(struct tw *w) {
     const struct df_info *di = df_info();
-    tw_kv(w, "device", "OpenScopemeter HDS25S");
+    tw_kv(w, "device", "OpenHDS HDS25S");
     tw_kv(w, "firmware", fw_version);
     tw_kv(w, "serial", usb_serial());
     tw_kvu(w, "layout", LAYOUT_NUMBER);

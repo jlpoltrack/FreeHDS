@@ -6,7 +6,6 @@
 #include "fpga.h"
 #include "hw.h"
 #include "log.h"
-#include "tcmeter.h"
 
 #define POWER_STEP_MS 500U   // stock start: U15 on (reg 0xAA = 1), 500 ms, then 0xEE (08019C08)
 #define SETTLE_MS 500U       // stock waits 500 ms after a function key (08034B38)
@@ -46,7 +45,7 @@ static const uint8_t func_pattern[METER_FUNC_COUNT] = {
     [METER_DCV] = PAT_V,    [METER_ACV] = PAT_V,    [METER_DCMV] = PAT_MV,   [METER_ACMV] = PAT_MV,
     [METER_OHM] = PAT_OHM,  [METER_CONT] = PAT_OHM, [METER_DIODE] = PAT_OHM, [METER_CAP] = PAT_CAP,
     [METER_DCA] = PAT_A,    [METER_ACA] = PAT_A,    [METER_DCMA] = PAT_MA,   [METER_ACMA] = PAT_MA,
-    [METER_FREQ] = PAT_V,   [METER_TEMP] = PAT_MV,  // thermocouple: U15's DC mV, nothing new sent
+    [METER_FREQ] = PAT_V,
 };
 
 // --- receive (IRQ) -----------------------------------------------------------------------------------------
@@ -178,7 +177,6 @@ static void begin_switch(void) {
     failed = false;
     freq_sent = false;
     mark = frames;
-    tcmeter_restart();
     enter(ST_SETTLE);
 }
 
@@ -349,17 +347,6 @@ static void update_session(uint32_t now) {
     session_seq = seq;
     if (state != ST_IDLE || (int32_t)(now - holdoff_until) < 0) return;
     meterfmt_decode(raw, &d);
-    if (target == METER_TEMP) {  // the DC mV frame as a temperature; a changed setting ends relative and statistics
-        struct meter_decoded t;
-        if (tcmeter_take_changed()) {
-            const struct tcmeter_cfg *tc = tcmeter_cfg();
-            log_printf("meter: thermocouple type %s, junction %s, %s view", tc_type_name((enum tc_type)tc->type),
-                       tc->cj_source == TC_CJ_FIXED ? "fixed" : "MCU", tc->hires ? "high-resolution" : "normal");
-            meterfmt_session_rel(&session, false);
-        }
-        if (tcmeter_convert(&d, now, &t)) feed(&t, now);
-        return;
-    }
     if (meterfmt_rangewatch(&rangewatch, &d)) {  // U15 changed range itself: its first frame can be false
         log_printf("meter: range now %u (%s), frame left out", d.range, d.range_label);
         return;
@@ -524,10 +511,6 @@ bool meter_select(enum meter_func f, bool allow_current) {
 
 static bool queue(int req) {
     if (suspended) return false;
-    if (target == METER_TEMP) {  // held on the 200 mV range: stock's mV function has no range to change
-        log_printf("meter: no range request in %s", meter_func_name(target));
-        return false;
-    }
     if (target == METER_FREQ) {  // no range in frequency; U15's reply to 03 or 06 there is unknown
         log_printf("meter: no range request in %s", meter_func_name(target));
         return false;

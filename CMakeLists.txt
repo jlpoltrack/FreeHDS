@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 set(CMAKE_TOOLCHAIN_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/arm-none-eabi.cmake)
-project(openscopemeter C ASM)
+project(openhds C ASM)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # ARM CMSIS 5.9.0 Core headers (Apache-2.0), from ARM's own repository: only the files core_cm4.h needs,
@@ -36,10 +36,10 @@ set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/
   src/zoyi_scpi.c src/wav_calc.c src/shots.c src/shots_scpi.c src/scrpng.c src/png_enc.c  # the Save key's screenshots (PNG) in the data flash
   src/spi_hw.c  # SPI0 and its pins
   src/uart_link.c  # USART0's interrupt and pins
-  src/textwin.c src/fastmem.c src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/cal.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c
+  src/textwin.c src/fastmem.c src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/menu_scpi.c src/sysmenu.c src/cal.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c
   src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
   src/ui/scope_screen.c src/ui/meter_screen.c src/ui/gen_screen.c  # UI toolkit, host-tested
-  src/meterfmt.c src/meter_scpi.c src/gen_scpi.c src/fault.c src/res.c src/meter_ui.c src/tc.c src/tcmeter.c
+  src/meterfmt.c src/meter_scpi.c src/gen_scpi.c src/fault.c src/res.c src/beep.c src/meter_ui.c
   src/deepread.c src/decode_scpi.c src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c)
 # U15 command 05 (AC V as frequency) and PB0 as the charger input, both checked on the scope 2026-11-30
 # (docs/re/hds2102s-custom-firmware.md, bringup-notes.md section 9); OFF compiles them out

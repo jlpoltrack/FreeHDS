@@ -29,6 +29,7 @@ static int fails;
 // (6 rows) at a time as the FPGA gives it
 static uint16_t pal13[13];
 static const uint16_t PAL_CD = 0x9CD3;
+static uint16_t pal_cd(void) { return PAL_CD; }
 static uint16_t pal16[16];
 static uint16_t scr[PNG_H * PNG_W];
 static int fail_block = -1;  // a block whose trigger fails
@@ -120,7 +121,7 @@ static void boot(void) {
     for (unsigned i = 0; i < 13; i++) pal13[i] = (uint16_t)(0x1111U * (i + 1U));
     df_init(&fd_bus);
     CHECK(df_open() == DF_READY);
-    shots_init(&fake_hw, rbuf, pal13, PAL_CD);
+    shots_init(&fake_hw, rbuf, pal13, pal_cd);
 }
 
 static void fresh(void) {
@@ -279,7 +280,7 @@ static void refusals(void) {
     df_init(&fd_bus);
     fd.id[0] = 0x11;  // another chip: never opened for writing
     CHECK(df_open() == DF_WRONG_ID);
-    shots_init(&fake_hw, rbuf, pal13, PAL_CD);
+    shots_init(&fake_hw, rbuf, pal13, pal_cd);
     CHECK(!shots_request("OSC", 0) && take() && strcmp(msg, "No data flash") == 0);
     CHECK(shots_count() == 0 && !shots_clear() && fd.progs == 0 && fd.erases == 0);
     char st[SHOTS_STATUS_MIN];

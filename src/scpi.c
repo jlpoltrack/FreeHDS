@@ -505,9 +505,9 @@ bool scpi_register_table(const scpi_cmd_t *table, size_t n) {
     return true;
 }
 
-// "OpenScopemeter,HDS25S,<serial>,<version>", cut to fit CAP (NUL included); the length without the NUL
+// "OpenHDS,HDS25S,<serial>,<version>", cut to fit CAP (NUL included); the length without the NUL
 size_t scpi_idn(char *buf, size_t cap) {
-    const char *parts[] = {"OpenScopemeter,HDS25S,", idn_serial, ",", idn_version};
+    const char *parts[] = {"OpenHDS,HDS25S,", idn_serial, ",", idn_version};
     size_t n = 0;
     for (unsigned i = 0; i < sizeof parts / sizeof parts[0]; i++) {
         for (const char *p = parts[i]; *p && n + 1 < cap; p++) buf[n++] = *p;

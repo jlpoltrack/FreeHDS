@@ -1,6 +1,6 @@
 # User guide
 
-Screens, keys, menus and settings of the OpenScopemeter firmware. Other docs: [scpi.md](scpi.md) (commands),
+Screens, keys, menus and settings of the OpenHDS firmware. Other docs: [scpi.md](scpi.md) (commands),
 [loader-and-updates.md](loader-and-updates.md) (install and update), [internals.md](internals.md) (how it works),
 [development.md](development.md) (build and tests). Previews of the screens are rendered by the host build
 (`development.md`, "UI previews").
@@ -168,14 +168,19 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 
 | Menu | Live | Shown, not yet settable (muted) |
 |---|---|---|
-| Channel 1, 2 | V/div (10 mV-10 V at the BNC, named at the probe tip), CH2 Display, Probe (1X, 10X, 100X, 1000X), Position (+-4 div, while running) | CH1 Display (always on), Coupling (DC), Invert, BW limit |
-| Timebase | Scale (5 ns-1000 s), Position (0.04 div steps, +-10000 div in the editor, the limits clamp it; muted while rolling) | Mode (roll comes on by itself from 100 ms, as stock) |
+| Channel 1, 2 | V/div (10 mV-10 V at the BNC, named at the probe tip), CH2 Display (CH1 is always on), Coupling (DC, AC, GND: GND reads 0 V whatever is connected; the footer names it), Probe (1X, 10X, 100X, 1000X), Position (+-4 div, while running), BW limit (about 20 MHz: a 25 MHz sine drops about 5 dB) | |
+| Timebase | Scale (5 ns-1000 s), Position (0.04 div steps, +-10000 div in the editor, the limits clamp it; muted while rolling), Mode (Auto: roll from 100 ms/div, as stock; Roll: from 20 ms/div; Normal: never, slow timebases sweep and trigger) | |
 | Trigger | Source (with CH2 on), Edge, Level (whole counts, within +-4 div: 0.4 mV at 10 mV/div, shown to 3 digits), Trigger 50 % (as the F3 hold; closes the menu), Sweep, Coupling (DC or AC) | - |
-| Acquire | - | Mode (Sample), Averages, Depth (8K) |
-| Measure | Source (with CH2 on), Frequency, Period, Peak-peak, Maximum, Minimum, Mean, RMS, Rise time, Fall time | Span, Counter, Duty |
+| Acquire | Mode (Sample, Peak: the FPGA keeps each interval's extremes, so a 10 us pulse shows at 50 ms/div; the record then holds them too, which shifts its mean); the record is always 8K | |
+| Measure | Source (with CH2 on), Frequency, Period, Peak-peak, Maximum, Minimum, Mean, RMS, Rise time, Fall time, Counter (`Ctr`: the gate counter at 7 digits, e.g. `1.000000kHz`; `----` below about 4 Hz or without a signal), Duty (positive width over the period, in %), Span (Screen; Record: stopped, max, min, pk-pk, mean and RMS come from the whole 8000-sample record, read once a stop, and the panel title says `CH1 Record`; running, the screen as always) | |
+
+Frequency and period come from the FPGA's **gate counter** (whole cycles of the input over a 125 MHz clock, gated about
+67 ms), whatever the timebase: 25 MHz reads right at 1 ms/div, 20 Hz at 1 us/div (measured 2026-12-01). Below about 4 Hz,
+or with no signal, it has no count and the period counter on the samples is used, with the screen's period as a check
+(`~` marks a value they disagree on).
 | Generator (Settings > Generator; the screen is Mode twice) | Output, Frequency (sine 1 Hz-25 MHz; square and pulse to 5 MHz, ramp to 1 MHz), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record) | Shape (Sine) |
-| Display | Readouts (measurement panel), Cursors (also in Analyze) | Persistence, Grid |
-| System | Brightness (1-10), Dim after, Auto off, Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration, Trim results, Reset trims (asks first), About | Key beep |
+| Display | Grid (On/Off: the frame and the grid dots together, as the FPGA draws them in one colour), Readouts (measurement panel), Cursors (also in Analyze) | |
+| System | Brightness (1-10), Dim after, Auto off, Key beep (50 ms a key press, off by default), Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration (it runs DC coupled without the BW limit and puts both back), Trim results, Reset trims (asks first), About | |
 
 Trigger page row moves (for `:SYSTem:KEY` sequences): Trigger 50 % is row 4, after Level, so Sweep and Coupling are
 one row lower than before; it is still in Analyze as well.
@@ -222,6 +227,9 @@ The screen is used meanwhile: the scope's settings, positions, CH2, timebase, sw
 after each step, and a screen or power change, or the loader, cancels it the same way.
 
 ## Generator screen
+
+System opens the **System** page the other screens share (Brightness, Dim after, Auto off, Key beep, Restore defaults, About);
+the screen itself shows every generator setting.
 
 Status bar with `GEN`, `ON`/`OFF`, shape and frequency; a preview of two periods on a +-5 V scale with the levels and
 the period; rows Shape, Frequency, Amplitude, Offset, Duty (pulse) or Symmetry (ramp), Output; card keys. Changes apply
@@ -296,7 +304,7 @@ the reading against the range; Min, Max, Avg and the count; and a trend graph of
 highest reading of its slice of time, drawn as a bar, so a slow trend keeps its spikes; autoscaled, OL as orange marks along the top, gaps
 without a reading; frozen by hold, restarted by a function change, relative, Back or a change of span). In any current mode a red `CURRENT` band replaces the function row and the reading and trend turn
 red, with the jack to use under the title: `A jack` for A, `mA jack` for mA (the case marks the jacks `A` and `mA`, owner 2026-11-30); after one HOR press an orange band asks for the second. The default view is big (no trend, digits 1.5x tall);
-CH1/2 shows the trend. System shows a debug line (frame and bad-frame counts, the last frame in hex).
+CH1/2 shows the trend. System opens **Settings**: a Meter page (Trend span, Trend graph, Auto hold, Debug line: frame and bad-frame counts, the last frame in hex) and the System page the scope and generator share (Brightness, Dim after, Auto off, Key beep, Restore defaults, About).
 
 **Auto hold** (Trig/Δ held 1 s; the status bar says `AUTO HOLD`, muted while it waits for a reading and lit while one is held): a reading that stays
 within 3 display counts of its first value for 1 s is held (the display stays on it) and the buzzer beeps (100 ms on the FPGA's buzzer register;
@@ -304,8 +312,7 @@ a beep is a guess until checked on the scope). A later reading replaces it only 
 and readings within 10 counts of zero are never taken, so lifting the leads leaves the last reading on the screen. Counts are the display's, so the
 bands follow the range (10 counts is 10 mV on the 2 V range, 1 ohm at 986 ohm). Min, Max, Avg and n then cover the readings held, not the live ones (Back clears them).
 Play (tap) lets go of the held reading and waits for the next; Trig/Δ held again ends auto hold. REL applies to the held reading, a manual hold (`SYST:DMM:HOLD 1`) overrides it,
-and it stays on over a change of function, so a row of parts can be measured one after another. It also works in thermocouple mode (high resolution
-moves slowly, so it holds when the temperature does not). It is not kept over power-off.
+and it stays on over a change of function, so a row of parts can be measured one after another. It is not kept over power-off.
 
 Hold, relative and the statistics are kept in the MCU, from U15's readings. A function change ends all three; relative
 and Back restart the statistics. OL readings are left out of them, and so are frames taken while U15 switches or within
@@ -313,73 +320,25 @@ and Back restart the statistics. OL readings are left out of them, and so are fr
 
 | Key | Does |
 |---|---|
-| F1 | DC V; again: DC mV; again: temperature (thermocouple, below); again: DC V. In current mode: DC A; again: DC mA (and back) |
+| F1 | DC V; again: DC mV; again: DC V. In current mode: DC A; again: DC mA (and back) |
 | F2 | AC V; again: AC mV; again: AC Hz (frequency of the AC input, with Hz, kHz or MHz; no range keys there). In current mode: AC A; again: AC mA (and back) |
 | F3 | Resistance, then continuity, then diode. In current mode: leaves it |
 | F4 | Capacitance. In current mode: leaves it |
 | HOR twice within 3 s | Current, DC 10 A (an orange band after the first press asks for the second) |
 | HOR, in current mode | Leaves current, back to the function used before it (one press: leaving is always safe) |
-| Measure | Range step (manual, then the next range, as Owon's key does). In temperature: normal or high resolution |
-| Auto | Autorange. In temperature: the thermocouple type (K, J, T, E) |
-| Up, Down | The trend's span, longer or shorter: 10 s, 1 min, 10 min, 1 h (a toast names it, `limit` at the ends; in the big view it says that CH1/2 shows the trend). In temperature they change the fixed cold junction by 0.5 °C (1 °F) in the big view or when the junction is fixed, else the span |
-| Left, Right | In temperature only: Left picks the cold junction's source (MCU sensor or a fixed value), Right the unit (°C or °F) |
+| Measure | Range step (manual, then the next range, as Owon's key does) |
+| Auto | Autorange |
+| Up, Down | The trend's span, longer or shorter: 10 s, 1 min, 10 min, 1 h (a toast names it, `limit` at the ends; in the big view it says that CH1/2 shows the trend) |
 | Play/Pause | Hold on/off (the trend freezes too). In auto hold it lets go of the held reading |
 | Trig/Δ | Relative on/off (to the reading shown): Δ is the key's meter function |
 | Trig/Δ, held 1 s | Auto hold on or off (the tap before it is taken back) |
 | Back | Clear min/max/average and the trend |
 | CH1/2 | Trend view on/off |
-| System | Debug line on/off |
+| System | Settings (Meter, System); Back or System closes it |
 | Power, held 1 s | Off |
 
-### Thermocouple mode (°C)
-
-A thermocouple turns the scope into a thermometer. Plug it into the **V and COM jacks** (the same two as DC V; mind the
-polarity: on the American colour code the red lead is the negative one) and press **F1** until the
-status bar says `°C` (DC V, DC mV, then °C; Right switches to °F). The meter chip stays in DC mV on its one 200 mV range (0.01 mV a count,
-about 0.25 °C on type K), so it sends nothing it does not send for DC mV; the firmware turns the millivolts into a
-temperature with the NIST ITS-90 reference functions for the type chosen (K by default; Auto steps K, J, T, E).
-
-A thermocouple measures the *difference* between its hot tip and its other end at the jacks, so the reading needs the
-temperature of the jacks (the cold junction). The default is the **MCU's own temperature sensor** (inside the case, not at
-the jacks), smoothed with a 10 s time constant. It reads well above the room (40 °C in an 18 °C room after hours on and
-charging: the chip heats itself, and the datasheet's typical values are only typical), so **the offset is large, -22 °C on
-the first unit tried. Set it once, after the scope has warmed up** (on a while, a few minutes at least; from a cold start
-the sensor reads low until the board is warm, and the cold junction with it): put the scope next to another thermometer
-at room temperature, then send `:DEBug:TEMP:OFFSet <degC>` so that `:DEBug:TEMP?` shows that thermometer's value (the
-offset is the difference, e.g. `-22.1`); it is kept over power-off and Restore defaults. The sensor tracks the board's
-warming but not the jacks' own temperature, so a reading is best with the scope settled. For a
-quick check with no offset, press Left to use a **fixed junction** instead (25.0 °C by default; Up and Down set it,
-or `SYST:DMM:TEMP:CJUN <degC>`) and enter the room temperature at the jacks.
-
-The screen: the reading in °C with 0.1 resolution, the type, the cold junction and its source under it, and the
-usual Min, Max, Avg and count (in °C), trend graph, hold and relative. The meter chip converts about twice a second
-and repeats each result in its 30 frames a second, so the normal view takes **the mean of the last two conversions and
-shows a new value (and a statistics point) once a second**; `MEAS?` follows it. `OL` with `OVER RANGE` means the
-meter input is over range (4.1 V from the cell wires gave it), **not an open thermocouple: an open input reads about
-0.1 mV, a temperature near the cold junction's, and cannot be told from a real reading** (OpenOSC found the same on
-its meter). A thermocouple that reads the junction temperature after warming it is probably not connected. `LIMIT` is a
-voltage beyond the type's range; `NO CJ` no believable sensor reading (or a junction outside -50 to 100 °C, e.g. a
-large offset on a hot sensor); `NOT 200mV` a frame not on the 200 mV scale. No range keys: the range is held. A change
-of type, source, view or unit ends relative and the statistics.
-
-**°C or °F** (Right, `SYST:DMM:TEMP:UNIT C|F`, kept over power-off): the reading, Min/Max/Avg, the trend, the fixed
-junction and its Up/Down step are all in the unit chosen (SCPI readings stay in degC, as OpenOSC); high resolution
-still shows 0.01. A relative delta (REL) is the temperature change in that unit, so 1 °C of change reads 1.8 °F, with no
-32 °F offset. The offset of the MCU sensor and `:DEBug:TEMP?` stay in °C.
-
-**High resolution** (Measure key, `SYST:DMM:TEMP:RES HIGH`): shows 0.01 °C, to watch changes rather than for
-absolute accuracy. The extra digit comes from averaging: the voltage is smoothed with a first-order filter of
-**3 s time constant** (a step reaches 63 % in 3 s and 95 % in 9 s; a jump over 0.25 mV, about 6 °C, restarts it at
-the new value, as does a pause over 6 s) and the cold junction is **frozen at the (smoothed) value it had when the view
-was chosen or the mode entered**, so the sensor's own warming cannot drift the reading. Every frame updates this view, 30
-a second; the filter makes it smooth. Press **Trig** to zero it: the screen then shows the
-change in °C since that moment, with two decimals (REL, as everywhere; the reference stays in view). The statistics
-and trend use the smoothed readings. The last digit means something only if the thermocouple's own noise moves the
-count by a count or two; with a perfectly steady voltage it stays at one of the 0.25 °C steps.
-
-Accuracy to expect: U15's DC mV has an offset (000.12 mV with open leads, about 3 °C on type K), a type K
-thermocouple is good to about 2 °C anyway, and the MCU sensor adds its own offset; so absolute values are for a
-rough check, differences are good.
+There is no temperature mode: the thermocouple mode read about 10 °C off, because the MCU's own sensor cannot serve as
+the cold junction (removed 2026-12-01, owner).
 
 Commands for the meter are in [scpi.md](scpi.md#meter).
 
@@ -387,10 +346,10 @@ Commands for the meter are in [scpi.md](scpi.md#meter).
 
 Kept: the screen last shown, timebase, CH1 and CH2 V/div, CH2 on, trigger source, edge, coupling, level (of the
 coupling in use) and sweep, the measurement panel's items and channel, Readouts, brightness, Dim after, Auto off, the
-meter's function (never a current one), the trend's span and thermocouple settings (type, junction source and fixed value, view, unit), the generator's shape, frequency, amplitude, offset, duty and symmetry (its
+meter's function (never a current one), the trend's span, the generator's shape, frequency, amplitude, offset, duty and symmetry (its
 output always starts off), the decode protocol, source and UART baud, and the horizontal position. Also kept, and not touched by
 Restore defaults: the unit's trims, the interleave trims (`:DEBug:ILV`, [internals.md](internals.md#interleave-correction)),
-the zero and `5A` trims of Self calibration and the MCU temperature sensor's offset (`:DEBug:TEMP:OFFSet`). Channel positions
+the zero and `5A` trims of Self calibration. Channel positions
 are not settable yet, so they are not kept. Settings are written a few seconds after the last change and before every
 power-off; Settings > System > Restore defaults asks first, then writes the boot defaults at once. They are kept in the scope's data flash (the settings from before are copied there once, at the first start of this build), so
 neither an update over USB or BLE nor a first install by probe resets them. Record format and write rules:

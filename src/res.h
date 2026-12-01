@@ -12,6 +12,7 @@ bool res_usb_may_read(void);     // USB may take a command: no USART0 reply, no 
 bool res_uart_may_read(void);    // USART0 may take a line: no USB reply, no save
 bool res_save_may_start(void);   // the Save key: no reply, no screen read-back, no Self calibration
 bool res_readback_may_start(void);  // DISP:DATA?: no save, no other read-back
+bool res_record_may_read(void);  // a panel read of the stopped record: no reply, Self calibration, save or read-back
 bool res_decode_may_run(void);   // a decode (scope screen only, checked by the caller): no USART0 reply, no Self
                                  // calibration, no save, no read-back
 

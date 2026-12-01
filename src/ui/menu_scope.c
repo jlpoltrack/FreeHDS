@@ -13,18 +13,15 @@ const char *const ui_timebase_names[] = {
     "1s", "2s", "5s", "10s", "20s", "50s", "100s", "200s", "500s", "1000s", 0,
 };
 const char *const ui_coupling_names[] = {"DC", "AC", 0};
+const char *const ui_input_names[] = {"DC", "AC", "GND", 0};
 const char *const ui_probe_names[] = {"1X", "10X", "100X", "1000X", 0};
 const char *const ui_sweep_names[] = {"Auto", "Normal", "Single", 0};
 const char *const ui_shape_names[] = {"Sine", "Square", "Ramp", "Pulse", 0};
 static const char *const sources[] = {"CH1", "CH2", 0};
 static const char *const edges[] = {"Rising", "Falling", 0};
-static const char *const tb_modes[] = {"Normal", "Roll", 0};
-static const char *const acq_modes[] = {"Sample", "Peak", "Average", 0};
-static const char *const averages[] = {"2", "4", "8", "16", "32", "64", "128", 0};
-static const char *const depths[] = {"4K", "8K", 0};
+static const char *const tb_modes[] = {"Auto", "Roll", "Normal", 0};  // enum scope_roll
+static const char *const acq_modes[] = {"Sample", "Peak", 0};  // Average comes with averaging
 static const char *const spans[] = {"Screen", "Record", 0};
-static const char *const persist[] = {"Off", "0.2s", "0.5s", "1s", "5s", "Infinite", 0};
-static const char *const grids[] = {"Full", "Axes", "Off", 0};
 static const char *const dim[] = {"Never", "30s", "1min", "5min", 0};
 static const char *const autooff[] = {"Never", "10min", "30min", "1h", 0};
 
@@ -36,20 +33,19 @@ static const ui_num_t gen_amp = {10, 5000, 3, 4, "Vpp", false};  // mV, at a Hig
 static const ui_num_t gen_offset = {-2500, 2500, 3, 4, "V", false};
 static const ui_num_t brightness = {1, 10, 0, 2, 0, false};
 
-#define CHANNEL_ITEMS(n, base)                                                              \
-    static const ui_item_t ch##n##_items[] = {                                              \
-        {"Display", UI_ITEM_TOGGLE, base + 0, 0},                                           \
-        {"V/div", UI_ITEM_CHOICE, base + 1, ui_vdiv_names},                                 \
-        {"Coupling", UI_ITEM_CHOICE, base + 2, ui_coupling_names},                          \
-        {"Probe", UI_ITEM_CHOICE, base + 3, ui_probe_names},                                \
-        {"Position", UI_ITEM_NUMBER, base + 4, &ch_pos},                                    \
-        {"Invert", UI_ITEM_TOGGLE, base + 5, 0},                                            \
-        {"BW limit", UI_ITEM_TOGGLE, base + 6, 0},                                          \
-    };                                                                                      \
-    PAGE(ui_ch##n##_menu, "Channel " #n, ch##n##_items)
+// The rows after Display, the same for both channels
+#define CHANNEL_ROWS(base)                                            \
+    {"V/div", UI_ITEM_CHOICE, base + 1, ui_vdiv_names},               \
+    {"Coupling", UI_ITEM_CHOICE, base + 2, ui_input_names},           \
+    {"Probe", UI_ITEM_CHOICE, base + 3, ui_probe_names},              \
+    {"Position", UI_ITEM_NUMBER, base + 4, &ch_pos},                  \
+    {"BW limit", UI_ITEM_TOGGLE, base + 5, 0}
 
-CHANNEL_ITEMS(1, UI_CH1_ON);
-CHANNEL_ITEMS(2, UI_CH2_ON);
+// CH1 has no Display row: it is always on (owner, 2026-12-01: CH2 alone would need stock's CH2-only front end)
+static const ui_item_t ch1_items[] = {CHANNEL_ROWS(UI_CH1_ON)};
+static const ui_item_t ch2_items[] = {{"Display", UI_ITEM_TOGGLE, UI_CH2_ON, 0}, CHANNEL_ROWS(UI_CH2_ON)};
+PAGE(ui_ch1_menu, "Channel 1", ch1_items);
+PAGE(ui_ch2_menu, "Channel 2", ch2_items);
 
 static const ui_item_t tb_items[] = {
     {"Scale", UI_ITEM_CHOICE, UI_TB_SCALE, ui_timebase_names},
@@ -70,8 +66,6 @@ PAGE(ui_trigger_menu, "Trigger", trig_items);
 
 static const ui_item_t acq_items[] = {
     {"Mode", UI_ITEM_CHOICE, UI_ACQ_MODE, acq_modes},
-    {"Averages", UI_ITEM_CHOICE, UI_ACQ_AVERAGES, averages},
-    {"Depth", UI_ITEM_CHOICE, UI_ACQ_DEPTH, depths},
 };
 static PAGE(acq_page, "Acquire", acq_items);
 
@@ -127,25 +121,46 @@ static const uint8_t analyze_jump[3] = {0, 1, 2};
 const ui_page_t ui_analyze_menu = {"Analyze", analyze_items, COUNT(analyze_items), analyze_jump};
 
 static const ui_item_t disp_items[] = {
-    {"Persistence", UI_ITEM_CHOICE, UI_DISP_PERSIST, persist},
-    {"Grid", UI_ITEM_CHOICE, UI_DISP_GRID, grids},
+    {"Grid", UI_ITEM_TOGGLE, UI_DISP_GRID, 0},  // frame and dots together: one palette entry (CD)
     {"Readouts", UI_ITEM_TOGGLE, UI_DISP_READOUTS, 0},
     {"Cursors", UI_ITEM_TOGGLE, UI_DISP_CURSORS, 0},
 };
 static PAGE(disp_page, "Display", disp_items);
 
+// The System rows every screen shares (sysmenu.c serves them); the scope's page adds its calibration rows
+#define SYSTEM_ROWS                                                  \
+    {"Brightness", UI_ITEM_NUMBER, UI_SYS_BRIGHTNESS, &brightness},  \
+    {"Dim after", UI_ITEM_CHOICE, UI_SYS_DIM, dim},                  \
+    {"Auto off", UI_ITEM_CHOICE, UI_SYS_AUTOOFF, autooff},           \
+    {"Key beep", UI_ITEM_TOGGLE, UI_SYS_BEEP, 0},                    \
+    {"Restore defaults", UI_ITEM_ACTION, UI_SYS_DEFAULTS, 0}
+
 static const ui_item_t sys_items[] = {
-    {"Brightness", UI_ITEM_NUMBER, UI_SYS_BRIGHTNESS, &brightness},
-    {"Dim after", UI_ITEM_CHOICE, UI_SYS_DIM, dim},
-    {"Auto off", UI_ITEM_CHOICE, UI_SYS_AUTOOFF, autooff},
-    {"Key beep", UI_ITEM_TOGGLE, UI_SYS_BEEP, 0},
-    {"Restore defaults", UI_ITEM_ACTION, UI_SYS_DEFAULTS, 0},
+    SYSTEM_ROWS,
     {"Self calibration", UI_ITEM_ACTION, UI_SYS_SELFCAL, 0},
     {"Trim results", UI_ITEM_ACTION, UI_SYS_TRIMS, 0},
     {"Reset trims", UI_ITEM_ACTION, UI_SYS_TRIMRESET, 0},
     {"About", UI_ITEM_ACTION, UI_SYS_ABOUT, 0},
 };
 static PAGE(sys_page, "System", sys_items);
+
+static const ui_item_t sys_common_items[] = {SYSTEM_ROWS, {"About", UI_ITEM_ACTION, UI_SYS_ABOUT, 0}};
+PAGE(ui_system_menu, "System", sys_common_items);
+
+// The meter's Settings (System on the meter screen)
+static const char *const meter_spans[] = {"10 s", "1 min", "10 min", "1 h", 0};  // meterfmt_span_name's
+static const ui_item_t meter_items[] = {
+    {"Trend span", UI_ITEM_CHOICE, UI_METER_SPAN, meter_spans},
+    {"Trend graph", UI_ITEM_TOGGLE, UI_METER_TREND, 0},
+    {"Auto hold", UI_ITEM_TOGGLE, UI_METER_AUTOHOLD, 0},
+    {"Debug line", UI_ITEM_TOGGLE, UI_METER_DEBUG, 0},
+};
+static PAGE(meter_page, "Meter", meter_items);
+static const ui_item_t meter_root_items[] = {
+    {"Meter", UI_ITEM_MENU, 0, &meter_page},
+    {"System", UI_ITEM_MENU, 0, &ui_system_menu},
+};
+const ui_page_t ui_meter_settings = {"Settings", meter_root_items, COUNT(meter_root_items), 0};
 
 static const ui_item_t root_items[] = {
     {"Channel 1", UI_ITEM_MENU, 0, &ui_ch1_menu},

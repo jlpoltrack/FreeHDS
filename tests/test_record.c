@@ -10,7 +10,6 @@
 #include "settings_level.h"
 #include "settings_log.h"
 #include "settings_record.h"
-#include "tcmeter.h"
 
 static int failures, checks;
 
@@ -105,10 +104,14 @@ static struct settings user_record(void) {
     s.dec_source = 2;
     s.dec_baud = 115200;
     s.ilv = trims();
-    s.tc = (struct tcmeter_cfg){-2210, 40, TC_J, TC_CJ_FIXED, 1, 1};
+    memcpy(s.spare_tc, (const uint8_t[8]){0x5E, 0xF7, 40, 0, 1, 1, 1, 1}, 8);  // a thermocouple block from before 2026-12-01
     s.trend_span = METER_SPAN_1H;
     s.probe[0] = 2;
     s.probe[1] = 4;
+    s.input[0] = SCOPE_IN_AC;
+    s.input[1] = SCOPE_IN_GND;
+    s.flags = SETTINGS_F_BWL2 | SETTINGS_F_NO_GRID | SETTINGS_F_BEEP;
+    s.disp = SETTINGS_D_SPAN_RECORD;
     return s;
 }
 
@@ -129,7 +132,7 @@ int main(void) {
     const struct settings defaults = boot_defaults();
     const struct settings w = user_record();
     struct settings r;
-    CHECK(ilv_valid(&defaults.ilv) && tcmeter_cfg_valid(&defaults.tc) && ilv_valid(&w.ilv) && tcmeter_cfg_valid(&w.tc));
+    CHECK(ilv_valid(&defaults.ilv) && ilv_valid(&w.ilv));
     CHECK(settings_block_count == 4 && settings_blocks[0].end == 48 && settings_blocks[1].end == 112 &&
           settings_blocks[2].end == 120 && settings_blocks[3].end == sizeof(struct settings));
 
@@ -137,22 +140,23 @@ int main(void) {
     CHECK(store(&fl, &w, sizeof w));
     CHECK(load(&fl, &r, &defaults) == 4 && memcmp(&r, &w, sizeof r) == 0);
     CHECK(r.ilv.r[2].d5a == 16 && r.ilv.r[8].zero[0] == 8 * 7 - 20 && r.ilv.unit[0] == 0x5A);
-    CHECK(r.tc.type == TC_J && r.trend_span == METER_SPAN_1H && r.probe[0] == 2 && r.probe[1] == 4);
+    CHECK(r.spare_tc[2] == 40 && r.trend_span == METER_SPAN_1H && r.probe[0] == 2 && r.probe[1] == 4);
+    CHECK(r.input[0] == SCOPE_IN_AC && r.input[1] == SCOPE_IN_GND && r.flags == (SETTINGS_F_BWL2 | SETTINGS_F_NO_GRID | SETTINGS_F_BEEP));
 
     // The 120-byte record of the build before the trend span and the probes: they stay at their defaults
     CHECK(store(&fl, &w, 120));
     CHECK(load(&fl, &r, &defaults) == 3 && memcmp(&r, &w, 120) == 0);
-    CHECK(r.trend_span == defaults.trend_span && r.probe[0] == 0 && r.probe[1] == 0);
+    CHECK(r.trend_span == defaults.trend_span && r.probe[0] == 0 && r.probe[1] == 0 && r.input[0] == 0 && r.flags == 0);
 
     // A 112-byte record (the trims before the thermocouple settings): the trims intact, the settings at their defaults
     CHECK(store(&fl, &w, 112));
     CHECK(load(&fl, &r, &defaults) == 2);
-    CHECK(memcmp(&r, &w, 112) == 0 && memcmp(&r.tc, &defaults.tc, sizeof r.tc) == 0 && r.trend_span == defaults.trend_span);
+    CHECK(memcmp(&r, &w, 112) == 0 && memcmp(r.spare_tc, defaults.spare_tc, sizeof r.spare_tc) == 0 && r.trend_span == defaults.trend_span);
 
     // A 48-byte record from before the trims: the trims at their defaults (zero, stock's registers)
     CHECK(store(&fl, &w, 48));
     CHECK(load(&fl, &r, &defaults) == 1 && memcmp(&r, &w, 48) == 0);
-    CHECK(ilv_is_zero(&r.ilv) && ilv_valid(&r.ilv) && memcmp(&r.tc, &defaults.tc, sizeof r.tc) == 0);
+    CHECK(ilv_is_zero(&r.ilv) && ilv_valid(&r.ilv) && memcmp(r.spare_tc, defaults.spare_tc, sizeof r.spare_tc) == 0);
 
     // A length that ends inside a block: that block is not taken, the whole ones before it are
     CHECK(store(&fl, &w, 100));
@@ -163,17 +167,46 @@ int main(void) {
     bad.ilv.r[4].d5a = ILV_D5A_MAX + 1;
     CHECK(store(&fl, &bad, sizeof bad));
     CHECK(load(&fl, &r, &defaults) == 3);
-    CHECK(memcmp(&r.ilv, &defaults.ilv, sizeof r.ilv) == 0 && memcmp(&r.tc, &w.tc, sizeof r.tc) == 0 &&
+    CHECK(memcmp(&r.ilv, &defaults.ilv, sizeof r.ilv) == 0 && memcmp(r.spare_tc, w.spare_tc, sizeof r.spare_tc) == 0 &&
           memcmp(&r, &w, 48) == 0 && r.trend_span == METER_SPAN_1H);
-    bad = w;
-    bad.tc.type = 9;
+    bad = w;  // the old thermocouple block: any content is taken (nothing reads it)
+    memset(bad.spare_tc, 0xFF, sizeof bad.spare_tc);
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 3);
-    CHECK(memcmp(&r.ilv, &w.ilv, sizeof r.ilv) == 0 && memcmp(&r.tc, &defaults.tc, sizeof r.tc) == 0);
+    CHECK(load(&fl, &r, &defaults) == 4);
+    bad = w;  // a record left in the removed thermocouple function still loads (settings.c starts it in DC V)
+    bad.meter_func = SETTINGS_METER_FUNC_TEMP;
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 4 && r.meter_func == SETTINGS_METER_FUNC_TEMP);
+    bad.meter_func = SETTINGS_METER_FUNC_TEMP + 1;
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == -1);  // past it: the core fails, every setting takes its default
     bad = w;
     bad.trend_span = METER_SPANS;
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 3 && r.trend_span == defaults.trend_span && memcmp(&r.tc, &w.tc, sizeof r.tc) == 0);
+    CHECK(load(&fl, &r, &defaults) == 3 && r.trend_span == defaults.trend_span && memcmp(r.spare_tc, w.spare_tc, sizeof r.spare_tc) == 0);
+    bad = w;  // a coupling or flag this build doesn't know: the last block takes its defaults
+    bad.input[1] = SCOPE_IN_GND + 1;
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 3 && r.input[1] == defaults.input[1] && r.flags == defaults.flags);
+    bad = w;
+    bad.flags = 0x80;
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 3 && r.trend_span == defaults.trend_span);
+    bad = w;  // display bits this build doesn't know
+    bad.disp = 0x10;
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 3 && r.disp == defaults.disp);
+    bad.disp = 6;
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 3 && r.disp == defaults.disp);
+    bad = w;  // roll mode 3 is no mode
+    bad.flags = (uint8_t)(3U << SETTINGS_F_ROLL_SHIFT);
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 3 && r.flags == defaults.flags);
+    bad = w;  // Normal (never roll) is kept
+    bad.flags = (uint8_t)(SCOPE_ROLL_OFF << SETTINGS_F_ROLL_SHIFT);
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 4 && r.flags == bad.flags);
 
     // A bad core refuses the record: -1, the defaults for everything
     bad = w;

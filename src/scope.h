@@ -28,11 +28,16 @@ struct scope_info {
     uint32_t readouts, readout_timeouts, readout_wait_ms;  // screen readouts done, given up, last wait for 0x3B
 };
 
+enum scope_input { SCOPE_IN_DC, SCOPE_IN_AC, SCOPE_IN_GND };
+enum scope_roll { SCOPE_ROLL_AUTO, SCOPE_ROLL_ON, SCOPE_ROLL_OFF };  // Timebase > Mode: Auto, Roll, Normal  // a channel's input coupling (reg 29)
+
 struct scope_channel {
     bool on;
     uint8_t range;  // 0 = 10 mV ... 9 = 10 V per division
     int16_t pos;    // counts, 25 per division: the OFFSET of stock's header
     uint16_t probe;  // 1, 10, 100 or 1000: software only, every voltage shown or replied is scaled by it
+    uint8_t input;   // enum scope_input
+    bool bwl;        // bandwidth limit (reg 2E; about 20 MHz, measured 2026-12-01)
 };
 
 struct scope_trigger {
@@ -58,7 +63,10 @@ struct scope_meas {
     double rate_hz;           // rate of the data the FPGA measures on: the sample rate times the interpolation
     uint16_t values;          // values per screen readout (600, or 300 at one sample per column)
     double scr_hz;            // frequency from the screen readout's period (screenfreq.h); 0: none seen
+    uint32_t gate_cycles, gate_ticks;  // 41/42 and 45/46 (CH2 43/44, 47/48): whole cycles over 125 MHz ticks, any timebase
 };
+#define SCOPE_GATE_CLOCK_HZ 125e6
+#define SCOPE_GATE_TIMEOUT 0x4000000U  // ticks when no cycle came: the gate gave up (2 cycles reported, 537 ms)
 
 #define SCOPE_SCREEN_POINTS 600U       // values per channel in the screen readout (:DEBug:WAVe:SCReen<n>?)
 // Stock polls 0x3B up to 1 s. 300 ms failed right after a V/div change at 1 ms/div (2026-11-29),
@@ -77,7 +85,13 @@ void scope_relay_poll(void);         // ends the relay pulse when its time is up
 void scope_relay_release(void);      // ends it now (before a hand-over to the loader)
 bool scope_set_display(int ch, bool on);  // CH2 only: CH1 stays on
 #define SCOPE_PROBE_DEFAULT 10  // both channels at boot and after Restore defaults (owner, 2026-11-30; 1X before)
-bool scope_set_probe(int ch, int factor);  // 1, 10, 100 or 1000; no register changes (the level keeps its counts)
+bool scope_set_probe(int ch, int factor);
+bool scope_set_input(int ch, enum scope_input in);  // DC, AC or GND (reg 29, 2 bits per channel); false if not one
+bool scope_set_bwl(int ch, bool on);
+void scope_set_peak(bool on);  // Acquire > Mode: peak detect (reg 2B) or sample
+bool scope_peak(void);
+bool scope_set_roll(enum scope_roll m);  // Auto from 100 ms/div (stock), Roll from 20 ms/div, Normal never; a full setup
+enum scope_roll scope_roll_mode(void);                 // the bandwidth limit (reg 2E bit ch-1); false for no such channel  // 1, 10, 100 or 1000; no register changes (the level keeps its counts)
 // Counts, within +-100 (4 div): stock's position writes. Refused while stopped (the record wouldn't follow).
 bool scope_set_pos(int ch, int counts);
 // A channel's DC trigger level (uV at the BNC, whatever the source or coupling). A position change clamps it to +-4 div

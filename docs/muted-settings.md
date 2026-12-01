@@ -2,10 +2,41 @@
 
 Owner rule (2026-11-30): a setting is removed only when we know the hardware cannot support it; otherwise it stays and
 becomes a feature. Classified against the reverse-engineering records (`re/fpga-registers.md`, `re/firmware-analysis.md`,
-`re/bringup-notes.md`, Tools-Bench `hds25s/docs/protocol.md`) at Hardware-OpenScopemeter 1e5fe57; nothing tested on the
+`re/bringup-notes.md`, Tools-Bench `hds25s/docs/protocol.md`) at Hardware-OpenHDS 1e5fe57; nothing tested on the
 scope for this list. Evidence: M measured on the scope, E stock firmware run in the emulator, S static disassembly, G guess.
 
 **Result: build 9, investigate 6, remove 0.**
+
+**Measured on the scope, 2026-12-01** (Gen Out on CH1, `oscm.py fpga`; Tools-Bench `hds25s/tools/gatecount.py`,
+`persistcheck.py`). `:DEBug:FPGA` takes its register number in decimal (`oscm.py fpga` converts its hex argument).
+
+| Row | Result | Verdict now |
+|---|---|---|
+| Coupling | `29` = `0x4` (CH1 0): 1 kHz sine with +0.25 V offset, mean 2.52 V to 0.04 V, pk-pk kept; `0x6` (CH1 2): flat at 0 V; `0x5` restores DC | Build |
+| Invert | `6C` = `0xFC00` on a stopped record (`11` = 1 to redraw): the trace saturates with spikes, not flipped: the gain is unsigned | Build with an MCU-drawn trace, or drop |
+| BW limit | `2E` bit 0 (CH1): 25 MHz 5.04 to 2.80 V pk-pk (3: 2.64), 1 MHz unchanged at 5.04 V; 0 is the power-on behaviour. Bit 1 (CH2) not tested | Build |
+| Timebase Mode (roll) | `26` = 1 at 20 ms/div scrolls; `26` = 0 at 200 ms/div stops scrolling | Build |
+| Counter | `41`/`42` cycles and `45`/`46` 125 MHz ticks over a gate of about 68 ms: 1 kHz read 999.98-1000.01 Hz (`MEAS:FCNT?` 999.3-1000.5), 1 MHz exactly 1,000,000 | Build (reciprocal) |
+| Persistence | Screen reads at 5 Hz on a running 1 kHz sine: every poll still triggered (498 polls in 10 s against 511 idle), no readout timeouts | Build as an overlay |
+| Grid | `CD` = 0 removed frame and grid dots together on the screen (the screenshot kept the frame); `C7` = 0 changed nothing visible | Build: one switch for frame and grid via `CD`; grid-only needs an MCU grid |
+| Key beep | `AB` = 1 a continuous tone, `AB` = 0 silent | Build |
+
+Owner's decisions (2026-12-01): Invert is removed (no hardware path); Grid is one On/Off for frame and dots (`CD`); the gate
+counter becomes the frequency source everywhere it has a count; the rows are built in batches, each installed and checked.
+
+**Built:** batch 1 (2026-12-01, installed and checked on the scope): Coupling DC/AC/GND (`CHAN<n>:COUP`; DC 2.52 V mean,
+AC 0.05 V, GND flat), BW limit (`CHAN<n>:BWL`; 25 MHz 5.12 to 2.72 V, 1 MHz unchanged), Grid On/Off, Key beep; the four
+survive a power cycle. Invert removed.
+Batch 2 (2026-12-01, installed and checked): Timebase Mode Auto/Roll/Normal (`ACQ:ROLL`; Roll scrolls at 20 ms/div,
+Normal stops it at 200 ms/div), the gate counter as the frequency source (1 MHz and 25 MHz right at 1 ms/div, 20 Hz at
+1 us/div, all `CLEAN`), Measure Counter (`Ctr`, 7 digits) and Duty (25 % pulse reads about 25 %).
+Batch 3 (2026-12-01, installed and checked): Acquire Mode Peak (reg `2B` = 1 takes effect only from a restarted
+acquisition: the setter stops, runs and sets up again; a 1 % pulse at 1 kHz shows at 50 ms/div only in Peak). Self
+calibration runs in Sample.
+Batch 4 (2026-12-01): Measure Span (Record when stopped, owner's choice: the stopped record through `wav_measure()`,
+as `WAV:MEAS?`); Depth and CH1 Display removed (owner). Every built row has an SCPI command (`src/menu_scpi.c`, owner).
+Persistence and Averaging removed (owner, 2026-12-01): about 3 KB of RAM free (no bitmap), no spare palette colour, and the
+MCU layer is opaque over the FPGA's trace, so either would mean MCU-drawn traces at about 5 Hz. All muted rows are now settled.
 
 | Row | Evidence | Our firmware (effort) | Verdict, and the test that settles it |
 |---|---|---|---|

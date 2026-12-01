@@ -1,4 +1,4 @@
-# Hardware-OpenScopemeter
+# Hardware-OpenHDS
 
 Open-source replacement firmware for the Owon HDS25S handheld oscilloscope, multimeter and signal generator
 (GD32F303VET6 microcontroller, Anlogic EG4X20 FPGA). It replaces Owon's application and leaves Owon's bootloader and
@@ -66,7 +66,7 @@ flash, then write the install image ([wiring and backups](docs/hardware/README.m
 Every later update goes over USB (about 4 s) or BLE (about 37 s) without a probe, with the scripts in Tools-Bench
 `hds25s/`:
 
-    python tools/oscupdate.py ../../Hardware-OpenScopemeter/build/app.bin          # add --ble for the BLE bridge
+    python tools/oscupdate.py ../../Hardware-OpenHDS/build/app.bin          # add --ble for the BLE bridge
 
 Hold F1 at power-on to stay in the loader. More: [docs/loader-and-updates.md](docs/loader-and-updates.md).
 
@@ -84,6 +84,7 @@ Details, tools and the source layout: [docs/development.md](docs/development.md)
 
 ## Documentation
 
+- [CHANGELOG.md](CHANGELOG.md): what changed in each version
 - [docs/user-guide.md](docs/user-guide.md): screens, keys, menus, decode, settings, power
 - [docs/scpi.md](docs/scpi.md): SCPI commands over USB and BLE
 - [docs/loader-and-updates.md](docs/loader-and-updates.md): first install, updates, the loader

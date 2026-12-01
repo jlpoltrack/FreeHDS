@@ -79,6 +79,9 @@ HOT void scope_measure(int ch, struct scope_meas *m) {
     m->avg_sum = (int32_t)scope_priv_rd32((uint8_t)(0x68 + 2 * k));
     m->rms_sum = (int32_t)scope_priv_rd32((uint8_t)(0xF4 + 2 * k));
     ctr_read(k, c, &m->periods, &m->span, &m->ctr_reads, &m->ctr_group);
+    // The gate counter counts the input itself, at every timebase (measured 2026-12-01: 25 MHz at 1 ms/div, 20 Hz at 1 us/div)
+    m->gate_cycles = scope_priv_rd32((uint8_t)(0x41 + 2 * k));
+    m->gate_ticks = scope_priv_rd32((uint8_t)(0x45 + 2 * k));
     uint8_t w = ch == 2 ? 0xE9 : 0xE0;  // sum, count pairs: PWID, NWID, RTime, FTime
     m->pw_sum = (int16_t)fpga_read(w);
     m->pw_n = (int16_t)fpga_read((uint8_t)(w + 1));

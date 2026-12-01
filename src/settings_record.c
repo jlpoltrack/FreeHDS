@@ -12,7 +12,7 @@
 #include "settings_level.h"
 
 _Static_assert(offsetof(struct settings, ilv) == SETTINGS_V1_LEN, "ilv follows the 48-byte record");
-_Static_assert(offsetof(struct settings, tc) == SETTINGS_V1B_LEN, "tc follows the 112-byte record");
+_Static_assert(offsetof(struct settings, spare_tc) == SETTINGS_V1B_LEN, "spare_tc follows the 112-byte record");
 _Static_assert(offsetof(struct settings, trend_span) == SETTINGS_V1C_LEN, "trend_span follows the 120-byte record");
 _Static_assert(sizeof(struct settings) == 128, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
@@ -27,7 +27,7 @@ static bool core_valid(const void *block) {
            s->trig_sweep <= SCOPE_SWEEP_SINGLE && s->trig_ac <= 1 && s->hoff >= -250000000 && s->hoff <= 250000000 && settings_level_valid(s->trig_mv) &&
            s->meas_on < (1U << SCOPE_UI_MEAS_ITEMS) && (s->meas_ch == 1 || s->meas_ch == 2) && s->readouts <= 1 &&
            s->brightness >= 1 && s->brightness <= 10 && s->dim < PM_DIM_CHOICES && s->autooff < PM_OFF_CHOICES &&
-           s->meter_func < METER_FUNC_COUNT && s->gen_shape <= GEN_PULSE && s->gen_duty >= 1 && s->gen_duty <= 99 &&
+           s->meter_func <= SETTINGS_METER_FUNC_TEMP && s->gen_shape <= GEN_PULSE && s->gen_duty >= 1 && s->gen_duty <= 99 &&
            s->gen_symmetry <= 100 && s->gen_freq_hz > 0 && s->gen_freq_hz <= GEN_FREQ_MAX_HZ &&  // NaN fails too
            s->gen_amp_mv >= GEN_AMP_MIN_MV && s->gen_amp_mv <= GEN_AMP_MAX_MV &&
            s->gen_offset_mv >= -GEN_OFFSET_MAX_MV && s->gen_offset_mv <= GEN_OFFSET_MAX_MV &&
@@ -36,12 +36,22 @@ static bool core_valid(const void *block) {
 }
 
 static bool ilv_block_valid(const void *block) { return ilv_valid(block); }
-static bool tc_block_valid(const void *block) { return tcmeter_cfg_valid(block); }
+static bool spare_block_valid(const void *block) { (void)block; return true; }  // the old thermocouple block
+
+// The last block: the trend span, then (spare bytes before 2026-12-01, zero) the inputs and the flags
+static bool tail_valid(const void *block) {
+    const uint8_t *b = block;
+    const uint8_t *in = b + offsetof(struct settings, input) - SETTINGS_V1C_LEN;
+    return meterfmt_span_valid(block) && in[0] <= SCOPE_IN_GND && in[1] <= SCOPE_IN_GND &&
+           (b[offsetof(struct settings, flags) - SETTINGS_V1C_LEN] & ~SETTINGS_F_ALL) == 0 &&
+           (b[offsetof(struct settings, flags) - SETTINGS_V1C_LEN] & SETTINGS_F_ROLL_MASK) >> SETTINGS_F_ROLL_SHIFT <= SCOPE_ROLL_OFF &&
+           (b[offsetof(struct settings, disp) - SETTINGS_V1C_LEN] & ~SETTINGS_D_ALL) == 0;
+}
 
 const struct slog_block settings_blocks[] = {
     {SETTINGS_V1_LEN, core_valid},
     {SETTINGS_V1B_LEN, ilv_block_valid},
-    {SETTINGS_V1C_LEN, tc_block_valid},
-    {sizeof(struct settings), meterfmt_span_valid},
+    {SETTINGS_V1C_LEN, spare_block_valid},
+    {sizeof(struct settings), tail_valid},
 };
 const int settings_block_count = (int)(sizeof settings_blocks / sizeof settings_blocks[0]);

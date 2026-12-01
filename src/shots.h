@@ -30,7 +30,7 @@ struct shot_info {
 // After df_open: HW reads the screen back, BUF is the record buffer (SCRPNG_BUF_USED bytes of it are used during a save, which
 // then must be free), the palette is RGB565 of regs C0-CC (PAL13) and CD. Reads the 21 headers and starts erasing ahead
 // (a blank check, usually). Without a ready data flash everything below refuses.
-void shots_init(const struct scrpng_hw *hw, uint8_t *buf, const uint16_t *pal13, uint16_t pal_cd);
+void shots_init(const struct scrpng_hw *hw, uint8_t *buf, const uint16_t *pal13, uint16_t (*pal_cd)(void));  // CD at each shot
 
 // The Save key (the record buffer must be free). False when nothing was started (a message is queued: busy, no chip). From
 // then until shots_busy() is false nothing may be drawn and no command taken: the read-back and the buffer are in use.

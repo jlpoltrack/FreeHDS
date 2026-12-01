@@ -9,7 +9,7 @@
 #include "selfcal.h"
 #include "ui/widgets.h"
 
-#define SCOPE_UI_MEAS_ITEMS 9  // measurement panel items (bits of the panel's selection)
+#define SCOPE_UI_MEAS_ITEMS 11  // measurement panel items (bits of the panel's selection; new ones appended)
 
 void scope_ui_init(const char *version);  // after lcd_init and scope_init: palette, frame, first draw
 void scope_ui_key(int key, uint32_t now);
@@ -29,5 +29,12 @@ void scope_ui_toast_clear(void);
 // The screen's own settings (settings.c): measurement panel items (bit = row), its channel, panel shown
 void scope_ui_prefs(uint16_t *meas_on, uint8_t *meas_ch, bool *readouts);
 void scope_ui_set_prefs(uint16_t meas_on, uint8_t meas_ch, bool readouts);
+int32_t scope_ui_setting(uint16_t id);  // a menu row's value (ui/menu_scope.h ids), as the menu shows it
+void scope_ui_set_setting(uint16_t id, int32_t v);  // as the menu sets it; menu_scpi.c checks the range
+bool scope_ui_grid(void);           // Display > Grid: the frame and grid dots shown
+bool scope_ui_span_record(void);    // Measure > Span: Record (the stopped record), else Screen
+void scope_ui_set_span_record(bool on);
+void scope_ui_set_grid(bool on);
+uint16_t scope_ui_palette_cd(void);  // the RGB565 in palette entry CD now (screenshots colour the grid with it)
 
 #endif

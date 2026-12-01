@@ -17,6 +17,9 @@ static struct {
     uint8_t range[2], trig_source;
     bool ch2_on, running, gen_on;
     int16_t pos[2];
+    uint8_t input[2];  // coupling and bandwidth limit: DC and none while measuring
+    bool bwl[2];
+    bool peak;  // Acquire > Mode: sample while measuring
     int32_t level[2];  // DC trigger levels: setting the positions to 0 clamps them to +-4 div of 0
     unsigned tb;
     enum scope_sweep sweep;
@@ -57,6 +60,11 @@ static bool hw_begin(void *ctx, enum selfcal_step step, char *why, size_t cap) {
     sv.range[1] = c2.range;
     sv.pos[0] = c1.pos;
     sv.pos[1] = c2.pos;
+    sv.input[0] = c1.input;
+    sv.input[1] = c2.input;
+    sv.bwl[0] = c1.bwl;
+    sv.bwl[1] = c2.bwl;
+    sv.peak = scope_peak();
     sv.level[0] = scope_level_dc_uv(1);
     sv.level[1] = scope_level_dc_uv(2);
     sv.ch2_on = c2.on;
@@ -79,6 +87,11 @@ static bool hw_begin(void *ctx, enum selfcal_step step, char *why, size_t cap) {
     scope_set_sweep(SCOPE_SWEEP_AUTO);  // also runs; positions can only be set while running
     scope_set_pos(1, 0);
     scope_set_pos(2, 0);
+    for (int ch = 1; ch <= 2; ch++) {
+        scope_set_input(ch, SCOPE_IN_DC);
+        scope_set_bwl(ch, false);
+    }
+    if (sv.peak) scope_set_peak(false);
     scope_set_display(2, step == SELFCAL_ZERO);
     scope_set_timebase((unsigned)tb);
     struct scope_window w;
@@ -118,6 +131,11 @@ static void hw_end(void *ctx) {
     if (sv.trig_source == 2) scope_set_source(2);
     scope_set_pos(1, sv.pos[0]);
     scope_set_pos(2, sv.pos[1]);
+    for (int ch = 1; ch <= 2; ch++) {
+        scope_set_input(ch, (enum scope_input)sv.input[ch - 1]);
+        scope_set_bwl(ch, sv.bwl[ch - 1]);
+    }
+    if (sv.peak) scope_set_peak(true);
     scope_level_dc_restore(1, sv.level[0]);  // after the positions: valid only at those
     scope_level_dc_restore(2, sv.level[1]);
     if (!sv.running) scope_run(false);

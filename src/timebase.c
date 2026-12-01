@@ -71,14 +71,16 @@ static uint64_t rate_milli(unsigned i, bool one) {
 double timebase_rate(unsigned i, bool one) { return (double)rate_milli(i, one) / 1000.0; }
 
 // Screen: 12 div, 300 columns; the window is centred on the record (start = depth/2 - n/2 - 1), as logged
-void timebase_acq(unsigned i, bool one, struct timebase_acq *a) {
+void timebase_acq(unsigned i, bool one, struct timebase_acq *a) { timebase_acq_roll(i, one, timebase_roll(i), a); }
+
+void timebase_acq_roll(unsigned i, bool one, bool roll, struct timebase_acq *a) {
     if (i >= TIMEBASE_COUNT) i = TIMEBASE_BOOT;
     uint16_t mul = mul_of(i, one);
     uint64_t n = rate_milli(i, one) * tbs[i].ns * 12U / 1000000000ULL;  // samples on screen, in 1/1000
     a->div = tbs[i].div;
     a->mul = mul;
     a->rate_msps = 125.0 * mul / tbs[i].div;
-    a->roll = timebase_roll(i);
+    a->roll = roll;
     a->start = a->roll ? ROLL_START : (uint32_t)((TIMEBASE_DEPTH * 1000ULL - n) / 2000U - 1U);
     if (n >= 600000U) {  // two or more samples per column
         a->step = (uint32_t)((n + 299999U) / 300000U);  // 2.5 samples a column (500 ns, two channels): 3, as stock

@@ -201,7 +201,7 @@ reg `0xAD` = 100, reg `0x03` = 1, then the frame write** (upgrade path `08004318
   path's `0D`/`0E`/`1E` with a per-unit byte like the power and VCOM registers of an RGB panel driver, set per
   unit by the factory `:VIDEO` command. That is from memory of such chips (Sitronix ST7272A/ST7282 for the first
   two, HX8238/SSD2119-class for the third), *unverified*: no datasheet and no panel marking here. Our firmware
-  sends the first two lists from `lcd_init()` since Hardware-OpenScopemeter `d77e129` (288 ms; logged as
+  sends the first two lists from `lcd_init()` since Hardware-OpenHDS `d77e129` (288 ms; logged as
   "lcd: panel setup sent (type 0)").
 - **Ghost image and low contrast (2026-11-29).** Owner: on image 3 the big digits of image 2's meter screen stayed
   faintly visible, also after a full power cycle; the contrast looked lower than under stock; "the drawing seems

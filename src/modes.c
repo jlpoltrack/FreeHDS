@@ -25,6 +25,7 @@
 #include "shots.h"
 #include "uart_scpi.h"
 #include "usb.h"
+#include "ui/gfx.h"
 #include "debug_scpi.h"
 #include "res.h"
 
@@ -104,6 +105,10 @@ void modes_init(enum app_mode boot, const char *version) {
     if (boot != MODE_SCOPE) modes_set(boot, board_millis());
 }
 
+uint32_t modes_ui_state(void) {
+    return mode == MODE_METER ? meter_ui_state() : mode == MODE_GEN ? gen_ui_state() : scope_ui_state();
+}
+
 void modes_poll(uint32_t now) {
     meter_poll();  // also in the other modes: U15's keep-alive
     scope_relay_poll();  // and the attenuator pulse's end (stock's loop does it in every screen)
@@ -162,6 +167,8 @@ void modes_toast(const char *text, uint32_t now) {
 
 enum app_mode modes_current(void) { return mode; }
 bool modes_run_led(void) { return led_on; }
+
+uint16_t modes_palette_cd(void) { return mode == MODE_SCOPE ? scope_ui_palette_cd() : GFX_PALETTE_CD; }
 
 const char *modes_name(enum app_mode m) {
     static const char *const names[] = {"OSC", "DMM", "AG"};

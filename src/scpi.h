@@ -52,7 +52,7 @@ typedef struct {
 typedef int (*scpi_set_fn)(const scpi_req_t *req);
 typedef int (*scpi_query_fn)(const scpi_req_t *req, scpi_out_t *out);
 
-// serial and version are kept by pointer and appear in *IDN? as OpenScopemeter,HDS25S,<serial>,<version>.
+// serial and version are kept by pointer and appear in *IDN? as OpenHDS,HDS25S,<serial>,<version>.
 void scpi_init(const char *serial, const char *version);
 // The *IDN? text, for links that answer it without the parser (log.c on USART0): the same on every link
 size_t scpi_idn(char *buf, size_t cap);

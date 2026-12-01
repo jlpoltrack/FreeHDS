@@ -4,7 +4,7 @@
 described here were removed afterwards; the code is at tag `layout-v1-migration`. Current layout:
 `loader-and-updates.md`.
 
-Planning document for Hardware-OpenScopemeter (owner decisions of 2026-11-30). Nothing in any repo or on the scope was
+Planning document for Hardware-OpenHDS (owner decisions of 2026-11-30). Nothing in any repo or on the scope was
 changed or touched while writing it (no USB, BLE or SWD; the stock dumps in `out/firmware/` were read as files).
 
 Baseline: the repo advanced while this was written, from `a2adc23` to HEAD `63bce4a` (flash-zone link order, float

@@ -256,7 +256,7 @@ How the app picks the USB personality, traced from the dump after dbscrN's notes
   (`install-recovery.md`, "Install mode"). Other writers of the byte: 0 at `080115D2` and `0802E252`, 1 at `0802F9F4`.
 - **Mass storage content:** the SCSI inquiry string "GD32 / Nand Flash / 1.00"; the medium is FatFs drive `1:`
   (the SPI data flash, JEDEC `C22017`), the one that holds `table.bin`. A PC mounting it can rewrite that file,
-  which is why OpenScopemeter has no mass-storage mode (AGENTS.md: never drive `1:`). No implementation planned.
+  which is why OpenHDS has no mass-storage mode (AGENTS.md: never drive `1:`). No implementation planned.
 
 ## Not determined
 

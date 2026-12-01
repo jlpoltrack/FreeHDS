@@ -1,4 +1,4 @@
-# UI/UX comparison: OpenOSC (ZT703S/ZT706S) and OpenScopemeter (HDS25S)
+# UI/UX comparison: OpenOSC (ZT703S/ZT706S) and OpenHDS (HDS25S)
 
 Goal (owner): make our UI follow OpenOSC's as closely as the HDS25S hardware allows, so users and later work can
 lean on its design. Written 2026-11-30 from OpenOSC's README, wiki, docs, screenshots and key handlers (read, not
@@ -11,7 +11,7 @@ Later reads: [openosc-prs-issues.md](openosc-prs-issues.md) (`b6f90b3`, v0.22.12
 Since then: OpenOSC's menu plan keeps one fixed structure with every path unchanged (item 6 and per-area section 2,
 "Menu structure"; see its delta, #201), and 20:1 and 200:1 probe presets shipped (section 2, "Probe"; our owner decision stands).
 
-Licence note: OpenOSC is GPL-3.0 (its README), and our repo is GPL-3.0 too (Hardware-OpenScopemeter AGENTS.md:
+Licence note: OpenOSC is GPL-3.0 (its README), and our repo is GPL-3.0 too (Hardware-OpenHDS AGENTS.md:
 chosen so OpenOSC code can be reused, with notices kept). Behaviour descriptions here are our own words either way.
 
 Effort: S = under a day, M = a few days, L = a week or more. Priority: P1 = do first, P2 = next, P3 = later,
@@ -252,7 +252,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Scope/meter set | Rigol DS-style names and an OWON XDM1041 profile, so PC software works | Owon HDS stock names (`:HORizontal:SCALe`, `:CHn:SCALe`, `:DMM:*`, `:FUNCtion:*`) | Keep stock names (compat with stock software and Tools-Bench); a profile for ngscopeclient is possible later (**guess**: HDS is its own driver there) | - | P4 |
 | Key injection | `SYSTem:KEY <name>[,<ms>]` with names `F1`..`F4`, `MENU`, arrows, `MODE`, `HOLD`, `AUTO`, `REL`, `*OPC?` when handled | `:KEY <n>` (1-18 numbers) | Add `:SYSTem:KEY <name>[,<ms>]` beside it once holds exist (item 1) | S | P1 |
 | Decoder | `DECode` extensions, `TRIG:MODE` etc. | `:DECode:*`, `:TRIGger:*` stock-like | Keep; names fine | - | - |
-| Status | `*IDN?`; USB TMC and CDC | `*IDN?` `OpenScopemeter,HDS25S,...`; USBTMC | Same | - | - |
+| Status | `*IDN?`; USB TMC and CDC | `*IDN?` `OpenHDS,HDS25S,...`; USBTMC | Same | - | - |
 
 ## Knock-on effects of the decided scope arrow modes
 
@@ -300,7 +300,7 @@ OpenOSC (https://github.com/bve/OpenOSC, GPL-3.0):
   multimeter-charge, multimeter-hold-modes, generator, decoder-split, decoder-uart, scheme-daylight,
   settings-uptime and others).
 
-Ours (~/Projects/Repos/Hardware-OpenScopemeter):
+Ours (~/Projects/Repos/Hardware-OpenHDS):
 
 - `docs/user-guide.md` (scope, meter, generator, keys tables, menus, power), `docs/internals.md` (UI toolkit), `AGENTS.md` (rules, hardware limits).
 - UI previews in `build-host/ui-preview/` (scope, scope-cursors, scope-decode, menu-root, menu-trigger,

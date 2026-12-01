@@ -7,7 +7,6 @@
 
 #include "ilv.h"
 #include "settings_log.h"
-#include "tcmeter.h"
 
 #define SETTINGS_VERSION 1  // change it whenever struct settings changes: older records then give defaults
 
@@ -27,11 +26,25 @@ struct settings {
     uint8_t gen_symmetry, dec_proto, dec_source, trig_ac;  // trig_ac: a spare byte, 0 (DC) before
     int32_t hoff;            // horizontal position in columns at `timebase`; the spare bytes' place, 0 before
     struct ilv_cal ilv;      // this unit's interleave trims: kept over Restore defaults; a 48-byte record reads as zero
-    struct tcmeter_cfg tc;   // thermocouple mode (zero = defaults); its MCU offset is this unit's, kept like `ilv`
+    uint8_t spare_tc[8];     // the thermocouple's settings until 2026-12-01 (removed): any content, written as zero
     uint8_t trend_span;      // the meter's trend span, meterfmt.h METER_SPAN_*; a 120-byte record gets the default
     uint8_t probe[2];        // CH1, CH2: 1 + index of 1X, 10X, 100X, 1000X; 0 (older records) is the default, 10X
-    uint8_t spare[5];        // pads the block (8-byte alignment), zero
+    uint8_t input[2];        // CH1, CH2: enum scope_input; the spare bytes' place, 0 (DC) in older records
+    uint8_t flags;           // SETTINGS_F_*: 0 in older records (no limit, grid shown, no beep)
+    uint8_t disp;            // SETTINGS_D_*: 0 in older records (screen span; persistence off)
+    uint8_t spare;           // pads the block (8-byte alignment), zero
 };
+#define SETTINGS_METER_FUNC_TEMP 13U  // the removed thermocouple function: a record with it starts in DC V
+#define SETTINGS_F_BWL1 0x01U     // CH1 bandwidth limit
+#define SETTINGS_F_BWL2 0x02U
+#define SETTINGS_F_NO_GRID 0x04U  // Display > Grid off
+#define SETTINGS_F_BEEP 0x08U     // System > Key beep
+#define SETTINGS_F_ROLL_SHIFT 4U  // bits 4-5: enum scope_roll (0 Auto in older records)
+#define SETTINGS_F_ROLL_MASK 0x30U
+#define SETTINGS_F_PEAK 0x40U     // Acquire > Mode Peak
+#define SETTINGS_F_ALL 0x7FU
+#define SETTINGS_D_SPAN_RECORD 0x08U   // Measure > Span: Record
+#define SETTINGS_D_ALL 0x08U  // bits 0-2 were kept for Persistence, removed: always 0
 #define SETTINGS_V1_LEN 48U   // the record before `ilv`: same VERSION, same first 48 bytes
 #define SETTINGS_V1B_LEN 112U // the record before `tc`: the same first 112 bytes
 #define SETTINGS_V1C_LEN 120U // the record before `trend_span`: the same first 120 bytes

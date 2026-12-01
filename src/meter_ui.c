@@ -9,7 +9,9 @@
 #include "log.h"
 #include "meter.h"
 #include "powermgr.h"
-#include "tcmeter.h"
+#include "sysmenu.h"
+#include "ui/menu.h"
+#include "ui/menu_scope.h"
 #include "ui/meter_screen.h"
 #include "ui_time.h"
 #include "usb.h"
@@ -33,6 +35,8 @@ static ui_meter_view_t view;
 static uint64_t shown;  // gfx_view_hash of the view last drawn
 static bool inited, force = true, debug, big = true;  // big: the view without the trend (default; CH1/2)
 static uint32_t last_draw, last_check;
+static ui_menu_t menu;  // Settings (System key)
+static const ui_menu_ops_t menu_ops;
 
 static struct meter_trend *trend;  // lent by meter_ui_enter() for the time on the meter screen
 static uint32_t trend_at, trend_n;
@@ -88,53 +92,14 @@ static void copy(char *dst, size_t n, const char *src) {
     dst[i] = 0;
 }
 
-#define DEG_C UI_DEGREE "C"
-#define DEG_F UI_DEGREE "F"
-
 // Status-bar tag and function-row title per enum meter_func
 static const char *const tags[METER_FUNC_COUNT] = {
     "DC V", "AC V", "DC mV", "AC mV", UI_OHM, "CONT", "DIODE", "CAP", "DC A", "AC A", "DC mA", "AC mA", "AC Hz",
-    DEG_C,
 };
 static const char *const titles[METER_FUNC_COUNT] = {
     "DC volts", "AC volts", "DC millivolts", "AC millivolts", "Resistance", "Continuity", "Diode test",
     "Capacitance", "DC current", "AC current", "DC current", "AC current", "AC frequency",
-    "Thermocouple",
 };
-#define TEMP_GROUP "Temp"  // the title is too long beside DC volts and DC millivolts
-
-// A temperature with its unit: "-12.3" DEG_C or DEG_F; "----" for none
-static void deg(char *out, size_t n, double v, int decimals, bool fahrenheit) {
-    char b[16];
-    if (v != v) {
-        copy(out, n, "----");
-        return;
-    }
-    meterfmt_fixed(b, sizeof b, v, decimals);
-    copy(out, n, b);
-    size_t k = strlen(out);
-    if (k + 3 <= n) memcpy(out + k, fahrenheit ? DEG_F : DEG_C, 3);
-}
-
-// The thermocouple line: type, cold junction and its source, the view
-static void tc_info(char *out, size_t n) {
-    char cj[24];
-    double c;
-    if (tcmeter_cj_c(&c)) deg(cj, sizeof cj, tcmeter_to_unit(c), 1, tcmeter_cfg()->unit);
-    else copy(cj, sizeof cj, "none");
-    const struct tcmeter_cfg *cfg = tcmeter_cfg();
-    const char *const parts[] = {"Type ", tc_type_name((enum tc_type)cfg->type), "  CJ ", cj,
-                                 cfg->cj_source == TC_CJ_FIXED ? " fixed" : " MCU", cfg->hires ? "  HI-RES" : ""};
-    size_t used = 0;
-    out[0] = 0;
-    for (unsigned i = 0; i < sizeof parts / sizeof parts[0]; i++) {
-        size_t l = strlen(parts[i]);
-        if (used + l + 1 > n) break;
-        memcpy(out + used, parts[i], l + 1);
-        used += l;
-    }
-}
-
 static void eng(char *out, size_t n, double v, enum meter_base base) {
     char buf[24];
     meterfmt_eng(buf, sizeof buf, v, base);
@@ -152,10 +117,10 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     memset(v, 0, sizeof *v);
 
     bool tf = t < METER_FUNC_COUNT;
-    copy(v->func, sizeof v->func, !tf ? "?" : t == METER_TEMP && tcmeter_cfg()->unit ? DEG_F : tags[t]);
+    copy(v->func, sizeof v->func, !tf ? "?" : tags[t]);
     v->title = tf ? titles[t] : "";
     const enum meter_func groups[][3] = {  // each soft key's cycle (on_key), shown whole
-        {METER_DCV, METER_DCMV, METER_TEMP},
+        {METER_DCV, METER_DCMV, METER_FUNC_COUNT},
         {METER_ACV, METER_ACMV, meter_freq_enabled() ? METER_FREQ : METER_FUNC_COUNT},
         {METER_OHM, METER_CONT, METER_DIODE},
     };
@@ -166,7 +131,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
         }
         if (sel < 0) continue;
         for (int i = 0; i < n; i++) {
-            v->group[i] = groups[g][i] == METER_DIODE ? "Diode" : groups[g][i] == METER_TEMP ? TEMP_GROUP : titles[groups[g][i]];
+            v->group[i] = groups[g][i] == METER_DIODE ? "Diode" : titles[groups[g][i]];
         }
         v->group_n = (int8_t)n;
         v->group_sel = (int8_t)sel;
@@ -178,12 +143,11 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     v->have_frame = have;
     if (have) {
         v->autorange = r.d.autorange;
-        if (t != METER_TEMP && r.d.range_label && r.d.range_label[0] != ' ') {
+        if (r.d.range_label && r.d.range_label[0] != ' ') {
             ui_meter_text(v->range, sizeof v->range, r.d.range_label);
         }
         if (debug) frame_hex(v->frame_hex, r.raw);
     }
-    if (t == METER_TEMP) v->have_frame = v->autorange = false;  // the range is held: no AUTO or MANUAL tag
     v->hold = s.hold;
     v->autohold = s.autohold;
     v->held = s.held;
@@ -196,53 +160,35 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     if ((int32_t)(now - toast_until) < 0) copy(v->toast, sizeof v->toast, toast);
 
     enum meter_base base = meterfmt_func_base(s.func);
-    bool temp = t == METER_TEMP;  // the session is in degrees only once its first frame came (s.func follows it)
-    v->temp = temp;
     v->have = s.have;
     v->ol = s.ol;
     if (s.have) {
         copy(v->reading, sizeof v->reading, s.text);
-        if (s.func == METER_TEMP) copy(v->unit, sizeof v->unit, s.last.unit[0] == 'F' ? DEG_F : DEG_C);
-        else ui_meter_text(v->unit, sizeof v->unit, s.last.unit);
-        v->bar = (int16_t)(s.func == METER_TEMP ? -1 : s.ol ? 1000 : ui_meter_permille(s.last.value, s.last.range_label));
+        ui_meter_text(v->unit, sizeof v->unit, s.last.unit);
+        v->bar = (int16_t)(s.ol ? 1000 : ui_meter_permille(s.last.value, s.last.range_label));
     } else {
         v->bar = -1;
     }
-    bool deg_view = s.func == METER_TEMP, fahr = s.last.unit && s.last.unit[0] == 'F';
-    int dec = s.last.decimals;
-    if (temp) tc_info(v->info, sizeof v->info);
-    if (s.rel) {
-        if (deg_view) deg(v->rel_ref, sizeof v->rel_ref, s.rel_ref, dec, fahr);
-        else eng(v->rel_ref, sizeof v->rel_ref, s.rel_ref, base);
-    }
+    if (s.rel) eng(v->rel_ref, sizeof v->rel_ref, s.rel_ref, base);
 #if METER_NOTES
     if (meter_failed()) {
         v->note = "FAILED";
         v->note_colour = UI_RED;
     } else if (meter_busy()) {
         v->note = "SETTLING";  // U15 switching relays: readings not valid yet
-    } else if (have && r.d.func != (temp ? METER_DCMV : t)) {
+    } else if (have && r.d.func != t) {
         v->note = "MISMATCH";
-    } else
+    }
 #endif
-    if (temp && tcmeter_status() != TC_OK) {
-        v->note = tcmeter_status_text(tcmeter_status());
-    }
     double nan = __builtin_nan("");
-    if (deg_view) {
-        deg(v->min, sizeof v->min, s.n ? s.min : nan, dec, fahr);
-        deg(v->max, sizeof v->max, s.n ? s.max : nan, dec, fahr);
-        deg(v->avg, sizeof v->avg, meterfmt_session_avg(&s), dec, fahr);
-    } else {
-        eng(v->min, sizeof v->min, s.n ? s.min : nan, base);
-        eng(v->max, sizeof v->max, s.n ? s.max : nan, base);
-        eng(v->avg, sizeof v->avg, meterfmt_session_avg(&s), base);
-    }
+    eng(v->min, sizeof v->min, s.n ? s.min : nan, base);
+    eng(v->max, sizeof v->max, s.n ? s.max : nan, base);
+    eng(v->avg, sizeof v->avg, meterfmt_session_avg(&s), base);
     v->n = s.n;
     v->bad = st.bad;
     v->debug = debug;
     if (debug) v->frames = st.frames;  // only then: it would redraw the screen on every frame
-    const char *const base_units[] = {"V", "A", UI_OHM, "F", "Hz", fahr ? DEG_F : DEG_C};
+    const char *const base_units[] = {"V", "A", UI_OHM, "F", "Hz"};
     if (!big) {  // else not drawn: a trend change mustn't cause a redraw
         v->trend = (ui_trend_t){trend->lo, trend->hi, METER_TREND_N, trend->first, trend->n, METER_TREND_N,
                                 trend_min_span(&s), base_units[base], meterfmt_span_name(span), UI_CH2};
@@ -255,14 +201,14 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
         v->key_value[0] = t == METER_DCA ? "A" : t == METER_DCMA ? "mA" : "A/mA";
         v->key_value[1] = t == METER_ACA ? "A" : t == METER_ACMA ? "mA" : "A/mA";
     } else {
-        v->key_value[0] = t == METER_DCV ? "V" : t == METER_DCMV ? "mV" : t == METER_TEMP ? (tcmeter_cfg()->unit ? DEG_F : DEG_C) : "V/mV/" DEG_C;
+        v->key_value[0] = t == METER_DCV ? "V" : t == METER_DCMV ? "mV" : "V/mV";
         v->key_value[1] = t == METER_ACV ? "V" : t == METER_ACMV ? "mV" : t == METER_FREQ ? "Hz"
                           : meter_freq_enabled() ? "V/mV/Hz" : "V/mV";
     }
     v->key_value[2] = t == METER_OHM ? UI_OHM_WIDE : t == METER_CONT ? UI_SPEAKER : t == METER_DIODE ? UI_DIODE
                       : UI_OHM_WIDE UI_SPEAKER UI_DIODE;  // the cycle when another key is active
     v->key_value[3] = "F";
-    v->key_sel = (int8_t)(t == METER_DCV || t == METER_DCMV || t == METER_TEMP || t == METER_DCA || t == METER_DCMA ? 0
+    v->key_sel = (int8_t)(t == METER_DCV || t == METER_DCMV || t == METER_DCA || t == METER_DCMA ? 0
                           : t == METER_ACV || t == METER_ACMV || t == METER_ACA || t == METER_ACMA ||
                             t == METER_FREQ ? 1
                           : t == METER_OHM || t == METER_CONT || t == METER_DIODE ? 2 : t == METER_CAP ? 3 : -1);
@@ -298,6 +244,8 @@ bool meter_ui_poll(uint32_t now) {
     if (!force && gfx_view_hash(&view, sizeof view) == shown) return false;
     ui_time_begin(UI_TIME_METER);
     ui_meter_draw(&view);
+    if (ui_menu_is_open(&menu)) ui_menu_draw(&menu);
+    sysmenu_msg_draw();
     ui_time_end(UI_TIME_METER);
     lcd_flush_begin();
     gfx_dirty_clear();
@@ -339,7 +287,7 @@ static bool trig_was_rel;  // relative mode before Trig's tap, which a hold take
 
 // Trig/REL held 1 s: auto hold on or off (the tap before it toggled relative mode, which goes back to what it was)
 void meter_ui_hold(int key, uint32_t now) {
-    if (key != KEY_TRIG) return;
+    if (key != KEY_TRIG || ui_menu_is_open(&menu) || sysmenu_msg_shown()) return;
     struct meter_session s;
     meter_session(&s);
     meter_rel(trig_was_rel);
@@ -355,49 +303,6 @@ void meter_ui_hold(int key, uint32_t now) {
 }
 
 static enum meter_func before_current = METER_DCV;  // where a single HOR press leaves current for
-
-// The thermocouple mode's keys (the range keys do nothing there): Measure the high-resolution view, Auto the type,
-// Left the cold junction's source, Right the unit (degC or degF), Up and Down the fixed value (0.5 degC, 1 degF).
-// Each ends the statistics and the trend.
-static void temp_key(int key, uint32_t now) {
-    const struct tcmeter_cfg *c = tcmeter_cfg();
-    char msg[32], num[16];
-    size_t k;
-    msg[0] = 0;
-    switch (key) {
-        case KEY_MEASURE:
-            tcmeter_set_hires(!c->hires);
-            copy(msg, sizeof msg, c->hires ? "Hi-res: 0.01, smoothed" : "Normal: 0.1");  // no unit: C or F (owner)
-            break;
-        case KEY_AUTO:
-            tcmeter_set_type((c->type + 1) % TC_TYPES);
-            copy(msg, sizeof msg, "Type ");
-            copy(msg + 5, sizeof msg - 5, tc_type_name((enum tc_type)c->type));
-            break;
-        case KEY_RIGHT:
-            tcmeter_set_unit(!c->unit);
-            copy(msg, sizeof msg, c->unit ? "Unit: " DEG_F : "Unit: " DEG_C);
-            break;
-        case KEY_LEFT:
-            tcmeter_set_cj_source(c->cj_source == TC_CJ_MCU ? TC_CJ_FIXED : TC_CJ_MCU);
-            copy(msg, sizeof msg, c->cj_source == TC_CJ_MCU ? "Junction: MCU sensor" : "Junction: fixed value");
-            break;
-        default:  // Up, Down: the fixed value in half degrees
-            if (c->cj_source != TC_CJ_FIXED) {
-                copy(msg, sizeof msg, "Left selects the fixed junction");
-                break;
-            }
-            tcmeter_set_cj_fixed(tcmeter_from_unit(tcmeter_to_unit(tcmeter_cj_fixed()) + (c->unit ? 1.0 : 0.5) * (key == KEY_UP ? 1 : -1)));
-            meterfmt_fixed(num, sizeof num, tcmeter_to_unit(tcmeter_cj_fixed()), 1);
-            copy(msg, sizeof msg, "Fixed junction ");
-            copy(msg + 15, sizeof msg - 15, num);
-            k = strlen(msg);
-            if (k + 3 <= sizeof msg) memcpy(msg + k, c->unit ? DEG_F : DEG_C, 3);
-            break;
-    }
-    meterfmt_trend_reset(trend);
-    meter_ui_toast(msg, now);
-}
 
 // Up = a longer span, Down a shorter one (10 s, 1 min, 10 min, 1 h); each restarts the trend, whose columns change size
 static void span_key(int key, uint32_t now) {
@@ -421,6 +326,45 @@ void meter_ui_set_trend_span(uint8_t s) {
     if (trend) meterfmt_trend_reset(trend);
 }
 
+bool meter_ui_trend_shown(void) { return !big; }
+void meter_ui_show_trend(bool on) { big = !on; }
+bool meter_ui_debug(void) { return debug; }
+void meter_ui_set_debug(bool on) { debug = on; }
+
+uint32_t meter_ui_state(void) { return ui_menu_state(&menu); }
+
+static int32_t op_get(uint16_t id) {
+    int32_t v;
+    if (sysmenu_get(id, &v)) return v;
+    struct meter_session s;
+    meter_session(&s);
+    switch (id) {
+    case UI_METER_SPAN: return span;
+    case UI_METER_TREND: return !big;
+    case UI_METER_AUTOHOLD: return s.autohold;
+    case UI_METER_DEBUG: return debug;
+    default: return 0;
+    }
+}
+
+static void op_set(uint16_t id, int32_t v) {
+    if (sysmenu_set(id, v)) return;
+    switch (id) {
+    case UI_METER_SPAN: meter_ui_set_trend_span((uint8_t)v); break;
+    case UI_METER_TREND: big = v == 0; break;
+    case UI_METER_AUTOHOLD:
+        if (v) meter_hold(false);  // as the Trig hold: auto hold replaces a manual hold
+        meter_autohold(v != 0);
+        break;
+    case UI_METER_DEBUG: debug = v != 0; break;
+    default: break;
+    }
+}
+
+static void op_action(uint16_t id) { sysmenu_action(id); }
+
+static const ui_menu_ops_t menu_ops = {op_get, op_set, op_action, NULL};
+
 // Returns the new "armed" state of the current key.
 static int on_key(int key, uint32_t now, int armed) {
     enum meter_func t = meter_target();
@@ -432,7 +376,7 @@ static int on_key(int key, uint32_t now, int armed) {
             if (cur) {
                 meter_select(t == METER_DCA ? METER_DCMA : METER_DCA, true);  // A and mA: different jacks
             } else {
-                choose(t == METER_DCV ? METER_DCMV : t == METER_DCMV ? METER_TEMP : METER_DCV);  // DC V, mV, degC
+                choose(t == METER_DCV ? METER_DCMV : METER_DCV);  // DC V, mV
             }
             break;
         case KEY_F2:
@@ -446,22 +390,12 @@ static int on_key(int key, uint32_t now, int armed) {
         case KEY_F3: choose(t == METER_OHM ? METER_CONT : t == METER_CONT ? METER_DIODE : METER_OHM); break;
         case KEY_F4: choose(METER_CAP); break;
         case KEY_MEASURE:
-            if (t == METER_TEMP) temp_key(key, now);
-            else meter_range_step();
+            meter_range_step();
             break;
         case KEY_AUTO:
-            if (t == METER_TEMP) temp_key(key, now);
-            else meter_autorange();
+            meter_autorange();
             break;
-        case KEY_LEFT: case KEY_RIGHT: case KEY_UP: case KEY_DOWN:
-            // Up/Down: the trend's span; in temperature mode they set the fixed junction in the big view and when it is fixed
-            if (key == KEY_UP || key == KEY_DOWN) {
-                if (t == METER_TEMP && (big || tcmeter_cfg()->cj_source == TC_CJ_FIXED)) temp_key(key, now);
-                else span_key(key, now);
-            } else if (t == METER_TEMP) {
-                temp_key(key, now);
-            }
-            break;
+        case KEY_UP: case KEY_DOWN: span_key(key, now); break;  // the trend's span
         case KEY_PLAY:  // stock's hold key (080350A8, key 18); in auto hold it lets go of the held reading
             if (!s.autohold) meter_hold(!s.hold);
             else if (s.held) meter_autohold_release();
@@ -469,7 +403,6 @@ static int on_key(int key, uint32_t now, int armed) {
             break;
         case KEY_TRIG: trig_was_rel = s.rel; meter_rel(!s.rel); break;  // stock's relative key (key 17)
         case KEY_BACK: meter_clear_stats(); meterfmt_trend_reset(trend); break;
-        case KEY_SYSTEM: debug = !debug; break;  // frame counters and the raw frame, for bring-up
         case KEY_CH12: big = !big; break;        // with or without the trend graph
         case KEY_HOR:
             if (cur) {
@@ -487,7 +420,28 @@ static int on_key(int key, uint32_t now, int armed) {
     return 0;
 }
 
+// System opens Settings: the Meter page and the shared System page; keys go to the menu while it is open
+static bool settings_key(int key, uint32_t now) {
+    int r = sysmenu_msg_key(key);
+    if (r == SYSMENU_KEY_RESTORED) {
+        menu.depth = 0;  // its rows would show the old values for a moment
+        meter_ui_toast("Defaults restored", now);
+    }
+    if (r != SYSMENU_KEY_FREE) return true;
+    if (ui_menu_is_open(&menu)) {
+        if (ui_menu_key(&menu, key) == UI_MENU_IGNORED && key == KEY_SYSTEM) menu.depth = 0;
+        return true;
+    }
+    if (key != KEY_SYSTEM) return false;
+    ui_menu_open(&menu, &ui_meter_settings, &menu_ops);
+    return true;
+}
+
 void meter_ui_key(int key, uint32_t now) {
+    if (settings_key(key, now)) {
+        force = true;
+        return;
+    }
     int live = current_armed && now - armed_at <= CURRENT_ARM_MS;  // an expired arm counts as none
     int armed = on_key(key, now, live);
     if (armed && !live) armed_at = now;

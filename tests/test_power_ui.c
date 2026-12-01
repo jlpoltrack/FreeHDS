@@ -6,6 +6,7 @@
 #include "battery.h"
 #include "gen.h"
 #include "gen_ui.h"
+#include "sysmenu.h"
 #include "keys.h"
 #include "lcd.h"
 #include "meter_ui.h"
@@ -44,6 +45,13 @@ bool lcd_flush_busy(void) { return false; }
 void lcd_flush_wait(void) {}
 void ui_time_begin(int screen) { (void)screen; }
 void ui_time_end(int screen) { (void)screen; }
+// sysmenu.c: the System menu, never opened here
+bool sysmenu_get(uint16_t id, int32_t *v) { (void)id, (void)v; return false; }
+bool sysmenu_set(uint16_t id, int32_t v) { (void)id, (void)v; return false; }
+bool sysmenu_action(uint16_t id) { (void)id; return false; }
+bool sysmenu_msg_shown(void) { return false; }
+int sysmenu_msg_key(int key) { (void)key; return 0; }
+void sysmenu_msg_draw(void) {}
 bool usb_configured(void) { return false; }
 int battery_percent(void) { return 80; }
 bool battery_charging(void) { return false; }

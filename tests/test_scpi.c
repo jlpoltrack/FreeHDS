@@ -167,13 +167,13 @@ static void setup(void) {
 
 static void test_basics(void) {
     setup();
-    EXPECT("*IDN?", "OpenScopemeter,HDS25S,SER123,0.1\n");
+    EXPECT("*IDN?", "OpenHDS,HDS25S,SER123,0.1\n");
     char idn[64];  // the text USART0 answers too (log.c): the same on both links
-    CHECK(scpi_idn(idn, sizeof idn) == 32 && strcmp(idn, "OpenScopemeter,HDS25S,SER123,0.1") == 0);
-    CHECK(scpi_idn(idn, 20) == 19 && strcmp(idn, "OpenScopemeter,HDS2") == 0);  // cut to the buffer
+    CHECK(scpi_idn(idn, sizeof idn) == 25 && strcmp(idn, "OpenHDS,HDS25S,SER123,0.1") == 0);
+    CHECK(scpi_idn(idn, 13) == 12 && strcmp(idn, "OpenHDS,HDS2") == 0);  // cut to the buffer
     CHECK(scpi_idn(idn, 0) == 0);
-    EXPECT("*idn?\r", "OpenScopemeter,HDS25S,SER123,0.1\n");
-    EXPECT("  *IDN?  ", "OpenScopemeter,HDS25S,SER123,0.1\n");
+    EXPECT("*idn?\r", "OpenHDS,HDS25S,SER123,0.1\n");
+    EXPECT("  *IDN?  ", "OpenHDS,HDS25S,SER123,0.1\n");
     EXPECT("*IDN", "");                       // no set form: error queued, no reply
     EXPECT(":SYST:ERR?", "-113,\"Undefined header\"\n");
     EXPECT(":SYSTem:ERRor:NEXT?", "0,\"No error\"\n");
@@ -257,7 +257,7 @@ static void test_compound(void) {
     setup();
     SCPI_REGISTER(mode_cmds);
     mode = "OSC";
-    EXPECT("*IDN?;:MOD?", "OpenScopemeter,HDS25S,SER123,0.1;OSC\n");
+    EXPECT("*IDN?;:MOD?", "OpenHDS,HDS25S,SER123,0.1;OSC\n");
     EXPECT(":MOD AG;:MOD?", "AG\n");
     EXPECT(":CH1:SCAL \"a;b\";:CH2:SCAL?", "CH2\n");
     CHECK(strcmp(last_param, "\"a;b\"") == 0);
@@ -570,6 +570,33 @@ static void test_measure(void) {
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_RMS, &zero), "0.0000e+00");
     zero.on = false;
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_MAX, &zero), "OFF");
+
+    // The gate counter (2026-12-01): whole cycles over 125 MHz ticks wins over the period counter and the screen, at any
+    // timebase; 2 cycles in exactly 2^26 ticks is its no-signal reply. 1 MHz at 1 ms/div aliases in the samples.
+    struct scope_meas g = {.on = true, .mv = 1000, .periods = 5, .span = 1000, .rate_hz = 500000, .values = 600,
+                           .scr_hz = 1234, .gate_cycles = 67109, .gate_ticks = 8388625};
+    double hz;
+    const char *quality;
+    unsigned group;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &g), " 1.0000e+06");
+    CHECK(!oscfmt_freq_unsure(&g) && oscfmt_gate_hz(&g, &hz) && hz > 999999.9 && hz < 1000000.1);
+    CHECK(oscfmt_counter(&g, &hz, &quality, &group) && strcmp(quality, "CLEAN") == 0 && group == 1);
+    g.gate_cycles = 2;  // 20 Hz: two cycles in 100 ms
+    g.gate_ticks = 12500000;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &g), " 2.0000e+01");
+    g.gate_ticks = SCOPE_GATE_TIMEOUT;  // no signal: the period counter's 2.5 kHz and its screen check again
+    CHECK(!oscfmt_gate_hz(&g, &hz));
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &g), " 1.2340e+03");
+    // Duty: positive width over both widths (samples), else over the counter's period
+    struct scope_meas d = {.on = true, .mv = 1000, .rate_hz = 500000, .values = 600, .pw_sum = 50, .pw_n = 2,
+                           .nw_sum = 150, .nw_n = 2};
+    CHECK(oscfmt_measure_value(OSCFMT_DUTY, &d, &v, &flag) && v > 24.99 && v < 25.01);
+    d.nw_n = 0;  // no negative width: 25 samples at 500 kS/s = 50 us of a 4 kHz period (gate) = 20 %
+    d.gate_cycles = 400;
+    d.gate_ticks = 12500000;
+    CHECK(oscfmt_measure_value(OSCFMT_DUTY, &d, &v, &flag) && v > 19.99 && v < 20.01);
+    d.gate_cycles = 0;
+    CHECK(!oscfmt_measure_value(OSCFMT_DUTY, &d, &v, &flag));
 }
 
 int main(void) {

@@ -22,6 +22,8 @@ bool res_readback_may_start(void) { return !shots_busy() && !scrpng_active(); }
 // decode_scpi.c itself: it lends the buffer to that reply)
 bool res_decode_may_run(void) { return !uart_scpi_replying() && !selfcal_active() && !shots_busy() && !scrpng_active(); }
 
+bool res_record_may_read(void) { return !res_replying() && !selfcal_active() && !shots_busy() && !scrpng_active(); }
+
 // A frame would gap the bytes the bridge waits for during a USART0 reply; a save and a read-back hold the frame
 bool res_may_draw(void) { return !power_ui_shown() && !debug_screen_busy() && !uart_scpi_busy() && !shots_busy(); }
 

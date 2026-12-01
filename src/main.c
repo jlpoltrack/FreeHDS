@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "battery.h"
+#include "beep.h"
 #include "board.h"
 #include "debug_scpi.h"
 #include "deepread.h"
@@ -24,6 +25,7 @@
 #include "meter.h"
 #include "meter_scpi.h"
 #include "meter_ui.h"
+#include "menu_scpi.h"
 #include "modes.h"
 #include "osc_scpi.h"
 #include "power_scpi.h"
@@ -37,7 +39,6 @@
 #include "settings.h"
 #include "shots.h"
 #include "shots_scpi.h"
-#include "tcmeter.h"
 #include "ui/gfx.h"
 #include "uart_scpi.h"
 #include "usb.h"
@@ -121,6 +122,7 @@ static void meter_update_status(void) {
     status.meter_frame[9] = st.last_ack;
     status.meter_frame[10] = st.last_sent;
     status.meter_frame[11] = meter_busy();
+    status.ui_state = modes_ui_state();  // the shown screen's menu (this runs in every mode)
 }
 
 // ---- Oscilloscope (screen and keys in scope_ui.c) ----
@@ -150,7 +152,6 @@ static void scope_update_status(void) {
     status.trigger_mv = t.level_mv;
     status.channels = (c1.on ? 1U : 0U) | (c2.on ? 2U : 0U) | ((uint32_t)c2.range << 8);
     status.flush_us = scope_ui_flush_us();
-    status.ui_state = scope_ui_state();
 }
 
 static void scope_log(void) {
@@ -163,7 +164,7 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (stock's command names, so Tools-Bench hds25s.py works) ----
 
-#define VERSION "0.6"
+#define VERSION "0.7"
 
 static bool loader_requested, uart_loader_requested;
 
@@ -196,6 +197,7 @@ static void usb_start(void) {
     gen_scpi_register();    // SOURce:*, OUTPut
     modes_scpi_register();  // the decode gate
     osc_scpi_register();
+    menu_scpi_register();   // menu settings OpenOSC has no command for
     debug_scpi_register(&status, sizeof status, &status.inject_key);  // :KEY, :DEBug:*, DISP:DATA?
     power_scpi_register();  // SYST:POW:TIM, SYST:DISP:TIM, SYST:DISP:DIM
     selfcal_scpi_register();  // :SYSTem:TRIM:*
@@ -226,6 +228,7 @@ static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint
         } else {
             status.key_count++;
             status.key_code = code;
+            beep_key(now);  // physical keys only: injected ones are tests
             log_printf("key %d code 0x%03X", ev->key, code);
             if (powermgr_key(now)) {
                 keyev_cancel(kev);
@@ -278,7 +281,7 @@ int main(void) {
     status.magic = 0x4F53434DU;
     status.image = IMAGE_MERGED;
     status.sysclk = rcu_ck_sys();
-    log_printf("OpenScopemeter %s (scope, meter, generator), boot mode %s, sysclk %lu Hz, apb1 %lu Hz", VERSION,
+    log_printf("OpenHDS %s (scope, meter, generator), boot mode %s, sysclk %lu Hz, apb1 %lu Hz", VERSION,
                modes_name(BOOT_MODE), status.sysclk, rcu_ck_apb1());
     log_reset_cause();
     battery_init();
@@ -299,7 +302,7 @@ int main(void) {
     usb_start();
     // Stored settings over the modules' boot state (the defaults), the meter's function before modes_init
     enum app_mode boot = settings_init(BOOT_MODE);
-    shots_init(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, GFX_PALETTE_CD);  // after the settings opened the data flash
+    shots_init(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, modes_palette_cd);  // after the settings opened the data flash
     modes_init(boot, VERSION);  // after usb_start: the screen shows the USB state
     powermgr_init(board_millis());
     status.mode = modes_current();
@@ -311,6 +314,7 @@ int main(void) {
     for (;;) {
         board_watchdog_feed();
         lcd_poll();  // ends a frame's DMA transfer as soon as it is done
+        beep_poll(board_millis());
         if (res_usb_may_read()) usb_poll();  // one link at a time owns the record buffer (res.c)
         uart_link_poll();  // what the DMA has received from the bridge
         uart_scpi_poll(res_uart_may_read());
@@ -328,7 +332,6 @@ int main(void) {
         battery_poll(now);
         status.battery_raw = battery_raw();
         status.battery_mv = battery_mv();
-        tcmeter_set_mcu(battery_temp_counts(), now);  // the thermocouple mode's cold junction
         modes_poll(now);  // U15, the scope's status reads and the run light
 
         uint16_t code = keys_code();

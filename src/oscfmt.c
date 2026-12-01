@@ -85,8 +85,21 @@ static bool width_ps(int16_t sum, int16_t n, double rate_hz, double *ps) {
     return true;
 }
 
-// The counter's frequency from its periods and span (0: none), and whether it matches the screen's period
+// The gate counter's frequency (reciprocal: whole cycles over 125 MHz ticks), 0 when it has no count
+static double gate_hz(const struct scope_meas *m) {
+    if (m->gate_cycles < 1 || m->gate_ticks < 1 || m->gate_ticks >= SCOPE_GATE_TIMEOUT) return 0;
+    return (double)m->gate_cycles * SCOPE_GATE_CLOCK_HZ / (double)m->gate_ticks;
+}
+
+bool oscfmt_gate_hz(const struct scope_meas *m, double *hz) {
+    *hz = gate_hz(m);
+    return *hz > 0;
+}
+
+// The frequency: the gate counter's, else the period counter's from its periods and span at the sample rate (0: none)
 static double counter_hz(const struct scope_meas *m) {
+    double g = gate_hz(m);
+    if (g > 0) return g;
     if (m->periods < 1 || m->span < 1 || m->rate_hz <= 0) return 0;
     float per = (float)m->span / (float)m->periods;  // samples per period
     return m->rate_hz / (double)per;
@@ -97,6 +110,7 @@ static bool agrees(double hz, double scr_hz) { return hz >= scr_hz * (1 - FREQ_A
 // Uncertain: the counter and the screen's period disagree (the screen's value is shown), or the counter's reads had no
 // majority (at most half in the agreeing group) and the screen's period does not back the value up
 bool oscfmt_freq_unsure(const struct scope_meas *m) {
+    if (gate_hz(m) > 0) return false;  // counted on the input itself: no aliasing, no flicker
     double hz = counter_hz(m);
     if (m->scr_hz > 0 && hz > 0) return !agrees(hz, m->scr_hz);
     return hz > 0 && m->ctr_reads && (unsigned)m->ctr_group * 2U <= m->ctr_reads;
@@ -104,7 +118,14 @@ bool oscfmt_freq_unsure(const struct scope_meas *m) {
 
 // The hardware counter alone (MEAS:FCNT?): no screen fallback, so a script sees what the counter says and how sure it is
 bool oscfmt_counter(const struct scope_meas *m, double *hz, const char **quality, unsigned *group) {
-    double f = counter_hz(m);
+    double f = gate_hz(m);
+    if (f > 0) {
+        *hz = f;
+        *group = 1;
+        *quality = "CLEAN";  // one gate, exact to a tick
+        return true;
+    }
+    f = counter_hz(m);
     double top = m->rate_hz / 3 > FREQ_MAX ? m->rate_hz / 3 : FREQ_MAX;
     if (!(f > 2.0 && f <= top)) return false;
     *hz = f;
@@ -145,10 +166,13 @@ bool oscfmt_measure_value(enum oscfmt_item item, const struct scope_meas *m, dou
     case OSCFMT_PERIOD: {
         // The counter's periods and span are read at different moments: at 200 ns/div and faster they flickered
         // between two values, so the screen's own period decides when the two disagree
-        double hz = counter_hz(m);
-        if (m->scr_hz > 0 && !agrees(hz, m->scr_hz)) hz = m->scr_hz;
-        double top = m->rate_hz / 3 > FREQ_MAX ? m->rate_hz / 3 : FREQ_MAX;
-        if (!(hz > 2.0 && hz <= top)) return false;
+        double hz = gate_hz(m);
+        if (hz <= 0) {
+            hz = counter_hz(m);
+            if (m->scr_hz > 0 && !agrees(hz, m->scr_hz)) hz = m->scr_hz;
+            double top = m->rate_hz / 3 > FREQ_MAX ? m->rate_hz / 3 : FREQ_MAX;
+            if (!(hz > 2.0 && hz <= top)) return false;
+        }
         *v = item == OSCFMT_FREQ ? hz : 1e12 / hz;
         return true;
     }
@@ -156,6 +180,14 @@ bool oscfmt_measure_value(enum oscfmt_item item, const struct scope_meas *m, dou
     case OSCFMT_NWIDTH: return width_ps(m->nw_sum, m->nw_n, m->rate_hz, v);
     case OSCFMT_RTIME: return width_ps(m->rt_sum, m->rt_n, m->rate_hz, v);
     case OSCFMT_FTIME: return width_ps(m->ft_sum, m->ft_n, m->rate_hz, v);
+    case OSCFMT_DUTY: {  // positive width over both, in the same samples; else over the counter's period
+        double pw, nw, hz;
+        if (!width_ps(m->pw_sum, m->pw_n, m->rate_hz, &pw)) return false;
+        if (width_ps(m->nw_sum, m->nw_n, m->rate_hz, &nw)) *v = 100.0 * pw / (pw + nw);
+        else if ((hz = counter_hz(m)) > 0) *v = pw * hz * 1e-10;  // ps x Hz x 100 / 1e12
+        else return false;
+        return *v > 0 && *v < 100;
+    }
     }
     return false;
 }

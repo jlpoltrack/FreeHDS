@@ -12,6 +12,7 @@
 enum oscfmt_item {
     OSCFMT_MAX, OSCFMT_MIN, OSCFMT_PKPK, OSCFMT_VAMP, OSCFMT_AVERAGE, OSCFMT_RMS,
     OSCFMT_FREQ, OSCFMT_PERIOD, OSCFMT_PWIDTH, OSCFMT_NWIDTH, OSCFMT_RTIME, OSCFMT_FTIME,
+    OSCFMT_DUTY,  // percent: the screen's panel only (no stock or OpenOSC query)
 };
 // :MEASure:CHANnel<n>:<item>? from the FPGA's registers, scaled as stock (0803885C, emulated with set register
 // answers): volts "%.4e", frequency " %.4e" Hz, times " %.4e" picoseconds, "  ?" when invalid, "OFF".
@@ -25,6 +26,8 @@ bool oscfmt_freq_unsure(const struct scope_meas *m);
 // The counter's frequency, OpenOSC's quality word (CLEAN, FILTERED, UNVERIFIED, UNCERTAIN) and the agreeing reads; false
 // without a count
 bool oscfmt_counter(const struct scope_meas *m, double *hz, const char **quality, unsigned *group);
+// The gate counter alone (whole cycles over 125 MHz ticks, any timebase); false without a count
+bool oscfmt_gate_hz(const struct scope_meas *m, double *hz);
 
 // A number with an optional SI prefix (n u µ m k) and unit, any case: "200us", "0.5", "500 mV" -> base units
 bool oscfmt_parse(const char *tok, const char *unit, double *v);

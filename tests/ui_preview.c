@@ -174,7 +174,10 @@ static void save(const char *dir, const char *name) {
 static int32_t store[256];
 static int32_t get(uint16_t id) { return store[id & 0xFF]; }
 static void set(uint16_t id, int32_t v) { store[id & 0xFF] = v; }
-static bool enabled(uint16_t id) { return id != UI_ACQ_AVERAGES || store[UI_ACQ_MODE] == 2; }
+static bool enabled(uint16_t id) {
+    (void)id;
+    return true;
+}
 static const ui_menu_ops_t ops = {get, set, 0, enabled};
 
 static void defaults(void) {
@@ -296,6 +299,16 @@ static void meter_screens(const char *dir) {
     mv.debug = true;
     ui_meter_draw(&mv);
     save(dir, "meter-debug");
+
+    mv.debug = false;  // System opens Settings: here its Meter page
+    {
+        ui_menu_t m;
+        ui_menu_open(&m, &ui_meter_settings, &ops);
+        ui_menu_key(&m, KEY_RIGHT);
+        ui_meter_draw(&mv);
+        ui_menu_draw(&m);
+        save(dir, "meter-settings");
+    }
 
     mv.debug = false;  // a longer span: each column is the lowest and highest reading of 2.5 s (10 min)
     for (int i = 0; i < TREND_SLOTS; i++) hist_hi[i] = hist[i] + 0.012f + 0.004f * (float)(i % 7);
@@ -456,61 +469,6 @@ static void meter_screens(const char *dir) {
     ui_meter_draw(&mv);
     save(dir, "meter-ac-hz");
 
-    // Thermocouple mode (meter_ui.c): type, junction and view under the reading, no bar, its own key hints
-    meter_view(UI_DEGREE "C", "Thermocouple", 0, "", "100.1", UI_DEGREE "C", -1);
-    group("DC volts", "DC millivolts", "Temp", 2);
-    mv.key_value[0] = UI_DEGREE "C";
-    mv.range[0] = 0;
-    mv.have_frame = mv.autorange = false;
-    mv.temp = true;
-    mv.big = true;
-    strcpy(mv.info, "Type K  CJ 24.3" UI_DEGREE "C MCU");
-    strcpy(mv.min, "99.8" UI_DEGREE "C");
-    strcpy(mv.max, "100.3" UI_DEGREE "C");
-    strcpy(mv.avg, "100.0" UI_DEGREE "C");
-    ui_meter_draw(&mv);
-    save(dir, "meter-temp");
-
-    strcpy(mv.reading, "24.37");  // high resolution, relative to a reference
-    strcpy(mv.info, "Type K  CJ 24.3" UI_DEGREE "C MCU  HI-RES");
-    mv.rel = true;
-    strcpy(mv.rel_ref, "100.00" UI_DEGREE "C");
-    strcpy(mv.reading, "-1.38");
-    strcpy(mv.min, "-1.52" UI_DEGREE "C");
-    strcpy(mv.max, "0.04" UI_DEGREE "C");
-    strcpy(mv.avg, "-0.81" UI_DEGREE "C");
-    ui_meter_draw(&mv);
-    save(dir, "meter-temp-hires-rel");
-
-    mv.rel = false;
-    mv.big = false;
-    history(TREND_SLOTS, 100.0f, 0.4f, 0.05f, 11);
-    mv.trend.unit = UI_DEGREE "C";
-    mv.trend_seq = 2;
-    ui_meter_draw(&mv);
-    save(dir, "meter-temp-trend");
-
-    strcpy(mv.reading, "OL");  // over range (an open thermocouple does not show this)
-    mv.ol = true;
-    mv.big = true;
-    mv.note = "OVER RANGE";
-    ui_meter_draw(&mv);
-    save(dir, "meter-temp-ol");
-
-    strcpy(mv.func, UI_DEGREE "F");  // the same in degF
-    strcpy(mv.reading, "212.2");
-    mv.ol = false;
-    mv.note = NULL;
-    mv.big = true;
-    mv.key_value[0] = UI_DEGREE "F";
-    strcpy(mv.info, "Type K  CJ 75.7" UI_DEGREE "F MCU");
-    strcpy(mv.unit, UI_DEGREE "F");
-    strcpy(mv.min, "211.6" UI_DEGREE "F");
-    strcpy(mv.max, "212.5" UI_DEGREE "F");
-    strcpy(mv.avg, "212.0" UI_DEGREE "F");
-    ui_meter_draw(&mv);
-    save(dir, "meter-temp-f");
-
     meter_view("DC V", "DC volts", 0, "", "", "", -1);
     mv.key_value[1] = "V/mV/Hz";
     mv.have = mv.have_frame = false;
@@ -541,6 +499,14 @@ static void gen_screens(const char *dir) {
     g.sel = 1;
     ui_gen_draw(&g);
     save(dir, "gen");
+    {
+        ui_menu_t m;  // System opens the shared System page
+        store[UI_SYS_BRIGHTNESS & 0xFF] = 5;
+        ui_menu_open(&m, &ui_system_menu, &ops);
+        ui_gen_draw(&g);
+        ui_menu_draw(&m);
+        save(dir, "gen-system");
+    }
 
     g.shape = UI_GEN_PULSE;  // duty row, editing the frequency in place
     g.freq_hz = 25000;
@@ -887,7 +853,7 @@ int main(int argc, char **argv) {
     ui_menu_open(&m, &ui_ch1_menu, &ops);  // probe 10X: V/div named at the tip
     store[UI_CH1_VDIV] = 6 + 3;
     store[UI_CH1_POS] = 200;
-    press(&m, (const int[]){KEY_DOWN, KEY_DOWN, KEY_DOWN}, 3);
+    press(&m, (const int[]){KEY_DOWN, KEY_DOWN}, 2);  // V/div, Coupling, Probe
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-ch1-probe");
 
@@ -899,9 +865,25 @@ int main(int argc, char **argv) {
     save(argv[1], "menu-ch1-probe-1000x");
     scope_screen();
     save(argv[1], "scope-probe-1000x");
+    view.ch[0].coupling = "GND";  // the widest footer cell: 10kV GND 1000X; CH2 on AC
+    view.ch[1].coupling = "AC";
+    scope_screen();
+    save(argv[1], "scope-coupling-gnd");
+    view.ch[0].coupling = "DC";
+    view.ch[1].coupling = "DC";
     strcpy(view.meas_value[0], "~250.0Hz");  // the counter and the screen's period disagree: `~` before the frequency
     scope_screen();
     save(argv[1], "scope-freq-unsure");
+    view.meas_name[2] = "Ctr";  // the gate counter at 7 digits, and Duty (2026-12-01)
+    strcpy(view.meas_value[2], "25.00000MHz");
+    view.meas_name[3] = "Duty";
+    strcpy(view.meas_value[3], "37.5%");
+    scope_screen();
+    save(argv[1], "scope-counter-duty");
+    view.meas_record = true;  // Measure > Span = Record on a stopped scope
+    scope_screen();
+    save(argv[1], "scope-span-record");
+    view.meas_record = false;
 
     ui_menu_open(&m, &ui_settings_menu, &ops);
     static const int to_dec[] = {KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_RIGHT};

@@ -327,7 +327,7 @@ Estimates are working days for one person with FPGA experience; rough, and domin
 | 8. Interleave and extras | 250 MS/s with skew/offset/gain calibration, high-res, FIR, extra triggers, segmented memory | Interleave spur below what stock shows | 10-20 |
 
 Total about 75-130 days: **3-5 months at part-time pace, more if the panel or front end resist.** The MCU
-firmware needs matching work in Hardware-OpenScopemeter for everything after phase 2.
+firmware needs matching work in Hardware-OpenHDS for everything after phase 2.
 
 ### What stock's bitstream does that we must redo
 

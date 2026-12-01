@@ -279,7 +279,7 @@ between 4 and 5 boots stock with a non-`FF` last page. Stock never reads that pa
    - Rehearse first: in the emulator (bootloader `08005760` with a FatFs stub, local only); then on the owner's
      unit with the repackaged own stock app, SWD attached (the plan's idea); then with the Recovery package.
 
-### Safety rules (for `Hardware-OpenScopemeter`)
+### Safety rules (for `Hardware-OpenHDS`)
 
 - **Flash-write code takes a fixed allowed range** (`0x0800D000`-`0x0807CFFF`). Page 0 is allowed only for the
   return-to-stock job, `0x0807D000` only for the param restore. `0x0807D800`-`0x0807FFFF` and `0x08000000`-

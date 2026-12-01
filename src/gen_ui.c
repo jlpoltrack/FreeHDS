@@ -8,7 +8,10 @@
 #include "lcd.h"
 #include "log.h"
 #include "powermgr.h"
+#include "sysmenu.h"
 #include "ui/gen_screen.h"
+#include "ui/menu.h"
+#include "ui/menu_scope.h"
 #include "ui_time.h"
 #include "usb.h"
 
@@ -23,6 +26,19 @@ static uint32_t last_draw, last_check, toast_until;
 static uint8_t sel;     // index into ui_gen_rows()
 static bool editing;
 static ui_numedit_t edit;
+
+// System opens the shared System page (the screen shows all the generator's own settings)
+static int32_t sys_get(uint16_t id) {
+    int32_t v = 0;
+    sysmenu_get(id, &v);
+    return v;
+}
+static void sys_set(uint16_t id, int32_t v) { sysmenu_set(id, v); }
+static void sys_action(uint16_t id) { sysmenu_action(id); }
+static const ui_menu_ops_t menu_ops = {sys_get, sys_set, sys_action, NULL};
+static ui_menu_t menu;
+
+uint32_t gen_ui_state(void) { return ui_menu_state(&menu); }
 
 static const struct {
     int32_t min, max;
@@ -138,6 +154,21 @@ static void edit_key(int key, uint32_t now) {
 
 void gen_ui_key(int key, uint32_t now) {
     force = true;
+    int r = sysmenu_msg_key(key);
+    if (r == SYSMENU_KEY_RESTORED) {
+        menu.depth = 0;
+        editing = false;
+        gen_ui_toast("Defaults restored", now);
+    }
+    if (r != SYSMENU_KEY_FREE) return;
+    if (ui_menu_is_open(&menu)) {
+        if (ui_menu_key(&menu, key) == UI_MENU_IGNORED && key == KEY_SYSTEM) menu.depth = 0;
+        return;
+    }
+    if (key == KEY_SYSTEM && !editing) {
+        ui_menu_open(&menu, &ui_system_menu, &menu_ops);
+        return;
+    }
     if (editing) {
         edit_key(key, now);
         return;
@@ -175,6 +206,12 @@ void gen_ui_key(int key, uint32_t now) {
 }
 
 void gen_ui_repeat(int key, uint32_t now) {
+    if (sysmenu_msg_shown()) return;
+    if (ui_menu_is_open(&menu)) {
+        if (menu.editing || key == KEY_UP || key == KEY_DOWN) ui_menu_key(&menu, key);
+        force = true;
+        return;
+    }
     if (editing || key == KEY_UP || key == KEY_DOWN) gen_ui_key(key, now);
 }
 
@@ -205,6 +242,8 @@ bool gen_ui_poll(uint32_t now) {
     if (!force && gfx_view_hash(&view, sizeof view) == shown) return false;
     ui_time_begin(UI_TIME_GEN);
     ui_gen_draw(&view);
+    if (ui_menu_is_open(&menu)) ui_menu_draw(&menu);
+    sysmenu_msg_draw();
     ui_time_end(UI_TIME_GEN);
     lcd_flush_begin();
     gfx_dirty_clear();

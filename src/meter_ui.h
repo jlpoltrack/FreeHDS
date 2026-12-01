@@ -18,5 +18,10 @@ void meter_ui_toast(const char *text, uint32_t now);
 // The trend's time span (meterfmt.h METER_SPAN_*): Up/Down on the meter screen; kept with the settings
 uint8_t meter_ui_trend_span(void);
 void meter_ui_set_trend_span(uint8_t span);
+bool meter_ui_trend_shown(void);  // Settings > Meter > Trend graph (CH1/2 toggles it too)
+void meter_ui_show_trend(bool on);
+bool meter_ui_debug(void);        // the debug line (frame counters and the raw frame, for bring-up)
+void meter_ui_set_debug(bool on);
+uint32_t meter_ui_state(void);    // as scope_ui_state: the Settings menu's depth, editing, row id
 
 #endif

@@ -240,7 +240,7 @@ Read by SCPI `:MEASurement:…?` and the on-screen measurements. CH1 register fi
 
 The MCU only scales these (counts × V/div / 25, sample periods × rate); it does not compute them from samples.
 
-**The period comparator must be written by the MCU** (found 2026-11-29, Hardware-OpenScopemeter, from stock's
+**The period comparator must be written by the MCU** (found 2026-11-29, Hardware-OpenHDS, from stock's
 `08045528` and `emu-idle.log`). Our open firmware never wrote `D6`-`D9` or `F2`/`F3`. After a power cycle (FPGA
 registers at reset), `:MEASurement:CH1:FREQuency?` on a 1 Vpp sine read 3-7x high at every timebase and trigger
 level, while the captured samples had the right period: ±1-count noise on the sine's slow edge, with no

@@ -19,6 +19,8 @@ bool modes_run_led(void);                // the Play/Pause light is lit (only wh
 bool modes_set(enum app_mode m, uint32_t now);  // false if M is not a mode
 enum app_mode modes_current(void);
 const char *modes_name(enum app_mode m);  // "OSC", "DMM", "AG"
+uint16_t modes_palette_cd(void);  // palette entry CD on the screen shown (the scope's Grid setting)
+uint32_t modes_ui_state(void);  // the shown screen's menu: depth | editing << 7 | row id << 16; 0 closed
 void modes_toast(const char *text, uint32_t now);  // on the screen shown
 
 // :RUNNing outside the scope: recorded and applied on return (the acquisition stays stopped meanwhile)

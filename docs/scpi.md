@@ -1,6 +1,6 @@
 # SCPI reference
 
-Commands the main image answers over USB (`1209:0002`, product string `OpenScopemeter HDS25S`) and over USART0, the
+Commands the main image answers over USB (`1209:0002`, product string `OpenHDS HDS25S`) and over USART0, the
 BLE bridge's link. Since 2026-11-30 OpenOSC's command set is the only dialect (owner): stock's Owon forms are gone, never two
 commands for one thing, and our own names only where OpenOSC has none (decode settings, debug, self calibration, screenshots).
 End every command with `\n`. The loader's commands and `:SYSTem:LOADer...` are in [loader-and-updates.md](loader-and-updates.md).
@@ -24,8 +24,15 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 
 | Command | Reply / effect |
 |---|---|
-| `*IDN?` | `OpenScopemeter,HDS25S,<serial>,0.6` (the firmware version; the loader's `*IDN?` ends in `loader V<version> slot <A\|B>`) |
+| `*IDN?` | `OpenHDS,HDS25S,<serial>,0.7` (the firmware version, CHANGELOG.md; the loader's `*IDN?` ends in `loader V<version> slot <A\|B>`) |
 | `:TRIGger:COUPling DC\|AC`, `?` | Trigger coupling, as the menu |
+| `:ACQuire:TYPE NORMal\|PEAK`, `?` | Acquire > Mode: sample or peak detect (Rigol's name; reply `NORM` or `PEAK`; `src/menu_scpi.c`, as are the rows below) |
+| `:MEASure:SOURce CHANnel1\|CHANnel2`, `:MEASure:SPAN SCReen\|RECord`, `?` | Measure > Source and Span (Record: the panel measures the stopped record) |
+| `:MEASure:SHOW <item>[,<item>...]\|NONE`, `?` | Exactly these items in the panel: `COUNter`, `FREQuency`, `PERiod`, `VPP`, `VMAX`, `VMIN`, `VAVG`, `VRMS`, `RTIMe`, `FTIMe`, `PDUTy`; the query lists them in that order, or `NONE` |
+| `:MEASure:DISPlay ON\|OFF`, `:CURSor:DISPlay ON\|OFF`, `?` | The measurement panel and the cursors shown (`0`/`1`) |
+| `:DISPlay:GRID ON\|OFF`, `?` | Display > Grid: frame and grid dots |
+| `:SYSTem:BEEPer ON\|OFF`, `?` | System > Key beep |
+| `:SYSTem:DISPlay:BRIGhtness 1-10`, `?` | System > Brightness (out of range: `-222`) |
 | `:MEASure:CHANnel<n>:<item>?` | The FPGA's measurement registers: `MAXimum`, `MINimum`, `PKPK`, `VAMP`, `AVERage`, `RMS` (volts at the probe tip, `%.4e`; `>` or `<` before a value clipped at the screen's edge), `FREQuency` (` %.4e` Hz), `PERiod`, `PWIDth`, `NWIDth`, `RTIMe`, `FTIMe` (` %.4e` **picoseconds**, stock's scaling); `  ?` invalid, `OFF` channel off; a frequency the screen marks `~` is still a plain number. Was `:MEASurement:CHn:<item>?` (stock's) |
 | `:DEBug:WAVe:SCReen<n>?` | Debug: the FPGA's screen readout as an IEEE block of 600 signed bytes, 300 (max, min) pairs (`0x3A`, `0x3B` up to 300 ms, `0x4B`/`0x4C`, `0x4D`; one value a column at 100 ns/div and faster, sent twice), for comparing with the record (Tools-Bench `deepcheck.py`). The record itself: `WAV:DATA?` |
 
@@ -55,12 +62,12 @@ ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... 
 
 | zoyi_gui sends | Here |
 |---|---|
-| `*IDN?`, `*CLS`, `SYST:ERR?` | ours as before (`OpenScopemeter,HDS25S,...`); the app only shows the identity |
+| `*IDN?`, `*CLS`, `SYST:ERR?` | ours as before (`OpenHDS,HDS25S,...`); the app only shows the identity |
 | `*ESE <n>`, `*ESE?`, `*ESR?`, `*STB?`, `*OPC`, `*WAI` | IEEE 488.2: `*ESR?` the events since the last read (1 `*OPC`, 4 query error, 8 device error, 16 execution error, 32 command error; each queued error sets its class's bit), `*STB?` 4 while the error queue holds one, 32 when an event `*ESE` enables is set; `*CLS` clears both. Every command has finished when the next runs, so `*OPC` sets bit 1 at once |
 | `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,DATA=WAVE` |
 | `SYST:MODE?`, `SYST:MODE SCOP\|DMM\|GEN` | the screen (scope, meter, generator); `-221` when the switch is refused |
 | `SYST:POW:TIM`, `SYST:DISP:TIM`, `SYST:DISP:DIM` | the menu's Auto off in minutes (`0`, `10`, `30`, `60`), Dim after in seconds (`0`, `30`, `60`, `300`; keys only restart it), and the dimmed level in percent (`6`, fixed); another value `-222` |
-| `MEAS:FCNT?`, `CHAN<n>:FCNT?`, `MEAS:FCNT:QUAL?` | the hardware counter alone (no screen fallback) of the trigger source or of channel n, in Hz; the quality as `CLEAN\|FILTERED\|UNVERIFIED\|UNCERTAIN,<agreeing reads>` (all reads agreed, a majority did, one read, no majority or the screen's period disagrees); no count: `NAN` and `-230` |
+| `MEAS:FCNT?`, `CHAN<n>:FCNT?`, `MEAS:FCNT:QUAL?` | the hardware counter alone (no screen fallback) of the trigger source or of channel n, in Hz; the quality as `CLEAN\|FILTERED\|UNVERIFIED\|UNCERTAIN,<agreeing reads>` (all reads agreed, a majority did, one read, no majority or the screen's period disagrees); no count: `NAN` and `-230` Since 2026-12-01 the gate counter answers first (any timebase, `CLEAN,1`); the period counter only when it has no count (below about 4 Hz). |
 | `SYST:PAR?`, `SYST:REM?`, `SYST:VERS?` | `0`, `0`, `1999.0`; `ON` for the first two is refused (`-221`) |
 | `RUN`, `STOP`, `SING`, `AUT` | mapped: run state, sweep Single (starts it), the AUTO key |
 | `TFOR` | refused `-241`: no force bit is known |
@@ -68,8 +75,9 @@ ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... 
 | `TRIG:SWE`, `TRIG:EDGE:SOUR\|SLOP\|LEV`, `TRIG:POS` | `AUTO\|NORM\|SING`, `CHAN1\|CHAN2`, `POS\|NEG`, volts at the tip, percent (50 - h/3) |
 | `TRIG:EDGE:NREJ` | reads `0`; `1` refused `-241` (stock has no noise reject) |
 | `TIM:SCAL`, `TIM:OFFS` | the nearest of our 35 steps; seconds = columns x s/div / 30 |
-| `CHAN<n>:DISP\|SCAL\|OFFS\|PROB\|COUP` | on `1\|0`; V/div at the tip (nearest range); volts of the trace's rise (position / 25 x V/div); 1, 10, 100, 1000; `DC` only (`AC` `-241`) |
-| `ACQ:SRAT?`, `ACQ:MDEP?`, `ACQ:ROLL` | the record's rate, 8000; roll reads `0` and `1` is refused (our roll is automatic from 100 ms/div and its record order is not known) |
+| `CHAN<n>:DISP\|SCAL\|OFFS\|PROB\|COUP` | on `1\|0`; V/div at the tip (nearest range); volts of the trace's rise (position / 25 x V/div); 1, 10, 100, 1000; `DC\|AC\|GND` (OpenOSC has DC and AC; GND is the front end's third code) |
+| `CHAN<n>:BWL ON\|OFF`, `?` | The bandwidth limit, about 20 MHz (FPGA reg `2E`); replies `1\|0`. OpenOSC accepts only OFF |
+| `ACQ:SRAT?`, `ACQ:MDEP?`, `ACQ:ROLL ON\|OFF\|FORCe` | the record's rate, 8000; roll as OpenOSC's auto roll: `ON` rolls from 100 ms/div (the menu's Auto), `OFF` never (Normal), `FORCe` (ours) the menu's Roll from 20 ms/div, which reads `1` |
 | `WAV:SOUR\|MODE\|FORM\|STAR\|STOP\|POIN\|POIN:MODE` | the session, as OpenOSC: `RAW` and `BYTE` only; windows 1-8000; `POIN` 0 or 100-8000 |
 | `WAV:SNAP`, `WAV:SEQ?` | the sequence counts a new record when the scope runs, holds when stopped |
 | `WAV:PRE?`, `WAV:DATA?` | ten-field preamble (the whole record with `POIN 0`, else the window); one channel as `#<d><n>` + bytes + LF |
@@ -95,13 +103,13 @@ would not fit; zeros stand in).
 
 `src/meter_scpi.c`, OpenOSC's DMM commands (its `meter.cpp`; the Owon `:DMM:*` forms are gone since 2026-11-30). Range
 commands wait until the meter chip (U15) is idle (500 ms after the last byte). Changes are refused with `-221` off the meter
-screen. Readings are SI (V, A, Ω, F, Hz, and degC for temperature whatever the screen shows); overload is `1E+9`; no
+screen. Readings are SI (V, A, Ω, F, Hz); overload is `1E+9`; no
 reading (none yet, the link stalled) is `NAN` with `-230`.
 
 | Command | Reply / effect |
 |---|---|
-| `CONF:VOLT:DC\|AC`, `CONF:MVOL:DC\|AC`, `CONF:CURR:DC\|AC`, `CONF:MCUR:DC\|AC`, `CONF:RES`, `CONF:CONT`, `CONF:DIOD`, `CONF:CAP`, `CONF:TEMP` | Switch function; current is entered too (an explicit request, owner 2026-11-29). No parameter (`-108`) |
-| `FUNC?` | `"VOLT"`, `"VOLT AC"`, `"CURR"`, `"CURR AC"`, `"RES"`, `"CONT"`, `"DIOD"`, `"CAP"`, `"TEMP"` (mV and mA are the volts and current functions) |
+| `CONF:VOLT:DC\|AC`, `CONF:MVOL:DC\|AC`, `CONF:CURR:DC\|AC`, `CONF:MCUR:DC\|AC`, `CONF:RES`, `CONF:CONT`, `CONF:DIOD`, `CONF:CAP` (`CONF:TEMP`: `-113`, the thermocouple was removed 2026-12-01) | Switch function; current is entered too (an explicit request, owner 2026-11-29). No parameter (`-108`) |
+| `FUNC?` | `"VOLT"`, `"VOLT AC"`, `"CURR"`, `"CURR AC"`, `"RES"`, `"CONT"`, `"DIOD"`, `"CAP"` (mV and mA are the volts and current functions) |
 | `FUNC2 FREQ\|NONE`, `?` | U15's frequency on AC volts (`05`): `FREQ` from AC volts only (`-221` elsewhere); `?` `"FREQ"` or `"NONe"` |
 | `AUTO [ON\|OFF]`, `?` | `06`; OFF: `03` if in autorange (manual at the present range); `?` `1`/`0` from the newest frame. `-221` without ranges (diode, continuity, current, temperature) |
 | `RANG <n>`, `?` | The function's n-th range, 1-based (volts: 1 is 200 mV, then 2 V ... 1000 V or 750 V AC; ohms 200 Ω ... 100 MΩ; capacitance): `06`, then `03` until the frames show it in manual; `-222` past the list. `?` from the newest frame |
@@ -114,19 +122,9 @@ reading (none yet, the link stalled) is `NAN` with `-230`.
 | `SYST:DMM:PACK?` | The newest U15 frame (bytes 1-9) in hex |
 | `SYST:DMM:HOLD 0\|1`, `?`; `SYST:DMM:REL 0\|1`, `?` | MCU-side; `?` `1`/`0`. Hold reads `1` while auto hold holds a reading. Relative needs a reading (`-221`) |
 | `SYST:DMM:HOLD:MODE MAN\|AUTO`, `?` | Manual hold, or auto hold (user guide, Meter; holds a reading steady for a second). OpenOSC's `DEL` and `STAB` are not built: `-221` |
-| `SYST:DMM:STAT?`, `SYST:DMM:STAT:RES` | `count,min,max,average,quantity,sequence` (quantity 1 V, 2 A, 3 Ω, 4 F, 5 Hz, 6 degC); `NAN` when empty |
-| `SYST:DMM:TEMP:TYPE K\|J\|T\|E`, `?` | The thermocouple type (default K; OpenOSC's B, N, R, S `-224`); ends the statistics and relative |
-| `SYST:DMM:TEMP:UNIT C\|F`, `?` | The screen's unit (default C); SCPI readings stay in degC |
-| `SYST:DMM:TEMP:CJUN <degC>\|NONE`, `?` | A fixed cold junction, -50 to 100 degC in 0.1 steps (`-222` outside), or `NONE`: the MCU's sensor (default). `?` the fixed value; `NAN` and `-230` with the sensor |
-| `SYST:DMM:TEMP:CJUN:VAL?` | Ours: the junction the readings use now, degC (in high resolution the one latched at its start); `NAN` and `-230` with no sensor reading |
-| `SYST:DMM:TEMP:RES NORM\|HIGH`, `?` | Ours: 0.1 degC from every frame, or 0.01 degC from a smoothed reading (below) |
+| `SYST:DMM:STAT?`, `SYST:DMM:STAT:RES` | `count,min,max,average,quantity,sequence` (quantity 1 V, 2 A, 3 Ω, 4 F, 5 Hz); `NAN` when empty |
 | `SYST:DMM:TREN:SPAN 10\|60\|600\|3600`, `?` | Ours: the trend graph's span in seconds (the screen's Up/Down); kept over power-off; `-222` for other values |
-
-**Thermocouple mode** (`CONF:TEMP`; [user guide](user-guide.md#thermocouple-mode-c), [internals.md](internals.md#thermocouple-mode)).
-U15 stays in DC mV on its one 200 mV range. `MEAS?` replies degC (relative and hold apply; a relative reading is a difference),
-`1E+9` when U15 reads OL (over range; an open thermocouple is not detected, it reads about 0.1 mV) or the voltage is beyond the
-type's range; the value changes once a second in the normal view (mean of U15's last two conversions). `RANG` and `AUTO` are
-refused with `-221` because the range is held. The setting commands are kept over power-off.
+| `SYST:DMM:TREN:DISP ON\|OFF`, `SYST:DMM:DEB ON\|OFF`, `?` | Ours: Settings > Meter's Trend graph and Debug line (`0`/`1`) |
 
 Current is never selected unasked: only by `CONF:CURR` or `CONF:MCUR` or the double HOR press.
 
@@ -188,8 +186,6 @@ them.
 | `:DEBug:ILV <range>,<db3>,<d5a>`, `:DEBug:ILV? <range>` | The interleave trims of the 250 MS/s mode for CH1 range 0-9 (10 mV-10 V/div), applied at once and kept with the settings ([internals.md](internals.md#interleave-correction)): counts added to `B3` (the second ADC half's offset), steps added to `5A` (its gain trim, about 0.14 % a step). `-224` outside the limits (`ilv.h`) |
 | `:DEBug:ILV:D0 <n>`, `?` | Steps added to the ADC clock phase `D0` (+-8; the unit's own is the record's +0x12) |
 | `:DEBug:ILV:CLEar` | All trims to zero, Self calibration's zero trims included: stock's registers and an untouched record |
-| `:DEBug:TEMP?` | The MCU's own temperature sensor (ADC0 channel 16, the thermocouple mode's cold junction): `<degC, smoothed over 10 s, with the offset, one decimal>,<the last 0.3 s average of ADC counts, two decimals>`, e.g. `24.3,1801.50`; `-200` until the first average (0.3 s after boot) or when the counts are not believable (under 1350 or over 2150) |
-| `:DEBug:TEMP:OFFSet <degC>`, `?` | The user offset (always degC, as `:DEBug:TEMP?`) added to that temperature, +-50 degC in 0.01 steps, default 0, kept with the settings and over Restore defaults (it belongs to this unit's sensor): set it once, after warm-up, so `:DEBug:TEMP?` matches a thermometer at the board (the offset is large: -22.1 on the unit tried, where the sensor read 40 °C in an 18 °C room). `-224` outside; `?` replies with two decimals |
 | `:DEBug:WINDow?` | The screen's window as `scope.c` sets it (`1C`-`26` are write-only): `<start>,<22>,<1E>,<columns>,<length>,<roll>`, start being readout column 0's sample in the deep record |
 | `:DEBug:FPGA? <reg>`, `:DEBug:FPGA <reg>,<value>` | Read any FPGA register (hex with `0x`, or decimal); writes are refused (`-224`) for the input relays and attenuator (`2A`, `7F`, `AE`), U15's power (`AA`), the generator output (`90`, `B8`), the panel driver (`FC`), the read-back (`A0`-`A5`), and a backlight (`AD`) above 1000 |
 

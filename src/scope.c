@@ -57,7 +57,8 @@ static const uint16_t fb_pos_ch1[RANGE_COUNT] = {0x3AAF, 0x3AA5, 0x3A79, 0x3A43,
 
 // Stock's saved settings on this unit: CH1 1 V DC, trigger 480 mV rising auto (AC level 0); CH2 off at 100 mV, -2 div
 // (the probes are ours: 10X)
-static struct chan ch1 = {6, 0, 480000, true, SCOPE_PROBE_DEFAULT, 0}, ch2 = {3, -50, 0, false, SCOPE_PROBE_DEFAULT, 0};
+static struct chan ch1 = {6, 0, 480000, true, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false},
+                   ch2 = {3, -50, 0, false, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false};
 static struct {
     uint8_t source;
     bool falling;
@@ -90,6 +91,13 @@ static struct {  // attenuator relays: reg 0x2A as written, and the pulse that s
 // Horizontal position (docs/re/horizontal-position.md): h in display columns, 25 per division,
 // positive = trigger left of centre; the time is kept so a timebase change keeps the trigger where it was
 #define ROLL_H 50  // what stock forces while rolling
+static enum scope_roll roll_mode = SCOPE_ROLL_AUTO;
+
+// Timebase > Mode: Auto rolls from 100 ms/div as stock; Roll from 20 ms/div; Normal never (both seen on the scope)
+static bool rolls(unsigned t) {
+    if (roll_mode == SCOPE_ROLL_AUTO) return timebase_roll(t);
+    return roll_mode == SCOPE_ROLL_ON && t >= TIMEBASE_ROLL_FORCE_FIRST && t < TB_COUNT;
+}
 static int32_t hoff, roll_h, h_win;  // setting at tb; the value shown while rolling; the window on screen
 static int64_t hoff_ps;
 static bool roll_on;
@@ -168,10 +176,16 @@ float scope_dac_per_count(int ch, int range) {
 }
 
 // 0x29: DC (1) per channel; with one channel on, CH2's field carries CH1's code and 0x38 CH1's position
+// Reg 29, 2 bits a channel (CH1 low): 1 DC, 0 AC, 2 GND (stock's codes, emulator; checked on the scope 2026-12-01)
+static uint16_t input_reg(void) {
+    static const uint8_t code[3] = {1, 0, 2};
+    return (uint16_t)(code[ch1.input] | code[ch2.input] << 2);
+}
+
 static void fe_link(void) {
     wr(0x37, (uint16_t)ch1.pos);
     wr(0x38, (uint16_t)(two() ? ch2.pos : ch1.pos));
-    wr(0x29, 0x5);
+    wr(0x29, input_reg());
 }
 
 // One channel: both ADC halves follow CH1's range (0x5A = 0x59 + half); two: 0x5A is CH2's own trim
@@ -278,7 +292,7 @@ static void fe_apply(int ch) {
 // 250 MS/s (0x14 = 2) only with one channel on; trigger delay from the record (08038EA4) per timebase
 static void acq_of(unsigned t, int32_t h, struct acq *a) {
     struct timebase_acq w;
-    timebase_acq(t, !two(), &w);
+    timebase_acq_roll(t, !two(), rolls(t), &w);
     *a = (struct acq){w.div, w.start, w.step, w.count, w.pre, w.post, TIMEBASE_DEPTH, 0, w.mul, w.interp, 0,
                       w.roll ? 1 : 0};
     timebase_trigger(t, !two(), TIMEBASE_DEPTH, h, &a->pre, &a->post);
@@ -328,7 +342,7 @@ static void setup(const struct acq *a, uint16_t lay) {
 // (here those of h = 0). It ends any stopped pan and capture.
 static void setup_with(uint16_t lay) {
     struct acq a;
-    h_win = timebase_roll(tb) ? 0 : hoff;
+    h_win = rolls(tb) ? 0 : hoff;
     acq_of(tb, h_win, &a);
     setup(&a, lay);
     tb_applied = tb;
@@ -348,7 +362,7 @@ static void write_trigger(void) {
 // ---- horizontal position ----
 
 static bool roll_now(void) {
-    bool r = running && timebase_roll(tb);
+    bool r = running && rolls(tb);
     if (r && !roll_on) roll_h = ROLL_H;
     roll_on = r;
     return r;
@@ -365,7 +379,7 @@ static void capture_note(void) {
 
 // Stopped, the record can be panned at the timebase it was taken with when a column is a whole sample or more
 static bool pannable(void) {
-    return !running && cap.valid && cap.tb == tb && tb_applied == tb && cap.one == !two() && !timebase_roll(tb) &&
+    return !running && cap.valid && cap.tb == tb && tb_applied == tb && cap.one == !two() && !rolls(tb) &&
            !timebase_interp(tb, cap.one);
 }
 
@@ -615,13 +629,40 @@ bool scope_set_display(int ch, bool on) {
     return true;
 }
 
+// Reg 2B: 0 sample, 1 peak detect (stock's acquire mode; the boot writes 0)
+static bool peak;
+
+// A new mode takes effect only from a restarted acquisition (2026-12-01: 2B alone changed nothing): Stop, Run, setup
+void scope_set_peak(bool on) {
+    peak = on;
+    wr(0x2B, on ? 1 : 0);
+    if (running) {
+        wr(0x2D, 1);
+        wr(0x2D, 0);
+        setup_current();
+    }
+}
+
+bool scope_peak(void) { return peak; }
+
+bool scope_set_roll(enum scope_roll m) {
+    if (m > SCOPE_ROLL_OFF) return false;
+    roll_mode = m;
+    hoff_recompute();
+    hoff_commit();  // a full setup, as a timebase change
+    log_printf("roll mode %d%s", (int)m, rolls(tb) ? ", rolling" : "");
+    return true;
+}
+
+enum scope_roll scope_roll_mode(void) { return roll_mode; }
+
 bool scope_set_timebase(unsigned i) {
     if (i >= TB_COUNT) return false;
     tb = i;
     hoff_recompute();
     hoff_commit();
     log_printf("timebase %s%s%s%s", timebase_name(tb), timebase_verified(tb) ? "" : " (emulated values)",
-               timebase_roll(tb) ? ", roll" : "", running ? "" : ", applies at run");
+               rolls(tb) ? ", roll" : "", running ? "" : ", applies at run");
     return true;
 }
 
@@ -794,6 +835,23 @@ void scope_channel(int ch, struct scope_channel *c) {
     c->range = s->range;
     c->pos = s->pos;
     c->probe = s->probe;
+    c->input = s->input;
+    c->bwl = s->bwl;
+}
+
+bool scope_set_input(int ch, enum scope_input in) {
+    if ((ch != 1 && ch != 2) || in > SCOPE_IN_GND) return false;
+    chan_of(ch)->input = (uint8_t)in;
+    wr(0x29, input_reg());
+    return true;
+}
+
+// Reg 2E is never written by stock; its power-on value is no limit. Bit 0 limits CH1 (measured), bit 1 CH2 (assumed)
+bool scope_set_bwl(int ch, bool on) {
+    if (ch != 1 && ch != 2) return false;
+    chan_of(ch)->bwl = on;
+    wr(0x2E, (uint16_t)(ch1.bwl | ch2.bwl << 1));
+    return true;
 }
 
 unsigned scope_timebase_applied(void) { return tb_applied; }

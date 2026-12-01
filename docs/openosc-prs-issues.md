@@ -1,4 +1,4 @@
-# OpenOSC pull requests and issues: what they mean for OpenScopemeter
+# OpenOSC pull requests and issues: what they mean for OpenHDS
 
 Read 2026-11-30 with `gh api` against bve/OpenOSC (GPL-3.0): all 40 pull requests (37 closed, 3 open; 21 merged
 into main, the rest ported by the maintainer or declined) and all 196 issues (170 closed, 26 open), with every

@@ -14,6 +14,7 @@
 #include "lcd.h"
 #include "log.h"
 #include "meterfmt.h"
+#include "modes.h"
 #include "scope.h"
 #include "scpi.h"
 #include "scrpng.h"
@@ -165,8 +166,8 @@ static int q_screen(const scpi_req_t *req, scpi_out_t *out) {
     int f = req->params[0] ? scpi_param_choice(req->params, formats) : 0;
     if (f < 0) return SCPI_ERR_ILLEGAL_VALUE;
     if (!res_readback_may_start()) return SCPI_ERR_EXEC;  // a save or another read-back owns the record buffer
-    if (f == 0) scrpng_start_bmp(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, GFX_PALETTE_CD, board_millis());
-    else scrpng_start(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, GFX_PALETTE_CD, board_millis());
+    if (f == 0) scrpng_start_bmp(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, modes_palette_cd(), board_millis());
+    else scrpng_start(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, modes_palette_cd(), board_millis());
     uint8_t *p;
     size_t n;
     enum scrpng_r r;

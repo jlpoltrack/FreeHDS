@@ -29,7 +29,7 @@ static int fails;
 // --- the fake scope ---------------------------------------------------------------------------------------------
 static int8_t rec[2][DEEP_LEN];
 static int8_t buf[DEEP_BUF_LEN];
-static struct scope_channel ch[2] = {{true, 5, 0, 10}, {true, 5, 0, 10}};  // range 5 = 500 mV? the table below
+static struct scope_channel ch[2] = {{true, 5, 0, 10, SCOPE_IN_DC, false}, {true, 5, 0, 10, SCOPE_IN_DC, false}};  // range 5 = 500 mV? the table below
 static struct scope_trigger trig = {1, false, SCOPE_SWEEP_AUTO, 0, 0, false};
 static struct scope_info info = {.running = true, .state = SCOPE_AUTO, .timebase = 16};
 static int32_t hoff;
@@ -100,6 +100,20 @@ bool scope_set_probe(int c, int f) {
     ch[c - 1].probe = (uint16_t)f;
     return true;
 }
+bool scope_set_input(int c, enum scope_input in) {
+    ch[c - 1].input = (uint8_t)in;
+    return true;
+}
+bool scope_set_bwl(int c, bool on) {
+    ch[c - 1].bwl = on;
+    return true;
+}
+static enum scope_roll roll = SCOPE_ROLL_AUTO;
+bool scope_set_roll(enum scope_roll m) {
+    roll = m;
+    return true;
+}
+enum scope_roll scope_roll_mode(void) { return roll; }
 bool scope_set_source(int c) {
     trig.source = (uint8_t)c;
     return true;
@@ -348,14 +362,29 @@ int main(void) {
     q("CHAN2:DISP 0");
     CHECK(!ch[1].on && strcmp(q("CHAN2:DISP?"), "0") == 0);
     q("CHAN2:DISP 1");
-    q("CHAN1:COUP AC");
-    CHECK(err() == -241);
+    q("CHAN1:COUP AC");  // DC, AC and GND (OpenOSC has DC and AC)
+    CHECK(err() == 0 && ch[0].input == SCOPE_IN_AC && strcmp(q("CHAN1:COUP?"), "AC") == 0);
+    q("CHAN1:COUP GND");
+    CHECK(err() == 0 && strcmp(q("CHAN1:COUP?"), "GND") == 0);
+    q("CHAN1:COUP DC");
+    q("CHAN1:COUP XY");
+    CHECK(err() == -224 && ch[0].input == SCOPE_IN_DC);
+    q("CHAN2:BWL ON");
+    CHECK(err() == 0 && ch[1].bwl && strcmp(q("CHAN2:BWL?"), "1") == 0 && strcmp(q("CHAN1:BWL?"), "0") == 0);
+    q("CHAN2:BWL OFF");
+    CHECK(!ch[1].bwl);
     q("CHAN1:PROB 7");
     CHECK(err() != 0);
     CHECK(strcmp(q("ACQ:MDEP?"), "8000") == 0 && fabs(atof(q("ACQ:SRAT?")) - 5e5) < 1);
-    CHECK(strcmp(q("ACQ:ROLL?"), "0") == 0);
+    CHECK(strcmp(q("ACQ:ROLL?"), "1") == 0);  // Auto: rolls from 100 ms/div
+    q("ACQ:ROLL 0");
+    CHECK(err() == 0 && roll == SCOPE_ROLL_OFF && strcmp(q("ACQ:ROLL?"), "0") == 0);
+    q("ACQ:ROLL FORC");  // ours: the menu's Roll, read back as 1
+    CHECK(err() == 0 && roll == SCOPE_ROLL_ON && strcmp(q("ACQ:ROLL?"), "1") == 0);
+    roll = SCOPE_ROLL_ON;  // the menu's forced roll reads as on
+    CHECK(strcmp(q("ACQ:ROLL?"), "1") == 0);
     q("ACQ:ROLL 1");
-    CHECK(err() == -221);
+    CHECK(roll == SCOPE_ROLL_AUTO);
 
     // the waveform session
     CHECK(strcmp(q("WAV:SOUR?"), "CHAN1") == 0 && strcmp(q("WAV:MODE?"), "RAW") == 0 && strcmp(q("WAV:FORM?"), "BYTE") == 0);
