@@ -91,5 +91,3 @@ bool deep_hold(void) {
 void deep_resume(bool was_running) {
     if (was_running) scope_run(true);
 }
-
-void deep_info(struct deep_info *i) { *i = info; }

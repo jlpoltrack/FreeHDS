@@ -46,13 +46,9 @@ bool meterfmt_is_current(enum meter_func f);
 // The jack a current function reads through, for the screen: "A jack" (A) or "mA jack" (mA); NULL for the others,
 // which use the V and COM jacks (OpenOSC's jack hint, #41). The words are not checked against the case's marking.
 const char *meterfmt_jack(enum meter_func f);
-bool meterfmt_is_volts(enum meter_func f);  // V and mV, DC or AC
-bool meterfmt_is_ac(enum meter_func f);
 
 // Range labels: the function's table as stock's :DMM:RANGE? has it (index = range nibble), NULL past the end
 const char *meterfmt_range_label(enum meter_func f, uint8_t range);
-// Looks a :DMM:RANGE label up in f's group ("20V", "2kΩ" or "2kOHM", any case): its range nibble, or -1
-int meterfmt_range_find(enum meter_func f, const char *label);
 void meterfmt_lcd_label(const char *label, char *out, int cap);  // UTF-8 ohm sign -> "OHM"
 
 // Number text without printf: fixed decimals ("-2.948"), and 4 significant digits with an SI prefix
@@ -96,8 +92,6 @@ void meterfmt_session_autohold_release(struct meter_session *s);  // let go of t
 bool meterfmt_session_rel(struct meter_session *s, bool on);  // on needs a reading that isn't OL
 void meterfmt_session_clear_stats(struct meter_session *s);
 double meterfmt_session_avg(const struct meter_session *s);   // NaN without readings
-// :DMM:MEAS? value: OL is 0 in Ω, continuity, diode and capacitance (stock), 9.9e37 in volts and current
-double meterfmt_session_meas(const struct meter_session *s);
 
 // U15 changes range by itself in autorange, and the first frame after it can be false: 0 or the old digits at the
 // new scale (OpenOSC #151). A watch remembers the range and decimals of the last frame seen.

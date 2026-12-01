@@ -8,7 +8,7 @@ Tools-Bench `hds25s/tools/` (`hds.py`, `oscm.py`) and zoyi_gui are the clients.
 
 `:SAVe:SHOT:*` lists and fetches the screenshots of the Save key ([below](#screenshots-in-flash)).
 
-How this set compares with OpenOSC's (every command, what the hardware allows, what to add): [openosc-scpi-compare.md](openosc-scpi-compare.md).
+How this set compares with OpenOSC's (every command, what the hardware allows, what to add): [openosc-compare.md](openosc-compare.md), part 2.
 
 Three interfaces carry the same parser over USB since 2026-11-30: the vendor interface 0 (`hds25s.py`), a CDC serial port (any
 terminal or serial app; `ls /dev/cu.usbmodem*`) and USART0 (BLE). A reply goes back on the link its line came from.

@@ -477,7 +477,7 @@ did not see the change). The raw frame stays raw for `meter_latest` and the log,
 the scope: that one frame is enough (U15 repeats each conversion in about 15 frames), `docs/todo.md`.
 
 **Frequency (`METER_FREQ`).** U15 command `05` toggles AC V between voltage and frequency (dbscrN's HDS2102S notes;
-stock V8.8.0 never sends it and never reads the frame bit, `re/hds2102s-custom-firmware.md`). Checked on this unit
+stock V8.8.0 never sends it and never reads the frame bit). Checked on this unit
 2026-11-30 with open leads: `05` gave `30 00 00 20 04 ..` frames (0.00 Hz) and a second `05` returned to AC V. The
 frames keep function nibble 3 but carry byte 5 bit 2 (no DC or AC bit), and the k/M prefix bits as for ohms, so
 `meterfmt_decode` gives them `METER_FREQ` and Hz, kHz or MHz; a session never mixes them with AC V. In `meter.c`

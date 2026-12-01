@@ -191,13 +191,6 @@ void scpi_out_block(scpi_out_t *out, const void *data, size_t n) {
     out_data(out, data, n);
 }
 
-void scpi_out_block_le32(scpi_out_t *out, const void *data, size_t n) {
-    uint8_t h[4] = {(uint8_t)n, (uint8_t)(n >> 8), (uint8_t)(n >> 16), (uint8_t)(n >> 24)};
-    scpi_out_bytes(out, h, 4);
-    out_data(out, data, n);
-    out->raw = true;
-}
-
 // --- parameters ------------------------------------------------------------------------------------------
 
 bool scpi_param_next(const char **p, char *tok, size_t cap) {

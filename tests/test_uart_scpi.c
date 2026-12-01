@@ -58,7 +58,15 @@ static int q_big(const scpi_req_t *req, scpi_out_t *out) {  // like DISP:DATA?'s
 
 static int q_le32(const scpi_req_t *req, scpi_out_t *out) {  // stock-style, no '\n'
     (void)req;
-    scpi_out_block_le32(out, big, 600);
+    uint8_t h[4] = {0x58, 0x02, 0, 0};  // 600, little-endian: the raw reply of a screenshot piece, no '\n'
+    scpi_out_bytes(out, h, 4);
+    if (600 <= out->cap - out->len) {
+        scpi_out_bytes(out, big, 600);
+    } else {
+        out->ext = big;
+        out->ext_len = 600;
+    }
+    out->raw = true;
     return SCPI_OK;
 }
 

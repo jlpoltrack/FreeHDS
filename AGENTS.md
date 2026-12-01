@@ -5,8 +5,8 @@ on [OpenOSC](https://github.com/bve/OpenOSC) but independent of it. It replaces 
 `0x0800C800` with our stage 0 there, the main image right after it at `0x0800D000` and the resident loader in two slots
 A' and B' below the commit page (layout V2, `src/layout.h`, `docs/loader-and-updates.md`; the first layout V1 and the
 migration image that moved units off it were removed, tag `layout-v1-migration`); Owon's bootloader and the unit's calibration stay untouched. Users:
-`README.md` and `docs/user-guide.md`. The stock firmware analysis, hardware notes, historical plan and the SWD tools are
-here too (`docs/re/`, `docs/hardware/`, `docs/plan-open-firmware.md`, `tools/re/`), moved from Tools-Bench on
+`README.md` and `docs/user-guide.md`. The stock firmware analysis, hardware notes and the SWD tools are
+here too (`docs/re/`, `docs/hardware/`, `tools/re/`; the historical plans were removed 2026-12-01, tag `v0.9` has them), moved from Tools-Bench on
 2026-11-30 (owner; relicensed GPL-3.0 by the move). Tools-Bench `hds25s/`
 keeps what commands the scope over USB or BLE (`hds.py`, `oscm.py`, `oscupdate.py`, `blelog.py`, `loopcheck.py`,
 `deepcheck.py`), the BLE bridge, the camera and the power results.

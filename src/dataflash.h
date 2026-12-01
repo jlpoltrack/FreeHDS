@@ -1,7 +1,7 @@
 // Driver for the SPI0 data flash (GD25Q64E), hardware-free over a tiny bus (spi_hw.c on the scope, a fake chip in
 // tests/fake_dataflash.h). Commands: 9F, 05, 35 (status), 03 (read), 06 + 02 (page program), 06 + 20 (4 KB sector
 // erase); nothing else is ever sent. Busy is polled from the status register, never waited out by a fixed delay.
-// What may be written is decided in dataflash_policy.c. One chip: the state is static. docs/plan-layout.md section 5.
+// What may be written is decided in dataflash_policy.c. One chip: the state is static. docs/internals.md "Settings storage".
 #ifndef DATAFLASH_H
 #define DATAFLASH_H
 

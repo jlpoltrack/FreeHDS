@@ -46,6 +46,5 @@ bool keyev_is_arrow(int key);   // Up, Down, Left, Right: these repeat
 // Names for :SYSTem:KEY: F1..F4, MODE, CH12 (CH1/2), HOR, BACK, SYSTEM (MENU), SAVE, UP, DOWN, LEFT, RIGHT,
 // MEASURE, AUTO, TRIG (REL), PLAY (HOLD). Case-insensitive; 0 if unknown.
 int keyev_by_name(const char *name);
-const char *keyev_name(int key);
 
 #endif

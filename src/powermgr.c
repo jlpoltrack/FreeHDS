@@ -15,7 +15,7 @@ static const uint32_t off_ms[PM_OFF_CHOICES] = {0, 600000U, 1800000U, 3600000U};
 
 static int level = 5;  // lcd_init's duty 300 is about 5
 static int dim_i, off_i, wake_i;  // wake_i: enum wake_on (modes.c counts the measured events)
-static bool dimmed, low, warned, crit, saving, blanked;
+static bool dimmed, low, warned, crit, saving, blanked, shown;  // shown: the first frame is on the panel
 static uint32_t active_at, idle_since, crit_since, lines_seen;
 
 // Stock's 08031F24 with b = 10 x the level: b * (b / 10) + 60, at most 1000
@@ -31,6 +31,17 @@ static uint16_t bright(void) {
     return d;
 }
 
+// Dark until the first frame: the panel still holds the loader's picture after an update (owner, 2026-12-01)
+static void backlight(uint16_t d) {
+    if (shown) lcd_backlight(d);
+}
+
+void powermgr_frame_shown(void) {
+    if (shown) return;
+    shown = true;
+    lcd_backlight(blanked ? 0 : dimmed ? DIM_DUTY : bright());
+}
+
 void powermgr_init(uint32_t now) {
     active_at = idle_since = now;
     lines_seen = scpi_lines() + uart_scpi_lines();
@@ -40,7 +51,7 @@ void powermgr_activity(uint32_t now) {
     active_at = idle_since = now;
     if (dimmed && !blanked) {
         dimmed = false;
-        lcd_backlight(bright());
+        backlight(bright());
     }
 }
 
@@ -59,7 +70,7 @@ void powermgr_blank(void) {
 void powermgr_set_brightness(int l) {
     if (l < 1 || l > 10) return;
     level = l;
-    if (!dimmed) lcd_backlight(bright());
+    if (!dimmed) backlight(bright());
 }
 
 int powermgr_brightness(void) { return level; }
@@ -89,7 +100,7 @@ static enum pm_event battery(uint32_t now, int mv) {
     bool save = saving ? pct <= PM_BATT_SAVE_CLEAR_PCT : pct <= PM_BATT_SAVE_PCT;
     if (save != saving) {
         saving = save;
-        if (!dimmed) lcd_backlight(bright());
+        if (!dimmed) backlight(bright());
         log_printf("battery: %d mV, %d%%: backlight %s", mv, pct, saving ? "halved" : "back to the set level");
     }
     // Starts below the threshold; only a reading the hysteresis above it cancels a running count (±3 mV jitter)
@@ -121,7 +132,7 @@ enum pm_event powermgr_poll(uint32_t now, int mv, bool keep_on) {
     if (e != PM_NONE) return e;
     if (dim_i && !dimmed && now - active_at >= dim_ms[dim_i]) {
         dimmed = true;
-        lcd_backlight(DIM_DUTY);
+        backlight(DIM_DUTY);
         log_printf("dimmed after %lu s", (unsigned long)(dim_ms[dim_i] / 1000U));
     }
     if (keep_on) idle_since = now;  // the full time again once USB or the generator is off

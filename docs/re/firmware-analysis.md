@@ -40,7 +40,7 @@ Boot flow:
 2. If `updata_flag` (word +8) is 1, it enters "usb downloader mode": it mounts FAT drive `1:`, opens
    `1:/Scope.upp`, upgrades, clears the flag and goes on.
 3. Otherwise it jumps to the application (`bsp_iap.c`, "Jump to os"). PA0 (power key) only powers off; no key
-   enters upgrade mode (review). Install details: `plan-open-firmware.md`, Phase 8.
+   enters upgrade mode (review). Install details: [`install-recovery.md`](../install-recovery.md).
 4. The jump checks only that the app's first word looks like a stack pointer in SRAM (ST IAP pattern). There is no
    CRC check at boot.
 5. The application's `main` (`0803C5E8`) sets VTOR to `0800C800`.
@@ -104,7 +104,7 @@ out, `0x48` pull-up in, `0x28` pull-down in, `0x00` analog.
 | PA4 (CS, out), PA5 SCK, PA6 MISO, PA7 MOSI | SPI0 | Data flash (FatFs drive `1:`), JEDEC ID checked against `C22017` |
 | PB12 (CS), PB13 SCK, PB14 MISO, PB15 MOSI | SPI1, but **set to floating inputs at boot** | *Likely* the FPGA's configuration flash, shared with the FPGA (Storage) |
 | PA9 TX, PA10 RX | USART0, 115200 8N1, IRQ 37 | 3-pad header: SCPI + debug |
-| PA2 TX, PA3 RX | USART1, 9600 8N1, IRQ 38 | The multimeter chip U15: binary protocol (command bytes, `0xBB`/`0xEE` replies, `f ` + 8-byte reading frames), see [`meter-chip-candidates.md`](meter-chip-candidates.md). `MEAS?` (`08010BC4`) is a factory calibration loop over USB, not this link |
+| PA2 TX, PA3 RX | USART1, 9600 8N1, IRQ 38 | The multimeter chip U15: binary protocol (command bytes, `0xBB`/`0xEE` replies, `f ` + 8-byte reading frames), candidates: `docs/re/meter-chip-candidates.md` at tag `v0.9`. `MEAS?` (`08010BC4`) is a factory calibration loop over USB, not this link |
 | PA11, PA12 | (USBD, not configured as GPIO) | USB FS |
 | PB1 | out | High before USB init, low after it (`08021C6C`/`08021CC0`, `08021BD4`/`08021C28`): *likely* the D+ pull-up switch, high = detached. Also driven low at `0803EA4C` in the USB class code (flag `20000798`), unexplained |
 | PA0 | in, pull-down | *Likely* the power key (both images poll it) |
@@ -237,7 +237,7 @@ This explains the trigger rows in protocol.md:
 ## USB mode: SCPI or mass storage (static, 2026-11-30)
 
 How the app picks the USB personality, traced from the dump after dbscrN's notes mentioned an "MSC" setting
-([`hds2102s-custom-firmware.md`](hds2102s-custom-firmware.md)); nothing was run on the scope.
+(dbscrN/OWON-HDS2102S-Custom-Firmware; notes at tag `v0.9`); nothing was run on the scope.
 
 - **One setting byte, `20001C70+0x135`** (settings copy of the table file `1:/system/table.bin`): `1` = the SCPI
   link, anything else = mass storage. Factory defaults write 1 (`08037ADE`).

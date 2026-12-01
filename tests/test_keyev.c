@@ -170,7 +170,6 @@ static void test_names(void) {
     CHECK(keyev_by_name("meas") == KEY_MEASURE && keyev_by_name("CH1/2") == KEY_CH12, "Measure, CH1/2");
     CHECK(keyev_by_name("nope") == 0 && keyev_by_name("") == 0 && keyev_by_name("F") == 0 && keyev_by_name("F11") == 0,
           "unknown");
-    for (int i = 1; i <= 18; i++) CHECK(keyev_by_name(keyev_name(i)) == i, "name round trip %d", i);
 }
 
 int main(void) {

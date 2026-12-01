@@ -34,7 +34,7 @@ typedef struct {
     size_t cap, len;
     const uint8_t *ext;
     size_t ext_len;
-    bool raw;       // no '\n' at the end (stock-style length-prefixed binary)
+    bool raw;       // no '\n' at the end (binary pieces, e.g. screenshot data)
     bool tail_nl;   // send '\n' after ext (set by scpi_execute for IEEE blocks)
     bool overflow;  // buf was too small: the reply is replaced by "error"
     // Optional, for binary replies longer than RAM: ext is the first piece; the transport calls this for the
@@ -96,7 +96,6 @@ void scpi_out_str(scpi_out_t *out, const char *s);
 void scpi_out_int(scpi_out_t *out, long v);
 void scpi_out_sci(scpi_out_t *out, double v, int digits);  // as printf "%.*e"; NaN -> 9.91e+37 (SCPI)
 void scpi_out_block(scpi_out_t *out, const void *data, size_t n);       // IEEE 488.2 "#<d><len>" + data
-void scpi_out_block_le32(scpi_out_t *out, const void *data, size_t n);  // stock: 4-byte LE length + data
 
 // Parameter helpers. scpi_param_next() copies the next comma-separated parameter (quotes removed) to tok.
 bool scpi_param_next(const char **p, char *tok, size_t cap);

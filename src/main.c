@@ -164,7 +164,7 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (stock's command names, so Tools-Bench hds25s.py works) ----
 
-#define VERSION "0.9"
+#define VERSION "0.10"
 
 static bool loader_requested, uart_loader_requested;
 
@@ -352,6 +352,7 @@ int main(void) {
 
         // Shown screen, on change, <= 10 Hz, when nothing holds it (res.c)
         if (res_may_draw() && modes_draw(now)) status.frames++;
+        if (status.frames && !lcd_flush_busy()) powermgr_frame_shown();
         enum app_mode m = modes_current();
         if (status.mode != m) {  // by key or :MODe
             status.mode = m;

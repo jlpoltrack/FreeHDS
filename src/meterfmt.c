@@ -40,10 +40,6 @@ bool meterfmt_is_current(enum meter_func f) { return f >= METER_DCA && f <= METE
 const char *meterfmt_jack(enum meter_func f) {
     return f == METER_DCA || f == METER_ACA ? "A jack" : f == METER_DCMA || f == METER_ACMA ? "mA jack" : 0;
 }
-bool meterfmt_is_volts(enum meter_func f) { return f <= METER_ACMV; }
-bool meterfmt_is_ac(enum meter_func f) {
-    return f == METER_ACV || f == METER_ACMV || f == METER_ACA || f == METER_ACMA || f == METER_FREQ;
-}
 
 // Byte 5 bit 2 in the volts function: the 50 Hz, 2 kHz and 1.5 MHz frames of dbscrN's HDS2102S notes, which
 // stock's parser (080194E8) never reads. Those frames carry neither the DC nor the AC bit.
@@ -100,29 +96,6 @@ void meterfmt_lcd_label(const char *label, char *out, int cap) {
         }
     }
     if (cap > 0) out[k] = 0;
-}
-
-static char upper(char c) { return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c; }
-
-static bool label_eq(const char *table, const char *want) {
-    char a[16], b[16];
-    meterfmt_lcd_label(table, a, sizeof a);
-    meterfmt_lcd_label(want, b, sizeof b);
-    size_t i = 0;
-    for (; a[i] && b[i]; i++) {
-        if (upper(a[i]) != upper(b[i])) return false;
-    }
-    return a[i] == b[i];
-}
-
-int meterfmt_range_find(enum meter_func f, const char *label) {
-    const char *const *t = range_table(f);
-    if (!t || !label) return -1;
-    for (int i = 0; t[i]; i++) {
-        if (f == METER_CAP && i == 0) continue;  // the duplicate 20nF
-        if (label_eq(t[i], label)) return i;
-    }
-    return -1;
 }
 
 // --- numbers ---------------------------------------------------------------------------------------------
@@ -362,12 +335,6 @@ bool meterfmt_session_rel(struct meter_session *s, bool on) {
 }
 
 double meterfmt_session_avg(const struct meter_session *s) { return s->n ? s->sum / s->n : __builtin_nan(""); }
-
-double meterfmt_session_meas(const struct meter_session *s) {
-    if (!s->ol) return s->shown;
-    enum meter_base b = meterfmt_func_base(s->func);
-    return (b == BASE_V && s->func != METER_DIODE) || b == BASE_A ? 9.9e37 : 0;
-}
 
 void meterfmt_rangewatch_reset(struct meter_rangewatch *w) { w->have = false; w->skip = 0; }
 

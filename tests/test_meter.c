@@ -58,7 +58,7 @@ static const uint8_t F_MF_R7[] = FRAME(0xE7, 0x10, 0xC9, 0x08, 0x00, 0x20, 0x80)
 static const uint8_t F_UF[] = FRAME(0xE3, 0x04, 0xD2, 0x10, 0x00, 0x60, 0x80);         // 1.234 uF
 static const uint8_t F_CAP_NOUNIT[] = FRAME(0xE0, 0x00, 0x10, 0x08, 0x00, 0xA0, 0x00);  // no byte 7 bit 7
 static const uint8_t F_FN9[] = FRAME(0x90, 0x00, 0x10, 0x20, 0x01, 0x00, 0x00);        // µA: no function here
-// AC V as frequency (command 05): the three frames dbscrN measured on an HDS2102S (hds2102s-custom-firmware.md)
+// AC V as frequency (command 05): the three frames dbscrN measured on an HDS2102S (dbscrN/OWON-HDS2102S-Custom-Firmware)
 static const uint8_t F_HZ_50[] = FRAME(0x30, 0x13, 0x85, 0x20, 0x04, 0x30, 0x00);    // 49.97 Hz
 static const uint8_t F_HZ_2K[] = FRAME(0x30, 0x4E, 0x1D, 0x08, 0x04, 0x20, 0x01);    // 1.9997 kHz
 static const uint8_t F_HZ_1M5[] = FRAME(0x30, 0x3A, 0x96, 0x08, 0x04, 0x30, 0x04);   // 1.4998 MHz
@@ -181,17 +181,6 @@ static void test_decode(void) {
 }
 
 static void test_tables(void) {
-    CHECK(meterfmt_range_find(METER_DCV, "20V") == 2);
-    CHECK(meterfmt_range_find(METER_DCV, "200mv") == 0);
-    CHECK(meterfmt_range_find(METER_DCV, "750V") == -1);
-    CHECK(meterfmt_range_find(METER_ACV, "750V") == 4);
-    CHECK(meterfmt_range_find(METER_OHM, "2k\xCE\xA9") == 1);
-    CHECK(meterfmt_range_find(METER_OHM, "100MOHM") == 6);
-    CHECK(meterfmt_range_find(METER_OHM, "2kohm") == 1);
-    CHECK(meterfmt_range_find(METER_DCA, "10A") == 2);
-    CHECK(meterfmt_range_find(METER_DCA, "200mA") == 0);
-    CHECK(meterfmt_range_find(METER_CAP, "20nF") == 1);  // the second of stock's two 20nF entries
-    CHECK(meterfmt_range_find(METER_CAP, "2uF") == 3);
     char b[16];
     meterfmt_lcd_label("20M\xCE\xA9", b, sizeof b);
     CHECK_STR(b, "20MOHM");
@@ -253,7 +242,7 @@ static void test_session(void) {
     feed(&s, F_DCV_M2948);
     feed(&s, F_DCV_0001);
     CHECK(s.n == 3 && near(s.min, -2.948) && near(s.max, 2.948) && near(meterfmt_session_avg(&s), 1e-4 / 3));
-    CHECK(near(meterfmt_session_meas(&s), 1e-4));
+    CHECK(near(s.shown, 1e-4));
     feed(&s, F_CHIPFLAG);  // not shown, as stock (080199CC)
     CHECK(s.n == 3);
     CHECK_STR(s.text, "0.0001");
@@ -261,7 +250,7 @@ static void test_session(void) {
     meterfmt_session_hold(&s, true);
     feed(&s, F_DCV_2948);
     CHECK_STR(s.text, "0.0001");
-    CHECK(s.n == 3 && near(meterfmt_session_meas(&s), 1e-4));
+    CHECK(s.n == 3 && near(s.shown, 1e-4));
     meterfmt_session_hold(&s, false);
     feed(&s, F_DCV_2948);
     CHECK_STR(s.text, "2.948");
@@ -271,7 +260,7 @@ static void test_session(void) {
     CHECK_STR(s.text, "0.000");
     feed(&s, F_DCV_0001);  // 0.0001 - 2.948, shown at the frame's 4 decimals
     CHECK_STR(s.text, "-2.9479");
-    CHECK(near(meterfmt_session_meas(&s), 1e-4 - 2.948));
+    CHECK(near(s.shown, 1e-4 - 2.948));
     CHECK(s.n == 1 && near(s.min, 1e-4 - 2.948));
     CHECK(meterfmt_session_rel(&s, false));
     CHECK_STR(s.text, "0.0001");
@@ -283,22 +272,21 @@ static void test_session(void) {
     feed(&s, F_OHM_OL);
     CHECK(s.ol && s.n == 0);
     CHECK_STR(s.text, "OL");
-    CHECK(meterfmt_session_meas(&s) == 0);  // stock's OL in ohms
     CHECK(!meterfmt_session_rel(&s, true));
     feed(&s, F_KOHM);
-    CHECK(s.n == 1 && near(meterfmt_session_meas(&s), 986.7));
+    CHECK(s.n == 1 && near(s.shown, 986.7));
     meterfmt_session_clear_stats(&s);
     CHECK(s.n == 0 && isnan(meterfmt_session_avg(&s)));
 
     meterfmt_session_reset(&s, METER_FUNC_COUNT);
     feed(&s, F_DIODE_OL);
-    CHECK(meterfmt_session_meas(&s) == 0);
+    CHECK(s.ol);
     meterfmt_session_reset(&s, METER_FUNC_COUNT);
     uint8_t vol[METER_FRAME_LEN];
     memcpy(vol, F_DCV_2948, sizeof vol);
     vol[1] = vol[2] = 0xFF;
     feed(&s, vol);
-    CHECK(s.ol && meterfmt_session_meas(&s) == 9.9e37);  // OL in volts: not 0, which is a reading there
+    CHECK(s.ol);
 }
 
 static void test_freq(void) {
@@ -334,9 +322,8 @@ static void test_freq(void) {
 
     CHECK_STR(meterfmt_func_name(METER_FREQ), "AC Hz");
     CHECK(meterfmt_func_base(METER_FREQ) == BASE_HZ && meterfmt_func_fn(METER_FREQ) == 0x3);
-    CHECK(meterfmt_is_ac(METER_FREQ) && !meterfmt_is_volts(METER_FREQ) && !meterfmt_is_current(METER_FREQ));
+    CHECK(!meterfmt_is_current(METER_FREQ));
     CHECK(meterfmt_range_label(METER_FREQ, 0) == NULL);
-    CHECK(meterfmt_range_find(METER_FREQ, "2V") == -1);
     char b[24];
     meterfmt_eng(b, sizeof b, 1499800, BASE_HZ);
     CHECK_STR(b, "1.500 MHz");
@@ -352,12 +339,12 @@ static void test_freq(void) {
     CHECK_STR(s.text, "49.97");
     feed(&s, F_HZ_2K);
     CHECK(s.n == 2 && near(s.max, 1999.7));
-    CHECK(near(meterfmt_session_meas(&s), 1999.7));
+    CHECK(near(s.shown, 1999.7));
     feed(&s, F_ACV_0064);
     CHECK(s.func == METER_ACV && s.n == 1);
     meterfmt_session_reset(&s, METER_FUNC_COUNT);
     feed(&s, F_HZ_OL);
-    CHECK(s.ol && s.n == 0 && meterfmt_session_meas(&s) == 0);
+    CHECK(s.ol && s.n == 0);
 }
 
 // --- fake meter.c and board --------------------------------------------------------------------------------

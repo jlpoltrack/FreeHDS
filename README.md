@@ -91,8 +91,8 @@ Details, tools and the source layout: [docs/development.md](docs/development.md)
 - [docs/internals.md](docs/internals.md): FPGA, timebases, calibration, decoders, settings log, UI toolkit
 - [docs/development.md](docs/development.md): build, tests, tools, source layout
 - Research: [docs/re/](docs/re/) (stock firmware, FPGA register map), [docs/hardware/](docs/hardware/) (teardown, debug
-  access), [docs/plan-open-firmware.md](docs/plan-open-firmware.md) (historical), [docs/todo.md](docs/todo.md) (open
-  items), [docs/ui-openosc-compare.md](docs/ui-openosc-compare.md) (UI backlog)
+  access), [docs/todo.md](docs/todo.md) (open items), [docs/openosc-compare.md](docs/openosc-compare.md) (OpenOSC
+  UI and commands, the backlog)
 - Contributors and agents: [AGENTS.md](AGENTS.md) (rules and lessons)
 
 ## License

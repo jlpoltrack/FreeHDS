@@ -26,8 +26,6 @@ int deep_read(int ch, int8_t *dst, unsigned n);
 bool deep_hold(void);
 void deep_resume(bool was_running);
 
-void deep_info(struct deep_info *i);
-
 // The one record buffer (DEEP_LEN bytes), all in main context: deep reads and decodes (scope screen, not while
 // usb_tx_busy()), any one USB reply sent from it, and the meter's trend at its end while the meter screen is up.
 int8_t *deep_buffer(void);

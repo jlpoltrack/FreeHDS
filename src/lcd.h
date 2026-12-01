@@ -9,7 +9,7 @@
 #define LCD_W 320
 #define LCD_H 240
 
-void lcd_init(void);  // backlight, layers, the panel driver's setup (about 0.3 s), stock's palette
+void lcd_init(void);  // backlight (off in the main image), layers, the panel driver's setup (about 0.3 s), stock's palette
 void lcd_palette(const uint16_t *rgb565, int n);  // regs 0xC0.. from RGB565[0..n-1]
 void lcd_backlight(uint16_t duty);                // reg 0xAD, clamped to 1000
 uint8_t *lcd_frame(void);  // the 4-bpp frame lcd_flush() sends (two pixels per byte), for gfx_init()

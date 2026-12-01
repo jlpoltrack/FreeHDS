@@ -1,4 +1,4 @@
-// Layout of the SPI0 data flash (GigaDevice GD25Q64E, 8 MB, 4 KB sectors; docs/plan-layout.md section 2.2).
+// Layout of the SPI0 data flash (GigaDevice GD25Q64E, 8 MB, 4 KB sectors; docs/internals.md "Settings storage").
 // 0x000000-0x6FFFFF is stock's FAT volume: never touched. Our raw region is the last 1 MB; only its first 68 KB are
 // used so far (superblock, settings ring, one test sector and the screenshot slots), the rest stays erased.
 #ifndef DFLASH_LAYOUT_H

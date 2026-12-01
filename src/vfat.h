@@ -36,7 +36,6 @@ typedef bool (*vfat_read_fn)(void *ctx, unsigned file, uint32_t offset, uint8_t 
 void vfat_set(const struct vfat_snap *snap, vfat_read_fn read, void *ctx, uint32_t volume_id);
 uint32_t vfat_sectors(void);                          // the volume's size
 bool vfat_read_sector(uint32_t lba, uint8_t *out);    // 512 bytes; false: outside, or the data callback failed
-bool vfat_file_of(uint32_t lba, unsigned *file);      // the file whose data sector LBA is (for read-ahead and stream keeping)
 void vfat_name(const struct vfat_snap *snap, unsigned file, char name[11]);  // 8.3, blank padded
 
 #endif

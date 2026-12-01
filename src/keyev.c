@@ -33,8 +33,6 @@ int keyev_by_name(const char *name) {
     return 0;
 }
 
-const char *keyev_name(int key) { return key >= 1 && key <= KEYEV_KEYS ? names[key] : "?"; }
-
 bool keyev_is_arrow(int key) { return key >= KEY_UP && key <= KEY_RIGHT; }
 
 void keyev_init(keyev_t *k) { *k = (keyev_t){0}; }

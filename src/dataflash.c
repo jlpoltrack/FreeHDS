@@ -226,7 +226,7 @@ void df_init(const struct df_bus *bus) {
     D.bus = bus;
 }
 
-// ---- Superblock (docs/plan-layout.md 5.5): magic, version, region table, FAT state, CRC; written once ----
+// ---- Superblock (docs/internals.md "Settings storage"): magic, version, region table, FAT state, CRC; written once ----
 
 static void wr32(uint8_t *p, uint32_t v) {
     for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i));

@@ -33,6 +33,7 @@ void fault_report(const uint32_t *frame) {
     y = line(y, "BFAR ", SCB->BFAR);
     gfx_text(40, y + 4, "Powers off in about 19 s", &font_small, UI_WHITE);
     lcd_flush();
+    lcd_backlight(300);  // a fault before the first frame finds the panel dark (lcd_init)
 }
 
 void fault_trigger(void) {

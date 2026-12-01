@@ -52,8 +52,15 @@ static void panel_init(void) {
 
 static void dma_init(void);
 
+// The main image starts dark: the panel still shows the loader's picture until its first frame (powermgr_frame_shown)
+#ifdef FLASH_FOR_APP
+#define BOOT_DUTY 0
+#else
+#define BOOT_DUTY 300
+#endif
+
 void lcd_init(void) {
-    lcd_backlight(300);
+    lcd_backlight(BOOT_DUTY);
     fpga_write(FPGA_RUN, 1);
     lcd_palette(palette, 14);
     panel_init();

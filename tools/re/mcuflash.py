@@ -13,7 +13,7 @@
   hold-power:             with the power key held, halt the MCU and drive PA1 (power hold) high.
 
 Refuses any page outside 0x0800C800-0x0807CFFF: the Owon bootloader and the per-unit pages
-(0x0807D000-0x0807FFFF) are never written (docs/plan-open-firmware.md). Layout V2 (src/layout.h): write-app takes
+(0x0807D000-0x0807FFFF) are never written (docs/install-recovery.md). Layout V2 (src/layout.h): write-app takes
 only a V2 install.bin; the V1 constants (V1_*) stay only so an install.bin of the first layout is refused by name.
 """
 import argparse

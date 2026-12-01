@@ -1,4 +1,4 @@
-// Which data-flash addresses the main image may write (docs/plan-layout.md 5.1): the superblock sector, the settings
+// Which data-flash addresses the main image may write (docs/internals.md "Settings storage"): the superblock sector, the settings
 // ring, the one test sector of :DEBug:DFLASH:ETEST and the 21 screenshot slots (0x712000-0x7E3FFF), nothing else. Stock's FAT volume (0x000000-0x6FFFFF) and the reserved rest of our region are never written, and
 // there is no chip or block erase in the code. Hardware-free so tests can walk every sector; dataflash.c applies it.
 #ifndef DATAFLASH_POLICY_H

@@ -2,7 +2,7 @@
 
 Status: first pass, 2026-11-29, from static analysis and emulation; **partly checked on the scope** the same day
 (below, "Checked on the scope").
-Phase 3 of [`plan-open-firmware.md`](../plan-open-firmware.md). The MCU (GD32F303) drives Owon's stock bitstream in
+Phase 3 of the historical plan (tag `v0.9`). The MCU (GD32F303) drives Owon's stock bitstream in
 the Anlogic EG4X20 through 256 16-bit registers on EXMC; this file says what the stock app writes and reads, in
 which order, and what each register *likely* means. Background: [`bringup-notes.md`](bringup-notes.md) (EXMC
 timing, LCD frame, palette), [`firmware-analysis.md`](firmware-analysis.md), Tools-Bench `hds25s/docs/protocol.md`.

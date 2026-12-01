@@ -114,9 +114,6 @@ static void test_timeouts(void) {
     reset();
     never_3b = true;
     CHECK(deep_read(1, out, 10) == -1 && writes[nwrites - 1] == 0x4D0001 && restores == 1);
-    struct deep_info i;
-    deep_info(&i);
-    CHECK(i.timeouts == 2 && i.ready_wait_ms >= DEEP_TIMEOUT_MS);
 }
 
 static void test_hold(void) {

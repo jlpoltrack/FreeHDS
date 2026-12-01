@@ -7,7 +7,7 @@ User Manual Rev3.4 and firmware library V3.0.3, whose functions the stock code l
 code stays out of git: this file cites addresses, register values and descriptions only. *Likely* marks an
 inference; the note beside it says what would confirm it.
 
-Context: [`plan-open-firmware.md`](../plan-open-firmware.md) (Phases 1 and 2), [`firmware-analysis.md`](firmware-analysis.md),
+Context: the historical plan (Phases 1 and 2, tag `v0.9`), [`firmware-analysis.md`](firmware-analysis.md),
 [`hardware/README.md`](../hardware/README.md).
 
 ## 1. Clock tree

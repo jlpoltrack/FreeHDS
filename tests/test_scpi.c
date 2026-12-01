@@ -111,14 +111,26 @@ static int q_mode(const scpi_req_t *req, scpi_out_t *o) {
 static const scpi_cmd_t mode_cmds[] = {{":MODe", set_mode, q_mode, NULL}};
 
 static uint8_t big[600];
+// A raw reply, as the screenshot pieces: 4-byte length, the data, no '\n'.
+static void out_raw_block(scpi_out_t *o, const void *data, size_t n) {
+    uint8_t h[4] = {(uint8_t)n, (uint8_t)(n >> 8), (uint8_t)(n >> 16), (uint8_t)(n >> 24)};
+    scpi_out_bytes(o, h, 4);
+    if (n <= o->cap - o->len) {
+        scpi_out_bytes(o, data, n);
+    } else {
+        o->ext = data;
+        o->ext_len = n;
+    }
+    o->raw = true;
+}
 static int q_wave(const scpi_req_t *req, scpi_out_t *o) {
     (void)req;
-    scpi_out_block_le32(o, big, sizeof big);
+    out_raw_block(o, big, sizeof big);
     return SCPI_OK;
 }
 static int q_small_le(const scpi_req_t *req, scpi_out_t *o) {
     (void)req;
-    scpi_out_block_le32(o, "ab", 2);
+    out_raw_block(o, "ab", 2);
     return SCPI_OK;
 }
 static int q_ieee(const scpi_req_t *req, scpi_out_t *o) {

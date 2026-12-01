@@ -172,11 +172,6 @@ static void boot_sector(uint8_t *b) {
     b[511] = 0xAA;
 }
 
-bool vfat_file_of(uint32_t lba, unsigned *file) {
-    uint32_t i;
-    return lba >= DATA_LBA && lba < TOTAL_SECTORS && owner_of(2U + lba - DATA_LBA, file, &i);
-}
-
 bool vfat_read_sector(uint32_t lba, uint8_t *out) {
     if (lba >= TOTAL_SECTORS) return false;
     if (lba == 0) {

@@ -37,7 +37,10 @@ int main(void) {
     scpi_init("SER", "T");
     power_scpi_register();
     powermgr_init(0);
+    duty_now = 0;
     powermgr_set_brightness(5);
+    CHECK(duty_now == 0);  // dark until the first frame: the loader's picture is still on the panel
+    powermgr_frame_shown();
     CHECK(duty_now == 310);  // 50 * 5 + 60
     powermgr_set_dim(1);     // 30 s
     CHECK(powermgr_poll(29000, 4000, false) == PM_NONE && duty_now == 310);

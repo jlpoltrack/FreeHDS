@@ -3,8 +3,8 @@
 Status: sections 1 (the stock bootloader) and 3 (return to stock, **not built yet**) are current. Sections 2 and 4
 (the recovery design with drive `1:`, `.osm` files and the `0x0800D000` range) are **superseded** by section 6, which
 records what was built on 2026-11-30 (stage 0 and two loader slots; user-level description in
-[`loader-and-updates.md`](loader-and-updates.md)). Design of 2026-11-29 (Phase 8 of
-[`plan-open-firmware.md`](plan-open-firmware.md)). Static analysis of the
+[`loader-and-updates.md`](loader-and-updates.md)). Design of 2026-11-29 (the historical
+plan, tag `v0.9`). Static analysis of the
 owner's dump `out/firmware/gd32f303-flash-a.bin` (stock V8.8.0) and the GD32F303 datasheet Rev3.5; no hardware was
 touched. Addresses are absolute. Owon's code stays out of git: this file cites addresses and describes behaviour.
 The package obfuscation key is located but deliberately not written down here.
@@ -395,8 +395,7 @@ V5, 0.4 s). Steps 3-8 are not recorded as done.
 The owner's unit moved from layout V1 (section 6: loader slots first, main image at `0x08025000`) to V2 (main image at
 `0x0800D000` right after stage 0, loader slots A' `0x08064800` and B' `0x08070800` below the commit page, settings in the
 data flash) on 2026-11-30, without a probe, through a migration image that installed the V2 loaders, copied the settings
-and rewrote stage 0 once (`docs/todo.md` item 18 has the measurements). The design and its reasons are in
-`plan-layout.md`. The migration image, its tools (`mkmigrate.py`, `mkstage0.py`, `oscm.py migrate`,
+and rewrote stage 0 once (measurements and the design: `docs/plan-layout.md` at tag `v0.9`). The migration image, its tools (`mkmigrate.py`, `mkstage0.py`, `oscm.py migrate`,
 `oscupdate.py --rehearse`) and its tests were then deleted; tag `layout-v1-migration` in this repo and in Tools-Bench
 holds them and this section's runbook, should another unit in V1 ever turn up. Without them a V1 unit is installed over
 SWD (`mcuflash.py write-app build/install.bin`, section 6), and `oscupdate.py` refuses a loader that does not answer
