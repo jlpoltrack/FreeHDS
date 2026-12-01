@@ -175,11 +175,11 @@ float scope_dac_per_count(int ch, int range) {
     return (float)(a - b) / (6 * COUNTS_PER_DIV);
 }
 
-// 0x29: DC (1) per channel; with one channel on, CH2's field carries CH1's code and 0x38 CH1's position
-// Reg 29, 2 bits a channel (CH1 low): 1 DC, 0 AC, 2 GND (stock's codes, emulator; checked on the scope 2026-12-01)
+// Reg 29, 2 bits a channel (CH1 low): 1 DC, 0 AC, 2 GND. With CH2 off both fields carry CH1's, as stock (08012714):
+// at 250 MS/s both ADC halves sample CH1 (review 2026-12-01)
 static uint16_t input_reg(void) {
     static const uint8_t code[3] = {1, 0, 2};
-    return (uint16_t)(code[ch1.input] | code[ch2.input] << 2);
+    return (uint16_t)(code[ch1.input] | code[two() ? ch2.input : ch1.input] << 2);
 }
 
 static void fe_link(void) {

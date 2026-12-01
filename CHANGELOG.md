@@ -3,6 +3,15 @@
 Versions are the main image's (`*IDN?`'s last field, System > About). The loader has its own number (`loader V<n>`).
 History before 2026-11-30 was squashed (tag `pre-squash-20261130`).
 
+## 0.9 (2026-12-01)
+
+Review follow-ups, checked on the loopback:
+- Freq, Period, Ctr and Duty keep the count taken with the trace when stopped (the gate counter counts on: they followed
+  the live input).
+- Measure items from Ctr on are stored in their own byte, so a downgrade to 0.6 keeps the settings and trims.
+- Reg 29 with CH2 off carries CH1's coupling in both fields, as stock (no visible difference measured).
+- The meter's Settings menu repeats a held key; Restore defaults ends the key beep before its save.
+
 ## 0.8 (2026-12-01)
 
 - System > Wake on (Keys only, Meter, Scope, Both; `SYST:POW:WAKE`): activity on the screen on show restarts Dim after

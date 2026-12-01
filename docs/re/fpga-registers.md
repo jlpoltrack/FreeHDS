@@ -238,6 +238,11 @@ Read by SCPI `:MEASurement:…?` and the on-screen measurements. CH1 register fi
 | `41`/`42`, `43`/`44` | `4B`, `4C` | R | 32 | Frequency counter: signal cycles, CH1 and CH2 (read only when `3C` is set) | `08039C98`, `08039BE6` | S |
 | `45`/`46`, `47`/`48` | `4D`, `4E` | R | 32 | Frequency counter: gate length in clock periods | `08039CA8` | S |
 
+Measured 2026-12-01 (`tools/frontcheck.py` in Tools-Bench): the gate counter keeps counting the live input while acquisition is
+stopped (the firmware holds the last running count), and 180 reads around a cycle count of 65,536 showed no torn 16-bit
+halves. Reg `29` with CH2 off: CH1 AC at 250 MS/s showed no comb with CH2's field at its own code or at CH1's.
+
+
 The MCU only scales these (counts × V/div / 25, sample periods × rate); it does not compute them from samples.
 
 **The period comparator must be written by the MCU** (found 2026-11-29, Hardware-OpenHDS, from stock's

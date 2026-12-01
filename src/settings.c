@@ -66,7 +66,10 @@ static void collect(struct settings *s) {
     s->trig_mv = settings_level_pack(t.level_uv, (long)scope_range_mv(src.range) * src.probe);
     s->hoff = scope_hoff_setting();
     bool readouts;
-    scope_ui_prefs(&s->meas_on, &s->meas_ch, &readouts);
+    uint16_t meas;
+    scope_ui_prefs(&meas, &s->meas_ch, &readouts);
+    s->meas_on = meas & ((1U << SETTINGS_MEAS_CORE) - 1U);
+    s->meas_more = (uint8_t)(meas >> SETTINGS_MEAS_CORE);
     s->readouts = readouts;
     s->brightness = (uint8_t)powermgr_brightness();
     s->dim = (uint8_t)powermgr_dim();
@@ -128,7 +131,7 @@ void settings_text(struct tw *w) {
     tw_kv(w, "trigger_sweep", sweeps[s.trig_sweep > 2 ? 0 : s.trig_sweep]);
     tw_kv(w, "trigger_coupling", s.trig_ac ? "ac" : "dc");
     tw_kvi(w, "trigger_level_mv", t.level_mv);
-    tw_kvu(w, "measure_panel_bits", s.meas_on);
+    tw_kvu(w, "measure_panel_bits", s.meas_on | (unsigned)s.meas_more << SETTINGS_MEAS_CORE);
     tw_kvu(w, "measure_channel", s.meas_ch);
     tw_kvu(w, "readouts", s.readouts);
     tw_kv(w, "generator_shape", shapes[s.gen_shape > 3 ? 0 : s.gen_shape]);
@@ -194,7 +197,7 @@ static void apply(const struct settings *s) {
     int64_t uv = settings_level_unpack(s->trig_mv, (long)scope_range_mv(c.range) * c.probe);
     if (uv != t.level_uv) scope_set_trigger_uv(uv);
     if (s->trig_sweep != t.sweep) scope_set_sweep((enum scope_sweep)s->trig_sweep);
-    scope_ui_set_prefs(s->meas_on, s->meas_ch, s->readouts);
+    scope_ui_set_prefs((uint16_t)(s->meas_on | s->meas_more << SETTINGS_MEAS_CORE), s->meas_ch, s->readouts);
 
     powermgr_set_brightness(s->brightness);
     powermgr_set_dim(s->dim);
@@ -333,6 +336,7 @@ void settings_flush(void) {
 }
 
 void settings_defaults(void) {
+    beep_stop();  // the forced save holds the main loop, where beep_poll would end the key's beep
     if (gen_is_on()) gen_output(false);  // the default state, as at boot
     defaults.ilv = *scope_ilv();         // the unit's trims are not a user setting
     apply(&defaults);

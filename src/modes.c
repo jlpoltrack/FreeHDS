@@ -192,6 +192,7 @@ void modes_key_hold(int key, uint32_t now) {
 void modes_key_repeat(int key, unsigned n, uint32_t now) {
     if (mode == MODE_SCOPE) scope_ui_repeat(key, n, now);
     else if (mode == MODE_GEN) gen_ui_repeat(key, now);
+    else meter_ui_repeat(key);
 }
 
 void modes_toast(const char *text, uint32_t now) {

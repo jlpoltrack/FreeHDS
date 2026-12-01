@@ -207,6 +207,17 @@ int main(void) {
     bad.flags = (uint8_t)(SCOPE_ROLL_OFF << SETTINGS_F_ROLL_SHIFT);
     CHECK(store(&fl, &bad, sizeof bad));
     CHECK(load(&fl, &r, &defaults) == 4 && r.flags == bad.flags);
+    bad = w;  // Ctr and Duty in the tail's byte (kept); a row past the panel's takes the tail's defaults
+    bad.meas_more = 3;
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 4 && r.meas_more == 3);
+    bad.meas_more = 4;
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 3 && r.meas_more == defaults.meas_more);
+    bad = w;  // a 0.7 record with Ctr in meas_on still loads whole
+    bad.meas_on = 1U << 9 | 1U;
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 4 && r.meas_on == bad.meas_on);
 
     // A bad core refuses the record: -1, the defaults for everything
     bad = w;

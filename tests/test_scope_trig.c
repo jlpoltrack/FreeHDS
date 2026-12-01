@@ -69,11 +69,15 @@ int main(void) {
     // Input coupling (reg 29, 2 bits a channel: 1 DC, 0 AC, 2 GND) and the bandwidth limit (reg 2E), measured 2026-12-01
     expect_reg("boot", 0x29, 0x5);
     scope_set_input(1, SCOPE_IN_AC);
-    expect_reg("CH1 AC", 0x29, 0x4);
+    expect_reg("CH1 AC, CH2 off: both fields CH1's", 0x29, 0x0);
     scope_set_input(2, SCOPE_IN_GND);
-    expect_reg("CH2 GND", 0x29, 0x8);
+    expect_reg("CH2 GND while off", 0x29, 0x0);
+    scope_set_display(2, true);
+    expect_reg("CH2 on: its own field", 0x29, 0x8);
     scope_set_pos(1, 0);  // a front-end rewrite keeps them
     expect_reg("kept over a position change", 0x29, 0x8);
+    scope_set_display(2, false);
+    expect_reg("CH2 off again", 0x29, 0x0);
     scope_set_input(1, SCOPE_IN_DC);
     scope_set_input(2, SCOPE_IN_DC);
     expect_reg("DC again", 0x29, 0x5);

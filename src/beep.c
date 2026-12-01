@@ -17,6 +17,12 @@ void beep_set(bool on) {
 
 bool beep_enabled(void) { return enabled; }
 
+void beep_stop(void) {
+    if (!sounding) return;
+    fpga_write(REG_BEEP, 0);
+    sounding = false;
+}
+
 void beep_key(uint32_t now) {
     if (!enabled) return;
     fpga_write(REG_BEEP, 1);

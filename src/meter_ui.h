@@ -11,6 +11,7 @@ void meter_ui_init(void);           // after lcd_init: the toolkit's palette and
 void meter_ui_enter(struct meter_trend *storage, uint32_t now);
 bool meter_ui_poll(uint32_t now);   // call often: trend points, redraws only on change at most 10 Hz; true: sent
 void meter_ui_key(int key, uint32_t now);
+void meter_ui_repeat(int key);  // a held key's repeats: the Settings menu only
 void meter_ui_hold(int key, uint32_t now);  // a key held 1 s: Trig/REL switches auto hold on or off
 void meter_ui_log(void);
 void meter_ui_redraw(void);          // full redraw on the next poll (after an overlay)

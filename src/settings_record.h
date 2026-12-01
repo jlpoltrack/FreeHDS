@@ -16,7 +16,7 @@ struct settings {
     int32_t gen_amp_mv, gen_offset_mv;
     uint32_t dec_baud;       // 0: detect
     int16_t trig_mv;         // of the trigger source: counts (settings_level.h), or mV in older records
-    uint16_t meas_on;        // scope_ui.c's panel items, bit = row
+    uint16_t meas_on;        // scope_ui.c's panel items, bit = row, rows 0-8 (written so; 0.7 records may hold 9-10)
     uint8_t boot_mode;       // enum app_mode: the screen last shown
     uint8_t timebase;        // timebase.c's index
     uint8_t ch1_range, ch2_range;  // 0 = 10 mV ... 9 = 10 V per division
@@ -32,8 +32,9 @@ struct settings {
     uint8_t input[2];        // CH1, CH2: enum scope_input; the spare bytes' place, 0 (DC) in older records
     uint8_t flags;           // SETTINGS_F_*: 0 in older records (no limit, grid shown, no beep)
     uint8_t disp;            // SETTINGS_D_*: 0 in older records (screen span; persistence off)
-    uint8_t spare;           // pads the block (8-byte alignment), zero
+    uint8_t meas_more;       // panel items from row 9 on (Ctr, Duty), apart from meas_on so 0.6 keeps the record
 };
+#define SETTINGS_MEAS_CORE 9U  // panel rows meas_on keeps: 0.6 refuses a record with more
 #define SETTINGS_METER_FUNC_TEMP 13U  // the removed thermocouple function: a record with it starts in DC V
 #define SETTINGS_F_BWL1 0x01U     // CH1 bandwidth limit
 #define SETTINGS_F_BWL2 0x02U

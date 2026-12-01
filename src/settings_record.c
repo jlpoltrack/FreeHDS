@@ -38,14 +38,15 @@ static bool core_valid(const void *block) {
 static bool ilv_block_valid(const void *block) { return ilv_valid(block); }
 static bool spare_block_valid(const void *block) { (void)block; return true; }  // the old thermocouple block
 
-// The last block: the trend span, then (spare bytes before 2026-12-01, zero) the inputs and the flags
+// The last block: the trend span, then (spare bytes before 2026-12-01, zero) the inputs, flags and more panel items
 static bool tail_valid(const void *block) {
     const uint8_t *b = block;
     const uint8_t *in = b + offsetof(struct settings, input) - SETTINGS_V1C_LEN;
     return meterfmt_span_valid(block) && in[0] <= SCOPE_IN_GND && in[1] <= SCOPE_IN_GND &&
            (b[offsetof(struct settings, flags) - SETTINGS_V1C_LEN] & ~SETTINGS_F_ALL) == 0 &&
            (b[offsetof(struct settings, flags) - SETTINGS_V1C_LEN] & SETTINGS_F_ROLL_MASK) >> SETTINGS_F_ROLL_SHIFT <= SCOPE_ROLL_OFF &&
-           (b[offsetof(struct settings, disp) - SETTINGS_V1C_LEN] & ~SETTINGS_D_ALL) == 0;
+           (b[offsetof(struct settings, disp) - SETTINGS_V1C_LEN] & ~SETTINGS_D_ALL) == 0 &&
+           b[offsetof(struct settings, meas_more) - SETTINGS_V1C_LEN] < 1U << (SCOPE_UI_MEAS_ITEMS - SETTINGS_MEAS_CORE);
 }
 
 const struct slog_block settings_blocks[] = {

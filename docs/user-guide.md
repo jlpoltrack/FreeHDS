@@ -180,7 +180,7 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 Frequency and period come from the FPGA's **gate counter** (whole cycles of the input over a 125 MHz clock, gated about
 67 ms), whatever the timebase: 25 MHz reads right at 1 ms/div, 20 Hz at 1 us/div (measured 2026-12-01). Below about 4 Hz,
 or with no signal, it has no count and the period counter on the samples is used, with the screen's period as a check
-(`~` marks a value they disagree on).
+(`~` marks a value they disagree on). Stopped, they keep the count taken with the frozen trace.
 
 Trigger page row moves (for `:SYSTem:KEY` sequences): Trigger 50 % is row 4, after Level, so Sweep and Coupling are
 one row lower than before; it is still in Analyze as well.

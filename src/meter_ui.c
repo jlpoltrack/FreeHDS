@@ -437,6 +437,13 @@ static bool settings_key(int key, uint32_t now) {
     return true;
 }
 
+// A held key repeats in the Settings menu only: the meter's own keys act once a press
+void meter_ui_repeat(int key) {
+    if (sysmenu_msg_shown() || !ui_menu_is_open(&menu)) return;
+    if (menu.editing || key == KEY_UP || key == KEY_DOWN) ui_menu_key(&menu, key);
+    force = true;
+}
+
 void meter_ui_key(int key, uint32_t now) {
     if (settings_key(key, now)) {
         force = true;
