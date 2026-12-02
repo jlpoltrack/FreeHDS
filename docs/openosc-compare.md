@@ -161,7 +161,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Cards while decoding | F1 Proto, F2 View, F3 Jump (to event on the held record), F4 Scope | The usual scope cards | Yes | Adopt for the decoder screen only | S | P2 |
 | Event detail | MENU on a row shows the event's full detail | None | Yes | Adopt after the table | S | P3 |
 | Export | Save CSV to flash drive | `DEC:DATA?` (CSV) over SCPI | No storage | Keep SCPI/host | - | - |
-| Status | `cov100% 9ev age3s`, "rate? MENU" hint | Tag `UART 9600` or reason; `EMU`/`CAL` flags | Yes | Adopt coverage and age text in the table header | S | P3 |
+| Status | `cov100% 9ev age3s`, "rate? MENU" hint | Tag `UART 9600` or reason; `CAL` flag | Yes | Adopt coverage and age text in the table header | S | P3 |
 
 #### 6. Meter screen
 
@@ -171,7 +171,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Function selection | F1 voltage group (DC/AC per press), F2 Ω/continuity/diode/capacitance, F3 current group, F4 mV/mA/Type K; each card shows its whole group with the current member highlighted | F1 DC V / mV, F2 AC V / mV, F3 Res / Cont / Diode (icons), F4 Cap; HOR twice for current; names row shows the function cycle | Chip supports all; our current rule is a safety decision | **Keep ours** (decided: F3 icons, HOR guard). Adopt: highlight the active member on each card | S | P3 |
 | Reading size | Large (default) unit above digits, 72/80 px when bar and statistics are off; Normal layout available | Big view default (1.5x tall, as wide as fits), trend view on CH1/2 | Yes | Already aligned: same idea as their large layout | - | - |
 | Jack hint | `COM+V`, `COM+mA` beside the reading | Red `CURRENT` band in current; none otherwise | Yes | Adopt a small jack hint (S); keep the band | S | P2 |
-| Range line | `Range 2.5V` (limit in the function's unit), AC frequency, `AUTO`/`MANUAL` | Range at right of function row, `AUTO`/`MANUAL` at left | AC frequency: **unknown** whether U15 frames carry it | Keep; add frequency only if frames provide it | S | P4 |
+| Range line | `Range 2.5V` (limit in the function's unit), AC frequency, `AUTO`/`MANUAL` | Range at right of function row, `AUTO`/`MANUAL` at left | AC frequency: U15 measures it after `05` (AC Hz on F2, confirmed on the unit 2026-12-01) | Done | - | S | P4 |
 | Ranges | Up/Down change manual range; AUTO/RANGE short = manual then next; hold 2 s = autorange | Measure = range step (command 0x03), Auto = autorange | Chip steps upward only; Down = repeated steps (as `RANG` does) | Adopt Up = same as Measure; Down only if the wrap cost is acceptable (up to 5 steps, 500 ms each); keep keys | S | P3 |
 | Hold | Manual, Delayed (countdown), Stable, Auto (re-arming); settings in panel | Manual only (Play/Pause), freezes trend | MCU-only (statistics exist) | Adopt all four modes with a Hold page in the meter panel (item 8) | M | P2 |
 | REL | REL key toggles | Trig toggles | Yes | Same | - | - |
@@ -195,7 +195,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Frequency editor | Digit by digit, F2 cycles Hz/kHz/MHz, MENU applies | Digit editor, F2 sign | Range 1 Hz-10 MHz: unit key is helpful | Adopt the unit key (S) | S | P3 |
 | Output | F4 or HOLD; output off at start (option: restore) | F4, Play/Pause or Auto; always off at start | Yes | Keep (output-off rule is ours, owner safety) | - | - |
 | Background running | Keeps running while scope/meter shown, `GEN` note on scope | Same, `GEN` in status bar | Yes | Same | - | - |
-| Probe compensation square | While output is OFF, scope screen drives 1 kHz square | Not present | HDS25S Gen Out is a separate BNC; changing output state unasked breaks our rule | Skip | - | - |
+| Probe compensation square | While output is OFF, scope screen drives 1 kHz square | Not needed | The HDS25S has its own compensation terminal: 3.3 V, 1 kHz square, always on, independent of the generator (checked 2026-12-02, after power-on and with the generator at other settings) | Skip | - | - |
 | AWG, layout editor | CSV or SCPI tables, block order | None | No storage/hardware unknown | Skip | - | P4 |
 
 #### 8. Settings and system menu
@@ -393,7 +393,7 @@ the cheap half; the reply format needs a dialect flag per table entry (S per com
 
 | Limit | Effect on this list |
 |---|---|
-| Edge trigger only (FPGA trigger word `31`/`32`) | `TRIG:MODE`, `POL`, `WHEN`, `TIME:*`, `LEV:LOW|HIGH`, `VID:*` cannot be offered; no force-trigger bit is known either, so `TFOR` cannot be told apart from a restart |
+| Edge trigger only (FPGA trigger word `31`/`32`) | `TRIG:MODE`, `POL`, `WHEN`, `TIME:*`, `LEV:LOW|HIGH`, `VID:*` cannot be offered |
 | Records of 4000 or 8000 points (`1A`), one rate (`14`) | `ACQ:MDEP` beyond 8000, `WAV:` ranges to 524,288 and `WAV:ENV?` up to that many buckets are limited to 8000; 4000 halves the rate and is not modelled |
 | Roll by itself from 100 ms/div (`26`) | `ACQ:ROLL ON|OFF` sets Auto or Normal; `FORCe` (ours) rolls from 20 ms/div (done 2026-12-01) |
 | Interleave by stock's own rule (`14` = 2 on one channel) | `ACQ:INT` cannot be switched; its state follows from the timebase and channels |
@@ -447,7 +447,7 @@ and its effort. A row's `Ours` text names our command and its differences.
 | B1 | `RUN` | 1 | Starts acquisition | equiv: `:RUNNing RUN` | yes | usbdev | - |
 | B2 | `STOP` | 1 | Stops it | equiv: `:RUNNing STOP` | yes | usbdev | - |
 | B3 | `SING` | 1 | Single capture | equiv: `:TRIGger:SWEep SINGle` | yes | usbdev | - |
-| B4 | `TFOR` (`TRIG:FORC`) | 1 | Forces a trigger | missing | no force bit mapped | n/a | - |
+| B4 | `TFOR` (`TRIG:FORC`) | 1 | Forces a trigger | same | yes (FPGA reg `30`) | done | - |
 | B5 | `AUToscale` | 1 | Starts Auto Setup | missing as a command; the AUTO key does it (`:SYSTem:KEY AUTO`) | yes (`autoset.c`) | add | S |
 | B6 | `TRIG:STAT?` | 1 | TD, WAIT, RUN, AUTO or STOP | equiv: `:TRIGger:STATus?` (`AUTo`, `TRIG`, `STOP`) | yes | usbdev (see clashes) | - |
 | B7 | `TRIG:SWE` (`TRIG:EDGE:SWE`) | 1 | AUTO, NORM, SING | equiv: `:TRIGger:SWEep` | yes | usbdev | - |
@@ -456,7 +456,7 @@ and its effort. A row's `Ours` text names our command and its differences.
 | B10 | `TRIG:EDGE:LEV` | 1 | Level in volts at the probe tip | equiv: `:TRIGger:EDGe:LEVel` (stock text) | yes | usbdev | - |
 | B11 | `TRIG:EDGE:NREJ` | 1 | Noise reject on or off | missing; stock has none | partly: a wider hysteresis (lower threshold = upper - 12) is possible, unproven | usbdev for the poll (fixed `0`); a real setting is a trigger-work item | S |
 | B12 | `TRIG:POS` | 1 | Trigger position, 0-100 % of the record | equiv: `:HORizontal:OFFSet` (same knob, in divisions) | yes | usbdev | - |
-| B13 | `TIM:SCAL` (`TIM:MAIN:SCAL`) | 1 | Time per division, seconds | equiv: `:HORizontal:SCALe` (35 steps, 5 ns-1000 s: wider) | yes | usbdev | - |
+| B13 | `TIM:SCAL` (`TIM:MAIN:SCAL`) | 1 | Time per division, seconds | equiv: `:HORizontal:SCALe` (29 steps, 5 ns-10 s: wider) | yes | usbdev | - |
 | B14 | `TIM:OFFS` (`TIM:MAIN:OFFS`) | 1 | Horizontal position in seconds | equiv: `:HORizontal:OFFSet` (divisions, 0.04 steps) | yes | usbdev | - |
 | B15 | `TIM:VERN` | 1 | Vernier on or off (accepted, no effect, for scopehal) | missing | no vernier | alias (accept, answer `0`) | S |
 | B16 | `ACQ:MDEP` | 1 | Points per channel; sets the record budget | equiv: `:ACQuire:DEPMem?` (`8K`, fixed) | 4000 or 8000 only | usbdev (query as 8000) | - |

@@ -112,6 +112,7 @@ typedef struct {
     uint8_t digits;           // digits shown, integer and fraction together
     uint8_t cursor;           // digit being changed, 0 = least significant
     bool grid;                // Up/Down step on the 1, 2 ... 9 x 10^n grid until Left/Right pick a digit
+    int32_t quantum;          // > 0: the smallest change that applies; a step is at least this (ui_numedit_quantum)
     const char *unit;
 } ui_numedit_t;
 
@@ -122,6 +123,8 @@ void ui_numedit_begin(ui_numedit_t *e, int32_t value, int32_t min, int32_t max, 
 // A frequency-like number: Up/Down walk the 1, 2 ... 9 x 10^n grid (a step back returns to the same value, an off-grid
 // value goes to its neighbour in the direction pressed), Left/Right switch to the digits (OpenOSC #38's steps)
 void ui_numedit_grid(ui_numedit_t *e);
+// Steps of at least Q (a trigger level's count): the cursor stays at or above the digit just under Q
+void ui_numedit_quantum(ui_numedit_t *e, int32_t q);
 // The next grid value above (DIR > 0) or below V, kept within MIN..MAX
 int32_t ui_grid_step(int32_t v, int dir, int32_t min, int32_t max);
 int ui_numedit_key(ui_numedit_t *e, int key);

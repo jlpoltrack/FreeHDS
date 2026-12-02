@@ -32,6 +32,8 @@ void scope_ui_set_prefs(uint16_t meas_on, uint8_t meas_ch, bool readouts);
 int32_t scope_ui_setting(uint16_t id);  // a menu row's value (ui/menu_scope.h ids), as the menu shows it
 void scope_ui_set_setting(uint16_t id, int32_t v);  // as the menu sets it; menu_scpi.c checks the range
 bool scope_ui_grid(void);           // Display > Grid: the frame and grid dots shown
+bool scope_ui_meas_both(void);      // Measure > Source Both: CH1 and CH2 panels (with CH2 on), first 4 items
+void scope_ui_set_meas_both(bool on);
 bool scope_ui_span_record(void);    // Measure > Span: Record (the stopped record), else Screen
 void scope_ui_set_span_record(bool on);
 void scope_ui_set_grid(bool on);

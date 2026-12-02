@@ -42,6 +42,7 @@ typedef struct {
     void (*set)(uint16_t id, int32_t v);
     void (*action)(uint16_t id);           // ACTION rows; may be NULL
     bool (*enabled)(uint16_t id);          // may be NULL (all enabled); disabled rows are muted, not changed
+    int32_t (*quantum)(uint16_t id);       // NUMBER: the smallest change that applies, or 0; may be NULL
 } ui_menu_ops_t;
 
 #define UI_MENU_DEPTH 4

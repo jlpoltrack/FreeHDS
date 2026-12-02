@@ -22,7 +22,7 @@ static int failures, checks;
         }                                                               \
     } while (0)
 
-unsigned scope_timebase_count(void) { return 35; }
+unsigned scope_timebase_count(void) { return 29; }
 unsigned scope_range_count(void) { return 10; }
 bool scope_range_settable(int r) { return r >= 0 && r < 10; }
 
@@ -104,7 +104,9 @@ static struct settings user_record(void) {
     s.dec_source = 2;
     s.dec_baud = 115200;
     s.ilv = trims();
-    memcpy(s.spare_tc, (const uint8_t[8]){0x5E, 0xF7, 40, 0, 1, 1, 1, 1}, 8);  // a thermocouple block from before 2026-12-01
+    s.meas_both = 1;
+    memcpy(s.spare_tc, (const uint8_t[4]){0xF7, 40, 0, 1}, 4);  // a thermocouple block's tail from before 2026-12-01
+    s.refs_more = 1, s.refs = 1, s.refs_check = 1;
     s.trend_span = METER_SPAN_1H;
     s.probe[0] = 2;
     s.probe[1] = 4;
@@ -140,7 +142,7 @@ int main(void) {
     CHECK(store(&fl, &w, sizeof w));
     CHECK(load(&fl, &r, &defaults) == 4 && memcmp(&r, &w, sizeof r) == 0);
     CHECK(r.ilv.r[2].d5a == 16 && r.ilv.r[8].zero[0] == 8 * 7 - 20 && r.ilv.unit[0] == 0x5A);
-    CHECK(r.spare_tc[2] == 40 && r.trend_span == METER_SPAN_1H && r.probe[0] == 2 && r.probe[1] == 4);
+    CHECK(r.meas_both == 1 && r.spare_tc[1] == 40 && r.trend_span == METER_SPAN_1H && r.probe[0] == 2 && r.probe[1] == 4);
     CHECK(r.input[0] == SCOPE_IN_AC && r.input[1] == SCOPE_IN_GND && r.flags == (SETTINGS_F_BWL2 | SETTINGS_F_NO_GRID | SETTINGS_F_BEEP));
 
     // The 120-byte record of the build before the trend span and the probes: they stay at their defaults
@@ -151,7 +153,8 @@ int main(void) {
     // A 112-byte record (the trims before the thermocouple settings): the trims intact, the settings at their defaults
     CHECK(store(&fl, &w, 112));
     CHECK(load(&fl, &r, &defaults) == 2);
-    CHECK(memcmp(&r, &w, 112) == 0 && memcmp(r.spare_tc, defaults.spare_tc, sizeof r.spare_tc) == 0 && r.trend_span == defaults.trend_span);
+    CHECK(memcmp(&r, &w, 112) == 0 && r.meas_both == 0 && memcmp(r.spare_tc, defaults.spare_tc, sizeof r.spare_tc) == 0 &&
+          r.trend_span == defaults.trend_span);
 
     // A 48-byte record from before the trims: the trims at their defaults (zero, stock's registers)
     CHECK(store(&fl, &w, 48));
@@ -169,10 +172,30 @@ int main(void) {
     CHECK(load(&fl, &r, &defaults) == 3);
     CHECK(memcmp(&r.ilv, &defaults.ilv, sizeof r.ilv) == 0 && memcmp(r.spare_tc, w.spare_tc, sizeof r.spare_tc) == 0 &&
           memcmp(&r, &w, 48) == 0 && r.trend_span == METER_SPAN_1H);
-    bad = w;  // the old thermocouple block: any content is taken (nothing reads it)
+    bad = w;  // the old thermocouple block: any content in its spare bytes is taken (nothing reads them)
     memset(bad.spare_tc, 0xFF, sizeof bad.spare_tc);
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 4);
+    CHECK(load(&fl, &r, &defaults) == 4 && r.meas_both == 1);
+    bad.meas_both = 2;  // Both past 1 (an old thermocouple byte): that block's defaults alone, one panel
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 3 && r.meas_both == 0 && r.trend_span == METER_SPAN_1H);
+    // The references' bytes in the old thermocouple tail: old bytes, zeros or a failed check read as none shown
+    CHECK(settings_refs(&w) == 0 && settings_refs(&defaults) == 0);
+    bad = w;
+    settings_set_refs(&bad, 0x125);  // R1 and R3 shown, R2 follows, source CH2
+    CHECK(bad.refs == 0x25 && bad.refs_more == 1 && settings_refs(&bad) == 0x125);
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 4 && settings_refs(&r) == 0x125);
+    bad.refs_check ^= 1;
+    CHECK(settings_refs(&bad) == 0);
+    settings_set_refs(&bad, 0x25);
+    CHECK(settings_refs(&bad) == 0x25);
+    bad.refs_more = 1;  // the source bit alone flipped: the check fails
+    CHECK(settings_refs(&bad) == 0);
+    bad.refs_more = 2;
+    CHECK(settings_refs(&bad) == 0);
+    settings_set_refs(&bad, 0);
+    CHECK(bad.refs == 0 && bad.refs_more == 0 && bad.refs_check == 0 && settings_refs(&bad) == 0);
     bad = w;  // a record left in the removed thermocouple function still loads (settings.c starts it in DC V)
     bad.meter_func = SETTINGS_METER_FUNC_TEMP;
     CHECK(store(&fl, &bad, sizeof bad));
@@ -223,6 +246,9 @@ int main(void) {
     bad = w;
     bad.timebase = 35;
     CHECK(store(&fl, &bad, sizeof bad) && load(&fl, &r, &defaults) == -1);
+    bad = w;
+    bad.timebase = 34;  // 1000 s from 0.10: kept (settings.c loads it as 10 s)
+    CHECK(store(&fl, &bad, sizeof bad) && load(&fl, &r, &defaults) >= 0 && r.timebase == 34);
     bad = w;
     bad.ch2_on = 0;  // the trigger on CH2 with CH2 off
     CHECK(store(&fl, &bad, sizeof bad) && load(&fl, &r, &defaults) == -1);

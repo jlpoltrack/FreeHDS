@@ -23,8 +23,8 @@
 #endif
 
 #define CURRENT_ARM_MS 3000U  // the current key must be pressed twice within this time
-#define DRAW_MS 100U          // at most 10 frames a second, as scope_ui.c
-#define CHECK_MS 20U          // look for changes this often
+#define DRAW_MS 33U           // at most 30 frames a second, as scope_ui.c
+#define CHECK_MS 10U          // look for changes this often
 #define SAMPLE_MS 20U         // the reading joins the trend's open column this often (columns: meterfmt.h spans)
 #define TOAST_MS 1500U
 
@@ -98,7 +98,7 @@ static const char *const tags[METER_FUNC_COUNT] = {
 };
 static const char *const titles[METER_FUNC_COUNT] = {
     "DC volts", "AC volts", "DC millivolts", "AC millivolts", "Resistance", "Continuity", "Diode test",
-    "Capacitance", "DC current", "AC current", "DC current", "AC current", "AC frequency",
+    "Capacitance", "DC current", "AC current", "DC current", "AC current", "AC Freq",
 };
 static void eng(char *out, size_t n, double v, enum meter_base base) {
     char buf[24];
@@ -363,7 +363,7 @@ static void op_set(uint16_t id, int32_t v) {
 
 static void op_action(uint16_t id) { sysmenu_action(id); }
 
-static const ui_menu_ops_t menu_ops = {op_get, op_set, op_action, NULL};
+static const ui_menu_ops_t menu_ops = {op_get, op_set, op_action, NULL, NULL};
 
 // Returns the new "armed" state of the current key.
 static int on_key(int key, uint32_t now, int armed) {

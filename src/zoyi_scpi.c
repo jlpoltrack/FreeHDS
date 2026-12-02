@@ -178,7 +178,7 @@ static int s_auto(const scpi_req_t *req) {
 
 static int s_force(const scpi_req_t *req) {
     (void)req;
-    return ERR_HARDWARE;  // the trigger word has no force bit we know
+    return scope_force_trigger() ? SCPI_OK : ERR_STATE;  // stopped: nothing to force
 }
 
 static int q_tstat(const scpi_req_t *req, scpi_out_t *out) {
@@ -220,17 +220,17 @@ static int s_tscal(const scpi_req_t *req) {
     return scope_set_timebase(best) ? SCPI_OK : ERR_STATE;
 }
 
-// Columns of 1/30 division on the 300-column screen: h > 0 puts the trigger left of the centre
+// Columns, 25 a division on the 300-column screen: h > 0 puts the trigger left of the centre
 static int q_toffs(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
-    scpi_out_sci(out, (double)scope_hoff() * tb_seconds() / 30.0, 6);
+    scpi_out_sci(out, (double)scope_hoff() * tb_seconds() / 25.0, 6);
     return SCPI_OK;
 }
 
 static int s_toffs(const scpi_req_t *req) {
     double v;
     if (!oscfmt_parse(req->params, "s", &v)) return SCPI_ERR_DATA_TYPE;
-    double h = v * 30.0 / tb_seconds();
+    double h = v * 25.0 / tb_seconds();
     if (!(h > -2e9 && h < 2e9)) return ERR_RANGE;
     return scope_set_hoff((int32_t)oscfmt_round(h)) ? SCPI_OK : ERR_RANGE;
 }
@@ -586,8 +586,9 @@ static bool rec_params(int ch, struct rec *r) {
     r->len = w.len;
     r->rate = (float)w.rate_hz;
     r->xinc = 1.0 / w.rate_hz;
-    int32_t at = w.roll ? 0 : (int32_t)(w.len / 2U) - 1 - scope_hoff_shown() * (int32_t)w.step;  // the trigger's sample
-    r->xorig = -(double)at * r->xinc;
+    double at = w.roll ? 0 : w.trig;  // the trigger's sample, at the offset the record was taken with
+    r->xorig = -at * r->xinc;
+    c.range = c.rec_range;  // the record's counts: its V/div, not a later one
     r->vdiv = (float)vdiv_of(&c);
     r->pos = c.pos;
     r->yinc = vdiv_of(&c) * 3.0 / 80.0;
@@ -801,6 +802,7 @@ static const scpi_cmd_t cmds[] = {
     {"STOP", s_run, NULL, NULL},
     {"SINGle", s_single, NULL, NULL},
     {"TFORce", s_force, NULL, NULL},
+    {":TRIGger:FORCe", s_force, NULL, NULL},
     {"AUToscale", s_auto, NULL, NULL},
     {":TRIGger:STATus", NULL, q_tstat, NULL},
     {":TRIGger:SWEep", s_tswe, q_tswe, NULL},

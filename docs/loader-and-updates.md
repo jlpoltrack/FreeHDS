@@ -76,7 +76,7 @@ brought up only then, up to 0.6 s after the stay is decided). The screen says wh
 update shows the progress box with the bytes received and the announced length. The power key does nothing while an
 update is receiving; since V11 a job with no update line for 30 s ends as failed ("no data for 30 s"), so a stalled host
 (BLE out of range, a laptop asleep) can't keep the scope on until the cell is empty (review C1). It draws only between bytes
-(AGENTS.md, "The loader draws only between bytes"). *Not yet verified on the scope: the backlight and panel coming up
+(development.md, "The loader draws only between bytes"). *Not yet verified on the scope: the backlight and panel coming up
 in the loader (`lcd_init` as the main image).* A command line gets its reply on the link it came in on. `*IDN?` ends in
 `loader V<version> slot <A|B>`, the integer `LOADER_VERSION` (also in the slot header and the image's tag).
 

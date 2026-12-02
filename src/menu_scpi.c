@@ -20,7 +20,7 @@ struct row {
 };
 
 static const char *const acq_types[] = {"NORMal", "PEAK", NULL};
-static const char *const sources[] = {"CHANnel1", "CHANnel2", NULL};
+static const char *const sources[] = {"CHANnel1", "CHANnel2", "BOTH", NULL};
 static const char *const spans[] = {"SCReen", "RECord", NULL};
 // MEAS:SHOW's names, in id order from UI_MEAS_COUNTER (Rigol's item names)
 static const char *const items[] = {"COUNter", "FREQuency", "PERiod", "VPP", "VMAX", "VMIN",
@@ -28,7 +28,7 @@ static const char *const items[] = {"COUNter", "FREQuency", "PERiod", "VPP", "VM
 _Static_assert(sizeof items / sizeof items[0] == UI_MEAS_DUTY - UI_MEAS_COUNTER + 2, "one name per Measure item");
 
 static const struct row acq_type = {UI_ACQ_MODE, acq_types, 0, 1};
-static const struct row meas_source = {UI_MEAS_SOURCE, sources, 0, 1};
+static const struct row meas_source = {UI_MEAS_SOURCE, sources, 0, 2};
 static const struct row meas_span = {UI_MEAS_SPAN, spans, 0, 1};
 static const struct row meas_display = {UI_DISP_READOUTS, NULL, 0, 1};
 static const struct row cursors = {UI_DISP_CURSORS, NULL, 0, 1};

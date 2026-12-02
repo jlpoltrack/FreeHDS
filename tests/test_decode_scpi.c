@@ -43,7 +43,7 @@ void deep_resume(bool r) {
     was_held = r;
 }
 static uint32_t rate = 500000;
-void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, rate, 8000, false, -147}; }
+void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, rate, 8000, false, -147, 3967, 4031, 4033, 0}; }
 bool usb_tx_busy(void) { return tx_busy; }
 
 // --- helpers -------------------------------------------------------------------------------------------

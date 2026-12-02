@@ -201,3 +201,9 @@ reason no longer holds.
   PNG. A 4-bit top-down BMP of the screen (38,518 bytes, rows streamed in blocks of 6) would do it.
 - **`fsck_msdos -n` and `diskutil mount readOnly` on a raw image check a synthesised FAT** (scope: `vfat.c`; 2026-11-30): `hdiutil attach
   -imagekey diskimage-class=CRawDiskImage -nomount` on `build-host/vfat-out/full.img`, then those two; the scope is not needed.
+- **Check trigger positions with an edge taken at the trigger level, one edge a record** (scope: Tools-Bench `tbcheck.py`,
+  `WAV:PRE`, `scope_window`; 2026-12-02): a sine's nearest crossing hides whole periods (the record was 250 samples off
+  and passed), and the middle of what the screen shows moves when a slow edge is only partly on it (20 columns at 5 ns/div).
+- **The FPGA reads the fine delay `24` as 8 bits** (scope: `record_trigger` in `scope.c`, `cal.c`; 2026-12-02): a negative
+  value moves the record's trigger by `24 & 0xFF` samples, and which timebases have it depends on the position and the
+  unit's calibration, so a table per timebase fitted at one position fails at others. Fit records against the registers.

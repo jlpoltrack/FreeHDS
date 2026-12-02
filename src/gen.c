@@ -130,7 +130,12 @@ static void write_step(void) {
 // Stock's one writer of 54, 5B, 56 (0801E554); 56 holds the 0 V code while the output is off
 static void write_levels(bool out_on) {
     struct cal_gen g = {FB_RANGE, FB_AMP, FB_OFFSET, 1, 1000, 0};
-    if (cal_ok) cal_gen(CAL_REC, amp_mv, off_mv, fnow(), 0, out_on, &g);
+    long lo = cal_ok ? cal_gen_floor_mv(CAL_REC) : 0;
+    if (cal_ok) cal_gen(CAL_REC, amp_mv < lo ? lo : amp_mv, off_mv, fnow(), 0, out_on, &g);
+    if (amp_mv < lo) {  // below the table stock gives its first point; the DAC scales with the amplitude (its line meets 0)
+        g.r5b = (uint16_t)((uint32_t)g.r5b * (uint32_t)amp_mv / (uint32_t)lo);
+        g.amp_mv = amp_mv;
+    }
     fpga_write(GEN_RANGE, g.r54);
     fpga_write(GEN_AMP, g.r5b);
     fpga_write(GEN_OFFSET, g.r56);

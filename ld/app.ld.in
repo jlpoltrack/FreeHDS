@@ -7,7 +7,8 @@
 #define OBJ(f) */f.c.obj
 #define OBJ_TEXT(f) */f.c.obj(.text*)
 #define COLD_FILES(X) X(settings) X(settings_record) X(settings_log) X(dataflash) X(dataflash_policy) X(spi_hw) X(dflash_report) X(dflash_etest) \
-  X(settings_level) X(autoset) X(meter_scpi) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update)
+  X(settings_level) X(autoset) X(meter_scpi) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update) \
+  X(refs) X(refs_app)
 /* Constants the hot code reads per frame, poll or sample: the UI files' own (their strings stay with them: the app is
    built with -fno-merge-constants), the fonts, and the timebase, V/div, calibration, CRC, decoder, trim and meter tables */
 #define UI_FILES(X) X(widgets) X(scope_screen) X(meter_screen) X(gen_screen) X(menu) X(scope_ui) X(meter_ui) X(gen_ui) \

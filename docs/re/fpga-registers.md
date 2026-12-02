@@ -132,7 +132,7 @@ Direction is from the MCU. Values in backticks are hexadecimal, plain numbers de
 | `20`/`21` | `45` | W | 32 | Number of values the resampler produces: 600 (two per column), 300 when `1E` = 1; the record length for the deep read | `0804149A`, `0804163E` | E |
 | `25` | `44` | W | 16 | Interpolation factor: 1 normally; 2, 5, 10, 20 at 50, 20, 10, 5 ns/div (one channel) | `080414F6` | E |
 | `22`/`23` | `41` | W | 32 | Signed fine shift of the window (trigger delay compensation), from the calibration record by rate mode and column step: −147 at step 20, −177 at step 25, −87 at step 10 (125 MS/s). 0 for the deep read | `08041464`, value from `08038EA4` | E, calibration |
-| `24` | `47` | W | 16 | Second compensation value from the same lookup: 0 except at 5 ns (`FFFA`) and 10 ns (`0005`) | `08041506` | E, calibration |
+| `24` | `47` | W | 16 | Second compensation value from the same lookup: 0 except at 5 ns (`FFFA`) and 10 ns (`0005`). On the scope it is a fine trigger delay read as 8 bits: the trigger's record sample moves on by `24 & 0xFF` (-6: 250 samples; Hardware-OpenHDS, 2026-12-02) | `08041506` | E, calibration, scope |
 | `26` | `27` | W | 16 | Roll (scan) mode: 1 at 100 ms/div and slower | `08041404`, `0804141E` | E |
 | `27` | `1D` | W | 16 | Channels on: bit 0 CH1, bit 1 CH2. Written before and after every setup | `0802EA3C` | E |
 | `2B` | `25` | W | 16 | Acquire mode: 0 sample, 1 peak detect | `0800EB3E`; `:ACQuire:MODe` | E |
@@ -179,11 +179,12 @@ With both channels on, 250 MS/s is not used: 1 us/div gives `14` = 1, `1E` = 5, 
 | `B2`, `B3` | `05`, `06` | W | 16 | Offset correction for the first and second ADC half. Both 0 with two channels; with CH1 alone `B3` = −9, with CH2 alone `B2` = +9 (record +0x4B0/+0x4B8, scaled by position): the interleave mismatch. Static (`08023338`): CH1 alone `B3` = a + (\|pos + 75\| x (b - a) / 2) / 75 with a, b the record words +0x4B0 and +0x4B8 (-9 and -9 here), `B2` = 0, clips `B4`-`B7` = +-(127 - \|B3\|); CH2 alone the mirror (`B2` = -value); two channels all 0 and +-127. A function of position only, not of V/div | `08023338` | E value, *likely* meaning |
 | `B4`, `B5` | `07`, `08` | W | 16 | Upper clip limits (`0x7F` with two channels, `0x76` with one) | `08023338` | E value, *likely* meaning |
 | `B6`, `B7` | `09`, `0A` | W | 16 | Lower clip limits (`FF81`, `FF8A`) | `08023338` | E value, *likely* meaning |
-| `AE`, `7F` | `7C`, `7D` | W | 16 | Both 1 on a V/div change (right after the trims, 100 ms wait, then `2A` and `58`), back to 0 from the main loop 400 ms after those (501 ms in all, emulated at every range and both channels); `AE` alone, 50 ms wait, in the coupling path (`08015E1C` mode 1; not emulated). *Likely* relay coil drive for latching relays: our firmware pulses them as stock does, when `2A` changes | `08015E1C` (modes 0, 1, 2), `080235C8` | E value, *likely* meaning |
+| `AE`, `7F` | `7C`, `7D` | W | 16 | Both 1 on a V/div change (right after the trims, 100 ms wait, then `2A` and `58`), back to 0 from the main loop 400 ms after those (501 ms in all, emulated at every range and both channels); `AE` alone, 50 ms wait, in the coupling path (`08015E1C` mode 1; not emulated). Relay coil drive for latching relays (they hold both positions with these at 0 and through a power-off, 2026-12-02:
+[internals.md](../internals.md#vertical-ranges-and-the-attenuator-relays)): our firmware pulses them as stock does, when `2A` changes | `08015E1C` (modes 0, 1, 2), `080235C8` | E value, *likely* meaning |
 | `6C`, `6D` | `4F`, `50` | W | 16 | Display gain for a stopped record, CH1 and CH2: `0x400` = ×1, `0x800` after 1 V → 500 mV | `08041544`, `08023090` | E |
-| `6E`, `6F` | `51`, `52` | W | 16 | Display shift for a stopped record, counts (0 while running) | `08023090` | E value, *likely* meaning |
-| `70`, `71` | `53`, `54` | W | 16 | Second shift value from the same code (0 while running; `0x32` seen for CH2) | `08023090` | E value, meaning open |
-| `2E` | `22` | W | 16 | Bandwidth limit, inverted bit per channel. **Not written on the HDS25S** (model check `08016AC4`) | `0802E27C` | S |
+| `6E`, `6F` | `51`, `52` | W | 16 | Display shift for a stopped record: the position now, counts (0 while running). Drawn = (sample + `70`) x gain / 0x400 + `6E` | `08023090`; checked 2026-12-02 | E |
+| `70`, `71` | `53`, `54` | W | 16 | Shift before the gain: minus the position at the stop (0 while running; `0x32` = CH2's -50 at boot) | `08023090`; checked 2026-12-02 | E |
+| `2E` | `22` | W | 16 | Bandwidth limit, inverted bit per channel. **Not written by stock on the HDS25S** (model check `08016AC4`); Hardware-OpenHDS writes it (`CHAN<n>:BWL`, bit 0 checked on the scope) | `0802E27C` | S, scope |
 
 ### Trigger
 
@@ -193,7 +194,7 @@ With both channels on, 250 MS/s is not used: 1 us/div gives `14` = 1, `1E` = 5, 
 | `2F` | `23` | W | 16 | Trigger coupling: 0 DC, 1 AC | `08041C48`; `:TRIGger:COUPling` | E |
 | `33`, `34` | `2B`, `2D` | W | 16 | CH1 trigger level, upper and lower threshold, in counts: upper = level / (V/div) × 25 + position, lower = upper − 12 (hysteresis). 480 mV at 1 V/div: `000C`, `0000` | `08021278` | E |
 | `35`, `36` | `2C`, `2E` | W | 16 | Same for CH2 | `08021278` | E |
-| `30` | `1B` | W | 16 | One-shot request: 1 with source CH1, 2 with CH2; not written when stopped. Meaning open (*likely* an automatic trigger-level function) | `08015A68` | S |
+| `30` | `1B` | W | 16 | **Force trigger**: 1 with source CH1, 2 with CH2; not written when stopped. A Single capture waiting for a trigger that never comes completes at once (`TRIG:STAT?` WAIT -> STOP; without the write it stays WAIT). In Normal the frame is drawn (a screenshot showed the new waveform; `TRIG:STAT?` stays WAIT). Not an automatic level: the trigger point stayed at the set level. Reads back `FFFF`. Stock writes it from the trigger soft key's second mode (`08041D38`, a key next to "Trig") and in Auto Setup before measuring (`0800E468`); its status bar marks "Trig" for 10 passes after (`08045EBE`). Checked 2026-12-02 over `:DEBug:FPGA` | `08015A68` | E |
 | `3C` | `1A` | R | 16 | Triggered flag: nonzero = a trigger was seen. Polled every loop pass while running; gives "TRIG" against "AUTo"/"READy" | `080215DC` | E |
 | `3E` | `14` | R | 16 | 1 = acquisition stopped (after `2D` = 1, and *likely* after a single capture). Polled every loop pass | `08040482` | E read, *likely* single |
 | `3F` | `46` | R | 16 | Roll mode: write position, scaled by the timebase into screen columns | `0803FC64` | E read |
@@ -286,6 +287,11 @@ PWIDth ` 1.0000e+08`.
 | `75` | `58` | W | 16 | Reference display mask, bits 0-3 (0 at boot: no `R%d.bin` files on this unit) | `080330D0` | E |
 | `76` | `78` | W | 16 | Setting +0xA4 (0 at boot, 1 after autoset). Meaning open | `0801E546` | E value |
 
+Tried on the scope (2026-12-02, `:DEBug:FPGA`): slot 0 loaded as stock does (`72` = 0, `73` = 1, 301 words of a sine to `74`,
+`73` = 0), then `75` at 1, 15 and 255, `77` at 0 and `0x400`, `03` at 7: no trace on the panel or in the read-back, and `75`
+reads back `FFFF`. Something else enables them (unknown); our reference waveforms are drawn by the MCU
+([internals.md](../internals.md#reference-waveforms)).
+
 ### Signal generator
 
 | Reg | T | Dir | Width | Meaning and encoding | Set by / evidence | Conf. |
@@ -317,7 +323,7 @@ clears it; **PB9 also goes high on Stop and low on Run**: it is the Play/Pause k
 | `FE`/`FF` | `C1` | 32-bit `(device << 24) + (address << 16) + data`, 2 ms before and after: a serial bridge (*likely* to an ADC with registers, on other models). About 60 call sites (`0803C0B0`, self-calibration); none ran in emulation | S |
 | `F9`/`FA`, `FA`/`FB` | `C2`, `C3` | 32-bit writes of 3 flag bits (`0803C4B4`, written twice 10 ms apart) and of one value (`08015ECC`). Same model-dependent code | S |
 | `0A`, `0B`, `19`, `64`, `67` | `C4`, `C5`, `18`, `65`, `66` | In the table, no code found that uses them | S |
-| `F8`, `30`, `76`, `8C`-`8E`, `70`/`71`, `E8`/`F1`/`F2`/`F3`, `DA`-`DD` | | Written or read as listed above; meaning open | |
+| `F8`, `76`, `8C`-`8E`, `E8`/`F1`/`F2`/`F3`, `DA`-`DD` | | Written or read as listed above; meaning open | |
 
 ## Sequences
 
@@ -470,7 +476,9 @@ One function writes all three: `54` at `0801E62C`, `5B` at `0801F878`, `56` at `
    `54` = `5B` = `FFFF` (record +0x470/+0x488, erased).
 3. **Amplitude DAC before flatness**: D = y_i if i is even (below x_0, or exactly at a range's first point), else
    D = (A − x_{i−1})·(y_i − y_{i−1}) / (x_i − x_{i−1}) + y_{i−1}. This is linear within a range, and the range
-   switch gives the second point pair its own gain.
+   switch gives the second point pair its own gain. Below x_0 (20 mV here) stock holds y_0: 10 and 15 mVpp came out
+   as 20 mVpp. Ours (`gen.c`) scales the `5B` of x_0 by A/x_0, as range 0's line meets 0 within 6 codes: 10, 12, 15 and
+   19 mVpp measured 9.8, 11.9, 14.8 and 18.7 mVpp (2026-12-02, CH2 at 10 mV/div).
 4. **Flatness** (record +0x7E = 1, as here): c = f32 correction in 0.01 %, from the frequency f in µHz. Between
    the band edges e = 1, 5, 10, 15, 20, 25, 30 MHz the record words are w = +0x1EE, +0x1F0, +0x1F2, +0x1F4,
    +0x1F6, +0x1F8, +0x1EC (0, 72, 281, 602, 1019, 1531, 2210 here). Below 1 MHz c = 0. Above 30 MHz
@@ -605,7 +613,7 @@ reads the UI shows "Vpp=0.000mV", so the measurement paths ran only as far as th
 | `22`/`23`, `24` units | Shift them by hand on a stopped edge and watch the trace move |
 | ~~`14` = 2: interleaved single channel?~~ **Yes** (125 MHz line, -44 dB, in the 250 MS/s deep record, 2026-11-30). Sensitivity of `B3`, `5A` and `D0`, which half is odd or even in the record | Tools-Bench `ilvcheck.py` with `:DEBug:ILV` steps |
 | `59`/`5A`: gain or balance? `AE`/`7F`: relay drive? | Scope the front end, or step `59` while reading a DC level |
-| `D0`/`D1`, `F8`, `30`, `76`, `8C`-`8E`, `E8`/`F1`/`F2`/`F3`, `70`/`71` | SWD log during the matching menu action (trigger 50%, autoset, generator modulation if any) |
+| `D0`/`D1`, `F8`, `76`, `8C`-`8E`, `E8`/`F1`/`F2`/`F3` | SWD log during the matching menu action (trigger 50%, autoset, generator modulation if any) |
 | `FC` target (LCD driver?) | Skip the list in our firmware and look at the picture; or trace the FPGA balls with the DS300 map |
 | Generator square: why a fixed `80`-`82`, and the exact `85`/`88` formula (1 kHz gave 1000.2 Hz) | 4000X on Gen Out against the register values; `0801FB20` has the arithmetic |
 | Measurement register scaling (`E0`-`F7`, `68`-`6B`) | Read them over SWD through stock's own variables with a known signal, or from our firmware |

@@ -178,7 +178,7 @@ static bool enabled(uint16_t id) {
     (void)id;
     return true;
 }
-static const ui_menu_ops_t ops = {get, set, 0, enabled};
+static const ui_menu_ops_t ops = {get, set, 0, enabled, NULL};
 
 static void defaults(void) {
     store[UI_CH1_ON] = 1;
@@ -216,7 +216,7 @@ static void mock_view(void) {
     v->readouts = true;
     v->meas_ch = 1;
     static const char *const names[] = {"Freq", "Pk-pk", "Max", "Min"};
-    static const char *const values[] = {"250.0Hz", "3.600V", "1.800V", "-1.800V"};
+    static const char *const values[] = {"250.0 Hz", "3.600 V", "1.800 V", "-1.800 V"};
     for (int i = 0; i < 4; i++) {
         v->meas_name[i] = names[i];
         strcpy(v->meas_value[i], values[i]);
@@ -233,6 +233,15 @@ static void mock_view(void) {
 }
 
 static void scope_screen(void) { ui_scope_draw(&view, NULL); }
+
+// Two made-up references: R1 a sine of 2 div around +1 div, R3 a square of 1 div around -2.4 div
+static bool ref_points(unsigned n, unsigned off, int8_t *buf, unsigned len) {
+    for (unsigned i = 0; i < len; i++) {
+        float c = (float)((off + i) / 2U);
+        buf[i] = n == 0 ? (int8_t)(25.0f + 25.0f * sinf(c * 6.2832f / 120.0f)) : (int8_t)(((off + i) / 2U) % 100U < 50U ? -48 : -72);
+    }
+    return true;
+}
 
 // Image 2's screen (src/ui/meter_screen.c) in a few states, as meter_ui.c fills the view
 static ui_meter_view_t mv;
@@ -458,8 +467,8 @@ static void meter_screens(const char *dir) {
     ui_meter_draw(&mv);
     save(dir, "meter-charging");
 
-    meter_view("AC Hz", "AC frequency", 1, "", "1.4998", "MHz", -1);  // command 05 enabled: F2 cycles V, mV, Hz
-    group("AC volts", "AC millivolts", "AC frequency", 2);
+    meter_view("AC Hz", "AC Freq", 1, "", "1.4998", "MHz", -1);  // command 05 enabled: F2 cycles V, mV, Hz
+    group("AC volts", "AC millivolts", "AC Freq", 2);
     mv.key_value[1] = "Hz";
     strcpy(mv.min, "1.4991 MHz");
     strcpy(mv.max, "1.5002 MHz");
@@ -623,14 +632,28 @@ int main(int argc, char **argv) {
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-analyze");
 
-    // CH2 off, stopped, generator on, the slowest timebase (widest status-bar text), from the emulator only
-    strcpy(view.timebase, "1000s");
-    strcpy(view.rate, "500mS/s");
+    ui_scope_ref_reader(ref_points);
+    view.refs = 0x05;  // R1 and R3
+    for (int n = 0; n < UI_SCOPE_REFS; n++) view.ref_gain[n] = 1.0f;
+    scope_screen();
+    save(argv[1], "scope-refs");
+    view.ref_gain[0] = 2.0f, view.ref_from[0] = 25, view.ref_to[0] = -25;  // R1 taken at 1 V/div, +1 div; now 500 mV, -1 div
+    scope_screen();
+    save(argv[1], "scope-refs-follow");
+    view.ref_gain[0] = 1.0f, view.ref_from[0] = view.ref_to[0] = 0;
+    ui_menu_open(&m, &ui_reference_menu, &ops);
+    store[UI_REF_SHOW1] = 2, store[UI_REF_SHOW1 + 2] = 1;  // R1 Follow, R3 Fixed
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-reference");
+    view.refs = 0;
+
+    // CH2 off, stopped, generator on, the slowest timebase
+    strcpy(view.timebase, "10s");
+    strcpy(view.rate, "50S/s");
     view.ch[1].on = false;
     view.running = false;
     view.state = "STOP";
     view.gen = true;
-    view.emu = true;
     view.sweep = "Single";
     strcpy(view.key_value[2], "Single");
     scope_screen();
@@ -762,6 +785,17 @@ int main(int argc, char **argv) {
     strcpy(view.toast, "Cursor T1+2: Left/Right");
     scope_screen();
     save(argv[1], "scope-cursors-both");
+    view.readouts = true;  // cursor 2 under the panel: its tag stays above it; CH2 at -3.8 div, its marker over the keys
+    view.toast[0] = 0;
+    view.cur_x[1] = 250;
+    int pos2 = view.ch[1].pos, ty = view.trig_y;
+    view.ch[1].pos = -95;
+    view.trig_y = -98;
+    scope_screen();
+    save(argv[1], "scope-cursors-panel");
+    view.ch[1].pos = pos2;
+    view.trig_y = ty;
+    view.cur_x[1] = 175;
     view.cur_axis = 1;  // F4 stepped to the voltage lines: V1 solid, the time lines dotted
     view.cur_sel = 0;
     view.cur_ch = 1;
@@ -871,15 +905,39 @@ int main(int argc, char **argv) {
     save(argv[1], "scope-coupling-gnd");
     view.ch[0].coupling = "DC";
     view.ch[1].coupling = "DC";
-    strcpy(view.meas_value[0], "~250.0Hz");  // the counter and the screen's period disagree: `~` before the frequency
+    strcpy(view.meas_value[0], "~250.0 Hz");  // the counter and the screen's period disagree: `~` before the frequency
     scope_screen();
     save(argv[1], "scope-freq-unsure");
-    view.meas_name[2] = "Ctr";  // the gate counter at 7 digits, and Duty (2026-12-01)
-    strcpy(view.meas_value[2], "25.00000MHz");
+    view.meas_name[2] = "Ctr";  // the gate counter at 5 digits, and Duty (2026-12-01)
+    strcpy(view.meas_value[2], "25.000 MHz");
     view.meas_name[3] = "Duty";
-    strcpy(view.meas_value[3], "37.5%");
+    strcpy(view.meas_value[3], "37.5 %");
     scope_screen();
     save(argv[1], "scope-counter-duty");
+    {  // the widest values, a space before each unit (2026-12-02)
+        static const char *const mn[] = {"Freq", "Pk-pk", "Ctr", "Rise", "Mean", "Duty"};
+        static const char *const mv6[] = {"~999.9 kHz", ">20.00 V", "25.000 MHz", "12.34 ns", "-1.234 mV", "37.5 %"};
+        for (int i = 0; i < 6; i++) {
+            view.meas_name[i] = mn[i];
+            strcpy(view.meas_value[i], mv6[i]);
+        }
+        view.nmeas = 6;
+        scope_screen();
+        save(argv[1], "scope-meas-widest");
+        static const char *const n4[] = {"Freq", "Pk-pk", "Max", "Min"};  // Source Both: CH1 and CH2 panels
+        static const char *const v1[] = {"250.0 Hz", "3.600 V", "1.800 V", "-1.800 V"};
+        static const char *const v2[] = {"1.0000 kHz", "3.360 V", "3.360 V", "0.000 V"};
+        for (int i = 0; i < 4; i++) {
+            view.meas_name[i] = n4[i];
+            strcpy(view.meas_value[i], v1[i]);
+            strcpy(view.meas_value2[i], v2[i]);
+        }
+        view.nmeas = 4;
+        view.meas_both = true;
+        scope_screen();
+        save(argv[1], "scope-meas-both");
+        view.meas_both = false;
+    }
     view.meas_record = true;  // Measure > Span = Record on a stopped scope
     scope_screen();
     save(argv[1], "scope-span-record");

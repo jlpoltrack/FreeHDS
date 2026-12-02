@@ -194,7 +194,8 @@ add_executable(test_dflash_report test_dflash_report.c ../src/dflash_report.c ..
   ../src/settings_log.c ../src/crc32.c)
 add_executable(test_shots test_shots.c ../src/shots.c ../src/shots_scpi.c ../src/scrpng.c ../src/png_enc.c ../src/scpi.c ../src/dataflash.c ../src/dataflash_policy.c
   ../src/settings_log.c ../src/crc32.c)
-foreach(t dataflash dataflash_store dflash_etest dflash_report shots)
+add_executable(test_refs test_refs.c ../src/refs.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c)
+foreach(t dataflash dataflash_store dflash_etest dflash_report shots refs)
   target_include_directories(test_${t} PRIVATE ../src)
   target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
   target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
@@ -206,6 +207,7 @@ add_test(NAME dataflash_store_full COMMAND test_dataflash_store full)
 add_test(NAME dflash_etest COMMAND test_dflash_etest)
 add_test(NAME dflash_report COMMAND test_dflash_report)
 add_test(NAME shots COMMAND test_shots)
+add_test(NAME refs COMMAND test_refs)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 

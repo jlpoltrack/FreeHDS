@@ -104,6 +104,8 @@ static float flatness(const uint8_t *r, double f_uhz, int top_mhz) {
     return 0.0f;
 }
 
+long cal_gen_floor_mv(const uint8_t *r) { return (long)u16(r, 0x476); }
+
 void cal_gen(const uint8_t *r, long amp_mv, long off_mv, double freq_hz, unsigned load_ohm, bool on,
              struct cal_gen *g) {
     double d = load_ohm ? (double)load_ohm / (double)(load_ohm + 50U) : 1.0;  // 080182E4: 50-ohm source

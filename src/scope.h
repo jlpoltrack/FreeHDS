@@ -21,7 +21,7 @@ struct scope_info {
     enum scope_state state;
     uint16_t r3e, r3c;      // last reads of 0x3E (stopped) and 0x3C (triggered)
     int16_t max, min;       // regs 0x62, 0x63: CH1 maximum and minimum, counts
-    uint32_t polls, trig_polls;
+    uint32_t polls, trig_polls, forces;  // forces: scope_force_trigger calls
     uint32_t stops;  // captures that ended (Stop, a finished Single): a new stopped record each
     bool running;
     uint8_t timebase, range;  // index into scope.c's timebase list; CH1 range, 0 = 10 mV ... 9 = 10 V
@@ -39,6 +39,7 @@ struct scope_channel {
     uint16_t probe;  // 1, 10, 100 or 1000: software only, every voltage shown or replied is scaled by it
     uint8_t input;   // enum scope_input
     bool bwl;        // bandwidth limit (reg 2E; about 20 MHz, measured 2026-12-01)
+    uint8_t rec_range;  // the stored record's range: the one at the stop while stopped (V/div changes rescale the view)
 };
 
 struct scope_trigger {
@@ -76,6 +77,7 @@ struct scope_meas {
 
 void scope_init(void);       // after fpga_wait_ready and lcd_init: stock's boot order, then running in Auto
 void scope_poll(void);       // every main-loop pass: 0x3E/0x3C reads and D6-D9, F2/F3 writes as stock's loop
+bool scope_force_trigger(void);  // reg 30: a frame now without a trigger (Single then stops); false while stopped
 void scope_run(bool run);    // 0x2D; Run also rewrites the full acquisition setup, as stock does
 void scope_resume(bool run);  // back from the meter or generator: front ends, trigger, then run or stopped window
 bool scope_set_range(int r);         // CH1 range index 0 (10 mV) to 9 (10 V); false outside
@@ -129,14 +131,13 @@ bool scope_range_settable(int r);
 uint32_t scope_range_mv(int r);
 const char *scope_range_name(int r);  // "500mV", "1V": as stock's header writes V/div
 unsigned scope_timebase_count(void);
-uint64_t scope_timebase_ns(unsigned i);  // timebase.c's list, 5 ns ... 1000 s
+uint64_t scope_timebase_ns(unsigned i);  // timebase.c's list, 5 ns ... 10 s
 unsigned scope_timebase_applied(void);  // the timebase the FPGA runs (differs while stopped after a change)
-double scope_timebase_rate_hz(unsigned i);  // nominal Sa/s with the channels now on (0.5 at 1000 s)
+double scope_timebase_rate_hz(unsigned i);  // nominal Sa/s with the channels now on (50 at 10 s)
 const char *scope_timebase_name_of(unsigned i);
 void scope_info(struct scope_info *s);
 const char *scope_vdiv_name(void);
 const char *scope_timebase_name(void);
-bool scope_timebase_verified(void);  // false: values from the emulator only
 int scope_trigger_mv(void);  // at the probe tip, whole mV
 const char *scope_state_name(enum scope_state s);
 // The first 256 register writes scope.c made, (reg << 16) | value, in order, for reading over SWD
@@ -161,6 +162,9 @@ struct scope_window {
     uint32_t len;      // record length (0x1A)
     bool roll;         // roll mode (100 ms/div and slower): the record's order is not known yet
     int32_t shift;     // the 0x22 part of start
+    double trig;       // the trigger's record sample in the capture, as measured (not roll)
+    uint32_t pre, post;  // the capture's pre- and post-trigger counts (0x15, 0x17)
+    int16_t comp;      // and its fine trigger delay (0x24)
 };
 void scope_window(struct scope_window *w);  // of the acquisition the FPGA runs (the applied timebase)
 bool scope_redraw_needed(void);  // stopped or waiting for a trigger: the FPGA must resample (0x11 = 1)

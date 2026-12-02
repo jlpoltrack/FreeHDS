@@ -20,6 +20,7 @@
 #include "uart_scpi.h"
 #include "meter.h"
 #include "powermgr.h"
+#include "refs_app.h"
 #include "scope.h"
 #include "scope_ui.h"
 #include "scpi.h"
@@ -71,6 +72,8 @@ static void collect(struct settings *s) {
     s->meas_on = meas & ((1U << SETTINGS_MEAS_CORE) - 1U);
     s->meas_more = (uint8_t)(meas >> SETTINGS_MEAS_CORE);
     s->readouts = readouts;
+    s->meas_both = scope_ui_meas_both();
+    settings_set_refs(s, refs_app_state());
     s->brightness = (uint8_t)powermgr_brightness();
     s->dim = (uint8_t)powermgr_dim();
     s->autooff = (uint8_t)powermgr_autooff();
@@ -133,6 +136,8 @@ void settings_text(struct tw *w) {
     tw_kvi(w, "trigger_level_mv", t.level_mv);
     tw_kvu(w, "measure_panel_bits", s.meas_on | (unsigned)s.meas_more << SETTINGS_MEAS_CORE);
     tw_kvu(w, "measure_channel", s.meas_ch);
+    tw_kvu(w, "measure_both", s.meas_both);
+    tw_kvu(w, "references", settings_refs(&s));
     tw_kvu(w, "readouts", s.readouts);
     tw_kv(w, "generator_shape", shapes[s.gen_shape > 3 ? 0 : s.gen_shape]);
     tw_kvu(w, "generator_hz", (uint32_t)s.gen_freq_hz);
@@ -185,8 +190,10 @@ static void apply(const struct settings *s) {
     bool peak = (s->flags & SETTINGS_F_PEAK) != 0;
     if (peak != scope_peak()) scope_set_peak(peak);
     scope_info(&si);
-    if (s->timebase != si.timebase) scope_set_timebase(s->timebase);
-    if (s->hoff != scope_hoff_setting()) scope_hoff_restore(s->hoff);  // after the timebase: columns at that one
+    unsigned tb = s->timebase < scope_timebase_count() ? s->timebase : scope_timebase_count() - 1U;  // 20-1000 s: 10 s
+    int32_t hoff = tb == s->timebase ? s->hoff : 0;
+    if (tb != si.timebase) scope_set_timebase(tb);
+    if (hoff != scope_hoff_setting()) scope_hoff_restore(hoff);  // after the timebase: columns at that one
     scope_trigger(&t);
     if (s->trig_source != t.source) scope_set_source(s->trig_source);
     scope_trigger(&t);
@@ -198,6 +205,8 @@ static void apply(const struct settings *s) {
     if (uv != t.level_uv) scope_set_trigger_uv(uv);
     if (s->trig_sweep != t.sweep) scope_set_sweep((enum scope_sweep)s->trig_sweep);
     scope_ui_set_prefs((uint16_t)(s->meas_on | s->meas_more << SETTINGS_MEAS_CORE), s->meas_ch, s->readouts);
+    scope_ui_set_meas_both(s->meas_both != 0);
+    refs_app_restore(settings_refs(s));
 
     powermgr_set_brightness(s->brightness);
     powermgr_set_dim(s->dim);
@@ -209,7 +218,7 @@ static void apply(const struct settings *s) {
     beep_set(s->flags & SETTINGS_F_BEEP);
 
     // The meter comes back in its last function, but never in a current one: that puts a shunt across the
-    // leads, so DC V instead (AGENTS.md "Never select a current input path unasked"; owner, 2026-11-30).
+    // leads, so DC V instead (AGENTS.md "never select a current path unasked"; owner).
     enum meter_func f = (enum meter_func)s->meter_func;
     if (meter_is_current(f) || f >= METER_FUNC_COUNT) f = METER_DCV;  // or the removed thermocouple
     meter_set_resume(f);  // taken up when the meter screen is entered (defaults come only from the scope screen)

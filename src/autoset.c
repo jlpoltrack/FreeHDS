@@ -32,7 +32,7 @@ static const uint8_t search[] = {2, 0};
 
 struct sig {
     bool on, valid, clipped, has_hz;
-    double pp, maxabs, hi, lo, hz, scr_hz;
+    double pp, hi, lo, hz, scr_hz;
     int probe;
 };
 
@@ -52,8 +52,12 @@ static struct {
 
 static double dabs(double v) { return v < 0 ? -v : v; }
 
-int autoset_pick_range(double pp_v, double maxabs_v, int probe) {
-    double need = pp_v / AUTOSET_FILL_DIV, ext = maxabs_v / AUTOSET_EXTREME_DIV;
+int autoset_pick_range(double hi_v, double lo_v, double pos_div, int probe) {
+    double up = AUTOSET_EXTREME_DIV - pos_div, down = AUTOSET_EXTREME_DIV + pos_div;  // room above and below
+    if (up < 1) up = 1;  // a trace moved to the edge: at least a division, not the largest range
+    if (down < 1) down = 1;
+    double need = (hi_v - lo_v) / AUTOSET_FILL_DIV, top_v = hi_v > 0 ? hi_v / up : 0, bot_v = lo_v < 0 ? -lo_v / down : 0;
+    double ext = top_v > bot_v ? top_v : bot_v;
     if (ext > need) need = ext;
     int top = 0;
     for (int r = 0; r < (int)scope_range_count(); r++) {
@@ -95,7 +99,6 @@ static void read_sig(int ch, struct sig *s) {
     s->hi = hi;
     s->lo = lo;
     s->pp = hi - lo;
-    s->maxabs = dabs(hi) > dabs(lo) ? dabs(hi) : dabs(lo);
     s->clipped = f1 || f2;
     s->valid = m.max - m.min >= MIN_PP_COUNTS;
     log_printf("auto setup: CH%d raw max %d min %d, V/div %lu mV, %s", ch, m.max, m.min, (unsigned long)m.mv,
@@ -231,7 +234,7 @@ static int step_ranges(const struct sig sg[2]) {  // returns the number of V/div
             changed++;
         }
         if (!s->on || !s->valid) continue;
-        int want = autoset_pick_range(s->pp, s->maxabs, s->probe);
+        int want = autoset_pick_range(s->hi, s->lo, c.pos / 25.0, s->probe);
         if (s->clipped && want <= c.range) want = c.range + 1;  // the extremes are only lower bounds
         if (want > c.range && !scope_range_settable(want)) continue;
         if (want != c.range && scope_range_settable(want)) {
@@ -309,6 +312,7 @@ bool autoset_poll(uint32_t now, char *toast, size_t n) {
     if (!lead) {
         st.active = false;
         restore();
+        scope_set_trigger_uv(0);  // an old level could miss the next signal (owner, 2026-12-02)
         cat(toast, n, "Auto Setup: no signal", 0, 0);
         log_printf("auto setup: no signal");
         return true;

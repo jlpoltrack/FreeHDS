@@ -10,6 +10,7 @@
 #include "widgets.h"
 
 #define UI_SCOPE_MEAS 8           // measurement rows at most
+#define UI_SCOPE_MEAS_BOTH 4      // rows per panel with both channels' panels side by side
 #define UI_SCOPE_LABELS 24        // decode labels on the screen at most
 #define UI_DECODE_Y (UI_SCOPE_KEYS_Y - 14)  // the decode strip: just above the soft keys, over the grid
 #define UI_SCOPE_KEYS_H 15        // one-line soft keys, over the grid's lowest rows
@@ -51,13 +52,15 @@ typedef struct {
     bool usb, gen;
     ui_scope_ch_t ch[2];
     const char *sweep;  // footer: "Auto", "Normal", "Single"
-    bool emu, cal_fb;   // footer tags: timebase values from the emulator only; calibration fallback
+    bool cal_fb;        // footer tag: calibration fallback
     bool readouts;      // measurement panel shown
     uint8_t meas_ch;
     bool meas_record;  // the panel measures the stopped record (Measure > Span), not the screen
     uint8_t nmeas;
     const char *meas_name[UI_SCOPE_MEAS];
     char meas_value[UI_SCOPE_MEAS][14];
+    bool meas_both;    // two panels: meas_value is CH1's, meas_value2 CH2's, nmeas at most UI_SCOPE_MEAS_BOTH
+    char meas_value2[UI_SCOPE_MEAS_BOTH][14];
     const char *key_title[4];  // soft keys F1-F4 while no menu is open
     char key_value[4][12];
     uint8_t key_colour[4];
@@ -82,10 +85,19 @@ typedef struct {
     int16_t cur_y[2];        // voltage cursors, counts above the centre, -100..100
     float cur_s_per_col;     // seconds per column: timebase / 25
     float cur_v_per_count;   // volts per count of CUR_CH at the probe tip
+    uint8_t refs;            // bit n: reference Rn+1 drawn (its points from the reader set by ui_scope_ref_reader)
+    float ref_gain[4];       // a reference's counts c are drawn at ref_to + (c - ref_from) * ref_gain (Follow scale)
+    int16_t ref_from[4], ref_to[4];
+    uint32_t ref_sig;        // changes when a reference's points do: the view then differs
 } ui_scope_view_t;
 
 #define UI_CURSOR_COLS 300  // time cursors' last column (x = UI_GRID_X + column), 25 per division
 #define UI_CURSOR_MAX 100   // voltage cursors: +-4 div
+
+#define UI_SCOPE_REFS 4
+#define UI_REF_POINTS 600  // a reference: 300 columns of (max, min) counts above the centre, as the FPGA's readout
+// Where the drawing reads a reference's points (refs.h refs_read): N 0-3, points OFF..; false stops that one
+void ui_scope_ref_reader(bool (*read)(unsigned n, unsigned off, int8_t *buf, unsigned len));
 
 // The whole frame from V; MENU (may be NULL) drawn over the grid, with its card keys over the footer
 void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu);

@@ -273,6 +273,19 @@ static void test_numedit(void) {
     CHECK(e.cursor == 2);  // max 400: the thousands digit can't change anything
     ui_numedit_begin(&e, -2147483647 - 1, -2147483647 - 1, 2147483647, 0, 9, 0);
     CHECK(e.cursor == 8);
+
+    // A quantum (the trigger level's count, 40 mV at 1 V/div): steps of at least 40, never below the 10 mV digit
+    ui_numedit_begin(&e, 480, -40000000, 40000000, 3, 8, "V");
+    ui_numedit_quantum(&e, 40);
+    CHECK(e.cursor == 1);
+    CHECK(ui_numedit_key(&e, KEY_UP) == UI_EDIT_CHANGED && e.value == 520);
+    CHECK(ui_numedit_key(&e, KEY_RIGHT) == UI_EDIT_NONE && e.cursor == 1);
+    ui_numedit_key(&e, KEY_LEFT);
+    CHECK(ui_numedit_key(&e, KEY_DOWN) == UI_EDIT_CHANGED && e.value == 420);
+    ui_numedit_begin(&e, 8, -40000000, 40000000, 3, 8, "V");  // 8 mV: the cursor starts on the 1 mV digit
+    ui_numedit_quantum(&e, 400);
+    CHECK(e.cursor == 2);
+    CHECK(ui_numedit_key(&e, KEY_UP) == UI_EDIT_CHANGED && e.value == 408);
 }
 
 // Meter screen helpers: unit glyphs and the bar graph's share of the range
@@ -411,6 +424,39 @@ static void test_gen_screen(void) {
 }
 
 // Cursors: lines in the cursor colour over the grid, solid when selected, dotted otherwise; none when off
+// A reference of 20 counts in every column but 100-109, which the readout clipped at the save (127)
+static bool flat_ref(unsigned n, unsigned off, int8_t *buf, unsigned len) {
+    (void)n;
+    for (unsigned i = 0; i < len; i++) buf[i] = (int8_t)((off + i) / 2U - 100U < 10U ? 127 : 20);
+    return true;
+}
+
+static void test_scope_refs(void) {
+    static ui_scope_view_t v;
+    memset(&v, 0, sizeof v);
+    v.state = "AUTO";
+    v.ch[0] = (ui_scope_ch_t){true, "1V", "DC", "1X", 0};
+    v.trig_ch = 1;
+    ui_scope_ref_reader(flat_ref);
+    v.refs = 0x02;  // R2
+    for (int n = 0; n < UI_SCOPE_REFS; n++) v.ref_gain[n] = 1.0f;
+    ui_scope_draw(&v, NULL);
+    int x = UI_TRACE_X0 + 50, xc = UI_TRACE_X0 + 105;  // a plain column, a clipped one
+    CHECK(gfx_get(x, UI_SCOPE_CY - 20) == UI_VIOLET && gfx_get(x, UI_SCOPE_CY - 21) != UI_VIOLET);  // Fixed: where seen
+    CHECK(gfx_get(xc, UI_SCOPE_CY - 127) != UI_VIOLET);  // off the grid: clipped by the drawing
+    // Follow: taken at +0.4 div, now at half the V/div and -1 div: 20 counts -> -25 + (20 - 10) * 2 = -5
+    v.ref_gain[1] = 2.0f, v.ref_from[1] = 10, v.ref_to[1] = -25;
+    ui_scope_draw(&v, NULL);
+    CHECK(gfx_get(x, UI_SCOPE_CY + 5) == UI_VIOLET && gfx_get(x, UI_SCOPE_CY - 20) != UI_VIOLET);
+    int left = 0;  // the clipped columns are left out (nothing of them anywhere on the grid)
+    for (int y = UI_GRID_Y + 1; y < UI_GRID_Y + UI_GRID_H - 1; y++) left += gfx_get(xc, y) == UI_VIOLET;
+    CHECK(left == 0 && gfx_get(xc - 6, UI_SCOPE_CY + 5) == UI_VIOLET && gfx_get(xc + 6, UI_SCOPE_CY + 5) == UI_VIOLET);
+    v.ref_gain[1] = 0.5f, v.ref_from[1] = 0, v.ref_to[1] = 0;  // twice the V/div: half as high
+    ui_scope_draw(&v, NULL);
+    CHECK(gfx_get(x, UI_SCOPE_CY - 10) == UI_VIOLET && gfx_get(x, UI_SCOPE_CY - 20) != UI_VIOLET);
+    ui_scope_ref_reader(NULL);
+}
+
 static void test_scope_cursors(void) {
     static ui_scope_view_t v;
     memset(&v, 0, sizeof v);
@@ -482,7 +528,7 @@ static void set(uint16_t id, int32_t v) { store[id & 0xFF] = v; }
 static void act(uint16_t id) { actions += id == UI_SYS_DEFAULTS; }
 // As scope_ui.c: unknown ids (submenu rows have 0) are disabled, yet submenus must open
 static bool enabled(uint16_t id) { return id != UI_ACQ_MODE && id != 0; }  // Mode stands in for a disabled row
-static const ui_menu_ops_t ops = {get, set, act, enabled};
+static const ui_menu_ops_t ops = {get, set, act, enabled, NULL};
 
 static void test_menu(void) {
     ui_menu_t m;
@@ -552,9 +598,9 @@ static void test_menu(void) {
     ui_menu_key(&m, KEY_F4);
     CHECK(!ui_menu_is_open(&m));
 
-    // Generator, after Display (Settings is 10 pages); its page opens directly too
+    // Generator, after Display and Reference (Settings is 11 pages); its page opens directly too
     ui_menu_open(&m, &ui_settings_menu, &ops);
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 9; i++) {
         ui_menu_key(&m, KEY_DOWN);
     }
     ui_menu_key(&m, KEY_RIGHT);
@@ -677,7 +723,7 @@ static void test_grid(void) {
     CHECK(!e.grid && ui_numedit_key(&e, KEY_UP) == UI_EDIT_CHANGED && e.value == 1100);
 
     // Settings > Generator > Frequency: Up and Down step the grid, the shape's limit (5 MHz here) wins
-    static const ui_menu_ops_t cops = {get, set_clamped, act, enabled};
+    static const ui_menu_ops_t cops = {get, set_clamped, act, enabled, NULL};
     ui_menu_t m;
     ui_menu_open(&m, &ui_gen_menu, &cops);
     ui_menu_key(&m, KEY_DOWN);
@@ -787,12 +833,12 @@ static void test_menu_jump(void) {
     CHECK(ui_menu_key(&m, KEY_F3) == UI_MENU_REDRAW && m.depth == 2 && !strcmp(m.stack[1].page->title, "Decode"));
     ui_menu_key(&m, KEY_F4);
     CHECK(m.depth == 1 && ui_menu_key(&m, KEY_F4) == UI_MENU_CLOSED, "F4 leaves, as Back");
-    // Settings: ten pages in the owner's order, F1-F3 open Channel 1, Channel 2 and Trigger from the root
+    // Settings: the owner's order (Reference added after Display), F1-F3 open Channel 1, Channel 2 and Trigger from the root
     ui_menu_open(&m, &ui_settings_menu, &ops);
-    CHECK(!strcmp(ui_settings_menu.title, "Settings") && ui_settings_menu.count == 10);
-    static const char *const order[10] = {"Channel 1", "Channel 2", "Trigger", "Timebase", "Acquire",
-                                          "Measure",   "Decode",    "Display", "Generator", "System"};
-    for (int i = 0; i < 10; i++) CHECK(!strcmp(ui_settings_menu.items[i].name, order[i]));
+    CHECK(!strcmp(ui_settings_menu.title, "Settings") && ui_settings_menu.count == 11);
+    static const char *const order[11] = {"Channel 1", "Channel 2", "Trigger", "Timebase",  "Acquire", "Measure",
+                                          "Decode",    "Display",   "Reference", "Generator", "System"};
+    for (int i = 0; i < 11; i++) CHECK(!strcmp(ui_settings_menu.items[i].name, order[i]));
     ui_menu_keys(&m, k);
     CHECK(!strcmp(k[0].title, "Channel 1") && !strcmp(k[1].title, "Channel 2") && !strcmp(k[2].title, "Trigger"));
     CHECK(ui_menu_key(&m, KEY_F3) == UI_MENU_REDRAW && m.depth == 2 && !strcmp(m.stack[1].page->title, "Trigger"));
@@ -804,7 +850,7 @@ static void test_menu_jump(void) {
     CHECK(ui_menu_key(&m, KEY_F1) == UI_MENU_CHANGED && m.depth == 1);
     // Trigger page order (OpenOSC #201): Source first, Trigger 50% right after Level, the rest as before
     static const char *const trig[6] = {"Source", "Edge", "Level", "Trigger 50%", "Sweep", "Coupling"};
-    CHECK(ui_trigger_menu.count == 6);
+    CHECK(ui_trigger_menu.count == 7);
     for (int i = 0; i < 6; i++) CHECK(!strcmp(ui_trigger_menu.items[i].name, trig[i]), "trigger row %d", i);
     CHECK(ui_trigger_menu.items[3].kind == UI_ITEM_ACTION && ui_trigger_menu.items[3].id == UI_AN_LEVEL50);
 }
@@ -858,6 +904,7 @@ int main(void) {
     test_meter_screen();
     test_gen_screen();
     test_scope_cursors();
+    test_scope_refs();
     test_scope_softkeys();
     test_menu();
     test_menu_out_of_range();

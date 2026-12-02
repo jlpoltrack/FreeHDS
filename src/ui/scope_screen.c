@@ -13,6 +13,49 @@ static void ground_marker(int ch, int pos) {
     gfx_vline(9, y - 1, 3, c);
 }
 
+static bool (*ref_read)(unsigned n, unsigned off, int8_t *buf, unsigned len);
+void ui_scope_ref_reader(bool (*read)(unsigned n, unsigned off, int8_t *buf, unsigned len)) { ref_read = read; }
+
+// A reference's count as drawn: scaled about its position at the save (Follow), counts above the centre
+static int ref_y(const ui_scope_view_t *v, unsigned n, int c) {
+    float y = (float)v->ref_to[n] + (float)(c - v->ref_from[n]) * v->ref_gain[n];
+    return UI_SCOPE_CY - (int)(y < -1000.0f ? -1000.0f : y > 1000.0f ? 1000.0f : y + (y < 0 ? -0.5f : 0.5f));
+}
+
+// The shown references in violet, under everything but the FPGA's traces, each column joined to the one before;
+// "Rn" at the right end. Read a chunk at a time: the points are not kept in RAM. Scaled, a column that was off the
+// screen at the save (the readout clipped it) is left out.
+static void references(const ui_scope_view_t *v) {
+    gfx_rect_t was = gfx_clip_get();
+    gfx_clip(UI_GRID_X + 1, UI_GRID_Y + 1, UI_GRID_W - 2, UI_GRID_H - 2);
+    for (unsigned n = 0; n < UI_SCOPE_REFS && ref_read; n++) {
+        if (!(v->refs >> n & 1U)) continue;
+        int8_t b[60];
+        bool scaled = v->ref_gain[n] != 1.0f || v->ref_from[n] != v->ref_to[n], joined = false;
+        int col = 0, top = 0, bot = 0;
+        for (unsigned off = 0; off < UI_REF_POINTS && ref_read(n, off, b, sizeof b); off += sizeof b) {
+            for (unsigned j = 0; j < sizeof b; j += 2, col++) {
+                int hi = b[j] > b[j + 1] ? b[j] : b[j + 1], lo = b[j] + b[j + 1] - hi;
+                if (scaled && (hi >= 127 || lo <= -128)) {
+                    joined = false;
+                    continue;
+                }
+                int y0 = ref_y(v, n, hi), y1 = ref_y(v, n, lo), d0 = y0, d1 = y1;
+                if (joined && d0 > bot) d0 = bot;  // below the last column: reach up to it
+                if (joined && d1 < top) d1 = top;
+                gfx_vline(UI_TRACE_X0 + col, d0, d1 - d0 + 1, UI_VIOLET);
+                top = y0, bot = y1, joined = true;
+            }
+        }
+        if (col && joined) {
+            char tag[3] = {'R', (char)('1' + n), 0};
+            int y = clamp((top + bot) / 2 - 5, UI_GRID_Y + 2, UI_GRID_Y + UI_GRID_H - 12);
+            gfx_text(UI_GRID_X + UI_GRID_W - 15, y, tag, &font_small, UI_VIOLET);
+        }
+    }
+    gfx_clip_set(was);
+}
+
 // Trigger level marker in the right margin, in the source's colour, tip touching the grid
 static void level_marker(int ch, int counts) {
     int y = clamp(UI_SCOPE_CY - counts, UI_GRID_Y + 5, UI_GRID_Y + UI_GRID_H - 6);
@@ -22,6 +65,13 @@ static void level_marker(int ch, int counts) {
     gfx_vline(x + 1, y - 3, 7, c);
     gfx_fill(x + 2, y - 5, GFX_W - x - 2, 11, c);
     gfx_text(x + 2, y - 5, "T", &font_small, UI_BLACK);
+}
+
+static void markers(const ui_scope_view_t *v) {
+    for (int i = 1; i >= 0; i--) {  // CH1 drawn last, on top
+        if (v->ch[i].on) ground_marker(i + 1, v->ch[i].pos);
+    }
+    level_marker(v->trig_ch, v->trig_y);
 }
 
 // Trigger point: a small triangle on the grid's top edge, pointing down. Past the edge (the horizontal
@@ -134,9 +184,6 @@ static void footer(const ui_scope_view_t *v) {
     }
     int x = gfx_text(208, y + 6, "Sweep", &font_small, UI_MUTED) + 4;
     x = gfx_text(x, y + 4, v->sweep ? v->sweep : "", &font_medium, UI_TEXT) + 4;
-    if (v->emu) {
-        x = ui_tag(x, y + 4, 11, "EMU", &font_small, UI_ACCENT, UI_BLACK) + 2;
-    }
     if (v->cal_fb) {
         ui_tag(x, y + 4, 11, "CAL", &font_small, UI_RED, UI_WHITE);
     }
@@ -153,24 +200,30 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
         .battery_low = v->battery_low, .battery_charging = v->battery_charging, .usb = v->usb, .gen = v->gen,
     };
     ui_status_bar(&s);
+    if (v->refs) references(v);
 
-    for (int i = 1; i >= 0; i--) {  // CH1 drawn last, on top
-        if (v->ch[i].on) {
-            ground_marker(i + 1, v->ch[i].pos);
-        }
-    }
-    level_marker(v->trig_ch, v->trig_y);
+    markers(v);
     if (!v->trig_hidden) position_marker(v->trig_x);
     if (v->cursors) cursor_lines(v);
 
-    if (v->readouts && v->nmeas) {
+    int py = UI_GRID_Y + (v->cursors ? 18 : 7);  // with the cursors, below the time lines' tags (as the cursor box)
+    if (v->readouts && v->nmeas && v->meas_both) {  // CH1's panel left of CH2's
+        ui_meas_t m1[UI_SCOPE_MEAS_BOTH], m2[UI_SCOPE_MEAS_BOTH];
+        int n = v->nmeas > UI_SCOPE_MEAS_BOTH ? UI_SCOPE_MEAS_BOTH : v->nmeas;
+        for (int i = 0; i < n; i++) {
+            m1[i] = (ui_meas_t){v->meas_name[i], v->meas_value[i], ui_channel_colour(1)};
+            m2[i] = (ui_meas_t){v->meas_name[i], v->meas_value2[i], ui_channel_colour(2)};
+        }
+        ui_meas_panel(UI_GRID_X + UI_GRID_W - 216, py, 104, "CH1", m1, n);
+        ui_meas_panel(UI_GRID_X + UI_GRID_W - 108, py, 104, "CH2", m2, n);
+    } else if (v->readouts && v->nmeas) {
         ui_meas_t m[UI_SCOPE_MEAS];
         int n = v->nmeas > UI_SCOPE_MEAS ? UI_SCOPE_MEAS : v->nmeas;
         for (int i = 0; i < n; i++) {
             m[i] = (ui_meas_t){v->meas_name[i], v->meas_value[i], ui_channel_colour(v->meas_ch)};
         }
         const char *title = v->meas_record ? (v->meas_ch == 2 ? "CH2 Record" : "CH1 Record") : v->meas_ch == 2 ? "CH2" : "CH1";
-        ui_meas_panel(UI_GRID_X + UI_GRID_W - 108, UI_GRID_Y + 7, 104, title, m, n);
+        ui_meas_panel(UI_GRID_X + UI_GRID_W - 108, py, 104, title, m, n);
     }
     if (v->cursors) {
         cursor_box(v);
@@ -188,6 +241,7 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
                               v->key_title[i] != 0};
         }
         ui_softkeys(k, UI_SCOPE_KEYS_Y, UI_SCOPE_KEYS_H, v->key_sel - 1);
+        markers(v);  // again over the keys: at -3.5 to -4 div they sit in the keys' rows
     }
     if (v->toast[0]) {
         ui_toast_at(v->toast, UI_ACCENT, UI_SCOPE_KEYS_Y - 18 - 6);

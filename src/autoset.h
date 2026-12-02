@@ -14,7 +14,7 @@
 #define AUTOSET_TIMEOUT_MS 15000U
 #define AUTOSET_PERIODS 2.5       // periods the 12 divisions should show
 #define AUTOSET_FILL_DIV 6.4      // the signal's peak-peak at most this many divisions (of 8)
-#define AUTOSET_EXTREME_DIV 3.8   // its largest excursion from 0 V at most this many (of 4)
+#define AUTOSET_EXTREME_DIV 3.8   // its top and bottom, with the channel position, at most this many from the centre (of 4)
 
 void autoset_start(uint32_t now);
 void autoset_cancel(void);                // settings back as they were before
@@ -23,9 +23,9 @@ bool autoset_active(void);
 bool autoset_poll(uint32_t now, char *toast, size_t n);
 int autoset_progress(void);               // permille for the progress bar while active
 
-// The decisions, on their own (tests): the range index for a signal of PP_V peak-peak and MAXABS_V largest
-// excursion, in volts at the probe tip; the timebase index for a signal of HZ, keeping CUR if it is nearly as good
-int autoset_pick_range(double pp_v, double maxabs_v, int probe);
+// The decisions, on their own (tests): the range index for a signal from LO_V to HI_V (volts at the probe tip) on a
+// channel at POS_DIV divisions; the timebase index for a signal of HZ, keeping CUR if it is nearly as good
+int autoset_pick_range(double hi_v, double lo_v, double pos_div, int probe);
 unsigned autoset_pick_timebase(double hz, unsigned cur);
 
 #endif

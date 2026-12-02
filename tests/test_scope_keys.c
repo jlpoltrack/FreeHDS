@@ -67,7 +67,7 @@ static unsigned tb_index(void) {
     return si.timebase;
 }
 
-enum { TB_5NS = 0, TB_500US = 15, TB_1MS = 16, TB_500S = 33, TB_1000S = 34 };
+enum { TB_5NS = 0, TB_500US = 15, TB_1MS = 16, TB_10S = 28 };
 
 static void test_boot_and_trigger(void) {
     scope_init();  // 1 ms, CH1 only, 480 mV, Auto
@@ -172,9 +172,9 @@ static void test_scale(void) {
     scope_set_timebase(0);
     press(KEY_LEFT);
     CHECK(tb_index() == 0 && strstr(toast, "limit"), "first timebase holds (%s)", toast);
-    scope_set_timebase(TB_1000S);
+    scope_set_timebase(TB_10S);
     press(KEY_RIGHT);
-    CHECK(tb_index() == TB_1000S && strstr(toast, "limit"), "last timebase holds (%s)", toast);
+    CHECK(tb_index() == TB_10S && strstr(toast, "limit"), "last timebase holds (%s)", toast);
     scope_set_timebase(TB_1MS);
 
     // F1 again: CH2 when on (it boots at 100 mV)

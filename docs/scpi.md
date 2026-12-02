@@ -27,7 +27,7 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 | `*IDN?` | `OpenHDS,HDS25S,<serial>,0.7` (the firmware version, CHANGELOG.md; the loader's `*IDN?` ends in `loader V<version> slot <A\|B>`) |
 | `:TRIGger:COUPling DC\|AC`, `?` | Trigger coupling, as the menu |
 | `:ACQuire:TYPE NORMal\|PEAK`, `?` | Acquire > Mode: sample or peak detect (Rigol's name; reply `NORM` or `PEAK`; `src/menu_scpi.c`, as are the rows below) |
-| `:MEASure:SOURce CHANnel1\|CHANnel2`, `:MEASure:SPAN SCReen\|RECord`, `?` | Measure > Source and Span (Record: the panel measures the stopped record) |
+| `:MEASure:SOURce CHANnel1\|CHANnel2\|BOTH`, `:MEASure:SPAN SCReen\|RECord`, `?` | Measure > Source and Span (Record: the panel measures the stopped record; BOTH: CH1 and CH2 panels, first 4 items, the screen's values) |
 | `:MEASure:SHOW <item>[,<item>...]\|NONE`, `?` | Exactly these items in the panel: `COUNter`, `FREQuency`, `PERiod`, `VPP`, `VMAX`, `VMIN`, `VAVG`, `VRMS`, `RTIMe`, `FTIMe`, `PDUTy`; the query lists them in that order, or `NONE` |
 | `:MEASure:DISPlay ON\|OFF`, `:CURSor:DISPlay ON\|OFF`, `?` | The measurement panel and the cursors shown (`0`/`1`) |
 | `:DISPlay:GRID ON\|OFF`, `?` | Display > Grid: frame and grid dots |
@@ -72,11 +72,11 @@ ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... 
 | `MEAS:FCNT?`, `CHAN<n>:FCNT?`, `MEAS:FCNT:QUAL?` | the hardware counter alone (no screen fallback) of the trigger source or of channel n, in Hz; the quality as `CLEAN\|FILTERED\|UNVERIFIED\|UNCERTAIN,<agreeing reads>` (all reads agreed, a majority did, one read, no majority or the screen's period disagrees); no count: `NAN` and `-230` Since 2026-12-01 the gate counter answers first (any timebase, `CLEAN,1`); the period counter only when it has no count (below about 4 Hz). |
 | `SYST:PAR?`, `SYST:REM?`, `SYST:VERS?` | `0`, `0`, `1999.0`; `ON` for the first two is refused (`-221`) |
 | `RUN`, `STOP`, `SING`, `AUT` | mapped: run state, sweep Single (starts it), the AUTO key |
-| `TFOR` | refused `-241`: no force bit is known |
+| `TFOR`, `TRIG:FORC` | Force trigger: one frame now without a trigger (FPGA reg `30`); a waiting Single capture completes and stops. Refused `-221` while stopped |
 | `TRIG:STAT?` | `STOP`, `AUTO`, `TD` (triggered), `WAIT` |
 | `TRIG:SWE`, `TRIG:EDGE:SOUR\|SLOP\|LEV`, `TRIG:POS` | `AUTO\|NORM\|SING`, `CHAN1\|CHAN2`, `POS\|NEG`, volts at the tip, percent (50 - h/3) |
 | `TRIG:EDGE:NREJ` | reads `0`; `1` refused `-241` (stock has no noise reject) |
-| `TIM:SCAL`, `TIM:OFFS` | the nearest of our 35 steps; seconds = columns x s/div / 30 |
+| `TIM:SCAL`, `TIM:OFFS` | the nearest of our 29 steps (5 ns-10 s); seconds = columns x s/div / 25 (25 columns a division) |
 | `CHAN<n>:DISP\|SCAL\|OFFS\|PROB\|COUP` | on `1\|0`; V/div at the tip (nearest range); volts of the trace's rise (position / 25 x V/div); 1, 10, 100, 1000; `DC\|AC\|GND` (OpenOSC has DC and AC; GND is the front end's third code) |
 | `CHAN<n>:BWL ON\|OFF`, `?` | The bandwidth limit, about 20 MHz (FPGA reg `2E`); replies `1\|0`. OpenOSC accepts only OFF |
 | `ACQ:SRAT?`, `ACQ:MDEP?`, `ACQ:ROLL ON\|OFF\|FORCe` | the record's rate, 8000; roll as OpenOSC's auto roll: `ON` rolls from 100 ms/div (the menu's Auto), `OFF` never (Normal), `FORCe` (ours) the menu's Roll from 20 ms/div, which reads `1` |
@@ -92,12 +92,13 @@ ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... 
 Samples: our record is signed counts, 25 to a division; the app takes 80/3 codes a division from `yinc` (V/div = `yinc` x 80/3), so
 each count goes out as `round(count x 16/15) + 128`, `yinc` = V/div x 3/80, `yorg` = position x 16/15, `yref` 128: a byte is
 `(byte - yorg - yref) x yinc` volts, within half a code. The time axis is `xinc` = 1/rate, `xorig` = -(record sample of the trigger) x
-`xinc` with the trigger at sample `len/2 - 1 - h x step` (*likely*: from the horizontal-position analysis, not checked on the scope).
+`xinc` with the trigger's sample as measured on the scope at every timebase and position (within 1.5 samples;
+[internals.md](internals.md#timebases)). At 5-100 ns/div the first ~190 samples can predate the capture.
 A read stops a running acquisition and restarts it ([internals.md](internals.md#deep-read-and-decode-alignment)), so a
 running scope gives each query a fresh record and every frame costs a restart.
 
 What cannot work: records of 512K or 64K points (ours are 8000 or 4000), roll (read as off), peak decimation only from the
-8000-sample record in buckets of two or more samples, a force trigger, noise reject, AC coupling, the counter and quality readouts,
+8000-sample record in buckets of two or more samples, noise reject, AC coupling, the counter and quality readouts,
 the meter and generator pages, FFT and Bode, and the BLE link's two-channel frames over 7.8 KB (the unsent rest of a 192-byte refill
 would not fit; zeros stand in).
 
@@ -188,7 +189,7 @@ them.
 | `:DEBug:ILV <range>,<db3>,<d5a>`, `:DEBug:ILV? <range>` | The interleave trims of the 250 MS/s mode for CH1 range 0-9 (10 mV-10 V/div), applied at once and kept with the settings ([internals.md](internals.md#interleave-correction)): counts added to `B3` (the second ADC half's offset), steps added to `5A` (its gain trim, about 0.14 % a step). `-224` outside the limits (`ilv.h`) |
 | `:DEBug:ILV:D0 <n>`, `?` | Steps added to the ADC clock phase `D0` (+-8; the unit's own is the record's +0x12) |
 | `:DEBug:ILV:CLEar` | All trims to zero, Self calibration's zero trims included: stock's registers and an untouched record |
-| `:DEBug:WINDow?` | The screen's window as `scope.c` sets it (`1C`-`26` are write-only): `<start>,<22>,<1E>,<columns>,<length>,<roll>`, start being readout column 0's sample in the deep record |
+| `:DEBug:WINDow?` | The screen's window as `scope.c` sets it (`1C`-`26` are write-only): `<start>,<22>,<1E>,<columns>,<length>,<roll>,<pre>,<post>,<24>,<trigger x 10>` (the last four: the capture's `15`, `17`, fine delay and the trigger's record sample in tenths), start being readout column 0's sample in the deep record |
 | `:DEBug:FPGA? <reg>`, `:DEBug:FPGA <reg>,<value>` | Read any FPGA register (hex with `0x`, or decimal: a bare `41` is register 41 = `0x29`, not `0x41`; Tools-Bench `oscm.py fpga` takes hex and converts); writes are refused (`-224`) for the input relays and attenuator (`2A`, `7F`, `AE`), U15's power (`AA`), the generator output (`90`, `B8`), the panel driver (`FC`), the read-back (`A0`-`A5`), and a backlight (`AD`) above 1000 |
 
 The screenshot is made as it is sent: 40 blocks of 6 rows, each read back into the record buffer, mapped to the 16 colours, encoded
@@ -207,6 +208,22 @@ Binary replies go out as base64 over BLE.
 | `:SAVe:SHOT:DATA? <n>` | The shot's PNG file as it was stored, raw like `DISP:DATA? PNG`'s (ends at its IEND chunk), after its CRC-32 is checked against the slot's header. `-224` for an `n` outside the list, `-200` (reply `error`) when the file fails its CRC. Index `n` shifts when a save drops the oldest: the list's `seq` is the stable number |
 | `:SAVe:SHOT:CLEar` | Erases every slot, polled (about 5 s, no stall); `-200` while a save or a read is going |
 | `:SAVe:SHOT:STATus?` | `state=idle\|erasing\|saving\|clearing\|nochip,count,keep=20,slots=21,next,ready,seq,last=none\|ok\|failed,hold_ms` (the last frozen time), `prep_ms`, `max_poll_us` (the longest save step), `saves`, `fails` |
+
+## Reference waveforms
+
+`src/refs_app.c`: R1-R4 of Settings > Reference (user guide, [Reference waveforms](user-guide.md#reference-waveforms); storage:
+[internals.md](internals.md#reference-waveforms)). OpenOSC has none, so the names are ours, after Rigol's `:REFerence`. `<n>` is
+1-4 (1 when left out); `-221` for what the state doesn't allow, `-200` when the data flash refuses.
+
+| Command | Reply / effect |
+|---|---|
+| `:REFerence:SOURce CHANnel1\|CHANnel2` | The channel the menu's Save and `SAVE` without a channel take; query `CHAN1`/`CHAN2` (kept in the settings) |
+| `:REFerence<n>:SAVE [CHANnel1\|CHANnel2]` | Stores the channel's screen trace as it is now in R`<n>` and shows it; `-221` with the channel off or while the slot's spare sector is still being erased (within about 30 ms of the last save to it) |
+| `:REFerence<n>:FOLLow ON\|OFF\|1\|0` | Follow (drawn at its channel's V/div and position now) or Fixed (where it was seen); kept in the settings |
+| `:REFerence<n>:CLEar` | Empties it (and hides it) |
+| `:REFerence<n>:DISPlay ON\|OFF\|1\|0` | Shows or hides it (kept in the settings); `ON` on an empty one is `-221`. Query: `1` when shown and holding a trace |
+| `:REFerence<n>:DATA?` | The 600 points as a block, as `:DEBug:WAVe:SCReen<n>?`: 300 columns of (max, min) int8 counts above the screen's centre, 25 a division, the position included; `-221` when empty |
+| `:REFerence<n>:SETup?` | `CHAN1,<V/div at the tip>,<s/div>,<position, div>,<horizontal position, div>` as taken, e.g. `CHAN1,5.000e-01,2.000e-04,2.000e+00,0.000e+00`; `NONE` when empty |
 
 ## Over BLE (USART0)
 

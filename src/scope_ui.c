@@ -20,6 +20,8 @@
 #include "modes.h"
 #include "oscfmt.h"
 #include "powermgr.h"
+#include "refs.h"
+#include "refs_app.h"
 #include "scope.h"
 #include "scope_keys.h"
 #include "selfcal.h"
@@ -32,8 +34,8 @@
 #include "usb.h"
 #include "wav_calc.h"
 
-#define DRAW_MS 100U     // at most 10 frames a second
-#define CHECK_MS 20U     // look for changes this often (about scope_poll's rate)
+#define DRAW_MS 33U      // at most 30 frames a second (2026-12-02: the loop 4 % slower than at 10)
+#define CHECK_MS 10U     // look for changes this often
 #define MEAS_MS 500U     // measurement panel refresh
 #define TOAST_MS 1500U
 #define DECODE_MS 500U   // a decode capture this often while a protocol is chosen (each stops acquisition briefly)
@@ -53,6 +55,7 @@ static bool confirm;  // the message box asks Restore defaults: F1 does it, any 
 
 // Settings kept here: what the panel measures, and the screen (brightness, dim, auto-off: powermgr.c)
 static uint8_t meas_ch = 1;
+static bool meas_both;  // Source Both: CH1 and CH2 panels while CH2 is on (meas_ch stays for one panel)
 static uint16_t meas_on = 1U << 0 | 1U << 2 | 1U << 3 | 1U << 4;  // Freq, Pk-pk, Max, Min (bit = row in MEAS)
 static bool readouts = true;
 static bool grid = true;  // the FPGA's frame and grid dots
@@ -79,7 +82,15 @@ static const struct {
 };
 #define MEAS_N (sizeof MEAS / sizeof MEAS[0])
 _Static_assert(MEAS_N == SCOPE_UI_MEAS_ITEMS, "settings.c checks the panel's bits against SCOPE_UI_MEAS_ITEMS");
-static char meas_text[MEAS_N][14];
+static char meas_text[2][MEAS_N][14];  // [0]: the one panel's channel, or CH1 with Both; [1]: CH2 with Both
+
+bool scope_ui_meas_both(void) { return meas_both; }
+
+void scope_ui_set_meas_both(bool on) {
+    meas_both = on;
+    last_meas = 0;
+    force = true;
+}
 
 void scope_ui_prefs(uint16_t *on, uint8_t *ch, bool *shown_panel) {
     *on = meas_on;
@@ -125,6 +136,8 @@ static const char *level_text(char *buf, int64_t uv) { return ui_fmt_si_short(bu
 
 // ---- menu ops ----
 
+static uint8_t ref_slot;  // Reference > Slot: where Save and Clear go, 0-3
+
 static int ch_of(uint16_t id) { return id >= UI_CH2_ON && id <= UI_CH2_BWLIMIT ? 2 : 1; }
 
 static int32_t op_get(uint16_t id) {
@@ -145,6 +158,11 @@ static int32_t op_get(uint16_t id) {
     case UI_CH1_COUPLING: case UI_CH2_COUPLING: return c.input;  // ui_input_names: DC, AC, GND
     case UI_CH1_BWLIMIT: case UI_CH2_BWLIMIT: return c.bwl;
     case UI_DISP_GRID: return grid;
+    case UI_REF_SOURCE: return refs_app_source() - 1;
+    case UI_REF_SLOT: return ref_slot;
+    case UI_REF_SHOW1: case UI_REF_SHOW1 + 1: case UI_REF_SHOW1 + 2: case UI_REF_SHOW1 + 3:  // Off, Fixed, Follow
+        if (!((refs_app_mask() >> (id - UI_REF_SHOW1)) & 1U)) return 0;
+        return refs_app_follows(id - UI_REF_SHOW1) ? 2 : 1;
     case UI_TB_MODE: return scope_roll_mode();
     case UI_ACQ_MODE: return scope_peak();
     case UI_MEAS_SPAN: return span_record;
@@ -160,7 +178,7 @@ static int32_t op_get(uint16_t id) {
     case UI_TRIG_LEVEL: return t.level_mv;
     case UI_TRIG_SWEEP: return t.sweep;
     case UI_TRIG_COUPLING: return t.ac;  // ui_coupling_names: DC, AC
-    case UI_MEAS_SOURCE: return meas_ch - 1;
+    case UI_MEAS_SOURCE: return meas_both ? 2 : meas_ch - 1;  // CH1, CH2, Both
     case UI_DISP_READOUTS: return readouts;
     case UI_GEN_OUTPUT: return gen_is_on();
     case UI_GEN_SHAPE: return (int32_t)gen_shape_now();  // menu order: sine, square, ramp (pulse not yet)
@@ -198,6 +216,12 @@ static void op_set(uint16_t id, int32_t v) {
     case UI_CH1_COUPLING: case UI_CH2_COUPLING: scope_set_input(ch_of(id), (enum scope_input)v); break;
     case UI_CH1_BWLIMIT: case UI_CH2_BWLIMIT: scope_set_bwl(ch_of(id), v != 0); break;
     case UI_DISP_GRID: scope_ui_set_grid(v != 0); break;
+    case UI_REF_SOURCE: refs_app_set_source((int)v + 1); break;
+    case UI_REF_SLOT: ref_slot = (uint8_t)(v & 3); break;
+    case UI_REF_SHOW1: case UI_REF_SHOW1 + 1: case UI_REF_SHOW1 + 2: case UI_REF_SHOW1 + 3:
+        refs_app_show(id - UI_REF_SHOW1, v != 0);
+        if (v) refs_app_set_follow(id - UI_REF_SHOW1, v == 2);
+        break;
     case UI_TB_MODE: scope_set_roll((enum scope_roll)v); break;
     case UI_ACQ_MODE: scope_set_peak(v != 0); break;
     case UI_MEAS_SPAN: scope_ui_set_span_record(v != 0); break;
@@ -210,7 +234,11 @@ static void op_set(uint16_t id, int32_t v) {
     case UI_TRIG_LEVEL: scope_set_trigger_mv((int)v); break;
     case UI_TRIG_SWEEP: scope_set_sweep((enum scope_sweep)v); break;
     case UI_TRIG_COUPLING: scope_set_coupling(v != 0); break;
-    case UI_MEAS_SOURCE: meas_ch = (uint8_t)(v + 1); last_meas = 0; break;
+    case UI_MEAS_SOURCE:
+        meas_both = v == 2;
+        if (v < 2) meas_ch = (uint8_t)(v + 1);
+        last_meas = 0;
+        break;
     case UI_DISP_READOUTS: readouts = v != 0; break;
     case UI_GEN_OUTPUT: gen_output(v != 0); break;
     case UI_GEN_SHAPE:
@@ -236,6 +264,12 @@ void scope_ui_set_setting(uint16_t id, int32_t v) {
 
 static void auto_toggle(uint32_t now);
 
+static bool ch2_on(void) {
+    struct scope_channel c;
+    scope_channel(2, &c);
+    return c.on;
+}
+
 static void op_action(uint16_t id) {
     char buf[32];
     if (id == UI_AN_AUTOSET) {
@@ -256,18 +290,25 @@ static void op_action(uint16_t id) {
         if (id == UI_SYS_SELFCAL) selfcal_ui_ask();
         else if (id == UI_SYS_TRIMS) selfcal_ui_results();
         else selfcal_ui_reset_ask();
+    } else if (id == UI_TRIG_FORCE) {  // the menu stays open: Single's frame shows under it
+        toast(scope_force_trigger() ? "Forced" : "Run first", "", board_millis());
+    } else if (id == UI_REF_SAVE || id == UI_REF_CLEAR) {  // the menu stays open: the toast shows over it
+        bool save = id == UI_REF_SAVE;
+        if (save && refs_app_source() == 2 && !ch2_on()) {
+            toast("CH2 is off", "", board_millis());
+            return;
+        }
+        enum ref_result r = !res_record_may_read() ? REF_BUSY
+                            : save                 ? refs_app_save(ref_slot, refs_app_source())
+                                                   : refs_app_clear(ref_slot);
+        refs_app_text(buf, ref_slot, r, save);
+        toast(buf, "", board_millis());
     } else if (id == UI_SYS_DEFAULTS) {
         view.msg_title = "Restore defaults?";
         about_text = sysmenu_defaults_text;
         confirm = true;
         force = true;
     }
-}
-
-static bool ch2_on(void) {
-    struct scope_channel c;
-    scope_channel(2, &c);
-    return c.on;
 }
 
 static bool op_enabled(uint16_t id) {
@@ -286,6 +327,15 @@ static bool op_enabled(uint16_t id) {
     case UI_CH1_COUPLING: case UI_CH2_COUPLING: case UI_CH1_BWLIMIT: case UI_CH2_BWLIMIT: case UI_DISP_GRID:
     case UI_SYS_BEEP: case UI_TB_MODE: case UI_ACQ_MODE: case UI_MEAS_SPAN: return true;
     case UI_TB_POS: return !scope_hoff_rolling();  // stock ignores the offset while rolling
+    case UI_REF_SOURCE: return ch2_on() || refs_app_source() == 2;
+    case UI_REF_SLOT: case UI_REF_SAVE: return true;
+    case UI_TRIG_FORCE: {  // stock writes nothing while stopped
+        struct scope_info si;
+        scope_info(&si);
+        return si.running;
+    }
+    case UI_REF_CLEAR: return refs_valid(ref_slot);
+    case UI_REF_SHOW1: case UI_REF_SHOW1 + 1: case UI_REF_SHOW1 + 2: case UI_REF_SHOW1 + 3: return refs_valid(id - UI_REF_SHOW1);
     case UI_CH1_POS: case UI_CH2_POS: {  // stopped, the stored record wouldn't follow (6E/6F not decoded)
         struct scope_info si;
         scope_info(&si);
@@ -295,22 +345,39 @@ static bool op_enabled(uint16_t id) {
     }
 }
 
-static const ui_menu_ops_t ops = {op_get, op_set, op_action, op_enabled};
+// The trigger level moves in whole counts (25 a division): one at the probe tip, in mV
+static int32_t op_quantum(uint16_t id) {
+    if (id != UI_TRIG_LEVEL) return 0;
+    struct scope_trigger t;
+    struct scope_channel c;
+    scope_trigger(&t);
+    scope_channel(t.source, &c);
+    uint32_t q = (scope_range_mv(c.range) * c.probe + 12U) / 25U;
+    return q ? (int32_t)q : 1;
+}
+
+static const ui_menu_ops_t ops = {op_get, op_set, op_action, op_enabled, op_quantum};
 
 // ---- view ----
 
-// 7 significant digits with Hz, kHz or MHz: "1.000000kHz", "25.00000MHz"
+// 5 significant digits with Hz, kHz or MHz: "1.0000kHz", "25.000MHz" (the clock's accuracy, not the count's, limits it)
 static void counter_text(char *o, const struct scope_meas *m) {
+    static const char *const units[] = {"Hz", "kHz", "MHz"};
     double hz;
     if (!oscfmt_gate_hz(m, &hz)) {
         strcpy(o, "----");
         return;
     }
-    const char *unit = hz >= 1e6 ? "MHz" : hz >= 1e3 ? "kHz" : "Hz";
-    double x = hz >= 1e6 ? hz / 1e6 : hz >= 1e3 ? hz / 1e3 : hz;
-    uint8_t dec = x >= 100 ? 4 : x >= 10 ? 5 : 6;
-    double scale = dec == 4 ? 1e4 : dec == 5 ? 1e5 : 1e6;
-    strcat(ui_fmt_fixed(o, (int32_t)(x * scale + 0.5), dec), unit);
+    int u = hz >= 1e6 ? 2 : hz >= 1e3 ? 1 : 0;
+    double x = u == 2 ? hz / 1e6 : u == 1 ? hz / 1e3 : hz;
+    uint8_t dec = x >= 100 ? 2 : x >= 10 ? 3 : 4;
+    int32_t n = (int32_t)(x * (dec == 2 ? 1e2 : dec == 3 ? 1e3 : 1e4) + 0.5);
+    if (n >= 100000) {  // rounded up to the next decade: 9.99996 -> 10.000, 999.996 Hz -> 1.0000kHz
+        n = 10000;
+        if (dec > 2) dec--;
+        else if (u < 2) dec = 4, u++;
+    }
+    strcat(ui_fmt_fixed(o, n, dec), units[u]);
 }
 
 bool scope_ui_span_record(void) { return span_record; }
@@ -334,6 +401,7 @@ static bool record_now(void) {
     if (!res_record_may_read()) return rec.ok && rec.key == key;
     int n = deep_read(meas_ch, deep_buffer(), DEEP_LEN);
     rec.ok = n > 0;
+    c.range = c.rec_range;  // the record's V/div
     if (rec.ok) wav_measure(deep_buffer(), 0, (uint32_t)n, 1.0f, (float)sk_tip_mv(&c) / 1000.0f, c.pos, &rec.w);
     rec.key = key;
     return rec.ok;
@@ -348,32 +416,51 @@ static bool record_item(enum oscfmt_item item, double *v, char *flag) {
     return true;
 }
 
-static void measure_refresh(void) {
-    if (meas_ch == 2 && !ch2_on()) meas_ch = 1;
+// A space between the number and its unit, easier to read in the small font: "250.0Hz" -> "250.0 Hz"
+static void unit_space(char *o) {
+    char *p = o;
+    while (*p == '~' || *p == '<' || *p == '>' || *p == '-' || *p == '.' || (*p >= '0' && *p <= '9')) p++;
+    if (p == o || !*p) return;  // "----" stays
+    memmove(p + 1, p, strlen(p) + 1);
+    *p = ' ';
+}
+
+// Both panels: CH1 and CH2 while CH2 is on (else CH1 alone)
+static bool both_shown(void) { return meas_both && ch2_on(); }
+
+static void measure_channel(int ch, char text[MEAS_N][14], bool from_record) {
     struct scope_meas m;
-    scope_measure(meas_ch, &m);
-    bool from_record = rec.shown = record_now();
+    scope_measure(ch, &m);
     for (unsigned i = 0; i < MEAS_N; i++) {
         double v;
-        char flag, *o = meas_text[i];
+        char flag, *o = text[i];
         if (!(meas_on >> i & 1U)) continue;
-        if (MEAS[i].id == UI_MEAS_COUNTER) {  // the gate counter at 7 digits, or nothing
+        if (MEAS[i].id == UI_MEAS_COUNTER) {  // the gate counter at 5 digits, or nothing
             counter_text(o, &m);
-            continue;
-        }
-        if (MEAS[i].item == OSCFMT_DUTY) {
+        } else if (MEAS[i].item == OSCFMT_DUTY) {
             if (oscfmt_measure_value(OSCFMT_DUTY, &m, &v, &flag)) strcat(ui_fmt_fixed(o, (int32_t)(v * 10 + 0.5), 1), "%");
             else strcpy(o, "----");
-            continue;
-        }
-        if (!(from_record && record_item(MEAS[i].item, &v, &flag)) && !oscfmt_measure_value(MEAS[i].item, &m, &v, &flag)) {
+        } else if (!(from_record && record_item(MEAS[i].item, &v, &flag)) && !oscfmt_measure_value(MEAS[i].item, &m, &v, &flag)) {
             strcpy(o, "----");
-            continue;
+        } else {
+            if (flag) *o++ = flag;
+            else if ((MEAS[i].item == OSCFMT_FREQ || MEAS[i].item == OSCFMT_PERIOD) && oscfmt_freq_unsure(&m)) *o++ = '~';  // counter and screen disagree, or no majority
+            ui_fmt_si(o, (float)(MEAS[i].unit[0] == 's' ? v * 1e-12 : v), MEAS[i].unit);  // times come in picoseconds
         }
-        if (flag) *o++ = flag;
-        else if ((MEAS[i].item == OSCFMT_FREQ || MEAS[i].item == OSCFMT_PERIOD) && oscfmt_freq_unsure(&m)) *o++ = '~';  // counter and screen disagree, or no majority
-        ui_fmt_si(o, (float)(MEAS[i].unit[0] == 's' ? v * 1e-12 : v), MEAS[i].unit);  // times come in picoseconds
+        unit_space(text[i]);
     }
+}
+
+static void measure_refresh(void) {
+    if (meas_ch == 2 && !ch2_on()) meas_ch = 1;
+    if (both_shown()) {  // the screen's values: a record read per channel would hold the buffer twice as long
+        rec.shown = false;
+        measure_channel(1, meas_text[0], false);
+        measure_channel(2, meas_text[1], false);
+        return;
+    }
+    bool from_record = rec.shown = record_now();
+    measure_channel(meas_ch, meas_text[0], from_record);
 }
 
 static void copy(char *dst, size_t n, const char *src) {
@@ -486,15 +573,17 @@ static void fill(ui_scope_view_t *v) {
         v->ch[i].pos = c[i].pos;
     }
     v->sweep = ui_sweep_names[t.sweep];
-    v->emu = !scope_timebase_verified();
     v->cal_fb = (si.fallbacks & SCOPE_FB_RECORD) != 0;
     v->readouts = readouts;
-    v->meas_ch = meas_ch;
+    v->meas_both = both_shown();
+    v->meas_ch = v->meas_both ? 1 : meas_ch;
     v->meas_record = rec.shown;
-    for (unsigned i = 0; i < MEAS_N && v->nmeas < UI_SCOPE_MEAS; i++) {
+    unsigned max = v->meas_both ? UI_SCOPE_MEAS_BOTH : UI_SCOPE_MEAS;
+    for (unsigned i = 0; i < MEAS_N && v->nmeas < max; i++) {
         if (meas_on >> i & 1U) {
             v->meas_name[v->nmeas] = MEAS[i].name;
-            copy(v->meas_value[v->nmeas], sizeof v->meas_value[0], meas_text[i]);
+            copy(v->meas_value[v->nmeas], sizeof v->meas_value[0], meas_text[0][i]);
+            if (v->meas_both) copy(v->meas_value2[v->nmeas], sizeof v->meas_value2[0], meas_text[1][i]);
             v->nmeas++;
         }
     }
@@ -516,6 +605,9 @@ static void fill(ui_scope_view_t *v) {
     v->gen_mvpp = (int32_t)gen_amplitude_mv();
     v->gen_offset_mv = (int32_t)gen_offset_mv();
     fill_decode(v, si.running);
+    v->refs = refs_app_mask();
+    v->ref_sig = refs_signature();
+    for (unsigned n = 0; n < UI_SCOPE_REFS; n++) refs_app_scale(n, &v->ref_gain[n], &v->ref_from[n], &v->ref_to[n]);
     if (cu->on) {  // the applied timebase: a change while stopped shows only at Run
         int k = meas_ch == 2 && c[1].on ? 1 : 0;
         v->cursors = true;
@@ -563,6 +655,7 @@ void scope_ui_init(const char *version) {
     keys_ready = true;
     send_palette();
     gfx_init(lcd_frame());
+    ui_scope_ref_reader(refs_read);
     sysmenu_init(version);
     measure_refresh();
     last_meas = 0;

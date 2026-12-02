@@ -52,6 +52,9 @@ USB-C. Not yet confirmed with a USB meter (no current on C-to-C) or by finding t
 
 Test points labelled 4.27V, 3V3 and −0.5V are printed near these parts.
 
+The probe compensation terminal gives a 3.3 V, 1 kHz square (3.36 Vpp measured) from power-on, whatever the generator
+does: no MCU timer or GPIO makes it in stock, so *likely* an FPGA pin; firmware needs nothing for it (2026-12-02).
+
 ## Connecting to the MCU (SWD)
 
 The GD32F303 answers on **SWD only**; JTAG on the same header reads all zeroes. From the 8-pad header to the

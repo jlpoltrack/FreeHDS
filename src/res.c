@@ -1,7 +1,10 @@
 #include "res.h"
 
+#include "dataflash.h"
 #include "debug_scpi.h"
 #include "power_ui.h"
+#include "refs.h"
+#include "refs_app.h"
 #include "scrpng.h"
 #include "selfcal.h"
 #include "shots.h"
@@ -24,8 +27,13 @@ bool res_decode_may_run(void) { return !uart_scpi_replying() && !selfcal_active(
 
 bool res_record_may_read(void) { return !res_replying() && !selfcal_active() && !shots_busy() && !scrpng_active(); }
 
-// A frame would gap the bytes the bridge waits for during a USART0 reply; a save and a read-back hold the frame
-bool res_may_draw(void) { return !power_ui_shown() && !debug_screen_busy() && !uart_scpi_busy() && !shots_busy(); }
+// A frame would gap the bytes the bridge waits for during a USART0 reply; a save and a read-back hold the frame; a shown
+// reference is read from the data flash, which waits while an erase runs there
+bool res_may_draw(void) {
+    return !power_ui_shown() && !debug_screen_busy() && !uart_scpi_busy() && !shots_busy() && !(refs_app_mask() && df_busy());
+}
 
 // A flash write stalls the CPU (an erase up to 800 ms); Self calibration's temporary settings are never stored
-bool res_flash_may_write(void) { return !res_replying() && !power_ui_shown() && !selfcal_active() && !shots_active(); }
+bool res_flash_may_write(void) {
+    return !res_replying() && !power_ui_shown() && !selfcal_active() && !shots_active() && !refs_active();
+}

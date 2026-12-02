@@ -34,7 +34,7 @@ void log_printf(const char *fmt, ...) {
 
 static bool running = true, waiting, never_4e, never_3b;
 static unsigned restores, runs, stops;
-void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, 500000, 8000, false, -147}; }
+void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, 500000, 8000, false, -147, 3967, 4031, 4033, 0}; }
 bool scope_redraw_needed(void) { return !running || waiting; }
 void scope_deep_restore(void) { restores++; }
 void scope_info(struct scope_info *s) {

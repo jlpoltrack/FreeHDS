@@ -127,6 +127,7 @@ int main(int argc, char **argv) {
     fclose(f);
     CHECK(cal_check(rec) == 0, "cal_check %X, want 0", cal_check(rec));
     run_gen(gen_fixed, N(gen_fixed));
+    CHECK(cal_gen_floor_mv(rec) == 20, "generator floor %ld mV, want 20 (gen.c scales below it)", cal_gen_floor_mv(rec));
     run_td(td_fixed, N(td_fixed));
     run_trig(trig_fixed, N(trig_fixed));
     int fixed = checks - 1;

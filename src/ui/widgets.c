@@ -457,7 +457,25 @@ void ui_numedit_begin(ui_numedit_t *e, int32_t value, int32_t min, int32_t max, 
     e->digits = digits > 9 ? 9 : digits < 1 ? 1 : digits;
     e->unit = unit;
     e->grid = false;
+    e->quantum = 0;
     start_cursor(e);
+}
+
+// The lowest digit that still means something: 10^d <= quantum < 10^(d+1)
+static int low_digit(const ui_numedit_t *e) {
+    int d = 0;
+    while (d < 9 && e->quantum >= pow10[d + 1]) d++;
+    return d;
+}
+
+void ui_numedit_quantum(ui_numedit_t *e, int32_t q) {
+    e->quantum = q > 0 ? q : 0;
+    int d = low_digit(e), r = reach(e);
+    if (e->cursor < d) e->cursor = (uint8_t)(d > r ? r : d);
+}
+
+static int32_t step_of(const ui_numedit_t *e) {
+    return pow10[e->cursor] < e->quantum ? e->quantum : pow10[e->cursor];
 }
 
 static int32_t clamp(int64_t v, int32_t lo, int32_t hi) {
@@ -501,16 +519,16 @@ int ui_numedit_key(ui_numedit_t *e, int key) {
         }
         return UI_EDIT_NONE;
     case KEY_RIGHT:
-        if (e->cursor > 0) {
+        if (e->cursor > low_digit(e)) {
             e->cursor--;
             return UI_EDIT_CHANGED;
         }
         return UI_EDIT_NONE;
     case KEY_UP:
-        e->value = clamp((int64_t)e->value + pow10[e->cursor], e->min, e->max);
+        e->value = clamp((int64_t)e->value + step_of(e), e->min, e->max);
         break;
     case KEY_DOWN:
-        e->value = clamp((int64_t)e->value - pow10[e->cursor], e->min, e->max);
+        e->value = clamp((int64_t)e->value - step_of(e), e->min, e->max);
         break;
     case KEY_F2:
         if (e->min < 0) {

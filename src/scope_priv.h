@@ -16,7 +16,10 @@ struct chan {
     int32_t trig_ac_uv;  // level for AC trigger coupling, at the BNC: relative to the signal, not the position
     uint8_t input;       // enum scope_input: 0 (DC) by default
     bool bwl;
+    uint8_t rec_range;   // the range the stored record was taken at (set at a stop)
 };
+
+uint8_t scope_priv_rec_range(const struct chan *c);  // rec_range while stopped, range while running
 
 // Acquisition setup (fpga-registers.md, "Full acquisition setup"); 8K record
 struct acq {

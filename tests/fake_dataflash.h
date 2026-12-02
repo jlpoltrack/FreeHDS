@@ -36,7 +36,7 @@ static struct {
     long corrupt_prog;            // the Nth program (1-based) gets one bit flipped after it: a chip that lies; 0 none
     // what happened
     unsigned long steps, progs, erases;
-    unsigned violations, feeds, polls, stray, low_touched, shot_touched;
+    unsigned violations, feeds, polls, stray, low_touched, shot_touched, ref_touched;
     unsigned erase_count[FD_SIZE / DF_SECTOR];  // finished erases per sector
     bool cmd_seen[256];
     // the command in progress
@@ -65,6 +65,7 @@ static inline void fd_mark(uint32_t a) {
     fd_dirty[a / DF_SECTOR] = 1;
     if (a < DF_RAW_BASE) fd.low_touched++;
     else if (a >= DF_SHOT_BASE && a < DF_SHOT_END) fd.shot_touched++;
+    else if (a >= DF_REF_BASE && a < DF_REF_END) fd.ref_touched++;
     else if (a >= DF_TEST_END) fd.stray++;
 }
 
@@ -255,9 +256,11 @@ static inline bool fd_only_known_commands(void) {
     return true;
 }
 
-// Nothing outside the superblock, the ring, the one test sector and the screenshot slots was written, stock's volume included
-static inline bool fd_clean_shots(void) { return fd.violations == 0 && fd.stray == 0 && fd.low_touched == 0 && fd_only_known_commands(); }
-// The same, and the screenshot slots untouched (every test but the screenshots' own)
-static inline bool fd_clean(void) { return fd_clean_shots() && fd.shot_touched == 0; }
+// Nothing outside the superblock, the ring, the test sector, the screenshot slots and the references was written, stock's
+// volume included
+static inline bool fd_clean_any(void) { return fd.violations == 0 && fd.stray == 0 && fd.low_touched == 0 && fd_only_known_commands(); }
+static inline bool fd_clean_shots(void) { return fd_clean_any() && fd.ref_touched == 0; }  // the screenshots' own test
+static inline bool fd_clean_refs(void) { return fd_clean_any() && fd.shot_touched == 0; }  // the references' own test
+static inline bool fd_clean(void) { return fd_clean_any() && fd.shot_touched == 0 && fd.ref_touched == 0; }  // every other test
 
 #endif

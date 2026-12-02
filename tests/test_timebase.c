@@ -80,12 +80,6 @@ static const struct {
     {"2.0s", "250Sa/s", 0x7A11F, 1, 0x7CF, 20, 600, 1, -147, 0, true},
     {"5.0s", "100Sa/s", 0x1312D0, 1, 0x7CF, 20, 600, 1, -147, 0, true},
     {"10s", "50Sa/s", 0x2625A0, 1, 0x7CF, 20, 600, 1, -147, 0, true},
-    {"20s", "25Sa/s", 0x4C4B40, 1, 0x7CF, 20, 600, 1, -147, 0, true},
-    {"50s", "10Sa/s", 0xBEBC20, 1, 0x7CF, 20, 600, 1, -147, 0, true},
-    {"100s", "5Sa/s", 0x17D7840, 1, 0x7CF, 20, 600, 1, -147, 0, true},
-    {"200s", "2.5Sa/s", 0x2FAF080, 1, 0x7CF, 20, 600, 1, -147, 0, true},
-    {"500s", "1Sa/s", 0x7735940, 1, 0x7CF, 20, 600, 1, -147, 0, true},
-    {"1000s", "0.5Sa/s", 0xEE6B280, 1, 0x7CF, 20, 600, 1, -147, 0, true},
 };
 
 static char outbuf[64];
@@ -131,11 +125,10 @@ static void test_table(void) {
         timebase_fallback_shift(i, &r22, &r24);
         CHECK(r22 == want[i].r22 && r24 == want[i].r24, "%s fallback %d %04X", n, (int)r22, r24);
         CHECK(timebase_find(timebase_seconds(i)) == (int)i, "%s find", n);
-        CHECK(timebase_verified(i) == (i == 9 || i == 11 || i == TIMEBASE_BOOT), "%s verified", n);
     }
     CHECK(!strcmp(timebase_name(TIMEBASE_BOOT), "1.0ms"), "boot");
-    CHECK(timebase_find(3e-3) == -1 && timebase_find(0) == -1 && timebase_find(2e3) == -1, "no such step");
-    CHECK(timebase_find(2e-5) == 11 && timebase_find(1e3) == 34 && timebase_find(5e-9) == 0, "find");
+    CHECK(timebase_find(3e-3) == -1 && timebase_find(0) == -1 && timebase_find(2e3) == -1 && timebase_find(20) == -1, "no such step");
+    CHECK(timebase_find(2e-5) == 11 && timebase_find(10) == 28 && timebase_find(5e-9) == 0, "find");
 }
 
 // Two channels: no 250 MS/s; the window follows from 125 MS/s (stock at 1 us: 14 = 1, 1E = 5, 1C = CB1)

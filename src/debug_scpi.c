@@ -232,12 +232,14 @@ static int q_fpga(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// The screen's window into the record as scope.c sets it (1C-23 are write-only): start,shift,step,columns,len,roll
+// The screen's window into the record as scope.c sets it (1C-26 are write-only): start,shift,step,columns,len,roll,
+// then the capture's pre, post, fine delay 24 and the trigger's record sample in tenths
 static int q_window(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct scope_window w;
     scope_window(&w);
-    const long v[] = {w.start, w.shift, (long)w.step, (long)w.columns, (long)w.len, w.roll};
+    const long v[] = {w.start, w.shift, (long)w.step, (long)w.columns, (long)w.len, w.roll, (long)w.pre, (long)w.post,
+                      w.comp, (long)(w.trig * 10.0)};
     for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
         if (i) scpi_out_str(out, ",");
         scpi_out_int(out, v[i]);

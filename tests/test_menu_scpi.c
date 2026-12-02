@@ -50,6 +50,9 @@ int main(void) {
 
     q(":MEAS:SOUR CHAN2");
     CHECK(store[UI_MEAS_SOURCE] == 1 && !strcmp(q(":MEAS:SOUR?"), "CHAN2"));
+    q(":MEAS:SOUR BOTH");
+    CHECK(store[UI_MEAS_SOURCE] == 2 && !strcmp(q(":MEAS:SOUR?"), "BOTH"));
+    q(":MEAS:SOUR CHAN2");
     q(":MEAS:SPAN REC");
     CHECK(store[UI_MEAS_SPAN] == 1 && !strcmp(q(":MEAS:SPAN?"), "REC"));
     q(":MEAS:DISP OFF");

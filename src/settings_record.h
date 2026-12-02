@@ -18,7 +18,7 @@ struct settings {
     int16_t trig_mv;         // of the trigger source: counts (settings_level.h), or mV in older records
     uint16_t meas_on;        // scope_ui.c's panel items, bit = row, rows 0-8 (written so; 0.7 records may hold 9-10)
     uint8_t boot_mode;       // enum app_mode: the screen last shown
-    uint8_t timebase;        // timebase.c's index
+    uint8_t timebase;        // timebase.c's index; up to 34 (1000 s) from 0.10, loaded as the slowest now there
     uint8_t ch1_range, ch2_range;  // 0 = 10 mV ... 9 = 10 V per division
     uint8_t ch2_on, trig_source, trig_falling, trig_sweep;
     uint8_t meas_ch, readouts, brightness, dim;
@@ -26,7 +26,9 @@ struct settings {
     uint8_t gen_symmetry, dec_proto, dec_source, trig_ac;  // trig_ac: a spare byte, 0 (DC) before
     int32_t hoff;            // horizontal position in columns at `timebase`; the spare bytes' place, 0 before
     struct ilv_cal ilv;      // this unit's interleave trims: kept over Restore defaults; a 48-byte record reads as zero
-    uint8_t spare_tc[8];     // the thermocouple's settings until 2026-12-01 (removed): any content, written as zero
+    uint8_t meas_both;       // Measure > Source Both (2026-12-02); was a spare byte written as zero, so 0 is one panel
+    uint8_t spare_tc[4];     // the thermocouple's settings until 2026-12-01 (removed): any content, written as zero
+    uint8_t refs_more, refs, refs_check;  // the thermocouple's last three bytes until then: settings_refs() reads them
     uint8_t trend_span;      // the meter's trend span, meterfmt.h METER_SPAN_*; a 120-byte record gets the default
     uint8_t probe[2];        // CH1, CH2: 1 + index of 1X, 10X, 100X, 1000X; 0 (older records) is the default, 10X
     uint8_t input[2];        // CH1, CH2: enum scope_input; the spare bytes' place, 0 (DC) in older records
@@ -48,8 +50,14 @@ struct settings {
 #define SETTINGS_D_SPAN_RECORD 0x08U   // Measure > Span: Record
 #define SETTINGS_D_ALL 0x0BU
 #define SETTINGS_V1_LEN 48U   // the record before `ilv`: same VERSION, same first 48 bytes
+#define SETTINGS_TIMEBASES_STORED 35U  // indices a record may hold: 0.10's list ran to 1000 s/div
 #define SETTINGS_V1B_LEN 112U // the record before `tc`: the same first 112 bytes
 #define SETTINGS_V1C_LEN 120U // the record before `trend_span`: the same first 120 bytes
+
+// The references' state (refs_app.h's: bits 0-3 shown, 4-7 follow the scale, 8 source CH2) with a check byte, as old
+// records hold any content there: bytes that fail the check (all zero included) read as 0, none shown and CH1
+uint16_t settings_refs(const struct settings *s);
+void settings_set_refs(struct settings *s, uint16_t v);
 
 // The record is a run of blocks, each appended by a later build and never changed (AGENTS.md): a record of any
 // length gives the blocks it holds whole and the defaults for the rest, and a block that fails its check gives its

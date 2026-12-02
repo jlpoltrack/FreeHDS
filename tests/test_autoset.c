@@ -172,20 +172,24 @@ static void test_decisions(void) {
     scope_init();
     scope_set_probe(1, 1);
     scope_set_probe(2, 1);
-    CHECK(autoset_pick_range(2, 1, 1) == 5, "2 Vpp: 500 mV/div (4 div)");
-    CHECK(autoset_pick_range(3.3, 3.3, 1) == 6, "0-3.3 V: 1 V/div: its top fits the screen");
-    CHECK(autoset_pick_range(40, 20, 1) == 9, "40 Vpp: 10 V/div");
-    CHECK(autoset_pick_range(400, 200, 1) == 9, "more than the range: the largest");
-    CHECK(autoset_pick_range(0.05, 0.02, 1) == 0, "small: the lowest, 10 mV (50 mV over 5 div)");
-    CHECK(autoset_pick_range(0.3, 0.15, 1) == 2, "0.3 Vpp: 50 mV/div (6 div)");
-    CHECK(autoset_pick_range(1.0, 0.5, 1) == 4, "1 Vpp: 200 mV/div (5 div)");
-    CHECK(autoset_pick_range(1.4, 0.7, 1) == 5, "1.4 Vpp: past 6.4 div at 200 mV, so 500 mV");
-    CHECK(autoset_pick_range(0.4, 0.2, 10) == 0, "10X probe: 0.4 Vpp at the tip, 10 mV at the BNC shows 100 mV/div");
-    CHECK(autoset_pick_range(0.4, 0.2, 1000) == 0 && autoset_pick_range(50000, 25000, 1000) == 9,
+    CHECK(autoset_pick_range(1, -1, 0, 1) == 5, "2 Vpp: 500 mV/div (4 div)");
+    CHECK(autoset_pick_range(3.3, 0, 0, 1) == 6, "0-3.3 V: 1 V/div: its top fits the screen");
+    CHECK(autoset_pick_range(20, -20, 0, 1) == 9, "40 Vpp: 10 V/div");
+    CHECK(autoset_pick_range(200, -200, 0, 1) == 9, "more than the range: the largest");
+    CHECK(autoset_pick_range(0.025, -0.025, 0, 1) == 0, "small: the lowest, 10 mV (50 mV over 5 div)");
+    CHECK(autoset_pick_range(0.15, -0.15, 0, 1) == 2, "0.3 Vpp: 50 mV/div (6 div)");
+    CHECK(autoset_pick_range(0.5, -0.5, 0, 1) == 4, "1 Vpp: 200 mV/div (5 div)");
+    CHECK(autoset_pick_range(0.7, -0.7, 0, 1) == 5, "1.4 Vpp: past 6.4 div at 200 mV, so 500 mV");
+    CHECK(autoset_pick_range(0.2, -0.2, 0, 10) == 0, "10X probe: 0.4 Vpp at the tip, 10 mV at the BNC shows 100 mV/div");
+    CHECK(autoset_pick_range(0.2, -0.2, 0, 1000) == 0 && autoset_pick_range(25000, -25000, 0, 1000) == 9,
           "1000X: the lowest is 10 V/div at the tip; 50 kVpp wants 10 kV/div (6.4 div: 7.8 kV)");
-    CHECK(autoset_pick_range(0.4, 0.2, 100) == 0, "100X: the lowest is 1 V/div at the tip, whatever is smaller");
-    CHECK(autoset_pick_range(20, 10, 10) == 5, "10X probe: 2 V/div at the tip is 200 mV at the BNC, so 500 mV");
-    CHECK(autoset_pick_range(12, 12, 1) == 8, "0-12 V: 5 V/div, its top (2.4 div) fits");
+    CHECK(autoset_pick_range(0.2, -0.2, 0, 100) == 0, "100X: the lowest is 1 V/div at the tip, whatever is smaller");
+    CHECK(autoset_pick_range(10, -10, 0, 10) == 5, "10X probe: 2 V/div at the tip is 200 mV at the BNC, so 500 mV");
+    CHECK(autoset_pick_range(12, 0, 0, 1) == 8, "0-12 V: 5 V/div, its top (2.4 div) fits");
+    CHECK(autoset_pick_range(1, -1, -2, 1) == 6, "2 Vpp with the trace 2 div down: 1 V/div, its bottom at -3 div");
+    CHECK(autoset_pick_range(2, 0, -3, 1) == 5 && autoset_pick_range(2, 0, 0, 1) == 6,
+          "0-2 V 3 div down: 500 mV/div (-3 to +1 div); centred it needs 1 V/div");
+    CHECK(autoset_pick_range(1, -1, 3.5, 1) == 6, "a trace near the top: at least a division of room, not 10 V/div");
     CHECK(autoset_pick_timebase(1000, TB_1MS) == TB_200US, "1 kHz: 2.5 periods in 12 div = 208 us/div: 200 us");
     CHECK(autoset_pick_timebase(1e5, TB_1MS) == TB_2US, "100 kHz: 2 us");
     CHECK(autoset_pick_timebase(5, TB_1MS) == TB_50MS, "5 Hz: 50 ms");
@@ -264,13 +268,14 @@ static void test_clipped_and_slow(void) {
 
 static void test_no_signal(void) {
     fresh(1000, 0, 0, 0, 0, false);
-    int lv0 = scope_trigger_mv();
+    scope_set_trigger_mv(1200);
+    CHECK(scope_trigger_mv() != 0, "starts off 0 V: %d", scope_trigger_mv());
     CHECK(run(10000, -1), "finishes");
     CHECK(strstr(toast, "no signal") && range_of(1) == 6 && tb_of() == TB_1MS, "settings as they were (%s, %d, %u)", toast,
           range_of(1), tb_of());
     struct scope_trigger tr;
     scope_trigger(&tr);
-    CHECK(tr.sweep == SCOPE_SWEEP_AUTO && scope_trigger_mv() == lv0, "trigger as it was: %d", scope_trigger_mv());
+    CHECK(tr.sweep == SCOPE_SWEEP_AUTO && scope_trigger_mv() == 0, "level to 0 V, not the old one: %d", scope_trigger_mv());
 
     fresh(1000, 0.0005, 0, 0, 0, false);  // half a mV: under 3 counts even at 10 mV/div (1.25)
     CHECK(run(10000, -1) && strstr(toast, "no signal"), "a hair of noise: %s", toast);

@@ -28,6 +28,7 @@ struct cal_gen {
     long amp_mv, off_mv;  // open-circuit values after the load conversion
 };
 // amp_mv: Vpp at the load; load_ohm 0 = High-Z; on false gives 56 the 0 V code (stock's output-off value)
+long cal_gen_floor_mv(const uint8_t *rec);  // the amplitude table's first point: stock holds it below (20 mVpp here)
 void cal_gen(const uint8_t *rec, long amp_mv, long off_mv, double freq_hz, unsigned load_ohm, bool on,
              struct cal_gen *g);
 

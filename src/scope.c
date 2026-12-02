@@ -57,8 +57,8 @@ static const uint16_t fb_pos_ch1[RANGE_COUNT] = {0x3AAF, 0x3AA5, 0x3A79, 0x3A43,
 
 // Stock's saved settings on this unit: CH1 1 V DC, trigger 480 mV rising auto (AC level 0); CH2 off at 100 mV, -2 div
 // (the probes are ours: 10X)
-static struct chan ch1 = {6, 0, 480000, true, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false},
-                   ch2 = {3, -50, 0, false, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false};
+static struct chan ch1 = {6, 0, 480000, true, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 6},
+                   ch2 = {3, -50, 0, false, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 3};
 static struct {
     uint8_t source;
     bool falling;
@@ -113,6 +113,8 @@ static struct {  // stopped pan: the window over the stored record
 } pan;
 static int roll_reg = -1;  // last reg 0x26, -1 before the first setup
 static uint16_t layers;  // last reg 0x03
+static bool roll_restart;  // a V/div change while rolling: restart at roll_restart_at, as stock (080236B0)
+static uint32_t roll_restart_at;
 static struct scope_info info;
 
 #ifdef __arm__
@@ -371,6 +373,8 @@ static bool roll_now(void) {
 // What the stopped record was taken with, for the pan
 static void capture_note(void) {
     info.stops++;
+    ch1.rec_range = ch1.range;
+    ch2.rec_range = ch2.range;
     cap.valid = true;
     cap.one = !two();
     cap.tb = tb_applied;
@@ -401,7 +405,7 @@ static int32_t hclamp(int64_t h) {
     return h < lo ? lo : h > hi ? hi : (int32_t)h;
 }
 
-static int64_t ps_of(int32_t h, unsigned t) {  // saturating: 1000 s/div x 250,000 columns passes 2^63
+static int64_t ps_of(int32_t h, unsigned t) {  // saturating: a large H at slow timebases passes 2^63
     int64_t col = (int64_t)timebase_col_ps(t);
     if (h > INT64_MAX / col) return INT64_MAX;
     if (h < -(INT64_MAX / col)) return -INT64_MAX;
@@ -514,6 +518,10 @@ static HOT void meas_levels(int16_t max, int16_t min, int k) {
 // Single READy until the FPGA stops (0x3E = 1, likely), then STOP with the captured trace shown.
 HOT void scope_poll(void) {
     scope_relay_poll();
+    if (roll_restart && (int32_t)(board_millis() - roll_restart_at) >= 0) {
+        roll_restart = false;
+        if (roll_now()) setup_current();  // the old samples were taken at the old V/div
+    }
     uint16_t s = fpga_read(0x3E), t = fpga_read(0x3C);
     info.r3e = s;
     info.r3c = t;
@@ -548,6 +556,15 @@ HOT void scope_poll(void) {
         log_printf("poll %lu: 3E=%04X 3C=%04X 62=%04X 63=%04X", info.polls, s, t, (uint16_t)info.max,
                    (uint16_t)info.min);
     }
+}
+
+// Reg 30 (stock's 08015A68): one frame without a trigger; Single then completes (3E = 1, scope_poll stops).
+// Stock writes nothing while stopped.
+bool scope_force_trigger(void) {
+    if (!running) return false;
+    wr(0x30, trig.source);
+    info.forces++;
+    return true;
 }
 
 void scope_run(bool run) {
@@ -591,6 +608,12 @@ bool scope_set_range_ch(int ch, int r) {
     }
     c->range = (uint8_t)r;
     fe_apply(ch);
+    if (!running) {
+        scope_deep_restore();  // the stored record redrawn at the new V/div (stock's 0804132C(1))
+    } else if (roll_now()) {
+        roll_restart = true;
+        roll_restart_at = board_millis() + 300U;
+    }
     log_printf("CH%d %s: 59=%04X 58=%04X 5%d=%04X", ch, ranges[r].name, trim(ch1.range), gain_code(),
                ch == 1 ? 0 : 1, pos_dac(ch, c));
     return true;
@@ -662,8 +685,7 @@ bool scope_set_timebase(unsigned i) {
     tb = i;
     hoff_recompute();
     hoff_commit();
-    log_printf("timebase %s%s%s%s", timebase_name(tb), timebase_verified(tb) ? "" : " (emulated values)",
-               rolls(tb) ? ", roll" : "", running ? "" : ", applies at run");
+    log_printf("timebase %s%s%s", timebase_name(tb), rolls(tb) ? ", roll" : "", running ? "" : ", applies at run");
     return true;
 }
 
@@ -816,7 +838,6 @@ void scope_info(struct scope_info *s) {
 }
 const char *scope_vdiv_name(void) { return ranges[ch1.range].name; }
 const char *scope_timebase_name(void) { return timebase_name(tb); }
-bool scope_timebase_verified(void) { return timebase_verified(tb); }
 int scope_trigger_mv(void) {
     struct scope_trigger t;
     scope_trigger(&t);
@@ -838,6 +859,7 @@ void scope_channel(int ch, struct scope_channel *c) {
     c->probe = s->probe;
     c->input = s->input;
     c->bwl = s->bwl;
+    c->rec_range = scope_priv_rec_range(s);
 }
 
 bool scope_set_input(int ch, enum scope_input in) {
@@ -869,6 +891,13 @@ const volatile uint32_t *scope_trace(uint32_t *count) {
     return trace;
 }
 
+// The trigger's record sample: post before the end, less the trigger path's 28 ns (45 at 250 MS/s), plus the fine
+// delay 24 taken as 8 bits (-6 puts it 250 samples on; Tools-Bench tbcheck.py, 2026-12-02)
+static double record_trigger(const struct acq *a, double rate_hz) {
+    double latency_s = a->mul == 2 ? 45e-9 : 28e-9;
+    return (double)a->len - (double)a->post - latency_s * rate_hz + (double)(uint8_t)a->comp;
+}
+
 void scope_window(struct scope_window *w) {
     struct acq a;
     acq_of(tb_applied, 0, &a);
@@ -883,6 +912,12 @@ void scope_window(struct scope_window *w) {
     w->len = a.len;
     w->roll = a.roll != 0;
     w->shift = a.shift;
+    struct acq c;  // the capture's own: stopped, the offset it ran at, not the pan's
+    acq_of(tb_applied, !running && cap.valid ? cap.h : h_win, &c);
+    w->trig = record_trigger(&c, w->rate_hz);
+    w->pre = c.pre;
+    w->post = c.post;
+    w->comp = (int16_t)c.comp;
 }
 
 // Stock: 0x11 when stopped or waiting for a trigger (0804165E, 0803F052)
@@ -907,14 +942,17 @@ void scope_deep_restore(void) {
     wr(0x27, chan_mask());
     wr(0x60, pan.on ? pan.first : 0);
     wr(0x61, pan.on ? pan.last : 0x12B);
-    wr(0x6C, 0x400);
-    wr(0x6E, 0);
-    wr(0x70, 0);
-    wr(0x6D, 0x400);
-    wr(0x6F, 0);
-    wr(0x71, 0);
+    for (int k = 0; k < 2; k++) {  // stock's 08023090: drawn = (sample - pos) x gain + pos, pos as at the stop
+        const struct chan *c = k ? &ch2 : &ch1;
+        uint32_t g = ((uint32_t)ranges[c->rec_range].mv << 10) / ranges[c->range].mv;
+        wr((uint8_t)(0x6C + k), (uint16_t)(g > 0xFFFFU ? 0xFFFFU : g));
+        wr((uint8_t)(0x6E + k), (uint16_t)c->pos);
+        wr((uint8_t)(0x70 + k), (uint16_t)-c->pos);
+    }
     wr(0x11, 1);
 }
+
+uint8_t scope_priv_rec_range(const struct chan *c) { return running ? c->range : c->rec_range; }
 
 // ---- horizontal position: the interface ----
 

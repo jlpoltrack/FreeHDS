@@ -29,7 +29,7 @@ static int fails;
 // --- the fake scope ---------------------------------------------------------------------------------------------
 static int8_t rec[2][DEEP_LEN];
 static int8_t buf[DEEP_BUF_LEN];
-static struct scope_channel ch[2] = {{true, 5, 0, 10, SCOPE_IN_DC, false}, {true, 5, 0, 10, SCOPE_IN_DC, false}};  // range 5 = 500 mV? the table below
+static struct scope_channel ch[2] = {{true, 5, 0, 10, SCOPE_IN_DC, false, 5}, {true, 5, 0, 10, SCOPE_IN_DC, false, 5}};  // range 5 = 500 mV? the table below
 static struct scope_trigger trig = {1, false, SCOPE_SWEEP_AUTO, 0, 0, false};
 static struct scope_info info = {.running = true, .state = SCOPE_AUTO, .timebase = 16};
 static int32_t hoff;
@@ -54,8 +54,11 @@ void deep_resume(bool r) {
     (void)r;
     resumes++;
 }
-void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, 5e5, 8000, false, 0}; }
-void scope_channel(int c, struct scope_channel *o) { *o = ch[c - 1]; }
+void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, 5e5, 8000, false, 0, 3967, 4031, 4033, 0}; }
+void scope_channel(int c, struct scope_channel *o) {
+    *o = ch[c - 1];
+    o->rec_range = o->range;  // running
+}
 void scope_trigger(struct scope_trigger *t) { *t = trig; }
 static struct scope_meas meas[2];  // the counter: periods and span at rate_hz, the reads it was picked from
 void scope_measure(int c, struct scope_meas *m) { *m = meas[c - 1]; }
@@ -129,6 +132,12 @@ bool modes_set(enum app_mode m, uint32_t now) {
     (void)now;
     mode = m;
     return true;
+}
+static bool force_ok;  // scope_force_trigger: running
+static int forces;
+bool scope_force_trigger(void) {
+    forces += force_ok;
+    return force_ok;
 }
 void modes_scope_run(bool run) {
     run_state = run;
@@ -311,8 +320,13 @@ int main(void) {
     q("AUT");
     CHECK(inject == 14);
     clear_errors();
+    q("TFOR");  // stopped: refused
+    CHECK(err() == -221 && forces == 0);
+    force_ok = true;
+    clear_errors();
     q("TFOR");
-    CHECK(err() == -241);
+    q("TRIG:FORC");
+    CHECK(err() == 0 && forces == 2);
 
     // trigger
     CHECK(strcmp(q("TRIG:EDGE:SOUR?"), "CHAN1") == 0);
@@ -336,10 +350,10 @@ int main(void) {
     q("TIM:SCAL 1e-3");
     q("TRIG:POS 40");
     CHECK(hoff == 30 && fabs(atof(q("TRIG:POS?")) - 40) < 1e-3);
-    CHECK(fabs(atof(q("TIM:OFFS?")) - 30 * 1e-3 / 30) < 1e-9);  // 10 % of the 10 ms screen: 1 ms
+    CHECK(fabs(atof(q("TIM:OFFS?")) - 30 * 1e-3 / 25) < 1e-9);  // 10 % of the 12 ms screen: 1.2 ms
     q("TIM:OFFS 0");
     CHECK(hoff == 0 && fabs(atof(q("TRIG:POS?")) - 50) < 1e-3);
-    q("TIM:OFFS 0.001");
+    q("TIM:OFFS 0.0012");
     CHECK(hoff == 30);
     q("TIM:OFFS 1");
     CHECK(err() == -222);
@@ -409,7 +423,7 @@ int main(void) {
         char *s = strtok(p, ",");
         for (int i = 0; s && i < 10; i++, s = strtok(NULL, ",")) f[i] = atof(s);
         CHECK(f[2] == 8000 && f[1] == 0 && fabs(f[4] - 2e-6) < 1e-12);   // 500 kS/s
-        CHECK(fabs(f[5] - -3999 * 2e-6) < 1e-9);                           // the trigger at sample 3999
+        CHECK(fabs(f[5] - -3967 * 2e-6) < 1e-9);                           // the trigger at sample 3967 (scope_window)
         CHECK(fabs(f[7] - 5.0 * 3.0 / 80.0) < 1e-9 && f[9] == 128);       // V/div = yinc x 80/3
         q("WAV:STAR 1001");
         q("WAV:STOP 3000");
@@ -420,7 +434,7 @@ int main(void) {
         strcpy(p, q("WAV:PRE?"));
         s = strtok(p, ",");
         for (int i = 0; s && i < 10; i++, s = strtok(NULL, ",")) f[i] = atof(s);
-        CHECK(f[2] == 1000 && fabs(f[4] - 4e-6) < 1e-12 && fabs(f[5] - (-3999 + 1000) * 2e-6) < 1e-9);
+        CHECK(f[2] == 1000 && fabs(f[4] - 4e-6) < 1e-12 && fabs(f[5] - (-3967 + 1000) * 2e-6) < 1e-9);
     }
 
     // DATA?: the bytes read back with the client's formula are the record's volts
@@ -474,7 +488,7 @@ int main(void) {
     CHECK(run("WAV:FRAM?", 0));
     {
         struct block b = parse_block();
-        CHECK(b.ok && b.n == 1 && b.c[0].type == 0 && b.c[0].pts == 100 && fabs(b.c[0].xorig - (-3999 + 100) * 2e-6) < 1e-9);
+        CHECK(b.ok && b.n == 1 && b.c[0].type == 0 && b.c[0].pts == 100 && fabs(b.c[0].xorig - (-3967 + 100) * 2e-6) < 1e-9);
         CHECK(b.c[0].data[0] == wav_byte(rec[0][100]) && b.c[0].data[99] == wav_byte(rec[0][199]));
     }
     ch[1].on = true;

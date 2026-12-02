@@ -10,7 +10,7 @@ const char *const ui_timebase_names[] = {
     "1" UI_MICRO "s", "2" UI_MICRO "s", "5" UI_MICRO "s", "10" UI_MICRO "s", "20" UI_MICRO "s", "50" UI_MICRO "s",
     "100" UI_MICRO "s", "200" UI_MICRO "s", "500" UI_MICRO "s",
     "1ms", "2ms", "5ms", "10ms", "20ms", "50ms", "100ms", "200ms", "500ms",
-    "1s", "2s", "5s", "10s", "20s", "50s", "100s", "200s", "500s", "1000s", 0,
+    "1s", "2s", "5s", "10s", 0,
 };
 const char *const ui_coupling_names[] = {"DC", "AC", 0};
 const char *const ui_input_names[] = {"DC", "AC", "GND", 0};
@@ -18,6 +18,7 @@ const char *const ui_probe_names[] = {"1X", "10X", "100X", "1000X", 0};
 const char *const ui_sweep_names[] = {"Auto", "Normal", "Single", 0};
 const char *const ui_shape_names[] = {"Sine", "Square", "Ramp", "Pulse", 0};
 static const char *const sources[] = {"CH1", "CH2", 0};
+static const char *const meas_sources[] = {"CH1", "CH2", "Both", 0};  // Both: two panels, 4 items each
 static const char *const edges[] = {"Rising", "Falling", 0};
 static const char *const tb_modes[] = {"Auto", "Roll", "Normal", 0};  // enum scope_roll
 static const char *const acq_modes[] = {"Sample", "Peak", 0};  // Average comes with averaging
@@ -61,6 +62,7 @@ static const ui_item_t trig_items[] = {
     {"Trigger 50%", UI_ITEM_ACTION, UI_AN_LEVEL50, 0},  // also in Analyze; OpenOSC's page order (#201)
     {"Sweep", UI_ITEM_CHOICE, UI_TRIG_SWEEP, ui_sweep_names},
     {"Coupling", UI_ITEM_CHOICE, UI_TRIG_COUPLING, ui_coupling_names},
+    {"Force trigger", UI_ITEM_ACTION, UI_TRIG_FORCE, 0},  // also in Analyze
 };
 PAGE(ui_trigger_menu, "Trigger", trig_items);
 
@@ -70,7 +72,7 @@ static const ui_item_t acq_items[] = {
 static PAGE(acq_page, "Acquire", acq_items);
 
 static const ui_item_t meas_items[] = {
-    {"Source", UI_ITEM_CHOICE, UI_MEAS_SOURCE, sources},
+    {"Source", UI_ITEM_CHOICE, UI_MEAS_SOURCE, meas_sources},
     {"Span", UI_ITEM_CHOICE, UI_MEAS_SPAN, spans},
     {"Counter", UI_ITEM_TOGGLE, UI_MEAS_COUNTER, 0},
     {"Frequency", UI_ITEM_TOGGLE, UI_MEAS_FREQ, 0},
@@ -115,6 +117,7 @@ static const ui_item_t analyze_items[] = {
     {"Auto Setup", UI_ITEM_ACTION, UI_AN_AUTOSET, 0},
     {"Home view", UI_ITEM_ACTION, UI_AN_HOME, 0},
     {"Trigger 50%", UI_ITEM_ACTION, UI_AN_LEVEL50, 0},
+    {"Force trigger", UI_ITEM_ACTION, UI_TRIG_FORCE, 0},
     {"Readouts", UI_ITEM_TOGGLE, UI_DISP_READOUTS, 0},
 };
 static const uint8_t analyze_jump[3] = {0, 1, 2};
@@ -126,6 +129,22 @@ static const ui_item_t disp_items[] = {
     {"Cursors", UI_ITEM_TOGGLE, UI_DISP_CURSORS, 0},
 };
 static PAGE(disp_page, "Display", disp_items);
+
+// Reference waveforms: Save stores the source's screen in the slot and shows it; R1-R4: Off, Fixed (where it was
+// seen) or Follow (at its channel's V/div and position now)
+static const char *const ref_slots[] = {"R1", "R2", "R3", "R4", 0};
+static const char *const ref_modes[] = {"Off", "Fixed", "Follow", 0};
+static const ui_item_t ref_items[] = {
+    {"Source", UI_ITEM_CHOICE, UI_REF_SOURCE, sources},
+    {"Slot", UI_ITEM_CHOICE, UI_REF_SLOT, ref_slots},
+    {"Save", UI_ITEM_ACTION, UI_REF_SAVE, 0},
+    {"Clear", UI_ITEM_ACTION, UI_REF_CLEAR, 0},
+    {"R1", UI_ITEM_CHOICE, UI_REF_SHOW1, ref_modes},
+    {"R2", UI_ITEM_CHOICE, UI_REF_SHOW1 + 1, ref_modes},
+    {"R3", UI_ITEM_CHOICE, UI_REF_SHOW1 + 2, ref_modes},
+    {"R4", UI_ITEM_CHOICE, UI_REF_SHOW1 + 3, ref_modes},
+};
+PAGE(ui_reference_menu, "Reference", ref_items);
 
 // The System rows every screen shares (sysmenu.c serves them); the scope's page adds its calibration rows
 // System > Wake on: what restarts Dim after and Auto off besides keys (wake.h's order; OpenOSC #169)
@@ -175,6 +194,7 @@ static const ui_item_t root_items[] = {
     {"Measure", UI_ITEM_MENU, 0, &ui_measure_menu},
     {"Decode", UI_ITEM_MENU, 0, &dec_page},
     {"Display", UI_ITEM_MENU, 0, &disp_page},
+    {"Reference", UI_ITEM_MENU, 0, &ui_reference_menu},
     {"Generator", UI_ITEM_MENU, 0, &ui_gen_menu},
     {"System", UI_ITEM_MENU, 0, &sys_page},
 };

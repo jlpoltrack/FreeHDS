@@ -1,5 +1,6 @@
 // scope.c's trigger coupling on a fake FPGA, against stock's writes for the same steps
-// (tools/re/fpgasweep.py, 2026-11-30): 0x2F, and the levels 0x33/0x34 kept per coupling, AC's without the position.
+// (tools/re/fpgasweep.py, 2026-11-30): 0x2F, and the levels 0x33/0x34 kept per coupling, AC's without the position;
+// the input coupling and bandwidth limit; Force trigger (reg 30, checked on the scope 2026-12-02).
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -95,6 +96,49 @@ int main(void) {
     scope_channel(1, &c);
     if (c.input != SCOPE_IN_DC || !c.bwl) {
         printf("FAIL scope_channel: input %u bwl %d\n", c.input, c.bwl);
+        failures++;
+    }
+
+    // Force trigger: reg 30 = the trigger source; nothing while stopped
+    regs[0x30] = 0;
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
+    if (!scope_force_trigger()) {
+        printf("FAIL: force refused while running\n");
+        failures++;
+    }
+    expect_reg("force, CH1", 0x30, 1);
+    scope_set_display(2, true);
+    scope_set_source(2);
+    regs[0x30] = 0;
+    scope_force_trigger();
+    expect_reg("force, CH2", 0x30, 2);
+    scope_run(false);
+    scope_poll();
+    regs[0x30] = 0;
+    if (scope_force_trigger()) {
+        printf("FAIL: force taken while stopped\n");
+        failures++;
+    }
+    expect_reg("stopped: no write", 0x30, 0);
+
+    // Stopped, CH2 100 mV -> 500 mV/div: stock's gain and shifts (08023090), the record keeps its V/div; Run resets them
+    regs[0x11] = 0;
+    scope_set_range_ch(2, 5);
+    expect_reg("stopped gain CH2", 0x6D, 0xCC);  // 0x400 x 100 / 500
+    expect_reg("stopped shift CH2", 0x6F, 0xFFCE);  // the position, -50
+    expect_reg("stopped shift 2 CH2", 0x71, 0x32);
+    expect_reg("stopped gain CH1", 0x6C, 0x400);
+    expect_reg("redraw", 0x11, 1);
+    scope_channel(2, &c);
+    if (c.range != 5 || c.rec_range != 3) {
+        printf("FAIL stopped V/div: range %u rec_range %u, want 5 and 3\n", c.range, c.rec_range);
+        failures++;
+    }
+    scope_run(true);
+    expect_reg("run: gain back", 0x6D, 0x400);
+    scope_channel(2, &c);
+    if (c.rec_range != 5) {
+        printf("FAIL running: rec_range %u, want 5\n", c.rec_range);
         failures++;
     }
     return failures ? 1 : 0;

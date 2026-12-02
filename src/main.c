@@ -39,6 +39,8 @@
 #include "settings.h"
 #include "shots.h"
 #include "shots_scpi.h"
+#include "refs.h"
+#include "refs_app.h"
 #include "ui/gfx.h"
 #include "uart_scpi.h"
 #include "usb.h"
@@ -164,7 +166,7 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (stock's command names, so Tools-Bench hds25s.py works) ----
 
-#define VERSION "0.10"
+#define VERSION "0.11"
 
 static bool loader_requested, uart_loader_requested;
 
@@ -202,6 +204,7 @@ static void usb_start(void) {
     power_scpi_register();  // SYST:POW:TIM, SYST:DISP:TIM, SYST:DISP:DIM
     selfcal_scpi_register();  // :SYSTem:TRIM:*
     shots_scpi_register();    // :SAVe:SHOT:*
+    refs_scpi_register();     // :REFerence*
     SCPI_REGISTER(loader_cmd);
     loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
 #ifdef USB_COMPOSITE  // the drive and the serial port: usb_comp.c, docs/internals.md "Composite USB"
@@ -303,6 +306,7 @@ int main(void) {
     // Stored settings over the modules' boot state (the defaults), the meter's function before modes_init
     enum app_mode boot = settings_init(BOOT_MODE);
     shots_init(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, modes_palette_cd);  // after the settings opened the data flash
+    refs_init();
     modes_init(boot, VERSION);  // after usb_start: the screen shows the USB state
     powermgr_init(board_millis());
     status.mode = modes_current();
@@ -347,10 +351,11 @@ int main(void) {
 
         // The Save key's write holds the frame (shots.c): drawn again when it is done, with its toast
         shots_poll(now);
+        refs_poll(!shots_active());  // a screenshot's writes go first
         char shot_msg[24];
         if (shots_take_message(shot_msg, sizeof shot_msg)) modes_toast(shot_msg, now);
 
-        // Shown screen, on change, <= 10 Hz, when nothing holds it (res.c)
+        // Shown screen, on change, <= 30 Hz, when nothing holds it (res.c)
         if (res_may_draw() && modes_draw(now)) status.frames++;
         if (status.frames && !lcd_flush_busy()) powermgr_frame_shown();
         enum app_mode m = modes_current();

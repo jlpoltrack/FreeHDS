@@ -59,16 +59,27 @@ with a pulse on `AE` and `7F` (`08015E1C`): both 1 right after the trims, 100 ms
 both 0 again 400 ms after that from its main loop (501 ms after the first write, emulated: the same at every
 range). Ours does the same only when `2A` changes (200 mV <-> 500 mV: 50 of the 90 ordered pairs of ranges), so the
 other steps are as they were before the lower ranges existed: the call blocks the 100 ms (the watchdog fed), and
-`scope_relay_poll`, called from `modes_poll` in every screen, ends the pulse. The coils (*likely* latching
-relays: `docs/re/fpga-registers.md`) are never left driven: a pulse still running when the loader is requested is
+`scope_relay_poll`, called from `modes_poll` in every screen, ends the pulse. The coils (latching
+relays, below) are never left driven: a pulse still running when the loader is requested is
 ended first. Stock rewrites the trims, `37`-`38`, `29`, `50` and the levels twice per change and does not write `59`
 for a CH2 step in two-channel mode; ours writes each once and both trims, with the same values.
 
-Not done (as before for 500 mV-10 V): a V/div change while stopped does not rescale the stored record on screen.
-Stock does it with the display gain `6C`/`6D` (0x400 times the old V/div over the new, 0x800 after 1 V -> 500 mV,
-0xFFFF at most) and the shifts `6E`/`6F`, `70`/`71`; and in roll mode (100 ms/div and slower) it waits 300 ms after
-a V/div change and restarts the acquisition (`080236B0`). Both matter more now that one step can change the gain a
-thousandfold.
+**The relays latch** (2026-12-02, Tools-Bench `vdivcheck.py` on both channels and a power cycle): after a 200 mV <-> 500 mV
+step both positions hold once `AE`/`7F` are back at 0 (seven steps each way, the amplitude right from 1 s on), and they click at
+that step only (the owner, by ear). CH2 left at 200 mV/div with CH1 at 1 V/div (so `2A` = 1, what `scope_init` writes, and
+no pulse at boot) read the same 1 Vpp before and after a power-off (4.96 and 4.92 div): its relay kept the low position with no
+power. So the boot needs no pulse as long as the stored ranges are what the relays were left in, which the settings written at
+power-off ensure; a different stored `2A` is pulsed at once when the settings are applied.
+
+**A V/div change while stopped rescales the stored record**, as stock's `08023090` does: the stopped window is rewritten
+(`scope_deep_restore`) with the display gain `6C`/`6D` = 0x400 x the V/div at the stop / the V/div now (0xFFFF at most),
+`6E`/`6F` = the position and `70`/`71` = minus it, then `11` = 1. The FPGA draws (sample + `70`) x gain / 0x400 + `6E`, so
+the trace scales about its position (checked 2026-12-02: a 1 Vpp sine at +1 div, 200 -> 500 mV/div, went from 5 to 2 div
+and stayed at +1 div; without the shifts it scaled about the centre). The measurements, the record measurement, the
+waveform replies and a reference save convert the stored counts with the V/div at the stop (`rec_range` in
+`struct scope_channel`; the FPGA's measurement registers read the stored counts unscaled); the cursors measure the screen,
+so they use the V/div now. Run writes the gain back to 0x400. Rolling, a V/div change restarts the acquisition 300 ms
+later, as stock (`080236B0`), so the screen holds no samples taken at the old V/div.
 
 **The trigger level is kept in microvolts**, as stock keeps it (`20001C70` + 0x58: 480000 at boot, 2800 for 3 mV
 asked at 10 mV/div): whole counts, so 0.4 mV a count at 10 mV/div, 2.80 mV for 7 counts. A range change converts it to
@@ -77,17 +88,32 @@ reply text is stock's three significant digits (`oscfmt_level`). `cal_trig` take
 
 ## Timebases
 
-`src/timebase.c` (hardware-free, `tests/test_timebase.c`): stock's 35 steps, 5 ns to 1000 s per division, with its
-names (`5.0ns`, `20us`, `1.0ms`, `1000s`) and sample-rate strings (`250MSa/s` ... `500KSa/s` ... `0.5Sa/s`). The
-divider (`12`/`13`) is stock's as logged; the window (`1C`, `1E`, `20`, `25`) follows from the rate: 12 divisions over
-300 columns, centred on the 8K record, which reproduces stock's emulated sweep for all 35. 2 us/div and faster run at
-250 MS/s (`14` = 2) with one channel, 125 MS/s with two (500 ns with two channels is 2.5 samples a column: `1E` = 3,
-as stock's emulated writes). From 100 ms the roll flag (`26`) is set and `1C` = `7CF`, as stock's emulated sweep shows;
-the screen readout is unchanged there (stock reads the roll position `3F`, not modelled). The trigger delay
-(`22`-`24`) comes from the record per timebase (`cal.c`); stock's values on this unit are the fallback. Only 5 us, 20
-us and 1 ms matched stock on the scope (footer `EMU` on the others). On the scope, stock's window registers at 5 ns,
-200 ns and 2 us differed from the emulator in ways no screen could use (`1E` = `7FFFFFFF` at 5 ns); we use the
-emulator's.
+`src/timebase.c` (hardware-free, `tests/test_timebase.c`): stock's steps from 5 ns to 10 s per division (29; its
+20 s-1000 s are dropped: a screen at 10 s/div already takes 2 minutes), with its names (`5.0ns`, `20us`, `1.0ms`,
+`10s`) and sample-rate strings (`250MSa/s` ... `500KSa/s` ... `50Sa/s`). A settings record from 0.10 holding 20 s
+or slower loads as 10 s with the position at 0. The divider (`12`/`13`) is stock's as logged; the window (`1C`,
+`1E`, `20`, `25`) follows from the rate: 12 divisions over 300 columns, centred on the 8K record, which reproduces
+stock's emulated sweep. 2 us/div and faster run at 250 MS/s (`14` = 2) with CH1 alone, 125 MS/s with two (500 ns with
+two channels is 2.5 samples a column: `1E` = 3, as stock's emulated writes). From 100 ms the roll flag (`26`) is set
+and `1C` = `7CF`, as stock's emulated sweep shows; the screen readout is unchanged there (stock reads the roll
+position `3F`, not modelled). The trigger delay (`22`-`24`) comes from the record per timebase (`cal.c`); stock's
+values on this unit are the fallback. On the scope, stock's window registers at 5 ns, 200 ns and 2 us differed from
+the emulator in ways no screen could use (`1E` = `7FFFFFFF` at 5 ns); we use the emulator's.
+
+**Checked on the scope, every timebase** (Tools-Bench `tbcheck.py`, Gen Out cabled to each channel, both channels
+and CH1 alone, 2026-12-02): triggered (5 ns-50 ms), a sine's period on the screen within 2 % of 25 / (f x s/div)
+columns and its frequency in the record within 0.5 %; a pulse's edge on the screen at the centre (at +2 and -3
+divisions of `TIM:OFFS`, there) within 3 columns, or 0.3 samples where a column is less, and the record's t = 0
+on it within 2 columns or 1.5 samples; rolling (100 ms-10 s), a square's period in columns, or at 10 s a timed
+step's width. The footer's former `EMU` tag (values only from the emulator) is gone with that.
+
+**The trigger's sample in the record** (`scope_window`, `WAV:PRE`'s x origin): `len - post` (`1A` less
+`17`), less the trigger path's latency (28 ns; 45 ns at 250 MS/s), plus the fine delay `24` taken as 8 bits: when
+`cal.c` makes it negative (5 ns-100 ns, depending on the position) the FPGA puts the trigger up to 255 samples later,
+-6 giving 250 (fitted on 66 positions within half a sample). With `24` that large the record's first ~190 samples
+are from before this capture (older samples, then a flat stretch); the screen and the rest of the record are right.
+Stopped, it is the capture's position that counts, not a pan's. `TIM:OFFS` is in seconds at 25 columns a
+division (0.10 used 30, which moved the trace 1.2 times as far).
 
 **Fast timebases, screen readout and frequency** (checked on the scope with a 40 MHz sine, 2026-11-30). The display is
 right at 5 ns to 100 ns: 4.8 periods in 12 divisions at 10 ns, 48 at 100 ns. At 100 ns/div and faster (`20` = 300) the
@@ -146,9 +172,10 @@ a key through this path (`-200` while the last injected press is still down).
 
 `src/autoset.c`, host-tested on a synthetic signal (`tests/test_autoset.c`). It runs the sweep in Auto first (a Normal
 or Single sweep without a trigger measures nothing), then rounds of: wait for a fresh acquisition (the window's time
-twice over, 0.3-2.5 s), read max, min and frequency of each channel that is on, pick V/div, pick the timebase, apply. Where no channel shows 3 counts, it first drops the channels that are on to 50 mV and then 10 mV/div, at the timebase the user had, and measures again after 1.8 s (a look at 1 ms/div still showed the old range's max and min after 300 ms; two extra rounds, at most one relay change per channel each); only then "no signal", restoring all. A channel the search found empty goes back to the range it started on once another shows a signal.
+twice over, 0.3-2.5 s), read max, min and frequency of each channel that is on, pick V/div, pick the timebase, apply. Where no channel shows 3 counts, it first drops the channels that are on to 50 mV and then 10 mV/div, at the timebase the user had, and measures again after 1.8 s (a look at 1 ms/div still showed the old range's max and min after 300 ms; two extra rounds, at most one relay change per channel each); only then "no signal", restoring V/div, timebase and sweep (the trigger level goes to 0 V). A channel the search found empty goes back to the range it started on once another shows a signal.
 For each channel the V/div is the smallest step (10 mV-10 V at the BNC, named at the probe tip) that shows the
-peak-peak in at most 6.4 of the 8 divisions and its largest excursion from 0 V in at most 3.8 of 4; a clipped reading
+peak-peak in at most 6.4 of the 8 divisions and its top and bottom, with the channel's position added, at most 3.8 divisions
+from the centre (a trace moved within a division of the edge still gets a division of room); a clipped reading
 steps at least one range up. The timebase is the 1-2-5 step nearest to 2.5 periods in the 12 divisions of the lead
 channel's frequency, kept if the current one is within 15 % as good. It starts with a survey at 100 ns and 2 us/div:
 the first screen period seen there (`screenfreq.c`) fixes the frequency, since one counter value at 1 ms/div can be an
@@ -156,7 +183,7 @@ alias that looks consistent (a 40 MHz signal read 416 Hz); a later reading withi
 DC level) it tries 1 ms, 100 us, 10 ms, 10 us, 100 ms, 1 us in turn, and puts the timebase back if none works. It ends
 when a round changes nothing (usually the third), after 8 rounds or 15 s: the trigger stays on the channel that was the source when Auto Setup started if it shows a signal (OpenOSC #22; else the larger
 one by peak-peak), at the middle of its signal (AC: 0 V), the trigger point to the centre. That channel also decides the timebase. With no signal (under 5 counts, 0.2
-div) all settings come back. Progress shows in the same box and bar as the power-off box. A step across 200 mV / 500 mV
+div) V/div, timebase and sweep come back and the trigger level goes to 0 V. Progress shows in the same box and bar as the power-off box. A step across 200 mV / 500 mV
 pulses the attenuator relay (below), at most once per channel and round.
 
 ## Interleave correction
@@ -382,7 +409,11 @@ and traces, then widgets and text); the MCU draws no trace. Free RAM is about 3.
 buffer would only help if the flush converted something.
 
 **Redraw cadence.** The frame is redrawn only when what it shows changes (keys, menus, SCPI, the FPGA's state, the 2 Hz
-measurements), checked every 20 ms and sent at most 10 times a second as a full frame. The log reports the first draw of
+measurements), checked every 10 ms and sent at most 30 times a second as a full frame (10 until 2026-12-02). The traces are
+the FPGA's own and come faster (Tools-Bench `fpgarate.py`, 2026-12-02, Auto free-running, every screen read-back new): about
+119 a second at 5 us and 100 us/div (the read-back waits about 7 ms for the next one), 61 at 1 ms/div, then one capture per
+about 1.33 screen spans (16 divisions of time: 79 ms at 5 ms/div, 160 ms at 10 ms/div, 804 ms at 50 ms/div). Whether the
+panel shows every one depends on its own refresh, not measured. The log reports the first draw of
 each screen once (`ui: scope draw N us = clear a + fill b + text c + rest d`, `ui_time.c`: DWT cycles, split by `gfx.c`;
 rest is the screen's own work, formatting and widgets) and the first frame's transfer (`lcd: first frame by DMA in N us`);
 `status.flush_us` holds the last frame's transfer time.
@@ -437,7 +468,8 @@ channel keeps one level per coupling, so switching brings back that coupling's l
 level's thresholds leave out the channel position (`080212C0`, `08021454`; emulated: an AC level stayed put when the
 position moved, the DC one moved with it). Checked on the loopback 2026-11-30 (1 kHz square, 0.5-1.5 V): DC triggers
 at 1.0 V, not at 2.0 V; AC triggers at 0 V and 0.2 V, not at 1.0 V, so AC removes the signal's mean before the
-comparator. Not checked: AC with a moved position. Stock's menu offers no HF/LF reject or noise reject.
+comparator. With the position at -2 and +2 div too (2026-12-02, Tools-Bench `vdivcheck.py actrig`: a 1 Vpp sine at
++0.5 V, levels 0 and 0.2 V trigger at the mean plus the level, within 12 mV). Stock's menu offers no HF/LF reject or noise reject.
 
 ## Meter
 
@@ -639,7 +671,7 @@ the waveform's 300 columns (`src/decode_scpi.h`); `scope_ui.c` draws them as the
 
 ## Settings storage
 
-`src/settings.c` collects the modules' state into a 128-byte record in four blocks: 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims), at offset 112 eight spare bytes (the thermocouple's settings until 2026-12-01; any content is accepted, a record whose meter function was the thermocouple starts in DC V) and at offset 120 the meter trend's span (1 byte, padded to 8; a record of 120 bytes or less gives the 1 min default). A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
+`src/settings.c` collects the modules' state into a 128-byte record in four blocks: 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims), at offset 112 the thermocouple's old eight bytes (until 2026-12-01): the first is Measure > Source Both since 2026-12-02 (0 or 1; more gives that block its defaults, one panel), the other seven spare, any content accepted (a record whose meter function was the thermocouple starts in DC V) and at offset 120 the meter trend's span (1 byte, padded to 8; a record of 120 bytes or less gives the 1 min default). A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
 `usb_start`, the modules' state is taken as the defaults; then the stored record, if valid, is applied through the same
 setters the keys, menus and SCPI use, only where it differs (CH2 before its range and the trigger source, the source
 and coupling before the level), and the meter's function is set before `modes_init` enters a screen. The horizontal
@@ -648,7 +680,7 @@ record (0 in older records), so the record version stayed 1.
 
 Storage (since C1, 2026-11-30): the SPI0 data flash's **settings ring**, 16 sectors of 4 KB at `0x701000`-`0x710FFF`,
 after a superblock at `0x700000` ("OSDF": magic, version, region table, FAT state 0 = stock's volume, CRC-32; written
-once). Nothing below `0x700000` (stock's FAT) and nothing above the screenshot slots (`0x7E4000`) is ever written
+once). Nothing below `0x700000` (stock's FAT) and nothing above the reference waveforms (`0x7EC000`) is ever written
 (`src/dataflash_policy.c`). It is the same append-only log as before (`src/settings_log.c`, hardware-free), now over
 N units: each record is magic, sequence, version, length, the payload and a CRC-32, and the valid record with the
 highest sequence wins. Records go to the unit of the newest one (a record crossing a 256-byte page is two programs;
@@ -730,7 +762,8 @@ read-back). Map of our region:
 | `0x701000`-`0x710FFF` | settings ring (16 sectors) |
 | `0x711000` | the test sector of `:DEBug:DFLASH:ETEST` |
 | `0x712000`-`0x7E3FFF` | 21 screenshot slots of 10 sectors (`0xA000` each, `DF_SHOT_*`) |
-| `0x7E4000`-`0x7FFFFF` | reserved, erased |
+| `0x7E4000`-`0x7EBFFF` | reference waveforms R1-R4, two sectors each (`DF_REF_*`, [below](#reference-waveforms)) |
+| `0x7EC000`-`0x7FFFFF` | reserved, erased |
 
 A slot: page 0 is the 80-byte header, programmed last: magic `OSSH`, version 1, sequence number, uptime ms of the key press, screen name (8), the PNG's
 length and CRC-32, the count of inexact pixels, a CRC-32 of the header; the PNG follows from `+0x100` as it is made, a piece (one block) at a time, two pages a
@@ -757,6 +790,42 @@ settle (copied from the old query) is enough and no more is needed; 1,920 reads 
 table 8.6) while the signal integrity of PA5-PA7 at 30 MHz is a guess (a bad read shows as a failed read-back or a JEDEC mismatch; `-DDATAFLASH_SCK_DIV=8` is the way
 back); a fixed-Huffman block per row with matches to the row above is a valid stream for every decoder (zlib reads the test files).
 
+## Reference waveforms
+
+R1-R4 (`src/refs.c`, hardware-free over `dataflash.h`, `tests/test_refs.c` on the fake chip; `src/refs_app.c` the scope's side and
+`:REFerence`). A reference is a channel's **screen readout** as `:DEBug:WAVe:SCReen<n>?` gives it: 300 columns of a (max, min) pair of
+int8 counts above the screen's centre, 25 a division, the channel's position included (checked on the scope: an idle input reads
++49.5 at +2 div, -25.2 at -1 div). So it is drawn where it was seen, whatever the V/div, position or timebase are now; it keeps the
+settings it was taken at (channel, range, probe, timebase, position, horizontal position: `:REFerence<n>:SETup?`, the Save toast).
+*Follow* redraws a count c at `pos_now + (c - pos_then) * gain`, gain the V/div at the tip then over now (`refs_app_scale`,
+`scope_screen.c` `ref_y`); a column the readout clipped at the save (127 or -128) is left out then. Checked on the scope
+(`refcheck.py`): saved at 0.5 V/div +2 div, drawn at 1 V/div -1 div within 0.5 px.
+
+*The FPGA's own slots don't draw.* Stock loads slots with `72` (slot), `73` (gate), `74` (column words) and shows them with mask `75`
+([fpga-registers.md](re/fpga-registers.md#reference-waveforms)). Loaded as stock does, with `75` at 1, 15 or 255, `77` at 0 or
+`0x400` and `03` at 7, nothing showed, on the screen or the read-back (2026-12-02). The firmware draws them instead, in violet
+(`UI_VIOLET`, CB) on the MCU layer under the markers, panels and menus, each column joined to the one before, `Rn` at the right end.
+
+*Storage.* Each reference has two sectors used in turn. A sector: a 32-byte header at +0 (magic `OREF`, sequence, kind 1 trace or
+0 cleared, channel, range, probe, timebase, position, horizontal position, the points' CRC-32, a CRC-32 of the header), the 600
+points from +0x100. A save programs the spare sector, points first and the header last, so a cut leaves the old reference (the
+test cuts at 129 points with both tear models); the valid header with the higher sequence wins. Clear writes a cleared header the
+same way. The old sector becomes the spare: `refs_poll` checks its first 856 bytes blank and erases it if not, one step a
+main-loop pass, never waiting (`df_erase_start`, `df_busy`; not during a screenshot's writes; three failed erases leave that
+reference read-only). A save while its spare is not ready yet (within about 30 ms of the last save to it) is refused (`Busy`).
+Settings writes wait while a spare is pending (`res_flash_may_write`).
+
+*No RAM for the points.* The statics end about 680 B below the stack reservation, so nothing but the headers is kept (about
+100 B): every redraw reads a shown reference back in 60-byte chunks (600 bytes at 30 MHz, about 0.2 ms), and a frame waits while
+an erase runs on the chip and a reference is shown (`res_may_draw`). A save reads the screen into the record buffer: the menu's
+Save checks it is free (`res_record_may_read`, else `Busy`).
+
+*Settings.* Which references show, which follow and the menu's source are kept in the settings record's `refs` (bits 0-3
+shown, 4-7 follow) and `refs_more` (bit 0 source CH2) with `refs_check` (`refs ^ 0xA5`, also `^ 0x5A` with the source bit; all
+zero for none): the last three bytes of the removed thermocouple's block, which 0.7-0.9 wrote with other content, so bytes
+failing the check read as none shown (`settings_refs`, `test_record`). The record's length
+did not change: older builds refuse a record longer than 128 bytes.
+
 ## UI toolkit
 
 `src/ui/`: drawing, fonts, widgets and menus on the same 4-bpp frame the flush sends, all hardware-free and
@@ -776,7 +845,12 @@ being edited shown in place); the code is our own.
 
 **Screen.** The FPGA draws the graticule at x 10-311, y 19-220, so the status bar takes rows 0-18 and the scope
 readouts rows 221-239. Menus and card keys (30 px) are drawn over the waveform area: any non-zero pixel is opaque
-there. Pixel value 0 leaves the FPGA layer visible.
+there. Pixel value 0 leaves the FPGA layer visible. There is no blending (a 4-bit palette and one key colour), and
+the FPGA can't take dense patterns in our layer: a checkerboard over a panel or the soft keys came back garbled
+(2026-12-02: the read-back screen, BMP and PNG alike, repeated the top quarter in shifted bands), while alternate whole
+rows read back clean. *Likely* the FPGA keeps our layer run-length coded in a buffer smaller than a full frame, so a
+frame with many colour changes along its rows overflows it; text and panels stay well within it. A see-through menu
+built on alternate rows was removed again (owner, 2026-12-02: little gain for a second drawing path).
 
 **Palette** (`gfx_palette`, regs `C0`-`CC` for values 3-15; 0 transparent, 1 white, 2 black are fixed). The FPGA colours
 its own layer from the same registers: screenshots of the scope screen show the CH1 trace in `C2` (`FF20`) and the grid

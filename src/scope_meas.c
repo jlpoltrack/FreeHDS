@@ -98,7 +98,7 @@ HOT void scope_measure(int ch, struct scope_meas *m) {
     m->ft_sum = (int16_t)fpga_read((uint8_t)(w + 6));
     m->ft_n = (int16_t)fpga_read((uint8_t)(w + 7));
     m->pos = c->pos;
-    m->mv = scope_priv_range_mv(c->range) * c->probe;
+    m->mv = scope_priv_range_mv(scope_priv_rec_range(c)) * c->probe;  // the counts are the record's
     // The FPGA's span counts interpolated samples at 100 ns/div and faster: 20 ns showed 40 MHz as 8 (2026-11-30)
     m->rate_hz = 125e6 * a.mul / a.div * (a.step == 1 ? a.interp : 1U);
     m->values = (uint16_t)a.count;

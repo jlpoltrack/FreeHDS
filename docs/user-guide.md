@@ -47,8 +47,8 @@ the state the scope returns to.
   (triangle at the grid's edge when it is beyond it); none while rolling.
 - Measurement panel (top right, Display > Readouts): the Measure menu's items for one channel, refreshed at 2 Hz;
   `----` when the FPGA has no value, `>`/`<` when clipped at the screen's edge, `~` before Freq and Period when the value is uncertain (the counter and the screen's own period disagree, or the counter's reads had no majority: the digits are still four, but the last ones may be wrong; the SCPI replies carry no mark). Default: Freq, Pk-pk, Max, Min of CH1.
-- Footer: CH1 and CH2 readouts (V/div, coupling, probe; `OFF`), the trigger sweep, `EMU` when the timebase's values
-  come from the emulator only, `CAL` when the calibration record looked wrong.
+- Footer: CH1 and CH2 readouts (V/div, coupling, probe; `OFF`), the trigger sweep, `CAL` when the calibration record
+  looked wrong.
 - V/div (Channel menu, F1 Up/Down, `CHAN<n>:SCAL`): stock's ten ranges, 10, 20, 50, 100, 200, 500 mV, 1, 2, 5 and 10 V
   per division at the BNC, for both channels. Crossing between 200 mV and 500 mV switches the input attenuator relay (a click, about
   0.1 s; the key press waits for it); every other step is electronic.
@@ -70,8 +70,8 @@ the state the scope returns to.
   solid, the others dotted. A box at the top left shows dT, 1/dT, V1, V2 and dV for the Measure menu's source channel.
 - Rise and fall time (Measure menu, `:MEASure:CHANnel<n>:RTIMe?`/`FTIMe?`): 10-90 %, within +0.3 to +1.3 % of ramps with
   known slopes from 2 us to 10 ms/div; `?` when the edges are faster than a sample (a square at 1 ms/div).
-- Timebases: stock's 35 steps, 5 ns to 1000 s per division. Only 5 us, 20 us and 1 ms matched stock on the scope
-  itself; the footer shows `EMU` on the others (internals: [Timebases](internals.md#timebases)).
+- Timebases: stock's 1-2-5 steps from 5 ns to 10 s per division (a screen at 10 s/div takes 2 minutes; stock's 20 s
+  to 1000 s are dropped), every one checked on the scope (internals: [Timebases](internals.md#timebases)).
 - Soft keys, one line over the grid's lowest rows, showing what the key does now (as OpenOSC's): F1 `Scale` with the
   selected channel's V/div, F2 `Pos` with its position, F3 `Trig` with the sweep, F4 `Analyze` (with the cursors on:
   the selected line). The card of the mode that owns the arrows is lit (orange border). An open menu replaces them
@@ -86,7 +86,7 @@ screens and not stored. The selected channel (CH1 or CH2, CH2 only while it is o
 
 **Colours** mean the same on every screen (owner's review, 2026-11-30): green running, on or OK (RUN, generator `GEN`
 and `ON`, link, battery); red stopped, frozen or danger (STOP, the meter's HOLD and AUTO HOLD, current mode, errors,
-battery low); orange focus and caution (selection, titles, toasts, OL, `EMU`); yellow and blue the channels (yellow is
+battery low); orange focus and caution (selection, titles, toasts, OL); yellow and blue the channels (yellow is
 also the meter's own colour); violet math, reference and the meter's REL; pink cursors. Readings themselves keep the
 text colour: the tags, bars and bands carry the state.
 
@@ -132,16 +132,16 @@ distance. F1-F3 give the arrows to their mode with the cursors still drawn, F4 g
 closes the cursors.
 
 **Analyze menu** (F4 with the cursors off, or held with them on; F1-F3 jump to the first three rows): Cursors,
-Measurements, Decode, Auto Setup, Home view, Trigger 50 %, Readouts.
+Measurements, Decode, Auto Setup, Home view, Trigger 50 %, Force trigger, Readouts.
 
 **Auto Setup** (AUTO; run on the scope with a 40 MHz sine, 2026-11-30, when 500 mV was the lowest range: 10 ns/div,
 500 mV, trigger at the middle, under a second). It sets the sweep to Auto and first looks at the screen at 100 ns and 2 us/div, where a period from
 83 kHz to 60 MHz shows twice at 250 MS/s: the counter at 1 ms/div (500 kS/s) takes 40 MHz for 416 Hz. Then it
-picks V/div for each channel that is on so the peak-peak fits in 6.4 of the 8 divisions (with no signal at the range it started on, it looks again at 50 mV and 10 mV/div and the starting timebase, so a 20 mVpp signal found from 1 V/div), and the timebase for about
+picks V/div for each channel that is on so the peak-peak fits in 6.4 of the 8 divisions and the trace stays on the screen at the channel's position (with no signal at the range it started on, it looks again at 50 mV and 10 mV/div and the starting timebase, so a 20 mVpp signal found from 1 V/div), and the timebase for about
 2.5 periods of the trigger channel (below) in the 12 divisions; the trigger stays on the channel selected as its source when that channel has a signal (only if it has none does it go to the larger one, as OpenOSC does) at the middle of
 its signal (AC: 0 V) and the trigger point to the centre; never 5 ns/div (2.4 periods of a 20 times interpolated trace).
-It stops when a round changes nothing (usually the third), after 8 rounds or 15 s; the toast says `Auto CH2 1V 200us 1kHz`. With no signal (under 5 counts, 0.2 div) all settings come
-back and the toast says so. AUTO, Back or Mode cancels and restores V/div, timebase and sweep. Positions, coupling,
+It stops when a round changes nothing (usually the third), after 8 rounds or 15 s; the toast says `Auto CH2 1V 200us 1kHz`. With no signal (under 5 counts, 0.2 div) V/div, timebase and sweep come
+back, the trigger level goes to 0 V (an old level could miss the next signal), and the toast says so. AUTO, Back or Mode cancels and restores V/div, timebase and sweep. Positions, coupling,
 edge and CH2 on/off are never touched, and it takes at most one attenuator relay change per channel and round. The algorithm:
 [internals.md](internals.md#auto-setup).
 
@@ -150,8 +150,8 @@ Generator, or hold Play/Pause on the scope.
 
 ## Settings and menus
 
-System opens **Settings**: Channel 1, Channel 2, Trigger, Timebase, Acquire, Measure, Decode, Display, Generator,
-System. F1-F3 jump to Channel 1, Channel 2 and Trigger (from System, F3 is two presses); the others by Up/Down and
+System opens **Settings**: Channel 1, Channel 2, Trigger, Timebase, Acquire, Measure, Decode, Display, Reference,
+Generator, System. F1-F3 jump to Channel 1, Channel 2 and Trigger (from System, F3 is two presses); the others by Up/Down and
 Right. Every page is two levels deep at most. The Measure key opens the Measure page and F4 the Analyze menu; the
 generator has its own screen (Mode twice) and the hold on Play/Pause.
 
@@ -169,12 +169,13 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 | Menu | Live | Shown, not yet settable (muted) |
 |---|---|---|
 | Channel 1, 2 | V/div (10 mV-10 V at the BNC, named at the probe tip), CH2 Display (CH1 is always on), Coupling (DC, AC, GND: GND reads 0 V whatever is connected; the footer names it), Probe (1X, 10X, 100X, 1000X), Position (+-4 div, while running), BW limit (about 20 MHz: a 25 MHz sine drops about 5 dB) | |
-| Timebase | Scale (5 ns-1000 s), Position (0.04 div steps, +-10000 div in the editor, the limits clamp it; muted while rolling), Mode (Auto: roll from 100 ms/div, as stock; Roll: from 20 ms/div; Normal: never, slow timebases sweep and trigger) | |
-| Trigger | Source (with CH2 on), Edge, Level (whole counts, within +-4 div: 0.4 mV at 10 mV/div, shown to 3 digits), Trigger 50 % (as the F3 hold; closes the menu), Sweep, Coupling (DC or AC) | - |
+| Timebase | Scale (5 ns-10 s), Position (0.04 div steps, +-10000 div in the editor, the limits clamp it; muted while rolling), Mode (Auto: roll from 100 ms/div, as stock; Roll: from 20 ms/div; Normal: never, slow timebases sweep and trigger) | |
+| Trigger | Source (with CH2 on), Edge, Level (whole counts, within +-4 div: 0.4 mV at 10 mV/div, shown to 3 digits; the editor's Up/Down move it at least one count, 40 mV at 1 V/div, so every press applies), Trigger 50 % (as the F3 hold; closes the menu), Sweep, Coupling (DC or AC), Force trigger (also in Analyze: one frame now without a trigger, so a waiting Single capture completes and Normal shows what is at the input; only while running) | - |
 | Acquire | Mode (Sample, Peak: the FPGA keeps each interval's extremes, so a 10 us pulse shows at 50 ms/div; the record then holds them too, which shifts its mean); the record is always 8K | |
-| Measure | Source (with CH2 on), Frequency, Period, Peak-peak, Maximum, Minimum, Mean, RMS, Rise time, Fall time, Counter (`Ctr`: the gate counter at 7 digits, e.g. `1.000000kHz`; `----` below about 4 Hz or without a signal), Duty (positive width over the period, in %), Span (Screen; Record: stopped, max, min, pk-pk, mean and RMS come from the whole 8000-sample record, read once a stop, and the panel title says `CH1 Record`; running, the screen as always) | |
+| Measure | Source (with CH2 on: CH1, CH2 or Both, a CH1 and a CH2 panel side by side with the first 4 items ticked, measured on the screen, CH1's alone while CH2 is off), Frequency, Period, Peak-peak, Maximum, Minimum, Mean, RMS, Rise time, Fall time, Counter (`Ctr`: the gate counter at 5 digits, e.g. `1.0000kHz` (more would show the scope's own clock error); `----` below about 4 Hz or without a signal), Duty (positive width over the period, in %), Span (Screen; Record: stopped, max, min, pk-pk, mean and RMS come from the whole 8000-sample record, read once a stop, and the panel title says `CH1 Record`; running, the screen as always) | |
 | Generator (Settings > Generator; the screen is Mode twice) | Output, Frequency (sine 1 Hz-25 MHz; square and pulse to 5 MHz, ramp to 1 MHz), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record), Shape | |
 | Display | Grid (On/Off: the frame and the grid dots together, as the FPGA draws them in one colour), Readouts (measurement panel), Cursors (also in Analyze) | |
+| Reference | Source (CH1, or CH2 while on), Slot (R1-R4), Save, Clear, R1-R4 (Off, Fixed, Follow; muted while empty): [below](#reference-waveforms) | |
 | System | Brightness (1-10), Dim after, Auto off, Wake on (what restarts those two timers besides a key: Keys only, Meter, Scope or Both; Meter: a reading that moves a tenth of its range, an autorange step, or OL turning into a value (leads put on a part; the only change continuity and diode count), not in mV or hold; Scope: a triggered capture while running; only the screen on show counts, as OpenOSC #169), Key beep (50 ms a key press, off by default), Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration (it runs DC coupled without the BW limit and puts both back), Trim results, Reset trims (asks first), About | |
 
 Frequency and period come from the FPGA's **gate counter** (whole cycles of the input over a 125 MHz clock, gated about
@@ -187,7 +188,7 @@ one row lower than before; it is still in Analyze as well.
 
 Trigger coupling is DC or AC, as in stock (no HF, LF or noise reject). Each channel keeps one level per coupling, so
 switching brings back that coupling's level (AC starts at 0 V). AC removes the signal's mean before the comparator
-(checked on the loopback; not with a moved position).
+(checked on the loopback, with the position moved too).
 
 ## Self calibration
 
@@ -347,13 +348,28 @@ Commands for the meter are in [scpi.md](scpi.md#meter).
 Kept: the screen last shown, timebase, CH1 and CH2 V/div, CH2 on, trigger source, edge, coupling, level (of the
 coupling in use) and sweep, the measurement panel's items and channel, Readouts, brightness, Dim after, Auto off, Wake on, the
 meter's function (never a current one), the trend's span, the generator's shape, frequency, amplitude, offset, duty and symmetry (its
-output always starts off), the decode protocol, source and UART baud, and the horizontal position. Also kept, and not touched by
+output always starts off), the decode protocol, source and UART baud, the horizontal position, and which reference waveforms show
+(the references themselves are kept apart, [below](#reference-waveforms)). Also kept, and not touched by
 Restore defaults: the unit's trims, the interleave trims (`:DEBug:ILV`, [internals.md](internals.md#interleave-correction)),
 the zero and `5A` trims of Self calibration. Channel positions
 are not settable yet, so they are not kept. Settings are written a few seconds after the last change and before every
 power-off; Settings > System > Restore defaults asks first, then writes the boot defaults at once. They are kept in the scope's data flash (the settings from before are copied there once, at the first start of this build), so
 neither an update over USB or BLE nor a first install by probe resets them. Record format and write rules:
 [internals.md](internals.md#settings-storage).
+
+## Reference waveforms
+
+Settings > Reference keeps up to four traces, R1-R4, to compare a live signal against. Pick the **Source** (CH1 or CH2) and
+the **Slot**, then **Save**: the channel's trace as the screen shows it now (running or stopped) is stored and shown, and a
+toast says what it was taken at (`Saved R1: CH1 500mV 200us`). A reference is drawn in violet, tagged `R1`-`R4` at the right.
+Each of the rows **R1**-**R4** is Off, **Fixed** (where it was on the screen: changing V/div, position or timebase does not
+move or rescale it) or **Follow** (at its channel's V/div and position now, so it stays on top of the same signal when you
+change them; the timebase is not followed). Followed, it keeps the resolution it was taken with: enlarged, its steps show,
+and what was off the screen at the save is left out. **Clear** empties the selected slot. They are kept in the scope's data flash over power-off, updates and
+Restore defaults (which only hides them).
+
+`Busy, try again` means a save to that slot came within a few tens of ms of the last one, or a host is reading a reply: press
+again. Over SCPI: `:REFerence<n>:SAVE`, `:DISPlay`, `:FOLLow`, `:CLEar`, `:DATA?`, `:SETup?` ([scpi.md](scpi.md#reference-waveforms)).
 
 ## Screenshots
 
