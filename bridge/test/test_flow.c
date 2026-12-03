@@ -22,14 +22,14 @@ static void test_marks(void) {
   static const uint32_t caps[] = {8192, 16384, 32768, 65536, 100352, 131072};
   for (unsigned i = 0; i < sizeof caps / sizeof caps[0]; i++) {
     flow_init(&f, caps[i]);
-    CHECK(f.high + FLOW_HEADROOM_MIN <= caps[i]);  // never less than 3 KB of room above the high mark
+    CHECK(f.high + FLOW_HEADROOM_MIN <= caps[i]);  // never less than 6 KB of room above the high mark
     CHECK(f.low >= 1024 && f.low < f.high);
-    CHECK(f.high >= caps[i] * 3 / 4 - 1 || caps[i] == 8192);
+    CHECK(f.high >= caps[i] * 3 / 4 - 1 || caps[i] <= 16384);  // the 6 KB floor rules below 48 KB
   }
   flow_init(&f, 131072);
   CHECK(f.high == 114688 && f.low == 28672);
   flow_init(&f, 8192);
-  CHECK(f.high == 5120 && f.low == 1280);
+  CHECK(f.high == 2048 && f.low == 1024);
 }
 
 static void test_steps(void) {

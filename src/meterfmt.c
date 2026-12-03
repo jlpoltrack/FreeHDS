@@ -37,6 +37,10 @@ enum meter_base meterfmt_func_base(enum meter_func f) {
     return f < METER_FUNC_COUNT ? (enum meter_base)funcs[f].base : BASE_V;
 }
 bool meterfmt_is_current(enum meter_func f) { return f >= METER_DCA && f <= METER_ACMA; }
+bool meterfmt_has_ranges(enum meter_func f) {
+    return f == METER_DCV || f == METER_ACV || f == METER_DCMV || f == METER_ACMV || f == METER_OHM || f == METER_CAP;
+}
+
 const char *meterfmt_jack(enum meter_func f) {
     return f == METER_DCA || f == METER_ACA ? "A jack" : f == METER_DCMA || f == METER_ACMA ? "mA jack" : 0;
 }

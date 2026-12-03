@@ -63,7 +63,14 @@ On the scope's C3, scope on:
 4. Dropped link: switch Bluetooth off on the Mac mid-transfer; the old image keeps running; the update works again.
 5. Wrong SHA-256 (edit the script's digest once): `ERR sha256 mismatch`.
 
-## Scope UART rate: one fixed 460800 (built 2026-11-30, host-tested; not yet run on the scope)
+## Scope UART rate: one fixed rate, 1.5 Mbaud since 2026-12-03
+
+**1,500,000 baud since 2026-12-03** (loader V13; scope first over USB, then the bridge): a BLE read of the scope's screen
+view fell from 85-93 ms to 39-64 ms, a two-channel record from about 1 s to 0.35-0.42 s; `baudtest.py` 5/5 shots, no drops,
+an XOFF pause on a record with no loss. Exact divider on the GD32 (`0x50`); the C3's RX FIFO interrupt at 32 bytes; flow headroom
+6 KB and an early second XOFF (`flow.h`). 2 Mbaud would gain about 3 ms a read and halve the margins. The history below is of 460800.
+
+### 460800 (built 2026-11-30)
 
 The bridge-to-scope UART was 115200 and the limit of everything bulk: a screenshot (153,608 bytes as 204,816 base64 characters)
 took 18 s, 97 % of the line's 11,520 bytes a second, and a BLE update of the 184 KB image 31 s, of which the lines (1,076 of 255

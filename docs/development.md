@@ -126,7 +126,7 @@ SWD or with `:DEBug:STATus?` ([internals.md](internals.md#status-block)).
 
 ### Debug log
 
-`log_printf()` (`src/log.c`) keeps lines in a 2 KiB buffer and sends them on USART0 (the internal 3-pin header, 460800
+`log_printf()` (`src/log.c`) keeps lines in a 2 KiB buffer and sends them on USART0 (the internal 3-pin header, 1.5 Mbaud
 8N1) only when asked with `LOG?`, because the ESP32-C3 BLE bridge on that header sleeps between commands.
 `python tools/blelog.py` (Tools-Bench `hds25s/`) polls it over BLE, prints each line with the time and saves it to
 `out/blelog/`. Reply format: the buffered lines (`<uptime ms> <text>\r\n`), then `LOG END <bytes> <dropped lines>\r\n`.

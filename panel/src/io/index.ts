@@ -101,6 +101,7 @@ async function handshake(probe: boolean) {
   // (SYST:MODE changes only the screen, nothing re-enumerates): the panel's parallel mode.
   const hds = isOpenHds(idn);
   link.unanswered = new Set(hds ? OPENHDS_UNANSWERED : []);
+  link.b64 = hds;
   openHdsCaps(hds ? await link.q('SYST:CAP?').catch(() => '') : null);
   useBoard(hds ? 'HDS25S' : null);
   // par: read again before a switch that needs it (SYST:PAR?), never at connect.
@@ -205,8 +206,8 @@ async function opener(kind: 'wifi' | 'ble'): Promise<() => Promise<Transport>> {
 async function afterOpen() {
   const remoteOn = on(await link.q('SYST:REM?').catch(() => '0'));
   const { profile, mode } = get();
-  const fits = PROFILE_OF[mode] === null || PROFILE_OF[mode] === profile;
-  set({ remote: remoteOn, link: 'connected', mode: fits ? mode : profile === 'XDM1041' ? 'dmm' : 'scope' });
+  const fits = (PROFILE_OF[mode] === null || PROFILE_OF[mode] === profile) && !usbOnly(mode);
+  set({ remote: remoteOn, link: 'connected', mode: fits ? mode : profile === 'XDM1041' || usbOnly('scope') ? 'dmm' : 'scope' });
   // After the loop's first batch, where the scope holds a frame: its 9 queries took 4 ms there, ~380 ms
   // before it (ZT703S, 0.21.19). The view shows the defaults meanwhile.
   startLoop();
@@ -402,8 +403,12 @@ async function followHdsMode() {
   }
 }
 
+// OpenHDS over its BLE bridge: no Bode (owner, 2026-12-03): its records take a second or more each over BLE, where the
+// scope's screen view (WAV:VIEW?) comes about 11 times a second (docs/panel.md).
+export const usbOnly = (m: Mode) => get().model === 'HDS25S' && link.kind === 'ble' && m === 'bode';
+
 export async function setMode(m: Mode) {
-  if (get().link === 'switching' || get().link === 'reconnecting' || get().lease) return;
+  if (get().link === 'switching' || get().link === 'reconnecting' || get().lease || usbOnly(m)) return;
   set({ mode: m });
   const id = await stopLoop(); // the scope loop releases its held frame on exit
   await filesIdle(); // right after Files was closed, a listing may still page

@@ -467,6 +467,15 @@ static char *reply_text(const char *cmd, scpi_out_t *out, char *buf, size_t cap,
     return buf;
 }
 
+// MMEM:DATA? of shot K by its name in the list
+static const char *data_cmd(unsigned k) {
+    static char line[64];
+    struct shot_info i = {0};
+    shots_info(k, &i);
+    snprintf(line, sizeof line, "MMEM:DATA? \"SCREENSHOTS/SHOT%04u.PNG\"", (unsigned)(i.seq % 10000U));
+    return line;
+}
+
 static void scpi_cmds(void) {
     fresh();
     scpi_init("TEST", "0");
@@ -474,18 +483,14 @@ static void scpi_cmds(void) {
     char buf[512];
     scpi_out_t out;
     bool r;
-    reply_text(":SAVe:SHOT:LIST?", &out, buf, sizeof buf, &r);
-    CHECK(r && strcmp(buf, "0\n") == 0);
+    reply_text("MMEM:CAT? \"SCREENSHOTS\"", &out, buf, sizeof buf, &r);
+    CHECK(r && strcmp(buf, "0,0\n") == 0);
     for (unsigned k = 1; k <= 20; k++) save(k, k % 2 ? "OSC" : "DMM");
     reply_text(":SAVe:SHOT:LIST?", &out, buf, sizeof buf, &r);
-    CHECK(r && strncmp(buf, "20;1,1,", 7) == 0 && strstr(buf, ";20,20,") && strstr(buf, ",DMM"));
-    CHECK(strlen(buf) < 400);
+    CHECK(r && strcmp(buf, "error\n") == 0);  // retired for MMEM (one dialect)
     reply_text(":save:shot:stat?", &out, buf, sizeof buf, &r);
     CHECK(r && strstr(buf, "count=20"));
-    // DATA? 3: the PNG itself, raw; a small one goes in one piece
     size_t wn = expect_png(3, want_png);
-    reply_text(":SAVe:SHOT:DATA? 3", &out, buf, sizeof buf, &r);
-    CHECK(r && out.raw && out.len == 0 && out.ext && out.ext_len == wn && !out.more && memcmp(out.ext, want_png, wn) == 0);
     // OpenOSC's names: MMEM:CAT? pages of 10, oldest first, named as on the USB drive; MMEM:DATA? the same file as a block
     reply_text("MMEM:CAT? \"SCREENSHOTS\"", &out, buf, sizeof buf, &r);
     CHECK(r && strncmp(buf, "20,10,\"SHOT0001.PNG\",", 21) == 0 && strstr(buf, "\"SHOT0010.PNG\",") && !strstr(buf, "SHOT0011"));
@@ -516,8 +521,8 @@ static void scpi_cmds(void) {
     take();
     wn = expect_png(200, want_png);
     CHECK(wn > 38000);
-    reply_text(":SAVe:SHOT:DATA? 20", &out, buf, sizeof buf, &r);
-    CHECK(r && out.raw && out.len == 0 && out.ext && memcmp(out.ext, "\x89PNG", 4) == 0 && out.more);
+    reply_text(data_cmd(20), &out, buf, sizeof buf, &r);
+    CHECK(r && !out.raw && out.len == 11 && out.ext && memcmp(out.ext, "\x89PNG", 4) == 0 && out.more);
     static uint8_t got[PNG_FILE_MAX + 4096];
     size_t n = out.ext_len;
     memcpy(got, out.ext, n);
@@ -533,22 +538,22 @@ static void scpi_cmds(void) {
         refills++;
     }
     CHECK(n == wn && memcmp(got, want_png, wn) == 0);
-    printf("  DATA? gave %zu bytes in %u refills\n", n, refills);
+    printf("  MMEM:DATA? gave %zu bytes in %u refills\n", n, refills);
     // a dropped reply ends the reader
-    reply_text(":SAVe:SHOT:DATA? 20", &out, buf, sizeof buf, &r);
+    reply_text(data_cmd(20), &out, buf, sizeof buf, &r);
     CHECK(r && out.more && !shots_clear());
     CHECK(out.more(NULL, 0, NULL) == 0);
     CHECK(shots_clear());
     run_idle(100000);
     // errors
-    reply_text(":SAVe:SHOT:DATA? 1", &out, buf, sizeof buf, &r);
+    reply_text("MMEM:DATA? \"SCREENSHOTS/SHOT0001.PNG\"", &out, buf, sizeof buf, &r);
     CHECK(r && strcmp(buf, "error\n") == 0);  // nothing there after the clear
-    reply_text(":SAVe:SHOT:LIST?", &out, buf, sizeof buf, &r);
-    CHECK(strcmp(buf, "0\n") == 0);
+    reply_text("MMEM:CAT? \"SCREENSHOTS\"", &out, buf, sizeof buf, &r);
+    CHECK(strcmp(buf, "0,0\n") == 0);
     save(1, "OSC");
     uint32_t a = DF_SHOT_BASE + 0x100 + 50;
     fd_poke(a, fd_mem[a] ^ 0x01U);  // a damaged file is refused
-    reply_text(":SAVe:SHOT:DATA? 1", &out, buf, sizeof buf, &r);
+    reply_text(data_cmd(1), &out, buf, sizeof buf, &r);
     CHECK(r && strcmp(buf, "error\n") == 0 && shots_clear());
     reply_text(":SAVe:SHOT:CLEar", &out, buf, sizeof buf, &r);
     CHECK(!r);

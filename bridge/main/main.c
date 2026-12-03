@@ -42,7 +42,7 @@
 #define REPLY_QUIET_MS 30      // reply over once the UART is quiet this long after a line end ...
 #define REPLY_MIDLINE_MS 250   // ... but a reply cut mid-line (a streamed B64 line) may only be paused
 #define NOTIFY_WAIT_US 600000  // a notification waits this long for BLE buffers before its data is dropped
-#define UART_RING 8192         // the UART driver's RX ring: 0.18 s of a full-rate reply at 460800 (0.09 s at 921600), emptied into the FIFO
+#define UART_RING 8192         // the UART driver's RX ring: 55 ms of a full-rate reply at 1.5 Mbaud, emptied into the FIFO
 #define FIFO_TARGET (16 * 1024)  // holds a PNG screenshot or a deep record (<= 13 KB base64) without a pause; XON/XOFF covers more
 #define FIFO_MIN UART_RING        // never less than the ring this replaces (taken from the heap before BLE starts, kept if no larger block fits)
 #define HEAP_RESERVE (48 * 1024)  // free heap left after the FIFO: BLE connections, OTA, the light-sleep CPU retention (1.7 KB)
@@ -446,6 +446,8 @@ static void uart_init(void) {
                      .source_clk = UART_SCLK_XTAL};  // XTAL: baud stays right while the CPU clock scales
   ESP_ERROR_CHECK(uart_driver_install(UART_PORT, UART_RING, 0, 32, &uart_queue, 0));
   ESP_ERROR_CHECK(uart_param_config(UART_PORT, &c));
+  // The 128-byte hardware FIFO interrupts at 32, not ESP-IDF's 120: at 1.5 Mbaud 120 left 53 us before an overrun, 32 leaves 640
+  ESP_ERROR_CHECK(uart_set_rx_full_threshold(UART_PORT, 32));
   ESP_ERROR_CHECK(uart_set_pin(UART_PORT, PIN_TX, PIN_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
   // Weakest drive (~5 mA): limits what TX pushes into the scope's RX clamp diode in the 1 s after it powers off
   ESP_ERROR_CHECK(gpio_set_drive_capability(PIN_TX, GPIO_DRIVE_CAP_0));

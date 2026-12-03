@@ -1,4 +1,4 @@
-// XON/XOFF flow control toward the scope's TX (the bridge's radio drains slower than the 460800 baud line fills), hardware-free:
+// XON/XOFF flow control toward the scope's TX (the bridge's radio drains slower than the 1.5 Mbaud line fills), hardware-free:
 // tests/test_bridge_flow.py compiles it, and Hardware-OpenHDS's tests/test_flow_link.c runs it against the scope's side
 // (src/uart_flow.c there). The scope stops sending at XOFF and goes on at XON; it ends a pause by itself after 1 s without
 // XOFF (UART_FLOW_TIMEOUT_MS), so the bridge repeats XOFF while it holds the scope and XON a few times after it lets go.
@@ -12,7 +12,12 @@
 #define FLOW_XOFF 0x13U
 #define FLOW_REPEAT_MS 250U  // XOFF repeated while holding, XON repeated after letting go: four tries inside the scope's 1 s
 #define FLOW_XON_REPEATS 2U  // XON sent again this many times after a resume (a lost XON costs 250 ms, not a timeout)
-#define FLOW_HEADROOM_MIN 3072U
+#define FLOW_HEADROOM_MIN 6144U
+// An XOFF not heard: the buffer still rising this much FLOW_RECHECK_MS after it. Sent again then, not after FLOW_REPEAT_MS:
+// at 1.5 Mbaud 250 ms are 37 KB, more than the headroom and the driver's ring (a lost XOFF lost data, test_flow_link 2026-12-03).
+// A heard XOFF lets up to about 3.3 KB in behind it: the odd extra XOFF that causes is harmless.
+#define FLOW_UNHEARD 1024U
+#define FLOW_RECHECK_MS 20U
 
 enum flow_action { FLOW_NONE, FLOW_SEND_XOFF, FLOW_REPEAT_XOFF, FLOW_SEND_XON, FLOW_REPEAT_XON };
 
@@ -22,19 +27,20 @@ struct flow {
   uint8_t xon_left;
   uint32_t paused_at, last_ms;
   uint32_t last_pause_ms;  // the pause that FLOW_SEND_XON just ended
+  uint32_t xoff_level;     // the level when the last XOFF went out
 };
 
 // The marks for a buffer of cap bytes. What can still arrive after XOFF: the scope's main-loop pass before it sees the byte
-// (10 ms of 46 kB/s, 0.5 KB), bytes the bridge's own TX had queued ahead of the XOFF (a 244-byte BLE write, 0.25 KB),
-// and the stack's delay before the next check (10 ms at most, 0.5 KB): about 1.3 KB, so cap/8 with a floor of 3 KB leaves
-// more than twice that, and the UART driver's 8 KB ring is behind it.
+// (10 ms of 150 kB/s at 1.5 Mbaud, 1.5 KB), bytes the bridge's own TX had queued ahead of the XOFF (a 244-byte BLE write,
+// 0.25 KB), and the stack's delay before the next check (10 ms at most, 1.5 KB): about 3.3 KB, so cap/8 with a floor of 6 KB
+// leaves nearly twice that, and the UART driver's 8 KB ring is behind it.
 static inline void flow_init(struct flow *f, uint32_t cap) {
   uint32_t head = cap / 8U > FLOW_HEADROOM_MIN ? cap / 8U : FLOW_HEADROOM_MIN;
   f->high = cap - head;
   f->low = f->high / 4U > 1024U ? f->high / 4U : 1024U;
   f->paused = false;
   f->xon_left = 0;
-  f->paused_at = f->last_ms = f->last_pause_ms = 0;
+  f->paused_at = f->last_ms = f->last_pause_ms = f->xoff_level = 0;
 }
 
 // level: bytes waiting in the buffer; now_ms: any monotonic clock. Returns what to send (FLOW_XOFF or FLOW_XON as one byte)
@@ -44,6 +50,7 @@ static inline enum flow_action flow_step(struct flow *f, uint32_t level, uint32_
       f->paused = true;
       f->xon_left = 0;
       f->paused_at = f->last_ms = now_ms;
+      f->xoff_level = level;
       return FLOW_SEND_XOFF;
     }
     if (f->xon_left && now_ms - f->last_ms >= FLOW_REPEAT_MS) {
@@ -60,8 +67,10 @@ static inline enum flow_action flow_step(struct flow *f, uint32_t level, uint32_
     f->last_ms = now_ms;
     return FLOW_SEND_XON;
   }
-  if (now_ms - f->last_ms >= FLOW_REPEAT_MS) {
+  bool unheard = level > f->xoff_level + FLOW_UNHEARD && now_ms - f->last_ms >= FLOW_RECHECK_MS;
+  if (unheard || now_ms - f->last_ms >= FLOW_REPEAT_MS) {
     f->last_ms = now_ms;
+    f->xoff_level = level;
     return FLOW_REPEAT_XOFF;
   }
   return FLOW_NONE;

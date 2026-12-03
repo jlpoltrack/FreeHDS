@@ -43,6 +43,7 @@ uint8_t meterfmt_func_sub(enum meter_func f);
 const char *meterfmt_func_name(enum meter_func f);
 enum meter_base meterfmt_func_base(enum meter_func f);
 bool meterfmt_is_current(enum meter_func f);
+bool meterfmt_has_ranges(enum meter_func f);  // a range to choose: AUTO/MANUAL and RANG mean something (not diode, beep, A)
 // The jack a current function reads through, for the screen: "A jack" (A) or "mA jack" (mA); NULL for the others,
 // which use the V and COM jacks (OpenOSC's jack hint, #41). The words are not checked against the case's marking.
 const char *meterfmt_jack(enum meter_func f);

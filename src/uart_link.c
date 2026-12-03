@@ -68,6 +68,7 @@ void uart_link_init(void) {
     gpio_config(GPIOA, GPIO_PIN_10, GPIO_IN_FLOATING);
     uart_dma_start();  // also DMA0's clock
     uart_dma_set_ctl(uart_scpi_flow_ctl);  // XON and XOFF from the bridge
+    uart_dma_set_room(uart_scpi_rx_room);  // a batch of queries waits in the ring, not dropped (-363)
     DMA_CHCTL(DMA0, TX_CH) = 0;
     DMA_CHPADDR(DMA0, TX_CH) = (uint32_t)(uintptr_t)&USART_DATA(USART0);
     USART_CTL2(USART0) |= USART_CTL2_DENT;  // requests reach the channel only while it is enabled

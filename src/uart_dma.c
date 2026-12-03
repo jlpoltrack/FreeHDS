@@ -12,7 +12,7 @@ static uint8_t ring[UART_RX_RING] __attribute__((aligned(4)));
 static struct uart_rx rx;
 
 // Very high priority: the LCD flush (channel 0, memory to memory, 19200 half-words) would otherwise take every bus slot
-// for milliseconds and the USART's byte, one deep, would be overrun (a byte is 21.7 us at 460800).
+// for milliseconds and the USART's byte, one deep, would be overrun (a byte is 6.7 us at 1.5 Mbaud).
 void uart_dma_start(void) {
     RCU_AHBEN |= RCU_AHBEN_DMA0;
     uart_rx_init(&rx, ring, UART_RX_RING);
@@ -30,6 +30,9 @@ void uart_dma_start(void) {
 
 struct uart_stats *uart_dma_stats(void) { return &rx.st; }
 void uart_dma_set_ctl(uart_rx_ctl ctl) { rx.ctl = ctl; }
+#ifndef FLASH_FOR_LOADER
+void uart_dma_set_room(uart_rx_room room) { rx.room = room; }
+#endif
 
 uint32_t uart_dma_poll(uart_rx_sink sink) {
     // The error flags are sticky: this read, followed by the DMA's next read of DATA, clears them (GD32F30x User Manual

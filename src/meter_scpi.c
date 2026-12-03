@@ -99,9 +99,7 @@ static enum meter_func range_table(enum meter_func t) {
     return t == METER_DCMV ? METER_DCV : t == METER_ACMV ? METER_ACV : t;
 }
 
-static bool has_ranges(enum meter_func t) {
-    return t == METER_DCV || t == METER_ACV || t == METER_DCMV || t == METER_ACMV || t == METER_OHM || t == METER_CAP;
-}
+#define has_ranges meterfmt_has_ranges
 
 static int s_auto(const scpi_req_t *req) {
     bool on = true;

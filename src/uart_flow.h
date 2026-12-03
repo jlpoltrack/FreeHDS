@@ -1,5 +1,5 @@
 // Flow control toward the scope's TX on USART0, from the BLE bridge (XON/XOFF, in-band): the bridge's radio drains slower than
-// 460800 baud fills, so it sends XOFF (0x13) when its buffer is high and XON (0x11) when it is low (bridge/main/flow.h). While paused no new transmit chunk starts (at most one, 256 bytes, is in flight); the bridge repeats XOFF while it
+// 1.5 Mbaud line fills, so it sends XOFF (0x13) when its buffer is high and XON (0x11) when it is low (bridge/main/flow.h). While paused no new transmit chunk starts (at most one, 256 bytes, is in flight); the bridge repeats XOFF while it
 // holds us, so a pause that is not refreshed for UART_FLOW_TIMEOUT_MS ends by itself (a lost XON, or a bridge that reset) and is
 // counted. Hardware-free; host-tested (tests/test_uart_flow.c, test_flow_link.c). docs/scpi.md "Over BLE (USART0)".
 #ifndef UART_FLOW_H

@@ -52,9 +52,9 @@ same time over the vendor interface (`hds25s.py`) or BLE, all through one parser
 - `tools/panel_cmd_probe.py [--ble] [--dmm]` asks the scope every query the panel uses and lists what it answers.
 - `tools/viewcheck.py` checks `WAV:VIEW?` on the loopback: the edge at t = 0 and the record's levels at nine timebases.
 
-## Bluetooth: evaluated, not built (2026-12-03)
+## Bluetooth (built 2026-12-03)
 
-Measured over the bridge (`hds25s_ble.py`, one query at a time) against USB:
+Measured at 460800 baud, before the panel had BLE (`hds25s_ble.py`, one query at a time) against USB:
 
 | | USB (CDC) | BLE |
 |---|---|---|
@@ -72,5 +72,11 @@ most) and generator need only a few queries and would work as well as over USB.
 Building it would need a Web Bluetooth transport for the bridge's Nordic UART service (upstream's is for OpenOSC's
 module), `B64` line decoding for binary replies and XON/XOFF dropped from the stream, about 150 lines in `src/link.ts` and
 `src/transports.ts`. Against it: a live scope at 2-4 frames a second, the bridge kept awake (it sleeps
-between commands otherwise) for as long as the panel polls, and Web Bluetooth only in Chromium browsers. Decision pending (owner): BLE for the
-meter and generator only, a slow scope view, or none.
+between commands otherwise) for as long as the panel polls, and Web Bluetooth only in Chromium browsers. Decided (owner, 2026-12-03): the meter,
+generator and scope over BLE, the scope from the screen view (`WAV:VIEW?` at 1.5 Mbaud: 39 ms with CH1, 64 ms with both; a
+two-channel record 0.35-0.42 s; at 460800 85-93 ms and about 1 s), status every 1.5 s and settings every 4 s and after an edit
+over BLE (`scope.ts` `slowLink`: every 0.5 s they took most of the link); the view is labelled a Bluetooth preview
+(USB is the scope's full link). While a reply is overdue the panel sends an empty line each second (`link.ts` `next`): the
+bridge sleeps 2 s after the last write, and Auto Setup's reply came later, Record mode off there, FFT, decode and X-Y slow; Bode USB only. The panel decodes
+the bridge's `B64` lines (`link.ts` `unB64`). Wi-Fi is OpenOSC's
+wireless module only (it joins a network and serves the panel itself); the bridge has no Wi-Fi.

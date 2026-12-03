@@ -164,7 +164,7 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (stock's command names, so Tools-Bench hds25s.py works) ----
 
-#define VERSION "0.13"
+#define VERSION "0.14"
 
 static bool loader_requested, uart_loader_requested;
 

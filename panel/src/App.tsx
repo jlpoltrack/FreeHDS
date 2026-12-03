@@ -76,7 +76,8 @@ function Header() {
           <button
             key={t.id}
             onClick={() => void io.setMode(t.id)}
-            disabled={lease !== null}
+            disabled={lease !== null || io.usbOnly(t.id)}
+            title={io.usbOnly(t.id) ? `${t.label} needs USB on the HDS25S (Bluetooth carries the meter and generator)` : undefined}
             aria-current={mode === t.id}
             aria-label={t.label}
             className={clsx(
@@ -106,7 +107,7 @@ function Header() {
         <span className="flex items-center gap-1.5 text-xs">
           <span className={clsx('h-2 w-2 rounded-full', link === 'connected' ? 'bg-success' : 'animate-pulse bg-amber')} />
           <span className={link === 'connected' ? 'text-success' : 'text-amber'}>{link === 'connected' ? 'Connected' : 'Re-enumerating…'}</span>
-          <span className="text-muted max-md:hidden" title={idn ? `Serial ${idn.serial}` : undefined}>{model} · OpenOSC {idn?.fw ?? '?'} · {profile}</span>
+          <span className="text-muted max-md:hidden" title={idn ? `Serial ${idn.serial}` : undefined}>{model} · {model === 'HDS25S' ? `OpenHDS ${idn?.fw ?? '?'}` : `OpenOSC ${idn?.fw ?? '?'} · ${profile}`}</span>
         </span>
         <Btn active={remote} tone={remote ? 'amber' : 'neutral'} onClick={() => void io.setRemote(!remote)} title="SYST:REM — lock the device keys">
           {remote ? <Lock size={13} /> : <LockOpen size={13} />} {remote ? 'Remote' : 'Local'}

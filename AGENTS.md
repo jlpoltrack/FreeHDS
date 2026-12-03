@@ -110,8 +110,8 @@ Commands, UI and code:
 - **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests); run
   `tools/release_check.sh` before every commit.
 - **Versions and tags only at a release** (owner, 2026-12-01): changes collect under "Unreleased" in `CHANGELOG.md`; a
-  release bumps `VERSION` (`main.c`), tags `v<version>` and makes a GitHub release with `app.bin` and `install.bin` built
-  from the tag, their SHA-256 in the notes. Other tags only mark archives (`pre-squash-*`, `layout-v1-migration`).
+  release bumps `VERSION` (`main.c`), tags `v<version>` and makes a GitHub release with `app.bin`, `install.bin` and the
+  bridge's `ble_bridge.bin` built from the tag, their SHA-256 in the notes (the bridge's since 0.14: the pair must match). Other tags only mark archives (`pre-squash-*`, `layout-v1-migration`).
 - **Refactors keep images identical** (`tools/build_hashes.sh` on a `git archive HEAD` copy and the tree); a change that
   must alter code but not hardware behaviour passes `tools/regtrace.py old.elf new.elf`.
 - **`status` is pinned at `0x20000004`** by `ld/app.ld` (the link fails if it moves); `inject_key` stays at status + `0x3C`.

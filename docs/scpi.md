@@ -6,7 +6,8 @@ commands for one thing, and our own names only where OpenOSC has none (decode se
 End every command with `\n`. The loader's commands and `:SYSTem:LOADer...` are in [loader-and-updates.md](loader-and-updates.md).
 Tools-Bench `hds25s/tools/` (`hds.py`, `oscm.py`) and zoyi_gui are the clients.
 
-`:SAVe:SHOT:*` lists and fetches the screenshots of the Save key ([below](#screenshots-in-flash)).
+`MMEM:CAT?` and `MMEM:DATA?` list and fetch the screenshots of the Save key, `:SAVe:SHOT:CLEar` and `STATus?` are ours
+([below](#screenshots-in-flash)).
 
 How this set compares with OpenOSC's (every command, what the hardware allows, what to add): [openosc-compare.md](openosc-compare.md), part 2.
 
@@ -150,8 +151,8 @@ moment: a client streaming records (20 a second) left the screen blank. Live vie
 
 What cannot work: records of 512K or 64K points (ours are 8000 or 4000), roll (read as off), peak decimation only from the
 8000-sample record in buckets of two or more samples, noise reject, AC coupling, the counter and quality readouts,
-the meter and generator pages, FFT and Bode, and the BLE link's two-channel frames over 7.8 KB (the unsent rest of a 192-byte refill
-would not fit; zeros stand in).
+the meter and generator pages, FFT and Bode. Two-channel frames work over BLE as over USB since 2026-12-03 (USART0 refills
+a streamed reply with 56 bytes unsent, which fit in front of the second channel's whole record).
 
 ## Meter
 
@@ -259,11 +260,9 @@ Binary replies go out as base64 over BLE.
 
 | Command | Reply / effect |
 |---|---|
-| `:SAVe:SHOT:LIST?` | `<count>;<n>,<seq>,<uptime ms>,<screen>;...` oldest first, `n` from 1, `count` at most 20: `0` when empty |
-| `:SAVe:SHOT:DATA? <n>` | The shot's PNG file as it was stored, raw like `DISP:DATA? PNG`'s (ends at its IEND chunk), after its CRC-32 is checked against the slot's header. `-224` for an `n` outside the list, `-200` (reply `error`) when the file fails its CRC. Index `n` shifts when a save drops the oldest: the list's `seq` is the stable number |
 | `:SAVe:SHOT:CLEar` | Erases every slot, polled (about 5 s, no stall); `-200` while a save or a read is going |
-| `MMEM:CAT? "<folder>"[,<start>]` | OpenOSC's listing: `total,count,"SHOTnnnn.PNG",bytes,...` oldest first, 10 a page from `start`, named as on the USB drive (`nnnn` the sequence number). SCREENSHOTS holds the shots; LOGS, CAPTURES, DECODE and FRA are empty; another name `-257` |
-| `MMEM:DATA? "SCREENSHOTS/<name>"` | That shot's PNG as an IEEE block, CRC-checked as `:SAVe:SHOT:DATA?`; `-256` for a name not in the list, `-257` for another folder |
+| `MMEM:CAT? "<folder>"[,<start>]` | OpenOSC's listing (replaces `:SAVe:SHOT:LIST?` and `DATA?`, retired 2026-12-03: one dialect): `total,count,"SHOTnnnn.PNG",bytes,...` oldest first, 10 a page from `start`, named as on the USB drive (`nnnn` the sequence number). SCREENSHOTS holds the shots; LOGS, CAPTURES, DECODE and FRA are empty; another name `-257` |
+| `MMEM:DATA? "SCREENSHOTS/<name>"` | That shot's PNG as an IEEE block, after its CRC-32 is checked against the slot's header (`-200`, reply `error`, when it fails or a save or Clear holds the slot); `-256` for a name not in the list, `-257` for another folder |
 | `:SAVe:SHOT:STATus?` | `state=idle\|erasing\|saving\|clearing\|nochip,count,keep=20,slots=21,next,ready,seq,last=none\|ok\|failed,hold_ms` (the last frozen time), `prep_ms`, `max_poll_us` (the longest save step), `saves`, `fails` |
 
 ## Reference waveforms
@@ -299,42 +298,41 @@ Every command the main image accepts over USB works on USART0 too, so with the c
   bytes USB would carry, including the `\n` after a block. Tools-Bench's `hds25s_ble.py` turns the line back into
   those bytes, so `query_ieee()` and `query_block()` work unchanged. A damaged line (bytes lost on the way) fails the
   base64 decode and never gives a short block. UTF-8 text such as `2kΩ` stays text.
-- *Link rate* (`src/uart_baud.h`, `uart_rx.c`, `uart_dma.c`). One fixed rate, `UART_LINK_BAUD` = 460800 8N1, set at start-up by the
+- *Link rate* (`src/uart_baud.h`, `uart_rx.c`, `uart_dma.c`). One fixed rate, `UART_LINK_BAUD` = 1,500,000 8N1 (460800 until 2026-12-03, loader V13), set at start-up by the
   main image and the loader, the same as the bridge's (`bridge/main/link_baud.h`; `tools/check_layout.py` compares
   the two). No negotiation, no fall-back: the pair is built and updated together (before 2026-11-30 it was 115200; a scope and a
-  bridge of different generations do not talk). BAUD register at PCLK2 = 120 MHz: `0x104` (+0.16 %); the C3 side divides 40 MHz
-  (-0.002 %, ESP-IDF knowledge). Reception is DMA0 channel 4 (USART0_RX, User Manual 10.3), circular, at the highest software
-  priority so the LCD flush on channel 0 cannot starve it, into a 2 KB RAM ring (44 ms at 460800, 22 ms at 921600) that the
+  bridge of different generations do not talk). BAUD register at PCLK2 = 120 MHz: `0x50` (exact); the C3 side divides its 40 MHz XTAL
+  (-0.08 %, ESP-IDF knowledge). Its 128-byte hardware FIFO interrupts at 32 bytes, not ESP-IDF's 120 (0.64 ms before an overrun). Reception is DMA0 channel 4 (USART0_RX, User Manual 10.3), circular, at the highest software
+  priority so the LCD flush on channel 0 cannot starve it, into a 2 KB RAM ring (13.6 ms at 1.5 Mbaud; the bridge sends at the radio's pace) that the
   main loop drains by reading the channel's remaining-count register: no interrupt per byte, so the USART's one-byte buffer
-  never waits on the CPU (a byte is 21.7 us at 460800, 10.9 us at 921600). 2 KB covers a frame drawn (about 7 ms) or an
+  never waits on the CPU (a byte is 6.7 us). 2 KB covers a frame drawn (about 7 ms) or an
   Auto Setup step. It does not cover a flash erase in the loader (45 ms typical, 800 ms worst) nor the loader-slot write after boot
   (1-2 s): the host sends nothing then, and a line lost to it is sent again. Transmit is DMA0 channel 3 (USART0_TX) from a 1,024-byte ring
-  (22 ms), in chunks of at most 256 bytes, one transmission-complete interrupt a chunk (2026-12-03; before, an interrupt a byte,
+  (6.8 ms), in chunks of at most 256 bytes, one transmission-complete interrupt a chunk (2026-12-03; before, an interrupt a byte,
   which at 4 Mbaud would take 10-15 % of the CPU). `:SYSTem:UART:BAUD?` (this link only, alone on its line) answers
   `<rate>,<bytes received>,<framing or noise events>,<overrun events or ring laps suspected>,<XOFF pauses>,<longest pause ms>,<pauses ended
   by the timeout>`: a damaged byte drops its line whole, and the counters say whether the rate is too high. The error flags are sticky
   (cleared by reading STAT0 and then DATA, GD32F30x User Manual Rev 3.4 p. 457, and DATA is read by the DMA), so an event is counted
   once, not at every poll that still sees the flag: the poll reads STAT0 before the DMA count, and a flag seen again with no byte
   stored in between is the same event (`uart_rx.h`; before 2026-11-30's fix 192 received bytes showed 41,771 flags). `cmake
-  -DUART_BAUD=921600` builds an experiment (both ends, with the bridge built the same).
-- *Flow control (bridge to scope).* The bridge's radio carries less than the line (a screenshot is 46 kB/s of base64; the radio about
-  20-45 kB/s), so the bridge holds the scope back with in-band XON/XOFF: **XOFF (0x13) when its UART FIFO passes a high-water mark,
-  XON (0x11) below a low one** (`bridge/main/flow.h`: high = FIFO size minus the larger of 3 KB and 1/8, low = a quarter of high; 128 KB:
-  114,688 and 28,672 bytes; 8 KB: 5,120 and 1,280). Neither byte is ever part of a command or of base64 or text replies (the replies are
+  -DUART_BAUD=<rate>` builds another rate (both ends, with the bridge built `-DLINK_BAUD=` the same).
+- *Flow control (bridge to scope).* The bridge's radio carries less than the line (150 kB/s at 1.5 Mbaud; the radio about 20-45 kB/s), so the bridge holds the scope back with in-band XON/XOFF: **XOFF (0x13) when its UART FIFO passes a high-water mark,
+  XON (0x11) below a low one** (`bridge/main/flow.h`: high = FIFO size minus the larger of 6 KB and 1/8, low = a quarter of high, at least 1 KB; 128 KB:
+  114,688 and 28,672 bytes; 16 KB: 10,240 and 2,560). Neither byte is ever part of a command or of base64 or text replies (the replies are
   printable or CR LF; only `LOG?` and binary go as base64), so the receive path takes them out of the stream before the line ring sees
   them (`uart_rx.c`, in the loader too); they work anywhere in a line. At XOFF no new transmit chunk starts (`uart_scpi.c`
   `uart_scpi_tx_peek`: the 1,024-byte TX ring stays queued, the chunk in flight goes on: 256 bytes at most, inside the bridge's
-  3 KB or more of headroom), at XON the main loop starts it again. The bridge repeats XOFF every 250 ms while it holds the scope and XON twice, 250 ms
+  6 KB or more of headroom), at XON the main loop starts it again. The bridge repeats XOFF every 250 ms while it holds the scope, and after 20 ms if its FIFO rose 1 KB past the last XOFF (one not heard: 250 ms are 37 KB at 1.5 Mbaud), and XON twice, 250 ms
   apart, after it lets go, and **a pause that gets no XOFF for 1 s ends by itself** (`UART_FLOW_TIMEOUT_MS`, counted in the last field of
   `:SYSTem:UART:BAUD?`), so a lost XON, or a bridge that reset, cannot hang the scope. The bridge sends flow bytes only after its FIFO
   first passed the high mark: a short reply (the bridge's own `*IDN?` self-test, every ordinary command) never meets one, so a
   scope or bridge image that doesn't know them is not disturbed by them. What can still arrive after XOFF is the scope's main-loop
-  pass before it sees the byte (a screenshot's passes are a few ms; 10 ms is 0.5 KB) plus whatever the bridge's own TX had queued
-  ahead of the XOFF (0.25 KB), which the 3 KB of headroom and the bridge's 8 KB driver ring cover many times over. The loader sends
+  pass before it sees the byte (a screenshot's passes are a few ms; 10 ms is 1.5 KB) plus whatever the bridge's own TX had queued
+  ahead of the XOFF (0.25 KB), which the 6 KB of headroom and the bridge's 8 KB driver ring cover many times over. The loader sends
   replies of at most 130 bytes, one per command and only after the host's command, so it neither pauses nor needs to: it only drops the
   bytes. Host-tested against the bridge's real `flow.h`/`fifo.h` on a model of the wire and a slow radio: `tests/test_flow_link.c`.
-- *Timing.* `DISP:DATA? PNG` is a PNG of 2-10 KB now (13,000 base64 characters at most: 0.3 s at 460800 baud, 40 KB at the very worst: 1.2 s;
-  it took 18 s as 153,608 bytes of RGB565 at 115200) and holds USB and screen redraws off meanwhile; `:DEBug:STATus?` 0.2 s; a deep record (8,004 bytes) 0.9 s.
+- *Timing.* `DISP:DATA? PNG` is a PNG of 2-10 KB now (13,000 base64 characters at most: 0.09 s of line at 1.5 Mbaud, about 0.9 s over BLE (radio-bound);
+  it took 18 s as 153,608 bytes of RGB565 at 115200) and holds USB and screen redraws off meanwhile; `:DEBug:STATus?` 0.2 s; a two-channel record (16 KB) 0.34-0.42 s over BLE, `WAV:VIEW?` 39 ms (CH1) or 64 ms (both) (2026-12-03, 1.5 Mbaud).
 - *Flash stalls.* Settings writes and loader-slot writes stall the CPU up to 800 ms and the scope has no flow control toward
   the bridge (only the bridge can pause the scope), so bytes arriving meanwhile are lost (a command goes unanswered, and the host asks again). Send nothing for
   about 12 s after `:SYSTem:LOADer:UPDate` or the 5 s after boot at which the loader update runs.

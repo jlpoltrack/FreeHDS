@@ -276,7 +276,7 @@ static void test_stream(void) {
     CHECK(n == 3 + (long)(PIECE * PIECES) + 1 && !memcmp(dec, "HDR", 3) && dec[n - 1] == '\n');
     CHECK(n > 0 && !memcmp(dec + 3, stream_all, PIECE * PIECES));
     CHECK(more_calls == PIECES);  // three more pieces, then the call that says it is done
-    CHECK(max_rest <= 192U);                  // the buffer only has room for that much of the last piece
+    CHECK(max_rest <= UART_REFILL_AT);                  // the buffer only has room for that much of the last piece
 }
 
 static void test_log(void) {
@@ -429,7 +429,7 @@ static void test_baud_query(void) {
     ub_add(&link_stats, 0, true, true);
     feed_str(":SYSTem:UART:BAUD?\n");
     run(3, true);
-    CHECK(out_is("460800,100,1,1,0,0,0\r\n"));
+    CHECK(out_is("1500000,100,1,1,0,0,0\r\n"));
     reset_out();
     feed_str(":SYSTem:UART:BAUD 115200\n:SYSTem:ERRor?\n");  // the set form is not a command
     run(3, true);

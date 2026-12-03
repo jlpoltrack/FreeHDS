@@ -2,7 +2,7 @@
 // docs/scpi.md). Connect, the scope, meter and generator views: the panel must send nothing it would refuse (-113).
 // Run: `npm run check`.
 import assert from 'node:assert/strict';
-import { sleep } from '../src/link.ts';
+import { sleep, unB64 } from '../src/link.ts';
 import * as io from '../src/io/index.ts';
 import { useDev } from '../src/store.ts';
 import { MEM_DEPTHS, TIMEBASES, fwHas } from '../src/device.ts';
@@ -35,6 +35,11 @@ function viewBlock() {
   const payload = new Uint8Array([...head, ...pairs]);
   return Uint8Array.from([...enc.encode(`#9${String(payload.length).padStart(9, '0')}`), ...payload, 10]);
 }
+
+// The BLE bridge's binary replies: "B64 <base64>" of the bytes USB sends, a block unwrapped as usual
+const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
+assert.deepEqual(unB64(b64(enc.encode('#15hello\n'))), { bin: enc.encode('hello') }, 'a block over BLE');
+assert.deepEqual(unB64(b64(Uint8Array.from([0x89, 0x50, 0x4e, 0x47]))), { bin: Uint8Array.from([0x89, 0x50, 0x4e, 0x47]) }, 'a raw reply over BLE');
 
 const refused: string[] = [];
 let screen = 'SCOP'; // SYST:MODE?: the panel's own SYST:MODE, or the Mode key (set below)

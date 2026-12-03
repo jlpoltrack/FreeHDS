@@ -5,6 +5,7 @@
 #include "board.h"
 #include "decode_scpi.h"
 #include "deepread.h"
+#include "uart_scpi.h"
 #include "keyev.h"
 #include "modes.h"
 #include "oscfmt.h"
@@ -657,6 +658,8 @@ static struct {
     uint32_t bytes;
 } F;
 
+_Static_assert(DEEP_BUF_LEN - DEEP_LEN >= UART_REFILL_AT, "USART0's unsent rest and a whole record fit the record buffer");
+
 static size_t frame_more(const uint8_t *rest, size_t rest_n, const uint8_t **next) {
     uint8_t *b = (uint8_t *)deep_buffer();
     if (!next || !F.active) {  // dropped, or already done
@@ -669,7 +672,7 @@ static size_t frame_more(const uint8_t *rest, size_t rest_n, const uint8_t **nex
     size_t room = DEEP_BUF_LEN - rest_n;
     int n = room >= F.s.end ? deep_read(F.ch, (int8_t *)b + rest_n, F.s.end) : -1;
     deep_resume(F.held);
-    if (n < 0) {  // the record was lost, or the unsent rest leaves no room (a 192-byte refill over BLE): zeros stand in for it
+    if (n < 0) {  // the record was lost (or no room, which the assert above rules out): mid-scale stands in for it
         size_t fill = F.bytes < room ? F.bytes : room;
         memset(b + rest_n, 128, fill);
         *next = b;

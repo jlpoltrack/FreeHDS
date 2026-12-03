@@ -44,6 +44,8 @@ static void put(uint8_t c) {
     head = head + 1U;
 }
 
+bool uart_scpi_rx_room(void) { return !line_rx_full(&rx); }
+
 void uart_scpi_rx(char c, bool error) {
     line_rx_byte(&rx, c, error);
     if (c == '\n') rx_lines++;

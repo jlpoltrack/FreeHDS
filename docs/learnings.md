@@ -4,6 +4,20 @@ Lessons from building and testing the firmware, each with its scope and reason; 
 keep that file short. Read the entries whose scope covers the code you change; record new ones here and delete those whose
 reason no longer holds.
 
+- **Flow thresholds scale with the line rate** (scope: `bridge/main/flow.h`, `test_flow_link.c`; 2026-12-03): at 1.5 Mbaud a
+  lost XOFF repeated only after 250 ms let 37 KB through, past the headroom and the driver's ring, and the simulation lost
+  16 KB. An XOFF the FIFO keeps rising after is resent after 20 ms, and the headroom grew to 6 KB. Recheck both at any new rate.
+- **A faster line needs a longer line queue where lines come back to back** (scope: `line_rx.h`, the loader; 2026-12-03):
+  at 1.5 Mbaud an update line arrives in 1.7 ms, faster than the loader decodes one, and its 3-line queue dropped lines
+  (`-363`) while the byte counters stayed clean. The loader got 32 slots (RAM the main image reuses).
+  The main image had no RAM for more: there a full queue leaves the rest in the 2 KB DMA ring (`uart_rx.c` `room`), and a
+  wrap behind held bytes is remembered (`held_wrap`) so it isn't counted as a lap (`test_uart_rx` `test_hold_back`).
+- **A Bluetooth client left connected breaks a USB update** (scope: `oscupdate.py`, the shared error queue; 2026-12-03): the
+  panel's polls reached the loader over the bridge, and their `-113` made the USB update stop twice. Disconnect other links.
+- **A streamed reply's unsent rest is kept in front of its next piece** (scope: `scpi_out_t.more` producers, `uart_scpi.c`
+  `UART_REFILL_AT`, the record buffer's slack; 2026-12-03): USART0 refilled with 192 bytes unsent, and `WAV:FRAM?`'s
+  second channel (a whole 8000-byte record) did not fit behind them in the record buffer's 64 spare bytes, so BLE got a
+  short block. The refill is at 56 bytes now, and `zoyi_scpi.c` asserts the slack covers it.
 - **A record read blanks the scope's own trace for a moment; stream the screen readout instead** (scope: `deepread.c`
   readers while running: `WAV:DATA?`, `WAV:FRAM?`, `WAV:MEAS?`, decode; 2026-12-03): each read stops the acquisition and
   restarts it with a full setup, and the trace on the LCD flickers at the read rate; the web panel's 20 reads a second

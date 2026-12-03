@@ -52,13 +52,17 @@ const dec = new TextDecoder();
 // keys work; under SYST:REM only the app changes them (MENU hold ends Remote, seen in the status), so
 // then once 1.3 s after an edit (remote() ignores the device for 1.2 s) and every 5 s as a safety net.
 const STATUS_MS = 500, SETTINGS_MS = 500, LOCKED_SETTINGS_MS = 5000, EDIT_READ_MS = 1300;
+// OpenHDS over its BLE bridge: a query is about 33 ms, and status and settings every 500 ms took about 0.9 s of every 0.5 s,
+// leaving the trace the gaps. There status every 1.5 s, settings every 4 s and 1.3 s after an edit (2026-12-03).
+const BLE_STATUS_MS = 1500, BLE_SETTINGS_MS = 4000;
+const slowLink = () => link.kind === 'ble' && get().model === 'HDS25S';
 const due = { status: 0, settings: 0 }; // 0 = read on the next loop pass
 let paused = 0;
 
 // After the app's own command: status at once (sample rate, run state), settings to catch a clamp.
 function readSoon() {
   due.status = 0;
-  if (get().remote) due.settings = now() + EDIT_READ_MS;
+  if (get().remote || slowLink()) due.settings = now() + EDIT_READ_MS;
 }
 
 // WAV:SOUR/STAR/STOP/POIN/POIN:MODE only set session variables (scpi/waveform.cpp), yet each costs a
@@ -330,8 +334,8 @@ async function readDue(force = false, lease = false, ahead = 0) {
   if (!force && t <= due.status && t <= due.settings) return;
   const settings = force || t > due.settings;
   await readScope(force, settings, lease);
-  due.status = now() + STATUS_MS;
-  if (settings) due.settings = now() + (get().remote ? LOCKED_SETTINGS_MS : SETTINGS_MS);
+  due.status = now() + (slowLink() ? BLE_STATUS_MS : STATUS_MS);
+  if (settings) due.settings = now() + (get().remote ? LOCKED_SETTINGS_MS : slowLink() ? BLE_SETTINGS_MS : SETTINGS_MS);
 }
 
 // While a record is still filling, frame reads fail and readScope (which runs inside the
@@ -657,7 +661,7 @@ async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Fra
 // stayed blank (2026-12-03). The FFT, decode, X-Y and a stopped scope read the record as before.
 const hdsView = () => {
   const { model, scopeStatus, xy, fft, decode, idn, liveRecord } = get();
-  return model === 'HDS25S' && fwHas(idn?.fw, 'view') && !liveRecord && scopeStatus.stat !== 'STOP' && !xy && !fft && !decode;
+  return model === 'HDS25S' && fwHas(idn?.fw, 'view') && (!liveRecord || link.kind === 'ble') && scopeStatus.stat !== 'STOP' && !xy && !fft && !decode;
 };
 const HDS_COLS = 300, HDS_SHOWN = 250; // the scope's 12 divisions of 25 columns; the panel's 10
 

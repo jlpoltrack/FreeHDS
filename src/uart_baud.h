@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 #ifndef UART_LINK_BAUD  // cmake -DUART_BAUD=921600 for the experiment, with the bridge built the same (docs/scpi.md)
-#define UART_LINK_BAUD 460800U
+#define UART_LINK_BAUD 1500000U  // 460800 until 2026-12-03 (loader V13): a BLE read is mostly this line's time
 #endif
 
 // BAUD register value (INTDIV.FRADIV, 16x oversampling) for a rate: clk / baud, rounded to the nearest 1/16 of a divider step

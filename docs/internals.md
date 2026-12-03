@@ -534,7 +534,7 @@ each risk (overnight run, item 5):
 | One view for the scope, meter and generator screens (712, 360 and 88 B) | ~440 B | Medium: every cross-mode caller must refill the view on entry (toasts from SCPI, `modes_toast`); needs the preview and the scope | Not done |
 | `uart_scpi.c` line ring, 1,028 to 516 B | 512 B | Medium: lines that arrive while a reply goes out wait there; needs a BLE check (`blelog.py`, `oscm.py --ble`) | Not done |
 | `decode_scpi.c` results (1,200 B) and second channel's bits (1,000 B) in the record buffer | 2,200 B | High: `DEC:DATA?` reads them after the buffer is reused by a reply or the next capture | Not done |
-| `uart_dma.c` receive ring, 2 to 1 KB | 1,024 B | High: the bridge's bursts at 460800 Bd and its XOFF thresholds assume it | Not done |
+| `uart_dma.c` receive ring, 2 to 1 KB | 1,024 B | High: the bridge's bursts at 1.5 Mbaud and its XOFF thresholds assume it | Not done |
 | Drawing in bands instead of the 38.4 KB frame | ~30 KB | High: every screen and the screenshot path draw into the whole frame | Not done |
 
 ## Status block
@@ -636,7 +636,8 @@ The commands are in [scpi.md](scpi.md#over-ble-usart0); `src/uart_scpi.c` is har
 `src/uart_link.c` is the interrupt and the pins.
 
 - *Line ring.* The RX interrupt feeds `line_rx.c` (the ring the loader's `update.c` used, now shared: 4 slots, 3 lines
-  waiting, up to `SCPI_LINE_MAX` = 256 characters). The main loop runs one line at a time through `scpi_execute()`.
+  waiting in the main image, 32 in the loader; while the main image's are full, a line's `\n` and what follows wait
+  in the DMA ring (`uart_rx.c` `room`, 2026-12-03: at 1.5 Mbaud the panel's batches lost lines, `-363`), up to `SCPI_LINE_MAX` = 256 characters). The main loop runs one line at a time through `scpi_execute()`.
 - *RAM and the record buffer.* 1.8 KB of static RAM (line ring 1,028 B, reply buffer 512 B, TX ring 256 B, state),
   against the 0.1 KB the old `LOG?` handler held: headroom above the stack reservation is about 5.9 KB. Replies that
   point into the record buffer (`deep_buffer()`) are sent from it, so one link owns it at a time: a USART0 line waits
@@ -784,7 +785,7 @@ settle (100 ms) plus 40 blocks (the read-back is not timed on the scope: `DISP:D
 (a 5 KB file is 10 passes): about 0.3-0.6 s, and the longest pass a block's read-back (several ms). If the slot is not yet blank (boot, a failed erase, a save right
 after a save) the frame is held through the erase too, up to 0.3-0.5 s more.
 
-*Readers.* `:SAVe:SHOT:DATA? <n>` checks the file's CRC-32 (reads up to 40 KB, 11 ms at 30 MHz), then streams it raw in 3,840-byte blocks; a reader pins its slot (found by
+*Readers.* `MMEM:DATA?` checks the file's CRC-32 (reads up to 40 KB, 11 ms at 30 MHz), then streams it as an IEEE block in 3,840-byte pieces; a reader pins its slot (found by
 slot, not index): its erase and the save that needs it wait, a Clear is refused, and a reader that is silent for 60 s is dropped.
 
 **Hardware assumptions** (checks: `todo.md`, "Screenshot checks"): the composed read-back holds only the 16 colours (guess: `inexact` in `:SAVe:SHOT:STATus?` counts the

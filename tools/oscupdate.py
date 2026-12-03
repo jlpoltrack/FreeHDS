@@ -365,8 +365,15 @@ def update_ble(img: bytes, crc: int, name: str, window: int = WINDOW, hex_mode: 
         except RuntimeError as e:
             print()
             raise SystemExit(f"{e}; {s.query(':LOADer:STATus?')}. Run again: the loader stays in charge")
+        try:  # the loader's USART0 counters: whether a resend was our receive (framing, overrun) or the radio
+            uart = s.query(":SYSTem:UART:BAUD?")
+            errs = [s.query(":SYSTem:ERRor?") for _ in range(4)]  # a line lost in the line ring is -363 there
+            uart += "; errors " + " | ".join(e for e in errs if not e.startswith("0"))
+        except hds25s.HDS25SError:
+            uart = "?"
         reply = s.query_raw(":LOADer:END?", timeout_ms=10000).decode().strip()
         elapsed = time.time() - t0
+        print(f"\rloader UART (rate, bytes, framing, overrun, ...): {uart}")
         print(f"\r100 %, {len(img)} bytes in {elapsed:.1f} s ({len(img) / elapsed / 1000:.1f} kB/s, "
               f"{stats['lines']} lines, {stats.get('windows', stats['lines'])} acks, "
               f"{stats['resent']} resent, {stats['timeouts']} timeouts): {reply}")

@@ -381,7 +381,7 @@ screen shows it, **the grid and the traces included** (the scope reads it back f
 
 The screen freezes for a fraction of a second (about 0.85 s, set by the FPGA's read-back; keys wait their turn, nothing is lost) while a shot is read back and written; the next slot is
 erased afterwards in the background. `Busy` means a host is reading a reply or Self calibration runs: press again. List and fetch them from a host:
-`oscm.py shots`, `oscm.py shots get 3`, `oscm.py shots get all -o dir` (PNG files, as they are: [scpi.md](scpi.md#screenshots-in-flash)); `oscm.py shot` takes one
+`oscm.py shots`, `oscm.py shots get 3` (or `SHOT0007.PNG`), `oscm.py shots get all -o dir` (PNG files, as they are, named as on the drive: [scpi.md](scpi.md#screenshots-in-flash)); `oscm.py shot` takes one
 of the live screen without a key. Settings writes wait while a save or the erase after it runs. A cut in power during a save loses that shot only.
 They are not touched by Restore defaults or an update.
 On the USB drive (`OPENHDS`) they are `SHOTnnnn.PNG`, as the drive was when the computer mounted it: on macOS a shot saved

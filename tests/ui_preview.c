@@ -266,6 +266,11 @@ static void meter_view(const char *func, const char *title, int sel, const char 
     strcpy(mv.func, func);
     mv.title = title;
     mv.have_frame = mv.have = mv.autorange = mv.usb = true;
+    static const char *const unranged[] = {"CONT", "DIODE", "DC A", "DC mA", "AC Hz"};  // as meterfmt_has_ranges
+    mv.ranged = true;
+    for (unsigned i = 0; i < sizeof unranged / sizeof unranged[0]; i++) {
+        if (strcmp(func, unranged[i]) == 0) mv.ranged = false;
+    }
     mv.link = UI_LINK_OK;
     mv.battery = 72;
     strcpy(mv.range, range);

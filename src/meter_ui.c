@@ -143,6 +143,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     v->have_frame = have;
     if (have) {
         v->autorange = r.d.autorange;
+        v->ranged = meterfmt_has_ranges(r.d.func);
         if (r.d.range_label && r.d.range_label[0] != ' ') {
             ui_meter_text(v->range, sizeof v->range, r.d.range_label);
         }

@@ -12,35 +12,6 @@
 _Static_assert(BLOCK + UART_REFILL_AT <= DEEP_REPLY_CAP, "a block plus the unsent rest (USART0's is the larger, USB's is under 64) must fit");
 static uint32_t pos, total;  // the next PNG offset to read, and the PNG's length
 
-// :SAVe:SHOT:LIST? "<count>;<n>,<seq>,<uptime ms>,<screen>;..." oldest first, about 22 bytes an entry: built in the record
-// buffer, as 20 entries pass the 512-byte reply once the numbers grow (review P5)
-static int q_list(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    scpi_out_t t = {.buf = (char *)deep_buffer(), .cap = 1024};
-    unsigned n = shots_count();
-    scpi_out_int(&t, (long)n);
-    for (unsigned k = 1; k <= n; k++) {
-        struct shot_info i;
-        if (!shots_info(k, &i)) continue;
-        scpi_out_str(&t, ";");
-        scpi_out_int(&t, (long)k);
-        scpi_out_str(&t, ",");
-        scpi_out_int(&t, (long)i.seq);
-        scpi_out_str(&t, ",");
-        scpi_out_int(&t, (long)i.ms);
-        scpi_out_str(&t, ",");
-        scpi_out_str(&t, i.screen);
-    }
-    if (t.overflow) return SCPI_ERR_TOO_MUCH_DATA;
-    if (t.len <= out->cap - out->len) {
-        scpi_out_bytes(out, t.buf, t.len);
-    } else {
-        out->ext = (const uint8_t *)t.buf;
-        out->ext_len = t.len;
-    }
-    return SCPI_OK;
-}
-
 // 0 when the read fails (the shot reader timed out, review P4): the reply ends short, which the host sees
 static size_t read_block(uint8_t *dst) {
     size_t n = total - pos < BLOCK ? total - pos : BLOCK;
@@ -66,19 +37,16 @@ static size_t more(const uint8_t *rest, size_t rest_n, const uint8_t **next) {
     return rest_n + n;
 }
 
-// Shot N's PNG as it is, after its CRC-32 is checked against the slot's header: raw, or as an IEEE block (MMEM:DATA?)
-static int send_shot(unsigned n, bool block, scpi_out_t *out) {
+// Shot N's PNG as it is, as an IEEE block, after its CRC-32 is checked against the slot's header
+static int send_shot(unsigned n, scpi_out_t *out) {
     if (!shots_stream_begin(n)) return SCPI_ERR_EXEC;
     pos = 0;
     total = shots_stream_len();
-    if (block) {
-        char head[12] = "#9000000000";
-        uint32_t t = total;
-        for (int i = 10; i >= 2; i--, t /= 10U) head[i] = (char)('0' + t % 10U);
-        scpi_out_str(out, head);
-    }
+    char head[12] = "#9000000000";
+    uint32_t t = total;
+    for (int i = 10; i >= 2; i--, t /= 10U) head[i] = (char)('0' + t % 10U);
+    scpi_out_str(out, head);
     uint8_t *b = (uint8_t *)deep_buffer();
-    out->raw = !block;
     out->ext = b;
     out->ext_len = read_block(b);
     if (pos < total) out->more = more;
@@ -86,16 +54,7 @@ static int send_shot(unsigned n, bool block, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// :SAVe:SHOT:DATA? <n>: raw (no block header, no newline: it ends at its IEND chunk)
-static int q_data(const scpi_req_t *req, scpi_out_t *out) {
-    long n;
-    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
-    if (!scpi_param_long(req->params, &n)) return SCPI_ERR_DATA_TYPE;
-    if (n < 1 || n > (long)shots_count()) return SCPI_ERR_ILLEGAL_VALUE;
-    return send_shot((unsigned)n, false, out);
-}
-
-// OpenOSC's MMEM:CAT? and MMEM:DATA? over the same shots, named as on the USB drive (SHOTnnnn.PNG, nnnn its sequence
+// OpenOSC's MMEM:CAT? and MMEM:DATA? over the shots, named as on the USB drive (SHOTnnnn.PNG, nnnn its sequence
 // number): SCREENSHOTS holds them; OpenOSC's other folders exist and are empty; any other name is -257
 #define ERR_FILE_NOT_FOUND -256
 #define ERR_FILE_NAME -257
@@ -154,7 +113,7 @@ static int q_mmem_data(const scpi_req_t *req, scpi_out_t *out) {
         char name[13];
         if (!shots_info(k, &i)) continue;
         shot_name(i.seq % 10000U, name);
-        if (strcmp(name, slash + 1) == 0) return send_shot(k, true, out);
+        if (strcmp(name, slash + 1) == 0) return send_shot(k, out);
     }
     return ERR_FILE_NOT_FOUND;
 }
@@ -173,8 +132,6 @@ static int q_status(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 static const scpi_cmd_t cmds[] = {
-    {":SAVe:SHOT:LIST", NULL, q_list, NULL},
-    {":SAVe:SHOT:DATA", NULL, q_data, NULL},
     {":SAVe:SHOT:CLEar", s_clear, NULL, NULL},
     {":SAVe:SHOT:STATus", NULL, q_status, NULL},
     {":MMEMory:CATalog", NULL, q_cat, NULL},

@@ -5,6 +5,29 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+## 0.14 (2026-12-03)
+
+**Update the scope first, then the bridge** (`tools/oscupdate.py --ble app.bin`, then `tools/c3update.py ble_bridge.bin`): the
+link runs at 1.5 Mbaud now, and a scope and bridge of different rates don't talk over Bluetooth. USB reaches the scope at any time.
+
+- Web panel over Bluetooth: while a reply is overdue it sends an empty line each second, which keeps the bridge awake (Auto
+  Setup's reply was lost); the scope view is labelled a Bluetooth preview.
+- The BLE bridge link runs at 1.5 Mbaud (was 460800; loader V13): a screen-view read over Bluetooth 39-64 ms (was 85-93),
+  a two-channel record 0.4 s (was 1 s). Update the scope first (over USB), then the bridge. The bridge's flow control
+  keeps 6 KB of headroom and resends an XOFF that wasn't heard after 20 ms.
+- Loader V15 queues a whole update window (32 lines, was 3): BLE updates at 1.5 Mbaud resend nothing (13.8 s);
+  `oscupdate.py --ble` prints the loader's UART counters and errors at the end.
+- USART0: a batch of commands that outruns the 3-line queue waits in the receive ring instead of losing a line (`-363`;
+  the panel over Bluetooth stalled 3 s at a time at 1.5 Mbaud).
+- Panel over Bluetooth: status every 1.5 s, settings every 4 s and after an edit; the header names only OpenHDS.
+- Web panel over Bluetooth (the ESP32-C3 bridge): meter, generator and the scope's screen view (about 11 a second; Record
+  mode off there), Bode USB only; the bridge's `B64` lines decoded. Checked by the owner in Chrome.
+- Meter screen: AUTO or MANUAL only for functions with ranges to choose (not diode, continuity, current, frequency).
+- **Changed for scripts:** `:SAVe:SHOT:LIST?` and `:SAVe:SHOT:DATA?` are retired for OpenOSC's `MMEM:CAT?` and
+  `MMEM:DATA?` (one dialect); the list no longer gives each shot's uptime and screen. Tools-Bench `oscm.py shots` uses them.
+- Over BLE, `WAV:FRAM?` with both channels on came up 127 bytes short (the second channel did not fit behind the
+  unsent rest); it is now whole and identical to USB's.
+
 ## 0.13 (2026-12-03)
 
 - `MMEM:CAT?` and `MMEM:DATA?` (OpenOSC's file commands) list and fetch the Save key's screenshots, named as on the USB

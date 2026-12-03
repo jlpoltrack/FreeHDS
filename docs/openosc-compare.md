@@ -440,7 +440,7 @@ and its effort. A row's `Ours` text names our command and its differences.
 | A21 | `SYST:REC` | 1 | Restart into Recovery (USB drive) | equiv: `:SYSTem:LOADer` (our loader, by UART or USB) | yes | - | - |
 | A22 | `SYST:REC:INST` | 1 | Install a staged image from Recovery | equiv: `:LOADer:*` and `oscupdate.py` | yes | - | - |
 | A23 | `MMEM:UPL:DATA`, `MMEM:UPL:END?` | 2 | Firmware upload in 512-byte blocks, checked at the end | equiv: `:LOADer:PUT`, `PUT?`, `END?` ([loader-and-updates.md](loader-and-updates.md)) | yes | - | - |
-| A24 | `MMEM:CAT?`, `MMEM:DATA?` | 2 | List and read finished files in SCREENSHOTS, LOGS, CAPTURES, DECODE, FRA | equiv: `:SAVe:SHOT:LIST?`, `:SAVe:SHOT:DATA?` (screenshots only) | screenshots only | done (2026-12-03) | S |
+| A24 | `MMEM:CAT?`, `MMEM:DATA?` | 2 | List and read finished files in SCREENSHOTS, LOGS, CAPTURES, DECODE, FRA | screenshots only (our `:SAVe:SHOT:LIST?`/`DATA?` retired) | screenshots only | done (2026-12-03) | S |
 | A25 | `MMEM:DEL` | 1 | Deletes one file | equiv in part: `:SAVe:SHOT:CLEar` clears all slots | yes (slot erase) | add per-file | S |
 
 #### B. Scope control, trigger and timebase
@@ -579,7 +579,7 @@ One line each (all in [scpi.md](scpi.md)).
 - `:FUNCtion:OFFSet`, `:SYMMetry`, `:DTYCycle` (ramp and pulse), `:FUNCtion:UART <baud>,"<text>"` (a serial-decode test signal), `:DEBug:GEN:FREQuency`: generator offset and symmetry have no OpenOSC command.
 - `:DECode:UART?`, `:DECode:I2C?`, `:DECode:SPI?`: one-shot capture and decode in a query; `:DECode:STATus?` and `:DECode:LIST?` as the screen's own record.
 - `:DMM:RANGE <label>`, `:DMM:HOLD:AUTO`, `:DMM:TREND:SPAN`, `:DMM:TEMPerature:RESolution`, `:DMM:TEMPerature:CJ:SOURce|FIXed|?`: meter functions OpenOSC has in the menu only.
-- `:SAVe:SHOT:LIST?`, `DATA?`, `CLEar`, `STATus?`: the Save key's PNGs in the data flash.
+- `:SAVe:SHOT:CLEar`, `STATus?`: the Save key's PNGs in the data flash (listed and read with OpenOSC's `MMEM:CAT?`, `MMEM:DATA?`).
 - `:SYSTem:TRIM:*` (RUN, STATe?, MESSage?, ABORt, CLEar, UNIT?, RESults?): Self calibration without the front panel.
 - `:SYSTem:LOADer*`, `:SYSTem:UART:BAUD?`, `LOG?`: loader and bridge link control.
 - `:KEY <n>[,<ms>]`: numbered keys beside the names.

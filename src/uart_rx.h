@@ -10,7 +10,7 @@
 
 #include "uart_baud.h"
 
-// The ring: 2 KB is 44 ms of 460800 baud (22 ms of 921600). What fills it between two passes of the main loop: a frame drawn
+// The ring: 2 KB is 13.6 ms of 1.5 Mbaud (44 ms of 460800); the bridge sends at the radio's pace, short bursts at line rate. What fills it between two passes of the main loop: a frame drawn
 // (about 7 ms) or an Auto Setup step; a flash erase in the loader (45 ms typical, 800 ms worst) is not covered and is not
 // meant to be: oscupdate.py sends nothing while the loader writes flash (AGENTS.md), and a line lost to it is sent again.
 #define UART_RX_RING 2048U
@@ -22,6 +22,7 @@
 
 typedef void (*uart_rx_sink)(char c, bool error);
 typedef void (*uart_rx_ctl)(uint8_t c, struct uart_stats *st);  // an XON or XOFF byte (main context); NULL: dropped
+typedef bool (*uart_rx_room)(void);  // false: a line's '\n' and what follows stay in the ring for a later pass
 
 struct uart_rx {
     const volatile uint8_t *buf;  // the DMA's memory, UART_RX_RING bytes (the test's: any size)
@@ -29,6 +30,10 @@ struct uart_rx {
     struct uart_stats st;
     uart_rx_ctl ctl;
     bool prev_bad, prev_over;  // the flags as the last pass saw them: a sticky flag is one event, not one per pass
+#ifndef FLASH_FOR_LOADER
+    uart_rx_room room;  // NULL: every byte is taken (the loaders)
+    bool held_wrap;     // bytes were left before the end while the DMA had wrapped past it (its flag already cleared)
+#endif
 };
 
 void uart_rx_init(struct uart_rx *r, const volatile uint8_t *buf, uint32_t size);

@@ -8,9 +8,12 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 
 ## Needs the owner at the scope
 
-1. **Meter:** DC V (a source, then the leads swapped: screen and `hds.py dmm` agree); a 1 kOhm resistor on 200 Ohm, 2 k and
-   20 k; diode and continuity, and when the buzzer sounds (U15 drives it in those modes); a capacitor of known value; mA
-   (about 3 mA from the 6632B through 1 kOhm): the red current band, and AC mA near 0 with open leads.
+1. **Meter:** the red current band, and AC mA near 0 with open leads. Checked with the owner 2026-12-03 (screen and SCPI
+   agree): DC V 2.497 V and -2.496 V swapped; 1 kOhm 997.5 Ohm on 2 k and 20 k, OL on 200 Ohm; continuity 0.07 Ohm with the
+   beep, none at 1 kOhm; a Schottky diode 0.369 V, OL reversed; 470 uF read 422-430 uF (settles in about 10 s); DC mA
+   2.45 mA from 2.497 V through 1 kOhm. A range change downward steps up through every range (about 4 s, as the Range key).
+   `SYST:DMM:RANG:LIST?` in capacitance repeats 20 nF and 2 mF (stock's labels for chip ranges 0 and 1, and the 2 mF cap):
+   find what range 0 really is, then list each range once.
 2. **Battery off USB** at low charge (Tools-Bench `battlog.py` over BLE): linearity below 3.9 V and the `powermgr.h`
    thresholds. PB0 never went high at full charge (2026-11-30): identify the charger IC and watch PB0 with the load low; until
    then the bolt stays on with USB and the -90 mV correction reads about 20 mV low near full. Judge the 5x5 bolt by eye.
@@ -35,8 +38,7 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
   mark with a wandering signal at 500 and 200 ns/div (`freqrep.py`).
 - **UI:** at -3.5 to -4 div the trace hides under the soft keys (the FPGA's layer shows only where the MCU draws 0; the
   ground and trigger markers are drawn over the keys since 2026-12-02).
-- **BLE:** `WAV:FRAM?`'s second 8000-point channel goes as zeros (the 192-byte rest; zoyi_gui is USB-only); an update on
-  battery without USB.
+- **BLE:** an update on battery without USB.
 - **USB:** Windows (drive letter, COM port, WinUSB on interface 0). The CDC serial port works on macOS (2026-12-02: `*IDN?`,
   the screen readout and a 38,518-byte `DISP:DATA?` in 0.8 s over `/dev/cu.usbmodem*`).
 - **zoyi_gui's overview strip** is flat until clicked: the scope's side is checked (`zoyiconnect.py`); next its console at

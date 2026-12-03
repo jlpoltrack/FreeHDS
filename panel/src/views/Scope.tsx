@@ -169,6 +169,7 @@ function PlotHeader({ s, srate, halved }: { s: State['scope']; srate: number; ha
       <span>
         {fmtTime(tb)}/div · {fmtSps(srate)}{halved && <span className="text-amber" title={HALVED_NOTE}> (GEN: max /2)</span>} · {(s.mdepth / 1024).toFixed(0)}K pts
         {!isRolling(s) && s.mdepth / srate > 1 && <CaptureAge />}
+        <BlePreview />
       </span>
       <span>T {trigText(s.trig)}</span>
     </div>
@@ -210,6 +211,13 @@ function PlotTools({ onCsv, onPng }: { onCsv: () => void; onPng: () => void }) {
       <Btn title="Save plot as PNG" onClick={onPng}><ImageDown size={13} /></Btn>
     </div>
   );
+}
+
+// OpenHDS over its BLE bridge: a preview of the scope's screen; USB is the scope's full link (owner, 2026-12-03)
+const BLE_PREVIEW = 'Bluetooth preview: the scope\'s screen view, about 10-25 updates a second with short pauses while settings are read. Connect over USB for a smooth trace, the full record, FFT, decode and Bode.';
+function BlePreview() {
+  const on = useDev((st) => st.via === 'ble' && st.model === 'HDS25S');
+  return on ? <span className="pointer-events-auto text-amber" title={BLE_PREVIEW}> · Bluetooth preview</span> : null;
 }
 
 function CaptureAge() {
@@ -321,7 +329,8 @@ function Sidebar({ s, set, setCh, say }: {
 function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State['scope']>) => void }) {
   const status = useDev((st) => st.scopeStatus);
   const model = useDev((st) => st.model);
-  const liveRecord = useDev((st) => st.liveRecord), view = useDev((st) => fwHas(st.idn?.fw, 'view'));
+  const view = useDev((st) => fwHas(st.idn?.fw, 'view')), ble = useDev((st) => st.via === 'ble');
+  const liveRecord = useDev((st) => st.liveRecord) && !ble; // a record a second over BLE: the screen view there
   const halved = genHalvesScope(model, useDev((st) => st.gen));
   const depths = MEM_DEPTHS.map((d) => (s.ch[0].on && s.ch[1].on ? d / 2 : d));
   if (model === 'HDS25S') return ( // one 8000-point record per channel; interleave is the firmware's own (INTL=AUTO)
@@ -329,10 +338,11 @@ function AcquisitionBody({ s, set }: { s: State['scope']; set: (p: Partial<State
       <Row label="Live trace">
         <Seg
           size="xs" value={liveRecord ? 'REC' : 'SCR'} onChange={(v) => useDev.getState().set({ liveRecord: v === 'REC' })}
-          options={[{ id: 'SCR', label: 'Screen' }, { id: 'REC', label: 'Record', disabled: !view }]}
+          options={[{ id: 'SCR', label: 'Screen' }, { id: 'REC', label: 'Record', disabled: !view || ble }]}
         />
       </Row>
-      <p className="text-[11px] text-muted">{!view ? 'This firmware has no screen view (WAV:VIEW?): the record is read, which blanks the scope\'s own trace for a moment each time.'
+      <p className="text-[11px] text-muted">{ble && view ? 'Bluetooth preview: the screen view, 10-25 updates a second with short pauses; FFT, decode and X-Y read the record, about two a second. USB gives the full scope.'
+        : !view ? 'This firmware has no screen view (WAV:VIEW?): the record is read, which blanks the scope\'s own trace for a moment each time.'
         : liveRecord ? 'Full resolution from the record. Each read stops and restarts the capture, so the scope\'s own screen stays mostly blank.'
           : 'The 300 columns the scope draws, read without disturbing it. The record is read when stopped, and for FFT, decode and X-Y.'}</p>
       <Row label="Points / channel"><span className="font-mono">{MEM_DEPTHS[0]}</span></Row>

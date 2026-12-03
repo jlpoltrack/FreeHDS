@@ -13,16 +13,18 @@
 #define UART_SCPI_REPLY_CAP 512U  // as USB's reply buffer: what fits is answered in place, the rest by pointer
 // A streamed reply (scpi_out_t.more) gets its next piece when this much of the last is unsent, so the read is done before the TX ring
 // runs dry. The rest is kept in front of the piece: it must fit the callers' buffers, asserted where each is sized (scrpng.h
-// SCRPNG_RESERVE_MAX in uart_scpi.c, shots_scpi.c's block); USB's refill keeps under 64.
-#define UART_REFILL_AT 192U
-#define UART_TX_RING 1024U       // power of two: 22 ms of 460800 baud, so a slow main-loop pass cannot gap a reply
+// SCRPNG_RESERVE_MAX in uart_scpi.c, shots_scpi.c's block, the record buffer's 64 spare bytes in zoyi_scpi.c: WAV:FRAM?'s
+// second channel is a whole record behind it, 192 sent it short, 2026-12-03); USB's refill keeps under 64.
+#define UART_REFILL_AT 56U
+#define UART_TX_RING 1024U       // power of two: 6.8 ms of 1.5 Mbaud; a longer main-loop pass gaps a reply, which costs nothing
 
 // The one reply buffer of the USB links, the USART0 link and the USB drive's sector (UART_SCPI_REPLY_CAP bytes): they take
 // turns, so a reply or a transfer never overlaps another (RAM has no room for three)
 char *uart_scpi_reply_buf(void);
 
 // Called with each byte uart_link_poll() takes from the DMA ring (main context)
-void uart_scpi_rx(char c, bool error);  // a received byte (error: one before it was lost)
+void uart_scpi_rx(char c, bool error);
+bool uart_scpi_rx_room(void);  // a line can still be queued (uart_dma_set_room)  // a received byte (error: one before it was lost)
 
 // Flow control from the bridge (uart_flow.h): the main loop's clock before each pass, and the XON or XOFF bytes the receive
 // path takes out of the stream. While the bridge says XOFF no new chunk starts.

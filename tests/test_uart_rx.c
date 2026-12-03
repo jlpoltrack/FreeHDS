@@ -326,7 +326,52 @@ static void test_lap_drops_the_joined_line(void) {
     CHECK(lr.lost == 1 && !line_rx_peek(&lr));
 }
 
+// The line queue full (the main image, 2026-12-03): a '\n' and what follows stay in the ring, a wrap behind them is not a lap,
+// and a real lap after a hold is still seen.
+static bool room_ok;
+static bool room(void) { return room_ok; }
+
+static void test_hold_back(void) {
+    reset();
+    rx.room = room;
+    room_ok = false;
+    hw_write("ab\ncd\n", 6);
+    CHECK(pass(false, false) == 2 && ngot == 2 && !memcmp(got, "ab", 2));  // stops before the '\n'
+    CHECK(pass(false, false) == 0);                                        // still full: nothing taken, nothing lost
+    room_ok = true;
+    CHECK(pass(false, false) == 4 && ngot == 6 && !memcmp(got, "ab\ncd\n", 6) && rx.st.over_n == 0);
+    // held across a wrap: the DMA wraps (flag cleared by that pass) while bytes wait before the end
+    reset();
+    rx.room = room;
+    room_ok = true;
+    hw_write("0123456789", 10);
+    pass(false, false);
+    room_ok = false;
+    ngot = 0;
+    hw_write("xy\nAB\nCD", 8);  // tail at 10, the DMA at 2: wrapped
+    CHECK(pass(false, false) == 2 && rx.st.over_n == 0);
+    CHECK(pass(false, false) == 0 && rx.st.over_n == 0);  // no new wrap, still behind the held bytes: no lap
+    hw_write("E", 1);
+    CHECK(pass(false, false) == 0 && rx.st.over_n == 0);
+    room_ok = true;
+    CHECK(pass(false, false) == 7 && ngot == 9 && !memcmp(got, "xy\nAB\nCDE", 9) && rx.st.over_n == 0);
+    // held across a wrap, then the DMA wraps again past them: a lap, counted
+    reset();
+    rx.room = room;
+    room_ok = true;
+    hw_write("0123456789", 10);
+    pass(false, false);
+    room_ok = false;
+    hw_write("xy\nAB\nCD", 8);
+    pass(false, false);
+    hw_write("0123456789abcdef", 16);
+    room_ok = true;
+    pass(false, false);
+    CHECK(rx.st.over_n == 1);
+}
+
 int main(void) {
+    test_hold_back();
     test_basic();
     test_lap_drops_the_joined_line();
     test_wrap();

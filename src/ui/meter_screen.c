@@ -71,7 +71,7 @@ static void status_bar(const ui_meter_view_t *v) {
     gfx_hline(0, UI_STATUS_H - 1, GFX_W, UI_FRAME);
     int x = ui_tag(2, 2, 14, v->func, &font_medium, v->current ? UI_RED : UI_CH1,
                    v->current ? UI_WHITE : UI_BLACK) + 6;
-    if (v->have_frame) {
+    if (v->have_frame && v->ranged) {
         x = gfx_text(x, bar_y(&font_medium), v->autorange ? "AUTO" : "MANUAL", &font_medium,
                      v->autorange ? UI_TEXT : UI_ACCENT) + 6;
     }

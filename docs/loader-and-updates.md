@@ -150,7 +150,8 @@ a page erase stalls the CPU (vectors in flash, 45 ms typical, 800 ms worst, and 
 arriving then are lost. Hence the host sends nothing while the loader writes flash: a window of lines goes out back to
 back, only the last (`PUT?`) is answered, and only then (when the whole window has arrived) are its complete pages
 written. Set commands go in one line with a query (`:LOADer:BEGin ...;:SYSTem:ERRor?`). The line receiver
-(`update.c` `line_rx`) keeps up to 3 waiting lines in a ring, and the main loop drains it at once; a line that arrives
+(`line_rx.c`) keeps up to 31 waiting lines in the loader (32 slots, a whole window; 3 until V15, which at 1.5 Mbaud
+lost a line in about one update of two), 3 in the main image, and the main loop drains it at once; a line that arrives
 with the ring full, or after a receive error, is dropped whole (`-363` in the error queue), and the count in the next
 reply makes the host resend from there. Replies end in `\r\n`, as stock's UART. The command logic and the line receiver
 are hardware-free and host-tested (`tests/test_update.c`: base64, windows with lost, damaged and byte-lost lines, lost
@@ -171,6 +172,14 @@ Loader V10 (2026-11-30): XON and XOFF bytes from the bridge are taken out of the
 noise and overrun flags are counted once per event instead of at every poll (`docs/scpi.md` "Flow control"); the loader itself never
 pauses (its replies are at most 130 bytes, each only after a host command). V9 loaders in the field keep working with the new bridge:
 the bridge sends flow bytes only after a large reply, which a loader never produces.
+
+### 1.5 Mbaud (loader V13, 2026-12-03)
+
+The same steps as V9's below, at 1,500,000 baud: the scope first (over USB: a V12 loader speaks 460800, the new bridge
+does not), then the bridge over BLE. Done on the owner's unit 2026-12-03. Loader V15 holds a whole window of lines (above): V13 resent
+1-4 lines an update (`-363`), V15 none in three (13.8 s each). `oscupdate.py --ble` prints the loader's UART counters and
+errors at the end. A BLE panel left connected during a USB update
+feeds the loader its queries, whose `-113` errors the update reads as its own (shared error queue): disconnect it first.
 
 ### The fixed 460800 baud link (loader V9 and the main image of the same build)
 

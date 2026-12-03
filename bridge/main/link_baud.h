@@ -5,5 +5,5 @@
 #pragma once
 
 #ifndef LINK_BAUD
-#define LINK_BAUD 460800
+#define LINK_BAUD 1500000  // 460800 until 2026-12-03
 #endif

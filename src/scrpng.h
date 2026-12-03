@@ -19,7 +19,7 @@ struct scrpng_hw {
 };
 
 #define SCRPNG_SETTLE_MS 100U       // after begin(), as DISP:DATA? waits
-#define SCRPNG_RESERVE_MAX 192U     // bytes a caller may keep in front of a piece: USB's rest is under 64, USART0's up to 192 (UART_REFILL_AT)
+#define SCRPNG_RESERVE_MAX 192U     // bytes a caller may keep in front of a piece: USB's rest is under 64, USART0's up to UART_REFILL_AT (56)
 #define SCRPNG_BUF_USED 3200U       // of the buffer: piece at the start, scratch from 1,536
 _Static_assert(SCRPNG_RESERVE_MAX + PNG_PIECE_MAX <= 1536U, "a piece and its reserve fit before the scratch");
 

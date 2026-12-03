@@ -139,6 +139,9 @@ export class Link {
     this.waiter?.();
   }
 
+  // OpenHDS's BLE bridge carries binary replies as "B64 <base64>" lines (Hardware-OpenHDS docs/scpi.md): set at connect.
+  b64 = false;
+
   take(): Reply | null {
     const b = this.buf, h = this.head, n = this.tail - h;
     if (n <= 0) return null;
@@ -154,7 +157,8 @@ export class Link {
     const i = b.subarray(h, this.tail).indexOf(0x0a);
     if (i < 0) return null;
     this.head = h + i + 1;
-    return { text: dec.decode(b.subarray(h, h + i)).replace(/\r$/, '') };
+    const text = dec.decode(b.subarray(h, h + i)).replace(/\r$/, '');
+    return this.b64 && text.startsWith('B64 ') ? unB64(text.slice(4)) : { text };
   }
 
   // `timeout` counts from the last byte received, not from the call: a large reply over a slow link (a
@@ -162,13 +166,17 @@ export class Link {
   private next(timeout: number) {
     return new Promise<Reply>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout>;
-      const arm = () => { timer = setTimeout(() => { this.waiter = null; reject(new Error('timeout')); }, timeout); };
+      // OpenHDS's BLE bridge sleeps 2 s after the last write and loses a later reply (Auto Setup takes several seconds):
+      // an empty line each second while waiting keeps it awake; the scope ignores it (no reply, no error; 2026-12-03).
+      const awake = this.b64 && this.kind === 'ble' ? setInterval(() => { void this.send(['']).catch(() => {}); }, 1000) : undefined;
+      const done = () => { clearTimeout(timer); clearInterval(awake); this.waiter = null; };
+      const arm = () => { timer = setTimeout(() => { done(); reject(new Error('timeout')); }, timeout); };
       let seen = this.received;
       arm();
       this.waiter = () => {
         const r = this.take();
-        if (r) { clearTimeout(timer); this.waiter = null; resolve(r); }
-        else if (this.closed) { clearTimeout(timer); this.waiter = null; reject(new Error('disconnected')); }
+        if (r) { done(); resolve(r); }
+        else if (this.closed) { done(); reject(new Error('disconnected')); }
         else if (this.received !== seen) { seen = this.received; clearTimeout(timer); arm(); }
       };
       this.waiter();
@@ -282,3 +290,12 @@ export const matches = (p: SerialPort) => {
   const i = p.getInfo();
   return USB_IDS.some((u) => i.usbVendorId === u.usbVendorId && i.usbProductId === u.usbProductId);
 };
+
+// The bytes USB would have sent: an IEEE block's data, or a raw reply (DISP:DATA? PNG) as it is.
+export function unB64(b64: string): Reply {
+  const raw = atob(b64.trim()), bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  if (bytes[0] !== 0x23) return { bin: bytes };
+  const d = bytes[1] - 48, len = +dec.decode(bytes.subarray(2, 2 + d));
+  return { bin: bytes.slice(2 + d, 2 + d + len) };
+}
