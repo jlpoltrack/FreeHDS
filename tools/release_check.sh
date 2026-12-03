@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Everything CI leaves out, before a release: the ARM build, every host test (labelled "full" included) with clang and
-# GCC, and the stock boot comparison. Needs out/firmware/ (the unit's dump) and Tools-Bench beside this repo.
+# GCC, the stock boot comparison, the BLE bridge's build (ESP-IDF, tools/idf.sh) and the web panel's checks (npm). Needs out/firmware/ (the unit's dump) and Tools-Bench beside this repo.
 # Usage: tools/release_check.sh [work_dir]   (default build/release-check, kept so reruns only rebuild what changed)
 set -e
 root=${0:A:h:h}
@@ -48,4 +48,21 @@ fi
 
 print "== stock boot comparison"
 python3 "$root/tools/scope_boot_check.py"
+
+print "== BLE bridge (ESP-IDF; its own code warning-free)"
+bridge=0
+"$root/tools/idf.sh" "$root/bridge" -B "$work/bridge" build > "$work/bridge.log" 2>&1 || bridge=$?
+grep -E "ble_bridge.bin binary size" "$work/bridge.log" || true
+if (( bridge )) || grep -E "bridge/(main|test)/.*(warning|error)" "$work/bridge.log"; then
+  print "bridge build failed or has warnings: see $work/bridge.log"
+  exit 1
+fi
+print "== web panel (type check, its checks with check-openhds, build)"
+panel=0
+{ npm --prefix "$root/panel" ci --no-audit --no-fund && npm --prefix "$root/panel" run build && npm --prefix "$root/panel" run check; } > "$work/panel.log" 2>&1 || panel=$?
+grep -E "checks passed|check-openhds" "$work/panel.log" || true
+if (( panel )); then
+  print "panel failed: see $work/panel.log"
+  exit 1
+fi
 print "release check: ok"

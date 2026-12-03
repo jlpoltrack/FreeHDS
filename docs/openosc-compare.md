@@ -363,7 +363,7 @@ work. IDs point into the tables.
 | 12 | ~~Thermocouple types N, R, S, B~~ | Dropped 2026-12-01: the temperature function was removed (owner) | - | - | E18 |
 | 13 | SPI word nodes (`DEC:SPI:BITS`, `WORD`, `PAUS`, `POIN`), RS-485, LIN | Protocol work on the 8K record; RS-485 needs both channels and a difference | 8K record, two-channel read | M each | G14, G17, G18 |
 | 14 | CAN and CAN FD decode with its six settings | Largest decoder; sample-point logic and bit stuffing; the 8K record limits long frames at slow rates | 8K record | M-L | G19 |
-| 15 | Per-file delete `MMEM:DEL`, and `MMEM:CAT?` and `MMEM:DATA?` as names for the screenshot list | The Save list's own delete is planned (OpenOSC issue review D1, tag `v0.9`); the aliases are thin | data flash slots | S | A24, A25 |
+| 15 | Per-file delete `MMEM:DEL` (`MMEM:CAT?` and `MMEM:DATA?` for the screenshot list: done 2026-12-03) | The Save list's own delete is planned (OpenOSC issue review D1, tag `v0.9`) | data flash slots | S | A24, A25 |
 | 16 | Stubs for scopehal-style clients: `TIM:VERN`, `CHAN<n>:BWL`, `RATE`, `CHAN<n>:RANG`, `SOUR:VOLT`, `SYST:DMM:PACK?`, `SYST:DMM:TEMP:CJUN` | Cheap names that stop `-113` from client start-up sequences; each accepts only what the hardware has | - | S | B15, C5, C7, E8, E17, E19, F4 |
 | 17 | `FUNC2 FREQ` / `MEAS2?` (frequency on AC volts) | U15's `05` byte is approved and already toggles cleanly; zoyi_gui sends `FUNC2` (usbdev covers the setting, the reading is the missing part) | U15 `05` | S-M | E3 |
 | 18 | `WAV:VIEW?` | A min/max preview in at most 1024 buckets; falls out of `WAV:ENV?` | 8K record | S | D8 |
@@ -440,7 +440,7 @@ and its effort. A row's `Ours` text names our command and its differences.
 | A21 | `SYST:REC` | 1 | Restart into Recovery (USB drive) | equiv: `:SYSTem:LOADer` (our loader, by UART or USB) | yes | - | - |
 | A22 | `SYST:REC:INST` | 1 | Install a staged image from Recovery | equiv: `:LOADer:*` and `oscupdate.py` | yes | - | - |
 | A23 | `MMEM:UPL:DATA`, `MMEM:UPL:END?` | 2 | Firmware upload in 512-byte blocks, checked at the end | equiv: `:LOADer:PUT`, `PUT?`, `END?` ([loader-and-updates.md](loader-and-updates.md)) | yes | - | - |
-| A24 | `MMEM:CAT?`, `MMEM:DATA?` | 2 | List and read finished files in SCREENSHOTS, LOGS, CAPTURES, DECODE, FRA | equiv: `:SAVe:SHOT:LIST?`, `:SAVe:SHOT:DATA?` (screenshots only) | screenshots only | alias | S |
+| A24 | `MMEM:CAT?`, `MMEM:DATA?` | 2 | List and read finished files in SCREENSHOTS, LOGS, CAPTURES, DECODE, FRA | equiv: `:SAVe:SHOT:LIST?`, `:SAVe:SHOT:DATA?` (screenshots only) | screenshots only | done (2026-12-03) | S |
 | A25 | `MMEM:DEL` | 1 | Deletes one file | equiv in part: `:SAVe:SHOT:CLEar` clears all slots | yes (slot erase) | add per-file | S |
 
 #### B. Scope control, trigger and timebase

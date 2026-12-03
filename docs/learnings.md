@@ -4,6 +4,11 @@ Lessons from building and testing the firmware, each with its scope and reason; 
 keep that file short. Read the entries whose scope covers the code you change; record new ones here and delete those whose
 reason no longer holds.
 
+- **A record read blanks the scope's own trace for a moment; stream the screen readout instead** (scope: `deepread.c`
+  readers while running: `WAV:DATA?`, `WAV:FRAM?`, `WAV:MEAS?`, decode; 2026-12-03): each read stops the acquisition and
+  restarts it with a full setup, and the trace on the LCD flickers at the read rate; the web panel's 20 reads a second
+  left it blank (owner, watching the screen at 2, 5, 10, 20 reads/s), while the screen readout at 600 a second left it
+  solid. A live client reads `WAV:VIEW?`; records only stopped or on demand.
 - **A menu setter may ignore a value without saying so; SCPI checks the readback** (scope: `menu_scpi.c` `<menu>:CONT`,
   any SCPI write through `scope_ui_set_setting`; 2026-12-03): the V/div row's names run 10 mV-10 kV at the probe tip and
   `sk_range_to` drops one outside the probe's ten, so `CHAN1:CONT SCALE,18` at 1X answered OK and changed nothing (found

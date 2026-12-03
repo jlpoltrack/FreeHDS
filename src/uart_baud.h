@@ -1,5 +1,5 @@
 // The USART0 link rate: one fixed rate, set at start-up in the main image and the loader, the same as the BLE bridge's
-// (Tools-Bench hds25s/firmware/ble_bridge/main/link_baud.h; tools/check_layout.py compares them). No negotiation: the
+// (bridge/main/link_baud.h; tools/check_layout.py compares them). No negotiation: the
 // pair is developed and updated together. Also the receive error counters, which say whether the rate is too high for
 // the receive ring. Hardware-free; docs/scpi.md "Over BLE (USART0)".
 #ifndef UART_BAUD_H

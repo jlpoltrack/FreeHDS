@@ -164,7 +164,7 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (stock's command names, so Tools-Bench hds25s.py works) ----
 
-#define VERSION "0.12"
+#define VERSION "0.13"
 
 static bool loader_requested, uart_loader_requested;
 
@@ -175,6 +175,7 @@ static __attribute__((noreturn)) void leave_for_loader(uint32_t base, uint32_t m
     if (gen_is_on()) gen_output(false);  // the loader drives nothing: leave the output off
     scope_relay_release();               // nor the relay pulse (400 ms at most) held on
     lcd_flush_wait();                    // DMA0 channel 0
+    uart_link_stop_tx();     // DMA0 channel 3
     DMA_CHCTL(DMA0, 4) = 0;  // USART0's receive ring is the loader's RAM until it starts its own (review P1)
     handoff_jump(base, mailbox);
 }

@@ -13,8 +13,8 @@ small loader that makes later updates safe. The design record and the stock boot
   checks: [install-recovery.md](install-recovery.md#6-as-built-2026-11-30-stage-0-two-loader-slots-loader-updated-from-the-main-image).
 - **A unit in the first layout (V1)** is installed over SWD as above: the migration image that moved one without a probe
   was removed after it moved the owner's unit (tag `layout-v1-migration`, [install-recovery.md](install-recovery.md) section 7).
-- **Updates** of the main image, and of the loader inside it, go through the loader with Tools-Bench `hds25s/`:
-  `python tools/oscupdate.py ../../Hardware-OpenHDS/build/app.bin` over USB (about 4 s), or `--ble` through the
+- **Updates** of the main image, and of the loader inside it, go through the loader:
+  `python tools/oscupdate.py build/app.bin` over USB (about 4 s), or `--ble` through the
   BLE bridge (no cable; about 37 s for the 220 KB image, scope on). Settings are kept. `oscupdate.py` asks the loader
   for its layout (`:LOADer:LAYout?`) and refuses a loader that does not answer it (V6 or older) or an image not linked for V2.
 - **Loader recovery:** hold F1 at power-on to stay in the loader (Play/Pause light blinking); an update that was cut
@@ -29,7 +29,7 @@ small loader that makes later updates safe. The design record and the stock boot
 
 `src/layout.h` is the one source (layout V2): the linker scripts are
 preprocessed with it, `tools/mkinstall.py` reads it, and `tools/check_layout.py` compares `tools/re/mcuflash.py` and
-Tools-Bench's `oscupdate.py` with it.
+`tools/oscupdate.py` with it.
 
 | Range | Size | Contents |
 |---|---|---|
@@ -144,7 +144,7 @@ Rules:
 
 ## Updates over BLE
 
-Tools-Bench `oscupdate.py --ble`: `:SYSTem:LOADer` on USART0 (no reply, as over USB) makes the main image jump with
+`tools/oscupdate.py --ble`: `:SYSTem:LOADer` on USART0 (no reply, as over USB) makes the main image jump with
 mailbox `LOAU` instead of `LOAD`; the loader then names the link in its status reason. USART0 has no flow control and
 a page erase stalls the CPU (vectors in flash, 45 ms typical, 800 ms worst, and 2 KB programmed after it), so bytes
 arriving then are lost. Hence the host sends nothing while the loader writes flash: a window of lines goes out back to

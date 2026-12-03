@@ -71,6 +71,10 @@ static const char *error_text(int code) {
     case -222: return "Data out of range";
     case -230: return "Data corrupt or stale";
     case -241: return "Hardware missing";
+#ifdef FLASH_FOR_APP
+    case -256: return "File name not found";  // MMEM (shots_scpi.c); the loaders keep their bytes
+    case -257: return "File name error";
+#endif
     case SCPI_ERR_QUEUE_OVERFLOW: return "Queue overflow";
     case SCPI_ERR_INPUT_OVERRUN: return "Input buffer overrun";
     default: return "Execution error";

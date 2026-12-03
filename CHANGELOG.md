@@ -3,6 +3,29 @@
 Versions are the main image's (`*IDN?`'s last field, System > About). The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## Unreleased
+
+## 0.13 (2026-12-03)
+
+- `MMEM:CAT?` and `MMEM:DATA?` (OpenOSC's file commands) list and fetch the Save key's screenshots, named as on the USB
+  drive; `SYST:CAP?` lists `FILES`. The web panel's Files dialog shows them.
+- Web panel: follows the scope's Mode key; Bode works on the HDS25S (both channels from one `WAV:FRAM?`); its hardware
+  check changes every setting and reads it back.
+- `WAV:VIEW?` (OpenOSC's live view): the screen's 300 columns as drawn, read without stopping the acquisition. A record
+  read (`WAV:FRAM?`, `WAV:DATA?`, `WAV:MEAS?`) stops and restarts it, which blanks the trace on screen for a moment; a
+  client streaming records left the screen blank. The web panel's live trace now comes from it. `SYST:CAP?` lists `VIEW`.
+- The web panel (`panel/`, MIT): Fyfar's OpenOSC Panel, taught the HDS25S. Scope, meter and generator in the browser
+  over USB, no app; features from `SYST:CAP?`, our board's ranges, queries we don't have never sent (`docs/panel.md`).
+- The BLE bridge's firmware (`bridge/`, MIT, from Tools-Bench `hds25s/firmware/ble_bridge`), its update tool
+  `tools/c3update.py`, `tools/oscupdate.py` and `docs/bridge-ota.md` moved into this repo: both ends of the link are
+  changed, tested and released together. The bridge's flow and identity tests are ctest `bridge_flow` and `bridge_idn`;
+  `tools/check_layout.py` compares the link rate on both sides and no longer needs Tools-Bench; the update tools still use
+  Tools-Bench's `hds25s` library and venv. Nothing on the scope or the bridge changes.
+- Replies to the BLE bridge (USART0) go out by DMA in chunks of up to 256 bytes, one interrupt a chunk instead of one a
+  byte: the groundwork for a faster link (at 4 Mbaud an interrupt a byte would take 10-15 % of the CPU). At XOFF the chunk
+  in flight finishes (256 bytes at most; the bridge keeps 3 KB or more spare). Before a jump into the loader the channel is
+  stopped after the last byte.
+
 ## 0.12 (2026-12-03)
 
 - OpenOSC's new SCPI (its 0.23 line, GitHub #333), and our own names for the same things retired (one dialect):

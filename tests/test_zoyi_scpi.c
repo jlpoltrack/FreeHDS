@@ -46,6 +46,12 @@ int deep_read(int c, int8_t *dst, unsigned n) {
     memcpy(dst, rec[c - 1], n);
     return (int)n;
 }
+static int8_t screen[2][SCOPE_SCREEN_POINTS];  // the FPGA's screen readout: (max, min) per column
+int scope_read_screen(int c, int8_t *dst, unsigned n) {
+    if (read_fail) return -1;
+    memcpy(dst, screen[c - 1], n);
+    return (int)n;
+}
 bool deep_hold(void) {
     holds++;
     return info.running;
@@ -259,7 +265,7 @@ int main(void) {
     }
 
     // system
-    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.7,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;MEAS;DEC;CONT;MENU,CAL=ZERO") == 0);
+    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.7,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES,CAL=ZERO") == 0);
     CHECK(strcmp(q("SYST:MODE?"), "SCOP") == 0);
     q("SYST:MODE DMM");
     CHECK(mode == MODE_METER && strcmp(q("SYST:MODE?"), "DMM") == 0);
@@ -494,6 +500,36 @@ int main(void) {
     ch[1].on = true;
     q("WAV:STAR 1");
     q("WAV:STOP 8000");
+
+    // WAV:VIEW?: the screen's columns as (min, max) pairs, no stop; the trigger at column 150 - h
+    for (unsigned k = 0; k < SCOPE_SCREEN_POINTS / 2; k++) {
+        screen[0][2 * k] = (int8_t)(k % 90), screen[0][2 * k + 1] = (int8_t)(k % 90) - 20;
+        screen[1][2 * k] = -100, screen[1][2 * k + 1] = 100;  // a pair out of order is put right
+    }
+    hoff = 12;
+    holds = resumes = 0;
+    uint8_t tb_was = info.timebase;
+    info.timebase = 7;  // 1 us/div: the window's map, 20 samples a column at 500 kS/s, column 0 at sample 852
+    CHECK(run("WAV:VIEW? 300", 0));
+    {
+        struct block b = parse_block();
+        CHECK(b.ok && b.n == 2 && b.c[0].type == 1 && b.c[0].pts == 300 && b.c[1].pts == 300 && holds == 0);
+        CHECK(fabs(b.c[0].xinc - 4e-5) < 1e-12 && fabs(b.c[0].xorig - (852 - 3967) / 5e5) < 1e-9);
+        CHECK(b.c[0].data[2 * 7] == wav_byte(7 - 20) && b.c[0].data[2 * 7 + 1] == wav_byte(7));
+        CHECK(b.c[1].data[0] == wav_byte(-100) && b.c[1].data[1] == wav_byte(100));
+    }
+    info.timebase = 3;  // 50 ns/div: under a sample a column, the trigger at column 150 - h
+    CHECK(run("WAV:VIEW? 300", 0));
+    {
+        struct block b = parse_block();
+        double col = 50e-9 / 25;
+        CHECK(b.ok && fabs(b.c[0].xinc - col) < col * 1e-9 && fabs(b.c[0].xorig + (150 - 12) * col) < col * 1e-6);
+    }
+    info.timebase = tb_was;
+    read_fail = true;
+    CHECK(strcmp(q("WAV:VIEW?"), "NAN") == 0 && err() == -230);
+    read_fail = false;
+    hoff = 0;
 
     // WAV:ENV?: 400 buckets of 20 samples, both channels
     CHECK(run("WAV:ENV? 400", 50));

@@ -52,9 +52,9 @@ install image ([wiring and backups](docs/hardware/README.md)):
     cmake -S . -B build && cmake --build build         # CMake 3.25+, arm-none-eabi-gcc
     tools/re/mcuflash.py write-app build/install.bin
 
-Later updates go over USB (about 4 s) or BLE (about 15 s), with Tools-Bench `hds25s/`:
+Later updates go over USB (about 4 s) or BLE (about 15 s), with Tools-Bench's venv (its `hds25s` library beside this repo):
 
-    python tools/oscupdate.py [--ble] ../../Hardware-OpenHDS/build/app.bin
+    python tools/oscupdate.py [--ble] build/app.bin
 
 Hold F1 at power-on to stay in the loader. Back to stock from your own backup (Owon's code is never in this repository):
 `tools/re/mcuflash.py restore-app out/firmware/gd32f303-flash-a.bin --force`.
@@ -62,7 +62,8 @@ Hold F1 at power-on to stay in the loader. Back to stock from your own backup (O
 ## Documentation
 
 - [CHANGELOG.md](CHANGELOG.md), [docs/user-guide.md](docs/user-guide.md) (screens, keys, menus), [docs/scpi.md](docs/scpi.md)
-  (commands over USB and BLE), [docs/loader-and-updates.md](docs/loader-and-updates.md)
+  (commands over USB and BLE), [docs/loader-and-updates.md](docs/loader-and-updates.md), [docs/bridge-ota.md](docs/bridge-ota.md), [docs/panel.md](docs/panel.md) (the web panel)
+  (the BLE bridge: its firmware in `bridge/`, updates, link rate and flow control)
 - [docs/development.md](docs/development.md) (build, tests, tools, source layout), [docs/internals.md](docs/internals.md),
   [AGENTS.md](AGENTS.md) (rules), [docs/todo.md](docs/todo.md)
 - Research: [docs/re/](docs/re/) (stock firmware, FPGA registers), [docs/hardware/](docs/hardware/) (teardown, SWD),
@@ -70,5 +71,7 @@ Hold F1 at power-on to stay in the loader. Back to stock from your own backup (O
 
 ## License
 
-GPL-3.0 ([LICENSE](LICENSE)). Third-party: ARM's CMSIS Core headers (Apache-2.0, fetched at build time) and the X11
-misc-fixed fonts (public domain) behind the small and medium UI fonts. No OpenOSC code is copied.
+GPL-3.0 ([LICENSE](LICENSE)), except `bridge/` (the BLE bridge's ESP32-C3 firmware, moved from Tools-Bench), which keeps its
+MIT licence ([bridge/LICENSE](bridge/LICENSE)), and `panel/` (the web panel, Fyfar's OpenOSC Panel with our changes), MIT
+under its author's notice ([panel/LICENSE](panel/LICENSE)). Third-party: ARM's CMSIS Core headers (Apache-2.0, fetched at build
+time) and the X11 misc-fixed fonts (public domain) behind the small and medium UI fonts. No OpenOSC firmware code is copied.

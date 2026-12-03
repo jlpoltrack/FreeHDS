@@ -1,9 +1,9 @@
 # OpenHDS: what's left
 
 Open items only; what is built is in [user-guide.md](user-guide.md), [internals.md](internals.md),
-[loader-and-updates.md](loader-and-updates.md) and [CHANGELOG.md](../CHANGELOG.md). `hds.py`, `oscm.py`, `oscupdate.py`,
+[loader-and-updates.md](loader-and-updates.md) and [CHANGELOG.md](../CHANGELOG.md). `hds.py`, `oscm.py`,
 `loopcheck.py`, `deepcheck.py`, `frontcheck.py`, `tbcheck.py`, `vdivcheck.py`, `refcheck.py`, `forcecheck.py`, `fpgarate.py` are Tools-Bench `hds25s/tools/`; the SWD and analysis tools are `tools/re/`.
-Items about stock or the BLE bridge are in Tools-Bench `hds25s/docs/todo.md`. Rewritten 2026-12-01: the work order, the
+Items about stock and bench measurements (battery runtime, the bridge's current) are in Tools-Bench `hds25s/docs/todo.md`. Rewritten 2026-12-01: the work order, the
 overnight-run validation and the checks done since are in git history (tag `v0.9`).
 
 ## Needs the owner at the scope
@@ -47,6 +47,17 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
   changing, the loop 953 passes/s against 996 at 10 Hz, U15 and USB unchanged). Left: the battery current against 10 Hz
   (PPK2); estimated under 10 mW more against the scope's 2.35 W, only while the screen changes.
 - **Return to stock through the loader** (`install-recovery.md` section 3) is not built; stock is restored over SWD.
+
+## BLE bridge (`bridge/`)
+
+- **Scope-off deep sleep:** after the next real power-off of the scope, `tools/c3update.py --stats` should read
+  `off_sleeps`/`gpio_wakes` = 1/1 (the 1 ms scope-off check is installed and checked with five screenshots in a row,
+  2026-11-30, but not through a power-off).
+- **False wakes:** the scope's TX line (GPIO4) has no external pull-down; the internal one (~45 kΩ) held it through a
+  long scope-off period on USB (1 GPIO wake, 0 false). If false wakes ever show, fit 100 kΩ (1 MΩ is weaker than the
+  internal pull).
+- Decided (owner, 2026-11-24): no pairing and no dropped-link update test; a hobby project, risk accepted
+  ([bridge-ota.md](bridge-ota.md), Security).
 
 ## Deferred (owner)
 

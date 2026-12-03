@@ -642,14 +642,17 @@ The commands are in [scpi.md](scpi.md#over-ble-usart0); `src/uart_scpi.c` is har
   point into the record buffer (`deep_buffer()`) are sent from it, so one link owns it at a time: a USART0 line waits
   while a USB reply is going out, `usb_poll()` is not run while a USART0 reply is (a screenshot over BLE holds USB off
   for its time, 0.3-1 s now), and no screen is drawn, deep read or decode started (`modes.c` `decode_allowed`) meanwhile.
-- *Pacing.* The TX interrupt drains a 256-byte ring (22 ms of line time) that the main loop fills; a streamed reply (the
+- *Pacing.* DMA0 channel 3 sends a 1 KB ring (22 ms of line time) that the main loop fills, in chunks of at most 256 bytes,
+  each ended by the USART's transmission-complete interrupt (one interrupt a chunk, not a byte; `uart_link.c`); a streamed reply (the
   screenshot's 3,840-byte blocks) reads its next block when 192 bytes of the last are left, 52 ms before the ring would
   run dry against a 20 ms read, because the bridge light-sleeps after 30 ms without UART data and drops what arrives
   then. The main loop sleeps (`WFI`) at most 1 ms, and the USART interrupt wakes it (about 1,000 passes a second idle).
-- *Flow control.* The bridge's XOFF/XON pause the TX interrupt (`uart_flow.c`, `uart_scpi_tx_pop`); the flow bytes are removed by
+- *Flow control.* The bridge's XOFF/XON stop new chunks (`uart_flow.c`, `uart_scpi_tx_peek`; the chunk in flight, 256 bytes at most,
+  goes on); the flow bytes are removed by
   the DMA ring's reader (`uart_rx.c`, `ctl` callback) in the main loop, so the pause starts at the next main-loop pass (a few ms
   in a screenshot) and the 1 KB TX ring simply stays queued meanwhile. The state is two volatile flags written only in the main
-  loop (`paused`, `resumed`) and a clock; the interrupt only reads `paused`. `docs/scpi.md` "Flow control" has the numbers.
+  loop (`paused`, `resumed`) and a clock; the interrupt only reads `paused`. Before a jump into the loader `uart_link_stop_tx`
+  waits for the last byte and turns the channel off (the loader sends by the CPU). `docs/scpi.md` "Flow control" has the numbers.
 - *Flash stalls.* The settings write waits for a quiet moment (no USART0 line for 1 s, no reply going out); a
   loader-slot write only waits for no reply going out.
 - *Screenshot over BLE.* Before the bridge fix, six tries lost the BLE link after 2 to 12 s even paced at 5 KB/s: the

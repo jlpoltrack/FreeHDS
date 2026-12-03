@@ -135,6 +135,7 @@ typedef enum {
 #define USART_CTL0(u) REG32((u) + 0x0CU)
 #define USART_CTL2(u) REG32((u) + 0x14U)
 #define USART_CTL2_DENR (1U << 6)  // DMA request on a received byte
+#define USART_CTL2_DENT (1U << 7)  // DMA request when the data register is empty
 #define USART_STAT0_PERR (1U << 0)
 #define USART_STAT0_FERR (1U << 1)
 #define USART_STAT0_NERR (1U << 2)
@@ -145,6 +146,7 @@ typedef enum {
 #define USART_CTL0_REN (1U << 2)
 #define USART_CTL0_TEN (1U << 3)
 #define USART_CTL0_RBNEIE (1U << 5)
+#define USART_CTL0_TCIE (1U << 6)
 #define USART_CTL0_TBEIE (1U << 7)
 #define USART_CTL0_UEN (1U << 13)
 
@@ -182,6 +184,7 @@ typedef enum {
 #define DMA_CHPADDR(d, ch) REG32((d) + 0x10U + 0x14U * (ch))
 #define DMA_CHMADDR(d, ch) REG32((d) + 0x14U + 0x14U * (ch))
 #define DMA_CHCTL_CHEN (1U << 0)
+#define DMA_CHCTL_DIR (1U << 4)    // read from memory, write to the peripheral
 #define DMA_CHCTL_CMEN (1U << 5)   // circular: the count reloads
 #define DMA_CHCTL_PNAGA (1U << 6)  // peripheral (source in M2M) address increments
 #define DMA_CHCTL_MNAGA (1U << 7)  // memory (destination in M2M) address increments

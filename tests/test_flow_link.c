@@ -1,6 +1,6 @@
 // The USART0 link in both directions with flow control: the scope's real code (uart_scpi.c's reply and TX ring, the TX
 // interrupt's pause, uart_rx.c's DMA ring and flow bytes, uart_flow.c) against the BLE bridge's real flow.h and fifo.h
-// (Tools-Bench hds25s/firmware/ble_bridge/main, beside this repo), on a model of the wire, the bridge's UART driver ring and a
+// (bridge/main), on a model of the wire, the bridge's UART driver ring and a
 // slow radio. A 153,600-byte reply (a screenshot, 204,816 base64 characters) must arrive whole, in order, with nothing lost
 // at the bridge, for radios slower than the line, a small FIFO, a slow main loop, lost XON/XOFF bytes; a bridge that goes
 // silent after XOFF must not hold the scope for more than its 1 s timeout. Label "full": needs Tools-Bench.

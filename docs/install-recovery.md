@@ -320,9 +320,9 @@ between 4 and 5 boots stock with a non-`FF` last page. Stock never reads that pa
 Sections 4 and 5 above were the plan (Recovery with drive `1:`). What exists is simpler, and decided by the owner
 (2026-11-30): the loader must be updatable from the main image without SWD, and never brick on an interrupted
 write. `loader-and-updates.md` has the details; `src/layout.h` is the single source of the
-addresses, and `tools/check_layout.py` fails when the copies in `tools/re/mcuflash.py` and Tools-Bench
-`hds25s/tools/oscupdate.py` differ. `oscm.py`, `oscupdate.py` and `camshot.py` in this section are Tools-Bench
-`hds25s/tools/` (they talk to a running scope over USB or BLE); `mcuflash.py` is here, in `tools/re/`.
+addresses, and `tools/check_layout.py` fails when the copies in `tools/re/mcuflash.py` and
+`tools/oscupdate.py` differ. `oscm.py` and `camshot.py` in this section are Tools-Bench `hds25s/tools/` (they talk to a
+running scope over USB or BLE); `oscupdate.py` is in `tools/` here (Tools-Bench until 2026-12-03), `mcuflash.py` in `tools/re/`.
 
 | Range | Contents |
 |---|---|
@@ -348,7 +348,7 @@ the host tests (`test_loader_update.c`), and the old loader always stays bootabl
    those pages or the bootloader.
 2. In this repo: `cmake -S . -B build && cmake --build build`; `build/install.bin` is 458,768 bytes
    (stage 0, slots A and B at version 5, main image, commit record). Run the host tests, then
-   `python3 tools/check_layout.py` (`--bench ../Tools-Bench/hds25s/tools` is the default).
+   `python3 tools/check_layout.py`.
 3. Debugprobe on the MCU header, scope on, USB power, battery above half. From the repo root:
    `python tools/re/mcuflash.py write-app build/install.bin`.
    `write-app` first checks the image (stage 0 vectors, both slot headers and CRCs, the main image and its commit

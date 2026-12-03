@@ -145,10 +145,14 @@ static void feed_str(const char *s) { feed(s, strlen(s)); }
 static void run(size_t per_pass, bool buffer_free) {
     for (int guard = 0; guard < 2000000; guard++) {
         uart_scpi_poll(buffer_free);
-        for (size_t i = 0; i < per_pass; i++) {
-            uint8_t c;
-            if (!uart_scpi_tx_pop(&c)) break;
-            if (outn < sizeof outbuf) outbuf[outn++] = c;
+        for (size_t i = 0; i < per_pass;) {  // as the DMA: contiguous chunks, at most 7 bytes, so they meet the wrap
+            const uint8_t *p;
+            size_t n = uart_scpi_tx_peek(&p, per_pass - i < 7 ? per_pass - i : 7);
+            if (!n) break;
+            CHECK(n <= 7);
+            for (size_t k = 0; k < n && outn < sizeof outbuf; k++) outbuf[outn++] = p[k];
+            uart_scpi_tx_done(n);
+            i += n;
         }
         if (!uart_scpi_busy()) return;
     }

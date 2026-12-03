@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Checks that nothing repeats the flash layout out of step with src/layout.h: the linker scripts take it from the
-header (no addresses of their own), and tools/re/mcuflash.py and Tools-Bench's oscupdate.py (the only other
-copies) agree on every constant of layout.h they share by name. Exit 77 when Tools-Bench isn't beside this repo
-(ctest: skipped).
+header (no addresses of their own), and tools/re/mcuflash.py and tools/oscupdate.py (the only other copies) agree on
+every constant of layout.h they share by name. Also the USART0 rate: src/uart_baud.h and the bridge's
+bridge/main/link_baud.h must be the same, one both clocks make within 0.3 %.
 
-    tools/check_layout.py [--bench ../Tools-Bench/hds25s/tools]
+    tools/check_layout.py
 """
-import argparse
 import ast
 import re
 import sys
@@ -37,9 +36,6 @@ def assignments(path: Path) -> dict:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--bench", type=Path, default=ROOT.parent / "Tools-Bench" / "hds25s" / "tools")
-    args = ap.parse_args()
     bad = 0
     layout = {k: v for k, v in L.parse().items() if k.isupper()}
     for name in ("app", "loader", "stage0"):
@@ -48,12 +44,8 @@ def main() -> int:
         if '#include "layout.h"' not in code or re.search(r"0x0[0-9A-Fa-f]{7}\b", code):
             print(f"ld/{name}.ld.in: must take its addresses from layout.h")
             bad += 1
-    copies = [("tools/re/mcuflash.py", ROOT / "tools" / "re" / "mcuflash.py")]
-    missing = not args.bench.is_dir()
-    if missing:
-        print(f"Tools-Bench tools not found at {args.bench}: oscupdate.py not checked")
-    else:
-        copies.append(("oscupdate.py", args.bench / "oscupdate.py"))
+    copies = [("tools/re/mcuflash.py", ROOT / "tools" / "re" / "mcuflash.py"),
+              ("tools/oscupdate.py", ROOT / "tools" / "oscupdate.py")]
     for fname, path in copies:
         theirs = assignments(path)
         shared = sorted(set(theirs) & set(layout))
@@ -65,20 +57,21 @@ def main() -> int:
                 print(f"{fname}: {k} = {theirs[k]:#x}, layout.h says {layout[k]:#x}")
                 bad += 1
         print(f"{fname}: {len(shared)} constants agree" if shared else "")
-    # The USART0 rate is one constant per repo and the two must agree (the bridge's link_baud.h)
+    # The USART0 rate: one constant on each side of the link, which must agree
     mine = re.search(r"#define\s+UART_LINK_BAUD\s+(\d+)U", (ROOT / "src" / "uart_baud.h").read_text())
-    bridge = args.bench.parent / "firmware" / "ble_bridge" / "main" / "link_baud.h"
-    if not bridge.is_file():
-        print(f"{bridge}: not found, the UART rate is not compared")
+    theirs = re.search(r"#define\s+LINK_BAUD\s+(\d+)", (ROOT / "bridge" / "main" / "link_baud.h").read_text())
+    if not mine or not theirs or mine[1] != theirs[1]:
+        print(f"UART rate: uart_baud.h {mine and mine[1]}, link_baud.h {theirs and theirs[1]}")
+        bad += 1
     else:
-        theirs = re.search(r"#define\s+LINK_BAUD\s+(\d+)", bridge.read_text())
-        if not mine or not theirs or mine[1] != theirs[1]:
-            print(f"UART rate: uart_baud.h {mine and mine[1]}, link_baud.h {theirs and theirs[1]}")
-            bad += 1
-        else:
-            print(f"UART rate: {mine[1]} baud in both")
-    if missing and not bad:
-        return 77
+        baud = int(mine[1])
+        # the GD32 divides 120 MHz in 1/16 steps, the C3 40 MHz with a 4-bit fraction: both within 0.3 %
+        for clk_hz, name in ((120_000_000, "GD32"), (40_000_000, "C3")):
+            div = round(clk_hz / baud * 16) / 16
+            if abs(clk_hz / div - baud) / baud >= 0.003:
+                print(f"UART rate {baud}: the {name} is off by more than 0.3 %")
+                bad += 1
+        print(f"UART rate: {baud} baud on both sides")
     print("layout: OK" if not bad else "layout: MISMATCH")
     return 1 if bad else 0
 

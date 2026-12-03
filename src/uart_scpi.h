@@ -1,6 +1,6 @@
 // SCPI over USART0 (the BLE bridge on the internal header), hardware-free: bytes come from the DMA ring (uart_rx.c)
 // into line_rx.c's ring, run in the main loop through scpi_execute() like USB's, and the reply goes out
-// through a small TX ring the TX interrupt drains. docs/scpi.md "Over BLE (USART0)".
+// through a small TX ring that DMA sends in chunks (uart_link.c). docs/scpi.md "Over BLE (USART0)".
 #ifndef UART_SCPI_H
 #define UART_SCPI_H
 
@@ -25,12 +25,14 @@ char *uart_scpi_reply_buf(void);
 void uart_scpi_rx(char c, bool error);  // a received byte (error: one before it was lost)
 
 // Flow control from the bridge (uart_flow.h): the main loop's clock before each pass, and the XON or XOFF bytes the receive
-// path takes out of the stream. While the bridge says XOFF the TX interrupt gets no bytes.
+// path takes out of the stream. While the bridge says XOFF no new chunk starts.
 void uart_scpi_flow_tick(uint32_t now_ms, struct uart_stats *st);
 void uart_scpi_flow_ctl(uint8_t c, struct uart_stats *st);
 
 // Interrupt context
-bool uart_scpi_tx_pop(uint8_t *c);      // the next byte to send, false when none or paused
+size_t uart_scpi_tx_peek(const uint8_t **p, size_t max);  // the next bytes to send, contiguous; 0 when none or paused
+void uart_scpi_tx_done(size_t n);                         // n of them are out: their room is free again
+bool uart_scpi_tx_pop(uint8_t *c);                        // one byte through the two above (host tests)
 
 // Main context. buffer_free: nothing else is using the record buffer (no USB reply is going out): a line
 // runs only then, one reply at a time. Lines are taken in order; "LOG?" and ":SYSTem:LOADer" are handled here.
@@ -47,6 +49,7 @@ bool uart_scpi_take_loader_request(void);  // ":SYSTem:LOADer\n" received: true 
 // uart_link.c (or a host test): the USART's pins, interrupt and TX start. Call it early: the bridge deep-sleeps
 // after 1 s of PA9 low.
 void uart_link_init(void);
+void uart_link_stop_tx(void);  // before a jump into the loader: the last byte out, the transmit DMA off
 void uart_link_poll(void);                         // every main-loop pass: what the DMA has received goes to uart_scpi_rx
 const struct uart_stats *uart_link_stats(void);    // the receive counters (:SYSTem:UART:BAUD?)
 void uart_scpi_kick(void);

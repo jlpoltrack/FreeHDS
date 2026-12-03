@@ -270,11 +270,9 @@ add_test(NAME install_image COMMAND test_install_image ${CMAKE_CURRENT_BINARY_DI
 set_tests_properties(install_image_write PROPERTIES FIXTURES_SETUP fake_install)
 set_tests_properties(install_image PROPERTIES FIXTURES_REQUIRED fake_install)
 
-# The layout lives in src/layout.h only: linker scripts, tools/re/mcuflash.py and Tools-Bench oscupdate.py are
-# checked against it
-set(BENCH_TOOLS ${CMAKE_CURRENT_SOURCE_DIR}/../../Tools-Bench/hds25s/tools CACHE PATH "Tools-Bench hds25s/tools (oscupdate.py)")
-add_test(NAME layout COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_layout.py --bench ${BENCH_TOOLS})
-set_tests_properties(layout PROPERTIES SKIP_RETURN_CODE 77)
+# The layout lives in src/layout.h only: linker scripts, tools/re/mcuflash.py and tools/oscupdate.py are checked
+# against it, and the scope's link rate against the bridge's
+add_test(NAME layout COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_layout.py)
 
 add_executable(test_layout_c test_layout.c)
 target_include_directories(test_layout_c PRIVATE ../src)
@@ -455,20 +453,36 @@ add_test(NAME ctrfilter COMMAND test_ctrfilter)
 # docs/keys-*.svg against tools/gen_key_svg.py's data (full: a doc check, not a firmware one)
 add_test(NAME keys_svg COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_keys_svg.py)
 
-# The scope's flow control against the BLE bridge's real flow.h and fifo.h (Tools-Bench beside this repo), on a model of the wire
-# and a slow radio: a screenshot reply whole, nothing lost at the bridge (label "full": needs Tools-Bench)
-set(BENCH_BRIDGE ${CMAKE_CURRENT_SOURCE_DIR}/../../Tools-Bench/hds25s/firmware/ble_bridge/main CACHE PATH "Tools-Bench ble_bridge/main (flow.h, fifo.h)")
-if(EXISTS ${BENCH_BRIDGE}/flow.h)
-  add_executable(test_flow_link test_flow_link.c ../src/uart_scpi.c ../src/uart_rx.c ../src/uart_flow.c ../src/line_rx.c ../src/log.c
-    ../src/scpi.c ../src/uart_baud.c)
-  target_include_directories(test_flow_link PRIVATE ../src ${BENCH_BRIDGE})
-  target_compile_options(test_flow_link PRIVATE ${HOST_FLAGS})
-  target_link_options(test_flow_link PRIVATE -fsanitize=address,undefined)
-  set_target_properties(test_flow_link PROPERTIES C_STANDARD 11)
-  add_test(NAME flow_link COMMAND test_flow_link)
-  set_tests_properties(flow_link PROPERTIES LABELS full)
+# The scope's flow control against the BLE bridge's real flow.h and fifo.h (bridge/main), on a model of the wire
+# and a slow radio: a screenshot reply whole, nothing lost at the bridge
+add_executable(test_flow_link test_flow_link.c ../src/uart_scpi.c ../src/uart_rx.c ../src/uart_flow.c ../src/line_rx.c ../src/log.c
+  ../src/scpi.c ../src/uart_baud.c)
+target_include_directories(test_flow_link PRIVATE ../src ../bridge/main)
+target_compile_options(test_flow_link PRIVATE ${HOST_FLAGS})
+target_link_options(test_flow_link PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_flow_link PROPERTIES C_STANDARD 11)
+add_test(NAME flow_link COMMAND test_flow_link)
+
+# The bridge's own host tests (bridge/test): its XON/XOFF and FIFO against a model of the scope, and the identities
+# its update self-test accepts
+foreach(t flow idn)
+  add_executable(test_bridge_${t} ../bridge/test/test_${t}.c)
+  target_include_directories(test_bridge_${t} PRIVATE ../bridge/main)
+  target_compile_options(test_bridge_${t} PRIVATE ${HOST_FLAGS})
+  target_link_options(test_bridge_${t} PRIVATE -fsanitize=address,undefined)
+  set_target_properties(test_bridge_${t} PROPERTIES C_STANDARD 11)
+  add_test(NAME bridge_${t} COMMAND test_bridge_${t})
+endforeach()
+
+# The update tools (tools/oscupdate.py, tools/c3update.py) offline, with Tools-Bench's venv and hds25s library beside
+# this repo (pyusb, bleak); skipped without them
+set(BENCH_PYTHON ${CMAKE_CURRENT_SOURCE_DIR}/../../Tools-Bench/.venv/bin/python CACHE FILEPATH "Tools-Bench's venv python")
+if(EXISTS ${BENCH_PYTHON})
+  foreach(t oscupdate c3update)
+    add_test(NAME ${t} COMMAND ${BENCH_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_${t}.py)
+  endforeach()
 else()
-  message(STATUS "flow_link skipped: no Tools-Bench ble_bridge at ${BENCH_BRIDGE}")
+  message(STATUS "oscupdate, c3update tests skipped: no Tools-Bench venv at ${BENCH_PYTHON}")
 endif()
 
 # The composite USB device (docs/internals.md "Composite USB"): descriptors, FAT image, mass-storage state machine

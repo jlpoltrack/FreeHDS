@@ -5,9 +5,11 @@ modelled on [OpenOSC](https://github.com/bve/OpenOSC) but independent of it. Our
 at `0x0800D000`, the resident loader in slots A' and B' (layout V2, `src/layout.h`); Owon's bootloader and the unit's
 calibration stay untouched. Users: `README.md`, `docs/user-guide.md`. Build, tests, tools, source layout and debugging:
 [docs/development.md](docs/development.md). The stock firmware analysis, hardware notes and SWD tools are here too
-(`docs/re/`, `docs/hardware/`, `tools/re/`); Tools-Bench `hds25s/` keeps the host tools (`hds.py`, `oscm.py`,
-`oscupdate.py`, ...), the BLE bridge and the power results. Change Tools-Bench `hds25s/tools/hds25s.py` together with the
-firmware.
+(`docs/re/`, `docs/hardware/`, `tools/re/`), and so are the BLE bridge's ESP32-C3 firmware (`bridge/`, MIT) and the update
+tools `tools/oscupdate.py` and `tools/c3update.py` (moved from Tools-Bench on 2026-12-03), and the web panel (`panel/`,
+MIT, a fork of Fyfar's OpenOSC Panel: `docs/panel.md`). Tools-Bench `hds25s/` keeps the
+instrument library and measuring tools (`hds25s.py`, `hds25s_ble.py`, `hds.py`, `oscm.py`, ...) and the power results; the
+tools here import its library. Change Tools-Bench `hds25s/tools/hds25s.py` together with the firmware.
 
 ## Rules
 
@@ -24,7 +26,7 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   that booted, never a slot from the loader: a failed update always leaves the loader in charge, and an update never touches
   the settings. Commit records and slot headers are erased first and programmed last. `test_flash_policy` and
   `test_dataflash` walk every page and sector.
-- **Write the GD32 flash only with `tools/re/mcuflash.py` (SWD) or Tools-Bench `oscupdate.py` (USB or BLE, through the loader).**
+- **Write the GD32 flash only with `tools/re/mcuflash.py` (SWD) or `tools/oscupdate.py` (USB or BLE, through the loader).**
   mcuflash keeps PA1 high, resets only the core and refuses any page outside `0x0800C800`-`0x0807CFFF`; `write-app` takes only
   a complete V2 `install.bin`, `write-stage0` rewrites only stage 0, `restore-app` writes a full 512 KB dump; halting stock and
   erasing under it hung the algorithm and powered the scope off (2026-11-29). Never erase the loader slots or stage 0 by
@@ -38,8 +40,8 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   `docs/development.md`, and a change meant to leave the loader alone must keep `loader_a.bin`/`loader_b.bin` byte-identical.
   The loader keeps `usb.c`; the main image's composite device is `usb_comp.c` (a fix to clock, attach or control-endpoint code
   goes into both). App-only behaviour in a shared file goes under `#ifdef FLASH_FOR_APP`.
-- **`src/layout.h` is the single source of the flash layout**: the linker scripts and `tools/oslayout.py` read it; Tools-Bench
-  `oscupdate.py` and `tools/re/mcuflash.py` repeat constants, and `tools/check_layout.py` (ctest `layout`) fails when they
+- **`src/layout.h` is the single source of the flash layout**: the linker scripts and `tools/oslayout.py` read it;
+  `tools/oscupdate.py` and `tools/re/mcuflash.py` repeat constants, and `tools/check_layout.py` (ctest `layout`) fails when they
   differ. A layout change needs a migration image (the last one: tag `layout-v1-migration`) or an install over SWD.
 - **Settings records only grow**: existing bytes keep their place and meaning; a new field takes spare bytes whose zero means
   the default, or a new block of `settings_blocks[]` with its own check, applied through its module's setter. A block that
@@ -79,7 +81,7 @@ Startup, hand-over and hardware:
 Links and shared resources:
 
 - **USART0 (the BLE bridge) runs at the fixed `UART_LINK_BAUD` (`uart_baud.h`), received by DMA at the highest priority**
-  (same constant as Tools-Bench `hds25s/firmware/ble_bridge/main/link_baud.h`; change both, scope first). It carries only
+  (same constant as `bridge/main/link_baud.h`, checked by `tools/check_layout.py`; change both, update the scope first). It carries only
   replies, never unsolicited output (the bridge sleeps between commands); init it early (the bridge deep-sleeps after 1 s of
   PA9 low). XON/XOFF never appear in data: the receive path takes them out and XOFF stops our transmitter (`test_flow_link`
   checks both sides; `docs/scpi.md`). A sticky USART error flag is one event (clear STAT0 then DATA, before reading the DMA count).
@@ -113,6 +115,32 @@ Commands, UI and code:
 - **Refactors keep images identical** (`tools/build_hashes.sh` on a `git archive HEAD` copy and the tree); a change that
   must alter code but not hardware behaviour passes `tools/regtrace.py old.elf new.elf`.
 - **`status` is pinned at `0x20000004`** by `ld/app.ld` (the link fails if it moves); `inject_key` stays at status + `0x3C`.
+
+BLE bridge (`bridge/`, ESP-IDF on the ESP32-C3 inside the scope; `docs/bridge-ota.md`):
+
+- **The bridge stays transparent**: it forwards bytes both ways and adds only XON/XOFF; command checks belong in the
+  scope or the host tools. It forwards scope output only as a reply: it light-sleeps between BLE events with no UART wake,
+  a write keeps it awake 2 s, cut to 30 ms after the last reply byte (250 ms if mid-line), so unsolicited bytes are lost.
+- **XON/XOFF from its FIFO's level, never a dropped byte** (`bridge/main/flow.h`, `fifo.h`, `main.c` `flow_check`): XOFF at
+  `high`, repeated every 250 ms while holding (the scope ends a pause 1 s after the last XOFF), XON at `low` and twice more;
+  flow bytes only after the FIFO first passed `high`. `tests/test_flow_link.c` runs our side against these headers. The FIFO
+  is allocated after BLE starts (up to 16 KB), and `uart_task` never blocks on the radio (`notify_task` does).
+- **One link request at a time after connecting** (251-byte packets, 2M PHY, 7.5-15 ms interval; `main.c` `link_request`):
+  the link layer runs one procedure at a time, and none may be waited for or break the link.
+- **Scope off means the UART line low for 1 ms, not one low sample**: a full-rate reply is low about half the time, and
+  sampling put the bridge into deep sleep mid-screenshot (2026-11-30). Its counters survive: `tools/c3update.py --stats`.
+- **Its identities**: the update self-test (`bridge/main/idn.h`) accepts `OWON,HDS`, `OpenHDS,HDS` and `OpenScopemeter,HDS`
+  (the name until 2026-12-01); a fix to it is installed by the update that carries it.
+- **Its flash layout changes only over USB** (`bridge/partitions.csv`, bootloader settings, case open): BLE updates replace the
+  app only. Keep `ota_0`/`ota_1` and rollback, or the C3 inside the scope can no longer be updated. Erase as you go
+  (`OTA_WITH_SEQUENTIAL_WRITES`): an up-front erase stalled the radio and dropped the link (2026-11-23).
+- **Build with `tools/idf.sh bridge build` on ESP-IDF 6.1.1** (`$IDF_PATH`, else `../../SDKs/esp-idf`; pinned in the script).
+  Settings live in `sdkconfig.defaults`: the generated `sdkconfig` is ignored, delete it after changing the defaults. Clear
+  all wake sources before deep sleep, then arm the wanted one (an armed timer woke it in a loop, 2026-11-23). The five
+  CMake "Private include directory" warnings are ESP-IDF's own; our code stays warning-free. Power it through 5V, never 3V3.
+- **Deploy in order: the scope first, then the bridge** (rate, flow and identity changes): the bridge's update self-test
+  talks to the scope. `tools/oscupdate.py --ble` sends nothing while the loader writes flash (windows of base64 lines, one
+  reply per window), and only to a layout V2 loader with an image linked for it.
 
 ## Learnings
 

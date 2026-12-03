@@ -486,6 +486,28 @@ static void scpi_cmds(void) {
     size_t wn = expect_png(3, want_png);
     reply_text(":SAVe:SHOT:DATA? 3", &out, buf, sizeof buf, &r);
     CHECK(r && out.raw && out.len == 0 && out.ext && out.ext_len == wn && !out.more && memcmp(out.ext, want_png, wn) == 0);
+    // OpenOSC's names: MMEM:CAT? pages of 10, oldest first, named as on the USB drive; MMEM:DATA? the same file as a block
+    reply_text("MMEM:CAT? \"SCREENSHOTS\"", &out, buf, sizeof buf, &r);
+    CHECK(r && strncmp(buf, "20,10,\"SHOT0001.PNG\",", 21) == 0 && strstr(buf, "\"SHOT0010.PNG\",") && !strstr(buf, "SHOT0011"));
+    reply_text("MMEM:CAT? \"SCREENSHOTS\",15", &out, buf, sizeof buf, &r);
+    CHECK(r && strncmp(buf, "20,5,\"SHOT0016.PNG\",", 20) == 0 && strstr(buf, "\"SHOT0020.PNG\","));
+    reply_text("MMEM:CAT? \"SCREENSHOTS\",25", &out, buf, sizeof buf, &r);
+    CHECK(r && strcmp(buf, "20,0\n") == 0);
+    reply_text("mmem:cat? \"LOGS\",0", &out, buf, sizeof buf, &r);
+    CHECK(r && strcmp(buf, "0,0\n") == 0);
+    reply_text("MMEM:CAT? \"NOPE\"", &out, buf, sizeof buf, &r);
+    CHECK(r && strcmp(buf, "error\n") == 0);
+    reply_text("MMEM:DATA? \"SCREENSHOTS/SHOT0003.PNG\"", &out, buf, sizeof buf, &r);
+    {
+        char head[16];
+        snprintf(head, sizeof head, "#9%09zu", wn);
+        CHECK(r && !out.raw && out.tail_nl && out.len == 11 && memcmp(buf, head, 11) == 0 && out.ext_len == wn && !out.more &&
+              memcmp(out.ext, want_png, wn) == 0);
+    }
+    reply_text("MMEM:DATA? \"SCREENSHOTS/SHOT0099.PNG\"", &out, buf, sizeof buf, &r);
+    CHECK(r && strcmp(buf, "error\n") == 0);
+    reply_text("MMEM:DATA? \"LOGS/SHOT0003.PNG\"", &out, buf, sizeof buf, &r);
+    CHECK(r && strcmp(buf, "error\n") == 0);
     CHECK(shots_request("OSC", ms_now()));  // no reader is left: a save is accepted
     while (shots_busy()) pass();
     take();

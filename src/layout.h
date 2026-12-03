@@ -1,6 +1,6 @@
 // Flash and RAM layout (V2) shared by stage 0, the loader slots, the main image and the tools (docs/loader-and-updates.md).
 // The single source of truth: the linker scripts (ld/*.ld, preprocessed with this file) and tools/mkinstall.py
-// read it; tools/check_layout.py compares tools/re/mcuflash.py and Tools-Bench oscupdate.py.
+// read it; tools/check_layout.py compares tools/re/mcuflash.py and tools/oscupdate.py.
 #ifndef LAYOUT_H
 #define LAYOUT_H
 

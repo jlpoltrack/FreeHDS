@@ -65,7 +65,7 @@ if(LOADER_VERSION)
   set(LOADER_DEFS LOADER_VERSION=${LOADER_VERSION})
 endif()
 # The USART0 rate of the BLE bridge link (src/uart_baud.h: 460800). 921600 is an experiment: the bridge must be built with the
-# same (Tools-Bench hds25s/docs/bridge-ota.md) and tools/check_layout.py then reports the difference from the header's default
+# same (docs/bridge-ota.md) and tools/check_layout.py then reports the difference from the header's default
 set(UART_BAUD "" CACHE STRING "USART0 rate for this build, both images and loaders; empty: uart_baud.h's default")
 if(UART_BAUD)
   add_compile_definitions(UART_LINK_BAUD=${UART_BAUD}U)

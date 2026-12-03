@@ -19,7 +19,7 @@ static char reply_buf[UART_SCPI_REPLY_CAP];
 char *uart_scpi_reply_buf(void) { return reply_buf; }
 static char trailer[48];  // "LOG END ..." text
 
-// TX ring: head moves in main, tail in the TX interrupt (free-running)
+// TX ring: head moves in main, tail in the USART interrupt once a transfer has gone out (free-running)
 static uint8_t ring[UART_TX_RING];
 static volatile uint32_t head, tail;
 
@@ -52,11 +52,22 @@ void uart_scpi_rx(char c, bool error) {
 void uart_scpi_flow_tick(uint32_t now_ms, struct uart_stats *st) { uart_flow_tick(&flow, st, now_ms); }
 void uart_scpi_flow_ctl(uint8_t c, struct uart_stats *st) { uart_flow_ctl(&flow, st, c); }
 
-bool uart_scpi_tx_pop(uint8_t *c) {
-    if (flow.paused || tail == head) return false;  // false also stops the interrupt: the kick after a pause starts it again
+size_t uart_scpi_tx_peek(const uint8_t **p, size_t max) {
+    if (flow.paused || tail == head) return 0;  // 0 also stops the sender: the kick after a pause starts it again
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    *c = ring[tail & (UART_TX_RING - 1U)];
-    tail = tail + 1U;
+    uint32_t at = tail & (UART_TX_RING - 1U), n = head - tail;
+    if (n > UART_TX_RING - at) n = UART_TX_RING - at;  // contiguous, up to the ring's end
+    *p = &ring[at];
+    return n < max ? n : max;
+}
+
+void uart_scpi_tx_done(size_t n) { tail = tail + (uint32_t)n; }
+
+bool uart_scpi_tx_pop(uint8_t *c) {
+    const uint8_t *p;
+    if (!uart_scpi_tx_peek(&p, 1)) return false;
+    *c = *p;
+    uart_scpi_tx_done(1);
     return true;
 }
 

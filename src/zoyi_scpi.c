@@ -72,7 +72,7 @@ static int q_cap(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_str(out, "MODEL=HDS25S,FW=");
     scpi_out_str(out, Z.version);
-    scpi_out_str(out, ",CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;MEAS;DEC;CONT;MENU,CAL=ZERO");
+    scpi_out_str(out, ",CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES,CAL=ZERO");
     return SCPI_OK;
 }
 
@@ -741,6 +741,68 @@ static int q_fram(const scpi_req_t *req, scpi_out_t *out) {
     return frame_reply(out, Z.star, Z.stop, Z.poin, false);
 }
 
+// WAV:VIEW?: the screen readout's 300 columns as (min, max) pairs in WAV:FRAM?'s block, without the stop a record read
+// needs, which blanks the trace for a moment (a panel at 20 reads/s left it blank, 2026-12-03). docs/scpi.md.
+static int q_view(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    enum { COLS = SCOPE_SCREEN_POINTS / 2 };
+    if (!ready()) return reply_nan(out, ERR_NO_DATA);
+    struct scope_channel c[2];
+    int chs[2], nch = 0;
+    for (int ch = 1; ch <= 2; ch++) {
+        scope_channel(ch, &c[nch]);
+        if (c[nch].on) chs[nch++] = ch;
+    }
+    if (nch == 0) return reply_nan(out, ERR_NO_DATA);
+    int8_t *buf = deep_buffer();
+    for (int i = 0; i < nch; i++) {
+        int8_t *v = buf + i * SCOPE_SCREEN_POINTS;
+        if (scope_read_screen(chs[i], v, SCOPE_SCREEN_POINTS) < 0) return reply_nan(out, ERR_NO_DATA);
+        for (unsigned k = 0; k < COLS; k++) {  // (max, min) counts to (min, max) bytes, as a record's
+            int8_t hi = v[2 * k], lo = v[2 * k + 1];
+            uint8_t *b = (uint8_t *)v + 2 * k;
+            b[0] = wav_byte(lo < hi ? lo : hi);
+            b[1] = wav_byte(lo < hi ? hi : lo);
+        }
+    }
+    // The time axis from the window's column-to-sample map, as the record's, from 100 ns/div; faster, where a column is
+    // under a sample, the trigger at column 150 - h. Both within a column of the edge on the loopback (tools/viewcheck.py)
+    struct scope_window w;
+    scope_window(&w);
+    double col = tb_seconds() / 25.0, x0 = -(double)(COLS / 2 - scope_hoff_shown()) * col;
+    if (tb_seconds() >= 99e-9 && w.step >= 1 && w.rate_hz > 0 && !w.roll) {
+        col = w.step / w.rate_hz;
+        x0 = ((double)w.start - w.trig) / w.rate_hz;
+    }
+    scpi_out_str(out, "#9000000000");
+    size_t text0 = out->len;
+    scpi_out_int(out, (long)Z.seq);
+    scpi_out_str(out, nch == 2 ? ",2\n" : ",1\n");
+    for (int i = 0; i < nch; i++) {
+        scpi_out_str(out, chs[i] == 2 ? "CHAN2,0,1," : "CHAN1,0,1,");
+        scpi_out_int(out, COLS);
+        scpi_out_str(out, ",1,");
+        scpi_out_sci(out, col, 9);
+        scpi_out_str(out, ",");
+        scpi_out_sci(out, x0, 9);
+        scpi_out_str(out, ",0,");
+        scpi_out_sci(out, vdiv_of(&c[i]) * 3.0 / 80.0, 9);
+        scpi_out_str(out, ",");
+        scpi_out_sci(out, (double)c[i].pos * 16.0 / 15.0, 9);
+        scpi_out_str(out, ",128\n");
+    }
+    if (out->overflow) return SCPI_ERR_TOO_MUCH_DATA;
+    uint32_t bytes = (uint32_t)nch * SCOPE_SCREEN_POINTS;
+    uint32_t total = (uint32_t)(out->len - text0) + bytes;
+    for (int i = 10; i >= 2; i--) {
+        out->buf[i] = (char)('0' + total % 10U);
+        total /= 10U;
+    }
+    out->ext = (const uint8_t *)buf;
+    out->ext_len = bytes;
+    return SCPI_OK;
+}
+
 static int q_env(const scpi_req_t *req, scpi_out_t *out) {
     double v = 1500;
     if (req->params[0] && !scpi_param_number(req->params, &v, NULL)) return SCPI_ERR_DATA_TYPE;
@@ -836,6 +898,7 @@ static const scpi_cmd_t cmds[] = {
     {":WAVeform:PREamble", NULL, q_pre, NULL},
     {":WAVeform:DATA", NULL, q_data, NULL},
     {":WAVeform:FRAMe", NULL, q_fram, NULL},
+    {":WAVeform:VIEW", NULL, q_view, NULL},
     {":WAVeform:ENVelope", NULL, q_env, NULL},
     {":WAVeform:MEASure", NULL, q_meas, NULL},
 };

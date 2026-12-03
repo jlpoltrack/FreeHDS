@@ -9,3 +9,7 @@ out/
 vendor/
 third_party/
 .cache/
+# The BLE bridge (ESP-IDF): the full config is generated from sdkconfig.defaults (committed)
+bridge/sdkconfig
+bridge/sdkconfig.old
+bridge/build-*/
