@@ -22,6 +22,7 @@ typedef struct {
     uint8_t type;       // enum keyev_type
     uint8_t key;        // keys.h number
     bool injected;      // from keyev_inject (USB or SWD), not the panel
+    bool muted;         // keyev_cancel'd: the press only woke a dimmed screen (its RELEASE does nothing)
     uint16_t n;         // REPEAT: 1 for the first; RELEASE: the repeats and holds seen
     uint32_t held_ms;   // RELEASE: how long it was down
 } keyev_event_t;

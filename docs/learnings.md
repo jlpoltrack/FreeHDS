@@ -4,6 +4,10 @@ Lessons from building and testing the firmware, each with its scope and reason; 
 keep that file short. Read the entries whose scope covers the code you change; record new ones here and delete those whose
 reason no longer holds.
 
+- **A menu setter may ignore a value without saying so; SCPI checks the readback** (scope: `menu_scpi.c` `<menu>:CONT`,
+  any SCPI write through `scope_ui_set_setting`; 2026-12-03): the V/div row's names run 10 mV-10 kV at the probe tip and
+  `sk_range_to` drops one outside the probe's ten, so `CHAN1:CONT SCALE,18` at 1X answered OK and changed nothing (found
+  on the scope; the host fake took every value). A write whose readback differs answers `-222`.
 - **Linker `.` inside an output section counts from the section's start** (scope: `ld/*.ld.in`; 2026-11-30): `. = MAX(., 0x08040100)`
   moved the location counter 134 MB (the value is read as an offset). A section that must lie beyond an address is an
   output section of its own with the address as its start (`.name MAX(., ADDRESS) : {...}`).
@@ -20,7 +24,8 @@ reason no longer holds.
 - **Our generator is locked to the ADC clock, so it can't give a finer edge by folding** (scope: bandwidth and rise
   time tests on the loopback; 2026-11-30): every edge of every record had the same phase against the sample grid
   (lock 0.99-1.00). A rise time needs an unrelated source or a model fit (`bwcheck.py edges`). The generator's
-  fastest edge is `gen_uart`'s hard step (square: 1800-entry, about 126 ns; pulse: 2.5 DAC clocks). Its sine is
+  fastest edge is `gen_uart`'s hard step: 7.6 ns, the output stage's own (square engine 25 ns; pulse and square from
+  10 kHz 18-20 ns, 10 ns at 5 MHz; Tools-Bench `genref.py edges`/`shapes`, 2026-12-02). Its sine is
   flat within 0.5 dB to 10 MHz and has spurs worse than -37 dB above 25 MHz (DDS table at 3-6 points a cycle):
   `GEN_FREQ_MAX_HZ` stays 10 MHz; results in Tools-Bench `hds25s/results/bandwidth.md`.
 - **A frequency from one timebase can be an alias** (scope: `autoset.c`; 2026-11-30): 1 ms/div (500 kS/s) read

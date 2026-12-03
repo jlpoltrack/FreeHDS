@@ -195,10 +195,12 @@ def ui_scenario(m: "Machine") -> "Machine":
 
     m.call("modes_init", 20_000_000, (0, BUF), tick=20000)
     keys = {0: [1, 2, 3, 4, 14, 14, 13, 11, 12, 7, 8, 5], 1: [1, 2, 3, 4, 14, 11, 5], 2: [1, 2, 3, 14, 11, 4, 5]}
-    for ks in keys.values():  # scope, meter, generator: the last key of each list (Mode) goes to the next screen
+    for screen, ks in keys.items():  # scope, meter, generator: the last key (Mode) goes to the next screen
         step("modes_draw")
         for k in ks:
             step("modes_key", k)
+            if k == 5 and "modes_key_release" in m.sym:  # Mode acts at its release, the meter's hold opens the generator
+                step("modes_key_hold", k) if screen == 1 else step("modes_key_release", k, 0)
             step("modes_draw")
             step("modes_draw")
     return m

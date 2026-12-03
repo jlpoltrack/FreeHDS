@@ -2,7 +2,7 @@
 """Hardware check of Self calibration (docs/todo.md): run its steps over SCPI and measure what they change.
 
     selfcal_check.py zero-means [--label before]   # open or grounded inputs: deep-record mean per range and channel
-    selfcal_check.py run zero|image [--poll 1]     # :SYSTem:TRIM:RUN, follow it to the end, print the message and trims
+    selfcal_check.py run zero|image [--poll 1]     # SYST:CAL:ZERO SOFT or :SYSTem:TRIM:RUN IMAGE, followed by SYST:CAL:STAT?
     selfcal_check.py show                          # the stored trims and the last runs' levels
     selfcal_check.py diff before after             # two zero-means runs side by side
     selfcal_check.py selftest                      # the reply parser, no scope
@@ -98,15 +98,15 @@ def zero_means(s, label: str):
 
 def run_step(s, step: str, poll: float):
     t0 = time.time()
-    s.write(f":SYSTem:TRIM:RUN {step.upper()}")
+    s.write("SYST:CAL:ZERO SOFT" if step == "zero" else ":SYSTem:TRIM:RUN IMAGE")  # OpenOSC's name for the zero step
     err = s.query(":SYSTem:ERRor?")
     if not err.startswith("0"):
         sys.exit(f"refused: {err}; {s.query(':SYSTem:TRIM:MESSage?')}")
-    while True:
+    while True:  # kind,state,result,percent,run
         time.sleep(poll)
-        state = s.query(":SYSTem:TRIM:STATe?")
+        state = s.query("SYST:CAL:STAT?")
         print(f"{time.time() - t0:5.1f} s  {state}")
-        if state.split(",")[0] in ("DONE", "FAILED", "CANCELLED"):
+        if state.split(",")[1] == "IDLE":
             break
     print("message:", s.query(":SYSTem:TRIM:MESSage?"))
     print_results(parse_results(s.query(":SYSTem:TRIM:RESults?")))

@@ -168,10 +168,7 @@ static void toast_shots(uint32_t now) {  // why a save did not start: Busy, No d
 }
 
 void modes_key(int key, uint32_t now) {
-    if (key == KEY_MODE) {
-        modes_set((enum app_mode)((mode + 1) % MODE_COUNT), now);
-        return;
-    }
+    if (key == KEY_MODE) return;  // a tap acts at its release, a hold at the hold (OpenOSC #293)
     if (key == KEY_SAVE) {  // a screenshot of whatever is shown, menus and prompts included
         if (!res_save_may_start()) modes_toast("Busy", now);  // it works in the record buffer (res.c)
         else if (!shots_request(modes_name(mode), now)) toast_shots(now);
@@ -184,7 +181,16 @@ void modes_key(int key, uint32_t now) {
     }
 }
 
+// Mode tapped (released before its hold): scope and meter in turn; from the generator, the scope
+void modes_key_release(int key, unsigned holds, uint32_t now) {
+    if (key == KEY_MODE && holds == 0) modes_set(mode == MODE_SCOPE ? MODE_METER : MODE_SCOPE, now);
+}
+
 void modes_key_hold(int key, uint32_t now) {
+    if (key == KEY_MODE) {  // held: the generator; from the generator, the meter
+        modes_set(mode == MODE_GEN ? MODE_METER : MODE_GEN, now);
+        return;
+    }
     if (mode == MODE_SCOPE) scope_ui_hold(key, now);
     else if (mode == MODE_METER) meter_ui_hold(key, now);
 }

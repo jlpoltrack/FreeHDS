@@ -12,8 +12,9 @@ enum app_mode { MODE_SCOPE, MODE_METER, MODE_GEN, MODE_COUNT };
 void modes_init(enum app_mode boot, const char *version);
 void modes_poll(uint32_t now);  // every pass, before the keys: U15 keep-alive, the scope's status and run light
 bool modes_draw(uint32_t now);  // every pass, after the keys: the shown screen redraws on change; true: sent
-void modes_key(int key, uint32_t now);   // Mode: next screen; other keys go to the screen shown
-void modes_key_hold(int key, uint32_t now);  // a key held 1 s (after its press): the scope uses F1-F4 and Play
+void modes_key(int key, uint32_t now);   // a key's press: to the screen shown (Mode acts at release or hold)
+void modes_key_release(int key, unsigned holds, uint32_t now);  // Mode tapped: scope <-> meter; generator -> scope
+void modes_key_hold(int key, uint32_t now);  // a key held 1 s: Mode opens the generator (from it the meter); the scope uses F1-F4 and Play
 void modes_key_repeat(int key, unsigned n, uint32_t now);  // the nth auto-repeat of a held arrow (keyev.h)
 bool modes_run_led(void);                // the Play/Pause light is lit (only while the scope runs)
 bool modes_set(enum app_mode m, uint32_t now);  // false if M is not a mode

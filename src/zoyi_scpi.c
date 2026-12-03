@@ -66,11 +66,13 @@ static int s_only(const scpi_req_t *req) {
 
 // --- system --------------------------------------------------------------------------------------------------
 
+// OpenOSC's capability line (its docs/SCPI_DESKTOP.md): 2 inputs, 8000 points, interleave by timebase, no parallel
+// screens, no OpenOSC upload or install; GEN and DMM left out (neither value fits). zoyi_gui shows panels by DATA and CAL.
 static int q_cap(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_str(out, "MODEL=HDS25S,FW=");
     scpi_out_str(out, Z.version);
-    scpi_out_str(out, ",DATA=WAVE");
+    scpi_out_str(out, ",CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;MEAS;DEC;CONT;MENU,CAL=ZERO");
     return SCPI_OK;
 }
 

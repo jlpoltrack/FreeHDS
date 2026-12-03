@@ -1,4 +1,4 @@
-// selfcal_scpi.c through scpi.c: the :SYSTem:TRIM commands, their replies and errors, with a flat 0 V model under selfcal.c.
+// selfcal_scpi.c through scpi.c: SYST:CAL and the :SYSTem:TRIM commands, their replies and errors, with a flat 0 V model under selfcal.c.
 #include <stdio.h>
 #include <string.h>
 
@@ -133,30 +133,39 @@ int main(void) {
     scpi_init("T", "0");
     selfcal_init(&OPS);
     selfcal_scpi_register();
-    EXPECT(":SYSTem:TRIM:STATe?", "IDLE,NONE,0");
+    EXPECT(":SYSTem:CALibration:STATe?", "NONE,IDLE,NONE,0,0");
     EXPECT(":SYSTem:TRIM:MESSage?", "");
-    run(":SYSTem:TRIM:RUN");
-    CHECK(last_error() == SCPI_ERR_MISSING_PARAM, "RUN needs a step");
-    run(":SYSTem:TRIM:RUN SIDEWAYS");
-    CHECK(last_error() == SCPI_ERR_ILLEGAL_VALUE, "an unknown step");
-    mode = MODE_METER;
+    run(":SYSTem:CALibration:ZERO");
+    CHECK(last_error() == SCPI_ERR_MISSING_PARAM, "ZERO needs HARD or SOFT");
+    run(":SYSTem:CALibration:ZERO SIDEWAYS");
+    CHECK(last_error() == SCPI_ERR_ILLEGAL_VALUE, "an unknown kind");
     run(":SYSTem:TRIM:RUN ZERO");
-    CHECK(last_error() == SCPI_ERR_EXEC && !selfcal_active(), "not off the scope screen");
+    CHECK(last_error() == SCPI_ERR_ILLEGAL_VALUE, "the zero step is SYST:CAL:ZERO now");
+    run(":SYSTem:TRIM:RUN");
+    CHECK(last_error() == SCPI_ERR_MISSING_PARAM, "RUN needs IMAGe");
+    mode = MODE_METER;
+    run(":SYSTem:CALibration:ZERO HARD");
+    CHECK(last_error() == -221 && !selfcal_active(), "not off the scope screen");
     mode = MODE_SCOPE;
     ui_busy = true;
-    run(":SYSTem:TRIM:RUN ZERO");
-    CHECK(last_error() == SCPI_ERR_EXEC && !selfcal_active(), "not under a prompt");
+    run(":SYSTem:CALibration:ZERO HARD");
+    CHECK(last_error() == -221 && !selfcal_active(), "not under a prompt");
     ui_busy = false;
+    EXPECT(":SYST:CAL:STAT?", "NONE,IDLE,NONE,0,0");  // refused before it began: no run
+    run(":SYST:CAL:GAIN 1,0.5,1");
+    CHECK(last_error() == -241, "no gain calibration here");
+    run(":SYST:CAL:INT");
+    CHECK(last_error() == -241, "no ZT703S interleave offset here");
 
-    run(":syst:trim:run zero");  // short forms, any case
-    CHECK(last_error() == 0 && selfcal_active(), "RUN ZERO starts");
-    EXPECT(":SYSTem:TRIM:STATe?", "RUNNING,ZERO,0");
+    run(":syst:cal:zero hard");  // short forms, any case
+    CHECK(last_error() == 0 && selfcal_active(), "ZERO HARD starts");
+    EXPECT(":SYST:CAL:STAT?", "HZERO,RUN,RUN,0,1");
     run(":SYSTem:TRIM:RUN IMAGE");
     CHECK(last_error() == SCPI_ERR_EXEC, "one at a time");
     run(":SYSTem:TRIM:CLEar");
     CHECK(last_error() == SCPI_ERR_EXEC, "no clear while running");
     for (uint32_t t = 5000; selfcal_active() && t < 400000; t += 20) selfcal_poll(t);
-    EXPECT(":SYSTem:TRIM:STATe?", "DONE,ZERO,1000");
+    EXPECT(":SYST:CAL:STAT?", "HZERO,IDLE,COMPLETE,100,1");
     CHECK(strncmp(run(":SYSTem:TRIM:MESSage?"), "Zero offsets stored; largest reading left 0.", 44) == 0, "message: %s", reply);
 
     const char *r = run(":SYSTem:TRIM:RESults?");
@@ -177,8 +186,15 @@ int main(void) {
     run(":SYSTem:TRIM:RUN IMAGE");
     CHECK(last_error() == 0 && selfcal_active(), "RUN IMAGE");
     for (uint32_t t = 6000; t < 6400; t += 20) selfcal_poll(t);  // still at the first range's wait
-    run(":SYSTem:TRIM:ABORt");
-    EXPECT(":SYSTem:TRIM:STATe?", "CANCELLED,IMAGE,0");
+    run(":SYSTem:CALibration:ABORt");
+    EXPECT(":SYST:CAL:STAT?", "IMAGE,IDLE,CANCELLED,0,2");
+    run(":SYST:CAL:ZERO SOFT");
+    CHECK(last_error() == 0 && selfcal_active(), "ZERO SOFT starts");
+    EXPECT(":SYST:CAL:STAT?", "SZERO,RUN,RUN,0,3");
+    run(":SYST:CAL:ABOR");
+    EXPECT(":SYST:CAL:STAT?", "SZERO,IDLE,CANCELLED,0,3");
+    EXPECT(":SYST:CAL:STAT? 1", "NAN");
+    CHECK(last_error() == SCPI_ERR_PARAM_NOT_ALLOWED, "STAT? takes no parameter");
     CHECK(trims.r[0].zero[0] == -14 && trims.r[3].d5a == 12, "abort keeps the trims");
     run(":SYSTem:TRIM:CLEar");
     CHECK(last_error() == 0 && trims.r[0].zero[0] == 0 && trims.r[3].d5a == 0, "CLEar");

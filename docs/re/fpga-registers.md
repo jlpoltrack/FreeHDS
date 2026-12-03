@@ -232,7 +232,7 @@ Read by SCPI `:MEASurement:…?` and the on-screen measurements. CH1 register fi
 | `E2`/`E3`, `EB`/`EC` | `AF`, `B1`, `B0`, `B2` | R | 16 s | Negative pulse width | `08039D20`; `NWIDth?` | E read |
 | `E4`/`E5`, `ED`/`EE` | `B7`, `B9`, `B8`, `BA` | R | 16 s | Rise time | `0803A0BC`; `RTime?` | E read |
 | `E6`/`E7`, `EF`/`F0` | `BB`, `BD`, `BC`, `BE` | R | 16 s | Fall time | `08039978`; `FTime?` | E read |
-| `F4`/`F5`, `F6`/`F7` | `BF`, `C0` | R | 32 | RMS accumulator | `0803A040`; `RMS?` | E read |
+| `F4`/`F5`, `F6`/`F7` | `BF`, `C0` | R | 32 | RMS accumulator; wrong at one sample per column (200 ns/div and faster: a 1.24 V RMS sine read 0.73 or 1.77 V by phase, 2026-12-02), where we sum the screen values instead | `0803A040`; `RMS?` | E read |
 | `68`/`69`, `6A`/`6B` | `67`, `68` | R | 32 | Sum for the average | `08038C22`; `AVERage?` | E read |
 | `B0`, `B1` | `69`, `6A` | R | 16 s | Amplitude (top − base) in counts: `0x20` gave `VAMP?` 1.28 V | `08038824` | E |
 | `B2`, `B3` | `6B`, `6C` | R | 16 s | Read by autoset (same indexes as the offset-correction writes) | `08038844` | E read, meaning open |
@@ -615,7 +615,7 @@ reads the UI shows "Vpp=0.000mV", so the measurement paths ran only as far as th
 | `59`/`5A`: gain or balance? `AE`/`7F`: relay drive? | Scope the front end, or step `59` while reading a DC level |
 | `D0`/`D1`, `F8`, `76`, `8C`-`8E`, `E8`/`F1`/`F2`/`F3` | SWD log during the matching menu action (trigger 50%, autoset, generator modulation if any) |
 | `FC` target (LCD driver?) | Skip the list in our firmware and look at the picture; or trace the FPGA balls with the DS300 map |
-| Generator square: why a fixed `80`-`82`, and the exact `85`/`88` formula (1 kHz gave 1000.2 Hz) | 4000X on Gen Out against the register values; `0801FB20` has the arithmetic |
+| Generator square: why a fixed `80`-`82`. (`85`/`88` = 125 MHz / 2f - 10 read 1000.0 Hz and 99999.7 Hz on the 4000X; the half period is whole 8 ns steps, so 5 MHz gave 4.808 MHz: ours uses the pulse table from 10 kHz, 2026-12-02) | `0801FB20` has the arithmetic |
 | Measurement register scaling (`E0`-`F7`, `68`-`6B`) | Read them over SWD through stock's own variables with a known signal, or from our firmware |
 | Real values of everything marked calibration | SWD log of one stock boot plus a V/div and timebase sweep gives the unit's actual numbers: must equal `emu-boot.log`, since the emulator used this unit's `dataflash.bin` |
 

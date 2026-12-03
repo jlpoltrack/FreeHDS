@@ -1,8 +1,10 @@
-// menu_scpi.c: menu settings over SCPI, against a fake menu store
+// menu_scpi.c: menu rows over SCPI (OpenOSC's <menu>:CONT, ANAL:ACT and our own commands), against a fake menu store
 #include <stdio.h>
 #include <string.h>
 
 #include "menu_scpi.h"
+#include "meter.h"
+#include "modes.h"
 #include "scope_ui.h"
 #include "scpi.h"
 #include "ui/menu_scope.h"
@@ -17,13 +19,42 @@ static int checks, fails;
         }                                                                \
     } while (0)
 
+// menu_scope.c's lists (the test links only menu_scpi.c)
+const char *const ui_input_names[] = {"DC", "AC", "GND", 0};
+const char *const ui_probe_names[] = {"1X", "10X", "100X", "1000X", 0};
+const char *const ui_vdiv_names[] = {"10mV", "20mV", "50mV", "100mV", "200mV", "500mV", "1V", "2V", "5V", "10V", 0};
+const char *const ui_span_names[] = {"Screen", "Record", 0};
+
 static int32_t store[256];
-static int sets;
+static bool greyed[256];
+static int sets, acts, last_act, stats_cleared;
+static bool busy, refuse_act, have_reading, rel;
+static enum app_mode mode = MODE_SCOPE;
 int32_t scope_ui_setting(uint16_t id) { return store[id & 0xFF]; }
+static bool refuse_vdiv;
 void scope_ui_set_setting(uint16_t id, int32_t v) {
+    if (refuse_vdiv && id == UI_CH2_VDIV) return;
     store[id & 0xFF] = v;
     sets++;
 }
+bool scope_ui_setting_enabled(uint16_t id) { return !greyed[id & 0xFF]; }
+bool scope_ui_busy(void) { return busy; }
+bool scope_ui_analyze(enum scope_ui_action a) {
+    acts++;
+    last_act = (int)a;
+    return !refuse_act;
+}
+enum app_mode modes_current(void) { return mode; }
+void meter_session(struct meter_session *s) {
+    memset(s, 0, sizeof *s);
+    s->rel = rel;
+}
+bool meter_rel(bool on) {
+    if (on && !have_reading) return false;
+    rel = on;
+    return true;
+}
+void meter_clear_stats(void) { stats_cleared++; }
 
 static char tb[512];
 static const char *q(const char *line) {
@@ -41,38 +72,33 @@ int main(void) {
     scpi_init("TEST", "0");
     menu_scpi_register();
 
+    // our own rows
     q(":ACQ:TYPE PEAK");
     CHECK(store[UI_ACQ_MODE] == 1 && !strcmp(q(":ACQ:TYPE?"), "PEAK"));
     q(":ACQuire:TYPE normal");
     CHECK(store[UI_ACQ_MODE] == 0 && !strcmp(q(":ACQ:TYPE?"), "NORM"));
     q(":ACQ:TYPE AVER");  // averaging is not built
     CHECK(err() == SCPI_ERR_ILLEGAL_VALUE && store[UI_ACQ_MODE] == 0);
-
     q(":MEAS:SOUR CHAN2");
     CHECK(store[UI_MEAS_SOURCE] == 1 && !strcmp(q(":MEAS:SOUR?"), "CHAN2"));
     q(":MEAS:SOUR BOTH");
     CHECK(store[UI_MEAS_SOURCE] == 2 && !strcmp(q(":MEAS:SOUR?"), "BOTH"));
-    q(":MEAS:SOUR CHAN2");
-    q(":MEAS:SPAN REC");
-    CHECK(store[UI_MEAS_SPAN] == 1 && !strcmp(q(":MEAS:SPAN?"), "REC"));
     q(":MEAS:DISP OFF");
     CHECK(store[UI_DISP_READOUTS] == 0 && !strcmp(q(":MEAS:DISP?"), "0"));
-    q(":CURS:DISP ON");
-    CHECK(store[UI_DISP_CURSORS] == 1);
-    q(":DISP:GRID 0");
-    CHECK(store[UI_DISP_GRID] == 0 && !strcmp(q(":DISPlay:GRID?"), "0"));
     q(":SYST:BEEP ON");
     CHECK(store[UI_SYS_BEEP] == 1 && !strcmp(q(":SYST:BEEP?"), "1"));
-
-    q(":SYST:DISP:BRIG 7");
-    CHECK(store[UI_SYS_BRIGHTNESS] == 7 && !strcmp(q(":SYST:DISP:BRIG?"), "7"));
-    sets = 0;
-    q(":SYST:DISP:BRIG 11");
-    CHECK(err() == -222 && sets == 0);
-    q(":SYST:DISP:BRIG 0");
-    CHECK(err() == -222 && store[UI_SYS_BRIGHTNESS] == 7);
     q(":SYST:BEEP");
     CHECK(err() == SCPI_ERR_MISSING_PARAM);
+
+    // retired for OpenOSC's names (one command for one thing)
+    q(":MEAS:SPAN REC");
+    CHECK(err() == SCPI_ERR_UNDEFINED_HEADER);
+    q(":CURS:DISP ON");
+    CHECK(err() == SCPI_ERR_UNDEFINED_HEADER);
+    q(":DISP:GRID 0");
+    CHECK(err() == SCPI_ERR_UNDEFINED_HEADER);
+    q(":SYST:DISP:BRIG 7");
+    CHECK(err() == SCPI_ERR_UNDEFINED_HEADER);
 
     // the panel's items: exactly the ones named, in id order in the reply
     q(":MEAS:SHOW VRMS,freq,PDUT");
@@ -84,6 +110,92 @@ int main(void) {
     sets = 0;
     q(":MEAS:SHOW VPP,BOGUS");  // a bad name changes nothing
     CHECK(err() == SCPI_ERR_ILLEGAL_VALUE && sets == 0 && !strcmp(q(":MEAS:SHOW?"), "COUN"));
+    CHECK(err() == 0);
+
+    // <menu>:CONT: index,"name" for a choice, a write by index or ON|OFF, OPT? the names
+    store[UI_DISP_GRID] = 1;
+    CHECK(!strcmp(q("DISP:CONT? GRID"), "1,\"On\""));
+    q("DISP:CONT GRID,0");
+    CHECK(err() == 0 && store[UI_DISP_GRID] == 0 && !strcmp(q("DISP:CONT? \"grid\""), "0,\"Off\""));
+    q("DISP:CONT TIMECURSORS,ON");
+    CHECK(err() == 0 && store[UI_DISP_CURSORS] == 1 && !strcmp(q("DISP:CONT? VOLTAGECURSORS"), "1,\"On\""));
+    CHECK(!strcmp(q("DISP:CONT:OPT? GRID"), "2,2,\"Off\",\"On\""));
+    CHECK(!strcmp(q("DISP:CONT? PERSISTENCE"), "NAN") && err() == SCPI_ERR_ILLEGAL_VALUE);  // not built here
+    q("DISP:CONT GRID,2");
+    CHECK(err() == -222 && store[UI_DISP_GRID] == 0);
+    q("DISP:CONT GRID,0.5");
+    CHECK(err() == -222);
+    q("DISP:CONT GRID");
+    CHECK(err() == SCPI_ERR_MISSING_PARAM);
+    q("DISP:CONT GRID,");
+    CHECK(err() == SCPI_ERR_MISSING_PARAM);
+
+    store[UI_CH2_VDIV] = 3;
+    CHECK(!strcmp(q("CHAN2:CONT? SCALE"), "3,\"100mV\""));
+    q("CHAN2:CONT SCALE, 6");
+    CHECK(err() == 0 && store[UI_CH2_VDIV] == 6 && store[UI_CH1_VDIV] == 0);
+    refuse_vdiv = true;  // the scope keeps a V/div outside the probe's window
+    q("CHAN2:CONT SCALE,9");
+    CHECK(err() == -222 && store[UI_CH2_VDIV] == 6);
+    refuse_vdiv = false;
+    q("CHAN1:CONT COUPLING,1");
+    CHECK(err() == 0 && store[UI_CH1_COUPLING] == 1);
+    CHECK(!strcmp(q("CHAN1:CONT:OPT? PROBE,2"), "4,2,\"100X\",\"1000X\""));
+    CHECK(!strcmp(q("CHAN1:CONT:OPT? PROBE,5"), "NAN") && err() == -222);
+    store[UI_CH1_ON] = 1;
+    greyed[UI_CH1_ON] = true;  // CH1 is always on
+    q("CHAN1:CONT ENABLED,0");
+    CHECK(err() == -221 && store[UI_CH1_ON] == 1);
+    q("CHAN1:CONT ENABLED,1");  // the value in force: nothing to do
+    CHECK(err() == 0);
+    q("CHAN3:CONT? SCALE");
+    CHECK(err() != 0);
+    CHECK(!strcmp(q("ACQ:CONT? TIMEBASE"), "NAN") && err() == SCPI_ERR_ILLEGAL_VALUE);
+    q("MEAS:CONT BASIS,1");
+    CHECK(err() == 0 && store[UI_MEAS_SPAN] == 1 && !strcmp(q("MEAS:CONT? BASIS"), "1,\"Record\""));
+    busy = true;  // Auto Setup or Self calibration: writes refused, reads answer
+    q("MEAS:CONT BASIS,0");
+    CHECK(err() == -221 && store[UI_MEAS_SPAN] == 1 && !strcmp(q("MEAS:CONT? BASIS"), "1,\"Record\""));
+    busy = false;
+    CHECK(!strcmp(q("SYST:DMM:CONT? RELATIVE"), "NAN") && err() == SCPI_ERR_UNDEFINED_HEADER);  // the meter's, off its screen
+
+    mode = MODE_METER;
+    CHECK(!strcmp(q("DISP:CONT? GRID"), "NAN") && err() == SCPI_ERR_UNDEFINED_HEADER);  // the scope's, off its screen
+    CHECK(!strcmp(q("SYST:DMM:CONT? RELATIVE"), "0,\"Off\""));
+    q("SYST:DMM:CONT RELATIVE,1");
+    CHECK(err() == -221 && !rel);  // nothing to be relative to
+    have_reading = true;
+    q("SYST:DMM:CONT RELATIVE,ON");
+    CHECK(err() == 0 && rel);
+    CHECK(!strcmp(q("SYST:DMM:CONT? RESETSTATISTICS"), "ACTION"));
+    q("SYST:DMM:CONT RESETSTATISTICS");
+    CHECK(err() == 0 && stats_cleared == 1);
+    q("SYST:DMM:CONT RESETSTATISTICS,1");
+    CHECK(err() == SCPI_ERR_PARAM_NOT_ALLOWED && stats_cleared == 1);
+    CHECK(!strcmp(q("SYST:DMM:CONT:OPT? RESETSTATISTICS"), "NAN") && err() == -221);
+    q("ANAL:ACT RESETPAN");
+    CHECK(err() == SCPI_ERR_UNDEFINED_HEADER && acts == 0);
+    mode = MODE_SCOPE;
+
+    // ANAL:ACT
+    q("ANAL:ACT TRIGGERMIDPOINT");
+    CHECK(err() == 0 && acts == 1 && last_act == SCOPE_UI_LEVEL50);
+    q("ANALyze:ACTion centerchannels");
+    CHECK(err() == 0 && last_act == SCOPE_UI_CENTER);
+    q("ANAL:ACT ARMSINGLE");
+    CHECK(err() == 0 && last_act == SCOPE_UI_SINGLE);
+    refuse_act = true;
+    q("ANAL:ACT RESETPAN");
+    CHECK(err() == -221 && last_act == SCOPE_UI_RESET_PAN);
+    refuse_act = false;
+    q("ANAL:ACT SAVECSV");
+    CHECK(err() == -241 && acts == 4);
+    q("ANAL:ACT SIDEWAYS");
+    CHECK(err() == SCPI_ERR_ILLEGAL_VALUE);
+    busy = true;
+    q("ANAL:ACT RESETPAN");
+    CHECK(err() == -221 && acts == 4);
+    busy = false;
     CHECK(err() == 0);
 
     printf("menu_scpi: %d checks, %d failed\n", checks, fails);

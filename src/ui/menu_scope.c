@@ -22,7 +22,7 @@ static const char *const meas_sources[] = {"CH1", "CH2", "Both", 0};  // Both: t
 static const char *const edges[] = {"Rising", "Falling", 0};
 static const char *const tb_modes[] = {"Auto", "Roll", "Normal", 0};  // enum scope_roll
 static const char *const acq_modes[] = {"Sample", "Peak", 0};  // Average comes with averaging
-static const char *const spans[] = {"Screen", "Record", 0};
+const char *const ui_span_names[] = {"Screen", "Record", 0};
 static const char *const dim[] = {"Never", "30s", "1min", "5min", 0};
 static const char *const autooff[] = {"Never", "10min", "30min", "1h", 0};
 
@@ -73,7 +73,7 @@ static PAGE(acq_page, "Acquire", acq_items);
 
 static const ui_item_t meas_items[] = {
     {"Source", UI_ITEM_CHOICE, UI_MEAS_SOURCE, meas_sources},
-    {"Span", UI_ITEM_CHOICE, UI_MEAS_SPAN, spans},
+    {"Span", UI_ITEM_CHOICE, UI_MEAS_SPAN, ui_span_names},
     {"Counter", UI_ITEM_TOGGLE, UI_MEAS_COUNTER, 0},
     {"Frequency", UI_ITEM_TOGGLE, UI_MEAS_FREQ, 0},
     {"Period", UI_ITEM_TOGGLE, UI_MEAS_PERIOD, 0},

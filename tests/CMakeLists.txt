@@ -435,6 +435,15 @@ set_target_properties(test_selfcal_hw PROPERTIES C_STANDARD 11)
 add_test(NAME selfcal_hw COMMAND test_selfcal_hw)
 set_tests_properties(selfcal_hw PROPERTIES SKIP_RETURN_CODE 77)
 
+# gen.c's square: stock's engine below 10 kHz, the pulse table from there up, on a fake FPGA
+add_executable(test_gen_square test_gen_square.c ../src/gen.c ../src/cal.c)
+target_include_directories(test_gen_square PRIVATE ../src)
+target_compile_options(test_gen_square PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+target_link_options(test_gen_square PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_gen_square PROPERTIES C_STANDARD 11)
+add_test(NAME gen_square COMMAND test_gen_square)
+
 # ctrfilter.c: which counter read to believe
 add_executable(test_ctrfilter test_ctrfilter.c ../src/ctrfilter.c)
 target_include_directories(test_ctrfilter PRIVATE ../src)

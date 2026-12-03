@@ -6,11 +6,12 @@ at `0x0800D000`, the resident loader in slots A' and B' (layout V2, `src/layout.
 calibration stay untouched. Users: `README.md`, `docs/user-guide.md`. Build, tests, tools, source layout and debugging:
 [docs/development.md](docs/development.md). The stock firmware analysis, hardware notes and SWD tools are here too
 (`docs/re/`, `docs/hardware/`, `tools/re/`); Tools-Bench `hds25s/` keeps the host tools (`hds.py`, `oscm.py`,
-`oscupdate.py`, ...), the BLE bridge and the power results. Change Tools-Bench `hds25s.py` together with the firmware.
+`oscupdate.py`, ...), the BLE bridge and the power results. Change Tools-Bench `hds25s/tools/hds25s.py` together with the
+firmware.
 
 ## Rules
 
-Flash and storage (no Owon firmware file exists to recover from; this unit never goes back to stock):
+Flash and storage (no Owon firmware file exists to recover from; no plan to go back to stock, though `mcuflash.py restore-app` stays for it):
 
 - **Never write MCU flash `0x08000000`-`0x0800C7FF` (Owon's bootloader) or `0x0807D000`-`0x0807FFFF` (upgrade flag,
   identity, calibration: the only copy)**, and never the data flash below `0x700000` (stock's FAT; stock reformats it if
@@ -24,9 +25,10 @@ Flash and storage (no Owon firmware file exists to recover from; this unit never
   the settings. Commit records and slot headers are erased first and programmed last. `test_flash_policy` and
   `test_dataflash` walk every page and sector.
 - **Write the GD32 flash only with `tools/re/mcuflash.py` (SWD) or Tools-Bench `oscupdate.py` (USB or BLE, through the loader).**
-  mcuflash keeps PA1 high, resets only the core and takes only a complete V2 `install.bin` (`write-stage0` rewrites only stage 0);
-  halting stock and erasing under it hung the algorithm and powered the scope off (2026-11-29). Never erase the loader slots or
-  stage 0 by hand. Never build or publish an Owon `.upp`: Owon's bootloader erases stock first, so no backup is possible.
+  mcuflash keeps PA1 high, resets only the core and refuses any page outside `0x0800C800`-`0x0807CFFF`; `write-app` takes only
+  a complete V2 `install.bin`, `write-stage0` rewrites only stage 0, `restore-app` writes a full 512 KB dump; halting stock and
+  erasing under it hung the algorithm and powered the scope off (2026-11-29). Never erase the loader slots or stage 0 by
+  hand. Never build or publish an Owon `.upp`: Owon's bootloader erases stock first, so no backup is possible.
 - **The first install needs a probe; every later one goes over USB or BLE** (owner): plan updates and recovery without SWD,
   which is kept for the first install, backups, a layout change and deep debugging.
 - **Stage 0 is written only over SWD; loader slots only by the main image (`loader_update.c`) or SWD.** Stage 0 can't be fixed
@@ -76,11 +78,11 @@ Startup, hand-over and hardware:
 
 Links and shared resources:
 
-- **USART0 (the BLE bridge) runs at the fixed `UART_LINK_BAUD`, received by DMA at the highest priority** (same constant as
-  Tools-Bench `ble_bridge/main/link_baud.h`; change both, scope first). It carries only replies, never unsolicited output
-  (the bridge sleeps between commands); init it early (the bridge deep-sleeps after 1 s of PA9 low). XON/XOFF never appear
-  in data: the receive path takes them out and XOFF stops our transmitter (`test_flow_link` checks both sides). A sticky
-  USART error flag is one event (clear STAT0 then DATA, before reading the DMA count).
+- **USART0 (the BLE bridge) runs at the fixed `UART_LINK_BAUD` (`uart_baud.h`), received by DMA at the highest priority**
+  (same constant as Tools-Bench `hds25s/firmware/ble_bridge/main/link_baud.h`; change both, scope first). It carries only
+  replies, never unsolicited output (the bridge sleeps between commands); init it early (the bridge deep-sleeps after 1 s of
+  PA9 low). XON/XOFF never appear in data: the receive path takes them out and XOFF stops our transmitter (`test_flow_link`
+  checks both sides; `docs/scpi.md`). A sticky USART error flag is one event (clear STAT0 then DATA, before reading the DMA count).
 - **Every SCPI command works over USART0 as over USB**; binary replies go out as `B64 <base64>` lines. Nothing goes out from
   an interrupt or outside a reply.
 - **Nothing is in flight on USART0 while the loader writes flash** (no flow control toward our receiver; an erase stalls the
@@ -103,8 +105,8 @@ Commands, UI and code:
 - **No GigaDevice library code** (its licence forbids open-source combination): registers go into `src/gd32f303.h`
   from the User Manual. **GPL-3.0**: copied OpenOSC files keep their notices and source commit; CMSIS Core (Apache-2.0)
   is fetched into `third_party/`, never committed.
-- **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests); `tools/release_check.sh`
-  before every commit. Comments: two lines at most.
+- **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests); run
+  `tools/release_check.sh` before every commit.
 - **Versions and tags only at a release** (owner, 2026-12-01): changes collect under "Unreleased" in `CHANGELOG.md`; a
   release bumps `VERSION` (`main.c`), tags `v<version>` and makes a GitHub release with `app.bin` and `install.bin` built
   from the tag, their SHA-256 in the notes. Other tags only mark archives (`pre-squash-*`, `layout-v1-migration`).

@@ -7,8 +7,9 @@ FPGA register numbers in hex.
 
 ## Mode switching versus stock
 
-`src/modes.c` switches the screens: the Mode key steps scope, meter, generator, scope, and `SYST:MODE SCOP|DMM|GEN` picks
-one (OpenOSC's names; stock's `:MODe OSC|DMM|AG` is gone). It boots into the screen last shown (`BOOT_MODE` in `src/main.c`
+`src/modes.c` switches the screens: a Mode tap switches scope and meter (generator to scope) at the key's release, a hold
+opens the generator (from it the meter), and `SYST:MODE SCOP|DMM|GEN` picks one (OpenOSC's names; stock's
+`:MODe OSC|DMM|AG` is gone). It boots into the screen last shown (`BOOT_MODE` in `src/main.c`
 without stored settings). Each switch leaves one screen, then enters the next. What stock does, from its `:MODe`
 handler (`0801C3A8`, mode byte `20001C70`) and Mode-key paths (`0803515E`, `0803D74E`):
 

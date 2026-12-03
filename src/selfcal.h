@@ -22,6 +22,11 @@
 
 enum selfcal_step { SELFCAL_ZERO, SELFCAL_IMAGE };
 enum selfcal_state { SELFCAL_IDLE, SELFCAL_RUNNING, SELFCAL_DONE, SELFCAL_FAILED, SELFCAL_CANCELLED };
+// How the last start ended, in OpenOSC's SYST:CAL:STAT? terms (BUSY: refused at the start)
+enum selfcal_result {
+    SELFCAL_R_NONE, SELFCAL_R_RUN, SELFCAL_R_COMPLETE, SELFCAL_R_CANCELLED, SELFCAL_R_BUSY, SELFCAL_R_INPUT,
+    SELFCAL_R_TIMEOUT, SELFCAL_R_HARDWARE
+};
 
 // What the machine needs from the scope, the generator and the record read (selfcal_hw.c; a model in the tests)
 struct selfcal_ops {
@@ -75,6 +80,8 @@ void selfcal_cancel(void);                                  // trims and every s
 bool selfcal_poll(uint32_t now);                            // call about every 20 ms; true once, when it has ended
 bool selfcal_active(void);
 enum selfcal_state selfcal_state(void);
+enum selfcal_result selfcal_result(void);
+uint32_t selfcal_runs(void);  // starts since power-on (the menu's and refused ones included)
 enum selfcal_step selfcal_step_now(void);
 int selfcal_progress(void);       // permille while active
 const char *selfcal_title(void);  // "Zero offset 3/10" for the progress box

@@ -166,7 +166,7 @@ Notes on (a):
 Notes on (b): no SCPI command uploads firmware.
 
 - Factory commands that must never be sent: `:DOWNload:TXT` (writes the record), `:SERial`, `:SECurity`,
-  `:Selfcorrec`, `:AUTocalibration`, `:INTernal`, `:PRACTISE:*` (Tools-Bench `AGENTS.md`).
+  `:Selfcorrec`, `:AUTocalibration`, `:INTernal`, `:PRACTISE:*` (Tools-Bench `hds25s/AGENTS.md`).
 - No stock command reads internal flash, so stock cannot back itself up.
 - Code execution inside stock (a parser bug) could in principle dump the app to drive `1:`. That was not
   researched; it is fragile and version-specific, so not recommended.

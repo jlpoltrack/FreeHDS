@@ -103,8 +103,11 @@ static enum pm_event battery(uint32_t now, int mv) {
         if (!dimmed) backlight(bright());
         log_printf("battery: %d mV, %d%%: backlight %s", mv, pct, saving ? "halved" : "back to the set level");
     }
-    // Starts below the threshold; only a reading the hysteresis above it cancels a running count (±3 mV jitter)
-    if (mv >= PM_BATT_CRIT_MV + PM_BATT_CRIT_HYST_MV) {
+    // Starts below the threshold; only a reading the hysteresis above it cancels a running count (±3 mV jitter).
+    // Never while charging: a flat cell on precharge reads under it for minutes (OpenOSC 83cd207); PB0 ends a count
+    bool charging = battery_charging();
+    if (charging || mv >= PM_BATT_CRIT_MV + PM_BATT_CRIT_HYST_MV) {
+        if (crit && charging) log_printf("battery: charging, power-off cancelled");
         crit = false;
     } else if (!crit && mv < PM_BATT_CRIT_MV) {
         crit = true;
@@ -114,7 +117,7 @@ static enum pm_event battery(uint32_t now, int mv) {
     } else if (crit && now - crit_since >= PM_BATT_CRIT_MS) {
         return PM_BATTERY_OFF;
     }
-    if (low && !warned) {
+    if (low && !warned && !charging) {
         warned = true;
         log_printf("battery: %d mV, low", mv);
         return PM_BATTERY_WARN;

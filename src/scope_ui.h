@@ -31,6 +31,11 @@ void scope_ui_prefs(uint16_t *meas_on, uint8_t *meas_ch, bool *readouts);
 void scope_ui_set_prefs(uint16_t meas_on, uint8_t meas_ch, bool readouts);
 int32_t scope_ui_setting(uint16_t id);  // a menu row's value (ui/menu_scope.h ids), as the menu shows it
 void scope_ui_set_setting(uint16_t id, int32_t v);  // as the menu sets it; menu_scpi.c checks the range
+bool scope_ui_setting_enabled(uint16_t id);  // the row takes a change now (the menu greys it otherwise)
+bool scope_ui_busy(void);  // Auto Setup or Self calibration runs: remote menu writes are refused
+// OpenOSC's Analyze actions (ANAL:ACT): positions to 0, pan to 0, trigger at 50 %, a Single capture; false: refused now
+enum scope_ui_action { SCOPE_UI_CENTER, SCOPE_UI_RESET_PAN, SCOPE_UI_LEVEL50, SCOPE_UI_SINGLE };
+bool scope_ui_analyze(enum scope_ui_action a);
 bool scope_ui_grid(void);           // Display > Grid: the frame and grid dots shown
 bool scope_ui_meas_both(void);      // Measure > Source Both: CH1 and CH2 panels (with CH2 on), first 4 items
 void scope_ui_set_meas_both(bool on);

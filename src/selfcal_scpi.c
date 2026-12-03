@@ -7,19 +7,69 @@
 #include "scpi.h"
 #include "selfcal.h"
 
-// :SYSTem:TRIM:RUN ZERO|IMAGE: a step, as the menu runs it but without the prompts: the caller has done what it asks.
-// Only on the scope screen; the run goes on from the main loop, :STATe? and :MESSage? follow it.
+#define ERR_STATE -221
+#define ERR_HARDWARE -241
+
+// The run number of the last SYST:CAL:ZERO and whether it asked HARDware: the menu's zero reads SZERO (inputs open)
+static uint32_t zero_run;
+static bool zero_hard;
+
+// :SYSTem:TRIM:RUN IMAGe: the image step, as the menu runs it but without the prompts: the caller has connected Gen Out
+// to CH1. The zero step is OpenOSC's SYST:CAL:ZERO. Only on the scope screen; SYST:CAL:STAT? and :MESSage? follow it.
 static int s_run(const scpi_req_t *req) {
-    static const char *const steps[] = {"ZERO", "IMAGe", NULL};
-    int c = scpi_param_choice(req->params, steps);
-    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    static const char *const steps[] = {"IMAGe", NULL};
+    if (scpi_param_choice(req->params, steps) < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
     if (modes_current() != MODE_SCOPE) return SCPI_ERR_EXEC;
-    return scope_ui_trim_start((enum selfcal_step)c, board_millis()) ? SCPI_OK : SCPI_ERR_EXEC;
+    return scope_ui_trim_start(SELFCAL_IMAGE, board_millis()) ? SCPI_OK : SCPI_ERR_EXEC;
+}
+
+// SYST:CAL:ZERO HARDware|SOFTware (OpenOSC): inputs grounded or open; our zero step takes either
+static int s_cal_zero(const scpi_req_t *req) {
+    static const char *const kinds[] = {"HARDware", "SOFTware", NULL};
+    int c = scpi_param_choice(req->params, kinds);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    if (modes_current() != MODE_SCOPE) return ERR_STATE;
+    uint32_t before = selfcal_runs();
+    bool ok = scope_ui_trim_start(SELFCAL_ZERO, board_millis());
+    if (selfcal_runs() != before) {  // begun, or refused by selfcal itself (a run, as OpenOSC's)
+        zero_run = selfcal_runs();
+        zero_hard = c == 0;
+    }
+    return ok ? SCPI_OK : ERR_STATE;
 }
 
 static int s_abort(const scpi_req_t *req) {
-    (void)req;
+    if (req->params[0]) return SCPI_ERR_PARAM_NOT_ALLOWED;
     selfcal_cancel();
+    return SCPI_OK;
+}
+
+// OpenOSC's gain calibration and ZT703S interleave offset: no such procedure here (we never write calibration)
+static int s_none(const scpi_req_t *req) {
+    (void)req;
+    return ERR_HARDWARE;
+}
+
+// SYST:CAL:STAT? kind,state,result,percent,run as OpenOSC; kind IMAGE (ours) for the image step
+static int q_cal_state(const scpi_req_t *req, scpi_out_t *out) {
+    static const char *const results[] = {"NONE", "RUN", "COMPLETE", "CANCELLED", "BUSY", "INPUT", "TIMEOUT", "HARDWARE"};
+    if (req->params[0]) {  // as OpenOSC: NAN and the error
+        scpi_out_str(out, "NAN");
+        scpi_error_push(SCPI_ERR_PARAM_NOT_ALLOWED);
+        return SCPI_OK;
+    }
+    uint32_t runs = selfcal_runs();
+    const char *kind = !runs                                  ? "NONE"
+                       : selfcal_step_now() == SELFCAL_IMAGE  ? "IMAGE"
+                       : zero_run == runs && zero_hard        ? "HZERO"
+                                                              : "SZERO";
+    scpi_out_str(out, kind);
+    scpi_out_str(out, selfcal_active() ? ",RUN," : ",IDLE,");
+    scpi_out_str(out, results[selfcal_result()]);
+    scpi_out_str(out, ",");
+    scpi_out_int(out, runs ? selfcal_progress() / 10 : 0);
+    scpi_out_str(out, ",");
+    scpi_out_int(out, (long)runs);
     return SCPI_OK;
 }
 
@@ -28,16 +78,6 @@ static int s_clear(const scpi_req_t *req) {
     (void)req;
     if (selfcal_active()) return SCPI_ERR_EXEC;
     selfcal_reset_trims();
-    return SCPI_OK;
-}
-
-// <state>,<step>,<permille>: IDLE, RUNNING, DONE, FAILED or CANCELLED; the step last run
-static int q_state(const scpi_req_t *req, scpi_out_t *out) {
-    static const char *const names[] = {"IDLE", "RUNNING", "DONE", "FAILED", "CANCELLED"};
-    (void)req;
-    scpi_out_str(out, names[selfcal_state()]);
-    scpi_out_str(out, selfcal_state() == SELFCAL_IDLE ? ",NONE," : selfcal_step_now() == SELFCAL_ZERO ? ",ZERO," : ",IMAGE,");
-    scpi_out_int(out, selfcal_progress());
     return SCPI_OK;
 }
 
@@ -95,10 +135,15 @@ static int q_unit(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 static const scpi_cmd_t cmds[] = {
+    {":SYSTem:CALibration:ZERO", s_cal_zero, NULL, NULL},
+    {":SYSTem:CALibration:ABORt", s_abort, NULL, NULL},
+    {":SYSTem:CALibration:STATe", NULL, q_cal_state, NULL},
+    {":SYSTem:CALibration:GAIN", s_none, NULL, NULL},
+    {":SYSTem:CALibration:GAIN:PROCeed", s_none, NULL, NULL},
+    {":SYSTem:CALibration:GAIN:SAVE", s_none, NULL, NULL},
+    {":SYSTem:CALibration:INTerleave", s_none, NULL, NULL},
     {":SYSTem:TRIM:RUN", s_run, NULL, NULL},
-    {":SYSTem:TRIM:ABORt", s_abort, NULL, NULL},
     {":SYSTem:TRIM:CLEar", s_clear, NULL, NULL},
-    {":SYSTem:TRIM:STATe", NULL, q_state, NULL},
     {":SYSTem:TRIM:MESSage", NULL, q_message, NULL},
     {":SYSTem:TRIM:RESults", NULL, q_results, NULL},
     {":SYSTem:TRIM:UNIT", NULL, q_unit, NULL},

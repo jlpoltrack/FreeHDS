@@ -25,6 +25,8 @@ static int duty_now = -1;
 void lcd_backlight(uint16_t duty) { duty_now = duty; }
 void log_printf(const char *fmt, ...) { (void)fmt; }
 uint32_t uart_scpi_lines(void) { return 0; }
+static bool charging;
+bool battery_charging(void) { return charging; }  // battery.c's host build has no PB0
 
 static void line(void) {  // a command line over USB: scpi.c counts it
     char l[] = "*OPC";
@@ -78,8 +80,24 @@ int main(void) {
     CHECK(powermgr_poll(33001, 4100, false) == PM_NONE && duty_now == 0);          // and back above 8 %
     CHECK(powermgr_key(34000) && duty_now == 0);  // a key is dropped (as when dimmed), the screen stays dark
 
+    // Charging stops the low-battery power-off (OpenOSC 83cd207): no count starts, and PB0 ends a running one
+    powermgr_init(100000);
+    charging = true;
+    uint32_t c = 100000;
+    for (; c < 100000U + 3 * PM_BATT_CRIT_MS; c += 1000U) CHECK(powermgr_poll(c, PM_BATT_CRIT_MV - 100, false) == PM_NONE);
+    charging = false;
+    uint32_t c0 = c;
+    CHECK(powermgr_poll(c0, PM_BATT_CRIT_MV - 100, false) == PM_BATTERY_WARN);  // the warning waits for the charger to stop
+    CHECK(powermgr_poll(c0 + PM_BATT_CRIT_MS - 1U, PM_BATT_CRIT_MV - 100, false) == PM_NONE);
+    charging = true;  // plugged in during the count
+    CHECK(powermgr_poll(c0 + PM_BATT_CRIT_MS, PM_BATT_CRIT_MV - 100, false) == PM_NONE);
+    charging = false;
+    CHECK(powermgr_poll(c0 + PM_BATT_CRIT_MS + 1U, PM_BATT_CRIT_MV - 100, false) == PM_NONE);  // a new count began
+    CHECK(powermgr_poll(c0 + 2U * PM_BATT_CRIT_MS + 1U, PM_BATT_CRIT_MV - 100, false) == PM_BATTERY_OFF);
+    powermgr_init(0);
+
     // The same settings over SCPI (power_scpi.c), as OpenOSC names them
-    char text[48], rbuf[48];
+    char text[96], rbuf[160];
     struct {
         const char *cmd, *want;
     } cases[] = {
@@ -88,8 +106,31 @@ int main(void) {
         {"SYST:DISP:TIM 120;:SYST:ERR?", "-222,\"Data out of range\""}, {"SYST:DISP:DIM?", "6"},
         {"SYST:DISP:DIM 10;:SYST:ERR?", "-222,\"Data out of range\""},  {"SYST:DISP:DIM 6;:SYST:ERR?", "0,\"No error\""},
         {"SYST:POW:TIM 0;:SYST:POW:TIM?", "0"},
-        {"SYST:POW:WAKE?", "OFF"}, {"SYST:POW:WAKE scope;:SYST:POW:WAKE?", "SCOP"}, {"SYST:POW:WAKE BOTH;:SYST:POW:WAKE?", "BOTH"},
-        {"SYST:POW:WAKE ALL;:SYST:ERR?", "-224,\"Illegal parameter value\""}, {"SYST:POW:WAKE OFF;:SYST:POW:WAKE?", "OFF"},
+        // SYST:SET (OpenOSC #333): settings.json paths, JSON values
+        {"SYST:SET? \"power.wake\"", "\"off\""}, {"SYST:SET \"power.wake\",\"scope\";:SYST:SET? \"power.wake\"", "\"scope\""},
+        {"SYST:SET \"power.wake\",\"all\";:SYST:ERR?", "-224,\"Illegal parameter value\""},
+        {"SYST:SET \"power.wake\",scope;:SYST:ERR?", "-104,\"Data type error\""},
+        {"SYST:SET \"power.wake\",\"off\";:SYST:SET? \"power.wake\"", "\"off\""},
+        {"SYST:SET \"display.brightness\",65;:SYST:SET? \"display.brightness\"", "70"},
+        {"SYST:SET \"display.brightness\",5;:SYST:ERR?", "-222,\"Data out of range\""},
+        {"SYST:SET \"display.brightness\",\"65\";:SYST:ERR?", "-104,\"Data type error\""},
+        {"SYST:SET \"display.backlight_timeout_s\",60;:SYST:DISP:TIM?", "60"},
+        {"SYST:SET \"display.backlight_timeout_s\",120;:SYST:ERR?", "-222,\"Data out of range\""},
+        {"SYST:SET \"power_off_minutes\",30;:SYST:POW:TIM?", "30"},
+        {"SYST:SET? \"hold_ms\"", "1000"}, {"SYST:SET \"hold_ms\",1500;:SYST:ERR?", "-222,\"Data out of range\""},
+        {"SYST:SET? \"generator.startup_output\"", "\"off\""},
+        {"SYST:SET \"generator.startup_output\",\"restore\";:SYST:ERR?", "-224,\"Illegal parameter value\""},
+        {"SYST:SET? \"display.swap_channels\"", "false"},
+        {"SYST:SET \"display.swap_channels\",true;:SYST:ERR?", "-224,\"Illegal parameter value\""},
+        {"SYST:SET \"display.swap_channels\",OFF;:SYST:ERR?", "0,\"No error\""},
+        {"SYST:SET? \"display.language\"", "NAN"}, {"SYST:ERR?", "-224,\"Illegal parameter value\""},
+        {"SYST:SET? display.brightness", "NAN"}, {"SYST:ERR?", "-104,\"Data type error\""},
+        {"SYST:SET:KEYS? \"power.wake\"", "4,4,\"off\",\"dmm\",\"scope\",\"both\""},
+        {"SYST:SET:KEYS? \"power_off_minutes\",2", "4,2,30,60"},
+        {"SYST:SET:KEYS? \"display.brightness\"", "0,0"},
+        {"SYST:SET:KEYS? \"power\"", "1,1,\"power.wake\""},
+        {"SYST:SET:KEYS? \"nothing\"", "NAN"},
+        {"SYST:SET \"power_off_minutes\",0;:SYST:POW:TIM?", "0"},
     };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         snprintf(text, sizeof text, "%s", cases[i].cmd);
@@ -99,7 +140,16 @@ int main(void) {
         if (o.len && rbuf[o.len - 1] == '\n') rbuf[o.len - 1] = 0;
         if (!r || strcmp(rbuf, cases[i].want) != 0) fprintf(stderr, "%s -> %s, want %s\n", cases[i].cmd, rbuf, cases[i].want), fails++;
     }
-    CHECK(powermgr_autooff() == 0 && powermgr_dim() == 3);
+    CHECK(powermgr_autooff() == 0 && powermgr_dim() == 2 && powermgr_brightness() == 7 && powermgr_wake() == 0);
+    {  // every path, from the start
+        char l[] = "SYST:SET:KEYS? \"\"";
+        char r[512];
+        scpi_out_t o = {.buf = r, .cap = sizeof r - 1};
+        scpi_execute(l, strlen(l), &o);
+        r[o.len] = 0;
+        const char *want = "8,8,\"display.brightness\",\"display.backlight_timeout_s\",";
+        CHECK(!strncmp(r, want, strlen(want)));
+    }
 
     if (fails) {
         fprintf(stderr, "%d failures\n", fails);

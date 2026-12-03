@@ -27,7 +27,7 @@ keys do nothing there). The tables below say the same in words. The diagrams are
 
 ## Modes
 
-The Mode key steps scope, meter, generator and back to the scope; `SYST:MODE SCOP|DMM|GEN` picks one. The scope boots into
+A tap of Mode switches between the scope and the meter (from the generator, back to the scope); holding it 1 s opens the generator (from the generator, the meter), as OpenOSC #293. The tap acts when the key is let go, so a hold never switches twice. `SYST:MODE SCOP|DMM|GEN` picks one. The scope boots into
 the screen last shown (stored settings, below), the scope without them. The Play/Pause light is lit only while the
 scope runs on its screen. What each switch does to the hardware, compared with stock, is in
 [internals.md](internals.md#mode-switching-versus-stock).
@@ -113,7 +113,7 @@ the scope* (host tests only). `:SYSTem:KEY` sends them: `F2,1200` is a hold, `RI
 | CH1/2 | CH2 on / off (turning it off while selected selects CH1) | - |
 | HOR | Next timebase (wrapping); while stopped it applies at Run | - |
 | Trig | Trigger edge rise / fall | - |
-| Mode | Next screen (the meter) | - |
+| Mode | The meter (at the key's release) | The generator |
 | Save | **Screenshot** into the scope's flash, on any screen (menus and prompts too): toast `Saved 3/20`; see [Screenshots](#screenshots) | - |
 | Power, held 1 s | A "Hold to power off" box fills while the key is down (release cancels); when it is full the backlight goes off at once and the settings are written unseen, then the scope switches off | - |
 
@@ -153,7 +153,7 @@ Generator, or hold Play/Pause on the scope.
 System opens **Settings**: Channel 1, Channel 2, Trigger, Timebase, Acquire, Measure, Decode, Display, Reference,
 Generator, System. F1-F3 jump to Channel 1, Channel 2 and Trigger (from System, F3 is two presses); the others by Up/Down and
 Right. Every page is two levels deep at most. The Measure key opens the Measure page and F4 the Analyze menu; the
-generator has its own screen (Mode twice) and the hold on Play/Pause.
+generator has its own screen (Mode held) and the hold on Play/Pause.
 
 Keys in menus: Up/Down select (wrapping); Right or F1 opens a submenu, steps a choice forward, flips a switch, starts
 editing a number or runs an action; Left or F2 steps a choice back (Left on other rows leaves the page); Back or F4
@@ -161,7 +161,7 @@ leaves, closing the menu at the top. The Settings and Analyze pages' F1-F3 jump 
 so). Editing a number: Left/Right pick the digit (it starts one below the value's leading digit: 480 mV in 10 mV
 steps), Up/Down change it (clamped), F2 changes the sign, F1 applies, Back/F4 restores the old value. The generator's Frequency editor (here and on the generator screen) starts on the **1-2-...-9 grid**: Up/Down step 1, 2 ... 9 x 10^n Hz
 (900 Hz, 1 kHz, 2 kHz ... 9 kHz, 10 kHz ...; a step back returns to the same value, a value off the grid goes to its neighbour in the
-direction pressed, and the shape's limit stops it: sine 25 MHz, square and pulse 5 MHz, ramp 1 MHz); Left multiplies by ten and Right divides by ten (a decade, within the same limits), and F2 (`Digits`) switches to
+direction pressed, and the shape's limit stops it: sine 25 MHz, square and pulse 10 MHz, ramp 1 MHz); Left multiplies by ten and Right divides by ten (a decade, within the same limits), and F2 (`Digits`) switches to
 the digit editor for an exact value (the cards say which). Changes apply as
 they are made, through the same setters SCPI uses, and a change over SCPI redraws any open menu. Play/Pause, Auto,
 CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and System switch to their menu.
@@ -173,10 +173,10 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 | Trigger | Source (with CH2 on), Edge, Level (whole counts, within +-4 div: 0.4 mV at 10 mV/div, shown to 3 digits; the editor's Up/Down move it at least one count, 40 mV at 1 V/div, so every press applies), Trigger 50 % (as the F3 hold; closes the menu), Sweep, Coupling (DC or AC), Force trigger (also in Analyze: one frame now without a trigger, so a waiting Single capture completes and Normal shows what is at the input; only while running) | - |
 | Acquire | Mode (Sample, Peak: the FPGA keeps each interval's extremes, so a 10 us pulse shows at 50 ms/div; the record then holds them too, which shifts its mean); the record is always 8K | |
 | Measure | Source (with CH2 on: CH1, CH2 or Both, a CH1 and a CH2 panel side by side with the first 4 items ticked, measured on the screen, CH1's alone while CH2 is off), Frequency, Period, Peak-peak, Maximum, Minimum, Mean, RMS, Rise time, Fall time, Counter (`Ctr`: the gate counter at 5 digits, e.g. `1.0000kHz` (more would show the scope's own clock error); `----` below about 4 Hz or without a signal), Duty (positive width over the period, in %), Span (Screen; Record: stopped, max, min, pk-pk, mean and RMS come from the whole 8000-sample record, read once a stop, and the panel title says `CH1 Record`; running, the screen as always) | |
-| Generator (Settings > Generator; the screen is Mode twice) | Output, Frequency (sine 1 Hz-25 MHz; square and pulse to 5 MHz, ramp to 1 MHz), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record), Shape | |
+| Generator (Settings > Generator; the screen is Mode held) | Output, Frequency (sine 1 Hz-25 MHz; square and pulse to 10 MHz, ramp to 1 MHz), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record), Shape | |
 | Display | Grid (On/Off: the frame and the grid dots together, as the FPGA draws them in one colour), Readouts (measurement panel), Cursors (also in Analyze) | |
 | Reference | Source (CH1, or CH2 while on), Slot (R1-R4), Save, Clear, R1-R4 (Off, Fixed, Follow; muted while empty): [below](#reference-waveforms) | |
-| System | Brightness (1-10), Dim after, Auto off, Wake on (what restarts those two timers besides a key: Keys only, Meter, Scope or Both; Meter: a reading that moves a tenth of its range, an autorange step, or OL turning into a value (leads put on a part; the only change continuity and diode count), not in mV or hold; Scope: a triggered capture while running; only the screen on show counts, as OpenOSC #169), Key beep (50 ms a key press, off by default), Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration (it runs DC coupled without the BW limit and puts both back), Trim results, Reset trims (asks first), About | |
+| System | Brightness (1-10; `SYST:SET "display.brightness"` in percent, 10-100), Dim after, Auto off, Wake on (what restarts those two timers besides a key: Keys only, Meter, Scope or Both; Meter: a reading that moves a tenth of its range, an autorange step, or OL turning into a value (leads put on a part; the only change continuity and diode count), not in mV or hold; Scope: a triggered capture while running; only the screen on show counts, as OpenOSC #169), Key beep (50 ms a key press, off by default), Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration (it runs DC coupled without the BW limit and puts both back), Trim results, Reset trims (asks first), About | |
 
 Frequency and period come from the FPGA's **gate counter** (whole cycles of the input over a 125 MHz clock, gated about
 67 ms), whatever the timebase: 25 MHz reads right at 1 ms/div, 20 Hz at 1 us/div (measured 2026-12-01). Below about 4 Hz,
@@ -184,7 +184,8 @@ or with no signal, it has no count and the period counter on the samples is used
 (`~` marks a value they disagree on). Stopped, they keep the count taken with the frozen trace.
 
 Trigger page row moves (for `:SYSTem:KEY` sequences): Trigger 50 % is row 4, after Level, so Sweep and Coupling are
-one row lower than before; it is still in Analyze as well.
+one row lower than before; it is still in Analyze as well. Scripts need no row walks for Trigger 50 %, Home view and
+Single: `ANAL:ACT TRIGGERMIDPOINT`, `CENTERCHANNELS` plus `RESETPAN`, `ARMSINGLE` ([scpi.md](scpi.md#menu-rows)).
 
 Trigger coupling is DC or AC, as in stock (no HF, LF or noise reject). Each channel keeps one level per coupling, so
 switching brings back that coupling's level (AC starts at 0 V). AC removes the signal's mean before the comparator
@@ -244,7 +245,7 @@ as they are made. Changing the shape leaves the output as it is, here, in Settin
 | F1 | Next shape |
 | F2, F3 | Edit frequency (Up/Down on the 1-2-...-9 grid, Left/Right a decade, F2 for digits: see Settings and menus), amplitude |
 | F4, Play/Pause, Auto | Output on / off |
-| Mode | Next screen (the scope) |
+| Mode | The scope (at the key's release); held: the meter |
 
 ## Serial decode
 
@@ -405,7 +406,9 @@ charging. Stock warns at about 3.73 V and switches off at about 3.51 V on this s
 board's own cut-out is not measured). The percentage runs from 0 % at 3.61 V under load (3.80 V is 20 %). While the charger is charging (PB0 low) the icon carries a white bolt and the reading is corrected by 90 mV. The icon is
 green, yellow below 40 %, red below 3.75 V (back above 3.80 V); a one-time "Battery low" toast shows on the screen in
 use (again only after the reading has been above 3.85 V); below 3.61 V for 10 s (a reading back above 3.625 V cancels
-the count) a "Battery low" box shows and the scope powers off cleanly, settings written first. A run-down with the
+the count) a "Battery low" box shows and the scope powers off cleanly, settings written first. While the charger is
+charging neither the count nor the toast starts, and charging that begins ends a running count: a flat cell on
+precharge reads under the cut-out for minutes (OpenOSC 83cd207; how long this charger holds it there is not measured). A run-down with the
 earlier 3.66 V power-off switched off cleanly at 3.662 V at the cell, 31 minutes after 3.76 V on the meter screen
 (about 3.2 mV a minute); the 3.61 V point (owner, 2026-11-30) is to be confirmed by the next run-down.
 

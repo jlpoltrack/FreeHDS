@@ -122,6 +122,7 @@ static void test_cancel(void) {
     CHECK(count(KEYEV_HOLD) == 0, "a cancelled press never holds");
     run(0, 100);
     CHECK(count(KEYEV_RELEASE) == 1, "but is released");
+    CHECK(log_[nlog - 1].type == KEYEV_RELEASE && log_[nlog - 1].muted, "marked muted (it only woke the screen)");
     run(KEY_UP, 100);
     keyev_cancel(&k);
     run(KEY_UP, 1000);
@@ -129,6 +130,8 @@ static void test_cancel(void) {
     run(0, 100);
     run(KEY_F3, 1100);
     CHECK(count(KEYEV_HOLD) == 1, "the next press is normal again");
+    run(0, 100);
+    CHECK(log_[nlog - 1].type == KEYEV_RELEASE && !log_[nlog - 1].muted && log_[nlog - 1].n == 1, "a held release: n 1");
 }
 
 static void test_inject(void) {

@@ -88,15 +88,18 @@ static void load_ramp(void) {
     loaded = true;
 }
 
-// Pulse as stock: rise edge, high, fall edge, low in one 8192-entry period. Our edges are about 20 ns
-// (stock's edge time is not decoded); the table depends on the frequency, so it is rebuilt with it.
-static void load_pulse(void) {
-    int edge = (int)(8192.0 * freq * 20e-9 + 0.5);
+// Pulse as stock: rise edge, high, fall edge, low in one 8192-entry period. Our edges are 20 ns, from 5 MHz 10 % of the
+// period, never under 10 ns: shorter ones snap to the DAC's 8 ns grid (1.6 ns jitter at 8 MHz; measured 2026-12-02).
+static void load_pulse(int pct) {
+    double es = 20e-9;
+    if (es > 0.1 / freq) es = 0.1 / freq;
+    if (es < 10e-9) es = 10e-9;
+    int edge = (int)(8192.0 * freq * es + 0.5);
     if (edge < 1) edge = 1;
-    if (edge > 400) edge = 400;
-    int high = (int)(8192L * duty / 100) - edge, low = 8192 - 2 * edge - high;
+    int high = (int)(8192L * pct / 100) - edge;
     if (high < 0) high = 0;
-    if (low < 0) low = 0;
+    if (high > 8192 - 2 * edge) high = 8192 - 2 * edge;  // the four parts always fill exactly 8192 entries
+    int low = 8192 - 2 * edge - high;
     fpga_write(GEN_TABLE_RST, 1);
     volatile uint16_t *t = fpga_reg(GEN_TABLE);
     for (int i = 0; i < edge; i++) *t = (uint16_t)((long)(i + 1) * 0x3FFF / (edge + 1));
@@ -107,6 +110,21 @@ static void load_pulse(void) {
     loaded = true;
 }
 
+// Ours: square from here up is the pulse table at 50 % on the DDS (exact; stock's engine rounds its half period to
+// 8 ns, -3.8 % at 5 MHz). Below, stock's engine keeps 25 ns edges with under 0.01 % error (measured 2026-12-02).
+#define SQUARE_TABLE_HZ 10e3
+
+static bool square_by_table(void) { return shape == GEN_SQUARE && freq >= SQUARE_TABLE_HZ; }
+
+static void load_shape(void) {
+    if (shape == GEN_SQUARE && !square_by_table()) load_square();
+    else if (shape == GEN_SQUARE || shape == GEN_PULSE) load_pulse(shape == GEN_SQUARE ? 50 : duty);
+    else if (shape == GEN_RAMP) load_ramp();
+    else load_sine();
+}
+
+static uint16_t engine(void) { return square_by_table() ? 3 : (uint16_t)shape; }  // 0 table, 1 square, 2 ramp, 3 pulse
+
 static void write48(uint8_t reg, uint64_t v) {
     fpga_write(reg, (uint16_t)v);
     fpga_write((uint8_t)(reg + 1), (uint16_t)(v >> 16));
@@ -114,7 +132,7 @@ static void write48(uint8_t reg, uint64_t v) {
 }
 
 static void write_step(void) {
-    if (shape == GEN_SQUARE) {
+    if (shape == GEN_SQUARE && !square_by_table()) {
         // Fixed step through the edge table; the half period in 8 ns steps sets the frequency.
         // 125 MHz / (2f) - 10 matches stock's F41A at 1 kHz and 0267 at 100 kHz.
         write48(GEN_STEP, 0x0E38E38E38E3ULL);
@@ -151,7 +169,7 @@ static void write_output(bool want) {
 }
 
 double gen_freq_max(enum gen_shape s) {
-    return s == GEN_SINE ? GEN_FREQ_MAX_HZ : s == GEN_RAMP ? 1e6 : 5e6;  // square's engine fails past ~5.7 MHz
+    return s == GEN_SINE ? GEN_FREQ_MAX_HZ : s == GEN_RAMP ? 1e6 : 10e6;  // square above 10 kHz is the pulse table
 }
 
 double gen_freq_clamp(double hz) { return hz > gen_freq_max(shape) ? gen_freq_max(shape) : hz; }
@@ -166,13 +184,10 @@ bool gen_load(enum gen_shape s, bool out) {
     static const char *const names[] = {"sine", "square", "ramp", "pulse"};
     if (s > GEN_PULSE) return false;
     set_shape(s);
-    if (s == GEN_SQUARE) load_square();
-    else if (s == GEN_RAMP) load_ramp();
-    else if (s == GEN_PULSE) load_pulse();
-    else load_sine();
+    load_shape();
     write_step();
     write_levels(out);
-    fpga_write(GEN_ENGINE, (uint16_t)s);  // engine numbers follow the enum: 0 table, 1 square, 2 ramp, 3 pulse
+    fpga_write(GEN_ENGINE, engine());
     write_output(out);
     log_printf("gen: shape %s", names[s]);
     return true;
@@ -219,7 +234,7 @@ bool gen_uart(const char *text, long baud) {
 bool gen_set_duty(int pct) {
     if (pct < 1 || pct > 99) return false;
     duty = pct;
-    if (loaded && shape == GEN_PULSE) load_pulse();
+    if (loaded && shape == GEN_PULSE) load_pulse(duty);
     return true;
 }
 
@@ -244,9 +259,10 @@ bool gen_set_freq(double hz) {
     freq = hz;
     over = 0;
     if (loaded) {
-        if (shape == GEN_PULSE) load_pulse();  // edge length in points follows the frequency
+        if (shape == GEN_PULSE || shape == GEN_SQUARE) load_shape();  // edges follow f; square may change engine
         write_step();
         write_levels(on);  // flatness follows the frequency
+        if (shape == GEN_SQUARE) fpga_write(GEN_ENGINE, engine());
     }
     return true;
 }

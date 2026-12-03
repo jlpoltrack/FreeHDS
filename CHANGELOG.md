@@ -3,6 +3,42 @@
 Versions are the main image's (`*IDN?`'s last field, System > About). The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## 0.12 (2026-12-03)
+
+- OpenOSC's new SCPI (its 0.23 line, GitHub #333), and our own names for the same things retired (one dialect):
+  `SYST:SET "path",value`, `SYST:SET?` and `SYST:SET:KEYS?` give the Settings rows by OpenOSC's `settings.json` paths
+  (brightness in percent, 10-100, onto our ten levels; Dim after, Auto off, Wake on; the fixed ones read their one value);
+  `<menu>:CONT`, `:CONT?` and `:CONT:OPT?` set and read menu rows by OpenOSC's tokens (`DISP` GRID and the cursors,
+  `CHAN<n>` ENABLED, COUPLING, PROBE, SCALE, `MEAS` BASIS, `SYST:DMM` RELATIVE and RESETSTATISTICS); `ANAL:ACT` runs
+  CENTERCHANNELS, RESETPAN, TRIGGERMIDPOINT and ARMSINGLE. Gone: `:SYSTem:DISPlay:BRIGhtness`, `SYST:POW:WAKE`,
+  `:MEASure:SPAN`, `:CURSor:DISPlay`, `:DISPlay:GRID` (docs/scpi.md "Menu rows", "Settings paths").
+- Self calibration's zero step and state are OpenOSC's `SYST:CAL:ZERO HARD|SOFT`, `SYST:CAL:ABOR` and `SYST:CAL:STAT?`
+  (`kind,state,result,percent,run`), so zoyi_gui's calibration wizard runs it; `:SYSTem:TRIM:RUN ZERO`, `:ABORt` and
+  `:STATe?` are gone. The image step stays `:SYSTem:TRIM:RUN IMAGe` (owner: OpenOSC's `SYST:CAL:INT` is another
+  procedure). `SYST:CAL:GAIN` and `:INT` give `-241`.
+- `SYST:CAP?` lists what is served (`CHAN=2,REC=8000,INTL=AUTO,...,DATA=WAVE;ENV;MEAS;DEC;CONT;MENU,CAL=ZERO`), so
+  zoyi_gui shows its Menus panel and calibration wizard.
+- The Mode key as OpenOSC's (#293): a tap switches between scope and meter (from the generator, to the scope) when the
+  key is let go, and a 1 s hold opens the generator (from the generator, the meter). Scripts that pressed Mode twice
+  for the generator hold it instead (`:SYSTem:KEY MODE,1200`) or send `SYST:MODE GEN`.
+- No low-battery power-off while charging (OpenOSC 83cd207): a flat cell on precharge reads under the cut-out for
+  minutes, so a plugged-in scope could switch itself off. Charging that starts ends a running count.
+
+- Generator square from 10 kHz up is the pulse table at 50 % on the DDS, so its frequency is exact: stock's square engine
+  rounds each half period to 8 ns, and read 992.1 kHz at 1 MHz and 4.808 MHz at 5 MHz (measured on a Keysight 4000X;
+  now within 0.001 %, duty 50.0 %, edges 10-18 ns). Below 10 kHz it stays on stock's engine (25 ns edges, under 0.01 %).
+- Square and pulse go to 10 MHz (was 5). Their edges are 20 ns, from 5 MHz 10 % of the period, never under 10 ns: the
+  old 400-entry cap made edges shorter than a DAC clock above 6 MHz, which then jumped on its 8 ns grid (1.6 ns period
+  jitter at 8 MHz). Measured: 89-241 ps jitter to 12.5 MHz, duty 49.8-50.2 %, overshoot at most 2.2 %. A short pulse at
+  these frequencies is mostly edge: a 25 % pulse at 10 MHz still reaches its top, a 90 % one no longer reaches its
+  base (the 10 ns low part is shorter than the two edges).
+- A pulse at high duty and frequency (99 % at 5 MHz) no longer writes past the generator's 8192-entry table.
+- Scope RMS is right at 200 ns/div and faster (one sample per column): it is now taken from the screen's values, as
+  the FPGA's RMS sum there read a 1.24 V RMS sine as 0.73 or 1.77 V by where the wave fell (stock reads that sum too).
+  Measured on a Keysight sine: 1.227 V at 200 ns/div, within 0.5 % with the trace moved off centre.
+- A measurement right after a settings change waits at most 100 ms for the screen's values (was 1 s), so its reply
+  arrives over BLE: the bridge gives up after 2 s.
+
 ## 0.11 (2026-12-02)
 
 - Screens refresh up to 30 times a second (was 10): menus, keys, cursors and readouts respond sooner; the traces are the

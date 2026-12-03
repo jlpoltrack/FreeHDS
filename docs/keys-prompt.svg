@@ -21,8 +21,9 @@
 <text x="520.5" y="121.5" font-size="10" fill="#333">running: ignored</text>
 <rect x="40" y="143" width="147.5" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
 <text x="48" y="159" font-size="12" font-weight="bold" fill="#222">Mode</text>
-<text x="48" y="174" font-size="10" fill="#333">next screen; cancels what</text>
-<text x="48" y="186.5" font-size="10" fill="#333">runs</text>
+<text x="48" y="174" font-size="10" fill="#333">meter; cancels what runs</text>
+<text x="48" y="186.5" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> generator; cancels</text>
+<text x="48" y="199" font-size="10" fill="#b45309">what runs</text>
 <rect x="197.5" y="143" width="147.5" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
 <text x="205.5" y="159" font-size="12" font-weight="bold" fill="#222">CH1/2</text>
 <text x="205.5" y="174" font-size="10" fill="#333">prompt: closes it</text>

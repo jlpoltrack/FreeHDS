@@ -56,8 +56,6 @@
 #endif
 #define IMAGE_MERGED 4U  // status.image: one image with all three screens (was 2 meter, 3 scope)
 
-#define POWER_OFF_MS 1000U
-
 // Read over SWD to see the image running; pinned at 0x20000004 by ld/app.ld (check build/app.map).
 struct status {
     uint32_t magic;  // 0x4F53434D "OSCM" once main has started
@@ -166,7 +164,7 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (stock's command names, so Tools-Bench hds25s.py works) ----
 
-#define VERSION "0.11"
+#define VERSION "0.12"
 
 static bool loader_requested, uart_loader_requested;
 
@@ -247,6 +245,9 @@ static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint
     case KEYEV_REPEAT:
         powermgr_activity(now);
         modes_key_repeat(ev->key, ev->n, now);
+        break;
+    case KEYEV_RELEASE:
+        if (!ev->muted) modes_key_release(ev->key, ev->n, now);
         break;
     default: break;
     }
@@ -380,7 +381,7 @@ int main(void) {
         if (!key) power_armed = 1;
         if (key && power_armed && shots_busy()) shots_abort();  // the power box draws into the frame
         if (key && power_armed) powermgr_activity(now);
-        if (power_ui_poll(key && power_armed, now, POWER_OFF_MS)) {
+        if (power_ui_poll(key && power_armed, now, PM_HOLD_MS)) {
             powermgr_blank();  // the hold is done: dark at once (OpenOSC #245), the settings are written unseen
             power_off("power key", 0);
         }

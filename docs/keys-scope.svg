@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="700" height="658" font-family="Helvetica, Arial, sans-serif">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="40" y="28" font-size="17" font-weight="bold" fill="#222">Scope screen</text>
-<text x="40" y="49" font-size="11" fill="#555">Tap acts on press. A 1 s hold first takes back what the tap did, then does its own work. Arrow keys repeat after 0.4 s. F1-F4</text>
-<text x="40" y="64" font-size="11" fill="#555">pick the mode that owns the four arrows.</text>
+<text x="40" y="49" font-size="11" fill="#555">Tap acts on press (Mode at its release). A 1 s hold first takes back what the tap did, then does its own work. Arrow keys</text>
+<text x="40" y="64" font-size="11" fill="#555">repeat after 0.4 s. F1-F4 pick the mode that owns the four arrows.</text>
 <rect x="40" y="78" width="147.5" height="92.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
 <text x="48" y="94" font-size="12" font-weight="bold" fill="#222">F1</text>
 <text x="48" y="109" font-size="10" fill="#333">Scale mode; again: CH1 /</text>
@@ -30,7 +30,8 @@
 <text x="520.5" y="159" font-size="10" fill="#b45309">menu</text>
 <rect x="40" y="180.5" width="147.5" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
 <text x="48" y="196.5" font-size="12" font-weight="bold" fill="#222">Mode</text>
-<text x="48" y="211.5" font-size="10" fill="#333">next screen (meter)</text>
+<text x="48" y="211.5" font-size="10" fill="#333">meter</text>
+<text x="48" y="224" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> generator</text>
 <rect x="197.5" y="180.5" width="147.5" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
 <text x="205.5" y="196.5" font-size="12" font-weight="bold" fill="#222">CH1/2</text>
 <text x="205.5" y="211.5" font-size="10" fill="#333">CH2 on / off</text>

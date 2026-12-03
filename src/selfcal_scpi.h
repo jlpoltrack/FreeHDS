@@ -1,4 +1,4 @@
-// :SYSTem:TRIM commands: run Self calibration's two steps, follow them, read the trims (docs/scpi.md).
+// OpenOSC's SYST:CAL commands (zero step, abort, state) and our :SYSTem:TRIM ones (image step, trims; docs/scpi.md).
 #ifndef SELFCAL_SCPI_H
 #define SELFCAL_SCPI_H
 

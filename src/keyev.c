@@ -59,7 +59,8 @@ static void begin(keyev_t *k, int key, bool injected, uint32_t now) {
 }
 
 static bool emit(keyev_event_t *ev, enum keyev_type t, const keyev_t *k, uint16_t n, uint32_t held) {
-    *ev = (keyev_event_t){.type = (uint8_t)t, .key = k->key, .injected = k->injected, .n = n, .held_ms = held};
+    *ev = (keyev_event_t){
+        .type = (uint8_t)t, .key = k->key, .injected = k->injected, .muted = k->muted, .n = n, .held_ms = held};
     return true;
 }
 

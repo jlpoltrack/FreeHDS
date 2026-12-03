@@ -63,14 +63,14 @@ def wrap(s, width, size=FS):
 # ---- the diagrams: id -> {title, notes, keys{id: (tap, hold)}, off{id: reason}, default, jacks} ----
 SCOPE = dict(
     title="Scope screen",
-    notes=["Tap acts on press. A 1 s hold first takes back what the tap did, then does its own work. "
+    notes=["Tap acts on press (Mode at its release). A 1 s hold first takes back what the tap did, then does its own work. "
            "Arrow keys repeat after 0.4 s. F1-F4 pick the mode that owns the four arrows."],
     keys={
         "f1": (["Scale mode; again: CH1 / CH2"], ["probe 1X, 10X, 100X, 1000X"]),
         "f2": (["Position mode; again: CH1 / CH2"], ["home view: trigger point and positions to 0"]),
         "f3": (["Trigger mode; again: sweep Auto, Normal, Single"], ["level to 50 %, trigger point to centre"]),
         "f4": (["Analyze menu", "cursors on: arrows move a cursor; again: next line"], ["cursors on: Analyze menu"]),
-        "mode": (["next screen (meter)"], []),
+        "mode": (["meter"], ["generator"]),
         "ch12": (["CH2 on / off"], []),
         "hor": (["next timebase"], []),
         "back": (["closes Auto Setup, then cursors, then the toast"], []),
@@ -91,14 +91,14 @@ SCOPE = dict(
 
 METER = dict(
     title="Meter screen",
-    notes=["Tap acts on press. Only Trig / Δ has a hold here. Current needs HOR twice within 3 s "
+    notes=["Tap acts on press (Mode at its release). Trig / Δ and Mode have a hold here. Current needs HOR twice within 3 s "
            "(an orange band asks for the second press) and is never selected by anything else."],
     keys={
         "f1": (["DC V, then mV; again: DC V", "current: DC A / DC mA"], []),
         "f2": (["AC V, then mV, then Hz; again: AC V", "current: AC A / AC mA"], []),
         "f3": (["Ω, then continuity, then diode (leaves current)"], []),
         "f4": (["capacitance (leaves current)"], []),
-        "mode": (["next screen (generator)"], []),
+        "mode": (["scope"], ["generator"]),
         "ch12": (["trend graph on / off"], []),
         "hor": (["twice: current (A jack, DC)", "in current: leave it"], []),
         "back": (["clear Min, Max, Avg and the trend"], []),
@@ -121,14 +121,14 @@ METER = dict(
 
 GEN = dict(
     title="Generator screen",
-    notes=["Tap acts on press. No key has a hold here except Power. The Generator rows are Shape, Frequency, "
+    notes=["Tap acts on press (Mode at its release). Only Mode and Power have a hold here. The Generator rows are Shape, Frequency, "
            "Amplitude, Offset, Duty or Symmetry, Output."],
     keys={
         "f1": (["next shape"], []),
         "f2": (["edit frequency"], []),
         "f3": (["edit amplitude"], []),
         "f4": (["output on / off"], []),
-        "mode": (["next screen (scope)"], []),
+        "mode": (["scope"], ["meter"]),
         "back": (["clears the message"], []),
         "system": (["System page"], []),
         "up": (["select row above"], ["repeats"]),
@@ -145,14 +145,14 @@ GEN = dict(
 
 MENU = dict(
     title="Menus on the scope screen (Settings, Analyze, Measure)",
-    notes=["Holds do nothing while a menu is open, except Power. Up and Down repeat when held. "
+    notes=["Holds do nothing while a menu is open, except Power and Mode. Up and Down repeat when held. "
            "Settings and Analyze have jump rows on F1-F3 (their cards say so)."],
     keys={
         "f1": (["row's action: open, next, switch, edit, run", "Settings, Analyze: jump to row 1"], []),
         "f2": (["choice back", "Settings, Analyze: jump to row 2"], []),
         "f3": (["Settings, Analyze: jump to row 3"], []),
         "f4": (["leave the page; at the top, close the menu"], []),
-        "mode": (["next screen (meter)"], []),
+        "mode": (["meter"], ["generator"]),
         "ch12": (["CH2 on / off"], []),
         "hor": (["next timebase"], []),
         "back": (["leave the page; at the top, close the menu"], []),
@@ -187,7 +187,7 @@ EDIT = dict(
         "power": ([], ["off (1 s)"]),
         "play": (["as on the screen; generator screen: output on / off"], []),
         "auto": (["as on the screen; generator screen: output on / off"], []),
-        "mode": (["next screen"], []),
+        "mode": (["as on the screen"], ["as on the screen"]),
         "save": (["screenshot to flash (20 slots)"], []),
     },
     off={k: "as on the screen" for k in ("f3", "ch12", "hor", "system", "measure", "trig")},
@@ -202,7 +202,7 @@ PROMPT = dict(
         "f2": (["Self calibration prompt: skip the step"], []),
         "back": (["prompt: closes it", "running: cancels, settings back"], []),
         "auto": (["prompt: closes it", "Auto Setup running: cancels"], []),
-        "mode": (["next screen; cancels what runs"], []),
+        "mode": (["meter; cancels what runs"], ["generator; cancels what runs"]),
         "power": ([], ["off (1 s)"]),
         "save": (["screenshot to flash (20 slots)"], []),
     },

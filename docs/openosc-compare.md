@@ -10,7 +10,10 @@ Part 1 **read at:** OpenOSC main `83af8b8` (2026-11-30 13:51 UTC, after release 
 structure (#201) and shipped 20:1 and 200:1 probe presets (our owner decision stands).
 Part 2 **Read at:** OpenOSC main `2ada125` (2026-11-30 23:01 UTC, "Add the OpenOSC Upstar badge", release v0.22.13, highest issue/PR
 number #250), wiki `d96b22b` (2026-11-30 22:38 UTC). Full hashes: `2ada12550e5ab25838b4df0f14e29ecc9b02e5d8` and
-`d96b22b28a8df2dc611f748c04a25231db0ce7b5`. The next review starts there.
+`d96b22b28a8df2dc611f748c04a25231db0ce7b5`. Later commits are read by the daily upstream review (its reports on the
+yoga server); the last one taken in, 2026-12-03, covered `189f140` to `f0690ae` (OpenOSC 0.23.3): `SYST:SET`, `<menu>:CONT`,
+`ANAL:ACT`, `SYST:CAL:ZERO|ABOR|STAT?`, the fuller `SYST:CAP?`, the Mode tap and hold, no battery cut-out while charging.
+The next review starts at `f0690ae34fccb35a69a569270d400643b5768b90`.
 
 Licence: OpenOSC is GPL-3.0, and so is this repo (chosen so OpenOSC code can be reused, with notices kept); descriptions
 here are our own words. Effort: S = under a day, M = a few days, L = a week or more. Priority (part 1): P1 = do first,
@@ -530,7 +533,7 @@ The meter commands work only while the meter screen is up (stock's rule, [AGENTS
 | ID | OpenOSC | n | What it does | Ours | Hardware | Rec | Eff |
 |---|---|---|---|---|---|---|---|
 | F1 | `SOUR:FUNC` | 1 | SIN, SQU, TRI, HALF, POS, RAMP, ARB | equiv: `:FUNCtion SINe\|SQUare\|RAMP\|PULSe` (a triangle is a ramp at 50 % symmetry); no HALF, POS, ARB | table shapes possible | usbdev for the names we have; ARB is F8 | - |
-| F2 | `SOUR:FREQ` | 1 | Frequency (the repetition rate for ARB) | equiv: `:FUNCtion:FREQuency` (sine 25 MHz, square and pulse 5, ramp 1) | yes | usbdev | - |
+| F2 | `SOUR:FREQ` | 1 | Frequency (the repetition rate for ARB) | equiv: `:FUNCtion:FREQuency` (sine 25 MHz, square and pulse 10, ramp 1) | yes | usbdev | - |
 | F3 | `SOUR:PULS:DCYC` | 1 | Duty in percent | equiv: `:FUNCtion:DTYCycle` | yes | usbdev | - |
 | F4 | `SOUR:VOLT` | 1 | Amplitude in volts (ZT706S only) | equiv: `:FUNCtion:AMPLitude` | yes | alias | S |
 | F5 | `OUTP` | 1 | Output on or off | equiv: `:CHANnel ON\|OFF` | yes | usbdev | - |
@@ -590,7 +593,7 @@ says so): `SYST:CAP?` (a `KEY=value` list of the firmware's data kinds), `WAV:SP
 
 | Name | Ours | Rec |
 |---|---|---|
-| `SYST:CAP?` | missing | usbdev |
+| `SYST:CAP?` | built; in OpenOSC main since `f7d649d` (2026-12-03 review) | done |
 | `WAV:SPEC?` | missing; no FFT is built (wishlist: MCU FFT on the 8K record) | n/a until an FFT exists |
 | `BODE:STAT?`, `BODE:DATA?` | missing | host tool instead (OpenOSC issue review note 10, tag `v0.9`) |
 

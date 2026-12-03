@@ -37,6 +37,7 @@ extern const char *const ui_input_names[];     // DC, AC, GND (a channel's input
 extern const char *const ui_probe_names[];     // 1X, 10X, 100X, 1000X
 extern const char *const ui_sweep_names[];     // Auto, Normal, Single
 extern const char *const ui_shape_names[];     // Sine, Square, Ramp, Pulse
+extern const char *const ui_span_names[];      // Screen, Record (Measure > Span)
 
 // Root: channels, trigger, timebase, acquire, measure, decode, display, reference, generator, system; the others open directly
 extern const ui_page_t ui_settings_menu;

@@ -1,18 +1,25 @@
-// Scope menu settings that OpenOSC has no command for, each through its menu row (scope_ui_setting), so a command and
-// the menu can't disagree. Names follow Rigol's where one exists; docs/scpi.md "Menu settings".
+// Menu rows over SCPI, each through its menu row (scope_ui_setting) so a command and the menu can't disagree:
+// OpenOSC's generic form (<menu>:CONT, <menu>:CONT:OPT?, ANAL:ACT; its GitHub #333, tokens from its
+// application/remote/menus.cpp at f7d649d, code ours) for the rows it names, and our own commands (Rigol's names)
+// for the rows it has none for. docs/scpi.md "Menu rows".
 #include "menu_scpi.h"
 
 #include <stddef.h>
 #include <string.h>
 
+#include "meter.h"
+#include "modes.h"
 #include "scope_ui.h"
 #include "scpi.h"
 #include "ui/menu_scope.h"
 
 #define ERR_RANGE -222
+#define ERR_STATE -221
+#define ERR_HARDWARE -241
 
-// words: the row's choices in value order (replies give the upper-case short form); NULL: a number lo..hi, and
-// lo = 0, hi = 1 is ON|OFF|1|0 with 0 or 1 in the reply
+// ---- our own commands (OpenOSC has no row for these) ----
+
+// words: the row's choices in value order (replies give the upper-case short form); NULL: ON|OFF|1|0
 struct row {
     uint16_t id;
     const char *const *words;
@@ -21,7 +28,6 @@ struct row {
 
 static const char *const acq_types[] = {"NORMal", "PEAK", NULL};
 static const char *const sources[] = {"CHANnel1", "CHANnel2", "BOTH", NULL};
-static const char *const spans[] = {"SCReen", "RECord", NULL};
 // MEAS:SHOW's names, in id order from UI_MEAS_COUNTER (Rigol's item names)
 static const char *const items[] = {"COUNter", "FREQuency", "PERiod", "VPP", "VMAX", "VMIN",
                                     "VAVG",    "VRMS",      "RTIMe",  "FTIMe", "PDUTy", NULL};
@@ -29,12 +35,8 @@ _Static_assert(sizeof items / sizeof items[0] == UI_MEAS_DUTY - UI_MEAS_COUNTER 
 
 static const struct row acq_type = {UI_ACQ_MODE, acq_types, 0, 1};
 static const struct row meas_source = {UI_MEAS_SOURCE, sources, 0, 2};
-static const struct row meas_span = {UI_MEAS_SPAN, spans, 0, 1};
 static const struct row meas_display = {UI_DISP_READOUTS, NULL, 0, 1};
-static const struct row cursors = {UI_DISP_CURSORS, NULL, 0, 1};
-static const struct row grid = {UI_DISP_GRID, NULL, 0, 1};
 static const struct row beeper = {UI_SYS_BEEP, NULL, 0, 1};
-static const struct row brightness = {UI_SYS_BRIGHTNESS, NULL, 1, 10};
 
 static void out_short(scpi_out_t *out, const char *word) {
     char s[16];
@@ -57,13 +59,10 @@ static int s_row(const scpi_req_t *req) {
     if (r->words) {
         v = scpi_param_choice(req->params, r->words);
         if (v < 0) return SCPI_ERR_ILLEGAL_VALUE;
-    } else if (r->lo == 0 && r->hi == 1) {
+    } else {
         bool on;
         if (!scpi_param_bool(req->params, &on)) return SCPI_ERR_ILLEGAL_VALUE;
         v = on;
-    } else {
-        if (!scpi_param_long(req->params, &v)) return SCPI_ERR_DATA_TYPE;
-        if (v < r->lo || v > r->hi) return ERR_RANGE;
     }
     scope_ui_set_setting(r->id, (int32_t)v);
     return SCPI_OK;
@@ -106,16 +105,207 @@ static int q_show(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// ---- OpenOSC's <menu>:CONT? <row>, <menu>:CONT:OPT? <row>[,start], <menu>:CONT <row>[,<value>] ----
+// A choice or toggle replies index,"name", an action ACTION; a write takes an index (or ON|OFF), an action none.
+// Unknown row -224, a value off the list -222, a row the menu greys or a write while Auto Setup or Self
+// calibration runs -221, the menu of another screen -113 (as OpenOSC's other profile).
+
+enum { M_DISP, M_CHAN, M_ACQ, M_MEAS, M_DMM };
+enum { ROW_METER_REL = 0xF0, ROW_METER_RESET };  // the meter's rows: meter.c, not the scope's menu
+#define CHAN_STEP (UI_CH2_ON - UI_CH1_ON)        // CHAN2's id is CHAN1's plus this
+
+static const char *const off_on[] = {"Off", "On", NULL};
+
+struct cont {
+    const char *token;
+    uint16_t id;                // CHAN<n>: CH1's id
+    const char *const *names;   // the choices; NULL: an action
+};
+
+static const struct cont disp_rows[] = {
+    {"GRID", UI_DISP_GRID, off_on},
+    {"TIMECURSORS", UI_DISP_CURSORS, off_on},  // one Cursors row here shows both pairs of lines
+    {"VOLTAGECURSORS", UI_DISP_CURSORS, off_on},
+    {NULL, 0, NULL},
+};
+static const struct cont chan_rows[] = {
+    {"ENABLED", UI_CH1_ON, off_on},  // CH1 is always on: its write is refused (-221)
+    {"COUPLING", UI_CH1_COUPLING, ui_input_names},
+    {"PROBE", UI_CH1_PROBE, ui_probe_names},
+    {"SCALE", UI_CH1_VDIV, ui_vdiv_names},
+    {NULL, 0, NULL},
+};
+static const struct cont acq_rows[] = {  // OpenOSC's rows (TIMEBASE, MEMORY, ...) are TIM:SCAL and ACQ:* here
+    {NULL, 0, NULL},
+};
+static const struct cont meas_rows[] = {
+    {"BASIS", UI_MEAS_SPAN, ui_span_names},
+    {NULL, 0, NULL},
+};
+static const struct cont dmm_rows[] = {
+    {"RELATIVE", ROW_METER_REL, off_on},
+    {"RESETSTATISTICS", ROW_METER_RESET, NULL},
+    {NULL, 0, NULL},
+};
+static const struct cont *const menus[] = {disp_rows, chan_rows, acq_rows, meas_rows, dmm_rows};
+
+static int count_names(const char *const *names) {
+    int n = 0;
+    while (names[n]) n++;
+    return n;
+}
+
+static bool same_word(const char *a, const char *b) {
+    for (; *a && *b; a++, b++) {
+        char x = *a >= 'a' && *a <= 'z' ? (char)(*a - 32) : *a;
+        char y = *b >= 'a' && *b <= 'z' ? (char)(*b - 32) : *b;
+        if (x != y) return false;
+    }
+    return *a == *b;
+}
+
+// The row named by the first parameter (quoted or bare, any case); *rest the text after its comma (blanks skipped,
+// "" for "NAME,"), or NULL without a comma
+static int find_row(const scpi_req_t *req, const struct cont **row, uint16_t *id, const char **rest) {
+    int m = (int)(intptr_t)req->ctx;
+    enum app_mode want = m == M_DMM ? MODE_METER : MODE_SCOPE;
+    if (modes_current() != want) return SCPI_ERR_UNDEFINED_HEADER;
+    const char *p = req->params;
+    char tok[24];
+    if (!p[0]) return SCPI_ERR_MISSING_PARAM;
+    if (!scpi_param_next(&p, tok, sizeof tok)) return SCPI_ERR_ILLEGAL_VALUE;
+    *rest = p > req->params && p[-1] == ',' ? p : NULL;
+    while (*rest && (**rest == ' ' || **rest == '\t')) (*rest)++;
+    for (const struct cont *c = menus[m]; c->token; c++) {
+        if (same_word(c->token, tok)) {
+            int ch = m == M_CHAN && req->nsuffix ? req->suffix[0] : 1;
+            if (ch != 1 && ch != 2) return SCPI_ERR_ILLEGAL_VALUE;
+            *row = c;
+            *id = (uint16_t)(c->id + (ch - 1) * CHAN_STEP);
+            return SCPI_OK;
+        }
+    }
+    return SCPI_ERR_ILLEGAL_VALUE;
+}
+
+// A query that fails replies NAN and queues the error, as OpenOSC (zoyi_gui hides such a row)
+static int reply_nan(scpi_out_t *out, int e) {
+    scpi_out_str(out, "NAN");
+    scpi_error_push(e);
+    return SCPI_OK;
+}
+
+static int32_t row_value(uint16_t id) {
+    if (id == ROW_METER_REL) {
+        struct meter_session s;
+        meter_session(&s);
+        return s.rel;
+    }
+    return scope_ui_setting(id);
+}
+
+static int q_cont(const scpi_req_t *req, scpi_out_t *out) {
+    const struct cont *c;
+    uint16_t id;
+    const char *rest;
+    int e = find_row(req, &c, &id, &rest);
+    if (e) return reply_nan(out, e);
+    if (rest) return reply_nan(out, SCPI_ERR_PARAM_NOT_ALLOWED);
+    if (!c->names) {
+        scpi_out_str(out, "ACTION");
+        return SCPI_OK;
+    }
+    int32_t v = row_value(id);
+    scpi_out_int(out, v);
+    scpi_out_str(out, ",\"");
+    scpi_out_str(out, v >= 0 && v < count_names(c->names) ? c->names[v] : "?");
+    scpi_out_str(out, "\"");
+    return SCPI_OK;
+}
+
+static int q_cont_opt(const scpi_req_t *req, scpi_out_t *out) {
+    const struct cont *c;
+    uint16_t id;
+    const char *rest;
+    int e = find_row(req, &c, &id, &rest);
+    if (e) return reply_nan(out, e);
+    if (!c->names) return reply_nan(out, ERR_STATE);  // only a choice has options
+    long start = 0;
+    if (rest && (!scpi_param_long(rest, &start) || start < 0)) return reply_nan(out, ERR_RANGE);
+    int total = count_names(c->names);
+    if (start > total) return reply_nan(out, ERR_RANGE);
+    scpi_out_int(out, total);
+    scpi_out_str(out, ",");
+    scpi_out_int(out, total - start);  // every list here fits one reply
+    for (int i = (int)start; i < total; i++) {
+        scpi_out_str(out, ",\"");
+        scpi_out_str(out, c->names[i]);
+        scpi_out_str(out, "\"");
+    }
+    return SCPI_OK;
+}
+
+static int s_cont(const scpi_req_t *req) {
+    const struct cont *c;
+    uint16_t id;
+    const char *rest;
+    int e = find_row(req, &c, &id, &rest);
+    if (e) return e;
+    if (id != ROW_METER_REL && id != ROW_METER_RESET && scope_ui_busy()) return ERR_STATE;
+    if (!c->names) {
+        if (rest) return SCPI_ERR_PARAM_NOT_ALLOWED;
+        meter_clear_stats();  // the one action row
+        return SCPI_OK;
+    }
+    if (!rest || !rest[0]) return SCPI_ERR_MISSING_PARAM;
+    long v;
+    double d;
+    bool on;
+    if (scpi_param_long(rest, &v)) {
+    } else if (scpi_param_number(rest, &d, NULL)) {
+        return ERR_RANGE;  // a fraction is no index
+    } else if (scpi_param_bool(rest, &on)) {
+        v = on;
+    } else {
+        return SCPI_ERR_DATA_TYPE;
+    }
+    if (v < 0 || v >= count_names(c->names)) return ERR_RANGE;
+    if (v == row_value(id)) return SCPI_OK;  // as the keys: the choice in force commits nothing
+    if (id == ROW_METER_REL) return meter_rel(v != 0) ? SCPI_OK : ERR_STATE;  // nothing to be relative to
+    if (!scope_ui_setting_enabled(id)) return ERR_STATE;
+    scope_ui_set_setting(id, (int32_t)v);
+    return row_value(id) == v ? SCPI_OK : ERR_RANGE;  // not taken: a V/div outside the probe's ten, as the keys
+}
+
+// ANAL:ACT CENTERCHANNELS|RESETPAN|TRIGGERMIDPOINT|ARMSINGLE (SAVECSV, SAVERAW: no files here, -241)
+static int s_act(const scpi_req_t *req) {
+    static const char *const acts[] = {"CENTERCHANNELS", "RESETPAN", "TRIGGERMIDPOINT", "ARMSINGLE", "SAVECSV", "SAVERAW", NULL};
+    if (modes_current() != MODE_SCOPE) return SCPI_ERR_UNDEFINED_HEADER;
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    int a = scpi_param_choice(req->params, acts);
+    if (a < 0) return SCPI_ERR_ILLEGAL_VALUE;
+    if (a >= 4) return ERR_HARDWARE;
+    if (scope_ui_busy()) return ERR_STATE;
+    return scope_ui_analyze((enum scope_ui_action)a) ? SCPI_OK : ERR_STATE;
+}
+
 static const scpi_cmd_t cmds[] = {
+    {":DISPlay:CONTrol", s_cont, q_cont, (void *)M_DISP},
+    {":DISPlay:CONTrol:OPTions", NULL, q_cont_opt, (void *)M_DISP},
+    {":CHANnel#:CONTrol", s_cont, q_cont, (void *)M_CHAN},
+    {":CHANnel#:CONTrol:OPTions", NULL, q_cont_opt, (void *)M_CHAN},
+    {":ACQuire:CONTrol", s_cont, q_cont, (void *)M_ACQ},
+    {":ACQuire:CONTrol:OPTions", NULL, q_cont_opt, (void *)M_ACQ},
+    {":MEASure:CONTrol", s_cont, q_cont, (void *)M_MEAS},
+    {":MEASure:CONTrol:OPTions", NULL, q_cont_opt, (void *)M_MEAS},
+    {":SYSTem:DMM:CONTrol", s_cont, q_cont, (void *)M_DMM},
+    {":SYSTem:DMM:CONTrol:OPTions", NULL, q_cont_opt, (void *)M_DMM},
+    {":ANALyze:ACTion", s_act, NULL, NULL},
     {":ACQuire:TYPE", s_row, q_row, (void *)&acq_type},
     {":MEASure:SOURce", s_row, q_row, (void *)&meas_source},
-    {":MEASure:SPAN", s_row, q_row, (void *)&meas_span},
     {":MEASure:DISPlay", s_row, q_row, (void *)&meas_display},
     {":MEASure:SHOW", s_show, q_show, NULL},
-    {":CURSor:DISPlay", s_row, q_row, (void *)&cursors},
-    {":DISPlay:GRID", s_row, q_row, (void *)&grid},
     {":SYSTem:BEEPer", s_row, q_row, (void *)&beeper},
-    {":SYSTem:DISPlay:BRIGhtness", s_row, q_row, (void *)&brightness},
 };
 
 void menu_scpi_register(void) { SCPI_REGISTER(cmds); }

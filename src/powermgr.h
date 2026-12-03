@@ -21,6 +21,7 @@
 #define PM_DIM_DUTY 60U   // the dimmed backlight, of 1000: stock's formula at level 0; how dim it looks is unchecked
 #define PM_DIM_CHOICES 4  // "Dim after" (menu_scope.c): Never, 30 s, 1 min, 5 min
 #define PM_OFF_CHOICES 4  // "Auto off": Never, 10 min, 30 min, 1 h
+#define PM_HOLD_MS 1000U  // the power key held this long switches off (OpenOSC's hold_ms; the loader's is its own)
 
 enum pm_event { PM_NONE, PM_BATTERY_WARN, PM_AUTO_OFF, PM_BATTERY_OFF };
 

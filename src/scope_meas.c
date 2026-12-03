@@ -11,7 +11,10 @@
 #include "timebase.h"
 
 #define SCR_FREQ_LAST_TB 8U  // 2 us/div: the screen holds a measurable period only up to about 3 MHz there
-static double screen_hz(int ch, int max, int min);
+// Frames take microseconds up to there: a longer wait is a settling FPGA, and a query must stay inside the BLE
+// bridge's 2 s (it waited 1 s after each change and lost the reply, 2026-12-02)
+#define SCR_READOUT_MS 100U
+static double screen_scan(int ch, int max, int min, int pos, int32_t *sq);
 
 // The period counter's (periods, span): the reads of the last second at these settings, and enough of them (3) to
 // take the group that agrees (ctrfilter.h). The pair flickers at fast timebases; a few ms apart the reads differ.
@@ -102,17 +105,17 @@ HOT void scope_measure(int ch, struct scope_meas *m) {
     // The FPGA's span counts interpolated samples at 100 ns/div and faster: 20 ns showed 40 MHz as 8 (2026-11-30)
     m->rate_hz = 125e6 * a.mul / a.div * (a.step == 1 ? a.interp : 1U);
     m->values = (uint16_t)a.count;
-    m->scr_hz = scope_priv_tb() <= SCR_FREQ_LAST_TB && !a.roll ? screen_hz(ch, m->max, m->min) : 0;
+    m->scr_hz = scope_priv_tb() <= SCR_FREQ_LAST_TB && !a.roll ? screen_scan(ch, m->max, m->min, c->pos, &m->rms_sum) : 0;
 }
 
 // Stock's readout handshake (fpga-registers.md, "Screen points"); its writes bypass the trace, which keeps setups
-static HOT bool readout_begin(int ch, uint8_t *src) {
+static HOT bool readout_begin(int ch, uint8_t *src, uint32_t timeout_ms) {
     *src = ch == 2 ? 0x4C : 0x4B;
     fpga_write(0x3A, 1);
     if (!scope_priv_running()) fpga_write(0x11, 1);  // stopped: the FPGA resamples the stored record
     uint32_t t0 = board_millis();
     bool ready;
-    while (!(ready = fpga_read(0x3B) == 1) && board_millis() - t0 < SCOPE_READOUT_TIMEOUT_MS) {
+    while (!(ready = fpga_read(0x3B) == 1) && board_millis() - t0 < timeout_ms) {
         board_watchdog_feed();
     }
     scope_priv_info()->readout_wait_ms = board_millis() - t0;
@@ -130,7 +133,7 @@ static HOT bool readout_begin(int ch, uint8_t *src) {
 // (2026-11-30): sent as (v, v) pairs the reply covers the screen once, as at every other timebase.
 HOT int scope_read_screen(int ch, int8_t *dst, unsigned n) {
     uint8_t src;
-    if (!readout_begin(ch, &src)) return -1;
+    if (!readout_begin(ch, &src, SCOPE_READOUT_TIMEOUT_MS)) return -1;
     struct acq a;
     scope_priv_acq(&a);
     if (a.count < SCOPE_SCREEN_POINTS) {
@@ -144,21 +147,26 @@ HOT int scope_read_screen(int ch, int8_t *dst, unsigned n) {
 }
 
 // The signal's frequency from the period the screen shows, 0 if it shows no period (screenfreq.h). Streams the
-// readout, so it needs no buffer.
-static HOT double screen_hz(int ch, int max, int min) {
+// readout, so it needs no buffer. At one value per column it also replaces *sq, the RMS sum: the FPGA's F4/F5 is
+// wrong there (a 1.24 V RMS sine read 0.73 or 1.77 V by where it fell, 2026-12-02); 300 values, as oscfmt divides.
+static HOT double screen_scan(int ch, int max, int min, int pos, int32_t *sq) {
     struct sf f;
     sf_init(&f, max, min);
-    uint8_t src;
-    if (!f.ok || !readout_begin(ch, &src)) return 0;
     struct acq a;
     scope_priv_acq(&a);
     bool single = a.count < SCOPE_SCREEN_POINTS;
+    uint8_t src;
+    if ((!f.ok && !single) || !readout_begin(ch, &src, SCR_READOUT_MS)) return 0;
+    int32_t s = 0;
     for (unsigned c = 0; c < SCOPE_SCREEN_POINTS / 2; c++) {
         int v = (int8_t)(uint8_t)fpga_read(src);
         if (!single) v = (v + (int8_t)(uint8_t)fpga_read(src)) / 2;
-        sf_push(&f, v);
+        else s += (v - pos) * (v - pos);
+        if (f.ok) sf_push(&f, v);
     }
     fpga_write(0x4D, 1);
+    if (single) *sq = s;
+    if (!f.ok) return 0;
     float cols;
     if (!sf_period(&f, single ? SF_MIN_COLS : SF_MIN_COLS_PAIRS, &cols)) return 0;
     return 1e12 / ((double)cols * (double)timebase_col_ps(scope_priv_tb()));

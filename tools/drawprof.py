@@ -69,7 +69,9 @@ def main() -> int:
             if cnt.get("lcd_flush") or cnt.get("lcd_flush_begin"):
                 frames.append((state["screen"], cnt, calls))
             return r
-        if fn == "modes_key" and a and a[0] == 14:  # the Mode key steps to the next screen
+        # the Mode key (5) goes to the next screen: at its release or hold since OpenOSC #293, at its press before
+        mode_fns = ("modes_key_release", "modes_key_hold") if "modes_key_release" in self.sym else ("modes_key",)
+        if fn in mode_fns and a and a[0] == 5:
             state["screen"] += 1
         return orig_call(self, fn, cap, a, tick)
 

@@ -114,6 +114,7 @@ static const struct selfcal_ops *ops;
 static struct {
     enum selfcal_state state;
     enum selfcal_step step;
+    enum selfcal_result result;
     uint8_t phase;
     int r;
     uint32_t wait_until;
@@ -135,6 +136,12 @@ static struct {
     double ev_p[IMG_MAX_EVAL], psum, asum;
 } st;
 static struct selfcal_report rep, run;  // what the stored trims came from; what this run has found so far
+static uint32_t runs;                   // starts since power-on, refused ones included (SYST:CAL:STAT?)
+
+static void failed(enum selfcal_result why) {
+    st.state = SELFCAL_FAILED;
+    st.result = why;
+}
 
 // ---- small text helpers (no printf in the firmware) ----
 
@@ -202,25 +209,26 @@ static void new_title(const char *what, int r) {
     *p = 0;
 }
 
-static void fail(const char *line1, const char *line2) {
+static void fail(enum selfcal_result why, const char *line1, const char *line2) {
     st.msg[0] = 0;
     put(line1);
     if (line2) {
         put("\n");
         put(line2);
     }
-    st.state = SELFCAL_FAILED;
+    failed(why);
 }
 
 // ---- finishing ----
 
 static void finish_ok(void) {
     if (!ops->set_trims(ops->ctx, &st.work)) {
-        fail("Trims refused", 0);
+        fail(SELFCAL_R_HARDWARE, "Trims refused", 0);
         return;
     }
     rep = run;
     st.state = SELFCAL_DONE;
+    st.result = SELFCAL_R_COMPLETE;
     st.progress = 1000;
 }
 
@@ -239,6 +247,8 @@ void selfcal_init(const struct selfcal_ops *o) {
 
 bool selfcal_active(void) { return st.state == SELFCAL_RUNNING; }
 enum selfcal_state selfcal_state(void) { return st.state; }
+enum selfcal_result selfcal_result(void) { return st.result; }
+uint32_t selfcal_runs(void) { return runs; }
 enum selfcal_step selfcal_step_now(void) { return st.step; }
 int selfcal_progress(void) { return st.progress; }
 const char *selfcal_title(void) { return st.title; }
@@ -263,6 +273,7 @@ void selfcal_reset_trims(void) {
 void selfcal_cancel(void) {
     if (st.state != SELFCAL_RUNNING) return;
     st.state = SELFCAL_CANCELLED;
+    st.result = SELFCAL_R_CANCELLED;
     st.msg[0] = 0;
     put("Cancelled\nSettings and trims as before");
     leave();
@@ -270,7 +281,9 @@ void selfcal_cancel(void) {
 
 bool selfcal_start(enum selfcal_step step, uint32_t now) {
     if (st.state == SELFCAL_RUNNING) return false;
+    runs++;
     st.state = SELFCAL_IDLE;
+    st.result = SELFCAL_R_RUN;
     st.step = step;
     st.msg[0] = 0;
     st.saved = *ops->trims(ops->ctx);
@@ -280,7 +293,7 @@ bool selfcal_start(enum selfcal_step step, uint32_t now) {
     if (!ops->begin(ops->ctx, step, why, sizeof why)) {
         st.msg[0] = 0;
         put(why[0] ? why : "Cannot start");
-        st.state = SELFCAL_FAILED;
+        failed(SELFCAL_R_BUSY);
         return false;
     }
     run = rep;  // this step's results are replaced as it goes, the other step's stay
@@ -314,7 +327,7 @@ bool selfcal_start(enum selfcal_step step, uint32_t now) {
 static void zero_range_start(void) {
     int r = st.r;
     if (!ops->set_range(ops->ctx, r)) {
-        fail("Range change failed", 0);
+        fail(SELFCAL_R_HARDWARE, "Range change failed", 0);
         return;
     }
     for (int k = 0; k < 2; k++) {
@@ -345,7 +358,7 @@ static bool zero_channel(int k, const struct selfcal_rec *rec, float spread, boo
         put(" counts peak-peak");
         if (spread > ZERO_HUM_SPREAD) put(", unsteady");
         put(")\nDisconnect it and retry");
-        st.state = SELFCAL_FAILED;
+        failed(SELFCAL_R_INPUT);
         return false;
     }
     if (absf(m) > ZERO_MAX_OFF) {
@@ -353,7 +366,7 @@ static bool zero_channel(int k, const struct selfcal_rec *rec, float spread, boo
         put("input is not at 0 V\n(reads ");
         put_fixed(m, 1);
         put(" counts)\nDisconnect it and retry");
-        st.state = SELFCAL_FAILED;
+        failed(SELFCAL_R_INPUT);
         return false;
     }
     if (st.dprev[k]) {  // the DAC's real size, from what the last correction did
@@ -364,7 +377,7 @@ static bool zero_channel(int k, const struct selfcal_rec *rec, float spread, boo
             if (ns < 0) {
                 chan_head(k + 1, r);
                 put("the trim moves the\nreading the wrong way");
-                st.state = SELFCAL_FAILED;
+                failed(SELFCAL_R_HARDWARE);
                 return false;
             }
             st.s[k] = ns < 0.5f * s0 ? 0.5f * s0 : ns > 2 * s0 ? 2 * s0 : ns;
@@ -377,7 +390,7 @@ static bool zero_channel(int k, const struct selfcal_rec *rec, float spread, boo
             put("the offset does not settle\n(");
             put_fixed(m, 1);
             put(" counts left)");
-            st.state = SELFCAL_FAILED;
+            failed(SELFCAL_R_HARDWARE);
             return false;
         }
         st.fin[k] = true;
@@ -390,7 +403,7 @@ static bool zero_channel(int k, const struct selfcal_rec *rec, float spread, boo
     if (nt > ILV_ZERO_MAX || nt < -ILV_ZERO_MAX) {
         chan_head(k + 1, r);
         put("the offset is beyond the\ntrim's range");
-        st.state = SELFCAL_FAILED;
+        failed(SELFCAL_R_HARDWARE);
         return false;
     }
     st.t[k] = (int16_t)nt;
@@ -410,7 +423,7 @@ static void zero_measure(uint32_t now) {
         if (!ops->ready(ops->ctx)) return;
         const int8_t *x = ops->read(ops->ctx, k + 1);
         if (!x) {
-            fail("No record from the scope", 0);
+            fail(SELFCAL_R_TIMEOUT, "No record from the scope", 0);
             return;
         }
         struct selfcal_rec rec;
@@ -441,7 +454,7 @@ static void zero_measure(uint32_t now) {
         st.zchanged = false;
         st.iter++;
         if (!ops->set_trims(ops->ctx, &st.work)) {
-            fail("Trim refused", 0);
+            fail(SELFCAL_R_HARDWARE, "Trim refused", 0);
             return;
         }
         st.wait_until = now + TRIM_MS;
@@ -578,7 +591,7 @@ static void image_next_range(uint32_t now) {
     st.r++;
     if (st.r >= ILV_RANGES) {
         if (!image_fill()) {
-            fail("No range gave a tone of 20\ncounts: raise the generator", "or check the cable");
+            fail(SELFCAL_R_INPUT, "No range gave a tone of 20\ncounts: raise the generator", "or check the cable");
             return;
         }
         run.image_done = true;
@@ -598,7 +611,7 @@ static void image_range_start(void) {
     amp = amp < GEN_AMP_MIN_MV ? GEN_AMP_MIN_MV : amp > GEN_AMP_MAX_MV ? GEN_AMP_MAX_MV : amp;
     st.amp_ask = (float)amp * 12.5f / (float)mv;  // counts of amplitude: amp/2 volts over a count of mv/25
     if (!ops->set_range(ops->ctx, r) || !ops->gen_amp(ops->ctx, amp)) {
-        fail("Range or generator change", "failed");
+        fail(SELFCAL_R_HARDWARE, "Range or generator change", "failed");
         return;
     }
     st.nev = 0;
@@ -615,7 +628,7 @@ static void image_read(uint32_t now) {
     if (!ops->ready(ops->ctx)) return;
     const int8_t *x = ops->read(ops->ctx, 1);
     if (!x) {
-        fail("No record from the scope", 0);
+        fail(SELFCAL_R_TIMEOUT, "No record from the scope", 0);
         return;
     }
     struct selfcal_rec rec;
@@ -624,14 +637,14 @@ static void image_read(uint32_t now) {
     if (rec.clip) {
         chan_head(1, r);
         put("the signal clips\nLower the generator or the\nload on the cable");
-        st.state = SELFCAL_FAILED;
+        failed(SELFCAL_R_INPUT);
         return;
     }
     if (st.nev == 0 && st.k == 0) {  // the first record at this range decides whether it is worth measuring
         if (st.amp_ask >= IMG_EXPECT_MIN && rec.amp < IMG_NO_SIGNAL * st.amp_ask) {
             chan_head(1, r);
             put("no signal\nConnect Gen Out to CH1");
-            st.state = SELFCAL_FAILED;
+            failed(SELFCAL_R_INPUT);
             return;
         }
         if (rec.amp < IMG_MIN_AMP) {  // too weak for the image: this range takes a neighbour's trim

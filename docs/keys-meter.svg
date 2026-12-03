@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="700" height="622" font-family="Helvetica, Arial, sans-serif">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="40" y="28" font-size="17" font-weight="bold" fill="#222">Meter screen</text>
-<text x="40" y="49" font-size="11" fill="#555">Tap acts on press. Only Trig / Δ has a hold here. Current needs HOR twice within 3 s (an orange band asks for the second</text>
-<text x="40" y="64" font-size="11" fill="#555">press) and is never selected by anything else.</text>
+<text x="40" y="49" font-size="11" fill="#555">Tap acts on press (Mode at its release). Trig / Δ and Mode have a hold here. Current needs HOR twice within 3 s (an orange</text>
+<text x="40" y="64" font-size="11" fill="#555">band asks for the second press) and is never selected by anything else.</text>
 <rect x="40" y="78" width="147.5" height="67.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
 <text x="48" y="94" font-size="12" font-weight="bold" fill="#222">F1</text>
 <text x="48" y="109" font-size="10" fill="#333">DC V, then mV; again: DC V</text>
@@ -21,7 +21,8 @@
 <text x="520.5" y="109" font-size="10" fill="#333">capacitance (leaves current)</text>
 <rect x="40" y="155.5" width="147.5" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
 <text x="48" y="171.5" font-size="12" font-weight="bold" fill="#222">Mode</text>
-<text x="48" y="186.5" font-size="10" fill="#333">next screen (generator)</text>
+<text x="48" y="186.5" font-size="10" fill="#333">scope</text>
+<text x="48" y="199" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> generator</text>
 <rect x="197.5" y="155.5" width="147.5" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
 <text x="205.5" y="171.5" font-size="12" font-weight="bold" fill="#222">CH1/2</text>
 <text x="205.5" y="186.5" font-size="10" fill="#333">trend graph on / off</text>

@@ -683,6 +683,32 @@ void scope_ui_toast_clear(void) {
     force = true;
 }
 
+bool scope_ui_setting_enabled(uint16_t id) { return op_enabled(id); }
+
+bool scope_ui_busy(void) { return autoset_active() || selfcal_active(); }
+
+// ANAL:ACT: Home view in its two halves (sk_home_view), Trigger 50 % and Single, each refused where the panel can't do it
+bool scope_ui_analyze(enum scope_ui_action a) {
+    struct scope_info si;
+    char buf[32];
+    scope_info(&si);
+    switch (a) {
+    case SCOPE_UI_CENTER:  // stopped, the stored record wouldn't follow (op_enabled's UI_CH1_POS)
+        if (!si.running) return false;
+        scope_set_pos(1, 0);
+        scope_set_pos(2, 0);
+        break;
+    case SCOPE_UI_RESET_PAN:
+        if (scope_hoff_rolling()) return false;
+        scope_set_hoff(0);
+        break;
+    case SCOPE_UI_LEVEL50: sk_level_50(buf, sizeof buf); break;
+    case SCOPE_UI_SINGLE: scope_set_sweep(SCOPE_SWEEP_SINGLE); break;  // also starts the acquisition
+    }
+    force = true;
+    return true;
+}
+
 // :SYSTem:TRIM:RUN: not under a prompt or Auto Setup; the menu closes
 bool scope_ui_trim_start(enum selfcal_step step, uint32_t now) {
     if (view.msg_title || autoset_active() || selfcal_active()) return false;

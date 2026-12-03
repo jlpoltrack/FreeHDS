@@ -2,7 +2,7 @@
 
 Commands the main image answers over USB (`1209:0002`, product string `OpenHDS HDS25S`) and over USART0, the
 BLE bridge's link. Since 2026-11-30 OpenOSC's command set is the only dialect (owner): stock's Owon forms are gone, never two
-commands for one thing, and our own names only where OpenOSC has none (decode settings, debug, self calibration, screenshots).
+commands for one thing, and our own names only where OpenOSC has none (decode settings, debug, the image step and trims of self calibration, screenshots).
 End every command with `\n`. The loader's commands and `:SYSTem:LOADer...` are in [loader-and-updates.md](loader-and-updates.md).
 Tools-Bench `hds25s/tools/` (`hds.py`, `oscm.py`) and zoyi_gui are the clients.
 
@@ -27,14 +27,61 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 | `*IDN?` | `OpenHDS,HDS25S,<serial>,0.7` (the firmware version, CHANGELOG.md; the loader's `*IDN?` ends in `loader V<version> slot <A\|B>`) |
 | `:TRIGger:COUPling DC\|AC`, `?` | Trigger coupling, as the menu |
 | `:ACQuire:TYPE NORMal\|PEAK`, `?` | Acquire > Mode: sample or peak detect (Rigol's name; reply `NORM` or `PEAK`; `src/menu_scpi.c`, as are the rows below) |
-| `:MEASure:SOURce CHANnel1\|CHANnel2\|BOTH`, `:MEASure:SPAN SCReen\|RECord`, `?` | Measure > Source and Span (Record: the panel measures the stopped record; BOTH: CH1 and CH2 panels, first 4 items, the screen's values) |
+| `:MEASure:SOURce CHANnel1\|CHANnel2\|BOTH`, `?` | Measure > Source (BOTH: CH1 and CH2 panels, first 4 items, the screen's values). Span is OpenOSC's `MEAS:CONT BASIS` ([Menu rows](#menu-rows)) |
 | `:MEASure:SHOW <item>[,<item>...]\|NONE`, `?` | Exactly these items in the panel: `COUNter`, `FREQuency`, `PERiod`, `VPP`, `VMAX`, `VMIN`, `VAVG`, `VRMS`, `RTIMe`, `FTIMe`, `PDUTy`; the query lists them in that order, or `NONE` |
-| `:MEASure:DISPlay ON\|OFF`, `:CURSor:DISPlay ON\|OFF`, `?` | The measurement panel and the cursors shown (`0`/`1`) |
-| `:DISPlay:GRID ON\|OFF`, `?` | Display > Grid: frame and grid dots |
+| `:MEASure:DISPlay ON\|OFF`, `?` | The measurement panel shown (`0`/`1`) |
 | `:SYSTem:BEEPer ON\|OFF`, `?` | System > Key beep |
-| `:SYSTem:DISPlay:BRIGhtness 1-10`, `?` | System > Brightness (out of range: `-222`) |
-| `:MEASure:CHANnel<n>:<item>?` | The FPGA's measurement registers: `MAXimum`, `MINimum`, `PKPK`, `VAMP`, `AVERage`, `RMS` (volts at the probe tip, `%.4e`; `>` or `<` before a value clipped at the screen's edge), `FREQuency` (` %.4e` Hz), `PERiod`, `PWIDth`, `NWIDth`, `RTIMe`, `FTIMe` (` %.4e` **picoseconds**, stock's scaling); `  ?` invalid, `OFF` channel off; a frequency the screen marks `~` is still a plain number. Was `:MEASurement:CHn:<item>?` (stock's) |
+| `:MEASure:CHANnel<n>:<item>?` | The FPGA's measurement registers: `MAXimum`, `MINimum`, `PKPK`, `VAMP`, `AVERage`, `RMS` (at 200 ns/div and faster from the screen's values, the FPGA's sum being wrong there) (volts at the probe tip, `%.4e`; `>` or `<` before a value clipped at the screen's edge), `FREQuency` (` %.4e` Hz), `PERiod`, `PWIDth`, `NWIDth`, `RTIMe`, `FTIMe` (` %.4e` **picoseconds**, stock's scaling); `  ?` invalid, `OFF` channel off; a frequency the screen marks `~` is still a plain number. Was `:MEASurement:CHn:<item>?` (stock's) |
 | `:DEBug:WAVe:SCReen<n>?` | Debug: the FPGA's screen readout as an IEEE block of 600 signed bytes, 300 (max, min) pairs (`0x3A`, `0x3B` up to 300 ms, `0x4B`/`0x4C`, `0x4D`; one value a column at 100 ns/div and faster, sent twice), for comparing with the record (Tools-Bench `deepcheck.py`). The record itself: `WAV:DATA?` |
+
+## Menu rows
+
+OpenOSC's generic menu commands (its GitHub #333, `docs/SCPI_DESKTOP.md`; `src/menu_scpi.c`) for the rows it has a token for;
+our own commands stay for the rows it has none for ([Scope](#scope)). A row goes through the menu's own path, so SCPI and the
+panel can't disagree.
+
+| Command | Reply / effect |
+|---|---|
+| `<menu>:CONT? <row>` | A choice or switch: `index,"name"` (`1,"On"`); an action: `ACTION` |
+| `<menu>:CONT:OPT? <row>[,<start>]` | `total,count,"name",...` from `start` (0); a row with no choices `NAN` and `-221` |
+| `<menu>:CONT <row>,<index>` | Sets the choice by its index (`ON`/`OFF` for a switch); an action row takes no value |
+| `ANAL:ACT CENTERCHANNELS\|RESETPAN\|TRIGGERMIDPOINT\|ARMSINGLE` | Both positions to 0 (refused stopped), the horizontal position to 0 (refused while rolling), trigger level at 50 %, a Single capture: Home view in its two halves, Trigger 50 % and Single. `SAVECSV`, `SAVERAW`: `-241` (no files here) |
+
+The rows here:
+
+| Menu | Row tokens |
+|---|---|
+| `DISP` | `GRID` (Off, On), `TIMECURSORS`, `VOLTAGECURSORS` (Off, On: the one Cursors row here shows both pairs, so setting either sets both) |
+| `CHAN<n>` | `ENABLED` (CH1 is always on: `0` is refused), `COUPLING` (DC, AC, GND), `PROBE` (1X ... 1000X), `SCALE` (V/div at the probe tip, 10mV ... 10kV as the menu; the probe allows ten of them, from 10 mV times its factor: others `-222`) |
+| `ACQ` | none (OpenOSC's `TIMEBASE`, `ROLLING`, ... are `TIM:SCAL` and `ACQ:*` here): every row `-224` |
+| `MEAS` | `BASIS` (Screen, Record: Measure > Span) |
+| `SYST:DMM` | `RELATIVE` (Off, On; On needs a reading, `-221`), `RESETSTATISTICS` (an action) |
+
+Errors, as OpenOSC's: an unknown row `-224`, an index off the list or a fraction `-222`, a greyed row or a write while Auto
+Setup or Self calibration runs `-221`, the scope's menus off the scope screen and the meter's off the meter screen `-113`. A
+query that fails replies `NAN` (zoyi_gui hides such a row). Was `:DISPlay:GRID`, `:CURSor:DISPlay`, `:MEASure:SPAN` until
+2026-12-03.
+
+## Settings paths
+
+`SYST:SET "path",value`, `SYST:SET? "path"`, `SYST:SET:KEYS? "path"[,start]` (OpenOSC #333; `src/power_scpi.c`): the Settings rows
+by OpenOSC's `settings.json` paths, values as JSON (numbers bare, names quoted). `KEYS?` replies `total,count,item,...`: for `""`
+every path, for a group (`"power"`) the paths under it, for a path its offered values (`0,0` for brightness's range).
+
+| Path | Values here |
+|---|---|
+| `display.brightness` | 10-100 %: our ten levels, the nearest one taken (65 is level 7, read back as 70) |
+| `display.backlight_timeout_s` | 0, 30, 60, 300 (System > Dim after; OpenOSC offers 120, not 300) |
+| `display.backlight_idle_percent` | 6 (fixed) |
+| `display.swap_channels` | `false` (no swap here; zoyi_gui polls it) |
+| `power_off_minutes` | 0, 10, 30, 60 (System > Auto off; OpenOSC offers 15, not 10) |
+| `power.wake` | `"off"`, `"dmm"`, `"scope"`, `"both"` (System > Wake on) |
+| `hold_ms` | 1000 (the power key's hold, fixed) |
+| `generator.startup_output` | `"off"` (the output is always off at power-up) |
+
+Errors, as OpenOSC's: an unknown path or a name not offered `-224`, a number not offered `-222`, a value of the wrong kind
+(a quoted number, a bare name) or a path without quotes `-104`; a failed query replies `NAN`. `SYST:POW:WAKE` became
+`SYST:SET "power.wake"` and `:SYSTem:DISPlay:BRIGhtness` `SYST:SET "display.brightness"` on 2026-12-03.
 
 ## Generator
 
@@ -44,7 +91,7 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 | Command | Reply / effect |
 |---|---|
 | `SOUR:FUNC SIN\|SQU\|RAMP\|PULS`, `?` | The shape; it leaves the output as it is (stock's `:FUNCtion` turned it on). `PULS` is ours; OpenOSC's `TRI`, `HALF`, `POS`, `ARB` are `-241` |
-| `SOUR:FREQ <Hz>`, `?` | Up to 25 MHz for the sine (stock 10), 5 MHz square and pulse, 1 MHz ramp; a shape change lowers it to the shape's limit. `MHz` is mega here (SCPI's `MHZ`) |
+| `SOUR:FREQ <Hz>`, `?` | Up to 25 MHz for the sine (stock 10), 10 MHz square and pulse (stock 5), 1 MHz ramp; a shape change lowers it to the shape's limit. `MHz` is mega here (SCPI's `MHZ`) |
 | `SOUR:VOLT <Vpp>`, `?` | Amplitude at a High-Z load (`2`, `500mV`), from the unit's calibration record |
 | `SOUR:VOLT:OFFS <V>`, `?` | Ours: the offset |
 | `SOUR:PULS:DCYC <%>`, `?` | The pulse's high time, 1-99 % (OpenOSC's duty, on its square) |
@@ -64,10 +111,12 @@ ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... 
 |---|---|
 | `*IDN?`, `*CLS`, `SYST:ERR?` | ours as before (`OpenHDS,HDS25S,...`); the app only shows the identity |
 | `*ESE <n>`, `*ESE?`, `*ESR?`, `*STB?`, `*OPC`, `*WAI` | IEEE 488.2: `*ESR?` the events since the last read (1 `*OPC`, 4 query error, 8 device error, 16 execution error, 32 command error; each queued error sets its class's bit), `*STB?` 4 while the error queue holds one, 32 when an event `*ESE` enables is set; `*CLS` clears both. Every command has finished when the next runs, so `*OPC` sets bit 1 at once |
-| `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,DATA=WAVE` |
+| `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;MEAS;DEC;CONT;MENU,CAL=ZERO` (OpenOSC's fields; `GEN` and `DMM` left out, neither value fits; zoyi_gui shows its Menus panel for `CONT` and its calibration wizard for `CAL`) |
 | `SYST:MODE?`, `SYST:MODE SCOP\|DMM\|GEN` | the screen (scope, meter, generator); `-221` when the switch is refused |
 | `SYST:POW:TIM`, `SYST:DISP:TIM`, `SYST:DISP:DIM` | the menu's Auto off in minutes (`0`, `10`, `30`, `60`), Dim after in seconds (`0`, `30`, `60`, `300`; keys only restart it), and the dimmed level in percent (`6`, fixed); another value `-222` |
-| `SYST:POW:WAKE OFF\|DMM\|SCOPe\|BOTH`, `?` | Ours (OpenOSC has the setting, #169, not a command): System > Wake on, what restarts Dim after and Auto off besides keys; reply `OFF`, `DMM`, `SCOP`, `BOTH` |
+| `SYST:SET`, `SYST:SET?`, `SYST:SET:KEYS?` | the Settings rows by their `settings.json` paths: [Settings paths](#settings-paths) |
+| `DISP:CONT`, `CHAN<n>:CONT`, `ACQ:CONT`, `MEAS:CONT`, `SYST:DMM:CONT` (`?`, `:OPT?`), `ANAL:ACT` | menu rows and Analyze actions: [Menu rows](#menu-rows) |
+| `SYST:CAL:ZERO`, `:ABOR`, `:STAT?` | Self calibration's zero step: [Self calibration](#self-calibration) |
 | `SOUR:LEV:PROF\|LOW\|HIGH\|PATH`, `SOUR:SQU:DRIV` | the ZT703S DAC's level and drive nodes: not this model's, so `-241` and, asked, `NAN` (as OpenOSC on its other model; zoyi_gui asks at connect) |
 | `MEAS:FCNT?`, `CHAN<n>:FCNT?`, `MEAS:FCNT:QUAL?` | the hardware counter alone (no screen fallback) of the trigger source or of channel n, in Hz; the quality as `CLEAN\|FILTERED\|UNVERIFIED\|UNCERTAIN,<agreeing reads>` (all reads agreed, a majority did, one read, no majority or the screen's period disagrees); no count: `NAN` and `-230` Since 2026-12-01 the gate counter answers first (any timebase, `CLEAN,1`); the period counter only when it has no count (below about 4 Hz). |
 | `SYST:PAR?`, `SYST:REM?`, `SYST:VERS?` | `0`, `0`, `1999.0`; `ON` for the first two is refused (`-221`) |
@@ -140,7 +189,7 @@ that we have not built `-241`.
 
 | Command | Reply / effect |
 |---|---|
-| `DEC:PROT OFF\|UART\|I2C\|SPI`, `?` | The protocol (OpenOSC's others, RS232, CAN, LIN ..., `-224`) |
+| `DEC:PROT OFF\|UART\|I2C\|SPI`, `?` | The protocol (OpenOSC's others, RS232, CAN, LIN, ONEWIRE, IR, WS2812, MODBUS, MDIO ..., `-224`) |
 | `DEC:STAT 0\|1`, `?` | Decoding off, or on with the protocol it had (UART at first) |
 | `DEC:DATA?` | The last decode as a definite block (`#<d><n>`), CSV, one line an item: `start,end,value,flags,text` (record samples, hex, `decode.h`'s `DEC_F_*`, the item as the screen shows it: UART/SPI `48`, `!` framing error or cut-short word, `?` parity error; I2C `S50W+`, `12+`, `34-P`: S start, 7-bit address and R/W, + ACK, - NACK, P stop). An empty block when nothing decoded (`DEC:RES?` says why). `NAN` and `-230` until a decode has run since the last setting change (or it timed out, or the record buffer is lent to the meter); protocol OFF `-221`. Was `:DECode:UART?`, `:DECode:LIST?` |
 | `DEC:RES?` | `status,protocol,events` (OpenOSC's first three fields), then ours: `rate Hz,baud,low,high,low2,high2,overflow` (levels in counts, overflow 1 past `DECODE_MAX` items). Status `OK`, `NONE` (none since the last change), `NOSIGNAL`, `SLOW` (under 4 samples a bit), `TIMEOUT`, `BUSY`. Was `:DECode:STATus?` |
@@ -154,22 +203,26 @@ that we have not built `-241`.
 
 `src/selfcal_scpi.c`: the two steps of Settings > System > Self calibration (user guide), without their prompts. The caller
 does what the step asks (zero: both inputs open or grounded; image: Gen Out on CH1 by a BNC cable, a 50 ohm feed-through
-is fine), runs the step, polls the state and reads the trims. The names are ours and share nothing with stock's factory
-calibration commands, which are never sent. Only on the scope screen; nothing needs a terminator.
+is fine), runs the step, polls the state and reads the trims. The zero step and the state are OpenOSC's `SYST:CAL` commands
+(its `docs/SCPI_DESKTOP.md`, zoyi_gui's calibration wizard); the image step and the trims are ours (OpenOSC's `SYST:CAL:INT`
+is another procedure, owner 2026-12-03). Neither shares anything with stock's factory calibration commands, which are never
+sent. Only on the scope screen; nothing needs a terminator.
 
 | Command | Reply / effect |
 |---|---|
-| `:SYSTem:TRIM:RUN ZERO\|IMAGe` | Starts a step (about 30 s each by the model's waits, not timed on the scope): `-200` if a step runs, a prompt or Auto Setup is up, another screen is shown, or the step cannot start (`:MESSage?` says why, e.g. the generator's amplitude is fixed by a fallback record) |
-| `:SYSTem:TRIM:STATe?` | `<IDLE\|RUNNING\|DONE\|FAILED\|CANCELLED>,<NONE\|ZERO\|IMAGE>,<progress in permille>` |
+| `SYST:CAL:ZERO HARDware\|SOFTware` | Starts the zero step (inputs grounded or open; ours takes either): `-221` if a step runs, a prompt or Auto Setup is up, another screen is shown, or the step cannot start (`:SYSTem:TRIM:MESSage?` says why) |
+| `:SYSTem:TRIM:RUN IMAGe` | Starts the image step (about 30 s each by the model's waits, not timed on the scope): `-200` where `ZERO` gives `-221`, e.g. the generator's amplitude is fixed by a fallback record |
+| `SYST:CAL:STAT?` | `kind,state,result,percent,run` as OpenOSC: kind `NONE` (no run since power-on), `HZERO`, `SZERO` (also the menu's zero), `IMAGE` (ours); state `RUN` or `IDLE`; result `RUN`, `COMPLETE`, `CANCELLED`, `BUSY` (refused at the start), `INPUT` (a signal on a zero input, or no tone or a clipped one on the image), `TIMEOUT` (no record), `HARDWARE` (a range change, the trims or the offset would not do it); percent of the step; run counts the starts since power-on (the menu's and refused ones included). `*OPC?` answers at once: poll this |
+| `SYST:CAL:ABORt` | Cancels a running step: the trims and every setting back as before |
+| `SYST:CAL:GAIN`, `:GAIN:PROCeed`, `:GAIN:SAVE`, `:INTerleave` | `-241`: no gain calibration (we never write calibration) and no ZT703S interleave offset |
 | `:SYSTem:TRIM:MESSage?` | Why the last run stopped (`CH2 500mV: signal on the input; (12 counts peak-peak); Disconnect it and retry`, `CH1 10mV: no signal; Connect Gen Out to CH1`) or what it did (`Zero offsets stored; largest reading left 0.21 counts`); lines joined with `; ` |
-| `:SYSTem:TRIM:ABORt` | Cancels a running step: the trims and every setting back as before |
 | `:SYSTem:TRIM:CLEar` | The zero and `5A` trims to zero (stock's registers); `B3` and `D0` trims are left; `-200` while a step runs |
 | `:SYSTem:TRIM:UNIT?` | This unit's trim tag, six hex digits (FNV-1a of its calibration record at `0x0807D800`): trims carry it; trims tagged with another unit are not applied at boot and `:DEBug:ILV` and the steps refuse them. Untagged trims (set before the tag existed) are accepted and tagged |
 | `:SYSTem:TRIM:RESults?` | Ten entries joined with `;`, 10 mV first, each `<zero CH1>,<zero CH2>,<5A>,<offset CH1>,<offset CH2>,<noise CH1>,<noise CH2>,<image before>,<image after>,<flags>`: the stored zero trims (position DAC units) and `5A` trims, the offsets they remove (tenths of a millivolt at the BNC, from the DAC's size in the unit's record), then from the runs since power-on the peak-peak noise of each quiet input in counts (0: not measured), the image at `5A` 0 and at the trim in tenths of a dB below the tone (`32767`: not measured) and flags 1 zero measured, 2 image measured, 4 `5A` copied from a neighbour, 8 at its limit |
 
-A step ends with the scope's settings, the generator and the trims as they were (a refusal, `:ABORt`, a screen change or
+A step ends with the scope's settings, the generator and the trims as they were (a refusal, `SYST:CAL:ABOR`, a screen change or
 power-off included), apart from the trims it found. While one runs the settings are not stored and keys other than Back are
-ignored.
+ignored. `:SYSTem:TRIM:RUN ZERO`, `:ABORt` and `:STATe?` became OpenOSC's `SYST:CAL:ZERO`, `:ABOR` and `:STAT?` on 2026-12-03.
 
 ## Debug commands
 
