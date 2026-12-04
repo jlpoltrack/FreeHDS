@@ -41,7 +41,7 @@ int powermgr_wake(void);
 void powermgr_set_autooff(int choice);
 int powermgr_autooff(void);
 bool powermgr_battery_low(void);  // below the warning threshold: the screens show the battery red
-// Every main-loop pass. KEEP_ON (USB configured, generator output on) holds auto-off back; dim still applies.
+// Every main-loop pass. KEEP_ON (USB configured, generator output on, the meter log running) holds auto-off back; dim still applies.
 enum pm_event powermgr_poll(uint32_t now, int battery_mv, bool keep_on);
 
 #endif

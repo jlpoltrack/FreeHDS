@@ -46,6 +46,10 @@ bool uart_scpi_busy(void);
 // query that fills those buffers must wait for. A line that follows another at once finds this false (review L1).
 bool uart_scpi_replying(void);
 uint32_t uart_scpi_lines(void);         // lines received so far (activity for auto-off)
+// A BLE host sent a line in the last UART_SCPI_HOST_MS (the title bar's BLE); the bridge's own clock sync
+// (":SYST:CLOC:SYNC? ", sent with no host connected) does not count
+#define UART_SCPI_HOST_MS 10000U
+bool uart_scpi_host_recent(uint32_t now_ms);
 bool uart_scpi_take_loader_request(void);  // ":SYSTem:LOADer\n" received: true once; no reply is sent
 
 // uart_link.c (or a host test): the USART's pins, interrupt and TX start. Call it early: the bridge deep-sleeps

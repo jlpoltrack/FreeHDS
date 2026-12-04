@@ -8,6 +8,7 @@
 
 #include "crc32.h"
 #include "fake_dataflash.h"
+#include "settings_log.h"
 
 // A payload of LEN bytes that tells its number N (first four bytes) and fills the rest from it
 static inline void mkpay(uint8_t *p, unsigned len, uint32_t n) {
@@ -29,7 +30,7 @@ static inline long brute_newest(void) {
         for (uint32_t off = 0; off + 16 <= DF_SECTOR;) {
             uint32_t magic = m[off] | m[off + 1] << 8 | (uint32_t)m[off + 2] << 16 | (uint32_t)m[off + 3] << 24;
             uint32_t len = m[off + 10] | m[off + 11] << 8, size = 12 + ((len + 3) & ~3U) + 4;
-            if (magic != 0x5453534FU || len > 128 || off + size > DF_SECTOR) break;
+            if (magic != SLOG_MAGIC || len > SLOG_MAX || off + size > DF_SECTOR) break;
             uint32_t seq = m[off + 4] | m[off + 5] << 8 | (uint32_t)m[off + 6] << 16 | (uint32_t)m[off + 7] << 24;
             uint32_t crc = m[off + size - 4] | m[off + size - 3] << 8 | (uint32_t)m[off + size - 2] << 16 |
                            (uint32_t)m[off + size - 1] << 24;

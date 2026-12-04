@@ -12,15 +12,19 @@
 #include "flash.h"
 #include "gd32f303.h"
 #include "gen.h"
+#include "genwave.h"
 #include "hw.h"
 #include "ilv.h"
 #include "layout.h"
 #include "log.h"
+#include "logs_app.h"
+#include "mlog.h"
 #include "meter_ui.h"
 #include "uart_scpi.h"
 #include "meter.h"
 #include "powermgr.h"
 #include "refs_app.h"
+#include "scheme.h"
 #include "scope.h"
 #include "scope_ui.h"
 #include "scpi.h"
@@ -28,6 +32,7 @@
 #include "settings_log.h"
 #include "settings_record.h"
 #include "spi_hw.h"
+#include "sysmenu.h"
 
 #define VERSION SETTINGS_VERSION  // settings_record.h: changed whenever struct settings changes
 #define CHECK_MS 250U       // compare with the stored copy this often
@@ -74,11 +79,16 @@ static void collect(struct settings *s) {
     s->readouts = readouts;
     s->meas_both = scope_ui_meas_both();
     settings_set_refs(s, refs_app_state());
+    settings_set_more(s, (uint8_t)((scope_ui_single_save() ? SETTINGS_M_SINGLE_SAVE : 0U) |
+                                   (scheme_contrast() ? SETTINGS_M_CONTRAST : 0U) |
+                                   (scope_ui_dec_table() ? SETTINGS_M_DEC_TABLE : 0U) | (gen_load_ohm() ? SETTINGS_M_GEN_LOAD : 0U) |
+                                   (uint8_t)(logs_app_interval() << SETTINGS_M_LOGINT_SHIFT & SETTINGS_M_LOGINT)));
     s->brightness = (uint8_t)powermgr_brightness();
     s->dim = (uint8_t)powermgr_dim();
     s->autooff = (uint8_t)powermgr_autooff();
     s->meter_func = (uint8_t)meter_saved_func();
-    s->gen_shape = (uint8_t)gen_shape_now();
+    s->gen_shape = (uint8_t)(gen_shape_now() == GEN_ARB ? GEN_SINE : gen_shape_now());  // older builds take sine
+    settings_set_arb(s, (uint8_t)((gen_shape_now() == GEN_ARB ? SETTINGS_ARB_ON : 0U) | (unsigned)gen_arb()));
     s->gen_duty = (uint8_t)gen_duty();
     s->gen_symmetry = (uint8_t)gen_symmetry();
     s->gen_freq_hz = gen_freq();
@@ -89,6 +99,10 @@ static void collect(struct settings *s) {
     s->dec_baud = decode_baud();
     s->ilv = *scope_ilv();
     s->trend_span = meter_ui_trend_span();
+    s->hv_off = !meter_ui_hv_on();
+    s->hv_dc = (uint8_t)(meter_ui_hv_volts(false) == METER_HV_DC ? 0U : meter_ui_hv_volts(false));  // 0: the default
+    s->hv_ac = (uint8_t)(meter_ui_hv_volts(true) == METER_HV_AC ? 0U : meter_ui_hv_volts(true));
+    s->hv_colour = (uint8_t)meter_ui_hv_colour();
     s->probe[0] = (uint8_t)(1 + probe_idx(c1.probe));
     s->probe[1] = (uint8_t)(1 + probe_idx(c2.probe));
     s->input[0] = c1.input;
@@ -133,20 +147,30 @@ void settings_text(struct tw *w) {
     tw_kv(w, "trigger_edge", s.trig_falling ? "falling" : "rising");
     tw_kv(w, "trigger_sweep", sweeps[s.trig_sweep > 2 ? 0 : s.trig_sweep]);
     tw_kv(w, "trigger_coupling", s.trig_ac ? "ac" : "dc");
+    tw_kv(w, "single_save", settings_more(&s) & SETTINGS_M_SINGLE_SAVE ? "on" : "off");
+    tw_kv(w, "decode_view", settings_more(&s) & SETTINGS_M_DEC_TABLE ? "table" : "strip");
+    tw_kv(w, "meter_log_interval", mlog_interval_name((settings_more(&s) & SETTINGS_M_LOGINT) >> SETTINGS_M_LOGINT_SHIFT));
     tw_kvi(w, "trigger_level_mv", t.level_mv);
     tw_kvu(w, "measure_panel_bits", s.meas_on | (unsigned)s.meas_more << SETTINGS_MEAS_CORE);
     tw_kvu(w, "measure_channel", s.meas_ch);
     tw_kvu(w, "measure_both", s.meas_both);
     tw_kvu(w, "references", settings_refs(&s));
     tw_kvu(w, "readouts", s.readouts);
-    tw_kv(w, "generator_shape", shapes[s.gen_shape > 3 ? 0 : s.gen_shape]);
+    uint8_t arb = settings_arb(&s);
+    tw_kv(w, "generator_shape", arb & SETTINGS_ARB_ON ? "library" : shapes[s.gen_shape > 3 ? 0 : s.gen_shape]);
+    tw_kv(w, "generator_library_shape", genwave_names[arb & SETTINGS_ARB_WAVE]);
     tw_kvu(w, "generator_hz", (uint32_t)s.gen_freq_hz);
     tw_kvi(w, "generator_amplitude_mv", s.gen_amp_mv);
     tw_kvi(w, "generator_offset_mv", s.gen_offset_mv);
+    tw_kv(w, "generator_load", settings_more(&s) & SETTINGS_M_GEN_LOAD ? "50_ohm" : "high_z");
     tw_kvu(w, "generator_duty_pct", s.gen_duty);
     tw_kvu(w, "generator_symmetry_pct", s.gen_symmetry);
     tw_kvu(w, "meter_function", s.meter_func);
     tw_kvu(w, "meter_trend_span", s.trend_span);
+    tw_kvu(w, "meter_warning", !s.hv_off);
+    tw_kvu(w, "meter_warning_dc_v", s.hv_dc ? s.hv_dc : METER_HV_DC);
+    tw_kvu(w, "meter_warning_ac_v", s.hv_ac ? s.hv_ac : METER_HV_AC);
+    tw_kvu(w, "meter_warning_colour", s.hv_colour);
     tw_kv(w, "decode_protocol", protos[s.dec_proto > 3 ? 0 : s.dec_proto]);
     tw_kvu(w, "decode_source", s.dec_source);
     tw_kvu(w, "decode_baud", s.dec_baud);
@@ -160,6 +184,7 @@ void settings_text(struct tw *w) {
     tw_kv(w, "measure_span", s.disp & SETTINGS_D_SPAN_RECORD ? "record" : "screen");
     tw_kv(w, "grid", s.flags & SETTINGS_F_NO_GRID ? "off" : "on");
     tw_kv(w, "key_beep", s.flags & SETTINGS_F_BEEP ? "on" : "off");
+    tw_kv(w, "colours", settings_more(&s) & SETTINGS_M_CONTRAST ? "high_contrast" : "standard");
 }
 
 static void apply(const struct settings *s) {
@@ -216,6 +241,11 @@ static void apply(const struct settings *s) {
     bool grid = !(s->flags & SETTINGS_F_NO_GRID);
     if (grid != scope_ui_grid()) scope_ui_set_grid(grid);
     beep_set(s->flags & SETTINGS_F_BEEP);
+    scope_ui_set_single_save(settings_more(s) & SETTINGS_M_SINGLE_SAVE);
+    scope_ui_set_dec_table(settings_more(s) & SETTINGS_M_DEC_TABLE);
+    logs_app_set_interval((settings_more(s) & SETTINGS_M_LOGINT) >> SETTINGS_M_LOGINT_SHIFT);
+    bool contrast = settings_more(s) & SETTINGS_M_CONTRAST;
+    if (contrast != scheme_contrast()) sysmenu_set_scheme(contrast);  // an unchanged boot writes nothing new
 
     // The meter comes back in its last function, but never in a current one: that puts a shunt across the
     // leads, so DC V instead (AGENTS.md "never select a current path unasked"; owner).
@@ -225,17 +255,23 @@ static void apply(const struct settings *s) {
 
     // The generator's settings only; its output stays as it is (off at boot)
     gen_set_freq(s->gen_freq_hz);
+    gen_set_load(settings_more(s) & SETTINGS_M_GEN_LOAD ? 50 : 0);  // first: the limits of the two below
     gen_set_amplitude(s->gen_amp_mv);  // refused with a fallback record (1 Vpp only)
     gen_set_offset(s->gen_offset_mv);
     gen_set_duty(s->gen_duty);
     gen_set_symmetry(s->gen_symmetry);
-    gen_select_shape((enum gen_shape)s->gen_shape);
+    gen_set_arb((int)(settings_arb(s) & SETTINGS_ARB_WAVE));
+    gen_select_shape(settings_arb(s) & SETTINGS_ARB_ON ? GEN_ARB : (enum gen_shape)s->gen_shape);
 
     decode_set_proto((enum decode_proto)s->dec_proto);
     decode_set_source(s->dec_source);
     decode_set_baud(s->dec_baud);
     if (memcmp(&s->ilv, scope_ilv(), sizeof s->ilv)) scope_set_ilv(&s->ilv);
     meter_ui_set_trend_span(s->trend_span);
+    meter_ui_set_hv_on(!s->hv_off);
+    meter_ui_set_hv_volts(false, s->hv_dc ? s->hv_dc : METER_HV_DC);
+    meter_ui_set_hv_volts(true, s->hv_ac ? s->hv_ac : METER_HV_AC);
+    meter_ui_set_hv_colour(s->hv_colour);
 }
 
 // True when the save is over (written or failed); false when it waits on a running erase (ring only, never with WAIT)

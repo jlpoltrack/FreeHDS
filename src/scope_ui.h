@@ -9,14 +9,14 @@
 #include "selfcal.h"
 #include "ui/widgets.h"
 
-#define SCOPE_UI_MEAS_ITEMS 11  // measurement panel items (bits of the panel's selection; new ones appended)
+#define SCOPE_UI_MEAS_ITEMS 12  // measurement panel items (bits of the panel's selection; new ones appended)
 
 void scope_ui_init(const char *version);  // after lcd_init and scope_init: palette, frame, first draw
 void scope_ui_key(int key, uint32_t now);
 void scope_ui_hold(int key, uint32_t now);  // F1-F4 or Play held 1 s (main.c); the tap already acted
 void scope_ui_repeat(int key, unsigned n, uint32_t now);  // a held arrow: the nth repeat
 bool scope_ui_poll(uint32_t now);  // every main-loop pass; true when it sent a frame
-uint32_t scope_ui_flush_us(void);  // the last frame's lcd_flush time
+uint32_t scope_ui_flush_us(void);  // the last frame's time, painting and sending (frame_us)
 void scope_ui_redraw(void);          // full redraw on the next poll (after an overlay)
 uint32_t scope_ui_state(void);     // menu depth | editing << 7 | selected item id << 16; 0 when closed
 void scope_ui_toast(const char *text, uint32_t now);
@@ -42,6 +42,13 @@ void scope_ui_set_meas_both(bool on);
 bool scope_ui_span_record(void);    // Measure > Span: Record (the stopped record), else Screen
 void scope_ui_set_span_record(bool on);
 void scope_ui_set_grid(bool on);
+// Trigger > Save on Single: a screenshot once a Single capture has finished by itself and is on the screen
+bool scope_ui_dec_table(void);  // Decode > View: Table (the arrows scroll it) or Strip
+void scope_ui_set_dec_table(bool on);
+bool scope_ui_single_save(void);
+void scope_ui_set_single_save(bool on);
+bool scope_ui_single_save_due(uint32_t now, uint32_t *since);  // a save is waiting (since: when it became due)
+void scope_ui_single_save_clear(void);                          // started, or given up
 uint16_t scope_ui_palette_cd(void);  // the RGB565 in palette entry CD now (screenshots colour the grid with it)
 
 #endif

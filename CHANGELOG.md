@@ -1,9 +1,111 @@
 # Changelog
 
-Versions are the main image's (`*IDN?`'s last field, System > About). The loader has its own number (`loader V<n>`).
+Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from 0.15.0 (headings `## X.Y.Z (date)`, tags
+`vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
-## Unreleased
+## 0.15.0 (2026-12-04)
+
+**Update the scope first, then the bridge**: the new bridge sends the scope its clock sync, which an older scope refuses.
+
+- Date and time: there is no clock crystal, so host tools set it when they connect (Tools-Bench `hds25s.py` and its
+  tools, `oscupdate.py`, the web panel) and the BLE bridge, whose clock runs on while the scope is off, gives it back a few
+  seconds after the scope starts; the newer setting wins either way. Shown in About (ticking) and `INFO.TXT`, not on the screens
+  (owner); the drive's files carry it as their date (2026-11-30 while none is set), and a meter log's CSV header its start
+  (`Time (s) from 2026-12-03 21:14:05`). `SYST:DATE`, `SYST:TIME`, `SYST:TZON` (SCPI-99) and `SYST:CLOC:SYNC?`; `SYST:CAP?`
+  lists `CLOCK`. The bridge's one command of its own (it stays transparent otherwise).
+- Meter screen redesigned (owner, with two review opinions): the function row and the bar graph are gone (U15 converts
+  about twice a second, so the bar was no faster than the digits); the range follows `AUTO` in the status bar, which turns
+  red in current mode; `HOLD`, `AUTO HOLD` and `REL` with its reference sit in a row right above the reading; the digits
+  span the width at one height for every reading (about 110 px, the widest reading's, right-aligned), 0.8 as wide as
+  tall, a 5-digit reading's leading 1 a narrow half digit as on a 19999-count LCD, and 0.7 for a reading too wide for
+  that (`-0.1234`; owner); Min, Avg
+  and Max in the medium font and the reading's unit and decimals, with that unit at 2x at the right, centred between the digits and the soft keys (in the trend view the unit
+  stays beside the smaller digits); the count is left out.
+- Measure > Amplitude (`Amp`, top minus base: the FPGA's, or the record's with Span Record; `MEAS:SHOW VAMP`).
+  Switched on, it is the panel's twelfth bit. With Span Record, a record of under 4 counts' swing shows its pk-pk.
+- Meter voltage warning (OpenOSC #327): a yellow triangle with a bolt at the right of the state row from 48 V DC or 30 V AC
+  (owner; OpenOSC 60 V DC), or on OL in V or mV; it clears below 95 %, and shows while held or relative. Settings >
+  Meter: Voltage warning, Warn at DC, Warn at AC (10-250 V), Warning colour; `SYST:DMM:CONT WARNING|WARNDC|WARNAC|
+  WARNCOLOR` (`<menu>:CONT` now has number rows); kept. As OpenOSC's: the sign is the warning, the reading keeps its
+  colour by default; the 95 % hold-on only within one function, and a raised threshold applies at the next reading.
+  Frames the meter leaves out (switching, settling, U15's first after a range change) keep the state.
+- Settings records may be 256 bytes (128 before; this build writes 136). An older build skips the longer record: after a
+  downgrade it loads the last short record still in the flash, or its defaults; back on this build, the settings
+  saved meanwhile win over the longer records from before.
+- Generator Load, High-Z or 50 Ω (a row on the generator screen, whose preview is 16 px shorter for it; Settings >
+  Generator; `OUTP:LOAD 50|INF`; kept): amplitude and offset are set and shown at the load, as stock's; at 50 Ω the
+  open-circuit output is twice the figures and the limits halve; `50Ω` in the status bar. Self calibration's image
+  step runs at High-Z and puts the load back.
+- Generator shape library: Shape **Arb** plays one of stock's 14 extra shapes, picked on a new Wave row (StairUp/Dn/UD,
+  ExpRise/Fall, Log, Sinc, Gauss, Lorentz, HSine, AmpALT, AttALT, BesselJ, BesselY), computed by the scope in float
+  (`genwave.c`: our formulas and maths, not stock's tables), up to 1 MHz; each fills the amplitude end to end.
+  `SOUR:FUNC ARB` (was -241) and `SOUR:ARB:WAVE`; Settings > Generator > Wave; kept.
+- Meter: the big view's unit sits midway between the digits and the soft keys (owner).
+- Scale (F1): a held arrow steps V/div or time/div once per 500 ms, not every 80 ms (OpenOSC #280); a press always steps.
+- `SYST:SET? "scope.keys.keep_offset"` and `"generator.reference_output"` read `true` (OpenOSC's paths: Auto Setup
+  never moves a position here, and the probe terminal is always on).
+- Meter: Min, Avg and Max at the same places in both views.
+- BLE bridge clock while the scope is off: the 17.5 MHz RC / 256 as its slow clock instead of the 136 kHz RC, which
+  gained 1.55 % overnight (about 5 µA more in deep sleep), and a learned rate correction taken off each deep sleep,
+  updated whenever a host sets the time after 2 h or more of sleep (`bridge/main/clockrate.h`; docs/bridge-ota.md).
+- Meter statistics restart after a range chosen by hand (key, `:DMM:RANGE`); an autorange step keeps them (owner).
+- Title bar: `BLE` in blue on every screen while a Bluetooth host has sent a command in the last 10 s (the bridge's clock
+  sync aside: the scope can't see a connection itself); the meter's `LINK` is gone, its fault states (`STARTING`,
+  `STALLED`, `NO LINK`) stay (owner).
+- A pending waveform record is dropped when the scope screen is left or another capture ends before it is read (it shares
+  the buffer with the meter's trend, and must match its picture); a meter log's time no longer wraps after 49.7 days.
+
+- Meter logs: Settings > Meter > Log On records the reading every Log interval (1 s to 10 min, OpenOSC's; kept over
+  power-off) until Off, leaving the meter or full (about 400,000 readings); `REC` while it runs, auto off waits. The last
+  20 logs are kept, sharing the space (a new one takes room from the oldest), each `METERnnn.CSV` on the USB drive (time,
+  value, unit, function); `SYST:DMM:CONT LOGSTART`, `LOGINTERVAL`. A log started before this build's start-time format is
+  not found (unreleased).
+- Meter keys: holding F1 or F2 for 1 s selects DC or AC current, and in current returns to DC or AC V (was HOR twice;
+  their taps now act when let go); F3 and F4 also leave current; HOR and CH1/2 do nothing on the meter now. Down shows
+  the trend and Up hides it (was CH1/2), Left and Right set its span (was Up/Down); the key hint line is gone, and the
+  big view's digits grow into its place (122 px, were 96).
+- Flash: only the hot code and the constants must sit in the zero-wait flash now; the rarely run (cold) files follow
+  them and may run past it (owner). The hot code and constants have 30 KB of the zero-wait flash left (the cold code,
+  26 KB, still fits in it too, after them).
+- A screenshot Save while the scope is stopped also stores the whole record of each channel shown as `WAVnnnn.CSV`
+  beside `SHOTnnnn.PNG` (time from the trigger, volts at the probe tip, 8,000 points).
+- The USB drive is FAT16 with 8 KB clusters now (about 330 MB, nearly all the logs' reserved regions; nothing is stored for
+  it); it was FAT12. The logs use `0x200000`-`0x6FFFFF` of the data flash, clusters stock's FAT marks free (owner).
+- One reply reader for USB and BLE (`reply_rd.c`, host-tested); no change in what either link sends.
+- Decode > View: Table, the decoded frames as a table over the grid (number, time from the trigger, value, the UART
+  character; errors red), scrolled with the arrows, kept over power-off; `SYST:SET "scope.decoder.view"`.
+- Meter: a Trig/Δ tap now toggles auto hold and a 1 s hold toggles relative mode (swapped, owner).
+- Settings > System > Colours: Standard or High contrast (black background, white text, saturated accents; the traces
+  and grid keep their colours), on every screen and in screenshots, kept over power-off;
+  `SYST:SET "scope.appearance.scheme"` (OpenOSC's path).
+- Trigger > Save on Single (`:SAVe:SHOT:SINGle ON|OFF`, kept over power-off): a Single capture that completes saves a
+  screenshot by itself, 0.7 s later, once the captured trace is on the screen: arm it and leave the scope.
+- Meter: a current function chosen by its key stays across a visit to another screen; coming back to the meter returns
+  to it (was DC V). The leads are still switched to volts while another screen shows, and boot never starts in current.
+- The screen is drawn in bands of 48 rows and sent band by band (`frame.c`), instead of kept whole in RAM and sent by
+  DMA: 30.7 KB of static RAM freed (about 31 KB free now, was 0.6 KB). Same pixels as 0.14 (every preview screen and
+  the emulated FPGA writes compared, and checked on the scope); a frame now holds the main loop for its painting and the
+  3.2 ms send (a scope frame 6.0 ms), with the bridge's receive ring serviced between bands: a reply that lands mid-frame
+  waits up to about 3 ms on the scope screen and 10 ms on the generator's. `tools/respcheck.py` measures this.
+- Loader V16: the same screen, sent by the CPU as before; the DMA self-test it no longer needed is gone (it shares
+  `lcd.c` and `gfx.c` with the main image).
+- Scope screen (Fable reviews, 2026-12-04): the measurements and the cursor readout are strips along the grid's bottom
+  instead of boxes over the signal (even columns, as few rows as fit); one state pill (`AUTO`/`TRIG` green, `WAIT`
+  orange, `STOP` red) instead of RUN/STOP and a word; cursor tags `T1`/`T2`, `V1`/`V2`; with the cursors on F4 reads `Cur T1+2` (`Analyze` left no room
+  for it), and a test checks that every soft-key value fits.
+- Scope soft keys as the footer (owner, 2026-12-04): their values alone, F1 the timebase, F2 the trigger point as a
+  time, F3 the edge and level; the channel readouts move to the top bar (the timebase, trigger and sample rate leave
+  it); the grid's last 15 rows are no longer covered; `CAL` at the grid's top left.
+- Play/Pause key light patterns (owner, 2026-12-04; red, green while PB9 is low): scope green running, a flash per
+  trigger in Normal, a slow blink while Single is armed; meter green while readings arrive, a double blip while held, 8 Hz
+  red/green during the voltage warning; generator green with the output on; three flashes every 10 s on low battery
+  (`src/led.c`, `tests/test_led.c`).
+- Meter voltage warning: the digits turn red by default (owner, 2026-12-04; was OpenOSC's unchanged colour, now the
+  choice White).
+- Generator screen: the preview scales to the signal (+-20 mV ... +-5 V, 1-2-5), its levels and period in rows of their
+  own; the frequency to the hertz (`1.234567MHz`); at 50 Ω the open-circuit amplitude under the preview; the Ampl key
+  in Vpp.
 
 ## 0.14 (2026-12-03)
 
@@ -13,7 +115,7 @@ link runs at 1.5 Mbaud now, and a scope and bridge of different rates don't talk
 - Web panel over Bluetooth: while a reply is overdue it sends an empty line each second, which keeps the bridge awake (Auto
   Setup's reply was lost); the scope view is labelled a Bluetooth preview.
 - The BLE bridge link runs at 1.5 Mbaud (was 460800; loader V13): a screen-view read over Bluetooth 39-64 ms (was 85-93),
-  a two-channel record 0.4 s (was 1 s). Update the scope first (over USB), then the bridge. The bridge's flow control
+  a two-channel record 0.4 s (was 1 s). Update the scope first (USB or BLE), then the bridge. The bridge's flow control
   keeps 6 KB of headroom and resends an XOFF that wasn't heard after 20 ms.
 - Loader V15 queues a whole update window (32 lines, was 3): BLE updates at 1.5 Mbaud resend nothing (13.8 s);
   `oscupdate.py --ble` prints the loader's UART counters and errors at the end.

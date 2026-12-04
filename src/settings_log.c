@@ -113,14 +113,22 @@ static __attribute__((noinline)) void scan(const struct slog_flash *f, struct sc
         return;
     }
     uint32_t first[SLOG_UNITS_MAX];
+    uint16_t first_len[SLOG_UNITS_MAX];
     bool has[SLOG_UNITS_MAX];
     for (uint32_t u = 0; u < n; u++) {
         uint8_t h[SLOG_HEADER];
         rd(f, u, 0, h, sizeof h);
-        has[u] = rd32(h) == SLOG_MAGIC && (h[10] | h[11] << 8) <= (int)SLOG_MAX;
+        first_len[u] = (uint16_t)(h[10] | h[11] << 8);
+        has[u] = rd32(h) == SLOG_MAGIC && first_len[u] <= SLOG_MAX;
         first[u] = rd32(h + 4);
         if (has[u]) note_seq(s, first[u]);
     }
+    // When both units' first records are intact (their order is sure), the newest unit's newest record wins: builds
+    // with SLOG_MAX 128 number past only the short records, so after a downgrade the older unit can hold higher
+    // numbers written before it (the same result otherwise)
+    int keep = -1;
+    uint32_t keep_off = 0, keep_seq = 0;
+    bool ordered = true;
     for (int pick = 0; pick < 2; pick++) {
         int top = -1;
         for (uint32_t u = 0; u < n; u++) {
@@ -129,7 +137,11 @@ static __attribute__((noinline)) void scan(const struct slog_flash *f, struct sc
         if (top < 0) break;
         has[top] = false;
         walk(f, (uint32_t)top, s);
+        uint32_t size0 = rec_size(first_len[top]);
+        ordered = ordered && size0 <= f->page && record_ok(f, (uint32_t)top, 0, size0);
+        if (pick == 0 && s->best >= 0) keep = s->best, keep_off = s->best_off, keep_seq = s->best_seq;
     }
+    if (keep >= 0 && ordered) s->best = keep, s->best_off = keep_off, s->best_seq = keep_seq;
 }
 
 struct newest {

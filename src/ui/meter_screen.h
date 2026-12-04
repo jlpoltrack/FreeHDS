@@ -1,5 +1,5 @@
-// Image 2's multimeter screen, drawn from a view the application fills: status bar, function row (the red band
-// in current mode), big reading, bar graph, min/max/avg line, trend graph, one-line soft keys. Hardware-free.
+// The multimeter screen, drawn from a view the application fills: status bar (red in current mode), state row, the
+// digits with a unit column, Min/Avg/Max, the trend when shown, one-line soft keys. Hardware-free.
 #ifndef UI_METER_SCREEN_H
 #define UI_METER_SCREEN_H
 
@@ -13,19 +13,19 @@ enum { UI_LINK_STARTING, UI_LINK_OK, UI_LINK_STALLED, UI_LINK_DOWN };  // meter.
 // Plain data; pointers only to static strings, so views compare by their bytes (gfx_view_hash; clear it before filling)
 typedef struct {
     char func[8];          // status-bar tag: "DC V", "AC mA", "OHM"...
-    const char *title;     // function row: "DC volts"
-    const char *group[3];  // the soft key's functions in its cycle order ("Resistance", "Continuity", "Diode"),
-    int8_t group_n, group_sel;  // shown in the function row instead of the title when group_n > 1
     bool big;              // no trend graph, the reading larger
-    bool current;          // a current path is selected: red band, reading in red
-    const char *jack;      // in current: the jack to use ("A jack"), under the title in the band; NULL for none
-    bool armed;            // HOR pressed once: the next HOR selects current
+    bool current;          // a current path is selected: red status bar, reading in red
+    const char *jack;      // in current: the jack to use ("A jack") in the state row; NULL for none
     bool have_frame;       // range and autorange below are known
     bool autorange;
     bool ranged;           // the function has ranges to choose: AUTO or MANUAL is shown
     char range[12];        // "20V", "2k" UI_OHM; "" in diode and continuity
     bool hold, rel, usb;
+    bool ble;  // a BLE host sent a command lately (blue)
+    bool rec;              // the meter log runs
     bool autohold, held;   // auto hold is on (waiting for a steady reading); and a reading is held
+    bool hv;               // the voltage warning (meterfmt_hazard): the high-voltage mark
+    uint8_t hv_colour;     // the digits' and unit's colour while it shows; 0 unchanged (White)
     uint8_t link;          // UI_LINK_*
     int battery;           // percent, < 0 unknown
     bool battery_low;      // below the warning threshold: the icon in red
@@ -37,8 +37,7 @@ typedef struct {
     char rel_ref[16];      // reference while REL is on, e.g. "1.234 V"
     const char *note;      // a note under the reading: "SETTLING", "FAILED", "MISMATCH" (only with -DMETER_NOTES); NULL for none
     uint8_t note_colour;
-    int16_t bar;           // permille of the range, < 0: no bar (no range known)
-    char min[16], max[16], avg[16];
+    char min[16], max[16], avg[16];  // in the reading's unit and decimals, the unit left out
     uint32_t n, frames, bad;  // frame counts: shown in the debug line only
     ui_trend_t trend;      // recent readings (trend.n == 0: none yet)
     uint32_t trend_seq;    // changes with the trend's contents, so the view hash sees them

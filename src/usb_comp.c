@@ -7,6 +7,7 @@
 #include "board.h"
 #include "hw.h"
 #include "msc.h"
+#include "reply_rd.h"
 #include "scpi.h"
 #include "scpi_chan.h"
 #include "uart_scpi.h"
@@ -87,14 +88,11 @@ static bool started, attached;
 static uint32_t attach_at;
 
 static scpi_out_t out;  // its buffer is the one the USART0 link and the drive share (a reply, a sector: one at a time)
-static const uint8_t newline = '\n';
-static const uint8_t *seg_p[3];
-static size_t seg_n[3], seg_i, seg_off;
+static struct reply_rd rd;  // the reply being sent; its producer (out.more) while a binary part streams
 static volatile bool tx_busy;
 static bool tx_last_full;
 static struct hwchan *tx_ch;
 static uint32_t tx_t;
-static size_t (*stream)(const uint8_t *rest, size_t rest_n, const uint8_t **next);  // out.more of the reply
 static volatile bool need_more;  // the IRQ paused the reply: stream_refill() gets the next piece
 
 static bool msc_out_armed, msc_in_active, msc_in_stalled, msc_out_stalled;
@@ -171,27 +169,12 @@ const char *usb_serial(void) {
 // --- bulk IN of the SCPI links (replies) ------------------------------------------------------------------------
 
 static void tx_load(void) {  // IRQ context, or main with interrupts off
-    if (stream && seg_i <= 1) {  // a short packet would end the host's read: wait for more data instead
-        size_t left = seg_i == 0 ? seg_n[0] - seg_off + seg_n[1] : seg_n[1] - seg_off;
-        if (left < MPS) {
-            need_more = true;
-            return;
-        }
+    if (reply_rd_low(&rd, MPS)) {  // a short packet would end the host's read: wait for more data instead
+        need_more = true;
+        return;
     }
     uint8_t pkt[MPS];
-    size_t n = 0;
-    while (n < MPS && seg_i < 3) {
-        size_t avail = seg_n[seg_i] - seg_off;
-        if (avail == 0) {
-            seg_i++;
-            seg_off = 0;
-            continue;
-        }
-        size_t take = avail < MPS - n ? avail : MPS - n;
-        memcpy(pkt + n, seg_p[seg_i] + seg_off, take);
-        n += take;
-        seg_off += take;
-    }
+    size_t n = reply_rd_take(&rd, pkt, MPS);
     if (n == 0 && !tx_last_full) {  // done; a reply ending on a full packet got its zero-length one
         tx_busy = false;
         return;
@@ -207,15 +190,8 @@ static void tx_start(struct hwchan *h) {
     uint32_t m = irq_lock();
     if (configured) {
         tx_ch = h;
-        seg_p[0] = (const uint8_t *)out.buf;
-        seg_n[0] = out.len;
-        seg_p[1] = out.ext;
-        seg_n[1] = out.ext ? out.ext_len : 0;
-        seg_p[2] = &newline;
-        seg_n[2] = out.tail_nl ? 1 : 0;
-        seg_i = seg_off = 0;
+        reply_rd_start(&rd, &out);
         tx_last_full = false;
-        stream = out.more;
         need_more = false;
         tx_busy = true;
         tx_t = board_millis();
@@ -224,22 +200,15 @@ static void tx_start(struct hwchan *h) {
     irq_unlock(m);
 }
 
-// Main context. stream(rest, rest_n, &next) moves the unsent rest of ext (under one packet) to the start of
-// its buffer, appends the next piece and returns the total length; returning rest_n means the reply is done.
+// Main context: the producer moves the unsent rest of the binary part (under one packet) to its buffer's start and adds
+// the next piece, with interrupts on; the reader takes it with them off.
 static void stream_refill(void) {
     need_more = false;
-    size_t off = seg_i == 1 ? seg_off : 0, rest_n = seg_n[1] - off;
-    const uint8_t *next = seg_p[1];
-    size_t n = stream(rest_n ? seg_p[1] + off : NULL, rest_n, &next);
+    const uint8_t *next;
+    size_t n = reply_rd_fetch(&rd, &next);
     uint32_t m = irq_lock();
     if (tx_busy) {  // else a reset dropped the reply meanwhile: usb_poll tells the producer
-        if (n == rest_n) {
-            stream = NULL;
-        } else {
-            seg_p[1] = next;
-            seg_n[1] = n;
-            if (seg_i == 1) seg_off = 0;
-        }
+        reply_rd_apply(&rd, n, next);
         tx_load();
     }
     irq_unlock(m);
@@ -733,9 +702,8 @@ void usb_poll(void) {
     }
     if (need_flush) flush();
     uint32_t now = board_millis();
-    if (stream && !tx_busy) {  // a reset or halt dropped a streamed reply before its end
-        stream(NULL, 0, NULL);
-        stream = NULL;
+    if (rd.more && !tx_busy) {  // a reset or halt dropped a streamed reply before its end
+        reply_rd_drop(&rd);
         need_more = false;
     }
     if (tx_busy && tx_ch == &cdc && now - tx_t > CDC_TX_STUCK_MS) {  // nobody reads the serial port: the reply is dropped
@@ -745,7 +713,7 @@ void usb_poll(void) {
         ep_tx_stat(USBD_EP_CDC, ST_NAK);
         irq_unlock(m);
     }
-    if (need_more && stream) stream_refill();
+    if (need_more && rd.more) stream_refill();
     if (!configured) return;
     usbfs_poll(now, msc_last_activity(), msc_busy());
     msc_poll(now, !tx_busy);  // a command block waits while a reply holds the shared buffer

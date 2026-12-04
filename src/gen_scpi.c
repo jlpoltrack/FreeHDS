@@ -5,28 +5,53 @@
 #include <stdint.h>
 
 #include "gen.h"
+#include "genwave.h"
 #include "oscfmt.h"
 #include "scpi.h"
 
 #define ERR_RANGE -222
 #define ERR_HARDWARE -241
 
-// OpenOSC's shape words where we have the shape; PULSe is ours (its duty: SOURce:PULSe:DCYCle)
+// OpenOSC's shape words where we have the shape; PULSe is ours (its duty: SOURce:PULSe:DCYCle). ARBitrary plays the
+// library shape SOURce:ARBitrary:WAVE picks (OpenOSC's own data, SOURce:ARBitrary:DATA, is not built)
 static const char *const shape_names[] = {"SINusoid", "SQUare", "RAMP", "PULSe", "TRIangle", "HALF", "POSitive", "ARBitrary", NULL};
-static const char *const shape_replies[] = {"SIN", "SQU", "RAMP", "PULS"};
+enum { SHAPE_ARB_WORD = 7 };
+static const char *const shape_replies[] = {"SIN", "SQU", "RAMP", "PULS", "ARB"};
+_Static_assert(sizeof shape_replies / sizeof shape_replies[0] == GEN_ARB + 1, "a reply per shape");
+
+// The library's words: genwave_names in capitals (genwave.h's order)
+static const char *const wave_words[] = {"STAIRUP", "STAIRDN", "STAIRUD", "EXPRISE", "EXPFALL", "LOG", "SINC", "GAUSS",
+                                         "LORENTZ", "HSINE", "AMPALT", "ATTALT", "BESSELJ", "BESSELY", NULL};
+_Static_assert(sizeof wave_words / sizeof wave_words[0] == GENWAVE_COUNT + 1, "a word per library shape");
 
 // A shape leaves the output as it is (OpenOSC; stock's :FUNCtion turned it on)
 static int s_shape(const scpi_req_t *req) {
     if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
     int c = scpi_param_choice(req->params, shape_names);
     if (c < 0) return SCPI_ERR_ILLEGAL_VALUE;
-    if (c > GEN_PULSE) return ERR_HARDWARE;  // OpenOSC's shapes we have not built
+    if (c == SHAPE_ARB_WORD) c = GEN_ARB;
+    else if (c > GEN_PULSE) return ERR_HARDWARE;  // OpenOSC's shapes we have not built
     return gen_select_shape((enum gen_shape)c) ? SCPI_OK : ERR_RANGE;
 }
 
 static int q_shape(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
-    scpi_out_str(out, shape_replies[gen_shape_now() & 3]);
+    enum gen_shape s = gen_shape_now();
+    scpi_out_str(out, shape_replies[s <= GEN_ARB ? s : 0]);
+    return SCPI_OK;
+}
+
+static int s_wave(const scpi_req_t *req) {
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    int c = scpi_param_choice(req->params, wave_words);
+    if (c < 0) return SCPI_ERR_ILLEGAL_VALUE;
+    return gen_set_arb(c) ? SCPI_OK : ERR_RANGE;
+}
+
+static int q_wave(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    int w = gen_arb();
+    scpi_out_str(out, wave_words[w >= 0 && w < GENWAVE_COUNT ? w : 0]);
     return SCPI_OK;
 }
 
@@ -43,7 +68,7 @@ static int s_value(const scpi_req_t *req) {
     return ok ? SCPI_OK : ERR_RANGE;
 }
 
-// Hz; Vpp and volts at a High-Z load
+// Hz; Vpp and volts at the load (OUTP:LOAD)
 static int q_value(const scpi_req_t *req, scpi_out_t *out) {
     int what = (int)(intptr_t)req->ctx;
     scpi_out_sci(out, what == G_FREQ ? gen_freq() : (what == G_AMP ? gen_amplitude_mv() : gen_offset_mv()) * 1e-3, 6);
@@ -105,6 +130,25 @@ static int q_output(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// OUTPut:LOAD 50|INFinity (ours, the usual SCPI form; OpenOSC has none): the load amplitude and offset are at.
+// Another number is -222; with a fallback record -241.
+static int s_load(const scpi_req_t *req) {
+    static const char *const words[] = {"INFinity", NULL};
+    long ohm;
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    if (scpi_param_choice(req->params, words) == 0) ohm = 0;
+    else if (!scpi_param_long(req->params, &ohm)) return SCPI_ERR_DATA_TYPE;
+    else if (ohm != 50) return ERR_RANGE;
+    return gen_set_load((unsigned)ohm) ? SCPI_OK : ERR_HARDWARE;
+}
+
+static int q_load(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    if (gen_load_ohm()) scpi_out_int(out, (long)gen_load_ohm());
+    else scpi_out_str(out, "INF");
+    return SCPI_OK;
+}
+
 // The output is always off at power-up here: OFF is the one choice (RESTore -241)
 static int s_startup(const scpi_req_t *req) {
     static const char *const words[] = {"OFF", "RESTore", NULL};
@@ -135,6 +179,7 @@ static int q_zt703s(const scpi_req_t *req, scpi_out_t *out) {
 
 static const scpi_cmd_t cmds[] = {
     {":SOURce:FUNCtion", s_shape, q_shape, NULL},
+    {":SOURce:ARBitrary:WAVE", s_wave, q_wave, NULL},
     {":SOURce:FREQuency", s_value, q_value, (void *)(intptr_t)G_FREQ},
     {":SOURce:VOLTage", s_value, q_value, (void *)(intptr_t)G_AMP},
     {":SOURce:VOLTage:OFFSet", s_value, q_value, (void *)(intptr_t)G_OFFSET},
@@ -143,6 +188,7 @@ static const scpi_cmd_t cmds[] = {
     {":SOURce:UART", s_uart, NULL, NULL},
     {":OUTPut", s_output, q_output, NULL},
     {":OUTPut:STARtup", s_startup, q_startup, NULL},
+    {":OUTPut:LOAD", s_load, q_load, NULL},
     {":SOURce:LEVel:PROFile", s_zt703s, q_zt703s, NULL},
     {":SOURce:LEVel:LOW", s_zt703s, q_zt703s, NULL},
     {":SOURce:LEVel:HIGH", s_zt703s, q_zt703s, NULL},

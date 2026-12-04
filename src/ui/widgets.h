@@ -15,7 +15,7 @@
 #define UI_GRID_Y 19
 #define UI_GRID_W 302
 #define UI_GRID_H 202
-#define UI_FOOT_Y 221                   // rows 221-239: scope readouts or one-line keys
+#define UI_FOOT_Y 221                   // rows 221-239: one-line keys (the scope's)
 #define UI_FOOT_H 19
 #define UI_KEYS_H 30                    // card keys (menus, meter): over the grid's lowest rows
 #define UI_KEYS_Y (GFX_H - UI_KEYS_H)
@@ -23,7 +23,7 @@
 #define UI_KEY_W ((GFX_W - 4 - 3 * UI_KEY_GAP) / 4)  // 76, as OpenOSC's cards
 
 typedef struct {
-    const char *title;  // NULL or "": an empty card
+    const char *title;  // NULL or "": an empty card, or with a value the value alone (one-line keys)
     const char *value;  // second line on cards, after the title on one-line keys; may be NULL
     uint8_t colour;     // value colour, 0 for UI_TEXT
     bool live;          // the key does something now; inert keys are drawn muted
@@ -31,10 +31,11 @@ typedef struct {
 
 // Four keys for F1-F4 at row Y, H high: cards (title over value) when H >= 26, else one line each
 void ui_softkeys(const ui_key_t keys[4], int y, int h, int selected);
+int ui_softkey_value_w(const char *title);  // a one-line key's room for its value (font_medium) after TITLE (or none)
 
 typedef struct {
     bool running;
-    const char *state;       // "AUTO", "TRIG", "WAIT", "STOP"...
+    const char *state;       // the pill's word: "AUTO", "TRIG", "WAIT", "STOP"; NULL: RUN or STOP
     const char *mode;        // "SCOPE", "METER", "GEN"; NULL to leave out
     const char *timebase;    // e.g. "1.00ms"; NULL to leave out
     uint8_t trig_ch;         // 1 or 2; 0: no trigger shown
@@ -45,6 +46,7 @@ typedef struct {
     bool battery_low;        // red icon
     bool battery_charging;   // a bolt over the icon
     bool usb, gen;
+    bool ble;                // a BLE host sent a command lately
 } ui_status_t;
 
 void ui_status_bar(const ui_status_t *s);
@@ -53,6 +55,8 @@ void ui_battery(int x, int y, int percent, bool low, bool charging);
 
 // Rounded tag with text; returns the x after it
 int ui_tag(int x, int y, int h, const char *text, const gfx_font_t *f, uint8_t bg, uint8_t fg);
+// The high-voltage mark: a yellow warning triangle with a black lightning bolt, H tall, X, Y its top left; the x after it
+int ui_hv_mark(int x, int y, int h);
 uint8_t ui_channel_colour(int ch);
 
 // Scope footer cell: channel tag, V/div, coupling, probe; muted when off
@@ -72,10 +76,9 @@ typedef struct {
 int ui_meas_panel(int x, int y, int w, const char *title, const ui_meas_t *items, int n);
 void ui_panel(int x, int y, int w, int h);  // surface with a frame
 
-// Meter: seven-segment reading right-aligned in x..x+w, unit after it; returns the reading's height.
-// big: up to 3/2 size, as large as fits w (the view without the trend).
-int ui_meter_reading(int x, int y, int w, const char *value, const char *unit, uint8_t colour, bool big);
-void ui_bar(int x, int y, int w, int h, int permille, uint8_t colour);  // bar graph with ticks
+// The meter's seven-segment digits right-aligned in the box x, y, w, h and centred in its height, at one height for
+// every reading (the widest's that fits), 0.8 wide or 0.7 when needed, a leading 1 a half digit; returns their height
+int ui_meter_digits(int x, int y, int w, int h, const char *value, uint8_t colour);
 
 // Trend of the N newest columns of a ring (CAP slots, oldest at FIRST) in a graph of SLOTS columns, newest at the
 // right. A column is its lowest and highest value (a bar when they differ; NaN a gap, +inf OL in both); autoscaled to

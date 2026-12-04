@@ -1,6 +1,8 @@
 // Layout of the SPI0 data flash (GigaDevice GD25Q64E, 8 MB, 4 KB sectors; docs/internals.md "Settings storage").
-// 0x000000-0x6FFFFF is stock's FAT volume: never touched. Our raw region is the last 1 MB: superblock, settings ring, one
-// test sector, the screenshot slots and the reference waveforms; its last 80 KB stay erased.
+// Stock's FAT volume nominally spans the chip but holds 8 KB below 0x48000; its free clusters up to 0x16EFFF still hold
+// old bytes. Below 0x100000 is never touched (AGENTS.md); the logs fill 0x200000-0x6FFFFF, in clusters stock's FAT
+// marks free and that were blank. Our raw region is the last 1 MB: superblock, settings ring, one test sector, the
+// screenshot slots and the reference waveforms; its last 80 KB stay erased.
 #ifndef DFLASH_LAYOUT_H
 #define DFLASH_LAYOUT_H
 
@@ -27,6 +29,18 @@
 #define DF_REF_BASE DF_SHOT_END
 #define DF_REF_SLOTS 4U
 #define DF_REF_END (DF_REF_BASE + 2U * DF_REF_SLOTS * DF_SECTOR)  // 0x7EC000
+
+// The meter logs (src/mlog.c): a ring of sectors shared by up to 20 logs, each sector tagged first
+#define DF_MLOG_BASE 0x200000U
+#define DF_MLOG_SECTORS 1175U
+#define DF_MLOG_END (DF_MLOG_BASE + DF_MLOG_SECTORS * DF_SECTOR)  // 0x697000
+
+// Waveform records saved with the screenshots (src/waves.c): 21 slots of 5 sectors, the 21st the one recycled
+#define DF_WAVE_BASE 0x697000U
+#define DF_WAVE_SLOT_SECTORS 5U
+#define DF_WAVE_SLOT_BYTES (DF_WAVE_SLOT_SECTORS * DF_SECTOR)
+#define DF_WAVE_SLOTS 21U
+#define DF_WAVE_END (DF_WAVE_BASE + DF_WAVE_SLOTS * DF_WAVE_SLOT_BYTES)  // 0x700000: our raw region follows
 
 #define DF_JEDEC_ID 0xC84017U      // GigaDevice, SPI NOR, 8 MB: the gate for every use
 

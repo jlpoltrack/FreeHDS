@@ -25,6 +25,7 @@ struct shot_info {
     uint32_t ms;   // uptime at the key press
     char screen[SHOT_NAME_LEN + 1];
     uint32_t bytes;  // the PNG's length
+    uint32_t when;   // local seconds at the key press (clock.h); 0: no time was set
 };
 
 // After df_open: HW reads the screen back, BUF is the record buffer (SCRPNG_BUF_USED bytes of it are used during a save, which
@@ -36,6 +37,8 @@ void shots_init(const struct scrpng_hw *hw, uint8_t *buf, const uint16_t *pal13,
 // then until shots_busy() is false nothing may be drawn and no command taken: the read-back and the buffer are in use.
 bool shots_request(const char *screen, uint32_t now_ms);
 bool shots_busy(void);    // a save holds the screen: no redraw, no command
+void shots_request_id(uint32_t *seq, uint32_t *ms);  // the last request's number and time (shot_info's)
+bool shots_has(uint32_t seq);  // a readable shot has this number
 bool shots_active(void);  // any flash work (save, erase ahead, clear): settings writes wait
 void shots_poll(uint32_t now_ms);  // every main-loop pass: one small step
 void shots_abort(void);   // power-off: a save in progress is dropped (its slot stays invalid)

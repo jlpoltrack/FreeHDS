@@ -102,7 +102,13 @@ async function handshake(probe: boolean) {
   const hds = isOpenHds(idn);
   link.unanswered = new Set(hds ? OPENHDS_UNANSWERED : []);
   link.b64 = hds;
-  openHdsCaps(hds ? await link.q('SYST:CAP?').catch(() => '') : null);
+  const cap = hds ? await link.q('SYST:CAP?').catch(() => '') : '';
+  openHdsCaps(hds ? cap : null);
+  // OpenHDS 0.15+: its clock from this computer's (UTC, offset east in minutes, now as the setting's stamp)
+  if (/DATA=[^,]*\bCLOCK\b/.test(cap)) {
+    const utc = Math.floor(Date.now() / 1000), tz = -new Date().getTimezoneOffset();
+    await link.q(`SYST:CLOC:SYNC? ${utc},${tz},${utc}`).catch(() => '');
+  }
   useBoard(hds ? 'HDS25S' : null);
   // par: read again before a switch that needs it (SYST:PAR?), never at connect.
   set({ ...identity(idn), via: link.kind, par: hds, ...(hds ? { model: 'HDS25S' as const } : {}) });

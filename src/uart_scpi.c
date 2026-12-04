@@ -4,6 +4,7 @@
 
 #include "line_rx.h"
 #include "log.h"
+#include "reply_rd.h"
 #include "scpi.h"
 #include "scrpng.h"
 #include "uart_baud.h"
@@ -26,13 +27,7 @@ static volatile uint32_t head, tail;
 // IDLE; TEXT: the segments below, as text; LOG_BODY: the log's lines, then its trailer as TEXT; B64: "B64 ", then
 // the segments as base64; EOL: B64's "\r\n" waits for room
 static enum { IDLE, TEXT, LOG_BODY, B64, EOL } state;
-static struct {
-    const uint8_t *seg[3];
-    size_t n[3];
-    unsigned i;
-    size_t off;
-    size_t (*more)(const uint8_t *rest, size_t rest_n, const uint8_t **next);
-} rep;
+static struct reply_rd rep;
 static unsigned prefix_sent;
 static struct uart_flow flow;  // XOFF from the bridge: the TX interrupt sends nothing meanwhile
 
@@ -95,53 +90,28 @@ bool uart_scpi_is_binary(const char *buf, size_t len, bool ext, bool raw) {
 
 // --- the reply's bytes ---------------------------------------------------------------------------------------
 
-// Main context. Segment 1 may be streamed (scpi_out_t.more, as usb.c's stream_refill): the unsent rest moves to
-// the start of the buffer and the next piece follows it, or the reply has no more.
-static void refill(void) {
-    size_t rest_n = rep.n[1] - rep.off;
-    const uint8_t *next = rep.seg[1];
-    size_t n = rep.more(rest_n ? rep.seg[1] + rep.off : NULL, rest_n, &next);
-    if (n == rest_n) {
-        rep.more = NULL;
-    } else {
-        rep.seg[1] = next;
-        rep.n[1] = n;
-        rep.off = 0;
-    }
-}
-
+// Main context. The binary part may be streamed (scpi_out_t.more): at REFILL_AT bytes or fewer before its end, the
+// producer moves that rest to its buffer's start and adds the next piece, or the reply has no more.
 static bool src_get(uint8_t *c) {
-    for (;;) {
-        if (rep.i >= 3) return false;
-        if (rep.i == 1 && rep.more && rep.n[1] - rep.off <= REFILL_AT) refill();
-        if (rep.off < rep.n[rep.i]) {
-            *c = rep.seg[rep.i][rep.off++];
-            return true;
-        }
-        rep.i++;
-        rep.off = 0;
+    if (reply_rd_low(&rep, REFILL_AT + 1U)) {
+        const uint8_t *next;
+        size_t n = reply_rd_fetch(&rep, &next);
+        reply_rd_apply(&rep, n, next);
     }
+    return reply_rd_take(&rep, c, 1) == 1;
 }
 
-static const uint8_t crlf[] = {'\r', '\n'}, lf[] = {'\n'};
+static const uint8_t crlf[] = {'\r', '\n'};
 
 static void start_reply(const scpi_out_t *out) {
     bool bin = uart_scpi_is_binary(out->buf, out->len, out->ext != NULL, out->raw);
-    memset(&rep, 0, sizeof rep);
-    rep.seg[0] = (const uint8_t *)out->buf;
-    rep.n[0] = out->len;
     if (bin) {  // the bytes USB would send: buf, ext, and the '\n' after ext when scpi_execute asked for it
-        rep.seg[1] = out->ext;
-        rep.n[1] = out->ext ? out->ext_len : 0;
-        rep.more = out->more;
-        rep.seg[2] = lf;
-        rep.n[2] = out->tail_nl ? 1U : 0U;
+        reply_rd_start(&rep, out);
         prefix_sent = 0;
         state = B64;
     } else {  // text ends in "\r\n" as stock's UART and the loader
-        if (rep.n[0] && out->buf[rep.n[0] - 1] == '\n') rep.n[0]--;
-        rep.seg[2] = crlf;
-        rep.n[2] = sizeof crlf;
+        size_t n = out->len && out->buf[out->len - 1] == '\n' ? out->len - 1 : out->len;
+        reply_rd_set(&rep, (const uint8_t *)out->buf, n, NULL, 0, NULL, crlf, sizeof crlf);
         state = TEXT;
     }
 }
@@ -167,11 +137,8 @@ static void pump(void) {
             uint32_t r = room();
             size_t n = log_dump_read(tmp, r < sizeof tmp ? r : sizeof tmp);
             if (n == 0) {  // the dump is out: its trailer, as a text reply
-                memset(&rep, 0, sizeof rep);
-                rep.seg[0] = (const uint8_t *)trailer;
-                rep.n[0] = log_dump_trailer(trailer, sizeof trailer);
-                rep.seg[2] = crlf;
-                rep.n[2] = sizeof crlf;
+                size_t tn = log_dump_trailer(trailer, sizeof trailer);
+                reply_rd_set(&rep, (const uint8_t *)trailer, tn, NULL, 0, NULL, crlf, sizeof crlf);
                 state = TEXT;
                 break;
             }
@@ -220,6 +187,18 @@ static bool is_loader_command(const char *line, size_t len) {
            scpi_mnemonic_match("LOADer", 6, colon + 1, (size_t)(end - colon - 1));
 }
 
+static uint32_t host_lines, host_seen, host_at;
+static bool host_any;
+
+bool uart_scpi_host_recent(uint32_t now_ms) {
+    if (host_lines != host_seen) {
+        host_seen = host_lines;
+        host_at = now_ms;
+        host_any = true;
+    }
+    return host_any && now_ms - host_at < UART_SCPI_HOST_MS;
+}
+
 void uart_scpi_poll(bool buffer_free) {
     if (uart_flow_take_resume(&flow) && head != tail) uart_scpi_kick();
     uint32_t lost = rx.lost;
@@ -232,6 +211,7 @@ void uart_scpi_poll(bool buffer_free) {
         char *line = (char *)line_rx_peek(&rx);
         if (!line) break;
         size_t len = strlen(line);
+        if (len < 17 || memcmp(line, ":SYST:CLOC:SYNC? ", 17) != 0) host_lines++;
         if (is_loader_command(line, len)) {
             loader_asked = true;  // no reply, as over USB; main jumps to the loader
         } else if (!buffer_free) {

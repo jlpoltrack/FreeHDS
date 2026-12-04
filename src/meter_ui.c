@@ -4,12 +4,16 @@
 #include <string.h>
 
 #include "battery.h"
+#include "board.h"
+#include "frame.h"
 #include "keys.h"
-#include "lcd.h"
+#include "modes.h"
 #include "log.h"
+#include "logs_app.h"
 #include "meter.h"
 #include "powermgr.h"
 #include "sysmenu.h"
+#include "uart_scpi.h"
 #include "ui/menu.h"
 #include "ui/menu_scope.h"
 #include "ui/meter_screen.h"
@@ -22,14 +26,13 @@
 #define METER_NOTES 0
 #endif
 
-#define CURRENT_ARM_MS 3000U  // the current key must be pressed twice within this time
 #define DRAW_MS 33U           // at most 30 frames a second, as scope_ui.c
 #define CHECK_MS 10U          // look for changes this often
 #define SAMPLE_MS 20U         // the reading joins the trend's open column this often (columns: meterfmt.h spans)
 #define TOAST_MS 1500U
 
-static int current_armed;
-static uint32_t armed_at, toast_until;
+static int pending_f;  // F1 or F2 pressed: a tap acts at its release, a 1 s hold selects current
+static uint32_t toast_until;
 static char toast[sizeof((ui_meter_view_t *)0)->toast];
 static ui_meter_view_t view;
 static uint64_t shown;  // gfx_view_hash of the view last drawn
@@ -92,18 +95,41 @@ static void copy(char *dst, size_t n, const char *src) {
     dst[i] = 0;
 }
 
-// Status-bar tag and function-row title per enum meter_func
+// Status-bar tag per enum meter_func
 static const char *const tags[METER_FUNC_COUNT] = {
     "DC V", "AC V", "DC mV", "AC mV", UI_OHM, "CONT", "DIODE", "CAP", "DC A", "AC A", "DC mA", "AC mA", "AC Hz",
-};
-static const char *const titles[METER_FUNC_COUNT] = {
-    "DC volts", "AC volts", "DC millivolts", "AC millivolts", "Resistance", "Continuity", "Diode test",
-    "Capacitance", "DC current", "AC current", "DC current", "AC current", "AC Freq",
 };
 static void eng(char *out, size_t n, double v, enum meter_base base) {
     char buf[24];
     meterfmt_eng(buf, sizeof buf, v, base);
     ui_meter_text(out, (int)n, buf);
+}
+
+// A statistic in the reading's unit and decimals (shown beside the digits, not repeated): the readings since a manual
+// range change share one range, and after an autorange step they stay comparable at a glance
+static void stat(char *out, size_t n, double value, const struct meter_session *s) {
+    if (!s->n || !s->have || s->last.scale <= 0 || value != value) {
+        copy(out, n, "----");
+        return;
+    }
+    meterfmt_fixed(out, (int)n, value / s->last.scale, s->last.decimals);
+}
+
+// The voltage warning: its settings (Settings > Meter, SYST:DMM:CONT WARNING...) and its state, moved per U15 frame
+static bool hv_on = true;
+static struct meterfmt_hv hv_state = {false, METER_FUNC_COUNT + 1, 0};
+static uint8_t hv_dc = METER_HV_DC, hv_ac = METER_HV_AC, hv_colour;
+static uint32_t hv_seq, fed_ms;  // fed_ms: when the last frame the session took arrived (the key light's blip)
+static bool hv_shown;
+
+// Once per frame the session took: one left out (a switch, the settle, a range change's first) keeps the state
+static void hv_update(uint32_t now) {
+    struct meter_decoded d;
+    uint32_t seq = meter_fed(&d);
+    if (!seq || seq == hv_seq) return;
+    hv_seq = seq;
+    fed_ms = now ? now : 1;
+    if (meter_link() == METER_LINK_OK) meterfmt_hv_update(&hv_state, &d, hv_dc, hv_ac);  // stale: kept
 }
 
 static void fill(ui_meter_view_t *v, uint32_t now) {
@@ -118,29 +144,13 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
 
     bool tf = t < METER_FUNC_COUNT;
     copy(v->func, sizeof v->func, !tf ? "?" : tags[t]);
-    v->title = tf ? titles[t] : "";
-    const enum meter_func groups[][3] = {  // each soft key's cycle (on_key), shown whole
-        {METER_DCV, METER_DCMV, METER_FUNC_COUNT},
-        {METER_ACV, METER_ACMV, meter_freq_enabled() ? METER_FREQ : METER_FUNC_COUNT},
-        {METER_OHM, METER_CONT, METER_DIODE},
-    };
-    for (unsigned g = 0; g < sizeof groups / sizeof groups[0] && !v->group_n; g++) {
-        int sel = -1, n = 0;
-        for (; n < 3 && groups[g][n] != METER_FUNC_COUNT; n++) {
-            if (groups[g][n] == t) sel = n;
-        }
-        if (sel < 0) continue;
-        for (int i = 0; i < n; i++) {
-            v->group[i] = groups[g][i] == METER_DIODE ? "Diode" : titles[groups[g][i]];
-        }
-        v->group_n = (int8_t)n;
-        v->group_sel = (int8_t)sel;
-    }
     v->big = big;
     v->current = meter_is_current(t) || (have && meterfmt_is_current(r.d.func));  // either says current: band
     v->jack = meterfmt_jack(meter_is_current(t) ? t : have ? r.d.func : METER_FUNC_COUNT);
-    v->armed = !v->current && current_armed && now - armed_at <= CURRENT_ARM_MS;
     v->have_frame = have;
+    if (have) hv_update(now);
+    v->hv = hv_shown = hv_on && have && hv_state.on;  // the live frame: also while held or relative
+    v->hv_colour = ui_warn_colour_ids[hv_colour < METER_HV_COLOURS ? hv_colour : 0];  // 0: red
     if (have) {
         v->autorange = r.d.autorange;
         v->ranged = meterfmt_has_ranges(r.d.func);
@@ -150,10 +160,12 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
         if (debug) frame_hex(v->frame_hex, r.raw);
     }
     v->hold = s.hold;
+    v->rec = logs_app_meter_log();
     v->autohold = s.autohold;
     v->held = s.held;
     v->rel = s.rel;
     v->usb = usb_configured();
+    v->ble = uart_scpi_host_recent(board_millis());
     v->link = (uint8_t)meter_link();
     v->battery = battery_percent();
     v->battery_low = powermgr_battery_low();
@@ -166,9 +178,6 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     if (s.have) {
         copy(v->reading, sizeof v->reading, s.text);
         ui_meter_text(v->unit, sizeof v->unit, s.last.unit);
-        v->bar = (int16_t)(s.ol ? 1000 : ui_meter_permille(s.last.value, s.last.range_label));
-    } else {
-        v->bar = -1;
     }
     if (s.rel) eng(v->rel_ref, sizeof v->rel_ref, s.rel_ref, base);
 #if METER_NOTES
@@ -181,10 +190,9 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
         v->note = "MISMATCH";
     }
 #endif
-    double nan = __builtin_nan("");
-    eng(v->min, sizeof v->min, s.n ? s.min : nan, base);
-    eng(v->max, sizeof v->max, s.n ? s.max : nan, base);
-    eng(v->avg, sizeof v->avg, meterfmt_session_avg(&s), base);
+    stat(v->min, sizeof v->min, s.min, &s);
+    stat(v->max, sizeof v->max, s.max, &s);
+    stat(v->avg, sizeof v->avg, meterfmt_session_avg(&s), &s);
     v->n = s.n;
     v->bad = st.bad;
     v->debug = debug;
@@ -216,11 +224,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
 }
 
 void meter_ui_init(void) {
-    uint16_t pal[14];
-    memcpy(pal, gfx_palette, sizeof gfx_palette);
-    pal[13] = GFX_PALETTE_CD;
-    lcd_palette(pal, 14);  // the toolkit's colours, as image 3 loads them
-    gfx_init(lcd_frame());
+    modes_send_palette(GFX_PALETTE_CD);  // the toolkit's colours, as image 3 loads them
     inited = true;
     force = true;
 }
@@ -231,25 +235,28 @@ void meter_ui_enter(struct meter_trend *storage, uint32_t now) {
     trend_func = METER_FUNC_COUNT;
     trend_n = 0;
     trend_at = now;
-    current_armed = 0;
+    pending_f = 0;
     meter_ui_init();
+}
+
+static void paint(void) {
+    ui_meter_draw(&view);
+    if (ui_menu_is_open(&menu)) ui_menu_draw(&menu);
+    sysmenu_msg_draw();
 }
 
 bool meter_ui_poll(uint32_t now) {
     if (!trend) return false;  // not entered yet
     if (!inited) meter_ui_init();
     trend_tick(now);
-    if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS) || lcd_flush_busy()) return false;
+    if (sysmenu_msg_tick()) force = true;  // About's clock
+    if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS)) return false;
     last_check = now;
     fill(&view, now);
     if (!force && gfx_view_hash(&view, sizeof view) == shown) return false;
     ui_time_begin(UI_TIME_METER);
-    ui_meter_draw(&view);
-    if (ui_menu_is_open(&menu)) ui_menu_draw(&menu);
-    sysmenu_msg_draw();
+    frame_send(paint);
     ui_time_end(UI_TIME_METER);
-    lcd_flush_begin();
-    gfx_dirty_clear();
     shown = gfx_view_hash(&view, sizeof view);
     force = false;
     last_draw = now;
@@ -284,41 +291,94 @@ void meter_ui_log(void) {
 
 static void choose(enum meter_func f) { meter_select(f, false); }
 
-static bool trig_was_rel;  // relative mode before Trig's tap, which a hold takes back
+// Trig/REL: a tap toggles auto hold, a 1 s hold relative mode (owner, 2026-12-03; swapped from stock's REL tap). The hold
+// first takes back what its tap did: auto hold and the manual hold as they were.
+static bool trig_was_autohold, trig_was_hold;
+static void on_key(int key, uint32_t now);
 
-// Trig/REL held 1 s: auto hold on or off (the tap before it toggled relative mode, which goes back to what it was)
-void meter_ui_hold(int key, uint32_t now) {
-    if (key != KEY_TRIG || ui_menu_is_open(&menu) || sysmenu_msg_shown()) return;
-    struct meter_session s;
-    meter_session(&s);
-    meter_rel(trig_was_rel);
-    if (s.autohold) {
+static void autohold_toggle(const struct meter_session *s, uint32_t now) {
+    trig_was_autohold = s->autohold;
+    trig_was_hold = s->hold;
+    if (s->autohold) {
         meter_autohold(false);
         meter_ui_toast("Auto hold off", now);
     } else {
         meter_hold(false);
         meter_autohold(true);
-        meter_ui_toast("Auto hold: holds a steady reading", now);
+        meter_ui_toast("Auto hold: holds steady values", now);
+    }
+}
+
+// F1 or F2 let go before its hold: the tap
+void meter_ui_release(int key, unsigned holds, uint32_t now) {
+    if (key != pending_f) return;
+    pending_f = 0;
+    if (holds == 0) on_key(key, now);
+    force = true;
+}
+
+void meter_ui_hold(int key, uint32_t now) {
+    if (key == pending_f) {  // current, a deliberate act never reached by cycling (AGENTS.md); in current: volts
+        pending_f = 0;
+        enum meter_func f = meterfmt_f_hold(key == KEY_F2, meter_target());
+        meter_select(f, meter_is_current(f));  // to volts never needs the current permission
+        force = true;
+        return;
+    }
+    if (key != KEY_TRIG || ui_menu_is_open(&menu) || sysmenu_msg_shown()) return;
+    meter_autohold(trig_was_autohold);
+    if (trig_was_hold) meter_hold(true);
+    struct meter_session s;
+    meter_session(&s);
+    if (s.rel) {
+        meter_rel(false);
+        meter_ui_toast("Relative off", now);
+    } else {
+        meter_ui_toast(meter_rel(true) ? "Relative to this reading" : "Relative: no reading", now);
     }
     force = true;
 }
 
-static enum meter_func before_current = METER_DCV;  // where a single HOR press leaves current for
-
-// Up = a longer span, Down a shorter one (10 s, 1 min, 10 min, 1 h); each restarts the trend, whose columns change size
-static void span_key(int key, uint32_t now) {
+// Down shows the trend, Up hides it; Left and Right make its span shorter or longer (10 s, 1 min, 10 min, 1 h), which
+// restarts it, in either view.
+static void trend_key(int key, uint32_t now) {
+    if (key == KEY_DOWN || key == KEY_UP) {
+        big = key == KEY_UP;
+        return;
+    }
     char msg[32] = "Trend span ";
-    if (big) {
-        copy(msg, sizeof msg, "CH1/2 shows the trend");
-    } else if ((key == KEY_UP && span + 1 >= METER_SPANS) || (key == KEY_DOWN && span == 0)) {
+    if ((key == KEY_RIGHT && span + 1 >= METER_SPANS) || (key == KEY_LEFT && span == 0)) {
         copy(msg + 11, sizeof msg - 11, meterfmt_span_name(span));
         copy(msg + strlen(msg), sizeof msg - strlen(msg), ", limit");
     } else {
-        span = (uint8_t)(span + (key == KEY_UP ? 1 : -1));
+        span = (uint8_t)(span + (key == KEY_RIGHT ? 1 : -1));
         meterfmt_trend_reset(trend);
         copy(msg + 11, sizeof msg - 11, meterfmt_span_name(span));
     }
     meter_ui_toast(msg, now);
+}
+
+void meter_ui_led(bool *hold, bool *warn, uint32_t *reading_ms) {
+    struct meter_session s;
+    meter_session(&s);
+    *hold = s.hold || s.held;
+    *warn = hv_shown;
+    *reading_ms = fed_ms;
+}
+
+bool meter_ui_hv_on(void) { return hv_on; }
+unsigned meter_ui_hv_volts(bool ac) { return ac ? hv_ac : hv_dc; }
+unsigned meter_ui_hv_colour(void) { return hv_colour; }
+void meter_ui_set_hv_on(bool on) { hv_on = on; }
+bool meter_ui_set_hv_volts(bool ac, unsigned v) {
+    if (v < METER_HV_MIN || v > METER_HV_MAX) return false;
+    *(ac ? &hv_ac : &hv_dc) = (uint8_t)v;  // the new threshold applies from the next frame
+    return true;
+}
+bool meter_ui_set_hv_colour(unsigned c) {
+    if (c >= METER_HV_COLOURS) return false;
+    hv_colour = (uint8_t)c;
+    return true;
 }
 
 uint8_t meter_ui_trend_span(void) { return span; }
@@ -344,6 +404,12 @@ static int32_t op_get(uint16_t id) {
     case UI_METER_TREND: return !big;
     case UI_METER_AUTOHOLD: return s.autohold;
     case UI_METER_DEBUG: return debug;
+    case UI_METER_LOG: return logs_app_meter_log();
+    case UI_METER_LOGINT: return (int32_t)logs_app_interval();
+    case UI_METER_HV: return hv_on;
+    case UI_METER_HV_DC: return hv_dc;
+    case UI_METER_HV_AC: return hv_ac;
+    case UI_METER_HV_COLOUR: return hv_colour;
     default: return 0;
     }
 }
@@ -358,6 +424,13 @@ static void op_set(uint16_t id, int32_t v) {
         meter_autohold(v != 0);
         break;
     case UI_METER_DEBUG: debug = v != 0; break;
+    case UI_METER_LOG:
+        if (!logs_app_set_meter_log(v != 0, board_millis())) meter_ui_toast("No data flash", board_millis());
+        break;
+    case UI_METER_LOGINT: logs_app_set_interval((unsigned)v); break;  // for the next log
+    case UI_METER_HV: hv_on = v != 0; break;
+    case UI_METER_HV_DC: case UI_METER_HV_AC: meter_ui_set_hv_volts(id == UI_METER_HV_AC, (unsigned)v); break;
+    case UI_METER_HV_COLOUR: meter_ui_set_hv_colour((unsigned)v); break;
     default: break;
     }
 }
@@ -366,8 +439,7 @@ static void op_action(uint16_t id) { sysmenu_action(id); }
 
 static const ui_menu_ops_t menu_ops = {op_get, op_set, op_action, NULL, NULL};
 
-// Returns the new "armed" state of the current key.
-static int on_key(int key, uint32_t now, int armed) {
+static void on_key(int key, uint32_t now) {
     enum meter_func t = meter_target();
     bool cur = meter_is_current(t);
     struct meter_session s;
@@ -396,29 +468,16 @@ static int on_key(int key, uint32_t now, int armed) {
         case KEY_AUTO:
             meter_autorange();
             break;
-        case KEY_UP: case KEY_DOWN: span_key(key, now); break;  // the trend's span
+        case KEY_UP: case KEY_DOWN: case KEY_LEFT: case KEY_RIGHT: trend_key(key, now); break;
         case KEY_PLAY:  // stock's hold key (080350A8, key 18); in auto hold it lets go of the held reading
             if (!s.autohold) meter_hold(!s.hold);
             else if (s.held) meter_autohold_release();
             else meter_ui_toast("Auto hold: no steady reading", now);
             break;
-        case KEY_TRIG: trig_was_rel = s.rel; meter_rel(!s.rel); break;  // stock's relative key (key 17)
+        case KEY_TRIG: autohold_toggle(&s, now); break;  // stock's relative key (key 17): REL is its hold here
         case KEY_BACK: meter_clear_stats(); meterfmt_trend_reset(trend); break;
-        case KEY_CH12: big = !big; break;        // with or without the trend graph
-        case KEY_HOR:
-            if (cur) {
-                choose(before_current);  // leaving is always safe: one press
-            } else if (armed && now - armed_at <= CURRENT_ARM_MS) {
-                before_current = t;
-                meter_select(METER_DCA, true);
-            } else {
-                log_printf("current armed: HOR again within 3 s");
-                return 1;
-            }
-            break;
         default: break;
     }
-    return 0;
 }
 
 // System opens Settings: the Meter page and the shared System page; keys go to the menu while it is open
@@ -450,9 +509,11 @@ void meter_ui_key(int key, uint32_t now) {
         force = true;
         return;
     }
-    int live = current_armed && now - armed_at <= CURRENT_ARM_MS;  // an expired arm counts as none
-    int armed = on_key(key, now, live);
-    if (armed && !live) armed_at = now;
-    current_armed = armed;
+    pending_f = 0;
+    if (key == KEY_F1 || key == KEY_F2) {
+        pending_f = key;
+        return;
+    }
+    on_key(key, now);
     force = true;
 }

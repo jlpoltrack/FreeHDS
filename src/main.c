@@ -13,6 +13,7 @@
 #include "layout.h"
 #include "loader_mgr.h"
 #include "fpga.h"
+#include "frame.h"
 #include "gd32f303.h"
 #include "gen.h"
 #include "gen_scpi.h"
@@ -29,6 +30,8 @@
 #include "modes.h"
 #include "osc_scpi.h"
 #include "power_scpi.h"
+#include "clock.h"
+#include "clock_scpi.h"
 #include "powermgr.h"
 #include "scope.h"
 #include "scope_ui.h"
@@ -38,6 +41,7 @@
 #include "selfcal_scpi.h"
 #include "settings.h"
 #include "shots.h"
+#include "logs_app.h"
 #include "shots_scpi.h"
 #include "refs.h"
 #include "refs_app.h"
@@ -49,6 +53,7 @@
 #include "usb_comp.h"
 #include "usb_info.h"
 #include "res.h"
+#include "scheme.h"
 #endif
 
 #ifndef BOOT_MODE  // the first screen without stored settings; with them, the one last shown (as stock)
@@ -89,8 +94,8 @@ struct status {
     uint32_t trigger;           // +0x78: source (1, 2) | falling << 8 | sweep << 16 (0 auto, 1 normal, 2 single)
     int32_t trigger_mv;         // +0x7C: level of the source channel
     uint32_t channels;          // +0x80: bit 0 CH1 on, bit 1 CH2 on | CH2 range << 8
-    uint32_t run_led;           // +0x84: 1 while PB9 is driven low (light on, running)
-    uint32_t flush_us;          // +0x88: the last frame's transfer to the FPGA, microseconds (DMA: as the loop's poll saw it)
+    uint32_t run_led;           // +0x84: 1 while PB9 is driven low (the key light green)
+    uint32_t flush_us;          // +0x88: the last frame, painted and sent band by band (frame.c), microseconds
     uint32_t ui_state;          // +0x8C: image 3: menu depth | editing << 7 | selected item id << 16; 0 closed
     int32_t battery_raw;        // +0x90: averaged PC5 counts, -1 unknown
     int32_t battery_mv;         // +0x94: cell voltage (raised ~0.1 V while charging), -1 unknown
@@ -164,7 +169,7 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (stock's command names, so Tools-Bench hds25s.py works) ----
 
-#define VERSION "0.14"
+#define VERSION "0.15.0"
 
 static bool loader_requested, uart_loader_requested;
 
@@ -174,7 +179,6 @@ static __attribute__((noreturn)) void leave_for_loader(uint32_t base, uint32_t m
     selfcal_cancel();
     if (gen_is_on()) gen_output(false);  // the loader drives nothing: leave the output off
     scope_relay_release();               // nor the relay pulse (400 ms at most) held on
-    lcd_flush_wait();                    // DMA0 channel 0
     uart_link_stop_tx();     // DMA0 channel 3
     DMA_CHCTL(DMA0, 4) = 0;  // USART0's receive ring is the loader's RAM until it starts its own (review P1)
     handoff_jump(base, mailbox);
@@ -201,6 +205,7 @@ static void usb_start(void) {
     menu_scpi_register();   // menu settings OpenOSC has no command for
     debug_scpi_register(&status, sizeof status, &status.inject_key);  // :KEY, :DEBug:*, DISP:DATA?
     power_scpi_register();  // SYST:POW:TIM, SYST:DISP:TIM, SYST:DISP:DIM
+    clock_scpi_register();  // SYST:DATE, SYST:TIME, SYST:TZON, SYST:CLOC:SYNC?
     selfcal_scpi_register();  // :SYSTem:TRIM:*
     shots_scpi_register();    // :SAVe:SHOT:*
     refs_scpi_register();     // :REFerence*
@@ -275,6 +280,18 @@ static void log_reset_cause(void) {
     RCU_RSTSCK |= RCU_RSTSCK_RSTFC;
 }
 
+// Between a frame's bands: the bridge's bytes into the line queue (a frame blocks up to about 15 ms; the 2 KB receive
+// ring fills in 14 ms at the link's full rate)
+static uint32_t cycles(void) { return DWT->CYCCNT; }
+static struct frame_hw frame_hw = {uart_link_poll, cycles, 1};
+
+static void frame_start(void) {
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    frame_hw.cycles_per_us = rcu_ck_sys() / 1000000U;
+    frame_init(&frame_hw);
+}
+
 int main(void) {
     board_power_hold();
     board_watchdog_feed();
@@ -297,6 +314,7 @@ int main(void) {
     status.fpga_ready = fpga_wait_ready(3000U);
     log_printf("fpga %s after %lu ms", status.fpga_ready ? "ready" : "NOT ready", board_millis() - t0);
     lcd_init();
+    frame_start();
     log_printf("lcd up");
     scope_init();  // the scope's setup at every boot, as stock's (boot_check); running in Auto
     gen_init();
@@ -307,8 +325,9 @@ int main(void) {
     usb_start();
     // Stored settings over the modules' boot state (the defaults), the meter's function before modes_init
     enum app_mode boot = settings_init(BOOT_MODE);
-    shots_init(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, modes_palette_cd);  // after the settings opened the data flash
+    shots_init(&debug_screen_hw, (uint8_t *)deep_buffer(), scheme_palette, modes_palette_cd);  // after the settings opened the data flash
     refs_init();
+    logs_app_init();  // the meter log and the waveform records
     modes_init(boot, VERSION);  // after usb_start: the screen shows the USB state
     powermgr_init(board_millis());
     status.mode = modes_current();
@@ -319,7 +338,6 @@ int main(void) {
     keyev_init(&kev);
     for (;;) {
         board_watchdog_feed();
-        lcd_poll();  // ends a frame's DMA transfer as soon as it is done
         beep_poll(board_millis());
         if (res_usb_may_read()) usb_poll();  // one link at a time owns the record buffer (res.c)
         uart_link_poll();  // what the DMA has received from the bridge
@@ -354,12 +372,15 @@ int main(void) {
         // The Save key's write holds the frame (shots.c): drawn again when it is done, with its toast
         shots_poll(now);
         refs_poll(!shots_active());  // a screenshot's writes go first
+        clock_poll(now);
+        logs_app_poll(now, modes_current() == MODE_SCOPE, modes_current() == MODE_METER);
         char shot_msg[24];
         if (shots_take_message(shot_msg, sizeof shot_msg)) modes_toast(shot_msg, now);
+        if (logs_app_take_message(shot_msg, sizeof shot_msg)) modes_toast(shot_msg, now);
 
         // Shown screen, on change, <= 30 Hz, when nothing holds it (res.c)
         if (res_may_draw() && modes_draw(now)) status.frames++;
-        if (status.frames && !lcd_flush_busy()) powermgr_frame_shown();
+        if (status.frames) powermgr_frame_shown();
         enum app_mode m = modes_current();
         if (status.mode != m) {  // by key or :MODe
             status.mode = m;
@@ -388,7 +409,7 @@ int main(void) {
         }
 
         // Auto-off waits while a host has configured USB or the generator drives its output
-        enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on() || selfcal_active());
+        enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on() || selfcal_active() || logs_app_meter_log());
         if (pe == PM_BATTERY_WARN) modes_toast("Battery low", now);
         else if (pe == PM_AUTO_OFF) power_off("auto off", "Powering off");
         else if (pe == PM_BATTERY_OFF) power_off("battery low", "Battery low");

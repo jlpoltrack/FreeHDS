@@ -73,7 +73,7 @@ static int q_cap(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_str(out, "MODEL=HDS25S,FW=");
     scpi_out_str(out, Z.version);
-    scpi_out_str(out, ",CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES,CAL=ZERO");
+    scpi_out_str(out, ",CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK,CAL=ZERO");
     return SCPI_OK;
 }
 

@@ -13,6 +13,22 @@ int ui_tag(int x, int y, int h, const char *text, const gfx_font_t *f, uint8_t b
     return x + w;
 }
 
+int ui_hv_mark(int x, int y, int h) {
+    int w = h + h / 4, cx = x + w / 2;
+    for (int r = 0; r < h; r++) {  // the triangle, apex up
+        int hw = r * (w - 1) / 2 / (h - 1);
+        gfx_hline(cx - hw, y + r, 2 * hw + 1, UI_CH1);
+    }
+    static const int8_t bolt[4][2] = {{11, 5}, {8, 10}, {12, 10}, {9, 15}};  // in a 20 x 16 box
+    for (int i = 0; i < 3; i++) {
+        int x0 = x + bolt[i][0] * w / 20, y0 = y + bolt[i][1] * h / 16;
+        int x1 = x + bolt[i + 1][0] * w / 20, y1 = y + bolt[i + 1][1] * h / 16 - (i == 2);
+        gfx_line(x0, y0, x1, y1, UI_BLACK);
+        gfx_line(x0 + 1, y0, x1 + 1, y1, UI_BLACK);
+    }
+    return x + w;
+}
+
 void ui_panel(int x, int y, int w, int h) {
     gfx_fill(x + 1, y + 1, w - 2, h - 2, UI_PANEL);
     gfx_rect(x, y, w, h, UI_FRAME);
@@ -49,13 +65,11 @@ static int bar_text(int x, const char *s, uint8_t c) {
 void ui_status_bar(const ui_status_t *s) {
     gfx_fill(0, 0, GFX_W, UI_STATUS_H - 1, UI_BG);
     gfx_hline(0, UI_STATUS_H - 1, GFX_W, UI_FRAME);
-    int x = ui_tag(2, 2, 14, s->running ? "RUN" : "STOP", &font_medium, s->running ? UI_GREEN : UI_RED,
-                   s->running ? UI_BLACK : UI_WHITE) + 4;
-    if (s->state) {
-        uint8_t c = s->state[0] == 'T' ? UI_GREEN : s->state[0] == 'W' ? UI_ACCENT : s->state[0] == 'S' ? UI_RED
-                                                                                                         : UI_TEXT;
-        x = bar_text(x, s->state, c) + 8;
-    }
+    // One pill: the state's word (RUN/STOP without one), green running, orange waiting, red stopped
+    const char *word = s->state ? s->state : s->running ? "RUN" : "STOP";
+    bool stop = !s->running || word[0] == 'S', wait = !stop && word[0] == 'W';
+    int x = ui_tag(2, 2, 14, word, &font_medium, stop ? UI_RED : wait ? UI_ACCENT : UI_GREEN,
+                   stop ? UI_WHITE : UI_BLACK) + 8;
     if (s->mode) {
         x = bar_text(x, s->mode, UI_ACCENT) + 8;
     }
@@ -85,6 +99,11 @@ void ui_status_bar(const ui_status_t *s) {
         gfx_text(r, 5, "USB", &font_small, UI_TEXT);
         r -= 5;
     }
+    if (s->ble) {
+        r -= gfx_text_width("BLE", &font_small);
+        gfx_text(r, 5, "BLE", &font_small, UI_CH2);
+        r -= 5;
+    }
     if (s->rate) {
         r -= gfx_text_width(s->rate, &font_small);
         gfx_text(r, 5, s->rate, &font_small, UI_MUTED);
@@ -98,7 +117,7 @@ void ui_softkeys(const ui_key_t keys[4], int y, int h, int selected) {
         const ui_key_t *k = &keys[i];
         int x = 2 + i * (UI_KEY_W + UI_KEY_GAP);
         int cy = y + 1, ch = h - 1;
-        bool empty = !k->title || !k->title[0];
+        bool untitled = !k->title || !k->title[0], empty = untitled && !k->value;  // a value alone fills the key
         uint8_t fill = i == selected ? UI_SELECT : k->live && !empty ? UI_PANEL : UI_BG;
         gfx_round_fill(x, cy, UI_KEY_W, ch, i == selected ? UI_ACCENT : UI_FRAME);
         gfx_fill(x + 1, cy + 1, UI_KEY_W - 2, ch - 2, fill);
@@ -108,18 +127,24 @@ void ui_softkeys(const ui_key_t keys[4], int y, int h, int selected) {
         uint8_t tc = k->live ? UI_MUTED : UI_FRAME;
         uint8_t vc = !k->live ? UI_MUTED : k->colour ? k->colour : UI_TEXT;
         if (cards) {
-            gfx_text_box(x + 3, cy + 1, UI_KEY_W - 6, 11, k->title, &font_small, k->value ? tc : vc, GFX_LEFT);
+            if (!untitled) gfx_text_box(x + 3, cy + 1, UI_KEY_W - 6, 11, k->title, &font_small, k->value ? tc : vc, GFX_LEFT);
             if (k->value) {
                 gfx_text_box(x + 3, cy + 12, UI_KEY_W - 6, ch - 13, k->value, &font_medium, vc, GFX_CENTRE);
             }
+        } else if (untitled) {
+            gfx_text_box(x + 3, cy, ui_softkey_value_w(NULL), ch, k->value, &font_medium, vc, GFX_CENTRE);
         } else {
-            int tw = gfx_text_width(k->title, &font_small);
+            int vw = ui_softkey_value_w(k->title);
             gfx_text_box(x + 3, cy, UI_KEY_W - 6, ch, k->title, &font_small, k->value ? tc : vc, GFX_LEFT);
             if (k->value) {
-                gfx_text_box(x + 6 + tw, cy, UI_KEY_W - 9 - tw, ch, k->value, &font_medium, vc, GFX_CENTRE);  // owner
+                gfx_text_box(x + UI_KEY_W - 3 - vw, cy, vw, ch, k->value, &font_medium, vc, GFX_CENTRE);  // owner
             }
         }
     }
+}
+
+int ui_softkey_value_w(const char *title) {
+    return title && title[0] ? UI_KEY_W - 9 - gfx_text_width(title, &font_small) : UI_KEY_W - 6;
 }
 
 void ui_channel_readout(int x, int y, int w, int ch, bool on, const char *vdiv, const char *coupling,
@@ -163,53 +188,32 @@ int ui_meas_panel(int x, int y, int w, const char *title, const ui_meas_t *items
     return h;
 }
 
-int ui_meter_reading(int x, int y, int w, const char *value, const char *unit, uint8_t colour, bool big) {
-    // big: digits 3/2 tall and exactly as wide as fits, up to 3/2 (fixed steps left "nF" readings at 1x, thin)
-    int yn = big ? 3 : 1, yd = big ? 2 : 1, xd = 32, xn = 32;
-    // unit: medium font at 3x the width zoom, cap height about half the digits'; a clear gap before it
-    char wide[16];  // the unit with each m as the two-cell glyph: one cell's m blurs at 3x
-    if (unit) {
-        size_t n = 0;
-        for (const char *s = unit; *s && n + 3 < sizeof wide; s++) {
-            if (*s == 'm') {
-                wide[n++] = UI_M_WIDE[0];
-                wide[n++] = UI_M_WIDE[1];
-            } else {
-                wide[n++] = *s;
-            }
-        }
-        wide[n] = 0;
-        unit = wide;
+// The meter's digits at one height for every reading: the widest's ("-18.888", a 5-digit reading's leading 1 a narrow half
+// digit as on a 19999-count LCD) at width 8/10 of the height zoom; one too wide for that (5 digits led by 0, 2-9) takes 7/10
+#define METER_WIDEST "-88.888"
+#define HALF_W 9  // the half digit's cell: the '1' glyph's segments are its rightmost columns
+int ui_meter_digits(int x, int y, int w, int h, const char *value, uint8_t colour) {
+    const gfx_font_t *f = &font_large;
+    const char *d = value[0] == '-' ? value + 1 : value;
+    int n = 0;
+    for (const char *s = d; *s; s++) n += *s >= '0' && *s <= '9';
+    int cut = gfx_char_width('1', f) - HALF_W - f->spacing;  // the half digit's blank columns, left out
+    bool half = n == 5 && d[0] == '1';
+    int yn = h * 1000 / f->height, fit = w * 1000 * 10 / ((gfx_text_width(METER_WIDEST, f) - cut) * 8);  // in 1/1000
+    if (fit < yn) yn = fit;
+    int vw = gfx_text_width(value, f) - (half ? cut : 0), xn = yn * 8 / 10;
+    if (vw * xn / 1000 > w) xn = yn * 7 / 10;
+    int dh = f->height * yn / 1000, top = y + (h - dh) / 2, cx = x + w - vw * xn / 1000;
+    if (half) {  // the sign, the 1 drawn left by its blank columns, the rest
+        cx = gfx_text_zoom_xy(cx, top, d == value ? "" : "-", f, colour, xn, 1000, yn, 1000);
+        gfx_text_zoom_xy(cx - cut * xn / 1000, top, "1", f, colour, xn, 1000, yn, 1000);
+        cx += (HALF_W + f->spacing) * xn / 1000;
+        d++;
+    } else {
+        d = value;
     }
-    int uw1 = unit ? gfx_text_width(unit, &font_medium) * 3 : 0, gap1 = unit ? 14 : 0;
-    int total = gfx_text_width(value, &font_large) + gap1 + uw1;
-    if (big && total > 0) {
-        xn = w * xd / total;
-        xn = xn > 48 ? 48 : xn < 32 ? 32 : xn;
-    }
-    int uw = uw1 * xn / xd, vw = gfx_text_width(value, &font_large) * xn / xd, gap = gap1 * xn / xd;
-    while (big && xn > 32 && vw + gap + uw > w) {  // rounding of the separate parts
-        xn--;
-        uw = uw1 * xn / xd;
-        vw = gfx_text_width(value, &font_large) * xn / xd;
-        gap = gap1 * xn / xd;
-    }
-    gfx_text_zoom_xy(x + w - uw - gap - vw, y, value, &font_large, colour, xn, xd, yn, yd);
-    int h = font_large.height * yn / yd;
-    if (unit) {
-        gfx_text_zoom(x + w - uw, y + h - 3 * font_medium.ascent * xn / xd, unit, &font_medium, colour, 3 * xn, xd);
-    }
-    return h;
-}
-
-void ui_bar(int x, int y, int w, int h, int permille, uint8_t colour) {
-    gfx_rect(x, y, w, h, UI_FRAME);
-    gfx_fill(x + 1, y + 1, w - 2, h - 2, UI_BG);
-    int p = permille < 0 ? 0 : permille > 1000 ? 1000 : permille;
-    gfx_fill(x + 1, y + 1, (w - 2) * p / 1000, h - 2, colour);
-    for (int i = 0; i <= 10; i++) {
-        gfx_vline(x + (w - 1) * i / 10, y + h, i % 5 ? 2 : 4, UI_MUTED);
-    }
+    gfx_text_zoom_xy(cx, top, d, f, colour, xn, 1000, yn, 1000);
+    return dh;
 }
 
 static bool is_finite(float v) { return v == v && v < 3e38f && v > -3e38f; }

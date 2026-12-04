@@ -15,7 +15,9 @@
 #include "powermgr.h"
 #include "scope_ui.h"
 #include "ui/gfx.h"
+#include "uart_scpi.h"
 #include "ui_time.h"
+#include "board.h"
 #include "usb.h"
 
 static int failures, checks;
@@ -31,18 +33,22 @@ static int failures, checks;
         }                                          \
     } while (0)
 
-// What the screens call, as stubs: the generator's state is a few variables
-static uint8_t frame[GFX_FRAME_BYTES];
+// What the screens call, as stubs: the generator's state is a few variables; the frames sent are kept
+static uint8_t sent[GFX_FRAME_BYTES];
+static unsigned sent_at, frames;
 static double freq = 1000;
 static int freq_sets, scope_redraws, meter_redraws;
 static enum app_mode mode = MODE_GEN;
 
-uint8_t *lcd_frame(void) { return frame; }
-void lcd_palette(const uint16_t *rgb565, int n) { (void)rgb565, (void)n; }
+void lcd_frame_begin(void) { sent_at = 0; }
+void lcd_frame_rows(const uint8_t *rows, unsigned bytes) {
+    if (sent_at + bytes <= sizeof sent) memcpy(sent + sent_at, rows, bytes);
+    sent_at += bytes;
+}
+void lcd_frame_end(void) { frames++; }
+uint8_t *lcd_frame(void) { return 0; }
 void lcd_flush(void) {}
-void lcd_flush_begin(void) {}
-bool lcd_flush_busy(void) { return false; }
-void lcd_flush_wait(void) {}
+void modes_send_palette(uint16_t cd) { (void)cd; }
 void ui_time_begin(int screen) { (void)screen; }
 void ui_time_end(int screen) { (void)screen; }
 // sysmenu.c: the System menu, never opened here
@@ -50,6 +56,9 @@ bool sysmenu_get(uint16_t id, int32_t *v) { (void)id, (void)v; return false; }
 bool sysmenu_set(uint16_t id, int32_t v) { (void)id, (void)v; return false; }
 bool sysmenu_action(uint16_t id) { (void)id; return false; }
 bool sysmenu_msg_shown(void) { return false; }
+bool sysmenu_msg_tick(void) { return false; }
+uint32_t board_millis(void) { return 0; }
+bool uart_scpi_host_recent(uint32_t now_ms) { (void)now_ms; return false; }
 int sysmenu_msg_key(int key) { (void)key; return 0; }
 void sysmenu_msg_draw(void) {}
 bool usb_configured(void) { return false; }
@@ -76,27 +85,39 @@ bool gen_set_freq(double hz) {
 }
 bool gen_set_amplitude(long mv) { return (void)mv, true; }
 bool gen_set_offset(long mv) { return (void)mv, true; }
+bool gen_set_load(unsigned ohm) { return (void)ohm, true; }
+bool gen_set_arb(int w) { return (void)w, true; }
+int gen_arb(void) { return 0; }
+unsigned gen_load_ohm(void) { return 0; }
+long gen_amp_max_mv(void) { return GEN_AMP_MAX_MV; }
+long gen_offset_max_mv(void) { return GEN_OFFSET_MAX_MV; }
 bool gen_set_duty(int d) { return (void)d, true; }
 bool gen_set_symmetry(int s) { return (void)s, true; }
 void gen_output(bool on) { (void)on; }
 bool gen_load(enum gen_shape s, bool out) { return (void)s, (void)out, true; }
 
 int main(void) {
+    static uint8_t screen[GFX_FRAME_BYTES];
     uint32_t t = 10000;
     gen_ui_enter();
     gen_ui_key(KEY_F2, t);  // the frequency's number editor
     int before = freq_sets;
     gen_ui_key(KEY_UP, t);
     CHECK(freq_sets == before + 1, "the editor is open: Up changes the frequency");
+    CHECK(gen_ui_poll(t) && frames == 1 && sent_at == GFX_FRAME_BYTES, "the generator screen is sent");
+    memcpy(screen, sent, sizeof screen);
 
-    // the power key held 0.5 s: the box shows (from 250 ms), the release redraws
+    // the power key held 0.5 s: the box shows (from 250 ms) over the screen, the release redraws without it
     power_ui_poll(false, t, 1000);  // key up: the hold's clock starts at the press
     CHECK(!power_ui_poll(true, t, 1000), "the hold is not complete");
     t += 500;
     CHECK(!power_ui_poll(true, t, 1000) && power_ui_shown(), "the box is up");
+    CHECK(frames == 2 && memcmp(sent, screen, sizeof sent), "the box is sent over the screen");
     t += 20;
     CHECK(!power_ui_poll(false, t, 1000) && !power_ui_shown(), "released: the box is gone");
     CHECK(scope_redraws == 0 && meter_redraws == 0, "only the generator screen redraws");
+    t += 100;
+    CHECK(gen_ui_poll(t) && !memcmp(sent, screen, sizeof sent), "the next frame is the screen alone");
 
     before = freq_sets;
     gen_ui_key(KEY_UP, t);

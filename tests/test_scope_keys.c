@@ -177,6 +177,32 @@ static void test_scale(void) {
     CHECK(tb_index() == TB_10S && strstr(toast, "limit"), "last timebase holds (%s)", toast);
     scope_set_timebase(TB_1MS);
 
+    // held arrows step once per 500 ms (OpenOSC #280): repeats every 80 ms; a fresh press always steps
+    press(KEY_RIGHT);
+    for (unsigned i = 1; i <= 6; i++) rep(KEY_RIGHT, i);  // 480 ms after the press
+    CHECK(tb_index() == TB_1MS + 1, "held Right: one step in 480 ms: %u", tb_index());
+    rep(KEY_RIGHT, 7);  // 560 ms
+    CHECK(tb_index() == TB_1MS + 2, "and the next after 500 ms: %u", tb_index());
+    now += 3000;
+    rep(KEY_RIGHT, 8);  // a late repeat: one step, not a burst
+    CHECK(tb_index() == TB_1MS + 3, "late repeat: one step: %u", tb_index());
+    press(KEY_LEFT);
+    press(KEY_LEFT);
+    press(KEY_LEFT);
+    CHECK(tb_index() == TB_1MS, "presses always step: %u", tb_index());
+    rep(KEY_LEFT, 1);  // 80 ms after the last press: held back
+    CHECK(tb_index() == TB_1MS, "a repeat 80 ms after a press waits: %u", tb_index());
+    now += 500;
+    rep(KEY_LEFT, 2);
+    CHECK(tb_index() == TB_1MS - 1, "Left repeats on its own timer: %u", tb_index());
+    now += 1000;  // a card switch at the moment of a step clears the timers: the next repeat passes
+    sk_key(KEY_RIGHT, 0, now, toast, sizeof toast);
+    sk_key(KEY_F2, 0, now, toast, sizeof toast);
+    sk_key(KEY_F1, 0, now, toast, sizeof toast);
+    rep(KEY_RIGHT, 1);
+    CHECK(tb_index() == TB_1MS + 1, "the first repeat after a card switch passes: %u", tb_index());
+    scope_set_timebase(TB_1MS);
+
     // F1 again: CH2 when on (it boots at 100 mV)
     press(KEY_F1);
     CHECK(sk_channel() == 1 && strstr(toast, "CH2 is off"), "CH2 off: stays on CH1 (%s)", toast);

@@ -1,19 +1,19 @@
 #include "gen_screen.h"
 
+#include "../genwave.h"
 #include "menu_scope.h"
 
 // Preview panel under the status bar, settings rows below it, card keys at the bottom (the editor's need them)
 #define PREV_X 4
 #define PREV_Y 22
 #define PREV_W (GFX_W - 8)
-#define PREV_H 82
-#define PLOT_X (PREV_X + 30)              // left of it: the volt labels
+#define PREV_H 73
+#define PLOT_X (PREV_X + 42)              // left of it: the volt labels ("-500mV")
 #define PLOT_W (PREV_X + PREV_W - 6 - PLOT_X)
-#define PLOT_Y (PREV_Y + 8)
-#define PLOT_H (PREV_H - 16)
-#define PLOT_MV 5000                      // +-5 V full height: 5 Vpp at +-2.5 V offset fits
+#define PLOT_Y (PREV_Y + 16)              // a text row above and below the plot: the wave never runs through text
+#define PLOT_H (PREV_H - 32)
 #define ROWS_Y (PREV_Y + PREV_H + 3)
-#define ROW_H 16                          // six rows end above UI_KEYS_Y
+#define ROW_H 16                          // seven rows end above UI_KEYS_Y
 #define MARGIN 4
 _Static_assert(ROWS_Y + UI_GEN_ROWS_MAX * ROW_H <= UI_KEYS_Y, "generator rows run into the keys");
 
@@ -25,6 +25,8 @@ int ui_gen_rows(const ui_gen_view_t *v, uint8_t rows[UI_GEN_ROWS_MAX]) {
     rows[n++] = UI_GEN_ROW_OFFSET;
     if (v->shape == UI_GEN_PULSE) rows[n++] = UI_GEN_ROW_DUTY;
     if (v->shape == UI_GEN_RAMP) rows[n++] = UI_GEN_ROW_SYM;
+    if (v->shape == UI_GEN_ARB) rows[n++] = UI_GEN_ROW_WAVE;
+    rows[n++] = UI_GEN_ROW_LOAD;
     rows[n++] = UI_GEN_ROW_OUTPUT;
     return n;
 }
@@ -36,8 +38,9 @@ static float sine(float p) {
     return p < 0.5f ? s : -s;
 }
 
-float ui_gen_wave(uint8_t shape, float p, uint8_t duty, uint8_t symmetry) {
+float ui_gen_wave(uint8_t shape, float p, uint8_t duty, uint8_t symmetry, uint8_t arb) {
     switch (shape) {
+    case UI_GEN_ARB: return 2 * genwave_value(arb, p) - 1;
     case UI_GEN_SQUARE: return p < 0.5f ? 1 : -1;
     case UI_GEN_PULSE: return p < duty / 100.0f ? 1 : -1;
     case UI_GEN_RAMP: {
@@ -49,10 +52,49 @@ float ui_gen_wave(uint8_t shape, float p, uint8_t duty, uint8_t symmetry) {
     }
 }
 
-static int mv_y(int32_t mv) {
-    if (mv > PLOT_MV) mv = PLOT_MV;
-    if (mv < -PLOT_MV) mv = -PLOT_MV;
-    return PLOT_Y + PLOT_H / 2 - (int)((int64_t)mv * (PLOT_H / 2) / PLOT_MV);
+const char *ui_gen_shape_label(const ui_gen_view_t *v) {
+    if (v->shape == UI_GEN_ARB) return genwave_names[v->arb < GENWAVE_COUNT ? v->arb : 0];
+    return ui_shape_names[v->shape < UI_GEN_SHAPES ? v->shape : 0];
+}
+
+// The preview's full scale: the smallest 1-2-5 step from 20 mV to 5 V that holds both levels
+static int32_t plot_mv(const ui_gen_view_t *v) {
+    static const int32_t steps[] = {20, 50, 100, 200, 500, 1000, 2000, 5000};
+    int32_t hi = v->offset_mv + v->amp_mv / 2, lo = v->offset_mv - v->amp_mv / 2, peak = hi > -lo ? hi : -lo;
+    for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; i++) {
+        if (peak <= steps[i]) return steps[i];
+    }
+    return 5000;
+}
+
+static int mv_y(int32_t mv, int32_t full) {
+    if (mv > full) mv = full;
+    if (mv < -full) mv = -full;
+    return PLOT_Y + PLOT_H / 2 - (int)((int64_t)mv * (PLOT_H / 2) / full);
+}
+
+// The frequency to the hertz (view freq_hz is whole hertz): "1kHz", "12.345kHz", "1.234567MHz"
+static char *freq_exact(char *out, int32_t hz) {
+    static const char *const units[] = {"Hz", "kHz", "MHz"};
+    uint32_t f = hz < 0 ? 0 : (uint32_t)hz, div = 1;
+    int u = 0;
+    while (u < 2 && f >= div * 1000U) div *= 1000U, u++;
+    int n = 0;
+    char digits[12];
+    for (uint32_t ip = f / div; ip || !n; ip /= 10) digits[n++] = (char)('0' + ip % 10);
+    char *o = out;
+    while (n) *o++ = digits[--n];
+    uint32_t frac = f % div;
+    if (frac) {
+        *o++ = '.';
+        for (uint32_t d = div / 10; d && frac; d /= 10) {
+            *o++ = (char)('0' + frac / d);
+            frac %= d;
+        }
+    }
+    for (const char *s = units[u]; *s; s++) *o++ = *s;
+    *o = 0;
+    return out;
 }
 
 static int bar_y(const gfx_font_t *f) { return (UI_STATUS_H - 1 - f->height) / 2 + 1; }
@@ -64,8 +106,9 @@ static void status_bar(const ui_gen_view_t *v) {
     x = ui_tag(x, 2, 14, v->on ? "ON" : "OFF", &font_medium, v->on ? UI_GREEN : UI_FRAME,
                v->on ? UI_BLACK : UI_TEXT) + 6;
     char f[24];
-    x = gfx_text(x, bar_y(&font_medium), ui_shape_names[v->shape & 3], &font_medium, UI_TEXT) + 6;
-    gfx_text(x, bar_y(&font_medium), ui_fmt_si_short(f, v->freq_hz, "Hz"), &font_medium, UI_TEXT);
+    x = gfx_text(x, bar_y(&font_medium), ui_gen_shape_label(v), &font_medium, UI_TEXT) + 6;
+    x = gfx_text(x, bar_y(&font_medium), freq_exact(f, v->freq_hz), &font_medium, UI_TEXT) + 6;
+    if (v->load50) gfx_text(x, bar_y(&font_medium), "50" UI_OHM, &font_medium, UI_ACCENT);  // the figures are at 50 ohm
 
     int r = GFX_W - 2 - 17;
     ui_battery(r, 5, v->battery, v->battery_low, v->battery_charging);
@@ -73,32 +116,37 @@ static void status_bar(const ui_gen_view_t *v) {
     if (v->usb) {
         r -= gfx_text_width("USB", &font_small);
         gfx_text(r, bar_y(&font_small), "USB", &font_small, UI_TEXT);
+        r -= 6;
+    }
+    if (v->ble) {
+        r -= gfx_text_width("BLE", &font_small);
+        gfx_text(r, bar_y(&font_small), "BLE", &font_small, UI_CH2);
     }
 }
 
 static void preview(const ui_gen_view_t *v) {
     ui_panel(PREV_X, PREV_Y, PREV_W, PREV_H);
-    static const struct {
-        int32_t mv;
-        const char *label;
-    } marks[] = {{PLOT_MV, "+5V"}, {0, "0"}, {-PLOT_MV, "-5V"}};
-    for (unsigned i = 0; i < sizeof marks / sizeof marks[0]; i++) {
-        int y = mv_y(marks[i].mv);
-        gfx_hdots(PLOT_X, y, PLOT_W, marks[i].mv ? 4 : 2, UI_FRAME);
-        int w = gfx_text_width(marks[i].label, &font_small);
-        gfx_text(PLOT_X - 4 - w, y - font_small.height / 2, marks[i].label, &font_small, UI_MUTED);
+    int32_t full = plot_mv(v);  // scaled to the signal, so 1 Vpp is not a flat line
+    for (int i = -1; i <= 1; i++) {
+        int y = mv_y(i * full, full);
+        gfx_hdots(PLOT_X, y, PLOT_W, i ? 4 : 2, UI_FRAME);
+        char m[16] = "+";
+        if (i) ui_fmt_si_short(i > 0 ? m + 1 : m, (float)(i * full) / 1000.0f, "V");  // "+500mV", "-500mV"
+        const char *label = i ? m : "0";
+        int w = gfx_text_width(label, &font_small);
+        gfx_text(PLOT_X - 4 - w, y - font_small.height / 2, label, &font_small, UI_MUTED);
     }
     uint8_t c = v->on ? UI_ACCENT : UI_MUTED;
     int py = 0;
-    for (int i = 0; i < PLOT_W; i++) {  // two periods
+    for (int i = 0; i < PLOT_W && gfx_rows_visible(PREV_Y, PREV_H); i++) {  // two periods; bands that miss it skip the maths
         float p = (float)(2 * i % PLOT_W) / PLOT_W;
-        float w = ui_gen_wave(v->shape, p, v->duty, v->symmetry);
-        int y = mv_y(v->offset_mv + (int32_t)(w * v->amp_mv / 2));
+        float w = ui_gen_wave(v->shape, p, v->duty, v->symmetry, v->arb);
+        int y = mv_y(v->offset_mv + (int32_t)(w * v->amp_mv / 2), full);
         if (i) gfx_line(PLOT_X + i - 1, py, PLOT_X + i, y, c);
         py = y;
     }
 
-    // Levels at a High-Z load, right-aligned: "High 500mV  Low -500mV"
+    // Levels at the load, right-aligned: "High 500mV  Low -500mV"
     char a[24];
     int32_t level[2] = {v->offset_mv - v->amp_mv / 2, v->offset_mv + v->amp_mv / 2};
     static const char *const names[2] = {"Low ", "High "};
@@ -122,23 +170,31 @@ static void preview(const ui_gen_view_t *v) {
     if (!v->on) {
         gfx_text(PLOT_X + 4, PREV_Y + 3, "Output off", &font_small, UI_MUTED);
     }
+    if (v->load50) {  // Gen Out is a 50 ohm source: with nothing connected the jack carries twice the figures
+        ui_fmt_si_short(a, (float)v->amp_mv / 500.0f, "Vpp");
+        int x = gfx_text(PLOT_X + 4, PREV_Y + PREV_H - 3 - font_small.height, "Open circuit ", &font_small, UI_MUTED);
+        gfx_text(x, PREV_Y + PREV_H - 3 - font_small.height, a, &font_small, UI_ACCENT);
+    }
 }
 
 static const char *row_name(uint8_t row) {
-    static const char *const names[] = {"Shape", "Frequency", "Amplitude", "Offset", "Duty", "Symmetry", "Output"};
+    static const char *const names[] = {"Shape", "Frequency", "Amplitude", "Offset", "Duty",
+                                        "Symmetry", "Output", "Load", "Wave"};
     return names[row];
 }
 
 static bool row_live(const ui_gen_view_t *v, uint8_t row) {
-    return !(v->levels_fixed && (row == UI_GEN_ROW_AMP || row == UI_GEN_ROW_OFFSET));
+    return !(v->levels_fixed && (row == UI_GEN_ROW_AMP || row == UI_GEN_ROW_OFFSET || row == UI_GEN_ROW_LOAD));
 }
 
 static const char *row_value(const ui_gen_view_t *v, uint8_t row, char *buf) {
     switch (row) {
-    case UI_GEN_ROW_SHAPE: return ui_shape_names[v->shape & 3];
-    case UI_GEN_ROW_FREQ: return ui_fmt_si_short(buf, v->freq_hz, "Hz");
+    case UI_GEN_ROW_SHAPE: return ui_shape_names[v->shape < UI_GEN_SHAPES ? v->shape : 0];
+    case UI_GEN_ROW_WAVE: return genwave_names[v->arb < GENWAVE_COUNT ? v->arb : 0];
+    case UI_GEN_ROW_FREQ: return freq_exact(buf, v->freq_hz);
     case UI_GEN_ROW_AMP: return ui_fmt_si_short(buf, (float)v->amp_mv / 1000.0f, "Vpp");
     case UI_GEN_ROW_OFFSET: return ui_fmt_si_short(buf, (float)v->offset_mv / 1000.0f, "V");
+    case UI_GEN_ROW_LOAD: return v->load50 ? "50" UI_OHM : "High-Z";
     case UI_GEN_ROW_DUTY:
     case UI_GEN_ROW_SYM: {
         ui_fmt_fixed(buf, row == UI_GEN_ROW_DUTY ? v->duty : v->symmetry, 0);
@@ -176,7 +232,7 @@ static void row(const ui_gen_view_t *v, uint8_t id, int y, bool sel) {
     char buf[24];
     const char *s = row_value(v, id, buf);
     uint8_t vc = !live ? UI_MUTED : sel ? UI_ACCENT : UI_TEXT;
-    if (sel && id == UI_GEN_ROW_SHAPE) {
+    if (sel && (id == UI_GEN_ROW_SHAPE || id == UI_GEN_ROW_LOAD || id == UI_GEN_ROW_WAVE)) {  // a choice: Left and Right
         int r = gfx_text(vx - gfx_char_width('>', &font_medium), y + 2, ">", &font_medium, UI_MUTED);
         int l = r - gfx_char_width('>', &font_medium) - 3 - gfx_text_width(s, &font_medium);
         gfx_text(l, y + 2, s, &font_medium, vc);
@@ -193,11 +249,11 @@ void ui_gen_draw(const ui_gen_view_t *v) {
     gfx_clip_reset();
     gfx_clear(UI_BG);  // never 0: the FPGA layer stays hidden on this screen
     status_bar(v);
-    preview(v);
+    if (gfx_rows_visible(PREV_Y, PREV_H)) preview(v);  // its wave costs a float evaluation per column: only its bands
     uint8_t rows[UI_GEN_ROWS_MAX];
     int n = ui_gen_rows(v, rows);
     for (int i = 0; i < n; i++) {
-        row(v, rows[i], ROWS_Y + i * ROW_H, i == v->sel);
+        if (gfx_rows_visible(ROWS_Y + i * ROW_H, ROW_H)) row(v, rows[i], ROWS_Y + i * ROW_H, i == v->sel);
     }
 
     ui_key_t k[4];
@@ -205,9 +261,9 @@ void ui_gen_draw(const ui_gen_view_t *v) {
     if (v->editing) {
         ui_numedit_keys(&v->edit, k);
     } else {
-        k[0] = (ui_key_t){"Shape", ui_shape_names[v->shape & 3], 0, true};
+        k[0] = (ui_key_t){"Shape", ui_gen_shape_label(v), 0, true};
         k[1] = (ui_key_t){"Freq", ui_fmt_si_short(f, v->freq_hz, "Hz"), 0, true};
-        k[2] = (ui_key_t){"Ampl", ui_fmt_si_short(a, (float)v->amp_mv / 1000.0f, "V"), 0, !v->levels_fixed};
+        k[2] = (ui_key_t){"Ampl", ui_fmt_si_short(a, (float)v->amp_mv / 1000.0f, "Vpp"), 0, !v->levels_fixed};
         k[3] = (ui_key_t){"Output", v->on ? "ON" : "OFF", v->on ? UI_GREEN : 0, true};
     }
     ui_softkeys(k, UI_KEYS_Y, UI_KEYS_H, -1);

@@ -1,21 +1,26 @@
-// The USB drive end to end on the host: real shots.c on the fake data flash, usb_files.c, vfat.c and msc.c; a host model reads
-// the volume as a FAT12 disk through READ(10) (its own small reader), so a mount shows what a computer would: the files, their
-// bytes, the medium change when a Save changes the list, a recycled slot refused, the shot's slot let go after reading.
+// The USB drive end to end on the host: real shots.c, mlog.c and waves.c on the fake data flash, usb_files.c, vfat.c and
+// msc.c; a host model reads the volume as a FAT16 disk through READ(10) (its own small reader), so a mount shows what a
+// computer would: the files, their bytes, the medium change when a Save changes the list, a recycled slot refused, the
+// shot's slot let go after reading, the meter log and a waveform record as CSV.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define FD_BYTE_NS 267
 #include "crc32.h"
+#include "clock.h"
 #include "dataflash.h"
 #include "fake_dataflash.h"
 #include "log.h"
+#include "logcsv.h"
+#include "mlog.h"
 #include "msc.h"
 #include "png_enc.h"
 #include "scrpng.h"
 #include "shots.h"
 #include "usb_files.h"
 #include "vfat.h"
+#include "waves.h"
 
 static int fails;
 #define CHECK(c)                                                \
@@ -68,11 +73,22 @@ static void make_screen(unsigned seed) {
 }
 
 static bool host_polls;  // a host that sends a TEST UNIT READY every 100 ms, as the main loop passes
+static bool in_cmd;      // between its own commands only
 static bool tur(void);
+static struct mlog_sample msmp = {true, false, METER_DCV, 1.5f};
 static void tick1(void) {
     fd.now_ns += 1000000U;
     clock_ms = (uint32_t)(fd.now_ns / 1000000U);
     shots_poll(clock_ms);
+    waves_poll(waves_busy() && !shots_busy(), false);  // the record after its shot, as logs_app.c
+    mlog_poll(clock_ms, &msmp);
+}
+
+// The stopped record the waveform reader gives
+static int8_t count_of(int ch, unsigned i) { return (int8_t)((int)((i * 3U + (unsigned)ch * 50U) % 200U) - 100); }
+static int rec_read(int ch, int8_t *dst, unsigned n) {
+    for (unsigned i = 0; i < n; i++) dst[i] = count_of(ch, i);
+    return (int)n;
 }
 static void pass(void);
 
@@ -88,7 +104,7 @@ static uint32_t tick(uint32_t ms) {  // time passes in main-loop passes of 1 ms
     for (uint32_t i = 0; i < ms; i++) {
         tick1();
         usbfs_poll(clock_ms, msc_last_activity(), msc_busy());
-        if (host_polls && clock_ms % 100U == 0) {
+        if (host_polls && !in_cmd && clock_ms % 100U == 0) {
             host_polls = false;
             tur();
             host_polls = true;
@@ -98,7 +114,7 @@ static uint32_t tick(uint32_t ms) {  // time passes in main-loop passes of 1 ms
 }
 static void pass(void) { tick(1); }
 static void idle(void) {
-    for (unsigned n = 0; shots_active() && n < 100000; n++) pass();
+    for (unsigned n = 0; (shots_active() || waves_active() || waves_busy()) && n < 100000; n++) pass();
 }
 static void save(unsigned seed, const char *name) {
     make_screen(seed);
@@ -107,10 +123,11 @@ static void save(unsigned seed, const char *name) {
     idle();
 }
 
-// --- the host's side: SCSI over the transport, then a FAT12 reader ----------------------------------------------------
+// --- the host's side: SCSI over the transport, then a FAT16 reader ----------------------------------------------------
 static uint8_t status;
 static uint32_t got;
 static uint8_t data[70000];
+#define DATA_LBA 321U
 
 static void scsi(const uint8_t *cb, unsigned len, uint32_t host_len) {
     uint8_t cbw[31] = {'U', 'S', 'B', 'C', 1};
@@ -120,6 +137,7 @@ static void scsi(const uint8_t *cb, unsigned len, uint32_t host_len) {
     memcpy(cbw + 15, cb, len);
     got = 0;
     status = 99;
+    in_cmd = true;
     msc_out(cbw, 31);
     for (unsigned guard = 0; guard < 100000 && status == 99; guard++) {
         tick(1);
@@ -135,6 +153,7 @@ static void scsi(const uint8_t *cb, unsigned len, uint32_t host_len) {
         }
         if (msc_halt_in()) msc_halt_cleared(true);
     }
+    in_cmd = false;
 }
 
 static bool tur(void) {
@@ -157,23 +176,27 @@ static bool read_sectors(uint32_t lba, uint32_t n, uint8_t *dst) {
     return true;
 }
 
-// a mounted FAT12 volume of one read-only directory
+// a mounted FAT16 volume of one read-only directory
 struct entry {
     char name[13];
     uint32_t first, size;
+    uint16_t date, time;  // written
 };
-static struct entry dir[40];
+static struct entry dir[50];
 static unsigned ndir;
-static uint8_t fat[5 * 512];
+static uint8_t fat[156 * 512];
 
 static bool mount(void) {
     uint8_t b[512];
     if (!read_sectors(0, 1, b) || b[510] != 0x55 || b[511] != 0xAA) return false;
-    if (!read_sectors(1, 5, fat)) return false;
-    static uint8_t root[4 * 512];
-    if (!read_sectors(11, 4, root)) return false;
+    if (b[13] != 16 || memcmp(b + 54, "FAT16   ", 8) != 0) return false;
+    for (unsigned k = 0; k < 156; k += 52) {
+        if (!read_sectors(1 + k, 52, fat + k * 512U)) return false;
+    }
+    static uint8_t root[8 * 512];
+    if (!read_sectors(313, 8, root)) return false;
     ndir = 0;
-    for (unsigned i = 0; i < 64 && root[i * 32]; i++) {
+    for (unsigned i = 0; i < 128 && root[i * 32]; i++) {
         const uint8_t *e = root + i * 32;
         if (e[11] == 8) continue;
         struct entry *d = &dir[ndir++];
@@ -183,6 +206,8 @@ static bool mount(void) {
         for (unsigned j = 8; j < 11 && e[j] != ' '; j++) d->name[k++] = (char)e[j];
         d->name[k] = 0;
         d->first = e[26] | (unsigned)e[27] << 8;
+        d->time = (uint16_t)(e[22] | e[23] << 8);
+        d->date = (uint16_t)(e[24] | e[25] << 8);
         d->size = e[28] | (uint32_t)e[29] << 8 | (uint32_t)e[30] << 16 | (uint32_t)e[31] << 24;
     }
     return true;
@@ -195,28 +220,25 @@ static struct entry *find(const char *name) {
     return NULL;
 }
 
-static unsigned fat12(unsigned n) {
-    unsigned o = n * 3 / 2, v = fat[o] | (unsigned)fat[o + 1] << 8;
-    return n & 1 ? v >> 4 : v & 0xFFF;
-}
+static unsigned fat16(unsigned n) { return fat[2 * n] | (unsigned)fat[2 * n + 1] << 8; }
 
 static bool read_file(const char *name, uint8_t *out, uint32_t *size) {
     struct entry *e = find(name);
     if (!e) return false;
     *size = e->size;
     uint32_t done = 0;
-    for (unsigned c = e->first; e->size && done < e->size; c = fat12(c)) {
-        uint8_t s[512];
-        if (!read_sectors(15 + c - 2, 1, s)) return false;
-        uint32_t n = e->size - done < 512 ? e->size - done : 512;
+    for (unsigned c = e->first; e->size && done < e->size; c = fat16(c)) {
+        static uint8_t s[8192];
+        if (!read_sectors(DATA_LBA + (c - 2) * 16U, 16, s)) return false;
+        uint32_t n = e->size - done < 8192 ? e->size - done : 8192;
         memcpy(out + done, s, n);
         done += n;
-        if (fat12(c) >= 0xFF8) break;
+        if (fat16(c) >= 0xFFF8) break;
     }
     return done == e->size;
 }
 
-static uint8_t file[70000];
+static uint8_t file[320000];
 
 int main(void) {
     for (unsigned i = 0; i < 13; i++) pal13[i] = (uint16_t)(0x1111U * (i + 1U));
@@ -227,6 +249,8 @@ int main(void) {
     df_init(&fd_bus);
     CHECK(df_open() == DF_READY);
     shots_init(&fake_hw, rbuf, pal13, pal_cd);
+    mlog_init();
+    waves_init(rec_read, (int8_t *)rbuf);
     idle();
 
     struct usbfs_cfg cfg = {cal, txt_info, txt_settings, refresh, 0xCAFE0001U};
@@ -332,6 +356,64 @@ int main(void) {
     CHECK(!tur() && sense_is(6, 0x28) && tur());
     usbfs_reset();
     CHECK(tur() && mount());
+    CHECK(!find("METER001.CSV"));
+
+    // the meter log and a Save with its waveform record: a medium change, then METER001.CSV and WAVnnnn.CSV beside its shot
+    CHECK(mlog_start(0, clock_ms));
+    tick(10500);
+    mlog_stop();
+    struct mlog_view mv;
+    mlog_view(&mv);
+    CHECK(mv.rows >= 10U && mv.rows <= 11U);
+    make_screen(5);
+    CHECK(shots_request("W", clock_ms));
+    struct wave_meta wm = {0, 0, 3, 8000, 1e6f, 4000.0f, {0.5f, 2.0f}, {-25, 40}, 1796333645U};
+    shots_request_id(&wm.seq, &wm.ms);
+    CHECK(waves_request(&wm));
+    for (unsigned n = 0; (shots_busy() || waves_busy()) && n < 100000; n++) tick(1);
+    idle();
+    tick(USBFS_QUIET_MS + 10);
+    tick(USBFS_GONE_MS);
+    CHECK(!tur() && sense_is(6, 0x28) && tur() && mount());
+    CHECK(mv.session == 1 && read_file("METER001.CSV", file, &size) && size == 30U + mv.rows * LOGCSV_METER_LINE);
+    CHECK(!memcmp(file, "Time (s),Value,Unit,Function\r\n", 30));
+    for (uint32_t i = 0; i < mv.rows; i++) {
+        const char *ln = (const char *)file + 30 + i * 40;
+        CHECK(!memcmp(ln + 18, ",+1.50000E+00,V,DC V\r\n", 22));
+        CHECK(strtod(ln, NULL) == (double)i);  // a row a second from the first
+    }
+    char wname[16];
+    snprintf(wname, sizeof wname, "WAV%04u.CSV", (unsigned)(wm.seq % 10000U));
+    CHECK(read_file(wname, file, &size) && size == 26U + 8000U * 39U);
+    CHECK(!memcmp(file, "Time (s),CH1 (V),CH2 (V)\r\n", 26));
+    for (unsigned i = 0; i < 8000; i += 997) {
+        char *ln = (char *)file + 26 + i * 39, *p;
+        double t = strtod(ln, &p), v1 = strtod(p + 1, &p), v2 = strtod(p + 1, &p);
+        CHECK(t > ((double)i - 4000.0) * 1e-6 - 1e-12 && t < ((double)i - 4000.0) * 1e-6 + 1e-12);
+        CHECK(v1 == (count_of(1, i) + 25) * 0.5 / 25.0 && v2 == (count_of(2, i) - 40) * 2.0 / 25.0);
+        CHECK(p[0] == '\r' && p[1] == '\n');
+    }
+    CHECK(find(wname)->date == clock_fat_date(1796333645U) && find(wname)->time == clock_fat_time(1796333645U));
+    CHECK(find("METER001.CSV")->date == ((2026 - 1980) << 9 | 11 << 5 | 30));  // started while no time was set
+    for (unsigned i = 1; i < ndir; i++) {  // right after its shot in the directory
+        if (!strcmp(dir[i].name, wname)) CHECK(!strncmp(dir[i - 1].name, "SHOT", 4) && !strncmp(dir[i - 1].name + 4, wname + 3, 4));
+    }
+    // a second log: the first stays readable meanwhile; after the medium change both are listed, the meter logs before
+    // the shots. Started with the clock set (an hour east of UTC): its start in the header and as its date
+    CHECK(clock_set(1796333645U, 60, 1796333645U, clock_ms));
+    CHECK(mlog_start(0, clock_ms));
+    tick(50);
+    CHECK(read_file("METER001.CSV", file, &size) && size == 30U + mv.rows * LOGCSV_METER_LINE);
+    tick(3500);
+    mlog_stop();
+    tick(USBFS_QUIET_MS + 10);
+    tick(USBFS_GONE_MS);
+    CHECK(!tur() && sense_is(6, 0x28) && tur() && mount());
+    CHECK(find("METER001.CSV") && read_file("METER002.CSV", file, &size) && size >= 55U + 3U * 40U && size <= 55U + 4U * 40U);
+    CHECK(!memcmp(file, "Time (s) from 2026-12-03 22:34:05,Value,Unit,Function\r\n", 55) && file[55 + 18] == ',');
+    CHECK(find("METER002.CSV")->date == clock_fat_date(1796333645U + 3600U));
+    CHECK(find("INFO.TXT")->date == clock_fat_date(clock_local_now(clock_ms)));
+    CHECK(!strcmp(dir[4].name, "METER001.CSV") && !strcmp(dir[5].name, "METER002.CSV") && !strncmp(dir[6].name, "SHOT", 4));
 
     CHECK(fd.violations == 0);
     printf(fails ? "test_usb_files: %d failures\n" : "test_usb_files: all passed\n", fails);

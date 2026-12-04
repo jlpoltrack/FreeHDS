@@ -310,22 +310,20 @@ static void test_meter_screen(void) {
     ui_meter_view_t v;
     memset(&v, 0, sizeof v);
     v.current = true;
-    v.title = "DC current";
-    v.bar = -1;
     v.key_sel = -1;
     memset(frame + GFX_FRAME_BYTES, 0x55, 16);
     ui_meter_draw(&v);
     CHECK(frame[GFX_FRAME_BYTES] == 0x55);
     CHECK(count(UI_CLEAR) == 0);       // nothing shows the FPGA layer
-    CHECK(gfx_get(GFX_W - 1, 30) == UI_RED);  // the current band spans the screen
-    int white = count(UI_WHITE);
-    v.jack = "A jack";  // the jack to use: a second line of white text in the band, nothing outside it
+    CHECK(gfx_get(GFX_W - 1, 10) == UI_RED);  // current: the status bar red across the screen
+    int text = count(UI_TEXT), red = count(UI_RED);
+    v.jack = "A jack";  // the jack to use, in the state row after CURRENT
     memset(frame + GFX_FRAME_BYTES, 0x55, 16);
     ui_meter_draw(&v);
-    CHECK(frame[GFX_FRAME_BYTES] == 0x55 && count(UI_WHITE) > white + 40 && gfx_get(GFX_W - 1, 30) == UI_RED);
+    CHECK(frame[GFX_FRAME_BYTES] == 0x55 && count(UI_TEXT) > text + 40 && count(UI_RED) == red);
     v.jack = 0;
     ui_meter_draw(&v);
-    CHECK(count(UI_WHITE) == white);
+    CHECK(count(UI_TEXT) == text);
     v.current = false;
     ui_meter_draw(&v);
     CHECK(count(UI_RED) == 0);
@@ -351,6 +349,28 @@ static void test_meter_screen(void) {
     CHECK(count(UI_RED) > 0);
     v.bad = 0;
     v.debug = false;
+
+    // The digits: one height, inside their box, right-aligned; a 5-digit leading 1 is a narrow half digit, and a reading
+    // too wide at 0.8 (-2.4988) draws narrower, never past the box
+    static const char *const dv[] = {"12.345", "-12.345", "1.9999", "2.9999", "-2.4988", "-88.888", "OL"};
+    int dl[7], dr[7], dt[7], db[7], dhs[7];
+    for (int i = 0; i < 7; i++) {
+        gfx_clear(UI_BG);
+        dhs[i] = ui_meter_digits(8, 40, 304, 148, dv[i], UI_TEXT);
+        dl[i] = GFX_W, dr[i] = -1, dt[i] = GFX_H, db[i] = -1;
+        for (int y = 0; y < GFX_H; y++) {
+            for (int x = 0; x < GFX_W; x++) {
+                if (gfx_get(x, y) != UI_TEXT) continue;
+                if (x < dl[i]) dl[i] = x;
+                if (x > dr[i]) dr[i] = x;
+                if (y < dt[i]) dt[i] = y;
+                if (y > db[i]) db[i] = y;
+            }
+        }
+        CHECK(dl[i] >= 8 && dr[i] < 312 && dt[i] >= 40 && db[i] < 188 && dr[i] > 300 && dhs[i] == dhs[0]);
+    }
+    CHECK(dhs[0] >= 105 && dl[2] > dl[3]);  // the half digit starts right of a full 2
+    CHECK(dr[4] - dl[4] == dr[5] - dl[5] && dr[3] - dl[3] > 270);  // -2.4988 at 0.7 as -88.888; 2.9999 wide at 0.8
 
     // Trend: a ramp then OL (top edge, accent) then a gap; nothing outside its box
     static float ring[8] = {1, 2, 3, 4, 5, 0, 0, 0};
@@ -390,18 +410,22 @@ static void test_gen_screen(void) {
     ui_gen_view_t v;
     memset(&v, 0, sizeof v);
     uint8_t rows[UI_GEN_ROWS_MAX];
-    CHECK(ui_gen_rows(&v, rows) == 5 && rows[4] == UI_GEN_ROW_OUTPUT);  // sine: no duty or symmetry row
+    CHECK(ui_gen_rows(&v, rows) == 6 && rows[4] == UI_GEN_ROW_LOAD && rows[5] == UI_GEN_ROW_OUTPUT);  // sine: no duty or symmetry row
     v.shape = UI_GEN_PULSE;
-    CHECK(ui_gen_rows(&v, rows) == 6 && rows[4] == UI_GEN_ROW_DUTY);
+    CHECK(ui_gen_rows(&v, rows) == 7 && rows[4] == UI_GEN_ROW_DUTY && rows[5] == UI_GEN_ROW_LOAD);
     v.shape = UI_GEN_RAMP;
-    CHECK(ui_gen_rows(&v, rows) == 6 && rows[4] == UI_GEN_ROW_SYM);
+    CHECK(ui_gen_rows(&v, rows) == 7 && rows[4] == UI_GEN_ROW_SYM);
+    v.shape = UI_GEN_ARB;  // a library shape: its Wave row, its name in the status bar and on F1
+    v.arb = 6;
+    CHECK(ui_gen_rows(&v, rows) == 7 && rows[4] == UI_GEN_ROW_WAVE && !strcmp(ui_gen_shape_label(&v), "Sinc"));
+    CHECK(ui_gen_wave(UI_GEN_ARB, 0.5f, 0, 0, 6) == 1 && ui_gen_wave(UI_GEN_ARB, 0, 0, 0, 0) == -1);
 
-    float e = ui_gen_wave(UI_GEN_SINE, 0.25f, 0, 0) - 1, z = ui_gen_wave(UI_GEN_SINE, 0.5f, 0, 0);
+    float e = ui_gen_wave(UI_GEN_SINE, 0.25f, 0, 0, 0) - 1, z = ui_gen_wave(UI_GEN_SINE, 0.5f, 0, 0, 0);
     CHECK(e < 0.002f && e > -0.002f && z < 0.002f && z > -0.002f);
-    CHECK(ui_gen_wave(UI_GEN_SINE, 0.75f, 0, 0) < -0.998f);
-    CHECK(ui_gen_wave(UI_GEN_PULSE, 0.2f, 25, 0) == 1 && ui_gen_wave(UI_GEN_PULSE, 0.3f, 25, 0) == -1);
-    CHECK(ui_gen_wave(UI_GEN_RAMP, 0.999f, 0, 100) > 0.99f);  // 100 %: a rising saw
-    CHECK(ui_gen_wave(UI_GEN_RAMP, 0.25f, 0, 50) == 0 && ui_gen_wave(UI_GEN_RAMP, 0.75f, 0, 50) == 0);
+    CHECK(ui_gen_wave(UI_GEN_SINE, 0.75f, 0, 0, 0) < -0.998f);
+    CHECK(ui_gen_wave(UI_GEN_PULSE, 0.2f, 25, 0, 0) == 1 && ui_gen_wave(UI_GEN_PULSE, 0.3f, 25, 0, 0) == -1);
+    CHECK(ui_gen_wave(UI_GEN_RAMP, 0.999f, 0, 100, 0) > 0.99f);  // 100 %: a rising saw
+    CHECK(ui_gen_wave(UI_GEN_RAMP, 0.25f, 0, 50, 0) == 0 && ui_gen_wave(UI_GEN_RAMP, 0.75f, 0, 50, 0) == 0);
 
     v.on = true;
     v.freq_hz = 1000;
@@ -457,6 +481,31 @@ static void test_scope_refs(void) {
     ui_scope_ref_reader(NULL);
 }
 
+// Every value a scope soft key can carry fits its one-line key (2026-12-04: "T1+2" ran past "Analyze")
+static bool key_fits(const char *title, const char *value) {
+    bool ok = gfx_text_width(value, &font_medium) <= ui_softkey_value_w(title);
+    if (!ok) printf("soft key %s: \"%s\" too wide\n", title ? title : "(value alone)", value);
+    return ok;
+}
+
+static void test_softkey_fit(void) {
+    for (int i = 0; ui_timebase_names[i]; i++) CHECK(key_fits(NULL, ui_timebase_names[i]));  // F1
+    // F2 and F3: the widest of ui_fmt_si_short's forms at every prefix, signed, the edge glyph before a level
+    for (float m = 1e-12f; m < 2e6f; m *= 10.0f) {
+        for (int k = 0; k < 4; k++) {
+            float x = -9.999f * (k == 0 ? 1 : k == 1 ? 10 : k == 2 ? 100 : 0.5f) * m;
+            char t[16], l[16] = UI_EDGE_FALL;
+            ui_fmt_si_short(t, x, "s");
+            CHECK(key_fits(NULL, t));
+            ui_fmt_si_short(l + 1, x, "V");
+            CHECK(key_fits(NULL, l));
+        }
+    }
+    CHECK(key_fits(NULL, "Roll"));
+    static const char *const cur[] = {"T1", "T2", "T1+2", "V1", "V2", "V1+2"};  // scope_keys.c sk_cursor_name
+    for (int i = 0; i < 6; i++) CHECK(key_fits("Cur", cur[i]));
+}
+
 static void test_scope_cursors(void) {
     static ui_scope_view_t v;
     memset(&v, 0, sizeof v);
@@ -470,16 +519,16 @@ static void test_scope_cursors(void) {
     v.cur_x[0] = 150;  // the grid's centre column
     v.cur_x[1] = 250;
     v.cur_y[0] = 50;
-    v.cur_y[1] = -60;
+    v.cur_y[1] = -30;  // above the strips along the grid's bottom
     v.cur_s_per_col = 1e-3f / 25;
     v.cur_v_per_count = 0.04f;
     memset(frame + GFX_FRAME_BYTES, 0x55, 16);
     ui_scope_draw(&v, NULL);
     CHECK(frame[GFX_FRAME_BYTES] == 0x55);
     CHECK(UI_SCOPE_CX == 160 && UI_SCOPE_CY == 119);  // the FPGA grid's centre lines, read back on the scope
-    int x1 = UI_SCOPE_CX, x2 = UI_GRID_X + 250, y = UI_SCOPE_CY + 30;  // below the readout box
+    int x1 = UI_SCOPE_CX, x2 = UI_GRID_X + 250, y = UI_SCOPE_CY + 10;  // clear of the V lines and the strips
     CHECK(gfx_get(x1, y) == UI_PINK && gfx_get(x1, y + 1) == UI_PINK);    // cursor 1 selected: solid
-    CHECK(gfx_get(199, UI_SCOPE_CY + 60) == UI_PINK && gfx_get(200, UI_SCOPE_CY + 60) == UI_CLEAR);  // V2 dotted
+    CHECK(gfx_get(199, UI_SCOPE_CY + 30) == UI_PINK && gfx_get(200, UI_SCOPE_CY + 30) == UI_CLEAR);  // V2 dotted
     int dots = 0;
     for (int i = 0; i < 6; i++) dots += gfx_get(x2, y + i) == UI_PINK;
     CHECK(dots == 2);                                                       // cursor 2: one pixel in three
@@ -510,7 +559,7 @@ static void test_scope_softkeys(void) {
     v.trig_ch = 1;
     static const char *const titles[4] = {"Scale", "Pos", "Trig", "Gen"};
     for (int i = 0; i < 4; i++) v.key_title[i] = titles[i];
-    int y = UI_SCOPE_KEYS_Y + 1 + (UI_SCOPE_KEYS_H - 1) / 2;
+    int y = UI_FOOT_Y + 1 + (UI_FOOT_H - 1) / 2;  // the footer keys' middle row
     for (int sel = 0; sel <= 3; sel++) {
         v.key_sel = (uint8_t)sel;
         ui_scope_draw(&v, NULL);
@@ -606,7 +655,7 @@ static void test_menu(void) {
     ui_menu_key(&m, KEY_RIGHT);
     CHECK(ui_menu_item(&m)->id == UI_GEN_OUTPUT && !strcmp(m.stack[1].page->title, "Generator"));
     store[UI_GEN_AMP] = 1000;
-    CHECK(!strcmp(ui_menu_value(&m, &ui_gen_menu.items[3], buf), "1.000Vpp"));
+    CHECK(!strcmp(ui_menu_value(&m, &ui_gen_menu.items[4], buf), "1.000Vpp"));
     ui_menu_open(&m, &ui_ch2_menu, &ops);
     CHECK(ui_menu_item(&m)->id == UI_CH2_ON && ui_menu_key(&m, KEY_BACK) == UI_MENU_CLOSED);
 
@@ -614,7 +663,7 @@ static void test_menu(void) {
     ui_menu_open(&m, &ui_settings_menu, &ops);
     ui_menu_key(&m, KEY_UP);
     ui_menu_key(&m, KEY_RIGHT);
-    for (int i = 0; i < 5; i++) {  // Brightness, Dim after, Auto off, Wake on, Key beep, Restore defaults
+    for (int i = 0; i < 6; i++) {  // Brightness, Colours, Dim after, Auto off, Wake on, Key beep, Restore defaults
         ui_menu_key(&m, KEY_DOWN);
     }
     CHECK(ui_menu_item(&m)->id == UI_SYS_DEFAULTS);
@@ -728,6 +777,8 @@ static void test_grid(void) {
     ui_menu_open(&m, &ui_gen_menu, &cops);
     ui_menu_key(&m, KEY_DOWN);
     CHECK(ui_menu_item(&m)->id == UI_GEN_SHAPE);
+    ui_menu_key(&m, KEY_DOWN);
+    CHECK(ui_menu_item(&m)->id == UI_GEN_WAVE);
     ui_menu_key(&m, KEY_DOWN);
     CHECK(ui_menu_item(&m)->id == UI_GEN_FREQ);
     store[UI_GEN_FREQ] = 3000000;
@@ -850,8 +901,9 @@ static void test_menu_jump(void) {
     CHECK(ui_menu_key(&m, KEY_F1) == UI_MENU_CHANGED && m.depth == 1);
     // Trigger page order (OpenOSC #201): Source first, Trigger 50% right after Level, the rest as before
     static const char *const trig[6] = {"Source", "Edge", "Level", "Trigger 50%", "Sweep", "Coupling"};
-    CHECK(ui_trigger_menu.count == 7);
+    CHECK(ui_trigger_menu.count == 8);  // then Force trigger and Save on Single (2026-12-03)
     for (int i = 0; i < 6; i++) CHECK(!strcmp(ui_trigger_menu.items[i].name, trig[i]), "trigger row %d", i);
+    CHECK(ui_trigger_menu.items[7].kind == UI_ITEM_TOGGLE && ui_trigger_menu.items[7].id == UI_TRIG_SAVE);
     CHECK(ui_trigger_menu.items[3].kind == UI_ITEM_ACTION && ui_trigger_menu.items[3].id == UI_AN_LEVEL50);
 }
 
@@ -903,6 +955,7 @@ int main(void) {
     test_numedit();
     test_meter_screen();
     test_gen_screen();
+    test_softkey_fit();
     test_scope_cursors();
     test_scope_refs();
     test_scope_softkeys();

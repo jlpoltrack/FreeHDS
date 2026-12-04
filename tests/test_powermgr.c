@@ -11,6 +11,7 @@
 #include "powermgr.h"
 #include "scpi.h"
 #include "uart_scpi.h"
+#include "ui/menu_scope.h"
 
 static int fails;
 #define CHECK(c)                                                  \
@@ -35,9 +36,14 @@ static void line(void) {  // a command line over USB: scpi.c counts it
     scpi_execute(l, strlen(l), &o);
 }
 
+static int32_t rows[256];  // the menu rows behind the scope paths (scope_ui_setting in the firmware)
+static int32_t row_get(uint16_t id) { return rows[id & 0xFF]; }
+static void row_set(uint16_t id, int32_t v) { rows[id & 0xFF] = v; }
+
 int main(void) {
     scpi_init("SER", "T");
     power_scpi_register();
+    power_scpi_rows(row_get, row_set);
     powermgr_init(0);
     duty_now = 0;
     powermgr_set_brightness(5);
@@ -123,6 +129,9 @@ int main(void) {
         {"SYST:SET? \"display.swap_channels\"", "false"},
         {"SYST:SET \"display.swap_channels\",true;:SYST:ERR?", "-224,\"Illegal parameter value\""},
         {"SYST:SET \"display.swap_channels\",OFF;:SYST:ERR?", "0,\"No error\""},
+        {"SYST:SET? \"scope.keys.keep_offset\"", "true"},
+        {"SYST:SET? \"generator.reference_output\"", "true"},
+        {"SYST:SET \"generator.reference_output\",false;:SYST:ERR?", "-224,\"Illegal parameter value\""},
         {"SYST:SET? \"display.language\"", "NAN"}, {"SYST:ERR?", "-224,\"Illegal parameter value\""},
         {"SYST:SET? display.brightness", "NAN"}, {"SYST:ERR?", "-104,\"Data type error\""},
         {"SYST:SET:KEYS? \"power.wake\"", "4,4,\"off\",\"dmm\",\"scope\",\"both\""},
@@ -131,6 +140,14 @@ int main(void) {
         {"SYST:SET:KEYS? \"power\"", "1,1,\"power.wake\""},
         {"SYST:SET:KEYS? \"nothing\"", "NAN"},
         {"SYST:SET \"power_off_minutes\",0;:SYST:POW:TIM?", "0"},
+        // the scope's paths, through the menu rows: System > Colours, Decode > View
+        {"SYST:SET? \"scope.appearance.scheme\"", "\"current\""},
+        {"SYST:SET \"scope.appearance.scheme\",\"high_contrast\";:SYST:SET? \"scope.appearance.scheme\"", "\"high_contrast\""},
+        {"SYST:SET \"scope.appearance.scheme\",\"daylight\";:SYST:ERR?", "-224,\"Illegal parameter value\""},
+        {"SYST:SET \"scope.decoder.view\",\"table\";:SYST:SET? \"scope.decoder.view\"", "\"table\""},
+        {"SYST:SET \"scope.decoder.view\",\"split\";:SYST:ERR?", "-224,\"Illegal parameter value\""},
+        {"SYST:SET:KEYS? \"scope\"", "3,3,\"scope.appearance.scheme\",\"scope.decoder.view\",\"scope.keys.keep_offset\""},
+        {"SYST:SET:KEYS? \"scope.decoder.view\"", "2,2,\"annotations\",\"table\""},
     };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         snprintf(text, sizeof text, "%s", cases[i].cmd);
@@ -141,13 +158,14 @@ int main(void) {
         if (!r || strcmp(rbuf, cases[i].want) != 0) fprintf(stderr, "%s -> %s, want %s\n", cases[i].cmd, rbuf, cases[i].want), fails++;
     }
     CHECK(powermgr_autooff() == 0 && powermgr_dim() == 2 && powermgr_brightness() == 7 && powermgr_wake() == 0);
+    CHECK(rows[UI_SYS_SCHEME & 0xFF] == 1 && rows[UI_DEC_VIEW & 0xFF] == 1);
     {  // every path, from the start
         char l[] = "SYST:SET:KEYS? \"\"";
         char r[512];
         scpi_out_t o = {.buf = r, .cap = sizeof r - 1};
         scpi_execute(l, strlen(l), &o);
         r[o.len] = 0;
-        const char *want = "8,8,\"display.brightness\",\"display.backlight_timeout_s\",";
+        const char *want = "12,12,\"display.brightness\",\"display.backlight_timeout_s\",";
         CHECK(!strncmp(r, want, strlen(want)));
     }
 

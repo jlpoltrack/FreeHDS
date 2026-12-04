@@ -7,6 +7,7 @@
 
 #include "powermgr.h"
 #include "scpi.h"
+#include "ui/menu_scope.h"
 #include "wake.h"
 
 #define ERR_RANGE -222
@@ -61,24 +62,40 @@ static const long hold_ms[1] = {PM_HOLD_MS};
 static const char *const wake_names[WAKE_CHOICES] = {"off", "dmm", "scope", "both"};  // enum wake_on
 static const char *const startup_names[1] = {"off"};  // the output is always off at power-up here
 static const char *const false_only[1] = {"false"};    // a Boolean we don't have: false (JSON, unquoted)
+static const char *const true_only[1] = {"true"};      // a Boolean that is always so here
+static const char *const scheme_names[2] = {"current", "high_contrast"};  // System > Colours
+static const char *const view_names[2] = {"annotations", "table"};        // Decode > View (OpenOSC's split: none here)
 
-enum { P_BRIGHT, P_DIM, P_DIM_PCT, P_SWAP, P_OFF, P_WAKE, P_HOLD, P_STARTUP, P_COUNT };
+enum { P_BRIGHT, P_DIM, P_DIM_PCT, P_SWAP, P_OFF, P_WAKE, P_HOLD, P_STARTUP, P_SCHEME, P_DEC_VIEW, P_KEEP_OFFSET, P_REF_OUT, P_COUNT };
 static const struct setting_path {
     const char *path;
     const long *nums;           // the numbers offered (NULL with names, or brightness's 10-100)
     const char *const *names;   // the names offered
     uint8_t n;
     bool flag;                  // names are JSON Booleans, unquoted
+    uint16_t row;               // a menu row (ui/menu_scope.h) holding the choice's index, through power_scpi_rows; 0 none
 } paths[P_COUNT] = {
-    [P_BRIGHT] = {"display.brightness", NULL, NULL, 0, false},
-    [P_DIM] = {"display.backlight_timeout_s", dim_s, NULL, PM_DIM_CHOICES, false},
-    [P_DIM_PCT] = {"display.backlight_idle_percent", dim_pct, NULL, 1, false},
-    [P_SWAP] = {"display.swap_channels", NULL, false_only, 1, true},  // zoyi_gui polls it
-    [P_OFF] = {"power_off_minutes", off_min, NULL, PM_OFF_CHOICES, false},
-    [P_WAKE] = {"power.wake", NULL, wake_names, WAKE_CHOICES, false},
-    [P_HOLD] = {"hold_ms", hold_ms, NULL, 1, false},
-    [P_STARTUP] = {"generator.startup_output", NULL, startup_names, 1, false},
+    [P_BRIGHT] = {"display.brightness", NULL, NULL, 0, false, 0},
+    [P_DIM] = {"display.backlight_timeout_s", dim_s, NULL, PM_DIM_CHOICES, false, 0},
+    [P_DIM_PCT] = {"display.backlight_idle_percent", dim_pct, NULL, 1, false, 0},
+    [P_SWAP] = {"display.swap_channels", NULL, false_only, 1, true, 0},  // zoyi_gui polls it
+    [P_OFF] = {"power_off_minutes", off_min, NULL, PM_OFF_CHOICES, false, 0},
+    [P_WAKE] = {"power.wake", NULL, wake_names, WAKE_CHOICES, false, 0},
+    [P_HOLD] = {"hold_ms", hold_ms, NULL, 1, false, 0},
+    [P_STARTUP] = {"generator.startup_output", NULL, startup_names, 1, false, 0},
+    [P_SCHEME] = {"scope.appearance.scheme", NULL, scheme_names, 2, false, UI_SYS_SCHEME},
+    [P_DEC_VIEW] = {"scope.decoder.view", NULL, view_names, 2, false, UI_DEC_VIEW},
+    [P_KEEP_OFFSET] = {"scope.keys.keep_offset", NULL, true_only, 1, true, 0},  // Auto Setup never moves a position
+    [P_REF_OUT] = {"generator.reference_output", NULL, true_only, 1, true, 0},  // the probe terminal is always on
 };
+
+static int32_t (*row_get)(uint16_t id);
+static void (*row_set)(uint16_t id, int32_t v);
+
+void power_scpi_rows(int32_t (*get)(uint16_t id), void (*set)(uint16_t id, int32_t v)) {
+    row_get = get;
+    row_set = set;
+}
 
 static const char *skip_blanks(const char *p) {
     while (*p == ' ' || *p == '\t') p++;
@@ -112,6 +129,7 @@ static int find_path(const char *name) {
 
 // The value in force: brightness in percent, else its index in the offered list
 static long current(int i) {
+    if (paths[i].row) return row_get ? row_get(paths[i].row) % paths[i].n : 0;
     switch (i) {
     case P_BRIGHT: return powermgr_brightness() * 10L;
     case P_DIM: return powermgr_dim();
@@ -162,7 +180,7 @@ static int s_set(const scpi_req_t *req) {
     if (quoted != (s->names != NULL && !s->flag)) return ERR_TYPE;
     size_t n = 0;
     long v = 0;
-    if (s->flag) {  // true|false|ON|OFF|1|0: only false is offered
+    if (s->flag) {  // true|false|ON|OFF|1|0: only the one value offered
         bool on = false;
         while (p[n] && p[n] != ' ' && p[n] != ',') n++;
         if (n >= sizeof word) return ERR_NAME;
@@ -171,7 +189,7 @@ static int s_set(const scpi_req_t *req) {
         p += n;
         bool t = !strcmp(word, "true"), f = !strcmp(word, "false");
         if (!t && !f && !scpi_param_bool(word, &on)) return ERR_NAME;
-        if (t || (!f && on)) return ERR_NAME;
+        if ((t || (!f && on)) != (s->names == true_only)) return ERR_NAME;
         p = skip_blanks(p);
         return *p ? (*p == ',' ? ERR_EXTRA : ERR_TYPE) : SCPI_OK;
     }
@@ -212,7 +230,8 @@ static int s_set(const scpi_req_t *req) {
         k = index_of(s->nums, s->n, v);
         if (k < 0) return ERR_RANGE;
     }
-    if (i == P_DIM) powermgr_set_dim(k);
+    if (s->row && row_set) row_set(s->row, k);
+    else if (i == P_DIM) powermgr_set_dim(k);
     else if (i == P_OFF) powermgr_set_autooff(k);
     else if (i == P_WAKE) powermgr_set_wake(k);
     return SCPI_OK;  // the fixed ones: their one value changes nothing

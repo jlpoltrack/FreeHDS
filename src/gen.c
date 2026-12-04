@@ -2,6 +2,7 @@
 
 #include "cal.h"
 #include "fpga.h"
+#include "genwave.h"
 #include "log.h"
 
 // Registers (docs/re/fpga-registers.md, "Signal generator"); sequence checked on the scope
@@ -25,10 +26,15 @@ enum {
 
 static bool on, loaded, cal_ok;
 static enum gen_shape shape = GEN_SINE;
-static int symmetry = 100, duty = 50;
+static int symmetry = 100, duty = 50, arb = GENWAVE_STAIR_UP;
 static double freq = 1000.0;
 static long amp_mv = 1000, off_mv = 0;  // stock's saved 1 Vpp, 0 V; frequency ours (stock: 100 kHz square)
 static double over;  // :DEBug:GEN:FREQuency: the sine's frequency past GEN_FREQ_MAX_HZ, 0 = none; never saved
+static unsigned load_ohm;  // 0 High-Z, else 50: amplitude and offset are at the load, as stock's (080182E4)
+
+// mV at the load to mV open-circuit: Gen Out is a 50 ohm source (stock's trunc(mv / (R / (R + 50))))
+static long open_mv(long mv) { return load_ohm ? (long)((long long)mv * (load_ohm + 50) / load_ohm) : mv; }
+static long at_load_mv(long open) { return load_ohm ? (long)((long long)open * load_ohm / (load_ohm + 50)) : open; }
 
 static void write_levels(bool out_on);
 static void write_output(bool want);
@@ -110,6 +116,15 @@ static void load_pulse(int pct) {
     loaded = true;
 }
 
+// A library shape, computed point by point (genwave.c)
+static void load_arb(void) {
+    fpga_write(GEN_TABLE_RST, 1);
+    volatile uint16_t *t = fpga_reg(GEN_TABLE);
+    for (int i = 0; i < TABLE_LEN; i++) *t = (uint16_t)(genwave_value(arb, (float)i / TABLE_LEN) * 0x3FFF + 0.5f);
+    for (int r = 0x8C; r <= 0x8E; r++) fpga_write((uint8_t)r, 0);
+    loaded = true;
+}
+
 // Ours: square from here up is the pulse table at 50 % on the DDS (exact; stock's engine rounds its half period to
 // 8 ns, -3.8 % at 5 MHz). Below, stock's engine keeps 25 ns edges with under 0.01 % error (measured 2026-12-02).
 #define SQUARE_TABLE_HZ 10e3
@@ -120,10 +135,13 @@ static void load_shape(void) {
     if (shape == GEN_SQUARE && !square_by_table()) load_square();
     else if (shape == GEN_SQUARE || shape == GEN_PULSE) load_pulse(shape == GEN_SQUARE ? 50 : duty);
     else if (shape == GEN_RAMP) load_ramp();
+    else if (shape == GEN_ARB) load_arb();
     else load_sine();
 }
 
-static uint16_t engine(void) { return square_by_table() ? 3 : (uint16_t)shape; }  // 0 table, 1 square, 2 ramp, 3 pulse
+static uint16_t engine(void) {  // 0 table, 1 square, 2 ramp, 3 pulse
+    return square_by_table() ? 3 : shape == GEN_ARB ? 0 : (uint16_t)shape;
+}
 
 static void write48(uint8_t reg, uint64_t v) {
     fpga_write(reg, (uint16_t)v);
@@ -148,17 +166,18 @@ static void write_step(void) {
 // Stock's one writer of 54, 5B, 56 (0801E554); 56 holds the 0 V code while the output is off
 static void write_levels(bool out_on) {
     struct cal_gen g = {FB_RANGE, FB_AMP, FB_OFFSET, 1, 1000, 0};
-    long lo = cal_ok ? cal_gen_floor_mv(CAL_REC) : 0;
-    if (cal_ok) cal_gen(CAL_REC, amp_mv < lo ? lo : amp_mv, off_mv, fnow(), 0, out_on, &g);
-    if (amp_mv < lo) {  // below the table stock gives its first point; the DAC scales with the amplitude (its line meets 0)
-        g.r5b = (uint16_t)((uint32_t)g.r5b * (uint32_t)amp_mv / (uint32_t)lo);
-        g.amp_mv = amp_mv;
+    long lo = cal_ok ? cal_gen_floor_mv(CAL_REC) : 0, a = open_mv(amp_mv);  // the record is open-circuit Vpp
+    if (cal_ok) cal_gen(CAL_REC, a < lo ? lo : a, open_mv(off_mv), fnow(), 0, out_on, &g);
+    if (a < lo) {  // below the table stock gives its first point; the DAC scales with the amplitude (its line meets 0)
+        g.r5b = (uint16_t)((uint32_t)g.r5b * (uint32_t)a / (uint32_t)lo);
+        g.amp_mv = a;
     }
     fpga_write(GEN_RANGE, g.r54);
     fpga_write(GEN_AMP, g.r5b);
     fpga_write(GEN_OFFSET, g.r56);
-    log_printf("gen: %ld mVpp %ld mV %lu Hz output %s: 54=%04X 5B=%04X 56=%04X%s", amp_mv, off_mv,
-               (unsigned long)fnow(), out_on ? "on" : "off", g.r54, g.r5b, g.r56, cal_ok ? "" : " (FALLBACK)");
+    log_printf("gen: %ld mVpp %ld mV at %s %lu Hz output %s: 54=%04X 5B=%04X 56=%04X%s", amp_mv, off_mv,
+               load_ohm ? "50 ohm" : "High-Z", (unsigned long)fnow(), out_on ? "on" : "off", g.r54, g.r5b, g.r56,
+               cal_ok ? "" : " (FALLBACK)");
 }
 
 static void write_output(bool want) {
@@ -169,7 +188,7 @@ static void write_output(bool want) {
 }
 
 double gen_freq_max(enum gen_shape s) {
-    return s == GEN_SINE ? GEN_FREQ_MAX_HZ : s == GEN_RAMP ? 1e6 : 10e6;  // square above 10 kHz is the pulse table
+    return s == GEN_SINE ? GEN_FREQ_MAX_HZ : s == GEN_RAMP || s == GEN_ARB ? 1e6 : 10e6;  // square above 10 kHz: pulse table
 }
 
 double gen_freq_clamp(double hz) { return hz > gen_freq_max(shape) ? gen_freq_max(shape) : hz; }
@@ -181,22 +200,22 @@ static void set_shape(enum gen_shape s) {
 }
 
 bool gen_load(enum gen_shape s, bool out) {
-    static const char *const names[] = {"sine", "square", "ramp", "pulse"};
-    if (s > GEN_PULSE) return false;
+    static const char *const names[] = {"sine", "square", "ramp", "pulse", "library"};
+    if (s > GEN_ARB) return false;
     set_shape(s);
     load_shape();
     write_step();
     write_levels(out);
     fpga_write(GEN_ENGINE, engine());
     write_output(out);
-    log_printf("gen: shape %s", names[s]);
+    log_printf("gen: shape %s%s%s", names[s], s == GEN_ARB ? " " : "", s == GEN_ARB ? genwave_names[arb] : "");
     return true;
 }
 
 bool gen_shape(enum gen_shape s) { return gen_load(s, true); }
 
 bool gen_select_shape(enum gen_shape s) {
-    if (s > GEN_PULSE) return false;
+    if (s > GEN_ARB) return false;
     if (loaded) return gen_load(s, on);
     set_shape(s);  // loaded by the first gen_output(true)
     return true;
@@ -240,6 +259,19 @@ bool gen_set_duty(int pct) {
 
 int gen_duty(void) { return duty; }
 
+bool gen_set_arb(int w) {
+    if (w < 0 || w >= GENWAVE_COUNT) return false;
+    arb = w;
+    if (loaded && shape == GEN_ARB) {
+        load_arb();
+        fpga_write(GEN_ENGINE, 0);  // as the ramp's reload
+        log_printf("gen: library shape %s", genwave_names[arb]);
+    }
+    return true;
+}
+
+int gen_arb(void) { return arb; }
+
 enum gen_shape gen_shape_now(void) { return shape; }
 
 bool gen_set_symmetry(int pct) {
@@ -280,19 +312,35 @@ bool gen_debug_freq(double hz) {
 
 double gen_debug_freq_now(void) { return over; }
 
+long gen_amp_max_mv(void) { return at_load_mv(GEN_AMP_MAX_MV); }
+long gen_offset_max_mv(void) { return at_load_mv(GEN_OFFSET_MAX_MV); }
+
 bool gen_set_amplitude(long mv) {
-    if (mv < GEN_AMP_MIN_MV || mv > GEN_AMP_MAX_MV || (!cal_ok && mv != 1000)) return false;
+    if (mv < GEN_AMP_MIN_MV || mv > gen_amp_max_mv() || (!cal_ok && mv != 1000)) return false;
     amp_mv = mv;
     if (loaded) write_levels(on);
     return true;
 }
 
 bool gen_set_offset(long mv) {
-    if (mv < -GEN_OFFSET_MAX_MV || mv > GEN_OFFSET_MAX_MV || (!cal_ok && mv != 0)) return false;
+    if (mv < -gen_offset_max_mv() || mv > gen_offset_max_mv() || (!cal_ok && mv != 0)) return false;
     off_mv = mv;
     if (loaded) write_levels(on);
     return true;
 }
+
+// The figures stay as set, as stock's (the output follows); what the new load can't give is cut to its limit
+bool gen_set_load(unsigned ohm) {
+    if ((ohm != 0 && ohm != 50) || (!cal_ok && ohm)) return false;
+    load_ohm = ohm;
+    if (amp_mv > gen_amp_max_mv()) amp_mv = gen_amp_max_mv();
+    if (off_mv > gen_offset_max_mv()) off_mv = gen_offset_max_mv();
+    if (off_mv < -gen_offset_max_mv()) off_mv = -gen_offset_max_mv();
+    if (loaded) write_levels(on);
+    return true;
+}
+
+unsigned gen_load_ohm(void) { return load_ohm; }
 
 // Stock switches only 90/B8 and leaves 56 at the code of its last write; here 56 follows the output state
 void gen_output(bool want) {

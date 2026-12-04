@@ -1,5 +1,8 @@
 #include "menu_scope.h"
 
+#include "../genwave.h"
+#include "../meterfmt.h"
+
 #define COUNT(a) ((uint8_t)(sizeof(a) / sizeof((a)[0])))
 #define PAGE(name, title, items) const ui_page_t name = {title, items, COUNT(items), 0}
 
@@ -16,7 +19,7 @@ const char *const ui_coupling_names[] = {"DC", "AC", 0};
 const char *const ui_input_names[] = {"DC", "AC", "GND", 0};
 const char *const ui_probe_names[] = {"1X", "10X", "100X", "1000X", 0};
 const char *const ui_sweep_names[] = {"Auto", "Normal", "Single", 0};
-const char *const ui_shape_names[] = {"Sine", "Square", "Ramp", "Pulse", 0};
+const char *const ui_shape_names[] = {"Sine", "Square", "Ramp", "Pulse", "Arb", 0};
 static const char *const sources[] = {"CH1", "CH2", 0};
 static const char *const meas_sources[] = {"CH1", "CH2", "Both", 0};  // Both: two panels, 4 items each
 static const char *const edges[] = {"Rising", "Falling", 0};
@@ -30,7 +33,8 @@ static const ui_num_t ch_pos = {-400, 400, 2, 3, "div", false};
 static const ui_num_t tb_pos = {-5000, 5000, 2, 4, "div", false};
 static const ui_num_t trig_level = {-40000000, 40000000, 3, 8, "V", false};  // mV at the tip: 4 div at 10 kV/div, 1000X
 static const ui_num_t gen_freq = {1, 25000000, 0, 8, "Hz", true};  // the sine's limit; other shapes clamped lower
-static const ui_num_t gen_amp = {10, 5000, 3, 4, "Vpp", false};  // mV, at a High-Z load
+static const ui_num_t gen_amp = {10, 5000, 3, 4, "Vpp", false};  // mV, at the load (half the limits at 50 ohm: gen.c refuses)
+static const char *const gen_loads[] = {"High-Z", "50\x81", 0};  // 50 ohm (UI_OHM)
 static const ui_num_t gen_offset = {-2500, 2500, 3, 4, "V", false};
 static const ui_num_t brightness = {1, 10, 0, 2, 0, false};
 
@@ -63,6 +67,7 @@ static const ui_item_t trig_items[] = {
     {"Sweep", UI_ITEM_CHOICE, UI_TRIG_SWEEP, ui_sweep_names},
     {"Coupling", UI_ITEM_CHOICE, UI_TRIG_COUPLING, ui_coupling_names},
     {"Force trigger", UI_ITEM_ACTION, UI_TRIG_FORCE, 0},  // also in Analyze
+    {"Save on Single", UI_ITEM_TOGGLE, UI_TRIG_SAVE, 0},   // a screenshot of each finished Single
 };
 PAGE(ui_trigger_menu, "Trigger", trig_items);
 
@@ -78,6 +83,7 @@ static const ui_item_t meas_items[] = {
     {"Frequency", UI_ITEM_TOGGLE, UI_MEAS_FREQ, 0},
     {"Period", UI_ITEM_TOGGLE, UI_MEAS_PERIOD, 0},
     {"Peak-peak", UI_ITEM_TOGGLE, UI_MEAS_PKPK, 0},
+    {"Amplitude", UI_ITEM_TOGGLE, UI_MEAS_AMP, 0},  // top minus base (2026-12-04)
     {"Maximum", UI_ITEM_TOGGLE, UI_MEAS_MAX, 0},
     {"Minimum", UI_ITEM_TOGGLE, UI_MEAS_MIN, 0},
     {"Mean", UI_ITEM_TOGGLE, UI_MEAS_MEAN, 0},
@@ -91,13 +97,16 @@ PAGE(ui_measure_menu, "Measure", meas_items);
 static const ui_item_t gen_items[] = {
     {"Output", UI_ITEM_TOGGLE, UI_GEN_OUTPUT, 0},
     {"Shape", UI_ITEM_CHOICE, UI_GEN_SHAPE, ui_shape_names},
+    {"Wave", UI_ITEM_CHOICE, UI_GEN_WAVE, genwave_names},  // the library shape Arb plays
     {"Frequency", UI_ITEM_NUMBER, UI_GEN_FREQ, &gen_freq},
     {"Amplitude", UI_ITEM_NUMBER, UI_GEN_AMP, &gen_amp},
     {"Offset", UI_ITEM_NUMBER, UI_GEN_OFFSET, &gen_offset},
+    {"Load", UI_ITEM_CHOICE, UI_GEN_LOAD, gen_loads},
 };
 PAGE(ui_gen_menu, "Generator", gen_items);
 
 const char *const ui_decode_names[] = {"Off", "UART", "I2C", "SPI", 0};
+static const char *const dec_views[] = {"Strip", "Table", 0};
 static const char *const bauds[] = {"Auto", "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200",
                                     "230400", "460800", "921600", 0};
 const long ui_baud_rates[UI_BAUD_N] = {0, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600};
@@ -106,6 +115,7 @@ static const ui_item_t dec_items[] = {
     {"Protocol", UI_ITEM_CHOICE, UI_DEC_PROTO, ui_decode_names},
     {"Source", UI_ITEM_CHOICE, UI_DEC_SOURCE, sources},  // UART data, I2C SDA or SPI clock
     {"Baud", UI_ITEM_CHOICE, UI_DEC_BAUD, bauds},
+    {"View", UI_ITEM_CHOICE, UI_DEC_VIEW, dec_views},  // the strip over the grid, or a table instead of the traces
 };
 static PAGE(dec_page, "Decode", dec_items);
 
@@ -149,9 +159,11 @@ PAGE(ui_reference_menu, "Reference", ref_items);
 // The System rows every screen shares (sysmenu.c serves them); the scope's page adds its calibration rows
 // System > Wake on: what restarts Dim after and Auto off besides keys (wake.h's order; OpenOSC #169)
 static const char *const wakes[] = {"Keys only", "Meter", "Scope", "Both", 0};
+const char *const ui_scheme_names[] = {"Standard", "High contrast", 0};  // scheme.h
 
 #define SYSTEM_ROWS                                                  \
     {"Brightness", UI_ITEM_NUMBER, UI_SYS_BRIGHTNESS, &brightness},  \
+    {"Colours", UI_ITEM_CHOICE, UI_SYS_SCHEME, ui_scheme_names},     \
     {"Dim after", UI_ITEM_CHOICE, UI_SYS_DIM, dim},                  \
     {"Auto off", UI_ITEM_CHOICE, UI_SYS_AUTOOFF, autooff},           \
     {"Wake on", UI_ITEM_CHOICE, UI_SYS_WAKE, wakes},                 \
@@ -172,10 +184,24 @@ PAGE(ui_system_menu, "System", sys_common_items);
 
 // The meter's Settings (System on the meter screen)
 static const char *const meter_spans[] = {"10 s", "1 min", "10 min", "1 h", 0};  // meterfmt_span_name's
+const char *const ui_log_intervals[] = {"1 s", "2 s", "5 s", "10 s", "30 s", "1 min", "2 min", "5 min", "10 min", 0};  // mlog.h's
+// Red first: index 0 is the stored default (owner, 2026-12-04: red digits at 120 V AC); White leaves them unchanged
+const char *const ui_warn_colours[] = {"Red", "Orange", "Yellow", "Pink", "Violet", "Blue", "Green", "White", 0};
+const uint8_t ui_warn_colour_ids[] = {UI_RED, UI_ACCENT, UI_CH1, UI_PINK, UI_VIOLET, UI_CH2, UI_GREEN, 0};
+_Static_assert(sizeof ui_warn_colours / sizeof ui_warn_colours[0] == METER_HV_COLOURS + 1, "a name per colour");
+_Static_assert(sizeof ui_warn_colour_ids == METER_HV_COLOURS, "a colour per name");
+static const ui_num_t hv_volts = {METER_HV_MIN, METER_HV_MAX, 0, 3, "V", false};
+
 static const ui_item_t meter_items[] = {
+    {"Log", UI_ITEM_TOGGLE, UI_METER_LOG, 0},
+    {"Log interval", UI_ITEM_CHOICE, UI_METER_LOGINT, ui_log_intervals},
     {"Trend span", UI_ITEM_CHOICE, UI_METER_SPAN, meter_spans},
     {"Trend graph", UI_ITEM_TOGGLE, UI_METER_TREND, 0},
     {"Auto hold", UI_ITEM_TOGGLE, UI_METER_AUTOHOLD, 0},
+    {"Voltage warning", UI_ITEM_TOGGLE, UI_METER_HV, 0},
+    {"Warn at DC", UI_ITEM_NUMBER, UI_METER_HV_DC, &hv_volts},
+    {"Warn at AC", UI_ITEM_NUMBER, UI_METER_HV_AC, &hv_volts},
+    {"Warning colour", UI_ITEM_CHOICE, UI_METER_HV_COLOUR, ui_warn_colours},
     {"Debug line", UI_ITEM_TOGGLE, UI_METER_DEBUG, 0},
 };
 static PAGE(meter_page, "Meter", meter_items);

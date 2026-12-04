@@ -3,6 +3,7 @@
 #ifndef DECODE_SCPI_H
 #define DECODE_SCPI_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "decode/decode.h"
@@ -16,6 +17,8 @@ struct decode_status {
     enum decode_proto proto;
     enum decode_state state;
     double rate_hz;          // record's sample rate
+    int32_t trig;            // the trigger's record sample, when TRIG_KNOWN (not in roll mode)
+    bool trig_known;
     uint32_t baud;           // UART baud used (detected or set)
     struct dig_level lv[2];  // per decoded channel, in the order the protocol takes them
     uint32_t captures;
@@ -32,6 +35,10 @@ bool decode_scpi_ready(void);  // the record buffer may be used now (zoyi_scpi.c
 // Returns the frame count, or -1 (status says why). Skips while a USB reply is still sent from the buffer.
 int decode_capture(void);
 void decode_status(struct decode_status *s);
+
+// The last capture's frames (0 unless it decoded with the present protocol), and one as DEC:DATA?'s text column
+unsigned decode_items(const struct dec_item **items);
+void decode_item_text(char *out, size_t cap, const struct dec_item *it, enum decode_proto p);
 
 // The last capture's frames in the screen's columns (0-299 of the applied timebase's window)
 unsigned decode_labels(struct dec_label *out, unsigned max);

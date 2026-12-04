@@ -63,6 +63,33 @@ On the scope's C3, scope on:
 4. Dropped link: switch Bluetooth off on the Mac mid-transfer; the old image keeps running; the update works again.
 5. Wrong SHA-256 (edit the script's digest once): `ERR sha256 mismatch`.
 
+## Clock (built 2026-12-03)
+
+The scope keeps no time while it is off (no 32 kHz crystal: [internals.md](internals.md#clock)); the bridge stays powered and
+its clock runs on in deep sleep (ESP-IDF's `gettimeofday`, on the RTC timer from the internal RC: it drifts, so a host's newer
+setting always wins). Its offset and *stamp* (the UTC at which a host set the time; 0 = none) are in RTC memory, lost only
+with power. The one exception to the bridge's transparency (owner, 2026-12-03): with no BLE host connected and the scope's
+line high, `clock_task` sends `:SYST:CLOC:SYNC? <utc>,<offset>,<stamp>` 2 s after the bridge starts (the scope's power-on
+wakes it), 2 s after a host leaves, and every 10 min; the scope keeps the newer stamp and replies with its time, which
+`uart_task` takes up to its line end and never forwards (`bridge/main/clocksync.h`). A reply with a stamp as new as the
+bridge's or newer is adopted. Up to three tries, 1 s each, when the reply is not a sync reply (the loader's `error`); twenty at the start, since the
+scope's boot outlasted the first three (2026-12-03: a power cycle left the scope without time until the next sync; with
+twenty, the next power cycle brought it back unasked, about 3 s behind the Mac after the scope had been on 3 min).
+`tests/test_clocksync.c` runs the header against the scope's real command. Checked on the scope: the bridge, updated, took the
+scope's time at its start and normal traffic followed.
+
+**Drift while off (2026-12-04).** Overnight on the 136 kHz RC the clock gained 341 s in 6.1 h (1.55 %). ESP-IDF calibrates
+that RC against the 40 MHz crystal while awake but drops the RTC supply to about 0.6-0.8 V in deep sleep, so the rate in
+sleep differs (the datasheet gives no accuracy or drift figure for either RC). Two changes, both app-only (the bootloader
+keeps the slow clock the app chose): the slow clock is the 17.5 MHz RC / 256 (`sdkconfig.defaults`; ESP-IDF calls it
+steadier, about 5 µA more in deep sleep, owner: acceptable), and the bridge learns the error that remains
+(`bridge/main/clockrate.h`, tested in `test_clocksync.c`). It notes its time when deep sleep starts and at wake takes
+`ppm / (1e6 + ppm)` of the time slept off, before the first sync; a sync that brings a newer stamp (a host set the time)
+turns its error over at least 2 h of deep sleep since the last setting into the new rate, kept in RTC memory and NVS
+(namespace `clock`, one key per slow clock source: `ppm_8md256`, `ppm_rc`). Not done yet, pending the first nights'
+numbers: an external 32 kHz crystal (GPIO0/GPIO1, case open), waking now and then to recalibrate, and the host tools
+setting the time on every connect.
+
 ## Scope UART rate: one fixed rate, 1.5 Mbaud since 2026-12-03
 
 **1,500,000 baud since 2026-12-03** (loader V13; scope first over USB, then the bridge): a BLE read of the scope's screen

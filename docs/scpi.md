@@ -6,7 +6,7 @@ commands for one thing, and our own names only where OpenOSC has none (decode se
 End every command with `\n`. The loader's commands and `:SYSTem:LOADer...` are in [loader-and-updates.md](loader-and-updates.md).
 Tools-Bench `hds25s/tools/` (`hds.py`, `oscm.py`) and zoyi_gui are the clients.
 
-`MMEM:CAT?` and `MMEM:DATA?` list and fetch the screenshots of the Save key, `:SAVe:SHOT:CLEar` and `STATus?` are ours
+`MMEM:CAT?` and `MMEM:DATA?` list and fetch the screenshots of the Save key, `:SAVe:SHOT:CLEar`, `SINGle` and `STATus?` are ours
 ([below](#screenshots-in-flash)).
 
 How this set compares with OpenOSC's (every command, what the hardware allows, what to add): [openosc-compare.md](openosc-compare.md), part 2.
@@ -25,12 +25,12 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 
 | Command | Reply / effect |
 |---|---|
-| `*IDN?` | `OpenHDS,HDS25S,<serial>,0.7` (the firmware version, CHANGELOG.md; the loader's `*IDN?` ends in `loader V<version> slot <A\|B>`) |
+| `*IDN?` | `OpenHDS,HDS25S,<serial>,<version>` (the firmware version, CHANGELOG.md: `X.Y.Z` from 0.15.0, `X.Y` before; the loader's `*IDN?` ends in `loader V<version> slot <A\|B>`) |
 | `:TRIGger:COUPling DC\|AC`, `?` | Trigger coupling, as the menu |
 | `:ACQuire:TYPE NORMal\|PEAK`, `?` | Acquire > Mode: sample or peak detect (Rigol's name; reply `NORM` or `PEAK`; `src/menu_scpi.c`, as are the rows below) |
 | `:MEASure:SOURce CHANnel1\|CHANnel2\|BOTH`, `?` | Measure > Source (BOTH: CH1 and CH2 panels, first 4 items, the screen's values). Span is OpenOSC's `MEAS:CONT BASIS` ([Menu rows](#menu-rows)) |
-| `:MEASure:SHOW <item>[,<item>...]\|NONE`, `?` | Exactly these items in the panel: `COUNter`, `FREQuency`, `PERiod`, `VPP`, `VMAX`, `VMIN`, `VAVG`, `VRMS`, `RTIMe`, `FTIMe`, `PDUTy`; the query lists them in that order, or `NONE` |
-| `:MEASure:DISPlay ON\|OFF`, `?` | The measurement panel shown (`0`/`1`) |
+| `:MEASure:SHOW <item>[,<item>...]\|NONE`, `?` | Exactly these items in the panel: `COUNter`, `FREQuency`, `PERiod`, `VPP`, `VMAX`, `VMIN`, `VAVG`, `VRMS`, `RTIMe`, `FTIMe`, `PDUTy`, `VAMP` (amplitude, top minus base; 2026-12-04); the query lists them in that order, or `NONE` |
+| `:MEASure:DISPlay ON\|OFF`, `?` | The measurement strip shown (`0`/`1`) |
 | `:SYSTem:BEEPer ON\|OFF`, `?` | System > Key beep |
 | `:MEASure:CHANnel<n>:<item>?` | The FPGA's measurement registers: `MAXimum`, `MINimum`, `PKPK`, `VAMP`, `AVERage`, `RMS` (at 200 ns/div and faster from the screen's values, the FPGA's sum being wrong there) (volts at the probe tip, `%.4e`; `>` or `<` before a value clipped at the screen's edge), `FREQuency` (` %.4e` Hz), `PERiod`, `PWIDth`, `NWIDth`, `RTIMe`, `FTIMe` (` %.4e` **picoseconds**, stock's scaling); `  ?` invalid, `OFF` channel off; a frequency the screen marks `~` is still a plain number. Was `:MEASurement:CHn:<item>?` (stock's) |
 | `:DEBug:WAVe:SCReen<n>?` | Debug: the FPGA's screen readout as an IEEE block of 600 signed bytes, 300 (max, min) pairs (`0x3A`, `0x3B` up to 300 ms, `0x4B`/`0x4C`, `0x4D`; one value a column at 100 ns/div and faster, sent twice), for comparing with the record (Tools-Bench `deepcheck.py`). The record itself: `WAV:DATA?` |
@@ -56,7 +56,7 @@ The rows here:
 | `CHAN<n>` | `ENABLED` (CH1 is always on: `0` is refused), `COUPLING` (DC, AC, GND), `PROBE` (1X ... 1000X), `SCALE` (V/div at the probe tip, 10mV ... 10kV as the menu; the probe allows ten of them, from 10 mV times its factor: others `-222`) |
 | `ACQ` | none (OpenOSC's `TIMEBASE`, `ROLLING`, ... are `TIM:SCAL` and `ACQ:*` here): every row `-224` |
 | `MEAS` | `BASIS` (Screen, Record: Measure > Span) |
-| `SYST:DMM` | `RELATIVE` (Off, On; On needs a reading, `-221`), `RESETSTATISTICS` (an action) |
+| `SYST:DMM` | `RELATIVE` (Off, On; On needs a reading, `-221`), `RESETSTATISTICS` (an action), `LOGSTART` (an action: starts a new meter log, or stops the one running; `-221` without a data flash), `LOGINTERVAL` (1 s ... 10 min, OpenOSC's nine: the next log's; Settings > Meter's rows), the voltage warning (OpenOSC #327): `WARNING` (Off, On), `WARNDC` and `WARNAC` (whole volts 10-250, replied bare; defaults 48 and 30), `WARNCOLOR` (`0` Red, the default, then Orange, Yellow, Pink, Violet, Blue, Green, White (unchanged): the reading's colour while it warns). A warning is no proof that a circuit is dead |
 
 Errors, as OpenOSC's: an unknown row `-224`, an index off the list or a fraction `-222`, a greyed row or a write while Auto
 Setup or Self calibration runs `-221`, the scope's menus off the scope screen and the meter's off the meter screen `-113`. A
@@ -75,10 +75,14 @@ every path, for a group (`"power"`) the paths under it, for a path its offered v
 | `display.backlight_timeout_s` | 0, 30, 60, 300 (System > Dim after; OpenOSC offers 120, not 300) |
 | `display.backlight_idle_percent` | 6 (fixed) |
 | `display.swap_channels` | `false` (no swap here; zoyi_gui polls it) |
+| `scope.keys.keep_offset` | `true` (Auto Setup never moves a channel's position: OpenOSC's "Keep 0 V") |
+| `generator.reference_output` | `true` (the probe-compensation terminal is always on, apart from the generator) |
 | `power_off_minutes` | 0, 10, 30, 60 (System > Auto off; OpenOSC offers 15, not 10) |
 | `power.wake` | `"off"`, `"dmm"`, `"scope"`, `"both"` (System > Wake on) |
 | `hold_ms` | 1000 (the power key's hold, fixed) |
 | `generator.startup_output` | `"off"` (the output is always off at power-up) |
+| `scope.appearance.scheme` | `"current"`, `"high_contrast"` (System > Colours; OpenOSC's daylight and amber `-224`) |
+| `scope.decoder.view` | `"annotations"` (the strip), `"table"` (Decode > View; OpenOSC's split `-224`) |
 
 Errors, as OpenOSC's: an unknown path or a name not offered `-224`, a number not offered `-222`, a value of the wrong kind
 (a quoted number, a bare name) or a path without quotes `-104`; a failed query replies `NAN`. `SYST:POW:WAKE` became
@@ -91,15 +95,17 @@ Errors, as OpenOSC's: an unknown path or a name not offered `-224`, a number not
 
 | Command | Reply / effect |
 |---|---|
-| `SOUR:FUNC SIN\|SQU\|RAMP\|PULS`, `?` | The shape; it leaves the output as it is (stock's `:FUNCtion` turned it on). `PULS` is ours; OpenOSC's `TRI`, `HALF`, `POS`, `ARB` are `-241` |
+| `SOUR:FUNC SIN\|SQU\|RAMP\|PULS\|ARB`, `?` | The shape; it leaves the output as it is (stock's `:FUNCtion` turned it on). `PULS` is ours; `ARB` plays the library shape `SOUR:ARB:WAVE` picks (OpenOSC's `ARB` is its own data, `SOUR:ARB:DATA`, not built); OpenOSC's `TRI`, `HALF`, `POS` are `-241` |
+| `SOUR:ARB:WAVE <name>`, `?` | Ours (OpenOSC has no library): the library shape `ARB` plays, `STAIRUP`, `STAIRDN`, `STAIRUD`, `EXPRISE`, `EXPFALL`, `LOG`, `SINC`, `GAUSS`, `LORENTZ`, `HSINE`, `AMPALT`, `ATTALT`, `BESSELJ`, `BESSELY` (stock's list; up to 1 MHz); kept in the settings (2026-12-04) |
 | `SOUR:FREQ <Hz>`, `?` | Up to 25 MHz for the sine (stock 10), 10 MHz square and pulse (stock 5), 1 MHz ramp; a shape change lowers it to the shape's limit. `MHz` is mega here (SCPI's `MHZ`) |
-| `SOUR:VOLT <Vpp>`, `?` | Amplitude at a High-Z load (`2`, `500mV`), from the unit's calibration record |
-| `SOUR:VOLT:OFFS <V>`, `?` | Ours: the offset |
+| `SOUR:VOLT <Vpp>`, `?` | Amplitude at the load (`2`, `500mV`; `OUTP:LOAD`), from the unit's calibration record |
+| `SOUR:VOLT:OFFS <V>`, `?` | Ours: the offset, at the load |
 | `SOUR:PULS:DCYC <%>`, `?` | The pulse's high time, 1-99 % (OpenOSC's duty, on its square) |
 | `SOUR:RAMP:SYMM <%>`, `?` | Ours: the ramp's rising part, 0-100 % (100 a rising sawtooth, 50 a triangle) |
 | `SOUR:UART <baud>,"<text>"` | Ours: 8N1 frames of the text (1-64 bytes) plus 12 idle bits, a test source for serial decode |
 | `OUTP 0\|1\|ON\|OFF`, `?` | The output; `?` `1`/`0` |
 | `OUTP:STAR OFF`, `?` | The output at power-up: always off here (`REST` `-241`) |
+| `OUTP:LOAD 50\|INF`, `?` | Ours (the usual SCPI form; OpenOSC has none): the load amplitude and offset are at, High-Z (`INF`) or 50 Ω. Gen Out is a 50 Ω source: at 50 Ω the open-circuit output is twice the figures and the limits halve (2.5 Vpp, +-1.25 V); the figures stay as set, cut to the new limits. Other numbers `-222`; a fallback record `-241`; kept in the settings (2026-12-04) |
 
 ## OpenOSC's desktop commands
 
@@ -112,7 +118,7 @@ ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... 
 |---|---|
 | `*IDN?`, `*CLS`, `SYST:ERR?` | ours as before (`OpenHDS,HDS25S,...`); the app only shows the identity |
 | `*ESE <n>`, `*ESE?`, `*ESR?`, `*STB?`, `*OPC`, `*WAI` | IEEE 488.2: `*ESR?` the events since the last read (1 `*OPC`, 4 query error, 8 device error, 16 execution error, 32 command error; each queued error sets its class's bit), `*STB?` 4 while the error queue holds one, 32 when an event `*ESE` enables is set; `*CLS` clears both. Every command has finished when the next runs, so `*OPC` sets bit 1 at once |
-| `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES,CAL=ZERO` (OpenOSC's fields, `VIEW` and `FILES` our tokens for `WAV:VIEW?` and `MMEM:CAT?`/`MMEM:DATA?`; `GEN` and `DMM` left out, neither value fits; zoyi_gui shows its Menus panel for `CONT` and its calibration wizard for `CAL`) |
+| `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK,CAL=ZERO` (OpenOSC's fields, `VIEW`, `FILES` and `CLOCK` our tokens for `WAV:VIEW?`, `MMEM:CAT?`/`MMEM:DATA?` and the [clock](#clock); `GEN` and `DMM` left out, neither value fits; zoyi_gui shows its Menus panel for `CONT` and its calibration wizard for `CAL`) |
 | `SYST:MODE?`, `SYST:MODE SCOP\|DMM\|GEN` | the screen (scope, meter, generator); `-221` when the switch is refused |
 | `SYST:POW:TIM`, `SYST:DISP:TIM`, `SYST:DISP:DIM` | the menu's Auto off in minutes (`0`, `10`, `30`, `60`), Dim after in seconds (`0`, `30`, `60`, `300`; keys only restart it), and the dimmed level in percent (`6`, fixed); another value `-222` |
 | `SYST:SET`, `SYST:SET?`, `SYST:SET:KEYS?` | the Settings rows by their `settings.json` paths: [Settings paths](#settings-paths) |
@@ -181,7 +187,7 @@ reading (none yet, the link stalled) is `NAN` with `-230`.
 | `SYST:DMM:TREN:SPAN 10\|60\|600\|3600`, `?` | Ours: the trend graph's span in seconds (the screen's Up/Down); kept over power-off; `-222` for other values |
 | `SYST:DMM:TREN:DISP ON\|OFF`, `SYST:DMM:DEB ON\|OFF`, `?` | Ours: Settings > Meter's Trend graph and Debug line (`0`/`1`) |
 
-Current is never selected unasked: only by `CONF:CURR` or `CONF:MCUR` or the double HOR press.
+Current is never selected unasked: only by `CONF:CURR` or `CONF:MCUR` or holding F1 or F2 for 1 s.
 
 ## Serial decode
 
@@ -261,6 +267,7 @@ Binary replies go out as base64 over BLE.
 | Command | Reply / effect |
 |---|---|
 | `:SAVe:SHOT:CLEar` | Erases every slot, polled (about 5 s, no stall); `-200` while a save or a read is going |
+| `:SAVe:SHOT:SINGle ON\|OFF`, `?` | Trigger > Save on Single: a shot of each Single capture that completes, 0.7 s after it ([user guide](user-guide.md#screenshots)); kept over power-off |
 | `MMEM:CAT? "<folder>"[,<start>]` | OpenOSC's listing (replaces `:SAVe:SHOT:LIST?` and `DATA?`, retired 2026-12-03: one dialect): `total,count,"SHOTnnnn.PNG",bytes,...` oldest first, 10 a page from `start`, named as on the USB drive (`nnnn` the sequence number). SCREENSHOTS holds the shots; LOGS, CAPTURES, DECODE and FRA are empty; another name `-257` |
 | `MMEM:DATA? "SCREENSHOTS/<name>"` | That shot's PNG as an IEEE block, after its CRC-32 is checked against the slot's header (`-200`, reply `error`, when it fails or a save or Clear holds the slot); `-256` for a name not in the list, `-257` for another folder |
 | `:SAVe:SHOT:STATus?` | `state=idle\|erasing\|saving\|clearing\|nochip,count,keep=20,slots=21,next,ready,seq,last=none\|ok\|failed,hold_ms` (the last frozen time), `prep_ms`, `max_poll_us` (the longest save step), `saves`, `fails` |
@@ -280,6 +287,20 @@ Binary replies go out as base64 over BLE.
 | `:REFerence<n>:DISPlay ON\|OFF\|1\|0` | Shows or hides it (kept in the settings); `ON` on an empty one is `-221`. Query: `1` when shown and holding a trace |
 | `:REFerence<n>:DATA?` | The 600 points as a block, as `:DEBug:WAVe:SCReen<n>?`: 300 columns of (max, min) int8 counts above the screen's centre, 25 a division, the position included; `-221` when empty |
 | `:REFerence<n>:SETup?` | `CHAN1,<V/div at the tip>,<s/div>,<position, div>,<horizontal position, div>` as taken, e.g. `CHAN1,5.000e-01,2.000e-04,2.000e+00,0.000e+00`; `NONE` when empty |
+
+## Clock
+
+`src/clock_scpi.c` (`tests/test_clocksync.c`; how the time is kept: [internals.md](internals.md#clock)). OpenOSC has none:
+SCPI-99's `:SYSTem:DATE`, `:TIME` and `:TZONe`, plus one of ours for the BLE bridge and host tools. Local time is UTC plus the
+offset; changing the offset keeps UTC (set `:TZONe` before `:DATE` and `:TIME` by hand). Nothing is kept over power-off: the
+host tools set it when they connect, and the bridge brings it back when the scope starts.
+
+| Command | Reply / effect |
+|---|---|
+| `:SYSTem:DATE <year>,<month>,<day>`, `?` | The local date (2026-2105), the time of day kept (midnight when none was set); query `2026,12,3`, `0,0,0` while none is set |
+| `:SYSTem:TIME <hour>,<minute>,<second>`, `?` | The local time of day; `-200` while no date is set; query `21,3,35` |
+| `:SYSTem:TZONe <hours>[,<minutes>]`, `?` | The offset east of UTC, up to 14 h, the minutes with the hours' sign (`-5,0`, `5,30`, `-3,-30`); query alike |
+| `:SYSTem:CLOCk:SYNC? [<utc>,<offset min>,<stamp>]` | The sync: the given time (UTC seconds, the offset in minutes east, and the UTC at which a host set it) is taken if its stamp is newer than the scope's; replies the scope's time after it, `<utc>,<offset min>,<stamp>` (`0,0,0` while none). Host tools send their time with now as the stamp; the bridge its own with its stamp ([bridge-ota.md](bridge-ota.md#clock)) |
 
 ## Over BLE (USART0)
 

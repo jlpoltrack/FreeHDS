@@ -118,7 +118,8 @@ void USART1_IRQHandler(void) {
 
 static enum { ST_STARTING, ST_SETTLE, ST_SEEK, ST_IDLE } state;
 static enum { REQ_NONE, REQ_STEP, REQ_AUTO, REQ_MANUAL, REQ_SEEK } request;
-static uint32_t state_ms, mark, holdoff_until, range0_tries, session_seq;
+static uint32_t state_ms, mark, holdoff_until, range0_tries, session_seq, fed_seq;
+static struct meter_decoded fed;
 static uint8_t cur_pattern, steps, last_sent, seek_want;
 static enum meter_func target, resume_func = METER_DCV;
 static bool failed, suspended, freq_sent;
@@ -275,6 +276,7 @@ static void run_request(uint32_t now) {
                 return;
             }
             send(CMD_RANGE);
+            meterfmt_session_clear_stats(&session);  // a range chosen by hand starts the statistics again (owner)
             break;
         case REQ_MANUAL:
             if (!d.autorange) {
@@ -289,6 +291,7 @@ static void run_request(uint32_t now) {
         case REQ_SEEK:
             send(CMD_AUTO);
             log_printf("meter: sent 06, seeking range %u", seek_want);
+            meterfmt_session_clear_stats(&session);
             steps = 0;
             failed = false;
             mark = seq;
@@ -352,6 +355,8 @@ static void update_session(uint32_t now) {
         return;
     }
     feed(&d, now);
+    fed = d;
+    fed_seq = seq;
 }
 
 void meter_poll(void) {
@@ -433,10 +438,9 @@ void meter_init(bool start) {
     }
 }
 
-// What the meter screen comes back to: never current, and frequency as AC V (U15 may have been switched off)
-static enum meter_func resume_of(enum meter_func f) {
-    return meterfmt_is_current(f) ? METER_DCV : f == METER_FREQ ? METER_ACV : f;
-}
+// What the meter screen comes back to from another screen: the same function, current too (owner, 2026-12-03:
+// chosen by its key before leaving), frequency as AC V (U15 may have been switched off)
+static enum meter_func resume_of(enum meter_func f) { return f == METER_FREQ ? METER_ACV : f; }
 
 // Leaving the meter: volts first (never a shunt across the leads while another screen shows), then stop
 // receiving, as stock's :MODe disables the USART1 RX interrupt (0801C3D0). U15 stays on for KEEPALIVE_MS.
@@ -456,7 +460,8 @@ void meter_suspend(void) {
                patterns[cur_pattern].stock_case, meter_func_name(resume_func));
 }
 
-// Back to the meter: U15 restarted if the keep-alive ran out, else the last function (never current) again
+// Back to the meter: U15 restarted if the keep-alive ran out, else the last function again (current only if it was
+// selected when the meter screen was left; never from the stored setting)
 void meter_resume(void) {
     if (!suspended) return;
     suspended = false;
@@ -478,7 +483,7 @@ void meter_resume(void) {
 
 // The stored setting (settings.c): a current function is never taken up again, DC V instead (owner, 2026-11-30)
 void meter_set_resume(enum meter_func f) {
-    resume_func = f >= METER_FUNC_COUNT ? METER_DCV : resume_of(f);
+    resume_func = f >= METER_FUNC_COUNT || meterfmt_is_current(f) ? METER_DCV : resume_of(f);
 }
 
 enum meter_func meter_saved_func(void) { return suspended ? resume_func : target; }
@@ -539,6 +544,11 @@ bool meter_latest(struct meter_reading *r) {
     if (!r->seq || latest_stale) return false;
     meterfmt_decode(r->raw, &r->d);
     return true;
+}
+
+uint32_t meter_fed(struct meter_decoded *d) {
+    *d = fed;
+    return fed_seq;
 }
 
 void meter_session(struct meter_session *s) { *s = session; }

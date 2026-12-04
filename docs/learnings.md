@@ -83,7 +83,12 @@ reason no longer holds.
   trims with it) after a flash of another branch. Now `slog_read_any` + `slog_merge` take what the record holds (48, 112,
   120, or longer from a newer build), block by block. `ilv` (record 48 to 112) and `tc` (112 to 120) are blocks; a branch
   that adds length adds a block, one that uses reserved bytes adds none (self-calibration's unit tag in `ilv`). `SLOG_MAX`
-  is 128: a record past it needs the log's format widened first.
+  was 128 until 2026-12-04 and is 256 since (the voltage warning's block at 128): builds before that skip a longer
+  record as damaged, so a downgrade loads the last record of 128 bytes or less still in the ring (or the defaults).
+  They number their records past the short ones only: the scan takes a valid record in the newest unit before the
+  other unit's (`ring_downgrade` in `test_settings_log`; review 2026-12-04). Not covered: a unit this build began with
+  a long record is ignored by an older build, which numbers below it; back here that unit's stale settings win until
+  the ring moves on.
 - **Don't lower `SF_MIN_COLS_PAIRS` below 8** (scope: `screenfreq.h`; 2026-11-30): a crossing count under about 4
   columns aliases (a 40 MHz sine at 200 ns/div, 3.1 columns, reads 4-5 columns), and the screen's period overrides the
   counter when they differ, so the wrong value would win. 30 MHz at 200 ns/div (4.2 columns) stays with the counter.
@@ -112,8 +117,9 @@ reason no longer holds.
   `widgets.c`, `usb.c`, `scpi.c`, `uart_*`, `flash*.c`, ...; review 2026-11-30): loader updates are automatic, keep a spare slot
   and a rollback key, so batch such changes into one version rather than fork the code with ifdefs (the `GFX_FAST` and
   `LCD_DMA` forks were dropped in V11). Check `loader_a.bin`'s hash when a change should leave the loaders alone.
-- **RAM is tight: check `arm-none-eabi-size` before adding buffers** (scope: all statics). The frame takes
-  38.4 KB and the deep read's 8000-byte record most of the rest. Worst stack case by call graph: 1,060 B in main
+- **RAM: check `arm-none-eabi-size` before adding buffers** (scope: all statics). Since the screen is drawn in bands
+  (2026-12-03, `frame.c`: a 7,680-byte band instead of the 38,400-byte frame) about 31 KB are free above the stack
+  reservation; the deep read's 8000-byte record is the largest buffer. The history below is from the 38.4 KB frame. Worst stack case by call graph: 1,060 B in main
   (a decode query) plus 352 B for SysTick and one peripheral IRQ (equal priorities, `IRQ_PRIO`: they no longer
   nest; 608 B if they did), so `ld/app.ld` asserts 2 KB stays free (2026-11-30; since C1 the settings paths through the data flash,
   the boot copy and a save, are about 1.1 KB by the frame list (`tools/stack_depth.py` does not follow function pointers),
@@ -124,7 +130,12 @@ reason no longer holds.
   tables are `static const`; lines parse in place in `usb.c`'s `rx_buf`. Later features took most of that back (USART0's SCPI, the
   composite USB, decode results, thermocouple mode: 544 B above the reservation on 2026-11-30); the write trace then left the
   scope's builds (1,016 B, 1,560 B above). The candidates left, with bytes and risk: `docs/internals.md` "Static RAM".
-  The deepest chain by `tools/stack_depth.py` is now 1,416 B (Auto Setup's read to `log_printf`) plus 304 B of USB interrupt.
+  The deepest chain by `tools/stack_depth.py` is now 1,432 B (Auto Setup's read to `log_printf`) plus 304 B of USB interrupt.
+- **A screen's paint runs once per band: keep it pure** (scope: `frame.c`, every paint passed to `frame_send`, `src/ui/`;
+  2026-12-03): it draws from the view struct and menu only, starts with `gfx_clear`, changes no state and reads no FPGA
+  register, or the bands of one frame disagree. Cost grows with work done before the clip rejects it (the generator's
+  64-bit layout arithmetic runs five times); skip what lies outside the band early (`gfx.c` does for glyph rows, text
+  lines and lines). `test_ui_bands` compares every preview screen band by band with the whole frame.
 
 - **SCPI over USART0 cost 1,792 B of static RAM** (scope: `uart_scpi.c`, 2026-11-30): the line ring 1,028 B (as the
   loader's), a 512-byte reply buffer (USB's size, so the same replies fit in place) and a 256-byte TX ring; headroom
@@ -231,3 +242,7 @@ reason no longer holds.
 - **The FPGA reads the fine delay `24` as 8 bits** (scope: `record_trigger` in `scope.c`, `cal.c`; 2026-12-02): a negative
   value moves the record's trigger by `24 & 0xFF` samples, and which timebases have it depends on the position and the
   unit's calibration, so a table per timebase fitted at one position fails at others. Fit records against the registers.
+- **A record in flash needs a check written in its own program step, after its data** (scope: `mlog.c` rows, and any
+  appended record; 2026-12-03): "value first, time last" was not enough, since a cut can tear any bytes of one program
+  (the fake chip's scatter model) and a partly programmed time still reads as a plausible one. A CRC word programmed
+  second makes a torn row read as torn, so the log ends at its last whole row.

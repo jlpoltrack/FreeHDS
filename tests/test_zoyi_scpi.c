@@ -259,13 +259,13 @@ static double truth(int c, unsigned i) { return (rec[c][i] - ch[c].pos) * (doubl
 
 int main(void) {
     scpi_init("SER", "1");
-    zoyi_scpi_register("0.7", &inject);
+    zoyi_scpi_register("0.15.0", &inject);
     for (int c = 0; c < 2; c++) {
         for (unsigned i = 0; i < DEEP_LEN; i++) rec[c][i] = (int8_t)((c ? 40 : 90) * sin(i * (c ? 0.05 : 0.02)));
     }
 
     // system
-    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.7,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES,CAL=ZERO") == 0);
+    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.15.0,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK,CAL=ZERO") == 0);
     CHECK(strcmp(q("SYST:MODE?"), "SCOP") == 0);
     q("SYST:MODE DMM");
     CHECK(mode == MODE_METER && strcmp(q("SYST:MODE?"), "DMM") == 0);

@@ -7,8 +7,12 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "board.h"
+#include "logs_app.h"
 #include "meter.h"
+#include "meter_ui.h"
 #include "modes.h"
+#include "power_scpi.h"
 #include "scope_ui.h"
 #include "scpi.h"
 #include "ui/menu_scope.h"
@@ -30,13 +34,14 @@ static const char *const acq_types[] = {"NORMal", "PEAK", NULL};
 static const char *const sources[] = {"CHANnel1", "CHANnel2", "BOTH", NULL};
 // MEAS:SHOW's names, in id order from UI_MEAS_COUNTER (Rigol's item names)
 static const char *const items[] = {"COUNter", "FREQuency", "PERiod", "VPP", "VMAX", "VMIN",
-                                    "VAVG",    "VRMS",      "RTIMe",  "FTIMe", "PDUTy", NULL};
-_Static_assert(sizeof items / sizeof items[0] == UI_MEAS_DUTY - UI_MEAS_COUNTER + 2, "one name per Measure item");
+                                    "VAVG",    "VRMS",      "RTIMe",  "FTIMe", "PDUTy", "VAMP", NULL};
+_Static_assert(sizeof items / sizeof items[0] == UI_MEAS_AMP - UI_MEAS_COUNTER + 2, "one name per Measure item");
 
 static const struct row acq_type = {UI_ACQ_MODE, acq_types, 0, 1};
 static const struct row meas_source = {UI_MEAS_SOURCE, sources, 0, 2};
 static const struct row meas_display = {UI_DISP_READOUTS, NULL, 0, 1};
 static const struct row beeper = {UI_SYS_BEEP, NULL, 0, 1};
+static const struct row single_save = {UI_TRIG_SAVE, NULL, 0, 1};
 
 static void out_short(scpi_out_t *out, const char *word) {
     char s[16];
@@ -111,7 +116,8 @@ static int q_show(const scpi_req_t *req, scpi_out_t *out) {
 // calibration runs -221, the menu of another screen -113 (as OpenOSC's other profile).
 
 enum { M_DISP, M_CHAN, M_ACQ, M_MEAS, M_DMM };
-enum { ROW_METER_REL = 0xF0, ROW_METER_RESET };  // the meter's rows: meter.c, not the scope's menu
+enum { ROW_METER_REL = 0xF0, ROW_METER_RESET, ROW_METER_LOG, ROW_METER_LOGINT, ROW_METER_WARN, ROW_METER_WARNDC,
+       ROW_METER_WARNAC, ROW_METER_WARNCOLOR };  // the meter's rows, not the scope's menu
 #define CHAN_STEP (UI_CH2_ON - UI_CH1_ON)        // CHAN2's id is CHAN1's plus this
 
 static const char *const off_on[] = {"Off", "On", NULL};
@@ -119,33 +125,40 @@ static const char *const off_on[] = {"Off", "On", NULL};
 struct cont {
     const char *token;
     uint16_t id;                // CHAN<n>: CH1's id
-    const char *const *names;   // the choices; NULL: an action
+    const char *const *names;   // the choices; NULL: an action, or a number when max > 0
+    int16_t min, max;           // a number's limits
 };
 
 static const struct cont disp_rows[] = {
-    {"GRID", UI_DISP_GRID, off_on},
-    {"TIMECURSORS", UI_DISP_CURSORS, off_on},  // one Cursors row here shows both pairs of lines
-    {"VOLTAGECURSORS", UI_DISP_CURSORS, off_on},
-    {NULL, 0, NULL},
+    {"GRID", UI_DISP_GRID, off_on, 0, 0},
+    {"TIMECURSORS", UI_DISP_CURSORS, off_on, 0, 0},  // one Cursors row here shows both pairs of lines
+    {"VOLTAGECURSORS", UI_DISP_CURSORS, off_on, 0, 0},
+    {NULL, 0, NULL, 0, 0},
 };
 static const struct cont chan_rows[] = {
-    {"ENABLED", UI_CH1_ON, off_on},  // CH1 is always on: its write is refused (-221)
-    {"COUPLING", UI_CH1_COUPLING, ui_input_names},
-    {"PROBE", UI_CH1_PROBE, ui_probe_names},
-    {"SCALE", UI_CH1_VDIV, ui_vdiv_names},
-    {NULL, 0, NULL},
+    {"ENABLED", UI_CH1_ON, off_on, 0, 0},  // CH1 is always on: its write is refused (-221)
+    {"COUPLING", UI_CH1_COUPLING, ui_input_names, 0, 0},
+    {"PROBE", UI_CH1_PROBE, ui_probe_names, 0, 0},
+    {"SCALE", UI_CH1_VDIV, ui_vdiv_names, 0, 0},
+    {NULL, 0, NULL, 0, 0},
 };
 static const struct cont acq_rows[] = {  // OpenOSC's rows (TIMEBASE, MEMORY, ...) are TIM:SCAL and ACQ:* here
-    {NULL, 0, NULL},
+    {NULL, 0, NULL, 0, 0},
 };
 static const struct cont meas_rows[] = {
-    {"BASIS", UI_MEAS_SPAN, ui_span_names},
-    {NULL, 0, NULL},
+    {"BASIS", UI_MEAS_SPAN, ui_span_names, 0, 0},
+    {NULL, 0, NULL, 0, 0},
 };
 static const struct cont dmm_rows[] = {
-    {"RELATIVE", ROW_METER_REL, off_on},
-    {"RESETSTATISTICS", ROW_METER_RESET, NULL},
-    {NULL, 0, NULL},
+    {"RELATIVE", ROW_METER_REL, off_on, 0, 0},
+    {"RESETSTATISTICS", ROW_METER_RESET, NULL, 0, 0},
+    {"LOGSTART", ROW_METER_LOG, NULL, 0, 0},  // starts the meter log, or stops the one running (OpenOSC's action)
+    {"LOGINTERVAL", ROW_METER_LOGINT, ui_log_intervals, 0, 0},
+    {"WARNING", ROW_METER_WARN, off_on, 0, 0},  // the voltage warning (OpenOSC #327)
+    {"WARNDC", ROW_METER_WARNDC, NULL, METER_HV_MIN, METER_HV_MAX},
+    {"WARNAC", ROW_METER_WARNAC, NULL, METER_HV_MIN, METER_HV_MAX},
+    {"WARNCOLOR", ROW_METER_WARNCOLOR, ui_warn_colours, 0, 0},
+    {NULL, 0, NULL, 0, 0},
 };
 static const struct cont *const menus[] = {disp_rows, chan_rows, acq_rows, meas_rows, dmm_rows};
 
@@ -201,6 +214,10 @@ static int32_t row_value(uint16_t id) {
         meter_session(&s);
         return s.rel;
     }
+    if (id == ROW_METER_LOGINT) return (int32_t)logs_app_interval();
+    if (id == ROW_METER_WARN) return meter_ui_hv_on();
+    if (id == ROW_METER_WARNDC || id == ROW_METER_WARNAC) return (int32_t)meter_ui_hv_volts(id == ROW_METER_WARNAC);
+    if (id == ROW_METER_WARNCOLOR) return (int32_t)meter_ui_hv_colour();
     return scope_ui_setting(id);
 }
 
@@ -211,6 +228,10 @@ static int q_cont(const scpi_req_t *req, scpi_out_t *out) {
     int e = find_row(req, &c, &id, &rest);
     if (e) return reply_nan(out, e);
     if (rest) return reply_nan(out, SCPI_ERR_PARAM_NOT_ALLOWED);
+    if (!c->names && c->max) {
+        scpi_out_int(out, row_value(id));  // a number: its value
+        return SCPI_OK;
+    }
     if (!c->names) {
         scpi_out_str(out, "ACTION");
         return SCPI_OK;
@@ -251,10 +272,12 @@ static int s_cont(const scpi_req_t *req) {
     const char *rest;
     int e = find_row(req, &c, &id, &rest);
     if (e) return e;
-    if (id != ROW_METER_REL && id != ROW_METER_RESET && scope_ui_busy()) return ERR_STATE;
-    if (!c->names) {
+    bool meter_row = id >= ROW_METER_REL;
+    if (!meter_row && scope_ui_busy()) return ERR_STATE;
+    if (!c->names && !c->max) {
         if (rest) return SCPI_ERR_PARAM_NOT_ALLOWED;
-        meter_clear_stats();  // the one action row
+        if (id == ROW_METER_RESET) meter_clear_stats();
+        else if (!logs_app_set_meter_log(!logs_app_meter_log(), board_millis())) return ERR_STATE;  // no data flash
         return SCPI_OK;
     }
     if (!rest || !rest[0]) return SCPI_ERR_MISSING_PARAM;
@@ -269,9 +292,23 @@ static int s_cont(const scpi_req_t *req) {
     } else {
         return SCPI_ERR_DATA_TYPE;
     }
+    if (!c->names) {  // a number: whole, within its limits
+        if (v < c->min || v > c->max) return ERR_RANGE;
+        meter_ui_set_hv_volts(id == ROW_METER_WARNAC, (unsigned)v);
+        return SCPI_OK;
+    }
     if (v < 0 || v >= count_names(c->names)) return ERR_RANGE;
     if (v == row_value(id)) return SCPI_OK;  // as the keys: the choice in force commits nothing
     if (id == ROW_METER_REL) return meter_rel(v != 0) ? SCPI_OK : ERR_STATE;  // nothing to be relative to
+    if (id == ROW_METER_LOGINT) {
+        logs_app_set_interval((unsigned)v);  // the next log's
+        return SCPI_OK;
+    }
+    if (id == ROW_METER_WARN) {
+        meter_ui_set_hv_on(v != 0);
+        return SCPI_OK;
+    }
+    if (id == ROW_METER_WARNCOLOR) return meter_ui_set_hv_colour((unsigned)v) ? SCPI_OK : ERR_RANGE;
     if (!scope_ui_setting_enabled(id)) return ERR_STATE;
     scope_ui_set_setting(id, (int32_t)v);
     return row_value(id) == v ? SCPI_OK : ERR_RANGE;  // not taken: a V/div outside the probe's ten, as the keys
@@ -306,6 +343,10 @@ static const scpi_cmd_t cmds[] = {
     {":MEASure:DISPlay", s_row, q_row, (void *)&meas_display},
     {":MEASure:SHOW", s_show, q_show, NULL},
     {":SYSTem:BEEPer", s_row, q_row, (void *)&beeper},
+    {":SAVe:SHOT:SINGle", s_row, q_row, (void *)&single_save},
 };
 
-void menu_scpi_register(void) { SCPI_REGISTER(cmds); }
+void menu_scpi_register(void) {
+    SCPI_REGISTER(cmds);
+    power_scpi_rows(scope_ui_setting, scope_ui_set_setting);  // SYST:SET "scope.appearance.scheme", "scope.decoder.view"
+}

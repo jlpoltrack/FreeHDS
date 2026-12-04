@@ -149,7 +149,9 @@ In `out/firmware/` (git-ignored: Owon's firmware stays out of git). Firmware rep
   `C2 20 17`). 1743 of 2048 4 KB blocks blank; FAT entries include `TABLE.BIN` (*likely* calibration) and
   `WPSETT~1.DAT`.
 - **Our region** (C1, 2026-11-30): `0x700000`-`0x7FFFFF` of this chip is ours (superblock `0x700000`, settings ring
-  `0x701000`-`0x710FFF`, the rest reserved and erased); `0x000000`-`0x6FFFFF` is stock's FAT volume and is never written.
+  `0x701000`-`0x710FFF`, screenshots, references; [internals.md](../internals.md#settings-storage)). Stock's FAT volume
+  nominally spans the chip but holds 8 KB below `0x48000` (old bytes in free clusters up to `0x16EFFF`); the owner gave
+  `0x100000`-`0x6FFFFF` to logs on 2026-12-03 (used: `0x200000`-`0x6FFFFF`), and below `0x100000` is never written.
   `:DEBug:DFLASH?` shows the chip's state. SPI0 runs at PCLK2/4 (30 MHz with 120 MHz; 15 MHz at /8 until 2026-11-30, `-DDATAFLASH_SCK_DIV=8`).
 - FPGA flash (SPI1, CS PB12, the "GD" part beside U3): JEDEC `C8 40 15`, GigaDevice 16 Mbit. Read with the FPGA
   running, as the stock app does: the tool sets PB12-15 up and restores them. Bitstream at offset `0x20` after

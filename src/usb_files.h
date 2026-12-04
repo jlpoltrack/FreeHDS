@@ -1,10 +1,12 @@
 // The files of the USB drive (vfat.c) from the firmware's data, and when the drive says its medium changed. Hardware-free
-// over shots.h, log.h and the callbacks below (tests/test_usb_files.c). docs/internals.md "Composite USB".
+// over shots.h, waves.h, mlog.h, log.h and the callbacks below (tests/test_usb_files.c). docs/internals.md "Composite USB".
 //
 // Files: INFO.TXT, SETTINGS.TXT and LOG.TXT are made when read (fixed sizes, space padded: they are live and a host may
-// show a stale or torn copy), CAL.BIN is the per-unit flash pages, SHOTnnnn.PNG each Save slot as stored.
-// The directory of one mount is a snapshot. When the list of shots changes the drive reports no medium for a moment and then
-// a medium change, which hosts take as an eject and a new disk: no host ever sees a directory that changed under it.
+// show a stale or torn copy), CAL.BIN is the per-unit flash pages, SHOTnnnn.PNG each Save slot as stored, WAVnnnn.CSV its
+// waveform record and METERnnn.CSV each meter log (up to 20), all made from the stored rows when read (logcsv.h).
+// The directory of one mount is a snapshot: a running log shows the rows it had then. When the list of shots or records
+// changes, or a log starts or ends, the drive reports no medium for a moment and then a medium change, which hosts take as
+// an eject and a new disk: no host ever sees a directory that changed under it.
 #ifndef USB_FILES_H
 #define USB_FILES_H
 

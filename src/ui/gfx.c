@@ -2,13 +2,13 @@
 
 #include <string.h>
 
-// Palette chosen for the UI (docs/internals.md "UI toolkit"); C2, C3 and C7 are stock's, as the FPGA layer uses them
-const uint16_t gfx_palette[13] = {
-    0x0884, 0x1927, 0xFF20, 0x6E3E, 0x228F, 0xE75E, 0x8CD6,
-    0x4A69, 0xFC87, 0x4EF0, 0xEA28, 0xA45F, 0xF396,
-};
+const uint16_t gfx_palette[13] = GFX_PALETTE_STANDARD;
 
+// fb holds screen rows band_y0 .. band_y0 + band_rows - 1 (all of them for a full frame); lim is that band, and
+// every clip lies inside it, so nothing is drawn outside fb
 static uint8_t *fb;
+static int band_y0, band_rows = GFX_H;
+static gfx_rect_t lim = {0, 0, GFX_W - 1, GFX_H - 1};
 static gfx_rect_t clip = {0, 0, GFX_W - 1, GFX_H - 1};
 static uint8_t dirty[(GFX_H + 7) / 8];
 
@@ -60,37 +60,44 @@ static void mark(int y0, int y1) {
 }
 
 void gfx_init(uint8_t *frame) {
-    fb = frame;
-    gfx_clip_reset();
+    gfx_band(frame, 0, GFX_H);
     gfx_dirty_all();
+}
+
+void gfx_band(uint8_t *buf, int y0, int rows) {
+    fb = buf;
+    band_y0 = y0;
+    band_rows = rows;
+    lim = (gfx_rect_t){0, (int16_t)y0, GFX_W - 1, (int16_t)(y0 + rows - 1)};
+    clip = lim;
 }
 
 uint8_t *gfx_frame(void) { return fb; }
 
-void gfx_clip_reset(void) {
-    clip = (gfx_rect_t){0, 0, GFX_W - 1, GFX_H - 1};
+void gfx_clip_reset(void) { clip = lim; }
+
+static gfx_rect_t within(int x0, int y0, int x1, int y1) {
+    return (gfx_rect_t){(int16_t)(x0 < lim.x0 ? lim.x0 : x0), (int16_t)(y0 < lim.y0 ? lim.y0 : y0),
+                        (int16_t)(x1 > lim.x1 ? lim.x1 : x1), (int16_t)(y1 > lim.y1 ? lim.y1 : y1)};
 }
 
-void gfx_clip(int x, int y, int w, int h) {
-    int x1 = x + w - 1, y1 = y + h - 1;
-    clip.x0 = (int16_t)(x < 0 ? 0 : x);
-    clip.y0 = (int16_t)(y < 0 ? 0 : y);
-    clip.x1 = (int16_t)(x1 >= GFX_W ? GFX_W - 1 : x1);
-    clip.y1 = (int16_t)(y1 >= GFX_H ? GFX_H - 1 : y1);
-}
+void gfx_clip(int x, int y, int w, int h) { clip = within(x, y, x + w - 1, y + h - 1); }
 
 gfx_rect_t gfx_clip_get(void) { return clip; }
-void gfx_clip_set(gfx_rect_t r) { clip = r; }
+void gfx_clip_set(gfx_rect_t r) { clip = within(r.x0, r.y0, r.x1, r.y1); }
+bool gfx_rows_visible(int y, int h) { return y <= clip.y1 && y + h > clip.y0; }
+
+static inline uint8_t *at(int x, int y) { return &fb[((y - band_y0) * GFX_W + x) >> 1]; }
 
 static inline void put(int x, int y, uint8_t c) {
-    uint8_t *p = &fb[(y * GFX_W + x) >> 1];
+    uint8_t *p = at(x, y);
     *p = (x & 1) ? (uint8_t)((*p & 0xF0) | c) : (uint8_t)((*p & 0x0F) | (c << 4));
 }
 
 void gfx_clear(uint8_t c) {
     PROF(PROF_CLEAR);
     c &= 0x0F;
-    memset(fb, (c << 4) | c, GFX_FRAME_BYTES);
+    memset(fb, (c << 4) | c, (size_t)band_rows * (GFX_W / 2));
     gfx_dirty_all();
 }
 
@@ -103,10 +110,10 @@ void gfx_pixel(int x, int y, uint8_t c) {
 }
 
 uint8_t gfx_get(int x, int y) {
-    if (x < 0 || y < 0 || x >= GFX_W || y >= GFX_H) {
+    if (x < 0 || y < lim.y0 || x >= GFX_W || y > lim.y1) {
         return 0;
     }
-    uint8_t b = fb[(y * GFX_W + x) >> 1];
+    uint8_t b = *at(x, y);
     return (x & 1) ? (b & 0x0F) : (b >> 4);
 }
 
@@ -119,7 +126,7 @@ static void span(int x0, int x1, int y, uint8_t c) {
         put(x1--, y, c);
     }
     if (x0 < x1) {
-        memset(&fb[(y * GFX_W + x0) >> 1], (c << 4) | c, (size_t)(x1 - x0 + 1) >> 1);
+        memset(at(x0, y), (c << 4) | c, (size_t)(x1 - x0 + 1) >> 1);
     }
 }
 
@@ -162,6 +169,7 @@ void gfx_line(int x0, int y0, int x1, int y1, uint8_t c) {
         gfx_vline(x0, y0 < y1 ? y0 : y1, (y0 < y1 ? y1 - y0 : y0 - y1) + 1, c);
         return;
     }
+    if ((y0 < clip.y0 && y1 < clip.y0) || (y0 > clip.y1 && y1 > clip.y1)) return;  // above or below the clip
     int dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
     int dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
     int err = dx + dy;
@@ -258,23 +266,24 @@ typedef uint32_t __attribute__((may_alias, aligned(1))) word_u;
 // Nibble k of the mask moves to pixel k of the row: pixel 2j is the high nibble of byte j, so swap each byte's nibbles
 static inline uint32_t swap_nibbles(uint32_t m) { return (m << 4 & 0xF0F0F0F0U) | (m >> 4 & 0x0F0F0F0FU); }
 
-// One glyph at 1:1, whole inside the clip and with its word writes inside the frame: each 8 columns of a row are one
-// masked read-modify-write of 4 bytes (5 when x is odd). A row is marked dirty only if it drew, as gfx_pixel did.
-// Anywhere else: gfx_pixel per set bit, as before.
+// One glyph at 1:1, only its rows inside the clip. A row whose columns are all inside the clip and whose word writes
+// stay inside fb: each 8 columns are one masked read-modify-write of 4 bytes (5 when x is odd), marked dirty only if
+// it drew, as gfx_pixel did. Any other row: gfx_pixel per set bit.
 static void glyph_1to1(int x, int y, const uint8_t *b, int gw, const gfx_font_t *f, uint8_t c) {
     int rb = f->row_bytes, h = f->height;
-    bool fast = x >= clip.x0 && x + gw - 1 <= clip.x1 && y >= clip.y0 && y + h - 1 <= clip.y1 &&
-                ((y + h - 1) * GFX_W + x) / 2 + 4 * rb + 1 <= GFX_FRAME_BYTES;
+    int r0 = clip.y0 > y ? clip.y0 - y : 0, r1 = clip.y1 < y + h - 1 ? clip.y1 - y : h - 1;
+    bool cols_in = x >= clip.x0 && x + gw - 1 <= clip.x1;
     c &= 0x0F;
     uint32_t cc = c * 0x11111111U;
-    for (int r = 0; r < h; r++, b += rb) {
-        if (!fast) {
+    b += r0 * rb;
+    for (int r = r0; r <= r1; r++, b += rb) {
+        if (!cols_in || ((y + r - band_y0) * GFX_W + x) / 2 + 4 * rb + 1 > band_rows * (GFX_W / 2)) {
             for (int col = 0; col < gw; col++) {
                 if (b[col >> 3] & (0x80U >> (col & 7))) gfx_pixel(x + col, y + r, c);
             }
             continue;
         }
-        uint8_t *p = &fb[((y + r) * GFX_W + x) >> 1];
+        uint8_t *p = at(x, y + r);
         bool any = false;
         for (int k = 0; k < rb && gw > 8 * k; k++) {
             int n = gw - 8 * k;  // this byte's columns that belong to the glyph
@@ -300,6 +309,7 @@ static void glyph_zoom(int x, int y, const uint8_t *b, int gw, const gfx_font_t 
                        int yd) {
     for (int r = 0; r < f->height; r++, b += f->row_bytes) {
         int y0 = r * yn / yd, y1 = (r + 1) * yn / yd;
+        if (y + y1 <= clip.y0 || y + y0 > clip.y1) continue;  // this row's block lies outside the clip (band)
         for (int col = 0; col < gw;) {
             if (!(b[col >> 3] & (0x80U >> (col & 7)))) {
                 col++;
@@ -315,8 +325,9 @@ static void glyph_zoom(int x, int y, const uint8_t *b, int gw, const gfx_font_t 
 
 int gfx_text_zoom_xy(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int xn, int xd, int yn, int yd) {
     PROF(PROF_TEXT);
+    bool rows_in = y <= clip.y1 && y + f->height * yn / yd > clip.y0;  // a line outside the clip only advances
     for (; *s; s++) {
-        int g = glyph(f, *s);
+        int g = rows_in ? glyph(f, *s) : -1;
         if (g >= 0) {
             const uint8_t *b = &f->bits[(unsigned)g * f->height * f->row_bytes];
             int gw = f->widths ? f->widths[g] : f->width;

@@ -32,7 +32,7 @@ struct meter_stats {
 void meter_init(bool start);
 void meter_poll(void);     // every main-loop pass, in every mode; never blocks for more than a byte time
 void meter_suspend(void);  // leaving the meter screen: volts, receive off; U15 off after stock's 300 s
-void meter_resume(void);   // entering it: restart U15 if it was switched off, else the last non-current function
+void meter_resume(void);   // entering it: restart U15 if it was switched off, else the function it left in (current too)
 // The function meter_resume() comes back to: the stored setting at boot. Current functions give DC V instead.
 void meter_set_resume(enum meter_func f);
 enum meter_func meter_saved_func(void);  // the function in use, or the one the meter screen comes back to
@@ -44,6 +44,8 @@ bool meter_autorange(void);   // U15 command 0x06, as stock's Auto key
 bool meter_manual(void);      // 0x03 only if the frames show autorange: manual at the present range
 bool meter_seek_range(uint8_t range);  // 0x06, then 0x03 until the frames show this range in manual
 bool meter_latest(struct meter_reading *r);  // false before the first frame
+// The last frame the session took (not one left out while switching, settling or after a range change); seq 0 before
+uint32_t meter_fed(struct meter_decoded *d);
 void meter_session(struct meter_session *s);  // what the screen and :DMM:MEAS? show
 void meter_hold(bool on);        // freezes the shown reading (stock's :DMM:HOLD sets only its own flag)
 bool meter_rel(bool on);         // relative to the reading shown now; false without one

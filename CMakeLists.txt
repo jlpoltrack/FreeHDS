@@ -27,14 +27,15 @@ while(CMSIS_FILES)
 endwhile()
 
 # The main image's sources. Host-tested ones: see tests/CMakeLists.txt.
-set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/lcd_stream.c src/ui_time.c src/keys.c
-  src/meter.c src/scope.c src/scope_meas.c src/gen.c src/scope_ui.c src/selfcal_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/handoff.c
-  src/powermgr.c src/power_scpi.c src/settings.c src/settings_record.c src/settings_level.c src/flash.c
+set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/frame.c src/scheme.c src/ui_time.c src/keys.c src/led.c
+  src/meter.c src/scope.c src/scope_meas.c src/gen.c src/genwave.c src/scope_ui.c src/selfcal_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/handoff.c
+  src/powermgr.c src/power_scpi.c src/clock.c src/clock_scpi.c src/settings.c src/settings_record.c src/settings_level.c src/flash.c
   src/flash_policy.c src/slots.c src/loader_update.c src/loader_mgr.c
-  src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c src/uart_baud.c src/uart_rx.c src/uart_dma.c src/uart_flow.c
+  src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c src/reply_rd.c src/uart_baud.c src/uart_rx.c src/uart_dma.c src/uart_flow.c
   src/dataflash.c src/dataflash_policy.c src/dflash_report.c src/dflash_etest.c  # the data flash's settings ring
   src/zoyi_scpi.c src/wav_calc.c src/shots.c src/shots_scpi.c src/scrpng.c src/png_enc.c  # the Save key's screenshots (PNG) in the data flash
   src/refs.c src/refs_app.c  # reference waveforms R1-R4 in the data flash
+  src/mlog.c src/waves.c src/logcsv.c src/logs_app.c  # the meter log and the waveform records (METER.CSV, WAVnnnn.CSV)
   src/spi_hw.c  # SPI0 and its pins
   src/uart_link.c  # USART0's interrupt and pins
   src/textwin.c src/fastmem.c src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/menu_scpi.c src/sysmenu.c src/wake.c src/cal.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c
@@ -90,7 +91,7 @@ add_custom_command(TARGET stage0 POST_BUILD
 function(add_loader name slot)
   preprocess_ld(loader.ld.in ${name}.ld DEFS -DLOADER_SLOT=${slot})
   add_executable(${name} src/loader/loader.c src/loader/update.c src/line_rx.c src/uart_baud.c src/uart_rx.c src/uart_dma.c src/loader/log_stub.c src/startup.c src/board.c
-    src/hw.c src/keys.c src/usb.c src/scpi.c src/flash.c src/flash_policy.c src/crc32.c src/handoff.c src/lcd.c src/lcd_stream.c
+    src/hw.c src/keys.c src/usb.c src/scpi.c src/flash.c src/flash_policy.c src/crc32.c src/handoff.c src/lcd.c
     src/fpga.c src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/loader_screen.c)
   add_dependencies(${name} ${name}.ld_target)
   target_include_directories(${name} PRIVATE src)
@@ -162,7 +163,7 @@ function(add_app name)
     COMMAND ${CMAKE_SIZE} ${name}.elf)
 endfunction()
 set(O3_FILES src/startup.c src/board.c src/keys.c src/fpga.c src/lcd.c src/usb.c src/uart_link.c src/line_rx.c
-  src/usb_comp.c src/flash.c src/crc32.c src/handoff.c src/battery.c src/gen.c src/deepread.c src/decode_scpi.c src/screenfreq.c
+  src/usb_comp.c src/reply_rd.c src/flash.c src/crc32.c src/handoff.c src/battery.c src/gen.c src/deepread.c src/decode_scpi.c src/screenfreq.c
   src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c src/ui/gfx.c)
 set_source_files_properties(${O3_FILES} PROPERTIES COMPILE_OPTIONS -O3)
 # Our own memset (newlib-nano's is a byte loop): not to be turned back into a call to itself

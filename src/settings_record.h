@@ -27,7 +27,7 @@ struct settings {
     int32_t hoff;            // horizontal position in columns at `timebase`; the spare bytes' place, 0 before
     struct ilv_cal ilv;      // this unit's interleave trims: kept over Restore defaults; a 48-byte record reads as zero
     uint8_t meas_both;       // Measure > Source Both (2026-12-02); was a spare byte written as zero, so 0 is one panel
-    uint8_t spare_tc[4];     // the thermocouple's settings until 2026-12-01 (removed): any content, written as zero
+    uint8_t spare_tc[4];     // the thermocouple's settings until 2026-12-01: [0-1] settings_arb, [2-3] settings_more
     uint8_t refs_more, refs, refs_check;  // the thermocouple's last three bytes until then: settings_refs() reads them
     uint8_t trend_span;      // the meter's trend span, meterfmt.h METER_SPAN_*; a 120-byte record gets the default
     uint8_t probe[2];        // CH1, CH2: 1 + index of 1X, 10X, 100X, 1000X; 0 (older records) is the default, 10X
@@ -35,6 +35,11 @@ struct settings {
     uint8_t flags;           // SETTINGS_F_*: 0 in older records (no limit, grid shown, no beep)
     uint8_t disp;            // SETTINGS_D_*: 0 in older records (screen span; persistence off)
     uint8_t meas_more;       // panel items from row 9 on (Ctr, Duty), apart from meas_on so 0.6 keeps the record
+    // Offset 128 (2026-12-04, with SLOG_MAX 256): the meter's voltage warning; zeros are the defaults
+    uint8_t hv_off;          // 1: the warning off
+    uint8_t hv_dc, hv_ac;    // thresholds in volts, 10-250; 0: the default (METER_HV_DC, METER_HV_AC)
+    uint8_t hv_colour;       // the reading's colour while warning: ui_warn_colours' index, 0 red
+    uint8_t spare_hv[4];     // zero; any content accepted
 };
 #define SETTINGS_MEAS_CORE 9U  // panel rows meas_on keeps: 0.6 refuses a record with more
 #define SETTINGS_METER_FUNC_TEMP 13U  // the removed thermocouple function: a record with it starts in DC V
@@ -53,11 +58,32 @@ struct settings {
 #define SETTINGS_TIMEBASES_STORED 35U  // indices a record may hold: 0.10's list ran to 1000 s/div
 #define SETTINGS_V1B_LEN 112U // the record before `tc`: the same first 112 bytes
 #define SETTINGS_V1C_LEN 120U // the record before `trend_span`: the same first 120 bytes
+#define SETTINGS_V1D_LEN 128U // the record before `hv_off`: the most older builds read (their SLOG_MAX)
 
 // The references' state (refs_app.h's: bits 0-3 shown, 4-7 follow the scale, 8 source CH2) with a check byte, as old
 // records hold any content there: bytes that fail the check (all zero included) read as 0, none shown and CH1
 uint16_t settings_refs(const struct settings *s);
 void settings_set_refs(struct settings *s, uint16_t v);
+
+// More switches (SETTINGS_M_*) in spare_tc[2], with a check byte in spare_tc[3] (2026-12-03): old thermocouple bytes,
+// zeros or a failed check read as 0, all off. Older builds keep any content there and write zeros.
+#define SETTINGS_M_SINGLE_SAVE 0x01U  // Trigger > Save on Single
+#define SETTINGS_M_CONTRAST 0x02U     // System > Colours: High contrast
+#define SETTINGS_M_DEC_TABLE 0x04U    // Decode > View: Table
+#define SETTINGS_M_LOGINT_SHIFT 3U    // Meter > Log interval: mlog.h's index, 0 (1 s) the default
+#define SETTINGS_M_LOGINT 0x78U
+#define SETTINGS_M_GEN_LOAD 0x80U   // Generator > Load 50 ohm (2026-12-04; else High-Z)
+#define SETTINGS_M_ALL 0xFFU
+uint8_t settings_more(const struct settings *s);
+void settings_set_more(struct settings *s, uint8_t v);
+
+// The generator's library shape in spare_tc[0] (bits 0-6: enum genwave; bit 7: Arb is the shape), a check byte in
+// spare_tc[1] (2026-12-04). gen_shape holds sine then, so an older build, which refuses a core with a shape past
+// pulse, keeps the record and plays a sine. Zeros, a failed check or an unknown shape read as 0: StairUp, not chosen.
+#define SETTINGS_ARB_ON 0x80U
+#define SETTINGS_ARB_WAVE 0x7FU
+uint8_t settings_arb(const struct settings *s);
+void settings_set_arb(struct settings *s, uint8_t v);
 
 // The record is a run of blocks, each appended by a later build and never changed (AGENTS.md): a record of any
 // length gives the blocks it holds whole and the defaults for the rest, and a block that fails its check gives its

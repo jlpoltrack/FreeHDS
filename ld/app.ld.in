@@ -3,12 +3,13 @@
    0x0807D000-0x0807FFFF per-unit pages are never ours. Preprocessed with layout.h. */
 #include "layout.h"
 /* Cold code (rare or on user action: self calibration, loader updater, thermocouples, meter SCPI, Auto Setup, settings)
-   comes after the hot constants, the least rare first. Only the order differs; the sources are the same. */
+   comes after every constant, the least rare first, and may run past the fast flash. Code on a data path stays hot:
+   the data flash's reads (dataflash, spi_hw), the logs (mlog, waves: polled every pass, read by the USB drive), CSV text. */
 #define OBJ(f) */f.c.obj
 #define OBJ_TEXT(f) */f.c.obj(.text*)
-#define COLD_FILES(X) X(settings) X(settings_record) X(settings_log) X(dataflash) X(dataflash_policy) X(spi_hw) X(dflash_report) X(dflash_etest) \
+#define COLD_FILES(X) X(settings) X(settings_record) X(settings_log) X(dataflash_policy) X(dflash_report) X(dflash_etest) \
   X(settings_level) X(autoset) X(meter_scpi) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update) \
-  X(refs) X(refs_app)
+  X(refs) X(refs_app) X(clock_scpi) X(genwave)
 /* Constants the hot code reads per frame, poll or sample: the UI files' own (their strings stay with them: the app is
    built with -fno-merge-constants), the fonts, and the timebase, V/div, calibration, CRC, decoder, trim and meter tables */
 #define UI_FILES(X) X(widgets) X(scope_screen) X(meter_screen) X(gen_screen) X(menu) X(scope_ui) X(meter_ui) X(gen_ui) \
@@ -32,21 +33,23 @@ SECTIONS
 {
   .vectors : { KEEP(*(.vectors)) } > FLASH
   /* The first 256 KB of flash run at full speed, the rest costs a long delay per read (FLASH_ZERO_WAIT_END). So the
-     hot code comes first, then the constants it reads every frame or poll; cold code and the other constants (strings,
-     tables) follow, the loader blobs last. Lists: docs/development.md "Flash zones". */
+     hot code comes first, then the constants it reads every frame or poll, then the other constants (strings,
+     tables); all of these must be fast. The cold code follows and may run past the boundary (owner, 2026-12-03), the
+     loader blobs last. Lists: docs/development.md "Flash zones". */
   .text : {
     *(EXCLUDE_FILE(COLD_FILES(OBJ)) .text*)
     HOT_RODATA
     . = ALIGN(4);
     _hot_end = .;
-    COLD_FILES(OBJ_TEXT)
     *(EXCLUDE_FILE(*/loader_blobs.c.obj) .rodata*)
     . = ALIGN(4);
-    _fast_end = .;  /* past here only the loader copy and .data's initial values, each read once */
+    _fast_end = .;  /* past here cold code, the loader copy and .data's initial values */
+    COLD_FILES(OBJ_TEXT)
+    . = ALIGN(4);
+    _cold_end = .;
     *(.rodata*)
     . = ALIGN(4);
   } > FLASH
-  ASSERT(_hot_end <= FLASH_ZERO_WAIT_END, "hot code and constants no longer fit the zero-wait flash: make a file cold (ld/app.ld.in)")
   .ARM.exidx : { *(.ARM.exidx*) } > FLASH
 
   /* .bss first so main.c's status sits at 0x20000004 whatever .data holds: SWD tools read it there */
@@ -55,8 +58,8 @@ SECTIONS
   _sidata = LOADADDR(.data);
   .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
   _image_end = LOADADDR(.data) + SIZEOF(.data);
-  /* All code and constants in fast flash; the loader copy (read only to rewrite a slot) may run past it */
-  ASSERT(_fast_end <= FLASH_ZERO_WAIT_END, "code and constants no longer fit the zero-wait flash")
+  /* Hot code and every constant in fast flash; cold code and the loader copy (read only to rewrite a slot) may run past */
+  ASSERT(_fast_end <= FLASH_ZERO_WAIT_END, "hot code and constants no longer fit the zero-wait flash: make a file cold (COLD_FILES)")
   /* Worst-case stack 1412 B (decode query, SysTick and one IRQ: IRQ_PRIO; 1668 B if all nested) plus margin */
   _min_stack = 0x800;
   ASSERT(_edata + _min_stack <= _estack, "static RAM has grown into the 2 KB stack reservation")

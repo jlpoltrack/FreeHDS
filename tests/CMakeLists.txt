@@ -34,6 +34,13 @@ target_link_options(test_gen_scpi PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_gen_scpi PROPERTIES C_STANDARD 11)
 add_test(NAME gen_scpi COMMAND test_gen_scpi)
 
+add_executable(test_led test_led.c ../src/led.c)
+target_include_directories(test_led PRIVATE ../src)
+target_compile_options(test_led PRIVATE -Wall -Wextra -Werror -fsanitize=address,undefined)
+target_link_options(test_led PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_led PROPERTIES C_STANDARD 11)
+add_test(NAME led COMMAND test_led)
+
 # Serial decoders (src/decode/), deepread.c on a fake FPGA, decode_scpi.c on a fake deep read
 set(DECODE_SOURCES ../src/decode/decode.c ../src/decode/uart.c ../src/decode/i2c.c ../src/decode/spi.c)
 add_executable(test_decode test_decode.c ${DECODE_SOURCES})
@@ -62,7 +69,7 @@ set_tests_properties(cal PROPERTIES SKIP_RETURN_CODE 77)
 
 # Timebase list and windows against stock's sweep; the trigger-delay part needs the record, as test_cal
 add_executable(test_timebase test_timebase.c stock_fmt.c ../src/timebase.c ../src/oscfmt.c ../src/scpi.c ../src/cal.c
-  ../src/ui/menu_scope.c)
+  ../src/ui/menu_scope.c ../src/genwave.c)
 target_include_directories(test_timebase PRIVATE ../src)
 target_compile_options(test_timebase PRIVATE ${HOST_FLAGS})
 target_compile_definitions(test_timebase PRIVATE FLASH_DUMP="${FLASH_DUMP}")
@@ -150,12 +157,20 @@ target_link_options(test_crc32 PRIVATE -fsanitize=address,undefined)
 add_test(NAME crc32 COMMAND test_crc32)
 
 # SCPI over USART0: the line ring, replies through the TX ring, base64 for binary ones, LOG?, on a fake UART
-add_executable(test_uart_scpi test_uart_scpi.c ../src/uart_scpi.c ../src/line_rx.c ../src/log.c ../src/scpi.c ../src/uart_baud.c ../src/uart_flow.c)
+add_executable(test_uart_scpi test_uart_scpi.c ../src/uart_scpi.c ../src/reply_rd.c ../src/line_rx.c ../src/log.c ../src/scpi.c ../src/uart_baud.c ../src/uart_flow.c)
 target_include_directories(test_uart_scpi PRIVATE ../src)
 target_compile_options(test_uart_scpi PRIVATE ${HOST_FLAGS})
 target_link_options(test_uart_scpi PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_uart_scpi PROPERTIES C_STANDARD 11)
 add_test(NAME uart_scpi COMMAND test_uart_scpi)
+
+# The reply reader both links share (usb_comp.c, uart_scpi.c): segments, a streamed binary part, refills, a drop
+add_executable(test_reply_rd test_reply_rd.c ../src/reply_rd.c)
+target_include_directories(test_reply_rd PRIVATE ../src)
+target_compile_options(test_reply_rd PRIVATE ${HOST_FLAGS})
+target_link_options(test_reply_rd PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_reply_rd PROPERTIES C_STANDARD 11)
+add_test(NAME reply_rd COMMAND test_reply_rd)
 
 # The USART0 link rate (the fixed constant's register error, the counters' query) and the DMA receive ring on a fake counter
 add_executable(test_uart_baud test_uart_baud.c ../src/uart_baud.c ../src/scpi.c)
@@ -192,10 +207,16 @@ add_executable(test_dflash_etest test_dflash_etest.c ../src/dflash_etest.c ../sr
   ../src/settings_log.c ../src/crc32.c)
 add_executable(test_dflash_report test_dflash_report.c ../src/dflash_report.c ../src/dataflash.c ../src/dataflash_policy.c
   ../src/settings_log.c ../src/crc32.c)
-add_executable(test_shots test_shots.c ../src/shots.c ../src/shots_scpi.c ../src/scrpng.c ../src/png_enc.c ../src/scpi.c ../src/dataflash.c ../src/dataflash_policy.c
+add_executable(test_shots test_shots.c ../src/clock.c ../src/shots.c ../src/shots_scpi.c ../src/scrpng.c ../src/png_enc.c ../src/scpi.c ../src/dataflash.c ../src/dataflash_policy.c
   ../src/settings_log.c ../src/crc32.c)
 add_executable(test_refs test_refs.c ../src/refs.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c)
-foreach(t dataflash dataflash_store dflash_etest dflash_report shots refs)
+add_executable(test_mlog test_mlog.c ../src/mlog.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c ../src/clock.c)
+add_executable(test_waves test_waves.c ../src/waves.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c)
+add_executable(test_logs_app test_logs_app.c ../src/logs_app.c ../src/waves.c ../src/mlog.c ../src/dataflash.c
+  ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c ../src/clock.c)
+add_executable(test_clock test_clock.c ../src/clock.c)
+add_executable(test_logcsv test_logcsv.c ../src/logcsv.c ../src/clock.c)
+foreach(t dataflash dataflash_store dflash_etest dflash_report shots refs mlog waves logcsv logs_app clock)
   target_include_directories(test_${t} PRIVATE ../src)
   target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
   target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
@@ -208,6 +229,11 @@ add_test(NAME dflash_etest COMMAND test_dflash_etest)
 add_test(NAME dflash_report COMMAND test_dflash_report)
 add_test(NAME shots COMMAND test_shots)
 add_test(NAME refs COMMAND test_refs)
+add_test(NAME mlog COMMAND test_mlog)
+add_test(NAME waves COMMAND test_waves)
+add_test(NAME logs_app COMMAND test_logs_app)
+add_test(NAME clock COMMAND test_clock)
+add_test(NAME logcsv COMMAND test_logcsv)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
@@ -292,17 +318,24 @@ target_link_options(test_fastmem PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_fastmem PROPERTIES C_STANDARD 11)
 add_test(NAME fastmem COMMAND test_fastmem)
 
-# lcd_stream.c (the frame's DMA transfer as a state machine) on a fake channel
-add_executable(test_lcd_stream test_lcd_stream.c ../src/lcd_stream.c)
-target_include_directories(test_lcd_stream PRIVATE ../src)
-target_compile_options(test_lcd_stream PRIVATE ${HOST_FLAGS})
-target_link_options(test_lcd_stream PRIVATE -fsanitize=address,undefined)
-set_target_properties(test_lcd_stream PROPERTIES C_STANDARD 11)
-add_test(NAME lcd_stream COMMAND test_lcd_stream)
-
 # UI toolkit (src/ui/): drawing, fonts, widgets, menus
 set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/widgets.c ../src/ui/menu.c ../src/ui/menu_scope.c
-  ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c ../src/ui/loader_screen.c)
+  ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c ../src/ui/loader_screen.c ../src/genwave.c)
+
+# frame.c (the screen in bands) on a fake lcd.c
+add_executable(test_frame test_frame.c ../src/frame.c ${UI_SOURCES})
+target_include_directories(test_frame PRIVATE ../src)
+target_compile_options(test_frame PRIVATE ${HOST_FLAGS})
+target_link_options(test_frame PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_frame PROPERTIES C_STANDARD 11)
+add_test(NAME frame COMMAND test_frame)
+
+add_executable(test_scheme test_scheme.c ../src/scheme.c ${UI_SOURCES})
+target_include_directories(test_scheme PRIVATE ../src)
+target_compile_options(test_scheme PRIVATE ${HOST_FLAGS})
+target_link_options(test_scheme PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_scheme PROPERTIES C_STANDARD 11)
+add_test(NAME scheme COMMAND test_scheme)
 add_executable(test_ui test_ui.c ${UI_SOURCES})
 target_include_directories(test_ui PRIVATE ../src)
 target_compile_options(test_ui PRIVATE ${HOST_FLAGS})
@@ -323,10 +356,27 @@ if(ZLIB_FOUND)
   set_tests_properties(ui_preview PROPERTIES FIXTURES_SETUP preview_images)
   add_test(NAME ui_preview_png COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_png_enc.py ${CMAKE_CURRENT_BINARY_DIR}/ui-preview "*.fw.png")
   set_tests_properties(ui_preview_png PROPERTIES FIXTURES_REQUIRED preview_images)
+
+  # Every preview screen again in frame.c's bands (ui_bands.c): each band equals those rows of the whole frame
+  add_library(ui_preview_bands OBJECT ui_preview.c)
+  target_include_directories(ui_preview_bands PRIVATE ../src)
+  target_compile_options(ui_preview_bands PRIVATE -Wall -Wextra -Werror)
+  target_compile_definitions(ui_preview_bands PRIVATE main=preview_main ui_scope_draw=band_scope
+    ui_meter_draw=band_meter ui_gen_draw=band_gen ui_loader_screen=band_loader ui_menu_draw=band_menu)
+  set_target_properties(ui_preview_bands PROPERTIES C_STANDARD 11)
+  add_executable(test_ui_bands ui_bands.c $<TARGET_OBJECTS:ui_preview_bands> ../src/png_enc.c ../src/crc32.c
+    ${UI_SOURCES})
+  target_include_directories(test_ui_bands PRIVATE ../src)
+  target_compile_options(test_ui_bands PRIVATE ${HOST_FLAGS})
+  target_link_options(test_ui_bands PRIVATE -fsanitize=address,undefined)
+  target_link_libraries(test_ui_bands PRIVATE ZLIB::ZLIB)
+  set_target_properties(test_ui_bands PROPERTIES C_STANDARD 11)
+  file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/ui-bands)
+  add_test(NAME ui_bands COMMAND test_ui_bands ${CMAKE_CURRENT_BINARY_DIR}/ui-bands)
 endif()
 
 # power_ui.c and gen_ui.c: releasing the power key leaves a number edit on the generator screen open (C7)
-add_executable(test_power_ui test_power_ui.c ../src/power_ui.c ../src/gen_ui.c ${UI_SOURCES})
+add_executable(test_power_ui test_power_ui.c ../src/power_ui.c ../src/gen_ui.c ../src/frame.c ${UI_SOURCES})
 target_include_directories(test_power_ui PRIVATE ../src)
 target_compile_options(test_power_ui PRIVATE ${HOST_FLAGS})
 target_link_options(test_power_ui PRIVATE -fsanitize=address,undefined)
@@ -423,7 +473,7 @@ add_test(NAME selfcal_scpi COMMAND test_selfcal_scpi)
 # The same with the real scope.c, deepread.c and gen.c on a fake FPGA and this unit's record (skipped without the dump):
 # every setting back after a run, a refusal and a cancel
 add_executable(test_selfcal_hw test_selfcal_hw.c ../src/selfcal_hw.c ../src/selfcal.c ../src/scope.c ../src/scope_meas.c ../src/deepread.c
-  ../src/gen.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
+  ../src/gen.c ../src/genwave.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_selfcal_hw PRIVATE ../src)
 target_compile_options(test_selfcal_hw PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
@@ -434,13 +484,21 @@ add_test(NAME selfcal_hw COMMAND test_selfcal_hw)
 set_tests_properties(selfcal_hw PROPERTIES SKIP_RETURN_CODE 77)
 
 # gen.c's square: stock's engine below 10 kHz, the pulse table from there up, on a fake FPGA
-add_executable(test_gen_square test_gen_square.c ../src/gen.c ../src/cal.c)
+add_executable(test_gen_square test_gen_square.c ../src/gen.c ../src/genwave.c ../src/cal.c)
 target_include_directories(test_gen_square PRIVATE ../src)
 target_compile_options(test_gen_square PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
 target_link_options(test_gen_square PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_gen_square PROPERTIES C_STANDARD 11)
 add_test(NAME gen_square COMMAND test_gen_square)
+
+# genwave.c: the generator's library shapes and their maths
+add_executable(test_genwave test_genwave.c ../src/genwave.c)
+target_include_directories(test_genwave PRIVATE ../src)
+target_compile_options(test_genwave PRIVATE ${HOST_FLAGS})
+target_link_options(test_genwave PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_genwave PROPERTIES C_STANDARD 11)
+add_test(NAME genwave COMMAND test_genwave)
 
 # ctrfilter.c: which counter read to believe
 add_executable(test_ctrfilter test_ctrfilter.c ../src/ctrfilter.c)
@@ -455,13 +513,20 @@ add_test(NAME keys_svg COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/
 
 # The scope's flow control against the BLE bridge's real flow.h and fifo.h (bridge/main), on a model of the wire
 # and a slow radio: a screenshot reply whole, nothing lost at the bridge
-add_executable(test_flow_link test_flow_link.c ../src/uart_scpi.c ../src/uart_rx.c ../src/uart_flow.c ../src/line_rx.c ../src/log.c
+add_executable(test_flow_link test_flow_link.c ../src/uart_scpi.c ../src/reply_rd.c ../src/uart_rx.c ../src/uart_flow.c ../src/line_rx.c ../src/log.c
   ../src/scpi.c ../src/uart_baud.c)
 target_include_directories(test_flow_link PRIVATE ../src ../bridge/main)
 target_compile_options(test_flow_link PRIVATE ${HOST_FLAGS})
 target_link_options(test_flow_link PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_flow_link PROPERTIES C_STANDARD 11)
 add_test(NAME flow_link COMMAND test_flow_link)
+# The bridge's clock sync (bridge/main/clocksync.h) against the scope's :SYSTem:CLOCk:SYNC?
+add_executable(test_clocksync test_clocksync.c ../src/clock_scpi.c ../src/clock.c ../src/scpi.c)
+target_include_directories(test_clocksync PRIVATE ../src ../bridge/main)
+target_compile_options(test_clocksync PRIVATE ${HOST_FLAGS})
+target_link_options(test_clocksync PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_clocksync PROPERTIES C_STANDARD 11)
+add_test(NAME clocksync COMMAND test_clocksync)
 
 # The bridge's own host tests (bridge/test): its XON/XOFF and FIFO against a model of the scope, and the identities
 # its update self-test accepts
@@ -487,10 +552,11 @@ endif()
 
 # The composite USB device (docs/internals.md "Composite USB"): descriptors, FAT image, mass-storage state machine
 add_executable(test_usb_desc test_usb_desc.c ../src/usb_desc.c)
-add_executable(test_vfat test_vfat.c ../src/vfat.c)
+add_executable(test_vfat test_vfat.c ../src/vfat.c ../src/clock.c)
 add_executable(test_msc test_msc.c ../src/msc.c)
 add_executable(test_usb_files test_usb_files.c ../src/usb_files.c ../src/vfat.c ../src/msc.c ../src/textwin.c ../src/log.c ../src/shots.c ../src/scrpng.c
-  ../src/png_enc.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c)
+  ../src/png_enc.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c ../src/mlog.c ../src/waves.c
+  ../src/logcsv.c ../src/clock.c)
 add_executable(test_scpi_chan test_scpi_chan.c ../src/scpi_chan.c ../src/scpi.c)
 add_executable(test_zoyi_scpi test_zoyi_scpi.c ../src/zoyi_scpi.c ../src/wav_calc.c ../src/scpi.c ../src/oscfmt.c)
 add_executable(test_menu_scpi test_menu_scpi.c ../src/menu_scpi.c ../src/scpi.c)
@@ -514,6 +580,6 @@ foreach(i 0 1 2 3 4 5 levels)
   list(APPEND FULL_TESTS scope_vdiv_${i})
 endforeach()
 if(TARGET ui_preview)
-  list(APPEND FULL_TESTS ui_preview ui_preview_png)
+  list(APPEND FULL_TESTS ui_preview ui_preview_png ui_bands)
 endif()
 set_tests_properties(${FULL_TESTS} PROPERTIES LABELS full)

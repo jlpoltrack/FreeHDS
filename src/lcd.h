@@ -12,15 +12,13 @@
 void lcd_init(void);  // backlight (off in the main image), layers, the panel driver's setup (about 0.3 s), stock's palette
 void lcd_palette(const uint16_t *rgb565, int n);  // regs 0xC0.. from RGB565[0..n-1]
 void lcd_backlight(uint16_t duty);                // reg 0xAD, clamped to 1000
-uint8_t *lcd_frame(void);  // the 4-bpp frame lcd_flush() sends (two pixels per byte), for gfx_init()
-// 5x7 glyphs scaled by SCALE; returns the x after the text
-// Sending the frame. The main image streams it by DMA: lcd_flush_begin() returns at once and the frame must not
-// change until lcd_flush_busy() is false. The loader uses only lcd_flush(), by the CPU.
-void lcd_flush(void);        // the whole frame by the CPU after any transfer in flight; blocks about 3.2 ms
-void lcd_flush_begin(void);  // starts the frame's transfer; the caller checked lcd_flush_busy() first
-bool lcd_flush_busy(void);   // a transfer still reads the frame (finishes a done one: LCD_WRITE back to 0)
-void lcd_flush_wait(void);   // returns when none is in flight
-void lcd_poll(void);         // every main-loop pass: ends a finished transfer promptly
-uint32_t lcd_flush_us(void); // the last frame's transfer time (DMA: to the poll that saw it done)
+// A frame to the FPGA: LCD_WRITE = 1, the 19,200 half-words of the 4-bpp picture from the top row down (two pixels a
+// byte), LCD_WRITE = 0. All by the CPU; the main image sends it band by band (frame.c), with pauses between bands.
+void lcd_frame_begin(void);
+void lcd_frame_rows(const uint8_t *rows, unsigned bytes);  // the next rows: 160 bytes a row, about 27 us
+void lcd_frame_end(void);
+// The loader: one whole frame in RAM (38,400 bytes, for gfx_init()), sent at once (blocks about 3.2 ms)
+uint8_t *lcd_frame(void);
+void lcd_flush(void);
 
 #endif

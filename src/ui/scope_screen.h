@@ -1,5 +1,5 @@
 // Image 3's oscilloscope screen, drawn from a view the application fills: status bar, channel and trigger
-// markers, measurement panel, footer readouts, soft keys or an open menu, toast, message box. Hardware-free.
+// markers, measurement and cursor strips, the soft keys as the footer or an open menu, toast, message box. Hardware-free.
 #ifndef UI_SCOPE_SCREEN_H
 #define UI_SCOPE_SCREEN_H
 
@@ -10,11 +10,9 @@
 #include "widgets.h"
 
 #define UI_SCOPE_MEAS 8           // measurement rows at most
-#define UI_SCOPE_MEAS_BOTH 4      // rows per panel with both channels' panels side by side
+#define UI_SCOPE_MEAS_BOTH 4      // items per channel with both channels' strips
 #define UI_SCOPE_LABELS 24        // decode labels on the screen at most
-#define UI_DECODE_Y (UI_SCOPE_KEYS_Y - 14)  // the decode strip: just above the soft keys, over the grid
-#define UI_SCOPE_KEYS_H 15        // one-line soft keys, over the grid's lowest rows
-#define UI_SCOPE_KEYS_Y (UI_FOOT_Y - UI_SCOPE_KEYS_H)
+#define UI_STRIP_H 14             // a row of the measurement and cursor strips: over the grid, above the decode strip and keys
 // The FPGA's grid lines are 25 px apart from (UI_GRID_X, UI_GRID_Y): centre row 119, column 160 (read back)
 #define UI_SCOPE_CY (UI_GRID_Y + 4 * 25)  // screen row of 0 V at position 0: 1 px per count
 #define UI_SCOPE_CX (UI_GRID_X + 6 * 25)  // trigger point with no horizontal offset
@@ -34,15 +32,22 @@ typedef struct {
     bool error;      // framing, parity or a missing ACK: drawn red
 } ui_dec_label_t;
 
+#define UI_DEC_ROWS 14  // table view: frames shown at once
+
+typedef struct {
+    char num[5];    // "1"-"200"
+    char time[10];  // from the trigger in the table's unit, "-123.45"; "" unknown
+    char data[8];   // DEC:DATA?'s text: "48", "48!", "S50W+P"
+    char ascii;     // UART: the character, 0 none
+    bool error;     // framing, parity or a missing ACK: drawn red
+} ui_dec_row_t;
+
 // Plain data, no pointers into itself, so views compare by their bytes (gfx_view_hash; clear it before filling)
 typedef struct {
     bool running;
     const char *state;  // "AUTO", "TRIG", "WAIT", "STOP"
     char timebase[10];
-    char rate[12];
     uint8_t trig_ch;  // 1 or 2
-    bool trig_rising;
-    char trig_level[12];
     int16_t trig_y;  // trigger level, counts above the centre (source's level plus its position)
     int16_t trig_x;  // trigger point, pixels right of the grid's centre; past the grid's edge: an arrow there
     bool trig_hidden;  // rolling: no trigger point
@@ -50,16 +55,16 @@ typedef struct {
     bool battery_low;  // below the warning threshold: the icon in red
     bool battery_charging;  // PB0 low: a bolt on the icon
     bool usb, gen;
+    bool ble;  // a BLE host sent a command lately
     ui_scope_ch_t ch[2];
-    const char *sweep;  // footer: "Auto", "Normal", "Single"
     bool cal_fb;        // footer tag: calibration fallback
-    bool readouts;      // measurement panel shown
+    bool readouts;      // measurement strip shown
     uint8_t meas_ch;
     bool meas_record;  // the panel measures the stopped record (Measure > Span), not the screen
     uint8_t nmeas;
     const char *meas_name[UI_SCOPE_MEAS];
     char meas_value[UI_SCOPE_MEAS][14];
-    bool meas_both;    // two panels: meas_value is CH1's, meas_value2 CH2's, nmeas at most UI_SCOPE_MEAS_BOTH
+    bool meas_both;    // two strips: meas_value is CH1's, meas_value2 CH2's, nmeas at most UI_SCOPE_MEAS_BOTH
     char meas_value2[UI_SCOPE_MEAS_BOTH][14];
     const char *key_title[4];  // soft keys F1-F4 while no menu is open
     char key_value[4][12];
@@ -70,6 +75,12 @@ typedef struct {
     uint8_t dec_colour;   // the decoded channel's colour
     uint8_t nlabels;
     ui_dec_label_t labels[UI_SCOPE_LABELS];
+    bool dec_table;       // the decode table over the grid instead of the strip (the traces hidden)
+    char dec_count[16];   // the table's header right: "21-35 of 120", "no frames"
+    const char *dec_unit; // time column's unit: "us", "ms" or "s"
+    bool dec_from_start;  // times from the record's first sample (roll mode: no trigger), not the trigger
+    uint8_t dec_nrows;
+    ui_dec_row_t dec_rows[UI_DEC_ROWS];
     char toast[32];
     const char *msg_title, *msg_text;  // message box over everything when MSG_TITLE is set
     char prog_title[24];     // a procedure runs (Auto Setup, Self calibration): the progress box with this title, PROGRESS permille

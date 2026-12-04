@@ -38,6 +38,20 @@ bool gen_set_symmetry(int pct) {
     return true;
 }
 int gen_symmetry(void) { return sym; }
+static unsigned load;
+bool gen_set_load(unsigned ohm) {
+    if (ohm != 0 && ohm != 50) return false;
+    load = ohm;
+    return true;
+}
+unsigned gen_load_ohm(void) { return load; }
+static int arb;
+bool gen_set_arb(int w) {
+    if (w < 0 || w > 13) return false;
+    arb = w;
+    return true;
+}
+int gen_arb(void) { return arb; }
 bool gen_uart(const char *text, long baud) {
     uart_baud = baud;
     return text[0] && baud >= 300;
@@ -112,7 +126,15 @@ int main(void) {
     CHECK(err_of("SOURce:FUNCtion SINusoid") == 0 && shape == GEN_SINE);
     CHECK(err_of("SOUR:FUNC RAMP") == 0 && shape == GEN_RAMP);
     CHECK(err_of("SOUR:FUNC TRI") == -241);  // OpenOSC's, not built here
-    CHECK(err_of("SOUR:FUNC ARB") == -241);
+    CHECK(err_of("SOUR:FUNC ARB") == 0 && shape == GEN_ARB);  // the library shape
+    CHECK(expect("SOUR:FUNC?", "ARB\n"));
+    CHECK(expect("SOUR:ARB:WAVE?", "STAIRUP\n"));
+    CHECK(err_of("SOUR:ARB:WAVE sinc") == 0 && arb == 6);
+    CHECK(expect("SOURce:ARBitrary:WAVE?", "SINC\n"));
+    CHECK(err_of("SOUR:ARB:WAVE BESSELY") == 0 && arb == 13);
+    CHECK(err_of("SOUR:ARB:WAVE NOISE") == SCPI_ERR_ILLEGAL_VALUE && arb == 13);
+    CHECK(err_of("SOUR:ARB:WAVE") == SCPI_ERR_MISSING_PARAM);
+    CHECK(err_of("SOUR:FUNC RAMP") == 0 && shape == GEN_RAMP);
     CHECK(err_of("SOUR:FUNC NOISE") == SCPI_ERR_ILLEGAL_VALUE);
     CHECK(err_of("SOUR:FUNC") == SCPI_ERR_MISSING_PARAM);
 
@@ -129,6 +151,15 @@ int main(void) {
     CHECK(err_of("SOUR:VOLT 9") == -222);
     CHECK(err_of("SOUR:VOLT:OFFS -0.25") == 0 && off_mv == -250);
     CHECK(expect("SOUR:VOLT:OFFS?", "-2.500000e-01\n"));
+
+    // the load the figures are at: 50 ohm or High-Z (INFinity); another number -222
+    CHECK(expect("OUTP:LOAD?", "INF\n"));
+    CHECK(err_of("OUTP:LOAD 50") == 0 && load == 50);
+    CHECK(expect("OUTP:LOAD?", "50\n"));
+    CHECK(err_of("OUTPut:LOAD INFinity") == 0 && load == 0);
+    CHECK(err_of("OUTP:LOAD 75") == -222 && load == 0);
+    CHECK(err_of("OUTP:LOAD x") == SCPI_ERR_DATA_TYPE);
+    CHECK(err_of("OUTP:LOAD") == SCPI_ERR_MISSING_PARAM);
 
     // duty (pulse), symmetry (ramp), the UART source
     CHECK(err_of("SOUR:PULS:DCYC 25") == 0 && duty == 25);

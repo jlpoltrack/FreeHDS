@@ -15,9 +15,9 @@ handler (`0801C3A8`, mode byte `20001C70`) and Mode-key paths (`0803515E`, `0803
 
 | Switch | Stock | Ours |
 |---|---|---|
-| Leaving the scope | Acquisition stopped (`0801050C(1)`): PB9 high, Play/Pause light off | The same (`0x2D` = 1); the run state is kept for the return |
+| Leaving the scope | Acquisition stopped (`0801050C(1)`): PB9 high, Play/Pause light off (red) | The same (`0x2D` = 1); the run state is kept for the return; the light then follows the new screen's pattern (`led.c`) |
 | Entering the scope | Acquisition running (`0801050C(0)`), USART1 RX interrupt off | Both front ends, trigger and levels rewritten, then the run state it had (stock: always Run); stopped, the screen's window over the kept record |
-| Entering the meter | RX interrupt on; U15 started (`0xAA` bit 0, 500 ms, `EE`, volts: `08019C08(1)`) only if its 300 s keep-alive (`200003C0`, set by `0803F5C4`) has run out | The same, then the last function used, never current; the trend restarts |
+| Entering the meter | RX interrupt on; U15 started (`0xAA` bit 0, 500 ms, `EE`, volts: `08019C08(1)`) only if its 300 s keep-alive (`200003C0`, set by `0803F5C4`) has run out | The same, then the last function used (current too if it was selected on leaving; never from the stored setting at boot); the trend restarts |
 | Leaving the meter | Keep-alive reloaded (`0803516C`); nothing sent to U15 | Volts first (no shunt across the leads behind another screen), RX interrupt off, keep-alive from now |
 | Outside the meter | `0xAA` bit 0 cleared once the keep-alive is over (`08035A78`, from the loop `0801834C`) | The same (`meter_poll` in every mode) |
 | Generator | Output left as it is by every switch | The same |
@@ -37,7 +37,7 @@ unit, because its lookup in the record is not decoded yet; the log says so at bo
 
 **Scope screen details** (`src/scope_ui.c` fills `src/ui/scope_screen.c`):
 
-- Measurement panel: the Measure menu's items from the FPGA's registers through `oscfmt_measure_value` (the numbers the
+- Measurement strip: the Measure menu's items from the FPGA's registers through `oscfmt_measure_value` (the numbers the
   SCPI replies carry).
 - Vertical position: +-4 div in counts (25 per division), written as stock's position change (`37`/`38`, `29`,
   `50`/`51` from the record's DAC line, `B2`-`B7`, trigger levels). Stopped, the stored record would not move with it
@@ -248,7 +248,7 @@ second at the same settings (at least three, taken 2 ms apart if need be, at mos
 largest group whose periods per sample agree within 3 % (`ctrfilter.c`, `tests/test_ctrfilter.c`, `test_scope_screen.c`).
 It cannot help if the bad reads are the majority or if the pair stays wrong for a whole second; check with `freqrep.py`.
 
-**The `~` mark** (OpenOSC's "not clean" mark, #25/#27). `scope_measure` also returns the reads' count and the winning group's size (`ctr_reads`, `ctr_group`); `oscfmt_freq_unsure` is true when the counter's frequency and the screen's period differ by more than 15 % (the screen's value is the one shown, `FREQ_AGREE`), or the group is at most half the reads (no majority) and the screen's period does not back the counter up. The Freq and Period readouts of the measurement panel then start with `~` (still four digits). It is a screen mark only: `:MEASure:CHANnel<n>:FREQuency?` and `PERiod?` give the plain number; `MEAS:FCNT:QUAL?` gives the doubt as OpenOSC's quality word. A readout from the screen's period alone (no counter value) is not marked.
+**The `~` mark** (OpenOSC's "not clean" mark, #25/#27). `scope_measure` also returns the reads' count and the winning group's size (`ctr_reads`, `ctr_group`); `oscfmt_freq_unsure` is true when the counter's frequency and the screen's period differ by more than 15 % (the screen's value is the one shown, `FREQ_AGREE`), or the group is at most half the reads (no majority) and the screen's period does not back the counter up. The Freq and Period readouts of the measurement strip then start with `~` (still four digits). It is a screen mark only: `:MEASure:CHANnel<n>:FREQuency?` and `PERiod?` give the plain number; `MEAS:FCNT:QUAL?` gives the doubt as OpenOSC's quality word. A readout from the screen's period alone (no counter value) is not marked.
 
 ## Self calibration
 
@@ -341,8 +341,10 @@ instruction-cache switch in the FMC. One bit is unexplained: `0x4002103C` bit 7,
 enhancement" (0 = default; "System configuration registers", PDF p. 42), with no further text. Stock leaves it at 0
 (no write to that address in its flash), and we do too: it is untested (a hardware experiment is in `docs/todo.md`).
 
-Our layout (V2): stage 0 ends at `0x0800CFFF` and the main image follows at `0x0800D000`, so the whole image is fast:
-184 KB (`_image_end` `0x08039F2C`), 24 KB below `FLASH_ZERO_WAIT_END` (`0x08040000`, `layout.h`), and the link asserts it.
+Our layout (V2): stage 0 ends at `0x0800CFFF` and the main image follows at `0x0800D000`, so the whole image was fast:
+184 KB (`_image_end` `0x08039F2C`), 24 KB below `FLASH_ZERO_WAIT_END` (`0x08040000`, `layout.h`). With the logs (2026-12-03)
+only 7 KB were left, so the rule changed (owner): the link asserts that the hot code and every constant are fast
+(`_fast_end`), and the cold files come after them and may run past the boundary.
 Only the loader slots A' and B' (`0x08064800`-`0x0807C7FF`) and the commit and calibration pages lie in the slow area,
 and stage 0 reads both slots at every boot. In layout V1 the image started at `0x08025000` and only its first 108 KB were
 fast. The migration image measured the slow area on this unit: a word read costs about 19 cycles more beyond
@@ -351,14 +353,15 @@ as headroom for growth.
 In layout V1 a flat link (`*(.text*) *(.rodata*)`) put all code first and every constant after it, so the
 fonts (8.5 KB, read as glyph rows), the timebase table, the strings and the SCPI tables were all read from the slow area.
 `ld/app.ld.in` now orders the image: vectors, hot code (everything except the cold files), the hot constants (fonts, the
-UI files' own `.rodata` with their strings, timebase and V/div, calibration, CRC and decoder tables), then the cold code
-(settings, Auto Setup, meter SCPI, self calibration, the loader updater), the other constants and the
-loader blobs (30 KB, read only when a loader slot is written) last. `ASSERT(_hot_end <= FLASH_ZERO_WAIT_END)` fails
-the link when the hot part outgrows the fast area (0.86 KB of room after the nine feature items of 2026-11-30, 3.7 KB before: new code that runs rarely goes in `COLD_FILES`); then make another file cold.
+UI files' own `.rodata` with their strings, timebase and V/div, calibration, CRC and decoder tables), the other constants,
+then the cold code (settings, Auto Setup, meter SCPI, self calibration, the loader updater, storing the logs) and the
+loader blobs (30 KB, read only when a loader slot is written) last (the cold code came before the other constants until
+2026-12-03). `ASSERT(_fast_end <= FLASH_ZERO_WAIT_END)` fails the link when the hot part and the constants outgrow the
+fast area (0.86 KB of room after the nine feature items of 2026-11-30, 3.7 KB before: new code that runs rarely goes in `COLD_FILES`); then make another file cold.
 The app is built with `-fno-merge-constants` so that string literals stay in their own file's `.rodata` and can be
 placed by file (+1 KB; merged, all 10 KB of strings sit in one block that cannot be split). `tools/flash_zones.py
-build/app.map` lists what is beyond the boundary. SRAM execution would not be faster than the code area and the
-spare RAM is about 4 KB, so no function is copied there.
+build/app.map` lists what is beyond the boundary. SRAM execution would not be faster than the code area, so no function
+is copied there.
 In the emulated `ui` scenario (`tools/zoneprof.py`, which counts what `regtrace.py` reads from flash) the code executed
 beyond `0x08040000` fell from 9.86 million bytes to 1,020 (the soft-float routines of libgcc sat there) and the data words
 read there from 309,000 to 6,400; in the `scope` scenario 612,000 code bytes to none (8,000 data reads remain: the unit's
@@ -394,7 +397,7 @@ Where double stays, and why (call sites after the conversion; "hot" = every fram
 | `scope.c` (10), `scope_keys.c` (7), `decode_scpi.c`, `debug_scpi.c`, `settings.c`, `selfcal_hw.c`, `meter_scpi.c`, `gen_ui.c` | sample rate and frequency fields, trigger level in microvolts, the generator frequency | per measurement or key | the values come from, or feed, the double code above |
 
 Converted to float (the screens' arithmetic, 56 call sites, 344 B): `ui_fmt_si`/`ui_fmt_si_short` (four digits), the
-cursor box, the generator screen's labels, `ui_meter_permille`, the per-column scales. Their results are checked by the
+cursor strip, the generator screen's labels, `ui_meter_permille`, the per-column scales. Their results are checked by the
 host tests, every `ui_preview` PNG and `tools/regtrace.py` (frame CRCs). Doubles that feed them are narrowed at the call.
 Speed: the `ui` scenario of `regtrace.py` executes 0.2 % fewer instructions; the saving is a few hundred cycles per label
 and small against a 6.5 ms redraw, so the size and the guard (`-Wdouble-promotion`) are the point, not speed. What cost
@@ -403,21 +406,48 @@ bytes of code executed beyond `0x08040000` in the `ui` scenario before the reord
 
 ## Frame path
 
-**Format and place.** The frame is one static buffer in SRAM (`lcd.c` `frame`, 38,400 B, 320x240 at 4 bits a pixel, even
-column in the high nibble): exactly what the FPGA's data register takes, 19,200 half-words, so nothing is converted on
-the way out. The screens draw the whole frame into it (`gfx_clear` to `UI_BG`, a transparent hole for the FPGA's graticule
-and traces, then widgets and text); the MCU draws no trace. Free RAM is about 3.8 KB, so there is no second frame; a band
-buffer would only help if the flush converted something.
+**Format.** The FPGA takes the picture as 19,200 half-words between `LCD_WRITE` (register 2) = 1 and 0, written to
+register 1 (`0x60020000`): 320x240 at 4 bits a pixel, even column in the high nibble, top row first. The screens draw the
+whole picture (`gfx_clear` to `UI_BG`, a transparent hole for the FPGA's graticule and traces, then widgets and text); the
+MCU draws no trace.
+
+**Bands** (`frame.c`, since 2026-12-03; 0.14 and before kept the whole 38,400-byte frame in RAM and sent it by DMA). The
+main image keeps no whole picture: `frame_send(paint)` writes `LCD_WRITE` = 1, then for each of five bands of 48 rows
+points gfx at one 7,680-byte buffer (`gfx_band`: coordinates stay the screen's, every clip is cut to the band), runs the
+screen's paint function, draws the power-off box over it while one is up (`frame_overlay`), and sends the band by the CPU
+(`lcd_frame_rows`, about 0.64 ms); then `LCD_WRITE` = 0. That freed 30.7 KB of static RAM. The paint is pure: it draws from
+the screen's view struct and its menu, reads no FPGA register (the shown references come from the data flash, once per
+band), and gives the same pixels each time. Glyph rows, scaled glyph rows, text lines and lines outside the band are
+skipped, not drawn and clipped. `frame_send` blocks: nothing else runs during a frame except, between bands, USART0's
+receive ring moved into the line queue (`uart_link_poll`: no FPGA access, no output; a frame can take about 10 ms and the
+2 KB ring fills in 14 ms at the link's full rate). No interrupt touches the FPGA (SysTick, USB and the USARTs only), so
+the stream to the FPGA has pauses between bands but no other register access inside it. The loaders keep the whole
+frame (`lcd_frame()`, `lcd_flush()`): they have the RAM (58.7 KB of statics) and draw rarely.
+
+The same pixels as before, checked three ways: `test_ui_bands` draws every `ui_preview` screen (79) in bands and compares
+each band with the whole frame (guard bytes around the band catch writes outside it); the full-frame previews are
+byte-identical to 0.14's; and `tools/regtrace.py --fpga-only` gives the same 88,008 FPGA writes in its `ui` scenario as
+0.14's image, every half-word of every frame included (its frame CRCs now come from the LCD stream, so images with and
+without a frame buffer compare).
 
 **Redraw cadence.** The frame is redrawn only when what it shows changes (keys, menus, SCPI, the FPGA's state, the 2 Hz
 measurements), checked every 10 ms and sent at most 30 times a second as a full frame (10 until 2026-12-02). The traces are
 the FPGA's own and come faster (Tools-Bench `fpgarate.py`, 2026-12-02, Auto free-running, every screen read-back new): about
 119 a second at 5 us and 100 us/div (the read-back waits about 7 ms for the next one), 61 at 1 ms/div, then one capture per
 about 1.33 screen spans (16 divisions of time: 79 ms at 5 ms/div, 160 ms at 10 ms/div, 804 ms at 50 ms/div). Whether the
-panel shows every one depends on its own refresh, not measured. The log reports the first draw of
+panel shows every one depends on its own refresh, not measured. The log reports the first frame of
 each screen once (`ui: scope draw N us = clear a + fill b + text c + rest d`, `ui_time.c`: DWT cycles, split by `gfx.c`;
-rest is the screen's own work, formatting and widgets) and the first frame's transfer (`lcd: first frame by DMA in N us`);
-`status.flush_us` holds the last frame's transfer time.
+since the bands N covers painting all five bands and sending them, and rest includes the send);
+`status.flush_us` (and `scope_ui_flush_us`) holds the last frame's whole time, painting and sending.
+
+**Cost of the bands** (instructions in regtrace's `ui` scenario, `tools/drawprof.py`, first frame of each screen; the
+whole frame of 0.14 in brackets): scope 232k (175k), meter 253k (193k), generator 420k (254k; 560k before its preview and rows were skipped outside their bands with `gfx_rows_visible`: the rest, 64-bit
+divisions included, still runs once per band), plus the send by the CPU, 77k instructions and about 3.2 ms bound by the EXMC
+write cycle, which DMA did in the background before. On the scope (2026-12-03, `tools/respcheck.py` over USB, 200
+`*IDN?` each): a scope frame takes 6.0 ms (`ui: scope draw 6061 us`, against 0.14's 2.0 ms draw and 3.4 ms DMA send);
+the main loop runs 1,001 passes a second on a still screen (0.14: 999) and 878 while the scope redraws at about 23 frames
+a second (969); replies to a query that lands mid-frame wait for it: on the scope median 0.52 ms, worst 2.9 ms (0.14: 0.51,
+1.5), on the generator screen median 0.53 ms, 90 % under 4.0 ms, worst 10.5 ms. Keys are scanned by SysTick, so none is lost.
 
 **Where the 6.6 ms went** (measured on the scope, 2026-11-30: draw 6.6 ms, flush 3.2 ms; found with `tools/drawprof.py`,
 instructions per function in regtrace's `ui` scenario). newlib-nano's `memset` is a byte loop (`cmp, bne, strb, b`: about
@@ -429,37 +459,19 @@ image only) takes the scope frame's memset to about 38k instructions, the fast t
 165k instructions, expected near 2 ms (6.6 ms before; instruction counts, not cycles: read `ui_time`'s line on the scope).
 The meter and generator screens have more text (459k and 296k instructions, from 1.15M and 0.95M).
 
-**Flush by DMA** (`lcd.c`, `lcd_stream.c`; a failed self-test, a hang or a transfer error falls back to the CPU). `lcd_flush_begin()` writes
-`LCD_WRITE` = 1 and starts DMA0 channel 0 in memory-to-memory mode: 19,200 16-bit transfers from the frame (source,
-incrementing) to FPGA register 1 (`0x60020000`, destination fixed); `lcd_poll()` (every main-loop pass) and
-`lcd_flush_busy()` notice the full-transfer flag, stop the channel and write `LCD_WRITE` = 0. The transfer runs at the EXMC
-write cycle (about 167 ns a half-word, so about the 3.2 ms the loop took), but the CPU is free for it: the main loop, USB
-and USART0 run during it. **The frame is not touched while it is read:** the scope, meter and generator screens draw only
-when `lcd_flush_busy()` is false (else the next pass tries again, about every 1 ms), the power-off box (`power_ui.c`)
-skips its periodic update or, for the last frame, waits and sends by the CPU, and `DISP:DATA? PNG` waits first. Nothing
-draws into the frame while the channel reads it, which is why one buffer is enough. `lcd_stream.c` is the state machine
-(host-tested on a fake channel: no tearing under that rule, an error or a hang, tick wrap): an error flag, or a transfer
-over 30 ms, stops the channel, sends the same frame by the CPU and leaves DMA off (`lcd: DMA transfer hung, ...` in the
-log). `lcd_init()` first moves 8 half-words RAM to RAM through the channel: the channel works and `PADDR` is the source (the
-manual does not say which of the pair is which in memory-to-memory mode); on a failure the frames go by the CPU
-(`lcd: DMA self-test FAILED`). The first frame is waited for, to time it. No partial flush exists: the dirty rows
-(`gfx_dirty_*`) are tracked but the FPGA's stream always starts at the frame's start, and whether it accepts a short
-frame is not known.
-
-**Hardware assumptions** (the checks are `todo.md` item 19):
+**Hardware assumptions of the bands** (the checks are in `todo.md`):
 
 | Assumption | Basis |
 |---|---|
-| DMA0 reaches EXMC (`0x60000000`) as a destination | datasheet: table 1-1 of the User Manual (DMA0 and DMA1 on the bus matrix to EXMC); stock never used DMA |
-| Memory to memory: `PADDR` source (incrementing), `MADDR` destination (fixed), `DIR` = 0 | guess (the STM32F1 convention this DMA copies; the manual is silent); the RAM self-test checks it at every boot |
-| A 16-bit transfer is one 16-bit EXMC write at the same timing as the CPU's (`SNTCFG0` is the same) | datasheet |
-| The DMA keeps running while the CPU sleeps in `WFI` (`board_idle`) | datasheet (AHB clocks stay on in sleep; `SRAMSPEN` and `FMCSPEN` are set at reset); not measured |
-| The FPGA takes other register accesses between the frame's half-words (the main loop reads and writes FPGA registers during the 3.3 ms) | guess: stock never did it; a glitch in a screenshot would show it |
-| `LCD_WRITE` = 0 up to 1 ms after the last half-word (the poll's latency) is fine | guess; stock wrote it at once |
-| The write to `LCD_WRITE` after the channel's last transfer lands after its last half-word | datasheet-level: one EXMC bank executes in order |
+| The FPGA takes a frame whose half-words come with pauses (up to a few ms between bands, `LCD_WRITE` held at 1) | checked 2026-12-03: screenshots of the scope, meter and generator screens read back right, and the owner saw them right on the panel (first by `tools/re/lcdtest.py` over SWD, ten pieces with the core halted, `re/bringup-notes.md` section 6) |
+| Whether the panel shows rows as they arrive or the whole frame at `LCD_WRITE` = 0 (a frame now takes up to about 10 ms) | not known, but harmless: the owner saw no wipe or tearing while screens changed and the power-off box came and went (2026-12-03) |
+| A fault inside a frame: `LCD_WRITE` = 0, then a new frame starts at the top row (`fault.c`) | not checked |
 
-Since V11 the loaders build the same `lcd.c` and `gfx.c` (the `LCD_DMA` and `GFX_FAST` forks are gone): they run the
-DMA self-test at start but send the frame only with `lcd_flush()`, by the CPU, and draw text by the fast path.
+Before the bands (0.14 and earlier) the frame went to the FPGA by DMA0 channel 0, memory to memory, while the main loop
+ran (`lcd_stream.c`, removed with the bands): with one buffer drawn and sent in turn there is nothing for DMA to overlap.
+The loaders send their frame by the CPU as before (`lcd_flush()`); since loader V16 they no longer run the DMA self-test.
+No partial frame exists: the dirty rows (`gfx_dirty_*`) are tracked but every frame is sent whole, and whether the FPGA
+accepts a short frame is not known.
 
 ## Trigger coupling
 
@@ -522,9 +534,10 @@ prefixes) are untested. `-DMETER_FREQ=OFF` compiles it out: `meter_select(METER_
 ## Static RAM
 
 The GD32F303VE has 64 KB; `ld/app.ld.in` keeps 2 KB for the stack above the statics (the deepest call chain by
-`tools/stack_depth.py` is 1,416 B plus 304 B of USB interrupt). On 2026-11-30 the statics ended 544 B above that
-reservation; the scope's write trace then went (below), leaving 1,560 B. The candidates, largest saving first within
-each risk (overnight run, item 5):
+`tools/stack_depth.py` is 1,432 B plus 304 B of USB interrupt). On 2026-11-30 the statics ended 544 B above that
+reservation; the scope's write trace then went (below), leaving 1,560 B, and later features took it to 588 B. Drawing in
+bands (2026-12-03, "Frame path") took the statics from 62,880 to 32,152 B (`_edata` `0x20007D98`): 31,320 B are free above
+the reservation. The meter log and waveform records (2026-12-03) took 1,208 B: `_edata` `0x20008400`, 29,680 B free (other work since took 432 B). The other candidates stay listed, largest saving first within each risk (overnight run, item 5):
 
 | Candidate | Saves | Risk | Status |
 |---|---|---|---|
@@ -535,7 +548,7 @@ each risk (overnight run, item 5):
 | `uart_scpi.c` line ring, 1,028 to 516 B | 512 B | Medium: lines that arrive while a reply goes out wait there; needs a BLE check (`blelog.py`, `oscm.py --ble`) | Not done |
 | `decode_scpi.c` results (1,200 B) and second channel's bits (1,000 B) in the record buffer | 2,200 B | High: `DEC:DATA?` reads them after the buffer is reused by a reply or the next capture | Not done |
 | `uart_dma.c` receive ring, 2 to 1 KB | 1,024 B | High: the bridge's bursts at 1.5 Mbaud and its XOFF thresholds assume it | Not done |
-| Drawing in bands instead of the 38.4 KB frame | ~30 KB | High: every screen and the screenshot path draw into the whole frame | Not done |
+| Drawing in bands instead of the 38.4 KB frame | 30,720 B | Medium: every screen draws five times a frame and the send by the CPU no longer overlaps the main loop; the screenshot reads the FPGA, not the frame | Done (`frame.c`) |
 
 ## Status block
 
@@ -584,7 +597,7 @@ change: SHA-256 of `loader_a.bin` and `loader_b.bin` the same before and after, 
 | Interface | Endpoints | Use |
 |---|---|---|
 | 0 vendor (class 0xFF) | `0x81` IN 64, `0x01` OUT 64 | SCPI as before (`hds25s.py` opens interface 0 alt 0) |
-| 1 mass storage (8/6/0x50) | `0x82` IN 64, `0x02` OUT 32 | a read-only FAT12 drive, below |
+| 1 mass storage (8/6/0x50) | `0x82` IN 64, `0x02` OUT 32 | a read-only FAT16 drive, below |
 | 2 + 3 CDC-ACM (IAD, class 2/2/0 and 0x0A) | `0x83` IN 64, `0x03` OUT 32, `0x84` IN interrupt 8 (never used) | the same SCPI as a serial port |
 
 *Packet memory.* The USBD buffers live in 512 bytes shared with CAN (User Manual 24.6.1, "total capacity 1 KB, but USBD uses
@@ -608,23 +621,38 @@ device. Untested on Windows.
 *The drive* (`msc.c`, `vfat.c`, `usb_files.c`; host tests `test_msc`, `test_vfat` + `test_vfat.py`, `test_usb_files`). Bulk-only
 transport with INQUIRY, TEST UNIT READY, REQUEST SENSE, READ CAPACITY(10), READ FORMAT CAPACITIES, READ(6) and READ(10), MODE SENSE
 (6) and (10) (write protected), PREVENT ALLOW MEDIUM REMOVAL, START STOP UNIT; WRITE is refused with DATA PROTECT 07/27/00 and the
-output pipe stalled. The volume is FAT12, 512-byte clusters, 1,647 sectors (boot, two FATs of 5 sectors, 64 root entries, 1,632
-clusters): the boot sector, FATs and directory are computed per sector from a snapshot of file sizes, the data is read on demand,
-nothing is written anywhere. `fsck_msdos -n` is clean on its images and macOS mounts one read-only (checked on the host).
+output pipe stalled. The volume is FAT16, 8 KB clusters, 638,481 sectors, about 327 MB (boot, two FATs of 156 sectors, 128
+root entries, 39,885 clusters: between FAT12's 4,084 and FAT32's 65,525, since a host decides the type by the count; nearly all of
+it the twenty meter logs' regions, each as large as the longest log; FAT12 with 512-byte clusters until the CSV files, 4 KB
+clusters and one meter log until the twenty): the boot sector, FATs and directory are computed per sector from a snapshot of file sizes, the data is read
+on demand, nothing is written anywhere. `fsck_msdos -n` is clean on its images and macOS mounts one read-only (checked on the
+host, FAT16 on 2026-12-03 with the largest file set: 64 files, two full meter logs).
 Files: `INFO.TXT` (firmware, serial, layout, loader slot versions and CRCs, data flash JEDEC), `SETTINGS.TXT` (the live settings as
 `key=value`), `LOG.TXT` (the log ring as it is, whether or not a reader took it), `CAL.BIN` (the per-unit pages `0x0807D000`-
-`0x0807FFFF`, read only), and `SHOTnnnn.PNG` for each Save slot as stored (a shot is read through `shots_stream_*`, so its slot is
-held while it is read and let go 200 ms after: a Save never waits for the drive for longer). The three text files have fixed sizes
+`0x0807FFFF`, read only), `SHOTnnnn.PNG` for each Save slot as stored (a shot is read through `shots_stream_*`, so its slot is
+held while it is read and let go 200 ms after: a Save never waits for the drive for longer), `WAVnnnn.CSV` after its shot when it
+has a [waveform record](#meter-log-and-waveform-records), and `METERnnn.CSV` for each stored meter log (up to 20, before the
+shots in the directory). The CSV files are made from
+the stored binary rows when read (`logcsv.c`): every data line of a file has one width (the meter's 40 bytes, the time right-aligned
+with blanks; a record's 27 or 39), so a byte offset finds its line without an index; a header line of its own length comes first. The three text files have fixed sizes
 (1,024, 1,024, 2,048 bytes, padded with spaces, a line feed at the end) and are made when read, windowed (`textwin.c`): they are live,
 a host may show an old copy.
 
-*A changing directory.* Files sit at fixed clusters (INFO 2, SETTINGS 4, LOG 6, CAL 10, shot *i* at 34 + 80 *i*), so a new list never
-moves a cluster, but a host caches the directory, so none ever sees one change under it: the list of one mount is a snapshot. When
-a Save changes the list and the host has been quiet for 500 ms the drive answers NOT READY / MEDIUM NOT PRESENT (02/3A/00) for at
+*A changing directory.* Files sit at fixed clusters (INFO 2, SETTINGS 3, LOG 4, CAL 5-6, meter log *i* at 7 + 1950 *i*, shot *i* at
+39007 + 5 *i*, its CSV at 39107 + 39 *i*), so a new list never moves a cluster, but a host caches the directory, so none ever sees one change under
+it: the list of one mount is a snapshot (a running meter log shows the rows it had then; rows only grow, so they stay right). When
+a Save changes the list, a record is stored or a meter log starts or ends, and the host has been quiet for 500 ms the drive answers NOT READY / MEDIUM NOT PRESENT (02/3A/00) for at
 least 1.5 s and until a command has seen it (4 s if none does), then UNIT ATTENTION 06/28/00 and a new snapshot. Hosts that poll may read that as an
 eject and a new disk; macOS does not (measured 2026-12-01: no command while idle, and a read that meets it stalls and
 keeps the old list), so there the new shot shows only after Eject and replug; a read of a file whose slot was recycled meanwhile is a MEDIUM
-ERROR (03/11/00), never another picture's bytes. Eject (START STOP UNIT) keeps the medium away until a load or a bus reset.
+ERROR (03/11/00), never another picture's bytes (as is a read of meter log rows that a newer log has taken the space of since the mount). Eject (START STOP UNIT) keeps the medium away until a load or a bus reset.
+
+*Reading a reply.* `reply_rd.c` gives a reply's bytes in order to both links of the main image (`usb_comp.c` in 64-byte
+packets, `uart_scpi.c` a byte at a time into base64): the text, the binary part, the closing newline. A binary part longer
+than RAM streams through `scpi_out_t.more`: below a threshold (USB: under a packet; USART0: `UART_REFILL_AT` bytes) the producer
+moves the unsent rest to its buffer's start and adds the next piece, or returns the rest's length to end it; USB runs the
+producer with interrupts on and applies its answer with them off. The loaders' `usb.c` keeps its own copy (byte-identical
+loaders).
 
 *Serial port.* `scpi_chan.c` cuts lines from the packets (the vendor interface and the CDC port each have a 320- and a 288-byte
 buffer), runs them one reply at a time, round robin, and the reply goes to the link that sent the line. The line coding is stored
@@ -676,7 +704,7 @@ the waveform's 300 columns (`src/decode_scpi.h`); `scope_ui.c` draws them as the
 
 ## Settings storage
 
-`src/settings.c` collects the modules' state into a 128-byte record in four blocks: 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims), at offset 112 the thermocouple's old eight bytes (until 2026-12-01): the first is Measure > Source Both since 2026-12-02 (0 or 1; more gives that block its defaults, one panel), the other seven spare, any content accepted (a record whose meter function was the thermocouple starts in DC V) and at offset 120 the meter trend's span (1 byte, padded to 8; a record of 120 bytes or less gives the 1 min default). A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
+`src/settings.c` collects the modules' state into a 136-byte record in five blocks (`SLOG_MAX` 256 since 2026-12-04, 128 before): 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims), at offset 112 the thermocouple's old eight bytes (until 2026-12-01): the first is Measure > Source Both since 2026-12-02 (0 or 1; more gives that block its defaults, one panel), the next two the generator's library shape (`settings_arb`, 2026-12-04: bits 0-6 the shape, bit 7 Arb chosen, a check byte `^ 0x5C`; `gen_shape` then holds sine, which older builds accept), then two of more switches (`settings_more`: bit 0 Trigger > Save on Single, bit 1 System > Colours High contrast, bit 2 Decode > View Table, all since 2026-12-03, bits 3-6 the meter's log interval, bit 7 the generator's 50 Ω load (2026-12-04), with a check byte `^ 0xC3`; old bytes, zeros or a failed check read as all off), then the references' three (below), any content accepted (a record whose meter function was the thermocouple starts in DC V) and at offset 120 the meter trend's span (1 byte, padded to 8; a record of 120 bytes or less gives the 1 min default), and at offset 128 the meter's voltage warning (2026-12-04: off, the DC and AC thresholds in volts, 0 the default, and the reading's colour; four spare bytes). Builds before 2026-12-04 read at most 128 bytes and skip a longer record as damaged: after a downgrade they load the last short record still in the ring, or their defaults. A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
 `usb_start`, the modules' state is taken as the defaults; then the stored record, if valid, is applied through the same
 setters the keys, menus and SCPI use, only where it differs (CH2 before its range and the trigger source, the source
 and coupling before the level), and the meter's function is set before `modes_init` enters a screen. The horizontal
@@ -685,8 +713,9 @@ record (0 in older records), so the record version stayed 1.
 
 Storage (since C1, 2026-11-30): the SPI0 data flash's **settings ring**, 16 sectors of 4 KB at `0x701000`-`0x710FFF`,
 after a superblock at `0x700000` ("OSDF": magic, version, region table, FAT state 0 = stock's volume, CRC-32; written
-once). Nothing below `0x700000` (stock's FAT) and nothing above the reference waveforms (`0x7EC000`) is ever written
-(`src/dataflash_policy.c`). It is the same append-only log as before (`src/settings_log.c`, hardware-free), now over
+once). Below it only the [meter logs and waveform records](#meter-log-and-waveform-records) are written (`0x200000`-`0x6FFFFF`);
+nothing below `0x100000` (stock's volume's boot sector, FAT, root and `SYSTEM/table.bin`), nothing else of stock's volume, and
+nothing above the reference waveforms (`0x7EC000`) is ever written (`src/dataflash_policy.c`). It is the same append-only log as before (`src/settings_log.c`, hardware-free), now over
 N units: each record is magic, sequence, version, length, the payload and a CRC-32, and the valid record with the
 highest sequence wins. Records go to the unit of the newest one (a record crossing a 256-byte page is two programs;
 a cut between them leaves a torn record the CRC rejects and the scan skips by its header's length); when it cannot
@@ -770,6 +799,9 @@ read-back). Map of our region:
 | `0x7E4000`-`0x7EBFFF` | reference waveforms R1-R4, two sectors each (`DF_REF_*`, [below](#reference-waveforms)) |
 | `0x7EC000`-`0x7FFFFF` | reserved, erased |
 
+and below it, in clusters stock's FAT marks free: the meter logs `0x200000`-`0x696FFF` (`DF_MLOG_*`) and the waveform records
+`0x697000`-`0x6FFFFF` (`DF_WAVE_*`), [below](#meter-log-and-waveform-records).
+
 A slot: page 0 is the 80-byte header, programmed last: magic `OSSH`, version 1, sequence number, uptime ms of the key press, screen name (8), the PNG's
 length and CRC-32, the count of inexact pixels, a CRC-32 of the header; the PNG follows from `+0x100` as it is made, a piece (one block) at a time, two pages a
 pass. A slot without a valid header is not a shot, so a power cut at any point leaves the old shots whole and the new slot invalid (sectors erased before the first
@@ -820,8 +852,8 @@ main-loop pass, never waiting (`df_erase_start`, `df_busy`; not during a screens
 reference read-only). A save while its spare is not ready yet (within about 30 ms of the last save to it) is refused (`Busy`).
 Settings writes wait while a spare is pending (`res_flash_may_write`).
 
-*No RAM for the points.* The statics end about 680 B below the stack reservation, so nothing but the headers is kept (about
-100 B): every redraw reads a shown reference back in 60-byte chunks (600 bytes at 30 MHz, about 0.2 ms), and a frame waits while
+*No RAM for the points.* Written when the statics ended about 680 B below the stack reservation (drawing in bands has freed
+30 KB since), so nothing but the headers is kept (about 100 B): every redraw reads a shown reference back in 60-byte chunks (600 bytes at 30 MHz, about 0.2 ms), and a frame waits while
 an erase runs on the chip and a reference is shown (`res_may_draw`). A save reads the screen into the record buffer: the menu's
 Save checks it is free (`res_record_may_read`, else `Busy`).
 
@@ -829,22 +861,85 @@ Save checks it is free (`res_record_may_read`, else `Busy`).
 shown, 4-7 follow) and `refs_more` (bit 0 source CH2) with `refs_check` (`refs ^ 0xA5`, also `^ 0x5A` with the source bit; all
 zero for none): the last three bytes of the removed thermocouple's block, which 0.7-0.9 wrote with other content, so bytes
 failing the check read as none shown (`settings_refs`, `test_record`). The record's length
-did not change: older builds refuse a record longer than 128 bytes.
+did not change then (builds before 2026-12-04 refuse a record longer than 128 bytes).
+
+## Clock
+
+`src/clock.c` (hardware-free, `tests/test_clock.c`), its commands in `src/clock_scpi.c`. Nothing keeps time while the scope is
+off: the RTC could run from the LSE crystal, but PC14/PC15, its only pins, are key-matrix lines (no crystal fitted;
+`docs/re/bringup-notes.md`), and the internal 40 kHz oscillator is no clock (whether VBAT stays powered was not checked).
+So the time is a UTC
+base set over SCPI and carried on by the ms clock (the HSE crystal), rebased hourly so the ms clock's wrap never shows, with
+the offset east of UTC in minutes and a *stamp*: the UTC at which a host set it. Set by
+- host tools when they connect: Tools-Bench `hds25s.py` (`HDS25S.sync_clock`, by default on the links it opens, so `oscm.py`,
+  `hds.py`, `oscupdate.py` and the others), and the web panel when `SYST:CAP?` lists `CLOCK`; each sends
+  `:SYSTem:CLOCk:SYNC? <utc>,<offset>,<utc>`;
+- the BLE bridge, whose clock runs on in deep sleep (the ESP32-C3's RTC timer, from its internal 136 kHz RC: drifts, so the
+  newest host setting wins): 2 s after it starts (the scope's power-on wakes it), 2 s after a BLE host leaves, and every
+  10 min with none connected, it sends its time with its stamp and takes the reply (`bridge/main/clocksync.h`,
+  [bridge-ota.md](bridge-ota.md#clock));
+- `:SYSTem:DATE`/`:TIME` by hand (the stamp is then the new time).
+`clock_sync` keeps the newer stamp: a scope just switched on (no time) takes the bridge's; a time a host set over USB reaches
+the bridge at its next sync. The time goes into each stored file's date and time (the drive's directory entries: the meter
+log's start, the shot's key press, the record's Save; files from before a time was set keep 2026-11-30, the fixed files the
+time of the drive's list), the meter log's CSV header, About (rebuilt each second while open: `sysmenu_about_tick`) and
+`INFO.TXT` (`time=`). Not on the screens (owner). `tools/clockcheck.py` measures it against a computer to about 0.1 s.
+
+## Meter log and waveform records
+
+*Where* (owner, 2026-12-03). Stock's FAT volume nominally spans the whole chip (MBR partition at `0x3F000`, 4 KB sectors, 1,985
+of them) but holds 8 KB: the `SYSTEM` directory and `TABLE.BIN` (2,108 bytes), both below `0x48000`. Its free clusters up to
+`0x16EFFF` still hold old bytes (deleted saves or an earlier format, *likely*); from `0x16F000` the chip was blank. The owner gave
+`0x100000`-`0x6FFFFF` to logs; they start at `0x200000` so that not even those old bytes are erased. Stock is not coming back
+without SWD, and a stock that did would find its FAT intact (it marks those clusters free and would write over them).
+
+*Meter logs* (`src/mlog.c`, hardware-free over `dataflash.h`, `tests/test_mlog.c` on the fake chip; `src/logs_app.c` feeds them).
+1,175 sectors (`0x200000`-`0x696FFF`) form a ring written in order and shared by up to 20 logs. Each sector starts with a 28-byte
+tag (magic `OSML`, the log's session, the sector's index in the log with the interval index, the log's start in local seconds
+(0: no time was set; the CSV header and the file's date), 8 spare bytes, a CRC-32 at 24; `OSMT` tags of 16 bytes, before the
+start time, are ignored: never released), then 339 rows of 12 bytes:
+the value (float, base units; `9.9e37` over range, `9.91e37` no reading), tenths of a second since the start (27 bits) with the
+function (5 bits), and a CRC-32 over both seeded with the session, programmed in a second step. A row whose check is blank was never
+written; one whose check fails was torn by a power cut and ends the log. At boot every tag is read (1,175 reads of 28 bytes): the
+newest 20 sessions are the logs, each the chain of its sectors in ring order from its lowest index, the rows of the last found by
+a binary search; the next sector goes after the newest tag, and the next session after the highest (sessions are never reused). A
+new log starts there; before a sector is used it is checked blank and erased if not (polled, two passes of 2 KB a sector;
+`mlog_active()` holds settings writes), the one after the sector being filled as soon as that gets its first row (after the row:
+the step may drop older logs). Erasing a sector of an older log (only when the erase starts, so a start given up earlier
+changes nothing) takes that sector and the ones before it from the log (its first kept row moves on, `mlog_view.first`; the
+drive's line numbers count from it, the times from the log's own start; a mounted copy gets a medium error for the lost rows,
+and the drive keeps its list until the next change); a log with none left goes, and a 21st log drops the oldest at its first
+row. The log's time is summed from the ms clock's steps each pass, so the clock's wrap at 49.7 days does not touch it. A row due while the next sector is not ready yet waits for it, and a late pass
+writes one row, not a burst. A log holds 397,986 rows (every sector but one) and also ends when its time passes 155 days. The
+value is the latest frame's, not the screen's (no relative or hold), with `have` only while U15's link is up and no switch runs.
+The log stops when the meter screen is left (U15 is suspended there), and auto off waits while it runs. The interval is
+`settings_more` bits 3-6 (0 = 1 s; 0.14 masks them off).
+
+*Waveform records* (`src/waves.c`, hardware-free over `dataflash.h` and a record reader, `tests/test_waves.c`). A Save on the
+scope screen while stopped (not roll) asks for the record beside the shot (`logs_app_saved`): its number and time (the shot
+header's), the channels on, the record length, rate, trigger sample, V/div at the record's range with the probe, and positions.
+Once the shot is stored (`shots_busy()` false) and it is still listed, the record buffer is lent (`res_wave_may_read`): each
+channel is read with `deep_read` and programmed two pages a pass, then a 64-byte header (magic `OSWV`, version, its own
+sequence, the shot's number and time, the metadata, the data's CRC-32, a CRC-32 of the header) last. Until then `waves_busy()`
+holds the commands and a second Save off, as a shot does (`res.c`). Pressing Run, another capture ending (`scope_info.stops`
+changed since the Save), leaving the scope screen (the meter's trend lives at the end of the record buffer), a read that fails
+or a shot that failed drops it. 21 slots of 5 sectors used round-robin, the one after the newest erased ahead: 20 kept, as the shots. A record belongs to the
+shot with the same number and time, so a cleared shot list (numbers from 1 again) never pairs with old records.
 
 ## UI toolkit
 
 `src/ui/`: drawing, fonts, widgets and menus on the same 4-bpp frame the flush sends, all hardware-free and
 host-tested. The layout and workflow follow [OpenOSC](https://github.com/bve/OpenOSC)'s closely (20-px status bar with
-a RUN/STOP pill, four soft-key cards of 76 px over F1-F4, menu rows with the name left and the value right, the field
+a state pill, four soft-key cards of 76 px over F1-F4, menu rows with the name left and the value right, the field
 being edited shown in place); the code is our own.
 
 | File | Contents |
 |---|---|
-| `gfx.c` | Pixels, lines (fast horizontal and vertical paths), rectangles, fills, a clip rectangle, text, the palette, dirty-row tracking for a later partial flush, the draw timing hook (`gfx_prof_*`); glyph rows are blitted by masked word writes |
+| `gfx.c` | Pixels, lines (fast horizontal and vertical paths), rectangles, fills, a clip rectangle, text, the standard palette (the main image sends `src/scheme.c`'s live copy: Standard or High contrast, C2, C3 and C7 fixed as the FPGA uses them; `test_scheme` checks the text contrast), dirty-row tracking for a later partial flush, the draw timing hook (`gfx_prof_*`); glyph rows are blitted by masked word writes |
 | `fonts.c` | Generated by `tools/ui_fonts.py`: `font_small` (6x10) and `font_medium` (7x13 bold) from X11 misc-fixed (public domain, [xorg/font/misc-misc](https://gitlab.freedesktop.org/xorg/font/misc-misc)), plus µ, Ω, °, ±, arrows, triangles and our trigger-edge glyphs; `font_large`, our own 36x64 seven-segment digits for the meter (a narrower minus, so `-199.99 mV` fits) |
-| `widgets.c` | Status bar, soft keys (cards or one line), channel readouts, measurement panel, meter reading, bar graph and trend graph, message box, toast, the progress bar and box (power-off, Auto Setup, loader), fixed-point number editor (digits, or for a `ui_num_t` with `grid` Up/Down on the 1-2-...-9 x 10^n grid, `ui_grid_step`: the generator frequency, OpenOSC #38; the menu and `gen_ui.c` re-read the applied value after each step, so a shape's limit shows) |
+| `widgets.c` | Status bar, soft keys (cards or one line), channel readouts, measurement panel, the meter's digits (one height for every reading; a leading 1 as a half digit) and trend graph, message box, toast, the progress bar and box (power-off, Auto Setup, loader), fixed-point number editor (digits, or for a `ui_num_t` with `grid` Up/Down on the 1-2-...-9 x 10^n grid, `ui_grid_step`: the generator frequency, OpenOSC #38; the menu and `gen_ui.c` re-read the applied value after each step, so a shape's limit shows) |
 | `scope_screen.c` | The scope's whole screen from a plain view struct the application fills (the last drawn view is kept as a 64-bit hash, `gfx_view_hash`, so it redraws only on change) |
-| `meter_screen.c` | The meter's whole screen the same way; unit glyphs and the bar graph's share of the range |
+| `meter_screen.c` | The meter's whole screen the same way: status bar, state row, digits, the unit (under them at the right in the big view), Min/Avg/Max, trend; unit glyphs and a reading's share of its range (`modes.c`) |
 | `gen_screen.c`, `loader_screen.c` | The generator screen and the loader's screen, the same way |
 | `menu.c`, `menu_scope.c` | Menu engine over static tables; Settings (channels, trigger, timebase, acquire, measure, decode, display, generator, system) and the Analyze menu. A page may name rows for F1-F3 to jump to (Settings, Analyze). Values stay in the application, read and written through callbacks by id |
 

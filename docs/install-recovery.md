@@ -179,6 +179,9 @@ What (b) does give probe-free owners:
 
 ## 3. Return to stock
 
+**Decided (owner, 2026-12-03): not built.** Stock goes back only over SWD (`tools/re/mcuflash.py restore-app`); the
+plan below is kept for reference.
+
 Owon publishes no firmware file (owner, 2026-11-29). The only stock image is the owner's own backup of the app
 range, made over SWD. For a unit installed through (a) without a probe, there is none. Recovery can still restore
 an image an owner obtains from Owon support (open question 6).

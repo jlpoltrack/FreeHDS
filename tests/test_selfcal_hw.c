@@ -121,6 +121,7 @@ struct snap {
     double freq;
     long amp, off;
     int duty, sym;
+    unsigned load;
     struct ilv_cal trims;
     int32_t lev[2];  // each channel's DC trigger level: a position change clamps it
 };
@@ -139,6 +140,7 @@ static void take(struct snap *s) {
     s->off = gen_offset_mv();
     s->duty = gen_duty();
     s->sym = gen_symmetry();
+    s->load = gen_load_ohm();
     s->trims = *scope_ilv();
 }
 
@@ -166,7 +168,7 @@ static bool same(const struct snap *a, const struct snap *b, bool trims) {
            a->t.level_uv == b->t.level_uv && a->lev[0] == b->lev[0] && a->lev[1] == b->lev[1] && a->t.ac == b->t.ac &&
            a->si.running == b->si.running &&
            a->si.timebase == b->si.timebase && a->gen_on == b->gen_on && a->shape == b->shape && a->freq == b->freq &&
-           a->amp == b->amp && a->off == b->off && a->duty == b->duty && a->sym == b->sym &&
+           a->amp == b->amp && a->off == b->off && a->duty == b->duty && a->sym == b->sym && a->load == b->load &&
            (!trims || memcmp(&a->trims, &b->trims, sizeof a->trims) == 0);
 }
 
@@ -195,8 +197,9 @@ static void user_state(int variant) {
             level_counts(2, 170);
             CHECK(scope_level_dc_uv(1) != 0 && scope_level_dc_uv(2) != 0, "the far levels were taken");
         }
-    } else {  // CH2 off, stopped, the generator on as a 700 mV ramp
+    } else {  // CH2 off, stopped, the generator on as a 700 mV ramp into 50 ohm (the image step runs at High-Z)
         scope_set_display(2, false);
+        CHECK(gen_set_load(50), "50 ohm load taken");
         scope_set_range_ch(1, 8);
         scope_set_range_ch(2, 2);
         scope_set_timebase(5);
@@ -249,6 +252,19 @@ int main(void) {
         return 77;
     }
     fclose(f);
+
+    // gen.c's load: at 50 ohm the figures are at the load, so the registers are those of twice them at High-Z
+    boot();
+    CHECK(gen_shape(GEN_SINE) && gen_set_amplitude(2000) && gen_set_offset(500), "High-Z levels");
+    uint16_t hiz[3] = {regs[0x54], regs[0x5B], regs[0x56]};
+    CHECK(gen_set_load(50) && gen_set_amplitude(1000) && gen_set_offset(250), "50 ohm levels");
+    CHECK(regs[0x54] == hiz[0] && regs[0x5B] == hiz[1] && regs[0x56] == hiz[2], "50 ohm: %04X %04X %04X, want %04X %04X %04X",
+          regs[0x54], regs[0x5B], regs[0x56], hiz[0], hiz[1], hiz[2]);
+    CHECK(!gen_set_amplitude(GEN_AMP_MAX_MV) && gen_amp_max_mv() == GEN_AMP_MAX_MV / 2, "50 ohm: the limit halves");
+    CHECK(gen_set_load(0) && gen_set_amplitude(GEN_AMP_MAX_MV) && gen_set_load(50) &&
+              gen_amplitude_mv() == GEN_AMP_MAX_MV / 2, "switching to 50 ohm clamps the amplitude: %ld", gen_amplitude_mv());
+    CHECK(!gen_set_load(75) && gen_load_ohm() == 50, "only High-Z or 50 ohm");
+    gen_set_load(0);
 
     for (int variant = 0; variant < 3; variant++) {
         // the zero step

@@ -29,8 +29,11 @@ GROUPS = {
     "text": ("gfx_text", "gfx_text_scaled", "gfx_text_zoom", "gfx_text_zoom_xy", "gfx_text_box", "gfx_pixel",
              "gfx_char_width", "gfx_text_width", "glyph"),
 }
-# The frame's trip to the FPGA: the CPU loop (older images), or the DMA start and the polls of its first frame
-FLUSH = {"lcd_flush", "lcd_flush_begin", "lcd_stream_begin", "lcd_stream_wait", "lcd_stream_poll", "lcd_stream_busy",
+# The frame's trip to the FPGA: the bands by the CPU (frame.c), the DMA start and polls (0.14 and before), or the CPU
+# loop (older images). The draw count of a banded image is every band's painting together.
+FLUSH = {"lcd_frame_rows", "lcd_frame_begin", "lcd_frame_end", "frame_send", "uart_link_poll", "uart_dma_poll",
+         "uart_scpi_flow_tick", "uart_flow_tick", "uart_dma_stats", "board_millis", "cycles",
+         "lcd_flush", "lcd_flush_begin", "lcd_stream_begin", "lcd_stream_wait", "lcd_stream_poll", "lcd_stream_busy",
          "lcd_flush_busy", "dma_start", "dma_done", "dma_failed", "channel", "ticks"}
 
 
@@ -66,7 +69,7 @@ def main() -> int:
             r = orig_call(self, fn, cap, a, tick)
             self.uc.hook_del(h)
             self.uc.ctl_flush_tb()
-            if cnt.get("lcd_flush") or cnt.get("lcd_flush_begin"):
+            if cnt.get("lcd_flush") or cnt.get("lcd_flush_begin") or cnt.get("lcd_frame_rows"):
                 frames.append((state["screen"], cnt, calls))
             return r
         # the Mode key (5) goes to the next screen: at its release or hold since OpenOSC #293, at its press before

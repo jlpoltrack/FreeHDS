@@ -14,7 +14,7 @@
 
 #define SLOG_MAGIC 0x5453534FU  // "OSST"
 #define SLOG_HEADER 12U         // magic, sequence, version, length
-#define SLOG_MAX 128U           // payload bytes at most
+#define SLOG_MAX 256U           // payload bytes at most (128 until 2026-12-04: older builds skip a longer record)
 #define SLOG_UNITS_MAX 16U
 
 struct slog_flash {

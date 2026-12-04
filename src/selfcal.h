@@ -43,7 +43,7 @@ struct selfcal_ops {
     const struct ilv_cal *(*trims)(void *ctx);
     bool (*set_trims)(void *ctx, const struct ilv_cal *t);  // live at once
     float (*dac_per_count)(void *ctx, int ch, int r);
-    bool (*gen_amp)(void *ctx, int mv);  // the sine's amplitude (Vpp, High-Z), output on
+    bool (*gen_amp)(void *ctx, int mv);  // the sine's amplitude (Vpp; the image step sets High-Z), output on
 };
 
 // One range's outcome; the trims themselves are in the settings (ilv.h)

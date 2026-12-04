@@ -538,6 +538,7 @@ HOT void scope_poll(void) {
             wr(0x03, 3);
             layers = 3;
             capture_note();
+            info.singles++;
             log_printf("single capture done (3E=1, 3C=%04X)", t);
         }
         info.state = SCOPE_STOP;

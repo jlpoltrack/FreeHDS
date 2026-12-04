@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "clock.h"
 #include "crc32.h"
 #include "dataflash.h"
 #include "scrpng.h"
@@ -41,7 +42,7 @@ static struct {
     const uint8_t *piece;  // the piece being programmed, and how far
     uint32_t piece_n, piece_done, woff, crc, slen;  // woff: PNG bytes programmed so far; slen: the reader's shot
     bool last_piece;
-    uint32_t req_seq, req_ms, t_req, t_prep, stream_t, now;
+    uint32_t req_seq, req_ms, req_when, t_req, t_prep, stream_t, now;
     char req_name[SHOT_NAME_LEN + 1];
     enum msg msg;
     uint8_t last;  // 0 none, 1 saved, 2 failed
@@ -67,6 +68,7 @@ static void hdr_build(uint8_t *h) {
     wr32(h + 24, S.woff);
     wr32(h + 28, S.crc);
     wr32(h + 32, scrpng_inexact());
+    wr32(h + 36, S.req_when);  // local seconds at the key press, 0: no time (zero in shots before it)
     wr32(h + HDR_CRC_AT, crc32(0, h, HDR_CRC_AT));
 }
 
@@ -311,6 +313,7 @@ bool shots_request(const char *screen, uint32_t now_ms) {
     }
     S.req_seq = max_seq() + 1U;
     S.req_ms = now_ms;
+    S.req_when = clock_local_now(now_ms);
     S.t_req = S.now = now_ms;
     memset(S.req_name, 0, sizeof S.req_name);
     for (unsigned i = 0; i < SHOT_NAME_LEN && screen[i]; i++) S.req_name[i] = screen[i];
@@ -327,6 +330,20 @@ bool shots_request(const char *screen, uint32_t now_ms) {
 }
 
 bool shots_busy(void) { return S.want; }
+
+void shots_request_id(uint32_t *seq, uint32_t *ms) {
+    *seq = S.req_seq;
+    *ms = S.req_ms;
+}
+
+bool shots_has(uint32_t seq) {
+    uint8_t l[SLOTS];
+    unsigned m = listed(l);
+    for (unsigned i = 0; i < m; i++) {
+        if (S.seq[l[i]] == seq) return true;
+    }
+    return false;
+}
 bool shots_active(void) { return S.chip && S.ph != PH_IDLE; }
 
 void shots_abort(void) {
@@ -374,6 +391,7 @@ bool shots_info(unsigned n, struct shot_info *i) {
     memcpy(i->screen, h + 16, SHOT_NAME_LEN);
     i->screen[SHOT_NAME_LEN] = 0;
     i->bytes = rd32(h + 24);
+    i->when = rd32(h + 36);
     return true;
 }
 

@@ -1,10 +1,11 @@
 # The web panel
 
 `panel/` is a browser control panel for the scope: live traces, settings, the scope's readouts, screenshots, the meter
-and the generator, over USB with no driver and no app (Chrome, Edge, or Firefox 151+). It is Fyfar's
+and the generator, over USB with no driver and no app (Chrome, Edge, or Firefox 151+), or over Bluetooth through the
+scope's bridge (Chrome or Edge: meter, generator and a preview of the scope's screen; [Bluetooth](#bluetooth-built-2026-12-03)). It is Fyfar's
 [OpenOSC Panel](https://github.com/Fyfar/openosc-panel) (MIT, its `LICENSE` kept in `panel/`), imported unchanged at
-05c0214 (v0.31.0, commit `9c8d81c`) and changed for OpenHDS in the commits after it, so `git diff 9c8d81c -- panel`
-shows everything of ours. It still drives OpenOSC's ZOYI ZT703S and ZT706S as upstream does.
+05c0214 (v0.31.0) in v0.13 and changed for OpenHDS since. The import's own commit `9c8d81c` is kept by the tag
+`pre-squash-20261204` (v0.13 is one commit since then), so `git diff 9c8d81c -- panel` shows everything of ours. It still drives OpenOSC's ZOYI ZT703S and ZT706S as upstream does.
 
 ## Use
 
@@ -13,7 +14,13 @@ shows everything of ours. It still drives OpenOSC's ZOYI ZT703S and ZT706S as up
     npm run build             # dist/; npm run build:single makes one HTML file (dist/single/), usable from disk
     npx vite preview          # http://localhost:4173 (Web Serial needs localhost or https)
 
-Connect over USB and pick **OpenHDS HDS25S**. The panel holds the scope's CDC serial port; other tools still work at the
+Hosted privately (owner, 2026-12-03): https://panel.example/ on the home server, tailnet only (`tailscale serve`;
+Notes-YogaServer `docs/bring-up.md`). The server rebuilds it from `main` within the hour after `panel/` changes (Notes-YogaServer
+`tools/openhds-panel/`); sooner by hand: `npm run build` and `rsync -a --delete dist/ yoga:openhds-panel/`. No
+GitHub Pages: those would be public.
+
+Connect over USB and pick **OpenHDS HDS25S**, or choose Bluetooth and pick **HDS25S** (one Bluetooth client at a time:
+disconnect it before `oscupdate.py`, `c3update.py` or `oscm.py --ble`). The panel holds the scope's CDC serial port; other tools still work at the
 same time over the vendor interface (`hds25s.py`) or BLE, all through one parser.
 
 ## How it knows the scope

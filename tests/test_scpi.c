@@ -171,7 +171,7 @@ static const scpi_cmd_t more_cmds[] = {  // a second table, matched after the fi
 static const scpi_cmd_t empty_pattern[] = {{"", NULL, q_fail, NULL}};
 
 static void setup(void) {
-    scpi_init("SER123", "0.1");
+    scpi_init("SER123", "0.15.0");  // X.Y.Z since 0.15.0; units before it report X.Y
     CHECK(SCPI_REGISTER(cmds));
     CHECK(!SCPI_REGISTER(empty_pattern));
     CHECK(SCPI_REGISTER(more_cmds));
@@ -179,13 +179,13 @@ static void setup(void) {
 
 static void test_basics(void) {
     setup();
-    EXPECT("*IDN?", "OpenHDS,HDS25S,SER123,0.1\n");
+    EXPECT("*IDN?", "OpenHDS,HDS25S,SER123,0.15.0\n");
     char idn[64];  // the text USART0 answers too (log.c): the same on both links
-    CHECK(scpi_idn(idn, sizeof idn) == 25 && strcmp(idn, "OpenHDS,HDS25S,SER123,0.1") == 0);
+    CHECK(scpi_idn(idn, sizeof idn) == 28 && strcmp(idn, "OpenHDS,HDS25S,SER123,0.15.0") == 0);
     CHECK(scpi_idn(idn, 13) == 12 && strcmp(idn, "OpenHDS,HDS2") == 0);  // cut to the buffer
     CHECK(scpi_idn(idn, 0) == 0);
-    EXPECT("*idn?\r", "OpenHDS,HDS25S,SER123,0.1\n");
-    EXPECT("  *IDN?  ", "OpenHDS,HDS25S,SER123,0.1\n");
+    EXPECT("*idn?\r", "OpenHDS,HDS25S,SER123,0.15.0\n");
+    EXPECT("  *IDN?  ", "OpenHDS,HDS25S,SER123,0.15.0\n");
     EXPECT("*IDN", "");                       // no set form: error queued, no reply
     EXPECT(":SYST:ERR?", "-113,\"Undefined header\"\n");
     EXPECT(":SYSTem:ERRor:NEXT?", "0,\"No error\"\n");
@@ -269,7 +269,7 @@ static void test_compound(void) {
     setup();
     SCPI_REGISTER(mode_cmds);
     mode = "OSC";
-    EXPECT("*IDN?;:MOD?", "OpenHDS,HDS25S,SER123,0.1;OSC\n");
+    EXPECT("*IDN?;:MOD?", "OpenHDS,HDS25S,SER123,0.15.0;OSC\n");
     EXPECT(":MOD AG;:MOD?", "AG\n");
     EXPECT(":CH1:SCAL \"a;b\";:CH2:SCAL?", "CH2\n");
     CHECK(strcmp(last_param, "\"a;b\"") == 0);

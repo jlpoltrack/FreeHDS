@@ -4,11 +4,9 @@
 #include "cal.h"
 #include "fpga.h"
 #include "log.h"
-#include "gd32f303.h"
-#include "hw.h"
-#include "lcd_stream.h"
 
-// Two pixels per byte, even column in the high nibble (bringup-notes section 6)
+// Two pixels per byte, even column in the high nibble (bringup-notes section 6). Only the loader uses it: the main
+// image draws in bands (frame.c), and --gc-sections drops this buffer there.
 static uint8_t frame[LCD_W * LCD_H / 2];
 
 // Stock palette, regs 0xC0-0xCD (RGB565); values 14 and 15 are never written by stock
@@ -50,8 +48,6 @@ static void panel_init(void) {
     log_printf("lcd: panel setup sent (type %d)", type);
 }
 
-static void dma_init(void);
-
 // The main image starts dark: the panel still shows the loader's picture until its first frame (powermgr_frame_shown)
 #ifdef FLASH_FOR_APP
 #define BOOT_DUTY 0
@@ -64,7 +60,6 @@ void lcd_init(void) {
     fpga_write(FPGA_RUN, 1);
     lcd_palette(palette, 14);
     panel_init();
-    dma_init();
 }
 
 void lcd_palette(const uint16_t *rgb565, int n) {
@@ -77,86 +72,20 @@ void lcd_backlight(uint16_t duty) { fpga_write(FPGA_BACKLIGHT, duty > 1000 ? 100
 
 uint8_t *lcd_frame(void) { return frame; }
 
-static void cpu_send(void) {
-    const uint16_t *half = (const uint16_t *)frame;
+void lcd_frame_begin(void) { fpga_write(FPGA_LCD_WRITE, 1); }
+void lcd_frame_end(void) { fpga_write(FPGA_LCD_WRITE, 0); }
+
+// By the CPU, bound by the EXMC write cycle (about 0.17 us a half-word)
+void lcd_frame_rows(const uint8_t *rows, unsigned bytes) {
+    const uint16_t *half = (const uint16_t *)(const void *)rows;
     volatile uint16_t *data = fpga_reg(FPGA_LCD_DATA);
-    fpga_write(FPGA_LCD_WRITE, 1);
-    for (unsigned i = 0; i < sizeof frame / 2; i++) {
+    for (unsigned i = 0; i < bytes / 2; i++) {
         *data = half[i];
     }
-    fpga_write(FPGA_LCD_WRITE, 0);
-}
-
-// The frame goes to the FPGA's data register by DMA0 channel 0, memory to memory: 19200 half-words from the frame
-// (source, incrementing) to register 1 (destination, fixed). The transfer is bound by the EXMC write cycle, as the loop.
-#define DMA_CH 0U
-#define STREAM_CTL (DMA_CHCTL_M2M | DMA_CHCTL_PRIO_HIGH | DMA_CHCTL_MWIDTH_16 | DMA_CHCTL_PWIDTH_16 | DMA_CHCTL_PNAGA)
-
-static uint32_t ticks_per_us;
-
-static void channel(const void *src, volatile uint16_t *dst, uint32_t n, uint32_t ctl) {
-    DMA_CHCTL(DMA0, DMA_CH) = 0;
-    DMA_INTC(DMA0) = DMA_INTC_ALL(DMA_CH);
-    DMA_CHPADDR(DMA0, DMA_CH) = (uint32_t)(uintptr_t)src;
-    DMA_CHMADDR(DMA0, DMA_CH) = (uint32_t)(uintptr_t)dst;
-    DMA_CHCNT(DMA0, DMA_CH) = n;
-    DMA_CHCTL(DMA0, DMA_CH) = ctl;
-    __DSB();  // LCD_WRITE and the registers are written before the first transfer
-    DMA_CHCTL(DMA0, DMA_CH) = ctl | DMA_CHCTL_CHEN;
-}
-
-static void dma_start(void) {
-    fpga_write(FPGA_LCD_WRITE, 1);
-    channel(frame, fpga_reg(FPGA_LCD_DATA), sizeof frame / 2, STREAM_CTL);
-}
-static bool dma_done(void) { return DMA_INTF(DMA0) & DMA_INTF_FTFIF(DMA_CH); }
-static bool dma_failed(void) { return DMA_INTF(DMA0) & DMA_INTF_ERRIF(DMA_CH); }
-static void dma_stop(void) {
-    DMA_CHCTL(DMA0, DMA_CH) &= ~DMA_CHCTL_CHEN;
-    DMA_INTC(DMA0) = DMA_INTC_ALL(DMA_CH);
-    fpga_write(FPGA_LCD_WRITE, 0);
-}
-static uint32_t ticks(void) { return DWT->CYCCNT; }
-
-static struct lcd_stream_hw stream_hw = {dma_start, dma_done, dma_failed, dma_stop, cpu_send, ticks, 1};
-
-// Memory to memory on RAM first: the channel works and PADDR is the source, before the bus to the FPGA relies on it
-static bool dma_selftest(void) {
-    static uint16_t src[8], dst[8];
-    for (unsigned i = 0; i < 8; i++) {
-        src[i] = (uint16_t)(0xA500U + i * 0x11U);
-        dst[i] = 0;
-    }
-    channel(src, dst, 8, STREAM_CTL | DMA_CHCTL_MNAGA);
-    uint32_t t0 = DWT->CYCCNT;
-    while (!(DMA_INTF(DMA0) & (DMA_INTF_FTFIF(DMA_CH) | DMA_INTF_ERRIF(DMA_CH))) &&
-           (DWT->CYCCNT - t0) / ticks_per_us < 1000U) {
-    }
-    bool ok = (DMA_INTF(DMA0) & DMA_INTF_FTFIF(DMA_CH)) != 0;
-    DMA_CHCTL(DMA0, DMA_CH) &= ~DMA_CHCTL_CHEN;
-    DMA_INTC(DMA0) = DMA_INTC_ALL(DMA_CH);
-    for (unsigned i = 0; i < 8; i++) ok = ok && dst[i] == src[i];
-    return ok;
-}
-
-static void dma_init(void) {
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;  // the cycle counter times the transfers
-    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-    ticks_per_us = rcu_ck_sys() / 1000000U;
-    if (!ticks_per_us) ticks_per_us = 1;
-    RCU_AHBEN |= RCU_AHBEN_DMA0;
-    bool ok = dma_selftest();
-    log_printf("lcd: DMA self-test %s", ok ? "ok, frames by DMA" : "FAILED, frames by the CPU");
-    stream_hw.ticks_per_us = ticks_per_us;
-    lcd_stream_init(&stream_hw, ok);
 }
 
 void lcd_flush(void) {
-    lcd_stream_wait();
-    cpu_send();
+    lcd_frame_begin();
+    lcd_frame_rows(frame, sizeof frame);
+    lcd_frame_end();
 }
-void lcd_flush_begin(void) { lcd_stream_begin(); }
-bool lcd_flush_busy(void) { return lcd_stream_busy(); }
-void lcd_flush_wait(void) { lcd_stream_wait(); }
-void lcd_poll(void) { lcd_stream_poll(); }
-uint32_t lcd_flush_us(void) { return lcd_stream_us(); }

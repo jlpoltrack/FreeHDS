@@ -20,6 +20,7 @@ from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_AR
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DMA0 = 0x40020000
+LCD_DATA, LCD_WRITE = 0x60000000 + (0x01 << 17), 0x60000000 + (0x02 << 17)  # FPGA regs 01 and 02
 RET = 0x30000000  # return pad: functions called with LR here stop the run
 CFG0_120MHZ = 0x0021040A  # as the bootloader leaves it: PLL from 12 MHz HXTAL x10, APB1 /2
 REGS = {
@@ -81,6 +82,7 @@ class Machine:
         uc.mem_write(RET, b"\xfe\xe7")
         self.trace = []
         self.dma_pending = False
+        self.lcd, self.lcd_frame = bytearray(), b""  # the LCD stream: the frame being sent, the last one complete
         uc.hook_add(UC_HOOK_MEM_WRITE, self._write, begin=0x40000000, end=0xFFFFFFFF)
         uc.hook_add(UC_HOOK_MEM_READ, self._dma_read, begin=DMA0, end=DMA0 + 0x3FF)
 
@@ -99,14 +101,26 @@ class Machine:
             at = dst + (i * mw if ctl & 0x80 else 0)
             if at >= 0x40000000:
                 self.trace.append((at, mw, int.from_bytes(data, "little"), int.from_bytes(uc.mem_read(at, mw), "little")))
+                self._lcd(at, int.from_bytes(data, "little"))
             uc.mem_write(at, data)
         uc.mem_write(DMA0 + 0x0C, (0).to_bytes(4, "little"))
         uc.mem_write(DMA0, (rd(DMA0) | 2).to_bytes(4, "little"))  # INTF: full transfer finish of channel 0
         uc.mem_write(DMA0 + 8, (ctl & ~1).to_bytes(4, "little"))
 
+    def _lcd(self, addr, value):
+        """FPGA reg 01 takes the frame's half-words while reg 02 (LCD_WRITE) is 1, by the CPU or by DMA."""
+        if addr == LCD_DATA:
+            self.lcd += (value & 0xFFFF).to_bytes(2, "little")
+        elif addr == LCD_WRITE:
+            if value & 1:
+                self.lcd = bytearray()
+            else:
+                self.lcd_frame = bytes(self.lcd)
+
     def _write(self, uc, _access, addr, size, value, _data):
         old = int.from_bytes(uc.mem_read(addr, size), "little")
         self.trace.append((addr, size, value & ((1 << 8 * size) - 1), old))
+        self._lcd(addr, value)
         if addr == DMA0 + 8 and size == 4 and value & 1:  # channel 0 enabled
             self.dma_pending = True
 
@@ -172,7 +186,7 @@ def run(elf: pathlib.Path, flash: pathlib.Path | None, cap: int):
 
 def ui_scenario(m: "Machine") -> "Machine":
     """The three screens through modes_draw() and key presses (menus, number editing, meter functions, generator
-    shapes): the frame buffer's CRC after every step, plus every FPGA, LCD and U15 write."""
+    shapes): the CRC of the last frame sent to the FPGA after every step, plus every FPGA, LCD and U15 write."""
     import zlib
     fp = lambda reg, v: m.uc.mem_write(0x60000000 + (reg << 17), v.to_bytes(2, "little"))
     for fn in ("board_power_hold", "log_init", "board_tick_start", "fpga_bus_init", "lcd_init", "scope_init",
@@ -183,7 +197,6 @@ def ui_scenario(m: "Machine") -> "Machine":
     fp(0x62, 0x30)
     fp(0x63, 0xFFD0)
     now = [1000]
-    frame, size = m.sym["frame"], 38400
 
     def step(fn, *a):
         now[0] += 250
@@ -191,7 +204,7 @@ def ui_scenario(m: "Machine") -> "Machine":
         m.call(fn, 20_000_000, (*a, now[0]) if fn != "modes_draw" else (now[0],), tick=50000)
         if "lcd_poll" in m.sym:  # images that send the frame by DMA: the main loop's poll ends the transfer
             m.call("lcd_poll", 1_000_000, tick=50000)
-        m.note(4, zlib.crc32(bytes(m.uc.mem_read(frame, size))))
+        m.note(4, zlib.crc32(m.lcd_frame))  # the frame as streamed: images with a frame buffer and without compare
 
     m.call("modes_init", 20_000_000, (0, BUF), tick=20000)
     keys = {0: [1, 2, 3, 4, 14, 14, 13, 11, 12, 7, 8, 5], 1: [1, 2, 3, 4, 14, 11, 5], 2: [1, 2, 3, 14, 11, 4, 5]}

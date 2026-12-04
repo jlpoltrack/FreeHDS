@@ -37,6 +37,29 @@ enum meter_base meterfmt_func_base(enum meter_func f) {
     return f < METER_FUNC_COUNT ? (enum meter_base)funcs[f].base : BASE_V;
 }
 bool meterfmt_is_current(enum meter_func f) { return f >= METER_DCA && f <= METER_ACMA; }
+
+bool meterfmt_hazard(const struct meter_decoded *d, bool was, unsigned dc_v, unsigned ac_v) {
+    if (!d->valid) return was;
+    if (d->freq || meterfmt_func_base(d->func) != BASE_V) return false;
+    if (d->ol) return true;
+    double a = d->value < 0 ? -d->value : d->value, t = d->ac ? ac_v : dc_v;
+    return a >= (was ? 0.95 * t : t);
+}
+
+bool meterfmt_hv_update(struct meterfmt_hv *h, const struct meter_decoded *d, unsigned dc_v, unsigned ac_v) {
+    unsigned t = d->ac ? ac_v : dc_v;
+    bool same = h->func == (uint8_t)d->func;
+    bool keep = h->on && same && (t <= h->volts || !d->valid);
+    if (!same || d->valid) h->volts = (uint16_t)t;
+    h->on = meterfmt_hazard(d, keep, dc_v, ac_v);
+    h->func = (uint8_t)d->func;
+    return h->on;
+}
+
+enum meter_func meterfmt_f_hold(bool ac, enum meter_func target) {
+    if (meterfmt_is_current(target)) return ac ? METER_ACV : METER_DCV;
+    return ac ? METER_ACA : METER_DCA;
+}
 bool meterfmt_has_ranges(enum meter_func f) {
     return f == METER_DCV || f == METER_ACV || f == METER_DCMV || f == METER_ACMV || f == METER_OHM || f == METER_CAP;
 }
@@ -376,6 +399,7 @@ void meterfmt_trend_reset(struct meter_trend *t) {
 
 void meterfmt_trend_push(struct meter_trend *t, float lo, float hi) {
     unsigned i;
+    if (t->first >= METER_TREND_N || t->n > METER_TREND_N) meterfmt_trend_reset(t);  // never index past it (it shares RAM)
     if (t->n < METER_TREND_N) {
         i = (t->first + t->n++) % METER_TREND_N;
     } else {

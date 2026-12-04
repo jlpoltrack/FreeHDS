@@ -24,6 +24,16 @@ const char *const ui_input_names[] = {"DC", "AC", "GND", 0};
 const char *const ui_probe_names[] = {"1X", "10X", "100X", "1000X", 0};
 const char *const ui_vdiv_names[] = {"10mV", "20mV", "50mV", "100mV", "200mV", "500mV", "1V", "2V", "5V", "10V", 0};
 const char *const ui_span_names[] = {"Screen", "Record", 0};
+const char *const ui_log_intervals[] = {"1 s", "2 s", "5 s", "10 s", "30 s", "1 min", "2 min", "5 min", "10 min", 0};
+const char *const ui_warn_colours[] = {"Red", "Orange", "Yellow", "Pink", "Violet", "Blue", "Green", "White", 0};
+static bool hv_on = true;
+static unsigned hv_v[2] = {48, 30}, hv_col;
+bool meter_ui_hv_on(void) { return hv_on; }
+unsigned meter_ui_hv_volts(bool ac) { return hv_v[ac]; }
+unsigned meter_ui_hv_colour(void) { return hv_col; }
+void meter_ui_set_hv_on(bool on) { hv_on = on; }
+bool meter_ui_set_hv_volts(bool ac, unsigned v) { return v >= 10 && v <= 250 && (hv_v[ac] = v, true); }
+bool meter_ui_set_hv_colour(unsigned c) { return c < 8 && (hv_col = c, true); }
 
 static int32_t store[256];
 static bool greyed[256];
@@ -38,6 +48,12 @@ void scope_ui_set_setting(uint16_t id, int32_t v) {
     sets++;
 }
 bool scope_ui_setting_enabled(uint16_t id) { return !greyed[id & 0xFF]; }
+static int32_t (*rows_get)(uint16_t);  // power_scpi.c's hook for SYST:SET's scope paths
+static void (*rows_set)(uint16_t, int32_t);
+void power_scpi_rows(int32_t (*get)(uint16_t id), void (*set)(uint16_t id, int32_t v)) {
+    rows_get = get;
+    rows_set = set;
+}
 bool scope_ui_busy(void) { return busy; }
 bool scope_ui_analyze(enum scope_ui_action a) {
     acts++;
@@ -55,6 +71,18 @@ bool meter_rel(bool on) {
     return true;
 }
 void meter_clear_stats(void) { stats_cleared++; }
+static bool logging, no_chip;
+static unsigned log_interval, log_starts;
+uint32_t board_millis(void) { return 1234; }
+bool logs_app_meter_log(void) { return logging; }
+bool logs_app_set_meter_log(bool on, uint32_t now) {
+    if (on && no_chip) return false;
+    log_starts += on && now == 1234;
+    logging = on;
+    return true;
+}
+unsigned logs_app_interval(void) { return log_interval; }
+void logs_app_set_interval(unsigned i) { log_interval = i; }
 
 static char tb[512];
 static const char *q(const char *line) {
@@ -71,6 +99,7 @@ static int err(void) { return scpi_error_pop(); }
 int main(void) {
     scpi_init("TEST", "0");
     menu_scpi_register();
+    CHECK(rows_get == scope_ui_setting && rows_set == scope_ui_set_setting);
 
     // our own rows
     q(":ACQ:TYPE PEAK");
@@ -173,6 +202,41 @@ int main(void) {
     q("SYST:DMM:CONT RESETSTATISTICS,1");
     CHECK(err() == SCPI_ERR_PARAM_NOT_ALLOWED && stats_cleared == 1);
     CHECK(!strcmp(q("SYST:DMM:CONT:OPT? RESETSTATISTICS"), "NAN") && err() == -221);
+    // the meter log: LOGSTART starts and stops it, LOGINTERVAL the next one's interval
+    CHECK(!strcmp(q("SYST:DMM:CONT? LOGSTART"), "ACTION"));
+    q("SYST:DMM:CONT LOGSTART");
+    CHECK(err() == 0 && logging && log_starts == 1);
+    q("SYST:DMM:CONT LOGSTART");
+    CHECK(err() == 0 && !logging);
+    no_chip = true;
+    q("SYST:DMM:CONT LOGSTART");
+    CHECK(err() == -221 && !logging);
+    no_chip = false;
+    CHECK(!strcmp(q("SYST:DMM:CONT? LOGINTERVAL"), "0,\"1 s\""));
+    q("SYST:DMM:CONT LOGINTERVAL,5");
+    CHECK(err() == 0 && log_interval == 5 && !strcmp(q("SYST:DMM:CONT? LOGINTERVAL"), "5,\"1 min\""));
+    q("SYST:DMM:CONT LOGINTERVAL,9");
+    CHECK(err() == -222 && log_interval == 5);
+    CHECK(!strncmp(q("SYST:DMM:CONT:OPT? LOGINTERVAL"), "9,9,\"1 s\",", 10));
+    // the voltage warning (OpenOSC #327): a toggle, two numbers in whole volts 10-250, a colour
+    CHECK(!strcmp(q("SYST:DMM:CONT? WARNING"), "1,\"On\""));
+    q("SYST:DMM:CONT WARNING,OFF");
+    CHECK(err() == 0 && !hv_on);
+    CHECK(!strcmp(q("SYST:DMM:CONT? WARNDC"), "48") && !strcmp(q("SYST:DMM:CONT? warnac"), "30"));
+    q("SYST:DMM:CONT WARNDC,60");
+    CHECK(err() == 0 && hv_v[0] == 60);
+    q("SYST:DMM:CONT WARNAC,251");
+    CHECK(err() == -222 && hv_v[1] == 30);
+    q("SYST:DMM:CONT WARNAC,9");
+    CHECK(err() == -222 && hv_v[1] == 30);
+    q("SYST:DMM:CONT WARNAC,33.5");
+    CHECK(err() == -222 && hv_v[1] == 30);
+    CHECK(!strcmp(q("SYST:DMM:CONT:OPT? WARNDC"), "NAN") && err() == -221);  // a number has no options
+    q("SYST:DMM:CONT WARNCOLOR,3");
+    CHECK(err() == 0 && hv_col == 3 && !strcmp(q("SYST:DMM:CONT? WARNCOLOR"), "3,\"Pink\""));
+    CHECK(!strncmp(q("SYST:DMM:CONT:OPT? WARNCOLOR"), "8,8,\"Red\",", 10));
+    q("SYST:DMM:CONT WARNCOLOR,8");
+    CHECK(err() == -222 && hv_col == 3);
     q("ANAL:ACT RESETPAN");
     CHECK(err() == SCPI_ERR_UNDEFINED_HEADER && acts == 0);
     mode = MODE_SCOPE;

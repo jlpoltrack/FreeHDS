@@ -27,6 +27,7 @@ static struct {
     double freq;
     long amp_mv, off_mv;
     int duty, symmetry;
+    unsigned load;  // the image step's figures are at High-Z
     bool gen_changed;
 } sv;
 
@@ -79,6 +80,7 @@ static bool hw_begin(void *ctx, enum selfcal_step step, char *why, size_t cap) {
     sv.off_mv = gen_offset_mv();
     sv.duty = gen_duty();
     sv.symmetry = gen_symmetry();
+    sv.load = gen_load_ohm();
     sv.gen_changed = false;
     if (sv.gen_on) {  // nothing drives the inputs while they are being zeroed or the tone is being set up
         gen_output(false);
@@ -103,6 +105,7 @@ static bool hw_begin(void *ctx, enum selfcal_step step, char *why, size_t cap) {
         return false;
     }
     if (step == SELFCAL_IMAGE) {
+        gen_set_load(0);
         gen_set_offset(0);
         gen_set_freq(SELFCAL_TONE_HZ);
         sv.gen_changed = true;
@@ -117,6 +120,7 @@ static void hw_end(void *ctx) {
         gen_output(false);
         gen_select_shape(sv.shape);
         gen_set_freq(sv.freq);
+        gen_set_load(sv.load);  // before the figures, which are at this load
         gen_set_amplitude(sv.amp_mv);
         gen_set_offset(sv.off_mv);
         gen_set_duty(sv.duty);

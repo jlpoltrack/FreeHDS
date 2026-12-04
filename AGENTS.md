@@ -4,7 +4,8 @@ Open-source firmware for the Owon HDS25S handheld oscilloscope, meter and genera
 modelled on [OpenOSC](https://github.com/bve/OpenOSC) but independent of it. Our stage 0 sits at `0x0800C800`, the main image
 at `0x0800D000`, the resident loader in slots A' and B' (layout V2, `src/layout.h`); Owon's bootloader and the unit's
 calibration stay untouched. Users: `README.md`, `docs/user-guide.md`. Build, tests, tools, source layout and debugging:
-[docs/development.md](docs/development.md). The stock firmware analysis, hardware notes and SWD tools are here too
+[docs/development.md](docs/development.md). A clone of OpenOSC for reference is in `../../SDKs/OpenOSC` (pull it before reading). Full code reviews are
+logged in [docs/reviews.md](docs/reviews.md): a new one starts at the last one's commit. The stock firmware analysis, hardware notes and SWD tools are here too
 (`docs/re/`, `docs/hardware/`, `tools/re/`), and so are the BLE bridge's ESP32-C3 firmware (`bridge/`, MIT) and the update
 tools `tools/oscupdate.py` and `tools/c3update.py` (moved from Tools-Bench on 2026-12-03), and the web panel (`panel/`,
 MIT, a fork of Fyfar's OpenOSC Panel: `docs/panel.md`). Tools-Bench `hds25s/` keeps the
@@ -16,10 +17,12 @@ tools here import its library. Change Tools-Bench `hds25s/tools/hds25s.py` toget
 Flash and storage (no Owon firmware file exists to recover from; no plan to go back to stock, though `mcuflash.py restore-app` stays for it):
 
 - **Never write MCU flash `0x08000000`-`0x0800C7FF` (Owon's bootloader) or `0x0807D000`-`0x0807FFFF` (upgrade flag,
-  identity, calibration: the only copy)**, and never the data flash below `0x700000` (stock's FAT; stock reformats it if
-  mounting fails) or the FPGA's SPI1 flash (owner, 2026-11-29/30). Everything of ours fits `0x0800C800`-`0x0807CFFF` and the
-  data flash's `0x700000`-`0x7FFFFF` (superblock, 64 KB settings ring, one test sector, the screenshot slots from `0x712000`,
-  the reference waveforms' 32 KB from `0x7E4000`; the last 80 KB stay erased for later).
+  identity, calibration: the only copy)**, and never the data flash below `0x100000` (stock's FAT volume: its boot
+  sector at `0x3F000`, FAT, root and `SYSTEM/table.bin`; stock reformats it if mounting fails) or the FPGA's SPI1 flash
+  (owner, 2026-11-29/30). Stock's volume nominally spans the whole chip but holds 8 KB, all below `0x48000`; the owner
+  gave `0x100000`-`0x6FFFFF` to our logs on 2026-12-03 (clusters stock's FAT marks free, as our region above). Everything of ours fits `0x0800C800`-`0x0807CFFF` and the
+  data flash's `0x100000`-`0x7FFFFF` (the logs at `0x200000`-`0x6FFFFF`; then superblock, 64 KB settings ring, one test sector, the
+  screenshot slots from `0x712000`, the reference waveforms' 32 KB from `0x7E4000`; the last 80 KB stay erased for later).
 - **Our flash writes go through `flash.c` and `flash_policy.c`; data-flash writes are decided only in `dataflash_policy.c`**
   (no chip or block erase exists; the loaders have no SPI code). The loader writes only the main image's pages and the commit
   page; the main image only the one loader slot being written, between `flash_arm_slot` calls. Never stage 0, never the slot
@@ -65,7 +68,8 @@ Startup, hand-over and hardware:
   (200 mV <-> 500 mV/div), never at boot, resume or unasked, never holding `AE`/`7F` past 400 ms (latching relays, checked
   2026-12-02: `docs/internals.md` "Vertical ranges"). `test_scope_vdiv` holds the sequence.
 - **The meter: never select a current path unasked** (a shunt across the leads would short a voltage source; owner): boot,
-  defaults and a stored current function give DC V; current needs a deliberate key or `CONF:CURR`/`CONF:MCUR`. **U15 gets only
+  defaults and a stored current function give DC V; current needs a deliberate key or `CONF:CURR`/`CONF:MCUR`, and
+  stays across a visit to another screen (volts meanwhile; owner, 2026-12-03). **U15 gets only
   stock's bytes (`00`-`03`, `06`, `EE`, started as stock: `AA`=1, 500 ms, `EE`) plus `05`** (frequency, sent once per switch);
   never `CC` (it left U15 sending odd frames until a power-off); any other byte needs the owner and a gated build. Selector
   pins follow stock's wrappers' polarity, not their argument (`meter.c`).
@@ -75,7 +79,8 @@ Startup, hand-over and hardware:
   stores nothing on failure and applies trims only with this unit's tag.
 - **Keep `:DEBug:FPGA`'s write guard** (`debug_scpi.c` `write_allowed`): it refuses the relays, U15's power, the generator
   output and the panel driver; add a register there before driving it from a script.
-- **Keep the main image below `0x08040000`** (the zero-wait flash; the link asserts it). Rarely run files go in `COLD_FILES`.
+- **Keep the hot code and every constant below `0x08040000`** (the zero-wait flash; the link asserts `_fast_end`). Rarely
+  run files go in `COLD_FILES`, linked after them, and may run past it (owner, 2026-12-03); code on a data path stays hot.
 - **Use float; double only where `docs/internals.md` "Floating point" lists it** (single-precision FPU; `-Wdouble-promotion`).
 
 Links and shared resources:
@@ -90,9 +95,10 @@ Links and shared resources:
 - **Nothing is in flight on USART0 while the loader writes flash** (no flow control toward our receiver; an erase stalls the
   CPU): the loader takes `:LOADer:PUT` windows and writes only in `update.c` `sync()` and `END?`.
 - **Gates on shared resources live in `res.c`** (record buffer, held screen, data flash); callers ask `res_*()`. The USB
-  links, USART0 and the drive share one 512-byte reply buffer, one holder at a time. Never draw into the frame while
-  `lcd_flush_busy()` (DMA reads it about 3.3 ms). A screenshot holds the screen and the command links while it reads the
-  FPGA back, and the next slot's erase is polled.
+  links, USART0 and the drive share one 512-byte reply buffer, one holder at a time. The main image keeps no whole frame:
+  screens draw through `frame_send()` in 48-row bands, so a paint function runs five times a frame and must be pure
+  (`docs/internals.md` "Frame path"). A screenshot holds the screen and the command links while it reads the FPGA back,
+  and the next slot's erase is polled.
 - **The USB drive writes nothing and never shows a mounted host a changed directory** (`usb_files.h`).
 
 Commands, UI and code:
@@ -112,6 +118,14 @@ Commands, UI and code:
 - **Versions and tags only at a release** (owner, 2026-12-01): changes collect under "Unreleased" in `CHANGELOG.md`; a
   release bumps `VERSION` (`main.c`), tags `v<version>` and makes a GitHub release with `app.bin`, `install.bin` and the
   bridge's `ble_bridge.bin` built from the tag, their SHA-256 in the notes (the bridge's since 0.14: the pair must match). Other tags only mark archives (`pre-squash-*`, `layout-v1-migration`).
+  **Version format X.Y.Z from 0.15.0** (owner, 2026-12-03: one scheme across repos, as ECK and GPIB-Adapters): `VERSION`
+  is `"X.Y.Z"`, tags `vX.Y.Z`, CHANGELOG headings `## X.Y.Z (date)`, GitHub release titles "OpenHDS vX.Y.Z" (as ECK's
+  "ECK vX.Y.Z"). Tags v0.7-v0.14 keep their names, and tools keep accepting X.Y: units in the field report it.
+- **History: one commit per release** (owner, 2026-12-04, as ECK): commit work between releases as normal commits; the
+  release squashes every commit since the last tag into `OpenHDS vX.Y.Z: <summary>` (body: the squashed subjects),
+  tags it (annotated, the same title) and force-pushes `main` and the tag. First `git bundle create
+  backups/git-history/pre-squash-<date>.bundle --all` and a `pre-squash-<date>` tag on the old head (it keeps quoted
+  hashes such as `docs/panel.md`'s reachable); then fix hashes the docs quote (`docs/reviews.md`).
 - **Refactors keep images identical** (`tools/build_hashes.sh` on a `git archive HEAD` copy and the tree); a change that
   must alter code but not hardware behaviour passes `tools/regtrace.py old.elf new.elf`.
 - **`status` is pinned at `0x20000004`** by `ld/app.ld` (the link fails if it moves); `inject_key` stays at status + `0x3C`.
@@ -119,7 +133,8 @@ Commands, UI and code:
 BLE bridge (`bridge/`, ESP-IDF on the ESP32-C3 inside the scope; `docs/bridge-ota.md`):
 
 - **The bridge stays transparent**: it forwards bytes both ways and adds only XON/XOFF; command checks belong in the
-  scope or the host tools. It forwards scope output only as a reply: it light-sleeps between BLE events with no UART wake,
+  scope or the host tools. One exception (owner, 2026-12-03): its clock sync, `:SYST:CLOC:SYNC?` sent only with no BLE host
+  connected and its reply kept from the FIFO (`bridge/main/clocksync.h`, `docs/bridge-ota.md` "Clock"). It forwards scope output only as a reply: it light-sleeps between BLE events with no UART wake,
   a write keeps it awake 2 s, cut to 30 ms after the last reply byte (250 ms if mid-line), so unsolicited bytes are lost.
 - **XON/XOFF from its FIFO's level, never a dropped byte** (`bridge/main/flow.h`, `fifo.h`, `main.c` `flow_check`): XOFF at
   `high`, repeated every 250 ms while holding (the scope ends a pause 1 s after the last XOFF), XON at `low` and twice more;

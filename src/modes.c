@@ -7,6 +7,11 @@
 // left as it is by every switch. Details and our differences: docs/internals.md "Mode switching versus stock".
 #include "modes.h"
 
+#include <string.h>
+
+#include "lcd.h"
+#include "scheme.h"
+
 #include "autoset.h"
 #include "selfcal.h"
 #include "board.h"
@@ -15,7 +20,9 @@
 #include "gen.h"
 #include "gen_ui.h"
 #include "keys.h"
+#include "led.h"
 #include "log.h"
+#include "logs_app.h"
 #include "meter.h"
 #include "meter_ui.h"
 #include "scope.h"
@@ -49,9 +56,30 @@ static struct meter_trend *meter_trend_storage(void) {
     return (struct meter_trend *)((end - sizeof(struct meter_trend)) & ~(uintptr_t)7U);
 }
 
-static void run_led(bool on) {  // PB9, lit while low (board.c)
+static void run_led(bool on) {  // PB9: green while low, red otherwise (board.c)
     if (on != led_on) board_run_led(on);
     led_on = on;
+}
+
+// The key light's pattern for the screen shown (led.c): follows a Single capture that stopped by itself, keys and SCPI
+static uint32_t trig_ms;
+static void key_light(uint32_t now) {
+    struct led_in in = {.screen = mode == MODE_METER ? LED_METER : mode == MODE_GEN ? LED_GEN : LED_SCOPE,
+                        .gen_on = gen_is_on(), .battery_low = powermgr_battery_low()};
+    if (mode == MODE_SCOPE) {
+        struct scope_info si;
+        struct scope_trigger t;
+        scope_info(&si);
+        scope_trigger(&t);
+        in.running = si.running;
+        in.waiting = si.state == SCOPE_READY;
+        in.single = t.sweep == SCOPE_SWEEP_SINGLE;
+        if (si.running && si.state == SCOPE_TRIG) trig_ms = now ? now : 1;
+        in.trig_ms = trig_ms;
+    } else if (mode == MODE_METER) {
+        meter_ui_led(&in.hold, &in.warn, &in.reading_ms);
+    }
+    run_led(led_green(&in, now));
 }
 
 static bool scope_running(void) {
@@ -65,9 +93,9 @@ static void leave(enum app_mode m) {
     case MODE_SCOPE:
         autoset_cancel();  // its measurements would stop with this screen
         selfcal_cancel();
+        scope_ui_single_save_clear();  // a save not yet started would show another screen
         scope_wish = scope_running();
         if (scope_wish) scope_run(false);  // stock stops the acquisition for the other screens
-        run_led(false);
         break;
     case MODE_METER: meter_suspend(); break;
     default: break;
@@ -143,6 +171,25 @@ static bool measured(void) {
     return mode == MODE_SCOPE && (on == WAKE_SCOPE || on == WAKE_BOTH) && triggered && si.running;
 }
 
+static void toast_shots(uint32_t now);
+
+// Trigger > Save on Single: the Save key's path once the finished capture is on the screen; a busy record buffer is
+// waited out for up to 5 s, and a new run meanwhile (the stopped trace gone) drops it
+static void single_save_poll(uint32_t now) {
+    uint32_t since;
+    if (!scope_ui_single_save_due(now, &since)) return;
+    if (scope_running()) {
+        scope_ui_single_save_clear();
+    } else if (res_save_may_start()) {
+        scope_ui_single_save_clear();
+        if (!shots_request(modes_name(mode), now)) toast_shots(now);
+        else logs_app_saved(true, now);
+    } else if (now - since >= 5000U) {
+        scope_ui_single_save_clear();
+        modes_toast("Busy: not saved", now);
+    }
+}
+
 void modes_poll(uint32_t now) {
     meter_poll();  // also in the other modes: U15's keep-alive
     scope_relay_poll();  // and the attenuator pulse's end (stock's loop does it in every screen)
@@ -151,8 +198,9 @@ void modes_poll(uint32_t now) {
             scope_poll();
             last_poll = now;
         }
-        run_led(scope_running());  // follows a Single capture that stopped by itself, keys and SCPI
+        single_save_poll(now);
     }
+    key_light(now);
     if (measured()) powermgr_activity(now);
 }
 
@@ -172,6 +220,7 @@ void modes_key(int key, uint32_t now) {
     if (key == KEY_SAVE) {  // a screenshot of whatever is shown, menus and prompts included
         if (!res_save_may_start()) modes_toast("Busy", now);  // it works in the record buffer (res.c)
         else if (!shots_request(modes_name(mode), now)) toast_shots(now);
+        else logs_app_saved(mode == MODE_SCOPE, now);  // and the stopped record beside it
         return;
     }
     switch (mode) {
@@ -181,9 +230,11 @@ void modes_key(int key, uint32_t now) {
     }
 }
 
-// Mode tapped (released before its hold): scope and meter in turn; from the generator, the scope
+// Mode tapped (released before its hold): scope and meter in turn; from the generator, the scope. The meter's F1/F2
+// act at their release too (held, they select current).
 void modes_key_release(int key, unsigned holds, uint32_t now) {
     if (key == KEY_MODE && holds == 0) modes_set(mode == MODE_SCOPE ? MODE_METER : MODE_SCOPE, now);
+    else if (mode == MODE_METER) meter_ui_release(key, holds, now);
 }
 
 void modes_key_hold(int key, uint32_t now) {
@@ -211,6 +262,13 @@ enum app_mode modes_current(void) { return mode; }
 bool modes_run_led(void) { return led_on; }
 
 uint16_t modes_palette_cd(void) { return mode == MODE_SCOPE ? scope_ui_palette_cd() : GFX_PALETTE_CD; }
+
+void modes_send_palette(uint16_t cd) {
+    uint16_t pal[14];
+    memcpy(pal, scheme_palette, sizeof scheme_palette);
+    pal[13] = cd;
+    lcd_palette(pal, 14);
+}
 
 const char *modes_name(enum app_mode m) {
     static const char *const names[] = {"OSC", "DMM", "AG"};

@@ -233,6 +233,53 @@ static void test_jack(void) {
     CHECK(!meterfmt_has_ranges(METER_DIODE) && !meterfmt_has_ranges(METER_CONT) && !meterfmt_has_ranges(METER_DCA) && !meterfmt_has_ranges(METER_FREQ));
 }
 
+// The voltage warning (OpenOSC #327's rule): from the threshold either sign, cleared below 95 % of it; OL in V or mV;
+// a frame without a reading keeps the state; never current or Hz
+static void test_hazard(void) {
+    const unsigned dc = METER_HV_DC, ac = METER_HV_AC;
+    struct meter_decoded d = {.valid = true, .func = METER_DCV, .value = 47.99};
+    CHECK(!meterfmt_hazard(&d, false, dc, ac));
+    d.value = -48.0;
+    CHECK(meterfmt_hazard(&d, false, dc, ac));
+    d.value = 45.7;  // over 95 % of 48 V (45.6): stays on, but does not start
+    CHECK(meterfmt_hazard(&d, true, dc, ac) && !meterfmt_hazard(&d, false, dc, ac));
+    d.value = 45.5;
+    CHECK(!meterfmt_hazard(&d, true, dc, ac));
+    d.value = 59.0;  // a threshold of 60 V
+    CHECK(!meterfmt_hazard(&d, false, 60, ac) && meterfmt_hazard(&d, false, 10, ac));
+    d.func = METER_ACV, d.ac = true, d.value = 29.9;
+    CHECK(!meterfmt_hazard(&d, false, dc, ac));
+    d.value = 30.0;
+    CHECK(meterfmt_hazard(&d, false, dc, ac) && !meterfmt_hazard(&d, false, dc, 31));
+    d.freq = true;  // the frequency shown in AC V: hertz, no voltage
+    CHECK(!meterfmt_hazard(&d, true, dc, ac));
+    d.freq = false, d.func = METER_ACA, d.value = 50.0;
+    CHECK(!meterfmt_hazard(&d, true, dc, ac));
+    d.func = METER_DCV, d.ac = false, d.ol = true, d.value = 0, d.autorange = false;
+    CHECK(meterfmt_hazard(&d, false, dc, ac));  // OL: the voltage unknown, on any range
+    d.func = METER_DCMV;
+    CHECK(meterfmt_hazard(&d, false, dc, ac));
+    d.valid = false;  // a blank frame (a range change): the state kept
+    CHECK(meterfmt_hazard(&d, true, dc, ac) && !meterfmt_hazard(&d, false, dc, ac));
+    // over frames: the hold-on only in the same function and threshold; a raise applies at the next reading
+    struct meterfmt_hv h = {false, METER_FUNC_COUNT + 1, 0};
+    d = (struct meter_decoded){.valid = true, .func = METER_DCV, .value = 50.0};
+    CHECK(meterfmt_hv_update(&h, &d, dc, ac));
+    d.value = 46.0;  // above 95 % of 48 V: stays
+    CHECK(meterfmt_hv_update(&h, &d, dc, ac));
+    CHECK(!meterfmt_hv_update(&h, &d, 50, ac));  // raised to 50 V: 46 V is under it, no hold-on
+    d.value = 49.0;
+    CHECK(meterfmt_hv_update(&h, &d, 48, ac));
+    d.func = METER_ACV, d.ac = true, d.value = 29.0;  // another function at 97 % of 30 V: no hold-on from DC
+    CHECK(!meterfmt_hv_update(&h, &d, dc, ac));
+    d.value = 31.0;
+    CHECK(meterfmt_hv_update(&h, &d, dc, ac));
+    d.valid = false;  // a blank frame keeps it, even with the threshold raised meanwhile
+    CHECK(meterfmt_hv_update(&h, &d, dc, 40));
+    d.valid = true, d.value = 31.0;  // the next reading: the raised threshold
+    CHECK(!meterfmt_hv_update(&h, &d, dc, 40));
+}
+
 static void test_session(void) {
     struct meter_session s;
     meterfmt_session_reset(&s, METER_FUNC_COUNT);
@@ -827,13 +874,24 @@ static void test_trend(void) {
     CHECK(t.n == 3 && t.lo[1] == 0.0f && t.hi[1] == 99.0f);  // 60 s of samples: three 15 s columns closed, a fourth open
 }
 
+// F1/F2 held: current from any other function, volts from current; never a current range from current
+static void test_f_hold(void) {
+    for (int f = 0; f < METER_FUNC_COUNT; f++) {
+        bool cur = meterfmt_is_current((enum meter_func)f);
+        CHECK(meterfmt_f_hold(false, (enum meter_func)f) == (cur ? METER_DCV : METER_DCA));
+        CHECK(meterfmt_f_hold(true, (enum meter_func)f) == (cur ? METER_ACV : METER_ACA));
+    }
+}
+
 int main(void) {
+    test_f_hold();
     test_decode();
     test_tables();
     test_freq();
     test_temp_func();
     test_numbers();
     test_jack();
+    test_hazard();
     test_session();
     test_rangewatch();
     test_autohold();

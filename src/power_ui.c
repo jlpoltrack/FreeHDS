@@ -1,7 +1,7 @@
 #include "power_ui.h"
 
+#include "frame.h"
 #include "gen_ui.h"
-#include "lcd.h"
 #include "meter_ui.h"
 #include "modes.h"
 #include "scope_ui.h"
@@ -11,23 +11,24 @@
 
 static bool shown;
 static uint32_t since, last_flush;
+static const char *box_title;
+static int box_permille;
 
-// The box goes over the frame, so it waits for a frame by DMA still on its way (the last one before power-off) or,
-// for the periodic update, skips this pass
-static bool draw(const char *title, int permille, bool wait) {
-    if (lcd_flush_busy()) {
-        if (!wait) return false;
-        lcd_flush_wait();
-    }
-    ui_progress_box(title, permille, "release to cancel");
-    lcd_flush();
-    return true;
+static void box(void) { ui_progress_box(box_title, box_permille, "release to cancel"); }
+
+// The box goes over the last screen drawn, painted again with it in every band
+static void draw(const char *title, int permille) {
+    box_title = title;
+    box_permille = permille;
+    frame_overlay(box);
+    frame_resend();
 }
 
 bool power_ui_poll(bool held, uint32_t now, uint32_t hold_ms) {
     if (!held) {
         if (shown) {
             shown = false;
+            frame_overlay(NULL);
             enum app_mode m = modes_current();  // only the shown screen: the others redraw on entry
             if (m == MODE_SCOPE) scope_ui_redraw();
             else if (m == MODE_METER) meter_ui_redraw();
@@ -39,13 +40,12 @@ bool power_ui_poll(bool held, uint32_t now, uint32_t hold_ms) {
     uint32_t t = now - since;
     if (t >= hold_ms) return true;
     if (t >= SHOW_AFTER_MS && (!shown || now - last_flush >= 100U)) {
-        if (draw("Hold to power off", (int)(t * 1000U / hold_ms), false)) {
-            shown = true;
-            last_flush = now;
-        }
+        draw("Hold to power off", (int)(t * 1000U / hold_ms));
+        shown = true;
+        last_flush = now;
     }
     return false;
 }
 
-void power_ui_final(const char *title) { draw(title, -1, true); }
+void power_ui_final(const char *title) { draw(title, -1); }
 bool power_ui_shown(void) { return shown; }

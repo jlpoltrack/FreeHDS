@@ -13,3 +13,5 @@ third_party/
 bridge/sdkconfig
 bridge/sdkconfig.old
 bridge/build-*/
+# git history bundles taken before a release squash (as ECK)
+/backups/

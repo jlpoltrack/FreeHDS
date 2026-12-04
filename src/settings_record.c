@@ -4,6 +4,7 @@
 
 #include "decode_scpi.h"
 #include "gen.h"
+#include "genwave.h"
 #include "meterfmt.h"
 #include "modes.h"
 #include "powermgr.h"
@@ -14,7 +15,8 @@
 _Static_assert(offsetof(struct settings, ilv) == SETTINGS_V1_LEN, "ilv follows the 48-byte record");
 _Static_assert(offsetof(struct settings, meas_both) == SETTINGS_V1B_LEN, "meas_both follows the 112-byte record");
 _Static_assert(offsetof(struct settings, trend_span) == SETTINGS_V1C_LEN, "trend_span follows the 120-byte record");
-_Static_assert(sizeof(struct settings) == 128, "struct settings has padding");
+_Static_assert(offsetof(struct settings, hv_off) == SETTINGS_V1D_LEN, "hv_off follows the 128-byte record");
+_Static_assert(sizeof(struct settings) == 136, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
 
 // The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
@@ -50,6 +52,31 @@ void settings_set_refs(struct settings *s, uint16_t v) {  // 0 is written as zer
     s->refs_check = s->refs || s->refs_more ? refs_check(s->refs, s->refs_more) : 0U;
 }
 
+#define MORE_CHECK 0xC3U
+
+uint8_t settings_more(const struct settings *s) {
+    uint8_t v = s->spare_tc[2];
+    return v && s->spare_tc[3] == (uint8_t)(v ^ MORE_CHECK) ? (uint8_t)(v & SETTINGS_M_ALL) : 0U;
+}
+
+void settings_set_more(struct settings *s, uint8_t v) {  // 0 is written as zeros, like the defaults
+    s->spare_tc[2] = v;
+    s->spare_tc[3] = v ? (uint8_t)(v ^ MORE_CHECK) : 0U;
+}
+
+#define ARB_CHECK 0x5CU
+
+uint8_t settings_arb(const struct settings *s) {
+    uint8_t v = s->spare_tc[0];
+    bool ok = v && s->spare_tc[1] == (uint8_t)(v ^ ARB_CHECK) && (v & SETTINGS_ARB_WAVE) < GENWAVE_COUNT;
+    return ok ? v : 0U;
+}
+
+void settings_set_arb(struct settings *s, uint8_t v) {
+    s->spare_tc[0] = v;
+    s->spare_tc[1] = v ? (uint8_t)(v ^ ARB_CHECK) : 0U;
+}
+
 static bool ilv_block_valid(const void *block) { return ilv_valid(block); }
 // The old thermocouple block: Both in its first byte, the rest spare (any content; older builds take any)
 static bool spare_block_valid(const void *block) { return *(const uint8_t *)block <= 1; }
@@ -65,10 +92,21 @@ static bool tail_valid(const void *block) {
            b[offsetof(struct settings, meas_more) - SETTINGS_V1C_LEN] < 1U << (SCOPE_UI_MEAS_ITEMS - SETTINGS_MEAS_CORE);
 }
 
+// The voltage warning: a threshold 0 (default) or 10-250 V, a known colour
+static bool hv_volts_ok(uint8_t v) { return v == 0 || (v >= METER_HV_MIN && v <= METER_HV_MAX); }
+
+static bool hv_valid(const void *block) {
+    const uint8_t *b = block;
+#define HV(f) b[offsetof(struct settings, f) - SETTINGS_V1D_LEN]
+    return HV(hv_off) <= 1 && hv_volts_ok(HV(hv_dc)) && hv_volts_ok(HV(hv_ac)) && HV(hv_colour) < METER_HV_COLOURS;
+#undef HV
+}
+
 const struct slog_block settings_blocks[] = {
     {SETTINGS_V1_LEN, core_valid},
     {SETTINGS_V1B_LEN, ilv_block_valid},
     {SETTINGS_V1C_LEN, spare_block_valid},
-    {sizeof(struct settings), tail_valid},
+    {SETTINGS_V1D_LEN, tail_valid},
+    {sizeof(struct settings), hv_valid},
 };
 const int settings_block_count = (int)(sizeof settings_blocks / sizeof settings_blocks[0]);

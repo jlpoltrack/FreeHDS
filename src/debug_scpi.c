@@ -12,7 +12,6 @@
 #include "gen.h"
 #include "ilv.h"
 #include "keyev.h"
-#include "lcd.h"
 #include "log.h"
 #include "meterfmt.h"
 #include "modes.h"
@@ -23,6 +22,7 @@
 #include "shots.h"
 #include "ui/gfx.h"
 #include "res.h"
+#include "scheme.h"
 
 // Replies are built in the start of the record buffer; the meter's trend may occupy its end (modes.c).
 #define BUF_CAP DEEP_REPLY_CAP
@@ -119,8 +119,7 @@ static uint32_t sc_wait_us, sc_blocks;  // time the read-back waited for A4, log
 
 static void sc_begin(void) {
     sc_wait_us = sc_blocks = 0;
-    lcd_flush_wait();  // the last frame by DMA is in the FPGA before it is read back
-    fpga_write(0xA5, 1);
+    fpga_write(0xA5, 1);  // between frames: frame_send() returns only after a whole frame
 }
 
 // A4 still shows the previous block for a moment: polled at once, the old pixels came back (2026-11-30)
@@ -176,8 +175,8 @@ static int q_screen(const scpi_req_t *req, scpi_out_t *out) {
     int f = req->params[0] ? scpi_param_choice(req->params, formats) : 0;
     if (f < 0) return SCPI_ERR_ILLEGAL_VALUE;
     if (!res_readback_may_start()) return SCPI_ERR_EXEC;  // a save or another read-back owns the record buffer
-    if (f == 0) scrpng_start_bmp(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, modes_palette_cd(), board_millis());
-    else scrpng_start(&debug_screen_hw, (uint8_t *)deep_buffer(), gfx_palette, modes_palette_cd(), board_millis());
+    if (f == 0) scrpng_start_bmp(&debug_screen_hw, (uint8_t *)deep_buffer(), scheme_palette, modes_palette_cd(), board_millis());
+    else scrpng_start(&debug_screen_hw, (uint8_t *)deep_buffer(), scheme_palette, modes_palette_cd(), board_millis());
     uint8_t *p;
     size_t n;
     enum scrpng_r r;

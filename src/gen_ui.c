@@ -3,17 +3,23 @@
 #include <string.h>
 
 #include "battery.h"
+#include "frame.h"
 #include "gen.h"
+#include "genwave.h"
 #include "keys.h"
-#include "lcd.h"
+#include "modes.h"
 #include "log.h"
 #include "powermgr.h"
 #include "sysmenu.h"
+#include "board.h"
+#include "uart_scpi.h"
 #include "ui/gen_screen.h"
 #include "ui/menu.h"
 #include "ui/menu_scope.h"
 #include "ui_time.h"
 #include "usb.h"
+
+_Static_assert((int)UI_GEN_ARB == (int)GEN_ARB && (int)UI_GEN_SHAPES == (int)GEN_ARB + 1, "the screen's shapes are gen.h's");
 
 #define DRAW_MS 33U  // at most 30 frames a second, as the other screens
 #define CHECK_MS 10U
@@ -82,6 +88,7 @@ static void fill(ui_gen_view_t *v) {
     memcpy(v->toast, toast, sizeof toast);
     v->on = gen_is_on();
     v->usb = usb_configured();
+    v->ble = uart_scpi_host_recent(board_millis());
     v->battery = battery_percent();
     v->battery_low = powermgr_battery_low();
     v->battery_charging = battery_charging();
@@ -91,7 +98,9 @@ static void fill(ui_gen_view_t *v) {
     v->offset_mv = (int32_t)gen_offset_mv();
     v->duty = (uint8_t)gen_duty();
     v->symmetry = (uint8_t)gen_symmetry();
+    v->arb = (uint8_t)gen_arb();
     v->levels_fixed = gen_levels_fixed();
+    v->load50 = gen_load_ohm() != 0;
     uint8_t rows[UI_GEN_ROWS_MAX];
     int n = ui_gen_rows(v, rows);
     if (sel >= n) sel = (uint8_t)(n - 1);
@@ -121,13 +130,24 @@ static void output_toggle(uint32_t now) {
 
 void gen_ui_shape(enum gen_shape s) { gen_load(s, gen_is_on()); }  // the output stays as it was, as SOUR:FUNC
 
-static void shape_step(int dir) { gen_ui_shape((enum gen_shape)(((int)gen_shape_now() + dir + 4) % 4)); }
+static void shape_step(int dir) {
+    gen_ui_shape((enum gen_shape)(((int)gen_shape_now() + dir + UI_GEN_SHAPES) % UI_GEN_SHAPES));
+}
+
+static void wave_step(int dir) { gen_set_arb((gen_arb() + dir + GENWAVE_COUNT) % GENWAVE_COUNT); }
+
+static void load_toggle(uint32_t now) {
+    if (!gen_set_load(gen_load_ohm() ? 0 : 50)) return;
+    toast("Load ", gen_load_ohm() ? "50" UI_OHM : "High-Z", now);
+}
 
 static void begin_edit(uint8_t row) {
     if (row >= sizeof nums / sizeof nums[0] || !nums[row].unit) return;
     if (gen_levels_fixed() && (row == UI_GEN_ROW_AMP || row == UI_GEN_ROW_OFFSET)) return;
-    ui_numedit_begin(&edit, gen_ui_value(row), nums[row].min, nums[row].max, nums[row].decimals, nums[row].digits,
-                     nums[row].unit);
+    int32_t lo = nums[row].min, hi = nums[row].max;  // amplitude and offset: their limits at the load
+    if (row == UI_GEN_ROW_AMP) hi = (int32_t)gen_amp_max_mv();
+    if (row == UI_GEN_ROW_OFFSET) hi = (int32_t)gen_offset_max_mv(), lo = -hi;
+    ui_numedit_begin(&edit, gen_ui_value(row), lo, hi, nums[row].decimals, nums[row].digits, nums[row].unit);
     if (nums[row].grid) ui_numedit_grid(&edit);
     editing = true;
 }
@@ -181,11 +201,15 @@ void gen_ui_key(int key, uint32_t now) {
     case KEY_DOWN: sel = (uint8_t)((sel + 1) % n); break;
     case KEY_RIGHT:
         if (row == UI_GEN_ROW_SHAPE) shape_step(1);
+        else if (row == UI_GEN_ROW_WAVE) wave_step(1);
         else if (row == UI_GEN_ROW_OUTPUT) output_toggle(now);
+        else if (row == UI_GEN_ROW_LOAD) load_toggle(now);
         else begin_edit(row);
         break;
     case KEY_LEFT:
         if (row == UI_GEN_ROW_SHAPE) shape_step(-1);
+        else if (row == UI_GEN_ROW_WAVE) wave_step(-1);
+        else if (row == UI_GEN_ROW_LOAD) load_toggle(now);
         break;
     case KEY_F1:
         select_row(UI_GEN_ROW_SHAPE);
@@ -221,11 +245,7 @@ void gen_ui_toast(const char *text, uint32_t now) {
 }
 
 void gen_ui_enter(void) {
-    uint16_t pal[14];
-    memcpy(pal, gfx_palette, sizeof gfx_palette);
-    pal[13] = GFX_PALETTE_CD;
-    lcd_palette(pal, 14);  // the toolkit's colours, as the other screens load them
-    gfx_init(lcd_frame());
+    modes_send_palette(GFX_PALETTE_CD);  // the toolkit's colours, as the other screens load them
     editing = false;
     view.toast[0] = 0;
     fill(&view);  // the rows the first key acts on
@@ -234,19 +254,22 @@ void gen_ui_enter(void) {
 
 void gen_ui_redraw(void) { force = true; }  // after an overlay drawn by someone else (power_ui.c): an edit stays open
 
+static void paint(void) {
+    ui_gen_draw(&view);
+    if (ui_menu_is_open(&menu)) ui_menu_draw(&menu);
+    sysmenu_msg_draw();
+}
+
 bool gen_ui_poll(uint32_t now) {
     if (view.toast[0] && (int32_t)(now - toast_until) >= 0) view.toast[0] = 0;
-    if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS) || lcd_flush_busy()) return false;
+    if (sysmenu_msg_tick()) force = true;  // About's clock
+    if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS)) return false;
     last_check = now;
     fill(&view);
     if (!force && gfx_view_hash(&view, sizeof view) == shown) return false;
     ui_time_begin(UI_TIME_GEN);
-    ui_gen_draw(&view);
-    if (ui_menu_is_open(&menu)) ui_menu_draw(&menu);
-    sysmenu_msg_draw();
+    frame_send(paint);
     ui_time_end(UI_TIME_GEN);
-    lcd_flush_begin();
-    gfx_dirty_clear();
     shown = gfx_view_hash(&view, sizeof view);
     force = false;
     last_draw = now;

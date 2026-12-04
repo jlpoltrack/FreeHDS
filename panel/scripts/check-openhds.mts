@@ -11,7 +11,7 @@ import { scopeData } from '../src/io/scope.ts';
 
 const ANSWERS: Record<string, string> = {
   '*IDN?': 'OpenHDS,HDS25S,0123456789ABCDEF31323334,0.12',
-  'SYST:CAP?': 'MODEL=HDS25S,FW=0.12,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES,CAL=ZERO',
+  'SYST:CAP?': 'MODEL=HDS25S,FW=0.12,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK,CAL=ZERO',
   'SYST:MODE?': 'SCOP', 'SYST:REM?': '0', 'SYST:PAR?': '0', 'SYST:ERR?': '0,"No error"', '*OPC?': '1',
   'ACQ:SRAT?': '1.25e8', 'ACQ:MDEP?': '8000', 'ACQ:ROLL?': '0', 'TIM:SCAL?': '1e-7', 'TIM:OFFS?': '0',
   'TRIG:STAT?': 'TD', 'TRIG:SWE?': 'AUTO', 'TRIG:POS?': '50', 'TRIG:EDGE:SOUR?': 'CHAN1', 'TRIG:EDGE:SLOP?': 'POS',
@@ -50,6 +50,7 @@ const dev = fakePort((c) => {
   if (c === 'MMEM:DATA? "SCREENSHOTS/SHOT0007.PNG"') return Uint8Array.from([...enc.encode('#14'), 0x89, 0x50, 0x4e, 0x47, 10]);
   if (c.startsWith('SYST:MODE ')) { screen = c.slice(10, 14); return null; }
   if (c in ANSWERS) return ANSWERS[c];
+  if (c.startsWith('SYST:CLOC:SYNC? ')) return c.slice(16);
   if (!c.includes('?') && SETS.test(c)) return null;
   refused.push(c);
   return c.includes('?') ? 'NAN' : null;
@@ -61,6 +62,9 @@ await io.connect('usb');
 const s = useDev.getState;
 assert.equal(s().link, 'connected', `connected (${s().error})`);
 assert.equal(s().model, 'HDS25S');
+const sync = dev.written.find((c) => c.startsWith('SYST:CLOC:SYNC? '))?.slice(16).split(',').map(Number) ?? [];
+assert.ok(sync.length === 3 && sync[0] === sync[2] && Math.abs(sync[0] - Date.now() / 1000) < 5 &&
+  sync[1] === -new Date().getTimezoneOffset(), 'the clock set at connect (SYST:CAP? lists CLOCK)');
 assert.ok(s().par, 'one session for scope and meter');
 assert.ok(fwHas(s().idn?.fw, 'desktop') && !fwHas(s().idn?.fw, 'qualTrig') && fwHas(s().idn?.fw, 'files'), 'features from SYST:CAP?');
 assert.deepEqual([TIMEBASES[0], TIMEBASES.at(-1), TIMEBASES.length, MEM_DEPTHS], [5e-9, 10, 29, [8000]], 'board tables');

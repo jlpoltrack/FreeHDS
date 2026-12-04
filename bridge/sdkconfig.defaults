@@ -18,6 +18,11 @@ CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
 CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
 CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=247
 
+# The clock in deep sleep (the scope's time while it is off): the 17.5 MHz RC / 256 instead of the 136 kHz RC, which ran
+# 1.55 % fast overnight (2026-12-04); ESP-IDF: steadier, about 5 uA more in deep sleep (owner: acceptable). main.c learns
+# what error remains (clockrate.h).
+CONFIG_RTC_CLK_SRC_INT_8MD256=y
+
 # Super Mini: 4 MB flash, two app slots for BLE updates; a new image must confirm itself or the bootloader
 # returns to the previous one (docs/ota-plan.md).
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y

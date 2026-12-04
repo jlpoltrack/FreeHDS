@@ -14,6 +14,8 @@
 #define DOUBLE_EVERY 4U    // auto-repeats per doubling of the step
 
 static enum sk_focus focus = SK_TRIG, before = SK_TRIG;  // before: the mode the arrows return to from Analyze
+static uint32_t scale_at[4];  // scale_due(): the last step per arrow
+static uint8_t scale_seen;    // bit per arrow: scale_at[] holds its last step
 static uint8_t sel = 1;
 static struct sk_cursors cur = {false, 0, {100, 200}, {50, -50}};
 static struct {  // what the last F1-F4 tap changed, so that a hold can take it back
@@ -42,6 +44,7 @@ static bool ch2_on(void) {
 
 void sk_init(void) {
     focus = before = SK_TRIG;
+    scale_seen = 0;
     sel = 1;
     undo.key = 0;
     cur = (struct sk_cursors){false, 0, {100, 200}, {50, -50}};
@@ -70,8 +73,10 @@ void sk_cursors_set(bool on) {
     if (on && focus != SK_ANALYZE) {
         before = focus;
         focus = SK_ANALYZE;
+        scale_seen = 0;
     } else if (!on && focus == SK_ANALYZE) {
         focus = before;
+        scale_seen = 0;
     }
 }
 
@@ -160,6 +165,18 @@ static void level_key(int key, unsigned rep, char *t, size_t n) {
     cat(t, n, "Trigger level ", ui_fmt_si_short(buf, (float)tr.level_uv / 1e6f, "V"), 0);
 }
 
+// Held arrows on Scale step once per 500 ms each (OpenOSC #280): a press always steps, the first repeat after a card
+// switch passes at once (every change of focus clears scale_seen), a late repeat gives one step
+#define SCALE_REPEAT_MS 500U
+
+static bool scale_due(int key, unsigned rep, uint32_t now) {
+    int i = key == KEY_UP ? 0 : key == KEY_DOWN ? 1 : key == KEY_LEFT ? 2 : 3;
+    if (rep && (scale_seen & 1U << i) && now - scale_at[i] < SCALE_REPEAT_MS) return false;
+    scale_at[i] = now;
+    scale_seen |= (uint8_t)(1U << i);
+    return true;
+}
+
 static void scale_key(int key, char *t, size_t n) {
     struct scope_channel c;
     scope_channel(sel, &c);
@@ -215,6 +232,7 @@ static void soft(enum sk_focus f, int key, char *t, size_t n) {
     undo.key = 0;
     if (focus != f) {
         focus = f;
+        scale_seen = 0;
         announce(t, n);
     } else if (f == SK_TRIG) {
         struct scope_trigger tr;
@@ -242,6 +260,7 @@ static void analyze(char *t, size_t n) {
     if (focus != SK_ANALYZE) {
         before = focus;
         focus = SK_ANALYZE;
+        scale_seen = 0;
     } else {
         cur.line = (uint8_t)((cur.line + 1) % 6);
     }
@@ -249,7 +268,6 @@ static void analyze(char *t, size_t n) {
 }
 
 bool sk_key(int key, unsigned rep, uint32_t now, char *t, size_t n) {
-    (void)now;
     t[0] = 0;
     sync();
     switch (key) {
@@ -266,7 +284,9 @@ bool sk_key(int key, unsigned rep, uint32_t now, char *t, size_t n) {
     undo.key = 0;
     bool vert = key == KEY_UP || key == KEY_DOWN;
     switch (focus) {
-    case SK_SCALE: scale_key(key, t, n); break;
+    case SK_SCALE:
+        if (scale_due(key, rep, now)) scale_key(key, t, n);
+        break;
     case SK_POS:
         if (vert) vpos_key(key, rep, t, n);
         else hpos_key(key, rep, "H pos", t, n);
@@ -360,6 +380,7 @@ bool sk_hold(int key, uint32_t now, char *t, size_t n) {
         if (!cur.on) return false;  // the tap opened the menu
         if (tapped) {
             focus = (enum sk_focus)undo.focus;
+            scale_seen = 0;
             cur.line = undo.line;
         }
         return true;

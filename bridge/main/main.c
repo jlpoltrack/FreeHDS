@@ -3,7 +3,9 @@
 // The scope's output goes UART driver ring -> a large FIFO (allocated after BLE starts) -> notifications; the FIFO's level drives
 // XON/XOFF toward the scope (flow.h), so a screenshot that the radio carries slower than the line fills is held, not lost.
 // Counters in RTC memory (diag.c) are read over BLE with the OTA control command STATS.
+// The clock runs on in deep sleep: it carries the scope's date and time while the scope is off (clocksync.h).
 #include <string.h>
+#include <sys/time.h>
 
 #include "driver/gpio.h"
 #include "driver/uart.h"
@@ -15,15 +17,19 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "host/ble_hs.h"
 #include "host/util/util.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
+#include "nvs.h"
 #include "nvs_flash.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
+#include "clockrate.h"
+#include "clocksync.h"
 #include "diag.h"
 #include "fifo.h"
 #include "flow.h"
@@ -49,6 +55,10 @@
 #define FLOW_CHECK_MS 10          // flow-control check interval while paused or repeating XON
 #define OFF_MS 1000            // scope TX low this long = scope off (short: GPIO3 feeds the dead scope till then)
 #define CHECK_MS 250
+#define SYNC_BOOT_MS 2000        // the scope's start (stage 0, loader, main image) before the first clock sync
+#define SYNC_AFTER_MS 2000       // after a BLE host leaves (a time it set reaches us)
+#define SYNC_EVERY_MS (10 * 60 * 1000)  // and now and then with none connected (a time set over USB)
+#define SYNC_WAIT_MS 1000        // for the scope's reply: three tries, 20 at the start (the scope's boot outlasted 6 s)
 
 static const char *TAG = "bridge";
 
@@ -73,6 +83,26 @@ static TaskHandle_t notify_handle;
 static esp_timer_handle_t link_timer;
 static int link_stage;
 static uint8_t *fifo_floor;  // FIFO_MIN bytes taken before BLE starts, while the heap is whole; freed if a larger block fits
+
+// The clock: its offset east of UTC and the UTC a host set it at (0: no time), kept in deep sleep
+static RTC_DATA_ATTR struct {
+  int32_t tz_min;
+  uint32_t stamp;
+} clk;
+// The deep-sleep rate (clockrate.h) and the time by our clock when deep sleep began (0: none); the rate also in NVS,
+// which outlives a reset or an update, one key per slow clock source
+static RTC_DATA_ATTR struct clockrate rate;
+static RTC_DATA_ATTR int64_t sleep_at_us;
+#define RATE_NS "clock"
+#ifdef CONFIG_RTC_CLK_SRC_INT_8MD256
+#define RATE_KEY "ppm_8md256"
+#else
+#define RATE_KEY "ppm_rc"
+#endif
+static volatile bool sync_capture;  // the scope's next line is the sync's reply: uart_task keeps it from the FIFO
+static struct clocksync_rx sync_rx;
+static SemaphoreHandle_t sync_done;
+static TaskHandle_t clock_handle;
 
 // --- awake lock: held from a command until its reply has gone quiet ---------------------------------------
 
@@ -220,6 +250,7 @@ static int gap_event(struct ble_gap_event *e, void *arg) {
       dg.c.last_conn_s = (uint32_t)((esp_timer_get_time() - conn_start_us) / 1000000);
       ESP_LOGI(TAG, "disconnected (%d)", e->disconnect.reason);
       ota_on_disconnect();
+      if (clock_handle) xTaskNotifyGive(clock_handle);  // the host may have set the time
       advertise();
       break;
     case BLE_GAP_EVENT_ADV_COMPLETE:
@@ -371,6 +402,16 @@ static void uart_task(void *arg) {
           DIAG_MAX(ring_peak, avail);
           int n = uart_read_bytes(UART_PORT, buf, avail < sizeof buf ? avail : sizeof buf, 0);
           if (n <= 0) break;
+          if (sync_capture) {  // the clock sync's reply: never forwarded
+            size_t used;
+            if (clocksync_rx(&sync_rx, buf, (size_t)n, &used)) {
+              sync_capture = false;
+              xSemaphoreGive(sync_done);
+            }
+            memmove(buf, buf + used, (size_t)n - used);
+            n -= (int)used;
+            if (n == 0) continue;
+          }
           DIAG_INC(rx_events);
           DIAG_ADD(rx_bytes, n);
           awake_for(buf[n - 1] == '\n' ? REPLY_QUIET_MS : REPLY_MIDLINE_MS);  // more of the reply may follow
@@ -480,6 +521,95 @@ static bool scope_self_test(void) {
   return ok;
 }
 
+// --- clock -------------------------------------------------------------------------------------------------
+
+static int64_t now_us(void) {
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  return (int64_t)tv.tv_sec * 1000000 + tv.tv_usec;
+}
+
+static void rate_load(void) {
+  nvs_handle_t h;
+  int32_t ppm;
+  if (nvs_open(RATE_NS, NVS_READONLY, &h) != ESP_OK) return;
+  if (nvs_get_i32(h, RATE_KEY, &ppm) == ESP_OK && ppm <= CLOCKRATE_MAX_PPM && ppm >= -CLOCKRATE_MAX_PPM) rate.ppm = ppm;
+  nvs_close(h);
+}
+
+// A host set the time to UTC (0: we had none to compare): learn the rate from our error, keep it in NVS
+static void rate_learn(uint32_t utc) {
+  int64_t error_s = now_us() / 1000000 - (int64_t)utc;
+  uint32_t slept = rate.slept_s;
+  if (!utc) {
+    rate.slept_s = 0;
+    return;
+  }
+  if (!clockrate_learn(&rate, error_s)) return;
+  ESP_LOGI(TAG, "clock: %lld s off after %lu s of deep sleep: rate now %ld ppm", (long long)error_s, (unsigned long)slept,
+           (long)rate.ppm);
+  nvs_handle_t h;
+  if (nvs_open(RATE_NS, NVS_READWRITE, &h) != ESP_OK) return;
+  if (nvs_set_i32(h, RATE_KEY, rate.ppm) == ESP_OK) nvs_commit(h);
+  nvs_close(h);
+}
+
+// Back from deep sleep: the learned rate taken off the time slept (clockrate.h), before the scope asks for the time
+static void clock_wake(void) {
+  int64_t at = sleep_at_us;
+  sleep_at_us = 0;
+  if (!at || !clk.stamp) return;
+  int64_t now = now_us(), raw = now - at;
+  if (raw <= 0) return;
+  rate.slept_s += (uint32_t)(raw / 1000000);
+  now -= clockrate_fix_us(&rate, raw);
+  struct timeval set = {.tv_sec = (time_t)(now / 1000000), .tv_usec = (suseconds_t)(now % 1000000)};
+  settimeofday(&set, NULL);
+  ESP_LOGI(TAG, "clock: %lld s of deep sleep, %lld ms taken off (%ld ppm)", (long long)(raw / 1000000),
+           (long long)(clockrate_fix_us(&rate, raw) / 1000), (long)rate.ppm);
+}
+
+// One sync with the scope while no host is connected: our time out, the newer of the two back (clocksync.h)
+static void clock_sync(int tries) {
+  char cmd[64];
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  int len = clocksync_cmd(cmd, sizeof cmd, (uint32_t)tv.tv_sec, (int)clk.tz_min, clk.stamp);
+  for (int attempt = 0; attempt < tries; attempt++) {
+    if (conn != BLE_HS_CONN_HANDLE_NONE || !gpio_get_level(PIN_RX)) return;  // a host's turn, or the scope is off
+    xSemaphoreTake(sync_done, 0);
+    sync_rx.len = 0;
+    sync_capture = true;
+    awake_for(SYNC_WAIT_MS + 100);  // no UART in light sleep
+    uart_write_bytes(UART_PORT, cmd, (size_t)len);
+    bool got = xSemaphoreTake(sync_done, pdMS_TO_TICKS(SYNC_WAIT_MS)) == pdTRUE;
+    sync_capture = false;
+    uint32_t utc, stamp;
+    int tz;
+    if (got && clocksync_take(sync_rx.line, clk.stamp, &utc, &tz, &stamp)) {
+      if (stamp > clk.stamp) rate_learn(clk.stamp ? utc : 0);  // a host's new time: our error over the last sleeps
+      struct timeval set = {.tv_sec = (time_t)utc, .tv_usec = 0};
+      settimeofday(&set, NULL);
+      clk.tz_min = tz;
+      clk.stamp = stamp;
+      ESP_LOGI(TAG, "clock from the scope: %lu, offset %d min, set at %lu", (unsigned long)utc, tz, (unsigned long)stamp);
+      return;
+    }
+    if (got && sync_rx.line[0] >= '0' && sync_rx.line[0] <= '9') return;  // no time on either side
+    // else no reply, or another (the loader's "error"): again
+    vTaskDelay(pdMS_TO_TICKS(500));
+  }
+}
+
+static void clock_task(void *arg) {
+  vTaskDelay(pdMS_TO_TICKS(SYNC_BOOT_MS));
+  clock_sync(20);  // until the scope's main image answers (about 30 s at most)
+  for (;;) {
+    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(SYNC_EVERY_MS))) vTaskDelay(pdMS_TO_TICKS(SYNC_AFTER_MS));
+    clock_sync(3);
+  }
+}
+
 // --- power ------------------------------------------------------------------------------------------------
 
 static int rx_with_pull(gpio_pull_mode_t pull) {
@@ -516,6 +646,7 @@ static void sleep_until_scope_on(void) {
   // Auto light sleep leaves a timer wake armed: deep sleep ended at once, in a loop (2026-11-23). Clear first.
   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
   esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown(1ULL << PIN_RX, ESP_GPIO_WAKEUP_GPIO_HIGH);
+  sleep_at_us = clk.stamp ? now_us() : 0;  // clock_wake() corrects this sleep
   esp_deep_sleep_start();
 }
 
@@ -549,6 +680,8 @@ void app_main(void) {
     nvs_flash_erase();
     nvs_flash_init();
   }
+  rate_load();
+  clock_wake();
 
   gpio_config_t led = {.pin_bit_mask = 1ULL << PIN_LED, .mode = GPIO_MODE_OUTPUT};
   gpio_config(&led);
@@ -573,6 +706,8 @@ void app_main(void) {
   fifo_setup();  // after BLE took its memory
   xTaskCreate(notify_task, "notify", 4096, NULL, 11, &notify_handle);
   xTaskCreate(uart_task, "uart", 4096, NULL, 12, NULL);
+  sync_done = xSemaphoreCreateBinary();
+  xTaskCreate(clock_task, "clock", 3072, NULL, 5, &clock_handle);
 
   uint32_t low_ms = 0, seen_rx = 0;
   for (;;) {

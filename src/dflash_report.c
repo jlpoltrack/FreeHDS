@@ -28,19 +28,32 @@ static void num(struct rep *r, uint32_t v, uint32_t base, unsigned min) {
     str(r, s);
 }
 
-// "v<version>:<length>:<CRC-32 of the payload>" of the newest valid record, or "none"
-static void record(struct rep *r, const struct slog_flash *f, uint8_t *buf) {
+// "v<version>:<length>:<CRC-32 of the payload>" of the newest valid record, or "none": read into BUF before any text
+struct rec_sum {
+    bool any;
     uint16_t ver, len;
-    if (!slog_read_newest(f, &ver, buf, SLOG_MAX, &len)) {
+    uint32_t crc;
+};
+
+static struct rec_sum record_sum(const struct slog_flash *f, uint8_t *buf) {
+    struct rec_sum q = {false, 0, 0, 0};
+    if (!slog_read_newest(f, &q.ver, buf, SLOG_MAX, &q.len)) return q;
+    q.any = true;
+    q.crc = crc32(0, buf, q.len < SLOG_MAX ? q.len : SLOG_MAX);
+    return q;
+}
+
+static void record(struct rep *r, const struct rec_sum *q) {
+    if (!q->any) {
         str(r, "none");
         return;
     }
     str(r, "v");
-    num(r, ver, 10, 1);
+    num(r, q->ver, 10, 1);
     str(r, ":");
-    num(r, len, 10, 1);
+    num(r, q->len, 10, 1);
     str(r, ":");
-    num(r, crc32(0, buf, len < SLOG_MAX ? len : SLOG_MAX), 16, 8);
+    num(r, q->crc, 16, 8);
 }
 
 static void pair(struct rep *r, uint32_t a, uint32_t b) {
@@ -51,10 +64,11 @@ static void pair(struct rep *r, uint32_t a, uint32_t b) {
 
 size_t dflash_report(char *buf, size_t cap, const char *store, uint32_t sck_hz) {
     if (cap < REPORT_MIN) return 0;
-    uint8_t *scratch = (uint8_t *)buf + cap - SLOG_MAX;  // a record is read there: no buffer on the stack
-    struct rep r = {buf, 0, cap - SLOG_MAX};
     df_status();  // allowed while an erase runs
     const struct df_info *i = df_info();
+    struct rec_sum q = {false, 0, 0, 0};  // the record is read into BUF first (no buffer on the stack), the text after
+    if (i->state == DF_READY) q = record_sum(df_ring(), (uint8_t *)buf);
+    struct rep r = {buf, 0, cap};
     str(&r, "jedec=");
     for (int k = 0; k < 3; k++) num(&r, i->jedec[k], 16, 2);
     str(&r, ",state=");
@@ -80,8 +94,7 @@ size_t dflash_report(char *buf, size_t cap, const char *store, uint32_t sck_hz) 
     str(&r, ",refused=");
     num(&r, i->refused, 10, 1);
     str(&r, ",ring=");
-    if (i->state == DF_READY) record(&r, df_ring(), scratch);
-    else str(&r, "none");
+    record(&r, &q);
     r.p[r.n] = 0;
     return r.n;
 }

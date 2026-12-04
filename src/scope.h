@@ -23,6 +23,7 @@ struct scope_info {
     int16_t max, min;       // regs 0x62, 0x63: CH1 maximum and minimum, counts
     uint32_t polls, trig_polls, forces;  // forces: scope_force_trigger calls
     uint32_t stops;  // captures that ended (Stop, a finished Single): a new stopped record each
+    uint32_t singles;  // Single captures that finished by themselves (the FPGA stopped on a trigger)
     bool running;
     uint8_t timebase, range;  // index into scope.c's timebase list; CH1 range, 0 = 10 mV ... 9 = 10 V
     uint32_t fallbacks;

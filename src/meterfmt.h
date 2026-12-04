@@ -43,6 +43,28 @@ uint8_t meterfmt_func_sub(enum meter_func f);
 const char *meterfmt_func_name(enum meter_func f);
 enum meter_base meterfmt_func_base(enum meter_func f);
 bool meterfmt_is_current(enum meter_func f);
+// The voltage warning (the screen's high-voltage mark; OpenOSC #327's rule): a live V reading whose magnitude reaches
+// the threshold, or OL in V or mV (the voltage unknown); it clears below 95 % of it. A frame without a reading (a range
+// change, or one U15 flags) keeps WAS; another function, AC Hz included, clears it. OpenOSC also warns while the meter
+// chip holds or is relative: ours never asks U15 for either (HOLD and REL are the MCU's). Defaults 30 V AC RMS (handheld meters' convention,
+// IEC 61010's 33 V) and 48 V DC (owner, 2026-12-04; OpenOSC 60); thresholds 10-250 V as OpenOSC's.
+#define METER_HV_AC 30U
+#define METER_HV_DC 48U
+#define METER_HV_MIN 10U
+#define METER_HV_MAX 250U
+#define METER_HV_COLOURS 8U  // the reading's colour while warning: red (the default), six more, white (ui_warn_colours)
+bool meterfmt_hazard(const struct meter_decoded *d, bool was, unsigned dc_v, unsigned ac_v);
+// The warning over successive frames (OpenOSC's VoltageWarningState): the 95 % hold-on only in the same function and
+// while the threshold stays or is lowered; after a raise the new one applies at the next reading. Zero it to start.
+struct meterfmt_hv {
+    bool on;
+    uint8_t func;      // enum meter_func of the last frame, METER_FUNC_COUNT + 1 before any
+    uint16_t volts;    // the threshold in force
+};
+bool meterfmt_hv_update(struct meterfmt_hv *h, const struct meter_decoded *d, unsigned dc_v, unsigned ac_v);
+// F1 (AC false) or F2 (AC true) held 1 s while TARGET is selected: current (DC A, AC A) from any other function, volts
+// (DC V, AC V) from current. Only a hold reaches current (AGENTS.md); taps never do.
+enum meter_func meterfmt_f_hold(bool ac, enum meter_func target);
 bool meterfmt_has_ranges(enum meter_func f);  // a range to choose: AUTO/MANUAL and RANG mean something (not diode, beep, A)
 // The jack a current function reads through, for the screen: "A jack" (A) or "mA jack" (mA); NULL for the others,
 // which use the V and COM jacks (OpenOSC's jack hint, #41). The words are not checked against the case's marking.

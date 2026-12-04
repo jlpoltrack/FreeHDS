@@ -112,11 +112,18 @@ int decode_capture(void) {
     dec_reset(&res);
     st.proto = cfg.proto;
     st.rate_hz = w.rate_hz;
+    st.trig_known = !w.roll;
+    st.trig = st.trig_known ? (int32_t)(w.trig < 0 ? w.trig - 0.5 : w.trig + 0.5) : 0;
     st.baud = 0;
     st.captures++;
     st.state = cfg.proto == DECODE_OFF ? DECODE_NONE : cfg.proto == DECODE_UART ? run_uart() : run_pair();
     fresh = cfg.proto != DECODE_OFF && st.state != DECODE_TIMEOUT;
     return st.state == DECODE_OK ? res.n : -1;
+}
+
+unsigned decode_items(const struct dec_item **items) {
+    *items = res.item;
+    return st.state == DECODE_OK && st.proto == cfg.proto ? res.n : 0;
 }
 
 unsigned decode_labels(struct dec_label *out, unsigned max) {
@@ -152,6 +159,12 @@ static void format_item(scpi_out_t *o, const struct dec_item *it, enum decode_pr
         if (it->flags & DEC_F_FRAMING) scpi_out_bytes(o, "!", 1);
         if (it->flags & DEC_F_PARITY) scpi_out_bytes(o, "?", 1);
     }
+}
+
+void decode_item_text(char *out, size_t cap, const struct dec_item *it, enum decode_proto p) {
+    scpi_out_t o = {.buf = out, .cap = cap - 1};
+    format_item(&o, it, p);
+    out[o.overflow ? 0 : o.len] = 0;
 }
 
 static const char *const proto_names[] = {"OFF", "UART", "I2C", "SPI", NULL};

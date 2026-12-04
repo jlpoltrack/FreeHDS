@@ -11,19 +11,22 @@ enum {
     UI_CH2_ON = 0x20, UI_CH2_VDIV, UI_CH2_COUPLING, UI_CH2_PROBE, UI_CH2_POS, UI_CH2_BWLIMIT,
     UI_TB_SCALE = 0x30, UI_TB_POS, UI_TB_MODE,
     UI_TRIG_SOURCE = 0x40, UI_TRIG_EDGE, UI_TRIG_LEVEL, UI_TRIG_SWEEP, UI_TRIG_COUPLING, UI_TRIG_NOISE, UI_TRIG_FORCE,
+    UI_TRIG_SAVE,
     UI_ACQ_MODE = 0x50,  // Averages and Persistence removed (owner, 2026-12-01: no RAM or layer for them)
     UI_MEAS_SOURCE = 0x60, UI_MEAS_SPAN, UI_MEAS_COUNTER, UI_MEAS_FREQ, UI_MEAS_PERIOD, UI_MEAS_PKPK,
-    UI_MEAS_MAX, UI_MEAS_MIN, UI_MEAS_MEAN, UI_MEAS_RMS, UI_MEAS_RISE, UI_MEAS_FALL, UI_MEAS_DUTY,
+    UI_MEAS_MAX, UI_MEAS_MIN, UI_MEAS_MEAN, UI_MEAS_RMS, UI_MEAS_RISE, UI_MEAS_FALL, UI_MEAS_DUTY, UI_MEAS_AMP,
     UI_DISP_GRID = 0x71, UI_DISP_READOUTS, UI_DISP_CURSORS,
     UI_SYS_BRIGHTNESS = 0x80, UI_SYS_DIM, UI_SYS_AUTOOFF, UI_SYS_BEEP, UI_SYS_DEFAULTS,
-    UI_SYS_ABOUT, UI_SYS_SELFCAL, UI_SYS_TRIMS, UI_SYS_TRIMRESET, UI_SYS_WAKE,
-    UI_GEN_OUTPUT = 0x90, UI_GEN_SHAPE, UI_GEN_FREQ, UI_GEN_AMP, UI_GEN_OFFSET,
-    UI_DEC_PROTO = 0xA0, UI_DEC_SOURCE, UI_DEC_BAUD,
+    UI_SYS_ABOUT, UI_SYS_SELFCAL, UI_SYS_TRIMS, UI_SYS_TRIMRESET, UI_SYS_WAKE, UI_SYS_SCHEME,
+    UI_GEN_OUTPUT = 0x90, UI_GEN_SHAPE, UI_GEN_FREQ, UI_GEN_AMP, UI_GEN_OFFSET, UI_GEN_LOAD, UI_GEN_WAVE,
+    UI_DEC_PROTO = 0xA0, UI_DEC_SOURCE, UI_DEC_BAUD, UI_DEC_VIEW,
     UI_AN_AUTOSET = 0xB0, UI_AN_HOME, UI_AN_LEVEL50,
-    UI_METER_SPAN = 0xC0, UI_METER_TREND, UI_METER_AUTOHOLD, UI_METER_DEBUG,
+    UI_METER_SPAN = 0xC0, UI_METER_TREND, UI_METER_AUTOHOLD, UI_METER_DEBUG, UI_METER_LOG, UI_METER_LOGINT,
+    UI_METER_HV, UI_METER_HV_DC, UI_METER_HV_AC, UI_METER_HV_COLOUR,
     UI_REF_SOURCE = 0xD0, UI_REF_SLOT, UI_REF_SAVE, UI_REF_CLEAR, UI_REF_SHOW1,  // R2-R4: UI_REF_SHOW1 + 1..3
 };
 
+extern const char *const ui_log_intervals[];  // Meter > Log interval: mlog.h's order
 extern const char *const ui_decode_names[];  // Off, UART, I2C, SPI (decode_scpi.h's order)
 #define UI_BAUD_N 12
 extern const long ui_baud_rates[UI_BAUD_N];  // row i of the Baud choice: 0 = Auto, then 1200 ... 921600
@@ -36,8 +39,11 @@ extern const char *const ui_coupling_names[];  // DC, AC (the trigger)
 extern const char *const ui_input_names[];     // DC, AC, GND (a channel's input)
 extern const char *const ui_probe_names[];     // 1X, 10X, 100X, 1000X
 extern const char *const ui_sweep_names[];     // Auto, Normal, Single
-extern const char *const ui_shape_names[];     // Sine, Square, Ramp, Pulse
+extern const char *const ui_warn_colours[];    // the meter's reading while warning: Default (unchanged), then seven colours
+extern const uint8_t ui_warn_colour_ids[];     // their gfx colours (Default: 0, the reading's own)
+extern const char *const ui_shape_names[];     // Sine, Square, Ramp, Pulse, Arb (a library shape)
 extern const char *const ui_span_names[];      // Screen, Record (Measure > Span)
+extern const char *const ui_scheme_names[];    // Standard, High contrast (System > Colours)
 
 // Root: channels, trigger, timebase, acquire, measure, decode, display, reference, generator, system; the others open directly
 extern const ui_page_t ui_settings_menu;

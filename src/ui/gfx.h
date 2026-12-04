@@ -32,7 +32,12 @@ enum {
     UI_PINK = 15,   // CC: cursors
 };
 
-// RGB565 for regs C0-CC (pixel values 3-15), written by the application (lcd_palette)
+// RGB565 for regs C0-CC (pixel values 3-15), written by the application (lcd_palette). The standard scheme, chosen for
+// the UI (docs/internals.md "UI toolkit"); C2, C3 and C7 are stock's, as the FPGA layer uses them. The main image
+// sends scheme.h's live copy instead (Settings > System > Colours); the loader and the previews use this one.
+#define GFX_PALETTE_STANDARD                                                     \
+    {0x0884, 0x1927, 0xFF20, 0x6E3E, 0x228F, 0xE75E, 0x8CD6,                     \
+     0x4A69, 0xFC87, 0x4EF0, 0xEA28, 0xA45F, 0xF396}
 extern const uint16_t gfx_palette[13];
 // Reg CD: no pixel value reaches it, but the FPGA draws the grid's dots in it (stock's value)
 #define GFX_PALETTE_CD 0x9CD3U
@@ -56,16 +61,20 @@ typedef struct {
 } gfx_rect_t;
 
 void gfx_init(uint8_t *frame);  // frame of GFX_FRAME_BYTES; clip reset, all rows dirty
-uint8_t *gfx_frame(void);
+// Draw into a band instead: BUF holds screen rows Y0 .. Y0 + ROWS - 1 (ROWS * GFX_W / 2 bytes). Coordinates stay the
+// screen's; the clip is reset to the band and every later clip is cut to it. A whole frame is one band of GFX_H rows.
+void gfx_band(uint8_t *buf, int y0, int rows);
+uint8_t *gfx_frame(void);  // the buffer drawn into (the band's, after gfx_band)
 
-void gfx_clip(int x, int y, int w, int h);  // intersected with the screen
+void gfx_clip(int x, int y, int w, int h);  // intersected with the screen (the band)
 void gfx_clip_reset(void);
 gfx_rect_t gfx_clip_get(void);
 void gfx_clip_set(gfx_rect_t r);            // restore one from gfx_clip_get()
+bool gfx_rows_visible(int y, int h);         // whether rows y .. y+h-1 meet the clip: a paint may skip them (bands)
 
-void gfx_clear(uint8_t c);
+void gfx_clear(uint8_t c);  // the band
 void gfx_pixel(int x, int y, uint8_t c);
-uint8_t gfx_get(int x, int y);  // 0 outside the screen
+uint8_t gfx_get(int x, int y);  // 0 outside the screen (the band)
 void gfx_hline(int x, int y, int w, uint8_t c);
 void gfx_vline(int x, int y, int h, uint8_t c);
 void gfx_line(int x0, int y0, int x1, int y1, uint8_t c);
@@ -86,7 +95,7 @@ enum { GFX_LEFT, GFX_CENTRE, GFX_RIGHT };
 // Text aligned in the box x..x+w, centred vertically in h; clipped to the box
 int gfx_text_box(int x, int y, int w, int h, const char *s, const gfx_font_t *f, uint8_t c, int align);
 
-// Dirty rows since the last gfx_dirty_clear(): lets lcd_flush() send only changed rows
+// Dirty rows (screen rows) since the last gfx_dirty_clear(); every frame is still sent whole
 bool gfx_row_dirty(int y);
 bool gfx_dirty_span(int *first, int *last);  // false if nothing changed
 void gfx_dirty_clear(void);

@@ -91,24 +91,24 @@ SCOPE = dict(
 
 METER = dict(
     title="Meter screen",
-    notes=["Tap acts on press (Mode at its release). Trig / Δ and Mode have a hold here. Current needs HOR twice within 3 s "
-           "(an orange band asks for the second press) and is never selected by anything else."],
+    notes=["Tap acts on press (Mode, F1 and F2 at their release). Current is only selected by holding F1 or F2 for 1 s, "
+           "never by anything else; F3, F4 or F1/F2 held again leave it."],
     keys={
-        "f1": (["DC V, then mV; again: DC V", "current: DC A / DC mA"], []),
-        "f2": (["AC V, then mV, then Hz; again: AC V", "current: AC A / AC mA"], []),
+        "f1": (["DC V, then mV; again: DC V", "current: DC A / DC mA"], ["current DC A; in it: DC V"]),
+        "f2": (["AC V, then mV, then Hz; again: AC V", "current: AC A / AC mA"], ["current AC A; in it: AC V"]),
         "f3": (["Ω, then continuity, then diode (leaves current)"], []),
         "f4": (["capacitance (leaves current)"], []),
         "mode": (["scope"], ["generator"]),
-        "ch12": (["trend graph on / off"], []),
-        "hor": (["twice: current (A jack, DC)", "in current: leave it"], []),
         "back": (["clear Min, Max, Avg and the trend"], []),
         "system": (["Settings: Meter, System"], []),
-        "up": (["trend span longer (10 s, 1 min, 10 min, 1 h)"], []),
-        "down": (["trend span shorter"], []),
+        "up": (["hide the trend (big view)"], []),
+        "down": (["show the trend"], []),
+        "left": (["trend span shorter"], []),
+        "right": (["trend span longer (10 s, 1 min, 10 min, 1 h)"], []),
         "measure": (["range step (manual)"], []),
         "auto": (["autorange"], []),
         "power": ([], ["off (1 s)"]),
-        "trig": (["relative on / off"], ["auto hold on / off"]),
+        "trig": (["auto hold on / off"], ["relative on / off (to the reading shown)"]),
         "play": (["freeze the reading on / off; in auto hold: let go of it"], []),
         "save": (["screenshot to flash (20 slots)"], []),
     },
