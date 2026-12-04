@@ -49,7 +49,7 @@ without response: 4-byte little-endian offset, then bytes).
 - The host keeps at most 4 kB in flight; with no ACK for 2 s it resends from the last ACK.
 - During an update the bridge holds a power-management lock (no light sleep). A disconnect aborts it.
 - After the reboot, a new image runs a self-test before anything else: the scope must answer `*IDN?` over the
-  UART (an `OWON,HDS...` or `OpenHDS,HDS...` identity, so the stock firmware, OpenHDS and its loader
+  UART (an `OWON,HDS...`, `FreeHDS,HDS...`, `OpenHDS,HDS...` or `OpenScopemeter,HDS...` identity, so stock, FreeHDS (also under its old names) and its loader
   all pass), and BLE must start. Then it marks itself confirmed; otherwise it reboots, and the bootloader returns to the
   previous slot. The scope must be on for an update.
 
@@ -118,7 +118,7 @@ low for 1 ms at any of these rates). `STATS 2` shows `baud=`.
 **Deployment, scope first** (the two must match, and the bridge's self-test depends on it): 1. the scope's main image over BLE at the old
 rate (`oscupdate.py --ble`, the bridge still at 115200); it reboots at 460800 and writes loader V9 into the spare slot about 5 s later (a
 second boot for stage 0 to take it). From here the bridge cannot reach the scope; use USB. 2. The bridge image over BLE (`c3update.py`
-does not use the UART); its self-test asks the scope's main image `*IDN?` at 460800 (`OWON`, `OpenHDS` and `OpenHDS` identities
+does not use the UART); its self-test asks the scope's main image `*IDN?` at 460800 (`OWON`, `FreeHDS`, `OpenHDS` and `OpenScopemeter` identities
 pass, the loader's too) and rolls back by itself if there is no answer, so the scope must be in its main image, not a loader. Recovery:
 the scope over USB at any time (`oscupdate.py`); the bridge over BLE (its OTA is independent of the UART), or a rollback.
 

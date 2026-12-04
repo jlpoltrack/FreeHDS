@@ -95,16 +95,16 @@ async function openWireless(open: () => Promise<Transport>, probe = true) {
 
 async function handshake(probe: boolean) {
   const idn = await link.identify();
-  if (!idn) { await link.close(); throw new Error('No OpenOSC or OpenHDS reply to *IDN?'); }
+  if (!idn) { await link.close(); throw new Error('No OpenOSC or FreeHDS reply to *IDN?'); }
   link.onClose = onLinkClosed;
-  // OpenHDS: features from SYST:CAP?, its own board tables, and one session for scope, meter and generator
+  // FreeHDS: features from SYST:CAP?, its own board tables, and one session for scope, meter and generator
   // (SYST:MODE changes only the screen, nothing re-enumerates): the panel's parallel mode.
   const hds = isOpenHds(idn);
   link.unanswered = new Set(hds ? OPENHDS_UNANSWERED : []);
   link.b64 = hds;
   const cap = hds ? await link.q('SYST:CAP?').catch(() => '') : '';
   openHdsCaps(hds ? cap : null);
-  // OpenHDS 0.15+: its clock from this computer's (UTC, offset east in minutes, now as the setting's stamp)
+  // FreeHDS 0.15+: its clock from this computer's (UTC, offset east in minutes, now as the setting's stamp)
   if (/DATA=[^,]*\bCLOCK\b/.test(cap)) {
     const utc = Math.floor(Date.now() / 1000), tz = -new Date().getTimezoneOffset();
     await link.q(`SYST:CLOC:SYNC? ${utc},${tz},${utc}`).catch(() => '');
@@ -389,7 +389,7 @@ async function followProfile(idn: string) {
   await afterOpen();
 }
 
-// OpenHDS: the scope's Mode key changes its screen without a word on the link. Follow a change of SYST:MODE? that
+// FreeHDS: the scope's Mode key changes its screen without a word on the link. Follow a change of SYST:MODE? that
 // the panel didn't make (never its own tab back: Generator and Bode keep the scope's screen as it was).
 const DEV_MODE: Record<string, Mode> = { SCOP: 'scope', DMM: 'dmm', GEN: 'gen' };
 const HDS_MODE_POLL_MS = 1000;
@@ -409,7 +409,7 @@ async function followHdsMode() {
   }
 }
 
-// OpenHDS over its BLE bridge: no Bode (owner, 2026-12-03): its records take a second or more each over BLE, where the
+// FreeHDS over its BLE bridge: no Bode (owner, 2026-12-03): its records take a second or more each over BLE, where the
 // scope's screen view (WAV:VIEW?) comes about 11 times a second (docs/panel.md).
 export const usbOnly = (m: Mode) => get().model === 'HDS25S' && link.kind === 'ble' && m === 'bode';
 

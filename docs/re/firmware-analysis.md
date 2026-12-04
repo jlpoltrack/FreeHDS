@@ -110,7 +110,7 @@ out, `0x48` pull-up in, `0x28` pull-down in, `0x00` analog.
 | PA0 | in, pull-down | *Likely* the power key (both images poll it) |
 | PA1 | out | Power hold: set by the app (`0803E57C`); the bootloader drives it high only in upgrade mode |
 | PC0, PC1, PC2, PC15 / PC13, PC14, PE0, PE1 | Alternating open-drain out and pull-up in (`0803BBBC`) | *Likely* a 4×4 key matrix |
-| PC3, PC5 | analog | ADC0 channels 13 and 15: *likely* battery and charger sensing ("power %d") |
+| PC3, PC5 | analog | ADC0 channels 13 and 15: PC3 the board temperature stock calls "tempertur" (bringup-notes.md section 9), PC5 the battery ("power %d") |
 | PB0 | in, pull-up | **Charger input, low = charging** (static, 2026-11-30): the one read is `08041AFC`; see `bringup-notes.md` section 9 |
 | PB5-8, PB9, PD3, PD6 | out, 2 MHz | unknown control lines (front-end relays, buzzer?) |
 | PA13, PA14 (SWD), **PA15, PB3, PB4 (JTDI, JTDO/SWO, NJTRST)** | never configured | Debug |
@@ -168,7 +168,7 @@ TMS to 72, TCK to 76. Then read `AFIO_PCF0` (`0x40010004`, SWJ_CFG bits 26:24) o
 | Internal `0807D000` | Upgrade parameters | `updata_flag`, legacy serial. Written by the app before an upgrade restart |
 | Internal `0807D800`, 0x674 bytes | **"TXT" record**: `HDS200`, `F3A41-V8.8.0`, serial `12345678`, `HDS2-25-2S_1`, `HDS25S`, `OWON`, flags, then 16-bit tables (pairs near `0x3B00`, rows near `0x03B0`, a 1-2-5 step list 5…4000, small signed offsets) | **Treat as calibration and identity.** Written by `0803F7D4` (FMC erase + program) |
 | `1:/txt.bin` | Copy of the TXT record. **Not present on the owner's unit** (no `TXT.BIN` entry in `dataflash.bin`), so the internal record is the only copy | `0801BF04` reads it into RAM `20001E30` and writes it to `0807D800`. Also `DOWNload:TXT`, `PRACTISE:TXT?`, the bootloader's "upgrade TXT" |
-| `1:/system/table.bin` (0x838 bytes) | *Likely* the scope's per-range ADC/offset calibration table | `0803F270`, `080463E4`; "save table" string in the factory menu |
+| `1:/system/table.bin` (0x83C bytes: 0x838 of content, then its checksum) | *Likely* the scope's per-range ADC/offset calibration table | `0803F270`, `080463E4`; "save table" string in the factory menu |
 | `1:/system/R%d.bin`, `1:/system/%s.bin` | Saved setups and reference waveforms (R1-R4, S1-S8, wave1-8) | User data |
 | `1:/image%d.bmp`, `1:/HDS2XX.bmp`, `1:/%s.csv` | Screenshots, CSV export | |
 | `1:/HDS200.upp` (app), `1:/Scope.upp` (bootloader) | Upgrade package | Two different names; which one a user copies is not settled |
@@ -256,7 +256,7 @@ How the app picks the USB personality, traced from the dump after dbscrN's notes
   (`install-recovery.md`, "Install mode"). Other writers of the byte: 0 at `080115D2` and `0802E252`, 1 at `0802F9F4`.
 - **Mass storage content:** the SCSI inquiry string "GD32 / Nand Flash / 1.00"; the medium is FatFs drive `1:`
   (the SPI data flash, JEDEC `C22017`), the one that holds `table.bin`. A PC mounting it can rewrite that file,
-  which is why OpenHDS has no mass-storage mode (AGENTS.md: never drive `1:`). No implementation planned.
+  which is why FreeHDS has no mass-storage mode (AGENTS.md: never drive `1:`). No implementation planned.
 
 ## Not determined
 

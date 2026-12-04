@@ -5,7 +5,9 @@ Relative (display only: the meter's function stays), the generator's frequency b
 
     Tools-Bench/.venv/bin/python tools/respcheck.py [--screen scope|meter|gen] [--n 200] [--log]
 
---log also prints the `ui:` and `lcd` lines of :DEBug:LOG? (each screen's first frame since boot). Run it on two
+--log also prints the `ui:` and `lcd` lines of :DEBug:LOG? (each screen's first frame since boot). --heavy one|both
+(scope) first shows eight measurements on CH1, or Source Both (four a channel, CH2 on), with the cursors: the
+screen's heaviest strips; the settings are put back. Run it on two
 builds to compare them (2026-12-03: the screen drawn in bands against 0.14's whole frame by DMA).
 """
 import argparse
@@ -55,17 +57,44 @@ def main() -> int:
     ap.add_argument("--n", type=int, default=200, help="queries per phase")
     ap.add_argument("--log", action="store_true", help="print the ui: and lcd lines of the debug log")
     ap.add_argument("--screen", choices=("scope", "meter", "gen"), default="scope")
+    ap.add_argument("--heavy", choices=("one", "both"), help="scope: eight measurements (or Both) and the cursors")
     args = ap.parse_args()
     with hds25s.HDS25S() as h:
         print(h.idn())
         mode = h.query("SYST:MODE?")
         h.write("SYST:MODE " + {"scope": "SCOP", "meter": "DMM", "gen": "GEN"}[args.screen])
         time.sleep(0.5)
+        was = heavy(h, args.heavy) if args.heavy else {}
         try:
             run(h, args)
         finally:
+            for cmd in was.values():
+                h.write(cmd)
             h.write("SYST:MODE " + mode)
     return 0
+
+
+HEAVY_ITEMS = "FREQuency,VPP,VMAX,VMIN,VAVG,VRMS,RTIMe,PDUTy"  # eight: the strips' widest rows
+
+
+def heavy(h, which: str) -> dict:
+    """The heaviest strips: eight items (Both: the first four a channel) and the cursors; returns the commands that
+    put each setting back."""
+    shown = h.query("MEAS:SHOW?").strip()
+    was = {
+        "show": "MEAS:SHOW " + (shown if shown and shown.upper() != "NONE" else "NONE"),
+        "src": "MEAS:SOUR " + h.query("MEAS:SOUR?").strip(),
+        "disp": "MEAS:DISP " + h.query("MEAS:DISP?").strip(),
+        "cur": "DISP:CONT TIMECURSORS," + h.query("DISP:CONT? TIMECURSORS").split(",")[0].strip(),
+        "ch2": "CHAN2:DISP " + h.query("CHAN2:DISP?").strip(),
+    }
+    for c in (f"MEAS:SHOW {HEAVY_ITEMS}", "MEAS:DISP ON", "DISP:CONT TIMECURSORS,1",
+              "MEAS:SOUR " + ("BOTH" if which == "both" else "CHANnel1"), "CHAN2:DISP ON"):
+        h.write(c)
+    err = h.query("SYST:ERR?")
+    print(f"heavy {which}: {HEAVY_ITEMS}, cursors on ({err.strip()})")
+    time.sleep(1.0)  # the measurements' first values
+    return was
 
 
 def run(h, args):

@@ -182,12 +182,19 @@ static void cursor_lines(const ui_scope_view_t *v) {
     }
 }
 
-// Names drawn last: time cursors' at the top, voltage cursors' at the left edge
+// Names drawn last: time cursors' at the top (a row lower under CAL), voltage cursors' at the left edge. Two that would
+// overlap are stacked: T2 a row lower, V2 beside V1.
 static void cursor_tags(const ui_scope_view_t *v) {
+    int tx[2], vy[2], ty = CUR_Y0 + 6 + (v->cal_fb ? 13 : 0);
     for (int i = 0; i < 2; i++) {
         int x = cur_px(v, i), y = cur_py(v, i);
-        cursor_tag(x + CUR_TAG_W + 1 > CUR_X0 + CUR_W ? x - CUR_TAG_W : x + 1, CUR_Y0 + 6, 'T', i + 1, cur_selected(v, 0, i));
-        cursor_tag(CUR_X0 + 1, y - 11 < CUR_Y0 ? y + 1 : y - 11, 'V', i + 1, cur_selected(v, 1, i));
+        tx[i] = x + CUR_TAG_W + 1 > CUR_X0 + CUR_W ? x - CUR_TAG_W : x + 1;
+        vy[i] = y - 11 < CUR_Y0 ? y + 1 : y - 11;
+    }
+    bool tclash = tx[1] - tx[0] <= CUR_TAG_W && tx[0] - tx[1] <= CUR_TAG_W, vclash = vy[1] - vy[0] <= 11 && vy[0] - vy[1] <= 11;
+    for (int i = 0; i < 2; i++) {
+        cursor_tag(tx[i], ty + (i && tclash ? 12 : 0), 'T', i + 1, cur_selected(v, 0, i));
+        cursor_tag(CUR_X0 + 1 + (i && vclash ? CUR_TAG_W + 2 : 0), vy[i], 'V', i + 1, cur_selected(v, 1, i));
     }
 }
 
@@ -210,15 +217,8 @@ static int item_w(const ui_meas_t *m) {
     return gfx_text_width(m->name, &font_small) + 4 + gfx_text_width(t, &font_medium);
 }
 
-// Text readable over the traces: a 1 px black halo under it (8 shifted copies), the trace showing between the glyphs
-static void halo_text(int x, int y, const char *t, const gfx_font_t *f, uint8_t c) {
-    for (int dy = -1; dy <= 1; dy++) {
-        for (int dx = -1; dx <= 1; dx++) {
-            if (dx || dy) gfx_text(x + dx, y + dy, t, f, UI_BLACK);
-        }
-    }
-    gfx_text(x, y, t, f, c);
-}
+// Text readable over the traces: a 1 px black outline under each glyph, the trace showing between the glyphs
+static void halo_text(int x, int y, const char *t, const gfx_font_t *f, uint8_t c) { gfx_text_halo(x, y, t, f, c, UI_BLACK); }
 
 static int strip_x0(const char *tag) { return STRIP_X0 + 3 + gfx_text_width(tag, &font_small) + 6 + STRIP_GAP; }
 
@@ -305,9 +305,10 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
         .battery_charging = v->battery_charging, .usb = v->usb, .gen = v->gen, .ble = v->ble,
     };
     ui_status_bar(&s);
-    for (int i = 0; i < 2; i++) {  // 88 px each: "10kV DC 1000X" fits, and CH2 ends left of GEN, USB and BLE
+    for (int i = 0; i < 2; i++) {  // test_readout_fit: every V/div, coupling and probe fits
         const ui_scope_ch_t *c = &v->ch[i];
-        ui_channel_readout(42 + 90 * i, 0, 88, i + 1, c->on, c->vdiv, c->coupling, c->probe);
+        ui_channel_readout(UI_SCOPE_READOUT_X + (UI_SCOPE_READOUT_W + 1) * i, 0, UI_SCOPE_READOUT_W, i + 1, c->on, c->vdiv,
+                           c->coupling, c->probe);
     }
     if (v->refs) references(v);
 
@@ -318,16 +319,21 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
     // The strips stack up from the grid's bottom, over the decode strip when it is shown
     int bottom = UI_GRID_Y + UI_GRID_H - 1, dec_y = bottom - 14;
     if (v->decode[0] && !v->dec_table) bottom = dec_y;
-    if (v->readouts && v->nmeas) meas_strips(v, &bottom);
+    // No strips under a menu (they would show between it and its card keys) or the decode table (the toast then sits low)
+    bool menu_open = menu && ui_menu_is_open(menu), strips = !menu_open && !(v->decode[0] && v->dec_table);
+    if (v->readouts && v->nmeas && strips) meas_strips(v, &bottom);
     if (v->cursors) {
-        cursor_strip(v, &bottom);
+        if (strips) cursor_strip(v, &bottom);
         cursor_tags(v);
     }
-    if (v->cal_fb) ui_tag(UI_GRID_X + 3, UI_GRID_Y + 3, 11, "CAL", &font_small, UI_RED, UI_WHITE);  // the record looked wrong
+    if (v->cal_fb) {  // the record looked wrong: the grid's top right, clear of the V tags (the T tags move down)
+        ui_tag(UI_GRID_X + UI_GRID_W - 3 - (gfx_text_width("CAL", &font_small) + 6), UI_GRID_Y + 3, 11, "CAL", &font_small,
+               UI_RED, UI_WHITE);
+    }
     if (v->decode[0] && v->dec_table) decode_table(v);
     else if (v->decode[0]) decode_strip(v, dec_y);
 
-    if (menu && ui_menu_is_open(menu)) {
+    if (menu_open) {
         ui_menu_draw(menu);
     } else {
         ui_key_t k[4];

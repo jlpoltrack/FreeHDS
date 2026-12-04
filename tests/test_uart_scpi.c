@@ -205,7 +205,7 @@ static void test_text(void) {
     reset_out();
     feed_str("*IDN?\n");
     run(1, true);
-    CHECK(out_is("OpenHDS,HDS25S,SER,0.5\r\n"));
+    CHECK(out_is("FreeHDS,HDS25S,SER,0.5\r\n"));
     reset_out();
     feed_str(":test:text?\r\n");  // CR LF from a terminal; any case, short forms
     run(7, true);
@@ -319,7 +319,7 @@ static void test_interleaved(void) {
     run(3, true);
     char *a = strstr((char *)outbuf, "LOG END ");
     char *b = a ? strstr(a, "\r\nhello") : NULL;
-    CHECK(a && b && strstr(b, "\r\nOpenHDS,HDS25S,SER,0.5\r\n") != NULL);
+    CHECK(a && b && strstr(b, "\r\nFreeHDS,HDS25S,SER,0.5\r\n") != NULL);
     CHECK(strstr((char *)outbuf, "for the dump\r\n") != NULL);
 
     // A binary reply, then text, then LOG?: each whole, in order
@@ -328,7 +328,7 @@ static void test_interleaved(void) {
     run(13, true);
     CHECK(!memcmp(outbuf, "B64 ", 4));
     char *crlf = memchr(outbuf, '\n', outn);
-    CHECK(crlf && strncmp(crlf + 1, "OpenHDS,HDS25S,SER,0.5\r\nLOG END ", strlen("OpenHDS,HDS25S,SER,0.5\r\nLOG END ")) == 0);
+    CHECK(crlf && strncmp(crlf + 1, "FreeHDS,HDS25S,SER,0.5\r\nLOG END ", strlen("FreeHDS,HDS25S,SER,0.5\r\nLOG END ")) == 0);
 }
 
 // Two queries back to back (review L1): the second runs while the first's bytes are still in the TX ring, and the record
@@ -377,7 +377,7 @@ static void test_ring_and_long(void) {
     reset_out();
     feed_str("*IDN?\n*IDN?\n*IDN?\n*IDN?\n*IDN?\n*IDN?\n");
     run(1, true);
-    size_t idn = strlen("OpenHDS,HDS25S,SER,0.5\r\n");
+    size_t idn = strlen("FreeHDS,HDS25S,SER,0.5\r\n");
     CHECK(outn == 3 * idn);  // three waiting lines fit the ring
     CHECK(scpi_error_pop() == SCPI_ERR_INPUT_OVERRUN);
     while (scpi_error_pop()) {
@@ -475,7 +475,7 @@ static void test_flow(void) {
     uart_scpi_flow_tick(t, &st);
     CHECK(st.pause_timeouts == 1);
     run(5, true);
-    CHECK(out_is("OpenHDS,HDS25S,SER,0.5\r\n"));
+    CHECK(out_is("FreeHDS,HDS25S,SER,0.5\r\n"));
 }
 
 int main(void) {

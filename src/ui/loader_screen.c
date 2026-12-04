@@ -41,7 +41,7 @@ static char *caption(char *out, uint32_t received, uint32_t length) {
 void ui_loader_screen(const ui_loader_view_t *v) {
     gfx_fill(0, 0, GFX_W, GFX_H, UI_BG);
     gfx_fill(0, 0, GFX_W, UI_STATUS_H, UI_PANEL);
-    gfx_text_box(8, 0, 150, UI_STATUS_H, "OpenHDS", &font_medium, UI_ACCENT, GFX_LEFT);
+    gfx_text_box(8, 0, 150, UI_STATUS_H, "FreeHDS", &font_medium, UI_ACCENT, GFX_LEFT);
     gfx_text_box(GFX_W - 168, 0, 160, UI_STATUS_H, v->version, &font_medium, UI_TEXT, GFX_RIGHT);
     switch (v->state) {
     case UI_LOADER_RECEIVING: {

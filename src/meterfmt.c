@@ -40,7 +40,8 @@ bool meterfmt_is_current(enum meter_func f) { return f >= METER_DCA && f <= METE
 
 bool meterfmt_hazard(const struct meter_decoded *d, bool was, unsigned dc_v, unsigned ac_v) {
     if (!d->valid) return was;
-    if (d->freq || meterfmt_func_base(d->func) != BASE_V) return false;
+    // The diode test drives its own few volts: its OL is an open junction, not an unknown voltage (owner, 2026-12-04)
+    if (d->freq || meterfmt_func_base(d->func) != BASE_V || d->func == METER_DIODE) return false;
     if (d->ol) return true;
     double a = d->value < 0 ? -d->value : d->value, t = d->ac ? ac_v : dc_v;
     return a >= (was ? 0.95 * t : t);

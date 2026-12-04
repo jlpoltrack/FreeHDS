@@ -336,7 +336,7 @@ target_compile_options(test_scheme PRIVATE ${HOST_FLAGS})
 target_link_options(test_scheme PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_scheme PROPERTIES C_STANDARD 11)
 add_test(NAME scheme COMMAND test_scheme)
-add_executable(test_ui test_ui.c ${UI_SOURCES})
+add_executable(test_ui test_ui.c ${UI_SOURCES} ../src/timebase.c)  # timebase.c: the names F1 shows
 target_include_directories(test_ui PRIVATE ../src)
 target_compile_options(test_ui PRIVATE ${HOST_FLAGS})
 target_link_options(test_ui PRIVATE -fsanitize=address,undefined)

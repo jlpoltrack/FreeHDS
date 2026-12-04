@@ -19,7 +19,8 @@ void meter_ui_redraw(void);          // full redraw on the next poll (after an o
 void meter_ui_toast(const char *text, uint32_t now);
 // The trend's time span (meterfmt.h METER_SPAN_*): Up/Down on the meter screen; kept with the settings
 // The voltage warning's settings (meterfmt.h METER_HV_*): on, thresholds in volts (10-250), the reading's colour index
-void meter_ui_led(bool *hold, bool *warn, uint32_t *reading_ms);  // the key light's inputs, as last drawn (led.h)
+void meter_ui_tick(uint32_t now);  // every loop pass on the meter screen: the voltage warning and the last reading's time
+void meter_ui_led(bool *hold, bool *warn, uint32_t *reading_ms);  // the key light's inputs (led.h), as of the last tick
 bool meter_ui_hv_on(void);
 unsigned meter_ui_hv_volts(bool ac);
 unsigned meter_ui_hv_colour(void);

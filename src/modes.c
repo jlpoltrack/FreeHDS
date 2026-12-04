@@ -77,6 +77,7 @@ static void key_light(uint32_t now) {
         if (si.running && si.state == SCOPE_TRIG) trig_ms = now ? now : 1;
         in.trig_ms = trig_ms;
     } else if (mode == MODE_METER) {
+        meter_ui_tick(now);
         meter_ui_led(&in.hold, &in.warn, &in.reading_ms);
     }
     run_led(led_green(&in, now));

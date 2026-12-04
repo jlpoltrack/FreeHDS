@@ -148,8 +148,8 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     v->current = meter_is_current(t) || (have && meterfmt_is_current(r.d.func));  // either says current: band
     v->jack = meterfmt_jack(meter_is_current(t) ? t : have ? r.d.func : METER_FUNC_COUNT);
     v->have_frame = have;
-    if (have) hv_update(now);
-    v->hv = hv_shown = hv_on && have && hv_state.on;  // the live frame: also while held or relative
+    meter_ui_tick(now);  // also every loop pass (modes.c): the key light follows while the screen may not draw
+    v->hv = hv_shown;  // the live frame: also while held or relative
     v->hv_colour = ui_warn_colour_ids[hv_colour < METER_HV_COLOURS ? hv_colour : 0];  // 0: red
     if (have) {
         v->autorange = r.d.autorange;
@@ -356,6 +356,13 @@ static void trend_key(int key, uint32_t now) {
         copy(msg + 11, sizeof msg - 11, meterfmt_span_name(span));
     }
     meter_ui_toast(msg, now);
+}
+
+void meter_ui_tick(uint32_t now) {
+    struct meter_reading r;
+    bool have = meter_latest(&r);
+    if (have) hv_update(now);
+    hv_shown = hv_on && have && hv_state.on;
 }
 
 void meter_ui_led(bool *hold, bool *warn, uint32_t *reading_ms) {

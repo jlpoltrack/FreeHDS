@@ -71,7 +71,8 @@ the four write accessors, about 50 ms per hit, watchdog frozen while halted. In 
    the per-unit corrections; what is left is in [internals.md](../internals.md#interleave-correction)). The generator is a DDS
    on the same 125 MHz: 48-bit phase step, 8192-entry 14-bit table.
 5. **Calibration comes from RAM `20001E30`** (the 0x674-byte TXT record). `1:/system/table.bin` (0x83C bytes) is
-   the settings block (`20001C70`, 0x1C0 bytes), then a copy of that record, then a checksum; it lands in RAM
+   the settings block (`20001C70`, 0x1C0 bytes), then a copy of that record and four more bytes (0x838 in all), then a
+   checksum word at `+0x838` (stock's loader `0803F270`); it lands in RAM
    as one piece. On this unit the copy is byte-identical to the record in MCU flash (`0807D800`).
 6. Model switches in the code (`_LS`, `10`, `20`, `-…5` in the model string) select other front-end tables,
    a bandwidth-limit register (`0x2E`) and a serial bridge (`0xFE`). None of them ran in any emulated path
@@ -132,7 +133,7 @@ Direction is from the MCU. Values in backticks are hexadecimal, plain numbers de
 | `20`/`21` | `45` | W | 32 | Number of values the resampler produces: 600 (two per column), 300 when `1E` = 1; the record length for the deep read | `0804149A`, `0804163E` | E |
 | `25` | `44` | W | 16 | Interpolation factor: 1 normally; 2, 5, 10, 20 at 50, 20, 10, 5 ns/div (one channel) | `080414F6` | E |
 | `22`/`23` | `41` | W | 32 | Signed fine shift of the window (trigger delay compensation), from the calibration record by rate mode and column step: −147 at step 20, −177 at step 25, −87 at step 10 (125 MS/s). 0 for the deep read | `08041464`, value from `08038EA4` | E, calibration |
-| `24` | `47` | W | 16 | Second compensation value from the same lookup: 0 except at 5 ns (`FFFA`) and 10 ns (`0005`). On the scope it is a fine trigger delay read as 8 bits: the trigger's record sample moves on by `24 & 0xFF` (-6: 250 samples; Hardware-OpenHDS, 2026-12-02) | `08041506` | E, calibration, scope |
+| `24` | `47` | W | 16 | Second compensation value from the same lookup: 0 except at 5 ns (`FFFA`) and 10 ns (`0005`). On the scope it is a fine trigger delay read as 8 bits: the trigger's record sample moves on by `24 & 0xFF` (-6: 250 samples; Hardware-FreeHDS, 2026-12-02) | `08041506` | E, calibration, scope |
 | `26` | `27` | W | 16 | Roll (scan) mode: 1 at 100 ms/div and slower | `08041404`, `0804141E` | E |
 | `27` | `1D` | W | 16 | Channels on: bit 0 CH1, bit 1 CH2. Written before and after every setup | `0802EA3C` | E |
 | `2B` | `25` | W | 16 | Acquire mode: 0 sample, 1 peak detect | `0800EB3E`; `:ACQuire:MODe` | E |
@@ -184,7 +185,7 @@ With both channels on, 250 MS/s is not used: 1 us/div gives `14` = 1, `1E` = 5, 
 | `6C`, `6D` | `4F`, `50` | W | 16 | Display gain for a stopped record, CH1 and CH2: `0x400` = ×1, `0x800` after 1 V → 500 mV | `08041544`, `08023090` | E |
 | `6E`, `6F` | `51`, `52` | W | 16 | Display shift for a stopped record: the position now, counts (0 while running). Drawn = (sample + `70`) x gain / 0x400 + `6E` | `08023090`; checked 2026-12-02 | E |
 | `70`, `71` | `53`, `54` | W | 16 | Shift before the gain: minus the position at the stop (0 while running; `0x32` = CH2's -50 at boot) | `08023090`; checked 2026-12-02 | E |
-| `2E` | `22` | W | 16 | Bandwidth limit, inverted bit per channel. **Not written by stock on the HDS25S** (model check `08016AC4`); Hardware-OpenHDS writes it (`CHAN<n>:BWL`, bit 0 checked on the scope) | `0802E27C` | S, scope |
+| `2E` | `22` | W | 16 | Bandwidth limit, a bit per channel, set = limited on this board (stock writes it inverted on "_LS" boards, FromAtotheZ/OpenHDS notes). **Not written by stock on the HDS25S** (model check `08016AC4`); Hardware-FreeHDS writes it (`CHAN<n>:BWL`, bit 0 checked on the scope) | `0802E27C` | S, scope |
 
 ### Trigger
 
@@ -246,7 +247,7 @@ halves. Reg `29` with CH2 off: CH1 AC at 250 MS/s showed no comb with CH2's fiel
 
 The MCU only scales these (counts × V/div / 25, sample periods × rate); it does not compute them from samples.
 
-**The period comparator must be written by the MCU** (found 2026-11-29, Hardware-OpenHDS, from stock's
+**The period comparator must be written by the MCU** (found 2026-11-29, Hardware-FreeHDS, from stock's
 `08045528` and `emu-idle.log`). Our open firmware never wrote `D6`-`D9` or `F2`/`F3`. After a power cycle (FPGA
 registers at reset), `:MEASurement:CH1:FREQuency?` on a 1 Vpp sine read 3-7x high at every timebase and trigger
 level, while the captured samples had the right period: ±1-count noise on the sine's slow edge, with no

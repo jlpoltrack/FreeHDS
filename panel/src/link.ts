@@ -11,16 +11,17 @@ export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const IN_FLIGHT = 4; // the firmware parser's queue (scpi/parser.cpp)
 
-// OpenOSC's ZOYI (0483:572A) and OpenHDS's HDS25S (pid.codes 1209:0002, Hardware-OpenHDS src/usb.h).
+// OpenOSC's ZOYI (0483:572A) and FreeHDS's HDS25S (pid.codes 1209:0002, Hardware-FreeHDS src/usb.h).
 export const USB_IDS = [{ usbVendorId: 0x0483, usbProductId: 0x572a }, { usbVendorId: 0x1209, usbProductId: 0x0002 }];
-// *IDN?'s maker field: OpenOSC, or OpenHDS (OpenScopemeter until 2026-12-01; a unit not yet updated still says it).
-export const OPEN_FW = /^(OpenOSC|OpenHDS|OpenScopemeter),/;
-export const isOpenHds = (idn: string) => /^(OpenHDS|OpenScopemeter),/.test(idn);
+// *IDN?'s maker field: OpenOSC, or FreeHDS (OpenScopemeter until 2026-12-01, OpenHDS until 2026-12-04; a unit not yet
+// updated still says it).
+export const OPEN_FW = /^(OpenOSC|FreeHDS|OpenHDS|OpenScopemeter),/;
+export const isOpenHds = (idn: string) => /^(FreeHDS|OpenHDS|OpenScopemeter),/.test(idn);
 
 // The panel never touches firmware (owner rule): nothing reaches MMEMory:UPLoad (image upload) or
 // SYSTem:RECovery (restart into Recovery, install). Headers resolve as the firmware parser builds them
 // (scpi/parser.cpp decode): after `;`, a header without a leading ':' continues the previous one's path.
-// OpenHDS: SYSTem:LOADer hands the scope to its update loader (Hardware-OpenHDS docs/loader-and-updates.md).
+// FreeHDS: SYSTem:LOADer hands the scope to its update loader (Hardware-FreeHDS docs/loader-and-updates.md).
 const BLOCKED = [['MMEMory', 'UPLoad'], ['SYSTem', 'RECovery'], ['SYSTem', 'LOADer']];
 
 // One SCPI word (scpi/header.cpp): any length from the short form (the capitals) to the long one, any case.
@@ -77,7 +78,7 @@ export class Link {
   private writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
   private transport: Transport | null = null;
   onClose: (() => void) | null = null;
-  // Queries this firmware doesn't have (OpenHDS: openhds.ts), answered NAN here: never sent, so the device's
+  // Queries this firmware doesn't have (FreeHDS: openhds.ts), answered NAN here: never sent, so the device's
   // error queue, which other clients share, never sees their -113.
   unanswered = new Set<string>();
   private pumpDone: Promise<void> = Promise.resolve();
@@ -139,7 +140,7 @@ export class Link {
     this.waiter?.();
   }
 
-  // OpenHDS's BLE bridge carries binary replies as "B64 <base64>" lines (Hardware-OpenHDS docs/scpi.md): set at connect.
+  // FreeHDS's BLE bridge carries binary replies as "B64 <base64>" lines (Hardware-FreeHDS docs/scpi.md): set at connect.
   b64 = false;
 
   take(): Reply | null {
@@ -166,7 +167,7 @@ export class Link {
   private next(timeout: number) {
     return new Promise<Reply>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout>;
-      // OpenHDS's BLE bridge sleeps 2 s after the last write and loses a later reply (Auto Setup takes several seconds):
+      // FreeHDS's BLE bridge sleeps 2 s after the last write and loses a later reply (Auto Setup takes several seconds):
       // an empty line each second while waiting keeps it awake; the scope ignores it (no reply, no error; 2026-12-03).
       const awake = this.b64 && this.kind === 'ble' ? setInterval(() => { void this.send(['']).catch(() => {}); }, 1000) : undefined;
       const done = () => { clearTimeout(timer); clearInterval(awake); this.waiter = null; };

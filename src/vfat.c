@@ -171,7 +171,7 @@ static void root_sector(uint32_t n, uint8_t *out) {
         if (e >= base && e < base + 16U) {
             uint8_t *p = out + (e - base) * 32U;
             if (k == 0) {
-                dir_entry(p, "OPENHDS    ", 0x08, 0, 0, 0);
+                dir_entry(p, "FREEHDS    ", 0x08, 0, 0, 0);
             } else {
                 char name[11];
                 uint32_t size = vfat_size(V.snap, file);
@@ -203,7 +203,7 @@ static void boot_sector(uint8_t *b) {
     b[36] = 0x80;
     b[38] = 0x29;
     wr32(b + 39, V.id);
-    memcpy(b + 43, "OPENHDS    ", 11);
+    memcpy(b + 43, "FREEHDS    ", 11);
     memcpy(b + 54, "FAT16   ", 8);
     b[510] = 0x55;
     b[511] = 0xAA;

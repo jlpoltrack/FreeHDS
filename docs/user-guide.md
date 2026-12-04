@@ -1,6 +1,6 @@
 # User guide
 
-Screens, keys, menus and settings of the OpenHDS firmware. Other docs: [scpi.md](scpi.md) (commands),
+Screens, keys, menus and settings of the FreeHDS firmware. Other docs: [scpi.md](scpi.md) (commands),
 [loader-and-updates.md](loader-and-updates.md) (install and update), [internals.md](internals.md) (how it works),
 [development.md](development.md) (build and tests). Previews of the screens are rendered by the host build
 (`development.md`, "UI previews").
@@ -63,7 +63,7 @@ no screen's pattern repeats those.
 - Measurement strip (along the grid's bottom, a dotted panel the traces show through; Display > Readouts): the Measure menu's items for one
   channel after its numbered tag, in even columns over as few rows as fit them (with Source Both a strip per channel), refreshed at 2 Hz;
   `----` when the FPGA has no value, `>`/`<` when clipped at the screen's edge, `~` before Freq and Period when the value is uncertain (the counter and the screen's own period disagree, or the counter's reads had no majority: the digits are still four, but the last ones may be wrong; the SCPI replies carry no mark). Default: Freq, Pk-pk, Max, Min of CH1.
-- `CAL` at the grid's top left when the calibration record looked wrong.
+- `CAL` at the grid's top right when the calibration record looked wrong.
 - V/div (Channel menu, F1 Up/Down, `CHAN<n>:SCAL`): stock's ten ranges, 10, 20, 50, 100, 200, 500 mV, 1, 2, 5 and 10 V
   per division at the BNC, for both channels. Crossing between 200 mV and 500 mV switches the input attenuator relay (a click, about
   0.1 s; the key press waits for it); every other step is electronic.
@@ -188,7 +188,7 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 
 | Menu | Live | Shown, not yet settable (muted) |
 |---|---|---|
-| Channel 1, 2 | V/div (10 mV-10 V at the BNC, named at the probe tip), CH2 Display (CH1 is always on), Coupling (DC, AC, GND: GND reads 0 V whatever is connected; the footer names it), Probe (1X, 10X, 100X, 1000X), Position (+-4 div, while running), BW limit (about 20 MHz: a 25 MHz sine drops about 5 dB) | |
+| Channel 1, 2 | V/div (10 mV-10 V at the BNC, named at the probe tip), CH2 Display (CH1 is always on), Coupling (DC, AC, GND: GND reads 0 V whatever is connected; the top bar names it), Probe (1X, 10X, 100X, 1000X), Position (+-4 div, while running), BW limit (about 20 MHz: a 25 MHz sine drops about 5 dB) | |
 | Timebase | Scale (5 ns-10 s), Position (0.04 div steps, +-10000 div in the editor, the limits clamp it; muted while rolling), Mode (Auto: roll from 100 ms/div, as stock; Roll: from 20 ms/div; Normal: never, slow timebases sweep and trigger) | |
 | Trigger | Source (with CH2 on), Edge, Level (whole counts, within +-4 div: 0.4 mV at 10 mV/div, shown to 3 digits; the editor's Up/Down move it at least one count, 40 mV at 1 V/div, so every press applies), Trigger 50 % (as the F3 hold; closes the menu), Sweep, Coupling (DC or AC), Force trigger (also in Analyze: one frame now without a trigger, so a waiting Single capture completes and Normal shows what is at the input; only while running), Save on Single (a [screenshot](#screenshots) of each Single capture that finishes by itself, below) | - |
 | Acquire | Mode (Sample, Peak: the FPGA keeps each interval's extremes, so a 10 us pulse shows at 50 ms/div; the record then holds them too, which shifts its mean); the record is always 8K | |
@@ -369,8 +369,8 @@ starts a new log or stops the running one, `SYST:DMM:CONT LOGINTERVAL,<0-8>` set
 the live reading in V or mV reaches **Warn at DC** (48 V) or **Warn at AC** (30 V RMS), either sign, or reads OL (the
 voltage unknown); it goes below 95 % of the threshold before it clears, a frame without a reading keeps it, and HOLD and
 relative do not hide it. The digits and unit turn red while it shows (**Warning colour**: another colour, or White to
-leave them as they are). AC Hz and the other functions
-never warn. It is a hint, not a proof that a circuit is dead.
+leave them as they are). AC Hz, the diode test (its OL is an open junction at the test's own few volts) and the
+other functions never warn. It is a hint, not a proof that a circuit is dead.
 
 **Auto hold** (a Trig/Δ tap; the status bar says `AUTO HOLD`, muted while it waits for a reading and lit while one is held): a reading that stays
 within 3 display counts of its first value for 1 s is held (the display stays on it) and the buzzer beeps (100 ms on the FPGA's buzzer register;
@@ -454,7 +454,7 @@ erased afterwards in the background. `Busy` means a host is reading a reply or S
 `oscm.py shots`, `oscm.py shots get 3` (or `SHOT0007.PNG`), `oscm.py shots get all -o dir` (PNG files, as they are, named as on the drive: [scpi.md](scpi.md#screenshots-in-flash)); `oscm.py shot` takes one
 of the live screen without a key. Settings writes wait while a save or the erase after it runs. A cut in power during a save loses that shot only.
 They are not touched by Restore defaults or an update.
-On the USB drive (`OPENHDS`) they are `SHOTnnnn.PNG`, as the drive was when the computer mounted it: on macOS a shot saved
+On the USB drive (`FREEHDS`) they are `SHOTnnnn.PNG`, as the drive was when the computer mounted it: on macOS a shot saved
 later appears only after Eject and plugging the cable in again (`oscm.py shots get` always has them all). A Save on the scope
 screen while it is stopped (not in roll mode) also stores the whole record of each channel shown, 8,000 points, as
 `WAVnnnn.CSV` with the shot's number: time in seconds from the trigger, then volts at the probe tip for each channel, with

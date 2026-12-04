@@ -1,5 +1,5 @@
 // XON/XOFF flow control toward the scope's TX (the bridge's radio drains slower than the 1.5 Mbaud line fills), hardware-free:
-// tests/test_bridge_flow.py compiles it, and Hardware-OpenHDS's tests/test_flow_link.c runs it against the scope's side
+// tests/test_bridge_flow.py compiles it, and Hardware-FreeHDS's tests/test_flow_link.c runs it against the scope's side
 // (src/uart_flow.c there). The scope stops sending at XOFF and goes on at XON; it ends a pause by itself after 1 s without
 // XOFF (UART_FLOW_TIMEOUT_MS), so the bridge repeats XOFF while it holds the scope and XON a few times after it lets go.
 // Flow bytes are sent only after the buffer first passed the high mark, never for a short reply (an older scope image, that

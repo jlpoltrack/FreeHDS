@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "keys.h"
+#include "timebase.h"
 #include "ui/fonts.h"
 #include "ui/gen_screen.h"
 #include "ui/loader_screen.h"
@@ -85,6 +86,30 @@ static void test_fill_edges(void) {
             CHECK(ok);
         }
     }
+}
+
+// gfx_hdots (step 2 writes by words) against gfx_pixel: both parities, short and long runs, clips ending odd and even
+static void test_hdots_reference(void) {
+    static const int x1s[] = {GFX_W - 1, 300, 301, 40, 41};
+    for (unsigned ci = 0; ci < sizeof x1s / sizeof x1s[0]; ci++) {
+        for (int step = 1; step <= 4; step++) {
+            for (int x = -3; x < GFX_W; x += x > 24 && x < 290 ? 53 : 1) {
+                for (int w = 0; w <= 24 || w == 299 || w == 300; w = w < 24 ? w + 1 : w == 24 ? 299 : w + 1) {
+                    gfx_clear(0);
+                    gfx_clip(3, 0, x1s[ci] - 2, GFX_H);
+                    gfx_hdots(x, 7, w, step, 9);
+                    int ok = 1;
+                    for (int px = 0; px < GFX_W; px++) {
+                        int want = px >= x && px < x + w && (px - x) % step == 0 && px >= 3 && px <= x1s[ci];
+                        ok &= gfx_get(px, 7) == (want ? 9 : 0) && gfx_get(px, 6) == 0 && gfx_get(px, 8) == 0;
+                    }
+                    if (!ok) printf("hdots x %d w %d step %d clip end %d\n", x, w, step, x1s[ci]);
+                    CHECK(ok);
+                }
+            }
+        }
+    }
+    gfx_clip_reset();
 }
 
 static void test_clipping(void) {
@@ -488,8 +513,35 @@ static bool key_fits(const char *title, const char *value) {
     return ok;
 }
 
+// Every channel readout fits its place in the top bar (2026-12-04: "10kV GND 1000X" lost its X)
+static void test_readout_fit(void) {
+    static const char *const coupling[] = {"DC", "AC", "GND"}, *const probe[] = {"1X", "10X", "100X", "1000X"};
+    int worst = 0;
+    for (int p = 0; p < 4; p++) {
+        for (int r = 0; r < 10; r++) {  // the probe's ten V/div names (menu_scope.c: 3 steps a decade per factor)
+            for (int c = 0; c < 3; c++) {
+                int w = ui_channel_readout_w(2, ui_vdiv_names[3 * p + r], coupling[c], probe[p]);
+                if (w > worst) worst = w;
+                if (w > UI_SCOPE_READOUT_W) printf("readout %s %s %s: %d px\n", ui_vdiv_names[3 * p + r], coupling[c], probe[p], w);
+                CHECK(w <= UI_SCOPE_READOUT_W);
+            }
+        }
+    }
+    // The row: the widest pill ends before the first readout, the second ends before the icons at their widest
+    static const char *const word[] = {"AUTO", "TRIG", "WAIT", "STOP"};
+    for (int i = 0; i < 4; i++) CHECK(2 + gfx_text_width(word[i], &font_medium) + 6 + 2 <= UI_SCOPE_READOUT_X);
+    int icons = GFX_W - 2 - 17 - 4 - (gfx_text_width("GEN", &font_small) + 6) - 3 - gfx_text_width("USB", &font_small) - 5 -
+                gfx_text_width("BLE", &font_small);  // widgets.c ui_status_bar's order
+    CHECK(UI_SCOPE_READOUT_X + 2 * UI_SCOPE_READOUT_W + 1 <= icons);
+}
+
 static void test_softkey_fit(void) {
-    for (int i = 0; ui_timebase_names[i]; i++) CHECK(key_fits(NULL, ui_timebase_names[i]));  // F1
+    for (unsigned i = 0; i < TIMEBASE_COUNT; i++) {  // F1: scope_ui.c shows timebase.c's names, "u" as the micro sign
+        char t[16];
+        snprintf(t, sizeof t, "%s", timebase_name(i));
+        for (char *p = t; *p; p++) if (*p == 'u') *p = UI_MICRO[0];
+        CHECK(key_fits(NULL, t));
+    }
     // F2 and F3: the widest of ui_fmt_si_short's forms at every prefix, signed, the edge glyph before a level
     for (float m = 1e-12f; m < 2e6f; m *= 10.0f) {
         for (int k = 0; k < 4; k++) {
@@ -948,6 +1000,7 @@ int main(void) {
     test_battery_icon();
     test_palette();
     test_fill_edges();
+    test_hdots_reference();
     test_clipping();
     test_text_width();
     test_dirty();
@@ -956,6 +1009,7 @@ int main(void) {
     test_meter_screen();
     test_gen_screen();
     test_softkey_fit();
+    test_readout_fit();
     test_scope_cursors();
     test_scope_refs();
     test_scope_softkeys();

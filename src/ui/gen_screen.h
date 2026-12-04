@@ -22,6 +22,7 @@ typedef struct {
     bool battery_charging;  // PB0 low: a bolt on the icon
     uint8_t shape;          // UI_GEN_*
     int32_t freq_hz, amp_mv, offset_mv;
+    uint16_t freq_mhz;  // below 1 kHz: the millihertz after freq_hz (0.4 Hz: 0 and 400); 0 from 1 kHz up
     uint8_t duty, symmetry;  // percent: pulse high time, ramp rise time
     uint8_t arb;            // the library shape (genwave.h) Arb plays
     bool levels_fixed;      // amplitude and offset can't change (fallback calibration)

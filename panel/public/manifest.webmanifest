@@ -1,6 +1,6 @@
 {
-  "name": "OpenHDS Panel",
-  "short_name": "OpenOSC",
+  "name": "FreeHDS Panel",
+  "short_name": "FreeHDS",
   "description": "Oscilloscope, signal generator, Bode plotter and multimeter for ZOYI ZT703S / ZT706S on OpenOSC firmware.",
   "start_url": "./",
   "scope": "./",

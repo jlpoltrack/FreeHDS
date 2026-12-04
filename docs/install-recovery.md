@@ -182,7 +182,9 @@ What (b) does give probe-free owners:
 **Decided (owner, 2026-12-03): not built.** Stock goes back only over SWD (`tools/re/mcuflash.py restore-app`); the
 plan below is kept for reference.
 
-Owon publishes no firmware file (owner, 2026-11-29). The only stock image is the owner's own backup of the app
+Owon publishes no firmware file for the HDS25S (owner, 2026-11-29; checked again 2026-12-04: Owon's download page has
+`Scope.upp` files for the HDS242S/HDS272 V8 line, as FromAtotheZ/OpenHDS found, but none for the HDS25S, so the first
+install stays over SWD). The only stock image is the owner's own backup of the app
 range, made over SWD. For a unit installed through (a) without a probe, there is none. Recovery can still restore
 an image an owner obtains from Owon support (open question 6).
 
@@ -282,7 +284,7 @@ between 4 and 5 boots stock with a non-`FF` last page. Stock never reads that pa
    - Rehearse first: in the emulator (bootloader `08005760` with a FatFs stub, local only); then on the owner's
      unit with the repackaged own stock app, SWD attached (the plan's idea); then with the Recovery package.
 
-### Safety rules (for `Hardware-OpenHDS`)
+### Safety rules (for `Hardware-FreeHDS`)
 
 - **Flash-write code takes a fixed allowed range** (`0x0800D000`-`0x0807CFFF`). Page 0 is allowed only for the
   return-to-stock job, `0x0807D000` only for the param restore. `0x0807D800`-`0x0807FFFF` and `0x08000000`-

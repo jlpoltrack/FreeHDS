@@ -1,4 +1,4 @@
-// The panel's own connect, scope, meter and generator code against a real OpenHDS scope on USB (its CDC port), with
+// The panel's own connect, scope, meter and generator code against a real FreeHDS scope on USB (its CDC port), with
 // Node standing in for the browser's Web Serial. First reads only.
 // Then the settings, changed in the store as a click does: each read back from the scope and kept by the panel, all
 // put back at the end and compared reply by reply. The meter never gets a current function (a shunt across the leads).
@@ -24,7 +24,7 @@ function scopePort(): string {
     const tty = /"IOCalloutDevice" = "([^"]+)"/.exec(node)?.[1];
     if (tty) return tty;
   }
-  console.error('no OpenHDS scope on USB (1209:0002): connect it and turn it on');
+  console.error('no FreeHDS scope on USB (1209:0002): connect it and turn it on');
   process.exit(2);
 }
 const dev = process.argv[2] ?? scopePort();

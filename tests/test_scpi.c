@@ -179,13 +179,13 @@ static void setup(void) {
 
 static void test_basics(void) {
     setup();
-    EXPECT("*IDN?", "OpenHDS,HDS25S,SER123,0.15.0\n");
+    EXPECT("*IDN?", "FreeHDS,HDS25S,SER123,0.15.0\n");
     char idn[64];  // the text USART0 answers too (log.c): the same on both links
-    CHECK(scpi_idn(idn, sizeof idn) == 28 && strcmp(idn, "OpenHDS,HDS25S,SER123,0.15.0") == 0);
-    CHECK(scpi_idn(idn, 13) == 12 && strcmp(idn, "OpenHDS,HDS2") == 0);  // cut to the buffer
+    CHECK(scpi_idn(idn, sizeof idn) == 28 && strcmp(idn, "FreeHDS,HDS25S,SER123,0.15.0") == 0);
+    CHECK(scpi_idn(idn, 13) == 12 && strcmp(idn, "FreeHDS,HDS2") == 0);  // cut to the buffer
     CHECK(scpi_idn(idn, 0) == 0);
-    EXPECT("*idn?\r", "OpenHDS,HDS25S,SER123,0.15.0\n");
-    EXPECT("  *IDN?  ", "OpenHDS,HDS25S,SER123,0.15.0\n");
+    EXPECT("*idn?\r", "FreeHDS,HDS25S,SER123,0.15.0\n");
+    EXPECT("  *IDN?  ", "FreeHDS,HDS25S,SER123,0.15.0\n");
     EXPECT("*IDN", "");                       // no set form: error queued, no reply
     EXPECT(":SYST:ERR?", "-113,\"Undefined header\"\n");
     EXPECT(":SYSTem:ERRor:NEXT?", "0,\"No error\"\n");
@@ -269,7 +269,7 @@ static void test_compound(void) {
     setup();
     SCPI_REGISTER(mode_cmds);
     mode = "OSC";
-    EXPECT("*IDN?;:MOD?", "OpenHDS,HDS25S,SER123,0.15.0;OSC\n");
+    EXPECT("*IDN?;:MOD?", "FreeHDS,HDS25S,SER123,0.15.0;OSC\n");
     EXPECT(":MOD AG;:MOD?", "AG\n");
     EXPECT(":CH1:SCAL \"a;b\";:CH2:SCAL?", "CH2\n");
     CHECK(strcmp(last_param, "\"a;b\"") == 0);

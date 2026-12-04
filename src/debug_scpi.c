@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include "battery.h"
 #include "board.h"
 #include "dataflash.h"
 #include "deepread.h"
@@ -342,6 +343,17 @@ static int q_etest(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// :DEBug:PC3?: PC3's average, "<counts>,<mV>" (mV on a 3.3 V VDDA): a board temperature, raw (battery.h)
+static int q_pc3(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    int c = battery_pc3_raw();
+    if (c < 0) return SCPI_ERR_EXEC;
+    scpi_out_int(out, c);
+    scpi_out_str(out, ",");
+    scpi_out_int(out, (c * 3300 + 2047) / 4095);
+    return SCPI_OK;
+}
+
 // :DEBug:FAULT: an undefined instruction, to check the fault screen (the scope powers off about 19 s later)
 static int s_fault(const scpi_req_t *req) {
     (void)req;
@@ -364,6 +376,7 @@ static const scpi_cmd_t cmds[] = {
     {":DEBug:ILV:D0", s_ilv_d0, q_ilv_d0, NULL},
     {":DEBug:ILV:CLEar", s_ilv_clear, NULL, NULL},
     {":DEBug:ILV", s_ilv, q_ilv, NULL},
+    {":DEBug:PC3", NULL, q_pc3, NULL},
 };
 
 void debug_scpi_register(const volatile void *status, size_t len, volatile uint32_t *inject_key) {

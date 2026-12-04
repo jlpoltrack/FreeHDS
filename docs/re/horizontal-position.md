@@ -175,7 +175,7 @@ sends `:HORizontal:SCALe`, `:RUNNing STOP` and `:HORizontal:OFFSet` and prints t
 `h`, `f0`, `f4`; `hcheck`, the model above against the emulator. `fpgasweep.py ":HORizontal:SCALe 5.0ns"
 ":HORizontal:OFFSet 1" ...` shows the same register changes; `fpgasweep.py --keys 7 13` presses HOR, then Left.
 
-## Implementation sketch for `scope.c` (Hardware-OpenHDS)
+## Implementation sketch for `scope.c` (Hardware-FreeHDS)
 
 State: `static int32_t hoff;` (columns) and `static int64_t hoff_ps;` beside `tb`; `timebase.c` gains
 `timebase_col_ps(i)` (s/div / 25 in ps) and `timebase_spc(i, one_channel)` (`f0` as float, from `step` and

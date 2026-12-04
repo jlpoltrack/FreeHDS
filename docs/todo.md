@@ -1,4 +1,4 @@
-# OpenHDS: what's left
+# FreeHDS: what's left
 
 Open items only; what is built is in [user-guide.md](user-guide.md), [internals.md](internals.md),
 [loader-and-updates.md](loader-and-updates.md) and [CHANGELOG.md](../CHANGELOG.md). `hds.py`, `oscm.py`,
@@ -25,9 +25,9 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 5. **Screenshots:** 22 saves (the count stays 20, the oldest goes); a noise-like screen (decode with a fast signal) fits.
 6. **The screen in bands** (`frame.c`, 2026-12-03): checked on the scope over USB (screens, no wipe or tear, the power-off
    box, loop rate and reply times: `internals.md` "Frame path"; loader V16 written to slot B and it took the next update
-   over USB). Left: a web-panel session over BLE without lost lines (`blelog.py`); loader V16's own screen (F1 held at
-   power-on); the meter's and generator's frame times from the `ui:` lines after a power cycle (`tools/respcheck.py
-   --screen meter|gen --log`).
+   over USB). Left: a web-panel session over BLE without lost lines (`blelog.py`); loader V17's own screen (F1 held at
+   power-on; its title and USB strings say FreeHDS); the meter's and generator's frame times from the `ui:` lines
+   after a power cycle (`tools/respcheck.py --screen meter|gen --log`).
 7. **Save on Single** (2026-12-03): checked over BLE with Force trigger (`tools/singlesave_check.py`: one shot on, none
    off; the shot shows STOP and the captured trace). Left: a capture by a real trigger (a signal on CH1); a re-armed
    Single within 0.7 s saves nothing; the setting kept over power-off.

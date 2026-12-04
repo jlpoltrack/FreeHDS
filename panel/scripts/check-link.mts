@@ -1,7 +1,7 @@
 // Self-check for src/link.ts (framing, pipelining, late replies, identify), the Bode sweep and the
 // firmware dialog, against a fake one-command-at-a-time device. Run: `npm run check`.
 import assert from 'node:assert/strict';
-import { blockedHeader, Link, sleep } from '../src/link.ts';
+import { blockedHeader, isOpenHds, Link, OPEN_FW, sleep } from '../src/link.ts';
 import { link } from '../src/io/core.ts';
 import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setMode, startDmmLog } from '../src/io/index.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
@@ -72,6 +72,16 @@ import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
   assert.equal(await l.identify(), IDN);
   check();
   await l.close();
+}
+
+// --- the HDS25S firmware under all its names: units in the field still answer with the old ones ---
+{
+  const names = ['FreeHDS', 'OpenHDS', 'OpenScopemeter'];
+  for (const n of names) {
+    assert.ok(OPEN_FW.test(`${n},HDS25S,SER,0.15.0`) && isOpenHds(`${n},HDS25S,SER,loader V17 slot A`), n);
+  }
+  assert.ok(OPEN_FW.test('OpenOSC,DS1052,1,0.30') && !isOpenHds('OpenOSC,DS1052,1,0.30') && !OPEN_FW.test('OWON,HDS25S,1,V8.8.0'));
+  check(names.length + 1);
 }
 
 // --- firmware guard: no spelling the firmware parser accepts reaches MMEM:UPLoad or SYSTem:RECovery ---

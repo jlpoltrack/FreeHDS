@@ -5,7 +5,7 @@
                           registers directly (no code on the target), so the stock firmware resumes afterwards.
   restore-app IMAGE:      write the app range (0x0800C800-0x0807CFFF) from a full 512 KB dump, verify it, reset.
                           First checks what is there; --force writes even when it differs from IMAGE.
-  write-app BIN:          erase the app range and write OpenHDS's install.bin (stage 0, loader slots A and B,
+  write-app BIN:          erase the app range and write FreeHDS's install.bin (stage 0, loader slots A and B,
                           main image, commit record), verify it, reset. Anything else is refused.
   write-stage0 BIN:       erase and program only the stage 0 page (0x0800C800-0x0800CFFF) from build/stage0.bin (or a
                           page image), body first and the stack word last, verify it, reset: the only way to change
@@ -255,7 +255,7 @@ def _is_v1_install(data: bytes) -> bool:
 
 
 def check_install(data: bytes) -> list[str]:
-    """Why DATA is not a complete OpenHDS install image (build/install.bin, layout V2), empty if it is: stage 0
+    """Why DATA is not a complete FreeHDS install image (build/install.bin, layout V2), empty if it is: stage 0
     of version 2 or later whose entry lies in its page, at least one loader slot that stage 0 would start (header,
     vectors, tag, CRC), and the main image with a matching commit record. Bare loaders, bare main images and
     images of the first layout fail."""
@@ -334,10 +334,10 @@ def write_app(args) -> int:
     data = Path(args.image).read_bytes()
     problems = check_install(data)
     if problems:
-        print(f"refused: {args.image} is not an OpenHDS install image (this repo's "
+        print(f"refused: {args.image} is not a FreeHDS install image (this repo's "
               "build/install.bin): " + "; ".join(problems))
         print("A bare loader or main image never goes here: update the main image over USB with "
-              "Tools-Bench oscupdate.py")
+              "tools/oscupdate.py")
         return 2
     return program_app(args, data)
 
@@ -355,10 +355,10 @@ def main() -> int:
     ra.add_argument("--force", action="store_true", help="write even if the app range differs from IMAGE")
     ra.add_argument("--no-precheck", action="store_true", help="skip the read-only check (with --force)")
     ws = sub.add_parser("write-stage0", help="rewrite only the stage 0 page from build/stage0.bin")
-    ws.add_argument("image", help="Hardware-OpenHDS build/stage0.bin (or a page image)")
+    ws.add_argument("image", help="Hardware-FreeHDS build/stage0.bin (or a page image)")
     sub.add_parser("hold-power", help="halt the MCU and drive PA1 (power hold) high; hold the power key first")
-    wa = sub.add_parser("write-app", help="erase the app range and write OpenHDS's install.bin")
-    wa.add_argument("image", help="Hardware-OpenHDS build/install.bin")
+    wa = sub.add_parser("write-app", help="erase the app range and write FreeHDS's install.bin")
+    wa.add_argument("image", help="Hardware-FreeHDS build/install.bin")
     args = ap.parse_args()
     if args.cmd == "restore-app":
         return restore_app(args)

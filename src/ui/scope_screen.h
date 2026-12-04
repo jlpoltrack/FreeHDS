@@ -12,6 +12,8 @@
 #define UI_SCOPE_MEAS 8           // measurement rows at most
 #define UI_SCOPE_MEAS_BOTH 4      // items per channel with both channels' strips
 #define UI_SCOPE_LABELS 24        // decode labels on the screen at most
+#define UI_SCOPE_READOUT_X 38     // the top bar's channel readouts, between the pill and GEN/USB/BLE (test_readout_fit)
+#define UI_SCOPE_READOUT_W 95
 #define UI_STRIP_H 14             // a row of the measurement and cursor strips: over the grid, above the decode strip and keys
 // The FPGA's grid lines are 25 px apart from (UI_GRID_X, UI_GRID_Y): centre row 119, column 160 (read back)
 #define UI_SCOPE_CY (UI_GRID_Y + 4 * 25)  // screen row of 0 V at position 0: 1 px per count
@@ -57,7 +59,7 @@ typedef struct {
     bool usb, gen;
     bool ble;  // a BLE host sent a command lately
     ui_scope_ch_t ch[2];
-    bool cal_fb;        // footer tag: calibration fallback
+    bool cal_fb;        // CAL tag at the grid's top right: calibration fallback
     bool readouts;      // measurement strip shown
     uint8_t meas_ch;
     bool meas_record;  // the panel measures the stopped record (Measure > Span), not the screen

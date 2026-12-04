@@ -52,7 +52,7 @@ const dec = new TextDecoder();
 // keys work; under SYST:REM only the app changes them (MENU hold ends Remote, seen in the status), so
 // then once 1.3 s after an edit (remote() ignores the device for 1.2 s) and every 5 s as a safety net.
 const STATUS_MS = 500, SETTINGS_MS = 500, LOCKED_SETTINGS_MS = 5000, EDIT_READ_MS = 1300;
-// OpenHDS over its BLE bridge: a query is about 33 ms, and status and settings every 500 ms took about 0.9 s of every 0.5 s,
+// FreeHDS over its BLE bridge: a query is about 33 ms, and status and settings every 500 ms took about 0.9 s of every 0.5 s,
 // leaving the trace the gaps. There status every 1.5 s, settings every 4 s and 1.3 s after an edit (2026-12-03).
 const BLE_STATUS_MS = 1500, BLE_SETTINGS_MS = 4000;
 const slowLink = () => link.kind === 'ble' && get().model === 'HDS25S';
@@ -546,7 +546,7 @@ async function measureLive(got: Frame[], readUnder: string) {
   const changed = key !== statsOf.key, skip = changed && !(stopped && readUnder === key);
   if (changed) { statsOf.key = key; resetMeasStats(); }
   const stats = scopeData.stats; // Reset pressed while WAV:MEAS? is out: its replies are of the old run
-  // OpenHDS's live view: measured here, as WAV:MEAS? reads the record (see hdsView).
+  // FreeHDS's live view: measured here, as WAV:MEAS? reads the record (see hdsView).
   const replies = desktop() && !got.some((f) => f.lo && f.xinc === f.win?.interval) ? await wavRun(got.flatMap((f) => [`WAV:SOUR CHAN${f.ch + 1}`, 'WAV:MEAS? SCR']), 3000) : [];
   const meas = scopeData.meas.map((m, i) => (s.ch[i].on ? m : null)); // a channel whose frame failed keeps its last
   got.forEach((f, k) => {
@@ -656,7 +656,7 @@ async function fetchLive(st: Live, chans: (0 | 1)[], keep: boolean): Promise<Fra
   return got;
 }
 
-// OpenHDS while running, for the trace alone: the screen readout (WAV:VIEW?), read without stopping the acquisition.
+// FreeHDS while running, for the trace alone: the screen readout (WAV:VIEW?), read without stopping the acquisition.
 // A record read stops and restarts it, which blanks the scope's own trace for a moment: at the panel's rate the screen
 // stayed blank (2026-12-03). The FFT, decode, X-Y and a stopped scope read the record as before.
 const hdsView = () => {

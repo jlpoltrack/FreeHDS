@@ -27,20 +27,28 @@ GROUPS = {
     "fill": ("gfx_fill", "span", "gfx_hline", "gfx_vline", "gfx_rect", "gfx_round_fill", "gfx_line", "mark", "put",
              "gfx_hdots"),
     "text": ("gfx_text", "gfx_text_scaled", "gfx_text_zoom", "gfx_text_zoom_xy", "gfx_text_box", "gfx_pixel",
-             "gfx_char_width", "gfx_text_width", "glyph"),
+             "gfx_char_width", "gfx_text_width", "glyph", "gfx_text_halo", "glyph_1to1", "glyph_1to1.isra.0"),
 }
 # The frame's trip to the FPGA: the bands by the CPU (frame.c), the DMA start and polls (0.14 and before), or the CPU
 # loop (older images). The draw count of a banded image is every band's painting together.
 FLUSH = {"lcd_frame_rows", "lcd_frame_begin", "lcd_frame_end", "frame_send", "uart_link_poll", "uart_dma_poll",
          "uart_scpi_flow_tick", "uart_flow_tick", "uart_dma_stats", "board_millis", "cycles",
          "lcd_flush", "lcd_flush_begin", "lcd_stream_begin", "lcd_stream_wait", "lcd_stream_poll", "lcd_stream_busy",
-         "lcd_flush_busy", "dma_start", "dma_done", "dma_failed", "channel", "ticks"}
+         "lcd_flush_busy", "dma_start", "dma_done", "dma_failed", "channel", "ticks",
+         "wait_ms", "board_watchdog_feed"}  # a wait (CH2 switched on just before the first frame) is not drawing
+
+
+# Freq, Pk-pk, Max, Min, Mean, RMS, Rise, Duty on (Counter off); Readouts and Cursors on
+HEAVY = [(0x62, 0), (0x63, 1), (0x65, 1), (0x66, 1), (0x67, 1), (0x68, 1), (0x69, 1), (0x6A, 1), (0x6C, 1), (0x72, 1),
+         (0x73, 1)]
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("elf", type=pathlib.Path)
     ap.add_argument("--top", type=int, default=12)
+    ap.add_argument("--heavy", choices=("one", "both"), help="scope: eight measurements (or Both) and the cursors on, "
+                    "as respcheck.py --heavy")
     ap.add_argument("--calls", default="", help="also count the calls (entries) of these functions, comma separated")
     args = ap.parse_args()
     flash = rt.ROOT / "out/firmware/gd32f303-flash-a.bin"
@@ -76,7 +84,11 @@ def main() -> int:
         mode_fns = ("modes_key_release", "modes_key_hold") if "modes_key_release" in self.sym else ("modes_key",)
         if fn in mode_fns and a and a[0] == 5:
             state["screen"] += 1
-        return orig_call(self, fn, cap, a, tick)
+        r = orig_call(self, fn, cap, a, tick)
+        if fn == "modes_init" and args.heavy:  # menu_scope.h's ids, as MEAS:SHOW, MEAS:SOUR and DISP:CONT set them
+            for sid, v in HEAVY + ([(0x60, 2), (0x20, 1)] if args.heavy == "both" else [(0x60, 0)]):  # Both needs CH2 on
+                orig_call(self, "scope_ui_set_setting", 20_000_000, (sid, v), tick)
+        return r
 
     rt.Machine.call = call
     rt.ui_scenario(rt.Machine(args.elf, flash if flash.exists() else None))

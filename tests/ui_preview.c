@@ -574,7 +574,8 @@ static void gen_screens(const char *dir) {
     g.levels_fixed = true;
     g.amp_mv = 1000;
     g.offset_mv = 0;
-    g.freq_hz = 1;
+    g.freq_hz = 0;
+    g.freq_mhz = 400;  // 0.4 Hz, set over SCPI: shown to the millihertz, with its period
     g.on = true;
     g.sel = 2;
     ui_gen_draw(&g);

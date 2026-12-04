@@ -28,7 +28,7 @@ const char *sysmenu_about(void) {
     uint32_t now = board_millis();
     about_sec = clock_local_now(now);
     if (!clock_now_text(when, now)) strcpy(when, "No date or time set");
-    const char *parts[] = {"OpenHDS ", version, "\nScope, meter, generator\nGPL-3.0, no warranty\n", when};
+    const char *parts[] = {"FreeHDS ", version, "\nScope, meter, generator\nGPL-3.0, no warranty\n", when};
     unsigned n = 0;
     for (unsigned p = 0; p < 4; p++) {
         for (const char *s = parts[p]; *s && n + 1 < sizeof about; s++) about[n++] = *s;

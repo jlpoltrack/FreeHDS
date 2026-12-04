@@ -1,4 +1,4 @@
-# Hardware-OpenHDS
+# Hardware-FreeHDS
 
 Open-source replacement firmware for the Owon HDS25S handheld oscilloscope, multimeter and signal generator
 (GD32F303VET6 MCU, Anlogic EG4X20 FPGA). It replaces Owon's application and leaves Owon's bootloader and the unit's

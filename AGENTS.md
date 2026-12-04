@@ -1,11 +1,11 @@
-# Agent guide: Hardware-OpenHDS
+# Agent guide: Hardware-FreeHDS
 
 Open-source firmware for the Owon HDS25S handheld oscilloscope, meter and generator (GD32F303VET6 MCU, Anlogic EG4X20 FPGA),
 modelled on [OpenOSC](https://github.com/bve/OpenOSC) but independent of it. Our stage 0 sits at `0x0800C800`, the main image
 at `0x0800D000`, the resident loader in slots A' and B' (layout V2, `src/layout.h`); Owon's bootloader and the unit's
 calibration stay untouched. Users: `README.md`, `docs/user-guide.md`. Build, tests, tools, source layout and debugging:
 [docs/development.md](docs/development.md). A clone of OpenOSC for reference is in `../../SDKs/OpenOSC` (pull it before reading). Full code reviews are
-logged in [docs/reviews.md](docs/reviews.md): a new one starts at the last one's commit. The stock firmware analysis, hardware notes and SWD tools are here too
+logged in [docs/reviews.md](docs/reviews.md): a new one starts at the last one's commit, and one precedes every release. The stock firmware analysis, hardware notes and SWD tools are here too
 (`docs/re/`, `docs/hardware/`, `tools/re/`), and so are the BLE bridge's ESP32-C3 firmware (`bridge/`, MIT) and the update
 tools `tools/oscupdate.py` and `tools/c3update.py` (moved from Tools-Bench on 2026-12-03), and the web panel (`panel/`,
 MIT, a fork of Fyfar's OpenOSC Panel: `docs/panel.md`). Tools-Bench `hds25s/` keeps the
@@ -19,10 +19,9 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
 - **Never write MCU flash `0x08000000`-`0x0800C7FF` (Owon's bootloader) or `0x0807D000`-`0x0807FFFF` (upgrade flag,
   identity, calibration: the only copy)**, and never the data flash below `0x100000` (stock's FAT volume: its boot
   sector at `0x3F000`, FAT, root and `SYSTEM/table.bin`; stock reformats it if mounting fails) or the FPGA's SPI1 flash
-  (owner, 2026-11-29/30). Stock's volume nominally spans the whole chip but holds 8 KB, all below `0x48000`; the owner
-  gave `0x100000`-`0x6FFFFF` to our logs on 2026-12-03 (clusters stock's FAT marks free, as our region above). Everything of ours fits `0x0800C800`-`0x0807CFFF` and the
-  data flash's `0x100000`-`0x7FFFFF` (the logs at `0x200000`-`0x6FFFFF`; then superblock, 64 KB settings ring, one test sector, the
-  screenshot slots from `0x712000`, the reference waveforms' 32 KB from `0x7E4000`; the last 80 KB stay erased for later).
+  (owner, 2026-11-29/30). Stock's volume nominally spans the whole chip but holds 8 KB, all below `0x48000`. Everything of
+  ours fits `0x0800C800`-`0x0807CFFF` and the data flash's `0x100000`-`0x7FFFFF` (clusters stock's FAT marks free; the
+  owner gave `0x100000`-`0x6FFFFF` to our logs on 2026-12-03); its map is `src/dflash_layout.h`.
 - **Our flash writes go through `flash.c` and `flash_policy.c`; data-flash writes are decided only in `dataflash_policy.c`**
   (no chip or block erase exists; the loaders have no SPI code). The loader writes only the main image's pages and the commit
   page; the main image only the one loader slot being written, between `flash_arm_slot` calls. Never stage 0, never the slot
@@ -50,7 +49,7 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   the default, or a new block of `settings_blocks[]` with its own check, applied through its module's setter. A block that
   fails its check takes its defaults alone; a bad core (first 48 bytes) refuses the record. Anything else needs a new
   `SETTINGS_VERSION`. Keep a downgrade in mind: older builds check the core and the blocks they know (0.6 refused a core field
-  holding new bits, 2026-12-01).
+  holding new bits, 2026-12-01). A stored list index keeps its order once released.
 - **Settings are written only from `settings_poll`'s quiet moments or at power-off**; the data-flash erase is started ahead
   and polled, never waited out in the main loop (power-off and Restore defaults wait, bounded).
 - **Dumps, vendor PDFs, Owon code and the FPGA bitstream stay out of git.** The original dumps (MCU flash, option bytes, both
@@ -73,6 +72,8 @@ Startup, hand-over and hardware:
   stock's bytes (`00`-`03`, `06`, `EE`, started as stock: `AA`=1, 500 ms, `EE`) plus `05`** (frequency, sent once per switch);
   never `CC` (it left U15 sending odd frames until a power-off); any other byte needs the owner and a gated build. Selector
   pins follow stock's wrappers' polarity, not their argument (`meter.c`).
+- **The Play/Pause light's patterns live only in `led.c`** (red, green while PB9 is low; `test_led`): no screen's pattern
+  repeats the loader's 250 ms red/green alternation, which tells the owner an update is running.
 - **Never send stock's factory commands** (`:SECurity`, `SERial`, `DOWNload:TXT`, `Selfcorrec`, `AUTocalibration`,
   `:INTernal`, `PRACTISE:*`): they rewrite per-unit or calibration data. Self calibration is ours (`:SYSTem:TRIM:*`): it moves
   only the position DAC and `5A`, gives every borrowed setting back on every exit (`selfcal_cancel`; `test_selfcal_hw`),
@@ -105,6 +106,9 @@ Commands, UI and code:
 
 - **OpenOSC's command set is the only SCPI dialect** (owner): its names and reply forms, never two commands for one thing,
   our own names only where OpenOSC has none (`docs/scpi.md`). Check zoyi_gui's parser before changing a reply.
+- **Upstream reviews go through the `upstream-review` skill** (yoga's daily OpenOSC reports): it reads only the reports
+  after `docs/openosc-compare.md`'s "Reports taken in through" date and moves it (owner, 2026-12-04). The repo, not the
+  page, records what was taken in, so no session rereads every report.
 - **Every setting has an SCPI command** (owner, 2026-12-01): a new menu row gets one (`menu_scpi.c` for menu-only ones); keys
   over `:SYSTem:KEY` only as a stopgap.
 - **`src/ui/` stays hardware-free**; menus change settings only through `ui_menu_ops_t` callbacks. Pixel value 0 is the
@@ -115,16 +119,21 @@ Commands, UI and code:
   is fetched into `third_party/`, never committed.
 - **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests); run
   `tools/release_check.sh` before every commit.
-- **Versions and tags only at a release** (owner, 2026-12-01): changes collect under "Unreleased" in `CHANGELOG.md`; a
-  release bumps `VERSION` (`main.c`), tags `v<version>` and makes a GitHub release with `app.bin`, `install.bin` and the
-  bridge's `ble_bridge.bin` built from the tag, their SHA-256 in the notes (the bridge's since 0.14: the pair must match). Other tags only mark archives (`pre-squash-*`, `layout-v1-migration`).
+- **Versions and tags only at a release** (owner, 2026-12-01): changes collect under "Unreleased" in `CHANGELOG.md`. A
+  release starts with a Fable review from the last one's commit, its fixes committed and logged in `docs/reviews.md` (owner,
+  2026-12-04); then it bumps `VERSION` (`main.c`), tags `v<version>` and makes a GitHub release with `app.bin`, `install.bin`
+  and the bridge's `ble_bridge.bin` built from the tag, their SHA-256 in the notes (the pair must match). Build them in a
+  `git archive` copy, the bridge with that copy as the current directory and `IDF_PATH` set (`idf.sh` takes the firmware
+  folder from the current directory and the SDK from beside the script). Other tags only mark archives (`pre-squash-*`,
+  `layout-v1-migration`).
   **Version format X.Y.Z from 0.15.0** (owner, 2026-12-03: one scheme across repos, as ECK and GPIB-Adapters): `VERSION`
-  is `"X.Y.Z"`, tags `vX.Y.Z`, CHANGELOG headings `## X.Y.Z (date)`, GitHub release titles "OpenHDS vX.Y.Z" (as ECK's
+  is `"X.Y.Z"`, tags `vX.Y.Z`, CHANGELOG headings `## X.Y.Z (date)`, GitHub release titles "FreeHDS vX.Y.Z" (as ECK's
   "ECK vX.Y.Z"). Tags v0.7-v0.14 keep their names, and tools keep accepting X.Y: units in the field report it.
 - **History: one commit per release** (owner, 2026-12-04, as ECK): commit work between releases as normal commits; the
-  release squashes every commit since the last tag into `OpenHDS vX.Y.Z: <summary>` (body: the squashed subjects),
+  release squashes every commit since the last tag into `FreeHDS vX.Y.Z: <summary>` (body: the squashed subjects),
   tags it (annotated, the same title) and force-pushes `main` and the tag. First `git bundle create
-  backups/git-history/pre-squash-<date>.bundle --all` and a `pre-squash-<date>` tag on the old head (it keeps quoted
+  backups/git-history/pre-squash-<date>.bundle --all` and a `pre-squash-<date>` tag on the old head (a second that day:
+  `<date>b`; it keeps quoted
   hashes such as `docs/panel.md`'s reachable); then fix hashes the docs quote (`docs/reviews.md`).
 - **Refactors keep images identical** (`tools/build_hashes.sh` on a `git archive HEAD` copy and the tree); a change that
   must alter code but not hardware behaviour passes `tools/regtrace.py old.elf new.elf`.
@@ -144,8 +153,8 @@ BLE bridge (`bridge/`, ESP-IDF on the ESP32-C3 inside the scope; `docs/bridge-ot
   the link layer runs one procedure at a time, and none may be waited for or break the link.
 - **Scope off means the UART line low for 1 ms, not one low sample**: a full-rate reply is low about half the time, and
   sampling put the bridge into deep sleep mid-screenshot (2026-11-30). Its counters survive: `tools/c3update.py --stats`.
-- **Its identities**: the update self-test (`bridge/main/idn.h`) accepts `OWON,HDS`, `OpenHDS,HDS` and `OpenScopemeter,HDS`
-  (the name until 2026-12-01); a fix to it is installed by the update that carries it.
+- **Its identities**: the update self-test (`bridge/main/idn.h`) accepts `OWON,HDS`, `FreeHDS,HDS`, `OpenHDS,HDS`
+  (the name until 2026-12-04) and `OpenScopemeter,HDS` (until 2026-12-01); a fix to it is installed by the update that carries it.
 - **Its flash layout changes only over USB** (`bridge/partitions.csv`, bootloader settings, case open): BLE updates replace the
   app only. Keep `ota_0`/`ota_1` and rollback, or the C3 inside the scope can no longer be updated. Erase as you go
   (`OTA_WITH_SEQUENTIAL_WRITES`): an up-front erase stalled the radio and dropped the link (2026-11-23).

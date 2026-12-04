@@ -18,7 +18,7 @@ function size(bytes: number) {
 
 export function FilesDialog() {
   const [ready, setReady] = useState(false); // the live loop has stopped
-  const hds = useDev((st) => st.model === 'HDS25S'); // OpenHDS keeps only the Save key's screenshots
+  const hds = useDev((st) => st.model === 'HDS25S'); // FreeHDS keeps only the Save key's screenshots
   const [folder, setFolder] = useState<io.Folder>('SCREENSHOTS');
   const [list, setList] = useState<Listing>(null);
   const [busy, setBusy] = useState<string | null>(null); // the file being downloaded

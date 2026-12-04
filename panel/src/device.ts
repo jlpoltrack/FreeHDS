@@ -37,13 +37,13 @@ export let XY_TB_MAX = TIMEBASES.indexOf(100e-3);
 export const VDIV_MV = [20, 40, 50, 100, 200, 500, 1000, 2000, 2500, 5000, 10000];
 // Probe ratios the firmware takes (CHANn:PROB); 20 and 200 from the 0.22 level (acquisition/probe_attenuation.hpp).
 const PROBES = [1, 10, 50, 100, 500, 1000, 10000];
-const PROBES_HDS = [1, 10, 100, 1000]; // CHANn:PROB (Hardware-OpenHDS src/zoyi_scpi.c)
+const PROBES_HDS = [1, 10, 100, 1000]; // CHANn:PROB (Hardware-FreeHDS src/zoyi_scpi.c)
 const PROBES_V022 = [1, 10, 20, 50, 100, 200, 500, 1000, 10000];
 export const probesFor = (fw: string | undefined) => (hdsFeatures ? PROBES_HDS : fwHas(fw, 'v022') ? PROBES_V022 : PROBES);
 export const MEM_DEPTHS = [65536, 131072, 262144, 524288];
 
 // The board's steps, swapped into the arrays above in place at connect (the store keeps indexes into them and reads
-// the settings back right after). OpenHDS (src/timebase.c, src/scope.c): 29 timebases 5 ns-10 s, ten V/div ranges
+// the settings back right after). FreeHDS (src/timebase.c, src/scope.c): 29 timebases 5 ns-10 s, ten V/div ranges
 // 10 mV-10 V at 1x, one 8000-point record (ACQ:MDEP takes only that).
 const OPENOSC_BOARD = { tb: [...TIMEBASES], vdiv: [...VDIV_MV], depths: [...MEM_DEPTHS] };
 const HDS_BOARD = {
@@ -68,7 +68,7 @@ export const SHAPES: { id: Shape; label: string }[] = [
   { id: 'HALF', label: 'Half sine' },
   { id: 'POS', label: 'Positive sine' },
   { id: 'RAMP', label: 'Ramp' },
-  { id: 'PULS', label: 'Pulse' }, // OpenHDS: its duty (SOUR:PULS:DCYC) is the pulse's; its square stays at 50 %
+  { id: 'PULS', label: 'Pulse' }, // FreeHDS: its duty (SOUR:PULS:DCYC) is the pulse's; its square stays at 50 %
 ];
 
 // Scope trigger types (TRIG:MODE, firmware docs/SCOPE_TRIGGERS.md); all but Edge need FW.qualTrig.
@@ -120,7 +120,7 @@ export const MODELS: Record<Model, {
     duty: { min: 1, max: 100, step: 0.1 },
     levels: false, amplitude: true, counts: 66000,
   },
-  // OpenHDS on the Owon HDS25S (Hardware-OpenHDS src/gen.h, docs/scpi.md "Generator"): no triangle or half sines
+  // FreeHDS on the Owon HDS25S (Hardware-FreeHDS src/gen.h, docs/scpi.md "Generator"): no triangle or half sines
   // (0: not offered), a ramp of any symmetry instead, and a pulse.
   HDS25S: {
     maxHz: { SIN: 25_000_000, SQU: 10_000_000, TRI: 0, HALF: 0, POS: 0, RAMP: 1_000_000, PULS: 10_000_000 },
@@ -145,15 +145,15 @@ export function fwAtLeast(fw: string | undefined, min: string): boolean {
 // probes 20/200, SYST:DMM:TEMP:TYPE, per-value R/C prefix). One level, not one gate per pre-release:
 // 0.22.0-0.22.11 count as 0.21. Values only newer firmware reports (VID, CNT?) need no gate.
 // files: MMEM (the Files dialog), part of the desktop set on OpenOSC.
-// view: OpenHDS's WAV:VIEW? live view (SYST:CAP? VIEW); upstream's own WAV:VIEW? path stays under v022.
+// view: FreeHDS's WAV:VIEW? live view (SYST:CAP? VIEW); upstream's own WAV:VIEW? path stays under v022.
 export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', files: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', view: '0.22.12' } as const;
 type FwFeature = keyof typeof FW;
-// Below the minimum or unreadable: no gated feature at all. OpenHDS numbers its versions its own way: there the
+// Below the minimum or unreadable: no gated feature at all. FreeHDS numbers its versions its own way: there the
 // features come from SYST:CAP? (openHdsCaps), set for the connection.
 export const fwHas = (fw: string | undefined, f: FwFeature) =>
   hdsFeatures ? hdsFeatures.has(f) : fwAtLeast(fw, FW.min) && fwAtLeast(fw, FW[f]);
 
-// OpenHDS (Hardware-OpenHDS docs/scpi.md SYST:CAP?): `KEY=value` fields, DATA a `;` list. WAVE and MEAS are the
+// FreeHDS (Hardware-FreeHDS docs/scpi.md SYST:CAP?): `KEY=value` fields, DATA a `;` list. WAVE and MEAS are the
 // desktop reads (WAV:FRAM?, WAV:POIN:MODE PEAK, WAV:MEAS?); no MMEM, no qualified triggers, nothing of the 0.22 level.
 let hdsFeatures: Set<FwFeature> | null = null;
 export function openHdsCaps(cap: string | null) {

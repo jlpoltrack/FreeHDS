@@ -44,8 +44,8 @@ const char *meterfmt_func_name(enum meter_func f);
 enum meter_base meterfmt_func_base(enum meter_func f);
 bool meterfmt_is_current(enum meter_func f);
 // The voltage warning (the screen's high-voltage mark; OpenOSC #327's rule): a live V reading whose magnitude reaches
-// the threshold, or OL in V or mV (the voltage unknown); it clears below 95 % of it. A frame without a reading (a range
-// change, or one U15 flags) keeps WAS; another function, AC Hz included, clears it. OpenOSC also warns while the meter
+// the threshold, or OL in V or mV (the voltage unknown), never in the diode test; it clears below 95 % of it. A frame without a
+// reading (a range change, or one U15 flags) keeps WAS; another function, AC Hz included, clears it. OpenOSC also warns while the meter
 // chip holds or is relative: ours never asks U15 for either (HOLD and REL are the MCU's). Defaults 30 V AC RMS (handheld meters' convention,
 // IEC 61010's 33 V) and 48 V DC (owner, 2026-12-04; OpenOSC 60); thresholds 10-250 V as OpenOSC's.
 #define METER_HV_AC 30U

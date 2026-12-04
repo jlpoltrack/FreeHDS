@@ -20,7 +20,7 @@ import { byKey, fetchChannel, forgetWav, parseFrame, QUAL_Q, readScopeReplies, S
 export const sweepScope = (qual: boolean) => [
   ...(qual ? ['TRIG:MODE EDGE'] : []),
   'CHAN1:DISP ON', 'CHAN2:DISP ON', 'CHAN1:COUP AC', 'CHAN2:COUP AC', 'CHAN1:OFFS 0', 'CHAN2:OFFS 0',
-  'ACQ:ROLL OFF', ...(MEM_DEPTHS.length > 1 ? [`ACQ:MDEP ${MEM_DEPTHS[0] / 2}`] : []), 'TIM:OFFS 0', // OpenHDS: one fixed record
+  'ACQ:ROLL OFF', ...(MEM_DEPTHS.length > 1 ? [`ACQ:MDEP ${MEM_DEPTHS[0] / 2}`] : []), 'TIM:OFFS 0', // FreeHDS: one fixed record
   'TRIG:EDGE:SOUR CHAN1', 'TRIG:EDGE:SLOP POS', 'TRIG:EDGE:NREJ OFF', 'TRIG:EDGE:LEV 0', 'TRIG:SWE AUTO', 'RUN',
 ];
 // The timebase only when it moves (1-2-5 steps: every few points). Each command is a device pass, ~24 ms
@@ -181,7 +181,7 @@ async function freshPair(recordMs: number) {
   }
 }
 
-// OpenHDS: each record read stops and restarts the acquisition, so two reads never share one; WAV:FRAM? holds both
+// FreeHDS: each record read stops and restarts the acquisition, so two reads never share one; WAV:FRAM? holds both
 // channels of one. The first read may be of a record begun before the new setting, the next one is begun after it.
 async function hdsPair(until: number): Promise<[Frame, Frame] | null> {
   for (let n = 0; performance.now() < until && sweeping();) {

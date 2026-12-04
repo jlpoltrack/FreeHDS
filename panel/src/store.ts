@@ -93,7 +93,7 @@ export type State = {
   decoder: Decoder | null; // null: not read (or Decode off)
   xy: boolean; // the scope plots CH2 against CH1 (the meter itself stays Y-T); off on every load
   xyStyle: XyStyle;
-  liveRecord: boolean; // OpenHDS: the live trace from the record (full resolution; blanks the scope's own trace), not WAV:VIEW?
+  liveRecord: boolean; // FreeHDS: the live trace from the record (full resolution; blanks the scope's own trace), not WAV:VIEW?
   bodeCursors: boolean;
   logging: boolean;
   armed: boolean; // waiting for `trig.start`; never while logging

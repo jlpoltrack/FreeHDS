@@ -1,6 +1,6 @@
 # SCPI reference
 
-Commands the main image answers over USB (`1209:0002`, product string `OpenHDS HDS25S`) and over USART0, the
+Commands the main image answers over USB (`1209:0002`, product string `FreeHDS HDS25S`) and over USART0, the
 BLE bridge's link. Since 2026-11-30 OpenOSC's command set is the only dialect (owner): stock's Owon forms are gone, never two
 commands for one thing, and our own names only where OpenOSC has none (decode settings, debug, the image step and trims of self calibration, screenshots).
 End every command with `\n`. The loader's commands and `:SYSTem:LOADer...` are in [loader-and-updates.md](loader-and-updates.md).
@@ -25,7 +25,7 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 
 | Command | Reply / effect |
 |---|---|
-| `*IDN?` | `OpenHDS,HDS25S,<serial>,<version>` (the firmware version, CHANGELOG.md: `X.Y.Z` from 0.15.0, `X.Y` before; the loader's `*IDN?` ends in `loader V<version> slot <A\|B>`) |
+| `*IDN?` | `FreeHDS,HDS25S,<serial>,<version>` (the firmware version, CHANGELOG.md: `X.Y.Z` from 0.15.0, `X.Y` before; the loader's `*IDN?` ends in `loader V<version> slot <A\|B>`) |
 | `:TRIGger:COUPling DC\|AC`, `?` | Trigger coupling, as the menu |
 | `:ACQuire:TYPE NORMal\|PEAK`, `?` | Acquire > Mode: sample or peak detect (Rigol's name; reply `NORM` or `PEAK`; `src/menu_scpi.c`, as are the rows below) |
 | `:MEASure:SOURce CHANnel1\|CHANnel2\|BOTH`, `?` | Measure > Source (BOTH: CH1 and CH2 panels, first 4 items, the screen's values). Span is OpenOSC's `MEAS:CONT BASIS` ([Menu rows](#menu-rows)) |
@@ -116,7 +116,7 @@ ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... 
 
 | zoyi_gui sends | Here |
 |---|---|
-| `*IDN?`, `*CLS`, `SYST:ERR?` | ours as before (`OpenHDS,HDS25S,...`); the app only shows the identity |
+| `*IDN?`, `*CLS`, `SYST:ERR?` | ours as before (`FreeHDS,HDS25S,...`); the app only shows the identity |
 | `*ESE <n>`, `*ESE?`, `*ESR?`, `*STB?`, `*OPC`, `*WAI` | IEEE 488.2: `*ESR?` the events since the last read (1 `*OPC`, 4 query error, 8 device error, 16 execution error, 32 command error; each queued error sets its class's bit), `*STB?` 4 while the error queue holds one, 32 when an event `*ESE` enables is set; `*CLS` clears both. Every command has finished when the next runs, so `*OPC` sets bit 1 at once |
 | `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK,CAL=ZERO` (OpenOSC's fields, `VIEW`, `FILES` and `CLOCK` our tokens for `WAV:VIEW?`, `MMEM:CAT?`/`MMEM:DATA?` and the [clock](#clock); `GEN` and `DMM` left out, neither value fits; zoyi_gui shows its Menus panel for `CONT` and its calibration wizard for `CAL`) |
 | `SYST:MODE?`, `SYST:MODE SCOP\|DMM\|GEN` | the screen (scope, meter, generator); `-221` when the switch is refused |
@@ -251,6 +251,7 @@ them.
 | `:DEBug:ILV <range>,<db3>,<d5a>`, `:DEBug:ILV? <range>` | The interleave trims of the 250 MS/s mode for CH1 range 0-9 (10 mV-10 V/div), applied at once and kept with the settings ([internals.md](internals.md#interleave-correction)): counts added to `B3` (the second ADC half's offset), steps added to `5A` (its gain trim, about 0.14 % a step). `-224` outside the limits (`ilv.h`) |
 | `:DEBug:ILV:D0 <n>`, `?` | Steps added to the ADC clock phase `D0` (+-8; the unit's own is the record's +0x12) |
 | `:DEBug:ILV:CLEar` | All trims to zero, Self calibration's zero trims included: stock's registers and an untouched record |
+| `:DEBug:PC3?` | PC3's average as `<counts>,<mV>` (12-bit, mV on a 3.3 V VDDA): the board temperature stock shows raw as "tempertur": it rises about 25 °C *likely* above the room as the board warms, so it is no cold junction (`docs/re/bringup-notes.md` section 9) |
 | `:DEBug:WINDow?` | The screen's window as `scope.c` sets it (`1C`-`26` are write-only): `<start>,<22>,<1E>,<columns>,<length>,<roll>,<pre>,<post>,<24>,<trigger x 10>` (the last four: the capture's `15`, `17`, fine delay and the trigger's record sample in tenths), start being readout column 0's sample in the deep record |
 | `:DEBug:FPGA? <reg>`, `:DEBug:FPGA <reg>,<value>` | Read any FPGA register (hex with `0x`, or decimal: a bare `41` is register 41 = `0x29`, not `0x41`; Tools-Bench `oscm.py fpga` takes hex and converts); writes are refused (`-224`) for the input relays and attenuator (`2A`, `7F`, `AE`), U15's power (`AA`), the generator output (`90`, `B8`), the panel driver (`FC`), the read-back (`A0`-`A5`), and a backlight (`AD`) above 1000 |
 

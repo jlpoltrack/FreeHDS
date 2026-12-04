@@ -36,12 +36,6 @@ int ui_softkey_value_w(const char *title);  // a one-line key's room for its val
 typedef struct {
     bool running;
     const char *state;       // the pill's word: "AUTO", "TRIG", "WAIT", "STOP"; NULL: RUN or STOP
-    const char *mode;        // "SCOPE", "METER", "GEN"; NULL to leave out
-    const char *timebase;    // e.g. "1.00ms"; NULL to leave out
-    uint8_t trig_ch;         // 1 or 2; 0: no trigger shown
-    bool trig_rising;
-    const char *trig_level;  // e.g. "480mV"
-    const char *rate;        // e.g. "250MS/s"; NULL to leave out
     int battery;             // percent; < 0 unknown
     bool battery_low;        // red icon
     bool battery_charging;   // a bolt over the icon
@@ -60,12 +54,11 @@ int ui_hv_mark(int x, int y, int h);
 uint8_t ui_channel_colour(int ch);
 
 // Scope footer cell: channel tag, V/div, coupling, probe; muted when off
+int ui_channel_readout_w(int ch, const char *vdiv, const char *coupling, const char *probe);  // the drawn width
 void ui_channel_readout(int x, int y, int w, int ch, bool on, const char *vdiv, const char *coupling,
                         const char *probe);
 
-// Label (muted) over a value, or both on one row (ui_readout_row: label left, value right)
-void ui_readout_row(int x, int y, int w, const char *label, const char *value, uint8_t colour);
-
+// A strip item (scope_screen.c): a label and its value
 typedef struct {
     const char *name;
     const char *value;
@@ -73,7 +66,6 @@ typedef struct {
 } ui_meas_t;
 
 // Panel of measurement rows (12 px each) with an optional title; returns its height
-int ui_meas_panel(int x, int y, int w, const char *title, const ui_meas_t *items, int n);
 void ui_panel(int x, int y, int w, int h);  // surface with a frame
 
 // The meter's seven-segment digits right-aligned in the box x, y, w, h and centred in its height, at one height for

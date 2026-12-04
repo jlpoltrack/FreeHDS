@@ -73,8 +73,10 @@ static int mv_y(int32_t mv, int32_t full) {
     return PLOT_Y + PLOT_H / 2 - (int)((int64_t)mv * (PLOT_H / 2) / full);
 }
 
-// The frequency to the hertz (view freq_hz is whole hertz): "1kHz", "12.345kHz", "1.234567MHz"
-static char *freq_exact(char *out, int32_t hz) {
+static float view_hz(const ui_gen_view_t *v) { return (float)v->freq_hz + (float)v->freq_mhz / 1000.0f; }
+
+// The frequency as set: "1kHz", "12.345kHz", "1.234567MHz", below 1 kHz to the millihertz ("0.4Hz", "50.25Hz")
+static char *freq_exact(char *out, int32_t hz, unsigned mhz) {
     static const char *const units[] = {"Hz", "kHz", "MHz"};
     uint32_t f = hz < 0 ? 0 : (uint32_t)hz, div = 1;
     int u = 0;
@@ -85,6 +87,7 @@ static char *freq_exact(char *out, int32_t hz) {
     char *o = out;
     while (n) *o++ = digits[--n];
     uint32_t frac = f % div;
+    if (div == 1) frac = mhz, div = 1000;  // hertz: the millihertz are the fraction
     if (frac) {
         *o++ = '.';
         for (uint32_t d = div / 10; d && frac; d /= 10) {
@@ -107,7 +110,7 @@ static void status_bar(const ui_gen_view_t *v) {
                v->on ? UI_BLACK : UI_TEXT) + 6;
     char f[24];
     x = gfx_text(x, bar_y(&font_medium), ui_gen_shape_label(v), &font_medium, UI_TEXT) + 6;
-    x = gfx_text(x, bar_y(&font_medium), freq_exact(f, v->freq_hz), &font_medium, UI_TEXT) + 6;
+    x = gfx_text(x, bar_y(&font_medium), freq_exact(f, v->freq_hz, v->freq_mhz), &font_medium, UI_TEXT) + 6;
     if (v->load50) gfx_text(x, bar_y(&font_medium), "50" UI_OHM, &font_medium, UI_ACCENT);  // the figures are at 50 ohm
 
     int r = GFX_W - 2 - 17;
@@ -159,9 +162,9 @@ static void preview(const ui_gen_view_t *v) {
         r -= 10;
     }
 
-    if (v->freq_hz > 0) {
+    if (view_hz(v) > 0) {
         char t[24];
-        ui_fmt_si_short(t, 1.0f / (float)v->freq_hz, "s");
+        ui_fmt_si_short(t, 1.0f / view_hz(v), "s");
         int x = PREV_X + PREV_W - 6 - gfx_text_width(t, &font_small);
         int y = PREV_Y + PREV_H - 3 - font_small.height;
         gfx_text(x, y, t, &font_small, UI_TEXT);
@@ -191,7 +194,7 @@ static const char *row_value(const ui_gen_view_t *v, uint8_t row, char *buf) {
     switch (row) {
     case UI_GEN_ROW_SHAPE: return ui_shape_names[v->shape < UI_GEN_SHAPES ? v->shape : 0];
     case UI_GEN_ROW_WAVE: return genwave_names[v->arb < GENWAVE_COUNT ? v->arb : 0];
-    case UI_GEN_ROW_FREQ: return freq_exact(buf, v->freq_hz);
+    case UI_GEN_ROW_FREQ: return freq_exact(buf, v->freq_hz, v->freq_mhz);
     case UI_GEN_ROW_AMP: return ui_fmt_si_short(buf, (float)v->amp_mv / 1000.0f, "Vpp");
     case UI_GEN_ROW_OFFSET: return ui_fmt_si_short(buf, (float)v->offset_mv / 1000.0f, "V");
     case UI_GEN_ROW_LOAD: return v->load50 ? "50" UI_OHM : "High-Z";
@@ -262,7 +265,7 @@ void ui_gen_draw(const ui_gen_view_t *v) {
         ui_numedit_keys(&v->edit, k);
     } else {
         k[0] = (ui_key_t){"Shape", ui_gen_shape_label(v), 0, true};
-        k[1] = (ui_key_t){"Freq", ui_fmt_si_short(f, v->freq_hz, "Hz"), 0, true};
+        k[1] = (ui_key_t){"Freq", ui_fmt_si_short(f, view_hz(v), "Hz"), 0, true};
         k[2] = (ui_key_t){"Ampl", ui_fmt_si_short(a, (float)v->amp_mv / 1000.0f, "Vpp"), 0, !v->levels_fixed};
         k[3] = (ui_key_t){"Output", v->on ? "ON" : "OFF", v->on ? UI_GREEN : 0, true};
     }

@@ -89,6 +89,8 @@ bool gfx_rows_visible(int y, int h) { return y <= clip.y1 && y + h > clip.y0; }
 
 static inline uint8_t *at(int x, int y) { return &fb[((y - band_y0) * GFX_W + x) >> 1]; }
 
+typedef uint32_t __attribute__((may_alias, aligned(1))) word_u;  // a word at any byte
+
 static inline void put(int x, int y, uint8_t c) {
     uint8_t *p = at(x, y);
     *p = (x & 1) ? (uint8_t)((*p & 0xF0) | c) : (uint8_t)((*p & 0x0F) | (c << 4));
@@ -211,9 +213,22 @@ void gfx_round_fill(int x, int y, int w, int h, uint8_t c) {
 }
 
 void gfx_hdots(int x, int y, int w, int step, uint8_t c) {
-    for (int i = 0; i < w; i += step) {
-        gfx_pixel(x + i, y, c);
+    if (y < clip.y0 || y > clip.y1 || step < 1) return;
+    int i = x < clip.x0 ? (clip.x0 - x + step - 1) / step * step : 0, end = x + w - 1 < clip.x1 ? w : clip.x1 - x + 1;
+    if (i >= end) return;
+    c &= 0x0F;
+    if (step == 2) {  // every other pixel is one nibble of each byte: four bytes a word (the strips' dotted panel)
+        int px = x + i, last = px + ((end - 1 - i) & ~1);  // the last dot, not the last column (review 2026-12-04)
+        bool hi = !(px & 1);  // pixel 2j is byte j's high nibble
+        uint32_t keep = hi ? 0x0F0F0F0FU : 0xF0F0F0F0U, v = (hi ? (uint32_t)c << 4 : c) * 0x01010101U;
+        uint8_t *p = at(px, y), *pend = at(last, y);  // the bytes holding the first and the last dot
+        for (; p + 3 <= pend; p += 4) *(word_u *)p = (*(word_u *)p & keep) | v;
+        for (; p <= pend; p++) *p = (uint8_t)((*p & keep) | v);
+        mark(y, y);
+        return;
     }
+    for (; i < end; i += step) put(x + i, y, c);  // the row and the columns checked once
+    mark(y, y);
 }
 
 // Glyph index in the font, or -1
@@ -260,8 +275,6 @@ int gfx_text_width(const char *s, const gfx_font_t *f) {
 #define CR16(b) CR4(b), CR4((b) + 4), CR4((b) + 8), CR4((b) + 12)
 #define CR64(b) CR16(b), CR16((b) + 16), CR16((b) + 32), CR16((b) + 48)
 static const uint32_t col_nibbles[256] = {CR64(0), CR64(64), CR64(128), CR64(192)};
-
-typedef uint32_t __attribute__((may_alias, aligned(1))) word_u;
 
 // Nibble k of the mask moves to pixel k of the row: pixel 2j is the high nibble of byte j, so swap each byte's nibbles
 static inline uint32_t swap_nibbles(uint32_t m) { return (m << 4 & 0xF0F0F0F0U) | (m >> 4 & 0x0F0F0F0FU); }
@@ -335,6 +348,40 @@ int gfx_text_zoom_xy(int x, int y, const char *s, const gfx_font_t *f, uint8_t c
             else glyph_zoom(x, y, b, gw, f, c, xn, xd, yn, yd);
         }
         x += gfx_char_width(*s, f) * xn / xd;
+    }
+    return x;
+}
+
+// The glyph's outline: every pixel within one of a set one, as a bitmap 2 wider and 2 taller, drawn at (x-1, y-1)
+#define HALO_ROWS 24
+int gfx_text_halo(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, uint8_t halo) {
+    if (f->height + 2 > HALO_ROWS || f->row_bytes > 2) return gfx_text(x, y, s, f, c);  // big fonts: no halo
+    bool rows_in = y - 1 <= clip.y1 && y + f->height + 1 > clip.y0;
+    gfx_font_t of = *f;
+    of.height = (uint8_t)(f->height + 2);
+    of.row_bytes = (uint8_t)(f->row_bytes + 1);  // 2 or 3 bytes cover the outline's gw + 2 columns
+    int ob_rb = of.row_bytes, rows = of.height;
+    for (; *s; s++) {
+        int g = rows_in ? glyph(f, *s) : -1;
+        if (g >= 0) {
+            const uint8_t *b = &f->bits[(unsigned)g * f->height * f->row_bytes];
+            int gw = f->widths ? f->widths[g] : f->width;
+            uint32_t h[HALO_ROWS];
+            uint8_t ob[HALO_ROWS * 3];
+            h[0] = h[1] = 0;
+            for (int r = 0; r < f->height; r++) {
+                uint32_t v = 0;
+                for (int k = 0; k < f->row_bytes; k++) v |= (uint32_t)b[r * f->row_bytes + k] << (24 - 8 * k);
+                uint32_t d = v | v >> 1 | v >> 2;  // the glyph moved one column right, then one either side
+                h[r] |= d, h[r + 1] |= d, h[r + 2] = d;
+            }
+            for (int r = 0; r < rows; r++) {
+                for (int k = 0; k < ob_rb; k++) ob[r * ob_rb + k] = (uint8_t)(h[r] >> (24 - 8 * k));
+            }
+            glyph_1to1(x - 1, y - 1, ob, gw + 2, &of, halo);
+            glyph_1to1(x, y, b, gw, f, c);
+        }
+        x += gfx_char_width(*s, f);
     }
     return x;
 }

@@ -213,7 +213,7 @@ function PlotTools({ onCsv, onPng }: { onCsv: () => void; onPng: () => void }) {
   );
 }
 
-// OpenHDS over its BLE bridge: a preview of the scope's screen; USB is the scope's full link (owner, 2026-12-03)
+// FreeHDS over its BLE bridge: a preview of the scope's screen; USB is the scope's full link (owner, 2026-12-03)
 const BLE_PREVIEW = 'Bluetooth preview: the scope\'s screen view, about 10-25 updates a second with short pauses while settings are read. Connect over USB for a smooth trace, the full record, FFT, decode and Bode.';
 function BlePreview() {
   const on = useDev((st) => st.via === 'ble' && st.model === 'HDS25S');

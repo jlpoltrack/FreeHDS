@@ -1,4 +1,4 @@
-// OpenHDS: a fake HDS25S that knows only the commands the real one answers (Hardware-OpenHDS tools/panel_cmd_probe.py,
+// FreeHDS: a fake HDS25S that knows only the commands the real one answers (Hardware-FreeHDS tools/panel_cmd_probe.py,
 // docs/scpi.md). Connect, the scope, meter and generator views: the panel must send nothing it would refuse (-113).
 // Run: `npm run check`.
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ import { enc, fakePort, fakeSerial } from './fake-device.mts';
 import { scopeData } from '../src/io/scope.ts';
 
 const ANSWERS: Record<string, string> = {
-  '*IDN?': 'OpenHDS,HDS25S,0123456789ABCDEF31323334,0.12',
+  '*IDN?': 'FreeHDS,HDS25S,0123456789ABCDEF31323334,0.12',
   'SYST:CAP?': 'MODEL=HDS25S,FW=0.12,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK,CAL=ZERO',
   'SYST:MODE?': 'SCOP', 'SYST:REM?': '0', 'SYST:PAR?': '0', 'SYST:ERR?': '0,"No error"', '*OPC?': '1',
   'ACQ:SRAT?': '1.25e8', 'ACQ:MDEP?': '8000', 'ACQ:ROLL?': '0', 'TIM:SCAL?': '1e-7', 'TIM:OFFS?': '0',

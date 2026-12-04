@@ -1,4 +1,4 @@
-# OpenOSC and OpenHDS: UI and commands compared
+# OpenOSC and FreeHDS: UI and commands compared
 
 OpenOSC is the open firmware of the ZT703S/ZT706S (bve/OpenOSC, GPL-3.0). Goal (owner): follow its UI and its SCPI command
 set as closely as the HDS25S hardware allows; OpenOSC's command set is our only dialect. Part 1 compares the UI and keys,
@@ -17,6 +17,9 @@ then 2026-12-04, `f0690ae` to `1c4cbbd` (OpenOSC 0.23.9): the meter's voltage wa
 arrows on the Scale card at 500 ms, `SYST:SET` `scope.keys.keep_offset` and `generator.reference_output` (fixed `true`
 here). Not taken: `SYST:WIRE:RSSI?` (the bridge stays transparent). The next review starts at
 `1c4cbbd758055fdeda284f16528222c1772d39d2`.
+
+**Reports taken in through: 2026-12-04.** The `upstream-review` skill lists and reads only later reports
+(http://yoga:8192); after taking one in, add its summary above and move this date and the next-review hash.
 
 Licence: OpenOSC is GPL-3.0, and so is this repo (chosen so OpenOSC code can be reused, with notices kept); descriptions
 here are our own words. Effort: S = under a day, M = a few days, L = a week or more. Priority (part 1): P1 = do first,
@@ -103,12 +106,12 @@ plus power, so five of ours have no OpenOSC counterpart.
 
 | Aspect | OpenOSC | Ours | Hardware? | Recommendation | Effort | Prio |
 |---|---|---|---|---|---|---|
-| Status bar | Left pill with run state in colour (TRIG'D green, AUTO amber, STOP/HOLD/SINGLE red); trigger summary (edge icon, channel number, level); fps or sample rate (optional); record-memory bar with trigger position; USB; battery. 20 px | RUN/STOP pill, then trigger state text, `H` timebase, `T` source/edge/level, sample rate, `USB`, `GEN`, battery. 20 px | Yes, all MCU | Keep ours; it already follows closely. Optionally fold the trigger state into the pill (TRIG'D/AUTO/WAIT/STOP) to free about 40 px | S | P4 |
+| Status bar | Left pill with run state in colour (TRIG'D green, AUTO amber, STOP/HOLD/SINGLE red); trigger summary (edge icon, channel number, level); fps or sample rate (optional); record-memory bar with trigger position; USB; battery. 20 px | One state pill (`AUTO`/`TRIG` green, `WAIT` orange, `STOP` red), the CH1 and CH2 readouts, `BLE`, `USB`, `GEN`, battery; the timebase and trigger are the soft keys' values (2026-12-04). 20 px | Yes, all MCU | Keep ours; it already follows closely. Optionally fold the trigger state into the pill (TRIG'D/AUTO/WAIT/STOP) to free about 40 px | S | P4 |
 | Record bar | Shows how much of the memory budget this capture uses and where the trigger sits | None; record is a fixed 8K | Fixed record, so little to show | Skip | - | P4 |
 | Plot area | Own renderer, full control of grid (full/major/axes/none, brightness), square grid | FPGA grid and trace, MCU overlays only | No | Keep ours (hardware) | - | - |
-| Channel readouts | Per channel, two measurements in a channel-coloured strip under the status bar (frequency and Vpp by default; REL cycles pages to 3-4) | Overlay box top right for one channel (4 items), hides the trace; footer shows V/div, coupling, probe per channel | Yes: FPGA registers for each channel, refreshed at 2 Hz (reading both channels doubles the reads, **guess**: cheap) | Adapt: put two readouts per channel in our footer row (x 0-159 CH1, 160-319 CH2, 7x13 font fits about 22 chars per channel), channel-coloured; drop the overlay box; show V/div on the F1 card instead. Measure key keeps choosing the items | M | P1 |
+| Channel readouts | Per channel, two measurements in a channel-coloured strip under the status bar (frequency and Vpp by default; REL cycles pages to 3-4) | Dotted strip along the grid's bottom (up to 8 items in even columns; Source Both a strip per channel), the trace showing through; V/div, coupling, probe per channel in the top bar (2026-12-04) | Yes: FPGA registers for each channel, refreshed at 2 Hz (reading both channels doubles the reads, **guess**: cheap) | Adapt: put two readouts per channel in our footer row (x 0-159 CH1, 160-319 CH2, 7x13 font fits about 22 chars per channel), channel-coloured; drop the overlay box; show V/div on the F1 card instead. Measure key keeps choosing the items | M | P1 |
 | Soft keys | Four two-line cards at the bottom: title and value (`Scale CH1` / `2V 20us`), selected card outlined and tinted with the channel colour; in menus the cards show what the key does now | One-line keys as the footer, values alone (timebase, trigger point, edge and level; channels in the top bar, 2026-12-04); menus use two-line 30 px cards over the footer | Yes (cards are overlay pixels). A 30 px card from y 210 covers only the grid's bottom 10 px | Adapt: keep our strip height but use OpenOSC's card semantics (title + value, selected state, channel tint); consider two-line cards if the footer readouts move into them | M | P1 (with decided arrow modes) |
-| Cursors readout | Small strip at the plot's bottom left: `dT 500ns 1/dT 2MHz`; markers labelled A, B (a, b for level) | Box top left with dT, 1/dT, V1, V2, dV; markers numbered 1, 2 | Yes | Keep ours (more information); adopt A/B labels only if wanted | S | P4 |
+| Cursors readout | Small strip at the plot's bottom left: `dT 500ns 1/dT 2MHz`; markers labelled A, B (a, b for level) | Strip above the measurements with dT, 1/dT, V1, V2, dV; markers tagged T1, T2, V1, V2 (2026-12-04) | Yes | Keep ours (more information); adopt A/B labels only if wanted | S | P4 |
 | Fonts | IBM Plex Sans (proportional, antialiased) 11-24 px, mono and 7-segment faces for digits | X11 misc-fixed 6x10, 7x13 bold, own 36x64 seven-segment | 4 bpp: no antialiasing | Keep ours | - | - |
 | Frame rate counter | Optional "Top bar counter" (Off, FPS, Sample rate) | Sample rate shown always | Yes | Keep ours | - | - |
 | Battery in status bar | Icon with 5 bars, optional volts or percent, red when low, `+` when charging | Icon, green, yellow under 40 %, red under 3.80 V; percent on the meter | Charging detection unknown (VBUS sense not checked, **guess**) | Adopt the Icon/Volts/Percent choice (item 10); charging mark only if VBUS can be read | S | P3 |
@@ -196,7 +199,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 
 | Aspect | OpenOSC | Ours | Hardware? | Recommendation | Effort | Prio |
 |---|---|---|---|---|---|---|
-| Layout | Big `SET FREQUENCY 1.00000 kHz`, `Applied` actual frequency, preview, hardware note; arrangeable blocks | Preview first (two periods, +-5 V scale, High/Low/Period), then rows Shape, Frequency, Amplitude, Offset, Output | Our generator has amplitude and offset, so rows are needed | Keep rows; adopt "Applied" only if the set and actual frequency differ (**guess**: check at high frequency) | S | P4 |
+| Layout | Big `SET FREQUENCY 1.00000 kHz`, `Applied` actual frequency, preview, hardware note; arrangeable blocks | Preview first (two periods, scaled to the signal, High/Low/Period, the open-circuit amplitude at 50 ohm), then rows Shape, Frequency, Amplitude, Offset, Output | Our generator has amplitude and offset, so rows are needed | Keep rows; adopt "Applied" only if the set and actual frequency differ (**guess**: check at high frequency) | S | P4 |
 | Cards | F1 Wave, F2 Frequency, F3 Params, F4 Output | F1 Shape (next), F2 Freq edit, F3 Ampl edit, F4 Output | Yes | Adopt names (Wave, Frequency, Params, Output) and F3 = Params panel (duty/symmetry, offset); small change | S | P3 |
 | Frequency steps | Left/Right step on the 1-2-...-9 x 10^n grid; Up/Down duty or amplitude | Left/Right change shape, Up/Down select row; digit editor on Right | Yes | Adapt: Left/Right on the Frequency row steps the decade grid (reversible); keep row selection | S | P3 |
 | Frequency editor | Digit by digit, F2 cycles Hz/kHz/MHz, MENU applies | Digit editor, F2 sign | Range 1 Hz-10 MHz: unit key is helpful | Adopt the unit key (S) | S | P3 |
@@ -260,7 +263,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Scope/meter set | Rigol DS-style names and an OWON XDM1041 profile, so PC software works | Owon HDS stock names (`:HORizontal:SCALe`, `:CHn:SCALe`, `:DMM:*`, `:FUNCtion:*`) | Keep stock names (compat with stock software and Tools-Bench); a profile for ngscopeclient is possible later (**guess**: HDS is its own driver there) | - | P4 |
 | Key injection | `SYSTem:KEY <name>[,<ms>]` with names `F1`..`F4`, `MENU`, arrows, `MODE`, `HOLD`, `AUTO`, `REL`, `*OPC?` when handled | `:KEY <n>` (1-18 numbers) | Add `:SYSTem:KEY <name>[,<ms>]` beside it once holds exist (item 1) | S | P1 |
 | Decoder | `DECode` extensions, `TRIG:MODE` etc. | `:DECode:*`, `:TRIGger:*` stock-like | Keep; names fine | - | - |
-| Status | `*IDN?`; USB TMC and CDC | `*IDN?` `OpenHDS,HDS25S,...`; USBTMC | Same | - | - |
+| Status | `*IDN?`; USB TMC and CDC | `*IDN?` `FreeHDS,HDS25S,...`; USBTMC | Same | - | - |
 
 ### Knock-on effects of the decided scope arrow modes
 
@@ -388,7 +391,7 @@ These affect the usbdev work and every alias above. Same header, different behav
 | `TRIG:EDGE:SOUR?` | `CHAN1` | `CH1` | `CHAN1` as an argument must be accepted too |
 | `TRIG:EDGE:LEV?` | a number in volts | stock text with units (`480mV`) | Clients parse a float |
 | `:DMM:...` | none (`DMM:` is only the parallel-mode prefix) | our own tree: `:DMM:MEAS?`, `:DMM:RANGE` | `DMM:CONF:VOLT:DC` and ours coexist only if the alias table owns the longer paths |
-| `*IDN?` | `OpenOSC,DS1052|XDM1041,...` | `OpenHDS,HDS25S,...` | Keep ours; a client keyed to Rigol names needs the aliases, not the identity |
+| `*IDN?` | `OpenOSC,DS1052|XDM1041,...` | `FreeHDS,HDS25S,...` | Keep ours; a client keyed to Rigol names needs the aliases, not the identity |
 | overload | `1E+9` (Owon's sentinel) | `9.9e+37` in volts and amperes, `0` in ohms | Pick per dialect with the alias, not globally |
 | error codes | `-222` range, `-224` keyword, `-221` state, `-230` no data, `-241` hardware | `-224` for any bad value, `-200` for the rest | An alias layer needs the finer codes only if a client reads them |
 
@@ -421,7 +424,7 @@ and its effort. A row's `Ours` text names our command and its differences.
 
 | ID | OpenOSC | n | What it does | Ours | Hardware | Rec | Eff |
 |---|---|---|---|---|---|---|---|
-| A1 | `*IDN?` | 1 | Identity `OpenOSC,<DS1052 or XDM1041>,<serial>,<version>` by profile | same: `OpenHDS,HDS25S,<serial>,<version>` on purpose | yes | - | - |
+| A1 | `*IDN?` | 1 | Identity `OpenOSC,<DS1052 or XDM1041>,<serial>,<version>` by profile | same: `FreeHDS,HDS25S,<serial>,<version>` on purpose | yes | - | - |
 | A2 | `*CLS` | 1 | Clears the error queue and event bits | same | yes | - | - |
 | A3 | `*OPC?` | 1 | Waits for a meter change, a generator confirm or a Single capture, then `1` | same header; answers `1` at once (our commands finish before they reply; a Single is polled with `:TRIGger:STATus?`) | yes | - | - |
 | A4 | `*OPC`, `*WAI` | 2 | Set the operation-complete event; wait | missing | yes | add (no-ops, as `*OPC?`) | S |
@@ -527,7 +530,7 @@ The meter commands work only while the meter screen is up (stock's rule, [AGENTS
 | E15 | `SYST:DMM:STAT?` | 1 | Count, min, max, average, quantity, sequence | equiv: `:DMM:STATistics?` (`<min>,<max>,<avg>,<count>`) | yes | usbdev | - |
 | E16 | `SYST:DMM:STAT:RES` | 1 | Reset statistics | equiv: `:DMM:STATistics:CLEar` | yes | usbdev | - |
 | E17 | `SYST:DMM:PACK?` | 1 | The newest raw meter-chip packet in hex | missing | U15 frames, yes | add | S |
-| E18 | `SYST:DMM:TEMP:TYPE` | 1 | Thermocouple type B, E, J, K, N, R, S, T | not offered: temperature removed 2026-12-01 (owner; the MCU sensor cannot serve as cold junction) | no | - | - |
+| E18 | `SYST:DMM:TEMP:TYPE` | 1 | Thermocouple type B, E, J, K, N, R, S, T | not offered: temperature removed 2026-12-01 (owner; the MCU sensor cannot serve as cold junction, nor can the board sensor on PC3, which sits by a part that heats: dropped 2026-12-04) | no | - | - |
 | E19 | `SYST:DMM:TEMP:CJUN` | 1 | Manual junction -50 to 100 degC, or `NONE` | equiv: `:DMM:TEMPerature:CJ:FIXed` with `CJ:SOURce` | yes | alias | S |
 | E20 | `SYST:DMM:TEMP:UNIT` | 1 | C or F for the screen; readings over SCPI always degC | equiv: `:DMM:TEMPerature:UNIT` (ours also converts the readings) | yes | usbdev | - |
 | E21 | `DMM:<command>` prefix | 1 | A meter command from the scope profile in parallel mode | missing | parallel use unproven | n/a | - |
@@ -620,7 +623,7 @@ OpenOSC (https://github.com/bve/OpenOSC, GPL-3.0):
   multimeter-charge, multimeter-hold-modes, generator, decoder-split, decoder-uart, scheme-daylight,
   settings-uptime and others).
 
-Ours (~/Projects/Repos/Hardware-OpenHDS):
+Ours (~/Projects/Repos/Hardware-FreeHDS):
 
 - `docs/user-guide.md` (scope, meter, generator, keys tables, menus, power), `docs/internals.md` (UI toolkit), `AGENTS.md` (rules, hardware limits).
 - UI previews in `build-host/ui-preview/` (scope, scope-cursors, scope-decode, menu-root, menu-trigger,

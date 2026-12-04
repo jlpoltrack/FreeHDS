@@ -169,7 +169,7 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (stock's command names, so Tools-Bench hds25s.py works) ----
 
-#define VERSION "0.15.0"
+#define VERSION "0.16.0"
 
 static bool loader_requested, uart_loader_requested;
 
@@ -303,7 +303,7 @@ int main(void) {
     status.magic = 0x4F53434DU;
     status.image = IMAGE_MERGED;
     status.sysclk = rcu_ck_sys();
-    log_printf("OpenHDS %s (scope, meter, generator), boot mode %s, sysclk %lu Hz, apb1 %lu Hz", VERSION,
+    log_printf("FreeHDS %s (scope, meter, generator), boot mode %s, sysclk %lu Hz, apb1 %lu Hz", VERSION,
                modes_name(BOOT_MODE), status.sysclk, rcu_ck_apb1());
     log_reset_cause();
     battery_init();

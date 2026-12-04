@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Update OpenHDS's main image through its resident loader (no probe), over USB or BLE.
+"""Update FreeHDS's main image through its resident loader (no probe), over USB or BLE.
 
     python tools/oscupdate.py build/app.bin
     python tools/oscupdate.py --ble build/app.bin   # through the C3 bridge
@@ -37,7 +37,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "Tools-Bench" / "hds25s" / "tools"))  # the hds25s library, beside this repo
 import hds25s  # noqa: E402
 
-# Repeated from Hardware-OpenHDS src/layout.h (its tools/check_layout.py compares them): the main image
+# Repeated from Hardware-FreeHDS src/layout.h (its tools/check_layout.py compares them): the main image
 # follows stage 0 and ends at loader slot A', below B' and the commit page
 STAGE0_BASE = 0x0800C800
 STAGE0_SIZE = 0x800
@@ -162,7 +162,7 @@ def into_loader_ble(s: hds25s.HDS25S) -> str:
     idn = idn_retry(s)
     if "loader" not in idn:
         raise SystemExit(f"still the main image after :SYSTem:LOADer: {idn}. The installed loader likely "
-                         "predates BLE updates: install the new one by SWD (Hardware-OpenHDS "
+                         "predates BLE updates: install the new one by SWD (Hardware-FreeHDS "
                          "tools/re/mcuflash.py write-app install.bin)")
     return idn
 
@@ -195,7 +195,7 @@ def loader_layout(s: hds25s.HDS25S, tries: int = 2) -> Layout:
         except (hds25s.HDS25SError, ValueError, IndexError):
             continue
     raise SystemExit("the loader does not answer :LOADer:LAYout?: a loader of the first layout (V6 or older), which "
-                     "is no longer supported; install by SWD (Hardware-OpenHDS tools/re/mcuflash.py write-app)")
+                     "is no longer supported; install by SWD (Hardware-FreeHDS tools/re/mcuflash.py write-app)")
 
 
 def vectors_ok(img: bytes, layout: Layout = LAYOUT_V2) -> bool:
@@ -445,7 +445,7 @@ def status(ble: str | None = None):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("image", nargs="?", type=Path, help="build/app.bin of Hardware-OpenHDS")
+    ap.add_argument("image", nargs="?", type=Path, help="build/app.bin of Hardware-FreeHDS")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--ble", action="store_true", help="through the BLE bridge inside the scope")
     ap.add_argument("--ble-name", default=BLE_NAME, help=f"the bridge's BLE name (default {BLE_NAME})")

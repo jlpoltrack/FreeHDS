@@ -107,7 +107,7 @@ in, `0x48` pull-up in, `0x28` pull-down in, `0x00` analog. Speed 2 = 2 MHz, 3 = 
 | PA1 | `0x10`, 2 | `0803E56A` | Power hold |
 | PA0 | `0x28`, 2 | `0803E52E` | Power key, **active high** |
 | PB0 | `0x48`, 2 | `0803F59A` | Charger input, low = charging (section 9) |
-| PC3 (`0008`), PC5 (`0020`) | `0x00` | `08027DA8`, `08027DB4` | ADC0 ch13, ch15 (battery, "power %d") |
+| PC3 (`0008`), PC5 (`0020`) | `0x00` | `08027DA8`, `08027DB4` | ADC0 ch13 (board temperature, "tempertur"), ch15 (battery, "power %d") |
 | PB9 | `0x10`, 2 | `0803F7C8` | Play/Pause key light, lit while low (section 6) |
 | PB1 | set high, then `0x10`, 50, then low | `08021BD4`-`08021C28` | *Likely* USB D+ pull-up switch: high before USB init, low after (low = attached, *likely*) |
 | PC0-2, PC15 / PC13, PC14, PE0, PE1 | `0x14` / `0x48`, 50, swapped each scan | `0803BBBC` | Key matrix (section 7) |
@@ -201,7 +201,7 @@ reg `0xAD` = 100, reg `0x03` = 1, then the frame write** (upgrade path `08004318
   path's `0D`/`0E`/`1E` with a per-unit byte like the power and VCOM registers of an RGB panel driver, set per
   unit by the factory `:VIDEO` command. That is from memory of such chips (Sitronix ST7272A/ST7282 for the first
   two, HX8238/SSD2119-class for the third), *unverified*: no datasheet and no panel marking here. Our firmware
-  sends the first two lists from `lcd_init()` since Hardware-OpenHDS `d77e129` (288 ms; logged as
+  sends the first two lists from `lcd_init()` since Hardware-FreeHDS `d77e129` (288 ms; logged as
   "lcd: panel setup sent (type 0)").
 - **Ghost image and low contrast (2026-11-29).** Owner: on image 3 the big digits of image 2's meter screen stayed
   faintly visible, also after a full power cycle; the contrast looked lower than under stock; "the drawing seems
@@ -349,7 +349,15 @@ assumes IRC40K at 40 kHz; GD's tolerance on IRC40K is wide, so feed at least eve
     high, because the 500 ms delay with the offset still applied read 3782 mV at the unplug and gave a false "low"
     toast. The icon shows our own 5x5 white bolt while charging (`ui_battery`).
   - **PC3** read 1088 (0.88 V at the pin) on USB and 1125-1127 (0.91 V) on battery; stock reads it in
-    `0803F4AC`. Not a USB detect, then; what it senses is open.
+    `0803F4AC`. Not a USB detect, then. **It is a board temperature sensor** (2026-12-04): stock averages it over 50
+    readings, shows it raw as "tempertur:%d" on a factory screen (`0801BC6C`) and corrects the position DACs `50`/`51` by
+    (avg - record +0x65C) x K / 1000 (K at +0x660/+0x664, clamped to +-100), but only on models with "10" at characters
+    5-6 (`08016A64`): forced to 0 here (our K: 0 and 87500, reference 270). No conversion to degrees anywhere. Our
+    `:DEBug:PC3?` read 598 at 18.9 °C right after a restart, then rose 669, 791, 903, 1004, 1097, 1178 a minute apart, case
+    closed, battery: a warm-up with a time constant of about 10 min, so it sits beside a part that heats (*likely* an NTC to
+    3.3 V, at most about 45 counts per °C). Not usable as a thermocouple's cold junction (owner, 2026-12-04: no thermocouple
+    mode). Pin 18, on the side facing the 12 MHz crystal.
+
 
 ## 10. Open items
 

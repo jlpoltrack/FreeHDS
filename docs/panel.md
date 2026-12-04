@@ -4,7 +4,7 @@
 and the generator, over USB with no driver and no app (Chrome, Edge, or Firefox 151+), or over Bluetooth through the
 scope's bridge (Chrome or Edge: meter, generator and a preview of the scope's screen; [Bluetooth](#bluetooth-built-2026-12-03)). It is Fyfar's
 [OpenOSC Panel](https://github.com/Fyfar/openosc-panel) (MIT, its `LICENSE` kept in `panel/`), imported unchanged at
-05c0214 (v0.31.0) in v0.13 and changed for OpenHDS since. The import's own commit `9c8d81c` is kept by the tag
+05c0214 (v0.31.0) in v0.13 and changed for FreeHDS since. The import's own commit `9c8d81c` is kept by the tag
 `pre-squash-20261204` (v0.13 is one commit since then), so `git diff 9c8d81c -- panel` shows everything of ours. It still drives OpenOSC's ZOYI ZT703S and ZT706S as upstream does.
 
 ## Use
@@ -19,14 +19,14 @@ Notes-YogaServer `docs/bring-up.md`). The server rebuilds it from `main` within 
 `tools/openhds-panel/`); sooner by hand: `npm run build` and `rsync -a --delete dist/ yoga:openhds-panel/`. No
 GitHub Pages: those would be public.
 
-Connect over USB and pick **OpenHDS HDS25S**, or choose Bluetooth and pick **HDS25S** (one Bluetooth client at a time:
+Connect over USB and pick **FreeHDS HDS25S**, or choose Bluetooth and pick **HDS25S** (one Bluetooth client at a time:
 disconnect it before `oscupdate.py`, `c3update.py` or `oscm.py --ble`). The panel holds the scope's CDC serial port; other tools still work at the
 same time over the vendor interface (`hds25s.py`) or BLE, all through one parser.
 
 ## How it knows the scope
 
-- `*IDN?` `OpenHDS` (or `OpenScopemeter`, before 2026-12-01) and USB 1209:0002 (`src/link.ts`).
-- Features from `SYST:CAP?`, not from the version number (`src/device.ts` `openHdsCaps`): OpenHDS numbers its
+- `*IDN?` `FreeHDS` (or `OpenHDS` before 2026-12-04, `OpenScopemeter` before 2026-12-01) and USB 1209:0002 (`src/link.ts`).
+- Features from `SYST:CAP?`, not from the version number (`src/device.ts` `openHdsCaps`): FreeHDS numbers its
   versions its own way, so any copy of the panel works with any firmware. `DATA=WAVE;...;MEAS` gives the desktop reads
   (`WAV:FRAM?`, `WAV:POIN:MODE PEAK`, `WAV:MEAS? SCR`). No files (`MMEM`), no qualified triggers, nothing of OpenOSC's
   0.22 level. A firmware feature the panel should use gets a `SYST:CAP?` token first.
@@ -49,7 +49,7 @@ same time over the vendor interface (`hds25s.py`) or BLE, all through one parser
 
 ## Checks
 
-- `npm run check`: upstream's 1,260 checks plus `check-openhds` (a fake HDS25S that knows only our commands: connect,
+- `npm run check`: upstream's 1,260 checks and our own plus `check-openhds` (a fake HDS25S that knows only our commands: connect,
   the three views and the device info must send nothing it would refuse).
 - `npm run hw`: the panel's own code against the scope on USB, Node standing in for Web Serial (finds the scope's port
   by its USB IDs, never another usbmodem): connect, frames, settings, readouts, screenshot, a meter reading, the

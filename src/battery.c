@@ -59,8 +59,8 @@ int battery_mv_to_percent(int mv) {
 
 #ifndef BATTERY_HOST_TEST
 
-static uint32_t sum, count, last_ms, log_ms;
-static int raw_avg = -1;
+static uint32_t sum, sum_pc3, count, last_ms, log_ms;
+static int raw_avg = -1, pc3_avg = -1;
 static int busy;
 static struct battery_charge charge;
 
@@ -108,9 +108,11 @@ void battery_poll(uint32_t now) {
     if (!busy || now - last_ms < PERIOD_MS || !(ADC0_STAT & ADC_STAT_EOIC)) return;
     last_ms = now;
     sum += ADC0_IDATA0 & 0xFFFU;
+    sum_pc3 += ADC0_IDATA1 & 0xFFFU;  // rank 1, ch13: stock's "tempertur" (0803F4AC)
     if (++count == AVG_N) {
         raw_avg = (int)((sum + AVG_N / 2) / AVG_N);
-        sum = count = 0;
+        pc3_avg = (int)((sum_pc3 + AVG_N / 2) / AVG_N);
+        sum = sum_pc3 = count = 0;
         if (now - log_ms >= 60000U || log_ms == 0) {
             log_ms = now ? now : 1;
             log_printf("battery: %d counts, %d mV, %d%%", raw_avg, battery_mv(), battery_percent());
@@ -121,6 +123,7 @@ void battery_poll(uint32_t now) {
 }
 
 int battery_raw(void) { return raw_avg; }
+int battery_pc3_raw(void) { return pc3_avg; }
 int battery_mv(void) {
     return raw_avg < 0 ? -1 : battery_mv_uncharged(battery_counts_to_mv(raw_avg), battery_charging());
 }

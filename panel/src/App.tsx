@@ -68,7 +68,7 @@ function Header() {
     <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-panel px-4 py-2">
       <div className="flex items-center gap-2 font-semibold">
         <Activity size={18} className="text-accent" />
-        <span>OpenHDS Panel</span>
+        <span>FreeHDS Panel</span>
       </div>
 
       <nav className="flex rounded-lg border border-border bg-canvas p-0.5" aria-label="Instrument">
@@ -107,7 +107,7 @@ function Header() {
         <span className="flex items-center gap-1.5 text-xs">
           <span className={clsx('h-2 w-2 rounded-full', link === 'connected' ? 'bg-success' : 'animate-pulse bg-amber')} />
           <span className={link === 'connected' ? 'text-success' : 'text-amber'}>{link === 'connected' ? 'Connected' : 'Re-enumerating…'}</span>
-          <span className="text-muted max-md:hidden" title={idn ? `Serial ${idn.serial}` : undefined}>{model} · {model === 'HDS25S' ? `OpenHDS ${idn?.fw ?? '?'}` : `OpenOSC ${idn?.fw ?? '?'} · ${profile}`}</span>
+          <span className="text-muted max-md:hidden" title={idn ? `Serial ${idn.serial}` : undefined}>{model} · {model === 'HDS25S' ? `FreeHDS ${idn?.fw ?? '?'}` : `OpenOSC ${idn?.fw ?? '?'} · ${profile}`}</span>
         </span>
         <Btn active={remote} tone={remote ? 'amber' : 'neutral'} onClick={() => void io.setRemote(!remote)} title="SYST:REM — lock the device keys">
           {remote ? <Lock size={13} /> : <LockOpen size={13} />} {remote ? 'Remote' : 'Local'}
@@ -268,7 +268,7 @@ function ConnectScreen() {
     <div className="flex min-h-dvh items-center justify-center p-4">
       <div className="w-full max-w-lg space-y-4">
         <div className="flex items-center gap-2 text-lg font-semibold">
-          <Activity size={22} className="text-accent" /> OpenHDS Panel
+          <Activity size={22} className="text-accent" /> FreeHDS Panel
           <div className="-my-0.5 ml-auto flex"><ThemePicker /></div>
         </div>
         <div className="rounded-lg border border-border bg-panel p-5">
@@ -319,7 +319,7 @@ function Checklist({ kind, away }: { kind: LinkKind; away: boolean }) {
       : [<>Wireless Module with <b>Bluetooth LE</b> on: <span className="text-muted">Settings → Wireless Module</span></>, <>Pair with the PIN the meter shows</>];
   return (
     <ul className="mt-4 space-y-2 text-sm">
-      {[<>OpenHDS firmware (HDS25S), or OpenOSC {FW.min} or newer (ZT703S, ZT706S)</>, ...items].map((item, i) => (
+      {[<>FreeHDS firmware (HDS25S), or OpenOSC {FW.min} or newer (ZT703S, ZT706S)</>, ...items].map((item, i) => (
         <li key={i} className="flex gap-2"><span className="text-success">✓</span> <span>{item}</span></li>
       ))}
     </ul>

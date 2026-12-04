@@ -4,6 +4,40 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## 0.16.0 (2026-12-04)
+
+**Update in this order:** Tools-Bench and the hosted panel, then the scope, then the bridge (its self-test accepts the
+new name; an older bridge keeps working with a renamed scope).
+
+- **Renamed FreeHDS** (OpenHDS until now; another project took that name for Owon's HDS2202S): `*IDN?` says
+  `FreeHDS,HDS25S,...`, the USB product string `FreeHDS HDS25S`, the About box, the loader's screen and the web panel
+  follow. Host tools, the panel and the bridge's self-test still accept `OpenHDS` and `OpenScopemeter`. Loader V17 (its
+  USB strings and screen). Update Tools-Bench first: older `hds25s.py` doesn't know the new name. Update the hosted
+  panel before a scope too (push `main` and wait for the hourly rebuild, or rsync `dist`): an older panel refuses
+  `FreeHDS`. The USB drive's label is `FREEHDS`.
+- Meter: the diode test's OL no longer sets off the voltage warning (red reading, red/green key light): it is an
+  open junction at the test's own few volts, not an unknown voltage.
+- `:DEBug:PC3?`: the board temperature stock calls "tempertur" (PC3), raw. It sits beside a part that heats, so it
+  is no cold junction for a thermocouple (owner: no temperature mode; `tools/pc3log.py` logs it).
+- Review fixes (Fable, f4ad6ac..c74c2e0): the strips' dotted line drew one dot past its end when it started on an odd
+  column and ended on an even one (not reached by today's layout; `test_hdots_reference` checks it against single
+  pixels); `drawprof.py --heavy both` now turns CH2 on; the panel checks that all three names connect.
+- Review fixes (Fable, c6cbdb3..v0.15.0):
+  - Scope top bar: every V/div, coupling and probe fits its readout (`10kV GND 1000X` lost its X, a 1000X probe read
+    as 100); `test_readout_fit` checks all 120 and the row against the icons.
+  - Scope strips: the outline drawn in two passes (`gfx_text_halo`) instead of nine and the dots by row, the same
+    pixels: a scope frame 5.6 ms on the scope, a reply that lands mid-frame waits 6.3 ms at worst (`tools/respcheck.py`;
+    543k instructions on average, 968k before the fix, 435k before the strips). With eight measurements or Source Both
+    and the cursors on, a frame 10.6 ms and the worst reply 10.7 ms (`respcheck.py --heavy`; 12.1 ms before the dots
+    were written by words).
+  - The meter's key light and voltage warning follow every loop pass (`meter_ui_tick`), not only frames drawn: a long
+    Bluetooth reply turned the light red although readings came.
+  - No strips under an open menu or the decode table; two close cursors' tags stacked instead of covering each other;
+    `CAL` at the grid's top right, clear of the cursor tags.
+  - Generator: a frequency below 1 kHz to the millihertz (0.4 Hz showed as `0Hz`, without its period).
+  - Unused widgets removed (`ui_meas_panel`, `ui_readout_row`, the status bar's timebase, trigger and rate); docs made
+    current (OpenOSC comparison, user guide).
+
 ## 0.15.0 (2026-12-04)
 
 **Update the scope first, then the bridge**: the new bridge sends the scope its clock sync, which an older scope refuses.

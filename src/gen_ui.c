@@ -93,7 +93,10 @@ static void fill(ui_gen_view_t *v) {
     v->battery_low = powermgr_battery_low();
     v->battery_charging = battery_charging();
     v->shape = (uint8_t)gen_shape_now();
-    v->freq_hz = (int32_t)(gen_freq() + 0.5);
+    double hz = gen_freq();  // below 1 kHz to the millihertz (a fraction set over SCPI), else to the hertz
+    int64_t m = (int64_t)(hz * 1000.0 + 0.5);
+    v->freq_hz = hz < 1000.0 ? (int32_t)(m / 1000) : (int32_t)(hz + 0.5);
+    v->freq_mhz = hz < 1000.0 ? (uint16_t)(m % 1000) : 0;
     v->amp_mv = (int32_t)gen_amplitude_mv();
     v->offset_mv = (int32_t)gen_offset_mv();
     v->duty = (uint8_t)gen_duty();

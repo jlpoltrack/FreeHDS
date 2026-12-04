@@ -233,8 +233,8 @@ static void test_jack(void) {
     CHECK(!meterfmt_has_ranges(METER_DIODE) && !meterfmt_has_ranges(METER_CONT) && !meterfmt_has_ranges(METER_DCA) && !meterfmt_has_ranges(METER_FREQ));
 }
 
-// The voltage warning (OpenOSC #327's rule): from the threshold either sign, cleared below 95 % of it; OL in V or mV;
-// a frame without a reading keeps the state; never current or Hz
+// The voltage warning (OpenOSC #327's rule): from the threshold either sign, cleared below 95 % of it; OL in V or mV, never
+// in the diode test; a frame without a reading keeps the state; never current or Hz
 static void test_hazard(void) {
     const unsigned dc = METER_HV_DC, ac = METER_HV_AC;
     struct meter_decoded d = {.valid = true, .func = METER_DCV, .value = 47.99};
@@ -259,6 +259,11 @@ static void test_hazard(void) {
     CHECK(meterfmt_hazard(&d, false, dc, ac));  // OL: the voltage unknown, on any range
     d.func = METER_DCMV;
     CHECK(meterfmt_hazard(&d, false, dc, ac));
+    d.func = METER_DIODE;  // an open diode test: OL, but only the test's own few volts
+    CHECK(!meterfmt_hazard(&d, true, dc, ac));
+    d.ol = false, d.value = 2.9;  // and its reading, even against a 1 V threshold
+    CHECK(!meterfmt_hazard(&d, true, 1, 1));
+    d.ol = true, d.func = METER_DCMV;
     d.valid = false;  // a blank frame (a range change): the state kept
     CHECK(meterfmt_hazard(&d, true, dc, ac) && !meterfmt_hazard(&d, false, dc, ac));
     // over frames: the hold-on only in the same function and threshold; a raise applies at the next reading

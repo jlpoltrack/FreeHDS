@@ -20,6 +20,9 @@ void battery_poll(uint32_t now_ms);  // call from the main loop; one conversion 
 int battery_mv(void);                // averaged cell voltage, -1 before the first average
 int battery_raw(void);               // averaged ADC counts, -1 before the first average
 int battery_percent(void);           // 0-100 from a Li-ion curve, -1 unknown
+// PC3 (ch13), averaged as the battery: a board temperature beside a part that heats (stock's "tempertur", raw; docs/re/
+// bringup-notes.md section 9). Not a cold junction. -1 before the first average
+int battery_pc3_raw(void);
 
 bool battery_charging(void);         // PB0 low (debounced); always false unless BATTERY_PB0_ENABLE
 

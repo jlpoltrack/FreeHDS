@@ -57,35 +57,13 @@ void ui_battery(int x, int y, int percent, bool low, bool charging) {
     }
 }
 
-// Text in the status bar's medium font, vertically centred; returns the x after it
-static int bar_text(int x, const char *s, uint8_t c) {
-    return gfx_text(x, (UI_STATUS_H - 1 - font_medium.height) / 2 + 1, s, &font_medium, c);
-}
-
 void ui_status_bar(const ui_status_t *s) {
     gfx_fill(0, 0, GFX_W, UI_STATUS_H - 1, UI_BG);
     gfx_hline(0, UI_STATUS_H - 1, GFX_W, UI_FRAME);
     // One pill: the state's word (RUN/STOP without one), green running, orange waiting, red stopped
     const char *word = s->state ? s->state : s->running ? "RUN" : "STOP";
     bool stop = !s->running || word[0] == 'S', wait = !stop && word[0] == 'W';
-    int x = ui_tag(2, 2, 14, word, &font_medium, stop ? UI_RED : wait ? UI_ACCENT : UI_GREEN,
-                   stop ? UI_WHITE : UI_BLACK) + 8;
-    if (s->mode) {
-        x = bar_text(x, s->mode, UI_ACCENT) + 8;
-    }
-    if (s->timebase) {
-        x = bar_text(x, "H", UI_MUTED) + 2;
-        x = bar_text(x, s->timebase, UI_TEXT) + 8;
-    }
-    if (s->trig_ch) {
-        char tag[2] = {(char)('0' + s->trig_ch), 0};
-        x = bar_text(x, "T", UI_MUTED) + 2;
-        x = ui_tag(x, 3, 12, tag, &font_small, ui_channel_colour(s->trig_ch), UI_BLACK) + 1;
-        x = bar_text(x, s->trig_rising ? UI_EDGE_RISE : UI_EDGE_FALL, UI_TEXT) + 1;
-        if (s->trig_level) {
-            bar_text(x, s->trig_level, UI_TEXT);
-        }
-    }
+    ui_tag(2, 2, 14, word, &font_medium, stop ? UI_RED : wait ? UI_ACCENT : UI_GREEN, stop ? UI_WHITE : UI_BLACK);
     int r = GFX_W - 2 - 17;
     ui_battery(r, 5, s->battery, s->battery_low, s->battery_charging);
     r -= 4;
@@ -102,11 +80,6 @@ void ui_status_bar(const ui_status_t *s) {
     if (s->ble) {
         r -= gfx_text_width("BLE", &font_small);
         gfx_text(r, 5, "BLE", &font_small, UI_CH2);
-        r -= 5;
-    }
-    if (s->rate) {
-        r -= gfx_text_width(s->rate, &font_small);
-        gfx_text(r, 5, s->rate, &font_small, UI_MUTED);
     }
 }
 
@@ -147,45 +120,32 @@ int ui_softkey_value_w(const char *title) {
     return title && title[0] ? UI_KEY_W - 9 - gfx_text_width(title, &font_small) : UI_KEY_W - 6;
 }
 
+#define READOUT_GAP 2
+
+int ui_channel_readout_w(int ch, const char *vdiv, const char *coupling, const char *probe) {
+    char tag[2] = {(char)('0' + ch), 0};
+    return gfx_text_width(tag, &font_medium) + 6 + READOUT_GAP + gfx_text_width(vdiv, &font_medium) + READOUT_GAP +
+           gfx_text_width(coupling, &font_small) + READOUT_GAP + (probe ? gfx_text_width(probe, &font_small) : 0);
+}
+
 void ui_channel_readout(int x, int y, int w, int ch, bool on, const char *vdiv, const char *coupling,
                         const char *probe) {
     gfx_rect_t old = gfx_clip_get();
     gfx_clip(x, y, w, UI_FOOT_H);
     char tag[2] = {(char)('0' + ch), 0};
     uint8_t c = on ? ui_channel_colour(ch) : UI_MUTED;
-    int tx = ui_tag(x, y + 3, 13, tag, &font_medium, on ? c : UI_FRAME, on ? UI_BLACK : UI_MUTED) + 4;
+    int tx = ui_tag(x, y + 3, 13, tag, &font_medium, on ? c : UI_FRAME, on ? UI_BLACK : UI_MUTED) + READOUT_GAP;
     int ty = y + (UI_FOOT_H - font_medium.height) / 2 + 1;
     if (!on) {
         gfx_text(tx, ty, "OFF", &font_medium, UI_MUTED);
     } else {
-        tx = gfx_text(tx, ty, vdiv, &font_medium, c) + 3;  // 3 px: "10kV GND 1000X" fits 102 px
-        tx = gfx_text(tx, ty + 2, coupling, &font_small, UI_TEXT) + 3;
+        tx = gfx_text(tx, ty, vdiv, &font_medium, c) + READOUT_GAP;  // ui_channel_readout_w: the widest is tested
+        tx = gfx_text(tx, ty + 2, coupling, &font_small, UI_TEXT) + READOUT_GAP;
         if (probe) {
             gfx_text(tx, ty + 2, probe, &font_small, UI_MUTED);
         }
     }
     gfx_clip_set(old);
-}
-
-void ui_readout_row(int x, int y, int w, const char *label, const char *value, uint8_t colour) {
-    int lw = gfx_text_width(label, &font_small);
-    gfx_text_box(x, y, w, 12, label, &font_small, UI_MUTED, GFX_LEFT);
-    gfx_text_box(x + lw + 4, y, w - lw - 4, 12, value, &font_small, colour ? colour : UI_TEXT, GFX_RIGHT);
-}
-
-int ui_meas_panel(int x, int y, int w, const char *title, const ui_meas_t *items, int n) {
-    int h = 4 + 12 * n + (title ? 12 : 0);
-    ui_panel(x, y, w, h);
-    int ry = y + 2;
-    if (title) {
-        gfx_text_box(x + 4, ry, w - 8, 12, title, &font_small, UI_ACCENT, GFX_LEFT);
-        gfx_hline(x + 1, ry + 11, w - 2, UI_FRAME);
-        ry += 12;
-    }
-    for (int i = 0; i < n; i++, ry += 12) {
-        ui_readout_row(x + 4, ry, w - 8, items[i].name, items[i].value, items[i].colour);
-    }
-    return h;
 }
 
 // The meter's digits at one height for every reading: the widest's ("-18.888", a 5-digit reading's leading 1 a narrow half
