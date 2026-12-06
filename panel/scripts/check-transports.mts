@@ -2,6 +2,7 @@
 // and a fake GATT device. Run: `npm run check`.
 import assert from 'node:assert/strict';
 import { Link, sleep } from '../src/link.ts';
+import { SIGNAL_NONE } from '../src/device.ts';
 import { blePipe, choicesAt, linksAt, type Place, wsPipe } from '../src/transports.ts';
 import { link } from '../src/io/core.ts';
 import { connect, disconnect, setMode } from '../src/io/index.ts';
@@ -178,10 +179,10 @@ function fakeBle() {
 // `profile` flips 200 ms after SYST:MODE, *IDN? unanswered meanwhile. As on 0.22.20 over the module: the other
 // profile's queries answer NAN at once (the session is kept, nothing times out); SYST:, * and the generator
 // are answered in both.
-const meter = { profile: 'XDM1041', serial: 'TEST0001', busyUntil: 0, never: false };
+const meter = { profile: 'XDM1041', serial: 'TEST0001', busyUntil: 0, never: false, fw: '0.22.18', rssi: '-84,NAN,0', rssiAt: [] as number[] };
 const EITHER = /^(SYST:(?!DMM:)|\*|SOUR|OUTP)/;
 const DMM_Q = /^(DMM:|SYST:DMM:)/;
-const meterIdn = () => `OpenOSC,${meter.profile},${meter.serial},0.22.18`;
+const meterIdn = () => `OpenOSC,${meter.profile},${meter.serial},${meter.fw}`;
 FakeWS.meter = (cmd) => {
   if (cmd.startsWith('SYST:MODE ')) {
     if (meter.never) return null;
@@ -191,6 +192,7 @@ FakeWS.meter = (cmd) => {
   }
   if (!cmd.includes('?') || performance.now() < meter.busyUntil) return null;
   if (cmd === '*IDN?') return meterIdn();
+  if (cmd === 'SYST:WIRE:RSSI?') { meter.rssiAt.push(performance.now()); return meter.rssi; }
   if (!EITHER.test(cmd) && (meter.profile === 'XDM1041') !== DMM_Q.test(cmd)) return 'NAN';
   return cmd === 'SYST:ERR?' ? '-241,"Hardware missing"' : cmd === 'SOUR:VOLT?' ? 'NAN' : '0';
 };
@@ -260,6 +262,37 @@ useDev.subscribe((s, p) => { if (s.link !== p.link) links.push(s.link); });
   FakeWS.last.close();
   await until(() => st().link === 'disconnected' && /disconnected/.test(st().error ?? ''), 'another meter on the module is not taken over', 3000);
   meter.serial = 'TEST0001';
+}
+
+// --- the module's signal level (0.23 level): polled about every 5 s with the profile watch, a fresh start per link ---
+{
+  useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
+  meter.fw = '0.23.10';
+  meter.rssiAt.length = 0;
+  await connect('wifi');
+  assert.deepEqual(st().signal, SIGNAL_NONE, 'no level before the first poll');
+  await until(() => meter.rssiAt.length > 0, 'the level is read on a 0.23 meter over Wi-Fi', 4000);
+  await until(() => st().signal.dbm === -84, 'the reply reaches the store');
+  assert.equal(st().signal.warn, true, '-84 dBm warns');
+  check(2);
+  await sleep(3500);
+  assert.equal(meter.rssiAt.length, 1, 'not again within 5 s (the profile watch runs every 1.5 s)');
+  await until(() => meter.rssiAt.length > 1, 'read again after about 5 s', 4000);
+  assert.ok(meter.rssiAt[1] - meter.rssiAt[0] >= 5000, 'at least 5 s apart');
+  check(2);
+  await disconnect();
+  await connect('wifi');
+  assert.deepEqual(st().signal, SIGNAL_NONE, 'a new link starts fresh');
+  check();
+  await disconnect();
+
+  meter.fw = '0.22.18';
+  meter.rssiAt.length = 0;
+  await connect('wifi');
+  await sleep(3500);
+  assert.deepEqual([meter.rssiAt.length, st().signal.dbm], [0, null], 'below the 0.23 level: never read');
+  check();
+  await disconnect();
 }
 
 passed('check-transports');

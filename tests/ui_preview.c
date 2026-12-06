@@ -183,7 +183,7 @@ static const ui_menu_ops_t ops = {get, set, 0, enabled, NULL};
 static void defaults(void) {
     store[UI_CH1_ON] = 1;
     store[UI_METER_HV & 0xFF] = 1;  // the voltage warning's defaults
-    store[UI_METER_HV_DC & 0xFF] = 48;
+    store[UI_METER_HV_DC & 0xFF] = 60;
     store[UI_METER_HV_AC & 0xFF] = 30;
     store[UI_CH1_VDIV] = 6;  // 1V
     store[UI_CH1_PROBE] = 1;
@@ -213,6 +213,7 @@ static void mock_view(void) {
     v->ch[0] = (ui_scope_ch_t){true, "1V", "DC", "1X", 50};
     v->ch[1] = (ui_scope_ch_t){true, "500mV", "DC", "1X", -40};
     v->readouts = true;
+    v->cards = true;  // just after a key; scope-quiet shows the values alone
     v->meas_ch = 1;
     static const char *const names[] = {"Freq", "Pk-pk", "Max", "Min"};
     static const char *const values[] = {"250.0 Hz", "3.600 V", "1.800 V", "-1.800 V"};
@@ -221,12 +222,24 @@ static void mock_view(void) {
         strcpy(v->meas_value[i], values[i]);
     }
     v->nmeas = 4;
-    // As scope_ui.c: the values alone (F1 timebase, F2 trigger point, F3 edge and level), F4 titled
-    static const char *const kv[] = {"1.0ms", "+1.20ms", UI_EDGE_RISE "480mV", ""};  // CH1 selected; Trigger mode
-    for (int i = 0; i < 4; i++) strcpy(v->key_value[i], kv[i]);
-    v->key_title[3] = "Analyze";
+    // As scope_ui.c: OpenOSC's cards; the trigger's edge and level in the top bar. CH1 selected, Trigger mode
+    static const char *const kt[] = {"Scale CH1", "Position", "Trigger", "Analyze"};
+    static const char *const kv[] = {"1V 1ms", "DC 1X", "CH1 Auto", "Menu"};
+    for (int i = 0; i < 4; i++) {
+        v->key_title[i] = kt[i];
+        strcpy(v->key_value[i], kv[i]);
+    }
+    strcpy(v->trig_level, "480mV");
     v->key_colour[0] = v->key_colour[1] = v->key_colour[2] = UI_CH1;
     v->key_sel = 3;
+}
+
+// F1 and F2 moved to CH2 (as scope_ui.c fills them)
+static void select_ch2(void) {
+    view.key_title[0] = "Scale CH2";
+    ui_scope_scale_value(view.key_value[0], sizeof view.key_value[0], "500mV", "1ms");
+    strcpy(view.key_value[1], "DC 1X");
+    view.key_colour[0] = view.key_colour[1] = UI_CH2;
 }
 
 static void scope_screen(void) { ui_scope_draw(&view, NULL); }
@@ -257,11 +270,23 @@ static void history(int n, float mid, float swing, float noise, unsigned seed) {
         float r = (float)((seed >> 16) & 0x7FFF) / 32767.0f - 0.5f;
         hist[(i + 17) % TREND_SLOTS] = hist_hi[(i + 17) % TREND_SLOTS] = mid + swing * sinf((float)i / 70.0f) + noise * r;
     }
-    mv.trend = (ui_trend_t){hist, hist_hi, TREND_SLOTS, 17 % TREND_SLOTS, n, TREND_SLOTS, 0.01f, "V", "1 min", UI_CH2};
+    mv.trend = (ui_trend_t){hist, hist_hi, TREND_SLOTS, 17 % TREND_SLOTS, n, TREND_SLOTS, 0.01f, "V", "1min", UI_CH2};
+}
+
+// The cards as meter_ui.c fills them for FUNC (the state pill's name)
+static void meter_cards(const char *f) {
+    bool cur = f[strlen(f) - 1] == 'A';
+    bool v = !strcmp(f, "DC V") || !strcmp(f, "AC V") || !strcmp(f, "AC Hz"), mv_ = strstr(f, "mV") || strstr(f, "mA");
+    bool res = !strcmp(f, UI_OHM) || !strcmp(f, "CONT") || !strcmp(f, "DIODE") || !strcmp(f, "CAP");
+    mv.key_title[0] = "V", mv.key_title[1] = "Res/Cap", mv.key_title[2] = "A", mv.key_title[3] = cur ? "mA" : "mV";
+    mv.key_value[0] = "DC/AC/Hz";
+    mv.key_value[1] = UI_OHM_WIDE UI_SPEAKER UI_DIODE " F";
+    bool amps = cur && !mv_;
+    mv.key_value[2] = mv.key_value[3] = "DC/AC";
+    mv.key_sel = (int8_t)(v ? 0 : res ? 1 : amps ? 2 : mv_ ? 3 : -1);
 }
 
 static void meter_view(const char *func, int sel, const char *range, const char *reading, const char *unit) {
-    static const char *const titles[4] = {"DC", "AC", "Res", "Cap"};
     memset(&mv, 0, sizeof mv);
     strcpy(mv.func, func);
     mv.have_frame = mv.have = mv.autorange = mv.usb = mv.ble = true;
@@ -282,17 +307,13 @@ static void meter_view(const char *func, int sel, const char *range, const char 
     mv.frames = 1234;
     strcpy(mv.frame_hex, "32 30 39 08 00 00 00 00 00");
     for (int i = 0; i < 4; i++) {
-        mv.key_title[i] = titles[i];
     }
-    mv.key_value[0] = mv.key_value[1] = "V/mV";
-    mv.key_value[2] = UI_OHM_WIDE UI_SPEAKER UI_DIODE;
-    mv.key_value[3] = "F";
-    mv.key_sel = (int8_t)sel;
+    meter_cards(func);
+    (void)sel;
 }
 
 static void meter_screens(const char *dir) {
     meter_view("DC V", 0, "20V", "12.345", "V");
-    mv.key_value[0] = "V";
     history(TREND_SLOTS, 12.34f, 0.03f, 0.006f, 1);
     mv.trend_seq = 1;
     ui_meter_draw(&mv);
@@ -319,7 +340,7 @@ static void meter_screens(const char *dir) {
     ui_meter_draw(&mv);
     save(dir, "meter-trend-10min");
     for (int i = 0; i < TREND_SLOTS; i++) hist_hi[i] = hist[i];
-    mv.trend.span = "1 min";
+    mv.trend.span = "1min";
     mv.debug = true;
 
     mv.debug = false;
@@ -333,13 +354,12 @@ static void meter_screens(const char *dir) {
     mv.held = true;  // a reading held: the tag lit (with relative on and the log running, the widest status bar)
     mv.rel = true;
     mv.rec = true;
-    strcpy(mv.rel_ref, "12.000 V");
+    strcpy(mv.rel_ref, "12.000V");
     ui_meter_draw(&mv);
     save(dir, "meter-autohold-held");
     mv.autohold = mv.held = mv.rel = mv.rec = false;
 
     meter_view("CONT", 2, "", "12.4", UI_OHM);
-    mv.key_value[2] = UI_SPEAKER;
     mv.big = true;
     ui_meter_draw(&mv);
     save(dir, "meter-big-cont");
@@ -350,7 +370,6 @@ static void meter_screens(const char *dir) {
     save(dir, "meter-big-cap");
 
     meter_view("DIODE", 2, "", "0.5832", "V");
-    mv.key_value[2] = UI_DIODE;
     history(TREND_SLOTS, 0.583f, 0.001f, 0.0005f, 3);
     ui_meter_draw(&mv);
     save(dir, "meter-diode");
@@ -376,17 +395,16 @@ static void meter_screens(const char *dir) {
     strcpy(mv.avg, "100.01");
     strcpy(mv.max, "100.15");
     mv.hv = mv.autohold = true;
+    mv.hv_colour = UI_RED;  // Warning colour's default, as the unit shows it
+    strcpy(mv.dbm, "53.0dBm");  // Meter > dBm at 50 ohm, beside the mark
     ui_meter_draw(&mv);
     save(dir, "meter-hv");
-    mv.big = true;  // the same in the big view, with Warning colour Yellow
-    mv.hv_colour = UI_CH1;
+    mv.big = true;  // the same in the big view
     ui_meter_draw(&mv);
     save(dir, "meter-big-hv");
 
     meter_view("DC A", 0, "10A", "0.512", "A");
     mv.jack = "A jack";
-    mv.key_value[0] = "A";  // in current, F1/F2 choose DC/AC and A/mA
-    mv.key_value[1] = "A/mA";
     strcpy(mv.min, "0.498");
     strcpy(mv.max, "0.530");
     strcpy(mv.avg, "0.511");
@@ -406,8 +424,6 @@ static void meter_screens(const char *dir) {
     save(dir, "meter-big-current");
     meter_view("DC mA", 0, "200mA", "51.20", "mA");
     mv.jack = "mA jack";  // the other input: mA functions, as meter_ui.c labels them
-    mv.key_value[0] = "mA";
-    mv.key_value[1] = "A/mA";
     strcpy(mv.min, "49.80");
     strcpy(mv.max, "53.00");
     strcpy(mv.avg, "51.10");
@@ -422,9 +438,8 @@ static void meter_screens(const char *dir) {
     mv.jack = 0;
 
     meter_view("DC mV", 0, "200mV", "-0.42", "mV");
-    mv.key_value[0] = "mV";
     mv.hold = mv.rel = true;
-    strcpy(mv.rel_ref, "48.31 mV");
+    strcpy(mv.rel_ref, "48.31mV");
     strcpy(mv.min, "-0.51");
     strcpy(mv.max, "0.37");
     strcpy(mv.avg, "-0.05");
@@ -436,7 +451,6 @@ static void meter_screens(const char *dir) {
     meter_view("AC V", 1, "200V", "-199.99", "mV");
     strcpy(mv.reading, "230.4");
     strcpy(mv.unit, "V");
-    mv.key_value[1] = "V";
     strcpy(mv.min, "226.1");
     strcpy(mv.max, "234.9");
     strcpy(mv.avg, "230.3");
@@ -447,7 +461,6 @@ static void meter_screens(const char *dir) {
     save(dir, "meter-ac-noisy");
 
     meter_view("DC mV", 0, "200mV", "-199.99", "mV");  // widest reading
-    mv.key_value[0] = "mV";
     mv.bad = 1;
     strcpy(mv.min, "-199.99");
     strcpy(mv.max, "-185.02");
@@ -464,12 +477,10 @@ static void meter_screens(const char *dir) {
     meter_view("DC V", 0, "20V", "3.951", "V");  // charging: the bolt
     mv.battery = 50;
     mv.battery_charging = true;
-    mv.key_value[0] = "V";
     ui_meter_draw(&mv);
     save(dir, "meter-charging");
 
-    meter_view("AC Hz", 1, "", "1.4998", "MHz");  // command 05 enabled: F2 cycles V, mV, Hz
-    mv.key_value[1] = "Hz";
+    meter_view("AC Hz", 1, "", "1.4998", "MHz");  // command 05 enabled: F1 cycles DC, AC, Hz
     strcpy(mv.min, "1.4991");
     strcpy(mv.max, "1.5002");
     strcpy(mv.avg, "1.4997");
@@ -479,7 +490,6 @@ static void meter_screens(const char *dir) {
     save(dir, "meter-ac-hz");
 
     meter_view("DC V", 0, "", "", "");
-    mv.key_value[1] = "V/mV/Hz";
     mv.have = mv.have_frame = false;
     mv.link = UI_LINK_DOWN;
     mv.n = 0;
@@ -622,6 +632,10 @@ int main(int argc, char **argv) {
 
     scope_screen();
     save(argv[1], "scope");
+    view.cards = false;
+    scope_screen();
+    save(argv[1], "scope-quiet");
+    view.cards = true;
 
     ui_menu_t m;
     ui_menu_open(&m, &ui_settings_menu, &ops);
@@ -671,7 +685,7 @@ int main(int argc, char **argv) {
 
     // CH2 off, stopped, generator on, the slowest timebase
     strcpy(view.timebase, "10s");
-    strcpy(view.key_value[0], "10s");
+    ui_scope_scale_value(view.key_value[0], sizeof view.key_value[0], "1V", "10s");
     view.ch[1].on = false;
     view.running = false;
     view.state = "STOP";
@@ -680,6 +694,7 @@ int main(int argc, char **argv) {
     save(argv[1], "scope-stopped");
     mock_view();
 
+    view.cards = false;  // as scope_ui.c: no cards under a message or progress box
     view.msg_title = "Restore defaults?";  // as scope_ui.c fills it for System > Restore defaults
     view.msg_text = "All settings go back to their\nfactory values; the generator\noutput turns off.";
     view.msg_confirm = true;
@@ -704,15 +719,23 @@ int main(int argc, char **argv) {
     save(argv[1], "selfcal-progress");
     view.prog_title[0] = 0;
     view.msg_title = "Trim results";
-    view.msg_text = "Range   CH1mV  CH2mV   5A    dB\n10mV      -2.8   -2.8   12 -62.1\n20mV      -3.2   -3.4   13 -64.0\n"
-                    "50mV      -1.9   -2.6   13 -66.3\n100mV     -3.4   -5.0   12 -63.8\n200mV     -4.5   -6.9   14 -65.0\n"
-                    "500mV    -11.0  -28.0   10 -60.2\n1V        0.6    4.6    8 -58.7\n2V        3.4   21.7   24* -47.5\n"
-                    "5V       10.0   65.0  24c     --\n10V      20.0  100.0  24c     --";
+    view.msg_text = "Range\tCH1mV\tCH2mV\t5A\tdB\n"
+                    "10mV\t-2.8\t-2.8\t12\t-62.1\n"
+                    "20mV\t-3.2\t-3.4\t13\t-64.0\n"
+                    "50mV\t-1.9\t-2.6\t13\t-66.3\n"
+                    "100mV\t-3.4\t-5.0\t12\t-63.8\n"
+                    "200mV\t-4.5\t-6.9\t14\t-65.0\n"
+                    "500mV\t-11.0\t-28.0\t10\t-60.2\n"
+                    "1V\t0.6\t4.6\t8\t-58.7\n"
+                    "2V\t3.4\t21.7\t24*\t-47.5\n"
+                    "5V\t10.0\t65.0\t24c\t--\n"
+                    "10V\t20.0\t100.0\t24c\t--";  // as selfcal_ui.c: tab-separated cells
     scope_screen();
     save(argv[1], "selfcal-results");
     view.msg_title = view.msg_text = 0;
+    view.cards = true;
 
-    strcpy(view.toast, "Trigger level 480mV");
+    strcpy(view.toast, "Position: Run first");
     scope_screen();
     save(argv[1], "toast");
 
@@ -800,7 +823,7 @@ int main(int argc, char **argv) {
     view.cursors = true;
     view.key_sel = 4;  // Analyze has the arrows: the F4 card shows the line
     strcpy(view.key_value[3], "T1");
-    view.key_title[3] = "Cur";  // as scope_ui.c titles F4 with the cursors on
+    view.key_title[3] = "Cursor";  // as scope_ui.c titles F4 with the cursors on
     view.key_colour[3] = UI_PINK;
     view.cur_ch = 1;
     view.cur_x[0] = 75;
@@ -813,14 +836,16 @@ int main(int argc, char **argv) {
     save(argv[1], "scope-cursors");
     view.cur_sel = 2;
     strcpy(view.key_value[3], "T1+2");
-    view.key_title[3] = "Cur";  // as scope_ui.c titles F4 with the cursors on
+    view.key_title[3] = "Cursor";  // as scope_ui.c titles F4 with the cursors on
     view.cur_ch = 2;
     view.cur_y[0] = -20;
     view.cur_y[1] = -60;
     view.cur_v_per_count = 0.2f;  // 500 mV/div at the BNC, 10X: 5 V/div
     view.ch[1].probe = "10X";
     strcpy(view.ch[1].vdiv, "5V");
-    view.key_colour[0] = view.key_colour[1] = UI_CH2;
+    select_ch2();
+    ui_scope_scale_value(view.key_value[0], sizeof view.key_value[0], "1V", "1ms");
+    strcpy(view.key_value[1], "DC 10X");
     view.readouts = false;
     strcpy(view.toast, "Cursor T1+2: Left/Right");
     scope_screen();
@@ -843,16 +868,20 @@ int main(int argc, char **argv) {
     view.cur_y[1] = 5;
     view.cur_v_per_count = 0.04f;
     strcpy(view.key_value[3], "V1");
-    view.key_title[3] = "Cur";  // as scope_ui.c titles F4 with the cursors on
+    view.key_title[3] = "Cursor";  // as scope_ui.c titles F4 with the cursors on
     strcpy(view.toast, "Cursor V1: Up/Down");
     view.ch[1].probe = "1X";
     strcpy(view.ch[1].vdiv, "500mV");
+    view.key_title[0] = "Scale CH1";
+    ui_scope_scale_value(view.key_value[0], sizeof view.key_value[0], "1V", "1ms");
+    strcpy(view.key_value[1], "DC 1X");
     view.key_colour[0] = view.key_colour[1] = UI_CH1;
     scope_screen();
     save(argv[1], "scope-cursors-voltage");
     mock_view();
 
     // Auto Setup running: the progress box, the power-off box's bar
+    view.cards = false;
     strcpy(view.prog_title, "Auto Setup");
     view.prog_hint = "AUTO or Back cancels";
     view.progress = 420;
@@ -865,18 +894,18 @@ int main(int argc, char **argv) {
     strcpy(view.toast, "CH1 scale: Up/Dn V, L/R time");
     scope_screen();
     save(argv[1], "scope-key-scale");
-    view.key_colour[0] = view.key_colour[1] = UI_CH2;  // F1 again: Up/Down moves CH2
+    select_ch2();  // F1 again: Up/Down moves CH2
     strcpy(view.toast, "CH2 500mV");
     scope_screen();
     save(argv[1], "scope-key-scale-ch2");
     mock_view();
     view.key_sel = 2;
-    strcpy(view.toast, "CH1 pos 2.00 div");
+    strcpy(view.toast, "CH1 pos 2.00div");
     scope_screen();
     save(argv[1], "scope-key-pos");
     mock_view();
     view.key_sel = 3;  // F3 again: the sweep, told by the toast
-    strcpy(view.toast, "Sweep Normal");
+    view.toast[0] = 0;  // the sweep shows on F3: no toast
     scope_screen();
     save(argv[1], "scope-key-trig");
     // Cursors drawn, F1 taken the arrows back
@@ -890,7 +919,7 @@ int main(int argc, char **argv) {
     view.cur_v_per_count = 0.04f;
     view.key_sel = 1;
     strcpy(view.key_value[3], "T1");
-    view.key_title[3] = "Cur";  // as scope_ui.c titles F4 with the cursors on
+    view.key_title[3] = "Cursor";  // as scope_ui.c titles F4 with the cursors on
     view.key_colour[3] = UI_PINK;
     view.toast[0] = 0;
     scope_screen();
@@ -900,11 +929,11 @@ int main(int argc, char **argv) {
     // Horizontal position: +2 div (the marker 50 px left of the centre); off the grid; rolling
     view.trig_x = -50;
     view.key_sel = 2;
-    strcpy(view.toast, "H pos 2.00 div");
+    strcpy(view.toast, "H pos 2.00div");
     scope_screen();
     save(argv[1], "scope-hpos");
     view.trig_x = 180;  // 7.2 div right of the centre: the grid ends at 6
-    strcpy(view.toast, "H pos -7.20 div");
+    strcpy(view.toast, "H pos -7.20div");
     scope_screen();
     save(argv[1], "scope-hpos-right");
     view.trig_x = -400;

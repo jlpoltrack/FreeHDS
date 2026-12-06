@@ -12,8 +12,7 @@
 #define UI_SCOPE_MEAS 8           // measurement rows at most
 #define UI_SCOPE_MEAS_BOTH 4      // items per channel with both channels' strips
 #define UI_SCOPE_LABELS 24        // decode labels on the screen at most
-#define UI_SCOPE_READOUT_X 38     // the top bar's channel readouts, between the pill and GEN/USB/BLE (test_readout_fit)
-#define UI_SCOPE_READOUT_W 95
+#define UI_SCOPE_READOUT_X 45     // the top bar: the trigger's edge, source and level after the state (test_readout_fit)
 #define UI_STRIP_H 14             // a row of the measurement and cursor strips: over the grid, above the decode strip and keys
 // The FPGA's grid lines are 25 px apart from (UI_GRID_X, UI_GRID_Y): centre row 119, column 160 (read back)
 #define UI_SCOPE_CY (UI_GRID_Y + 4 * 25)  // screen row of 0 V at position 0: 1 px per count
@@ -68,10 +67,13 @@ typedef struct {
     char meas_value[UI_SCOPE_MEAS][14];
     bool meas_both;    // two strips: meas_value is CH1's, meas_value2 CH2's, nmeas at most UI_SCOPE_MEAS_BOTH
     char meas_value2[UI_SCOPE_MEAS_BOTH][14];
-    const char *key_title[4];  // soft keys F1-F4 while no menu is open
-    char key_value[4][12];
-    uint8_t key_colour[4];
+    const char *key_title[4];  // soft keys F1-F4 while no menu is open: OpenOSC's cards
+    char key_value[4][16];
+    uint8_t key_colour[4];     // the colour of what a card acts on: its value, its fill when selected
+    bool trig_falling;         // the status bar's trigger summary: edge, source (trig_ch) and level
+    char trig_level[10];
     uint8_t key_sel;           // 1-4: F1-F4 owns the arrows (drawn selected); 0 none
+    bool cards;                // the two-line cards over the grid's foot (after a key); else values under the grid
     int32_t gen_hz, gen_mvpp, gen_offset_mv;  // not drawn here: an open generator menu shows them
     char decode[24];      // decode strip's tag ("UART 9600", "I2C: no signal"); "" = decode off, no strip
     uint8_t dec_colour;   // the decoded channel's colour
@@ -112,6 +114,12 @@ typedef struct {
 // Where the drawing reads a reference's points (refs.h refs_read): N 0-3, points OFF..; false stops that one
 void ui_scope_ref_reader(bool (*read)(unsigned n, unsigned off, int8_t *buf, unsigned len));
 
+// The timebase without stock's ".0" ("5.0ns": "5ns"); F1's value: the selected channel's V/div and it ("1V 5ns"),
+// "0.5V" for "500mV" and then "0.5s" for "500ms" where the pair is too wide for a key
+// F2's: "CH2 DC 10X", without "CH2" when too wide
+void ui_scope_time_value(char *out, size_t n, const char *time);
+void ui_scope_scale_value(char *out, size_t n, const char *vdiv, const char *time);
+void ui_scope_input_value(char *out, size_t n, int ch, const char *coupling, const char *probe);
 // The whole frame from V; MENU (may be NULL) drawn over the grid, with its card keys over the footer
 void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu);
 

@@ -231,11 +231,9 @@ void modes_key(int key, uint32_t now) {
     }
 }
 
-// Mode tapped (released before its hold): scope and meter in turn; from the generator, the scope. The meter's F1/F2
-// act at their release too (held, they select current).
+// Mode tapped (released before its hold): scope and meter in turn; from the generator, the scope
 void modes_key_release(int key, unsigned holds, uint32_t now) {
     if (key == KEY_MODE && holds == 0) modes_set(mode == MODE_SCOPE ? MODE_METER : MODE_SCOPE, now);
-    else if (mode == MODE_METER) meter_ui_release(key, holds, now);
 }
 
 void modes_key_hold(int key, uint32_t now) {

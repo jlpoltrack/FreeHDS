@@ -68,7 +68,7 @@ static void level_marker(int ch, int counts, int bottom) {
 }
 
 static void markers(const ui_scope_view_t *v) {
-    int bottom = UI_GRID_Y + UI_GRID_H;
+    int bottom = v->cards ? UI_KEYS_Y : UI_FOOT_Y;  // above the keys
     for (int i = 1; i >= 0; i--) {  // CH1 drawn last, on top
         if (v->ch[i].on) ground_marker(i + 1, v->ch[i].pos, bottom);
     }
@@ -118,24 +118,25 @@ static void decode_table(const ui_scope_view_t *v) {
     const int x = UI_GRID_X, y = UI_GRID_Y, w = UI_GRID_W, pitch = 11;
     gfx_fill(x, y, w, UI_GRID_H, UI_BG);
     if (!gfx_rows_visible(y, UI_GRID_H)) return;
-    ui_tag(x + 2, y + 2, 11, v->decode, &font_small, v->dec_colour, UI_BLACK);
-    gfx_text_box(x, y + 2, w - 4, 11, v->dec_count, &font_small, UI_MUTED, GFX_RIGHT);
-    int ty = y + 16;
+    const int fh = font_small.height;  // the tag and the header as tall as the font, as the top bar's pills
+    ui_tag(x + 2, y + 2, fh, v->decode, &font_small, v->dec_colour, UI_BLACK);
+    gfx_text_box(x, y + 2, w - 4, fh, v->dec_count, &font_small, UI_MUTED, GFX_RIGHT);
+    int ty = y + fh + 4;
     char tt[12] = "Time ";
     const char *u = v->dec_unit ? v->dec_unit : "";
     for (int i = 0; u[i] && i < 2; i++) tt[5 + i] = u[i] == 'u' ? UI_MICRO[0] : u[i];
-    gfx_text_box(x, ty, 34, 10, "#", &font_small, UI_MUTED, GFX_RIGHT);
-    gfx_text_box(x, ty, 112, 10, v->dec_from_start ? "From start" : tt, &font_small, UI_MUTED, GFX_RIGHT);
+    gfx_text_box(x, ty, 34, font_small.height, "#", &font_small, UI_MUTED, GFX_RIGHT);
+    gfx_text_box(x, ty, 112, font_small.height, v->dec_from_start ? "From start" : tt, &font_small, UI_MUTED, GFX_RIGHT);
     gfx_text(x + 124, ty, "Data", &font_small, UI_MUTED);
     if (v->dec_rows[0].ascii || !v->dec_nrows) gfx_text(x + 172, ty, "Char", &font_small, UI_MUTED);
-    gfx_hline(x + 2, ty + 11, w - 4, UI_FRAME);
+    gfx_hline(x + 2, ty + fh, w - 4, UI_FRAME);
     for (int i = 0; i < v->dec_nrows && i < UI_DEC_ROWS; i++) {
         const ui_dec_row_t *r = &v->dec_rows[i];
-        int ry = ty + 13 + i * pitch;
-        if (!gfx_rows_visible(ry, 10)) continue;
+        int ry = ty + fh + 2 + i * pitch;
+        if (!gfx_rows_visible(ry, pitch)) continue;
         uint8_t c = r->error ? UI_RED : UI_TEXT;
-        gfx_text_box(x, ry, 34, 10, r->num, &font_small, UI_MUTED, GFX_RIGHT);
-        gfx_text_box(x, ry, 112, 10, r->time, &font_small, c, GFX_RIGHT);
+        gfx_text_box(x, ry, 34, pitch, r->num, &font_small, UI_MUTED, GFX_RIGHT);
+        gfx_text_box(x, ry, 112, pitch, r->time, &font_small, c, GFX_RIGHT);
         gfx_text(x + 124, ry, r->data, &font_small, c);
         if (r->ascii) {
             char a[2] = {r->ascii, 0};
@@ -214,7 +215,7 @@ static void unspaced(char *out, const char *v) {
 static int item_w(const ui_meas_t *m) {
     char t[20];
     unspaced(t, m->value);
-    return gfx_text_width(m->name, &font_small) + 4 + gfx_text_width(t, &font_medium);
+    return gfx_text_width(m->name, &font_small) + 5 + gfx_text_width(t, &font_small);  // as strip_draw
 }
 
 // Text readable over the traces: a 1 px black outline under each glyph, the trace showing between the glyphs
@@ -245,9 +246,10 @@ static void strip_draw(int top, int rows, const char *tag, uint8_t tag_bg, const
         int x = x0 + i % per * colw, y = top + i / per * UI_STRIP_H;
         char t[20];
         unspaced(t, m[i].value);
-        int lw = gfx_text_width(m[i].name, &font_small) + 4;
-        halo_text(x, y + 3, m[i].name, &font_small, UI_TEXT);
-        halo_text(x + lw, y + 1, t, &font_medium, m[i].colour ? m[i].colour : UI_TEXT);
+        int lw = gfx_text_width(m[i].name, &font_small) + 5;  // font_small: halos clear of the next row
+        halo_text(x, y + 2, m[i].name, &font_small, UI_TEXT);
+        halo_text(x + lw, y + 2, t, &font_small,
+                  m[i].colour ? m[i].colour : UI_TEXT);
     }
 }
 
@@ -294,21 +296,81 @@ static void meas_strips(const ui_scope_view_t *v, int *bottom) {
     strip(bottom, tag, ui_channel_colour(v->meas_ch), m, n);
 }
 
+static void scopy(char *o, size_t n, const char *s) {
+    size_t i = 0;
+    for (; s[i] && i + 1 < n; i++) o[i] = s[i];
+    o[i] = 0;
+}
+
+static void sjoin(char *o, size_t n, const char *a, const char *b, const char *c) {  // O may not be A, B or C
+    size_t i = 0;
+    for (const char *const *p = (const char *const[]){a, b, c, 0}; *p; p++) {
+        for (const char *s = *p; *s && i + 1 < n; s++) o[i++] = *s;
+    }
+    o[i] = 0;
+}
+
+static bool fits_card(const char *v) { return gfx_text_width(v, &font_medium) <= UI_KEY_W - 6; }
+
+void ui_scope_time_value(char *out, size_t n, const char *time) {
+    scopy(out, n, time);
+    for (char *p = out; *p; p++) {  // stock's "5.0ns": "5ns"
+        if (p[0] == '.' && p[1] == '0' && (p[2] < '0' || p[2] > '9')) {
+            for (char *q = p; (q[0] = q[2]) != 0; q++) {}  // two characters left, the terminator too
+            break;
+        }
+    }
+}
+
+void ui_scope_input_value(char *out, size_t n, int ch, const char *coupling, const char *probe) {
+    char c[4] = {'C', 'H', (char)('0' + ch), 0}, t[24];
+    sjoin(t, sizeof t, coupling, " ", probe);
+    sjoin(out, n, c, " ", t);
+    if (!fits_card(out)) scopy(out, n, t);  // the card's colour names the channel
+}
+
+static void milli_short(char *s) {  // "500mV": "0.5V", "200ms": "0.2s"; anything else stays
+    if (s[0] >= '1' && s[0] <= '9' && s[1] == '0' && s[2] == '0' && s[3] == 'm' && s[4] && !s[5]) {
+        s[5] = 0, s[3] = s[4], s[2] = s[0], s[1] = '.', s[0] = '0';
+        s[4] = 0;
+    }
+}
+
+void ui_scope_scale_value(char *out, size_t n, const char *vdiv, const char *time) {
+    char v[16], t[16];
+    scopy(v, sizeof v, vdiv);
+    ui_scope_time_value(t, sizeof t, time);
+    for (int step = 0; step < 3; step++) {  // shortened only when too wide: the V/div first, then the timebase
+        if (step == 1) milli_short(v);
+        if (step == 2) milli_short(t);
+        sjoin(out, n, v, " ", t);
+        if (gfx_text_width(out, &font_small) <= UI_KEY_W - 6) return;
+    }
+}
+
 void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
     gfx_clip_reset();
     gfx_clear(UI_BG);
     gfx_fill(UI_GRID_X, UI_GRID_Y, UI_GRID_W, UI_GRID_H, UI_CLEAR);  // the FPGA's graticule and traces
 
-    // The top bar: state, the channels, links and battery; the timebase and the trigger are the soft keys' values
+    // The top bar, as OpenOSC's: state, the trigger (edge, source, level), links and battery; each channel's scale,
+    // coupling and probe are on the F1 and F2 cards (owner, 2026-12-05)
     ui_status_t s = {
         .running = v->running, .state = v->state, .battery = v->battery, .battery_low = v->battery_low,
         .battery_charging = v->battery_charging, .usb = v->usb, .gen = v->gen, .ble = v->ble,
     };
-    ui_status_bar(&s);
-    for (int i = 0; i < 2; i++) {  // test_readout_fit: every V/div, coupling and probe fits
-        const ui_scope_ch_t *c = &v->ch[i];
-        ui_channel_readout(UI_SCOPE_READOUT_X + (UI_SCOPE_READOUT_W + 1) * i, 0, UI_SCOPE_READOUT_W, i + 1, c->on, c->vdiv,
-                           c->coupling, c->probe);
+    int icons = ui_status_bar(&s);
+    int x = UI_SCOPE_READOUT_X;  // test_readout_fit: the widest level fits
+    if (v->trig_level[0] && x < icons) {  // the edge, the source's tag and the level in its colour
+        gfx_rect_t was = gfx_clip_get();
+        gfx_clip(x, 0, icons - x, UI_STATUS_H - 1);
+        int ty = ui_readout_y(0);  // the pills' row
+        uint8_t tc = ui_channel_colour(v->trig_ch);
+        char tag[2] = {(char)('0' + v->trig_ch), 0};
+        x = ui_edge_icon(x, 4, v->trig_falling, tc) + 3;
+        x = ui_tag(x, 1, 17, tag, &font_small, tc, UI_BLACK) + 3;
+        gfx_text(x, ty, v->trig_level, &font_small, tc);
+        gfx_clip_set(was);
     }
     if (v->refs) references(v);
 
@@ -316,8 +378,8 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
     if (!v->trig_hidden) position_marker(v->trig_x);
     if (v->cursors) cursor_lines(v);
 
-    // The strips stack up from the grid's bottom, over the decode strip when it is shown
-    int bottom = UI_GRID_Y + UI_GRID_H - 1, dec_y = bottom - 14;
+    // The strips stack up from the cards (over the grid's last rows), over the decode strip when it is shown
+    int bottom = UI_KEYS_Y - 1, dec_y = bottom - 14;
     if (v->decode[0] && !v->dec_table) bottom = dec_y;
     // No strips under a menu (they would show between it and its card keys) or the decode table (the toast then sits low)
     bool menu_open = menu && ui_menu_is_open(menu), strips = !menu_open && !(v->decode[0] && v->dec_table);
@@ -337,11 +399,14 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
         ui_menu_draw(menu);
     } else {
         ui_key_t k[4];
-        for (int i = 0; i < 4; i++) {
-            k[i] = (ui_key_t){v->key_title[i], v->key_value[i][0] ? v->key_value[i] : 0, v->key_colour[i],
+        for (int i = 0; i < 4; i++) {  // between key presses the values alone, under the grid (owner, 2026-12-05)
+            const char *val = v->key_value[i];
+            if (!v->cards && val[0] == 'C' && val[1] == 'H' && val[2] && val[3] == ' ') val += 4;  // the colour says CHn
+            k[i] = (ui_key_t){v->cards ? v->key_title[i] : NULL, val[0] ? val : 0, v->key_colour[i],
                               v->key_title[i] != 0 || v->key_value[i][0]};
         }
-        ui_softkeys(k, UI_FOOT_Y, UI_FOOT_H, v->key_sel - 1);  // one line, the footer
+        if (v->cards) ui_softkeys(k, UI_KEYS_Y, UI_KEYS_H, v->key_sel - 1);  // OpenOSC's cards, over the grid's foot
+        else ui_softkeys(k, UI_FOOT_Y, UI_FOOT_H, v->key_sel - 1);
     }
     if (v->toast[0]) {
         ui_toast_at(v->toast, UI_ACCENT, bottom - 18 - 6);  // above the strips

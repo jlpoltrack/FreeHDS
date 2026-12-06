@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { ampLimit, genHalvesScope, genMaxHz, HALVED_NOTE, MODELS, SHAPES, shapesOf, type Model, type Shape } from '../device';
 import { fmtHz, fmtStable, parseHz, startsFreqEntry } from '../format';
 import { useDev, type State } from '../store';
-import { Panel, Row, Seg, SiField, Toggle } from '../ui';
+import { Panel, Row, Seg, SiField, Slider, Toggle, typingIn } from '../ui';
 
 // One period of each shape, y in [0,1].
 const WAVE: Record<Shape, (p: number, duty: number) => number> = {
@@ -43,9 +43,8 @@ function applyShape(freq: number, next: { label: string; max: number }): { freq:
 function useTypeToFocus(field: RefObject<HTMLInputElement | null>) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // Fields that take digits themselves (the SCPI console) keep them; a range slider doesn't.
-      const typing = (e.target as Element).matches('input:not([type="range"]), textarea, select');
-      if (startsFreqEntry(e) && !typing && !useDev.getState().shot) field.current?.focus();
+      // Fields that take digits themselves (the SCPI console) keep them.
+      if (startsFreqEntry(e) && !typingIn(e) && !useDev.getState().shot) field.current?.focus();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -197,10 +196,7 @@ function SquarePanel({ g, model, set }: { g: Gen; model: Model; set: SetGen }) {
   return (
     <Panel title={model === 'HDS25S' ? 'Pulse' : 'Square'}>
       <div className="space-y-3">
-        <label className="block text-xs">
-          <div className="mb-1 flex justify-between"><span className="text-muted">Duty cycle</span><span className="font-mono">{g.duty.toFixed(1)} %</span></div>
-          <input type="range" min={duty.min} max={duty.max} step={duty.step} value={g.duty} onChange={(e) => set({ duty: +e.target.value })} className="w-full accent-accent" />
-        </label>
+        <Slider label="Duty cycle" value={g.duty} min={duty.min} max={duty.max} step={duty.step} show={`${g.duty.toFixed(1)} %`} onChange={(d) => set({ duty: d })} reset={null} />
         {levels && (
           <Row label="Drive">
             <Seg size="xs" value={g.drive} options={[{ id: 'FACT', label: 'Factory' }, { id: 'PWM', label: 'PWM' }]} onChange={(drive) => set({ drive })} />
@@ -219,10 +215,10 @@ function LevelPanel({ g, set }: { g: Gen; set: SetGen }) {
       <div className="space-y-3">
         <Seg size="xs" className="w-full" value={g.prof} options={[{ id: 'DED', label: 'Dedicated' }, { id: 'LOW', label: 'Low' }, { id: 'HIGH', label: 'High' }, { id: 'CUST', label: 'Custom' }]} onChange={(prof) => set({ prof })} />
         {(['low', 'high'] as const).map((k) => (
-          <label key={k} className="block text-xs">
-            <div className="mb-1 flex justify-between"><span className="text-muted">{k === 'low' ? 'Low code' : 'High code'}</span><span className="font-mono">{g[k]}</span></div>
-            <input type="range" min={0} max={4095} value={g[k]} onChange={(e) => set({ [k]: k === 'low' ? Math.min(+e.target.value, g.high) : Math.max(+e.target.value, g.low), prof: 'CUST' })} className="w-full accent-accent" />
-          </label>
+          <Slider
+            key={k} label={k === 'low' ? 'Low code' : 'High code'} value={g[k]} min={0} max={4095} step={1} show={g[k]} reset={null}
+            onChange={(c) => set({ [k]: k === 'low' ? Math.min(c, g.high) : Math.max(c, g.low), prof: 'CUST' })}
+          />
         ))}
         <p className="flex gap-1.5 text-[11px] text-muted">
           <Info size={13} className="shrink-0" />
@@ -258,10 +254,10 @@ function AmplitudePanel({ g, model, set }: { g: Gen; model: Model; set: SetGen }
   return (
     <Panel title="Amplitude">
       <div className="space-y-3">
-        <label className="block text-xs">
-          <div className="mb-1 flex justify-between"><span className="text-muted">Amplitude</span><span className={clsx('font-mono', g.amp > cap && 'text-danger')}>{g.amp.toFixed(dp)} V{hds ? 'pp' : ''}</span></div>
-          <input type="range" min={hds ? 0.01 : 0} max={cap} step={hds ? 0.01 : 0.1} value={Math.min(g.amp, cap)} onChange={(e) => set({ amp: +(+e.target.value).toFixed(dp) })} className="w-full accent-accent" />
-        </label>
+        <Slider
+          label="Amplitude" value={Math.min(g.amp, cap)} min={hds ? 0.01 : 0} max={cap} step={hds ? 0.01 : 0.1} reset={null}
+          show={<span className={clsx(g.amp > cap && 'text-danger')}>{g.amp.toFixed(dp)} V{hds ? 'pp' : ''}</span>} onChange={(a) => set({ amp: +a.toFixed(dp) })}
+        />
         <p className="flex gap-1.5 text-[11px] text-muted">
           <Info size={13} className="shrink-0" />
           {hds ? 'Peak to peak into a high-impedance load, from this unit\'s calibration.' : `Nominal module amplitude, not measured. Up to ${cap.toFixed(1)} V for this shape and frequency.`}

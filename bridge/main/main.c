@@ -36,14 +36,18 @@
 #include "idn.h"
 #include "link_baud.h"
 #include "ota.h"
+#include "rssitag.h"
 
 #define PIN_TX 3   // C3 TX -> scope RX
 #define PIN_RX 4   // C3 RX <- scope TX (idles high while the scope is on)
-#define PIN_LED 8  // blue LED, lit when low; flashes per BLE transmit or receive
+// GPIO8 (the board's blue LED, lit when low; a strapping pin) is left unconfigured: the C3 sits in a closed case
 #define UART_PORT UART_NUM_1
 #define NAME "HDS25S"
-#define ADV_ITVL 244  // 152.5 ms in 0.625 ms units: an Apple-recommended interval (Accessory Design Guidelines)
-#define LED_MS 15
+// Fast for 30 s after boot or a disconnect, then slow: Apple's Accessory Design Guidelines (0.625 ms units).
+// Slow stays 152.5 ms: macOS connects took up to 8.8 s at 500 ms (Tools-Bench hds25s/docs/power-plan.md)
+#define ADV_FAST_ITVL 32   // 20 ms
+#define ADV_SLOW_ITVL 244  // 152.5 ms
+#define ADV_FAST_MS 30000
 #define REPLY_TIMEOUT_MS 2000  // stay awake this long for a reply to start
 #define REPLY_QUIET_MS 30      // reply over once the UART is quiet this long after a line end ...
 #define REPLY_MIDLINE_MS 250   // ... but a reply cut mid-line (a streamed B64 line) may only be paused
@@ -74,8 +78,9 @@ static esp_pm_lock_handle_t awake_lock;
 static bool awake_held = false;  // these two under awake_mux
 static int64_t awake_until_us;
 static portMUX_TYPE awake_mux = portMUX_INITIALIZER_UNLOCKED;
-static esp_timer_handle_t awake_timer, led_timer;
+static esp_timer_handle_t awake_timer;
 static int64_t conn_start_us;
+static int64_t adv_fast_until_us;  // advertise fast until then (boot, disconnect)
 static struct fifo fifo;
 static struct flow flow;
 static portMUX_TYPE flow_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -134,15 +139,9 @@ static void awake_for(uint32_t ms) {
   esp_timer_start_once(awake_timer, (uint64_t)ms * 1000);
 }
 
-static void led_off(void *arg) { gpio_set_level(PIN_LED, 1); }
-
-static void flash(void) {
-  gpio_set_level(PIN_LED, 0);
-  esp_timer_stop(led_timer);
-  esp_timer_start_once(led_timer, LED_MS * 1000);
-}
-
 // --- BLE ---------------------------------------------------------------------------------------------------
+
+static struct rssitag rssi_tag;  // the host's current line, host task only (reset per connection)
 
 static int nus_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt, void *arg) {
   if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
@@ -150,8 +149,18 @@ static int nus_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gat
   uint16_t len = 0;
   if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &len)) return BLE_ATT_ERR_INSUFFICIENT_RES;
   awake_for(REPLY_TIMEOUT_MS);  // before sending: the reply can start within milliseconds
-  uart_write_bytes(UART_PORT, buf, len);
-  flash();
+  // SYST:WIRE:RSSI? alone on its line goes on with this link's level (rssitag.h); a local HCI read, on the host task
+  uint16_t from = 0;
+  for (uint16_t i = 0; i < len; i++) {
+    if (!rssitag_byte(&rssi_tag, buf[i])) continue;
+    char tag[8];
+    int8_t dbm = 127;
+    int n = ble_gap_conn_rssi(conn_handle, &dbm) == 0 ? rssitag_text(tag, dbm) : 0;
+    uart_write_bytes(UART_PORT, buf + from, i - from);
+    if (n > 0) uart_write_bytes(UART_PORT, tag, (size_t)n);
+    from = i;
+  }
+  uart_write_bytes(UART_PORT, buf + from, len - from);
   return 0;
 }
 
@@ -178,8 +187,10 @@ static void advertise(void) {
   int rc = ble_gap_adv_set_fields(&f);
   if (rc) ESP_LOGE(TAG, "adv fields: %d", rc);
   struct ble_gap_adv_params p = {.conn_mode = BLE_GAP_CONN_MODE_UND, .disc_mode = BLE_GAP_DISC_MODE_GEN};
-  p.itvl_min = p.itvl_max = ADV_ITVL;
-  rc = ble_gap_adv_start(own_addr_type, NULL, BLE_HS_FOREVER, &p, gap_event, NULL);
+  int64_t fast_ms = (adv_fast_until_us - esp_timer_get_time()) / 1000;
+  p.itvl_min = p.itvl_max = fast_ms > 0 ? ADV_FAST_ITVL : ADV_SLOW_ITVL;
+  // The fast phase ends in an ADV_COMPLETE (timeout), which restarts advertising at the slow interval
+  rc = ble_gap_adv_start(own_addr_type, NULL, fast_ms > 0 ? (int32_t)fast_ms : BLE_HS_FOREVER, &p, gap_event, NULL);
   if (rc) ESP_LOGE(TAG, "adv start: %d", rc);
 }
 
@@ -229,6 +240,7 @@ static int gap_event(struct ble_gap_event *e, void *arg) {
       if (e->connect.status == 0) {
         conn = e->connect.conn_handle;
         conn_start_us = esp_timer_get_time();
+        rssi_tag = (struct rssitag){0};  // a new host's first line
         DIAG_INC(conns);
         dg.c.phy = 0x11;  // every connection starts on 1M, 27-byte data packets
         dg.c.dle_tx = dg.c.dle_rx = 27;
@@ -251,10 +263,11 @@ static int gap_event(struct ble_gap_event *e, void *arg) {
       ESP_LOGI(TAG, "disconnected (%d)", e->disconnect.reason);
       ota_on_disconnect();
       if (clock_handle) xTaskNotifyGive(clock_handle);  // the host may have set the time
+      adv_fast_until_us = esp_timer_get_time() + (int64_t)ADV_FAST_MS * 1000;
       advertise();
       break;
     case BLE_GAP_EVENT_ADV_COMPLETE:
-      advertise();
+      if (e->adv_complete.reason != 0) advertise();  // 0: ended by a connection
       break;
     case BLE_GAP_EVENT_MTU:
       dg.c.mtu = e->mtu.value;
@@ -286,6 +299,7 @@ static void on_sync(void) {
     ESP_LOGE(TAG, "new image failed its self-test: rebooting into the previous one");
     esp_restart();
   }
+  adv_fast_until_us = esp_timer_get_time() + (int64_t)ADV_FAST_MS * 1000;
   advertise();
   ESP_LOGI(TAG, "advertising as " NAME);
 }
@@ -381,7 +395,6 @@ static void notify_task(void *arg) {
       flow_check();
       if (!(++sent & 7U)) awake_for(REPLY_MIDLINE_MS);  // a backlog drains for seconds: keep the lock until it is out
     }
-    flash();
   }
 }
 
@@ -638,7 +651,6 @@ static void sleep_until_scope_on(void) {
   gpio_reset_pin(PIN_TX);  // reset enables a pull-up: disconnect fully so nothing feeds the dead scope's RX
   gpio_set_direction(PIN_TX, GPIO_MODE_DISABLE);
   gpio_set_pull_mode(PIN_TX, GPIO_FLOATING);
-  gpio_reset_pin(PIN_LED);
   gpio_set_direction(PIN_RX, GPIO_MODE_INPUT);
   dg.off_probe = rx_with_pull(GPIO_PULLUP_ONLY) | 2;  // reported at the next boot: the USB port is gone in sleep
   gpio_set_pull_mode(PIN_RX, GPIO_PULLDOWN_ONLY);
@@ -683,19 +695,13 @@ void app_main(void) {
   rate_load();
   clock_wake();
 
-  gpio_config_t led = {.pin_bit_mask = 1ULL << PIN_LED, .mode = GPIO_MODE_OUTPUT};
-  gpio_config(&led);
-  gpio_set_level(PIN_LED, 1);
   uart_init();
-  gpio_sleep_sel_dis(PIN_LED);  // keep its level in light sleep (uart_set_pin already does this for TX and RX)
   if (!ota_confirm_if_pending(false)) scope_answered = scope_self_test();  // only a new, unconfirmed image
   ota_init();
 
   ESP_ERROR_CHECK(esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "reply", &awake_lock));
   esp_timer_create_args_t a = {.callback = awake_release, .name = "awake"};
   ESP_ERROR_CHECK(esp_timer_create(&a, &awake_timer));
-  esp_timer_create_args_t l = {.callback = led_off, .name = "led"};
-  ESP_ERROR_CHECK(esp_timer_create(&l, &led_timer));
   esp_timer_create_args_t lt = {.callback = link_request, .name = "link"};  // before BLE starts: a connection may come at once
   ESP_ERROR_CHECK(esp_timer_create(&lt, &link_timer));
   esp_pm_config_t pm = {.max_freq_mhz = 160, .min_freq_mhz = 40, .light_sleep_enable = true};

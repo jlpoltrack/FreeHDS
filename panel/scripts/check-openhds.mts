@@ -11,7 +11,7 @@ import { scopeData } from '../src/io/scope.ts';
 
 const ANSWERS: Record<string, string> = {
   '*IDN?': 'FreeHDS,HDS25S,0123456789ABCDEF31323334,0.12',
-  'SYST:CAP?': 'MODEL=HDS25S,FW=0.12,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK,CAL=ZERO',
+  'SYST:CAP?': 'MODEL=HDS25S,FW=0.12,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI,CAL=ZERO',
   'SYST:MODE?': 'SCOP', 'SYST:REM?': '0', 'SYST:PAR?': '0', 'SYST:ERR?': '0,"No error"', '*OPC?': '1',
   'ACQ:SRAT?': '1.25e8', 'ACQ:MDEP?': '8000', 'ACQ:ROLL?': '0', 'TIM:SCAL?': '1e-7', 'TIM:OFFS?': '0',
   'TRIG:STAT?': 'TD', 'TRIG:SWE?': 'AUTO', 'TRIG:POS?': '50', 'TRIG:EDGE:SOUR?': 'CHAN1', 'TRIG:EDGE:SLOP?': 'POS',
@@ -23,6 +23,7 @@ const ANSWERS: Record<string, string> = {
   'DEC:STAT?': '0', 'DEC:RES?': 'NONE,OFF,0,0,0,0,0,0,0,0',
   'SOUR:FUNC?': 'SQU', 'SOUR:FREQ?': '2e6', 'SOUR:PULS:DCYC?': '50', 'SOUR:VOLT?': '1', 'OUTP?': '1', 'OUTP:STAR?': 'OFF',
   'FUNC?': '"VOLT"', 'SYST:DMM:RANG:LIST?': '5,0.2,2,20,200,1000', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0',
+  'SYST:DMM:CONT? WARNING': '1,"On"', 'SYST:DMM:CONT? WARNDC': '60', 'SYST:DMM:CONT? WARNAC': '30',
   'SYST:DMM:REL?': '0', 'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:RES?': '0,0.0001,0,NAN,0,1,1,0,0,7,1000', 'MEAS?': '0.0001', 'READ?': '0.0001',
 };
 // Settings the panel may write here (headers without their value).
@@ -85,7 +86,8 @@ screen = 'SCOP';
 await sleep(1500);
 assert.equal(s().mode, 'scope', 'and back');
 await io.setMode('dmm');
-await sleep(1500);
+await sleep(2000);
+assert.deepEqual(s().voltWarn, { on: true, dc: 60, ac: 30 }, 'the meter warning follows the scope\'s settings (SYST:CAP? VWARN)');
 await io.setMode('gen');
 await sleep(500);
 await io.setMode('scope');

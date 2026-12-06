@@ -24,16 +24,18 @@ const char *const ui_input_names[] = {"DC", "AC", "GND", 0};
 const char *const ui_probe_names[] = {"1X", "10X", "100X", "1000X", 0};
 const char *const ui_vdiv_names[] = {"10mV", "20mV", "50mV", "100mV", "200mV", "500mV", "1V", "2V", "5V", "10V", 0};
 const char *const ui_span_names[] = {"Screen", "Record", 0};
-const char *const ui_log_intervals[] = {"1 s", "2 s", "5 s", "10 s", "30 s", "1 min", "2 min", "5 min", "10 min", 0};
 const char *const ui_warn_colours[] = {"Red", "Orange", "Yellow", "Pink", "Violet", "Blue", "Green", "White", 0};
 static bool hv_on = true;
-static unsigned hv_v[2] = {48, 30}, hv_col;
+static unsigned hv_v[2] = {60, 30}, hv_col;
 bool meter_ui_hv_on(void) { return hv_on; }
 unsigned meter_ui_hv_volts(bool ac) { return hv_v[ac]; }
 unsigned meter_ui_hv_colour(void) { return hv_col; }
 void meter_ui_set_hv_on(bool on) { hv_on = on; }
 bool meter_ui_set_hv_volts(bool ac, unsigned v) { return v >= 10 && v <= 250 && (hv_v[ac] = v, true); }
 bool meter_ui_set_hv_colour(unsigned c) { return c < 8 && (hv_col = c, true); }
+static unsigned dbm_ref;
+unsigned meter_ui_dbm_ref(void) { return dbm_ref; }
+bool meter_ui_set_dbm_ref(unsigned r) { return r < 3 && (dbm_ref = r, true); }
 
 static int32_t store[256];
 static bool greyed[256];
@@ -222,9 +224,9 @@ int main(void) {
     CHECK(!strcmp(q("SYST:DMM:CONT? WARNING"), "1,\"On\""));
     q("SYST:DMM:CONT WARNING,OFF");
     CHECK(err() == 0 && !hv_on);
-    CHECK(!strcmp(q("SYST:DMM:CONT? WARNDC"), "48") && !strcmp(q("SYST:DMM:CONT? warnac"), "30"));
-    q("SYST:DMM:CONT WARNDC,60");
-    CHECK(err() == 0 && hv_v[0] == 60);
+    CHECK(!strcmp(q("SYST:DMM:CONT? WARNDC"), "60") && !strcmp(q("SYST:DMM:CONT? warnac"), "30"));
+    q("SYST:DMM:CONT WARNDC,48");
+    CHECK(err() == 0 && hv_v[0] == 48);
     q("SYST:DMM:CONT WARNAC,251");
     CHECK(err() == -222 && hv_v[1] == 30);
     q("SYST:DMM:CONT WARNAC,9");
@@ -237,6 +239,12 @@ int main(void) {
     CHECK(!strncmp(q("SYST:DMM:CONT:OPT? WARNCOLOR"), "8,8,\"Red\",", 10));
     q("SYST:DMM:CONT WARNCOLOR,8");
     CHECK(err() == -222 && hv_col == 3);
+    CHECK(!strcmp(q("SYST:DMM:CONT? DBM"), "0,\"Off\""));  // off by default; plain ohms, no UI glyph
+    q("SYST:DMM:CONT DBM,2");
+    CHECK(err() == 0 && dbm_ref == 2 && !strcmp(q("SYST:DMM:CONT? DBM"), "2,\"600\""));
+    CHECK(!strcmp(q("SYST:DMM:CONT:OPT? DBM"), "3,3,\"Off\",\"50\",\"600\""));
+    q("SYST:DMM:CONT DBM,3");
+    CHECK(err() == -222 && dbm_ref == 2);
     q("ANAL:ACT RESETPAN");
     CHECK(err() == SCPI_ERR_UNDEFINED_HEADER && acts == 0);
     mode = MODE_SCOPE;

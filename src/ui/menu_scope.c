@@ -105,7 +105,7 @@ static const ui_item_t gen_items[] = {
 };
 PAGE(ui_gen_menu, "Generator", gen_items);
 
-const char *const ui_decode_names[] = {"Off", "UART", "I2C", "SPI", 0};
+const char *const ui_decode_names[] = {"OFF", "UART", "I2C", "SPI", 0};  // OFF as the switches
 static const char *const dec_views[] = {"Strip", "Table", 0};
 static const char *const bauds[] = {"Auto", "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200",
                                     "230400", "460800", "921600", 0};
@@ -122,7 +122,7 @@ static PAGE(dec_page, "Decode", dec_items);
 // Cursors, Measurements and Decode on F1-F3 (F4 closes)
 static const ui_item_t analyze_items[] = {
     {"Cursors", UI_ITEM_TOGGLE, UI_DISP_CURSORS, 0},
-    {"Measurements", UI_ITEM_MENU, 0, &ui_measure_menu},
+    {"Measure", UI_ITEM_MENU, 0, &ui_measure_menu},  // the page's name; it fits the F2 card
     {"Decode", UI_ITEM_MENU, 0, &dec_page},
     {"Auto Setup", UI_ITEM_ACTION, UI_AN_AUTOSET, 0},
     {"Home view", UI_ITEM_ACTION, UI_AN_HOME, 0},
@@ -143,7 +143,7 @@ static PAGE(disp_page, "Display", disp_items);
 // Reference waveforms: Save stores the source's screen in the slot and shows it; R1-R4: Off, Fixed (where it was
 // seen) or Follow (at its channel's V/div and position now)
 static const char *const ref_slots[] = {"R1", "R2", "R3", "R4", 0};
-static const char *const ref_modes[] = {"Off", "Fixed", "Follow", 0};
+static const char *const ref_modes[] = {"OFF", "Fixed", "Follow", 0};
 static const ui_item_t ref_items[] = {
     {"Source", UI_ITEM_CHOICE, UI_REF_SOURCE, sources},
     {"Slot", UI_ITEM_CHOICE, UI_REF_SLOT, ref_slots},
@@ -183,14 +183,16 @@ static const ui_item_t sys_common_items[] = {SYSTEM_ROWS, {"About", UI_ITEM_ACTI
 PAGE(ui_system_menu, "System", sys_common_items);
 
 // The meter's Settings (System on the meter screen)
-static const char *const meter_spans[] = {"10 s", "1 min", "10 min", "1 h", 0};  // meterfmt_span_name's
-const char *const ui_log_intervals[] = {"1 s", "2 s", "5 s", "10 s", "30 s", "1 min", "2 min", "5 min", "10 min", 0};  // mlog.h's
+static const char *const meter_spans[] = {"10s", "1min", "10min", "1h", 0};  // meterfmt_span_name's
+const char *const ui_log_intervals[] = {"1s", "2s", "5s", "10s", "30s", "1min", "2min", "5min", "10min", 0};  // mlog.h's
 // Red first: index 0 is the stored default (owner, 2026-12-04: red digits at 120 V AC); White leaves them unchanged
 const char *const ui_warn_colours[] = {"Red", "Orange", "Yellow", "Pink", "Violet", "Blue", "Green", "White", 0};
 const uint8_t ui_warn_colour_ids[] = {UI_RED, UI_ACCENT, UI_CH1, UI_PINK, UI_VIOLET, UI_CH2, UI_GREEN, 0};
 _Static_assert(sizeof ui_warn_colours / sizeof ui_warn_colours[0] == METER_HV_COLOURS + 1, "a name per colour");
 _Static_assert(sizeof ui_warn_colour_ids == METER_HV_COLOURS, "a colour per name");
 static const ui_num_t hv_volts = {METER_HV_MIN, METER_HV_MAX, 0, 3, "V", false};
+const char *const ui_dbm_refs[] = {"OFF", "50\x81", "600\x81", 0};  // ohm (UI_OHM); OFF as the switches
+_Static_assert(sizeof ui_dbm_refs / sizeof ui_dbm_refs[0] == METER_DBM_REFS + 1, "a name per reference");
 
 static const ui_item_t meter_items[] = {
     {"Log", UI_ITEM_TOGGLE, UI_METER_LOG, 0},
@@ -198,6 +200,7 @@ static const ui_item_t meter_items[] = {
     {"Trend span", UI_ITEM_CHOICE, UI_METER_SPAN, meter_spans},
     {"Trend graph", UI_ITEM_TOGGLE, UI_METER_TREND, 0},
     {"Auto hold", UI_ITEM_TOGGLE, UI_METER_AUTOHOLD, 0},
+    {"dBm", UI_ITEM_CHOICE, UI_METER_DBM, ui_dbm_refs},
     {"Voltage warning", UI_ITEM_TOGGLE, UI_METER_HV, 0},
     {"Warn at DC", UI_ITEM_NUMBER, UI_METER_HV_DC, &hv_volts},
     {"Warn at AC", UI_ITEM_NUMBER, UI_METER_HV_AC, &hv_volts},

@@ -16,7 +16,7 @@
   X(modes) X(scope_keys)
 #define OBJ_RODATA(f) */f.c.obj(.rodata*)
 #define HOT_RODATA \
-  */fonts.c.obj(.rodata*) UI_FILES(OBJ_RODATA) */timebase.c.obj(.rodata.tbs*) */scope.c.obj(.rodata.ranges*) \
+  */fonts.c.obj(.rodata*) */fonts_text.c.obj(.rodata*) UI_FILES(OBJ_RODATA) */timebase.c.obj(.rodata.tbs*) */scope.c.obj(.rodata.ranges*) \
   */cal.c.obj(.rodata.bands*) */crc32.c.obj(.rodata.nibble*) */uart.c.obj(.rodata.std*) */ilv.c.obj(.rodata.zero*) \
   */meter.c.obj(.rodata.patterns*)
 

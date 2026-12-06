@@ -2,7 +2,7 @@
 // SCPI sync subscription, and system commands. Instruments live in ./dmm ./scope ./gen ./bode,
 // shared plumbing (link, ctl, remote, loop control) in ./core. Timings measured on a real ZT703S
 // are cited inline.
-import { fwHas, LINK_LABEL, openHdsCaps, PROFILE_OF, useBoard, RECONNECT_MS, reconnectMs, SWITCH_MS, type LinkKind, type Mode, type Profile } from '../device';
+import { fwHas, LINK_LABEL, nextSignal, openHdsCaps, PROFILE_OF, rssiOf, SIGNAL_NONE, useBoard, RECONNECT_MS, reconnectMs, SWITCH_MS, type LinkKind, type Mode, type Profile } from '../device';
 import { stopDmmLog } from '../dmmlog';
 import { isOpenHds, matches, sleep, USB_IDS, type Transport } from '../link';
 import { blePipe, pickBle, wifiUrl, wsPipe } from '../transports';
@@ -18,7 +18,7 @@ export { download } from './core';
 export { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
 export { clearDmmData, exportDmmLog } from './dmm';
 export { discardSaved, restoreSaved } from './saved';
-export { exportScopeCsv, resetMeasStats, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop } from './scope';
+export { exportScopeCsv, FFT_MAX, resetMeasStats, WIRELESS_FFT_MAX, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop } from './scope';
 export { bodeStop, bodeSweep } from './bode';
 export { downloadFile, FOLDERS, listFolder, type DeviceFile, type Folder } from './files';
 export { choicesAt, here, linksAt, onModule } from '../transports';
@@ -111,7 +111,7 @@ async function handshake(probe: boolean) {
   }
   useBoard(hds ? 'HDS25S' : null);
   // par: read again before a switch that needs it (SYST:PAR?), never at connect.
-  set({ ...identity(idn), via: link.kind, par: hds, ...(hds ? { model: 'HDS25S' as const } : {}) });
+  set({ ...identity(idn), via: link.kind, par: hds, voltWarn: null, signal: SIGNAL_NONE, ...(hds ? { model: 'HDS25S' as const } : {}) });
   if (probe && !hds) await probeBoard();
 }
 
@@ -365,17 +365,31 @@ async function waitProfile(want: Profile, gone: () => boolean) {
 // and from 0.22.19 (#301) the session answers the other profile's queries with NAN (-113) at once: no loop
 // notices. So *IDN? is asked every PROFILE_POLL_MS (~10 ms over Wi-Fi) and a new profile followed like a USB
 // re-enumeration. One watch per connection; it idles while a switch, reconnect or lease runs.
-const PROFILE_POLL_MS = 1500;
+const PROFILE_POLL_MS = 1500, SIGNAL_POLL_MS = 5000;
 let watching = -1;
+// Also reads the link's signal level (0.23 level; FreeHDS SYST:CAP? RSSI) every SIGNAL_POLL_MS: the one wireless-only poll there is.
 async function watchProfile() {
   if (link.kind === 'usb' || watching === link.opens) return;
   const mine = (watching = link.opens);
+  let signalDue = 0;
   while (link.opens === mine && !link.closed) {
     await sleep(PROFILE_POLL_MS);
     if (switching || get().link !== 'connected' || get().lease) continue;
     const idn = await link.q('*IDN?').catch(() => null);
     if (idn) await followProfile(idn);
+    if (now() < signalDue || !fwHas(get().idn?.fw, 'rssi') || get().link !== 'connected' || link.opens !== mine) continue;
+    signalDue = now() + SIGNAL_POLL_MS;
+    await readSignal();
   }
+}
+
+// Timed inside its transaction: the time on the wire, not the wait behind the scope loop's reads.
+async function readSignal() {
+  const { reply, ms } = await link.tx(async (run) => {
+    const t = now(), [r] = await run(['SYST:WIRE:RSSI?']);
+    return { reply: r.text ?? '', ms: now() - t };
+  }).catch(() => ({ reply: '', ms: Infinity }));
+  if (get().link === 'connected') set({ signal: nextSignal(get().signal, rssiOf(reply, link.kind), ms) });
 }
 
 async function followProfile(idn: string) {

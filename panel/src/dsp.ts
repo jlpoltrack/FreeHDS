@@ -171,17 +171,19 @@ export function bodeResults(pts: BodePt[]): BodeResults {
   return { centre: { f: pts[c].f, db: pts[c].db, notch }, ref, f1, f2, bw: f1 !== null && f2 !== null ? f2 - f1 : null, gm, pm, slope };
 }
 
-// The device's readout set (WAV:MEAS? order, SCPI_DESKTOP.md) plus rise time, which only the
-// browser computes. NaN = not measured. src: EDGE/SPEC/CNT/CNT? from the device, HOST when computed here.
+// The device's readout set (WAV:MEAS? order, SCPI_DESKTOP.md) plus rise time and pulse widths, which only
+// the browser computes. NaN = not measured. pt: the measured frame's time per point, what a width is
+// precise to (a PEAK column holding an edge reads 50 % wherever in it the edge is). src: EDGE/SPEC/CNT/CNT? from the device, HOST when computed here.
 export type Meas = {
   freq: number; period: number; vpp: number; amp: number; top: number; base: number; max: number; min: number;
-  mean: number; rms: number; acRms: number; duty: number; edges: number; rise: number; clipped: boolean; src: string;
+  mean: number; rms: number; acRms: number; duty: number; edges: number; rise: number; pwid: number; nwid: number;
+  pt: number; clipped: boolean; src: string;
 };
 
 // SPEC: estimated from the spectrum; CNT?: an approximate hardware count (0.22.0, upstream #171). CNT is exact.
 export const approxFreq = (src: string) => src === 'SPEC' || src === 'CNT?';
 
-export const MEAS_KEYS = ['freq', 'period', 'vpp', 'max', 'min', 'amp', 'top', 'base', 'mean', 'rms', 'acRms', 'duty', 'edges', 'rise'] as const;
+export const MEAS_KEYS = ['freq', 'period', 'vpp', 'max', 'min', 'amp', 'top', 'base', 'mean', 'rms', 'acRms', 'duty', 'edges', 'rise', 'pwid', 'nwid'] as const;
 export type MeasKey = (typeof MEAS_KEYS)[number];
 
 // Statistics per `${ch}:${key}`. `skipped`: readings left out, not measured (NaN) or read while the ADC
@@ -219,6 +221,42 @@ function riseSamples(v: Float32Array, a: number, lo: number, hi: number): number
   return at(i1 - 1, hi) - at(i0, lo);
 }
 
+// Where the trace crossed `mid` before sample i, interpolated: back to the last sample on the other side
+// (bounded by the sample that set the previous level).
+function crossing(v: Float32Array, i: number, mid: number, up: boolean): number {
+  let j = i;
+  while (up ? v[j - 1] > mid : v[j - 1] < mid) j--;
+  return j - 1 + (mid - v[j - 1]) / (v[j] - v[j - 1]);
+}
+
+// Mean +Width and −Width in samples between `mid` crossings, complete pulses only: a level counts once the
+// trace leaves the hysteresis band, so a pulse cut by the frame edge has no opening crossing. Index 1 = high
+// (last rise, +Width), 0 = low (last fall, −Width).
+function pulseWidths(v: Float32Array, mid: number, hyst: number) {
+  const since = [NaN, NaN], sum = [0, 0], count = [0, 0];
+  let level = -1; // not yet out of the band
+  for (let i = 0; i < v.length; i++) {
+    const now = v[i] > mid + hyst ? 1 : v[i] < mid - hyst ? 0 : level;
+    if (now === level) continue;
+    if (level >= 0) {
+      const x = crossing(v, i, mid, now === 1);
+      if (!Number.isNaN(since[level])) { sum[level] += x - since[level]; count[level]++; }
+      since[now] = x;
+    }
+    level = now;
+  }
+  return { pos: sum[1] / count[1], neg: sum[0] / count[0] }; // 0/0 = NaN: none complete
+}
+
+// Widths at 50 % of the real envelope: a PEAK column holding a pulse narrower than itself reads that 50 %,
+// so it never counts as high (the midpoints' own extent would make it the top). 12 ADC counts: a flat
+// line's noise (±3 counts) never makes pulses.
+function frameWidths(f: Frame, mn: number, mx: number) {
+  const lo = f.lo ? extent(f.lo).mn : mn, hi = f.hi ? extent(f.hi).mx : mx, span = hi - lo;
+  if (!(span > Math.max(1e-6, 12 * (f.scale?.yinc ?? 0)))) return { pos: NaN, neg: NaN };
+  return pulseWidths(f.volts, (lo + hi) / 2, span * 0.1);
+}
+
 export function measure(f: Frame): Meas {
   const v = f.volts, n = v.length, { mn, mx } = extent(v), span = mx - mn, mid = (mn + mx) / 2;
   let s = 0, s2 = 0;
@@ -234,10 +272,12 @@ export function measure(f: Frame): Meas {
     for (let i = a; i < b; i++) if (v[i] > mid) high++;
     duty = (100 * high) / (b - a);
   }
+  const widths = frameWidths(f, mn, mx);
   const mean = s / n, rms = Math.sqrt(s2 / n);
   return {
     freq, period: 1 / freq, vpp: span, amp: NaN, top: NaN, base: NaN, max: mx, min: mn, mean, rms,
-    acRms: Math.sqrt(Math.max(0, rms * rms - mean * mean)), duty, edges: rises.length, rise, clipped: false, src: 'HOST',
+    acRms: Math.sqrt(Math.max(0, rms * rms - mean * mean)), duty, edges: rises.length, rise,
+    pwid: widths.pos * f.xinc, nwid: widths.neg * f.xinc, pt: f.xinc, clipped: false, src: 'HOST',
   };
 }
 
@@ -357,17 +397,20 @@ export function findPeak(s: Spectrum, vdiv: number, win: FftWindow): Peak {
 }
 
 // Why the spectrum may mislead, as ids in the order the panel lists them (the view holds the text).
-// samples: analysed; screen: samples across the screen; swing and vdiv in volts.
+// samples: analysed; screen: samples across the screen; swing and vdiv in volts. wireless: the read was cut
+// to the link's limit (io/scope.ts WIRELESS_FFT_MAX), not the FFT_MAX a longer record setting would lift.
 export const MIN_FFT_SAMPLES = 64;
 type FftState = {
   samples: number; screen: number; clipped: boolean; swing: number; vdiv: number; peak: Peak | null; spanHz: number;
+  wireless: boolean;
 };
-export type FftNote = 'partial' | 'clipped' | 'small' | 'few' | 'low' | 'limit' | 'periods' | 'rect' | 'beyond';
+export type FftNote = 'partial' | 'partialLink' | 'clipped' | 'small' | 'few' | 'low' | 'limit' | 'periods' | 'rect' | 'beyond';
 
 export function fftNotes(s: FftState): FftNote[] {
   const p = s.peak;
   const active: Record<FftNote, boolean> = {
-    partial: s.screen > s.samples,
+    partial: s.screen > s.samples && !s.wireless,
+    partialLink: s.screen > s.samples && s.wireless,
     clipped: s.clipped,
     small: s.swing < s.vdiv,
     few: s.samples < MIN_FFT_SAMPLES,
@@ -456,20 +499,12 @@ export function histogram(counts: Map<number, number>, width: number, center = 0
   return bins;
 }
 
-// Axis range: the data extent widened about its middle to at least `span` (Bode: a flat 0.1 dB
-// spread must not fill the plot). No data → centred on 0.
+// Axis range: the data extent widened about its middle to at least `span`, so a flat 0.1 dB Bode spread or a
+// steady DMM reading's ±1-count dither doesn't fill the plot. No data → centred on 0.
 export function spanAtLeast(min: number, max: number, span: number): [number, number] {
   if (!(Number.isFinite(min) && Number.isFinite(max))) return [-span / 2, span / 2];
   const pad = Math.max(0, span - (max - min)) / 2;
   return [min - pad, max + pad];
-}
-
-// Auto Y floor: the data extent, never narrower than ±20 counts around its middle, so a steady
-// reading's ±1-count dither doesn't fill the plot. Real spread still widens it.
-export function yFloor(min: number, max: number, lsd: number): [number, number] {
-  if (!Number.isFinite(min) || !Number.isFinite(max)) return [-20 * lsd, 20 * lsd];
-  const mid = (min + max) / 2, half = Math.max(20 * lsd, (max - min) / 2);
-  return [mid - half, mid + half];
 }
 
 // Min/max of what a stepped trend draws inside [x0, x1]: the readings taken there and the one still held

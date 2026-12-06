@@ -10,11 +10,9 @@
 #include "res.h"
 #include "deepread.h"
 #include "frame.h"
-#include "gd32f303.h"
 #include "gen.h"
 #include "gen_ui.h"
 #include "ui/gen_screen.h"
-#include "hw.h"
 #include "keys.h"
 #include "lcd.h"
 #include "log.h"
@@ -51,6 +49,21 @@ static ui_scope_view_t view;
 static uint64_t shown;  // gfx_view_hash of the view last drawn
 static bool force = true;
 static uint32_t last_draw, last_check, last_meas, last_decode, toast_until;
+static uint32_t cards_start;  // the F-key or arrow that brought the cards up
+static bool cards_on;         // a latch, not a deadline (no wrap); fill() copies it into the view it clears
+#define CARDS_MS 4000U
+
+static bool box_open(void) { return view.msg_title || autoset_active() || selfcal_active(); }
+
+// F1-F4 and the arrows bring up the cards: their titles say what the arrows move (owner, 2026-12-05). Not under a
+// message or progress box: the trim results' table reaches into the cards' rows
+static void cards_key(int key, uint32_t now) {
+    if (box_open()) return;
+    if ((key >= KEY_F1 && key <= KEY_F4) || (key >= KEY_UP && key <= KEY_RIGHT)) {
+        cards_start = now;
+        cards_on = true;
+    }
+}
 static bool dec_running = true;
 static const char *about_text;
 static bool confirm;  // the message box asks Restore defaults: F1 does it, any other key cancels
@@ -490,6 +503,17 @@ static void copy(char *dst, size_t n, const char *src) {
     dst[i] = 0;
 }
 
+// A, B and C joined, cut to N; A may be DST
+static void cat3(char *dst, size_t n, const char *a, const char *b, const char *c) {
+    char t[32];
+    size_t o = 0;
+    for (const char *const *p = (const char *const[]){a, b, c, 0}; *p; p++) {
+        for (const char *s = *p; *s && o + 1 < sizeof t; s++) t[o++] = *s;
+    }
+    t[o] = 0;
+    copy(dst, n, t);
+}
+
 static void hex2(char *o, unsigned v) {
     o[0] = "0123456789ABCDEF"[v >> 4 & 15];
     o[1] = "0123456789ABCDEF"[v & 15];
@@ -620,6 +644,7 @@ static void fill(ui_scope_view_t *v) {
     memcpy(toast_keep, v->toast, sizeof toast_keep);
     memset(v, 0, sizeof *v);
     memcpy(v->toast, toast_keep, sizeof toast_keep);
+    v->cards = cards_on;
     v->msg_title = msg;
     v->msg_keys = msg ? msg_keys : 0;
     v->msg_text = msg ? about_text : 0;
@@ -674,23 +699,24 @@ static void fill(ui_scope_view_t *v) {
             v->nmeas++;
         }
     }
-    // The footer keys show their values alone (the V/div is in the top bar): F1 the timebase, F2 the trigger point
-    // as a time (TIM:OFFS?), F3 the edge and level; F1 and F2 in the colour of the channel Up/Down moves, F3 the source's
+    // OpenOSC's cards: F1 the selected channel's V/div and the timebase, F2 its coupling and probe, F3 the source and
+    // sweep, F4 Analyze (or the cursor line); F1 and F2 in the colour of the channel Up/Down moves, F3 the source's.
+    // The trigger's edge, source and level are in the top bar; no channel scales there (owner, 2026-12-05).
     const struct sk_cursors *cu = sk_cursors();
-    v->key_title[0] = v->key_title[1] = v->key_title[2] = NULL;
-    v->key_title[3] = cu->on ? "Cur" : "Analyze";  // F4 moves the cursors: room for "T1+2" after a short title
-    copy(v->key_value[0], sizeof v->key_value[0], v->timebase);
-    if (scope_hoff_rolling()) {
-        copy(v->key_value[1], sizeof v->key_value[1], "Roll");
-    } else {
-        int32_t h = scope_hoff();
-        char *pv = v->key_value[1];
-        if (h > 0) *pv++ = '+';
-        ui_fmt_si_short(pv, (float)h * (float)scope_timebase_ns(si.timebase) * 1e-9f / 25.0f, "s");
-    }
-    v->key_value[2][0] = (t.falling ? UI_EDGE_FALL : UI_EDGE_RISE)[0];
-    level_text(v->key_value[2] + 1, t.level_uv);
-    if (cu->on) copy(v->key_value[3], sizeof v->key_value[3], sk_cursor_name());  // the line the arrows move
+    const struct scope_channel *sc = &c[sk_channel() == 2 ? 1 : 0];
+    char ch_name[4] = {'C', 'H', (char)('0' + sk_channel()), 0};
+    v->key_title[0] = sk_channel() == 2 ? "Scale CH2" : "Scale CH1";
+    v->key_title[1] = "Position";
+    v->key_title[2] = "Trigger";
+    v->key_title[3] = cu->on ? "Cursor" : "Analyze";
+    ui_scope_scale_value(v->key_value[0], sizeof v->key_value[0], sk_vdiv_name(sc), v->timebase);
+    ui_scope_input_value(v->key_value[1], sizeof v->key_value[1], sk_channel(),
+                         ui_input_names[sc->input <= SCOPE_IN_GND ? sc->input : 0], ui_probe_names[sk_probe_idx(sc)]);
+    ch_name[2] = (char)('0' + t.source);
+    cat3(v->key_value[2], sizeof v->key_value[2], ch_name, " ", scope_hoff_rolling() ? "Roll" : ui_sweep_names[t.sweep % 3]);  // the menu's words
+    copy(v->key_value[3], sizeof v->key_value[3], cu->on ? sk_cursor_name() : "Menu");  // the line the arrows move
+    v->trig_falling = t.falling;
+    level_text(v->trig_level, t.level_uv);
     v->key_colour[0] = v->key_colour[1] = sk_channel() == 2 ? UI_CH2 : UI_CH1;
     v->key_colour[2] = t.source == 2 ? UI_CH2 : UI_CH1;
     v->key_colour[3] = cu->on ? UI_PINK : 0;
@@ -855,20 +881,18 @@ static void direct_key(int key, unsigned rep, uint32_t now) {
     case KEY_PLAY: scope_run(!si.running); break;
     case KEY_AUTO: auto_toggle(now); break;
     case KEY_CH12:
-        scope_set_display(2, !ch2_on());
-        toast("CH2 ", ch2_on() ? "ON" : "OFF", now);
+        scope_set_display(2, !ch2_on());  // the trace and its marker show it: no toast (owner, 2026-12-05)
         break;
     case KEY_HOR:
-        scope_timebase_step();
-        fill(&view);
-        toast("Timebase ", view.timebase, now);
+        scope_timebase_step();  // F1 shows it
         break;
     case KEY_TRIG:
-        scope_set_edge(!t.falling);
-        toast("Trigger ", t.falling ? "rising" : "falling", now);
+        scope_set_edge(!t.falling);  // the top bar's edge shows it
         break;
-    case KEY_BACK:  // closes what is open: an Auto Setup, the cursors, else a toast
+    case KEY_BACK:  // closes what is open: an Auto Setup, the decode table (Decode > View back to Strip), the cursors,
+                    // else a toast
         if (autoset_active()) auto_toggle(now);
+        else if (dec_table && decode_proto() != DECODE_OFF) scope_ui_set_dec_table(false);
         else if (sk_back(buf, sizeof buf)) toast(buf, "", now);
         else view.toast[0] = 0;
         break;
@@ -878,6 +902,7 @@ static void direct_key(int key, unsigned rep, uint32_t now) {
 }
 
 void scope_ui_key(int key, uint32_t now) {
+    cards_key(key, now);
     if (view.msg_title && selfcal_ui_shown()) {
         selfcal_ui_key(key, now);
         return;
@@ -922,6 +947,7 @@ void scope_ui_key(int key, uint32_t now) {
 
 // A held arrow repeating: it steps the mode's value; in a menu only Up/Down and the number editor take it
 void scope_ui_repeat(int key, unsigned n, uint32_t now) {
+    cards_key(key, now);
     if (view.msg_title || autoset_active() || selfcal_active()) return;
     if (!ui_menu_is_open(&menu)) {
         direct_key(key, n, now);
@@ -983,6 +1009,8 @@ bool scope_ui_poll(uint32_t now) {
     if (view.toast[0] && (int32_t)(now - toast_until) >= 0) {
         view.toast[0] = 0;
     }
+    // Not into view: fill() clears it (the cards never showed, 2026-12-05)
+    if (cards_on && (now - cards_start >= CARDS_MS || box_open())) cards_on = false;
     if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS)) return false;
     last_check = now;
     fill(&view);

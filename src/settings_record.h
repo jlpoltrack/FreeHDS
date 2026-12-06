@@ -39,7 +39,9 @@ struct settings {
     uint8_t hv_off;          // 1: the warning off
     uint8_t hv_dc, hv_ac;    // thresholds in volts, 10-250; 0: the default (METER_HV_DC, METER_HV_AC)
     uint8_t hv_colour;       // the reading's colour while warning: ui_warn_colours' index, 0 red
-    uint8_t spare_hv[4];     // zero; any content accepted
+    uint8_t meter_dbm;       // Meter > dBm (2026-12-05): 0 off; past METER_DBM_REFS reads as off, outside the block's check
+                             // (an unreleased 2026-12-05 build kept its digit font here: 1 Segment, now 50 ohm dBm)
+    uint8_t spare_hv[3];     // zero; any content accepted
 };
 #define SETTINGS_MEAS_CORE 9U  // panel rows meas_on keeps: 0.6 refuses a record with more
 #define SETTINGS_METER_FUNC_TEMP 13U  // the removed thermocouple function: a record with it starts in DC V

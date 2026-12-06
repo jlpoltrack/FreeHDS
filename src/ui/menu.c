@@ -194,9 +194,10 @@ static void draw_title(const ui_menu_t *m, int x, int y, int w) {
     int tx = x + 6;
     for (int i = 0; i < m->depth; i++) {
         bool last = i == m->depth - 1;
-        tx = gfx_text(tx, y + 3, m->stack[i].page->title, &font_medium, last ? UI_ACCENT : UI_MUTED);
+        int ty = gfx_text_top(y + 1, 16, &font_medium);  // the header: rows 1-16, its line at 17
+        tx = gfx_text(tx, ty, m->stack[i].page->title, &font_medium, last ? UI_ACCENT : UI_MUTED);
         if (!last) {
-            tx = gfx_text(tx + 3, y + 3, UI_TRI_RIGHT, &font_small, UI_FRAME) + 3;
+            tx = gfx_text(tx + 3, ty, UI_TRI_RIGHT, &font_medium, UI_FRAME) + 3;
         }
     }
     const ui_menu_level_t *s = &m->stack[m->depth - 1];
@@ -208,7 +209,7 @@ static void draw_title(const ui_menu_t *m, int x, int y, int w) {
     if (b >= 10) *p++ = (char)('0' + b / 10);
     *p++ = (char)('0' + b % 10);
     *p = 0;
-    gfx_text_box(x, y + 3, w - 8, 13, pos, &font_small, UI_MUTED, GFX_RIGHT);
+    gfx_text_box(x, y + 1, w - 8, 16, pos, &font_medium, UI_MUTED, GFX_RIGHT);  // the title's font
 }
 
 static void draw_row(const ui_menu_t *m, const ui_item_t *it, int x, int y, int w, bool sel) {
@@ -218,7 +219,7 @@ static void draw_row(const ui_menu_t *m, const ui_item_t *it, int x, int y, int 
         gfx_fill(x, y, 2, UI_MENU_ROW, UI_ACCENT);
     }
     uint8_t nc = on ? UI_TEXT : UI_MUTED;
-    gfx_text_box(x + 6, y, w - 100, UI_MENU_ROW, it->name, &font_medium, nc, GFX_LEFT);
+    gfx_text_box(x + 6, y, w - 100, UI_MENU_ROW, it->name, &font_medium, nc, GFX_LEFT);  // name and value in one font
     int vx = x + w - 6;  // right edge of the value column
     char buf[24];
     switch (it->kind) {
@@ -227,10 +228,7 @@ static void draw_row(const ui_menu_t *m, const ui_item_t *it, int x, int y, int 
         break;
     case UI_ITEM_TOGGLE: {
         bool v = m->ops->get(it->id) != 0;
-        int tw = gfx_text_width("OFF", &font_small) + 6;
-        gfx_round_fill(vx - tw, y + 2, tw, UI_MENU_ROW - 4, v ? UI_GREEN : UI_FRAME);
-        gfx_text_box(vx - tw, y + 2, tw, UI_MENU_ROW - 4, v ? "ON" : "OFF", &font_small, v ? UI_BLACK : UI_MUTED,
-                     GFX_CENTRE);
+        gfx_text_box(vx - 60, y, 60, UI_MENU_ROW, v ? "ON" : "OFF", &font_medium, v ? UI_GREEN : UI_MUTED, GFX_RIGHT);  // the row's font
         break;
     }
     case UI_ITEM_NUMBER:
@@ -240,14 +238,15 @@ static void draw_row(const ui_menu_t *m, const ui_item_t *it, int x, int y, int 
         }
         // fall through
     case UI_ITEM_CHOICE: {
-        const char *v = ui_menu_value(m, it, buf);
+        const char *v = it->kind == UI_ITEM_NUMBER && !on ? "--" : ui_menu_value(m, it, buf);  // unused: no value
         uint8_t vc = !on ? UI_MUTED : sel ? UI_ACCENT : UI_TEXT;
+        int ty = gfx_text_top(y, UI_MENU_ROW, &font_medium);  // values in font_medium, as the names
         if (sel && it->kind == UI_ITEM_CHOICE && on) {
-            int r = gfx_text(vx - gfx_char_width('>', &font_medium), y + 2, ">", &font_medium, UI_MUTED);
+            int r = gfx_text(vx - gfx_char_width('>', &font_medium), ty, ">", &font_medium, UI_MUTED);
             int vw = gfx_text_width(v, &font_medium);
             int l = r - gfx_char_width('>', &font_medium) - 3 - vw;
-            gfx_text(l, y + 2, v, &font_medium, vc);
-            gfx_text(l - 3 - gfx_char_width('<', &font_medium), y + 2, "<", &font_medium, UI_MUTED);
+            gfx_text(l, ty, v, &font_medium, vc);
+            gfx_text(l - 3 - gfx_char_width('<', &font_medium), ty, "<", &font_medium, UI_MUTED);
         } else {
             gfx_text_box(vx - 110, y, 110, UI_MENU_ROW, v, &font_medium, vc, GFX_RIGHT);
         }

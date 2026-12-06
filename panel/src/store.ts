@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { DmmFunc, HoldMode, LinkKind, Mode, Model, Profile, Shape, TrigType, TrigWhen } from './device';
+import { SIGNAL_NONE, type DmmFunc, type HoldMode, type LinkKind, type Mode, type Model, type Profile, type Shape, type Signal, type TrigType, type TrigWhen, type VoltWarn } from './device';
 import { emptyStats, MEAS_KEYS, type DmmStats, type FftSpan, type FftWindow } from './dsp';
 import type { TcType } from './thermocouple';
 
@@ -20,7 +20,7 @@ export const resolveTheme = (choice: ThemeChoice, osDark: boolean): Theme =>
 // The meter's decoder (io/scope.ts readDecode): `on` its DEC:STAT?, `res` its DEC:RES? (null: no result),
 // `table` the events of the last revision downloaded. Replaced at most twice a second, never per frame.
 export type DecRes = { status: string; protocol: string; events: number; lost: number; dropped: number; revision: number };
-export type DecEvent = { start: number; kind: string; hex: string; ascii: string; flags: string };
+export type DecEvent = { start: number; kind: string; id: string; hex: string; ascii: string; flags: string }; // id: id_hex, '' when none
 export type DecTable = { revision: number; events: DecEvent[] };
 export type Decoder = { on: boolean; res: DecRes | null; table: DecTable | null };
 
@@ -64,6 +64,8 @@ export type State = {
   model: Model; // detected on connect (SOUR:VOLT? exists on ZT706S only)
   profile: Profile;
   via: LinkKind; // the link the session runs over (set when it opens)
+  voltWarn: VoltWarn | null; // the meter's Voltage warning settings (0.23 level, FreeHDS VWARN); null: the fixed ones; fresh per link
+  signal: Signal; // the wireless link's level and the panel's warning (0.23 level, FreeHDS RSSI; Wi-Fi/BLE); fresh per link
   par: boolean; // SYST:PAR on (0.22 level): the meter serves scope and DMM in this session, whatever `profile`
   mode: Mode;
   remote: boolean;
@@ -155,6 +157,8 @@ export const useDev = create<State>((set) => ({
   model: 'ZT703S',
   profile: 'DS1052',
   via: 'usb',
+  voltWarn: null,
+  signal: SIGNAL_NONE,
   par: false,
   mode: 'scope',
   remote: false,

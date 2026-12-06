@@ -107,7 +107,7 @@ static void say_div(char *t, size_t n, const char *label, int32_t hundredths, co
     char head[16];
     cat(head, sizeof head, label, " ", 0);
     char mid[24];
-    cat(mid, sizeof mid, buf, " div", tail);
+    cat(mid, sizeof mid, buf, "div", tail);  // as the menus' 2.00div
     cat(t, n, head, mid, 0);
 }
 
@@ -151,7 +151,6 @@ static void vpos_key(int key, unsigned rep, char *t, size_t n) {
 static void level_key(int key, unsigned rep, char *t, size_t n) {
     struct scope_trigger tr;
     struct scope_channel src;
-    char buf[16];
     scope_trigger(&tr);
     scope_channel(tr.source, &src);
     unsigned mult = sk_step(rep) > LEVEL_MULT_MAX ? LEVEL_MULT_MAX : sk_step(rep);
@@ -160,9 +159,8 @@ static void level_key(int key, unsigned rep, char *t, size_t n) {
     // to the next multiple of the step, so levels stay on 0, 200 mV, 400 mV... (owner, 2026-11-30)
     long long v = tr.level_uv, k = v >= 0 ? v / step : -((-v + step - 1) / step);  // floor(v / step)
     long long next = key == KEY_UP ? (k + 1) * step : (v == k * step ? (k - 1) * step : k * step);
-    scope_set_trigger_uv(next);
-    scope_trigger(&tr);
-    cat(t, n, "Trigger level ", ui_fmt_si_short(buf, (float)tr.level_uv / 1e6f, "V"), 0);
+    scope_set_trigger_uv(next);  // no toast: the top bar shows the level (owner, 2026-12-05: toasts for info only)
+    (void)t, (void)n;
 }
 
 // Held arrows on Scale step once per 500 ms each (OpenOSC #280): a press always steps, the first repeat after a card
@@ -184,7 +182,7 @@ static void scale_key(int key, char *t, size_t n) {
     if (key == KEY_UP || key == KEY_DOWN) {
         bool ok = sk_range_to(sel, c.range + (key == KEY_UP ? 1 : -1));
         scope_channel(sel, &c);
-        cat(t, n, ch, sk_vdiv_name(&c), ok ? "" : ", limit");
+        if (!ok) cat(t, n, ch, sk_vdiv_name(&c), ", limit");  // F1 shows the V/div; only the limit is news
         return;
     }
     struct scope_info si;
@@ -194,7 +192,7 @@ static void scale_key(int key, char *t, size_t n) {
     bool ok = up ? i + 1 < scope_timebase_count() : i > 0;
     if (ok) scope_set_timebase(up ? i + 1 : i - 1);
     scope_info(&si);
-    cat(t, n, "Timebase ", ui_timebase_names[si.timebase], ok ? "" : ", limit");
+    if (!ok) cat(t, n, "Timebase ", ui_timebase_names[si.timebase], ", limit");  // F1 shows it
 }
 
 // Time lines move with Left/Right, voltage lines with Up/Down; both of a pair move together at their distance
@@ -240,8 +238,7 @@ static void soft(enum sk_focus f, int key, char *t, size_t n) {
         undo.key = (uint8_t)key;
         undo.prev = (uint8_t)tr.sweep;
         enum scope_sweep next = (enum scope_sweep)((tr.sweep + 1) % 3);
-        scope_set_sweep(next);
-        cat(t, n, "Sweep ", ui_sweep_names[next], 0);
+        scope_set_sweep(next);  // F3's card shows the sweep
     } else if (ch2_on()) {
         undo.key = (uint8_t)key;
         undo.prev = sel;

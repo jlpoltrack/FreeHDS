@@ -57,9 +57,16 @@ bool meterfmt_hv_update(struct meterfmt_hv *h, const struct meter_decoded *d, un
     return h->on;
 }
 
-enum meter_func meterfmt_f_hold(bool ac, enum meter_func target) {
-    if (meterfmt_is_current(target)) return ac ? METER_ACV : METER_DCV;
-    return ac ? METER_ACA : METER_DCA;
+enum meter_func meterfmt_f_key(int key, enum meter_func t, bool freq) {
+    switch (key) {
+    case 0: return t == METER_DCV ? METER_ACV : t == METER_ACV && freq ? METER_FREQ : METER_DCV;
+    case 1: return t == METER_OHM ? METER_CONT : t == METER_CONT ? METER_DIODE : t == METER_DIODE ? METER_CAP : METER_OHM;
+    case 2: return t == METER_DCA ? METER_ACA : METER_DCA;
+    case 3:
+        if (meterfmt_is_current(t)) return t == METER_DCMA ? METER_ACMA : METER_DCMA;
+        return t == METER_DCMV ? METER_ACMV : METER_DCMV;
+    default: return t;
+    }
 }
 bool meterfmt_has_ranges(enum meter_func f) {
     return f == METER_DCV || f == METER_ACV || f == METER_DCMV || f == METER_ACMV || f == METER_OHM || f == METER_CAP;
@@ -177,10 +184,36 @@ void meterfmt_eng(char *out, int cap, double v, enum meter_base base) {
     meterfmt_fixed(num, sizeof num, m, dec);
     int k = 0;
     for (const char *s = num; *s && k + 1 < cap; s++) out[k++] = *s;
-    if (k + 1 < cap) out[k++] = ' ';
     if (prefixes[p] != ' ' && k + 1 < cap) out[k++] = prefixes[p];
     for (const char *s = base_names[base]; *s && k + 1 < cap; s++) out[k++] = *s;
     if (cap > 0) out[k] = 0;
+}
+
+// log10 of 0 < X < 1e6 without libm: X = m 2^e with 1 <= m < 2, ln m = 2 atanh(z), z = (m - 1) / (m + 1) <= 1/3,
+// whose series to z^11 is within 1e-7
+static float log10_pos(float x) {
+    int e = 0;
+    while (x >= 2.0f) {
+        x *= 0.5f;
+        e++;
+    }
+    while (x < 1.0f) {
+        x *= 2.0f;
+        e--;
+    }
+    float z = (x - 1.0f) / (x + 1.0f), z2 = z * z, t = z, s = 0;
+    for (int k = 1; k <= 11; k += 2) {
+        s += t / (float)k;
+        t *= z2;
+    }
+    return ((float)e * 0.693147181f + 2.0f * s) * 0.434294482f;
+}
+
+bool meterfmt_dbm(enum meter_func f, double volts, unsigned ohms, float *dbm) {
+    if ((f != METER_ACV && f != METER_ACMV) || !ohms || !(volts > 0 && volts < 1e6)) return false;  // also NaN
+    // 10 log10(V^2 / (R x 1e-3 W)) = 20 log10(V) - 10 log10(R x 1e-3)
+    *dbm = 20.0f * log10_pos((float)volts) - 10.0f * log10_pos((float)ohms * 1e-3f);
+    return true;
 }
 
 // --- decoding (stock's parser 080194E8; unit table 080465E4) ----------------------------------------------
@@ -386,7 +419,7 @@ uint32_t meterfmt_span_column_ms(unsigned span) {
 }
 
 const char *meterfmt_span_name(unsigned span) {
-    static const char *const names[METER_SPANS] = {"10 s", "1 min", "10 min", "1 h"};
+    static const char *const names[METER_SPANS] = {"10s", "1min", "10min", "1h"};  // as every unit on screen: no space
     return names[span < METER_SPANS ? span : METER_SPAN_DEFAULT];
 }
 

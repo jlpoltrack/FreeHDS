@@ -13,7 +13,7 @@ const STATUS: Record<string, string> = {
   channel_off: 'A source channel is off at the meter.',
   unsupported: 'The meter cannot decode this capture.',
   timing: 'The bit rate is out of range at this sample rate: change the timebase.',
-  ac_coupled: 'A source channel is AC coupled: RS-485 and DMX512 need DC. Nothing decoded.',
+  ac_coupled: 'A source channel is AC coupled: RS-485, DMX512 and Modbus RTU need DC. Nothing decoded.',
 };
 
 function message(d: State['decoder']): string | null {
@@ -28,6 +28,7 @@ function message(d: State['decoder']): string | null {
 export function DecodePanel() {
   const d = useDev((s) => s.decoder);
   const r = d?.res, msg = message(d);
+  const ids = d?.table?.events.some((e) => e.id) ?? false; // I2C address, CAN ID, Modbus address…: only when there are any
   const counts = r && [r.lost && `${r.lost} lost (the meter keeps 512)`, r.dropped && `${r.dropped} dropped`].filter(Boolean).join(' · ');
   return (
     <Panel
@@ -38,7 +39,7 @@ export function DecodePanel() {
         <div className="max-h-80 overflow-auto">
           <table className="font-mono text-xs">
             <thead className="sticky top-0 bg-panel text-left text-muted">
-              <tr><th className="pr-3 font-normal">#</th><th className="pr-3 font-normal">Start</th><th className="pr-3 font-normal">Kind</th><th className="pr-3 font-normal">Hex</th><th className="pr-3 font-normal">ASCII</th><th className="font-normal">Flags</th></tr>
+              <tr><th className="pr-3 font-normal">#</th><th className="pr-3 font-normal">Start</th><th className="pr-3 font-normal">Kind</th>{ids && <th className="pr-3 font-normal">ID</th>}<th className="pr-3 font-normal">Hex</th><th className="pr-3 font-normal">ASCII</th><th className="font-normal">Flags</th></tr>
             </thead>
             <tbody>
               {d!.table!.events.map((e, i) => (
@@ -46,6 +47,7 @@ export function DecodePanel() {
                   <td className="pr-3 text-muted">{i}</td>
                   <td className="whitespace-nowrap pr-3">{Number.isFinite(e.start) ? fmtTime(e.start) : ''}</td>
                   <td className="pr-3">{e.kind}</td>
+                  {ids && <td className="pr-3">{e.id}</td>}
                   <td className="pr-3">{e.hex}</td>
                   <td className="whitespace-pre pr-3">{e.ascii}</td>
                   <td className="text-amber">{e.flags}</td>

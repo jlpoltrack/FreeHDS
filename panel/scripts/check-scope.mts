@@ -13,7 +13,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const w = { star: 1, stop: 0, poin: 0, peak: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8 }; // roll: one growing record, its seq fixed
+  const knob = { seqSkew: 0, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false }; // roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter
   const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
   const cfg: Record<string, string> = {
     '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
@@ -35,6 +35,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const views: { star: number; stop: number; n: number }[] = []; // the window each WAV:VIEW? was sent with
   const data = () => {
     const p = points(), bytes = new Uint8Array(p.n * (p.peak ? 2 : 1) - (w.poin ? 0 : knob.short)).fill(128);
+    if (knob.pulse) bytes.fill(228, (p.n >> 2) * (p.peak ? 2 : 1), (p.n >> 1) * (p.peak ? 2 : 1));
     if (!w.poin) { bytes[7] = knob.rail; reads.push({ at: performance.now(), src: w.src, star: w.star, stop: w.stop }); }
     return block(bytes);
   };
@@ -43,7 +44,9 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
     const shown = [1, 2].filter((n) => cfg[`CHAN${n}:DISP?`] === '1');
     if (cfg['TRIG:STAT?'] !== 'STOP' && !knob.roll) w.seq++; // a held record keeps its sequence
     const head = enc.encode(`${w.seq},${shown.length}\n${shown.map((n) => `CHAN${n},${pre}\n`).join('')}`);
-    return block(Uint8Array.from([...head, ...new Uint8Array(shown.length * p.n * (p.peak ? 2 : 1)).fill(128)]));
+    const pt = p.peak ? 2 : 1, one = new Uint8Array(p.n * pt).fill(128);
+    if (knob.pulse) one.fill(228, (p.n >> 2) * pt, (p.n >> 1) * pt);
+    return block(Uint8Array.from([...head, ...shown.flatMap(() => [...one])]));
   };
   const setting: Record<string, (arg: string) => void> = {
     'WAV:SOUR': (a) => (w.src = a), 'WAV:STAR': (a) => (w.star = +a), 'WAV:STOP': (a) => (w.stop = +a),
@@ -213,9 +216,10 @@ async function scopeReads(cfg: Record<string, string>, ready: (count: (q: string
 
 // --- FFT data: every sample of the screen window, a second read at most every 500 ms ---------
 type Fake = ReturnType<typeof fakeScope>;
-type Setup = { fft: boolean; decode?: boolean; xy?: boolean; fw?: string; samples?: number; cfg?: Record<string, string> };
-async function withScope({ fft, decode = false, xy = false, fw = '0.21.9', samples, cfg }: Setup, body: (s: Fake) => Promise<void>) {
+type Setup = { fft: boolean; decode?: boolean; xy?: boolean; fw?: string; samples?: number; pulse?: boolean; cfg?: Record<string, string> };
+async function withScope({ fft, decode = false, xy = false, fw = '0.21.9', samples, pulse = false, cfg }: Setup, body: (s: Fake) => Promise<void>) {
   const s = fakeScope(samples);
+  s.knob.pulse = pulse;
   Object.assign(s.cfg, cfg);
   useDev.setState({ idn: { model: 'DS1052', serial: 'T', fw }, fft, fftSrc: 0, decode, xy });
   await link.open(s.dev.port);
@@ -422,7 +426,7 @@ await withScope({ fft: false, fw: '0.22.15', cfg: { 'TRIG:STAT?': 'STOP' } }, as
 });
 
 // --- measurement statistics: a stopped scope repeats its record, counted once; a setting change restarts them
-await withScope({ fft: false, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
+await withScope({ fft: false, pulse: true, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
   const freq = () => scopeData.stats.get('0:freq')?.run;
   await until(() => freq()?.n === 1, 'stopped: the first record measured');
   const kept = scopeData.stats, meas = () => s.dev.written.filter((c) => c === 'WAV:MEAS? SCR').length, m0 = meas();
@@ -430,6 +434,10 @@ await withScope({ fft: false, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
   await until(() => frames() >= f0 + 4, 'stopped: the held record still read');
   assert.deepEqual([meas(), scopeData.stats, freq()?.n, freq()?.mean], [m0, kept, 1, 1000], 'the held record measured and counted once, nothing reset');
   assert.equal(scopeData.meas[0]?.amp, 2, 'device readouts with the browser rise time merged in');
+  const f = scopeData.frames[0], n = f.volts.length, wid = scopeData.meas[0]?.pwid ?? NaN;
+  assert.ok(Math.abs(wid - ((n >> 1) - (n >> 2)) * f.xinc) < f.xinc / 100, `the browser's +Width merged into the device readouts: ${wid}`);
+  assert.equal(scopeData.stats.get('0:pwid')?.run.n, 1, 'stopped: +Width counted once for the held record');
+  assert.equal(scopeData.meas[0]?.pt, f.xinc, "the measured frame's time per point merged in");
   const m1 = meas();
   s.cfg['TIM:SCAL?'] = '1e-5';
   await until(() => scopeData.stats !== kept && freq()?.n === 1, 'stopped: a setting change restarts the statistics');

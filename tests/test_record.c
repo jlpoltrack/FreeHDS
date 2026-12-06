@@ -1,6 +1,7 @@
 // The settings record loaded through settings.c's real block table (settings_record.c): records of every length that
 // earlier builds wrote load whole blocks with their trims, thermocouple settings and trend span intact, a bad block
 // takes its defaults alone, and a bad core refuses the record. Only the scope's list sizes are stubbed.
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -160,6 +161,13 @@ int main(void) {
     CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 4 && r.hv_off == 0);
     hv.hv_colour = 0, hv.hv_off = 2;
     CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 4);
+    // The dBm reference took a spare byte, which 0.16.0 accepts with any content: any value keeps the block (apply
+    // reads one past METER_DBM_REFS as off), and a 0.16.0 record's zero is off
+    hv.hv_off = 1, hv.meter_dbm = 2;
+    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 5 && r.meter_dbm == 2 && r.hv_off == 1);
+    hv.meter_dbm = 0xFF;
+    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 5 && r.hv_off == 1 && meterfmt_dbm_ohms(r.meter_dbm) == 0);
+    CHECK(offsetof(struct settings, meter_dbm) == offsetof(struct settings, hv_colour) + 1);
 
     // The 120-byte record of the build before the trend span and the probes: they stay at their defaults
     CHECK(store(&fl, &w, 120));

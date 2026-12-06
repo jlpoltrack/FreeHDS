@@ -1,12 +1,37 @@
 #!/usr/bin/env python3
-"""Generate src/ui/fonts.c: two X11 misc-fixed fonts (public domain) and our own seven-segment digits.
+"""Generate src/ui/fonts.c (two X11 misc-fixed fonts, public domain, and our own seven-segment digits) and
+src/ui/fonts_text.c (the main image's text: Adobe's Helvetica bitmaps from X11, Adobe/DEC licence; and the meter's unit
+in IBM Plex Sans Medium, SIL OFL 1.1).
 
-Usage: tools/ui_fonts.py <dir with 6x10.bdf and 7x13B.bdf> [src/ui/fonts.c]
+Usage: uv run --no-project --with pillow tools/ui_fonts.py <dir with 6x10.bdf and 7x13B.bdf> [src/ui]
 The BDF files come from https://gitlab.freedesktop.org/xorg/font/misc-misc (COPYING: "Public domain font.
-Share and enjoy."). Only the generated C file is committed.
+Share and enjoy."). Plex is IBM's release archive, fetched into third_party/ and checked against its SHA-256. Only the
+generated C files (and the licences, src/ui/COPYING-AdobeHelvetica.txt and src/ui/OFL-IBMPlexSans.txt) are committed.
+Helvetica and Symbol are xorg/font/adobe-75dpi and adobe-100dpi at their 1.0.4 tags, fetched into third_party/adobe/
+and checked against their SHA-256.
 """
+import hashlib
+import io
 import sys
+import urllib.request
+import zipfile
 from pathlib import Path
+
+PLEX_URL = "https://github.com/IBM/plex/releases/download/%40ibm%2Fplex-sans%401.3.6/ibm-plex-sans.zip"
+PLEX_SHA256 = "a52bd405930040a6bfdb5c8aff67f1b7205538999986e2186d8f8895ca6a5de1"
+PLEX_TTF = "ibm-plex-sans/fonts/complete/ttf/IBMPlexSans-%s.ttf"
+# The text fonts, Helvetica at 12 and 14 px (owner, 2026-12-05: hand-drawn bitmaps over hinted Plex,
+# tools/font_stems.py). Our name, the text font's file and tag, the Symbol font beside it (Ω, arrows): cap heights 9, 11.
+HELV_FONTS = [("helv_12", "adobe-75dpi", "helvR12.bdf", "symb12.bdf"), ("helv_14", "adobe-100dpi", "helvR10.bdf", "symb10.bdf")]
+ADOBE_URL = "https://gitlab.freedesktop.org/xorg/font/%s/-/raw/font-%s-1.0.4/%s"
+ADOBE_SHA256 = {
+    "adobe-75dpi/helvR12.bdf": "1bd45b638693202a2f1877183039a13c9bb66cfd90a69a739099cbdf9c466ee5",
+    "adobe-75dpi/symb12.bdf": "4fed3c6cd28d0ed4a93c83cd2f4c3f22fbbb753a7a3b1913f3432a4c2a21a457",
+    "adobe-100dpi/helvR10.bdf": "8974855b72a59c8ef21b1773c86e350f6b7ec976ac6d09c37bc910f1ecb0e347",
+    "adobe-100dpi/symb10.bdf": "82561679369f154d11327f35b44b3649cf2dc659bf61fd35885270c4178f7324",
+    "adobe-75dpi/COPYING": "bf6d862672b4fcc86f3f38bc138ad44e52d52207dd8689b8d3701630fc331194",
+}
+SYMBOL_CODES = {0x03A9: 0x57}  # Adobe Symbol's Ω; the arrows are ours (arrow())
 
 # Glyphs after 0x7E, coded from 0x80 (keep in step with UI_GLYPH_* in src/ui/fonts.h)
 EXTRAS = [
@@ -19,7 +44,11 @@ EXTRAS = [
     ("M_L", None), ("M_R", None),  # a two-cell m for the meter's big unit: one cell fits only two bold stems
 ]
 
+ARROWS = ("LEFT", "UP", "RIGHT", "DOWN")
 SEG_CHARS = "0123456789-.: OLEr"
+
+
+DWIDTHS = {}  # (file, code): the glyph's advance, for proportional BDF fonts
 
 
 def read_bdf(path):
@@ -33,12 +62,15 @@ def read_bdf(path):
             asc = int(v)
         elif k == "ENCODING":
             enc = int(v)
+        elif k == "DWIDTH":
+            dw = int(v.split()[0])
         elif k == "BBX":
             cur = list(map(int, v.split()))
         elif k == "BITMAP":
             rows = []
         elif k == "ENDCHAR":
             glyphs[enc] = (cur, rows)
+            DWIDTHS[(path, enc)] = dw
             rows = None
         elif rows is not None:
             rows.append(int(line, 16))
@@ -91,6 +123,29 @@ def triangle(w, h, asc, kind):
                 cell[top + n // 2 - i][(w - 1) // 2 + j] = True
             else:
                 cell[top + n // 2 + j][1 + n // 2 - i] = True
+    return cell
+
+
+def arrow(w, h, asc, cap, kind):
+    """Our 1 px arrow, cap height tall (Symbol's reach 3 px past the capitals and would make the cell taller)."""
+    cell = [[False] * w for _ in range(h)]
+    k = min(3, (w - 1) // 2)  # head length
+    if kind in ("UP", "DOWN"):
+        cx, top = (w - 1) // 2, asc - cap
+        for y in range(top, asc):
+            cell[y][cx] = True
+        tip = top if kind == "UP" else asc - 1
+        for i in range(1, k + 1):
+            y = tip + i if kind == "UP" else tip - i
+            cell[y][cx - i] = cell[y][cx + i] = True
+    else:
+        mid = asc - (cap + 1) // 2  # a blank column each side, so "←→" stay two arrows
+        for x in range(1, w - 1):
+            cell[mid][x] = True
+        tip = 1 if kind == "LEFT" else w - 2
+        for i in range(1, k + 1):
+            x = tip + i if kind == "LEFT" else tip - i
+            cell[mid - i][x] = cell[mid + i][x] = True
     return cell
 
 
@@ -239,6 +294,163 @@ def seg_glyph(ch):
     return cell, w
 
 
+def fetch_plex(root):
+    """IBM's archive in third_party/ (downloaded once, checked every time), opened."""
+    path = root / "third_party" / "ibm-plex-sans-1.3.6.zip"
+    if not path.exists():
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(urllib.request.urlopen(PLEX_URL).read())
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != PLEX_SHA256:
+        sys.exit(f"{path}: SHA-256 differs from the pinned release")
+    z = zipfile.ZipFile(io.BytesIO(data))
+    return z
+
+
+def adobe(root, rel):
+    """One of Adobe's X11 files, fetched once into third_party/adobe/ and checked every time."""
+    path = root / "third_party" / "adobe" / rel
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        repo, name = rel.split("/")
+        path.write_bytes(urllib.request.urlopen(ADOBE_URL % (repo, repo, name)).read())
+    if hashlib.sha256(path.read_bytes()).hexdigest() != ADOBE_SHA256[rel]:
+        sys.exit(f"{path}: SHA-256 differs from the pinned release")
+    return path
+
+
+def bdf_source(text, symbol):
+    """A glyph source for prop_font from a BDF and its Symbol companion: CH -> (ink from the pen, advance)."""
+    _, _, _, main = read_bdf(text)
+    _, _, _, sym = read_bdf(symbol)
+
+    def glyph(ch):
+        cp = ord(ch)
+        path, table, code = (symbol, sym, SYMBOL_CODES[cp]) if cp in SYMBOL_CODES else (text, main, cp)
+        if code not in table:
+            sys.exit(f"{path}: no glyph for U+{cp:04X}")
+        (bw, bh, bx, by), rows = table[code]
+        nbytes = (bw + 7) // 8
+        ink = {(bx + j, i - (by + bh)) for i, bits in enumerate(rows) for j in range(bw)
+               if bits & (1 << (nbytes * 8 - 1 - j))}
+        return ink, DWIDTHS[(path, code)]
+    return glyph
+
+
+def prop_font(glyph, px, bold=False):
+    """A proportional font from GLYPH (bdf_source) at pixel size PX, in a cell as tall as the set's ink:
+    (height, ascent, [(rows, width)]). BOLD: each glyph again 1 px to the right."""
+    pad, base = 2 * px, 4 * px
+    side = round(px * 0.6)  # our drawn symbols' cell width (two for the icons)
+    own = {"OHM_L": "Ω", "M_L": "m"}  # the font's own Ω and m are the meter's wide ones
+    chars = [chr(c) for c in range(0x20, 0x7F)] + [  # triangles are ours, as for the fixed fonts
+        chr(cp) if cp and not name.startswith("TRI_") and name not in ARROWS else own.get(name, name)
+        for name, cp in EXTRAS]
+    cap = -min(y for _, y in glyph("H")[0])
+    raw = []
+    for ch in chars:
+        if len(ch) > 1:
+            raw.append(None)
+            continue
+        pen, adv = glyph(ch)
+        ink = {(pad + x, base + y) for x, y in pen}
+        if bold:
+            ink |= {(x + 1, y) for x, y in ink}
+        raw.append((ink, adv))  # bold at Regular's spacing: the cards hold the same text
+    rows = [y for r in raw if r for _, y in r[0]]
+    top, bottom = min(rows), max(rows)
+    h, a = bottom - top + 1, base - top
+    out = []
+    for ch, r in zip(chars, raw):
+        if r is None:  # our own symbols, in the fixed fonts' cell shapes at this font's height
+            name = ch
+            if name in ARROWS:  # left and right as long as a capital is tall, plus their blank columns
+                aw = cap + 2 if name in ("LEFT", "RIGHT") else side
+                out.append((arrow(aw, h, a, cap, name), aw))
+            elif name in ("RISE", "FALL"):
+                out.append((edge(side, h, a, name == "RISE"), side))
+            elif name.startswith("TRI_"):
+                out.append((triangle(side, h, a, name[4:].lower()), side))
+            elif name[:-2] in ("SPEAKER", "DIODE"):
+                half = 0 if name.endswith("_L") else side
+                out.append(([row[half:half + side] for row in icon(side, h, a, name[:-2])], side))
+            elif name in ("OHM_R", "M_R"):  # the font's own glyph is the left half: the right one is empty
+                out.append(([[] for _ in range(h)], 0))
+            else:
+                sys.exit(f"no rule for {name}")
+            continue
+        ink, adv = r
+        left = min([x for x, _ in ink] + [pad])  # a glyph reaching left of the pen moves right, its advance grows
+        right = max([x for x, _ in ink] + [pad + adv - 1])
+        w = max(adv + pad - left, right - left + 1)
+        out.append(([[(x, y) in ink for x in range(left, left + w)] for y in range(top, bottom + 1)], w))
+    return h, a, out
+
+
+def text_c(root, dest):
+    z = fetch_plex(root)
+    (dest / "OFL-IBMPlexSans.txt").write_bytes(z.read("ibm-plex-sans/LICENSE.txt"))
+    (dest / "COPYING-AdobeHelvetica.txt").write_bytes(adobe(root, "adobe-75dpi/COPYING").read_bytes())
+    parts = ["// Generated by tools/ui_fonts.py: do not edit. Text: Adobe Helvetica and Symbol, X11 75 and 100 dpi bitmaps",
+             "// (xorg/font/adobe-75dpi, adobe-100dpi 1.0.4; Copyright Adobe Systems, Digital Equipment Corporation; licence",
+             "// in src/ui/COPYING-AdobeHelvetica.txt). The meter's unit: IBM Plex Sans 1.3.6 at 1 bit, SIL Open Font",
+             "// License 1.1, src/ui/OFL-IBMPlexSans.txt. Reserved Font Name \"Plex\".",
+             '#include "fonts.h"', ""]
+    for name, repo, text, symbol in HELV_FONTS:
+        px = int(name.split("_")[1])
+        weight = f"Helvetica {text[:-4]}, {repo}"
+        h, a, glyphs = prop_font(bdf_source(adobe(root, f"{repo}/{text}"), adobe(root, f"{repo}/{symbol}")), px)
+        cw = max(w for _, w in glyphs)
+        data = [b for cell, _ in glyphs for b in pack([row + [False] * (cw - len(row)) for row in cell], cw)]
+        if any(len(cell) != h for cell, _ in glyphs):
+            sys.exit(f"{name}: a glyph's height differs")
+        widths = ", ".join(str(w) for _, w in glyphs)
+        parts += [f"static const uint8_t {name}_bits[] = {{", c_bytes(data), "};",
+                  f"static const uint8_t {name}_widths[] = {{{widths}}};",
+                  f"const gfx_font_t font_{name} = {{  // {weight}, {px} px, {h} rows",
+                  f"    .height = {h}, .width = {cw}, .row_bytes = {(cw + 7) // 8}, .spacing = 0, .ascent = {a},",
+                  f"    .extra = {len(EXTRAS)}, .widths = {name}_widths, .bits = {name}_bits,", "};", ""]
+        print(f"font_{name}: {h} rows, cell {cw}, {len(data) + len(glyphs)} bytes")
+    parts += plex_unit(z.read(PLEX_TTF % UNIT_WEIGHT), UNIT_EM)
+    (dest / "fonts_text.c").write_text("\n".join(parts))
+
+
+# The meter's unit beside its seven-segment reading (owner, 2026-12-05: Plex digits came out half the height seven
+# segments reach, so the reading stays seven segments; this replaced the medium font drawn at 2x)
+UNIT_EM, UNIT_WEIGHT = 30, "Medium"
+UNIT_CHARS = "pnmkMVAFHz\x80\x81"  # the prefixes, the units, then UI_MICRO and UI_OHM's codes
+UNIT_CODES = {"\x80": "\u00b5", "\x81": "\u03a9"}
+
+
+def plex_unit(ttf, px):
+    """font_plex_unit: UNIT_CHARS in a cell as wide as the widest, rows from the tallest ink to the deepest (p, µ)."""
+    from PIL import Image, ImageDraw, ImageFont
+    font = ImageFont.truetype(io.BytesIO(ttf), px)
+    asc, _ = font.getmetrics()
+    imgs = []
+    for ch in UNIT_CHARS:
+        g = UNIT_CODES.get(ch, ch)
+        w = max(round(font.getlength(g)), 1)
+        img = Image.new("1", (w + px, 3 * px), 0)
+        d = ImageDraw.Draw(img)
+        d.fontmode = "1"  # hinted 1 bit, as the text fonts
+        d.text((0, px + asc), g, font=font, fill=1, anchor="ls")
+        imgs.append((img, w))
+    ink = [y for img, _ in imgs for y in range(img.height) if any(img.getpixel((x, y)) for x in range(img.width))]
+    top, bottom = min(ink), max(ink)
+    h, cw = bottom - top + 1, max(w for _, w in imgs)
+    cells = [[[x < img.width and bool(img.getpixel((x, y))) for x in range(cw)] for y in range(top, bottom + 1)]
+             for img, _ in imgs]
+    data = [b for cell in cells for b in pack(cell, cw)]
+    widths = ", ".join(str(w) for _, w in imgs)
+    print(f"font_plex_unit: {h} rows, cell {cw}, {len(data) + len(imgs)} bytes")
+    return ["static const uint8_t unit_bits[] = {", c_bytes(data), "};",
+            f"static const uint8_t unit_widths[] = {{{widths}}};",
+            f"const gfx_font_t font_plex_unit = {{  // {UNIT_WEIGHT}, {px} px, {h} rows: the meter's unit",
+            f"    .height = {h}, .width = {cw}, .row_bytes = {(cw + 7) // 8}, .spacing = 0, .ascent = {px + asc - top},",
+            f'    .chars = "{UNIT_CHARS.encode("unicode_escape").decode()}", .widths = unit_widths, .bits = unit_bits,', "};", ""]
+
+
 def pack(cell, width):
     nbytes = (width + 7) // 8
     out = []
@@ -258,12 +470,14 @@ def c_bytes(data):
 
 
 def main():
+    root = Path(__file__).resolve().parent.parent
     src = Path(sys.argv[1])
-    dest = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).resolve().parent.parent / "src/ui/fonts.c"
+    dest_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else root / "src/ui"
+    dest = dest_dir / "fonts.c"
     parts = ["// Generated by tools/ui_fonts.py: do not edit. Small and medium are X11 misc-fixed 6x10 and 7x13B",
              "// (public domain, xorg/font/misc-misc); large is our own seven-segment design.",
              '#include "fonts.h"', ""]
-    for name, file, desc in (("small", "6x10.bdf", "6x10"), ("medium", "7x13B.bdf", "7x13 bold")):
+    for name, file, desc in (("fixed_small", "6x10.bdf", "6x10"), ("fixed_medium", "7x13B.bdf", "7x13 bold")):
         w, h, asc, glyphs, missing = bdf_font(src / file)
         for m in missing:
             print(f"{file}: own glyph for {m}")
@@ -282,7 +496,8 @@ def main():
               f"    .height = {SH}, .width = {SW}, .row_bytes = {(SW + 7) // 8}, .spacing = 5, .ascent = {SH},",
               f'    .chars = "{chars}", .widths = large_widths, .bits = large_bits,', "};", ""]
     dest.write_text("\n".join(parts))
-    print(f"wrote {dest}")
+    text_c(root, dest_dir)
+    print(f"wrote {dest} and {dest_dir / 'fonts_text.c'}")
 
 
 if __name__ == "__main__":

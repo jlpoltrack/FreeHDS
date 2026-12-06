@@ -95,6 +95,8 @@ int gfx_char_width(char ch, const gfx_font_t *f);
 enum { GFX_LEFT, GFX_CENTRE, GFX_RIGHT };
 // Text aligned in the box x..x+w, centred vertically in h; clipped to the box
 int gfx_text_box(int x, int y, int w, int h, const char *s, const gfx_font_t *f, uint8_t c, int align);
+// The row to draw F's text at so its capitals sit in the middle of rows Y..Y+H-1 (main image and host only)
+int gfx_text_top(int y, int h, const gfx_font_t *f);
 
 // Dirty rows (screen rows) since the last gfx_dirty_clear(); every frame is still sent whole
 bool gfx_row_dirty(int y);

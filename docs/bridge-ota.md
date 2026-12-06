@@ -90,6 +90,22 @@ turns its error over at least 2 h of deep sleep since the last setting into the 
 numbers: an external 32 kHz crystal (GPIO0/GPIO1, case open), waking now and then to recalibrate, and the host tools
 setting the time on every connect.
 
+## Signal level (built 2026-12-06)
+
+OpenOSC's `SYST:WIRE:RSSI?` answers `wifi,ble,apClients` in dBm, the scope reporting what its Wireless Module measured.
+Here only the bridge knows the BLE level, and the scope answers the query (owner, 2026-12-06: the bridge need not be
+strictly transparent, but it answers no command itself, so the scope's replies stay in order). When a host's line is
+`SYST:WIRE:RSSI?` alone (either form, any case, a leading `:`; under 24 characters), `nus_access` appends the link's
+level from `ble_gap_conn_rssi` (a local HCI read on the host task, no radio traffic) before the line end, as
+`SYST:WIRE:RSSI? -67`; the scope replies `NAN,-67,0` (`src/zoyi_scpi.c`). Over USB, with an older bridge or when the read
+fails (HCI's 127), nothing is appended and the reply is `NAN,NAN,0`. A query inside a `;` line is passed on untouched.
+The matching is `bridge/main/rssitag.h`, run against the scope's command in `tests/test_zoyi_scpi.c`. The web panel asks
+every 5 s over Bluetooth (`SYST:CAP?` `RSSI`), shows the level in its status bar and warns at -81 dBm or a poll slower
+than 1 s ([panel.md](panel.md)). Order: the scope first (it answers with or without the level), then the bridge.
+Checked on the scope (2026-12-06, both updated over BLE): `NAN,NAN,0` with the old bridge, then `NAN,-75,0`, `-74`, `-75`
+with the new one at the desk; `SYST:WIRE:RSSI?;*IDN?` passed on untagged. The panel's status bar and warning were not
+looked at in a browser.
+
 ## Scope UART rate: one fixed rate, 1.5 Mbaud since 2026-12-03
 
 **1,500,000 baud since 2026-12-03** (loader V13; scope first over USB, then the bridge): a BLE read of the scope's screen

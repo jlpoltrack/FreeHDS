@@ -3,6 +3,15 @@ set(CMAKE_TOOLCHAIN_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/arm-none-eabi.cmake)
 project(openhds C ASM)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# One compiler for releases, CI and the yoga job: Arm GNU Toolchain 15.3.Rel2 (owner, 2026-12-05; Ubuntu's 14.2 gave a
+# 1.5 % larger image). -DFREEHDS_ANY_GCC=ON builds with another, for a quick try only.
+set(FREEHDS_GCC 15.3.1)
+option(FREEHDS_ANY_GCC "Build with an arm-none-eabi-gcc other than Arm GNU ${FREEHDS_GCC}" OFF)
+if(NOT CMAKE_C_COMPILER_VERSION VERSION_EQUAL FREEHDS_GCC AND NOT FREEHDS_ANY_GCC)
+  message(FATAL_ERROR "arm-none-eabi-gcc ${CMAKE_C_COMPILER_VERSION} (${CMAKE_C_COMPILER}): releases use Arm GNU "
+    "Toolchain 15.3.Rel2 (${FREEHDS_GCC}), docs/development.md. Put it first on PATH, or -DFREEHDS_ANY_GCC=ON.")
+endif()
+
 # ARM CMSIS 5.9.0 Core headers (Apache-2.0), from ARM's own repository: only the files core_cm4.h needs,
 # each pinned by hash (the whole repository is 260 MB). No GigaDevice code: see AGENTS.md.
 set(CMSIS_REV 5.9.0)
@@ -39,7 +48,7 @@ set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/
   src/spi_hw.c  # SPI0 and its pins
   src/uart_link.c  # USART0's interrupt and pins
   src/textwin.c src/fastmem.c src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/menu_scpi.c src/sysmenu.c src/wake.c src/cal.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c
-  src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
+  src/ui/gfx.c src/ui/fonts.c src/ui/fonts_text.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
   src/ui/scope_screen.c src/ui/meter_screen.c src/ui/gen_screen.c  # UI toolkit, host-tested
   src/meterfmt.c src/meter_scpi.c src/gen_scpi.c src/fault.c src/res.c src/beep.c src/meter_ui.c
   src/deepread.c src/decode_scpi.c src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c)

@@ -103,6 +103,7 @@ static void collect(struct settings *s) {
     s->hv_dc = (uint8_t)(meter_ui_hv_volts(false) == METER_HV_DC ? 0U : meter_ui_hv_volts(false));  // 0: the default
     s->hv_ac = (uint8_t)(meter_ui_hv_volts(true) == METER_HV_AC ? 0U : meter_ui_hv_volts(true));
     s->hv_colour = (uint8_t)meter_ui_hv_colour();
+    s->meter_dbm = (uint8_t)meter_ui_dbm_ref();
     s->probe[0] = (uint8_t)(1 + probe_idx(c1.probe));
     s->probe[1] = (uint8_t)(1 + probe_idx(c2.probe));
     s->input[0] = c1.input;
@@ -171,6 +172,7 @@ void settings_text(struct tw *w) {
     tw_kvu(w, "meter_warning_dc_v", s.hv_dc ? s.hv_dc : METER_HV_DC);
     tw_kvu(w, "meter_warning_ac_v", s.hv_ac ? s.hv_ac : METER_HV_AC);
     tw_kvu(w, "meter_warning_colour", s.hv_colour);
+    tw_kvu(w, "meter_dbm_ohms", meterfmt_dbm_ohms(s.meter_dbm));  // 0: off
     tw_kv(w, "decode_protocol", protos[s.dec_proto > 3 ? 0 : s.dec_proto]);
     tw_kvu(w, "decode_source", s.dec_source);
     tw_kvu(w, "decode_baud", s.dec_baud);
@@ -272,6 +274,7 @@ static void apply(const struct settings *s) {
     meter_ui_set_hv_volts(false, s->hv_dc ? s->hv_dc : METER_HV_DC);
     meter_ui_set_hv_volts(true, s->hv_ac ? s->hv_ac : METER_HV_AC);
     meter_ui_set_hv_colour(s->hv_colour);
+    if (!meter_ui_set_dbm_ref(s->meter_dbm)) meter_ui_set_dbm_ref(0);
 }
 
 // True when the save is over (written or failed); false when it waits on a running erase (ring only, never with WAIT)

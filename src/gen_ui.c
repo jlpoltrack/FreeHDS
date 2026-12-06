@@ -127,8 +127,8 @@ static void toast(const char *a, const char *b, uint32_t now) {
 }
 
 static void output_toggle(uint32_t now) {
-    gen_output(!gen_is_on());
-    toast("Output ", gen_is_on() ? "ON" : "OFF", now);
+    gen_output(!gen_is_on());  // the top bar, the row and F4 show it (owner, 2026-12-05: toasts for info only)
+    (void)now;
 }
 
 void gen_ui_shape(enum gen_shape s) { gen_load(s, gen_is_on()); }  // the output stays as it was, as SOUR:FUNC
@@ -140,8 +140,8 @@ static void shape_step(int dir) {
 static void wave_step(int dir) { gen_set_arb((gen_arb() + dir + GENWAVE_COUNT) % GENWAVE_COUNT); }
 
 static void load_toggle(uint32_t now) {
-    if (!gen_set_load(gen_load_ohm() ? 0 : 50)) return;
-    toast("Load ", gen_load_ohm() ? "50" UI_OHM : "High-Z", now);
+    gen_set_load(gen_load_ohm() ? 0 : 50);  // its row and the top bar's 50 ohm show it
+    (void)now;
 }
 
 static void begin_edit(uint8_t row) {

@@ -3,7 +3,7 @@ import { bodeMaxHz, bodeRangeError, bodeSweepPlan, bodeTimebase, fwHas, genMaxHz
 import { bodeTone, extent, type Frame } from '../dsp';
 import { sleep } from '../link';
 import type { State } from '../store';
-import { ctl, errText, fail, get, link, nearest, num, on, serves, set } from './core';
+import { ctl, errText, fail, get, link, nearest, num, on, onOff, serves, set } from './core';
 import { filesIdle } from './files';
 import { readGen, SHAPE_CMD } from './gen';
 import { byKey, fetchChannel, forgetWav, parseFrame, QUAL_Q, readScopeReplies, SETTINGS_Q, STATUS_Q, wavRun } from './scope';
@@ -44,12 +44,12 @@ export function scopeRestore(s: Saved): string[] {
   const chans = Math.max(1, +on(s.d1) + +on(s.d2));
   const depth = n(s.mdep) === null || MEM_DEPTHS.length < 2 ? [] : [`ACQ:MDEP ${nearest(MEM_DEPTHS, num(s.mdep) * chans) / chans}`];
   return [
-    `CHAN1:DISP ${on(s.d1) ? 'ON' : 'OFF'}`, `CHAN2:DISP ${on(s.d2) ? 'ON' : 'OFF'}`, ...coup('CHAN1:COUP', s.c1), ...coup('CHAN2:COUP', s.c2),
-    ...(n(s.roll) === null ? [] : [`ACQ:ROLL ${on(s.roll) ? 'ON' : 'OFF'}`]), ...depth,
+    `CHAN1:DISP ${onOff(on(s.d1))}`, `CHAN2:DISP ${onOff(on(s.d2))}`, ...coup('CHAN1:COUP', s.c1), ...coup('CHAN2:COUP', s.c2),
+    ...(n(s.roll) === null ? [] : [`ACQ:ROLL ${onOff(on(s.roll))}`]), ...depth,
     ...val('CHAN1:SCAL', s.s1), ...val('CHAN2:SCAL', s.s2), ...val('CHAN1:OFFS', s.o1), ...val('CHAN2:OFFS', s.o2),
     ...val('TIM:SCAL', s.tb), ...val('TIM:OFFS', s.hoff),
     `TRIG:EDGE:SOUR CHAN${s.src.endsWith('2') ? 2 : 1}`,
-    `TRIG:EDGE:SLOP ${s.slope.toUpperCase().startsWith('NEG') ? 'NEG' : 'POS'}`, `TRIG:EDGE:NREJ ${on(s.nrej) ? 'ON' : 'OFF'}`,
+    `TRIG:EDGE:SLOP ${s.slope.toUpperCase().startsWith('NEG') ? 'NEG' : 'POS'}`, `TRIG:EDGE:NREJ ${onOff(on(s.nrej))}`,
     // The raw level after the channels are back (it is in ADC codes), still in Edge; the type last, so the
     // band's other level, untouched in Edge, keeps its codes and so its voltage.
     ...val('TRIG:EDGE:LEV', s.lev), ...((TRIG_READ_TYPES as string[]).includes(s.mode.toUpperCase()) ? [`TRIG:MODE ${s.mode.toUpperCase()}`] : []),
@@ -61,7 +61,7 @@ export function scopeRestore(s: Saved): string[] {
 
 const genRestore = (g: State['gen'], model: Model) => [
   // SOUR:FUNC is refused above the shape's limit, so bring the frequency under it first.
-  `OUTP ${g.out ? 'ON' : 'OFF'}`, `SOUR:FREQ ${Math.min(g.freq, genMaxHz(model, get().idn?.fw)[g.shape])}`, `SOUR:FUNC ${SHAPE_CMD[g.shape]}`, `SOUR:FREQ ${g.freq}`,
+  `OUTP ${onOff(g.out)}`, `SOUR:FREQ ${Math.min(g.freq, genMaxHz(model, get().idn?.fw)[g.shape])}`, `SOUR:FUNC ${SHAPE_CMD[g.shape]}`, `SOUR:FREQ ${g.freq}`,
 ];
 
 // Next V/div per channel: a step up when it clips (its real size is unknown), when tiny straight

@@ -61,6 +61,14 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 - **zoyi_gui's overview strip** is flat until clicked: the scope's side is checked (`zoyiconnect.py`); next its console at
   connect, over USB.
 - **Code:** the RAM candidates marked not done in `internals.md` "Static RAM" (about 31 KB of static RAM is free above the stack reservation since the bands).
+- **Deferred from the review of v0.16.0..77d20bf (2026-12-06):**
+  - The loader's screens are previewed and fit-tested in Helvetica, but the loader ships the fixed fonts: build
+    `loader_screen.c` and its fit checks once more with `-DFLASH_FOR_LOADER` in the host tests.
+  - `SYST:WIRE:RSSI?` takes an argument from any host (OpenOSC refuses arguments); consider `-108` for one that is not
+    an integer in -127..0.
+  - `test_readout_fit` hard-codes `"-4.800kV"` as the widest trigger level; derive it from the level's formatter.
+  - `font_plex_unit` has no `?` glyph, and no test pins the meter's unit strings to its glyph set.
+  - The web panel's `check-link` has no case for an RSSI poll that times out.
 - **UI refresh rate:** 30 Hz since 2026-12-02 (`DRAW_MS` 33, `CHECK_MS` 10; measured: 28.7 frames/s with the readouts
   changing, the loop 953 passes/s against 996 at 10 Hz, U15 and USB unchanged). Left: the battery current against 10 Hz
   (PPK2); estimated under 10 mW more against the scope's 2.35 W, only while the screen changes.
@@ -84,8 +92,18 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 
 ## Features the owner wants (2026-12-03)
 
-A portable scope: FFT, Bode, X-Y, math, masks and the pulse-width or runt trigger are of little use here (owner). Logging on
+A portable scope: Bode, X-Y, math, masks and the pulse-width or runt trigger are of little use here (owner). Logging on
 the USB drive is built (item 10 above).
+
+- **An FFT on the scope, to try (owner, 2026-12-05; replaces "of little use" for FFT).** The panel has one
+  (`panel/src/views/ScopeFft.tsx`); this is for use away from a computer. Plan: a full-screen MCU-drawn view (the FPGA
+  draws the trace; we can only overlay), from a record read a few times a second or on Single (a read stops the
+  acquisition, so not at screen rate); float real FFT (Cortex-M4F at 120 MHz: about 5 ms for 4096 points, unverified
+  here), Hann window, dB scale, a peak marker; then OpenOSC's THD readout and `WAV:SPEC?`. Room measured on `5a3f932`+1
+  (2026-12-05): static RAM 28,340 B free above the 2 KB stack reserve (`_edata` `0x2000893C`), so a 4096-point float
+  buffer (16 KB) fits; the 8,064 B record buffer is gated in `res.c`; hot flash 18,256 B free (`_fast_end`
+  `0x0803B8B0`): FFT code fits, twiddle tables go in RAM or cold flash; the image 255,884 of 358,400 B (100 KB free).
+  Open: whether a channel whose FPGA trace is off keeps acquiring (then the spectrum could share the grid).
 
 From Kerry Wong's HDS272S/HDS2102S reviews (2026-12-04, owner chose these):
 
@@ -95,7 +113,14 @@ From Kerry Wong's HDS272S/HDS2102S reviews (2026-12-04, owner chose these):
   could show it too.
 - **Built 2026-12-04, check on the scope:** Measure > Amplitude against Pk-pk on a sine (Gen Out on CH1); the
   generator's Load at 50 Ω with a 50 Ω feed-through (the figures should match the scope's reading); the library
-  shapes on the scope at 1 kHz and 1 MHz (Arb, each Wave); the meter's mark on a live source above 48 V DC or 30 V AC.
+  shapes on the scope at 1 kHz and 1 MHz (Arb, each Wave); the meter's mark on a live source above 60 V DC or 30 V AC.
+
+## UI look
+
+Done 2026-12-05 (`ui-look.md` "Decisions"): OpenOSC's cards on every screen, Adobe's Helvetica X11 bitmaps at 12 and
+14 px (in place of IBM Plex Sans, tried first), the meter's unit in Plex (its digits stay seven segments). Open:
+
+- The rest of the shapes (radius, switches, tags): plan step 5.
 
 ## Deferred (owner)
 

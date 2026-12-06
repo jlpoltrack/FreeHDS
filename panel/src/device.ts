@@ -20,6 +20,42 @@ export const RECONNECT_MS = 5000; // how long a reconnect waits for the device; 
 
 export type LinkKind = 'usb' | 'wifi' | 'ble';
 export const LINK_LABEL: Record<LinkKind, string> = { usb: 'USB', wifi: 'Wi-Fi', ble: 'Bluetooth' };
+// SYST:WIRE:RSSI? (0.23 level; FreeHDS SYST:CAP? RSSI, the level from its bridge): `wifi,ble,apClients`, dBm or NAN.
+// The level of the link in use, null without one.
+export function rssiOf(reply: string, kind: LinkKind): number | null {
+  const dbm = parseFloat(reply.split(',')[kind === 'ble' ? 1 : 0]); // not Number: '' would read 0 dBm
+  return Number.isFinite(dbm) && dbm <= 0 && dbm > -128 ? dbm : null;
+}
+// As the meter's Wireless Module menu shows it (firmware companion/signal_levels.hpp signalQuality).
+export const signalQuality = (dbm: number) => (dbm >= -60 ? 'Good' : dbm >= -75 ? 'Fair' : 'Weak');
+export const signalText = (dbm: number) => `${dbm} dBm (${signalQuality(dbm)})`;
+
+// The panel's own warning, not the meter's grading: at the 2026-12-04 bench -76…-80 dBm ran clean at 16.5 dBm
+// TX while -85 dBm failed, so the meter's Weak alone would warn on a working link. A slow or lost poll counts
+// too: RSSI is the router → module side only, and the weak side there was module → router.
+const SIGNAL_RISKY_DBM = -81, SIGNAL_STALL_MS = 1000, SIGNAL_CLEAR_POLLS = 2;
+// good: consecutive good polls. hidden: the user hid this episode's warning; a new episode shows again.
+export type Signal = { dbm: number | null; warn: boolean; hidden: boolean; good: number };
+export const SIGNAL_NONE: Signal = { dbm: null, warn: false, hidden: false, good: 0 };
+// One poll: its level (null: none) and its time on the wire (Infinity: no reply).
+export function nextSignal(s: Signal, dbm: number | null, ms: number): Signal {
+  const stalled = !(ms <= SIGNAL_STALL_MS);
+  const level = stalled && dbm === null ? s.dbm : dbm; // a lost poll keeps the last level
+  if (stalled || (dbm !== null && dbm <= SIGNAL_RISKY_DBM)) return { dbm: level, warn: true, hidden: s.warn && s.hidden, good: 0 };
+  const good = s.good + 1, warn = s.warn && good < SIGNAL_CLEAR_POLLS;
+  return { dbm: level, warn, hidden: warn && s.hidden, good };
+}
+
+// The warning while it shows, with the remedy that fits the link (TX power is a Wi-Fi setting); null otherwise.
+// `device`: what to move (FreeHDS: the scope).
+export function signalWarning(s: Signal, kind: LinkKind, device = 'meter'): string | null {
+  if (!s.warn || s.hidden || kind === 'usb') return null;
+  const level = s.dbm === null ? '' : ` (${s.dbm} dBm)`;
+  const fix = kind === 'wifi'
+    ? 'Move the meter closer to the router, or raise Wi-Fi TX power on the meter (Settings → Wireless Module).'
+    : `Move the ${device} closer to this computer.`;
+  return `${LINK_LABEL[kind]} link unstable${level}: the panel may freeze or drop. ${fix}`;
+}
 // The module's WebSocket answers 409 until TCP keepalive drops a half-open client: idle 15 s + 3 × 5 s
 // (OpenOSC src/esp32c3/main/scpi_websocket.cpp).
 export const reconnectMs = (kind: LinkKind) => (kind === 'wifi' ? 35_000 : RECONNECT_MS);
@@ -146,7 +182,9 @@ export function fwAtLeast(fw: string | undefined, min: string): boolean {
 // 0.22.0-0.22.11 count as 0.21. Values only newer firmware reports (VID, CNT?) need no gate.
 // files: MMEM (the Files dialog), part of the desktop set on OpenOSC.
 // view: FreeHDS's WAV:VIEW? live view (SYST:CAP? VIEW); upstream's own WAV:VIEW? path stays under v022.
-export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', files: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', view: '0.22.12' } as const;
+// v023: SYST:CAP? (0.23.3), SYST:WIRE:RSSI? (0.23.5), SYST:DMM:CONT? WARN* (0.23.7); 0.23.0-0.23.6 count as 0.22.
+// vwarn, rssi: upstream's v023 split, so FreeHDS can name each in SYST:CAP? (VWARN, RSSI).
+export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', files: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', view: '0.22.12', v023: '0.23.7', vwarn: '0.23.7', rssi: '0.23.7' } as const;
 type FwFeature = keyof typeof FW;
 // Below the minimum or unreadable: no gated feature at all. FreeHDS numbers its versions its own way: there the
 // features come from SYST:CAP? (openHdsCaps), set for the connection.
@@ -161,7 +199,8 @@ export function openHdsCaps(cap: string | null) {
   const field = (k: string) => cap.split(',').find((f) => f.startsWith(`${k}=`))?.slice(k.length + 1) ?? '';
   const data = field('DATA').split(';');
   hdsFeatures = new Set<FwFeature>(['min', ...(data.includes('WAVE') && data.includes('MEAS') ? ['desktop' as const] : []),
-    ...(data.includes('VIEW') ? ['view' as const] : []), ...(data.includes('FILES') ? ['files' as const] : [])]);
+    ...(data.includes('VIEW') ? ['view' as const] : []), ...(data.includes('FILES') ? ['files' as const] : []),
+    ...(data.includes('VWARN') ? ['vwarn' as const] : []), ...(data.includes('RSSI') ? ['rssi' as const] : [])]);
 }
 
 // ZT703S from 0.21.8: on the 200 MHz profile (the only one with USB) a DAC update takes ≥ 32 timer
@@ -262,7 +301,7 @@ export type DmmFunc =
 
 // Ranges come from the device (SYST:DMM:RANG:LIST?). `dp`: a function it lists none for shows one
 // layout, base unit and that many decimals (measured on the ZT703S; diode also OpenOSC dmm/scale.hpp).
-export const DMM_FUNCS: { id: DmmFunc; label: string; short: string; base: string; dp?: number }[] = [
+const DMM_FUNCS: { id: DmmFunc; label: string; short: string; base: string; dp?: number }[] = [
   { id: 'VDC', label: 'DC Voltage', short: 'V⎓', base: 'V' },
   { id: 'VAC', label: 'AC Voltage', short: 'V~', base: 'V' },
   { id: 'MVDC', label: 'DC Millivolts', short: 'mV⎓', base: 'V' },
@@ -277,6 +316,7 @@ export const DMM_FUNCS: { id: DmmFunc; label: string; short: string; base: strin
   { id: 'CAP', label: 'Capacitance', short: '⊣⊢', base: 'F' },
   { id: 'TEMP', label: 'Temperature', short: '°C', base: '°C', dp: 1 },
 ];
+export const funcInfo = (id: DmmFunc) => DMM_FUNCS.find((x) => x.id === id)!;
 
 export const HOLD_MODES = ['MAN', 'DEL', 'STAB', 'AUTO'] as const;
 export type HoldMode = (typeof HOLD_MODES)[number];
@@ -286,13 +326,19 @@ export const vdiv = (c: { vdivMv: number; probe: number }) => (c.vdivMv * c.prob
 
 // Hazardous live voltage (common touch limits: 60 V DC, 30 V AC rms). OL on the top V range is above
 // 1000 V. The firmware warns about neither (upstream #42).
-const HAZARD = { VDC: { v: 60, text: '60 V DC' }, VAC: { v: 30, text: '30 V AC rms' } } as const;
+// The meter's Voltage warning (0.23 level, SYST:DMM:CONT? WARNING/WARNDC/WARNAC, whole volts 10–250).
+export type VoltWarn = { on: boolean; dc: number; ac: number };
+const FIXED: VoltWarn = { on: true, dc: 60, ac: 30 };
+const KIND = { VDC: ['dc', 'DC'], VAC: ['ac', 'AC rms'] } as const;
 
-export function hazard(func: DmmFunc, v: number | null, over: boolean, topRange: boolean): string | null {
-  const h = func === 'VDC' || func === 'VAC' ? HAZARD[func] : null;
-  if (!h) return null;
-  const above = over ? topRange : v !== null && Math.abs(v) > h.v;
-  return above ? `Hazardous voltage: above ${h.text}` : null;
+// `meter`: its settings (null below the 0.23 level or unread: FIXED). With them, as the meter does (firmware
+// docs/SCPI_DESKTOP.md): on at the threshold, and a warning `showing` holds down to 95 % of it; FIXED is
+// strictly above. OL on the top range warns even with the meter's warning off: over 1000 V is the panel's floor.
+export function hazard(func: DmmFunc, v: number | null, over: boolean, topRange: boolean, meter: VoltWarn | null = null, showing = false): string | null {
+  if (func !== 'VDC' && func !== 'VAC') return null;
+  const w = meter ?? FIXED, [key, unit] = KIND[func], limit = w[key];
+  const live = v !== null && !over && w.on && (meter ? Math.abs(v) >= (showing ? 0.95 : 1) * limit : Math.abs(v) > limit);
+  return (over && topRange) || live ? `Hazardous voltage: above ${limit} V ${unit}` : null;
 }
 
 const PREFIX: [number, string][] = [[1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];
@@ -304,7 +350,7 @@ const DIGITS = 5;
 const ONE_DECIMAL = [750, 250e6];
 
 // A function as recordings, the CSV and messages name it; an app thermocouple type in brackets.
-export const dmmLabel = (func: DmmFunc, tc?: TcType | null) => DMM_FUNCS.find((x) => x.id === func)!.label + (tc ? ` (type ${tc})` : '');
+export const dmmLabel = (func: DmmFunc, tc?: TcType | null) => funcInfo(func).label + (tc ? ` (type ${tc})` : '');
 
 // What the meter can read in a function, base unit (°F when set), for a typed trigger or chart value.
 // Ranged functions: their top range (SYST:DMM:RANG:LIST?; null = not known, no limit), DC both signs.
@@ -326,7 +372,7 @@ function dmmSpan(func: DmmFunc, top: number, counts: number, tc: TcType | null, 
 }
 
 // A function's base unit; temperature follows the meter's °C/°F setting.
-export const dmmBase = (func: DmmFunc, fahrenheit: boolean) => (fahrenheit && func === 'TEMP' ? '°F' : DMM_FUNCS.find((x) => x.id === func)!.base);
+export const dmmBase = (func: DmmFunc, fahrenheit: boolean) => (fahrenheit && func === 'TEMP' ? '°F' : funcInfo(func).base);
 
 // How a multimeter value reads: resistance and capacitance with each value's own prefix on the 0.22 level
 // (#168), as the meter's screen shows them; everything else, and older firmware, with the range's.
@@ -335,7 +381,7 @@ export const dmmFormatter = (fw: string | undefined, func: DmmFunc | undefined):
 
 // A reading's unit and decimals: the function's fixed layout, else its active range's.
 export function dmmScale(func: DmmFunc, rangeMax?: number, fahrenheit = false) {
-  const base = dmmBase(func, fahrenheit), { dp } = DMM_FUNCS.find((x) => x.id === func)!;
+  const base = dmmBase(func, fahrenheit), { dp } = funcInfo(func);
   return dp === undefined ? scaleFor(rangeMax ?? 1, base) : { div: 1, unit: base, dp, lsd: 10 ** -dp };
 }
 

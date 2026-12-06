@@ -2,9 +2,9 @@
 // scope measurements and generator command order. Run: `npm run check`.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { bodeEta, bodePlan, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, probesFor, scaleFor, TIMEBASES, VDIV_MV, type TrigType } from '../src/device.ts';
-import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
-import { addMeas, addStat, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, yFloor, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
+import { bodeEta, bodePlan, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, nextSignal, openHdsCaps, probesFor, rssiOf, scaleFor, signalText, signalWarning, SIGNAL_NONE, TIMEBASES, VDIV_MV, type TrigType } from '../src/device.ts';
+import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
+import { addMeas, addStat, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
 import { parseDecCsv, parseDecRes, parseFrame, parseMeas, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
@@ -166,15 +166,6 @@ checks++;
   assert.equal(heldIdx(t, 0, -1), null, 'before the line starts');
   assert.equal(heldIdx(t, 4, 31), null, 'past its end');
   checks += 7;
-}
-
-// --- yFloor: ±20-count floor on a steady reading, real spread kept as is --------------------
-{
-  const [lo, hi] = yFloor(1.2345, 1.2346, 1e-4);
-  near(hi - lo, 40e-4, 1e-12, 'yFloor on a steady reading');
-  assert.deepEqual(yFloor(0, 1, 1e-4), [0, 1], 'yFloor keeps a real spread');
-  assert.deepEqual(yFloor(Infinity, -Infinity, 1e-4), [-20e-4, 20e-4], 'yFloor with no data');
-  checks += 3;
 }
 
 // --- windowExtent: what a stepped trend draws inside the window, including the value held into it ---
@@ -345,7 +336,7 @@ assert.deepEqual(unwrapPhase([]), []);
 assert.deepEqual(unwrapPhase([42]), [42]);
 checks += 5;
 
-// --- spanAtLeast: Bode axes never magnify noise, never cut data ---------------------------
+// --- spanAtLeast: Bode and DMM axes never magnify noise, never cut data --------------------------
 {
   const [lo, hi] = spanAtLeast(-0.12, -0.03, 6);
   assert.ok(hi - lo >= 6 - 1e-9 && lo <= -0.12 && hi >= -0.03, `flat gain axis ${lo}…${hi}`);
@@ -369,6 +360,58 @@ checks += 5;
   // A 4-sample ramp off the sample grid: 10–90 % is 3.2 samples. Whole samples read 5.
   const ramp = frame(0, 400, 1, (t) => Math.min(1, Math.max(0, (t - 0.5) / 4)));
   near(measure(ramp).rise, 3.2, 0.25, 'rise time interpolated between samples');
+}
+
+// --- measure: pulse widths at 50 %, interpolated, complete pulses only, noise is not a pulse --------
+{
+  const at = (vals: number[], yinc?: number): Frame =>
+    ({ ch: 0, seq: 1, xinc: 1e-6, xorig: 0, volts: Float32Array.from(vals), ...(yinc ? { scale: { yinc, zero: 0, yref: 128 } } : {}) });
+  const clamp = (x: number) => Math.min(1, Math.max(0, x));
+  const len = (n: number, fn: (i: number) => number) => Array.from({ length: n }, (_, i) => fn(i));
+  // 4-sample ramps off the grid: 50 % at 50.3 and 120.7, so 70.4 samples high.
+  const pulse = len(200, (i) => clamp((i - 48.3) / 4) - clamp((i - 118.7) / 4));
+  let m = measure(at(pulse));
+  near(m.pwid / 1e-6, 70.4, 0.01, '+Width of one pulse, crossings interpolated');
+  near(m.pt, 1e-6, 0, 'time per point of the measured frame, for the "≈" mark');
+  assert.ok(Number.isNaN(m.nwid), `−Width with no complete low pulse: ${m.nwid}`);
+  m = measure(at(pulse.map((v) => 1 - v)));
+  near(m.nwid / 1e-6, 70.4, 0.01, '−Width of one low pulse');
+  assert.ok(Number.isNaN(m.pwid), `+Width with no complete high pulse: ${m.pwid}`);
+  checks += 2;
+  // Cut by the screen edge: high from the start, or still high at the end.
+  for (const cut of [len(200, (i) => (i < 60 ? 1 : 0)), len(200, (i) => (i >= 150 ? 1 : 0))]) {
+    m = measure(at(cut));
+    assert.ok(Number.isNaN(m.pwid) && Number.isNaN(m.nwid), `a cut pulse is not measured: ${m.pwid}, ${m.nwid}`);
+    checks++;
+  }
+  // PWM, high 20, 30, 40 samples, low 30 between: means 30 and 30.
+  const highs = [[20, 40], [70, 100], [130, 170]];
+  m = measure(at(len(200, (i) => (highs.some(([r, f]) => i >= r && i < f) ? 1 : 0))));
+  near(m.pwid / 1e-6, 30, 0.01, '+Width mean over three pulses');
+  near(m.nwid / 1e-6, 30, 0.01, '−Width mean over the two complete low pulses');
+  m = measure(at(len(200, () => 0.5)));
+  assert.ok(Number.isNaN(m.pwid) && Number.isNaN(m.nwid), 'flat trace has no widths');
+  // ±3 counts of noise (yinc 10 mV) spans 6 counts: under the 12-count guard. A 32-count (1 div) pulse with
+  // the same noise is measured.
+  const noise = (i: number) => (((i * 7919) % 7) - 3) * 0.01;
+  m = measure(at(len(200, (i) => 0.5 + noise(i)), 0.01));
+  assert.ok(Number.isNaN(m.pwid) && Number.isNaN(m.nwid), `noise read as pulses: ${m.pwid}, ${m.nwid}`);
+  m = measure(at(len(200, (i) => (i >= 50 && i < 100 ? 0.32 : 0) + noise(i)), 0.01));
+  near(m.pwid / 1e-6, 50, 1, '+Width of a 1-div pulse in noise');
+  checks += 2;
+  // PEAK columns: one holding an edge reads 50 % of the real envelope wherever the edge is. A pulse inside
+  // two columns (no column wholly high) is narrower than the trace can show: "—", not two columns (bench:
+  // 93.5 µs read ≈ 417 µs at 10 ms/div). One with whole high columns is still measured.
+  const peakAt = (cols: (0 | 0.5 | 1)[]): Frame => {
+    const lo = Float32Array.from(cols, (c) => (c === 1 ? 3.1 : -0.2)), hi = Float32Array.from(cols, (c) => (c ? 3.1 : -0.2));
+    return { ch: 0, seq: 1, xinc: 1e-6, xorig: 0, volts: lo.map((l, i) => (l + hi[i]) / 2), lo, hi, scale: { yinc: 0.0375, zero: 0, yref: 128 } };
+  };
+  const cols = (edge: number[], full: number[]) => len(100, (i) => (full.includes(i) ? 1 : edge.includes(i) ? 0.5 : 0));
+  m = measure(peakAt(cols([50, 51], [])));
+  assert.ok(Number.isNaN(m.pwid), `a pulse narrower than a column is not measured: ${m.pwid}`);
+  m = measure(peakAt(cols([39, 61], len(21, (i) => 40 + i))));
+  near(m.pwid / 1e-6, 22, 1, '+Width of a PEAK pulse with whole high columns');
+  checks++;
 }
 
 // --- addMeas: Welford per channel and readout; a clipped level and a missing value are left out and
@@ -454,10 +497,12 @@ const tonePk = (L: number, periods: number, win: FftWindow, phase = 0) => {
 // --- fftNotes: one id per condition, in the order the panel lists them -----------------------
 {
   const peak = tonePk(1000, 20.5, 'HANN').p; // 20.5 kHz
-  const fine = { samples: 1000, screen: 1000, clipped: false, swing: 4, vdiv: 1, peak, spanHz: 1e5 };
+  const fine = { samples: 1000, screen: 1000, clipped: false, swing: 4, vdiv: 1, peak, spanHz: 1e5, wireless: false };
   assert.deepEqual(fftNotes(fine), [], 'nothing wrong, no notes');
   for (const [change, ids] of [
     [{ screen: 2000 }, ['partial']],
+    [{ screen: 2000, wireless: true }, ['partialLink']],
+    [{ wireless: true }, []],
     [{ clipped: true }, ['clipped']],
     [{ swing: 0.25 }, ['small']],
     [{ samples: 63, screen: 63, peak: null }, ['few']],
@@ -471,7 +516,11 @@ const tonePk = (L: number, periods: number, win: FftWindow, phase = 0) => {
   ] as const) {
     assert.deepEqual(fftNotes({ ...fine, ...change }), ids, ids.join() || 'no signal is not "beyond the view"');
   }
-  checks += 12;
+  checks += 14;
+  // The Wi-Fi case at 2 ms/div: the middle 8 192 of 64 516 samples at 3.2258 MS/s, as the note words its times.
+  const xinc = 1 / 3.2258e6;
+  assert.deepEqual([fmtTime(8192 * xinc), fmtTime(64516 * xinc)], ['2.54 ms', '20 ms']);
+  checks++;
 }
 
 // --- fftSpanHz: Auto shows 1000 resolution steps, never past half the sample rate ------------
@@ -535,10 +584,47 @@ for (const [fw, f, want] of [
   ['0.21.3', 'min', false], ['0.20.9', 'min', false], ['garbage', 'min', false], [undefined, 'desktop', false],
   ['0.22.12', 'v022', true], ['0.22.15', 'v022', true], ['0.23.0', 'v022', true], ['0.22.11', 'v022', false],
   ['0.21.19', 'v022', false], [undefined, 'v022', false],
+  ['0.23.7', 'v023', true], ['0.23.10', 'v023', true], ['0.23.6', 'v023', false], ['0.22.20', 'v023', false],
+  ['0.23.7', 'rssi', true], ['0.23.6', 'vwarn', false],
 ] as const) {
   assert.equal(fwHas(fw, f), want, `fwHas(${fw}, ${f})`);
   checks++;
 }
+// Wireless signal: the meter's own grading (signal_levels.hpp) and the panel's warning (≤ -81 dBm or a stall).
+assert.deepEqual(['-60', '-61', '-75', '-76'].map((d) => signalText(+d)), ['-60 dBm (Good)', '-61 dBm (Fair)', '-75 dBm (Fair)', '-76 dBm (Weak)']);
+assert.deepEqual([rssiOf('-73,NAN,0', 'wifi'), rssiOf('-73,-58,0', 'ble'), rssiOf('-73,NAN,0', 'ble'), rssiOf('NAN,NAN,0', 'wifi'), rssiOf('', 'wifi')], [-73, -58, null, null, null]);
+{
+  const poll = (s: typeof SIGNAL_NONE, ...steps: [number | null, number][]) => steps.reduce((x, [dbm, ms]) => nextSignal(x, dbm, ms), s);
+  assert.equal(poll(SIGNAL_NONE, [-80, 20]).warn, false, '-80 dBm, in time: no warning');
+  assert.equal(poll(SIGNAL_NONE, [-81, 20]).warn, true, '-81 dBm warns');
+  assert.equal(poll(SIGNAL_NONE, [-70, 1500]).warn, true, 'a 1.5 s answer is a stall');
+  assert.equal(poll(SIGNAL_NONE, [null, Infinity]).warn, true, 'no answer is a stall');
+  assert.equal(poll(SIGNAL_NONE, [-73, 20], [null, Infinity]).dbm, -73, 'a lost poll keeps the last level');
+  assert.equal(poll(SIGNAL_NONE, [null, 20]).warn, false, 'no level, in time: no warning');
+  const bad = poll(SIGNAL_NONE, [-84, 20]);
+  assert.equal(poll(bad, [-75, 20]).warn, true, 'one good poll is not recovery');
+  assert.equal(poll(bad, [-75, 20], [-75, 20]).warn, false, 'two good polls clear it');
+  assert.equal(poll(bad, [-75, 20], [-84, 20], [-75, 20]).warn, true, 'good polls must be consecutive');
+  const hidden = { ...bad, hidden: true };
+  assert.equal(poll(hidden, [-84, 20], [-86, 20]).hidden, true, 'hidden stays hidden while it lasts');
+  const back = poll(hidden, [-75, 20], [-75, 20], [-84, 20]);
+  assert.deepEqual([back.warn, back.hidden], [true, false], 'after recovery a new episode shows again');
+  checks += 14;
+  // The warning's text: the level when there is one, the remedy that fits the link; none hidden, none over USB.
+  const weak = { ...SIGNAL_NONE, dbm: -84, warn: true };
+  assert.equal(signalWarning(weak, 'wifi'), 'Wi-Fi link unstable (-84 dBm): the panel may freeze or drop. Move the meter closer to the router, or raise Wi-Fi TX power on the meter (Settings → Wireless Module).');
+  assert.equal(signalWarning({ ...weak, dbm: null }, 'ble'), 'Bluetooth link unstable: the panel may freeze or drop. Move the meter closer to this computer.');
+  assert.equal(signalWarning({ ...weak, dbm: -83 }, 'ble', 'scope'), 'Bluetooth link unstable (-83 dBm): the panel may freeze or drop. Move the scope closer to this computer.', 'FreeHDS');
+  assert.deepEqual([signalWarning({ ...weak, hidden: true }, 'wifi'), signalWarning(weak, 'usb'), signalWarning({ ...weak, warn: false }, 'wifi')], [null, null, null]);
+  checks += 4;
+}
+// FreeHDS: VWARN and RSSI in SYST:CAP? DATA turn on upstream's 0.23 meter-warning read and signal poll; nothing else of 0.23.
+openHdsCaps('MODEL=HDS25S,FW=0.16.0,DATA=WAVE;MEAS;VWARN;RSSI');
+assert.deepEqual([fwHas('0.16.0', 'vwarn'), fwHas('0.16.0', 'rssi'), fwHas('0.16.0', 'v023')], [true, true, false]);
+openHdsCaps('MODEL=HDS25S,FW=0.16.0,DATA=WAVE;MEAS');
+assert.deepEqual([fwHas('0.16.0', 'vwarn'), fwHas('0.16.0', 'rssi')], [false, false]);
+openHdsCaps(null);
+checks += 2;
 assert.deepEqual(interleaveBlockers(4 | 8 | 64), ['timebase', 'not CH1 alone', 'generator DAC']);
 // Probe picker: 20 and 200 from the 0.22 level only (the firmware refuses them before, -222).
 assert.deepEqual(probesFor('0.22.12'), [1, 10, 20, 50, 100, 200, 500, 1000, 10000]);
@@ -632,7 +718,11 @@ checks += 6;
     'dmx_packet,0.5,,00 FF,,1,2,0.000092,0.000012', ''].join('\n'));
   assert.deepEqual(dmx.map((e) => [e.start, e.kind, e.hex, e.ascii]), [[0.5, 'dmx_packet', '00 FF', '']], 'v3 (more columns, another order) by name, LF endings');
   assert.deepEqual(parseDecCsv('# events=0\r\n' + head + '\r\n'), [], 'no events: header only');
-  checks += 3;
+  // id_hex (0.23: address, ROM command, LED or PHY number; firmware csv_stream.cpp): empty for UART.
+  const modbus = [head, '0,0,0,1,100,900,0.0001,0.0009,trigger,modbus,modbus_frame,ok,,0x0000,11,,,,8,6,03 00 6B 00 03,,crc16_modbus'].join('\n');
+  assert.deepEqual(parseDecCsv(modbus).map((e) => [e.kind, e.id, e.hex]), [['modbus_frame', '11', '03 00 6B 00 03']], 'a Modbus frame keeps its address');
+  assert.deepEqual(parseDecCsv(uart).map((e) => e.id), ['', '', ''], 'UART rows have no ID');
+  checks += 5;
 }
 
 // --- trigDiff: the meter refuses (-222) a band end that crosses the other (measured 0.21.19). Replaying the
@@ -1075,6 +1165,22 @@ for (const [func, v, over, top, want] of [
   if (want === null) assert.equal(got, null, `hazard(${func}, ${v}, ${over}, ${top})`);
   else assert.ok(got?.includes(want), `hazard(${func}, ${v}, ${over}, ${top}) names ${want}: ${got}`);
   checks++;
+}
+// The meter's Voltage warning settings (0.23 level): its thresholds and on/off; shows at the threshold and clears
+// below 95 % of it, as the meter; OL on the top range warns even with the meter's warning off.
+{
+  const meter = { on: true, dc: 24, ac: 30 };
+  assert.ok(hazard('VDC', 30, false, false, meter)?.includes('24 V DC'), 'a threshold set on the meter');
+  assert.ok(hazard('VDC', 24, false, false, meter)?.includes('24 V DC'), 'at the threshold, as the meter');
+  assert.equal(hazard('VAC', 230, false, false, { ...meter, on: false }), null, 'warning off on the meter');
+  assert.ok(hazard('VAC', null, true, true, { ...meter, on: false })?.includes('30 V AC rms'), 'OL on the top range still warns');
+  const at60 = { on: true, dc: 60, ac: 30 };
+  assert.equal(hazard('VDC', 58, false, false, at60), null, '58 V does not start the warning');
+  assert.ok(hazard('VDC', 58, false, false, at60, true), 'a shown warning holds at 58 V');
+  assert.ok(hazard('VDC', -57, false, false, at60, true), '…and at 57 V');
+  assert.equal(hazard('VDC', 56.9, false, false, at60, true), null, '…and goes below 57 V');
+  assert.equal(hazard('VDC', 59.9, false, false, null, true), null, 'pre-0.23: no hold, 60 V DC fixed');
+  checks += 9;
 }
 
 // --- thermocouples the app converts: NIST ITS-90 table values (SRD 60), junction compensation, limits ---

@@ -6,8 +6,8 @@
 #define STATE_H 16
 #define DIGITS_Y 40
 #define TREND_DIGITS_H 70
-#define KEYS_H 16
-#define KEYS_Y (GFX_H - KEYS_H)
+#define KEYS_H UI_KEYS_H  // OpenOSC's cards, as the other screens
+#define KEYS_Y UI_KEYS_Y
 #define MARGIN 8
 #define DEBUG_H 12
 
@@ -57,22 +57,20 @@ int ui_meter_permille(float value, const char *label) {
     return a >= fs ? 1000 : (int)(a / fs * 1000.0f + 0.5f);
 }
 
-static int bar_y(const gfx_font_t *f) { return (UI_STATUS_H - 1 - f->height) / 2 + 1; }
-
 static void status_bar(const ui_meter_view_t *v) {
     uint8_t text = v->current ? UI_WHITE : UI_TEXT;  // current mode: the whole bar red, nobody can miss it
     gfx_fill(0, 0, GFX_W, UI_STATUS_H - 1, v->current ? UI_RED : UI_BG);
     gfx_hline(0, UI_STATUS_H - 1, GFX_W, UI_FRAME);
-    int x = ui_tag(2, 2, 14, v->func, &font_medium, v->current ? UI_WHITE : UI_CH1,
+    int x = ui_tag(2, 1, 17, v->func, &font_small, v->current ? UI_WHITE : UI_CH1,
                    v->current ? UI_RED : UI_BLACK) + 6;
     if (v->have_frame && v->ranged) {
-        x = gfx_text(x, bar_y(&font_medium), v->autorange ? "AUTO" : "MANUAL", &font_medium,
+        x = gfx_text(x, ui_readout_y(0), v->autorange ? "AUTO" : "MANUAL", &font_small,
                      v->autorange || v->current ? text : UI_ACCENT) + 6;
     }
-    if (v->have_frame && v->range[0]) x = gfx_text(x, bar_y(&font_medium), v->range, &font_medium, text) + 6;
-    if (v->rec) ui_tag(x, 2, 14, "REC", &font_medium, v->current ? UI_WHITE : UI_RED, v->current ? UI_RED : UI_WHITE);
+    if (v->have_frame && v->range[0]) x = gfx_text(x, ui_readout_y(0), v->range, &font_small, text) + 6;
+    if (v->rec) ui_tag(x, 1, 17, "REC", &font_small, v->current ? UI_WHITE : UI_RED, v->current ? UI_RED : UI_WHITE);
 
-    int r = GFX_W - 2 - 17, sy = bar_y(&font_small);
+    int r = GFX_W - 2 - 17, sy = ui_readout_y(0);
     ui_battery(r, 5, v->battery, v->battery_low, v->battery_charging);
     r -= 3;
     if (v->battery >= 0) {
@@ -88,16 +86,7 @@ static void status_bar(const ui_meter_view_t *v) {
         gfx_text(r, sy, pct, &font_small, text);
         r -= 6;
     }
-    if (v->usb) {
-        r -= gfx_text_width("USB", &font_small);
-        gfx_text(r, sy, "USB", &font_small, text);
-        r -= 6;
-    }
-    if (v->ble) {
-        r -= gfx_text_width("BLE", &font_small);
-        gfx_text(r, sy, "BLE", &font_small, v->current ? UI_WHITE : UI_CH2);
-        r -= 6;
-    }
+    r = ui_link_marks(r, v->usb, v->ble) - 2;
     // The meter chip's link only when it is not up (owner: an OK link says nothing)
     static const char *const links[] = {"STARTING", "", "STALLED", "NO LINK"};
     const char *ln = links[v->link & 3];
@@ -113,7 +102,7 @@ static void status_bar(const ui_meter_view_t *v) {
 // What changes the reading's meaning, next to it: HOLD or auto hold, REL and its reference; in current mode the
 // jack to use instead (the status bar is red)
 static void state_row(const ui_meter_view_t *v) {
-    int ty = STATE_Y + (STATE_H - font_medium.height) / 2;
+    int ty = gfx_text_top(STATE_Y, STATE_H, &font_medium);
     int x = MARGIN, right = GFX_W - MARGIN;
     if (v->hv) {  // the high-voltage mark at the right, before anything else: the leads carry it in any state
         right -= STATE_H + STATE_H / 4;
@@ -139,6 +128,9 @@ static void state_row(const ui_meter_view_t *v) {
     if (v->note) {  // right-aligned
         int w = gfx_text_width(v->note, &font_medium);
         gfx_text(right - w, ty, v->note, &font_medium, v->note_colour ? v->note_colour : UI_ACCENT);
+    } else if (v->dbm[0]) {  // AC volts as power (OpenOSC's dBm line; Meter > dBm), right-aligned
+        int w = gfx_text_width(v->dbm, &font_medium);
+        gfx_text(right - w, ty, v->dbm, &font_medium, UI_TEXT);
     }
 }
 
@@ -147,14 +139,14 @@ static void state_row(const ui_meter_view_t *v) {
 static int unit_column(const char *unit) {
     const char *u = unit;
     if (u[0] && u[1] && (u[0] == 'p' || u[0] == 'n' || u[0] == 'm' || u[0] == 'k' || u[0] == 'M' || u[0] == UI_MICRO[0])) u++;
-    return 2 * (gfx_text_width("M", &font_medium) + gfx_text_width(u, &font_medium));
+    return gfx_text_width("M", &font_plex_unit) + gfx_text_width(u, &font_plex_unit);
 }
 
-static void unit(const ui_meter_view_t *v, int y) {  // right-aligned at 2x, Y its top
+static void unit(const ui_meter_view_t *v, int y) {  // right-aligned in Plex 30, Y its top
     if (!v->have || !v->unit[0]) return;
-    int uw = 2 * gfx_text_width(v->unit, &font_medium);
+    int uw = gfx_text_width(v->unit, &font_plex_unit);
     uint8_t c = v->hv && v->hv_colour ? v->hv_colour : v->current ? UI_RED : UI_TEXT;
-    gfx_text_scaled(GFX_W - MARGIN - uw, y, v->unit, &font_medium, c, 2);
+    gfx_text(GFX_W - MARGIN - uw, y, v->unit, &font_plex_unit, c);
 }
 
 // The digits centred in the space below the state row (BOTTOM: its end): across the width in the big view (the unit is
@@ -163,20 +155,38 @@ static int reading(const ui_meter_view_t *v, int bottom) {
     int w = GFX_W - 2 * MARGIN - (v->big ? 0 : unit_column(v->unit) + 6), h = bottom - DIGITS_Y;
     uint8_t c = v->hv && v->hv_colour && v->have ? v->hv_colour : v->current ? UI_RED : v->have ? UI_TEXT : UI_MUTED;
     int dh = ui_meter_digits(MARGIN, DIGITS_Y, w, h, v->have ? v->reading : "----", c);
-    if (!v->big) unit(v, DIGITS_Y + (h + dh) / 2 - 2 * font_medium.height + 2);
+    if (!v->big) unit(v, DIGITS_Y + (h + dh) / 2 - font_plex_unit.ascent);  // on the digits' baseline
     return DIGITS_Y + (h + dh) / 2;
 }
 
-// Min, average and max: labels muted, values in the medium font. Y: the row's top; it is stats_h() tall.
+// Min, average and max: labels muted, both in the medium font. Y: the row's top; it is stats_h() tall.
 static int stats_h(const ui_meter_view_t *v) { return (v->big ? 2 : 1) * font_medium.height; }
 
+// Then the readings' count (N) when the row has room for it: placed at their widths, spread over the row
 static void stats(const ui_meter_view_t *v, int y) {
-    static const char *const labels[3] = {"MIN", "AVG", "MAX"};
-    const char *const values[3] = {v->min, v->avg, v->max};
-    int ty = y + stats_h(v) - font_medium.height;
-    for (int i = 0; i < 3; i++) {
-        int x = gfx_text(MARGIN + i * 88, ty + 2, labels[i], &font_small, UI_MUTED) + 5;  // both views alike
-        gfx_text(x, ty, values[i], &font_medium, v->n ? UI_TEXT : UI_MUTED);
+    static const char *const labels[4] = {"MIN", "AVG", "MAX", "N"};
+    char n[12];
+    const char *const values[4] = {v->min, v->avg, v->max, ui_fmt_fixed(n, (int32_t)(v->n > 999999 ? 999999 : v->n), 0)};
+    int room = GFX_W - 2 * MARGIN;  // the big view's unit sits at the row's right end
+    if (v->big && v->have && v->unit[0]) room -= gfx_text_width(v->unit, &font_plex_unit) + 8;
+    const gfx_font_t *f = &font_medium;
+    int w[4], sum = 0, k = 4;
+    for (int pass = 0; pass < 2; pass++, f = &font_small) {  // the small font when three don't fit at 14 px
+        sum = 0, k = 4;
+        for (int i = 0; i < 4; i++) {
+            w[i] = gfx_text_width(labels[i], f) + 5 + gfx_text_width(values[i], f);
+            sum += w[i];
+        }
+        if (sum + 3 * 12 > room) sum -= w[--k];  // no room for N: left out
+        if (sum + 2 * 12 <= room) break;
+    }
+    int ty = y + stats_h(v) - f->height;
+    int gap = k > 1 ? (room - sum) / (k - 1) : 0, x = MARGIN;
+    if (gap > 40) gap = 40;  // short values stay together at the left
+    for (int i = 0; i < k; i++) {
+        int vx = gfx_text(x, ty, labels[i], f, UI_MUTED) + 5;  // label and value in one font
+        gfx_text(vx, ty, values[i], f, v->n ? UI_TEXT : UI_MUTED);
+        x += w[i] + gap;
     }
 }
 
@@ -202,7 +212,7 @@ void ui_meter_draw(const ui_meter_view_t *v) {
         int dy = reading(v, bottom);
         if (v->debug) debug_line(v, bottom + 2);
         stats(v, stats_y);
-        unit(v, (dy + KEYS_Y) / 2 - font_medium.height);  // 2x: centred between the digits and the soft keys
+        unit(v, (dy + KEYS_Y) / 2 - font_plex_unit.height / 2);  // centred between the digits and the soft keys
     } else {  // smaller digits, the Min/Avg/Max row under them, the trend down to the soft keys
         int y = DIGITS_Y + TREND_DIGITS_H;
         reading(v, y);

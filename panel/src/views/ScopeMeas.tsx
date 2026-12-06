@@ -26,6 +26,8 @@ const SPECS: Record<Kind, Spec> = {
   duty: { l: 'Duty', unit: '%', digits: 1 },
   edges: { l: 'Edges', unit: '', digits: 0, hint: 'rising edges in the window' },
   rise: { l: 'Rise', unit: 's', digits: 4, hint: '10–90 %, computed in the browser from the live frame (≤ 1024 points): an edge sharper than one point reads about one point' },
+  pwid: { l: '+Width', unit: 's', digits: 4, hint: 'rising to falling edge at 50 %, mean of the complete high pulses on screen; computed in the browser from the screen trace (the scope\'s 300 screen columns while running, ≤ 1024 points from a record), so about one point precise; — when no pulse is complete, it is narrower than about 2 points, or the trace is under 12 ADC counts' },
+  nwid: { l: '−Width', unit: 's', digits: 4, hint: 'falling to rising edge at 50 %, mean of the complete low pulses on screen; computed in the browser from the screen trace (the scope\'s 300 screen columns while running, ≤ 1024 points from a record), so about one point precise; — when no pulse is complete, it is narrower than about 2 points, or the trace is under 12 ADC counts' },
 };
 
 const SRC_HINT: Record<string, string> = {
@@ -50,6 +52,14 @@ function cell(s: Spec, v: number, exp?: number, sd = false): { text: string; exp
 function current(ch: 0 | 1, k: Kind, fcnt: number[]): number {
   if (k === 'fc') return fcnt[ch] > 0 ? fcnt[ch] : NaN;
   return io.scopeData.meas[ch]?.[k] ?? NaN;
+}
+
+// A width under 10 points of its frame is only point-precise (pt): the hint names that point's time.
+const COARSE_PTS = 10;
+function coarseWidth(ch: 0 | 1, k: Kind, v: number): string | null {
+  const pt = io.scopeData.meas[ch]?.pt ?? NaN;
+  if ((k !== 'pwid' && k !== 'nwid') || !(v < COARSE_PTS * pt)) return null;
+  return `±1 point = ${fmtStable(pt, 's', 3).text}: use a faster timebase for a precise width`;
 }
 
 export function useFrameTick() {
@@ -77,7 +87,7 @@ export function MeasTable() {
   return (
     <div className="overflow-x-auto">
       {clipped.map((ch) => (
-        <p key={ch} className="text-danger"><b>CH{ch + 1} CLIP</b>: the ADC clipped. Levels and rise time read wrong and stay out of the statistics.</p>
+        <p key={ch} className="text-danger"><b>CH{ch + 1} CLIP</b>: the ADC clipped. Levels, rise time and pulse widths read wrong and stay out of the statistics.</p>
       ))}
       <table className="w-full font-mono text-xs">
         <thead>
@@ -85,12 +95,13 @@ export function MeasTable() {
         </thead>
         <tbody>
           {rows.map(([ch, k]) => {
-            const id = `${ch}:${k}`, spec = SPECS[k], now = cell(spec, current(ch, k, fcnt), exps.current.get(id));
+            const id = `${ch}:${k}`, spec = SPECS[k], v = current(ch, k, fcnt), now = cell(spec, v, exps.current.get(id));
             exps.current.set(id, now.exp);
             const st = k === 'fc' ? undefined : io.scopeData.stats.get(id);
             const src = io.scopeData.meas[ch]?.src ?? '';
-            const approx = (k === 'freq' || k === 'period') && approxFreq(src) && now.text !== '—';
-            const hint = k === 'freq' ? SRC_HINT[src] ?? src : k === 'fc' && trigSrc === ch + 1 && qual ? `${spec.hint} · ${qual}` : spec.hint;
+            const coarse = coarseWidth(ch, k, v);
+            const approx = ((k === 'freq' || k === 'period') && approxFreq(src) && now.text !== '—') || coarse !== null;
+            const hint = k === 'freq' ? SRC_HINT[src] ?? src : k === 'fc' && trigSrc === ch + 1 && qual ? `${spec.hint} · ${qual}` : coarse ? `${spec.hint} · ${coarse}` : spec.hint;
             return (
               <tr key={id}>
                 <td className="py-0.5 pr-2 whitespace-nowrap" title={hint}>

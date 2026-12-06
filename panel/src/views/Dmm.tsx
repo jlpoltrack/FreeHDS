@@ -2,16 +2,16 @@ import { clsx } from 'clsx';
 import { Download, Pause, Play, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import uPlot from 'uplot';
-import { DMM_FUNCS, dmmBase, dmmLabel, dmmFormatter, dmmLimits, dmmScale, fwHas, hazard, HOLD_MODES, MODELS, scaleFor, type DmmFunc } from '../device';
+import { dmmBase, dmmLabel, dmmFormatter, dmmLimits, dmmScale, funcInfo, fwHas, hazard, HOLD_MODES, MODELS, scaleFor, type DmmFunc } from '../device';
 import { dmmRangeText, fmtCharge, fmtStable, type DmmFormat } from '../format';
 import { junctionWindow, TC_TYPES, type TcType } from '../thermocouple';
-import { heldIdx, histogram, stdDev, windowExtent, yFloor } from '../dsp';
+import { heldIdx, histogram, spanAtLeast, stdDev, windowExtent } from '../dsp';
 import * as io from '../io';
 import { axis, legendIn, legendValue, Plot } from '../Plot';
 import { decimate, REC_MAX, type Trace } from '../recording';
 import { useDev, type Cond, type SaveOff, type State } from '../store';
 import { colors } from '../theme';
-import { Btn, Panel, Seg, Stat, Toggle } from '../ui';
+import { Btn, Panel, Row, Seg, Stat, Toggle } from '../ui';
 
 // In the meter's key order: F1 V, F2 Ω → •)) → →| → ⊣⊢, F3 A, F4 mV → Type K (mA with the probe in
 // the mA jack). A pair is one button: clicking it again flips DC ⇄ AC.
@@ -37,60 +37,15 @@ const siLabel = (v: number, base: string) => {
 };
 
 export function Dmm() {
-  const dmm = useDev((s) => s.dmm);
-  const patch = useDev((s) => s.patch);
-  const ranges = useDev((s) => s.ranges);
-  const reading = useDev(io.liveReading);
-  const dstats = useDev((s) => s.dstats);
-  const f = DMM_FUNCS.find((x) => x.id === dmm.func)!; // the meter's function: its ranges are in its unit
-  const tc = useDev((s) => io.shownFunc(s).tc);
-  const func = tc ? 'TEMP' : dmm.func; // what the readout is in
-
+  const func = useDev((s) => (io.shownFunc(s).tc ? 'TEMP' : s.dmm.func)); // what the readout is in
+  const rangeMax = useDev((s) => s.ranges[s.dmm.range]);
   const fahrenheit = useDev((s) => s.fahrenheit);
-  const sc = dmmScale(func, ranges[dmm.range], fahrenheit);
+  const sc = dmmScale(func, rangeMax, fahrenheit);
   const recordedSc = useRecordedScale(sc);
-  const ac = dmm.func.endsWith('AC');
-
-  const format = useDev((s) => dmmFormatter(s.idn?.fw, func));
-  const shown = readoutText(reading, sc, format);
-  const live = reading !== null && !reading.blank && !reading.over;
-  const n = dstats.n;
-
   return (
     <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
       <div className="min-w-0 space-y-4">
-        <Panel
-          title={dmmLabel(func, tc)}
-          right={
-            <div className="flex gap-1.5 text-xs font-semibold">
-              {dmm.auto && ranges.length > 0 && <Badge tone="muted">AUTO</Badge>}
-              {dmm.rel && <Badge tone="accent">REL Δ</Badge>}
-              {dmm.hold && <Badge tone="amber">HOLD</Badge>}
-              <LogBadge />
-              {!dmm.hold && live && <Badge tone="success">LIVE</Badge>}
-            </div>
-          }
-        >
-          <div className="@container flex items-end justify-center gap-4 py-6">
-            <span
-              className={clsx(
-                'font-mono text-[length:clamp(3rem,14cqw,7rem)] leading-none font-bold tabular-nums',
-                reading?.over ? 'text-danger' : dmm.hold ? 'text-amber' : live ? 'text-accent' : 'text-muted',
-              )}
-              style={live ? { textShadow: `0 0 28px color-mix(in srgb, var(--color-${dmm.hold ? 'amber' : 'accent'}) var(--glow-text), transparent)` } : undefined}
-            >
-              {shown.text}
-            </span>
-            <span className="mb-2 font-mono text-3xl font-semibold text-muted">{shown.unit}</span>
-          </div>
-          <Warnings />
-          <div className="flex flex-wrap justify-around gap-x-4 gap-y-1 border-t border-border pt-3 text-xs">
-            <Meta label="Range" value={ranges.length ? `${dmm.auto ? 'Auto · ' : ''}${ranges[dmm.range] !== undefined ? siLabel(ranges[dmm.range], f.base) : '?'}` : '—'} />
-            <Meta label="Secondary" value={reading?.sec != null ? (ac ? siLabel(reading.sec, 'Hz') : tc ? `${(reading.sec * 1000).toFixed(3)} mV` : String(reading.sec)) : '—'} />
-            <Meta label="Resolution" value={`${(10 ** -sc.dp).toFixed(sc.dp)} ${sc.unit}`} />
-            <Meta label="Samples" value={n.toLocaleString('en')} />
-          </div>
-        </Panel>
+        <Readout sc={sc} />
 
         <SavedNotice />
 
@@ -104,22 +59,96 @@ export function Dmm() {
 
         <RangePanel />
 
-        <Panel title="Hold & Relative">
-          <div className="space-y-3">
-            <Seg size="xs" className="w-full" value={dmm.holdMode} options={HOLD_MODES.map((h) => ({ id: h, label: { MAN: 'Manual', DEL: 'Delay', STAB: 'Stable', AUTO: 'Auto' }[h] }))} onChange={(holdMode) => patch('dmm', { holdMode })} />
-            <div className="grid grid-cols-2 gap-2">
-              <Btn tone="amber" active={dmm.hold} onClick={() => patch('dmm', { hold: !dmm.hold })}>HOLD</Btn>
-              <Btn tone="neutral" active={dmm.rel} onClick={() => patch('dmm', { rel: !dmm.rel })}>REL Δ</Btn>
-            </div>
-            {dmm.holdMode !== 'MAN' && <p className="text-[11px] text-muted">Device arms and captures by itself ({dmm.holdMode === 'STAB' ? 'when the reading settles' : dmm.holdMode === 'DEL' ? 'after a delay' : 'on each new stable value'}).</p>}
-          </div>
-        </Panel>
+        <HoldPanel />
 
         <ThermocouplePanel />
 
         <LogPanel sc={sc} />
       </aside>
     </div>
+  );
+}
+
+// The live reading as the meter's screen shows it, its state badges and range, secondary and resolution.
+function Readout({ sc }: { sc: Scale }) {
+  const dmm = useDev((s) => s.dmm);
+  const ranges = useDev((s) => s.ranges);
+  const reading = useDev(io.liveReading);
+  const n = useDev((s) => s.dstats.n);
+  const tc = useDev((s) => io.shownFunc(s).tc);
+  const func = tc ? 'TEMP' : dmm.func;
+  const format = useDev((s) => dmmFormatter(s.idn?.fw, func));
+  const shown = readoutText(reading, sc, format);
+  const live = reading !== null && !reading.blank && !reading.over;
+  return (
+    <Panel title={dmmLabel(func, tc)} right={<ReadoutBadges live={live} />}>
+      <div className="@container flex items-end justify-center gap-4 py-6">
+        <span
+          className={clsx(
+            'font-mono text-[length:clamp(3rem,14cqw,7rem)] leading-none font-bold tabular-nums',
+            reading?.over ? 'text-danger' : dmm.hold ? 'text-amber' : live ? 'text-accent' : 'text-muted',
+          )}
+          style={live ? { textShadow: `0 0 28px color-mix(in srgb, var(--color-${dmm.hold ? 'amber' : 'accent'}) var(--glow-text), transparent)` } : undefined}
+        >
+          {shown.text}
+        </span>
+        <span className="mb-2 font-mono text-3xl font-semibold text-muted">{shown.unit}</span>
+      </div>
+      <Warnings />
+      <div className="flex flex-wrap justify-around gap-x-4 gap-y-1 border-t border-border pt-3 text-xs">
+        <Meta label="Range" value={rangeText(dmm, ranges)} />
+        <Meta label="Secondary" value={secondaryText(reading?.sec ?? null, dmm.func, tc)} />
+        <Meta label="Resolution" value={`${(10 ** -sc.dp).toFixed(sc.dp)} ${sc.unit}`} />
+        <Meta label="Samples" value={n.toLocaleString('en')} />
+      </div>
+    </Panel>
+  );
+}
+
+function ReadoutBadges({ live }: { live: boolean }) {
+  const dmm = useDev((s) => s.dmm);
+  const ranged = useDev((s) => s.ranges.length > 0);
+  return (
+    <div className="flex gap-1.5 text-xs font-semibold">
+      {dmm.auto && ranged && <Badge tone="muted">AUTO</Badge>}
+      {dmm.rel && <Badge tone="accent">REL Δ</Badge>}
+      {dmm.hold && <Badge tone="amber">HOLD</Badge>}
+      <LogBadge />
+      {!dmm.hold && live && <Badge tone="success">LIVE</Badge>}
+    </div>
+  );
+}
+
+// In the meter's function's unit: its ranges are.
+function rangeText(dmm: State['dmm'], ranges: number[]): string {
+  if (!ranges.length) return '—';
+  const r = ranges[dmm.range];
+  return `${dmm.auto ? 'Auto · ' : ''}${r !== undefined ? siLabel(r, funcInfo(dmm.func).base) : '?'}`;
+}
+
+// AC: the frequency; an app thermocouple type: the DC mV it was converted from.
+function secondaryText(sec: number | null, func: DmmFunc, tc: TcType | null): string {
+  if (sec === null) return '—';
+  if (func.endsWith('AC')) return siLabel(sec, 'Hz');
+  return tc ? `${(sec * 1000).toFixed(3)} mV` : String(sec);
+}
+
+const HOLD_LABEL = { MAN: 'Manual', DEL: 'Delay', STAB: 'Stable', AUTO: 'Auto' };
+
+function HoldPanel() {
+  const dmm = useDev((s) => s.dmm);
+  const patch = useDev((s) => s.patch);
+  return (
+    <Panel title="Hold & Relative">
+      <div className="space-y-3">
+        <Seg size="xs" className="w-full" value={dmm.holdMode} options={HOLD_MODES.map((h) => ({ id: h, label: HOLD_LABEL[h] }))} onChange={(holdMode) => patch('dmm', { holdMode })} />
+        <div className="grid grid-cols-2 gap-2">
+          <Btn tone="amber" active={dmm.hold} onClick={() => patch('dmm', { hold: !dmm.hold })}>HOLD</Btn>
+          <Btn tone="neutral" active={dmm.rel} onClick={() => patch('dmm', { rel: !dmm.rel })}>REL Δ</Btn>
+        </div>
+        {dmm.holdMode !== 'MAN' && <p className="text-[11px] text-muted">Device arms and captures by itself ({dmm.holdMode === 'STAB' ? 'when the reading settles' : dmm.holdMode === 'DEL' ? 'after a delay' : 'on each new stable value'}).</p>}
+      </div>
+    </Panel>
   );
 }
 
@@ -205,10 +234,12 @@ const PROBE_WARN_MS = 2000;
 // Hazardous voltage while it lasts; the probe reminder for 2 s after leaving A / mA (panel or meter keys).
 function Warnings() {
   const func = useDev((s) => s.dmm.func);
+  const showing = useRef(false); // the meter's 95 % hold needs the last outcome
   const danger = useDev((s) => {
     const r = io.liveReading(s);
-    return r && hazard(s.dmm.func, r.v, r.over, s.dmm.range === s.ranges.length - 1);
+    return r && hazard(s.dmm.func, r.v, r.over, s.dmm.range === s.ranges.length - 1, s.voltWarn, showing.current);
   });
+  showing.current = !!danger;
   const probes = useProbeWarning(func);
   if (!danger && !probes) return null;
   const banner = 'mb-3 flex items-center justify-center gap-2 rounded-md border px-3 py-1.5 text-sm font-semibold';
@@ -436,7 +467,8 @@ function useManualY() {
   return [y?.key === key ? y : null, (r: { lo: number; hi: number } | null) => useDev.getState().set({ trendY: r && { key, ...r } })] as const;
 }
 
-const yAuto = (mn: number, mx: number, lsd: number) => uPlot.rangeNum(...yFloor(mn, mx, lsd), 0.1, true) as [number, number];
+// Never narrower than ±20 counts.
+const yAuto = (mn: number, mx: number, lsd: number) => uPlot.rangeNum(...spanAtLeast(mn, mx, 40 * lsd), 0.1, true) as [number, number];
 
 // Line: time axis, x window set by Plot's `x`; Histogram: ordinal x over the bin values.
 function trendOpts(kind: 'line' | 'hist', sc: Scale, manual: { lo: number; hi: number } | null, hdp: number): Omit<uPlot.Options, 'width' | 'height'> {
@@ -527,12 +559,12 @@ function FunctionPanel() {
       <div className="grid grid-cols-3 gap-1.5">
         {GROUPS.filter((g) => !(hds && g[0] === 'TEMP')).map((g) => {
           const active = g.includes(func);
-          const cur = DMM_FUNCS.find((x) => x.id === (active ? func : g[0]))!;
+          const cur = funcInfo(active ? func : g[0]);
           const next = active && g.length > 1 ? g[1 - g.indexOf(func)] : g[0];
           return (
             <button
               key={g[0]}
-              title={g.length > 1 ? `${cur.label} · click again for ${DMM_FUNCS.find((x) => x.id === g[1 - g.indexOf(cur.id)])!.label}` : cur.label}
+              title={g.length > 1 ? `${cur.label} · click again for ${funcInfo(g[1 - g.indexOf(cur.id)]).label}` : cur.label}
               onClick={() => io.setDmmFunc(next)}
               className={clsx(
                 'flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-md border font-mono text-sm font-semibold transition-colors',
@@ -560,7 +592,7 @@ function RangePanel() {
   const dmm = useDev((s) => s.dmm);
   const ranges = useDev((s) => s.ranges);
   const patch = useDev((s) => s.patch);
-  const base = DMM_FUNCS.find((x) => x.id === dmm.func)!.base;
+  const base = funcInfo(dmm.func).base;
   if (!ranges.length) return null; // RANG:LIST? is empty for continuity, diode and Type K: nothing to choose
   return (
     <Panel title="Range">
@@ -617,7 +649,7 @@ function LogPanel({ sc }: { sc: Scale }) {
   return (
     <Panel title="Logging">
       <div className="space-y-2">
-        <Row2 label="Logged rows" value={logged.toLocaleString('en')} />
+        <Row label="Logged rows"><span className="font-mono">{logged.toLocaleString('en')}</span></Row>
         <SaveStatus />
         <TriggerRows sc={sc} />
         <StartButton blocked={blocked || null} />
@@ -687,7 +719,7 @@ const NOT_SAVED: Record<SaveOff, string> = { unavailable: 'storage unavailable',
 // Whether the recording would survive a reload.
 function SaveStatus() {
   const st = useDev((s) => s.saveState);
-  if (st.kind !== 'off') return <Row2 label="Saved" value={st.kind === 'saved' ? CLOCK(new Date(st.at)) : '—'} />;
+  if (st.kind !== 'off') return <Row label="Saved"><span className="font-mono">{st.kind === 'saved' ? CLOCK(new Date(st.at)) : '—'}</span></Row>;
   return <p className="text-[11px] text-amber">Not saved: {NOT_SAVED[st.why]}. A reload loses this recording.</p>;
 }
 
@@ -728,8 +760,4 @@ function Badge({ tone, pulse, children }: { tone: 'muted' | 'accent' | 'amber' |
 
 function Meta({ label, value }: { label: string; value: string }) {
   return <span><span className="text-muted">{label}: </span><span className="font-medium">{value}</span></span>;
-}
-
-function Row2({ label, value }: { label: string; value: string }) {
-  return <div className="flex justify-between text-xs"><span className="text-muted">{label}</span><span className="font-mono">{value}</span></div>;
 }

@@ -7,7 +7,7 @@
 #define PREV_X 4
 #define PREV_Y 22
 #define PREV_W (GFX_W - 8)
-#define PREV_H 73
+#define PREV_H 71                         // 2 rows less since the cards grew to 32 (2026-12-05)
 #define PLOT_X (PREV_X + 42)              // left of it: the volt labels ("-500mV")
 #define PLOT_W (PREV_X + PREV_W - 6 - PLOT_X)
 #define PLOT_Y (PREV_Y + 16)              // a text row above and below the plot: the wave never runs through text
@@ -100,31 +100,20 @@ static char *freq_exact(char *out, int32_t hz, unsigned mhz) {
     return out;
 }
 
-static int bar_y(const gfx_font_t *f) { return (UI_STATUS_H - 1 - f->height) / 2 + 1; }
-
 static void status_bar(const ui_gen_view_t *v) {
     gfx_fill(0, 0, GFX_W, UI_STATUS_H - 1, UI_BG);
     gfx_hline(0, UI_STATUS_H - 1, GFX_W, UI_FRAME);
-    int x = ui_tag(2, 2, 14, "GEN", &font_medium, UI_ACCENT, UI_BLACK) + 4;
-    x = ui_tag(x, 2, 14, v->on ? "ON" : "OFF", &font_medium, v->on ? UI_GREEN : UI_FRAME,
+    int x = ui_tag(2, 1, 17, "GEN", &font_small, UI_ACCENT, UI_BLACK) + 4;
+    x = ui_tag(x, 1, 17, v->on ? "ON" : "OFF", &font_small, v->on ? UI_GREEN : UI_FRAME,
                v->on ? UI_BLACK : UI_TEXT) + 6;
     char f[24];
-    x = gfx_text(x, bar_y(&font_medium), ui_gen_shape_label(v), &font_medium, UI_TEXT) + 6;
-    x = gfx_text(x, bar_y(&font_medium), freq_exact(f, v->freq_hz, v->freq_mhz), &font_medium, UI_TEXT) + 6;
-    if (v->load50) gfx_text(x, bar_y(&font_medium), "50" UI_OHM, &font_medium, UI_ACCENT);  // the figures are at 50 ohm
+    x = gfx_text(x, ui_readout_y(0), ui_gen_shape_label(v), &font_small, UI_TEXT) + 6;
+    x = gfx_text(x, ui_readout_y(0), freq_exact(f, v->freq_hz, v->freq_mhz), &font_small, UI_TEXT) + 6;
+    if (v->load50) gfx_text(x, ui_readout_y(0), "50" UI_OHM, &font_small, UI_ACCENT);  // the figures are at 50 ohm
 
     int r = GFX_W - 2 - 17;
     ui_battery(r, 5, v->battery, v->battery_low, v->battery_charging);
-    r -= 4;
-    if (v->usb) {
-        r -= gfx_text_width("USB", &font_small);
-        gfx_text(r, bar_y(&font_small), "USB", &font_small, UI_TEXT);
-        r -= 6;
-    }
-    if (v->ble) {
-        r -= gfx_text_width("BLE", &font_small);
-        gfx_text(r, bar_y(&font_small), "BLE", &font_small, UI_CH2);
-    }
+    ui_link_marks(r - 5, v->usb, v->ble);
 }
 
 static void preview(const ui_gen_view_t *v) {
@@ -219,13 +208,10 @@ static void row(const ui_gen_view_t *v, uint8_t id, int y, bool sel) {
         gfx_fill(x, y, 2, ROW_H, UI_ACCENT);
     }
     bool live = row_live(v, id);
-    gfx_text_box(x + 6, y, 120, ROW_H, row_name(id), &font_medium, live ? UI_TEXT : UI_MUTED, GFX_LEFT);
+    gfx_text_box(x + 6, y, 120, ROW_H, row_name(id), &font_medium, live ? UI_TEXT : UI_MUTED, GFX_LEFT);  // as menu.c
     int vx = x + w - 6;
     if (id == UI_GEN_ROW_OUTPUT) {
-        int tw = gfx_text_width("OFF", &font_small) + 6;
-        gfx_round_fill(vx - tw, y + 2, tw, ROW_H - 4, v->on ? UI_GREEN : UI_FRAME);
-        gfx_text_box(vx - tw, y + 2, tw, ROW_H - 4, v->on ? "ON" : "OFF", &font_small, v->on ? UI_BLACK : UI_MUTED,
-                     GFX_CENTRE);
+        gfx_text_box(vx - 60, y, 60, ROW_H, v->on ? "ON" : "OFF", &font_medium, v->on ? UI_GREEN : UI_MUTED, GFX_RIGHT);
         return;
     }
     if (sel && v->editing) {
@@ -235,11 +221,12 @@ static void row(const ui_gen_view_t *v, uint8_t id, int y, bool sel) {
     char buf[24];
     const char *s = row_value(v, id, buf);
     uint8_t vc = !live ? UI_MUTED : sel ? UI_ACCENT : UI_TEXT;
+    int ty = gfx_text_top(y, ROW_H, &font_medium);  // values in font_medium, as the names
     if (sel && (id == UI_GEN_ROW_SHAPE || id == UI_GEN_ROW_LOAD || id == UI_GEN_ROW_WAVE)) {  // a choice: Left and Right
-        int r = gfx_text(vx - gfx_char_width('>', &font_medium), y + 2, ">", &font_medium, UI_MUTED);
+        int r = gfx_text(vx - gfx_char_width('>', &font_medium), ty, ">", &font_medium, UI_MUTED);
         int l = r - gfx_char_width('>', &font_medium) - 3 - gfx_text_width(s, &font_medium);
-        gfx_text(l, y + 2, s, &font_medium, vc);
-        gfx_text(l - 3 - gfx_char_width('<', &font_medium), y + 2, "<", &font_medium, UI_MUTED);
+        gfx_text(l, ty, s, &font_medium, vc);
+        gfx_text(l - 3 - gfx_char_width('<', &font_medium), ty, "<", &font_medium, UI_MUTED);
         return;
     }
     gfx_text_box(vx - 140, y, 140, ROW_H, s, &font_medium, vc, GFX_RIGHT);
@@ -264,9 +251,11 @@ void ui_gen_draw(const ui_gen_view_t *v) {
     if (v->editing) {
         ui_numedit_keys(&v->edit, k);
     } else {
-        k[0] = (ui_key_t){"Shape", ui_gen_shape_label(v), 0, true};
-        k[1] = (ui_key_t){"Freq", ui_fmt_si_short(f, view_hz(v), "Hz"), 0, true};
-        k[2] = (ui_key_t){"Ampl", ui_fmt_si_short(a, (float)v->amp_mv / 1000.0f, "Vpp"), 0, !v->levels_fixed};
+        k[0] = (ui_key_t){"Wave", ui_gen_shape_label(v), 0, true};  // OpenOSC's titles
+        freq_exact(f, v->freq_hz, v->freq_mhz);  // as the row and top bar, rounded only when too long for the card
+        if (gfx_text_width(f, &font_small) > UI_KEY_W - 6) ui_fmt_si_short(f, view_hz(v), "Hz");
+        k[1] = (ui_key_t){"Frequency", f, 0, true};
+        k[2] = (ui_key_t){"Amplitude", ui_fmt_si_short(a, (float)v->amp_mv / 1000.0f, "Vpp"), 0, !v->levels_fixed};
         k[3] = (ui_key_t){"Output", v->on ? "ON" : "OFF", v->on ? UI_GREEN : 0, true};
     }
     ui_softkeys(k, UI_KEYS_Y, UI_KEYS_H, -1);

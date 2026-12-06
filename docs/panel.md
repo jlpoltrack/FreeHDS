@@ -5,7 +5,9 @@ and the generator, over USB with no driver and no app (Chrome, Edge, or Firefox 
 scope's bridge (Chrome or Edge: meter, generator and a preview of the scope's screen; [Bluetooth](#bluetooth-built-2026-12-03)). It is Fyfar's
 [OpenOSC Panel](https://github.com/Fyfar/openosc-panel) (MIT, its `LICENSE` kept in `panel/`), imported unchanged at
 05c0214 (v0.31.0) in v0.13 and changed for FreeHDS since. The import's own commit `9c8d81c` is kept by the tag
-`pre-squash-20261204` (v0.13 is one commit since then), so `git diff 9c8d81c -- panel` shows everything of ours. It still drives OpenOSC's ZOYI ZT703S and ZT706S as upstream does.
+`pre-squash-20261204` (v0.13 is one commit since then), so `git diff 9c8d81c -- panel` shows everything of ours. Upstream's
+later commits are reviewed daily by the yoga server's `upstream-pr` job (`panel`, since 2026-12-05), as PRs with a review in
+`docs/upstream/<date>-panel.md`; what to take: [upstream/porting.md](upstream/porting.md). It still drives OpenOSC's ZOYI ZT703S and ZT706S as upstream does.
 
 ## Use
 
@@ -16,7 +18,7 @@ scope's bridge (Chrome or Edge: meter, generator and a preview of the scope's sc
 
 Hosted privately (owner, 2026-12-03): https://panel.example/ on the home server, tailnet only (`tailscale serve`;
 Notes-YogaServer `docs/bring-up.md`). The server rebuilds it from `main` within the hour after `panel/` changes (Notes-YogaServer
-`tools/openhds-panel/`); sooner by hand: `npm run build` and `rsync -a --delete dist/ yoga:openhds-panel/`. No
+`tools/freehds-panel/`); sooner by hand: `npm run build` and `rsync -a --delete dist/ yoga:freehds-panel/`. No
 GitHub Pages: those would be public.
 
 Connect over USB and pick **FreeHDS HDS25S**, or choose Bluetooth and pick **HDS25S** (one Bluetooth client at a time:
@@ -29,7 +31,12 @@ same time over the vendor interface (`hds25s.py`) or BLE, all through one parser
 - Features from `SYST:CAP?`, not from the version number (`src/device.ts` `openHdsCaps`): FreeHDS numbers its
   versions its own way, so any copy of the panel works with any firmware. `DATA=WAVE;...;MEAS` gives the desktop reads
   (`WAV:FRAM?`, `WAV:POIN:MODE PEAK`, `WAV:MEAS? SCR`). No files (`MMEM`), no qualified triggers, nothing of OpenOSC's
-  0.22 level. A firmware feature the panel should use gets a `SYST:CAP?` token first.
+  0.22 level. A firmware feature the panel should use gets a `SYST:CAP?` token first. Of upstream's 0.23 level,
+  `VWARN` turns on the meter warning's settings (`FW.vwarn`: the hazard banner follows `SYST:DMM:CONT? WARNING|WARNDC|WARNAC`,
+  read in V DC and V AC) and `RSSI` the signal level over Bluetooth (`FW.rssi`: `SYST:WIRE:RSSI?` every 5 s with the
+  `*IDN?` watch, the level in the status bar, an amber warning at -81 dBm or a poll over 1 s, "move the scope closer";
+  the level comes from the bridge, [bridge-ota.md](bridge-ota.md)); upstream's `v023` gate is split into `vwarn` and
+  `rssi` for this.
 - One session for scope, meter and generator: `SYST:MODE` changes only the screen (upstream's parallel mode).
 - The board's tables are swapped in at connect (`useBoard`): 29 timebases 5 ns-10 s, V/div 10 mV-10 V at 1x, probes
   1/10/100/1000, one 8000-point record; generator sine 25 MHz, square and pulse 10 MHz, ramp 1 MHz, 0.01-5 Vpp, duty on

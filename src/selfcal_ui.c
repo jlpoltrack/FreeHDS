@@ -32,16 +32,9 @@ static void sc_put(size_t *n, const char *s) {
     for (; *s && *n + 1 < sizeof sc_text; s++) sc_text[(*n)++] = *s;
 }
 
-static void sc_cell(size_t *n, const char *s, size_t width, bool left) {
-    size_t len = 0;
-    while (s[len]) len++;
-    if (!left) {
-        for (size_t i = len; i < width; i++) sc_put(n, " ");
-    }
+static void sc_cell(size_t *n, const char *s, bool first) {  // ui_msgbox's table: tab-separated cells
+    if (!first) sc_put(n, "\t");
     sc_put(n, s);
-    if (left) {
-        for (size_t i = len; i < width; i++) sc_put(n, " ");
-    }
 }
 
 // Per range: the offset each channel's zero trim removes (mV at the BNC, from the trim and the DAC's size), the 5A trim
@@ -51,27 +44,27 @@ void selfcal_ui_results(void) {
     const struct selfcal_report *rp = selfcal_report();
     size_t n = 0;
     sc_text[0] = 0;
-    sc_cell(&n, "Range", 6, true);
-    sc_cell(&n, "CH1mV", 7, false);
-    sc_cell(&n, "CH2mV", 7, false);
-    sc_cell(&n, "5A", 5, false);
-    sc_cell(&n, "dB", 6, false);
+    sc_cell(&n, "Range", true);
+    sc_cell(&n, "CH1mV", false);
+    sc_cell(&n, "CH2mV", false);
+    sc_cell(&n, "5A", false);
+    sc_cell(&n, "dB", false);
     for (int r = 0; r < ILV_RANGES; r++) {
         char cell[14];
         sc_put(&n, "\n");
-        sc_cell(&n, scope_range_name(r), 6, true);
+        sc_cell(&n, scope_range_name(r), true);
         for (int ch = 1; ch <= 2; ch++) {
             float dpc = scope_dac_per_count(ch, r);
             long uv = dpc > 0 ? selfcal_offset_uv(t->r[r].zero[ch - 1], dpc, scope_range_mv(r)) : 0;
-            sc_cell(&n, ui_fmt_fixed(cell, (int32_t)(uv / 100), 1), 7, false);
+            sc_cell(&n, ui_fmt_fixed(cell, (int32_t)(uv / 100), 1), false);
         }
         char *o = ui_fmt_fixed(cell, t->r[r].d5a, 0);
         while (*o) o++;
         if (rp->r[r].flags & SCR_COPIED) *o++ = 'c';
         if (rp->r[r].flags & SCR_LIMIT) *o++ = '*';
         *o = 0;
-        sc_cell(&n, cell, 5, false);
-        sc_cell(&n, rp->r[r].flags & SCR_IMAGE ? ui_fmt_fixed(cell, rp->r[r].db_after, 1) : "--", 6, false);
+        sc_cell(&n, cell, false);
+        sc_cell(&n, rp->r[r].flags & SCR_IMAGE ? ui_fmt_fixed(cell, rp->r[r].db_after, 1) : "--", false);
     }
     sc_show("Trim results", sc_text, SCU_TEXT, 0);
 }

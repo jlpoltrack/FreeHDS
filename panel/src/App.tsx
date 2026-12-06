@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FW, fwHas, LINK_LABEL, reconnectMs, SHAPES, SWITCH_MS, type LinkKind, type Mode } from './device';
+import { FW, fwHas, LINK_LABEL, reconnectMs, SHAPES, signalQuality, signalText, signalWarning, SWITCH_MS, type LinkKind, type Mode } from './device';
 import { fmtHz } from './format';
 import * as io from './io';
 import { THEMES, unsavedData, useDev } from './store';
@@ -47,6 +47,7 @@ export function App() {
         </main>
         {consoleOpen && <Console />}
       </div>
+      <SignalWarning />
       <StatusBar />
       {shot && <ScreenshotDialog />}
       {lease === 'files' && <FilesDialog />}
@@ -200,21 +201,46 @@ function SwitchingOverlay({ reconnecting }: { reconnecting: boolean }) {
   );
 }
 
+// The meter's own grading (Wireless Module menu), in the status bar's tones.
+const SIGNAL_TONE = { Good: 'text-success', Fair: 'text-muted', Weak: 'text-amber' } satisfies Record<ReturnType<typeof signalQuality>, string>;
+
 function StatusBar() {
   const stats = useDev((s) => s.stats);
   const idn = useDev((s) => s.idn);
   const model = useDev((s) => s.model);
   const via = useDev((s) => s.via);
+  const dbm = useDev((s) => s.signal.dbm);
+  const at = model === 'HDS25S' ? 'the scope\'s Bluetooth bridge' : 'the Wireless Module';
   return (
     <footer className="flex items-center justify-between border-t border-border bg-panel px-4 py-1 font-mono text-[11px] text-muted">
       <span>{stats || LINK_LABEL[via]}</span>
       <span className="flex items-center gap-3">
+        {via !== 'usb' && dbm !== null && <span className={SIGNAL_TONE[signalQuality(dbm)]} title={`${LINK_LABEL[via]} signal at ${at}`}>{LINK_LABEL[via]} {signalText(dbm)}</span>}
         <span className="max-sm:hidden">{idn ? `${model} ${idn.serial.slice(-8)}` : ''} · panel v{version.trim()}</span>
         <a href="https://github.com/Fyfar/openosc-panel#support" target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 hover:text-fg">
           <Heart size={11} /> Support
         </a>
       </span>
     </footer>
+  );
+}
+
+// While the wireless link is at a risky level or stalls (device.ts nextSignal); hidden until its next episode.
+function SignalWarning() {
+  const signal = useDev((s) => s.signal);
+  const via = useDev((s) => s.via);
+  const model = useDev((s) => s.model);
+  const text = signalWarning(signal, via, model === 'HDS25S' ? 'scope' : 'meter');
+  if (!text) return null;
+  return (
+    <div role="status" className="flex items-center gap-2 border-t border-amber/50 bg-panel px-4 py-1 text-xs text-amber">
+      <TriangleAlert size={13} className="shrink-0" />
+      <span className="flex-1">{text}</span>
+      <button type="button" aria-label="Hide this warning" title="Hide until the link recovers and degrades again" className="shrink-0 text-muted hover:text-fg"
+        onClick={() => useDev.getState().set({ signal: { ...signal, hidden: true } })}>
+        <X size={13} />
+      </button>
+    </div>
   );
 }
 

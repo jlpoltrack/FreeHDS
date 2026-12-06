@@ -12,8 +12,7 @@ void meter_ui_enter(struct meter_trend *storage, uint32_t now);
 bool meter_ui_poll(uint32_t now);   // call often: trend points, redraws only on change at most 30 Hz; true: sent
 void meter_ui_key(int key, uint32_t now);
 void meter_ui_repeat(int key);  // a held key's repeats: the Settings menu only
-void meter_ui_hold(int key, uint32_t now);  // a key held 1 s: F1/F2 into current (DC/AC A) or out, Trig relative
-void meter_ui_release(int key, unsigned holds, uint32_t now);  // F1/F2 act at their release when not held
+void meter_ui_hold(int key, uint32_t now);  // a key held 1 s: Trig toggles relative
 void meter_ui_log(void);
 void meter_ui_redraw(void);          // full redraw on the next poll (after an overlay)
 void meter_ui_toast(const char *text, uint32_t now);
@@ -27,6 +26,8 @@ unsigned meter_ui_hv_colour(void);
 void meter_ui_set_hv_on(bool on);
 bool meter_ui_set_hv_volts(bool ac, unsigned v);  // false outside METER_HV_MIN..MAX
 bool meter_ui_set_hv_colour(unsigned c);           // false past METER_HV_COLOURS
+unsigned meter_ui_dbm_ref(void);                   // the dBm readout's reference: 0 off, 1 50 ohm, 2 600 ohm
+bool meter_ui_set_dbm_ref(unsigned r);             // false past METER_DBM_REFS
 uint8_t meter_ui_trend_span(void);
 void meter_ui_set_trend_span(uint8_t span);
 bool meter_ui_trend_shown(void);  // Settings > Meter > Trend graph (Down shows it, Up hides it)

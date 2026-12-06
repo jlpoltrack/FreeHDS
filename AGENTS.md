@@ -34,7 +34,8 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   erasing under it hung the algorithm and powered the scope off (2026-11-29). Never erase the loader slots or stage 0 by
   hand. Never build or publish an Owon `.upp`: Owon's bootloader erases stock first, so no backup is possible.
 - **The first install needs a probe; every later one goes over USB or BLE** (owner): plan updates and recovery without SWD,
-  which is kept for the first install, backups, a layout change and deep debugging.
+  which is kept for the first install, backups, a layout change and deep debugging. Use USB when the scope is plugged in
+  (`tools/oscupdate.py --status` without `--ble` finds it), BLE otherwise (owner, 2026-12-05).
 - **Stage 0 is written only over SWD; loader slots only by the main image (`loader_update.c`) or SWD.** Stage 0 can't be fixed
   without a probe, so it stays tiny (no USB, no flash writes, a version tag at `+0x7F0`) and changes only with a layout
   change. Its slot judgement is `slots.c`, shared with the writer: change it only with `test_slots`. Bump `LOADER_VERSION`
@@ -106,9 +107,11 @@ Commands, UI and code:
 
 - **OpenOSC's command set is the only SCPI dialect** (owner): its names and reply forms, never two commands for one thing,
   our own names only where OpenOSC has none (`docs/scpi.md`). Check zoyi_gui's parser before changing a reply.
-- **Upstream reviews go through the `upstream-review` skill** (yoga's daily OpenOSC reports): it reads only the reports
-  after `docs/openosc-compare.md`'s "Reports taken in through" date and moves it (owner, 2026-12-04). The repo, not the
-  page, records what was taken in, so no session rereads every report.
+- **Upstream reviews arrive as PRs** from yoga's daily `upstream-pr` job (OpenOSC and its panel), each adding its review
+  to `docs/upstream/`: merging takes it in, closing drops it; nothing else to update (owner, 2026-12-06). Reason: the
+  job keeps its own position, and PRs sharing no file merge in any order. **What to port, ask about or drop, and the
+  owner's settled differences from OpenOSC, are in `docs/upstream/porting.md`**: read it before judging any upstream
+  commit, and add each owner answer to its Decided table (owner, 2026-12-05).
 - **Every setting has an SCPI command** (owner, 2026-12-01): a new menu row gets one (`menu_scpi.c` for menu-only ones); keys
   over `:SYSTem:KEY` only as a stopgap.
 - **`src/ui/` stays hardware-free**; menus change settings only through `ui_menu_ops_t` callbacks. Pixel value 0 is the
@@ -119,6 +122,9 @@ Commands, UI and code:
   is fetched into `third_party/`, never committed.
 - **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests); run
   `tools/release_check.sh` before every commit.
+- **One ARM compiler: Arm GNU Toolchain 15.3.Rel2** for releases, CI (`ci.yml` pins it) and the yoga upstream job;
+  `CMakeLists.txt` refuses another (owner, 2026-12-05). Change all three together. Reason: Ubuntu's 14.2 built a 1.5 %
+  larger image, so the job's sizes didn't match the releases.
 - **Versions and tags only at a release** (owner, 2026-12-01): changes collect under "Unreleased" in `CHANGELOG.md`. A
   release starts with a Fable review from the last one's commit, its fixes committed and logged in `docs/reviews.md` (owner,
   2026-12-04); then it bumps `VERSION` (`main.c`), tags `v<version>` and makes a GitHub release with `app.bin`, `install.bin`
@@ -141,14 +147,21 @@ Commands, UI and code:
 
 BLE bridge (`bridge/`, ESP-IDF on the ESP32-C3 inside the scope; `docs/bridge-ota.md`):
 
-- **The bridge stays transparent**: it forwards bytes both ways and adds only XON/XOFF; command checks belong in the
-  scope or the host tools. One exception (owner, 2026-12-03): its clock sync, `:SYST:CLOC:SYNC?` sent only with no BLE host
-  connected and its reply kept from the FIFO (`bridge/main/clocksync.h`, `docs/bridge-ota.md` "Clock"). It forwards scope output only as a reply: it light-sleeps between BLE events with no UART wake,
+- **The bridge forwards bytes both ways and adds XON/XOFF; it is not strictly transparent** (owner, 2026-12-06: we own
+  both ends, so it may take part where only it knows the answer). It still never answers a command itself, so the scope
+  answers every line in turn; command checks belong in the scope or the host tools. Its parts, each in a header with a
+  host test: the clock sync, `:SYST:CLOC:SYNC?` sent only with no BLE host connected and its reply kept from the FIFO
+  (owner, 2026-12-03; `bridge/main/clocksync.h`, `docs/bridge-ota.md` "Clock"), and the BLE level appended to a host's
+  `SYST:WIRE:RSSI?` line (`bridge/main/rssitag.h`, "Signal level"). It forwards scope output only as a reply: it light-sleeps between BLE events with no UART wake,
   a write keeps it awake 2 s, cut to 30 ms after the last reply byte (250 ms if mid-line), so unsolicited bytes are lost.
 - **XON/XOFF from its FIFO's level, never a dropped byte** (`bridge/main/flow.h`, `fifo.h`, `main.c` `flow_check`): XOFF at
   `high`, repeated every 250 ms while holding (the scope ends a pause 1 s after the last XOFF), XON at `low` and twice more;
   flow bytes only after the FIFO first passed `high`. `tests/test_flow_link.c` runs our side against these headers. The FIFO
   is allocated after BLE starts (up to 16 KB), and `uart_task` never blocks on the radio (`notify_task` does).
+- **Power: advertise fast, then 152.5 ms; no LED** (owner, 2026-12-05): 20 ms for 30 s after boot or a disconnect.
+  Slower than 152.5 ms stretched macOS connects (Tools-Bench `hds25s/docs/power-plan.md`). GPIO8's LED stays
+  unconfigured: the C3 sits in a closed case. The 7.5-15 ms connection interval stays until the PPK2 shows what a
+  slower one or peripheral latency would save.
 - **One link request at a time after connecting** (251-byte packets, 2M PHY, 7.5-15 ms interval; `main.c` `link_request`):
   the link layer runs one procedure at a time, and none may be waited for or break the link.
 - **Scope off means the UART line low for 1 ms, not one low sample**: a full-rate reply is low about half the time, and

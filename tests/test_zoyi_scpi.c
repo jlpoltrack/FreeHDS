@@ -16,6 +16,7 @@
 #include "usb.h"
 #include "wav_calc.h"
 #include "zoyi_scpi.h"
+#include "rssitag.h"  // the BLE bridge's (bridge/main)
 
 static int fails;
 #define CHECK(c)                                                \
@@ -197,6 +198,40 @@ static const char *q(const char *line) {
 }
 
 static int err(void) { return scpi_error_pop(); }
+
+// Host bytes through the bridge's RSSI tag (as nus_access forwards them) into OUT, as the scope receives them
+static size_t via_bridge(struct rssitag *t, const char *in, int dbm, char *out) {
+    size_t n = 0;
+    for (const char *c = in; *c; c++) {
+        if (rssitag_byte(t, (uint8_t)*c)) n += (size_t)rssitag_text(out + n, dbm);
+        out[n++] = *c;
+    }
+    out[n] = 0;
+    return n;
+}
+
+// SYST:WIRE:RSSI?: OpenOSC's reply, the BLE level from the bridge's tag; only the query alone on its line is tagged
+static void test_rssi(void) {
+    CHECK(!strcmp(q("SYST:WIRE:RSSI?"), "NAN,NAN,0") && err() == 0);  // USB: no level
+    CHECK(!strcmp(q("SYST:WIRE:RSSI? -67"), "NAN,-67,0"));
+    CHECK(!strcmp(q("SYST:WIRE:RSSI? 127"), "NAN,NAN,0") && !strcmp(q("SYST:WIRE:RSSI? x"), "NAN,NAN,0"));
+    struct rssitag t = {0};
+    char line[96];
+    via_bridge(&t, "*IDN?\nsyst:wire:rssi?\r\n:SYSTem:WIRE:RSSI? \nSYST:WIRE:RSSI?;*IDN?\n", -71, line);
+    CHECK(!strcmp(line, "*IDN?\nsyst:wire:rssi? -71\r\n:SYSTem:WIRE:RSSI?  -71\nSYST:WIRE:RSSI?;*IDN?\n"));
+    t = (struct rssitag){0};
+    via_bridge(&t, "SYST:WIRE:RS", -50, line);  // split across BLE writes
+    size_t n = strlen(line);
+    via_bridge(&t, "SI?\n", -50, line + n);
+    CHECK(!strcmp(line, "SYST:WIRE:RSSI? -50\n"));
+    line[strlen(line) - 1] = 0;
+    CHECK(!strcmp(q(line), "NAN,-50,0"));
+    t = (struct rssitag){0};
+    via_bridge(&t, "SYST:WIRE:RSSI?\n", 127, line);  // HCI's "unavailable": nothing appended
+    CHECK(!strcmp(line, "SYST:WIRE:RSSI?\n"));
+    via_bridge(&t, "MMEM:DATA? \"SCREENSHOTS/SHOT0001.PNG\";SYST:WIRE:RSSI?\n", -60, line);  // long lines pass as they are
+    CHECK(!strcmp(line, "MMEM:DATA? \"SCREENSHOTS/SHOT0001.PNG\";SYST:WIRE:RSSI?\n"));
+}
 static void clear_errors(void) {
     while (scpi_error_pop()) {
     }
@@ -265,7 +300,8 @@ int main(void) {
     }
 
     // system
-    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.15.0,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK,CAL=ZERO") == 0);
+    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.15.0,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI,CAL=ZERO") == 0);
+    test_rssi();
     CHECK(strcmp(q("SYST:MODE?"), "SCOP") == 0);
     q("SYST:MODE DMM");
     CHECK(mode == MODE_METER && strcmp(q("SYST:MODE?"), "DMM") == 0);

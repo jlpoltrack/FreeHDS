@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "gen.h"
+#include "genwave.h"
 #include "keys.h"
 #include "timebase.h"
 #include "ui/fonts.h"
@@ -158,19 +160,19 @@ static void test_clipping(void) {
 }
 
 static void test_text_width(void) {
-    CHECK(gfx_text_width("", &font_small) == 0);
-    CHECK(gfx_text_width("A", &font_small) == 6);
-    CHECK(gfx_text_width("Hello", &font_small) == 30);
-    CHECK(gfx_text_width("Hello", &font_medium) == 35);
-    CHECK(gfx_text_width(UI_MICRO "s", &font_small) == 12);
-    CHECK(gfx_text_width("\x7F", &font_small) == 6);  // unknown: a space's width
+    CHECK(gfx_text_width("", &font_fixed_small) == 0);
+    CHECK(gfx_text_width("A", &font_fixed_small) == 6);
+    CHECK(gfx_text_width("Hello", &font_fixed_small) == 30);
+    CHECK(gfx_text_width("Hello", &font_fixed_medium) == 35);
+    CHECK(gfx_text_width(UI_MICRO "s", &font_fixed_small) == 12);
+    CHECK(gfx_text_width("\x7F", &font_fixed_small) == 6);  // unknown: a space's width
     // Proportional large font: digits 36 + 5 spacing, '.' 8 + 5, '-' 30, no spacing after the last glyph
     CHECK(gfx_text_width("8", &font_large) == 36);
     CHECK(gfx_text_width("88", &font_large) == 77);
     CHECK(gfx_text_width("1.5", &font_large) == 36 + 5 + 8 + 5 + 36);
     CHECK(gfx_text_width("-", &font_large) == 30);
-    CHECK(gfx_text_scaled(0, 0, "ab", &font_small, 1, 2) == 24);
-    int end = gfx_text(10, 10, "Hello", &font_small, 1);
+    CHECK(gfx_text_scaled(0, 0, "ab", &font_fixed_small, 1, 2) == 24);
+    int end = gfx_text(10, 10, "Hello", &font_fixed_small, 1);
     CHECK(end == 40);
     gfx_clear(0);
     gfx_text(0, 0, "1", &font_large, 7);
@@ -414,19 +416,19 @@ static void test_meter_screen(void) {
         }
     }
     CHECK(in > 20 && out == 0);
-    CHECK(gfx_get(21 + 145 - 2 * 145 / 7, 101) == UI_ACCENT);  // OL point 5 of 8 at the top; plot x 21-166
+    CHECK(gfx_get(21 + 139 - 2 * 139 / 7, 101) == UI_ACCENT);  // OL point 5 of 8 at the top; plot x 21-160 (labels 54 px)
     // A column with a low and a high value is a bar between them; with equal values it is a point
     static float lo[3] = {2, 1, 2}, hi[3] = {2, 3, 2};
-    v.trend = (ui_trend_t){lo, hi, 3, 0, 3, 3, 0.1f, "V", "10 s", UI_CH2};
+    v.trend = (ui_trend_t){lo, hi, 3, 0, 3, 3, 0.1f, "V", "10s", UI_CH2};
     gfx_clear(UI_BG);
     ui_trend(20, 100, 200, 50, &v.trend);
     int bar = 0, point = 0;
     for (int y = 100; y < 150; y++) {
-        bar += gfx_get(94, y) == UI_CH2;   // the middle column of three
+        bar += gfx_get(91, y) == UI_CH2;   // the middle column of three
         point += gfx_get(21 + 0, y) == UI_CH2;  // the first
     }
     CHECK(bar > 10 && point >= 1 && point <= 2);
-    CHECK(count(UI_FRAME) > 0);  // the span label "10 s" is drawn at the right
+    CHECK(count(UI_FRAME) > 0);  // the span label "10s" is drawn at the right
     ui_meter_draw(&v);
     CHECK(count(UI_CLEAR) == 0);
 }
@@ -506,56 +508,83 @@ static void test_scope_refs(void) {
     ui_scope_ref_reader(NULL);
 }
 
-// Every value a scope soft key can carry fits its one-line key (2026-12-04: "T1+2" ran past "Analyze")
-static bool key_fits(const char *title, const char *value) {
-    bool ok = gfx_text_width(value, &font_medium) <= ui_softkey_value_w(title);
-    if (!ok) printf("soft key %s: \"%s\" too wide\n", title ? title : "(value alone)", value);
+// A card's title and value fit inside it (ui_softkeys: 4 px in, 2 px spare at the right)
+static bool card_fits(const char *title, const char *value) {
+    const gfx_font_t *f = ui_card_value_font(value);  // the small bold when too wide for font_medium
+    bool ok = gfx_text_width(title, &font_small) <= UI_KEY_W - 6 && gfx_text_width(value, f) <= UI_KEY_W - 6;
+    if (!ok) printf("card %s: \"%s\" too wide (%d px of %d)\n", title, value, gfx_text_width(value, f), UI_KEY_W - 6);
     return ok;
 }
 
-// Every channel readout fits its place in the top bar (2026-12-04: "10kV GND 1000X" lost its X)
+// The top bar holds both channels' widest readouts and a wide trigger level before the icons at their widest
+// (2026-12-04: "10kV GND 1000X" lost its X; since 2026-12-05 the probe is on the F2 card)
 static void test_readout_fit(void) {
-    static const char *const coupling[] = {"DC", "AC", "GND"}, *const probe[] = {"1X", "10X", "100X", "1000X"};
-    int worst = 0;
-    for (int p = 0; p < 4; p++) {
-        for (int r = 0; r < 10; r++) {  // the probe's ten V/div names (menu_scope.c: 3 steps a decade per factor)
-            for (int c = 0; c < 3; c++) {
-                int w = ui_channel_readout_w(2, ui_vdiv_names[3 * p + r], coupling[c], probe[p]);
-                if (w > worst) worst = w;
-                if (w > UI_SCOPE_READOUT_W) printf("readout %s %s %s: %d px\n", ui_vdiv_names[3 * p + r], coupling[c], probe[p], w);
-                CHECK(w <= UI_SCOPE_READOUT_W);
-            }
-        }
-    }
-    // The row: the widest pill ends before the first readout, the second ends before the icons at their widest
     static const char *const word[] = {"AUTO", "TRIG", "WAIT", "STOP"};
-    for (int i = 0; i < 4; i++) CHECK(2 + gfx_text_width(word[i], &font_medium) + 6 + 2 <= UI_SCOPE_READOUT_X);
-    int icons = GFX_W - 2 - 17 - 4 - (gfx_text_width("GEN", &font_small) + 6) - 3 - gfx_text_width("USB", &font_small) - 5 -
-                gfx_text_width("BLE", &font_small);  // widgets.c ui_status_bar's order
-    CHECK(UI_SCOPE_READOUT_X + 2 * UI_SCOPE_READOUT_W + 1 <= icons);
+    for (int i = 0; i < 4; i++) CHECK(2 + gfx_text_width(word[i], &font_small) + 6 + 2 <= UI_SCOPE_READOUT_X);
+    ui_status_t s = {.running = true, .battery = 50, .usb = true, .gen = true, .ble = true};
+    int icons = ui_status_bar(&s);
+    // The edge, the source's tag and a level of four digits set over SCPI ("-4.800kV" at 1000X)
+    int trig = 9 + 3 + gfx_text_width("2", &font_small) + 6 + 3 + gfx_text_width("-4.800kV", &font_small);
+    printf("top bar: trigger from %d, %d px, icons from %d: %d px to spare\n", UI_SCOPE_READOUT_X, trig, icons,
+           icons - UI_SCOPE_READOUT_X - trig);
+    CHECK(UI_SCOPE_READOUT_X + trig <= icons);
 }
 
+// Every value scope_ui.c fill() can put on a card fits it (OpenOSC's cards since 2026-12-05)
 static void test_softkey_fit(void) {
-    for (unsigned i = 0; i < TIMEBASE_COUNT; i++) {  // F1: scope_ui.c shows timebase.c's names, "u" as the micro sign
-        char t[16];
+    // the meter's widest group values (meter_ui.c)
+    CHECK(card_fits("V", "DC/AC/Hz") && card_fits("Res/Cap", UI_OHM_WIDE UI_SPEAKER UI_DIODE " F"));
+    for (unsigned i = 0; i < TIMEBASE_COUNT; i++) {  // F1: timebase.c's name, "u" as micro, without ".0"
+        char t[16], k[16];
         snprintf(t, sizeof t, "%s", timebase_name(i));
         for (char *p = t; *p; p++) if (*p == 'u') *p = UI_MICRO[0];
-        CHECK(key_fits(NULL, t));
-    }
-    // F2 and F3: the widest of ui_fmt_si_short's forms at every prefix, signed, the edge glyph before a level
-    for (float m = 1e-12f; m < 2e6f; m *= 10.0f) {
-        for (int k = 0; k < 4; k++) {
-            float x = -9.999f * (k == 0 ? 1 : k == 1 ? 10 : k == 2 ? 100 : 0.5f) * m;
-            char t[16], l[16] = UI_EDGE_FALL;
-            ui_fmt_si_short(t, x, "s");
-            CHECK(key_fits(NULL, t));
-            ui_fmt_si_short(l + 1, x, "V");
-            CHECK(key_fits(NULL, l));
+        ui_scope_time_value(k, sizeof k, t);
+        CHECK(!strstr(k, ".0"));
+        for (int v = 0; ui_vdiv_names[v]; v++) {  // with every V/div at the probe tip
+            char sv[24];
+            ui_scope_scale_value(sv, sizeof sv, ui_vdiv_names[v], t);
+            CHECK(card_fits("Scale CH2", sv));  // the quiet key shows the value alone, in the same width
         }
     }
-    CHECK(key_fits(NULL, "Roll"));
-    static const char *const cur[] = {"T1", "T2", "T1+2", "V1", "V2", "V1+2"};  // scope_keys.c sk_cursor_name
-    for (int i = 0; i < 6; i++) CHECK(key_fits("Cur", cur[i]));
+    for (int c = 0; ui_input_names[c]; c++) {  // F2: the channel, its coupling and probe
+        for (int p = 0; ui_probe_names[p]; p++) {
+            char k[32];
+            ui_scope_input_value(k, sizeof k, 2, ui_input_names[c], ui_probe_names[p]);
+            CHECK(card_fits("Position", k));
+        }
+    }
+    static const char *const sweep[] = {"CH2 Auto", "CH2 Normal", "CH2 Single", "CH2 Roll"};  // F3: source and sweep
+    for (int i = 0; i < 4; i++) CHECK(card_fits("Trigger", sweep[i]));
+    static const char *const cur[] = {"Menu", "T1", "T2", "T1+2", "V1", "V2", "V1+2"};  // F4: sk_cursor_name
+    for (int i = 0; i < 7; i++) CHECK(card_fits(i ? "Cursor" : "Analyze", cur[i]));
+
+    // The generator's cards (ui_gen_draw): every shape and library shape, the frequency in its card's short form
+    // (the exact one only when it fits), every amplitude in mV, the output
+    for (int i = 0; i < UI_GEN_ARB; i++) CHECK(card_fits("Wave", ui_shape_names[i]));
+    for (int i = 0; genwave_names[i]; i++) CHECK(card_fits("Wave", genwave_names[i]));
+    static const float hz[] = {0.001f, 0.123f, 99.999f, 999.999f, 1234.567f, 99999.99f, 123456.7f, 999999.9f,
+                               1234567.0f, 23456789.0f, 25e6f};
+    for (unsigned i = 0; i < sizeof hz / sizeof hz[0]; i++) {
+        char f[24];
+        CHECK(card_fits("Frequency", ui_fmt_si_short(f, hz[i], "Hz")));
+    }
+    for (int mv = 0; mv <= GEN_AMP_MAX_MV; mv++) {
+        char a[24];
+        if (!card_fits("Amplitude", ui_fmt_si_short(a, (float)mv / 1000.0f, "Vpp"))) CHECK(false);
+    }
+    CHECK(card_fits("Output", "ON") && card_fits("Output", "OFF"));
+    // The number editor's keys, both layouts, with and without a sign
+    for (int g = 0; g < 2; g++) {
+        for (int neg = 0; neg < 2; neg++) {
+            ui_numedit_t e;
+            memset(&e, 0, sizeof e);
+            e.grid = g;
+            e.min = neg ? -1 : 0;
+            ui_key_t k[4];
+            ui_numedit_keys(&e, k);
+            for (int i = 0; i < 4; i++) CHECK(!k[i].title || card_fits(k[i].title, k[i].value));
+        }
+    }
 }
 
 static void test_scope_cursors(void) {
@@ -610,7 +639,7 @@ static void test_scope_softkeys(void) {
     v.state = "AUTO";
     v.trig_ch = 1;
     static const char *const titles[4] = {"Scale", "Pos", "Trig", "Gen"};
-    for (int i = 0; i < 4; i++) v.key_title[i] = titles[i];
+    for (int i = 0; i < 4; i++) v.key_title[i] = titles[i], strcpy(v.key_value[i], "x");  // quiet: values alone
     int y = UI_FOOT_Y + 1 + (UI_FOOT_H - 1) / 2;  // the footer keys' middle row
     for (int sel = 0; sel <= 3; sel++) {
         v.key_sel = (uint8_t)sel;
@@ -807,7 +836,7 @@ static void test_grid(void) {
     CHECK(ui_numedit_key(&e, KEY_DOWN) == UI_EDIT_CHANGED && e.value == 900 && e.grid);
     ui_key_t k[4];
     ui_numedit_keys(&e, k);
-    CHECK(!strcmp(k[2].title, "Step, decade") && !strcmp(k[1].value, "Digits") && k[1].live);
+    CHECK(!strcmp(k[2].title, "Steps") && !strcmp(k[1].value, "Digits") && k[1].live);
     CHECK(ui_numedit_key(&e, KEY_LEFT) == UI_EDIT_CHANGED && e.value == 9000 && e.grid);  // a decade up
     CHECK(ui_numedit_key(&e, KEY_RIGHT) == UI_EDIT_CHANGED && e.value == 900 && e.grid);  // and down
     e.value = 3;
@@ -927,8 +956,9 @@ static void test_menu_jump(void) {
     ui_menu_open(&m, &ui_analyze_menu, &ops);
     ui_key_t k[4];
     ui_menu_keys(&m, k);
-    CHECK(!strcmp(k[0].title, "Cursors") && !strcmp(k[1].title, "Measurements") && !strcmp(k[2].title, "Decode") &&
+    CHECK(!strcmp(k[0].title, "Cursors") && !strcmp(k[1].title, "Measure") && !strcmp(k[2].title, "Decode") &&
           !strcmp(k[3].value, "Close"));
+    for (int i = 0; i < 4; i++) CHECK(!k[i].title || gfx_text_width(k[i].title, &font_small) <= UI_KEY_W - 6);  // uncut
     store[UI_DISP_CURSORS & 0xFF] = 0;
     CHECK(ui_menu_key(&m, KEY_F1) == UI_MENU_CHANGED && store[UI_DISP_CURSORS & 0xFF] == 1 && m.depth == 1);  // a toggle
     CHECK(ui_menu_key(&m, KEY_F2) == UI_MENU_REDRAW && m.depth == 2 && !strcmp(m.stack[1].page->title, "Measure"));

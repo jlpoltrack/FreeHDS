@@ -19,3 +19,29 @@ jobs:
       - run: cmake -S tests -B build-host
       - run: cmake --build build-host --parallel
       - run: ctest --test-dir build-host --output-on-failure --parallel 4 --label-exclude full
+
+  # The firmware (stage 0, loaders, main image) with Arm GNU Toolchain 15.3.Rel2, the compiler of the release builds
+  # and the yoga job (CMakeLists.txt refuses another unless FREEHDS_ANY_GCC); warning-free, sizes in the log.
+  firmware:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Cache Arm GNU Toolchain
+        uses: actions/cache@v6
+        with:
+          path: ~/arm-gnu-toolchain
+          key: arm-gnu-toolchain-15.3.rel2-x86_64
+      - name: Fetch Arm GNU Toolchain
+        run: |
+          if [ ! -d ~/arm-gnu-toolchain/bin ]; then
+            curl -sfL -o /tmp/gcc.tar.xz "https://gitlab.arm.com/api/v4/projects/tooling%2Fgnu-toolchains-for-arm/packages/generic/gnu-toolchain/15.3.rel2/arm-gnu-toolchain-15.3.rel2-x86_64-arm-none-eabi.tar.xz"
+            echo "463df9665c246fa13bab2102115bbf83440661b6eb70b44f3dfd4712ca30037a  /tmp/gcc.tar.xz" | sha256sum -c
+            mkdir -p ~/arm-gnu-toolchain && tar -xJf /tmp/gcc.tar.xz -C ~/arm-gnu-toolchain --strip-components=1
+          fi
+          echo ~/arm-gnu-toolchain/bin >> "$GITHUB_PATH"
+          ~/arm-gnu-toolchain/bin/arm-none-eabi-gcc --version | head -1
+      - run: cmake -S . -B build
+      - run: cmake --build build --parallel

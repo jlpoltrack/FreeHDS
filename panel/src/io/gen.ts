@@ -1,7 +1,7 @@
 // Signal generator: settings diff (order matters, see genDiff) and readback.
 import { MODELS, SHAPES, type Model } from '../device';
 import type { State } from '../store';
-import { ctl, finite, get, link, on, remote } from './core';
+import { ctl, finite, get, link, on, onOff, remote } from './core';
 
 type Gen = State['gen'];
 const PROF = { DED: 'DEDicated', LOW: 'LOW', HIGH: 'HIGH', CUST: 'CUSTom' } as const;
@@ -14,7 +14,7 @@ const GEN_SETTERS: [keyof Gen, (g: Gen) => string, 'levels'?][] = [
   ['low', (g) => `SOUR:LEV:LOW ${g.low}`, 'levels'],
   ['high', (g) => `SOUR:LEV:HIGH ${g.high}`, 'levels'],
   ['drive', (g) => `SOUR:SQU:DRIV ${g.drive === 'FACT' ? 'FACTory' : 'PWM'}`, 'levels'],
-  ['out', (g) => `OUTP ${g.out ? 'ON' : 'OFF'}`],
+  ['out', (g) => `OUTP ${onOff(g.out)}`],
   ['startup', (g) => `OUTP:STAR ${g.startup ? 'RESTore' : 'OFF'}`],
 ];
 

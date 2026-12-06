@@ -6,8 +6,19 @@ calibration untouched. Its UI and SCPI commands follow [OpenOSC](https://github.
 the hardware is too different to fork it.
 
 **Status:** developed and tested on one unit (board HDS200-MAIN-V3.3.2, stock V8.8.0). Open checks:
-[docs/todo.md](docs/todo.md). **Use at your own risk:** Owon publishes no firmware to restore from, so take a full backup
-over SWD first (a debug probe and the case open). The per-unit record (serial, calibration) is never written.
+[docs/todo.md](docs/todo.md).
+
+> [!WARNING]
+> **FreeHDS is in active development.** Use the stock firmware if you need its established operation.
+>
+> **I take no responsibility for bricked or damaged devices.** You install this firmware entirely
+> at your own risk.
+
+> [!IMPORTANT]
+> **Going back to stock needs your own backup.** Owon publishes no firmware file for the HDS25S, so the only way back
+> is the full flash backup you take over SWD before the first install (a debug probe and the case open; see
+> [Install, update, restore](#install-update-restore)). FreeHDS never writes Owon's bootloader or the unit's
+> per-unit record (serial, calibration).
 
 | | |
 |---|---|
@@ -49,7 +60,7 @@ Settings and screenshots live in the SPI data flash, above stock's 7 MB volume.
 The first install needs a debug probe (an RP2040 with debugprobe, or a J-Link) on the SWD pads: back up, then write the
 install image ([wiring and backups](docs/hardware/README.md)):
 
-    cmake -S . -B build && cmake --build build         # CMake 3.25+, arm-none-eabi-gcc
+    cmake -S . -B build && cmake --build build         # CMake 3.25+, Arm GNU Toolchain 15.3.Rel2
     tools/re/mcuflash.py write-app build/install.bin
 
 Later updates go over USB (about 4 s) or BLE (about 15 s), with Tools-Bench's venv (its `hds25s` library beside this repo):
@@ -74,4 +85,7 @@ Hold F1 at power-on to stay in the loader. Back to stock from your own backup (O
 GPL-3.0 ([LICENSE](LICENSE)), except `bridge/` (the BLE bridge's ESP32-C3 firmware, moved from Tools-Bench), which keeps its
 MIT licence ([bridge/LICENSE](bridge/LICENSE)), and `panel/` (the web panel, Fyfar's OpenOSC Panel with our changes), MIT
 under its author's notice ([panel/LICENSE](panel/LICENSE)). Third-party: ARM's CMSIS Core headers (Apache-2.0, fetched at build
-time) and the X11 misc-fixed fonts (public domain) behind the small and medium UI fonts. No OpenOSC firmware code is copied.
+time) and the X11 misc-fixed fonts (public domain) behind the loader's fonts. The UI text is Adobe's Helvetica and Symbol
+bitmaps from X11 (Copyright Adobe Systems and Digital Equipment Corporation, permissive licence in
+`src/ui/COPYING-AdobeHelvetica.txt`); the meter's unit is IBM Plex Sans (SIL Open Font License 1.1,
+`src/ui/OFL-IBMPlexSans.txt`); both are turned into C bitmaps by `tools/ui_fonts.py`. No OpenOSC firmware code is copied.

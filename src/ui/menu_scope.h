@@ -22,7 +22,7 @@ enum {
     UI_DEC_PROTO = 0xA0, UI_DEC_SOURCE, UI_DEC_BAUD, UI_DEC_VIEW,
     UI_AN_AUTOSET = 0xB0, UI_AN_HOME, UI_AN_LEVEL50,
     UI_METER_SPAN = 0xC0, UI_METER_TREND, UI_METER_AUTOHOLD, UI_METER_DEBUG, UI_METER_LOG, UI_METER_LOGINT,
-    UI_METER_HV, UI_METER_HV_DC, UI_METER_HV_AC, UI_METER_HV_COLOUR,
+    UI_METER_HV, UI_METER_HV_DC, UI_METER_HV_AC, UI_METER_HV_COLOUR, UI_METER_DBM,
     UI_REF_SOURCE = 0xD0, UI_REF_SLOT, UI_REF_SAVE, UI_REF_CLEAR, UI_REF_SHOW1,  // R2-R4: UI_REF_SHOW1 + 1..3
 };
 
@@ -41,6 +41,7 @@ extern const char *const ui_probe_names[];     // 1X, 10X, 100X, 1000X
 extern const char *const ui_sweep_names[];     // Auto, Normal, Single
 extern const char *const ui_warn_colours[];    // the meter's reading while warning: Default (unchanged), then seven colours
 extern const uint8_t ui_warn_colour_ids[];     // their gfx colours (Default: 0, the reading's own)
+extern const char *const ui_dbm_refs[];        // Meter > dBm: OFF, 50 ohm, 600 ohm (meterfmt_dbm_ohms' order)
 extern const char *const ui_shape_names[];     // Sine, Square, Ramp, Pulse, Arb (a library shape)
 extern const char *const ui_span_names[];      // Screen, Record (Measure > Span)
 extern const char *const ui_scheme_names[];    // Standard, High contrast (System > Colours)

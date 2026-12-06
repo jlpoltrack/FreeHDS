@@ -1,5 +1,7 @@
 #include "widgets.h"
 
+#include <string.h>
+
 #include "../keys.h"
 
 static const int32_t pow10[10] = {1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000};
@@ -57,30 +59,40 @@ void ui_battery(int x, int y, int percent, bool low, bool charging) {
     }
 }
 
-void ui_status_bar(const ui_status_t *s) {
+int ui_link_marks(int r, bool usb, bool ble) {
+    if (usb) {
+        r -= gfx_text_width(UI_USB_MARK, &font_small) + 6;
+        ui_tag(r, 1, 17, UI_USB_MARK, &font_small, UI_TEXT, UI_BLACK);
+        r -= 3;
+    }
+    if (ble) {
+        r -= gfx_text_width(UI_BLE_MARK, &font_small) + 6;
+        ui_tag(r, 1, 17, UI_BLE_MARK, &font_small, UI_CH2, UI_BLACK);
+        r -= 3;
+    }
+    return r;
+}
+
+int ui_status_bar(const ui_status_t *s) {
     gfx_fill(0, 0, GFX_W, UI_STATUS_H - 1, UI_BG);
     gfx_hline(0, UI_STATUS_H - 1, GFX_W, UI_FRAME);
     // One pill: the state's word (RUN/STOP without one), green running, orange waiting, red stopped
     const char *word = s->state ? s->state : s->running ? "RUN" : "STOP";
     bool stop = !s->running || word[0] == 'S', wait = !stop && word[0] == 'W';
-    ui_tag(2, 2, 14, word, &font_medium, stop ? UI_RED : wait ? UI_ACCENT : UI_GREEN, stop ? UI_WHITE : UI_BLACK);
+    ui_tag(2, 1, 17, word, &font_small, stop ? UI_RED : wait ? UI_ACCENT : UI_GREEN, stop ? UI_WHITE : UI_BLACK);
     int r = GFX_W - 2 - 17;
     ui_battery(r, 5, s->battery, s->battery_low, s->battery_charging);
-    r -= 4;
+    r -= 5;
     if (s->gen) {
-        r -= gfx_text_width("GEN", &font_small) + 6;
-        ui_tag(r, 4, 11, "GEN", &font_small, UI_GREEN, UI_BLACK);  // output on: green, as ON everywhere
+        r -= gfx_text_width(UI_GEN_MARK, &font_small) + 6;
+        ui_tag(r, 1, 17, UI_GEN_MARK, &font_small, UI_GREEN, UI_BLACK);  // output on: green, as ON everywhere
         r -= 3;
     }
-    if (s->usb) {
-        r -= gfx_text_width("USB", &font_small);
-        gfx_text(r, 5, "USB", &font_small, UI_TEXT);
-        r -= 5;
-    }
-    if (s->ble) {
-        r -= gfx_text_width("BLE", &font_small);
-        gfx_text(r, 5, "BLE", &font_small, UI_CH2);
-    }
+    return ui_link_marks(r, s->usb, s->ble);
+}
+
+const gfx_font_t *ui_card_value_font(const char *v) {
+    return gfx_text_width(v, &font_medium) <= UI_KEY_W - 6 ? &font_medium : &font_small;
 }
 
 void ui_softkeys(const ui_key_t keys[4], int y, int h, int selected) {
@@ -91,27 +103,38 @@ void ui_softkeys(const ui_key_t keys[4], int y, int h, int selected) {
         int x = 2 + i * (UI_KEY_W + UI_KEY_GAP);
         int cy = y + 1, ch = h - 1;
         bool untitled = !k->title || !k->title[0], empty = untitled && !k->value;  // a value alone fills the key
-        uint8_t fill = i == selected ? UI_SELECT : k->live && !empty ? UI_PANEL : UI_BG;
-        gfx_round_fill(x, cy, UI_KEY_W, ch, i == selected ? UI_ACCENT : UI_FRAME);
-        gfx_fill(x + 1, cy + 1, UI_KEY_W - 2, ch - 2, fill);
+        bool sel = i == selected && k->live && !empty, live = k->live && !empty;
+        uint8_t fill = sel ? (k->colour ? k->colour : UI_ACCENT) : live ? UI_PANEL : UI_BG;
+        if (cards) {  // rounded at the top; the bottom corners fall off the panel as OpenOSC's
+            gfx_fill(x + 1, cy, UI_KEY_W - 2, 1, live ? fill : UI_FRAME);
+            gfx_fill(x, cy + 1, UI_KEY_W, ch - 1, live ? fill : UI_FRAME);
+            if (!live) gfx_fill(x + 1, cy + 1, UI_KEY_W - 2, ch - 1, UI_BG);
+        } else {
+            gfx_round_fill(x, cy, UI_KEY_W, ch, sel ? fill : UI_FRAME);
+            gfx_fill(x + 1, cy + 1, UI_KEY_W - 2, ch - 2, fill);
+        }
         if (empty) {
             continue;
         }
-        uint8_t tc = k->live ? UI_MUTED : UI_FRAME;
-        uint8_t vc = !k->live ? UI_MUTED : k->colour ? k->colour : UI_TEXT;
-        if (cards) {
-            if (!untitled) gfx_text_box(x + 3, cy + 1, UI_KEY_W - 6, 11, k->title, &font_small, k->value ? tc : vc, GFX_LEFT);
+        uint8_t tc = sel ? UI_BLACK : k->live ? UI_MUTED : UI_FRAME;
+        uint8_t vc = sel ? UI_BLACK : !k->live ? UI_MUTED : k->colour ? k->colour : UI_TEXT;
+        if (cards) {  // OpenOSC's: the title at the top left, the value under it
+            // equal margins: the title's capitals from row 4, the value's from row 17 to 27 (14 px; 12 px shares the baseline)
+            if (!untitled) gfx_text_box(x + 4, cy + 2, UI_KEY_W - 6, 13, k->title, &font_small, k->value ? tc : vc, GFX_LEFT);
             if (k->value) {
-                gfx_text_box(x + 3, cy + 12, UI_KEY_W - 6, ch - 13, k->value, &font_medium, vc, GFX_CENTRE);
+                const gfx_font_t *vf = ui_card_value_font(k->value);
+                int vcap = vf->ascent - 1;
+                gfx_text_box(x + 4, cy + 28 - vcap - 2, UI_KEY_W - 6, vcap + 4, k->value, vf, vc, GFX_LEFT);
             }
         } else if (untitled) {
-            gfx_text_box(x + 3, cy, ui_softkey_value_w(NULL), ch, k->value, &font_medium, vc, GFX_CENTRE);
-        } else {
-            int vw = ui_softkey_value_w(k->title);
-            gfx_text_box(x + 3, cy, UI_KEY_W - 6, ch, k->title, &font_small, k->value ? tc : vc, GFX_LEFT);
-            if (k->value) {
-                gfx_text_box(x + UI_KEY_W - 3 - vw, cy, vw, ch, k->value, &font_medium, vc, GFX_CENTRE);  // owner
-            }
+            gfx_text_box(x + 3, cy, ui_softkey_value_w(NULL), ch, k->value, ui_card_value_font(k->value), vc, GFX_CENTRE);
+        } else {  // one line: the title (the scope's quiet keys: its letter), the value after it, both in one font
+            const char *val = k->value ? k->value : "";
+            int tw = gfx_text_width(k->title, &font_medium) + 4;
+            const gfx_font_t *f = tw + gfx_text_width(val, &font_medium) <= UI_KEY_W - 6 ? &font_medium : &font_small;
+            tw = gfx_text_width(k->title, f) + 4;
+            gfx_text_box(x + 3, cy, UI_KEY_W - 6, ch, k->title, f, k->value ? tc : vc, GFX_LEFT);
+            if (k->value) gfx_text_box(x + 3 + tw, cy, UI_KEY_W - 6 - tw, ch, val, f, vc, GFX_LEFT);
         }
     }
 }
@@ -122,30 +145,15 @@ int ui_softkey_value_w(const char *title) {
 
 #define READOUT_GAP 2
 
-int ui_channel_readout_w(int ch, const char *vdiv, const char *coupling, const char *probe) {
-    char tag[2] = {(char)('0' + ch), 0};
-    return gfx_text_width(tag, &font_medium) + 6 + READOUT_GAP + gfx_text_width(vdiv, &font_medium) + READOUT_GAP +
-           gfx_text_width(coupling, &font_small) + READOUT_GAP + (probe ? gfx_text_width(probe, &font_small) : 0);
-}
+int ui_readout_y(int y) { return gfx_text_top(y + 1, 17, &font_small); }  // as the pills beside: rows 1-17
 
-void ui_channel_readout(int x, int y, int w, int ch, bool on, const char *vdiv, const char *coupling,
-                        const char *probe) {
-    gfx_rect_t old = gfx_clip_get();
-    gfx_clip(x, y, w, UI_FOOT_H);
-    char tag[2] = {(char)('0' + ch), 0};
-    uint8_t c = on ? ui_channel_colour(ch) : UI_MUTED;
-    int tx = ui_tag(x, y + 3, 13, tag, &font_medium, on ? c : UI_FRAME, on ? UI_BLACK : UI_MUTED) + READOUT_GAP;
-    int ty = y + (UI_FOOT_H - font_medium.height) / 2 + 1;
-    if (!on) {
-        gfx_text(tx, ty, "OFF", &font_medium, UI_MUTED);
-    } else {
-        tx = gfx_text(tx, ty, vdiv, &font_medium, c) + READOUT_GAP;  // ui_channel_readout_w: the widest is tested
-        tx = gfx_text(tx, ty + 2, coupling, &font_small, UI_TEXT) + READOUT_GAP;
-        if (probe) {
-            gfx_text(tx, ty + 2, probe, &font_small, UI_MUTED);
-        }
-    }
-    gfx_clip_set(old);
+int ui_edge_icon(int x, int y, bool falling, uint8_t c) {
+    int lo = y + 10, hi = y, step = x + 4, m = y + 5, tip = falling ? 1 : -1;
+    gfx_hline(x, falling ? hi : lo, 5, c);  // before the edge
+    gfx_vline(step, hi, 11, c);
+    gfx_hline(step, falling ? lo : hi, 5, c);  // after it
+    for (int i = 1; i <= 2; i++) gfx_hline(step - i, m - tip * i, 2 * i + 1, c);  // the arrowhead on the edge
+    return x + 9;
 }
 
 // The meter's digits at one height for every reading: the widest's ("-18.888", a 5-digit reading's leading 1 a narrow half
@@ -179,7 +187,7 @@ int ui_meter_digits(int x, int y, int w, int h, const char *value, uint8_t colou
 static bool is_finite(float v) { return v == v && v < 3e38f && v > -3e38f; }
 
 void ui_trend(int x, int y, int w, int h, const ui_trend_t *t) {
-    const int lw = 48;  // scale labels at the right: "-183.3mV"
+    const int lw = 54, fh = font_small.height;  // scale labels at the right: "-183.3mV" is 54 px in Helvetica 12
     int gw = w - lw - 4, ox = x + 1, ow = gw - 2, oy = y + 2, oh = h - 4;
     gfx_fill(x, y, w, h, UI_BG);
     gfx_rect(x, y, gw, h, UI_FRAME);
@@ -236,21 +244,53 @@ void ui_trend(int x, int y, int w, int h, const ui_trend_t *t) {
             prev = false;
         }
     }
-    char lab[24];
+    char lh[24], ll[24];
     int lx = x + gw + 4;
-    gfx_text_box(lx, y, lw, 10, ui_fmt_si_short(lab, hi, t->unit), &font_small, UI_MUTED, GFX_LEFT);
-    gfx_text_box(lx, y + h - 10, lw, 10, ui_fmt_si_short(lab, lo, t->unit), &font_small, UI_MUTED, GFX_LEFT);
+    ui_fmt_si_short(lh, hi, t->unit), ui_fmt_si_short(ll, lo, t->unit);
+    if (!strcmp(lh, ll)) ui_fmt_si(lh, hi, t->unit), ui_fmt_si(ll, lo, t->unit);  // "1.5MHz" twice: all four digits
+    gfx_text_box(lx, y, lw, fh, lh, &font_small, UI_MUTED, GFX_LEFT);
+    gfx_text_box(lx, y + h - fh, lw, fh, ll, &font_small, UI_MUTED, GFX_LEFT);
     if (t->span) {
-        gfx_text_box(lx, y + (h - 10) / 2, lw, 10, t->span, &font_small, UI_FRAME, GFX_LEFT);
+        gfx_text_box(lx, y + (h - fh) / 2, lw, fh, t->span, &font_small, UI_FRAME, GFX_LEFT);
     }
 }
+
+#ifndef FLASH_FOR_LOADER  // the loaders' box stays as it was (their bytes unchanged)
+// A line of the box: tab-separated cells make a table, the first at the left, the others right-aligned in equal columns
+static void msg_line(int x, int y, int w, int h, char *line) {
+    int cells = 1;
+    for (char *c = line; *c; c++) cells += *c == '\t';
+    if (cells == 1) {
+        gfx_text_box(x, y, w, h, line, &font_medium, UI_TEXT, GFX_LEFT);
+        return;
+    }
+    int first = 54, colw = (w - first) / (cells - 1);
+    char *s = line;
+    for (int i = 0; i < cells; i++) {
+        char *e = s;
+        while (*e && *e != '\t') e++;
+        char end = *e;
+        *e = 0;
+        if (i == 0) gfx_text_box(x, y, first, h, s, &font_medium, UI_TEXT, GFX_LEFT);
+        else gfx_text_box(x + first + (i - 1) * colw, y, colw, h, s, &font_medium, UI_TEXT, GFX_RIGHT);
+        if (!end) break;
+        s = e + 1;
+    }
+}
+#endif
 
 void ui_msgbox(const char *title, const char *text, uint8_t accent) {
     int lines = 1;
     for (const char *p = text; *p; p++) {
         lines += *p == '\n';
     }
+#ifndef FLASH_FOR_LOADER
+    bool table = false;
+    for (const char *p = text; *p; p++) table |= *p == '\t';
+    const int w = table ? 300 : 240, lh = font_medium.height;  // a table: wider, its columns at 14 px
+#else
     const int w = 240, lh = 14;
+#endif
     int h = 18 + lines * lh + 8;
     int x = (GFX_W - w) / 2, y = (GFX_H - h) / 2;
     gfx_fill(x + 3, y + 3, w, h, UI_BLACK);  // shadow
@@ -267,7 +307,11 @@ void ui_msgbox(const char *title, const char *text, uint8_t accent) {
             line[n++] = *p++;
         }
         line[n] = 0;
+#ifndef FLASH_FOR_LOADER
+        msg_line(x + 8, ly, w - 16, lh, line);
+#else
         gfx_text_box(x + 8, ly, w - 16, lh, line, &font_medium, UI_TEXT, GFX_LEFT);
+#endif
         ly += lh;
         if (*p != '\n') {
             break;
@@ -529,32 +573,35 @@ int ui_numedit_draw(const ui_numedit_t *e, int x, int y, int w, int h, const gfx
     if (top < e->decimals) {
         top = e->decimals;
     }
+    int lead = e->grid || e->cursor < top ? top : e->cursor, left = r;  // zeros left of both: not drawn (owner)
     for (int i = 0; i < e->digits; i++) {
         if (i == e->decimals && e->decimals) {
             r -= gfx_char_width('.', f);
             gfx_text(r, ty, ".", f, UI_TEXT);
         }
         r -= cw;
+        if (i > lead) continue;
+        left = r;
         char d[2] = {(char)('0' + (u / (uint32_t)pow10[i]) % 10), 0};
         if (i == e->cursor && !e->grid) {
             gfx_fill(r, y + 1, cw, h - 2, UI_ACCENT);
             gfx_text(r, ty, d, f, UI_BLACK);
         } else {
-            gfx_text(r, ty, d, f, i > top ? UI_MUTED : UI_TEXT);  // leading zeros: seen, but not the value (owner)
+            gfx_text(r, ty, d, f, i > top ? UI_MUTED : UI_TEXT);  // a zero the cursor stands left of: muted
         }
     }
-    if (e->min < 0) {
-        r -= cw;
-        gfx_text(r, ty, e->value < 0 ? "-" : "+", f, UI_TEXT);
+    if (e->min < 0) {  // the sign beside the first digit shown
+        left -= gfx_char_width('+', f);
+        gfx_text(left, ty, e->value < 0 ? "-" : "+", f, UI_TEXT);
     }
-    return r;
+    return left;
 }
 
 void ui_numedit_keys(const ui_numedit_t *e, ui_key_t keys[4]) {
     keys[0] = (ui_key_t){"Apply", "OK", UI_GREEN, true};
     keys[1] = e->grid ? (ui_key_t){"Edit", "Digits", 0, true}
               : e->min < 0 ? (ui_key_t){"Sign", UI_PLUSMINUS, 0, true} : (ui_key_t){0};
-    keys[2] = e->grid ? (ui_key_t){"Step, decade", UI_ARROW_UP UI_ARROW_DOWN " " UI_ARROW_LEFT UI_ARROW_RIGHT, 0, false}
+    keys[2] = e->grid ? (ui_key_t){"Steps", UI_ARROW_UP UI_ARROW_DOWN " " UI_ARROW_LEFT UI_ARROW_RIGHT, 0, false}
                       : (ui_key_t){"Adjust", UI_ARROW_LEFT UI_ARROW_RIGHT " " UI_ARROW_UP UI_ARROW_DOWN, 0, false};
     keys[3] = (ui_key_t){"Discard", "Cancel", 0, true};
 }

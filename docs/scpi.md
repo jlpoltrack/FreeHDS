@@ -56,7 +56,7 @@ The rows here:
 | `CHAN<n>` | `ENABLED` (CH1 is always on: `0` is refused), `COUPLING` (DC, AC, GND), `PROBE` (1X ... 1000X), `SCALE` (V/div at the probe tip, 10mV ... 10kV as the menu; the probe allows ten of them, from 10 mV times its factor: others `-222`) |
 | `ACQ` | none (OpenOSC's `TIMEBASE`, `ROLLING`, ... are `TIM:SCAL` and `ACQ:*` here): every row `-224` |
 | `MEAS` | `BASIS` (Screen, Record: Measure > Span) |
-| `SYST:DMM` | `RELATIVE` (Off, On; On needs a reading, `-221`), `RESETSTATISTICS` (an action), `LOGSTART` (an action: starts a new meter log, or stops the one running; `-221` without a data flash), `LOGINTERVAL` (1 s ... 10 min, OpenOSC's nine: the next log's; Settings > Meter's rows), the voltage warning (OpenOSC #327): `WARNING` (Off, On), `WARNDC` and `WARNAC` (whole volts 10-250, replied bare; defaults 48 and 30), `WARNCOLOR` (`0` Red, the default, then Orange, Yellow, Pink, Violet, Blue, Green, White (unchanged): the reading's colour while it warns). A warning is no proof that a circuit is dead |
+| `SYST:DMM` | `RELATIVE` (Off, On; On needs a reading, `-221`), `RESETSTATISTICS` (an action), `LOGSTART` (an action: starts a new meter log, or stops the one running; `-221` without a data flash), `LOGINTERVAL` (1 s ... 10 min, OpenOSC's nine: the next log's; Settings > Meter's rows), the voltage warning (OpenOSC #327): `WARNING` (Off, On), `WARNDC` and `WARNAC` (whole volts 10-250, replied bare; defaults 60 and 30, as OpenOSC), `WARNCOLOR` (`0` Red, the default, then Orange, Yellow, Pink, Violet, Blue, Green, White (unchanged): the reading's colour while it warns), `DBM` (ours: `0` Off, the default, `1` 50, `2` 600, the reference in ohms of the dBm readout in AC V and AC mV). A warning is no proof that a circuit is dead |
 
 Errors, as OpenOSC's: an unknown row `-224`, an index off the list or a fraction `-222`, a greyed row or a write while Auto
 Setup or Self calibration runs `-221`, the scope's menus off the scope screen and the meter's off the meter screen `-113`. A
@@ -118,7 +118,8 @@ ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... 
 |---|---|
 | `*IDN?`, `*CLS`, `SYST:ERR?` | ours as before (`FreeHDS,HDS25S,...`); the app only shows the identity |
 | `*ESE <n>`, `*ESE?`, `*ESR?`, `*STB?`, `*OPC`, `*WAI` | IEEE 488.2: `*ESR?` the events since the last read (1 `*OPC`, 4 query error, 8 device error, 16 execution error, 32 command error; each queued error sets its class's bit), `*STB?` 4 while the error queue holds one, 32 when an event `*ESE` enables is set; `*CLS` clears both. Every command has finished when the next runs, so `*OPC` sets bit 1 at once |
-| `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK,CAL=ZERO` (OpenOSC's fields, `VIEW`, `FILES` and `CLOCK` our tokens for `WAV:VIEW?`, `MMEM:CAT?`/`MMEM:DATA?` and the [clock](#clock); `GEN` and `DMM` left out, neither value fits; zoyi_gui shows its Menus panel for `CONT` and its calibration wizard for `CAL`) |
+| `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI,CAL=ZERO` (OpenOSC's fields; `VIEW`, `FILES`, `CLOCK`, `VWARN` and `RSSI` our tokens for `WAV:VIEW?`, `MMEM:CAT?`/`MMEM:DATA?`, the [clock](#clock), the meter's voltage warning rows (`SYST:DMM:CONT? WARNING|WARNDC|WARNAC`) and `SYST:WIRE:RSSI?`, the last two of which OpenOSC's panel reads by version; `GEN` and `DMM` left out, neither value fits; zoyi_gui shows its Menus panel for `CONT` and its calibration wizard for `CAL`) |
+| `SYST:WIRE:RSSI?` | OpenOSC's `wifi,ble,apClients` in dBm: `NAN,<ble>,0`, no Wi-Fi. The BLE level is the bridge's: it appends it to the line (`SYST:WIRE:RSSI? -67`, the form this query takes a level in, -127 to 0), so over USB, with an older bridge or inside a `;` line it reads `NAN,NAN,0` ([bridge-ota.md](bridge-ota.md#signal-level-built-2026-12-06)) |
 | `SYST:MODE?`, `SYST:MODE SCOP\|DMM\|GEN` | the screen (scope, meter, generator); `-221` when the switch is refused |
 | `SYST:POW:TIM`, `SYST:DISP:TIM`, `SYST:DISP:DIM` | the menu's Auto off in minutes (`0`, `10`, `30`, `60`), Dim after in seconds (`0`, `30`, `60`, `300`; keys only restart it), and the dimmed level in percent (`6`, fixed); another value `-222` |
 | `SYST:SET`, `SYST:SET?`, `SYST:SET:KEYS?` | the Settings rows by their `settings.json` paths: [Settings paths](#settings-paths) |
@@ -187,7 +188,7 @@ reading (none yet, the link stalled) is `NAN` with `-230`.
 | `SYST:DMM:TREN:SPAN 10\|60\|600\|3600`, `?` | Ours: the trend graph's span in seconds (the screen's Up/Down); kept over power-off; `-222` for other values |
 | `SYST:DMM:TREN:DISP ON\|OFF`, `SYST:DMM:DEB ON\|OFF`, `?` | Ours: Settings > Meter's Trend graph and Debug line (`0`/`1`) |
 
-Current is never selected unasked: only by `CONF:CURR` or `CONF:MCUR` or holding F1 or F2 for 1 s.
+Current is never selected unasked: only by `CONF:CURR` or `CONF:MCUR`, F3 (A) or F4 from a current function (mA).
 
 ## Serial decode
 

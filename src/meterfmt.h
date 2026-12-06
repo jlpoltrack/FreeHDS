@@ -47,9 +47,9 @@ bool meterfmt_is_current(enum meter_func f);
 // the threshold, or OL in V or mV (the voltage unknown), never in the diode test; it clears below 95 % of it. A frame without a
 // reading (a range change, or one U15 flags) keeps WAS; another function, AC Hz included, clears it. OpenOSC also warns while the meter
 // chip holds or is relative: ours never asks U15 for either (HOLD and REL are the MCU's). Defaults 30 V AC RMS (handheld meters' convention,
-// IEC 61010's 33 V) and 48 V DC (owner, 2026-12-04; OpenOSC 60); thresholds 10-250 V as OpenOSC's.
+// IEC 61010's 33 V) and 60 V DC, both OpenOSC's (owner, 2026-12-06; 48 V DC from 2026-12-04); thresholds 10-250 V as OpenOSC's.
 #define METER_HV_AC 30U
-#define METER_HV_DC 48U
+#define METER_HV_DC 60U
 #define METER_HV_MIN 10U
 #define METER_HV_MAX 250U
 #define METER_HV_COLOURS 8U  // the reading's colour while warning: red (the default), six more, white (ui_warn_colours)
@@ -62,9 +62,10 @@ struct meterfmt_hv {
     uint16_t volts;    // the threshold in force
 };
 bool meterfmt_hv_update(struct meterfmt_hv *h, const struct meter_decoded *d, unsigned dc_v, unsigned ac_v);
-// F1 (AC false) or F2 (AC true) held 1 s while TARGET is selected: current (DC A, AC A) from any other function, volts
-// (DC V, AC V) from current. Only a hold reaches current (AGENTS.md); taps never do.
-enum meter_func meterfmt_f_hold(bool ac, enum meter_func target);
+// F1-F4 (KEY 0-3) pressed while TARGET is selected, OpenOSC's groups: F1 volts (DC, AC, Hz with FREQ), F2 resistance,
+// continuity, diode, capacitance, F3 amps (DC, AC), F4 mV, or mA from a current function. Only F3 and F4 from current
+// reach a current function: each a deliberate key (AGENTS.md).
+enum meter_func meterfmt_f_key(int key, enum meter_func target, bool freq);
 bool meterfmt_has_ranges(enum meter_func f);  // a range to choose: AUTO/MANUAL and RANG mean something (not diode, beep, A)
 // The jack a current function reads through, for the screen: "A jack" (A) or "mA jack" (mA); NULL for the others,
 // which use the V and COM jacks (OpenOSC's jack hint, #41). The words are not checked against the case's marking.
@@ -76,7 +77,15 @@ void meterfmt_lcd_label(const char *label, char *out, int cap);  // UTF-8 ohm si
 
 // Number text without printf: fixed decimals ("-2.948"), and 4 significant digits with an SI prefix
 void meterfmt_fixed(char *out, int cap, double v, int decimals);
-void meterfmt_eng(char *out, int cap, double v, enum meter_base base);  // "1.234 kOHM", "-20.00 mV"
+void meterfmt_eng(char *out, int cap, double v, enum meter_base base);  // "1.234kOHM", "-20.00mV": no space, as the screens
+
+// dBm of an AC voltage reading across OHMS (OpenOSC d733ac4, its #392): 10 log10(V^2 / (R x 1 mW)), taken as
+// 20 log10(V) less the reference's level. Only a positive reading in AC V or AC mV (VOLTS in volts); false for anything
+// else (DC, current, AC Hz, zero, OL as 0) or OHMS 0. Float, no libm.
+bool meterfmt_dbm(enum meter_func f, double volts, unsigned ohms, float *dbm);
+// Settings > Meter > dBm: 0 off (the default), then the reference in ohms (OpenOSC has only 50, always on)
+#define METER_DBM_REFS 3U
+static inline unsigned meterfmt_dbm_ohms(unsigned ref) { return ref == 1 ? 50U : ref == 2 ? 600U : 0U; }
 
 // What the screen and :DMM:MEAS? show: the latest valid reading, frozen by hold, offset by relative
 struct meter_session {
@@ -135,7 +144,7 @@ bool meterfmt_rangewatch(struct meter_rangewatch *w, const struct meter_decoded 
 enum { METER_SPAN_10S, METER_SPAN_1MIN, METER_SPAN_10MIN, METER_SPAN_1H, METER_SPANS };
 #define METER_SPAN_DEFAULT METER_SPAN_1MIN
 uint32_t meterfmt_span_column_ms(unsigned span);  // a column's time: 42, 250, 2500, 15000 ms (240 columns span about 10 s ...)
-const char *meterfmt_span_name(unsigned span);    // "10 s", "1 min", "10 min", "1 h"
+const char *meterfmt_span_name(unsigned span);    // "10s", "1min", "10min", "1h"
 bool meterfmt_span_valid(const void *block);      // the settings block: one byte, below METER_SPANS
 struct meter_trend {
     float lo[METER_TREND_N], hi[METER_TREND_N];

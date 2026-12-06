@@ -1,5 +1,5 @@
 // Multimeter: config read/write, reading poll loop and parsing. The logging rules are in ../dmmlog.
-import { fwHas, HOLD_MODES, LINK_LABEL, type DmmFunc } from '../device';
+import { fwHas, HOLD_MODES, LINK_LABEL, type DmmFunc, type VoltWarn } from '../device';
 import { dmmCsvParts, dmmRec, logReading, measuredAs, nativeTc, recChanged, shownFunc } from '../dmmlog';
 import { emptyStats } from '../dsp';
 import { sleep } from '../link';
@@ -102,6 +102,13 @@ async function readDmmCfg(force = false) {
   typeInUse(v022, f);
 }
 
+// The meter's Voltage warning (Measurement menu): WARNING answers `1,"On"`, the thresholds whole volts.
+const WARN_Q = ['SYST:DMM:CONT? WARNING', 'SYST:DMM:CONT? WARNDC', 'SYST:DMM:CONT? WARNAC'];
+function voltWarn([on, dc, ac]: string[]): VoltWarn | null {
+  const [o, d, a] = [on, dc, ac].map((r) => (/^\d+(,|$)/.test(r ?? '') ? parseInt(r) : NaN)); // not -113,"…"
+  return [o, d, a].every(Number.isFinite) ? { on: o === 1, dc: d, ac: a } : null;
+}
+
 // The meter's thermocouple type (0.22 level), set on its keys too; nothing when unknown or below the level.
 function meterType(v022: boolean, reply: string | undefined): Partial<Dmm> {
   const tcType = v022 ? tcOf(reply) : undefined;
@@ -188,7 +195,12 @@ async function take(p: Poll, f: string[]) {
 // Remote ending (MENU hold) or starting from its menu.
 async function readDeviceSide() {
   const temp = shownFunc(get()).func === 'TEMP'; // also an app thermocouple type: °C / °F follows the meter
-  const [func, rem, unit] = await link.texts(toMeter(['FUNC?', 'SYST:REM?', ...(temp ? [UNIT_Q] : [])]));
+  // The warning settings only where they apply (V DC / V AC), so they follow the meter's keys at no cost elsewhere.
+  // FreeHDS: SYST:CAP? VWARN (upstream: the 0.23 level).
+  const warn = fwHas(get().idn?.fw, 'vwarn') && /^V(DC|AC)$/.test(get().dmm.func);
+  const [func, rem, ...rest] = await link.texts(toMeter(['FUNC?', 'SYST:REM?', ...(warn ? WARN_Q : []), ...(temp ? [UNIT_Q] : [])]));
+  const unit = temp ? rest.at(-1) : undefined;
+  if (warn) set({ voltWarn: voltWarn(rest) });
   if (rem !== 'NAN' && on(rem) !== get().remote) set({ remote: on(rem) });
   if (func !== lastFunc || (temp && (unit === 'F') !== get().fahrenheit)) await readDmmCfg(true);
 }

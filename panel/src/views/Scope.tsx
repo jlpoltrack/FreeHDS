@@ -7,7 +7,7 @@ import { fmtStable, fmtTime, fmtVolt } from '../format';
 import * as io from '../io';
 import { useDev, type Channel, type CursorMode, type ScopeFold, type State } from '../store';
 import { colors } from '../theme';
-import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, Select, Slider, Stepper, Toggle } from '../ui';
+import { Btn, CH_COLOR, Columns, M, Panel, Row, Seg, Select, Slider, Stepper, Toggle, typingIn } from '../ui';
 import { DecodePanel } from './ScopeDecode';
 import { fftPngText, FONT, SpectrumPanel, SpectrumReadout, wrap } from './ScopeFft';
 import { TriggerBody, trigText } from './ScopeTrigger';
@@ -124,7 +124,7 @@ function useScopeKeys(say: (m: string) => void) {
     const say = (m: string) => toast.current(m);
     const onKey = (e: KeyboardEvent) => {
       const st = useDev.getState();
-      const field = (e.target as Element).matches('input:not([type="range"]), textarea, select');
+      const field = typingIn(e);
       const slider = (e.target as Element).matches('input[type="range"]'); // its own arrow keys
       const dialog = document.querySelector('[role="dialog"]') !== null; // the Measure picker
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || field || dialog || st.shot || st.lease || st.link !== 'connected') return;

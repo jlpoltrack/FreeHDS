@@ -319,7 +319,7 @@ set_target_properties(test_fastmem PROPERTIES C_STANDARD 11)
 add_test(NAME fastmem COMMAND test_fastmem)
 
 # UI toolkit (src/ui/): drawing, fonts, widgets, menus
-set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/widgets.c ../src/ui/menu.c ../src/ui/menu_scope.c
+set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/fonts_text.c ../src/ui/widgets.c ../src/ui/menu.c ../src/ui/menu_scope.c
   ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c ../src/ui/loader_screen.c ../src/genwave.c)
 
 # frame.c (the screen in bands) on a fake lcd.c
@@ -342,6 +342,14 @@ target_compile_options(test_ui PRIVATE ${HOST_FLAGS})
 target_link_options(test_ui PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_ui PROPERTIES C_STANDARD 11)
 add_test(NAME ui COMMAND test_ui)
+
+# The generated font tables' sizes (the test includes fonts.c and fonts_text.c to see their arrays)
+add_executable(test_fonts test_fonts.c)
+target_include_directories(test_fonts PRIVATE ../src)
+target_compile_options(test_fonts PRIVATE ${HOST_FLAGS})
+target_link_options(test_fonts PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_fonts PROPERTIES C_STANDARD 11)
+add_test(NAME fonts COMMAND test_fonts)
 
 # Screen previews to PNG in build-host/ui-preview/ (needs zlib; skipped without it)
 find_package(ZLIB)
@@ -392,6 +400,23 @@ target_compile_options(test_scope_keys PRIVATE ${HOST_FLAGS} "SHELL:-include ${C
 target_link_options(test_scope_keys PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_scope_keys PROPERTIES C_STANDARD 11)
 add_test(NAME scope_keys COMMAND test_scope_keys)
+
+# scope_ui.c on the same scope.c and fake FPGA, its other neighbours stubbed; its ui_scope_draw renamed so the test
+# sees each view drawn: Back and the decode table, the cards' timer and boxes
+add_library(scope_ui_spy OBJECT ../src/scope_ui.c)
+add_executable(test_scope_ui test_scope_ui.c $<TARGET_OBJECTS:scope_ui_spy> ../src/scope_keys.c ../src/scope.c
+  ../src/scope_meas.c ../src/cal.c ../src/timebase.c ../src/oscfmt.c ../src/scpi.c ../src/screenfreq.c ../src/ilv.c
+  ../src/ctrfilter.c ../src/frame.c ${UI_SOURCES})
+target_compile_definitions(scope_ui_spy PRIVATE ui_scope_draw=spy_scope_draw)
+foreach(t scope_ui_spy test_scope_ui)
+  target_include_directories(${t} PRIVATE ../src)
+  target_compile_options(${t} PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+    "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+  set_target_properties(${t} PROPERTIES C_STANDARD 11)
+endforeach()
+target_link_options(test_scope_ui PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_scope_ui PROPERTIES C_STANDARD 11)
+add_test(NAME scope_ui COMMAND test_scope_ui)
 
 # keyev.c: press, hold, repeat, release, injection
 add_executable(test_keyev test_keyev.c ../src/keyev.c)
@@ -559,6 +584,7 @@ add_executable(test_usb_files test_usb_files.c ../src/usb_files.c ../src/vfat.c 
   ../src/logcsv.c ../src/clock.c)
 add_executable(test_scpi_chan test_scpi_chan.c ../src/scpi_chan.c ../src/scpi.c)
 add_executable(test_zoyi_scpi test_zoyi_scpi.c ../src/zoyi_scpi.c ../src/wav_calc.c ../src/scpi.c ../src/oscfmt.c)
+target_include_directories(test_zoyi_scpi PRIVATE ../bridge/main)  # the bridge's RSSI tag, rssitag.h
 add_executable(test_menu_scpi test_menu_scpi.c ../src/menu_scpi.c ../src/scpi.c)
 foreach(t usb_desc vfat msc usb_files scpi_chan zoyi_scpi menu_scpi)
   target_include_directories(test_${t} PRIVATE ../src)

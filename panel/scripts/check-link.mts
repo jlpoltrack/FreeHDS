@@ -606,16 +606,20 @@ const CONNECT_0_21_19 = [
 
   // The panel's own profile switch (SYST:MODE) shares the wait for the new port, without "reconnecting".
   {
-    const scope = device('DS1052');
     let ports: SerialPort[] = [];
-    const meterDev = fakePort((c) => {
-      if (c === 'SYST:MODE SCOPe') setTimeout(() => { meterDev.drop(); setTimeout(() => ports.push(scope.port), 300); }, 100);
-      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null;
-    });
-    ports = fakeSerial(meterDev.port);
-    useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
-    await connect();
-    links.length = 0;
+    // Connected to a meter in the DMM profile whose SYST:MODE SCOPe drops the port; the scope comes back 0.4 s later.
+    const connectSwitching = async () => {
+      const scope = device('DS1052');
+      const meter = fakePort((c) => {
+        if (c === 'SYST:MODE SCOPe') setTimeout(() => { meter.drop(); setTimeout(() => ports.push(scope.port), 300); }, 100);
+        return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null;
+      });
+      ports = fakeSerial(meter.port);
+      useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
+      await connect();
+      links.length = 0;
+    };
+    await connectSwitching();
     await setMode('bode');
     assert.deepEqual(links, ['switching', 'connected']);
     assert.equal(useDev.getState().profile, 'DS1052');
@@ -624,15 +628,7 @@ const CONNECT_0_21_19 = [
     check(3);
 
     // Disconnect during the switch: the scope coming back is left alone, no toast.
-    const scope2 = device('DS1052');
-    const meter2 = fakePort((c) => {
-      if (c === 'SYST:MODE SCOPe') setTimeout(() => { meter2.drop(); setTimeout(() => ports.push(scope2.port), 300); }, 100);
-      return c === '*IDN?' ? 'OpenOSC,XDM1041,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null;
-    });
-    ports = fakeSerial(meter2.port);
-    useDev.setState({ link: 'disconnected', mode: 'gen', error: null });
-    await connect();
-    links.length = 0;
+    await connectSwitching();
     const switched = setMode('bode');
     await waitFor(() => useDev.getState().link === 'switching', 'switching');
     await disconnect();

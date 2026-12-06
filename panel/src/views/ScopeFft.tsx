@@ -1,8 +1,8 @@
 // The scope's spectrum panel (controls, limits, canvas, markers, help), its row in the
 // measurements panel and its part of the PNG export. All of them show the same `model()`.
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { vdiv } from '../device';
-import { fmtHz, fmtStable, fmtVolt } from '../format';
+import { LINK_LABEL, vdiv } from '../device';
+import { fmtHz, fmtStable, fmtTime, fmtVolt } from '../format';
 import {
   extent, FFT_WINDOWS, fftNotes, fftSpanHz, findPeak, MIN_FFT_SAMPLES, peakNear, spectrumOf,
   type FftNote, type FftWindow, type Frame, type Spectrum,
@@ -30,14 +30,16 @@ const LEVEL: Record<FftScale, Level> = {
   LIN: { name: 'V peak', lines: 4, range: (fs) => [fs, 0], tick: fmtVolt, value: (a) => a, text: fmtVolt, delta: fmtVolt },
 };
 
+const count = (n: number) => n.toLocaleString('en-US');
 const NOTE: Record<FftNote, string> = {
   partial: 'Analysing the middle {n} % of the screen. For all of it, set Analyze → Acquisition → Deep memory to "Longer record" on the device (switch to Local if its keys are locked).',
+  partialLink: `Analysing the middle {a} of the {s} on screen: over {link} the panel reads ${count(io.WIRELESS_FFT_MAX)} samples (USB: up to ${count(io.FFT_MAX)}). Detail and levels describe that part.`,
   clipped: 'Signal clipped: some peaks are false. Raise volts/div or move the trace.',
   small: 'Signal small: weak peaks may be false. Lower volts/div.',
   few: 'Too few samples: use a slower timebase.',
   low: 'Strongest signal too low to measure: use a slower timebase.',
   limit: 'Strongest signal at the frequency limit: use a faster timebase.',
-  periods: '≈ Fewer than 5 periods on screen: the level is rough. A slower timebase helps.',
+  periods: '≈ Fewer than 5 periods in the analysed part: the level is rough. A slower timebase helps.',
   rect: '≈ Rect window: values are rough. Use Hann for most signals.',
   beyond: 'Strongest peak is outside the view: choose Full.',
 };
@@ -102,9 +104,10 @@ function useSpectrum() {
 
 function notes({ f, swing, vd, peak, spanHz }: Model): string[] {
   if (!f) return [];
-  const samples = f.volts.length, screen = f.screen ?? samples;
-  const ids = fftNotes({ samples, screen, clipped: f.clipped === true, swing, vdiv: vd, peak, spanHz });
-  return ids.map((id) => NOTE[id].replace('{n}', String(Math.round((100 * samples) / screen))));
+  const samples = f.volts.length, screen = f.screen ?? samples, via = useDev.getState().via;
+  const ids = fftNotes({ samples, screen, clipped: f.clipped === true, swing, vdiv: vd, peak, spanHz, wireless: via !== 'usb' });
+  return ids.map((id) => NOTE[id].replace('{n}', String(Math.round((100 * samples) / screen)))
+    .replace('{a}', fmtTime(samples * f.xinc)).replace('{s}', fmtTime(screen * f.xinc)).replace('{link}', LINK_LABEL[via]));
 }
 
 // --- readouts (measurements panel and PNG) --------------------------------------------------
@@ -194,17 +197,23 @@ function drawLevels({ g, W, top, h, dpr }: Plot, { level }: Model) {
   strokeGrid(g, dpr);
 }
 
-// Drawn after the curve, on a backing, so noise never hides them.
-function drawLevelLabels({ g, top, h, dpr }: Plot, { level, vd }: Model) {
+type Box = { x: number; y: number; w: number; h: number };
+// Drawn after the curve, on a backing, so noise never hides them. Returns their backings.
+function drawLevelLabels({ g, top, h, dpr }: Plot, { level, vd }: Model): Box[] {
   const [hi, lo] = level.range(4 * vd);
+  const boxes: Box[] = [];
   for (let i = 0; i < level.lines; i++) {
     const text = level.tick(hi - (i * (hi - lo)) / level.lines), y = top + (i / level.lines) * h;
+    const box = { x: 2 * dpr, y: y + 2 * dpr, w: g.measureText(text).width + 4 * dpr, h: 13 * dpr };
     g.fillStyle = `${colors().plot}cc`;
-    g.fillRect(2 * dpr, y + 2 * dpr, g.measureText(text).width + 4 * dpr, 13 * dpr);
+    g.fillRect(box.x, box.y, box.w, box.h);
     g.fillStyle = colors().muted;
     g.fillText(text, 4 * dpr, y + 12 * dpr);
+    boxes.push(box);
   }
+  return boxes;
 }
+const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 function drawFrequencies({ g, W, top, h, dpr }: Plot, { spanHz }: Model) {
   const step = tickStep(spanHz), px = (step / spanHz) * W, every = Math.ceil((64 * dpr) / px);
@@ -236,7 +245,8 @@ function drawCurve(p: Plot, m: Model, { amp, binHz }: Spectrum) {
   p.g.stroke();
 }
 
-function drawPeakTag(p: Plot, m: Model) {
+// Beside the peak; dropped below a level label it would cover (a strong low peak on the 0 dBFS label).
+function drawPeakTag(p: Plot, m: Model, labels: Box[]) {
   const { g, W, dpr } = p, peak = m.peak;
   if (peak?.withheld !== null || peak.hz > m.spanHz) return;
   const x = (peak.hz / m.spanHz) * W, y = Math.max(p.top + 14 * dpr, yOf(p, m, peak.amp) - 3 * dpr);
@@ -245,7 +255,13 @@ function drawPeakTag(p: Plot, m: Model) {
   g.moveTo(x, y); g.lineTo(x - 4 * dpr, y - 6 * dpr); g.lineTo(x + 4 * dpr, y - 6 * dpr);
   g.fill();
   const text = fmtHz(peak.hz), w = g.measureText(text).width;
-  g.fillText(text, x + 8 * dpr + w > W ? x - 8 * dpr - w : x + 8 * dpr, y - 1 * dpr);
+  const box = { x: (x + 8 * dpr + w > W ? x - 8 * dpr - w : x + 8 * dpr) - 2 * dpr, y: y - 12 * dpr, w: w + 4 * dpr, h: 13 * dpr };
+  const hit = labels.find((l) => overlaps(box, l));
+  if (hit) box.y = hit.y + hit.h + 1 * dpr;
+  g.fillStyle = `${colors().plot}cc`;
+  g.fillRect(box.x, box.y, box.w, box.h);
+  g.fillStyle = colors().fft;
+  g.fillText(text, box.x + 2 * dpr, box.y + 11 * dpr);
 }
 
 function drawMarkerLines({ g, W, top, h, dpr }: Plot, { a, b, spanHz }: Model) {
@@ -263,7 +279,7 @@ function drawMarkerLines({ g, W, top, h, dpr }: Plot, { a, b, spanHz }: Model) {
 
 function caption({ ch, f, sp, win, level }: Model) {
   if (!f || !sp) return [`CH${ch + 1}`];
-  return [`CH${ch + 1}`, `${f.volts.length.toLocaleString('en-US')} samples`, `resolution ${fmtHz(sp.resHz, true)}`, WINDOW_LABEL[win], level.name];
+  return [`CH${ch + 1}`, `${count(f.volts.length)} samples`, `resolution ${fmtHz(sp.resHz, true)}`, WINDOW_LABEL[win], level.name];
 }
 
 function drawSpectrum(c: HTMLCanvasElement, m: Model) {
@@ -286,8 +302,7 @@ function drawSpectrum(c: HTMLCanvasElement, m: Model) {
   drawLevels(p, m);
   drawFrequencies(p, m);
   drawCurve(p, m, m.sp);
-  drawLevelLabels(p, m);
-  drawPeakTag(p, m);
+  drawPeakTag(p, m, drawLevelLabels(p, m));
   drawMarkerLines(p, m);
 }
 

@@ -73,7 +73,19 @@ static int q_cap(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_str(out, "MODEL=HDS25S,FW=");
     scpi_out_str(out, Z.version);
-    scpi_out_str(out, ",CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK,CAL=ZERO");
+    scpi_out_str(out, ",CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI,CAL=ZERO");
+    return SCPI_OK;
+}
+
+// OpenOSC's `wifi,ble,apClients` in dBm. No Wi-Fi; the BLE level comes from the bridge, which appends it to a host's line
+// (bridge/main/rssitag.h); without it (USB, an older bridge, no level) NAN, as OpenOSC with its module unavailable.
+static int q_rssi(const scpi_req_t *req, scpi_out_t *out) {
+    long dbm;
+    bool ble = scpi_param_long(req->params, &dbm) && dbm <= 0 && dbm >= -127;
+    scpi_out_str(out, "NAN,");
+    if (ble) scpi_out_int(out, dbm);
+    else scpi_out_str(out, "NAN");
+    scpi_out_str(out, ",0");
     return SCPI_OK;
 }
 
@@ -853,6 +865,7 @@ static const scpi_cmd_t cmds[] = {
     {":SYSTem:PARallel", s_off_only, q_int, (void *)0},
     {":SYSTem:REMote", s_off_only, q_int, (void *)0},
     {":SYSTem:VERSion", NULL, q_text, (void *)"1999.0"},
+    {":SYSTem:WIRE:RSSI", NULL, q_rssi, NULL},
     // diagnostics zoyi_gui probes: not here, answered NAN so it hides what depends on them
     {":SYSTem:STALl", NULL, q_nan, NULL},
     {":SYSTem:BOOT", NULL, q_nan, NULL},

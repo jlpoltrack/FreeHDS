@@ -4,6 +4,68 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## 0.17.0 (2026-12-06)
+
+**Update in this order:** the scope, then the bridge (the BLE level in `SYST:WIRE:RSSI?` needs both; an older
+bridge keeps working with the new scope).
+
+- Review fixes: the scope's soft-key cards no longer come up by themselves after 24.8 days without a key, nor under
+  the trim results; meter and generator top-bar text sits on the pills' line.
+
+- Meter voltage warning: from 60 V DC by default, OpenOSC's (was 48 V); 30 V AC as before. A threshold set to 48 V
+  by hand was stored as the default, so it reads 60 V now (owner, 2026-12-06).
+- Web panel: the meter page's "Hazardous voltage" banner follows the scope's own voltage warning (on/off, the DC and AC
+  thresholds, on at the threshold, held down to 95 %), as the scope warns; `SYST:CAP?` lists `VWARN` for it. Older
+  firmware keeps the panel's fixed 60 V DC / 30 V AC (openosc-panel 8d8a52f).
+- `SYST:WIRE:RSSI?` (OpenOSC's): `NAN,<BLE dBm>,0`, the level from the BLE bridge, which appends it to a host's line
+  holding that query alone; `NAN,NAN,0` over USB. `SYST:CAP?` lists `RSSI`. The bridge is no longer strictly
+  transparent (owner, 2026-12-06), but still answers no command itself.
+- Web panel over Bluetooth: the link's level in the status bar every 5 s, and an amber warning at -81 dBm or when a
+  poll takes over 1 s, cleared after two good polls, hideable (openosc-panel 8d8a52f). Needs the new scope firmware
+  and bridge; with an older bridge only the stall warning works.
+- Web panel: +Width and −Width readouts (Measure), computed in the browser from the trace on screen: 50 % crossings,
+  interpolated, mean of the complete pulses; "≈" under 10 trace points, "—" when no pulse is complete (openosc-panel
+  fbf32c8).
+- Web panel: upstream's cleanup taken in (shared slider and typing guard, the meter page split into components so a
+  reading no longer re-renders all of it); no behaviour change (openosc-panel fabe5d4).
+- Web panel FFT: the peak's frequency tag moves below a level label it would cover, on a backing of its own; the
+  periods note counts the analysed part, and a spectrum cut to a wireless link's read limit says so (openosc-panel
+  8d8a52f).
+- Web panel decode table: an ID column (address, CAN ID) when a decoder reports one; OpenOSC's only, FreeHDS's
+  `DEC:DATA?` has no such field (openosc-panel 8d8a52f).
+- BLE bridge: advertises every 20 ms for 30 s after power-on or a disconnect (then 152.5 ms as before), so a host
+  finds it at once; its blue LED no longer flashes per transfer (the C3 sits in a closed case).
+- **OpenOSC's look** (`docs/ui-look.md`) in Adobe's Helvetica bitmaps from X11 (Adobe/DEC licence) in place of the
+  X11 fixed fonts, two sizes: 12 px for titles, labels and the top bars, 14 px for values and rows; one font per item,
+  no bold, every stroke 1 px (IBM Plex Sans, tried first, mixed 1 and 2 px stems). Text sits with its capitals in
+  the middle of its pill, card, key or row (`gfx_text_top`). The loader keeps the fixed fonts.
+- Scope soft keys are OpenOSC's cards: F1 Scale (the selected channel's V/div and the timebase, `1V 1ms`; `0.5V`
+  for 500 mV and then `0.5s` for 500 ms where the pair is too wide), F2 Position (channel,
+  coupling, probe), F3 Trigger (source and sweep, in the menu's words: `CH1 Auto`), F4 Analyze or Cursor; the selected card filled in the colour of what
+  it moves. The top bar carries the trigger's edge, source and level, as OpenOSC's (no channel scales); the trigger
+  point is told by its toast. The cards show for 4 s after an F-key or arrow (they never showed on the scope before
+  this fix: only in the previews); otherwise the values alone sit on one line under the grid, so its last half
+  division stays visible. The measurement and cursor strips sit above the cards.
+- Top bars: USB, BLE and the generator's output as "U", "B" and "G" pills, as tall as the bar (rows 1-17). Generator cards titled Wave and Frequency.
+- Meter: the reading stays seven segments (Plex digits, tried, were half their height across the width); the unit
+  is in Plex instead of the medium font at 2x. Its soft keys are cards too; the trend's scale labels no longer lose
+  their last letter.
+- Meter keys in OpenOSC's groups: F1 V (DC, AC, Hz), F2 Res/Cap (Ω, continuity, diode, capacitance), F3 A (DC, AC),
+  F4 mV, or mA from current; F3 replaces holding F1 or F2 for current. The cards show the groups (the top bar names the
+  function); N, the readings counted, follows Min, Avg and Max when it fits.
+- Generator and Settings rows: one font, Helvetica 14, ON and OFF as words in it; a row with no use shows `--`.
+  The number editor hides zeros left of its first digit and the cursor. Units follow numbers without a space
+  everywhere on screen (`10s`, `2.00div`, `12.000V`; SCPI replies keep theirs). Generator cards: `Amplitude`, and the
+  frequency as the row shows it. Analyze's `Measurements` row is `Measure`.
+- Toasts only for what the screen doesn't show: a limit, a refusal, a result, a hint. Arrows on V/div, timebase and
+  trigger level, the sweep, CH2, the edge, the generator's output and load, relative and auto hold off raise none.
+- Back on the scope closes the decode table (View back to Strip), so the waveform returns without the menu.
+- Trim results: a table with real columns. The meter trend's labels show four digits when two would read the same.
+- Scope: the timebase as `5ns`, not stock's `5.0ns`; F4 `Menu` for `Y-T`; a drawn trigger edge in the top bar.
+- Meter: Settings > Meter > dBm (Off, the default; 50 Ω; 600 Ω; `SYST:DMM:CONT DBM`): in AC V and AC mV the state row
+  shows the reading as power into that reference to 0.1 dB (`13.0dBm` at 1 V into 50 Ω, `2.2dBm 600Ω` into 600 Ω),
+  not while relative (OpenOSC d733ac4, which shows 50 Ω always).
+
 ## 0.16.0 (2026-12-04)
 
 **Update in this order:** Tools-Bench and the hosted panel, then the scope, then the bridge (its self-test accepts the

@@ -398,6 +398,13 @@ int gfx_text(int x, int y, const char *s, const gfx_font_t *f, uint8_t c) {
     return gfx_text_scaled(x, y, s, f, c, 1);
 }
 
+#ifndef FLASH_FOR_LOADER
+int gfx_text_top(int y, int h, const gfx_font_t *f) {
+    int cap = f->ascent - 1;  // the text fonts' tallest ink ($, brackets) is 1 row above the capitals
+    return y + (h - cap) / 2 - 1;
+}
+#endif
+
 int gfx_text_box(int x, int y, int w, int h, const char *s, const gfx_font_t *f, uint8_t c, int align) {
     int tw = gfx_text_width(s, f);
     int tx = align == GFX_CENTRE ? x + (w - tw) / 2 : align == GFX_RIGHT ? x + w - tw : x;
@@ -405,6 +412,7 @@ int gfx_text_box(int x, int y, int w, int h, const char *s, const gfx_font_t *f,
         tx = x;  // too long: keep the start, cut the end
     }
     gfx_rect_t old = clip;
+#ifdef FLASH_FOR_LOADER  // the loader's code exactly as before: its bytes stay as they are
     int cx0 = x > old.x0 ? x : old.x0, cy0 = y > old.y0 ? y : old.y0;
     int cx1 = x + w - 1 < old.x1 ? x + w - 1 : old.x1, cy1 = y + h - 1 < old.y1 ? y + h - 1 : old.y1;
     clip = (gfx_rect_t){(int16_t)cx0, (int16_t)cy0, (int16_t)cx1, (int16_t)cy1};
@@ -414,6 +422,18 @@ int gfx_text_box(int x, int y, int w, int h, const char *s, const gfx_font_t *f,
     }
     clip = old;
     return end;
+#else  // the capitals centred; the clip grows to keep descenders below a tight box
+    int ty = gfx_text_top(y, h, f), top = ty < y ? ty : y, bot = ty + f->height > y + h ? ty + f->height : y + h;
+    int cx0 = x > old.x0 ? x : old.x0, cy0 = top > old.y0 ? top : old.y0;
+    int cx1 = x + w - 1 < old.x1 ? x + w - 1 : old.x1, cy1 = bot - 1 < old.y1 ? bot - 1 : old.y1;
+    clip = (gfx_rect_t){(int16_t)cx0, (int16_t)cy0, (int16_t)cx1, (int16_t)cy1};
+    int end = 0;
+    if (cx0 <= cx1 && cy0 <= cy1) {
+        end = gfx_text(tx, ty, s, f, c);
+    }
+    clip = old;
+    return end;
+#endif
 }
 
 bool gfx_row_dirty(int y) {

@@ -14,16 +14,18 @@ const DMM_0_21_19 = [
   'SYST:DMM:REL?', 'SYST:DMM:RES?', 'SYST:DMM:TEMP:CJUN?', 'SYST:DMM:TEMP:UNIT?', 'SYST:ERR?', 'SYST:REM?',
 ];
 
+// The fake meter's replies to the DMM loop's reads; each test overrides what it is about.
+const dmmCfg = (over: Record<string, string>): Record<string, string> => ({
+  'FUNC?': '"VOLT"', 'SYST:DMM:RANG:LIST?': '0', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0', 'SYST:DMM:HOLD:MODE?': 'MAN',
+  'SYST:DMM:TEMP:CJUN?': 'NAN', 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0', ...over,
+});
+
 // --- the DMM loop keeps polling after a query times out (it used to die silently), and turns
 // on the secondary reading: the firmware reports it only after FUNC2 FREQ (session flag, off at boot)
 {
   let seq = 0, func2 = false;
   const res = () => `1,1.234,0,${func2 ? '50.02' : 'NAN'},${func2 ? 4 : 0},1,1,0,0,${++seq},0`;
-  const cfg: Record<string, string> = {
-    'FUNC?': '"VOLT AC"', 'SYST:DMM:RANG:LIST?': '3,2.5,25,250', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0',
-    'SYST:DMM:REL?': '0', 'SYST:DMM:HOLD:MODE?': 'MAN', '*IDN?': IDN, 'SYST:ERR?': '0,"No error"',
-    'SYST:DMM:TEMP:CJUN?': '22.5', 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:REM?': '0',
-  };
+  const cfg = dmmCfg({ 'FUNC?': '"VOLT AC"', 'SYST:DMM:RANG:LIST?': '3,2.5,25,250', 'SYST:DMM:TEMP:CJUN?': '22.5' });
   const dev = fakePort((c) => {
     if (c === 'FUNC2 FREQ') func2 = true;
     return c === 'SYST:DMM:RES?' ? (seq === 2 ? { after: 3500, reply: res() } : res()) : cfg[c] ?? null;
@@ -51,10 +53,7 @@ const DMM_0_21_19 = [
   const dev = fakePort((c) => {
     if (c === 'CONF:TEMP') err = refusal;
     if (c === '*CLS') err = '0,"No error"';
-    const cfg: Record<string, string> = {
-      'FUNC?': func, 'SYST:DMM:RANG:LIST?': '3,2.5,25,250', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0',
-      'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': 'NAN', 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:ERR?': err, '*IDN?': IDN, 'SYST:REM?': '0',
-    };
+    const cfg = dmmCfg({ 'FUNC?': func, 'SYST:DMM:RANG:LIST?': '3,2.5,25,250', 'SYST:ERR?': err });
     return cfg[c] ?? null;
   });
   await link.open(dev.port);
@@ -84,10 +83,7 @@ const DMM_0_21_19 = [
 // --- an overload reading: SYST:DMM:RES? sends NAN with status 6 (not MEAS?'s 1E+9) --------
 {
   let seq = 100;
-  const cfg: Record<string, string> = {
-    'FUNC?': '"RES"', 'SYST:DMM:RANG:LIST?': '2,250,2500', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0',
-    'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': 'NAN', 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0',
-  };
+  const cfg = dmmCfg({ 'FUNC?': '"RES"', 'SYST:DMM:RANG:LIST?': '2,250,2500' });
   const dev = fakePort((c) => (c === 'SYST:DMM:RES?' ? `2,NAN,6,NAN,0,2,1,0,0,${++seq},0` : cfg[c] ?? null));
   useDev.setState({ reading: null });
   await link.open(dev.port);
@@ -105,10 +101,7 @@ const DMM_0_21_19 = [
 // under HOLD (the meter answers -221 at once)
 {
   let seq = 200, hold = '0';
-  const cfg: Record<string, string> = {
-    'FUNC?': '"VOLT"', 'SYST:DMM:RANG:LIST?': '3,2.5,25,250', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0',
-    'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': 'NAN', 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0',
-  };
+  const cfg = dmmCfg({ 'SYST:DMM:RANG:LIST?': '3,2.5,25,250' });
   const dev = fakePort((c) => {
     if (c === 'READ?') return { after: 30, reply: '1.5' };
     return c === 'SYST:DMM:RES?' ? `0,1.5,0,NAN,0,1,1,${hold},0,${++seq},0` : cfg[c] ?? null;
@@ -147,11 +140,7 @@ const DMM_0_21_19 = [
 {
   let seq = 200, unit = 'F', rel = 0, value = 25;
   const dev = fakePort((c) => {
-    const cfg: Record<string, string> = {
-      'FUNC?': '"TEMP"', 'SYST:DMM:RANG:LIST?': '0', 'AUTO?': '0', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': String(rel),
-      'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': '22.5', 'SYST:DMM:TEMP:UNIT?': unit,
-      'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0',
-    };
+    const cfg = dmmCfg({ 'FUNC?': '"TEMP"', 'AUTO?': '0', 'SYST:DMM:REL?': String(rel), 'SYST:DMM:TEMP:CJUN?': '22.5', 'SYST:DMM:TEMP:UNIT?': unit });
     return c === 'SYST:DMM:RES?' ? `12,${value},0,NAN,0,0,-1,0,${rel},${++seq},0` : cfg[c] ?? null;
   });
   const shows = async (v: number, what: string) => {
@@ -184,11 +173,7 @@ const DMM_0_21_19 = [
 {
   let seq = 300, rel = 0;
   const dev = fakePort((c) => {
-    const cfg: Record<string, string> = {
-      'FUNC?': '"CURR"', 'SYST:DMM:RANG:LIST?': '2,2.5,10', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': String(rel),
-      'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': 'NAN', 'SYST:DMM:TEMP:UNIT?': 'C',
-      'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0',
-    };
+    const cfg = dmmCfg({ 'FUNC?': '"CURR"', 'SYST:DMM:RANG:LIST?': '2,2.5,10', 'SYST:DMM:REL?': String(rel) });
     return c === 'SYST:DMM:RES?' ? `6,0.5,0,NAN,0,1,1,0,${rel},${++seq},0` : cfg[c] ?? null;
   });
   await freshDmm();
@@ -212,11 +197,7 @@ const DMM_0_21_19 = [
 {
   let seq = 400, rel = 0, value = '0.005269', id = 8, func = 'VOLT';
   const dev = fakePort((c) => {
-    const cfg: Record<string, string> = {
-      'FUNC?': `"${func}"`, 'SYST:DMM:RANG:LIST?': id === 8 ? '2,0.025,0.25' : '0', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': String(rel),
-      'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': 'NAN', 'SYST:DMM:TEMP:UNIT?': 'C',
-      'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0',
-    };
+    const cfg = dmmCfg({ 'FUNC?': `"${func}"`, 'SYST:DMM:RANG:LIST?': id === 8 ? '2,0.025,0.25' : '0', 'SYST:DMM:REL?': String(rel) });
     return c === 'SYST:DMM:RES?' ? `${id},${value},0,NAN,0,1,1,0,${rel},${++seq},0` : cfg[c] ?? null;
   });
   const until = async (ok: () => boolean, what: string) => {
@@ -270,11 +251,7 @@ const DMM_0_21_19 = [
       m.pending = null;
       return { after: 1000, reply: (Object.assign(m, p), '0,"No error"') };
     }
-    const cfg: Record<string, string> = {
-      'FUNC?': `"${m.func}"`, 'SYST:DMM:RANG:LIST?': m.id === 8 ? '2,0.025,0.25' : m.id === 12 ? '0' : '3,250,2500,25000', 'AUTO?': '1',
-      'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0', 'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': '25', 'SYST:DMM:TEMP:UNIT?': m.unit,
-      'SYST:ERR?': '0,"No error"', '*IDN?': IDN, 'SYST:REM?': '0',
-    };
+    const cfg = dmmCfg({ 'FUNC?': `"${m.func}"`, 'SYST:DMM:RANG:LIST?': m.id === 8 ? '2,0.025,0.25' : m.id === 12 ? '0' : '3,250,2500,25000', 'SYST:DMM:TEMP:CJUN?': '25', 'SYST:DMM:TEMP:UNIT?': m.unit });
     return c === 'SYST:DMM:RES?' ? `${m.id},${m.value},0,NAN,0,1,1,0,0,${++m.seq},0` : cfg[c] ?? null;
   });
   const s = () => useDev.getState();
@@ -338,11 +315,7 @@ const DMM_0_21_19 = [
       m.was = m.type;
       return `${m.id},${value},0,NAN,0,1,1,0,0,${++seq},0`;
     }
-    const cfg: Record<string, string> = {
-      'FUNC?': m.func, 'SYST:DMM:RANG:LIST?': '1,1000', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0',
-      'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': m.cj, 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:DMM:TEMP:TYPE?': m.type,
-      'SYST:REM?': '0', 'SYST:ERR?': '0,"No error"', '*IDN?': IDN,
-    };
+    const cfg = dmmCfg({ 'FUNC?': m.func, 'SYST:DMM:RANG:LIST?': '1,1000', 'SYST:DMM:TEMP:CJUN?': m.cj, 'SYST:DMM:TEMP:TYPE?': m.type });
     return cfg[c] ?? null;
   });
   const s = () => useDev.getState();
@@ -408,11 +381,7 @@ const DMM_0_21_19 = [
 // --- 0.21.19 gets exactly the commands it got before 0.22 support: one loop on temperature, a range change
 {
   let seq = 0;
-  const cfg: Record<string, string> = {
-    'FUNC?': '"TEMP"', 'SYST:DMM:RANG:LIST?': '1,1000', 'AUTO?': '1', 'SYST:DMM:HOLD?': '0', 'SYST:DMM:REL?': '0',
-    'SYST:DMM:HOLD:MODE?': 'MAN', 'SYST:DMM:TEMP:CJUN?': '22.5', 'SYST:DMM:TEMP:UNIT?': 'C', 'SYST:REM?': '0',
-    '*IDN?': IDN, 'SYST:ERR?': '0,"No error"',
-  };
+  const cfg = dmmCfg({ 'FUNC?': '"TEMP"', 'SYST:DMM:RANG:LIST?': '1,1000', 'SYST:DMM:TEMP:CJUN?': '22.5' });
   const dev = fakePort((c) => (c === 'SYST:DMM:RES?' ? `12,25.1,0,NAN,0,1,1,0,0,${++seq},0` : cfg[c] ?? null));
   useDev.setState({ idn: { model: 'XDM1041', serial: 'T', fw: '0.21.19' }, tc: null });
   remote('dmm', { func: 'TEMP' }, true); // as connect leaves it: store and lastSent agree
@@ -425,6 +394,35 @@ const DMM_0_21_19 = [
   await link.close();
   assert.deepEqual(distinct(dev.written), DMM_0_21_19, 'DMM commands on 0.21.19 unchanged');
   check();
+  await freshDmm();
+}
+
+// --- 0.23 level: the meter's Voltage warning settings (on/off, DC and AC threshold) are read with the config and
+// followed when changed on its keys; an unreadable one leaves the panel's fixed 60 V DC / 30 V AC
+{
+  let seq = 0;
+  const w = { on: '1,"On"', dc: '24', ac: '30' };
+  const { meter } = dmmPrefix();
+  const dev = fakePort((sent) => {
+    const c = meter(sent);
+    if (c === 'SYST:DMM:RES?') return `1,1.234,0,NAN,0,1,1,0,0,${++seq},0`;
+    const cfg = dmmCfg({ 'SYST:DMM:RANG:LIST?': '1,1000', 'SYST:DMM:TEMP:TYPE?': 'K', 'SYST:DMM:CONT? WARNING': w.on, 'SYST:DMM:CONT? WARNDC': w.dc, 'SYST:DMM:CONT? WARNAC': w.ac });
+    return cfg[c] ?? null;
+  });
+  const s = () => useDev.getState();
+  useDev.setState({ idn: { model: 'XDM1041', serial: 'T', fw: '0.23.10' }, tc: null, voltWarn: null });
+  remote('dmm', { func: 'VDC' }, true);
+  await link.open(dev.port);
+  runLoop('dmm', dmmLoop);
+  await until(() => s().voltWarn !== null, '0.23.10: the warning settings are read', 4000);
+  assert.deepEqual(s().voltWarn, { on: true, dc: 24, ac: 30 });
+  Object.assign(w, { on: '0,"Off"', dc: '48' }); // changed on the meter's keys
+  await until(() => s().voltWarn?.on === false && s().voltWarn?.dc === 48, 'a change on the meter is followed', 4000);
+  w.dc = '-113,"Undefined header"';
+  await until(() => s().voltWarn === null, 'an unreadable setting: the fixed thresholds', 4000);
+  await stopLoop();
+  await link.close();
+  check(3);
   await freshDmm();
 }
 

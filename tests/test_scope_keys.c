@@ -36,6 +36,13 @@ void log_printf(const char *fmt, ...) { (void)fmt; }
 static char toast[40];
 static uint32_t now = 10000;
 
+// CH1's V/div name at the probe tip, as the top bar shows it
+static const char *vd(void) {
+    static struct scope_channel c;
+    scope_channel(1, &c);
+    return sk_vdiv_name(&c);
+}
+
 static bool press(int key) {
     now += 1000;
     return sk_key(key, 0, now, toast, sizeof toast);
@@ -80,7 +87,7 @@ static void test_boot_and_trigger(void) {
     press(KEY_DOWN);
     press(KEY_DOWN);
     CHECK(scope_trigger_mv() == 200, "Down twice: 400, 200: %d", scope_trigger_mv());
-    CHECK(strstr(toast, "Trigger level 200mV"), "toast: %s", toast);
+    CHECK(!toast[0], "no toast: the top bar shows the level (%s)", toast);
 
     // Left/Right: the trigger point; a tap is 1 column, repeats double the step every 4, up to a division
     CHECK(sk_step(0) == 1 && sk_step(3) == 1 && sk_step(4) == 2 && sk_step(8) == 4 && sk_step(12) == 8 &&
@@ -117,7 +124,7 @@ static void test_sweep_cycle(void) {
     press(KEY_F3);
     CHECK(sk_focus() == SK_TRIG && sweep() == SCOPE_SWEEP_AUTO, "F3 from another mode only selects Trigger");
     press(KEY_F3);
-    CHECK(sweep() == SCOPE_SWEEP_NORMAL && strstr(toast, "Sweep Normal"), "F3 again: Normal (%s)", toast);
+    CHECK(sweep() == SCOPE_SWEEP_NORMAL && !toast[0], "F3 again: Normal, on the card (%s)", toast);
     press(KEY_F3);
     CHECK(sweep() == SCOPE_SWEEP_SINGLE, "then Single");
     press(KEY_F3);
@@ -131,15 +138,15 @@ static void test_scale(void) {
     press(KEY_F1);
     CHECK(sk_focus() == SK_SCALE && sk_channel() == 1, "F1: Scale on CH1");
     press(KEY_UP);
-    CHECK(range_of(1) == 7 && strstr(toast, "CH1 2V"), "Up: 2 V/div (%s)", toast);
+    CHECK(range_of(1) == 7 && !strcmp(vd(), "2V") && !toast[0], "Up: 2 V/div (%s)", toast);
     press(KEY_DOWN);
     press(KEY_DOWN);
     CHECK(range_of(1) == 5, "Down twice: 500 mV: %d", range_of(1));
     press(KEY_DOWN);
-    CHECK(range_of(1) == 4 && strstr(toast, "CH1 200mV"), "Down again: 200 mV, across the attenuator (%s)", toast);
+    CHECK(range_of(1) == 4 && !strcmp(vd(), "200mV"), "Down again: 200 mV, across the attenuator (%s)", toast);
     scope_set_range_ch(1, 1);
     press(KEY_DOWN);
-    CHECK(range_of(1) == 0 && strstr(toast, "CH1 10mV") && !strstr(toast, "limit"), "Down: 10 mV (%s)", toast);
+    CHECK(range_of(1) == 0 && !strcmp(vd(), "10mV") && !toast[0], "Down: 10 mV (%s)", toast);
     press(KEY_DOWN);
     CHECK(range_of(1) == 0 && strstr(toast, "CH1 10mV, limit"), "the lowest range holds (%s)", toast);
     scope_set_range_ch(1, 9);
@@ -147,7 +154,7 @@ static void test_scale(void) {
     CHECK(range_of(1) == 9 && strstr(toast, "CH1 10V, limit"), "and the highest (%s)", toast);
     scope_set_probe(1, 10);  // names at the probe tip: the same ladder, 100 mV to 100 V
     press(KEY_DOWN);
-    CHECK(range_of(1) == 8 && strstr(toast, "CH1 50V"), "10X: 5 V at the BNC is 50 V (%s)", toast);
+    CHECK(range_of(1) == 8 && !strcmp(vd(), "50V"), "10X: 5 V at the BNC is 50 V (%s)", toast);
     scope_set_range_ch(1, 0);
     press(KEY_DOWN);
     CHECK(strstr(toast, "CH1 100mV, limit"), "10X: the lowest is 100 mV at the tip (%s)", toast);
@@ -156,7 +163,7 @@ static void test_scale(void) {
     press(KEY_UP);
     CHECK(range_of(1) == 9 && strstr(toast, "CH1 10kV, limit"), "1000X: 10 V at the BNC is 10 kV (%s)", toast);
     press(KEY_DOWN);
-    CHECK(range_of(1) == 8 && strstr(toast, "CH1 5kV"), "1000X: 5 kV (%s)", toast);
+    CHECK(range_of(1) == 8 && !strcmp(vd(), "5kV"), "1000X: 5 kV (%s)", toast);
     scope_set_range_ch(1, 0);
     press(KEY_DOWN);
     CHECK(strstr(toast, "CH1 10V, limit"), "1000X: the lowest is 10 V at the tip (%s)", toast);
@@ -165,7 +172,7 @@ static void test_scale(void) {
     scope_set_range_ch(1, 9);
 
     press(KEY_RIGHT);
-    CHECK(tb_index() == TB_1MS + 1 && strstr(toast, "Timebase 2ms"), "Right: next timebase: %u (%s)", tb_index(), toast);
+    CHECK(tb_index() == TB_1MS + 1 && !toast[0], "Right: next timebase: %u (%s)", tb_index(), toast);
     press(KEY_LEFT);
     press(KEY_LEFT);
     CHECK(tb_index() == TB_1MS - 1, "Left twice: %u", tb_index());
@@ -234,7 +241,7 @@ static void test_position(void) {
     press(KEY_F2);
     CHECK(sk_focus() == SK_POS, "F2: Position");
     press(KEY_UP);
-    CHECK(pos_of(1) == 1 && strstr(toast, "CH1 pos 0.04 div"), "Up: 1 count, 0.04 div (%s)", toast);
+    CHECK(pos_of(1) == 1 && strstr(toast, "CH1 pos 0.04div"), "Up: 1 count, 0.04 div (%s)", toast);
     rep(KEY_UP, 4);
     rep(KEY_UP, 8);
     CHECK(pos_of(1) == 1 + 2 + 4, "repeating Up doubles: %d", pos_of(1));
@@ -257,7 +264,7 @@ static void test_position(void) {
     // Left/Right: the trigger point, the same quantity as in Trigger mode
     scope_set_hoff(0);
     press(KEY_RIGHT);
-    CHECK(scope_hoff() == -1 && strstr(toast, "H pos -0.04 div"), "Right: %d (%s)", (int)scope_hoff(), toast);
+    CHECK(scope_hoff() == -1 && strstr(toast, "H pos -0.04div"), "Right: %d (%s)", (int)scope_hoff(), toast);
     press(KEY_F3);
     press(KEY_LEFT);
     CHECK(scope_hoff() == 0 && strstr(toast, "Trig pt"), "Trigger mode: the same value moves: %d (%s)", (int)scope_hoff(), toast);

@@ -201,21 +201,45 @@ static void test_numbers(void) {
     meterfmt_fixed(b, 4, 123.456, 2);  // cut to fit
     CHECK_STR(b, "123");
     meterfmt_eng(b, sizeof b, 986.7, BASE_OHM);
-    CHECK_STR(b, "986.7 OHM");
+    CHECK_STR(b, "986.7OHM");
     meterfmt_eng(b, sizeof b, 1234.5, BASE_OHM);
-    CHECK_STR(b, "1.235 kOHM");
+    CHECK_STR(b, "1.235kOHM");
     meterfmt_eng(b, sizeof b, -0.02, BASE_V);
-    CHECK_STR(b, "-20.00 mV");
+    CHECK_STR(b, "-20.00mV");
     meterfmt_eng(b, sizeof b, 4.297e-4, BASE_F);
-    CHECK_STR(b, "429.7 uF");
+    CHECK_STR(b, "429.7uF");
     meterfmt_eng(b, sizeof b, 0.99999, BASE_V);
-    CHECK_STR(b, "1.000 V");
+    CHECK_STR(b, "1.000V");
     meterfmt_eng(b, sizeof b, 0, BASE_A);
-    CHECK_STR(b, "0.000 A");
+    CHECK_STR(b, "0.000A");
     meterfmt_eng(b, sizeof b, nan(""), BASE_A);
     CHECK_STR(b, "----");
     meterfmt_eng(b, sizeof b, 2e7, BASE_OHM);
-    CHECK_STR(b, "20.00 MOHM");
+    CHECK_STR(b, "20.00MOHM");
+}
+
+// dBm (OpenOSC d733ac4): across 50 ohm 0.2236 V is 0 dBm, 1 V +13.01, 1 mV -46.99; across 600 ohm 0.7746 V is 0 dBm
+// (0 dBu), 1 V +2.22. AC V and AC mV only; the reference is Settings > Meter > dBm's (0: off)
+static void test_dbm(void) {
+    float d = 99;
+    CHECK(meterfmt_dbm(METER_ACV, 0.2236068, 50, &d) && fabsf(d) < 0.001f);
+    CHECK(meterfmt_dbm(METER_ACV, 1.0, 50, &d) && fabsf(d - 13.0103f) < 0.001f);
+    CHECK(meterfmt_dbm(METER_ACMV, 0.001, 50, &d) && fabsf(d + 46.9897f) < 0.001f);
+    CHECK(meterfmt_dbm(METER_ACV, 750.0, 50, &d) && fabsf(d - 70.5115f) < 0.001f);
+    CHECK(meterfmt_dbm(METER_ACMV, 1e-5, 50, &d) && fabsf(d + 86.9897f) < 0.001f);
+    CHECK(meterfmt_dbm(METER_ACV, 0.7745967, 600, &d) && fabsf(d) < 0.001f);
+    CHECK(meterfmt_dbm(METER_ACV, 1.0, 600, &d) && fabsf(d - 2.2185f) < 0.001f);
+    CHECK(meterfmt_dbm_ohms(0) == 0 && meterfmt_dbm_ohms(1) == 50 && meterfmt_dbm_ohms(2) == 600);
+    CHECK(meterfmt_dbm_ohms(METER_DBM_REFS) == 0);
+    d = 99;
+    CHECK(!meterfmt_dbm(METER_ACV, 1.0, 0, &d) && d == 99);
+    CHECK(!meterfmt_dbm(METER_DCV, 1.0, 50, &d) && d == 99);
+    CHECK(!meterfmt_dbm(METER_FREQ, 1000.0, 50, &d));
+    CHECK(!meterfmt_dbm(METER_ACA, 1.0, 50, &d));
+    CHECK(!meterfmt_dbm(METER_ACV, 0.0, 50, &d));
+    CHECK(!meterfmt_dbm(METER_ACV, -1.0, 50, &d));
+    CHECK(!meterfmt_dbm(METER_ACV, nan(""), 50, &d));
+    CHECK(!meterfmt_dbm(METER_ACV, INFINITY, 50, &d) && d == 99);
 }
 
 static void feed(struct meter_session *s, const uint8_t *raw) {
@@ -236,7 +260,7 @@ static void test_jack(void) {
 // The voltage warning (OpenOSC #327's rule): from the threshold either sign, cleared below 95 % of it; OL in V or mV, never
 // in the diode test; a frame without a reading keeps the state; never current or Hz
 static void test_hazard(void) {
-    const unsigned dc = METER_HV_DC, ac = METER_HV_AC;
+    const unsigned dc = 48, ac = METER_HV_AC;  // DC set to 48 V (the default is 60)
     struct meter_decoded d = {.valid = true, .func = METER_DCV, .value = 47.99};
     CHECK(!meterfmt_hazard(&d, false, dc, ac));
     d.value = -48.0;
@@ -380,9 +404,9 @@ static void test_freq(void) {
     CHECK(meterfmt_range_label(METER_FREQ, 0) == NULL);
     char b[24];
     meterfmt_eng(b, sizeof b, 1499800, BASE_HZ);
-    CHECK_STR(b, "1.500 MHz");
+    CHECK_STR(b, "1.500MHz");
     meterfmt_eng(b, sizeof b, 49.97, BASE_HZ);
-    CHECK_STR(b, "49.97 Hz");
+    CHECK_STR(b, "49.97Hz");
 
     // A session follows the function: V and Hz readings never share statistics
     struct meter_session s;
@@ -833,9 +857,9 @@ static void test_trend(void) {
     CHECK(meterfmt_span_column_ms(METER_SPAN_1MIN) * METER_TREND_N == 60000);
     CHECK(meterfmt_span_column_ms(METER_SPAN_10MIN) * METER_TREND_N == 600000);
     CHECK(meterfmt_span_column_ms(METER_SPAN_1H) * METER_TREND_N == 3600000);
-    CHECK_STR(meterfmt_span_name(METER_SPAN_10S), "10 s");
-    CHECK_STR(meterfmt_span_name(METER_SPAN_1H), "1 h");
-    CHECK_STR(meterfmt_span_name(9), "1 min");  // out of range: the default
+    CHECK_STR(meterfmt_span_name(METER_SPAN_10S), "10s");
+    CHECK_STR(meterfmt_span_name(METER_SPAN_1H), "1h");
+    CHECK_STR(meterfmt_span_name(9), "1min");  // out of range: the default
     uint8_t good = METER_SPANS - 1, bad = METER_SPANS;
     CHECK(meterfmt_span_valid(&good) && !meterfmt_span_valid(&bad));
 
@@ -879,22 +903,34 @@ static void test_trend(void) {
     CHECK(t.n == 3 && t.lo[1] == 0.0f && t.hi[1] == 99.0f);  // 60 s of samples: three 15 s columns closed, a fourth open
 }
 
-// F1/F2 held: current from any other function, volts from current; never a current range from current
-static void test_f_hold(void) {
+// F1-F4: only F3, and F4 from current, reach a current function; every key stays in its group and cycles it
+static void test_f_key(void) {
     for (int f = 0; f < METER_FUNC_COUNT; f++) {
-        bool cur = meterfmt_is_current((enum meter_func)f);
-        CHECK(meterfmt_f_hold(false, (enum meter_func)f) == (cur ? METER_DCV : METER_DCA));
-        CHECK(meterfmt_f_hold(true, (enum meter_func)f) == (cur ? METER_ACV : METER_ACA));
+        enum meter_func t = (enum meter_func)f;
+        for (int k = 0; k < 4; k++) {
+            for (int fq = 0; fq < 2; fq++) {
+                enum meter_func n = meterfmt_f_key(k, t, fq);
+                CHECK(!meterfmt_is_current(n) || k == 2 || (k == 3 && meterfmt_is_current(t)));
+                CHECK(n != METER_FREQ || (fq && k == 0));
+            }
+        }
     }
+    CHECK(meterfmt_f_key(0, METER_DCV, true) == METER_ACV && meterfmt_f_key(0, METER_ACV, true) == METER_FREQ);
+    CHECK(meterfmt_f_key(0, METER_ACV, false) == METER_DCV && meterfmt_f_key(0, METER_FREQ, true) == METER_DCV);
+    CHECK(meterfmt_f_key(1, METER_DIODE, false) == METER_CAP && meterfmt_f_key(1, METER_CAP, false) == METER_OHM);
+    CHECK(meterfmt_f_key(2, METER_DCV, false) == METER_DCA && meterfmt_f_key(2, METER_DCA, false) == METER_ACA);
+    CHECK(meterfmt_f_key(3, METER_DCV, false) == METER_DCMV && meterfmt_f_key(3, METER_DCMV, false) == METER_ACMV);
+    CHECK(meterfmt_f_key(3, METER_ACA, false) == METER_DCMA && meterfmt_f_key(3, METER_DCMA, false) == METER_ACMA);
 }
 
 int main(void) {
-    test_f_hold();
+    test_f_key();
     test_decode();
     test_tables();
     test_freq();
     test_temp_func();
     test_numbers();
+    test_dbm();
     test_jack();
     test_hazard();
     test_session();

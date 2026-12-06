@@ -209,8 +209,13 @@ export function Stat({ label, value, tone }: { label: string; value: string; ton
   );
 }
 
-export function Slider({ label, value, min, max, step, show, onChange, color }: {
-  label: string; value: number; min: number; max: number; step: number; show: string; onChange: (v: number) => void; color?: string;
+// A key typed into a field that takes it (the SCPI console, a typed value); a range slider takes none.
+export const typingIn = (e: KeyboardEvent) => (e.target as Element).matches('input:not([type="range"]), textarea, select');
+
+// Double-click sets `reset` (null: off, for values where 0 is unwanted, like generator amplitude).
+export function Slider({ label, value, min, max, step, show, onChange, color, reset = 0 }: {
+  label: string; value: number; min: number; max: number; step: number; show: ReactNode; onChange: (v: number) => void; color?: string;
+  reset?: number | null;
 }) {
   return (
     <label className="block text-xs">
@@ -218,7 +223,7 @@ export function Slider({ label, value, min, max, step, show, onChange, color }: 
         <span className="text-muted">{label}</span>
         <span className="font-mono tabular-nums" style={{ color }}>{show}</span>
       </div>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(+e.target.value)} onDoubleClick={() => onChange(0)} className="w-full" style={{ accentColor: color ?? 'var(--color-accent)' }} />
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(+e.target.value)} onDoubleClick={reset === null ? undefined : () => onChange(reset)} className="w-full" style={{ accentColor: color ?? 'var(--color-accent)' }} />
     </label>
   );
 }

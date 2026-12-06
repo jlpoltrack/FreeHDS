@@ -15,9 +15,9 @@
 #define UI_GRID_Y 19
 #define UI_GRID_W 302
 #define UI_GRID_H 202
-#define UI_FOOT_Y 221                   // rows 221-239: one-line keys (the scope's)
+#define UI_FOOT_Y 221                   // rows 221-239 under the grid (the scope's readouts before 2026-12-05)
 #define UI_FOOT_H 19
-#define UI_KEYS_H 30                    // card keys (menus, meter): over the grid's lowest rows
+#define UI_KEYS_H 32                    // OpenOSC's cards, on every screen: over the grid's lowest 13 rows
 #define UI_KEYS_Y (GFX_H - UI_KEYS_H)
 #define UI_KEY_GAP 4
 #define UI_KEY_W ((GFX_W - 4 - 3 * UI_KEY_GAP) / 4)  // 76, as OpenOSC's cards
@@ -25,12 +25,14 @@
 typedef struct {
     const char *title;  // NULL or "": an empty card, or with a value the value alone (one-line keys)
     const char *value;  // second line on cards, after the title on one-line keys; may be NULL
-    uint8_t colour;     // value colour, 0 for UI_TEXT
-    bool live;          // the key does something now; inert keys are drawn muted
+    uint8_t colour;     // the value's colour (0: UI_TEXT), and the selected card's fill (0: UI_ACCENT)
+    bool live;          // the key does something now; inert keys are drawn as an empty frame, muted
 } ui_key_t;
 
-// Four keys for F1-F4 at row Y, H high: cards (title over value) when H >= 26, else one line each
+// Four keys for F1-F4 at row Y, H high: cards (title over value) when H >= 26, else one line each. As OpenOSC's: a
+// live card filled, the selected one in its colour with black text, an inert one a frame
 void ui_softkeys(const ui_key_t keys[4], int y, int h, int selected);
+const gfx_font_t *ui_card_value_font(const char *v);  // font_medium, or font_small for a value too wide for it
 int ui_softkey_value_w(const char *title);  // a one-line key's room for its value (font_medium) after TITLE (or none)
 
 typedef struct {
@@ -43,7 +45,14 @@ typedef struct {
     bool ble;                // a BLE host sent a command lately
 } ui_status_t;
 
-void ui_status_bar(const ui_status_t *s);
+// The top bars' marks, one-letter pills (owner, 2026-12-05: the words crowded the scope's): USB host light, a BLE
+// host lately blue, the generator's output on green. ui_link_marks draws the first two right to left from R and
+// returns the left edge, less a gap
+#define UI_USB_MARK "U"
+#define UI_BLE_MARK "B"
+#define UI_GEN_MARK "G"
+int ui_link_marks(int r, bool usb, bool ble);
+int ui_status_bar(const ui_status_t *s);  // returns the left edge of the icons at its right (BLE, USB, GEN, battery)
 // 17x9 icon; red when LOW (powermgr.h's threshold); a white bolt over it while CHARGING (not drawn when unknown)
 void ui_battery(int x, int y, int percent, bool low, bool charging);
 
@@ -53,10 +62,10 @@ int ui_tag(int x, int y, int h, const char *text, const gfx_font_t *f, uint8_t b
 int ui_hv_mark(int x, int y, int h);
 uint8_t ui_channel_colour(int ch);
 
-// Scope footer cell: channel tag, V/div, coupling, probe; muted when off
-int ui_channel_readout_w(int ch, const char *vdiv, const char *coupling, const char *probe);  // the drawn width
-void ui_channel_readout(int x, int y, int w, int ch, bool on, const char *vdiv, const char *coupling,
-                        const char *probe);
+// The top bars' text row from Y: its capitals centred on the pills (rows 1-17)
+int ui_readout_y(int y);
+// A trigger edge, 9 x 11 from x, y: a step with an arrowhead pointing up (rising) or down; returns its right end
+int ui_edge_icon(int x, int y, bool falling, uint8_t c);
 
 // A strip item (scope_screen.c): a label and its value
 typedef struct {
@@ -87,7 +96,7 @@ typedef struct {
 void ui_trend(int x, int y, int w, int h, const ui_trend_t *t);
 
 // Message box centred on the screen; TEXT may hold '\n'
-void ui_msgbox(const char *title, const char *text, uint8_t accent);
+void ui_msgbox(const char *title, const char *text, uint8_t accent);  // a line with tabs: a table's row
 // The firmware's one progress bar (power-off box, Auto Setup): a 12 px frame with the fill inside, PERMILLE 0-1000
 void ui_progress_bar(int x, int y, int w, int permille);
 // Box centred on the screen with a title, the bar, and a hint line under it (as the power-off box); the loader's
