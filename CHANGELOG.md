@@ -4,6 +4,105 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## 0.18.0 (2026-12-10)
+
+**A unit on 0.17.0 or older (flash layout V2) cannot take this update directly:** the updater refuses its loader.
+Move it to layout V3 first with the migration image from tag `layout-v2-migration` (`docs/install-recovery.md`
+section 8; it rewrites stage 0 once, a probe recovers a power cut inside that ~76 ms window), or install
+`install.bin` over SWD.
+
+- Flash layout V3: loader slots of 32 KB (were 48 KB) at `0x0806C800` and `0x08074800`, so the main image may grow to
+  382 KB (`APP_MAX` 391,168 bytes, was 350 KB); stage 0 tagged 3, loader V21 (its link moved), `:LOADer:LAYout?`
+  answers `0800D000,391168,3,0`. The migration image M3 (`:SYSTem:LAYout:MIGRate <crc>` wrote both V3 loader slots
+  and rewrote stage 0 in a ~76 ms window) moved the owner's unit from layout V2 on 2026-12-10 and was then removed; a
+  unit still in V2 needs it built from tag `layout-v2-migration` (`git archive layout-v2-migration`, runbook
+  `docs/install-recovery.md` section 8). `oscupdate.py` and the panel's updater refuse a V2 loader and point there,
+  and no image may write stage 0 again (only SWD). The main image writes loader slots only under a stage 0 of this
+  layout: under an older one `:SYSTem:LOADer:SLOTs?` says `STAGE0`, `:SYSTem:LOADer:UPDate` is refused, and
+  `:SYSTem:LOADer` still goes through stage 0.
+- System > About shows both loader slots' versions under the firmware's ("Loader V21 A, V21 B"; a dash for an empty or
+  damaged slot), read when the box opens.
+- Loader V23 and the main image: every file built at `-Os` (the last `-O3` file, the jump between images, now times its
+  100 ms USB detach by the cycle counter instead of a counted loop, V22), and that wait bounded by a pass count too,
+  so a cycle counter that does not run can't hold the jump (V23).
+- Screens redraw at most 20 times a second (was 30): the FPGA draws the trace, so only the readouts and menus follow.
+- Loader V20: the same code built at `-Os`, about 23 KB instead of 34.5 KB (the handoff spin keeps `-O3`);
+  the main image writes it to the spare slot at boot, the previous loader stays in the other slot (F2).
+- Decode: WS2812 LEDs (`DEC:PROT WS2812`, System > Decode > Protocol WS2812): each LED's green, red and blue,
+  numbered from the reset, codes between the two widths marked.
+- Decode: IR remote codes (`DEC:PROT IR`, System > Decode > Protocol IR) from a receiver module's output: NEC
+  (with its repeat code and command check), RC-5 and RC-6, address and command.
+- Decode: MDIO (`DEC:PROT MDIO`, System > Decode > Protocol MDIO): clause 22 frames on MDC (Source) and MDIO,
+  read or write, PHY and register address, data, an unanswered read marked; clause 45 frames by position.
+- Decode: 1-Wire (`DEC:PROT ONEWIRE`, System > Decode > Protocol 1-Wire) at standard speed: resets with their
+  presence pulse, the ROM command and the bytes, a ROM code's CRC-8 checked.
+- Decode: Modbus RTU (`DEC:PROT MODBUS`, System > Decode > Protocol Modbus): UART bytes on RS-485's input grouped
+  into frames by their silences, the address, function, data and CRC-16 (checked) shown.
+- Decode: CAN (`DEC:PROT CAN`, System > Decode > Protocol CAN): Classical frames from a transceiver's RXD or CANH -
+  CANL on CH1 - CH2 (Decode > Input, `DEC:CAN:SOUR`), at a set or detected bit rate up to 1 Mbit/s (Decode > Bit
+  rate, `DEC:CAN:BITR`) and sample point (`DEC:CAN:SAMP`): resynchronised on edges, destuffed, the CRC and ACK
+  checked; 11- and 29-bit IDs, remote frames. CAN FD too (`DEC:PROT CANFD` selects the same decoder): up to 64
+  bytes, the data phase at `DEC:CAN:FD:BITR` and `FD:SAMP`, the stuff count and CRC-17/21 checked. `DEC:DATA?`'s
+  value column widens past two digits for IDs and CRCs.
+- Decode: LIN (`DEC:PROT LIN`, System > Decode > Protocol LIN): break, then each frame read at its SYNC's own bit
+  time: the ID with its parity, the data and the checksum (enhanced or classic, `DEC:LIN:CHEC`), checked; lengths per
+  ID with `DEC:LIN:LENG`, else taken from the response. Baud and source are UART's. `DEC:RES?` no longer shows a
+  second channel's levels left from an earlier I2C or SPI decode.
+- Decode: RS-485 (`DEC:PROT RS485`, System > Decode > Protocol RS-485): UART across the pair, CH1 - CH2 from one
+  record in volts (each channel at its own V/div, probe and position), or a receiver's RO on one channel (Decode >
+  Input, `DEC:RS485:SOUR DIFF|CHAN1|CHAN2`, kept over power-off), with OpenOSC's `DEC:RS485:POL`. It takes 8 KB of RAM
+  for the second channel's record.
+- Decode: RS-232 (`DEC:PROT RS232`, System > Decode > Protocol RS-232; kept over power-off): UART on a line inverted
+  as TIA-232 has it, with the UART framing and baud settings. An older build given the record decodes UART instead.
+- Meter: the top bar names resistance `RES`, as the other functions are named in words (it showed `Ω`).
+- Meter: Settings > Meter > Diode beep (Off, the default; `SYST:DMM:CONT DIODEBEEP`; kept over power-off): in the
+  diode test the buzzer holds while the leads are shorted (0.100 V or less), beeps once on a silicon junction
+  (0.450-0.900 V) and twice on a likely Schottky (in between); once per contact after OL, never in hold, relative or
+  auto hold (OpenOSC 5fb025e's diode tones, on the scope's own beeper rather than a Wireless Module). Every sound now
+  goes through one player, so a key beep no longer cuts auto hold's beep short or the other way round.
+- SCPI: OpenOSC's `SYST:WIRE:BUZZ`, `SYST:WIRE:BUZZ?` and `SYST:WIRE:BUZZ:STOP` (its Wireless Module buzzer). This
+  model has none: the query reads `0,0`, a melody is checked as OpenOSC checks it and then refused (`-221`).
+- SCPI docs: OpenOSC 0.23.20's new decoders (`DEC:PROT MAVLINK|SBUS|CRSF|DSHOT`, `DEC:SBUS:POL`, `DEC:DSHOT:MODE`) are
+  listed as not built: the names answer `-224` as OpenOSC's other missing protocols do, and a test now holds it.
+- Scope: the top bar shows the sample rate, a record map as OpenOSC's (the record, the part on screen and the
+  trigger; none while rolling) and the battery's percentage beside its icon, as the meter's does. The trigger point's
+  marker over the grid takes the trigger source's colour, as its level does (it was orange).
+- Scope toasts made consistent: the horizontal position is `Trig point` in both F2's and F3's modes (it was `H pos` in
+  one, `Trig pt` in the other); the F2 hold says `View centered` (stopped: `Trig point centered`), the F3 hold
+  `Level 50%, trig point centered`; the key hints all say `Up/Dn` and `L/R`; Force with the scope stopped says
+  `Force: Run first`; a refused screenshot says `Busy, try again`.
+- On-screen text in US English: System > Colors, the meter's Warning color, `… canceled` (Auto Setup, Self
+  calibration, a screenshot). SCPI names and replies keep their spelling (`CANCELLED` is OpenOSC's).
+- BLE bridge: a release build (from `git archive`, no git) reports the firmware's version, `v0.17.0` form, in
+  `c3update.py --version` (it said `1`); a build in git keeps `git describe`.
+- Web panel: the connect screen names its build (`Panel build <commit> · <date>`, the last change to the panel), so
+  an offline copy can be told from the hosted one; in a browser without Web Bluetooth (Firefox) it says why the
+  Bluetooth choice is missing.
+- Web panel: Update firmware over USB (connect screen, or the menu with an HDS25S connected): picks `app.bin`, shows its
+  size, CRC-32 and SHA-256, and updates through the loader as `oscupdate.py` does, over WebUSB (Chrome, Edge); it also
+  finishes an update that left the scope in the loader. The panel's own SCPI link still sends no firmware command
+  ([docs/web-flasher.md](docs/web-flasher.md)).
+- Web panel: First install with a debug probe (SWD), on the connect screen: with a CMSIS-DAP v2 probe over WebUSB
+  (the Raspberry Pi debugprobe), backs up the whole 512 KB with the unit ID, installs `install.bin` and restores stock
+  from the backup, as `tools/re/mcuflash.py` does (same session, guards and checks; no OpenOCD). Built and checked
+  against a fake probe; backup and install tried on a scope at 2 MHz (restore not yet; [docs/web-flasher.md](docs/web-flasher.md)).
+- Web panel, link stability (OpenOSC Panel 0.34/0.38): a resync after a timeout marks its own try (`*ESE n`,
+  `*ESE?`), so a late answer can't leave every later reply one behind; a failed resync makes the next batch resync
+  first; a stray `#` is read as text, not as a block of NaN length (it froze the tab); a batch queued for one
+  connection never runs on the next; over Bluetooth, four failed resyncs in a row (about 17 s) close the link so the
+  panel reconnects, and edits wait 6 s (3 s on USB); Disconnect waits at most 1.5 s for a stalled loop.
+- Web panel (OpenOSC Panel 0.38): a hidden tab over Bluetooth paces the scope loop (250 ms a pass); record readouts
+  measure the channel `WAV:SOUR` already names first (one source change a pass, not two); a screenshot dialog closed
+  before its image arrived no longer keeps the image in memory.
+- Web panel (OpenOSC Panel 0.36): the scope's CSV and PNG buttons become one Export menu with a third choice,
+  PulseView (`.sr`, a sigrok session of the full record, float volts). Full-record exports stop a running scope for
+  the read and start it again as it was (Single re-armed), so CH1 and CH2 come from one record; channels of two
+  records save no file.
+- Web panel: a Reference menu beside Export works the scope's own reference waveforms R1-R4: save CH1 or CH2 into a
+  slot, show or hide, Follow or Fixed, clear. The panel draws the shown ones as the scope does, dimmed and dashed in
+  the channel's colour, and keeps up with changes made on the scope's keys. New query `:REFerence:STATe?` (a
+  signature that changes with each save or clear, and the held, shown and follow masks) and `SYST:CAP?` token `REF`.
+
 ## 0.17.0 (2026-12-06)
 
 **Update in this order:** the scope, then the bridge (the BLE level in `SYST:WIRE:RSSI?` needs both; an older

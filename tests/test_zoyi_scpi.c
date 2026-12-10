@@ -237,6 +237,45 @@ static void clear_errors(void) {
     }
 }
 
+// SYST:WIRE:BUZZ (OpenOSC 5fb025e): no Wireless Module buzzer, so 0,0; a melody is checked as OpenOSC checks it, then -221
+static void test_buzz(void) {
+    clear_errors();
+    CHECK(!strcmp(q("SYST:WIRE:BUZZ?"), "0,0") && err() == 0);
+    q("SYST:WIRE:BUZZ 440,180,0,60,659,220,880,380");
+    CHECK(err() == -221 && err() == 0);
+    q(":SYSTem:WIRE:BUZZer 440 , 180");
+    CHECK(err() == -221);
+    q("SYST:WIRE:BUZZ");
+    CHECK(err() == -109);
+    const char *malformed[] = {"440", "440,", "440,180,", "440,x", "-440,180", "440,70000", "440,180,659", ",180"};
+    for (unsigned i = 0; i < sizeof malformed / sizeof *malformed; i++) {
+        char line[64] = "SYST:WIRE:BUZZ ";
+        strcat(line, malformed[i]);
+        q(line);
+        CHECK(err() == -104);
+    }
+    const char *out_of_range[] = {"99,180", "8001,180", "440,9", "440,5001", "0,5001"};
+    for (unsigned i = 0; i < sizeof out_of_range / sizeof *out_of_range; i++) {
+        char line[64] = "SYST:WIRE:BUZZ ";
+        strcat(line, out_of_range[i]);
+        q(line);
+        CHECK(err() == -222);
+    }
+    q("SYST:WIRE:BUZZ 100,10,8000,5000,0,10");
+    CHECK(err() == -221);
+    char line[256] = "SYST:WIRE:BUZZ 440,10";
+    for (int i = 1; i < 16; i++) strcat(line, ",440,10");
+    q(line);
+    CHECK(err() == -221);  // 16 notes: checked, then refused
+    strcat(line, ",440,10");
+    q(line);
+    CHECK(err() == -222);  // 17
+    q("SYST:WIRE:BUZZ:STOP");
+    CHECK(err() == -221 && err() == 0);
+    q("SYST:WIRE:BUZZ:STOP 1");
+    CHECK(err() == -108);
+}
+
 // zoyi_gui's parse of an OpenOSC block: "#<d><digits><payload>\n"; payload "seq,n\n", n preamble lines, the bytes
 struct block {
     bool ok;
@@ -300,8 +339,9 @@ int main(void) {
     }
 
     // system
-    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.15.0,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI,CAL=ZERO") == 0);
+    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.15.0,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF,CAL=ZERO") == 0);
     test_rssi();
+    test_buzz();
     CHECK(strcmp(q("SYST:MODE?"), "SCOP") == 0);
     q("SYST:MODE DMM");
     CHECK(mode == MODE_METER && strcmp(q("SYST:MODE?"), "DMM") == 0);

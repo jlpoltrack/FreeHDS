@@ -21,7 +21,11 @@ void modes_toast(const char *text, uint32_t now) {
     strncpy(toast_text, text, sizeof toast_text - 1);
     toasts++;
 }
-static int armed = -1, violations, writes;
+static int armed = -1, violations, writes, beep_stops, writes_at_stop = -1;
+void beep_stop(void) {  // the write holds the main loop: the buzzer must be off before it starts
+    beep_stops++;
+    if (writes_at_stop < 0) writes_at_stop = writes;
+}
 void flash_arm_slot(int slot) { armed = slot; }
 bool flash_erase_page(uint32_t addr) {
     if (!flash_policy_app(addr, FLASH_PAGE, armed)) return violations++, false;
@@ -49,14 +53,15 @@ static void run(const char *line) {
     }
 }
 
-// Slots at versions VA and VB (0: erased), no main image
+// Slots at versions VA and VB (0: erased), no main image, a stage 0 of this layout
 static void state(uint32_t va, uint32_t vb) {
     memset(mem, 0xFF, sizeof mem);
+    put_stage0_tag(mem, STAGE0_VERSION);
     uint8_t img[3000];
     if (va) make_loader(img, 3000, 0, va), put_slot(mem, 0, img, 3000, va);
     if (vb) make_loader(img, 3000, 1, vb), put_slot(mem, 1, img, 3000, vb);
-    writes = toasts = violations = 0;
-    armed = -1;
+    writes = toasts = violations = beep_stops = 0;
+    armed = writes_at_stop = -1;
     toast_text[0] = 0;
     loader_mgr_reset();
 }
@@ -82,17 +87,25 @@ int main(void) {
     state(4, 0);
     CHECK(loader_mgr_ready());
     slots_query("A,4,0,5,NEEDED,NONE,?");
+    char about[40];
+    loader_mgr_about(about, sizeof about);  // About's line: an empty slot is a dash
+    CHECK(strcmp(about, "Loader V4 A, - B") == 0);
+    loader_mgr_about(about, 9);
+    CHECK(strcmp(about, "Loader V") == 0);
     loader_mgr_poll(1000, true, 4000, false);
     loader_mgr_poll(6000, false, 4000, false);  // not quiet: a key is down
     CHECK(writes == 0 && toasts == 0);
     loader_mgr_poll(6000, true, 4000, false);
     CHECK(writes == 0 && strcmp(toast_text, "Updating loader") == 0);  // the toast first, a frame before the stall
     loader_mgr_poll(6100, true, 4000, false);
-    CHECK(writes == 0);
+    CHECK(writes == 0 && beep_stops == 0);
     loader_mgr_poll(6300, true, 4000, false);
     CHECK(writes > 0 && violations == 0 && armed == -1);
+    CHECK(beep_stops == 1 && writes_at_stop == 0);  // silenced before the first erase
     CHECK(strcmp(toast_text, "Loader updated") == 0);
     slots_query("B,4,5,5,CURRENT,DONE,?");
+    loader_mgr_about(about, sizeof about);
+    CHECK(strcmp(about, "Loader V4 A, V5 B") == 0);
     uint8_t want_b[3000];  // slot B was rebuilt from A's image and the patch: it must be B's link exactly
     FILE *fb = fopen(FAKE_B_BIN, "rb");
     CHECK(fb && fread(want_b, 1, sizeof want_b, fb) == sizeof want_b);
@@ -187,6 +200,32 @@ int main(void) {
     slots_query("B,0,4,5,NEEDED,NONE,B");
     settle(6000, 4000, true);
     slots_query("A,5,4,5,CURRENT,DONE,B");
+
+    // Under an older stage 0 (V2's tag, or none) no slot is ever written: it would overwrite the loaders that stage 0
+    // starts. SLOTs? says STAGE0, UPDate is refused, and :SYSTem:LOADer may still go to stage 0 (its own judgement)
+    for (uint32_t tag = 0; tag < STAGE0_VERSION; tag++) {
+        state(0, 0);
+        if (tag) put_stage0_tag(mem, tag);
+        else memset(mem + STAGE0_TAG_OFF, 0xFF, 8);  // untagged: version 1
+        CHECK(!loader_mgr_stage0_ok() && loader_mgr_ready());
+        slots_query("NONE,0,0,5,STAGE0,NONE,?");
+        while (scpi_error_pop()) {
+        }
+        run(":SYSTem:LOADer:UPDate");
+        CHECK(scpi_error_pop() == SCPI_ERR_EXEC);
+        settle(0, 4000, true);
+        CHECK(writes == 0 && toasts == 0 && violations == 0);
+        state(4, 0);
+        put_stage0_tag(mem, tag ? tag : 1);
+        slots_query("A,4,0,5,STAGE0,NONE,?");
+        settle(0, 4000, true);
+        CHECK(writes == 0 && toasts == 0);
+    }
+    state(0, 0);
+    put_stage0_tag(mem, STAGE0_VERSION + 1);  // a newer stage 0 keeps this layout's slots
+    CHECK(loader_mgr_stage0_ok());
+    settle(0, 4000, true);
+    slots_query("A,5,5,5,CURRENT,DONE,?");
 
     printf("%s\n", fails ? "loader_mgr: FAILED" : "loader_mgr: OK");
     return fails != 0;

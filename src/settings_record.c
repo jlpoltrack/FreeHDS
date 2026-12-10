@@ -77,6 +77,28 @@ void settings_set_arb(struct settings *s, uint8_t v) {
     s->spare_tc[1] = v ? (uint8_t)(v ^ ARB_CHECK) : 0U;
 }
 
+#define DEC_EXT_CHECK 0x3AU
+
+static bool dec_ext_ok(const struct settings *s) {  // dec_ext in force: checked, a known protocol, UART in the core
+    uint8_t p = s->dec_ext & (uint8_t)~SETTINGS_DEC_RX;
+    return p > DECODE_SPI && p < DECODE_PROTOS && s->dec_ext_check == (uint8_t)(s->dec_ext ^ DEC_EXT_CHECK) &&
+           s->dec_proto == DECODE_UART;
+}
+
+uint8_t settings_dec_proto(const struct settings *s) {
+    return dec_ext_ok(s) ? (uint8_t)(s->dec_ext & ~SETTINGS_DEC_RX) : s->dec_proto;
+}
+
+bool settings_dec_rx(const struct settings *s) { return dec_ext_ok(s) && (s->dec_ext & SETTINGS_DEC_RX); }
+
+void settings_set_dec_proto(struct settings *s, uint8_t p, bool rx) {
+    bool ext = p > DECODE_SPI;
+    uint8_t v = (uint8_t)(p | (decode_has_input((enum decode_proto)p) && rx ? SETTINGS_DEC_RX : 0U));
+    s->dec_proto = ext ? (uint8_t)DECODE_UART : p;
+    s->dec_ext = ext ? v : 0U;
+    s->dec_ext_check = ext ? (uint8_t)(v ^ DEC_EXT_CHECK) : 0U;
+}
+
 static bool ilv_block_valid(const void *block) { return ilv_valid(block); }
 // The old thermocouple block: Both in its first byte, the rest spare (any content; older builds take any)
 static bool spare_block_valid(const void *block) { return *(const uint8_t *)block <= 1; }

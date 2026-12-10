@@ -3,7 +3,6 @@
 #include "board.h"
 #include "ctrfilter.h"
 #include "fpga.h"
-#include "hot.h"
 #include "log.h"
 #include "scope.h"
 #include "scope_priv.h"
@@ -27,7 +26,7 @@ static struct {
     unsigned n;
 } ctr[2];
 
-static HOT void ctr_push(int k, uint32_t now, int16_t per, int16_t span) {
+static void ctr_push(int k, uint32_t now, int16_t per, int16_t span) {
     if (ctr[k].n == CTR_HIST) {
         for (unsigned i = 1; i < CTR_HIST; i++) {
             ctr[k].per[i - 1] = ctr[k].per[i];
@@ -42,7 +41,7 @@ static HOT void ctr_push(int k, uint32_t now, int16_t per, int16_t span) {
     ctr[k].at[i] = now;
 }
 
-static HOT void ctr_read(int k, const struct chan *c, int16_t *per, int16_t *span, uint8_t *reads, uint8_t *group) {
+static void ctr_read(int k, const struct chan *c, int16_t *per, int16_t *span, uint8_t *reads, uint8_t *group) {
     uint32_t now = board_millis();
     uint32_t key = scope_priv_tb() | (uint32_t)c->range << 8 | (uint32_t)scope_priv_running() << 16 |
                    (uint32_t)scope_priv_two() << 17;
@@ -70,7 +69,7 @@ static HOT void ctr_read(int k, const struct chan *c, int16_t *per, int16_t *spa
 }
 
 // Reads only; stock reads the same registers for :MEASurement (0803885C), the scaling is oscfmt.c's
-HOT void scope_measure(int ch, struct scope_meas *m) {
+void scope_measure(int ch, struct scope_meas *m) {
     const struct chan *c = scope_priv_chan(ch);
     int k = ch == 2 ? 1 : 0;
     struct acq a;
@@ -109,7 +108,7 @@ HOT void scope_measure(int ch, struct scope_meas *m) {
 }
 
 // Stock's readout handshake (fpga-registers.md, "Screen points"); its writes bypass the trace, which keeps setups
-static HOT bool readout_begin(int ch, uint8_t *src, uint32_t timeout_ms) {
+static bool readout_begin(int ch, uint8_t *src, uint32_t timeout_ms) {
     *src = ch == 2 ? 0x4C : 0x4B;
     fpga_write(0x3A, 1);
     if (!scope_priv_running()) fpga_write(0x11, 1);  // stopped: the FPGA resamples the stored record
@@ -131,7 +130,7 @@ static HOT bool readout_begin(int ch, uint8_t *src, uint32_t timeout_ms) {
 
 // At 100 ns/div and faster the FPGA gives 300 values, one per column, and the other 300 reads repeat them
 // (2026-11-30): sent as (v, v) pairs the reply covers the screen once, as at every other timebase.
-HOT int scope_read_screen(int ch, int8_t *dst, unsigned n) {
+int scope_read_screen(int ch, int8_t *dst, unsigned n) {
     uint8_t src;
     if (!readout_begin(ch, &src, SCOPE_READOUT_TIMEOUT_MS)) return -1;
     struct acq a;
@@ -149,7 +148,7 @@ HOT int scope_read_screen(int ch, int8_t *dst, unsigned n) {
 // The signal's frequency from the period the screen shows, 0 if it shows no period (screenfreq.h). Streams the
 // readout, so it needs no buffer. At one value per column it also replaces *sq, the RMS sum: the FPGA's F4/F5 is
 // wrong there (a 1.24 V RMS sine read 0.73 or 1.77 V by where it fell, 2026-12-02); 300 values, as oscfmt divides.
-static HOT double screen_scan(int ch, int max, int min, int pos, int32_t *sq) {
+static double screen_scan(int ch, int max, int min, int pos, int32_t *sq) {
     struct sf f;
     sf_init(&f, max, min);
     struct acq a;

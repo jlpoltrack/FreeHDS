@@ -38,6 +38,8 @@ void slots_scan(const uint8_t *mem, struct slots *out);
 int slots_pick(const struct slots *s, bool other);
 // Main image committed (COMMIT_PAGE) and intact; FEED (may be NULL) is called between 16 KB pieces
 bool slots_app_ok(const uint8_t *mem, void (*feed)(void));
+// The version in the stage 0 page's tag (STAGE0_TAG_OFF); 1 for a page without one
+uint32_t slots_stage0_version(const uint8_t *mem);
 // What stage 0 does: the active slot, else the main image if it is intact, else nothing
 enum boot_target slots_boot_target(const uint8_t *mem, bool rollback, void (*feed)(void));
 

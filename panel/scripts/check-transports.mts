@@ -179,7 +179,7 @@ function fakeBle() {
 // `profile` flips 200 ms after SYST:MODE, *IDN? unanswered meanwhile. As on 0.22.20 over the module: the other
 // profile's queries answer NAN at once (the session is kept, nothing times out); SYST:, * and the generator
 // are answered in both.
-const meter = { profile: 'XDM1041', serial: 'TEST0001', busyUntil: 0, never: false, fw: '0.22.18', rssi: '-84,NAN,0', rssiAt: [] as number[] };
+const meter = { profile: 'XDM1041', serial: 'TEST0001', busyUntil: 0, never: false, fw: '0.22.18', rssi: '-84,NAN,0', rssiAt: [] as number[], ese: '0' };
 const EITHER = /^(SYST:(?!DMM:)|\*|SOUR|OUTP)/;
 const DMM_Q = /^(DMM:|SYST:DMM:)/;
 const meterIdn = () => `OpenOSC,${meter.profile},${meter.serial},${meter.fw}`;
@@ -190,8 +190,10 @@ FakeWS.meter = (cmd) => {
     setTimeout(() => { meter.profile = cmd.endsWith('SCOPe') ? 'DS1052' : 'XDM1041'; }, 200);
     return null;
   }
+  if (cmd.startsWith('*ESE ')) meter.ese = cmd.slice(5);
   if (!cmd.includes('?') || performance.now() < meter.busyUntil) return null;
   if (cmd === '*IDN?') return meterIdn();
+  if (cmd === '*ESE?') return meter.ese;
   if (cmd === 'SYST:WIRE:RSSI?') { meter.rssiAt.push(performance.now()); return meter.rssi; }
   if (!EITHER.test(cmd) && (meter.profile === 'XDM1041') !== DMM_Q.test(cmd)) return 'NAN';
   return cmd === 'SYST:ERR?' ? '-241,"Hardware missing"' : cmd === 'SOUR:VOLT?' ? 'NAN' : '0';

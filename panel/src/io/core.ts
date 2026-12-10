@@ -30,8 +30,11 @@ export function fail(msg: string) {
 // ZT706S generator commands are each followed by *OPC?: every one waits ~0.6 s for the module's
 // acknowledge (up to 6 s), and the firmware queues only 4 parsed commands. The ZT703S's own DAC needs
 // no wait: the next command is dispatched after the setting is applied either way (scpi/engine.cpp).
+// The default wait: wireless links stall 2–6 s at times (module), where 3 s failed edits the meter had applied.
+// A caller's own timeout stands.
 const isGen = (c: string) => /^(SOUR|OUTP)/i.test(c) && !c.includes('?');
-export async function ctl(cmds: string[], timeout = 3000, quiet = false): Promise<string | null> {
+const ctlMs = () => (link.kind === 'usb' ? 3000 : 6000);
+export async function ctl(cmds: string[], timeout = ctlMs(), quiet = false): Promise<string | null> {
   if (link.closed) return 'not connected';
   if (cmds.some(isGen)) timeout = Math.max(timeout, 8000);
   const opc = get().model === 'ZT706S';

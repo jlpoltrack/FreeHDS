@@ -357,7 +357,7 @@ void shots_abort(void) {
 
 bool shots_take_message(char *buf, size_t cap) {
     if (S.msg == M_NONE || cap < 24) return false;
-    static const char *const text[] = {"", "", "Save failed", "Busy", "No data flash", "Save cancelled"};
+    static const char *const text[] = {"", "", "Save failed", "Busy, try again", "No data flash", "Save canceled"};
     const char *t = text[S.msg];
     size_t n = 0;
     if (S.msg == M_SAVED) {

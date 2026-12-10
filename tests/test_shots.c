@@ -289,7 +289,7 @@ static void refusals(void) {
 
     fresh();
     CHECK(shots_request("OSC", ms_now()));
-    CHECK(!shots_request("OSC", ms_now()) && take() && strcmp(msg, "Busy") == 0);  // a second tap while one is held
+    CHECK(!shots_request("OSC", ms_now()) && take() && strcmp(msg, "Busy, try again") == 0);  // a second tap while one is held
     CHECK(!shots_clear());
     while (shots_busy()) pass();
     take();
@@ -450,7 +450,7 @@ static void abort_save(void) {
     for (unsigned i = 0; i < 150; i++) pass();
     CHECK(shots_busy() && hw_on);
     shots_abort();
-    CHECK(!shots_busy() && !hw_on && take() && strcmp(msg, "Save cancelled") == 0);
+    CHECK(!shots_busy() && !hw_on && take() && strcmp(msg, "Save canceled") == 0);
     CHECK(shots_count() == 1);
     save(3, "OSC");
     CHECK(shots_count() == 2 && stream_is(2, 3, "OSC") && stream_is(1, 1, "OSC"));

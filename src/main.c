@@ -169,7 +169,7 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (stock's command names, so Tools-Bench hds25s.py works) ----
 
-#define VERSION "0.17.0"
+#define VERSION "0.18.0"
 
 static bool loader_requested, uart_loader_requested;
 
@@ -177,6 +177,7 @@ static bool loader_requested, uart_loader_requested;
 // calibration's settings and trims back
 static __attribute__((noreturn)) void leave_for_loader(uint32_t base, uint32_t mailbox) {
     selfcal_cancel();
+    beep_stop();                         // beep_poll ends a sound only in this loop
     if (gen_is_on()) gen_output(false);  // the loader drives nothing: leave the output off
     scope_relay_release();               // nor the relay pulse (400 ms at most) held on
     uart_link_stop_tx();     // DMA0 channel 3
@@ -378,7 +379,7 @@ int main(void) {
         if (shots_take_message(shot_msg, sizeof shot_msg)) modes_toast(shot_msg, now);
         if (logs_app_take_message(shot_msg, sizeof shot_msg)) modes_toast(shot_msg, now);
 
-        // Shown screen, on change, <= 30 Hz, when nothing holds it (res.c)
+        // Shown screen, on change, <= 20 Hz, when nothing holds it (res.c)
         if (res_may_draw() && modes_draw(now)) status.frames++;
         if (status.frames) powermgr_frame_shown();
         enum app_mode m = modes_current();

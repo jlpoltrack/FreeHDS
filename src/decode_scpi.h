@@ -10,7 +10,26 @@
 
 #define DECODE_MAX 200U  // frames kept per capture (UART at 4 samples per bit fits at most 200 in 8000)
 
-enum decode_proto { DECODE_OFF, DECODE_UART, DECODE_I2C, DECODE_SPI };
+// The order is the menu's and the settings record's: append only. RS-232 is UART decoded inverted (TIA-232);
+// RS-485 is UART on CH1 - CH2, or on a receiver's output on the UART source channel. LIN shares UART's source and baud.
+// CAN reads a transceiver's RXD on that channel or CANH (CH1) - CANL (CH2), at its own bit rate. Modbus RTU is UART's
+// framing and baud on RS-485's input and polarity. 1-Wire, IR and WS2812 read the UART source channel by their own timing;
+// MDIO has MDC there and MDIO on the other channel.
+enum decode_proto {
+    DECODE_OFF, DECODE_UART, DECODE_I2C, DECODE_SPI, DECODE_RS232, DECODE_RS485, DECODE_LIN, DECODE_CAN, DECODE_MODBUS,
+    DECODE_ONEWIRE, DECODE_MDIO, DECODE_IR, DECODE_WS2812, DECODE_PROTOS
+};
+static inline int decode_is_uart(enum decode_proto p) { return p == DECODE_UART || p == DECODE_RS232 || p == DECODE_RS485; }
+static inline int decode_has_baud(enum decode_proto p) {
+    return decode_is_uart(p) || p == DECODE_LIN || p == DECODE_CAN || p == DECODE_MODBUS;
+}
+// One line read by the protocol's own timing: no baud
+static inline int decode_single(enum decode_proto p) {
+    return p == DECODE_ONEWIRE || p == DECODE_IR || p == DECODE_WS2812;
+}
+static inline int decode_has_input(enum decode_proto p) {  // CH1 - CH2 or one channel
+    return p == DECODE_RS485 || p == DECODE_CAN || p == DECODE_MODBUS;
+}
 enum decode_state { DECODE_NONE, DECODE_OK, DECODE_NOSIGNAL, DECODE_TIMEOUT, DECODE_SLOW, DECODE_BUSY };
 
 struct decode_status {
@@ -39,6 +58,7 @@ void decode_status(struct decode_status *s);
 // The last capture's frames (0 unless it decoded with the present protocol), and one as DEC:DATA?'s text column
 unsigned decode_items(const struct dec_item **items);
 void decode_item_text(char *out, size_t cap, const struct dec_item *it, enum decode_proto p);
+void decode_label_text(char *out, size_t cap, const struct dec_label *l, enum decode_proto p);  // the strip's short form
 
 // The last capture's frames in the screen's columns (0-299 of the applied timebase's window)
 unsigned decode_labels(struct dec_label *out, unsigned max);
@@ -46,9 +66,11 @@ unsigned decode_labels(struct dec_label *out, unsigned max);
 // Settings shared with the :DECode commands, for the scope's Decode menu
 enum decode_proto decode_proto(void);
 void decode_set_proto(enum decode_proto p);
-uint32_t decode_baud(void);  // 0: detect
+uint32_t decode_baud(void);  // 0: detect; CAN's bit rate while CAN is chosen, else UART's (LIN's) baud
 void decode_set_baud(uint32_t baud);
 int decode_source(void);  // the protocol's own line: UART data, I2C SDA, SPI clock (the other line on the other channel)
 void decode_set_source(int ch);
+bool decode_rx(void);  // RS-485, CAN or Modbus from one channel (an RO or RXD pin, decode_source()); else CH1 - CH2
+void decode_set_rx(bool rx);
 
 #endif

@@ -1,4 +1,4 @@
-// flash_policy.c: every address of the part against each image's rule (layout V2). Never written, by anyone: Owon's
+// flash_policy.c: every address of the part against each image's rule (layout V3). Never written, by anyone: Owon's
 // bootloader, the per-unit pages from FLASH_END; the loader writes the main image and the commit record and never a
 // slot; the main image only the one slot it has armed; stage 0 by no image (only over SWD).
 #include "flash_policy.h"

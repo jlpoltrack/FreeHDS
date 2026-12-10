@@ -1,5 +1,5 @@
 // Settings that survive power-off (docs/user-guide.md "Settings kept over power-off"), kept in settings_log.c's log:
-// the data flash's ring (none without the chip in layout V2; the migration image falls back to the V1 pages, read-only). Collected from the modules, applied at boot.
+// the data flash's ring (none without the chip). Collected from the modules, applied at boot.
 #ifndef SETTINGS_H
 #define SETTINGS_H
 

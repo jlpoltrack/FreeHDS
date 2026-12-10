@@ -8,6 +8,10 @@
 
 void loader_mgr_register(void);  // :SYSTem:LOADer:UPDate, :SYSTem:LOADer:SLOTs?, :DEBug:LOADer:CUT
 bool loader_mgr_ready(void);     // a loader slot boots: :SYSTem:LOADer has somewhere to go
+// Stage 0's tag is STAGE0_VERSION or newer: only then are slots written (an older one judges other slot addresses)
+bool loader_mgr_stage0_ok(void);
+// About's line: "Loader V21 A, V21 B", "-" for a slot that is empty or fails its checks (reads both slots' CRC)
+void loader_mgr_about(char *out, unsigned size);
 // Every main-loop pass. QUIET: no key held, no reply going out, no power box (a write stalls the CPU for
 // seconds). The write waits for the cell above LOADER_MIN_MV or a configured USB host.
 void loader_mgr_poll(uint32_t now, bool quiet, int battery_mv, bool usb_power);

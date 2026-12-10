@@ -405,3 +405,61 @@ and rewrote stage 0 once (measurements and the design: `docs/plan-layout.md` at 
 holds them and this section's runbook, should another unit in V1 ever turn up. Without them a V1 unit is installed over
 SWD (`mcuflash.py write-app build/install.bin`, section 6), and `oscupdate.py` refuses a loader that does not answer
 `:LOADer:LAYout?`.
+
+## 8. Layout V3 and its migration image M3 (done 2026-12-10; the M3 code is removed)
+
+M3 moved the owner's unit from V2 to V3 on 2026-12-10, following this runbook. Its code was then removed: `src/migrate/`,
+the `migrate` build target, `tools/mkmigrate.py`, `mkstage0.py`, `stage0_history.sh`, `stage0_old/`, `oscupdate.py
+--migrate` and their tests; tag `layout-v2-migration` holds them. The runbook stays as a record and for any other unit
+still on V2: build M3 and run steps 1-5 from a copy of that tag (`git archive layout-v2-migration | tar -x -C <dir>`),
+whose `oscupdate.py` still has `--migrate`; this tree's refuses a V2 loader. Step 6 and SWD recovery work from this tree.
+
+Layout V3 shrinks the loader slots from 48 KB to 32 KB (A `0x0806C800`, B `0x08074800`) so that the main image may grow
+to 382 KB, and needs a stage 0 tagged 3 (the plan: `docs/plan-layout-v3.md`). A unit on V2 moves once, without a probe,
+through M3 (`build/migrate.bin`): the V3 main image plus `src/migrate/`, small enough for the V2 loader. Under the V2
+stage 0 it is an ordinary main image that writes no loader slot by itself (`:SYSTem:LOADer:SLOTs?` says `STAGE0`); on
+the owner's command it writes both V3 slots, rewrites stage 0 (V2 to V3) in one short window, and jumps into the new
+loader. Only the window, about 75 ms, can leave a unit that needs the probe.
+
+`hds.py` below is Tools-Bench `hds25s/tools/hds.py` (`--ble` for the bridge); run everything from this repo's root with
+Tools-Bench's venv. USB is the safer link (no radio between steps), but the cell gate applies with USB too.
+
+1. **Before:** the unit runs a V2 build (loader V20 or older: `python tools/oscupdate.py --status` from the loader says
+   layout V2). Charge the cell to 3.9 V or more (the command refuses below 3900 mV, USB or not). Keep the probe at hand
+   if one exists; nothing below needs it unless the window is cut.
+2. **Build:** `cmake -S . -B build && cmake --build build`, then `tools/release_check.sh`. The build checks M3
+   (`tools/mkmigrate.py`: fits V2's 350 KB, carries the marker, the V3 loader and the V3 stage 0 page) and prints
+   `migrate.bin: <n> of 358400 bytes ...`.
+3. **Install M3:** `python tools/oscupdate.py --migrate build/migrate.bin` (or `--ble`). The V2 loader writes it like any
+   update and starts it. `oscupdate.py` sends M3 only with `--migrate` and only to a V2 loader; the panel's updater
+   refuses V2 loaders altogether. A cut here leaves the V2 loader in charge: run it again. Until step 5, the way back is
+   any V2 `app.bin` through `:SYSTem:LOADer` (still the V2 loader).
+4. **Check:** `python ../Tools-Bench/hds25s/tools/hds.py query ":SYSTem:LAYout:MIGRate?"`. Wanted:
+   `stage0=known-old`, `stage0_tag=2`, `v2_slotA`/`v2_slotB` the V2 loaders, `slotA=0,slotB=0`, `cell_mv` 3900 or more,
+   `ready=yes`; note `blob_crc=XXXXXXXX`. With `ready=no`, `why=` lists every reason. `stage0=unknown` means a V2 stage 0
+   build M3 does not carry: stop, save the page with
+   `python -c "import sys; sys.path.insert(0, '../Tools-Bench/hds25s/tools'); from hds25s import HDS25S; open('out/stage0_page.bin', 'wb').write(HDS25S().query_ieee(':SYSTem:LAYout:MIGRate:PAGE?'))"`
+   and add it to `tools/stage0_old/` only once it is known to be one of our V2 builds (`tools/stage0_history.sh`).
+5. **Migrate:** `python ../Tools-Bench/hds25s/tools/hds.py query ":SYSTem:LAYout:MIGRate XXXXXXXX" ":SYSTem:ERRor?"`
+   with the CRC from step 4; the error query answers `0,"No error"`. The screen says "Layout update: do not power off";
+   300 ms later the screen stalls about 2 s (slot A, then slot B: erase, program, read back, header last), then the
+   window (~75 ms), then the scope jumps into the V21 loader from slot A (loader screen, Play/Pause light alternating
+   red and green). `python tools/oscupdate.py --status` then says layout V3.
+6. **Install the V3 main image:** `python tools/oscupdate.py build/app.bin`. Then `hds.py query ":SYSTem:LOADer:SLOTs?"`:
+   `A,21,21,21,CURRENT,...`, and `:SYSTem:LAYout:MIGRate?` is no longer known (app.bin has no M3 code).
+
+What a power cut (or a flash fault) does at each point:
+
+| When | Result | What to do |
+|---|---|---|
+| Step 3 | The V2 loader stays in charge | Run step 3 again |
+| Step 5 before the window (the slot writes) | The first erase invalidates V2's B'; A' lasts until slot A's image reaches its header. The V2 stage 0 starts A' (which starts M3) or, with no V2 slot left, M3 directly: a working scope, without a loader meanwhile | Steps 4-5 again: M3 finishes the slots and goes on |
+| Step 5, a slot write fails without a cut | Toast "Layout update failed", `last=loader slot write failed: run it again`; no window | Step 5 again |
+| Step 5, the window fails without a cut | Three tries, then the V2 page is written back the same way (`last=stage 0 write failed, the V2 stage 0 is back`): M3 runs on through the V2 stage 0 | Step 5 again |
+| Step 5, **cut inside the window** | The bootloader refuses the page (the board switches off) or junk runs: dead until the probe | Probe on the MCU header: `python tools/re/mcuflash.py write-stage0 build/stage0.bin` (the same order as the window). Stage 0 V3 then starts the V3 loader A, which holds the valid slots; then step 6 |
+| Step 5, the window and the V2 restore both fail | `last=FAILED: stage 0 needs SWD`; M3 halts with the power held and the watchdog fed | Leave it on, attach the probe, `write-stage0` as above |
+| After the window, before step 6 | The V3 stage 0 starts loader A, which starts M3 (still committed; M3 under a V3 stage 0 is a normal main image) | Step 6 |
+| Step 6 | The V3 loader stays in charge | Step 6 again |
+
+Done: the owner's unit runs V3 (stage 0 tag 3, loaders V21 and since V22), M3 is tagged `layout-v2-migration` and
+deleted from the tree (plan, step 3 of the work).

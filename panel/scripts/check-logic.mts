@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { bodeEta, bodePlan, bodeRangeError, bodeSlow, bodeSweepPlan, decidesHigh, dmmFormatter, dmmLimits, dmmScale, hazard, fwAtLeast, fwHas, genMaxHz, interleaveBlockers, nextSignal, openHdsCaps, probesFor, rssiOf, scaleFor, signalText, signalWarning, SIGNAL_NONE, TIMEBASES, VDIV_MV, type TrigType } from '../src/device.ts';
 import { dmmRangeText, dmmValueText, fmtCharge, fmtStable, fmtTime, type DmmFormat, parseHz, parseSI, startsFreqEntry } from '../src/format.ts';
 import { addMeas, addStat, triggered, approxFreq, bodeResults, emptyStats, FFT_WINDOWS, fftNotes, fftSpanHz, bodeTone, findPeak, histogram, spanAtLeast, unwrapPhase, measure, peakIn, peakNear, spectrum, spectrumOf, stdDev, windowExtent, heldIdx, xyAxis, xyPair, type FftWindow, type Frame, type MeasStat } from '../src/dsp.ts';
-import { parseDecCsv, parseDecRes, parseFrame, parseMeas, screenWindow, trigDiff } from '../src/io/scope.ts';
+import { parseDecCsv, parseDecRes, parseFrame, parseMeas, parseRefSetup, screenWindow, trigDiff } from '../src/io/scope.ts';
 import { pointCmds, rerange, scopeRestore, sweepScope } from '../src/io/bode.ts';
 import { dmmDiff } from '../src/io/dmm.ts';
 import { genDiff } from '../src/io/gen.ts';
@@ -623,8 +623,14 @@ openHdsCaps('MODEL=HDS25S,FW=0.16.0,DATA=WAVE;MEAS;VWARN;RSSI');
 assert.deepEqual([fwHas('0.16.0', 'vwarn'), fwHas('0.16.0', 'rssi'), fwHas('0.16.0', 'v023')], [true, true, false]);
 openHdsCaps('MODEL=HDS25S,FW=0.16.0,DATA=WAVE;MEAS');
 assert.deepEqual([fwHas('0.16.0', 'vwarn'), fwHas('0.16.0', 'rssi')], [false, false]);
+// REF: the scope's references R1-R4; OpenOSC has none at any version.
+openHdsCaps('MODEL=HDS25S,FW=0.18.0,DATA=WAVE;MEAS;REF');
+assert.ok(fwHas('0.18.0', 'refs'), 'REF in SYST:CAP?');
 openHdsCaps(null);
-checks += 2;
+assert.ok(!fwHas('0.23.9', 'refs'), 'not on OpenOSC');
+assert.deepEqual(parseRefSetup('CHAN2,5.000e-01,2.000e-04,-1.200e+00,4.000e-01'), { ch: 1, vdiv: 0.5, tb: 2e-4, posDiv: -1.2, pts: null }, 'REF<n>:SETup?');
+assert.deepEqual([parseRefSetup('NONE'), parseRefSetup('CHAN3,1,1,0,0'), parseRefSetup('CHAN1,0,1,0,0'), parseRefSetup('CHAN1,1,1,0')], [null, null, null, null], 'SETup? out of shape');
+checks += 6;
 assert.deepEqual(interleaveBlockers(4 | 8 | 64), ['timebase', 'not CH1 alone', 'generator DAC']);
 // Probe picker: 20 and 200 from the 0.22 level only (the firmware refuses them before, -222).
 assert.deepEqual(probesFor('0.22.12'), [1, 10, 20, 50, 100, 200, 500, 1000, 10000]);

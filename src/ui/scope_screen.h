@@ -13,7 +13,11 @@
 #define UI_SCOPE_MEAS_BOTH 4      // items per channel with both channels' strips
 #define UI_SCOPE_LABELS 24        // decode labels on the screen at most
 #define UI_SCOPE_READOUT_X 45     // the top bar: the trigger's edge, source and level after the state (test_readout_fit)
-#define UI_STRIP_H 14             // a row of the measurement and cursor strips: over the grid, above the decode strip and keys
+// The top bar's record map, fixed left of the battery's widest "100%", then the sample rate right-aligned to it and
+// the G, U and B pills packed left of the rate; the widest of all clears the trigger (test_readout_fit)
+#define UI_SCOPE_MAP_W 24         // the outline; the record is the 22 px inside
+int ui_scope_map_x(void);
+#define UI_STRIP_H 14            // a row of the measurement and cursor strips: over the grid, above the decode strip and keys
 // The FPGA's grid lines are 25 px apart from (UI_GRID_X, UI_GRID_Y): centre row 119, column 160 (read back)
 #define UI_SCOPE_CY (UI_GRID_Y + 4 * 25)  // screen row of 0 V at position 0: 1 px per count
 #define UI_SCOPE_CX (UI_GRID_X + 6 * 25)  // trigger point with no horizontal offset
@@ -29,16 +33,18 @@ typedef struct {
 
 typedef struct {
     int16_t x0, x1;  // the frame's first and last readout column, 0-299 (at UI_TRACE_X0 + column)
-    char text[4];    // "48", "50W"
+    char text[12];   // "48", "50W", "ID12"; drawn only where it fits the box
     bool error;      // framing, parity or a missing ACK: drawn red
 } ui_dec_label_t;
 
 #define UI_DEC_ROWS 14  // table view: frames shown at once
+#define UI_DEC_DATA_X 124  // its Data column, from the grid's left; UART's Char column at UI_DEC_CHAR_X (test_dec_table_fit)
+#define UI_DEC_CHAR_X 172
 
 typedef struct {
     char num[5];    // "1"-"200"
     char time[10];  // from the trigger in the table's unit, "-123.45"; "" unknown
-    char data[8];   // DEC:DATA?'s text: "48", "48!", "S50W+P"
+    char data[14];  // DEC:DATA?'s text, at most 13: "48!", "S50W+P", "255:FF8000?!", "ID1ABCDEF0R!?" (test_decode_scpi)
     char ascii;     // UART: the character, 0 none
     bool error;     // framing, parity or a missing ACK: drawn red
 } ui_dec_row_t;
@@ -57,6 +63,10 @@ typedef struct {
     bool battery_charging;  // PB0 low: a bolt on the icon
     bool usb, gen;
     bool ble;  // a BLE host sent a command lately
+    char rate[10];     // the acquisition's sample rate, "500kS/s"; "" none
+    uint16_t map_len;  // the record map: record samples, 0 no map (rolling)
+    int32_t map_start, map_span;  // the screen's window: its first sample (may lie outside) and its length
+    int32_t map_trig;  // the trigger's sample, < 0 none
     ui_scope_ch_t ch[2];
     bool cal_fb;        // CAL tag at the grid's top right: calibration fallback
     bool readouts;      // measurement strip shown
@@ -85,7 +95,7 @@ typedef struct {
     bool dec_from_start;  // times from the record's first sample (roll mode: no trigger), not the trigger
     uint8_t dec_nrows;
     ui_dec_row_t dec_rows[UI_DEC_ROWS];
-    char toast[32];
+    char toast[40];
     const char *msg_title, *msg_text;  // message box over everything when MSG_TITLE is set
     char prog_title[24];     // a procedure runs (Auto Setup, Self calibration): the progress box with this title, PROGRESS permille
     const char *prog_hint;

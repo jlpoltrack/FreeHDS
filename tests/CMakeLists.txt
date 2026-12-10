@@ -41,8 +41,16 @@ target_link_options(test_led PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_led PROPERTIES C_STANDARD 11)
 add_test(NAME led COMMAND test_led)
 
+# beep.c on a fake buzzer register
+add_executable(test_beep test_beep.c ../src/beep.c)
+target_include_directories(test_beep PRIVATE ../src)
+target_compile_options(test_beep PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h")
+target_link_options(test_beep PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_beep PROPERTIES C_STANDARD 11)
+add_test(NAME beep COMMAND test_beep)
+
 # Serial decoders (src/decode/), deepread.c on a fake FPGA, decode_scpi.c on a fake deep read
-set(DECODE_SOURCES ../src/decode/decode.c ../src/decode/uart.c ../src/decode/i2c.c ../src/decode/spi.c)
+set(DECODE_SOURCES ../src/decode/decode.c ../src/decode/uart.c ../src/decode/i2c.c ../src/decode/spi.c ../src/decode/lin.c ../src/decode/can.c ../src/decode/modbus.c ../src/decode/onewire.c ../src/decode/mdio.c ../src/decode/ir.c ../src/decode/ws2812.c)
 add_executable(test_decode test_decode.c ${DECODE_SOURCES})
 add_executable(test_deepread test_deepread.c ../src/deepread.c)
 target_compile_options(test_deepread PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h)

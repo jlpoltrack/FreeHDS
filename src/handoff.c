@@ -23,11 +23,12 @@ void handoff_jump(uint32_t base, uint32_t mailbox) {
     SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk;
     MAILBOX[0] = mailbox;
     MAILBOX[1] = ~mailbox;
-    // ~100 ms detached, so the host notices: a calibrated-enough spin (about 4 cycles a pass)
-    for (uint32_t n = was_attached ? rcu_ck_ahb() / 40U : 0U; n; n--) {
-        if ((n & 0xFFFFU) == 0) board_watchdog_feed();
-        __asm volatile("" ::: "memory");
-    }
+    // 100 ms detached, so the host notices: timed by the cycle counter; a pass takes over a cycle, so the cap of
+    // n passes ends it (about 1 s) should the counter not run
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    uint32_t t0 = DWT->CYCCNT, n = was_attached ? rcu_ck_ahb() / 10U : 0U;
+    for (uint32_t pass = 0; pass < n && DWT->CYCCNT - t0 < n; pass++) board_watchdog_feed();
     board_watchdog_feed();
     uint32_t sp = REG32(base), entry = REG32(base + 4U);
     __asm volatile("msr msp, %0\n\tbx %1" : : "r"(sp), "r"(entry) : "memory");  // nothing may touch the stack between

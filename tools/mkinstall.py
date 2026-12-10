@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Builds build/install.bin for the first install (and any layout change) over SWD, from stage0.bin,
-loader_a.bin, loader_b.bin and app.bin, in layout V2 (src/layout.h): stage 0 padded with FF to the main image, the
+loader_a.bin, loader_b.bin and app.bin, in layout V3 (src/layout.h): stage 0 padded with FF to the main image, the
 main image, FF up to slot A, both loader slots with their headers (same version, so A boots), and the commit record,
 so the loader starts the image at once. Written with `tools/re/mcuflash.py write-app build/install.bin`.
 

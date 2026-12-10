@@ -192,6 +192,18 @@ static void images(void) {
     CHECK(!slots_image_ok(a, 4000, 0, &v));  // version 0 is "none"
 }
 
+// The stage 0 page's tag: its version, 1 without the magic (the first build)
+static void stage0_tag(void) {
+    memset(mem, 0xFF, STAGE0_SIZE);
+    CHECK(slots_stage0_version(mem) == 1U);
+    put_stage0_tag(mem, 2);
+    CHECK(slots_stage0_version(mem) == 2U);
+    put_stage0_tag(mem, STAGE0_VERSION);
+    CHECK(slots_stage0_version(mem) == STAGE0_VERSION);
+    mem[STAGE0_TAG_OFF] ^= 1;
+    CHECK(slots_stage0_version(mem) == 1U);
+}
+
 int main(void) {
     choice();
     struct {
@@ -213,6 +225,7 @@ int main(void) {
     sizes();
     boot_target();
     images();
+    stage0_tag();
     printf("%s\n", fails ? "slots: FAILED" : "slots: OK");
     return fails != 0;
 }

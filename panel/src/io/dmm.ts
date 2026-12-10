@@ -59,7 +59,7 @@ export async function flushDmm(a: Dmm, b: Dmm) {
   // CONF waits for the meter chip, up to 8 s. From 0.22.10 a range or AUTO change holds the next reply
   // until done too (SCPI_DESKTOP.md); harmless earlier, where the reply comes at once.
   const slow = conf || c.some((x) => /^(AUTO|RANGe) /.test(x));
-  const err = await ctl(toMeter(c), slow ? 12000 : 3000).finally(() => { confBusy = false; });
+  const err = await ctl(toMeter(c), slow ? 12000 : undefined).finally(() => { confBusy = false; });
   if (!conf) return;
   // Only an accepted CONF changes the function: a refused one leaves the old readings valid. Set after
   // the reply, so a RES? already in flight can't consume discardNext (Link answers batches in order).

@@ -94,7 +94,7 @@ static void collect(struct settings *s) {
     s->gen_freq_hz = gen_freq();
     s->gen_amp_mv = (int32_t)gen_amplitude_mv();
     s->gen_offset_mv = (int32_t)gen_offset_mv();
-    s->dec_proto = (uint8_t)decode_proto();
+    settings_set_dec_proto(s, (uint8_t)decode_proto(), decode_rx());
     s->dec_source = (uint8_t)decode_source();
     s->dec_baud = decode_baud();
     s->ilv = *scope_ilv();
@@ -104,6 +104,7 @@ static void collect(struct settings *s) {
     s->hv_ac = (uint8_t)(meter_ui_hv_volts(true) == METER_HV_AC ? 0U : meter_ui_hv_volts(true));
     s->hv_colour = (uint8_t)meter_ui_hv_colour();
     s->meter_dbm = (uint8_t)meter_ui_dbm_ref();
+    s->meter_diode = meter_diode_beep();
     s->probe[0] = (uint8_t)(1 + probe_idx(c1.probe));
     s->probe[1] = (uint8_t)(1 + probe_idx(c2.probe));
     s->input[0] = c1.input;
@@ -118,7 +119,7 @@ static void collect(struct settings *s) {
 // boot writes nothing new to the FPGA): CH2 before its range and the trigger source, the source before its level.
 void settings_text(struct tw *w) {
     static const char *const shapes[] = {"sine", "square", "ramp", "pulse"}, *const sweeps[] = {"auto", "normal", "single"};
-    static const char *const protos[] = {"off", "uart", "i2c", "spi"};
+    static const char *const protos[] = {"off", "uart", "i2c", "spi", "rs232", "rs485", "lin", "can", "modbus", "onewire", "mdio", "ir", "ws2812"};
     static const uint16_t factors[] = {1, 10, 100, 1000};
     struct settings s;
     struct scope_trigger t;
@@ -173,8 +174,10 @@ void settings_text(struct tw *w) {
     tw_kvu(w, "meter_warning_ac_v", s.hv_ac ? s.hv_ac : METER_HV_AC);
     tw_kvu(w, "meter_warning_colour", s.hv_colour);
     tw_kvu(w, "meter_dbm_ohms", meterfmt_dbm_ohms(s.meter_dbm));  // 0: off
-    tw_kv(w, "decode_protocol", protos[s.dec_proto > 3 ? 0 : s.dec_proto]);
+    tw_kv(w, "meter_diode_beep", s.meter_diode == 1 ? "on" : "off");
+    tw_kv(w, "decode_protocol", protos[settings_dec_proto(&s)]);  // core and dec_ext checked: below DECODE_PROTOS
     tw_kvu(w, "decode_source", s.dec_source);
+    tw_kv(w, "decode_input", settings_dec_rx(&s) ? "receiver" : "difference");
     tw_kvu(w, "decode_baud", s.dec_baud);
     tw_kvu(w, "brightness", s.brightness);
     tw_kvu(w, "dim_choice", s.dim);
@@ -265,7 +268,8 @@ static void apply(const struct settings *s) {
     gen_set_arb((int)(settings_arb(s) & SETTINGS_ARB_WAVE));
     gen_select_shape(settings_arb(s) & SETTINGS_ARB_ON ? GEN_ARB : (enum gen_shape)s->gen_shape);
 
-    decode_set_proto((enum decode_proto)s->dec_proto);
+    decode_set_proto((enum decode_proto)settings_dec_proto(s));
+    decode_set_rx(settings_dec_rx(s));
     decode_set_source(s->dec_source);
     decode_set_baud(s->dec_baud);
     if (memcmp(&s->ilv, scope_ilv(), sizeof s->ilv)) scope_set_ilv(&s->ilv);
@@ -275,6 +279,7 @@ static void apply(const struct settings *s) {
     meter_ui_set_hv_volts(true, s->hv_ac ? s->hv_ac : METER_HV_AC);
     meter_ui_set_hv_colour(s->hv_colour);
     if (!meter_ui_set_dbm_ref(s->meter_dbm)) meter_ui_set_dbm_ref(0);
+    meter_set_diode_beep(s->meter_diode == 1);
 }
 
 // True when the save is over (written or failed); false when it waits on a running erase (ring only, never with WAIT)

@@ -6,6 +6,7 @@
 #include "board.h"
 #include "clock.h"
 #include "keys.h"
+#include "loader_mgr.h"
 #include "modes.h"
 #include "powermgr.h"
 #include "scheme.h"
@@ -15,25 +16,31 @@
 
 const char sysmenu_defaults_text[] = "All settings go back to their\nfactory values; the generator\noutput turns off.";
 
-static char about[96];
+static char about[128], loaders[40];
 static uint32_t about_sec;  // the local second the text shows
 static const char *msg_title, *msg_text, *version;
 static bool confirm;  // the box asks Restore defaults: F1 does it, any other key cancels
 
 void sysmenu_init(const char *v) { version = v; }
 
-// Rebuilt at each opening: the date and time (local, with the offset) as of then
-const char *sysmenu_about(void) {
+// The date and time (local, with the offset) as of now; the loader line as of the box's opening
+static void about_build(void) {
     char when[CLOCK_NOW_TEXT];
     uint32_t now = board_millis();
     about_sec = clock_local_now(now);
     if (!clock_now_text(when, now)) strcpy(when, "No date or time set");
-    const char *parts[] = {"FreeHDS ", version, "\nScope, meter, generator\nGPL-3.0, no warranty\n", when};
+    const char *parts[] = {"FreeHDS ", version, "\n", loaders, "\nScope, meter, generator\nGPL-3.0, no warranty\n",
+                           when};
     unsigned n = 0;
-    for (unsigned p = 0; p < 4; p++) {
+    for (unsigned p = 0; p < 6; p++) {
         for (const char *s = parts[p]; *s && n + 1 < sizeof about; s++) about[n++] = *s;
     }
     about[n] = 0;
+}
+
+const char *sysmenu_about(void) {  // at each opening: the slots are read again (a CRC of both, once)
+    loader_mgr_about(loaders, sizeof loaders);
+    about_build();
     return about;
 }
 
@@ -76,7 +83,7 @@ bool sysmenu_action(uint16_t id) {
 
 bool sysmenu_about_tick(const char *shown) {
     if (shown != about || clock_local_now(board_millis()) == about_sec) return false;
-    sysmenu_about();
+    about_build();
     return true;
 }
 

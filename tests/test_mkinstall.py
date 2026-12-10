@@ -48,7 +48,7 @@ class Layout(unittest.TestCase):
         at = lambda addr, n: out[addr - L.STAGE0_BASE:addr - L.STAGE0_BASE + n]  # noqa: E731
         self.assertEqual(at(L.STAGE0_BASE, len(stage0())), stage0())
         self.assertEqual(at(L.STAGE0_BASE + len(stage0()), 8), b"\xff" * 8)
-        self.assertEqual(at(L.APP_BASE + 9000, 8), b"\xff" * 8)  # the main image's room up to slot A' is FF
+        self.assertEqual(at(L.APP_BASE + 9000, 8), b"\xff" * 8)  # the main image's room up to slot A is FF
         for slot in (0, 1):
             base = L.SLOT_BASES[slot]
             self.assertEqual(at(base, 3000), loader(slot))
@@ -68,12 +68,13 @@ class Layout(unittest.TestCase):
 
     def test_geometry(self):
         self.assertEqual(L.STAGE0_BASE, 0x0800C800)  # where Owon's bootloader jumps
-        self.assertEqual(L.APP_BASE, L.STAGE0_BASE + L.STAGE0_SIZE)  # V2: the main image right after stage 0
-        self.assertEqual(L.APP_MAX, 0x57800)
-        self.assertEqual(L.SLOT_BASES, (0x08064800, 0x08070800))
+        self.assertEqual(L.APP_BASE, L.STAGE0_BASE + L.STAGE0_SIZE)  # the main image right after stage 0 (V2 on)
+        self.assertEqual(L.APP_MAX, 0x5F800)
+        self.assertEqual(L.SLOT_BASES, (0x0806C800, 0x08074800))
+        self.assertEqual(L.SLOT_SIZE, 0x8000)  # V3: 32 KB slots (48 KB in V2)
         self.assertEqual(L.SLOT_BASES[0], L.APP_BASE + L.APP_MAX)
         self.assertEqual(L.SLOT_BASES[1], L.SLOT_BASES[0] + L.SLOT_SIZE)
-        self.assertEqual(L.SLOT_BASES[1] + L.SLOT_SIZE, L.COMMIT_PAGE)  # slot B' ends at the commit page
+        self.assertEqual(L.SLOT_BASES[1] + L.SLOT_SIZE, L.COMMIT_PAGE)  # slot B ends at the commit page
         self.assertEqual(L.SLOT_HEADER_OFF + L.FLASH_PAGE, L.SLOT_SIZE)
         self.assertEqual(L.FLASH_END, 0x0807D000)  # the per-unit pages follow
         for a in (L.STAGE0_BASE, *L.SLOT_BASES, L.APP_BASE, L.COMMIT_PAGE):
@@ -99,6 +100,7 @@ class Layout(unittest.TestCase):
             (stage0(L.STAGE0_SIZE + 2), loader(0), loader(1), app()),
             (stage0(tag=None), loader(0), loader(1), app()),       # a stage 0 without its version tag (V1's)
             (stage0(tag=1), loader(0), loader(1), app()),
+            (stage0(tag=2), loader(0), loader(1), app()),         # a stage 0 of layout V2: other slot addresses
             (stage0(), loader(0), loader(1), app()[:7]),
             (stage0(), loader(0), loader(1), app(L.APP_MAX + 2)),
         ]

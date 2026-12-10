@@ -14,9 +14,11 @@ commit, so the loader stays in charge (LED blinking) and this can simply be run 
 F1 at power-on also keeps the scope in the loader. The first install is over SWD:
 tools/re/mcuflash.py write-app build/install.bin. BLE needs loader 0.2 or later (the first loader listens on USB only).
 
-The loader says where the main image goes with :LOADer:LAYout? (layout V2: linked at 0x0800D000, loader V7 and
-later), and the image is checked against it before anything is sent. A loader that does not answer it is of the first
-layout, which nothing supports since the migration was removed (tag layout-v1-migration in both repos): refused.
+The loader says where the main image goes with :LOADer:LAYout? (layout V3: linked at 0x0800D000, up to 382 KB,
+loader V21 and later), and the image is checked against it before anything is sent. A loader of layout V2 (48 KB
+slots, loaders up to V20) takes nothing from here: the unit needs the one-time move to V3 first, with the migration
+image M3 built from tag layout-v2-migration (docs/install-recovery.md section 8). A loader that does not answer it is
+of the first layout (tag layout-v1-migration): refused.
 
 Over BLE the scope's UART has no flow control, and a flash erase stalls the MCU long enough to lose bytes, so
 nothing is sent while the loader writes flash. Loader 0.3 takes a window of lines (default 4 KB of image) back to
@@ -38,15 +40,16 @@ sys.path.insert(0, str(HERE.parents[1] / "Tools-Bench" / "hds25s" / "tools"))  #
 import hds25s  # noqa: E402
 
 # Repeated from Hardware-FreeHDS src/layout.h (its tools/check_layout.py compares them): the main image
-# follows stage 0 and ends at loader slot A', below B' and the commit page
+# follows stage 0 and ends at loader slot A, below B and the commit page (layout V3)
 STAGE0_BASE = 0x0800C800
 STAGE0_SIZE = 0x800
 COMMIT_PAGE = 0x0807C800
-SLOT_SIZE = 0xC000
+SLOT_SIZE = 0x8000
 SLOT_B_BASE = COMMIT_PAGE - SLOT_SIZE
 SLOT_A_BASE = SLOT_B_BASE - SLOT_SIZE
 APP_BASE = STAGE0_BASE + STAGE0_SIZE
 APP_MAX = SLOT_A_BASE - APP_BASE
+LAYOUT_NUMBER = 3  # the layout this tool sends to (:LOADer:LAYout?'s third field)
 CHUNK = 112  # bytes per :LOADer:DATA line: header + 224 hex digits (+ CRC over BLE) within 256 characters
 BLE_NAME = "HDS25S"
 BLE_TRIES = 8  # attempts in a row without progress before giving up (BLE)
@@ -177,7 +180,7 @@ class Layout:
     dry: bool = False
 
 
-LAYOUT_V2 = Layout(2, APP_BASE, APP_MAX)
+LAYOUT_V3 = Layout(LAYOUT_NUMBER, APP_BASE, APP_MAX)
 
 
 def parse_layout(reply: str) -> Layout:
@@ -198,7 +201,7 @@ def loader_layout(s: hds25s.HDS25S, tries: int = 2) -> Layout:
                      "is no longer supported; install by SWD (Hardware-FreeHDS tools/re/mcuflash.py write-app)")
 
 
-def vectors_ok(img: bytes, layout: Layout = LAYOUT_V2) -> bool:
+def vectors_ok(img: bytes, layout: Layout = LAYOUT_V3) -> bool:
     sp, reset = int.from_bytes(img[0:4], "little"), int.from_bytes(img[4:8], "little")
     return 0x20000000 < sp <= 0x2000FFF0 and reset & 1 and layout.base <= reset - 1 < layout.base + len(img)
 
@@ -208,9 +211,13 @@ def check_image(img: bytes, layout: Layout) -> str | None:
     and a loader that writes nothing."""
     if layout.dry:
         return "the loader is in a rehearsal: it writes nothing; power-cycle"
-    if layout != Layout(layout.number, APP_BASE, APP_MAX) or layout.number != 2:
+    if layout.number == 2:
+        return ("the loader serves layout V2 (48 KB loader slots): this unit needs the one-time move to layout V3 "
+                "first with the migration image M3, built from tag layout-v2-migration and sent by that tag's "
+                "tools/oscupdate.py --migrate (Hardware-FreeHDS docs/install-recovery.md section 8)")
+    if layout != LAYOUT_V3:
         return (f"the loader serves layout V{layout.number} at {layout.base:#x} ({layout.max} bytes): "
-                f"this tool knows only V2 at {APP_BASE:#x}")
+                f"this tool knows only V{LAYOUT_NUMBER} at {APP_BASE:#x}")
     if not 8 <= len(img) <= layout.max:
         return f"{len(img)} bytes; the loader (layout V{layout.number}) takes 8 to {layout.max}"
     if vectors_ok(img, layout):

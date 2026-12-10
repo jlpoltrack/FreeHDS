@@ -1,6 +1,7 @@
 #include "scope_screen.h"
 
 static int clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+static int64_t clamp64(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 // Channel ground marker in the left margin: numbered tab, tip touching the grid; never below BOTTOM (the keys)
 static void ground_marker(int ch, int pos, int bottom) {
@@ -11,6 +12,34 @@ static void ground_marker(int ch, int pos, int bottom) {
     gfx_text(1, y - 5, tag, &font_small, UI_BLACK);
     gfx_vline(8, y - 3, 7, c);
     gfx_vline(9, y - 1, 3, c);
+}
+
+// The top bar's record map, as OpenOSC's: the whole record outlined, the screen's window in grey (2 px at least,
+// kept inside), the trigger a T in its source's colour whose head rises above the strip
+int ui_scope_map_x(void) {  // left of the battery at "100%" and all three pills (6 px padding, 3 px apart: ui_status_bar)
+    int r = GFX_W - 2 - 17 - 3 - gfx_text_width("100%", &font_small) - 6;
+    static const char *const marks[] = {UI_GEN_MARK, UI_USB_MARK, UI_BLE_MARK};
+    for (int i = 0; i < 3; i++) r -= gfx_text_width(marks[i], &font_small) + 6 + 3;
+    return r - UI_SCOPE_MAP_W;
+}
+
+static void record_map(const ui_scope_view_t *v) {
+    enum { Y = 5, H = 9, IN = UI_SCOPE_MAP_W - 2 };
+    const int X = ui_scope_map_x();
+    gfx_rect(X, Y, UI_SCOPE_MAP_W, H, UI_FRAME);
+    gfx_fill(X + 1, Y + 1, IN, H - 2, UI_PANEL);
+    int64_t len = v->map_len, a = v->map_start, b = a + (v->map_span > 0 ? v->map_span : 1);
+    int left = (int)(clamp64(a, 0, len) * IN / len);
+    int right = (int)((clamp64(b, 0, len) * IN + len - 1) / len);
+    int w = clamp(right - left, 2, IN);
+    left = clamp(left, 0, IN - w);
+    gfx_fill(X + 1 + left, Y + 1, w, H - 2, UI_MUTED);
+    if (v->map_trig >= 0) {
+        int t = clamp((int)((int64_t)v->map_trig * IN / len), 0, IN - 1);
+        uint8_t tc = ui_channel_colour(v->trig_ch);
+        gfx_vline(X + 1 + t, Y + 1, H - 2, tc);
+        gfx_fill(X + t, Y - 2, 3, 2, tc);
+    }
 }
 
 static bool (*ref_read)(unsigned n, unsigned off, int8_t *buf, unsigned len);
@@ -77,17 +106,17 @@ static void markers(const ui_scope_view_t *v) {
 
 // Trigger point: a small triangle on the grid's top edge, pointing down. Past the edge (the horizontal
 // position moved it off the screen) a triangle pointing out of the screen sits at that edge instead.
-static void position_marker(int dx) {
+static void position_marker(int dx, uint8_t c) {  // in the trigger source's colour, as its level and top-bar summary
     int lo = UI_GRID_X + 4, hi = UI_GRID_X + UI_GRID_W - 5, x = UI_SCOPE_CX + dx;
     if (x >= lo && x <= hi) {
         for (int i = 0; i < 5; i++) {
-            gfx_hline(x - (4 - i), UI_GRID_Y + i, 2 * (4 - i) + 1, UI_ACCENT);
+            gfx_hline(x - (4 - i), UI_GRID_Y + i, 2 * (4 - i) + 1, c);
         }
         return;
     }
     bool left = x < lo;
     for (int i = 0; i < 5; i++) {  // apex at the edge, 9 rows tall at the base
-        gfx_vline(left ? UI_GRID_X + i : UI_GRID_X + UI_GRID_W - 1 - i, UI_GRID_Y + 4 - i, 2 * i + 1, UI_ACCENT);
+        gfx_vline(left ? UI_GRID_X + i : UI_GRID_X + UI_GRID_W - 1 - i, UI_GRID_Y + 4 - i, 2 * i + 1, c);
     }
 }
 
@@ -127,8 +156,8 @@ static void decode_table(const ui_scope_view_t *v) {
     for (int i = 0; u[i] && i < 2; i++) tt[5 + i] = u[i] == 'u' ? UI_MICRO[0] : u[i];
     gfx_text_box(x, ty, 34, font_small.height, "#", &font_small, UI_MUTED, GFX_RIGHT);
     gfx_text_box(x, ty, 112, font_small.height, v->dec_from_start ? "From start" : tt, &font_small, UI_MUTED, GFX_RIGHT);
-    gfx_text(x + 124, ty, "Data", &font_small, UI_MUTED);
-    if (v->dec_rows[0].ascii || !v->dec_nrows) gfx_text(x + 172, ty, "Char", &font_small, UI_MUTED);
+    gfx_text(x + UI_DEC_DATA_X, ty, "Data", &font_small, UI_MUTED);
+    if (v->dec_rows[0].ascii || !v->dec_nrows) gfx_text(x + UI_DEC_CHAR_X, ty, "Char", &font_small, UI_MUTED);
     gfx_hline(x + 2, ty + fh, w - 4, UI_FRAME);
     for (int i = 0; i < v->dec_nrows && i < UI_DEC_ROWS; i++) {
         const ui_dec_row_t *r = &v->dec_rows[i];
@@ -137,10 +166,10 @@ static void decode_table(const ui_scope_view_t *v) {
         uint8_t c = r->error ? UI_RED : UI_TEXT;
         gfx_text_box(x, ry, 34, pitch, r->num, &font_small, UI_MUTED, GFX_RIGHT);
         gfx_text_box(x, ry, 112, pitch, r->time, &font_small, c, GFX_RIGHT);
-        gfx_text(x + 124, ry, r->data, &font_small, c);
+        gfx_text(x + UI_DEC_DATA_X, ry, r->data, &font_small, c);
         if (r->ascii) {
             char a[2] = {r->ascii, 0};
-            gfx_text(x + 184, ry, a, &font_small, c);
+            gfx_text(x + UI_DEC_CHAR_X + 12, ry, a, &font_small, c);
         }
     }
 }
@@ -359,7 +388,12 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
         .running = v->running, .state = v->state, .battery = v->battery, .battery_low = v->battery_low,
         .battery_charging = v->battery_charging, .usb = v->usb, .gen = v->gen, .ble = v->ble,
     };
-    int icons = ui_status_bar(&s);
+    // The sample rate and the record map left of the pills' reserved room: they never move as the pills come and go
+    int mx = ui_scope_map_x(), rate_x = mx - 3 - (v->rate[0] ? gfx_text_width(v->rate, &font_small) : 0);
+    ui_status_bar(&s);
+    int icons = rate_x - 3;
+    if (v->rate[0]) gfx_text(rate_x, ui_readout_y(0), v->rate, &font_small, UI_TEXT);
+    if (v->map_len) record_map(v);
     int x = UI_SCOPE_READOUT_X;  // test_readout_fit: the widest level fits
     if (v->trig_level[0] && x < icons) {  // the edge, the source's tag and the level in its colour
         gfx_rect_t was = gfx_clip_get();
@@ -375,7 +409,7 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
     if (v->refs) references(v);
 
     markers(v);
-    if (!v->trig_hidden) position_marker(v->trig_x);
+    if (!v->trig_hidden) position_marker(v->trig_x, ui_channel_colour(v->trig_ch));
     if (v->cursors) cursor_lines(v);
 
     // The strips stack up from the cards (over the grid's last rows), over the decode strip when it is shown

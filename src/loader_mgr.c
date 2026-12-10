@@ -1,5 +1,6 @@
 #include "loader_mgr.h"
 
+#include "beep.h"
 #include "board.h"
 #include "flash.h"
 #include "loader_blobs.h"
@@ -55,13 +56,43 @@ void loader_mgr_reset(void) {
     cut_budget = 0;
 }
 
+// Slots are written only under a stage 0 of this layout: under an older one (V2) the V3 slots would overwrite the
+// loaders it starts, and it could start none of ours
+bool loader_mgr_stage0_ok(void) { return slots_stage0_version(loader_mgr_mem) >= STAGE0_VERSION; }
+
 bool loader_mgr_ready(void) {
+    if (!loader_mgr_stage0_ok()) return true;  // an older stage 0 judges its own slots, else starts this image again
     struct slots s;
     slots_scan(loader_mgr_mem, &s);
     return s.active >= 0;
 }
 
+void loader_mgr_about(char *out, unsigned size) {
+    struct slots s;
+    slots_scan(loader_mgr_mem, &s);
+    char t[40] = "Loader ";
+    unsigned n = 7;
+    for (int i = 0; i < 2; i++) {
+        char v[12];
+        unsigned k = 0;
+        if (s.slot[i].valid) {
+            for (uint32_t x = s.slot[i].version; x || !k; x /= 10U) v[k++] = (char)('0' + x % 10U);
+            t[n++] = 'V';
+            while (k) t[n++] = v[--k];
+        } else {
+            t[n++] = '-';
+        }
+        t[n++] = ' ';
+        t[n++] = i ? 'B' : 'A';
+        if (!i) t[n++] = ',', t[n++] = ' ';
+    }
+    t[n] = 0;
+    for (n = 0; t[n] && n + 1 < size; n++) out[n] = t[n];
+    if (size) out[n] = 0;
+}
+
 static void run_write(uint32_t now) {
+    if (!loader_mgr_stage0_ok()) return;
     struct lu_flash f = flash_ops();
     struct lu_blob b = blob_now();
     last_result = L_NONE;
@@ -69,6 +100,7 @@ static void run_write(uint32_t now) {
         struct lu_plan p;
         lu_plan(&f, &b, &p);
         if (p.status != LU_NEEDED) break;
+        beep_stop();  // the write holds the main loop, where beep_poll ends a sound
         log_printf("loader: writing slot %c, version %lu", SLOT_NAME(p.target), (unsigned long)p.blob_version);
         cut_hit = false;
         cut_left = cut_budget;
@@ -84,6 +116,12 @@ static void run_write(uint32_t now) {
 void loader_mgr_poll(uint32_t now, bool quiet, int battery_mv, bool usb_power) {
     if (!quiet) return;
     if (phase == IDLE && !auto_done && now >= AUTO_AFTER_MS) {
+        if (!loader_mgr_stage0_ok()) {
+            log_printf("loader: stage 0 V%lu is older than this layout: no slot writes",
+                       (unsigned long)slots_stage0_version(loader_mgr_mem));
+            auto_done = true;
+            return;
+        }
         struct lu_flash f = flash_ops();
         struct lu_blob b = blob_now();
         struct lu_plan p;
@@ -114,12 +152,14 @@ void loader_mgr_poll(uint32_t now, bool quiet, int battery_mv, bool usb_power) {
 
 static int s_update(const scpi_req_t *req) {
     (void)req;
+    if (!loader_mgr_stage0_ok()) return SCPI_ERR_EXEC;  // the slots stay as the older stage 0 needs them
     if (phase == IDLE) phase = REQUESTED;  // at the next quiet moment, even without the boot delay
     return SCPI_OK;
 }
 
 // :SYSTem:LOADer:SLOTs? -> <active A|B|NONE>,<version A>,<version B> (0: not valid),<this image's loader>,
-// <CURRENT|NEEDED|BADBLOB>,<last write NONE|DONE|FAILED|CUT|BATTERY>,<A|B|? whose loader started this boot>
+// <CURRENT|NEEDED|BADBLOB|STAGE0 (stage 0 older than the layout: no writes)>,<last write NONE|DONE|FAILED|CUT|BATTERY>,
+// <A|B|? whose loader started this boot>
 static int q_slots(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct lu_flash f = flash_ops();
@@ -128,6 +168,7 @@ static int q_slots(const scpi_req_t *req, scpi_out_t *out) {
     lu_plan(&f, &b, &p);
     static const char *const status[] = {"CURRENT", "NEEDED", "BADBLOB"};
     static const char *const lastname[] = {"NONE", "DONE", "FAILED", "CUT", "BATTERY"};
+    bool s0 = loader_mgr_stage0_ok();
     scpi_out_str(out, p.slots.active < 0 ? "NONE" : p.slots.active ? "B" : "A");
     for (int i = 0; i < 2; i++) {
         scpi_out_str(out, ",");
@@ -136,7 +177,7 @@ static int q_slots(const scpi_req_t *req, scpi_out_t *out) {
     scpi_out_str(out, ",");
     scpi_out_int(out, (long)p.blob_version);
     scpi_out_str(out, ",");
-    scpi_out_str(out, status[p.status]);
+    scpi_out_str(out, s0 ? status[p.status] : "STAGE0");
     scpi_out_str(out, ",");
     scpi_out_str(out, lastname[last_result]);
     scpi_out_str(out, booted == LU_BOOTED_A ? ",A" : booted == LU_BOOTED_B ? ",B" : ",?");

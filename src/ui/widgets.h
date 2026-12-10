@@ -55,6 +55,8 @@ int ui_link_marks(int r, bool usb, bool ble);
 int ui_status_bar(const ui_status_t *s);  // returns the left edge of the icons at its right (BLE, USB, GEN, battery)
 // 17x9 icon; red when LOW (powermgr.h's threshold); a white bolt over it while CHARGING (not drawn when unknown)
 void ui_battery(int x, int y, int percent, bool low, bool charging);
+// "NN%" ending 3 px left of the icon at X (none when unknown); returns the right edge for the next mark, less a gap
+int ui_battery_text(int x, int percent, uint8_t colour);
 
 // Rounded tag with text; returns the x after it
 int ui_tag(int x, int y, int h, const char *text, const gfx_font_t *f, uint8_t bg, uint8_t fg);

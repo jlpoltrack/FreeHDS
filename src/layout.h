@@ -1,6 +1,6 @@
-// Flash and RAM layout (V2) shared by stage 0, the loader slots, the main image and the tools (docs/loader-and-updates.md).
+// Flash and RAM layout (V3) shared by stage 0, the loader slots, the main image and the tools (docs/loader-and-updates.md).
 // The single source of truth: the linker scripts (ld/*.ld, preprocessed with this file) and tools/mkinstall.py
-// read it; tools/check_layout.py compares tools/re/mcuflash.py and tools/oscupdate.py.
+// read it; tools/check_layout.py compares tools/re/mcuflash.py, tools/oscupdate.py and the panel's copies.
 #ifndef LAYOUT_H
 #define LAYOUT_H
 
@@ -14,12 +14,12 @@
 #define RAM_BASE UL(0x20000000)
 #define MAILBOX_ADDR UL(0x2000FFF0)  // 16 bytes above every stack, kept across a jump
 
-// Layout V2: stage 0, then the main image in the zero-wait flash, then the two loader slots below the commit page.
-// Owon's bootloader jumps to STAGE0_BASE; page-aligned, in this order:
+// Layout V3 (docs/plan-layout-v3.md): stage 0, then the main image in the zero-wait flash, then the two loader slots
+// below the commit page. Owon's bootloader jumps to STAGE0_BASE; page-aligned, in this order:
 #define STAGE0_BASE UL(0x0800C800)  // stage 0: changed only over SWD (one page)
 #define STAGE0_SIZE FLASH_PAGE
-#define COMMIT_PAGE UL(0x0807C800)  // commit record, written last by an update (the same page as in V1)
-#define SLOT_SIZE UL(0xC000)        // a loader slot (48 KB): image pages, then the header page
+#define COMMIT_PAGE UL(0x0807C800)  // commit record, written last by an update (the same page since V1)
+#define SLOT_SIZE UL(0x8000)        // a loader slot (32 KB, 48 KB in V2): image pages, then the header page
 #define SLOT_B_BASE (COMMIT_PAGE - SLOT_SIZE)
 #define SLOT_A_BASE (SLOT_B_BASE - SLOT_SIZE)
 #define APP_BASE (STAGE0_BASE + STAGE0_SIZE)  // main image: vector table first
@@ -36,10 +36,10 @@
 
 // Stage 0 carries a version tag at a fixed page offset (ld/stage0.ld.in); a stage 0 without it counts as version 1
 #define STAGE0_TAG_OFF UL(0x7F0)
-#define STAGE0_VERSION 2
-#define LAYOUT_NUMBER 2  // :LOADer:LAYout? tells which layout a loader serves
+#define STAGE0_VERSION 3  // the layout it serves: the main image writes loader slots only under a stage 0 this new
+#define LAYOUT_NUMBER 3  // :LOADer:LAYout? tells which layout a loader serves
 
-#define LOADER_VERSION_DEFAULT 17 // cmake -DLOADER_VERSION=n overrides; bump with every loader change
+#define LOADER_VERSION_DEFAULT 23 // cmake -DLOADER_VERSION=n overrides; bump with every loader change
 
 #ifndef LINKER_SCRIPT
 

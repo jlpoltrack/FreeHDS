@@ -521,13 +521,59 @@ static bool card_fits(const char *title, const char *value) {
 static void test_readout_fit(void) {
     static const char *const word[] = {"AUTO", "TRIG", "WAIT", "STOP"};
     for (int i = 0; i < 4; i++) CHECK(2 + gfx_text_width(word[i], &font_small) + 6 + 2 <= UI_SCOPE_READOUT_X);
-    ui_status_t s = {.running = true, .battery = 50, .usb = true, .gen = true, .ble = true};
-    int icons = ui_status_bar(&s);
     // The edge, the source's tag and a level of four digits set over SCPI ("-4.800kV" at 1000X)
     int trig = 9 + 3 + gfx_text_width("2", &font_small) + 6 + 3 + gfx_text_width("-4.800kV", &font_small);
-    printf("top bar: trigger from %d, %d px, icons from %d: %d px to spare\n", UI_SCOPE_READOUT_X, trig, icons,
-           icons - UI_SCOPE_READOUT_X - trig);
-    CHECK(UI_SCOPE_READOUT_X + trig <= icons);
+    // From the right: the battery at "100%", the G, U and B pills (icons is 3 px left of the B pill), the record map,
+    // the widest rate of every timebase and either channel count, 3 px apart, then the trigger
+    int rate = 0;
+    char rs[16];
+    for (unsigned i = 0; i < TIMEBASE_COUNT; i++) {
+        for (int one = 0; one < 2; one++) {
+            int w = gfx_text_width(ui_fmt_si_short(rs, (float)timebase_rate(i, one), "S/s"), &font_small);
+            rate = w > rate ? w : rate;
+        }
+    }
+    int mx = ui_scope_map_x(), rx = mx - 3 - rate;
+    ui_status_t s = {.running = true, .battery = 100, .usb = true, .gen = true, .ble = true};
+    int icons = ui_status_bar(&s);
+    printf("top bar: trigger %d-%d, rate %d-%d, map %d-%d, pills from %d: %d px to spare\n", UI_SCOPE_READOUT_X,
+           UI_SCOPE_READOUT_X + trig, rx, mx - 3, mx, mx + UI_SCOPE_MAP_W, icons + 3, rx - 3 - UI_SCOPE_READOUT_X - trig);
+    CHECK(UI_SCOPE_READOUT_X + trig + 3 <= rx && mx + UI_SCOPE_MAP_W <= icons);
+}
+
+// The decode table's Data column holds its widest text inside the grid, and UART's (two digits, both marks) before Char
+static void test_dec_table_fit(void) {
+    static const char *const widest[] = {"ID1ABCDEF0R!?", "FD1ABCDEF0R!?", "CK1ABCDE-!?", "255:FF8000?!", "X0C.01:1!"};
+    for (int i = 0; i < 5; i++) CHECK(UI_DEC_DATA_X + gfx_text_width(widest[i], &font_small) + 4 <= UI_GRID_W);
+    CHECK(UI_DEC_DATA_X + gfx_text_width("WW!?", &font_small) + 4 <= UI_DEC_CHAR_X);
+    CHECK(sizeof ((ui_dec_row_t *)0)->data > strlen(widest[0]));
+}
+
+// The record map: the record outlined, the window in grey where the samples put it, the trigger's T in its source's colour
+static void test_record_map(void) {
+    static ui_scope_view_t v;
+    memset(&v, 0, sizeof v);
+    v.state = "AUTO";
+    v.ch[0] = (ui_scope_ch_t){true, "1V", "DC", "1X", 0};
+    v.trig_ch = 1;
+    const int X = ui_scope_map_x() + 1, Y = 7;  // the inside's first column; a row inside the strip, under the T's head
+    v.map_len = 8000, v.map_start = 1000, v.map_span = 6000, v.map_trig = 4000;  // 1 ms/div: 22 px * 1/8 .. 7/8
+    ui_scope_draw(&v, NULL);
+    CHECK(gfx_get(X - 1, Y) == UI_FRAME && gfx_get(X + 21, Y) == UI_PANEL && gfx_get(X + 22, Y) == UI_FRAME);
+    CHECK(gfx_get(X + 1, Y) == UI_PANEL && gfx_get(X + 2, Y) == UI_MUTED && gfx_get(X + 19, Y) == UI_MUTED);
+    CHECK(gfx_get(X + 20, Y) == UI_PANEL);
+    CHECK(gfx_get(X + 11, Y) == UI_CH1 && gfx_get(X + 10, 3) == UI_CH1 && gfx_get(X + 12, 4) == UI_CH1);
+    CHECK(gfx_get(UI_SCOPE_CX, UI_GRID_Y) == UI_CH1);  // the trigger point over the grid: the source's colour too
+    v.trig_ch = 2;
+    ui_scope_draw(&v, NULL);
+    CHECK(gfx_get(X + 11, Y) == UI_CH2 && gfx_get(X + 10, 3) == UI_CH2 && gfx_get(UI_SCOPE_CX, UI_GRID_Y) == UI_CH2);
+    v.map_start = 9000, v.map_span = 1, v.map_trig = -1;  // past the end: 2 px at the right edge, no T
+    ui_scope_draw(&v, NULL);
+    CHECK(gfx_get(X + 20, Y) == UI_MUTED && gfx_get(X + 21, Y) == UI_MUTED && gfx_get(X + 19, Y) == UI_PANEL);
+    CHECK(gfx_get(X + 11, 3) != UI_CH2);
+    v.map_len = 0;  // rolling: no map
+    ui_scope_draw(&v, NULL);
+    CHECK(gfx_get(X - 1, Y) != UI_FRAME && gfx_get(X + 21, Y) != UI_PANEL);
 }
 
 // Every value scope_ui.c fill() can put on a card fits it (OpenOSC's cards since 2026-12-05)
@@ -744,7 +790,7 @@ static void test_menu(void) {
     ui_menu_open(&m, &ui_settings_menu, &ops);
     ui_menu_key(&m, KEY_UP);
     ui_menu_key(&m, KEY_RIGHT);
-    for (int i = 0; i < 6; i++) {  // Brightness, Colours, Dim after, Auto off, Wake on, Key beep, Restore defaults
+    for (int i = 0; i < 6; i++) {  // Brightness, Colors, Dim after, Auto off, Wake on, Key beep, Restore defaults
         ui_menu_key(&m, KEY_DOWN);
     }
     CHECK(ui_menu_item(&m)->id == UI_SYS_DEFAULTS);
@@ -1040,6 +1086,8 @@ int main(void) {
     test_gen_screen();
     test_softkey_fit();
     test_readout_fit();
+    test_dec_table_fit();
+    test_record_map();
     test_scope_cursors();
     test_scope_refs();
     test_scope_softkeys();

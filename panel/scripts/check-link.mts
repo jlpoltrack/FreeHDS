@@ -2,7 +2,7 @@
 // firmware dialog, against a fake one-command-at-a-time device. Run: `npm run check`.
 import assert from 'node:assert/strict';
 import { blockedHeader, isOpenHds, Link, OPEN_FW, sleep } from '../src/link.ts';
-import { link } from '../src/io/core.ts';
+import { ctl, link } from '../src/io/core.ts';
 import { answerFw, closeFiles, connect, consoleSend, disconnect, openFiles, setMode, startDmmLog } from '../src/io/index.ts'; // also: the store → SCPI subscription
 import { bodeStop, bodeSweep } from '../src/io/bode.ts';
 import { useDev } from '../src/store.ts';
@@ -21,6 +21,47 @@ import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
   check();
 }
 
+// --- a '#' that starts no valid block (sample bytes after a resync cleared the buffer mid-transfer, or the rest
+// of a previous session's block) is read as text: no NaN position, and the replies after it still come through.
+// Bench-free repro of a frozen tab: with head at NaN every take() answered '' at once and sync never yielded.
+{
+  for (const junk of [[0x23, 0x33, 200, 17, 99, 5, 10], [0x23, 0x20, 1, 10], [0x0a, 0x23, 0x30, 10]]) {
+    const l = new Link();
+    l.push(Uint8Array.from(junk));
+    l.push(enc.encode(`${IDN}\n`));
+    const got: string[] = [];
+    for (let r = l.take(), n = 0; r && n < 20; r = l.take(), n++) got.push(r.text ?? '<bin>');
+    assert.equal(got.at(-1), IDN, `a reply after junk ${junk} still arrives: ${JSON.stringify(got)}`);
+  }
+  check(3);
+}
+
+// Slow on purpose (a resync gives up only after ~4 s of silence): started here, awaited at the end of the file.
+// A resync that gave up must not leave the stalled batch's late replies (and its own *IDN? answers) for the next
+// queries: the next batch resyncs first.
+// SLOW? is answered `after` ms late, and so is everything behind it (the fake answers in order); A? still reads 'a'.
+async function lateSlow(after: number, what: string) {
+  const dev = fakePort((c) => (c === 'SLOW?' ? { after, reply: 'slow' } : c === '*IDN?' ? IDN : c === 'A?' ? 'a' : null));
+  const l = new Link();
+  await l.open(dev.port);
+  await assert.rejects(l.run(['SLOW?'], 300), /timeout/);
+  assert.equal(await l.q('A?'), 'a', what);
+  check();
+  await l.close();
+}
+const lateAfterResync = lateSlow(5000, 'a late reply after a failed resync answered the next query'); // 5 s: its resync fails too
+// Wireless only (Bluetooth here): a link with no answer through 4 resyncs in a row is closed, so the panel reconnects.
+const deadLink = (async () => {
+  const dev = fakePort(() => null);
+  const l = new Link();
+  let closes = 0;
+  l.openTransport({ kind: 'ble', readable: dev.port.readable!, writable: dev.port.writable!, close: () => {} });
+  l.onClose = () => closes++;
+  for (let i = 0; i < 5 && !l.closed; i++) await assert.rejects(l.run(['A?'], 300));
+  assert.deepEqual([l.closed, closes], [true, 1], 'a dead wireless link is closed after 4 failed resyncs');
+  check();
+})();
+
 // --- run: one reply per query, none for set-commands -------------------------------------
 {
   const dev = fakePort((c) => ({ 'A?': 'a', 'B?': 'b' })[c] ?? null);
@@ -36,6 +77,21 @@ import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
   assert.deepEqual(dev.written.slice(-3), ['A?', 'B?', 'A?']);
   check();
   await l.close();
+
+  // A batch queued for one connection never runs on the next: a reconnect inside a long transaction.
+  const next = fakePort((c) => (c === 'A?' ? 'a' : null));
+  const l2 = new Link();
+  await l2.open(fakePort(() => null).port);
+  const hold = l2.tx(async () => { await sleep(50); });
+  const stale = l2.run(['A?']).then(() => 'ran', (e: Error) => e.message);
+  await sleep(10); // the long transaction is running
+  await l2.close();
+  await l2.open(next.port);
+  await hold;
+  assert.equal(await stale, 'not connected');
+  assert.deepEqual(next.written, [], "an earlier connection's batch reached the new one");
+  check(2);
+  await l2.close();
 }
 
 // --- queries go out without waiting for each reply, but never more than the parser's 4 lines past the
@@ -53,13 +109,21 @@ import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
   await l.close();
 }
 
+// identify's mark (Link.sync) changes every try: compared as `*ESE n`
+const unmark = (w: string[]) => w.map((c) => c.replace(/^\*ESE \d+$/, '*ESE n'));
+
 // --- a reply that lands after its timeout must not answer the next query -----------------
+await lateSlow(1000, 'late "slow" reply shifted the next answer');
+
+// --- a wireless stall in the resync: the first *IDN? is answered after the next one was sent. Its late answer
+// must not be taken for the second one's, or every later query reads its predecessor's answer for good. ---
 {
-  const dev = fakePort((c) => (c === 'SLOW?' ? { after: 1000, reply: 'slow' } : c === '*IDN?' ? IDN : c === 'A?' ? 'a' : null));
+  let idn = 0;
+  const dev = fakePort((c) => (c === '*IDN?' ? (idn++ === 0 ? { after: 1500, reply: IDN } : IDN) : c === 'A?' ? 'a' : c === 'B?' ? 'b' : null));
   const l = new Link();
   await l.open(dev.port);
   await assert.rejects(l.run(['SLOW?'], 300), /timeout/);
-  assert.equal(await l.q('A?'), 'a', 'late "slow" reply shifted the next answer');
+  assert.deepEqual([await l.q('A?'), await l.q('B?'), idn], ['a', 'b', 2], 'replies in step after a stalled resync');
   check();
   await l.close();
 }
@@ -131,7 +195,10 @@ import { filesIdle, listFolder, readFile } from '../src/io/files.ts';
       write(b) {
         const cmd = new TextDecoder().decode(b).trim();
         if (cmd === 'BIG?') void trickle(block, 20, 40);
-        if (cmd === '*IDN?') out.enqueue(enc.encode(IDN + '\n')); // the resync after NONE? is quick
+        // the resync after NONE? is quick: *IDN?, then its mark (*ESE n, *ESE? in one write)
+        const mark = /^\*ESE (\d+)$/m.exec(cmd)?.[1];
+        if (cmd === '*IDN?') out.enqueue(enc.encode(`${IDN}\n`));
+        if (mark) out.enqueue(enc.encode(`${mark}\n`));
       },
     }),
     close: () => {},
@@ -419,7 +486,7 @@ async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
 
 // --- firmware below FW.min or unreadable: nothing after identification until the user answers -----
 {
-  const ID_BATCH = ['*IDN?', '*CLS', 'SOUR:VOLT?', 'SYST:ERR?'];
+  const ID_BATCH = ['*IDN?', '*ESE n', '*ESE?', '*CLS', 'SOUR:VOLT?', 'SYST:ERR?']; // *ESE: identify's mark (Link.sync)
   const meter = (fw: string) => {
     const dev = fakePort((c) => (c === '*IDN?' ? `OpenOSC,DS1052,TEST0001,${fw}` : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null));
     (dev.port as unknown as { getInfo: () => SerialPortInfo }).getInfo = () => ({ usbVendorId: 0x0483, usbProductId: 0x572a });
@@ -439,7 +506,7 @@ async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
   await until(() => useDev.getState().fwWarn !== null);
   assert.equal(useDev.getState().fwWarn, '0.20.9', 'dialog names the firmware');
   await sleep(50);
-  assert.deepEqual(old.dev.written, ID_BATCH, 'nothing sent past identification while the dialog waits');
+  assert.deepEqual(unmark(old.dev.written), ID_BATCH, 'nothing sent past identification while the dialog waits');
   answerFw(true);
   await old.done;
   assert.equal(useDev.getState().link, 'connected', 'Connect anyway connects');
@@ -453,7 +520,7 @@ async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
   answerFw(false);
   await declined.done;
   assert.equal(useDev.getState().link, 'disconnected', 'Disconnect closes');
-  assert.deepEqual(declined.dev.written, ID_BATCH, 'Disconnect sends nothing more');
+  assert.deepEqual(unmark(declined.dev.written), ID_BATCH, 'Disconnect sends nothing more');
   check(3);
 
   const pulled = connectTo('0.21.3');
@@ -464,7 +531,7 @@ async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
   assert.equal(useDev.getState().link, 'disconnected');
   answerFw(true); // a late click on a dialog that is gone
   await sleep(50);
-  assert.deepEqual(pulled.dev.written, ID_BATCH, 'a late Connect anyway starts nothing');
+  assert.deepEqual(unmark(pulled.dev.written), ID_BATCH, 'a late Connect anyway starts nothing');
   check(3);
 
   const fine = connectTo('0.21.19');
@@ -523,7 +590,7 @@ async function dropMidSweep(back: 'same' | 'other' | 'none', stop = false) {
 }
 
 const CONNECT_0_21_19 = [
-  '*CLS', '*IDN?', 'OUTP:STAR?', 'OUTP?', 'SOUR:FREQ?', 'SOUR:FUNC?', 'SOUR:LEV:HIGH?', 'SOUR:LEV:LOW?', 'SOUR:LEV:PROF?',
+  '*CLS', '*ESE', '*ESE?', '*IDN?', 'OUTP:STAR?', 'OUTP?', 'SOUR:FREQ?', 'SOUR:FUNC?', 'SOUR:LEV:HIGH?', 'SOUR:LEV:LOW?', 'SOUR:LEV:PROF?',
   'SOUR:PULS:DCYC?', 'SOUR:SQU:DRIV?', 'SOUR:VOLT?', 'SYST:ERR?', 'SYST:REM?',
 ];
 
@@ -562,7 +629,7 @@ const CONNECT_0_21_19 = [
   assert.deepEqual(links, ['reconnecting', 'connected']);
   assert.equal(useDev.getState().error, null, 'no disconnect toast');
   assert.equal(useDev.getState().mode, 'dmm', 'the view follows the meter profile');
-  assert.deepEqual(sentAtConnect, ['*IDN?', '*CLS', 'SOUR:VOLT?', 'SYST:ERR?', 'SYST:REM?'], 'only identification while reconnecting');
+  assert.deepEqual(unmark(sentAtConnect), ['*IDN?', '*ESE n', '*ESE?', '*CLS', 'SOUR:VOLT?', 'SYST:ERR?', 'SYST:REM?'], 'only identification while reconnecting');
   await disconnect();
   check(5);
 
@@ -874,4 +941,33 @@ function parMeter(c: string, m: Par): Answer {
   check();
 }
 
+// --- an edit over a wireless link rides out a stall (2–6 s measured on OpenOSC's module) instead of failing at 3 s
+{
+  const dev = fakePort((c) => (c === 'SYST:ERR?' ? { after: 4000, reply: '0,"No error"' } : null));
+  link.openTransport({ kind: 'wifi', readable: dev.port.readable!, writable: dev.port.writable!, close: () => {} });
+  assert.equal(await ctl(['CHAN1:SCAL 1']), null, 'a 4 s wireless stall failed the edit');
+  check();
+  await link.close();
+}
+
+// --- Disconnect on a meter gone silent mid-loop (a wireless stall) closes at once: it doesn't wait out the loop's
+// timeouts, resyncs and its WAV:SNAP (~20 s before) -------------------------------------------------------
+{
+  let mute = false;
+  const dev = fakePort((c) => (mute ? null : c === '*IDN?' ? 'OpenOSC,DS1052,TEST0001,0.21.19' : c === 'SYST:ERR?' ? '-241,"Hardware missing"' : c === 'SOUR:VOLT?' ? 'NAN' : c.includes('?') ? '0' : null));
+  fakeSerial(dev.port);
+  useDev.setState({ link: 'disconnected', mode: 'scope', fwWarn: null, error: null });
+  await connect();
+  await sleep(200); // the scope loop is running
+  mute = true;
+  await sleep(700); // its next status read (every 500 ms) now waits for a reply that never comes
+  const t = performance.now();
+  await Promise.race([disconnect(), sleep(6000)]);
+  const took = performance.now() - t;
+  assert.ok(took < 3000, `Disconnect on a silent meter took ${Math.round(took)} ms`);
+  assert.equal(useDev.getState().link, 'disconnected');
+  check(2);
+}
+
+await Promise.all([lateAfterResync, deadLink]);
 passed('check-link');

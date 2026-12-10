@@ -25,15 +25,15 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 5. **Screenshots:** 22 saves (the count stays 20, the oldest goes); a noise-like screen (decode with a fast signal) fits.
 6. **The screen in bands** (`frame.c`, 2026-12-03): checked on the scope over USB (screens, no wipe or tear, the power-off
    box, loop rate and reply times: `internals.md` "Frame path"; loader V16 written to slot B and it took the next update
-   over USB). Left: a web-panel session over BLE without lost lines (`blelog.py`); loader V17's own screen (F1 held at
-   power-on; its title and USB strings say FreeHDS); the meter's and generator's frame times from the `ui:` lines
+   over USB). Left: a web-panel session over BLE without lost lines (`blelog.py`); loader V20 (`-Os`: written to the spare slot at boot, then an update over USB and one over BLE through it, F1 held at
+   power-on for its screen, F2 back to the previous loader if it misbehaves); the meter's and generator's frame times from the `ui:` lines
    after a power cycle (`tools/respcheck.py --screen meter|gen --log`).
 7. **Save on Single** (2026-12-03): checked over BLE with Force trigger (`tools/singlesave_check.py`: one shot on, none
    off; the shot shows STOP and the captured trace). Left: a capture by a real trigger (a signal on CH1); a re-armed
    Single within 0.7 s saves nothing; the setting kept over power-off.
 8. **Decode > View Table** (2026-12-03): host-tested; on the scope with a real UART, I2C and SPI signal: rows, times from
    the trigger against the strip's boxes when stopped, scrolling while running.
-9. **High contrast** (System > Colours, 2026-12-03): the owner found it readable. Left: kept over
+9. **High contrast** (System > Colors, 2026-12-03): the owner found it readable. Left: kept over
    power-off; Restore defaults gives Standard. Daylight and Night were dropped (owner): the plot area is the FPGA's
    black, and C2, C3 and C7 colour the traces and grid as well as our channel and frame colours.
 10. **Meter log and waveform CSVs** (2026-12-03, host-tested): the FAT16 drive mounted on macOS (and Windows) with
@@ -69,9 +69,24 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
   - `test_readout_fit` hard-codes `"-4.800kV"` as the widest trigger level; derive it from the level's formatter.
   - `font_plex_unit` has no `?` glyph, and no test pins the meter's unit strings to its glyph set.
   - The web panel's `check-link` has no case for an RSSI poll that times out.
-- **UI refresh rate:** 30 Hz since 2026-12-02 (`DRAW_MS` 33, `CHECK_MS` 10; measured: 28.7 frames/s with the readouts
-  changing, the loop 953 passes/s against 996 at 10 Hz, U15 and USB unchanged). Left: the battery current against 10 Hz
-  (PPK2); estimated under 10 mW more against the scope's 2.35 W, only while the screen changes.
+- **Deferred from the review of v0.17.0..702f83b (2026-12-10):**
+  - `tools/re/mcuflash.py write-stage0` and the panel's SWD equivalent check only the stage 0 page, not that the
+    installed loader slots are of the same layout: warn (or refuse) when the slots' headers don't match its layout.
+  - Restore defaults leaves CAN's input and bit rate alone when the protocol isn't CAN, and the record keeps only one of
+    RS-485's and CAN's input and one of the baud and CAN's bit rate (`settings.c` `decode_set_rx`, `decode_set_baud`):
+    give each its own field, or reset both on Restore defaults.
+  - MDIO samples MDIO at the first MDC-high sample (`mdio.c`'s loop on `rise`); the sample before the rising edge, where
+    the PHY's data is settled longest, would be more robust with slow edges.
+  - The review's decoder fuzz (random records into every decoder under ASan/UBSan, 230,000 records clean) as a ctest,
+    labelled `full` if slow.
+  - A host test for `handoff.c` (the detach wait's cap with a stopped cycle counter, the vector check), on a fake DWT.
+  - CAN FD: `test_can` has a correct CRC-21 frame, a wrong stuff count and a wrong CRC-17, but no wrong CRC-21 (a frame
+    over 16 bytes) or wrong stuff count beside a CRC-21, and the CRC-21's value is not checked against an independent
+    computation.
+- **UI refresh rate:** at most 20 frames a second since 2026-12-10 (owner: the FPGA draws the trace itself; `DRAW_MS` 50 on
+  all three screens, `CHECK_MS` 10), 30 from 2026-12-02 (measured then: 28.7 frames/s with the readouts changing, the
+  loop 953 passes/s against 996 at 10 Hz, U15 and USB unchanged). Left: on the scope, `tools/respcheck.py` (frame time
+  with `gfx.c` at `-Os`, frames a second, mid-frame replies) and the battery current (PPK2).
 
 ## BLE bridge (`bridge/`)
 
@@ -102,7 +117,7 @@ the USB drive is built (item 10 above).
   here), Hann window, dB scale, a peak marker; then OpenOSC's THD readout and `WAV:SPEC?`. Room measured on `5a3f932`+1
   (2026-12-05): static RAM 28,340 B free above the 2 KB stack reserve (`_edata` `0x2000893C`), so a 4096-point float
   buffer (16 KB) fits; the 8,064 B record buffer is gated in `res.c`; hot flash 18,256 B free (`_fast_end`
-  `0x0803B8B0`): FFT code fits, twiddle tables go in RAM or cold flash; the image 255,884 of 358,400 B (100 KB free).
+  `0x0803B8B0`): FFT code fits, twiddle tables go in RAM or cold flash; the image 255,884 of 358,400 B then (layout V2; 391,168 B since V3).
   Open: whether a channel whose FPGA trace is off keeps acquiring (then the spectrum could share the grid).
 
 From Kerry Wong's HDS272S/HDS2102S reviews (2026-12-04, owner chose these):

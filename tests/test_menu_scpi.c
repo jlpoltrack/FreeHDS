@@ -36,6 +36,9 @@ bool meter_ui_set_hv_colour(unsigned c) { return c < 8 && (hv_col = c, true); }
 static unsigned dbm_ref;
 unsigned meter_ui_dbm_ref(void) { return dbm_ref; }
 bool meter_ui_set_dbm_ref(unsigned r) { return r < 3 && (dbm_ref = r, true); }
+static bool diode_beep;
+void meter_set_diode_beep(bool on) { diode_beep = on; }
+bool meter_diode_beep(void) { return diode_beep; }
 
 static int32_t store[256];
 static bool greyed[256];
@@ -245,6 +248,13 @@ int main(void) {
     CHECK(!strcmp(q("SYST:DMM:CONT:OPT? DBM"), "3,3,\"Off\",\"50\",\"600\""));
     q("SYST:DMM:CONT DBM,3");
     CHECK(err() == -222 && dbm_ref == 2);
+    CHECK(!strcmp(q("SYST:DMM:CONT? DIODEBEEP"), "0,\"Off\""));  // off by default
+    q("SYST:DMM:CONT DIODEBEEP,ON");
+    CHECK(err() == 0 && diode_beep && !strcmp(q("SYST:DMM:CONT? DIODEBEEP"), "1,\"On\""));
+    q("SYST:DMM:CONT DIODEBEEP,0");
+    CHECK(err() == 0 && !diode_beep);
+    q("SYST:DMM:CONT DIODEBEEP,2");
+    CHECK(err() == -222 && !diode_beep);
     q("ANAL:ACT RESETPAN");
     CHECK(err() == SCPI_ERR_UNDEFINED_HEADER && acts == 0);
     mode = MODE_SCOPE;

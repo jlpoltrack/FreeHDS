@@ -105,16 +105,22 @@ static const ui_item_t gen_items[] = {
 };
 PAGE(ui_gen_menu, "Generator", gen_items);
 
-const char *const ui_decode_names[] = {"OFF", "UART", "I2C", "SPI", 0};  // OFF as the switches
+const char *const ui_decode_names[] = {"OFF", "UART", "I2C", "SPI", "RS-232", "RS-485", "LIN", "CAN", "Modbus", "1-Wire", "MDIO", "IR", "WS2812", 0};  // OFF as the switches
+static const char *const dec_inputs[] = {"CH1-CH2", "Receiver", 0};  // RS-485, CAN: the pair, or an RO/RXD pin on Source
 static const char *const dec_views[] = {"Strip", "Table", 0};
 static const char *const bauds[] = {"Auto", "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200",
                                     "230400", "460800", "921600", 0};
 const long ui_baud_rates[UI_BAUD_N] = {0, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600};
 _Static_assert(sizeof bauds / sizeof bauds[0] == UI_BAUD_N + 1, "one name per rate");
+static const char *const can_rates[] = {"Auto", "10k", "20k", "50k", "100k", "125k", "250k", "500k", "800k", "1M", 0};
+const long ui_can_rates[UI_CAN_RATE_N] = {0, 10000, 20000, 50000, 100000, 125000, 250000, 500000, 800000, 1000000};
+_Static_assert(sizeof can_rates / sizeof can_rates[0] == UI_CAN_RATE_N + 1, "one name per rate");
 static const ui_item_t dec_items[] = {
     {"Protocol", UI_ITEM_CHOICE, UI_DEC_PROTO, ui_decode_names},
-    {"Source", UI_ITEM_CHOICE, UI_DEC_SOURCE, sources},  // UART data, I2C SDA or SPI clock
+    {"Input", UI_ITEM_CHOICE, UI_DEC_INPUT, dec_inputs},  // RS-485 and CAN
+    {"Source", UI_ITEM_CHOICE, UI_DEC_SOURCE, sources},  // UART data, I2C SDA, SPI clock, MDC; 1-Wire, IR, WS2812
     {"Baud", UI_ITEM_CHOICE, UI_DEC_BAUD, bauds},
+    {"Bit rate", UI_ITEM_CHOICE, UI_DEC_BITRATE, can_rates},  // CAN only
     {"View", UI_ITEM_CHOICE, UI_DEC_VIEW, dec_views},  // the strip over the grid, or a table instead of the traces
 };
 static PAGE(dec_page, "Decode", dec_items);
@@ -163,7 +169,7 @@ const char *const ui_scheme_names[] = {"Standard", "High contrast", 0};  // sche
 
 #define SYSTEM_ROWS                                                  \
     {"Brightness", UI_ITEM_NUMBER, UI_SYS_BRIGHTNESS, &brightness},  \
-    {"Colours", UI_ITEM_CHOICE, UI_SYS_SCHEME, ui_scheme_names},     \
+    {"Colors", UI_ITEM_CHOICE, UI_SYS_SCHEME, ui_scheme_names},     \
     {"Dim after", UI_ITEM_CHOICE, UI_SYS_DIM, dim},                  \
     {"Auto off", UI_ITEM_CHOICE, UI_SYS_AUTOOFF, autooff},           \
     {"Wake on", UI_ITEM_CHOICE, UI_SYS_WAKE, wakes},                 \
@@ -200,11 +206,12 @@ static const ui_item_t meter_items[] = {
     {"Trend span", UI_ITEM_CHOICE, UI_METER_SPAN, meter_spans},
     {"Trend graph", UI_ITEM_TOGGLE, UI_METER_TREND, 0},
     {"Auto hold", UI_ITEM_TOGGLE, UI_METER_AUTOHOLD, 0},
+    {"Diode beep", UI_ITEM_TOGGLE, UI_METER_DIODE, 0},
     {"dBm", UI_ITEM_CHOICE, UI_METER_DBM, ui_dbm_refs},
     {"Voltage warning", UI_ITEM_TOGGLE, UI_METER_HV, 0},
     {"Warn at DC", UI_ITEM_NUMBER, UI_METER_HV_DC, &hv_volts},
     {"Warn at AC", UI_ITEM_NUMBER, UI_METER_HV_AC, &hv_volts},
-    {"Warning colour", UI_ITEM_CHOICE, UI_METER_HV_COLOUR, ui_warn_colours},
+    {"Warning color", UI_ITEM_CHOICE, UI_METER_HV_COLOUR, ui_warn_colours},
     {"Debug line", UI_ITEM_TOGGLE, UI_METER_DEBUG, 0},
 };
 static PAGE(meter_page, "Meter", meter_items);

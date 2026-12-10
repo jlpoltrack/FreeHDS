@@ -19,12 +19,12 @@ SECTIONS
 {
   /* the version tag at LOADER_TAG_OFF, read by slots.c and the tools (a longer vector table fails the link here) */
   .vectors : { KEEP(*(.vectors)) . = LOADER_TAG_OFF; KEEP(*(.loader_tag)) } > FLASH
-  .text : { *(.text*) *(.rodata*) . = ALIGN(4); } > FLASH
+  .text : { *(.text*) *(.slow.text*) *(.rodata*) . = ALIGN(4); } > FLASH  /* SLOW (src/hot.h) in a shared file */
   .ARM.exidx : { *(.ARM.exidx*) } > FLASH
   .bss (NOLOAD) : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > RAM
   _sidata = LOADADDR(.data);
   .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
   _image_end = LOADADDR(.data) + SIZEOF(.data);
-  _min_stack = 0x800;  /* as app.ld */
+  _min_stack = 0x800;  /* the loader's own reservation (the main image's ld/app.ld.in keeps 4 KB) */
   ASSERT(_edata + _min_stack <= _estack, "static RAM has grown into the 2 KB stack reservation")
 }

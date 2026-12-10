@@ -5,6 +5,7 @@
 #include "board.h"
 #include "decode_scpi.h"
 #include "deepread.h"
+#include "hot.h"
 #include "uart_scpi.h"
 #include "keyev.h"
 #include "modes.h"
@@ -59,7 +60,7 @@ static int q_int(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 // A setting that has one value only: accepting it is fine, any other is refused
-static int s_only(const scpi_req_t *req) {
+SLOW static int s_only(const scpi_req_t *req) {
     const char *const choices[] = {(const char *)req->ctx, NULL};
     if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
     return scpi_param_choice(req->params, choices) == 0 ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
@@ -73,7 +74,7 @@ static int q_cap(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_str(out, "MODEL=HDS25S,FW=");
     scpi_out_str(out, Z.version);
-    scpi_out_str(out, ",CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI,CAL=ZERO");
+    scpi_out_str(out, ",CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF,CAL=ZERO");
     return SCPI_OK;
 }
 
@@ -89,6 +90,36 @@ static int q_rssi(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// OpenOSC's Wireless Module buzzer (OpenOSC 5fb025e): no module and no tone control here (the beeper is on or off), so
+// `?` reads `0,0` (not available, not playing), as OpenOSC without a module. A melody is checked as OpenOSC checks it
+// (pairs of Hz 0 or 100-8000 and ms 10-5000, 16 at most; -109 none, -104 malformed, -222 out of range), then refused
+// -221 as OpenOSC refuses it with no module; so is :STOP
+#define BUZZ_NOTES 16
+
+SLOW static int s_buzz(const scpi_req_t *req) {
+    const char *p = req->params;
+    if (!*p) return SCPI_ERR_MISSING_PARAM;
+    for (unsigned n = 0;; n++) {
+        char tok[12];
+        long hz, ms;
+        if (n == BUZZ_NOTES) return ERR_RANGE;
+        if (!scpi_param_next(&p, tok, sizeof tok) || !scpi_param_long(tok, &hz) || p[-1] != ',' ||
+            !scpi_param_next(&p, tok, sizeof tok) || !scpi_param_long(tok, &ms) || hz < 0 || hz > 65535 || ms < 0 ||
+            ms > 65535)
+            return SCPI_ERR_DATA_TYPE;
+        if ((hz && (hz < 100 || hz > 8000)) || ms < 10 || ms > 5000) return ERR_RANGE;
+        if (!*p) return p[-1] == ',' ? SCPI_ERR_DATA_TYPE : ERR_STATE;
+    }
+}
+
+static int q_buzz(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, "0,0");
+    return SCPI_OK;
+}
+
+SLOW static int s_buzz_stop(const scpi_req_t *req) { return req->params[0] ? SCPI_ERR_PARAM_NOT_ALLOWED : ERR_STATE; }
+
 static const char *const mode_names[] = {"SCOP", "DMM", "GEN"};
 
 static int q_mode(const scpi_req_t *req, scpi_out_t *out) {
@@ -97,7 +128,7 @@ static int q_mode(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_mode(const scpi_req_t *req) {
+SLOW static int s_mode(const scpi_req_t *req) {
     static const char *const choices[] = {"SCOPe", "DMM", "GENerator", NULL};
     int c = scpi_param_choice(req->params, choices);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
@@ -105,13 +136,13 @@ static int s_mode(const scpi_req_t *req) {
 }
 
 // Parallel use of the screens and the remote lock are not built: they read 0, and only OFF is accepted
-static int s_off_only(const scpi_req_t *req) {
+SLOW static int s_off_only(const scpi_req_t *req) {
     bool on;
     if (!scpi_param_bool(req->params, &on)) return req->params[0] ? SCPI_ERR_DATA_TYPE : SCPI_ERR_MISSING_PARAM;
     return on ? ERR_STATE : SCPI_OK;
 }
 
-static int s_ese(const scpi_req_t *req) {
+SLOW static int s_ese(const scpi_req_t *req) {
     long v;
     if (!scpi_param_long(req->params, &v)) return SCPI_ERR_DATA_TYPE;
     if (v < 0 || v > 255) return ERR_RANGE;
@@ -137,7 +168,7 @@ static int q_stb(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_none(const scpi_req_t *req) {
+SLOW static int s_none(const scpi_req_t *req) {
     (void)req;
     return SCPI_OK;
 }
@@ -172,26 +203,26 @@ static int q_fcnt(const scpi_req_t *req, scpi_out_t *out) {
 
 // --- run control ---------------------------------------------------------------------------------------------
 
-static int s_run(const scpi_req_t *req) {
+SLOW static int s_run(const scpi_req_t *req) {
     modes_scope_run(req->ctx != NULL);
     return SCPI_OK;
 }
 
-static int s_single(const scpi_req_t *req) {
+SLOW static int s_single(const scpi_req_t *req) {
     (void)req;
     if (modes_current() != MODE_SCOPE) return ERR_STATE;
     scope_set_sweep(SCOPE_SWEEP_SINGLE);  // also starts the acquisition
     return SCPI_OK;
 }
 
-static int s_auto(const scpi_req_t *req) {
+SLOW static int s_auto(const scpi_req_t *req) {
     (void)req;
     if (modes_current() != MODE_SCOPE || !Z.inject_key) return ERR_STATE;
     *Z.inject_key = (uint32_t)keyev_by_name("AUTO");  // the key, as the panel's
     return SCPI_OK;
 }
 
-static int s_force(const scpi_req_t *req) {
+SLOW static int s_force(const scpi_req_t *req) {
     (void)req;
     return scope_force_trigger() ? SCPI_OK : ERR_STATE;  // stopped: nothing to force
 }
@@ -219,7 +250,7 @@ static int q_tscal(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_tscal(const scpi_req_t *req) {
+SLOW static int s_tscal(const scpi_req_t *req) {
     double v;
     if (!oscfmt_parse(req->params, "s", &v)) return SCPI_ERR_DATA_TYPE;
     if (!(v > 0)) return ERR_RANGE;
@@ -242,7 +273,7 @@ static int q_toffs(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_toffs(const scpi_req_t *req) {
+SLOW static int s_toffs(const scpi_req_t *req) {
     double v;
     if (!oscfmt_parse(req->params, "s", &v)) return SCPI_ERR_DATA_TYPE;
     double h = v * 25.0 / tb_seconds();
@@ -256,7 +287,7 @@ static int q_tpos(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_tpos(const scpi_req_t *req) {
+SLOW static int s_tpos(const scpi_req_t *req) {
     double v;
     if (!scpi_param_number(req->params, &v, NULL)) return SCPI_ERR_DATA_TYPE;
     if (!(v >= 0.0 && v <= 100.0)) return ERR_RANGE;
@@ -277,7 +308,7 @@ static int q_disp(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_disp(const scpi_req_t *req) {
+SLOW static int s_disp(const scpi_req_t *req) {
     int ch = chan(req);
     bool on;
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
@@ -294,7 +325,7 @@ static int q_scal(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_scal(const scpi_req_t *req) {
+SLOW static int s_scal(const scpi_req_t *req) {
     int ch = chan(req);
     double v;
     struct scope_channel c;
@@ -324,7 +355,7 @@ static int q_offs(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_offs(const scpi_req_t *req) {
+SLOW static int s_offs(const scpi_req_t *req) {
     int ch = chan(req);
     double v;
     struct scope_channel c;
@@ -345,7 +376,7 @@ static int q_prob(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_prob(const scpi_req_t *req) {
+SLOW static int s_prob(const scpi_req_t *req) {
     int ch = chan(req);
     long v;
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
@@ -357,7 +388,7 @@ static int s_prob(const scpi_req_t *req) {
 // OpenOSC's DC and AC, and GND (the front end has it: reg 29 code 2)
 static const char *const couplings[] = {"DC", "AC", "GND", NULL};
 
-static int s_coup(const scpi_req_t *req) {
+SLOW static int s_coup(const scpi_req_t *req) {
     int ch = chan(req);
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
     int c = scpi_param_choice(req->params, couplings);
@@ -375,7 +406,7 @@ static int q_coup(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 // Bandwidth limit (about 20 MHz): OpenOSC's command, which there accepts only OFF
-static int s_bwl(const scpi_req_t *req) {
+SLOW static int s_bwl(const scpi_req_t *req) {
     int ch = chan(req);
     bool on;
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
@@ -393,7 +424,7 @@ static int q_bwl(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 // ON auto roll (OpenOSC), OFF never; FORCe (ours) rolls from 20 ms/div, the menu's Roll. The query reads 1 unless OFF
-static int s_roll(const scpi_req_t *req) {
+SLOW static int s_roll(const scpi_req_t *req) {
     static const char *const force[] = {"FORCe", NULL};
     bool on;
     enum scope_roll m;
@@ -419,7 +450,7 @@ static int q_tsour(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_tsour(const scpi_req_t *req) {
+SLOW static int s_tsour(const scpi_req_t *req) {
     static const char *const choices[] = {"CHAN1", "CHAN2", NULL};
     int c = scpi_param_choice(req->params, choices);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
@@ -434,7 +465,7 @@ static int q_tslop(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_tslop(const scpi_req_t *req) {
+SLOW static int s_tslop(const scpi_req_t *req) {
     static const char *const choices[] = {"POSitive", "NEGative", NULL};
     int c = scpi_param_choice(req->params, choices);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
@@ -450,7 +481,7 @@ static int q_tlev(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_tlev(const scpi_req_t *req) {
+SLOW static int s_tlev(const scpi_req_t *req) {
     double v;
     if (!oscfmt_parse(req->params, "V", &v)) return SCPI_ERR_DATA_TYPE;
     double uv = v * 1e6;
@@ -469,7 +500,7 @@ static int q_tswe(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_tswe(const scpi_req_t *req) {
+SLOW static int s_tswe(const scpi_req_t *req) {
     static const char *const choices[] = {"AUTO", "NORMal", "SINGle", NULL};
     int c = scpi_param_choice(req->params, choices);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
@@ -477,7 +508,7 @@ static int s_tswe(const scpi_req_t *req) {
     return SCPI_OK;
 }
 
-static int s_nrej(const scpi_req_t *req) {
+SLOW static int s_nrej(const scpi_req_t *req) {
     bool on;
     if (!scpi_param_bool(req->params, &on)) return req->params[0] ? SCPI_ERR_DATA_TYPE : SCPI_ERR_MISSING_PARAM;
     return on ? ERR_HARDWARE : SCPI_OK;  // stock has no noise reject
@@ -501,7 +532,7 @@ static int q_mdep(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_mdep(const scpi_req_t *req) {
+SLOW static int s_mdep(const scpi_req_t *req) {
     long v;
     struct scope_window w;
     if (!scpi_param_long(req->params, &v)) return SCPI_ERR_DATA_TYPE;
@@ -511,7 +542,7 @@ static int s_mdep(const scpi_req_t *req) {
 
 // --- waveform ------------------------------------------------------------------------------------------------
 
-static int s_wsour(const scpi_req_t *req) {
+SLOW static int s_wsour(const scpi_req_t *req) {
     static const char *const choices[] = {"CHANnel1", "CHANnel2", NULL};
     int c = scpi_param_choice(req->params, choices);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
@@ -525,7 +556,7 @@ static int q_wsour(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_wpoint(const scpi_req_t *req) {  // STAR, STOP (ctx 0, 1) and POIN (2)
+SLOW static int s_wpoint(const scpi_req_t *req) {  // STAR, STOP (ctx 0, 1) and POIN (2)
     double v;
     if (!scpi_param_number(req->params, &v, NULL)) return req->params[0] ? SCPI_ERR_DATA_TYPE : SCPI_ERR_MISSING_PARAM;
     int which = (int)(intptr_t)req->ctx;
@@ -550,7 +581,7 @@ static int q_wpoint(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_wmode(const scpi_req_t *req) {
+SLOW static int s_wmode(const scpi_req_t *req) {
     static const char *const choices[] = {"STRide", "PEAK", NULL};
     int c = scpi_param_choice(req->params, choices);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
@@ -570,7 +601,7 @@ static bool running(void) {
     return si.running && si.state != SCOPE_STOP;
 }
 
-static int s_snap(const scpi_req_t *req) {
+SLOW static int s_snap(const scpi_req_t *req) {
     (void)req;
     if (running()) Z.seq++;  // the next read is another record
     return SCPI_OK;
@@ -866,6 +897,8 @@ static const scpi_cmd_t cmds[] = {
     {":SYSTem:REMote", s_off_only, q_int, (void *)0},
     {":SYSTem:VERSion", NULL, q_text, (void *)"1999.0"},
     {":SYSTem:WIRE:RSSI", NULL, q_rssi, NULL},
+    {":SYSTem:WIRE:BUZZer:STOP", s_buzz_stop, NULL, NULL},
+    {":SYSTem:WIRE:BUZZer", s_buzz, q_buzz, NULL},
     // diagnostics zoyi_gui probes: not here, answered NAN so it hides what depends on them
     {":SYSTem:STALl", NULL, q_nan, NULL},
     {":SYSTem:BOOT", NULL, q_nan, NULL},

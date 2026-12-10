@@ -51,7 +51,7 @@ set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/
   src/ui/gfx.c src/ui/fonts.c src/ui/fonts_text.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
   src/ui/scope_screen.c src/ui/meter_screen.c src/ui/gen_screen.c  # UI toolkit, host-tested
   src/meterfmt.c src/meter_scpi.c src/gen_scpi.c src/fault.c src/res.c src/beep.c src/meter_ui.c
-  src/deepread.c src/decode_scpi.c src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c)
+  src/deepread.c src/decode_scpi.c src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c src/decode/lin.c src/decode/can.c src/decode/modbus.c src/decode/onewire.c src/decode/mdio.c src/decode/ir.c src/decode/ws2812.c)
 # U15 command 05 (AC V as frequency) and PB0 as the charger input, both checked on the scope 2026-11-30
 # (docs/re/bringup-notes.md section 9); OFF compiles them out
 option(METER_FREQ "Build with U15 command 05 (frequency on AC V)" ON)
@@ -88,7 +88,7 @@ add_executable(stage0 src/stage0/stage0.c src/slots.c src/crc32.c)
 add_dependencies(stage0 stage0.ld_target)
 target_include_directories(stage0 PRIVATE src)
 target_include_directories(stage0 SYSTEM PRIVATE ${CMSIS_DIR}/CMSIS/Core/Include)
-target_compile_options(stage0 PRIVATE -Wall -Wextra -Werror -ffreestanding)
+target_compile_options(stage0 PRIVATE -Wall -Wextra -Werror -ffreestanding)  # CMake's -O3: its bytes are the installed page
 target_link_options(stage0 PRIVATE -T${CMAKE_BINARY_DIR}/stage0.ld -Wl,-Map=stage0.map -Wl,--gc-sections
   -nostartfiles -nostdlib)
 set_target_properties(stage0 PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_BINARY_DIR}/stage0.ld)
@@ -106,7 +106,7 @@ function(add_loader name slot)
   target_include_directories(${name} PRIVATE src)
   target_compile_definitions(${name} PRIVATE FLASH_FOR_LOADER LOADER_SLOT=${slot} ${LOADER_DEFS})
   target_include_directories(${name} SYSTEM PRIVATE ${CMSIS_DIR}/CMSIS/Core/Include)
-  target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -fstack-usage)
+  target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -fstack-usage -Os)  # since V18: 34.5 -> 23.9 KB
   target_link_options(${name} PRIVATE -T${CMAKE_BINARY_DIR}/${name}.ld -Wl,-Map=${name}.map
     -Wl,--gc-sections -nostartfiles --specs=nano.specs --specs=nosys.specs)
   set_target_properties(${name} PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_BINARY_DIR}/${name}.ld)
@@ -159,10 +159,8 @@ function(add_app name)
   target_include_directories(${name} PRIVATE src)
   target_compile_options(${name} PRIVATE -fstack-usage)  # .su files beside the objects, for the stack check
   target_include_directories(${name} SYSTEM PRIVATE ${CMSIS_DIR}/CMSIS/Core/Include)
-  target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -Wdouble-promotion -fno-merge-constants)  # strings stay in their file's .rodata: ld/app.ld.in places by file
-  # Optimisation: CMake adds its own -O3 after the toolchain's flags, so every image was built at -O3. The app is -Os
-  # now (a third smaller); the files below, timed by hardware (bus, flash, USB, handoff spin, readouts), stay -O3,
-  # and HOT (src/hot.h) keeps single functions of other files there.
+  target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -Wdouble-promotion)
+  # Every file -Os (CMake's own -O3 comes first; docs/development.md "Build"): -O2 only for a measured miss
   target_compile_options(${name} PRIVATE -Os)
   target_link_options(${name} PRIVATE -T${CMAKE_BINARY_DIR}/${name}.ld -Wl,-Map=${name}.map -Wl,--gc-sections
     -nostartfiles --specs=nano.specs --specs=nosys.specs)
@@ -171,12 +169,8 @@ function(add_app name)
     COMMAND ${CMAKE_OBJCOPY} -O binary ${name}.elf ${name}.bin
     COMMAND ${CMAKE_SIZE} ${name}.elf)
 endfunction()
-set(O3_FILES src/startup.c src/board.c src/keys.c src/fpga.c src/lcd.c src/usb.c src/uart_link.c src/line_rx.c
-  src/usb_comp.c src/reply_rd.c src/flash.c src/crc32.c src/handoff.c src/battery.c src/gen.c src/deepread.c src/decode_scpi.c src/screenfreq.c
-  src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c src/ui/gfx.c)
-set_source_files_properties(${O3_FILES} PROPERTIES COMPILE_OPTIONS -O3)
 # Our own memset (newlib-nano's is a byte loop): not to be turned back into a call to itself
-set_source_files_properties(src/fastmem.c PROPERTIES COMPILE_OPTIONS "-O3;-ffreestanding;-fno-tree-loop-distribute-patterns")
+set_source_files_properties(src/fastmem.c PROPERTIES COMPILE_OPTIONS "-ffreestanding;-fno-tree-loop-distribute-patterns")
 
 add_app(app COMPOSITE)
 

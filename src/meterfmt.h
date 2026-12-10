@@ -87,6 +87,31 @@ bool meterfmt_dbm(enum meter_func f, double volts, unsigned ohms, float *dbm);
 #define METER_DBM_REFS 3U
 static inline unsigned meterfmt_dbm_ohms(unsigned ref) { return ref == 1 ? 50U : ref == 2 ? 600U : 0U; }
 
+// Diode beep (Settings > Meter, off by default): OpenOSC's diode tones (5fb025e, its #49, diode_tones.hpp), ported to C.
+// A diode-test reading's class, in whole mV: up to 100 (from -2) a short, above 100 and below 450 a likely Schottky,
+// 450-900 a silicon junction, OL open; anything else no sound. The bands are approximate (germanium reads as Schottky).
+#define METER_DIODE_MIN_MV (-2)
+#define METER_DIODE_SHORT_MV 100
+#define METER_DIODE_JUNCTION_MV 450
+#define METER_DIODE_MAX_MV 900
+#define METER_DIODE_CONFIRM 2U  // fresh readings of one class in a row before it counts: a probe contact settles first
+enum meter_diode_class { MD_NONE, MD_OPEN, MD_SHORT, MD_SCHOTTKY, MD_JUNCTION, MD_OTHER };
+enum meter_diode_tone { MD_TONE_NONE, MD_TONE_SHORT, MD_TONE_JUNCTION, MD_TONE_SCHOTTKY };
+struct meter_diode {
+    uint8_t cand, count;  // enum meter_diode_class seen last, and how many times in a row (up to CONFIRM)
+    bool armed;           // a tone may sound: set by a confirmed OL (and at the start), cleared by meterfmt_diode_played
+};
+enum meter_diode_class meterfmt_diode_class(const struct meter_decoded *d);  // MD_NONE outside the diode test
+void meterfmt_diode_reset(struct meter_diode *t);  // armed, nothing seen: at the start and on a change of function
+// One fresh frame: the tone to start now, if any. APPLICABLE false (hold, relative, auto hold, a switch) breaks the
+// confirmation without rearming; a frame of another function resets.
+enum meter_diode_tone meterfmt_diode_update(struct meter_diode *t, const struct meter_decoded *d, bool applicable);
+static inline void meterfmt_diode_played(struct meter_diode *t) { t->armed = false; }
+// A short is confirmed now: the held tone sounds while this stays true (it sounds even unarmed, as upstream's)
+static inline bool meterfmt_diode_shorting(const struct meter_diode *t) {
+    return t->count == METER_DIODE_CONFIRM && t->cand == MD_SHORT;
+}
+
 // What the screen and :DMM:MEAS? show: the latest valid reading, frozen by hold, offset by relative
 struct meter_session {
     enum meter_func func;      // the session follows the frames' function; a change starts a new one

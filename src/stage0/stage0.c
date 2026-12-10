@@ -1,5 +1,5 @@
 // Stage 0, the page Owon's bootloader jumps to (docs/loader-and-updates.md). Changed only with a layout change (once
-// by the migration image, else over SWD): no USB, no flash writes, no peripherals beyond the power hold. It picks the
+// by a migration image, else over SWD): no USB, no flash writes, no peripherals beyond the power hold. It picks the
 // loader slot to start (slots.c), else the main image. Mailbox and RAM above the stack are left alone for whoever
 // it starts.
 #include <stdint.h>

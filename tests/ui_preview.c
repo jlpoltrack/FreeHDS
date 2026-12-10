@@ -174,8 +174,13 @@ static void save(const char *dir, const char *name) {
 static int32_t store[256];
 static int32_t get(uint16_t id) { return store[id & 0xFF]; }
 static void set(uint16_t id, int32_t v) { store[id & 0xFF] = v; }
-static bool enabled(uint16_t id) {
-    (void)id;
+static bool enabled(uint16_t id) {  // every row, but the decode ones as scope_ui.c has them
+    int p = store[UI_DEC_PROTO & 0xFF];
+    bool pair = p == 5 || p == 7 || p == 8;  // RS-485, CAN, Modbus (decode_scpi.h)
+    if (id == UI_DEC_INPUT) return pair;
+    if (id == UI_DEC_SOURCE) return !pair || store[UI_DEC_INPUT & 0xFF];
+    if (id == UI_DEC_BAUD) return p == 1 || (p >= 4 && p <= 8 && p != 7);  // UART, RS-232, RS-485, LIN, Modbus
+    if (id == UI_DEC_BITRATE) return p == 7;
     return true;
 }
 static const ui_menu_ops_t ops = {get, set, 0, enabled, NULL};
@@ -210,6 +215,8 @@ static void mock_view(void) {
     v->trig_y = 50 + 12;  // CH1 at +2 div, level 480 mV at 1 V/div = 12 counts
     v->battery = -1;
     v->usb = v->ble = true;
+    strcpy(v->rate, "500kS/s");  // 1 ms/div: the 8000-sample record is 16 ms, the screen's 12 ms the middle of it
+    v->map_len = 8000, v->map_start = 1000, v->map_span = 6000, v->map_trig = 4000;
     v->ch[0] = (ui_scope_ch_t){true, "1V", "DC", "1X", 50};
     v->ch[1] = (ui_scope_ch_t){true, "500mV", "DC", "1X", -40};
     v->readouts = true;
@@ -277,7 +284,7 @@ static void history(int n, float mid, float swing, float noise, unsigned seed) {
 static void meter_cards(const char *f) {
     bool cur = f[strlen(f) - 1] == 'A';
     bool v = !strcmp(f, "DC V") || !strcmp(f, "AC V") || !strcmp(f, "AC Hz"), mv_ = strstr(f, "mV") || strstr(f, "mA");
-    bool res = !strcmp(f, UI_OHM) || !strcmp(f, "CONT") || !strcmp(f, "DIODE") || !strcmp(f, "CAP");
+    bool res = !strcmp(f, "RES") || !strcmp(f, "CONT") || !strcmp(f, "DIODE") || !strcmp(f, "CAP");
     mv.key_title[0] = "V", mv.key_title[1] = "Res/Cap", mv.key_title[2] = "A", mv.key_title[3] = cur ? "mA" : "mV";
     mv.key_value[0] = "DC/AC/Hz";
     mv.key_value[1] = UI_OHM_WIDE UI_SPEAKER UI_DIODE " F";
@@ -374,7 +381,7 @@ static void meter_screens(const char *dir) {
     ui_meter_draw(&mv);
     save(dir, "meter-diode");
 
-    meter_view(UI_OHM, 2, "20M" UI_OHM, "OL", "M" UI_OHM);
+    meter_view("RES", 2, "20M" UI_OHM, "OL", "M" UI_OHM);
     mv.ol = true;
     mv.autorange = false;
     strcpy(mv.min, "0.005");  // kept in the reading's range: MOHM, 3 decimals
@@ -395,7 +402,7 @@ static void meter_screens(const char *dir) {
     strcpy(mv.avg, "100.01");
     strcpy(mv.max, "100.15");
     mv.hv = mv.autohold = true;
-    mv.hv_colour = UI_RED;  // Warning colour's default, as the unit shows it
+    mv.hv_colour = UI_RED;  // Warning color's default, as the unit shows it
     strcpy(mv.dbm, "53.0dBm");  // Meter > dBm at 50 ohm, beside the mark
     ui_meter_draw(&mv);
     save(dir, "meter-hv");
@@ -793,6 +800,23 @@ int main(int argc, char **argv) {
     }
     scope_screen();
     save(argv[1], "scope-decode");
+    strcpy(view.decode, "RS-232 115200");  // the longest tag a protocol with a baud gives
+    scope_screen();
+    save(argv[1], "scope-decode-rs232");
+    static const char *const can_labels[] = {"ID1ABCDEF0", "48", "69", "CK1A2B"};  // the longest ID a label holds
+    strcpy(view.decode, "CAN 500k");
+    view.nlabels = 0;
+    for (int i = 0, x = 85; i < 4; i++) {  // clear of the tag
+        ui_dec_label_t *l = &view.labels[view.nlabels++];
+        int w = i == 0 ? 90 : i == 3 ? 50 : 32;
+        l->x0 = (int16_t)x;
+        l->x1 = (int16_t)(x + w);
+        strcpy(l->text, can_labels[i]);
+        l->error = i == 3;
+        x += w + 6;
+    }
+    scope_screen();
+    save(argv[1], "scope-decode-can");
 
     strcpy(view.decode, "I2C no signal");  // nothing decoded: the tag alone
     view.nlabels = 0;
@@ -816,6 +840,21 @@ int main(int argc, char **argv) {
     }
     scope_screen();
     save(argv[1], "scope-decode-table");
+    // The longest texts a row holds (test_decode_scpi's table cell): a 29-bit remote ID marked twice, CRC-21, WS2812
+    static const char *const long_rows[] = {"ID1ABCDEF0R!?", "FD1ABCDEF0", "CK1ABCDE-!?", "255:FF8000?!", "X0C.01:1!"};
+    strcpy(view.decode, "CAN 500k");
+    strcpy(view.dec_count, "1-5 of 5");
+    view.dec_nrows = 0;
+    for (int i = 0; i < 5; i++) {
+        ui_dec_row_t *r = &view.dec_rows[view.dec_nrows++];
+        snprintf(r->num, sizeof r->num, "%d", 1 + i);
+        snprintf(r->time, sizeof r->time, "%d.%02d", -12 + i * 37, (i * 41) % 100);
+        snprintf(r->data, sizeof r->data, "%s", long_rows[i]);
+        r->ascii = 0;
+        r->error = i == 0 || i == 2;
+    }
+    scope_screen();
+    save(argv[1], "scope-decode-table-long");
     view.dec_table = false;
     mock_view();
 
@@ -847,7 +886,7 @@ int main(int argc, char **argv) {
     ui_scope_scale_value(view.key_value[0], sizeof view.key_value[0], "1V", "1ms");
     strcpy(view.key_value[1], "DC 10X");
     view.readouts = false;
-    strcpy(view.toast, "Cursor T1+2: Left/Right");
+    strcpy(view.toast, "Cursor T1+2: L/R");
     scope_screen();
     save(argv[1], "scope-cursors-both");
     view.readouts = true;  // cursor 2 under the panel: its tag stays above it; CH2 at -3.8 div, its marker over the keys
@@ -869,7 +908,7 @@ int main(int argc, char **argv) {
     view.cur_v_per_count = 0.04f;
     strcpy(view.key_value[3], "V1");
     view.key_title[3] = "Cursor";  // as scope_ui.c titles F4 with the cursors on
-    strcpy(view.toast, "Cursor V1: Up/Down");
+    strcpy(view.toast, "Cursor V1: Up/Dn");
     view.ch[1].probe = "1X";
     strcpy(view.ch[1].vdiv, "500mV");
     view.key_title[0] = "Scale CH1";
@@ -928,19 +967,24 @@ int main(int argc, char **argv) {
 
     // Horizontal position: +2 div (the marker 50 px left of the centre); off the grid; rolling
     view.trig_x = -50;
+    view.map_start = 4000 - (150 - 50) * 20;  // the record map's window follows: 20 samples a column at 1 ms/div
     view.key_sel = 2;
-    strcpy(view.toast, "H pos 2.00div");
+    strcpy(view.toast, "Trig point 2.00div");
     scope_screen();
     save(argv[1], "scope-hpos");
     view.trig_x = 180;  // 7.2 div right of the centre: the grid ends at 6
-    strcpy(view.toast, "H pos -7.20div");
+    view.map_start = 4000 - (150 + 180) * 20;
+    strcpy(view.toast, "Trig point at Run -7.20div, limit");
     scope_screen();
     save(argv[1], "scope-hpos-right");
     view.trig_x = -400;
+    view.map_start = 4000 - (150 - 400) * 20;
     view.toast[0] = 0;
     scope_screen();
     save(argv[1], "scope-hpos-left");
-    view.trig_hidden = true;  // rolling
+    view.trig_hidden = true;  // rolling: no record map
+    view.map_len = 0;
+    strcpy(view.rate, "5kS/s");
     scope_screen();
     save(argv[1], "scope-hpos-roll");
     mock_view();
@@ -1016,6 +1060,22 @@ int main(int argc, char **argv) {
     press(&m, to_dec, 7);
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-decode");
+    store[UI_DEC_PROTO] = 4;  // RS-232: the longest protocol name
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-decode-rs232");
+    store[UI_DEC_PROTO] = 5;  // RS-485 on CH1 - CH2: Input shown, Source hidden
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-decode-rs485");
+    store[UI_DEC_INPUT & 0xFF] = 1;  // a receiver's pin: Source back
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-decode-rs485-rx");
+    store[UI_DEC_INPUT & 0xFF] = 0;
+    store[UI_DEC_PROTO] = 7;  // CAN on CH1 - CH2: Input, Bit rate instead of Baud
+    store[UI_DEC_BITRATE & 0xFF] = 7;
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-decode-can");
+    store[UI_DEC_BITRATE & 0xFF] = 0;
+    store[UI_DEC_PROTO] = 1;
 
     meter_screens(argv[1]);
     gen_screens(argv[1]);

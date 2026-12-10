@@ -18,7 +18,7 @@ export { download } from './core';
 export { atLimit, dmmRec, liveReading, liveTrig, logMatches, setDmmFunc, setThermocouple, setTrig, shownFunc, startDmmLog, stopDmmLog } from '../dmmlog';
 export { clearDmmData, exportDmmLog } from './dmm';
 export { discardSaved, restoreSaved } from './saved';
-export { exportScopeCsv, FFT_MAX, resetMeasStats, WIRELESS_FFT_MAX, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop } from './scope';
+export { clearRef, exportScope, FFT_MAX, followRef, hasRefs, onRefs, REF_SLOTS, resetMeasStats, saveRef, showRef, WIRELESS_FFT_MAX, scopeAuto, scopeData, scopeForce, scopeRun, scopeSingle, scopeStop, type ScopeRef, type ScopeRefs } from './scope';
 export { bodeStop, bodeSweep } from './bode';
 export { downloadFile, FOLDERS, listFolder, type DeviceFile, type Folder } from './files';
 export { choicesAt, here, linksAt, onModule } from '../transports';
@@ -311,10 +311,15 @@ async function closeUnused() {
   set({ link: 'disconnected' });
 }
 
+// A loop on a silent meter (a wireless stall) would hold Disconnect through its timeouts, resyncs and WAV:SNAP (~20 s):
+// past this the link closes under it, which ends its read at once. OpenOSC drops a held frame after 10 s itself;
+// FreeHDS holds none (a record read restarts the acquisition on its own).
+const DISCONNECT_WAIT_MS = 1500;
+
 export async function disconnect() {
   session++;
   wireless = null;
-  await stopLoop();
+  await Promise.race([stopLoop(), sleep(DISCONNECT_WAIT_MS)]);
   expectClose = true;
   await link.close();
   // Its onLinkClosed has run by now (close waits for the read loop); during a switch or reconnect it
