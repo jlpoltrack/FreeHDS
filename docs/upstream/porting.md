@@ -61,6 +61,9 @@ only in the parts that leave the decision standing.
 | 2026-12-05 | An on-scope FFT is to be tried (`docs/todo.md`); until it exists FFT items (THD, `WAV:SPEC?`) are deferred, then taken with it | The panel has one; the scope's for use away from a computer |
 | 2026-12-06 | Meter voltage warning defaults are OpenOSC's: 60 V DC, 30 V AC (48 V DC dropped); the panel follows the scope's own settings | Owner: one threshold for scope and panel, as upstream |
 | 2026-12-06 | The bridge need not be strictly transparent: it may add what only it knows to a host's line (the BLE level for `SYST:WIRE:RSSI?`), but never answers a command itself | Owner: we own the firmware at both ends |
+| 2026-12-07 | OpenOSC's diode tones are taken as Settings > Meter > Diode beep (On/Off, off by default; `SYST:DMM:CONT DIODEBEEP`) on the scope's own one-pitch beeper | Owner: PR #4's call |
+| 2026-12-07 | The panel's reference waveforms are the scope's own R1-R4 (`:REFerence<n>`), not upstream's browser-only slots; Load CSV not taken | Owner, PR #5: one set on scope and panel, kept over power-off |
+| 2026-12-10 | Decoders: field buses on the scope (RS-232/485, then LIN, CAN, CAN FD); the drone protocols (MAVLink, SBUS, CRSF, DShot) and payload-heavy views (DMX beyond a look) only in the panel, from the raw record | Owner, PR #6: the hot flash has ~16 KB left, and the panel needs no flash |
 
 ## The web panel (Fyfar/openosc-panel)
 

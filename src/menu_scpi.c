@@ -117,7 +117,7 @@ static int q_show(const scpi_req_t *req, scpi_out_t *out) {
 
 enum { M_DISP, M_CHAN, M_ACQ, M_MEAS, M_DMM };
 enum { ROW_METER_REL = 0xF0, ROW_METER_RESET, ROW_METER_LOG, ROW_METER_LOGINT, ROW_METER_WARN, ROW_METER_WARNDC,
-       ROW_METER_WARNAC, ROW_METER_WARNCOLOR, ROW_METER_DBM };  // the meter's rows, not the scope's menu
+       ROW_METER_WARNAC, ROW_METER_WARNCOLOR, ROW_METER_DBM, ROW_METER_DIODE };  // the meter's rows, not the scope's menu
 #define CHAN_STEP (UI_CH2_ON - UI_CH1_ON)        // CHAN2's id is CHAN1's plus this
 
 // LOGINTERVAL's reply names, as released (the menu writes them without the space: ui_log_intervals)
@@ -162,6 +162,7 @@ static const struct cont dmm_rows[] = {
     {"WARNAC", ROW_METER_WARNAC, NULL, METER_HV_MIN, METER_HV_MAX},
     {"WARNCOLOR", ROW_METER_WARNCOLOR, ui_warn_colours, 0, 0},
     {"DBM", ROW_METER_DBM, dbm_refs, 0, 0},  // ours: OpenOSC's readout has no setting
+    {"DIODEBEEP", ROW_METER_DIODE, off_on, 0, 0},  // ours: OpenOSC's diode tones (5fb025e) have no row
     {NULL, 0, NULL, 0, 0},
 };
 static const struct cont *const menus[] = {disp_rows, chan_rows, acq_rows, meas_rows, dmm_rows};
@@ -223,6 +224,7 @@ static int32_t row_value(uint16_t id) {
     if (id == ROW_METER_WARNDC || id == ROW_METER_WARNAC) return (int32_t)meter_ui_hv_volts(id == ROW_METER_WARNAC);
     if (id == ROW_METER_WARNCOLOR) return (int32_t)meter_ui_hv_colour();
     if (id == ROW_METER_DBM) return (int32_t)meter_ui_dbm_ref();
+    if (id == ROW_METER_DIODE) return meter_diode_beep();
     return scope_ui_setting(id);
 }
 
@@ -315,6 +317,10 @@ static int s_cont(const scpi_req_t *req) {
     }
     if (id == ROW_METER_WARNCOLOR) return meter_ui_set_hv_colour((unsigned)v) ? SCPI_OK : ERR_RANGE;
     if (id == ROW_METER_DBM) return meter_ui_set_dbm_ref((unsigned)v) ? SCPI_OK : ERR_RANGE;
+    if (id == ROW_METER_DIODE) {
+        meter_set_diode_beep(v != 0);
+        return SCPI_OK;
+    }
     if (!scope_ui_setting_enabled(id)) return ERR_STATE;
     scope_ui_set_setting(id, (int32_t)v);
     return row_value(id) == v ? SCPI_OK : ERR_RANGE;  // not taken: a V/div outside the probe's ten, as the keys

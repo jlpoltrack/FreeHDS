@@ -12,6 +12,7 @@
 #include "frame.h"
 #include "gen.h"
 #include "gen_ui.h"
+#include "hot.h"
 #include "ui/gen_screen.h"
 #include "keys.h"
 #include "lcd.h"
@@ -34,7 +35,7 @@
 #include "usb.h"
 #include "wav_calc.h"
 
-#define DRAW_MS 33U      // at most 30 frames a second (2026-12-02: the loop 4 % slower than at 10)
+#define DRAW_MS 50U      // at most 20 frames a second (owner, 2026-12-10: the FPGA draws the trace itself)
 #define CHECK_MS 10U     // look for changes this often
 #define MEAS_MS 500U     // measurement panel refresh
 #define TOAST_MS 1500U
@@ -214,16 +215,22 @@ static int32_t op_get(uint16_t id) {
     case UI_GEN_LOAD: return gen_load_ohm() != 0;
     case UI_DEC_PROTO: return decode_proto();
     case UI_DEC_SOURCE: return decode_source() - 1;
+    case UI_DEC_INPUT: return decode_rx();
     case UI_DEC_BAUD:
         for (int i = 0; i < UI_BAUD_N; i++) {
             if (ui_baud_rates[i] == (long)decode_baud()) return i;
         }
         return 0;  // a rate set over SCPI that the list lacks: shown as Auto
+    case UI_DEC_BITRATE:
+        for (int i = 0; i < UI_CAN_RATE_N; i++) {
+            if (ui_can_rates[i] == (long)decode_baud()) return i;
+        }
+        return 0;
     default: return 0;
     }
 }
 
-static void op_set(uint16_t id, int32_t v) {
+SLOW static void op_set(uint16_t id, int32_t v) {
     int row = meas_row(id);
     if (row >= 0) {
         meas_on = (uint16_t)(v ? meas_on | 1U << row : meas_on & ~(1U << row));
@@ -280,7 +287,9 @@ static void op_set(uint16_t id, int32_t v) {
     case UI_GEN_LOAD: gen_set_load(v ? 50 : 0); break;
     case UI_DEC_PROTO: decode_set_proto((enum decode_proto)v); last_decode = 0; break;
     case UI_DEC_SOURCE: decode_set_source((int)v + 1); last_decode = 0; break;
+    case UI_DEC_INPUT: decode_set_rx(v != 0); last_decode = 0; break;
     case UI_DEC_BAUD: decode_set_baud((uint32_t)ui_baud_rates[v]); last_decode = 0; break;
+    case UI_DEC_BITRATE: decode_set_baud((uint32_t)ui_can_rates[v]); last_decode = 0; break;
     default: break;
     }
 }
@@ -301,8 +310,8 @@ static bool ch2_on(void) {
     return c.on;
 }
 
-static void op_action(uint16_t id) {
-    char buf[32];
+SLOW static void op_action(uint16_t id) {
+    char buf[40];
     if (id == UI_AN_AUTOSET) {
         menu.depth = 0;
         auto_toggle(board_millis());
@@ -322,7 +331,7 @@ static void op_action(uint16_t id) {
         else if (id == UI_SYS_TRIMS) selfcal_ui_results();
         else selfcal_ui_reset_ask();
     } else if (id == UI_TRIG_FORCE) {  // the menu stays open: Single's frame shows under it
-        toast(scope_force_trigger() ? "Forced" : "Run first", "", board_millis());
+        toast(scope_force_trigger() ? "Forced" : "Force: Run first", "", board_millis());
     } else if (id == UI_REF_SAVE || id == UI_REF_CLEAR) {  // the menu stays open: the toast shows over it
         bool save = id == UI_REF_SAVE;
         if (save && refs_app_source() == 2 && !ch2_on()) {
@@ -352,8 +361,11 @@ static bool op_enabled(uint16_t id) {
         return true;
     case UI_GEN_LOAD: return !gen_levels_fixed();
     case UI_GEN_WAVE: return gen_shape_now() == GEN_ARB;
-    case UI_DEC_SOURCE: case UI_DEC_VIEW: return decode_proto() != DECODE_OFF;
-    case UI_DEC_BAUD: return decode_proto() == DECODE_UART;
+    case UI_DEC_VIEW: return decode_proto() != DECODE_OFF;
+    case UI_DEC_SOURCE: return decode_proto() != DECODE_OFF && (!decode_has_input(decode_proto()) || decode_rx());
+    case UI_DEC_INPUT: return decode_has_input(decode_proto());
+    case UI_DEC_BAUD: return decode_has_baud(decode_proto()) && decode_proto() != DECODE_CAN;
+    case UI_DEC_BITRATE: return decode_proto() == DECODE_CAN;
     case UI_TRIG_SOURCE: case UI_MEAS_SOURCE: return ch2_on();
     case UI_CH1_PROBE: case UI_CH2_PROBE: case UI_DISP_CURSORS: case UI_AN_HOME: case UI_AN_LEVEL50: case UI_AN_AUTOSET:
     case UI_SYS_SELFCAL: case UI_SYS_TRIMS: case UI_SYS_TRIMRESET: return true;
@@ -514,11 +526,6 @@ static void cat3(char *dst, size_t n, const char *a, const char *b, const char *
     copy(dst, n, t);
 }
 
-static void hex2(char *o, unsigned v) {
-    o[0] = "0123456789ABCDEF"[v >> 4 & 15];
-    o[1] = "0123456789ABCDEF"[v & 15];
-}
-
 static void fill_table(ui_scope_view_t *v, const struct decode_status *s);
 
 // The decode strip from the last capture: a tag (protocol and baud, or why nothing decoded) and the frames
@@ -527,17 +534,27 @@ static void fill_decode(ui_scope_view_t *v, bool live) {
     if (p == DECODE_OFF) return;
     struct decode_status s;
     decode_status(&s);
-    static const char *const protos[] = {"", "UART", "I2C", "SPI"};
+    static const char *const protos[] = {"", "UART", "I2C", "SPI", "RS-232", "RS-485", "LIN", "CAN", "Modbus", "1-Wire", "MDIO", "IR", "WS2812"};
     static const char *const why[] = {"", "", " no signal", " timeout", " too slow", " busy"};
     char *o = v->decode;
     for (const char *t = protos[p]; *t; t++) *o++ = *t;
     if (s.proto == p && s.state != DECODE_OK && s.state != DECODE_NONE) {
         for (const char *t = why[s.state]; *t; t++) *o++ = *t;
-    } else if (p == DECODE_UART && s.proto == p && s.baud) {
+    } else if (decode_has_baud(p) && s.proto == p && s.baud) {
         *o++ = ' ';
-        ui_fmt_fixed(o, (int32_t)s.baud, 0);
+        if (p != DECODE_CAN) {
+            ui_fmt_fixed(o, (int32_t)s.baud, 0);
+        } else {  // as the Bit rate menu: "500k", "83.333k", "1M"
+            bool mega = s.baud >= 1000000U;
+            ui_fmt_fixed(o, (int32_t)(mega ? s.baud / 1000U : s.baud), 3);
+            while (*o) o++;
+            while (o[-1] == '0') o--;
+            if (o[-1] == '.') o--;
+            *o++ = mega ? 'M' : 'k';
+            *o = 0;
+        }
     }
-    v->dec_colour = ui_channel_colour(decode_source());
+    v->dec_colour = ui_channel_colour(decode_has_input(p) && !decode_rx() ? 1 : decode_source());  // CH1 - CH2: CH1's
     if (dec_table) {
         fill_table(v, &s);
         return;
@@ -559,9 +576,7 @@ static void fill_decode(ui_scope_view_t *v, bool live) {
             d->x1 = (int16_t)l[i].x1;
         }
         nl++;
-        bool addr = p == DECODE_I2C && (l[i].flags & DEC_F_ADDR);
-        hex2(d->text, addr ? l[i].value >> 1 : l[i].value);
-        if (addr) d->text[2] = l[i].flags & DEC_F_READ ? 'R' : 'W';
+        decode_label_text(d->text, sizeof d->text, &l[i], p);
         d->error = (l[i].flags & (DEC_F_FRAMING | DEC_F_PARITY)) != 0;
     }
     v->nlabels = (uint8_t)nl;
@@ -599,7 +614,7 @@ static void fill_table(ui_scope_view_t *v, const struct decode_status *s) {
             ui_fmt_fixed(r->time, (int32_t)(hundredths < 0 ? hundredths - 0.5f : hundredths + 0.5f), 2);
         }
         decode_item_text(r->data, sizeof r->data, d, s->proto);
-        if (s->proto == DECODE_UART) r->ascii = d->value >= 0x20 && d->value < 0x7F ? (char)d->value : '.';
+        if (decode_is_uart(s->proto)) r->ascii = d->value >= 0x20 && d->value < 0x7F ? (char)d->value : '.';
         r->error = (d->flags & (DEC_F_FRAMING | DEC_F_PARITY)) != 0 || (s->proto == DECODE_I2C && !(d->flags & DEC_F_ACK));
         v->dec_nrows = (uint8_t)(i + 1);
     }
@@ -628,6 +643,26 @@ void scope_ui_set_dec_table(bool on) {
     dec_table = on;
     dec_top = 0;
     force = true;
+}
+
+// The top bar's sample rate and record map, of the acquisition the FPGA runs. The window as WAV:VIEW? maps it: the
+// columns' samples from 100 ns/div, faster (a column under a sample) 150 - h columns before the trigger
+static void record_view(ui_scope_view_t *v) {
+    unsigned tb = scope_timebase_applied();
+    ui_fmt_si_short(v->rate, (float)scope_timebase_rate_hz(tb), "S/s");
+    struct scope_window w;
+    scope_window(&w);
+    if (w.roll || !w.len || w.len > UINT16_MAX) return;
+    v->map_len = (uint16_t)w.len;
+    v->map_trig = w.trig >= 0 ? (int32_t)w.trig : -1;
+    if (scope_timebase_ns(tb) >= 100 && w.step >= 1) {
+        v->map_start = w.start;
+        v->map_span = (int32_t)(w.step * w.columns);
+    } else {
+        float col = (float)scope_timebase_ns(tb) * 1e-9f / 25.0f * (float)w.rate_hz;  // samples per column
+        v->map_start = (int32_t)((float)w.trig - (float)(150 - scope_hoff_shown()) * col);
+        v->map_span = (int32_t)(col * 300.0f + 0.5f);
+    }
 }
 
 static void fill(ui_scope_view_t *v) {
@@ -678,6 +713,7 @@ static void fill(ui_scope_view_t *v) {
     v->usb = usb_configured();
     v->ble = uart_scpi_host_recent(board_millis());
     v->gen = gen_is_on();
+    record_view(v);
     for (int i = 0; i < 2; i++) {
         v->ch[i].on = c[i].on;
         copy(v->ch[i].vdiv, sizeof v->ch[i].vdiv, sk_vdiv_name(&c[i]));
@@ -819,7 +855,7 @@ bool scope_ui_busy(void) { return autoset_active() || selfcal_active(); }
 // ANAL:ACT: Home view in its two halves (sk_home_view), Trigger 50 % and Single, each refused where the panel can't do it
 bool scope_ui_analyze(enum scope_ui_action a) {
     struct scope_info si;
-    char buf[32];
+    char buf[40];
     scope_info(&si);
     switch (a) {
     case SCOPE_UI_CENTER:  // stopped, the stored record wouldn't follow (op_enabled's UI_CH1_POS)
@@ -851,7 +887,7 @@ bool scope_ui_trim_start(enum selfcal_step step, uint32_t now) {
 static void auto_toggle(uint32_t now) {
     if (autoset_active()) {
         autoset_cancel();
-        toast("Auto Setup cancelled", "", now);
+        toast("Auto Setup canceled", "", now);
     } else {
         autoset_start(now);
         view.toast[0] = 0;
@@ -862,7 +898,7 @@ static void auto_toggle(uint32_t now) {
 static void direct_key(int key, unsigned rep, uint32_t now) {
     struct scope_info si;
     struct scope_trigger t;
-    char buf[32];
+    char buf[40];
     if (table_key(key, rep)) {
         force = true;
         return;
@@ -923,7 +959,7 @@ void scope_ui_key(int key, uint32_t now) {
         if (key == KEY_BACK) {
             selfcal_cancel();
             selfcal_ui_cancelled();
-            toast("Self calibration cancelled", "", now);
+            toast("Self calibration canceled", "", now);
         }
         return;
     }
@@ -958,7 +994,7 @@ void scope_ui_repeat(int key, unsigned n, uint32_t now) {
 
 // F1-F4 or Play held (main.c): the tap that began the hold has already acted, and the hold takes it back
 void scope_ui_hold(int key, uint32_t now) {
-    char buf[32];
+    char buf[40];
     if (view.msg_title || ui_menu_is_open(&menu) || autoset_active() || selfcal_active()) return;
     if (sk_hold(key, now, buf, sizeof buf)) {
         if (key == KEY_F4) ui_menu_open(&menu, &ui_analyze_menu, &ops);  // cursors on: F4 stepped them, now the menu
@@ -977,7 +1013,7 @@ void scope_ui_hold(int key, uint32_t now) {
 bool scope_ui_poll(uint32_t now) {
     if (view.msg_title && sysmenu_about_tick(about_text)) force = true;  // About's clock
     if (autoset_active()) {
-        char buf[32];
+        char buf[40];
         if (autoset_poll(now, buf, sizeof buf)) toast(buf, "", now);  // finished: the result
     }
     if (selfcal_active() && selfcal_poll(now)) selfcal_ui_finished(now);

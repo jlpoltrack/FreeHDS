@@ -41,6 +41,12 @@ static inline void make_loader(uint8_t *img, uint32_t len, int slot, uint32_t ve
     put32(img + LOADER_TAG_OFF + 4, version);
 }
 
+// The stage 0 page's version tag (layout.h struct stage0_tag): the main image writes slots only under STAGE0_VERSION
+static inline void put_stage0_tag(uint8_t *mem, uint32_t version) {
+    put32(mem + STAGE0_TAG_OFF, STAGE0_TAG_MAGIC);
+    put32(mem + STAGE0_TAG_OFF + 4, version);
+}
+
 // The image and its header as the slot writer leaves them
 static inline void put_slot(uint8_t *mem, int slot, const uint8_t *img, uint32_t len, uint32_t version) {
     uint8_t *base = mem + (SLOT_BASE(slot) - STAGE0_BASE);

@@ -49,9 +49,10 @@ static void run(const char *line) {
     }
 }
 
-// Slots at versions VA and VB (0: erased), no main image
+// Slots at versions VA and VB (0: erased), no main image, a stage 0 of this layout
 static void state(uint32_t va, uint32_t vb) {
     memset(mem, 0xFF, sizeof mem);
+    put_stage0_tag(mem, STAGE0_VERSION);
     uint8_t img[3000];
     if (va) make_loader(img, 3000, 0, va), put_slot(mem, 0, img, 3000, va);
     if (vb) make_loader(img, 3000, 1, vb), put_slot(mem, 1, img, 3000, vb);
@@ -187,6 +188,32 @@ int main(void) {
     slots_query("B,0,4,5,NEEDED,NONE,B");
     settle(6000, 4000, true);
     slots_query("A,5,4,5,CURRENT,DONE,B");
+
+    // Under an older stage 0 (V2's tag, or none) no slot is ever written: it would overwrite the loaders that stage 0
+    // starts. SLOTs? says STAGE0, UPDate is refused, and :SYSTem:LOADer may still go to stage 0 (its own judgement)
+    for (uint32_t tag = 0; tag < STAGE0_VERSION; tag++) {
+        state(0, 0);
+        if (tag) put_stage0_tag(mem, tag);
+        else memset(mem + STAGE0_TAG_OFF, 0xFF, 8);  // untagged: version 1
+        CHECK(!loader_mgr_stage0_ok() && loader_mgr_ready());
+        slots_query("NONE,0,0,5,STAGE0,NONE,?");
+        while (scpi_error_pop()) {
+        }
+        run(":SYSTem:LOADer:UPDate");
+        CHECK(scpi_error_pop() == SCPI_ERR_EXEC);
+        settle(0, 4000, true);
+        CHECK(writes == 0 && toasts == 0 && violations == 0);
+        state(4, 0);
+        put_stage0_tag(mem, tag ? tag : 1);
+        slots_query("A,4,0,5,STAGE0,NONE,?");
+        settle(0, 4000, true);
+        CHECK(writes == 0 && toasts == 0);
+    }
+    state(0, 0);
+    put_stage0_tag(mem, STAGE0_VERSION + 1);  // a newer stage 0 keeps this layout's slots
+    CHECK(loader_mgr_stage0_ok());
+    settle(0, 4000, true);
+    slots_query("A,5,5,5,CURRENT,DONE,?");
 
     printf("%s\n", fails ? "loader_mgr: FAILED" : "loader_mgr: OK");
     return fails != 0;

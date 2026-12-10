@@ -54,12 +54,12 @@ void dec_reset(struct dec_result *r) {
     r->overflow = false;
 }
 
-void dec_push(struct dec_result *r, uint32_t start, uint32_t end, uint8_t value, uint8_t flags) {
+void dec_push(struct dec_result *r, uint32_t start, uint32_t end, uint32_t value, unsigned flags) {
     if (r->n >= r->cap) {
         r->overflow = true;
         return;
     }
-    r->item[r->n++] = (struct dec_item){(uint16_t)start, (uint16_t)end, value, flags};
+    r->item[r->n++] = (struct dec_item){(uint16_t)start, (uint16_t)end, value, (uint16_t)flags};
 }
 
 unsigned dec_visible(const struct dec_result *r, int32_t start, uint32_t step, uint32_t columns,

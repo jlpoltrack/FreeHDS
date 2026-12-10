@@ -216,8 +216,25 @@ static int q_follow(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// "<signature>,<held>,<shown>,<follow>": the signature changes with every save or clear; the rest are masks, bit n Rn+1.
+// One query for a host that keeps copies (the panel): it re-reads DATA? and SETup? only when the signature moves.
+static int q_state(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    unsigned held = 0;
+    for (unsigned n = 0; n < REF_SLOTS; n++) held |= refs_valid(n) ? 1U << n : 0U;
+    scpi_out_int(out, (long)(refs_signature() & 0x7FFFFFFFU));
+    scpi_out_str(out, ",");
+    scpi_out_int(out, (long)held);
+    scpi_out_str(out, ",");
+    scpi_out_int(out, refs_app_mask());
+    scpi_out_str(out, ",");
+    scpi_out_int(out, follow);
+    return SCPI_OK;
+}
+
 static const scpi_cmd_t cmds[] = {
     {":REFerence:SOURce", s_source, q_source, NULL},
+    {":REFerence:STATe", NULL, q_state, NULL},
     {":REFerence#:SAVE", s_save, NULL, NULL},
     {":REFerence#:CLEar", s_clear, NULL, NULL},
     {":REFerence#:DISPlay", s_disp, q_disp, NULL},

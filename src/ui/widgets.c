@@ -59,6 +59,18 @@ void ui_battery(int x, int y, int percent, bool low, bool charging) {
     }
 }
 
+int ui_battery_text(int x, int percent, uint8_t colour) {
+    if (percent < 0) return x - 5;
+    char pct[8];
+    ui_fmt_fixed(pct, percent > 100 ? 100 : percent, 0);
+    size_t n = strlen(pct);
+    pct[n] = '%';
+    pct[n + 1] = 0;
+    int r = x - 3 - gfx_text_width(pct, &font_small);
+    gfx_text(r, ui_readout_y(0), pct, &font_small, colour);
+    return r - 6;
+}
+
 int ui_link_marks(int r, bool usb, bool ble) {
     if (usb) {
         r -= gfx_text_width(UI_USB_MARK, &font_small) + 6;
@@ -82,7 +94,7 @@ int ui_status_bar(const ui_status_t *s) {
     ui_tag(2, 1, 17, word, &font_small, stop ? UI_RED : wait ? UI_ACCENT : UI_GREEN, stop ? UI_WHITE : UI_BLACK);
     int r = GFX_W - 2 - 17;
     ui_battery(r, 5, s->battery, s->battery_low, s->battery_charging);
-    r -= 5;
+    r = ui_battery_text(r, s->battery, UI_TEXT);
     if (s->gen) {
         r -= gfx_text_width(UI_GEN_MARK, &font_small) + 6;
         ui_tag(r, 1, 17, UI_GEN_MARK, &font_small, UI_GREEN, UI_BLACK);  // output on: green, as ON everywhere

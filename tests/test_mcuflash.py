@@ -1,5 +1,5 @@
-"""Offline tests: mcuflash's check of what write-app may flash, on synthetic images in FreeHDS's layout V2
-(stage 0 with its version tag, the main image, loader slots A' and B' with headers, commit record), the refusal of the
+"""Offline tests: mcuflash's check of what write-app may flash, on synthetic images in FreeHDS's layout V3
+(stage 0 with its version tag, the main image, loader slots A and B with headers, commit record), the refusal of the
 first layout's images, and write-stage0's page check and script order. Nothing touches a probe."""
 import re
 import struct
@@ -30,7 +30,7 @@ def loader(slot: int, version: int = 4, size: int = 3000, bases=None) -> bytes:
 def slot(img: bytes, version: int = 4, size: int = M.SLOT_SIZE) -> bytes:
     crc, n = zlib.crc32(img), len(img)
     hdr = struct.pack("<5I", M.SLOT_MAGIC, version, n, crc, ~(M.SLOT_MAGIC ^ version ^ n ^ crc) & 0xFFFFFFFF)
-    out = img + b"\xff" * (M.SLOT_HEADER_OFF - n) + hdr
+    out = img + b"\xff" * (size - M.PAGE - n) + hdr  # the header page is the slot's last
     return out + b"\xff" * (size - len(out))
 
 
@@ -60,8 +60,8 @@ def install(slot_a: bytes | None = None, slot_b: bytes | None = None, app_len: i
 def install_v1() -> bytearray:
     """An install image of the first layout: stage 0 (no tag), slots A and B, the main image, FF, commit."""
     s0 = stage0_page(1200, None)
-    a = slot(loader(0, bases=(M.V1_SLOT_A_BASE, M.V1_SLOT_B_BASE)))
-    b = slot(loader(1, bases=(M.V1_SLOT_A_BASE, M.V1_SLOT_B_BASE)))
+    a = slot(loader(0, bases=(M.V1_SLOT_A_BASE, M.V1_SLOT_B_BASE)), size=M.V1_SLOT_SIZE)
+    b = slot(loader(1, bases=(M.V1_SLOT_A_BASE, M.V1_SLOT_B_BASE)), size=M.V1_SLOT_SIZE)
     app = bytes(vec(9000, M.V1_APP_BASE, 0x101, 3))
     out = s0 + b"\xff" * (M.STAGE0_SIZE - len(s0)) + a + b + app
     return bytearray(out + b"\xff" * (M.V1_COMMIT_PAGE - M.V1_APP_BASE - len(app)) + commit_of(app))
@@ -90,7 +90,7 @@ class CheckInstall(unittest.TestCase):
         why = M.check_install(bytes(v1))
         self.assertEqual(len(why), 1)
         self.assertIn("first layout", why[0])
-        # and a V2 image is not taken for a V1 one
+        # and a V3 image is not taken for a V1 one
         self.assertFalse(any("first layout" in w for w in M.check_install(bytes(install()))))
 
     def test_stage0_needs_its_tag(self):
@@ -98,7 +98,8 @@ class CheckInstall(unittest.TestCase):
         self.assertTrue(any("version tag" in w for w in why))
         why = M.check_install(bytes(install(stage0=stage0_page(1200, 1))))
         self.assertTrue(any("version tag" in w for w in why))
-        self.assertEqual(M.check_install(bytes(install(stage0=stage0_page(1200, 3)))), [])  # a later version is fine
+        self.assertTrue(any("version tag" in w for w in M.check_install(bytes(install(stage0=stage0_page(1200, 2))))))  # V2: other slots
+        self.assertEqual(M.check_install(bytes(install(stage0=stage0_page(1200, 4)))), [])  # a later version is fine
 
     def test_damage(self):
         for off, what in ((0, "stage 0 vectors"), (M.APP_BASE - M.STAGE0_BASE + 500, "main image"),
@@ -116,10 +117,10 @@ class CheckInstall(unittest.TestCase):
         self.assertEqual(M.APP_BASE, M.STAGE0_BASE + M.STAGE0_SIZE)
         self.assertEqual(M.APP_BASE + M.APP_MAX, M.SLOT_A_BASE)
         self.assertEqual(M.SLOT_B_BASE + M.SLOT_SIZE, M.COMMIT_PAGE)
-        self.assertEqual((M.SLOT_A_BASE, M.SLOT_B_BASE), (0x08064800, 0x08070800))
+        self.assertEqual((M.SLOT_A_BASE, M.SLOT_B_BASE), (0x0806C800, 0x08074800))
         self.assertEqual(M.APP_START, M.STAGE0_BASE)
         self.assertEqual(M.FLASH_END, 0x0807D000)  # Owon's per-unit pages start here: never written
-        self.assertEqual(M.APP_MAX, 0x57800)
+        self.assertEqual(M.APP_MAX, 0x5F800)
         self.assertEqual(M.V1_APP_MAX, 0x56800)
 
 
@@ -128,6 +129,7 @@ class WriteStage0(unittest.TestCase):
         self.assertEqual(M.check_stage0(stage0_page()), [])
         self.assertEqual(M.check_stage0(stage0_page()[:M.STAGE0_TAG_OFF + 8]), [])
         self.assertTrue(M.check_stage0(stage0_page(1200, None)))        # the first build: no tag
+        self.assertTrue(M.check_stage0(stage0_page(1200, 2)))           # layout V2: 48 KB slots
         self.assertTrue(M.check_stage0(b"\x00" * 100))                  # no vectors
         self.assertTrue(M.check_stage0(stage0_page() + b"\x00" * 16))  # over a page
         self.assertTrue(M.check_stage0(bytes(loader(0))))               # a loader is not a stage 0

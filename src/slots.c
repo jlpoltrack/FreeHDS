@@ -61,6 +61,11 @@ bool slots_app_ok(const uint8_t *mem, void (*feed)(void)) {
     return sum == crc;
 }
 
+uint32_t slots_stage0_version(const uint8_t *mem) {
+    const uint8_t *t = mem + STAGE0_TAG_OFF;
+    return rd32(t) == STAGE0_TAG_MAGIC ? rd32(t + 4) : 1U;
+}
+
 int slots_pick(const struct slots *s, bool other) {
     if (s->active >= 0 && other && s->slot[1 - s->active].valid) return 1 - s->active;
     return s->active;

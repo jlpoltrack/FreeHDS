@@ -275,7 +275,7 @@ void selfcal_cancel(void) {
     st.state = SELFCAL_CANCELLED;
     st.result = SELFCAL_R_CANCELLED;
     st.msg[0] = 0;
-    put("Cancelled\nSettings and trims as before");
+    put("Canceled\nSettings and trims as before");
     leave();
 }
 

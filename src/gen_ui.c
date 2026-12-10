@@ -21,7 +21,7 @@
 
 _Static_assert((int)UI_GEN_ARB == (int)GEN_ARB && (int)UI_GEN_SHAPES == (int)GEN_ARB + 1, "the screen's shapes are gen.h's");
 
-#define DRAW_MS 33U  // at most 30 frames a second, as the other screens
+#define DRAW_MS 50U  // at most 20 frames a second, as the other screens
 #define CHECK_MS 10U
 #define TOAST_MS 1500U
 

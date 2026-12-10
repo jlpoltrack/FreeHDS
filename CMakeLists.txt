@@ -51,7 +51,7 @@ set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/
   src/ui/gfx.c src/ui/fonts.c src/ui/fonts_text.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
   src/ui/scope_screen.c src/ui/meter_screen.c src/ui/gen_screen.c  # UI toolkit, host-tested
   src/meterfmt.c src/meter_scpi.c src/gen_scpi.c src/fault.c src/res.c src/beep.c src/meter_ui.c
-  src/deepread.c src/decode_scpi.c src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c)
+  src/deepread.c src/decode_scpi.c src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c src/decode/lin.c src/decode/can.c src/decode/modbus.c src/decode/onewire.c src/decode/mdio.c src/decode/ir.c src/decode/ws2812.c)
 # U15 command 05 (AC V as frequency) and PB0 as the charger input, both checked on the scope 2026-11-30
 # (docs/re/bringup-notes.md section 9); OFF compiles them out
 option(METER_FREQ "Build with U15 command 05 (frequency on AC V)" ON)
@@ -106,7 +106,7 @@ function(add_loader name slot)
   target_include_directories(${name} PRIVATE src)
   target_compile_definitions(${name} PRIVATE FLASH_FOR_LOADER LOADER_SLOT=${slot} ${LOADER_DEFS})
   target_include_directories(${name} SYSTEM PRIVATE ${CMSIS_DIR}/CMSIS/Core/Include)
-  target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -fstack-usage)
+  target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -fstack-usage -Os)  # since V18: 34.5 -> 23.9 KB; O3_FILES stay -O3 here too
   target_link_options(${name} PRIVATE -T${CMAKE_BINARY_DIR}/${name}.ld -Wl,-Map=${name}.map
     -Wl,--gc-sections -nostartfiles --specs=nano.specs --specs=nosys.specs)
   set_target_properties(${name} PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_BINARY_DIR}/${name}.ld)
@@ -154,12 +154,16 @@ function(add_app name)
   if(NOT BATTERY_PB0)
     target_compile_definitions(${name} PRIVATE BATTERY_PB0_ENABLE=0)
   endif()
-  preprocess_ld(app.ld.in ${name}.ld)
+  set(defs "")
+  if("MIGRATE_FROM_V2" IN_LIST A_DEFS)  # layout.h: M3 must end below V2's slot A'
+    set(defs DEFS -DMIGRATE_FROM_V2)
+  endif()
+  preprocess_ld(app.ld.in ${name}.ld ${defs})
   add_dependencies(${name} ${name}.ld_target)
   target_include_directories(${name} PRIVATE src)
   target_compile_options(${name} PRIVATE -fstack-usage)  # .su files beside the objects, for the stack check
   target_include_directories(${name} SYSTEM PRIVATE ${CMSIS_DIR}/CMSIS/Core/Include)
-  target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -Wdouble-promotion -fno-merge-constants)  # strings stay in their file's .rodata: ld/app.ld.in places by file
+  target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -Wdouble-promotion)
   # Optimisation: CMake adds its own -O3 after the toolchain's flags, so every image was built at -O3. The app is -Os
   # now (a third smaller); the files below, timed by hardware (bus, flash, USB, handoff spin, readouts), stay -O3,
   # and HOT (src/hot.h) keeps single functions of other files there.
@@ -171,17 +175,32 @@ function(add_app name)
     COMMAND ${CMAKE_OBJCOPY} -O binary ${name}.elf ${name}.bin
     COMMAND ${CMAKE_SIZE} ${name}.elf)
 endfunction()
-set(O3_FILES src/startup.c src/board.c src/keys.c src/fpga.c src/lcd.c src/usb.c src/uart_link.c src/line_rx.c
-  src/usb_comp.c src/reply_rd.c src/flash.c src/crc32.c src/handoff.c src/battery.c src/gen.c src/deepread.c src/decode_scpi.c src/screenfreq.c
-  src/decode/decode.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c src/ui/gfx.c)
+# Everything else is -Os (2026-12-10, measured: docs/development.md "Build"); handoff: a counted spin, the same loop at -O2
+set(O3_FILES src/handoff.c)
 set_source_files_properties(${O3_FILES} PROPERTIES COMPILE_OPTIONS -O3)
 # Our own memset (newlib-nano's is a byte loop): not to be turned back into a call to itself
-set_source_files_properties(src/fastmem.c PROPERTIES COMPILE_OPTIONS "-O3;-ffreestanding;-fno-tree-loop-distribute-patterns")
+set_source_files_properties(src/fastmem.c PROPERTIES COMPILE_OPTIONS "-ffreestanding;-fno-tree-loop-distribute-patterns")
 
 add_app(app COMPOSITE)
+
+# The migration image M3 (docs/plan-layout-v3.md, docs/install-recovery.md section 8): the main image plus src/migrate/,
+# installed by a layout V2 loader (so it ends below V2's slot A'); on command it writes the V3 loader slots and rewrites
+# stage 0. The stage 0 blobs come from tools/mkstage0.py (the new page, the known V2 ones in tools/stage0_old/).
+add_custom_command(OUTPUT stage0_blobs.c
+  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkstage0.py stage0.bin ${CMAKE_SOURCE_DIR}/tools/stage0_old
+    stage0_blobs.c
+  DEPENDS stage0 ${CMAKE_SOURCE_DIR}/tools/mkstage0.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
+set_source_files_properties(${CMAKE_BINARY_DIR}/stage0_blobs.c PROPERTIES GENERATED TRUE)
+add_app(migrate COMPOSITE DEFS MIGRATE_FROM_V2
+  EXTRA_SOURCES src/migrate/migrate.c src/migrate/stage0_update.c src/migrate/slots_v2.c ${CMAKE_BINARY_DIR}/stage0_blobs.c)
 
 add_custom_command(OUTPUT install.bin
   COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkinstall.py stage0.bin loader_a.bin loader_b.bin app.bin
     install.bin
   DEPENDS stage0 loader_a loader_b app ${CMAKE_SOURCE_DIR}/tools/mkinstall.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
 add_custom_target(install_image ALL DEPENDS install.bin)
+add_custom_command(OUTPUT migrate_check.stamp
+  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkmigrate.py migrate.bin stage0.bin loader_a.bin
+  COMMAND ${CMAKE_COMMAND} -E touch migrate_check.stamp
+  DEPENDS migrate stage0 loader_a ${CMAKE_SOURCE_DIR}/tools/mkmigrate.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
+add_custom_target(migrate_image ALL DEPENDS migrate_check.stamp)

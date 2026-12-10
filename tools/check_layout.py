@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks that nothing repeats the flash layout out of step with src/layout.h: the linker scripts take it from the
-header (no addresses of their own), and tools/re/mcuflash.py and tools/oscupdate.py (the only other copies) agree on
-every constant of layout.h they share by name. Also the USART0 rate: src/uart_baud.h and the bridge's
+header (no addresses of their own), and tools/re/mcuflash.py, tools/oscupdate.py and the panel's flashers
+(panel/src/fw/update.ts, panel/src/swd/gd32.ts; the only other copies) agree on every constant of layout.h they share by name. Also the USART0 rate: src/uart_baud.h and the bridge's
 bridge/main/link_baud.h must be the same, one both clocks make within 0.3 %.
 
     tools/check_layout.py
@@ -57,6 +57,19 @@ def main() -> int:
                 print(f"{fname}: {k} = {theirs[k]:#x}, layout.h says {layout[k]:#x}")
                 bad += 1
         print(f"{fname}: {len(shared)} constants agree" if shared else "")
+    # The panel's USB updater and SWD installer (TypeScript): `export const NAME = <number>;`
+    for ts, least in (("panel/src/fw/update.ts", 4), ("panel/src/swd/gd32.ts", 20)):
+        theirs = {m[1]: int(m[2], 0) for m in re.finditer(r"^export const ([A-Z0-9_]+) = (0x[0-9a-fA-F]+|\d+);",
+                                                          (ROOT / ts).read_text(), re.M)}
+        shared = sorted(set(theirs) & set(layout))
+        if len(shared) < least:
+            print(f"{ts}: shares {len(shared)} layout constants (expected {least})")
+            bad += 1
+        for k in shared:
+            if theirs[k] != layout[k]:
+                print(f"{ts}: {k} = {theirs[k]:#x}, layout.h says {layout[k]:#x}")
+                bad += 1
+        print(f"{ts}: {len(shared)} constants agree")
     # The USART0 rate: one constant on each side of the link, which must agree
     mine = re.search(r"#define\s+UART_LINK_BAUD\s+(\d+)U", (ROOT / "src" / "uart_baud.h").read_text())
     theirs = re.search(r"#define\s+LINK_BAUD\s+(\d+)", (ROOT / "bridge" / "main" / "link_baud.h").read_text())

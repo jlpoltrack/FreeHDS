@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "decode_scpi.h"
 #include "ilv.h"
 #include "meterfmt.h"
 #include "scope.h"
@@ -246,6 +247,32 @@ int main(void) {
     CHECK(settings_arb(&bad) == 0);
     settings_set_arb(&bad, 0);
     CHECK(bad.spare_tc[0] == 0 && bad.spare_tc[1] == 0);
+    bad = w;  // RS-232: UART in the core, so older builds keep the record; dec_ext gives it back
+    settings_set_dec_proto(&bad, DECODE_RS485, true);  // RS-485 from a receiver's pin: the bit comes back
+    CHECK(bad.dec_proto == DECODE_UART && settings_dec_proto(&bad) == DECODE_RS485 && settings_dec_rx(&bad));
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 5 && settings_dec_proto(&r) == DECODE_RS485 && settings_dec_rx(&r));
+    settings_set_dec_proto(&bad, DECODE_RS485, false);
+    CHECK(settings_dec_proto(&bad) == DECODE_RS485 && !settings_dec_rx(&bad));
+    settings_set_dec_proto(&bad, DECODE_CAN, true);  // CAN and Modbus have the input too
+    CHECK(settings_dec_proto(&bad) == DECODE_CAN && settings_dec_rx(&bad));
+    settings_set_dec_proto(&bad, DECODE_MODBUS, true);
+    CHECK(settings_dec_proto(&bad) == DECODE_MODBUS && settings_dec_rx(&bad));
+    settings_set_dec_proto(&bad, DECODE_RS232, true);  // only those with an input keep the bit
+    CHECK(bad.dec_proto == DECODE_UART && settings_dec_proto(&bad) == DECODE_RS232 && !settings_dec_rx(&bad));
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == 5 && settings_dec_proto(&r) == DECODE_RS232);
+    r.dec_proto = DECODE_I2C;  // an older build chose I2C and kept the bytes: the core wins
+    CHECK(settings_dec_proto(&r) == DECODE_I2C);
+    bad.dec_ext_check ^= 1;
+    CHECK(settings_dec_proto(&bad) == DECODE_UART);
+    bad.dec_ext = DECODE_PROTOS, bad.dec_ext_check = DECODE_PROTOS ^ 0x3A;  // unknown: the core's UART
+    CHECK(settings_dec_proto(&bad) == DECODE_UART);
+    settings_set_dec_proto(&bad, DECODE_SPI, true);
+    CHECK(bad.dec_proto == DECODE_SPI && bad.dec_ext == 0 && bad.dec_ext_check == 0 && settings_dec_proto(&bad) == DECODE_SPI);
+    bad.dec_proto = DECODE_RS232;  // the core itself never holds it
+    CHECK(store(&fl, &bad, sizeof bad));
+    CHECK(load(&fl, &r, &defaults) == -1);
     bad = w;  // a record left in the removed thermocouple function still loads (settings.c starts it in DC V)
     bad.meter_func = SETTINGS_METER_FUNC_TEMP;
     CHECK(store(&fl, &bad, sizeof bad));

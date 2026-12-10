@@ -12,7 +12,9 @@ export type Answer = string | Uint8Array | { after: number; reply: string } | nu
 
 // Answers each line in order and only after the previous answer, like the firmware. `ahead`: the most
 // lines ever received past the last answered query (the firmware parser holds 4).
-export function fakePort(answer: (cmd: string) => Answer) {
+export function fakePort(device: (cmd: string) => Answer) {
+  let ese = '0'; // the resync's mark (Link.sync): every fake keeps it, as the firmware does
+  const answer = (c: string): Answer => (c === '*ESE?' ? ese : c.startsWith('*ESE ') ? ((ese = c.slice(5)), null) : device(c));
   let out!: ReadableStreamDefaultController<Uint8Array>;
   let busy = Promise.resolve();
   let pending = '', answered = -1;

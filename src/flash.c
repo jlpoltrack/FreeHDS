@@ -24,10 +24,18 @@
 #if defined(FLASH_FOR_LOADER)
 static bool allowed(uint32_t addr, size_t n) { return flash_policy_loader(addr, n); }
 #elif defined(FLASH_FOR_APP)
-// The one loader slot the slot writer has armed (loader_update.c)
+// The one loader slot the slot writer has armed (loader_update.c); in M3 also the stage 0 page, while its window is open
 static int armed_slot = -1;
 void flash_arm_slot(int slot) { armed_slot = slot; }
+#ifdef MIGRATE_FROM_V2
+static bool armed_stage0;
+void flash_arm_stage0(bool on) { armed_stage0 = on; }
+static bool allowed(uint32_t addr, size_t n) {
+    return flash_policy_app(addr, n, armed_slot) || (armed_stage0 && flash_policy_stage0(addr, n));
+}
+#else
 static bool allowed(uint32_t addr, size_t n) { return flash_policy_app(addr, n, armed_slot); }
+#endif
 #else
 #error "define FLASH_FOR_LOADER or FLASH_FOR_APP"
 #endif

@@ -54,6 +54,10 @@ void meter_clear_stats(void);
 // for 100 ms); on turns the manual hold off. It stays on over a change of function. Never selects anything.
 void meter_autohold(bool on);
 void meter_autohold_release(void);  // let go of the held reading; the next steady one is taken
+// Diode beep (Settings > Meter, off by default; meterfmt.h): in the diode test a short holds the beeper, a junction
+// beeps once, a Schottky twice, each once after OL; never in hold, relative or auto hold
+void meter_set_diode_beep(bool on);
+bool meter_diode_beep(void);
 void meter_stats(struct meter_stats *s);
 enum meter_link meter_link(void);
 enum meter_func meter_target(void);

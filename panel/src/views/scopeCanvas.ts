@@ -2,6 +2,7 @@
 // Pure drawing from the frames and settings it is given; Scope's useDrawLoop decides when.
 import { decidesHigh, isBand, TIMEBASES, vdiv } from '../device';
 import { triggered, type Frame, type RecordWindow } from '../dsp';
+import type { ScopeRefs } from '../io';
 import type { Channel, CursorMode, State, XyStyle } from '../store';
 import { colors } from '../theme';
 import { strokeGrid } from '../ui';
@@ -17,8 +18,8 @@ export type Cur = Record<CurLine, number> & { drag: CurLine | null };
 export const hasT = (m: CursorMode) => m === 'T' || m === 'TV';
 export const hasV = (m: CursorMode) => m === 'V' || m === 'TV';
 
-// xyStyle: null draws Y-T, else X-Y in that style (no markers, no cursors).
-export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null) {
+// xyStyle: null draws Y-T, else X-Y in that style (no markers, no cursors, no references).
+export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], refs: ScopeRefs, cur: Cur, cursors: CursorMode, xyStyle: XyStyle | null) {
   const dpr = devicePixelRatio || 1;
   const W = Math.round(c.clientWidth * dpr), H = Math.round(c.clientHeight * dpr);
   if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
@@ -34,6 +35,7 @@ export function draw(c: HTMLCanvasElement, s: State['scope'], frames: Frame[], c
   // ponytail: no zoom into the full record yet.
   const f0 = frames[0], { t0, span } = timeWindow(s, f0);
   if (f0?.win && !rolls(s, f0)) recordGaps(g, W, H, f0.win, dpr);
+  drawRefs(g, W, H, s, refs, t0, span, dpr); // under the live traces
   for (const f of frames) drawTrace(g, W, H, f, s.ch[f.ch], t0, span, dpr);
   drawMarkers(g, W, H, s, dpr);
   if (!frames.length) waiting(g, W, H, dpr);
@@ -56,7 +58,7 @@ const rolls = (s: State['scope'], f: Frame) => isRolling(s) && !triggered(f);
 // right: a record still shorter than the screen ends at its right edge, at the real timebase, as on the device.
 export function timeWindow(s: State['scope'], f0: Frame | undefined) {
   const screen = 10 * TIMEBASES[s.tb];
-  if (!f0) return { t0: 0, span: screen };
+  if (!f0) return { t0: -(s.trig.pos / 100) * screen, span: screen }; // where a frame would put the trigger (references show)
   const fspan = f0.xinc * f0.volts.length, w = f0.win;
   if (rolls(s, f0) && fspan < screen) return { t0: f0.xorig + fspan - screen, span: screen };
   return w ? { t0: f0.xorig + (w.start - w.first) * w.interval, span: w.len * w.interval } : { t0: f0.xorig, span: fspan };
@@ -103,6 +105,37 @@ function drawGrid(g: CanvasRenderingContext2D, W: number, H: number, dpr: number
   for (let i = 0; i <= 50; i++) { g.moveTo((i * W) / 50, H / 2 - 3 * dpr); g.lineTo((i * W) / 50, H / 2 + 3 * dpr); }
   for (let i = 0; i <= 40; i++) { g.moveTo(W / 2 - 3 * dpr, (i * H) / 40); g.lineTo(W / 2 + 3 * dpr, (i * H) / 40); }
   g.stroke();
+}
+
+// The scope's references where its own screen draws them: column c of its 12 divisions at its time now (the trigger at
+// column 150 - h, h = TIM:OFFS in columns), so the timebase is not followed, as on the scope. Fixed: the counts as
+// stored; Follow: at the channel's V/div and position now, columns the readout clipped (127, -128) left out
+// (refs_app_scale, scope_screen.c ref_y). Dimmed and dashed in the channel's colour, so it reads apart from the live trace.
+const REF_COLS = 300, REF_COUNTS = 25; // the scope's screen readout: 25 columns and 25 counts a division
+function drawRefs(g: CanvasRenderingContext2D, W: number, H: number, s: State['scope'], refs: ScopeRefs, t0: number, span: number, dpr: number) {
+  const col = TIMEBASES[s.tb] / REF_COLS * 12, trig = REF_COLS / 2 - Math.round(s.hoff / col);
+  const x = (c: number) => (((c - trig) * col - t0) / span) * W;
+  g.lineWidth = dpr;
+  g.setLineDash([4 * dpr, 3 * dpr]);
+  refs.slots.forEach((r, n) => {
+    if (!r?.pts || !(refs.shown >> n & 1)) return;
+    const follow = (refs.follow >> n & 1) === 1, ch = s.ch[r.ch];
+    const gain = follow ? r.vdiv / vdiv(ch) : 1, from = r.posDiv * REF_COUNTS, to = follow ? ch.offsetDiv * REF_COUNTS : from;
+    const Y = (c: number) => H / 2 - ((to + (c - from) * gain) / REF_COUNTS) * (H / 8);
+    g.strokeStyle = colors().ch[r.ch] + '73'; // 45 %: dimmer than the live trace (upstream 0.38.0)
+    g.beginPath();
+    let gap = true;
+    for (let c = 0; c < REF_COLS; c++) {
+      const hi = r.pts[2 * c], lo = r.pts[2 * c + 1];
+      if (follow && (hi === 127 || lo === -128)) { gap = true; continue; }
+      if (gap) g.moveTo(x(c), Y(hi));
+      else g.lineTo(x(c), Y(hi));
+      g.lineTo(x(c), Y(lo));
+      gap = false;
+    }
+    g.stroke();
+  });
+  g.setLineDash([]);
 }
 
 // Samples wider apart than a pixel (undecimated) are joined by lines: the device's default Linear (its

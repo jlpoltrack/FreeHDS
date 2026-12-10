@@ -264,10 +264,10 @@ static void test_position(void) {
     // Left/Right: the trigger point, the same quantity as in Trigger mode
     scope_set_hoff(0);
     press(KEY_RIGHT);
-    CHECK(scope_hoff() == -1 && strstr(toast, "H pos -0.04div"), "Right: %d (%s)", (int)scope_hoff(), toast);
+    CHECK(scope_hoff() == -1 && strstr(toast, "Trig point -0.04div"), "Right: %d (%s)", (int)scope_hoff(), toast);
     press(KEY_F3);
     press(KEY_LEFT);
-    CHECK(scope_hoff() == 0 && strstr(toast, "Trig pt"), "Trigger mode: the same value moves: %d (%s)", (int)scope_hoff(), toast);
+    CHECK(scope_hoff() == 0 && strstr(toast, "Trig point"), "Trigger mode: the same value moves: %d (%s)", (int)scope_hoff(), toast);
 
     // Stopped: no channel position (the record would not follow); the horizontal one pans
     scope_run(false);
@@ -344,7 +344,7 @@ static void test_holds(void) {
     scope_set_hoff(40);
     scope_run(false);
     sk_hold(KEY_F2, now, toast, sizeof toast);
-    CHECK(pos_of(1) == 20 && scope_hoff() == 0 && strstr(toast, "H pos only"), "stopped: only H pos (%s)", toast);
+    CHECK(pos_of(1) == 20 && scope_hoff() == 0 && strstr(toast, "Trig point centered"), "stopped: only the trigger point (%s)", toast);
     scope_run(true);
     CHECK(!sk_hold(KEY_F4, now, toast, sizeof toast), "F4 held with the cursors off: the tap opened the menu");
     CHECK(!sk_hold(KEY_PLAY, now, toast, sizeof toast), "Play's hold is scope_ui's");
@@ -399,7 +399,7 @@ static void test_cursors(void) {
     rep(KEY_LEFT, 4);
     CHECK(c->x[0] == x0 - 1, "a repeat moves 2: %d", c->x[0]);
     press(KEY_UP);
-    CHECK(strstr(toast, "T1: Left/Right") && c->y[0] == 50, "Up on a time line says what moves it (%s)", toast);
+    CHECK(strstr(toast, "T1: L/R") && c->y[0] == 50, "Up on a time line says what moves it (%s)", toast);
     for (int i = 0; i < 40; i++) rep(KEY_LEFT, 20);
     CHECK(c->x[0] == 0 && c->x[1] == x1, "stops at the grid's first line");
 
@@ -415,7 +415,7 @@ static void test_cursors(void) {
     press(KEY_UP);
     CHECK(c->y[0] == 51 && c->y[1] == -50, "Up moves V1: %d %d", c->y[0], c->y[1]);
     press(KEY_RIGHT);
-    CHECK(strstr(toast, "V1: Up/Down"), "Right on a voltage line says so (%s)", toast);
+    CHECK(strstr(toast, "V1: Up/Dn"), "Right on a voltage line says so (%s)", toast);
     for (int i = 0; i < 12; i++) rep(KEY_UP, 20);
     CHECK(c->y[0] == 100, "stops at +4 div: %d", c->y[0]);
     press(KEY_F4);

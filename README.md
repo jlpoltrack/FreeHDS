@@ -30,7 +30,7 @@ the hardware is too different to fork it.
 ## Features
 
 - **Scope:** 5 ns-10 s/div, two channels at 10 mV-10 V/div, DC/AC/GND coupling, 20 MHz limit, edge trigger, peak detect,
-  roll, cursors, measurements (a 7-digit hardware counter among them), Auto Setup, self calibration; UART, I2C and SPI
+  roll, cursors, measurements (a 7-digit hardware counter among them), Auto Setup, self calibration; UART, RS-232, RS-485, LIN, CAN and CAN FD, Modbus RTU, 1-Wire, I2C, SPI, MDIO, IR remotes (NEC, RC-5, RC-6) and WS2812 LEDs
   decode. OpenOSC's key scheme.
 - **Meter:** voltage, current, resistance, continuity, diode, capacitance, frequency; hold, auto hold, relative,
   min/max/average, a trend from 10 s to 1 h. Current is never selected unasked.
@@ -49,8 +49,8 @@ everything else into the 320x240 frame. Flash ([details](docs/loader-and-updates
 |---|---|
 | `0x08000000` | Owon's bootloader (never written) |
 | `0x0800C800` | Stage 0 (1.3 KB) |
-| `0x0800D000` | Main image (212 KB of 350 KB) |
-| `0x08064800` | Loader slots A and B (46 KB each), then the commit record |
+| `0x0800D000` | Main image (241 KB of 382 KB) |
+| `0x0806C800` | Loader slots A and B (32 KB each, the loader 23 KB), then the commit record |
 | `0x0807D000` | Owon's per-unit pages: serial, calibration (never written) |
 
 Settings and screenshots live in the SPI data flash, above stock's 7 MB volume.

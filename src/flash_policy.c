@@ -14,3 +14,5 @@ bool flash_policy_app(uint32_t addr, size_t n, int slot) {
     uint32_t base = slot == 0 ? SLOT_A_BASE : SLOT_B_BASE;
     return (slot == 0 || slot == 1) && within(addr, n, base, base + SLOT_SIZE);
 }
+
+bool flash_policy_stage0(uint32_t addr, size_t n) { return within(addr, n, STAGE0_BASE, STAGE0_BASE + STAGE0_SIZE); }

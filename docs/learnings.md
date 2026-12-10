@@ -94,9 +94,10 @@ reason no longer holds.
   counter when they differ, so the wrong value would win. 30 MHz at 200 ns/div (4.2 columns) stays with the counter.
 
 - **CMake adds `-O3` after the toolchain's flags, so a "release `-Os`" in the toolchain file never applied** (scope:
-  `cmake/arm-none-eabi.cmake`, `CMakeLists.txt`; 2026-11-30): stage 0 and the loaders still build at `-O3` (their hashes
-  are the installed binaries), the main image at `-Os` since the trimming pass (261,292 to 173,136 B with the loader
-  patch). Files and functions timed by hardware stay `-O3` (`O3_FILES`, `HOT`): see `docs/development.md` "Build". Check an
+  `cmake/arm-none-eabi.cmake`, `CMakeLists.txt`; 2026-11-30): stage 0 still builds at `-O3` (its hash is the installed
+  binary; the loaders went `-Os` with V18, 2026-12-10), the main image at `-Os` since the trimming pass (261,292 to 173,136 B with the loader
+  patch). Only the handoff spin stays `-O3` (`O3_FILES`; per-function `optimize("O3")` was dropped on 2026-12-10:
+  it does not inline across and won back little): see `docs/development.md` "Build". Check an
   optimisation change with `tools/regtrace.py old.elf new.elf` (scope and ui scenarios), `tools/stack_depth.py` and the
   logged `ui: draw` / `status.loops` on the scope.
 - **The main image holds slot B's loader only as a patch on slot A's** (scope: `loader_blobs.c`, `loader_update.c`,
@@ -246,3 +247,14 @@ reason no longer holds.
   appended record; 2026-12-03): "value first, time last" was not enough, since a cut can tear any bytes of one program
   (the fake chip's scatter model) and a partly programmed time still reads as a plausible one. A CRC word programmed
   second makes a torn row read as torn, so the log ends at its last whole row.
+- **Write the buzzer register (FPGA `AB`) = 1 only when it is off** (scope: `beep.c`, any new sound; 2026-12-07, heard on
+  the unit): a second 1 while it sounds restarts the sound, so a held tone renewed per meter frame came out as a beep,
+  then the tone. `beep_play` skips the write while on. U15 itself is silent in the diode test.
+- **Judge an old layout's slot by its own size** (scope: `tools/re/mcuflash.py` `_slot_ok`, `panel/src/swd/gd32.ts`
+  `slotOk`, `src/migrate/slots_v2.c`; 2026-12-10): with V3's 32 KB slots the tools' check of a V1 `install.bin` read
+  the header at V3's offset inside V1's 48 KB slot and would have called a V1 image unknown. The header is the slice's
+  last page, and M3 compiles `slots.c` again with V2's `SLOT_SIZE` rather than copying it.
+- **Where an old slot stops being valid depends on the new loader's size** (scope: the layout migrations, `test_migrate`;
+  2026-12-10): V3 slot A's header erase kills V2's B' at once, but V2's A' lasts until slot A's image pages reach A''s
+  header, 14 KB in: the real 23 KB loader gets there, the tests' 3 KB fake does not. Either way the V2 stage 0 boots
+  something (A', or M3 itself), so the tests accept both.

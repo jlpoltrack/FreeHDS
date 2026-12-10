@@ -13,8 +13,8 @@
   hold-power:             with the power key held, halt the MCU and drive PA1 (power hold) high.
 
 Refuses any page outside 0x0800C800-0x0807CFFF: the Owon bootloader and the per-unit pages
-(0x0807D000-0x0807FFFF) are never written (docs/install-recovery.md). Layout V2 (src/layout.h): write-app takes
-only a V2 install.bin; the V1 constants (V1_*) stay only so an install.bin of the first layout is refused by name.
+(0x0807D000-0x0807FFFF) are never written (docs/install-recovery.md). Layout V3 (src/layout.h): write-app takes
+only a V3 install.bin; the V1 constants (V1_*) stay only so an install.bin of the first layout is refused by name.
 """
 import argparse
 import hashlib
@@ -28,11 +28,11 @@ HERE = Path(__file__).resolve().parent
 OUT = HERE.parents[1] / "out" / "firmware" / "restore"
 FLASH = 0x08000000
 APP_START, APP_END = 0x0800C800, 0x0807D000  # end exclusive
-# The layout (V2), repeated from src/layout.h (tools/check_layout.py compares them): stage 0 where Owon's
-# bootloader jumps, the main image right after it, the loader slots A' and B' below the commit page
+# The layout (V3), repeated from src/layout.h (tools/check_layout.py compares them): stage 0 where Owon's
+# bootloader jumps, the main image right after it, the loader slots A and B (32 KB each) below the commit page
 STAGE0_BASE = 0x0800C800
 STAGE0_SIZE = 0x800
-SLOT_SIZE = 0xC000
+SLOT_SIZE = 0x8000
 COMMIT_PAGE = 0x0807C800
 SLOT_B_BASE = COMMIT_PAGE - SLOT_SIZE
 SLOT_A_BASE = SLOT_B_BASE - SLOT_SIZE
@@ -45,7 +45,7 @@ APP_MAX = SLOT_A_BASE - APP_BASE
 FLASH_END = APP_END
 STAGE0_TAG_OFF = 0x7F0
 STAGE0_TAG_MAGIC = 0x4F535330
-STAGE0_VERSION = 2
+STAGE0_VERSION = 3
 # The first layout, frozen here only to refuse an old install.bin by name (src/layout_v1.h is gone: tag layout-v1-migration)
 V1_STAGE0_BASE = 0x0800C800
 V1_SLOT_SIZE = 0xC000
@@ -55,8 +55,8 @@ V1_APP_BASE = 0x08025000
 V1_SETTINGS_BASE = 0x0807B800
 V1_COMMIT_PAGE = 0x0807C800
 V1_APP_MAX = V1_SETTINGS_BASE - V1_APP_BASE
-# V2 keeps the settings in the SPI data flash; the old internal settings pages (0x0807B800-0x0807C7FF) lie inside
-# slot B', so write-app and selftest's page below erase them: a unit that never ran C1 starts at defaults
+# V2 on keep the settings in the SPI data flash; the old internal settings pages (0x0807B800-0x0807C7FF) lie inside
+# slot B, so write-app and selftest's page below erase them: a unit that never ran C1 starts at defaults
 PAGE = 0x800
 CHUNK = 0x8000  # programmed per algorithm run; the watchdog is fed between chunks (19 s timeout)
 FMC = 0x40022000  # KEY0 +0x04, STAT0 +0x0C, CTL0 +0x10, ADDR0 +0x14
@@ -221,7 +221,7 @@ def _vectors_ok(img: bytes, base: int, length: int) -> bool:
 
 def check_stage0(page: bytes) -> list[str]:
     """Why PAGE (build/stage0.bin or a page image) is not a stage 0 of the current layout, empty if it is: vectors
-    inside its page, below its version tag, and a tag of version 2 or later."""
+    inside its page, below its version tag, and a tag of STAGE0_VERSION or later (an older one judges other slot addresses)."""
     why = []
     if not 8 <= len(page) <= STAGE0_SIZE:
         return [f"{len(page)} bytes; a stage 0 is at most one page ({STAGE0_SIZE})"]
@@ -232,15 +232,17 @@ def check_stage0(page: bytes) -> list[str]:
     tag = struct.unpack_from("<II", page.ljust(STAGE0_SIZE, b"\xff"), STAGE0_TAG_OFF)
     if tag[0] != STAGE0_TAG_MAGIC or tag[1] < STAGE0_VERSION:
         why.append(f"no stage 0 version tag of {STAGE0_VERSION} at page offset {STAGE0_TAG_OFF:#x} "
-                   "(a stage 0 of the first layout?)")
+                   "(a stage 0 of an older layout?)")
     return why
 
 
 def _slot_ok(img: bytes, base: int) -> int | None:
-    """The slot's loader version when its header, vectors, tag and CRC check out as stage 0 would judge it."""
-    magic, version, length, crc, check = struct.unpack_from("<5I", img, SLOT_HEADER_OFF)
+    """The loader version of IMG, one whole slot (its last page the header), when its header, vectors, tag and CRC
+    check out as stage 0 would judge it."""
+    header_off = len(img) - PAGE  # V1 and V2 slots were 48 KB, V3 ones are 32 KB
+    magic, version, length, crc, check = struct.unpack_from("<5I", img, header_off)
     ok = (magic == SLOT_MAGIC and check == ~(magic ^ version ^ length ^ crc) & 0xFFFFFFFF and version != 0
-          and LOADER_TAG_OFF + 8 <= length <= SLOT_IMAGE_MAX and _vectors_ok(img, base, length)
+          and LOADER_TAG_OFF + 8 <= length <= header_off and _vectors_ok(img, base, length)
           and struct.unpack_from("<II", img, LOADER_TAG_OFF) == (LOADER_TAG_MAGIC, version)
           and zlib.crc32(img[:length]) == crc)
     return version if ok else None
@@ -255,8 +257,8 @@ def _is_v1_install(data: bytes) -> bool:
 
 
 def check_install(data: bytes) -> list[str]:
-    """Why DATA is not a complete FreeHDS install image (build/install.bin, layout V2), empty if it is: stage 0
-    of version 2 or later whose entry lies in its page, at least one loader slot that stage 0 would start (header,
+    """Why DATA is not a complete FreeHDS install image (build/install.bin, layout V3), empty if it is: stage 0
+    of STAGE0_VERSION or later whose entry lies in its page, at least one loader slot that stage 0 would start (header,
     vectors, tag, CRC), and the main image with a matching commit record. Bare loaders, bare main images and
     images of the first layout fail."""
     why = []
@@ -264,7 +266,7 @@ def check_install(data: bytes) -> list[str]:
         return [f"{len(data)} bytes; an install image is {COMMIT_PAGE + 16 - STAGE0_BASE} (stage 0 up to the commit record)"]
     if _is_v1_install(data):
         return ["an install image of the first layout (V1), no longer supported: build the current install.bin "
-                "(layout V2; docs/install-recovery.md section 7)"]
+                "(layout V3; docs/install-recovery.md section 7)"]
     why += [f"stage 0: {w}" for w in check_stage0(data[:STAGE0_SIZE].rstrip(b"\xff") or data[:8])]
     versions = []
     for name, base in (("A", SLOT_A_BASE), ("B", SLOT_B_BASE)):
@@ -349,7 +351,7 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     st = sub.add_parser("selftest", help="program, verify and erase one blank page")
     st.add_argument("--page", type=lambda s: int(s, 0), default=APP_BASE + APP_MAX - PAGE,
-                    help="a blank page; default: the last of the main image's room, below slot A'")
+                    help="a blank page; default: the last of the main image's room, below slot A")
     ra = sub.add_parser("restore-app", help="write the app range from a full 512 KB dump")
     ra.add_argument("image")
     ra.add_argument("--force", action="store_true", help="write even if the app range differs from IMAGE")

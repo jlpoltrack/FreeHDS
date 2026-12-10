@@ -2,7 +2,7 @@
 
 Open-source firmware for the Owon HDS25S handheld oscilloscope, meter and generator (GD32F303VET6 MCU, Anlogic EG4X20 FPGA),
 modelled on [OpenOSC](https://github.com/bve/OpenOSC) but independent of it. Our stage 0 sits at `0x0800C800`, the main image
-at `0x0800D000`, the resident loader in slots A' and B' (layout V2, `src/layout.h`); Owon's bootloader and the unit's
+at `0x0800D000`, the resident loader in two 32 KB slots A and B (layout V3 since 2026-12-10, `src/layout.h`); Owon's bootloader and the unit's
 calibration stay untouched. Users: `README.md`, `docs/user-guide.md`. Build, tests, tools, source layout and debugging:
 [docs/development.md](docs/development.md). A clone of OpenOSC for reference is in `../../SDKs/OpenOSC` (pull it before reading). Full code reviews are
 logged in [docs/reviews.md](docs/reviews.md): a new one starts at the last one's commit, and one precedes every release. The stock firmware analysis, hardware notes and SWD tools are here too
@@ -24,19 +24,27 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   owner gave `0x100000`-`0x6FFFFF` to our logs on 2026-12-03); its map is `src/dflash_layout.h`.
 - **Our flash writes go through `flash.c` and `flash_policy.c`; data-flash writes are decided only in `dataflash_policy.c`**
   (no chip or block erase exists; the loaders have no SPI code). The loader writes only the main image's pages and the commit
-  page; the main image only the one loader slot being written, between `flash_arm_slot` calls. Never stage 0, never the slot
-  that booted, never a slot from the loader: a failed update always leaves the loader in charge, and an update never touches
-  the settings. Commit records and slot headers are erased first and programmed last. `test_flash_policy` and
+  page; the main image only the one loader slot being written, between `flash_arm_slot` calls. Never stage 0 (but M3's one
+  window, below), never the slot that booted, never a slot from the loader: a failed update always leaves the loader in
+  charge, and an update never touches the settings. Commit records and slot headers are erased first and programmed last. `test_flash_policy` and
   `test_dataflash` walk every page and sector.
-- **Write the GD32 flash only with `tools/re/mcuflash.py` (SWD) or `tools/oscupdate.py` (USB or BLE, through the loader).**
-  mcuflash keeps PA1 high, resets only the core and refuses any page outside `0x0800C800`-`0x0807CFFF`; `write-app` takes only
-  a complete V2 `install.bin`, `write-stage0` rewrites only stage 0, `restore-app` writes a full 512 KB dump; halting stock and
+- **Write the GD32 flash only with `tools/re/mcuflash.py` (SWD), `tools/oscupdate.py` (USB or BLE, through the loader),
+  the panel's updater (`panel/src/fw/`, USB through the loader) or its SWD install (`panel/src/swd/`, mcuflash ported:
+  same session, guards and checks; `npm run check:swd`; `docs/web-flasher.md`).** The panel's SCPI link
+  (`link.ts`) still blocks every firmware command: the updater has its own WebUSB connection (owner, 2026-12-07).
+  Both SWD writers keep PA1 high, reset only the core (VECTRESET; never SYSRESETREQ or nRESET) and refuse any page
+  outside `0x0800C800`-`0x0807CFFF`; change them together. `write-app` takes only
+  a complete V3 `install.bin`, `write-stage0` rewrites only stage 0, `restore-app` writes a full 512 KB dump; halting stock and
   erasing under it hung the algorithm and powered the scope off (2026-11-29). Never erase the loader slots or stage 0 by
   hand. Never build or publish an Owon `.upp`: Owon's bootloader erases stock first, so no backup is possible.
 - **The first install needs a probe; every later one goes over USB or BLE** (owner): plan updates and recovery without SWD,
   which is kept for the first install, backups, a layout change and deep debugging. Use USB when the scope is plugged in
   (`tools/oscupdate.py --status` without `--ble` finds it), BLE otherwise (owner, 2026-12-05).
-- **Stage 0 is written only over SWD; loader slots only by the main image (`loader_update.c`) or SWD.** Stage 0 can't be fixed
+- **Stage 0 is written only over SWD; loader slots only by the main image (`loader_update.c`) or SWD.** The one exception
+  (owner, 2026-12-10): M3 (`build/migrate.bin`, `-DMIGRATE_FROM_V2`, `src/migrate/`), on the owner's
+  `:SYSTem:LAYout:MIGRate <crc>`, writes both V3 slots and then rewrites stage 0 once, only from a known V2 build
+  (`tools/stage0_old/`) to V3, only through `stage0_update.c` (`flash_policy_stage0`, armed by `flash.c` in M3 alone;
+  `docs/install-recovery.md` section 8). Stage 0 can't be fixed
   without a probe, so it stays tiny (no USB, no flash writes, a version tag at `+0x7F0`) and changes only with a layout
   change. Its slot judgement is `slots.c`, shared with the writer: change it only with `test_slots`. Bump `LOADER_VERSION`
   with any change to the loader's code (an equal version is never rewritten); loader-shared files are listed in
@@ -44,8 +52,10 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   The loader keeps `usb.c`; the main image's composite device is `usb_comp.c` (a fix to clock, attach or control-endpoint code
   goes into both). App-only behaviour in a shared file goes under `#ifdef FLASH_FOR_APP`.
 - **`src/layout.h` is the single source of the flash layout**: the linker scripts and `tools/oslayout.py` read it;
-  `tools/oscupdate.py` and `tools/re/mcuflash.py` repeat constants, and `tools/check_layout.py` (ctest `layout`) fails when they
-  differ. A layout change needs a migration image (the last one: tag `layout-v1-migration`) or an install over SWD.
+  `tools/oscupdate.py`, `tools/re/mcuflash.py`, `panel/src/fw/update.ts` and `panel/src/swd/gd32.ts` repeat constants, and `tools/check_layout.py` (ctest `layout`) fails when they
+  differ. A layout change needs a migration image (the last one: M3 in `src/migrate/`, V2 to V3) or an install over SWD.
+  The main image writes loader slots only under a stage 0 tagged `STAGE0_VERSION` or later (`loader_mgr_stage0_ok`):
+  an older stage 0 judges other slot addresses, so writing ours would destroy the loaders it can start.
 - **Settings records only grow**: existing bytes keep their place and meaning; a new field takes spare bytes whose zero means
   the default, or a new block of `settings_blocks[]` with its own check, applied through its module's setter. A block that
   fails its check takes its defaults alone; a bad core (first 48 bytes) refuses the record. Anything else needs a new
@@ -82,7 +92,8 @@ Startup, hand-over and hardware:
 - **Keep `:DEBug:FPGA`'s write guard** (`debug_scpi.c` `write_allowed`): it refuses the relays, U15's power, the generator
   output and the panel driver; add a register there before driving it from a script.
 - **Keep the hot code and every constant below `0x08040000`** (the zero-wait flash; the link asserts `_fast_end`). Rarely
-  run files go in `COLD_FILES`, linked after them, and may run past it (owner, 2026-12-03); code on a data path stays hot.
+  run files go in `COLD_FILES`, linked after them, and may run past it (owner, 2026-12-03), as may single rarely run
+  functions marked `SLOW` (`src/hot.h`, 2026-12-10); code on a data path, command tables and decoder loops stay hot.
 - **Use float; double only where `docs/internals.md` "Floating point" lists it** (single-precision FPU; `-Wdouble-promotion`).
 
 Links and shared resources:
@@ -121,7 +132,8 @@ Commands, UI and code:
   from the User Manual. **GPL-3.0**: copied OpenOSC files keep their notices and source commit; CMSIS Core (Apache-2.0)
   is fetched into `third_party/`, never committed.
 - **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests); run
-  `tools/release_check.sh` before every commit.
+  `tools/release_check.sh` before every commit that changes anything but Markdown (owner, 2026-12-07: no check reads
+  the `.md` files, so a commit of only those skips it).
 - **One ARM compiler: Arm GNU Toolchain 15.3.Rel2** for releases, CI (`ci.yml` pins it) and the yoga upstream job;
   `CMakeLists.txt` refuses another (owner, 2026-12-05). Change all three together. Reason: Ubuntu's 14.2 built a 1.5 %
   larger image, so the job's sizes didn't match the releases.
@@ -177,7 +189,7 @@ BLE bridge (`bridge/`, ESP-IDF on the ESP32-C3 inside the scope; `docs/bridge-ot
   CMake "Private include directory" warnings are ESP-IDF's own; our code stays warning-free. Power it through 5V, never 3V3.
 - **Deploy in order: the scope first, then the bridge** (rate, flow and identity changes): the bridge's update self-test
   talks to the scope. `tools/oscupdate.py --ble` sends nothing while the loader writes flash (windows of base64 lines, one
-  reply per window), and only to a layout V2 loader with an image linked for it.
+  reply per window), and only to a layout V3 loader with an image linked for it (M3 alone, with `--migrate`, to a V2 one).
 
 ## Learnings
 

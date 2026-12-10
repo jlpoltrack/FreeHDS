@@ -42,7 +42,7 @@ set_target_properties(test_led PROPERTIES C_STANDARD 11)
 add_test(NAME led COMMAND test_led)
 
 # Serial decoders (src/decode/), deepread.c on a fake FPGA, decode_scpi.c on a fake deep read
-set(DECODE_SOURCES ../src/decode/decode.c ../src/decode/uart.c ../src/decode/i2c.c ../src/decode/spi.c)
+set(DECODE_SOURCES ../src/decode/decode.c ../src/decode/uart.c ../src/decode/i2c.c ../src/decode/spi.c ../src/decode/lin.c ../src/decode/can.c ../src/decode/modbus.c ../src/decode/onewire.c ../src/decode/mdio.c ../src/decode/ir.c ../src/decode/ws2812.c)
 add_executable(test_decode test_decode.c ${DECODE_SOURCES})
 add_executable(test_deepread test_deepread.c ../src/deepread.c)
 target_compile_options(test_deepread PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h)
@@ -282,6 +282,35 @@ target_link_options(test_loader_mgr PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_loader_mgr PROPERTIES C_STANDARD 11)
 add_dependencies(test_loader_mgr fake_blobs_gen)
 add_test(NAME loader_mgr COMMAND test_loader_mgr)
+
+# M3, the move from layout V2 to V3 (docs/plan-layout-v3.md): stage0_update.c's classification, refusals, window order,
+# retries, restore and a power cut at every step (boot_sim.h: what the unit does after each); then migrate.c and the flow
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c
+  COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/make_fake_stage0.py ${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c
+  DEPENDS make_fake_stage0.py ../tools/mkstage0.py ../tools/oslayout.py ../src/layout.h)
+add_custom_target(fake_stage0_gen DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c)
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c PROPERTIES GENERATED TRUE)
+add_executable(test_stage0_update test_stage0_update.c ../src/migrate/stage0_update.c ../src/migrate/slots_v2.c
+  ../src/slots.c ../src/crc32.c ../src/flash_policy.c)
+target_include_directories(test_stage0_update PRIVATE ../src)
+target_compile_options(test_stage0_update PRIVATE ${HOST_FLAGS})
+target_link_options(test_stage0_update PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_stage0_update PROPERTIES C_STANDARD 11)
+add_test(NAME stage0_update COMMAND test_stage0_update)
+set(MIGRATE_SOURCES ../src/migrate/migrate.c ../src/migrate/stage0_update.c ../src/migrate/slots_v2.c ../src/loader_mgr.c
+  ../src/loader_update.c ../src/slots.c ../src/flash_policy.c ../src/crc32.c ../src/scpi.c
+  ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c ${CMAKE_CURRENT_BINARY_DIR}/fake_stage0.c)
+foreach(t migrate migration_flow)
+  add_executable(test_${t} test_${t}.c ${MIGRATE_SOURCES})
+  add_dependencies(test_${t} fake_blobs_gen fake_stage0_gen)
+  target_include_directories(test_${t} PRIVATE ../src)
+  target_compile_definitions(test_${t} PRIVATE MIGRATE_FROM_V2 MIGRATE_HOST_TEST)
+  target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
+  target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
+  set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
+  add_test(NAME ${t} COMMAND test_${t})
+endforeach()
+add_test(NAME mkstage0 COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_mkstage0.py)
 
 # mkinstall.py's image, read back by slots.c
 add_executable(test_install_image test_install_image.c ../src/slots.c ../src/crc32.c)
@@ -601,7 +630,7 @@ set_tests_properties(vfat_read PROPERTIES FIXTURES_REQUIRED vfat_images)
 
 # Label "full": slow, or needing the unit's flash dump or Tools-Bench. CI runs `ctest -LE full`;
 # tools/release_check.sh runs everything before a release (owner, 2026-11-30).
-set(FULL_TESTS keys_svg cal layout selfcal_hw dataflash_store_full)  # shots and loader_update run in CI: the only power-cut checks of their kind
+set(FULL_TESTS keys_svg cal layout selfcal_hw dataflash_store_full stage0_update migration_flow)  # shots and loader_update run in CI: the only power-cut checks of their kind; M3's two (35 s) only before a release, as M's
 foreach(i 0 1 2 3 4 5 levels)
   list(APPEND FULL_TESTS scope_vdiv_${i})
 endforeach()

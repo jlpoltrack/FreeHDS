@@ -11,7 +11,7 @@ import { scopeData } from '../src/io/scope.ts';
 
 const ANSWERS: Record<string, string> = {
   '*IDN?': 'FreeHDS,HDS25S,0123456789ABCDEF31323334,0.12',
-  'SYST:CAP?': 'MODEL=HDS25S,FW=0.12,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI,CAL=ZERO',
+  'SYST:CAP?': 'MODEL=HDS25S,FW=0.12,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF,CAL=ZERO',
   'SYST:MODE?': 'SCOP', 'SYST:REM?': '0', 'SYST:PAR?': '0', 'SYST:ERR?': '0,"No error"', '*OPC?': '1',
   'ACQ:SRAT?': '1.25e8', 'ACQ:MDEP?': '8000', 'ACQ:ROLL?': '0', 'TIM:SCAL?': '1e-7', 'TIM:OFFS?': '0',
   'TRIG:STAT?': 'TD', 'TRIG:SWE?': 'AUTO', 'TRIG:POS?': '50', 'TRIG:EDGE:SOUR?': 'CHAN1', 'TRIG:EDGE:SLOP?': 'POS',
@@ -42,6 +42,23 @@ const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 assert.deepEqual(unB64(b64(enc.encode('#15hello\n'))), { bin: enc.encode('hello') }, 'a block over BLE');
 assert.deepEqual(unB64(b64(Uint8Array.from([0x89, 0x50, 0x4e, 0x47]))), { bin: Uint8Array.from([0x89, 0x50, 0x4e, 0x47]) }, 'a raw reply over BLE');
 
+// The scope's references R1-R4 (docs/scpi.md "Reference waveforms"): R1 holds CH1 at 0.2 V/div, +1 div, shown, Fixed.
+const ref = { sig: 3, held: 1, shown: 1, follow: 0 };
+const refBlock = () => Uint8Array.from([...enc.encode('#3600'), ...new Uint8Array(600).map((_, i) => (i & 1 ? 25 - 40 : 25 + 40) & 0xff), 10]);
+function refAnswer(c: string): string | Uint8Array | null | undefined {
+  if (c === 'REF:STAT?') return `${ref.sig},${ref.held},${ref.shown},${ref.follow}`;
+  const m = /^REF([1-4]):(SET\?|DATA\?|SAVE CHAN([12])|DISP (ON|OFF)|FOLL (ON|OFF)|CLE)$/.exec(c);
+  if (!m) return undefined;
+  const bit = 1 << (Number(m[1]) - 1), held = (ref.held & bit) !== 0;
+  if (m[2] === 'SET?') return held ? 'CHAN1,2.000e-01,1.000e-07,1.000e+00,0.000e+00' : 'NONE';
+  if (m[2] === 'DATA?') return held ? refBlock() : 'NAN';
+  if (m[3]) { ref.held |= bit; ref.shown |= bit; ref.sig++; }
+  else if (m[4]) ref.shown = m[4] === 'ON' ? ref.shown | bit : ref.shown & ~bit;
+  else if (m[5]) ref.follow = m[5] === 'ON' ? ref.follow | bit : ref.follow & ~bit;
+  else { ref.held &= ~bit; ref.shown &= ~bit; ref.sig++; }
+  return null;
+}
+
 const refused: string[] = [];
 let screen = 'SCOP'; // SYST:MODE?: the panel's own SYST:MODE, or the Mode key (set below)
 const dev = fakePort((c) => {
@@ -51,6 +68,8 @@ const dev = fakePort((c) => {
   if (c === 'MMEM:DATA? "SCREENSHOTS/SHOT0007.PNG"') return Uint8Array.from([...enc.encode('#14'), 0x89, 0x50, 0x4e, 0x47, 10]);
   if (c.startsWith('SYST:MODE ')) { screen = c.slice(10, 14); return null; }
   if (c in ANSWERS) return ANSWERS[c];
+  const r = refAnswer(c);
+  if (r !== undefined) return r;
   if (c.startsWith('SYST:CLOC:SYNC? ')) return c.slice(16);
   if (!c.includes('?') && SETS.test(c)) return null;
   refused.push(c);
@@ -74,6 +93,22 @@ const f = scopeData.frames[0];
 assert.ok(f?.lo && f.volts.length === 300 && f.win?.len === 250, 'the live view from WAV:VIEW?');
 assert.ok(Math.abs(Math.max(...f.hi!) - 0.5325) < 0.01, 'its volts');
 assert.ok(!dev.written.includes('WAV:FRAM?') && !dev.written.includes('WAV:MEAS? SCR'), 'no record read while running');
+{
+  const r1 = scopeData.refs.slots[0];
+  assert.ok(r1?.pts?.length === 600 && r1.ch === 0 && r1.vdiv === 0.2 && r1.posDiv === 1, 'R1 read from the scope (SYST:CAP? REF)');
+  assert.ok(r1.pts[0] === 65 && r1.pts[1] === -15, 'its (max, min) counts, signed');
+  assert.deepEqual([scopeData.refs.slots[1], scopeData.refs.shown], [null, 1], 'R2 empty');
+  assert.equal(await io.saveRef(1, 0), null, 'R2 saved from CH1 on the scope');
+  await sleep(1500);
+  assert.ok(scopeData.refs.slots[1]?.pts && scopeData.refs.shown === 3, 'R2 read back after its save');
+  const reads = dev.written.filter((c) => /^REF\d:DATA\?$/.test(c)).length;
+  assert.equal(await io.followRef(1, true), null, 'R2 Follow');
+  await sleep(1500);
+  assert.ok(scopeData.refs.follow === 2 && dev.written.filter((c) => /^REF\d:DATA\?$/.test(c)).length === reads, 'Follow: no points read again');
+  assert.equal(await io.clearRef(0), null, 'R1 cleared on the scope');
+  await sleep(1500);
+  assert.deepEqual([scopeData.refs.slots[0], scopeData.refs.held], [null, 2], 'R1 gone from the panel');
+}
 useDev.getState().set({ liveRecord: true }); // full resolution: the record again
 const at = dev.written.length;
 await sleep(1000);

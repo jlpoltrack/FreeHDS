@@ -54,10 +54,13 @@ no screen's pattern repeats those.
 ## Scope screen
 
 - Status bar: the state pill (`AUTO` or `TRIG` green, `WAIT` in Normal or Single orange, `STOP` red), the trigger's edge,
-  source and level in the source's colour (each channel's V/div, coupling and probe are on the F1 and F2 cards), then
-  one-letter pills: `B` (blue, on every screen) while a Bluetooth host has sent a command in the last 10 s (the bridge's
-  own clock sync aside), `U` once a USB host has configured the device, `G` (green) while the generator is on, and the
-  battery (`?`: no reading yet).
+  source and level in the source's colour (each channel's V/div, coupling and probe are on the F1 and F2 cards); then,
+  each in a fixed place, the sample rate (`500kS/s`: of the capture on screen, so a stopped scope shows the rate it
+  captured at), the record map (the 8000-sample record outlined, the part on screen grey, the trigger a `T` in its source's colour;
+  none while rolling), the one-letter pills in room kept for all three: `B` (blue, on every screen) while a Bluetooth
+  host has sent a command in the last 10 s (the bridge's own clock sync aside), `U` once a USB host has configured the
+  device, `G` (green) while the generator is on; and the battery's percentage and icon (`?`: no reading yet), as on
+  the meter.
 - Left margin: a numbered marker per channel at its 0 V level. Right margin: the trigger level (`T`, in the source's
   colour). Top edge of the grid: the trigger point, at the centre for offset 0 and `h` columns left of it for `h`
   (triangle at the grid's edge when it is beyond it); none while rolling.
@@ -98,9 +101,11 @@ no screen's pattern repeats those.
   colour of what it moves (F1 and F2 the selected channel's, F3 the source's). An open menu replaces them with its
   cards; Auto Setup shows a progress box.
 - The top bar: the run state, the trigger's edge, source and level in the source's colour (each channel's scale,
-  coupling and probe are on F1 and F2 for the selected channel; Up/Down selects), then one-letter pills: `B` a BLE host lately, `U` USB, `G` the
-  generator's output on. The trigger point is told by the toast while Left/Right move it.
-- A toast (1.5 s) tells what the screen doesn't already show: a limit reached, a refusal (`Run first`), a result, a
+  coupling and probe are on F1 and F2 for the selected channel; Up/Down selects), the sample rate, the record map,
+  one-letter pills (`B` a BLE host lately, `U` USB, `G` the generator's output on), and the battery's percentage and
+  icon. Left/Right move the trigger point: the toast tells
+  where, and the record map's grey window shows which part of the record is on screen.
+- A toast (1.5 s) tells what the screen doesn't already show: a limit reached, a refusal (`Force: Run first`), a result, a
   hint; a value you can watch change (V/div, timebase, trigger level and edge, sweep, CH2, the generator's output) gets none; System > About shows a message box until any key.
 
 ## Scope keys
@@ -128,7 +133,7 @@ the scope* (host tests only). `:SYSTem:KEY` sends them: `F2,1200` is a hold, `RI
 | Key (no menu open) | Tap | Hold (1 s) / repeat |
 |---|---|---|
 | F1 | Scale mode: Up/Down the selected channel's V/div (Up = larger, 10 mV-10 V at the BNC, the toast says `limit` at the ends), Left/Right the timebase (previous/next of stock's 35; a stopped scope applies it at Run). Again: CH1 / CH2 | Probe of the selected channel: 1X, 10X, 100X, 1000X, 1X... (toast) |
-| F2 | Position mode: Up/Down the selected channel's vertical position (+-4 div, 0.04 per press, running only), Left/Right the trigger point. Again: CH1 / CH2 | Home view: trigger point to the centre, both channel positions to 0 (stopped: only the trigger point) |
+| F2 | Position mode: Up/Down the selected channel's vertical position (+-4 div, 0.04 per press, running only), Left/Right the trigger point. Again: CH1 / CH2 | Home view: trigger point to the centre, both channel positions to 0, toast `View centered` (stopped: only the trigger point, `Trig point centered`) |
 | F3 | Trigger mode: Up/Down the trigger level (0.2 div of the source), Left/Right the trigger point. Again: sweep Auto, Normal, Single | Level to 50 % (middle of the signal's extremes, exactly 0 V when that is within half a count of it; AC: 0 V) and the trigger point to the centre |
 | F4 | **Analyze.** Cursors off: the Analyze menu. Cursors on: Analyze mode, the arrows move the selected cursor line; again: T1, T2, T1+2, V1, V2, V1+2 | The Analyze menu, with the cursors on |
 | Up, Down, Left, Right | The mode's value: one step | Repeat: steps 1, 2, 4, 8, 16, 25 (the level steps up to 8 times as far); Scale: one step per 500 ms |
@@ -203,7 +208,7 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 | Generator (Settings > Generator; the screen is Mode held) | Output, Shape, Wave (Arb's library shape), Frequency (sine 1 Hz-25 MHz; square and pulse to 10 MHz, ramp and Arb to 1 MHz), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record), Load (High-Z or 50 Ω: amplitude and offset are set and shown at the load; Gen Out is a 50 Ω source, so at 50 Ω the open-circuit output is twice the figures and the limits halve, 2.5 Vpp and +-1.25 V; changing the load keeps the figures, as stock, `OUTP:LOAD`) | |
 | Display | Grid (On/Off: the frame and the grid dots together, as the FPGA draws them in one colour), Readouts (measurement strip), Cursors (also in Analyze) | |
 | Reference | Source (CH1, or CH2 while on), Slot (R1-R4), Save, Clear, R1-R4 (Off, Fixed, Follow; muted while empty): [below](#reference-waveforms) | |
-| System | Brightness (1-10; `SYST:SET "display.brightness"` in percent, 10-100), Colours (Standard or High contrast: black background, white text, saturated accents, on every screen at once; the traces and grid keep their colours, which the FPGA draws; `SYST:SET "scope.appearance.scheme","current"\|"high_contrast"`), Dim after, Auto off, Wake on (what restarts those two timers besides a key: Keys only, Meter, Scope or Both; Meter: a reading that moves a tenth of its range, an autorange step, or OL turning into a value (leads put on a part; the only change continuity and diode count), not in mV or hold; Scope: a triggered capture while running; only the screen on show counts, as OpenOSC #169), Key beep (50 ms a key press, off by default), Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration (it runs DC coupled without the BW limit and puts both back), Trim results, Reset trims (asks first), About | |
+| System | Brightness (1-10; `SYST:SET "display.brightness"` in percent, 10-100), Colors (Standard or High contrast: black background, white text, saturated accents, on every screen at once; the traces and grid keep their colours, which the FPGA draws; `SYST:SET "scope.appearance.scheme","current"\|"high_contrast"`), Dim after, Auto off, Wake on (what restarts those two timers besides a key: Keys only, Meter, Scope or Both; Meter: a reading that moves a tenth of its range, an autorange step, or OL turning into a value (leads put on a part; the only change continuity and diode count), not in mV or hold; Scope: a triggered capture while running; only the screen on show counts, as OpenOSC #169), Key beep (50 ms a key press, off by default), Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration (it runs DC coupled without the BW limit and puts both back), Trim results, Reset trims (asks first), About | |
 
 Frequency and period come from the FPGA's **gate counter** (whole cycles of the input over a 125 MHz clock, gated about
 67 ms), whatever the timebase: 25 MHz reads right at 1 ms/div, 20 Hz at 1 us/div (measured 2026-12-01). Below about 4 Hz,
@@ -257,7 +262,7 @@ after each step, and a screen or power change, or the loader, cancels it the sam
 
 ## Generator screen
 
-System opens the **System** page the other screens share (Brightness, Colours, Dim after, Auto off, Wake on, Key beep, Restore defaults, About);
+System opens the **System** page the other screens share (Brightness, Colors, Dim after, Auto off, Wake on, Key beep, Restore defaults, About);
 the screen itself shows every generator setting.
 
 Status bar with `GEN`, `ON`/`OFF`, shape (a library shape by its name) and the frequency to the hertz, and `50Ω` with
@@ -284,14 +289,45 @@ to its highest point, so Offset sets the middle of those two, not the shape's ze
 
 ## Serial decode
 
-Not in stock. System > Decode chooses the protocol (Off, UART, I2C, SPI), its source channel (UART data, I2C SDA or SPI
-clock; the other line on the other channel) and the UART baud (Auto or 1200-921600), the same settings as the
+Not in stock. System > Decode chooses the protocol (Off, UART, I2C, SPI, RS-232, RS-485, LIN, CAN, Modbus, 1-Wire, MDIO, IR, WS2812), its source channel (UART or RS-232
+data, I2C SDA or SPI clock; the other line on the other channel) and the UART baud (Auto or 1200-921600), the same settings as the
 `DEC:*` commands (OpenOSC's names; `DEC:DATA?` gives the last decode as CSV). While a protocol is on, the scope screen decodes the record every 500 ms (each read stops the
 acquisition briefly) and shows a strip above the soft keys: a tag with the protocol and baud, or why nothing decoded,
 then a box per frame with the value in hex (I2C addresses with `R`/`W`), red on a framing or parity error. Stopped,
 each box sits under its frame. Running, the frames are listed in order from the left instead, because the capture is
 another acquisition than the drawn one ([why](internals.md#deep-read-and-decode-alignment)); stopping or starting
-decodes at once.
+decodes at once. RS-232 is UART on a line inverted as the standard has it (a mark below 0 V), whatever
+`DEC:UART:POL` says; its threshold is found from the signal, as for the others.
+RS-485 decodes UART too, by default across the pair: A on CH1 and B on CH2, ground clips on both, DC coupled (Input
+`CH1-CH2`). The two may sit at different V/div, probes and positions; the difference is taken in volts. Input `Receiver`
+decodes a transceiver's RO pin on the Source channel instead.
+LIN reads the bus wire on the Source channel at the Baud set (Auto finds it; most buses run at 19200 or 9600): each
+frame shows its ID (`ID12`), the data bytes and the checksum (`CKBB`), red when the ID's parity or the checksum is
+wrong. The checksum is taken as LIN 2's enhanced one; `DEC:LIN:CHEC CLAS` sets LIN 1's. A frame that starts before
+the record does is skipped, as its break isn't seen.
+CAN reads a transceiver's RXD pin on the Source channel (Input `Receiver`), or the bus itself with CANH on CH1 and
+CANL on CH2 (Input `CH1-CH2`). Bit rate Auto finds the rate; the timebase must give 4 samples a bit or more (the tag
+says "too slow" otherwise). Each frame shows its ID (`ID123`, 29-bit IDs in 8 digits, `R` a remote frame), the data bytes and the CRC
+(`CK1A2B`), red on a stuff error or a wrong CRC; `DEC:DATA?` adds `-` when no node acknowledged it. A frame that
+starts before the record does is skipped. CAN FD frames show `FD123` for their ID and up to 64 data bytes; their data
+phase is read at `DEC:CAN:FD:BITR` (default 2 Mbit/s). On an FD bus set Bit rate: Auto would find the data rate.
+Modbus decodes Modbus RTU on RS-485's Input (the pair, or a receiver's pin on Source) with UART's Baud and the
+`DEC:UART:*` parity and stop bits (Modbus's own default is 8E1, UART's 8N1: set `DEC:UART:PAR EVEN`). Each frame shows
+the address (`A11`), the function (`F03`), the data and the CRC (`CK8776`), red when the CRC is wrong. A frame needs
+3.5 characters of silence before it, so one already running when the record starts is left out.
+1-Wire reads the bus wire on the Source channel at standard speed: each reset shows `RST` (red when no device
+answered with a presence pulse), then the ROM command (`C33`) and the bytes; after Read ROM or Match ROM the ROM
+code's last byte is checked as its CRC (`CK..`). Use a timebase that gives 4 samples in 15 µs or more (the tag says
+"too slow" otherwise); a reset takes about 1 ms, a byte about 0.5 ms. Overdrive speed is not decoded.
+MDIO (an Ethernet PHY's management bus) takes MDC on the Source channel and MDIO on the other. Each frame shows
+`R0C.01` (read, PHY 0Ch, register 01h) or `W..` for a write, then its 16 data bits; a read no PHY answered is red.
+Clause 45 frames show as `X` with their fields by position.
+IR decodes a remote's codes from an IR receiver module's output pin on Source (NEC, RC-5 and RC-6): each frame
+shows its format (`RPT` for NEC's repeat code, `T` when the toggle bit is set) and `address.command`. A NEC frame
+takes about 70 ms: pick a timebase that fits it in the record and still gives 4 samples in 560 µs.
+WS2812 decodes addressable LEDs (WS2812, WS2812B, "NeoPixel") on DIN at Source: each LED shows its green, red
+and blue bytes, counted from the reset before them. It needs a fast timebase (20 MSa/s or more), so the record
+holds about 13 LEDs; move the trigger to see later ones. Four-byte (RGBW) LEDs are not decoded.
 
 Decode > **View** Table shows the frames as a table over the whole grid instead of the strip (the traces are hidden; kept
 over power-off; `SYST:SET "scope.decoder.view","table"|"annotations"`): the tag and which rows show (`21-34 of 120`),
@@ -343,7 +379,7 @@ selected only by F3 (A), F4 from a current function (mA), or an explicit SCPI co
 screen: coming back to the meter returns to current with its red band (the leads are switched to volts while another
 screen shows).
 
-The screen shows: a status bar with the function, `AUTO` or `MANUAL` and stock's range label (`20V`, `2kΩ`, `20nF`),
+The screen shows: a status bar with the function (`DC V`, `RES`, `CONT`, `DIODE`, `CAP`, ...), `AUTO` or `MANUAL` and stock's range label (`20V`, `2kΩ`, `20nF`),
 `REC` while a log runs, the meter chip's link only when it is not up (`STARTING`, `STALLED`, `NO LINK` after 2 s without a
 frame; nothing while readings arrive, owner), the `B` (BLE host lately) and `U` (USB) pills and the battery; a state row with `HOLD` or `AUTO HOLD` and
 `REL` with its reference, next to the reading whose meaning they change, and in AC V and AC mV at its right, with
@@ -362,7 +398,7 @@ beside it in Plex. The trend view is a graph of 10 s, 1 min,
 10 min or 1 h (Left/Right; 1 min at first; 240 columns, each the lowest and highest reading of its slice of time, drawn
 as a bar, so a slow trend keeps its spikes; autoscaled, OL as orange marks along the top, gaps without a reading;
 frozen by hold, restarted by a function change, relative, Back or a change of span). The soft keys (cards, as on the scope) show each key's
-unit and group; the top bar names the function. Down shows the trend. System opens **Settings**: a Meter page (Log, Log interval, Trend span, Trend graph, Auto hold, dBm (OFF, 50 Ω, 600 Ω), Voltage warning, Warn at DC, Warn at AC, Warning colour, Debug line: frame and bad-frame counts, the last frame in hex) and the System page the scope and generator share (Brightness, Colours, Dim after, Auto off, Wake on, Key beep, Restore defaults, About).
+unit and group; the top bar names the function. Down shows the trend. System opens **Settings**: a Meter page (Log, Log interval, Trend span, Trend graph, Auto hold, Diode beep, dBm (OFF, 50 Ω, 600 Ω), Voltage warning, Warn at DC, Warn at AC, Warning color, Debug line: frame and bad-frame counts, the last frame in hex) and the System page the scope and generator share (Brightness, Colors, Dim after, Auto off, Wake on, Key beep, Restore defaults, About).
 
 **Meter log.** Settings > Meter > **Log** On records the reading every **Log interval** (1 s, 2 s, 5 s, 10 s, 30 s, 1 min, 2 min,
 5 min or 10 min; kept over power-off) until you switch it Off, leave the meter screen, or it is full (about 400,000 readings:
@@ -379,7 +415,7 @@ starts a new log or stops the running one, `SYST:DMM:CONT LOGINTERVAL,<0-8>` set
 **Voltage warning** (OpenOSC's rule, on by default): a yellow triangle with a bolt at the right of the state row while
 the live reading in V or mV reaches **Warn at DC** (60 V) or **Warn at AC** (30 V RMS), either sign, or reads OL (the
 voltage unknown); it goes below 95 % of the threshold before it clears, a frame without a reading keeps it, and HOLD and
-relative do not hide it. The digits and unit turn red while it shows (**Warning colour**: another colour, or White to
+relative do not hide it. The digits and unit turn red while it shows (**Warning color**: another colour, or White to
 leave them as they are). AC Hz, the diode test (its OL is an open junction at the test's own few volts) and the
 other functions never warn. It is a hint, not a proof that a circuit is dead.
 
@@ -390,6 +426,13 @@ and readings within 10 counts of zero are never taken, so lifting the leads leav
 bands follow the range (10 counts is 10 mV on the 2 V range, 1 ohm at 986 ohm). Min, Max, Avg and n then cover the readings held, not the live ones (Back clears them).
 Play (tap) lets go of the held reading and waits for the next; Trig/Δ tapped again ends auto hold. REL applies to the held reading, a manual hold (`SYST:DMM:HOLD 1`) overrides it,
 and it stays on over a change of function, so a row of parts can be measured one after another. It is not kept over power-off.
+
+**Diode beep** (Settings > Meter, off by default; OpenOSC's diode tones): in the diode test the buzzer tells what the
+leads are on without a look at the screen. A short (up to 0.100 V) sounds as long as it lasts; a silicon junction
+(0.450-0.900 V) beeps once; a likely Schottky (above 0.100 V, below 0.450 V; germanium reads the same) beeps twice.
+Each needs two readings in a row and sounds once per contact: lift the leads (OL) for the next one. Other readings
+(an LED, a reversed junction) stay silent, and nothing sounds in hold, relative or auto hold. The bands are rough:
+junctions shift with temperature and current. It is kept over power-off; `SYST:DMM:CONT DIODEBEEP,ON|OFF`.
 
 Hold, relative and the statistics are kept in the MCU, from U15's readings. A function change ends all three; relative,
 Back and a range chosen by hand (a key, `:DMM:RANGE`) restart the statistics, an autorange step keeps them (owner). OL readings are left out of them, and so are frames taken while U15 switches or within
@@ -421,7 +464,7 @@ Commands for the meter are in [scpi.md](scpi.md#meter).
 
 Kept: the screen last shown, timebase, CH1 and CH2 V/div, CH2 on, trigger source, edge, coupling, level (of the
 coupling in use) and sweep, Save on Single, the measurement strip's items and channel, Readouts, brightness, Dim after, Auto off, Wake on, the
-meter's function (never a current one), the colour scheme, the trend's span, the meter log's interval (a log itself stops at power-off), the voltage warning's settings, the generator's shape (and Arb's Wave), frequency, amplitude, offset, load, duty and symmetry (its
+meter's function (never a current one), the colour scheme, the trend's span, the diode beep, the dBm reference, the meter log's interval (a log itself stops at power-off), the voltage warning's settings, the generator's shape (and Arb's Wave), frequency, amplitude, offset, load, duty and symmetry (its
 output always starts off), the decode protocol, source and UART baud, the horizontal position, and which reference waveforms show
 (the references themselves are kept apart, [below](#reference-waveforms)). Also kept, and not touched by
 Restore defaults: the unit's trims, the interleave trims (`:DEBug:ILV`, [internals.md](internals.md#interleave-correction)),
@@ -443,12 +486,13 @@ and what was off the screen at the save is left out. **Clear** empties the selec
 Restore defaults (which only hides them).
 
 `Busy, try again` means a save to that slot came within a few tens of ms of the last one, or a host is reading a reply: press
-again. Over SCPI: `:REFerence<n>:SAVE`, `:DISPlay`, `:FOLLow`, `:CLEar`, `:DATA?`, `:SETup?` ([scpi.md](scpi.md#reference-waveforms)).
+again. Over SCPI: `:REFerence<n>:SAVE`, `:DISPlay`, `:FOLLow`, `:CLEar`, `:DATA?`, `:SETup?`, `:REFerence:STATe?` ([scpi.md](scpi.md#reference-waveforms)).
+The web panel's Reference menu (beside Export) does the same from the computer and draws the shown ones on its trace.
 
 ## Screenshots
 
 Save (any screen, any state: menus and prompts too) stores the screen in the scope's data flash: a toast `Saved 3/20`
-(shots kept, of at most 20; the oldest goes when full) or `Save failed`, `Busy`, `No data flash`. It is the whole picture as the
+(shots kept, of at most 20; the oldest goes when full) or `Save failed`, `Busy, try again`, `No data flash`. It is the whole picture as the
 screen shows it, **the grid and the traces included** (the scope reads it back from the FPGA, as `DISP:DATA? PNG` does), kept as a small PNG
 (2-10 KB, 40 KB at the very worst) with the uptime and the screen's name (OSC, DMM, AG).
 
@@ -459,7 +503,7 @@ is in the flash when you come back. One shot per capture: arm Single again for t
 starts or another screen is chosen first, and given up with `Busy: not saved` if a host keeps the scope busy for 5 s.
 
 The screen freezes for a fraction of a second (about 0.85 s, set by the FPGA's read-back; keys wait their turn, nothing is lost) while a shot is read back and written; the next slot is
-erased afterwards in the background. `Busy` means a host is reading a reply or Self calibration runs: press again. List and fetch them from a host:
+erased afterwards in the background. `Busy, try again` means a host is reading a reply or Self calibration runs: press again. List and fetch them from a host:
 `oscm.py shots`, `oscm.py shots get 3` (or `SHOT0007.PNG`), `oscm.py shots get all -o dir` (PNG files, as they are, named as on the drive: [scpi.md](scpi.md#screenshots-in-flash)); `oscm.py shot` takes one
 of the live screen without a key. Settings writes wait while a save or the erase after it runs. A cut in power during a save loses that shot only.
 They are not touched by Restore defaults or an update.
@@ -468,7 +512,7 @@ later appears only after Eject and plugging the cable in again (`oscm.py shots g
 screen while it is stopped (not in roll mode) also stores the whole record of each channel shown, 8,000 points, as
 `WAVnnnn.CSV` with the shot's number: time in seconds from the trigger, then volts at the probe tip for each channel, with
 the V/div and position the record was taken at. The screen is free again once the picture is stored; the record follows
-within a second (Save meanwhile says `Busy`). Pressing Run before it is stored drops it, and so does leaving the scope screen.
+within a second (Save meanwhile says `Busy, try again`). Pressing Run before it is stored drops it, and so does leaving the scope screen.
 
 ## Date and time
 

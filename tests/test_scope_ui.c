@@ -94,22 +94,29 @@ bool selfcal_ui_start(enum selfcal_step step, uint32_t now, bool from_menu) {
 void selfcal_ui_finished(uint32_t now) { (void)now; }
 void selfcal_ui_cancelled(void) {}
 
+static uint32_t stat_baud;  // the last decode's rate, for the tag
 enum decode_proto decode_proto(void) { return proto; }
 void decode_set_proto(enum decode_proto p) { proto = p; }
 int decode_capture(void) { return 0; }
 void decode_status(struct decode_status *s) {
     memset(s, 0, sizeof *s);
     s->proto = proto;
+    s->baud = stat_baud;
 }
 unsigned decode_items(const struct dec_item **items) { return *items = 0, 0; }
 void decode_item_text(char *out, size_t cap, const struct dec_item *it, enum decode_proto p) {
     (void)cap, (void)it, (void)p, out[0] = 0;
+}
+void decode_label_text(char *out, size_t cap, const struct dec_label *l, enum decode_proto p) {
+    (void)cap, (void)l, (void)p, out[0] = 0;
 }
 unsigned decode_labels(struct dec_label *out, unsigned max) { return (void)out, (void)max, 0; }
 uint32_t decode_baud(void) { return 0; }
 void decode_set_baud(uint32_t baud) { (void)baud; }
 int decode_source(void) { return 1; }
 void decode_set_source(int ch) { (void)ch; }
+bool decode_rx(void) { return false; }
+void decode_set_rx(bool rx) { (void)rx; }
 static int8_t deep[16];
 int8_t *deep_buffer(void) { return deep; }
 int deep_read(int ch, int8_t *dst, unsigned n) { return (void)ch, (void)dst, (void)n, -1; }
@@ -171,9 +178,9 @@ bool sysmenu_set(uint16_t id, int32_t v) { return (void)id, (void)v, false; }
 
 static uint32_t now = 10000;
 
-// The next frame: past the screen's 33 ms between draws, redrawn even when nothing changed
+// The next frame: past the screen's 50 ms between draws, redrawn even when nothing changed
 static void frame(void) {
-    now += 40;
+    now += 60;
     scope_ui_redraw();
     unsigned before = draws;
     scope_ui_poll(now);
@@ -181,7 +188,7 @@ static void frame(void) {
 }
 
 static void key(int k) {
-    now += 40;
+    now += 60;
     scope_ui_key(k, now);
 }
 
@@ -210,6 +217,22 @@ static void test_back_table(void) {
     scope_ui_set_dec_table(false);
 }
 
+// The tag: UART's baud in full, CAN's bit rate as the Bit rate menu has it
+static void test_tag(void) {
+    static const struct {
+        enum decode_proto p;
+        uint32_t baud;
+        const char *tag;
+    } t[] = {{DECODE_UART, 115200, "UART 115200"}, {DECODE_CAN, 500000, "CAN 500k"}, {DECODE_CAN, 83333, "CAN 83.333k"},
+             {DECODE_CAN, 1000000, "CAN 1M"}, {DECODE_CAN, 1250000, "CAN 1.25M"}, {DECODE_CAN, 0, "CAN"}};
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        proto = t[i].p, stat_baud = t[i].baud;
+        frame();
+        CHECK(!strcmp(drawn.decode, t[i].tag), "tag \"%s\", want \"%s\"", drawn.decode, t[i].tag);
+    }
+    proto = DECODE_OFF, stat_baud = 0;
+}
+
 // The cards: 4 s after an F-key or arrow, on whatever the clock reads, never after 2^31 ms without a key
 static void test_cards_timer(void) {
     frame();
@@ -218,10 +241,10 @@ static void test_cards_timer(void) {
     uint32_t t0 = now;
     frame();
     CHECK(drawn.cards, "F1: the cards");
-    now = t0 + 3950 - 40;  // frames 33 ms apart at least
+    now = t0 + 3950 - 60;  // frames 50 ms apart at least
     frame();
     CHECK(drawn.cards, "still at 3.95 s");
-    now = t0 + 4000 - 40;
+    now = t0 + 4000 - 60;
     frame();
     CHECK(!drawn.cards, "gone at 4 s");
 
@@ -294,6 +317,7 @@ int main(void) {
     scope_ui_init("test");
     frame();
     test_back_table();
+    test_tag();
     test_cards_timer();
     test_cards_boxes();
     printf("%d checks, %d failures\n", checks, failures);

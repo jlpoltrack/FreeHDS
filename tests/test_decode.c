@@ -348,6 +348,413 @@ static void test_spi(void) {
     CHECK(spi_decode(&clk, &dat, &(struct spi_cfg){4, false, 8}, &res) < 0);
 }
 
+// --- LIN -----------------------------------------------------------------------------------------------
+
+static uint8_t lin_sum(const uint8_t *v, unsigned n, unsigned seed) {
+    unsigned s = seed;
+    for (unsigned i = 0; i < n; i++) {
+        s += v[i];
+        if (s > 255U) s -= 255U;
+    }
+    return (uint8_t)~s;
+}
+
+enum { CK_ENH, CK_CLASSIC, CK_WRONG, CK_NONE };
+
+// Break (13 bits), delimiter, SYNC, PID (bad_parity flips bit 6), data, checksum, all at the frame's own bit time
+static void lin_frame(struct synth *y, float bit, uint8_t id, const uint8_t *data, unsigned n, int ck, bool bad_parity) {
+    synth_hold(y, 0, 13 * bit);
+    synth_hold(y, 1, bit);
+    synth_uart(y, bit, 0x55, 8, 0, 1);
+    uint8_t pid = (uint8_t)(lin_pid(id) ^ (bad_parity ? 0x40U : 0U));
+    synth_uart(y, bit, pid, 8, 0, 1);
+    for (unsigned i = 0; i < n; i++) synth_uart(y, bit, data[i], 8, 0, 1);
+    uint8_t c = lin_sum(data, n, ck == CK_ENH || ck == CK_WRONG ? pid : 0U);
+    if (ck != CK_NONE) synth_uart(y, bit, ck == CK_WRONG ? (uint8_t)(c ^ 1U) : c, 8, 0, 1);
+    synth_hold(y, 1, 2 * bit);
+}
+
+#define LIN_ITEM(i, v, f) (res.item[i].value == (v) && res.item[i].flags == (f))
+
+static void test_lin(void) {
+    CHECK(lin_pid(0x00) == 0x80 && lin_pid(0x01) == 0xC1 && lin_pid(0x3C) == 0x3C && lin_pid(0x3D) == 0x7D);
+    static const uint8_t hi[] = {0x48, 0x69}, eight[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    struct lin_cfg c = {.len = {[0x3C] = 8, [0x3D] = 8}};
+    struct synth y;
+
+    // Lengths unknown: enhanced and classic checksums, a wrong one, the diagnostic ID's classic, a header alone
+    synth_init(&y, raw, N, -40, 40, 2, 2);
+    synth_hold(&y, 1, 100);
+    lin_frame(&y, 10, 0x12, hi, 2, CK_ENH, false);
+    lin_frame(&y, 10, 0x21, hi, 2, CK_WRONG, false);
+    lin_frame(&y, 10, 0x3C, eight, 8, CK_CLASSIC, false);
+    lin_frame(&y, 10, 0x05, NULL, 0, CK_NONE, false);  // no responder
+    lin_frame(&y, 10, 0x13, hi, 1, CK_ENH, true);  // ID parity wrong: nothing checked
+    synth_hold(&y, 1, N);
+    struct dig d = to_dig(raw, bits, false);
+    CHECK(lin_decode(&d, 10, &c, &res) == 4 + 4 + 10 + 1 + 3);
+    uint8_t p12 = lin_pid(0x12), p21 = lin_pid(0x21);
+    CHECK(LIN_ITEM(0, p12, DEC_F_ADDR) && LIN_ITEM(1, 0x48, 0) && LIN_ITEM(2, 0x69, 0));
+    CHECK(LIN_ITEM(3, lin_sum(hi, 2, p12), DEC_F_STOP));
+    CHECK(LIN_ITEM(4, p21, DEC_F_ADDR) && LIN_ITEM(7, lin_sum(hi, 2, p21) ^ 1U, DEC_F_STOP | DEC_F_PARITY));
+    CHECK(LIN_ITEM(8, 0x3C, DEC_F_ADDR) && LIN_ITEM(16, 8, 0) && LIN_ITEM(17, lin_sum(eight, 8, 0), DEC_F_STOP));
+    CHECK(LIN_ITEM(18, lin_pid(0x05), DEC_F_ADDR));
+    CHECK(LIN_ITEM(19, lin_pid(0x13) ^ 0x40U, DEC_F_ADDR | DEC_F_PARITY) && LIN_ITEM(20, 0x48, 0) && res.item[21].flags == 0);
+    CHECK(res.item[0].start >= 100 + 24 * 10 && res.item[0].end - res.item[0].start >= 98);  // after break and SYNC
+
+    c.classic = true;  // the enhanced sum read as classic: wrong; the diagnostic frame still right
+    lin_decode(&d, 10, &c, &res);
+    CHECK(res.item[3].flags == (DEC_F_STOP | DEC_F_PARITY) && res.item[17].flags == DEC_F_STOP);
+    c.classic = false;
+
+    // Known lengths: 2 bytes for 0x12 (and its checksum), a response one short
+    c.len[0x12] = 2;
+    synth_init(&y, raw, N, -40, 40, 2, 2);
+    synth_hold(&y, 1, 100);
+    lin_frame(&y, 10, 0x12, hi, 2, CK_ENH, false);
+    lin_frame(&y, 10, 0x12, hi, 1, CK_NONE, false);
+    synth_hold(&y, 1, N);
+    d = to_dig(raw, bits, false);
+    CHECK(lin_decode(&d, 10, &c, &res) == 6);
+    CHECK(res.item[3].flags == DEC_F_STOP && res.item[5].flags == DEC_F_FRAMING);
+    c.len[0x12] = 0;
+
+    // SYNC sets the bit time: 10 % off the nominal decodes; 25 % off is flagged on the ID
+    synth_init(&y, raw, N, -40, 40, 2, 2);
+    synth_hold(&y, 1, 100);
+    lin_frame(&y, 11, 0x12, hi, 2, CK_ENH, false);
+    synth_hold(&y, 1, N);
+    d = to_dig(raw, bits, false);
+    CHECK(lin_decode(&d, 10, &c, &res) == 4 && LIN_ITEM(3, lin_sum(hi, 2, p12), DEC_F_STOP));
+    lin_decode(&d, 8, &c, &res);
+    CHECK(res.n > 0 && res.item[0].flags & DEC_F_FRAMING);
+
+    // Cut by the record's end: the last byte isn't taken for a checksum
+    synth_init(&y, raw, N, -40, 40, 2, 2);
+    synth_hold(&y, 1, (float)N - 10 * (14 + 10 + 10 + 20 + 3));
+    lin_frame(&y, 10, 0x12, hi, 2, CK_ENH, false);
+    d = to_dig(raw, bits, false);
+    lin_decode(&d, 10, &c, &res);
+    CHECK(res.n == 3 && res.item[2].flags == 0);
+}
+
+// --- CAN -----------------------------------------------------------------------------------------------
+
+#define CAN_ITEM(i, v, f) (res.item[i].value == (v) && res.item[i].flags == (f))
+#define CAN_ID(dlc) (DEC_F_ADDR | (dlc) << DEC_F_DLC_SHIFT)
+
+// --- Modbus RTU --------------------------------------------------------------------------------------
+
+// A frame at 10 samples a bit, 8E1 (11 bits a character), its CRC appended low byte first unless bad
+static void mb_frame(struct synth *y, const uint8_t *b, unsigned n, bool bad, unsigned gap_after) {
+    uint16_t crc = 0xFFFF;
+    for (unsigned i = 0; i < n; i++) {
+        synth_uart(y, 10, b[i], 8, 2, 1);
+        crc = modbus_crc(crc, b[i]);
+        if (i == gap_after) synth_hold(y, 1, 200);  // 2 characters of silence inside the frame
+    }
+    if (bad) crc ^= 0x100;
+    synth_uart(y, 10, crc & 0xFF, 8, 2, 1);
+    synth_uart(y, 10, crc >> 8, 8, 2, 1);
+}
+
+static void test_modbus(void) {
+    static const uint8_t rd[] = {0x11, 0x03, 0x00, 0x6B, 0x00, 0x03}, ex[] = {0x11, 0x83, 0x02};
+    CHECK(modbus_crc(modbus_crc(modbus_crc(modbus_crc(modbus_crc(modbus_crc(0xFFFF, 0x11), 3), 0), 0x6B), 0), 3) == 0x8776);
+    struct synth y;
+    synth_init(&y, raw, N, -40, 40, 1.5f, 2);
+    synth_hold(&y, 1, 60);  // the end of a frame begun before the record
+    synth_uart(&y, 10, 0x55, 8, 2, 1);
+    synth_uart(&y, 10, 0xAA, 8, 2, 1);
+    synth_hold(&y, 1, 400);
+    mb_frame(&y, rd, 6, false, 99);
+    synth_hold(&y, 1, 400);
+    mb_frame(&y, rd, 6, true, 99);
+    synth_hold(&y, 1, 400);
+    mb_frame(&y, rd, 6, false, 2);
+    synth_hold(&y, 1, 400);
+    mb_frame(&y, ex, 3, false, 99);  // an exception reply
+    synth_hold(&y, 1, 400);
+    for (unsigned i = 0; y.t < (float)N; i++) synth_uart(&y, 10, rd[i % 6], 8, 2, 1);  // cut by the record's end
+    struct dig d = to_dig(raw, bits, false);
+    static const struct uart_fmt f8e1 = {8, UART_PARITY_EVEN, 1};
+    uart_decode(&d, 10, &f8e1, &res);
+    unsigned bytes = res.n;
+    modbus_frames(&res, N, 10, &f8e1, 9600, 0.5f);
+    CHECK(res.n + 4U == bytes && res.n > 25);  // each CRC one item (uart_decode skips the fragment: no idle before)
+    CHECK(res.item[0].value == 0x11 && res.item[0].flags == DEC_F_ADDR);
+    CHECK(res.item[1].value == 0x03 && res.item[1].flags == DEC_F_CMD);
+    CHECK(res.item[5].value == 0x03 && res.item[6].value == 0x8776 && res.item[6].flags == DEC_F_STOP);
+    CHECK(res.item[13].flags == (DEC_F_STOP | DEC_F_PARITY));
+    CHECK(res.item[17].flags == DEC_F_GAP && res.item[20].flags == DEC_F_STOP);  // byte 3 after the silence
+    CHECK(res.item[22].value == 0x83 && res.item[22].flags == DEC_F_CMD && res.item[24].flags == DEC_F_STOP);
+    CHECK(res.item[25].flags == DEC_F_ADDR && res.item[30].value == 0x03 && !(res.item[res.n - 1].flags & DEC_F_STOP));
+}
+
+// --- 1-Wire --------------------------------------------------------------------------------------------
+
+static void test_onewire(void) {
+    // A DS18B20's ROM code (family 28h, serial, CRC), read with Read ROM; then an unanswered reset and Skip ROM
+    static const uint8_t rom[8] = {0x28, 0xFF, 0x4C, 0x58, 0x91, 0x16, 0x04, 0x00};
+    uint8_t code[8];
+    memcpy(code, rom, 8);
+    uint8_t crc = 0;
+    for (int i = 0; i < 7; i++) crc = onewire_crc(crc, code[i]);
+    code[7] = crc;
+    CHECK(onewire_crc(0, 0x02) == 0xBC);  // Maxim AN27's table: 02h -> BCh
+    struct synth y;
+    synth_init(&y, raw, N, -40, 40, 0.5f, 2);
+    synth_hold(&y, 1, 30);
+    synth_ow_byte(&y, 1, 0xA5);  // slots before the first reset: skipped
+    synth_hold(&y, 1, 100);
+    synth_ow_reset(&y, 1, true);
+    synth_ow_byte(&y, 1, 0x33);
+    for (int i = 0; i < 8; i++) synth_ow_byte(&y, 1, code[i]);
+    synth_ow_reset(&y, 1, false);
+    synth_ow_byte(&y, 1, 0xCC);
+    synth_hold(&y, 1, N);
+    struct dig d = to_dig(raw, bits, false);
+    CHECK(onewire_decode(&d, 1, &res) == 1 + 9 + 1 + 1);
+    CHECK(res.item[0].flags == (DEC_F_START | DEC_F_ACK) && res.item[1].value == 0x33 && res.item[1].flags == DEC_F_CMD);
+    CHECK(res.item[2].value == 0x28 && res.item[8].value == 0x04 && res.item[9].value == crc);
+    CHECK(res.item[9].flags == DEC_F_STOP);
+    CHECK(res.item[10].flags == DEC_F_START && res.item[11].value == 0xCC && res.item[11].flags == DEC_F_CMD);
+    CHECK(onewire_decode(&d, 0.2f, &res) < 0);  // 15 us are 3 samples
+
+    // A ROM code with a wrong CRC
+    code[7] ^= 1;
+    synth_init(&y, raw, N, -40, 40, 0.5f, 2);
+    synth_hold(&y, 1, 30);
+    synth_ow_reset(&y, 1, true);
+    synth_ow_byte(&y, 1, 0x55);
+    for (int i = 0; i < 8; i++) synth_ow_byte(&y, 1, code[i]);
+    synth_hold(&y, 1, N);
+    d = to_dig(raw, bits, false);
+    CHECK(onewire_decode(&d, 1, &res) == 10 && res.item[9].flags == (DEC_F_STOP | DEC_F_PARITY));
+}
+
+// --- IR remote -----------------------------------------------------------------------------------------
+
+static uint32_t nec_bits(unsigned addr, unsigned cmd) { return addr | (~addr & 0xFFU) << 8 | cmd << 16 | (~cmd & 0xFFU) << 24; }
+
+static void test_ir(void) {
+    const float us = 0.05f;  // 50 kSa/s: a 560 us burst is 28 samples
+    struct synth y;
+    synth_init(&y, raw, N, -40, 40, 1, 2);
+    synth_hold(&y, 1, 100);
+    synth_hold(&y, 0, 560 * us);  // a stray burst: skipped
+    synth_hold(&y, 1, 3000 * us);
+    synth_nec(&y, us, false, nec_bits(0x00, 0x45));
+    synth_nec(&y, us, true, 0);
+    synth_hold(&y, 1, N);
+    struct dig d = to_dig(raw, bits, false);
+    CHECK(ir_decode(&d, us, &res) == 3);
+    CHECK(res.item[0].flags == DEC_F_START && res.item[0].value == (IR_NEC | 32U << 16));
+    CHECK(res.item[1].flags == DEC_F_STOP && res.item[1].value == nec_bits(0x00, 0x45));
+    CHECK(res.item[2].flags == DEC_F_START && res.item[2].value == IR_REPEAT);
+    CHECK(ir_decode(&d, 0.005f, &res) < 0);  // 560 us are 2.8 samples
+
+    // A 16-bit address with a failed command check, then a leader the record cuts
+    synth_init(&y, raw, N, -40, 40, 1, 2);
+    synth_hold(&y, 1, 100);
+    synth_nec(&y, us, false, 0x34U | 0x12U << 8 | 0x45U << 16);
+    synth_hold(&y, 0, N);
+    d = to_dig(raw, bits, false);
+    CHECK(ir_decode(&d, us, &res) == 3);
+    CHECK(res.item[1].flags == (DEC_F_STOP | DEC_F_PARITY | DEC_F_EXT));
+    CHECK(res.item[2].flags == (DEC_F_START | DEC_F_FRAMING) && res.item[2].end == N - 1);
+
+    // At 40 kSa/s: a NEC frame cut short, then RC-5 (toggle, then command bit 6 from S2) and RC-6 (mode 0, then mode 6 with 32 bits)
+    const float u4 = 0.04f;
+    synth_init(&y, raw, N, -40, 40, 1, 2);
+    synth_hold(&y, 1, 100);
+    synth_hold(&y, 0, 9000 * u4);
+    synth_hold(&y, 1, 4500 * u4);
+    for (int i = 0; i < 12; i++) {  // 12 bits of 0xAFF5: F5, then F of 4 bits
+        synth_hold(&y, 0, 560 * u4);
+        synth_hold(&y, 1, (0xAFF5U >> i & 1U ? 1690 : 565) * u4);
+    }
+    synth_hold(&y, 0, 560 * u4);
+    synth_hold(&y, 1, 5000 * u4);
+    synth_rc5(&y, u4, 1, 0x05, 0x35);
+    synth_rc5(&y, u4, 0, 0x1F, 0x75);
+    synth_rc6(&y, u4, 0, 1, 0x000C, 16);
+    synth_rc6(&y, u4, 6, 0, 0x800F0416U, 32);
+    synth_hold(&y, 1, N);
+    d = to_dig(raw, bits, false);
+    CHECK(ir_decode(&d, u4, &res) == 10);
+    CHECK(res.item[1].flags == (DEC_F_STOP | DEC_F_FRAMING | 1U << IR_KIND_SHIFT | 1U << IR_BYTES_SHIFT));
+    CHECK(res.item[1].value == 0xF50F0000U);  // bytes as received, the first at the top, left-aligned
+    CHECK(res.item[2].value == (IR_RC5 | 1U << 8 | 14U << 16) && res.item[3].value == (0x05U << 8 | 0x35U));
+    CHECK(res.item[3].flags == (DEC_F_STOP | IR_RC5 << IR_KIND_SHIFT));
+    CHECK(res.item[5].value == (0x1FU << 8 | 0x75U) && res.item[5].flags & DEC_F_EXT);
+    CHECK(res.item[6].value == (IR_RC6 | 1U << 8 | 16U << 16) && res.item[7].value == 0x000C);
+    CHECK(res.item[8].value == (IR_RC6 | 6U << 12 | 32U << 16) && res.item[9].value == 0x800F0416U);
+    CHECK(res.item[9].flags == (DEC_F_STOP | DEC_F_EXT | IR_RC6 << IR_KIND_SHIFT | 3U << IR_BYTES_SHIFT));
+}
+
+// --- WS2812 --------------------------------------------------------------------------------------------
+
+static void test_ws2812(void) {
+    const float spus = 20;  // 20 MSa/s
+    struct synth y;
+    synth_init(&y, raw, N, -40, 40, 0, 0);
+    synth_hold(&y, 0, 100);
+    synth_ws2812(&y, spus, 0x15, 5);  // before the first reset: skipped
+    synth_hold(&y, 0, 60 * spus);
+    synth_ws2812(&y, spus, 0xFF0000, 24);
+    synth_ws2812(&y, spus, 0x00FF00, 24);
+    synth_ws2812(&y, spus, 0x0000FF, 24);
+    synth_ws2812(&y, spus, 0x2A5, 10);  // a LED cut short by the reset
+    synth_hold(&y, 0, 60 * spus);
+    synth_ws2812(&y, spus, 0x123456, 24);
+    synth_hold(&y, 1, 0.58f * spus);  // 12 samples, between the codes: read as a 1, marked
+    synth_hold(&y, 0, 0.67f * spus);
+    synth_ws2812(&y, spus, 0, 23);
+    synth_hold(&y, 0, N);
+    struct dig d = to_dig(raw, bits, false);
+    CHECK(ws2812_decode(&d, spus, &res) == 6);
+    CHECK(res.item[0].value == (0xFF0000U | 1U << 24) && res.item[0].flags == 0);
+    CHECK(res.item[1].value == (0x00FF00U | 2U << 24) && res.item[2].value == (0x0000FFU | 3U << 24));
+    CHECK(res.item[3].value == (0x2A5U << 14 | 4U << 24) && res.item[3].flags == DEC_F_FRAMING);
+    CHECK(res.item[4].value == (0x123456U | 1U << 24) && res.item[4].flags == 0);
+    CHECK(res.item[5].value == (0x800000U | 2U << 24) && res.item[5].flags == DEC_F_PARITY);
+    CHECK(res.item[1].start == res.item[0].end + 1);  // back to back: a LED ends at the next one's first rise
+    CHECK(ws2812_decode(&d, 4, &res) < 0);           // 0.4 us are 1.6 samples
+}
+
+// --- MDIO ----------------------------------------------------------------------------------------------
+
+static void test_mdio(void) {
+    struct synth ya, yb;
+    synth_init(&ya, raw, N, -40, 40, 0.5f, 2);
+    synth_init(&yb, raw2, N, -40, 40, 0.5f, 2);
+    synth_hold(&ya, 1, 20);
+    synth_hold(&yb, 0, 20);
+    synth_mdio(&ya, &yb, 5, 0, 0, 0, 0, 0, 0, 0);  // zeros before an idle 1: inside something, skipped
+    synth_mdio(&ya, &yb, 5, 32, 1, 2, 0x0C, 0x01, 0, 0x7849);  // a read of PHY 0Ch's BMSR, answered
+    synth_mdio(&ya, &yb, 5, 1, 1, 1, 0x0C, 0x00, 2, 0x1200);  // a write, one idle bit before it
+    synth_mdio(&ya, &yb, 5, 1, 1, 2, 0x03, 0x02, 3, 0xFFFF);  // a read no PHY answered
+    synth_mdio(&ya, &yb, 5, 1, 0, 3, 0x01, 0x03, 0, 0x0000);  // clause 45: read at PRTAD 1, DEVAD 3
+    synth_mdio(&ya, &yb, 5, 1, 1, 1, 0x00, 0x00, 1, 0x0000);  // a write with a bad turnaround
+    synth_hold(&ya, 1, 100);
+    synth_hold(&yb, 1, 100);
+    synth_mdio(&ya, &yb, 5, 1, 1, 2, 0x00, 0x00, 0, 0x0000);  // cut by the record's end
+    struct dig mdc = to_dig(raw, bits, false), mdio = to_dig(raw2, bits2, false);
+    mdc.n = mdio.n = (uint32_t)ya.t - 200;
+    CHECK(mdio_decode(&mdc, &mdio, &res) == 11);
+    CHECK(res.item[0].value == (0x0CU | 0x01U << 8 | 2U << 16) && res.item[0].flags == (DEC_F_ADDR | DEC_F_READ));
+    CHECK(res.item[1].value == 0x7849 && res.item[1].flags == (DEC_F_STOP | DEC_F_ACK));
+    CHECK(res.item[2].value == (0x0CU | 1U << 16) && res.item[2].flags == DEC_F_ADDR);
+    CHECK(res.item[3].value == 0x1200 && res.item[3].flags == (DEC_F_STOP | DEC_F_ACK));
+    CHECK(res.item[5].value == 0xFFFF && res.item[5].flags == DEC_F_STOP);
+    CHECK(res.item[6].flags == (DEC_F_ADDR | DEC_F_READ | DEC_F_EXT) && (res.item[6].value & 0xFFFF) == 0x0301);
+    CHECK(res.item[9].flags == (DEC_F_STOP | DEC_F_ACK | DEC_F_FRAMING));
+    CHECK(res.item[10].flags == (DEC_F_ADDR | DEC_F_FRAMING));
+    CHECK(res.item[0].start < res.item[1].start && res.item[1].end < res.item[2].start);
+    mdc.n = mdio.n = 200;  // a half period of 1 sample
+    synth_init(&ya, raw, N, -40, 40, 0, 0);
+    for (int i = 0; i < 50; i++) {
+        synth_hold(&ya, 0, 1);
+        synth_hold(&ya, 1, 1);
+    }
+    mdc = to_dig(raw, bits, false);
+    mdc.n = 200;
+    CHECK(mdio_decode(&mdc, &mdio, &res) < 0);
+}
+
+static void test_can(void) {
+    static const uint8_t hi[] = {0x48, 0x69}, runs[] = {0x00, 0xFF, 0x00, 0xFF, 0x0F, 0xF0, 0x55, 0xAA};
+    struct synth y;
+    synth_init(&y, raw, N, -40, 40, 1.5f, 2);
+    synth_hold(&y, 1, 60);
+    synth_can(&y, 8, 0x123, hi, 2, (struct synth_can_opt){0});
+    synth_can(&y, 8, 0x1ABCDEF0, runs, 8, (struct synth_can_opt){.ext = true});
+    synth_can(&y, 8, 0x7FF, NULL, 4, (struct synth_can_opt){.rtr = true});
+    synth_can(&y, 8, 0x456, hi, 1, (struct synth_can_opt){.no_ack = true});
+    synth_can(&y, 8, 0x0F0, hi, 2, (struct synth_can_opt){.bad_crc = true});
+    synth_hold(&y, 1, N);
+    struct dig d = to_dig(raw, bits, false);
+    struct can_cfg c8 = {8, 0.75f, 8, 0.75f};
+    CHECK(can_decode(&d, &c8, &res) == 4 + 10 + 2 + 3 + 4);
+    CHECK(CAN_ITEM(0, 0x123U, CAN_ID(2)) && CAN_ITEM(1, 0x48U, 0) && CAN_ITEM(2, 0x69U, 0));
+    CHECK(res.item[3].flags == (DEC_F_STOP | DEC_F_ACK));
+    CHECK(CAN_ITEM(4, 0x1ABCDEF0U, CAN_ID(8) | DEC_F_EXT) && CAN_ITEM(5, 0x00U, 0) && CAN_ITEM(6, 0xFFU, 0));
+    CHECK(CAN_ITEM(12, 0xAAU, 0) && res.item[13].flags == (DEC_F_STOP | DEC_F_ACK));
+    CHECK(CAN_ITEM(14, 0x7FFU, CAN_ID(4) | DEC_F_READ) && res.item[15].flags == (DEC_F_STOP | DEC_F_ACK));
+    CHECK(CAN_ITEM(16, 0x456U, CAN_ID(1)) && res.item[18].flags == DEC_F_STOP);  // nobody acknowledged
+    CHECK(res.item[22].flags == (DEC_F_STOP | DEC_F_PARITY | DEC_F_ACK));
+    CHECK(res.item[0].start >= 60 && res.item[0].start <= 61);  // from the SOF
+
+    // A stuff error ends its frame; the next frame decodes
+    synth_init(&y, raw, N, -40, 40, 1.5f, 2);
+    synth_hold(&y, 1, 60);
+    synth_can(&y, 8, 0x100, runs, 2, (struct synth_can_opt){.no_stuff = true});
+    synth_hold(&y, 0, 6 * 8);  // the error flag
+    synth_hold(&y, 1, 11 * 8);
+    synth_can(&y, 8, 0x123, hi, 2, (struct synth_can_opt){0});
+    synth_hold(&y, 1, N);
+    d = to_dig(raw, bits, false);
+    can_decode(&d, &c8, &res);
+    CHECK(res.n >= 5 && res.item[0].flags & DEC_F_FRAMING);  // within its ID
+    unsigned last = res.n - 4;  // the good frame closes the list
+    CHECK(CAN_ITEM(last, 0x123U, CAN_ID(2)) && res.item[last + 3].flags == (DEC_F_STOP | DEC_F_ACK));
+    bool stuff_err = false;
+    for (unsigned i = 0; i < last; i++) stuff_err |= (res.item[i].flags & DEC_F_FRAMING) != 0;
+    CHECK(stuff_err);
+
+    // A bit time 2 % off the set one, sampled at 60 %: the edges keep it in step
+    synth_init(&y, raw, N, -40, 40, 1.5f, 2);
+    synth_hold(&y, 1, 80);  // 8 bits of idle: a SOF needs 7
+    for (int i = 0; i < 3; i++) synth_can(&y, 9.8f, 0x1ABCDEF0, runs, 8, (struct synth_can_opt){.ext = true});
+    synth_hold(&y, 1, N);
+    d = to_dig(raw, bits, false);
+    struct can_cfg c10 = {10, 0.6f, 10, 0.75f}, c3 = {3, 0.75f, 3, 0.75f}, c95 = {10, 0.95f, 10, 0.75f};
+    CHECK(can_decode(&d, &c10, &res) == 3 * 10 && res.item[29].flags == (DEC_F_STOP | DEC_F_ACK));
+    CHECK(can_decode(&d, &c3, &res) < 0 && can_decode(&d, &c95, &res) < 0);
+
+    // CAN FD at 500 k / 2 M (20 and 5 samples a bit): BRS frames of 2, 12 and 64 bytes (CRC-17 and CRC-21), one
+    // without BRS, an extended one, a wrong stuff count, a wrong CRC; then a data phase too fast to read
+    static uint8_t big[64];
+    for (unsigned i = 0; i < sizeof big; i++) big[i] = (uint8_t)(i * 37 + 1);
+    synth_init(&y, raw, N, -40, 40, 1.0f, 2);
+    synth_hold(&y, 1, 200);
+    synth_can_fd(&y, 20, 5, 0x123, hi, 2, (struct synth_fd_opt){.brs = true});
+    synth_can_fd(&y, 20, 5, 0x55, big, 9, (struct synth_fd_opt){.brs = true});
+    synth_can_fd(&y, 20, 5, 0x7FF, big, 15, (struct synth_fd_opt){.brs = true});
+    synth_can_fd(&y, 20, 5, 0x0F, hi, 1, (struct synth_fd_opt){0});
+    synth_hold(&y, 1, N);
+    d = to_dig(raw, bits, false);
+    struct can_cfg fd = {20, 0.75f, 5, 0.75f};
+    CHECK(can_decode(&d, &fd, &res) == (2 + 2) + (12 + 2) + (64 + 2) + (1 + 2));
+    unsigned fdid = DEC_F_ADDR | DEC_F_FD | DEC_F_BRS, ok = DEC_F_STOP | DEC_F_FD | DEC_F_ACK, i = 0;
+    CHECK(CAN_ITEM(0, 0x123U, fdid | 2U << DEC_F_DLC_SHIFT) && CAN_ITEM(1, 0x48U, 0) && CAN_ITEM(3, res.item[3].value, ok));
+    i = 4;
+    CHECK(CAN_ITEM(i, 0x55U, fdid | 9U << DEC_F_DLC_SHIFT) && CAN_ITEM(i + 12, big[11], 0) && res.item[i + 13].flags == ok);
+    i += 14;
+    CHECK(CAN_ITEM(i, 0x7FFU, fdid | 15U << DEC_F_DLC_SHIFT) && CAN_ITEM(i + 64, big[63], 0) && res.item[i + 65].flags == ok);
+    CHECK(res.item[i + 65].value < 1UL << 21 && res.item[i + 65].value >= 1UL << 16);  // a CRC-21 most likely
+    i += 66;
+    CHECK(CAN_ITEM(i, 0x0FU, DEC_F_ADDR | DEC_F_FD | 1U << DEC_F_DLC_SHIFT) && res.item[i + 2].flags == ok);
+    struct can_cfg fast = {20, 0.75f, 3, 0.75f};  // 3 samples a data bit: the BRS frames end at their ID
+    can_decode(&d, &fast, &res);
+    CHECK(res.item[0].flags == (fdid | DEC_F_FRAMING) && res.item[1].value == 0x55U);
+
+    synth_init(&y, raw, N, -40, 40, 1.0f, 2);
+    synth_hold(&y, 1, 200);
+    synth_can_fd(&y, 20, 5, 0x1ABCDEF0, runs, 8, (struct synth_fd_opt){.ext = true, .brs = true});
+    synth_can_fd(&y, 20, 5, 0x10, hi, 2, (struct synth_fd_opt){.brs = true, .bad_sbc = true});
+    synth_can_fd(&y, 20, 5, 0x11, hi, 2, (struct synth_fd_opt){.brs = true, .bad_crc = true, .no_ack = true});
+    synth_hold(&y, 1, N);
+    d = to_dig(raw, bits, false);
+    CHECK(can_decode(&d, &fd, &res) == (8 + 2) + (2 + 2) + (2 + 2));
+    CHECK(CAN_ITEM(0, 0x1ABCDEF0U, fdid | DEC_F_EXT | 8U << DEC_F_DLC_SHIFT) && CAN_ITEM(8, 0xAAU, 0));
+    CHECK(res.item[9].flags == ok);
+    CHECK(res.item[13].flags == (ok | DEC_F_PARITY));                      // the stuff count
+    CHECK(res.item[17].flags == (DEC_F_STOP | DEC_F_FD | DEC_F_PARITY));  // the CRC, and nobody acknowledged
+    CHECK(can_snap_rate(497000) == 500000 && can_snap_rate(123000) == 125000 && can_snap_rate(700000) == 700000);
+}
+
 static void test_visible(void) {
     struct dec_item it[] = {{100, 199, 1, 0}, {900, 1100, 2, 0}, {5000, 5100, 3, 0}, {6990, 7100, 4, 0},
                             {7200, 7300, 5, 0}};
@@ -371,6 +778,13 @@ int main(void) {
     test_autobaud();
     test_i2c();
     test_spi();
+    test_lin();
+    test_can();
+    test_modbus();
+    test_onewire();
+    test_mdio();
+    test_ir();
+    test_ws2812();
     test_visible();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

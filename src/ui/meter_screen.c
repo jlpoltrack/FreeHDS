@@ -72,21 +72,7 @@ static void status_bar(const ui_meter_view_t *v) {
 
     int r = GFX_W - 2 - 17, sy = ui_readout_y(0);
     ui_battery(r, 5, v->battery, v->battery_low, v->battery_charging);
-    r -= 3;
-    if (v->battery >= 0) {
-        char pct[8];
-        ui_fmt_fixed(pct, v->battery > 100 ? 100 : v->battery, 0);
-        int n = 0;
-        while (pct[n]) {
-            n++;
-        }
-        pct[n] = '%';
-        pct[n + 1] = 0;
-        r -= gfx_text_width(pct, &font_small);
-        gfx_text(r, sy, pct, &font_small, text);
-        r -= 6;
-    }
-    r = ui_link_marks(r, v->usb, v->ble) - 2;
+    r = ui_link_marks(ui_battery_text(r, v->battery, text), v->usb, v->ble) - 2;
     // The meter chip's link only when it is not up (owner: an OK link says nothing)
     static const char *const links[] = {"STARTING", "", "STALLED", "NO LINK"};
     const char *ln = links[v->link & 3];

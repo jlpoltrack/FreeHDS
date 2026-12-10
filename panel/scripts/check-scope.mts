@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { sleep } from '../src/link.ts';
 import { ctl, link, remote, runLoop, stopLoop } from '../src/io/core.ts';
 import '../src/io/index.ts'; // the store → SCPI subscription, as in the app
-import { scopeData, scopeLoop, scopeRun } from '../src/io/scope.ts';
+import { exportScope, scopeData, scopeLoop, scopeRun } from '../src/io/scope.ts';
 import { useDev } from '../src/store.ts';
 import { ACQ_SETT_FIELDS, ACQ_STAT_FIELDS, type Answer, check, distinct, enc, fakePort, grouped, IDN, passed, tableDevice, until } from './fake-device.mts';
 
@@ -13,7 +13,7 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const w = { star: 1, stop: 0, poin: 0, peak: false, seq: 0, src: 'CHAN1' };
   // Full-window reads (WAV:DATA? with WAV:POIN 0): each is logged; the knobs spoil its reply.
   const reads: { at: number; src: string; star: number; stop: number }[] = [];
-  const knob = { seqSkew: 0, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false }; // roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter
+  const knob = { seqSkew: 0, drift: false, short: 0, rail: 128, roll: false, cutField: 0, extraField: false, nanOnce: false, viewBusy: 0, xinc: 1e-8, pulse: false, meas2: '' }; // meas2: CH2's readout frequency, when it differs; roll: one growing record, its seq fixed; pulse: 1 V high over the 2nd quarter; drift: each full read is of a newer record
   const trig = 32768; // 100 MSa/s → 1e-8 s; 20 µs/div → 20 000-sample window
   const cfg: Record<string, string> = {
     '*IDN?': IDN, 'TIM:SCAL?': '2e-5', 'ACQ:SRAT?': '1e8', 'ACQ:MDEP?': String(Math.max(samples, 65536)), 'TRIG:POS?': '50',
@@ -51,11 +51,13 @@ function fakeScope(samples = 65536) { // samples < ACQ:MDEP?: a Roll record stil
   const setting: Record<string, (arg: string) => void> = {
     'WAV:SOUR': (a) => (w.src = a), 'WAV:STAR': (a) => (w.star = +a), 'WAV:STOP': (a) => (w.stop = +a),
     'WAV:POIN': (a) => (w.poin = +a), 'WAV:POIN:MODE': (a) => (w.peak = a === 'PEAK'),
+    STOP: () => (cfg['TRIG:STAT?'] = 'STOP'), RUN: () => (cfg['TRIG:STAT?'] = 'TD'), SING: () => (cfg['TRIG:STAT?'] = 'WAIT'),
   };
   // The meter's decoder (scpi/decode.cpp): an error query answers NAN and queues its code.
   const decoder = { stat: '1', rev: 5, fail: false, csv: '# protocol=uart\r\nstart_s,kind,data_hex,data_ascii,flags\r\n0.001,uart_data,48,"H",\r\n' };
   const wave: Record<string, () => Answer> = {
-    'WAV:SEQ?': () => String(w.seq + (w.poin ? 0 : knob.seqSkew)), 'WAV:DATA?': data, 'WAV:FRAM?': () => frame(),
+    'WAV:SEQ?': () => String(w.seq + (w.poin ? 0 : knob.seqSkew + (knob.drift ? reads.length : 0))), 'WAV:DATA?': data, 'WAV:FRAM?': () => frame(),
+    'WAV:MEAS? SCR': () => (knob.meas2 && w.src === 'CHAN2' ? cfg['WAV:MEAS? SCR'].replace(/^[^,]*/, knob.meas2) : cfg['WAV:MEAS? SCR']),
     // 0.22.7: the record is released once staged; -200 (NAN) when the WAV:MEAS? workspace is busy
     ...Object.fromEntries([320, 1024].map((n) => [`WAV:VIEW? ${n}`, () => (knob.viewBusy ? (knob.viewBusy--, 'NAN') : (views.push({ star: w.star, stop: w.stop, n }), frame(n)))])),
     'DEC:STAT?': () => decoder.stat,
@@ -425,6 +427,64 @@ await withScope({ fft: false, fw: '0.22.15', cfg: { 'TRIG:STAT?': 'STOP' } }, as
   check();
 });
 
+// --- full-record export (CSV, .sr): every channel in one transaction from one held record. A running scope is
+// stopped for it and started again as it was (Single re-armed), with nothing else sent in between; channels of
+// two records save no file and name the export.
+const saved: { name: string; blob: Blob }[] = [];
+{
+  const blobs = new Map<string, Blob>();
+  URL.createObjectURL = (b: Blob) => { const u = `blob:${blobs.size}`; blobs.set(u, b); return u; };
+  URL.revokeObjectURL = () => {};
+  (globalThis as { document?: unknown }).document = {
+    createElement: () => ({ href: '', download: '', click(this: { href: string; download: string }) { saved.push({ name: this.download, blob: blobs.get(this.href)! }); } }),
+  };
+}
+const EXPORT_READ = /^WAV:(SOUR CHAN[12]|POIN 0|POIN:MODE STR|PRE\?|STAR \d+|STOP \d+|DATA\?|SEQ\?)$/;
+async function exported(s: Fake, fmt: 'csv' | 'sr') {
+  await until(() => scopeData.frames.length === 2, 'live frames');
+  const from = s.dev.written.length, files = saved.length;
+  useDev.setState({ error: null });
+  await exportScope(fmt);
+  return { sent: s.dev.written.slice(from), file: saved.length > files ? saved.at(-1)! : null };
+}
+
+await withScope({ fft: false }, async (s) => {
+  const { sent, file } = await exported(s, 'sr');
+  const stop = sent.indexOf('STOP'), run = sent.indexOf('RUN');
+  assert.ok(stop > 0 && sent[stop - 1] === 'TRIG:STAT?' && run > stop, `RUN: stopped, then started again: ${sent.join(' | ')}`);
+  const inside = sent.slice(stop + 1, run);
+  assert.deepEqual(inside.filter((c) => !EXPORT_READ.test(c)), [], 'only the export\'s reads while stopped');
+  assert.equal(inside.filter((c) => c === 'WAV:DATA?').length, 2, 'both channels read while stopped');
+  assert.ok(file?.name.endsWith('.sr') && file.blob.type === 'application/octet-stream', `a .sr file: ${file?.name}`);
+  const bytes = Buffer.from(await file!.blob.arrayBuffer());
+  assert.ok(bytes.subarray(0, 4).equals(Buffer.from('PK\x03\x04')) && bytes.includes('total analog=2\nanalog1=CH1\nanalog2=CH2'), 'a session of both channels');
+  assert.equal(bytes.length > 2 * 65536 * 4, true, 'every sample of both records');
+  check(6);
+});
+
+await withScope({ fft: false, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
+  const { sent, file } = await exported(s, 'csv');
+  assert.deepEqual(sent.filter((c) => ['STOP', 'RUN', 'SING'].includes(c)), [], 'a stopped scope is left as it is');
+  const rows = (await file!.blob.text()).trim().split('\n');
+  assert.deepEqual([file!.name.endsWith('.csv'), rows[0], rows.length], [true, 'time_s,CH1_V,CH2_V', 65537], 'CSV: header and every sample');
+  check(2);
+});
+
+await withScope({ fft: false, cfg: { 'TRIG:STAT?': 'WAIT', 'TRIG:SWE?': 'SING' } }, async (s) => {
+  await until(() => useDev.getState().scope.sweep === 'SING', 'Single read');
+  const { sent } = await exported(s, 'csv');
+  assert.deepEqual(sent.filter((c) => ['STOP', 'RUN', 'SING'].includes(c)), ['STOP', 'SING'], 'an armed Single is re-armed, not run');
+  check();
+});
+
+await withScope({ fft: false }, async (s) => {
+  s.knob.drift = true; // the record changes on the device between the two reads
+  const { file } = await exported(s, 'csv');
+  assert.equal(file, null, 'channels of two records: no file');
+  assert.match(useDev.getState().error ?? '', /^CSV export failed: channels came from different frames/);
+  check(2);
+});
+
 // --- measurement statistics: a stopped scope repeats its record, counted once; a setting change restarts them
 await withScope({ fft: false, pulse: true, cfg: { 'TRIG:STAT?': 'STOP' } }, async (s) => {
   const freq = () => scopeData.stats.get('0:freq')?.run;
@@ -632,6 +692,41 @@ await withScope({ fft: false, decode: true }, async (s) => {
   }
   check(2);
   await link.close();
+}
+
+// --- both channels' readouts: one WAV:SOUR a pass, from the source already set (each is a device pass while the
+// record is held), and each channel still gets its own readout -----------------------------------------------
+await withScope({ fft: false }, async (s) => {
+  s.knob.meas2 = '2000';
+  await until(() => scopeData.meas[1]?.freq === 2000, 'CH2 readout', 3000);
+  const from = s.dev.written.length;
+  await sleep(1500);
+  const sent = s.dev.written.slice(from), passes = sent.filter((c) => c === 'WAV:MEAS? SCR').length / 2;
+  const sours = sent.filter((c) => c.startsWith('WAV:SOUR ')).length;
+  assert.ok(passes >= 3 && sours <= passes + 1, `${sours} WAV:SOUR for ${passes} readout passes`);
+  assert.deepEqual([scopeData.meas[0]?.freq, scopeData.meas[1]?.freq], [1000, 2000], 'each channel its own readout');
+  check(2);
+});
+
+// --- a hidden tab over a wireless link paces the live loop (nothing is drawn; the link's bandwidth is shared) -----
+{
+  const doc = globalThis as { document?: { hidden?: boolean } };
+  const rate = async (hidden: boolean) => {
+    let n = 0;
+    await withScope({ fft: false, fw: '0.22.15' }, async (s) => {
+      link.kind = 'wifi';
+      doc.document!.hidden = hidden;
+      await sleep(300);
+      const v0 = s.views.length;
+      await sleep(1500);
+      n = s.views.length - v0;
+    });
+    doc.document!.hidden = false;
+    return n;
+  };
+  const shown = await rate(false), hidden = await rate(true);
+  assert.ok(hidden > 0 && hidden <= 20 && shown > 2 * hidden, `previews in 1.5 s: ${shown} shown, ${hidden} hidden`);
+  check();
 }
 
 passed('check-scope');

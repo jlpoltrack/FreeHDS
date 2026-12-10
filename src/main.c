@@ -54,6 +54,9 @@
 #include "usb_info.h"
 #include "res.h"
 #include "scheme.h"
+#ifdef MIGRATE_FROM_V2
+#include "migrate/migrate.h"
+#endif
 #endif
 
 #ifndef BOOT_MODE  // the first screen without stored settings; with them, the one last shown (as stock)
@@ -211,6 +214,9 @@ static void usb_start(void) {
     refs_scpi_register();     // :REFerence*
     SCPI_REGISTER(loader_cmd);
     loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
+#ifdef MIGRATE_FROM_V2
+    migrate_register(leave_for_loader);  // :SYSTem:LAYout:MIGRate*: M3 only (the 16th table, SCPI_MAX_TABLES)
+#endif
 #ifdef USB_COMPOSITE  // the drive and the serial port: usb_comp.c, docs/internals.md "Composite USB"
     usb_info_init(VERSION);
     _Static_assert(FLASH_END + 12288U == 0x08080000U, "CAL.BIN is the per-unit pages up to the end of flash");
@@ -419,6 +425,9 @@ int main(void) {
         settings_poll(now, quiet);
         dflash_etest_poll();  // :DEBug:DFLASH:ETEST: a polled erase soak, a small step a pass
         loader_mgr_poll(now, quiet, battery_mv(), usb_configured());  // keeps the loader slots current
+#ifdef MIGRATE_FROM_V2
+        migrate_poll(now, quiet, battery_mv(), usb_configured());  // the move to layout V3, on command
+#endif
         board_idle();  // USB, USART0 and the 1 ms tick wake it
     }
 }

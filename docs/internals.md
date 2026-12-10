@@ -341,11 +341,11 @@ instruction-cache switch in the FMC. One bit is unexplained: `0x4002103C` bit 7,
 enhancement" (0 = default; "System configuration registers", PDF p. 42), with no further text. Stock leaves it at 0
 (no write to that address in its flash), and we do too: it is untested (a hardware experiment is in `docs/todo.md`).
 
-Our layout (V2): stage 0 ends at `0x0800CFFF` and the main image follows at `0x0800D000`, so the whole image was fast:
+Our layout (V2, and V3 since 2026-12-10): stage 0 ends at `0x0800CFFF` and the main image follows at `0x0800D000`, so the whole image was fast:
 184 KB (`_image_end` `0x08039F2C`), 24 KB below `FLASH_ZERO_WAIT_END` (`0x08040000`, `layout.h`). With the logs (2026-12-03)
 only 7 KB were left, so the rule changed (owner): the link asserts that the hot code and every constant are fast
 (`_fast_end`), and the cold files come after them and may run past the boundary.
-Only the loader slots A' and B' (`0x08064800`-`0x0807C7FF`) and the commit and calibration pages lie in the slow area,
+Only the loader slots A and B (`0x0806C800`-`0x0807C7FF`; V2's A' and B' started at `0x08064800`) and the commit and calibration pages lie in the slow area,
 and stage 0 reads both slots at every boot. In layout V1 the image started at `0x08025000` and only its first 108 KB were
 fast. The migration image measured the slow area on this unit: a word read costs about 19 cycles more beyond
 `0x08040000`, and stage 0's scan of both slots takes 10.2 ms (`docs/todo.md` item 18). The hot/cold ordering below stays
@@ -358,8 +358,10 @@ then the cold code (settings, Auto Setup, meter SCPI, self calibration, the load
 loader blobs (30 KB, read only when a loader slot is written) last (the cold code came before the other constants until
 2026-12-03). `ASSERT(_fast_end <= FLASH_ZERO_WAIT_END)` fails the link when the hot part and the constants outgrow the
 fast area (0.86 KB of room after the nine feature items of 2026-11-30, 3.7 KB before: new code that runs rarely goes in `COLD_FILES`); then make another file cold.
-The app is built with `-fno-merge-constants` so that string literals stay in their own file's `.rodata` and can be
-placed by file (+1 KB; merged, all 10 KB of strings sit in one block that cannot be split). `tools/flash_zones.py
+Until 2026-12-10 the app was built with `-fno-merge-constants` so that string literals stayed in their own file's
+`.rodata` and could be placed by file; since every constant must be fast that bought nothing, and merging saves 1.7 KB.
+Single rarely run functions (command setters, menu actions) are marked `SLOW` (`src/hot.h`): each gets a section
+`.slow.text.<line>` linked after the cold files (`-flto` would defeat the file-name placement; it isn't used). `tools/flash_zones.py
 build/app.map` lists what is beyond the boundary. SRAM execution would not be faster than the code area, so no function
 is copied there.
 In the emulated `ui` scenario (`tools/zoneprof.py`, which counts what `regtrace.py` reads from flash) the code executed
@@ -544,7 +546,8 @@ The GD32F303VE has 64 KB; `ld/app.ld.in` keeps 2 KB for the stack above the stat
 `tools/stack_depth.py` is 1,432 B plus 304 B of USB interrupt). On 2026-11-30 the statics ended 544 B above that
 reservation; the scope's write trace then went (below), leaving 1,560 B, and later features took it to 588 B. Drawing in
 bands (2026-12-03, "Frame path") took the statics from 62,880 to 32,152 B (`_edata` `0x20007D98`): 31,320 B are free above
-the reservation. The meter log and waveform records (2026-12-03) took 1,208 B: `_edata` `0x20008400`, 29,680 B free (other work since took 432 B). The other candidates stay listed, largest saving first within each risk (overnight run, item 5):
+the reservation. The meter log and waveform records (2026-12-03) took 1,208 B: `_edata` `0x20008400`, 29,680 B free (other work since took 432 B). RS-485's CH1 - CH2
+(2026-12-10) took 8,000 B for the second channel's record (`decode_scpi.c` `rec2`). The other candidates stay listed, largest saving first within each risk (overnight run, item 5):
 
 | Candidate | Saves | Risk | Status |
 |---|---|---|---|
@@ -711,7 +714,7 @@ the waveform's 300 columns (`src/decode_scpi.h`); `scope_ui.c` draws them as the
 
 ## Settings storage
 
-`src/settings.c` collects the modules' state into a 136-byte record in five blocks (`SLOG_MAX` 256 since 2026-12-04, 128 before): 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims), at offset 112 the thermocouple's old eight bytes (until 2026-12-01): the first is Measure > Source Both since 2026-12-02 (0 or 1; more gives that block its defaults, one panel), the next two the generator's library shape (`settings_arb`, 2026-12-04: bits 0-6 the shape, bit 7 Arb chosen, a check byte `^ 0x5C`; `gen_shape` then holds sine, which older builds accept), then two of more switches (`settings_more`: bit 0 Trigger > Save on Single, bit 1 System > Colours High contrast, bit 2 Decode > View Table, all since 2026-12-03, bits 3-6 the meter's log interval, bit 7 the generator's 50 Ω load (2026-12-04), with a check byte `^ 0xC3`; old bytes, zeros or a failed check read as all off), then the references' three (below), any content accepted (a record whose meter function was the thermocouple starts in DC V) and at offset 120 the meter trend's span (1 byte, padded to 8; a record of 120 bytes or less gives the 1 min default), and at offset 128 the meter's voltage warning (2026-12-04: off, the DC and AC thresholds in volts, 0 the default, and the reading's colour; four spare bytes). Builds before 2026-12-04 read at most 128 bytes and skip a longer record as damaged: after a downgrade they load the last short record still in the ring, or their defaults. A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
+`src/settings.c` collects the modules' state into a 136-byte record in five blocks (`SLOG_MAX` 256 since 2026-12-04, 128 before): 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims), at offset 112 the thermocouple's old eight bytes (until 2026-12-01): the first is Measure > Source Both since 2026-12-02 (0 or 1; more gives that block its defaults, one panel), the next two the generator's library shape (`settings_arb`, 2026-12-04: bits 0-6 the shape, bit 7 Arb chosen, a check byte `^ 0x5C`; `gen_shape` then holds sine, which older builds accept), then two of more switches (`settings_more`: bit 0 Trigger > Save on Single, bit 1 System > Colors High contrast, bit 2 Decode > View Table, all since 2026-12-03, bits 3-6 the meter's log interval, bit 7 the generator's 50 Ω load (2026-12-04), with a check byte `^ 0xC3`; old bytes, zeros or a failed check read as all off), then the references' three (below), any content accepted (a record whose meter function was the thermocouple starts in DC V) and at offset 120 the meter trend's span (1 byte, padded to 8; a record of 120 bytes or less gives the 1 min default), and at offset 128 the meter's voltage warning (2026-12-04: off, the DC and AC thresholds in volts, 0 the default, and the reading's colour; four spare bytes). Builds before 2026-12-04 read at most 128 bytes and skip a longer record as damaged: after a downgrade they load the last short record still in the ring, or their defaults. A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
 `usb_start`, the modules' state is taken as the defaults; then the stored record, if valid, is applied through the same
 setters the keys, menus and SCPI use, only where it differs (CH2 before its range and the trigger source, the source
 and coupling before the level), and the meter's function is set before `modes_init` enters a screen. The horizontal
@@ -745,8 +748,8 @@ erased and written again; anything else leaves `DF_NOT_OURS`, and a program that
 set) `DF_READ_ONLY`, with nothing written. `WRSR` is never sent, so the protection bits stay as stock left them.
 
 *Where the settings come from* (`settings.c` `open_store`): at boot, if the chip passed the gate, the ring's newest record
-is used; without the chip the settings are defaults at every boot and nothing is kept (layout V2 has no internal
-pages: the old ones at `0x0807B800`-`0x0807C7FF` lie inside loader slot B'). The one-time copy of those pages into the
+is used; without the chip the settings are defaults at every boot and nothing is kept (layouts V2 and V3 have no
+internal pages: the old ones at `0x0807B800`-`0x0807C7FF` lie inside loader slot B). The one-time copy of those pages into the
 ring (C1) and the migration image's import were removed once the owner's unit had moved (tag `layout-v1-migration`).
 `:DEBug:DFLASH?` ([scpi.md](scpi.md)) shows state, JEDEC, status registers, write times and the CRC of the newest record
 in the ring. The ring has one more sector of ours past it: `0x711000`, erased, programmed and erased again by
@@ -792,7 +795,7 @@ generator 4.6-5.4 KB, loader and power box 2.1-4.5 KB; flat images 1.6 KB (the 4
 trigger, 1,920 reads of `A3` in chunks of 80 (160 bytes of stack) mapped to indices (exact match in the 16, a cache of the last pixel, else the
 nearest), 6 rows encoded, a piece of at most 1,280 bytes at the buffer's start (after a reserve the caller keeps, for `usb.c`'s unsent rest), `end` after the
 last. All state is the first 3,200 bytes of the record buffer (the piece, the palette, `struct png_enc`, the 960 bytes of indices) and 40 bytes of statics,
-so the record buffer must be free: `DISP:DATA? PNG` is refused during a save, and a save is refused (toast `Busy`) while a reply streams or Self calibration runs.
+so the record buffer must be free: `DISP:DATA? PNG` is refused during a save, and a save is refused (toast `Busy, try again`) while a reply streams or Self calibration runs.
 
 *Save key* (`modes.c`, on every screen and state; `shots.c`, hardware-free over `dataflash.h` and `scrpng.h`, `tests/test_shots.c` on the fake chip and a fake
 read-back). Map of our region:
@@ -856,13 +859,13 @@ points from +0x100. A save programs the spare sector, points first and the heade
 test cuts at 129 points with both tear models); the valid header with the higher sequence wins. Clear writes a cleared header the
 same way. The old sector becomes the spare: `refs_poll` checks its first 856 bytes blank and erases it if not, one step a
 main-loop pass, never waiting (`df_erase_start`, `df_busy`; not during a screenshot's writes; three failed erases leave that
-reference read-only). A save while its spare is not ready yet (within about 30 ms of the last save to it) is refused (`Busy`).
+reference read-only). A save while its spare is not ready yet (within about 30 ms of the last save to it) is refused (`R1: busy, try again`).
 Settings writes wait while a spare is pending (`res_flash_may_write`).
 
 *No RAM for the points.* Written when the statics ended about 680 B below the stack reservation (drawing in bands has freed
 30 KB since), so nothing but the headers is kept (about 100 B): every redraw reads a shown reference back in 60-byte chunks (600 bytes at 30 MHz, about 0.2 ms), and a frame waits while
 an erase runs on the chip and a reference is shown (`res_may_draw`). A save reads the screen into the record buffer: the menu's
-Save checks it is free (`res_record_may_read`, else `Busy`).
+Save checks it is free (`res_record_may_read`, else `R1: busy, try again`).
 
 *Settings.* Which references show, which follow and the menu's source are kept in the settings record's `refs` (bits 0-3
 shown, 4-7 follow) and `refs_more` (bit 0 source CH2) with `refs_check` (`refs ^ 0xA5`, also `^ 0x5A` with the source bit; all

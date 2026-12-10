@@ -246,17 +246,17 @@ def linked(base: int, n: int = 5000) -> bytes:
 
 
 class Layouts(unittest.TestCase):
-    """One layout, V2 (loader V7 on): the loader must say so, and the image must be linked for it."""
+    """One layout, V3 (loader V21 on): the loader must say so, and the image must be linked for it."""
 
     def test_constants(self):
-        self.assertEqual((oscupdate.APP_BASE, oscupdate.APP_MAX), (0x0800D000, 0x57800))
-        self.assertEqual((oscupdate.SLOT_A_BASE, oscupdate.SLOT_B_BASE), (0x08064800, 0x08070800))
+        self.assertEqual((oscupdate.APP_BASE, oscupdate.APP_MAX), (0x0800D000, 0x5F800))
+        self.assertEqual((oscupdate.SLOT_A_BASE, oscupdate.SLOT_B_BASE), (0x0806C800, 0x08074800))
         self.assertFalse(hasattr(oscupdate, "V1_APP_BASE"))
 
     def test_parse_layout(self):
-        self.assertEqual(oscupdate.parse_layout("0800D000,358400,2,0"), oscupdate.LAYOUT_V2)
-        self.assertEqual(oscupdate.parse_layout("0800D000,358400,2,1\r\n"),
-                         oscupdate.Layout(2, 0x0800D000, 358400, True))
+        self.assertEqual(oscupdate.parse_layout("0800D000,391168,3,0"), oscupdate.LAYOUT_V3)
+        self.assertEqual(oscupdate.parse_layout("0800D000,391168,3,1\r\n"),
+                         oscupdate.Layout(3, 0x0800D000, 391168, True))
 
     def test_a_loader_that_does_not_say_is_refused(self):  # review H1: no guess of V1 from a failed reply
         asked = []
@@ -272,30 +272,52 @@ class Layouts(unittest.TestCase):
 
             def query(self, cmd):
                 self.n += 1
-                return "OpenScopemeter,HDS25S,1,loader V10" if self.n == 1 else "0800D000,358400,2,0"
+                return "OpenScopemeter,HDS25S,1,loader V10" if self.n == 1 else "0800D000,391168,3,0"
 
         with self.assertRaises(SystemExit) as e:
             oscupdate.loader_layout(Old())
         self.assertIn("first layout", str(e.exception))
         self.assertEqual(asked, [":LOADer:LAYout?"] * 2)
-        self.assertEqual(oscupdate.loader_layout(Late()), oscupdate.LAYOUT_V2)
+        self.assertEqual(oscupdate.loader_layout(Late()), oscupdate.LAYOUT_V3)
 
     def test_image_must_match_the_loader(self):
-        self.assertIsNone(oscupdate.check_image(linked(oscupdate.APP_BASE), oscupdate.LAYOUT_V2))
-        why = oscupdate.check_image(linked(0x08025000), oscupdate.LAYOUT_V2)  # an old build of the first layout
+        self.assertIsNone(oscupdate.check_image(linked(oscupdate.APP_BASE), oscupdate.LAYOUT_V3))
+        why = oscupdate.check_image(linked(0x08025000), oscupdate.LAYOUT_V3)  # an old build of the first layout
         self.assertIn("not a main image linked at 0x800d000", why)
-        self.assertIn("not a main image", oscupdate.check_image(linked(0x08100000), oscupdate.LAYOUT_V2))
+        self.assertIn("not a main image", oscupdate.check_image(linked(0x08100000), oscupdate.LAYOUT_V3))
         v1 = oscupdate.Layout(1, 0x08025000, 0x56800)
-        self.assertIn("knows only V2", oscupdate.check_image(linked(0x08025000), v1))
+        self.assertIn("knows only V3", oscupdate.check_image(linked(0x08025000), v1))
+
+    def test_a_v2_loader_gets_nothing_but_m3(self):  # 48 KB slots: the unit moves to V3 first, once, with M3
+        v2 = oscupdate.Layout(2, oscupdate.APP_BASE, 0x57800)
+        self.assertEqual(oscupdate.LAYOUT_V2, v2)
+        for img in (linked(oscupdate.APP_BASE), linked(oscupdate.APP_BASE, 0x57800)):
+            self.assertIn("--migrate build/migrate.bin", oscupdate.check_image(img, v2))
+            self.assertIn("not the migration image", oscupdate.check_image(img, v2, migrate=True))
+
+    def test_m3_goes_only_to_a_v2_loader_with_migrate(self):
+        m3 = bytearray(linked(oscupdate.APP_BASE, 250000))
+        m3[9000:9000 + len(oscupdate.M3_MARKER)] = oscupdate.M3_MARKER
+        m3 = bytes(m3)
+        self.assertIsNone(oscupdate.check_image(m3, oscupdate.LAYOUT_V2, migrate=True))
+        self.assertIn("only to a layout V2 loader", oscupdate.check_image(m3, oscupdate.LAYOUT_V2))
+        self.assertIn("only to a layout V2 loader", oscupdate.check_image(m3, oscupdate.LAYOUT_V3))
+        self.assertIn("only for a unit on layout V2", oscupdate.check_image(m3, oscupdate.LAYOUT_V3, migrate=True))
+        big = m3 + bytes(oscupdate.V2_APP_MAX + 2 - len(m3))  # fits V3's room, not V2's
+        self.assertIn("does not fit", oscupdate.check_image(big, oscupdate.LAYOUT_V2, migrate=True))
+        self.assertIn("does not fit", oscupdate.check_image(linked(0x08070000, 250000) + oscupdate.M3_MARKER,
+                                                            oscupdate.LAYOUT_V2, migrate=True))
+        dry = oscupdate.Layout(2, oscupdate.APP_BASE, 0x57800, True)
+        self.assertIn("rehearsal", oscupdate.check_image(m3, dry, migrate=True))
 
     def test_sizes(self):
-        self.assertIsNone(oscupdate.check_image(linked(oscupdate.APP_BASE, oscupdate.APP_MAX), oscupdate.LAYOUT_V2))
+        self.assertIsNone(oscupdate.check_image(linked(oscupdate.APP_BASE, oscupdate.APP_MAX), oscupdate.LAYOUT_V3))
         self.assertIn("takes 8 to", oscupdate.check_image(linked(oscupdate.APP_BASE, oscupdate.APP_MAX + 2),
-                                                          oscupdate.LAYOUT_V2))
-        self.assertIsNotNone(oscupdate.check_image(b"\x00" * 4, oscupdate.LAYOUT_V2))
+                                                          oscupdate.LAYOUT_V3))
+        self.assertIsNotNone(oscupdate.check_image(b"\x00" * 4, oscupdate.LAYOUT_V3))
 
     def test_a_loader_that_writes_nothing_is_refused(self):
-        dry = oscupdate.Layout(2, oscupdate.APP_BASE, oscupdate.APP_MAX, True)
+        dry = oscupdate.Layout(3, oscupdate.APP_BASE, oscupdate.APP_MAX, True)
         self.assertIn("rehearsal", oscupdate.check_image(linked(oscupdate.APP_BASE), dry))
 
 

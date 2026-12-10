@@ -31,12 +31,29 @@ async function moduleProxy(mode: string) {
   return { '/scpi': { target: `http://${ip}:5026`, ws: true, headers: { origin: `http://${host}` } } };
 }
 
+// The build's name on the connect screen: the last commit that changed panel/ and its date, so a cached copy
+// can be told from the hosted one (package.json's version stays upstream's: porting.md)
+type ChildProcess = { execSync(cmd: string, options: { encoding: 'utf8'; stdio: 'pipe' }): string };
+function panelBuild() {
+  try {
+    const cp = (globalThis as unknown as { process: { getBuiltinModule(id: 'node:child_process'): ChildProcess } }).process
+      .getBuiltinModule('node:child_process');
+    const out = cp.execSync('git log -1 --format="%h %cs" -- .', { encoding: 'utf8', stdio: 'pipe' }).trim();
+    return out ? out.replace(' ', ' · ') : 'no git';
+  } catch {
+    return 'no git';
+  }
+}
+
 export default defineConfig(async ({ mode, command }) => {
   const oneFile = mode === 'single' || mode === 'bundle';
   return {
     base: './',
+    define: { __PANEL_BUILD__: JSON.stringify(command === 'serve' ? 'dev' : panelBuild()) },
     server: command === 'serve' ? { proxy: await moduleProxy(mode) } : {},
     plugins: [react(), tailwindcss(), oneFile && single, mode === 'bundle' && noFonts],
-    build: oneFile ? { outDir: `dist/${mode}`, copyPublicDir: false } : {},
+    // Libraries in their own chunk, loaded with the page (so the offline cache keeps it): one chunk passed 500 kB
+    build: oneFile ? { outDir: `dist/${mode}`, copyPublicDir: false }
+      : { rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'vendor', test: /node_modules/ }] } } } },
   };
 });

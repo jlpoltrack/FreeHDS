@@ -184,7 +184,8 @@ export function fwAtLeast(fw: string | undefined, min: string): boolean {
 // view: FreeHDS's WAV:VIEW? live view (SYST:CAP? VIEW); upstream's own WAV:VIEW? path stays under v022.
 // v023: SYST:CAP? (0.23.3), SYST:WIRE:RSSI? (0.23.5), SYST:DMM:CONT? WARN* (0.23.7); 0.23.0-0.23.6 count as 0.22.
 // vwarn, rssi: upstream's v023 split, so FreeHDS can name each in SYST:CAP? (VWARN, RSSI).
-export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', files: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', view: '0.22.12', v023: '0.23.7', vwarn: '0.23.7', rssi: '0.23.7' } as const;
+// refs: FreeHDS's reference waveforms R1-R4 (`:REFerence`, SYST:CAP? REF); OpenOSC has none, so no version opens it.
+export const FW = { min: '0.21.4', dacCap: '0.21.8', desktop: '0.21.9', files: '0.21.9', qualTrig: '0.21.19', v022: '0.22.12', view: '0.22.12', v023: '0.23.7', vwarn: '0.23.7', rssi: '0.23.7', refs: '999.0.0' } as const;
 type FwFeature = keyof typeof FW;
 // Below the minimum or unreadable: no gated feature at all. FreeHDS numbers its versions its own way: there the
 // features come from SYST:CAP? (openHdsCaps), set for the connection.
@@ -200,7 +201,8 @@ export function openHdsCaps(cap: string | null) {
   const data = field('DATA').split(';');
   hdsFeatures = new Set<FwFeature>(['min', ...(data.includes('WAVE') && data.includes('MEAS') ? ['desktop' as const] : []),
     ...(data.includes('VIEW') ? ['view' as const] : []), ...(data.includes('FILES') ? ['files' as const] : []),
-    ...(data.includes('VWARN') ? ['vwarn' as const] : []), ...(data.includes('RSSI') ? ['rssi' as const] : [])]);
+    ...(data.includes('VWARN') ? ['vwarn' as const] : []), ...(data.includes('RSSI') ? ['rssi' as const] : []),
+    ...(data.includes('REF') ? ['refs' as const] : [])]);
 }
 
 // ZT703S from 0.21.8: on the 200 MHz profile (the only one with USB) a DAC update takes ≥ 32 timer

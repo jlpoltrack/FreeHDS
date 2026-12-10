@@ -2,6 +2,7 @@
 import { fwHas, isBand, LINK_LABEL, TIMEBASES, TRIG_READ_TYPES, VDIV_MV, vdiv, type TrigWhen } from '../device';
 import { addMeas, measure, type Frame, type Meas, type MeasStat, type RecordWindow } from '../dsp';
 import { sleep, type Reply, type Run } from '../link';
+import { sigrokSession } from '../srzip';
 import type { DecEvent, Decoder, DecRes, DecTable, State } from '../store';
 import { alive, ctl, download, errText, fail, finite, get, link, nearest, now, num, on, onOff, remote, set } from './core';
 
@@ -11,9 +12,63 @@ type Status = State['scopeStatus'];
 // meas: the readouts per channel (null: off), the device's own (WAV:MEAS?, firmware ≥ 0.21.9) with the
 // browser's rise time and pulse widths, all the browser's before that. stats: theirs since the last reset (dsp addMeas).
 // fft: every sample of one channel's screen window, for the spectrum; null with FFT off.
+// refs: the scope's reference waveforms R1-R4 (FreeHDS `:REFerence`, SYST:CAP? REF), copies kept in step with REF:STAT?.
 export const scopeData = {
   frames: [] as Frame[], meas: [null, null] as (Meas | null)[], stats: new Map<string, MeasStat>(), fft: null as Frame | null, version: 0,
+  refs: NO_REFS() as ScopeRefs,
 };
+
+// A reference as the scope keeps it: its screen readout of one channel, 300 columns of (max, min) counts above the
+// centre, 25 a division, the position included, and what it was taken at (REF<n>:SETup?). pts: null until read.
+export type ScopeRef = { ch: 0 | 1; vdiv: number; tb: number; posDiv: number; pts: Int8Array | null };
+// sig changes with every save or clear on the scope; held, shown and follow are masks, bit n for R<n+1>.
+export type ScopeRefs = { sig: number; held: number; shown: number; follow: number; slots: readonly (ScopeRef | null)[] };
+function NO_REFS(): ScopeRefs { return { sig: -1, held: 0, shown: 0, follow: 0, slots: [null, null, null, null] }; }
+export const REF_SLOTS = 4;
+const refsListeners = new Set<() => void>();
+export const onRefs = (f: () => void) => { refsListeners.add(f); return () => { refsListeners.delete(f); }; };
+const setRefs = (r: ScopeRefs) => { scopeData.refs = r; refsListeners.forEach((f) => f()); }; // replaced, never mutated
+export const hasRefs = () => fwHas(get().idn?.fw, 'refs');
+// REF:STAT? is one short line; over BLE (about 33 ms a query) less often.
+const REF_MS = 1000, BLE_REF_MS = 3000;
+let refsDue = 0;
+
+// Each due time: the state, then SETup? for every held slot not known yet and DATA? for every shown one without points.
+async function readRefs() {
+  if (!hasRefs() || now() < refsDue) return;
+  refsDue = now() + (slowLink() ? BLE_REF_MS : REF_MS);
+  const [r] = await link.run(['REF:STAT?'], 1500);
+  const v = (r?.text ?? '').split(',').map(Number);
+  if (v.length !== 4 || !v.every(Number.isInteger)) return;
+  const [sig, held, shown, follow] = v, old = scopeData.refs;
+  const slots = old.slots.map((x, n) => (sig === old.sig && held >> n & 1 ? x : null));
+  const need = slots.flatMap((x, n) => (held >> n & 1 ? [...(x ? [] : [`REF${n + 1}:SET?`]), ...(shown >> n & 1 && !x?.pts ? [`REF${n + 1}:DATA?`] : [])] : []));
+  const got = need.length ? await link.run(need, 3000) : [];
+  need.forEach((cmd, k) => {
+    const n = Number(cmd[3]) - 1, rep = got[k];
+    if (cmd.endsWith('SET?')) slots[n] = parseRefSetup(rep?.text ?? '');
+    else if (slots[n] && rep?.bin?.length === 600) slots[n] = { ...slots[n]!, pts: Int8Array.from(rep.bin, (b) => (b << 24) >> 24) };
+  });
+  if (sig !== old.sig || held !== old.held || shown !== old.shown || follow !== old.follow || need.length) setRefs({ sig, held, shown, follow, slots });
+}
+
+// "CHAN1,<V/div at the tip>,<s/div>,<position, div>,<horizontal position, div>"; null for NONE or a reply out of shape
+export function parseRefSetup(t: string): ScopeRef | null {
+  const [src, ...rest] = t.split(','), [vd, tb, pos] = rest.map(Number);
+  if ((src !== 'CHAN1' && src !== 'CHAN2') || rest.length !== 4 || !(vd > 0) || !(tb > 0) || !Number.isFinite(pos)) return null;
+  return { ch: src === 'CHAN2' ? 1 : 0, vdiv: vd, tb, posDiv: pos, pts: null };
+}
+
+// The menu's commands: the scope does the work; the loop reads the new state on its next pass. Returns the error, if any.
+async function refCmd(cmd: string) {
+  const err = await ctl([cmd], undefined, true);
+  refsDue = 0;
+  return err;
+}
+export const saveRef = (n: number, ch: 0 | 1) => refCmd(`REF${n + 1}:SAVE CHAN${ch + 1}`);
+export const showRef = (n: number, on: boolean) => refCmd(`REF${n + 1}:DISP ${onOff(on)}`);
+export const followRef = (n: number, on: boolean) => refCmd(`REF${n + 1}:FOLL ${onOff(on)}`);
+export const clearRef = (n: number) => refCmd(`REF${n + 1}:CLE`);
 const LIVE_PTS = 1024; // ~screen width
 // X-Y needs one sample per point, not columns: 8192 read in 46 ms vs PEAK 1024's 39 ms (ZT703S 0.21.19,
 // 32K window, two-DAC clock bench 2026-11-30); 16384 took 73 ms.
@@ -427,11 +482,12 @@ const strideOf = (n: number, pts: number) => (pts && n > pts ? Math.ceil(n / pts
 const modeCmd = (peak: boolean) => (desktop() ? [`WAV:POIN:MODE ${peak ? 'PEAK' : 'STR'}`] : []);
 
 // Reads the whole-record preamble (WAV:POIN 0), cuts the screen window with WAV:STAR/STOP and fetches
-// at most `pts` points of it; `full` fetches the whole record (CSV). `peak` asks for min/max pairs
+// at most `pts` points of it; `full` fetches the whole record (exports). `peak` asks for min/max pairs
 // when the window is decimated (firmware ≥ 0.21.9), so narrow pulses survive.
-// One transaction: a command slipped in between (WAV:SOUR, CHAN:SCAL) would mislabel the frame.
-export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = false, peak = false): Promise<Frame> {
-  return link.tx(async (run) => {
+// One transaction: a command slipped in between (WAV:SOUR, CHAN:SCAL) would mislabel the frame. `tx`: the
+// caller's, when it reads more inside one.
+export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = false, peak = false, tx?: Run): Promise<Frame> {
+  const go = async (run: Run) => {
     const [pre] = await wavRun([`WAV:SOUR CHAN${i + 1}`, 'WAV:POIN 0', 'WAV:PRE?'], timeout, run);
     const rec = parsePre(pre.text ?? '');
     lastRecord = { samples: rec.points, interval: rec.xinc, origin0: rec.xorig };
@@ -441,7 +497,8 @@ export function fetchChannel(i: 0 | 1, pts: number, timeout: number, full = fals
     if (!data.bin) throw new Error(`WAV:DATA? gave "${data.text}"`);
     const p = { ...rec, type: pk ? 1 : 0, xinc: rec.xinc * stride, xorig: rec.xorig + rec.xinc * w.first };
     return { ...toFrame(i, +(seq.text ?? 0), p, data.bin), win: { ...w, interval: rec.xinc } };
-  });
+  };
+  return tx ? go(tx) : link.tx(go);
 }
 
 // Record geometry for WAV:FRAM?, which describes only the points it sends. Taken from the whole-record
@@ -548,10 +605,12 @@ async function measureLive(got: Frame[], readUnder: string) {
   const changed = key !== statsOf.key, skip = changed && !(stopped && readUnder === key);
   if (changed) { statsOf.key = key; resetMeasStats(); }
   const stats = scopeData.stats; // Reset pressed while WAV:MEAS? is out: its replies are of the old run
+  // The channel WAV:SOUR already names first: one source change a pass, not two (each a device pass, capture paused).
+  const src = wavSent.get('WAV:SOUR'), order = [...got].sort((a, b) => +(`CHAN${b.ch + 1}` === src) - +(`CHAN${a.ch + 1}` === src));
   // FreeHDS's live view: measured here, as WAV:MEAS? reads the record (see hdsView).
-  const replies = desktop() && !got.some((f) => f.lo && f.xinc === f.win?.interval) ? await wavRun(got.flatMap((f) => [`WAV:SOUR CHAN${f.ch + 1}`, 'WAV:MEAS? SCR']), 3000) : [];
+  const replies = desktop() && !got.some((f) => f.lo && f.xinc === f.win?.interval) ? await wavRun(order.flatMap((f) => [`WAV:SOUR CHAN${f.ch + 1}`, 'WAV:MEAS? SCR']), 3000) : [];
   const meas = scopeData.meas.map((m, i) => (s.ch[i].on ? m : null)); // a channel whose frame failed keeps its last
-  got.forEach((f, k) => {
+  order.forEach((f, k) => {
     const host = measure(f), dev = parseMeas(replies[k]?.text ?? '');
     const m = dev ? { ...dev, rise: host.rise, pwid: host.pwid, nwid: host.nwid, pt: host.pt } : host;
     meas[f.ch] = m;
@@ -578,6 +637,8 @@ function readsDue(st: Live, chans: (0 | 1)[]) {
 
 export async function scopeLoop(id: number) {
   scopeData.frames = []; // don't show a previous session's trace as live
+  setRefs(NO_REFS()); // read again from this connection's scope
+  refsDue = 0;
   scopeData.meas = [null, null];
   resetMeasStats();
   scopeData.fft = null;
@@ -591,7 +652,7 @@ export async function scopeLoop(id: number) {
       try {
         await livePass(st);
       } catch {
-        if (link.closed) break;
+        if (!alive(id)) break; // stopped meanwhile: no readWaiting on the way out (a stalled link takes seconds)
         st.geo = null;
         due.status = due.settings = 0;
         await readWaiting().catch(() => {});
@@ -629,13 +690,20 @@ async function livePass(st: Live) {
   if (!st.preview) await readHeld(st, got, complete, readUnder);
   if (!chans.length) await sleep(300);
   if (get().scopeStatus.stat === 'STOP') await sleep(250); // nothing new is coming
+  else if (hiddenOverAir()) await sleep(HIDDEN_PASS_MS);
 }
+
+// A hidden tab draws nothing: over Bluetooth (or OpenOSC's Wi-Fi) the loop leaves the link alone between passes.
+// Readouts and statistics keep coming, slower (Chrome runs this timer about once a second when hidden). USB: full rate.
+const HIDDEN_PASS_MS = 250;
+const hiddenOverAir = () => wireless() && typeof document !== 'undefined' && document.hidden === true;
 
 // Still inside the held-frame window: device measurements and settings reads are cheap here, and they
 // describe the record just shown.
 async function readHeld(st: Live, got: Frame[], complete: boolean, readUnder: string) {
   if (got.length && now() > st.measDue) { await measureLive(got, readUnder); st.measDue = now() + measMs(); }
   await readDue(false, false, wireless() ? WIRELESS_MEAS_MS : 0);
+  await readRefs();
   await readSpectrum(st, complete ? got : []);
   await readDecode(st, got);
 }
@@ -820,21 +888,45 @@ export function scopeAuto(): Promise<string> {
   });
 }
 
-export function exportScopeCsv() {
+// Every enabled channel in one transaction, from one held record. In RUN OpenOSC serves this session only a
+// record it hasn't read yet, and FreeHDS gives each read a fresh record (docs/scpi.md), so CH1 and CH2 differed: so a
+// running scope is stopped for the read, then started again as it was (Single re-armed). Stopped, every read is
+// of the record on hold, so CH1 and CH2 match; a mismatch means the record changed on the device itself.
+function fetchRecord(chans: (0 | 1)[]): Promise<Frame[]> {
+  return link.tx(async (run) => {
+    const [stat] = await run(['TRIG:STAT?'], 1500);
+    const wasRunning = ['RUN', 'AUTO', 'TD', 'WAIT'].includes(stat.text ?? ''); // unknown: left as it is
+    if (wasRunning) await run(['STOP'], 1500);
+    try {
+      const got: Frame[] = [];
+      for (const i of chans) got.push(await fetchChannel(i, 0, 30000, true, false, run));
+      if (got.length > 1 && got[0].seq !== got[1].seq) throw new Error('channels came from different frames');
+      return got;
+    } finally {
+      if (wasRunning) await run([get().scope.sweep === 'SING' ? 'SING' : 'RUN'], 1500).catch(() => {});
+    }
+  });
+}
+
+function scopeCsv(got: Frame[]) {
+  const n = Math.min(...got.map((f) => f.volts.length)), f0 = got[0];
+  const head = ['time_s', ...got.map((f) => `CH${f.ch + 1}_V`)].join(',');
+  const lines = new Array<string>(n);
+  for (let i = 0; i < n; i++) lines[i] = [(f0.xorig + i * f0.xinc).toExponential(6), ...got.map((f) => f.volts[i].toPrecision(5))].join(',');
+  return `${head}\n${lines.join('\n')}\n`;
+}
+
+// The full record of every enabled channel as CSV or a sigrok session (.sr, PulseView). No channel on: no file.
+export function exportScope(fmt: 'csv' | 'sr') {
   return withReadsPaused(async () => {
     try {
-      const s = get().scope;
-      const got: Frame[] = [];
-      for (const i of [0, 1] as const) if (s.ch[i].on) got.push(await fetchChannel(i, 0, 30000, true));
-      if (!got.length) return;
-      if (got.length > 1 && got[0].seq !== got[1].seq) fail('CSV: channels came from different frames');
-      const n = Math.min(...got.map((f) => f.volts.length)), f0 = got[0];
-      const head = ['time_s', ...got.map((f) => `CH${f.ch + 1}_V`)].join(',');
-      const lines = new Array<string>(n);
-      for (let i = 0; i < n; i++) lines[i] = [(f0.xorig + i * f0.xinc).toExponential(6), ...got.map((f) => f.volts[i].toPrecision(5))].join(',');
-      download(`scope-${Date.now()}.csv`, new Blob([`${head}\n${lines.join('\n')}\n`], { type: 'text/csv' }));
+      const chans = ([0, 1] as const).filter((i) => get().scope.ch[i].on);
+      if (!chans.length) return;
+      const got = await fetchRecord(chans);
+      const blob = fmt === 'csv' ? new Blob([scopeCsv(got)], { type: 'text/csv' }) : new Blob([sigrokSession(got)], { type: 'application/octet-stream' });
+      download(`scope-${Date.now()}.${fmt}`, blob);
     } catch (e) {
-      fail(`CSV export failed: ${errText(e)}`);
+      fail(`${fmt === 'csv' ? 'CSV' : '.sr'} export failed: ${errText(e)}`);
     }
   });
 }

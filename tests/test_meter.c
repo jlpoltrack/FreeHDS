@@ -309,6 +309,122 @@ static void test_hazard(void) {
     CHECK(!meterfmt_hv_update(&h, &d, dc, 40));
 }
 
+// Diode beep (OpenOSC 5fb025e, after its test_dmm_diode_tones): classes in whole mV, two readings to confirm, OL arms
+static struct meter_decoded diode_mv(int mv) {
+    struct meter_decoded d = {.valid = true, .func = METER_DIODE, .value = mv / 1000.0};
+    return d;
+}
+static struct meter_decoded diode_ol(void) {
+    struct meter_decoded d = {.valid = true, .func = METER_DIODE, .ol = true};
+    return d;
+}
+static unsigned diode_tones;
+static enum meter_diode_tone diode_last;
+static void diode_feed(struct meter_diode *t, struct meter_decoded d, bool applicable) {
+    enum meter_diode_tone tone = meterfmt_diode_update(t, &d, applicable);
+    if (tone == MD_TONE_NONE) return;
+    meterfmt_diode_played(t);
+    diode_last = tone;
+    diode_tones++;
+}
+static void diode_twice(struct meter_diode *t, struct meter_decoded d) {
+    diode_feed(t, d, true);
+    diode_feed(t, d, true);
+}
+
+static void test_diode_beep(void) {
+    struct meter_decoded d = diode_ol();
+    CHECK(meterfmt_diode_class(&d) == MD_OPEN);
+    static const struct { int mv; enum meter_diode_class c; } bands[] = {
+        {0, MD_SHORT}, {100, MD_SHORT}, {-2, MD_SHORT}, {-3, MD_OTHER}, {101, MD_SCHOTTKY}, {449, MD_SCHOTTKY},
+        {450, MD_JUNCTION}, {900, MD_JUNCTION}, {901, MD_OTHER}, {1850, MD_OTHER}, {-600, MD_OTHER},
+    };
+    for (unsigned i = 0; i < sizeof bands / sizeof bands[0]; i++) {
+        d = diode_mv(bands[i].mv);
+        CHECK(meterfmt_diode_class(&d) == bands[i].c);
+    }
+    d = dec(F_DIODE);  // 1.0779 V as U15 sends it: no class
+    CHECK(meterfmt_diode_class(&d) == MD_OTHER);
+    d = dec(F_DIODE_OL);
+    CHECK(meterfmt_diode_class(&d) == MD_OPEN);
+    d = diode_mv(612);
+    d.valid = false;  // a frame U15 flags
+    CHECK(meterfmt_diode_class(&d) == MD_OTHER);
+    d = diode_mv(0);
+    d.func = METER_CONT;
+    CHECK(meterfmt_diode_class(&d) == MD_NONE);
+
+    // One tone per contact after OL; a stable diode or a drift into another band never repeats
+    struct meter_diode t;
+    meterfmt_diode_reset(&t);
+    diode_tones = 0;
+    diode_twice(&t, diode_ol());
+    diode_feed(&t, diode_mv(612), true);
+    CHECK(diode_tones == 0);  // the first reading of a contact waits
+    diode_feed(&t, diode_mv(613), true);
+    CHECK(diode_tones == 1 && diode_last == MD_TONE_JUNCTION);
+    for (int i = 0; i < 10; i++) diode_feed(&t, diode_mv(613), true);
+    diode_twice(&t, diode_mv(300));
+    CHECK(diode_tones == 1);
+    diode_twice(&t, diode_ol());
+    diode_twice(&t, diode_mv(300));
+    CHECK(diode_tones == 2 && diode_last == MD_TONE_SCHOTTKY);
+
+    // Already on a diode at the start: once; single readings (contact bounce) never count
+    meterfmt_diode_reset(&t);
+    diode_tones = 0;
+    diode_twice(&t, diode_mv(612));
+    diode_twice(&t, diode_mv(612));
+    CHECK(diode_tones == 1);
+    diode_twice(&t, diode_ol());
+    diode_feed(&t, diode_mv(612), true);
+    diode_feed(&t, diode_mv(1200), true);
+    diode_feed(&t, diode_mv(300), true);
+    diode_feed(&t, diode_ol(), true);
+    diode_feed(&t, diode_mv(0), true);
+    CHECK(diode_tones == 1);
+    diode_feed(&t, diode_mv(0), true);
+    CHECK(diode_tones == 2 && diode_last == MD_TONE_SHORT);
+    diode_feed(&t, diode_ol(), true);  // a lone OL within a contact arms nothing
+    diode_twice(&t, diode_mv(612));
+    CHECK(diode_tones == 2);
+
+    // Not applicable (hold, relative, auto hold) breaks the confirmation without rearming; another function resets
+    meterfmt_diode_reset(&t);
+    diode_tones = 0;
+    diode_feed(&t, diode_mv(612), true);
+    diode_feed(&t, diode_mv(612), false);
+    diode_feed(&t, diode_mv(612), true);
+    CHECK(diode_tones == 0);
+    diode_feed(&t, diode_mv(612), true);
+    CHECK(diode_tones == 1);
+    diode_feed(&t, diode_mv(612), false);
+    diode_twice(&t, diode_mv(612));
+    CHECK(diode_tones == 1);
+    d = diode_mv(612);
+    d.func = METER_DCV;
+    diode_feed(&t, d, true);
+    CHECK(t.armed && t.count == 0);  // a change of function: armed again
+
+    // The held tone: while a confirmed short lasts, released by OL, a not-applicable frame or another band
+    meterfmt_diode_reset(&t);
+    diode_feed(&t, diode_mv(1), true);
+    CHECK(!meterfmt_diode_shorting(&t));
+    diode_feed(&t, diode_mv(1), true);
+    CHECK(meterfmt_diode_shorting(&t));
+    diode_feed(&t, diode_mv(2), true);
+    CHECK(meterfmt_diode_shorting(&t));
+    diode_feed(&t, diode_ol(), true);
+    CHECK(!meterfmt_diode_shorting(&t));
+    diode_twice(&t, diode_mv(1));
+    diode_feed(&t, diode_mv(1), false);
+    CHECK(!meterfmt_diode_shorting(&t));
+    diode_twice(&t, diode_mv(1));
+    CHECK(meterfmt_diode_shorting(&t));
+    diode_feed(&t, diode_mv(612), true);
+    CHECK(!meterfmt_diode_shorting(&t));
+}
+
 static void test_session(void) {
     struct meter_session s;
     meterfmt_session_reset(&s, METER_FUNC_COUNT);
@@ -933,6 +1049,7 @@ int main(void) {
     test_dbm();
     test_jack();
     test_hazard();
+    test_diode_beep();
     test_session();
     test_rangewatch();
     test_autohold();

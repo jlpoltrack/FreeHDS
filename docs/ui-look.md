@@ -40,7 +40,8 @@ edge move to the status bar, as in OpenOSC. Two things don't carry over directly
 - OpenOSC shows only the selected channel's scale (F1), the other on a footer page. We have no footer row to spare;
   we show the selected channel's only, as its cards do (owner, 2026-12-05).
 - The trigger point (our F2 value) has no card in OpenOSC; its record map in the status bar shows it. We keep the
-  orange marker over the grid and can show the time in a toast while Left/Right move it.
+  marker over the grid (in the trigger source's colour since 2026-12-06), show the time in a toast while Left/Right move it, and since 2026-12-06 have the record
+  map too (no size caption: our record is always 8000 samples).
 
 Cards 32 rows high cover the grid's bottom 13 rows (y 208-220), about half a division, so the measurement strip moves up
 above them, and the scope shows the cards only for 4 s after an F-key or arrow, the values on one line under the grid

@@ -19,7 +19,9 @@ later commits are reviewed daily by the yoga server's `upstream-pr` job (`panel`
 Hosted privately (owner, 2026-12-03): https://panel.example/ on the home server, tailnet only (`tailscale serve`;
 Notes-YogaServer `docs/bring-up.md`). The server rebuilds it from `main` within the hour after `panel/` changes (Notes-YogaServer
 `tools/freehds-panel/`); sooner by hand: `npm run build` and `rsync -a --delete dist/ yoga:freehds-panel/`. No
-GitHub Pages: those would be public.
+GitHub Pages: those would be public. The panel keeps itself for offline use, so a device off the tailnet opens its last
+copy: the connect screen's "Panel build <hash> · <date>" (the last commit that changed `panel/`, `vite.config.ts`)
+tells which; compare it with `git log -1 --format="%h %cs" -- panel`.
 
 Connect over USB and pick **FreeHDS HDS25S**, or choose Bluetooth and pick **HDS25S** (one Bluetooth client at a time:
 disconnect it before `oscupdate.py`, `c3update.py` or `oscm.py --ble`). The panel holds the scope's CDC serial port; other tools still work at the
@@ -48,21 +50,41 @@ same time over the vendor interface (`hds25s.py`) or BLE, all through one parser
   acquisition; firmware whose `SYST:CAP?` lists `VIEW`, older reads records) and the measurements are the panel's own on it: a record read stops and restarts the acquisition, which
   blanks the scope's own trace for a moment, and at the panel's rate the screen stayed blank (2026-12-03). The record is
   read when stopped and for the FFT, decode and X-Y, which then flicker the scope's screen. The panel shows the middle 10
-  of the screen's 12 divisions.
+  of the screen's 12 divisions. Export (CSV, PNG, PulseView `.sr`; upstream 0.36) reads the full record of both
+  channels from one stopped record: a running scope gets `STOP`, then `RUN` or `SING` again (each read of a running
+  scope is a fresh record, so CH1 and CH2 used to come from two).
   Acquisition > Live trace > Record reads the record while running too: 8000-point resolution in the browser, the
   scope's own screen mostly blank (kept with the panel's view settings).
+- **Reference waveforms are the scope's own R1-R4** (owner, 2026-12-07; upstream 0.38 keeps two in the browser): the
+  Reference menu saves CH1 or CH2 into a slot, shows or hides it, sets Follow or Fixed and clears it, all with the
+  scope's `:REFerence<n>` commands, so the scope and the panel show the same ones and they survive a power-off. The
+  panel reads `REF:STAT?` once a pass (every 1 s, 3 s over BLE) and `SETup?`/`DATA?` only after a save or clear; it
+  draws them where the scope does (its screen columns, the timebase not followed), dimmed and dashed in the channel's
+  colour (upstream's look; the scope draws violet). Upstream's Load CSV is not taken. Gated on `SYST:CAP?` `REF`.
 - Queries the scope doesn't have are answered `NAN` in the panel and never sent (`src/openhds.ts`), so the error queue,
   which every link shares, sees no `-113` from it. `SYST:LOADer` is blocked, as upstream blocks OpenOSC's firmware commands.
+- **Firmware update over USB** (connect screen, or the menu with an HDS25S): `src/fw/` and `src/views/FwUpdate.tsx`, its
+  own WebUSB connection to the scope's vendor interface (the link above is closed first), the sequence of
+  `oscupdate.py` over USB. Chrome or Edge; Linux needs a udev rule for 1209:0002, Windows the loader's WinUSB
+  descriptors (to do). [web-flasher.md](web-flasher.md).
+- **First install with a debug probe** (connect screen): `src/swd/` and `src/views/SwdInstall.tsx`, a CMSIS-DAP v2
+  probe over WebUSB doing what `tools/re/mcuflash.py` does: backup of the whole flash first, `install.bin` into the
+  app range only, back to stock from the backup. Chrome or Edge; backup and install tried on the owner's unit. [web-flasher.md](web-flasher.md#3-first-install-with-a-probe-built-and-tried-2026-12-07).
 
 ## Checks
 
 - `npm run check`: upstream's 1,260 checks and our own plus `check-openhds` (a fake HDS25S that knows only our commands: connect,
-  the three views and the device info must send nothing it would refuse).
+  the three views and the device info must send nothing it would refuse) and `check-fwupdate` (the USB update against
+  a fake scope that hands over to its loader: the image arrives whole; refusals and a failed END begin or run nothing) and
+  `check-swd` (the SWD install against a fake probe and GD32: only the app range changes, in `mcuflash.py`'s order;
+  a bad verify runs nothing; the refusals).
 - `npm run hw`: the panel's own code against the scope on USB, Node standing in for Web Serial (finds the scope's port
   by its USB IDs, never another usbmodem): connect, frames, settings, readouts, screenshot, a meter reading, the
   generator; the Mode key; then every setting changed from the store as a click does (scope, generator, meter: never a
   current function), read back from the scope and kept by the panel, the Files dialog, and with `BODE=1` a short sweep
   (gain needs CH2 on a circuit's output). Everything is put back and compared. Not while a browser holds the port.
+- `npm run hw:fwupdate -- ../build/app.bin`: the panel's USB update on the scope from Node (node-usb's WebUSB).
+- `npm run hw:swd -- info` or `-- backup out.bin`: the SWD code's read-only part on a real probe and scope.
 - `tools/panel_cmd_probe.py [--ble] [--dmm]` asks the scope every query the panel uses and lists what it answers.
 - `tools/viewcheck.py` checks `WAV:VIEW?` on the loopback: the edge at t = 0 and the record's levels at nine timebases.
 
@@ -92,5 +114,7 @@ two-channel record 0.35-0.42 s; at 460800 85-93 ms and about 1 s), status every 
 over BLE (`scope.ts` `slowLink`: every 0.5 s they took most of the link); the view is labelled a Bluetooth preview
 (USB is the scope's full link). While a reply is overdue the panel sends an empty line each second (`link.ts` `next`): the
 bridge sleeps 2 s after the last write, and Auto Setup's reply came later, Record mode off there, FFT, decode and X-Y slow; Bode USB only. The panel decodes
-the bridge's `B64` lines (`link.ts` `unB64`). Wi-Fi is OpenOSC's
+the bridge's `B64` lines (`link.ts` `unB64`). As upstream's wireless links (0.38), a Bluetooth link silent through four
+resyncs in a row (about 17 s) is closed and reopened (`link.ts` `DEAD_SYNCS`), and an edit waits 6 s for its reply
+(3 s on USB). Each resync marks its try with `*ESE n` and `*ESE?`, which the scope has. Wi-Fi is OpenOSC's
 wireless module only (it joins a network and serves the panel itself); the bridge has no Wi-Fi.

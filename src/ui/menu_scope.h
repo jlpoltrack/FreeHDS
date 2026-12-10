@@ -19,17 +19,19 @@ enum {
     UI_SYS_BRIGHTNESS = 0x80, UI_SYS_DIM, UI_SYS_AUTOOFF, UI_SYS_BEEP, UI_SYS_DEFAULTS,
     UI_SYS_ABOUT, UI_SYS_SELFCAL, UI_SYS_TRIMS, UI_SYS_TRIMRESET, UI_SYS_WAKE, UI_SYS_SCHEME,
     UI_GEN_OUTPUT = 0x90, UI_GEN_SHAPE, UI_GEN_FREQ, UI_GEN_AMP, UI_GEN_OFFSET, UI_GEN_LOAD, UI_GEN_WAVE,
-    UI_DEC_PROTO = 0xA0, UI_DEC_SOURCE, UI_DEC_BAUD, UI_DEC_VIEW,
+    UI_DEC_PROTO = 0xA0, UI_DEC_SOURCE, UI_DEC_BAUD, UI_DEC_VIEW, UI_DEC_INPUT, UI_DEC_BITRATE,
     UI_AN_AUTOSET = 0xB0, UI_AN_HOME, UI_AN_LEVEL50,
     UI_METER_SPAN = 0xC0, UI_METER_TREND, UI_METER_AUTOHOLD, UI_METER_DEBUG, UI_METER_LOG, UI_METER_LOGINT,
-    UI_METER_HV, UI_METER_HV_DC, UI_METER_HV_AC, UI_METER_HV_COLOUR, UI_METER_DBM,
+    UI_METER_HV, UI_METER_HV_DC, UI_METER_HV_AC, UI_METER_HV_COLOUR, UI_METER_DBM, UI_METER_DIODE,
     UI_REF_SOURCE = 0xD0, UI_REF_SLOT, UI_REF_SAVE, UI_REF_CLEAR, UI_REF_SHOW1,  // R2-R4: UI_REF_SHOW1 + 1..3
 };
 
 extern const char *const ui_log_intervals[];  // Meter > Log interval: mlog.h's order
-extern const char *const ui_decode_names[];  // Off, UART, I2C, SPI (decode_scpi.h's order)
+extern const char *const ui_decode_names[];  // Off, UART, I2C, SPI, RS-232, RS-485, LIN, CAN, Modbus, 1-Wire, MDIO, IR, WS2812 (decode_scpi.h's order)
 #define UI_BAUD_N 12
 extern const long ui_baud_rates[UI_BAUD_N];  // row i of the Baud choice: 0 = Auto, then 1200 ... 921600
+#define UI_CAN_RATE_N 10
+extern const long ui_can_rates[UI_CAN_RATE_N];  // CAN's Bit rate: 0 = Auto, then 10k ... 1M
 
 // Choice lists (index = value), NULL-terminated
 // 10mV ... 10kV, 1-2-5: range r (0 = 10 mV ... 9 = 10 V) with probe 10^p is entry r + 3p

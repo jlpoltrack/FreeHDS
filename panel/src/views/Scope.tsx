@@ -1,6 +1,6 @@
 import { clsx } from 'clsx';
-import { Binary, ChevronRight, Crosshair, Info, Download, ImageDown, Keyboard, ListChecks, Play, RotateCcw, Sparkles, Square, StepForward, Waves, Zap } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { AudioWaveform, Binary, ChevronDown, ChevronRight, Crosshair, Eraser, Eye, EyeOff, Info, Download, FileSpreadsheet, ImageDown, Keyboard, Layers, ListChecks, Play, RotateCcw, Sparkles, Square, StepForward, Waves, Zap, type LucideIcon } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fwHas, genHalvesScope, HALVED_NOTE, interleaveBlockers, MEM_DEPTHS, probesFor, TIMEBASES, vdiv, VDIV_MV, XY_TB_MAX } from '../device';
 import { approxFreq } from '../dsp';
 import { fmtStable, fmtTime, fmtVolt } from '../format';
@@ -50,7 +50,12 @@ export function Scope() {
   const say = (m: string, ms = 3000) => { setToast(m); setTimeout(() => setToast((t) => (t === m ? null : t)), ms); };
   const auto = async () => { setToast('Auto setup… (frame reads paused)'); say(await io.scopeAuto(), 4000); };
   const closePicker = useCallback(() => setPicking(false), []);
-  const csv = async () => { setToast('Fetching full record…'); await io.exportScopeCsv(); setToast(null); };
+  const save = async (fmt: ExportFmt) => {
+    if (fmt === 'png') return savePng(canvas.current!, showFft ? fftCanvas.current : null);
+    setToast('Fetching full record…');
+    await io.exportScope(fmt);
+    setToast(null);
+  };
 
   useDrawLoop(canvas, cur);
   useXyGuard();
@@ -84,7 +89,7 @@ export function Scope() {
           <Btn onClick={() => void auto()}><Sparkles size={13} /> Auto</Btn>
           <span className={clsx('rounded border px-2 py-0.5 font-mono text-xs font-semibold', statClass(stat))}>{stat}</span>
           {toast && <span className="text-xs text-muted">{toast}</span>}
-          <PlotTools onCsv={() => void csv()} onPng={() => savePng(canvas.current!, showFft ? fftCanvas.current : null)} />
+          <PlotTools onExport={(fmt) => void save(fmt)} say={say} />
         </div>
 
         <div className="relative overflow-hidden rounded-lg border border-border bg-plot">
@@ -97,6 +102,7 @@ export function Scope() {
             className={canvasClass(showFft, shownCursors, xy)}
           />
           <ChannelLabels s={s} xy={xy} />
+          {!xy && <RefLabels />}
           {picking && <MeasPicker onClose={closePicker} />}
         </div>
 
@@ -191,8 +197,8 @@ function ChannelLabels({ s, xy }: { s: State['scope']; xy: boolean }) {
   );
 }
 
-// The view tools: Y-T/XY first; cursors, FFT and Decode only in Y-T.
-function PlotTools({ onCsv, onPng }: { onCsv: () => void; onPng: () => void }) {
+// The view tools: Y-T/XY first; cursors, FFT, Decode and the scope's references only in Y-T.
+function PlotTools({ onExport, say }: { onExport: (fmt: ExportFmt) => void; say: (m: string) => void }) {
   const cursors = useDev((st) => st.cursors);
   const fft = useDev((st) => st.fft);
   const decode = useDev((st) => st.decode);
@@ -205,11 +211,94 @@ function PlotTools({ onCsv, onPng }: { onCsv: () => void; onPng: () => void }) {
         <span className="flex items-center gap-1.5 text-xs text-muted"><Crosshair size={13} /><Seg size="xs" value={cursors} options={CURSOR_OPTS} onChange={(c) => setView({ cursors: c })} /></span>
         <Btn active={fft} onClick={() => setView({ fft: !fft })}><Waves size={13} /> FFT</Btn>
         <Btn active={decode} title="Show the meter's protocol decoder result" onClick={() => setView({ decode: !decode })}><Binary size={13} /> Decode</Btn>
+        {io.hasRefs() && <RefMenu say={say} />}
       </>}
       <span role="img" aria-label={KEYS_HELP} title={KEYS_HELP} className="text-muted"><Keyboard size={15} /></span>
-      <Btn title="Fetch the full record and save CSV" onClick={onCsv}><Download size={13} /> CSV</Btn>
-      <Btn title="Save plot as PNG" onClick={onPng}><ImageDown size={13} /></Btn>
+      <ExportMenu onExport={onExport} />
     </div>
+  );
+}
+
+type ExportFmt = 'csv' | 'png' | 'sr';
+const EXPORTS: { fmt: ExportFmt; Icon: LucideIcon; label: string; hint: string }[] = [
+  { fmt: 'csv', Icon: FileSpreadsheet, label: 'CSV', hint: 'Full record, for a spreadsheet' },
+  { fmt: 'png', Icon: ImageDown, label: 'PNG', hint: 'Plot image, as shown' },
+  { fmt: 'sr', Icon: AudioWaveform, label: 'PulseView (.sr)', hint: 'Full record, for PulseView or sigrok-cli' },
+];
+
+// A native popover like the theme menu: Escape or a click outside closes it, and so does a pick.
+function ExportMenu({ onExport }: { onExport: (fmt: ExportFmt) => void }) {
+  const menu = useRef<HTMLDivElement>(null);
+  return (
+    <>
+      <Btn popoverTarget="scope-export" title="Save the full record or the plot" className="[anchor-name:--export]">
+        <Download size={13} /> Export <ChevronDown size={12} />
+      </Btn>
+      <div ref={menu} id="scope-export" popover="auto" className="inset-auto mt-1 mr-0 w-64 rounded-md border border-border bg-panel p-1 text-xs text-fg shadow-xl [position-anchor:--export] [position-area:bottom_span-left]">
+        {EXPORTS.map(({ fmt, Icon, label, hint }) => (
+          <button key={fmt} onClick={() => { menu.current?.hidePopover(); onExport(fmt); }} className="flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-left hover:bg-surface">
+            <Icon size={15} className="shrink-0 text-muted" />
+            <span className="flex flex-col">
+              <span className="font-semibold">{label}</span>
+              <span className="text-[11px] text-muted">{hint}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+// The scope's reference waveforms R1-R4 (io.scopeData.refs, read from the scope): the menu sends the scope's own commands.
+const useRefs = () => useSyncExternalStore(io.onRefs, () => io.scopeData.refs);
+const refText = (r: io.ScopeRef) => `CH${r.ch + 1} ${fmtVolt(r.vdiv)}/div ${fmtTime(r.tb)}/div`;
+const shownRefs = (refs: io.ScopeRefs) => refs.slots.flatMap((r, n) => (r?.pts && refs.shown >> n & 1 ? [{ n, r }] : []));
+
+function RefLabels() {
+  const refs = useRefs();
+  return (
+    <div className="pointer-events-none absolute right-0 bottom-0 flex gap-3 px-3 py-1.5 font-mono text-[11px]">
+      {shownRefs(refs).map(({ n, r }) => (
+        <span key={n} className="opacity-60" style={{ color: CH_COLOR[r.ch] }}>R{n + 1}{refs.follow >> n & 1 ? '' : ' fixed'}</span>
+      ))}
+    </div>
+  );
+}
+
+function RefMenu({ say }: { say: (m: string) => void }) {
+  const refs = useRefs(), ch = useDev((st) => st.scope.ch);
+  const act = async (what: string, run: () => Promise<string | null>) => {
+    const err = await run();
+    if (err) say(`${what}: ${err.startsWith('-221') ? 'not now (channel off, or saved a moment ago)' : err}`);
+  };
+  const icon = 'rounded p-1 text-muted hover:bg-surface hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent';
+  return (
+    <>
+      <Btn popoverTarget="scope-refs" title="The scope's reference waveforms R1-R4, kept in its flash" className="[anchor-name:--refs]">
+        <Layers size={13} /> Reference <ChevronDown size={12} />
+      </Btn>
+      <div id="scope-refs" popover="auto" className="inset-auto mt-1 mr-0 w-80 rounded-md border border-border bg-panel p-1 text-xs text-fg shadow-xl [position-anchor:--refs] [position-area:bottom_span-left]">
+        {refs.slots.map((r, n) => {
+          const held = (refs.held >> n & 1) === 1, shown = (refs.shown >> n & 1) === 1, follow = (refs.follow >> n & 1) === 1;
+          return (
+            <div key={n} className="flex items-center gap-1.5 rounded px-2 py-1.5">
+              <span className="w-6 font-semibold" style={r ? { color: CH_COLOR[r.ch] } : undefined}>R{n + 1}</span>
+              <span className="flex-1 truncate text-muted">{r ? refText(r) : held ? '…' : 'empty'}</span>
+              {([0, 1] as const).map((c) => (
+                <button key={c} disabled={!ch[c].on} title={`Save CH${c + 1}'s trace on screen as R${n + 1}`} className={clsx(icon, 'font-mono text-[11px]')}
+                  onClick={() => void act(`Save R${n + 1}`, () => io.saveRef(n, c))}>CH{c + 1}</button>
+              ))}
+              <button disabled={!held} title={shown ? 'Hide' : 'Show'} className={icon} onClick={() => void act(`R${n + 1}`, () => io.showRef(n, !shown))}>
+                {shown ? <Eye size={14} /> : <EyeOff size={14} />}
+              </button>
+              <button title={follow ? 'Follow: at its channel\'s V/div and position now (click for Fixed)' : 'Fixed: where it was on the screen (click for Follow)'}
+                className={clsx(icon, 'w-12 text-[11px]')} onClick={() => void act(`R${n + 1}`, () => io.followRef(n, !follow))}>{follow ? 'Follow' : 'Fixed'}</button>
+              <button disabled={!held} title={`Clear R${n + 1} on the scope`} className={icon} onClick={() => void act(`Clear R${n + 1}`, () => io.clearRef(n))}><Eraser size={14} /></button>
+            </div>
+          );
+        })}
+      </div>
+    </>
   );
 }
 
@@ -415,10 +504,10 @@ function useDrawLoop(ref: React.RefObject<HTMLCanvasElement | null>, cur: React.
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const st = useDev.getState(), c = ref.current!, k = cur.current;
-      const now = [io.scopeData.frames, st.scope, st.cursors, st.xy, st.xyStyle, st.theme, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
+      const now = [io.scopeData.frames, io.scopeData.refs, st.scope, st.cursors, st.xy, st.xyStyle, st.theme, k.a, k.b, k.ya, k.yb, c.clientWidth, c.clientHeight, devicePixelRatio];
       if (now.every((v, i) => v === last[i])) return;
       last = now;
-      draw(c, st.scope, io.scopeData.frames, k, st.cursors, st.xy ? st.xyStyle : null);
+      draw(c, st.scope, io.scopeData.frames, io.scopeData.refs, k, st.cursors, st.xy ? st.xyStyle : null);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
@@ -467,6 +556,7 @@ function pngLines(g: CanvasRenderingContext2D, width: number, withFft: boolean) 
     }
     add(parts, '   ', colors().ch[i]);
   });
+  if (!xy) shownRefs(io.scopeData.refs).forEach(({ n, r }) => add([`R${n + 1} (dashed): ${refText(r)}`], ' ', colors().ch[r.ch]));
   if (withFft) {
     const fft = fftPngText();
     add(fft.cells, '   ', colors().fft);

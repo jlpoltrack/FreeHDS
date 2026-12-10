@@ -140,7 +140,7 @@ int main(void) {
         {"SYST:SET:KEYS? \"power\"", "1,1,\"power.wake\""},
         {"SYST:SET:KEYS? \"nothing\"", "NAN"},
         {"SYST:SET \"power_off_minutes\",0;:SYST:POW:TIM?", "0"},
-        // the scope's paths, through the menu rows: System > Colours, Decode > View
+        // the scope's paths, through the menu rows: System > Colors, Decode > View
         {"SYST:SET? \"scope.appearance.scheme\"", "\"current\""},
         {"SYST:SET \"scope.appearance.scheme\",\"high_contrast\";:SYST:SET? \"scope.appearance.scheme\"", "\"high_contrast\""},
         {"SYST:SET \"scope.appearance.scheme\",\"daylight\";:SYST:ERR?", "-224,\"Illegal parameter value\""},

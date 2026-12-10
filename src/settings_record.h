@@ -3,6 +3,7 @@
 #ifndef SETTINGS_RECORD_H
 #define SETTINGS_RECORD_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "ilv.h"
@@ -41,7 +42,8 @@ struct settings {
     uint8_t hv_colour;       // the reading's colour while warning: ui_warn_colours' index, 0 red
     uint8_t meter_dbm;       // Meter > dBm (2026-12-05): 0 off; past METER_DBM_REFS reads as off, outside the block's check
                              // (an unreleased 2026-12-05 build kept its digit font here: 1 Segment, now 50 ohm dBm)
-    uint8_t spare_hv[3];     // zero; any content accepted
+    uint8_t meter_diode;     // Meter > Diode beep (2026-12-07): 1 on; anything else off, outside the block's check
+    uint8_t dec_ext, dec_ext_check;  // settings_dec_proto() (2026-12-10); spare before, zero, any content accepted
 };
 #define SETTINGS_MEAS_CORE 9U  // panel rows meas_on keeps: 0.6 refuses a record with more
 #define SETTINGS_METER_FUNC_TEMP 13U  // the removed thermocouple function: a record with it starts in DC V
@@ -86,6 +88,14 @@ void settings_set_more(struct settings *s, uint8_t v);
 #define SETTINGS_ARB_WAVE 0x7FU
 uint8_t settings_arb(const struct settings *s);
 void settings_set_arb(struct settings *s, uint8_t v);
+
+// The decode protocol (enum decode_proto). One past SPI goes in dec_ext with a check byte, and the core's dec_proto
+// holds UART, so an older build, which refuses a core protocol past SPI, keeps the record and decodes UART.
+// Bit 7 of dec_ext: RS-485, CAN or Modbus from one channel (dec_source), else CH1 - CH2. dec_baud is CAN's bit rate for CAN.
+#define SETTINGS_DEC_RX 0x80U
+uint8_t settings_dec_proto(const struct settings *s);
+bool settings_dec_rx(const struct settings *s);
+void settings_set_dec_proto(struct settings *s, uint8_t p, bool rx);
 
 // The record is a run of blocks, each appended by a later build and never changed (AGENTS.md): a record of any
 // length gives the blocks it holds whole and the defaults for the rest, and a block that fails its check gives its

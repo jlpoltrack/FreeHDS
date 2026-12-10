@@ -22,7 +22,8 @@ typedef struct {
     uint8_t cat;
     bool on;
 } prof_t;
-static inline prof_t prof_enter(uint8_t cat) {
+// The helpers below are forced inline: -Os would call them per pixel (a frame +14 %, half of it these calls)
+static inline __attribute__((always_inline)) prof_t prof_enter(uint8_t cat) {
     prof_t p = {0, cat, false};
     if (prof_clock && !prof_in) {
         prof_in = p.on = true;
@@ -30,7 +31,7 @@ static inline prof_t prof_enter(uint8_t cat) {
     }
     return p;
 }
-static inline void prof_leave(prof_t *p) {
+static inline __attribute__((always_inline)) void prof_leave(prof_t *p) {
     if (p->on) {
         prof_sum[p->cat] += prof_clock() - p->t0;
         prof_in = false;
@@ -53,7 +54,7 @@ uint16_t gfx_rgb565(uint8_t value) {
     return value == UI_WHITE ? 0xFFFF : value >= UI_BG ? gfx_palette[value - UI_BG] : 0x0000;
 }
 
-static void mark(int y0, int y1) {
+static inline __attribute__((always_inline)) void mark(int y0, int y1) {
     for (int y = y0; y <= y1; y++) {
         dirty[y >> 3] |= (uint8_t)(1U << (y & 7));
     }
@@ -87,11 +88,11 @@ gfx_rect_t gfx_clip_get(void) { return clip; }
 void gfx_clip_set(gfx_rect_t r) { clip = within(r.x0, r.y0, r.x1, r.y1); }
 bool gfx_rows_visible(int y, int h) { return y <= clip.y1 && y + h > clip.y0; }
 
-static inline uint8_t *at(int x, int y) { return &fb[((y - band_y0) * GFX_W + x) >> 1]; }
+static inline __attribute__((always_inline)) uint8_t *at(int x, int y) { return &fb[((y - band_y0) * GFX_W + x) >> 1]; }
 
 typedef uint32_t __attribute__((may_alias, aligned(1))) word_u;  // a word at any byte
 
-static inline void put(int x, int y, uint8_t c) {
+static inline __attribute__((always_inline)) void put(int x, int y, uint8_t c) {
     uint8_t *p = at(x, y);
     *p = (x & 1) ? (uint8_t)((*p & 0xF0) | c) : (uint8_t)((*p & 0x0F) | (c << 4));
 }
@@ -232,7 +233,7 @@ void gfx_hdots(int x, int y, int w, int step, uint8_t c) {
 }
 
 // Glyph index in the font, or -1
-static int glyph(const gfx_font_t *f, char ch) {
+static inline __attribute__((always_inline)) int glyph(const gfx_font_t *f, char ch) {
     unsigned u = (unsigned char)ch;
     if (f->chars) {
         for (int i = 0; f->chars[i]; i++) {

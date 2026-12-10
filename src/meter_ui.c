@@ -26,7 +26,7 @@
 #define METER_NOTES 0
 #endif
 
-#define DRAW_MS 33U           // at most 30 frames a second, as scope_ui.c
+#define DRAW_MS 50U           // at most 20 frames a second, as scope_ui.c
 #define CHECK_MS 10U          // look for changes this often
 #define SAMPLE_MS 20U         // the reading joins the trend's open column this often (columns: meterfmt.h spans)
 #define TOAST_MS 1500U
@@ -96,7 +96,7 @@ static void copy(char *dst, size_t n, const char *src) {
 
 // Status-bar tag per enum meter_func
 static const char *const tags[METER_FUNC_COUNT] = {
-    "DC V", "AC V", "DC mV", "AC mV", UI_OHM, "CONT", "DIODE", "CAP", "DC A", "AC A", "DC mA", "AC mA", "AC Hz",
+    "DC V", "AC V", "DC mV", "AC mV", "RES", "CONT", "DIODE", "CAP", "DC A", "AC A", "DC mA", "AC mA", "AC Hz",
 };
 static void eng(char *out, size_t n, double v, enum meter_base base) {
     char buf[24];
@@ -408,6 +408,7 @@ static int32_t op_get(uint16_t id) {
     case UI_METER_HV_AC: return hv_ac;
     case UI_METER_HV_COLOUR: return hv_colour;
     case UI_METER_DBM: return dbm_ref;
+    case UI_METER_DIODE: return meter_diode_beep();
     default: return 0;
     }
 }
@@ -430,6 +431,7 @@ static void op_set(uint16_t id, int32_t v) {
     case UI_METER_HV_DC: case UI_METER_HV_AC: meter_ui_set_hv_volts(id == UI_METER_HV_AC, (unsigned)v); break;
     case UI_METER_HV_COLOUR: meter_ui_set_hv_colour((unsigned)v); break;
     case UI_METER_DBM: meter_ui_set_dbm_ref((unsigned)v); break;
+    case UI_METER_DIODE: meter_set_diode_beep(v != 0); break;
     default: break;
     }
 }

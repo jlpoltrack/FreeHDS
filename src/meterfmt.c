@@ -287,6 +287,50 @@ void meterfmt_decode(const uint8_t raw[METER_FRAME_LEN], struct meter_decoded *d
     meterfmt_fixed(d->text, sizeof d->text, d->negative ? -v : v, d->decimals);
 }
 
+// --- diode beep (OpenOSC 5fb025e, diode_tones.hpp) --------------------------------------------------------
+
+enum meter_diode_class meterfmt_diode_class(const struct meter_decoded *d) {
+    if (d->func != METER_DIODE) return MD_NONE;
+    if (d->ol) return MD_OPEN;
+    if (!d->valid) return MD_OTHER;
+    float x = (float)d->value * 1000.0f;
+    int32_t mv = (int32_t)(x + (x < 0 ? -0.5f : 0.5f));  // rounded half away from zero, as std::round
+    if (mv < METER_DIODE_MIN_MV || mv > METER_DIODE_MAX_MV) return MD_OTHER;
+    if (mv <= METER_DIODE_SHORT_MV) return MD_SHORT;
+    return mv < METER_DIODE_JUNCTION_MV ? MD_SCHOTTKY : MD_JUNCTION;
+}
+
+void meterfmt_diode_reset(struct meter_diode *t) {
+    t->cand = MD_NONE;
+    t->count = 0;
+    t->armed = true;
+}
+
+enum meter_diode_tone meterfmt_diode_update(struct meter_diode *t, const struct meter_decoded *d, bool applicable) {
+    if (!applicable) {
+        t->count = 0;
+        return MD_TONE_NONE;
+    }
+    enum meter_diode_class c = meterfmt_diode_class(d);
+    if (c == MD_NONE) {
+        meterfmt_diode_reset(t);
+        return MD_TONE_NONE;
+    }
+    if (c != t->cand) {
+        t->cand = (uint8_t)c;
+        t->count = 0;
+    }
+    if (t->count < METER_DIODE_CONFIRM) t->count++;
+    if (t->count != METER_DIODE_CONFIRM) return MD_TONE_NONE;
+    if (c == MD_OPEN) {
+        t->armed = true;
+        return MD_TONE_NONE;
+    }
+    if (!t->armed) return MD_TONE_NONE;
+    return c == MD_SHORT ? MD_TONE_SHORT : c == MD_JUNCTION ? MD_TONE_JUNCTION : c == MD_SCHOTTKY ? MD_TONE_SCHOTTKY
+                                                                                                  : MD_TONE_NONE;
+}
+
 // --- session ---------------------------------------------------------------------------------------------
 
 void meterfmt_session_reset(struct meter_session *s, enum meter_func f) {

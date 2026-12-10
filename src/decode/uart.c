@@ -8,7 +8,7 @@ static uint32_t clampu(float x, uint32_t n) {
 }
 
 // Level of bit k of a frame whose start edge is at t0
-static int bit_at(const struct dig *d, float t0, float spb, int k) {
+int uart_bit(const struct dig *d, float t0, float spb, int k) {
     float c = t0 + ((float)k + 0.5f) * spb, w = spb / 6;
     uint32_t a = clampu(c - w, d->n), b = clampu(c + w, d->n), ones = 0;
     for (uint32_t i = a; i <= b; i++) ones += (uint32_t)dig_at(d, i);
@@ -40,23 +40,23 @@ int uart_decode(const struct dig *d, float spb, const struct uart_fmt *f, struct
         if (s >= d->n) break;
         float t0 = (float)s - 0.5f;  // the edge lies between the last high and the first low sample
         if (t0 + (float)total * spb > (float)d->n) break;  // frame cut off by the record's end
-        if (bit_at(d, t0, spb, 0) != 0) {  // glitch, not a start bit
+        if (uart_bit(d, t0, spb, 0) != 0) {  // glitch, not a start bit
             pos = dig_find(d, s, 1);
             continue;
         }
         unsigned v = 0, ones = 0;
         for (int k = 0; k < nbits; k++) {
-            int b = bit_at(d, t0, spb, 1 + k);
+            int b = uart_bit(d, t0, spb, 1 + k);
             v |= (unsigned)b << k;
             ones += (unsigned)b;
         }
         uint8_t flags = 0;
         if (npar) {
-            ones += (unsigned)bit_at(d, t0, spb, 1 + nbits);
+            ones += (unsigned)uart_bit(d, t0, spb, 1 + nbits);
             if ((ones & 1U) != (f->parity == UART_PARITY_ODD ? 1U : 0U)) flags |= DEC_F_PARITY;
         }
         for (int k = 0; k < f->stop; k++) {
-            if (!bit_at(d, t0, spb, 1 + nbits + npar + k)) flags |= DEC_F_FRAMING;
+            if (!uart_bit(d, t0, spb, 1 + nbits + npar + k)) flags |= DEC_F_FRAMING;
         }
         uint32_t end = clampu(t0 + (float)total * spb - 1, d->n);
         dec_push(r, s, end, (uint8_t)v, flags);

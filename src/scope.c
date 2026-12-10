@@ -5,7 +5,6 @@
 #include "board.h"
 #include "cal.h"
 #include "fpga.h"
-#include "hot.h"
 #include "ilv.h"
 #include "log.h"
 #include "scope_priv.h"
@@ -506,7 +505,7 @@ void scope_init(void) {
 
 // Stock's loop, every pass (08045528, emu-idle.log): period comparator D6/D7 (CH1), D8/D9 (CH2) from max/min,
 // F2/F3 from E8/F1. Bypasses the trace, as the readout does. Without them a sine's noise counted as periods.
-static HOT void meas_levels(int16_t max, int16_t min, int k) {
+static void meas_levels(int16_t max, int16_t min, int k) {
     int16_t up, lo;
     cal_period_levels(max, min, &up, &lo);
     fpga_write((uint8_t)(0xD6 + 2 * k), (uint16_t)up);
@@ -516,7 +515,7 @@ static HOT void meas_levels(int16_t max, int16_t min, int k) {
 
 // Stock's 08021584: Auto shows TRIG or AUTo; Normal TRIG or READy, trace layer on at the first trigger;
 // Single READy until the FPGA stops (0x3E = 1, likely), then STOP with the captured trace shown.
-HOT void scope_poll(void) {
+void scope_poll(void) {
     scope_relay_poll();
     if (roll_restart && (int32_t)(board_millis() - roll_restart_at) >= 0) {
         roll_restart = false;

@@ -104,7 +104,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 
 | Aspect | OpenOSC | Ours | Hardware? | Recommendation | Effort | Prio |
 |---|---|---|---|---|---|---|
-| Status bar | Left pill with run state in colour (TRIG'D green, AUTO amber, STOP/HOLD/SINGLE red); trigger summary (edge icon, channel number, level); fps or sample rate (optional); record-memory bar with trigger position; USB; battery. 20 px | One state pill (`AUTO`/`TRIG` green, `WAIT` orange, `STOP` red), the CH1 and CH2 readouts, `BLE`, `USB`, `GEN`, battery; the timebase and trigger are the soft keys' values (2026-12-04). 20 px | Yes, all MCU | Keep ours; it already follows closely. Optionally fold the trigger state into the pill (TRIG'D/AUTO/WAIT/STOP) to free about 40 px | S | P4 |
+| Status bar | Left pill with run state in colour (TRIG'D green, AUTO amber, STOP/HOLD/SINGLE red); trigger summary (edge icon, channel number, level); fps or sample rate (optional); record-memory bar with trigger position; USB; battery. 20 px | One state pill (`AUTO`/`TRIG` green, `WAIT` orange, `STOP` red), trigger summary, sample rate, record map (window and trigger, no size caption: always 8000), `B`, `U`, `G` (room kept for all three), battery percent and icon (2026-12-06). 20 px | Yes, all MCU | Keep ours; it already follows closely. Optionally fold the trigger state into the pill (TRIG'D/AUTO/WAIT/STOP) to free about 40 px | S | P4 |
 | Record bar | Shows how much of the memory budget this capture uses and where the trigger sits | None; record is a fixed 8K | Fixed record, so little to show | Skip | - | P4 |
 | Plot area | Own renderer, full control of grid (full/major/axes/none, brightness), square grid | FPGA grid and trace, MCU overlays only | No | Keep ours (hardware) | - | - |
 | Channel readouts | Per channel, two measurements in a channel-coloured strip under the status bar (frequency and Vpp by default; REL cycles pages to 3-4) | Dotted strip along the grid's bottom (up to 8 items in even columns; Source Both a strip per channel), the trace showing through; V/div, coupling, probe per channel in the top bar (2026-12-04) | Yes: FPGA registers for each channel, refreshed at 2 Hz (reading both channels doubles the reads, **guess**: cheap) | Adapt: put two readouts per channel in our footer row (x 0-159 CH1, 160-319 CH2, 7x13 font fits about 22 chars per channel), channel-coloured; drop the overlay box; show V/div on the F1 card instead. Measure key keeps choosing the items | M | P1 |
@@ -112,7 +112,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Cursors readout | Small strip at the plot's bottom left: `dT 500ns 1/dT 2MHz`; markers labelled A, B (a, b for level) | Strip above the measurements with dT, 1/dT, V1, V2, dV; markers tagged T1, T2, V1, V2 (2026-12-04) | Yes | Keep ours (more information); adopt A/B labels only if wanted | S | P4 |
 | Fonts | IBM Plex Sans (proportional, antialiased) 11-24 px, mono and 7-segment faces for digits | X11 misc-fixed 6x10, 7x13 bold, own 36x64 seven-segment | 4 bpp: no antialiasing | Superseded 2026-12-05: Plex at 1 bit looks almost the same at 12 px ([ui-look.md](ui-look.md)) | - | - |
 | Frame rate counter | Optional "Top bar counter" (Off, FPS, Sample rate) | Sample rate shown always | Yes | Keep ours | - | - |
-| Battery in status bar | Icon with 5 bars, optional volts or percent, red when low, `+` when charging | Icon, green, yellow under 40 %, red under 3.80 V; percent on the meter | Charging detection unknown (VBUS sense not checked, **guess**) | Adopt the Icon/Volts/Percent choice (item 10); charging mark only if VBUS can be read | S | P3 |
+| Battery in status bar | Icon with 5 bars, optional volts or percent, red when low, `+` when charging | Icon, green, yellow under 40 %, red under 3.80 V; percent on the scope and meter | Charging detection unknown (VBUS sense not checked, **guess**) | Adopt the Icon/Volts/Percent choice (item 10); charging mark only if VBUS can be read | S | P3 |
 
 #### 2. Scope keys and menus
 
@@ -156,14 +156,14 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Pretrigger / centre trigger | Left/Right on card, Center trigger action | Horizontal position muted ("known only at 1 ms/div") | Depends on `horizontal-position.md` work | Adopt when the position model is done | M | P2 |
 | Source, edge, coupling | In the trigger panel | Menu rows Source, Edge, Coupling (DC/AC) | Yes | Same; keep | - | - |
 | Noise reject | Row, on by default | Removed (stock has none) | No | Skip | - | - |
-| Trigger marker | Arrow at the right edge, mark on top edge | Same (T at right, orange triangle top) | Yes | Same | - | - |
+| Trigger marker | Arrow at the right edge, mark on top edge | Same (T at right, triangle top, both in the trigger source's colour) | Yes | Same | - | - |
 
 #### 5. Decode UI
 
 | Aspect | OpenOSC | Ours | Hardware? | Recommendation | Effort | Prio |
 |---|---|---|---|---|---|---|
 | Entry | Analyze > Decoder (Protocol, View, Update, line-specific rows) | System > Decode (Protocol, Source, Baud) | Yes | Move under the new Analyze (F4) with item 6 | S | P2 |
-| Protocols | UART, RS-232, RS-485, I2C, SPI, LIN, CAN, CAN FD, DMX512 | UART, I2C, SPI | 8K record: UART/I2C/SPI fit; CAN, LIN, RS-232 (UART with inverted idle) are portable; RS-485 needs CH1 - CH2 (both reads, RAM tight); DMX512 packets too long for 8K at its rate (**guess**) | Add RS-232 (idle polarity row exists in SCPI), LIN and CAN later | S, M | P3 |
+| Protocols | UART, RS-232, RS-485, I2C, SPI, LIN, CAN, CAN FD, DMX512 | UART, I2C, SPI, RS-232, RS-485, LIN, CAN, CAN FD, Modbus RTU, 1-Wire, MDIO, IR, WS2812 | 8K record: UART/I2C/SPI fit (RS-232, UART inverted, RS-485 on CH1 - CH2, LIN, CAN, CAN FD, Modbus RTU, 1-Wire, MDIO, IR and WS2812 done 2026-12-10); DMX512 packets too long for 8K at its rate (**guess**) | Add RS-232 (idle polarity row exists in SCPI), LIN and CAN later | S, M | P3 |
 | UART format | Data bits 5-9, parity none/even/odd/mark/space, stop 1/1.5/2, bit order, idle level, autobaud button | Baud (Auto or fixed) in menu; format and polarity only over SCPI | Yes | Add the rows to the menu | S | P2 |
 | Views | Wave + annotations, Split (wave over table), Decoder only (table with `t,us ID DATA ST`, cov %, event count, age) | Strip of boxes above the soft keys; running: frames listed in order from the left (not aligned to the trace) | Table and detail are MCU text over the opaque plot area; Split likely feasible by moving the channel position to the top half (**guess**) | Adopt a table view first (no alignment needed, works running), then Split | M | P2 |
 | Cards while decoding | F1 Proto, F2 View, F3 Jump (to event on the held record), F4 Scope | The usual scope cards | Yes | Adopt for the decoder screen only | S | P2 |
@@ -241,7 +241,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 
 | Aspect | OpenOSC | Ours | Hardware? | Recommendation | Effort | Prio |
 |---|---|---|---|---|---|---|
-| Indicator | Bar icon (5 levels), red when low, `+` when charging, optional V or % | Green icon, yellow under 40 %, red under 3.80 V; percent on the meter | Charging detection unverified | Add the V/% choice and trim (item 10) | S | P3 |
+| Indicator | Bar icon (5 levels), red when low, `+` when charging, optional V or % | Green icon, yellow under 40 %, red under 3.80 V; percent on the scope and meter | Charging detection unverified | Add the V/% choice and trim (item 10) | S | P3 |
 | Low battery | Notice "power off in 20 s", then off | Toast at 3.80 V, box and clean off below 3.68 V for 10 s | Yes | Keep; thresholds stay **unverified** (our AGENTS note) | - | - |
 | Backlight idle | Timeout and idle level | Dim after, fixed duty | Yes | Add idle level (item 10) | S | P3 |
 
@@ -447,6 +447,7 @@ and its effort. A row's `Ours` text names our command and its differences.
 | A23 | `MMEM:UPL:DATA`, `MMEM:UPL:END?` | 2 | Firmware upload in 512-byte blocks, checked at the end | equiv: `:LOADer:PUT`, `PUT?`, `END?` ([loader-and-updates.md](loader-and-updates.md)) | yes | - | - |
 | A24 | `MMEM:CAT?`, `MMEM:DATA?` | 2 | List and read finished files in SCREENSHOTS, LOGS, CAPTURES, DECODE, FRA | screenshots only (our `:SAVe:SHOT:LIST?`/`DATA?` retired) | screenshots only | done (2026-12-03) | S |
 | A25 | `MMEM:DEL` | 1 | Deletes one file | equiv in part: `:SAVe:SHOT:CLEar` clears all slots | yes (slot erase) | add per-file | S |
+| A26 | `SYST:WIRE:BUZZ`, `?`, `:STOP` | 3 | A melody (up to 16 Hz,ms pairs) on the Wireless Module's buzzer; `available,playing` | same names: `0,0`, a checked melody refused `-221` (2026-12-07) | no: the beeper has one pitch | - | - |
 
 #### B. Scope control, trigger and timebase
 
@@ -554,7 +555,7 @@ state machine you set up, then read the last result.
 
 | ID | OpenOSC | n | What it does | Ours | Hardware | Rec | Eff |
 |---|---|---|---|---|---|---|---|
-| G1 | `DEC:PROT` | 1 | UART, I2C, SPI, LIN, CAN, CANFD, RS232, RS485, DMX512 or OFF | same for OFF, UART, I2C, SPI (`:DECode:PROTocol`); six more protocols missing (G17-G19) | 8K record | - | - |
+| G1 | `DEC:PROT` | 1 | UART, I2C, SPI, LIN, CAN, CANFD, RS232, RS485, DMX512 or OFF | same for OFF, UART, I2C, SPI, RS232, RS485, LIN, CAN, CANFD, MODBUS, ONEWIRE, MDIO, IR, WS2812 (`:DECode:PROTocol`; those ten from 2026-12-10); DMX512 missing, and MAVLINK, SBUS, CRSF, DSHOT (OpenOSC 0.23.20, G20) | 8K record | - | - |
 | G2 | `DEC:STAT` | 1 | Decoder on or off, keeping its protocol | missing; `PROTocol OFF` ends it | yes | alias | S |
 | G3 | `DEC:RES?` | 1 | Status, event counts, lost, clipped, samples, rate, hash | equiv: `:DECode:STATus?` (other fields) | yes | add | S-M |
 | G4 | `DEC:DATA?` | 1 | The events as a CSV definite block | equiv: `:DECode:LIST?` (semicolon text) | yes | add | S-M |
@@ -569,10 +570,11 @@ state machine you set up, then read the last result.
 | G13 | `DEC:SPI:BITO` | 1 | Bit order | equiv: `:DECode:SPI:ORDer` | yes | alias | S |
 | G14 | `DEC:SPI:BITS`, `WORD`, `PAUS`, `POIN` | 4 | Word size 4-16, word start by pause or by point, pause time, first point | missing | yes | add | M |
 | G15 | `DEC:THR:CHAN1`, `CHAN2`, `DEC:HYST:MODE`, `DEC:HYST` | 4 | Thresholds and hysteresis per channel (auto or manual) | missing; levels are detected (`:DECode:STATus?` shows them) | yes | add | S-M |
-| G16 | `DEC:RS232:THR` | 1 | RS-232 threshold | missing | yes | add (with RS-232 as inverted UART) | S |
-| G17 | `DEC:RS485:SOUR`, `POL`, `THR` | 3 | RS-485 and DMX512 source (difference or one channel), polarity, threshold | missing | two-channel record, then a difference | add | M |
-| G18 | `DEC:LIN:BAUD`, `CHEC`, `SOUR`, `LENG` | 4 | LIN baud, checksum, channel, data length per ID | missing | yes | add | M |
-| G19 | `DEC:CAN:SOUR`, `BITR`, `SAMP`, `FD:BITR`, `FD:SAMP`, `THR` | 6 | CAN and CAN FD rates, sample points, source, threshold | missing | yes, frames limited by the 8K record | add | M-L |
+| G16 | `DEC:RS232:THR` | 1 | RS-232 threshold | missing; RS-232 itself decodes (inverted UART, 2026-12-10) at the threshold found from the signal | yes | add with G15's manual thresholds | S |
+| G17 | `DEC:RS485:SOUR`, `POL`, `THR` | 3 | RS-485 and DMX512 source (difference or one channel), polarity, threshold | same for `SOUR` and `POL` (2026-12-10, RS-485; an 8 KB second record buffer); `THR` missing with G15's manual thresholds | two-channel record, then a difference | add `THR` | S |
+| G18 | `DEC:LIN:BAUD`, `CHEC`, `SOUR`, `LENG` | 4 | LIN baud, checksum, channel, data length per ID | same (2026-12-10); `BAUD` and `SOUR` are UART's settings, `BAUD AUTO` too, and an ID of unknown length (0) ends in its checksum when the response is 2-9 bytes | yes | - | - |
+| G19 | `DEC:CAN:SOUR`, `BITR`, `SAMP`, `FD:BITR`, `FD:SAMP`, `THR` | 6 | CAN and CAN FD rates, sample points, source, threshold | same for `SOUR`, `BITR`, `SAMP`, `FD:BITR`, `FD:SAMP` (2026-12-10; `BITR AUTO` ours); `THR` missing | yes, frames limited by the 8K record | add `THR` with G15 | S |
+| G20 | `DEC:PROT MAVLINK\|SBUS\|CRSF\|DSHOT`, `DEC:SBUS:POL NORM\|INV`, `DEC:DSHOT:MODE NORM\|BID` | 6 | Drone-link decoders: MAVLink v1/v2 (UART baud and polarity, 8N1), SBUS (100 kbaud 8E2, idle low unless `POL NORM`), CRSF (420 kbaud 8N1), DShot (bit rate detected; `BID` also reads the ESC's replies); events carry 16-bit values or payloads, which our one-byte `dec_item` does not | missing (`-224`; the two nodes are undefined headers) | yes, at 4+ samples a bit, frames limited by the 8K record | owner's call (new protocols and menu rows; `dec_item` widening) | L |
 
 ### Commands of ours that OpenOSC lacks
 

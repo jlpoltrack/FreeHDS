@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 
+#include "beep.h"
 #include "board.h"
 #include "fpga.h"
 #include "hw.h"
@@ -326,20 +327,57 @@ static void range0_rule(uint32_t now) {
 // Frames taken while switching or within SETTLE_MS after any change skip the reading and statistics:
 // they showed half-switched values (owner, 2026-11-29: 0.000 Ω in min/max after switching to ohms).
 static struct meter_rangewatch rangewatch;  // reset wherever the session is
-static bool beeping;
-static uint32_t beep_at;
-
-static void beep(uint32_t now) {
-    fpga_write(FPGA_BUZZER, 1);
-    beeping = true;
-    beep_at = now;
-}
+static const uint16_t autohold_beep[] = {BEEP_MS};
 
 // A frame into the session: held on a steady reading in auto hold (with a beep), else shown as it is
 static void feed(const struct meter_decoded *d, uint32_t now) {
     if (!session.autohold) meterfmt_session_feed(&session, d);
-    else if (meterfmt_session_feed_auto(&session, d, now)) beep(now);
+    else if (meterfmt_session_feed_auto(&session, d, now)) beep_play(autohold_beep, 1, now);
 }
+
+// Diode beep (meterfmt.h; OpenOSC 5fb025e's patterns at our beeper's one pitch): a short holds the tone, refreshed by
+// each frame and ending DIODE_HOLD_MS after the last, so it never stays on; a junction one beep, a Schottky two
+#define DIODE_HOLD_MS 1200U
+static const uint16_t diode_hold[] = {DIODE_HOLD_MS};
+static const uint16_t diode_junction[] = {120};
+static const uint16_t diode_schottky[] = {90, 90, 90};
+static bool diode_on;  // Settings > Meter > Diode beep
+static bool diode_holding;
+static struct meter_diode diode = {MD_NONE, 0, true};
+
+static void diode_cancel(void) {
+    meterfmt_diode_reset(&diode);
+    if (diode_holding) beep_stop();
+    diode_holding = false;
+}
+
+// A fresh frame the session took. Nothing sounds in hold, relative or auto hold (which beeps itself)
+static void diode_frame(const struct meter_decoded *d, uint32_t now) {
+    if (!diode_on) return;
+    bool applicable = !session.hold && !session.rel && !session.autohold;
+    enum meter_diode_tone tone = meterfmt_diode_update(&diode, d, applicable);
+    if (meterfmt_diode_shorting(&diode)) {
+        beep_play(diode_hold, 1, now);
+        diode_holding = true;
+        meterfmt_diode_played(&diode);
+        return;
+    }
+    if (diode_holding) {  // the short ended: silence before anything else
+        beep_stop();
+        diode_holding = false;
+        return;
+    }
+    if (tone == MD_TONE_JUNCTION) beep_play(diode_junction, 1, now);
+    else if (tone == MD_TONE_SCHOTTKY) beep_play(diode_schottky, 3, now);
+    else return;
+    meterfmt_diode_played(&diode);
+}
+
+void meter_set_diode_beep(bool on) {
+    if (!on) diode_cancel();
+    diode_on = on;
+}
+bool meter_diode_beep(void) { return diode_on; }
 
 static void update_session(uint32_t now) {
     uint32_t seq;
@@ -348,23 +386,23 @@ static void update_session(uint32_t now) {
     snapshot(raw, &seq);
     if (!seq || seq == session_seq) return;
     session_seq = seq;
-    if (state != ST_IDLE || (int32_t)(now - holdoff_until) < 0) return;
+    if (state != ST_IDLE || (int32_t)(now - holdoff_until) < 0) {
+        diode_cancel();  // a switch: the next function starts armed
+        return;
+    }
     meterfmt_decode(raw, &d);
     if (meterfmt_rangewatch(&rangewatch, &d)) {  // U15 changed range itself: its first frame can be false
         log_printf("meter: range now %u (%s), frame left out", d.range, d.range_label);
         return;
     }
     feed(&d, now);
+    diode_frame(&d, now);
     fed = d;
     fed_seq = seq;
 }
 
 void meter_poll(void) {
     uint32_t now = board_millis();
-    if (beeping && now - beep_at >= BEEP_MS) {
-        fpga_write(FPGA_BUZZER, 0);
-        beeping = false;
-    }
     if (suspended) {
         if ((aa & 1U) && now - suspended_at >= KEEPALIVE_MS) {
             write_aa(aa & ~1U);
@@ -453,6 +491,7 @@ void meter_suspend(void) {
         begin_switch();  // applies the volts lines at once
     }
     request = REQ_NONE;
+    diode_cancel();
     NVIC_DisableIRQ(USART1_IRQn);
     suspended = true;
     suspended_at = board_millis();

@@ -104,7 +104,7 @@ static int to_zero(int at, int d) {
 static void say_div(char *t, size_t n, const char *label, int32_t hundredths, const char *tail) {
     char buf[16];
     ui_fmt_fixed(buf, hundredths, 2);
-    char head[16];
+    char head[24];
     cat(head, sizeof head, label, " ", 0);
     char mid[24];
     cat(mid, sizeof mid, buf, "div", tail);  // as the menus' 2.00div
@@ -112,7 +112,8 @@ static void say_div(char *t, size_t n, const char *label, int32_t hundredths, co
 }
 
 // Left moves the trigger point left of the centre (more of the record after it), Right right
-static void hpos_key(int key, unsigned rep, const char *label, char *t, size_t n) {
+static void hpos_key(int key, unsigned rep, char *t, size_t n) {
+    const char *label = "Trig point";  // the same name in F2's and F3's modes
     if (scope_hoff_rolling()) {
         cat(t, n, "Roll: position fixed", 0, 0);
         return;
@@ -199,7 +200,7 @@ static void scale_key(int key, char *t, size_t n) {
 static void cursor_key(int key, unsigned rep, char *t, size_t n) {
     bool h = key == KEY_LEFT || key == KEY_RIGHT, time = cur.line < 3;
     if (h != time) {
-        cat(t, n, sk_cursor_name(), time ? ": Left/Right" : ": Up/Down", 0);
+        cat(t, n, sk_cursor_name(), time ? ": L/R" : ": Up/Dn", 0);
         return;
     }
     int which = cur.line % 3, d = (int)sk_step(rep);
@@ -221,8 +222,8 @@ static void announce(char *t, size_t n) {
     char ch[5] = {'C', 'H', (char)('0' + sel), ' ', 0};
     if (focus == SK_SCALE) cat(t, n, ch, "scale: Up/Dn V, L/R time", 0);
     else if (focus == SK_POS) cat(t, n, ch, "pos: Up/Dn V, L/R trig pt", 0);
-    else if (focus == SK_TRIG) cat(t, n, "Trigger: Up/Dn level, L/R pt", 0, 0);
-    else cat(t, n, "Cursor ", sk_cursor_name(), cur.line < 3 ? ": Left/Right" : ": Up/Down");
+    else if (focus == SK_TRIG) cat(t, n, "Trig: Up/Dn level, L/R trig pt", 0, 0);
+    else cat(t, n, "Cursor ", sk_cursor_name(), cur.line < 3 ? ": L/R" : ": Up/Dn");
 }
 
 // F1-F3: the first tap selects the mode; the next one cycles the channel (Scale, Position) or the sweep (Trigger)
@@ -286,11 +287,11 @@ bool sk_key(int key, unsigned rep, uint32_t now, char *t, size_t n) {
         break;
     case SK_POS:
         if (vert) vpos_key(key, rep, t, n);
-        else hpos_key(key, rep, "H pos", t, n);
+        else hpos_key(key, rep, t, n);
         break;
     case SK_TRIG:
         if (vert) level_key(key, rep, t, n);
-        else hpos_key(key, rep, "Trig pt", t, n);
+        else hpos_key(key, rep, t, n);
         break;
     default: cursor_key(key, rep, t, n); break;
     }
@@ -333,7 +334,7 @@ static bool level_midpoint(void) {
 
 void sk_level_50(char *t, size_t n) {
     scope_set_hoff(0);
-    cat(t, n, level_midpoint() ? "Level 50%, trigger centred" : "No signal: trigger centred", 0, 0);
+    cat(t, n, level_midpoint() ? "Level 50%, trig point centered" : "No signal: trig point centered", 0, 0);
 }
 
 void sk_home_view(char *t, size_t n) {
@@ -344,7 +345,7 @@ void sk_home_view(char *t, size_t n) {
         scope_set_pos(1, 0);
         scope_set_pos(2, 0);
     }
-    cat(t, n, si.running ? "Home view" : "Home view: H pos only", 0, 0);
+    cat(t, n, si.running ? "View centered" : "Trig point centered", 0, 0);  // stopped, positions can't move
 }
 
 bool sk_hold(int key, uint32_t now, char *t, size_t n) {

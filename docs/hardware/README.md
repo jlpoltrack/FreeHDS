@@ -57,14 +57,30 @@ does: no MCU timer or GPIO makes it in stock, so *likely* an FPGA pin; firmware 
 
 ## Connecting to the MCU (SWD)
 
-The GD32F303 answers on **SWD only**; JTAG on the same header reads all zeroes. From the 8-pad header to the
-owner's J-Link EDU (V11) 20-pin connector:
+The GD32F303 answers on **SWD only**; JTAG on the same header reads all zeroes. Three wires: SWDIO, SWCLK, GND.
+
+![SWD wiring on the 8-pad header](photos/swd-wiring.jpg)
+
+[`photos/swd-wiring.jpg`](photos/swd-wiring.jpg), drawn on the teardown photo by `tools/swd_wiring_image.py` (the web
+panel's first install shows the same picture). The board prints TMS as `JMS`.
+
+| Header pad (top to bottom) | Raspberry Pi Debug Probe (D port) | RP2040-Zero debugprobe | J-Link 20-pin | Needed |
+|---|---|---|---|---|
+| 3V3 (square) | | | 1 (VTref) | do not connect (the probe has its own supply; J-Link: VTref, fixed 3.3 V mod) |
+| TRST, TDI | | | 3, 5 | do not connect (JTAG only) |
+| JMS (TMS) | SD (yellow) | GP12 | 7 (SWDIO) | yes |
+| CLK | SC (orange) | GP11 | 9 (SWCLK) | yes |
+| TDO | | | 13 | do not connect (JTAG only) |
+| NRST | | | 15 | **do not connect**: low switches the scope off |
+| unlabeled (bottom) | GND (black) | a GND pin (not GP10/GP14: see below) | 4–20 even | yes; GND (continuity checked by the owner, 2026-12-07) |
+
+The J-Link table of the teardown, for reference:
 
 | Header pad | J-Link pin | Needed |
 |---|---|---|
 | TMS | 7 (SWDIO) | yes |
 | CLK | 9 (SWCLK) | yes |
-| unlabelled (bottom) | 4–20 even (GND) | yes; *probably* GND (SWD worked with it wired; continuity not checked) |
+| unlabelled (bottom) | 4–20 even (GND) | yes; GND (continuity checked 2026-12-07) |
 | NRST | 15 (RESET) | optional: reset, or connect under reset if the firmware ever blocks SWD |
 | 3V3 | 1 (VTref) | optional: this J-Link is modified to a fixed 3.3 V VTref |
 | TRST, TDI, TDO | 3, 5, 13 | no (JTAG only) |
@@ -73,7 +89,9 @@ Diagram of the full wiring: <https://claude.ai/artifact/PuBsoz5ym6ds6SSbxFFy7G> 
 
 - The scope must be switched on. The VTarget reading comes from the J-Link's own 3.3 V, so it proves nothing.
 - **Use 500 kHz for long reads.** At 2 MHz the flash dump failed at `0x08000080`; 1 MHz was fine for single
-  reads; 500 kHz dumped all 512 KB in 15 s (34 KiB/s).
+  reads; 500 kHz dumped all 512 KB in 15 s (34 KiB/s). With the RP2040-Zero on a real GND pin (2026-12-07), the
+  panel's backup (512 KB read twice, from Node) passed twice each at 1, 2, 4 and 8 MHz, matching OpenOCD's dump:
+  18.5 s, 11.0 s, 7.3 s, 7.1 s. With its ground on GP10 (an I/O pin driven low), every long read broke, at any clock.
 - Memory reads go through the debug port without halting the CPU: the scope keeps running.
 - **Holding NRST low switches the scope off** (2026-11-29, connect-under-reset through the debugprobe). *Likely*
   the MCU holds its own power on through a GPIO latch, released in reset. Afterwards NRST reads 0 and SWD gets no
@@ -97,7 +115,7 @@ Debug probes that work on this header (both SWD, 500 kHz):
 | Probe | OpenOCD interface | Reset |
 |---|---|---|
 | J-Link EDU V11 (fixed 3.3 V VTref mod) | `-f interface/jlink.cfg` | pin 15 |
-| RP2040-Zero, owner's debugprobe build `27b4d0e` (`waveshare_rp2040_zero`) | `-f interface/cmsis-dap.cfg` | GP13; SWCLK GP11, SWDIO GP12, GND GP10/GP14 |
+| RP2040-Zero, owner's debugprobe build `27b4d0e` (`waveshare_rp2040_zero`) | `-f interface/cmsis-dap.cfg` | GP13; SWCLK GP11, SWDIO GP12, GND a real GND pin: GP10/GP14 driven low garbled long reads (2026-12-07) |
 
 OpenOCD 0.12.0 (Homebrew `open-ocd`), run from the repo root:
 

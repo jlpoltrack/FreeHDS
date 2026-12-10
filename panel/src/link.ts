@@ -10,6 +10,10 @@ const dec = new TextDecoder();
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const IN_FLIGHT = 4; // the firmware parser's queue (scpi/parser.cpp)
+// Wireless: this many failed resyncs in a row (≥ ~17 s without an answer; module stalls last ≤ 6 s) close the
+// link, so the panel reconnects (onClose). A half-open WebSocket otherwise stays "connected" until TCP gives up.
+// USB never: a busy meter (Auto, CONF) is silent too, and an unplugged cable closes the port by itself.
+const DEAD_SYNCS = 4;
 
 // OpenOSC's ZOYI (0483:572A) and FreeHDS's HDS25S (pid.codes 1209:0002, Hardware-FreeHDS src/usb.h).
 export const USB_IDS = [{ usbVendorId: 0x0483, usbProductId: 0x572a }, { usbVendorId: 0x1209, usbProductId: 0x0002 }];
@@ -18,8 +22,8 @@ export const USB_IDS = [{ usbVendorId: 0x0483, usbProductId: 0x572a }, { usbVend
 export const OPEN_FW = /^(OpenOSC|FreeHDS|OpenHDS|OpenScopemeter),/;
 export const isOpenHds = (idn: string) => /^(FreeHDS|OpenHDS|OpenScopemeter),/.test(idn);
 
-// The panel never touches firmware (owner rule): nothing reaches MMEMory:UPLoad (image upload) or
-// SYSTem:RECovery (restart into Recovery, install). Headers resolve as the firmware parser builds them
+// The panel's link never touches firmware (owner rule): nothing reaches MMEMory:UPLoad (image upload) or
+// SYSTem:RECovery (restart into Recovery, install). FreeHDS's updater (fw/) has its own WebUSB connection. Headers resolve as the firmware parser builds them
 // (scpi/parser.cpp decode): after `;`, a header without a leading ':' continues the previous one's path.
 // FreeHDS: SYSTem:LOADer hands the scope to its update loader (Hardware-FreeHDS docs/loader-and-updates.md).
 const BLOCKED = [['MMEMory', 'UPLoad'], ['SYSTem', 'RECovery'], ['SYSTem', 'LOADer']];
@@ -74,6 +78,8 @@ export class Link {
   private tail = 0;
   private waiter: (() => void) | null = null;
   private chain: Promise<unknown> = Promise.resolve();
+  private mark = 0; // sync's last *ESE mark
+  private failedSyncs = 0; // in a row: while > 0 the stream may still hold late replies, so a batch resyncs first
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
   private transport: Transport | null = null;
@@ -100,6 +106,7 @@ export class Link {
     this.kind = t.kind;
     this.writer = t.writable.getWriter();
     this.head = this.tail = 0;
+    this.failedSyncs = 0;
     this.closed = false;
     this.opens++;
     this.pumpDone = this.pump(t.readable);
@@ -146,20 +153,29 @@ export class Link {
   take(): Reply | null {
     const b = this.buf, h = this.head, n = this.tail - h;
     if (n <= 0) return null;
-    if (b[h] === 0x23) {
-      if (n < 2) return null;
-      const d = b[h + 1] - 48;
-      if (n < 2 + d) return null;
-      const len = +dec.decode(b.subarray(h + 2, h + 2 + d)), end = h + 2 + d + len;
-      if (this.tail < end + 1) return null;
-      this.head = end + 1;
-      return { bin: b.slice(h + 2 + d, end) };
-    }
+    const block = b[h] === 0x23 ? this.block(h, n) : undefined;
+    if (block !== undefined) return block;
     const i = b.subarray(h, this.tail).indexOf(0x0a);
     if (i < 0) return null;
     this.head = h + i + 1;
     const text = dec.decode(b.subarray(h, h + i)).replace(/\r$/, '');
     return this.b64 && text.startsWith('B64 ') ? unB64(text.slice(4)) : { text };
+  }
+
+  // The `#<1-9><length digits><bytes>` block at `h`: null while it is still arriving, undefined when no valid
+  // header starts there (then it is text). After a resync cleared the buffer mid-transfer, sample bytes can begin
+  // with '#': a NaN length once left every later take() answering '' and sync spinning without yielding.
+  private block(h: number, n: number): Reply | null | undefined {
+    const b = this.buf, d = b[h + 1] - 48;
+    if (n < 2) return null;
+    if (!(d >= 1 && d <= 9)) return undefined;
+    if (n < 2 + d) return null;
+    const digits = dec.decode(b.subarray(h + 2, h + 2 + d));
+    if (!/^\d+$/.test(digits)) return undefined;
+    const end = h + 2 + d + +digits;
+    if (this.tail < end + 1) return null;
+    this.head = end + 1;
+    return { bin: b.slice(h + 2 + d, end) };
   }
 
   // `timeout` counts from the last byte received, not from the call: a large reply over a slow link (a
@@ -191,9 +207,11 @@ export class Link {
   // Holds the FIFO chain for the whole of `fn`, so a multi-batch exchange (preamble, then data)
   // can't be interleaved by another caller. Inside `fn` use the `run` it is given: calling
   // link.run/q/texts there would wait for `fn` itself and deadlock.
+  // A job runs only on the connection it was queued for: a reconnect meanwhile refuses it.
   tx<T>(fn: (run: Run) => Promise<T>): Promise<T> {
+    const opens = this.opens;
     const job = this.chain.then(() => {
-      if (this.closed) throw new Error('not connected');
+      if (this.closed || this.opens !== opens) throw new Error('not connected');
       return fn((lines, timeout, each) => this.batch(lines, timeout, each));
     });
     this.chain = job.catch(() => {});
@@ -216,6 +234,16 @@ export class Link {
       const queries = lines.filter((l) => l.includes('?'));
       return queries.map((q) => (this.unanswered.has(q) ? { text: 'NAN' } : sent.shift()!));
     }
+    if (this.failedSyncs) await this.resync();
+    try {
+      return await this.exchange(lines, timeout, each);
+    } catch (e) {
+      if (!this.closed) { console.warn('[openosc] no reply in time, resync:', lines.join('; ')); await this.resync().catch(() => {}); }
+      throw e;
+    }
+  }
+
+  private async exchange(lines: string[], timeout: number, each?: (r: Reply) => void): Promise<Reply[]> {
     const out: Reply[] = [], queries: number[] = [];
     let answered = -1, chunk: string[] = [];
     const answer = async () => {
@@ -225,42 +253,63 @@ export class Link {
       answered = at;
       each?.(r);
     };
-    try {
-      for (let i = 0; i < lines.length; i++) {
-        if (i - answered > IN_FLIGHT && queries.length) {
-          await this.send(chunk);
-          chunk = [];
-          while (i - answered > IN_FLIGHT && queries.length) await answer();
-        }
-        chunk.push(lines[i]);
-        if (lines[i].includes('?')) queries.push(i);
+    for (let i = 0; i < lines.length; i++) {
+      if (i - answered > IN_FLIGHT && queries.length) {
+        await this.send(chunk);
+        chunk = [];
+        while (i - answered > IN_FLIGHT && queries.length) await answer();
       }
-      await this.send(chunk);
-      while (queries.length) await answer();
-    } catch (e) {
-      if (!this.closed) await this.sync(3);
-      throw e;
+      chunk.push(lines[i]);
+      if (lines[i].includes('?')) queries.push(i);
     }
+    await this.send(chunk);
+    while (queries.length) await answer();
     return out;
   }
 
+  // A resync that got no answer leaves the stalled batch's replies (and its own *IDN? answers) to land later,
+  // each one answering a later query for good (the count still matches, so nothing times out): the next batch
+  // resyncs first, and sends nothing until one succeeds. Throws 'timeout' while the meter stays silent.
+  private async resync() {
+    if (await this.sync(3)) { this.failedSyncs = 0; return; }
+    if (++this.failedSyncs >= DEAD_SYNCS && this.kind !== 'usb' && !this.closed) {
+      console.warn(`[openosc] no answer through ${DEAD_SYNCS} resyncs: closing the link to reconnect`);
+      void this.close();
+    }
+    throw new Error('timeout');
+  }
+
   // A reply that arrives after its query timed out would answer the next query, and every later
-  // one, shifted by one. So: ask *IDN? and skip whatever comes first until the OpenOSC answer.
+  // one, shifted by one. So: ask *IDN? and skip whatever comes first until the OpenOSC (or FreeHDS) answer.
+  // Then a mark of this try's own (*ESE, unused by the panel; OpenOSC 0.20+, FreeHDS has it), sent once an *IDN?
+  // answer is in (not with it: the parser's 4-line queue may still hold the failed batch): over a stalled link an
+  // earlier try's answer lands late, and taken for this one's it would leave one reply over for good.
   // Returns that answer, or null when it never came.
   private async sync(tries: number): Promise<string | null> {
     for (let i = 0; i < tries && !this.closed; i++) {
       try {
-        await this.send(['*IDN?']);
-        for (const end = performance.now() + 1000; ;) {
-          const r = await this.next(Math.max(1, end - performance.now()));
-          if (r.text && OPEN_FW.test(r.text)) return r.text;
-        }
+        return await this.syncTry(String((this.mark = (this.mark % 255) + 1)));
       } catch {
         await sleep(400); // let a late reply land, then drop it and any half-received block
         this.head = this.tail = 0;
       }
     }
     return null;
+  }
+
+  // Throws when 1 s passes with no answer (from the send, then from the mark's send).
+  private async syncTry(mark: string): Promise<string> {
+    await this.send(['*IDN?']);
+    let idn: string | null = null, end = performance.now() + 1000;
+    for (let marked = false; ;) {
+      const r = await this.next(Math.max(1, end - performance.now()));
+      if (idn && r.text === mark) return idn;
+      idn = r.text && OPEN_FW.test(r.text) ? r.text : null;
+      if (!idn || marked) continue;
+      marked = true;
+      end = performance.now() + 1000;
+      await this.send([`*ESE ${mark}`, '*ESE?']);
+    }
   }
 
   // Handshake after open: the first query after enumeration may be lost, and after a page reload

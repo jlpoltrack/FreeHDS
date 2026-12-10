@@ -1,6 +1,6 @@
 import { clsx } from 'clsx';
 import {
-  Activity, AudioWaveform, Camera, ChartSpline, Check, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
+  Activity, AudioWaveform, Cable, Camera, ChartSpline, Check, Cpu, Download, Gauge, Info, Loader2, Lock, LockOpen, LogOut,
   Bluetooth, FolderOpen, Heart, MoreVertical, Palette, RefreshCw, RotateCcw, ShieldAlert, SquareTerminal, TriangleAlert, Usb, Wifi, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -17,6 +17,8 @@ import { Dmm } from './views/Dmm';
 import { Scope } from './views/Scope';
 import { Generator } from './views/Generator';
 import { Bode } from './views/Bode';
+import { FwUpdateDialog, openFwUpdate } from './views/FwUpdate';
+import { openSwdInstall, SwdInstallDialog } from './views/SwdInstall';
 
 const TABS: { id: Mode; label: string; icon: React.ReactNode }[] = [
   { id: 'dmm', label: 'Multimeter', icon: <Gauge size={15} /> },
@@ -32,7 +34,7 @@ export function App() {
   const lease = useDev((s) => s.lease);
   const consoleOpen = useDev((s) => s.console);
 
-  if (link === 'disconnected' || link === 'connecting') return <><ConnectScreen /><FwDialog /><ErrorToast /><UpdateToast /></>;
+  if (link === 'disconnected' || link === 'connecting') return <><ConnectScreen /><FwDialog /><FwUpdateDialog /><SwdInstallDialog /><ErrorToast /><UpdateToast /></>;
 
   return (
     <div className="flex h-dvh flex-col">
@@ -51,6 +53,8 @@ export function App() {
       <StatusBar />
       {shot && <ScreenshotDialog />}
       {lease === 'files' && <FilesDialog />}
+      <FwUpdateDialog />
+      <SwdInstallDialog />
       <ErrorToast />
       <UpdateToast />
     </div>
@@ -124,6 +128,7 @@ function Header() {
               {fwHas(idn?.fw, 'files')
                 ? <MenuItem icon={<FolderOpen size={14} />} label="Files (screenshots, logs…)" disabled={lease !== null} onClick={item(() => void io.openFiles())} />
                 : <MenuItem icon={<FolderOpen size={14} />} label={`Files: needs firmware ${FW.files}`} disabled />}
+              {model === 'HDS25S' && <MenuItem icon={<Cpu size={14} />} label="Update firmware (USB)…" disabled={lease !== null} onClick={item(openFwUpdate)} />}
               <MenuItem icon={<LogOut size={14} />} label="Disconnect" danger onClick={item(() => void io.disconnect())} />
             </div>
           )}
@@ -329,8 +334,24 @@ function ConnectScreen() {
               This browser has neither Web Serial nor Web Bluetooth: use Chrome, Edge or Opera on a desktop for USB and Bluetooth.
             </p>
           )}
+          {links.includes('usb') && !place.bluetooth && (
+            <p className="mt-4 text-xs text-muted">
+              No Bluetooth in this browser (no Web Bluetooth): for the HDS25S's Bluetooth bridge, use Chrome or Edge.
+            </p>
+          )}
           {io.onModule(place) && <SecureLinks />}
+          {place.secure && (
+            <Btn className="mt-3 w-full py-2.5 text-sm" onClick={openFwUpdate} disabled={link === 'connecting'}>
+              <Cpu size={15} /> Update FreeHDS firmware over USB (HDS25S)
+            </Btn>
+          )}
+          {place.secure && (
+            <Btn className="mt-3 w-full py-2.5 text-sm" onClick={openSwdInstall} disabled={link === 'connecting'}>
+              <Cable size={15} /> First install with a debug probe (SWD)
+            </Btn>
+          )}
         </div>
+        <p className="text-center text-xs text-muted">Panel build {__PANEL_BUILD__}</p>
       </div>
     </div>
   );
@@ -400,13 +421,19 @@ function ScreenshotDialog() {
   const [ms, setMs] = useState(0);
   const [size, setSize] = useState('');
   const img = useRef<HTMLImageElement>(null);
+  const open = useRef(true); // closed while DISP:DATA? was out: no blob URL that no cleanup would revoke
   const take = async () => {
     const t = performance.now();
     const blob = await io.screenshot();
+    if (!open.current) return;
     setMs(Math.round(performance.now() - t));
     setUrl(blob ? URL.createObjectURL(blob) : null);
   };
-  useEffect(() => { void take(); }, []);
+  useEffect(() => {
+    open.current = true; // StrictMode mounts twice
+    void take();
+    return () => { open.current = false; };
+  }, []);
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]); // the BMP leaves with the dialog
   const close = () => useDev.getState().set({ shot: false });
   const model = useDev((s) => s.model);

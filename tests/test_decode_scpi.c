@@ -43,6 +43,13 @@ void deep_resume(bool r) {
     was_held = r;
 }
 static uint32_t rate = 500000;
+static struct scope_channel chans[2] = {{.on = true, .range = 6, .rec_range = 6, .probe = 10},
+                                        {.on = true, .range = 6, .rec_range = 6, .probe = 10}};
+void scope_channel(int ch, struct scope_channel *c) { *c = chans[ch - 1]; }
+uint32_t scope_range_mv(int r) {
+    static const uint32_t mv[] = {10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000};
+    return mv[r];
+}
 void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, rate, 8000, false, -147, 3967, 4031, 4033, 0}; }
 bool usb_tx_busy(void) { return tx_busy; }
 
@@ -209,6 +216,230 @@ int main(void) {
     set(":DECode:UART:POLarity INVerted");
     CHECK_STR(dec("UART"), "5A");
     set(":DECode:UART:POLarity NORMal");
+    // RS-232: the same inverted line, whatever the UART polarity says; the UART settings and baud apply
+    CHECK_STR(dec("RS232"), "5A");
+    CHECK_Q(":DECode:PROTocol?", "RS232");
+    CHECK_Q(":DECode:RESult?", "OK,RS232,1,500000,19200,-33,33,0,0,0");
+    set(":DECode:UART:POLarity INVerted");
+    CHECK_STR(dec("RS232"), "5A");
+    set(":DECode:UART:POLarity NORMal");
+    set(":DECode:STATe OFF");
+    set(":DECode:STATe ON");
+    CHECK_Q(":DECode:PROTocol?", "RS232");  // DEC:STAT ON gives RS-232 back
+
+    // RS-485 on CH1 - CH2: B the complement of A, at its own V/div and position
+    CHECK_Q(":DECode:RS485:SOURce?", "DIFF");
+    CHECK_Q(":DECode:RS485:POLarity?", "NORM");
+    uart_record(1, 26.0f, "Hi", 0);
+    for (unsigned i = 0; i < DEEP_LEN; i++) rec[1][i] = (int8_t)-rec[0][i];
+    unsigned holds0 = holds;
+    CHECK_STR(dec("RS485"), "48 69");
+    CHECK(holds == holds0 + 1 && resumes == holds);  // both channels from one record
+    CHECK_Q(":DECode:RESult?", "OK,RS485,2,500000,19200,-33,33,0,0,0");
+    chans[1].rec_range = 7, chans[1].pos = 12;  // CH2 at 2 V/div, 12 counts up: half the counts, shifted
+    for (unsigned i = 0; i < DEEP_LEN; i++) rec[1][i] = (int8_t)(-rec[0][i] / 2 + 12);
+    CHECK_STR(dec("RS485"), "48 69");
+    chans[1].rec_range = 6, chans[1].pos = 0;
+    for (unsigned i = 0; i < DEEP_LEN; i++) rec[1][i] = (int8_t)-rec[0][i];
+    set(":DECode:RS485:POLarity INVerted");  // the pair swapped: A - B idles low
+    memcpy(rec[1], rec[0], DEEP_LEN);
+    for (unsigned i = 0; i < DEEP_LEN; i++) rec[0][i] = (int8_t)-rec[1][i];
+    CHECK_STR(dec("RS485"), "48 69");
+    CHECK_Q(":DECode:RS485:POLarity?", "INV");
+    // A receiver's RO on CH2: one channel, the UART source; the polarity is still RS-485's
+    set(":DECode:RS485:SOURce CHANnel2");
+    CHECK_Q(":DECode:RS485:SOURce?", "CHAN2");
+    CHECK_Q(":DECode:UART:SOURce?", "CHAN2");
+    for (unsigned i = 0; i < DEEP_LEN; i++) rec[1][i] = (int8_t)-rec[1][i];  // CH2 now idles low
+    CHECK_STR(dec("RS485"), "48 69");
+    set(":DECode:RS485:POLarity NORMal");
+    set(":DECode:RS485:SOURce DIFF");
+    CHECK_Q(":DECode:RS485:SOURce?", "DIFF");
+    q(":DECode:RS485:SOURce CHANnel3");
+    CHECK(scpi_error_pop() == -224);
+    set(":DECode:UART:SOURce CHAN1");
+
+    // LIN on CH1 at 19200: ID 0x12 with "Hi", enhanced checksum ~(0x92 + 0x48 + 0x69 - 255) = BB
+    {
+        struct synth y;
+        float bit = 500000.0f / 19200;
+        synth_init(&y, rec[0], DEEP_LEN, -30, 30, bit / 4, 3);
+        synth_hold(&y, 1, 100);
+        synth_hold(&y, 0, 13 * bit);
+        synth_hold(&y, 1, bit);
+        static const uint8_t bytes[] = {0x55, 0x92, 0x48, 0x69, 0xBB};
+        for (unsigned i = 0; i < sizeof bytes; i++) synth_uart(&y, bit, bytes[i], 8, 0, 1);
+        synth_hold(&y, 1, DEEP_LEN);
+    }
+    CHECK(lin_pid(0x12) == 0x92);
+    set(":DECode:LIN:BAUD 19200");
+    CHECK_Q(":DECode:UART:BAUD?", "19200");  // one setting
+    CHECK_STR(dec("LIN"), "ID12 48 69 CKBB");
+    CHECK_Q(":DECode:RESult?", "OK,LIN,4,500000,19200,-33,33,0,0,0");
+    CHECK_Q(":DECode:LIN:CHECksum?", "ENH");
+    set(":DECode:LIN:CHECksum CLASsic");
+    CHECK_STR(dec("LIN"), "ID12 48 69 CKBB?");
+    set(":DECode:LIN:CHEC ENH");
+    CHECK_Q(":DECode:LIN:LENGth? 18", "0");
+    CHECK_Q(":DECode:LIN:LENGth? 60", "8");
+    set(":DECode:LIN:LENGth 18,1");  // one data byte: the second is taken for the checksum, and it's wrong
+    CHECK_Q(":DECode:LIN:LENG? 18", "1");
+    CHECK_STR(dec("LIN"), "ID12 48 CK69? BB!");
+    set(":DECode:LIN:LENGth 18,0");
+    q(":DECode:LIN:LENGth 64,1");
+    CHECK(scpi_error_pop() == -222);
+    q(":DECode:LIN:LENGth 18,9");
+    CHECK(scpi_error_pop() == -222);
+    q(":DECode:LIN:LENGth 18");
+    CHECK(scpi_error_pop() == -109);
+    CHECK_Q(":DECode:LIN:SOURce?", "CHAN1");
+    set(":DECode:UART:BAUD AUTO");
+    CHECK_STR(dec("LIN"), "ID12 48 69 CKBB");  // the rate detected
+
+    // CAN at 50 kbit/s (10 samples a bit): a transceiver's RXD on CH1, then CANH - CANL
+    static const uint8_t hi[] = {0x48, 0x69};
+    {
+        struct synth y;
+        synth_init(&y, rec[0], DEEP_LEN, -30, 30, 2, 3);
+        synth_hold(&y, 1, 100);
+        for (int i = 0; i < 3; i++) synth_can(&y, 10, 0x123, hi, 2, (struct synth_can_opt){0});
+        synth_can(&y, 10, 0x1ABCDEF0, NULL, 0, (struct synth_can_opt){.ext = true, .rtr = true, .no_ack = true});
+        synth_hold(&y, 1, DEEP_LEN);
+    }
+    CHECK_Q(":DECode:CAN:SOURce?", "CHAN1");
+    CHECK_Q(":DECode:CAN:BITRate?", "AUTO");
+    CHECK_Q(":DECode:CAN:SAMPlepoint?", "75.0");
+    {
+        const char *t = dec("CAN");  // the rate detected
+        CHECK(!strncmp(t, "ID123 48 69 CK", 14) && strstr(t, "ID1ABCDEF0R CK") && !strchr(t, '?') && !strchr(t, '!'));
+        CHECK(strchr(t, '-') && !strchr(strchr(t, '-') + 1, '-'));  // only the last frame went unacknowledged
+    }
+    CHECK_Q(":DECode:RESult?", "OK,CAN,14,500000,50000,-33,33,0,0,0");
+    set(":DECode:CAN:BITRate 50000");
+    set(":DECode:CAN:SAMP 60");
+    CHECK_Q(":DECode:CAN:SAMP?", "60.0");
+    CHECK(!strncmp(dec("CAN"), "ID123 48 69 CK", 14));
+    CHECK_Q(":DECode:UART:BAUD?", "AUTO");  // CAN's rate is its own
+    CHECK(decode_baud() == 50000);
+    q(":DECode:CAN:BITRate 4000");
+    CHECK(scpi_error_pop() == -222);
+    q(":DECode:CAN:SAMP 95");
+    CHECK(scpi_error_pop() == -222);
+    set(":DECode:CAN:SAMP 75");
+    for (unsigned i = 0; i < DEEP_LEN; i++) rec[1][i] = (int8_t)(rec[0][i] / 2);  // CANL: half of it, idle 0
+    for (unsigned i = 0; i < DEEP_LEN; i++) rec[0][i] = (int8_t)-rec[1][i];      // CANH: its mirror
+    set(":DECode:CAN:SOURce DIFF");
+    CHECK_Q(":DECode:CAN:SOURce?", "DIFF");
+    CHECK(!decode_rx());
+    CHECK(!strncmp(dec("CAN"), "ID123 48 69 CK", 14));
+    set(":DECode:CAN:SOURce CHAN1");
+    CHECK(decode_rx());
+    set(":DECode:CAN:BITRate AUTO");
+
+    // CAN FD: OpenOSC's DEC:PROT CANFD is CAN; the data phase's rate and sample point; an FD frame at 50 k / 125 k
+    set(":DECode:PROTocol CANFD");
+    CHECK_Q(":DECode:PROTocol?", "CAN");
+    CHECK_Q(":DECode:CAN:FD:BITRate?", "2000000");
+    CHECK_Q(":DECode:CAN:FD:SAMPlepoint?", "75.0");
+    set(":DECode:CAN:FD:BITRate 125000");
+    set(":DECode:CAN:BITRate 50000");
+    q(":DECode:CAN:FD:BITRate 40000");  // below the nominal rate
+    CHECK(scpi_error_pop() == -221);
+    q(":DECode:CAN:BITRate 200000");  // above the data phase's
+    CHECK(scpi_error_pop() == -221);
+    q(":DECode:CAN:FD:BITRate 20000000");
+    CHECK(scpi_error_pop() == -222);
+    {
+        struct synth y;
+        synth_init(&y, rec[0], DEEP_LEN, -30, 30, 1, 3);
+        synth_hold(&y, 1, 200);
+        synth_can_fd(&y, 10, 4, 0x2A, hi, 2, (struct synth_fd_opt){.brs = true});
+        synth_hold(&y, 1, DEEP_LEN);
+    }
+    {
+        const char *t = dec("CAN");
+        CHECK(!strncmp(t, "FD02A 48 69 CK", 14) && !strchr(t, '?') && !strchr(t, '!') && !strchr(t, '-'));
+    }
+    set(":DECode:CAN:FD:BITRate 2000000");
+    set(":DECode:CAN:BITRate AUTO");
+
+    // Modbus RTU at 19200 8N1 from a receiver's RO on CH1 (RS-485's input): a read request, its CRC 0x8776
+    {
+        static const uint8_t req[] = {0x11, 0x03, 0x00, 0x6B, 0x00, 0x03, 0x76, 0x87};
+        struct synth y;
+        float bit = 500000.0f / 19200;
+        synth_init(&y, rec[0], DEEP_LEN, -30, 30, bit / 4, 3);
+        synth_hold(&y, 1, 1200);
+        for (unsigned i = 0; i < sizeof req; i++) synth_uart(&y, bit, req[i], 8, 0, 1);
+        synth_hold(&y, 1, DEEP_LEN);
+    }
+    set(":DECode:RS485:SOURce CHANnel1");
+    set(":DECode:UART:BAUD 19200");
+    set(":DECode:UART:PARity NONE");
+    CHECK_STR(dec("MODBUS"), "A11 F03 00 6B 00 03 CK8776");
+    CHECK_Q(":DECode:RESult?", "OK,MODBUS,7,500000,19200,-33,33,0,0,0");
+    CHECK(decode_rx());
+    set(":DECode:RS485:SOURce DIFF");
+    set(":DECode:UART:BAUD AUTO");
+
+    // 1-Wire on CH1 at 500 kSa/s: a reset answered, Skip ROM, Convert T; one unanswered
+    {
+        struct synth y;
+        synth_init(&y, rec[0], DEEP_LEN, -30, 30, 1, 3);
+        synth_hold(&y, 1, 100);
+        synth_ow_reset(&y, 0.5f, true);
+        synth_ow_byte(&y, 0.5f, 0xCC);
+        synth_ow_byte(&y, 0.5f, 0x44);
+        synth_ow_reset(&y, 0.5f, false);
+        synth_hold(&y, 1, DEEP_LEN);
+    }
+    CHECK_STR(dec("ONEWIRE"), "RST CCC 44 RST-");
+    CHECK_Q(":DECode:RESult?", "OK,ONEWIRE,4,500000,0,-33,33,0,0,0");
+
+    // IR on CH1 at 50 kSa/s: NEC, RC-5 with its toggle bit, RC-6 mode 0
+    {
+        struct synth y;
+        synth_init(&y, rec[0], DEEP_LEN, -30, 30, 1, 3);
+        synth_hold(&y, 1, 100);
+        synth_nec(&y, 0.05f, false, 0x00U | 0xFFU << 8 | 0x45U << 16 | 0xBAU << 24);
+        synth_rc5(&y, 0.05f, 1, 0x05, 0x35);
+        synth_rc6(&y, 0.05f, 0, 0, 0x000C, 16);
+        synth_hold(&y, 1, DEEP_LEN);
+    }
+    rate = 50000;
+    CHECK_STR(dec("IR"), "NEC 00.45 RC5T 05.35 RC6 00.0C");
+    CHECK_Q(":DECode:RESult?", "OK,IR,6,50000,0,-33,33,0,0,0");
+
+    // WS2812 on CH1 at 20 MSa/s: a reset, two LEDs
+    {
+        struct synth y;
+        synth_init(&y, rec[0], DEEP_LEN, -30, 30, 1, 3);
+        synth_hold(&y, 0, 1200);
+        synth_ws2812(&y, 20, 0xFF8000, 24);
+        synth_ws2812(&y, 20, 0x000010, 24);
+        synth_hold(&y, 0, DEEP_LEN);
+    }
+    rate = 20000000;
+    CHECK_STR(dec("WS2812"), "1:FF8000 2:000010");
+    CHECK_Q(":DECode:RESult?", "OK,WS2812,2,20000000,0,-33,33,0,0,0");
+    rate = 500000;
+
+    // The strip's labels: DEC:DATA?'s text without marks (errors are drawn red), I2C without S, ACK and P
+    {
+        char t[12];
+        struct dec_label lab = {.value = 0x92, .flags = DEC_F_ADDR | DEC_F_PARITY};
+        decode_label_text(t, sizeof t, &lab, DECODE_LIN);
+        CHECK(!strcmp(t, "ID12"));
+        lab = (struct dec_label){.value = 0xBB, .flags = DEC_F_STOP};
+        decode_label_text(t, sizeof t, &lab, DECODE_LIN);
+        CHECK(!strcmp(t, "CKBB"));
+        lab = (struct dec_label){.value = 0xA1, .flags = DEC_F_ADDR | DEC_F_READ | DEC_F_START | DEC_F_ACK};
+        decode_label_text(t, sizeof t, &lab, DECODE_I2C);
+        CHECK(!strcmp(t, "50R"));
+        lab = (struct dec_label){.value = 0x48, .flags = DEC_F_FRAMING};
+        decode_label_text(t, sizeof t, &lab, DECODE_UART);
+        CHECK(!strcmp(t, "48"));
+    }
 
     // No signal, read failure, busy
     memset(rec[0], 3, DEEP_LEN);
@@ -248,6 +479,18 @@ int main(void) {
     set(":DECode:I2C:SDA CHANnel1");
     CHECK_Q(":DECode:I2C:SDA?", "CHAN1");
 
+    // MDIO: MDC on CH1 (the UART source), MDIO on CH2; a read of PHY 0Ch's register 01h, a write no PHY could refuse
+    synth_init(&ya, rec[0], DEEP_LEN, -40, 40, 0.5f, 2);
+    synth_init(&yb, rec[1], DEEP_LEN, -40, 40, 0.5f, 2);
+    both(1, 1, 20);
+    synth_mdio(&ya, &yb, 4, 32, 1, 2, 0x0C, 0x01, 0, 0x7849);
+    synth_mdio(&ya, &yb, 4, 1, 1, 1, 0x0C, 0x00, 2, 0x1200);
+    synth_mdio(&ya, &yb, 4, 1, 1, 2, 0x03, 0x02, 3, 0xFFFF);
+    both(1, 1, DEEP_LEN);
+    set(":DECode:UART:SOURce CHANnel1");
+    CHECK_STR(dec("MDIO"), "R0C.01 7849 W0C.00 1200 R03.02 FFFF-");
+    CHECK_Q(":DECode:RESult?", "OK,MDIO,6,500000,0,-42,42,-42,42,0");
+
     // SPI mode 0 on CLK CH1, data CH2: A5 3C
     synth_init(&ya, rec[0], DEEP_LEN, -40, 40, 0, 0);
     synth_init(&yb, rec[1], DEEP_LEN, -40, 40, 0, 0);
@@ -265,6 +508,7 @@ int main(void) {
     set(":DECode:SPI:BITOrder LSBFirst");
     CHECK_Q(":DECode:SPI:BITOrder?", "LSBF");
     CHECK_STR(dec("SPI"), "A5 3C");  // A5 and 3C are their own bit reverses
+
     set(":DECode:SPI:BITOrder MSBF");
     CHECK_Q(":DECode:SPI:SCLK?", "CHAN1");
     set(":DECode:SPI:MODE 1");
@@ -293,6 +537,16 @@ int main(void) {
     CHECK(decode_capture() < 0 && reads == before && buf[0] == 42);
     decode_scpi_gate(NULL);
     CHECK_Q(":DECode:PROTocol?", "UART");  // settings still answer
+
+    // OpenOSC's protocols we have not built (MAVLINK, SBUS, CRSF, DSHOT since OpenOSC b71adb15): -224, the protocol stays
+    static const char *const unbuilt[] = {"MAVLINK", "SBUS", "CRSF", "DSHOT", "DMX512"};
+    for (unsigned i = 0; i < sizeof unbuilt / sizeof unbuilt[0]; i++) {
+        char line[48];
+        snprintf(line, sizeof line, ":DECode:PROTocol %s", unbuilt[i]);
+        q(line);
+        CHECK(scpi_error_pop() == -224);
+        CHECK_Q(":DECode:PROTocol?", "UART");
+    }
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
