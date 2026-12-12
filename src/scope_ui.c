@@ -12,6 +12,7 @@
 #include "frame.h"
 #include "gen.h"
 #include "gen_ui.h"
+#include "genwave.h"
 #include "hot.h"
 #include "ui/gen_screen.h"
 #include "keys.h"
@@ -208,7 +209,7 @@ static int32_t op_get(uint16_t id) {
     case UI_DISP_READOUTS: return readouts;
     case UI_GEN_OUTPUT: return gen_is_on();
     case UI_GEN_SHAPE: return (int32_t)gen_shape_now();  // menu order: gen.h's
-    case UI_GEN_WAVE: return gen_arb();
+    case UI_GEN_WAVE: return gen_user() ? GENWAVE_USER : gen_arb();
     case UI_GEN_FREQ: return gen_ui_value(UI_GEN_ROW_FREQ);
     case UI_GEN_AMP: return gen_ui_value(UI_GEN_ROW_AMP);
     case UI_GEN_OFFSET: return gen_ui_value(UI_GEN_ROW_OFFSET);
@@ -280,7 +281,10 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_GEN_SHAPE:
         if (v >= GEN_SINE && v <= GEN_ARB) gen_ui_shape((enum gen_shape)v);  // the output stays, as on the generator screen
         break;
-    case UI_GEN_WAVE: gen_set_arb((int)v); break;
+    case UI_GEN_WAVE:  // User with no table loaded is refused
+        if (v == GENWAVE_USER) gen_set_user();
+        else gen_set_arb((int)v);
+        break;
     case UI_GEN_FREQ: gen_ui_apply(UI_GEN_ROW_FREQ, v); break;
     case UI_GEN_AMP: gen_ui_apply(UI_GEN_ROW_AMP, v); break;
     case UI_GEN_OFFSET: gen_ui_apply(UI_GEN_ROW_OFFSET, v); break;
@@ -757,7 +761,7 @@ static void fill(ui_scope_view_t *v) {
     v->key_colour[2] = t.source == 2 ? UI_CH2 : UI_CH1;
     v->key_colour[3] = cu->on ? UI_PINK : 0;
     v->key_sel = dec_table && decode_proto() != DECODE_OFF ? 0 : (uint8_t)(sk_focus() + 1);  // the arrows' owner
-    v->gen_hz = (int32_t)(gen_freq() + 0.5);
+    v->gen_hz = (int32_t)(gen_out_freq() + 0.5);
     v->gen_mvpp = (int32_t)gen_amplitude_mv();
     v->gen_offset_mv = (int32_t)gen_offset_mv();
     fill_decode(v, si.running);
@@ -913,7 +917,7 @@ static void direct_key(int key, unsigned rep, uint32_t now) {
     switch (key) {
     case KEY_F4: ui_menu_open(&menu, &ui_analyze_menu, &ops); break;  // with the cursors off
     case KEY_MEASURE: ui_menu_open(&menu, &ui_measure_menu, &ops); break;
-    case KEY_SYSTEM: ui_menu_open(&menu, &ui_settings_menu, &ops); break;
+    case KEY_SYSTEM: ui_menu_open(&menu, gen_present() ? &ui_settings_menu : &ui_settings_nogen_menu, &ops); break;
     case KEY_PLAY: scope_run(!si.running); break;
     case KEY_AUTO: auto_toggle(now); break;
     case KEY_CH12:
@@ -1004,8 +1008,10 @@ void scope_ui_hold(int key, uint32_t now) {
         struct scope_info si;
         scope_info(&si);
         scope_run(!si.running);
-        gen_output(!gen_is_on());
-        toast("Generator ", gen_is_on() ? "ON" : "OFF", now);
+        if (gen_present()) {
+            gen_output(!gen_is_on());
+            toast("Generator ", gen_is_on() ? "ON" : "OFF", now);
+        }
         force = true;
     }
 }

@@ -6,7 +6,8 @@
   restore-app IMAGE:      write the app range (0x0800C800-0x0807CFFF) from a full 512 KB dump, verify it, reset.
                           First checks what is there; --force writes even when it differs from IMAGE.
   write-app BIN:          erase the app range and write FreeHDS's install.bin (stage 0, loader slots A and B,
-                          main image, commit record), verify it, reset. Anything else is refused.
+                          main image, commit record), verify it, reset. Anything else is refused, and so is a unit
+                          whose record names another board than the HDS25/242/252/272's (the 100 and 200 MHz ones).
   write-stage0 BIN:       erase and program only the stage 0 page (0x0800C800-0x0800CFFF) from build/stage0.bin (or a
                           page image), body first and the stack word last, verify it, reset: the only way to change
                           stage 0 (the migration images that rewrote it are gone: tags layout-v1-migration and
@@ -58,6 +59,10 @@ V1_COMMIT_PAGE = 0x0807C800
 V1_APP_MAX = V1_SETTINGS_BASE - V1_APP_BASE
 # V2 on keep the settings in the SPI data flash; the old internal settings pages (0x0807B800-0x0807C7FF) lie inside
 # slot B, so write-app and selftest's page below erase them: a unit that never ran C1 starts at defaults
+# The boards FreeHDS runs on, by the model string in the unit's record (the same rule as src/model.c; repeated in
+# flasher/src/swd/gd32.ts, tools/check_layout.py compares them)
+REC_MODEL = 0x0807D83C
+MODEL_RE = "^HDS2(-25-2|-25|42|52|72)S?_1$"
 PAGE = 0x800
 CHUNK = 0x8000  # programmed per algorithm run; the watchdog is fed between chunks (19 s timeout)
 FMC = 0x40022000  # KEY0 +0x04, STAT0 +0x0C, CTL0 +0x10, ADDR0 +0x14
@@ -149,6 +154,14 @@ proc hold_power {{}} {{
 """
 
 
+# Right after the halt, before power, reset or flash are touched: another model runs on as it was
+CHECK_MODEL = f"""set model ""
+foreach b [read_memory {REC_MODEL:#x} 8 20] {{ if {{$b == 0}} break; append model [format %c $b] }}
+if {{![regexp {{{MODEL_RE}}} $model]}} {{ resume; error "refused: FreeHDS does not run on this model: $model" }}
+echo "model $model"
+"""
+
+
 def openocd(interface: str, script: str) -> subprocess.CompletedProcess:
     proc = subprocess.run(["openocd", "-f", interface, "-c", script],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -187,15 +200,15 @@ def restore_app(args) -> int:
     return program_app(args, app)
 
 
-def program_app(args, data: bytes) -> int:
-    """Erase the whole app range, program DATA at its start, verify, reset."""
+def program_app(args, data: bytes, check: str = "") -> int:
+    """Erase the whole app range, program DATA at its start, verify, reset. CHECK runs first and may refuse."""
     data += b"\xff" * (len(data) % 2)
     OUT.mkdir(parents=True, exist_ok=True)
     after = OUT / "app_after.bin"
     # Erase the app pages in groups and program in chunks, feeding the watchdog in between. A core-only
     # reset (vectreset) clears firmware interrupts (an IRQ into erased flash hung the flash algorithm,
     # 2026-11-29) but leaves GPIO alone, and PA1 is driven high anyway so the board stays powered.
-    lines = [SESSION.format(speed=args.speed), "hold_power", "reset halt", "hold_power", "reg primask 1",
+    lines = [SESSION.format(speed=args.speed) + check, "hold_power", "reset halt", "hold_power", "reg primask 1",
              "flash probe 0"]
     # By address, not OpenOCD's sector numbers (right only while it reports 2 KB sectors, review P11): without
     # "pad", a range that does not start and end on its sectors is refused, never widened into the per-unit pages
@@ -208,6 +221,9 @@ def program_app(args, data: bytes) -> int:
     lines += ["feed", f"dump_image {{{after}}} {APP_START:#x} {len(data):#x}", "reset run", "shutdown"]
     after.unlink(missing_ok=True)
     proc = openocd(args.interface, "\n".join(lines) + "\n")
+    if check and "refused: FreeHDS does not run" in proc.stdout:
+        print("refused: not a model FreeHDS runs on; nothing was written")
+        return 2
     if proc.returncode or not after.exists() or after.read_bytes() != data:
         print("FAIL: the app range does not match the image; rerun to retry (bootloader untouched)")
         return 1
@@ -342,7 +358,7 @@ def write_app(args) -> int:
         print("A bare loader or main image never goes here: update the main image over USB with "
               "tools/oscupdate.py")
         return 2
-    return program_app(args, data)
+    return program_app(args, data, CHECK_MODEL)
 
 
 def main() -> int:
@@ -358,10 +374,10 @@ def main() -> int:
     ra.add_argument("--force", action="store_true", help="write even if the app range differs from IMAGE")
     ra.add_argument("--no-precheck", action="store_true", help="skip the read-only check (with --force)")
     ws = sub.add_parser("write-stage0", help="rewrite only the stage 0 page from build/stage0.bin")
-    ws.add_argument("image", help="Hardware-FreeHDS build/stage0.bin (or a page image)")
+    ws.add_argument("image", help="FreeHDS build/stage0.bin (or a page image)")
     sub.add_parser("hold-power", help="halt the MCU and drive PA1 (power hold) high; hold the power key first")
     wa = sub.add_parser("write-app", help="erase the app range and write FreeHDS's install.bin")
-    wa.add_argument("image", help="Hardware-FreeHDS build/install.bin")
+    wa.add_argument("image", help="FreeHDS build/install.bin")
     args = ap.parse_args()
     if args.cmd == "restore-app":
         return restore_app(args)

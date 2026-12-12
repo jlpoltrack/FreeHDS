@@ -8,8 +8,10 @@
 #include "hot.h"
 #include "uart_scpi.h"
 #include "keyev.h"
+#include "keys.h"
 #include "modes.h"
 #include "oscfmt.h"
+#include "res.h"
 #include "scope.h"
 #include "scpi.h"
 #include "timebase.h"
@@ -70,11 +72,12 @@ SLOW static int s_only(const scpi_req_t *req) {
 
 // OpenOSC's capability line (its docs/SCPI_DESKTOP.md): 2 inputs, 8000 points, interleave by timebase, no parallel
 // screens, no OpenOSC upload or install; GEN and DMM left out (neither value fits). zoyi_gui shows panels by DATA and CAL.
+// FW is our version; OPENOSC= (ours) the OpenOSC command level we answer (scpi.h).
 static int q_cap(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_str(out, "MODEL=HDS25S,FW=");
     scpi_out_str(out, Z.version);
-    scpi_out_str(out, ",CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF,CAL=ZERO");
+    scpi_out_str(out, ",OPENOSC=" OPENOSC_LEVEL ",CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF,CAL=ZERO");
     return SCPI_OK;
 }
 
@@ -132,7 +135,7 @@ SLOW static int s_mode(const scpi_req_t *req) {
     static const char *const choices[] = {"SCOPe", "DMM", "GENerator", NULL};
     int c = scpi_param_choice(req->params, choices);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
-    return modes_set((enum app_mode)c, board_millis()) ? SCPI_OK : ERR_STATE;
+    return modes_set((enum app_mode)c, board_millis()) ? SCPI_OK : ERR_STATE;  // GENerator where none is fitted
 }
 
 // Parallel use of the screens and the remote lock are not built: they read 0, and only OFF is accepted
@@ -465,6 +468,20 @@ static int q_tslop(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// OpenOSC's trigger type: we have the edge trigger only, so the other types are -241 (OpenOSC's scope.cpp words)
+static int q_tmode(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, "EDGE");
+    return SCPI_OK;
+}
+
+SLOW static int s_tmode(const scpi_req_t *req) {
+    static const char *const choices[] = {"EDGE", "PULSe", "RUNT", "SLOPe", "VIDeo", NULL};
+    int c = scpi_param_choice(req->params, choices);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    return c == 0 ? SCPI_OK : ERR_HARDWARE;
+}
+
 SLOW static int s_tslop(const scpi_req_t *req) {
     static const char *const choices[] = {"POSitive", "NEGative", NULL};
     int c = scpi_param_choice(req->params, choices);
@@ -601,15 +618,92 @@ static bool running(void) {
     return si.running && si.state != SCOPE_STOP;
 }
 
+// --- the record lease (OpenOSC's scpi/engine.cpp frame(), waveform.cpp; docs/scpi.md "One record") ------------------
+// The first read takes the newest record; PRE?, DATA?, SEQ?, MEAS? of either channel then read that one, until WAV:SNAP,
+// PRE? again on a channel, FRAM?/ENV?/VIEW?, a set command, a key or LEASE_IDLE_MS without a read. Running, the
+// acquisition is paused meanwhile (scope_pause), as OpenOSC's lease holds its capture. WAV:SEQ? numbers the records.
+#define LEASE_IDLE_MS 2000U  // OpenOSC's is 10 s; the scope's own trace stands still while one is held
+#define LEASE_FRAME_MS 10000U  // while a frame's second channel is owed: a host that stopped reading ends it too
+#define LEASE_WAIT_MS 1000U  // the longest a read waits for a record newer than the last restart, as OpenOSC's
+
+static struct {
+    bool on, held;   // a record is leased; the acquisition paused for it (else the scope is stopped)
+    uint8_t pre;     // the channels whose PRE? answered under this lease (bit ch - 1)
+    uint32_t at;     // the last read of it
+    uint32_t stops;  // scope_info.stops of the stopped record last leased
+} L;
+
+// A whole record after the acquisition's last restart: its length and an eighth, plus 5 ms; rolling, at once
+static uint32_t fresh_ms(void) {
+    struct scope_window w;
+    scope_window(&w);
+    if (w.roll || !(w.rate_hz > 0)) return 0;
+    float rec_ms = (float)w.len * 1000.0f / (float)w.rate_hz;
+    return (uint32_t)(rec_ms * 1.125f) + 5U;
+}
+
+static void lease_drop(void) {
+    if (L.on && L.held && modes_current() == MODE_SCOPE) deep_resume(true);  // off the scope screen: scope_resume's
+    L.on = L.held = false;
+    L.pre = 0;
+}
+
+// The leased record, or the newest: 0, or the error the read answers NAN with. Running, the record must have begun
+// after the last restart (a full setup: a setting, a Run, the end of a lease), waited for here up to LEASE_WAIT_MS;
+// a key pressed meanwhile ends the wait, so the main loop sees it.
+static int lease_take(void) {
+    if (L.on && (L.held ? scope_paused() : !running())) {  // else Run, Stop or a sweep change ended it meanwhile
+        L.at = board_millis();
+        return 0;
+    }
+    L.on = L.held = false;
+    L.pre = 0;
+    if (modes_current() != MODE_SCOPE) return ERR_NO_DATA;
+    if (!res_acq_may_hold()) return ERR_STATE;
+    struct scope_info si;
+    scope_info(&si);
+    if (si.running && si.state != SCOPE_STOP) {
+        uint32_t need = fresh_ms(), gone = board_millis() - si.setup_ms;
+        if (gone < need && need - gone > LEASE_WAIT_MS) return ERR_NO_DATA;
+        while (board_millis() - si.setup_ms < need) {
+            if (keys_code() != KEYS_IDLE) return ERR_NO_DATA;
+            board_watchdog_feed();
+            uart_link_poll();  // the bridge's bytes into the line queue: its ring holds 14 ms
+            scope_relay_poll();  // a range change's relay pulse ends on time
+        }
+        if (!deep_hold()) return ERR_NO_DATA;
+        L.held = true;
+        Z.seq++;
+    } else if (si.stops != L.stops) {  // another stopped record: a Stop, a finished Single
+        L.stops = si.stops;
+        Z.seq++;
+    }
+    L.on = true;
+    L.at = board_millis();
+    return 0;
+}
+
+// OpenOSC's apply(): a setting ends the lease, before it acts. The waveform session's own and the common commands don't.
+// Nor do STOP (scope_run ends the pause and keeps the held record; a restart first would leave it half refilled) and an
+// injected key (main.c key_event decides when it acts).
+static void before_set(const char *pattern) {
+    if (strcmp(pattern, "STOP") == 0 || strcmp(pattern, ":KEY") == 0 || strcmp(pattern, ":SYSTem:KEY") == 0) return;
+    if (pattern[0] != '*' && strncmp(pattern, ":WAVeform:", 10) != 0) lease_drop();
+}
+
+void zoyi_scpi_release(void) { lease_drop(); }
+
 SLOW static int s_snap(const scpi_req_t *req) {
     (void)req;
-    if (running()) Z.seq++;  // the next read is another record
+    lease_drop();
     return SCPI_OK;
 }
 
 static int q_seq(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     if (modes_current() != MODE_SCOPE) return reply_nan(out, ERR_STATE);
+    int e = lease_take();
+    if (e) return reply_nan(out, e);
     scpi_out_int(out, (long)Z.seq);
     return SCPI_OK;
 }
@@ -664,7 +758,12 @@ static bool ready(void) { return modes_current() == MODE_SCOPE && decode_scpi_re
 static int q_pre(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct rec r;
-    if (modes_current() != MODE_SCOPE || !rec_params(Z.source, &r)) return reply_nan(out, ERR_NO_DATA);
+    uint8_t bit = (uint8_t)(1U << (Z.source - 1));
+    if (L.on && (L.pre & bit)) lease_drop();  // OpenOSC: PRE? again on a channel takes a newer record
+    int e = lease_take();
+    if (e) return reply_nan(out, e);
+    if (!rec_params(Z.source, &r)) return reply_nan(out, ERR_NO_DATA);
+    L.pre |= bit;
     if (!Z.poin) {  // the whole record, whatever the window
         put_pre(out, &r, false, r.len, 1, 0);
         return SCPI_OK;
@@ -682,20 +781,19 @@ static int q_data(const scpi_req_t *req, scpi_out_t *out) {
     struct wav_span s = wav_span(Z.star, Z.stop, Z.poin, r.len);
     if (!s.range) return reply_nan(out, ERR_RANGE);
     bool peak = Z.peak && Z.poin && s.stride >= 2;
-    bool held = deep_hold();
-    int n = deep_read(Z.source, deep_buffer(), s.end);
-    deep_resume(held);
-    if (n < 0) return reply_nan(out, ERR_NO_DATA);
-    if (held) Z.seq++;
+    int e = lease_take();
+    if (e) return reply_nan(out, e);
+    if (deep_read(Z.source, deep_buffer(), s.end) < 0) return reply_nan(out, ERR_NO_DATA);
     uint32_t bytes = wav_extract(deep_buffer(), (uint8_t *)deep_buffer(), &s, peak);
     scpi_out_block(out, deep_buffer(), bytes);
     return SCPI_OK;
 }
 
 // WAV:FRAM? and WAV:ENV?: "seq,channels\n", a preamble line a channel, then each channel's bytes in one block (#9, LF at its
-// end). One record buffer: the first channel goes out while the second is read behind it (usb.c stream_refill)
+// end). One record buffer: the first channel goes out while the second is read behind it (usb.c stream_refill), from
+// the same record: the lease keeps it
 static struct {
-    bool active, held, peak;
+    bool active, peak;
     int ch;  // the second channel
     struct wav_span s;
     uint32_t bytes;
@@ -706,22 +804,20 @@ _Static_assert(DEEP_BUF_LEN - DEEP_LEN >= UART_REFILL_AT, "USART0's unsent rest 
 static size_t frame_more(const uint8_t *rest, size_t rest_n, const uint8_t **next) {
     uint8_t *b = (uint8_t *)deep_buffer();
     if (!next || !F.active) {  // dropped, or already done
-        if (F.active) deep_resume(F.held);
         F.active = false;
         return rest_n;
     }
     F.active = false;
+    L.at = board_millis();
     if (rest_n) memmove(b, rest, rest_n);
     size_t room = DEEP_BUF_LEN - rest_n;
     int n = room >= F.s.end ? deep_read(F.ch, (int8_t *)b + rest_n, F.s.end) : -1;
-    deep_resume(F.held);
     if (n < 0) {  // the record was lost (or no room, which the assert above rules out): mid-scale stands in for it
         size_t fill = F.bytes < room ? F.bytes : room;
         memset(b + rest_n, 128, fill);
         *next = b;
         return rest_n + fill;
     }
-    if (F.held) Z.seq++;
     wav_extract((int8_t *)b + rest_n, b + rest_n, &F.s, F.peak);
     *next = b;
     return rest_n + F.bytes;
@@ -740,13 +836,10 @@ static int frame_reply(scpi_out_t *out, uint32_t start, uint32_t stop, uint32_t 
     bool peak = (peak_forced || (Z.peak && points)) && s.stride >= 2;
     uint32_t bytes = s.sent * (peak ? 2U : 1U);
     if (peak_forced && s.stride < 2) return reply_nan(out, ERR_RANGE);
-    F.held = deep_hold();
-    int n = deep_read(chs[0], deep_buffer(), s.end);
-    if (n < 0) {
-        deep_resume(F.held);
-        return reply_nan(out, ERR_NO_DATA);
-    }
-    if (F.held) Z.seq++;
+    lease_drop();  // OpenOSC: each frame is a newer record (the same one while stopped)
+    int e = lease_take();
+    if (e) return reply_nan(out, e);
+    if (deep_read(chs[0], deep_buffer(), s.end) < 0) return reply_nan(out, ERR_NO_DATA);
     // the header: "#9" and nine digits for the length, patched when the lines are in
     scpi_out_str(out, "#9000000000");
     size_t text0 = out->len;
@@ -757,10 +850,7 @@ static int frame_reply(scpi_out_t *out, uint32_t start, uint32_t stop, uint32_t 
         put_pre(out, &r[i], peak, s.sent, s.stride, s.first);
         scpi_out_str(out, "\n");
     }
-    if (out->overflow) {
-        deep_resume(F.held);
-        return SCPI_ERR_TOO_MUCH_DATA;
-    }
+    if (out->overflow) return SCPI_ERR_TOO_MUCH_DATA;
     uint32_t total = (uint32_t)(out->len - text0) + bytes * (uint32_t)nch;
     for (int i = 10; i >= 2; i--) {
         out->buf[i] = (char)('0' + total % 10U);
@@ -776,8 +866,6 @@ static int frame_reply(scpi_out_t *out, uint32_t start, uint32_t stop, uint32_t 
         F.peak = peak;
         F.bytes = bytes;
         out->more = frame_more;
-    } else {
-        deep_resume(F.held);
     }
     return SCPI_OK;
 }
@@ -800,6 +888,7 @@ static int q_view(const scpi_req_t *req, scpi_out_t *out) {
         if (c[nch].on) chs[nch++] = ch;
     }
     if (nch == 0) return reply_nan(out, ERR_NO_DATA);
+    lease_drop();  // OpenOSC's preview lets its record go: so does ours, and the screen runs on
     int8_t *buf = deep_buffer();
     for (int i = 0; i < nch; i++) {
         int8_t *v = buf + i * SCOPE_SCREEN_POINTS;
@@ -820,6 +909,7 @@ static int q_view(const scpi_req_t *req, scpi_out_t *out) {
         col = w.step / w.rate_hz;
         x0 = ((double)w.start - w.trig) / w.rate_hz;
     }
+    if (running()) Z.seq++;  // the readout waits for a new capture
     scpi_out_str(out, "#9000000000");
     size_t text0 = out->len;
     scpi_out_int(out, (long)Z.seq);
@@ -867,10 +957,9 @@ static int q_meas(const scpi_req_t *req, scpi_out_t *out) {
     if (!ready() || !rec_params(Z.source, &r)) return reply_nan(out, ERR_NO_DATA);
     struct wav_span s = wav_span(basis ? 1 : Z.star, basis ? 0 : Z.stop, 0, r.len);
     if (!s.range) return reply_nan(out, ERR_RANGE);
-    bool held = deep_hold();
-    int n = deep_read(Z.source, deep_buffer(), s.end);
-    deep_resume(held);
-    if (n < 0) return reply_nan(out, ERR_NO_DATA);
+    int e = lease_take();  // OpenOSC: the leased record, as WAV:SEQ? names it
+    if (e) return reply_nan(out, e);
+    if (deep_read(Z.source, deep_buffer(), s.end) < 0) return reply_nan(out, ERR_NO_DATA);
     struct wav_meas m;
     wav_measure(deep_buffer(), s.first, s.end, r.rate, r.vdiv, r.pos, &m);
     for (int i = 0; i < 15; i++) {
@@ -919,6 +1008,7 @@ static const scpi_cmd_t cmds[] = {
     {"AUToscale", s_auto, NULL, NULL},
     {":TRIGger:STATus", NULL, q_tstat, NULL},
     {":TRIGger:SWEep", s_tswe, q_tswe, NULL},
+    {":TRIGger:MODE", s_tmode, q_tmode, NULL},
     {":TRIGger:EDGE:SOURce", s_tsour, q_tsour, NULL},
     {":TRIGger:EDGE:SLOPe", s_tslop, q_tslop, NULL},
     {":TRIGger:EDGE:LEVel", s_tlev, q_tlev, NULL},
@@ -958,5 +1048,12 @@ void zoyi_scpi_register(const char *version, volatile uint32_t *inject_key) {
     Z.version = version;
     Z.inject_key = inject_key;
     memset(&F, 0, sizeof F);
+    memset(&L, 0, sizeof L);
     SCPI_REGISTER(cmds);
+    scpi_before_set(before_set);
+}
+
+void zoyi_scpi_poll(uint32_t now) {
+    if (!L.on) return;
+    if (now - L.at >= (F.active ? LEASE_FRAME_MS : LEASE_IDLE_MS) || modes_current() != MODE_SCOPE) lease_drop();
 }

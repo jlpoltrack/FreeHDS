@@ -13,6 +13,8 @@ struct diag_counters {
   uint32_t phy, dle_tx, dle_rx;  // what the central granted: PHY as tx<<4|rx (1 = 1M, 2 = 2M), data packet octets each way
   uint32_t rc_dle, rc_phy, rc_itvl;  // what the bridge's three link requests returned (0 = accepted by the stack; main.c link_request)
   uint32_t xoff, xon, flow_repeats, pause_ms_max, fifo_peak, fifo_drop;  // flow control toward the scope, the UART FIFO (flow.h, fifo.h)
+  uint32_t b64_lines, b64_bad;  // the scope's B64 lines decoded for the host, and those found damaged (b64rx.h)
+  uint32_t queries, wait_expired;  // host lines owed a reply, and waits for one that ran out (replywait.h)
 };
 
 struct diag {

@@ -12,6 +12,15 @@ static const char *idn_serial = "0", *idn_version = "0";
 static int errq[SCPI_ERR_QUEUE];
 static size_t err_head, err_count;
 static uint8_t esr;  // the standard event status register (IEEE 488.2 11.5.1): set by errors and *OPC, cleared by *ESR?
+#ifdef FLASH_FOR_APP
+static void (*before_set)(const char *pattern);
+void scpi_before_set(void (*fn)(const char *pattern)) { before_set = fn; }
+static const char *idn_model = "HDS25S";
+void scpi_set_model(const char *name) { idn_model = name; }
+#define IDN_HEAD "FreeHDS,", idn_model, ","
+#else
+#define IDN_HEAD "FreeHDS,HDS25S,"
+#endif
 
 static char upper(char c) { return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c; }
 static bool is_digit(char c) { return c >= '0' && c <= '9'; }
@@ -72,6 +81,8 @@ static const char *error_text(int code) {
     case -230: return "Data corrupt or stale";
     case -241: return "Hardware missing";
 #ifdef FLASH_FOR_APP
+    case -161: return "Invalid block data";  // SOUR:ARB:DATA's block (scpi_chan.c)
+    case -168: return "Block data not allowed";
     case -256: return "File name not found";  // MMEM (shots_scpi.c); the loaders keep their bytes
     case -257: return "File name error";
 #endif
@@ -413,6 +424,9 @@ static void run(char *cmd, scpi_out_t *out, bool *replied) {
             return;
         }
         req.ctx = hit->ctx;
+#ifdef FLASH_FOR_APP
+        if (before_set) before_set(hit->pattern);
+#endif
         scpi_error_push(hit->set(&req));
         return;
     }
@@ -502,9 +516,10 @@ bool scpi_register_table(const scpi_cmd_t *table, size_t n) {
     return true;
 }
 
-// "FreeHDS,HDS25S,<serial>,<version>", cut to fit CAP (NUL included); the length without the NUL
+// "FreeHDS,<model>,<serial>,<version>", cut to fit CAP (NUL included); the length without the NUL. Our own identity,
+// never OpenOSC's (owner, 2026-12-11): SYST:CAP? OPENOSC= tells a panel the command level.
 size_t scpi_idn(char *buf, size_t cap) {
-    const char *parts[] = {"FreeHDS,HDS25S,", idn_serial, ",", idn_version};
+    const char *parts[] = {IDN_HEAD, idn_serial, ",", idn_version};
     size_t n = 0;
     for (unsigned i = 0; i < sizeof parts / sizeof parts[0]; i++) {
         for (const char *p = parts[i]; *p && n + 1 < cap; p++) buf[n++] = *p;

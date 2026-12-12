@@ -27,7 +27,8 @@ set_target_properties(test_meter PROPERTIES C_STANDARD 11)
 add_test(NAME meter COMMAND test_meter)
 
 # gen_scpi.c (OpenOSC's SOURce and OUTPut) against a fake gen.c in the test
-add_executable(test_gen_scpi test_gen_scpi.c ../src/gen_scpi.c ../src/scpi.c ../src/oscfmt.c)
+add_executable(test_gen_scpi test_gen_scpi.c ../src/gen_scpi.c ../src/genuser.c ../src/scpi_chan.c ../src/scpi.c
+  ../src/oscfmt.c)
 target_include_directories(test_gen_scpi PRIVATE ../src)
 target_compile_options(test_gen_scpi PRIVATE -Wall -Wextra -Werror -fsanitize=address,undefined)
 target_link_options(test_gen_scpi PRIVATE -fsanitize=address,undefined)
@@ -257,10 +258,12 @@ set_tests_properties(png_enc PROPERTIES FIXTURES_SETUP png_images)
 set_tests_properties(png_enc_read PROPERTIES FIXTURES_REQUIRED png_images)
 
 # The loader slots: stage 0's choice, the main image's slot writer with a power cut at every step, the flash ranges
-foreach(t slots loader_update flash_policy)
+foreach(t slots loader_update flash_policy model)
   set(extra "")
   if(t STREQUAL slots)
     set(extra ../src/slots.c ../src/crc32.c)
+  elseif(t STREQUAL model)  # the model string of the unit's record
+    set(extra ../src/model.c)
   elseif(t STREQUAL loader_update)
     set(extra ../src/loader_update.c ../src/slots.c ../src/crc32.c ../src/flash_policy.c)
   else()
@@ -392,7 +395,7 @@ if(ZLIB_FOUND)
 endif()
 
 # power_ui.c and gen_ui.c: releasing the power key leaves a number edit on the generator screen open (C7)
-add_executable(test_power_ui test_power_ui.c ../src/power_ui.c ../src/gen_ui.c ../src/frame.c ${UI_SOURCES})
+add_executable(test_power_ui test_power_ui.c ../src/power_ui.c ../src/gen_ui.c ../src/genuser.c ../src/frame.c ${UI_SOURCES})
 target_include_directories(test_power_ui PRIVATE ../src)
 target_compile_options(test_power_ui PRIVATE ${HOST_FLAGS})
 target_link_options(test_power_ui PRIVATE -fsanitize=address,undefined)
@@ -506,7 +509,7 @@ add_test(NAME selfcal_scpi COMMAND test_selfcal_scpi)
 # The same with the real scope.c, deepread.c and gen.c on a fake FPGA and this unit's record (skipped without the dump):
 # every setting back after a run, a refusal and a cancel
 add_executable(test_selfcal_hw test_selfcal_hw.c ../src/selfcal_hw.c ../src/selfcal.c ../src/scope.c ../src/scope_meas.c ../src/deepread.c
-  ../src/gen.c ../src/genwave.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
+  ../src/gen.c ../src/genwave.c ../src/genuser.c ../src/cal.c ../src/model.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_selfcal_hw PRIVATE ../src)
 target_compile_options(test_selfcal_hw PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
@@ -517,13 +520,25 @@ add_test(NAME selfcal_hw COMMAND test_selfcal_hw)
 set_tests_properties(selfcal_hw PROPERTIES SKIP_RETURN_CODE 77)
 
 # gen.c's square: stock's engine below 10 kHz, the pulse table from there up, on a fake FPGA
-add_executable(test_gen_square test_gen_square.c ../src/gen.c ../src/genwave.c ../src/cal.c)
-target_include_directories(test_gen_square PRIVATE ../src)
-target_compile_options(test_gen_square PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
-  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
-target_link_options(test_gen_square PRIVATE -fsanitize=address,undefined)
-set_target_properties(test_gen_square PROPERTIES C_STANDARD 11)
-add_test(NAME gen_square COMMAND test_gen_square)
+add_executable(test_gen_square test_gen_square.c ../src/gen.c ../src/genwave.c ../src/genuser.c ../src/cal.c ../src/model.c)
+# gen.c with the host's arbitrary table: played at rate / points, kept across shapes
+add_executable(test_gen_user test_gen_user.c ../src/gen.c ../src/genwave.c ../src/genuser.c ../src/cal.c ../src/model.c)
+foreach(t gen_square gen_user)
+  target_include_directories(test_${t} PRIVATE ../src)
+  target_compile_options(test_${t} PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+    "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+  target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
+  set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
+  add_test(NAME ${t} COMMAND test_${t})
+endforeach()
+
+# genuser.c: the host's arbitrary table (SOUR:ARB:DATA), its limits and the DDS table it fills
+add_executable(test_genuser test_genuser.c ../src/genuser.c)
+target_include_directories(test_genuser PRIVATE ../src)
+target_compile_options(test_genuser PRIVATE ${HOST_FLAGS})
+target_link_options(test_genuser PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_genuser PROPERTIES C_STANDARD 11)
+add_test(NAME genuser COMMAND test_genuser)
 
 # genwave.c: the generator's library shapes and their maths
 add_executable(test_genwave test_genwave.c ../src/genwave.c)
@@ -561,9 +576,9 @@ target_link_options(test_clocksync PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_clocksync PROPERTIES C_STANDARD 11)
 add_test(NAME clocksync COMMAND test_clocksync)
 
-# The bridge's own host tests (bridge/test): its XON/XOFF and FIFO against a model of the scope, and the identities
-# its update self-test accepts
-foreach(t flow idn)
+# The bridge's own host tests (bridge/test): its XON/XOFF and FIFO against a model of the scope, the identities its update
+# self-test accepts, the B64 line decoder and the reply wait
+foreach(t flow idn b64rx replywait)
   add_executable(test_bridge_${t} ../bridge/test/test_${t}.c)
   target_include_directories(test_bridge_${t} PRIVATE ../bridge/main)
   target_compile_options(test_bridge_${t} PRIVATE ${HOST_FLAGS})
@@ -572,15 +587,15 @@ foreach(t flow idn)
   add_test(NAME bridge_${t} COMMAND test_bridge_${t})
 endforeach()
 
-# The update tools (tools/oscupdate.py, tools/c3update.py) offline, with Tools-Bench's venv and hds25s library beside
-# this repo (pyusb, bleak); skipped without them
-set(BENCH_PYTHON ${CMAKE_CURRENT_SOURCE_DIR}/../../Tools-Bench/.venv/bin/python CACHE FILEPATH "Tools-Bench's venv python")
-if(EXISTS ${BENCH_PYTHON})
-  foreach(t oscupdate c3update)
-    add_test(NAME ${t} COMMAND ${BENCH_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_${t}.py)
+# The host tools (tools/host/, tools/oscupdate.py, tools/c3update.py) offline, in this repo's .venv
+# (uv venv && uv pip install -r tools/requirements.txt) or with -DTOOLS_PYTHON=<python>; skipped without it
+set(TOOLS_PYTHON ${CMAKE_CURRENT_SOURCE_DIR}/../.venv/bin/python CACHE FILEPATH "Python with tools/requirements.txt")
+if(EXISTS ${TOOLS_PYTHON})
+  foreach(t oscupdate c3update hds25s open_idn)
+    add_test(NAME ${t} COMMAND ${TOOLS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_${t}.py)
   endforeach()
 else()
-  message(STATUS "oscupdate, c3update tests skipped: no Tools-Bench venv at ${BENCH_PYTHON}")
+  message(STATUS "host tool tests skipped: no Python at ${TOOLS_PYTHON}")
 endif()
 
 # The composite USB device (docs/internals.md "Composite USB"): descriptors, FAT image, mass-storage state machine
@@ -593,6 +608,7 @@ add_executable(test_usb_files test_usb_files.c ../src/usb_files.c ../src/vfat.c 
 add_executable(test_scpi_chan test_scpi_chan.c ../src/scpi_chan.c ../src/scpi.c)
 add_executable(test_zoyi_scpi test_zoyi_scpi.c ../src/zoyi_scpi.c ../src/wav_calc.c ../src/scpi.c ../src/oscfmt.c)
 target_include_directories(test_zoyi_scpi PRIVATE ../bridge/main)  # the bridge's RSSI tag, rssitag.h
+target_compile_definitions(test_zoyi_scpi PRIVATE FLASH_FOR_APP)  # scpi.c's set hook, as the main image builds it
 add_executable(test_menu_scpi test_menu_scpi.c ../src/menu_scpi.c ../src/scpi.c)
 foreach(t usb_desc vfat msc usb_files scpi_chan zoyi_scpi menu_scpi)
   target_include_directories(test_${t} PRIVATE ../src)
@@ -607,7 +623,7 @@ add_test(NAME vfat_read COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}
 set_tests_properties(vfat_image PROPERTIES FIXTURES_SETUP vfat_images)
 set_tests_properties(vfat_read PROPERTIES FIXTURES_REQUIRED vfat_images)
 
-# Label "full": slow, or needing the unit's flash dump or Tools-Bench. CI runs `ctest -LE full`;
+# Label "full": slow, or needing the unit's flash dump. CI runs `ctest -LE full`;
 # tools/release_check.sh runs everything before a release (owner, 2026-11-30).
 set(FULL_TESTS keys_svg cal layout selfcal_hw dataflash_store_full)  # shots and loader_update run in CI: the only power-cut checks of their kind
 foreach(i 0 1 2 3 4 5 levels)

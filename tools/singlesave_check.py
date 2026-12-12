@@ -2,14 +2,14 @@
 """Trigger > Save on Single on the scope: with it on, a Single capture completed by Force trigger saves one shot; with it
 off, none. The screen, sweep and setting are put back afterwards (the shots stay: oscm.py shots get).
 
-    Tools-Bench/.venv/bin/python tools/singlesave_check.py [--ble]
+    .venv/bin/python tools/singlesave_check.py [--ble]
 """
 import argparse
 import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "Tools-Bench" / "hds25s" / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "host"))
 import hds25s  # noqa: E402
 
 

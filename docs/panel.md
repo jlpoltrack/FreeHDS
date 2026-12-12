@@ -1,120 +1,92 @@
-# The web panel
+# The OpenOSC Panel
 
-`panel/` is a browser control panel for the scope: live traces, settings, the scope's readouts, screenshots, the meter
-and the generator, over USB with no driver and no app (Chrome, Edge, or Firefox 151+), or over Bluetooth through the
-scope's bridge (Chrome or Edge: meter, generator and a preview of the scope's screen; [Bluetooth](#bluetooth-built-2026-12-03)). It is Fyfar's
-[OpenOSC Panel](https://github.com/Fyfar/openosc-panel) (MIT, its `LICENSE` kept in `panel/`), imported unchanged at
-05c0214 (v0.31.0) in v0.13 and changed for FreeHDS since. The import's own commit `9c8d81c` is kept by the tag
-`pre-squash-20261204` (v0.13 is one commit since then), so `git diff 9c8d81c -- panel` shows everything of ours. Upstream's
-later commits are reviewed daily by the yoga server's `upstream-pr` job (`panel`, since 2026-12-05), as PRs with a review in
-`docs/upstream/<date>-panel.md`; what to take: [upstream/porting.md](upstream/porting.md). It still drives OpenOSC's ZOYI ZT703S and ZT706S as upstream does.
+FreeHDS works with Fyfar's [OpenOSC Panel](https://github.com/Fyfar/openosc-panel) (MIT), the browser panel for
+OpenOSC, through the owner's fork of it ([jlpoltrack/openosc-panel](https://github.com/jlpoltrack/openosc-panel),
+branch `hds25s-model`), which accepts FreeHDS: live traces, settings, readouts, screenshots, the meter and the
+generator over USB (Chrome, Edge, Firefox 151+). The fork's build is at **https://jlpoltrack.github.io/openosc-panel/**
+(GitHub Pages, public; owner, 2026-12-11): only `hds25s-model` deploys there, by hand (`gh workflow run deploy.yml -R
+jlpoltrack/openosc-panel --ref hds25s-model`), so syncing the fork's `main` with upstream leaves it alone. FreeHDS has no panel of its own (owner, 2026-12-11: our older panel,
+`panel/`, imported at upstream 0.31.0 in v0.13, was removed; it is kept by tag `v0.18.0`). The firmware follows the
+panel: what a panel release asks of the instrument is ported into the firmware, as SCPI in OpenOSC's names and reply
+forms. The browser flasher, which lived in `panel/`, is its own page now ([web-flasher.md](web-flasher.md)).
 
-## Use
+## How the panel takes the scope
 
-    cd panel
-    npm ci                    # once
-    npm run build             # dist/; npm run build:single makes one HTML file (dist/single/), usable from disk
-    npx vite preview          # http://localhost:4173 (Web Serial needs localhost or https)
+FreeHDS keeps its own identity and never impersonates OpenOSC (owner, 2026-12-11). Upstream's panel accepts only an
+OpenOSC device, so the live page at https://fyfar.github.io/openosc-panel/ refuses FreeHDS; the fork takes it:
 
-Hosted privately (owner, 2026-12-03): https://panel.example/ on the home server, tailnet only (`tailscale serve`;
-Notes-YogaServer `docs/bring-up.md`). The server rebuilds it from `main` within the hour after `panel/` changes (Notes-YogaServer
-`tools/freehds-panel/`); sooner by hand: `npm run build` and `rsync -a --delete dist/ yoga:freehds-panel/`. No
-GitHub Pages: those would be public. The panel keeps itself for offline use, so a device off the tailnet opens its last
-copy: the connect screen's "Panel build <hash> · <date>" (the last commit that changed `panel/`, `vite.config.ts`)
-tells which; compare it with `git log -1 --format="%h %cs" -- panel`.
-
-Connect over USB and pick **FreeHDS HDS25S**, or choose Bluetooth and pick **HDS25S** (one Bluetooth client at a time:
-disconnect it before `oscupdate.py`, `c3update.py` or `oscm.py --ble`). The panel holds the scope's CDC serial port; other tools still work at the
-same time over the vendor interface (`hds25s.py`) or BLE, all through one parser.
-
-## How it knows the scope
-
-- `*IDN?` `FreeHDS` (or `OpenHDS` before 2026-12-04, `OpenScopemeter` before 2026-12-01) and USB 1209:0002 (`src/link.ts`).
-- Features from `SYST:CAP?`, not from the version number (`src/device.ts` `openHdsCaps`): FreeHDS numbers its
-  versions its own way, so any copy of the panel works with any firmware. `DATA=WAVE;...;MEAS` gives the desktop reads
-  (`WAV:FRAM?`, `WAV:POIN:MODE PEAK`, `WAV:MEAS? SCR`). No files (`MMEM`), no qualified triggers, nothing of OpenOSC's
-  0.22 level. A firmware feature the panel should use gets a `SYST:CAP?` token first. Of upstream's 0.23 level,
-  `VWARN` turns on the meter warning's settings (`FW.vwarn`: the hazard banner follows `SYST:DMM:CONT? WARNING|WARNDC|WARNAC`,
-  read in V DC and V AC) and `RSSI` the signal level over Bluetooth (`FW.rssi`: `SYST:WIRE:RSSI?` every 5 s with the
-  `*IDN?` watch, the level in the status bar, an amber warning at -81 dBm or a poll over 1 s, "move the scope closer";
-  the level comes from the bridge, [bridge-ota.md](bridge-ota.md)); upstream's `v023` gate is split into `vwarn` and
-  `rssi` for this.
-- One session for scope, meter and generator: `SYST:MODE` changes only the screen (upstream's parallel mode).
-- The board's tables are swapped in at connect (`useBoard`): 29 timebases 5 ns-10 s, V/div 10 mV-10 V at 1x, probes
-  1/10/100/1000, one 8000-point record; generator sine 25 MHz, square and pulse 10 MHz, ramp 1 MHz, 0.01-5 Vpp, duty on
-  the pulse, output always off at power-up. Hidden: interleave, memory depth, thermocouple, power-on restore. Files shows only SCREENSHOTS: the Save key's
-  shots over `MMEM:CAT?`/`MMEM:DATA?` (firmware whose `SYST:CAP?` lists `FILES`). The panel follows the scope's Mode key
-  (`SYST:MODE?` once a second, a change it didn't make). Bode pairs CH1 and CH2 from one `WAV:FRAM?`: separate record
-  reads each restart the acquisition and never share one.
-- While the scope runs, the trace comes from `WAV:VIEW?` (the screen's 300 columns, read without stopping the
-  acquisition; firmware whose `SYST:CAP?` lists `VIEW`, older reads records) and the measurements are the panel's own on it: a record read stops and restarts the acquisition, which
-  blanks the scope's own trace for a moment, and at the panel's rate the screen stayed blank (2026-12-03). The record is
-  read when stopped and for the FFT, decode and X-Y, which then flicker the scope's screen. The panel shows the middle 10
-  of the screen's 12 divisions. Export (CSV, PNG, PulseView `.sr`; upstream 0.36) reads the full record of both
-  channels from one stopped record: a running scope gets `STOP`, then `RUN` or `SING` again (each read of a running
-  scope is a fresh record, so CH1 and CH2 used to come from two).
-  Acquisition > Live trace > Record reads the record while running too: 8000-point resolution in the browser, the
-  scope's own screen mostly blank (kept with the panel's view settings).
-- **Reference waveforms are the scope's own R1-R4** (owner, 2026-12-07; upstream 0.38 keeps two in the browser): the
-  Reference menu saves CH1 or CH2 into a slot, shows or hides it, sets Follow or Fixed and clears it, all with the
-  scope's `:REFerence<n>` commands, so the scope and the panel show the same ones and they survive a power-off. The
-  panel reads `REF:STAT?` once a pass (every 1 s, 3 s over BLE) and `SETup?`/`DATA?` only after a save or clear; it
-  draws them where the scope does (its screen columns, the timebase not followed), dimmed and dashed in the channel's
-  colour (upstream's look; the scope draws violet). Upstream's Load CSV is not taken. Gated on `SYST:CAP?` `REF`.
-- Queries the scope doesn't have are answered `NAN` in the panel and never sent (`src/openhds.ts`), so the error queue,
-  which every link shares, sees no `-113` from it. `SYST:LOADer` is blocked, as upstream blocks OpenOSC's firmware commands.
-- **Firmware update over USB** (connect screen, or the menu with an HDS25S): `src/fw/` and `src/views/FwUpdate.tsx`, its
-  own WebUSB connection to the scope's vendor interface (the link above is closed first), the sequence of
-  `oscupdate.py` over USB. Chrome or Edge; Linux needs a udev rule for 1209:0002, Windows the loader's WinUSB
-  descriptors (to do). [web-flasher.md](web-flasher.md).
-- **First install with a debug probe** (connect screen): `src/swd/` and `src/views/SwdInstall.tsx`, a CMSIS-DAP v2
-  probe over WebUSB doing what `tools/re/mcuflash.py` does: backup of the whole flash first, `install.bin` into the
-  app range only, back to stock from the backup. Chrome or Edge; backup and install tried on the owner's unit. [web-flasher.md](web-flasher.md#3-first-install-with-a-probe-built-and-tried-2026-12-07).
-
-## Checks
-
-- `npm run check`: upstream's 1,260 checks and our own plus `check-openhds` (a fake HDS25S that knows only our commands: connect,
-  the three views and the device info must send nothing it would refuse) and `check-fwupdate` (the USB update against
-  a fake scope that hands over to its loader: the image arrives whole; refusals and a failed END begin or run nothing) and
-  `check-swd` (the SWD install against a fake probe and GD32: only the app range changes, in `mcuflash.py`'s order;
-  a bad verify runs nothing; the refusals).
-- `npm run hw`: the panel's own code against the scope on USB, Node standing in for Web Serial (finds the scope's port
-  by its USB IDs, never another usbmodem): connect, frames, settings, readouts, screenshot, a meter reading, the
-  generator; the Mode key; then every setting changed from the store as a click does (scope, generator, meter: never a
-  current function), read back from the scope and kept by the panel, the Files dialog, and with `BODE=1` a short sweep
-  (gain needs CH2 on a circuit's output). Everything is put back and compared. Not while a browser holds the port.
-- `npm run hw:fwupdate -- ../build/app.bin`: the panel's USB update on the scope from Node (node-usb's WebUSB).
-- `npm run hw:swd -- info` or `-- backup out.bin`: the SWD code's read-only part on a real probe and scope.
-- `tools/panel_cmd_probe.py [--ble] [--dmm]` asks the scope every query the panel uses and lists what it answers.
-- `tools/viewcheck.py` checks `WAV:VIEW?` on the loopback: the edge at t = 0 and the record's levels at nine timebases.
-
-## Bluetooth (built 2026-12-03)
-
-Measured at 460800 baud, before the panel had BLE (`hds25s_ble.py`, one query at a time) against USB:
-
-| | USB (CDC) | BLE |
+| | FreeHDS answers | The fork |
 |---|---|---|
-| a round trip (`*IDN?`) | 1 ms | 60 ms |
-| one frame (`WAV:FRAM?`, ~1.1 KB) | 5-6 ms | 60 ms |
-| the scope's readouts (`WAV:MEAS? SCR`) | 1 ms | 30 ms |
-| the status queries of a pass (7) | a few ms | 450 ms (the counter queries wait for a count) |
-| the settings read (19, every few seconds) | a few ms | 590 ms |
-| screenshot (38 KB BMP) | ~0.2 s | 1.4 s |
+| USB | 1209:0002 (main image and loader); product string `FreeHDS HDS25S` | Web Serial's port filter, with our IDs added |
+| `*IDN?` | `FreeHDS,HDS25S,<serial>,<version>` | takes any `FreeHDS,...` as an HDS25S board, a sister model's name ([models.md](models.md)) included |
+| `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,OPENOSC=0.23.7,CHAN=2,REC=8000,...` | `MODEL=` picks the board's limits; `OPENOSC=` is the OpenOSC command level its feature gates compare, in place of our version |
 
-A scope pass (status, frame, readouts) costs about half a second over BLE one query at a time; the panel's four-deep
-pipelining would bring it to roughly 2-4 frames a second, against 20 or more over USB. Meter (3 readings a second at
-most) and generator need only a few queries and would work as well as over USB.
+`OPENOSC=` is our own token: `OPENOSC_LEVEL` in `src/scpi.h`, the OpenOSC release whose commands FreeHDS answers.
+Raising it is the owner's call: the fork then sends that level's commands. The loader answers
+`FreeHDS,HDS25S,<serial>,loader V<n> slot <A|B>`.
 
-Building it would need a Web Bluetooth transport for the bridge's Nordic UART service (upstream's is for OpenOSC's
-module), `B64` line decoding for binary replies and XON/XOFF dropped from the stream, about 150 lines in `src/link.ts` and
-`src/transports.ts`. Against it: a live scope at 2-4 frames a second, the bridge kept awake (it sleeps
-between commands otherwise) for as long as the panel polls, and Web Bluetooth only in Chromium browsers. Decided (owner, 2026-12-03): the meter,
-generator and scope over BLE, the scope from the screen view (`WAV:VIEW?` at 1.5 Mbaud: 39 ms with CH1, 64 ms with both; a
-two-channel record 0.35-0.42 s; at 460800 85-93 ms and about 1 s), status every 1.5 s and settings every 4 s and after an edit
-over BLE (`scope.ts` `slowLink`: every 0.5 s they took most of the link); the view is labelled a Bluetooth preview
-(USB is the scope's full link). While a reply is overdue the panel sends an empty line each second (`link.ts` `next`): the
-bridge sleeps 2 s after the last write, and Auto Setup's reply came later, Record mode off there, FFT, decode and X-Y slow; Bode USB only. The panel decodes
-the bridge's `B64` lines (`link.ts` `unB64`). As upstream's wireless links (0.38), a Bluetooth link silent through four
-resyncs in a row (about 17 s) is closed and reopened (`link.ts` `DEAD_SYNCS`), and an edit waits 6 s for its reply
-(3 s on USB). Each resync marks its try with `*ESE n` and `*ESE?`, which the scope has. Wi-Fi is OpenOSC's
-wireless module only (it joins a network and serves the panel itself); the bridge has no Wi-Fi.
+**The board.** The fork's `HDS25S` model carries our timebases, V/div, probes, single 8000-point record and generator
+limits. Offering it to Fyfar is the owner's call.
+
+## What worked (2026-12-11, panel 0.44.0, USB)
+
+Checked with `tools/openosc_panel_check.py` (below) on the owner's unit against the live upstream page, while the main
+image answered as OpenOSC (USB 0483:572A, `OpenOSC,DS1052,<serial>,0.23.7+FreeHDS.<version>`; reverted the same day):
+connect, the scope view (live screen trace, record, measurements, decoder tab), the meter (readings, ranges, hold,
+relative), the generator, the meter/scope switch (`SYST:MODE`; the panel reopens the port, FreeHDS keeps its session)
+and the device screenshot. No command the panel sent left an error. Repeated the same day with FreeHDS's own identity
+against the fork (local build and the Pages site): the same views, no command error, the screenshot in 836 ms, the
+HDS25S's limits in the Arbitrary tab. Not yet tried: a Bode sweep and an arbitrary upload from the panel (an upload
+over SCPI, as the panel sends it, read back equal on the scope).
+
+Repeated on 2026-12-12 with panel 0.45.0 (merged into the fork): every view, no command error. The fork hides 0.45.0's
+servo tester: it plays a 50 Hz square with a set duty, and the HDS25S's square is always 50 %.
+
+What the panel asks and FreeHDS doesn't answer yet (it copes: single queries, hidden or default controls). These are the
+work the yoga job's panel reviews port:
+
+- `ACQ:STAT?`, `ACQ:SETT?` (the 0.22 grouped reads; the panel falls back to single queries, about 5 frames a second)
+- `ACQ:INT?`, `ACQ:INT:STAT?`, `ACQ:PROG?`
+- the qualified trigger: `TRIG:WHEN?`, `TRIG:TIME:LOW?|UPP?`, `TRIG:LEV:LOW?|HIGH?` (`TRIG:MODE` answers `EDGE` and
+  takes only it since 2026-12-11: the Bode sweep stopped at its `TRIG:MODE EDGE` before)
+- the meter's `DMM:` forms (`DMM:FUNC?`, `DMM:AUTO?`), `SYST:DMM:TEMP:*`
+- `DISP:CONT? POSITION<n>` (answered `NAN`)
+- an unknown query is answered `error`; OpenOSC raises `-113` and sends nothing
+
+The arbitrary generator (`SOUR:ARB:DATA`, `SRAT`, `POIN?`, `SOUR?`) is built since 2026-12-11, over USB only
+([scpi.md](scpi.md#arbitrary-waveform)); over BLE the upload is refused (`-168`). The fork's HDS25S model has its
+limits: `arb: {minPts: 2, maxPts: 1024, maxRate: 20e6}`.
+
+**Bode.** The panel sweeps from the host (`src/io/bode.ts`): per point it sets the generator, then polls
+`WAV:SOUR CHAN1;WAV:POIN 0;WAV:PRE?;WAV:SEQ?` until the number moves twice, and reads CH1 and CH2 with `WAV:PRE?`,
+`WAV:DATA?`, `WAV:SEQ?` each, keeping the pair only when both carry the same number. That rests on OpenOSC's record
+lease: a repeated `PRE?` on CH1 takes a newer record, CH2's first `PRE?` keeps CH1's. Until 2026-12-11 `WAV:SEQ?` moved
+only on `WAV:SNAP` or a read, so the sweep of 2026-12-11 skipped all 41 points; FreeHDS now holds a record as OpenOSC
+does ([scpi.md](scpi.md#one-record)): each poll's repeated `PRE?` waits for a record begun after the last restart and
+numbers it, and the CH1/CH2 reads are of one paused acquisition. Checked on the host (`test_zoyi_scpi`'s Bode point);
+the sweep on the scope is next.
+
+**Bluetooth.** The panel's Bluetooth link is the Nordic UART service, which the bridge offers. The bridge hands a BLE
+host binary replies as USB does and stays awake until a query's reply is in ([bridge-ota.md](bridge-ota.md)); not yet
+tried with the panel on hardware.
+
+## The headless check
+
+    uv run --no-project --with playwright --with pyserial tools/openosc_panel_check.py --url http://localhost:4173/ [--out DIR]
+    (once: uv run --no-project --with playwright playwright install chromium)
+
+Runs against the fork's Pages site (`--url https://jlpoltrack.github.io/openosc-panel/`) or a local build: in
+`~/Projects/Forks/openosc-panel` (branch `hds25s-model`), `npm run build`, then `npx vite preview` (port 4173). Without `--url` it opens the live upstream page, which refuses
+FreeHDS. It opens the panel in headless Chromium with a stand-in for Web Serial that reports the scope's USB IDs and
+passes bytes to its USB serial port, connects, visits every tab and takes the device screenshot. It writes
+`traffic.log` (every line both ways), `summary.txt` (each query and its replies, `NAN` replies, commands that left an
+error, resyncs, console errors) and a screenshot per view. It clicks only tabs and the screenshot button: never a meter
+function, the generator output or a Bode sweep. Chrome's own serial stack and the port chooser are not exercised: try
+a release once in a real browser.
+
+## Upstream reviews
+
+The yoga server's `upstream-pr` job reviews each panel release for what it asks of the instrument, ports the
+SCPI-only part into the firmware and leaves the rest under "Needs your call"
+([upstream/porting.md](upstream/porting.md)). Reviews before 2026-12-11 ported into
+the old `panel/`.

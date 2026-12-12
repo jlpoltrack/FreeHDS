@@ -5,8 +5,7 @@
     python tools/oscupdate.py --ble build/app.bin   # through the C3 bridge
     python tools/oscupdate.py --status [--ble]      # which side answers (main image or loader) and the loader's state
 
-Run with Tools-Bench's venv (pyusb, bleak); the hds25s library comes from Tools-Bench beside this repo (moved here
-from Tools-Bench hds25s/tools on 2026-12-03).
+Run with this repo's .venv (pyusb, bleak); the hds25s library is tools/host/.
 
 The running main image is asked into the loader (:SYSTem:LOADer); the loader takes the image in order, writes it
 page by page, checks the CRC over the flash and commits it last, then starts it. A cut-short update leaves no
@@ -36,10 +35,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / "Tools-Bench" / "hds25s" / "tools"))  # the hds25s library, beside this repo
+sys.path.insert(0, str(HERE / "host"))  # the hds25s library
 import hds25s  # noqa: E402
 
-# Repeated from Hardware-FreeHDS src/layout.h (its tools/check_layout.py compares them): the main image
+# Repeated from FreeHDS src/layout.h (its tools/check_layout.py compares them): the main image
 # follows stage 0 and ends at loader slot A, below B and the commit page (layout V3)
 STAGE0_BASE = 0x0800C800
 STAGE0_SIZE = 0x800
@@ -165,7 +164,7 @@ def into_loader_ble(s: hds25s.HDS25S) -> str:
     idn = idn_retry(s)
     if "loader" not in idn:
         raise SystemExit(f"still the main image after :SYSTem:LOADer: {idn}. The installed loader likely "
-                         "predates BLE updates: install the new one by SWD (Hardware-FreeHDS "
+                         "predates BLE updates: install the new one by SWD (FreeHDS "
                          "tools/re/mcuflash.py write-app install.bin)")
     return idn
 
@@ -198,7 +197,7 @@ def loader_layout(s: hds25s.HDS25S, tries: int = 2) -> Layout:
         except (hds25s.HDS25SError, ValueError, IndexError):
             continue
     raise SystemExit("the loader does not answer :LOADer:LAYout?: a loader of the first layout (V6 or older), which "
-                     "is no longer supported; install by SWD (Hardware-FreeHDS tools/re/mcuflash.py write-app)")
+                     "is no longer supported; install by SWD (FreeHDS tools/re/mcuflash.py write-app)")
 
 
 def vectors_ok(img: bytes, layout: Layout = LAYOUT_V3) -> bool:
@@ -214,7 +213,7 @@ def check_image(img: bytes, layout: Layout) -> str | None:
     if layout.number == 2:
         return ("the loader serves layout V2 (48 KB loader slots): this unit needs the one-time move to layout V3 "
                 "first with the migration image M3, built from tag layout-v2-migration and sent by that tag's "
-                "tools/oscupdate.py --migrate (Hardware-FreeHDS docs/install-recovery.md section 8)")
+                "tools/oscupdate.py --migrate (FreeHDS docs/install-recovery.md section 8)")
     if layout != LAYOUT_V3:
         return (f"the loader serves layout V{layout.number} at {layout.base:#x} ({layout.max} bytes): "
                 f"this tool knows only V{LAYOUT_NUMBER} at {APP_BASE:#x}")
@@ -452,7 +451,7 @@ def status(ble: str | None = None):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("image", nargs="?", type=Path, help="build/app.bin of Hardware-FreeHDS")
+    ap.add_argument("image", nargs="?", type=Path, help="build/app.bin of FreeHDS")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--ble", action="store_true", help="through the BLE bridge inside the scope")
     ap.add_argument("--ble-name", default=BLE_NAME, help=f"the bridge's BLE name (default {BLE_NAME})")

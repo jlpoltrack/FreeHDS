@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks that nothing repeats the flash layout out of step with src/layout.h: the linker scripts take it from the
-header (no addresses of their own), and tools/re/mcuflash.py, tools/oscupdate.py and the panel's flashers
-(panel/src/fw/update.ts, panel/src/swd/gd32.ts; the only other copies) agree on every constant of layout.h they share by name,
+header (no addresses of their own), and tools/re/mcuflash.py, tools/oscupdate.py and the browser flasher
+(flasher/src/fw/update.ts, flasher/src/swd/gd32.ts; the only other copies) agree on every constant of layout.h they share by name,
 and the two updaters name its LAYOUT_NUMBER. Also the USART0 rate: src/uart_baud.h and the bridge's
 bridge/main/link_baud.h must be the same, one both clocks make within 0.3 %.
 
@@ -60,13 +60,13 @@ def main() -> int:
         print(f"{fname}: {len(shared)} constants agree" if shared else "")
     # The updaters refuse a loader of another layout by its number: both must name the one layout.h gives
     for fname, names in (("tools/oscupdate.py", assignments(ROOT / "tools" / "oscupdate.py")),
-                         ("panel/src/fw/update.ts", dict(re.findall(r"^export const (LAYOUT_NUMBER) = (\d+);",
-                                                                    (ROOT / "panel/src/fw/update.ts").read_text(), re.M)))):
+                         ("flasher/src/fw/update.ts", dict(re.findall(r"^export const (LAYOUT_NUMBER) = (\d+);",
+                                                                    (ROOT / "flasher/src/fw/update.ts").read_text(), re.M)))):
         if str(names.get("LAYOUT_NUMBER")) != str(layout["LAYOUT_NUMBER"]):
             print(f"{fname}: LAYOUT_NUMBER {names.get('LAYOUT_NUMBER')}, layout.h says {layout['LAYOUT_NUMBER']}")
             bad += 1
-    # The panel's USB updater and SWD installer (TypeScript): `export const NAME = <number>;`
-    for ts, least in (("panel/src/fw/update.ts", 5), ("panel/src/swd/gd32.ts", 20)):
+    # The browser flasher's USB updater and SWD installer (TypeScript): `export const NAME = <number>;`
+    for ts, least in (("flasher/src/fw/update.ts", 5), ("flasher/src/swd/gd32.ts", 20)):
         theirs = {m[1]: int(m[2], 0) for m in re.finditer(r"^export const ([A-Z0-9_]+) = (0x[0-9a-fA-F]+|\d+);",
                                                           (ROOT / ts).read_text(), re.M)}
         shared = sorted(set(theirs) & set(layout))
@@ -78,6 +78,12 @@ def main() -> int:
                 print(f"{ts}: {k} = {theirs[k]:#x}, layout.h says {layout[k]:#x}")
                 bad += 1
         print(f"{ts}: {len(shared)} constants agree")
+    # The boards the two SWD installers accept: one rule
+    res = [re.search(r'^(?:export const )?MODEL_RE = "([^"]+)"', (ROOT / f).read_text(), re.M)
+           for f in ("tools/re/mcuflash.py", "flasher/src/swd/gd32.ts")]
+    if not all(res) or res[0][1] != res[1][1]:
+        print("MODEL_RE: mcuflash.py and gd32.ts differ")
+        bad += 1
     # The USART0 rate: one constant on each side of the link, which must agree
     mine = re.search(r"#define\s+UART_LINK_BAUD\s+(\d+)U", (ROOT / "src" / "uart_baud.h").read_text())
     theirs = re.search(r"#define\s+LINK_BAUD\s+(\d+)", (ROOT / "bridge" / "main" / "link_baud.h").read_text())

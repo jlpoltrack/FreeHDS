@@ -111,7 +111,7 @@ void scope_measure(int ch, struct scope_meas *m) {
 static bool readout_begin(int ch, uint8_t *src, uint32_t timeout_ms) {
     *src = ch == 2 ? 0x4C : 0x4B;
     fpga_write(0x3A, 1);
-    if (!scope_priv_running()) fpga_write(0x11, 1);  // stopped: the FPGA resamples the stored record
+    if (!scope_priv_running() || scope_paused()) fpga_write(0x11, 1);  // stopped: the FPGA resamples the stored record
     uint32_t t0 = board_millis();
     bool ready;
     while (!(ready = fpga_read(0x3B) == 1) && board_millis() - t0 < timeout_ms) {

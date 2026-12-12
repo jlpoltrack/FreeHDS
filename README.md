@@ -1,4 +1,4 @@
-# Hardware-FreeHDS
+# FreeHDS
 
 Open-source replacement firmware for the Owon HDS25S handheld oscilloscope, multimeter and signal generator
 (GD32F303VET6 MCU, Anlogic EG4X20 FPGA). It replaces Owon's application and leaves Owon's bootloader and the unit's
@@ -36,7 +36,9 @@ the hardware is too different to fork it.
   min/max/average, a trend from 10 s to 1 h. Current is never selected unasked.
 - **Generator:** sine to 25 MHz, square and pulse to 10 MHz, ramp to 1 MHz; the output always starts off.
 - **Connectivity:** OpenOSC's SCPI over USB (also a read-only drive with screenshots and a serial port, for zoyi_gui)
-  and over BLE through an ESP32-C3 inside the case. Every setting has a command.
+  and over BLE through an ESP32-C3 inside the case. Every setting has a command. Fyfar's
+  [OpenOSC Panel](https://github.com/Fyfar/openosc-panel) works with it as built from the fork
+  [jlpoltrack/openosc-panel](https://github.com/jlpoltrack/openosc-panel) ([docs/panel.md](docs/panel.md)).
 - **Everyday:** settings kept over power-off, dim, auto off and wake on activity, 20 screenshots in flash (Save key).
 - **Safe updates:** a resident loader in two slots; an update cut short leaves the loader in charge, and a rerun finishes it.
 
@@ -63,9 +65,16 @@ install image ([wiring and backups](docs/hardware/README.md)):
     cmake -S . -B build && cmake --build build         # CMake 3.25+, Arm GNU Toolchain 15.3.Rel2
     tools/re/mcuflash.py write-app build/install.bin
 
-Later updates go over USB (about 4 s) or BLE (about 15 s), with Tools-Bench's venv (its `hds25s` library beside this repo):
+Or from Chrome or Edge without Python: the browser flasher (`flasher/`, [docs/web-flasher.md](docs/web-flasher.md))
+installs with a CMSIS-DAP probe (backup first, restore from it) and updates over USB.
 
-    python tools/oscupdate.py [--ble] build/app.bin
+Later updates go over USB (about 4 s) or BLE (about 15 s), with Python
+(`uv venv && uv pip install -r tools/requirements.txt`, and libusb from Homebrew or your distribution):
+
+    .venv/bin/python tools/oscupdate.py [--ble] build/app.bin
+
+The same environment runs the everyday tools in `tools/host/`: `hds.py` (status, captures, meter, generator, any SCPI
+command) and `oscm.py` (screenshots, keys, log).
 
 Hold F1 at power-on to stay in the loader. Back to stock from your own backup (Owon's code is never in this repository):
 `tools/re/mcuflash.py restore-app out/firmware/gd32f303-flash-a.bin --force`.
@@ -73,8 +82,9 @@ Hold F1 at power-on to stay in the loader. Back to stock from your own backup (O
 ## Documentation
 
 - [CHANGELOG.md](CHANGELOG.md), [docs/user-guide.md](docs/user-guide.md) (screens, keys, menus), [docs/scpi.md](docs/scpi.md)
-  (commands over USB and BLE), [docs/loader-and-updates.md](docs/loader-and-updates.md), [docs/bridge-ota.md](docs/bridge-ota.md), [docs/panel.md](docs/panel.md) (the web panel)
-  (the BLE bridge: its firmware in `bridge/`, updates, link rate and flow control)
+  (commands over USB and BLE), [docs/loader-and-updates.md](docs/loader-and-updates.md), [docs/bridge-ota.md](docs/bridge-ota.md)
+  (the BLE bridge: its firmware in `bridge/`, updates, link rate and flow control), [docs/web-flasher.md](docs/web-flasher.md)
+  (the browser flasher), [docs/panel.md](docs/panel.md) (Fyfar's OpenOSC Panel with FreeHDS)
 - [docs/development.md](docs/development.md) (build, tests, tools, source layout), [docs/internals.md](docs/internals.md),
   [AGENTS.md](AGENTS.md) (rules), [docs/todo.md](docs/todo.md)
 - Research: [docs/re/](docs/re/) (stock firmware, FPGA registers), [docs/hardware/](docs/hardware/) (teardown, SWD),
@@ -82,9 +92,9 @@ Hold F1 at power-on to stay in the loader. Back to stock from your own backup (O
 
 ## License
 
-GPL-3.0 ([LICENSE](LICENSE)), except `bridge/` (the BLE bridge's ESP32-C3 firmware, moved from Tools-Bench), which keeps its
-MIT licence ([bridge/LICENSE](bridge/LICENSE)), and `panel/` (the web panel, Fyfar's OpenOSC Panel with our changes), MIT
-under its author's notice ([panel/LICENSE](panel/LICENSE)). Third-party: ARM's CMSIS Core headers (Apache-2.0, fetched at build
+GPL-3.0 ([LICENSE](LICENSE)), except `bridge/` (the BLE bridge's ESP32-C3 firmware), which keeps its
+MIT licence ([bridge/LICENSE](bridge/LICENSE)), and the few files of `flasher/` taken from Fyfar's OpenOSC Panel, MIT
+under its author's notice (marked in their first line; [flasher/LICENSE](flasher/LICENSE)). Third-party: ARM's CMSIS Core headers (Apache-2.0, fetched at build
 time) and the X11 misc-fixed fonts (public domain) behind the loader's fonts. The UI text is Adobe's Helvetica and Symbol
 bitmaps from X11 (Copyright Adobe Systems and Digital Equipment Corporation, permissive licence in
 `src/ui/COPYING-AdobeHelvetica.txt`); the meter's unit is IBM Plex Sans (SIL Open Font License 1.1,

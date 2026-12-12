@@ -16,7 +16,7 @@
 #define SR1_WEL 0x02U
 
 // Limits are the datasheet's worst cases (GD25Q64E AC characteristics: page program 4 ms, sector erase 800 ms) with
-// room; a wait that reaches them is a fault, not a delay to wait out.
+// room (the Macronix part's are to be checked); a wait that reaches them is a fault, not a delay to wait out.
 #define PROG_MAX_US 20000U
 #define ERASE_MAX_US 2000000U
 #define OPEN_BUSY_MAX_US 1500000U  // an erase the last boot started may still run
@@ -203,7 +203,8 @@ bool df_erase(uint32_t addr) {
 
 void df_status(void) {
     D.info.sr1 = read_sr(CMD_RDSR1);
-    D.info.sr2 = read_sr(CMD_RDSR2);
+    // 35h is GigaDevice's second status register, but another command on other makers' chips: never sent to those
+    D.info.sr2 = D.info.jedec[0] == DF_JEDEC_GD >> 16 ? read_sr(CMD_RDSR2) : 0;
 }
 
 const struct df_info *df_info(void) { return &D.info; }
@@ -287,7 +288,7 @@ enum df_state df_open(void) {
     sel(false);
     uint32_t id = (uint32_t)D.info.jedec[0] << 16 | (uint32_t)D.info.jedec[1] << 8 | D.info.jedec[2];
     if (id == 0 || id == 0xFFFFFFU) return D.info.state = DF_ABSENT;
-    if (id != DF_JEDEC_ID) return D.info.state = DF_WRONG_ID;
+    if (id != DF_JEDEC_GD && id != DF_JEDEC_MX) return D.info.state = DF_WRONG_ID;
     df_status();
     D.can_write = true;
     D.info.state = open_super();

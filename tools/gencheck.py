@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The generator on the loopback (Gen Out -> CH1, no terminator unless --load 50): Amplitude against Pk-pk on a sine
 and a square, then every library shape (SOUR:FUNC ARB) at 1 kHz: its levels, and its form fitted against
-src/genwave.c's own values (compiled here with the host's cc and loaded through ctypes).
+src/genwave.c's own values (compiled here with the host's cc and loaded through ctypes). Over USB also an uploaded
+table (SOUR:ARB:DATA): its levels and steps at 1024 points, and its repetition at 20 MS/s.
 
     gencheck.py [--ble [NAME]] [--load 50]
 
 --load 50 sets OUTP:LOAD 50 (for a 50 ohm feed-through on CH1): the levels must then hold at the load.
-Settings and the generator are put back. Run in Tools-Bench's venv with the scope on the open firmware.
+Settings and the generator are put back. Run in this repo's .venv with the scope on the open firmware.
 """
 import argparse
 import ctypes
@@ -62,6 +63,17 @@ def fit(t, v, table):
     return best
 
 
+def upload(s, codes, rate):
+    """A table of codes 0-4095 played at RATE points a second, sent as the OpenOSC Panel does."""
+    data = codes.astype("<u2").tobytes()
+    n = str(len(data))
+    s.write(f"SOUR:ARB:SRAT {rate:.0f}")
+    s.link.write(f"SOUR:ARB:DATA #{len(n)}{n}".encode() + data + b"\n", 2000)
+    s.write("SOUR:FUNC ARB")
+    err = s.query("SYST:ERR?")
+    check(f"upload of {len(codes)} points taken", err.startswith("0") and int(s.query("SOUR:ARB:POIN?")) == len(codes), err)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ble", nargs="?", const="HDS25S", help="through the BLE bridge (its name, default HDS25S)")
@@ -71,7 +83,7 @@ def main():
     if a.load == "50":
         AMP, VDIV = 1.4, 0.2
     tables = genwave_tables()
-    sys.path.append(str(HERE.parents[1] / "Tools-Bench" / "hds25s" / "tools"))
+    sys.path.append(str(HERE / "host"))
     import hds25s  # noqa: E402
     s = hds25s.HDS25S(ble=a.ble) if a.ble else hds25s.HDS25S()
     s.write("SYST:MODE SCOP")
@@ -105,6 +117,22 @@ def main():
                   f"{lo:+.3f} .. {hi:+.3f} V")
             check(f"{name}: form as genwave.c", r <= 0.03 and abs(abs(gain) - AMP) <= 0.06 * AMP,
                   f"residual {100 * r:.1f} % of the swing, gain {gain:+.3f} V, offset {off:+.3f} V")
+        if not a.ble:  # the block is USB only
+            steps = (0, 4095, 1365, 2730, 1365)  # no symmetry: a reversed or shifted table can't pass as this one
+            codes = np.array([steps[i * 5 // 1024] for i in range(1024)])
+            upload(s, codes, 1024 * FREQ)
+            time.sleep(1.0)
+            t, v = s.waveform(1)
+            r, gain, off = fit(t, v, codes[np.arange(N) * 1024 // N] / 4095.0)
+            lo, hi = sorted((off, off + gain))
+            check("uploaded table, 1024 points: levels", abs(lo + AMP / 2) <= 0.035 * AMP and abs(hi - AMP / 2) <= 0.035 * AMP,
+                  f"{lo:+.3f} .. {hi:+.3f} V")
+            check("uploaded table: steps", r <= 0.03 and abs(gain - AMP) <= 0.06 * AMP, f"residual {100 * r:.1f} %, gain {gain:+.3f} V")
+            upload(s, np.array([0] * 10 + [4095] * 10), 20e6)
+            s.write("TIM:SCAL 0.0000005")
+            time.sleep(1.0)
+            f = float(np.median([s.measure(1, "FREQ") for _ in range(3)]))
+            check("uploaded table, 20 points at 20 MS/s: 1 MHz", abs(f - 1e6) <= 5e3, f"{f:.0f} Hz")
     finally:
         for k, v in was.items():
             if k != "OUTP":

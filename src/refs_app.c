@@ -217,7 +217,7 @@ static int q_follow(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 // "<signature>,<held>,<shown>,<follow>": the signature changes with every save or clear; the rest are masks, bit n Rn+1.
-// One query for a host that keeps copies (the panel): it re-reads DATA? and SETup? only when the signature moves.
+// One query for a host that keeps copies: it re-reads DATA? and SETup? only when the signature moves.
 static int q_state(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     unsigned held = 0;

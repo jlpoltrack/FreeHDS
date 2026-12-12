@@ -5,7 +5,7 @@ Status: first pass, 2026-11-29, from static analysis and emulation; **partly che
 Phase 3 of the historical plan (tag `v0.9`). The MCU (GD32F303) drives Owon's stock bitstream in
 the Anlogic EG4X20 through 256 16-bit registers on EXMC; this file says what the stock app writes and reads, in
 which order, and what each register *likely* means. Background: [`bringup-notes.md`](bringup-notes.md) (EXMC
-timing, LCD frame, palette), [`firmware-analysis.md`](firmware-analysis.md), Tools-Bench `hds25s/docs/protocol.md`.
+timing, LCD frame, palette), [`firmware-analysis.md`](firmware-analysis.md), the owner's bench notes, `hds25s/docs/protocol.md`.
 
 Owon's code stays out of git: addresses, constants and descriptions only. Addresses are in the app
 (`0800C800`-) of `out/firmware/gd32f303-flash-a.bin`.
@@ -133,7 +133,7 @@ Direction is from the MCU. Values in backticks are hexadecimal, plain numbers de
 | `20`/`21` | `45` | W | 32 | Number of values the resampler produces: 600 (two per column), 300 when `1E` = 1; the record length for the deep read | `0804149A`, `0804163E` | E |
 | `25` | `44` | W | 16 | Interpolation factor: 1 normally; 2, 5, 10, 20 at 50, 20, 10, 5 ns/div (one channel) | `080414F6` | E |
 | `22`/`23` | `41` | W | 32 | Signed fine shift of the window (trigger delay compensation), from the calibration record by rate mode and column step: −147 at step 20, −177 at step 25, −87 at step 10 (125 MS/s). 0 for the deep read | `08041464`, value from `08038EA4` | E, calibration |
-| `24` | `47` | W | 16 | Second compensation value from the same lookup: 0 except at 5 ns (`FFFA`) and 10 ns (`0005`). On the scope it is a fine trigger delay read as 8 bits: the trigger's record sample moves on by `24 & 0xFF` (-6: 250 samples; Hardware-FreeHDS, 2026-12-02) | `08041506` | E, calibration, scope |
+| `24` | `47` | W | 16 | Second compensation value from the same lookup: 0 except at 5 ns (`FFFA`) and 10 ns (`0005`). On the scope it is a fine trigger delay read as 8 bits: the trigger's record sample moves on by `24 & 0xFF` (-6: 250 samples; FreeHDS, 2026-12-02) | `08041506` | E, calibration, scope |
 | `26` | `27` | W | 16 | Roll (scan) mode: 1 at 100 ms/div and slower | `08041404`, `0804141E` | E |
 | `27` | `1D` | W | 16 | Channels on: bit 0 CH1, bit 1 CH2. Written before and after every setup | `0802EA3C` | E |
 | `2B` | `25` | W | 16 | Acquire mode: 0 sample, 1 peak detect | `0800EB3E`; `:ACQuire:MODe` | E |
@@ -185,7 +185,7 @@ With both channels on, 250 MS/s is not used: 1 us/div gives `14` = 1, `1E` = 5, 
 | `6C`, `6D` | `4F`, `50` | W | 16 | Display gain for a stopped record, CH1 and CH2: `0x400` = ×1, `0x800` after 1 V → 500 mV | `08041544`, `08023090` | E |
 | `6E`, `6F` | `51`, `52` | W | 16 | Display shift for a stopped record: the position now, counts (0 while running). Drawn = (sample + `70`) x gain / 0x400 + `6E` | `08023090`; checked 2026-12-02 | E |
 | `70`, `71` | `53`, `54` | W | 16 | Shift before the gain: minus the position at the stop (0 while running; `0x32` = CH2's -50 at boot) | `08023090`; checked 2026-12-02 | E |
-| `2E` | `22` | W | 16 | Bandwidth limit, a bit per channel, set = limited on this board (stock writes it inverted on "_LS" boards, FromAtotheZ/OpenHDS notes). **Not written by stock on the HDS25S** (model check `08016AC4`); Hardware-FreeHDS writes it (`CHAN<n>:BWL`, bit 0 checked on the scope) | `0802E27C` | S, scope |
+| `2E` | `22` | W | 16 | Bandwidth limit, a bit per channel, set = limited on this board (stock writes it inverted on "_LS" boards, FromAtotheZ/OpenHDS notes). **Not written by stock on the HDS25S** (model check `08016AC4`); FreeHDS writes it (`CHAN<n>:BWL`, bit 0 checked on the scope) | `0802E27C` | S, scope |
 
 ### Trigger
 
@@ -240,14 +240,14 @@ Read by SCPI `:MEASurement:…?` and the on-screen measurements. CH1 register fi
 | `41`/`42`, `43`/`44` | `4B`, `4C` | R | 32 | Frequency counter: signal cycles, CH1 and CH2 (read only when `3C` is set) | `08039C98`, `08039BE6` | S |
 | `45`/`46`, `47`/`48` | `4D`, `4E` | R | 32 | Frequency counter: gate length in clock periods | `08039CA8` | S |
 
-Measured 2026-12-01 (`tools/frontcheck.py` in Tools-Bench): the gate counter keeps counting the live input while acquisition is
+Measured 2026-12-01 (the owner's bench script `frontcheck.py`): the gate counter keeps counting the live input while acquisition is
 stopped (the firmware holds the last running count), and 180 reads around a cycle count of 65,536 showed no torn 16-bit
 halves. Reg `29` with CH2 off: CH1 AC at 250 MS/s showed no comb with CH2's field at its own code or at CH1's.
 
 
 The MCU only scales these (counts × V/div / 25, sample periods × rate); it does not compute them from samples.
 
-**The period comparator must be written by the MCU** (found 2026-11-29, Hardware-FreeHDS, from stock's
+**The period comparator must be written by the MCU** (found 2026-11-29, FreeHDS, from stock's
 `08045528` and `emu-idle.log`). Our open firmware never wrote `D6`-`D9` or `F2`/`F3`. After a power cycle (FPGA
 registers at reset), `:MEASurement:CH1:FREQuency?` on a 1 Vpp sine read 3-7x high at every timebase and trigger
 level, while the captured samples had the right period: ±1-count noise on the sine's slow edge, with no
@@ -386,7 +386,7 @@ Whole record (`08023F00`, the CSV export; S):
 4. Per channel, in blocks of at most 600: two discarded reads, then the block's reads of `4B` or `4C`.
 5. `39` = 0, `4D` = 1; if it was running, a full setup (`10` = 1) to resume.
 
-Volts = (value − position) × V/div / 25, as in Tools-Bench `hds25s/docs/protocol.md`; the position is the one written to `37`/`38`.
+Volts = (value − position) × V/div / 25, as in the owner's bench notes, `hds25s/docs/protocol.md`; the position is the one written to `37`/`38`.
 
 ### Timebase, horizontal position, depth
 
@@ -612,7 +612,7 @@ reads the UI shows "Vpp=0.000mV", so the measurement paths ran only as far as th
 | ~~Is pixel value 0 the key colour?~~ **Settled 2026-11-29: yes.** Does `03` bit 1 switch the trace layer? | Toggle `03` between 1 and 3 under a test frame |
 | What do `10` and `11` need beforehand (order, delays)? Stock writes them last, with no delay | SWD breakpoint log on `080153EE`/`080153FA` (watchdog frozen) while changing the timebase: compare with `emu-boot.log` |
 | `22`/`23`, `24` units | Shift them by hand on a stopped edge and watch the trace move |
-| ~~`14` = 2: interleaved single channel?~~ **Yes** (125 MHz line, -44 dB, in the 250 MS/s deep record, 2026-11-30). Sensitivity of `B3`, `5A` and `D0`, which half is odd or even in the record | Tools-Bench `ilvcheck.py` with `:DEBug:ILV` steps |
+| ~~`14` = 2: interleaved single channel?~~ **Yes** (125 MHz line, -44 dB, in the 250 MS/s deep record, 2026-11-30). Sensitivity of `B3`, `5A` and `D0`, which half is odd or even in the record | the owner's bench script `ilvcheck.py` with `:DEBug:ILV` steps |
 | `59`/`5A`: gain or balance? `AE`/`7F`: relay drive? | Scope the front end, or step `59` while reading a DC level |
 | `D0`/`D1`, `F8`, `76`, `8C`-`8E`, `E8`/`F1`/`F2`/`F3` | SWD log during the matching menu action (trigger 50%, autoset, generator modulation if any) |
 | `FC` target (LCD driver?) | Skip the list in our firmware and look at the picture; or trace the FPGA balls with the DS300 map |

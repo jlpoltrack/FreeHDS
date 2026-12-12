@@ -1,6 +1,6 @@
 // Flash and RAM layout (V3) shared by stage 0, the loader slots, the main image and the tools (docs/loader-and-updates.md).
 // The single source of truth: the linker scripts (ld/*.ld, preprocessed with this file) and tools/mkinstall.py
-// read it; tools/check_layout.py compares tools/re/mcuflash.py, tools/oscupdate.py and the panel's copies.
+// read it; tools/check_layout.py compares tools/re/mcuflash.py, tools/oscupdate.py and the browser flasher's copies.
 #ifndef LAYOUT_H
 #define LAYOUT_H
 
@@ -39,7 +39,7 @@
 #define STAGE0_VERSION 3  // the layout it serves: the main image writes loader slots only under a stage 0 this new
 #define LAYOUT_NUMBER 3  // :LOADer:LAYout? tells which layout a loader serves
 
-#define LOADER_VERSION_DEFAULT 23 // cmake -DLOADER_VERSION=n overrides; bump with every loader change
+#define LOADER_VERSION_DEFAULT 26 // cmake -DLOADER_VERSION=n overrides; bump with every loader change
 
 #ifndef LINKER_SCRIPT
 

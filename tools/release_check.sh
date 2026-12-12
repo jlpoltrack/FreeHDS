@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Everything CI leaves out, before a release: the ARM build, every host test (labelled "full" included) with clang and
-# GCC, the stock boot comparison, the BLE bridge's build (ESP-IDF, tools/idf.sh) and the web panel's checks (npm). Needs out/firmware/ (the unit's dump) and Tools-Bench beside this repo.
+# GCC, the stock boot comparison, the BLE bridge's build (ESP-IDF, tools/idf.sh) and the browser flasher's checks (npm). Needs out/firmware/ (the unit's dump) and .venv (tools/requirements.txt).
 # Usage: tools/release_check.sh [work_dir]   (default build/release-check, kept so reruns only rebuild what changed)
 set -e
 root=${0:A:h:h}
@@ -57,12 +57,12 @@ if (( bridge )) || grep -E "bridge/(main|test)/.*(warning|error)" "$work/bridge.
   print "bridge build failed or has warnings: see $work/bridge.log"
   exit 1
 fi
-print "== web panel (type check, its checks with check-openhds, build)"
-panel=0
-{ npm --prefix "$root/panel" ci --no-audit --no-fund && npm --prefix "$root/panel" run build && npm --prefix "$root/panel" run check; } > "$work/panel.log" 2>&1 || panel=$?
-grep -E "checks passed|check-openhds" "$work/panel.log" || true
-if (( panel )); then
-  print "panel failed: see $work/panel.log"
+print "== browser flasher (type checks, check:fwupdate and check:swd, build)"
+flasher=0
+{ npm --prefix "$root/flasher" ci --no-audit --no-fund && npm --prefix "$root/flasher" run build && npm --prefix "$root/flasher" run check; } > "$work/flasher.log" 2>&1 || flasher=$?
+grep -E "checks passed" "$work/flasher.log" || true
+if (( flasher )); then
+  print "flasher failed: see $work/flasher.log"
   exit 1
 fi
 print "release check: ok"

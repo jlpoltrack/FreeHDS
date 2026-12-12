@@ -4,7 +4,7 @@ SYST:CAP?, SYST:SET, <menu>:CONT, ANAL:ACT, SYST:CAL and the Mode key's tap and 
 
     openosc_scpi_check.py [--ble [NAME]]
 
-Run in Tools-Bench's venv with the scope on the open firmware, on the scope screen. Everything it changes is put
+Run in this repo's .venv with the scope on the open firmware, on the scope screen. Everything it changes is put
 back (brightness, grid, trigger level, screen); it starts no calibration, touches no generator output and selects
 no meter current path. Prints one line per check and exits 1 if any failed.
 """
@@ -18,7 +18,7 @@ fails = 0
 
 
 def connect(ble):
-    sys.path.append(str(HERE.parents[1] / "Tools-Bench" / "hds25s" / "tools"))
+    sys.path.append(str(HERE / "host"))
     import hds25s  # noqa: E402
     return hds25s.HDS25S(ble=ble) if ble else hds25s.HDS25S()
 
@@ -60,7 +60,7 @@ def main():
     check("SYST:CAP? lists CONT, MENU and CAL", "CONT;MENU" in cap and "CAL=ZERO" in cap, cap)
 
     keys = s.query('SYST:SET:KEYS? ""')
-    check("SYST:SET:KEYS? \"\"", keys.startswith("8,8,"), keys)
+    check("SYST:SET:KEYS? \"\"", keys.startswith("12,12,"), keys)
     bright = s.query('SYST:SET? "display.brightness"')
     try:
         e = set_err(s, 'SYST:SET "display.brightness",65')

@@ -3,7 +3,9 @@
 Screens, keys, menus and settings of the FreeHDS firmware. Other docs: [scpi.md](scpi.md) (commands),
 [loader-and-updates.md](loader-and-updates.md) (install and update), [internals.md](internals.md) (how it works),
 [development.md](development.md) (build and tests). Previews of the screens are rendered by the host build
-(`development.md`, "UI previews").
+(`development.md`, "UI previews"). From a computer: Fyfar's [OpenOSC Panel](https://github.com/Fyfar/openosc-panel) in
+the browser, over USB or Bluetooth, as built from the fork that takes FreeHDS,
+[jlpoltrack/openosc-panel](https://github.com/jlpoltrack/openosc-panel) ([panel.md](panel.md)).
 
 ## Keys
 
@@ -205,7 +207,7 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 | Trigger | Source (with CH2 on), Edge, Level (whole counts, within +-4 div: 0.4 mV at 10 mV/div, shown to 3 digits; the editor's Up/Down move it at least one count, 40 mV at 1 V/div, so every press applies), Trigger 50 % (as the F3 hold; closes the menu), Sweep, Coupling (DC or AC), Force trigger (also in Analyze: one frame now without a trigger, so a waiting Single capture completes and Normal shows what is at the input; only while running), Save on Single (a [screenshot](#screenshots) of each Single capture that finishes by itself, below) | - |
 | Acquire | Mode (Sample, Peak: the FPGA keeps each interval's extremes, so a 10 us pulse shows at 50 ms/div; the record then holds them too, which shifts its mean); the record is always 8K | |
 | Measure | Source (with CH2 on: CH1, CH2 or Both, a CH1 and a CH2 panel side by side with the first 4 items ticked, measured on the screen, CH1's alone while CH2 is off), Frequency, Period, Peak-peak, Amplitude (`Amp`: top minus base, the FPGA's or the record's with Span Record), Maximum, Minimum, Mean, RMS, Rise time, Fall time, Counter (`Ctr`: the gate counter at 5 digits, e.g. `1.0000kHz` (more would show the scope's own clock error); `----` below about 4 Hz or without a signal), Duty (positive width over the period, in %), Span (Screen; Record: stopped, max, min, pk-pk, amplitude, mean and RMS come from the whole 8000-sample record, read once a stop, and the panel title says `CH1 Record`; running, the screen as always) | |
-| Generator (Settings > Generator; the screen is Mode held) | Output, Shape, Wave (Arb's library shape), Frequency (sine 1 Hz-25 MHz; square and pulse to 10 MHz, ramp and Arb to 1 MHz), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record), Load (High-Z or 50 Ω: amplitude and offset are set and shown at the load; Gen Out is a 50 Ω source, so at 50 Ω the open-circuit output is twice the figures and the limits halve, 2.5 Vpp and +-1.25 V; changing the load keeps the figures, as stock, `OUTP:LOAD`) | |
+| Generator (Settings > Generator; the screen is Mode held) | Output, Shape, Wave (Arb's library shape, or User: a waveform loaded over USB), Frequency (sine 1 Hz-25 MHz; square and pulse to 10 MHz, ramp and Arb to 1 MHz), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record), Load (High-Z or 50 Ω: amplitude and offset are set and shown at the load; Gen Out is a 50 Ω source, so at 50 Ω the open-circuit output is twice the figures and the limits halve, 2.5 Vpp and +-1.25 V; changing the load keeps the figures, as stock, `OUTP:LOAD`) | |
 | Display | Grid (On/Off: the frame and the grid dots together, as the FPGA draws them in one colour), Readouts (measurement strip), Cursors (also in Analyze) | |
 | Reference | Source (CH1, or CH2 while on), Slot (R1-R4), Save, Clear, R1-R4 (Off, Fixed, Follow; muted while empty): [below](#reference-waveforms) | |
 | System | Brightness (1-10; `SYST:SET "display.brightness"` in percent, 10-100), Colors (Standard or High contrast: black background, white text, saturated accents, on every screen at once; the traces and grid keep their colours, which the FPGA draws; `SYST:SET "scope.appearance.scheme","current"\|"high_contrast"`), Dim after, Auto off, Wake on (what restarts those two timers besides a key: Keys only, Meter, Scope or Both; Meter: a reading that moves a tenth of its range, an autorange step, or OL turning into a value (leads put on a part; the only change continuity and diode count), not in mV or hold; Scope: a triggered capture while running; only the screen on show counts, as OpenOSC #169), Key beep (50 ms a key press, off by default), Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration (it runs DC coupled without the BW limit and puts both back), Trim results, Reset trims (asks first), About | |
@@ -277,13 +279,21 @@ falling envelope), BesselJ and BesselY (J0 and Y0 over about 30 radians). They a
 computed by the scope (our formulas, not stock's tables), up to 1 MHz as the ramp. Each fills the amplitude from its lowest
 to its highest point, so Offset sets the middle of those two, not the shape's zero (`SOUR:FUNC ARB`, `SOUR:ARB:WAVE`). Changing the shape leaves the output as it is, here, in Settings > Generator and with `SOUR:FUNC` (stock's `:FUNCtion` and its menu switched it on).
 
+Arb also plays a **waveform of your own**, drawn or loaded in the Arbitrary workspace of Fyfar's OpenOSC Panel or sent
+with OpenOSC's `SOUR:ARB:DATA` ([scpi.md](scpi.md#arbitrary-waveform)): 2 to 1024 points, played over USB only (BLE
+can't carry the upload). It shows as Wave **User, N points**, the preview draws it, and the Frequency row becomes
+**Sample rate** (1 S/s to 20 MS/s; F2 edits it): the waveform repeats at the rate divided by its points. Point value 0
+is the low level and 4095 the high one, so Amplitude and Offset work as for the other shapes. Left/Right on the Wave row
+goes from the library to User and back while a waveform is loaded. It stays until power-off and isn't saved: after a
+restart Arb plays its library shape.
+
 | Key (generator) | Does |
 |---|---|
 | Up, Down | Select a row (a held arrow repeats; so do the arrows in the number editor) |
 | Right | Shape or Wave: next; Load: High-Z or 50 Ω; Output: on/off; a number: edit it in place (number editor as in the menus) |
 | Left | Shape or Wave: previous; Load: High-Z or 50 Ω |
 | F1 | Next shape |
-| F2, F3 | Edit frequency (Up/Down on the 1-2-...-9 grid, Left/Right a decade, F2 for digits: see Settings and menus), amplitude |
+| F2, F3 | Edit frequency (a waveform of your own: its sample rate; Up/Down on the 1-2-...-9 grid, Left/Right a decade, F2 for digits: see Settings and menus), amplitude |
 | F4, Play/Pause, Auto | Output on / off |
 | Mode | The scope (at the key's release); held: the meter |
 
@@ -357,14 +367,13 @@ Choose the timebase so a record (8000 samples) holds enough samples per bit:
 
 The front end (CH1, 50-ohm source, 500 mV/div) was measured with the generator on the loopback (2026-11-30): -3 dB at about
 32 MHz, flat within 0.5 dB to 10 MHz, and a 10-90 % rise of 11.5 ns (0.35 / tr = 30 MHz). Both include the generator, so
-they are lower bounds; the data is in Tools-Bench `hds25s/results/bandwidth.md`.
+they are lower bounds; the data is in the owner's bench notes, `hds25s/results/bandwidth.md`.
 
 At 250 MS/s the two converters differ in gain by 1.2-1.5 % on stock's calibration, which puts a copy of the signal
 about 43 dB down at 125 MHz minus its frequency (it shows in the deep record and in a spectrum, not on the screen). This
 unit's `5A` trims (`:DEBug:ILV`, kept with the settings) bring it to -62..-70 dB on 10 mV-1 V/div; 2 V and above are not
 trimmed yet. What is left is an offset difference of a quarter to a half count (a line at 125 MHz, -53 to -57 dB).
-Details and how to trim another unit: [internals.md](internals.md#interleave-correction), Tools-Bench
-`hds25s/results/interleave.md`.
+Details and how to trim another unit: [internals.md](internals.md#interleave-correction).
 
 So 9600 baud wants 200 us-1 ms, 115200 baud 20-100 us; I2C at 100 kHz 200 us (25 samples per clock, about 35 bytes per
 record), at 400 kHz 50-200 us. "Baud detected from": below it a bit is longer than the 511 samples detection counts, so
@@ -487,7 +496,6 @@ Restore defaults (which only hides them).
 
 `Busy, try again` means a save to that slot came within a few tens of ms of the last one, or a host is reading a reply: press
 again. Over SCPI: `:REFerence<n>:SAVE`, `:DISPlay`, `:FOLLow`, `:CLEar`, `:DATA?`, `:SETup?`, `:REFerence:STATe?` ([scpi.md](scpi.md#reference-waveforms)).
-The web panel's Reference menu (beside Export) does the same from the computer and draws the shown ones on its trace.
 
 ## Screenshots
 
@@ -517,7 +525,7 @@ within a second (Save meanwhile says `Busy, try again`). Pressing Run before it 
 ## Date and time
 
 The scope has no clock of its own while off (no 32 kHz crystal), so it is given the time: by the host tools when they connect
-(Tools-Bench `hds25s.py` and every tool built on it, `oscupdate.py`, the web panel), and by the BLE bridge, whose clock runs on
+(`tools/host/hds25s.py` and every tool built on it, `oscupdate.py`), and by the BLE bridge, whose clock runs on
 while the scope is off, a few seconds after the scope starts. The newer of the two settings wins, so a time set over USB reaches
 the bridge too. It is not shown on the screens: About (System menu) and `INFO.TXT` on the drive show it. Files on the USB drive
 carry it as their date (a meter log its start, a shot and its CSV their Save); files from before the scope had a time show

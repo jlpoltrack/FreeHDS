@@ -201,7 +201,7 @@ reg `0xAD` = 100, reg `0x03` = 1, then the frame write** (upgrade path `08004318
   path's `0D`/`0E`/`1E` with a per-unit byte like the power and VCOM registers of an RGB panel driver, set per
   unit by the factory `:VIDEO` command. That is from memory of such chips (Sitronix ST7272A/ST7282 for the first
   two, HX8238/SSD2119-class for the third), *unverified*: no datasheet and no panel marking here. Our firmware
-  sends the first two lists from `lcd_init()` since Hardware-FreeHDS `d77e129` (288 ms; logged as
+  sends the first two lists from `lcd_init()` since FreeHDS `d77e129` (288 ms; logged as
   "lcd: panel setup sent (type 0)").
 - **Ghost image and low contrast (2026-11-29).** Owner: on image 3 the big digits of image 2's meter screen stayed
   faintly visible, also after a full power cycle; the contrast looked lower than under stock; "the drawing seems
@@ -291,7 +291,7 @@ assumes IRC40K at 40 kHz; GD's tolerance on IRC40K is wide, so feed at least eve
   `0803B0D4`) and PB8, PD3 high (corrected 2026-11-29; the earlier "1 = high" was wrong). `08014174(n)` selects
   meter function n through eight fixed patterns (`08014070`-`08014280`) plus bit 1 of FPGA reg `0xAA`. At boot
   stock selects function 0, volts (`08019484`): PB5 = 0, PB6 = 1, PB7 = 1, PB8 = 1, PD6 = 0, PD3 = 0, matching the
-  levels read over SWD (Tools-Bench `hds25s/docs/protocol.md`, meter chip link). Patterns per function: `protocol.md`.
+  levels read over SWD (the owner's bench notes, `hds25s/docs/protocol.md`, meter chip link). Patterns per function: `protocol.md`.
 - **USART1** 9600 8N1 to the meter chip, RX interrupt on; the DMM code polls it (`08010BC4`).
 - **Generator**: no explicit "output off" was found in the boot path; its state comes from saved settings through
   FPGA registers. With no FPGA writes at all, it is whatever the bitstream resets to: *likely* off, unverified
@@ -328,7 +328,7 @@ assumes IRC40K at 40 kHz; GD's tolerance on IRC40K is wide, so feed at least eve
     - on our fitted scale (1.2329 mV/count - 139.4 mV, a run-down with the meter on the cell): warning at 3.73 V, off
       at 3.51 V;
     - with no offset (1.2329 mV/count through zero): 3.87 V and 3.65 V, which is what stock did on the PPK2 supply
-      (warning at the 3.9 V setting, off about 6 s after the 3.7 V one, Tools-Bench `hds25s/results/scope_battery.md`).
+      (warning at the 3.9 V setting, off about 6 s after the 3.7 V one, the owner's bench notes, `hds25s/results/scope_battery.md`).
     The two scales disagree by 0.14 V at the same counts and the reason is open (the PPK2 feeds the holder's
     contacts, not through the cell's path?). On the cell the board cuts out near 3.65 V, so stock would *likely* warn but
     never reach its own off point (3.51 V by the cell scale). Ours (`powermgr.h`: warning 3.80 V, off 3.66 V,

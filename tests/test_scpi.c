@@ -564,15 +564,17 @@ static void test_measure(void) {
     f30.periods = 36;  // the flicker: 15 MHz
     f30.scr_hz = 30.04e6;
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &f30), " 3.0040e+07");
-    // 62.5 MS/s (10 us/div) is under three samples a period at 30 MHz: stock's cap, widened to the front end's 35 MHz
+    // No frequency cap, but more than one period in two samples can't have been counted: 31.25 MHz at 62.5 MS/s
     struct scope_meas slow = {.on = true, .max = 20, .min = -20, .mv = 500, .periods = 3600, .span = 7500,
                               .rate_hz = 62.5e6, .values = 600};
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &slow), " 3.0000e+07");
-    slow.span = 7000;  // 33.5 MHz
-    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &slow), " 3.2140e+07");
-    slow.span = 6000;  // 39 MHz: past the cap and a third of the rate
+    slow.span = 7000;  // 32.1 MHz
     EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &slow), "  ?");
-    fast.rate_hz = 500000;  // 60 MHz claimed at 500 kS/s is above a third of the rate and stock's 30 MHz
+    slow.rate_hz = 250e6;  // 100 MHz at 250 MS/s, 2.5 samples a period: shown
+    slow.periods = 3000;
+    slow.span = 7500;
+    EXPECT_FMT(oscfmt_measure(o, OSCFMT_FREQ, &slow), " 1.0000e+08");
+    fast.rate_hz = 500000;  // 60 MHz claimed at 500 kS/s can't have been counted
     fast.scr_hz = 0;
     fast.periods = 120;
     fast.span = 1;

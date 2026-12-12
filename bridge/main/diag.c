@@ -9,7 +9,7 @@
 #include "esp_timer.h"
 #include "link_baud.h"
 
-#define MAGIC 0x48445339  // changes with the layout above, so an old image's block is dropped
+#define MAGIC 0x4844533A  // changes with the layout above, so an old image's block is dropped
 
 RTC_NOINIT_ATTR struct diag dg;
 
@@ -74,6 +74,10 @@ size_t diag_format(int n, char *buf, size_t cap) {
                    U(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
       break;
     case 7:
+      r = snprintf(buf, cap, "STATS 8 reply b64_lines=%lu b64_bad=%lu queries=%lu wait_expired=%lu", U(c->b64_lines),
+                   U(c->b64_bad), U(c->queries), U(c->wait_expired));
+      break;
+    case 8:
       r = snprintf(buf, cap, "STATS END");
       break;
     default:

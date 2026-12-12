@@ -12,7 +12,7 @@ code, not run; ***likely*** = inferred. Addresses are in `out/firmware/gd32f303-
 
 - **The offset is a count of display columns, `h`** (settings `20001C70` +0x80, int32): 25 per division, 300
   on the screen. Positive `h` puts the trigger point left of centre (more of the record after the trigger),
-  as Tools-Bench `hds25s/docs/protocol.md` measured. Stock also keeps it as a time, +0x88 (int64, ps) = `h` × the column time, and
+  as the owner's bench notes, `hds25s/docs/protocol.md` measured. Stock also keeps it as a time, +0x88 (int64, ps) = `h` × the column time, and
   re-derives `h` from that time when the timebase changes, so the trigger time stays put.
 - **Running, `h` changes only the pre- and post-trigger counts (`15`/`17`)**. The screen window (`1C`, `1E`,
   `20`, `22`) is the same for every `h`: the FPGA always shows the middle of the record, and the trigger lands
@@ -175,7 +175,7 @@ sends `:HORizontal:SCALe`, `:RUNNing STOP` and `:HORizontal:OFFSet` and prints t
 `h`, `f0`, `f4`; `hcheck`, the model above against the emulator. `fpgasweep.py ":HORizontal:SCALe 5.0ns"
 ":HORizontal:OFFSet 1" ...` shows the same register changes; `fpgasweep.py --keys 7 13` presses HOR, then Left.
 
-## Implementation sketch for `scope.c` (Hardware-FreeHDS)
+## Implementation sketch for `scope.c` (FreeHDS)
 
 State: `static int32_t hoff;` (columns) and `static int64_t hoff_ps;` beside `tb`; `timebase.c` gains
 `timebase_col_ps(i)` (s/div / 25 in ps) and `timebase_spc(i, one_channel)` (`f0` as float, from `step` and

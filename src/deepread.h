@@ -21,8 +21,8 @@ struct deep_info {
 // Returns n, or -1 if a ready flag didn't come; the acquisition setup is restored either way.
 int deep_read(int ch, int8_t *dst, unsigned n);
 
-// Before reading both channels of one record: stops a running acquisition (true if it did), so both
-// reads see the same record. deep_resume(true) restarts it.
+// Before reading both channels of one record: pauses a running acquisition (true if it did; false when stopped or
+// already paused), so both reads see the same record. deep_resume(true) restarts it.
 bool deep_hold(void);
 void deep_resume(bool was_running);
 

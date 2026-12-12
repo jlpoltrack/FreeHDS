@@ -52,10 +52,13 @@ typedef struct {
 typedef int (*scpi_set_fn)(const scpi_req_t *req);
 typedef int (*scpi_query_fn)(const scpi_req_t *req, scpi_out_t *out);
 
-// serial and version are kept by pointer and appear in *IDN? as FreeHDS,HDS25S,<serial>,<version>.
+// serial and version are kept by pointer and appear in *IDN? as FreeHDS,<model>,<serial>,<version> (the loader: HDS25S).
 void scpi_init(const char *serial, const char *version);
 // The *IDN? text, for links that answer it without the parser (log.c on USART0): the same on every link
 size_t scpi_idn(char *buf, size_t cap);
+// SYST:CAP?'s OPENOSC=: the OpenOSC command level we answer, which the owner's panel fork gates features on
+// (not our version). Raising it is the owner's call.
+#define OPENOSC_LEVEL "0.23.7"
 
 // pattern: ":HORizontal:SCALe", "*TRG", ":CH#:SCALe" ('#' = numeric suffix). Upper case marks the short form;
 // a command node matches any prefix of the long form at least as long as the short form, in any case.
@@ -68,6 +71,11 @@ typedef struct {
 
 // Tables stay in flash and are kept by pointer; matched in registration order, the first hit wins
 bool scpi_register_table(const scpi_cmd_t *table, size_t n);
+#ifdef FLASH_FOR_APP
+// FN runs before every set command that matched, with its pattern (zoyi_scpi.c: a setting ends the record lease)
+void scpi_before_set(void (*fn)(const char *pattern));
+void scpi_set_model(const char *name);  // kept by pointer; HDS25S until set (model.h)
+#endif
 #define SCPI_REGISTER(table) scpi_register_table(table, sizeof(table) / sizeof((table)[0]))
 
 // Runs one line (no '\n' needed; a trailing '\r' is ignored), ';'-separated commands each from the root.

@@ -14,10 +14,12 @@
 #define GEN_AMP_MAX_MV 5000   // the record's last calibrated point (5 Vpp, High-Z)
 #define GEN_OFFSET_MAX_MV 2500
 
-// Values up to GEN_PULSE are the FPGA engine numbers; GEN_ARB is a library shape (genwave.h) on the table engine
+// Values up to GEN_PULSE are the FPGA engine numbers; GEN_ARB is a library shape (genwave.h) or the host's table
+// (genuser.h) on the table engine
 enum gen_shape { GEN_SINE, GEN_SQUARE, GEN_RAMP, GEN_PULSE, GEN_ARB };
 
 void gen_init(void);              // checks the record; the output stays off
+bool gen_present(void);           // false on a model without the S (model.h): the output never goes on
 bool gen_shape(enum gen_shape s); // load a shape and its settings, then output on
 bool gen_load(enum gen_shape s, bool out);  // the same with the output left on or off (generator screen)
 bool gen_select_shape(enum gen_shape s);    // the output as it is; before the first load only noted (settings.c)
@@ -29,6 +31,15 @@ bool gen_set_duty(int pct);       // pulse: high time in percent, 1-99 (stock's 
 int gen_duty(void);
 bool gen_set_arb(int w);          // the library shape GEN_ARB plays (enum genwave); false for an unknown one
 int gen_arb(void);
+// GEN_ARB plays the host's table (genuser.h) instead: false while none is loaded. gen_set_arb goes back to the library.
+// Not saved: after a power-up GEN_ARB plays the saved library shape.
+bool gen_set_user(void);
+bool gen_user(void);
+void gen_user_loaded(void);       // a new table was taken: GEN_ARB plays it (at once if it is playing)
+bool gen_set_srate(double sps);   // the table's sample rate, whole S/s within genuser.h's limits; not saved
+uint32_t gen_srate(void);
+double gen_out_freq(void);        // what the output repeats at: the table's rate / points, else gen_freq()
+bool gen_set_out_freq(double hz); // the table playing: the rate that repeats it at HZ (rounded); else gen_set_freq
 double gen_freq_max(enum gen_shape s);  // the shape's limit in Hz
 bool gen_set_freq(double hz);     // false outside (0, the shape's limit]
 double gen_freq_clamp(double hz); // hz within the current shape's limit (menus)

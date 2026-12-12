@@ -2,9 +2,7 @@
 
 The bridge is the ESP32-C3 inside the scope (`bridge/`, ESP-IDF, MIT): BLE Nordic UART Service on one side, the scope's
 USART0 on the other. Build `tools/idf.sh bridge build`; the first install is over the C3's USB (`tools/idf.sh bridge flash`,
-scope on, else the C3 sleeps); later ones over BLE with `tools/c3update.py bridge/build/ble_bridge.bin` (Tools-Bench's venv).
-Moved here from Tools-Bench `hds25s/firmware/ble_bridge` on 2026-12-03; its power measurements stay in Tools-Bench
-`hds25s/docs/power-plan.md`.
+scope on, else the C3 sleeps); later ones over BLE with `tools/c3update.py bridge/build/ble_bridge.bin` (this repo's .venv).
 
 Once the C3 is installed in the scope, USB is out of reach. The bridge needs a wireless update path, and a way back
 if an update goes wrong.
@@ -44,13 +42,14 @@ without response: 4-byte little-endian offset, then bytes).
 | `END` | `OK rebooting into <slot>`, then reboots; or `ERR <why>` (size, SHA-256, image check) |
 | `ABORT` | nothing; the running image is untouched |
 | `VERSION` | `VERSION <app version> <running slot> <confirmed\|pending>` |
-| `STATS`, `STATS CLEAR` | The bridge's own counters (`diag.c`, kept in RTC memory across resets and deep sleep), seven lines `STATS 1`..`STATS 7` (power, uart, notify, ble, link, flow, mem), then `STATS END`; never forwarded to the scope. `tools/c3update.py --stats [--clear]` |
+| `STATS`, `STATS CLEAR` | The bridge's own counters (`diag.c`, kept in RTC memory across resets and deep sleep), eight lines `STATS 1`..`STATS 8` (power, uart, notify, ble, link, flow, mem, reply), then `STATS END`; never forwarded to the scope. `tools/c3update.py --stats [--clear]` |
 
 - The host keeps at most 4 kB in flight; with no ACK for 2 s it resends from the last ACK.
 - During an update the bridge holds a power-management lock (no light sleep). A disconnect aborts it.
 - After the reboot, a new image runs a self-test before anything else: the scope must answer `*IDN?` over the
   UART (an `OWON,HDS...`, `FreeHDS,HDS...`, `OpenHDS,HDS...` or `OpenScopemeter,HDS...` identity, so stock, FreeHDS (also under its old names) and its loader
-  all pass), and BLE must start. Then it marks itself confirmed; otherwise it reboots, and the bootloader returns to the
+  all pass; never an `OpenOSC,` identity, not even the main images of 2026-12-11, which answered as one for a few hours),
+  and BLE must start. Then it marks itself confirmed; otherwise it reboots, and the bootloader returns to the
   previous slot. The scope must be on for an update.
 
 ## Tests
@@ -99,12 +98,64 @@ strictly transparent, but it answers no command itself, so the scope's replies s
 level from `ble_gap_conn_rssi` (a local HCI read on the host task, no radio traffic) before the line end, as
 `SYST:WIRE:RSSI? -67`; the scope replies `NAN,-67,0` (`src/zoyi_scpi.c`). Over USB, with an older bridge or when the read
 fails (HCI's 127), nothing is appended and the reply is `NAN,NAN,0`. A query inside a `;` line is passed on untouched.
-The matching is `bridge/main/rssitag.h`, run against the scope's command in `tests/test_zoyi_scpi.c`. The web panel asks
-every 5 s over Bluetooth (`SYST:CAP?` `RSSI`), shows the level in its status bar and warns at -81 dBm or a poll slower
+The matching is `bridge/main/rssitag.h`, run against the scope's command in `tests/test_zoyi_scpi.c`. Fyfar's OpenOSC Panel asks
+every 5 s over Bluetooth (from its 0.23.7 level, which `SYST:CAP?` `OPENOSC=` gives the fork), shows the level in its status bar and warns at -81 dBm or a poll slower
 than 1 s ([panel.md](panel.md)). Order: the scope first (it answers with or without the level), then the bridge.
 Checked on the scope (2026-12-06, both updated over BLE): `NAN,NAN,0` with the old bridge, then `NAN,-75,0`, `-74`, `-75`
 with the new one at the desk; `SYST:WIRE:RSSI?;*IDN?` passed on untagged. The panel's status bar and warning were not
 looked at in a browser.
+
+## Binary replies (built 2026-12-11, host-tested; not yet run on the scope)
+
+So that a BLE host, Fyfar's OpenOSC Panel among them, gets binary replies as USB gives them. The scope sends every
+binary reply on USART0 as one line `B64 <padded base64>\r\n` ([scpi.md](scpi.md#over-ble-usart0)); before 2026-12-11 the
+bridge passed those lines on and the host decoded them. The scope is unchanged: on the UART the base64 keeps a reply one
+line whatever its bytes, and the bridge's line-end decisions (30 ms or 250 ms awake, the reply count below, the clock sync's
+capture) rest on that. Now `uart_task` decodes them (`bridge/main/b64rx.h`): a line that starts with `B64 ` reaches the
+host as its decoded bytes, without the line's own `\r\n`; every other line passes untouched (text keeps its `\r\n`). So a
+block arrives as `#<d><len><data>\n`, the `\n` the scope sends after a block over USB too, and `DISP:DATA? PNG` as the bare
+PNG, ending at its IEND chunk.
+
+- **Where.** In `uart_task`, after the clock sync's capture and before the FIFO: the FIFO and the radio then carry the
+  decoded bytes (3/4 of the line's: a 10 KB PNG is 10 KB over the radio, not 13.3; `test_flow_link`'s 150 KB reply needs
+  7.7 s of a 20 kB/s radio instead of about 10 s), the XON/XOFF levels measure what the radio still has to carry, and
+  `notify_task` stays a plain copier. The awake decision and the reply count read the raw UART bytes, where a `\n` always
+  ends a line.
+- **Streaming, small.** About 12 bytes of state and a 1 KB output buffer beside `uart_task`'s 1 KB read buffer; a line of any
+  length (a 40 KB PNG is a 54 KB line) arrives in any pieces. A held `B6` that turns out to be text goes out with the next
+  byte, so the output is at most 3 bytes longer than the input of one call.
+- **Damage.** A stray character, a line cut inside a quad, or bytes the UART lost (driver ring or hardware FIFO overflow)
+  in a `B64` line: what was decoded has gone out, the rest of that line is dropped, and the next line starts in step;
+  counted in `STATS 8` (`b64_lines`, `b64_bad`). A host reading a block by its length then times out instead of taking the
+  next reply's bytes; an old bridge's host caught the same damage as a failed base64 decode.
+- **Hosts.** `tools/host/hds25s_ble.py` frames a raw block (by its length, with the `\n`) and a PNG (by its chunks), and still
+  decodes the `B64` lines of an older bridge; `oscupdate.py --ble` reads only text. Order: the bridge alone (the scope is
+  unchanged), with the host library (`tools/host/`) updated before or with it: an older `hds25s_ble.py` reads a raw block as data that
+  ends at a 0.25 s pause.
+- **Tests.** `bridge/test/test_b64rx.c` (ctest `bridge_b64rx`: every length's padding at every split, text and blocks mixed
+  in pieces of 1-300 bytes, damage and loss), and `tests/test_flow_link.c` runs the scope's real `uart_scpi.c` through it:
+  the host gets the 150 KB reply byte for byte as USB sends it.
+
+## Slow replies (built 2026-12-11, host-tested; not yet run on the scope)
+
+The bridge light-sleeps between BLE events with no UART wake: a host's write keeps it awake 2 s, cut to 30 ms after the last
+reply byte at a line end (250 ms mid-line). A reply that started later than 2 s was lost; our old panel sent an empty line
+every second to keep the bridge up, upstream's sends nothing. Now the bridge stays awake while a host's query waits for its
+reply (`bridge/main/replywait.h`):
+
+- **What is owed.** `nus_access` reads the host's lines as the scope will (`src/scpi.c`): a line gets one reply line, its `;`
+  parts joined, exactly when one part's header (its first word) ends in `?`, unknown queries included (`error`). `;` inside
+  quotes does not split; `?` as a parameter (`SYST:MODE ?`) is a setter; a line over 256 characters is dropped by the scope,
+  unanswered, and owes nothing. `uart_task` pays one off for each `\n` the scope sends toward the host.
+- **Bound: 10 s** after the last query line out or reply line in (`REPLYWAIT_MS`). Auto Setup runs in the background (the AUTO
+  key), so no query waits out its 15 s; the slowest replies are the loader's `:LOADer:END?` (`oscupdate.py` gives it 10 s)
+  and a screenshot (0.3-0.9 s). A wait that runs out is given up and counted (`STATS 8 wait_expired`); a connect or
+  disconnect clears it. While anything is owed, every awake deadline (`awake_for`) is at least the wait's.
+- **Power.** Unchanged for setters, for replies that come within 2 s (all but a few) and between commands. A query that
+  never gets its reply (lost on the line, dropped as `-363`) costs 10 s awake instead of 2 s. A reply of several lines
+  (`LOG?`) is paid off at its first line, then the old 30 ms rule holds.
+- **Tests.** `bridge/test/test_replywait.c` (ctest `bridge_replywait`: lines, splits, the bound, the ms clock's wrap) and
+  `tests/test_zoyi_scpi.c` (the rule against `scpi_execute` on 20 lines).
 
 ## Scope UART rate: one fixed rate, 1.5 Mbaud since 2026-12-03
 
@@ -193,7 +244,7 @@ for the bridge).
 
 **Hardware checks, in order** (the counters to read are those of `baudtest.py`'s last two lines; the scope's checks are
 `docs/todo.md` item 21): 1. scope image, then `c3update.py --version` after the bridge image (confirmed, not
-rolled back). 2. `c3update.py --stats`: `mem fifo=` (16384 expected, owner 2026-11-30: screenshots are PNGs of <= 13 KB base64; if less, say how much heap BLE left: `heap_at_fifo`,
+rolled back). 2. `c3update.py --stats`: `mem fifo=` (16384 expected, owner 2026-11-30: screenshots are PNGs of <= 13 KB base64, 10 KB decoded since 2026-12-11; if less, say how much heap BLE left: `heap_at_fifo`,
 `heap_min`), `link` after a BLE session. 3. `python tools/baudtest.py`: 5/5 whole; `notify.dropped_bytes` 0, `uart.fifo_ovf` 0,
 `uart.buf_full` 0, `flow.fifo_drop` 0, the scope's pause timeouts 0; `flow.xoff` 0 or a few, `link.phy` 34, `link.dle_tx` 251, `ble.itvl` 12
 (or 24 if the central ignored the request), and the seconds per shot against the expected times above. 4. A pause that matters: the

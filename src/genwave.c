@@ -8,6 +8,9 @@
 const char *const genwave_names[] = {"StairUp", "StairDn", "StairUD", "ExpRise", "ExpFall", "Log", "Sinc", "Gauss",
                                      "Lorentz", "HSine", "AmpALT", "AttALT", "BesselJ", "BesselY", 0};
 _Static_assert(sizeof genwave_names / sizeof genwave_names[0] == GENWAVE_COUNT + 1, "a name per shape");
+const char *const genwave_choices[] = {"StairUp", "StairDn", "StairUD", "ExpRise", "ExpFall", "Log", "Sinc", "Gauss",
+                                       "Lorentz", "HSine", "AmpALT", "AttALT", "BesselJ", "BesselY", "User", 0};
+_Static_assert(sizeof genwave_choices / sizeof genwave_choices[0] == GENWAVE_USER + 2, "the names, then User");
 
 #define PI 3.14159265f
 #define LN2 0.693147181f

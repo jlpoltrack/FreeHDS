@@ -58,10 +58,19 @@ static void gate(void) {
     CHECK(df_open() == DF_ABSENT);
 
     fresh();
-    fd.id[0] = 0xC2, fd.id[1] = 0x20, fd.id[2] = 0x17;  // Macronix 64 Mbit: not this board's chip
+    fd.id[0] = 0xEF, fd.id[1] = 0x40, fd.id[2] = 0x17;  // Winbond 64 Mbit: never seen in these scopes
     CHECK(df_open() == DF_WRONG_ID);
     CHECK(!df_program(DF_RING_BASE, &b, 1));
     CHECK(fd.progs == 0 && fd.erases == 0);
+    df_status();
+    CHECK(!fd.cmd_seen[0x35]);
+
+    fresh();
+    fd.id[0] = 0xC2, fd.id[1] = 0x20, fd.id[2] = 0x17;  // Macronix 64 Mbit: taken as ours, and never sent 35h
+    CHECK(df_open() == DF_READY && fd.progs == 1);
+    CHECK(df_program(DF_RING_BASE, &b, 1) && df_erase(DF_RING_BASE));
+    df_status();
+    CHECK(!fd.cmd_seen[0x35] && fd_clean());
 
     fresh();
     fd.id[2] = 0x16;  // right maker, other size

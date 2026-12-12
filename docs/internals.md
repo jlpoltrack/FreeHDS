@@ -44,8 +44,8 @@ unit, because its lookup in the record is not decoded yet; the log says so at bo
   (stock's display shift `6E`/`6F` is not decoded), so the item is muted.
 - Cursors: time cursors run from the grid's first line to its last (columns 0-300, 25 per division, 150 on the centre
   line at x 160; centre row 119, both read back on the scope); times use the timebase the record was taken at.
-- Rise and fall time: the FPGA's 10-90 % counts with stock's levels (`F2`/`F3`), checked with Tools-Bench
-  `loopcheck.py edges`.
+- Rise and fall time: the FPGA's 10-90 % counts with stock's levels (`F2`/`F3`), checked with the owner's
+  bench script `loopcheck.py edges`.
 
 ## Vertical ranges and the attenuator relays
 
@@ -65,7 +65,7 @@ relays, below) are never left driven: a pulse still running when the loader is r
 ended first. Stock rewrites the trims, `37`-`38`, `29`, `50` and the levels twice per change and does not write `59`
 for a CH2 step in two-channel mode; ours writes each once and both trims, with the same values.
 
-**The relays latch** (2026-12-02, Tools-Bench `vdivcheck.py` on both channels and a power cycle): after a 200 mV <-> 500 mV
+**The relays latch** (2026-12-02, the owner's bench script `vdivcheck.py` on both channels and a power cycle): after a 200 mV <-> 500 mV
 step both positions hold once `AE`/`7F` are back at 0 (seven steps each way, the amplitude right from 1 s on), and they click at
 that step only (the owner, by ear). CH2 left at 200 mV/div with CH1 at 1 V/div (so `2A` = 1, what `scope_init` writes, and
 no pulse at boot) read the same 1 Vpp before and after a power-off (4.96 and 4.92 div): its relay kept the low position with no
@@ -101,7 +101,7 @@ position `3F`, not modelled). The trigger delay (`22`-`24`) comes from the recor
 values on this unit are the fallback. On the scope, stock's window registers at 5 ns, 200 ns and 2 us differed from
 the emulator in ways no screen could use (`1E` = `7FFFFFFF` at 5 ns); we use the emulator's.
 
-**Checked on the scope, every timebase** (Tools-Bench `tbcheck.py`, Gen Out cabled to each channel, both channels
+**Checked on the scope, every timebase** (the owner's bench script `tbcheck.py`, Gen Out cabled to each channel, both channels
 and CH1 alone, 2026-12-02): triggered (5 ns-50 ms), a sine's period on the screen within 2 % of 25 / (f x s/div)
 columns and its frequency in the record within 0.5 %; a pulse's edge on the screen at the centre (at +2 and -3
 divisions of `TIM:OFFS`, there) within 3 columns, or 0.3 samples where a column is less, and the record's t = 0
@@ -128,10 +128,11 @@ counter (`D4`, `DE`) counts the interpolated data at 100 ns and faster: the meas
 (periods and span are read at different moments). So `scope_measure` also reads the screen's period (`screenfreq.c`:
 rising crossings of the middle with hysteresis, streamed from the readout while running, up to 2 us/div, one value per
 column from 4.5 columns a period, pairs from 8) and `oscfmt` shows the screen's frequency where the counter's differs
-by more than 15 %. The counter was exact at 1 us and 5 us (40.00 MHz); stock's 30 MHz cap is raised to 35 MHz (the front end is -3 dB
-at 32 MHz, `results/bandwidth.md` in Tools-Bench) and lifted when the rate is over three samples a period (`rate / 3`).
+by more than 15 %. The counter was exact at 1 us and 5 us (40.00 MHz); stock's cap (30 MHz) is gone
+(2026-12-12): the count comes from samples, so an alias reads low and no cap catches it. Only more than one period in two
+samples is refused, which can't have been counted. The gate counter, shown whenever it counts, never had a cap.
 At 200 ns/div the screen's period needs 8 columns (15 MHz): a crossing count under about 4 columns aliases (a 40 MHz
-sine, 3.1 columns, read 4-5), so a 25-35 MHz signal there is left to the counter, which flickers at 5-500 ns/div
+sine, 3.1 columns, read 4-5), so a signal above 25 MHz there is left to the counter, which flickers at 5-500 ns/div
 (`freqrep.py`; 30 MHz at 200 ns/div was steady, at 500 ns/div 12 of 30 reads were off: see "Interleave correction", counter flicker).
 
 ## Horizontal position
@@ -205,7 +206,7 @@ V/div, whole counts, with the clip limits `B4`-`B7` symmetric around it. `5A` is
 value (`59`) plus one record word (+0x668, -15 here), also not per range. `D0` is the "clock phase" item of the factory
 menu (`08011C10`): a signed byte, +-64, record +0x1EA (+0x12 here), written with the `D1` strobe.
 
-**What it leaves** (loopback, 8 records a case, Tools-Bench `results/interleave.md`): a gain difference of 1.2-1.5 % on every
+**What it leaves** (loopback, 8 records a case, the owner's bench notes, `results/interleave.md`): a gain difference of 1.2-1.5 % on every
 range from 10 mV to 500 mV (0.9 % at 1 V, 2.2 % at 2 V), an image of -42 to -44 dB; and an offset difference of
 0.25-0.5 count. (The "125 MHz line at -44 dB" first seen at 100 kHz was this image at 125 MHz - f, not an offset.)
 
@@ -217,7 +218,7 @@ alone; the first install by probe loses them). All zero is stock's registers (`s
 Measured on this unit, one step of `5A` is 0.13-0.15 % of gain on the half it acts on, linear, with no offset change;
 one step of `B3` is 0.9 count of offset (and 0.025 % gain); a step of `D0` was 2.5 ps with no measurable effect. The
 gain trims in `results/interleave.md` (`d5a` 8-14, by range) brought the image from -42..-44 dB to -62..-70 dB at
-0.2 MHz. Trimming a unit: by hand with Tools-Bench `ilvcheck.py measure`, `steps`, `set` (the docstring and results file say how), or
+0.2 MHz. Trimming a unit: by hand with the owner's bench script `ilvcheck.py measure`, `steps`, `set` (the docstring and results file say how), or
 by the firmware's own Self calibration below.
 
 Not done, and why:
@@ -313,7 +314,7 @@ are within 1 %).
 
 **Results on this unit** (measured on the scope, 2026-11-30, after the fixes in the build the third hardware run used). Zero
 step: 30 s, every range within 0.16 count afterwards and 0.09 / 0.21 count (CH1 / CH2) in the verifying pass. Image step:
-22 s, 8 ranges measured and 2 copied (5 V and 10 V take 2 V's trim); an independent `ilvcheck.py` run (Tools-Bench) gave a
+22 s, 8 ranges measured and 2 copied (5 V and 10 V take 2 V's trim); an independent `ilvcheck.py` run gave a
 gain difference of 0.02-0.12 % at 10 mV-2 V and an image of -64..-82 dB (stock: -42..-44 dB). The routine's `5A` trims
 (12/15/16/16/14/15/13/12 for 10 mV-2 V, 12/12 copied at 5 V and 10 V) beat the hand values (13/13/13/12/14/10/8 and 24 at
 2 V, 5 V, 10 V): at 2 V it reaches 0.09 % at 12, where the hand +24 left 0.53 % (that hand measurement was confounded, so
@@ -396,7 +397,7 @@ Where double stays, and why (call sites after the conversion; "hot" = every fram
 | `cal.c` (51), `timebase.c` (44) | stock's calibration formulas, window start | setup, setting change | bit-exact with stock (`cal_cases.h`, `hpos_cases.h`) |
 | `autoset.c` (44) | ratios, settle times | cold, a few times a second while running | cheap; it is a cold file |
 | `meterfmt.c` (28) | counts times scale, digit formatting, session sum and average | hot: every U15 frame (30 a second) | a sum of thousands of readings and six digits need more than float |
-| `scope.c` (10), `scope_keys.c` (7), `decode_scpi.c`, `debug_scpi.c`, `settings.c`, `selfcal_hw.c`, `meter_scpi.c`, `gen_ui.c` | sample rate and frequency fields, trigger level in microvolts, the generator frequency | per measurement or key | the values come from, or feed, the double code above |
+| `scope.c` (10), `scope_keys.c` (7), `decode_scpi.c`, `debug_scpi.c`, `settings.c`, `selfcal_hw.c`, `meter_scpi.c`, `gen_ui.c`, `genuser.c` | sample rate and frequency fields, trigger level in microvolts, the generator frequency and arbitrary sample rate | per measurement or key | the values come from, or feed, the double code above |
 
 Converted to float (the screens' arithmetic, 56 call sites, 344 B): `ui_fmt_si`/`ui_fmt_si_short` (four digits), the
 cursor strip, the generator screen's labels, `ui_meter_permille`, the per-column scales. Their results are checked by the
@@ -434,7 +435,7 @@ without a frame buffer compare).
 
 **Redraw cadence.** The frame is redrawn only when what it shows changes (keys, menus, SCPI, the FPGA's state, the 2 Hz
 measurements), checked every 10 ms and sent at most 20 times a second as a full frame (10 until 2026-12-02, 30 until 2026-12-10). The traces are
-the FPGA's own and come faster (Tools-Bench `fpgarate.py`, 2026-12-02, Auto free-running, every screen read-back new): about
+the FPGA's own and come faster (the owner's bench script `fpgarate.py`, 2026-12-02, Auto free-running, every screen read-back new): about
 119 a second at 5 us and 100 us/div (the read-back waits about 7 ms for the next one), 61 at 1 ms/div, then one capture per
 about 1.33 screen spans (16 divisions of time: 79 ms at 5 ms/div, 160 ms at 10 ms/div, 804 ms at 50 ms/div). Whether the
 panel shows every one depends on its own refresh, not measured. The log reports the first frame of
@@ -490,13 +491,13 @@ channel keeps one level per coupling, so switching brings back that coupling's l
 level's thresholds leave out the channel position (`080212C0`, `08021454`; emulated: an AC level stayed put when the
 position moved, the DC one moved with it). Checked on the loopback 2026-11-30 (1 kHz square, 0.5-1.5 V): DC triggers
 at 1.0 V, not at 2.0 V; AC triggers at 0 V and 0.2 V, not at 1.0 V, so AC removes the signal's mean before the
-comparator. With the position at -2 and +2 div too (2026-12-02, Tools-Bench `vdivcheck.py actrig`: a 1 Vpp sine at
+comparator. With the position at -2 and +2 div too (2026-12-02, the owner's bench script `vdivcheck.py actrig`: a 1 Vpp sine at
 +0.5 V, levels 0 and 0.2 V trigger at the mean plus the level, within 12 mV). Stock's menu offers no HF/LF reject or noise reject.
 
 ## Meter
 
-`src/meter.c` drives U15 on USART1 and the input-path lines; the frame protocol is measured in Tools-Bench
-`hds25s/docs/protocol.md`. On first entry it switches U15 off and on (500 ms each), sends U15's start byte, waits up to
+`src/meter.c` drives U15 on USART1 and the input-path lines; the frame protocol was measured on the
+bench. On first entry it switches U15 off and on (500 ms each), sends U15's start byte, waits up to
 10 s for its acknowledgement and then selects the last function used (`meter_set_resume`, `settings.c` `apply`).
 `src/meterfmt.c` decodes the frames: function, unit, divisor and range label per function and range, from stock's
 parser `080194E8`, unit table `080465E4` and range tables `08047540`-`0804762C` (host-tested with the frames measured
@@ -578,7 +579,11 @@ whole record (`22` = 0, `1C` = 0, `1E` = 1, `20` = 8000, `25` = 1, `11` = 1 when
 for `3B`, then two discarded reads and 8000 reads of `4B`/`4C`, then `39` = 0, `4D` = 1. Running, a full setup resumes
 the acquisition (as stock); stopped, the screen's window is written back (stock's stopped redraw, `0804132C(1)`).
 Two-channel decodes stop a running acquisition for the two reads, so both come from one record, and restart it.
-Measured on the loopback (Tools-Bench `hds25s/tools/deepcheck.py`, 2026-11-30):
+Since 2026-12-11 that stop is a pause (`deep_hold`, `scope_pause`): Stop's and Run's FPGA writes (`2D` = 1, wait for
+`3E`; `2D` = 0, a full setup) without either's run state, so the screen and `TRIG:STAT?` keep reading running and it is
+no Stop (`scope_info.stops`). A host's waveform reads keep the pause between commands: OpenOSC's record lease
+([scpi.md](scpi.md#one-record)). Each full setup stamps `scope_info.setup_ms`, from which a fresh record is waited for.
+Measured on the loopback (the owner's bench script `hds25s/tools/deepcheck.py`, 2026-11-30):
 
 - The first two reads after `3B` are not samples (0 and a stale value); every later read is the next sample. Stock
   discards two more before each block of 600, which drops 2 samples per block (its CSV export likely has these gaps);
@@ -602,7 +607,10 @@ Measured on the loopback (Tools-Bench `hds25s/tools/deepcheck.py`, 2026-11-30):
 ## Composite USB
 
 The main image's USB device (`src/usb_comp.c`, which replaces `usb.c` there; the loaders keep `usb.c` and their binaries did not
-change: SHA-256 of `loader_a.bin` and `loader_b.bin` the same before and after, `LOADER_VERSION` stays 10) has four interfaces:
+change: SHA-256 of `loader_a.bin` and `loader_b.bin` the same before and after, `LOADER_VERSION` stays 10) has four interfaces
+(below). It and the loader share our IDs 1209:0002 (pid.codes; `src/usb.h`), so a browser's WebUSB grant survives the
+jump between them; the product string is `FreeHDS HDS25S`. Loader V24 alone used 0483:572A (2026-12-11, reverted);
+FreeHDS never takes OpenOSC's identity (owner, 2026-12-11; [panel.md](panel.md)).
 
 | Interface | Endpoints | Use |
 |---|---|---|
@@ -881,8 +889,8 @@ off: the RTC could run from the LSE crystal, but PC14/PC15, its only pins, are k
 So the time is a UTC
 base set over SCPI and carried on by the ms clock (the HSE crystal), rebased hourly so the ms clock's wrap never shows, with
 the offset east of UTC in minutes and a *stamp*: the UTC at which a host set it. Set by
-- host tools when they connect: Tools-Bench `hds25s.py` (`HDS25S.sync_clock`, by default on the links it opens, so `oscm.py`,
-  `hds.py`, `oscupdate.py` and the others), and the web panel when `SYST:CAP?` lists `CLOCK`; each sends
+- host tools when they connect: `tools/host/hds25s.py` (`HDS25S.sync_clock`, by default on the links it opens, so `oscm.py`,
+  `hds.py`, `oscupdate.py` and the others; our panel did too until 2026-12-11), each sending
   `:SYSTem:CLOCk:SYNC? <utc>,<offset>,<utc>`;
 - the BLE bridge, whose clock runs on in deep sleep (the ESP32-C3's RTC timer, from its internal 136 kHz RC: drifts, so the
   newest host setting wins): 2 s after it starts (the scope's power-on wakes it), 2 s after a BLE host leaves, and every

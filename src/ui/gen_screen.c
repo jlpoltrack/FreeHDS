@@ -20,7 +20,7 @@ _Static_assert(ROWS_Y + UI_GEN_ROWS_MAX * ROW_H <= UI_KEYS_Y, "generator rows ru
 int ui_gen_rows(const ui_gen_view_t *v, uint8_t rows[UI_GEN_ROWS_MAX]) {
     int n = 0;
     rows[n++] = UI_GEN_ROW_SHAPE;
-    rows[n++] = UI_GEN_ROW_FREQ;
+    rows[n++] = v->shape == UI_GEN_ARB && v->codes ? UI_GEN_ROW_RATE : UI_GEN_ROW_FREQ;
     rows[n++] = UI_GEN_ROW_AMP;
     rows[n++] = UI_GEN_ROW_OFFSET;
     if (v->shape == UI_GEN_PULSE) rows[n++] = UI_GEN_ROW_DUTY;
@@ -53,6 +53,7 @@ float ui_gen_wave(uint8_t shape, float p, uint8_t duty, uint8_t symmetry, uint8_
 }
 
 const char *ui_gen_shape_label(const ui_gen_view_t *v) {
+    if (v->shape == UI_GEN_ARB && v->codes) return genwave_choices[GENWAVE_USER];
     if (v->shape == UI_GEN_ARB) return genwave_names[v->arb < GENWAVE_COUNT ? v->arb : 0];
     return ui_shape_names[v->shape < UI_GEN_SHAPES ? v->shape : 0];
 }
@@ -75,9 +76,11 @@ static int mv_y(int32_t mv, int32_t full) {
 
 static float view_hz(const ui_gen_view_t *v) { return (float)v->freq_hz + (float)v->freq_mhz / 1000.0f; }
 
-// The frequency as set: "1kHz", "12.345kHz", "1.234567MHz", below 1 kHz to the millihertz ("0.4Hz", "50.25Hz")
-static char *freq_exact(char *out, int32_t hz, unsigned mhz) {
-    static const char *const units[] = {"Hz", "kHz", "MHz"};
+static const char *const hz_units[] = {"Hz", "kHz", "MHz"}, *const sps_units[] = {"S/s", "kS/s", "MS/s"};
+
+// The frequency as set: "1kHz", "12.345kHz", "1.234567MHz", below 1 kHz to the millihertz ("0.4Hz", "50.25Hz"); a
+// sample rate alike in UNITS
+static char *freq_exact(char *out, int32_t hz, unsigned mhz, const char *const *units) {
     uint32_t f = hz < 0 ? 0 : (uint32_t)hz, div = 1;
     int u = 0;
     while (u < 2 && f >= div * 1000U) div *= 1000U, u++;
@@ -108,12 +111,35 @@ static void status_bar(const ui_gen_view_t *v) {
                v->on ? UI_BLACK : UI_TEXT) + 6;
     char f[24];
     x = gfx_text(x, ui_readout_y(0), ui_gen_shape_label(v), &font_small, UI_TEXT) + 6;
-    x = gfx_text(x, ui_readout_y(0), freq_exact(f, v->freq_hz, v->freq_mhz), &font_small, UI_TEXT) + 6;
+    x = gfx_text(x, ui_readout_y(0), freq_exact(f, v->freq_hz, v->freq_mhz, hz_units), &font_small, UI_TEXT) + 6;
     if (v->load50) gfx_text(x, ui_readout_y(0), "50" UI_OHM, &font_small, UI_ACCENT);  // the figures are at 50 ohm
 
     int r = GFX_W - 2 - 17;
     ui_battery(r, 5, v->battery, v->battery_low, v->battery_charging);
     ui_link_marks(r - 5, v->usb, v->ble);
+}
+
+static int code_y(const ui_gen_view_t *v, unsigned code, int32_t full) {  // 0 the low level, 4095 the high one
+    return mv_y(v->offset_mv + (int32_t)(((int64_t)code * 2 - 4095) * v->amp_mv / 8190), full);
+}
+
+// The host's table, two periods: each column a line over the codes it spans and from the column before, as a scope
+// draws a record, so a table of many points (one bounce a point) shows its envelope
+static void user_wave(const ui_gen_view_t *v, int32_t full, uint8_t c) {
+    uint32_t n = v->points, span = 2U * n;
+    int last = 0;
+    for (int i = 0; i < PLOT_W; i++) {
+        uint32_t j0 = (uint32_t)i * span / PLOT_W, j1 = (uint32_t)(i + 1) * span / PLOT_W;
+        if (j1 <= j0) j1 = j0 + 1;
+        int lo = i ? last : code_y(v, v->codes[j0 % n], full), hi = lo;
+        for (uint32_t j = j0; j < j1; j++) {
+            int y = code_y(v, v->codes[j % n], full);
+            if (y < lo) lo = y;
+            if (y > hi) hi = y;
+            last = y;
+        }
+        gfx_vline(PLOT_X + i, lo, hi - lo + 1, c);
+    }
 }
 
 static void preview(const ui_gen_view_t *v) {
@@ -130,7 +156,9 @@ static void preview(const ui_gen_view_t *v) {
     }
     uint8_t c = v->on ? UI_ACCENT : UI_MUTED;
     int py = 0;
-    for (int i = 0; i < PLOT_W && gfx_rows_visible(PREV_Y, PREV_H); i++) {  // two periods; bands that miss it skip the maths
+    if (v->shape == UI_GEN_ARB && v->codes && v->points) {
+        user_wave(v, full, c);
+    } else for (int i = 0; i < PLOT_W && gfx_rows_visible(PREV_Y, PREV_H); i++) {  // two periods; bands that miss it skip the maths
         float p = (float)(2 * i % PLOT_W) / PLOT_W;
         float w = ui_gen_wave(v->shape, p, v->duty, v->symmetry, v->arb);
         int y = mv_y(v->offset_mv + (int32_t)(w * v->amp_mv / 2), full);
@@ -171,7 +199,7 @@ static void preview(const ui_gen_view_t *v) {
 
 static const char *row_name(uint8_t row) {
     static const char *const names[] = {"Shape", "Frequency", "Amplitude", "Offset", "Duty",
-                                        "Symmetry", "Output", "Load", "Wave"};
+                                        "Symmetry", "Output", "Load", "Wave", "Sample rate"};
     return names[row];
 }
 
@@ -179,11 +207,29 @@ static bool row_live(const ui_gen_view_t *v, uint8_t row) {
     return !(v->levels_fixed && (row == UI_GEN_ROW_AMP || row == UI_GEN_ROW_OFFSET || row == UI_GEN_ROW_LOAD));
 }
 
+// S into BUF at AT (-1: at its end), without its NUL unless at the end
+static void copy_at(char *buf, int at, const char *s) {
+    if (at < 0) {
+        for (at = 0; buf[at]; at++) {
+        }
+        while ((buf[at++] = *s++)) {
+        }
+        return;
+    }
+    while (*s) buf[at++] = *s++;
+}
+
 static const char *row_value(const ui_gen_view_t *v, uint8_t row, char *buf) {
     switch (row) {
     case UI_GEN_ROW_SHAPE: return ui_shape_names[v->shape < UI_GEN_SHAPES ? v->shape : 0];
-    case UI_GEN_ROW_WAVE: return genwave_names[v->arb < GENWAVE_COUNT ? v->arb : 0];
-    case UI_GEN_ROW_FREQ: return freq_exact(buf, v->freq_hz, v->freq_mhz);
+    case UI_GEN_ROW_WAVE:
+        if (!v->codes) return genwave_names[v->arb < GENWAVE_COUNT ? v->arb : 0];
+        ui_fmt_fixed(buf + 6, v->points, 0);  // "User, 1024 points"
+        copy_at(buf, 0, "User, ");
+        copy_at(buf, -1, " points");
+        return buf;
+    case UI_GEN_ROW_RATE: return freq_exact(buf, (int32_t)v->rate, 0, sps_units);
+    case UI_GEN_ROW_FREQ: return freq_exact(buf, v->freq_hz, v->freq_mhz, hz_units);
     case UI_GEN_ROW_AMP: return ui_fmt_si_short(buf, (float)v->amp_mv / 1000.0f, "Vpp");
     case UI_GEN_ROW_OFFSET: return ui_fmt_si_short(buf, (float)v->offset_mv / 1000.0f, "V");
     case UI_GEN_ROW_LOAD: return v->load50 ? "50" UI_OHM : "High-Z";
@@ -252,9 +298,13 @@ void ui_gen_draw(const ui_gen_view_t *v) {
         ui_numedit_keys(&v->edit, k);
     } else {
         k[0] = (ui_key_t){"Wave", ui_gen_shape_label(v), 0, true};  // OpenOSC's titles
-        freq_exact(f, v->freq_hz, v->freq_mhz);  // as the row and top bar, rounded only when too long for the card
-        if (gfx_text_width(f, &font_small) > UI_KEY_W - 6) ui_fmt_si_short(f, view_hz(v), "Hz");
-        k[1] = (ui_key_t){"Frequency", f, 0, true};
+        bool rate = v->shape == UI_GEN_ARB && v->codes;  // the host's table: its sample rate, as OpenOSC's F2
+        if (rate) freq_exact(f, (int32_t)v->rate, 0, sps_units);
+        else freq_exact(f, v->freq_hz, v->freq_mhz, hz_units);  // as the row and top bar, rounded only when too long for the card
+        if (gfx_text_width(f, &font_small) > UI_KEY_W - 6) {
+            ui_fmt_si_short(f, rate ? (float)v->rate : view_hz(v), rate ? "S/s" : "Hz");
+        }
+        k[1] = (ui_key_t){rate ? "Sample rate" : "Frequency", f, 0, true};
         k[2] = (ui_key_t){"Amplitude", ui_fmt_si_short(a, (float)v->amp_mv / 1000.0f, "Vpp"), 0, !v->levels_fixed};
         k[3] = (ui_key_t){"Output", v->on ? "ON" : "OFF", v->on ? UI_GREEN : 0, true};
     }

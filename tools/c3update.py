@@ -5,7 +5,7 @@
     python tools/c3update.py --version          # running version, slot, confirmed or pending
     python tools/c3update.py --stats [--clear]  # the bridge's own counters (RTC memory: they survive a link drop)
 
-Run with Tools-Bench's venv (bleak); the hds25s library (its lock) comes from Tools-Bench beside this repo.
+Run with this repo's .venv (bleak); the hds25s library (its lock) is tools/host/.
 
 Takes the hds25s lock (~/.cache/hds25s.lock) like every tool on the scope or its bridge: not beside blelog.py, oscupdate.py
 or another session.
@@ -20,7 +20,7 @@ from pathlib import Path
 
 from bleak import BleakClient, BleakScanner
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "Tools-Bench" / "hds25s" / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "host"))
 import hds25s  # noqa: E402  (its lock: one session on the scope's BLE bridge at a time)
 
 CTRL = "a7f2c4e0-5b1d-4c8e-9f3a-2d6b8e1c0002"

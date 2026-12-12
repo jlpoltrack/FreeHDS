@@ -74,7 +74,7 @@ static int s_key(const scpi_req_t *req) {
     return SCPI_OK;
 }
 
-// --- :DEBug:STATus?: main.c's status block as an IEEE block (Tools-Bench hds25s/tools/oscm.py decodes it) ---
+// --- :DEBug:STATus?: main.c's status block as an IEEE block (tools/host/oscm.py decodes it) ---
 
 static int q_status(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;

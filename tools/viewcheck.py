@@ -6,7 +6,7 @@
 A square on CH1, triggered on its rising edge: at each timebase and horizontal position the view's crossing of the
 trigger level nearest t = 0 must lie within a column of 0, and its levels must match the record's (WAV:DATA?) within
 a division's tenth. Also times WAV:VIEW? against WAV:FRAM?. Settings and the generator are put back.
-Run in Tools-Bench's venv with the scope on the open firmware.
+Run in this repo's .venv with the scope on the open firmware.
 """
 import argparse
 import sys
@@ -50,7 +50,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ble", nargs="?", const="HDS25S", help="through the BLE bridge (its name, default HDS25S)")
     a = ap.parse_args()
-    sys.path.append(str(HERE.parents[1] / "Tools-Bench" / "hds25s" / "tools"))
+    sys.path.append(str(HERE / "host"))
     import hds25s  # noqa: E402
     s = hds25s.HDS25S(ble=a.ble) if a.ble else hds25s.HDS25S()
     s.write("SYST:MODE SCOP")

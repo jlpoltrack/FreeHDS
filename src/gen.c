@@ -2,8 +2,10 @@
 
 #include "cal.h"
 #include "fpga.h"
+#include "genuser.h"
 #include "genwave.h"
 #include "log.h"
+#include "model.h"
 
 // Registers (docs/re/fpga-registers.md, "Signal generator"); sequence checked on the scope
 // with tools/gentest.py: 83 = 1, table into 84, 8C-8E = 0, step 80-82, 54/5B/56, 8B = 0, then 90/B8.
@@ -24,13 +26,15 @@ enum {
 #define FB_AMP 0x29BEu
 #define FB_OFFSET 0x1B0Bu
 
-static bool on, loaded, cal_ok;
+static bool on, loaded, cal_ok, absent;
 static enum gen_shape shape = GEN_SINE;
 static int symmetry = 100, duty = 50, arb = GENWAVE_STAIR_UP;
 static double freq = 1000.0;
 static long amp_mv = 1000, off_mv = 0;  // stock's saved 1 Vpp, 0 V; frequency ours (stock: 100 kHz square)
 static double over;  // :DEBug:GEN:FREQuency: the sine's frequency past GEN_FREQ_MAX_HZ, 0 = none; never saved
 static unsigned load_ohm;  // 0 High-Z, else 50: amplitude and offset are at the load, as stock's (080182E4)
+static bool user;          // GEN_ARB plays the host's table (genuser.c), not the library shape; never saved
+static uint32_t srate = GENUSER_RATE_DEFAULT;  // that table's samples a second (OpenOSC's SOUR:ARB:SRAT); never saved
 
 // mV at the load to mV open-circuit: Gen Out is a 50 ohm source (stock's trunc(mv / (R / (R + 50))))
 static long open_mv(long mv) { return load_ohm ? (long)((long long)mv * (load_ohm + 50) / load_ohm) : mv; }
@@ -43,12 +47,19 @@ static void write_output(bool want);
 // value and Gen Out showed about +3.5 V DC with the output "off" (measured 2026-11-29).
 void gen_init(void) {
     cal_ok = !(cal_check(CAL_REC) & CAL_BAD_GEN);
-    if (!cal_ok) log_printf("gen: record implausible: FALLBACK to stock's 1 Vpp, 0 V values only");
+    struct model m;
+    model_parse(CAL_REC, &m);
+    absent = !m.gen;
+    if (absent) log_printf("gen: not fitted on this model (%s)", m.name);
+    else if (!cal_ok) log_printf("gen: record implausible: FALLBACK to stock's 1 Vpp, 0 V values only");
     write_output(false);
     write_levels(false);
 }
 
-static double fnow(void) { return over > 0 ? over : freq; }
+bool gen_present(void) { return !absent; }
+
+static bool user_plays(void) { return shape == GEN_ARB && user && genuser_points(); }
+static double fnow(void) { return over > 0 ? over : user_plays() ? (double)srate / genuser_points() : freq; }
 
 static void load_sine(void) {
     // Rotation recurrence instead of sin(): one step of 2*pi/8192, renormalised every 1024 points.
@@ -125,6 +136,17 @@ static void load_arb(void) {
     loaded = true;
 }
 
+// The host's table, each code held for its share of the period (genuser.c)
+static void load_user(void) {
+    const uint16_t *c = genuser_codes();
+    unsigned n = genuser_points();
+    fpga_write(GEN_TABLE_RST, 1);
+    volatile uint16_t *t = fpga_reg(GEN_TABLE);
+    for (unsigned i = 0; i < TABLE_LEN; i++) *t = genuser_entry(c, n, i);
+    for (int r = 0x8C; r <= 0x8E; r++) fpga_write((uint8_t)r, 0);
+    loaded = true;
+}
+
 // Ours: square from here up is the pulse table at 50 % on the DDS (exact; stock's engine rounds its half period to
 // 8 ns, -3.8 % at 5 MHz). Below, stock's engine keeps 25 ns edges with under 0.01 % error (measured 2026-12-02).
 #define SQUARE_TABLE_HZ 10e3
@@ -135,6 +157,7 @@ static void load_shape(void) {
     if (shape == GEN_SQUARE && !square_by_table()) load_square();
     else if (shape == GEN_SQUARE || shape == GEN_PULSE) load_pulse(shape == GEN_SQUARE ? 50 : duty);
     else if (shape == GEN_RAMP) load_ramp();
+    else if (user_plays()) load_user();
     else if (shape == GEN_ARB) load_arb();
     else load_sine();
 }
@@ -181,6 +204,7 @@ static void write_levels(bool out_on) {
 }
 
 static void write_output(bool want) {
+    if (absent) want = false;
     fpga_write(GEN_ON, want ? 1 : 0);
     fpga_write(GEN_OFF, want ? 0 : 1);
     on = want;
@@ -208,7 +232,8 @@ bool gen_load(enum gen_shape s, bool out) {
     write_levels(out);
     fpga_write(GEN_ENGINE, engine());
     write_output(out);
-    log_printf("gen: shape %s%s%s", names[s], s == GEN_ARB ? " " : "", s == GEN_ARB ? genwave_names[arb] : "");
+    log_printf("gen: shape %s%s%s", names[s], s == GEN_ARB ? " " : "",
+               user_plays() ? "user table" : s == GEN_ARB ? genwave_names[arb] : "");
     return true;
 }
 
@@ -259,18 +284,59 @@ bool gen_set_duty(int pct) {
 
 int gen_duty(void) { return duty; }
 
+// GEN_ARB's table again, with its frequency and the levels' flatness at it
+static void reload_arb(void) {
+    if (!loaded || shape != GEN_ARB) return;
+    load_shape();
+    write_step();
+    write_levels(on);
+    fpga_write(GEN_ENGINE, 0);  // as the ramp's reload
+    if (user_plays()) log_printf("gen: user table, %u points at %lu S/s", genuser_points(), (unsigned long)srate);
+    else log_printf("gen: library shape %s", genwave_names[arb]);
+}
+
 bool gen_set_arb(int w) {
     if (w < 0 || w >= GENWAVE_COUNT) return false;
     arb = w;
-    if (loaded && shape == GEN_ARB) {
-        load_arb();
-        fpga_write(GEN_ENGINE, 0);  // as the ramp's reload
-        log_printf("gen: library shape %s", genwave_names[arb]);
-    }
+    user = false;
+    reload_arb();
     return true;
 }
 
 int gen_arb(void) { return arb; }
+
+bool gen_set_user(void) {
+    if (!genuser_points()) return false;
+    user = true;
+    reload_arb();
+    return true;
+}
+
+bool gen_user(void) { return user; }
+
+void gen_user_loaded(void) {
+    user = true;
+    reload_arb();
+}
+
+bool gen_set_srate(double sps) {
+    if (!genuser_rate_ok(sps)) return false;
+    srate = (uint32_t)sps;
+    if (loaded && user_plays()) {
+        write_step();
+        write_levels(on);
+    }
+    return true;
+}
+
+uint32_t gen_srate(void) { return srate; }
+
+// OpenOSC's SOUR:FREQ under AWG: the rate that repeats the table at HZ, round(hz x points)
+bool gen_set_out_freq(double hz) {
+    if (!user_plays()) return gen_set_freq(hz);
+    double r = hz * genuser_points();
+    return r > 0 && r < 4294967295.0 && gen_set_srate((double)(uint32_t)(r + 0.5));
+}
 
 enum gen_shape gen_shape_now(void) { return shape; }
 
@@ -360,5 +426,6 @@ void gen_output(bool want) {
 bool gen_is_on(void) { return on; }
 bool gen_levels_fixed(void) { return !cal_ok; }
 double gen_freq(void) { return freq; }
+double gen_out_freq(void) { return fnow(); }
 long gen_amplitude_mv(void) { return amp_mv; }
 long gen_offset_mv(void) { return off_mv; }

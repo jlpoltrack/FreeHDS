@@ -8,10 +8,13 @@
 #include "slots.h"
 #include "usb.h"
 
-static const char *fw_version = "";
+static const char *fw_model = "", *fw_version = "";
 static struct slots slots;
 
-void usb_info_init(const char *version) { fw_version = version; }
+void usb_info_init(const char *model, const char *version) {
+    fw_model = model;
+    fw_version = version;
+}
 
 void usb_info_refresh(void) { slots_scan(SLOTS_MEM, &slots); }
 
@@ -30,7 +33,9 @@ static void slot_line(struct tw *w, const char *key, const struct slot_info *s) 
 
 void usb_info_text(struct tw *w) {
     const struct df_info *di = df_info();
-    tw_kv(w, "device", "FreeHDS HDS25S");
+    tw_str(w, "device=FreeHDS ");
+    tw_str(w, fw_model);
+    tw_chr(w, '\n');
     tw_kv(w, "firmware", fw_version);
     tw_kv(w, "serial", usb_serial());
     tw_kvu(w, "layout", LAYOUT_NUMBER);

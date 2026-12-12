@@ -28,6 +28,7 @@ struct scope_info {
     uint8_t timebase, range;  // index into scope.c's timebase list; CH1 range, 0 = 10 mV ... 9 = 10 V
     uint32_t fallbacks;
     uint32_t readouts, readout_timeouts, readout_wait_ms;  // screen readouts done, given up, last wait for 0x3B
+    uint32_t setup_ms;  // board_millis() of the last full setup: a running acquisition started again then
 };
 
 enum scope_input { SCOPE_IN_DC, SCOPE_IN_AC, SCOPE_IN_GND };       // a channel's input coupling (reg 29)
@@ -168,7 +169,11 @@ struct scope_window {
     int16_t comp;      // and its fine trigger delay (0x24)
 };
 void scope_window(struct scope_window *w);  // of the acquisition the FPGA runs (the applied timebase)
-bool scope_redraw_needed(void);  // stopped or waiting for a trigger: the FPGA must resample (0x11 = 1)
+bool scope_redraw_needed(void);  // stopped, paused or waiting for a trigger: the FPGA must resample (0x11 = 1)
+// Pause (true) a running acquisition for record reads, or end the pause (false): Stop's and Run's writes, the run state
+// kept. False if there was nothing to do. Run, Stop, Resume, a sweep or peak change end a pause too.
+bool scope_pause(bool on);
+bool scope_paused(void);
 void scope_deep_restore(void);   // after a deep read: running, a full setup; stopped, the screen's window
 
 #endif

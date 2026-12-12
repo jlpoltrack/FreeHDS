@@ -25,7 +25,7 @@ until checked with a datasheet or on the scope.
 | Header | Pads (as printed) | Belongs to |
 |---|---|---|
 | CO6, 6-pad, beside U3 ([photo](photos/fpga-jtag-header.png)) | GND, TMS, TCK, TDO, TDI, 3V (square pad, triangle marker) | *likely* the FPGA's JTAG (next to U3; no TRST or NRST). R62–R65 below it, *likely* series resistors. J-Link: TMS 7, TCK 9, TDI 5, TDO 13, GND 4; 3V open |
-| CO2, 3-pad | RX, GND, TX | Internal UART (USART0, 115200). The ESP32-C3 BLE bridge is wired here; see Tools-Bench `hds25s/docs/protocol.md`, Internal UART |
+| CO2, 3-pad | RX, GND, TX | Internal UART (USART0, 115200). The ESP32-C3 BLE bridge is wired here; see the owner's bench notes, `hds25s/docs/protocol.md`, Internal UART |
 | 8-pad (other photo) | 3V3, TRST, TDI, TMS, CLK, TDO, NRST, unlabelled | The GD32F303 (confirmed): SWD works on TMS/CLK, JTAG does not answer. See below |
 
 [`photos/mcu-jtag-header.png`](photos/mcu-jtag-header.png): the 8-pad header, near the battery connector
@@ -61,8 +61,8 @@ The GD32F303 answers on **SWD only**; JTAG on the same header reads all zeroes. 
 
 ![SWD wiring on the 8-pad header](photos/swd-wiring.jpg)
 
-[`photos/swd-wiring.jpg`](photos/swd-wiring.jpg), drawn on the teardown photo by `tools/swd_wiring_image.py` (the web
-panel's first install shows the same picture). The board prints TMS as `JMS`.
+[`photos/swd-wiring.jpg`](photos/swd-wiring.jpg), drawn on the teardown photo by `tools/swd_wiring_image.py` (the browser
+flasher's first install shows the same picture, `flasher/`). The board prints TMS as `JMS`.
 
 | Header pad (top to bottom) | Raspberry Pi Debug Probe (D port) | RP2040-Zero debugprobe | J-Link 20-pin | Needed |
 |---|---|---|---|---|
@@ -90,7 +90,7 @@ Diagram of the full wiring: <https://claude.ai/artifact/PuBsoz5ym6ds6SSbxFFy7G> 
 - The scope must be switched on. The VTarget reading comes from the J-Link's own 3.3 V, so it proves nothing.
 - **Use 500 kHz for long reads.** At 2 MHz the flash dump failed at `0x08000080`; 1 MHz was fine for single
   reads; 500 kHz dumped all 512 KB in 15 s (34 KiB/s). With the RP2040-Zero on a real GND pin (2026-12-07), the
-  panel's backup (512 KB read twice, from Node) passed twice each at 1, 2, 4 and 8 MHz, matching OpenOCD's dump:
+  browser flasher's backup (then in the panel; 512 KB read twice, from Node) passed twice each at 1, 2, 4 and 8 MHz, matching OpenOCD's dump:
   18.5 s, 11.0 s, 7.3 s, 7.1 s. With its ground on GP10 (an I/O pin driven low), every long read broke, at any clock.
 - Memory reads go through the debug port without halting the CPU: the scope keeps running.
 - **Holding NRST low switches the scope off** (2026-11-29, connect-under-reset through the debugprobe). *Likely*
@@ -192,7 +192,7 @@ In `out/firmware/` (git-ignored: Owon's firmware stays out of git). Firmware rep
 | ROM table designer | `0x3D1` | GigaDevice: confirms U1 is the GD32F303 |
 | DBGMCU_IDCODE `0xE0042000` | `0x21040414` | device ID `0x414` (high density) |
 | Flash size `0x1FFFF7E0` | `0x0200` | 512 KB, as for a VET6 |
-| Unique ID `0x1FFFF7E8` | `01234567 89abcdef 31323334` | this unit |
+| Unique ID `0x1FFFF7E8` | three words | per unit; the USB serial, not recorded here |
 | FMC_OBSTAT `0x4002201C` | `0x03FFFFFC` | SPC bit clear: **no read protection** |
 | Flash `0x08000000` | `2000FA68 08000145 …` | vector table readable: initial SP, reset handler |
 

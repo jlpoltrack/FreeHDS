@@ -9,5 +9,9 @@
 
 // INJECT_KEY: main.c's key injection field (AUToscale presses the AUTO key through it)
 void zoyi_scpi_register(const char *version, volatile uint32_t *inject_key);
+// The waveform reads' record lease (OpenOSC's; docs/scpi.md "One record"): the main loop ends an idle one, and a key
+// ends it before it acts, as a setting over SCPI does
+void zoyi_scpi_poll(uint32_t now);
+void zoyi_scpi_release(void);
 
 #endif

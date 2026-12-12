@@ -10,6 +10,9 @@ enum genwave {
 };
 
 extern const char *const genwave_names[];  // as the screen shows them, GENWAVE_COUNT of them, then 0
+// The Wave rows' choices: genwave_names, then GENWAVE_USER (the host's table, genuser.h), then 0
+#define GENWAVE_USER GENWAVE_COUNT
+extern const char *const genwave_choices[];
 
 // Shape w at p (0 <= p < 1 of the period), 0..1; an unknown w gives 0.5
 float genwave_value(int w, float p);

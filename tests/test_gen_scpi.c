@@ -5,7 +5,9 @@
 
 #include "gen.h"
 #include "gen_scpi.h"
+#include "genuser.h"
 #include "scpi.h"
+#include "scpi_chan.h"
 
 static int failures, checks;
 
@@ -46,12 +48,28 @@ bool gen_set_load(unsigned ohm) {
 }
 unsigned gen_load_ohm(void) { return load; }
 static int arb;
+static bool user;
+static double srate = 1024000;
 bool gen_set_arb(int w) {
     if (w < 0 || w > 13) return false;
     arb = w;
+    user = false;
     return true;
 }
 int gen_arb(void) { return arb; }
+bool gen_set_user(void) {
+    if (!genuser_points()) return false;
+    user = true;
+    return true;
+}
+bool gen_user(void) { return user; }
+void gen_user_loaded(void) { user = true; }
+bool gen_set_srate(double sps) {
+    if (!genuser_rate_ok(sps)) return false;
+    srate = sps;
+    return true;
+}
+uint32_t gen_srate(void) { return (uint32_t)srate; }
 bool gen_uart(const char *text, long baud) {
     uart_baud = baud;
     return text[0] && baud >= 300;
@@ -78,7 +96,16 @@ bool gen_set_offset(long mv) {
 }
 void gen_output(bool o) { on = o; }
 bool gen_is_on(void) { return on; }
+static bool present = true;
+bool gen_present(void) { return present; }
 double gen_freq(void) { return freq; }
+static bool user_plays(void) { return shape == GEN_ARB && user; }
+double gen_out_freq(void) { return user_plays() ? srate / genuser_points() : freq; }
+bool gen_set_out_freq(double hz) {  // as gen.c's
+    if (!user_plays()) return gen_set_freq(hz);
+    double r = hz * genuser_points();
+    return r > 0 && r < 4294967295.0 && gen_set_srate((double)(uint32_t)(r + 0.5));
+}
 long gen_amplitude_mv(void) { return amp_mv; }
 long gen_offset_mv(void) { return off_mv; }
 
@@ -111,6 +138,133 @@ static int err_of(const char *line) {
     run("*CLS");
     run(line);
     return scpi_error_pop();
+}
+
+// --- OpenOSC's arbitrary waveform (docs/AWG.md) through a USB link (scpi_chan.c), as Fyfar's panel sends it ----
+
+static uint8_t chan_buf[SCPI_LINE_MAX + 64];
+static struct scpi_chan ch;
+static uint8_t replies[8][2200];
+static size_t reply_len[8];
+static unsigned nreplies;
+
+static void take_reply(void) {
+    if (nreplies >= 8) return;
+    uint8_t *r = replies[nreplies];
+    memcpy(r, out.buf, out.len);
+    size_t n = out.len;
+    if (out.ext) {
+        memcpy(r + n, out.ext, out.ext_len);
+        n += out.ext_len;
+        if (out.tail_nl) r[n++] = '\n';
+    }
+    reply_len[nreplies++] = n;
+}
+
+// The bytes as the host writes them: 64-byte packets while the endpoint takes them, every reply collected
+static void usb_send(const void *s, size_t n) {
+    size_t sent = 0;
+    nreplies = 0;
+    for (unsigned guard = 0; guard < 2000 && sent < n; guard++) {
+        while (sent < n && !ch.ready) {
+            size_t k = n - sent < ch.mps ? n - sent : ch.mps;
+            chan_rx(&ch, (const uint8_t *)s + sent, k);
+            sent += k;
+        }
+        bool rearm = false;
+        while (ch.ready && !rearm) {
+            if (chan_step(&ch, &out, &rearm)) take_reply();
+            else ch.ready = false;
+        }
+    }
+    CHECK(sent == n);
+}
+
+static size_t block_line(uint8_t *b, const char *head, const unsigned *codes, unsigned n) {
+    size_t at = (size_t)snprintf((char *)b, 64, "%s #%u%u", head, n * 2 >= 1000 ? 4U : n * 2 >= 100 ? 3U : n * 2 >= 10 ? 2U : 1U, n * 2);
+    for (unsigned i = 0; i < n; i++) {
+        b[at++] = (uint8_t)codes[i];
+        b[at++] = (uint8_t)(codes[i] >> 8);
+    }
+    b[at++] = '\n';
+    return at;
+}
+
+static void arbitrary(void) {
+    chan_init(&ch, chan_buf, sizeof chan_buf, 64);
+    chan_block_cmd(&gen_scpi_arb_block);
+
+    // none loaded: OpenOSC's empty replies; User can't be picked
+    CHECK(expect("SOUR:ARB:POIN?", "0\n") && expect("SOUR:ARB:SOUR?", "NONE\n") && expect("SOUR:ARB:DATA?", "#10\n"));
+    CHECK(expect("SOUR:ARB:SRAT?", "1024000\n"));
+    CHECK(err_of("SOUR:ARB:WAVE USER") == -221 && !user);
+
+    // the rate: whole S/s, 1 to 20 MS/s (-222); POIN and SOUR are queries
+    CHECK(err_of("SOUR:ARB:SRAT 20000") == 0 && expect("SOURce:ARBitrary:SRATe?", "20000\n"));
+    CHECK(err_of("SOUR:ARB:SRAT 0") == -222 && err_of("SOUR:ARB:SRAT 20000001") == -222);
+    CHECK(err_of("SOUR:ARB:SRAT 1.5") == -222 && err_of("SOUR:ARB:SRAT x") == SCPI_ERR_DATA_TYPE);
+    CHECK(err_of("SOUR:ARB:SRAT 2e7") == 0 && err_of("SOUR:ARB:SRAT 20000") == 0 && srate == 20000);
+    CHECK(err_of("SOUR:ARB:POIN 5") == SCPI_ERR_UNDEFINED_HEADER && err_of("SOUR:ARB:SOUR REM") == SCPI_ERR_UNDEFINED_HEADER);
+
+    // a line (USART0) can't carry the block: -168; another argument -104; none -109
+    CHECK(err_of("SOUR:ARB:DATA #14abcd") == CHAN_ERR_BLOCK_NOT_ALLOWED && genuser_points() == 0);
+    CHECK(err_of("SOUR:ARB:DATA 5") == SCPI_ERR_DATA_TYPE && err_of("SOUR:ARB:DATA") == SCPI_ERR_MISSING_PARAM);
+
+    // the panel's upload (openosc-panel uploadArb, ctl): one write, the block among the lines
+    static uint8_t msg[2400];
+    unsigned ramp[20];
+    for (unsigned i = 0; i < 20; i++) ramp[i] = (i * 4095 + 9) / 19;
+    shape = GEN_SINE;
+    on = true;
+    size_t n = 0;
+    const char *pre = "*CLS\nOUTP OFF\nSOUR:ARB:SRAT 20000\n";
+    memcpy(msg, pre, strlen(pre));
+    n += strlen(pre);
+    n += block_line(msg + n, "SOUR:ARB:DATA", ramp, 20);
+    const char *post = "SOUR:FUNC ARBitrary\nSYST:ERR?\n";
+    memcpy(msg + n, post, strlen(post));
+    n += strlen(post);
+    usb_send(msg, n);
+    CHECK(nreplies == 1 && reply_len[0] == 13 && memcmp(replies[0], "0,\"No error\"\n", 13) == 0);
+    CHECK(!on && shape == GEN_ARB && user && genuser_points() == 20);
+    CHECK(expect("SOUR:ARB:POIN?", "20\n") && expect("SOUR:ARB:SOUR?", "REM\n") && expect("SOUR:FUNC?", "ARB\n"));
+    CHECK(expect("SOUR:ARB:WAVE?", "USER\n") && expect("SOUR:FREQ?", "1.000000e+03\n"));  // 20000 / 20
+
+    // SOUR:ARB:DATA? gives the codes as loaded, the same block
+    usb_send("SOUR:ARB:DATA?\n", 15);
+    CHECK(nreplies == 1 && reply_len[0] == 4 + 40 + 1 && memcmp(replies[0], "#240", 4) == 0);
+    CHECK(memcmp(replies[0] + 4, msg + strlen(pre) + 18, 40) == 0 && replies[0][44] == '\n');
+
+    // under the table SOUR:FREQ sets the rate: round(f x points); out of the rate's range -222
+    CHECK(err_of("SOUR:FREQ 500") == 0 && srate == 10000 && freq == 2e6);
+    CHECK(err_of("SOUR:FREQ 2MHz") == -222 && srate == 10000);
+
+    // a bad code (-222) or a wrong count (-223) leaves the ramp; the error comes at the block's line
+    unsigned bad[4] = {0, 4096, 1, 2};
+    n = block_line(msg, "SOUR:ARB:DATA", bad, 4);
+    memcpy(msg + n, "SYST:ERR?\n", 10);
+    usb_send(msg, n + 10);
+    CHECK(nreplies == 1 && memcmp(replies[0], "-222,", 5) == 0 && genuser_points() == 20);
+    static unsigned many[1025];
+    n = block_line(msg, "SOUR:ARB:DATA", many, 1025);
+    memcpy(msg + n, "SYST:ERR?\n", 10);
+    usb_send(msg, n + 10);
+    CHECK(nreplies == 1 && memcmp(replies[0], "-223,", 5) == 0 && genuser_points() == 20);
+
+    // 1024 points, the most: DATA? sends them from where they lie (2048 bytes, more than the reply buffer)
+    for (unsigned i = 0; i < 1024; i++) many[i] = i * 4;
+    n = block_line(msg, ":SOURce:ARBitrary:DATA", many, 1024);
+    memcpy(msg + n, "SOUR:ARB:POIN?\n", 15);
+    usb_send(msg, n + 15);
+    CHECK(nreplies == 1 && strncmp((char *)replies[0], "1024\n", 5) == 0);
+    usb_send("SOUR:ARB:DATA?\n", 15);
+    CHECK(nreplies == 1 && reply_len[0] == 6 + 2048 + 1 && memcmp(replies[0], "#42048", 6) == 0);
+    CHECK(replies[0][6 + 2 * 1023] == (uint8_t)(1023 * 4) && replies[0][6 + 2 * 1023 + 1] == (1023 * 4) >> 8);
+
+    // the library again by its name; the table stays for User
+    CHECK(err_of("SOUR:ARB:WAVE SINC") == 0 && !user && arb == 6 && expect("SOUR:FREQ?", "2.000000e+06\n"));
+    CHECK(err_of("SOUR:ARB:WAVE USER") == 0 && user && genuser_points() == 1024);
+    chan_block_cmd(NULL);
 }
 
 int main(void) {
@@ -176,6 +330,11 @@ int main(void) {
     CHECK(expect("OUTP?", "1\n"));
     CHECK(err_of("OUTPut 0") == 0 && !on);
     CHECK(err_of("OUTP maybe") == SCPI_ERR_DATA_TYPE);
+    present = false;  // a model without the generator: it can't be turned on, off is fine
+    CHECK(err_of("OUTP ON") == -241 && !on && err_of("OUTP OFF") == 0);
+    uart_baud = 0;
+    CHECK(err_of("SOUR:UART 9600,\"hi\"") == -241 && uart_baud == 0);
+    present = true;
     CHECK(expect("OUTP:STAR?", "OFF\n"));
     CHECK(err_of("OUTP:STAR OFF") == 0);
     CHECK(err_of("OUTP:STAR REST") == -241);
@@ -192,6 +351,7 @@ int main(void) {
     CHECK(expect(":FUNC?", "error\n"));
     CHECK(err_of(":CHAN ON") == SCPI_ERR_UNDEFINED_HEADER && !on);
 
+    arbitrary();
     printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

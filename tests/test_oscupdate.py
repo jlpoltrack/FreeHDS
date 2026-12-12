@@ -346,6 +346,15 @@ class RunCheck(unittest.TestCase):
         clock, sleep = self.clock()
         self.assertEqual(oscupdate.wait_running(get, 15.0, sleep, clock), self.MAIN)
 
+    def test_image_started_as_freehds(self):  # main image and loader on 1209:0002, never OpenOSC's 0483:572A
+        main = "FreeHDS,HDS25S,SER,0.19.0"
+        replies = iter(["FreeHDS,HDS25S,SER,loader V25 slot A", main])
+        clock, sleep = self.clock()
+        self.assertEqual(oscupdate.wait_running(lambda: next(replies), 15.0, sleep, clock), main)
+        self.assertIn((0x1209, 0x0002), oscupdate.hds25s.OPEN_IDS)  # connect() finds the started image there
+        self.assertNotIn((0x0483, 0x572A), oscupdate.hds25s.OPEN_IDS)
+        self.assertFalse(oscupdate.hds25s.is_open_idn("OpenOSC,DS1052,SER,0.23.7+FreeHDS.0.19.0"))
+
     def test_loader_still_answering_fails(self):
         clock, sleep = self.clock()
         with self.assertRaises(SystemExit) as e:

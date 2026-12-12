@@ -119,7 +119,7 @@ static void enter(enum app_mode m, uint32_t now) {
 }
 
 bool modes_set(enum app_mode m, uint32_t now) {
-    if (m >= MODE_COUNT) return false;
+    if (m >= MODE_COUNT || (m == MODE_GEN && !gen_present())) return false;
     if (m == mode) return true;
     log_printf("mode %s -> %s", modes_name(mode), modes_name(m));
     leave(mode);
@@ -238,7 +238,7 @@ void modes_key_release(int key, unsigned holds, uint32_t now) {
 
 void modes_key_hold(int key, uint32_t now) {
     if (key == KEY_MODE) {  // held: the generator; from the generator, the meter
-        modes_set(mode == MODE_GEN ? MODE_METER : MODE_GEN, now);
+        if (!modes_set(mode == MODE_GEN ? MODE_METER : MODE_GEN, now)) modes_toast("No generator", now);
         return;
     }
     if (mode == MODE_SCOPE) scope_ui_hold(key, now);

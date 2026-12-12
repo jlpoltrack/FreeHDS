@@ -1,10 +1,12 @@
 # SCPI reference
 
-Commands the main image answers over USB (`1209:0002`, product string `FreeHDS HDS25S`) and over USART0, the
-BLE bridge's link. Since 2026-11-30 OpenOSC's command set is the only dialect (owner): stock's Owon forms are gone, never two
+Commands the main image answers over USB (`1209:0002`, product string `FreeHDS HDS25S`) and over USART0, the BLE
+bridge's link. It keeps its own identity, never OpenOSC's (owner, 2026-12-11; `*IDN?` and `SYST:CAP?`
+[below](#openoscs-desktop-commands)); Fyfar's OpenOSC Panel takes it through the owner's fork ([panel.md](panel.md)).
+Since 2026-11-30 OpenOSC's command set is the only dialect (owner): stock's Owon forms are gone, never two
 commands for one thing, and our own names only where OpenOSC has none (decode settings, debug, the image step and trims of self calibration, screenshots).
 End every command with `\n`. The loader's commands and `:SYSTem:LOADer...` are in [loader-and-updates.md](loader-and-updates.md).
-Tools-Bench `hds25s/tools/` (`hds.py`, `oscm.py`) and zoyi_gui are the clients.
+`tools/host/` (`hds.py`, `oscm.py`), zoyi_gui and Fyfar's OpenOSC Panel (the owner's fork) are the clients.
 
 `MMEM:CAT?` and `MMEM:DATA?` list and fetch the screenshots of the Save key, `:SAVe:SHOT:CLEar`, `SINGle` and `STATus?` are ours
 ([below](#screenshots-in-flash)).
@@ -25,7 +27,6 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 
 | Command | Reply / effect |
 |---|---|
-| `*IDN?` | `FreeHDS,HDS25S,<serial>,<version>` (the firmware version, CHANGELOG.md: `X.Y.Z` from 0.15.0, `X.Y` before; the loader's `*IDN?` ends in `loader V<version> slot <A\|B>`) |
 | `:TRIGger:COUPling DC\|AC`, `?` | Trigger coupling, as the menu |
 | `:ACQuire:TYPE NORMal\|PEAK`, `?` | Acquire > Mode: sample or peak detect (Rigol's name; reply `NORM` or `PEAK`; `src/menu_scpi.c`, as are the rows below) |
 | `:MEASure:SOURce CHANnel1\|CHANnel2\|BOTH`, `?` | Measure > Source (BOTH: CH1 and CH2 panels, first 4 items, the screen's values). Span is OpenOSC's `MEAS:CONT BASIS` ([Menu rows](#menu-rows)) |
@@ -33,7 +34,7 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 | `:MEASure:DISPlay ON\|OFF`, `?` | The measurement strip shown (`0`/`1`) |
 | `:SYSTem:BEEPer ON\|OFF`, `?` | System > Key beep |
 | `:MEASure:CHANnel<n>:<item>?` | The FPGA's measurement registers: `MAXimum`, `MINimum`, `PKPK`, `VAMP`, `AVERage`, `RMS` (at 200 ns/div and faster from the screen's values, the FPGA's sum being wrong there) (volts at the probe tip, `%.4e`; `>` or `<` before a value clipped at the screen's edge), `FREQuency` (` %.4e` Hz), `PERiod`, `PWIDth`, `NWIDth`, `RTIMe`, `FTIMe` (` %.4e` **picoseconds**, stock's scaling); `  ?` invalid, `OFF` channel off; a frequency the screen marks `~` is still a plain number. Was `:MEASurement:CHn:<item>?` (stock's) |
-| `:DEBug:WAVe:SCReen<n>?` | Debug: the FPGA's screen readout as an IEEE block of 600 signed bytes, 300 (max, min) pairs (`0x3A`, `0x3B` up to 300 ms, `0x4B`/`0x4C`, `0x4D`; one value a column at 100 ns/div and faster, sent twice), for comparing with the record (Tools-Bench `deepcheck.py`). The record itself: `WAV:DATA?` |
+| `:DEBug:WAVe:SCReen<n>?` | Debug: the FPGA's screen readout as an IEEE block of 600 signed bytes, 300 (max, min) pairs (`0x3A`, `0x3B` up to 300 ms, `0x4B`/`0x4C`, `0x4D`; one value a column at 100 ns/div and faster, sent twice), for comparing with the record (the owner's bench script `deepcheck.py`). The record itself: `WAV:DATA?` |
 
 ## Menu rows
 
@@ -95,9 +96,13 @@ Errors, as OpenOSC's: an unknown path or a name not offered `-224`, a number not
 
 | Command | Reply / effect |
 |---|---|
-| `SOUR:FUNC SIN\|SQU\|RAMP\|PULS\|ARB`, `?` | The shape; it leaves the output as it is (stock's `:FUNCtion` turned it on). `PULS` is ours; `ARB` plays the library shape `SOUR:ARB:WAVE` picks (OpenOSC's `ARB` is its own data, `SOUR:ARB:DATA`, not built); OpenOSC's `TRI`, `HALF`, `POS` are `-241` |
-| `SOUR:ARB:WAVE <name>`, `?` | Ours (OpenOSC has no library): the library shape `ARB` plays, `STAIRUP`, `STAIRDN`, `STAIRUD`, `EXPRISE`, `EXPFALL`, `LOG`, `SINC`, `GAUSS`, `LORENTZ`, `HSINE`, `AMPALT`, `ATTALT`, `BESSELJ`, `BESSELY` (stock's list; up to 1 MHz); kept in the settings (2026-12-04) |
-| `SOUR:FREQ <Hz>`, `?` | Up to 25 MHz for the sine (stock 10), 10 MHz square and pulse (stock 5), 1 MHz ramp; a shape change lowers it to the shape's limit. `MHz` is mega here (SCPI's `MHZ`) |
+| `SOUR:FUNC SIN\|SQU\|RAMP\|PULS\|ARB`, `?` | The shape; it leaves the output as it is (stock's `:FUNCtion` turned it on). `PULS` is ours; `ARB` plays the host's table (`SOUR:ARB:DATA`) once one is loaded, else the library shape `SOUR:ARB:WAVE` picks; OpenOSC's `TRI`, `HALF`, `POS` are `-241` |
+| `SOUR:ARB:DATA #<n><len><data>`, `?` | OpenOSC's arbitrary waveform ([below](#arbitrary-waveform)): 2-1024 points, each a little-endian int16 code 0-4095, over USB only. Taking it selects it for `ARB` (`SOUR:ARB:WAVE?` `USER`). `?` replies the table as a block, `#10` while none |
+| `SOUR:ARB:SRAT <S/s>`, `?` | OpenOSC's: the table's sample rate, a whole number 1-20,000,000 (`-222` otherwise); 1,024,000 at power-up |
+| `SOUR:ARB:POIN?` | OpenOSC's: the table's points, `0` while none |
+| `SOUR:ARB:SOUR?` | OpenOSC's: where the table came from, `NONE` or `REM` (OpenOSC's `FILE`, a table from its drive, isn't built) |
+| `SOUR:ARB:WAVE <name>\|USER`, `?` | Ours (OpenOSC has no library): the library shape `ARB` plays, `STAIRUP`, `STAIRDN`, `STAIRUD`, `EXPRISE`, `EXPFALL`, `LOG`, `SINC`, `GAUSS`, `LORENTZ`, `HSINE`, `AMPALT`, `ATTALT`, `BESSELJ`, `BESSELY` (stock's list; up to 1 MHz); kept in the settings (2026-12-04). `USER` plays the host's table again (`-221` while none); a library name leaves the table loaded |
+| `SOUR:FREQ <Hz>`, `?` | Up to 25 MHz for the sine (stock 10), 10 MHz square and pulse (stock 5), 1 MHz ramp; a shape change lowers it to the shape's limit. `MHz` is mega here (SCPI's `MHZ`). While `ARB` plays the host's table, as OpenOSC: it sets `SOUR:ARB:SRAT` to round(f x points) (`-222` past its range) and `?` replies rate / points; the shapes' own frequency stays |
 | `SOUR:VOLT <Vpp>`, `?` | Amplitude at the load (`2`, `500mV`; `OUTP:LOAD`), from the unit's calibration record |
 | `SOUR:VOLT:OFFS <V>`, `?` | Ours: the offset, at the load |
 | `SOUR:PULS:DCYC <%>`, `?` | The pulse's high time, 1-99 % (OpenOSC's duty, on its square) |
@@ -107,18 +112,46 @@ Errors, as OpenOSC's: an unknown path or a name not offered `-224`, a number not
 | `OUTP:STAR OFF`, `?` | The output at power-up: always off here (`REST` `-241`) |
 | `OUTP:LOAD 50\|INF`, `?` | Ours (the usual SCPI form; OpenOSC has none): the load amplitude and offset are at, High-Z (`INF`) or 50 Ω. Gen Out is a 50 Ω source: at 50 Ω the open-circuit output is twice the figures and the limits halve (2.5 Vpp, +-1.25 V); the figures stay as set, cut to the new limits. Other numbers `-222`; a fallback record `-241`; kept in the settings (2026-12-04) |
 
+### Arbitrary waveform
+
+OpenOSC's AWG (its `docs/AWG.md`, `src/scpi/arbitrary.cpp`), so Fyfar's OpenOSC Panel's Arbitrary workspace works
+(2026-12-11; `src/genuser.c`, the block reader in `src/scpi_chan.c`; `tests/test_genuser.c`, `test_gen_user.c`,
+`test_gen_scpi.c`, `test_scpi_chan.c`). The panel sends, in one write: `*CLS`, `OUTP OFF`, `SOUR:ARB:SRAT <n>`,
+`SOUR:ARB:DATA #<n><len><bytes>`, `SOUR:FUNC ARBitrary`, `SYST:ERR?`.
+
+- *Limits (HDS25S).* 2-1024 points (OpenOSC's ZT703S; its ZT706S 20-255), codes 0-4095, 1 S/s to 20 MS/s. The DDS
+  table has 8192 entries, so 1024 points hold 8 each; at 20 MS/s a point lasts 6.25 of the DAC's 125 MHz clocks and two
+  points repeat at 10 MHz, the square's limit. The panel's model for the HDS25S should carry `minPts 2, maxPts 1024,
+  maxRate 20e6`.
+- *Levels.* Code 0 is the low level (offset - amplitude/2), 4095 the high one: `SOUR:VOLT` and `SOUR:VOLT:OFFS` scale
+  the table as they do the other shapes, at the load (`OUTP:LOAD`). The table isn't stretched to its own range.
+- *Playing.* Each point is held for its share of the table (step and hold, as OpenOSC's DAC), so a staircase stays
+  square and the DDS repeats the table at rate / points, to its 48-bit step.
+- *Errors* (OpenOSC's): `-223` an odd length or a count outside 2-1024; `-222` a code above 4095 (or negative) or a rate
+  out of range; `-161` a block marked `#0`, a malformed length, a byte between the block and its line end, or 3 s
+  without a byte mid-block; `-168` a block sent to another command, or `SOUR:ARB:DATA` over USART0; `-108` a block to
+  the query; `-104` another argument beside it; `-200` while the other USB link is mid-block; `-221` `SOUR:ARB:WAVE
+  USER` with no table. Any failure keeps the old table (a new one is staged whole, then swapped). Commands before the
+  block on its line (`OUTP OFF;:SOUR:ARB:DATA #...`) run first; the line ends with LF after the block (CRs skipped).
+- *Kept.* The table and rate live in RAM until power-off and are never saved; a stored `ARB` starts with its library
+  shape, and the output starts off as always. Another shape and back plays the table again.
+- *USB only.* Both USB links (vendor and CDC) take the block as it streams; it never passes the 256-byte line buffer.
+  USART0 reads lines, so over BLE the block is refused: a short one gives `-168`, a longer one `-363` (dropped line)
+  and its pieces `-113`. Every other AWG command (`SRAT`, `POIN?`, `SOUR?`, `DATA?`, `FUNC ARB`) works over BLE.
+
 ## OpenOSC's desktop commands
 
 `src/zoyi_scpi.c`, `src/wav_calc.c` (`tests/test_zoyi_scpi.c`): what [zoyi_gui](https://github.com/fletto2/zoyi_gui) (MIT) sends to a
 ZOYI ZT703S/ZT706S running OpenOSC, in OpenOSC's names and replies (behaviour from its `docs/SCPI_DESKTOP.md` and SCPI wiki page;
-code ours). zoyi_gui lists only
-ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... > Show all serial ports**.
+code ours). zoyi_gui lists only ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... > Show
+all serial ports**.
 
 | zoyi_gui sends | Here |
 |---|---|
-| `*IDN?`, `*CLS`, `SYST:ERR?` | ours as before (`FreeHDS,HDS25S,...`); the app only shows the identity |
+| `*IDN?` | ours, never OpenOSC's (owner, 2026-12-11): `FreeHDS,HDS25S,<serial>,<version>` (the unit's model, [models.md](models.md); the firmware version, CHANGELOG.md: `X.Y.Z` from 0.15.0, `X.Y` before); the loader's ends in `loader V<version> slot <A\|B>`. zoyi_gui only shows it. Main images built on 2026-12-11 answered `OpenOSC,DS1052\|XDM1041,<serial>,0.23.7+FreeHDS.<version>` for a few hours; our tools no longer take that form |
+| `*CLS`, `SYST:ERR?` | ours as before |
 | `*ESE <n>`, `*ESE?`, `*ESR?`, `*STB?`, `*OPC`, `*WAI` | IEEE 488.2: `*ESR?` the events since the last read (1 `*OPC`, 4 query error, 8 device error, 16 execution error, 32 command error; each queued error sets its class's bit), `*STB?` 4 while the error queue holds one, 32 when an event `*ESE` enables is set; `*CLS` clears both. Every command has finished when the next runs, so `*OPC` sets bit 1 at once |
-| `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF,CAL=ZERO` (OpenOSC's fields; `VIEW`, `FILES`, `CLOCK`, `VWARN`, `RSSI` and `REF` our tokens for `WAV:VIEW?`, `MMEM:CAT?`/`MMEM:DATA?`, the [clock](#clock), the meter's voltage warning rows (`SYST:DMM:CONT? WARNING|WARNDC|WARNAC`), `SYST:WIRE:RSSI?` and the [reference waveforms](#reference-waveforms), the last two of which OpenOSC's panel reads by version; `GEN` and `DMM` left out, neither value fits; zoyi_gui shows its Menus panel for `CONT` and its calibration wizard for `CAL`) |
+| `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,OPENOSC=0.23.7,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF,CAL=ZERO` (OpenOSC's fields; `OPENOSC=` ours: the OpenOSC release whose commands we answer, `OPENOSC_LEVEL` in `src/scpi.h`, which the owner's panel fork gates features on in place of our version, so raising it is the owner's call ([panel.md](panel.md)); `VIEW`, `FILES`, `CLOCK`, `VWARN`, `RSSI` and `REF` our tokens for `WAV:VIEW?`, `MMEM:CAT?`/`MMEM:DATA?`, the [clock](#clock), the meter's voltage warning rows (`SYST:DMM:CONT? WARNING|WARNDC|WARNAC`), `SYST:WIRE:RSSI?` and the [reference waveforms](#reference-waveforms), the last two of which OpenOSC's panel reads by level; `GEN` and `DMM` left out, neither value fits; zoyi_gui shows its Menus panel for `CONT` and its calibration wizard for `CAL`) |
 | `SYST:WIRE:RSSI?` | OpenOSC's `wifi,ble,apClients` in dBm: `NAN,<ble>,0`, no Wi-Fi. The BLE level is the bridge's: it appends it to the line (`SYST:WIRE:RSSI? -67`, the form this query takes a level in, -127 to 0), so over USB, with an older bridge or inside a `;` line it reads `NAN,NAN,0` ([bridge-ota.md](bridge-ota.md#signal-level-built-2026-12-06)) |
 | `SYST:WIRE:BUZZ <Hz>,<ms>[,...]`, `?`, `SYST:WIRE:BUZZ:STOP` | OpenOSC's Wireless Module buzzer: none here (the beeper has one pitch), so `?` reads `0,0` (available, playing) as OpenOSC without a module. A melody is checked as OpenOSC checks it (up to 16 pairs, Hz `0` or 100-8000, ms 10-5000; `-109` empty, `-104` malformed, `-222` out of range), then refused `-221`; `:STOP` `-221` |
 | `SYST:MODE?`, `SYST:MODE SCOP\|DMM\|GEN` | the screen (scope, meter, generator); `-221` when the switch is refused |
@@ -133,17 +166,18 @@ ZOYI's own USB IDs (`0483:572A`) in its port menu: with this firmware use **... 
 | `TFOR`, `TRIG:FORC` | Force trigger: one frame now without a trigger (FPGA reg `30`); a waiting Single capture completes and stops. Refused `-221` while stopped |
 | `TRIG:STAT?` | `STOP`, `AUTO`, `TD` (triggered), `WAIT` |
 | `TRIG:SWE`, `TRIG:EDGE:SOUR\|SLOP\|LEV`, `TRIG:POS` | `AUTO\|NORM\|SING`, `CHAN1\|CHAN2`, `POS\|NEG`, volts at the tip, percent (50 - h/3) |
+| `TRIG:MODE EDGE`, `?` | the trigger type: `EDGE` only (the panel's Bode sweep sets it); `PULS`, `RUNT`, `SLOP`, `VID` are `-241` (no qualified trigger), any other word `-224` |
 | `TRIG:EDGE:NREJ` | reads `0`; `1` refused `-241` (stock has no noise reject) |
 | `TIM:SCAL`, `TIM:OFFS` | the nearest of our 29 steps (5 ns-10 s); seconds = columns x s/div / 25 (25 columns a division) |
 | `CHAN<n>:DISP\|SCAL\|OFFS\|PROB\|COUP` | on `1\|0`; V/div at the tip (nearest range); volts of the trace's rise (position / 25 x V/div); 1, 10, 100, 1000; `DC\|AC\|GND` (OpenOSC has DC and AC; GND is the front end's third code) |
 | `CHAN<n>:BWL ON\|OFF`, `?` | The bandwidth limit, about 20 MHz (FPGA reg `2E`); replies `1\|0`. OpenOSC accepts only OFF |
 | `ACQ:SRAT?`, `ACQ:MDEP?`, `ACQ:ROLL ON\|OFF\|FORCe` | the record's rate, 8000; roll as OpenOSC's auto roll: `ON` rolls from 100 ms/div (the menu's Auto), `OFF` never (Normal), `FORCe` (ours) the menu's Roll from 20 ms/div, which reads `1` |
 | `WAV:SOUR\|MODE\|FORM\|STAR\|STOP\|POIN\|POIN:MODE` | the session, as OpenOSC: `RAW` and `BYTE` only; windows 1-8000; `POIN` 0 or 100-8000 |
-| `WAV:SNAP`, `WAV:SEQ?` | the sequence counts a new record when the scope runs, holds when stopped |
-| `WAV:PRE?`, `WAV:DATA?` | ten-field preamble (the whole record with `POIN 0`, else the window); one channel as `#<d><n>` + bytes + LF |
-| `WAV:FRAM?`, `WAV:ENV? [n]` | one `#9` block: `seq,channels`, a `CHANn,0,type,points,1,xinc,xorig,0,yinc,yorg,128` line each, then the bytes (type 1: min, max pairs). The second channel is read behind the first (one record buffer), the acquisition stopped meanwhile and restarted. `ENV?` 100-4000 buckets |
-| `WAV:VIEW? [n]` | A live view that leaves the acquisition running: the screen readout's 300 columns as drawn, (min, max) pairs of each displayed channel in `WAV:FRAM?`'s block (type 1, at the V/div and position on screen), `n` ignored. Its time axis is the record's from 100 ns/div (the window's column map), faster the trigger at column 150 - h; on the loopback the edge sits within 0.6 columns of t = 0 and the levels within 7 mV of the record's (`tools/viewcheck.py`, 2026-12-03). About 2-3 ms; it waits for the FPGA's next drawn trace. `NAN` and `-230` when the readout isn't ready |
-| `WAV:MEAS? [SCR\|REC]` | 17 fields (15 readouts, clip, `EDGE\|NONE`) from the record window by a plain algorithm of ours (mid-level crossings with hysteresis, means of the halves for top and bottom); counter and reserved fields `NAN` |
+| `WAV:SNAP`, `WAV:SEQ?` | `SEQ?` the number of the record the reads get ([One record](#one-record)): it takes the newest record if none is held, so it moves only after `SNAP` (which lets the record go), a repeated `PRE?` or a setting, and only while the scope runs; stopped, a new Stop or finished Single is the next number. `NAN` and `-221` off the scope screen |
+| `WAV:PRE?`, `WAV:DATA?` | ten-field preamble (the whole record with `POIN 0`, else the window); one channel as `#<d><n>` + bytes + LF. Both of the held record; `PRE?` again on a channel it already described takes a newer one |
+| `WAV:FRAM?`, `WAV:ENV? [n]` | one `#9` block: `seq,channels`, a `CHANn,0,type,points,1,xinc,xorig,0,yinc,yorg,128` line each, then the bytes (type 1: min, max pairs). Each takes a newer record (running) and holds it; the second channel is read behind the first (one record buffer). `ENV?` 100-4000 buckets |
+| `WAV:VIEW? [n]` | A live view that lets the held record go and leaves the acquisition running: the screen readout's 300 columns as drawn, (min, max) pairs of each displayed channel in `WAV:FRAM?`'s block (type 1, at the V/div and position on screen; `seq` one more than the last while running), `n` ignored. Its time axis is the record's from 100 ns/div (the window's column map), faster the trigger at column 150 - h; on the loopback the edge sits within 0.6 columns of t = 0 and the levels within 7 mV of the record's (`tools/viewcheck.py`, 2026-12-03). About 2-3 ms; it waits for the FPGA's next drawn trace. `NAN` and `-230` when the readout isn't ready |
+| `WAV:MEAS? [SCR\|REC]` | 17 fields (15 readouts, clip, `EDGE\|NONE`) from the held record's window by a plain algorithm of ours (mid-level crossings with hysteresis, means of the halves for top and bottom); counter and reserved fields `NAN` |
 | `SYST:STAL?`, `BOOT?`, `PERF?`, `MEM?`, `CLOC:MODE?`, `WAV:SPEC?`, `BODE:STAT?` | unsupported on purpose: `NAN` and `-113`, so the app hides what depends on them |
 | `DISP:DATA?` (Ctrl+P), `DISP:DATA? PNG` | the composed screen (grid and traces in, read back from the FPGA): bare, a 4-bit BMP of 38,518 bytes in a `#538518` block, top-down rows (negative height), as the app decodes it with `QImage::fromData(data, "BMP")`; with `PNG`, our PNG of 2-10 KB, raw (no block header, no newline: it ends at its IEND chunk), which our tools and BLE use. `-200` while a save or another read-back runs |
 | `CONF:*`, `FUNC?`, `FUNC2`, `AUTO`, `RANG`, `MEAS?`, `READ?`, `SYST:DMM:*`, `SOUR:*`, `OUTP*` | the meter and generator: [Meter](#meter), [Generator](#generator) (the meter's table is registered first, as OpenOSC's DMM profile: `AUTO` is the meter's, `AUT` the autoscale) |
@@ -153,9 +187,28 @@ each count goes out as `round(count x 16/15) + 128`, `yinc` = V/div x 3/80, `yor
 `(byte - yorg - yref) x yinc` volts, within half a code. The time axis is `xinc` = 1/rate, `xorig` = -(record sample of the trigger) x
 `xinc` with the trigger's sample as measured on the scope at every timebase and position (within 1.5 samples;
 [internals.md](internals.md#timebases)). At 5-100 ns/div the first ~190 samples can predate the capture.
-A read stops a running acquisition and restarts it ([internals.md](internals.md#deep-read-and-decode-alignment)), so a
-running scope gives each query a fresh record and every frame costs a restart, which blanks the trace on screen for a
-moment: a client streaming records (20 a second) left the screen blank. Live views read `WAV:VIEW?` instead.
+Every new record costs a restart of the acquisition ([internals.md](internals.md#deep-read-and-decode-alignment)), which
+blanks the trace on screen for a moment: a client streaming records (20 a second) left the screen blank. Live views read
+`WAV:VIEW?` instead.
+
+### One record
+
+As OpenOSC's lease (its `scpi/engine.cpp` `frame()`, `scpi/waveform.cpp`; since 2026-12-11): the first of `WAV:PRE?`,
+`DATA?`, `SEQ?`, `MEAS?` takes the newest record, and every read after it, of either channel, is of that record until
+it is let go: by `WAV:SNAP`; by `WAV:PRE?` asked again of a channel it already described; by `WAV:FRAM?`, `ENV?` (which
+take a newer one) or `VIEW?`; by any set command but the `WAV:` session's and the common ones (`*CLS`, `*ESE`, ...), let
+go before the setting acts; by a key; and after 2 s without a read (OpenOSC: 10 s). `STOP` and the Run/Stop key keep
+the held record as the stopped one. So `WAV:SOUR CHAN1;WAV:PRE?`,
+`WAV:DATA?`, `WAV:SOUR CHAN2;WAV:PRE?`, `WAV:DATA?` read both channels of one acquisition under one `WAV:SEQ?`.
+
+While the scope runs, a held record keeps the acquisition paused (as OpenOSC's lease holds its capture): the trace on
+screen stands still, the run state and `TRIG:STAT?` stay as they were (`scope_pause`, `src/scope.c`). A new record must
+have begun after the acquisition's last restart (any full setup: a setting, Run, the end of a hold): the read waits for
+its length and an eighth plus 5 ms from the restart (none while rolling), at most 1 s, as OpenOSC; further off it answers
+`NAN` and `-230` at once, and a client asks again. The screen stands still during the wait (190 ms at 10 ms/div, 0.9 s at
+50 ms/div); a key pressed ends it, with `NAN` and `-230`. `WAV:SEQ?` counts the records taken while running (not every capture:
+the FPGA reports none), so a host sees consecutive numbers; stopped, the record is one until the next Stop or finished
+Single. No record is held while Auto Setup or Self calibration runs (`NAN`, `-221`): they read records of their own.
 
 What cannot work: records of 512K or 64K points (ours are 8000 or 4000), roll (read as off), peak decimation only from the
 8000-sample record in buckets of two or more samples, noise reject, AC coupling, the counter and quality readouts,
@@ -242,13 +295,13 @@ ignored. `:SYSTem:TRIM:RUN ZERO`, `:ABORt` and `:STATe?` became OpenOSC's `SYST:
 
 ## Debug commands
 
-`src/debug_scpi.c`; over USB or BLE, so day-to-day testing needs no probe. Tools-Bench `hds25s/tools/oscm.py` wraps
+`src/debug_scpi.c`; over USB or BLE, so day-to-day testing needs no probe. `tools/host/oscm.py` wraps
 them.
 
 | Command | Does |
 |---|---|
 | `:KEY <n>[,<ms>]`, `:SYSTem:KEY <name>[,<ms>]` | A press of key n (1-18, `keys.h`) or its name (OpenOSC's, `keyev.h`: F1..F4, MODE, CH12, HOR, BACK, SYSTEM or MENU, SAVE, UP, DOWN, LEFT, RIGHT, MEASURE, AUTO, TRIG or REL, PLAY or HOLD) held `ms` (default 100, 30-10000) through the real key path: 1 s or more is a hold, an arrow held 0.4 s repeats ([user guide](user-guide.md#scope-keys)). The same as the SWD write to `status.inject_key` (key in the low byte, ms << 8); `-200` while the last press is still pending |
-| `:DEBug:DFLASH?` | The data flash and where the settings are, as `key=value` pairs: `jedec` (must be `C84017`), `state` (`ready`, `absent`, `wrong id`, `region not ours`, `read only`, `fault`), `sr` (status registers 1 and 2, hex), `store` (where the settings came from: `data flash ring`, `data flash ring (empty)`, or `none` and why), `sck` (Hz), `prog_us` and `erase_us` (last/longest page program and sector erase; an erase is timed to the poll that saw it end, about a millisecond), `progs`, `erases`, `errors`, `refused` (writes the policy refused), `ring` (`v<version>:<length>:<CRC-32 of the payload>` of the newest valid record in the ring, or `none`). Reads only the status registers and, for `ring`, the record |
+| `:DEBug:DFLASH?` | The data flash and where the settings are, as `key=value` pairs: `jedec` (`C84017` GigaDevice or `C22017` Macronix), `state` (`ready`, `absent`, `wrong id`, `region not ours`, `read only`, `fault`), `sr` (status registers 1 and 2, hex), `store` (where the settings came from: `data flash ring`, `data flash ring (empty)`, or `none` and why), `sck` (Hz), `prog_us` and `erase_us` (last/longest page program and sector erase; an erase is timed to the poll that saw it end, about a millisecond), `progs`, `erases`, `errors`, `refused` (writes the policy refused), `ring` (`v<version>:<length>:<CRC-32 of the payload>` of the newest valid record in the ring, or `none`). Reads only the status registers and, for `ring`, the record |
 | `:DEBug:DFLASH:ETEST` and `?` | A soak of the data flash's erase on one spare sector (`0x711000`, just past the ring): the set form starts it (error if the chip is not ready or a run or an erase is going), `?` gives `state=idle\|running\|done\|failed`, `why` (when failed), `erase_us=<first>/<second>` (each erase, start to the poll that saw it end), `prog_us` (one 256-byte page), `verify` (read back equals the pattern), `blank=<after the first erase>/<after the second>`, `polls` (main-loop polls while an erase ran), `max_gap_us` (the longest time between two polls of the test) and `loop=ok\|stalled` (a gap over 10 ms). The erases are started and polled like the ring's, never waited out; a run takes about 0.2 s. The sector is left erased. Do not change a setting during a run: a ring save would wait for the erase |
 | `:DEBug:FAULT` | Runs an undefined instruction, to check the fault screen: a red box with PC, LR, CFSR, HFSR and BFAR, then the watchdog resets after about 19 s and the scope powers off (`src/fault.c`; every fault shows it) |
 | `:DEBug:STATus?` | The status block (`main.c` `struct status`) as an IEEE block, `#3160` + 160 bytes |
@@ -260,7 +313,7 @@ them.
 | `:DEBug:ILV:CLEar` | All trims to zero, Self calibration's zero trims included: stock's registers and an untouched record |
 | `:DEBug:PC3?` | PC3's average as `<counts>,<mV>` (12-bit, mV on a 3.3 V VDDA): the board temperature stock shows raw as "tempertur": it rises about 25 °C *likely* above the room as the board warms, so it is no cold junction (`docs/re/bringup-notes.md` section 9) |
 | `:DEBug:WINDow?` | The screen's window as `scope.c` sets it (`1C`-`26` are write-only): `<start>,<22>,<1E>,<columns>,<length>,<roll>,<pre>,<post>,<24>,<trigger x 10>` (the last four: the capture's `15`, `17`, fine delay and the trigger's record sample in tenths), start being readout column 0's sample in the deep record |
-| `:DEBug:FPGA? <reg>`, `:DEBug:FPGA <reg>,<value>` | Read any FPGA register (hex with `0x`, or decimal: a bare `41` is register 41 = `0x29`, not `0x41`; Tools-Bench `oscm.py fpga` takes hex and converts); writes are refused (`-224`) for the input relays and attenuator (`2A`, `7F`, `AE`), U15's power (`AA`), the generator output (`90`, `B8`), the panel driver (`FC`), the read-back (`A0`-`A5`), and a backlight (`AD`) above 1000 |
+| `:DEBug:FPGA? <reg>`, `:DEBug:FPGA <reg>,<value>` | Read any FPGA register (hex with `0x`, or decimal: a bare `41` is register 41 = `0x29`, not `0x41`; `tools/host/oscm.py fpga` takes hex and converts); writes are refused (`-224`) for the input relays and attenuator (`2A`, `7F`, `AE`), U15's power (`AA`), the generator output (`90`, `B8`), the panel driver (`FC`), the read-back (`A0`-`A5`), and a backlight (`AD`) above 1000 |
 
 The screenshot is made as it is sent: 40 blocks of 6 rows, each read back into the record buffer, mapped to the 16 colours, encoded
 and sent as one IDAT chunk while the last goes out (`scpi_out_t.more`, `usb.c` `stream_refill`). The reply's length is not known at its start, so it has
@@ -270,7 +323,7 @@ no block header: a host reads to the IEND chunk (`oscm.py` does, over USB and BL
 
 `src/shots_scpi.c`: the shots the Save key stored (user guide, [Screenshots](user-guide.md#screenshots); format and map:
 [internals.md](internals.md#screenshots)). A key press is `:SYSTem:KEY SAVE` (or `:KEY 10`). The picture is the same as `DISP:DATA? PNG` gives (grid and traces in), taken at the key press;
-Binary replies go out as base64 over BLE.
+Binary replies cross the UART as base64 and reach a BLE host decoded ([Over BLE](#over-ble-usart0)).
 
 | Command | Reply / effect |
 |---|---|
@@ -313,21 +366,24 @@ host tools set it when they connect, and the bridge brings it back when the scop
 
 ## Over BLE (USART0)
 
-Every command the main image accepts over USB works on USART0 too, so with the cable unplugged Tools-Bench `oscm.py
+Every command the main image accepts over USB works on USART0 too, so with the cable unplugged `tools/host/oscm.py
 --ble ...` and `hds.py --ble ...` do what they do over USB (`src/uart_scpi.c`, `tests/test_uart_scpi.c`).
 
 - *Lines.* `\n` ends a line, `\r` is ignored, up to 256 characters. The main loop runs one line at a time through the
   same tables as USB and sends the reply before taking the next. A line that is too long, arrives with the ring full
-  or after a receive error is dropped whole and queues `-363` (`:SYSTem:ERRor?`); its reply never comes.
+  or after a receive error is dropped whole and queues `-363` (`:SYSTem:ERRor?`); its reply never comes. So binary
+  data toward the scope (`SOUR:ARB:DATA`'s block) is USB only ([Arbitrary waveform](#arbitrary-waveform)).
 - *Replies.* Text replies end in `\r\n`, as the loader and stock's UART. `LOG?` (exactly that line: the log's waiting
   lines, then `LOG END`) and `:SYSTem:LOADer` alone on a line (no reply, into the loader over UART) are caught before
   the tables. A `:SYSTem:LOADer` joined to other commands with `;` is not supported.
-- *Binary replies.* The bridge's UART path cuts binary at the first zero byte, so a reply with a binary block, a part
-  sent by pointer (screenshot, waveform and header, `:DEBug:LOG?`), a streamed one, or a control character other than
-  CR, LF and TAB (`:DEBug:STATus?`) goes out as one line `B64 <base64>\r\n`: standard padded base64 of exactly the
-  bytes USB would carry, including the `\n` after a block. Tools-Bench's `hds25s_ble.py` turns the line back into
-  those bytes, so `query_ieee()` and `query_block()` work unchanged. A damaged line (bytes lost on the way) fails the
-  base64 decode and never gives a short block. UTF-8 text such as `2kΩ` stays text.
+- *Binary replies.* On the UART a reply with a binary block, a part sent by pointer (screenshot, waveform and header,
+  `:DEBug:LOG?`), a streamed one, or a control character other than CR, LF and TAB (`:DEBug:STATus?`) goes out as one
+  line `B64 <base64>\r\n`: standard padded base64 of exactly the bytes USB would carry, including the `\n` after a block.
+  So every reply is one line whatever its bytes, which the bridge's line-end logic needs. **A BLE host sees the raw
+  bytes, as over USB**: the bridge decodes the line since 2026-12-11 ([bridge-ota.md](bridge-ota.md#binary-replies-built-2026-12-11-host-tested-not-yet-run-on-the-scope)),
+  so `#<d><len><data>\n` and `DISP:DATA? PNG`'s bare PNG arrive as USB gives them. An older bridge passes the line on, and
+  `tools/host/hds25s_ble.py` decodes it. Bytes lost on the way end the decoded reply early (the host reading a block
+  times out); the next reply is whole. UTF-8 text such as `2kΩ` stays text, and text replies keep their `\r\n`.
 - *Link rate* (`src/uart_baud.h`, `uart_rx.c`, `uart_dma.c`). One fixed rate, `UART_LINK_BAUD` = 1,500,000 8N1 (460800 until 2026-12-03, loader V13), set at start-up by the
   main image and the loader, the same as the bridge's (`bridge/main/link_baud.h`; `tools/check_layout.py` compares
   the two). No negotiation, no fall-back: the pair is built and updated together (before 2026-11-30 it was 115200; a scope and a
@@ -349,7 +405,7 @@ Every command the main image accepts over USB works on USART0 too, so with the c
 - *Flow control (bridge to scope).* The bridge's radio carries less than the line (150 kB/s at 1.5 Mbaud; the radio about 20-45 kB/s), so the bridge holds the scope back with in-band XON/XOFF: **XOFF (0x13) when its UART FIFO passes a high-water mark,
   XON (0x11) below a low one** (`bridge/main/flow.h`: high = FIFO size minus the larger of 6 KB and 1/8, low = a quarter of high, at least 1 KB; 128 KB:
   114,688 and 28,672 bytes; 16 KB: 10,240 and 2,560). Neither byte is ever part of a command or of base64 or text replies (the replies are
-  printable or CR LF; only `LOG?` and binary go as base64), so the receive path takes them out of the stream before the line ring sees
+  printable or CR LF, `LOG?`'s lines too; binary goes as base64), so the receive path takes them out of the stream before the line ring sees
   them (`uart_rx.c`, in the loader too); they work anywhere in a line. At XOFF no new transmit chunk starts (`uart_scpi.c`
   `uart_scpi_tx_peek`: the 1,024-byte TX ring stays queued, the chunk in flight goes on: 256 bytes at most, inside the bridge's
   6 KB or more of headroom), at XON the main loop starts it again. The bridge repeats XOFF every 250 ms while it holds the scope, and after 20 ms if its FIFO rose 1 KB past the last XOFF (one not heard: 250 ms are 37 KB at 1.5 Mbaud), and XON twice, 250 ms
@@ -361,7 +417,7 @@ Every command the main image accepts over USB works on USART0 too, so with the c
   ahead of the XOFF (0.25 KB), which the 6 KB of headroom and the bridge's 8 KB driver ring cover many times over. The loader sends
   replies of at most 130 bytes, one per command and only after the host's command, so it neither pauses nor needs to: it only drops the
   bytes. Host-tested against the bridge's real `flow.h`/`fifo.h` on a model of the wire and a slow radio: `tests/test_flow_link.c`.
-- *Timing.* `DISP:DATA? PNG` is a PNG of 2-10 KB now (13,000 base64 characters at most: 0.09 s of line at 1.5 Mbaud, about 0.9 s over BLE (radio-bound);
+- *Timing.* `DISP:DATA? PNG` is a PNG of 2-10 KB now (13,000 base64 characters at most: 0.09 s of line at 1.5 Mbaud, about 0.9 s over BLE (radio-bound; measured with base64 over the radio, which the bridge has decoded since 2026-12-11);
   it took 18 s as 153,608 bytes of RGB565 at 115200) and holds USB and screen redraws off meanwhile; `:DEBug:STATus?` 0.2 s; a two-channel record (16 KB) 0.34-0.42 s over BLE, `WAV:VIEW?` 39 ms (CH1) or 64 ms (both) (2026-12-03, 1.5 Mbaud).
 - *Flash stalls.* Settings writes and loader-slot writes stall the CPU up to 800 ms and the scope has no flow control toward
   the bridge (only the bridge can pause the scope), so bytes arriving meanwhile are lost (a command goes unanswered, and the host asks again). Send nothing for

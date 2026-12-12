@@ -1,5 +1,5 @@
 // Host test of the bridge's flow control (main/flow.h) and FIFO (main/fifo.h) against a model of the scope and a slow radio;
-// run by tests/test_bridge_flow.py. The scope's side here is a minimal model (the real one is tested in Hardware-FreeHDS,
+// run by tests/test_bridge_flow.py. The scope's side here is a minimal model (the real one is tested in FreeHDS,
 // tests/test_flow_link.c, with these same headers): it sends one byte per 21.7 us until it sees XOFF, a main-loop pass later,
 // goes on at XON, and ends a pause 1 s after the last XOFF.
 #include <stdio.h>

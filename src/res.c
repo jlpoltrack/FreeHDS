@@ -1,5 +1,6 @@
 #include "res.h"
 
+#include "autoset.h"
 #include "dataflash.h"
 #include "debug_scpi.h"
 #include "power_ui.h"
@@ -28,6 +29,9 @@ bool res_readback_may_start(void) { return !shots_busy() && !waves_busy() && !sc
 bool res_decode_may_run(void) {
     return !uart_scpi_replying() && !selfcal_active() && !shots_busy() && !waves_busy() && !scrpng_active();
 }
+
+// zoyi_scpi.c's record lease: both read records of their own, which a paused acquisition would leave stale
+bool res_acq_may_hold(void) { return !selfcal_active() && !autoset_active(); }
 
 bool res_record_may_read(void) {
     return !res_replying() && !selfcal_active() && !shots_busy() && !waves_busy() && !scrpng_active();

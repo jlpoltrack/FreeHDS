@@ -719,6 +719,8 @@ void usb_poll(void) {
     msc_poll(now, !tx_busy);  // a command block waits while a reply holds the shared buffer
     uint32_t m = irq_lock();
     msc_service();
+    chan_idle(&vendor.c, now);  // a block stalled 3 s is dropped; its endpoint stays armed
+    chan_idle(&cdc.c, now);
     irq_unlock(m);
     __asm volatile("" ::: "memory");  // the line buffers were filled by the IRQ
     if (tx_busy || msc_busy() || need_flush) return;

@@ -6,8 +6,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define USB_VID 0x1209U  // pid.codes test range: not Owon's 5345:1234, and not 0x0001, which the owner's
-#define USB_PID 0x0002U  // USBGPIB adapters use (Tools-Bench hosts also check the product string)
+#define USB_VID 0x1209U  // pid.codes test range: not Owon's 5345:1234, not the owner's USBGPIB 0x0001, never OpenOSC's
+#define USB_PID 0x0002U  // loader and main image share both (one WebUSB grant)
 
 // USB clock: CK_PLL / 2.5 = 48 MHz. Needs PLL = 120 MHz as system clock (bootloader's setup); false otherwise.
 bool usb_clock_init(void);

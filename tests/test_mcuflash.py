@@ -2,7 +2,9 @@
 (stage 0 with its version tag, the main image, loader slots A and B with headers, commit record), the refusal of the
 first layout's images, and write-stage0's page check and script order. Nothing touches a probe."""
 import re
+import shutil
 import struct
+import subprocess
 import sys
 import unittest
 import zlib
@@ -122,6 +124,28 @@ class CheckInstall(unittest.TestCase):
         self.assertEqual(M.FLASH_END, 0x0807D000)  # Owon's per-unit pages start here: never written
         self.assertEqual(M.APP_MAX, 0x5F800)
         self.assertEqual(M.V1_APP_MAX, 0x56800)
+
+
+class Model(unittest.TestCase):
+    YES = ("HDS2-25-2S_1", "HDS2-25-2_1", "HDS242_1", "HDS242S_1", "HDS252S_1", "HDS272_1", "HDS272S_1")
+    NO = ("HDS2102S_1", "HDS2102S_LS", "HDS2102_LS", "HDS2202S_LS", "HDS272SE_1", "HDS272S", "HDS272S_LS", "", "\xff" * 20)
+
+    def test_rule(self):
+        for m in self.YES:
+            self.assertTrue(re.search(M.MODEL_RE, m), m)
+        for m in self.NO:
+            self.assertFalse(re.search(M.MODEL_RE, m), m)
+
+    @unittest.skipUnless(shutil.which("tclsh"), "no tclsh")
+    def test_script_refuses_and_resumes(self):
+        for m in self.YES + self.NO:
+            rec = " ".join(f"{b:#x}" for b in m.encode("latin-1").ljust(20, b"\0"))
+            tcl = (f"proc read_memory {{a w n}} {{ return {{{rec}}} }}\nproc echo {{s}} {{ puts $s }}\n"
+                   "proc resume {} { puts RESUMED }\n" + M.CHECK_MODEL + "puts GOES-ON\n")
+            p = subprocess.run(["tclsh"], input=f"if {{[catch {{{tcl}}} e]}} {{ puts $e }}\n", capture_output=True, text=True,
+                               timeout=20, errors="replace")
+            self.assertEqual("GOES-ON" in p.stdout, m in self.YES, (m, p.stdout, p.stderr))
+            self.assertEqual("RESUMED" in p.stdout and "refused: FreeHDS does not run" in p.stdout, m in self.NO, m)
 
 
 class WriteStage0(unittest.TestCase):

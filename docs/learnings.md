@@ -4,6 +4,14 @@ Lessons from building and testing the firmware, each with its scope and reason; 
 keep that file short. Read the entries whose scope covers the code you change; record new ones here and delete those whose
 reason no longer holds.
 
+- **OpenOSC's `WAV:SEQ?` names the record a session holds; it is no capture counter** (scope: `zoyi_scpi.c` waveform
+  reads, any host that pairs channels; 2026-12-11): OpenOSC's panel finds a new record by a repeated `WAV:PRE?` on CH1
+  (which lets its record go) and pairs CH1 and CH2 by equal numbers from two `WAV:DATA?` reads. Ours counted reads and
+  restarted the acquisition between them, so the Bode sweep never saw the number move nor a pair match. Port a waveform
+  command from OpenOSC's lease (`scpi/engine.cpp` `frame()`, `scpi/waveform.cpp`), not from its manual's one line.
+- **A USB link wakes the main loop only on an LF, a '#' or a nearly full buffer** (scope: `scpi_chan.c` `chan_rx`,
+  `chan_idle`; 2026-12-11): a short block with no LF in its bytes sat unread, so its 3 s timeout (counted only once the
+  block has begun) never started. A '#' wakes it too; a new reason to step a channel goes there.
 - **Flow thresholds scale with the line rate** (scope: `bridge/main/flow.h`, `test_flow_link.c`; 2026-12-03): at 1.5 Mbaud a
   lost XOFF repeated only after 250 ms let 37 KB through, past the headroom and the driver's ring, and the simulation lost
   16 KB. An XOFF the FIFO keeps rising after is resent after 20 ms, and the headroom grew to 6 KB. Recheck both at any new rate.
@@ -13,14 +21,15 @@ reason no longer holds.
   The main image had no RAM for more: there a full queue leaves the rest in the 2 KB DMA ring (`uart_rx.c` `room`), and a
   wrap behind held bytes is remembered (`held_wrap`) so it isn't counted as a lap (`test_uart_rx` `test_hold_back`).
 - **A Bluetooth client left connected breaks a USB update** (scope: `oscupdate.py`, the shared error queue; 2026-12-03): the
-  panel's polls reached the loader over the bridge, and their `-113` made the USB update stop twice. Disconnect other links.
+  web panel of the time polled the loader over the bridge, and its `-113` errors made the USB update stop twice. Any BLE
+  client that polls does the same: disconnect other links.
 - **A streamed reply's unsent rest is kept in front of its next piece** (scope: `scpi_out_t.more` producers, `uart_scpi.c`
   `UART_REFILL_AT`, the record buffer's slack; 2026-12-03): USART0 refilled with 192 bytes unsent, and `WAV:FRAM?`'s
   second channel (a whole 8000-byte record) did not fit behind them in the record buffer's 64 spare bytes, so BLE got a
   short block. The refill is at 56 bytes now, and `zoyi_scpi.c` asserts the slack covers it.
 - **A record read blanks the scope's own trace for a moment; stream the screen readout instead** (scope: `deepread.c`
-  readers while running: `WAV:DATA?`, `WAV:FRAM?`, `WAV:MEAS?`, decode; 2026-12-03): each read stops the acquisition and
-  restarts it with a full setup, and the trace on the LCD flickers at the read rate; the web panel's 20 reads a second
+  readers while running: `WAV:DATA?`, `WAV:FRAM?`, `WAV:MEAS?`, decode; 2026-12-03): each new record stops the acquisition and
+  restarts it with a full setup (since 2026-12-11 at the end of a host's lease), and the trace on the LCD flickers at the read rate; a client's 20 reads a second (our former panel's)
   left it blank (owner, watching the screen at 2, 5, 10, 20 reads/s), while the screen readout at 600 a second left it
   solid. A live client reads `WAV:VIEW?`; records only stopped or on demand.
 - **A menu setter may ignore a value without saying so; SCPI checks the readback** (scope: `menu_scpi.c` `<menu>:CONT`,
@@ -44,9 +53,9 @@ reason no longer holds.
   time tests on the loopback; 2026-11-30): every edge of every record had the same phase against the sample grid
   (lock 0.99-1.00). A rise time needs an unrelated source or a model fit (`bwcheck.py edges`). The generator's
   fastest edge is `gen_uart`'s hard step: 7.6 ns, the output stage's own (square engine 25 ns; pulse and square from
-  10 kHz 18-20 ns, 10 ns at 5 MHz; Tools-Bench `genref.py edges`/`shapes`, 2026-12-02). Its sine is
+  10 kHz 18-20 ns, 10 ns at 5 MHz; the owner's bench script `genref.py edges`/`shapes`, 2026-12-02). Its sine is
   flat within 0.5 dB to 10 MHz and has spurs worse than -37 dB above 25 MHz (DDS table at 3-6 points a cycle):
-  `GEN_FREQ_MAX_HZ` stays 10 MHz; results in Tools-Bench `hds25s/results/bandwidth.md`.
+  `GEN_FREQ_MAX_HZ` is 25 MHz (stock 10: -1.6 dB there, spurs under -36 dB); results in the owner's bench notes, `hds25s/results/bandwidth.md`.
 - **A frequency from one timebase can be an alias** (scope: `autoset.c`; 2026-11-30): 1 ms/div (500 kS/s) read
   40 MHz as 416 Hz and every check at that rate agreed. Auto Setup surveys at 100 ns and 2 us/div first, where a
   period shows twice on the screen.
@@ -56,7 +65,7 @@ reason no longer holds.
   position only, whole counts; `5A` one record word; `D0` the factory menu's "clock phase"), not per range, and leaves 1.2-1.5 %
   of gain on 10-500 mV (image -42..-44 dB). `ilv_cal` adds per-range `db3` and `d5a` on top (0.14 % a step, linear), zero =
   stock's registers (`scope_boot_check.py` 0 differences); this unit's `d5a` brought the image to -62..-70 dB
-  (Tools-Bench `results/interleave.md`, `ilvcheck.py`). The loopback's generator is locked to the ADC clock and its DAC
+  (the owner's bench notes, `results/interleave.md`, `ilvcheck.py`). The loopback's generator is locked to the ADC clock and its DAC
   image at 125 MHz - f looks exactly like a gain error, so gain is judged at 0.2 MHz, never by the 10 MHz line alone.
 - **A record's odd samples are not always the same converter** (scope: any analysis of the 250 MS/s deep record;
   2026-11-30): the record starts at the trigger sample, which is either half's; the same signal gave +1.45 % and -1.45 %
@@ -108,7 +117,7 @@ reason no longer holds.
   2026-11-30). Check before pushing: `cmake -S tests -B <dir> -DCMAKE_C_COMPILER=/opt/homebrew/bin/gcc-16`, build.
 - **CI stays minimal; the full checks run locally before a release** (owner, 2026-11-30): CI only builds the host
   tests and runs those not labelled `full`. Label a new test `full` (in `tests/CMakeLists.txt`) when it is slow or
-  needs the dump or Tools-Bench, and run `tools/release_check.sh` before tagging a release.
+  needs the dump, and run `tools/release_check.sh` before tagging a release.
 
 - **newlib-nano's `memset` and `memcpy` are byte loops** (scope: the main image; 2026-11-30): 4 instructions a byte made `gfx_clear` and
   the grid fill about 4 ms of the 6.6 ms first redraw (and why `-O3` on the widgets changed nothing). `fastmem.c` overrides
@@ -176,6 +185,11 @@ reason no longer holds.
   the layout is byte-identical, so the rule above (a changed layout gives the defaults) is not touched.
 - **`usb_clock_init()` leaves USBDPSC bit 2 (RCU_CFG0 bit 31) alone** (scope: `usb.c`), as GD's driver did and
   the library swap kept. Were the bootloader ever to set it, USBD would not get 48 MHz; it hasn't so far.
+- **Main image and loader share one USB VID:PID; change them together, with a `LOADER_VERSION` bump** (scope: `usb.h`,
+  the flasher's `webusb.ts`, host tools' ID lists; 2026-12-11): a browser's WebUSB grant is per VID:PID, so an update
+  that hands over to a loader on other IDs needs a second permission prompt mid-update. The loader only takes new IDs
+  when its version rises (an equal one is never rewritten): V24 had OpenOSC's 0483:572A, V25 is back on 1209:0002, and
+  a V24 left in the spare slot stays there until a later loader replaces it (the tools no longer look for 0483:572A).
 - **Keep `scpi.c` free of `strtod`/`strtol`/`printf`** (scope: `scpi.c`): newlib's `strtod` pulled in its stdio
   syscall stubs and their link warnings (2026-11-29). It parses and formats numbers itself; the host test checks
   both against the host's libc.
@@ -212,7 +226,7 @@ reason no longer holds.
 - **Check screen geometry and stock's read sequences against read-back data, not the code's intent** (scope:
   `scope_screen.h` centre and cursor columns, `deepread.c`, `scope_window`). On 2026-11-30 the screen centre was
   1 px off the FPGA's grid, the deep read's per-block discards dropped samples, and the window start missed
-  by 7 columns; Tools-Bench `deepcheck.py` and screenshots over USB settled each in minutes. Menu ops also
+  by 7 columns; the owner's bench script `deepcheck.py` and screenshots over USB settled each in minutes. Menu ops also
   got id 0 for submenu rows, which `op_enabled` refused: give the toolkit's own checks the fake's real rules.
 - **A read while running is another acquisition than the drawn one** (scope: `deepread.c`, `decode_scpi.c`, anything
   that matches a record to the screen): every read or stop restarts it, so a signal with several trigger edges lands
@@ -221,7 +235,7 @@ reason no longer holds.
 - **Stock's measurement replies are its screen text converted back** (scope: `oscfmt_measure`): hence 4
   significant digits, a leading space on frequency and times, and times in picoseconds only in stock's us
   display range (0802E608 multiplies the shown number by 1e3/1e6/1e9 for ms/us/ns). Ours are picoseconds
-  throughout, which is what Tools-Bench `hds25s.py` assumes (2026-11-29).
+  throughout, which is what `tools/host/hds25s.py` assumes (2026-11-29).
 
 - **A settings ring numbers its records past every header it holds, torn ones included** (scope: `settings_log.c` rings,
   C1; found by the double-cut import test, 2026-11-30): the scan reads only the two units whose first record has the
@@ -237,7 +251,7 @@ reason no longer holds.
   PNG. A 4-bit top-down BMP of the screen (38,518 bytes, rows streamed in blocks of 6) would do it.
 - **`fsck_msdos -n` and `diskutil mount readOnly` on a raw image check a synthesised FAT** (scope: `vfat.c`; 2026-11-30): `hdiutil attach
   -imagekey diskimage-class=CRawDiskImage -nomount` on `build-host/vfat-out/full.img`, then those two; the scope is not needed.
-- **Check trigger positions with an edge taken at the trigger level, one edge a record** (scope: Tools-Bench `tbcheck.py`,
+- **Check trigger positions with an edge taken at the trigger level, one edge a record** (scope: the owner's bench script `tbcheck.py`,
   `WAV:PRE`, `scope_window`; 2026-12-02): a sine's nearest crossing hides whole periods (the record was 250 samples off
   and passed), and the middle of what the screen shows moves when a slow edge is only partly on it (20 columns at 5 ns/div).
 - **The FPGA reads the fine delay `24` as 8 bits** (scope: `record_trigger` in `scope.c`, `cal.c`; 2026-12-02): a negative
@@ -250,7 +264,7 @@ reason no longer holds.
 - **Write the buzzer register (FPGA `AB`) = 1 only when it is off** (scope: `beep.c`, any new sound; 2026-12-07, heard on
   the unit): a second 1 while it sounds restarts the sound, so a held tone renewed per meter frame came out as a beep,
   then the tone. `beep_play` skips the write while on. U15 itself is silent in the diode test.
-- **Judge an old layout's slot by its own size** (scope: `tools/re/mcuflash.py` `_slot_ok`, `panel/src/swd/gd32.ts`
+- **Judge an old layout's slot by its own size** (scope: `tools/re/mcuflash.py` `_slot_ok`, `flasher/src/swd/gd32.ts`
   `slotOk`, any future migration image; 2026-12-10): with V3's 32 KB slots the tools' check of a V1 `install.bin` read
   the header at V3's offset inside V1's 48 KB slot and would have called a V1 image unknown. The header is the slice's
   last page, and M3 compiled `slots.c` again with V2's `SLOT_SIZE` rather than copying it (`slots_v2.c`, tag

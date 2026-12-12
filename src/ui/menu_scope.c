@@ -97,7 +97,7 @@ PAGE(ui_measure_menu, "Measure", meas_items);
 static const ui_item_t gen_items[] = {
     {"Output", UI_ITEM_TOGGLE, UI_GEN_OUTPUT, 0},
     {"Shape", UI_ITEM_CHOICE, UI_GEN_SHAPE, ui_shape_names},
-    {"Wave", UI_ITEM_CHOICE, UI_GEN_WAVE, genwave_names},  // the library shape Arb plays
+    {"Wave", UI_ITEM_CHOICE, UI_GEN_WAVE, genwave_choices},  // what Arb plays: a library shape or User
     {"Frequency", UI_ITEM_NUMBER, UI_GEN_FREQ, &gen_freq},
     {"Amplitude", UI_ITEM_NUMBER, UI_GEN_AMP, &gen_amp},
     {"Offset", UI_ITEM_NUMBER, UI_GEN_OFFSET, &gen_offset},
@@ -221,19 +221,26 @@ static const ui_item_t meter_root_items[] = {
 };
 const ui_page_t ui_meter_settings = {"Settings", meter_root_items, COUNT(meter_root_items), 0};
 
+#define ROOT_HEAD                                          \
+    {"Channel 1", UI_ITEM_MENU, 0, &ui_ch1_menu},          \
+    {"Channel 2", UI_ITEM_MENU, 0, &ui_ch2_menu},          \
+    {"Trigger", UI_ITEM_MENU, 0, &ui_trigger_menu},        \
+    {"Timebase", UI_ITEM_MENU, 0, &tb_page},               \
+    {"Acquire", UI_ITEM_MENU, 0, &acq_page},               \
+    {"Measure", UI_ITEM_MENU, 0, &ui_measure_menu},        \
+    {"Decode", UI_ITEM_MENU, 0, &dec_page},                \
+    {"Display", UI_ITEM_MENU, 0, &disp_page},              \
+    {"Reference", UI_ITEM_MENU, 0, &ui_reference_menu}
 static const ui_item_t root_items[] = {
-    {"Channel 1", UI_ITEM_MENU, 0, &ui_ch1_menu},
-    {"Channel 2", UI_ITEM_MENU, 0, &ui_ch2_menu},
-    {"Trigger", UI_ITEM_MENU, 0, &ui_trigger_menu},
-    {"Timebase", UI_ITEM_MENU, 0, &tb_page},
-    {"Acquire", UI_ITEM_MENU, 0, &acq_page},
-    {"Measure", UI_ITEM_MENU, 0, &ui_measure_menu},
-    {"Decode", UI_ITEM_MENU, 0, &dec_page},
-    {"Display", UI_ITEM_MENU, 0, &disp_page},
-    {"Reference", UI_ITEM_MENU, 0, &ui_reference_menu},
+    ROOT_HEAD,
     {"Generator", UI_ITEM_MENU, 0, &ui_gen_menu},
+    {"System", UI_ITEM_MENU, 0, &sys_page},
+};
+static const ui_item_t root_nogen_items[] = {
+    ROOT_HEAD,
     {"System", UI_ITEM_MENU, 0, &sys_page},
 };
 // System opens Settings; F1-F3 jump to Channel 1, Channel 2 and Trigger (two presses), the rest by Up/Down
 static const uint8_t root_jump[3] = {0, 1, 2};
 const ui_page_t ui_settings_menu = {"Settings", root_items, COUNT(root_items), root_jump};
+const ui_page_t ui_settings_nogen_menu = {"Settings", root_nogen_items, COUNT(root_nogen_items), root_jump};

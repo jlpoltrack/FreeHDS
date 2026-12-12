@@ -6,6 +6,7 @@
 #include "battery.h"
 #include "beep.h"
 #include "board.h"
+#include "cal.h"
 #include "debug_scpi.h"
 #include "deepread.h"
 #include "dflash_etest.h"
@@ -27,6 +28,7 @@
 #include "meter_scpi.h"
 #include "meter_ui.h"
 #include "menu_scpi.h"
+#include "model.h"
 #include "modes.h"
 #include "osc_scpi.h"
 #include "power_scpi.h"
@@ -167,9 +169,9 @@ static void scope_log(void) {
                si.r3e, si.r3c, si.max, si.min, si.polls, si.trig_polls, status.frames);
 }
 
-// ---- SCPI over USB (stock's command names, so Tools-Bench hds25s.py works) ----
+// ---- SCPI over USB (OpenOSC's command names; tools/host/hds25s.py) ----
 
-#define VERSION "0.18.0"
+#define VERSION "0.19.0"
 
 static bool loader_requested, uart_loader_requested;
 
@@ -195,12 +197,20 @@ static int s_loader(const scpi_req_t *req) {
 
 static const scpi_cmd_t loader_cmd[] = {{":SYSTem:LOADer", s_loader, NULL, NULL}};
 
+static struct model model;  // kept: *IDN? and INFO.TXT point at its name
+
 // Every command set in every mode, as stock's table; meter changes are refused off the meter screen (meter.c)
 static void usb_start(void) {
     scpi_init(usb_serial(), VERSION);
+    model_parse(CAL_REC, &model);
+    scpi_set_model(model.name);
+    log_printf("model %s%s", model.name, model.known ? "" : " (assumed: the record names no model of ours)");
     meter_scpi_register();  // first, as OpenOSC's DMM profile: AUTO is the meter's (AUToscale matches it as a prefix)
     zoyi_scpi_register(VERSION, &status.inject_key);
     gen_scpi_register();    // SOURce:*, OUTPut
+#ifdef USB_COMPOSITE
+    chan_block_cmd(&gen_scpi_arb_block);  // SOUR:ARB:DATA's block over USB (scpi_chan.c)
+#endif
     modes_scpi_register();  // the decode gate
     osc_scpi_register();
     menu_scpi_register();   // menu settings OpenOSC has no command for
@@ -213,7 +223,7 @@ static void usb_start(void) {
     SCPI_REGISTER(loader_cmd);
     loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
 #ifdef USB_COMPOSITE  // the drive and the serial port: usb_comp.c, docs/internals.md "Composite USB"
-    usb_info_init(VERSION);
+    usb_info_init(model.name, VERSION);
     _Static_assert(FLASH_END + 12288U == 0x08080000U, "CAL.BIN is the per-unit pages up to the end of flash");
     struct usbfs_cfg drive = {.cal = (const uint8_t *)FLASH_END, .info = usb_info_text, .settings = settings_text,
                               .refresh = usb_info_refresh, .volume_id = 2166136261U};
@@ -228,6 +238,8 @@ static void usb_start(void) {
 // One event from the key layer (keyev.c): a tap acts on press, a hold or repeat is another event after it.
 // A press that only woke the dimmed screen does nothing, and nor do its hold and repeats; an injected one acts.
 static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint32_t now) {
+    // A host's paused record: the key acts on the running scope; Play's Stop keeps that record (zoyi_scpi.c before_set)
+    if (ev->key != KEY_PLAY) zoyi_scpi_release();
     switch (ev->type) {
     case KEYEV_PRESS:
         if (ev->injected) {
@@ -358,6 +370,7 @@ int main(void) {
         status.battery_raw = battery_raw();
         status.battery_mv = battery_mv();
         modes_poll(now);  // U15, the scope's status reads and the run light
+        zoyi_scpi_poll(now);  // a record lease no read has used for a while ends
 
         uint16_t code = keys_code();
         uint32_t inj = status.inject_key;  // from SWD or :KEY / :SYSTem:KEY: key | ms << 8, for unattended tests

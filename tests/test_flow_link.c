@@ -1,13 +1,14 @@
 // The USART0 link in both directions with flow control: the scope's real code (uart_scpi.c's reply and TX ring, the TX
-// interrupt's pause, uart_rx.c's DMA ring and flow bytes, uart_flow.c) against the BLE bridge's real flow.h and fifo.h
-// (bridge/main), on a model of the wire, the bridge's UART driver ring and a
-// slow radio. A 153,600-byte reply (a screenshot, 204,816 base64 characters) must arrive whole, in order, with nothing lost
-// at the bridge, for radios slower than the line, a small FIFO, a slow main loop, lost XON/XOFF bytes; a bridge that goes
-// silent after XOFF must not hold the scope for more than its 1 s timeout. Label "full": needs Tools-Bench.
+// interrupt's pause, uart_rx.c's DMA ring and flow bytes, uart_flow.c) against the BLE bridge's real flow.h, fifo.h and
+// b64rx.h (bridge/main), on a model of the wire, the bridge's UART driver ring and a
+// slow radio. A 153,600-byte reply (204,816 base64 characters on the wire) must reach the host as USB carries it, whole, in
+// order, with nothing lost at the bridge, for radios slower than the line, a small FIFO, a slow main loop, lost XON/XOFF bytes; a bridge that goes
+// silent after XOFF must not hold the scope for more than its 1 s timeout.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "b64rx.h"
 #include "fifo.h"
 #include "flow.h"
 #include "log.h"
@@ -112,38 +113,14 @@ struct result {
 #define DRV_RING 8192U
 static uint8_t out[400000];
 
-static int b64v(char c) {
-    return c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52
-         : c == '+' ? 62 : c == '/' ? 63 : -1;
-}
-
-// "B64 <base64>\r\n" -> bytes, or -1
-static long unb64(const uint8_t *s, size_t n, uint8_t *dst) {
-    if (n < 6 || memcmp(s, "B64 ", 4) || s[n - 2] != '\r' || s[n - 1] != '\n') return -1;
-    size_t o = 0;
-    uint32_t acc = 0;
-    int bits = 0;
-    for (size_t i = 4; i < n - 2; i++) {
-        if (s[i] == '=') continue;
-        int v = b64v((char)s[i]);
-        if (v < 0) return -1;
-        acc = acc << 6 | (uint32_t)v;
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            dst[o++] = (uint8_t)(acc >> bits);
-            acc &= (1U << bits) - 1U;
-        }
-    }
-    return (long)o;
-}
-
 static struct result run(const struct sim *s) {
     static uint8_t fmem[131072 + 4096];
     static uint8_t drv[DRV_RING];  // the bridge's UART driver ring
     struct fifo q;
     struct flow f;
+    struct b64rx dec;
     struct result r = {0};
+    b64rx_init(&dec);
     fifo_init(&q, fmem, s->fifo_cap);
     flow_init(&f, s->fifo_cap);
     memset(&dma, 0, sizeof dma);
@@ -189,15 +166,18 @@ static struct result run(const struct sim *s) {
                 i++;
             }
         }
-        if (t >= next_task) {  // the bridge's UART task, every ms: the driver ring into the FIFO, then the flow check
+        if (t >= next_task) {  // the bridge's UART task, every ms: the driver ring, B64 lines decoded, into the FIFO; the flow check
             next_task += 1.0;
             while (dh != dt) {
-                uint8_t buf[1024];
+                uint8_t buf[1024], host[sizeof buf + B64RX_SLACK];
+                uint32_t room = s->fifo_cap - fifo_level(&q);  // what is taken fits once decoded: the rest waits in the ring
                 uint32_t n = dh - dt < sizeof buf ? dh - dt : (uint32_t)sizeof buf;
+                if (room <= B64RX_SLACK) break;
+                if (n > room - B64RX_SLACK) n = room - B64RX_SLACK;
                 for (uint32_t i = 0; i < n; i++) buf[i] = drv[(dt + i) % DRV_RING];
-                uint32_t k = fifo_put(&q, buf, n);
-                dt += k;
-                if (k < n) break;
+                uint32_t m = (uint32_t)b64rx_feed(&dec, buf, n, host);
+                CHECK(fifo_put(&q, host, m) == m);
+                dt += n;
             }
             if (!s->no_flow && !silent) {
                 enum flow_action a = flow_step(&f, fifo_level(&q), (uint32_t)t);
@@ -238,9 +218,9 @@ static struct result run(const struct sim *s) {
     r.timeouts = rx.st.pause_timeouts;
     r.longest = rx.st.pause_ms_max;
     r.finished = !uart_scpi_busy();
-    static uint8_t decoded[SHOT + 64];
-    long n = out_n <= sizeof out ? unb64(out, out_n, decoded) : -1;
-    r.whole = n == (long)SHOT + 4 && !memcmp(decoded, "HDR", 3) && !memcmp(decoded + 3, shot, SHOT) && decoded[SHOT + 3] == '\n';  // the reply: header, block, the \n scpi_execute asks for
+    // the host gets the reply as USB carries it: header, block, the \n scpi_execute asks for; the B64 line decoded whole
+    r.whole = out_n == SHOT + 4U && !memcmp(out, "HDR", 3) && !memcmp(out + 3, shot, SHOT) && out[SHOT + 3] == '\n' &&
+              dec.lines == 1 && dec.bad == 0;
     return r;
 }
 

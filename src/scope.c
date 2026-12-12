@@ -81,6 +81,7 @@ static struct ilv_cal ilv;  // the unit's trims (ilv.h): zero = stock's register
 static uint8_t unit_tag[3];  // names this unit, from its calibration record: trims made on another are refused
 static unsigned tb = TB_BOOT, tb_applied = TB_BOOT;
 static bool running, ch2_applied;
+static bool paused;  // the FPGA stopped for a host's record reads, the run state kept (scope_pause)
 static struct {  // attenuator relays: reg 0x2A as written, and the pulse that switches them
     uint16_t att;
     bool armed, pulsing;  // armed once the boot setup is done (stock's boot pulses nothing)
@@ -349,6 +350,7 @@ static void setup_with(uint16_t lay) {
     tb_applied = tb;
     cap.valid = false;
     pan.on = false;
+    info.setup_ms = board_millis();
 }
 
 // Trace layer off while Single waits for its capture, as stock (080413AE); on otherwise
@@ -517,7 +519,7 @@ static void meas_levels(int16_t max, int16_t min, int k) {
 // Single READy until the FPGA stops (0x3E = 1, likely), then STOP with the captured trace shown.
 void scope_poll(void) {
     scope_relay_poll();
-    if (roll_restart && (int32_t)(board_millis() - roll_restart_at) >= 0) {
+    if (roll_restart && !paused && (int32_t)(board_millis() - roll_restart_at) >= 0) {
         roll_restart = false;
         if (roll_now()) setup_current();  // the old samples were taken at the old V/div
     }
@@ -530,7 +532,9 @@ void scope_poll(void) {
     meas_levels((int16_t)fpga_read(0x65), (int16_t)fpga_read(0x66), 1);
     info.polls++;
     if (t) info.trig_polls++;
-    if (!running || s == 1) {
+    if (paused) {
+        // 3E reads stopped while paused: the state stays what it was
+    } else if (!running || s == 1) {
         if (running && trig.sweep == SCOPE_SWEEP_SINGLE) {
             running = false;
             info.running = false;
@@ -568,6 +572,7 @@ bool scope_force_trigger(void) {
 }
 
 void scope_run(bool run) {
+    paused = false;
     if (run) {
         wr(0x2D, 0);
         setup_current();
@@ -590,6 +595,7 @@ void scope_resume(bool run) {
     fe_levels(2);
     running = run;
     info.running = run;
+    paused = false;
     if (run) {
         wr(0x2D, 0);
         setup_current();
@@ -664,6 +670,7 @@ void scope_set_peak(bool on) {
         wr(0x2D, 1);
         wr(0x2D, 0);
         setup_current();
+        paused = false;
     }
 }
 
@@ -716,6 +723,7 @@ void scope_set_sweep(enum scope_sweep s) {
     setup_current();
     running = true;
     info.running = true;
+    paused = false;
     log_printf("trigger sweep %s", s == SCOPE_SWEEP_AUTO ? "AUTO" : s == SCOPE_SWEEP_NORMAL ? "NORMAL" : "SINGLE");
 }
 
@@ -921,12 +929,34 @@ void scope_window(struct scope_window *w) {
 }
 
 // Stock: 0x11 when stopped or waiting for a trigger (0804165E, 0803F052)
-bool scope_redraw_needed(void) { return !running || info.state == SCOPE_READY; }
+bool scope_redraw_needed(void) { return !running || paused || info.state == SCOPE_READY; }
+
+// The writes of a Stop and a Run (2D, then a full setup), without either: the screen and the status still read running.
+// rec_range is the range the record was taken at, as at a Stop (scope_deep_restore's gain stays 1).
+bool scope_pause(bool on) {
+    if (on) {
+        if (!running || paused) return false;
+        wr(0x2D, 1);
+        ch1.rec_range = ch1.range;
+        ch2.rec_range = ch2.range;
+        paused = true;
+        return true;
+    }
+    if (!paused) return false;
+    paused = false;
+    if (running) {
+        wr(0x2D, 0);
+        setup_current();
+    }
+    return true;
+}
+
+bool scope_paused(void) { return paused; }
 
 // Stock resumes a running acquisition with a full setup (08023FA6). Stopped, it leaves the deep window;
 // we rewrite the screen's as its stopped redraw 0804132C(1) does, so readouts and display match again.
 void scope_deep_restore(void) {
-    if (running) {
+    if (running && !paused) {
         setup_current();
         return;
     }

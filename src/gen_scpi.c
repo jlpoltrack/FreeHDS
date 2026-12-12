@@ -5,24 +5,29 @@
 #include <stdint.h>
 
 #include "gen.h"
+#include "genuser.h"
 #include "genwave.h"
 #include "oscfmt.h"
 #include "scpi.h"
 
+#define ERR_CONFLICT -221
 #define ERR_RANGE -222
 #define ERR_HARDWARE -241
 
 // OpenOSC's shape words where we have the shape; PULSe is ours (its duty: SOURce:PULSe:DCYCle). ARBitrary plays the
-// library shape SOURce:ARBitrary:WAVE picks (OpenOSC's own data, SOURce:ARBitrary:DATA, is not built)
+// host's table (SOURce:ARBitrary:DATA) once one is loaded, or the library shape SOURce:ARBitrary:WAVE picks
 static const char *const shape_names[] = {"SINusoid", "SQUare", "RAMP", "PULSe", "TRIangle", "HALF", "POSitive", "ARBitrary", NULL};
 enum { SHAPE_ARB_WORD = 7 };
 static const char *const shape_replies[] = {"SIN", "SQU", "RAMP", "PULS", "ARB"};
 _Static_assert(sizeof shape_replies / sizeof shape_replies[0] == GEN_ARB + 1, "a reply per shape");
 
-// The library's words: genwave_names in capitals (genwave.h's order)
+// The library's words: genwave_names in capitals (genwave.h's order), then USER, the host's table
 static const char *const wave_words[] = {"STAIRUP", "STAIRDN", "STAIRUD", "EXPRISE", "EXPFALL", "LOG", "SINC", "GAUSS",
-                                         "LORENTZ", "HSINE", "AMPALT", "ATTALT", "BESSELJ", "BESSELY", NULL};
-_Static_assert(sizeof wave_words / sizeof wave_words[0] == GENWAVE_COUNT + 1, "a word per library shape");
+                                         "LORENTZ", "HSINE", "AMPALT", "ATTALT", "BESSELJ", "BESSELY", "USER", NULL};
+_Static_assert(sizeof wave_words / sizeof wave_words[0] == GENWAVE_COUNT + 2, "a word per library shape, and USER");
+_Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "SOUR:ARB:DATA? sends the codes as they lie in RAM");
+
+static bool user_plays(void) { return gen_shape_now() == GEN_ARB && gen_user(); }
 
 // A shape leaves the output as it is (OpenOSC; stock's :FUNCtion turned it on)
 static int s_shape(const scpi_req_t *req) {
@@ -45,13 +50,14 @@ static int s_wave(const scpi_req_t *req) {
     if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
     int c = scpi_param_choice(req->params, wave_words);
     if (c < 0) return SCPI_ERR_ILLEGAL_VALUE;
+    if (c == GENWAVE_USER) return gen_set_user() ? SCPI_OK : ERR_CONFLICT;  // no table loaded
     return gen_set_arb(c) ? SCPI_OK : ERR_RANGE;
 }
 
 static int q_wave(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
-    int w = gen_arb();
-    scpi_out_str(out, wave_words[w >= 0 && w < GENWAVE_COUNT ? w : 0]);
+    int w = gen_user() ? GENWAVE_USER : gen_arb();
+    scpi_out_str(out, wave_words[w >= 0 && w <= GENWAVE_USER ? w : 0]);
     return SCPI_OK;
 }
 
@@ -62,18 +68,71 @@ static int s_value(const scpi_req_t *req) {
     int what = (int)(intptr_t)req->ctx;
     if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
     if (!oscfmt_parse(req->params, what == G_FREQ ? "Hz" : "V", &v)) return SCPI_ERR_DATA_TYPE;
-    bool ok = what == G_FREQ ? gen_set_freq(v)
+    bool ok = what == G_FREQ ? gen_set_out_freq(v)  // the host's table: the rate that repeats it at v
               : what == G_AMP ? gen_set_amplitude(oscfmt_round(v * 1e3))
                               : gen_set_offset(oscfmt_round(v * 1e3));
     return ok ? SCPI_OK : ERR_RANGE;
 }
 
-// Hz; Vpp and volts at the load (OUTP:LOAD)
+// Hz (the host's table: what it repeats at); Vpp and volts at the load (OUTP:LOAD)
 static int q_value(const scpi_req_t *req, scpi_out_t *out) {
     int what = (int)(intptr_t)req->ctx;
-    scpi_out_sci(out, what == G_FREQ ? gen_freq() : (what == G_AMP ? gen_amplitude_mv() : gen_offset_mv()) * 1e-3, 6);
+    double f = user_plays() ? gen_out_freq() : gen_freq();
+    scpi_out_sci(out, what == G_FREQ ? f : (what == G_AMP ? gen_amplitude_mv() : gen_offset_mv()) * 1e-3, 6);
     return SCPI_OK;
 }
+
+// SOURce:ARBitrary:DATA's block comes through scpi_chan.c (USB). A line reaches this only on USART0, which carries
+// no binary (XON/XOFF are taken out, LF ends a line): a block there is -168, any other argument -104
+static int s_data(const scpi_req_t *req) {
+    const char *p = req->params;
+    if (!p[0]) return SCPI_ERR_MISSING_PARAM;
+    return p[0] == '#' && p[1] >= '0' && p[1] <= '9' ? CHAN_ERR_BLOCK_NOT_ALLOWED : SCPI_ERR_DATA_TYPE;
+}
+
+// The table as loaded, the same block (#10: none)
+static int q_data(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    if (genuser_points()) scpi_out_block(out, genuser_codes(), genuser_points() * 2U);
+    else scpi_out_str(out, "#10");
+    return SCPI_OK;
+}
+
+static int q_points(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, (long)genuser_points());
+    return SCPI_OK;
+}
+
+static int q_source(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    static const char *const names[] = {"NONE", "FILE", "REM"};
+    scpi_out_str(out, names[genuser_source() <= GENUSER_REMOTE ? genuser_source() : 0]);
+    return SCPI_OK;
+}
+
+// Whole samples a second, OpenOSC's 1 S/s up to GENUSER_RATE_MAX here; kept while another shape plays
+static int s_srate(const scpi_req_t *req) {
+    double v;
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    if (!scpi_param_number(req->params, &v, NULL)) return SCPI_ERR_DATA_TYPE;
+    return gen_set_srate(v) ? SCPI_OK : ERR_RANGE;
+}
+
+static int q_srate(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, (long)gen_srate());
+    return SCPI_OK;
+}
+
+static int block_end(const void *owner) {
+    int e = genuser_end(owner);
+    if (!e) gen_user_loaded();
+    return e;
+}
+
+const struct chan_block_cmd gen_scpi_arb_block = {":SOURce:ARBitrary:DATA", genuser_begin, genuser_data, block_end,
+                                                  genuser_abort};
 
 static int percent(const scpi_req_t *req, long *v) {
     double d;
@@ -109,6 +168,7 @@ static int q_sym(const scpi_req_t *req, scpi_out_t *out) {
 
 // SOURce:UART <baud>,"<text>": 8N1 frames as a serial-decode test source
 static int s_uart(const scpi_req_t *req) {
+    if (!gen_present()) return ERR_HARDWARE;
     const char *p = req->params;
     char tok[72];
     long baud;
@@ -120,6 +180,7 @@ static int s_uart(const scpi_req_t *req) {
 static int s_output(const scpi_req_t *req) {
     bool on;
     if (!scpi_param_bool(req->params, &on)) return req->params[0] ? SCPI_ERR_DATA_TYPE : SCPI_ERR_MISSING_PARAM;
+    if (on && !gen_present()) return ERR_HARDWARE;
     gen_output(on);
     return SCPI_OK;
 }
@@ -180,6 +241,10 @@ static int q_zt703s(const scpi_req_t *req, scpi_out_t *out) {
 static const scpi_cmd_t cmds[] = {
     {":SOURce:FUNCtion", s_shape, q_shape, NULL},
     {":SOURce:ARBitrary:WAVE", s_wave, q_wave, NULL},
+    {":SOURce:ARBitrary:DATA", s_data, q_data, NULL},
+    {":SOURce:ARBitrary:SRATe", s_srate, q_srate, NULL},
+    {":SOURce:ARBitrary:POINts", NULL, q_points, NULL},  // queries only: the set form is -113, as OpenOSC
+    {":SOURce:ARBitrary:SOURce", NULL, q_source, NULL},
     {":SOURce:FREQuency", s_value, q_value, (void *)(intptr_t)G_FREQ},
     {":SOURce:VOLTage", s_value, q_value, (void *)(intptr_t)G_AMP},
     {":SOURce:VOLTage:OFFSet", s_value, q_value, (void *)(intptr_t)G_OFFSET},

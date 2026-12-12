@@ -144,10 +144,14 @@ uint32_t refs_signature(void) { return 0; }
 enum gen_shape gen_shape_now(void) { return GEN_SINE; }
 bool gen_set_arb(int w) { return (void)w, true; }
 int gen_arb(void) { return 0; }
+bool gen_set_user(void) { return false; }  // no host table here
+bool gen_user(void) { return false; }
+double gen_out_freq(void) { return 1000; }
 bool gen_set_load(unsigned ohm) { return (void)ohm, true; }
 unsigned gen_load_ohm(void) { return 0; }
 void gen_output(bool on) { (void)on; }
 bool gen_is_on(void) { return false; }
+bool gen_present(void) { return true; }
 bool gen_levels_fixed(void) { return false; }
 double gen_freq(void) { return 1000; }
 long gen_amplitude_mv(void) { return 1000; }

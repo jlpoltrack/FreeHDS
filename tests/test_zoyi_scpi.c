@@ -9,6 +9,7 @@
 #include "decode_scpi.h"
 #include "deepread.h"
 #include "keyev.h"
+#include "keys.h"
 #include "modes.h"
 #include "scope.h"
 #include "scpi.h"
@@ -16,7 +17,8 @@
 #include "usb.h"
 #include "wav_calc.h"
 #include "zoyi_scpi.h"
-#include "rssitag.h"  // the BLE bridge's (bridge/main)
+#include "replywait.h"  // the BLE bridge's (bridge/main)
+#include "rssitag.h"
 
 static int fails;
 #define CHECK(c)                                                \
@@ -39,12 +41,28 @@ static bool run_state = true, tx_busy, ready = true, read_fail;
 static unsigned holds, resumes;
 static uint32_t inject;
 static const uint32_t range_mv[10] = {10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000};
+// The acquisition as scope.c's pause leaves it: paused for a lease, the run state kept; a capture number per restart
+static bool paused, busy, rolling;
+static unsigned capture, read_capture[2], reads_running;
+static double win_rate = 5e5;  // 8000 samples: 16 ms a record
+static uint32_t now_ms = 1000;
+uint32_t board_millis(void) { return now_ms++; }  // every call a millisecond: waits end
+void board_watchdog_feed(void) {}
+void scope_relay_poll(void) {}
+bool res_acq_may_hold(void) { return !busy; }
+bool scope_paused(void) { return paused; }
+static uint16_t key_down = KEYS_IDLE;
+static unsigned link_polls;
+uint16_t keys_code(void) { return key_down; }
+void uart_link_poll(void) { link_polls++; }
 
 int8_t *deep_buffer(void) { return buf; }
 int deep_read(int c, int8_t *dst, unsigned n) {
     if (read_fail) return -1;
     if (n > DEEP_LEN) n = DEEP_LEN;
     memcpy(dst, rec[c - 1], n);
+    read_capture[c - 1] = capture;
+    reads_running += info.running && !paused;  // a read of a running acquisition: not one record
     return (int)n;
 }
 static int8_t screen[2][SCOPE_SCREEN_POINTS];  // the FPGA's screen readout: (max, min) per column
@@ -54,14 +72,21 @@ int scope_read_screen(int c, int8_t *dst, unsigned n) {
     return (int)n;
 }
 bool deep_hold(void) {
+    if (!info.running || paused) return false;
     holds++;
-    return info.running;
+    paused = true;
+    return true;
 }
 void deep_resume(bool r) {
-    (void)r;
+    if (!r || !paused) return;
     resumes++;
+    paused = false;
+    capture++;
+    info.setup_ms = board_millis();  // a full setup: the acquisition starts again
 }
-void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, 5e5, 8000, false, 0, 3967, 4031, 4033, 0}; }
+void scope_window(struct scope_window *w) {
+    *w = (struct scope_window){852, 20, 300, win_rate, 8000, rolling, 0, 3967, 4031, 4033, 0};
+}
 void scope_channel(int c, struct scope_channel *o) {
     *o = ch[c - 1];
     o->rec_range = o->range;  // running
@@ -146,15 +171,20 @@ bool scope_force_trigger(void) {
     forces += force_ok;
     return force_ok;
 }
-void modes_scope_run(bool run) {
+void modes_scope_run(bool run) {  // scope.c: Run and Stop end a pause; a Stop keeps a new record
+    if (info.running && !run) info.stops++;
+    paused = false;
     run_state = run;
     info.running = run;
     info.state = run ? SCOPE_AUTO : SCOPE_STOP;
+    if (run) {
+        capture++;
+        info.setup_ms = board_millis();
+    }
 }
 bool usb_tx_busy(void) { return tx_busy; }
 bool decode_scpi_ready(void) { return ready; }
 int keyev_by_name(const char *n) { return strcmp(n, "AUTO") == 0 ? 14 : 0; }
-uint32_t board_millis(void) { return 1; }
 
 // --- the client ---------------------------------------------------------------------------------------------------
 static uint8_t reply[20000];
@@ -231,6 +261,23 @@ static void test_rssi(void) {
     CHECK(!strcmp(line, "SYST:WIRE:RSSI?\n"));
     via_bridge(&t, "MMEM:DATA? \"SCREENSHOTS/SHOT0001.PNG\";SYST:WIRE:RSSI?\n", -60, line);  // long lines pass as they are
     CHECK(!strcmp(line, "MMEM:DATA? \"SCREENSHOTS/SHOT0001.PNG\";SYST:WIRE:RSSI?\n"));
+}
+
+// The bridge stays awake for exactly the lines the scope answers (replywait.h): its rule against scpi_execute's
+static void test_replywait(void) {
+    static const char *const lines[] = {"*IDN?", "  :SYST:MODE?  ", "SYST:MODE SCOP", "SYST:MODE ?", "*IDN?;SYST:MODE?",
+                                        "SYST:MODE SCOP;*IDN?", "*IDN?;SYST:MODE SCOP", "SYST:BOGUS?", "SYST:BOGUS",
+                                        "SYST:MODE \"a;b?\"", "SYST:MODE?\"x\"", "SYST:MODE? \"a;b\"", "?", "", ";",
+                                        "SYST:MODE\t?", "SYST:MODE?\tx", "*ESE 1;*ESE?", "*ESE 0;", ";*IDN?"};
+    for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) {
+        char l[300];
+        snprintf(l, sizeof l, "%s\n", lines[i]);
+        struct replywait_line w = {0};
+        unsigned owed = replywait_scan(&w, (const uint8_t *)l, strlen(l));
+        bool replied = run(lines[i], 0);
+        if (owed != (replied ? 1U : 0U)) printf("  replywait: %s\n", lines[i]);
+        CHECK(owed == (replied ? 1U : 0U));
+    }
 }
 static void clear_errors(void) {
     while (scpi_error_pop()) {
@@ -331,6 +378,139 @@ static double volts(const uint8_t *d, unsigned i, double yinc, double yorg, doub
 
 static double truth(int c, unsigned i) { return (rec[c][i] - ch[c].pos) * (double)range_mv[ch[c].range] * ch[c].probe * 1e-3 / 25.0; }
 
+static unsigned seq_of(const char *line) {  // the number in the last reply of the line
+    const char *r = q(line), *s = strrchr(r, ';');
+    return (unsigned)atoi(s ? s + 1 : r);
+}
+
+// OpenOSC's record lease (its scpi/engine.cpp frame(), waveform.cpp): which record a read gets, what WAV:SEQ? numbers
+static void test_lease(void) {
+    q("RUN");
+    q("WAV:SNAP");
+    q("WAV:STAR 1;WAV:STOP 8000;WAV:POIN 0;WAV:POIN:MODE STR");
+    clear_errors();
+    // SEQ? takes the newest record and keeps it: the acquisition paused, the run state as it was
+    unsigned s = seq_of("WAV:SEQ?");
+    CHECK(paused && seq_of("WAV:SEQ?") == s && strcmp(q("TRIG:STAT?"), "AUTO") == 0);
+    // WAV:SNAP lets it go; the next read waits for a record begun after the restart: 16 ms and an eighth, and 5
+    q("WAV:SNAP");
+    CHECK(!paused);
+    uint32_t t0 = info.setup_ms;
+    CHECK(seq_of("WAV:SEQ?") == s + 1 && paused && now_ms - t0 >= 23);
+
+    // The panel's Bode point (openosc-panel src/io/bode.ts freshPair): PRE? again on CH1 takes a newer record, CH2's
+    // PRE? doesn't, so both channels come from one acquisition under one number
+    const char *poll = "WAV:SOUR CHAN1;WAV:POIN 0;WAV:PRE?;WAV:SEQ?";
+    unsigned s0 = seq_of(poll);
+    CHECK(seq_of(poll) == s0 + 1);
+    holds = reads_running = 0;
+    CHECK(strncmp(q("WAV:SOUR CHAN1;WAV:POIN 0;WAV:PRE?"), "0,0,8000,", 9) == 0);
+    run("WAV:DATA?", 0);
+    CHECK(reply[0] == '#' && seq_of("WAV:SEQ?") == s0 + 2);
+    CHECK(strncmp(q("WAV:SOUR CHAN2;WAV:POIN 0;WAV:PRE?"), "0,0,8000,", 9) == 0);
+    run("WAV:DATA?", 0);
+    CHECK(reply[0] == '#' && seq_of("WAV:SEQ?") == s0 + 2);
+    CHECK(holds == 1 && reads_running == 0 && read_capture[0] == read_capture[1] && read_capture[0] == capture);
+    q("WAV:MEAS?");  // the same record
+    CHECK(seq_of("WAV:SEQ?") == s0 + 2 && seq_of("WAV:PRE?;WAV:SEQ?") == s0 + 3);
+
+    // A setting lets the record go before it acts; the common commands and the waveform session's own don't
+    q("*CLS;WAV:SOUR CHAN1;WAV:POIN 0");
+    CHECK(paused);
+    q("TRIG:EDGE:SLOP POS");
+    CHECK(!paused);
+    // nor does a key (main.c), nor LEASE_IDLE_MS without a read
+    seq_of("WAV:SEQ?");
+    zoyi_scpi_release();
+    CHECK(!paused);
+    seq_of("WAV:SEQ?");
+    zoyi_scpi_poll(now_ms + 1000);
+    CHECK(paused);
+    zoyi_scpi_poll(now_ms + 2000);
+    CHECK(!paused);
+    // off the scope screen the lease ends without a restart: scope_resume's
+    seq_of("WAV:SEQ?");
+    mode = MODE_METER;
+    zoyi_scpi_poll(now_ms);
+    CHECK(paused && resumes > 0);
+    mode = MODE_SCOPE;
+    paused = false;
+    // ended under it (scope.c: Run, a sweep change): the next read takes a new record
+    s = seq_of("WAV:SEQ?");
+    paused = false;
+    CHECK(seq_of("WAV:SEQ?") == s + 1 && paused);
+
+    // WAV:VIEW? lets the record go and reads the screen: a new capture
+    for (unsigned k = 0; k < SCOPE_SCREEN_POINTS; k++) screen[0][k] = screen[1][k] = 0;
+    CHECK(run("WAV:VIEW? 300", 0));
+    {
+        struct block b = parse_block();
+        CHECK(b.ok && b.seq == (int)s + 2 && !paused);
+    }
+
+    // A record more than 1 s off: NAN and -230 at once, as OpenOSC's after its wait; asked again later, the rest waited
+    win_rate = 5e3;  // 1.6 s a record
+    q("TRIG:EDGE:SLOP POS");
+    info.setup_ms = now_ms;
+    clear_errors();
+    CHECK(strcmp(q("WAV:SEQ?"), "NAN") == 0 && err() == -230 && !paused);
+    now_ms += 1000;
+    s = seq_of("WAV:SEQ?");
+    CHECK(paused && now_ms - info.setup_ms >= 1805);
+    // rolling: the rolling record, at once
+    q("WAV:SNAP");
+    rolling = true;
+    uint32_t t1 = now_ms;
+    CHECK(seq_of("WAV:SEQ?") == s + 1 && now_ms - t1 < 50);
+    rolling = false;
+    win_rate = 5e5;
+
+    // Auto Setup or Self calibration running: no lease (they read records of their own)
+    q("WAV:SNAP");
+    busy = true;
+    clear_errors();
+    CHECK(strcmp(q("WAV:DATA?"), "NAN") == 0 && err() == -221 && !paused);
+    busy = false;
+
+    // A wait for a new record takes the bridge's bytes, and a key ends it
+    link_polls = 0;
+    seq_of("WAV:SEQ?");
+    CHECK(paused && link_polls > 0);
+    q("WAV:SNAP");
+    key_down = 0x3DD;
+    clear_errors();
+    CHECK(strcmp(q("WAV:SEQ?"), "NAN") == 0 && err() == -230 && !paused);
+    key_down = KEYS_IDLE;
+    // restarted long ago (past 2^31 ms): at once
+    info.setup_ms = now_ms - 0x90000000U;
+    uint32_t t2 = now_ms;
+    seq_of("WAV:SEQ?");
+    CHECK(paused && now_ms - t2 < 10);
+
+    // STOP under a lease keeps the held record: no restart before it
+    resumes = 0;
+    unsigned kept = capture;
+    q("STOP");
+    CHECK(!paused && resumes == 0 && capture == kept);
+    run("WAV:DATA?", 0);
+    zoyi_scpi_release();
+    CHECK(read_capture[0] == kept && resumes == 0);
+
+    // Stopped: the record kept is one, whatever is read or let go; the next Stop keeps another
+    s = seq_of("WAV:SEQ?");
+    q("WAV:SNAP");
+    CHECK(seq_of("WAV:SEQ?") == s && seq_of(poll) == s && seq_of(poll) == s && !paused);
+    CHECK(run("WAV:FRAM?", 0));
+    {
+        struct block b = parse_block();
+        CHECK(b.ok && b.seq == (int)s);
+    }
+    q("RUN;STOP");
+    CHECK(seq_of("WAV:SEQ?") == s + 1 && !paused);
+    q("RUN");
+    clear_errors();
+}
+
 int main(void) {
     scpi_init("SER", "1");
     zoyi_scpi_register("0.15.0", &inject);
@@ -339,7 +519,7 @@ int main(void) {
     }
 
     // system
-    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.15.0,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF,CAL=ZERO") == 0);
+    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.15.0,OPENOSC=0.23.7,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF,CAL=ZERO") == 0);
     test_rssi();
     test_buzz();
     CHECK(strcmp(q("SYST:MODE?"), "SCOP") == 0);
@@ -399,6 +579,13 @@ int main(void) {
     CHECK(strcmp(q("TRIG:SWE?"), "NORM") == 0);
     q("TRIG:SWE AUTO");
     CHECK(strcmp(q("TRIG:SWE?"), "AUTO") == 0);
+    // TRIG:MODE: the panel's Bode sweep sets EDGE first; the qualified types the HDS25S lacks are -241
+    q("TRIG:MODE EDGE");
+    CHECK(err() == 0 && !strcmp(q("TRIG:MODE?"), "EDGE"));
+    q("TRIG:MODE PULS");
+    CHECK(err() == -241 && !strcmp(q("TRIG:MODE?"), "EDGE"));
+    q("TRIG:MODE FOO");
+    CHECK(err() == -224);
     q("AUT");
     CHECK(inject == 14);
     clear_errors();
@@ -552,7 +739,8 @@ int main(void) {
         struct block b = parse_block();
         CHECK(b.ok && b.n == 2 && b.c[0].ch == 1 && b.c[1].ch == 2 && b.c[0].type == 1 && b.c[0].pts == 4000);
         CHECK(fabs(b.c[0].xinc - 4e-6) < 1e-12 && b.c[0].yref == 128);
-        CHECK(holds == 1 && resumes == 1);
+        // one pause for both channels (the DATA? before held one: let go first), kept for the reads after it
+        CHECK(holds == 1 && resumes == 1 && paused && read_capture[0] == read_capture[1] && read_capture[0] == capture);
         // the envelope of 2 samples a bucket: each pair holds the two samples' extremes
         for (unsigned k = 0; k < 4000; k += 197) {
             for (int c = 0; c < 2; c++) {
@@ -652,15 +840,9 @@ int main(void) {
     mode = MODE_SCOPE;
     clear_errors();
 
-    // WAV:SNAP and WAV:SEQ?: a running scope gives a new record each time, a stopped one keeps its own
-    unsigned s0 = (unsigned)atoi(q("WAV:SEQ?"));
-    q("WAV:SNAP");
-    CHECK((unsigned)atoi(q("WAV:SEQ?")) == s0 + 1);
-    q("STOP");
-    s0 = (unsigned)atoi(q("WAV:SEQ?"));
-    q("WAV:SNAP");
-    CHECK((unsigned)atoi(q("WAV:SEQ?")) == s0);
-
+    test_lease();
+    test_replywait();
+    clear_errors();
     printf(fails ? "test_zoyi_scpi: %d failures\n" : "test_zoyi_scpi: all passed\n", fails);
     return fails ? 1 : 0;
 }

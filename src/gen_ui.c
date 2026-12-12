@@ -5,6 +5,7 @@
 #include "battery.h"
 #include "frame.h"
 #include "gen.h"
+#include "genuser.h"
 #include "genwave.h"
 #include "keys.h"
 #include "modes.h"
@@ -57,11 +58,15 @@ static const struct {
     [UI_GEN_ROW_OFFSET] = {-GEN_OFFSET_MAX_MV, GEN_OFFSET_MAX_MV, 3, 4, "V", false},
     [UI_GEN_ROW_DUTY] = {1, 99, 0, 2, "%", false},
     [UI_GEN_ROW_SYM] = {0, 100, 0, 3, "%", false},
+    [UI_GEN_ROW_RATE] = {GENUSER_RATE_MIN, GENUSER_RATE_MAX, 0, 8, "S/s", true},
 };
+
+static bool user_plays(void) { return gen_shape_now() == GEN_ARB && gen_user(); }
 
 int32_t gen_ui_value(uint8_t row) {
     switch (row) {
-    case UI_GEN_ROW_FREQ: return (int32_t)(gen_freq() + 0.5);
+    case UI_GEN_ROW_FREQ: return (int32_t)((user_plays() ? gen_out_freq() : gen_freq()) + 0.5);
+    case UI_GEN_ROW_RATE: return (int32_t)gen_srate();
     case UI_GEN_ROW_AMP: return (int32_t)gen_amplitude_mv();
     case UI_GEN_ROW_OFFSET: return (int32_t)gen_offset_mv();
     case UI_GEN_ROW_DUTY: return gen_duty();
@@ -72,7 +77,11 @@ int32_t gen_ui_value(uint8_t row) {
 
 void gen_ui_apply(uint8_t row, int32_t v) {
     switch (row) {
-    case UI_GEN_ROW_FREQ: gen_set_freq(gen_freq_clamp((double)v)); break;
+    case UI_GEN_ROW_FREQ:  // the host's table (the scope's menu): the rate that repeats it at v
+        if (user_plays()) gen_set_out_freq((double)v);
+        else gen_set_freq(gen_freq_clamp((double)v));
+        break;
+    case UI_GEN_ROW_RATE: gen_set_srate((double)v); break;
     case UI_GEN_ROW_AMP: gen_set_amplitude(v); break;
     case UI_GEN_ROW_OFFSET: gen_set_offset(v); break;
     case UI_GEN_ROW_DUTY: gen_set_duty((int)v); break;
@@ -93,7 +102,7 @@ static void fill(ui_gen_view_t *v) {
     v->battery_low = powermgr_battery_low();
     v->battery_charging = battery_charging();
     v->shape = (uint8_t)gen_shape_now();
-    double hz = gen_freq();  // below 1 kHz to the millihertz (a fraction set over SCPI), else to the hertz
+    double hz = user_plays() ? gen_out_freq() : gen_freq();  // below 1 kHz to the millihertz, else to the hertz
     int64_t m = (int64_t)(hz * 1000.0 + 0.5);
     v->freq_hz = hz < 1000.0 ? (int32_t)(m / 1000) : (int32_t)(hz + 0.5);
     v->freq_mhz = hz < 1000.0 ? (uint16_t)(m % 1000) : 0;
@@ -102,6 +111,12 @@ static void fill(ui_gen_view_t *v) {
     v->duty = (uint8_t)gen_duty();
     v->symmetry = (uint8_t)gen_symmetry();
     v->arb = (uint8_t)gen_arb();
+    if (user_plays()) {
+        v->codes = genuser_codes();
+        v->points = (uint16_t)genuser_points();
+        v->codes_rev = genuser_revision();
+    }
+    v->rate = gen_srate();
     v->levels_fixed = gen_levels_fixed();
     v->load50 = gen_load_ohm() != 0;
     uint8_t rows[UI_GEN_ROWS_MAX];
@@ -137,7 +152,13 @@ static void shape_step(int dir) {
     gen_ui_shape((enum gen_shape)(((int)gen_shape_now() + dir + UI_GEN_SHAPES) % UI_GEN_SHAPES));
 }
 
-static void wave_step(int dir) { gen_set_arb((gen_arb() + dir + GENWAVE_COUNT) % GENWAVE_COUNT); }
+// The library, then User while a table is loaded
+static void wave_step(int dir) {
+    int n = GENWAVE_COUNT + (genuser_points() ? 1 : 0), w = gen_user() ? GENWAVE_USER : gen_arb();
+    w = (w + dir + n) % n;
+    if (w == GENWAVE_USER) gen_set_user();
+    else gen_set_arb(w);
+}
 
 static void load_toggle(uint32_t now) {
     gen_set_load(gen_load_ohm() ? 0 : 50);  // its row and the top bar's 50 ohm show it
@@ -218,10 +239,12 @@ void gen_ui_key(int key, uint32_t now) {
         select_row(UI_GEN_ROW_SHAPE);
         shape_step(1);
         break;
-    case KEY_F2:
-        select_row(UI_GEN_ROW_FREQ);
-        begin_edit(UI_GEN_ROW_FREQ);
+    case KEY_F2: {  // the host's table: its sample rate, in the frequency's place
+        uint8_t r = user_plays() ? UI_GEN_ROW_RATE : UI_GEN_ROW_FREQ;
+        select_row(r);
+        begin_edit(r);
         break;
+    }
     case KEY_F3:
         select_row(UI_GEN_ROW_AMP);
         begin_edit(UI_GEN_ROW_AMP);

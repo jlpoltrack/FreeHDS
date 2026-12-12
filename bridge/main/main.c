@@ -1,7 +1,9 @@
 // BLE Nordic UART Service <-> HDS25S internal UART (8N1 at LINK_BAUD, link_baud.h), light-sleeping between BLE events; a command keeps
-// it awake until the reply is quiet (no UART in light sleep). Scope off (TX low for 1 ms) -> deep sleep until TX is high.
-// The scope's output goes UART driver ring -> a large FIFO (allocated after BLE starts) -> notifications; the FIFO's level drives
-// XON/XOFF toward the scope (flow.h), so a screenshot that the radio carries slower than the line fills is held, not lost.
+// it awake until the reply is quiet, a query until its reply line is in (replywait.h; no UART in light sleep). Scope off (TX low
+// for 1 ms) -> deep sleep until TX is high.
+// The scope's output goes UART driver ring -> B64 lines decoded (b64rx.h) -> a large FIFO (allocated after BLE starts) ->
+// notifications, so a host gets binary replies as USB carries them; the FIFO's level drives XON/XOFF toward the scope (flow.h),
+// so a screenshot that the radio carries slower than the line fills is held, not lost.
 // Counters in RTC memory (diag.c) are read over BLE with the OTA control command STATS.
 // The clock runs on in deep sleep: it carries the scope's date and time while the scope is off (clocksync.h).
 #include <string.h>
@@ -28,6 +30,7 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
+#include "b64rx.h"
 #include "clockrate.h"
 #include "clocksync.h"
 #include "diag.h"
@@ -36,6 +39,7 @@
 #include "idn.h"
 #include "link_baud.h"
 #include "ota.h"
+#include "replywait.h"
 #include "rssitag.h"
 
 #define PIN_TX 3   // C3 TX -> scope RX
@@ -44,16 +48,16 @@
 #define UART_PORT UART_NUM_1
 #define NAME "HDS25S"
 // Fast for 30 s after boot or a disconnect, then slow: Apple's Accessory Design Guidelines (0.625 ms units).
-// Slow stays 152.5 ms: macOS connects took up to 8.8 s at 500 ms (Tools-Bench hds25s/docs/power-plan.md)
+// Slow stays 152.5 ms: macOS connects took up to 8.8 s at 500 ms
 #define ADV_FAST_ITVL 32   // 20 ms
 #define ADV_SLOW_ITVL 244  // 152.5 ms
 #define ADV_FAST_MS 30000
-#define REPLY_TIMEOUT_MS 2000  // stay awake this long for a reply to start
+#define REPLY_TIMEOUT_MS 2000  // stay awake this long for a reply to start (a query: until its reply line, replywait.h)
 #define REPLY_QUIET_MS 30      // reply over once the UART is quiet this long after a line end ...
 #define REPLY_MIDLINE_MS 250   // ... but a reply cut mid-line (a streamed B64 line) may only be paused
 #define NOTIFY_WAIT_US 600000  // a notification waits this long for BLE buffers before its data is dropped
 #define UART_RING 8192         // the UART driver's RX ring: 55 ms of a full-rate reply at 1.5 Mbaud, emptied into the FIFO
-#define FIFO_TARGET (16 * 1024)  // holds a PNG screenshot or a deep record (<= 13 KB base64) without a pause; XON/XOFF covers more
+#define FIFO_TARGET (16 * 1024)  // holds a PNG screenshot or a deep record (<= 10 KB, decoded) without a pause; XON/XOFF covers more
 #define FIFO_MIN UART_RING        // never less than the ring this replaces (taken from the heap before BLE starts, kept if no larger block fits)
 #define HEAP_RESERVE (48 * 1024)  // free heap left after the FIFO: BLE connections, OTA, the light-sleep CPU retention (1.7 KB)
 #define FLOW_CHECK_MS 10          // flow-control check interval while paused or repeating XON
@@ -111,6 +115,11 @@ static TaskHandle_t clock_handle;
 
 // --- awake lock: held from a command until its reply has gone quiet ---------------------------------------
 
+static struct replywait wait;  // query lines owed a reply, under wait_mux (host task and UART task)
+static portMUX_TYPE wait_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static uint32_t uptime_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+
 // Timer callback: release only once the deadline has passed; a later awake_for() may have moved it.
 static void awake_release(void *arg) {
   int64_t left = 0;
@@ -126,8 +135,14 @@ static void awake_release(void *arg) {
   if (left > 0) esp_timer_start_once(awake_timer, left);
 }
 
-// Stay awake until ms from now (replacing the deadline: reply data shortens a command's 2 s wait to 30 ms).
+// Stay awake until ms from now, or longer while a query's reply is owed (replacing the deadline: reply data shortens a
+// command's 2 s wait to 30 ms).
 static void awake_for(uint32_t ms) {
+  portENTER_CRITICAL(&wait_mux);
+  uint32_t e0 = wait.expired, owed = replywait_left(&wait, uptime_ms());
+  DIAG_ADD(wait_expired, wait.expired - e0);
+  portEXIT_CRITICAL(&wait_mux);
+  if (owed > ms) ms = owed;
   portENTER_CRITICAL(&awake_mux);
   awake_until_us = esp_timer_get_time() + (int64_t)ms * 1000;
   if (!awake_held) {
@@ -142,12 +157,35 @@ static void awake_for(uint32_t ms) {
 // --- BLE ---------------------------------------------------------------------------------------------------
 
 static struct rssitag rssi_tag;  // the host's current line, host task only (reset per connection)
+static struct replywait_line host_line;  // the same line, for replywait.h
+
+// Lines from a host that the scope will answer: the bridge stays awake for their replies
+static void host_queries(const uint8_t *p, size_t n) {
+  unsigned q = replywait_scan(&host_line, p, n);
+  if (!q) return;
+  portENTER_CRITICAL(&wait_mux);
+  uint32_t e0 = wait.expired;
+  replywait_sent(&wait, q, uptime_ms());
+  DIAG_ADD(wait_expired, wait.expired - e0);
+  DIAG_ADD(queries, q);
+  portEXIT_CRITICAL(&wait_mux);
+}
+
+// A new host, or none: no line half read, no reply owed
+static void host_reset(void) {
+  rssi_tag = (struct rssitag){0};
+  host_line = (struct replywait_line){0};
+  portENTER_CRITICAL(&wait_mux);
+  wait.pending = 0;
+  portEXIT_CRITICAL(&wait_mux);
+}
 
 static int nus_access(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt, void *arg) {
   if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
   uint8_t buf[256];
   uint16_t len = 0;
   if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &len)) return BLE_ATT_ERR_INSUFFICIENT_RES;
+  host_queries(buf, len);
   awake_for(REPLY_TIMEOUT_MS);  // before sending: the reply can start within milliseconds
   // SYST:WIRE:RSSI? alone on its line goes on with this link's level (rssitag.h); a local HCI read, on the host task
   uint16_t from = 0;
@@ -240,7 +278,7 @@ static int gap_event(struct ble_gap_event *e, void *arg) {
       if (e->connect.status == 0) {
         conn = e->connect.conn_handle;
         conn_start_us = esp_timer_get_time();
-        rssi_tag = (struct rssitag){0};  // a new host's first line
+        host_reset();  // a new host's first line
         DIAG_INC(conns);
         dg.c.phy = 0x11;  // every connection starts on 1M, 27-byte data packets
         dg.c.dle_tx = dg.c.dle_rx = 27;
@@ -255,6 +293,7 @@ static int gap_event(struct ble_gap_event *e, void *arg) {
       break;
     case BLE_GAP_EVENT_DISCONNECT:
       conn = BLE_HS_CONN_HANDLE_NONE;
+      host_reset();  // nobody waits for a reply now
       esp_timer_stop(link_timer);
       DIAG_INC(disconnects);
       memmove(&dg.c.reasons[1], &dg.c.reasons[0], sizeof dg.c.reasons - sizeof dg.c.reasons[0]);
@@ -398,8 +437,29 @@ static void notify_task(void *arg) {
   }
 }
 
+// The scope's reply lines (each '\n' bound for the host) pay off what replywait.h counted
+static void reply_lines(const uint8_t *p, size_t n) {
+  unsigned lines = 0;
+  for (size_t i = 0; i < n; i++) lines += p[i] == '\n';
+  if (!lines) return;
+  portENTER_CRITICAL(&wait_mux);
+  uint32_t e0 = wait.expired;
+  replywait_replied(&wait, lines, uptime_ms());
+  DIAG_ADD(wait_expired, wait.expired - e0);
+  portEXIT_CRITICAL(&wait_mux);
+}
+
+static struct b64rx b64;  // uart_task only
+
+// The decoder's counters into STATS 8 (diag.c)
+static void b64_counters(uint32_t lines0, uint32_t bad0) {
+  DIAG_ADD(b64_lines, b64.lines - lines0);
+  DIAG_ADD(b64_bad, b64.bad - bad0);
+}
+
 static void uart_task(void *arg) {
   static uint8_t buf[1024];
+  static uint8_t host[sizeof buf + B64RX_SLACK];  // buf with its B64 lines decoded: what the host gets
   uart_event_t ev;
   for (;;) {
     bool timed = flow_busy(&flow);
@@ -427,11 +487,17 @@ static void uart_task(void *arg) {
           }
           DIAG_INC(rx_events);
           DIAG_ADD(rx_bytes, n);
+          reply_lines(buf, (size_t)n);
           awake_for(buf[n - 1] == '\n' ? REPLY_QUIET_MS : REPLY_MIDLINE_MS);  // more of the reply may follow
-          uint32_t put = fifo_put(&fifo, buf, (uint32_t)n);
-          if (put < (uint32_t)n) DIAG_ADD(fifo_drop, (uint32_t)n - put);
-          DIAG_MAX(fifo_peak, fifo.peak);
-          xTaskNotifyGive(notify_handle);
+          uint32_t lines0 = b64.lines, bad0 = b64.bad;
+          uint32_t m = (uint32_t)b64rx_feed(&b64, buf, (size_t)n, host);
+          b64_counters(lines0, bad0);
+          if (m) {  // nothing when the bytes were only a B64 line's end or a quad's start
+            uint32_t put = fifo_put(&fifo, host, m);
+            if (put < m) DIAG_ADD(fifo_drop, m - put);
+            DIAG_MAX(fifo_peak, fifo.peak);
+            xTaskNotifyGive(notify_handle);
+          }
           flow_check();
         }
         break;
@@ -441,6 +507,11 @@ static void uart_task(void *arg) {
         else DIAG_INC(buf_full);
         uart_flush_input(UART_PORT);
         xQueueReset(uart_queue);
+        {
+          uint32_t bad0 = b64.bad;
+          b64rx_lost(&b64);  // a B64 line under way is out of step: the rest of it is dropped
+          b64_counters(b64.lines, bad0);
+        }
         break;
       case UART_FRAME_ERR: DIAG_INC(frame_err); break;
       case UART_PARITY_ERR: DIAG_INC(parity_err); break;

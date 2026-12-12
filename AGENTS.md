@@ -1,4 +1,4 @@
-# Agent guide: Hardware-FreeHDS
+# Agent guide: FreeHDS
 
 Open-source firmware for the Owon HDS25S handheld oscilloscope, meter and generator (GD32F303VET6 MCU, Anlogic EG4X20 FPGA),
 modelled on [OpenOSC](https://github.com/bve/OpenOSC) but independent of it. Our stage 0 sits at `0x0800C800`, the main image
@@ -7,10 +7,13 @@ calibration stay untouched. Users: `README.md`, `docs/user-guide.md`. Build, tes
 [docs/development.md](docs/development.md). A clone of OpenOSC for reference is in `../../SDKs/OpenOSC` (pull it before reading). Full code reviews are
 logged in [docs/reviews.md](docs/reviews.md): a new one starts at the last one's commit, and one precedes every release. The stock firmware analysis, hardware notes and SWD tools are here too
 (`docs/re/`, `docs/hardware/`, `tools/re/`), and so are the BLE bridge's ESP32-C3 firmware (`bridge/`, MIT) and the update
-tools `tools/oscupdate.py` and `tools/c3update.py` (moved from Tools-Bench on 2026-12-03), and the web panel (`panel/`,
-MIT, a fork of Fyfar's OpenOSC Panel: `docs/panel.md`). Tools-Bench `hds25s/` keeps the
-instrument library and measuring tools (`hds25s.py`, `hds25s_ble.py`, `hds.py`, `oscm.py`, ...) and the power results; the
-tools here import its library. Change Tools-Bench `hds25s/tools/hds25s.py` together with the firmware.
+tools `tools/oscupdate.py` and `tools/c3update.py`, the host library and everyday tools (`tools/host/`: `hds25s.py`,
+`hds.py`, `oscm.py`, ...; moved from Tools-Bench 2026-12-12 so a public clone needs no private repo), and the browser flasher
+(`flasher/`: USB update and first install by probe, `docs/web-flasher.md`). FreeHDS has no web panel of its own: it
+works with Fyfar's OpenOSC Panel through the owner's fork of it, which accepts FreeHDS (`docs/panel.md`; our older
+panel `panel/` was removed 2026-12-11). Tools-Bench `hds25s/` keeps the
+measuring scripts and the power results; its `hds25s.py` and the others only forward to `tools/host/` here. Change
+`tools/host/hds25s.py` together with the firmware. README and `docs/` never send readers to a private repo (owner).
 
 ## Rules
 
@@ -28,11 +31,13 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   charge, and an update never touches the settings. Commit records and slot headers are erased first and programmed last. `test_flash_policy` and
   `test_dataflash` walk every page and sector.
 - **Write the GD32 flash only with `tools/re/mcuflash.py` (SWD), `tools/oscupdate.py` (USB or BLE, through the loader),
-  the panel's updater (`panel/src/fw/`, USB through the loader) or its SWD install (`panel/src/swd/`, mcuflash ported:
-  same session, guards and checks; `npm run check:swd`; `docs/web-flasher.md`).** The panel's SCPI link
-  (`link.ts`) still blocks every firmware command: the updater has its own WebUSB connection (owner, 2026-12-07).
+  the browser flasher's updater (`flasher/src/fw/`, USB through the loader) or its SWD install (`flasher/src/swd/`,
+  mcuflash ported: same session, guards and checks; `npm run check:swd`; `docs/web-flasher.md`).** The flasher is its
+  own page with its own WebUSB connections and refuses a scope whose `*IDN?` isn't FreeHDS's (a genuine OpenOSC unit
+  shares the USB IDs).
   Both SWD writers keep PA1 high, reset only the core (VECTRESET; never SYSRESETREQ or nRESET) and refuse any page
-  outside `0x0800C800`-`0x0807CFFF`; change them together. `write-app` takes only
+  outside `0x0800C800`-`0x0807CFFF`, and to install on a model outside `MODEL_RE` (the 100 and 200 MHz boards have
+  another ADC: `docs/models.md`); change them together. `write-app` takes only
   a complete V3 `install.bin`, `write-stage0` rewrites only stage 0, `restore-app` writes a full 512 KB dump; halting stock and
   erasing under it hung the algorithm and powered the scope off (2026-11-29). Never erase the loader slots or stage 0 by
   hand. Never build or publish an Owon `.upp`: Owon's bootloader erases stock first, so no backup is possible.
@@ -50,7 +55,7 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   The loader keeps `usb.c`; the main image's composite device is `usb_comp.c` (a fix to clock, attach or control-endpoint code
   goes into both). App-only behaviour in a shared file goes under `#ifdef FLASH_FOR_APP`.
 - **`src/layout.h` is the single source of the flash layout**: the linker scripts and `tools/oslayout.py` read it;
-  `tools/oscupdate.py`, `tools/re/mcuflash.py`, `panel/src/fw/update.ts` and `panel/src/swd/gd32.ts` repeat constants, and `tools/check_layout.py` (ctest `layout`) fails when they
+  `tools/oscupdate.py`, `tools/re/mcuflash.py`, `flasher/src/fw/update.ts` and `flasher/src/swd/gd32.ts` repeat constants, and `tools/check_layout.py` (ctest `layout`) fails when they
   differ. A layout change needs a migration image (the last one: M3, V2 to V3, at tag `layout-v2-migration`) or an install over SWD.
   The main image writes loader slots only under a stage 0 tagged `STAGE0_VERSION` or later (`loader_mgr_stage0_ok`):
   an older stage 0 judges other slot addresses, so writing ours would destroy the loaders it can start.
@@ -101,8 +106,8 @@ Links and shared resources:
   replies, never unsolicited output (the bridge sleeps between commands); init it early (the bridge deep-sleeps after 1 s of
   PA9 low). XON/XOFF never appear in data: the receive path takes them out and XOFF stops our transmitter (`test_flow_link`
   checks both sides; `docs/scpi.md`). A sticky USART error flag is one event (clear STAT0 then DATA, before reading the DMA count).
-- **Every SCPI command works over USART0 as over USB**; binary replies go out as `B64 <base64>` lines. Nothing goes out from
-  an interrupt or outside a reply.
+- **Every SCPI command works over USART0 as over USB**; binary replies go out as `B64 <base64>` lines, which the bridge
+  decodes, so a BLE host gets USB's bytes (2026-12-11). Nothing goes out from an interrupt or outside a reply.
 - **Nothing is in flight on USART0 while the loader writes flash** (no flow control toward our receiver; an erase stalls the
   CPU): the loader takes `:LOADer:PUT` windows and writes only in `update.c` `sync()` and `END?`.
 - **Gates on shared resources live in `res.c`** (record buffer, held screen, data flash); callers ask `res_*()`. The USB
@@ -116,7 +121,16 @@ Commands, UI and code:
 
 - **OpenOSC's command set is the only SCPI dialect** (owner): its names and reply forms, never two commands for one thing,
   our own names only where OpenOSC has none (`docs/scpi.md`). Check zoyi_gui's parser before changing a reply.
-- **Upstream reviews arrive as PRs** from yoga's daily `upstream-pr` job (OpenOSC and its panel), each adding its review
+- **FreeHDS keeps its own identity and never impersonates OpenOSC** (owner, 2026-12-11): USB 1209:0002 for main image
+  and loader (shared, so WebUSB's grant survives the hand-off), product string `FreeHDS HDS25S`, `*IDN?`
+  `FreeHDS,HDS25S,<serial>,<version>` (a 242/252/272 its own name, `src/model.c`, `docs/models.md`; the loader's version `loader V<n> slot X`). Fyfar's OpenOSC Panel is used through
+  the owner's fork (jlpoltrack/openosc-panel, branch `hds25s-model`), which accepts FreeHDS (`docs/panel.md`).
+  `SYST:CAP?` gives `MODEL=HDS25S` and `OPENOSC=<OPENOSC_LEVEL>` (`src/scpi.h`), the OpenOSC command level we answer,
+  which the fork gates features on; raising it is the owner's call. Our tools, the flasher and the bridge know only
+  these identities and the older FreeHDS names: no `OpenOSC,` form and no 0483:572A (owner, 2026-12-11, after loader V24
+  and that day's main images briefly used them).
+- **Upstream reviews arrive as PRs** from yoga's daily `upstream-pr` job (OpenOSC, and what each OpenOSC Panel release
+  asks of the instrument), each adding its review
   to `docs/upstream/`: merging takes it in, closing drops it; nothing else to update (owner, 2026-12-06). Reason: the
   job keeps its own position, and PRs sharing no file merge in any order. **What to port, ask about or drop, and the
   owner's settled differences from OpenOSC, are in `docs/upstream/porting.md`**: read it before judging any upstream
@@ -149,8 +163,7 @@ Commands, UI and code:
   release squashes every commit since the last tag into `FreeHDS vX.Y.Z: <summary>` (body: the squashed subjects),
   tags it (annotated, the same title) and force-pushes `main` and the tag. First `git bundle create
   backups/git-history/pre-squash-<date>.bundle --all` and a `pre-squash-<date>` tag on the old head (a second that day:
-  `<date>b`; it keeps quoted
-  hashes such as `docs/panel.md`'s reachable); then fix hashes the docs quote (`docs/reviews.md`).
+  `<date>b`; it keeps the hashes the docs quote reachable); then fix those hashes (`docs/reviews.md`).
 - **Refactors keep images identical** (`tools/build_hashes.sh` on a `git archive HEAD` copy and the tree); a change that
   must alter code but not hardware behaviour passes `tools/regtrace.py old.elf new.elf`.
 - **`status` is pinned at `0x20000004`** by `ld/app.ld` (the link fails if it moves); `inject_key` stays at status + `0x3C`.
@@ -161,9 +174,13 @@ BLE bridge (`bridge/`, ESP-IDF on the ESP32-C3 inside the scope; `docs/bridge-ot
   both ends, so it may take part where only it knows the answer). It still never answers a command itself, so the scope
   answers every line in turn; command checks belong in the scope or the host tools. Its parts, each in a header with a
   host test: the clock sync, `:SYST:CLOC:SYNC?` sent only with no BLE host connected and its reply kept from the FIFO
-  (owner, 2026-12-03; `bridge/main/clocksync.h`, `docs/bridge-ota.md` "Clock"), and the BLE level appended to a host's
-  `SYST:WIRE:RSSI?` line (`bridge/main/rssitag.h`, "Signal level"). It forwards scope output only as a reply: it light-sleeps between BLE events with no UART wake,
-  a write keeps it awake 2 s, cut to 30 ms after the last reply byte (250 ms if mid-line), so unsolicited bytes are lost.
+  (owner, 2026-12-03; `bridge/main/clocksync.h`, `docs/bridge-ota.md` "Clock"), the BLE level appended to a host's
+  `SYST:WIRE:RSSI?` line (`bridge/main/rssitag.h`, "Signal level"), the scope's `B64` lines decoded so a BLE host gets
+  binary replies as USB gives them (owner, 2026-12-11: so Fyfar's OpenOSC Panel reads them as over USB; `bridge/main/b64rx.h`,
+  "Binary replies"), and the reply wait (`bridge/main/replywait.h`, "Slow replies"). It forwards scope output only as a
+  reply: it light-sleeps between BLE events with no UART wake, a write keeps it awake 2 s, a line the scope answers (a
+  header ending in `?`) until its reply line is in, at most 10 s; with nothing owed, reply data cuts the wait to 30 ms
+  after the last line end (250 ms if mid-line). So unsolicited bytes are lost.
 - **XON/XOFF from its FIFO's level, never a dropped byte** (`bridge/main/flow.h`, `fifo.h`, `main.c` `flow_check`): XOFF at
   `high`, repeated every 250 ms while holding (the scope ends a pause 1 s after the last XOFF), XON at `low` and twice more;
   flow bytes only after the FIFO first passed `high`. `tests/test_flow_link.c` runs our side against these headers. The FIFO
@@ -177,7 +194,8 @@ BLE bridge (`bridge/`, ESP-IDF on the ESP32-C3 inside the scope; `docs/bridge-ot
 - **Scope off means the UART line low for 1 ms, not one low sample**: a full-rate reply is low about half the time, and
   sampling put the bridge into deep sleep mid-screenshot (2026-11-30). Its counters survive: `tools/c3update.py --stats`.
 - **Its identities**: the update self-test (`bridge/main/idn.h`) accepts `OWON,HDS`, `FreeHDS,HDS`, `OpenHDS,HDS`
-  (the name until 2026-12-04) and `OpenScopemeter,HDS` (until 2026-12-01); a fix to it is installed by the update that carries it.
+  (the name until 2026-12-04) and `OpenScopemeter,HDS` (until 2026-12-01), never an `OpenOSC,` form (owner,
+  2026-12-11); a fix to it is installed by the update that carries it.
 - **Its flash layout changes only over USB** (`bridge/partitions.csv`, bootloader settings, case open): BLE updates replace the
   app only. Keep `ota_0`/`ota_1` and rollback, or the C3 inside the scope can no longer be updated. Erase as you go
   (`OTA_WITH_SEQUENTIAL_WRITES`): an up-front erase stalled the radio and dropped the link (2026-11-23).

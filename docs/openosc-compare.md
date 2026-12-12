@@ -72,7 +72,7 @@ host tool; FFT, X-Y and MATH only as MCU-drawn full-screen views, later (FFT fir
 | Measurements come from FPGA registers (12 items per channel) | Footer readouts are possible; OpenOSC's computed items (duty, pulse count, AC RMS) and counter are not, unless computed from the 8K read |
 | Edge trigger only in our code (stock FPGA trigger word) | No Pulse width, Runt, Rise/fall, Video trigger types, no noise-reject row (already removed, stock has none) |
 | Keys: 18 plus power | Key layer built 2026-11-30 (hold, repeat, release); the power-hold progress bar is the shared progress box |
-| Generator through FPGA, 1 Hz-10 MHz, amplitude and offset set | No AWG, Level profiles or DAC-code rows; amplitude and offset rows stay |
+| Generator through FPGA, 1 Hz-10 MHz, amplitude and offset set | No on-device AWG editor, Level profiles or DAC-code rows (the host's tables over SCPI are built, F8); amplitude and offset rows stay |
 | Meter chip U15: commands step range upward (0x03), no per-key group model | Range Down is "step until the frames show it" (as `RANG` does); current stays a deliberate two-press |
 | No file system we may use (`1:` is off limits) | No on-device CSV, screenshots, sessions, waveform files, theme JSON, AWG files; use USB/BLE and host tools |
 | RAM about 31 KB above the stack reservation since the bands (2026-12-03; 0.6 KB before) | Table views and decode lists may have buffers of their own; still check `arm-none-eabi-size` |
@@ -204,7 +204,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Output | F4 or HOLD; output off at start (option: restore) | F4, Play/Pause or Auto; always off at start | Yes | Keep (output-off rule is ours, owner safety) | - | - |
 | Background running | Keeps running while scope/meter shown, `GEN` note on scope | Same, `GEN` in status bar | Yes | Same | - | - |
 | Probe compensation square | While output is OFF, scope screen drives 1 kHz square | Not needed | The HDS25S has its own compensation terminal: 3.3 V, 1 kHz square, always on, independent of the generator (checked 2026-12-02, after power-on and with the generator at other settings) | Skip | - | - |
-| AWG, layout editor | CSV or SCPI tables, block order | None | No storage/hardware unknown | Skip | - | P4 |
+| AWG, layout editor | CSV or SCPI tables, block order | SCPI tables only (F8, 2026-12-11) | No storage for CSV files | SCPI built; no editor | - | P4 |
 
 #### 8. Settings and system menu
 
@@ -258,10 +258,10 @@ plus power, so five of ours have no OpenOSC counterpart.
 
 | Aspect | OpenOSC | Ours | Recommendation | Effort | Prio |
 |---|---|---|---|---|---|
-| Scope/meter set | Rigol DS-style names and an OWON XDM1041 profile, so PC software works | Owon HDS stock names (`:HORizontal:SCALe`, `:CHn:SCALe`, `:DMM:*`, `:FUNCtion:*`) | Keep stock names (compat with stock software and Tools-Bench); a profile for ngscopeclient is possible later (**guess**: HDS is its own driver there) | - | P4 |
+| Scope/meter set | Rigol DS-style names and an OWON XDM1041 profile, so PC software works | Owon HDS stock names (`:HORizontal:SCALe`, `:CHn:SCALe`, `:DMM:*`, `:FUNCtion:*`) | Keep stock names (compat with stock software and the host tools); a profile for ngscopeclient is possible later (**guess**: HDS is its own driver there) | - | P4 |
 | Key injection | `SYSTem:KEY <name>[,<ms>]` with names `F1`..`F4`, `MENU`, arrows, `MODE`, `HOLD`, `AUTO`, `REL`, `*OPC?` when handled | `:KEY <n>` (1-18 numbers) | Add `:SYSTem:KEY <name>[,<ms>]` beside it once holds exist (item 1) | S | P1 |
 | Decoder | `DECode` extensions, `TRIG:MODE` etc. | `:DECode:*`, `:TRIGger:*` stock-like | Keep; names fine | - | - |
-| Status | `*IDN?`; USB TMC and CDC | `*IDN?` `FreeHDS,HDS25S,...`; USBTMC | Same | - | - |
+| Status | `*IDN?`; USB TMC and CDC | `*IDN?` `FreeHDS,HDS25S,...` (never OpenOSC's, owner 2026-12-11); vendor interface and CDC | Same | - | - |
 
 ### Knock-on effects of the decided scope arrow modes
 
@@ -317,7 +317,7 @@ Measure the Measure page, Trig toggles the edge, CH1/2 toggles CH2, Back closes 
 ### Status after the switch (2026-11-30, overnight)
 
 OpenOSC's command set is now the firmware's only dialect (owner): stock's Owon forms (`:HORizontal`, `:CHn`, `:TRIGger:SINGle`,
-`:DATa:WAVe`, `:DMM:*`, `:FUNCtion:*`, `:CHANnel`, `:MODe`, `:RUNNing`, `:DEBug:SCReen?`) are gone and Tools-Bench speaks the
+`:DATa:WAVe`, `:DMM:*`, `:FUNCtion:*`, `:CHANnel`, `:MODe`, `:RUNNing`, `:DEBug:SCReen?`) are gone and the host tools speak the
 new names. Done from the ranked list below: 1 (`AUT`; `AUTO` is the meter's, as in OpenOSC's DMM profile), 2, 3, 4, 5, 7 (the
 renames: `DEC:STAT`, `DEC:RES?`, `DEC:DATA?`, `DEC:UART:BITS|PAR|STOP`, `DEC:SPI:SCLK|BITO`; thresholds and RS-232 not), 8,
 11 in part (`SYST:DMM:HOLD:MODE MAN|AUTO`), 16 in part (`RATE`, `SOUR:VOLT`, `SYST:DMM:PACK?`, `SYST:DMM:TEMP:CJUN`) and 17.
@@ -359,7 +359,7 @@ work. IDs point into the tables.
 | 3 | Status registers and sync: `*ESR?`, `*STB?`, `*ESE`, `*SRE`, `*OPC`, `*WAI`, `SYST:VERS?` | Many VISA wrappers read `*ESR?` or `*STB?` after every write; today they get `-113` and an error-queue entry | MCU only | S | A4, A5, A7 |
 | 4 | Counter value and quality: `MEAS:FCNT?`, `CHAN<n>:FCNT?`, `MEAS:FCNT:QUAL?` | Our `:MEASurement:CHn:FREQuency?` hides whether the counter or the screen gave the number; expose the filtered counter and the agreement group size as a quality word; zoyi_gui polls the first and the third | Counter registers `41`-`48`, `ctrfilter.c` | S-M | B25, B26 |
 | 5 | `DISP:DATA?` as a 4-bit BMP in a definite block | Scopehal, zoyi_gui and generic tools expect a block; our PNG has no length up front (made on the fly, `:DEBug:SCReen?`), a 4-bit BMP of 320x240 is 38,518 bytes (54 header, 64 palette, 38,400 pixels) known in advance. Over BLE the PNG (2-10 KB) stays far cheaper than 38.5 KB, so keep both | FPGA read-back as now | M | A12 |
-| 6 | Arbitrary generator `SOUR:ARB:DATA`, `:SRAT`, `:POIN?`, `:SOUR?` | The one generator feature OpenOSC has that we lack; the stock bitstream's table is 8192 x 14 bits and our UART test signal already loads custom tables (`gen.c`). RAM is the catch: a 16 KB block does not fit, so stream the bytes into the table as they arrive and keep no read-back | Table engine `8B` = 0, `84` data | M | F8, F9 |
+| 6 | Arbitrary generator `SOUR:ARB:DATA`, `:SRAT`, `:POIN?`, `:SOUR?` | Built 2026-12-11 ([scpi.md](scpi.md#arbitrary-waveform)): OpenOSC's limits of 1024 points fit RAM twice (2 KB each, staged then swapped), so `DATA?` reads back; the table is filled step and hold. USB only | Table engine `8B` = 0, `84` data | M | F8, F9 |
 | 7 | Decoder over SCPI as OpenOSC names it: `DEC:STAT`, `DEC:RES?`, `DEC:DATA?` (CSV block), the UART framing nodes (`BITS`, `PAR`, `STOP`, `BITO`), manual thresholds and hysteresis, then RS-232 | The first four are renames and one new reply; thresholds expose what auto-detect picks today | 8K record | S-M | G2-G4, G11, G15, G16 |
 | 8 | Idle settings `SYST:POW:TIM`, `SYST:DISP:TIM`, `SYST:DISP:DIM` | The menu already has the three values; scripts on battery want them | settings only | S | A13 |
 | 9 | `SYST:REM ON|OFF` remote lock | Keys ignored while a script runs, a notice on screen; ours lets the panel and `:KEY` race | key layer | S-M | A8 |
@@ -389,7 +389,7 @@ These affect the usbdev work and every alias above. Same header, different behav
 | `TRIG:EDGE:SOUR?` | `CHAN1` | `CH1` | `CHAN1` as an argument must be accepted too |
 | `TRIG:EDGE:LEV?` | a number in volts | stock text with units (`480mV`) | Clients parse a float |
 | `:DMM:...` | none (`DMM:` is only the parallel-mode prefix) | our own tree: `:DMM:MEAS?`, `:DMM:RANGE` | `DMM:CONF:VOLT:DC` and ours coexist only if the alias table owns the longer paths |
-| `*IDN?` | `OpenOSC,DS1052|XDM1041,...` | `FreeHDS,HDS25S,...` | Keep ours; a client keyed to Rigol names needs the aliases, not the identity |
+| `*IDN?` | `OpenOSC,DS1052|XDM1041,...` | `FreeHDS,HDS25S,...` | Keep ours, never OpenOSC's (owner, 2026-12-11); the OpenOSC command level is `SYST:CAP?` `OPENOSC=`, which the owner's panel fork reads ([panel.md](panel.md)) |
 | overload | `1E+9` (Owon's sentinel) | `9.9e+37` in volts and amperes, `0` in ohms | Pick per dialect with the alias, not globally |
 | error codes | `-222` range, `-224` keyword, `-221` state, `-230` no data, `-241` hardware | `-224` for any bad value, `-200` for the rest | An alias layer needs the finer codes only if a client reads them |
 
@@ -422,7 +422,7 @@ and its effort. A row's `Ours` text names our command and its differences.
 
 | ID | OpenOSC | n | What it does | Ours | Hardware | Rec | Eff |
 |---|---|---|---|---|---|---|---|
-| A1 | `*IDN?` | 1 | Identity `OpenOSC,<DS1052 or XDM1041>,<serial>,<version>` by profile | same: `FreeHDS,HDS25S,<serial>,<version>` on purpose | yes | - | - |
+| A1 | `*IDN?` | 1 | Identity `OpenOSC,<DS1052 or XDM1041>,<serial>,<version>` by profile | same: `FreeHDS,HDS25S,<serial>,<version>` on purpose (owner, 2026-12-11: never OpenOSC's; `SYST:CAP?` `OPENOSC=` gives the command level) | yes | - | - |
 | A2 | `*CLS` | 1 | Clears the error queue and event bits | same | yes | - | - |
 | A3 | `*OPC?` | 1 | Waits for a meter change, a generator confirm or a Single capture, then `1` | same header; answers `1` at once (our commands finish before they reply; a Single is polled with `:TRIGger:STATus?`) | yes | - | - |
 | A4 | `*OPC`, `*WAI` | 2 | Set the operation-complete event; wait | missing | yes | add (no-ops, as `*OPC?`) | S |
@@ -538,15 +538,15 @@ The meter commands work only while the meter screen is up (stock's rule, [AGENTS
 
 | ID | OpenOSC | n | What it does | Ours | Hardware | Rec | Eff |
 |---|---|---|---|---|---|---|---|
-| F1 | `SOUR:FUNC` | 1 | SIN, SQU, TRI, HALF, POS, RAMP, ARB | equiv: `:FUNCtion SINe\|SQUare\|RAMP\|PULSe\|ARB` (a triangle is a ramp at 50 % symmetry; ARB plays a library shape, `SOUR:ARB:WAVE`, 2026-12-04); no HALF, POS | table shapes possible | usbdev for the names we have; ARB's own data is F8 | - |
+| F1 | `SOUR:FUNC` | 1 | SIN, SQU, TRI, HALF, POS, RAMP, ARB | equiv: `:FUNCtion SINe\|SQUare\|RAMP\|PULSe\|ARB` (a triangle is a ramp at 50 % symmetry; ARB plays the host's table, F8, or a library shape, `SOUR:ARB:WAVE`, 2026-12-04); no HALF, POS | table shapes possible | usbdev for the names we have | - |
 | F2 | `SOUR:FREQ` | 1 | Frequency (the repetition rate for ARB) | equiv: `:FUNCtion:FREQuency` (sine 25 MHz, square and pulse 10, ramp 1) | yes | usbdev | - |
 | F3 | `SOUR:PULS:DCYC` | 1 | Duty in percent | equiv: `:FUNCtion:DTYCycle` | yes | usbdev | - |
 | F4 | `SOUR:VOLT` | 1 | Amplitude in volts (ZT706S only) | equiv: `:FUNCtion:AMPLitude` | yes | alias | S |
 | F5 | `OUTP` | 1 | Output on or off | equiv: `:CHANnel ON\|OFF` | yes | usbdev | - |
 | F6 | `OUTP:STAR` | 1 | Output at power-on: OFF or REST | missing | no: output always starts off (owner) | usbdev for the poll (fixed `OFF`, `REST` refused) | - |
 | F7 | `SOUR:LEV:PROF`, `LEV:LOW`, `LEV:HIGH`, `LEV:PATH?`, `SOUR:SQU:DRIV` | 5 | The ZT703S DAC's level profile, codes, path, square drive (`-241` on the other model) | missing | no: other DAC | n/a | - |
-| F8 | `SOUR:ARB:DATA` (set and query) | 1 | Load or read back 2-1024 codes (0-4095) as a block of int16 | missing | yes: 8192 x 14-bit table; RAM tight, stream it | add | M |
-| F9 | `SOUR:ARB:SRAT`, `ARB:POIN?`, `ARB:SOUR?` | 3 | Sample rate, point count, source (NONE, FILE, REM) | missing | yes (DDS step sets the rate) | add with F8 | S |
+| F8 | `SOUR:ARB:DATA` (set and query) | 1 | Load or read back 2-1024 codes (0-4095) as a block of int16 | same (2026-12-11), USB only (USART0 reads lines) | yes: 8192 x 14-bit table, step and hold | built | M |
+| F9 | `SOUR:ARB:SRAT`, `ARB:POIN?`, `ARB:SOUR?` | 3 | Sample rate, point count, source (NONE, FILE, REM) | same (2026-12-11); rate 1 S/s-20 MS/s; no `FILE` | yes (DDS step sets the rate) | built | S |
 
 #### G. Protocol decoder
 
@@ -623,14 +623,14 @@ OpenOSC (https://github.com/bve/OpenOSC, GPL-3.0):
   multimeter-charge, multimeter-hold-modes, generator, decoder-split, decoder-uart, scheme-daylight,
   settings-uptime and others).
 
-Ours (~/Projects/Repos/Hardware-FreeHDS):
+Ours (~/Projects/Repos/FreeHDS):
 
 - `docs/user-guide.md` (scope, meter, generator, keys tables, menus, power), `docs/internals.md` (UI toolkit), `AGENTS.md` (rules, hardware limits).
 - UI previews in `build-host/ui-preview/` (scope, scope-cursors, scope-decode, menu-root, menu-trigger,
   menu-edit, meter, meter-big, meter-current, gen, toast), rebuilt for this study with `ui_preview`.
 - Real screenshots in `out/screens/` (git-ignored) (`final.png`, `decode-115200-50us-stopped.png`,
   `meter-trend-after.png`), `src/keys.h` (key list) and `src/keyev.h` (hold, repeat).
-- `docs/re/horizontal-position.md`, `todo.md` (moved here from Tools-Bench).
+- `docs/re/horizontal-position.md`, `todo.md`.
 
 Part 2:
 

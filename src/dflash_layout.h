@@ -1,4 +1,4 @@
-// Layout of the SPI0 data flash (GigaDevice GD25Q64E, 8 MB, 4 KB sectors; docs/internals.md "Settings storage").
+// Layout of the SPI0 data flash (8 MB, 4 KB sectors: GigaDevice GD25Q64E, or a Macronix of that size; docs/internals.md "Settings storage").
 // Stock's FAT volume nominally spans the chip but holds 8 KB below 0x48000; its free clusters up to 0x16EFFF still hold
 // old bytes. Below 0x100000 is never touched (AGENTS.md); the logs fill 0x200000-0x6FFFFF, in clusters stock's FAT
 // marks free and that were blank. Our raw region is the last 1 MB: superblock, settings ring, one test sector, the
@@ -42,7 +42,9 @@
 #define DF_WAVE_SLOTS 21U
 #define DF_WAVE_END (DF_WAVE_BASE + DF_WAVE_SLOTS * DF_WAVE_SLOT_BYTES)  // 0x700000: our raw region follows
 
-#define DF_JEDEC_ID 0xC84017U      // GigaDevice, SPI NOR, 8 MB: the gate for every use
+// The gate for every use: SPI NOR of 8 MB that takes the same read, program and 4 KB erase commands
+#define DF_JEDEC_GD 0xC84017U      // GigaDevice, on the owner's unit
+#define DF_JEDEC_MX 0xC22017U      // Macronix: the ID stock's driver names (08031118), on some units; not tried yet
 
 #define DF_SUPER_MAGIC 0x4644534FU  // "OSDF"
 #define DF_SUPER_VERSION 1U

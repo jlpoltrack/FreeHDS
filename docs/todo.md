@@ -2,8 +2,8 @@
 
 Open items only; what is built is in [user-guide.md](user-guide.md), [internals.md](internals.md),
 [loader-and-updates.md](loader-and-updates.md) and [CHANGELOG.md](../CHANGELOG.md). `hds.py`, `oscm.py`,
-`loopcheck.py`, `deepcheck.py`, `frontcheck.py`, `tbcheck.py`, `vdivcheck.py`, `refcheck.py`, `forcecheck.py`, `fpgarate.py` are Tools-Bench `hds25s/tools/`; the SWD and analysis tools are `tools/re/`.
-Items about stock and bench measurements (battery runtime, the bridge's current) are in Tools-Bench `hds25s/docs/todo.md`. Rewritten 2026-12-01: the work order, the
+`loopcheck.py`, `deepcheck.py`, `frontcheck.py`, `tbcheck.py`, `vdivcheck.py`, `refcheck.py`, `forcecheck.py`, `fpgarate.py` are the owner's bench scripts (`hds.py` and `oscm.py`: `tools/host/`); the SWD and analysis tools are `tools/re/`.
+Items about stock and bench measurements (battery runtime, the bridge's current) are in the owner's bench notes, `hds25s/docs/todo.md`. Rewritten 2026-12-01: the work order, the
 overnight-run validation and the checks done since are in git history (tag `v0.9`).
 
 ## Needs the owner at the scope
@@ -14,7 +14,7 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
    2.45 mA from 2.497 V through 1 kOhm. A range change downward steps up through every range (about 4 s, as the Range key).
    `SYST:DMM:RANG:LIST?` in capacitance repeats 20 nF and 2 mF (stock's labels for chip ranges 0 and 1, and the 2 mF cap):
    find what range 0 really is, then list each range once.
-2. **Battery off USB** at low charge (Tools-Bench `battlog.py` over BLE): linearity below 3.9 V and the `powermgr.h`
+2. **Battery off USB** at low charge (the owner's bench script `battlog.py` over BLE): linearity below 3.9 V and the `powermgr.h`
    thresholds. PB0 never went high at full charge (2026-11-30): identify the charger IC and watch PB0 with the load low; until
    then the bolt stays on with USB and the -90 mV correction reads about 20 mV low near full. Judge the 5x5 bolt by eye.
 3. **The power key during an update:** whether holding it can cut power in hardware (the loader ignores it).
@@ -25,7 +25,7 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 5. **Screenshots:** 22 saves (the count stays 20, the oldest goes); a noise-like screen (decode with a fast signal) fits.
 6. **The screen in bands** (`frame.c`, 2026-12-03): checked on the scope over USB (screens, no wipe or tear, the power-off
    box, loop rate and reply times: `internals.md` "Frame path"; loader V16 written to slot B and it took the next update
-   over USB). Left: a web-panel session over BLE without lost lines (`blelog.py`); loader V20 (`-Os`: written to the spare slot at boot, then an update over USB and one over BLE through it, F1 held at
+   over USB). Left: an OpenOSC Panel session over BLE without lost lines (`blelog.py`); loader V20 (`-Os`: written to the spare slot at boot, then an update over USB and one over BLE through it, F1 held at
    power-on for its screen, F2 back to the previous loader if it misbehaves); the meter's and generator's frame times from the `ui:` lines
    after a power cycle (`tools/respcheck.py --screen meter|gen --log`).
 7. **Save on Single** (2026-12-03): checked over BLE with Force trigger (`tools/singlesave_check.py`: one shot on, none
@@ -51,6 +51,13 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
   (a frozen display refreshed about 2 Hz); timebases under 200 ns in the deep read.
 - **Interleave trims at 2 V, 5 V and 10 V/div** are not set by hand; Self calibration's image step finds them. Not run yet: a
   second unit, and the offset difference (0.25-0.45 count) and timing skew are untouched.
+- **Self calibration's image step on a model without the generator** (HDS242, 252, 272; idea, 2026-12-12): the HDS25S's
+  Gen Out as the source. The zero step needs none; the image step is refused there. First a script: `ilvcheck.py`
+  measures and sets `5A` on the other scope while the HDS25S gives its sine, 6 divisions peak-peak per range. Needs
+  `hds25s.py` to open a scope by serial number (both share the USB IDs) and a lock per unit. An "external source" in
+  Self calibration only if the script proves it. To check: the two clocks' difference and the HDS25S's DAC image at
+  125 MHz - f don't disturb the result. Trims are per unit and can't be copied. Absolute gain stays the factory
+  record's: nothing of ours sets it.
 - **Measurements:** a 200 mVpp sine at 1 V/div against stock; the `~`
   mark with a wandering signal at 500 and 200 ns/div (`freqrep.py`).
 - **UI:** at -3.5 to -4 div the trace hides under the soft keys (the FPGA's layer shows only where the MCU draws 0; the
@@ -68,9 +75,8 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
     an integer in -127..0.
   - `test_readout_fit` hard-codes `"-4.800kV"` as the widest trigger level; derive it from the level's formatter.
   - `font_plex_unit` has no `?` glyph, and no test pins the meter's unit strings to its glyph set.
-  - The web panel's `check-link` has no case for an RSSI poll that times out.
 - **Deferred from the review of v0.17.0..702f83b (2026-12-10):**
-  - `tools/re/mcuflash.py write-stage0` and the panel's SWD equivalent check only the stage 0 page, not that the
+  - `tools/re/mcuflash.py write-stage0` and the browser flasher's SWD equivalent check only the stage 0 page, not that the
     installed loader slots are of the same layout: warn (or refuse) when the slots' headers don't match its layout.
   - Restore defaults leaves CAN's input and bit rate alone when the protocol isn't CAN, and the record keeps only one of
     RS-485's and CAN's input and one of the baud and CAN's bit rate (`settings.c` `decode_set_rx`, `decode_set_baud`):
@@ -83,6 +89,11 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
   - CAN FD: `test_can` has a correct CRC-21 frame, a wrong stuff count and a wrong CRC-17, but no wrong CRC-21 (a frame
     over 16 bytes) or wrong stuff count beside a CRC-21, and the CRC-21's value is not checked against an independent
     computation.
+- **Deferred from the review of v0.18.0..86d46ed (2026-12-12):**
+  - A key or a setting between the two channels of a streaming `WAV:FRAM?` lets the record go: the second channel then
+    comes from a newer record under the same number.
+  - Bridge: one query that never gets its reply line keeps it awake for as long as the host polls more often than every
+    10 s (`replywait.h`; power only). Expire by the oldest owed line's age.
 - **UI refresh rate:** at most 20 frames a second since 2026-12-10 (owner: the FPGA draws the trace itself; `DRAW_MS` 50 on
   all three screens, `CHECK_MS` 10), 30 from 2026-12-02 (measured then: 28.7 frames/s with the readouts changing, the
   loop 953 passes/s against 996 at 10 Hz, U15 and USB unchanged). Left: on the scope, `tools/respcheck.py` (frame time
@@ -105,13 +116,25 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 - Decided (owner, 2026-11-24): no pairing and no dropped-link update test; a hobby project, risk accepted
   ([bridge-ota.md](bridge-ota.md), Security).
 
+## Fyfar's OpenOSC Panel ([panel.md](panel.md), 2026-12-11)
+
+- **Port the gaps** panel.md lists under "What worked": the commands the panel asks for and FreeHDS doesn't answer yet
+  (grouped `ACQ:STAT?`/`ACQ:SETT?`, `ACQ:INT*`, the qualified trigger, the meter's `DMM:` forms, `DISP:CONT? POSITION<n>`),
+  in OpenOSC's names and reply forms; recheck with `tools/openosc_panel_check.py`.
+- **An unknown query answers `error`**; OpenOSC raises `-113` and sends nothing. Decide whether to follow it (the
+  bridge's reply wait counts on one reply line per query, `error` included: `bridge-ota.md` "Slow replies").
+- **Over BLE on hardware:** the panel's Bluetooth link through the bridge (binary replies, the reply wait, the RSSI poll),
+  not yet tried.
+- **The HDS25S model for upstream** (the owner's fork `jlpoltrack/openosc-panel`, branch `hds25s-model`): offering it to
+  Fyfar is the owner's call.
+
 ## Features the owner wants (2026-12-03)
 
 A portable scope: Bode, X-Y, math, masks and the pulse-width or runt trigger are of little use here (owner). Logging on
 the USB drive is built (item 10 above).
 
-- **An FFT on the scope, to try (owner, 2026-12-05; replaces "of little use" for FFT).** The panel has one
-  (`panel/src/views/ScopeFft.tsx`); this is for use away from a computer. Plan: a full-screen MCU-drawn view (the FPGA
+- **An FFT on the scope, to try (owner, 2026-12-05; replaces "of little use" for FFT).** Fyfar's OpenOSC Panel has one
+  (its `src/views/ScopeFft.tsx`); this is for use away from a computer. Plan: a full-screen MCU-drawn view (the FPGA
   draws the trace; we can only overlay), from a record read a few times a second or on Single (a read stops the
   acquisition, so not at screen rate); float real FFT (Cortex-M4F at 120 MHz: about 5 ms for 4096 points, unverified
   here), Hann window, dB scale, a peak marker; then OpenOSC's THD readout and `WAV:SPEC?`. Room measured on `5a3f932`+1
@@ -122,8 +145,9 @@ the USB drive is built (item 10 above).
 
 From Kerry Wong's HDS272S/HDS2102S reviews (2026-12-04, owner chose these):
 
-- **A user's own generator shape:** the unbuilt `SOUR:ARB:DATA` ([openosc-compare.md](openosc-compare.md) item 6); the
-  library of stock's shapes is built (2026-12-04).
+- **A user's own generator shape:** built (OpenOSC's `SOUR:ARB:DATA`, 2026-12-11, [scpi.md](scpi.md#arbitrary-waveform));
+  levels, steps and 20 MS/s checked on the scope (`tools/gencheck.py`, 2026-12-12); left: a live panel upload over USB. The library
+  of stock's shapes is built (2026-12-04).
 - **High-voltage mark on the scope:** built for the meter (2026-12-04); the scope's channel peak with the probe factor
   could show it too.
 - **Built 2026-12-04, check on the scope:** Measure > Amplitude against Pk-pk on a sine (Gen Out on CH1); the

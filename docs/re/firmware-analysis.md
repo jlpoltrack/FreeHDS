@@ -84,7 +84,7 @@ copies it as decimal text into the `0807D800` record and sets the word to `FFFFF
   and `08021D50` are `bx lr`), so release builds print nothing. A working printf (`08021D52`, `0804211C`) sends to
   **USART0**.
   - USART0's putchar (`08021CDC`) sends `\r` before every `\n`, and its string routine stops at a NUL. That
-    explains the `\r\n` and the cut binary replies on the UART in Tools-Bench `hds25s/docs/protocol.md`.
+    explains the `\r\n` and the cut binary replies on the UART in the owner's bench notes, `hds25s/docs/protocol.md`.
   - ITM/SWO is not used.
 
 ## Peripherals and pins
@@ -166,8 +166,8 @@ TMS to 72, TCK to 76. Then read `AFIO_PCF0` (`0x40010004`, SWJ_CFG bits 26:24) o
 | Where | What | Notes |
 |---|---|---|
 | Internal `0807D000` | Upgrade parameters | `updata_flag`, legacy serial. Written by the app before an upgrade restart |
-| Internal `0807D800`, 0x674 bytes | **"TXT" record**: `HDS200`, `F3A41-V8.8.0`, serial `12345678`, `HDS2-25-2S_1`, `HDS25S`, `OWON`, flags, then 16-bit tables (pairs near `0x3B00`, rows near `0x03B0`, a 1-2-5 step list 5…4000, small signed offsets) | **Treat as calibration and identity.** Written by `0803F7D4` (FMC erase + program) |
-| `1:/txt.bin` | Copy of the TXT record. **Not present on the owner's unit** (no `TXT.BIN` entry in `dataflash.bin`), so the internal record is the only copy | `0801BF04` reads it into RAM `20001E30` and writes it to `0807D800`. Also `DOWNload:TXT`, `PRACTISE:TXT?`, the bootloader's "upgrade TXT" |
+| Internal `0807D800`, 0x674 bytes | **"TXT" record**: `HDS200`, `F3A41-V8.8.0`, the serial, `HDS2-25-2S_1`, `HDS25S`, `OWON`, flags, then 16-bit tables (pairs near `0x3B00`, rows near `0x03B0`, a 1-2-5 step list 5…4000, small signed offsets) | **Treat as calibration and identity.** Written by `0803F7D4` (FMC erase + program) |
+| `1:/txt.bin` | Copy of the TXT record. **Not present on the owner's unit** (no `TXT.BIN` entry in `dataflash.bin`), so the internal record is the only copy | `0801BF04` reads it into RAM `20001E30` and writes it to `0807D800`. Also `DOWNload:TXT`, the bootloader's "upgrade TXT". `PRACTISE:TXT?` sends the record through `1:/<serial>.bin`, after rewriting it in flash ([install-recovery.md](../install-recovery.md), section 2) |
 | `1:/system/table.bin` (0x83C bytes: 0x838 of content, then its checksum) | *Likely* the scope's per-range ADC/offset calibration table | `0803F270`, `080463E4`; "save table" string in the factory menu |
 | `1:/system/R%d.bin`, `1:/system/%s.bin` | Saved setups and reference waveforms (R1-R4, S1-S8, wave1-8) | User data |
 | `1:/image%d.bmp`, `1:/HDS2XX.bmp`, `1:/%s.csv` | Screenshots, CSV export | |
@@ -190,7 +190,7 @@ TMS to 72, TCK to 76. Then read `AFIO_PCF0` (`0x40010004`, SWJ_CFG bits 26:24) o
 ## SCPI command tree
 
 `tools/re/fwscpi.py` output, 122 nodes. "S/Q" says whether a set and/or query handler is registered. The keyword
-lists give the arguments. Bold rows are **not documented** in Tools-Bench `hds25s/docs/protocol.md`. Nothing here was sent.
+lists give the arguments. Bold rows are **not documented** in the owner's bench notes, `hds25s/docs/protocol.md`. Nothing here was sent.
 
 | Command | S/Q | Notes |
 |---|---|---|

@@ -16,6 +16,7 @@ bool res_record_may_read(void);  // a panel read of the stopped record: no reply
 bool res_wave_may_read(void);    // a Save's waveform record (waves.c) into the buffer: as above, its own hold aside
 bool res_decode_may_run(void);   // a decode (scope screen only, checked by the caller): no USART0 reply, no Self
                                  // calibration, no save, no read-back
+bool res_acq_may_hold(void);     // a host may keep the acquisition paused on its record: no Self calibration or Auto Setup
 
 // The screen
 bool res_may_draw(void);  // the main loop may send a frame: no power box, read-back, USART0 reply or save

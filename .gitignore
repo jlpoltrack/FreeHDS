@@ -5,7 +5,7 @@ build-img2/
 .venv/
 __pycache__/
 .claude/
-out/
+out
 vendor/
 third_party/
 .cache/

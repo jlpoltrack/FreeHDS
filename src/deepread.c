@@ -77,17 +77,15 @@ int deep_read(int ch, int8_t *dst, unsigned n) {
     return (int)n;
 }
 
+// Stop's and Run's writes as a pause: the screen and the status keep reading running (scope_pause)
 bool deep_hold(void) {
-    struct scope_info si;
-    scope_info(&si);
-    info.stopped_for_pair = si.running;
-    if (!si.running) return false;
-    scope_run(false);
+    info.stopped_for_pair = scope_pause(true);
+    if (!info.stopped_for_pair) return false;
     uint32_t waited;
     if (!wait_flag(0x3E, &waited)) log_printf("deep hold: 3E not 1 after %lu ms", (unsigned long)waited);
     return true;
 }
 
 void deep_resume(bool was_running) {
-    if (was_running) scope_run(true);
+    if (was_running) scope_pause(false);
 }

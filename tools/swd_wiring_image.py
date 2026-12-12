@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Draws the SWD wiring onto the photo of the MCU's 8-pad header (docs/hardware/photos/mcu-jtag-header.png):
-docs/hardware/photos/swd-wiring.jpg and the web panel's copy panel/src/assets/swd-wiring.jpg.
+docs/hardware/photos/swd-wiring.jpg and the browser flasher's copy flasher/src/assets/swd-wiring.jpg.
 
     uv run --no-project --with pillow tools/swd_wiring_image.py
 """
@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 PHOTO = ROOT / "docs" / "hardware" / "photos" / "mcu-jtag-header.png"
-OUTS = [ROOT / "docs" / "hardware" / "photos" / "swd-wiring.jpg", ROOT / "panel" / "src" / "assets" / "swd-wiring.jpg"]
+OUTS = [ROOT / "docs" / "hardware" / "photos" / "swd-wiring.jpg", ROOT / "flasher" / "src" / "assets" / "swd-wiring.jpg"]
 
 CROP = (600, 615, 870, 1125)  # the header and its printed names, from the photo
 SCALE = 2

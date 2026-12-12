@@ -3,7 +3,7 @@
 and while every query follows a change that redraws the screen, then put back: the scope's trigger level, the meter's
 Relative (display only: the meter's function stays), the generator's frequency by 1 Hz (its output stays as it is).
 
-    Tools-Bench/.venv/bin/python tools/respcheck.py [--screen scope|meter|gen] [--n 200] [--log]
+    .venv/bin/python tools/respcheck.py [--screen scope|meter|gen] [--n 200] [--log]
 
 --log also prints the `ui:` and `lcd` lines of :DEBug:LOG? (each screen's first frame since boot). --heavy one|both
 (scope) first shows eight measurements on CH1, or Source Both (four a channel, CH2 on), with the cursors: the
@@ -17,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "Tools-Bench" / "hds25s" / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "host"))
 import hds25s  # noqa: E402
 
 

@@ -49,7 +49,7 @@ extern const char *const ui_span_names[];      // Screen, Record (Measure > Span
 extern const char *const ui_scheme_names[];    // Standard, High contrast (System > Colours)
 
 // Root: channels, trigger, timebase, acquire, measure, decode, display, reference, generator, system; the others open directly
-extern const ui_page_t ui_settings_menu;
+extern const ui_page_t ui_settings_menu, ui_settings_nogen_menu;  // the second without the Generator row (no S)
 extern const ui_page_t ui_ch1_menu, ui_ch2_menu, ui_trigger_menu, ui_measure_menu, ui_gen_menu, ui_reference_menu;
 // F4's Analyze menu: cursors, measurements, decode, Auto Setup, Home view, trigger level 50 %, readouts
 extern const ui_page_t ui_analyze_menu;

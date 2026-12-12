@@ -70,6 +70,7 @@ void scope_ui_redraw(void) { scope_redraws++; }
 void meter_ui_redraw(void) { meter_redraws++; }
 
 bool gen_is_on(void) { return false; }
+bool gen_present(void) { return true; }
 enum gen_shape gen_shape_now(void) { return GEN_SINE; }
 double gen_freq(void) { return freq; }
 long gen_amplitude_mv(void) { return 1000; }
@@ -88,6 +89,12 @@ bool gen_set_offset(long mv) { return (void)mv, true; }
 bool gen_set_load(unsigned ohm) { return (void)ohm, true; }
 bool gen_set_arb(int w) { return (void)w, true; }
 int gen_arb(void) { return 0; }
+bool gen_set_user(void) { return false; }  // no host table here (genuser.c linked, empty)
+bool gen_user(void) { return false; }
+double gen_out_freq(void) { return freq; }
+bool gen_set_out_freq(double hz) { return gen_set_freq(hz); }
+bool gen_set_srate(double sps) { return (void)sps, false; }
+uint32_t gen_srate(void) { return 1024000; }
 unsigned gen_load_ohm(void) { return 0; }
 long gen_amp_max_mv(void) { return GEN_AMP_MAX_MV; }
 long gen_offset_max_mv(void) { return GEN_OFFSET_MAX_MV; }

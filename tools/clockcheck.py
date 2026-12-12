@@ -6,7 +6,7 @@
 
 The scope gives whole seconds, so this polls :SYST:CLOC:SYNC? (no arguments: it changes nothing) until its second ticks
 and takes the tick's time here as the midpoint of the last reply before it and the first after. Reading never sets the
-clock (HDS25S clock=False). Run with Tools-Bench's venv; the hds25s library comes from Tools-Bench beside this repo.
+clock (HDS25S clock=False). Run with this repo's .venv; the hds25s library is tools/host/.
 """
 import argparse
 import csv
@@ -16,7 +16,7 @@ import sys
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / "Tools-Bench" / "hds25s" / "tools"))  # the hds25s library, beside this repo
+sys.path.insert(0, str(HERE / "host"))  # the hds25s library
 import hds25s  # noqa: E402
 
 OUT = HERE.parent / "out" / "clockcheck.csv"

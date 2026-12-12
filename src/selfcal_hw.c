@@ -49,6 +49,10 @@ static bool hw_begin(void *ctx, enum selfcal_step step, char *why, size_t cap) {
     struct scope_trigger t;
     int tb = timebase_find(step == SELFCAL_ZERO ? 10e-3 : 2e-6);  // 10 ms/div: 160 ms of record; 2 us: 250 MS/s
     if (tb < 0) return false;
+    if (step == SELFCAL_IMAGE && !gen_present()) {
+        note_text(why, cap, "This step needs the generator,\nwhich this model lacks");
+        return false;
+    }
     if (step == SELFCAL_IMAGE && gen_levels_fixed()) {
         note_text(why, cap, "Generator amplitude is fixed\n(the unit's record is not usable)");
         return false;

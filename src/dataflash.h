@@ -39,7 +39,7 @@ struct df_info {
 };
 
 void df_init(const struct df_bus *bus);  // binds the bus and forgets everything
-// Reads the JEDEC ID (must be C8 40 17), the status registers and the superblock; creates the superblock if the
+// Reads the JEDEC ID (DF_JEDEC_GD or DF_JEDEC_MX), the status registers and the superblock; creates the superblock if the
 // region is blank. Writes nothing in any other case.
 enum df_state df_open(void);
 const struct df_info *df_info(void);

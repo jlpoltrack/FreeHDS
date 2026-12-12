@@ -32,19 +32,17 @@ void log_printf(const char *fmt, ...) {
     printf("  (log)\n");
 }
 
-static bool running = true, waiting, never_4e, never_3b;
+static bool running = true, paused, waiting, never_4e, never_3b;
 static unsigned restores, runs, stops;
 void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, 500000, 8000, false, -147, 3967, 4031, 4033, 0}; }
-bool scope_redraw_needed(void) { return !running || waiting; }
+bool scope_redraw_needed(void) { return !running || paused || waiting; }
 void scope_deep_restore(void) { restores++; }
-void scope_info(struct scope_info *s) {
-    memset(s, 0, sizeof *s);
-    s->running = running;
-}
-void scope_run(bool run) {
-    running = run;
-    if (run) runs++;
-    else stops++;
+bool scope_pause(bool on) {  // scope.c's: the run state stays
+    if (on == paused || (on && !running)) return false;
+    paused = on;
+    if (on) stops++;
+    else runs++;
+    return true;
 }
 
 static uint16_t regs[256];
@@ -61,7 +59,7 @@ uint16_t fpga_read(uint8_t r) {
     switch (r) {
     case 0x4E: return !never_4e && regs[0x39] == 1;
     case 0x3B: return !never_3b && regs[0x3A] == 1;
-    case 0x3E: return !running;
+    case 0x3E: return !running || paused;
     case 0x4B:
     case 0x4C: {  // as measured: two reads that aren't samples (0, stale), then sample 0, 1, ... in order
         uint32_t k = stream[r - 0x4B]++;
@@ -92,7 +90,7 @@ static void test_sequence(void) {
     static const uint32_t want[] = {0x390001, 0x220000, 0x230000, 0x1C0000, 0x1D0000, 0x1E0001, 0x1F0000,
                                     0x201F40, 0x210000, 0x250001, 0x110001, 0x3A0001, 0x390000, 0x4D0001};
     CHECK(nwrites == sizeof want / sizeof want[0] && memcmp(writes, want, sizeof want) == 0);
-    CHECK(restores == 1 && stops == 1 && runs == 1 && running);
+    CHECK(restores == 1 && stops == 1 && runs == 1 && running && !paused);
     // Two discarded reads at the start only: every sample in order, none lost between blocks of 600
     bool ok = true;
     for (uint32_t i = 0; i < DEEP_LEN; i++) ok = ok && out[i] == value(1, i);
@@ -120,9 +118,11 @@ static void test_hold(void) {
     reset();
     running = true;
     bool held = deep_hold();
-    CHECK(held && stops == 1 && !running);
+    CHECK(held && stops == 1 && paused && running);  // paused, still running to the screen and the status
+    CHECK(!deep_hold() && stops == 1);  // nested (a read inside a lease): nothing more
+    CHECK(deep_read(1, out, 10) == 10 && stops == 1 && runs == 0 && paused);  // the paused record, left paused
     deep_resume(held);
-    CHECK(runs == 1 && running);
+    CHECK(runs == 1 && running && !paused);
     running = false;
     reset();
     held = deep_hold();

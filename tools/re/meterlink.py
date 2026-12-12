@@ -20,11 +20,11 @@ sys.path.insert(0, str(HERE))
 
 
 def scope_lib():
-    """Tools-Bench's hds25s.py (stock's SCPI over USB), found beside this repo: run in its venv (numpy, pyusb)."""
+    """tools/host/hds25s.py (stock's SCPI over USB): run in this repo's .venv (numpy, pyusb)."""
     try:
         import hds25s
     except ImportError:
-        sys.path.append(str(HERE.parents[2] / "Tools-Bench" / "hds25s" / "tools"))
+        sys.path.append(str(HERE.parent / "host"))
         import hds25s
     return hds25s
 

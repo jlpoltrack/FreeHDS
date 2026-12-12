@@ -12,23 +12,23 @@ small loader that makes later updates safe. The design record and the stock boot
   and the commit record (layout V3). Only the application area `0x0800C800`-`0x0807CFFF` is touched; the settings live in
   the data flash and survive. `mcuflash.py` refuses anything but a complete V3 `install.bin` (V1 and V2 images too). Steps and
   checks: [install-recovery.md](install-recovery.md#6-as-built-2026-11-30-stage-0-two-loader-slots-loader-updated-from-the-main-image).
-  The web panel does the same from Chrome with a CMSIS-DAP probe (connect screen > First install with a debug probe;
+  The browser flasher does the same from Chrome with a CMSIS-DAP probe (First install with a debug probe;
   [web-flasher.md](web-flasher.md#3-first-install-with-a-probe-built-and-tried-2026-12-07)).
 - **A unit in the first layout (V1)** is installed over SWD as above: the migration image that moved one without a probe
   was removed after it moved the owner's unit (tag `layout-v1-migration`, [install-recovery.md](install-recovery.md) section 7).
 - **A unit in layout V2** (48 KB slots, loaders up to V20, stage 0 tagged 2) moves to V3 once through the migration image
   M3, which moved the owner's unit on 2026-12-10 and was then removed: build it from tag `layout-v2-migration`
-  ([install-recovery.md](install-recovery.md) section 8), or install over SWD as above. Until then `oscupdate.py` and the panel's updater refuse its loader, and a V3 main image started under its stage 0
+  ([install-recovery.md](install-recovery.md) section 8), or install over SWD as above. Until then `oscupdate.py` and the browser flasher refuse its loader, and a V3 main image started under its stage 0
   writes no loader slot (below).
 - **Updates** of the main image, and of the loader inside it, go through the loader:
   `python tools/oscupdate.py build/app.bin` over USB (about 10 s for the 258 KB image: the flash writes set the pace, 2026-12-07), or `--ble` through the
   BLE bridge (no cable; about 37 s for the 220 KB image, scope on). Settings are kept. `oscupdate.py` asks the loader
   for its layout (`:LOADer:LAYout?`) and refuses a loader that does not answer it (V6 or older), a loader of layout V2, or
   an image not linked for V3.
-  The web panel does the same over USB without Python: Update firmware over USB (WebUSB, Chrome or Edge;
+  The browser flasher does the same over USB without Python: Update over USB (WebUSB, Chrome or Edge;
   [web-flasher.md](web-flasher.md)).
 - **Loader recovery:** hold F1 at power-on to stay in the loader (Play/Pause light blinking); an update that was cut
-  short leaves the loader in charge, and rerunning `oscupdate.py` (or the panel's update) finishes it. A loader that boots but misbehaves:
+  short leaves the loader in charge, and rerunning `oscupdate.py` (or the browser flasher's update) finishes it. A loader that boots but misbehaves:
   hold F2 at power-on to start the other slot, then update the main image.
 - **Back to stock:** `tools/re/mcuflash.py restore-app <your own dump>` over SWD, from the backup made before the
   first install (Owon publishes no firmware file). A return through the loader is not built
@@ -39,8 +39,8 @@ small loader that makes later updates safe. The design record and the stock boot
 
 `src/layout.h` is the one source (layout V3, 2026-12-10): the linker scripts are
 preprocessed with it, `tools/mkinstall.py` reads it, and `tools/check_layout.py` compares `tools/re/mcuflash.py`,
-`tools/oscupdate.py` and the panel's `panel/src/fw/update.ts` (USB updater, `LAYOUT_NUMBER` included) and
-`panel/src/swd/gd32.ts` (SWD install) with it.
+`tools/oscupdate.py` and the browser flasher's `flasher/src/fw/update.ts` (USB updater, `LAYOUT_NUMBER` included) and
+`flasher/src/swd/gd32.ts` (SWD install) with it.
 
 | Range | Size | Contents |
 |---|---|---|
@@ -86,15 +86,16 @@ overwrite the loaders it starts and leave it none.
 version), in the slow flash. It starts the main image at `0x0800D000` only when the commit record at `0x0807C800` is valid and the
 image's CRC-32 and vector table check out (about 30 ms); otherwise, when F1 is held at power-on, or when the main
 image asked for it (`:SYSTem:LOADer`, through a RAM mailbox at `0x2000FFF0`), it stays: Play/Pause light blinking,
-listening on USB and on USART0 (the internal header, where the BLE bridge sits), and showing its screen (FPGA and LCD
+listening on USB (1209:0002 as the main image, product string `FreeHDS HDS25S`; V24 alone used OpenOSC's 0483:572A,
+reverted by V25: see *Loader V24 in a spare slot* below) and on USART0 (the internal header, where the BLE bridge sits), and showing its screen (FPGA and LCD
 brought up only then, up to 0.6 s after the stay is decided). The screen says why the loader stayed and how to leave it
-(F1 starts an intact image, the power key held switches off), shows its version (`V23` now) in a corner, and during an
+(F1 starts an intact image, the power key held switches off), shows its version (`V26` now) in a corner, and during an
 update shows the progress box with the bytes received and the announced length. The power key does nothing while an
 update is receiving; since V11 a job with no update line for 30 s ends as failed ("no data for 30 s"), so a stalled host
 (BLE out of range, a laptop asleep) can't keep the scope on until the cell is empty (review C1). It draws only between bytes
 (development.md, "The loader draws only between bytes"). *Not yet verified on the scope: the backlight and panel coming up
 in the loader (`lcd_init` as the main image).* A command line gets its reply on the link it came in on. `*IDN?` ends in
-`loader V<version> slot <A|B>`, the integer `LOADER_VERSION` (also in the slot header and the image's tag).
+`loader V<version> slot <A|B>` (`FreeHDS,HDS25S,<serial>,loader V<version> slot <A|B>`), with the integer `LOADER_VERSION` (also in the slot header and the image's tag).
 
 | Loader command | Does |
 |---|---|
@@ -153,6 +154,12 @@ Rules:
   start it. Then update the main image over USB: a main image carrying a fixed loader with a higher version writes it
   over the bad slot (with a V11 or later loader in the good slot; an older one passes no word, and the good slot would
   be overwritten: install the fix over SWD then).
+- *Loader V24 in a spare slot* (2026-12-11): V24 alone answered on OpenOSC's USB IDs 0483:572A, which our tools and
+  the flasher no longer look for (owner). A unit updated to V25 kept V24 in its spare slot (the owner's: slot B), since
+  only a loader above the booting one's version is written. V26 changes no code and exists to replace it: one update
+  to a V26 image writes the spare, and `:SYSTem:LOADer:SLOTs?` then shows 26 and 25. Until then, should a V24 spare
+  start (F2, or the V25 slot going bad), no tool finds it on USB: update over BLE (the bridge and `oscupdate.py --ble`
+  take V24's `FreeHDS,HDS25S,<serial>,loader V24 slot B`; layout V3) or install over SWD.
 
 | Main-image command | Does |
 |---|---|
@@ -180,7 +187,7 @@ replies, a slow loader).
 `SCPI_LINE_MAX` (256) takes with its header and CRC; base64 gives 171 bytes of it. The window is a multiple of the 2 KB
 page and at most the 8 KB RAM buffer; the host default is 4 KB (2 pages): the bridge light-sleeps 2 s after the last
 write unless the reply has started, and a worst-case erase plus program is about 0.85 s a page, so two pages stay
-inside it. The bridge paces the host through the radio's own flow control (the 244-byte writes block until the bytes
+inside it (since 2026-12-11 a bridge stays awake for a `PUT?` line's reply up to 10 s: `docs/bridge-ota.md` "Slow replies"). The bridge paces the host through the radio's own flow control (the 244-byte writes block until the bytes
 are out of the UART). 140,924 bytes took 23.9, 23.8 and 23.8 s in 4 KB windows (5.9 kB/s, 0 resent), so the 220 KB
 image takes about 37 s; over USB the same image takes 4.2 s. The UART alone is the floor (255 characters a line at
 115200 baud, 18.3 s of the 24 s; flash about 3 s, acks 35 ms each). The link is 460800 baud since loader V9 (below): the lines then take 6 s.

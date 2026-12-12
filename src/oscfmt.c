@@ -55,9 +55,7 @@ static double sqrt_d(double x) {  // Newton, so no libm: x >= 0
 }
 
 #define SCREEN_LIMIT 100  // likely: +-4 div of counts on screen (stock 0801345C: half of two settings' product)
-// Stock's 08018458 stops at 30 MHz; our front end is -3 dB at 32 MHz (bandwidth.md), so 35. Above it only with
-// 3 samples a period (the counter held 40 MHz at 250 MS/s).
-#define FREQ_MAX 35e6
+#define FREQ_MIN 2.0      // stock's lower limit for the period counter (08018458)
 #define FREQ_AGREE 0.15   // the counter and the screen's period may differ by this much before the screen wins
 
 static void sci_prefixed(scpi_out_t *out, char prefix, double v) {
@@ -105,6 +103,9 @@ static double counter_hz(const struct scope_meas *m) {
     return m->rate_hz / (double)per;
 }
 
+// No frequency limit (stock: 1.2 times the model's bandwidth): only more periods than half the samples can't be counted
+static bool countable(double hz, double rate_hz) { return hz > FREQ_MIN && hz <= rate_hz / 2; }
+
 static bool agrees(double hz, double scr_hz) { return hz >= scr_hz * (1 - FREQ_AGREE) && hz <= scr_hz * (1 + FREQ_AGREE); }
 
 // Uncertain: the counter and the screen's period disagree (the screen's value is shown), or the counter's reads had no
@@ -126,8 +127,7 @@ bool oscfmt_counter(const struct scope_meas *m, double *hz, const char **quality
         return true;
     }
     f = counter_hz(m);
-    double top = m->rate_hz / 3 > FREQ_MAX ? m->rate_hz / 3 : FREQ_MAX;
-    if (!(f > 2.0 && f <= top)) return false;
+    if (!countable(f, m->rate_hz)) return false;
     *hz = f;
     *group = m->ctr_group;
     if (!m->ctr_reads) *quality = "UNVERIFIED";                                 // one read, nothing to compare
@@ -170,8 +170,7 @@ bool oscfmt_measure_value(enum oscfmt_item item, const struct scope_meas *m, dou
         if (hz <= 0) {
             hz = counter_hz(m);
             if (m->scr_hz > 0 && !agrees(hz, m->scr_hz)) hz = m->scr_hz;
-            double top = m->rate_hz / 3 > FREQ_MAX ? m->rate_hz / 3 : FREQ_MAX;
-            if (!(hz > 2.0 && hz <= top)) return false;
+            if (!countable(hz, m->rate_hz)) return false;
         }
         *v = item == OSCFMT_FREQ ? hz : 1e12 / hz;
         return true;

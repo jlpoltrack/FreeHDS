@@ -61,8 +61,8 @@ const struct uart_stats *uart_link_stats(void);    // the receive counters (:SYS
 void uart_scpi_kick(void);
 
 // Binary replies (an IEEE or length-prefixed block, anything with an ext part, a control character other than
-// CR, LF and TAB) go out as one line "B64 <base64 of the bytes USB would send>\r\n": the bridge's UART path
-// cuts binary at a zero byte. Everything else is text ending in "\r\n".
+// CR, LF and TAB) go out as one line "B64 <base64 of the bytes USB would send>\r\n", which the bridge decodes for
+// its host: the bridge's line-end decisions need every reply to be lines. Everything else is text ending in "\r\n".
 bool uart_scpi_is_binary(const char *buf, size_t len, bool ext, bool raw);
 
 #endif

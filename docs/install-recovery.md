@@ -113,7 +113,8 @@ starts USB was found on its main path (open question 4).
   param page and runs its **factory reset** (`08037AA4`):
   1. `f_mkfs("1:")`, which formats the drive.
   2. Recreates `1:/system`.
-  3. Writes the record to `1:/txt.bin` (`0801BEF0`, 0x674 bytes).
+  3. Reloads the record from flash into RAM `20001E30` (`0801BEF0` → `0801BF38`, 0x674 bytes). It writes no
+     `1:/txt.bin` (corrected 2026-12-12: this file had said it does).
   4. Restores default settings.
   5. Stores the new combined CRC in +0 (`08037AF4`).
 - **So after any Owon install, stock's next boot formats drive `1:`.** An official update does the same, so stock
@@ -166,7 +167,7 @@ Notes on (a):
 Notes on (b): no SCPI command uploads firmware.
 
 - Factory commands that must never be sent: `:DOWNload:TXT` (writes the record), `:SERial`, `:SECurity`,
-  `:Selfcorrec`, `:AUTocalibration`, `:INTernal`, `:PRACTISE:*` (Tools-Bench `hds25s/AGENTS.md`).
+  `:Selfcorrec`, `:AUTocalibration`, `:INTernal`, `:PRACTISE:*`.
 - No stock command reads internal flash, so stock cannot back itself up.
 - Code execution inside stock (a parser bug) could in principle dump the app to drive `1:`. That was not
   researched; it is fragile and version-specific, so not recommended.
@@ -174,8 +175,10 @@ Notes on (b): no SCPI command uploads firmware.
 What (b) does give probe-free owners:
 
 - Copy all of drive `1:` to a PC (mass-storage mode) before anything else.
-- Get a copy of the record: the menu factory reset writes `1:/txt.bin` (it formats the drive first, hence the copy
-  just before). That copy is the only probe-free insurance against losing the record during an Owon install.
+- **No safe copy of the record.** The factory reset doesn't write one (corrected 2026-12-12). `:PRACTISE:TXT?`
+  (`0803AAF8`, static analysis, never run) *likely* sends it: it saves `1:/<serial>.bin`, sends name, size and the 0x674
+  bytes, then deletes the file. But it first sets param +4 = 1 (stock's next boot formats `1:`) and erases and rewrites
+  the record from RAM (`0803F868`): a power cut there loses it. It stays on the never-send list.
 
 ## 3. Return to stock
 
@@ -278,13 +281,13 @@ between 4 and 5 boots stock with a non-`FF` last page. Stock never reads that pa
    the FPGA flash (read-only).
 4. **8.4 Return to stock** as in section 3, first tested on the owner's unit with SWD attached.
 5. **8.5 (only if the owner decides) probe-free first install through (a):**
-   - Owner steps: copy drive `1:` to the PC; run stock's factory reset and copy `1:/txt.bin`; accept "no return to
+   - Owner steps: copy drive `1:` to the PC; accept that the record has no safe copy (section 2); accept "no return to
      stock without an image".
    - Package: stage 0 + Recovery only, version = the unit's.
    - Rehearse first: in the emulator (bootloader `08005760` with a FatFs stub, local only); then on the owner's
      unit with the repackaged own stock app, SWD attached (the plan's idea); then with the Recovery package.
 
-### Safety rules (for `Hardware-FreeHDS`)
+### Safety rules (for `FreeHDS`)
 
 - **Flash-write code takes a fixed allowed range** (`0x0800D000`-`0x0807CFFF`). Page 0 is allowed only for the
   return-to-stock job, `0x0807D000` only for the param restore. `0x0807D800`-`0x0807FFFF` and `0x08000000`-
@@ -326,8 +329,8 @@ Sections 4 and 5 above were the plan (Recovery with drive `1:`). What exists is 
 (2026-11-30): the loader must be updatable from the main image without SWD, and never brick on an interrupted
 write. `loader-and-updates.md` has the details; `src/layout.h` is the single source of the
 addresses, and `tools/check_layout.py` fails when the copies in `tools/re/mcuflash.py` and
-`tools/oscupdate.py` differ. `oscm.py` and `camshot.py` in this section are Tools-Bench `hds25s/tools/` (they talk to a
-running scope over USB or BLE); `oscupdate.py` is in `tools/` here (Tools-Bench until 2026-12-03), `mcuflash.py` in `tools/re/`.
+`tools/oscupdate.py` differ. `oscm.py` in this section is `tools/host/oscm.py` (it talks to a
+running scope over USB or BLE), `camshot.py` the owner's camera script; `oscupdate.py` is in `tools/`, `mcuflash.py` in `tools/re/`.
 
 | Range | Contents |
 |---|---|
@@ -363,7 +366,7 @@ the host tests (`test_loader_update.c`), and the old loader always stays bootabl
    32 KB chunks, reads the range back and compares it, resets the core. About a minute. It erases the old loader,
    the old main image and the internal settings pages (`0807B800`-`0807C7FF`): since C1 those are only a frozen copy, the settings live in the SPI0 data flash and survive; a unit that never ran C1 starts at defaults. Nothing
    outside `0800C800`-`0807CFFF` is written.
-4. The scope restarts into stage 0, slot A, then the main image. Check, from Tools-Bench `hds25s/`: `python tools/oscm.py slots` answers
+4. The scope restarts into stage 0, slot A, then the main image. Check: `python tools/host/oscm.py slots` answers
    `booting slot A; slot A version 5, slot B version 5 ...; plan CURRENT`.
 
 ### Hardware test plan (needs the scope; nothing here needs the probe after step 3)
@@ -401,7 +404,7 @@ The owner's unit moved from layout V1 (section 6: loader slots first, main image
 `0x0800D000` right after stage 0, loader slots A' `0x08064800` and B' `0x08070800` below the commit page, settings in the
 data flash) on 2026-11-30, without a probe, through a migration image that installed the V2 loaders, copied the settings
 and rewrote stage 0 once (measurements and the design: `docs/plan-layout.md` at tag `v0.9`). The migration image, its tools (`mkmigrate.py`, `mkstage0.py`, `oscm.py migrate`,
-`oscupdate.py --rehearse`) and its tests were then deleted; tag `layout-v1-migration` in this repo and in Tools-Bench
+`oscupdate.py --rehearse`) and its tests were then deleted; tag `layout-v1-migration`
 holds them and this section's runbook, should another unit in V1 ever turn up. Without them a V1 unit is installed over
 SWD (`mcuflash.py write-app build/install.bin`, section 6), and `oscupdate.py` refuses a loader that does not answer
 `:LOADer:LAYout?`.
@@ -421,8 +424,8 @@ stage 0 it is an ordinary main image that writes no loader slot by itself (`:SYS
 the owner's command it writes both V3 slots, rewrites stage 0 (V2 to V3) in one short window, and jumps into the new
 loader. Only the window, about 75 ms, can leave a unit that needs the probe.
 
-`hds.py` below is Tools-Bench `hds25s/tools/hds.py` (`--ble` for the bridge); run everything from this repo's root with
-Tools-Bench's venv. USB is the safer link (no radio between steps), but the cell gate applies with USB too.
+`hds.py` below is `tools/host/hds.py` (`--ble` for the bridge); run everything from this repo's root with
+this repo's .venv. USB is the safer link (no radio between steps), but the cell gate applies with USB too.
 
 1. **Before:** the unit runs a V2 build (loader V20 or older: `python tools/oscupdate.py --status` from the loader says
    layout V2). Charge the cell to 3.9 V or more (the command refuses below 3900 mV, USB or not). Keep the probe at hand
@@ -431,16 +434,16 @@ Tools-Bench's venv. USB is the safer link (no radio between steps), but the cell
    (`tools/mkmigrate.py`: fits V2's 350 KB, carries the marker, the V3 loader and the V3 stage 0 page) and prints
    `migrate.bin: <n> of 358400 bytes ...`.
 3. **Install M3:** `python tools/oscupdate.py --migrate build/migrate.bin` (or `--ble`). The V2 loader writes it like any
-   update and starts it. `oscupdate.py` sends M3 only with `--migrate` and only to a V2 loader; the panel's updater
+   update and starts it. `oscupdate.py` sends M3 only with `--migrate` and only to a V2 loader; the browser flasher
    refuses V2 loaders altogether. A cut here leaves the V2 loader in charge: run it again. Until step 5, the way back is
    any V2 `app.bin` through `:SYSTem:LOADer` (still the V2 loader).
-4. **Check:** `python ../Tools-Bench/hds25s/tools/hds.py query ":SYSTem:LAYout:MIGRate?"`. Wanted:
+4. **Check:** `python tools/host/hds.py query ":SYSTem:LAYout:MIGRate?"`. Wanted:
    `stage0=known-old`, `stage0_tag=2`, `v2_slotA`/`v2_slotB` the V2 loaders, `slotA=0,slotB=0`, `cell_mv` 3900 or more,
    `ready=yes`; note `blob_crc=XXXXXXXX`. With `ready=no`, `why=` lists every reason. `stage0=unknown` means a V2 stage 0
    build M3 does not carry: stop, save the page with
-   `python -c "import sys; sys.path.insert(0, '../Tools-Bench/hds25s/tools'); from hds25s import HDS25S; open('out/stage0_page.bin', 'wb').write(HDS25S().query_ieee(':SYSTem:LAYout:MIGRate:PAGE?'))"`
+   `python -c "import sys; sys.path.insert(0, 'tools/host'); from hds25s import HDS25S; open('out/stage0_page.bin', 'wb').write(HDS25S().query_ieee(':SYSTem:LAYout:MIGRate:PAGE?'))"`
    and add it to `tools/stage0_old/` only once it is known to be one of our V2 builds (`tools/stage0_history.sh`).
-5. **Migrate:** `python ../Tools-Bench/hds25s/tools/hds.py query ":SYSTem:LAYout:MIGRate XXXXXXXX" ":SYSTem:ERRor?"`
+5. **Migrate:** `python tools/host/hds.py query ":SYSTem:LAYout:MIGRate XXXXXXXX" ":SYSTem:ERRor?"`
    with the CRC from step 4; the error query answers `0,"No error"`. The screen says "Layout update: do not power off";
    300 ms later the screen stalls about 2 s (slot A, then slot B: erase, program, read back, header last), then the
    window (~75 ms), then the scope jumps into the V21 loader from slot A (loader screen, Play/Pause light alternating

@@ -192,7 +192,7 @@ static long unb64(const uint8_t *s, size_t n, uint8_t *dst) {
     return (long)o;
 }
 
-static bool no_zero_or_high_control(void) {  // what the bridge can carry: no zero bytes anywhere in the reply
+static bool no_zero_or_high_control(void) {  // text lines only on the UART: no zero bytes anywhere in the reply
     for (size_t i = 0; i < outn; i++) {
         if (outbuf[i] == 0) return false;
     }

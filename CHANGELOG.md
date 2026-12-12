@@ -4,6 +4,65 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## 0.19.0 (2026-12-12)
+
+- **Renamed FreeHDS on GitHub** (it was Hardware-FreeHDS) **and made public** (2026-12-12): the history starts with the
+  release commits; the tags `pre-squash-*` that older entries and `docs/reviews.md` name are in a private archive.
+- **The host library and everyday tools are in this repo** (`tools/host/`: `hds25s.py`, `hds25s_ble.py`, `hds.py`, `oscm.py`,
+  `blelog.py`; 2026-12-12): the update tools need only `uv venv && uv pip install -r tools/requirements.txt`, no other
+  repository. Their tests run in CI.
+- **The HDS242, 252 and 272, with and without the S: prepared, not tried on one yet** (2026-12-12; [docs/models.md](docs/models.md)).
+  `*IDN?` and `INFO.TXT` name the model from the unit's record. Without the S (no generator) the output stays off, Settings
+  has no Generator row and `OUTP ON` is `-241`. Macronix data flash is accepted beside GigaDevice. Both SWD installers
+  refuse a unit whose record names another board: the 100 and 200 MHz models have a different ADC.
+- The frequency from the sampled counter has no 35 MHz cap any more; only a count the sample rate can't give is refused.
+- `TRIG:MODE` (OpenOSC's trigger type): `EDGE` is taken and answered; the qualified types are `-241`. The OpenOSC
+  Panel's Bode sweep sends `TRIG:MODE EDGE` first and stopped when it was refused (`-113`).
+- **One record for a host's reads, as OpenOSC** (2026-12-11; [docs/scpi.md](docs/scpi.md#one-record)): the first of
+  `WAV:PRE?`, `DATA?`, `SEQ?`, `MEAS?` takes the newest record and the reads after it, of either channel, are of that
+  record, until `WAV:SNAP`, `PRE?` again on a channel, `FRAM?`/`ENV?`/`VIEW?`, a setting, a key or 2 s without a read.
+  `WAV:SEQ?` numbers those records, so it moves when a host takes a new one (it moved only on `WAV:SNAP` or a read
+  before, and the panel's Bode sweep skipped every point waiting for it). While held, a running acquisition is paused
+  with its run state kept (`TRIG:STAT?` and the screen still read running; the trace stands still), and a new record
+  waits until one has begun after the last restart (up to 1 s, else `NAN` and `-230`). Reads that stop the acquisition
+  (decodes, Self calibration's) now pause it the same way, with the same FPGA writes, and no longer count as a Stop.
+  Stop (command or key) keeps the held record; a key pressed during the wait ends it.
+- **Arbitrary waveforms from the host** (owner, 2026-12-11): OpenOSC's `SOUR:ARB:DATA` (a block of 2-1024 codes
+  0-4095), `SOUR:ARB:SRAT` (1 S/s to 20 MS/s), `SOUR:ARB:POIN?`, `SOUR:ARB:SOUR?` and `SOUR:FREQ` as the table's
+  repetition rate, with OpenOSC's error codes, so the panel's Arbitrary workspace works. Arb plays the table (held
+  point by point; code 0 the low level, 4095 the high one); `SOUR:ARB:WAVE USER` or a library name switches between it
+  and the library. USB only (BLE refuses the block); kept until power-off, never saved. The generator screen shows
+  Wave User with its points, the table in the preview and a Sample rate row (F2). ([docs/scpi.md](docs/scpi.md#arbitrary-waveform))
+- **`SYST:CAP?` gains an `OPENOSC=` token**: `MODEL=HDS25S,FW=<version>,OPENOSC=0.23.7,...` (`MODEL=` and `FW=` as
+  in 0.18.0), the OpenOSC command level FreeHDS answers, which a panel gates features on in place of our version. FreeHDS keeps
+  its own identity, never OpenOSC's (owner, 2026-12-11): USB 1209:0002 and `*IDN?` `FreeHDS,HDS25S,<serial>,<version>`
+  as in 0.18.0. Fyfar's OpenOSC Panel takes it as built from the owner's fork (`jlpoltrack/openosc-panel`, branch
+  `hds25s-model`; [docs/panel.md](docs/panel.md)). Loader V26 (V25: its USB IDs back; V26: no code change, so units holding V24 in their spare slot replace it). Builds of 2026-12-11 briefly
+  answered as OpenOSC on 0483:572A (loader V24); the tools, the flasher and the bridge no longer take that form.
+- Our copy of the panel (`panel/`) is removed: we follow upstream's panel through the owner's fork instead. The yoga
+  job that reviewed it now reviews what each upstream panel release asks of the instrument and ports the firmware
+  side ([docs/panel.md](docs/panel.md)). `tools/openosc_panel_check.py` runs the panel headless against the scope on
+  USB (Web Serial stood in for, every command logged, a screenshot per view); it replaces `tools/panel_cmd_probe.py`,
+  which read our copy's queries.
+- Browser flasher: refuses a main image whose `*IDN?` isn't FreeHDS's (any `OpenOSC,` identity included).
+- Browser flasher: the web panel's Update over USB and First install with a debug probe (backup, install, restore)
+  move into a page of their own, `flasher/` (Vite, React, TypeScript), with their checks (`check:fwupdate`,
+  `check:swd`), `hw:fwupdate`, `hw:swd` and the wiring picture; the update and SWD code is unchanged. A landing page
+  offers the two actions. `tools/check_layout.py`, `tools/swd_wiring_image.py` and `tools/release_check.sh` now use
+  `flasher/`. `.github/workflows/flasher-pages.yml` publishes it on GitHub Pages once the repository is public
+  ([docs/web-flasher.md](docs/web-flasher.md)).
+- BLE bridge: binary replies reach a BLE host as USB gives them (a block `#<d><len><data>\n`, the screenshot as a bare
+  PNG): the bridge decodes the scope's `B64` lines (`bridge/main/b64rx.h`), so the radio carries a quarter less and an
+  OpenOSC Panel can read them. `hds25s_ble.py` reads both these and an older bridge's lines.
+  `STATS 8` counts the lines decoded and damaged. The scope is unchanged.
+- BLE bridge: a query keeps it awake until its reply line is in, at most 10 s (`bridge/main/replywait.h`), so a reply
+  later than 2 s is no longer lost and a host need not send keep-alive lines; lines without a query keep the 2 s.
+  `STATS 8` counts the queries and the waits that ran out. This bridge build is host-tested only: not yet run on a scope.
+- BLE bridge, flasher and host tools no longer take 2026-12-11's brief OpenOSC form (`OpenOSC,DS1052|XDM1041,<serial>,<level>+FreeHDS.<version>`,
+  USB 0483:572A): the bridge's update self-test, the flasher's USB filter and identity check, `openosc_panel_check.py`,
+  and `hds25s.py` (`is_open_idn`, its USB IDs; `open_version` removed) keep every older FreeHDS identity
+  and stock's. Loader V26 replaces a V24 left in the spare slot ([docs/loader-and-updates.md](docs/loader-and-updates.md)).
+
 ## 0.18.0 (2026-12-10)
 
 **A unit on 0.17.0 or older (flash layout V2) cannot take this update directly:** the updater refuses its loader.

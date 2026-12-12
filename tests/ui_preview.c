@@ -584,6 +584,33 @@ static void gen_screens(const char *dir) {
     ui_gen_draw(&g);
     save(dir, "gen-arb");
 
+    static uint16_t codes[1024];  // the host's table (SOUR:ARB:DATA): a staircase of 8 points, its Wave row selected
+    for (int i = 0; i < 8; i++) codes[i] = (uint16_t)(i * 4095 / 7);
+    g.codes = codes;
+    g.points = 8;
+    g.rate = 8000;
+    g.freq_hz = 1000;
+    g.amp_mv = 2000;
+    g.offset_mv = 500;
+    ui_gen_draw(&g);
+    save(dir, "gen-user");
+
+    for (int i = 0; i < 1024; i++) {  // 1024 points, a burst over a slow sine, editing the sample rate (F2)
+        float s = sinf(6.2831853f * (float)i / 1024.0f), b = i > 300 && i < 500 ? 0.4f * sinf((float)i * 0.9f) : 0;
+        codes[i] = (uint16_t)(2047.5f + 1800.0f * (0.7f * s + b));
+    }
+    g.points = 1024;
+    g.rate = 1024000;
+    g.freq_hz = 1000;
+    g.offset_mv = 0;
+    g.sel = 1;
+    g.editing = true;
+    ui_numedit_begin(&g.edit, 1024000, 1, 20000000, 0, 8, "S/s");
+    ui_gen_draw(&g);
+    save(dir, "gen-user-rate");
+    g.editing = false;
+    g.codes = NULL;
+
     g.toast[0] = 0;
     g.battery = 5;
     g.battery_low = true;

@@ -1018,6 +1018,8 @@ static void test_menu_jump(void) {
     static const char *const order[11] = {"Channel 1", "Channel 2", "Trigger", "Timebase",  "Acquire", "Measure",
                                           "Decode",    "Display",   "Reference", "Generator", "System"};
     for (int i = 0; i < 11; i++) CHECK(!strcmp(ui_settings_menu.items[i].name, order[i]));
+    CHECK(ui_settings_nogen_menu.count == 10);  // a model without the generator: the same without its row
+    for (int i = 0; i < 10; i++) CHECK(!strcmp(ui_settings_nogen_menu.items[i].name, order[i < 9 ? i : 10]));
     ui_menu_keys(&m, k);
     CHECK(!strcmp(k[0].title, "Channel 1") && !strcmp(k[1].title, "Channel 2") && !strcmp(k[2].title, "Trigger"));
     CHECK(ui_menu_key(&m, KEY_F3) == UI_MENU_REDRAW && m.depth == 2 && !strcmp(m.stack[1].page->title, "Trigger"));

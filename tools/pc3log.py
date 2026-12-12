@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / "Tools-Bench" / "hds25s" / "tools"))  # the hds25s library, beside this repo
+sys.path.insert(0, str(HERE / "host"))  # the hds25s library
 import hds25s  # noqa: E402
 
 OUT = HERE.parent / "out" / "pc3log.csv"

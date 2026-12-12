@@ -7,7 +7,7 @@
     selfcal_check.py diff before after             # two zero-means runs side by side
     selfcal_check.py selftest                      # the reply parser, no scope
 
-Run in Tools-Bench's venv (numpy, pyusb) with the scope on the open firmware; hds25s.py is found beside this repo. Leaves
+Run in this repo's .venv (numpy, pyusb) with the scope on the open firmware; hds25s.py is found beside this repo. Leaves
 the scope as it found it (V/div, CH2, timebase, positions; the generator is not touched by zero-means). Nothing here
 sends a stock factory command.
 """
@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 OUT = HERE.parent / "out" / "selfcal"
 RANGES = ["10mV", "20mV", "50mV", "100mV", "200mV", "500mV", "1V", "2V", "5V", "10V"]
 VDIV = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10]
-HAND_D5A = [13, 13, 13, 12, 14, 10, 8, 24, 24, 24]  # this unit's values found by hand (Tools-Bench results/interleave.md)
+HAND_D5A = [13, 13, 13, 12, 14, 10, 8, 24, 24, 24]  # this unit's values found by hand
 FIELDS = ["zero1", "zero2", "d5a", "off1", "off2", "noise1", "noise2", "db_before", "db_after", "flags"]
 
 
@@ -55,7 +55,7 @@ def print_results(rows: list[dict]):
 
 
 def connect():
-    sys.path.append(str(HERE.parents[1] / "Tools-Bench" / "hds25s" / "tools"))
+    sys.path.append(str(HERE / "host"))
     import hds25s  # noqa: E402
     return hds25s.HDS25S()
 
