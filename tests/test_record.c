@@ -150,11 +150,13 @@ int main(void) {
 
     // 0.19.0's 136-byte record: the switches of 2026-12-14 at their defaults; a value past 1 gives them alone
     struct settings sw = w;
-    sw.gen_shape = GEN_RAMP, sw.gen_tri = 1;
-    CHECK(store(&fl, &sw, sizeof sw) && load(&fl, &r, &defaults) == 6 && r.gen_tri == 1 && r.gen_symmetry == 70);
+    sw.gen_shape = GEN_RAMP, sw.gen_tri = 1, sw.dec_ascii = 1;
+    CHECK(store(&fl, &sw, sizeof sw) && load(&fl, &r, &defaults) == 6 && r.gen_tri == 1 && r.dec_ascii == 1 && r.gen_symmetry == 70);
     CHECK(store(&fl, &sw, 136));
-    CHECK(load(&fl, &r, &defaults) == 5 && memcmp(&r, &sw, 136) == 0 && r.gen_tri == 0);
-    sw.gen_tri = 2;
+    CHECK(load(&fl, &r, &defaults) == 5 && memcmp(&r, &sw, 136) == 0 && r.gen_tri == 0 && r.dec_ascii == 0);
+    sw.dec_ascii = 2;
+    CHECK(store(&fl, &sw, sizeof sw) && load(&fl, &r, &defaults) == 5 && r.gen_tri == 0 && r.dec_ascii == 0);
+    sw.dec_ascii = 1, sw.gen_tri = 2;
     CHECK(store(&fl, &sw, sizeof sw) && load(&fl, &r, &defaults) == 5 && r.gen_tri == 0 && memcmp(&r, &sw, 136) == 0);
 
     // The 128-byte record of the builds before the voltage warning (their SLOG_MAX): the warning at its defaults

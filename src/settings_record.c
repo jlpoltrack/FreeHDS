@@ -126,7 +126,10 @@ static bool hv_valid(const void *block) {
 }
 
 // The block of 2026-12-14: switches, each 0 or 1
-static bool switches_valid(const void *block) { return *(const uint8_t *)block <= 1; }
+static bool switches_valid(const void *block) {
+    const uint8_t *b = block;  // gen_tri, dec_ascii
+    return b[0] <= 1 && b[1] <= 1;
+}
 
 const struct slog_block settings_blocks[] = {
     {SETTINGS_V1_LEN, core_valid},

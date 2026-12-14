@@ -72,5 +72,7 @@ int decode_source(void);  // the protocol's own line: UART data, I2C SDA, SPI cl
 void decode_set_source(int ch);
 bool decode_rx(void);  // RS-485, CAN or Modbus from one channel (an RO or RXD pin, decode_source()); else CH1 - CH2
 void decode_set_rx(bool rx);
+bool decode_ascii(void);  // UART, RS-232, RS-485: the strip's labels as characters (DEC:DATA? stays hex)
+void decode_set_ascii(bool on);
 
 #endif

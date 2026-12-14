@@ -9,6 +9,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - **Triangle is a generator shape** (owner, 2026-12-14): in the Shape lists and as OpenOSC's `SOUR:FUNC TRI`, up to 1 MHz,
   apart from the ramp and its symmetry. The OpenOSC Panel's X-Y curve tracer (0.47.0) sweeps with it. An older build
   loads the saved settings with the ramp in its place.
+- **Decoded UART bytes as characters** (owner, 2026-12-14): Decode > Format Hex or ASCII, OpenOSC's `DEC:UART:FORM HEX|ASC`,
+  for UART, RS-232 and RS-485 on the strip; bytes without a visible character stay in hex. `DEC:DATA?` is unchanged.
 
 ## 0.19.0 (2026-12-12)
 

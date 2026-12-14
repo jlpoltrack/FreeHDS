@@ -306,7 +306,9 @@ Not in stock. System > Decode chooses the protocol (Off, UART, I2C, SPI, RS-232,
 data, I2C SDA or SPI clock; the other line on the other channel) and the UART baud (Auto or 1200-921600), the same settings as the
 `DEC:*` commands (OpenOSC's names; `DEC:DATA?` gives the last decode as CSV). While a protocol is on, the scope screen decodes the record every 500 ms (each read stops the
 acquisition briefly) and shows a strip above the soft keys: a tag with the protocol and baud, or why nothing decoded,
-then a box per frame with the value in hex (I2C addresses with `R`/`W`), red on a framing or parity error. Stopped,
+then a box per frame with the value in hex (I2C addresses with `R`/`W`), red on a framing or parity error. For UART,
+RS-232 and RS-485, Decode > **Format** ASCII shows the bytes as characters instead; a space or a control byte stays two hex
+digits (`0D`). It is kept over power-off (`DEC:UART:FORM HEX|ASC`); the table shows both, so Format is greyed out there. Stopped,
 each box sits under its frame. Running, the frames are listed in order from the left instead, because the capture is
 another acquisition than the drawn one ([why](internals.md#deep-read-and-decode-alignment)); stopping or starting
 decodes at once. RS-232 is UART on a line inverted as the standard has it (a mark below 0 V), whatever

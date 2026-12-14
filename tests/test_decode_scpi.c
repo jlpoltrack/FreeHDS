@@ -229,6 +229,14 @@ int main(void) {
     CHECK_Q(":DECode:PROTocol?", "UART");
     CHECK_Q(":DECode:STATe?", "1");
     CHECK_Q(":DECode:RESult?", "OK,UART,4,500000,9600,-33,33,0,0,0");
+    CHECK_Q(":DECode:UART:FORMat?", "HEX");  // the strip's characters: the result and its text stay
+    set(":DEC:UART:FORM ASC");
+    CHECK_Q(":DECode:UART:FORMat?", "ASC");
+    CHECK_Q(":DECode:RESult?", "OK,UART,4,500000,9600,-33,33,0,0,0");
+    CHECK_STR(dec("UART"), "48 69 21 0A");
+    q(":DECode:UART:FORMat 8N1");
+    CHECK(scpi_error_pop() == SCPI_ERR_ILLEGAL_VALUE);
+    set(":DEC:UART:FORM HEX");
     set(":DECode:STATe OFF");
     CHECK_Q(":DECode:PROTocol?", "OFF");
     q(":DECode:DATA?");
@@ -494,6 +502,17 @@ int main(void) {
         lab = (struct dec_label){.value = 0x48, .flags = DEC_F_FRAMING};
         decode_label_text(t, sizeof t, &lab, DECODE_UART);
         CHECK(!strcmp(t, "48"));
+        decode_set_ascii(true);  // UART's bytes as characters; none visible, or another protocol's: hex
+        static const struct { uint32_t v; enum decode_proto p; const char *want; } as[] = {
+            {0x48, DECODE_UART, "H"}, {0x21, DECODE_RS232, "!"}, {0x7E, DECODE_RS485, "~"}, {0x20, DECODE_UART, "20"},
+            {0x0D, DECODE_UART, "0D"}, {0x7F, DECODE_UART, "7F"}, {0xC8, DECODE_UART, "C8"}, {0x48, DECODE_SPI, "48"},
+            {0x48, DECODE_LIN, "48"}, {0x48, DECODE_MODBUS, "48"}};
+        for (size_t i = 0; i < sizeof as / sizeof as[0]; i++) {
+            lab = (struct dec_label){.value = as[i].v};
+            decode_label_text(t, sizeof t, &lab, as[i].p);
+            CHECK_STR(t, as[i].want);
+        }
+        decode_set_ascii(false);
     }
 
     // No signal, read failure, busy

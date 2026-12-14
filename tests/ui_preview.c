@@ -181,6 +181,7 @@ static bool enabled(uint16_t id) {  // every row, but the decode ones as scope_u
     if (id == UI_DEC_SOURCE) return !pair || store[UI_DEC_INPUT & 0xFF];
     if (id == UI_DEC_BAUD) return p == 1 || (p >= 4 && p <= 8 && p != 7);  // UART, RS-232, RS-485, LIN, Modbus
     if (id == UI_DEC_BITRATE) return p == 7;
+    if (id == UI_DEC_FORMAT) return p == 1 || p == 4 || p == 5;
     return true;
 }
 static const ui_menu_ops_t ops = {get, set, 0, enabled, NULL};
@@ -837,6 +838,10 @@ int main(int argc, char **argv) {
     }
     scope_screen();
     save(argv[1], "scope-decode");
+    static const char *const ascii[] = {"H", "i", "!", "0D", "0A", "W", "g", "20", "~"};  // Format ASCII
+    for (int i = 0; i < 9; i++) strcpy(view.labels[i].text, ascii[i]);
+    scope_screen();
+    save(argv[1], "scope-decode-ascii");
     strcpy(view.decode, "RS-232 115200");  // the longest tag a protocol with a baud gives
     scope_screen();
     save(argv[1], "scope-decode-rs232");

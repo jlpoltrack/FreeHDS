@@ -99,6 +99,7 @@ static void collect(struct settings *s) {
     settings_set_dec_proto(s, (uint8_t)decode_proto(), decode_rx());
     s->dec_source = (uint8_t)decode_source();
     s->dec_baud = decode_baud();
+    s->dec_ascii = decode_ascii();
     s->ilv = *scope_ilv();
     s->trend_span = meter_ui_trend_span();
     s->hv_off = !meter_ui_hv_on();
@@ -181,6 +182,7 @@ void settings_text(struct tw *w) {
     tw_kvu(w, "decode_source", s.dec_source);
     tw_kv(w, "decode_input", settings_dec_rx(&s) ? "receiver" : "difference");
     tw_kvu(w, "decode_baud", s.dec_baud);
+    tw_kv(w, "decode_format", s.dec_ascii ? "ascii" : "hex");
     tw_kvu(w, "brightness", s.brightness);
     tw_kvu(w, "dim_choice", s.dim);
     tw_kvu(w, "auto_off_choice", s.autooff);
@@ -276,6 +278,7 @@ static void apply(const struct settings *s) {
     decode_set_rx(settings_dec_rx(s));
     decode_set_source(s->dec_source);
     decode_set_baud(s->dec_baud);
+    decode_set_ascii(s->dec_ascii == 1);
     if (memcmp(&s->ilv, scope_ilv(), sizeof s->ilv)) scope_set_ilv(&s->ilv);
     meter_ui_set_trend_span(s->trend_span);
     meter_ui_set_hv_on(!s->hv_off);

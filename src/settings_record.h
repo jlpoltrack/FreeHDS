@@ -46,7 +46,8 @@ struct settings {
     uint8_t dec_ext, dec_ext_check;  // settings_dec_proto() (2026-12-10); spare before, zero, any content accepted
     // Offset 136 (2026-12-14)
     uint8_t gen_tri;         // 1: Triangle is the shape while gen_shape holds the ramp, which older builds play
-    uint8_t spare_e[7];      // written as zeros, any content accepted
+    uint8_t dec_ascii;       // 1: Decode > Format ASCII
+    uint8_t spare_e[6];      // written as zeros, any content accepted
 };
 #define SETTINGS_MEAS_CORE 9U  // panel rows meas_on keeps: 0.6 refuses a record with more
 #define SETTINGS_METER_FUNC_TEMP 13U  // the removed thermocouple function: a record with it starts in DC V
