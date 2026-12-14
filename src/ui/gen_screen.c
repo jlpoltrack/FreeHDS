@@ -43,8 +43,8 @@ float ui_gen_wave(uint8_t shape, float p, uint8_t duty, uint8_t symmetry, uint8_
     case UI_GEN_ARB: return 2 * genwave_value(arb, p) - 1;
     case UI_GEN_SQUARE: return p < 0.5f ? 1 : -1;
     case UI_GEN_PULSE: return p < duty / 100.0f ? 1 : -1;
-    case UI_GEN_RAMP: {
-        float r = symmetry / 100.0f;  // rising part of the period
+    case UI_GEN_TRI: case UI_GEN_RAMP: {
+        float r = shape == UI_GEN_TRI ? 0.5f : symmetry / 100.0f;  // rising part of the period
         if (p < r) return -1 + 2 * p / r;
         return 1 - 2 * (p - r) / (1 - r);
     }

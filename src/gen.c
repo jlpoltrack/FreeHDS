@@ -95,8 +95,8 @@ static void load_square(void) {
 }
 
 // Ramp as stock: 8191 points, a fall for (100 - symmetry) % of the period, then the rise
-static void load_ramp(void) {
-    const int n = 8191, fall = n * (100 - symmetry) / 100, rise = n - fall;
+static void load_ramp(int sym) {
+    const int n = 8191, fall = n * (100 - sym) / 100, rise = n - fall;
     fpga_write(GEN_TABLE_RST, 1);
     volatile uint16_t *t = fpga_reg(GEN_TABLE);
     for (int i = 0; i < fall; i++) *t = (uint16_t)(0x3FFF - (long)i * 0x3FFF / fall);
@@ -156,14 +156,14 @@ static bool square_by_table(void) { return shape == GEN_SQUARE && freq >= SQUARE
 static void load_shape(void) {
     if (shape == GEN_SQUARE && !square_by_table()) load_square();
     else if (shape == GEN_SQUARE || shape == GEN_PULSE) load_pulse(shape == GEN_SQUARE ? 50 : duty);
-    else if (shape == GEN_RAMP) load_ramp();
+    else if (shape == GEN_RAMP || shape == GEN_TRI) load_ramp(shape == GEN_TRI ? 50 : symmetry);
     else if (user_plays()) load_user();
     else if (shape == GEN_ARB) load_arb();
     else load_sine();
 }
 
 static uint16_t engine(void) {  // 0 table, 1 square, 2 ramp, 3 pulse
-    return square_by_table() ? 3 : shape == GEN_ARB ? 0 : (uint16_t)shape;
+    return square_by_table() ? 3 : shape == GEN_ARB ? 0 : shape == GEN_TRI ? 2 : (uint16_t)shape;
 }
 
 static void write48(uint8_t reg, uint64_t v) {
@@ -212,7 +212,7 @@ static void write_output(bool want) {
 }
 
 double gen_freq_max(enum gen_shape s) {
-    return s == GEN_SINE ? GEN_FREQ_MAX_HZ : s == GEN_RAMP || s == GEN_ARB ? 1e6 : 10e6;  // square above 10 kHz: pulse table
+    return s == GEN_SINE ? GEN_FREQ_MAX_HZ : s == GEN_RAMP || s == GEN_TRI || s == GEN_ARB ? 1e6 : 10e6;  // square above 10 kHz: pulse table
 }
 
 double gen_freq_clamp(double hz) { return hz > gen_freq_max(shape) ? gen_freq_max(shape) : hz; }
@@ -224,7 +224,7 @@ static void set_shape(enum gen_shape s) {
 }
 
 bool gen_load(enum gen_shape s, bool out) {
-    static const char *const names[] = {"sine", "square", "ramp", "pulse", "library"};
+    static const char *const names[] = {"sine", "square", "ramp", "pulse", "triangle", "library"};
     if (s > GEN_ARB) return false;
     set_shape(s);
     load_shape();
@@ -344,7 +344,7 @@ bool gen_set_symmetry(int pct) {
     if (pct < 0 || pct > 100) return false;
     symmetry = pct;
     if (loaded && shape == GEN_RAMP) {
-        load_ramp();
+        load_ramp(symmetry);
         fpga_write(GEN_ENGINE, 2);
     }
     return true;

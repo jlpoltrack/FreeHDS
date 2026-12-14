@@ -217,6 +217,7 @@ static int32_t op_get(uint16_t id) {
     case UI_DEC_PROTO: return decode_proto();
     case UI_DEC_SOURCE: return decode_source() - 1;
     case UI_DEC_INPUT: return decode_rx();
+    case UI_DEC_FORMAT: return decode_ascii();
     case UI_DEC_BAUD:
         for (int i = 0; i < UI_BAUD_N; i++) {
             if (ui_baud_rates[i] == (long)decode_baud()) return i;
@@ -292,6 +293,7 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_DEC_PROTO: decode_set_proto((enum decode_proto)v); last_decode = 0; break;
     case UI_DEC_SOURCE: decode_set_source((int)v + 1); last_decode = 0; break;
     case UI_DEC_INPUT: decode_set_rx(v != 0); last_decode = 0; break;
+    case UI_DEC_FORMAT: decode_set_ascii(v != 0); break;
     case UI_DEC_BAUD: decode_set_baud((uint32_t)ui_baud_rates[v]); last_decode = 0; break;
     case UI_DEC_BITRATE: decode_set_baud((uint32_t)ui_can_rates[v]); last_decode = 0; break;
     default: break;
@@ -368,6 +370,7 @@ static bool op_enabled(uint16_t id) {
     case UI_DEC_VIEW: return decode_proto() != DECODE_OFF;
     case UI_DEC_SOURCE: return decode_proto() != DECODE_OFF && (!decode_has_input(decode_proto()) || decode_rx());
     case UI_DEC_INPUT: return decode_has_input(decode_proto());
+    case UI_DEC_FORMAT: return decode_is_uart(decode_proto()) && !dec_table;
     case UI_DEC_BAUD: return decode_has_baud(decode_proto()) && decode_proto() != DECODE_CAN;
     case UI_DEC_BITRATE: return decode_proto() == DECODE_CAN;
     case UI_TRIG_SOURCE: case UI_MEAS_SOURCE: return ch2_on();

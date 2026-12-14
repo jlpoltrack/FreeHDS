@@ -68,6 +68,11 @@ int main(void) {
 
     CHECK(gen_load(GEN_PULSE, false) && regs[0x8B] == 3, "pulse at 100 Hz: pulse engine");
     CHECK(gen_freq_max(GEN_PULSE) == 10e6 && gen_freq_max(GEN_RAMP) == 1e6, "pulse 10 MHz, ramp 1 MHz");
+    // The triangle: the ramp engine, its own 50 %; the ramp keeps its symmetry
+    CHECK(gen_set_symmetry(80) && gen_load(GEN_TRI, false) && regs[0x8B] == 2, "triangle: ramp engine");
+    CHECK(gen_shape_now() == GEN_TRI && gen_symmetry() == 80 && gen_freq_max(GEN_TRI) == 1e6, "symmetry kept, 1 MHz");
+    CHECK(gen_set_symmetry(10) && gen_shape_now() == GEN_TRI, "a symmetry set meanwhile is the ramp's");
+    CHECK(gen_load(GEN_RAMP, false) && regs[0x8B] == 2 && gen_shape_now() == GEN_RAMP && gen_symmetry() == 10, "ramp again");
     CHECK(gen_load(GEN_SINE, false) && regs[0x8B] == 0, "sine: table engine");
     CHECK(gen_set_freq(1e6) && regs[0x8B] == 0, "sine frequency change leaves the engine alone");
 

@@ -452,6 +452,7 @@ static void test_gen_screen(void) {
     CHECK(ui_gen_wave(UI_GEN_SINE, 0.75f, 0, 0, 0) < -0.998f);
     CHECK(ui_gen_wave(UI_GEN_PULSE, 0.2f, 25, 0, 0) == 1 && ui_gen_wave(UI_GEN_PULSE, 0.3f, 25, 0, 0) == -1);
     CHECK(ui_gen_wave(UI_GEN_RAMP, 0.999f, 0, 100, 0) > 0.99f);  // 100 %: a rising saw
+    CHECK(ui_gen_wave(UI_GEN_TRI, 0.5f, 0, 100, 0) == 1 && ui_gen_wave(UI_GEN_TRI, 0.75f, 0, 100, 0) == 0);  // its own 50 %
     CHECK(ui_gen_wave(UI_GEN_RAMP, 0.25f, 0, 50, 0) == 0 && ui_gen_wave(UI_GEN_RAMP, 0.75f, 0, 50, 0) == 0);
 
     v.on = true;

@@ -16,7 +16,8 @@
 
 // Values up to GEN_PULSE are the FPGA engine numbers; GEN_ARB is a library shape (genwave.h) or the host's table
 // (genuser.h) on the table engine
-enum gen_shape { GEN_SINE, GEN_SQUARE, GEN_RAMP, GEN_PULSE, GEN_ARB };
+// GEN_TRI is the ramp engine at 50 %, whatever the ramp's own symmetry (2026-12-14: OpenOSC's SOUR:FUNC TRI)
+enum gen_shape { GEN_SINE, GEN_SQUARE, GEN_RAMP, GEN_PULSE, GEN_TRI, GEN_ARB };
 
 void gen_init(void);              // checks the record; the output stays off
 bool gen_present(void);           // false on a model without the S (model.h): the output never goes on

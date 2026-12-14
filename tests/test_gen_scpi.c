@@ -279,7 +279,9 @@ int main(void) {
     CHECK(expect("SOUR:FUNC?", "PULS\n"));
     CHECK(err_of("SOURce:FUNCtion SINusoid") == 0 && shape == GEN_SINE);
     CHECK(err_of("SOUR:FUNC RAMP") == 0 && shape == GEN_RAMP);
-    CHECK(err_of("SOUR:FUNC TRI") == -241);  // OpenOSC's, not built here
+    CHECK(err_of("SOUR:FUNC TRIangle") == 0 && shape == GEN_TRI && !on);  // the panel's curve tracer
+    CHECK(expect("SOUR:FUNC?", "TRI\n"));
+    CHECK(err_of("SOUR:FUNC HALF") == -241 && err_of("SOUR:FUNC POS") == -241 && shape == GEN_TRI);  // not built here
     CHECK(err_of("SOUR:FUNC ARB") == 0 && shape == GEN_ARB);  // the library shape
     CHECK(expect("SOUR:FUNC?", "ARB\n"));
     CHECK(expect("SOUR:ARB:WAVE?", "STAIRUP\n"));

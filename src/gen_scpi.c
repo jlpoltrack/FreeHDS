@@ -18,7 +18,8 @@
 // host's table (SOURce:ARBitrary:DATA) once one is loaded, or the library shape SOURce:ARBitrary:WAVE picks
 static const char *const shape_names[] = {"SINusoid", "SQUare", "RAMP", "PULSe", "TRIangle", "HALF", "POSitive", "ARBitrary", NULL};
 enum { SHAPE_ARB_WORD = 7 };
-static const char *const shape_replies[] = {"SIN", "SQU", "RAMP", "PULS", "ARB"};
+_Static_assert(GEN_TRI == 4, "the words up to TRIangle are gen.h's shapes");
+static const char *const shape_replies[] = {"SIN", "SQU", "RAMP", "PULS", "TRI", "ARB"};
 _Static_assert(sizeof shape_replies / sizeof shape_replies[0] == GEN_ARB + 1, "a reply per shape");
 
 // The library's words: genwave_names in capitals (genwave.h's order), then USER, the host's table
@@ -35,7 +36,7 @@ static int s_shape(const scpi_req_t *req) {
     int c = scpi_param_choice(req->params, shape_names);
     if (c < 0) return SCPI_ERR_ILLEGAL_VALUE;
     if (c == SHAPE_ARB_WORD) c = GEN_ARB;
-    else if (c > GEN_PULSE) return ERR_HARDWARE;  // OpenOSC's shapes we have not built
+    else if (c > GEN_TRI) return ERR_HARDWARE;  // OpenOSC's shapes we have not built
     return gen_select_shape((enum gen_shape)c) ? SCPI_OK : ERR_RANGE;
 }
 

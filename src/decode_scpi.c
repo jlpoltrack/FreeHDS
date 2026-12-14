@@ -23,6 +23,7 @@ static struct {
     uint32_t can_drate;  // CAN FD's data phase (BRS)
     uint16_t can_dsp;
     uint8_t can_diff;    // CANH - CANL; else RXD on uart_src
+    uint8_t ascii;       // UART bytes as characters on the strip
 } cfg = {DECODE_OFF, 0, {8, UART_PARITY_NONE, 1}, false, 1, 1, 1, {0, false, 8}, 0, 0,
          .lin = {.len = {[0x3C] = 8, [0x3D] = 8}},  // the diagnostic frames' 8 bytes, as OpenOSC
          .can_sp = 750, .can_drate = 2000000, .can_dsp = 750};  // OpenOSC's defaults
@@ -67,6 +68,9 @@ void decode_set_rx(bool rx) {
     else cfg.rs485_rx = rx;
     stale();
 }
+
+bool decode_ascii(void) { return cfg.ascii; }
+void decode_set_ascii(bool on) { cfg.ascii = on; }  // the last result stays: only its labels change
 
 void decode_set_source(int ch) {
     if (ch != 1 && ch != 2) return;
@@ -354,6 +358,11 @@ void decode_item_text(char *out, size_t cap, const struct dec_item *it, enum dec
 }
 
 void decode_label_text(char *out, size_t cap, const struct dec_label *l, enum decode_proto p) {
+    if (cfg.ascii && decode_is_uart(p) && l->value > ' ' && l->value < 0x7F && cap > 1) {
+        out[0] = (char)l->value;  // any other byte stays two hex digits, which no character looks like
+        out[1] = 0;
+        return;
+    }
     scpi_out_t o = {.buf = out, .cap = cap - 1};
     format_item(&o, l->value, l->flags, p, false);
     out[o.overflow ? 0 : o.len] = 0;
@@ -364,7 +373,7 @@ static const char *const state_names[] = {"NONE", "OK", "NOSIGNAL", "TIMEOUT", "
 static enum decode_proto last_on = DECODE_UART;  // what DEC:STAT ON turns back on
 
 // DEC:DATA?: the last decode (the scope screen decodes every DECODE_MS while a protocol is on) as a CSV block, one line
-// an item: "start,end,value,flags,text" (record samples, hex, decode.h's DEC_F_*, the item as the screen shows it).
+// an item: "start,end,value,flags,text" (record samples, hex, decode.h's DEC_F_*, the item as the table shows it).
 // Protocol OFF: -221; none since the last settings change (or it timed out): NAN and -230; no signal or too slow: an
 // empty block (DEC:RES? says why).
 static int q_data(const scpi_req_t *req, scpi_out_t *out) {
@@ -514,6 +523,7 @@ static const char *const ch_names[] = {"CHANnel1", "CHANnel2", NULL}, *const ch_
 static const char *const pol_names[] = {"NORMal", "INVerted", NULL}, *const pol_replies[] = {"NORM", "INV"};
 static const char *const order_names[] = {"MSBFirst", "LSBFirst", NULL}, *const order_replies[] = {"MSBF", "LSBF"};
 static const char *const chec_names[] = {"ENHanced", "CLASsic", NULL}, *const chec_replies[] = {"ENH", "CLAS"};
+static const char *const form_names[] = {"HEX", "ASCii", NULL}, *const form_replies[] = {"HEX", "ASC"};
 static uint8_t invert_u8, lsb_u8, classic_u8;
 
 static int s_choice(const scpi_req_t *req) {
@@ -537,7 +547,8 @@ static const struct choice ch_uart = {&cfg.uart_src, ch_names, ch_replies, 1},
                            ch_sda = {&cfg.sda, ch_names, ch_replies, 1}, ch_clk = {&cfg.clk, ch_names, ch_replies, 1},
                            pol = {&invert_u8, pol_names, pol_replies, 0}, order = {&lsb_u8, order_names, order_replies, 0},
                            pol485 = {&cfg.rs485_inv, pol_names, pol_replies, 0},
-                           chec = {&classic_u8, chec_names, chec_replies, 0};
+                           chec = {&classic_u8, chec_names, chec_replies, 0},
+                           form = {&cfg.ascii, form_names, form_replies, 0};
 
 // DEC:LIN:LENG <id>,<bytes>: data bytes per ID, 0-8 (0: unknown, the response's last byte taken as its checksum)
 static int lin_id(const char **p, long *id) {
@@ -713,6 +724,7 @@ static const scpi_cmd_t cmds[] = {
     {":DECode:UART:STOP", s_frame_num_stale, q_frame_num, (void *)1},
     {":DECode:UART:POLarity", s_choice_stale, q_choice, (void *)&pol},
     {":DECode:UART:SOURce", s_choice_stale, q_choice, (void *)&ch_uart},
+    {":DECode:UART:FORMat", s_choice, q_choice, (void *)&form},  // the screen only: the last result stays
     {":DECode:I2C:SDA", s_choice_stale, q_choice, (void *)&ch_sda},
     {":DECode:SPI:SCLK", s_choice_stale, q_choice, (void *)&ch_clk},
     {":DECode:SPI:MODE", s_spimode_stale, q_spimode, NULL},

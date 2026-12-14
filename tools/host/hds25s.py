@@ -24,7 +24,7 @@ LIBUSB = ["/opt/homebrew/lib/libusb-1.0.dylib", "/usr/local/lib/libusb-1.0.dylib
 DIVS_H = 12          # horizontal divisions on screen
 COUNTS_PER_DIV = 25  # vertical: int8 sample counts per division
 SI = {"n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3, "": 1.0, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9}
-AWG_MODES = ["SIN", "SQU", "RAMP", "PULS"]  # SOURce:FUNCtion words (OpenOSC's, PULSe ours)
+AWG_MODES = ["SIN", "SQU", "RAMP", "PULS", "TRI"]  # SOURce:FUNCtion words (OpenOSC's, PULSe ours)
 # FUNC? replies -> our short names; and the CONF command for each
 DMM_NAMES = {"VOLT": "DCV", "VOLT AC": "ACV", "CURR": "DCA", "CURR AC": "ACA", "RES": "RES", "CONT": "CONT",
              "DIOD": "DIOD", "CAP": "CAP"}
