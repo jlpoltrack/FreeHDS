@@ -538,7 +538,7 @@ The meter commands work only while the meter screen is up (stock's rule, [AGENTS
 
 | ID | OpenOSC | n | What it does | Ours | Hardware | Rec | Eff |
 |---|---|---|---|---|---|---|---|
-| F1 | `SOUR:FUNC` | 1 | SIN, SQU, TRI, HALF, POS, RAMP, ARB | equiv: `:FUNCtion SINe\|SQUare\|RAMP\|PULSe\|ARB` (a triangle is a ramp at 50 % symmetry; ARB plays the host's table, F8, or a library shape, `SOUR:ARB:WAVE`, 2026-12-04); no HALF, POS | table shapes possible | usbdev for the names we have | - |
+| F1 | `SOUR:FUNC` | 1 | SIN, SQU, TRI, HALF, POS, RAMP, ARB | equiv: `:FUNCtion SINe\|SQUare\|RAMP\|PULSe\|ARB` (TRI a shape of its own since 2026-12-14; ARB plays the host's table, F8, or a library shape, `SOUR:ARB:WAVE`, 2026-12-04); no HALF, POS | table shapes possible | usbdev for the names we have | - |
 | F2 | `SOUR:FREQ` | 1 | Frequency (the repetition rate for ARB) | equiv: `:FUNCtion:FREQuency` (sine 25 MHz, square and pulse 10, ramp 1) | yes | usbdev | - |
 | F3 | `SOUR:PULS:DCYC` | 1 | Duty in percent | equiv: `:FUNCtion:DTYCycle` | yes | usbdev | - |
 | F4 | `SOUR:VOLT` | 1 | Amplitude in volts (ZT706S only) | equiv: `:FUNCtion:AMPLitude` | yes | alias | S |

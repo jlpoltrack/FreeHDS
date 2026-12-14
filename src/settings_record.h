@@ -44,6 +44,9 @@ struct settings {
                              // (an unreleased 2026-12-05 build kept its digit font here: 1 Segment, now 50 ohm dBm)
     uint8_t meter_diode;     // Meter > Diode beep (2026-12-07): 1 on; anything else off, outside the block's check
     uint8_t dec_ext, dec_ext_check;  // settings_dec_proto() (2026-12-10); spare before, zero, any content accepted
+    // Offset 136 (2026-12-14)
+    uint8_t gen_tri;         // 1: Triangle is the shape while gen_shape holds the ramp, which older builds play
+    uint8_t spare_e[7];      // written as zeros, any content accepted
 };
 #define SETTINGS_MEAS_CORE 9U  // panel rows meas_on keeps: 0.6 refuses a record with more
 #define SETTINGS_METER_FUNC_TEMP 13U  // the removed thermocouple function: a record with it starts in DC V
@@ -63,6 +66,7 @@ struct settings {
 #define SETTINGS_V1B_LEN 112U // the record before `tc`: the same first 112 bytes
 #define SETTINGS_V1C_LEN 120U // the record before `trend_span`: the same first 120 bytes
 #define SETTINGS_V1D_LEN 128U // the record before `hv_off`: the most older builds read (their SLOG_MAX)
+#define SETTINGS_V1E_LEN 136U // the record before `gen_tri`: the same first 136 bytes
 
 // The references' state (refs_app.h's: bits 0-3 shown, 4-7 follow the scale, 8 source CH2) with a check byte, as old
 // records hold any content there: bytes that fail the check (all zero included) read as 0, none shown and CH1

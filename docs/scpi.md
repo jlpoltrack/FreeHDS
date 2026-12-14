@@ -96,13 +96,13 @@ Errors, as OpenOSC's: an unknown path or a name not offered `-224`, a number not
 
 | Command | Reply / effect |
 |---|---|
-| `SOUR:FUNC SIN\|SQU\|RAMP\|PULS\|ARB`, `?` | The shape; it leaves the output as it is (stock's `:FUNCtion` turned it on). `PULS` is ours; `ARB` plays the host's table (`SOUR:ARB:DATA`) once one is loaded, else the library shape `SOUR:ARB:WAVE` picks; OpenOSC's `TRI`, `HALF`, `POS` are `-241` |
+| `SOUR:FUNC SIN\|SQU\|RAMP\|PULS\|TRI\|ARB`, `?` | The shape; it leaves the output as it is (stock's `:FUNCtion` turned it on). `PULS` is ours; `TRI` (2026-12-14) is a triangle whatever `SOUR:RAMP:SYMM` says; `ARB` plays the host's table (`SOUR:ARB:DATA`) once one is loaded, else the library shape `SOUR:ARB:WAVE` picks; OpenOSC's `HALF`, `POS` are `-241` |
 | `SOUR:ARB:DATA #<n><len><data>`, `?` | OpenOSC's arbitrary waveform ([below](#arbitrary-waveform)): 2-1024 points, each a little-endian int16 code 0-4095, over USB only. Taking it selects it for `ARB` (`SOUR:ARB:WAVE?` `USER`). `?` replies the table as a block, `#10` while none |
 | `SOUR:ARB:SRAT <S/s>`, `?` | OpenOSC's: the table's sample rate, a whole number 1-20,000,000 (`-222` otherwise); 1,024,000 at power-up |
 | `SOUR:ARB:POIN?` | OpenOSC's: the table's points, `0` while none |
 | `SOUR:ARB:SOUR?` | OpenOSC's: where the table came from, `NONE` or `REM` (OpenOSC's `FILE`, a table from its drive, isn't built) |
 | `SOUR:ARB:WAVE <name>\|USER`, `?` | Ours (OpenOSC has no library): the library shape `ARB` plays, `STAIRUP`, `STAIRDN`, `STAIRUD`, `EXPRISE`, `EXPFALL`, `LOG`, `SINC`, `GAUSS`, `LORENTZ`, `HSINE`, `AMPALT`, `ATTALT`, `BESSELJ`, `BESSELY` (stock's list; up to 1 MHz); kept in the settings (2026-12-04). `USER` plays the host's table again (`-221` while none); a library name leaves the table loaded |
-| `SOUR:FREQ <Hz>`, `?` | Up to 25 MHz for the sine (stock 10), 10 MHz square and pulse (stock 5), 1 MHz ramp; a shape change lowers it to the shape's limit. `MHz` is mega here (SCPI's `MHZ`). While `ARB` plays the host's table, as OpenOSC: it sets `SOUR:ARB:SRAT` to round(f x points) (`-222` past its range) and `?` replies rate / points; the shapes' own frequency stays |
+| `SOUR:FREQ <Hz>`, `?` | Up to 25 MHz for the sine (stock 10), 10 MHz square and pulse (stock 5), 1 MHz ramp and triangle; a shape change lowers it to the shape's limit. `MHz` is mega here (SCPI's `MHZ`). While `ARB` plays the host's table, as OpenOSC: it sets `SOUR:ARB:SRAT` to round(f x points) (`-222` past its range) and `?` replies rate / points; the shapes' own frequency stays |
 | `SOUR:VOLT <Vpp>`, `?` | Amplitude at the load (`2`, `500mV`; `OUTP:LOAD`), from the unit's calibration record |
 | `SOUR:VOLT:OFFS <V>`, `?` | Ours: the offset, at the load |
 | `SOUR:PULS:DCYC <%>`, `?` | The pulse's high time, 1-99 % (OpenOSC's duty, on its square) |

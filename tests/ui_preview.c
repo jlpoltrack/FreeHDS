@@ -562,6 +562,16 @@ static void gen_screens(const char *dir) {
     ui_gen_draw(&g);
     save(dir, "gen-ramp-off");
 
+    memset(&g, 0, sizeof g);  // the triangle: no symmetry row
+    g.battery = 80;
+    g.on = true;
+    g.shape = UI_GEN_TRI;
+    g.freq_hz = 20;
+    g.amp_mv = 2000;
+    g.symmetry = 100;
+    ui_gen_draw(&g);
+    save(dir, "gen-triangle");
+
     memset(&g, 0, sizeof g);  // a 50 ohm load selected: figures at the load, 50 ohm in the status bar
     g.battery = 80;
     g.on = true;

@@ -34,7 +34,7 @@ the hardware is too different to fork it.
   decode. OpenOSC's key scheme.
 - **Meter:** voltage, current, resistance, continuity, diode, capacitance, frequency; hold, auto hold, relative,
   min/max/average, a trend from 10 s to 1 h. Current is never selected unasked.
-- **Generator:** sine to 25 MHz, square and pulse to 10 MHz, ramp to 1 MHz; the output always starts off.
+- **Generator:** sine to 25 MHz, square and pulse to 10 MHz, ramp and triangle to 1 MHz; the output always starts off.
 - **Connectivity:** OpenOSC's SCPI over USB (also a read-only drive with screenshots and a serial port, for zoyi_gui)
   and over BLE through an ESP32-C3 inside the case. Every setting has a command. Fyfar's
   [OpenOSC Panel](https://github.com/Fyfar/openosc-panel) works with it as built from the fork

@@ -87,8 +87,10 @@ static void collect(struct settings *s) {
     s->dim = (uint8_t)powermgr_dim();
     s->autooff = (uint8_t)powermgr_autooff();
     s->meter_func = (uint8_t)meter_saved_func();
-    s->gen_shape = (uint8_t)(gen_shape_now() == GEN_ARB ? GEN_SINE : gen_shape_now());  // older builds take sine
-    settings_set_arb(s, (uint8_t)((gen_shape_now() == GEN_ARB ? SETTINGS_ARB_ON : 0U) | (unsigned)gen_arb()));
+    enum gen_shape shape = gen_shape_now();  // older builds take sine for Arb and the ramp for the triangle
+    s->gen_shape = (uint8_t)(shape == GEN_ARB ? GEN_SINE : shape == GEN_TRI ? GEN_RAMP : shape);
+    s->gen_tri = shape == GEN_TRI;
+    settings_set_arb(s, (uint8_t)((shape == GEN_ARB ? SETTINGS_ARB_ON : 0U) | (unsigned)gen_arb()));
     s->gen_duty = (uint8_t)gen_duty();
     s->gen_symmetry = (uint8_t)gen_symmetry();
     s->gen_freq_hz = gen_freq();
@@ -159,7 +161,7 @@ void settings_text(struct tw *w) {
     tw_kvu(w, "references", settings_refs(&s));
     tw_kvu(w, "readouts", s.readouts);
     uint8_t arb = settings_arb(&s);
-    tw_kv(w, "generator_shape", arb & SETTINGS_ARB_ON ? "library" : shapes[s.gen_shape > 3 ? 0 : s.gen_shape]);
+    tw_kv(w, "generator_shape", arb & SETTINGS_ARB_ON ? "library" : s.gen_tri ? "triangle" : shapes[s.gen_shape > 3 ? 0 : s.gen_shape]);
     tw_kv(w, "generator_library_shape", genwave_names[arb & SETTINGS_ARB_WAVE]);
     tw_kvu(w, "generator_hz", (uint32_t)s.gen_freq_hz);
     tw_kvi(w, "generator_amplitude_mv", s.gen_amp_mv);
@@ -266,7 +268,9 @@ static void apply(const struct settings *s) {
     gen_set_duty(s->gen_duty);
     gen_set_symmetry(s->gen_symmetry);
     gen_set_arb((int)(settings_arb(s) & SETTINGS_ARB_WAVE));
-    gen_select_shape(settings_arb(s) & SETTINGS_ARB_ON ? GEN_ARB : (enum gen_shape)s->gen_shape);
+    gen_select_shape(settings_arb(s) & SETTINGS_ARB_ON            ? GEN_ARB
+                     : s->gen_tri && s->gen_shape == GEN_RAMP ? GEN_TRI
+                                                              : (enum gen_shape)s->gen_shape);
 
     decode_set_proto((enum decode_proto)settings_dec_proto(s));
     decode_set_rx(settings_dec_rx(s));
