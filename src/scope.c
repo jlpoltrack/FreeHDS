@@ -98,6 +98,14 @@ static bool rolls(unsigned t) {
     if (roll_mode == SCOPE_ROLL_AUTO) return timebase_roll(t);
     return roll_mode == SCOPE_ROLL_ON && t >= TIMEBASE_ROLL_FORCE_FIRST && t < TB_COUNT;
 }
+#ifdef FINE_TEST
+static struct {
+    bool two;         // the fine timebase was planned for two channels
+    uint64_t ask_ps;  // and for this time per division
+    int16_t d59, d5a, dshift;
+    uint16_t r59, r5a, gain[2];
+} fx = {.gain = {0x400, 0x400}};
+#endif
 static int32_t hoff, roll_h, h_win;  // setting at tb; the value shown while rolling; the window on screen
 static int64_t hoff_ps;
 static bool roll_on;
@@ -193,8 +201,16 @@ static void fe_link(void) {
 // One channel: both ADC halves follow CH1's range (0x5A = 0x59 + half); two: 0x5A is CH2's own trim
 static void fe_trim(void) {
     uint16_t t = trim(ch1.range);
+#ifdef FINE_TEST
+    int a = t + fx.d59, b = (two() ? trim_ch2(ch2.range) : t + cal.trim_half + ilv_now()->d5a) + fx.d5a;
+    fx.r59 = (uint16_t)(a < 0 ? 0 : a > 0xFFF ? 0xFFF : a);  // a range change may move the sum past the limits
+    fx.r5a = (uint16_t)(b < 0 ? 0 : b > 0xFFF ? 0xFFF : b);
+    wr(0x59, fx.r59);
+    wr(0x5A, fx.r5a);
+#else
     wr(0x59, t);
     wr(0x5A, two() ? trim_ch2(ch2.range) : (uint16_t)(t + cal.trim_half + ilv_now()->d5a));
+#endif
 }
 
 static uint16_t gain_code(void) {
@@ -298,6 +314,14 @@ static void acq_of(unsigned t, int32_t h, struct acq *a) {
     *a = (struct acq){w.div, w.start, w.step, w.count, w.pre, w.post, TIMEBASE_DEPTH, 0, w.mul, w.interp, 0,
                       w.roll ? 1 : 0};
     timebase_trigger(t, !two(), TIMEBASE_DEPTH, h, &a->pre, &a->post);
+#ifdef FINE_TEST
+    if (t == TIMEBASE_FINE) {
+        struct cal_tdelay f;
+        a->shift = cal_tdelay_fine(CAL_REC, cal.tdelay_ok, w.rate_msps, w.step, w.interp) + fx.dshift;
+        a->comp = cal.tdelay_ok && w.interp > 1 && cal_tdelay(CAL_REC, w.rate_msps, 1, w.interp, true, h, &f) ? f.r24 : 0;
+        return;
+    }
+#endif
     struct cal_tdelay d;
     if (cal.tdelay_ok && cal_tdelay(CAL_REC, w.rate_msps, w.step, w.interp, true, h, &d)) {
         a->shift = d.shift;
@@ -330,20 +354,42 @@ static void setup(const struct acq *a, uint16_t lay) {
     wr(0x24, a->comp);
     wr(0x60, 0);
     wr(0x61, 0x12B);
+#ifdef FINE_TEST
+    for (int k = 0; k < 2; k++) {  // a gain other than x1 scales about the channel's position, as a stopped record
+        int16_t p = fx.gain[k] == 0x400 ? 0 : chan_of(k + 1)->pos;
+        wr((uint8_t)(0x6C + k), fx.gain[k]);
+        wr((uint8_t)(0x6E + k), (uint16_t)p);
+        wr((uint8_t)(0x70 + k), (uint16_t)-p);
+    }
+#else
     wr(0x6C, 0x400);
     wr(0x6E, 0);
     wr(0x70, 0);
     wr(0x6D, 0x400);
     wr(0x6F, 0);
     wr(0x71, 0);
+#endif
     wr(0x10, 1);
     wr(0x27, chan_mask());
 }
+
+#ifdef FINE_TEST
+static void hoff_recompute(void);
+#endif
 
 // A full setup: the offset in 15/17 (and 24 at interpolated timebases); rolling, stock keeps the last ones
 // (here those of h = 0). It ends any stopped pan and capture.
 static void setup_with(uint16_t lay) {
     struct acq a;
+#ifdef FINE_TEST
+    if (tb == TIMEBASE_FINE && fx.two != two()) {  // CH2 switched: 250 MS/s came or went
+        struct timebase_fine f;
+        fx.two = two();
+        uint64_t least = fx.two ? 200000U : 100000U;
+        if (timebase_fine_plan(fx.ask_ps < least ? least : fx.ask_ps, !fx.two, &f)) timebase_fine_set(&f);
+        hoff_recompute();
+    }
+#endif
     h_win = rolls(tb) ? 0 : hoff;
     acq_of(tb, h_win, &a);
     setup(&a, lay);
@@ -842,6 +888,9 @@ void scope_trigger(struct scope_trigger *t) {
 void scope_info(struct scope_info *s) {
     *s = info;
     s->timebase = (uint8_t)tb;
+#ifdef FINE_TEST
+    if (tb == TIMEBASE_FINE) s->timebase = (uint8_t)timebase_fine_base();
+#endif
     s->range = ch1.range;
 }
 const char *scope_vdiv_name(void) { return ranges[ch1.range].name; }
@@ -975,6 +1024,9 @@ void scope_deep_restore(void) {
     for (int k = 0; k < 2; k++) {  // stock's 08023090: drawn = (sample - pos) x gain + pos, pos as at the stop
         const struct chan *c = k ? &ch2 : &ch1;
         uint32_t g = ((uint32_t)ranges[c->rec_range].mv << 10) / ranges[c->range].mv;
+#ifdef FINE_TEST
+        g = g * fx.gain[k] / 0x400U;
+#endif
         wr((uint8_t)(0x6C + k), (uint16_t)(g > 0xFFFFU ? 0xFFFFU : g));
         wr((uint8_t)(0x6E + k), (uint16_t)c->pos);
         wr((uint8_t)(0x70 + k), (uint16_t)-c->pos);
@@ -987,7 +1039,12 @@ uint8_t scope_priv_rec_range(const struct chan *c) { return running ? c->range :
 // ---- horizontal position: the interface ----
 
 int32_t scope_hoff(void) { return roll_now() ? roll_h : hoff; }
-int32_t scope_hoff_setting(void) { return hoff; }
+int32_t scope_hoff_setting(void) {
+#ifdef FINE_TEST
+    if (tb == TIMEBASE_FINE) return (int32_t)(hoff_ps / (int64_t)timebase_col_ps(timebase_fine_base()));
+#endif
+    return hoff;
+}
 bool scope_hoff_rolling(void) { return roll_now(); }
 int32_t scope_hoff_shown(void) { return h_win; }
 bool scope_hoff_pending(void) { return !roll_now() && !running && hoff != h_win; }
@@ -1035,3 +1092,76 @@ uint16_t scope_priv_range_mv(int r) { return ranges[r].mv; }
 struct scope_info *scope_priv_info(void) { return &info; }
 void scope_priv_wait_ms(uint32_t ms) { wait_ms(ms); }
 uint32_t scope_priv_rd32(uint8_t reg) { return rd32(reg); }
+
+#ifdef FINE_TEST
+// ---- :DEBug:FINE (docs/fine-scale.md) ----
+
+static bool fine_apply(const struct timebase_fine *f) {
+    fx.two = two();
+    fx.ask_ps = f->ps;
+    timebase_fine_set(f);
+    tb = TIMEBASE_FINE;
+    hoff_recompute();
+    setup_current();
+    log_printf("fine timebase %s: 12=%lu 14=%u 1E=%u 25=%u", timebase_name(tb), (unsigned long)f->div, f->mul, f->step,
+               f->interp);
+    return true;
+}
+
+// Only while running: a stored record can't be shown at another rate
+bool scope_fine_timebase(uint64_t ps) {
+    struct timebase_fine f;
+    if (!running || paused || !timebase_fine_plan(ps, !two(), &f)) return false;
+    fine_apply(&f);
+    fx.ask_ps = ps;
+    return true;
+}
+
+bool scope_fine_raw(uint32_t div, unsigned mul, unsigned step, unsigned interp) {
+    struct timebase_fine f;
+    if (!running || paused || (mul == 2 && two()) || !timebase_fine_raw(div, mul, step, interp, &f)) return false;
+    return fine_apply(&f);
+}
+
+bool scope_fine_shift(int d) {
+    if (d < -2000 || d > 2000) return false;
+    fx.dshift = (int16_t)d;
+    if (tb_applied == TIMEBASE_FINE) scope_deep_restore();
+    return true;
+}
+
+bool scope_fine_trim(int d59, int d5a) {
+    if (d59 < -4095 || d59 > 4095 || d5a < -4095 || d5a > 4095) return false;
+    int a = trim(ch1.range) + d59;
+    int b = (two() ? trim_ch2(ch2.range) : trim(ch1.range) + cal.trim_half + ilv_now()->d5a) + d5a;
+    if (a < 0 || a > 0xFFF || b < 0 || b > 0xFFF) return false;
+    fx.d59 = (int16_t)d59;
+    fx.d5a = (int16_t)d5a;
+    fe_trim();
+    return true;
+}
+
+bool scope_fine_gain(int ch, unsigned g) {
+    if ((ch != 1 && ch != 2) || g < 0x100U || g > 0x1000U) return false;
+    fx.gain[ch - 1] = (uint16_t)g;
+    scope_deep_restore();  // running: a full setup
+    return true;
+}
+
+void scope_fine_off(void) {
+    fx.d59 = fx.d5a = fx.dshift = 0;
+    fx.gain[0] = fx.gain[1] = 0x400;
+    fe_trim();
+    if (tb == TIMEBASE_FINE) scope_set_timebase(timebase_fine_base());
+    scope_deep_restore();
+}
+
+void scope_fine_state(struct scope_fine *f) {
+    const struct timebase_fine *t = timebase_fine_get();
+    struct acq a;
+    acq_of(TIMEBASE_FINE, 0, &a);
+    *f = (struct scope_fine){.on = tb == TIMEBASE_FINE, .ps = t->ps, .div = t->div, .mul = t->mul, .step = t->step,
+                             .interp = t->interp, .shift = a.shift, .d59 = fx.d59, .d5a = fx.d5a, .dshift = fx.dshift,
+                             .r59 = fx.r59, .r5a = fx.r5a, .gain = {fx.gain[0], fx.gain[1]}};
+}
+#endif

@@ -227,6 +227,30 @@ bool cal_tdelay(const uint8_t *r, double rate, uint32_t zip, uint32_t interp, bo
     return true;
 }
 
+#ifdef FINE_TEST
+int32_t cal_tdelay_fine(const uint8_t *r, bool rec_ok, double rate, uint32_t zip, uint32_t interp) {
+    static const uint8_t zips[3][4] = {{10, 20, 25, 0}, {3, 5, 10, 25}, {2, 5, 10, 20}};  // stock's, HDS25S
+    static const uint8_t interps[3][6] = {{1}, {1, 2, 4, 10, 20, 40}, {1, 2, 5, 10, 20}};
+    unsigned row = rate >= 249 ? 2 : rate >= 124 ? 1 : 0;
+    struct cal_tdelay t;
+    if (!rec_ok) return -(6 * (int32_t)zip + 27);  // this unit's values: -87, -147 and -177 at 10, 20 and 25
+    if (zip < 2) {  // not a smooth curve: the nearest factor below that stock uses
+        uint32_t k = 1;
+        for (unsigned i = 0; i < 6 && interps[row][i] && interps[row][i] <= interp; i++) k = interps[row][i];
+        return cal_tdelay(r, rate, 1, k, true, 0, &t) ? t.shift : 0;
+    }
+    unsigned n = zips[row][3] ? 4 : 3, i = 0;
+    while (i + 2U < n && zip > zips[row][i + 1U]) i++;
+    int32_t a = zips[row][i], b = zips[row][i + 1U], ya, yb;
+    if (!cal_tdelay(r, rate, (uint32_t)a, 1, true, 0, &t)) return -(6 * (int32_t)zip + 27);
+    ya = t.shift;
+    if (!cal_tdelay(r, rate, (uint32_t)b, 1, true, 0, &t)) return -(6 * (int32_t)zip + 27);
+    yb = t.shift;
+    float y = (float)ya + (float)((yb - ya) * ((int32_t)zip - a)) / (float)(b - a);
+    return (int32_t)(y < 0 ? y - 0.5f : y + 0.5f);
+}
+#endif
+
 // ---- trigger level 33-36 (08021278) ----
 
 // The level in microvolts, as stock keeps it (an integer mV level gives the same counts as before)

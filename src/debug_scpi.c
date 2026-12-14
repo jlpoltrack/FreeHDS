@@ -16,6 +16,9 @@
 #include "log.h"
 #include "meterfmt.h"
 #include "modes.h"
+#ifdef FINE_TEST
+#include "oscfmt.h"
+#endif
 #include "scope.h"
 #include "scpi.h"
 #include "scrpng.h"
@@ -361,7 +364,108 @@ static int s_fault(const scpi_req_t *req) {
     return SCPI_OK;
 }
 
+#ifdef FINE_TEST
+// --- :DEBug:FINE: time and V/div between stock's steps, an experiment (scope.h struct scope_fine, docs/fine-scale.md)
+
+static bool longs(const scpi_req_t *req, long *v, unsigned n) {
+    const char *p = req->params;
+    char tok[16];
+    for (unsigned i = 0; i < n; i++) {
+        if (!scpi_param_next(&p, tok, sizeof tok) || !scpi_param_long(tok, &v[i])) return false;
+    }
+    return true;
+}
+
+static void out_longs(scpi_out_t *out, const long *v, unsigned n) {
+    for (unsigned i = 0; i < n; i++) {
+        if (i) scpi_out_str(out, ",");
+        scpi_out_int(out, v[i]);
+    }
+}
+
+static int s_fine_tim(const scpi_req_t *req) {
+    double s;
+    if (!oscfmt_parse(req->params, "s", &s)) return SCPI_ERR_DATA_TYPE;
+    if (!(s > 0 && s < 1)) return SCPI_ERR_ILLEGAL_VALUE;
+    return scope_fine_timebase((uint64_t)(s * 1e12 + 0.5)) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+}
+
+// on,<s/div>,<12>,<14>,<1E>,<25>,<22>: the setup last asked for; on = 0 when a list timebase is set
+static int q_fine_tim(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_fine f;
+    scope_fine_state(&f);
+    scpi_out_str(out, f.on ? "1," : "0,");
+    scpi_out_sci(out, (double)f.ps * 1e-12, 6);
+    scpi_out_str(out, ",");
+    const long v[] = {(long)f.div, f.mul, f.step, f.interp, f.shift};
+    out_longs(out, v, 5);
+    return SCPI_OK;
+}
+
+static int s_fine_raw(const scpi_req_t *req) {
+    long v[4];
+    if (!longs(req, v, 4)) return SCPI_ERR_MISSING_PARAM;
+    for (unsigned i = 0; i < 4; i++) {
+        if (v[i] < 1 || v[i] > 1000000) return SCPI_ERR_ILLEGAL_VALUE;
+    }
+    return scope_fine_raw((uint32_t)v[0], (unsigned)v[1], (unsigned)v[2], (unsigned)v[3]) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+}
+
+static int s_fine_shift(const scpi_req_t *req) {
+    long v;
+    if (!longs(req, &v, 1)) return SCPI_ERR_MISSING_PARAM;
+    return v >= -2000 && v <= 2000 && scope_fine_shift((int)v) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+}
+
+static int s_fine_trim(const scpi_req_t *req) {
+    long v[2];
+    if (!longs(req, v, 2)) return SCPI_ERR_MISSING_PARAM;
+    if (v[0] < -4095 || v[0] > 4095 || v[1] < -4095 || v[1] > 4095) return SCPI_ERR_ILLEGAL_VALUE;
+    return scope_fine_trim((int)v[0], (int)v[1]) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+}
+
+static int q_fine_trim(const scpi_req_t *req, scpi_out_t *out) {  // the offsets, then 59 and 5A as written
+    (void)req;
+    struct scope_fine f;
+    scope_fine_state(&f);
+    const long v[] = {f.d59, f.d5a, f.r59, f.r5a};
+    out_longs(out, v, 4);
+    return SCPI_OK;
+}
+
+static int s_fine_gain(const scpi_req_t *req) {
+    long v[2];
+    if (!longs(req, v, 2)) return SCPI_ERR_MISSING_PARAM;
+    if (v[0] < 1 || v[0] > 2 || v[1] < 0 || v[1] > 0xFFFF) return SCPI_ERR_ILLEGAL_VALUE;
+    return scope_fine_gain((int)v[0], (unsigned)v[1]) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
+}
+
+static int q_fine_gain(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_fine f;
+    scope_fine_state(&f);
+    const long v[] = {f.gain[0], f.gain[1]};
+    out_longs(out, v, 2);
+    return SCPI_OK;
+}
+
+static int s_fine_off(const scpi_req_t *req) {
+    (void)req;
+    scope_fine_off();
+    return SCPI_OK;
+}
+#endif
+
 static const scpi_cmd_t cmds[] = {
+#ifdef FINE_TEST
+    {":DEBug:FINE:TIMebase", s_fine_tim, q_fine_tim, NULL},
+    {":DEBug:FINE:RAW", s_fine_raw, NULL, NULL},
+    {":DEBug:FINE:SHIFt", s_fine_shift, NULL, NULL},
+    {":DEBug:FINE:TRIM", s_fine_trim, q_fine_trim, NULL},
+    {":DEBug:FINE:GAIN", s_fine_gain, q_fine_gain, NULL},
+    {":DEBug:FINE:OFF", s_fine_off, NULL, NULL},
+#endif
     {":DEBug:FAULT", s_fault, NULL, NULL},
     {":KEY", s_key, NULL, NULL},
     {":SYSTem:KEY", s_key, NULL, NULL},

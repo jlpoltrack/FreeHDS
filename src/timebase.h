@@ -29,6 +29,22 @@ void timebase_acq_roll(unsigned i, bool one_channel, bool roll, struct timebase_
 int timebase_find(double seconds);  // index of the step within 0.1 %, else -1
 void timebase_fallback_shift(unsigned i, int32_t *r22, uint16_t *r24);  // stock's on this unit, one channel
 
+#ifdef FINE_TEST
+// Experiment (docs/fine-scale.md): one more entry past the list, set at run time, for values between stock's steps
+#define TIMEBASE_FINE TIMEBASE_COUNT
+#define TIMEBASE_FINE_STEP_MAX 26U  // 300 columns x 26 = 7800 of the record's 8000 samples
+struct timebase_fine {
+    uint64_t ps;  // per division, as the registers give it
+    uint32_t div;
+    uint16_t mul, step, interp;
+};
+bool timebase_fine_plan(uint64_t ps, bool one_channel, struct timebase_fine *f);  // nearest setup; false out of range
+bool timebase_fine_raw(uint32_t div, unsigned mul, unsigned step, unsigned interp, struct timebase_fine *f);
+void timebase_fine_set(const struct timebase_fine *f);
+const struct timebase_fine *timebase_fine_get(void);
+unsigned timebase_fine_base(void);  // the nearest list entry, for whoever needs an index into the list
+#endif
+
 // Horizontal position h: display columns (25 per division), positive = trigger left of the screen centre.
 // Formulas from stock's app, checked against its emulated writes (tests/hpos_cases.h).
 uint64_t timebase_col_ps(unsigned i);  // one column's time in ps (s/div / 25)

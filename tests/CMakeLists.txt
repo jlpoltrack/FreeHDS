@@ -104,6 +104,16 @@ target_link_options(test_scope_hoff PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_scope_hoff PROPERTIES C_STANDARD 11)
 add_test(NAME scope_hoff COMMAND test_scope_hoff)
 
+# :DEBug:FINE's side of scope.c and timebase.c (the firmware's -DFINE_TEST=ON, docs/fine-scale.md)
+add_executable(test_scope_fine test_scope_fine.c ../src/scope.c ../src/scope_meas.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
+target_include_directories(test_scope_fine PRIVATE ../src)
+target_compile_definitions(test_scope_fine PRIVATE FINE_TEST)
+target_compile_options(test_scope_fine PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+target_link_options(test_scope_fine PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_scope_fine PROPERTIES C_STANDARD 11)
+add_test(NAME scope_fine COMMAND test_scope_fine)
+
 # scope.c's V/div ladder, attenuator relay pulse and trigger levels against stock's emulated steps (vdiv_cases.h) with
 # this unit's record from the flash dump (skipped without it); one process per scenario, scope.c keeps its state
 add_executable(test_scope_vdiv test_scope_vdiv.c stock_fmt.c ../src/scope.c ../src/scope_meas.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c

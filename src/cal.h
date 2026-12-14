@@ -41,6 +41,12 @@ struct cal_tdelay {
 bool cal_tdelay(const uint8_t *rec, double rate_msps, uint32_t zip, uint32_t interp, bool depth8k, int hoff,
                 struct cal_tdelay *t);
 
+#ifdef FINE_TEST
+// 22/23 at a samples-per-column or interpolation value stock never uses: a line between the record's entries it does use
+// (rows 0-2 are under 125, 125 and 250 MS/s). An experiment: docs/fine-scale.md.
+int32_t cal_tdelay_fine(const uint8_t *rec, bool rec_ok, double rate_msps, uint32_t zip, uint32_t interp);
+#endif
+
 // Trigger thresholds 33/34 (35/36) in counts: level in uV (stock's unit), V/div in mV, position in counts (25 per division)
 void cal_trig(long long level_uv, long vdiv_mv, int pos, bool falling, int16_t *upper, int16_t *lower);
 int cal_trig_counts(long long level_uv, long vdiv_mv);  // trunc(level / (V/div) x 25), before position and clamp

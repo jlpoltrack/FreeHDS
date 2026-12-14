@@ -176,4 +176,26 @@ bool scope_pause(bool on);
 bool scope_paused(void);
 void scope_deep_restore(void);   // after a deep read: running, a full setup; stopped, the screen's window
 
+#ifdef FINE_TEST
+// Fine time and V/div experiments (:DEBug:FINE, docs/fine-scale.md): in RAM only, gone at scope_fine_off() and power-off.
+// scope_info() keeps naming the nearest list entry, so menus and the settings record never see the fine timebase.
+struct scope_fine {
+    bool on;              // the fine timebase is set
+    uint64_t ps;          // per division, and its registers
+    uint32_t div;
+    uint16_t mul, step, interp;
+    int32_t shift;        // 22/23 as written, dshift included
+    int16_t d59, d5a, dshift;
+    uint16_t r59, r5a;    // the trims as written
+    uint16_t gain[2];     // display gain 6C/6D while running, 0x400 = x1
+};
+bool scope_fine_timebase(uint64_t ps);  // the nearest setup; false out of range or stopped
+bool scope_fine_raw(uint32_t div, unsigned mul, unsigned step, unsigned interp);
+bool scope_fine_shift(int d);           // added to 22/23 at the fine timebase
+bool scope_fine_trim(int d59, int d5a);  // added to 59 and 5A; false if either leaves 0-4095
+bool scope_fine_gain(int ch, unsigned g);  // 0x100-0x1000
+void scope_fine_off(void);
+void scope_fine_state(struct scope_fine *f);
+#endif
+
 #endif
