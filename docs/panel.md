@@ -5,7 +5,10 @@ OpenOSC, through the owner's fork of it ([jlpoltrack/openosc-panel](https://gith
 branch `hds25s-model`), which accepts FreeHDS: live traces, settings, readouts, screenshots, the meter and the
 generator over USB (Chrome, Edge, Firefox 151+). The fork's build is at **https://jlpoltrack.github.io/openosc-panel/**
 (GitHub Pages, public; owner, 2026-12-11): only `hds25s-model` deploys there, by hand (`gh workflow run deploy.yml -R
-jlpoltrack/openosc-panel --ref hds25s-model`), so syncing the fork's `main` with upstream leaves it alone. FreeHDS has no panel of its own (owner, 2026-12-11: our older panel,
+jlpoltrack/openosc-panel --ref hds25s-model`), so syncing the fork's `main` with upstream leaves it alone.
+From panel 0.48.0 that workflow deploys the repository's latest GitHub release, and the branch it was started on only
+when there is none: the fork has none (checked 2026-12-14), so publish no release there, or Pages serves that instead.
+FreeHDS has no panel of its own (owner, 2026-12-11: our older panel,
 `panel/`, imported at upstream 0.31.0 in v0.13, was removed; it is kept by tag `v0.18.0`). The firmware follows the
 panel: what a panel release asks of the instrument is ported into the firmware, as SCPI in OpenOSC's names and reply
 forms. The browser flasher, which lived in `panel/`, is its own page now ([web-flasher.md](web-flasher.md)).

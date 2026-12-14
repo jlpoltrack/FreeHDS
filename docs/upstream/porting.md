@@ -66,6 +66,10 @@ only in the parts that leave the decision standing.
 | 2026-12-11 | **No OpenOSC identity**: FreeHDS keeps USB 1209:0002 and `*IDN?` `FreeHDS,HDS25S,...`, never impersonates OpenOSC; Fyfar's panel is used through the owner's fork (`jlpoltrack/openosc-panel`, branch `hds25s-model`), which takes FreeHDS; `SYST:CAP?` `OPENOSC=` gives the OpenOSC command level the fork gates on | Owner: reverted the same day's OpenOSC identity (loader V24) |
 | 2026-12-12 | The panel's servo tester (0.45.0) is hidden for the HDS25S in the fork when it takes 0.45.0; the square stays at 50 %. If wanted later: 0.1 % duty on `PULS`, and the fork's card plays `PULS` | Owner, PR #8: the card sets a 50 Hz `SQU` with a 0.1 % duty; ours would play a 10 ms pulse while the panel shows 1.6 ms |
 | 2026-12-12 | `OPENOSC_LEVEL` stays 0.23.7: the panel's `rcDec` rows (0.23.20: MAVLINK, SBUS, CRSF, DSHOT through `DEC:PROT`) stay hidden | Owner, PR #8: those decoders aren't built on the scope (2026-12-10) |
+| 2026-12-14 | No SDI-12 or DCF77 decoder on the scope; `DEC:PROT` answers `-224` to both | Owner, the 2026-12-14 review |
+| 2026-12-14 | OpenOSC's menu reorganisation (0.23.2x: Keys & tips, key guide, F-keys while browsing menus) and `meter.f2_priority` are not taken | Owner, the 2026-12-14 review: our own menus and meter keys stay |
+| 2026-12-14 | The meter trend's spans stay 10 s, 1 min, 10 min, 1 h; OpenOSC's 3-24 h are not taken | Owner, the 2026-12-14 review |
+| 2026-12-14 | Taken: `SOUR:FUNC TRI` as a shape of its own, in the Shape menu too, apart from the ramp's symmetry; `DEC:UART:FORM HEX\|ASC` for the screen only, `DEC:DATA?` stays hex. The fork takes panel 0.48.0 and deploys it with the FreeHDS release that has them | Owner, the 2026-12-14 review: the panel's curve tracer sends `TRI`, which 0.19.0 refuses |
 
 ## The OpenOSC Panel (Fyfar/openosc-panel)
 

@@ -555,7 +555,7 @@ state machine you set up, then read the last result.
 
 | ID | OpenOSC | n | What it does | Ours | Hardware | Rec | Eff |
 |---|---|---|---|---|---|---|---|
-| G1 | `DEC:PROT` | 1 | UART, I2C, SPI, LIN, CAN, CANFD, RS232, RS485, DMX512 or OFF | same for OFF, UART, I2C, SPI, RS232, RS485, LIN, CAN, CANFD, MODBUS, ONEWIRE, MDIO, IR, WS2812 (`:DECode:PROTocol`; those ten from 2026-12-10); DMX512 missing, and MAVLINK, SBUS, CRSF, DSHOT (OpenOSC 0.23.20, G20) | 8K record | - | - |
+| G1 | `DEC:PROT` | 1 | UART, I2C, SPI, LIN, CAN, CANFD, RS232, RS485, DMX512 or OFF | same for OFF, UART, I2C, SPI, RS232, RS485, LIN, CAN, CANFD, MODBUS, ONEWIRE, MDIO, IR, WS2812 (`:DECode:PROTocol`; those ten from 2026-12-10); DMX512 missing, and MAVLINK, SBUS, CRSF, DSHOT (OpenOSC 0.23.20, G20), SDI12, DCF77 (not taken, owner 2026-12-14) | 8K record | - | - |
 | G2 | `DEC:STAT` | 1 | Decoder on or off, keeping its protocol | missing; `PROTocol OFF` ends it | yes | alias | S |
 | G3 | `DEC:RES?` | 1 | Status, event counts, lost, clipped, samples, rate, hash | equiv: `:DECode:STATus?` (other fields) | yes | add | S-M |
 | G4 | `DEC:DATA?` | 1 | The events as a CSV definite block | equiv: `:DECode:LIST?` (semicolon text) | yes | add | S-M |
