@@ -9,7 +9,16 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - `SYST:CAL:GAIN? <ch>,<V/div>` and `SYST:CAL:ZERO?` (OpenOSC 0.23.28, 33ca6f70): the stored calibration, read. We keep no gain
   profile, so every channel and range of this model answers `1.00000000,0` (factor 1, not in use); `ZERO?` answers `HARD`
   while a zero trim of Self calibration is in use, else `FACT` (never `SOFT`). A channel or range the model lacks is `NAN`
-  and `-222`. Setting `GAIN` stays `-241`.
+  and `-222`. Setting `GAIN` stays `-241`. As OpenOSC, an empty field is `-109` and a V/div that is not a whole number of
+  mV is `-222`.
+- **4-20 mA loop on the meter** (OpenOSC 0.23.30): F4 in mA steps DC, AC, then Loop. The big digits keep the current;
+  the state row adds the span's percentage and the value in units (`30.0°C 50.0%`), with `OPEN`, `LOW`, `HIGH` and NAMUR
+  NE43's `FAULT LO`/`FAULT HI`. Settings > Meter > 4-20mA loop: OpenOSC's eleven presets, the two ends, unit,
+  resolution, 0-20 mA input, square root, NE43, and the scaled value in the big digits. Kept over power-off in a new
+  settings block (older builds ignore it); the loop itself is not taken up at power-on. `CONF:LOOP`, `FUNC?` `"LOOP"`,
+  `SYST:DMM:RES?` function 14 and the `SYST:DMM:CONT LOOP*` rows.
+- `WAV:POIN:MODE MEAN` (OpenOSC 0.23.28): each point is min, max and the mean (int16, codes x 256), preamble type 2.
+  A stride too short for it sends PEAK or STR instead and the preamble says which.
 
 ## 0.19.0 (2026-12-12)
 

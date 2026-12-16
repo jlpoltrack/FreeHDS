@@ -21,18 +21,30 @@ uint8_t wav_byte(int8_t count) {
     return (uint8_t)(v + 128);
 }
 
-uint32_t wav_extract(const int8_t *rec, uint8_t *dst, const struct wav_span *s, bool peak) {
+int wav_mode(int asked, uint32_t stride) {
+    while (asked && stride < (1U << asked)) asked--;
+    return asked;
+}
+
+uint32_t wav_extract(const int8_t *rec, uint8_t *dst, const struct wav_span *s, int mode) {
     uint32_t n = 0;
     for (uint32_t k = 0; k < s->sent; k++) {
         uint32_t a = s->first + k * s->stride, b = a + s->stride < s->end ? a + s->stride : s->end;
-        if (peak && s->stride >= 2) {
+        if (mode) {
             int8_t lo = rec[a], hi = rec[a];
-            for (uint32_t i = a + 1; i < b; i++) {
+            int32_t sum = 0;
+            for (uint32_t i = a; i < b; i++) {
                 if (rec[i] < lo) lo = rec[i];
                 if (rec[i] > hi) hi = rec[i];
+                if (mode == WAV_MEAN) sum += wav_byte(rec[i]) - 128;
             }
             dst[n++] = wav_byte(lo);
             dst[n++] = wav_byte(hi);
+            if (mode == WAV_MEAN) {
+                uint16_t mean = (uint16_t)(int16_t)(sum * 256 / (int32_t)(b - a));  // C's division truncates toward zero
+                dst[n++] = (uint8_t)mean;
+                dst[n++] = (uint8_t)(mean >> 8);
+            }
         } else {
             dst[n++] = wav_byte(rec[a]);
         }

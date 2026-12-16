@@ -2,6 +2,7 @@
 
 #include "../genwave.h"
 #include "../meterfmt.h"
+#include "../meterloop.h"
 
 #define COUNT(a) ((uint8_t)(sizeof(a) / sizeof((a)[0])))
 #define PAGE(name, title, items) const ui_page_t name = {title, items, COUNT(items), 0}
@@ -200,6 +201,26 @@ static const ui_num_t hv_volts = {METER_HV_MIN, METER_HV_MAX, 0, 3, "V", false};
 const char *const ui_dbm_refs[] = {"OFF", "50\x81", "600\x81", 0};  // ohm (UI_OHM); OFF as the switches
 _Static_assert(sizeof ui_dbm_refs / sizeof ui_dbm_refs[0] == METER_DBM_REFS + 1, "a name per reference");
 
+// The 4-20 mA loop (OpenOSC b8a6df53), a view of mA DC: F4 in current steps DC, AC, then it
+static const ui_num_t loop_end = {METERLOOP_MIN, METERLOOP_MAX, 1, 7, 0, false};
+static const char *const loop_res[] = {"0.1", "1", 0};
+static const char *const loop_inputs[] = {"4-20mA", "0-20mA", 0};
+static const char *const loop_xfers[] = {"Linear", "Square root", 0};
+static const char *const loop_digits[] = {"mA", "Scaled", 0};
+static const ui_item_t loop_items[] = {
+    {"Preset", UI_ITEM_CHOICE, UI_METER_LOOP_PRESET, meterloop_preset_names},
+    {"Low value", UI_ITEM_NUMBER, UI_METER_LOOP_LOW, &loop_end},  // at 4 mA, or 0 mA with a 0-20 mA input
+    {"20mA value", UI_ITEM_NUMBER, UI_METER_LOOP_HIGH, &loop_end},
+    {"Unit", UI_ITEM_CHOICE, UI_METER_LOOP_UNIT, meterloop_unit_names},
+    {"Resolution", UI_ITEM_CHOICE, UI_METER_LOOP_RES, loop_res},
+    {"Input span", UI_ITEM_CHOICE, UI_METER_LOOP_INPUT, loop_inputs},
+    {"Transfer", UI_ITEM_CHOICE, UI_METER_LOOP_XFER, loop_xfers},
+    {"NAMUR NE43", UI_ITEM_TOGGLE, UI_METER_LOOP_NAMUR, 0},
+    {"Big digits", UI_ITEM_CHOICE, UI_METER_LOOP_DIGITS, loop_digits},
+    {"Reset to 0-100%", UI_ITEM_ACTION, UI_METER_LOOP_RESET, 0},
+};
+static PAGE(loop_page, "4-20mA loop", loop_items);
+
 static const ui_item_t meter_items[] = {
     {"Log", UI_ITEM_TOGGLE, UI_METER_LOG, 0},
     {"Log interval", UI_ITEM_CHOICE, UI_METER_LOGINT, ui_log_intervals},
@@ -208,6 +229,7 @@ static const ui_item_t meter_items[] = {
     {"Auto hold", UI_ITEM_TOGGLE, UI_METER_AUTOHOLD, 0},
     {"Diode beep", UI_ITEM_TOGGLE, UI_METER_DIODE, 0},
     {"dBm", UI_ITEM_CHOICE, UI_METER_DBM, ui_dbm_refs},
+    {"4-20mA loop", UI_ITEM_MENU, 0, &loop_page},
     {"Voltage warning", UI_ITEM_TOGGLE, UI_METER_HV, 0},
     {"Warn at DC", UI_ITEM_NUMBER, UI_METER_HV_DC, &hv_volts},
     {"Warn at AC", UI_ITEM_NUMBER, UI_METER_HV_AC, &hv_volts},

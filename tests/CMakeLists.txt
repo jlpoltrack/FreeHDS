@@ -26,6 +26,14 @@ target_link_options(test_meter PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_meter PROPERTIES C_STANDARD 11)
 add_test(NAME meter COMMAND test_meter)
 
+# The meter's 4-20 mA loop (meterloop.c) against OpenOSC's documented examples
+add_executable(test_meterloop test_meterloop.c ../src/meterloop.c ../src/meterfmt.c)
+target_include_directories(test_meterloop PRIVATE ../src)
+target_compile_options(test_meterloop PRIVATE ${HOST_FLAGS})
+target_link_options(test_meterloop PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_meterloop PROPERTIES C_STANDARD 11)
+add_test(NAME meterloop COMMAND test_meterloop)
+
 # gen_scpi.c (OpenOSC's SOURce and OUTPut) against a fake gen.c in the test
 add_executable(test_gen_scpi test_gen_scpi.c ../src/gen_scpi.c ../src/genuser.c ../src/scpi_chan.c ../src/scpi.c
   ../src/oscfmt.c)
@@ -78,7 +86,7 @@ set_tests_properties(cal PROPERTIES SKIP_RETURN_CODE 77)
 
 # Timebase list and windows against stock's sweep; the trigger-delay part needs the record, as test_cal
 add_executable(test_timebase test_timebase.c stock_fmt.c ../src/timebase.c ../src/oscfmt.c ../src/scpi.c ../src/cal.c
-  ../src/ui/menu_scope.c ../src/genwave.c)
+  ../src/ui/menu_scope.c ../src/genwave.c ../src/meterloop.c ../src/meterfmt.c)
 target_include_directories(test_timebase PRIVATE ../src)
 target_compile_options(test_timebase PRIVATE ${HOST_FLAGS})
 target_compile_definitions(test_timebase PRIVATE FLASH_DUMP="${FLASH_DUMP}")
@@ -331,7 +339,8 @@ add_test(NAME fastmem COMMAND test_fastmem)
 
 # UI toolkit (src/ui/): drawing, fonts, widgets, menus
 set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/fonts_text.c ../src/ui/widgets.c ../src/ui/menu.c ../src/ui/menu_scope.c
-  ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c ../src/ui/loader_screen.c ../src/genwave.c)
+  ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c ../src/ui/loader_screen.c ../src/genwave.c
+  ../src/meterloop.c ../src/meterfmt.c)  # meterloop.c: the loop page's names
 
 # frame.c (the screen in bands) on a fake lcd.c
 add_executable(test_frame test_frame.c ../src/frame.c ${UI_SOURCES})
@@ -472,7 +481,7 @@ set_target_properties(test_busy_wait PROPERTIES C_STANDARD 11)
 add_test(NAME busy_wait COMMAND test_busy_wait)
 
 # The settings record loaded through settings.c's real block table (settings_record.c): every length an earlier build wrote
-add_executable(test_record test_record.c ../src/settings_record.c ../src/settings_level.c ../src/ilv.c ../src/meterfmt.c ../src/battery.c
+add_executable(test_record test_record.c ../src/settings_record.c ../src/settings_level.c ../src/ilv.c ../src/meterfmt.c ../src/meterloop.c ../src/battery.c
   ../src/settings_log.c ../src/crc32.c)
 target_include_directories(test_record PRIVATE ../src)
 target_compile_options(test_record PRIVATE ${HOST_FLAGS})
@@ -609,7 +618,7 @@ add_executable(test_scpi_chan test_scpi_chan.c ../src/scpi_chan.c ../src/scpi.c)
 add_executable(test_zoyi_scpi test_zoyi_scpi.c ../src/zoyi_scpi.c ../src/wav_calc.c ../src/scpi.c ../src/oscfmt.c)
 target_include_directories(test_zoyi_scpi PRIVATE ../bridge/main)  # the bridge's RSSI tag, rssitag.h
 target_compile_definitions(test_zoyi_scpi PRIVATE FLASH_FOR_APP)  # scpi.c's set hook, as the main image builds it
-add_executable(test_menu_scpi test_menu_scpi.c ../src/menu_scpi.c ../src/scpi.c)
+add_executable(test_menu_scpi test_menu_scpi.c ../src/menu_scpi.c ../src/scpi.c ../src/meterloop.c ../src/meterfmt.c)
 foreach(t usb_desc vfat msc usb_files scpi_chan zoyi_scpi menu_scpi)
   target_include_directories(test_${t} PRIVATE ../src)
   target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})

@@ -1,5 +1,7 @@
 #include "meter_screen.h"
 
+#include <string.h>
+
 // Rows below the status bar: the state row (HOLD, REL, auto hold; CURRENT and its jack), the digits with the unit
 // column at their right, Min/Avg/Max, the trend when shown, the soft keys
 #define STATE_Y 21
@@ -98,6 +100,7 @@ static void state_row(const ui_meter_view_t *v) {
     if (v->current) {
         x = gfx_text(x, ty, "CURRENT", &font_medium, UI_RED) + 8;
         if (v->jack) gfx_text(x, ty, v->jack, &font_medium, UI_TEXT);
+        if (v->loop[0]) gfx_text(right - gfx_text_width(v->loop, &font_medium), ty, v->loop, &font_medium, UI_TEXT);
         return;
     }
     if (v->hold) {
@@ -128,11 +131,20 @@ static int unit_column(const char *unit) {
     return gfx_text_width("M", &font_plex_unit) + gfx_text_width(u, &font_plex_unit);
 }
 
-static void unit(const ui_meter_view_t *v, int y) {  // right-aligned in Plex 30, Y its top
+// The font the unit is drawn in: Plex 30, or Helvetica 14 for a loop's unit it lacks (%, °F, psi)
+static const gfx_font_t *unit_font(const char *u) {
+    for (; *u; u++) {
+        if (!strchr(font_plex_unit.chars, *u)) return &font_medium;
+    }
+    return &font_plex_unit;
+}
+
+static void unit(const ui_meter_view_t *v, int y) {  // right-aligned, Y its top
     if (!v->have || !v->unit[0]) return;
-    int uw = gfx_text_width(v->unit, &font_plex_unit);
+    const gfx_font_t *f = unit_font(v->unit);
+    int uw = gfx_text_width(v->unit, f);
     uint8_t c = v->hv && v->hv_colour ? v->hv_colour : v->current ? UI_RED : UI_TEXT;
-    gfx_text(GFX_W - MARGIN - uw, y, v->unit, &font_plex_unit, c);
+    gfx_text(GFX_W - MARGIN - uw, y + font_plex_unit.ascent - f->ascent, v->unit, f, c);  // on Plex's baseline
 }
 
 // The digits centred in the space below the state row (BOTTOM: its end): across the width in the big view (the unit is

@@ -175,6 +175,10 @@ int main(void) {
     CHECK(last_error() == SCPI_ERR_MISSING_PARAM, "no field");
     EXPECT(":SYST:CAL:GAIN? 1,0.5,1", "NAN");
     CHECK(last_error() == SCPI_ERR_PARAM_NOT_ALLOWED, "the reference belongs to a start, not to the query");
+    EXPECT(":SYST:CAL:GAIN? ,0.5", "NAN");
+    CHECK(last_error() == SCPI_ERR_MISSING_PARAM, "an empty field is missing, as OpenOSC");
+    EXPECT(":SYST:CAL:GAIN? 1,0.5004", "NAN");
+    CHECK(last_error() == -222, "no rounding to a range: a whole number of mV, as OpenOSC");
     EXPECT(":SYST:CAL:GAIN? 1,half", "NAN");
     CHECK(last_error() == SCPI_ERR_DATA_TYPE, "a field that is no number");
     EXPECT(":SYST:CAL:ZERO?", "FACT");  // no zero trim in use

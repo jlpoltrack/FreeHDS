@@ -20,9 +20,15 @@ struct wav_span wav_span(uint32_t start, uint32_t stop, uint32_t points, uint32_
 
 uint8_t wav_byte(int8_t count);  // the byte a client reads for a count
 
-// The span's points into DST (the record's own start is fine: output never passes input). PEAK needs stride >= 2 and gives
-// the min and the max byte of each bucket; the bytes written: sent, or 2 x sent. REC is the whole record up to its end.
-uint32_t wav_extract(const int8_t *rec, uint8_t *dst, const struct wav_span *s, bool peak);
+// The point modes, numbered as the preamble's type: one byte a point, a bucket's min and max bytes, or those and its mean
+enum { WAV_STR, WAV_PEAK, WAV_MEAN };
+// The mode a span is sent in: PEAK needs stride >= 2, MEAN stride >= 4 (its 4 bytes a bucket must not pass the input
+// they're written over); a shorter stride sends the next mode down.
+int wav_mode(int asked, uint32_t stride);
+// The span's points into DST (the record's own start is fine: output never passes input) in MODE, from wav_mode: PEAK the
+// min and max byte of each bucket, MEAN those and the mean of (byte - 128) x 256 as int16 LE, truncated toward zero
+// (OpenOSC 54f4aeda); the bytes written: sent << mode. REC is the whole record up to its end.
+uint32_t wav_extract(const int8_t *rec, uint8_t *dst, const struct wav_span *s, int mode);
 // WAV:ENV?: N samples as BUCKETS buckets of min and max (2 x buckets bytes); BUCKETS <= N / 2
 
 // The fifteen readouts of WAV:MEAS?, volts and seconds; NAN where a value is not known. VDIV: volts per division at the

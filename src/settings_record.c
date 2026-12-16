@@ -1,11 +1,13 @@
 #include "settings_record.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #include "decode_scpi.h"
 #include "gen.h"
 #include "genwave.h"
 #include "meterfmt.h"
+#include "meterloop.h"
 #include "modes.h"
 #include "powermgr.h"
 #include "scope.h"
@@ -16,7 +18,8 @@ _Static_assert(offsetof(struct settings, ilv) == SETTINGS_V1_LEN, "ilv follows t
 _Static_assert(offsetof(struct settings, meas_both) == SETTINGS_V1B_LEN, "meas_both follows the 112-byte record");
 _Static_assert(offsetof(struct settings, trend_span) == SETTINGS_V1C_LEN, "trend_span follows the 120-byte record");
 _Static_assert(offsetof(struct settings, hv_off) == SETTINGS_V1D_LEN, "hv_off follows the 128-byte record");
-_Static_assert(sizeof(struct settings) == 136, "struct settings has padding");
+_Static_assert(offsetof(struct settings, loop_low) == SETTINGS_V1E_LEN, "loop_low follows the 136-byte record");
+_Static_assert(sizeof(struct settings) == 152, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
 
 // The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
@@ -124,11 +127,22 @@ static bool hv_valid(const void *block) {
 #undef HV
 }
 
+// The loop: ends within limits, a known unit and flags (the spare bytes any content, for a later field)
+static bool loop_valid(const void *block) {
+    struct meterloop c;
+    memcpy(&c.low, block, 4);
+    memcpy(&c.high, (const uint8_t *)block + 4, 4);
+    c.unit = ((const uint8_t *)block)[8];
+    c.flags = ((const uint8_t *)block)[9];
+    return meterloop_valid(&c);
+}
+
 const struct slog_block settings_blocks[] = {
     {SETTINGS_V1_LEN, core_valid},
     {SETTINGS_V1B_LEN, ilv_block_valid},
     {SETTINGS_V1C_LEN, spare_block_valid},
     {SETTINGS_V1D_LEN, tail_valid},
-    {sizeof(struct settings), hv_valid},
+    {SETTINGS_V1E_LEN, hv_valid},
+    {sizeof(struct settings), loop_valid},
 };
 const int settings_block_count = (int)(sizeof settings_blocks / sizeof settings_blocks[0]);

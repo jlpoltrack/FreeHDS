@@ -81,13 +81,16 @@ static int q_cal_gain(const scpi_req_t *req, scpi_out_t *out) {
     if (fields != 2) return nan_error(out, fields < 2 ? SCPI_ERR_MISSING_PARAM : SCPI_ERR_PARAM_NOT_ALLOWED);
     const char *p = req->params;
     char tok[24];
-    double ch, volts;
-    if (!scpi_param_next(&p, tok, sizeof tok) || !scpi_param_number(tok, &ch, NULL)) return nan_error(out, SCPI_ERR_DATA_TYPE);
-    if (!scpi_param_next(&p, tok, sizeof tok)) return nan_error(out, SCPI_ERR_MISSING_PARAM);
-    if (!oscfmt_parse(tok, "V", &volts)) return nan_error(out, SCPI_ERR_DATA_TYPE);
+    double ch = 0, volts = 0;
+    for (int i = 0; i < 2; i++) {  // as OpenOSC: an empty field is missing, one that is no number -104
+        if (!scpi_param_next(&p, tok, sizeof tok) || !tok[0]) return nan_error(out, SCPI_ERR_MISSING_PARAM);
+        if (!(i ? oscfmt_parse(tok, "V", &volts) : scpi_param_number(tok, &ch, NULL))) return nan_error(out, SCPI_ERR_DATA_TYPE);
+    }
     bool range = false;
     long mv = oscfmt_round(volts * 1000.0);
+    double off = volts * 1000.0 - (double)mv;  // a whole number of mV, as OpenOSC's voltageRange
     for (int r = 0; r < ILV_RANGES; r++) range = range || (mv > 0 && (uint32_t)mv == scope_range_mv(r));
+    range = range && off <= 1e-6 && off >= -1e-6;
     if ((ch != 1.0 && ch != 2.0) || !range) return nan_error(out, -222);
     scpi_out_str(out, "1.00000000,0");
     return SCPI_OK;
