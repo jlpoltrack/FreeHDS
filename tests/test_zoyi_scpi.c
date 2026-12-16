@@ -368,7 +368,7 @@ static struct block parse_block(void) {
     }
     for (int k = 0; k < b.n; k++) {
         b.c[k].data = reply + pos;
-        pos += (size_t)b.c[k].pts * (b.c[k].type == 1 ? 2U : 1U);
+        pos += (size_t)b.c[k].pts << b.c[k].type;  // type 0, 1, 2: 1, 2, 4 bytes a point
     }
     b.ok = pos == reply_len - 1;
     return b;
@@ -749,6 +749,41 @@ int main(void) {
             }
         }
     }
+    // MEAN (OpenOSC 54f4aeda): stride 2 is too short for 4 bytes a bucket, so PEAK's type 1; at stride 4 type 2
+    q("WAV:POIN:MODE MEAN");
+    CHECK(strcmp(q("WAV:POIN:MODE?"), "MEAN") == 0);
+    CHECK(run("WAV:FRAM?", 40));
+    CHECK(parse_block().ok && parse_block().c[0].type == 1);
+    q("WAV:POIN 2000");
+    CHECK(run("WAV:FRAM?", 40));
+    {
+        struct block b = parse_block();
+        CHECK(b.ok && b.n == 2 && b.c[0].type == 2 && b.c[1].type == 2 && b.c[0].pts == 2000);
+        for (unsigned k = 0; k < 2000; k += 97) {
+            for (int c = 0; c < 2; c++) {
+                int lo = 127, hi = -128, sum = 0;
+                for (unsigned i = 4 * k; i < 4 * k + 4; i++) {
+                    lo = rec[c][i] < lo ? rec[c][i] : lo;
+                    hi = rec[c][i] > hi ? rec[c][i] : hi;
+                    sum += wav_byte(rec[c][i]) - 128;
+                }
+                const uint8_t *d = b.c[c].data + 4 * k;
+                CHECK(d[0] == wav_byte((int8_t)lo) && d[1] == wav_byte((int8_t)hi));
+                CHECK((int16_t)(d[2] | d[3] << 8) == sum * 256 / 4);
+            }
+        }
+    }
+    q("WAV:STOP 7");  // 7 samples as 100 points would be stride 1: STR's bytes
+    CHECK(run("WAV:DATA?", 0) && strncmp((char *)reply, "#17", 3) == 0);
+    q("WAV:STAR 1;WAV:STOP 1003;WAV:POIN 100");  // stride 11, a short last bucket of two, its mean over those two
+    CHECK(strncmp(q("WAV:PRE?"), "0,2,92,", 7) == 0);
+    CHECK(run("WAV:DATA?", 0) && strncmp((char *)reply, "#3368", 5) == 0);
+    {
+        int sum = (wav_byte(rec[0][1001]) - 128) + (wav_byte(rec[0][1002]) - 128);
+        CHECK((int16_t)(reply[5 + 91 * 4 + 2] | reply[5 + 91 * 4 + 3] << 8) == sum * 256 / 2);
+    }
+    q("WAV:STOP 8000");
+
     // stride sampling, one channel on, the window narrower than the points
     q("WAV:POIN:MODE STR");
     q("WAV:POIN 0");

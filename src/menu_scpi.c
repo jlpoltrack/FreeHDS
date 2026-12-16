@@ -11,6 +11,7 @@
 #include "logs_app.h"
 #include "meter.h"
 #include "meter_ui.h"
+#include "meterloop.h"
 #include "modes.h"
 #include "power_scpi.h"
 #include "scope_ui.h"
@@ -129,8 +130,14 @@ struct cont {
     const char *token;
     uint16_t id;                // CHAN<n>: CH1's id
     const char *const *names;   // the choices; NULL: an action, or a number when max > 0
-    int16_t min, max;           // a number's limits
+    int32_t min, max;           // a number's limits
 };
+
+// OpenOSC's LOOP rows' choices (its meter_current_loop_properties); the preset and unit names are meterloop.c's
+static const char *const loop_res[] = {"0.1", "1", NULL};
+static const char *const loop_inputs[] = {"4-20 mA", "0-20 mA", NULL};
+static const char *const loop_xfers[] = {"Linear", "Square root", NULL};
+static const char *const loop_digits[] = {"mA", "Scaled", NULL};
 
 static const struct cont disp_rows[] = {
     {"GRID", UI_DISP_GRID, off_on, 0, 0},
@@ -163,6 +170,16 @@ static const struct cont dmm_rows[] = {
     {"WARNCOLOR", ROW_METER_WARNCOLOR, ui_warn_colours, 0, 0},
     {"DBM", ROW_METER_DBM, dbm_refs, 0, 0},  // ours: OpenOSC's readout has no setting
     {"DIODEBEEP", ROW_METER_DIODE, off_on, 0, 0},  // ours: OpenOSC's diode tones (5fb025e) have no row
+    {"LOOPPRESET", UI_METER_LOOP_PRESET, meterloop_scpi_presets, 0, 0},  // the 4-20 mA loop (OpenOSC b8a6df53)
+    {"LOOPLOW", UI_METER_LOOP_LOW, NULL, METERLOOP_MIN, METERLOOP_MAX},  // tenths
+    {"LOOPHIGH", UI_METER_LOOP_HIGH, NULL, METERLOOP_MIN, METERLOOP_MAX},
+    {"LOOPUNIT", UI_METER_LOOP_UNIT, meterloop_scpi_units, 0, 0},
+    {"LOOPRES", UI_METER_LOOP_RES, loop_res, 0, 0},
+    {"LOOPINPUT", UI_METER_LOOP_INPUT, loop_inputs, 0, 0},
+    {"LOOPXFER", UI_METER_LOOP_XFER, loop_xfers, 0, 0},
+    {"LOOPNAMUR", UI_METER_LOOP_NAMUR, off_on, 0, 0},
+    {"LOOPDIGITS", UI_METER_LOOP_DIGITS, loop_digits, 0, 0},
+    {"LOOPRESET", UI_METER_LOOP_RESET, NULL, 0, 0},
     {NULL, 0, NULL, 0, 0},
 };
 static const struct cont *const menus[] = {disp_rows, chan_rows, acq_rows, meas_rows, dmm_rows};
@@ -225,6 +242,7 @@ static int32_t row_value(uint16_t id) {
     if (id == ROW_METER_WARNCOLOR) return (int32_t)meter_ui_hv_colour();
     if (id == ROW_METER_DBM) return (int32_t)meter_ui_dbm_ref();
     if (id == ROW_METER_DIODE) return meter_diode_beep();
+    if (id >= UI_METER_LOOP_PRESET && id <= UI_METER_LOOP_RESET) return meter_ui_setting(id);
     return scope_ui_setting(id);
 }
 
@@ -279,11 +297,12 @@ static int s_cont(const scpi_req_t *req) {
     const char *rest;
     int e = find_row(req, &c, &id, &rest);
     if (e) return e;
-    bool meter_row = id >= ROW_METER_REL;
+    bool loop_row = id >= UI_METER_LOOP_PRESET && id <= UI_METER_LOOP_RESET, meter_row = loop_row || id >= ROW_METER_REL;
     if (!meter_row && scope_ui_busy()) return ERR_STATE;
     if (!c->names && !c->max) {
         if (rest) return SCPI_ERR_PARAM_NOT_ALLOWED;
         if (id == ROW_METER_RESET) meter_clear_stats();
+        else if (loop_row) meter_ui_set_setting(id, 0);  // LOOPRESET
         else if (!logs_app_set_meter_log(!logs_app_meter_log(), board_millis())) return ERR_STATE;  // no data flash
         return SCPI_OK;
     }
@@ -301,11 +320,16 @@ static int s_cont(const scpi_req_t *req) {
     }
     if (!c->names) {  // a number: whole, within its limits
         if (v < c->min || v > c->max) return ERR_RANGE;
-        meter_ui_set_hv_volts(id == ROW_METER_WARNAC, (unsigned)v);
+        if (loop_row) meter_ui_set_setting(id, (int32_t)v);  // with whole units, rounded to them
+        else meter_ui_set_hv_volts(id == ROW_METER_WARNAC, (unsigned)v);
         return SCPI_OK;
     }
     if (v < 0 || v >= count_names(c->names)) return ERR_RANGE;
     if (v == row_value(id)) return SCPI_OK;  // as the keys: the choice in force commits nothing
+    if (loop_row) {
+        meter_ui_set_setting(id, (int32_t)v);
+        return SCPI_OK;
+    }
     if (id == ROW_METER_REL) return meter_rel(v != 0) ? SCPI_OK : ERR_STATE;  // nothing to be relative to
     if (id == ROW_METER_LOGINT) {
         logs_app_set_interval((unsigned)v);  // the next log's

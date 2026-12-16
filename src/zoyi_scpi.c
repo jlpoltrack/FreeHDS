@@ -29,7 +29,7 @@
 static struct {
     uint8_t source;
     uint32_t star, stop, poin;
-    bool peak;
+    uint8_t pmode;  // WAV:POIN:MODE, a WAV_* of wav_calc.h
     uint32_t seq;
     uint8_t ese;
     const char *version;
@@ -599,16 +599,17 @@ static int q_wpoint(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 SLOW static int s_wmode(const scpi_req_t *req) {
-    static const char *const choices[] = {"STRide", "PEAK", NULL};
+    static const char *const choices[] = {"STRide", "PEAK", "MEAN", NULL};
     int c = scpi_param_choice(req->params, choices);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
-    Z.peak = c == 1;
+    Z.pmode = (uint8_t)c;
     return SCPI_OK;
 }
 
 static int q_wmode(const scpi_req_t *req, scpi_out_t *out) {
+    static const char *const names[] = {"STR", "PEAK", "MEAN"};
     (void)req;
-    scpi_out_str(out, Z.peak ? "PEAK" : "STR");
+    scpi_out_str(out, names[Z.pmode]);
     return SCPI_OK;
 }
 
@@ -738,8 +739,10 @@ static bool rec_params(int ch, struct rec *r) {
 }
 
 // "0,<type>,<points>,1,<xinc>,<xorig>,0,<yinc>,<yorg>,128", the window's own when WIN
-static void put_pre(scpi_out_t *out, const struct rec *r, bool peak, uint32_t points, uint32_t stride, uint32_t first) {
-    scpi_out_str(out, peak ? "0,1," : "0,0,");
+static void put_pre(scpi_out_t *out, const struct rec *r, int mode, uint32_t points, uint32_t stride, uint32_t first) {
+    scpi_out_str(out, "0,");
+    scpi_out_int(out, mode);
+    scpi_out_str(out, ",");
     scpi_out_int(out, (long)points);
     scpi_out_str(out, ",1,");
     scpi_out_sci(out, r->xinc * stride, 9);
@@ -765,12 +768,12 @@ static int q_pre(const scpi_req_t *req, scpi_out_t *out) {
     if (!rec_params(Z.source, &r)) return reply_nan(out, ERR_NO_DATA);
     L.pre |= bit;
     if (!Z.poin) {  // the whole record, whatever the window
-        put_pre(out, &r, false, r.len, 1, 0);
+        put_pre(out, &r, WAV_STR, r.len, 1, 0);
         return SCPI_OK;
     }
     struct wav_span s = wav_span(Z.star, Z.stop, Z.poin, r.len);
     if (!s.range) return reply_nan(out, ERR_RANGE);
-    put_pre(out, &r, Z.peak && s.stride >= 2, s.sent, s.stride, s.first);
+    put_pre(out, &r, wav_mode(Z.pmode, s.stride), s.sent, s.stride, s.first);
     return SCPI_OK;
 }
 
@@ -780,11 +783,11 @@ static int q_data(const scpi_req_t *req, scpi_out_t *out) {
     if (!ready() || !rec_params(Z.source, &r)) return reply_nan(out, ERR_NO_DATA);
     struct wav_span s = wav_span(Z.star, Z.stop, Z.poin, r.len);
     if (!s.range) return reply_nan(out, ERR_RANGE);
-    bool peak = Z.peak && Z.poin && s.stride >= 2;
+    int mode = Z.poin ? wav_mode(Z.pmode, s.stride) : WAV_STR;
     int e = lease_take();
     if (e) return reply_nan(out, e);
     if (deep_read(Z.source, deep_buffer(), s.end) < 0) return reply_nan(out, ERR_NO_DATA);
-    uint32_t bytes = wav_extract(deep_buffer(), (uint8_t *)deep_buffer(), &s, peak);
+    uint32_t bytes = wav_extract(deep_buffer(), (uint8_t *)deep_buffer(), &s, mode);
     scpi_out_block(out, deep_buffer(), bytes);
     return SCPI_OK;
 }
@@ -793,7 +796,8 @@ static int q_data(const scpi_req_t *req, scpi_out_t *out) {
 // end). One record buffer: the first channel goes out while the second is read behind it (usb.c stream_refill), from
 // the same record: the lease keeps it
 static struct {
-    bool active, peak;
+    bool active;
+    uint8_t mode;
     int ch;  // the second channel
     struct wav_span s;
     uint32_t bytes;
@@ -818,7 +822,7 @@ static size_t frame_more(const uint8_t *rest, size_t rest_n, const uint8_t **nex
         *next = b;
         return rest_n + fill;
     }
-    wav_extract((int8_t *)b + rest_n, b + rest_n, &F.s, F.peak);
+    wav_extract((int8_t *)b + rest_n, b + rest_n, &F.s, F.mode);
     *next = b;
     return rest_n + F.bytes;
 }
@@ -833,8 +837,8 @@ static int frame_reply(scpi_out_t *out, uint32_t start, uint32_t stop, uint32_t 
     if (nch == 0) return reply_nan(out, ERR_NO_DATA);
     struct wav_span s = wav_span(start, stop, points, r[0].len);
     if (!s.range) return reply_nan(out, ERR_RANGE);
-    bool peak = (peak_forced || (Z.peak && points)) && s.stride >= 2;
-    uint32_t bytes = s.sent * (peak ? 2U : 1U);
+    int mode = wav_mode(peak_forced ? WAV_PEAK : points ? Z.pmode : WAV_STR, s.stride);
+    uint32_t bytes = s.sent << mode;
     if (peak_forced && s.stride < 2) return reply_nan(out, ERR_RANGE);
     lease_drop();  // OpenOSC: each frame is a newer record (the same one while stopped)
     int e = lease_take();
@@ -847,7 +851,7 @@ static int frame_reply(scpi_out_t *out, uint32_t start, uint32_t stop, uint32_t 
     scpi_out_str(out, nch == 2 ? ",2\n" : ",1\n");
     for (int i = 0; i < nch; i++) {
         scpi_out_str(out, chs[i] == 2 ? "CHAN2," : "CHAN1,");
-        put_pre(out, &r[i], peak, s.sent, s.stride, s.first);
+        put_pre(out, &r[i], mode, s.sent, s.stride, s.first);
         scpi_out_str(out, "\n");
     }
     if (out->overflow) return SCPI_ERR_TOO_MUCH_DATA;
@@ -856,14 +860,14 @@ static int frame_reply(scpi_out_t *out, uint32_t start, uint32_t stop, uint32_t 
         out->buf[i] = (char)('0' + total % 10U);
         total /= 10U;
     }
-    wav_extract(deep_buffer(), (uint8_t *)deep_buffer(), &s, peak);
+    wav_extract(deep_buffer(), (uint8_t *)deep_buffer(), &s, mode);
     out->ext = (const uint8_t *)deep_buffer();
     out->ext_len = bytes;
     if (nch == 2) {
         F.active = true;
         F.ch = chs[1];
         F.s = s;
-        F.peak = peak;
+        F.mode = (uint8_t)mode;
         F.bytes = bytes;
         out->more = frame_more;
     }

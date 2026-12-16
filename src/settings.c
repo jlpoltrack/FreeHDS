@@ -22,6 +22,7 @@
 #include "meter_ui.h"
 #include "uart_scpi.h"
 #include "meter.h"
+#include "meterloop.h"
 #include "powermgr.h"
 #include "refs_app.h"
 #include "scheme.h"
@@ -105,6 +106,11 @@ static void collect(struct settings *s) {
     s->hv_colour = (uint8_t)meter_ui_hv_colour();
     s->meter_dbm = (uint8_t)meter_ui_dbm_ref();
     s->meter_diode = meter_diode_beep();
+    const struct meterloop *lp = meter_ui_loop_settings();
+    s->loop_low = lp->low;
+    s->loop_high = lp->high;
+    s->loop_unit = lp->unit;
+    s->loop_flags = lp->flags;
     s->probe[0] = (uint8_t)(1 + probe_idx(c1.probe));
     s->probe[1] = (uint8_t)(1 + probe_idx(c2.probe));
     s->input[0] = c1.input;
@@ -175,6 +181,10 @@ void settings_text(struct tw *w) {
     tw_kvu(w, "meter_warning_colour", s.hv_colour);
     tw_kvu(w, "meter_dbm_ohms", meterfmt_dbm_ohms(s.meter_dbm));  // 0: off
     tw_kv(w, "meter_diode_beep", s.meter_diode == 1 ? "on" : "off");
+    tw_kvi(w, "meter_loop_low_tenths", s.loop_low);
+    tw_kvi(w, "meter_loop_high_tenths", s.loop_high);
+    tw_kvu(w, "meter_loop_unit", s.loop_unit);
+    tw_kvu(w, "meter_loop_flags", s.loop_flags);
     tw_kv(w, "decode_protocol", protos[settings_dec_proto(&s)]);  // core and dec_ext checked: below DECODE_PROTOS
     tw_kvu(w, "decode_source", s.dec_source);
     tw_kv(w, "decode_input", settings_dec_rx(&s) ? "receiver" : "difference");
@@ -280,6 +290,7 @@ static void apply(const struct settings *s) {
     meter_ui_set_hv_colour(s->hv_colour);
     if (!meter_ui_set_dbm_ref(s->meter_dbm)) meter_ui_set_dbm_ref(0);
     meter_set_diode_beep(s->meter_diode == 1);
+    meter_ui_set_loop_settings(&(struct meterloop){s->loop_low, s->loop_high, s->loop_unit, s->loop_flags});
 }
 
 // True when the save is over (written or failed); false when it waits on a running erase (ring only, never with WAIT)

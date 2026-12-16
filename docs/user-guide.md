@@ -407,7 +407,7 @@ beside it in Plex. The trend view is a graph of 10 s, 1 min,
 10 min or 1 h (Left/Right; 1 min at first; 240 columns, each the lowest and highest reading of its slice of time, drawn
 as a bar, so a slow trend keeps its spikes; autoscaled, OL as orange marks along the top, gaps without a reading;
 frozen by hold, restarted by a function change, relative, Back or a change of span). The soft keys (cards, as on the scope) show each key's
-unit and group; the top bar names the function. Down shows the trend. System opens **Settings**: a Meter page (Log, Log interval, Trend span, Trend graph, Auto hold, Diode beep, dBm (OFF, 50 Ω, 600 Ω), Voltage warning, Warn at DC, Warn at AC, Warning color, Debug line: frame and bad-frame counts, the last frame in hex) and the System page the scope and generator share (Brightness, Colors, Dim after, Auto off, Wake on, Key beep, Restore defaults, About).
+unit and group; the top bar names the function. Down shows the trend. System opens **Settings**: a Meter page (Log, Log interval, Trend span, Trend graph, Auto hold, Diode beep, dBm (OFF, 50 Ω, 600 Ω), 4-20mA loop, Voltage warning, Warn at DC, Warn at AC, Warning color, Debug line: frame and bad-frame counts, the last frame in hex) and the System page the scope and generator share (Brightness, Colors, Dim after, Auto off, Wake on, Key beep, Restore defaults, About).
 
 **Meter log.** Settings > Meter > **Log** On records the reading every **Log interval** (1 s, 2 s, 5 s, 10 s, 30 s, 1 min, 2 min,
 5 min or 10 min; kept over power-off) until you switch it Off, leave the meter screen, or it is full (about 400,000 readings:
@@ -442,6 +442,22 @@ leads are on without a look at the screen. A short (up to 0.100 V) sounds as lon
 Each needs two readings in a row and sounds once per contact: lift the leads (OL) for the next one. Other readings
 (an LED, a reversed junction) stay silent, and nothing sounds in hold, relative or auto hold. The bands are rough:
 junctions shift with temperature and current. It is kept over power-off; `SYST:DMM:CONT DIODEBEEP,ON|OFF`.
+
+**4-20 mA loop** (OpenOSC's current loop): F4 in mA steps mA DC, mA AC, then the loop, then mA DC again (the card
+reads `DC/AC/Loop`). The loop is mA DC on the mA jack, so the status bar reads `4-20mA` and the big digits keep the
+current; the state row adds where it sits in a transmitter's span: `50.0%` at 12 mA on the default 0..100 span, or the
+value in units and the percentage (`30.0°C 50.0%` with the -40..100 °C preset). The percentage is (mA - 4) x 100 / 16,
+so it runs below 0 and above 100 outside the span; tags follow it: `OPEN` under 1 mA either way (the value then
+hidden), `LOW` below 4 mA, `HIGH` above 20 mA, and with NAMUR NE43 on `FAULT LO` from 1 to 3.6 mA and `FAULT HI` from
+21 mA. Relative, hold and the statistics work on the current; relative hides the loop's text. Settings > Meter >
+**4-20mA loop**: Preset (Custom, or one of OpenOSC's eleven spans: 0..100%, 0..60Hz, 0..2000ppm, 0..100%RH, 32..212°F,
+-40..100°C, 0..5"WC, 0..100psi, 0..16bar, 0..1000A, 0..500kW; it sets the two values, the unit and the resolution), Low
+value (at 4 mA, or 0 mA) and 20mA value (-100000.0 to 100000.0; low above high maps an inverse loop), Unit (Auto shows %
+on 0..100), Resolution (0.1 or 1), Input span (4-20mA or 0-20mA, where 0 mA is 0 % and OPEN and NE43 don't apply),
+Transfer (Linear, or Square root for a differential-pressure flow: 8 mA is 50 %), NAMUR NE43, Big digits (mA, or Scaled:
+the value in the digits and the current in the state row) and Reset to 0-100%. They are kept over power-off; the loop
+itself, as any current function, is not taken up at power-on. Over SCPI: `CONF:LOOP` and the `SYST:DMM:CONT LOOP...`
+rows ([SCPI](scpi.md)).
 
 Hold, relative and the statistics are kept in the MCU, from U15's readings. A function change ends all three; relative,
 Back and a range chosen by hand (a key, `:DMM:RANGE`) restart the statistics, an autorange step keeps them (owner). OL readings are left out of them, and so are frames taken while U15 switches or within

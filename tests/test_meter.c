@@ -599,6 +599,9 @@ void meter_ui_show_trend(bool on) { trend_shown = on; }
 bool meter_ui_debug(void) { return debug_line; }
 void meter_ui_set_debug(bool on) { debug_line = on; }
 enum meter_func meter_target(void) { return target; }
+static bool loop_view;  // meter_ui.c's loop view: on only with mA DC the target
+bool meter_ui_loop(void) { return loop_view && target == METER_DCMA; }
+void meter_ui_set_loop(bool on) { loop_view = on && target == METER_DCMA; }
 uint32_t board_millis(void) { return now_ms += 100; }
 void board_watchdog_feed(void) {}
 
@@ -689,6 +692,14 @@ static void test_scpi(void) {
     CHECK(target == METER_ACMA);
     EXPECT("FUNC?", "\"CURR AC\"\n");
     EXPECT_ERR("RANG 1", -221);  // current ranges are the functions
+    // the 4-20 mA loop (OpenOSC b8a6df53): mA DC with its view, FUNC? LOOP, SYST:DMM:RES? function 14
+    EXPECT_ERR("CONF:LOOP", 0);
+    CHECK(target == METER_DCMA && meter_ui_loop());
+    EXPECT("FUNC?", "\"LOOP\"\n");
+    EXPECT_ERR("CONF:MCUR:DC", 0);  // mA DC's own view, no switch
+    CHECK(target == METER_DCMA && !meter_ui_loop());
+    EXPECT("FUNC?", "\"CURR\"\n");
+    EXPECT_ERR("CONF:LOOP 1", SCPI_ERR_PARAM_NOT_ALLOWED);
     EXPECT_ERR("CONF:VOLT:AC", 0);
     CHECK(target == METER_ACV);
     EXPECT("FUNC?", "\"VOLT AC\"\n");

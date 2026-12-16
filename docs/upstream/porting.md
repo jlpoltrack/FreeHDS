@@ -70,6 +70,10 @@ only in the parts that leave the decision standing.
 | 2026-12-14 | OpenOSC's menu reorganisation (0.23.2x: Keys & tips, key guide, F-keys while browsing menus) and `meter.f2_priority` are not taken | Owner, the 2026-12-14 review: our own menus and meter keys stay |
 | 2026-12-14 | The meter trend's spans stay 10 s, 1 min, 10 min, 1 h; OpenOSC's 3-24 h are not taken | Owner, the 2026-12-14 review |
 | 2026-12-14 | Taken: `SOUR:FUNC TRI` as a shape of its own, in the Shape menu too, apart from the ramp's symmetry; `DEC:UART:FORM HEX\|ASC` for the screen only, `DEC:DATA?` stays hex. The fork takes panel 0.48.0 and deploys it with the FreeHDS release that has them | Owner, the 2026-12-14 review: the panel's curve tracer sends `TRI`, which 0.19.0 refuses |
+| 2026-12-16 | Taken: `WAV:POIN:MODE MEAN` (preamble type 2). Where a bucket is shorter than the mode's bytes, the next mode down is sent and the preamble says which, since our record buffer is rewritten in place | Owner, the 2026-12-16 review: little flash |
+| 2026-12-16 | `WAV:TONE?` (the audio tone detector) is not taken | Owner, the 2026-12-16 review |
+| 2026-12-16 | No SMBus or SWD decoder on the scope | Owner, the 2026-12-16 review |
+| 2026-12-16 | Taken: the DMM 4-20 mA loop, as F4's third step in mA (DC, AC, Loop) with its rows in Settings > Meter > 4-20mA loop; `CONF:LOOP`, `FUNC?` `"LOOP"`, the `SYST:DMM:CONT LOOP*` rows. The loop isn't kept over power-off: no current unasked | Owner, the 2026-12-16 review |
 
 ## The OpenOSC Panel (Fyfar/openosc-panel)
 

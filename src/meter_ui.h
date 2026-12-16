@@ -35,5 +35,14 @@ void meter_ui_show_trend(bool on);
 bool meter_ui_debug(void);        // the debug line (frame counters and the raw frame, for bring-up)
 void meter_ui_set_debug(bool on);
 uint32_t meter_ui_state(void);    // as scope_ui_state: the Settings menu's depth, editing, row id
+// The 4-20 mA loop (meterloop.h): a view of mA DC, on while mA DC is the target; it never selects current itself
+bool meter_ui_loop(void);
+void meter_ui_set_loop(bool on);  // on only takes while mA DC is the target (CONF:LOOP selects it first)
+struct meterloop;
+const struct meterloop *meter_ui_loop_settings(void);
+void meter_ui_set_loop_settings(const struct meterloop *c);  // an invalid one gives the defaults
+// A Settings > Meter row's value and change by its menu id (menu_scope.h), as the menu makes it: SYST:DMM:CONT's rows
+int32_t meter_ui_setting(uint16_t id);
+void meter_ui_set_setting(uint16_t id, int32_t v);
 
 #endif

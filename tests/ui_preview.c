@@ -297,7 +297,7 @@ static void meter_view(const char *func, int sel, const char *range, const char 
     memset(&mv, 0, sizeof mv);
     strcpy(mv.func, func);
     mv.have_frame = mv.have = mv.autorange = mv.usb = mv.ble = true;
-    static const char *const unranged[] = {"CONT", "DIODE", "DC A", "DC mA", "AC Hz"};  // as meterfmt_has_ranges
+    static const char *const unranged[] = {"CONT", "DIODE", "DC A", "DC mA", "AC Hz", "4-20mA"};  // as meterfmt_has_ranges
     mv.ranged = true;
     for (unsigned i = 0; i < sizeof unranged / sizeof unranged[0]; i++) {
         if (strcmp(func, unranged[i]) == 0) mv.ranged = false;
@@ -442,6 +442,34 @@ static void meter_screens(const char *dir) {
     mv.trend.colour = UI_CH2;
     ui_meter_draw(&mv);
     save(dir, "meter-big-current-ma");
+    // the 4-20 mA loop (meter_ui.c loop_fill): the -40..100 C preset at 12 mA, NAMUR on, then Big digits Scaled
+    meter_view("4-20mA", 3, "", "12.000", "mA");
+    mv.jack = "mA jack";
+    mv.current = mv.big = true;
+    mv.key_value[3] = "DC/AC/Loop";
+    strcpy(mv.loop, "30.0" UI_DEGREE "C 50.0%");
+    ui_meter_draw(&mv);
+    save(dir, "meter-loop");
+    strcpy(mv.reading, "30.0");
+    strcpy(mv.unit, UI_DEGREE "C");
+    strcpy(mv.loop, "12.000mA 50.0%");
+    ui_meter_draw(&mv);
+    save(dir, "meter-loop-scaled");
+    strcpy(mv.reading, "3.200");
+    strcpy(mv.unit, "mA");
+    strcpy(mv.loop, "-40.0" UI_DEGREE "C -5.0% FAULT LO");  // the widest state row
+    ui_meter_draw(&mv);
+    save(dir, "meter-loop-fault");
+    {  // its Settings page
+        ui_menu_t m;
+        ui_menu_open(&m, &ui_meter_settings, &ops);
+        ui_menu_key(&m, KEY_RIGHT);
+        for (int i = 0; i < 7; i++) ui_menu_key(&m, KEY_DOWN);
+        ui_menu_key(&m, KEY_RIGHT);
+        ui_meter_draw(&mv);
+        ui_menu_draw(&m);
+        save(dir, "meter-loop-settings");
+    }
     mv.jack = 0;
 
     meter_view("DC mV", 0, "200mV", "-0.42", "mV");

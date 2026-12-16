@@ -48,7 +48,17 @@ static int select_func(enum meter_func f) {
 
 static int s_conf(const scpi_req_t *req) {
     if (req->params[0]) return SCPI_ERR_PARAM_NOT_ALLOWED;
-    return select_func(conf[(intptr_t)req->ctx].f);
+    int e = select_func(conf[(intptr_t)req->ctx].f);
+    if (!e) meter_ui_set_loop(false);  // CONF:MCUR:DC from the loop: mA DC's own view
+    return e;
+}
+
+// CONF:LOOP (OpenOSC b8a6df53): the 4-20 mA loop, a view of mA DC; as CONF:MCUR, an explicit request for current
+static int s_conf_loop(const scpi_req_t *req) {
+    if (req->params[0]) return SCPI_ERR_PARAM_NOT_ALLOWED;
+    int e = select_func(METER_DCMA);
+    if (!e) meter_ui_set_loop(true);
+    return e;
 }
 
 // OpenOSC's function index (SYST:DMM:RES? field 1, zoyi_gui's DMM page): its dmm::Function order
@@ -58,6 +68,7 @@ static int func_code(enum meter_func f) {
         [METER_DCA] = 6, [METER_ACA] = 7, [METER_DCMV] = 8, [METER_ACMV] = 9, [METER_DCMA] = 10, [METER_ACMA] = 11,
         [METER_FREQ] = 1,
     };
+    if (f == METER_DCMA && meter_ui_loop()) return 14;  // OpenOSC's code for the loop
     return f < METER_FUNC_COUNT ? code[f] : 13;
 }
 
@@ -65,9 +76,9 @@ static int func_code(enum meter_func f) {
 static int q_func(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     static const char *const names[] = {"VOLT", "VOLT AC", "RES", "CONT", "DIOD", "CAP", "CURR", "CURR AC",
-                                        "VOLT", "VOLT AC", "CURR", "CURR AC"};
+                                        "VOLT", "VOLT AC", "CURR", "CURR AC", "", "", "LOOP"};
     int c = func_code(meter_target());
-    if (c > 11) return nan_reply(out, ERR_NO_DATA);
+    if (c == 12 || c == 13) return nan_reply(out, ERR_NO_DATA);
     scpi_out_str(out, "\"");
     scpi_out_str(out, names[c]);
     scpi_out_str(out, "\"");
@@ -386,6 +397,7 @@ static int q_meter_flag(const scpi_req_t *req, scpi_out_t *out) {
 
 static const scpi_cmd_t cmds[] = {
     CONF(0), CONF(1), CONF(2), CONF(3), CONF(4), CONF(5), CONF(6), CONF(7), CONF(8), CONF(9), CONF(10), CONF(11),
+    {"CONFigure:LOOP", s_conf_loop, NULL, NULL},
     {"FUNCtion", NULL, q_func, NULL},
     {"FUNC2", s_func2, q_func2, NULL},
     {"AUTO", s_auto, q_auto, NULL},  // registered before the scope's AUToscale: AUTO is a prefix of its long form

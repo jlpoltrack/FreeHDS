@@ -4,6 +4,7 @@
 
 #include "menu_scpi.h"
 #include "meter.h"
+#include "meterloop.h"
 #include "modes.h"
 #include "scope_ui.h"
 #include "scpi.h"
@@ -39,6 +40,31 @@ bool meter_ui_set_dbm_ref(unsigned r) { return r < 3 && (dbm_ref = r, true); }
 static bool diode_beep;
 void meter_set_diode_beep(bool on) { diode_beep = on; }
 bool meter_diode_beep(void) { return diode_beep; }
+// meter_ui.c's loop rows, as its op_get/op_set make them
+static struct meterloop loop = METERLOOP_DEFAULT;
+int32_t meter_ui_setting(uint16_t id) {
+    switch (id) {
+    case UI_METER_LOOP_PRESET: return meterloop_preset(&loop);
+    case UI_METER_LOOP_LOW: return loop.low;
+    case UI_METER_LOOP_HIGH: return loop.high;
+    case UI_METER_LOOP_UNIT: return loop.unit;
+    case UI_METER_LOOP_RES: return !!(loop.flags & METERLOOP_F_WHOLE);
+    case UI_METER_LOOP_NAMUR: return !!(loop.flags & METERLOOP_F_NAMUR);
+    default: return 0;
+    }
+}
+void meter_ui_set_setting(uint16_t id, int32_t v) {
+    switch (id) {
+    case UI_METER_LOOP_PRESET: meterloop_set_preset(&loop, (int)v); break;
+    case UI_METER_LOOP_LOW: loop.low = meterloop_align(&loop, v); break;
+    case UI_METER_LOOP_HIGH: loop.high = meterloop_align(&loop, v); break;
+    case UI_METER_LOOP_UNIT: loop.unit = (uint8_t)v; break;
+    case UI_METER_LOOP_RES: meterloop_set_whole(&loop, v != 0); break;
+    case UI_METER_LOOP_NAMUR: loop.flags = (uint8_t)(v ? loop.flags | METERLOOP_F_NAMUR : loop.flags & ~METERLOOP_F_NAMUR); break;
+    case UI_METER_LOOP_RESET: loop = (struct meterloop)METERLOOP_DEFAULT; break;
+    default: break;
+    }
+}
 
 static int32_t store[256];
 static bool greyed[256];
@@ -255,6 +281,27 @@ int main(void) {
     CHECK(err() == 0 && !diode_beep);
     q("SYST:DMM:CONT DIODEBEEP,2");
     CHECK(err() == -222 && !diode_beep);
+    // the 4-20 mA loop (OpenOSC b8a6df53): the ends in tenths, presets and units by OpenOSC's names
+    CHECK(!strcmp(q("SYST:DMM:CONT? LOOPPRESET"), "1,\"0..100%\"") && !strcmp(q("SYST:DMM:CONT? LOOPHIGH"), "1000"));
+    q("SYST:DMM:CONT LOOPPRESET,5");
+    CHECK(err() == 0 && loop.low == 320 && loop.high == 2120 && !strcmp(q("SYST:DMM:CONT? LOOPUNIT"), "2,\"\xC2\xB0" "F\""));
+    CHECK(!strcmp(q("SYST:DMM:CONT? LOOPPRESET"), "5,\"32..212 \xC2\xB0" "F\""));
+    CHECK(!strncmp(q("SYST:DMM:CONT:OPT? LOOPPRESET"), "12,12,\"Custom\",\"0..100%\",\"0..60 Hz\",", 36));
+    q("SYST:DMM:CONT LOOPLOW,-1000001");
+    CHECK(err() == -222 && loop.low == 320);
+    q("SYST:DMM:CONT LOOPLOW,-15");
+    CHECK(err() == 0 && loop.low == -15 && !strcmp(q("SYST:DMM:CONT? LOOPPRESET"), "0,\"Custom\""));
+    q("SYST:DMM:CONT LOOPRES,1");  // whole units round the ends
+    CHECK(err() == 0 && loop.low == -20 && !strcmp(q("SYST:DMM:CONT? LOOPRES"), "1,\"1\""));
+    q("SYST:DMM:CONT LOOPHIGH,1234");
+    CHECK(err() == 0 && loop.high == 1230);
+    q("SYST:DMM:CONT LOOPNAMUR,ON");
+    CHECK(err() == 0 && (loop.flags & METERLOOP_F_NAMUR));
+    q("SYST:DMM:CONT LOOPUNIT,16");
+    CHECK(err() == -222 && loop.unit == 2);
+    CHECK(!strcmp(q("SYST:DMM:CONT? LOOPRESET"), "ACTION"));
+    q("SYST:DMM:CONT LOOPRESET");
+    CHECK(err() == 0 && loop.low == 0 && loop.high == 1000 && loop.flags == 0 && loop.unit == 0);
     q("ANAL:ACT RESETPAN");
     CHECK(err() == SCPI_ERR_UNDEFINED_HEADER && acts == 0);
     mode = MODE_SCOPE;
