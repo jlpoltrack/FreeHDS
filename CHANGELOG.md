@@ -4,6 +4,13 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## Unreleased
+
+- `SYST:CAL:GAIN? <ch>,<V/div>` and `SYST:CAL:ZERO?` (OpenOSC 0.23.28, 33ca6f70): the stored calibration, read. We keep no gain
+  profile, so every channel and range of this model answers `1.00000000,0` (factor 1, not in use); `ZERO?` answers `HARD`
+  while a zero trim of Self calibration is in use, else `FACT` (never `SOFT`). A channel or range the model lacks is `NAN`
+  and `-222`. Setting `GAIN` stays `-241`.
+
 ## 0.19.0 (2026-12-12)
 
 - **Renamed FreeHDS on GitHub** (it was Hardware-FreeHDS) **and made public** (2026-12-12): the history starts with the

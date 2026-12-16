@@ -499,7 +499,7 @@ set_target_properties(test_selfcal PROPERTIES C_STANDARD 11)
 add_test(NAME selfcal COMMAND test_selfcal)
 
 # :SYSTem:TRIM through scpi.c over selfcal.c on a flat 0 V model
-add_executable(test_selfcal_scpi test_selfcal_scpi.c ../src/selfcal_scpi.c ../src/selfcal.c ../src/scpi.c ../src/ilv.c)
+add_executable(test_selfcal_scpi test_selfcal_scpi.c ../src/selfcal_scpi.c ../src/selfcal.c ../src/scpi.c ../src/ilv.c ../src/oscfmt.c)
 target_include_directories(test_selfcal_scpi PRIVATE ../src)
 target_compile_options(test_selfcal_scpi PRIVATE ${HOST_FLAGS})
 target_link_options(test_selfcal_scpi PRIVATE -fsanitize=address,undefined)
