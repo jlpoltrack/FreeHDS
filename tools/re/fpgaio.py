@@ -6,7 +6,7 @@
     python3 tools/re/fpgaio.py pack.upp --upp-key-dump flash-a.bin   # Owon package, section 0 (untested)
     python3 tools/re/fpgaio.py --selftest
 
-Prints one line per ball: direction, I/O standard, drive, slew, pull, register use, and the bits it rests on.
+Prints one line per ball: direction, I/O standard, drive, slew, pull, PCI clamp, register use, and the bits it rests on.
 Positions and patterns come from fpgaio-db.json, measured by fpgaiodb.py on our own TD designs. Settings that give
 the same bits are all listed ("LVCMOS33/LVTTL33"); a pattern never seen in a TD design is shown as "?", not guessed.
 Two columns rest on the routing beside the pad and are hints: "fabric" data can still be a constant (0 and 1 are sure),
@@ -46,36 +46,56 @@ def crc16(data, c=0):
     return c
 
 
+def read_frames(data, p, count):
+    """The frames of the block at p -> their data, the position after them. Every CRC is checked."""
+    if p + 4 + count * (FRAME_BYTES + 6) > len(data):
+        raise ValueError("file ends inside the configuration frames")
+    crc = crc16(data[p:p + 4])  # the first frame's CRC also covers the block's own header
+    p += 4
+    out = []
+    for f in range(count):  # each frame: data, CRC, 4 zero bytes
+        fr = data[p:p + FRAME_BYTES]
+        if crc16(fr, 0 if f else crc) != int.from_bytes(data[p + FRAME_BYTES:p + FRAME_BYTES + 2], "big"):
+            raise ValueError("bad CRC in frame %d at 0x%X" % (f, p))
+        out.append(fr)
+        p += FRAME_BYTES + 6
+    return out, p
+
+
 def parse(data, offset=None):
-    """Container at offset (default: the first sync word) -> set of (frame, bit) that are 1, header words by command."""
+    """Container at offset (default: the first sync word) -> set of (frame, bit) that are 1, header words by command.
+
+    Owon's files load one or two frames at a time before the block with all of them; only that one is decoded; its header
+    entry "early" counts the others, and those not repeated in it."""
     p = data.find(SYNC) if offset is None else offset
     if p < 0 or data[p:p + 4] != SYNC:
         raise ValueError("no sync word CC 55 AA 33" + ("" if offset is None else " at 0x%X" % offset))
     p += 4
-    hdr = {}
-    while p < len(data) and data[p] != 0xEC:  # command, flag 0, length, data, CRC
+    hdr, early = {}, []
+    while True:  # command, flag 0, length, data, CRC; zeros may stand between
+        while data[p:p + 1] == b"\0":
+            p += 1
         n = int.from_bytes(data[p + 2:p + 4], "big")
-        if n < 2 or data[p + 1] or p + 4 + n > len(data):
+        if data[p:p + 1] == b"\xEC":
+            if hdr.get(0xC7) != bytes.fromhex("%04x%04x" % (FRAMES, FRAME_BYTES)) or not 0 < n <= FRAMES:
+                raise ValueError("unexpected frame count or size")
+            frames, p = read_frames(data, p, n)
+            if n == FRAMES:
+                break
+            early += frames
+            continue
+        if n < 2 or p + 4 + n > len(data) or data[p + 1]:
             raise ValueError("unexpected block at 0x%X" % p)
         hdr[data[p]] = data[p + 4:p + 2 + n]
         p += 4 + n
     if int.from_bytes(hdr.get(0xF0, b""), "big") & 0x0FFFFFFF != IDCODE:
         raise ValueError("IDCODE %s is not an EG4X20BG256's" % hdr.get(0xF0, b"").hex())
-    if hdr.get(0xC7) != bytes.fromhex("%04x%04x" % (FRAMES, FRAME_BYTES)) or data[p + 2:p + 4] != hdr[0xC7][:2]:
-        raise ValueError("unexpected frame count or size")
+    hdr["early"] = len(early), sum(x not in frames for x in early)
     bits = set()
-    c0 = crc16(data[p:p + 4])  # the first frame's CRC also covers the block's own header
-    p += 4
-    if p + FRAMES * (FRAME_BYTES + 6) > len(data):
-        raise ValueError("file ends inside the configuration frames")
-    for f in range(FRAMES):  # each frame: data, CRC, 4 zero bytes
-        fr = data[p:p + FRAME_BYTES]
-        if crc16(fr, 0 if f else c0) != int.from_bytes(data[p + FRAME_BYTES:p + FRAME_BYTES + 2], "big"):
-            raise ValueError("bad CRC in frame %d" % f)
+    for f, fr in enumerate(frames):
         for i, x in enumerate(fr):
             if x:
                 bits.update((f, i * 8 + k) for k in range(8) if x >> (7 - k) & 1)
-        p += FRAME_BYTES + 6
     return bits, hdr
 
 
@@ -130,17 +150,29 @@ def uniq(items):
     return list(dict.fromkeys(items))
 
 
+def clamp_place(pads):
+    """Index of the PCI clamp's bit in the pad group: what a PCI33 input has and an LVCMOS33 input lacks."""
+    a, b = (next(p for p, seen in pads.items() if "I|" + s in seen) for s in ("PCI33", "LVCMOS33"))
+    return next(i for i, (x, y) in enumerate(zip(a, b)) if x == "1" and y == "0")
+
+
 def decode(bits, db):
     """Ball -> decoded settings. Lists hold every candidate; an empty list or "?" is a pattern the database lacks."""
     res = {}
+    at = clamp_place(db["tables"]["pad"])
     for ball, e in db["balls"].items():
         pat = {g: pattern(bits, [e["bits"].get(n, ()) for n in ns]) for g, ns in db["groups"].items()}
         val = {g: list(db["tables"][g].get(p, {})) for g, p in pat.items()}
+        # PCICLAMP = ON sets one more bit on any single-ended pad (TD, 2026-12-17); PCI33 always has it
+        clamp = pat["pad"][at] == "1" and any(x == "1" for x in pat["pad"][:at])
+        if clamp:
+            val["pad"] += [p for p in db["tables"]["pad"].get(pat["pad"][:at] + "0" + pat["pad"][at + 1:], {})
+                           if not p.startswith("D") and "PCI33" not in p]
         pads = [p.split("|") for p in val["pad"]]
         kinds = uniq(p[0] for p in pads)
         one = {g: v[0] if len(v) == 1 else "?" for g, v in val.items()}
         mux = {w: [b for b in m if tuple(b) in bits] for w, m in e["mux"].items() if w in ("data", "oe", "in")}
-        r = dict(site=e["site"], bank=e["bank"], clock=e["clock"], pattern=pat,
+        r = dict(clamp=clamp, site=e["site"], bank=e["bank"], clock=e["clock"], pattern=pat,
                  direction="/".join(uniq({"U": "unused", "I": "in", "DI": "in", "DIN": "in", "O": "out", "DO": "out",
                                           "DON": "out", "IO": "in/out"}[k] for k in kinds)) or "?",
                  diff={"DI": "P", "DO": "P", "DIN": "N", "DON": "N"}.get(kinds[0], "") if kinds else "",
@@ -185,7 +217,7 @@ def rows(res, db, everything=False):
         if r["direction"] == "unused" and r["pull"] == "PULLUP" and not everything:
             continue
         note = [x for x in (r["diff"] and "pair " + r["diff"], r["clock"] and "clock pin", cfg and "config " + cfg,
-                            r["delay"] and "delay %s" % r["delay"]) if x]
+                            r["delay"] and "delay %s" % r["delay"], r["clamp"] and "PCI clamp") if x]
         if r["direction"] == "in/out":
             note.append({"fabric": "enable wired", "constant": "enable constant"}[r["enable"]])
             note.append("likely read back" if r["reads"] else "read-back wiring not seen")

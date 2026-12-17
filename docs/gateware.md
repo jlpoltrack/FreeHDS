@@ -57,8 +57,8 @@ with Owon's image kept as a fallback the FPGA picks by itself. Proposal, nothing
   (at least 2.5 us) to reload from a chosen address. Our gateware gets a register for it, so the firmware can drop to
   golden or try another image. Stock's design has no known such register, and no MCU line to `PROGRAMN` was
   found (`re/firmware-analysis.md`), so going from stock to ours takes one power cycle. Probe it: a GPIO there would
-  allow a reload at any time. The ball is T2 in TD's device data and the BSDL it writes for this
-  package; this page said H5 until 2026-12-17 (DS300's pin table would settle it).
+  allow a reload at any time. The ball is T2 (DS300 section 4.3 and TD agree; H5, named here until
+  2026-12-17, is from the table of the EG4A20BG256).
 - **Updates over USB or BLE:** `tools/oscupdate.py` sends the image to the main image, which stages it in the data
   flash, checks it whole (length, CRC, sync word), then erases and programs the primary range and verifies it by
   reading back. A failed write leaves a primary that does not load, so the FPGA boots golden and FreeHDS keeps
@@ -79,11 +79,24 @@ The board has no schematic, so map each net before writing constraints:
   U3 gives the FPGA balls.
 - **ADC** MXT2088 (2 × 8 data + clock), **DAC** MS9714 (14 data + clock), **LCD** connector, config flash, 10 MHz
   oscillator, JTAG header, probe-compensation output, front-end DACs and relays.
-- **Stock's I/O table, offline:** `tools/re/fpgaio.py out/firmware/fpgaflash.bin --csv` lists the balls a bitstream uses
-  with direction, standard, pull and registers. On 144 random TD designs not used to build its database every one of
-  these was right (2026-12-17); settings that give the same bits are all listed. Not run on stock's image yet (not in
-  this clone); keep its output out of git. It narrows each group of nets down but gives no bit order. Its pins are
-  *likely*: drive none before they are confirmed on the board.
+- **Stock's I/O table, offline:** `tools/re/fpgaio.py <image> --csv` lists the balls a bitstream uses with direction,
+  standard, pull, PCI clamp and registers. On random TD designs not used to build its database every one of these was
+  right (144 designs; the clamp on 12); settings that give the same bits are all listed. Keep its output out of git.
+  Run on ten of Owon's images, from the packages of V1.7.0 to V6.1.0 (github.com/fuho/owon_hds200, 2026-12-17), it reads
+  every ball. **The HDS25S's own V8 image is another one and not yet read**, so for this unit all this is *likely*; the
+  bus, ADC and clock balls are the same in all seven 242/272 images. Everything is 3.3 V. In V6.1.0, 113 balls are used:
+
+  | Balls | Likely | Why |
+  |---|---|---|
+  | 16 in/out, banks 2 and 3 | MCU data | the only two-way balls; the same ones in the 100 MHz models' images |
+  | 11 plain inputs among them | 8 address lines, NE, NOE, NWE | the count fits; same balls in the 100 MHz models |
+  | 16 DDR inputs, banks 5 and 6 | ADC, 2 x 8 bits | the count; the 100 MHz models, with another ADC, have differential pairs instead |
+  | T7, a clock pin | 10 MHz oscillator | the only plain input on a clock pin |
+  | 3 DDR outputs | clocks to the ADC and the DAC | how a clock is sent out |
+  | 4 configuration balls as inputs | SPI1 flash | TD's names; stock leaves them undriven |
+  | 62 other outputs | panel, DAC data, front end, backlight, buzzer | to be told apart on the board |
+
+  Which data or address ball is which bit stays open. Drive none before it is confirmed on the board.
 - **Bit order: JTAG SAMPLE while stock runs** and the MCU writes known patterns, untried. TD ships no BSDL file but writes
   one (`import_device eagle_20.db -package EG4X20BG256`, then `gen_bsdl`; a vendor file, not for git). Only SAMPLE leaves
   the pins alone: never EXTEST, INTEST, CLAMP, HIGHZ, PROG_EFUSE or SPI_PROGRAM. Tracing stock's routing and logic

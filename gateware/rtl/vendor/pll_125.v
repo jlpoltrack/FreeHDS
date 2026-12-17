@@ -1,6 +1,6 @@
 // 10 MHz to 125 MHz. VCO 1000 MHz (DS300: 300-1200), fed back inside the PLL (its phase against the input is of no
-// interest here), so the phase detector runs at 10 MHz. The loop filter values are those TD's generator gave for
-// another 125 MHz PLL: check them with TD's PLL wizard before the first load.
+// interest here), so the phase detector runs at 10 MHz, the least DS300 allows. The loop filter values are those TD's
+// generator gave for another 125 MHz PLL: check them with TD's PLL wizard before the first load.
 module pll_125 (
     input  clk_10m,
     output clk_125m,
