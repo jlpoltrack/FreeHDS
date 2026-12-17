@@ -6,7 +6,7 @@ Building, testing, tools and the source layout. Rules (what may be written where
 ## Build
 
 Needs CMake 3.25+ and Arm GNU Toolchain 15.3.Rel2 (`arm-none-eabi-gcc` 15.3.1; Homebrew cask `gcc-arm-embedded`, on
-Linux ARM's tarball as `.github/workflows/ci.yml` fetches it): releases, CI's `firmware` job and the yoga upstream job all
+Linux ARM's tarball as `.github/workflows/ci.yml` fetches it): releases, CI's `firmware` job and the upstream job all
 build with it, and CMake refuses another version unless `-DFREEHDS_ANY_GCC=ON` (Ubuntu's 14.2 made a 1.5 % larger
 image, so sizes and timings stopped matching the releases; owner, 2026-12-05). CMake downloads ARM's CMSIS 5.9.0 Core
 headers into `third_party/` (each file checked against its SHA-256). The microcontroller's registers are defined in

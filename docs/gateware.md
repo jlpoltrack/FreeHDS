@@ -4,7 +4,8 @@ Status: plan, 2026-12-16. FreeHDS runs on Owon's bitstream (see [internals.md](i
 it with our own gateware. Nothing here has been tried on the scope yet. Owner decisions (2026-12-16): the gateware need
 not be register-compatible with Owon's, and the FPGA's SPI1 flash may be written for testing once restoring stock is
 proven (AGENTS.md). What an own design could offer (depth, triggers, modes, generator) and what it can't:
-[gateware-capabilities.md](gateware-capabilities.md).
+[gateware-capabilities.md](gateware-capabilities.md). First thoughts on its structure:
+[gateware-design.md](gateware-design.md).
 
 ## What is already known
 

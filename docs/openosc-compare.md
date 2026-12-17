@@ -10,7 +10,7 @@ Part 1 **read at:** OpenOSC main `83af8b8` (2026-11-30 13:51 UTC, after release 
 structure (#201) and shipped 20:1 and 200:1 probe presets (our owner decision stands).
 Part 2 **Read at:** OpenOSC main `2ada125` (2026-11-30 23:01 UTC, "Add the OpenOSC Upstar badge", release v0.22.13, highest issue/PR
 number #250), wiki `d96b22b` (2026-11-30 22:38 UTC). Full hashes: `2ada12550e5ab25838b4df0f14e29ecc9b02e5d8` and
-`d96b22b28a8df2dc611f748c04a25231db0ce7b5`. Later commits are reviewed daily by the yoga server's `upstream-pr` job: one
+`d96b22b28a8df2dc611f748c04a25231db0ce7b5`. Later commits are reviewed daily by the owner's `upstream-pr` job: one
 PR per day, its review kept as [upstream/](upstream/)`<date>-openosc.md`; a merged PR is taken in, a closed one dropped.
 What to port: [upstream/porting.md](upstream/porting.md). Before the PRs, the server's reports were taken in by hand:
 2026-12-03 covered `189f140` to `f0690ae` (OpenOSC 0.23.3): `SYST:SET`, `<menu>:CONT`,

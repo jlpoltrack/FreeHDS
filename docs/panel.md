@@ -46,7 +46,7 @@ Repeated on 2026-12-12 with panel 0.45.0 (merged into the fork): every view, no 
 servo tester: it plays a 50 Hz square with a set duty, and the HDS25S's square is always 50 %.
 
 What the panel asks and FreeHDS doesn't answer yet (it copes: single queries, hidden or default controls). These are the
-work the yoga job's panel reviews port:
+work the upstream job's panel reviews port:
 
 - `ACQ:STAT?`, `ACQ:SETT?` (the 0.22 grouped reads; the panel falls back to single queries, about 5 frames a second)
 - `ACQ:INT?`, `ACQ:INT:STAT?`, `ACQ:PROG?`
@@ -89,7 +89,7 @@ a release once in a real browser.
 
 ## Upstream reviews
 
-The yoga server's `upstream-pr` job reviews each panel release for what it asks of the instrument, ports the
+The owner's `upstream-pr` job reviews each panel release for what it asks of the instrument, ports the
 SCPI-only part into the firmware and leaves the rest under "Needs your call"
 ([upstream/porting.md](upstream/porting.md)). Reviews before 2026-12-11 ported into
 the old `panel/`.

@@ -1,6 +1,6 @@
 # Porting from OpenOSC: what to take
 
-Guidance for whoever reviews OpenOSC's new commits for FreeHDS: the yoga server's daily `upstream-pr` job, which opens
+Guidance for whoever reviews OpenOSC's new commits for FreeHDS: the owner's daily `upstream-pr` job, which opens
 one PR per day with its review in this folder as `<date>-openosc.md` (and `<date>-panel.md` for the OpenOSC Panel,
 below). Read it before sorting a commit into ported, needs the owner, deferred or dropped. AGENTS.md's rules come first; [openosc-compare.md](../openosc-compare.md) holds the full
 comparison and the hardware limits.

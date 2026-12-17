@@ -45,7 +45,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   as in 0.18.0. Fyfar's OpenOSC Panel takes it as built from the owner's fork (`jlpoltrack/openosc-panel`, branch
   `hds25s-model`; [docs/panel.md](docs/panel.md)). Loader V26 (V25: its USB IDs back; V26: no code change, so units holding V24 in their spare slot replace it). Builds of 2026-12-11 briefly
   answered as OpenOSC on 0483:572A (loader V24); the tools, the flasher and the bridge no longer take that form.
-- Our copy of the panel (`panel/`) is removed: we follow upstream's panel through the owner's fork instead. The yoga
+- Our copy of the panel (`panel/`) is removed: we follow upstream's panel through the owner's fork instead. The upstream
   job that reviewed it now reviews what each upstream panel release asks of the instrument and ports the firmware
   side ([docs/panel.md](docs/panel.md)). `tools/openosc_panel_check.py` runs the panel headless against the scope on
   USB (Web Serial stood in for, every command logged, a screenshot per view); it replaces `tools/panel_cmd_probe.py`,

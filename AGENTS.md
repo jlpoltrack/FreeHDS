@@ -133,7 +133,7 @@ Commands, UI and code:
   which the fork gates features on; raising it is the owner's call. Our tools, the flasher and the bridge know only
   these identities and the older FreeHDS names: no `OpenOSC,` form and no 0483:572A (owner, 2026-12-11, after loader V24
   and that day's main images briefly used them).
-- **Upstream reviews arrive as PRs** from yoga's daily `upstream-pr` job (OpenOSC, and what each OpenOSC Panel release
+- **Upstream reviews arrive as PRs** from the owner's daily `upstream-pr` job (OpenOSC, and what each OpenOSC Panel release
   asks of the instrument), each adding its review
   to `docs/upstream/`: merging takes it in, closing drops it; nothing else to update (owner, 2026-12-06). Reason: the
   job keeps its own position, and PRs sharing no file merge in any order. **What to port, ask about or drop, and the
@@ -150,7 +150,7 @@ Commands, UI and code:
 - **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests); run
   `tools/release_check.sh` before every commit that changes anything but Markdown (owner, 2026-12-07: no check reads
   the `.md` files, so a commit of only those skips it).
-- **One ARM compiler: Arm GNU Toolchain 15.3.Rel2** for releases, CI (`ci.yml` pins it) and the yoga upstream job;
+- **One ARM compiler: Arm GNU Toolchain 15.3.Rel2** for releases, CI (`ci.yml` pins it) and the upstream job;
   `CMakeLists.txt` refuses another (owner, 2026-12-05). Change all three together. Reason: Ubuntu's 14.2 built a 1.5 %
   larger image, so the job's sizes didn't match the releases.
 - **Versions and tags only at a release** (owner, 2026-12-01): changes collect under "Unreleased" in `CHANGELOG.md`. A
