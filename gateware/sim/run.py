@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lint and simulate the gateware: one command, non-zero exit on any failure. Standard library only.
 
-    python3 gateware/sim/run.py [--no-lint] [bus|top|frame ...]
+    python3 gateware/sim/run.py [--no-lint] [acq|bus|capture|frame|top ...]
 
 Needs iverilog, vvp and verilator: on PATH, or in $OSS_CAD_SUITE/bin, or in SDKs/oss-cad-suite beside the Repos folder.
 Outputs go to build/gateware-sim/ (frame.png is the picture that came out of the pixel stream).
@@ -15,6 +15,8 @@ import struct
 import subprocess
 import sys
 import zlib
+
+import acq_model
 
 GW = pathlib.Path(__file__).resolve().parent.parent
 ROOT = GW.parent
@@ -92,7 +94,7 @@ def write_png(path, rgb565, w=320, h=240):
                      chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
-def simulate(name):
+def simulate(name, captures, seed):
     """(passed, text to print)"""
     rtl, vendor = sources()
     models = [str(p) for p in (GW / "sim/models").glob("*.v")]
@@ -109,6 +111,11 @@ def simulate(name):
         (OUT / "palette.hex").write_text("".join(f"{c:04x}\n" for c in pal))
         (OUT / "pixels.hex").unlink(missing_ok=True)
         args = [f"+frame={OUT}/frame.hex", f"+palette={OUT}/palette.hex", f"+out={OUT}/pixels.hex"]
+    if name == "acq":
+        cases = acq_model.make(captures, seed)
+        (OUT / "acq.txt").write_text("".join(acq_model.text(c) + "\n" for c in cases))
+        (OUT / "acq.out").unlink(missing_ok=True)
+        args = [f"+cases={OUT}/acq.txt", f"+out={OUT}/acq.out"]
     try:
         r = run([tool("vvp"), "-n", str(vvp), *args])
     except subprocess.TimeoutExpired:
@@ -120,7 +127,23 @@ def simulate(name):
         write_png(OUT / "frame.png", got)
         ok = got == rgb
         text += f"picture: {'as drawn' if ok else 'DIFFERS from the one drawn'}, {OUT / 'frame.png'}\n"
+    if name == "acq" and ok:
+        ok, more = acq_report(cases, (OUT / "acq.out").read_text().splitlines())
+        text += more
     return ok, text
+
+
+def acq_report(cases, lines):
+    """Every capture against the model, and how many of each kind there were: a check that checks nothing fails."""
+    wrong = [(i, why) for i, (c, line) in enumerate(zip(cases, lines)) if (why := acq_model.check(c, line))]
+    status = [int(line.split()[1], 16) for line in lines]
+    kinds = {"triggered": sum(s & 16 > 0 for s in status), "forced or timed": sum(s & 24 == 8 for s in status),
+             "refused": sum(s & 32 > 0 for s in status), "stopped or waiting": sum(s & 40 == 0 for s in status)}
+    text = "captures: " + ", ".join(f"{n} {k}" for k, n in kinds.items()) + f"; {len(wrong)} wrong\n"
+    for i, why in wrong[:12]:
+        c = {k: v for k, v in cases[i].items() if k not in "ab"}
+        text += f"  {i}: {why}; {c}\n"
+    return len(lines) == len(cases) and not wrong and all(n > 5 for n in kinds.values()), text
 
 
 def main():
@@ -128,6 +151,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tests", nargs="*", help=f"any of {', '.join(tests)} (default: all)")
     ap.add_argument("--no-lint", action="store_true")
+    ap.add_argument("--captures", type=int, default=1000, help="random captures for acq (default 1000)")
+    ap.add_argument("--seed", type=int, default=1, help="what makes them random (default 1)")
     a = ap.parse_args()
     if set(a.tests) - set(tests):
         ap.error(f"unknown test; there are {', '.join(tests)}")
@@ -136,7 +161,7 @@ def main():
     failed = [] if a.no_lint or lint() else ["lint"]
     names = a.tests or tests
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        for name, (ok, text) in zip(names, pool.map(simulate, names)):
+        for name, (ok, text) in zip(names, pool.map(lambda n: simulate(n, a.captures, a.seed), names)):
             print(text, end="")
             if not ok:
                 failed.append(name)

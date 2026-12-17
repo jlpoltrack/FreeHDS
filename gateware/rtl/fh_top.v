@@ -8,6 +8,10 @@ module fh_top (
     input         bus_ne,
     input         bus_noe,
     input         bus_nwe,
+    input  [7:0]  adc_a,
+    input  [7:0]  adc_b,
+    output        adc_clk_a,
+    output        adc_clk_b,
     output        px_strobe,
     output [15:0] px_rgb
 );
@@ -32,12 +36,17 @@ module fh_top (
     wire        oe;
     assign bus_d = oe ? q : 16'hzzzz;
 
+    wire        adc_on, adc_late;
+    clock_out adc_ca (.clk(clk), .on(adc_on), .late(1'b0), .pin(adc_clk_a));
+    clock_out adc_cb (.clk(clk), .on(adc_on), .late(adc_late), .pin(adc_clk_b));
+
     wire        reboot, start, valid, ready, hole, first, last;
     wire [7:0]  reboot_addr;
     wire [15:0] rgb;
     fh_core #(.BUILD(`FH_BUILD_ID)) core (
         .clk(clk), .rst(rst), .pll_lock(lock_s[1]), .bus_a(bus_a), .bus_d(bus_d), .bus_ne(bus_ne),
         .bus_noe(bus_noe), .bus_nwe(bus_nwe), .bus_q(q), .bus_oe(oe), .reboot(reboot), .reboot_addr(reboot_addr),
+        .adc_a(adc_a), .adc_b(adc_b), .adc_clk_on(adc_on), .adc_clk_late(adc_late),
         .px_start(start), .px_valid(valid), .px_ready(ready), .px_rgb(rgb), .px_hole(hole), .px_first(first),
         .px_last(last));
 

@@ -21,6 +21,30 @@
 `define R_READY       8'h49
 `define R_PALETTE     8'hC0  // C0-CC: pixel values 3-15
 
+// The capture: settings are taken over at ACQ_CMD's start
+`define R_ACQ_CMD     8'h10
+`define R_ACQ_MODE    8'h11
+`define R_ACQ_DIV0    8'h12
+`define R_ACQ_DIV1    8'h13
+`define R_ACQ_PRE     8'h14
+`define R_ACQ_POST    8'h15
+`define R_ACQ_WAIT0   8'h16
+`define R_ACQ_WAIT1   8'h17
+`define R_ACQ_STATUS  8'h1A
+`define R_ACQ_FRAC    8'h1B
+`define R_ACQ_SUB0    8'h1C
+`define R_ACQ_SUB1    8'h1D
+`define R_TRG_MODE    8'h30
+`define R_TRG_LEVEL   8'h31
+`define R_TRG_HYST    8'h32
+`define R_RD_POS      8'h70
+`define R_RD_DATA     8'h71
+
+// The ADC
+`define R_ADC_CLOCK   8'h50
+`define R_ADC_DATA    8'h51
+`define R_ADC_LIVE    8'h52
+
 `define FH_REBOOT_KEY 16'hB007
 `define FH_UNLOCK_HIGH 8'h5A  // the unlock key's high byte; the low one is the map's version
 

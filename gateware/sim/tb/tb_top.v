@@ -12,7 +12,7 @@ module tb_top;
     wire        ne, noe, nwe, px_strobe;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
-                .px_strobe(px_strobe), .px_rgb(px_rgb));
+                .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .px_strobe(px_strobe), .px_rgb(px_rgb));
     defparam dut.panel.FRAME_CLKS = 500000;      // 4 ms: 76,800 pixels at 5 clocks each fit
     defparam dut.panel.PIXEL_CLKS = 5;
 
@@ -75,8 +75,8 @@ module tb_top;
         expect_reg(`R_SCRATCH, 16'h0000);
         mcu.write(`R_SCRATCH, 16'hA5C3);
         expect_reg(`R_SCRATCH, 16'hA5C3);
-        expect_reg(8'h30, 16'h0000);              // an index without a register
-        mcu.write(8'h30, 16'hFFFF);
+        expect_reg(8'hE0, 16'h0000);              // an index without a register
+        mcu.write(8'hE0, 16'hFFFF);
         expect_reg(`R_UNLOCK, 16'h0000);          // locked from reset, and only the key for this map opens it
         mcu.write(`R_UNLOCK, 16'h5A02);
         expect_reg(`R_STATUS, 16'h0001);

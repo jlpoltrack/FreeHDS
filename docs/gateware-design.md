@@ -1,7 +1,7 @@
 # Gateware design
 
-Status, 2026-12-17: the skeleton, the bus, the system registers and the MCU's side of the display are built and
-simulated, and TD places and routes them at 125 MHz ("Built so far" below); nothing has been loaded into a scope. The
+Status, 2026-12-17: the skeleton, the bus, the system registers, the MCU's side of the display and the capture
+(sampling, peak detect, edge trigger, 64K samples) are built and simulated, and TD places and routes them at 125 MHz ("Built so far" below); nothing has been loaded into a scope. The
 rest is first thoughts (2026-12-16) on an EG4X20 design for the core in [gateware-capabilities.md](gateware-capabilities.md)
 (64K samples on one channel, 32K on two). The plan and safety steps are in [gateware.md](gateware.md). Hardware waits on
 the pin map.
@@ -16,6 +16,10 @@ the pin map.
 | `frame_port.v`, `frame_store.v`, `palette.v` | The MCU's frame into 38 ERAM9K blocks and back out for screenshots, and its colours |
 | `frame_reader.v` | The frame as a stream of RGB565 pixels with valid and ready: the interface a panel driver takes |
 | `panel_placeholder.v` | Keeps that stream moving. **Not a panel driver**: the panel's interface is unknown |
+| `adc_port.v`, `vendor/clock_out.v` | The ADC's data pads, its two clocks (off until the MCU unlocks and turns them on), and a test pattern |
+| `trigger.v` | Edge trigger with hysteresis on every sample, two a clock, and the crossing's place between two samples |
+| `acquire.v` | One capture: decimation, peak detect, pre-trigger ring, auto and forced triggers |
+| `record_mem.v`, `record_block.v`, `readout.v` | The record in all 16 ERAM32K blocks, and the MCU's way through it at the bus's full pace |
 | `vendor/pll_125.v`, `vendor/fpga_reboot.v` | The PLL, and the multi-boot cell (`rebootn` high from configuration on) |
 
 Registers and the bus timing it needs: [gateware-registers.md](gateware-registers.md). Tests and builds:
@@ -23,8 +27,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-17 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 658 (3.4 %) | 606 (3.1 %) | 38 of 64 ERAM9K | 142 MHz; 0.96 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 1092 (5.6 %) | 765 (3.9 %) | 20 ERAM32K | no timing |
+| TD 2026.2 SP1, routed | 1807 (9.2 %) | 1948 (9.9 %) | 38 of 64 ERAM9K, 16 of 16 ERAM32K | 129 MHz; 0.26 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 3178 (16.2 %) | 1942 (9.9 %) | 36 ERAM32K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
@@ -37,6 +41,15 @@ What differs from the first thoughts, and why:
   two clocks, for a panel that needs its own.
 - **The PLL's feedback stays inside it.** Through a clock output, TD warned of an unpredictable delay, and the clock's
   phase against the oscillator doesn't matter here.
+- **One capture per start.** It does not arm itself again: the MCU has to read the record first anyway. Segments, averaging,
+  high resolution, roll and the other triggers are not built, nor are the corrections of the ADC halves' offset and gain.
+- **Settings the capture can't do are refused**, with a status bit, rather than giving a record that looks right.
+- **The sixteen memory blocks are written out one by one**, each with its own output register: left to TD as one memory, the
+  choice among them sat in the read's own clock and missed 125 MHz by 0.8 ns.
+- **Open until the board answers:** which clock edge the ADC's data is clear of. Stock takes it in DDR input cells; ours takes
+  it on the rising edge.
+- **An older draft** of the other triggers, segments, trace drawing, generator, counters and a panel driver is on branch
+  `gateware-draft`: neither checked nor simulated, with other register indexes. A source of ideas, not to be merged.
 - **No placeholder pin file.** Without `constraints/pins.adc`, TD places and times the design but writes no bitstream,
   which is safer than one marked not to be loaded.
 - **Constraints TD ignores fail the build.** A false path from NE and NOE once cancelled the 15 ns limit to the data pads
@@ -175,7 +188,8 @@ by comparing the phase, not from a table; modulation, sweep and burst as inputs 
 
 1. Bus and system registers alone (ID, scratch, version): proves the pin map for the MCU bus and the load path.
 2. LCD: the MCU's frame on the panel, palette, backlight. FreeHDS's UI works on our gateware.
-3. ADC capture into the record, readout by DMA, edge trigger: a trace.
+3. ADC capture into the record, readout by DMA, edge trigger: a trace. The FPGA's side is built and simulated (2026-12-17);
+   the firmware's is not.
 4. Front end and generator to parity, then the rest of the core.
 
 ## Open questions

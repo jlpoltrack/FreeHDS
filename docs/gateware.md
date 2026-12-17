@@ -80,12 +80,12 @@ The probe is needed once, for steps 1 and 2. Everything after that is over USB.
 |---|---|---|
 | 1 | Scope on, probe wired ([hardware/README.md](hardware/README.md)): `python3 tools/re/backup.py` | `PASS` after about 15 minutes. Copy the folder to a second place |
 | 2 | `python3 tools/re/mcuflash.py write-app build/install.bin` (or the browser flasher), then the probe off | FreeHDS runs |
-| 3 | `python3 tools/re/fpgaio.py out/backup/<id>/fpgaflash.bin` | the same balls and directions as V6.1.0's. **If not, stop**: the mapping gateware is built for those |
+| 3 | `python3 tools/re/fpgaio.py out/backup/<id>/fpgaflash.bin` | the same balls and directions as V6.1.0's (`pins-V6.1.0.csv`, [development.md](development.md#gateware)). **If not, stop**: the mapping gateware is built for those |
 | 4 | `python tools/gateware.py status` | flash `C84015`, gateware `stock`, primary is the backup's image |
 | 5 | `python tools/gateware.py keep` | the golden copy is made |
 | 6 | `python tools/gateware.py prove`, then off and on | the scope works as before |
 | 7 | `python tools/gateware.py test-golden`, then off and on, then `status` | `stock`: the fallback works. Then `restore` |
-| 8 | `python3 gateware/pinmap/run.py --bitstream`, then `python tools/gateware.py write out/pinmap/pinmap.bin`, then off and on | dark screen, `status` says `none` |
+| 8 | `python tools/gateware.py write out/pinmap/pinmap.bin` (made by `gateware/pinmap/run.py --bitstream`), then off and on | dark screen, `status` says `none` |
 | 9 | `python tools/gateware.py map` | the 27 bus lines with their balls |
 | 10 | `python tools/gateware.py restore`, then `reload` | stock's gateware again, without the power key |
 

@@ -16,6 +16,10 @@ module fh_core #(
     output            bus_oe,
     output            reboot,
     output     [7:0]  reboot_addr,
+    input      [7:0]  adc_a,
+    input      [7:0]  adc_b,
+    output            adc_clk_on,
+    output            adc_clk_late,
     // pixel stream to the panel driver
     input             px_start,
     output            px_valid,
@@ -27,7 +31,7 @@ module fh_core #(
 );
     wire        wr, rd_end, unlocked;
     wire [7:0]  wa, ra;
-    wire [15:0] wd, rd_sys, rd_pal;
+    wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec;
     reg  [15:0] rd;
 
     // Three clocks from address to answer: two for a block's RAM and its output register, one to merge the blocks
@@ -55,9 +59,21 @@ module fh_core #(
         .last(px_last));
 
     always @(posedge clk)
-        rd <= rd_sys | rd_pal | (ra == `R_LCD_DATA ? f_back : ra == `R_LCD_WRITE ? {f_gate, f_wa} : 16'd0);
+        rd <= rd_sys | rd_pal | rd_adc | rd_acq | rd_rec | (ra == `R_LCD_DATA ? f_back : ra == `R_LCD_WRITE ? {f_gate, f_wa} : 16'd0);
 
     // What drives a relay, a DAC, the generator or any other part takes its writes from here, not from wr
     wire wr_hw = wr && unlocked;
-    wire unused = &{1'b0, wr_hw};
+
+    wire signed [7:0] s_a, s_b;
+    adc_port adc (.clk(clk), .rst(rst), .wr(wr), .wr_hw(wr_hw), .wa(wa), .wd(wd[1:0]), .ra(ra), .rd(rd_adc), .pin_a(adc_a),
+                  .pin_b(adc_b), .clk_on(adc_clk_on), .clk_late(adc_clk_late), .s_a(s_a), .s_b(s_b));
+
+    wire        m_we;
+    wire [14:0] m_wa, m_ra, m_first;
+    wire [15:0] m_wd, m_rd;
+    acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_acq), .s_a(s_a), .s_b(s_b), .we(m_we),
+                 .waddr(m_wa), .wdata(m_wd), .first(m_first));
+    record_mem record (.clk(clk), .we(m_we), .waddr(m_wa), .wdata(m_wd), .raddr(m_ra), .rdata(m_rd));
+    readout out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd[14:0]), .ra(ra), .rd_end(rd_end), .rd(rd_rec),
+                 .first(m_first), .raddr(m_ra), .rdata(m_rd));
 endmodule

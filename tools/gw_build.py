@@ -28,10 +28,11 @@ OUT = ROOT / "build" / "gateware"
 LUTS, REGS, M9K, M32K = 19600, 19600, 64, 16
 FIT = 0.75          # stay below this share so place and route still meets 125 MHz (docs/gateware-capabilities.md)
 TD_TIMEOUT = 1800
-# The frame store powers up with whatever it holds, so nothing is lost with TD's block RAM initialisation off
-TD_EXPECTED = re.compile(r'SYN-6562 WARNING: The init value of "core/store/')
+# The frame store and the record power up with whatever they hold, so nothing is lost with TD's block RAM initialisation off
+TD_EXPECTED = re.compile(r'SYN-6562 WARNING: The init value of "core/(store|record)/')
 TD_VERSION = "Release_2026.2_SP1"
-PAD_INPUTS, PAD_OUTPUTS = 27, 16    # bus lines whose first or last register must sit in the pad (bus_slave.v)
+# Lines whose first or last register must sit in the pad: bus and ADC in; bus, the ADC's clocks and the pixels out
+PAD_INPUTS, PAD_OUTPUTS = 27 + 16, 16 + 2 + 17
 MUST_STAY = ("EG_PHY_PLL", "EG_LOGIC_MBOOT")
 
 
@@ -192,7 +193,7 @@ def td_checks(log, used):
         if int(n):
             bad.append(f"{n} {what}s in timing.sdc")
     if used("ireg") < PAD_INPUTS or used("oreg") < PAD_OUTPUTS:
-        bad.append(f"bus registers left the pads: {used('ireg')} in, {used('oreg')} out")
+        bad.append(f"registers left the pads: {used('ireg')} in, {used('oreg')} out")
     if not re.search(r"^FREEHDS: rebootn reaches: .*config_inst", log, re.M):
         bad.append("the reload cell is gone after routing")
     return bad

@@ -1,7 +1,7 @@
 # Gateware registers and bus timing
 
-The register map of FreeHDS's own gateware (`gateware/`), as built so far: the bus, the system registers and the MCU's
-side of the display. Simulated and placed and routed, never loaded into a scope. Stock's map is
+The register map of FreeHDS's own gateware (`gateware/`), as built so far: the bus, the system registers, the MCU's
+side of the display, the ADC's port and the capture. Simulated and placed and routed, never loaded into a scope. Stock's map is
 [re/fpga-registers.md](re/fpga-registers.md); the plan is in [gateware.md](gateware.md), the structure in
 [gateware-design.md](gateware-design.md). The indexes are in `gateware/rtl/fh_regs.vh`: change both together.
 
@@ -22,11 +22,46 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `0A` | REBOOT_ADDR | read, write | `000D` | Bits 23:16 of the flash address to reload from; `0D` is the golden image's place in the dual-boot plan |
 | `0B` | REBOOT_KEY | write | | `B007` reloads the FPGA from that address (`rebootn` low for 8 us, the address set 16 clocks before); any other value does nothing. Reads 0 |
 | `0C` | UNLOCK | read, write | 0 | Writing `5A01` unlocks what drives hardware, any other value locks it; the low byte is VERSION's. Reads 1 when unlocked |
+| `10` | ACQ_CMD | write | | Bit 0 starts a capture with the settings as they stand, also while one runs; bit 1 stops one; bit 2 triggers now, or as soon as the pre-trigger words are in |
+| `11` | ACQ_MODE | read, write | 0 | Bits 1:0: 0 two channels, 1 one channel, 2 one channel interleaved (250 MS/s at DIV 1). Bit 2: peak detect. Bit 3: the channel for 1 (0 is A). Bit 4: auto, so WAIT counts |
+| `12`, `13` | ACQ_DIV | read, write | 1 | One sample every so many clocks of 8 ns, 24 bits |
+| `14`, `15` | ACQ_PRE, ACQ_POST | read, write | 0, `8000` | Words before the trigger's, and from it on (1 or more). Together at most 32,768 |
+| `16`, `17` | ACQ_WAIT | read, write | 20 ms | In auto: clocks from armed to a trigger of its own, 32 bits |
+| `1A` | ACQ_STATUS | read | | Bits 2:0: 0 idle, 1 starting, 2 filling, 3 armed, 4 after the trigger, 5 done. Bit 3: the record is ready. Bit 4: by a real trigger. Bit 5: the settings were refused, nothing started |
+| `1B` | ACQ_FRAC | read | 0 | Where the signal passed the level: bits 7:0 how far before the trigger's sample, in 1/256 of the time between two samples (8 ns, interleaved 4). Bit 8: interleaved, that sample is lane B's, 4 ns after A's |
+| `1C`, `1D` | ACQ_SUB | read | 0 | Clocks from the start of the trigger word's window to the trigger's sample |
+| `30` | TRG_MODE | read, write | 0 | Bits 1:0: 0 rising, 1 falling, 2 or 3 either. Bit 2: the channel (interleaved: both lanes) |
+| `31` | TRG_LEVEL | read, write | 0 | ADC counts, signed |
+| `32` | TRG_HYST | read, write | 12 | Counts the signal must have been on the other side of the level since the start; 0 counts as 1. Past the ADC's range it never triggers |
+| `50` | ADC_CLOCK | read, write (locked) | 0 | Bit 0: the ADC's clocks on. Bit 1: half B's half a period late, for interleaving |
+| `51` | ADC_DATA | read, write | 0 | Bit 0: the ADC gives offset binary, not two's complement. Bit 1: the test pattern instead of the ADC: a 16-bit clock count, A its low byte, B its high one |
+| `52` | ADC_LIVE | read | | The sample of the moment: B in bits 15:8, A in 7:0 |
+| `70` | RD_POS | read, write | 0 | Place in the record, 0 the oldest word |
+| `71` | RD_DATA | read | | The word there; each read moves on by one |
 | `49` | READY | read | | 1 once writes are taken, 0.5 ms after the PLL locks; 0 before, as writes made then are lost |
 | `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed |
 
 Every other index reads 0 and ignores writes. Kept free at stock's places for the display's later parts: `03` (layers),
 `AB` (buzzer), `AD` (backlight), `FC` (panel setup).
+
+**A record word** holds two 8-bit signed samples, and covers a window of time:
+
+| Mode | Word: bits 15:8, 7:0 | Window |
+|---|---|---|
+| Two channels | B, A | DIV clocks, sampled in the first |
+| One channel | the later sample, the earlier | 2 x DIV, sampled in the first clock of each half |
+| Interleaved, DIV 1 | B, A (4 ns after A) | 1 clock |
+| Interleaved, DIV 2 or more | as one channel, from half A | 2 x DIV |
+| Peak, two channels | two words: B min, A min; then B max, A max | 2 x DIV for the pair; PRE and POST must be even |
+| Peak, one channel or interleaved | max, min | 2 x DIV; interleaved, over both halves |
+
+The trigger always compares every sample, whatever DIV is. Its word is number PRE of the record, and the moment is
+`SUB` clocks (and 4 ns in lane B) into that word's window, less `FRAC`. **Refused settings:** POST or DIV 0, more than
+32,768 words, mode 3, odd counts with peak detect on two channels. A stop before the end leaves no record.
+
+**A capture:** write the settings, 1 to ACQ_CMD, poll ACQ_STATUS for bit 3, read SUB and FRAC, 0 to RD_POS, then read
+RD_DATA as often as there are words: 32,768 take about 5 ms. **Without an ADC** (its balls are not confirmed): set ADC_DATA to
+2, and each word is the one before plus DIV, which tests memory, trigger and readout over the bus alone.
 
 **A frame word** holds four pixels of 4 bits, in stock's order: bits 7:4 the leftmost, then 3:0, 15:12, 11:8. The
 frame is 320 x 240 from the top row.

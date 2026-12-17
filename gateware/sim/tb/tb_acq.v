@@ -1,0 +1,120 @@
+// The capture with a small record (256 words), from its registers to the read-out words. run.py makes random settings and
+// signals and checks every record against a model of its own (sim/acq_model.py); this only plays and writes down.
+`timescale 1ns/1ps
+`include "fh_regs.vh"
+module tb_acq;
+    localparam AW = 8;
+    reg clk, rst;
+    initial clk = 0;
+    always #4 clk = !clk;
+    reg               wr, rd_end;
+    reg        [7:0]  wa, ra;
+    reg        [15:0] wd;
+    reg        [15:0] s;
+    wire              we;
+    wire       [AW-1:0] waddr, first, raddr;
+    wire       [15:0] wdata, rdata, rd_acq, rd_rec;
+    acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_acq), .s_a(s[7:0]),
+                            .s_b(s[15:8]), .we(we), .waddr(waddr), .wdata(wdata), .first(first));
+    record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
+    readout #(.AW(AW)) out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd[AW-1:0]), .ra(ra), .rd_end(rd_end), .rd(rd_rec),
+                            .first(first), .raddr(raddr), .rdata(rdata));
+
+    reg [15:0] raw [0:65535];
+    integer    n, len, fi, fo, got, i, cases, act, act_at, words, settings [0:11];
+    reg        playing;
+    reg [1023:0] name;
+    always @(posedge clk) begin
+        #1 s = playing ? raw[n < len ? n : len - 1] : 16'h0000;
+        if (playing) n = n + 1;
+    end
+    task write(input [7:0] a, input [15:0] d);
+        begin
+            @(posedge clk) #1;
+            wr = 1;
+            wa = a;
+            wd = d;
+            @(posedge clk) #1 wr = 0;
+        end
+    endtask
+    task read(input [7:0] a);
+        begin
+            @(posedge clk) #1 ra = a;
+            repeat (2) @(posedge clk);
+            #1 $fwrite(fo, " %h", rd_acq | rd_rec);
+        end
+    endtask
+
+    initial begin
+        {wr, rd_end, playing, rst} = 4'b0001;
+        {wa, ra, wd} = 0;
+        n = 0;
+        len = 1;
+        cases = 0;
+        if (!$value$plusargs("cases=%s", name)) $finish;
+        fi = $fopen(name, "r");
+        if (!$value$plusargs("out=%s", name)) $finish;
+        fo = $fopen(name, "w");
+        repeat (5) @(posedge clk);
+        #1 rst = 0;
+        // mode div pre post wait trigger level hysteresis, what to do (1 force, 2 stop, 3 stop once done) and when, the signal's length
+        while ($fscanf(fi, "%d", settings[0]) == 1) begin
+            for (i = 1; i < 11; i = i + 1) got = $fscanf(fi, "%d", settings[i]);
+            len = settings[10];
+            for (i = 0; i < len; i = i + 1) got = $fscanf(fi, "%h", raw[i]);
+            act = settings[8];
+            act_at = settings[9];
+            words = settings[2] + settings[3];
+            write(`R_ACQ_MODE, settings[0]);
+            write(`R_ACQ_DIV0, settings[1] & 65535);
+            write(`R_ACQ_DIV1, settings[1] >> 16);
+            write(`R_ACQ_PRE, settings[2]);
+            write(`R_ACQ_POST, settings[3]);
+            write(`R_ACQ_WAIT0, settings[4] & 65535);
+            write(`R_ACQ_WAIT1, settings[4] >> 16);
+            write(`R_TRG_MODE, settings[5]);
+            write(`R_TRG_LEVEL, settings[6]);
+            write(`R_TRG_HYST, settings[7]);
+            ra = `R_ACQ_STATUS;
+            n = 0;
+            playing = 1;
+            write(`R_ACQ_CMD, 16'd1);
+            // What is written now is for the next capture, not this one
+            write(`R_ACQ_DIV0, 16'd3);
+            write(`R_TRG_LEVEL, 16'd5);
+            write(`R_ACQ_MODE, 16'd1);
+            repeat (4) @(posedge clk);
+            while (n < len && !rd_acq[3] && !rd_acq[5] && !(act == 2 && n > act_at + 8)) begin
+                if ((act == 1 || act == 2) && n == act_at) write(`R_ACQ_CMD, act == 1 ? 16'd4 : 16'd2);
+                else @(posedge clk);
+                #2;
+            end
+            if (act == 3) write(`R_ACQ_CMD, 16'd2);     // a finished record stays
+            $fwrite(fo, "%0d", cases);
+            read(`R_ACQ_STATUS);
+            read(`R_ACQ_FRAC);
+            read(`R_ACQ_SUB1);
+            read(`R_ACQ_SUB0);
+            if (rd_acq === 16'hxxxx) $display("FAIL acq: unknown register");
+            ra = `R_ACQ_STATUS;
+            repeat (3) @(posedge clk);
+            #1 if (rd_acq[3]) begin
+                write(`R_RD_POS, 16'd0);
+                repeat (9) @(posedge clk);
+                for (i = 0; i < words; i = i + 1) begin
+                    read(`R_RD_DATA);
+                    @(posedge clk) #1 rd_end = 1;
+                    @(posedge clk) #1 rd_end = 0;
+                    repeat (2) @(posedge clk);
+                end
+                read(`R_RD_POS);
+            end
+            $fwrite(fo, "\n");
+            playing = 0;
+            cases = cases + 1;
+        end
+        $fclose(fo);
+        $display("PASS acq (%0d captures played)", cases);
+        $finish;
+    end
+endmodule
