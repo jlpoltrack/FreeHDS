@@ -21,7 +21,7 @@ module tb_acq;
                             .first(first), .raddr(raddr), .rdata(rdata));
 
     reg [15:0] raw [0:65535];
-    integer    n, len, fi, fo, got, i, cases, act, act_at, words, settings [0:11];
+    integer    n, len, fi, fo, got, i, cases, act, act_at, words, settings [0:16];
     reg        playing;
     reg [1023:0] name;
     always @(posedge clk) begin
@@ -57,9 +57,10 @@ module tb_acq;
         fo = $fopen(name, "w");
         repeat (5) @(posedge clk);
         #1 rst = 0;
-        // mode div pre post wait trigger level hysteresis, what to do (1 force, 2 stop, 3 stop once done) and when, the signal's length
+        // mode div pre post wait trigger level hysteresis, what to do (1 force, 2 stop, 3 stop once done) and when, the
+        // signal's length, level 2, condition, T1, T2, holdoff, count
         while ($fscanf(fi, "%d", settings[0]) == 1) begin
-            for (i = 1; i < 11; i = i + 1) got = $fscanf(fi, "%d", settings[i]);
+            for (i = 1; i < 17; i = i + 1) got = $fscanf(fi, "%d", settings[i]);
             len = settings[10];
             for (i = 0; i < len; i = i + 1) got = $fscanf(fi, "%h", raw[i]);
             act = settings[8];
@@ -75,6 +76,15 @@ module tb_acq;
             write(`R_TRG_MODE, settings[5]);
             write(`R_TRG_LEVEL, settings[6]);
             write(`R_TRG_HYST, settings[7]);
+            write(`R_TRG_LEVEL2, settings[11]);
+            write(`R_TRG_COND, settings[12]);
+            write(`R_TRG_T1_0, settings[13] & 65535);
+            write(`R_TRG_T1_1, settings[13] >> 16);
+            write(`R_TRG_T2_0, settings[14] & 65535);
+            write(`R_TRG_T2_1, settings[14] >> 16);
+            write(`R_TRG_HOLD0, settings[15] & 65535);
+            write(`R_TRG_HOLD1, settings[15] >> 16);
+            write(`R_TRG_COUNT, settings[16]);
             ra = `R_ACQ_STATUS;
             n = 0;
             playing = 1;
@@ -82,6 +92,7 @@ module tb_acq;
             // What is written now is for the next capture, not this one
             write(`R_ACQ_DIV0, 16'd3);
             write(`R_TRG_LEVEL, 16'd5);
+            write(`R_TRG_COUNT, 16'd9);
             write(`R_ACQ_MODE, 16'd1);
             repeat (4) @(posedge clk);
             while (n < len && !rd_acq[3] && !rd_acq[5] && !(act == 2 && n > act_at + 8)) begin

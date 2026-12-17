@@ -26,8 +26,11 @@ module acquire #(parameter AW = 15) (
     reg [23:0] div_w, div;
     reg [15:0] pre_w, post_w;
     reg [31:0] wait_w;
-    reg [2:0]  trg_w, trg;
-    reg [7:0]  level_w, level, hyst_w, hyst;
+    reg [12:0] trg_w, trg;                  // bits 1:0 edge, 2 channel, 6:4 kind, 12:8 AC
+    reg [7:0]  level_w, level, hyst_w, hyst, level2_w, level2;
+    reg [1:0]  cond_w, cond;
+    reg [31:0] t1_w, t1, t2_w, t2, hold_w, hold;
+    reg [15:0] count_w, count;
     reg        one, ilv, peak, src, auto_on;
 
     reg [2:0]  state, prep;
@@ -39,22 +42,29 @@ module acquire #(parameter AW = 15) (
     wire       run = state == FILL || state == ARMED || state == POST;
 
     wire       fire, fire_b, busy;
+    wire       unused_trg = &{1'b0, trg[7], trg[3]};    // free bits of TRG_MODE
     wire [7:0] back;
     reg        auto_hit;
     wire accept = state == ARMED && !stop && (fire || force_now || auto_hit);
-    trigger trg_i (.clk(clk), .clear(state == PREP), .edge_sel(trg[1:0]), .src(trg[2]), .ilv(ilv), .level(level),
-                   .hyst(hyst), .s_a(s_a), .s_b(s_b), .fire(fire), .fire_b(fire_b), .accept(accept), .back(back),
-                   .busy(busy));
+    // The trigger forgets until a clock before the first window: its pipeline is longer than the samples'
+    trigger trg_i (.clk(clk), .clear(state == PREP && prep != 3'd0), .edge_sel(trg[1:0]), .src(trg[2]), .ilv(ilv), .kind(trg[6:4]),
+                   .cond(cond), .ac(trg[12:8]), .level(level), .level2(level2), .hyst(hyst), .t1(t1), .t2(t2),
+                   .hold(hold), .count(count), .s_a(s_a), .s_b(s_b), .fire(fire), .fire_b(fire_b), .accept(accept),
+                   .back(back), .busy(busy));
 
-    // The trigger's 3 clocks; lo and hi are the smaller and larger of both lanes when they are one signal
-    reg signed [7:0] a1, b1, a2, b2, a, b, lo, hi;
+    // The trigger's 5 clocks; lo and hi are the smaller and larger of both lanes when they are one signal
+    reg signed [7:0] a1, b1, a3, b3, a4, b4, a2, b2, a, b, lo, hi;
     wire signed [7:0] x2 = src ? b2 : a2;
     wire b_less = b2 < a2;
     always @(posedge clk) begin
         a1 <= s_a;
         b1 <= s_b;
-        a2 <= a1;
-        b2 <= b1;
+        a3 <= a1;
+        b3 <= b1;
+        a4 <= a3;
+        b4 <= b3;
+        a2 <= a4;
+        b2 <= b4;
         a  <= one ? x2 : a2;
         b  <= b2;
         lo <= (ilv && b_less) ? b2 : one ? x2 : a2;
@@ -79,6 +89,7 @@ module acquire #(parameter AW = 15) (
         post_w = SIZE[15:0];
         wait_w = 32'd2500000;
         hyst_w = 8'd12;
+        count_w = 16'd1;
         prep   = 3'd7;
         fresh  = 1'b1;
     end
@@ -108,7 +119,16 @@ module acquire #(parameter AW = 15) (
             `R_ACQ_POST:  post_w <= wd;
             `R_ACQ_WAIT0: wait_w[15:0] <= wd;
             `R_ACQ_WAIT1: wait_w[31:16] <= wd;
-            `R_TRG_MODE:  trg_w <= wd[2:0];
+            `R_TRG_MODE:  trg_w <= wd[12:0];
+            `R_TRG_LEVEL2: level2_w <= wd[7:0];
+            `R_TRG_COND:  cond_w <= wd[1:0];
+            `R_TRG_T1_0:  t1_w[15:0] <= wd;
+            `R_TRG_T1_1:  t1_w[31:16] <= wd;
+            `R_TRG_T2_0:  t2_w[15:0] <= wd;
+            `R_TRG_T2_1:  t2_w[31:16] <= wd;
+            `R_TRG_HOLD0: hold_w[15:0] <= wd;
+            `R_TRG_HOLD1: hold_w[31:16] <= wd;
+            `R_TRG_COUNT: count_w <= wd;
             `R_TRG_LEVEL: level_w <= wd[7:0];
             `R_TRG_HYST:  hyst_w <= wd[7:0];
             default: ;
@@ -196,6 +216,12 @@ module acquire #(parameter AW = 15) (
             trg    <= trg_w;
             level  <= level_w;
             hyst   <= hyst_w;
+            level2 <= level2_w;
+            cond   <= cond_w;
+            t1     <= t1_w;
+            t2     <= t2_w;
+            hold   <= hold_w;
+            count  <= count_w;
             win    <= {AW{1'b0}};
             prep   <= 3'd7;
             real_trg  <= 1'b0;
@@ -216,7 +242,16 @@ module acquire #(parameter AW = 15) (
             `R_ACQ_FRAC:   rd <= {7'd0, lane_b, back};
             `R_ACQ_SUB0:   rd <= trg_sub[15:0];
             `R_ACQ_SUB1:   rd <= {7'd0, trg_sub[24:16]};
-            `R_TRG_MODE:   rd <= {13'd0, trg_w};
+            `R_TRG_MODE:   rd <= {3'd0, trg_w};
+            `R_TRG_LEVEL2: rd <= {{8{level2_w[7]}}, level2_w};
+            `R_TRG_COND:   rd <= {14'd0, cond_w};
+            `R_TRG_T1_0:   rd <= t1_w[15:0];
+            `R_TRG_T1_1:   rd <= t1_w[31:16];
+            `R_TRG_T2_0:   rd <= t2_w[15:0];
+            `R_TRG_T2_1:   rd <= t2_w[31:16];
+            `R_TRG_HOLD0:  rd <= hold_w[15:0];
+            `R_TRG_HOLD1:  rd <= hold_w[31:16];
+            `R_TRG_COUNT:  rd <= count_w;
             `R_TRG_LEVEL:  rd <= {{8{level_w[7]}}, level_w};
             `R_TRG_HYST:   rd <= {8'd0, hyst_w};
             default:       rd <= 16'd0;
@@ -229,7 +264,13 @@ module acquire #(parameter AW = 15) (
             pre_w  <= 16'd0;
             post_w <= SIZE[15:0];
             wait_w <= 32'd2500000;          // 20 ms
-            trg_w  <= 3'd0;
+            trg_w  <= 13'd0;
+            level2_w <= 8'd0;
+            cond_w <= 2'd0;
+            t1_w   <= 32'd0;
+            t2_w   <= 32'd0;
+            hold_w <= 32'd0;
+            count_w <= 16'd1;
             level_w <= 8'd0;
             hyst_w  <= 8'd12;               // stock's
             refused   <= 1'b0;

@@ -46,6 +46,9 @@ def run(cmd, **kw):
     return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT, **kw)
 
 
+SLOW = {"panel": 250, "frame": 75, "acq": 50, "top": 47, "bus": 40, "capture": 32, "front": 28}  # seconds, 2026-12-17
+
+
 def lint():
     """Verilator on the design with the primitives' models; every warning is an error."""
     rtl, vendor = sources()
@@ -181,10 +184,14 @@ def main():
         ap.error(f"unknown test; there are {', '.join(tests)}")
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{BUILD_ID:08X}\n")
-    failed = [] if a.no_lint or lint() else ["lint"]
     names = a.tests or tests
-    with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        for name, (ok, text) in zip(names, pool.map(lambda n: simulate(n, a.captures, a.seed), names)):
+    # Longest first, on every core: the panel test alone takes about four minutes
+    with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
+        linted = None if a.no_lint else pool.submit(lint)
+        jobs = {n: pool.submit(simulate, n, a.captures, a.seed) for n in sorted(names, key=lambda n: -SLOW.get(n, 0))}
+        failed = [] if linted is None or linted.result() else ["lint"]
+        for name in names:
+            ok, text = jobs[name].result()
             print(text, end="")
             if not ok:
                 failed.append(name)

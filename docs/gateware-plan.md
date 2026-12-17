@@ -68,7 +68,8 @@ a commit. 0 comes first. A and B come next; C before D; E at any time after 0; F
 **Done so far** (2026-12-17): package 0: stock's numbers are in [gateware-tracing.md](gateware-tracing.md#stocks-numbers), with what stage 1
 has to measure, and the design meets 125 MHz with the traced balls. Package A: panel, backlight, buzzer and probe output, checked by
 a panel model with stock's counts that gets the loader's own register writes. Of B: the front end's lines, the samples'
-scaling, the ADC's clock phase in 125 ps steps and the sampling edge of each half, simulated; their safe levels, 0, are stock's. The firmware's side comes with F.
+scaling, the ADC's clock phase in 125 ps steps and the sampling edge of each half, simulated; their safe levels, 0, are stock's.
+Of C: every trigger kind, holdoff and AC trigger coupling, checked against the Python model clock by clock. The firmware's side comes with F.
 
 Branch `gateware-draft` has an untested first version of most of A to E with other indexes: read it for ideas, then write each
 block new against its testbench.

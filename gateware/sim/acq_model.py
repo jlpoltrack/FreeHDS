@@ -6,8 +6,11 @@ import random
 SIZE = 256              # words, as tb_acq's record
 TWO, ONE, ILV = 0, 1, 2
 RISE, FALL = 0, 1
-FIRST = 8               # the signal's sample that opens the first window (fitted: no other number passes)
-FORCE = -2              # clocks from a force command to the trigger it makes (fitted)
+EDGE, PULSE, RUNT, WINDOW, SLOPE, TIMEOUT, NTH = range(7)
+FAR = 2 ** 32 - 1
+FIRST = 6               # the signal's sample that opens the first window (fitted: no other number passes)
+FORCE = -4              # clocks from a force command to the trigger it makes (fitted)
+AC_SEED = 3             # the AC coupling's mean starts at the sample this far after FIRST (fitted)
 
 
 def signal(rnd, n):
@@ -61,36 +64,138 @@ def make(count, seed):
         else:
             a, b = signal(rnd, n), signal(rnd, n)
         level = rnd.choice((0, rnd.randint(-128, 127), rnd.choice(a)))
+        level2 = rnd.choice((level, rnd.randint(-128, 127), rnd.choice(a), rnd.choice(b)))
+        kind = rnd.choice((EDGE, EDGE) + tuple(range(1, 7)))
+
+        def span():
+            return rnd.choice((0, 1, 2, 3, 5, 9, 20, 60, 200, rnd.randint(0, 3000)))
         cases.append(dict(fmt=fmt, peak=peak, src=rnd.randrange(2), auto=auto, div=div, pre=pre, post=post, wait=wait,
                           edge=rnd.randrange(4), tsrc=rnd.randrange(2), level=level,
-                          hyst=rnd.choice((0, 1, 5, 12, 60, 255)), act=act, at=at, a=a, b=b))
+                          hyst=rnd.choice((0, 1, 5, 12, 60, 255)), act=act, at=at, a=a, b=b, kind=kind,
+                          ac=rnd.choice((0, 0, 0, 1, 3, 6, 10, 18, 30)), level2=level2, cond=rnd.randrange(4),
+                          t1=span(), t2=span(), hold=rnd.choice((0, 0, 0, span())), count=rnd.choice((0, 1, 2, 3, 7))))
     return cases
 
 
 def text(c):
     mode = c["fmt"] | c["peak"] << 2 | c["src"] << 3 | c["auto"] << 4
-    head = (mode, c["div"], c["pre"], c["post"], c["wait"], c["edge"] | c["tsrc"] << 2, c["level"], c["hyst"], c["act"],
-            c["at"], len(c["a"]))
+    trg = c["edge"] | c["tsrc"] << 2 | c["kind"] << 4 | c["ac"] << 8
+    head = (mode, c["div"], c["pre"], c["post"], c["wait"], trg, c["level"], c["hyst"], c["act"], c["at"], len(c["a"]),
+            c["level2"], c["cond"], c["t1"], c["t2"], c["hold"], c["count"])
     return " ".join(map(str, head)) + "\n" + " ".join(f"{(b & 255) << 8 | a & 255:04x}" for a, b in zip(c["a"], c["b"]))
 
 
-def crossings(c):
-    """(clock, lane, how far back in 1/256 sample) of every crossing that counts, from the first window on."""
+def coupled(c):
+    """The samples as the trigger sees them, [(clock, lane, value)]: with AC coupling, less a running mean."""
     if c["fmt"] == ILV:
-        seq = [(i, lane, v) for i in range(FIRST, len(c["a"])) for lane, v in ((0, c["a"][i]), (1, c["b"][i]))]
+        lanes, one = (c["a"], c["b"]), False
     else:
-        lane = c["b"] if c["tsrc"] else c["a"]
-        seq = [(i, 0, lane[i]) for i in range(FIRST, len(lane))]
-    level, hyst = c["level"], max(c["hyst"], 1)
-    up = down = False
+        lanes, one = ((c["b"] if c["tsrc"] else c["a"]),), True
+    k = min(c["ac"], 24)
+    acc = d = 0
+    out = []
+    for i in range(len(lanes[0])):
+        xs = [lane[i] for lane in lanes]
+        inp = xs[0] if one else (xs[0] + xs[1]) >> 1
+        mean = acc >> 24
+        ys = xs if k == 0 else [max(-128, min(127, x - mean)) for x in xs]
+        out += [(i, lane, y) for lane, y in enumerate(ys)]
+        if i < FIRST + AC_SEED:
+            acc, d = inp << 24, 0
+        else:
+            acc, d = acc + (d >> k), (inp << 24) - acc
+    return out
+
+
+def crossings(c):
+    """{clock: (lane, how far back in 1/256 sample)} of every trigger that counts, from the first window on."""
+    level, level2, hyst = c["level"], c["level2"], max(c["hyst"], 1)
+    kind, sel, ilv = c["kind"], c["edge"], c["fmt"] == ILV
+    rise_ok, fall_ok = sel != 1, sel != 0
+    upper2 = level2 > level
+    arm = {1: [False, False], 2: [False, False]}        # [up, down] of each level
+    st = dict(v=False, up=False, p=False, n=False, sn=False, c=0, mark=None, hmark=None)
     seen, prev = {}, None
-    for i, lane, v in seq:
+
+    def width_ok(w):
+        g1, g2 = w >= c["t1"], w >= c["t2"]
+        return (not g1, g1, g1 and not g2, not g1 or g2)[c["cond"]]
+    for i, lane, v in coupled(c):
+        t = 2 * i + lane if ilv else i
         if i > FIRST:                       # the first window's first clock does not count yet
-            hit = (c["edge"] != FALL and up and v >= level) or (c["edge"] != RISE and down and v <= level)
-            if hit and i not in seen:
-                seen[i] = (lane, 256 * abs(v - level) // abs(v - prev))
-            up = v <= level - hyst or (up and v < level)
-            down = v >= level + hyst or (down and v > level)
+            ev = {}
+            for lv, at in ((1, level), (2, level2)):
+                up, down = arm[lv]
+                ev[lv] = (up and v >= at, down and v <= at)
+                arm[lv] = [v <= at - hyst or (up and v < at), v >= at + hyst or (down and v > at)]
+            (r1, f1), (r2, f2) = ev[1], ev[2]
+            rH, fH, rL, fL = (r2, f2, r1, f1) if upper2 else (r1, f1, r2, f2)
+            top, low = (level2, level) if upper2 else (level, level2)
+            since = FAR if st["mark"] is None else t - st["mark"]
+            fires = []                      # (where it crossed, None for no crossing)
+            if kind == EDGE:
+                if (rise_ok and r1) or (fall_ok and f1):
+                    fires.append(level)
+            elif kind == PULSE:
+                if st["v"] and ((f1 and st["up"] and rise_ok) or (r1 and not st["up"] and fall_ok)) and width_ok(since):
+                    fires.append(level)
+                if r1 or f1:
+                    st.update(v=True, up=r1, mark=t)
+            elif kind == RUNT:
+                if rL:
+                    st["p"] = True
+                if rH:
+                    if st["n"] and fall_ok:
+                        fires.append(top)
+                    st.update(p=False, n=False)
+                if fH:
+                    st["n"] = True
+                if fL:
+                    if st["p"] and rise_ok:
+                        fires.append(low)
+                    st.update(p=False, n=False)
+            elif kind == WINDOW:
+                if rL and rise_ok:
+                    fires.append(low)
+                elif rH and fall_ok:
+                    fires.append(top)
+                if fH and rise_ok:
+                    fires.append(top)
+                elif fL and fall_ok:
+                    fires.append(low)
+            elif kind == SLOPE:
+                if rL:
+                    st.update(v=True, up=True, mark=t)
+                if rH:
+                    if st["v"] and st["up"] and rise_ok and width_ok(t - st["mark"]):
+                        fires.append(top)
+                    st["v"] = False
+                if fH:
+                    st.update(v=True, up=False, mark=t)
+                if fL:
+                    if st["v"] and not st["up"] and fall_ok and width_ok(t - st["mark"]):
+                        fires.append(low)
+                    st["v"] = False
+            elif kind == TIMEOUT:
+                if (sel == 0 and f1) or (sel == 1 and r1):
+                    st["v"] = False
+                if (sel == 0 and r1) or (sel == 1 and f1) or (sel >= 2 and (r1 or f1)):
+                    st.update(v=True, mark=t)
+                if st["v"] and t - st["mark"] >= c["t1"]:
+                    fires.append(None)
+                    st["v"] = False
+            elif kind == NTH:
+                if (rise_ok and r1) or (fall_ok and f1):
+                    idle = not st["sn"] or (c["t1"] != 0 and since >= c["t1"])
+                    st["c"] = 1 if idle else min(st["c"] + 1, 65535)
+                    st.update(sn=True, mark=t)
+                    if st["c"] == max(c["count"], 1):
+                        fires.append(level)
+            if fires and (st["hmark"] is None or t - st["hmark"] >= c["hold"]):
+                st["hmark"] = t
+                at = fires[0]
+                if i not in seen:
+                    seen[i] = (lane, 0 if at is None else 256 * abs(v - at) // abs(v - prev))
         prev = v
     return seen
 

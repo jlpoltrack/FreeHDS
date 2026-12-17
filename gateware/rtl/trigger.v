@@ -1,73 +1,218 @@
-// Edge trigger on the undecimated samples. A crossing counts once the signal has been at least HYST on the other side
-// since the capture's start. fire comes 3 clocks after its sample. back = how far before that sample the signal passed
-// the level, in 1/256 of the time between two samples; 10 clocks after accept.
+// Triggers on the undecimated samples (docs/gateware-registers.md "Triggers"). Two levels with hysteresis give crossings;
+// a sequencer (trig_step.v) makes the kinds of them. fire comes 5 clocks after its sample; back 10 clocks after accept.
 module trigger (
     input                   clk,
     input                   clear,      // forget what the signal did before
-    input             [1:0] edge_sel,   // 0 rising, 1 falling, 2 and 3 either
+    input             [1:0] edge_sel,
     input                   src,        // the lane to watch, unless ilv
     input                   ilv,        // both lanes are one signal, a 4 ns before b
+    input             [2:0] kind,
+    input             [1:0] cond,
+    input             [4:0] ac,         // 0: DC; else the AC coupling's shift, 1-24
     input signed      [7:0] level,
+    input signed      [7:0] level2,
     input             [7:0] hyst,       // 0 counts as 1
+    input            [31:0] t1,
+    input            [31:0] t2,
+    input            [31:0] hold,
+    input            [15:0] count,
     input signed      [7:0] s_a,
     input signed      [7:0] s_b,
     output reg              fire,
-    output reg              fire_b,     // with fire: the crossing is in lane b
+    output reg              fire_b,     // with fire: the sample is lane b's
     input                   accept,
     output reg        [7:0] back,
     output                  busy
 );
-    // Limits past the ADC's range can't be reached: such a trigger never fires
-    wire signed [9:0] lev = {{2{level[7]}}, level};
+    // 1: the lanes
+    reg signed [7:0] a1, b1;
+    always @(posedge clk) begin
+        a1 <= (src && !ilv) ? s_b : s_a;
+        b1 <= s_b;
+    end
+
+    // 2: AC coupling, minus a running mean kept with 24 bits of fraction; its step uses the last clock's distance
+    reg signed [33:0] acc, d;
+    reg signed [7:0]  ya, yb;
+    wire signed [8:0] sum = {a1[7], a1} + {b1[7], b1};
+    wire signed [7:0] in = ilv ? sum[8:1] : a1;
+    wire unused_sum = sum[0];
+    wire signed [33:0] in_hi = {{2{in[7]}}, in, 24'd0};
+    wire signed [9:0] mean = acc[33:24];
+    wire        [4:0] sh = ac > 5'd24 ? 5'd24 : ac;
+    function signed [7:0] clip(input signed [10:0] x);
+        clip = x > 11'sd127 ? 8'sd127 : x < -11'sd128 ? -8'sd128 : x[7:0];
+    endfunction
+    always @(posedge clk) begin
+        d   <= in_hi - acc;
+        acc <= acc + (d >>> sh);
+        ya  <= ac == 5'd0 ? a1 : clip({{3{a1[7]}}, a1} - {mean[9], mean});
+        yb  <= ac == 5'd0 ? b1 : clip({{3{b1[7]}}, b1} - {mean[9], mean});
+        if (clear) begin
+            acc <= in_hi;
+            d   <= 34'sd0;
+        end
+    end
+
+    // 3: comparisons with both levels; limits past the ADC's range can't be reached
     wire signed [9:0] gap = hyst == 8'd0 ? 10'sd1 : $signed({2'b00, hyst});
-    reg signed  [9:0] below, above;
+    wire signed [9:0] l1 = {{2{level[7]}}, level}, l2 = {{2{level2[7]}}, level2};
+    reg signed  [9:0] lo1, hi1, lo2, hi2;
+    reg signed  [7:0] ya3, yb3;
+    reg [3:0] ca1, cb1, ca2, cb2;           // {>= level, <= level, at or below its low limit, at or above its high one}
+    function [3:0] compare(input signed [7:0] y, input signed [9:0] l, input signed [9:0] lo, input signed [9:0] hi);
+        reg signed [9:0] x;
+        begin
+            x = $signed({{2{y[7]}}, y});
+            compare = {x >= l, x <= l, x <= lo, x >= hi};
+        end
+    endfunction
     always @(posedge clk) begin
-        below <= lev - gap;
-        above <= lev + gap;
+        lo1 <= l1 - gap;
+        hi1 <= l1 + gap;
+        lo2 <= l2 - gap;
+        hi2 <= l2 + gap;
+        ya3 <= ya;
+        yb3 <= yb;
+        ca1 <= compare(ya, l1, lo1, hi1);
+        cb1 <= compare(yb, l1, lo1, hi1);
+        ca2 <= compare(ya, l2, lo2, hi2);
+        cb2 <= compare(yb, l2, lo2, hi2);
     end
 
-    reg signed [7:0] a1, b1, a2, b2, last;
-    wire signed [9:0] a1x = {{2{a1[7]}}, a1}, b1x = {{2{b1[7]}}, b1};
-    reg a_ge, a_le, a_lo, a_hi, b_ge, b_le, b_lo, b_hi;
+    // 4: crossings. up: was far enough below, so the next crossing upwards counts; dn the same downwards
+    reg  up1, dn1, up2, dn2;
+    function [5:0] order(input u, input r1, input f1, input r2, input f2);
+        order = u ? {r1, f1, r2, f2, r1, f1} : {r1, f1, r1, f1, r2, f2};
+    endfunction
+    wire up1a = ca1[1] || (up1 && !ca1[3]), dn1a = ca1[0] || (dn1 && !ca1[2]);
+    wire up2a = ca2[1] || (up2 && !ca2[3]), dn2a = ca2[0] || (dn2 && !ca2[2]);
+    wire up1b = cb1[1] || (up1a && !cb1[3]), dn1b = cb1[0] || (dn1a && !cb1[2]);
+    wire up2b = cb2[1] || (up2a && !cb2[3]), dn2b = cb2[0] || (dn2a && !cb2[2]);
+    reg  [5:0] ea, eb;                      // {rise 1, fall 1, rise upper, fall upper, rise lower, fall lower}
+    wire       u2 = level2 > level;         // level 2 is the upper one
+    reg signed [7:0] ya4, yb4, p4;          // p4: the sample before ya4
     always @(posedge clk) begin
-        a1   <= (src && !ilv) ? s_b : s_a;
-        b1   <= s_b;
-        a2   <= a1;
-        b2   <= b1;
-        last <= ilv ? b2 : a2;
-        a_ge <= a1 >= level;
-        a_le <= a1 <= level;
-        a_lo <= a1x <= below;
-        a_hi <= a1x >= above;
-        b_ge <= b1 >= level;
-        b_le <= b1 <= level;
-        b_lo <= b1x <= below;
-        b_hi <= b1x >= above;
+        up1 <= !clear && (ilv ? up1b : up1a);
+        dn1 <= !clear && (ilv ? dn1b : dn1a);
+        up2 <= !clear && (ilv ? up2b : up2a);
+        dn2 <= !clear && (ilv ? dn2b : dn2a);
+        ea  <= clear ? 6'd0 : order(u2, up1 && ca1[3], dn1 && ca1[2], up2 && ca2[3], dn2 && ca2[2]);
+        eb  <= clear || !ilv ? 6'd0 : order(u2, up1a && cb1[3], dn1a && cb1[2], up2a && cb2[3], dn2a && cb2[2]);
+        ya4 <= ya3;
+        yb4 <= yb3;
+        p4  <= ilv ? yb4 : ya4;
     end
 
-    // up: was far enough below, so the next crossing upwards counts; dn the same for downwards
-    reg  up, dn;
-    wire up_a = a_lo || (up && !a_ge), dn_a = a_hi || (dn && !a_le);
-    wire up_b = b_lo || (up_a && !b_ge), dn_b = b_hi || (dn_a && !b_le);
-    wire rise = edge_sel != 2'd1, fall = edge_sel != 2'd0;
-    wire hit_a = (rise && up && a_ge) || (fall && dn && a_le);
-    wire hit_b = ilv && ((rise && up_a && b_ge) || (fall && dn_a && b_le));
-    reg signed [7:0] prev, cur;
+    // 5: the sequencer, sample a then sample b. el and elh count samples from the mark and the hold's mark to sample a;
+    // what they reach is found a clock ahead, so only the steps lie between one clock's flags and the next's
+    localparam [31:0] FAR = 32'hFFFF_FFFF;
+    reg  [31:0] elr, elhr;                          // as el and elh, before last clock's marks
+    reg         ma_r, mb_r, fa_r, fb_r;             // last clock's marks and hold marks, at sample a and b
+    reg  [31:0] t1i, t1j, t2i, t2j, hi_, hj_;        // T - inc and T - 1 - inc, at least 0
+    reg  [2:0]  le1, le2, leh;                      // T at most 1, 2, 3
+    reg  [2:0]  ga, gb;                             // {T1, T2, HOLD} reached at sample a, at sample b
+    reg  [4:0]  st;
+    reg  [15:0] c, nm1, nm2;
+    reg  [1:0]  inc;
+    reg         z1, z2, upper2, n1, n2;
+    wire [4:0]  st_a, st_b;
+    wire        mk_a, mk_b, fire_a, fire_b_w, edge_a, idle_a, edge_b, idle_b;
+    wire [1:0]  lev_a, lev_b;
+    function [31:0] less(input [31:0] t, input [2:0] k);
+        less = t > {29'd0, k} ? t - {29'd0, k} : 32'd0;
+    endfunction
+    initial begin
+        elr = FAR;
+        elhr = FAR;
+        {ma_r, mb_r, fa_r, fb_r} = 4'd0;
+        ga = 3'h7;
+        gb = 3'h7;
+        st = 5'd0;
+        c = 16'd0;
+    end
     always @(posedge clk) begin
-        up     <= !clear && (ilv ? up_b : up_a);
-        dn     <= !clear && (ilv ? dn_b : dn_a);
-        fire   <= !clear && (hit_a || hit_b);
-        fire_b <= !hit_a;
-        prev   <= hit_a ? last : a2;
-        cur    <= hit_a ? a2 : b2;
+        inc <= ilv ? 2'd2 : 2'd1;
+        t1i <= less(t1, {1'b0, inc});
+        t1j <= less(t1, {1'b0, inc} + 3'd1);
+        t2i <= less(t2, {1'b0, inc});
+        t2j <= less(t2, {1'b0, inc} + 3'd1);
+        hi_ <= less(hold, {1'b0, inc});
+        hj_ <= less(hold, {1'b0, inc} + 3'd1);
+        le1 <= {t1 <= 32'd3, t1 <= 32'd2, t1 <= 32'd1};
+        le2 <= {t2 <= 32'd3, t2 <= 32'd2, t2 <= 32'd1};
+        leh <= {hold <= 32'd3, hold <= 32'd2, hold <= 32'd1};
+        {z1, z2} <= {t1 == 32'd0, t2 == 32'd0};
+        upper2 <= level2 > level;
+        n1  <= count <= 16'd1;
+        n2  <= count == 16'd2;
+        nm1 <= count - 16'd1;
+        nm2 <= count - 16'd2;
+    end
+    wire eq_a = c == nm1 && !n1;
+    wire eq_b = edge_a ? (idle_a ? n2 : c == nm2 && !n1 && !n2) : eq_a;
+    trig_step step_a (.kind(kind), .sel(edge_sel), .cond(cond), .r1(ea[5]), .f1(ea[4]), .rH(ea[3]),
+                      .fH(ea[2]), .rL(ea[1]), .fL(ea[0]), .g1(ga[2]), .g2(ga[1]), .gh(ga[0]), .eq(eq_a),
+                      .n1(n1), .z1(z1), .z2(z2), .o1(le1[0]), .o2(le2[0]), .oh(leh[0]), .mk_in(1'b0), .hmk_in(1'b0),
+                      .st_in(st), .st_out(st_a), .edge_o(edge_a), .idle_o(idle_a), .mk(mk_a),
+                      .fire(fire_a), .lev(lev_a));
+    trig_step step_b (.kind(kind), .sel(edge_sel), .cond(cond), .r1(eb[5]), .f1(eb[4]), .rH(eb[3]),
+                      .fH(eb[2]), .rL(eb[1]), .fL(eb[0]), .g1(gb[2]), .g2(gb[1]), .gh(gb[0]), .eq(eq_b),
+                      .n1(n1), .z1(z1), .z2(z2), .o1(le1[0]), .o2(le2[0]), .oh(leh[0]), .mk_in(mk_a), .hmk_in(fire_a),
+                      .st_in(st_a), .st_out(st_b), .edge_o(edge_b), .idle_o(idle_b), .mk(mk_b),
+                      .fire(fire_b_w), .lev(lev_b));
+    wire        use_b = ilv;
+    wire        mb = use_b && mk_b, hb = use_b && fire_b_w;
+    wire [31:0] el  = mb_r ? 32'd1 : ma_r ? {30'd0, inc} : elr;
+    wire [31:0] elh = fb_r ? 32'd1 : fa_r ? {30'd0, inc} : elhr;
+    wire [32:0] el_up = {1'b0, el} + {31'd0, inc}, elh_up = {1'b0, elh} + {31'd0, inc};
+    wire [16:0] c1 = {1'b0, c} + 17'd1, c2 = {1'b0, c} + 17'd2;
+    wire [15:0] c1s = c1[16] ? 16'hFFFF : c1[15:0], c2s = c2[16] ? 16'hFFFF : c2[15:0];
+    // {at sample a, at sample b}: after a mark at sample b the count is 1 at the next sample a, after one at a, inc
+    wire [1:0]  at_one_1 = {le1[0], le1[1]}, at_inc_1 = inc == 2'd2 ? {le1[1], le1[2]} : {le1[0], le1[1]};
+    wire [1:0]  at_one_2 = {le2[0], le2[1]}, at_inc_2 = inc == 2'd2 ? {le2[1], le2[2]} : {le2[0], le2[1]};
+    wire [1:0]  at_one_h = {leh[0], leh[1]}, at_inc_h = inc == 2'd2 ? {leh[1], leh[2]} : {leh[0], leh[1]};
+
+    reg signed [7:0] prev, cur, at;
+    reg              frac;
+    always @(posedge clk) begin
+        st  <= use_b ? st_b : st_a;
+        elr  <= el_up[32] ? FAR : el_up[31:0];
+        elhr <= elh_up[32] ? FAR : elh_up[31:0];
+        {ma_r, mb_r, fa_r, fb_r} <= {mk_a, mb, fire_a, hb};
+        {ga[2], gb[2]} <= mb ? at_one_1 : mk_a ? at_inc_1 : {el >= t1i, el >= t1j};
+        {ga[1], gb[1]} <= mb ? at_one_2 : mk_a ? at_inc_2 : {el >= t2i, el >= t2j};
+        {ga[0], gb[0]} <= hb ? at_one_h : fire_a ? at_inc_h : {elh >= hi_, elh >= hj_};
+        c <= use_b && edge_b && idle_b ? 16'd1 : edge_a && idle_a ? (use_b && edge_b ? 16'd2 : 16'd1) :
+             edge_a && use_b && edge_b ? c2s : edge_a || (use_b && edge_b) ? c1s : c;
+        fire   <= !clear && (fire_a || (use_b && fire_b_w));
+        fire_b <= !fire_a;
+        prev   <= fire_a ? p4 : ya4;
+        cur    <= fire_a ? ya4 : yb4;
+        case (fire_a ? lev_a : lev_b)
+            2'd0: at <= level;
+            2'd1: at <= upper2 ? level2 : level;
+            2'd2: at <= upper2 ? level : level2;
+            default: at <= 8'sd0;
+        endcase
+        frac <= (fire_a ? lev_a : lev_b) != 2'd3;
+        if (clear) begin
+            st  <= 5'd0;
+            c   <= 16'd0;
+            elr  <= FAR;
+            elhr <= FAR;
+            {ma_r, mb_r, fa_r, fb_r} <= 4'd0;
+            ga  <= 3'h7;
+            gb  <= 3'h7;
+        end
     end
 
-    // back = 256 x (cur - level) / (cur - prev), by long division; the first is always the smaller
+    // back = 256 x (cur - at) / (cur - prev), by long division; the first is always the smaller
     reg  [3:0] bits;
     reg  [7:0] num;
     reg  [8:0] den;
     wire       down = cur < prev;
-    wire [8:0] over = down ? {level[7], level} - {cur[7], cur} : {cur[7], cur} - {level[7], level};
+    wire [8:0] over = down ? {at[7], at} - {cur[7], cur} : {cur[7], cur} - {at[7], at};
     wire [8:0] step = down ? {prev[7], prev} - {cur[7], cur} : {cur[7], cur} - {prev[7], prev};
     wire       one = {num, 1'b0} >= den;
     wire [8:0] rest = {num, 1'b0} - (one ? den : 9'd0);
@@ -78,7 +223,7 @@ module trigger (
     always @(posedge clk) begin
         over1  <= over[7:0];
         step1  <= step;
-        real1  <= fire;
+        real1  <= fire && frac;
         begins <= accept && !clear;
         if (begins) begin
             num  <= over1;
@@ -95,5 +240,5 @@ module trigger (
             back <= 8'd0;
         end
     end
-    wire unused = &{1'b0, over[8], rest[8]};
+    wire unused = &{1'b0, over[8], rest[8], unused_sum};
 endmodule

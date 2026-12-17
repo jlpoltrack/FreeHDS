@@ -43,6 +43,15 @@
 `define R_TRG_MODE    8'h30
 `define R_TRG_LEVEL   8'h31
 `define R_TRG_HYST    8'h32
+`define R_TRG_LEVEL2  8'h33
+`define R_TRG_COND    8'h34
+`define R_TRG_T1_0    8'h35
+`define R_TRG_T1_1    8'h36
+`define R_TRG_T2_0    8'h37
+`define R_TRG_T2_1    8'h38
+`define R_TRG_HOLD0   8'h39
+`define R_TRG_HOLD1   8'h3A
+`define R_TRG_COUNT   8'h3B
 `define R_RD_POS      8'h70
 `define R_RD_DATA     8'h71
 
