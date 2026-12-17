@@ -12,7 +12,8 @@ module tb_top;
     wire        ne, noe, nwe, px_strobe;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
-                .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .px_strobe(px_strobe), .px_rgb(px_rgb));
+                .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .fe_att(), .fe_gain(), .fe_dc(), .fe_bwl(),
+                .fe_pos(), .px_strobe(px_strobe), .px_rgb(px_rgb));
     defparam dut.panel.FRAME_CLKS = 500000;      // 4 ms: 76,800 pixels at 5 clocks each fit
     defparam dut.panel.PIXEL_CLKS = 5;
 

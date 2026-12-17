@@ -60,17 +60,19 @@ with a pulse on `AE` and `7F` (`08015E1C`): both 1 right after the trims, 100 ms
 both 0 again 400 ms after that from its main loop (501 ms after the first write, emulated: the same at every
 range). Ours does the same only when `2A` changes (200 mV <-> 500 mV: 50 of the 90 ordered pairs of ranges), so the
 other steps are as they were before the lower ranges existed: the call blocks the 100 ms (the watchdog fed), and
-`scope_relay_poll`, called from `modes_poll` in every screen, ends the pulse. The coils (latching
-relays, below) are never left driven: a pulse still running when the loader is requested is
-ended first. Stock rewrites the trims, `37`-`38`, `29`, `50` and the levels twice per change and does not write `59`
+`scope_relay_poll`, called from `modes_poll` in every screen, ends the pulse. It is never left
+on: one still running when the loader is requested is ended first. Stock rewrites the trims, `37`-`38`, `29`, `50` and the levels twice per change and does not write `59`
 for a CH2 step in two-channel mode; ours writes each once and both trims, with the same values.
 
-**The relays latch** (2026-12-02, the owner's bench script `vdivcheck.py` on both channels and a power cycle): after a 200 mV <-> 500 mV
+**The relays *likely* latch** (owner, 2026-12-17: a battery device). What was seen (2026-12-02, the owner's bench script `vdivcheck.py` on both channels and a power cycle): after a 200 mV <-> 500 mV
 step both positions hold once `AE`/`7F` are back at 0 (seven steps each way, the amplitude right from 1 s on), and they click at
 that step only (the owner, by ear). CH2 left at 200 mV/div with CH1 at 1 V/div (so `2A` = 1, what `scope_init` writes, and
 no pulse at boot) read the same 1 Vpp before and after a power-off (4.96 and 4.92 div): its relay kept the low position with no
 power. So the boot needs no pulse as long as the stored ranges are what the relays were left in, which the settings written at
 power-off ensure; a different stored `2A` is pulsed at once when the settings are applied.
+**This doesn't prove it:** stock's gateware traced on 2026-12-17 ([gateware-tracing.md](gateware-tracing.md)) gives `AE`/`7F` no
+ball at the relays, and `2A` is a level that stays. A relay held by that level would have done the same in both checks, as CH2 was in the
+low position. To settle it: read the relays' marking, or compare the supply current at 200 and 500 mV/div.
 
 **A V/div change while stopped rescales the stored record**, as stock's `08023090` does: the stopped window is rewritten
 (`scope_deep_restore`) with the display gain `6C`/`6D` = 0x400 x the V/div at the stop / the V/div now (0xFFFF at most),

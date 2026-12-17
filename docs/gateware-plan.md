@@ -53,7 +53,7 @@ a commit. 0 comes first. A and B come next; C before D; E at any time after 0; F
 
 | # | Package | Contents | Done when |
 |---|---|---|---|
-| 0 | **Stock's numbers and the real pins** | From the traced image: the panel's whole line and frame counts, sync widths, the setup port's bit format and start, the reset; each output's level after configuration and at reset; where `AE`, `7F`, `59`, `5A`, `5B`, `B2`, `B3`, `D0` end. The draft pin file, and today's design timed with it. What isn't found within a day's work becomes a measurement of stage 1 | a table in `gateware-tracing.md`, each value with how it was found or the measurement that will give it; timing with the real balls known |
+| 0 | **Stock's numbers and the real pins** | From the traced image: the panel's whole line and frame counts, sync widths, the setup port's bit format and start, the reset; each output's level after configuration and at reset; where `5B` and `D0` end. The draft pin file, and today's design timed with it. What isn't found within a day's work becomes a measurement of stage 1 | a table in `gateware-tracing.md`, each value with how it was found or the measurement that will give it; timing with the real balls known |
 | A | **Panel and system outputs** | `panel.v` for the placeholder: timing, data enable, setup port, reset that comes by itself (the loader never writes `F8`); layers, backlight, buzzer, probe compensation, screenshot read-back | a panel model with stock's numbers rebuilds the picture pixel by pixel; the loader's own register writes, replayed, give its screen |
 | B | **Front end and ADC** | gain, coupling, attenuator, bandwidth, position PWMs, trims, clip limits. The ADC's clocks from PLL outputs of their own with phase steps, the sampling edge selectable for each half | each ball's level equals stock's traced logic for this unit's stored values; safe with the clock stopped (below) |
 | C | **Capture and triggers** | high resolution, roll, AC coupling, two thresholds and a sequencer for the timed triggers, holdoff; the record's read port shared by drawing and readout | random captures against the Python model, with both readers busy |
@@ -64,6 +64,9 @@ a commit. 0 comes first. A and B come next; C before D; E at any time after 0; F
 
 **This unit's calibration record is the only copy and stays as it is.** It holds values for stock's transfer (`50`, `51`, `54`,
 `56` as PWM counts, `59`, `5A`, `5B`, `B2`, `B3`), so ours must turn the same value into the same output.
+
+**Done so far:** of B, the front end's lines and the samples' scaling (2026-12-17: simulated, timed without real pins; the safe levels are 0
+until package 0 gives stock's). The firmware's side comes with F.
 
 Branch `gateware-draft` has an untested first version of most of A to E with other indexes: read it for ideas, then write each
 block new against its testbench.
@@ -82,9 +85,10 @@ block new against its testbench.
   draw without knowing a lock.
 - **The firmware shuts the lock** before it hands over to the loader, and on a fault.
 - **Safe levels** are the ones stock's image gives each ball after configuration (package 0), generator off.
-- **The attenuator:** in the trace, K3 and C3 are plain levels written by `2A`, and `AE`/`7F` reach no ball. How the board makes the
-  relays' pulse from that is open. Ours changes the two lines only on a deliberate command, never at reset, unlock or
-  reload, and B isn't done until package 0 or stage 1 explains `AE` and `7F`.
+- **The attenuator:** K3 and C3 are plain levels written by `2A`; `AE`/`7F` only act on the capture's logic, so there is no pulse for
+  ours to make (traced 2026-12-17). Ours changes the two lines only on a write that names the channel, at most every 100 ms, never at
+  lock, reset or a lost clock ([gateware-design.md](gateware-design.md#vertical-scaling)). Stage 1 compares the supply current at 200
+  and 500 mV/div: is a coil held?
 - **Stock stays the golden image**, and the way back is proven before ours is written ([gateware.md](gateware.md)).
 - **Through stage 5 nothing is connected** to the inputs, the generator or the meter jacks, unless a step says so. Stop if the scope
   draws more current than with stock's gateware.
@@ -106,4 +110,4 @@ block new against its testbench.
 | Question | Needed before |
 |---|---|
 | **Pin file for the outputs.** AGENTS.md asks for a "pin map confirmed on the board"; the mapping confirms only the bus. Proposed: an output's ball counts as confirmed when the trace of the unit's own backup names it, and its function is confirmed at its stage. Fable finds this sound electrically | stage 2 |
-| **The relay rule** in AGENTS.md is written for stock's registers (`AE`, `7F`, 400 ms): it needs words for our gateware once the pulse is explained | stage 5 |
+| **The relay rule** in AGENTS.md is written for stock's registers (`AE`, `7F`, 400 ms) and takes them for the coils. Ours has no such pulse; proposed: FE_ATT is written only on a range change and once after a reload | stage 5 |

@@ -20,6 +20,12 @@ module fh_core #(
     input      [7:0]  adc_b,
     output            adc_clk_on,
     output            adc_clk_late,
+    input             alive,        // the PLL's lock itself, for what must be safe without a clock
+    output     [1:0]  fe_att,
+    output     [5:0]  fe_gain,
+    output     [1:0]  fe_dc,
+    output     [1:0]  fe_bwl,
+    output     [1:0]  fe_pos,
     // pixel stream to the panel driver
     input             px_start,
     output            px_valid,
@@ -31,7 +37,8 @@ module fh_core #(
 );
     wire        wr, rd_end, unlocked;
     wire [7:0]  wa, ra;
-    wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec;
+    wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec, rd_fe, rd_vrt;
+    wire [3:2]  open;
     reg  [15:0] rd;
 
     // Three clocks from address to answer: two for a block's RAM and its output register, one to merge the blocks
@@ -41,7 +48,7 @@ module fh_core #(
         .rd_end(rd_end));
 
     sys_regs #(.VERSION(VERSION), .BUILD(BUILD)) sys (
-        .clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_sys), .pll_lock(pll_lock), .unlocked(unlocked),
+        .clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_sys), .pll_lock(pll_lock), .unlocked(unlocked), .open(open),
         .reboot(reboot), .reboot_addr(reboot_addr));
 
     wire        f_we, f_re, f_gate;
@@ -59,7 +66,8 @@ module fh_core #(
         .last(px_last));
 
     always @(posedge clk)
-        rd <= rd_sys | rd_pal | rd_adc | rd_acq | rd_rec | (ra == `R_LCD_DATA ? f_back : ra == `R_LCD_WRITE ? {f_gate, f_wa} : 16'd0);
+        rd <= rd_sys | rd_pal | rd_adc | rd_acq | rd_rec | rd_fe | rd_vrt |
+              (ra == `R_LCD_DATA ? f_back : ra == `R_LCD_WRITE ? {f_gate, f_wa} : 16'd0);
 
     // What drives a relay, a DAC, the generator or any other part takes its writes from here, not from wr
     wire wr_hw = wr && unlocked;
@@ -68,10 +76,18 @@ module fh_core #(
     adc_port adc (.clk(clk), .rst(rst), .wr(wr), .wr_hw(wr_hw), .wa(wa), .wd(wd[1:0]), .ra(ra), .rd(rd_adc), .pin_a(adc_a),
                   .pin_b(adc_b), .clk_on(adc_clk_on), .clk_late(adc_clk_late), .s_a(s_a), .s_b(s_b));
 
+    wire [1:0] gnd;
+    front_end front (.clk(clk), .rst(rst), .alive(alive), .open(open[2]), .open_att(open[3]), .wr(wr_hw), .wa(wa), .wd(wd),
+                     .ra(ra), .rd(rd_fe), .pin_att(fe_att), .pin_gain(fe_gain), .pin_dc(fe_dc), .pin_bwl(fe_bwl),
+                     .pin_pos(fe_pos), .gnd(gnd));
+    wire signed [7:0] v_a, v_b;
+    vertical scale (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_vrt), .gnd(gnd), .in_a(s_a), .in_b(s_b),
+                    .out_a(v_a), .out_b(v_b));
+
     wire        m_we;
     wire [14:0] m_wa, m_ra, m_first;
     wire [15:0] m_wd, m_rd;
-    acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_acq), .s_a(s_a), .s_b(s_b), .we(m_we),
+    acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_acq), .s_a(v_a), .s_b(v_b), .we(m_we),
                  .waddr(m_wa), .wdata(m_wd), .first(m_first));
     record_mem record (.clk(clk), .we(m_we), .waddr(m_wa), .wdata(m_wd), .raddr(m_ra), .rdata(m_rd));
     readout out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd[14:0]), .ra(ra), .rd_end(rd_end), .rd(rd_rec),

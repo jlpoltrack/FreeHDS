@@ -130,6 +130,27 @@ memory always handle two samples per clock, and only the meaning changes. One da
   divider (one trigger per capture, so it may take a few clocks). The fraction goes to the readout, and the firmware
   or the trace renderer shifts by it.
 
+## Vertical scaling
+
+Built and simulated on 2026-12-17 (`front_end.v`, `vertical.v`), after stock's traced logic, so a value of this unit's calibration
+record does the same in both. A range is three things in a row, for either channel:
+
+| Step | What | Values |
+|---|---|---|
+| Attenuator | a relay before the amplifier, one line a channel | off to 200 mV/div, on from 500 mV/div |
+| Gain code | three lines a channel | five codes, used twice: 10-200 mV and 500 mV-10 V |
+| Trim | a multiplication of the samples, **in the FPGA** | about 944 / 1024; one for each half of the ADC |
+
+- **The samples' way:** plus the offset, clipped, times trim / 1024 rounded down, then the capture and the trigger. With GND
+  the position's value takes the sample's place: stock has no line for GND.
+- **Resolution:** 25 of the ADC's counts are a division. The trim takes 8 % of the range and adds no noise, only rounding;
+  high resolution mode (package C) can keep the product's fraction, which stock drops.
+- **The attenuator lines are plain levels**, and nothing of stock's holds or times them but the firmware's writes. What the board
+  makes of a level is open (a held coil, or a pulse from each edge for a latching relay), so ours suits both: the lines keep
+  their level through lock, reset and a lost clock, change only on a write that names the channel, and not more often than every 100 ms.
+  **A reload is the exception:** while the FPGA configures, every ball has a weak pull-up, and afterwards both lines are 0. As after
+  power-on, the firmware writes FE_ATT then.
+
 ## Front end and safety in hardware
 
 - The attenuator's lines, the generator's state at reset and the lock: [gateware-plan.md](gateware-plan.md#safety).

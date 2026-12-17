@@ -12,6 +12,11 @@ module fh_top (
     input  [7:0]  adc_b,
     output        adc_clk_a,
     output        adc_clk_b,
+    output [1:0]  fe_att,
+    output [5:0]  fe_gain,
+    output [1:0]  fe_dc,
+    output [1:0]  fe_bwl,
+    output [1:0]  fe_pos,
     output        px_strobe,
     output [15:0] px_rgb
 );
@@ -47,6 +52,7 @@ module fh_top (
         .clk(clk), .rst(rst), .pll_lock(lock_s[1]), .bus_a(bus_a), .bus_d(bus_d), .bus_ne(bus_ne),
         .bus_noe(bus_noe), .bus_nwe(bus_nwe), .bus_q(q), .bus_oe(oe), .reboot(reboot), .reboot_addr(reboot_addr),
         .adc_a(adc_a), .adc_b(adc_b), .adc_clk_on(adc_on), .adc_clk_late(adc_late),
+        .alive(lock), .fe_att(fe_att), .fe_gain(fe_gain), .fe_dc(fe_dc), .fe_bwl(fe_bwl), .fe_pos(fe_pos),
         .px_start(start), .px_valid(valid), .px_ready(ready), .px_rgb(rgb), .px_hole(hole), .px_first(first),
         .px_last(last));
 

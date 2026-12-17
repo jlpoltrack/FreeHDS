@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lint and simulate the gateware: one command, non-zero exit on any failure. Standard library only.
 
-    python3 gateware/sim/run.py [--no-lint] [acq|bus|capture|frame|top ...]
+    python3 gateware/sim/run.py [--no-lint] [acq|bus|capture|frame|front|top|vertical ...]
 
 Needs iverilog, vvp and verilator: on PATH, or in $OSS_CAD_SUITE/bin, or in SDKs/oss-cad-suite beside the Repos folder.
 Outputs go to build/gateware-sim/ (frame.png is the picture that came out of the pixel stream).

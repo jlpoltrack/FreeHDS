@@ -41,6 +41,14 @@ block RAM (horizontal counts 9-328 and lines 3-242 are visible). So our gateware
 ERAM9K blocks are written from `01`'s data; the rest of the frame is *likely* in the ERAM32K blocks, which the map
 doesn't name.
 
+**The attenuators** (2026-12-17): K3 and C3 are registers in the pads, clocked by the write to `2A` itself, with no enable and no reset.
+**`AE` and `7F` reach no ball of the front end**, only, through the capture's logic, the MCU's data and the panel's pixels. So they aren't
+the relays' coils; *likely* they hold the capture while a relay moves. `2A` = 1 is a steady level.
+
+**Vertical scale:** `59` and `5A` are no DACs but factors. `59` and half A: sample + `B2`, clipped to `B6`-`B4`, times `59`, and bits
+10 and up of the product are used. Half B is *likely* the same with `B3`, `B5`, `B7` and `5A` (its offset is traced, its multiplier isn't).
+With coupling code 2 (GND) the sample is replaced by `37` or `38`.
+
 **Open:** the ADC's clock edge, the levels of J4 and G3, E4's purpose, and the panel's setup
 protocol in detail. `86` and `CE` take writes and `3D` and `40` answer reads, though
 [re/fpga-registers.md](re/fpga-registers.md) knows no use of them.

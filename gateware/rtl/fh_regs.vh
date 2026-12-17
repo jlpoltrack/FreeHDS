@@ -14,6 +14,7 @@
 `define R_REBOOT_ADDR 8'h0A
 `define R_REBOOT_KEY  8'h0B
 `define R_UNLOCK      8'h0C
+`define R_OPEN        8'h0D
 
 // At stock's indexes, with stock's meaning: Owon's bootloader and FreeHDS's resident loader use them on any gateware
 `define R_LCD_DATA    8'h01
@@ -44,6 +45,17 @@
 `define R_ADC_CLOCK   8'h50
 `define R_ADC_DATA    8'h51
 `define R_ADC_LIVE    8'h52
+
+// The front end's lines, and the samples' offset, clip and gain
+`define R_FE_ATT      8'h60
+`define R_FE_LINES    8'h61
+`define R_FE_POS1     8'h62
+`define R_FE_POS2     8'h63
+`define R_VRT_TRIM_A  8'h64
+`define R_VRT_TRIM_B  8'h65
+`define R_VRT_OFFSET  8'h66
+`define R_VRT_CLIP    8'h67
+`define R_VRT_POS     8'h68
 
 `define FH_REBOOT_KEY 16'hB007
 `define FH_UNLOCK_HIGH 8'h5A  // the unlock key's high byte; the low one is the map's version
