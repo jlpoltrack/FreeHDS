@@ -31,12 +31,12 @@ LUTS, REGS, M9K, M32K = 19600, 19600, 64, 16
 FIT = 0.75          # stay below this share so place and route still meets 125 MHz (docs/gateware-capabilities.md)
 TD_TIMEOUT = 1800
 # The frame store and the record power up with whatever they hold, so nothing is lost with TD's block RAM initialisation off
-# The seven panel balls that can't float while the FPGA loads are stock's too
+# The eight panel balls that can't float while the FPGA loads are stock's too
 TD_EXPECTED = re.compile(r'SYN-6562 WARNING: The init value of "core/(store|record)/|'
-                         r'SYN-6021 CRITICAL-WARNING: .*"lcd_rgb\[(0|1|11|12|13|14|15)\]"')
+                         r'SYN-6021 CRITICAL-WARNING: .*"lcd_(hsync|rgb\[(0|1|11|12|13|14|15)\])"')
 TD_VERSION = "Release_2026.2_SP1"
-# Lines whose first or last register must sit in the pad: bus and ADC in; bus, the ADC's clocks and the pixels out
-PAD_INPUTS, PAD_OUTPUTS = 27 + 16, 16 + 2 + 17
+# Lines whose first or last register must sit in the pad: bus and ADC in; bus, the ADC's clocks and the panel's lines out
+PAD_INPUTS, PAD_OUTPUTS = 27 + 16, 16 + 2 + 20
 MUST_STAY = ("EG_PHY_PLL", "EG_LOGIC_MBOOT")
 
 
@@ -64,7 +64,7 @@ def stage(ident):
     real = work / "constraints/pins.adc"
     if not real.exists():
         (work / "pins-traced.adc").write_text(pin_file())
-    bad = check_pins((real if real.exists() else work / "pins-traced.adc").read_text(), real.exists())
+    bad = check_pins((real if real.exists() else work / "pins-traced.adc").read_text())
     if bad:
         sys.exit("pin file refused:\n  " + "\n  ".join(bad))
     (work / "rtl/build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{ident:08X}\n")
@@ -100,7 +100,7 @@ def pin_file():
     return out
 
 
-def check_pins(text, real):
+def check_pins(text):
     """What is wrong with a pin file: each port bit on one ball, each ball used the way stock uses it, and for that signal."""
     stock = {r["ball"]: (r["direction"], r["signal"]) for r in traced()}
     given = re.findall(r"^\s*set_pin_assignment\s*\{\s*(\S+)\s*\}\s*\{[^}]*?LOCATION\s*=\s*(\w+)", text, re.M)
@@ -115,8 +115,6 @@ def check_pins(text, real):
             bad.append(f"{port} ({want[port]}) on {ball}, where stock has {' '.join(stock.get(ball, ('nothing',)))}")
     if len(given) != text.count("set_pin_assignment"):
         bad.append("a line that isn't understood")
-    if real and "panel_placeholder" in (GW / "rtl/fh_top.v").read_text():
-        bad.append("fh_top still has the panel's placeholder: not for a scope")
     return bad
 
 

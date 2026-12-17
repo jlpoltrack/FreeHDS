@@ -17,8 +17,18 @@ module fh_top (
     output [1:0]  fe_dc,
     output [1:0]  fe_bwl,
     output [1:0]  fe_pos,
-    output        lcd_clk,          // the placeholder's strobe until the panel driver is built
-    output [15:0] lcd_rgb
+    output        lcd_clk,
+    output        lcd_hsync,
+    output        lcd_vsync,
+    output        lcd_de,
+    output [15:0] lcd_rgb,
+    output        lcd_reset,
+    output        lcd_cs,
+    output        lcd_scl,
+    output        lcd_sda,
+    output        backlight,
+    output        buzzer,
+    output        probe_comp
 );
     wire clk, lock;
     pll_125 pll (.clk_10m(clk_10m), .clk_125m(clk), .lock(lock));
@@ -45,20 +55,22 @@ module fh_top (
     clock_out adc_ca (.clk(clk), .on(adc_on), .late(1'b0), .pin(adc_clk_a));
     clock_out adc_cb (.clk(clk), .on(adc_on), .late(adc_late), .pin(adc_clk_b));
 
-    wire        reboot, start, valid, ready, hole, first, last;
+    wire        live, reboot, start, valid, ready, hole, first, last;
     wire [7:0]  reboot_addr;
     wire [15:0] rgb;
     fh_core #(.BUILD(`FH_BUILD_ID)) core (
         .clk(clk), .rst(rst), .pll_lock(lock_s[1]), .bus_a(bus_a), .bus_d(bus_d), .bus_ne(bus_ne),
         .bus_noe(bus_noe), .bus_nwe(bus_nwe), .bus_q(q), .bus_oe(oe), .reboot(reboot), .reboot_addr(reboot_addr),
         .adc_a(adc_a), .adc_b(adc_b), .adc_clk_on(adc_on), .adc_clk_late(adc_late),
-        .alive(lock), .fe_att(fe_att), .fe_gain(fe_gain), .fe_dc(fe_dc), .fe_bwl(fe_bwl), .fe_pos(fe_pos),
+        .alive(lock), .live(live), .fe_att(fe_att), .fe_gain(fe_gain), .fe_dc(fe_dc), .fe_bwl(fe_bwl), .fe_pos(fe_pos),
+        .lcd_reset(lcd_reset), .lcd_cs(lcd_cs), .lcd_scl(lcd_scl), .lcd_sda(lcd_sda), .backlight(backlight),
+        .buzzer(buzzer), .probe_comp(probe_comp),
         .px_start(start), .px_valid(valid), .px_ready(ready), .px_rgb(rgb), .px_hole(hole), .px_first(first),
         .px_last(last));
 
     fpga_reboot reload (.clk(clk), .rst(rst), .request(reboot), .flash_addr(reboot_addr));
 
-    panel_placeholder panel (.clk(clk), .rst(rst), .start(start), .valid(valid), .ready(ready), .rgb(rgb),
-                             .hole(hole), .px_strobe(lcd_clk), .px_rgb(lcd_rgb));
+    panel lcd (.clk(clk), .rst(rst), .live(live), .start(start), .valid(valid), .ready(ready), .rgb(hole ? 16'd0 : rgb),
+               .pin_clk(lcd_clk), .pin_hsync(lcd_hsync), .pin_vsync(lcd_vsync), .pin_de(lcd_de), .pin_rgb(lcd_rgb));
     wire unused = &{1'b0, first, last};
 endmodule

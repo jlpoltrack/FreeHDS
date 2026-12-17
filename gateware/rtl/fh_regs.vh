@@ -19,8 +19,13 @@
 // At stock's indexes, with stock's meaning: Owon's bootloader and FreeHDS's resident loader use them on any gateware
 `define R_LCD_DATA    8'h01
 `define R_LCD_WRITE   8'h02
+`define R_LAYERS      8'h03
 `define R_READY       8'h49
+`define R_BUZZER      8'hAB
+`define R_BACKLIGHT   8'hAD
 `define R_PALETTE     8'hC0  // C0-CC: pixel values 3-15
+`define R_PANEL_RESET 8'hF8
+`define R_PANEL_SETUP 8'hFC
 
 // The capture: settings are taken over at ACQ_CMD's start
 `define R_ACQ_CMD     8'h10

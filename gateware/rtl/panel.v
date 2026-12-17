@@ -1,0 +1,64 @@
+// The panel's timing with stock's counts (docs/gateware-tracing.md "Stock's numbers"); it runs by itself. The other lines
+// change 5 clocks before the pixel clock rises and 5 after it falls, so either edge can sample them.
+module panel #(
+    parameter [4:0] CLKS = 5'd19,           // 125 MHz / 19 = 6.58 MHz, 80 frames a second; stock has *likely* 6.49 MHz
+    parameter [4:0] RISE = 5'd5,
+    parameter [4:0] FALL = 5'd14
+) (
+    input             clk,
+    input             rst,
+    input             live,         // low, clock or not: every output low
+    // the frame, pixel by pixel
+    output reg        start,
+    input             valid,
+    output            ready,
+    input      [15:0] rgb,
+    output reg        pin_clk,
+    output reg        pin_hsync,
+    output reg        pin_vsync,
+    output reg        pin_de,
+    output reg [15:0] pin_rgb
+);
+    localparam [8:0] H_TOTAL = 9'd336, H_FIRST = 9'd10, H_SHOWN = 9'd320;
+    localparam [7:0] V_TOTAL = 8'd244, V_FIRST = 8'd2, V_SHOWN = 8'd240;
+    reg [4:0] n;
+    reg [8:0] h;
+    reg [7:0] v;
+    wire      tick  = n == 5'd0;
+    wire      shown = h >= H_FIRST && h < H_FIRST + H_SHOWN && v >= V_FIRST && v < V_FIRST + V_SHOWN;
+    assign ready = tick && shown;
+    initial begin
+        n = 5'd0;
+        h = 9'd0;
+        v = 8'd0;
+        {start, pin_clk, pin_hsync, pin_vsync, pin_de} = 5'd0;
+        pin_rgb = 16'd0;
+    end
+    always @(posedge clk) begin
+        n     <= n == CLKS - 5'd1 ? 5'd0 : n + 5'd1;
+        start <= tick && h == 9'd0 && v == 8'd0;    // two lines ahead of the first pixel
+        if (tick) begin
+            h <= h == H_TOTAL - 9'd1 ? 9'd0 : h + 9'd1;
+            if (h == H_TOTAL - 9'd1) v <= v == V_TOTAL - 8'd1 ? 8'd0 : v + 8'd1;
+        end
+        if (rst) begin
+            n <= 5'd0;
+            h <= 9'd0;
+            v <= 8'd0;
+            start <= 1'b0;
+        end
+    end
+    always @(posedge clk or negedge live)
+        if (!live) begin
+            {pin_clk, pin_hsync, pin_vsync, pin_de} <= 4'd0;
+            pin_rgb <= 16'd0;
+        end else begin
+            pin_clk <= n >= RISE && n < FALL;
+            if (tick) begin
+                pin_hsync <= h != 9'd0;
+                pin_vsync <= v != 8'd0;
+                pin_de    <= shown;
+                pin_rgb   <= shown && valid ? rgb : 16'd0;
+            end
+        end
+endmodule

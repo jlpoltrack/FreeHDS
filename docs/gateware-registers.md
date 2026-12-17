@@ -14,6 +14,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `00` | ID0 | read | `4648` | "FH": tells our gateware from stock's |
 | `01` | LCD_DATA | read, write | | Gate open: a write stores the frame's next word. Gate closed: a read gives the next word back. Words past the 19,200th are dropped; reads there mean nothing |
 | `02` | LCD_WRITE | read, write | 0 | Write bit 0: 1 opens the gate, 0 closes it; either goes back to the frame's first word. Reads: bit 15 the gate, bits 14:0 the position in words |
+| `03` | LAYERS | read, write | 1 | Bit 0: the MCU's frame is shown; black without it. Bit 1: the traces (not built yet) |
 | `04` | ID1 | read | `4453` | "DS" |
 | `05` | VERSION | read | `0001` | Version of this map |
 | `06`, `07` | BUILD | read | | Low and high half of the build: 28 bits of the git commit, then 4 bits, of which bit 0 is set when `gateware/` had uncommitted changes |
@@ -47,10 +48,13 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `70` | RD_POS | read, write | 0 | Place in the record, 0 the oldest word |
 | `71` | RD_DATA | read | | The word there; each read moves on by one |
 | `49` | READY | read | | 1 once writes are taken, 0.5 ms after the PLL locks; 0 before, as writes made then are lost |
+| `AB` | BUZZER | read, write | 0 | Bit 0: 2 kHz on the buzzer |
+| `AD` | BACKLIGHT | read, write | 0 | 0 to 1000 of 1,001 steps, 10.4 kHz; more counts as 1000 |
 | `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed |
+| `F8` | PANEL_RESET | read, write | | Any write resets the panel for 0.77 ms; it is also reset once by itself when the PLL has locked. Reads 1 when the panel is out of reset |
+| `FC` | PANEL_SETUP | read, write | 0 | A write sends 16 bits to the panel's setup registers, in 52 us. One more may wait; the next replaces it. Reads 1 while any is left |
 
-Every other index reads 0 and ignores writes. Kept free at stock's places for the display's later parts: `03` (layers),
-`AB` (buzzer), `AD` (backlight), `FC` (panel setup).
+Every other index reads 0 and ignores writes.
 
 **A record word** holds two 8-bit signed samples, and covers a window of time:
 
@@ -80,14 +84,14 @@ fields of CH2 and half B carry CH1's values, as with stock.
 
 **Why the display sits at stock's indexes:** Owon's bootloader waits for `49` without a time limit in its install mode, and FreeHDS's
 resident loader draws its screen through `01`, `02` and the palette (`src/loader/loader.c`). Neither can be changed by a
-gateware update, so any gateware must answer them. Nothing else is tied to stock.
+gateware update, so any gateware must answer them, and `03`, `AD`, `F8` and `FC` with them: the loader sends the panel its setup. Nothing else is tied to stock.
 
 ## Rules for new registers
 
 - **What drives hardware obeys the lock.** Relays, DACs, the generator and every other block that moves something
   outside the FPGA takes its writes from `wr_hw` in `fh_core.v`, which is dead until UNLOCK holds the key of this map.
-  So stock's code or an older FreeHDS, whose writes mean something else here, can't switch anything. Display, scratch
-  and reload stay open. It locks again at every reset and reload. A change to the meaning of an existing register
+  So stock's code or an older FreeHDS, whose writes mean something else here, can't switch anything. Display, backlight,
+  buzzer, scratch and reload stay open. It locks again at every reset and reload. A change to the meaning of an existing register
   raises VERSION, and with it the key.
 - **Our gateware is up when ID0, ID1 and READY read `4648`, `4453`, `0001`**, in that order: a floating bus that keeps
   its last value can't give three different ones.

@@ -15,7 +15,9 @@ rest is first thoughts (2026-12-16) on an EG4X20 design for the core in [gatewar
 | `sys_regs.v` | ID, version, build, status, scratch, the reload request, the hardware lock |
 | `frame_port.v`, `frame_store.v`, `palette.v` | The MCU's frame into 38 ERAM9K blocks and back out for screenshots, and its colours |
 | `frame_reader.v` | The frame as a stream of RGB565 pixels with valid and ready: the interface a panel driver takes |
-| `panel_placeholder.v` | Keeps that stream moving. **Not a panel driver** yet; the interface is known since 2026-12-17: [gateware-tracing.md](gateware-tracing.md#the-balls) |
+| `panel.v` | The panel's timing with stock's counts ([gateware-tracing.md](gateware-tracing.md#stocks-numbers)), at 125 MHz / 19 |
+| `panel_port.v` | The panel's reset and the serial port to its setup registers; which layers are shown |
+| `board_out.v` | Backlight, buzzer, the probe compensation's 1 kHz |
 | `adc_port.v`, `vendor/clock_out.v` | The ADC's data pads, its two clocks (off until the MCU unlocks and turns them on), and a test pattern |
 | `trigger.v` | Edge trigger with hysteresis on every sample, two a clock, and the crossing's place between two samples |
 | `acquire.v` | One capture: decimation, peak detect, pre-trigger ring, auto and forced triggers |
@@ -37,7 +39,8 @@ What differs from the first thoughts, and why:
 
 - **The display keeps stock's indexes** (`01`, `02`, `49`, `C0`-`CC`) instead of `C0`-`DF`: Owon's bootloader and our
   resident loader use them whatever gateware runs.
-- **One clock so far.** The frame is read at 125 MHz with a pace set by the panel driver. The frame store already has
+- **One clock so far.** The frame is read at 125 MHz with a pace set by the panel driver, whose pixel clock is a register:
+  6.58 MHz against stock's 6.49 (*likely*), 80 frames a second. The frame store already has
   two clocks, for a panel that needs its own.
 - **The PLL's feedback stays inside it.** Through a clock output, TD warned of an unpredictable delay, and the clock's
   phase against the oscillator doesn't matter here.
@@ -211,4 +214,3 @@ by comparing the phase, not from a table; modulation, sweep and burst as inputs 
 | A spare MCU-FPGA line for an interrupt, or PROGRAMN | Polling, image switching |
 | How short the EXMC timings may go on the board (simulation: [gateware-registers.md](gateware-registers.md#bus-timing)) | Readout speed |
 | MXT2088 S1, S2, DFS wiring | Data format and interleave modes |
-| Order of the panel's setup words (`FC`, `FD`) and its reset | The panel driver |

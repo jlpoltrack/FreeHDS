@@ -11,11 +11,11 @@ class Pins(unittest.TestCase):
     def setUp(self):
         self.good = gw_build.pin_file()
 
-    def bad(self, text, why, real=False):
-        self.assertIn(why, " ".join(gw_build.check_pins(text, real)))
+    def bad(self, text, why):
+        self.assertIn(why, " ".join(gw_build.check_pins(text)))
 
     def test_traced_file(self):
-        self.assertEqual(gw_build.check_pins(self.good, False), [])
+        self.assertEqual(gw_build.check_pins(self.good), [])
         self.assertGreater(len(gw_build.ports()), 70)
 
     def test_refusals(self):
@@ -27,10 +27,6 @@ class Pins(unittest.TestCase):
         self.bad(self.good.replace("LOCATION = K3;", "LOCATION = R3;"), "on R3, where stock has nothing")
         self.bad(self.good + "set_pin_assignment { more } { LOCATION = J4; }\n", "more: no such port")
         self.bad(self.good + "set_pin_assignment broken\n", "isn't understood")
-
-    def test_placeholder_never_on_a_scope(self):
-        top = (gw_build.GW / "rtl/fh_top.v").read_text()
-        self.assertEqual("panel_placeholder" in top, bool(gw_build.check_pins(self.good, True)))
 
 
 if __name__ == "__main__":

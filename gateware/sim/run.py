@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Lint and simulate the gateware: one command, non-zero exit on any failure. Standard library only.
 
-    python3 gateware/sim/run.py [--no-lint] [acq|bus|capture|frame|front|top|vertical ...]
+    python3 gateware/sim/run.py [--no-lint] [acq|bus|capture|frame|front|panel|top|vertical ...]
 
 Needs iverilog, vvp and verilator: on PATH, or in $OSS_CAD_SUITE/bin, or in SDKs/oss-cad-suite beside the Repos folder.
-Outputs go to build/gateware-sim/ (frame.png is the picture that came out of the pixel stream).
+Outputs go to build/gateware-sim/ (frame.png: the picture that came out of the pixel stream, panel.png: the one the
+panel's model showed).
 """
 import argparse
 import concurrent.futures
 import os
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
@@ -57,9 +59,9 @@ def lint():
     return ok
 
 
-def test_picture():
+def test_picture(pal=None):
     """A frame as the firmware sends it and the RGB565 pixels it must become: all 16 values, nothing symmetric."""
-    pal = [0x3A0C, 0x10A3, 0xFF20, 0x6E3E, 0x07E0, 0xCE9B, 0xF8E0, 0x4A69, 0x2187, 0x7431, 0xFBE4, 0x17DE, 0xB9F7]
+    pal = pal or [0x3A0C, 0x10A3, 0xFF20, 0x6E3E, 0x07E0, 0xCE9B, 0xF8E0, 0x4A69, 0x2187, 0x7431, 0xFBE4, 0x17DE, 0xB9F7]
     px = [[0] * 320 for _ in range(240)]
     for y in range(240):
         for x in range(320):
@@ -94,6 +96,17 @@ def write_png(path, rgb565, w=320, h=240):
                      chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
+def loader_writes():
+    """The resident loader's register writes before its first frame, from src/lcd.c: [(index, value)], and the palette."""
+    text = (ROOT / "src/lcd.c").read_text()
+    pal = [int(v, 16) for v in re.findall(r"0x\w+", re.search(r"palette\[14\] = \{(.*?)\};", text, re.S)[1])]
+    pairs = re.findall(r"\{0x(\w\w), 0x(\w\w)\}", re.search(r"panel_setup\[\]\[2\] = \{(.*?)\};", text, re.S)[1])
+    duty = int(re.search(r"#else\s*#define BOOT_DUTY (\d+)", text)[1])
+    assert len(pal) == 14 and len(pairs) == 48, "src/lcd.c reads differently"
+    writes = [(0xAD, duty), (0x03, 1), *((0xC0 + i, c) for i, c in enumerate(pal))]
+    return writes + [(0xFC, int(r + v, 16)) for r, v in pairs], pal
+
+
 def simulate(name, captures, seed):
     """(passed, text to print)"""
     rtl, vendor = sources()
@@ -111,6 +124,14 @@ def simulate(name, captures, seed):
         (OUT / "palette.hex").write_text("".join(f"{c:04x}\n" for c in pal))
         (OUT / "pixels.hex").unlink(missing_ok=True)
         args = [f"+frame={OUT}/frame.hex", f"+palette={OUT}/palette.hex", f"+out={OUT}/pixels.hex"]
+    if name == "panel":
+        writes, pal = loader_writes()
+        _, words, rgb = test_picture(pal[:13])
+        for file, lines in (("panel.writes", [f"{i:02x}{v:04x}" for i, v in writes] + ["ffffff"] * (128 - len(writes))),
+                            ("panel.frame", [f"{w:04x}" for w in words]), ("panel.want", [f"{c:04x}" for c in rgb])):
+            (OUT / file).write_text("\n".join(lines) + "\n")
+        (OUT / "panel.hex").unlink(missing_ok=True)
+        args = [f"+writes={OUT}/panel.writes", f"+frame={OUT}/panel.frame", f"+want={OUT}/panel.want", f"+out={OUT}/panel.hex"]
     if name == "acq":
         cases = acq_model.make(captures, seed)
         (OUT / "acq.txt").write_text("".join(acq_model.text(c) + "\n" for c in cases))
@@ -127,6 +148,8 @@ def simulate(name, captures, seed):
         write_png(OUT / "frame.png", got)
         ok = got == rgb
         text += f"picture: {'as drawn' if ok else 'DIFFERS from the one drawn'}, {OUT / 'frame.png'}\n"
+    if name == "panel" and ok:
+        write_png(OUT / "panel.png", [int(line, 16) for line in (OUT / "panel.hex").read_text().split()])
     if name == "acq" and ok:
         ok, more = acq_report(cases, (OUT / "acq.out").read_text().splitlines())
         text += more

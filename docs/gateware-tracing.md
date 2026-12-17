@@ -20,7 +20,7 @@ unused in all but V6.1.0.) The three for the 100 MHz models share only part of i
 | L12 L13 M14 M13 G16 / H14 H16 H15 J16 K14 K16 / K15 L16 L14 M16 M15 | Panel blue 0-4 / green 0-5 / red 0-4 | traced; L13 in the other images, M14 through a wire inferred from its likes |
 | N16, P16, N14, R14 | Panel pixel clock, HSYNC (low), VSYNC (low), data enable (high) | traced; names from their timing |
 | K12, J14, J13 | Panel setup: serial data (high bit first), clock, select (low), from `FC` | traced; names from their behaviour |
-| J12 | Goes high 10,000 clocks after the write to `F8`: *likely* the panel's reset | traced; purpose inferred |
+| J12 | Goes high 5,000 clocks after configuration and after a write to `F8`: *likely* the panel's reset | traced; purpose inferred |
 | F16, R12 | Backlight (`AD` / 1000), buzzer (gated by `AB` bit 0) | traced |
 | A10 B10 A9 C9 A8 B8 A7 C7 A6 B6 A5 B5 A4 C4 | Generator DAC bits 0-13; 0 while `90` is 0 | traced |
 | E7 | Generator DAC clock | inferred: a clock output on the DAC data's clock |
@@ -31,7 +31,7 @@ unused in all but V6.1.0.) The three for the 100 MHz models share only part of i
 | N1, B3 | Coupling (`29` bits 0 and 2), CH1, CH2 | traced |
 | K3, C3 | Attenuator (`2A` bits 0 and 1), CH1, CH2 | traced |
 | M3, D3 | Bandwidth limit (`2E` bits 0 and 1), CH1, CH2 | traced |
-| T13, T14 | `AA` bits 0 and 1 (meter) | T14 traced, T13 in the other images |
+| T13, T14 | `AA` bits 0 and 1 (meter) | T14 traced. In V6.1.0, T13 is the 54 kHz pattern below and `AA` bit 0 reaches no ball; in the older images it is that bit |
 | E4 | A free-running square wave, 10,000 clocks a period, under no register | traced; *likely* the probe compensation output |
 
 A PWM output is high while its counter is below the register's value.
@@ -46,10 +46,10 @@ the oscillator's frequency (*likely*); every time below scales with it.
 | Panel line | 336 pixel clocks. HSYNC low for 1; data enable high for 320, from 10 clocks after HSYNC falls | run, two frames |
 | Panel frame | 244 lines, 81,984 clocks. VSYNC low for 1 line, falling together with HSYNC; the first of the 240 visible lines is the third | run |
 | Panel start | The timing runs from configuration on; no register starts or stops it | run |
-| Pixel clock | 500 MHz / 77 = 6.494 MHz, so 79.2 frames a second. Two such outputs, one a quarter period late: *likely* one for N16, one for the data | PLL settings; which net is which by elimination. **Measure N16 and N14 in stage 1** |
+| Pixel clock | 500 MHz / 77 = 6.494 MHz, so 79.2 frames a second. Two such outputs a quarter period apart: N16 is one of them, passed straight through, the panel's other lines change with the other | PLL settings; that these two nets are those two outputs by elimination. **Measure N16 and N14 in stage 1** |
 | Setup port (`FC`) | 16 bits, high bit first. Select low for 512 clocks of 10 MHz; serial clock 312.5 kHz, always running, rising in the middle of each bit. The transfer begins about 18 clocks after the write | run |
 | Setup port at start | One transfer of `0000` goes out by itself after configuration | run |
-| Panel reset (J12) | Low from configuration; high 10,000 clocks after the write to `F8` (1.54 ms at 6.494 MHz) | traced |
+| Panel reset (J12) | Low from configuration for 5,000 pixel clocks (0.77 ms at 6.494 MHz), then high by itself; a write to `F8` does the same again. So the panel comes up without `F8` | run |
 | Backlight (F16) | 1,001 clocks of 10 MHz (9.99 kHz), high for `AD` | run |
 | Buzzer (R12) | 2,500 clocks high, 2,500 low of 10 MHz: 2 kHz, while `AB` bit 0 is 1 | run |
 | E4 | 5,000 low, 5,000 high of 10 MHz: 1 kHz | run |
@@ -65,7 +65,7 @@ which the panel's logic raises. So generator off (E6), relays, gains, coupling, 
 reset all start low. A4 to A10 (the generator's data) give 0 except C4, the top bit, whose register starts at 1: mid-scale.
 These are our safe levels.
 
-**Left for stage 1** to measure under stock: the pixel clock and frame rate; J4 and G3 with one channel on; T13, whose pad is held by
+**Left for stage 1** to measure under stock: the pixel clock and frame rate; J4 and G3 with one channel on; T13, which carries
 a 54 kHz pattern (1,204 clocks of 125 MHz on, 1,111 off) that no register stops, for no known reason; the size of a `D0` step.
 
 **The panel has no frame memory in use:** it is a plain RGB565 panel of 320 x 240, refreshed all the time from the FPGA's

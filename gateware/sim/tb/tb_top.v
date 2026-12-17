@@ -9,13 +9,15 @@ module tb_top;
     always #50 clk10 = !clk10;
     wire [7:0]  a;
     wire [15:0] d, px_rgb;
-    wire        ne, noe, nwe, px_strobe;
+    wire        ne, noe, nwe, px_strobe, de;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
                 .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .fe_att(), .fe_gain(), .fe_dc(), .fe_bwl(),
-                .fe_pos(), .lcd_clk(px_strobe), .lcd_rgb(px_rgb));
-    defparam dut.panel.FRAME_CLKS = 500000;      // 4 ms: 76,800 pixels at 5 clocks each fit
-    defparam dut.panel.PIXEL_CLKS = 5;
+                .fe_pos(), .lcd_clk(px_strobe), .lcd_de(de), .lcd_rgb(px_rgb), .lcd_hsync(), .lcd_vsync(), .lcd_reset(),
+                .lcd_cs(), .lcd_scl(), .lcd_sda(), .backlight(), .buzzer(), .probe_comp());
+    defparam dut.lcd.CLKS = 5;                   // 3.3 ms a frame; tb_panel has the real clock
+    defparam dut.lcd.RISE = 1;
+    defparam dut.lcd.FALL = 3;
 
     integer errors, i;
     reg [15:0] v;
@@ -41,7 +43,9 @@ module tb_top;
             if (counting && px_n == 76800) frames = frames + 1;
             px_n = 0;
         end
-        if (px_strobe && counting) begin
+    end
+    always @(posedge px_strobe) begin
+        if (de && counting) begin
             v = pix(px_n);
             v = v == 1 ? 16'hFFFF : v < 3 ? 16'h0000 : 16'h1000 + v;
             if (px_rgb !== v) px_bad = px_bad + 1;

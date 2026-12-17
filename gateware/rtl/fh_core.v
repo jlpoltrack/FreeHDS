@@ -21,23 +21,31 @@ module fh_core #(
     output            adc_clk_on,
     output            adc_clk_late,
     input             alive,        // the PLL's lock itself, for what must be safe without a clock
+    output reg        live,         // out of reset and clocked: the display's outputs may move
     output     [1:0]  fe_att,
     output     [5:0]  fe_gain,
     output     [1:0]  fe_dc,
     output     [1:0]  fe_bwl,
     output     [1:0]  fe_pos,
+    output            lcd_reset,
+    output            lcd_cs,
+    output            lcd_scl,
+    output            lcd_sda,
+    output            backlight,
+    output            buzzer,
+    output            probe_comp,
     // pixel stream to the panel driver
     input             px_start,
     output            px_valid,
     input             px_ready,
-    output     [15:0] px_rgb,
-    output            px_hole,
+    output     [15:0] px_rgb,       // hole and layer not yet applied
+    output            px_hole,      // nothing of the MCU's layer here
     output            px_first,
     output            px_last
 );
     wire        wr, rd_end, unlocked;
     wire [7:0]  wa, ra;
-    wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec, rd_fe, rd_vrt;
+    wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec, rd_fe, rd_vrt, rd_panel, rd_board;
     wire [3:2]  open;
     reg  [15:0] rd;
 
@@ -55,6 +63,7 @@ module fh_core #(
     wire [14:0] f_wa, f_ra;
     wire [15:0] f_wd, f_rd, f_back, p_rgb;
     wire [3:0]  p_val;
+    wire        hole;
     frame_port port (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .we(f_we), .addr(f_wa),
                      .wdata(f_wd), .gate(f_gate));
     frame_store store (.aclk(clk), .a_we(f_we), .a_addr(f_wa), .a_wdata(f_wd), .a_rdata(f_back), .rclk(clk), .re(f_re),
@@ -62,11 +71,24 @@ module fh_core #(
     palette pal (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_pal), .value(p_val), .rgb(p_rgb));
     frame_reader reader (
         .clk(clk), .rst(rst), .start(px_start), .re(f_re), .raddr(f_ra), .rdata(f_rd), .value(p_val),
-        .value_rgb(p_rgb), .valid(px_valid), .ready(px_ready), .rgb(px_rgb), .hole(px_hole), .first(px_first),
+        .value_rgb(p_rgb), .valid(px_valid), .ready(px_ready), .rgb(px_rgb), .hole(hole), .first(px_first),
         .last(px_last));
 
+    // The display's group needs no unlocking: Owon's bootloader and our loader draw without knowing a lock
+    wire [1:0] layers;
+    initial live = 1'b0;
+    always @(posedge clk or negedge alive)
+        if (!alive) live <= 1'b0;
+        else live <= !rst;
+    panel_port setup (.clk(clk), .rst(rst), .live(live), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_panel), .layers(layers),
+                      .pin_reset(lcd_reset), .pin_cs(lcd_cs), .pin_scl(lcd_scl), .pin_sda(lcd_sda));
+    board_out board (.clk(clk), .rst(rst), .live(live), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_board), .pin_light(backlight),
+                     .pin_buzzer(buzzer), .pin_comp(probe_comp));
+    assign px_hole = hole || !layers[0];
+    wire unused = &{1'b0, layers[1]};       // the traces come with their own block
+
     always @(posedge clk)
-        rd <= rd_sys | rd_pal | rd_adc | rd_acq | rd_rec | rd_fe | rd_vrt |
+        rd <= rd_sys | rd_pal | rd_adc | rd_acq | rd_rec | rd_fe | rd_vrt | rd_panel | rd_board |
               (ra == `R_LCD_DATA ? f_back : ra == `R_LCD_WRITE ? {f_gate, f_wa} : 16'd0);
 
     // What drives a relay, a DAC, the generator or any other part takes its writes from here, not from wr
