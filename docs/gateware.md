@@ -39,37 +39,55 @@ registers: [gateware-registers.md](gateware-registers.md).
 | Place & route, bitstream | Anlogic Tang Dynasty (TD) | Required: no open-source P&R for EAGLE exists (nextpnr-himbaechel has gowin/gatemate/machxo2/ng-ultra/xilinx; Project Tang documents the bitstream and has `libtang` for EG4X20BG256, but no complete flow). TD 2026.2 SP1 for Linux x86-64 works headless (2026-12-16): the licence goes in the install's `license/` (no host lock); on Ubuntu 26.04 it also needs `libxcb-glx0 libgl1 libgtk2.0-0t64 libxcb-util1` from apt, even in batch mode. The build host is the owner's and not described here. Batch: `bin/td.sh -b build.tcl -log build.log` with `import_device eagle_20.db -package EG4X20BG256`, `read_hdl`, `read_adc`, `read_sdc`, `optimize_rtl`, `optimize_gate`, `legalize_phy_inst`, `place`, `route`, `bitgen -bit x.bit -bin x.bin` (SWUG105 section 3.2). A test counter built in 2.5 s; `.bit` is ASCII, `.bin` is the flash image (`FF` to `0x20`, sync `CC 55 AA 33`, IDCODE `00014C35`, as stock's). |
 | Pin constraints | TD `.adc` file (port to BGA ball) | `set_pin_assignment { clk } { LOCATION = R7; IOSTANDARD = LVCMOS33; }`. Ball names: `vendor/DS300_Eagle_Datasheet_en.pdf` section 4.3 (p.106; configuration modes and PLL too). Which ball reaches which part is the open question (below) |
 | Dev loading | JTAG SRAM through openFPGALoader | Volatile: power cycle restores Owon's bitstream. Add EG4X20 to the part table (or `--fpga-part`); the Anlogic `.bit` MEM_MODE path is REFRESH → JTAG_PROGRAM → CFG_IN → JTAG_START, no flash write |
-| Permanent loading | The gateware store (below): MCU SPI1 to the config flash (PB12-15), as stock's section 0 | `tools/re/spiflash.py` reads `spi1` only today; needs a write/verify path, then the stock image written back and verified before anything of ours (AGENTS.md) |
+| Permanent loading | The gateware store (below): MCU SPI1 to the config flash (PB12-15), as stock's section 0 | Built, not yet run on a scope; the stock image is written back and verified before anything of ours (AGENTS.md) |
 
 ## Gateware store: loading without JTAG
 
-JTAG on this board is awkward (case open, header CO6), so the everyday path is the firmware writing the FPGA's flash,
-with Owon's image kept as a fallback the FPGA picks by itself. Proposal, nothing built yet:
+The firmware writes the FPGA's flash itself, over USB or BLE, and keeps Owon's image as a fallback. Built and tested on
+a simulated chip on 2026-12-17 (`src/fpgaflash.c`, `src/gateware.c`, `tools/gateware.py`, commands in
+[scpi.md](scpi.md#gateware)); **not yet run on a scope**.
 
-- **Dual boot** (DS300 section 2.8.10, for flashes over 12 Mbit; ours is 16): the FPGA loads the primary image from
-  `0x000000`; if that load fails (bad CRC, half-written image) it loads the golden image at `0xD0000` instead.
-  Stock's image (726 KB, now at `0x20`) fits either slot, and the golden one ends at about `0x185500`, inside the 2 MB.
-  TD's BitWizard merges a primary and a golden image ("Merge Dual boot", SWUG110 section 4.3.4); whether the EG4X20
-  needs dual-boot options set in the primary at bitgen time is still open.
-- **Layout:** golden = Owon's image, copied once from its current place on the chip after its SHA-256 matches the
-  dump, then never written again by the firmware. Primary = ours, at most `0xC0000` (bitgen's compression shrinks it).
-- **Switching without a power cycle:** multi boot (DS300 section 2.8.11) lets a running design pull `rebootn` low
-  (at least 2.5 us) to reload from a chosen address. Our gateware gets a register for it, so the firmware can drop to
-  golden or try another image. Stock's design has no known such register, and no MCU line to `PROGRAMN` was
-  found (`re/firmware-analysis.md`), so going from stock to ours takes one power cycle. Probe it: a GPIO there would
-  allow a reload at any time. The ball is T2 (DS300 section 4.3 and TD agree; H5, named here until
-  2026-12-17, is from the table of the EG4A20BG256).
-- **Updates over USB or BLE:** `tools/oscupdate.py` sends the image to the main image, which stages it in the data
-  flash, checks it whole (length, CRC, sync word), then erases and programs the primary range and verifies it by
-  reading back. A failed write leaves a primary that does not load, so the FPGA boots golden and FreeHDS keeps
-  running. The staging area (about 1 MB) would be the unused `0x100000`-`0x1FFFFF` of the data flash, which the owner
-  gave to the logs: needs the owner and an entry in `dataflash_policy.c`.
-- **The firmware tells which gateware runs** from an ID register in ours (stock reads differently at that index) and
-  drives either one, so a fallback to golden still gives a working scope.
-- **Our gateware leaves the configuration balls alone** (the SPI1 lines, PROGRAMN, INITN, DONE): stock's app reads the
-  flash with the FPGA running, so the MCU can only rewrite it while the design keeps those balls undriven.
-- **Return to stock** writes the whole 2 MB dump back: stock's CRC check covers the first `0x177000` bytes of this
-  flash ([install-recovery.md](install-recovery.md), check 3).
+| Slot | Flash | Holds | Written by |
+|---|---|---|---|
+| Primary | `0x000000`-`0x0BFFFF` | what the FPGA loads: stock's image now, ours later | an image from the host, or the golden copy |
+| Golden | `0x0D0000`-`0x18FFFF` | stock's image, loaded when the primary is not valid | once, as a copy of the primary (`keep`) |
+
+- **Dual boot** (DS300 section 2.8.10, for flashes over 12 Mbit; ours is 16) makes the FPGA fall back on golden. *Likely*
+  without any option in the primary image; `gateware.py test-golden` finds out.
+- **Golden is safe from mistakes:** `keep` runs only if the primary has the CRC of the SWD backup, and stops if the slot
+  holds another image. Nothing a host sends can go there.
+- **A write cut short leaves no valid primary:** the first sector is erased first and programmed last, and a wrong CRC at
+  the end erases it again. No staging area is needed, as golden and the backup are both there.
+- **The scope does not need the FPGA for USB:** every wait for it in the loader and the main image has a time limit (found
+  by reading the code, not tried). So with a bad image in both slots the screen stays dark, but after about 6 s the
+  scope answers over USB and `write` or `restore` works. Owon's bootloader waits for the FPGA without limit only in its
+  install mode.
+- **Reload without switching off:** our gateware and the mapping gateware load either slot on command
+  (`gateware.py reload`), then the firmware starts over. **Stock's can't**, and no MCU line to `PROGRAMN` (ball T2) is
+  known, so going from stock to ours takes one press of the power key.
+- **The firmware tells which gateware runs** from READY and the ID registers (`:SYSTem:GATEware:INFO?`).
+- **Our gateware leaves the configuration balls alone** (the SPI1 lines, PROGRAMN, INITN, DONE), as the MCU can only reach
+  the flash while the design keeps them undriven. The firmware holds its pins only during a job.
+- **Back to stock's whole firmware:** stock's app takes a CRC over the first `0x177000` bytes of this flash, which the
+  golden copy changes; it shows it in About and compares it with nothing, as far as known
+  ([install-recovery.md](install-recovery.md)).
+
+### When the hardware arrives
+
+The probe is needed once, for steps 1 and 2. Everything after that is over USB.
+
+| # | Do | Expect |
+|---|---|---|
+| 1 | Scope on, probe wired ([hardware/README.md](hardware/README.md)): `python3 tools/re/backup.py` | `PASS` after about 15 minutes. Copy the folder to a second place |
+| 2 | `python3 tools/re/mcuflash.py write-app build/install.bin` (or the browser flasher), then the probe off | FreeHDS runs |
+| 3 | `python3 tools/re/fpgaio.py out/backup/<id>/fpgaflash.bin` | the same balls and directions as V6.1.0's. **If not, stop**: the mapping gateware is built for those |
+| 4 | `python tools/gateware.py status` | flash `C84015`, gateware `stock`, primary is the backup's image |
+| 5 | `python tools/gateware.py keep` | the golden copy is made |
+| 6 | `python tools/gateware.py prove`, then off and on | the scope works as before |
+| 7 | `python tools/gateware.py test-golden`, then off and on, then `status` | `stock`: the fallback works. Then `restore` |
+| 8 | `python3 gateware/pinmap/run.py --bitstream`, then `python tools/gateware.py write out/pinmap/pinmap.bin`, then off and on | dark screen, `status` says `none` |
+| 9 | `python tools/gateware.py map` | the 27 bus lines with their balls |
+| 10 | `python tools/gateware.py restore`, then `reload` | stock's gateware again, without the power key |
 
 ## Pinout: the main unknown
 
@@ -102,7 +120,7 @@ The board has no schematic, so map each net before writing constraints:
   side of the likely ADC balls, columns 1-3; X1 (marked 10.000 MHz) and the configuration flash (U5, GD25Q16E) sit at the
   bottom edge, where T7 and the flash balls are; rows of 22 ohm arrays face the side of the MCU's and other outputs' balls.
 - **Without a probe: the MCU and the FPGA find the bus pins together**, [gateware-pinmap.md](gateware-pinmap.md): built and
-  simulated, not yet run on the scope. The ADC's bit order and the 62 outputs stay open.
+  simulated, its bitstream made, not yet run on the scope. The ADC's bit order and the 62 outputs stay open.
 - **Bit order: JTAG SAMPLE while stock runs** and the MCU writes known patterns, untried. TD ships no BSDL file but writes
   one (`import_device eagle_20.db -package EG4X20BG256`, then `gen_bsdl`; a vendor file, not for git). Only SAMPLE leaves
   the pins alone: never EXTEST, INTEST, CLAMP, HIGHZ, PROG_EFUSE or SPI_PROGRAM. Tracing stock's routing and logic
@@ -113,10 +131,8 @@ The board has no schematic, so map each net before writing constraints:
 
 ## Phases
 
-0. **Safety and toolchain.** Verify `fpgaflash.bin` (and section 0 of the HDS272S V8.8.2 package against it); add a
-   write/verify path to `tools/re/spiflash.py` and prove writing the original image back before loading anything
-   custom; get TD running (done: see Toolchain); add EG4X20 to openFPGALoader as the escape route; prove dual boot
-   with a trivial primary over stock as golden, and loading it, on a known pin.
+0. **Safety and toolchain.** Done without the scope: TD, the write path and its tool. On the scope: steps 1-7 of "When
+   the hardware arrives". Open: EG4X20 in openFPGALoader as a second escape route.
 1. **Pin map** (above).
 2. **Minimal gateware.** (Written and simulated: bus, ID, `rebootn`, ready flag, frame store, palette. Open: all that
    touches the panel.) EXMC register slave with an ID register and the `rebootn` register, ready flag, LCD frame
@@ -133,4 +149,5 @@ The board has no schematic, so map each net before writing constraints:
 - Register compatibility with Owon's gateware: not required (owner, 2026-12-16); FreeHDS drives both while stock is
   the golden image.
 - FPGA-flash writes: allowed for testing once restoring stock is proven (owner, 2026-12-16; AGENTS.md).
-- Still open: the staging area in the data flash (above).
+- One backup over SWD, then all work over USB (owner, 2026-12-17). No staging area in the data flash: golden replaces it.
+- A bitstream of the mapping gateware from *likely* pins: agreed (owner, 2026-12-17).

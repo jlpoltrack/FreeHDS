@@ -8,7 +8,9 @@ module pinmap_core #(
     input                 ready,    // the clock is good
     input      [N-1:0]    pin,
     output     [26:0]     drv,
-    output     [26:0]     oe
+    output     [26:0]     oe,
+    output reg            reload,   // one clock: load the image at reload_from << 16 of the configuration flash
+    output reg [7:0]      reload_from
 );
     localparam [7:0] LAST = N[7:0] - 8'd1;
     localparam [4:0] NE = 5'd24, NOE = 5'd25, NWE = 5'd26, GO = 5'd31;
@@ -142,6 +144,7 @@ module pinmap_core #(
     reg         run, probe, probe1;
     reg  [31:0] clocks, highs, falls;
     always @(posedge clk) begin
+        reload <= wr && ra == 8'h11 && wd == 16'hB007;
         probe  <= level[sel];
         probe1 <= probe;
         if (run) begin
@@ -152,6 +155,7 @@ module pinmap_core #(
         if (wr) case (ra)
             8'h06: scratch <= wd;
             8'h08: sel     <= wd[7:0];
+            8'h10: reload_from <= wd[7:0];
             8'h09: begin
                 run <= wd[0];
                 if (wd[0]) begin
@@ -164,6 +168,8 @@ module pinmap_core #(
         endcase
         if (rst || clear) begin
             run     <= 1'b0;
+            reload  <= 1'b0;
+            reload_from <= 8'h0D;                                       // the golden image
             sel     <= 8'd0;
             scratch <= 16'd0;
         end
@@ -175,7 +181,7 @@ module pinmap_core #(
         else case (a)
             8'h00: rd <= 16'h464D;                                          // "FM", then its complement
             8'h01: rd <= 16'hB9B2;
-            8'h02: rd <= 16'd1;
+            8'h02: rd <= 16'd2;
             8'h03: rd <= {8'd0, N[7:0]};
             8'h04: rd <= seen[15:0];
             8'h05: rd <= twice[15:0];
@@ -189,6 +195,7 @@ module pinmap_core #(
             8'h0D: rd <= highs[31:16];
             8'h0E: rd <= falls[15:0];
             8'h0F: rd <= falls[31:16];
+            8'h10: rd <= {8'd0, reload_from};
             default: rd <= 16'd0;
         endcase
 

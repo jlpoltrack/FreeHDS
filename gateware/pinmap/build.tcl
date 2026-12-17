@@ -1,6 +1,6 @@
-# TD flow for the mapping gateware, run by pinmap/run.py --td. It ends after timing and never writes a bitstream.
+# TD flow for the mapping gateware, run by pinmap/run.py --td. run.py --bitstream adds the bitgen line.
 import_device eagle_20.db -package EG4X20BG256
-read_hdl -file {rtl/pinmap_core.v rtl/pinmap_top.v} -top pinmap_top
+read_hdl -file {rtl/pinmap_core.v rtl/fpga_reboot.v rtl/pinmap_top.v} -top pinmap_top
 read_adc pins.adc
 optimize_rtl
 read_sdc timing.sdc

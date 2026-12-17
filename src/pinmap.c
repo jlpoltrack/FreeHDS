@@ -31,6 +31,7 @@ static void send(uint32_t mask, uint32_t go, uint32_t us) {
     hw_data_out((mask & DATA) != 0U);
     uint32_t start = hw_now();
     while (hw_now() - start < PM_US(us)) {
+        hw_quiet(1);
         for (uint32_t b = 0; b < 24U; b++) {
             hw_put(IDLE & ~mask);
             wait(PM_US(3U) / 2U);
@@ -39,6 +40,7 @@ static void send(uint32_t mask, uint32_t go, uint32_t us) {
             hw_put(IDLE);
             wait(PM_US(3U) / 2U);
         }
+        hw_quiet(0);
         hw_feed();
     }
     hw_data_out(0);
@@ -86,10 +88,12 @@ static uint32_t bits_set(uint32_t v) {
 
 static void count(pm_count_t *c, uint32_t ball, int kind, uint32_t n) {
     wr(0x08, ball);
+    hw_quiet(1);
     uint32_t t = wr(0x09, 1);
     if (n) hw_burst(kind, n);
     else wait(PM_US(200U));
     c->cycles = wr(0x09, 0) - t;
+    hw_quiet(0);
     c->clocks = rd32(0x0A);
     c->highs = rd32(0x0C);
     c->falls = rd32(0x0E);
@@ -108,29 +112,39 @@ static int other_gateware(void) {
     return 0;
 }
 
-void pm_run(pm_result_t *r, uint32_t hold_us, uint32_t rounds) {
-    for (uint32_t i = 0; i < sizeof *r / 4U; i++) ((uint32_t *)r)[i] = 0;
-    r->magic = PM_MAGIC;
-    r->size = sizeof *r;
-    r->state = PM_RUNNING;
-    if (other_gateware()) {
-        r->state = PM_OTHER_GATEWARE;
-        return;
-    }
+// The FPGA learns the lines: PM_DONE when it answers, with the data bits that don't in *dead
+static uint32_t connect(uint32_t hold_us, uint32_t rounds, uint32_t *used, uint32_t *dead) {
+    *used = 0;
+    if (other_gateware()) return PM_OTHER_GATEWARE;
     // Each round holds the codes twice as long: a visit to all balls takes 10 to 230 ms, by their traffic
     for (;; hold_us *= 2U) {
-        if (r->rounds == rounds) {
-            r->state = PM_NO_ANSWER;
-            return;
-        }
-        r->rounds++;
+        if (*used == rounds) return PM_NO_ANSWER;
+        ++*used;
         send(DATA, 0, hold_us);
         send(CONTROL, 0, hold_us);
         send(NWE, 1, hold_us);
         // ID and its complement: a line stuck either way, or left to its pull-up, is wrong in one of them
-        r->dead = (uint32_t)(rd(0) ^ 0x464DU) | (uint32_t)(rd(1) ^ 0xB9B2U);
-        if (bits_set(r->dead) <= 8U) break;
+        *dead = (uint32_t)(rd(0) ^ 0x464DU) | (uint32_t)(rd(1) ^ 0xB9B2U);
+        if (bits_set(*dead) <= 8U) return PM_DONE;
     }
+}
+
+uint32_t pm_reload(uint32_t from, uint32_t hold_us, uint32_t rounds) {
+    uint32_t used, dead;
+    uint32_t state = connect(hold_us, rounds, &used, &dead);
+    if (state != PM_DONE) return state;
+    wr(0x10, from);
+    if (dead || rd(0x10) != from) return PM_NO_ANSWER;
+    wr(0x11, 0xB007);
+    return PM_DONE;
+}
+
+void pm_run(pm_result_t *r, uint32_t hold_us, uint32_t rounds) {
+    for (uint32_t i = 0; i < sizeof *r / 4U; i++) ((uint32_t *)r)[i] = 0;
+    r->magic = PM_MAGIC;
+    r->size = sizeof *r;
+    r->state = connect(hold_us, rounds, &r->rounds, &r->dead);
+    if (r->state != PM_DONE) return;
     uint32_t good = DATA & ~r->dead;
     r->version = rd(0x02);
     r->balls = rd(0x03);
@@ -154,5 +168,4 @@ void pm_run(pm_result_t *r, uint32_t hold_us, uint32_t rounds) {
         }
         r->burst_read = rd(0x06);
     }
-    r->state = PM_DONE;
 }

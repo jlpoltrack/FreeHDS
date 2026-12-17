@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""The FPGA's gateware over USB (or BLE): its flash, loading it again, and the pin mapping. No probe.
+
+    python tools/gateware.py status
+    python tools/gateware.py keep              # once: stock's image also into the golden slot
+    python tools/gateware.py prove             # once: stock's image written back over USB and checked
+    python tools/gateware.py test-golden       # empties the primary slot: does the FPGA fall back on golden?
+    python tools/gateware.py write IMAGE.bin   # an image of ours into the primary slot
+    python tools/gateware.py reload [golden]   # the FPGA loads the primary (or golden) image now
+    python tools/gateware.py map               # the pin mapping, with its gateware running (docs/gateware-pinmap.md)
+    python tools/gateware.py restore           # stock's image back into the primary slot, from the golden one
+    python tools/gateware.py read OUT.bin      # the whole flash, 2 MB
+
+Run with this repo's .venv. --backup names the FPGA flash dump that tools/re/backup.py made over SWD: the stock image is
+known by it, and nothing is written without it. write refuses anything but stock's image until prove has succeeded for
+this dump. Stock's gateware can't load another image by itself: after a first write, switch the scope off and on.
+How it works and what is untested: docs/gateware.md "Gateware store".
+"""
+import argparse
+import base64
+import hashlib
+import json
+import sys
+import time
+import zlib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE / "host"))
+import hds25s  # noqa: E402
+
+SLOT, GOLDEN, SECTOR, SIZE = 0xC0000, 0xD0000, 0x1000, 0x200000  # src/fpgaflash.h, checked against INFO?
+LINE, BLOCK = 160, 2048      # bytes in a PUT? line (256 characters) and a READ? block
+START = bytes.fromhex("cc55aa33f000000600014c35")  # sync word and the EG4X20's IDCODE, after FF padding
+JOB_S = 300.0                # the longest job: 192 sectors at 300 ms, and reading
+TRIES = 8                    # lines in a row that got no further
+ERR = hds25s.HDS25SError
+
+
+def image_ok(img: bytes) -> str | None:
+    if not img or len(img) > SLOT:
+        return f"{len(img)} bytes: an image has 1 to {SLOT}"
+    body = img.lstrip(b"\xff")
+    if not body.startswith(START) or len(img) - len(body) > 0x100:
+        return "not a flash image for the EG4X20 (TD's .bin starts with FF, then CC 55 AA 33 and the IDCODE)"
+    return None
+
+
+class Backup:
+    """The dump over SWD: stock's slot and its CRC."""
+
+    def __init__(self, path: Path):
+        if not path.exists():
+            raise ERR(f"{path}: no backup there. Make it with tools/re/backup.py, or name it with --backup")
+        data = path.read_bytes()
+        if len(data) != SIZE:
+            raise ERR(f"{path}: {len(data)} bytes, the FPGA's flash has {SIZE}")
+        self.slot = data[:SLOT]
+        why = image_ok(self.slot)
+        if why:
+            raise ERR(f"{path}: {why}")
+        self.crc = zlib.crc32(self.slot)
+        self.proof = path.with_name("fpgaflash-restore-proven.json")
+
+    def proven(self) -> bool:
+        try:
+            return json.loads(self.proof.read_text())["crc32"] == f"{self.crc:08X}"
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+
+class Gateware:
+    def __init__(self, scope, say=print):
+        self.s, self.say = scope, say
+        try:
+            f = scope.query(":SYST:GATE:INFO?").split(",")
+        except ERR as e:
+            raise ERR(f"{e}: is this FreeHDS's main image, with :SYSTem:GATEware?") from None
+        if len(f) != 6 or [int(x) for x in f[2:5]] != [0, GOLDEN, SLOT] or int(f[5]) < LINE:
+            raise ERR(f"another layout than this tool's: {f}")
+        self.jedec, self.running = f[0], f[1]
+
+    def order(self, cmd: str):
+        for _ in range(20):
+            if self.s.query(":SYST:ERR?").startswith("0"):
+                break
+        self.s.write(cmd)
+        e = self.s.query(":SYST:ERR?")
+        if not e.startswith("0"):
+            raise ERR(f"the scope refused {cmd.split(' ')[0]}: {e} (battery low without USB, a job running, or stock's "
+                      "gateware where ours is needed)")
+
+    def state(self) -> dict:
+        for left in (2, 1, 0):  # asking changes nothing, so a lost reply costs only time
+            try:
+                f = self.s.query(":SYST:GATE:STAT?").split(",", 6)
+                if len(f) == 7:
+                    break
+            except ERR:
+                if not left:
+                    raise
+            self.s.link.drain()
+        else:
+            raise ERR(f"not a state: {f}")
+        return dict(state=f[0], job=f[1], done=int(f[2]), total=int(f[3]), crc=int(f[4], 16), next=int(f[5]), why=f[6])
+
+    def wait(self, what: str, until: str = "done") -> dict:
+        end, shown = time.monotonic() + JOB_S, -1
+        while True:
+            st = self.state()
+            if st["state"] == until:
+                return st
+            if st["state"] != "busy":
+                raise ERR(f"{what}: {st['state']}, {st['why']}")
+            part = 100 * st["done"] // max(st["total"], 1) // 10 * 10
+            if part > shown:
+                self.say(f"  {what}: {part} %")
+                shown = part
+            if time.monotonic() > end:
+                raise ERR(f"{what}: still running after {JOB_S:.0f} s")
+            time.sleep(0.1)
+
+    def crc(self, addr: int, n: int) -> int:
+        self.order(f":SYST:GATE:CRC {addr},{n}")
+        return self.wait(f"reading {n // 1024} KB at {addr:#x}")["crc"]
+
+    def read(self, addr: int, n: int) -> bytes:
+        out = b""
+        while len(out) < n:
+            k = min(BLOCK, n - len(out))
+            part = self.s.query_ieee(f":SYST:GATE:READ? {addr + len(out)},{k}")
+            if len(part) != k:
+                raise ERR(f"{len(part)} of {k} bytes at {addr + len(out):#x}")
+            out += part
+        if zlib.crc32(out) != self.crc(addr, n):
+            raise ERR("what arrived has another CRC than the flash")
+        return out
+
+    def slots(self, stock_crc: int) -> tuple[bool, bool]:
+        """Whether each slot holds stock's image: primary, golden."""
+        return self.crc(0, SLOT) == stock_crc, self.crc(GOLDEN, SLOT) == stock_crc
+
+    def keep(self, b: Backup):
+        self.order(f":SYST:GATE:KEEP {b.crc:08X}")
+        self.wait("copying stock's image to the golden slot")
+
+    def restore(self, b: Backup):
+        self.order(f":SYST:GATE:REST {b.crc:08X}")
+        self.wait("copying the golden image back")
+
+    def begin(self, img: bytes, b: Backup):
+        self.order(f":SYST:GATE:BEG {len(img)},{zlib.crc32(img):08X},{b.crc:08X}")
+        self.wait("checking golden, erasing the primary slot", "receiving")
+
+    def write(self, img: bytes, b: Backup):
+        self.begin(img, b)
+        at, sent, stuck, shown = self.state()["next"], 0, 0, -1
+        while sent < len(img):  # from 0x1000 up, the first sector last
+            end = SECTOR if at < SECTOR < len(img) else len(img)
+            part = img[at:min(at + LINE, end)]
+            after = 0 if at + len(part) == len(img) > SECTOR else at + len(part)
+            b64 = base64.b64encode(part).decode().rstrip("=")
+            try:
+                got = int(self.s.query(f":SYST:GATE:PUT? {at},{b64},{zlib.crc32(part):08X}"))
+            except (ERR, ValueError):  # a lost or late reply: ask where it stands
+                time.sleep(0.2)
+                self.s.link.drain()
+                st = self.state()
+                if st["state"] != "receiving":
+                    raise ERR(f"writing: {st['state']}, {st['why']}") from None
+                got = st["next"]
+            if got == after:
+                at, sent, stuck = after, sent + len(part), 0
+            elif got == at and stuck < TRIES:
+                stuck += 1
+            else:
+                raise ERR(f"writing stopped at {at:#x}: the scope wants {got:#x}")
+            if 100 * sent // len(img) // 10 > shown:
+                shown = 100 * sent // len(img) // 10
+                self.say(f"  writing: {shown * 10} %")
+        self.order(":SYST:GATE:END")
+        self.wait("checking what was written")
+
+    def reload(self, which: str):
+        self.order(f":SYST:GATE:REL {which}")
+
+
+def again(connect, seconds: float = 25.0) -> Gateware:
+    """After a reload the firmware starts over: the scope comes back on the link."""
+    time.sleep(1.0)
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            return Gateware(connect())
+        except (ERR, OSError) as e:
+            if time.monotonic() > end:
+                raise ERR(f"the scope did not come back: {e}") from None
+            time.sleep(0.5)
+
+
+def command(a, connect, say=print) -> int:
+    g = Gateware(connect(), say)
+    if a.cmd == "read":
+        Path(a.file).write_bytes(g.read(0, SIZE))
+        say(f"{a.file}: {SIZE} bytes, SHA-256 {hashlib.sha256(Path(a.file).read_bytes()).hexdigest()}")
+        return 0
+    if a.cmd == "map":
+        if g.running != "none":
+            raise ERR(f"refused: {g.running}'s gateware runs, not the mapping one, and would take the codes for writes")
+        data = g.s.query_ieee(":SYST:GATE:MAP?", 15000)
+        out = Path(a.file or ROOT / "out/pinmap/result.bin")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(data)
+        sys.path.insert(0, str(ROOT / "gateware/pinmap"))
+        import decode
+        return int(decode.decode(data, out.with_suffix(".csv")))
+    if a.cmd == "reload":
+        g.reload("GOLD" if a.file == "golden" else "PRIM")
+        g.s.close()
+        say(f"the scope is back; gateware running: {again(connect).running}")
+        return 0
+    b = None
+    try:
+        b = Backup(Path(a.backup))
+    except ERR as e:
+        if a.cmd != "status":
+            raise
+        say(str(e))
+    if a.cmd == "status":
+        say(f"flash {g.jedec}, gateware running: {g.running} (none: nothing known answers, as with the mapping gateware)")
+        if b:
+            for name, stock in zip(("primary", "golden"), g.slots(b.crc)):
+                say(f"{name} slot: {'stock image, as in the backup' if stock else 'not the stock image'}")
+            say("writing stock back: " + ("proven" if b.proven() else "not proven yet (prove)"))
+        return 0
+    if a.cmd == "keep":
+        g.keep(b)
+        say("the golden slot holds stock's image")
+    elif a.cmd == "prove":
+        if not g.slots(b.crc)[1]:
+            raise ERR("the golden slot is not stock's image: keep first")
+        g.write(b.slot, b)
+        if g.read(0, SLOT) != b.slot:
+            raise ERR("the primary slot differs from the backup")
+        b.proof.write_text(json.dumps({"crc32": f"{b.crc:08X}", "when": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n")
+        say("stock's image written back and read back whole. Switch the scope off and on: it must work as before")
+    elif a.cmd == "test-golden":
+        if not b.proven():
+            raise ERR("prove first")
+        g.begin(b.slot, b)
+        say("the primary slot is empty. Switch the scope off and on, then run status: 'stock' means the fallback works, "
+            "'none' that it doesn't. Either way run restore afterwards")
+    elif a.cmd == "write":
+        img = Path(a.file).read_bytes()
+        why = image_ok(img)
+        if why:
+            raise ERR(f"{a.file}: {why}")
+        if not b.proven() and img != b.slot[:len(img)]:
+            raise ERR("writing stock's image back is not proven for this backup yet: run prove first (AGENTS.md)")
+        g.write(img, b)
+        say("written and checked. " + ("Switch the scope off and on to load it: stock's gateware can't by itself" if g.running == "stock"
+                                       else "Load it with reload"))
+    elif a.cmd == "restore":
+        g.restore(b)
+        say("stock's image is back in the primary slot. Load it with reload, or switch the scope off and on")
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices="status keep prove test-golden write reload map restore read".split())
+    ap.add_argument("file", nargs="?", help="write: the image; read, map: where to put it; reload: golden")
+    ap.add_argument("--backup", help="the FPGA flash's dump (default: the only out/backup/*/fpgaflash.bin, else out/firmware/'s)")
+    ap.add_argument("--ble", nargs="?", const="HDS25S", help="over the BLE bridge (its name)")
+    a = ap.parse_args(argv)
+    made = sorted(ROOT.glob("out/backup/*/fpgaflash.bin"))
+    if not a.backup and len(made) > 1:
+        ap.error("several backups: name this scope's with --backup\n  " + "\n  ".join(map(str, made)))
+    a.backup = a.backup or (made[0] if made else ROOT / "out/firmware/fpgaflash.bin")
+    if a.cmd in ("write", "read") and not a.file:
+        ap.error(f"{a.cmd} needs a file")
+    if a.cmd == "reload" and a.file not in (None, "golden", "primary"):
+        ap.error("reload takes golden or primary")
+    try:
+        return command(a, lambda: hds25s.HDS25S(ble=a.ble) if a.ble else hds25s.HDS25S())
+    except (ERR, OSError) as e:
+        print(f"FAIL: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

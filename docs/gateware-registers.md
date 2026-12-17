@@ -31,7 +31,7 @@ Every other index reads 0 and ignores writes. Kept free at stock's places for th
 **A frame word** holds four pixels of 4 bits, in stock's order: bits 7:4 the leftmost, then 3:0, 15:12, 11:8. The
 frame is 320 x 240 from the top row.
 
-**Why the display sits at stock's indexes:** Owon's bootloader waits for `49` without a time limit, and FreeHDS's
+**Why the display sits at stock's indexes:** Owon's bootloader waits for `49` without a time limit in its install mode, and FreeHDS's
 resident loader draws its screen through `01`, `02` and the palette (`src/loader/loader.c`). Neither can be changed by a
 gateware update, so any gateware must answer them. Nothing else is tied to stock.
 

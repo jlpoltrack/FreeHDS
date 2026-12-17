@@ -1,6 +1,6 @@
 // 10 MHz to 125 MHz. VCO 1000 MHz (DS300: 300-1200), fed back inside the PLL (its phase against the input is of no
-// interest here), so the phase detector runs at 10 MHz, the least DS300 allows. The loop filter values are those TD's
-// generator gave for another 125 MHz PLL: check them with TD's PLL wizard before the first load.
+// interest here), so the phase detector runs at 10 MHz, the least DS300 allows. Loop filter: what TD's wizard gives for
+// the same case (10 MHz at the detector, times 100; docs/gateware-design.md "PLL settings").
 module pll_125 (
     input  clk_10m,
     output clk_125m,
@@ -14,7 +14,7 @@ module pll_125 (
         .FEEDBK_MODE("NOCOMP"), .FEEDBK_PATH("VCO_PHASE_0"),
         .CLKC0_ENABLE("ENABLE"), .CLKC0_DIV(8), .CLKC0_CPHASE(7), .CLKC0_FPHASE(0),
         .STDBY_ENABLE("DISABLE"), .PLLRST_ENA("ENABLE"), .SYNC_ENABLE("DISABLE"),
-        .GMC_GAIN(2), .ICP_CURRENT(9), .KVCO(2), .LPF_CAPACITOR(1), .LPF_RESISTOR(8)
+        .GMC_GAIN(0), .ICP_CURRENT(9), .KVCO(2), .LPF_CAPACITOR(2), .LPF_RESISTOR(8)
     ) pll (
         .refclk(clk_10m), .fbclk(1'b0), .reset(1'b0), .stdby(1'b0), .extlock(lock), .clkc(c), .load_reg(1'b0),
         .psclk(1'b0), .psdown(1'b0), .psstep(1'b0), .psclksel(3'b000), .psdone(ps),

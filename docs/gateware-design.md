@@ -23,8 +23,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-17 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 629 (3.2 %) | 604 (3.1 %) | 38 of 64 ERAM9K | 133 MHz; 0.53 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 1104 (5.6 %) | 765 (3.9 %) | 20 ERAM32K | no timing |
+| TD 2026.2 SP1, routed | 658 (3.4 %) | 606 (3.1 %) | 38 of 64 ERAM9K | 142 MHz; 0.96 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 1092 (5.6 %) | 765 (3.9 %) | 20 ERAM32K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
@@ -64,6 +64,24 @@ tools/gw_build.py runs Yosys, and TD here or on a build host; reports to build/g
   vendor primitives behind wrappers leaves a path to an open flow if one appears for EAGLE.
 - The BUILD registers carry the git hash; a rebuild must give the same `.bin` apart from it. Our `.bin`
   is a release artifact like `app.bin`, built from the tag; Owon's never enters git.
+
+## PLL settings
+
+TD's PLL wizard needs its graphical window, which the build host has no display for, so it was not run. Its output is
+in many public projects, though: about 50 different EG4 PLLs read on 2026-12-17, plus two that come with TD. The five loop filter values
+follow from the frequency at the phase detector, and nearly every recent one agrees:
+
+| At the phase detector | GMC, ICP, KVCO, LPF C, LPF R | Seen with a total factor of |
+|---|---|---|
+| 10 to 17 MHz | 0, 9, 2, 2, 8 | 36 to 100 |
+| 24 and 25 MHz | 2, 9, 2, 1, 8 | 21 to 100 |
+| 50 MHz | 4, 13, 4, 1, 4 | 16 to 24 |
+
+- **Main gateware:** 10 MHz times 100 is in that list exactly (`0, 9, 2, 2, 8`). The values used before were those for 24 MHz.
+- **Mapping gateware:** the oscillator's 203 to 377 MHz are now divided by 16, so 13 to 24 MHz times 32, where 12 MHz times
+  36 is the nearest seen. It was 51 to 94 MHz times 8, which no example covers.
+
+Whether the PLL locks is checked on the board: our gateware shows it in STATUS, and without it the mapping one never answers.
 
 ## Clocks
 

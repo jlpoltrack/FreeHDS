@@ -1,15 +1,15 @@
 # Finding the FPGA's pins without a probe
 
 The MCU can't see the FPGA's balls, but the two chips can work out together which ball is on which bus line. State
-(2026-12-17): built and simulated, **never run on a scope**, and no bitstream has been made.
+(2026-12-17): built, simulated and made into a bitstream, **never run on a scope**.
 
 | Part | Where |
 |---|---|
 | Mapping gateware | `gateware/pinmap/rtl/` |
-| The MCU's program, run from RAM | `gateware/pinmap/mcu/` (`pinmap.c` the procedure, `main.c` the GD32) |
+| The MCU's half, in the main image | `src/pinmap.c` the procedure, `src/gateware.c` the pins; `:SYSTem:GATEware:MAP?` runs it |
 | Ball list | `gateware/pinmap/balls.py` |
-| All checks | `python3 gateware/pinmap/run.py [--td]` |
-| Start it over SWD, read the result | `tools/re/pinmap.py run`, `decode` |
+| All checks, and the bitstream | `python3 gateware/pinmap/run.py [--td \| --bitstream]`, to `out/pinmap/pinmap.bin` (not in git) |
+| Load it, run it, read the result | `tools/gateware.py write`, `map`; `gateware/pinmap/decode.py` for a stored result |
 
 ## How it works
 
@@ -44,7 +44,9 @@ MCU, shows as a missing bit; the list comes through all the same, each number be
 - The MCU never drives a data line while NE and NOE are low, and the FPGA never drives one otherwise: either rule alone
   prevents a clash. The simulation counts every violation.
 - The FPGA forgets the lines after about 0.2 s without an access.
-- The program writes no flash, keeps the power on and feeds the watchdog.
+- The MCU's half writes no flash; power hold and watchdog go on as always. It refuses when stock's gateware or ours runs.
+- The bitstream read back with `tools/re/fpgaio.py`: 27 balls can be driven, the likely bus balls; the other 154 are
+  inputs, all with a pull-up.
 
 The parts stock drives (relays, panel, backlight, generator) see only pull-ups meanwhile, as they do while the FPGA
 loads. *Likely* harmless for a second; not checked.
@@ -53,13 +55,11 @@ loads. *Likely* harmless for a second; not checked.
 
 `run.py` runs the real MCU code against the real gateware (Verilator) on made-up boards with random wiring, clocks and
 noise: the oscillator at both limits, two balls on one line, a data line on an unexpected ball, a dead data line, a
-missing line, the MCU starting over, ordinary firmware on this gateware, and other gateware under this program. TD places
-and routes it in 2,622 LUTs and 954 registers, with 0.98 ns to spare at the fastest oscillator.
+missing line, the MCU starting over, slow MCU code, a reload, ordinary firmware on this gateware, and other gateware under
+this program. TD places and routes it in 2,660 LUTs and 988 registers, with 0.64 ns to spare at the fastest oscillator.
 
-## Before the first run
+## Running it
 
-- The owner's yes to a bitstream from *likely* pins: AGENTS.md allows none so far. `build.tcl` can't write one.
-- A way to load it and to get stock back, proven first ([gateware.md](gateware.md)). Over JTAG into the FPGA's RAM it
-  would be gone at the next power-off and touch no flash.
-- The PLL's loop filter values checked with TD's PLL wizard.
-- An SWD probe on the scope, with FreeHDS running.
+[gateware.md](gateware.md#when-the-hardware-arrives), steps 8 to 10. Over USB, with stock's image kept in the golden slot
+and its way back proven first. The screen stays dark while this gateware runs. It loads the primary or golden image again on
+command (registers `10`, the address, and `11`, the key `B007`), so stock comes back without the power key.

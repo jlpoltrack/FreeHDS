@@ -46,6 +46,7 @@ set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/
   src/refs.c src/refs_app.c  # reference waveforms R1-R4 in the data flash
   src/mlog.c src/waves.c src/logcsv.c src/logs_app.c  # the meter log and the waveform records (METER.CSV, WAVnnnn.CSV)
   src/spi_hw.c  # SPI0 and its pins
+  src/gateware.c src/gateware_scpi.c src/fpgaflash.c src/spi1_hw.c src/pinmap.c  # the FPGA's flash, pin mapping and reload
   src/uart_link.c  # USART0's interrupt and pins
   src/textwin.c src/fastmem.c src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/menu_scpi.c src/sysmenu.c src/wake.c src/cal.c src/model.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c
   src/ui/gfx.c src/ui/fonts.c src/ui/fonts_text.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
@@ -141,7 +142,7 @@ function(add_app name)
   if(A_COMPOSITE)
     target_compile_definitions(${name} PRIVATE USB_COMPOSITE)
   endif()
-  target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=16)  # 12 on the loaders (their code is unchanged)
+  target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=18)  # 12 on the loaders (their code is unchanged)
   if(NOT DATAFLASH_SCK_DIV EQUAL 4)
     target_compile_definitions(${name} PRIVATE SPI_HW_PRESCALER=${DATAFLASH_SCK_DIV}U)
   endif()

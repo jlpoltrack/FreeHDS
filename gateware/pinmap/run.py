@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Check the pin mapping (docs/gateware-pinmap.md): lint, the MCU's code against the gateware, the MCU program's build.
+"""Check the pin mapping (docs/gateware-pinmap.md): lint, the MCU's code (src/pinmap.c) against the gateware.
 
     python3 gateware/pinmap/run.py [--td]     # --td: also place and route (FREEHDS_TD_*, see tools/gw_build.py)
+    python3 gateware/pinmap/run.py --bitstream   # and write out/pinmap/pinmap.bin, if every check passed
 
-Needs verilator (as gateware/sim/run.py), a C++ compiler and arm-none-eabi-gcc. Outputs: build/pinmap/. No bitstream.
+Needs verilator (as gateware/sim/run.py), a C++ compiler. Reports: build/pinmap/.
 """
 import argparse
 import concurrent.futures
+import hashlib
 import importlib.util
 import os
 import pathlib
@@ -25,7 +27,8 @@ OUT = ROOT / "build" / "pinmap"
 EXPECTED = re.compile(r"SYN-5025|SYN-5033 .*\(28\)|SYN-5054 .*'bus\[")
 # scenario, seed, oscillator MHz (203 to 377 by DS300)
 CASES = [("plain", 1, 290), ("plain", 2, 203), ("plain", 3, 377), ("plain", 4, 251.3), ("again", 5, 290), ("copy", 6, 340),
-         ("moved", 7, 290), ("dead", 8, 290), ("missing", 9, 290), ("stock", 10, 290), ("other", 11, 290)]
+         ("moved", 7, 290), ("dead", 8, 290), ("missing", 9, 290), ("stock", 10, 290), ("other", 11, 290), ("slow", 12, 290),
+         ("slow", 13, 377), ("slow", 14, 203), ("reload", 15, 290)]
 
 
 def load(path):
@@ -43,7 +46,7 @@ def run(cmd, **kw):
 def simulate(verilator):
     rtl = str(HERE / "rtl/pinmap_core.v")
     flags = ["-Wall", "-Wextra", "-Werror", "-O2"]
-    rc, text = run(["cc", *flags, "-c", str(HERE / "mcu/pinmap.c"), "-o", str(OUT / "pinmap.o")])
+    rc, text = run(["cc", *flags, "-c", str(ROOT / "src/pinmap.c"), "-o", str(OUT / "pinmap.o")])
     if rc:
         return False, text
     rc, text = run([verilator, "--cc", "--exe", "--build", "-O3", "-Wall", "-GIDLE_BITS=20", f"-GN={len(balls.balls())}",
@@ -56,19 +59,7 @@ def simulate(verilator):
     return all(rc == 0 and "PASS" in t for rc, t in done), "".join(t for _, t in done)
 
 
-def mcu_program():
-    cc = shutil.which("arm-none-eabi-gcc")
-    if not cc:
-        return False, "arm-none-eabi-gcc not found\n"
-    # All in RAM, so code and data share a segment on purpose: hence no RWX warning
-    rc, text = run([cc, "-mcpu=cortex-m4", "-mthumb", "-Os", "-std=c11", "-ffreestanding", "-nostdlib", "-Wall", "-Wextra",
-                    "-Werror", "-isystem", str(next(ROOT.glob("third_party/CMSIS*/CMSIS/Core/Include"), ROOT)), "-ffunction-sections", "-Wl,--fatal-warnings",
-                    "-Wl,--no-warn-rwx-segments", "-T", str(HERE / "mcu/ram.ld"),
-                    str(HERE / "mcu/main.c"), str(HERE / "mcu/pinmap.c"), "-lgcc", "-o", str(OUT / "pinmap.elf")])
-    return rc == 0, text
-
-
-def td():
+def td(bitstream):
     gw = load(ROOT / "tools/gw_build.py")
     host, folder = os.environ.get("FREEHDS_TD_HOST"), os.environ.get("FREEHDS_TD_DIR")
     if not host or not folder:
@@ -77,9 +68,13 @@ def td():
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     shutil.copytree(HERE / "rtl", work / "rtl")
+    shutil.copy(ROOT / "gateware/rtl/vendor/fpga_reboot.v", work / "rtl")
     for f in ("build.tcl", "timing.sdc"):
         shutil.copy(HERE / f, work)
     (work / "pins.adc").write_text(balls.pin_file())
+    if bitstream:
+        with open(work / "build.tcl", "a") as f:
+            f.write("bitgen -bin pinmap.bin -no_date_info\nputs \"FREEHDS: bitstream written\"\n")
     r = gw.td_run(work, host, folder)
     log = r.stdout + r.stderr
     (OUT / "td.log").write_text(log)
@@ -94,23 +89,33 @@ def td():
     warn += lost
     text = "".join(f"  {w[:200]}\n" for w in warn)
     text += (f"TD: {used['lut']} LUTs, {used['reg']} registers, worst slack {slack[0]} ns setup, {slack[1]} ns hold at the "
-             f"fastest oscillator; no bitstream\n")
+             f"fastest oscillator\n")
+    if "EG_LOGIC_MBOOT" not in (work / "route.area").read_text() and "mboot" not in log.lower():
+        text += "  the reload cell is gone\n"
+        warn.append("mboot")
     return min(slack) >= 0 and not warn, text
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--td", action="store_true")
+    ap.add_argument("--bitstream", action="store_true")
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     verilator = load(ROOT / "gateware/sim/run.py").tool("verilator")
-    jobs = [("simulation", lambda: simulate(verilator)), ("MCU program", mcu_program)] + ([("TD", td)] if a.td else [])
+    jobs = [("simulation", lambda: simulate(verilator))] + ([("TD", lambda: td(a.bitstream))] if a.td or a.bitstream else [])
     failed = []
     with concurrent.futures.ThreadPoolExecutor() as pool:
         for (name, _), (ok, text) in zip(jobs, pool.map(lambda j: j[1](), jobs)):
             print(text, end="")
             if not ok:
                 failed.append(name)
+    made = OUT / "td/pinmap.bin"
+    if a.bitstream and not failed:
+        final = ROOT / "out/pinmap/pinmap.bin"
+        final.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(made, final)
+        print(f"{final}: {final.stat().st_size} bytes, SHA-256 {hashlib.sha256(final.read_bytes()).hexdigest()}")
     print("pinmap: " + ("FAILED: " + ", ".join(failed) if failed else "all passed"))
     return bool(failed)
 

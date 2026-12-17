@@ -26,13 +26,18 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   ours fits `0x0800C800`-`0x0807CFFF` and the data flash's `0x100000`-`0x7FFFFF` (clusters stock's FAT marks free; the
   owner gave `0x100000`-`0x6FFFFF` to our logs on 2026-12-03); its map is `src/dflash_layout.h`.
 - **The FPGA's SPI1 flash is written only for gateware work, and only after its restore is proven** (owner, 2026-12-16;
-  read-only before that): first the backup is verified (`fpgaflash.bin` against `docs/hardware/README.md`, and section 0
-  of the HDS272S package against it), then the stock image is itself written back and verified. The way back must not
-  depend on our gateware: stock stays as the dual-boot golden image, and JTAG still works. Plan: `docs/gateware.md`.
+  read-only before that): first the backup is verified, then the stock image is itself written back and verified
+  (`tools/gateware.py prove`; its `write` refuses anything else before). The way back must not depend on our gateware:
+  the MCU writes that flash itself, stock stays as the dual-boot golden image, and JTAG still works. All writes go through
+  `fpgaflash.c`: the golden slot is only ever a copy of the primary made once, a host's image goes only to the primary and
+  only while golden has the CRC the host knows, and a slot's first sector is erased first and programmed last
+  (`test_fpgaflash`). Over USB or BLE, not SWD (owner, 2026-12-17: one SWD backup, then everything over USB).
 - **Our gateware (`gateware/`) gets a pin file only from a pin map confirmed on the board** (2026-12-17): until
   `constraints/pins.adc` exists, `build.tcl` writes no bitstream. Reason: a wrong ball can drive against the ADC, the MCU
-  or the configuration flash. The pin mapping gateware (`gateware/pinmap/`, `docs/gateware-pinmap.md`) is built on *likely*
-  pins: its `build.tcl` writes no bitstream either, until the owner agrees. `rtl/fh_regs.vh` and `docs/gateware-registers.md` change together.
+  or the configuration flash. One exception, agreed by the owner on 2026-12-17: the pin mapping gateware
+  (`gateware/pinmap/`, `docs/gateware-pinmap.md`), built on *likely* pins, may be made into a bitstream
+  (`run.py --bitstream`, to `out/`, never in git); it drives only data balls it has found, while NE and NOE are low.
+  `rtl/fh_regs.vh` and `docs/gateware-registers.md` change together.
 - **Our flash writes go through `flash.c` and `flash_policy.c`; data-flash writes are decided only in `dataflash_policy.c`**
   (no chip or block erase exists; the loaders have no SPI code). The loader writes only the main image's pages and the commit
   page; the main image only the one loader slot being written, between `flash_arm_slot` calls. Never stage 0, never the slot that booted, never a slot from the loader: a failed update always leaves the loader in

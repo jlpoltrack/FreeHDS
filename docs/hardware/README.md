@@ -156,13 +156,14 @@ In `out/firmware/` (git-ignored: Owon's firmware stays out of git). Firmware rep
 
 | `fpgaflash.bin` (two passes, identical) | SPI1 FPGA configuration flash, 2 MB | `1dc9e1ecdb9c3d46814ec2c7bfb5fd6d077f6924db2ef7db631b8184500695b6` |
 
+- A new unit: `tools/re/backup.py` makes all of these files in one go, into `out/backup/<unique ID>/`.
 - Both SPI flashes are read by `tools/re/spiflash.py dump spi0|spi1` (debugprobe, 500 kHz SWD). It halts the MCU,
   freezes the watchdog (`FWDGT_HOLD`), drives PA1 (power hold) high, runs `tools/re/spi_xfer.S` from RAM in 32 KB
   chunks, reads the chip twice (size from the JEDEC ID), then resets the core: the scope reboots. About 26 KB/s.
   (The backups above were made by its read-only predecessor, `spiflash_dump.py`.)
 - **Data-flash write-back proven** (2026-11-29): `tools/re/spiflash.py selftest` checked sector `0x7FF000` blank in
   the backup and on the chip, programmed a 256-byte page, read it back, erased the sector and checked it blank.
-  Commands used: WREN `06`, page program `02`, sector erase `20`, status `05`. The FPGA flash is read only.
+  Commands used: WREN `06`, page program `02`, sector erase `20`, status `05`. That tool only reads the FPGA flash; the main image writes it ([gateware.md](../gateware.md)).
 - Data flash (SPI0, CS PA4): JEDEC `C8 40 17`, GigaDevice 64 Mbit (the firmware analysis expected Macronix
   `C2 20 17`). 1743 of 2048 4 KB blocks blank; FAT entries include `TABLE.BIN` (*likely* calibration) and
   `WPSETT~1.DAT`.

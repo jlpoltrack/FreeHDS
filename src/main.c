@@ -15,6 +15,7 @@
 #include "loader_mgr.h"
 #include "fpga.h"
 #include "frame.h"
+#include "gateware.h"
 #include "gd32f303.h"
 #include "gen.h"
 #include "gen_scpi.h"
@@ -184,6 +185,7 @@ static __attribute__((noreturn)) void leave_for_loader(uint32_t base, uint32_t m
     scope_relay_release();               // nor the relay pulse (400 ms at most) held on
     uart_link_stop_tx();     // DMA0 channel 3
     DMA_CHCTL(DMA0, 4) = 0;  // USART0's receive ring is the loader's RAM until it starts its own (review P1)
+    gateware_reload();       // if that is why we leave
     handoff_jump(base, mailbox);
 }
 
@@ -222,6 +224,7 @@ static void usb_start(void) {
     refs_scpi_register();     // :REFerence*
     SCPI_REGISTER(loader_cmd);
     loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
+    gateware_init();        // :SYSTem:GATEware:*
 #ifdef USB_COMPOSITE  // the drive and the serial port: usb_comp.c, docs/internals.md "Composite USB"
     usb_info_init(model.name, VERSION);
     _Static_assert(FLASH_END + 12288U == 0x08080000U, "CAL.BIN is the per-unit pages up to the end of flash");
@@ -363,6 +366,11 @@ int main(void) {
             log_printf("into the loader (%s)", loader_requested ? "USB" : "UART");
             leave_for_loader(STAGE0_BASE, loader_requested ? MAILBOX_LOADER : MAILBOX_LOADER_UART);
         }
+        if (gateware_reload_due() && !res_replying()) {
+            log_printf("the FPGA loads again, then we start over");
+            leave_for_loader(STAGE0_BASE, 0);
+        }
+        gateware_poll();
         uint32_t now = board_millis();
         status.loops++;
         status.millis = now;
@@ -423,7 +431,7 @@ int main(void) {
         }
 
         // Auto-off waits while a host has configured USB or the generator drives its output
-        enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on() || selfcal_active() || logs_app_meter_log());
+        enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on() || selfcal_active() || logs_app_meter_log() || gateware_busy());
         if (pe == PM_BATTERY_WARN) modes_toast("Battery low", now);
         else if (pe == PM_AUTO_OFF) power_off("auto off", "Powering off");
         else if (pe == PM_BATTERY_OFF) power_off("battery low", "Battery low");

@@ -224,8 +224,10 @@ add_executable(test_waves test_waves.c ../src/waves.c ../src/dataflash.c ../src/
 add_executable(test_logs_app test_logs_app.c ../src/logs_app.c ../src/waves.c ../src/mlog.c ../src/dataflash.c
   ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c ../src/clock.c)
 add_executable(test_clock test_clock.c ../src/clock.c)
+add_executable(test_gateware_server gateware_server.c ../src/fpgaflash.c ../src/gateware_scpi.c ../src/scpi.c ../src/crc32.c)
+add_executable(test_fpgaflash test_fpgaflash.c ../src/fpgaflash.c ../src/gateware_scpi.c ../src/scpi.c ../src/crc32.c)
 add_executable(test_logcsv test_logcsv.c ../src/logcsv.c ../src/clock.c)
-foreach(t dataflash dataflash_store dflash_etest dflash_report shots refs mlog waves logcsv logs_app clock)
+foreach(t dataflash dataflash_store dflash_etest dflash_report shots refs mlog waves logcsv logs_app clock fpgaflash gateware_server)
   target_include_directories(test_${t} PRIVATE ../src)
   target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
   target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
@@ -242,6 +244,8 @@ add_test(NAME mlog COMMAND test_mlog)
 add_test(NAME waves COMMAND test_waves)
 add_test(NAME logs_app COMMAND test_logs_app)
 add_test(NAME clock COMMAND test_clock)
+add_test(NAME fpgaflash COMMAND test_fpgaflash)
+add_test(NAME fpgaflash_full COMMAND test_fpgaflash full)
 add_test(NAME logcsv COMMAND test_logcsv)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -320,6 +324,7 @@ add_test(NAME layout_relations COMMAND test_layout_c)
 
 # mcuflash.py's check of what write-app may flash (synthetic images, no probe)
 add_test(NAME mcuflash COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_mcuflash.py)
+add_test(NAME backup COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_backup.py)
 
 # The main image's word-wide memset, built here as os_memset and compared with the host's
 add_executable(test_fastmem test_fastmem.c ../src/fastmem.c)
@@ -591,6 +596,7 @@ endforeach()
 # (uv venv && uv pip install -r tools/requirements.txt) or with -DTOOLS_PYTHON=<python>; skipped without it
 set(TOOLS_PYTHON ${CMAKE_CURRENT_SOURCE_DIR}/../.venv/bin/python CACHE FILEPATH "Python with tools/requirements.txt")
 if(EXISTS ${TOOLS_PYTHON})
+  add_test(NAME gateware COMMAND ${TOOLS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_gateware.py $<TARGET_FILE:test_gateware_server>)
   foreach(t oscupdate c3update hds25s open_idn)
     add_test(NAME ${t} COMMAND ${TOOLS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_${t}.py)
   endforeach()

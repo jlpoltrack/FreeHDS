@@ -6,6 +6,11 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- **The FPGA's configuration flash over USB or BLE** (`:SYSTem:GATEware:*`, `tools/gateware.py`; [docs/gateware.md](docs/gateware.md)):
+  for work on our own gateware. Keeps a copy of stock's image to fall back on, writes and checks an image, puts
+  stock's back, runs the pin mapping, and loads the FPGA again where its gateware can. Nothing uses it by itself. Not yet run
+  on a scope.
+- `tools/re/backup.py`: the whole backup over SWD in one command.
 - USART0's receive pin (PA10) has its pull-up on in the main image: on a unit without the BLE bridge (the HDS242S tried
   first) a floating line could read noise as commands, or as XOFF, which pauses replies to the bridge. With a bridge
   fitted nothing changes: it drives the line. The loaders keep it floating (unchanged, so no loader update).

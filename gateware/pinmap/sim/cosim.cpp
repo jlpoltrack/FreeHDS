@@ -8,7 +8,7 @@
 #include <vector>
 #include "Vpinmap_core.h"
 #include "verilated.h"
-#include "../mcu/pinmap.h"
+#include "../../../src/pinmap.h"
 
 static const int N = 181;
 static Vpinmap_core *dut;
@@ -19,6 +19,8 @@ static uint32_t mcu = 0x07FFFFFF;
 static bool data_out, level[N];
 static int clock_ball = 60, errors, drives;
 static uint64_t ticks;
+static int reloads, reload_from;
+static uint32_t burst_reg = 6;
 static std::string what;
 
 static bool bit(const VlWide<6> &w, int i) { return w[i / 32] >> (i % 32) & 1; }
@@ -63,6 +65,11 @@ static void pass(uint64_t ps) {
         next_edge += half_ps;
         dut->clk = !dut->clk;
         if (dut->clk) ticks++;
+        dut->eval();
+        if (dut->clk && dut->reload) {
+            reloads++;
+            reload_from = dut->reload_from;
+        }
         bool moved = (now_ps / 50000 & 1) != level[clock_ball];  // 10 MHz
         level[clock_ball] = now_ps / 50000 & 1;
         if (now_ps >= next_noise) {
@@ -91,7 +98,7 @@ void hw_put(uint32_t lines) {  // two ports, the second some cycles later
     pass(20000);
     mcu = lines;
     settle();
-    pass(150000);
+    pass(what == "slow" ? 600000 : 150000);                // slow: 90 cycles to switch the lines
 }
 void hw_data_out(int on) {
     data_out = on;
@@ -112,15 +119,16 @@ uint32_t hw_now(void) {
     return (uint32_t)(now_ps * 3 / 25000);                   // 120 MHz
 }
 void hw_feed(void) {}
+void hw_quiet(int) {}
 void hw_burst(int write, uint32_t n) {                       // docs/gateware-registers.md "Bus timing"
     for (uint32_t i = 0; i < n; i++) {
-        uint32_t lines = 0xFFFF | 6U << 16 | 1U << 26;
+        uint32_t lines = 0xFFFF | burst_reg << 16 | 1U << 26;
         if (write) {
             data_out = true;
-            mcu = 0x1234 | 6U << 16 | 6U << 24;              // the data comes with NWE
+            mcu = 0x1234 | burst_reg << 16 | 6U << 24;              // the data comes with NWE
             settle();
             pass(41700);
-            mcu = 0x5AA5 | 6U << 16 | 2U << 24;
+            mcu = 0x5AA5 | burst_reg << 16 | 2U << 24;
             settle();
             pass(75000);
             mcu |= 1U << 26;
@@ -192,7 +200,21 @@ int main(int argc, char **argv) {
             pass(rng() % 300000000);
         }
         check(drives == 0, "driven without a map");
+    } else if (what == "reload") {
+        pm_run(&r, 10000, 6);
+        burst_reg = 0x11;                                    // the key's register, but not the key
+        hw_burst(1, 3);
+        burst_reg = 6;
+        check(r.state == PM_DONE && reloads == 0, "a reload without the key");
+        check(pm_reload(0x00, 10000, 6) == PM_DONE, "no reload");
+        pass(1000000);
+        check(reloads == 1 && reload_from == 0, "not one reload from the primary image");
+        check(pm_reload(0x0D, 10000, 6) == PM_DONE, "no second reload");
+        pass(1000000);
+        check(reloads == 2 && reload_from == 0x0D, "not one reload from the golden image");
+        reloads = 0;
     } else if (what == "other") {
+        check(pm_reload(0, 10000, 3) == PM_OTHER_GATEWARE, "a reload of other gateware");
         pm_run(&r, 10000, 3);
         check(r.state == PM_OTHER_GATEWARE, "other gateware not noticed");
         check(drives == 0, "driven without a map");
@@ -216,7 +238,7 @@ int main(int argc, char **argv) {
         uint32_t dead = what == "moved" ? 1U << 9 : what == "dead" ? 1U << 5 : 0;
         check(r.state == PM_DONE, "no answer");
         check(r.dead == dead, "wrong dead bits");
-        check(r.version == (1U | dead) && r.balls == ((uint32_t)N | dead), "version or ball count");
+        check(r.version == (2U | dead) && r.balls == ((uint32_t)N | dead), "version or ball count");
         check(r.echo_errors == 0 && r.scratch_errors == 0, "echo or scratch errors");
         check(r.twice == (copy_of >= 0 ? 1U << copy_of : dead | dead << 16), "second balls");
         for (int l = 0; l < PM_LINES; l++) {
@@ -241,6 +263,7 @@ int main(int argc, char **argv) {
             }
         }
     }
+    check(reloads == 0, "a reload nobody asked for");
     if (argc > 4) {
         FILE *f = fopen(argv[4], "wb");
         fwrite(&r, sizeof r, 1, f);

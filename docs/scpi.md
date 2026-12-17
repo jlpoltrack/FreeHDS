@@ -319,6 +319,28 @@ The screenshot is made as it is sent: 40 blocks of 6 rows, each read back into t
 and sent as one IDAT chunk while the last goes out (`scpi_out_t.more`, `usb.c` `stream_refill`). The reply's length is not known at its start, so it has
 no block header: a host reads to the IEND chunk (`oscm.py` does, over USB and BLE).
 
+## Gateware
+
+`src/gateware_scpi.c`: the FPGA's configuration flash, the pin mapping and the FPGA's reload, for `tools/gateware.py`
+([gateware.md](gateware.md#gateware-store-loading-without-jtag)). CRCs are zlib's CRC-32 in 8 hex digits, numbers decimal.
+Not yet run on a scope (2026-12-17).
+
+| Command | Does |
+|---|---|
+| `:SYSTem:GATEware:INFO?` | `<flash ID>,<none\|stock\|freehds>,<primary>,<golden>,<slot length>,<bytes a PUT? takes>` |
+| `:SYSTem:GATEware:STATe?` | The last job: `<idle\|busy\|receiving\|done\|failed>,<none\|crc\|keep\|restore\|write>,<done>,<total>,<CRC>,<next offset>,<why it failed, or ->` |
+| `:SYSTem:GATEware:CRC <addr>,<n>` | Starts a sum over a range; the result is in `STATe?` |
+| `:SYSTem:GATEware:READ? <addr>,<n>` | Up to 2048 bytes as an IEEE block |
+| `:SYSTem:GATEware:KEEP <CRC>` | Copies the primary slot (stock's image, with this CRC) to the golden one, once |
+| `:SYSTem:GATEware:REStore <CRC>` | Copies the golden slot, with this CRC, back to the primary one |
+| `:SYSTem:GATEware:BEGin <n>,<CRC>,<golden CRC>` | Checks golden, empties the primary slot, then takes an image (`receiving`) |
+| `:SYSTem:GATEware:PUT? <offset>,<base64>,<CRC>` | The next bytes: from `0x1000` up, the first 4 KB last. The reply is the offset wanted next, the same one again after a damaged line |
+| `:SYSTem:GATEware:END` | Checks the whole image; a wrong CRC empties the slot's start again |
+| `:SYSTem:GATEware:MAP?` | Runs the pin mapping (up to 2 s) and gives its result as a block; refused unless `INFO?` says `none` |
+| `:SYSTem:GATEware:RELoad PRIMary\|GOLDen` | The FPGA loads that image and the firmware starts over; refused with stock's gateware, which can't |
+
+Jobs run in the main loop while the scope works on; one at a time. `KEEP`, `REStore` and `BEGin` need USB or a cell above 3750 mV.
+
 ## Screenshots in flash
 
 `src/shots_scpi.c`: the shots the Save key stored (user guide, [Screenshots](user-guide.md#screenshots); format and map:
