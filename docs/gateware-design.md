@@ -12,8 +12,8 @@ the pin map.
 |---|---|
 | `fh_top.v` | Pads, clock, reset (until 0.5 ms after the PLL locks) and the vendor wrappers around `fh_core.v` |
 | `bus_slave.v` | The MCU's asynchronous bus into the 125 MHz domain |
-| `sys_regs.v` | ID, version, build, status, scratch, the reload request |
-| `frame_port.v`, `frame_store.v`, `palette.v` | The MCU's frame into 38 ERAM9K blocks, and its colours |
+| `sys_regs.v` | ID, version, build, status, scratch, the reload request, the hardware lock |
+| `frame_port.v`, `frame_store.v`, `palette.v` | The MCU's frame into 38 ERAM9K blocks and back out for screenshots, and its colours |
 | `frame_reader.v` | The frame as a stream of RGB565 pixels with valid and ready: the interface a panel driver takes |
 | `panel_placeholder.v` | Keeps that stream moving. **Not a panel driver**: the panel's interface is unknown |
 | `vendor/pll_125.v`, `vendor/fpga_reboot.v` | The PLL, and the multi-boot cell (`rebootn` high from configuration on) |
@@ -23,8 +23,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-17 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 422 (2.2 %) | 565 (2.9 %) | 38 of 64 ERAM9K | 136 MHz; 0.68 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 707 (3.6 %) | 713 (3.6 %) | 10 ERAM32K | no timing |
+| TD 2026.2 SP1, routed | 629 (3.2 %) | 604 (3.1 %) | 38 of 64 ERAM9K | 133 MHz; 0.53 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 1104 (5.6 %) | 765 (3.9 %) | 20 ERAM32K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
@@ -42,6 +42,8 @@ What differs from the first thoughts, and why:
 - **Constraints TD ignores fail the build.** A false path from NE and NOE once cancelled the 15 ns limit to the data pads
   while the timing summary still said met (review, 2026-12-17), so `tools/gw_build.py` reads TD's constraint check too,
   and checks that the bus registers sit in the pads and the reload signal reaches the configuration logic.
+- **Settled after the first review** (owner, 2026-12-17), in [gateware-registers.md](gateware-registers.md#rules-for-new-registers):
+  three clocks of read latency, the hardware lock, the frame read back by the MCU, and the rules for new registers.
 - **One frame buffer**, so a frame can tear while the MCU writes it. A second would need 38 more ERAM9K blocks; 26 are
   left.
 

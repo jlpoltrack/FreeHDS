@@ -13,6 +13,7 @@
 `define R_SCRATCH     8'h09
 `define R_REBOOT_ADDR 8'h0A
 `define R_REBOOT_KEY  8'h0B
+`define R_UNLOCK      8'h0C
 
 // At stock's indexes, with stock's meaning: Owon's bootloader and FreeHDS's resident loader use them on any gateware
 `define R_LCD_DATA    8'h01
@@ -21,5 +22,6 @@
 `define R_PALETTE     8'hC0  // C0-CC: pixel values 3-15
 
 `define FH_REBOOT_KEY 16'hB007
+`define FH_UNLOCK_HIGH 8'h5A  // the unlock key's high byte; the low one is the map's version
 
 `endif

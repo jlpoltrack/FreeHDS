@@ -1,4 +1,5 @@
-// Identity, status, scratch and the request to reload the FPGA from its flash.
+// Identity, status, scratch, the request to reload the FPGA from its flash, and the lock on everything that drives
+// hardware: only firmware made for this version of the map has the key.
 `include "fh_regs.vh"
 module sys_regs #(
     parameter [15:0] VERSION = 16'h0001,
@@ -11,7 +12,8 @@ module sys_regs #(
     input      [15:0] wd,
     input      [7:0]  ra,
     output reg [15:0] rd,           // one clock after ra; 0 for other blocks' indexes
-    input      [15:0] status,
+    input             pll_lock,
+    output reg        unlocked,
     output reg        reboot,       // one pulse
     output reg [7:0]  reboot_addr   // bits 23:16 of the image's place in the flash
 );
@@ -19,6 +21,7 @@ module sys_regs #(
     initial reboot_addr = 8'h0D;
     always @(posedge clk) begin
         reboot <= wr && wa == `R_REBOOT_KEY && wd == `FH_REBOOT_KEY;
+        if (wr && wa == `R_UNLOCK) unlocked <= wd == {`FH_UNLOCK_HIGH, VERSION[7:0]};
         if (wr && wa == `R_SCRATCH) scratch <= wd;
         if (wr && wa == `R_REBOOT_ADDR) reboot_addr <= wd[7:0];
         case (ra)
@@ -27,14 +30,16 @@ module sys_regs #(
             `R_VERSION:     rd <= VERSION;
             `R_BUILD0:      rd <= BUILD[15:0];
             `R_BUILD1:      rd <= BUILD[31:16];
-            `R_STATUS:      rd <= status;
+            `R_STATUS:      rd <= {14'd0, unlocked, pll_lock};
             `R_SCRATCH:     rd <= scratch;
             `R_REBOOT_ADDR: rd <= {8'd0, reboot_addr};
+            `R_UNLOCK:      rd <= {15'd0, unlocked};
             `R_READY:       rd <= {15'd0, !rst};  // writes in reset are lost
             default:        rd <= 16'd0;
         endcase
         if (rst) begin
             scratch     <= 16'd0;
+            unlocked    <= 1'b0;
             reboot      <= 1'b0;
             reboot_addr <= 8'h0D;            // the golden image in the dual-boot layout (docs/gateware.md)
         end

@@ -52,13 +52,15 @@ module tb_bus;
         d_p = 0;
     end
 
-    // A register file as the blocks build it: the answer one clock after the address
+    // A register file as fh_core builds it: the answer three clocks after the address
     reg [15:0] mem [0:255];
-    reg [15:0] rd;
+    reg [15:0] rd, rd1, rd2;
     reg [15:0] port_n;                            // index FF is a data port: every read moves it on by one
     integer    writes, ends;
     always @(posedge clk) begin
-        rd <= ra == 8'hFF ? port_n : mem[ra];
+        rd1 <= ra == 8'hFF ? port_n : mem[ra];
+        rd2 <= rd1;
+        rd <= rd2;
         if (wr) begin
             mem[wa] <= wd;
             writes = writes + 1;
@@ -68,7 +70,7 @@ module tb_bus;
             if (ra == 8'hFF) port_n <= port_n + 16'd1;
         end
     end
-    bus_slave dut (.clk(clk), .rst(rst), .pin_a(a_p), .pin_d(d_p), .pin_ne(ne_p), .pin_noe(noe_p), .pin_nwe(nwe_p), .pin_q(q),
+    bus_slave #(.RD_LATENCY(3)) dut (.clk(clk), .rst(rst), .pin_a(a_p), .pin_d(d_p), .pin_ne(ne_p), .pin_noe(noe_p), .pin_nwe(nwe_p), .pin_q(q),
                    .pin_oe(oe), .wr(wr), .wr_addr(wa), .wr_data(wd), .rd_addr(ra), .rd_data(rd), .rd_end(rd_end));
 
     integer errors, dir_errors, checks;
@@ -229,7 +231,7 @@ module tb_bus;
                 6: $display("shortest read with NOE falling after the address setup: %0.0f ns", best);
                 7: $display("shortest NE high, NOE with NE, every edge up to 4 ns late: %0.0f ns", best);
             endcase
-            if (best < 0 || (kind == 0 && best > 30) || (kind == 2 && best > 110) || ((kind == 4 || kind == 5 || kind == 7) && best > 15))
+            if (best < 0 || (kind == 0 && best > 30) || (kind == 2 && best > 125) || ((kind == 4 || kind == 5 || kind == 7) && best > 15))
                 errors = errors + 1;
             #200;
             want_port = port_n;

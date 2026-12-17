@@ -1,6 +1,7 @@
 // The frame path on its own: the picture in +frame (hex half-words as the firmware sends them) and +palette goes in over
 // the bus; the pixel stream, taken with a ready that stutters, goes to +out as RGB565 for run.py to compare and turn into
-// a PNG. Also the gate, a frame that is too long, a frame begun again, and a start in the middle of a frame.
+// a PNG. Also the gate, a frame that is too long, a frame begun again, a start in the middle of a frame,
+// and the frame read back and written again while the stream runs.
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_frame;
@@ -72,6 +73,24 @@ module tb_frame;
         end
     endtask
 
+    reg [15:0] got;
+    task read_back(input integer words);
+        integer k, bad;
+        begin
+            bad = 0;
+            mcu.write(`R_LCD_WRITE, 16'd0);
+            for (k = 0; k < words; k = k + 1) begin
+                mcu.read(`R_LCD_DATA, got);
+                if (got !== frame[k]) bad = bad + 1;
+                if (k % 500 == 7) mcu.read(`R_ID0, got);   // reads elsewhere don't move it
+            end
+            mcu.read(`R_LCD_WRITE, got);
+            if (got !== words) bad = bad + 1;     // gate closed, position after the last word read
+            if (bad != 0) $display("read-back: %0d of %0d wrong", bad, words);
+            errors = errors + bad;
+        end
+    endtask
+
     initial begin
         errors = 0;
         seed = 7;
@@ -105,6 +124,24 @@ module tb_frame;
         @(negedge clk) start = 0;
         repeat (1234) @(posedge clk);
         take(0);
+        fork                                      // the MCU reads the frame, then writes the same one, while it is shown
+            begin
+                read_back(19200);
+                send(19200, 0);
+            end
+            repeat (6) take(0);
+        join
+        mcu.gap_ns = 8.4;                         // reads as close and as short as the bus slave allows
+        mcu.read_ns = 115;
+        read_back(3000);
+        mcu.gap_ns = 16.7;
+        mcu.read_ns = 141.7;
+        mcu.write(`R_LCD_WRITE, 16'd1);           // reads with the gate open stay where they are
+        mcu.write(`R_LCD_DATA, frame[0]);
+        mcu.read(`R_LCD_DATA, got);
+        mcu.read(`R_LCD_WRITE, got);
+        if (got !== 16'h8001) errors = errors + 1;
+        mcu.write(`R_LCD_WRITE, 16'd0);
 
         if (errors == 0) $display("PASS frame");
         else $display("FAIL frame: %0d", errors);

@@ -82,9 +82,10 @@ The board has no schematic, so map each net before writing constraints:
 - **Stock's I/O table, offline:** `tools/re/fpgaio.py <image> --csv` lists the balls a bitstream uses with direction,
   standard, pull, PCI clamp and registers. On random TD designs not used to build its database every one of these was
   right (144 designs; the clamp on 12); settings that give the same bits are all listed. Keep its output out of git.
-  Run on ten of Owon's images, from the packages of V1.7.0 to V6.1.0 (github.com/fuho/owon_hds200, 2026-12-17), it reads
-  every ball. **The HDS25S's own V8 image is another one and not yet read**, so for this unit all this is *likely*; the
-  bus, ADC and clock balls are the same in all seven 242/272 images. Everything is 3.3 V. In V6.1.0, 113 balls are used:
+  Run on ten of Owon's images, from the packages of V1.7.0 to V6.1.0 (github.com/fuho/owon_hds200, 2026-12-17), it
+  reads every ball. **The HDS25S's own V8 image is another one and not yet read**; the work goes on as if its pins
+  were V6.1.0's, to be checked later (owner, 2026-12-17), so for this unit all this is *likely*. The bus, ADC and
+  clock balls are the same in all seven 242/272 images. Everything is 3.3 V. In V6.1.0, 113 balls are used:
 
   | Balls | Likely | Why |
   |---|---|---|
@@ -97,6 +98,14 @@ The board has no schematic, so map each net before writing constraints:
   | 62 other outputs | panel, DAC data, front end, backlight, buzzer | to be told apart on the board |
 
   Which data or address ball is which bit stays open. Drive none before it is confirmed on the board.
+- **Without a probe: let the MCU and the FPGA find the pins** (idea, 2026-12-17, nothing built). The MCU can't see the
+  FPGA's balls, but it can drive its own EXMC pins as plain outputs, one at a time in a known code. A mapping gateware
+  with every ball an input, clocked by the FPGA's internal oscillator (`EG_PHY_OSC`, about 290 MHz by DS300), finds
+  which ball follows which line. Only then, and only after the MCU has released the data lines and given a code, it
+  answers on the 16 data balls it has just learned. That gives the order of all 27 bus lines, T7's frequency, the bus's
+  real waveform in clocks, and the ADC's 16 inputs, whose bit order the statistics of a known signal tell. The 62
+  outputs stay: tracing them in stock's image, and for backlight and buzzer the owner's eyes and ears. It needs the
+  mapping image loaded, so the restore of stock proven first (AGENTS.md), over JTAG or through the FPGA's flash.
 - **Bit order: JTAG SAMPLE while stock runs** and the MCU writes known patterns, untried. TD ships no BSDL file but writes
   one (`import_device eagle_20.db -package EG4X20BG256`, then `gen_bsdl`; a vendor file, not for git). Only SAMPLE leaves
   the pins alone: never EXTEST, INTEST, CLAMP, HIGHZ, PROG_EFUSE or SPI_PROGRAM. Tracing stock's routing and logic

@@ -6,13 +6,17 @@ module palette (
     input             wr,
     input      [7:0]  wa,
     input      [15:0] wd,
+    input      [7:0]  ra,
+    output reg [15:0] rd,           // one clock after ra; 0 for other blocks' indexes
     input      [3:0]  value,
     output     [15:0] rgb           // combinational
 );
     reg [15:0] entry [3:15];
     wire [3:0] slot = wa[3:0] + 4'd3;
+    wire [3:0] rslot = ra[3:0] + 4'd3;
     integer i;
     always @(posedge clk) begin
+        rd <= ra >= `R_PALETTE && ra <= `R_PALETTE + 8'd12 ? entry[rslot] : 16'd0;
         if (wr && wa >= `R_PALETTE && wa <= `R_PALETTE + 8'd12) entry[slot] <= wd;
         if (rst) for (i = 3; i < 16; i = i + 1) entry[i] <= 16'h0000;
     end

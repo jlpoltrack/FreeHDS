@@ -77,11 +77,21 @@ module tb_top;
         expect_reg(`R_SCRATCH, 16'hA5C3);
         expect_reg(8'h30, 16'h0000);              // an index without a register
         mcu.write(8'h30, 16'hFFFF);
+        expect_reg(`R_UNLOCK, 16'h0000);          // locked from reset, and only the key for this map opens it
+        mcu.write(`R_UNLOCK, 16'h5A02);
+        expect_reg(`R_STATUS, 16'h0001);
+        mcu.write(`R_UNLOCK, 16'h5A01);
+        expect_reg(`R_UNLOCK, 16'h0001);
+        expect_reg(`R_STATUS, 16'h0003);
+        mcu.write(`R_UNLOCK, 16'h0001);
+        expect_reg(`R_STATUS, 16'h0001);
+        mcu.write(`R_UNLOCK, 16'h5A01);
         mcu.write(`R_ID0, 16'h1234);
         expect_reg(`R_ID0, 16'h4648);
         expect_reg(`R_SCRATCH, 16'hA5C3);
 
         for (i = 0; i < 13; i = i + 1) mcu.write(`R_PALETTE + i, 16'h1003 + i);
+        for (i = 0; i < 13; i = i + 1) expect_reg(`R_PALETTE + i, 16'h1003 + i);
         mcu.write(`R_LCD_WRITE, 16'd1);
         for (i = 0; i < 76800; i = i + 4)
             mcu.write(`R_LCD_DATA, {pix(i + 2), pix(i + 3), pix(i), pix(i + 1)});
@@ -97,6 +107,7 @@ module tb_top;
         // Reload: nothing by itself, nothing with a wrong key, once with the right one
         if (dut.reload.mboot.reloads != 0 || dut.reload.mboot.glitches != 0) errors = errors + 1;
         mcu.write(`R_REBOOT_ADDR, 16'h0007);
+        expect_reg(`R_REBOOT_ADDR, 16'h0007);
         mcu.write(`R_REBOOT_KEY, 16'h0001);
         #20000 if (dut.reload.mboot.reloads != 0 || dut.reload.rebootn !== 1'b1) errors = errors + 1;
         mcu.write(`R_REBOOT_KEY, `FH_REBOOT_KEY);
@@ -108,7 +119,7 @@ module tb_top;
 
         // Without its reference the PLL unlocks and the design goes back into reset
         force clk10 = 1'b0;
-        #2000 if (dut.rst !== 1'b1) errors = errors + 1;
+        #2000 if (dut.rst !== 1'b1 || dut.core.unlocked !== 1'b0) errors = errors + 1;
 
         if (errors == 0) $display("PASS top");
         else $display("FAIL top: %0d", errors);
