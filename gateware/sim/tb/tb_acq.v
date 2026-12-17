@@ -22,7 +22,7 @@ module tb_acq;
                             .first(first), .raddr(raddr), .rdata(rdata));
 
     reg [15:0] raw [0:65535];
-    integer    n, len, fi, fo, got, i, cases, act, act_at, words, settings [0:16];
+    integer    n, len, fi, fo, got, i, cases, act, act_at, words, settings [0:17];
     reg        playing;
     reg [1023:0] name;
     always @(posedge clk) begin
@@ -59,9 +59,9 @@ module tb_acq;
         repeat (5) @(posedge clk);
         #1 rst = 0;
         // mode div pre post wait trigger level hysteresis, what to do (1 force, 2 stop, 3 stop once done) and when, the
-        // signal's length, level 2, condition, T1, T2, holdoff, count
+        // signal's length, level 2, condition, T1, T2, holdoff, count, high resolution's shift
         while ($fscanf(fi, "%d", settings[0]) == 1) begin
-            for (i = 1; i < 17; i = i + 1) got = $fscanf(fi, "%d", settings[i]);
+            for (i = 1; i < 18; i = i + 1) got = $fscanf(fi, "%d", settings[i]);
             len = settings[10];
             for (i = 0; i < len; i = i + 1) got = $fscanf(fi, "%h", raw[i]);
             act = settings[8];
@@ -86,6 +86,7 @@ module tb_acq;
             write(`R_TRG_HOLD0, settings[15] & 65535);
             write(`R_TRG_HOLD1, settings[15] >> 16);
             write(`R_TRG_COUNT, settings[16]);
+            write(`R_ACQ_SHIFT, settings[17]);
             ra = `R_ACQ_STATUS;
             n = 0;
             playing = 1;
@@ -107,10 +108,12 @@ module tb_acq;
             read(`R_ACQ_FRAC);
             read(`R_ACQ_SUB1);
             read(`R_ACQ_SUB0);
+            read(`R_ACQ_COUNT1);
+            read(`R_ACQ_COUNT0);
             if (rd_acq === 16'hxxxx) $display("FAIL acq: unknown register");
             ra = `R_ACQ_STATUS;
             repeat (3) @(posedge clk);
-            #1 if (rd_acq[3]) begin
+            #1 if (rd_acq[3] || settings[0][6]) begin   // roll: the ring as it stands
                 write(`R_RD_POS, 16'd0);
                 repeat (9) @(posedge clk);
                 for (i = 0; i < words; i = i + 1) begin

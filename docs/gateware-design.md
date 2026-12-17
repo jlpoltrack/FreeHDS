@@ -44,8 +44,9 @@ What differs from the first thoughts, and why:
   two clocks, for a panel that needs its own.
 - **The PLL's feedback stays inside it.** Through a clock output, TD warned of an unpredictable delay, and the clock's
   phase against the oscillator doesn't matter here.
-- **One capture per start.** It does not arm itself again: the MCU has to read the record first anyway. Segments, averaging,
-  high resolution and roll are not built, nor are the corrections of the ADC halves' offset and gain.
+- **One capture per start.** It does not arm itself again: the MCU has to read the record first anyway. Segments and averaging
+  are not built, nor are the corrections of the ADC halves' offset and gain. Roll keeps the whole ring, with a count of
+  words written, rather than a reading pointer.
 - **Settings the capture can't do are refused**, with a status bit, rather than giving a record that looks right.
 - **The sixteen memory blocks are written out one by one**, each with its own output register: left to TD as one memory, the
   choice among them sat in the read's own clock and missed 125 MHz by 0.8 ns.

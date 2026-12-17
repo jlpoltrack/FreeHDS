@@ -25,13 +25,15 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `0C` | UNLOCK | read, write | 0 | Writing `5A01` unlocks what drives hardware, any other value locks it; the low byte is VERSION's. Reads 1 when unlocked |
 | `0D` | OPEN | read, write (locked) | 0 | Opens the outputs group by group, after UNLOCK: bit 1 the ADC (shut, its clocks stop and its phase stays where it is), bit 2 the front end's lines, bit 3 the attenuators. Locking closes all. The other groups of the plan come with their blocks |
 | `10` | ACQ_CMD | write | | Bit 0 starts a capture with the settings as they stand, also while one runs; bit 1 stops one; bit 2 triggers now, or as soon as the pre-trigger words are in |
-| `11` | ACQ_MODE | read, write | 0 | Bits 1:0: 0 two channels, 1 one channel, 2 one channel interleaved (250 MS/s at DIV 1). Bit 2: peak detect. Bit 3: the channel for 1 (0 is A). Bit 4: auto, so WAIT counts |
+| `11` | ACQ_MODE | read, write | 0 | Bits 1:0: 0 two channels, 1 one channel, 2 one channel interleaved (250 MS/s at DIV 1). Bit 2: peak detect. Bit 3: the channel for 1 (0 is A). Bit 4: auto, so WAIT counts. Bit 5: high resolution. Bit 6: roll |
 | `12`, `13` | ACQ_DIV | read, write | 1 | One sample every so many clocks of 8 ns, 24 bits |
 | `14`, `15` | ACQ_PRE, ACQ_POST | read, write | 0, `8000` | Words before the trigger's, and from it on (1 or more). Together at most 32,768 |
 | `16`, `17` | ACQ_WAIT | read, write | 20 ms | In auto: clocks from armed to a trigger of its own, 32 bits |
+| `18` | ACQ_SHIFT | read, write | 0 | High resolution: the window's sum is rounded and shifted right by this many bits (0 to 31), then clipped to 16 bits |
 | `1A` | ACQ_STATUS | read | | Bits 2:0: 0 idle, 1 starting, 2 filling, 3 armed, 4 after the trigger, 5 done. Bit 3: the record is ready. Bit 4: by a real trigger. Bit 5: the settings were refused, nothing started |
 | `1B` | ACQ_FRAC | read | 0 | Where the signal passed the level: bits 7:0 how far before the trigger's sample, in 1/256 of the time between two samples (8 ns, interleaved 4). Bit 8: interleaved, that sample is lane B's, 4 ns after A's |
 | `1C`, `1D` | ACQ_SUB | read | 0 | Clocks from the start of the trigger word's window to the trigger's sample |
+| `1E`, `1F` | ACQ_COUNT | read | 0 | Words written since the start, 32 bits |
 | `30` | TRG_MODE | read, write | 0 | Bits 1:0: the direction, 0 rising, 1 falling, 2 or 3 either (for each kind below). Bit 2: the channel (interleaved: both lanes). Bits 6:4: the kind, below. Bits 12:8: 0 DC; 1 to 24 AC coupling, the mean taken over about 2^n clocks |
 | `31` | TRG_LEVEL | read, write | 0 | ADC counts, signed |
 | `32` | TRG_HYST | read, write | 12 | Counts the signal must have been on the other side of a level since the start; 0 counts as 1. Past the ADC's range it never triggers. For both levels |
@@ -73,6 +75,16 @@ Every other index reads 0 and ignores writes.
 | Interleaved, DIV 2 or more | as one channel, from half A | 2 x DIV |
 | Peak, two channels | two words: B min, A min; then B max, A max | 2 x DIV for the pair; PRE and POST must be even |
 | Peak, one channel or interleaved | max, min | 2 x DIV; interleaved, over both halves |
+| High resolution, two channels | two words: A's sum, then B's, each of 2 x DIV samples | 2 x DIV for the pair; PRE and POST must be even |
+| High resolution, one channel | the sum of DIV samples | DIV |
+| High resolution, interleaved | the sum of both halves' 2 x DIV samples | DIV |
+
+A high-resolution word is a signed 16-bit sum, rounded and shifted right by ACQ_SHIFT and clipped: the firmware, which knows
+how many samples went in, scales it once a record. Choose the shift so the largest sum, 128 x samples, just fits 16 bits.
+
+**Roll** (ACQ_MODE bit 6) fills the whole ring without end: it never arms, PRE, POST and the trigger are not used, and RD_POS
+is the ring's own address. Word k since the start sits at k modulo the ring's size; read ACQ_COUNT and take the words
+before it. A stop ends it and leaves the words. Works with peak detect and high resolution.
 
 **Trigger kinds** (TRG_MODE bits 6:4), each on crossings of the levels with the hysteresis: 0 edge; 1 pulse width: from a crossing of
 the level to the next the other way (direction 0 a high pulse, 1 a low one), when the width meets TRG_COND; 2 runt: passes the lower
@@ -83,7 +95,7 @@ start). A sample that passes both levels counts as crossing the nearer one first
 
 The trigger always compares every sample, whatever DIV is. Its word is number PRE of the record, and the moment is
 `SUB` clocks (and 4 ns in lane B) into that word's window, less `FRAC`. **Refused settings:** POST or DIV 0, more than
-32,768 words, mode 3, odd counts with peak detect on two channels. A stop before the end leaves no record.
+32,768 words, mode 3, peak detect with high resolution, odd counts with either on two channels. A stop before the end leaves no record.
 
 **A capture:** write the settings, 1 to ACQ_CMD, poll ACQ_STATUS for bit 3, read SUB and FRAC, 0 to RD_POS, then read
 RD_DATA as often as there are words: 32,768 take about 5 ms. **Without an ADC** (its balls are not confirmed): set ADC_DATA to

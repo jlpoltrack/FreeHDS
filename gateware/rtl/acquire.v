@@ -1,6 +1,6 @@
-// One capture: windows of samples into a ring, until POST words from the trigger's window on are in.
-// A window is one word (two with peak detect on two channels) and lasts DIV clocks, or 2 x DIV where a word needs two
-// samples. The samples are delayed to meet the trigger, so "this clock's sample" is the one fire speaks of.
+// One capture: windows of samples into a ring, until POST words from the trigger's window on are in (in roll, without
+// end). A window is one word (two with peak or high resolution on two channels) and lasts DIV clocks, or 2 x DIV where
+// it needs two samples. The samples are delayed to meet the trigger: "this clock's sample" is the one fire speaks of.
 // Every setting is taken over at the start. docs/gateware-registers.md has the formats.
 `include "fh_regs.vh"
 module acquire #(parameter AW = 15) (
@@ -22,7 +22,8 @@ module acquire #(parameter AW = 15) (
     localparam [16:0] SIZE = 17'd1 << AW;
 
     // As written, and as the running capture uses them
-    reg [4:0]  mode_w;
+    reg [6:0]  mode_w;
+    reg [4:0]  shift_w, shift;
     reg [23:0] div_w, div;
     reg [15:0] pre_w, post_w;
     reg [31:0] wait_w;
@@ -31,7 +32,8 @@ module acquire #(parameter AW = 15) (
     reg [1:0]  cond_w, cond;
     reg [31:0] t1_w, t1, t2_w, t2, hold_w, hold;
     reg [15:0] count_w, count;
-    reg        one, ilv, peak, src, auto_on;
+    reg        one, ilv, peak, src, auto_on, hires, roll;
+    reg [31:0] written;                     // words since the start
 
     reg [2:0]  state, prep;
     reg        start, stop, force_now, refused, real_trg, lane_b;
@@ -76,7 +78,7 @@ module acquire #(parameter AW = 15) (
     reg  [23:0]   left;
     reg           last, half, fresh, full, twice;   // last clock of a half window; fresh: the half's first
     reg  [AW-1:0] win;                      // the ring address of this window's first word
-    wire          pair = peak && !one;      // two words a window
+    wire          pair = (peak || hires) && !one;   // two words a window
     wire          win_end = last && (half || !twice);
     wire [1:0]    words = pair ? 2'd2 : 2'd1;
     reg  [15:0]   pre_n, post_n;
@@ -103,6 +105,19 @@ module acquire #(parameter AW = 15) (
     reg        more;
     reg [15:0] second;
 
+    // High resolution: a window's sum, rounded, shifted right by SHIFT and clipped to 16 bits, three clocks later
+    reg  signed [32:0] sa, sb;
+    reg  signed [33:0] ha, hb, ra_, rb_, rnd;
+    reg  signed [33:0] qa, qb;
+    reg  [AW-1:0] hw, hw1, hw2;
+    reg           hgo, hgo1, hgo2;
+    wire signed [8:0]  inc_a = ilv ? lo + hi : $signed({a[7], a});
+    wire signed [32:0] sum_a = (open ? 33'sd0 : sa) + {{24{inc_a[8]}}, inc_a};
+    wire signed [32:0] sum_b = (open ? 33'sd0 : sb) + {{25{b[7]}}, b};
+    function [15:0] clip(input signed [33:0] v);
+        clip = v > 34'sd32767 ? 16'h7FFF : v < -34'sd32768 ? 16'h8000 : v[15:0];
+    endfunction
+
     always @(posedge clk) begin
         start <= 1'b0;
         stop  <= 1'b0;
@@ -113,7 +128,8 @@ module acquire #(parameter AW = 15) (
                 stop  <= wd[1];
                 if (wd[2]) force_now <= 1'b1;
             end
-            `R_ACQ_MODE:  mode_w <= wd[4:0];
+            `R_ACQ_MODE:  mode_w <= wd[6:0];
+            `R_ACQ_SHIFT: shift_w <= wd[4:0];
             `R_ACQ_DIV0:  div_w[15:0] <= wd;
             `R_ACQ_DIV1:  div_w[23:16] <= wd[7:0];
             `R_ACQ_PRE:   pre_w <= wd;
@@ -139,20 +155,45 @@ module acquire #(parameter AW = 15) (
         // The memory's write side
         we   <= 1'b0;
         more <= 1'b0;
+        hgo  <= 1'b0;
+        hgo1 <= hgo;
+        hgo2 <= hgo1;
         if (more) begin
             we    <= 1'b1;
             waddr <= waddr + 1'b1;
             wdata <= second;
         end
+        if (we) written <= written + 32'd1;
+        ra_ <= ha + rnd;
+        rb_ <= hb + rnd;
+        hw1 <= hw;
+        qa  <= ra_ >>> shift;
+        qb  <= rb_ >>> shift;
+        hw2 <= hw1;
+        if (hgo2) begin
+            we     <= 1'b1;
+            waddr  <= hw2;
+            wdata  <= clip(qa);
+            second <= clip(qb);
+            more   <= pair;
+        end
         if (run) begin
             if (fresh && !half) held <= a;
-            if (peak ? win_end : (fresh && (half || !twice))) begin
+            sa <= sum_a;
+            sb <= sum_b;
+            if (hires && win_end) begin
+                ha  <= {sum_a[32], sum_a};
+                hb  <= {sum_b[32], sum_b};
+                hw  <= win;
+                hgo <= 1'b1;
+            end
+            if (!hires && (peak ? win_end : (fresh && (half || !twice)))) begin
                 we    <= 1'b1;
                 waddr <= win;
                 wdata <= peak ? (one ? {ahi, alo} : {blo, alo}) : twice ? {a, held} : {b, a};
                 more  <= pair;
             end
-            second <= {bhi, ahi};
+            if (!hires) second <= {bhi, ahi};
             amin <= alo;
             amax <= ahi;
             bmin <= blo;
@@ -169,16 +210,16 @@ module acquire #(parameter AW = 15) (
         case (state)
             PREP: begin                             // the trigger's limits and the samples settle
                 prep  <= prep - 3'd1;
-                twice <= (one && !full) || peak;
+                twice <= hires ? !one : (one && !full) || peak;
                 fresh <= 1'b1;
                 half  <= 1'b0;
                 last  <= div == 24'd1;
                 left  <= div - 24'd1;
                 sub   <= 25'd0;
                 need  <= pre_n;
-                if (prep == 3'd0) state <= pre_n == 16'd0 ? ARMED : FILL;
+                if (prep == 3'd0) state <= pre_n == 16'd0 && !roll ? ARMED : FILL;
             end
-            FILL: if (win_end) begin
+            FILL: if (win_end && !roll) begin
                 need <= need - step;
                 if (need == step) state <= ARMED;
             end
@@ -205,8 +246,15 @@ module acquire #(parameter AW = 15) (
         if (start) begin
             state <= IDLE;
             refused <= total > SIZE || post_w == 16'd0 || div_w == 24'd0 || mode_w[1:0] == 2'd3 ||
-                       (mode_w[2] && mode_w[1:0] == 2'd0 && (pre_w[0] || post_w[0]));
+                       (mode_w[2] && mode_w[5]) ||
+                       ((mode_w[2] || mode_w[5]) && mode_w[1:0] == 2'd0 && (pre_w[0] || post_w[0]));
             {auto_on, src, peak} <= {mode_w[4], mode_w[3] && mode_w[0], mode_w[2]};
+            {roll, hires} <= mode_w[6:5];
+            shift   <= shift_w;
+            rnd     <= shift_w == 5'd0 ? 34'sd0 : 34'sd1 <<< (shift_w - 5'd1);
+            written <= 32'd0;
+            first   <= {AW{1'b0}};
+            {we, more, hgo, hgo1, hgo2} <= 5'b00000;   // nothing of the last capture is written into this one
             one    <= mode_w[1:0] != 2'd0;
             ilv    <= mode_w[1:0] == 2'd2;
             full   <= mode_w[1:0] == 2'd2 && !mode_w[2] && div_w == 24'd1;
@@ -232,14 +280,18 @@ module acquire #(parameter AW = 15) (
         if (begin_now) state <= PREP;
 
         case (ra)
-            `R_ACQ_MODE:   rd <= {11'd0, mode_w};
+            `R_ACQ_MODE:   rd <= {9'd0, mode_w};
+            `R_ACQ_SHIFT:  rd <= {11'd0, shift_w};
+            `R_ACQ_COUNT0: rd <= written[15:0];
+            `R_ACQ_COUNT1: rd <= written[31:16];
             `R_ACQ_DIV0:   rd <= div_w[15:0];
             `R_ACQ_DIV1:   rd <= {8'd0, div_w[23:16]};
             `R_ACQ_PRE:    rd <= pre_w;
             `R_ACQ_POST:   rd <= post_w;
             `R_ACQ_WAIT0:  rd <= wait_w[15:0];
             `R_ACQ_WAIT1:  rd <= wait_w[31:16];
-            `R_ACQ_STATUS: rd <= {10'd0, refused, real_trg, state == DONE && !busy, state};
+            `R_ACQ_STATUS: rd <= {10'd0, refused, real_trg, state == DONE && !busy && !hgo && !hgo1 && !hgo2 && !more,
+                              state};
             `R_ACQ_FRAC:   rd <= {7'd0, lane_b, back};
             `R_ACQ_SUB0:   rd <= trg_sub[15:0];
             `R_ACQ_SUB1:   rd <= {7'd0, trg_sub[24:16]};
@@ -260,7 +312,12 @@ module acquire #(parameter AW = 15) (
 
         if (rst) begin
             state  <= IDLE;
-            mode_w <= 5'd0;
+            mode_w <= 7'd0;
+            shift_w <= 5'd0;
+            written <= 32'd0;
+            hgo   <= 1'b0;
+            hgo1  <= 1'b0;
+            hgo2  <= 1'b0;
             div_w  <= 24'd1;
             pre_w  <= 16'd0;
             post_w <= SIZE[15:0];

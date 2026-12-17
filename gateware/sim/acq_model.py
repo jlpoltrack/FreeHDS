@@ -11,6 +11,7 @@ FAR = 2 ** 32 - 1
 FIRST = 6               # the signal's sample that opens the first window (fitted: no other number passes)
 FORCE = -4              # clocks from a force command to the trigger it makes (fitted)
 AC_SEED = 3             # the AC coupling's mean starts at the sample this far after FIRST (fitted)
+STOP = -3               # roll: windows written before the stop command's sample plus this are in (fitted)
 
 
 def signal(rnd, n):
@@ -38,11 +39,15 @@ def make(count, seed):
     rnd, cases = random.Random(seed), []
     for i in range(count):
         fmt, peak = rnd.choice((TWO, ONE, ILV)), rnd.random() < 0.4
+        hires = not peak and rnd.random() < 0.4
+        roll = rnd.random() < 0.12
         div = rnd.choice((1, 1, 2, 3, 4, 7, 10))
         total = rnd.choice((SIZE, SIZE, rnd.randint(2, SIZE), 2))
         pre = rnd.choice((0, total // 2, rnd.randint(0, total - 1), total - 1))
         post = total - pre
-        if fmt == TWO and peak:
+        if roll:
+            pre, post = 0, SIZE
+        if fmt == TWO and (peak or hires):
             pre, post = pre & ~1, max(post & ~1, 2)
         if i % 25 == 24:                    # settings it must refuse
             what = rnd.randrange(5)
@@ -52,12 +57,19 @@ def make(count, seed):
                 post = 0
             elif what == 2:
                 div = 0
+            elif what == 3:
+                fmt, peak, hires, pre, post = TWO, rnd.random() < 0.5, True, 4, 5
             else:
-                fmt, peak, pre, post = TWO, True, 4 - what % 2, 5 + what % 2
+                fmt, peak, hires, pre, post = TWO, True, False, 3, 6
         auto = rnd.random() < 0.4
         wait = rnd.choice((0, 1, 50, 700))
         act, at = rnd.choice(((0, 0),) * 4 + ((3, 0),) * 2 + ((1, rnd.randint(20, 1500)), (2, rnd.randint(20, 900))))
+        n_win = max(div, 1) * (2 if fmt == TWO else 1)          # high resolution's samples a channel and window
+        shift = rnd.choice((0, 0, 1, max(0, math.ceil(math.log2(n_win * (2 if fmt == ILV else 1))) + 7 - 15),
+                            rnd.randint(0, 12), 31))
         n = 24 + (pre + post) * max(div, 1) * 2 + 1500
+        if roll:                            # the stop inside the signal, after the bench's own writes
+            act, at = 2, rnd.choice((rnd.randint(40, 80), rnd.randint(80, n - 60)))
         if fmt == ILV:
             both = signal(rnd, 2 * n)
             a, b = both[0::2], both[1::2]
@@ -73,15 +85,16 @@ def make(count, seed):
                           edge=rnd.randrange(4), tsrc=rnd.randrange(2), level=level,
                           hyst=rnd.choice((0, 1, 5, 12, 60, 255)), act=act, at=at, a=a, b=b, kind=kind,
                           ac=rnd.choice((0, 0, 0, 1, 3, 6, 10, 18, 30)), level2=level2, cond=rnd.randrange(4),
-                          t1=span(), t2=span(), hold=rnd.choice((0, 0, 0, span())), count=rnd.choice((0, 1, 2, 3, 7))))
+                          t1=span(), t2=span(), hold=rnd.choice((0, 0, 0, span())), count=rnd.choice((0, 1, 2, 3, 7)),
+                          hires=hires, roll=roll, shift=shift))
     return cases
 
 
 def text(c):
-    mode = c["fmt"] | c["peak"] << 2 | c["src"] << 3 | c["auto"] << 4
+    mode = c["fmt"] | c["peak"] << 2 | c["src"] << 3 | c["auto"] << 4 | c["hires"] << 5 | c["roll"] << 6
     trg = c["edge"] | c["tsrc"] << 2 | c["kind"] << 4 | c["ac"] << 8
     head = (mode, c["div"], c["pre"], c["post"], c["wait"], trg, c["level"], c["hyst"], c["act"], c["at"], len(c["a"]),
-            c["level2"], c["cond"], c["t1"], c["t2"], c["hold"], c["count"])
+            c["level2"], c["cond"], c["t1"], c["t2"], c["hold"], c["count"], c["shift"])
     return " ".join(map(str, head)) + "\n" + " ".join(f"{(b & 255) << 8 | a & 255:04x}" for a, b in zip(c["a"], c["b"]))
 
 
@@ -201,8 +214,23 @@ def crossings(c):
 
 
 def refused(c):
-    return (c["pre"] + c["post"] > SIZE or c["post"] == 0 or c["div"] == 0 or
-            (c["fmt"] == TWO and c["peak"] and (c["pre"] | c["post"]) & 1))
+    return (c["pre"] + c["post"] > SIZE or c["post"] == 0 or c["div"] == 0 or (c["peak"] and c["hires"]) or
+            (c["fmt"] == TWO and (c["peak"] or c["hires"]) and (c["pre"] | c["post"]) & 1))
+
+
+def clocks_of(c):
+    """A window's clocks, and its words."""
+    pair = c["fmt"] == TWO and (c["peak"] or c["hires"])
+    if c["hires"]:
+        return c["div"] * (2 if c["fmt"] == TWO else 1), 1 + pair
+    return c["div"] * (2 if c["peak"] or c["fmt"] == ONE or (c["fmt"] == ILV and c["div"] > 1) else 1), 1 + pair
+
+
+def high(c, values):
+    """A high-resolution word: the sum, rounded, shifted and clipped."""
+    s = c["shift"]
+    v = (sum(values) + (1 << s - 1 if s else 0)) >> s
+    return max(-32768, min(32767, v)) & 0xFFFF
 
 
 def window(c, start, clocks):
@@ -212,6 +240,11 @@ def window(c, start, clocks):
 
     def word(high, low):
         return (high & 255) << 8 | low & 255
+    if c["hires"]:
+        cut = slice(start, start + clocks)
+        if c["fmt"] == TWO:
+            return [high(c, a[cut]), high(c, b[cut])]
+        return [high(c, x[cut] + (b[cut] if c["fmt"] == ILV else []))]
     if c["peak"]:
         cut = slice(start, start + clocks)
         if c["fmt"] == TWO:
@@ -226,11 +259,13 @@ def window(c, start, clocks):
 def check(c, line):
     """'' when the result is right, else what is wrong."""
     got = line.split()[1:]
-    status, frac, sub1, sub0 = (int(x, 16) for x in got[:4])
+    status, frac, sub1, sub0, count1, count0 = (int(x, 16) for x in got[:6])
+    count, got = count1 << 16 | count0, got[:4] + got[6:]
     if refused(c):
         return "" if status == 0x20 else f"not refused: status {status:x}"
-    per = 2 if c["fmt"] == TWO and c["peak"] else 1
-    clocks = c["div"] * (2 if c["peak"] or c["fmt"] == ONE or (c["fmt"] == ILV and c["div"] > 1) else 1)
+    clocks, per = clocks_of(c)
+    if c["roll"]:
+        return rolled(c, status, count, got[4:-1], clocks, per)
     armed = FIRST + c["pre"] // per * clocks
     seen = crossings(c)
     real = min((i for i in seen if i >= armed), default=None)
@@ -264,3 +299,26 @@ def check(c, line):
     if int(got[-1], 16) != (c["pre"] + c["post"]) % SIZE:
         return f"position {got[-1]} after the last read"
     return ""
+
+
+def written_at(c, k, clocks):
+    """The sample at which window k is written: peak and high resolution at its end, others at their last sample."""
+    start = FIRST + k * clocks
+    if c["hires"] or c["peak"]:
+        return start + clocks - 1
+    return start + (c["div"] if clocks == 2 * c["div"] else 0)
+
+
+def rolled(c, status, count, read, clocks, per):
+    """Roll: the ring holds the last words written, at their number modulo its size, until the stop."""
+    if status & 0x3F:
+        return f"status {status:x} after the stop"
+    wins = sum(1 for k in range(len(c["a"])) if written_at(c, k, clocks) < c["at"] + STOP)
+    if count != wins * per:
+        return f"{count} words written, expected {wins * per}"
+    ring = {}
+    for k in range(min(wins, (len(c["a"]) - FIRST) // clocks)):
+        for w, word in enumerate(window(c, FIRST + k * clocks, clocks)):
+            ring[(k * per + w) % SIZE] = word
+    bad = [k for k, x in enumerate(read) if k in ring and ("x" in x or int(x, 16) != ring[k])]
+    return f"{len(bad)} ring words wrong, the first at {bad[0]}" if bad else ""

@@ -36,10 +36,13 @@
 `define R_ACQ_POST    8'h15
 `define R_ACQ_WAIT0   8'h16
 `define R_ACQ_WAIT1   8'h17
+`define R_ACQ_SHIFT   8'h18
 `define R_ACQ_STATUS  8'h1A
 `define R_ACQ_FRAC    8'h1B
 `define R_ACQ_SUB0    8'h1C
 `define R_ACQ_SUB1    8'h1D
+`define R_ACQ_COUNT0  8'h1E
+`define R_ACQ_COUNT1  8'h1F
 `define R_TRG_MODE    8'h30
 `define R_TRG_LEVEL   8'h31
 `define R_TRG_HYST    8'h32
