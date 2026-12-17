@@ -65,7 +65,8 @@ void uart_link_init(void) {
     usart_init(USART0, UART_LINK_BAUD);  // RCU reset first: drops whatever the bootloader left
     // TX idles high once the pin is the USART's: the bridge reads a low line as "scope off" and sleeps
     gpio_config(GPIOA, GPIO_PIN_9, GPIO_AF_PP | GPIO_50MHZ);
-    gpio_config(GPIOA, GPIO_PIN_10, GPIO_IN_FLOATING);
+    // RX pulled up: on a unit with no bridge (HDS242S) a floating line would read noise as bytes, XOFF included
+    gpio_config(GPIOA, GPIO_PIN_10, GPIO_IN_PULLUP);
     uart_dma_start();  // also DMA0's clock
     uart_dma_set_ctl(uart_scpi_flow_ctl);  // XON and XOFF from the bridge
     uart_dma_set_room(uart_scpi_rx_room);  // a batch of queries waits in the ring, not dropped (-363)

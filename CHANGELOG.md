@@ -4,6 +4,12 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## Unreleased
+
+- USART0's receive pin (PA10) has its pull-up on in the main image: on a unit without the BLE bridge (the HDS242S tried
+  first) a floating line could read noise as commands, or as XOFF, which pauses replies to the bridge. With a bridge
+  fitted nothing changes: it drives the line. The loaders keep it floating (unchanged, so no loader update).
+
 ## 0.19.0 (2026-12-12)
 
 - **Renamed FreeHDS on GitHub** (it was Hardware-FreeHDS) **and made public** (2026-12-12): the history starts with the
