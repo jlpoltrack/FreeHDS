@@ -22,6 +22,7 @@ class Sim:
     def __init__(self, net, outputs, clock=None):
         self.n, self.state, self.inputs, self.code, self.lines = net, {}, {}, {}, []
         self.clock, self.regs = clock, {}
+        self.foreign, self.falling = set(), set()    # registers it can't play: another clock, the falling edge
         todo, seen = list(outputs), set()
         while todo:
             g = todo.pop()
@@ -36,6 +37,10 @@ class Sim:
             if r["clk"][:2] == self.clock:
                 self.regs[g] = r, net.setup(g)
                 todo += [r["d"], r["ce"], r["sr"]]
+                if self.regs[g][1]["falling"]:
+                    self.falling.add(g)
+            else:
+                self.foreign.add(g)
         self.slot = {}
         self.reset()
         # The whole next state as one compiled function: the panel's 80,000 clocks a frame need it

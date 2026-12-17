@@ -66,10 +66,10 @@ reset all start low. A4 to A10 (the generator's data) give 0 except C4, the top 
 These are our safe levels.
 
 **Left for stage 1** to measure under stock: the pixel clock and frame rate; J4 and G3 with one channel on; T13, which carries
-a 54 kHz pattern (1,204 clocks of 125 MHz on, 1,111 off) that no register stops, for no known reason; the size of a `D0` step.
+a 54 kHz pattern (1,204 clocks of 125 MHz on, 1,111 off) that no register stops, for no known reason; the size of a `D0` step; J12 and the picture after a cold start (the main image writes `F8`, which pulls J12 low, after it has set the panel up: either J12 doesn't clear the setup or that order is wrong); the clocks from HSYNC's fall to data enable.
 
 **The panel has no frame memory in use:** it is a plain RGB565 panel of 320 x 240, refreshed all the time from the FPGA's
-block RAM (horizontal counts 9-328 and lines 3-242 are visible). So our gateware needs its frame store, as built. At least 13
+block RAM (data enable for 320 clocks from the 10th after HSYNC falls and for 240 lines from the third, as in the table above). So our gateware needs its frame store, as built. At least 13
 ERAM9K blocks are written from `01`'s data; the rest of the frame is *likely* in the ERAM32K blocks, which the map
 doesn't name.
 

@@ -17,7 +17,8 @@ module tb_acq;
     acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_acq), .s_a(s[7:0]),
                             .s_b(s[15:8]), .we(we), .waddr(waddr), .wdata(wdata), .first(first));
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
-    readout #(.AW(AW)) out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd[AW-1:0]), .ra(ra), .rd_end(rd_end), .rd(rd_rec),
+    readout #(.AW(AW)) out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd[AW-1:0]), .ra(ra), .rd_end(rd_end),
+              .rd(rd_rec),
                             .first(first), .raddr(raddr), .rdata(rdata));
 
     reg [15:0] raw [0:65535];

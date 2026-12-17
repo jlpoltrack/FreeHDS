@@ -12,7 +12,8 @@ module tb_adc;
     wire        ne, noe, nwe, adc_clk_a, adc_clk_b;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe), .adc_a(adc_a),
-                .adc_b(adc_b), .adc_clk_a(adc_clk_a), .adc_clk_b(adc_clk_b), .fe_att(), .fe_gain(), .fe_dc(), .fe_bwl(),
+                .adc_b(adc_b), .adc_clk_a(adc_clk_a), .adc_clk_b(adc_clk_b), .adc_off(), .fe_att(), .fe_gain(),
+                .fe_dc(), .fe_bwl(),
                 .fe_pos(), .lcd_clk(), .lcd_hsync(), .lcd_vsync(), .lcd_de(), .lcd_rgb(), .lcd_reset(), .lcd_cs(),
                 .lcd_scl(), .lcd_sda(), .backlight(), .buzzer(), .probe_comp());
 
@@ -23,13 +24,18 @@ module tb_adc;
     adc_mxt2088 #(.DELAY_NS(3.0), .UNSURE_NS(1.5)) adc (.clk_a(adc_clk_a), .clk_b(adc_clk_b), .in_a(ramp), .in_b(ramp),
                                                          .d_a(adc_a), .d_b(adc_b));
 
-    // Samples of half A that aren't the last one plus 2: two-channel mode, a code every 4 ns
-    integer  bad, errors, i;
-    reg [7:0] last;
+    // Clocks where a half's sample isn't its last plus 2 (a code every 4 ns); interleaved, B must be A's plus 1
+    integer  bad, errors, i, edges;
+    reg [7:0] last, last_b;
     always @(posedge dut.clk) begin
-        if (^dut.core.adc.s_a === 1'bx || dut.core.adc.s_a !== last + 8'd2) bad = bad + 1;
+        if (^dut.core.adc.s_a === 1'bx || dut.core.adc.s_a !== last + 8'd2 || ^dut.core.adc.s_b === 1'bx ||
+            dut.core.adc.s_b !== last_b + 8'd2 ||
+            (dut.core.adc.clk_late && dut.core.adc.s_b !== dut.core.adc.s_a + 8'd1))
+            bad = bad + 1;
         last = dut.core.adc.s_a;
+        last_b = dut.core.adc.s_b;
     end
+    always @(posedge adc_clk_a) edges = edges + 1;
     realtime ours, lag;
     always @(posedge dut.clk) ours = $realtime;
     always @(posedge adc_clk_a) lag = $realtime - ours;
@@ -73,27 +79,59 @@ module tb_adc;
     initial begin
         errors = 0;
         bad = 0;
+        edges = 0;
         last = 0;
         wait (dut.rst === 1'b0);
         #100 mcu.write(`R_ADC_CLOCK, 16'd1);      // locked: nothing happens
         mcu.write(`R_ADC_PHASE, 16'd9);
         #2000 if (adc_clk_a !== 1'b0 || dut.core.phase.want !== 6'd0) errors = errors + 1;
         mcu.write(`R_UNLOCK, 16'h5A01);
+        mcu.write(`R_ADC_CLOCK, 16'd1);           // the ADC group still shut
+        #200 if (adc_clk_a !== 1'b0) errors = errors + 1;
+        mcu.write(`R_OPEN, 16'h0002);
         mcu.write(`R_ADC_CLOCK, 16'd1);
         phase(0, 0);
         run(0, 0, "phase 0, rising edge");
         phase(1, 1);
-        phase(18, 17);                            // this unit's D0
+        phase(18, 17);
         phase(63, 19);                            // the shorter way: down through 0
         phase(40, 23);
         run(2000, 1900, "phase 40, rising edge");
-        mcu.write(`R_ADC_CLOCK, 16'd5);           // half A on the falling edge
+        mcu.write(`R_ADC_CLOCK, 16'd13);          // both halves on the falling edge
         mcu.read(`R_ADC_CLOCK, v);
-        if (v !== 16'd5) errors = errors + 1;
+        if (v !== 16'd13) errors = errors + 1;
         run(0, 0, "phase 40, falling edge");
+        mcu.write(`R_ADC_CLOCK, 16'd5);
+        run(2000, 1900, "phase 40, B on the rising edge");
+        mcu.write(`R_ADC_CLOCK, 16'd9);
+        run(2000, 1900, "phase 40, A on the rising edge");
         phase(5, 29);
         mcu.write(`R_ADC_CLOCK, 16'd1);
         run(0, 0, "phase 5, rising edge");
+        mcu.write(`R_ADC_CLOCK, 16'd3);           // late is taken only while the clocks are off
+        mcu.read(`R_ADC_CLOCK, v);
+        if (v !== 16'd1) errors = errors + 1;
+        mcu.write(`R_ADC_CLOCK, 16'd0);
+        mcu.write(`R_ADC_CLOCK, 16'd3);
+        mcu.read(`R_ADC_CLOCK, v);
+        if (v !== 16'd3) errors = errors + 1;
+        run(2000, 1900, "phase 5, interleaved, B rising");    // B's change, 4 ns later, sits on our edge
+        mcu.write(`R_ADC_CLOCK, 16'd9);           // B on the falling edge; late stays
+        mcu.read(`R_ADC_CLOCK, v);
+        if (v !== 16'd11) errors = errors + 1;
+        run(0, 0, "phase 5, interleaved");
+
+        // Shutting the lock stops the clocks and a phase change under way
+        mcu.write(`R_ADC_PHASE, 16'd40);
+        #1000 mcu.write(`R_UNLOCK, 16'h0000);
+        #200 edges = 0;
+        #5000 mcu.read(`R_ADC_PHASE, v);
+        if (edges != 0 || adc_clk_a !== 1'b0 || adc_clk_b !== 1'b0 || v[15] || v[5:0] == 6'd40 || v[5:0] == 6'd5) begin
+            errors = errors + 1;
+            $display("locked: %0d edges, phase %h", edges, v);
+        end
+        mcu.read(`R_ADC_CLOCK, v);
+        if (v !== 16'd0) errors = errors + 1;
 
         force clk10 = 1'b0;                       // the PLL's lock gone: the ADC's clocks low at once
         wait (dut.lock === 1'b0);

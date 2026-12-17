@@ -12,7 +12,8 @@ module tb_panel;
     wire        ne, noe, nwe, px_clk, hs, vs, de, rst_n, cs, scl, sda, light, buzz, comp;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
-                .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .fe_att(), .fe_gain(), .fe_dc(), .fe_bwl(),
+                .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .adc_off(), .fe_att(), .fe_gain(), .fe_dc(),
+                .fe_bwl(),
                 .fe_pos(), .lcd_clk(px_clk), .lcd_hsync(hs), .lcd_vsync(vs), .lcd_de(de), .lcd_rgb(rgb),
                 .lcd_reset(rst_n), .lcd_cs(cs), .lcd_scl(scl), .lcd_sda(sda), .backlight(light), .buzzer(buzz),
                 .probe_comp(comp));
@@ -25,6 +26,19 @@ module tb_panel;
     reg [8*256-1:0] name;
     integer errors, i, count, sent, bad, last, out;
     realtime t0, high, period;
+
+    integer in_reset;                         // select low while the panel is in reset
+    initial in_reset = 0;
+    always @(negedge cs) if (rst_n === 1'b0) in_reset = in_reset + 1;
+    task word_in(input integer k, input [15:0] w);    // a word reaches the panel within 1 ms
+        begin
+            fork : seen
+                wait (lcd.words == k) disable seen;
+                #1000000 disable seen;
+            join
+            check(lcd.words == k && lcd.word[k - 1] === w, "a setup word");
+        end
+    endtask
 
     wire safe = {px_clk, hs, vs, de, rgb, rst_n, cs, scl, sda, light, buzz, comp} === {20'd0, 4'b0011, 3'b000};
     task check(input ok, input [8*48-1:0] what);
@@ -62,17 +76,22 @@ module tb_panel;
         out = $fopen(name, "w");
         wait (dut.lock === 1'b1);
         check(safe, "in reset");
-        wait (dut.rst === 1'b0);
+        v = 16'd0;                                // the loader writes as soon as READY reads 1
+        while (v !== 16'd1) mcu.read(`R_READY, v);
         t0 = $realtime;
-        @(posedge rst_n) check($realtime - t0 > 0.76e6 && $realtime - t0 < 0.78e6, "the panel's reset");
+        fork
+            @(posedge rst_n) check($realtime - t0 > 0.76e6 && $realtime - t0 < 0.78e6, "the panel's reset");
+        join_none
         sent = 0;
         for (i = 0; list[i] !== 24'hFFFFFF; i = i + 1) begin
             mcu.write(list[i][23:16], list[i][15:0]);
             if (list[i][23:16] == `R_PANEL_SETUP) begin
                 sent = sent + 1;
-                #60000 check(lcd.words == sent && lcd.word[sent - 1] === list[i][15:0], "a setup word");
+                word_in(sent, list[i][15:0]);
             end
         end
+        `MEASURE(px_clk)
+        check(period == 19 * 8 && (high == 9 * 8 || high == 10 * 8), "the pixel clock");
         check(sent == 48, "the number of setup words");
         mcu.write(`R_LCD_WRITE, 16'd1);
         for (i = 0; i < 19200; i = i + 1) mcu.write(`R_LCD_DATA, frame[i]);
@@ -124,7 +143,10 @@ module tb_panel;
         mcu.write(`R_PANEL_RESET, 16'd1);         // the main image resets the panel again
         t0 = $realtime;
         #1000 check(rst_n === 1'b0, "reset by F8");
+        mcu.write(`R_PANEL_SETUP, 16'h4321);      // a word right after F8 waits for the reset's end
         @(posedge rst_n) check($realtime - t0 > 0.76e6 && $realtime - t0 < 0.78e6, "the length of F8's reset");
+        word_in(lcd.words + 1, 16'h4321);
+        check(in_reset == 0, "no transfer in reset");
         check(lcd.errors == 0, "the panel's timing");
 
         lcd.synced = 0;                           // the model stops judging

@@ -47,7 +47,8 @@ module acquire #(parameter AW = 15) (
     reg        auto_hit;
     wire accept = state == ARMED && !stop && (fire || force_now || auto_hit);
     // The trigger forgets until a clock before the first window: its pipeline is longer than the samples'
-    trigger trg_i (.clk(clk), .clear(state == PREP && prep != 3'd0), .edge_sel(trg[1:0]), .src(trg[2]), .ilv(ilv), .kind(trg[6:4]),
+    trigger trg_i (.clk(clk), .clear(state == PREP && prep != 3'd0), .edge_sel(trg[1:0]), .src(trg[2]), .ilv(ilv),
+                   .kind(trg[6:4]),
                    .cond(cond), .ac(trg[12:8]), .level(level), .level2(level2), .hyst(hyst), .t1(t1), .t2(t2),
                    .hold(hold), .count(count), .s_a(s_a), .s_b(s_b), .fire(fire), .fire_b(fire_b), .accept(accept),
                    .back(back), .busy(busy));

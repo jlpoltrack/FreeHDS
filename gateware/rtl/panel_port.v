@@ -42,7 +42,7 @@ module panel_port #(
             if (left != 5'd0) begin
                 left <= left - 5'd1;
                 bits <= bits << 1;
-            end else if (waiting) begin
+            end else if (waiting && wait_n == RESET_CLKS) begin   // a word waits while the panel is in reset
                 left    <= 5'd16;
                 bits    <= next;
                 waiting <= 1'b0;

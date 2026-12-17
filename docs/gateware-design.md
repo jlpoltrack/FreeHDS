@@ -105,7 +105,8 @@ Whether the PLL locks is checked on the board: our gateware shows it in STATUS, 
 - The 10 MHz oscillator feeds a PLL: 125 MHz for the logic, and a second 125 MHz output for the ADC's two clock balls, moved
   by the PLL's dynamic phase shift (built). The step clock is the PLL's own output 0, which reaches it over local routing only:
   `adc_phase.v` holds direction and step still for clocks around each edge, and `gw_build.py` accepts that one warning.
-- The LCD pixel clock from the same PLL; the UI frame store crosses to it through dual-port RAM.
+- The LCD pixel clock is divided from the 125 MHz clock (19 clocks, 6.58 MHz; stock passes a PLL output of 6.49 MHz straight
+  through), so the frame store and the panel share one clock.
 - The MCU bus is asynchronous; its strobes are sampled in the 125 MHz domain (built). Stock's timings, which the
   firmware sets too, leave room: [gateware-registers.md](gateware-registers.md#bus-timing).
 - Few clock domains: sample/logic, pixel, and the JTAG/configuration logic that is the chip's own.

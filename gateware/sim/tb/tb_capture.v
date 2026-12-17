@@ -11,7 +11,8 @@ module tb_capture;
     wire        ne, noe, nwe, px_strobe, adc_clk_a, adc_clk_b;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe), .adc_a(adc_a),
-                .adc_b(adc_b), .adc_clk_a(adc_clk_a), .adc_clk_b(adc_clk_b), .fe_att(), .fe_gain(), .fe_dc(), .fe_bwl(),
+                .adc_b(adc_b), .adc_clk_a(adc_clk_a), .adc_clk_b(adc_clk_b), .adc_off(), .fe_att(), .fe_gain(),
+                .fe_dc(), .fe_bwl(),
                 .fe_pos(), .lcd_clk(px_strobe), .lcd_rgb(px_rgb));
 
     // The input rises by one code every 4 ns, as a clean 250 MS/s converter would show it
@@ -126,6 +127,7 @@ module tb_capture;
         // 250 MS/s: 1,000 words of the ramp, two samples in each, without a step anywhere
         mcu.write(`R_ADC_DATA, 16'h0000);
         mcu.write(`R_UNLOCK, 16'h5A01);
+        mcu.write(`R_OPEN, 16'h0002);
         mcu.write(`R_ADC_CLOCK, 16'h0003);
         #1000;
         if (clocks_a < 100) begin
@@ -156,10 +158,11 @@ module tb_capture;
             $display("live %h", v);
         end
 
-        // Locking does not stop a clock that runs, but nothing can change it
+        // Locking stops the clocks
         mcu.write(`R_UNLOCK, 16'h0000);
-        mcu.write(`R_ADC_CLOCK, 16'h0000);
-        expect_reg(`R_ADC_CLOCK, 16'h0003);
+        expect_reg(`R_ADC_CLOCK, 16'h0000);
+        clocks_a = 0;
+        #1000 if (clocks_a != 0 || adc_clk_b !== 1'b0) errors = errors + 1;
 
         if (errors == 0) $display("PASS capture");
         else $display("FAIL capture: %0d", errors);

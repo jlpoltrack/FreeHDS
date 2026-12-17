@@ -93,7 +93,8 @@ def pin_file():
     out = ""
     for port, way in ports().items():
         fast = port.startswith("adc_clk")
-        how = " PULLTYPE = PULLUP;" if way != "out" else " PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = " + ("FAST;" if fast else "SLOW;")
+        slew = "FAST;" if fast else "SLOW;"
+        how = " PULLTYPE = PULLUP;" if way != "out" else " PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = " + slew
         if port not in ball:
             sys.exit(f"{port}: no ball of that name in gateware/constraints/balls.csv")
         out += f"set_pin_assignment {{ {port} }} {{ LOCATION = {ball[port]}; IOSTANDARD = LVCMOS33;{how} }}\n"
@@ -255,6 +256,10 @@ def td_checks(log, used):
     if local and int(local[1]) and local[2].split() != ["pll/pll.clkc[0]"]:
         bad.append("local clocks: " + " ".join(local[2].split()))
     severe = re.findall(r"TMST-7700 CRITICAL-WARNING: (\d+) SEVERE", log)
+    if len(severe) != log.count("TMST-7700"):
+        bad.append("a TMST-7700 line in a form not known here")
+    if not re.search(r"^2\.4 There (?:is|are) \d+ local clocks?\.", check, re.M):
+        bad.append("check.timing has no section 2.4 (local clocks): its format changed")
     if severe and (severe != ["1"] or not local or local[2].split() != ["pll/pll.clkc[0]"]):
         bad.append(f"{severe[0]} severe timing constraint issues besides the step clock (check.timing)")
     if not re.search(r"^FREEHDS: rebootn reaches: .*config_inst", log, re.M):

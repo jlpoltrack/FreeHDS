@@ -11,7 +11,8 @@ module tb_vertical;
     reg  [1:0]  gnd;
     reg  signed [7:0] in_a, in_b;
     wire signed [7:0] out_a, out_b;
-    vertical dut (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd), .gnd(gnd), .in_a(in_a), .in_b(in_b),
+    vertical dut (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd), .gnd(gnd), .in_a(in_a),
+                  .in_b(in_b),
                   .out_a(out_a), .out_b(out_b));
 
     function integer floor1024(input integer v);

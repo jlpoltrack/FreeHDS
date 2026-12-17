@@ -1,4 +1,4 @@
-// Triggers on the undecimated samples (docs/gateware-registers.md "Triggers"). Two levels with hysteresis give crossings;
+// Triggers on the undecimated samples (docs/gateware-registers.md "Triggers"). Two levels with hysteresis: crossings;
 // a sequencer (trig_step.v) makes the kinds of them. fire comes 5 clocks after its sample; back 10 clocks after accept.
 module trigger (
     input                   clk,

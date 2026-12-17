@@ -4,6 +4,7 @@
 module adc_port (
     input             clk,
     input             rst,
+    input             open,         // the lock's ADC group: shut, the clocks stop
     input             wr,
     input             wr_hw,        // writes while unlocked
     input      [7:0]  wa,
@@ -30,12 +31,15 @@ module adc_port (
         count <= count + 16'd1;     // the test pattern: {b, a} counts clocks
         s_a <= test ? count[7:0] : {a1[7] ^ binary, a1[6:0]};
         s_b <= test ? count[15:8] : {b1[7] ^ binary, b1[6:0]};
-        if (wr_hw && wa == `R_ADC_CLOCK) {fall, clk_late, clk_on} <= wd;
+        if (wr_hw && wa == `R_ADC_CLOCK) begin     // late is taken only while the clocks are off
+            {fall, clk_on} <= {wd[3:2], wd[0]};
+            if (!clk_on) clk_late <= wd[1];
+        end
         if (wr && wa == `R_ADC_DATA) {test, binary} <= wd[1:0];
         rd <= ra == `R_ADC_CLOCK ? {12'd0, fall, clk_late, clk_on} : ra == `R_ADC_DATA ? {14'd0, test, binary} :
               ra == `R_ADC_LIVE ? {s_b, s_a} : 16'd0;
+        if (rst || !open) {fall, clk_late, clk_on} <= 4'b0000;
         if (rst) begin
-            {fall, clk_late, clk_on} <= 4'b0000;
             {test, binary} <= 2'b00;
             count <= 16'd0;
         end

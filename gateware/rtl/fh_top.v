@@ -12,6 +12,7 @@ module fh_top (
     input  [7:0]  adc_b,
     output        adc_clk_a,
     output        adc_clk_b,
+    output [1:0]  adc_off,      // J4, G3: *likely* the ADC's power-down, low as stock's with both channels on
     output [1:0]  fe_att,
     output [5:0]  fe_gain,
     output [1:0]  fe_dc,
@@ -53,6 +54,7 @@ module fh_top (
     assign bus_d = oe ? q : 16'hzzzz;
 
     wire        adc_on, adc_late;
+    assign adc_off = 2'b00;
     clock_out adc_ca (.clk(clk_adc), .alive(lock), .on(adc_on), .late(1'b0), .pin(adc_clk_a));
     clock_out adc_cb (.clk(clk_adc), .alive(lock), .on(adc_on), .late(adc_late), .pin(adc_clk_b));
     wire [7:0]  a_rise, a_fall, b_rise, b_fall;

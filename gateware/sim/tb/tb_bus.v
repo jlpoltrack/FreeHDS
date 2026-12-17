@@ -70,7 +70,8 @@ module tb_bus;
             if (ra == 8'hFF) port_n <= port_n + 16'd1;
         end
     end
-    bus_slave #(.RD_LATENCY(3)) dut (.clk(clk), .rst(rst), .pin_a(a_p), .pin_d(d_p), .pin_ne(ne_p), .pin_noe(noe_p), .pin_nwe(nwe_p), .pin_q(q),
+    bus_slave #(.RD_LATENCY(3)) dut (.clk(clk), .rst(rst), .pin_a(a_p), .pin_d(d_p), .pin_ne(ne_p), .pin_noe(noe_p),
+                .pin_nwe(nwe_p), .pin_q(q),
                    .pin_oe(oe), .wr(wr), .wr_addr(wa), .wr_data(wd), .rd_addr(ra), .rd_data(rd), .rd_end(rd_end));
 
     integer errors, dir_errors, checks;

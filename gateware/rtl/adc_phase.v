@@ -5,6 +5,7 @@
 module adc_phase (
     input             clk,
     input             rst,
+    input             open,         // the lock's ADC group: shut, the phase stays where it is
     input             wr,           // writes while unlocked
     input      [7:0]  wa,
     input      [5:0]  wd,
@@ -43,7 +44,7 @@ module adc_phase (
             armed   <= 1'b1;
         end
         if (wr && wa == `R_ADC_PHASE) want <= wd;
-        if (rst) begin
+        if (rst || !open) begin
             want  <= now;
             armed <= 1'b0;
         end

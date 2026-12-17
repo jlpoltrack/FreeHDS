@@ -12,7 +12,8 @@ module tb_top;
     wire        ne, noe, nwe, px_strobe, de;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
-                .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .fe_att(), .fe_gain(), .fe_dc(), .fe_bwl(),
+                .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .adc_off(), .fe_att(), .fe_gain(), .fe_dc(),
+                .fe_bwl(),
                 .fe_pos(), .lcd_clk(px_strobe), .lcd_de(de), .lcd_rgb(px_rgb), .lcd_hsync(), .lcd_vsync(), .lcd_reset(),
                 .lcd_cs(), .lcd_scl(), .lcd_sda(), .backlight(), .buzzer(), .probe_comp());
     defparam dut.lcd.CLKS = 5;                   // 3.3 ms a frame; tb_panel has the real clock

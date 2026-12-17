@@ -51,7 +51,7 @@ module fh_core #(
     wire        wr, rd_end, unlocked;
     wire [7:0]  wa, ra;
     wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec, rd_fe, rd_vrt, rd_panel, rd_board, rd_phase;
-    wire [3:2]  open;
+    wire [3:1]  open;
     reg  [15:0] rd;
 
     // Three clocks from address to answer: two for a block's RAM and its output register, one to merge the blocks
@@ -61,7 +61,8 @@ module fh_core #(
         .rd_end(rd_end));
 
     sys_regs #(.VERSION(VERSION), .BUILD(BUILD)) sys (
-        .clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_sys), .pll_lock(pll_lock), .unlocked(unlocked), .open(open),
+        .clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_sys), .pll_lock(pll_lock),
+        .unlocked(unlocked), .open(open),
         .reboot(reboot), .reboot_addr(reboot_addr));
 
     wire        f_we, f_re, f_gate;
@@ -85,9 +86,11 @@ module fh_core #(
     always @(posedge clk or negedge alive)
         if (!alive) live <= 1'b0;
         else live <= !rst;
-    panel_port setup (.clk(clk), .rst(rst), .live(live), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_panel), .layers(layers),
+    panel_port setup (.clk(clk), .rst(rst), .live(live), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_panel),
+                      .layers(layers),
                       .pin_reset(lcd_reset), .pin_cs(lcd_cs), .pin_scl(lcd_scl), .pin_sda(lcd_sda));
-    board_out board (.clk(clk), .rst(rst), .live(live), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_board), .pin_light(backlight),
+    board_out board (.clk(clk), .rst(rst), .live(live), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_board),
+                     .pin_light(backlight),
                      .pin_buzzer(buzzer), .pin_comp(probe_comp));
     assign px_hole = hole || !layers[0];
     wire unused = &{1'b0, layers[1]};       // the traces come with their own block
@@ -100,18 +103,23 @@ module fh_core #(
     wire wr_hw = wr && unlocked;
 
     wire signed [7:0] s_a, s_b;
-    adc_port adc (.clk(clk), .rst(rst), .wr(wr), .wr_hw(wr_hw), .wa(wa), .wd(wd[3:0]), .ra(ra), .rd(rd_adc),
-                  .a_rise(adc_a_rise), .a_fall(adc_a_fall), .b_rise(adc_b_rise), .b_fall(adc_b_fall), .clk_on(adc_clk_on), .clk_late(adc_clk_late), .s_a(s_a), .s_b(s_b));
+    adc_port adc (.clk(clk), .rst(rst), .open(open[1]), .wr(wr), .wr_hw(wr_hw), .wa(wa), .wd(wd[3:0]), .ra(ra),
+                  .rd(rd_adc),
+                  .a_rise(adc_a_rise), .a_fall(adc_a_fall), .b_rise(adc_b_rise), .b_fall(adc_b_fall),
+                  .clk_on(adc_clk_on), .clk_late(adc_clk_late), .s_a(s_a), .s_b(s_b));
 
-    adc_phase phase (.clk(clk), .rst(rst), .wr(wr_hw), .wa(wa), .wd(wd[5:0]), .ra(ra), .rd(rd_phase), .step(adc_step),
+    adc_phase phase (.clk(clk), .rst(rst), .open(open[1]), .wr(wr_hw), .wa(wa), .wd(wd[5:0]), .ra(ra),
+                     .rd(rd_phase), .step(adc_step),
                      .earlier(adc_earlier), .step_done(adc_step_done));
 
     wire [1:0] gnd;
-    front_end front (.clk(clk), .rst(rst), .alive(alive), .open(open[2]), .open_att(open[3]), .wr(wr_hw), .wa(wa), .wd(wd),
+    front_end front (.clk(clk), .rst(rst), .alive(alive), .open(open[2]), .open_att(open[3]), .wr(wr_hw), .wa(wa),
+                     .wd(wd),
                      .ra(ra), .rd(rd_fe), .pin_att(fe_att), .pin_gain(fe_gain), .pin_dc(fe_dc), .pin_bwl(fe_bwl),
                      .pin_pos(fe_pos), .gnd(gnd));
     wire signed [7:0] v_a, v_b;
-    vertical scale (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_vrt), .gnd(gnd), .in_a(s_a), .in_b(s_b),
+    vertical scale (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_vrt), .gnd(gnd), .in_a(s_a),
+                    .in_b(s_b),
                     .out_a(v_a), .out_b(v_b));
 
     wire        m_we;

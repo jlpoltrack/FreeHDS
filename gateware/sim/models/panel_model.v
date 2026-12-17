@@ -1,4 +1,5 @@
-// A panel that accepts stock's timing and nothing else (docs/gateware-tracing.md "Stock's numbers"). It samples on both edges of the pixel clock, which must agree, rebuilds the picture, and decodes the setup port.
+// A panel that accepts stock's timing and nothing else (docs/gateware-tracing.md "Stock's numbers"). It samples on both
+// edges of the pixel clock, which must agree, rebuilds the picture, and decodes the setup port.
 `timescale 1ns/1ps
 module panel_model #(parameter real MIN_NS = 30.0) (
     input        px_clk, hsync, vsync, de, reset, cs, scl, sda,

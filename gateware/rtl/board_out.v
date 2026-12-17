@@ -1,4 +1,5 @@
-// Backlight, buzzer and the probe compensation's square wave, at stock's frequencies.
+// Backlight, buzzer and the probe compensation's square wave: buzzer and probe at stock's frequencies, the backlight's
+// PWM at 10.41 kHz against stock's 9.99 (docs/gateware-registers.md).
 `include "fh_regs.vh"
 module board_out (
     input             clk,
