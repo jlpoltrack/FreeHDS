@@ -89,12 +89,13 @@ model of the ADC, the lock on its clock). `FREEHDS_TD_HOST` is an ssh name, or `
 **On another machine:** clone, check out `gateware`, `uv venv && uv pip install -r tools/requirements.txt`, and unpack OSS
 CAD Suite beside the `Repos` folder. The first day's steps are in [gateware.md](gateware.md#when-the-hardware-arrives). TD runs
 only on Linux x86-64 and is needed only to build bitstreams: point `FREEHDS_TD_HOST` at the machine that has it, over
-ssh. Three things are not in git:
+ssh. Four things are not in git:
 
 | File | Where it comes from |
 |---|---|
 | `out/pinmap/pinmap.bin`, the mapping bitstream | `run.py --bitstream` with TD, or a copy. SHA-256 of the one made on 2026-12-17: `729ba5fbfcd1cc71e9803ff3a08bb231cf8152868a81bbfb20207132b749aafb` |
 | `out/pinmap/pins-V6.1.0.csv`, the balls Owon's V6.1.0 uses | `tools/re/fpgaio.py <image> --csv`, or a copy |
+| `out/fabric/fabric-map.json` (4 MB), the chip map `trace.py` needs | a copy, or built with TD ([gateware-tracing.md](gateware-tracing.md#how-it-works)). SHA-256 of the one made on 2026-12-17: `cd365f63b6776650c5c991042456795893ba20b8b8b7025b4f21775d9deeef3c` |
 | `out/backup/<unique ID>/`, the unit's backup | `tools/re/backup.py` on the day; keep a second copy |
 
 ## Tools

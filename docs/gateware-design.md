@@ -132,8 +132,7 @@ memory always handle two samples per clock, and only the meaning changes. One da
 
 ## Front end and safety in hardware
 
-- Relay coils pulse for at most a fixed time set in the gateware (stock: 400 ms), whatever the MCU writes.
-- The generator output is off at reset, its DAC at mid-scale, until the MCU writes a full setup.
+- The attenuator's lines, the generator's state at reset and the lock: [gateware-plan.md](gateware-plan.md#safety).
 - EXMC data lines are driven only while chip select and read strobe are both asserted.
 - The configuration balls (SPI1, PROGRAMN, INITN, DONE) and JTAG stay untouched.
 - Optionally: if the MCU stops accessing the FPGA for some seconds, the generator output turns off.

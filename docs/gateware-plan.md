@@ -5,8 +5,8 @@ the phases that stood in [gateware.md](gateware.md), which keeps the facts, the 
 structure: [gateware-design.md](gateware-design.md); what each feature is worth: [gateware-capabilities.md](gateware-capabilities.md).
 
 **Goal:** one image that does all FreeHDS uses stock's for, with 64K samples, better triggers and a better generator, with
-firmware that runs on stock's gateware or ours. All of it is written, simulated and timed before it is loaded once; on the
-scope it is unlocked part by part.
+firmware that runs on stock's gateware or ours. All of it is written, simulated and timed before any of it is loaded; on the
+scope it is unlocked part by part. Reviewed by Fable on 2026-12-17 before the work began; this text has its changes.
 
 **Why this order now:** the old plan went step by step because nobody knew what the balls did. Stock's image has since been
 traced ([gateware-tracing.md](gateware-tracing.md)), so nearly everything can be written against known signals.
@@ -17,67 +17,93 @@ traced ([gateware-tracing.md](gateware-tracing.md)), so nearly everything can be
 |---|---|---|
 | The unit's V8 image uses the balls as V6.1.0's does (owner, 2026-12-17: assume so) | Seven different 242/272 images up to V6.1.0 agree. The V8 image is a different file: it ends at `0xB5425`, V6.1.0's at `0xB47EB`, and no image here has the hash of the unit's flash, which equals the HDS272S V8.8.2 package's | `fpgaio.py` and `trace.py` on the unit's own backup, before anything of ours is loaded (stage 1) |
 | The bus order | traced; 106 of 108 registers fit | the mapping gateware (stage 1) |
-| The ADC's bits, format and clocks | traced; its clock edge is open | the test pattern first, then a known signal (stage 4) |
+| The ADC's bits, format and clocks | traced; its clock edge is open | a slow ramp and a known signal (stages 4 and 5) |
 
 ## In the first full image, and not
 
 | In | Left out, for a later image |
 |---|---|
 | Panel, backlight, buzzer, probe compensation, meter lines | Persistence |
-| Front end: gain, coupling, attenuator, bandwidth limit, positions, trims | Live decoding and serial triggers (the MCU decodes the record) |
-| Capture up to 64K, peak detect, high resolution, roll | Segments, averaging in the FPGA |
-| Triggers: edge, pulse width, runt, window, slope, timeout, holdoff, Nth edge | Lock-in for the Bode plot, digital filters |
-| Traces, graticule, stopped-record zoom, reference traces | Intensity grading |
+| Front end: gain, coupling (GND too), attenuator, bandwidth limit, positions, trims, clip limits, ADC clock phase | Live decoding and serial triggers (the MCU decodes the record) |
+| Capture up to 64K, peak detect, high resolution (with its own record format), roll | Segments, averaging in the FPGA |
+| Triggers: edge with DC or AC coupling, pulse width, runt, window, slope, timeout, holdoff, Nth edge | Lock-in for the Bode plot, digital filters |
+| Traces, graticule and its colour, stopped record moved and rescaled, reference traces, the 600 screen points and the composed screenshot for the MCU | Intensity grading |
 | Measurements FreeHDS shows, both frequency counters | Statistics in the FPGA, histograms |
 | Generator: sine, square, ramp, pulse, arbitrary as now | AM, FM, PM, sweeps and bursts: after parity works on the scope |
 | | FFT: never, the panel does it (owner, 2026-12-17) |
 
-Budget: below 75 % of the LUTs, 125 MHz with 0.3 ns for jitter, all 16 ERAM32K for the record, and 64 ERAM9K of which the
-frame takes 38. If it doesn't fit, features leave from the bottom of the list, never the timing margin.
+**Budget:** below 75 % of the LUTs, 125 MHz with 0.3 ns for jitter, all 16 ERAM32K for the record. ERAM9K is the tight one:
+
+| ERAM9K, of 64 | Blocks |
+|---|---|
+| The MCU's frame | 38 |
+| Generator table, 8192 x 14 as now | 14 |
+| Trace columns | 2-4 |
+| Reference traces | 3-4 |
+| FIFOs | 0-2 |
+| **Sum** | **57-62** |
+
+If it doesn't fit, the reference traces go first (the MCU can draw them), then the generator's table shrinks to a quarter sine
+plus 4K arbitrary points. The timing margin never gives.
 
 ## Work before the hardware
 
-Each package ends with: testbenches passing, TD routed at 125 MHz with the pins of the draft pin file, registers documented,
-a commit. 0 comes first; A to E don't wait for each other except where said; F grows along with them.
+Each package ends with: testbenches passing, TD routed at 125 MHz with the balls of the draft pin file, registers documented,
+a commit. 0 comes first. A and B come next; C before D; E at any time after 0; F grows along with them.
 
 | # | Package | Contents | Done when |
 |---|---|---|---|
-| 0 | **Stock's numbers** | From the traced image: the panel's whole line and frame counts, its sync widths, the setup port's bit format and its start, the reset's timing; where `AE`, `7F`, `59`, `5A`, `5B` go (no ball found for any of them yet); the PLL's clocks, learned from designs of our own with other PLL settings | a table in `gateware-tracing.md`, each value with how it was found |
-| A | **Panel and system outputs** | `panel.v` for the placeholder: timing, data enable, setup port, reset; layers `03`, backlight, buzzer, probe compensation. At stock's indexes, outside the lock: the bootloader and the resident loader use them | a panel model rebuilds the picture pixel by pixel; the loader's own register sequence, replayed, gives its screen |
-| B | **Front end** | gain, coupling, attenuator, bandwidth, position PWMs, trims as digital gain and offset per ADC half. Behind the lock; safe levels at reset | every output at its safe level through reset, lock and an MCU that stops; the attenuator's sequence equals stock's as `test_scope_vdiv` holds it |
-| C | **Capture and triggers** | high resolution, roll, two thresholds with a sequencer for the timed triggers, holdoff | random captures against the Python model, as for the edge trigger |
-| D | **Traces and measurements** (after C) | columns of minimum and maximum, interpolation, graticule, zoom of a stopped record, references, measurement registers, counters | pictures and numbers equal to a reference model's |
-| E | **Generator** | phase accumulator, table, square and pulse by comparison, amplitude, offset, output off | codes equal to a model's; output off from reset until enabled |
-| F | **Firmware** | a driver interface between the scope code and the registers, stock's driver moved behind it unchanged, ours beside it; the ID registers choose at boot | on stock's the register trace is identical (`tools/regtrace.py`); on ours the host tests drive the simulated gateware (Verilator) through the same interface |
-| G | **Whole image** | all blocks, draft pin file, timing; the routed image read back with `fpgaio.py` and `trace.py` | every ball has the direction, standard and source the table says; no ball driven that stock doesn't drive |
+| 0 | **Stock's numbers and the real pins** | From the traced image: the panel's whole line and frame counts, sync widths, the setup port's bit format and start, the reset; each output's level after configuration and at reset; where `AE`, `7F`, `59`, `5A`, `5B`, `B2`, `B3`, `D0` end. The draft pin file, and today's design timed with it. What isn't found within a day's work becomes a measurement of stage 1 | a table in `gateware-tracing.md`, each value with how it was found or the measurement that will give it; timing with the real balls known |
+| A | **Panel and system outputs** | `panel.v` for the placeholder: timing, data enable, setup port, reset that comes by itself (the loader never writes `F8`); layers, backlight, buzzer, probe compensation, screenshot read-back | a panel model with stock's numbers rebuilds the picture pixel by pixel; the loader's own register writes, replayed, give its screen |
+| B | **Front end and ADC** | gain, coupling, attenuator, bandwidth, position PWMs, trims, clip limits. The ADC's clocks from PLL outputs of their own with phase steps, the sampling edge selectable for each half | each ball's level equals stock's traced logic for this unit's stored values; safe with the clock stopped (below) |
+| C | **Capture and triggers** | high resolution, roll, AC coupling, two thresholds and a sequencer for the timed triggers, holdoff; the record's read port shared by drawing and readout | random captures against the Python model, with both readers busy |
+| D | **Traces and measurements** | columns of minimum and maximum, interpolation, graticule, move and rescale when stopped, references, 600 points, measurement registers, counters | pictures and numbers equal to a reference model's |
+| E | **Generator** | phase accumulator, table, square and pulse by comparison, `5B`, `54` and `56` with stock's transfer, output off | codes equal to stock's traced logic for this unit's stored values; off whenever not enabled |
+| F | **Firmware** | a cut at `scope.h` and `gen.h`: stock's driver behind it unchanged, ours beside it; the ID registers choose at boot. **19.4 KB of fast flash is free** and stock's driver files take about 21 KB, so the first step decides between a cold stock driver and two builds | on stock's the register trace is identical (`tools/regtrace.py`); on ours the host tests drive the simulated gateware (Verilator) through the same interface |
+| G | **Whole image** | all blocks, timing, resources | TD's I/O report equals the table ball by ball: direction, standard, drive; every register has the intended value before the first clock |
+
+**This unit's calibration record is the only copy and stays as it is.** It holds values for stock's transfer (`50`, `51`, `54`,
+`56` as PWM counts, `59`, `5A`, `5B`, `B2`, `B3`), so ours must turn the same value into the same output.
 
 Branch `gateware-draft` has an untested first version of most of A to E with other indexes: read it for ideas, then write each
 block new against its testbench.
 
 ## Safety
 
-- **The draft pin file can't become a bitstream.** It is `constraints/pins-traced.adc`, used for placement and timing.
-  `build.tcl` writes a bitstream only with `constraints/pins.adc`, which comes from stage 1 (AGENTS.md).
+- **The draft pin file can't become a bitstream.** It is `constraints/pins-traced.adc`, for placement and timing only.
+  `build.tcl` writes a bitstream only with `constraints/pins.adc`, which comes out of stage 1 (AGENTS.md).
+  `tools/gw_build.py` refuses a port without a ball and a ball that stock doesn't drive that way.
 - **A ball is driven only if stock's image on this unit drives it**, with the same standard, and for the same purpose.
-- **The lock** stays shut until the firmware opens it: relays, gains, DACs, generator, ADC power and clocks, meter lines.
-  Panel, backlight and buzzer work without it.
-- **At reset and whenever locked:** generator off as stock's `B8` = 1 gives it, its DAC at 0, attenuator lines as
-  they were found to rest, positions in the middle.
+- **The lock has a bit for each group:** panel, ADC, front end, generator, meter lines. Shut, at every reset and while the PLL isn't
+  locked, it **forces** the group's outputs to their safe levels without needing a clock; blocking writes, as built so far, is
+  not enough. Every output register has the same level as its initial value. Testbenches stop the clock from configuration on, and
+  in mid-run.
+- **Exception: the panel group opens by itself** in images from stage 3 on, as Owon's bootloader and our resident loader
+  draw without knowing a lock.
+- **The firmware shuts the lock** before it hands over to the loader, and on a fault.
+- **Safe levels** are the ones stock's image gives each ball after configuration (package 0), generator off.
+- **The attenuator:** in the trace, K3 and C3 are plain levels written by `2A`, and `AE`/`7F` reach no ball. How the board makes the
+  relays' pulse from that is open. Ours changes the two lines only on a deliberate command, never at reset, unlock or
+  reload, and B isn't done until package 0 or stage 1 explains `AE` and `7F`.
 - **Stock stays the golden image**, and the way back is proven before ours is written ([gateware.md](gateware.md)).
+- **Through stage 5 nothing is connected** to the inputs, the generator or the meter jacks, unless a step says so. Stop if the scope
+  draws more current than with stock's gateware.
 
 ## On the scope
 
 | Stage | Do | Goes on when |
 |---|---|---|
-| 1 | The steps of "When the hardware arrives" in [gateware.md](gateware.md#when-the-hardware-arrives): backup, trace it, golden copy, way back proven, pins mapped | table, trace and mapping agree; then `pins.adc` is made |
-| 2 | The full image, locked: bus test, ID, scratch, frame memory, reload back to stock | no error in a million accesses |
-| 3 | Panel and backlight | FreeHDS's screens stand still and have the right colours |
-| 4 | ADC clocks on: test pattern, then live samples with the front end as stock left it | a known signal reads the same as with stock's gateware |
-| 5 | Front end, one line at a time, the attenuator last | each range reads the same as with stock's |
+| 1 | The steps of "When the hardware arrives" in [gateware.md](gateware.md#when-the-hardware-arrives): backup, its FPGA image traced, golden copy, way back proven, pins mapped. A baseline under stock: every range and coupling with a known signal, the generator read by the scope itself, current drawn, a cold start into the loader (does the panel show without `F8`?), and package 0's open measurements | table, trace and mapping agree; then `pins.adc` is made |
+| 2 | **A small image: bus and clock balls only**, read back first with `fpgaio.py` and `trace.py`. Bus test, ID, scratch, frame memory, the ADC port's test pattern through the record, reload back to stock | the read-back equals the table; no error in a million accesses |
+| 3 | The full image, read back the same way. Only the panel group opens | FreeHDS's screens stand still and have the right colours |
+| 4 | ADC group: clocks on, phase and edge swept on a slow ramp | bit order right; no jump in 10 million samples over a wide part of the sweep |
+| 5 | Front end, one line at a time, the attenuator last | each range and coupling reads as in the baseline |
 | 6 | Capture, triggers, traces, measurements | the host tests that need a scope pass |
-| 7 | Generator, first with nothing connected to its output | amplitude, offset and frequency as with stock's |
+| 7 | Generator, first with nothing connected | amplitude, offset and frequency as in the baseline |
 
-## Owner's decisions needed
+## Owner's decisions
 
-- **Pin file for the outputs.** The mapping gateware confirms only the bus. The plan takes an output's ball as confirmed when the
-  trace of the unit's own backup names it; AGENTS.md asks for a "pin map confirmed on the board". Needed before stage 2.
+| Question | Needed before |
+|---|---|
+| **Pin file for the outputs.** AGENTS.md asks for a "pin map confirmed on the board"; the mapping confirms only the bus. Proposed: an output's ball counts as confirmed when the trace of the unit's own backup names it, and its function is confirmed at its stage. Fable finds this sound electrically | stage 2 |
+| **The relay rule** in AGENTS.md is written for stock's registers (`AE`, `7F`, 400 ms): it needs words for our gateware once the pulse is explained | stage 5 |
