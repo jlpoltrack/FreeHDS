@@ -189,6 +189,7 @@ static int32_t op_get(uint16_t id) {
         if (!((refs_app_mask() >> (id - UI_REF_SHOW1)) & 1U)) return 0;
         return refs_app_follows(id - UI_REF_SHOW1) ? 2 : 1;
     case UI_TB_MODE: return scope_roll_mode();
+    case UI_TB_TREF: return (int32_t)scope_tref();
     case UI_ACQ_MODE: return scope_peak();
     case UI_MEAS_SPAN: return span_record;
     case UI_CH1_POS: case UI_CH2_POS: return c.pos * 4;  // hundredths of a division
@@ -258,6 +259,7 @@ SLOW static void op_set(uint16_t id, int32_t v) {
         if (v) refs_app_set_follow(id - UI_REF_SHOW1, v == 2);
         break;
     case UI_TB_MODE: scope_set_roll((enum scope_roll)v); break;
+    case UI_TB_TREF: scope_set_tref((enum scope_tref)v); break;
     case UI_ACQ_MODE: scope_set_peak(v != 0); break;
     case UI_MEAS_SPAN: scope_ui_set_span_record(v != 0); break;
     case UI_CH1_POS: case UI_CH2_POS: scope_set_pos(ch_of(id), (int)((v + (v < 0 ? -2 : 2)) / 4)); break;
@@ -374,7 +376,7 @@ static bool op_enabled(uint16_t id) {
     case UI_CH1_PROBE: case UI_CH2_PROBE: case UI_DISP_CURSORS: case UI_AN_HOME: case UI_AN_LEVEL50: case UI_AN_AUTOSET:
     case UI_SYS_SELFCAL: case UI_SYS_TRIMS: case UI_SYS_TRIMRESET: return true;
     case UI_CH1_COUPLING: case UI_CH2_COUPLING: case UI_CH1_BWLIMIT: case UI_CH2_BWLIMIT: case UI_DISP_GRID:
-    case UI_SYS_BEEP: case UI_TB_MODE: case UI_ACQ_MODE: case UI_MEAS_SPAN: return true;
+    case UI_SYS_BEEP: case UI_TB_MODE: case UI_TB_TREF: case UI_ACQ_MODE: case UI_MEAS_SPAN: return true;
     case UI_TB_POS: return !scope_hoff_rolling();  // stock ignores the offset while rolling
     case UI_REF_SOURCE: return ch2_on() || refs_app_source() == 2;
     case UI_REF_SLOT: case UI_REF_SAVE: return true;
@@ -869,7 +871,7 @@ bool scope_ui_analyze(enum scope_ui_action a) {
         break;
     case SCOPE_UI_RESET_PAN:
         if (scope_hoff_rolling()) return false;
-        scope_set_hoff(0);
+        scope_hoff_home();
         break;
     case SCOPE_UI_LEVEL50: sk_level_50(buf, sizeof buf); break;
     case SCOPE_UI_SINGLE: scope_set_sweep(SCOPE_SWEEP_SINGLE); break;  // also starts the acquisition

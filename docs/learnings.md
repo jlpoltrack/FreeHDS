@@ -92,8 +92,9 @@ reason no longer holds.
   trims with it) after a flash of another branch. Now `slog_read_any` + `slog_merge` take what the record holds (48, 112,
   120, or longer from a newer build), block by block. `ilv` (record 48 to 112) and `tc` (112 to 120) are blocks; a branch
   that adds length adds a block, one that uses reserved bytes adds none (self-calibration's unit tag in `ilv`). `SLOG_MAX`
-  was 128 until 2026-12-04 and is 256 since (the voltage warning's block at 128): builds before that skip a longer
-  record as damaged, so a downgrade loads the last record of 128 bytes or less still in the ring (or the defaults).
+  was 128 until 2026-12-04, 256 up to 0.19.0 and is 1024 since 2026-12-17 (keep a record within 256 while downgrades to
+  0.19.0 matter): a build skips a longer
+  record as damaged, so a downgrade loads the last record short enough for it still in the ring (or the defaults).
   They number their records past the short ones only: the scan takes a valid record in the newest unit before the
   other unit's (`ring_downgrade` in `test_settings_log`; review 2026-12-04). Not covered: a unit this build began with
   a long record is ignored by an older build, which numbers below it; back here that unit's stale settings win until

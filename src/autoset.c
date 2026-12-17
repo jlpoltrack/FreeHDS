@@ -202,7 +202,7 @@ static void finish(const struct sig sg[2], int lead, char *toast, size_t n) {
     scope_set_source(lead);
     double mid = tr.ac ? 0 : (sg[lead - 1].hi + sg[lead - 1].lo) / 2 * 1e6;
     scope_set_trigger_uv((int64_t)(mid < 0 ? mid - 0.5 : mid + 0.5));
-    scope_set_hoff(0);
+    scope_hoff_home();
     st.active = false;
     scope_channel(lead, &c);
     struct scope_info si;

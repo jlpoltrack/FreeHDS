@@ -107,6 +107,14 @@ int main(void) {
     CHECK(rows_get == scope_ui_setting && rows_set == scope_ui_set_setting);
 
     // our own rows
+    q(":TIM:REF LEFT");
+    CHECK(store[UI_TB_TREF] == 0 && sets == 1 && !strcmp(q(":TIM:REF?"), "LEFT"));
+    q(":TIMebase:REFerence right");
+    CHECK(store[UI_TB_TREF] == 2 && !strcmp(q(":TIM:REF?"), "RIGH"));
+    q(":TIM:REF CENT");
+    CHECK(store[UI_TB_TREF] == 1 && !strcmp(q(":TIM:REF?"), "CENT"));
+    q(":TIM:REF 10");
+    CHECK(err() == SCPI_ERR_ILLEGAL_VALUE && store[UI_TB_TREF] == 1);
     q(":ACQ:TYPE PEAK");
     CHECK(store[UI_ACQ_MODE] == 1 && !strcmp(q(":ACQ:TYPE?"), "PEAK"));
     q(":ACQuire:TYPE normal");

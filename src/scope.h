@@ -113,6 +113,13 @@ int32_t scope_hoff_shown(void);       // the offset of the window on screen: whe
 bool scope_hoff_rolling(void);        // rolling: the offset is ignored
 bool scope_hoff_pending(void);        // stopped and not yet on screen: it applies at Run
 void scope_hoff_restore(int32_t h);   // the settings record's value, at boot
+// The trigger point's place on the screen (Timebase > Trig point), 10, 50 or 90 % from the left: kept when the timebase
+// changes, when only the rest of the position is a time. Positions still count from the centre.
+enum scope_tref { SCOPE_TREF_LEFT, SCOPE_TREF_CENTER, SCOPE_TREF_RIGHT };
+#define SCOPE_TREF_COLUMNS 120  // 40 % of the 300 columns
+void scope_set_tref(enum scope_tref r);  // also moves the trigger point there
+enum scope_tref scope_tref(void);
+void scope_hoff_home(void);              // the trigger point back to that place
 void scope_timebase_step(void);      // next timebase (wrapping); while stopped it applies at Run
 bool scope_set_timebase(unsigned i);  // index into the timebase list; false if out of range
 void scope_trigger(struct scope_trigger *t);

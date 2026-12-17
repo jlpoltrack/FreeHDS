@@ -31,6 +31,7 @@ struct row {
 };
 
 static const char *const acq_types[] = {"NORMal", "PEAK", NULL};
+static const char *const trefs[] = {"LEFT", "CENTer", "RIGHt", NULL};  // Keysight's names
 static const char *const sources[] = {"CHANnel1", "CHANnel2", "BOTH", NULL};
 // MEAS:SHOW's names, in id order from UI_MEAS_COUNTER (Rigol's item names)
 static const char *const items[] = {"COUNter", "FREQuency", "PERiod", "VPP", "VMAX", "VMIN",
@@ -38,6 +39,7 @@ static const char *const items[] = {"COUNter", "FREQuency", "PERiod", "VPP", "VM
 _Static_assert(sizeof items / sizeof items[0] == UI_MEAS_AMP - UI_MEAS_COUNTER + 2, "one name per Measure item");
 
 static const struct row acq_type = {UI_ACQ_MODE, acq_types, 0, 1};
+static const struct row tb_tref = {UI_TB_TREF, trefs, 0, 2};
 static const struct row meas_source = {UI_MEAS_SOURCE, sources, 0, 2};
 static const struct row meas_display = {UI_DISP_READOUTS, NULL, 0, 1};
 static const struct row beeper = {UI_SYS_BEEP, NULL, 0, 1};
@@ -351,6 +353,7 @@ static const scpi_cmd_t cmds[] = {
     {":SYSTem:DMM:CONTrol:OPTions", NULL, q_cont_opt, (void *)M_DMM},
     {":ANALyze:ACTion", s_act, NULL, NULL},
     {":ACQuire:TYPE", s_row, q_row, (void *)&acq_type},
+    {":TIMebase:REFerence", s_row, q_row, (void *)&tb_tref},
     {":MEASure:SOURce", s_row, q_row, (void *)&meas_source},
     {":MEASure:DISPlay", s_row, q_row, (void *)&meas_display},
     {":MEASure:SHOW", s_show, q_show, NULL},

@@ -99,7 +99,8 @@ static bool rolls(unsigned t) {
     return roll_mode == SCOPE_ROLL_ON && t >= TIMEBASE_ROLL_FORCE_FIRST && t < TB_COUNT;
 }
 static int32_t hoff, roll_h, h_win;  // setting at tb; the value shown while rolling; the window on screen
-static int64_t hoff_ps;
+static int64_t hoff_ps;  // the trigger time from the reference's column
+static int32_t tref_col;  // scope_tref's column, as hoff: +-SCOPE_TREF_COLUMNS or 0
 static bool roll_on;
 static struct {  // the capture's setup, at Stop
     bool valid, one;
@@ -415,7 +416,7 @@ static int64_t ps_of(int32_t h, unsigned t) {  // saturating: a large H at slow 
 
 // After a timebase or channel change: the same trigger time in the new columns (truncated, as stock), clamped
 // to the new limits; the time itself stays, so going back restores the column count
-static void hoff_recompute(void) { hoff = hclamp(hoff_ps / (int64_t)timebase_col_ps(tb)); }
+static void hoff_recompute(void) { hoff = hclamp(hoff_ps / (int64_t)timebase_col_ps(tb) + tref_col); }
 
 static void pan_apply(void) {
     struct timebase_pan p;
@@ -1001,7 +1002,7 @@ bool scope_set_hoff(int32_t h) {
     }
     hoff_limits(&lo, &hi);
     hoff = h < lo ? lo : h > hi ? hi : h;
-    hoff_ps = ps_of(hoff, tb);
+    hoff_ps = ps_of(hoff - tref_col, tb);
     hoff_commit();
     log_printf("horizontal position %ld columns (%ld requested), 15/17 for %s", (long)hoff, (long)h,
                timebase_name(tb));
@@ -1013,9 +1014,23 @@ void scope_hoff_restore(int32_t h) {
     int32_t lo, hi;
     timebase_hlimits(tb, !two(), TIMEBASE_DEPTH, &lo, &hi);
     hoff = h < lo ? lo : h > hi ? hi : h;
-    hoff_ps = ps_of(hoff, tb);
+    hoff_ps = ps_of(hoff - tref_col, tb);
     if (running) setup_current();
 }
+
+enum scope_tref scope_tref(void) {
+    return tref_col > 0 ? SCOPE_TREF_LEFT : tref_col < 0 ? SCOPE_TREF_RIGHT : SCOPE_TREF_CENTER;
+}
+
+void scope_set_tref(enum scope_tref r) {
+    tref_col = r == SCOPE_TREF_LEFT ? SCOPE_TREF_COLUMNS : r == SCOPE_TREF_RIGHT ? -SCOPE_TREF_COLUMNS : 0;
+    hoff_ps = 0;
+    hoff_recompute();
+    if (!roll_now()) hoff_commit();  // rolling: at the roll's end
+    log_printf("trigger point at %d %%", 50 - (int)tref_col / 3);
+}
+
+void scope_hoff_home(void) { scope_set_hoff(tref_col); }
 
 bool scope_hoff_step(int32_t columns) {
     if (roll_now()) return false;

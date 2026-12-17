@@ -111,6 +111,17 @@ static void say_div(char *t, size_t n, const char *label, int32_t hundredths, co
     cat(t, n, head, mid, 0);
 }
 
+static int32_t tref_columns(void) {
+    enum scope_tref r = scope_tref();
+    return r == SCOPE_TREF_LEFT ? SCOPE_TREF_COLUMNS : r == SCOPE_TREF_RIGHT ? -SCOPE_TREF_COLUMNS : 0;
+}
+
+// "centered", or "at 10%" / "at 90%": where scope_hoff_home() puts the trigger point
+static const char *home_text(void) {
+    enum scope_tref r = scope_tref();
+    return r == SCOPE_TREF_LEFT ? "at 10%" : r == SCOPE_TREF_RIGHT ? "at 90%" : "centered";
+}
+
 // Left moves the trigger point left of the centre (more of the record after it), Right right
 static void hpos_key(int key, unsigned rep, char *t, size_t n) {
     const char *label = "Trig point";  // the same name in F2's and F3's modes
@@ -120,7 +131,7 @@ static void hpos_key(int key, unsigned rep, char *t, size_t n) {
     }
     int step = (int)sk_step(rep);
     int32_t h = scope_hoff_setting();
-    int32_t d = to_zero((int)h, key == KEY_LEFT ? step : -step);
+    int32_t d = to_zero((int)(h - tref_columns()), key == KEY_LEFT ? step : -step);  // stops at its set place
     bool moved = scope_hoff_step(d);
     char tail[12];
     cat(tail, sizeof tail, moved ? "" : ", limit", 0, 0);
@@ -333,19 +344,19 @@ static bool level_midpoint(void) {
 }
 
 void sk_level_50(char *t, size_t n) {
-    scope_set_hoff(0);
-    cat(t, n, level_midpoint() ? "Level 50%, trig point centered" : "No signal: trig point centered", 0, 0);
+    scope_hoff_home();
+    cat(t, n, level_midpoint() ? "Level 50%, trig point " : "No signal: trig point ", home_text(), 0);
 }
 
 void sk_home_view(char *t, size_t n) {
     struct scope_info si;
     scope_info(&si);
-    scope_set_hoff(0);
+    scope_hoff_home();
     if (si.running) {
         scope_set_pos(1, 0);
         scope_set_pos(2, 0);
     }
-    cat(t, n, si.running ? "View centered" : "Trig point centered", 0, 0);  // stopped, positions can't move
+    cat(t, n, si.running ? "View centered" : "Trig point ", si.running ? 0 : home_text(), 0);  // stopped, positions can't move
 }
 
 bool sk_hold(int key, uint32_t now, char *t, size_t n) {

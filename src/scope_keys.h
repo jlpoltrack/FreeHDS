@@ -34,8 +34,8 @@ bool sk_hold(int key, uint32_t now, char *toast, size_t n);
 // Back: closes the cursors (the arrows go back to the mode before). False if they are off.
 bool sk_back(char *toast, size_t n);
 
-// What the holds do, also the Analyze menu's actions: both channel positions to 0 and the trigger point to the
-// centre (stopped, only the point); the trigger level to the middle of the signal and the point to the centre.
+// What the holds do, also the Analyze menu's actions: both channel positions to 0 and the trigger point to its
+// set place (scope_hoff_home; stopped, only the point); the trigger level to the middle of the signal and the point too.
 void sk_home_view(char *toast, size_t n);
 void sk_level_50(char *toast, size_t n);
 int64_t sk_midpoint_uv(double mid_uv, long tip_mv);  // the 50 % level: 0 within half a count, else rounded to uV

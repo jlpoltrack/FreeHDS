@@ -113,7 +113,8 @@ step's width. The footer's former `EMU` tag (values only from the emulator) is g
 `cal.c` makes it negative (5 ns-100 ns, depending on the position) the FPGA puts the trigger up to 255 samples later,
 -6 giving 250 (fitted on 66 positions within half a sample). With `24` that large the record's first ~190 samples
 are from before this capture (older samples, then a flat stretch); the screen and the rest of the record are right.
-Stopped, it is the capture's position that counts, not a pan's. `TIM:OFFS` is in seconds at 25 columns a
+Stopped, it is the capture's position that counts, not a pan's. The position is `tref_col` (Timebase > Trig point: 120,
+0 or -120 columns) plus a time: only the time is rescaled when the timebase changes (`hoff_recompute`). `TIM:OFFS` is in seconds at 25 columns a
 division (0.10 used 30, which moved the trace 1.2 times as far).
 
 **Fast timebases, screen readout and frequency** (checked on the scope with a 40 MHz sine, 2026-11-30). The display is
@@ -722,7 +723,7 @@ the waveform's 300 columns (`src/decode_scpi.h`); `scope_ui.c` draws them as the
 
 ## Settings storage
 
-`src/settings.c` collects the modules' state into a 136-byte record in five blocks (`SLOG_MAX` 256 since 2026-12-04, 128 before): 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims), at offset 112 the thermocouple's old eight bytes (until 2026-12-01): the first is Measure > Source Both since 2026-12-02 (0 or 1; more gives that block its defaults, one panel), the next two the generator's library shape (`settings_arb`, 2026-12-04: bits 0-6 the shape, bit 7 Arb chosen, a check byte `^ 0x5C`; `gen_shape` then holds sine, which older builds accept), then two of more switches (`settings_more`: bit 0 Trigger > Save on Single, bit 1 System > Colors High contrast, bit 2 Decode > View Table, all since 2026-12-03, bits 3-6 the meter's log interval, bit 7 the generator's 50 Ω load (2026-12-04), with a check byte `^ 0xC3`; old bytes, zeros or a failed check read as all off), then the references' three (below), any content accepted (a record whose meter function was the thermocouple starts in DC V) and at offset 120 the meter trend's span (1 byte, padded to 8; a record of 120 bytes or less gives the 1 min default), and at offset 128 the meter's voltage warning (2026-12-04: off, the DC and AC thresholds in volts, 0 the default, and the reading's colour; four spare bytes). Builds before 2026-12-04 read at most 128 bytes and skip a longer record as damaged: after a downgrade they load the last short record still in the ring, or their defaults. A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
+`src/settings.c` collects the modules' state into a 144-byte record in six blocks (a record may hold `SLOG_MAX` = 1024 bytes since 2026-12-17, 256 up to 0.19.0, 128 before 2026-12-04): 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims), at offset 112 the thermocouple's old eight bytes (until 2026-12-01): the first is Measure > Source Both since 2026-12-02 (0 or 1; more gives that block its defaults, one panel), the next two the generator's library shape (`settings_arb`, 2026-12-04: bits 0-6 the shape, bit 7 Arb chosen, a check byte `^ 0x5C`; `gen_shape` then holds sine, which older builds accept), then two of more switches (`settings_more`: bit 0 Trigger > Save on Single, bit 1 System > Colors High contrast, bit 2 Decode > View Table, all since 2026-12-03, bits 3-6 the meter's log interval, bit 7 the generator's 50 Ω load (2026-12-04), with a check byte `^ 0xC3`; old bytes, zeros or a failed check read as all off), then the references' three (below), any content accepted (a record whose meter function was the thermocouple starts in DC V) and at offset 120 the meter trend's span (1 byte, padded to 8; a record of 120 bytes or less gives the 1 min default), and at offset 128 the meter's voltage warning (2026-12-04: off, the DC and AC thresholds in volts, 0 the default, and the reading's colour; four spare bytes), and at offset 136 the trigger point's place (2026-12-17: `tref`, 0 the centre, else 1 + `enum scope_tref`; seven spare bytes). 0.19.0 reads 256 bytes at most: once a record grows past that, it skips it after a downgrade, as below. Builds before 2026-12-04 read at most 128 bytes and skip a longer record as damaged: after a downgrade they load the last short record still in the ring, or their defaults. A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
 `usb_start`, the modules' state is taken as the defaults; then the stored record, if valid, is applied through the same
 setters the keys, menus and SCPI use, only where it differs (CH2 before its range and the trigger source, the source
 and coupling before the level), and the meter's function is set before `modes_init` enters a screen. The horizontal
@@ -735,13 +736,13 @@ once). Below it only the [meter logs and waveform records](#meter-log-and-wavefo
 nothing below `0x100000` (stock's volume's boot sector, FAT, root and `SYSTEM/table.bin`), nothing else of stock's volume, and
 nothing above the reference waveforms (`0x7EC000`) is ever written (`src/dataflash_policy.c`). It is the same append-only log as before (`src/settings_log.c`, hardware-free), now over
 N units: each record is magic, sequence, version, length, the payload and a CRC-32, and the valid record with the
-highest sequence wins. Records go to the unit of the newest one (a record crossing a 256-byte page is two programs;
+highest sequence wins. Records go to the unit of the newest one (each is programmed as header, payload and CRC, so none is built in RAM;
 a cut between them leaves a torn record the CRC rejects and the scan skips by its header's length); when it cannot
 hold another record the next unit is used, which was erased ahead of need (`slog_try_write` starts the erase of the
 next unit right after the write that fills the current one and returns at once; a save that finds a unit still
 erasing answers `SLOG_BUSY` and `settings_poll` tries again at its next pass, so the main loop never waits for a
 sector erase; power-off and Restore defaults use the blocking `slog_write`). The ring is its own wear leveling:
-a sector erases once per 28 saves, no unit is ever erased right after use. The boot scan reads the first 12 bytes of
+a sector erases once per 25 saves (3 at the largest size), no unit is ever erased right after use. The boot scan reads the first 12 bytes of
 every unit and walks only the two with the highest first sequence (about 5 ms at 15 MHz, half that at 30). A record is numbered past
 every header the scan saw, torn ones too, or it could tie with an older unit's first record and fall out of those two.
 
@@ -765,19 +766,19 @@ in the ring. The ring has one more sector of ours past it: `0x711000`, erased, p
 
 A record of another version gives the defaults. The payload is a run of **blocks**, each
 appended by a later build and never changed: the core (bytes 0-47: the scope, meter, generator, power and decode
-settings), `ilv` (48-111), `tc` (112-119) and the trend span (120), `blocks[]` in `settings.c`. A record of any length loads (`slog_read_any`,
+settings), `ilv` (48-111), `tc` (112-119), the trend span (120), the voltage warning (128) and the trigger point's place (136), `settings_blocks[]` in `settings_record.c`. A record of any length loads (`slog_read_any`,
 `slog_merge`): the blocks lying whole inside it are copied over the boot defaults, the later ones keep the defaults
 (an older record), the bytes past the struct are ignored (a newer build's record; the next save rewrites it at this
 build's length), a block whose own check fails (`ilv_valid`) takes its defaults alone, and a bad
 core refuses the whole record. This replaced exact-length reads, which dropped a 120-byte record's trims in a build that
 knew 112 bytes. A record with a *foreign unit's* trims is handled after the load (`scope_ilv_foreign`, which
-refuses trims tagged with another unit and passes untagged and all-zero ones), whatever its length. An internal page holds 14 records (144 bytes with header and CRC), a ring sector 28.
+refuses trims tagged with another unit and passes untagged and all-zero ones), whatever its length. A ring sector holds 25 records (160 bytes with header and CRC).
 
 Writing is lazy: the settings are compared every 250 ms, and written once nothing has changed for 3 s, no key is down,
 no USB reply is going out, no command line has come over USB or USART0 for 1 s, and the power box is not up (these
 conditions date from the internal flash, where an erase stalled the CPU for 45 ms typically and 800 ms at most; they
-are kept). An append to the ring takes the scan (a few ms of SPI with interrupts running) and one page program
-(0.5 ms typical, 4 ms at most); the internal fallback still stalls the CPU in an erase. Every way off (power key, auto
+are kept). An append to the ring takes the scan (a few ms of SPI with interrupts running) and three or four page programs
+(0.5 ms each typical, 4 ms at most); the internal fallback still stalls the CPU in an erase. Every way off (power key, auto
 off, low battery) writes a pending change first. The log shows each write and its time (`settings: saved to data
 flash, ... us`). The flash ranges each image may write are in `src/flash_policy.c` and `src/dataflash_policy.c`
 ([loader-and-updates.md](loader-and-updates.md)).

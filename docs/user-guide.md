@@ -85,8 +85,13 @@ no screen's pattern repeats those.
   trigger point moves; stopped, Left/Right pan the stored record (100 ns/div and slower). At 5-50 ns/div, after a
   timebase change while stopped, and while rolling, the stored offset waits for Run (toast `at Run`). Rolling
   (100 ms/div and slower), the offset is ignored as in stock: keys and menu do nothing, no marker. The offset is kept
-  as a time, so a timebase change recomputes the columns and going back restores them. *Not checked on the scope yet*
+  as a time from the Trig point's place (below), so a timebase change recomputes the columns and going back restores them. *Not checked on the scope yet*
   ([horizontal-position.md](re/horizontal-position.md), "Checks on the scope").
+- Trig point (Timebase > Trig point, `TIM:REF`): 10 %, 50 % (the default) or 90 % of the screen from the left. Choosing
+  one moves the trigger point there, and it stays there when the timebase changes: 10 % shows mostly what follows the
+  trigger, 90 % what led up to it. Left/Right still move it from there; the position keeps counting from the centre, so
+  10 % reads 4.80 div and 90 % -4.80 div. Home view, Trigger 50 % and Auto Setup bring it back. While rolling, it
+  applies when the roll ends. *Not checked on the scope yet.*
 - Cursors (Analyze > Cursors): two time cursors and two voltage cursors in pink over the grid; the selected line(s)
   solid, the others dotted, tagged `T1`/`T2` and `V1`/`V2`. A strip above the measurements (`Cur`) shows dT, 1/dT, V1,
   V2 and dV for the Measure menu's source channel.
@@ -135,8 +140,8 @@ the scope* (host tests only). `:SYSTem:KEY` sends them: `F2,1200` is a hold, `RI
 | Key (no menu open) | Tap | Hold (1 s) / repeat |
 |---|---|---|
 | F1 | Scale mode: Up/Down the selected channel's V/div (Up = larger, 10 mV-10 V at the BNC, the toast says `limit` at the ends), Left/Right the timebase (previous/next of stock's 35; a stopped scope applies it at Run). Again: CH1 / CH2 | Probe of the selected channel: 1X, 10X, 100X, 1000X, 1X... (toast) |
-| F2 | Position mode: Up/Down the selected channel's vertical position (+-4 div, 0.04 per press, running only), Left/Right the trigger point. Again: CH1 / CH2 | Home view: trigger point to the centre, both channel positions to 0, toast `View centered` (stopped: only the trigger point, `Trig point centered`) |
-| F3 | Trigger mode: Up/Down the trigger level (0.2 div of the source), Left/Right the trigger point. Again: sweep Auto, Normal, Single | Level to 50 % (middle of the signal's extremes, exactly 0 V when that is within half a count of it; AC: 0 V) and the trigger point to the centre |
+| F2 | Position mode: Up/Down the selected channel's vertical position (+-4 div, 0.04 per press, running only), Left/Right the trigger point. Again: CH1 / CH2 | Home view: trigger point to its place (Timebase > Trig point, the centre by default), both channel positions to 0, toast `View centered` (stopped: only the trigger point, `Trig point centered` or `at 10%`) |
+| F3 | Trigger mode: Up/Down the trigger level (0.2 div of the source), Left/Right the trigger point. Again: sweep Auto, Normal, Single | Level to 50 % (middle of the signal's extremes, exactly 0 V when that is within half a count of it; AC: 0 V) and the trigger point to its place |
 | F4 | **Analyze.** Cursors off: the Analyze menu. Cursors on: Analyze mode, the arrows move the selected cursor line; again: T1, T2, T1+2, V1, V2, V1+2 | The Analyze menu, with the cursors on |
 | Up, Down, Left, Right | The mode's value: one step | Repeat: steps 1, 2, 4, 8, 16, 25 (the level steps up to 8 times as far); Scale: one step per 500 ms |
 | AUTO | **Auto Setup**; tapped again, or Back, cancels it | - |
@@ -153,7 +158,7 @@ the scope* (host tests only). `:SYSTem:KEY` sends them: `F2,1200` is a hold, `RI
 
 The trigger point is the horizontal position: Left moves it left of the centre (1 column, 0.04 div, per press), Right
 right (more of the record before it); a held arrow accelerates up to a division per repeat (the same for the vertical
-position), and a repeated step stops at the centre. A toast gives the value, `limit` at an end, `at Run` when it waits
+position), and a repeated step stops at the trigger point's place (Timebase > Trig point). A toast gives the value, `limit` at an end, `at Run` when it waits
 for Run; stopped, Left/Right pan the stored record instead and the channel positions refuse ("Run first"). Rolling,
 the trigger point is fixed.
 
@@ -173,7 +178,7 @@ Measure, Decode, Auto Setup, Home view, Trigger 50 %, Force trigger, Readouts.
 83 kHz to 60 MHz shows twice at 250 MS/s: the counter at 1 ms/div (500 kS/s) takes 40 MHz for 416 Hz. Then it
 picks V/div for each channel that is on so the peak-peak fits in 6.4 of the 8 divisions and the trace stays on the screen at the channel's position (with no signal at the range it started on, it looks again at 50 mV and 10 mV/div and the starting timebase, so a 20 mVpp signal found from 1 V/div), and the timebase for about
 2.5 periods of the trigger channel (below) in the 12 divisions; the trigger stays on the channel selected as its source when that channel has a signal (only if it has none does it go to the larger one, as OpenOSC does) at the middle of
-its signal (AC: 0 V) and the trigger point to the centre; never 5 ns/div (2.4 periods of a 20 times interpolated trace).
+its signal (AC: 0 V) and the trigger point to its place (Timebase > Trig point); never 5 ns/div (2.4 periods of a 20 times interpolated trace).
 It stops when a round changes nothing (usually the third), after 8 rounds or 15 s; the toast says `Auto CH2 1V 200us 1kHz`. With no signal (under 5 counts, 0.2 div) V/div, timebase and sweep come
 back, the trigger level goes to 0 V (an old level could miss the next signal), and the toast says so. AUTO, Back or Mode cancels and restores V/div, timebase and sweep. Positions, coupling,
 edge and CH2 on/off are never touched, and it takes at most one attenuator relay change per channel and round. The algorithm:
@@ -203,7 +208,7 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 | Menu | Live | Shown, not yet settable (muted) |
 |---|---|---|
 | Channel 1, 2 | V/div (10 mV-10 V at the BNC, named at the probe tip), CH2 Display (CH1 is always on), Coupling (DC, AC, GND: GND reads 0 V whatever is connected; F2 names it), Probe (1X, 10X, 100X, 1000X), Position (+-4 div, while running), BW limit (about 20 MHz: a 25 MHz sine drops about 5 dB) | |
-| Timebase | Scale (5 ns-10 s), Position (0.04 div steps, +-10000 div in the editor, the limits clamp it; muted while rolling), Mode (Auto: roll from 100 ms/div, as stock; Roll: from 20 ms/div; Normal: never, slow timebases sweep and trigger) | |
+| Timebase | Scale (5 ns-10 s), Position (0.04 div steps, +-10000 div in the editor, the limits clamp it; muted while rolling), Trig point (10%, 50%, 90% of the screen), Mode (Auto: roll from 100 ms/div, as stock; Roll: from 20 ms/div; Normal: never, slow timebases sweep and trigger) | |
 | Trigger | Source (with CH2 on), Edge, Level (whole counts, within +-4 div: 0.4 mV at 10 mV/div, shown to 3 digits; the editor's Up/Down move it at least one count, 40 mV at 1 V/div, so every press applies), Trigger 50 % (as the F3 hold; closes the menu), Sweep, Coupling (DC or AC), Force trigger (also in Analyze: one frame now without a trigger, so a waiting Single capture completes and Normal shows what is at the input; only while running), Save on Single (a [screenshot](#screenshots) of each Single capture that finishes by itself, below) | - |
 | Acquire | Mode (Sample, Peak: the FPGA keeps each interval's extremes, so a 10 us pulse shows at 50 ms/div; the record then holds them too, which shifts its mean); the record is always 8K | |
 | Measure | Source (with CH2 on: CH1, CH2 or Both, a CH1 and a CH2 panel side by side with the first 4 items ticked, measured on the screen, CH1's alone while CH2 is off), Frequency, Period, Peak-peak, Amplitude (`Amp`: top minus base, the FPGA's or the record's with Span Record), Maximum, Minimum, Mean, RMS, Rise time, Fall time, Counter (`Ctr`: the gate counter at 5 digits, e.g. `1.0000kHz` (more would show the scope's own clock error); `----` below about 4 Hz or without a signal), Duty (positive width over the period, in %), Span (Screen; Record: stopped, max, min, pk-pk, amplitude, mean and RMS come from the whole 8000-sample record, read once a stop, and the panel title says `CH1 Record`; running, the screen as always) | |
@@ -474,7 +479,7 @@ Commands for the meter are in [scpi.md](scpi.md#meter).
 Kept: the screen last shown, timebase, CH1 and CH2 V/div, CH2 on, trigger source, edge, coupling, level (of the
 coupling in use) and sweep, Save on Single, the measurement strip's items and channel, Readouts, brightness, Dim after, Auto off, Wake on, the
 meter's function (never a current one), the colour scheme, the trend's span, the diode beep, the dBm reference, the meter log's interval (a log itself stops at power-off), the voltage warning's settings, the generator's shape (and Arb's Wave), frequency, amplitude, offset, load, duty and symmetry (its
-output always starts off), the decode protocol, source and UART baud, the horizontal position, and which reference waveforms show
+output always starts off), the decode protocol, source and UART baud, the horizontal position, Trig point, and which reference waveforms show
 (the references themselves are kept apart, [below](#reference-waveforms)). Also kept, and not touched by
 Restore defaults: the unit's trims, the interleave trims (`:DEBug:ILV`, [internals.md](internals.md#interleave-correction)),
 the zero and `5A` trims of Self calibration. Channel positions

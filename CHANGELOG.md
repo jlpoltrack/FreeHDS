@@ -6,6 +6,12 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- **Timebase > Trig point: 10 %, 50 % or 90 % of the screen** (owner, 2026-12-17; after Keysight's time reference;
+  `:TIMebase:REFerence LEFT|CENTer|RIGHt`): where the trigger point sits, 50 % as before by default. It stays there when
+  the timebase changes; Home view, Trigger 50 % and Auto Setup bring the trigger point back to it. Kept over power-off.
+  Not tried on a scope yet.
+- **Room for four times as many settings** (owner, 2026-12-17): a stored record may hold 1024 bytes instead of 256 (144
+  are used). Records are written in pieces, so this takes no RAM. 0.19.0 still reads today's records after a downgrade.
 - USART0's receive pin (PA10) has its pull-up on in the main image: on a unit without the BLE bridge (the HDS242S tried
   first) a floating line could read noise as commands, or as XOFF, which pauses replies to the bridge. With a bridge
   fitted nothing changes: it drives the line. The loaders keep it floating (unchanged, so no loader update).

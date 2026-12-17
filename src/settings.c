@@ -71,6 +71,7 @@ static void collect(struct settings *s) {
     scope_channel(t.source, &src);
     s->trig_mv = settings_level_pack(t.level_uv, (long)scope_range_mv(src.range) * src.probe);
     s->hoff = scope_hoff_setting();
+    s->tref = (uint8_t)(scope_tref() == SCOPE_TREF_CENTER ? 0 : 1 + scope_tref());  // 0: the default
     bool readouts;
     uint16_t meas;
     scope_ui_prefs(&meas, &s->meas_ch, &readouts);
@@ -128,6 +129,7 @@ void settings_text(struct tw *w) {
     tw_kv(w, "screen", modes_name((enum app_mode)s.boot_mode));
     tw_kv(w, "timebase", scope_timebase_name_of(s.timebase));
     tw_kvi(w, "horizontal_offset_columns", s.hoff);
+    tw_kvu(w, "trigger_point_percent", s.tref ? 10U + 40U * (s.tref - 1U) : 50U);
     for (unsigned c = 0; c < 2; c++) {
         char k[24] = "ch1_";
         k[2] = (char)('1' + c);
@@ -222,6 +224,8 @@ static void apply(const struct settings *s) {
     scope_info(&si);
     unsigned tb = s->timebase < scope_timebase_count() ? s->timebase : scope_timebase_count() - 1U;  // 20-1000 s: 10 s
     int32_t hoff = tb == s->timebase ? s->hoff : 0;
+    enum scope_tref tref = s->tref ? (enum scope_tref)(s->tref - 1) : SCOPE_TREF_CENTER;
+    if (tref != scope_tref()) scope_set_tref(tref);  // before the position, which counts its time from there
     if (tb != si.timebase) scope_set_timebase(tb);
     if (hoff != scope_hoff_setting()) scope_hoff_restore(hoff);  // after the timebase: columns at that one
     scope_trigger(&t);
@@ -313,10 +317,10 @@ static __attribute__((noinline)) void open_store(void) {
     log_printf("data flash: %s, jedec %02X%02X%02X, status %02X %02X, sck %lu Hz", df_state_name(dfs), di->jedec[0],
                di->jedec[1], di->jedec[2], di->sr1, di->sr2, (unsigned long)spi_hw_hz());
     if (dfs == DF_READY) {
-        uint8_t rec[SLOG_MAX];
         uint16_t ver, len;
+        uint32_t crc;
         fl = df_ring();
-        store_text = slog_read_newest(fl, &ver, rec, sizeof rec, &len) ? "data flash ring" : "data flash ring (empty)";
+        store_text = slog_newest_sum(fl, &ver, &len, &crc) ? "data flash ring" : "data flash ring (empty)";
     }
     log_printf("settings: from the %s", store_text);
 }
@@ -326,7 +330,7 @@ static __attribute__((noinline)) enum app_mode load_settings(enum app_mode boot)
     defaults.boot_mode = (uint8_t)boot;
     defaults.meter_func = METER_DCV;
     struct settings s;
-    uint8_t raw[SLOG_MAX];
+    uint8_t raw[sizeof s];  // a newer build's longer record is cut here: slog_merge reads no further
     uint16_t len = 0;
     int taken = fl && slog_read_any(fl, VERSION, raw, sizeof raw, &len)
                     ? slog_merge(&s, &defaults, sizeof s, settings_blocks, settings_block_count, raw, len)

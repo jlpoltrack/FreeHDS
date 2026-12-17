@@ -24,6 +24,7 @@ static const char *const sources[] = {"CH1", "CH2", 0};
 static const char *const meas_sources[] = {"CH1", "CH2", "Both", 0};  // Both: a strip per channel, 4 items each
 static const char *const edges[] = {"Rising", "Falling", 0};
 static const char *const tb_modes[] = {"Auto", "Roll", "Normal", 0};  // enum scope_roll
+static const char *const trig_points[] = {"10%", "50%", "90%", 0};  // enum scope_tref, from the screen's left
 static const char *const acq_modes[] = {"Sample", "Peak", 0};  // Average comes with averaging
 const char *const ui_span_names[] = {"Screen", "Record", 0};
 static const char *const dim[] = {"Never", "30s", "1min", "5min", 0};
@@ -55,6 +56,7 @@ PAGE(ui_ch2_menu, "Channel 2", ch2_items);
 static const ui_item_t tb_items[] = {
     {"Scale", UI_ITEM_CHOICE, UI_TB_SCALE, ui_timebase_names},
     {"Position", UI_ITEM_NUMBER, UI_TB_POS, &tb_pos},
+    {"Trig point", UI_ITEM_CHOICE, UI_TB_TREF, trig_points},
     {"Mode", UI_ITEM_CHOICE, UI_TB_MODE, tb_modes},
 };
 static PAGE(tb_page, "Timebase", tb_items);

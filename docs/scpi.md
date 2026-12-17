@@ -29,6 +29,7 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 |---|---|
 | `:TRIGger:COUPling DC\|AC`, `?` | Trigger coupling, as the menu |
 | `:ACQuire:TYPE NORMal\|PEAK`, `?` | Acquire > Mode: sample or peak detect (Rigol's name; reply `NORM` or `PEAK`; `src/menu_scpi.c`, as are the rows below) |
+| `:TIMebase:REFerence LEFT\|CENTer\|RIGHt`, `?` | Timebase > Trig point: the trigger point at 10, 50 or 90 % of the screen (Keysight's name; reply `LEFT`, `CENT` or `RIGH`). Moves the trigger point there. `TIM:OFFS` and `TRIG:POS` still count from the centre and the left edge |
 | `:MEASure:SOURce CHANnel1\|CHANnel2\|BOTH`, `?` | Measure > Source (BOTH: CH1 and CH2 panels, first 4 items, the screen's values). Span is OpenOSC's `MEAS:CONT BASIS` ([Menu rows](#menu-rows)) |
 | `:MEASure:SHOW <item>[,<item>...]\|NONE`, `?` | Exactly these items in the panel: `COUNter`, `FREQuency`, `PERiod`, `VPP`, `VMAX`, `VMIN`, `VAVG`, `VRMS`, `RTIMe`, `FTIMe`, `PDUTy`, `VAMP` (amplitude, top minus base; 2026-12-04); the query lists them in that order, or `NONE` |
 | `:MEASure:DISPlay ON\|OFF`, `?` | The measurement strip shown (`0`/`1`) |
@@ -47,7 +48,7 @@ panel can't disagree.
 | `<menu>:CONT? <row>` | A choice or switch: `index,"name"` (`1,"On"`); an action: `ACTION` |
 | `<menu>:CONT:OPT? <row>[,<start>]` | `total,count,"name",...` from `start` (0); a row with no choices `NAN` and `-221` |
 | `<menu>:CONT <row>,<index>` | Sets the choice by its index (`ON`/`OFF` for a switch); an action row takes no value |
-| `ANAL:ACT CENTERCHANNELS\|RESETPAN\|TRIGGERMIDPOINT\|ARMSINGLE` | Both positions to 0 (refused stopped), the horizontal position to 0 (refused while rolling), trigger level at 50 %, a Single capture: Home view in its two halves, Trigger 50 % and Single. `SAVECSV`, `SAVERAW`: `-241` (no files here) |
+| `ANAL:ACT CENTERCHANNELS\|RESETPAN\|TRIGGERMIDPOINT\|ARMSINGLE` | Both positions to 0 (refused stopped), the trigger point back to its `TIM:REF` place, the centre by default (refused while rolling), trigger level at 50 %, a Single capture: Home view in its two halves, Trigger 50 % and Single. `SAVECSV`, `SAVERAW`: `-241` (no files here) |
 
 The rows here:
 

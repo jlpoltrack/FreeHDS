@@ -16,7 +16,8 @@ _Static_assert(offsetof(struct settings, ilv) == SETTINGS_V1_LEN, "ilv follows t
 _Static_assert(offsetof(struct settings, meas_both) == SETTINGS_V1B_LEN, "meas_both follows the 112-byte record");
 _Static_assert(offsetof(struct settings, trend_span) == SETTINGS_V1C_LEN, "trend_span follows the 120-byte record");
 _Static_assert(offsetof(struct settings, hv_off) == SETTINGS_V1D_LEN, "hv_off follows the 128-byte record");
-_Static_assert(sizeof(struct settings) == 136, "struct settings has padding");
+_Static_assert(offsetof(struct settings, tref) == SETTINGS_V1E_LEN, "tref follows the 136-byte record");
+_Static_assert(sizeof(struct settings) == 144, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
 
 // The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
@@ -124,11 +125,14 @@ static bool hv_valid(const void *block) {
 #undef HV
 }
 
+static bool tref_valid(const void *block) { return *(const uint8_t *)block <= 1 + SCOPE_TREF_RIGHT; }
+
 const struct slog_block settings_blocks[] = {
     {SETTINGS_V1_LEN, core_valid},
     {SETTINGS_V1B_LEN, ilv_block_valid},
     {SETTINGS_V1C_LEN, spare_block_valid},
     {SETTINGS_V1D_LEN, tail_valid},
-    {sizeof(struct settings), hv_valid},
+    {SETTINGS_V1E_LEN, hv_valid},
+    {sizeof(struct settings), tref_valid},
 };
 const int settings_block_count = (int)(sizeof settings_blocks / sizeof settings_blocks[0]);

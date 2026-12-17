@@ -1021,6 +1021,10 @@ int main(int argc, char **argv) {
     press(&m, (const int[]){KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_RIGHT, KEY_DOWN}, 5);
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-timebase-pos");
+    store[UI_TB_TREF] = 0;
+    press(&m, (const int[]){KEY_DOWN}, 1);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-timebase-trigpoint");
 
     ui_menu_open(&m, &ui_ch1_menu, &ops);  // probe 10X: V/div named at the tip
     store[UI_CH1_VDIV] = 6 + 3;
