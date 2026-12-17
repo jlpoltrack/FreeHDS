@@ -118,7 +118,7 @@ amplitudes above 10 MHz are worth measuring.
 ## Logic budget: does it all fit?
 
 Estimates from typical sizes of such blocks in 4-input LUTs, not synthesis results. First real number (TD, 2026-12-17):
-the bus, system registers, frame store and palette take 416 LUTs together, without panel timing or traces. 19,600 LUTs, 29 multipliers; keep below about 75 % used so place and route still meets 125 MHz.
+the bus, system registers, frame store and palette take 422 LUTs together, without panel timing or traces. 19,600 LUTs, 29 multipliers; keep below about 75 % used so place and route still meets 125 MHz.
 
 | Block | LUTs | Multipliers |
 |---|---|---|
@@ -161,7 +161,7 @@ scope, or a tiny image for the meter screen that saves battery. Only if one imag
 | Panel type: RGB without memory, or a controller with its own frame memory | Depth (38K samples) | FPC pinout; the chip behind register `FC`; the pin map |
 | Front-end DACs and relay drivers: which chips and how driven | Whether all ranges and trims work at all | Pin map, part markings |
 | The 10 MHz oscillator's tolerance (TCXO or not) | Counter accuracy | Marking, or measure against the bench reference |
-| A line from the MCU to the FPGA's PROGRAMN (ball H5) | Switching images without a power cycle from stock | Continuity |
+| A line from the MCU to the FPGA's PROGRAMN (T2 in TD's device data; H5 here until 2026-12-17: check DS300) | Switching images without a power cycle from stock | Continuity |
 | The MXT2088's S1, S2, DFS: FPGA-driven or strapped | Interleave and data-format options | Continuity |
 | Configuration time of one image | Image switching | Measure after the first build loads |
 

@@ -11,7 +11,7 @@ module mcu_bus (
 );
     real setup_ns, strobe_ns, hold_ns, gap_ns;   // address to strobe, strobe low, NWE to the end, NE high between
     real sample_ns;                               // reads are sampled this long before NOE rises
-    reg        noe_with_ne;                       // the bus mode where NOE falls with NE, not after the setup time
+    reg        noe_with_ne;                       // NOE falls with NE (EXMC mode 1), not after the setup time (mode A)
     reg [15:0] dq;
     reg        drive;
     assign d = drive ? dq : 16'hzzzz;
@@ -28,7 +28,7 @@ module mcu_bus (
         hold_ns = 8.3;
         gap_ns = 16.7;
         sample_ns = 10.0;
-        noe_with_ne = 0;
+        noe_with_ne = 1;
     end
     task write(input [7:0] addr, input [15:0] data);
         begin

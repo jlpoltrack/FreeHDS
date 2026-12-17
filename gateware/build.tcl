@@ -17,6 +17,9 @@ report_area -io_info -file route.area
 update_timing -mode final
 report_timing_summary -file route.timing
 check_timing -verbose -file check.timing
+report_timing_exception -file exception.timing
+# TD folds the multi-boot cell into its own config_inst
+puts "FREEHDS: rebootn reaches: [get_cells -of [get_nets {reload/rebootn}]]"
 if {$pins} {
     bitgen -bit fh_top.bit -bin fh_top.bin -no_date_info
 } else {

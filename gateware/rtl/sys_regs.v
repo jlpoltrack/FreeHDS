@@ -30,7 +30,7 @@ module sys_regs #(
             `R_STATUS:      rd <= status;
             `R_SCRATCH:     rd <= scratch;
             `R_REBOOT_ADDR: rd <= {8'd0, reboot_addr};
-            `R_READY:       rd <= 16'd1;
+            `R_READY:       rd <= {15'd0, !rst};  // writes in reset are lost
             default:        rd <= 16'd0;
         endcase
         if (rst) begin

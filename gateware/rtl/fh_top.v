@@ -14,18 +14,18 @@ module fh_top (
     wire clk, lock;
     pll_125 pll (.clk_10m(clk_10m), .clk_125m(clk), .lock(lock));
 
-    // Reset until the PLL has been locked for 16 clocks, and again whenever it loses lock
+    // Reset until the PLL has been locked for 0.5 ms, and again whenever it loses lock
     reg [1:0] lock_s;
-    reg [4:0] up;
+    reg [16:0] up;
     initial begin
         lock_s = 2'b00;
-        up = 5'd0;
+        up = 17'd0;
     end
-    wire      rst = !up[4];
+    wire      rst = !up[16];
     always @(posedge clk) begin
         lock_s <= {lock_s[0], lock};
-        if (!lock_s[1]) up <= 5'd0;
-        else if (rst) up <= up + 5'd1;
+        if (!lock_s[1]) up <= 17'd0;
+        else if (rst) up <= up + 17'd1;
     end
 
     wire [15:0] q;

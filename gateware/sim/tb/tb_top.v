@@ -56,6 +56,8 @@ module tb_top;
         frames = 0;
         // The bus stays quiet until the PLL has locked, and is never driven by us
         #500 if (dut.oe !== 1'b0) errors = errors + 1;
+        wait (dut.lock === 1'b1);
+        #1000 expect_reg(`R_READY, 16'h0000);     // not before writes are taken
         wait (dut.rst === 1'b0);
         @(posedge dut.clk) t0 = $realtime;
         repeat (1000) @(posedge dut.clk);
@@ -98,7 +100,7 @@ module tb_top;
         mcu.write(`R_REBOOT_KEY, 16'h0001);
         #20000 if (dut.reload.mboot.reloads != 0 || dut.reload.rebootn !== 1'b1) errors = errors + 1;
         mcu.write(`R_REBOOT_KEY, `FH_REBOOT_KEY);
-        #20000 if (dut.reload.mboot.reloads != 1 || dut.reload.mboot.addr != 8'h07) begin
+        #20000 if (dut.reload.mboot.reloads != 1 || dut.reload.mboot.addr !== 8'h07) begin
             errors = errors + 1;
             $display("reload: %0d times, address %h", dut.reload.mboot.reloads, dut.reload.mboot.addr);
         end

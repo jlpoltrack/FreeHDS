@@ -3,6 +3,7 @@
 
     python3 tools/gw_build.py            # Yosys, then TD if it is configured
     python3 tools/gw_build.py --no-td    # Yosys only
+    python3 tools/gw_build.py --commit HASH   # in a git archive copy: the commit it was made from
 
 TD runs where the environment says, and nowhere else:
     FREEHDS_TD_DIR    TD's folder on the build host (the one holding bin/td.sh)
@@ -28,14 +29,21 @@ LUTS, REGS, M9K, M32K = 19600, 19600, 64, 16
 FIT = 0.75          # stay below this share so place and route still meets 125 MHz (docs/gateware-capabilities.md)
 TD_TIMEOUT = 1800
 # The frame store powers up with whatever it holds, so nothing is lost with TD's block RAM initialisation off
-TD_EXPECTED = ("gate eram_init is set to off",)
+TD_EXPECTED = re.compile(r'SYN-6562 WARNING: The init value of "core/store/')
+TD_VERSION = "Release_2026.2_SP1"
+PAD_INPUTS, PAD_OUTPUTS = 27, 16    # bus lines whose first or last register must sit in the pad (bus_slave.v)
 MUST_STAY = ("EG_PHY_PLL", "EG_LOGIC_MBOOT")
 
 
-def build_id():
+def build_id(commit):
     """28 bits of the commit, then 1 in the lowest bit when gateware/ has uncommitted changes."""
+    if commit:
+        return int(commit[:7], 16) << 4
+
     def git(*a):
         return subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, text=True, check=True).stdout.strip()
+    if not (ROOT / ".git").exists():
+        sys.exit("not a git work tree: give the commit with --commit")
     dirty = bool(git("status", "--porcelain", "--", "gateware"))
     return int(git("rev-parse", "HEAD")[:7], 16) << 4 | dirty
 
@@ -131,7 +139,7 @@ def td(work, host, folder):
             subprocess.run(["ssh", host, f"rm -rf {q}"], timeout=60)
     log = r.stdout + r.stderr
     (OUT / "td.log").write_text(log)
-    for name in ("rtl.area", "gate.area", "route.area", "route.timing", "check.timing", "fh_top.bit", "fh_top.bin"):
+    for name in ("rtl.area", "gate.area", "route.area", "route.timing", "check.timing", "exception.timing", "fh_top.bit", "fh_top.bin"):
         (OUT / name).unlink(missing_ok=True)
         if (work / name).exists():
             shutil.copy(work / name, OUT)
@@ -156,7 +164,8 @@ def td_report(log):
     print(f"TD: {fmax} MHz after routing, worst slack {setup} ns setup, {hold} ns hold: timing "
           + ("met at 125 MHz" if met else "NOT MET"))
     warn = sorted({w for w in re.findall(r"\b[A-Z]+-\d+ (?:CRITICAL-)?WARNING: .*", log)
-                   if not any(k in w for k in TD_EXPECTED)})
+                   if not TD_EXPECTED.search(w)})
+    warn += td_checks(log, used)
     for w in warn:
         print("  " + w[:200])
     print("TD: bitstream " + (f"{OUT / 'fh_top.bin'}" if (OUT / "fh_top.bin").exists() else
@@ -164,11 +173,31 @@ def td_report(log):
     return met and not warn
 
 
+def td_checks(log, used):
+    """What TD gets wrong without an error: ignored constraints, registers left out of the pads, a lost cell."""
+    bad = []
+    if TD_VERSION not in log:
+        bad.append(f"not TD {TD_VERSION}: the result may differ")
+    rows = re.findall(r"^\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(set_\w+ .*)$", (OUT / "check.timing").read_text(), re.M)
+    if not rows:
+        bad.append("check.timing lists no max delay: its format or timing.sdc changed")
+    bad += [f"{lost} of {total} paths ignored: {what.strip()}" for total, _, _, lost, what in rows if int(lost)]
+    for what, n in re.findall(r"^4\. checking (invalid constraint)\((\d+)\)", (OUT / "check.timing").read_text(), re.M):
+        if int(n):
+            bad.append(f"{n} {what}s in timing.sdc")
+    if used("ireg") < PAD_INPUTS or used("oreg") < PAD_OUTPUTS:
+        bad.append(f"bus registers left the pads: {used('ireg')} in, {used('oreg')} out")
+    if not re.search(r"^FREEHDS: rebootn reaches: .*config_inst", log, re.M):
+        bad.append("the reload cell is gone after routing")
+    return bad
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--no-td", action="store_true", help="Yosys only")
+    ap.add_argument("--commit", help="the commit of a copy without .git")
     a = ap.parse_args()
-    ident = build_id()
+    ident = build_id(a.commit)
     print(f"build {ident:08X}" + (" (uncommitted changes)" if ident & 1 else ""))
     work, files = stage(ident)
     host, folder = os.environ.get("FREEHDS_TD_HOST"), os.environ.get("FREEHDS_TD_DIR")

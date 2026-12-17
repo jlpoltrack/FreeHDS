@@ -6,4 +6,5 @@
   writes **no bitstream**, so there is none to load by mistake. A wrong pin could drive against the ADC, the MCU or the
   configuration flash.
 - `pins.adc` comes with the pin map, each ball confirmed on the board. It must never assign the configuration balls
-  (SPI1's four lines, PROGRAMN, INITN, DONE) or JTAG.
+  (SPI1's four lines, PROGRAMN, INITN, DONE) or JTAG, and it gives NE, NOE and NWE a pull-up, so an MCU that doesn't
+  drive them can't cause accesses.

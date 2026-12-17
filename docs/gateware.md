@@ -55,9 +55,10 @@ with Owon's image kept as a fallback the FPGA picks by itself. Proposal, nothing
   dump, then never written again by the firmware. Primary = ours, at most `0xC0000` (bitgen's compression shrinks it).
 - **Switching without a power cycle:** multi boot (DS300 section 2.8.11) lets a running design pull `rebootn` low
   (at least 2.5 us) to reload from a chosen address. Our gateware gets a register for it, so the firmware can drop to
-  golden or try another image. Stock's design has no known such register, and no MCU line to `PROGRAMN` (ball H5)
-  was found (`re/firmware-analysis.md`), so going from stock to ours takes one power cycle. Probe H5: a GPIO there
-  would allow a reload at any time.
+  golden or try another image. Stock's design has no known such register, and no MCU line to `PROGRAMN` was
+  found (`re/firmware-analysis.md`), so going from stock to ours takes one power cycle. Probe it: a GPIO there would
+  allow a reload at any time. The ball is T2 in TD's device data for this package; this page said H5 until 2026-12-17, so
+  settle it with DS300's pin table first.
 - **Updates over USB or BLE:** `tools/oscupdate.py` sends the image to the main image, which stages it in the data
   flash, checks it whole (length, CRC, sync word), then erases and programs the primary range and verifies it by
   reading back. A failed write leaves a primary that does not load, so the FPGA boots golden and FreeHDS keeps

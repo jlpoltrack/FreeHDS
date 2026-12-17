@@ -10,7 +10,7 @@ the pin map.
 
 | File in `gateware/rtl/` | Does |
 |---|---|
-| `fh_top.v` | Pads, clock, reset (16 clocks after the PLL locks) and the vendor wrappers around `fh_core.v` |
+| `fh_top.v` | Pads, clock, reset (until 0.5 ms after the PLL locks) and the vendor wrappers around `fh_core.v` |
 | `bus_slave.v` | The MCU's asynchronous bus into the 125 MHz domain |
 | `sys_regs.v` | ID, version, build, status, scratch, the reload request |
 | `frame_port.v`, `frame_store.v`, `palette.v` | The MCU's frame into 38 ERAM9K blocks, and its colours |
@@ -23,8 +23,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-17 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 416 (2.1 %) | 551 (2.8 %) | 38 of 64 ERAM9K | 138 MHz; 0.78 ns to spare at 125 MHz |
-| Yosys | 702 (3.6 %) | 701 (3.6 %) | 10 ERAM32K | no timing |
+| TD 2026.2 SP1, routed | 422 (2.2 %) | 565 (2.9 %) | 38 of 64 ERAM9K | 136 MHz; 0.68 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 707 (3.6 %) | 713 (3.6 %) | 10 ERAM32K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
@@ -39,6 +39,9 @@ What differs from the first thoughts, and why:
   phase against the oscillator doesn't matter here.
 - **No placeholder pin file.** Without `constraints/pins.adc`, TD places and times the design but writes no bitstream,
   which is safer than one marked not to be loaded.
+- **Constraints TD ignores fail the build.** A false path from NE and NOE once cancelled the 15 ns limit to the data pads
+  while the timing summary still said met (review, 2026-12-17), so `tools/gw_build.py` reads TD's constraint check too,
+  and checks that the bus registers sit in the pads and the reload signal reaches the configuration logic.
 - **One frame buffer**, so a frame can tear while the MCU writes it. A second would need 38 more ERAM9K blocks; 26 are
   left.
 

@@ -16,19 +16,37 @@ module tb_bus;
     wire [15:0] wd;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     assign #15 d = oe ? q : 16'hzzzz;             // the pad delay timing.sdc allows
-    // The lines' skew at our pins: values and strobes each late by their own time
-    real        late_v, late_s;
+    // The lines' skew at our pins: values and strobes each late by their own time, and every edge of every line by up
+    // to spread more, but never before that line's edge before it
+    real        late_v, late_s, spread;
+    integer     sseed;
+    realtime    last [0:26];
+    function real wait_ns(input integer line, input real late);
+        real t;
+        begin
+            t = $realtime + late + spread * ($urandom(sseed) % 1000) / 1000.0;
+            if (t < last[line] + 0.001) t = last[line] + 0.001;
+            last[line] = t;
+            wait_ns = t - $realtime;
+        end
+    endfunction
     reg [7:0]   a_p;
     reg [15:0]  d_p;
     reg         ne_p, noe_p, nwe_p;
-    always @(a) a_p <= #(late_v) a;
-    always @(d) d_p <= #(late_v) d;
-    always @(ne) ne_p <= #(late_s) ne;
-    always @(noe) noe_p <= #(late_s) noe;
-    always @(nwe) nwe_p <= #(late_s) nwe;
+    genvar g;
+    generate
+        for (g = 0; g < 8; g = g + 1) always @(a[g]) a_p[g] <= #(wait_ns(g, late_v)) a[g];
+        for (g = 0; g < 16; g = g + 1) always @(d[g]) d_p[g] <= #(wait_ns(8 + g, late_v)) d[g];
+    endgenerate
+    always @(ne) ne_p <= #(wait_ns(24, late_s)) ne;
+    always @(noe) noe_p <= #(wait_ns(25, late_s)) noe;
+    always @(nwe) nwe_p <= #(wait_ns(26, late_s)) nwe;
     initial begin
         late_v = 0;
         late_s = 0;
+        spread = 0;
+        sseed = 7;
+        for (sseed = 0; sseed < 27; sseed = sseed + 1) last[sseed] = 0;
         {ne_p, noe_p, nwe_p} = 3'b111;
         a_p = 0;
         d_p = 0;
@@ -57,7 +75,7 @@ module tb_bus;
     always @(oe or ne_p or noe_p) #0.1 begin          // after the gates settle
         checks = checks + 1;
         if (oe !== (!ne_p && !noe_p)) dir_errors = dir_errors + 1;
-        if (oe && mcu.drive && late_s == 0) dir_errors = dir_errors + 1;
+        if (oe && mcu.drive && late_s == 0 && spread == 0) dir_errors = dir_errors + 1;
     end
 
     reg [15:0] shadow [0:255];
@@ -113,7 +131,7 @@ module tb_bus;
             mcu.strobe_ns = 83.3;
             mcu.hold_ns = 8.3;
             mcu.gap_ns = 16.7;
-            mcu.noe_with_ne = 0;
+            mcu.noe_with_ne = 1;
         end
     endtask
 
@@ -138,9 +156,9 @@ module tb_bus;
         burst(20000, bad);
         $display("firmware's timing: %0d errors in 20000 accesses", bad);
         errors = errors + bad;
-        mcu.noe_with_ne = 1;
+        mcu.noe_with_ne = 0;
         burst(5000, bad);
-        $display("NOE falling with NE: %0d errors in 5000", bad);
+        $display("NOE falling after the address setup: %0d errors in 5000", bad);
         errors = errors + bad;
         stock_timing;
         late_v = 3.0;
@@ -153,6 +171,11 @@ module tb_bus;
         $display("strobes 3 ns late: %0d errors in 5000", bad);
         errors = errors + bad;
         late_s = 0;
+        spread = 4.0;
+        burst(20000, bad);
+        $display("every edge up to 4 ns late on its own: %0d errors in 20000", bad);
+        errors = errors + bad;
+        spread = 0;
 
         // A second write to the same place, and reads of one port with nothing between
         mcu.write(8'h10, 16'h1111);
@@ -173,36 +196,38 @@ module tb_bus;
         #100 if (writes != w0) errors = errors + 1;
 
         // Each phase shortened alone until it breaks
-        for (kind = 0; kind < 7; kind = kind + 1) begin
+        for (kind = 0; kind < 8; kind = kind + 1) begin
             stock_timing;
-            mcu.noe_with_ne = kind >= 5;
+            mcu.noe_with_ne = kind != 4 && kind != 6;
+            spread = kind == 7 ? 4.0 : 0.0;
             best = -1;
             bad = 0;
             for (t = (kind == 1 || kind == 2 || kind == 6) ? 80.0 : 16.0; t >= 0 && bad == 0; t = t - 1.0) begin
                 case (kind)
                     0: mcu.setup_ns = t;
-                    1, 2: mcu.strobe_ns = t;
-                    6: begin
+                    1, 6: mcu.strobe_ns = t;
+                    2: begin
                         mcu.setup_ns = 0;
                         mcu.strobe_ns = t;
                     end
                     3: mcu.hold_ns = t;
-                    4, 5: mcu.gap_ns = t;
+                    4, 5, 7: mcu.gap_ns = t;
                 endcase
                 if (kind == 1) only_writes(400, bad);
-                else burst(1500, bad);
+                else burst(kind == 7 ? 6000 : 1500, bad);
                 if (bad == 0) best = t;
             end
             case (kind)
                 0: $display("shortest address setup: %0.0f ns", best);
                 1: $display("shortest NWE low: %0.0f ns", best);
-                2: $display("shortest NOE low (read sampled %0.0f ns before its end): %0.0f ns", mcu.sample_ns, best);
+                2: $display("shortest NE and NOE low (read sampled %0.0f ns before the end): %0.0f ns", mcu.sample_ns, best);
                 3: $display("shortest NWE high to NE high: %0.0f ns", best);
                 4: $display("shortest NE high, strobes falling after the address setup: %0.0f ns", best);
                 5: $display("shortest NE high when NOE falls with NE: %0.0f ns", best);
-                6: $display("shortest NOE low when the address comes with it: %0.0f ns", best);
+                6: $display("shortest NOE low after the address setup: %0.0f ns", best);
+                7: $display("shortest NE high, NOE with NE, every edge up to 4 ns late: %0.0f ns", best);
             endcase
-            if (best < 0 || (kind == 0 && best > 30) || (kind == 2 && best > 80) || ((kind == 4 || kind == 5) && best > 16))
+            if (best < 0 || (kind == 0 && best > 30) || (kind == 2 && best > 80) || ((kind == 4 || kind == 5 || kind == 7) && best > 15))
                 errors = errors + 1;
             #200;
             want_port = port_n;

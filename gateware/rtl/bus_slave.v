@@ -11,6 +11,7 @@ module bus_slave #(parameter RD_LATENCY = 1) (
     input             pin_ne,
     input             pin_noe,
     input             pin_nwe,
+    (* iob = "true" *)
     output reg [15:0] pin_q,
     output            pin_oe,
     output reg        wr,
@@ -23,9 +24,18 @@ module bus_slave #(parameter RD_LATENCY = 1) (
     // Only ever driven while the MCU itself asserts chip select and read strobe
     assign pin_oe = !pin_ne && !pin_noe;
 
-    reg [7:0]  a1, a2, a3;
-    reg [15:0] d1, d2, d3;
-    reg        ne1, noe1, nwe1;     // each straight from its pad, so all lines arrive alike
+    generate
+        if (RD_LATENCY < 1 || RD_LATENCY > 5) begin : refuse
+            RD_LATENCY_must_be_1_to_5 stop();       // age would not reach it
+        end
+    endgenerate
+
+    // First samples in the pads themselves, so all lines arrive alike
+    (* iob = "true" *) reg [7:0]  a1;
+    (* iob = "true" *) reg [15:0] d1;
+    (* iob = "true" *) reg        ne1, noe1, nwe1;
+    reg [7:0]  a2, a3;
+    reg [15:0] d2, d3;
     reg [3:1]  w, r;
     reg [2:0]  age;
 
