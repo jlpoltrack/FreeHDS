@@ -31,8 +31,8 @@ LUTS, REGS, M9K, M32K = 19600, 19600, 64, 16
 FIT = 0.75          # stay below this share so place and route still meets 125 MHz (docs/gateware-capabilities.md)
 TD_TIMEOUT = 1800
 # The frame store and the record power up with whatever they hold, so nothing is lost with TD's block RAM initialisation off
-# The eight panel balls that can't float while the FPGA loads are stock's too
-TD_EXPECTED = re.compile(r'SYN-6562 WARNING: The init value of "core/(store|record)/|'
+# TMST-7700 is judged in td_checks. The eight panel balls that can't float while the FPGA loads are stock's too
+TD_EXPECTED = re.compile(r'SYN-6562 WARNING: The init value of "core/(store|record)/|TMST-7700 |'
                          r'SYN-6021 CRITICAL-WARNING: .*"lcd_(hsync|rgb\[(0|1|11|12|13|14|15)\])"')
 TD_VERSION = "Release_2026.2_SP1"
 # Lines whose first or last register must sit in the pad: bus and ADC in; bus, the ADC's clocks and the panel's lines out
@@ -249,6 +249,14 @@ def td_checks(log, used):
             bad.append(f"{n} {what}s in timing.sdc")
     if used("ireg") < PAD_INPUTS or used("oreg") < PAD_OUTPUTS:
         bad.append(f"registers left the pads: {used('ireg')} in, {used('oreg')} out")
+    # The PLL's step clock is its own output 0, which only local routing reaches: adc_phase.v holds its inputs still
+    check = (OUT / "check.timing").read_text()
+    local = re.search(r"^2\.4 There (?:is|are) (\d+) local clocks?\..*?\n\n(.*?)\n\n", check, re.M | re.S)
+    if local and int(local[1]) and local[2].split() != ["pll/pll.clkc[0]"]:
+        bad.append("local clocks: " + " ".join(local[2].split()))
+    severe = re.findall(r"TMST-7700 CRITICAL-WARNING: (\d+) SEVERE", log)
+    if severe and (severe != ["1"] or not local or local[2].split() != ["pll/pll.clkc[0]"]):
+        bad.append(f"{severe[0]} severe timing constraint issues besides the step clock (check.timing)")
     if not re.search(r"^FREEHDS: rebootn reaches: .*config_inst", log, re.M):
         bad.append("the reload cell is gone after routing")
     return bad

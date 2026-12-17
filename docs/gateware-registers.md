@@ -35,9 +35,10 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `30` | TRG_MODE | read, write | 0 | Bits 1:0: 0 rising, 1 falling, 2 or 3 either. Bit 2: the channel (interleaved: both lanes) |
 | `31` | TRG_LEVEL | read, write | 0 | ADC counts, signed |
 | `32` | TRG_HYST | read, write | 12 | Counts the signal must have been on the other side of the level since the start; 0 counts as 1. Past the ADC's range it never triggers |
-| `50` | ADC_CLOCK | read, write (locked) | 0 | Bit 0: the ADC's clocks on. Bit 1: half B's half a period late, for interleaving |
+| `50` | ADC_CLOCK | read, write (locked) | 0 | Bit 0: the ADC's clocks on. Bit 1: half B's half a period late, for interleaving. Bits 2, 3: half A, B taken on our falling edge, 4 ns later, instead of the rising one |
 | `51` | ADC_DATA | read, write | 0 | Bit 0: the ADC gives offset binary, not two's complement. Bit 1: the test pattern instead of the ADC: a 16-bit clock count, A its low byte, B its high one |
 | `52` | ADC_LIVE | read | | The sample of the moment: B in bits 15:8, A in 7:0 |
+| `53` | ADC_PHASE | read, write (locked) | 0 | Bits 5:0: how late the ADC's clocks run against ours, in 125 ps, 64 to the period; stock's `D0` taken modulo 64. It is reached the shorter way, a step every 136 ns. Reads: bits 5:0 where it is, bit 15 still moving. Kept through resets; a reload starts at 0 |
 | `60` | FE_ATT | read, write (group 3) | 0 | Attenuators, 1 for 500 mV/div and up: bit 0 CH1, bit 1 CH2, each taken only with its select bit 8 or 9 set. Two changes are at least 100 ms apart: a later request waits, the latest counts. Reads: bits 1:0 the lines as they are, bit 8 a request waits |
 | `61` | FE_LINES | read, write (group 2) | 0 | Bits 2:0, 5:3: gain codes of CH1, CH2 (stock's `58`). Bits 9:8, 11:10: coupling, 1 DC, 0 AC, 2 GND (stock's `29`). Bits 12, 13: bandwidth limits |
 | `62`, `63` | FE_POS | read, write (group 2) | 0 | Position of CH1, CH2 (stock's `50`, `51`): clocks of 30,000 the line is high, taken over at a period's start |

@@ -16,10 +16,15 @@ module fh_core #(
     output            bus_oe,
     output            reboot,
     output     [7:0]  reboot_addr,
-    input      [7:0]  adc_a,
-    input      [7:0]  adc_b,
+    input      [7:0]  adc_a_rise,   // the ADC's bytes, as the rising and the falling edge took them
+    input      [7:0]  adc_a_fall,
+    input      [7:0]  adc_b_rise,
+    input      [7:0]  adc_b_fall,
     output            adc_clk_on,
     output            adc_clk_late,
+    output            adc_step,
+    output            adc_earlier,
+    input             adc_step_done,
     input             alive,        // the PLL's lock itself, for what must be safe without a clock
     output reg        live,         // out of reset and clocked: the display's outputs may move
     output     [1:0]  fe_att,
@@ -45,7 +50,7 @@ module fh_core #(
 );
     wire        wr, rd_end, unlocked;
     wire [7:0]  wa, ra;
-    wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec, rd_fe, rd_vrt, rd_panel, rd_board;
+    wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec, rd_fe, rd_vrt, rd_panel, rd_board, rd_phase;
     wire [3:2]  open;
     reg  [15:0] rd;
 
@@ -88,15 +93,18 @@ module fh_core #(
     wire unused = &{1'b0, layers[1]};       // the traces come with their own block
 
     always @(posedge clk)
-        rd <= rd_sys | rd_pal | rd_adc | rd_acq | rd_rec | rd_fe | rd_vrt | rd_panel | rd_board |
+        rd <= rd_sys | rd_pal | rd_adc | rd_acq | rd_rec | rd_fe | rd_vrt | rd_panel | rd_board | rd_phase |
               (ra == `R_LCD_DATA ? f_back : ra == `R_LCD_WRITE ? {f_gate, f_wa} : 16'd0);
 
     // What drives a relay, a DAC, the generator or any other part takes its writes from here, not from wr
     wire wr_hw = wr && unlocked;
 
     wire signed [7:0] s_a, s_b;
-    adc_port adc (.clk(clk), .rst(rst), .wr(wr), .wr_hw(wr_hw), .wa(wa), .wd(wd[1:0]), .ra(ra), .rd(rd_adc), .pin_a(adc_a),
-                  .pin_b(adc_b), .clk_on(adc_clk_on), .clk_late(adc_clk_late), .s_a(s_a), .s_b(s_b));
+    adc_port adc (.clk(clk), .rst(rst), .wr(wr), .wr_hw(wr_hw), .wa(wa), .wd(wd[3:0]), .ra(ra), .rd(rd_adc),
+                  .a_rise(adc_a_rise), .a_fall(adc_a_fall), .b_rise(adc_b_rise), .b_fall(adc_b_fall), .clk_on(adc_clk_on), .clk_late(adc_clk_late), .s_a(s_a), .s_b(s_b));
+
+    adc_phase phase (.clk(clk), .rst(rst), .wr(wr_hw), .wa(wa), .wd(wd[5:0]), .ra(ra), .rd(rd_phase), .step(adc_step),
+                     .earlier(adc_earlier), .step_done(adc_step_done));
 
     wire [1:0] gnd;
     front_end front (.clk(clk), .rst(rst), .alive(alive), .open(open[2]), .open_att(open[3]), .wr(wr_hw), .wa(wa), .wd(wd),

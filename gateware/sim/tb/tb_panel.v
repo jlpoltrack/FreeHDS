@@ -127,6 +127,7 @@ module tb_panel;
         @(posedge rst_n) check($realtime - t0 > 0.76e6 && $realtime - t0 < 0.78e6, "the length of F8's reset");
         check(lcd.errors == 0, "the panel's timing");
 
+        lcd.synced = 0;                           // the model stops judging
         force clk10 = 1'b0;                       // no reference: the PLL unlocks, and its output may stop anywhere
         wait (dut.lock === 1'b0);
         force dut.clk = 1'b0;

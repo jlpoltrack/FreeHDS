@@ -50,6 +50,7 @@
 `define R_ADC_CLOCK   8'h50
 `define R_ADC_DATA    8'h51
 `define R_ADC_LIVE    8'h52
+`define R_ADC_PHASE   8'h53
 
 // The front end's lines, and the samples' offset, clip and gain
 `define R_FE_ATT      8'h60

@@ -49,8 +49,9 @@ What differs from the first thoughts, and why:
 - **Settings the capture can't do are refused**, with a status bit, rather than giving a record that looks right.
 - **The sixteen memory blocks are written out one by one**, each with its own output register: left to TD as one memory, the
   choice among them sat in the read's own clock and missed 125 MHz by 0.8 ns.
-- **Open until the board answers:** which clock edge the ADC's data is clear of. Stock clocks the ADC in mid-period and steps
-  the phase per unit (`D0`); ours takes the data on the rising edge.
+- **The ADC's clocks** come from a PLL output of their own, moved in steps of 125 ps against ours (ADC_PHASE), and each half's
+  data is taken on our rising or falling edge: stock steps its phase per unit too (`D0`). Which setting is clear of the data's
+  change is for the board to show (stage 4).
 - **An older draft** of the other triggers, segments, trace drawing, generator, counters and a panel driver is on branch
   `gateware-draft`: neither checked nor simulated, with other register indexes. A source of ideas, not to be merged.
 - **No placeholder pin file.** Without `constraints/pins.adc`, TD places and times the design but writes no bitstream,
@@ -101,8 +102,9 @@ Whether the PLL locks is checked on the board: our gateware shows it in STATUS, 
 
 ## Clocks
 
-- The 10 MHz oscillator feeds a PLL: 125 MHz for the ADC, the DAC and almost all logic. Two ADC clock outputs,
-  one per converter half, with the PLL's dynamic phase shift for the interleave timing (stock's `D0` does this).
+- The 10 MHz oscillator feeds a PLL: 125 MHz for the logic, and a second 125 MHz output for the ADC's two clock balls, moved
+  by the PLL's dynamic phase shift (built). The step clock is the PLL's own output 0, which reaches it over local routing only:
+  `adc_phase.v` holds direction and step still for clocks around each edge, and `gw_build.py` accepts that one warning.
 - The LCD pixel clock from the same PLL; the UI frame store crosses to it through dual-port RAM.
 - The MCU bus is asynchronous; its strobes are sampled in the 125 MHz domain (built). Stock's timings, which the
   firmware sets too, leave room: [gateware-registers.md](gateware-registers.md#bus-timing).
