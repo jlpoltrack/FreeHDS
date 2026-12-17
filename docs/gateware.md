@@ -98,14 +98,11 @@ The board has no schematic, so map each net before writing constraints:
   | 62 other outputs | panel, DAC data, front end, backlight, buzzer | to be told apart on the board |
 
   Which data or address ball is which bit stays open. Drive none before it is confirmed on the board.
-- **Without a probe: let the MCU and the FPGA find the pins** (idea, 2026-12-17, nothing built). The MCU can't see the
-  FPGA's balls, but it can drive its own EXMC pins as plain outputs, one at a time in a known code. A mapping gateware
-  with every ball an input, clocked by the FPGA's internal oscillator (`EG_PHY_OSC`, about 290 MHz by DS300), finds
-  which ball follows which line. Only then, and only after the MCU has released the data lines and given a code, it
-  answers on the 16 data balls it has just learned. That gives the order of all 27 bus lines, T7's frequency, the bus's
-  real waveform in clocks, and the ADC's 16 inputs, whose bit order the statistics of a known signal tell. The 62
-  outputs stay: tracing them in stock's image, and for backlight and buzzer the owner's eyes and ears. It needs the
-  mapping image loaded, so the restore of stock proven first (AGENTS.md), over JTAG or through the FPGA's flash.
+- **A photo of the board agrees** (owner, 2026-12-17; seen from above, ball A1 at the top left): the ADC (U10) faces the
+  side of the likely ADC balls, columns 1-3; X1 (marked 10.000 MHz) and the configuration flash (U5, GD25Q16E) sit at the
+  bottom edge, where T7 and the flash balls are; rows of 22 ohm arrays face the side of the MCU's and other outputs' balls.
+- **Without a probe: the MCU and the FPGA find the bus pins together**, [gateware-pinmap.md](gateware-pinmap.md): built and
+  simulated, not yet run on the scope. The ADC's bit order and the 62 outputs stay open.
 - **Bit order: JTAG SAMPLE while stock runs** and the MCU writes known patterns, untried. TD ships no BSDL file but writes
   one (`import_device eagle_20.db -package EG4X20BG256`, then `gen_bsdl`; a vendor file, not for git). Only SAMPLE leaves
   the pins alone: never EXTEST, INTEST, CLAMP, HIGHZ, PROG_EFUSE or SPI_PROGRAM. Tracing stock's routing and logic

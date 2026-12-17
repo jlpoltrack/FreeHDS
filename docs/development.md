@@ -113,6 +113,7 @@ the reload). `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No bitstream is w
 | `tools/font_weights.py` | Plex weights side by side as the scope draws them (1 bit, hinted) and antialiased, 1x and 3x: `uv run --no-project --with pillow tools/font_weights.py out.png` |
 | `tools/font_mockup.py` | OpenOSC's Plex Sans (its generated font files) drawn at 1 bit, one mid shade and full antialiasing over a `ui_preview` screen, with the colour changes per row ([ui-look.md](ui-look.md)): `uv run --no-project --with pillow tools/font_mockup.py <OpenOSC>/src/ui/fonts build-host/ui-preview out.png` |
 | `tools/gw_build.py`, `gateware/sim/run.py` | The gateware's build (Yosys, TD: size and timing) and its simulations ("Gateware" above) |
+| `gateware/pinmap/run.py`, `tools/re/pinmap.py` | Finding the FPGA's pins without a probe: simulation and builds; starting it on the scope and reading the result ([gateware-pinmap.md](gateware-pinmap.md)) |
 | `tools/re/` | Stock-firmware analysis, the emulator and the SWD tools (see the layout table) |
 | `tools/host/` | The host library and everyday tools over USB or BLE, in `.venv`: `hds25s.py` (class `HDS25S`, the session lock, USB link), `hds25s_ble.py` (the bridge's link), `hds.py` (status, capture, meter, generator, raw SCPI), `oscm.py` (debug commands, screenshots, keys), `blelog.py` (the log over BLE), `screenpng.py` |
 

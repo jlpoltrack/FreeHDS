@@ -118,7 +118,8 @@ def pll_black_box():
     return "(* blackbox *)\n" + head[:head.index(");") + 2] + "\nendmodule\n"
 
 
-def td(work, host, folder):
+def td_run(work, host, folder):
+    """Run build.tcl in work, here or on the build host (which gets a copy and gives it back). The finished process."""
     local = host in ("localhost", "127.0.0.1")
     tool = f"{folder.rstrip('/')}/bin/td.sh"
     if local:
@@ -137,6 +138,11 @@ def td(work, host, folder):
             subprocess.run(["rsync", "-a", f"{host}:{remote}/", f"{work}/"], check=True, timeout=300)
         finally:
             subprocess.run(["ssh", host, f"rm -rf {q}"], timeout=60)
+    return r
+
+
+def td(work, host, folder):
+    r = td_run(work, host, folder)
     log = r.stdout + r.stderr
     (OUT / "td.log").write_text(log)
     for name in ("rtl.area", "gate.area", "route.area", "route.timing", "check.timing", "exception.timing", "fh_top.bit", "fh_top.bin"):

@@ -31,7 +31,8 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   depend on our gateware: stock stays as the dual-boot golden image, and JTAG still works. Plan: `docs/gateware.md`.
 - **Our gateware (`gateware/`) gets a pin file only from a pin map confirmed on the board** (2026-12-17): until
   `constraints/pins.adc` exists, `build.tcl` writes no bitstream. Reason: a wrong ball can drive against the ADC, the MCU
-  or the configuration flash. `rtl/fh_regs.vh` and `docs/gateware-registers.md` change together.
+  or the configuration flash. The pin mapping gateware (`gateware/pinmap/`, `docs/gateware-pinmap.md`) is built on *likely*
+  pins: its `build.tcl` writes no bitstream either, until the owner agrees. `rtl/fh_regs.vh` and `docs/gateware-registers.md` change together.
 - **Our flash writes go through `flash.c` and `flash_policy.c`; data-flash writes are decided only in `dataflash_policy.c`**
   (no chip or block erase exists; the loaders have no SPI code). The loader writes only the main image's pages and the commit
   page; the main image only the one loader slot being written, between `flash_arm_slot` calls. Never stage 0, never the slot that booted, never a slot from the loader: a failed update always leaves the loader in
