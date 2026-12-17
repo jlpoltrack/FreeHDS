@@ -1,6 +1,6 @@
 # Custom gateware for the EG4X20
 
-Status: plan, 2026-12-16; its first blocks are written and simulated, and stock's use of every ball is traced (2026-12-17, branch `gateware`,
+Status: 2026-12-17, plan in [gateware-plan.md](gateware-plan.md); its first blocks are written and simulated, and stock's use of every ball is traced (2026-12-17, branch `gateware`,
 [gateware-design.md](gateware-design.md#built-so-far), [gateware-tracing.md](gateware-tracing.md)). FreeHDS runs on Owon's bitstream (see [internals.md](internals.md)); this is how to replace
 it with our own gateware. Nothing here has been tried on the scope yet. Owner decisions (2026-12-16): the gateware need
 not be register-compatible with Owon's, and the FPGA's SPI1 flash may be written for testing once restoring stock is
@@ -102,8 +102,9 @@ The board has no schematic. **What stock's V6.1.0 image does with every ball is 
   standard, pull, PCI clamp and registers. On random TD designs not used to build its database every one of these was
   right (144 designs; the clamp on 12); settings that give the same bits are all listed. Keep its output out of git.
   Run on ten of Owon's images, from the packages of V1.7.0 to V6.1.0 (github.com/fuho/owon_hds200, 2026-12-17), it
-  reads every ball. **The HDS25S's own V8 image is another one and not yet read**; the work goes on as if its pins
-  were V6.1.0's, to be checked later (owner, 2026-12-17), so for this unit all this is *likely*. The bus, ADC and
+  reads every ball. **The HDS25S's own V8 image is another file and not yet read**; the work assumes
+  V6.1.0's pins (owner, 2026-12-17), checked on the unit's backup before anything of ours is loaded, so for this unit all
+  this is *likely*. The bus, ADC and
   clock balls are the same in all seven 242/272 images. Everything is 3.3 V. In V6.1.0, 113 balls are used:
 
   | Balls | Likely | Why |
@@ -130,20 +131,9 @@ The board has no schematic. **What stock's V6.1.0 image does with every ball is 
   (`AD` backlight, `AB` buzzer, probe comp, generator) and probed. A bitstream of ours that drives balls comes last, and
   only on balls known to be free.
 
-## Phases
+## Plan
 
-0. **Safety and toolchain.** Done without the scope: TD, the write path and its tool. On the scope: steps 1-7 of "When
-   the hardware arrives". Open: EG4X20 in openFPGALoader as a second escape route.
-1. **Pin map** (above): traced; to be confirmed on the board.
-2. **Minimal gateware.** (Written and simulated: bus, ID, `rebootn`, ready flag, frame store, palette. Open: the panel driver, whose
-   interface is now known.) EXMC register slave with an ID register and the `rebootn` register, ready flag, LCD frame
-   stream, palette, backlight, panel init (`FC`), buzzer. FreeHDS boots on it and draws frames on the panel. Owon's
-   register map is the reference, not a constraint.
-3. **Acquisition.** ADC capture (125/250 MS/s), trigger with hysteresis, record BRAM, window resampler and
-   readout stream. The scope trace appears and `WAV:DATA?` works.
-4. **Measurements and generator.** Counters/comparators, min/max/RMS/average/period/pulse/rise/fall, reference
-   waveforms, DDS table and square/ramp/pulse modes, front-end DACs.
-5. **Then extend:** deeper memory, better triggers, with firmware changes. No FFT: the panel does it (owner, 2026-12-17).
+The work, its order and the stages on the scope: [gateware-plan.md](gateware-plan.md) (2026-12-17; it replaced the phases here).
 
 ## Decisions
 

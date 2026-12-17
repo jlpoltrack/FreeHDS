@@ -3,8 +3,8 @@
 Status, 2026-12-17: the skeleton, the bus, the system registers, the MCU's side of the display and the capture
 (sampling, peak detect, edge trigger, 64K samples) are built and simulated, and TD places and routes them at 125 MHz ("Built so far" below); nothing has been loaded into a scope. The
 rest is first thoughts (2026-12-16) on an EG4X20 design for the core in [gateware-capabilities.md](gateware-capabilities.md)
-(64K samples on one channel, 32K on two). The plan and safety steps are in [gateware.md](gateware.md). Hardware waits on
-the pin map.
+(64K samples on one channel, 32K on two). The plan is in [gateware-plan.md](gateware-plan.md), the safety steps in
+[gateware.md](gateware.md).
 
 ## Built so far
 
@@ -183,14 +183,6 @@ by comparing the phase, not from a table; modulation, sweep and burst as inputs 
 - Each block gets a testbench with a reference model; a top-level test replays a firmware register sequence.
 - Later: a Verilator model of the whole design behind FreeHDS's host tests, as `tools/re/fpgaemu.py` stands in for
   stock's, so the firmware's new driver is tested before any hardware.
-
-## First milestones
-
-1. Bus and system registers alone (ID, scratch, version): proves the pin map for the MCU bus and the load path.
-2. LCD: the MCU's frame on the panel, palette, backlight. FreeHDS's UI works on our gateware.
-3. ADC capture into the record, readout by DMA, edge trigger: a trace. The FPGA's side is built and simulated (2026-12-17);
-   the firmware's is not.
-4. Front end and generator to parity, then the rest of the core.
 
 ## Open questions
 

@@ -161,12 +161,4 @@ scope, or a tiny image for the meter screen that saves battery. Only if one imag
 | The MXT2088's S1, S2, DFS: FPGA-driven or strapped | Interleave and data-format options | Continuity |
 | Configuration time of one image | Image switching | Measure after the first build loads |
 
-## Suggested order
-
-1. Parity with what FreeHDS uses today, deep memory included from the start (32K per channel, 64K on one): the
-   memory design is the foundation and costs little extra.
-2. Packed readout, sub-sample trigger placement, settable hysteresis: cheap, visible.
-3. Pulse, runt, window, slope, timeout, holdoff triggers; high resolution and averaging modes.
-4. Generator modulation, sweep, burst; the lock-in Bode plot.
-5. Persistence, live decode and serial triggers, segmented memory: each trades depth or effort, so
-   choose by use.
+The order of work, and what the first full image holds, is in [gateware-plan.md](gateware-plan.md).

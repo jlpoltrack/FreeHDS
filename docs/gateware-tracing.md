@@ -1,8 +1,10 @@
 # What every FPGA ball does, traced from stock's bitstream
 
 Found on 2026-12-17 by reading the routing and logic out of Owon's V6.1.0 image (HDS272S package), offline. **Nothing here is
-checked on the board, and the HDS25S runs a V8 image not yet read**: for this unit all of it is *likely*. It doesn't
-replace the confirmed pin map that a pin file needs (AGENTS.md).
+checked on the board, and the HDS25S runs a V8 image not yet read**, a different file: for this unit all of it is *likely*.
+The work assumes the same pins (owner, 2026-12-17), and the older images support it: seven different ones for the 242 and 272,
+up to V6.1.0, use every ball below for the same thing where the trace reaches. (R14 is the exception: constant 0 or
+unused in all but V6.1.0.) The three for the 100 MHz models share only part of it. It doesn't replace the confirmed pin map that a pin file needs (AGENTS.md).
 
 ## The balls
 
@@ -15,7 +17,7 @@ replace the confirmed pin map that a pin file needs (AGENTS.md).
 | H1 H2 J1 J3 K1 K2 L1 M2 / E1 D1 C2 C1 B2 B1 A2 A3 | ADC bits 0-7, CH1 / CH2: two's complement, a sample per clock | traced; the clock edge is open |
 | H3, F1 | Clocks to the ADC's two halves | inferred: clock outputs on one shared clock |
 | J4, G3 | Low while CH1, CH2 is on (`27`); *likely* the ADC's power-down | traced; the level with one channel on is open |
-| L12 L13 M14 M13 G16 / H14 H16 H15 J16 K14 K16 / K15 L16 L14 M16 M15 | Panel blue 0-4 / green 0-5 / red 0-4 | traced; L13 by elimination, M14 through a wire inferred from its likes |
+| L12 L13 M14 M13 G16 / H14 H16 H15 J16 K14 K16 / K15 L16 L14 M16 M15 | Panel blue 0-4 / green 0-5 / red 0-4 | traced; L13 in the other images, M14 through a wire inferred from its likes |
 | N16, P16, N14, R14 | Panel pixel clock, HSYNC (low), VSYNC (low), data enable (high) | traced; names from their timing |
 | K12, J14, J13 | Panel setup: serial data (high bit first), clock, select (low), from `FC` | traced; names from their behaviour |
 | J12 | Goes high 10,000 clocks after the write to `F8`: *likely* the panel's reset | traced; purpose inferred |
@@ -29,7 +31,7 @@ replace the confirmed pin map that a pin file needs (AGENTS.md).
 | N1, B3 | Coupling (`29` bits 0 and 2), CH1, CH2 | traced |
 | K3, C3 | Attenuator (`2A` bits 0 and 1), CH1, CH2 | traced |
 | M3, D3 | Bandwidth limit (`2E` bits 0 and 1), CH1, CH2 | traced |
-| T13, T14 | `AA` bits 0 and 1 (meter) | T14 traced, T13 inferred |
+| T13, T14 | `AA` bits 0 and 1 (meter) | T14 traced, T13 in the other images |
 | E4 | A free-running square wave, 10,000 clocks a period, under no register | traced; *likely* the probe compensation output |
 
 A PWM output is high while its counter is below the register's value.
