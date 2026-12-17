@@ -200,6 +200,14 @@ int main(int argc, char **argv) {
             pass(rng() % 300000000);
         }
         check(drives == 0, "driven without a map");
+    } else if (what == "alone") {                            // mapped, then forgotten, with the firmware still at work
+        const double full = (1 << 25) * 4e12 / (osc * 1e6);
+        pm_run(&r, 10000, 6);
+        for (uint64_t end = now_ps + (uint64_t)(full * 0.7); now_ps < end; pass(5000000000ULL)) hw_burst(0, 10);
+        check(r.state == PM_DONE && reloads == 0, "gone too early");
+        pass((uint64_t)(full * 0.5));       // it counts from the last code, before the survey
+        check(reloads == 1 && reload_from == 0x0D, "still there, or not back to the golden image");
+        reloads = 0;
     } else if (what == "reload") {
         pm_run(&r, 10000, 6);
         burst_reg = 0x11;                                    // the key's register, but not the key

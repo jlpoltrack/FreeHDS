@@ -2,7 +2,8 @@
 // While mapping, every ball is an input. Data balls are driven only once armed, and only with NE and NOE low.
 module pinmap_core #(
     parameter N = 181,              // balls; the first 27 can be driven
-    parameter IDLE_BITS = 24        // armed ends this many bits' worth of clocks after the last access
+    parameter IDLE_BITS = 24,       // armed ends this many bits' worth of clocks after the last access
+    parameter ALONE_BITS = 32       // and the golden image is loaded this long after the last code: 46 to 84 s
 ) (
     input                 clk,      // the internal oscillator / 4: 51 to 94 MHz
     input                 ready,    // the clock is good
@@ -138,6 +139,13 @@ module pinmap_core #(
         if (rst || (armed && idle[IDLE_BITS])) armed <= 1'b0;
     end
 
+    // Stock's outputs see only pull-ups meanwhile, so this gateware doesn't stay when nobody maps
+    reg  [ALONE_BITS:0] alone;
+    wire give_up = &alone[ALONE_BITS-1:0] && !alone[ALONE_BITS];
+    always @(posedge clk)
+        if (rst || hit) alone <= 0;
+        else if (!alone[ALONE_BITS]) alone <= alone + 1'b1;
+
     // One ball at a time: clocks, clocks it was high, falling edges
     reg  [7:0]  sel;
     reg  [15:0] scratch;
@@ -166,6 +174,10 @@ module pinmap_core #(
             end
             default: ;
         endcase
+        if (give_up) begin
+            reload      <= 1'b1;
+            reload_from <= 8'h0D;
+        end
         if (rst || clear) begin
             run     <= 1'b0;
             reload  <= 1'b0;

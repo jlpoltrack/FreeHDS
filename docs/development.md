@@ -93,7 +93,7 @@ ssh. Four things are not in git:
 
 | File | Where it comes from |
 |---|---|
-| `out/pinmap/pinmap.bin`, the mapping bitstream | `run.py --bitstream` with TD, or a copy. SHA-256 of the one made on 2026-12-17: `729ba5fbfcd1cc71e9803ff3a08bb231cf8152868a81bbfb20207132b749aafb` |
+| `out/pinmap/pinmap.bin`, the mapping bitstream (and `.bit`, for JTAG) | `run.py --bitstream` with TD, or a copy. SHA-256 of the one made on 2026-12-17: `c9d6e5bf49d0841d08e83fd40972eefb4537abf0dbbf0177518e64946239d145` |
 | `out/pinmap/pins-V6.1.0.csv`, the balls Owon's V6.1.0 uses | `tools/re/fpgaio.py <image> --csv`, or a copy |
 | `out/fabric/fabric-map.json` (4 MB), the chip map `trace.py` needs | a copy, or built with TD ([gateware-tracing.md](gateware-tracing.md#how-it-works)). SHA-256 of the one made on 2026-12-17: `cd365f63b6776650c5c991042456795893ba20b8b8b7025b4f21775d9deeef3c` |
 | `out/backup/<unique ID>/`, the unit's backup | `tools/re/backup.py` on the day; keep a second copy |

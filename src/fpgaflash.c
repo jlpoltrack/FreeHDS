@@ -21,6 +21,7 @@ static struct {
     uint32_t src, dst;        // a copy's slots
     uint32_t sector, t0;      // the sector in hand
     bool same;                // a copy: both slots are equal so far
+    bool begun;               // and the one copied to has something in its first sector
     uint32_t image_len, image_crc;
 } F;
 
@@ -101,6 +102,18 @@ static bool blank(const uint8_t *d, size_t n) {
     return true;
 }
 
+// FF up to 0x100 bytes, then the sync word and the EG4X20's IDCODE: as tools/gateware.py's image_ok
+static bool starts_as_image(uint32_t slot) {
+    static const uint8_t start[] = {0xCC, 0x55, 0xAA, 0x33, 0xF0, 0x00, 0x00, 0x06, 0x00, 0x01, 0x4C, 0x35};
+    uint8_t b[sizeof start];
+    uint32_t at = 0;
+    do {
+        read_bytes(slot + at, b, 1);
+    } while (b[0] == 0xFFU && ++at <= 0x100U);
+    read_bytes(slot + at, b, sizeof b);
+    return at <= 0x100U && memcmp(b, start, sizeof start) == 0;
+}
+
 // --- jobs ---
 
 static void finish(const char *why) {
@@ -112,13 +125,8 @@ static void finish(const char *why) {
 static bool start(enum ff_job job) {
     if (!F.bus || F.st.state == FF_BUSY) return false;
     F.hold(true);
-    // An erase that an earlier, cut-short job started may still run: the chip answers nothing but its status then
-    uint32_t t = F.bus->us();
-    while (status_reg() & 1U) {
-        F.bus->feed();
-        if (F.bus->us() - t > ERASE_MAX_US) break;
-    }
-    if (jedec() != FF_JEDEC) {
+    // An erase that a cut-short job started may still run: refused, not waited for (a relay pulse may be on)
+    if ((status_reg() & 1U) || jedec() != FF_JEDEC) {
         F.hold(false);
         return false;
     }
@@ -141,6 +149,7 @@ static bool copy(enum ff_job job, uint32_t src, uint32_t dst, uint32_t crc) {
     F.dst = dst;
     F.want = crc;
     F.same = true;
+    F.begun = false;
     F.sector = 0;
     F.st.total = 4U * FF_SLOT;  // summed, compared, copied, compared again
     sum_range(src, FF_SLOT);
@@ -194,11 +203,16 @@ bool ff_begin(uint32_t len, uint32_t crc, uint32_t golden_crc) {
     return true;
 }
 
+// An image arrives in three parts: from 0x1000 up, from 0x80 up, and its start. A piece never goes past its part's end
+static uint32_t part_end(uint32_t off) {
+    uint32_t end = off < FF_HEAD ? FF_HEAD : off < FF_SECTOR ? FF_SECTOR : F.image_len;
+    return end < F.image_len ? end : F.image_len;
+}
+
 bool ff_put(uint32_t off, const uint8_t *d, size_t n) {
     if (F.st.state != FF_RECEIVING || off != F.st.next || n == 0 || n > FF_PUT_MAX || F.st.done == F.image_len) return false;
-    // The image's end and the first sector's are where the order turns: a piece never goes past either
-    uint32_t end = off < FF_SECTOR && F.image_len > FF_SECTOR ? FF_SECTOR : F.image_len;
-    if (off >= end || n > end - off) return false;
+    uint32_t end = part_end(off);
+    if (off >= end || n > end - off || (off < FF_HEAD && n != end)) return false;
     for (size_t i = 0; i < n;) {
         size_t part = FF_PAGE - (off + i) % FF_PAGE;
         if (part > n - i) part = n - i;
@@ -210,7 +224,8 @@ bool ff_put(uint32_t off, const uint8_t *d, size_t n) {
     }
     F.st.done += (uint32_t)n;
     F.st.next = off + (uint32_t)n;
-    if (F.st.next == F.image_len && F.image_len > FF_SECTOR) F.st.next = 0;  // now the first sector
+    if (F.st.done == F.image_len) F.st.next = F.image_len;
+    else if (F.st.next == end) F.st.next = off >= FF_SECTOR ? FF_HEAD : 0U;
     return true;
 }
 
@@ -247,6 +262,7 @@ static uint32_t sector_addr(void) { return (F.sector + 1U) * FF_SECTOR % FF_SLOT
 static void after_sum(void) {
     if (F.st.job == FF_CRC) return finish(NULL);
     if (F.sum != F.want) return finish(F.st.job == FF_KEEP ? "the primary image has another CRC" : "the golden image has another CRC");
+    if (!starts_as_image(F.base)) return finish(F.st.job == FF_KEEP ? "no image in the primary slot" : "no image in the golden slot");
     F.at = 0;
     if (F.st.job == FF_WRITE) {
         F.sector = FF_SLOT / FF_SECTOR - 1U;  // the first sector goes first, then the rest
@@ -256,8 +272,8 @@ static void after_sum(void) {
     }
 }
 
-// Both slots side by side. Golden is replaced only when its first sector holds nothing but a part of this same copy, which
-// an earlier one left when it was cut short: programming only clears bits
+// Both slots side by side. Golden is replaced only when it holds nothing but a part of this same copy, left by an earlier one
+// cut short: programming only clears bits. With its first sector blank it is no image, and what follows may be half erased
 static void compare_step(void) {
     uint8_t a[PIECE], b[PIECE];
     for (unsigned i = 0; i < PIECES / 2U && F.at < FF_SLOT; i++, F.at += PIECE) {
@@ -267,8 +283,11 @@ static void compare_step(void) {
         for (uint32_t k = 0; k < PIECE; k++) {
             if (a[k] == b[k]) continue;
             F.same = false;
-            if (F.st.job == FF_KEEP && F.at < FF_SECTOR && (a[k] & b[k]) != a[k]) return finish("the golden slot holds another image");
+            if (F.st.job == FF_KEEP && (F.at < FF_SECTOR || F.begun) && (a[k] & b[k]) != a[k]) {
+                return finish("the golden slot holds another image");
+            }
         }
+        if (F.at < FF_SECTOR && !blank(b, PIECE)) F.begun = true;
     }
     if (F.at < FF_SLOT) return;
     if (F.same) return finish(NULL);
@@ -292,7 +311,7 @@ static void next_sector(void) {
         F.st.state = FF_RECEIVING;
         F.st.done = 0;
         F.st.total = F.image_len;
-        F.st.next = F.image_len > FF_SECTOR ? FF_SECTOR : 0U;
+        F.st.next = F.image_len > FF_SECTOR ? FF_SECTOR : F.image_len > FF_HEAD ? FF_HEAD : 0U;
     } else if (F.sector > last) {
         F.at = 0;
         F.same = true;
@@ -328,8 +347,9 @@ static void fill_step(void) {  // F.t0: bytes of the sector done
     if (F.at == 0 || F.st.job == FF_WRITE) return next_sector();
     uint32_t off = sector_addr();
     for (unsigned i = 0; i < PIECES / 2U && F.t0 < FF_SECTOR; i++, F.t0 += PIECE) {
-        read_bytes(F.src + off + F.t0, a, PIECE);
-        if (!blank(a, PIECE) && !program(F.dst + off + F.t0, a, PIECE)) return finish("program failed");
+        uint32_t page = off + (F.t0 + FF_PAGE) % FF_SECTOR;  // the first page last: in the first sector it has the image's start
+        read_bytes(F.src + page, a, PIECE);
+        if (!blank(a, PIECE) && !program(F.dst + page, a, PIECE)) return finish("program failed");
     }
     if (F.t0 == FF_SECTOR) next_sector();
 }

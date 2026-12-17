@@ -55,9 +55,12 @@ a simulated chip on 2026-12-17 (`src/fpgaflash.c`, `src/gateware.c`, `tools/gate
 - **Dual boot** (DS300 section 2.8.10, for flashes over 12 Mbit; ours is 16) makes the FPGA fall back on golden. *Likely*
   without any option in the primary image; `gateware.py test-golden` finds out.
 - **Golden is safe from mistakes:** `keep` runs only if the primary has the CRC of the SWD backup, and stops if the slot
-  holds another image. Nothing a host sends can go there.
-- **A write cut short leaves no valid primary:** the first sector is erased first and programmed last, and a wrong CRC at
-  the end erases it again. No staging area is needed, as golden and the backup are both there.
+  holds another image, or the backup shows anything else there. Nothing a host sends can go there.
+- **Nothing is written while golden is no image:** the firmware checks its CRC and that it starts as an EG4X20 image does.
+- **A write cut short leaves no valid primary:** the first sector is erased first and programmed last, the 128 bytes with
+  the sync word as the very last command, and a wrong CRC at the end erases it again. No staging area is needed, as golden and the backup are both there.
+- **`write` reads an image's balls first** (`fpgaio.py`) and refuses one that can drive any but the 16 data and 11 other bus balls.
+  Our full gateware gets its list with `pins.adc`.
 - **The scope does not need the FPGA for USB:** every wait for it in the loader and the main image has a time limit (found
   by reading the code, not tried). So with a bad image in both slots the screen stays dark, but after about 6 s the
   scope answers over USB and `write` or `restore` works. Owon's bootloader waits for the FPGA without limit only in its
@@ -83,11 +86,20 @@ The probe is needed once, for steps 1 and 2. Everything after that is over USB.
 | 3 | `python3 tools/re/fpgaio.py out/backup/<id>/fpgaflash.bin` | the same balls and directions as V6.1.0's (`pins-V6.1.0.csv`, [development.md](development.md#gateware)). **If not, stop**: the mapping gateware is built for those. Then `python3 tools/re/fabric/trace.py out/backup/<id>/fpgaflash.bin out/fabric/fabric-map.json` (20 s): the same table as [gateware-tracing.md](gateware-tracing.md#the-balls)'s. **A ball that differs: stop**, its package changes first |
 | 4 | `python tools/gateware.py status` | flash `C84015`, gateware `stock`, primary is the backup's image |
 | 5 | `python tools/gateware.py keep` | the golden copy is made |
-| 6 | `python tools/gateware.py prove`, then off and on | the scope works as before |
-| 7 | `python tools/gateware.py test-golden`, then off and on, then `status` | `stock`: the fallback works. Then `restore` |
-| 8 | `python tools/gateware.py write out/pinmap/pinmap.bin` (made by `gateware/pinmap/run.py --bitstream`), then off and on | dark screen, `status` says `none` |
-| 9 | `python tools/gateware.py map` | the 27 bus lines, on the balls [gateware-tracing.md](gateware-tracing.md#the-balls) gives |
-| 10 | `python tools/gateware.py restore`, then `reload` | stock's gateware again, without the power key |
+| 6 | JTAG cable on the board's header, `openFPGALoader --detect` | the IDCODE `00014C35`: the rescue below is ready |
+| 7 | `python tools/gateware.py test-golden`, then off and on, then `status` | `stock`: the fallback works. `none`: it doesn't, but the scope answers. Either way `restore`, then off and on: as before |
+| 8 | `python tools/gateware.py prove`, then off and on | the scope works as before |
+| 9 | `python tools/gateware.py write out/pinmap/pinmap.bin` (made by `gateware/pinmap/run.py --bitstream`), then off and on, reading the supply current | dark screen, `status` says `none`. **More current than with stock: off at once**, then `restore`. Map within 45 s: after that it loads stock's image again by itself |
+| 10 | `python tools/gateware.py map` | the 27 bus lines, on the balls [gateware-tracing.md](gateware-tracing.md#the-balls) gives |
+| 11 | `python tools/gateware.py restore`, then off and on | stock's gateware again |
+
+**Why `test-golden` comes before `prove`:** two things nobody has tried decide whether a write cut short can be put right: that the
+FPGA falls back on golden, and that it leaves the flash's pins alone when it finds no image. They are tried on purpose,
+with the rescue at hand, before any write that could be cut short by accident.
+
+**If the screen stays dark and `restore` fails** because the FPGA holds the flash's pins: load the mapping design into the FPGA's
+RAM over JTAG (`openFPGALoader`, `out/pinmap/pinmap.bit`; nothing is written to flash; its part table needs the EG4X20, untried). It leaves
+those pins alone, so `restore` over USB works within its 45 s.
 
 ## Pinout: traced, not confirmed
 

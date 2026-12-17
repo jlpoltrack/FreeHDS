@@ -334,7 +334,7 @@ Not yet run on a scope (2026-12-17).
 | `:SYSTem:GATEware:KEEP <CRC>` | Copies the primary slot (stock's image, with this CRC) to the golden one, once |
 | `:SYSTem:GATEware:REStore <CRC>` | Copies the golden slot, with this CRC, back to the primary one |
 | `:SYSTem:GATEware:BEGin <n>,<CRC>,<golden CRC>` | Checks golden, empties the primary slot, then takes an image (`receiving`) |
-| `:SYSTem:GATEware:PUT? <offset>,<base64>,<CRC>` | The next bytes: from `0x1000` up, the first 4 KB last. The reply is the offset wanted next, the same one again after a damaged line |
+| `:SYSTem:GATEware:PUT? <offset>,<base64>,<CRC>` | The next bytes: from `0x1000` up, then `0x80` to `0x1000`, then the first 128 in one line. The reply is the offset wanted next, the same one again after a damaged line, the image's length at the end |
 | `:SYSTem:GATEware:END` | Checks the whole image; a wrong CRC empties the slot's start again |
 | `:SYSTem:GATEware:MAP?` | Runs the pin mapping (up to 2 s) and gives its result as a block; refused unless `INFO?` says `none` |
 | `:SYSTem:GATEware:RELoad PRIMary\|GOLDen` | The FPGA loads that image and the firmware starts over; refused with stock's gateware, which can't |

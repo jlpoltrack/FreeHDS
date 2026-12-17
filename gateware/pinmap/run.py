@@ -2,7 +2,7 @@
 """Check the pin mapping (docs/gateware-pinmap.md): lint, the MCU's code (src/pinmap.c) against the gateware.
 
     python3 gateware/pinmap/run.py [--td]     # --td: also place and route (FREEHDS_TD_*, see tools/gw_build.py)
-    python3 gateware/pinmap/run.py --bitstream   # and write out/pinmap/pinmap.bin, if every check passed
+    python3 gateware/pinmap/run.py --bitstream   # and write out/pinmap/pinmap.bin and .bit, if every check passed
 
 Needs verilator (as gateware/sim/run.py), a C++ compiler. Reports: build/pinmap/.
 """
@@ -28,10 +28,11 @@ EXPECTED = re.compile(r"SYN-5025|SYN-5033 .*\(28\)|SYN-5054 .*'bus\[")
 # scenario, seed, oscillator MHz (203 to 377 by DS300)
 CASES = [("plain", 1, 290), ("plain", 2, 203), ("plain", 3, 377), ("plain", 4, 251.3), ("again", 5, 290), ("copy", 6, 340),
          ("moved", 7, 290), ("dead", 8, 290), ("missing", 9, 290), ("stock", 10, 290), ("other", 11, 290), ("slow", 12, 290),
-         ("slow", 13, 377), ("slow", 14, 203), ("reload", 15, 290)]
+         ("slow", 13, 377), ("slow", 14, 203), ("reload", 15, 290), ("alone", 16, 203), ("alone", 17, 377)]
 
 
 def load(path):
+    sys.path.insert(0, str(path.parent))        # its own neighbours
     spec = importlib.util.spec_from_file_location(path.stem, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -49,7 +50,7 @@ def simulate(verilator):
     rc, text = run(["cc", *flags, "-c", str(ROOT / "src/pinmap.c"), "-o", str(OUT / "pinmap.o")])
     if rc:
         return False, text
-    rc, text = run([verilator, "--cc", "--exe", "--build", "-O3", "-Wall", "-GIDLE_BITS=20", f"-GN={len(balls.balls())}",
+    rc, text = run([verilator, "--cc", "--exe", "--build", "-O3", "-Wall", "-GIDLE_BITS=20", "-GALONE_BITS=25", f"-GN={len(balls.balls())}",
                     "-CFLAGS", "-O2", "--Mdir", str(OUT / "obj"), "-o", "cosim", rtl, str(HERE / "sim/cosim.cpp"),
                     str(OUT / "pinmap.o")])
     if rc or "%Warning" in text:
@@ -74,7 +75,7 @@ def td(bitstream):
     (work / "pins.adc").write_text(balls.pin_file())
     if bitstream:
         with open(work / "build.tcl", "a") as f:
-            f.write("bitgen -bin pinmap.bin -no_date_info\nputs \"FREEHDS: bitstream written\"\n")
+            f.write("bitgen -bit pinmap.bit -bin pinmap.bin -no_date_info\nputs \"FREEHDS: bitstream written\"\n")
     r = gw.td_run(work, host, folder)
     log = r.stdout + r.stderr
     (OUT / "td.log").write_text(log)
@@ -115,6 +116,7 @@ def main():
         final = ROOT / "out/pinmap/pinmap.bin"
         final.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(made, final)
+        shutil.copy(made.with_suffix(".bit"), final.with_suffix(".bit"))   # for JTAG: docs/gateware.md "If the screen stays dark"
         print(f"{final}: {final.stat().st_size} bytes, SHA-256 {hashlib.sha256(final.read_bytes()).hexdigest()}")
     print("pinmap: " + ("FAILED: " + ", ".join(failed) if failed else "all passed"))
     return bool(failed)

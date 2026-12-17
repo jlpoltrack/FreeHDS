@@ -99,7 +99,8 @@ class Trace:
         found = {c: d for c, d in ((c, self.decoder(c)) for c in self.regs) if d and len(d) >= 10}
         used = collections.Counter(b for d in found.values() for b in d)
         common = [b for b, c in used.items() if c == len(found)]
-        self.strobes = sorted(b for b in common if len({d[b] for d in found.values()}) == 1)
+        levels = {b: {d[b] for d in found.values()} for b in common}
+        self.strobes = {b: min(v) for b, v in sorted(levels.items()) if len(v) == 1}
         self.address = sorted(set(common) - set(self.strobes))
         if len(self.address) != 8:
             raise SystemExit("found %d address balls, not 8: %s" % (len(self.address), self.address))
@@ -110,6 +111,8 @@ class Trace:
             got = {sum(v << s for v, s in zip(c, order)) for c in set(codes.values())}
             best.append((len(got & written) - len(got & read), order, got))
         best.sort(key=lambda r: -r[0])
+        if best[0][0] == best[1][0]:
+            raise SystemExit("two orders of the address balls fit equally well (%d registers)" % best[0][0])
         self.score = best[0][0], len(best[0][2]), best[1][0], sorted(best[0][2] - written)
         self.order = dict(zip(self.address, best[0][1]))
         self.index = {c: self.number(d) for c, d in found.items()}
@@ -253,8 +256,8 @@ def main():
     t = Trace(a.image, fabric.load(a.map), a.offset)
     im = t.n.im
     print("%d of %d set bits named, %d unknown to the map" % (len(im.used), len(im.bits), len(im.bits) - len(im.used)))
-    print("address, bit 0 first: %s; strobes, low in every write: %s"
-          % (" ".join(sorted(t.order, key=t.order.get)), " ".join(t.strobes)))
+    print("address, bit 0 first: %s; strobes, the same in every write: %s"
+          % (" ".join(sorted(t.order, key=t.order.get)), " ".join("%s=%d" % v for v in t.strobes.items())))
     print("  %d of %d decoded registers are documented as written (next best order: %d); not documented: %s"
           % (t.score[0], t.score[1], t.score[2], " ".join("%02X" % v for v in t.score[3]) or "none"))
     r = t.reads()
@@ -263,7 +266,7 @@ def main():
         print("data balls drive at %s, for %d indexes; not documented as only read: %s"
               % (" ".join("%s=%d" % v for v in r[0].items()), len(r[1]), " ".join("%02X" % v for v in new) or "none"))
     v = t.data_votes()
-    print("data, bit 0 first: %s; along carry chains %d neighbours rise, %d don't" % ((" ".join(DATA),) + v))
+    print("data as in V6.1.0, bit 0 first: %s; along carry chains %d neighbours rise, %d don't" % ((" ".join(DATA),) + v))
     if a.registers:
         rows = collections.defaultdict(set)
         for c, regs in t.regs.items():
@@ -277,6 +280,10 @@ def main():
         print("%-4s %-7s %-10s %s" % (b, way, regs, row))
     if t.n.note:
         print("left open on the way:", dict(t.n.note))
+    if v[1] or not v[0]:
+        raise SystemExit("the carry chains don't confirm the data balls' order: every D0-D15 above is unproven")
+    if set(t.strobes.values()) != {0}:
+        raise SystemExit("a strobe is high in writes: not the bus known from V6.1.0")
 
 
 if __name__ == "__main__":

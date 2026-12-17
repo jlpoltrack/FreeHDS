@@ -3,17 +3,17 @@
 
     python tools/gateware.py status
     python tools/gateware.py keep              # once: stock's image also into the golden slot
+    python tools/gateware.py test-golden       # once: empties the primary slot: does the FPGA fall back on golden?
+    python tools/gateware.py restore           # stock's image back into the primary slot, from the golden one
     python tools/gateware.py prove             # once: stock's image written back over USB and checked
-    python tools/gateware.py test-golden       # empties the primary slot: does the FPGA fall back on golden?
     python tools/gateware.py write IMAGE.bin   # an image of ours into the primary slot
     python tools/gateware.py reload [golden]   # the FPGA loads the primary (or golden) image now
     python tools/gateware.py map               # the pin mapping, with its gateware running (docs/gateware-pinmap.md)
-    python tools/gateware.py restore           # stock's image back into the primary slot, from the golden one
     python tools/gateware.py read OUT.bin      # the whole flash, 2 MB
 
 Run with this repo's .venv. --backup names the FPGA flash dump that tools/re/backup.py made over SWD: the stock image is
-known by it, and nothing is written without it. write refuses anything but stock's image until prove has succeeded for
-this dump. Stock's gateware can't load another image by itself: after a first write, switch the scope off and on.
+known by it, and nothing is written without it. The steps marked once go in this order; write refuses anything but stock's
+image until prove has succeeded for this dump, and any image that drives a ball it must not. Stock's gateware can't load another image by itself: after a first write, switch the scope off and on.
 How it works and what is untested: docs/gateware.md "Gateware store".
 """
 import argparse
@@ -27,10 +27,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-sys.path.insert(0, str(HERE / "host"))
+sys.path[:0] = [str(HERE / "host"), str(HERE / "re"), str(ROOT / "gateware/pinmap")]
+import balls  # noqa: E402
+import fpgaio  # noqa: E402
 import hds25s  # noqa: E402
 
-SLOT, GOLDEN, SECTOR, SIZE = 0xC0000, 0xD0000, 0x1000, 0x200000  # src/fpgaflash.h, checked against INFO?
+SLOT, GOLDEN, SECTOR, HEAD, SIZE = 0xC0000, 0xD0000, 0x1000, 0x80, 0x200000  # src/fpgaflash.h, checked against INFO?
 LINE, BLOCK = 160, 2048      # bytes in a PUT? line (256 characters) and a READ? block
 START = bytes.fromhex("cc55aa33f000000600014c35")  # sync word and the EG4X20's IDCODE, after FF padding
 JOB_S = 300.0                # the longest job: 192 sectors at 300 ms, and reading
@@ -47,6 +49,25 @@ def image_ok(img: bytes) -> str | None:
     return None
 
 
+def balls_refused(img: bytes) -> list[str]:
+    """The balls an image may drive though none but the bus's data balls may be driven: there is no pins.adc yet."""
+    allowed = set(balls.TWO_WAY)
+    try:
+        bits, _ = fpgaio.parse(img, None)
+    except (ValueError, IndexError) as e:
+        raise ERR(f"its balls can't be read: {e}") from None
+    used = {b: r for b, r in fpgaio.decode(bits, fpgaio.load_db()).items() if r["direction"] != "unused"}
+    if not used:
+        raise ERR("no ball is used in it: not a design for this board, or it can't be read")
+    return [f"{b} ({r['direction']})" for b, r in used.items()
+            if r["direction"] != "in" and not (b in allowed and r["direction"] == "in/out")]
+
+
+def part_end(at: int, n: int) -> int:
+    """An image of n bytes goes from 0x1000 up, from 0x80 up, and its start last and whole (src/fpgaflash.c)."""
+    return min(n, HEAD if at < HEAD else SECTOR if at < SECTOR else n)
+
+
 class Backup:
     """The dump over SWD: stock's slot and its CRC."""
 
@@ -61,13 +82,23 @@ class Backup:
         if why:
             raise ERR(f"{path}: {why}")
         self.crc = zlib.crc32(self.slot)
+        self.spare = data[GOLDEN:GOLDEN + SLOT]
         self.proof = path.with_name("fpgaflash-restore-proven.json")
 
-    def proven(self) -> bool:
+    def notes(self) -> dict:
+        """What was done with this dump: emptied, restored, proven."""
         try:
-            return json.loads(self.proof.read_text())["crc32"] == f"{self.crc:08X}"
+            d = json.loads(self.proof.read_text())
+            return d if d["crc32"] == f"{self.crc:08X}" else {}
         except (OSError, ValueError, KeyError, TypeError):
-            return False
+            return {}
+
+    def note(self, what: str):
+        d = self.notes() | {"crc32": f"{self.crc:08X}", what: time.strftime("%Y-%m-%d %H:%M:%S")}
+        self.proof.write_text(json.dumps(d) + "\n")
+
+    def proven(self) -> bool:
+        return "proven" in self.notes()
 
 
 class Gateware:
@@ -88,8 +119,8 @@ class Gateware:
         self.s.write(cmd)
         e = self.s.query(":SYST:ERR?")
         if not e.startswith("0"):
-            raise ERR(f"the scope refused {cmd.split(' ')[0]}: {e} (battery low without USB, a job running, or stock's "
-                      "gateware where ours is needed)")
+            raise ERR(f"the scope refused {cmd.split(' ')[0]}: {e} (battery low without USB, a job running, the "
+                      "flash still busy, or stock's gateware where ours is needed)")
 
     def state(self) -> dict:
         for left in (2, 1, 0):  # asking changes nothing, so a lost reply costs only time
@@ -156,10 +187,11 @@ class Gateware:
     def write(self, img: bytes, b: Backup):
         self.begin(img, b)
         at, sent, stuck, shown = self.state()["next"], 0, 0, -1
-        while sent < len(img):  # from 0x1000 up, the first sector last
-            end = SECTOR if at < SECTOR < len(img) else len(img)
+        while sent < len(img):
+            end = part_end(at, len(img))
             part = img[at:min(at + LINE, end)]
-            after = 0 if at + len(part) == len(img) > SECTOR else at + len(part)
+            after = (len(img) if sent + len(part) == len(img) else at + len(part) if at + len(part) < end
+                     else HEAD if at >= SECTOR else 0)
             b64 = base64.b64encode(part).decode().rstrip("=")
             try:
                 got = int(self.s.query(f":SYST:GATE:PUT? {at},{b64},{zlib.crc32(part):08X}"))
@@ -212,7 +244,6 @@ def command(a, connect, say=print) -> int:
         out = Path(a.file or ROOT / "out/pinmap/result.bin")
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(data)
-        sys.path.insert(0, str(ROOT / "gateware/pinmap"))
         import decode
         return int(decode.decode(data, out.with_suffix(".csv")))
     if a.cmd == "reload":
@@ -235,19 +266,24 @@ def command(a, connect, say=print) -> int:
             say("writing stock back: " + ("proven" if b.proven() else "not proven yet (prove)"))
         return 0
     if a.cmd == "keep":
+        if b.spare.strip(b"\xff") and b.spare != b.slot:
+            raise ERR("the backup has something else where the golden slot goes: look at it first")
         g.keep(b)
         say("the golden slot holds stock's image")
     elif a.cmd == "prove":
         if not g.slots(b.crc)[1]:
             raise ERR("the golden slot is not stock's image: keep first")
+        if "restored" not in b.notes():
+            raise ERR("test-golden and restore first: they show that a write cut short can be put right")
         g.write(b.slot, b)
         if g.read(0, SLOT) != b.slot:
             raise ERR("the primary slot differs from the backup")
-        b.proof.write_text(json.dumps({"crc32": f"{b.crc:08X}", "when": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n")
+        b.note("proven")
         say("stock's image written back and read back whole. Switch the scope off and on: it must work as before")
     elif a.cmd == "test-golden":
-        if not b.proven():
-            raise ERR("prove first")
+        if g.slots(b.crc) != (True, True):
+            raise ERR("both slots must hold stock's image: keep first, or restore")
+        b.note("emptied")
         g.begin(b.slot, b)
         say("the primary slot is empty. Switch the scope off and on, then run status: 'stock' means the fallback works, "
             "'none' that it doesn't. Either way run restore afterwards")
@@ -258,11 +294,17 @@ def command(a, connect, say=print) -> int:
             raise ERR(f"{a.file}: {why}")
         if not b.proven() and img != b.slot[:len(img)]:
             raise ERR("writing stock's image back is not proven for this backup yet: run prove first (AGENTS.md)")
+        if img != b.slot[:len(img)]:
+            bad = balls_refused(img)
+            if bad:
+                raise ERR(f"{a.file}: it can drive balls that nothing of ours may drive: {', '.join(bad)}")
         g.write(img, b)
         say("written and checked. " + ("Switch the scope off and on to load it: stock's gateware can't by itself" if g.running == "stock"
                                        else "Load it with reload"))
     elif a.cmd == "restore":
         g.restore(b)
+        if "emptied" in b.notes():
+            b.note("restored")
         say("stock's image is back in the primary slot. Load it with reload, or switch the scope off and on")
     return 0
 

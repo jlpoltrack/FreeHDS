@@ -19,6 +19,8 @@ import hds25s  # noqa: E402
 SERVER = sys.argv.pop(1) if len(sys.argv) > 1 else None
 gateware.time.sleep = lambda s: None  # nothing to wait for: the fake scope's clock moves with each line
 NONE, STOCK, FREEHDS = "0", "1", "2"
+REAL_CHECK = gateware.balls_refused
+MADE = gateware.ROOT / "out"
 
 
 def image(n, seed):
@@ -74,6 +76,7 @@ class Link:
 
 class GatewareTest(unittest.TestCase):
     def setUp(self):
+        gateware.balls_refused = lambda img: []  # the images here are random bytes; test_balls has the real check
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         d = Path(self.dir.name)
@@ -109,15 +112,20 @@ class GatewareTest(unittest.TestCase):
     def test_the_first_day(self):
         self.refused("prove first", "write", self.ours)
         self.refused("keep first", "prove")
-        self.refused("prove first", "test-golden")
+        self.refused("keep first", "test-golden")
         self.run_tool("keep")
         self.assertEqual(self.slot(gateware.GOLDEN), self.stock)
         self.refused("prove first", "write", self.ours)
-        self.run_tool("prove")
-        self.assertEqual(self.slot(0), self.stock)
+        self.refused("test-golden and restore first", "prove")
+        self.run_tool("restore")                            # not after a test: it shows nothing
+        self.refused("test-golden and restore first", "prove")
         self.run_tool("test-golden")
         self.assertEqual(self.slot(0, 4096), b"\xff" * 4096)
+        self.refused("test-golden and restore first", "prove")
         self.run_tool("restore", what=NONE)
+        self.assertEqual(self.slot(0), self.stock)
+        self.refused("prove first", "write", self.ours)
+        self.run_tool("prove")
         self.assertEqual(self.slot(0), self.stock)
         self.run_tool("write", self.ours)
         self.assertIn("off and on", self.said[-1])
@@ -134,9 +142,38 @@ class GatewareTest(unittest.TestCase):
         self.run_tool("restore", what=FREEHDS)
         self.assertEqual(self.chip.read_bytes()[:gateware.SLOT], self.stock)
 
+    def ready(self):
+        for cmd in ("keep", "test-golden", "restore", "prove"):
+            self.run_tool(cmd)
+
+    def test_sizes(self):
+        self.ready()
+        for n in (60, 128, 129, 300, 4096, 4097):
+            self.ours.write_bytes(image(n, n))
+            self.run_tool("write", self.ours, damage=3)
+            self.assertEqual(self.slot(0, n), self.ours.read_bytes())
+
+    def test_balls(self):
+        gateware.balls_refused = REAL_CHECK
+        self.ready()
+        before = self.slot(0)
+        self.refused("can't be read", "write", self.ours)  # not an image that can be read
+        self.assertEqual(self.slot(0), before)
+        self.ours.write_bytes(self.stock[:0xB5425])
+        self.run_tool("write", self.ours)                   # stock's own may drive what it drives
+
+    @unittest.skipUnless((MADE / "pinmap/pinmap.bin").exists(), "no pinmap.bin: gateware/pinmap/run.py --bitstream")
+    def test_balls_of_real_images(self):
+        self.assertEqual(REAL_CHECK((MADE / "pinmap/pinmap.bin").read_bytes()), [])
+        for other in sorted(MADE.glob("fabric/designs/logic/s*/x.bin"))[::10]:
+            self.assertTrue(REAL_CHECK(other.read_bytes()), other)
+
+    def test_another_golden(self):
+        self.backup.write_bytes(self.stock.ljust(gateware.GOLDEN, b"\xff") + b"\x00".ljust(gateware.SIZE - gateware.GOLDEN, b"\xff"))
+        self.refused("something else", "keep")
+
     def test_power_cut_then_again(self):
-        self.run_tool("keep")
-        self.run_tool("prove")
+        self.ready()
         for cut in (0, 1, 40, 230):
             with self.assertRaises(hds25s.HDS25SError):
                 self.run_tool("write", self.ours, cut=cut)
@@ -149,12 +186,11 @@ class GatewareTest(unittest.TestCase):
         self.refused("refused", "reload")                   # stock's gateware can't
         self.refused("refused", "map")
         self.ours.write_bytes(b"\xff" * 40 + b"not a bitstream")
-        self.run_tool("keep")
-        self.run_tool("prove")
+        self.ready()
         self.refused("not a flash image", "write", self.ours)
         self.ours.write_bytes(image(gateware.SLOT + 1, 3))
         self.refused("bytes", "write", self.ours)
-        self.backup.write_bytes(image(gateware.SIZE, 4))    # another unit's backup
+        self.backup.write_bytes(image(gateware.SLOT, 4).ljust(gateware.SIZE, b"\xff"))  # another unit's backup
         self.refused("another CRC", "keep")
         self.refused("another CRC", "restore")
         self.refused("another CRC", "write", self.ours.parent / self.stock_file())

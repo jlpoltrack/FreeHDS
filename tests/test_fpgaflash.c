@@ -63,8 +63,9 @@ static bool send(const uint8_t *img, uint32_t len) {
         ff_status(&st);
         if (st.state != FF_RECEIVING) return false;
         if (st.done == len) return true;
-        uint32_t n = 1U + rnd() % FF_PUT_MAX, end = st.next < FF_SECTOR && len > FF_SECTOR ? FF_SECTOR : len;
-        if (n > end - st.next) n = end - st.next;
+        uint32_t n = 1U + rnd() % FF_PUT_MAX, end = st.next < FF_HEAD ? FF_HEAD : st.next < FF_SECTOR ? FF_SECTOR : len;
+        if (end > len) end = len;
+        if (n > end - st.next || st.next < FF_HEAD) n = end - st.next;
         if (!ff_put(st.next, img + st.next, n)) return false;
     }
 }
@@ -100,7 +101,7 @@ static void test_way_there_and_back(void) {
     CHECK(ff_keep(stock_crc) && run().state == FF_DONE && c.ops == ops);  // again: nothing to do
     CHECK(install(stock, FF_SLOT) && is(FF_PRIMARY, stock, FF_SLOT));     // the proof AGENTS.md asks for
     unsigned golden = c.golden_writes;
-    static const uint32_t lens[] = {1, 200, FF_SECTOR - 1, FF_SECTOR, FF_SECTOR + 1, 626777, FF_SLOT};
+    static const uint32_t lens[] = {1, FF_HEAD - 1, FF_HEAD, FF_HEAD + 1, 200, FF_SECTOR - 1, FF_SECTOR, FF_SECTOR + 1, 626777, FF_SLOT};
     for (unsigned i = 0; i < sizeof lens / sizeof lens[0]; i++) {
         CHECK(install(ours, lens[i]));
         CHECK(is(FF_PRIMARY, ours, lens[i]));
@@ -135,6 +136,40 @@ static void test_way_there_and_back(void) {
     CHECK(c.outside == 0 && c.wrong == 0 && !c.held);
     CHECK(ff_crc(FF_GOLDEN, FF_SLOT) && !ff_crc(0, 1) && run().crc == stock_crc);
     CHECK(!ff_crc(0, FF_SIZE + 1U) && !ff_crc(FF_SIZE, 1) && !ff_crc(0, 0));
+}
+
+// What golden may hold when a host asks for a write, a restore or the copy
+static void test_golden(void) {
+    static uint8_t empty[FF_SLOT];
+    memset(empty, 0xFF, sizeof empty);
+    uint32_t none = crc32(0, empty, FF_SLOT);
+    fresh();
+    CHECK(ff_begin(9000, 0, none) && run().state == FF_FAILED && c.ops == 0);   // its CRC is right, but it is no image
+    CHECK(ff_restore(none) && run().state == FF_FAILED && c.ops == 0 && is(FF_PRIMARY, stock, FF_SLOT));
+    memset(mem, 0xFF, FF_SLOT);
+    CHECK(ff_keep(none) && run().state == FF_FAILED && c.ops == 0);
+    for (unsigned at = 0; at < 2; at++) {                                       // another image, its first sector the same
+        fresh();
+        memcpy(mem + FF_GOLDEN, stock, FF_SLOT);
+        mem[FF_GOLDEN + (at ? FF_SLOT - 1U : FF_SECTOR)] = 0;
+        mem[FF_GOLDEN + 0x7000U] = (uint8_t)~stock[0x7000];
+        CHECK(ff_keep(stock_crc) && run().state == FF_FAILED && c.ops == 0);
+    }
+    fresh();
+    memcpy(mem + FF_GOLDEN + FF_SECTOR, ours, 20000);                           // remains without a start
+    CHECK(ff_keep(stock_crc) && run().state == FF_DONE && is(FF_GOLDEN, stock, FF_SLOT));
+    boot();
+    uint32_t t = c.now;
+    c.busy_until = c.now + 200000U;                                             // an erase from before still runs
+    CHECK(!ff_restore(stock_crc) && !ff_crc(0, 1) && c.now - t < 100U && !c.held && c.wrong == 0);
+    c.now += 300000U;
+    CHECK(ff_restore(stock_crc) && run().state == FF_DONE);
+    CHECK(ff_begin(9000, crc32(0, ours, 9000), stock_crc) && run().state == FF_RECEIVING);
+    for (uint32_t i = FF_SECTOR; i < 9000U; i += 100U) CHECK(ff_put(i, ours + i, 9000U - i < 100U ? 9000U - i : 100U));
+    for (uint32_t i = FF_HEAD; i < FF_SECTOR; i += FF_HEAD) CHECK(ff_put(i, ours + i, FF_HEAD));
+    CHECK(!starts(FF_PRIMARY) && !ff_put(0, ours, FF_HEAD - 1U) && !ff_end());  // its start only whole
+    CHECK(ff_put(0, ours, FF_HEAD) && ff_end() && run().state == FF_DONE);
+    CHECK(c.outside == 0 && c.wrong == 0);
 }
 
 static void test_bad_images(void) {
@@ -201,11 +236,11 @@ static void test_cuts(unsigned step) {
                 install(ours, 60000);
             }
             CHECK(is(FF_GOLDEN, stock, FF_SLOT));
-            // Its start is there only with all that follows, or while nothing but the first sector's erase had begun
+            // Its start is there only with all that follows its last command, or while only the first sector's erase had begun
             const uint8_t *now = way ? stock : ours;
             uint32_t len = way ? FF_SLOT : 60000U;
             if (starts(FF_PRIMARY)) {
-                CHECK(memcmp(mem + FF_SECTOR, now + FF_SECTOR, len - FF_SECTOR) == 0 ||
+                CHECK(memcmp(mem + FF_PAGE, now + FF_PAGE, len - FF_PAGE) == 0 ||
                       memcmp(mem + FF_SECTOR, (way ? ours : stock) + FF_SECTOR, FF_SLOT - FF_SECTOR) == 0);
             }
             boot();
@@ -291,10 +326,10 @@ static void test_commands(void) {
     put_line(line, 4096, ours + 4096, 160, crc32(0, ours + 4096, 160) ^ 1U);
     CHECK(strlen(line) <= SCPI_LINE_MAX && ask(line) && !strcmp(text, "4096\n"));  // damaged: the same offset again
     for (uint32_t off = 4096, done = 0; done < 5000;) {
-        uint32_t end = off < 4096 ? 4096 : 5000, n = end - off < 160 ? end - off : 160;
+        uint32_t end = off < 128 ? 128 : off < 4096 ? 4096 : 5000, n = end - off < 160 ? end - off : 160;
         put_line(line, off, ours + off, n, crc32(0, ours + off, n));
         CHECK(ask(line));
-        if (rnd() % 4U == 0) CHECK(ask(line) && atol(text) == (long)((off + n) % 5000U));  // the reply was lost: sent twice
+        if (rnd() % 4U == 0) CHECK(ask(line) && atol(text) == (long)(off < 128 ? 5000U : off + n < end ? off + n : off < 4096 ? 0U : 128U));  // the reply was lost: sent twice
         done += n;
         off = (uint32_t)atol(text);
     }
@@ -315,11 +350,12 @@ int main(int argc, char **argv) {
         stock[i] = i < 0x20 || i >= 0xB5425U ? 0xFFU : (uint8_t)rnd();
         ours[i] = i < 0x20 ? 0xFFU : (uint8_t)rnd();
     }
-    memcpy(stock + 0x20, "\xCC\x55\xAA\x33", 4);
-    memcpy(ours + 0x20, "\xCC\x55\xAA\x33", 4);
+    memcpy(stock + 0x20, "\xCC\x55\xAA\x33\xF0\x00\x00\x06\x00\x01\x4C\x35", 12);
+    memcpy(ours + 0x20, "\xCC\x55\xAA\x33\xF0\x00\x00\x06\x00\x01\x4C\x35", 12);
     stock_crc = crc32(0, stock, FF_SLOT);
     test_policy();
     test_way_there_and_back();
+    test_golden();
     test_bad_images();
     test_commands();
     test_cuts(full ? 60 : 400);

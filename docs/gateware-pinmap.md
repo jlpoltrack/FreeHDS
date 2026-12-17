@@ -48,18 +48,20 @@ MCU, shows as a missing bit; the list comes through all the same, each number be
 - The bitstream read back with `tools/re/fpgaio.py`: 27 balls can be driven, the likely bus balls; the other 154 are
   inputs, all with a pull-up.
 
+- **It doesn't stay:** 46 to 84 s after the last code, or after power-on if none comes, it loads the golden image.
+
 The parts stock drives (relays, panel, backlight, generator) see only pull-ups meanwhile, as they do while the FPGA
-loads. *Likely* harmless for a second; not checked.
+loads. *Likely* harmless for that minute; not checked, so watch the supply current.
 
 ## Simulated
 
 `run.py` runs the real MCU code against the real gateware (Verilator) on made-up boards with random wiring, clocks and
 noise: the oscillator at both limits, two balls on one line, a data line on an unexpected ball, a dead data line, a
 missing line, the MCU starting over, slow MCU code, a reload, ordinary firmware on this gateware, and other gateware under
-this program. TD places and routes it in 2,660 LUTs and 988 registers, with 0.64 ns to spare at the fastest oscillator.
+this program, and nobody mapping at all. TD places and routes it in 2,719 LUTs and 1,018 registers, with 0.49 ns to spare at the fastest oscillator.
 
 ## Running it
 
-[gateware.md](gateware.md#when-the-hardware-arrives), steps 8 to 10. Over USB, with stock's image kept in the golden slot
+[gateware.md](gateware.md#when-the-hardware-arrives), steps 9 to 11. Over USB, with stock's image kept in the golden slot
 and its way back proven first. The screen stays dark while this gateware runs. It loads the primary or golden image again on
 command (registers `10`, the address, and `11`, the key `B007`), so stock comes back without the power key.
