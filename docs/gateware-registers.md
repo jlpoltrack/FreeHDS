@@ -44,25 +44,27 @@ The firmware's setup (`src/fpga.c`, the same as stock's: [re/bringup-notes.md](r
 what the design needs. The bus is sampled at 125 MHz (8 ns), and the simulation lets the two clocks drift through every
 phase.
 
-| Phase | Firmware | Shortest that passed in simulation | Use at least |
-|---|---|---|---|
-| Write: address before NWE falls | 41.7 ns | 0 ns | 0 ns |
-| Write: NWE low, data valid throughout | 83.3 ns | 17 ns | 30 ns |
-| Write: address and data held after NWE rises | 8.3 ns | 0 ns | 5 ns |
-| Read: address, NE and NOE until NOE rises | 125 ns | 74 ns | see below |
-| NE high between accesses | 16.7 ns | 9 ns; 11 ns with every edge up to 4 ns late | 16.7 ns |
+The firmware's figures come from its registers (`SNCTL0` = `1091`, `SNTCFG0` = `00010914`) at 120 MHz, by the GD32F30x
+User Manual (Rev 3.5, figures 21-6 and 21-7, table 21-6). Extended mode is off, so the bus runs in **mode 1**: NOE falls
+together with NE, and the access mode A that stock also asks for has no effect.
+
+| Phase | Firmware | Shortest that passed in simulation |
+|---|---|---|
+| Write: address before NWE falls | 41.7 ns (5 HCLK) | 0 ns |
+| Write: NWE low, data valid throughout | 75.0 ns (9 HCLK) | 17 ns |
+| Write: address and data held after NWE rises | 8.3 ns (1 HCLK), at least 7.3 | 0 ns |
+| Read: NE and NOE low | 141.7 ns (17 HCLK) | 96 ns |
+| NE high between accesses | 16.7 ns (2 HCLK), not measured | 8 ns; 11 ns with every edge up to 4 ns late |
 
 Each was shortened alone, the others staying at the firmware's values. Every bus line's edges arriving up to 4 ns late,
-each on its own, gave no error in 20,000 accesses at the firmware's timing. Assumed: data reaches the MCU 15 ns after our
-register or NOE (the limit in `constraints/timing.sdc`, which TD meets on every path to the data pads), and the MCU samples
-10 ns before NOE rises. That last figure is a guess until the GD32F303 datasheet's EXMC tables are checked, so there is no
-recommended minimum for reads. **Keep the firmware's timing until the bus works on the board.**
+each on its own, gave no error in 20,000 accesses. Counted in: 15 ns from our register or NOE to the data pads (the limit
+in `constraints/timing.sdc`, which TD meets on every path), and the data valid 32.2 ns before NE and NOE rise (GD32F303xx
+datasheet Rev 3.5, table 4-40; given for the shortest data setup, *likely* the same for longer ones). **A read has 45 ns to
+spare**, room for two or three more clocks of read latency. Keep the firmware's timing until the bus works on the board.
 
-- **NE high is what separates two reads.** The firmware's setup (`SNCTL0` = `1091`, extended mode off) is *likely* EXMC
-  mode 1, as on the STM32, where NOE falls together with NE, not mode A as `src/fpga.c`'s comment says. If no 8 ns sample
-  sees NE high, two reads merge and the second returns the first one's value. The 16.7 ns is calculated from the register
-  setup; measure NE, NOE, NWE and a data line on the board (possible today, with stock's gateware) before a block relies
-  on it. Mode A would also raise NOE between reads: the simulation covers both.
+- **NE high is all that separates two reads.** If no 8 ns sample sees it, two reads merge and the second returns the first
+  one's value. The manual gives the 2 HCLK for this mode in table 21-6, but the register's description speaks only of the
+  multiplexed mode: measure NE on the board (possible today, with stock's gateware) before a block relies on it.
 - The data lines are driven only while NE and NOE are both low, straight from the pads, with or without a clock.
 - A write is taken once, after NWE rises, from the last sample with NWE low.
 - A read's answer stops changing once the strobe is seen, so the MCU never samples a value in motion.

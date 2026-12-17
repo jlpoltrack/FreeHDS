@@ -124,7 +124,7 @@ library) and `exmc_norsram_enable(0)` (`080368B6`). The bootloader's `08002738` 
 | Write mode / extended mode / address-data mux | async / off (same timing for read and write) / off |
 | Burst, wrap, NWAIT, async wait | all off |
 | Memory write | enabled |
-| Access mode | A |
+| Access mode | A (no effect with extended mode off: the bus runs in mode 1, User Manual Rev 3.5 table 21-6) |
 | Address setup / address hold | 5 / 2 HCLK (struct values; register holds value − 1) |
 | Data setup | 10 HCLK |
 | Bus turnaround (bus latency) | 2 HCLK |
@@ -132,7 +132,8 @@ library) and `exmc_norsram_enable(0)` (`080368B6`). The bootloader's `08002738` 
 
 Resulting registers: **`EXMC_SNCTL0` (`0xA0000000`) = `0x00001091`, `EXMC_SNTCFG0` (`0xA0000004`) = `0x00010914`,
 `EXMC_SNWTCFG0` (`0xA0000104`) = `0x0FFFFFFF`** (SNCTL keeps reserved bit 7 and NRBKEN from the reset value
-`0x30DB`; mask `0xFFF70081` at `080368DE`). At 120 MHz that is 41.7 ns address setup and 83.3 ns data setup.
+`0x30DB`; mask `0xFFF70081` at `080368DE`). At 120 MHz that is 41.7 ns address setup and 83.3 ns data setup;
+the waveforms are in [../gateware-registers.md](../gateware-registers.md#bus-timing).
 
 Accessors: index i is at `0x60000000 + (i << 17)`. 32-bit writes put the low half at i and the high half at i+1
 (`080153FA`); 48-bit writes use i, i+1, i+2 (`08015418`).

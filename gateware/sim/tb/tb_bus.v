@@ -128,8 +128,9 @@ module tb_bus;
     task stock_timing;
         begin
             mcu.setup_ns = 41.7;
-            mcu.strobe_ns = 83.3;
-            mcu.hold_ns = 8.3;
+            mcu.strobe_ns = 75.0;
+            mcu.hold_ns = 7.3;
+            mcu.read_ns = 141.7;
             mcu.gap_ns = 16.7;
             mcu.noe_with_ne = 1;
         end
@@ -202,14 +203,15 @@ module tb_bus;
             spread = kind == 7 ? 4.0 : 0.0;
             best = -1;
             bad = 0;
-            for (t = (kind == 1 || kind == 2 || kind == 6) ? 80.0 : 16.0; t >= 0 && bad == 0; t = t - 1.0) begin
+            for (t = (kind == 2 || kind == 6) ? 141.0 : kind == 1 ? 75.0 : 16.0; t >= 0 && bad == 0; t = t - 1.0) begin
                 case (kind)
                     0: mcu.setup_ns = t;
-                    1, 6: mcu.strobe_ns = t;
+                    1: mcu.strobe_ns = t;
                     2: begin
-                        mcu.setup_ns = 0;
-                        mcu.strobe_ns = t;
+                        mcu.read_ns = t;
+                        mcu.setup_ns = 0;     // means nothing to a mode 1 read
                     end
+                    6: mcu.read_ns = t;
                     3: mcu.hold_ns = t;
                     4, 5, 7: mcu.gap_ns = t;
                 endcase
@@ -220,14 +222,14 @@ module tb_bus;
             case (kind)
                 0: $display("shortest address setup: %0.0f ns", best);
                 1: $display("shortest NWE low: %0.0f ns", best);
-                2: $display("shortest NE and NOE low (read sampled %0.0f ns before the end): %0.0f ns", mcu.sample_ns, best);
+                2: $display("shortest read (data needed %0.1f ns before its end): %0.0f ns", mcu.sample_ns, best);
                 3: $display("shortest NWE high to NE high: %0.0f ns", best);
                 4: $display("shortest NE high, strobes falling after the address setup: %0.0f ns", best);
                 5: $display("shortest NE high when NOE falls with NE: %0.0f ns", best);
-                6: $display("shortest NOE low after the address setup: %0.0f ns", best);
+                6: $display("shortest read with NOE falling after the address setup: %0.0f ns", best);
                 7: $display("shortest NE high, NOE with NE, every edge up to 4 ns late: %0.0f ns", best);
             endcase
-            if (best < 0 || (kind == 0 && best > 30) || (kind == 2 && best > 80) || ((kind == 4 || kind == 5 || kind == 7) && best > 15))
+            if (best < 0 || (kind == 0 && best > 30) || (kind == 2 && best > 110) || ((kind == 4 || kind == 5 || kind == 7) && best > 15))
                 errors = errors + 1;
             #200;
             want_port = port_n;

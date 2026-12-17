@@ -9,8 +9,9 @@ module mcu_bus (
     output reg       noe,
     output reg       nwe
 );
-    real setup_ns, strobe_ns, hold_ns, gap_ns;   // address to strobe, strobe low, NWE to the end, NE high between
-    real sample_ns;                               // reads are sampled this long before NOE rises
+    real setup_ns, strobe_ns, hold_ns, gap_ns;   // address to NWE, NWE low, NWE to the end, NE high between
+    real read_ns;                                 // NE low in a read
+    real sample_ns;                               // reads need their data this long before NOE rises
     reg        noe_with_ne;                       // NOE falls with NE (EXMC mode 1), not after the setup time (mode A)
     reg [15:0] dq;
     reg        drive;
@@ -22,12 +23,14 @@ module mcu_bus (
         nwe = 1;
         drive = 0;
         dq = 0;
-        // Stock's and FreeHDS's: 5, 10, 1 and 2 HCLK of 8.33 ns
+        // Stock's and FreeHDS's registers (ASET 4, DSET 9, BUSLAT 1) in mode 1 at 120 MHz: 5, 9, 1, 2 and 17 HCLK (user
+        // manual, figures 21-6 and 21-7); the hold's and the data setup's worst cases from the datasheet, 4-40 and 4-41
         setup_ns = 41.7;
-        strobe_ns = 83.3;
-        hold_ns = 8.3;
+        strobe_ns = 75.0;
+        hold_ns = 7.3;
         gap_ns = 16.7;
-        sample_ns = 10.0;
+        read_ns = 141.7;
+        sample_ns = 32.2;
         noe_with_ne = 1;
     end
     task write(input [7:0] addr, input [15:0] data);
@@ -51,7 +54,7 @@ module mcu_bus (
             ne = 0;
             if (noe_with_ne) noe = 0;
             #(setup_ns) noe = 0;
-            #(strobe_ns - sample_ns) data = d;
+            #(read_ns - setup_ns - sample_ns) data = d;
             #(sample_ns) noe = 1;
             ne = 1;
             a = $random;
