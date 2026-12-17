@@ -65,7 +65,7 @@ a commit. 0 comes first. A and B come next; C before D; E at any time after 0; F
 **This unit's calibration record is the only copy and stays as it is.** It holds values for stock's transfer (`50`, `51`, `54`,
 `56` as PWM counts, `59`, `5A`, `5B`, `B2`, `B3`), so ours must turn the same value into the same output.
 
-**Done so far:** of B, the front end's lines and the samples' scaling (2026-12-17: simulated, timed without real pins; the safe levels are 0
+**Done so far:** of 0, the draft pins: today's design meets 125 MHz with the traced balls, by 0.59 ns (2026-12-17). Of B, the front end's lines and the samples' scaling (2026-12-17: simulated, timed without real pins; the safe levels are 0
 until package 0 gives stock's). The firmware's side comes with F.
 
 Branch `gateware-draft` has an untested first version of most of A to E with other indexes: read it for ideas, then write each
@@ -73,7 +73,7 @@ block new against its testbench.
 
 ## Safety
 
-- **The draft pin file can't become a bitstream.** It is `constraints/pins-traced.adc`, for placement and timing only.
+- **The draft pin file can't become a bitstream.** `gw_build.py` makes it from `constraints/balls.csv`, for placement and timing only.
   `build.tcl` writes a bitstream only with `constraints/pins.adc`, which comes out of stage 1 (AGENTS.md).
   `tools/gw_build.py` refuses a port without a ball and a ball that stock doesn't drive that way.
 - **A ball is driven only if stock's image on this unit drives it**, with the same standard, and for the same purpose.

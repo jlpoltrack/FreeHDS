@@ -596,6 +596,7 @@ endforeach()
 # (uv venv && uv pip install -r tools/requirements.txt) or with -DTOOLS_PYTHON=<python>; skipped without it
 set(TOOLS_PYTHON ${CMAKE_CURRENT_SOURCE_DIR}/../.venv/bin/python CACHE FILEPATH "Python with tools/requirements.txt")
 if(EXISTS ${TOOLS_PYTHON})
+  add_test(NAME gw_pins COMMAND ${TOOLS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_gw_pins.py)
   add_test(NAME gateware COMMAND ${TOOLS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_gateware.py $<TARGET_FILE:test_gateware_server>)
   foreach(t oscupdate c3update hds25s open_idn)
     add_test(NAME ${t} COMMAND ${TOOLS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_${t}.py)

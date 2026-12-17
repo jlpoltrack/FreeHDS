@@ -12,7 +12,7 @@ module tb_capture;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe), .adc_a(adc_a),
                 .adc_b(adc_b), .adc_clk_a(adc_clk_a), .adc_clk_b(adc_clk_b), .fe_att(), .fe_gain(), .fe_dc(), .fe_bwl(),
-                .fe_pos(), .px_strobe(px_strobe), .px_rgb(px_rgb));
+                .fe_pos(), .lcd_clk(px_strobe), .lcd_rgb(px_rgb));
 
     // The input rises by one code every 4 ns, as a clean 250 MS/s converter would show it
     reg [7:0] ramp;

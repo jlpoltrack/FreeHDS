@@ -1,10 +1,11 @@
 # Anlogic TD batch flow, run by tools/gw_build.py in a folder holding rtl/, constraints/ and sources.tcl (the list of
-# Verilog files). A bitstream is written only when constraints/pins.adc exists (constraints/README.md).
+# Verilog files). A bitstream is written only when constraints/pins.adc exists (constraints/README.md); without it the
+# traced balls (pins-traced.adc, made by gw_build.py) serve placement and timing.
 import_device eagle_20.db -package EG4X20BG256
 source sources.tcl
 read_hdl -file $sources -top fh_top
 set pins [file exists constraints/pins.adc]
-if {$pins} { read_adc constraints/pins.adc }
+read_adc [expr {$pins ? "constraints/pins.adc" : "pins-traced.adc"}]
 optimize_rtl
 report_area -file rtl.area
 read_sdc constraints/timing.sdc

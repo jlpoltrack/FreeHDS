@@ -9,10 +9,12 @@ TD runs where the environment says, and nowhere else:
     FREEHDS_TD_DIR    TD's folder on the build host (the one holding bin/td.sh)
     FREEHDS_TD_HOST   ssh name of the build host; "localhost" for this machine
 Yosys comes from PATH, $OSS_CAD_SUITE/bin or SDKs/oss-cad-suite beside the Repos folder. Reports go to build/gateware/.
-No bitstream is written until gateware/constraints/pins.adc exists (gateware/constraints/README.md).
+No bitstream is written until gateware/constraints/pins.adc exists; until then the traced balls (constraints/balls.csv)
+serve placement and timing (gateware/constraints/README.md).
 """
 import argparse
 import concurrent.futures
+import csv
 import os
 import pathlib
 import re
@@ -29,7 +31,9 @@ LUTS, REGS, M9K, M32K = 19600, 19600, 64, 16
 FIT = 0.75          # stay below this share so place and route still meets 125 MHz (docs/gateware-capabilities.md)
 TD_TIMEOUT = 1800
 # The frame store and the record power up with whatever they hold, so nothing is lost with TD's block RAM initialisation off
-TD_EXPECTED = re.compile(r'SYN-6562 WARNING: The init value of "core/(store|record)/')
+# The seven panel balls that can't float while the FPGA loads are stock's too
+TD_EXPECTED = re.compile(r'SYN-6562 WARNING: The init value of "core/(store|record)/|'
+                         r'SYN-6021 CRITICAL-WARNING: .*"lcd_rgb\[(0|1|11|12|13|14|15)\]"')
 TD_VERSION = "Release_2026.2_SP1"
 # Lines whose first or last register must sit in the pad: bus and ADC in; bus, the ADC's clocks and the pixels out
 PAD_INPUTS, PAD_OUTPUTS = 27 + 16, 16 + 2 + 17
@@ -57,10 +61,63 @@ def stage(ident):
     shutil.copytree(GW / "rtl", work / "rtl")
     shutil.copytree(GW / "constraints", work / "constraints")
     shutil.copy(GW / "build.tcl", work)
+    real = work / "constraints/pins.adc"
+    if not real.exists():
+        (work / "pins-traced.adc").write_text(pin_file())
+    bad = check_pins((real if real.exists() else work / "pins-traced.adc").read_text(), real.exists())
+    if bad:
+        sys.exit("pin file refused:\n  " + "\n  ".join(bad))
     (work / "rtl/build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{ident:08X}\n")
     files = [p.relative_to(work).as_posix() for p in sorted(work.glob("rtl/**/*.v")) ]
     (work / "sources.tcl").write_text("set sources {" + " ".join(files) + "}\n")
     return work, files
+
+
+def ports():
+    """{port bit: direction} of fh_top."""
+    text = re.sub(r"//.*", "", (GW / "rtl/fh_top.v").read_text())
+    found = {}
+    for way, width, name in re.findall(r"^\s*(input|output|inout)\s+(?:\[(\d+):0\]\s+)?(\w+)", text.split(");")[0], re.M):
+        found.update({f"{name}[{i}]" if width else name: way.replace("put", "") for i in range(int(width or 0) + 1)})
+    return found
+
+
+def traced():
+    """Rows of balls.csv: what stock does with each ball."""
+    return list(csv.DictReader((GW / "constraints/balls.csv").read_text().splitlines()))
+
+
+def pin_file():
+    """The traced balls for today's ports, electrically as stock sets them."""
+    ball = {r["signal"]: r["ball"] for r in traced()}
+    out = ""
+    for port, way in ports().items():
+        fast = port.startswith("adc_clk")
+        how = " PULLTYPE = PULLUP;" if way != "out" else " PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = " + ("FAST;" if fast else "SLOW;")
+        if port not in ball:
+            sys.exit(f"{port}: no ball of that name in gateware/constraints/balls.csv")
+        out += f"set_pin_assignment {{ {port} }} {{ LOCATION = {ball[port]}; IOSTANDARD = LVCMOS33;{how} }}\n"
+    return out
+
+
+def check_pins(text, real):
+    """What is wrong with a pin file: each port bit on one ball, each ball used the way stock uses it, and for that signal."""
+    stock = {r["ball"]: (r["direction"], r["signal"]) for r in traced()}
+    given = re.findall(r"^\s*set_pin_assignment\s*\{\s*(\S+)\s*\}\s*\{[^}]*?LOCATION\s*=\s*(\w+)", text, re.M)
+    want, bad = ports(), []
+    for what, names in (("port", [p for p, _ in given]), ("ball", [b for _, b in given])):
+        bad += [f"{what} {n} twice" for n in sorted({n for n in names if names.count(n) > 1})]
+    bad += [f"{p}: no ball, so TD would choose one" for p in want if p not in dict(given)]
+    for port, ball in given:
+        if port not in want:
+            bad.append(f"{port}: no such port")
+        elif stock.get(ball) != (want[port], port):
+            bad.append(f"{port} ({want[port]}) on {ball}, where stock has {' '.join(stock.get(ball, ('nothing',)))}")
+    if len(given) != text.count("set_pin_assignment"):
+        bad.append("a line that isn't understood")
+    if real and "panel_placeholder" in (GW / "rtl/fh_top.v").read_text():
+        bad.append("fh_top still has the panel's placeholder: not for a scope")
+    return bad
 
 
 def yosys(work, files):

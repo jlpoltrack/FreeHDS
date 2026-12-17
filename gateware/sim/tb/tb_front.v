@@ -14,7 +14,7 @@ module tb_front;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe), .adc_a(8'd0),
                 .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .fe_att(att), .fe_gain(gain), .fe_dc(dc), .fe_bwl(bwl),
-                .fe_pos(pos), .px_strobe(), .px_rgb());
+                .fe_pos(pos), .lcd_clk(), .lcd_rgb());
     localparam REST = 12500;                        // 100 us here, 100 ms in the design
     defparam dut.core.front.REST_CLKS = REST;
 

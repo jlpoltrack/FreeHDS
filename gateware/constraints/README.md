@@ -1,9 +1,12 @@
 # Constraints
 
 - `timing.sdc`: clocks and the bus's pad delays. Real.
-- **There is no pin file, on purpose.** Which FPGA ball reaches which part is unknown ([docs/gateware.md](../../docs/gateware.md),
-  "Pinout"), so TD places the pads where it likes, and `build.tcl` stops after routing and timing: without `pins.adc` it
-  writes **no bitstream**, so there is none to load by mistake. A wrong pin could drive against the ADC, the MCU or the
+- `balls.csv`: what stock's gateware does with each ball ([docs/gateware-tracing.md](../../docs/gateware-tracing.md)): traced, not
+  confirmed on the board. Its signal names are `fh_top.v`'s port names.
+- **There is no pin file, on purpose.** `tools/gw_build.py` makes one from `balls.csv` for placement and timing only, and
+  `build.tcl` stops after them: without `pins.adc` it writes **no bitstream**, so there is none to load by mistake.
+- **Any pin file is checked first** (`gw_build.py`, `tests/test_gw_pins.py`): every port on one ball, and only a ball that stock uses
+  in that direction for that signal. With `pins.adc`, also that the panel's placeholder is gone. A wrong pin could drive against the ADC, the MCU or the
   configuration flash.
 - `pins.adc` comes with the pin map, each ball confirmed on the board. It must never assign the configuration balls
   (SPI1's four lines, PROGRAMN, INITN, DONE) or JTAG, and it gives NE, NOE and NWE a pull-up, so an MCU that doesn't
