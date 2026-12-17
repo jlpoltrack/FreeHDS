@@ -57,8 +57,8 @@ with Owon's image kept as a fallback the FPGA picks by itself. Proposal, nothing
   (at least 2.5 us) to reload from a chosen address. Our gateware gets a register for it, so the firmware can drop to
   golden or try another image. Stock's design has no known such register, and no MCU line to `PROGRAMN` was
   found (`re/firmware-analysis.md`), so going from stock to ours takes one power cycle. Probe it: a GPIO there would
-  allow a reload at any time. The ball is T2 in TD's device data for this package; this page said H5 until 2026-12-17, so
-  settle it with DS300's pin table first.
+  allow a reload at any time. The ball is T2 in TD's device data and the BSDL it writes for this
+  package; this page said H5 until 2026-12-17 (DS300's pin table would settle it).
 - **Updates over USB or BLE:** `tools/oscupdate.py` sends the image to the main image, which stages it in the data
   flash, checks it whole (length, CRC, sync word), then erases and programs the primary range and verifies it by
   reading back. A failed write leaves a primary that does not load, so the FPGA boots golden and FreeHDS keeps
@@ -79,9 +79,18 @@ The board has no schematic, so map each net before writing constraints:
   U3 gives the FPGA balls.
 - **ADC** MXT2088 (2 × 8 data + clock), **DAC** MS9714 (14 data + clock), **LCD** connector, config flash, 10 MHz
   oscillator, JTAG header, probe-compensation output, front-end DACs and relays.
-- Methods: continuity/probing from the peripheral pins to vias/balls; parse Owon's bitstream's I/O configuration
-  with TD/`libtang` to see which balls are used; toggle known stock functions through registers (`AD` backlight,
-  `AB` buzzer, probe comp, generator) and probe; then a probe bitstream that drives a pattern on all balls.
+- **Stock's I/O table, offline:** `tools/re/fpgaio.py out/firmware/fpgaflash.bin --csv` lists the balls a bitstream uses
+  with direction, standard, pull and registers. On 144 random TD designs not used to build its database every one of
+  these was right (2026-12-17); settings that give the same bits are all listed. Not run on stock's image yet (not in
+  this clone); keep its output out of git. It narrows each group of nets down but gives no bit order. Its pins are
+  *likely*: drive none before they are confirmed on the board.
+- **Bit order: JTAG SAMPLE while stock runs** and the MCU writes known patterns, untried. TD ships no BSDL file but writes
+  one (`import_device eagle_20.db -package EG4X20BG256`, then `gen_bsdl`; a vendor file, not for git). Only SAMPLE leaves
+  the pins alone: never EXTEST, INTEST, CLAMP, HIGHZ, PROG_EFUSE or SPI_PROGRAM. Tracing stock's routing and logic
+  instead looks possible but is a far larger job than the I/O table.
+- Then continuity and probing from the peripheral pins to vias and balls; known stock functions toggled through registers
+  (`AD` backlight, `AB` buzzer, probe comp, generator) and probed. A bitstream of ours that drives balls comes last, and
+  only on balls known to be free.
 
 ## Phases
 
