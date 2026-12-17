@@ -60,7 +60,7 @@ and 5 and most of 6; item 3 (per-channel readouts) is not built, 9 in part (the 
 
 Next after these (in the tables): colour schemes (High contrast, Daylight, Amber) by palette swap; generator
 frequency steps on the 1-2-...-9 grid and a Hz/kHz/MHz unit key; Mode hold for scope/generator; Bode first as a
-host tool; FFT, X-Y and MATH only as MCU-drawn full-screen views, later (FFT first: `todo.md`, owner 2026-12-05).
+host tool; X-Y and MATH only as MCU-drawn full-screen views, later; no FFT on the scope (owner 2026-12-17).
 
 ### Hardware limits that decide what can be adopted
 
@@ -68,7 +68,7 @@ host tool; FFT, X-Y and MATH only as MCU-drawn full-screen views, later (FFT fir
 |---|---|
 | Stock FPGA bitstream draws graticule and trace (x 10-311, y 19-220) | We cannot restyle the grid, add persistence, density, glow, square grid or X-Y drawing; the MCU can only overlay opaque pixels (non-zero values) |
 | 4 bits per pixel, 13 usable colours; the same palette registers colour the FPGA trace and grid | Themes are palette swaps only (cheap); no anti-aliased fonts, no per-element RGB themes with 13+ colours |
-| 8K record (4000 or 8000 points), deep read stops/restarts the acquisition | No 64K-512K record choice, no Zoom & Pan beyond the FPGA's own window (research item), FFT/MATH/decode only on stopped or short reads |
+| 8K record (4000 or 8000 points), deep read stops/restarts the acquisition | No 64K-512K record choice, no Zoom & Pan beyond the FPGA's own window (research item), MATH/decode only on stopped or short reads |
 | Measurements come from FPGA registers (12 items per channel) | Footer readouts are possible; OpenOSC's computed items (duty, pulse count, AC RMS) and counter are not, unless computed from the 8K read |
 | Edge trigger only in our code (stock FPGA trigger word) | No Pulse width, Runt, Rise/fall, Video trigger types, no noise-reject row (already removed, stock has none) |
 | Keys: 18 plus power | Key layer built 2026-11-30 (hold, repeat, release); the power-hold progress bar is the shared progress box |
@@ -601,7 +601,7 @@ says so): `SYST:CAP?` (a `KEY=value` list of the firmware's data kinds), `WAV:SP
 | Name | Ours | Rec |
 |---|---|---|
 | `SYST:CAP?` | built; in OpenOSC main since `f7d649d` (2026-12-03 review) | done |
-| `WAV:SPEC?` | missing; no FFT is built (wishlist: MCU FFT on the 8K record) | n/a until an FFT exists |
+| `WAV:SPEC?` | missing on purpose: no FFT on the scope (owner 2026-12-17) | n/a |
 | `BODE:STAT?`, `BODE:DATA?` | missing | host tool instead (OpenOSC issue review note 10, tag `v0.9`) |
 
 ## Sources

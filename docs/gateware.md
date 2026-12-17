@@ -1,7 +1,7 @@
 # Custom gateware for the EG4X20
 
-Status: plan, 2026-12-16; its first blocks are written and simulated (2026-12-17, branch `gateware`,
-[gateware-design.md](gateware-design.md#built-so-far)). FreeHDS runs on Owon's bitstream (see [internals.md](internals.md)); this is how to replace
+Status: plan, 2026-12-16; its first blocks are written and simulated, and stock's use of every ball is traced (2026-12-17, branch `gateware`,
+[gateware-design.md](gateware-design.md#built-so-far), [gateware-tracing.md](gateware-tracing.md)). FreeHDS runs on Owon's bitstream (see [internals.md](internals.md)); this is how to replace
 it with our own gateware. Nothing here has been tried on the scope yet. Owner decisions (2026-12-16): the gateware need
 not be register-compatible with Owon's, and the FPGA's SPI1 flash may be written for testing once restoring stock is
 proven (AGENTS.md). What an own design could offer (depth, triggers, modes, generator) and what it can't:
@@ -37,7 +37,7 @@ registers: [gateware-registers.md](gateware-registers.md).
 |---|---|---|
 | Synthesis | Yosys 0.71 `synth_anlogic` (in `SDKs/oss-cad-suite`) | Works: EAGLE LUT/ALU/BRAM/LUTRAM/DDR/PLL cells, EDIF for TD or JSON |
 | Place & route, bitstream | Anlogic Tang Dynasty (TD) | Required: no open-source P&R for EAGLE exists (nextpnr-himbaechel has gowin/gatemate/machxo2/ng-ultra/xilinx; Project Tang documents the bitstream and has `libtang` for EG4X20BG256, but no complete flow). TD 2026.2 SP1 for Linux x86-64 works headless (2026-12-16): the licence goes in the install's `license/` (no host lock); on Ubuntu 26.04 it also needs `libxcb-glx0 libgl1 libgtk2.0-0t64 libxcb-util1` from apt, even in batch mode. The build host is the owner's and not described here. Batch: `bin/td.sh -b build.tcl -log build.log` with `import_device eagle_20.db -package EG4X20BG256`, `read_hdl`, `read_adc`, `read_sdc`, `optimize_rtl`, `optimize_gate`, `legalize_phy_inst`, `place`, `route`, `bitgen -bit x.bit -bin x.bin` (SWUG105 section 3.2). A test counter built in 2.5 s; `.bit` is ASCII, `.bin` is the flash image (`FF` to `0x20`, sync `CC 55 AA 33`, IDCODE `00014C35`, as stock's). |
-| Pin constraints | TD `.adc` file (port to BGA ball) | `set_pin_assignment { clk } { LOCATION = R7; IOSTANDARD = LVCMOS33; }`. Ball names: `vendor/DS300_Eagle_Datasheet_en.pdf` section 4.3 (p.106; configuration modes and PLL too). Which ball reaches which part is the open question (below) |
+| Pin constraints | TD `.adc` file (port to BGA ball) | `set_pin_assignment { clk } { LOCATION = R7; IOSTANDARD = LVCMOS33; }`. Ball names: `vendor/DS300_Eagle_Datasheet_en.pdf` section 4.3 (p.106; configuration modes and PLL too). Which ball reaches which part: "Pinout" below |
 | Dev loading | JTAG SRAM through openFPGALoader | Volatile: power cycle restores Owon's bitstream. Add EG4X20 to the part table (or `--fpga-part`); the Anlogic `.bit` MEM_MODE path is REFRESH → JTAG_PROGRAM → CFG_IN → JTAG_START, no flash write |
 | Permanent loading | The gateware store (below): MCU SPI1 to the config flash (PB12-15), as stock's section 0 | Built, not yet run on a scope; the stock image is written back and verified before anything of ours (AGENTS.md) |
 
@@ -80,18 +80,19 @@ The probe is needed once, for steps 1 and 2. Everything after that is over USB.
 |---|---|---|
 | 1 | Scope on, probe wired ([hardware/README.md](hardware/README.md)): `python3 tools/re/backup.py` | `PASS` after about 15 minutes. Copy the folder to a second place |
 | 2 | `python3 tools/re/mcuflash.py write-app build/install.bin` (or the browser flasher), then the probe off | FreeHDS runs |
-| 3 | `python3 tools/re/fpgaio.py out/backup/<id>/fpgaflash.bin` | the same balls and directions as V6.1.0's (`pins-V6.1.0.csv`, [development.md](development.md#gateware)). **If not, stop**: the mapping gateware is built for those |
+| 3 | `python3 tools/re/fpgaio.py out/backup/<id>/fpgaflash.bin` | the same balls and directions as V6.1.0's (`pins-V6.1.0.csv`, [development.md](development.md#gateware)). **If not, stop**: the mapping gateware is built for those. Then `tools/re/fabric/trace.py` on it: the same table as [gateware-tracing.md](gateware-tracing.md#the-balls)'s |
 | 4 | `python tools/gateware.py status` | flash `C84015`, gateware `stock`, primary is the backup's image |
 | 5 | `python tools/gateware.py keep` | the golden copy is made |
 | 6 | `python tools/gateware.py prove`, then off and on | the scope works as before |
 | 7 | `python tools/gateware.py test-golden`, then off and on, then `status` | `stock`: the fallback works. Then `restore` |
 | 8 | `python tools/gateware.py write out/pinmap/pinmap.bin` (made by `gateware/pinmap/run.py --bitstream`), then off and on | dark screen, `status` says `none` |
-| 9 | `python tools/gateware.py map` | the 27 bus lines with their balls |
+| 9 | `python tools/gateware.py map` | the 27 bus lines, on the balls [gateware-tracing.md](gateware-tracing.md#the-balls) gives |
 | 10 | `python tools/gateware.py restore`, then `reload` | stock's gateware again, without the power key |
 
-## Pinout: the main unknown
+## Pinout: traced, not confirmed
 
-The board has no schematic, so map each net before writing constraints:
+The board has no schematic. **What stock's V6.1.0 image does with every ball is traced:
+[gateware-tracing.md](gateware-tracing.md).** It still has to be confirmed on this unit before a pin file exists:
 
 - **MCU EXMC bus** (16 data, 8 address, NOE/NWE/NE0): MCU pins are known, so continuity from the MCU to vias near
   U3 gives the FPGA balls.
@@ -113,18 +114,18 @@ The board has no schematic, so map each net before writing constraints:
   | T7, a clock pin | 10 MHz oscillator | the only plain input on a clock pin |
   | 3 DDR outputs | clocks to the ADC and the DAC | how a clock is sent out |
   | 4 configuration balls as inputs | SPI1 flash | TD's names; stock leaves them undriven |
-  | 62 other outputs | panel, DAC data, front end, backlight, buzzer | to be told apart on the board |
+  | 62 other outputs | panel, DAC data, front end, backlight, buzzer | told apart by tracing |
 
-  Which data or address ball is which bit stays open. Drive none before it is confirmed on the board.
+  Drive none before it is confirmed on the board.
 - **A photo of the board agrees** (owner, 2026-12-17; seen from above, ball A1 at the top left): the ADC (U10) faces the
   side of the likely ADC balls, columns 1-3; X1 (marked 10.000 MHz) and the configuration flash (U5, GD25Q16E) sit at the
   bottom edge, where T7 and the flash balls are; rows of 22 ohm arrays face the side of the MCU's and other outputs' balls.
 - **Without a probe: the MCU and the FPGA find the bus pins together**, [gateware-pinmap.md](gateware-pinmap.md): built and
-  simulated, its bitstream made, not yet run on the scope. The ADC's bit order and the 62 outputs stay open.
-- **Bit order: JTAG SAMPLE while stock runs** and the MCU writes known patterns, untried. TD ships no BSDL file but writes
+  simulated, its bitstream made, not yet run on the scope. It confirms the bus; the ADC's bits and the
+  outputs rest on the trace until then.
+- **A second check: JTAG SAMPLE while stock runs** and the MCU writes known patterns, untried. TD ships no BSDL file but writes
   one (`import_device eagle_20.db -package EG4X20BG256`, then `gen_bsdl`; a vendor file, not for git). Only SAMPLE leaves
-  the pins alone: never EXTEST, INTEST, CLAMP, HIGHZ, PROG_EFUSE or SPI_PROGRAM. Tracing stock's routing and logic
-  instead looks possible but is a far larger job than the I/O table.
+  the pins alone: never EXTEST, INTEST, CLAMP, HIGHZ, PROG_EFUSE or SPI_PROGRAM.
 - Then continuity and probing from the peripheral pins to vias and balls; known stock functions toggled through registers
   (`AD` backlight, `AB` buzzer, probe comp, generator) and probed. A bitstream of ours that drives balls comes last, and
   only on balls known to be free.
@@ -133,16 +134,16 @@ The board has no schematic, so map each net before writing constraints:
 
 0. **Safety and toolchain.** Done without the scope: TD, the write path and its tool. On the scope: steps 1-7 of "When
    the hardware arrives". Open: EG4X20 in openFPGALoader as a second escape route.
-1. **Pin map** (above).
-2. **Minimal gateware.** (Written and simulated: bus, ID, `rebootn`, ready flag, frame store, palette. Open: all that
-   touches the panel.) EXMC register slave with an ID register and the `rebootn` register, ready flag, LCD frame
+1. **Pin map** (above): traced; to be confirmed on the board.
+2. **Minimal gateware.** (Written and simulated: bus, ID, `rebootn`, ready flag, frame store, palette. Open: the panel driver, whose
+   interface is now known.) EXMC register slave with an ID register and the `rebootn` register, ready flag, LCD frame
    stream, palette, backlight, panel init (`FC`), buzzer. FreeHDS boots on it and draws frames on the panel. Owon's
    register map is the reference, not a constraint.
 3. **Acquisition.** ADC capture (125/250 MS/s), trigger with hysteresis, record BRAM, window resampler and
    readout stream. The scope trace appears and `WAV:DATA?` works.
 4. **Measurements and generator.** Counters/comparators, min/max/RMS/average/period/pulse/rise/fall, reference
    waveforms, DDS table and square/ramp/pulse modes, front-end DACs.
-5. **Then extend:** deeper memory, hardware FFT, better trigger, with firmware changes.
+5. **Then extend:** deeper memory, better triggers, with firmware changes. No FFT: the panel does it (owner, 2026-12-17).
 
 ## Decisions
 

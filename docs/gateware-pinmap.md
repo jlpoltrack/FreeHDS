@@ -35,8 +35,8 @@ MCU, shows as a missing bit; the list comes through all the same, each number be
 | The 10 MHz clock's ball (X1) and frequency | yes |
 | Length of NE, NOE and NWE at the firmware's speed | yes; the gap between accesses only as a sum with the program's own pauses |
 | Other balls with traffic | yes, below about 25 MHz; faster signals fold down |
-| Order of the 16 ADC bits | **no**: the ADC gives data only when the FPGA clocks it, and this gateware drives nothing but the data bus. A later step, once the bus works |
-| Panel, DAC, front end, backlight, buzzer | no: they are the FPGA's outputs |
+| Order of the 16 ADC bits | **no**: the ADC gives data only when the FPGA clocks it, and this gateware drives nothing but the data bus. The order traced from stock's image is in [gateware-tracing.md](gateware-tracing.md) |
+| Panel, DAC, front end, backlight, buzzer | no: they are the FPGA's outputs; traced in [gateware-tracing.md](gateware-tracing.md) |
 
 ## Why nothing should get hurt
 

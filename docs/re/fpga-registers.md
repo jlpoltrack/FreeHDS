@@ -105,12 +105,12 @@ Direction is from the MCU. Values in backticks are hexadecimal, plain numbers de
 | `02` | `01` | W | 16 | Frame write gate: 1 before the 19200 words, 0 after | `0803BDB8`, `0803BDD6` | E |
 | `03` | `7B` | W | 16 | Display layers. 1 = MCU frame only, 3 = frame plus waveform layer (*likely* bit 1 = show traces). Written 3 by every acquisition setup, 1 while Normal/Single waits for its first trigger, during autoset and self-calibration, and by the bootloader | `0804132C` (`08041382`-`080413BC`), `08021584`, `0803B610`, `0802D0B0` | E value, *likely* meaning |
 | `49` | `6F` | R | 16 | FPGA ready: boot loops until it reads 1 | `08043540` | E |
-| `F8` | `C8` | W | 16 | 1, once, right after the ready wait. Unknown (*likely* a global enable) | `0803E3B6` | E value |
+| `F8` | `C8` | W | 16 | 1, once, right after the ready wait. *Likely* the panel's reset: ball J12 goes high 10,000 clocks later ([gateware-tracing.md](../gateware-tracing.md), V6.1.0) | `0803E3B6` | E value |
 | `AD` | `7A` | W | 16 | Backlight duty, 0-1000 (`0x136` at the saved brightness); rewritten every loop pass | `08031F52`, `0802DCA4` | E |
 | `AB` | `77` | W | 16 | Buzzer: 1 for the beep time, then 0 | `0802E084` and four more | S |
 | `C0`-`CD` | `8F`-`9C` | W | 16 | Palette, RGB565: pixel values 3-15 use `C0`-`CC` (0 transparent, 1 white, 2 black are fixed); `CD` colours only the FPGA's own layer (measured 2026-11-29, `bringup-notes.md` section 6) | `0802F1A8` at the end of boot; autoset rewrites it | E |
 | `A6` | `79` | W | 16 | Progress bar drawn by the FPGA: bit 0 = show, bits 7:1 = percent (0-100) | `08033074(show, percent)`; autoset wrote `0xC9` | E |
-| `FC` | `C6` | W | 16 / 32 | Serial bridge, `(address << 8) + data`: 48 writes at boot (addresses `10`-`1C`, `40`-`4A`, `20`-`39`, `01`-`05`, `60`, `65`), also the `:VIDEO` handler. *Likely* the LCD panel driver's setup registers | `080412F8` from `080410A0`; `0803FD24`; `080434B0` | E values, *likely* target |
+| `FC` | `C6` | W | 16 / 32 | Serial bridge, `(address << 8) + data`: 48 writes at boot (addresses `10`-`1C`, `40`-`4A`, `20`-`39`, `01`-`05`, `60`, `65`), also the `:VIDEO` handler. The panel driver's setup registers: it goes out serially on balls K12, J14, J13 ([gateware-tracing.md](../gateware-tracing.md), V6.1.0) | `080412F8` from `080410A0`; `0803FD24`; `080434B0` | E values, *likely* target |
 | `A5` | `70` | W | 16 | Screen read-back on (1) / off (0); 100 ms wait after switching on. The routine turns 40 blocks into 24-bit pixels and writes 5760 bytes per block to a file: *likely* the BMP screenshot | `080401F0` | S |
 | `A1`/`A2` | `72` | W | 32 | Read-back pixel address: 0, then +1920 (6 rows of 320) per block, 40 blocks | `08040232` | S |
 | `A0` | `71` | W | 16 | 1 = load the block at that address | `0804023E` | S |
@@ -614,8 +614,7 @@ reads the UI shows "Vpp=0.000mV", so the measurement paths ran only as far as th
 | `22`/`23`, `24` units | Shift them by hand on a stopped edge and watch the trace move |
 | ~~`14` = 2: interleaved single channel?~~ **Yes** (125 MHz line, -44 dB, in the 250 MS/s deep record, 2026-11-30). Sensitivity of `B3`, `5A` and `D0`, which half is odd or even in the record | the owner's bench script `ilvcheck.py` with `:DEBug:ILV` steps |
 | `59`/`5A`: gain or balance? `AE`/`7F`: relay drive? | Scope the front end, or step `59` while reading a DC level |
-| `D0`/`D1`, `F8`, `76`, `8C`-`8E`, `E8`/`F1`/`F2`/`F3` | SWD log during the matching menu action (trigger 50%, autoset, generator modulation if any) |
-| `FC` target (LCD driver?) | Skip the list in our firmware and look at the picture; or trace the FPGA balls with the DS300 map |
+| `D0`/`D1`, `76`, `86` and `CE` (V6.1.0 takes writes there), `3D` and `40` (it answers reads), `8C`-`8E`, `E8`/`F1`/`F2`/`F3` | SWD log during the matching menu action (trigger 50%, autoset, generator modulation if any) |
 | Generator square: why a fixed `80`-`82`. (`85`/`88` = 125 MHz / 2f - 10 read 1000.0 Hz and 99999.7 Hz on the 4000X; the half period is whole 8 ns steps, so 5 MHz gave 4.808 MHz: ours uses the pulse table from 10 kHz, 2026-12-02) | `0801FB20` has the arithmetic |
 | Measurement register scaling (`E0`-`F7`, `68`-`6B`) | Read them over SWD through stock's own variables with a known signal, or from our firmware |
 | Real values of everything marked calibration | SWD log of one stock boot plus a V/div and timebase sweep gives the unit's actual numbers: must equal `emu-boot.log`, since the emulator used this unit's `dataflash.bin` |

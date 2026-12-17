@@ -15,7 +15,7 @@ the pin map.
 | `sys_regs.v` | ID, version, build, status, scratch, the reload request, the hardware lock |
 | `frame_port.v`, `frame_store.v`, `palette.v` | The MCU's frame into 38 ERAM9K blocks and back out for screenshots, and its colours |
 | `frame_reader.v` | The frame as a stream of RGB565 pixels with valid and ready: the interface a panel driver takes |
-| `panel_placeholder.v` | Keeps that stream moving. **Not a panel driver**: the panel's interface is unknown |
+| `panel_placeholder.v` | Keeps that stream moving. **Not a panel driver** yet; the interface is known since 2026-12-17: [gateware-tracing.md](gateware-tracing.md#the-balls) |
 | `adc_port.v`, `vendor/clock_out.v` | The ADC's data pads, its two clocks (off until the MCU unlocks and turns them on), and a test pattern |
 | `trigger.v` | Edge trigger with hysteresis on every sample, two a clock, and the crossing's place between two samples |
 | `acquire.v` | One capture: decimation, peak detect, pre-trigger ring, auto and forced triggers |
@@ -115,7 +115,7 @@ memory always handle two samples per clock, and only the meaning changes. One da
 
 - **All 16 ERAM32K blocks as one 32K x 16 memory**: lane A in the low byte, lane B in the high byte. That is
   exactly 64K samples on one channel or 32K per channel, with no other user of those blocks.
-- **The ERAM9K blocks for everything else**: the UI frame if the panel needs one (38), generator tables, FIFOs.
+- **The ERAM9K blocks for everything else**: the UI frame (38; the panel has no memory of its own), generator tables, FIFOs.
 - Ring buffer with the pre-trigger count; the trigger's address and its sub-sample fraction are kept for the readout.
 - Decimation writes less often; peak detect writes min/max pairs in the two lanes (half the time span).
 - Segments split the address space into N equal parts, each with a trigger timestamp from a free-running counter.
@@ -166,7 +166,7 @@ it is; the contents are new, except that the display's first registers stay at s
 
 ## Display
 
-- If the panel has no memory of its own: the MCU's 4-bpp frame lives in 38 ERAM9K blocks, written through the frame
+- The panel has no memory of its own (traced 2026-12-17), so the MCU's 4-bpp frame lives in 38 ERAM9K blocks, written through the frame
   port and read out at the panel's timing, with the palette applied on the way.
 - Traces: per display column, min and max from the record into a small column buffer, drawn as vertical spans during
   scan-out under the UI frame (pixel value 0 stays transparent, as now). Persistence later, if its RAM is worth it.
@@ -196,8 +196,7 @@ by comparing the phase, not from a table; modulation, sweep and burst as inputs 
 
 | Question | Matters for |
 |---|---|
-| Panel interface and whether it holds its own frame | Display design, 38 blocks of RAM |
 | A spare MCU-FPGA line for an interrupt, or PROGRAMN | Polling, image switching |
 | How short the EXMC timings may go on the board (simulation: [gateware-registers.md](gateware-registers.md#bus-timing)) | Readout speed |
 | MXT2088 S1, S2, DFS wiring | Data format and interleave modes |
-| Front-end DAC chips and their interfaces | The front-end block |
+| Order of the panel's setup words (`FC`, `FD`) and its reset | The panel driver |
