@@ -1,8 +1,46 @@
-# Gateware design: first thoughts
+# Gateware design
 
-Status: thoughts, 2026-12-16; nothing decided or built. How our own EG4X20 design could be structured, for the core
-in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one channel, 32K on two). The plan and
-safety steps are in [gateware.md](gateware.md). Everything here waits on the pin map.
+Status, 2026-12-17: the skeleton, the bus, the system registers and the MCU's side of the display are built and
+simulated, and TD places and routes them at 125 MHz ("Built so far" below); nothing has been loaded into a scope. The
+rest is first thoughts (2026-12-16) on an EG4X20 design for the core in [gateware-capabilities.md](gateware-capabilities.md)
+(64K samples on one channel, 32K on two). The plan and safety steps are in [gateware.md](gateware.md). Hardware waits on
+the pin map.
+
+## Built so far
+
+| File in `gateware/rtl/` | Does |
+|---|---|
+| `fh_top.v` | Pads, clock, reset (16 clocks after the PLL locks) and the vendor wrappers around `fh_core.v` |
+| `bus_slave.v` | The MCU's asynchronous bus into the 125 MHz domain |
+| `sys_regs.v` | ID, version, build, status, scratch, the reload request |
+| `frame_port.v`, `frame_store.v`, `palette.v` | The MCU's frame into 38 ERAM9K blocks, and its colours |
+| `frame_reader.v` | The frame as a stream of RGB565 pixels with valid and ready: the interface a panel driver takes |
+| `panel_placeholder.v` | Keeps that stream moving. **Not a panel driver**: the panel's interface is unknown |
+| `vendor/pll_125.v`, `vendor/fpga_reboot.v` | The PLL, and the multi-boot cell (`rebootn` high from configuration on) |
+
+Registers and the bus timing it needs: [gateware-registers.md](gateware-registers.md). Tests and builds:
+[development.md](development.md#gateware).
+
+| 2026-12-17 | LUTs (of 19,600) | Registers | Block RAM | Clock |
+|---|---|---|---|---|
+| TD 2026.2 SP1, routed | 416 (2.1 %) | 551 (2.8 %) | 38 of 64 ERAM9K | 138 MHz; 0.78 ns to spare at 125 MHz |
+| Yosys | 702 (3.6 %) | 701 (3.6 %) | 10 ERAM32K | no timing |
+
+Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
+timing will move with the real pin map.
+
+What differs from the first thoughts, and why:
+
+- **The display keeps stock's indexes** (`01`, `02`, `49`, `C0`-`CC`) instead of `C0`-`DF`: Owon's bootloader and our
+  resident loader use them whatever gateware runs.
+- **One clock so far.** The frame is read at 125 MHz with a pace set by the panel driver. The frame store already has
+  two clocks, for a panel that needs its own.
+- **The PLL's feedback stays inside it.** Through a clock output, TD warned of an unpredictable delay, and the clock's
+  phase against the oscillator doesn't matter here.
+- **No placeholder pin file.** Without `constraints/pins.adc`, TD places and times the design but writes no bitstream,
+  which is safer than one marked not to be loaded.
+- **One frame buffer**, so a frame can tear while the MCU writes it. A second would need 38 more ERAM9K blocks; 26 are
+  left.
 
 ## Repository layout
 
@@ -10,16 +48,16 @@ safety steps are in [gateware.md](gateware.md). Everything here waits on the pin
 gateware/
   rtl/            our Verilog, one module per file
   rtl/vendor/     thin wrappers for Anlogic primitives (PLL, I/O delay, DDR), each with a simulation model
-  sim/            testbenches and models (MCU bus, ADC, DAC, LCD), run with Icarus and Verilator
-  constraints/    pins (.adc) and timing (.sdc)
+  sim/            run.py (lint and every testbench), tb/ (testbenches, the MCU bus), models/ (the vendor cells)
+  constraints/    timing.sdc; pins.adc comes with the pin map
   build.tcl       TD batch flow (as in gateware.md)
-tools/gw_build.py copies gateware/ to a build host, runs TD, fetches .bin, .bit and reports
+tools/gw_build.py runs Yosys, and TD here or on a build host; reports to build/gateware/
 ```
 
 - The build host and TD path come from the environment (`FREEHDS_TD_HOST`, `FREEHDS_TD_DIR`), never from the repo.
 - Plain Verilog that TD, Yosys and Icarus all accept; block RAM by inference, checked in TD's area report. Keeping
   vendor primitives behind wrappers leaves a path to an open flow if one appears for EAGLE.
-- The bitstream's user code carries the git hash; a rebuild must give the same `.bin` apart from it. Our `.bin`
+- The BUILD registers carry the git hash; a rebuild must give the same `.bin` apart from it. Our `.bin`
   is a release artifact like `app.bin`, built from the tag; Owon's never enters git.
 
 ## Clocks
@@ -27,9 +65,8 @@ tools/gw_build.py copies gateware/ to a build host, runs TD, fetches .bin, .bit 
 - The 10 MHz oscillator feeds a PLL: 125 MHz for the ADC, the DAC and almost all logic. Two ADC clock outputs,
   one per converter half, with the PLL's dynamic phase shift for the interleave timing (stock's `D0` does this).
 - The LCD pixel clock from the same PLL; the UI frame store crosses to it through dual-port RAM.
-- The MCU bus is asynchronous. Sample its strobes in the 125 MHz domain (two-flop synchronisers), and have the
-  firmware set EXMC timings long enough for that: each phase at least 3 clocks (24 ns) plus margin. Stock's
-  timings, set by the bootloader, are a starting point.
+- The MCU bus is asynchronous; its strobes are sampled in the 125 MHz domain (built). Stock's timings, which the
+  firmware sets too, leave room: [gateware-registers.md](gateware-registers.md#bus-timing).
 - Few clock domains: sample/logic, pixel, and the JTAG/configuration logic that is the chip's own.
 
 ## Two lanes everywhere
@@ -68,18 +105,18 @@ memory always handle two samples per clock, and only the meaning changes. One da
 ## MCU interface
 
 Keep stock's mapping (`0x60000000 + (index << 17)`, 256 registers of 16 bits) so the firmware's bus setup stays as
-it is; the contents are new:
+it is; the contents are new, except that the display's first registers stay at stock's indexes ("Built so far"):
 
 | Indexes | Block |
 |---|---|
 | `00`-`0F` | System: ID (`FH` `DS`), version, build hash, status, scratch, reboot (`rebootn` with an address) |
 | `10`-`2F` | Acquisition: rate, mode, depth, pre-trigger, segments, start/stop, status |
-| `30`-`4F` | Trigger: sources, thresholds, sequencer times, sweep, force; trigger address and fraction |
+| `30`-`4F` (but `49`) | Trigger: sources, thresholds, sequencer times, sweep, force; trigger address and fraction |
 | `50`-`6F` | Front end: DACs, relays, coupling, gain, interleave corrections |
 | `70`-`7F` | Readout: start address, count, and a data port that gives two samples per read and moves on by itself |
 | `80`-`9F` | Measurements and counter |
-| `A0`-`BF` | Generator |
-| `C0`-`DF` | Display: frame port, palette, layers, backlight, buzzer, screen read-back |
+| `A0`-`BF` | Generator (but `AB`, `AD`) |
+| `C0`-`DF` | Display: palette, screen read-back; at stock's indexes `01`, `02` (frame port), `03` (layers), `49` (ready), `AB` (buzzer), `AD` (backlight), `FC` (panel setup) |
 | `E0`-`FF` | Debug and spare |
 
 - **Settings are staged and applied together** by one write (stock's `10` works that way), so a capture never sees
@@ -124,6 +161,6 @@ by comparing the phase, not from a table; modulation, sweep and burst as inputs 
 |---|---|
 | Panel interface and whether it holds its own frame | Display design, 38 blocks of RAM |
 | A spare MCU-FPGA line for an interrupt, or PROGRAMN | Polling, image switching |
-| How stock sets the EXMC timings, and how short they may go | Readout speed, bus sampling |
+| How short the EXMC timings may go on the board (simulation: [gateware-registers.md](gateware-registers.md#bus-timing)) | Readout speed |
 | MXT2088 S1, S2, DFS wiring | Data format and interleave modes |
 | Front-end DAC chips and their interfaces | The front-end block |

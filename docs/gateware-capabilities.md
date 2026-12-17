@@ -117,8 +117,8 @@ amplitudes above 10 MHz are worth measuring.
 
 ## Logic budget: does it all fit?
 
-Estimates from typical sizes of such blocks in 4-input LUTs, not synthesis results; the first real numbers come from
-building the core. 19,600 LUTs, 29 multipliers; keep below about 75 % used so place and route still meets 125 MHz.
+Estimates from typical sizes of such blocks in 4-input LUTs, not synthesis results. First real number (TD, 2026-12-17):
+the bus, system registers, frame store and palette take 416 LUTs together, without panel timing or traces. 19,600 LUTs, 29 multipliers; keep below about 75 % used so place and route still meets 125 MHz.
 
 | Block | LUTs | Multipliers |
 |---|---|---|

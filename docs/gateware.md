@@ -1,11 +1,12 @@
 # Custom gateware for the EG4X20
 
-Status: plan, 2026-12-16. FreeHDS runs on Owon's bitstream (see [internals.md](internals.md)); this is how to replace
+Status: plan, 2026-12-16; its first blocks are written and simulated (2026-12-17, branch `gateware`,
+[gateware-design.md](gateware-design.md#built-so-far)). FreeHDS runs on Owon's bitstream (see [internals.md](internals.md)); this is how to replace
 it with our own gateware. Nothing here has been tried on the scope yet. Owner decisions (2026-12-16): the gateware need
 not be register-compatible with Owon's, and the FPGA's SPI1 flash may be written for testing once restoring stock is
 proven (AGENTS.md). What an own design could offer (depth, triggers, modes, generator) and what it can't:
-[gateware-capabilities.md](gateware-capabilities.md). First thoughts on its structure:
-[gateware-design.md](gateware-design.md).
+[gateware-capabilities.md](gateware-capabilities.md). Its structure: [gateware-design.md](gateware-design.md); its
+registers: [gateware-registers.md](gateware-registers.md).
 
 ## What is already known
 
@@ -88,7 +89,8 @@ The board has no schematic, so map each net before writing constraints:
    custom; get TD running (done: see Toolchain); add EG4X20 to openFPGALoader as the escape route; prove dual boot
    with a trivial primary over stock as golden, and loading it, on a known pin.
 1. **Pin map** (above).
-2. **Minimal gateware.** EXMC register slave with an ID register and the `rebootn` register, ready flag, LCD frame
+2. **Minimal gateware.** (Written and simulated: bus, ID, `rebootn`, ready flag, frame store, palette. Open: all that
+   touches the panel.) EXMC register slave with an ID register and the `rebootn` register, ready flag, LCD frame
    stream, palette, backlight, panel init (`FC`), buzzer. FreeHDS boots on it and draws frames on the panel. Owon's
    register map is the reference, not a constraint.
 3. **Acquisition.** ADC capture (125/250 MS/s), trigger with hysteresis, record BRAM, window resampler and

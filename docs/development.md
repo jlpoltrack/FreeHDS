@@ -67,6 +67,22 @@ CI is minimal on purpose (owner, 2026-11-30): it builds every host test with GCC
 `tools/release_check.sh [work_dir]` (default `build/release-check`, kept, so reruns are incremental; about 1 min from scratch) does the ARM build (warning-free), every host test with clang and GCC-16 side by side,
 `scope_boot_check.py`, the BLE bridge's build and the browser flasher's checks and build (`flasher/`, npm).
 
+### Gateware
+
+The FPGA design in `gateware/` ([gateware-design.md](gateware-design.md)) has its own tests and build, outside CMake, CI and
+`tools/release_check.sh`. They need OSS CAD Suite (2026-12-17 used; on PATH, in `$OSS_CAD_SUITE`, or in
+`SDKs/oss-cad-suite` beside the `Repos` folder):
+
+    python3 gateware/sim/run.py            # Verilator lint and every testbench (Icarus); any failure or warning exits 1
+    python3 gateware/sim/run.py --no-lint bus
+    python3 tools/gw_build.py              # Yosys, and TD if FREEHDS_TD_HOST and FREEHDS_TD_DIR are set
+
+The testbenches: `bus` (the bus slave against an EXMC model with drifting phase and late lines, the data lines' direction,
+the shortest timings), `frame` (a drawn picture through frame port, store and palette, compared pixel by pixel;
+`build/gateware-sim/frame.png`), `top` (the whole design with models of the vendor cells: ID, scratch, ready, a frame,
+the reload). `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No bitstream is written before the pin map exists
+(`gateware/constraints/README.md`).
+
 ## Tools
 
 | Tool | Does |
@@ -96,6 +112,7 @@ CI is minimal on purpose (owner, 2026-11-30): it builds every host test with GCC
 | `tools/font_stems.py` | Vertical stem widths per size of a font drawn at 1 bit, the font's hints or `--autohint`; names the glyphs whose stems differ: `uv run --no-project --with pillow --with freetype-py tools/font_stems.py [Regular\|FONT.ttf] --sizes 11-17` |
 | `tools/font_weights.py` | Plex weights side by side as the scope draws them (1 bit, hinted) and antialiased, 1x and 3x: `uv run --no-project --with pillow tools/font_weights.py out.png` |
 | `tools/font_mockup.py` | OpenOSC's Plex Sans (its generated font files) drawn at 1 bit, one mid shade and full antialiasing over a `ui_preview` screen, with the colour changes per row ([ui-look.md](ui-look.md)): `uv run --no-project --with pillow tools/font_mockup.py <OpenOSC>/src/ui/fonts build-host/ui-preview out.png` |
+| `tools/gw_build.py`, `gateware/sim/run.py` | The gateware's build (Yosys, TD: size and timing) and its simulations ("Gateware" above) |
 | `tools/re/` | Stock-firmware analysis, the emulator and the SWD tools (see the layout table) |
 | `tools/host/` | The host library and everyday tools over USB or BLE, in `.venv`: `hds25s.py` (class `HDS25S`, the session lock, USB link), `hds25s_ble.py` (the bridge's link), `hds.py` (status, capture, meter, generator, raw SCPI), `oscm.py` (debug commands, screenshots, keys), `blelog.py` (the log over BLE), `screenpng.py` |
 
@@ -178,6 +195,7 @@ decoded value.
 | `tools/` | `oslayout.py` (reads `layout.h` for the tools), `mkinstall.py` (`build/install.bin`: stage 0, both loader slots with headers, main image, commit record), `mkslots.py` (the loader blobs the main image carries), `check_layout.py` (linker scripts, `tools/re/mcuflash.py`, `oscupdate.py` and the browser flasher's copies under `flasher/src/` against `layout.h`, the link rate on both sides), `oscupdate.py` (the main image over USB or BLE through the loader), `c3update.py` (the bridge's image over BLE, `--version`, `--stats`), `idf.sh` (ESP-IDF builds: `tools/idf.sh bridge build`), `build_hashes.sh`, `scope_boot_check.py` (host run of `scope_init()` against stock's boot log), `regtrace.py` (emulates an image and lists or compares its peripheral and FPGA writes), `respcheck.py` (loop rate and reply times on the scope), `singlesave_check.py` (Trigger > Save on Single on the scope, USB or `--ble`), `theme_mockup.py` (the preview screens in other colour schemes, one sheet: `uv run --no-project --with pillow`), `font_mockup.py` (OpenOSC's Plex Sans as our layer could draw it, `ui-look.md`), `swd_wiring_image.py` (the SWD
 wiring drawn on the header photo: `docs/hardware/photos/swd-wiring.jpg` and the flasher's copy; `uv run --no-project --with pillow`), `gen_cal_cases.py` (writes `tests/cal_cases.h` from `tools/re/calformulas.py`), `gen_hpos_cases.py` (writes `tests/hpos_cases.h` from `tools/re/fpgaemu.py`, ten minutes), `gen_vdiv_cases.py` (writes `tests/vdiv_cases.h`, eight minutes), `ui_fonts.py` (writes `src/ui/fonts.c` and `fonts_text.c`), `openosc_panel_check.py` (Fyfar's OpenOSC Panel, the owner's fork, headless against the scope on USB: [panel.md](panel.md)), `viewcheck.py` (`WAV:VIEW?` against the trigger and the record, on the loopback), `stopcheck.py` (a Stop keeps the record a host holds, on the loopback), `gencheck.py` (the generator on the loopback: Amplitude against Pk-pk, every library shape's levels and form against `genwave.c`; `--load 50` with a feed-through) |
 | `flasher/` | The browser flasher (TypeScript, React, Vite): the USB update through the loader (`src/fw/`) and the first install, backup and restore with a CMSIS-DAP probe (`src/swd/`, `mcuflash.py`'s port); `npm run check`, `hw:fwupdate`, `hw:swd`: [web-flasher.md](web-flasher.md) |
+| `gateware/` | Our FPGA design, not used by the firmware yet: `rtl/` (Verilog, one module per file; `fh_regs.vh` has the register indexes), `rtl/vendor/` (wrappers of Anlogic's cells), `sim/` (`run.py`, testbenches, models), `constraints/`, `build.tcl` (TD). [gateware-design.md](gateware-design.md) |
 | `bridge/` | The BLE bridge's ESP32-C3 firmware (ESP-IDF 6.1.1, MIT): `main/main.c` (NUS service, UART task, flow control, power checks, the clock sync task), `ota.c` (its BLE update service), `diag.c` (`STATS`), `flow.h`, `fifo.h`, `link_baud.h`, `idn.h`, `clocksync.h`, `clockrate.h` and `rssitag.h` (the BLE level appended to `SYST:WIRE:RSSI?`; shared with the host tests), `partitions.csv` (two app slots; changed only over USB), `test/` (host tests). Build `tools/idf.sh bridge build`; `docs/bridge-ota.md` |
 | `tools/re/` | Reverse engineering and SWD: stock-firmware analysis `fwdis.py`, `fwfuncs.py`, `fwscan.py`, `fwscpi.py`, `fpgaxref.py`; the stock-app emulator `fpgaemu.py` (with `fpgamodel.py`, `fpgasweep.py`, `fpgacaldep.py`); `calformulas.py` (stock's calibration formulas); over SWD (OpenOCD, debugprobe): `meterlink.py` (`Ocd`, the meter-chip log and key presses), `fpglog.py` (stock's FPGA writes), `fpgashot.py` (screen read-back), `lcdtest.py`, `gentest.py` (generator), `swdlog.py` (our log ring), `spiflash.py` (+ `spi_xfer.S`: SPI flash backups), `mcuflash.py` (the MCU flash writer over SWD; the flasher's `flasher/src/swd/` is its port to the browser); `fpgalog.py` and `meterlink.py` import `tools/host/hds25s.py` only for stock's SCPI |
 | `docs/` | `user-guide.md`, `scpi.md`, `loader-and-updates.md`, `internals.md`, `development.md` (this file), `learnings.md` (lessons with scope and reason, read with `AGENTS.md`); `install-recovery.md` (loader design, section 6 as built), `openosc-compare.md` (OpenOSC UI and commands, the backlog), `todo.md`, `reviews/`; `re/` records of the stock firmware (`firmware-analysis.md`, `fpga-registers.md`, `bringup-notes.md`, `horizontal-position.md`); historical plans and research (layout, open firmware, own FPGA design, meter chip candidates, HDS2102S notes, wishlist, muted rows, OpenOSC issues): tag `v0.9`; `hardware/` teardown, debug access, photos, backups' hashes |
