@@ -141,7 +141,7 @@ Direction is from the MCU. Values in backticks are hexadecimal, plain numbers de
 | `2D` | `13` | W | 16 | 1 = stop, 0 = run | `0803F6D0`; `:RUNNing`, Run/Stop key | E |
 | `60`, `61` | `3C`, `3D` | W | 16 | First and last display column: 0 and `0x12B` (299) | `08041526`, `08041536` | E value, *likely* meaning |
 | `D0` | `9D` | W | 16 | Calibration byte (record +0x1EA, `0x12` on this unit), written only when a model check fails (it does here), then `D1`. The factory menu's "clock phase" item (`08011C10`, key handler `0802FC7E`) changes it as a signed byte clamped to +-64 and writes it with `D1` after 2 ms: the phase between the two ADC clocks for interleaving, set per unit | `08027C18`, `080277F8` | E value, *likely* meaning |
-| `D1` | `9E` | W | 16 | 1 = strobe for `D0` (2 ms after it) | `08027C2A` and six more | E |
+| `D1` | `9E` | W | 16 | 1 = strobe for `D0` (2 ms after it): resets the ADC clocks' PLL, then steps its phase `D0` times, *likely* 125 ps each ([gateware-tracing.md](../gateware-tracing.md), V6.1.0) | `08027C2A` and six more | E |
 
 Timebase table, 8K depth, CH1 only, from `fpgasweep.py --group timebase` (E); decimal except the `1C` column:
 
@@ -304,7 +304,7 @@ reads back `FFFF`. Something else enables them (unknown); our reference waveform
 | `80`-`82` | `7E` | W | 48 | DDS phase step = f × 2^48 / 125 MHz (1 kHz: `0000 8637 BD05`; 1 MHz: `020C 49BA 5E35`). Square mode writes a fixed `0E38 E38E 38E3` instead (step through the edge table) | `0800F018`, `0801FC1E` | E |
 | `85`-`87`, `88`-`8A` | `8D`, `8E` | W | 48 | Square: half period in 8 ns steps minus 1, written to both (1 kHz: `F41A`; 100 kHz: `0267`) | `0801FB92`, `0801FBA0` | E |
 | `8C`, `8D`, `8E` | `88`-`8A` | W | 16 | Written 0, then a computed value that was 0 in every test (sine, ramp). Meaning open | `08021D78` | E value |
-| `5B` | `84` | W | 16 | Amplitude DAC: `29BE` at 1 V, `5390` at 2 V (calibration, record +0x470 …) | `0801F878` | E, calibration |
+| `5B` | `84` | W | 16 | Amplitude, a factor on the samples in the FPGA, not a DAC ([gateware-tracing.md](../gateware-tracing.md), V6.1.0): `29BE` at 1 V, `5390` at 2 V (calibration, record +0x470 …) | `0801F878` | E, calibration |
 | `54` | `82` | W | 16 | Amplitude range value from the record: `2134` up to 500 mVpp open-circuit, `0A8C` above (record +0x46C/+0x46E; "Calibration formulas"). *Likely* an attenuator or gain setting | `0801E62C` | E, calibration |
 | `56` | `83` | W | 16 | Offset DAC: `1B0B` at 0 V, `17B7` at +0.5 V, `1E4E` at −0.5 V (record +0x4A0) | `0801F952` | E, calibration |
 | `AA` | `75` | W | 16 | Shadowed bits (`20001990`): bit 0 = meter mode (set by `:MODe DMM`, cleared every scope-loop pass), bit 1 = a meter function line | `080194A8`, `08014DBC` | E |

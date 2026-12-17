@@ -17,7 +17,7 @@ traced ([gateware-tracing.md](gateware-tracing.md)), so nearly everything can be
 |---|---|---|
 | The unit's V8 image uses the balls as V6.1.0's does (owner, 2026-12-17: assume so) | Seven different 242/272 images up to V6.1.0 agree. The V8 image is a different file: it ends at `0xB5425`, V6.1.0's at `0xB47EB`, and no image here has the hash of the unit's flash, which equals the HDS272S V8.8.2 package's | `fpgaio.py` and `trace.py` on the unit's own backup, before anything of ours is loaded (stage 1) |
 | The bus order | traced; 106 of 108 registers fit | the mapping gateware (stage 1) |
-| The ADC's bits, format and clocks | traced; its clock edge is open | a slow ramp and a known signal (stages 4 and 5) |
+| The ADC's bits, format and clocks | traced; the edge its data is clear of is open | a slow ramp and a known signal (stages 4 and 5) |
 
 ## In the first full image, and not
 
@@ -65,8 +65,9 @@ a commit. 0 comes first. A and B come next; C before D; E at any time after 0; F
 **This unit's calibration record is the only copy and stays as it is.** It holds values for stock's transfer (`50`, `51`, `54`,
 `56` as PWM counts, `59`, `5A`, `5B`, `B2`, `B3`), so ours must turn the same value into the same output.
 
-**Done so far:** of 0, the draft pins: today's design meets 125 MHz with the traced balls, by 0.59 ns (2026-12-17). Of B, the front end's lines and the samples' scaling (2026-12-17: simulated, timed without real pins; the safe levels are 0
-until package 0 gives stock's). The firmware's side comes with F.
+**Done so far** (2026-12-17): package 0: stock's numbers are in [gateware-tracing.md](gateware-tracing.md#stocks-numbers), with what stage 1
+has to measure, and today's design meets 125 MHz with the traced balls, by 0.59 ns. Of B, the front end's lines and the samples'
+scaling, simulated; their safe levels, 0, are stock's. The firmware's side comes with F.
 
 Branch `gateware-draft` has an untested first version of most of A to E with other indexes: read it for ideas, then write each
 block new against its testbench.

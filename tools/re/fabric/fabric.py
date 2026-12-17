@@ -32,6 +32,7 @@ OPP = dict(n="s", s="n", e="w", w="e")
 # Wires without switch bits of their own in the tile, or not resolved here.
 UNSWITCHED = re.compile(r"emb|dsp|pad|slice|gclk|.*pbx|hsp|vtk|vpm|hpm|gck|[io]o?gclk|[io]p?s?clksw")
 OPEN = ("none", "open", "many", "block?")  # sources that say "not known", not a wrong one
+SR_LOW = ("TOP.XI320.MCUNUSED_W11B2", "TOP.XI321.MCUNUSED", "TOP.XI330.MCUNUSED_W11B2", "TOP.XI322.MCUNUSED")
 PASS = {0xAAAA: "a", 0xCCCC: "b", 0xF0F0: "c", 0xFF00: "d"}  # lookup tables that hand one input on
 
 
@@ -72,7 +73,7 @@ def parse(d):
                 t = re.fullmatch(r"x(\d+)y(\d+)", cur[0])
                 xy = (int(t[1]), int(t[2])) if t else cur[0]
                 tiles[xy] = [cur[1], int(cur[2]), int(cur[3]), set()]
-            elif cur and line.endswith(")\n"):
+            elif cur and line.endswith(")\n") and not cur[0].startswith("pll_"):  # not in the frames: pll.py
                 n, p = line.rsplit(" ", 1)
                 frame, bit = map(int, p[1:-2].split(","))
                 tiles[xy][3].add(n)
@@ -164,7 +165,7 @@ def absolute(x, y, q):
 
 def learn_switches(train):
     """For every wire: the switch cell that sets it and the bits each source needs; also the tiles and bit places."""
-    count, common, grid = collections.Counter(), {}, {}
+    count, common, grid = collections.Counter(), collections.defaultdict(collections.Counter), {}
     places, total = collections.defaultdict(set), collections.defaultdict(collections.Counter)
     tiles_of, driven = collections.Counter(), collections.Counter()
     with_wire = collections.defaultdict(collections.Counter)
@@ -181,12 +182,13 @@ def learn_switches(train):
             for d, q in links.get(xy, {}).items():
                 k = (t, d, q)
                 count[k] += 1
-                common[k] = common[k] & s if k in common else s
+                common[k].update(s)
                 driven[t, d] += 1
                 with_wire[t, d].update(s)
     by = collections.defaultdict(dict)
     for (t, d, q), c in count.items():
-        by[t, d][q] = (common[t, d, q], c)
+        # One odd tile in 200 doesn't take a bit out of a pattern (a4 tied to 0: 1 of 2603, 2026-12-17)
+        by[t, d][q] = (frozenset(x for x, m in common[t, d, q].items() if m >= c - c // 200), c)
     switches = {}
     for (t, d), sources in by.items():
         if len(sources) == 1 or UNSWITCHED.match(d):
@@ -266,9 +268,9 @@ def learn_wiring(data):
                 a = absolute(x, y, s)
                 if a is None:
                     continue
-                if re.match(r"(pad|emb|dsp)\[", q) and "clk" not in q:
+                if re.match(r"(pad|emb|dsp|pll)[[.]", q) and "clk" not in q:
                     into["%d %d %s" % (x, y, q)] = a
-                if re.match(r"(pad|emb|dsp)\[", a[2]) and re.fullmatch(r"[fq]\d", q):
+                if re.match(r"(pad|emb|dsp|pll)[[.]", a[2]) and re.fullmatch(r"[fq]\d", q):
                     out.setdefault("%d %d %s" % (x, y, q), set()).add(a)
     return dict(into=into, out={k: sorted(v) for k, v in out.items()}, seen=sorted(seen))
 
@@ -439,6 +441,14 @@ class Net:
             c = "mi%d" % (2 * k) if k < 2 else "e%d" % j
             ins[c] = self.src(x, y, c)
         return "lut", ins
+
+    def setup(self, g):
+        """How a register works: its value when reset, and whether reset is synchronous, reset and enable active low,
+        and the clock's falling edge used."""
+        _, x, y, k, _, i = g
+        return dict(value=int(not self.on(x, y, "MC1_SR%d_S%d" % (i, k))), sync=self.on(x, y, "MC1_SYNCMODE_S%d" % k),
+                    sr_low=self.on(x, y, SR_LOW[k]), ce_low=self.on(x, y, "TOP.XI%d.MCS%d" % (321 + k // 2, k % 2)),
+                    falling=self.on(x, y, "MC1_CLK_%d" % k))
 
     def cone(self, g, limit=4000):
         """Registers, balls and blocks an output depends on through logic alone, and the number of cells between."""

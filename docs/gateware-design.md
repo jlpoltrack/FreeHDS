@@ -46,8 +46,8 @@ What differs from the first thoughts, and why:
 - **Settings the capture can't do are refused**, with a status bit, rather than giving a record that looks right.
 - **The sixteen memory blocks are written out one by one**, each with its own output register: left to TD as one memory, the
   choice among them sat in the read's own clock and missed 125 MHz by 0.8 ns.
-- **Open until the board answers:** which clock edge the ADC's data is clear of. Stock takes it in DDR input cells; ours takes
-  it on the rising edge.
+- **Open until the board answers:** which clock edge the ADC's data is clear of. Stock clocks the ADC in mid-period and steps
+  the phase per unit (`D0`); ours takes the data on the rising edge.
 - **An older draft** of the other triggers, segments, trace drawing, generator, counters and a panel driver is on branch
   `gateware-draft`: neither checked nor simulated, with other register indexes. A source of ideas, not to be merged.
 - **No placeholder pin file.** Without `constraints/pins.adc`, TD places and times the design but writes no bitstream,

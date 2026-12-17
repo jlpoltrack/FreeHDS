@@ -4,9 +4,10 @@
     FREEHDS_TD_DIR=<TD install> python3 tools/re/fabric/designs.py WORK KIND FIRST_SEED COUNT [--jobs 3]
 
 KIND: logic (registers, adders, memories, multipliers on 4 clocks), clocks (the same on 8 to 12 clocks, with resets and
-enables from pads), edges (nearly every ball used), strobes (clocks made by logic). Each design takes 10 to 25 s and
-leaves in WORK/KIND/s<seed> the routed netlist TD writes as text (phy.pnl), the name of every bit it set (bits.log)
-and the image (x.bin). Finished ones are kept. Touches no hardware. docs/gateware-tracing.md
+enables from pads), edges (nearly every ball used), strobes (clocks made by logic), resets (active-low resets and
+enables, counters, adders), plls (random PLL settings; seeds from 1000: every output on, from 2000: phase pins driven).
+Each design takes 3 to 25 s and leaves in WORK/KIND/s<seed> the routed netlist TD writes as text (phy.pnl), the name of
+every bit it set (bits.log) and the image (x.bin). Finished ones are kept. Touches no hardware. docs/gateware-tracing.md
 """
 import argparse
 import json
@@ -193,7 +194,85 @@ def strobes(seed):
     return module(ports, body), constraints(bus("ad", ad) + bus("di", di) + bus("do_", outs))
 
 
-KINDS = dict(logic=logic, clocks=clocks, edges=edges, strobes=strobes)
+def resets(seed):
+    """Registers with every mix of active high and low, synchronous and not, reset and enable; counters and adders."""
+    r = random.Random(seed * 15485863)
+    balls = list(BALLS)
+    r.shuffle(balls)
+    n, nin, nout = 8 * r.choice((20, 60, 140)), 24, 60
+    ck = r.choice(CLOCK_BALLS)
+    rest = [b for b in balls if b != ck]
+    body = ["reg [%d:0] r; reg [%d:0] d; always @(posedge ck0) d <= di;" % (n - 1, nin - 1)]
+
+    def any_bit():
+        return "d[%d]" % r.randrange(nin) if r.random() < .3 else "r[%d]" % r.randrange(n)
+
+    for i in range(0, n, 8):
+        q, rst, low = "r[%d:%d]" % (i + 7, i), any_bit(), r.random() < .6
+        kind, a, b = r.randrange(5), r.randrange(0, n, 8), r.randrange(0, n, 8)
+        new = ("%s + 1" % q, "r[%d:%d] + r[%d:%d]" % (a + 7, a, b + 7, b), "r[%d:%d] - r[%d:%d]" % (a + 7, a, b + 7, b),
+               "r[%d:%d]" % (a + 7, a), "r[%d:%d] ^ {8{%s}}" % (a + 7, a, any_bit()))[kind]
+        ce = "if (%s%s) " % ("!" if r.random() < .5 else "", any_bit()) if r.random() < .6 else ""
+        edge = " or %s %s" % ("negedge" if low else "posedge", rst) if r.random() < .5 else ""
+        body.append("always @(%s ck0%s) if (%s%s) %s <= 8'd%d; else %s%s <= %s;"
+                    % (r.choice(("posedge", "posedge", "negedge")), edge, "!" if low else "", rst, q, r.randrange(256),
+                       ce, q, new))
+    for o in range(nout):
+        body.append("always @(posedge ck0) do_[%d] <= ^r[%d:%d];" % (o, (o + 1) * n // nout - 1, o * n // nout))
+    ports = ["input ck0", "input [%d:0] di" % (nin - 1), "output reg [%d:0] do_" % (nout - 1)]
+    pins = [("ck0", ck)] + bus("di", rest[:nin]) + bus("do_", rest[nin:nin + nout])
+    return module(ports, body), constraints(pins)
+
+
+PLL = """EG_PHY_PLL #(.FIN("10.000"), .REFCLK_DIV(%d), .FBCLK_DIV(%d), .FEEDBK_MODE("NOCOMP"), .FEEDBK_PATH("%s"), %s,
+  .STDBY_ENABLE("DISABLE"), .PLLRST_ENA("%s"), .SYNC_ENABLE("DISABLE"), .GMC_GAIN(%d), .ICP_CURRENT(%d), .KVCO(%d),
+  .LPF_CAPACITOR(%d), .LPF_RESISTOR(%d)) p%d (.refclk(%s), .fbclk(%s), .reset(%s), .stdby(1'b0), .clkc(c%d),
+  .load_reg(1'b0), .extlock(l%d), .psclk(%s), .psdown(%s), .psstep(%s), .psclksel(%s), .psdone(d%d), .dclk(1'b0),
+  .dcs(1'b0), .dwe(1'b0), .di(8'h00), .daddr(6'h00));"""
+
+
+def plls(seed):
+    """1 to 4 PLLs with random dividers and phases: where their settings are. From seed 1000 on 3 PLLs with every output
+    on, which fill the clock network: what its entries are. From 2000 on logic drives the phase steps and the reset."""
+    r = random.Random(seed * 32452843)
+    balls = list(BALLS)
+    r.shuffle(balls)
+    full, steps = 1000 <= seed < 2000, seed >= 2000
+    n = 3 if full else r.choice((1, 2, 3, 4))
+    cks = r.sample(CLOCK_BALLS, n)
+    outs = [b for b in balls if b not in cks][:5 * n]
+    body = []
+    for p in range(n):
+        ref = r.choice((1, 1, 1, 2, 3, 4, 5, 7))
+        out = not full and r.random() < .5  # fed back from output 0 rather than from the VCO
+        div = [r.randrange(1, 129) for _ in range(5)]
+        if out:
+            div[0] = r.randrange(5, 100)
+            fb = r.choice([f for f in range(1, 129) if 300 <= 10 / ref * f * div[0] <= 1200] or [1])
+        else:
+            ref = min(ref, 4)
+            fb = r.randrange(30 * ref, min(128, 120 * ref) + 1)
+        on = [True] + [full or r.random() < .6 for _ in range(4)]
+        outs_ = ", ".join('.CLKC%d_ENABLE("%s"), .CLKC%d_DIV(%d), .CLKC%d_CPHASE(%d), .CLKC%d_FPHASE(%d)'
+                          % (i, "ENABLE" if on[i] else "DISABLE", i, div[i], i, r.randrange(128), i, r.randrange(8))
+                          for i in range(5))
+        body += ["wire [4:0] c%d; wire l%d, d%d; reg [6:0] s%d; always @(posedge ck%d) "
+                 "s%d <= {s%d[5:0], l%d ^ d%d ^ s%d[6]};" % ((p,) * 10),
+                 PLL % (ref, fb, "CLKC0_EXT" if out else "VCO_PHASE_0", outs_, r.choice(("ENABLE", "DISABLE")),
+                        r.randrange(8), r.randrange(1, 32), r.randrange(8), r.randrange(4), r.randrange(128), p,
+                        "ck%d" % p,
+                        "c%d[0]" % p if out else "1'b0", "s%d[6]" % p if steps else "1'b0", p, p,
+                        *(x % p for x in (("ck%d", "s%d[0]", "s%d[1]", "s%d[4:2]") if steps else
+                                          ("1'b0%.0s", "1'b0%.0s", "1'b0%.0s", "3'b000%.0s"))), p)]
+        for i in range(5):
+            q = 5 * p + i
+            body.append("reg o%d; always @(posedge c%d[%d]) o%d <= ~o%d; assign do_[%d] = o%d;" % (q, p, i, q, q, q, q)
+                        if on[i] else "assign do_[%d] = s%d[%d];" % (q, p, i))
+    ports = ["input ck%d" % i for i in range(n)] + ["output [%d:0] do_" % (5 * n - 1)]
+    return module(ports, body), constraints([("ck%d" % i, c) for i, c in enumerate(cks)] + bus("do_", outs))
+
+
+KINDS = dict(logic=logic, clocks=clocks, edges=edges, strobes=strobes, resets=resets, plls=plls)
 
 
 def build(td, work, kind, seed):
