@@ -300,7 +300,9 @@ between 4 and 5 boots stock with a non-`FF` last page. Stock never reads that pa
 - Verify the whole source before the first erase. Read back after programming. The commit word or journal state
   goes last.
 - Param page writes keep +12 = `FFFFFFFF`, and set +8 = 0 unless deliberately arming Owon's path.
-- Our firmware never writes the FPGA flash, `/system/`, or a `txt.bin`.
+- Our firmware never writes `/system/` or a `txt.bin`, and writes the FPGA flash only through the gateware store
+  ([gateware.md](gateware.md)). Check 3 needs that flash byte-identical to the dump over `0`-`0x176FFF`: a return to
+  stock first writes the whole 2 MB dump back.
 
 ### What the Owon bootloader leaves in place after an install through (a)
 

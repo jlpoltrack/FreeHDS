@@ -21,10 +21,14 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
 
 - **Never write MCU flash `0x08000000`-`0x0800C7FF` (Owon's bootloader) or `0x0807D000`-`0x0807FFFF` (upgrade flag,
   identity, calibration: the only copy)**, and never the data flash below `0x100000` (stock's FAT volume: its boot
-  sector at `0x3F000`, FAT, root and `SYSTEM/table.bin`; stock reformats it if mounting fails) or the FPGA's SPI1 flash
+  sector at `0x3F000`, FAT, root and `SYSTEM/table.bin`; stock reformats it if mounting fails)
   (owner, 2026-11-29/30). Stock's volume nominally spans the whole chip but holds 8 KB, all below `0x48000`. Everything of
   ours fits `0x0800C800`-`0x0807CFFF` and the data flash's `0x100000`-`0x7FFFFF` (clusters stock's FAT marks free; the
   owner gave `0x100000`-`0x6FFFFF` to our logs on 2026-12-03); its map is `src/dflash_layout.h`.
+- **The FPGA's SPI1 flash is written only for gateware work, and only after its restore is proven** (owner, 2026-12-16;
+  read-only before that): first the backup is verified (`fpgaflash.bin` against `docs/hardware/README.md`, and section 0
+  of the HDS272S package against it), then the stock image is itself written back and verified. The way back must not
+  depend on our gateware: stock stays as the dual-boot golden image, and JTAG still works. Plan: `docs/gateware.md`.
 - **Our flash writes go through `flash.c` and `flash_policy.c`; data-flash writes are decided only in `dataflash_policy.c`**
   (no chip or block erase exists; the loaders have no SPI code). The loader writes only the main image's pages and the commit
   page; the main image only the one loader slot being written, between `flash_arm_slot` calls. Never stage 0, never the slot that booted, never a slot from the loader: a failed update always leaves the loader in
@@ -66,7 +70,7 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   holding new bits, 2026-12-01). A stored list index keeps its order once released.
 - **Settings are written only from `settings_poll`'s quiet moments or at power-off**; the data-flash erase is started ahead
   and polled, never waited out in the main loop (power-off and Restore defaults wait, bounded).
-- **Dumps, vendor PDFs, Owon code and the FPGA bitstream stay out of git.** The original dumps (MCU flash, option bytes, both
+- **Dumps, vendor PDFs, Owon code and Owon's FPGA bitstream stay out of git.** The original dumps (MCU flash, option bytes, both
   SPI flashes) are in Tools-Bench `hds25s/out/firmware/`: never delete or move them; tools here read copies in `out/firmware/`
   whose SHA-256 matches `docs/hardware/README.md`. Record each vendor PDF's source in `docs/vendor-docs.md`.
 
