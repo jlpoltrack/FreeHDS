@@ -1,0 +1,115 @@
+// fh_top through its pads, with the PLL and multi-boot models: clock and reset, the system registers, the reload
+// request, and the whole path from the MCU's frame to the pixel outputs.
+`timescale 1ns/1ps
+`include "fh_regs.vh"
+`include "build_id.vh"
+module tb_top;
+    reg clk10;
+    initial clk10 = 0;
+    always #50 clk10 = !clk10;
+    wire [7:0]  a;
+    wire [15:0] d, px_rgb;
+    wire        ne, noe, nwe, px_strobe;
+    mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
+    fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
+                .px_strobe(px_strobe), .px_rgb(px_rgb));
+    defparam dut.panel.FRAME_CLKS = 500000;      // 4 ms: 76,800 pixels at 5 clocks each fit
+    defparam dut.panel.PIXEL_CLKS = 5;
+
+    integer errors, i;
+    reg [15:0] v;
+    realtime   t0;
+    task expect_reg(input [7:0] idx, input [15:0] want);
+        begin
+            mcu.read(idx, v);
+            if (v !== want) begin
+                errors = errors + 1;
+                $display("register %h: %h, expected %h", idx, v, want);
+            end
+        end
+    endtask
+
+    // Pixel n of a frame shows value (n + n / 320) % 16; the MCU packs four a word in stock's order
+    function [3:0] pix(input integer n);
+        pix = (n + n / 320) % 16;
+    endfunction
+    integer px_n, px_bad, frames;
+    reg     counting;
+    always @(posedge dut.clk) begin
+        if (dut.start) begin
+            if (counting && px_n == 76800) frames = frames + 1;
+            px_n = 0;
+        end
+        if (px_strobe && counting) begin
+            v = pix(px_n);
+            v = v == 1 ? 16'hFFFF : v < 3 ? 16'h0000 : 16'h1000 + v;
+            if (px_rgb !== v) px_bad = px_bad + 1;
+            px_n = px_n + 1;
+        end
+    end
+
+    initial begin
+        errors = 0;
+        counting = 0;
+        px_n = 0;
+        px_bad = 0;
+        frames = 0;
+        // The bus stays quiet until the PLL has locked, and is never driven by us
+        #500 if (dut.oe !== 1'b0) errors = errors + 1;
+        wait (dut.rst === 1'b0);
+        @(posedge dut.clk) t0 = $realtime;
+        repeat (1000) @(posedge dut.clk);
+        if ($realtime - t0 < 7999.0 || $realtime - t0 > 8001.0) begin
+            errors = errors + 1;
+            $display("clock: 1000 periods took %0.3f ns", $realtime - t0);
+        end
+        expect_reg(`R_ID0, 16'h4648);
+        expect_reg(`R_ID1, 16'h4453);
+        expect_reg(`R_VERSION, 16'h0001);
+        expect_reg(`R_BUILD0, `FH_BUILD_ID & 32'hFFFF);
+        expect_reg(`R_BUILD1, `FH_BUILD_ID >> 16);
+        expect_reg(`R_STATUS, 16'h0001);
+        expect_reg(`R_READY, 16'h0001);
+        expect_reg(`R_SCRATCH, 16'h0000);
+        mcu.write(`R_SCRATCH, 16'hA5C3);
+        expect_reg(`R_SCRATCH, 16'hA5C3);
+        expect_reg(8'h30, 16'h0000);              // an index without a register
+        mcu.write(8'h30, 16'hFFFF);
+        mcu.write(`R_ID0, 16'h1234);
+        expect_reg(`R_ID0, 16'h4648);
+        expect_reg(`R_SCRATCH, 16'hA5C3);
+
+        for (i = 0; i < 13; i = i + 1) mcu.write(`R_PALETTE + i, 16'h1003 + i);
+        mcu.write(`R_LCD_WRITE, 16'd1);
+        for (i = 0; i < 76800; i = i + 4)
+            mcu.write(`R_LCD_DATA, {pix(i + 2), pix(i + 3), pix(i), pix(i + 1)});
+        mcu.write(`R_LCD_WRITE, 16'd0);
+        @(posedge dut.start);
+        @(negedge dut.clk) counting = 1;
+        px_n = 0;
+        wait (frames == 2);
+        counting = 0;
+        if (px_bad != 0) $display("pixels wrong: %0d", px_bad);
+        errors = errors + px_bad;
+
+        // Reload: nothing by itself, nothing with a wrong key, once with the right one
+        if (dut.reload.mboot.reloads != 0 || dut.reload.mboot.glitches != 0) errors = errors + 1;
+        mcu.write(`R_REBOOT_ADDR, 16'h0007);
+        mcu.write(`R_REBOOT_KEY, 16'h0001);
+        #20000 if (dut.reload.mboot.reloads != 0 || dut.reload.rebootn !== 1'b1) errors = errors + 1;
+        mcu.write(`R_REBOOT_KEY, `FH_REBOOT_KEY);
+        #20000 if (dut.reload.mboot.reloads != 1 || dut.reload.mboot.addr != 8'h07) begin
+            errors = errors + 1;
+            $display("reload: %0d times, address %h", dut.reload.mboot.reloads, dut.reload.mboot.addr);
+        end
+        if (dut.reload.mboot.glitches != 0) errors = errors + 1;
+
+        // Without its reference the PLL unlocks and the design goes back into reset
+        force clk10 = 1'b0;
+        #2000 if (dut.rst !== 1'b1) errors = errors + 1;
+
+        if (errors == 0) $display("PASS top");
+        else $display("FAIL top: %0d", errors);
+        $finish;
+    end
+endmodule

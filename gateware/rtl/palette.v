@@ -1,0 +1,21 @@
+// Pixel value to RGB565: 1 white and 2 black are fixed, 3-15 come from registers, 0 is the hole for the layer below.
+`include "fh_regs.vh"
+module palette (
+    input             clk,
+    input             rst,
+    input             wr,
+    input      [7:0]  wa,
+    input      [15:0] wd,
+    input      [3:0]  value,
+    output     [15:0] rgb           // combinational
+);
+    reg [15:0] entry [3:15];
+    wire [3:0] slot = wa[3:0] + 4'd3;
+    integer i;
+    always @(posedge clk) begin
+        if (wr && wa >= `R_PALETTE && wa <= `R_PALETTE + 8'd12) entry[slot] <= wd;
+        if (rst) for (i = 3; i < 16; i = i + 1) entry[i] <= 16'h0000;
+    end
+    wire [15:0] stored = entry[value];
+    assign rgb = value == 4'd1 ? 16'hFFFF : value < 4'd3 ? 16'h0000 : stored;
+endmodule

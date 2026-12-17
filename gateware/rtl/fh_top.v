@@ -1,0 +1,49 @@
+// Pads, clock, reset and the vendor wrappers around fh_core. The balls are unknown: there is no pin file, so
+// TD writes no bitstream (constraints/README.md).
+`include "build_id.vh"
+module fh_top (
+    input         clk_10m,
+    input  [7:0]  bus_a,
+    inout  [15:0] bus_d,
+    input         bus_ne,
+    input         bus_noe,
+    input         bus_nwe,
+    output        px_strobe,
+    output [15:0] px_rgb
+);
+    wire clk, lock;
+    pll_125 pll (.clk_10m(clk_10m), .clk_125m(clk), .lock(lock));
+
+    // Reset until the PLL has been locked for 16 clocks, and again whenever it loses lock
+    reg [1:0] lock_s;
+    reg [4:0] up;
+    initial begin
+        lock_s = 2'b00;
+        up = 5'd0;
+    end
+    wire      rst = !up[4];
+    always @(posedge clk) begin
+        lock_s <= {lock_s[0], lock};
+        if (!lock_s[1]) up <= 5'd0;
+        else if (rst) up <= up + 5'd1;
+    end
+
+    wire [15:0] q;
+    wire        oe;
+    assign bus_d = oe ? q : 16'hzzzz;
+
+    wire        reboot, start, valid, ready, hole, first, last;
+    wire [7:0]  reboot_addr;
+    wire [15:0] rgb;
+    fh_core #(.BUILD(`FH_BUILD_ID)) core (
+        .clk(clk), .rst(rst), .pll_lock(lock_s[1]), .bus_a(bus_a), .bus_d(bus_d), .bus_ne(bus_ne),
+        .bus_noe(bus_noe), .bus_nwe(bus_nwe), .bus_q(q), .bus_oe(oe), .reboot(reboot), .reboot_addr(reboot_addr),
+        .px_start(start), .px_valid(valid), .px_ready(ready), .px_rgb(rgb), .px_hole(hole), .px_first(first),
+        .px_last(last));
+
+    fpga_reboot reload (.clk(clk), .rst(rst), .request(reboot), .flash_addr(reboot_addr));
+
+    panel_placeholder panel (.clk(clk), .rst(rst), .start(start), .valid(valid), .ready(ready), .rgb(rgb),
+                             .hole(hole), .px_strobe(px_strobe), .px_rgb(px_rgb));
+    wire unused = &{1'b0, first, last};
+endmodule
