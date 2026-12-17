@@ -3,7 +3,7 @@ set(CMAKE_TOOLCHAIN_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/arm-none-eabi.cmake)
 project(openhds C ASM)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# One compiler for releases, CI and the yoga job: Arm GNU Toolchain 15.3.Rel2 (owner, 2026-12-05; Ubuntu's 14.2 gave a
+# One compiler for releases, CI and the upstream job: Arm GNU Toolchain 15.3.Rel2 (owner, 2026-12-05; Ubuntu's 14.2 gave a
 # 1.5 % larger image). -DFREEHDS_ANY_GCC=ON builds with another, for a quick try only.
 set(FREEHDS_GCC 15.3.1)
 option(FREEHDS_ANY_GCC "Build with an arm-none-eabi-gcc other than Arm GNU ${FREEHDS_GCC}" OFF)
