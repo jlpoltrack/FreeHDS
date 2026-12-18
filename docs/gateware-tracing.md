@@ -103,6 +103,7 @@ anything of Owon's.
 | Read an image: bus, registers, each output's source | `trace.py` | 20 s |
 | Read an image's PLL settings | `pll.py` | 2 s |
 | Run an Owon image's panel, setup port, PWMs and clock steps | `stocknums.py` | a minute |
+| Compare an Owon image's front-end balls with ours | `stockfront.py` | 20 s |
 
     export FREEHDS_TD_DIR=<TD install>
     python3 tools/re/fabric/designs.py out/fabric/designs logic 1 40          # then clocks, edges, strobes, resets;
@@ -111,6 +112,7 @@ anything of Owon's.
     python3 tools/re/fabric/trace.py <image> out/fabric/fabric-map.json --registers --clocks
     python3 tools/re/fabric/pll.py out/fabric/designs <image>
     python3 tools/re/fabric/stocknums.py <image> out/fabric/fabric-map.json
+    python3 tools/re/fabric/stockfront.py <image> out/fabric/fabric-map.json
 
 - **Checked on six designs left out of the learning**, read from their images alone and compared with TD's netlist: 21,267
   connections right, none open or wrong. An image from another TD version, as Owon's is, can't be checked this way.
