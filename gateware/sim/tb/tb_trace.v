@@ -39,7 +39,7 @@ module tb_trace;
                            .m_bl(m_bl), .m_bh(m_bh), .m_done(m_done));
     meas mz (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_m), .go(m_go),
              .take(m_take), .ea(m_ea), .eb(m_eb), .al(m_al), .ah(m_ah), .bl(m_bl), .bh(m_bh), .done(m_done),
-             .s_a(8'sd0), .s_b(8'sd0));
+             .hyst(8'd12), .s_a(8'sd0), .s_b(8'sd0));
     integer dones = 0;                        // shown passes in this case
     always @(posedge clk) if (trc.done) dones <= dones + 1;
     // readout's side, asking at random when busy_on: the drawer waits
@@ -48,7 +48,7 @@ module tb_trace;
         o_addr <= $random;
     end
     integer fi, fo, fm, n, i, k, k2, xi, yi, w, waited, errors, ch, m;
-    integer v [0:15];
+    integer v [0:16];
     reg [31:0] r32;
     reg [15:0] c, sq0, sq1;
     task write(input [7:0] a, input [15:0] d);
@@ -119,8 +119,9 @@ module tb_trace;
         repeat (4) @(posedge clk);
         #1 rst = 0;
         n = 0;
-        while ($fscanf(fi, "%d %d %d %d %h %h %h %h %h %h %h %h %d %d %d %d", v[0], v[1], v[2], v[3], v[4], v[5], v[6],
-                       v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]) == 16) begin
+        // format, the record's place and length, START, STEP and its fine bits, gains, positions, what is shown, ...
+        while ($fscanf(fi, "%d %d %d %d %h %h %h %h %h %h %h %h %h %d %d %d %d", v[0], v[1], v[2], v[3], v[4], v[5],
+                       v[6], v[7], v[16], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]) == 17) begin
             for (k = 0; k < (1 << AW); k = k + 1) begin
                 i = $fscanf(fi, "%h", w);
                 @(posedge clk) #1 {we, waddr, wdata} = {1'b1, k[AW-1:0], w[15:0]};
@@ -139,6 +140,7 @@ module tb_trace;
             write(`R_TRACE_START0, r32[15:0]);
             write(`R_TRACE_START1, r32[31:16]);
             write(`R_TRACE_STEP, v[7]);
+            write(`R_TRACE_STEP_FINE, v[16]);
             write(`R_TRACE_GAIN_A, v[8]);
             write(`R_TRACE_GAIN_B, v[9]);
             write(`R_TRACE_POS_A, v[10]);
@@ -157,6 +159,12 @@ module tb_trace;
                 $display("FAIL trace: TRACE_STEP reads %h, not %h", c, r32[15:0]);
                 errors = errors + 1;
             end
+            read(`R_TRACE_STEP_FINE, c);
+            r32 = v[16];
+            if (c !== {8'd0, r32[7:0]}) begin
+                $display("FAIL trace: TRACE_STEP_FINE reads %h, not %h", c, r32[7:0]);
+                errors = errors + 1;
+            end
             read(`R_TRACE_CTRL, c);
             if (c[6] !== 1'b0 || c[5] !== 1'b1) begin
                 $display("FAIL trace: TRACE_CTRL %h after a write, case %0d", c, n);
@@ -171,6 +179,7 @@ module tb_trace;
                 pulse;
                 r32 = $urandom;
                 write(`R_TRACE_START0 + k, r32[15:0]);
+                if (k == 1) write(`R_TRACE_STEP_FINE, r32[31:16]);
                 if (v[15] != 0 && k == 2) shown = 0;     // the record goes: the pass ends unshown
             end
             waited = 0;

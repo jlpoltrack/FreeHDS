@@ -39,6 +39,7 @@
 `define R_TRACE_GAIN_B 8'hD5
 `define R_TRACE_POS_A 8'hD6
 `define R_TRACE_POS_B 8'hD7
+`define R_TRACE_STEP_FINE 8'hD8   // the step's 8 bits below TRACE_STEP's
 `define R_PANEL_RESET 8'hF8
 `define R_PANEL_SETUP 8'hFC
 
@@ -58,6 +59,8 @@
 `define R_ACQ_SUB1    8'h1D
 `define R_ACQ_COUNT0  8'h1E
 `define R_ACQ_COUNT1  8'h1F
+`define R_ACQ_DELAY0  8'h20   // words from the trigger's on before POST counts, 24 bits
+`define R_ACQ_DELAY1  8'h21
 `define R_TRG_MODE    8'h30
 `define R_TRG_LEVEL   8'h31
 `define R_TRG_HYST    8'h32
@@ -117,6 +120,7 @@
 `define R_POINTS_IDX  8'h94   // bits 8:0 the column, bit 9 the channel
 `define R_POINTS_DATA 8'h95   // {highest, lowest} top byte; then the next column
 `define R_FREQ_GATE   8'h96   // the counters' gate in ms, 0 counting as 1
+`define R_FREQ_LEVEL  8'h97   // the counters' levels, signed counts: CH1's (lane A) in 7:0, lane B's in 15:8
 
 `define FH_REBOOT_KEY 16'hB007
 `define FH_UNLOCK_HIGH 8'h5A  // the unlock key's high byte; the low one is the map's version

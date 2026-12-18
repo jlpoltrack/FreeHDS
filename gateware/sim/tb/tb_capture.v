@@ -1,5 +1,5 @@
 // A capture as the firmware will do it, through the pads at the MCU's bus timing: the lock on the ADC's clock, the full
-// 32K words, the test pattern, and a 250 MS/s ramp through the ADC's model.
+// 32K words, the test pattern, a trigger delay, and a 250 MS/s ramp through the ADC's model.
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_capture;
@@ -23,7 +23,7 @@ module tb_capture;
     integer clocks_a;
     always @(posedge adc_clk_a) clocks_a = clocks_a + 1;
 
-    integer    errors, i, tries, jumps;
+    integer    errors, i, tries, jumps, k;
     reg [15:0] v, w, prev;
     task expect_reg(input [7:0] idx, input [15:0] want);
         begin
@@ -66,6 +66,13 @@ module tb_capture;
         expect_reg(`R_ACQ_POST, 16'hA515);
         expect_reg(`R_ACQ_WAIT0, 16'hA516);
         expect_reg(`R_ACQ_WAIT1, 16'hA517);
+        expect_reg(`R_ACQ_DELAY0, 16'h0000);
+        mcu.write(`R_ACQ_DELAY0, 16'hFFFF);
+        mcu.write(`R_ACQ_DELAY1, 16'hA5FF);
+        expect_reg(`R_ACQ_DELAY0, 16'hFFFF);
+        expect_reg(`R_ACQ_DELAY1, 16'h00FF);
+        mcu.write(`R_ACQ_DELAY0, 16'h0000);
+        mcu.write(`R_ACQ_DELAY1, 16'h0000);
         mcu.write(`R_ACQ_DIV1, 16'h0000);
         mcu.write(`R_TRG_MODE, 16'h0007);
         mcu.write(`R_TRG_LEVEL, 16'h0080);
@@ -157,6 +164,33 @@ module tb_capture;
         end
         if (jumps != 0) $display("reads after a new position wrong: %0d", jumps);
         errors = errors + jumps;
+
+        // A delay: the trigger's word is number PRE - DELAY of the record, inside it or (DELAY past 2^16) before it
+        for (k = 0; k < 2; k = k + 1) begin
+            mcu.write(`R_ACQ_DELAY0, k ? 16'h0005 : 16'h0040);
+            mcu.write(`R_ACQ_DELAY1, k ? 16'h0001 : 16'h0000);
+            capture(16'h0000, 16'd3, k ? 16'h0000 : 16'h0100, 16'h0100);
+            mcu.read(`R_ACQ_SUB0, w);
+            mcu.write(`R_RD_POS, 16'd0);
+            mcu.read(`R_RD_DATA, prev);
+            for (i = 1; i < (k ? 16'h0100 : 16'h0200); i = i + 1) begin
+                mcu.read(`R_RD_DATA, v);
+                if (v !== prev + 16'd3) errors = errors + 1;
+                if (!k && i == 16'h00C0 && v[7:0] + w[7:0] !== 8'd0) begin
+                    errors = errors + 1;
+                    $display("delay 40: word C0 %h, %0d clocks on", v, w);
+                end
+                prev = v;
+            end
+            mcu.write(`R_RD_POS, 16'd0);
+            mcu.read(`R_RD_DATA, v);
+            if (k && v[7:0] !== 8'h0F - w[7:0]) begin       // 0x10005 words of 3 clocks after the trigger's
+                errors = errors + 1;
+                $display("delay 10005: first word %h, the trigger %0d clocks into its own", v, w);
+            end
+        end
+        mcu.write(`R_ACQ_DELAY0, 16'h0000);
+        mcu.write(`R_ACQ_DELAY1, 16'h0000);
 
         // 250 MS/s: 1,000 words of the ramp, two samples in each, without a step anywhere
         mcu.write(`R_ADC_DATA, 16'h0000);

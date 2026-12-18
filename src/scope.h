@@ -175,6 +175,8 @@ bool scope_redraw_needed(void);  // stopped, paused or waiting for a trigger: th
 // kept. False if there was nothing to do. Run, Stop, Resume, a sweep or peak change end a pause too.
 bool scope_pause(bool on);
 bool scope_paused(void);
+bool scope_can_autoset(void);  // the gateware's backend allows Auto Setup
+bool scope_can_selfcal(void);  // and self calibration
 void scope_deep_restore(void);   // after a deep read: running, a full setup; stopped, the screen's window
 
 #endif

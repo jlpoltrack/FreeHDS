@@ -1,7 +1,7 @@
 # Gateware design
 
 Status, 2026-12-18: the skeleton, the bus, the system registers, the MCU's side of the display and the capture
-(sampling, peak detect, high resolution, roll, every trigger kind, 64K samples), the traces and graticule (moved, zoomed
+(sampling, peak detect, high resolution, roll, every trigger kind, a trigger delay, 64K samples), the traces and graticule (moved, zoomed
 and scaled), the measurements, the 600 screen points and both frequency counters, the panel, the ADC's clocks and the
 generator are built and simulated, and TD places and routes them at 125 MHz ("Built so
 far" below); nothing has been loaded into a scope. The rest is first thoughts (2026-12-16) on an EG4X20 design for the
@@ -23,12 +23,12 @@ core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one
 | `board_out.v` | Backlight, buzzer, the probe compensation's 1 kHz |
 | `adc_port.v`, `adc_phase.v`, `vendor/clock_out.v` | The ADC's data pads, its two clocks (off until the MCU unlocks, opens the ADC group and turns them on) and their phase, and a test pattern |
 | `trigger.v`, `trig_step.v` | Every trigger kind on two levels with hysteresis, holdoff and AC coupling, on every sample, two a clock, and the crossing's place between two samples |
-| `acquire.v` | One capture: decimation, peak detect, high resolution, roll, pre-trigger ring, auto and forced triggers; keeps the last complete record shown in its half of the ring while the next fits the other |
+| `acquire.v` | One capture: decimation, peak detect, high resolution, roll, pre-trigger ring, a trigger delay of up to 16.7 M words (a counter, no memory), auto and forced triggers; keeps the last complete record shown in its half of the ring while the next fits the other |
 | `record_mem.v`, `record_block.v`, `readout.v` | The record in all 16 ERAM32K blocks, and the MCU's way through it at the bus's full pace |
-| `traces.v`, `trace_cols.v`, `trace_layer.v`, `trace_pixel.v` | The FPGA's own layer: each frame, 300 columns of each channel's span over a view of the shown record (start and step in 1/256 point, interpolated at the column edges, gain and position for each channel, a 3-pixel pen) into a double-buffered store (4 ERAM9K), drawn under the MCU's frame with stock's graticule and colours; its read port serves the panel first and the read-back between |
+| `traces.v`, `trace_cols.v`, `trace_layer.v`, `trace_pixel.v` | The FPGA's own layer: each frame, 300 columns of each channel's span over a view of the shown record (start in 1/256 point, step in 1/65536, interpolated at the column edges, gain and position for each channel, a 3-pixel pen) into a double-buffered store (4 ERAM9K), drawn under the MCU's frame with stock's graticule and colours; its read port serves the panel first and the read-back between |
 | `points.v` | The 600 screen points: each column's highest and lowest value's top byte per channel, taken where the column's span is formed, double-buffered as the column store (4 ERAM9K) so the MCU reads what the screen shows |
 | `meas.v`, `meas_chan.v` | The measurements of each shown pass over its points in view: extremes, sums, sums of squares, rising edges, widths, rise and fall times, with levels from the last shown pass (four multipliers for the squares); published at once with a sequence count, read by an index and a data port |
-| `freq.v` | A reciprocal frequency counter on each lane's live samples, with its channel's levels and a gate in milliseconds |
+| `freq.v` | A reciprocal frequency counter on each lane's live samples, at its FREQ_LEVEL with the trigger's hysteresis (12 counts at least), and a gate in milliseconds |
 | `record_port.v` | The record's one read port, shared: readout goes first and is never held (two clocks in a row after RD_POS, then one a read), the trace drawer every clock readout leaves free; a word comes 3 clocks after its grant; readout's addresses wrap inside the shown record's half, the drawer's inside the one it took at its start |
 | `gen.v` | The generator at stock's registers: a 48-bit DDS over the 8192 x 14 table (13 ERAM9K: TD packs 9 of the bits as 1K x 9), stock's square engine, pulse by comparison, the factor `5B` (one multiplier), the PWMs of `54` and `56`; the DAC at mid-scale whenever it doesn't play, clock or not |
 | `vendor/pll_125.v`, `vendor/fpga_reboot.v` | The PLL, and the multi-boot cell (`rebootn` high from configuration on) |
@@ -38,8 +38,15 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 10953 (55.9 %) | 9800 (50.0 %) | 59 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 126.7 MHz; 0.11 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 26471 (135.1 %) | 10982 (56.0 %) | 16 ERAM32K, 60 ERAM9K | no timing |
+| TD 2026.2 SP1, routed | 11200 (57.1 %) | 10053 (51.3 %) | 59 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 130.6 MHz; 0.35 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 28913 (147.5 %) | 11267 (57.5 %) | 16 ERAM32K, 60 ERAM9K | no timing |
+
+The trigger delay, the finer trace step and the counters' own levels (2026-12-18) added 238 LUTs and 252 registers in
+TD. On the way the worst path moved by more than 1 ns from run to run, to 106.7 MHz at worst, as placement changed:
+the panel's pins, the trigger's AC mean, the measurements' 10 % level, the trace engine's next point and the capture's
+state. Each of those is now shorter (`panel.v`'s registered `tick`, `trigger.v`'s `d` kept shifted, `meas_chan.v`'s
+`dqa`/`dqb`, `trace_cols.v`'s `kn_to`/`ke_to`, `acquire.v`'s `remain` holding POST from the start), with the benches'
+results unchanged.
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
@@ -150,6 +157,8 @@ memory always handle two samples per clock, and only the meaning changes. One da
 - Sub-sample position: a linear interpolation between the two samples around the crossing, by a small pipelined
   divider (one trigger per capture, so it may take a few clocks). The fraction goes to the readout, and the firmware
   or the trace renderer shifts by it.
+- A delay past the record (built, ACQ_DELAY): record words counted after the trigger's before POST's, the ring written
+  all the while, so it is one counter and means the same at every DIV; the trigger's word is PRE - DELAY of the record.
 
 ## Vertical scaling
 
@@ -193,7 +202,7 @@ it is; the contents are new, except that the display's first registers and the g
 | `50`-`6F` | Front end: DACs, relays, coupling, gain, interleave corrections; the generator's `54`, `56`, `5B` |
 | `70`-`7F` | Readout: start address, count, and a data port that gives two samples per read and moves on by itself |
 | `80`-`90` | Generator, at stock's indexes (`8F` ours), and `B8` |
-| `91`-`9F`, `A6`-`BF` (but `AB`, `AD`, `B8`) | Measurements, the 600 screen points and the counters (`91`-`96` built) |
+| `91`-`9F`, `A6`-`BF` (but `AB`, `AD`, `B8`) | Measurements, the 600 screen points and the counters (`91`-`97` built) |
 | `C0`-`DF` | Display: palette, trace view; at stock's indexes `A0`-`A5` (screen read-back), `01`, `02` (frame port), `03` (layers), `49` (ready), `AB` (buzzer), `AD` (backlight), `FC` (panel setup) |
 | `E0`-`FF` | Debug and spare |
 

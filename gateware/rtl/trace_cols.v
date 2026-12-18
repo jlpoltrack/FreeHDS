@@ -1,5 +1,5 @@
 // The traces' columns: at go, the view and the shown record are taken, and 300 entries written into the column store's
-// back bank. Positions count record points, 1/256 a point (docs/gateware-registers.md "Traces").
+// back bank. Positions count record points, 1/256 a point; the step 1/65536 (docs/gateware-registers.md "Traces").
 module trace_cols #(parameter AW = 15) (
     input               clk,
     input               rst,
@@ -11,7 +11,7 @@ module trace_cols #(parameter AW = 15) (
     input               w_split,        // a pass whose record is there ends unshown
     input               w_bank,
     input signed [28:0] start,          // the edge before column 0
-    input      [15:0]   step,           // points a column, 8.8; 0 counting as 1
+    input      [23:0]   step,           // points a column, 8.16; 0 counting as 1
     input      [15:0]   gain_a,         // 8.8: an 8-bit sample times gain_a / 256 is its height in rows
     input      [15:0]   gain_b,
     input signed [15:0] pos_a,          // rows the trace is raised
@@ -53,8 +53,9 @@ module trace_cols #(parameter AW = 15) (
     localparam signed [15:0] MAX16 = 16'sh7FFF, MIN16 = -16'sh8000;
 
     // The view and the record, as taken at go
-    reg  signed [28:0] e;               // the right edge of the column the engine works on
-    reg  [15:0] stp, g_a, g_b;
+    reg  signed [36:0] e;               // the right edge of the column the engine works on, 1/65536 point
+    reg  [23:0] stp;
+    reg  [15:0] g_a, g_b;
     reg  signed [15:0] p_a, p_b;
     reg  [AW-1:0] fst;
     reg  [AW:0] lw;
@@ -97,8 +98,8 @@ module trace_cols #(parameter AW = 15) (
     reg         c_ok, c_ea, c_eb;
     reg  signed [15:0] m_al, m_ah, m_bl, m_bh;      // the points inside the column: lowest and highest
     reg         m_a, m_b;
-    wire signed [20:0] t = e[28:8];     // the point at or before the edge
-    wire        [7:0]  f = e[7:0];
+    wire signed [20:0] t = e[36:16];    // the point at or before the edge, and how far past it (1/256)
+    wire        [7:0]  f = e[15:8];
     wire signed [20:0] k1 = k + 21'sd1;
     wire signed [20:0] n21 = {4'd0, npts};
     reg         k_neg, k_end;           // k + 1 lies before the record, past it
@@ -107,6 +108,11 @@ module trace_cols #(parameter AW = 15) (
     wire        emit = run && !need && !hold;
     assign hpop = run && need && !k_neg && !k_end && hv;
     wire signed [20:0] k_to = k_neg ? (t < 21'sd0 ? t : -21'sd1) : k_end ? t : k1;    // where k goes when need
+    // k_neg and k_end for k_to, from each choice in parallel: no adder before the compares. k_neg is k < -1, so
+    // without it k + 1 is never before the record
+    wire        kn_t = t < -21'sd1, ke_t = t >= n21 - 21'sd1;
+    wire        kn_to = (k_neg || k_end) && kn_t;
+    wire        ke_to = k_neg ? (t < 21'sd0 ? ke_t : npts == 17'd0) : k_end ? ke_t : k >= n21 - 21'sd2;
 
     // After the engine: A the column, B differences, C products, I the edge's value, D the span, E heights, F rows,
     // R each column's pen rows, G the pen joined with the two columns before, and the write
@@ -139,7 +145,7 @@ module trace_cols #(parameter AW = 15) (
                            c_rbh[25:24], c_rbh[7:0], e_al[15:0], e_ah[15:0], e_bl[15:0], e_bh[15:0]};
     integer     i;
     initial begin
-        {e, stp, g_a, g_b, p_a, p_b, fst, lw} = {29'd0, 80'd0, {(2 * AW + 1){1'b0}}};
+        {e, stp, g_a, g_b, p_a, p_b, fst, lw} = {37'd0, 88'd0, {(2 * AW + 1){1'b0}}};
         {f_half, f_two, f_one, f_peak, f_hires, f_src, npts, prep, kl} = {6'd0, 17'd0, 2'd0, 21'd0};
         for (i = 0; i < 8; i = i + 1) fq[i] = 16'd0;
         {fw, fr, fcnt, fly, left} = {13'd0, {(AW + 1){1'b0}}};
@@ -236,8 +242,8 @@ module trace_cols #(parameter AW = 15) (
         // Engine
         if (run && need && (k_neg || k_end || hv)) begin
             k     <= k_to;
-            k_neg <= k_to < -21'sd1;
-            k_end <= k_to >= n21 - 21'sd1;
+            k_neg <= kn_to;
+            k_end <= ke_to;
         end
         if (run && need) begin
             if (k_neg || k_end) begin           // outside the record: no points, straight to the edge (or to -1)
@@ -349,7 +355,8 @@ module trace_cols #(parameter AW = 15) (
         if (begin_pass) begin
             busy <= 1'b1;
             prep <= 2'd2;
-            {e, stp, g_a, g_b, p_a, p_b} <= {start, step == 16'd0 ? 16'h0100 : step, gain_a, gain_b, pos_a, pos_b};
+            {e, stp, g_a, g_b, p_a, p_b} <= {start, 8'd0, step == 24'd0 ? 24'h010000 : step, gain_a, gain_b, pos_a,
+                                             pos_b};
             {fst, lw, p_split, p_bank} <= {first, len, split, bank};
             {va, sa, vb, sb, vc, sc, vi, si, vd, ve, vf, vr, we} <= 13'd0;    // nothing of a cancelled pass written
             {f_one, f_hires, f_peak, f_src} <= {one, hires, peak, src};

@@ -17,6 +17,8 @@ struct scope_hw_status {
 
 struct scope_hw {
     uint32_t depth;                 // record points per channel: the horizontal position's limits
+    // What may run on it: Auto Setup needs measure()'s readings, self calibration a known ADC clock phase
+    bool autoset, selfcal;
     void (*init)(void);             // the boot setup after fpga_wait_ready; calls scope_priv_setup for its full setups
     void (*poll)(struct scope_hw_status *s);  // every main-loop pass: status, and what the gateware needs each pass
     void (*relay_poll)(void);       // ends an attenuator relay pulse when its time is up

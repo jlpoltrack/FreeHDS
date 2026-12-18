@@ -1,6 +1,7 @@
 // meas.v through the bus at the firmware's timing: a pass's set read back (also at the shortest timing), MEAS_SEQ, a
-// pass that ends unshown, values on the levels' edges; then both counters on signals of known frequency, near a level
-// with noise inside the hysteresis, and with no edges, for gates of 0, 1 and 2 ms, with the levels each pass sets.
+// pass that ends unshown, values on the levels' edges; then both counters on signals of known frequency, at FREQ_LEVEL
+// and TRG_HYST (12 counts at least), near a level with noise inside the hysteresis, with no edges, for gates of 0, 1
+// and 2 ms; a slow noisy signal while a pass shows a narrow range, and a reset mid-gate.
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_freq;
@@ -17,10 +18,12 @@ module tb_freq;
         .wr(wr), .wr_addr(wa), .wr_data(wd), .rd_addr(ra), .rd_data(rd), .rd_end(rd_end), .rd_busy());
     always @(posedge clk) rd <= rd_m;           // fh_core's merge
     reg               go = 0, take = 0, ea = 0, eb = 0, done = 0;
+    reg        [7:0]  hyst = 8'd12;         // acquire.v's TRG_HYST
     reg        [15:0] al = 0, bl = 0;
     reg signed [7:0]  s [0:1];
     meas mz (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_m), .go(go),
-             .take(take), .ea(ea), .eb(eb), .al(al), .ah(al), .bl(bl), .bh(bl), .done(done), .s_a(s[0]), .s_b(s[1]));
+             .take(take), .ea(ea), .eb(eb), .al(al), .ah(al), .bl(bl), .bh(bl), .done(done), .hyst(hyst),
+             .s_a(s[0]), .s_b(s[1]));
 
     // Each lane's signal, from the falling edge: 0 a level, 1 a square of a whole period in clocks, 2 a triangle from
     // a 32-bit phase; amplitude and level in ADC counts, and noise up to +-noise
@@ -197,7 +200,12 @@ module tb_freq;
         words("levels' edges");
         pass(1, 1, 16'h6400, 16'h9C00, 16'h3200, 16'hCE00, 1);
 
-        // Counters: CH1's levels +-25 counts (6400), CH2's +-12.5 (3200)
+        // Counters at FREQ_LEVEL 0 (its reset value), 12 counts of hysteresis
+        mcu.read(`R_FREQ_LEVEL, v);
+        if (v !== 16'd0) begin
+            $display("FAIL freq: FREQ_LEVEL %h after reset", v);
+            errors = errors + 1;
+        end
         mcu.write(`R_FREQ_GATE, 16'd1);
         signal(0, 1, 250, 100, 0, 0);
         signal(1, 1, 1000, 50, 0, 0);
@@ -209,20 +217,45 @@ module tb_freq;
         settle;
         check(0, "62.5 MHz", 125000, 2.0, 0.0);
         check(1, "no signal", 125000, 0.0, 0.0);
-        // a triangle of 1234.57 clocks with noise of +-20 counts (moves an edge up to 63 clocks); CH2 sits at 12
-        // counts, its upper level, with noise of +-10: inside the hysteresis, so no edges
-        signal(0, 2, 0, 100, 0, 20);
+        // a triangle of 1234.57 clocks with noise of +-5 counts; CH2 sits at its level with noise of +-5, inside
+        // the hysteresis, so no edges
+        signal(0, 2, 0, 100, 0, 5);
         step[0] = 32'd3478938;                  // 2^32 / 1234.567
-        signal(1, 0, 0, 0, 12, 10);
+        signal(1, 0, 0, 0, 0, 5);
         settle;
-        check(0, "triangle and noise", 125000, 4294967296.0 / 3478938.0, 130.0);
-        check(1, "at a level, noise", 125000, 0.0, 0.0);
-        // CH1 at its upper level with noise of +-20; CH2's square with noise of +-10 counts edges as without
-        signal(0, 0, 0, 0, 25, 20);
-        signal(1, 1, 1000, 50, 0, 10);
+        check(0, "triangle and noise", 125000, 4294967296.0 / 3478938.0, 40.0);
+        check(1, "at the level, noise", 125000, 0.0, 0.0);
+        // TRG_HYST below 12 keeps 12: the same noise still gives none
+        hyst = 8'd2;
         settle;
-        check(0, "at a level, noise", 125000, 0.0, 0.0);
-        check(1, "square and noise", 125000, 1000.0, 0.0);
+        check(1, "hysteresis 2: 12", 125000, 0.0, 0.0);
+        // and above, its own: a square from -25 to 25 never falls 30 below the level
+        hyst = 8'd30;
+        signal(1, 1, 1000, 25, 0, 0);
+        settle;
+        check(1, "hysteresis 30", 125000, 0.0, 0.0);
+        hyst = 8'd12;
+        settle;
+        check(1, "hysteresis 12", 125000, 1000.0, 0.0);
+        // Each lane its own level: CH1 at 60 counts sees a square of 10 to 90; CH2 at -40 one of -90 to 10, not a
+        // square of -25 to 25
+        mcu.write(`R_FREQ_LEVEL, 16'hD83C);
+        mcu.read(`R_FREQ_LEVEL, v);
+        signal(0, 1, 500, 40, 50, 0);
+        signal(1, 1, 1000, 25, 0, 0);
+        settle;
+        if (v !== 16'hD83C) begin
+            $display("FAIL freq: FREQ_LEVEL reads %h", v);
+            errors = errors + 1;
+        end
+        check(0, "level 60", 125000, 500.0, 0.0);
+        check(1, "level -40, above it", 125000, 0.0, 0.0);
+        signal(1, 1, 1000, 50, -40, 0);
+        signal(0, 1, 500, 25, 0, 0);
+        settle;
+        check(1, "level -40", 125000, 1000.0, 0.0);
+        check(0, "level 60, below it", 125000, 0.0, 0.0);
+        mcu.write(`R_FREQ_LEVEL, 16'd0);
         // gates of 2 ms, and 0 counting as 1
         mcu.write(`R_FREQ_GATE, 16'd2);
         mcu.read(`R_FREQ_GATE, v);
@@ -253,24 +286,36 @@ module tb_freq;
             $display("FAIL freq: SEQ moved by %0d in 5 ms of 1 ms gates", s_got - s_a_before);
             errors = errors + 1;
         end
-        // A pass without CH2 keeps CH2's levels; CH1's from a pass at +-20 counts become +-5
+        // A slow triangle with noise while the passes show a narrow range of it (two counts): the counter goes by
+        // its own level, not the view's
         mcu.write(`R_FREQ_GATE, 16'd1);
-        signal(0, 1, 500, 10, 0, 0);
-        signal(1, 1, 1000, 50, 0, 0);
+        pass(1, 1, 16'h0300, 16'h0100, 16'h0300, 16'h0100, 1);
+        pass(1, 1, 16'h0300, 16'h0100, 16'h0300, 16'h0100, 1);
+        signal(0, 2, 0, 100, 0, 5);
+        step[0] = 32'd3478938;
         settle;
-        check(0, "below the levels", 125000, 0.0, 0.0);
-        pass(1, 0, 16'h1400, 16'hEC00, 16'h0000, 16'h0000, 1);
+        check(0, "narrow view, noise", 125000, 4294967296.0 / 3478938.0, 40.0);
+        // A reset mid-gate, with about 250 edges counted: the first gate after it counts from the reset only, and
+        // FREQ_LEVEL reads 0 again
+        mcu.write(`R_FREQ_LEVEL, 16'h0505);
+        signal(0, 1, 250, 100, 0, 0);
+        mcu.write(`R_FREQ_GATE, 16'd2);
         settle;
-        check(0, "levels from the pass", 125000, 500.0, 0.0);
-        check(1, "levels kept", 125000, 1000.0, 0.0);
-        signal(1, 1, 1000, 35, 25, 0);          // -10 to 60 counts: never down to CH2's lower level, -12.5
-        settle;
-        check(1, "levels kept, offset", 125000, 0.0, 0.0);
-        mcu.write(`R_MEAS_IDX, 16'd40);
-        mcu.read(`R_MEAS_DATA, v);
-        mcu.read(`R_MEAS_DATA, sq0);
-        if (v !== 16'd0 || sq0 !== 16'd0) begin
-            $display("FAIL freq: CH2's N %h %h in a pass without it", sq0, v);
+        #1000000;
+        @(posedge clk) #1 rst = 1;
+        repeat (4) @(posedge clk);
+        #1 rst = 0;
+        mcu.write(`R_FREQ_GATE, 16'd1);
+        s_got = 0;
+        for (tries = 0; s_got == 0 && tries < 100; tries = tries + 1) begin
+            #20000;
+            counter(0, s_got, e_got, c_got);
+        end
+        // the gate starts at the reset, in any phase: 499 or 500 rises in it (stale counts would be 1000 edges)
+        check(0, "first gate after a reset", 124900, 250.0, 0.0);
+        mcu.read(`R_FREQ_LEVEL, v);
+        if (v !== 16'd0) begin
+            $display("FAIL freq: FREQ_LEVEL %h after a reset", v);
             errors = errors + 1;
         end
         if (errors == 0) $display("PASS freq");

@@ -43,6 +43,10 @@ static void hw_end(void *ctx);
 
 static bool hw_begin(void *ctx, enum selfcal_step step, char *why, size_t cap) {
     (void)ctx;
+    if (!scope_can_selfcal()) {  // nothing changed yet: no hw_end
+        note_text(why, cap, "Not with FreeHDS's gateware\nuntil its ADC clock is mapped");
+        return false;
+    }
     step_now = step;
     struct scope_channel c1, c2;
     struct scope_info si;

@@ -892,6 +892,9 @@ static void auto_toggle(uint32_t now) {
     if (autoset_active()) {
         autoset_cancel();
         toast("Auto Setup canceled", "", now);
+    } else if (!scope_can_autoset()) {
+        toast("No Auto Setup with this gateware yet", "", now);
+        log_printf("auto setup: refused, this gateware's backend has no measurements yet");
     } else {
         autoset_start(now);
         view.toast[0] = 0;

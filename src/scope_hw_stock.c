@@ -615,6 +615,8 @@ static void stock_wait_stop(void) {
 
 const struct scope_hw scope_hw_stock = {
     .depth = TIMEBASE_DEPTH,
+    .autoset = true,
+    .selfcal = true,
     .init = stock_init,
     .poll = stock_poll,
     .relay_poll = relay_poll,

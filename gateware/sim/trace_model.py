@@ -9,6 +9,8 @@ SIZE = 1 << AW
 COLS = 300
 BLACK, CH1, CH2, EDGE, DOT = range(5)
 FORMATS = ("two", "one", "peak two", "peak one", "hires one", "hires two")
+ONE_POINT = 1 << 16                     # the step's unit: 1/65536 point a column
+FINE = (1638, 3277, 6554, 3, 255)       # 5, 10, 20 ns/div's steps (0.025, 0.05, 0.1 point), and the finest bits
 
 
 def make(count, seed):
@@ -45,9 +47,12 @@ def make(count, seed):
             n_words -= n_words % 2
         npts = points_in(fmt, n_words)
         zoom = ("in" if i < len(FORMATS) else "out") if aimed else rnd.choice(("in", "out", "one", "any"))
-        step = {"in": rnd.randint(1, 255), "out": rnd.randint(257, 4 * 256), "one": rnd.choice((0, 256)),
-                "any": rnd.randint(0, 65535)}[zoom]
-        span = 300 * (step or 256)
+        # zoomed in: the first three at 5-20 ns/div's steps; then some with TRACE_STEP_FINE 0, as written before it was
+        fine = FINE[i] if i < 3 else rnd.choice((rnd.choice(FINE), rnd.randint(1, 255) << 8,
+                                                 rnd.randint(1, ONE_POINT - 1)))
+        step = {"in": fine, "out": rnd.randint(257 * 256, 4 * ONE_POINT), "one": rnd.choice((0, ONE_POINT)),
+                "any": rnd.choice((rnd.randint(0, 2 ** 24 - 1), rnd.randint(0, 65535) << 8))}[zoom]
+        span = 300 * (step or ONE_POINT) // 256
         lim = max(0, npts * 256 - span)
         inside = rnd.randint(0, lim)
         if aimed and lim >= 512:                    # from an odd point: a two-point word's second sample first
@@ -74,7 +79,8 @@ def points_in(fmt, n_words):
 def text(c):
     one, hires, peak = c["fmt"] in ("one", "peak one", "hires one"), c["fmt"].startswith("hires"), "peak" in c["fmt"]
     return (f"{int(one)} {int(hires)} {int(peak)} {c['src']} {c['first']:x} {c['len']:x} {c['start'] & 0xFFFFFFFF:x} "
-            f"{c['step']:x} {c['gain_a']:x} {c['gain_b']:x} {c['pos_a'] & 0xFFFF:x} {c['pos_b'] & 0xFFFF:x} "
+            f"{c['step'] >> 8:x} {c['step'] & 255:x} {c['gain_a']:x} {c['gain_b']:x} {c['pos_a'] & 0xFFFF:x} "
+            f"{c['pos_b'] & 0xFFFF:x} "
             f"{c['show']} {int(c['grid'])} {int(c['busy'])} {int(c['cancel'])} "
             + " ".join(f"{w:04x}" for w in c["rec"]))
 
@@ -122,14 +128,15 @@ def at_edge(pts, e, ch):
 
 
 def spans(c):
-    """Each column's values for A and B: (lowest, highest) over its edges and the points inside, or None."""
-    pts, step, out = points(c), c["step"] or 256, []
+    """Each column's values for A and B: (lowest, highest) over its edges and the points inside, or None. Edges are
+    placed to 1/65536 point and interpolated to 1/256."""
+    pts, step, out = points(c), c["step"] or ONE_POINT, []
     for col in range(COLS):
-        e0, e1 = c["start"] + col * step, c["start"] + (col + 1) * step
+        e0, e1 = c["start"] * 256 + col * step, c["start"] * 256 + (col + 1) * step
         cols = []
         for ch in (0, 1):
-            vals = [v for v in (at_edge(pts, e0, ch), at_edge(pts, e1, ch)) if v is not None]
-            vals += [pts[k][ch] for k in range(max(0, (e0 >> 8) + 1), min(len(pts), (e1 >> 8) + 1)) if ch in pts[k]]
+            vals = [v for v in (at_edge(pts, e0 >> 8, ch), at_edge(pts, e1 >> 8, ch)) if v is not None]
+            vals += [pts[k][ch] for k in range(max(0, (e0 >> 16) + 1), min(len(pts), (e1 >> 16) + 1)) if ch in pts[k]]
             cols.append((min(v[0] for v in vals), max(v[1] for v in vals)) if vals else None)
         out.append(cols)
     return out
@@ -206,8 +213,8 @@ def screen_points(c):
 
 def in_view(c):
     """The points a pass measures: those inside columns 0-299 (past START, up to its last edge), in the record."""
-    pts, step = points(c), c["step"] or 256
-    return pts[max(0, (c["start"] >> 8) + 1):max(0, min(len(pts), ((c["start"] + COLS * step) >> 8) + 1))]
+    pts, step = points(c), c["step"] or ONE_POINT
+    return pts[max(0, (c["start"] >> 8) + 1):max(0, min(len(pts), ((c["start"] * 256 + COLS * step) >> 16) + 1))]
 
 
 def levels(lv):

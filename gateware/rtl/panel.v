@@ -26,13 +26,15 @@ module panel #(
     reg [4:0] n;
     reg [8:0] h;
     reg [7:0] v;
-    wire      tick  = n == 5'd0;
+    reg       tick;                         // n is 0, registered as h_end is: off the counters' paths
+    reg       h_end;                        // h is the line's last
     wire      shown = h >= H_FIRST && h < H_FIRST + H_SHOWN && v >= V_FIRST && v < V_FIRST + V_SHOWN;
-    reg       shown1;                       // shown, settled long before the next tick: off ready's path
+    reg       shown1;                       // shown, settled long before the next tick: off ready's and the pins' paths
     assign ready = tick && shown1;
     assign {x, y} = {h - H_FIRST, v - V_FIRST};
     initial begin
         n = 5'd0;
+        {tick, h_end} = 2'b10;
         shown1 = 1'b0;
         h = 9'd0;
         v = 8'd0;
@@ -41,14 +43,17 @@ module panel #(
     end
     always @(posedge clk) begin
         n     <= n == CLKS - 5'd1 ? 5'd0 : n + 5'd1;
+        tick  <= n == CLKS - 5'd1;           // n is 0 next
+        h_end <= h == H_TOTAL - 9'd1;
         shown1 <= shown;
         start <= tick && h == 9'd0 && v == 8'd0;    // two lines ahead of the first pixel
         if (tick) begin
-            h <= h == H_TOTAL - 9'd1 ? 9'd0 : h + 9'd1;
-            if (h == H_TOTAL - 9'd1) v <= v == V_TOTAL - 8'd1 ? 8'd0 : v + 8'd1;
+            h <= h_end ? 9'd0 : h + 9'd1;
+            if (h_end) v <= v == V_TOTAL - 8'd1 ? 8'd0 : v + 8'd1;
         end
         if (rst) begin
             n <= 5'd0;
+            tick <= 1'b1;
             h <= 9'd0;
             v <= 8'd0;
             start <= 1'b0;
@@ -63,8 +68,8 @@ module panel #(
             if (tick) begin
                 pin_hsync <= h != 9'd0;
                 pin_vsync <= v != 8'd0;
-                pin_de    <= shown;
-                pin_rgb   <= shown && valid ? rgb : 16'd0;
+                pin_de    <= shown1;
+                pin_rgb   <= shown1 && valid ? rgb : 16'd0;
             end
         end
 endmodule

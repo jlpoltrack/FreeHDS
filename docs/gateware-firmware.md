@@ -75,7 +75,8 @@ the reads differ by the ID reads, now three); the full trace differs only in the
 
 19.3 KB of the zero-wait flash was free before the cut (`_fast_end` `0x0803B478`, 2026-12-18), 18.8 KB after it
 (`0x0803B660`: the table, its calls and the shared values cost 488 B), 14.3 KB after step 3 (`0x0803C6E8`: our
-backend is 4,232 B, all hot). Stock's register-level code is about
+backend is 4,232 B, all hot), 13.4 KB with the trigger delay, the finer step, the counters' levels and the review's
+fixes (`0x0803CA98`; Auto Setup's and self calibration's checks are in other files). Stock's register-level code is about
 16 KB of `scope.c`, `scope_meas.c` and `deepread.c` together with their policy. Ours goes in hot; if the two no longer
 fit, stock's backend joins `COLD_FILES` (only a unit still on stock's gateware runs it), judged by the bytes executed
 past `0x08040000` in regtrace's `ui` scenario ([internals.md](internals.md)), not by guess.
@@ -130,43 +131,66 @@ backend on what the model answers.
 `src/scope_hw_fh.c` drives map version 1 ([gateware-registers.md](gateware-registers.md)); `tests/test_gw_scope.c`
 runs it through `scope.h` on the harness. What it does, and what it leaves:
 
-- **Boot:** UNLOCK with map 1's key (another version stays locked: logged), OPEN bits 1-3 with bit 4 kept as found
-  (the generator's, for `gen.c`), the ADC in two's complement with its clocks on, the whole front end, FE_ATT once
-  with both channels named. Panel, palette and backlight stay `lcd.c`'s; `F8` is not written (ours resets the panel).
+- **Boot:** UNLOCK with map 1's key, OPEN bits 1-3 with bit 4 kept as found (the generator's, for `gen.c`), the ADC
+  in two's complement with its clocks off and then on (half B's lateness is taken only with them off, and a core-only
+  reset may leave them on), the whole front end, FE_ATT once with both channels named, to the stored ranges: never a
+  safe range first (owner, 2026-12-18). Under another map's gateware it logs once and writes nothing at all, whatever
+  the scope is asked. Panel, palette and backlight stay `lcd.c`'s; `F8` is not written (ours resets the panel).
 - **Front end:** FE_LINES from `scope_fe_gain(true)`, `scope_fe_input()` and the bandwidth bits; FE_POS from the
   position DACs; VRT_TRIM, VRT_OFFSET, VRT_CLIP and VRT_POS as stock's `59`/`5A`, `B2`/`B3`, `B4`-`B7`, `37`/`38`.
   FE_ATT is written only when a channel's attenuator bit changes, naming that channel alone; a capture under way
-  stops, and the next starts once FE_ATT's bit 8 is clear and 100 ms more have passed (stock's settle time). The ADC
+  stops, and the next starts once FE_ATT's bit 8 is clear and 100 ms more have passed (stock's settle time); a bit 8
+  still set after 1 s is logged and captures go on. The ADC
   clock phase (`D0`) is not written: how ours maps to stock's is stage 4's sweep.
 - **Acquisition:** stock's 8000 values a channel, so `scope.c`'s horizontal limits and pan hold (64K is step 5): two
   channels one value a word, one channel two, interleaved at 250 MS/s (half B half a clock late) at stock's fast
   timebases. Peak detect only from a divider of 2 (at 1 every sample is kept): a (max, min) pair over two sample times,
-  read back as max, min. PRE puts the trigger at the record's middle at h 0, moved by h columns as far as the record
-  reaches. Auto triggers by itself after one screen's time, at least 100 ms. `poll` starts each capture after the last,
-  Single stops after one; a trigger setting restarts the capture under way (ours takes them at its start). Roll is set
-  up (mode bit 6), its view following ACQ_COUNT.
+  read back as max, min. PRE puts the trigger at the record's middle at h 0, moved by h columns; past half a record PRE
+  is 0 and ACQ_DELAY the words from the trigger's to the record's first, rounded up (even in pairs), so every position
+  stock allows (5 M samples, up to 5 M words) keeps the screen's centre on the record. The trigger's place and START are
+  computed from the timebase exactly, not from the rounded step: at 5 ns/div and the largest h that step's 0.02 % would
+  be 1,200 values. Auto triggers by itself after one screen's time, at least 100 ms. `poll` starts each capture after
+  the last, Single stops after one; a trigger setting restarts the capture under way (ours takes them at its start).
+  Roll is set up (mode bit 6), its view following ACQ_COUNT.
 - **Trigger:** edge, with `cal_trig`'s level and stock's 12 counts of hysteresis, the source, AC coupling (the mean
-  over 2^20 clocks, 8 ms: our choice), force.
-- **Trace view:** each record's view puts its measured trigger (PRE, SUB, FRAC) on x 160 - h, with the gain and raise
+  over 2^20 clocks, 8 ms: our choice), force. With each level, FREQ_LEVEL: each channel's own DC level (the counters
+  have no AC mean), so the counters follow the trigger level (owner, 2026-12-18); reading them is step 5.
+- **Trace view:** each record's view puts its measured trigger (PRE - DELAY, SUB, FRAC) on x 160 - h, off the screen
+  when h is past 148, with the step in 8.16 (TRACE_STEP and TRACE_STEP_FINE), and the gain and raise
   of a V/div changed since the stop (stock's `6C`-`71`). While a capture runs the columns are held; a record's own
   pass is drawn before the next capture starts (at most 50 ms waited), so no record is drawn with another's view.
 - **Readout:** `record` and `screen` read RD_POS/RD_DATA; the screen gives 300 (max, min) columns of the trace view.
-  `window` gives the view's start and the measured trigger. A one-channel record has no CH2: zeros.
+  `window` gives the view's start and the measured trigger. A one-channel record has no CH2: zeros. While captures
+  follow each other one may complete during a read, and the gateware then reads the new record: ACQ_STATUS bit 3 is
+  checked before and after, and the read is done again from the new record (at most 3 times).
+- **Refused under ours** until their stage: Auto Setup (it acts on `measure`'s readings, zeros until step 5, and
+  would walk ranges across the attenuator) and self calibration (`:SYSTem:TRIM`, its keys: trims found before stage 4
+  maps the ADC clock's phase would be stored for the wrong one). `scope_hw`'s `autoset` and `selfcal` say so; the UI
+  shows a toast, self calibration its refusal message.
 - **Left for later:** measurements and counters (step 5: `measure` gives the scale and zeros, `poll` no max and min),
   high resolution (it needs a setting and its SCPI command first), the other trigger kinds and holdoff (`scope.c` has
   none yet), shutting the lock on a fault (before a hand-over `relay_release` shuts it).
 
-**Where ours falls short of stock** (gateware, not firmware): no trigger delay past the record (PRE + POST at most
-32,768 words, all of them the record), so a horizontal position past half a record shows an empty screen where stock
-delays; TRACE_STEP's 8 fractional bits put the 5-20 ns/div views off in scale, up to 6 % (two channels at 5 ns: 0.025
-points a column as 6/256); roll's positions do not wrap at the ring's end, so just after a wrap only the new part shows.
+**Where ours falls short of stock** (gateware, not firmware): roll's positions do not wrap at the ring's end, so just
+after a wrap only the new part shows. The two gaps step 3 found are closed (2026-12-18): a horizontal position past half
+a record showed an empty screen for want of a trigger delay (now ACQ_DELAY), and TRACE_STEP's 8 fractional bits put the
+5-20 ns/div views up to 6 % off in scale (now 16 with TRACE_STEP_FINE: 0.02 % at 5 ns).
 
-Tests (`test_gw_scope`, about 15 s for 300 ms of model time): boot picks ours, unlocks and opens, keeps the generator's
-bit; captures of known sines at 5 us (two channels), 10 us (one channel, DIV 2, falling) and 2 us (interleaved), each
-record equal to the scaled stream value for value, with the trigger on the level and edge; Single stops after one;
-Normal reports TRIG; peak's pairs and envelope; force; the screen readout's pairs; the panel shows CH1 in every column
-within its values, and CH2; roll's setup; every range on both channels gives stock's gain and coupling pins; FE_ATT
-written only on a change; the lines move 100 ms after the last change, and captures start again 100 ms after that.
+Tests (`test_gw_scope`, about 48 s for 490 ms of model time and two more boots): boot picks ours, unlocks and opens,
+keeps the generator's bit; captures of known sines at 5 us (two channels), 10 us (one channel, DIV 2, falling) and 2 us
+(interleaved), each record equal to the scaled stream value for value, with the trigger on the level and edge; Single
+stops after one; Normal reports TRIG; peak's pairs and envelope; force; the screen readout's pairs; the panel shows CH1
+in every column within its values, and CH2; roll's setup; every range on both channels gives stock's gain and coupling
+pins; FE_ATT written only on a change; the lines move 100 ms after the last change, and captures start again 100 ms
+after that; positions past the record (h 3000 at 5 us/div, 71,000 words of delay, and the largest at 5 ns/div,
+4,996,000), each record equal to the stream that many words on, the trigger where the stream itself crosses the level,
+and the panel showing the record where the view puts it; a 3-clock sine at 5 ns/div 120 columns a period on the panel,
+within one (TRACE_STEP alone made it 128). Every capture's trigger is checked on the stream as well as on the record.
+Also: positions within the record (h +-40 at 5 us/div, -4000 at 5 ns/div: PRE moved, no delay, the screen readout's
+trigger column); peak with both channels (each channel's pairs and envelope, and its screen readout); CH2 as the source
+(half B's edges, at CH2's level); Auto Setup and self calibration refused; a boot at 500 mV/div (one FE_ATT write, to
+the stored state; the lines move after the gateware's 100 ms rest, captures 100 ms later); and a gateware of another
+map, to which nothing is written.
 
 ## Steps
 
