@@ -17,7 +17,9 @@ module panel #(
     output reg        pin_hsync,
     output reg        pin_vsync,
     output reg        pin_de,
-    output reg [15:0] pin_rgb
+    output reg [15:0] pin_rgb,
+    output     [8:0]  x,            // the next pixel's place on the screen, held until it goes out
+    output     [7:0]  y
 );
     localparam [8:0] H_TOTAL = 9'd336, H_FIRST = 9'd10, H_SHOWN = 9'd320;
     localparam [7:0] V_TOTAL = 8'd244, V_FIRST = 8'd2, V_SHOWN = 8'd240;
@@ -27,6 +29,7 @@ module panel #(
     wire      tick  = n == 5'd0;
     wire      shown = h >= H_FIRST && h < H_FIRST + H_SHOWN && v >= V_FIRST && v < V_FIRST + V_SHOWN;
     assign ready = tick && shown;
+    assign {x, y} = {h - H_FIRST, v - V_FIRST};
     initial begin
         n = 5'd0;
         h = 9'd0;

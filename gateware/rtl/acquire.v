@@ -16,7 +16,10 @@ module acquire #(parameter AW = 15) (
     output reg              we,
     output reg     [AW-1:0] waddr,
     output reg       [15:0] wdata,
-    output reg     [AW-1:0] first       // the ring address of the record's oldest word
+    output reg     [AW-1:0] first,      // the ring address of the record's oldest word
+    output                  rec_one,    // and its format, for the traces
+    output                  rec_hires,
+    output                  rec_src
 );
     localparam IDLE = 3'd0, PREP = 3'd1, FILL = 3'd2, ARMED = 3'd3, POST = 3'd4, DONE = 3'd5;
     localparam [16:0] SIZE = 17'd1 << AW;
@@ -33,6 +36,7 @@ module acquire #(parameter AW = 15) (
     reg [31:0] t1_w, t1, t2_w, t2, hold_w, hold;
     reg [15:0] count_w, count;
     reg        one, ilv, peak, src, auto_on, hires, roll;
+    assign {rec_one, rec_hires, rec_src} = {one, hires, src};
     reg [31:0] written;                     // words since the start
     reg [31:0] cnt;                         // written, still while COUNT0 is read
     reg [15:0] cnt_hi;                      // and its high half, as COUNT0's read ends

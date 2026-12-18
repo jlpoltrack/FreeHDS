@@ -59,11 +59,24 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `49` | READY | read | | 1 once writes are taken, 0.5 ms after the PLL locks; 0 before, as writes made then are lost |
 | `AB` | BUZZER | read, write | 0 | Bit 0: 2 kHz on the buzzer |
 | `AD` | BACKLIGHT | read, write | 0 | 0 to 1000 of 1,001 steps, 10.4 kHz; more counts as 1000 |
-| `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed |
+| `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed. The traces take C2 (CH1) and C3 (CH2), the graticule's dots C7, as in stock |
+| `CD` | PALETTE_EDGE | read, write | 0 | RGB565 of the graticule's border, as stock's `CD` |
+| `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). Bit 4 reads 1 while a pass runs |
+| `D1` | TRACE_START | read, write | 0 | The first record word drawn, counted as RD_POS |
+| `D2` | TRACE_STEP | read, write | 0 | Record words a column, 0 counting as 1 |
 | `F8` | PANEL_RESET | read, write | | Any write resets the panel for 0.77 ms; it is also reset once by itself when the PLL has locked. Reads 1 when the panel is out of reset |
 | `FC` | PANEL_SETUP | read, write | 0 | A write sends 16 bits to the panel's setup registers, in 52 us. One more may wait; the next replaces it. A word waits while the panel is in reset (`F8`). Reads 1 while any is left |
 
 Every other index reads 0 and ignores writes.
+
+**Traces** (LAYERS bit 1 shows them, under the MCU's frame where its pixel value is 0): at each frame's start, unless
+one is still running, a pass reads 300 columns of TRACE_STEP words from TRACE_START on, through the record's port, and
+shows them once all are in. A column spans each channel's lowest to highest sample and reaches to the last sample of the
+column before, so the trace never breaks, as stock draws it. Samples sit 25 a division with 0 on row 120 and are clipped
+to rows 20-219; columns are x 11-310, inside stock's border at x 10 and 311, y 19 and 220, with dots every 5 pixels on
+lines every 25. The record's format decides the samples: two channels give one each a word, one channel and interleaved
+both bytes to the captured channel, high resolution the word's high byte (two channels: words alternate A, B; keep
+TRACE_STEP even). CH1 is drawn over CH2.
 
 **A record word** holds two 8-bit signed samples (in high resolution one 16-bit sum), and covers a window of time:
 

@@ -24,6 +24,10 @@
 `define R_BUZZER      8'hAB
 `define R_BACKLIGHT   8'hAD
 `define R_PALETTE     8'hC0  // C0-CC: pixel values 3-15
+`define R_PALETTE_EDGE 8'hCD // the graticule's border
+`define R_TRACE_CTRL  8'hD0
+`define R_TRACE_START 8'hD1
+`define R_TRACE_STEP  8'hD2
 `define R_PANEL_RESET 8'hF8
 `define R_PANEL_SETUP 8'hFC
 

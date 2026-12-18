@@ -23,7 +23,8 @@ scope. The rest is first thoughts (2026-12-16) on an EG4X20 design for the core 
 | `trigger.v`, `trig_step.v` | Every trigger kind on two levels with hysteresis, holdoff and AC coupling, on every sample, two a clock, and the crossing's place between two samples |
 | `acquire.v` | One capture: decimation, peak detect, high resolution, roll, pre-trigger ring, auto and forced triggers |
 | `record_mem.v`, `record_block.v`, `readout.v` | The record in all 16 ERAM32K blocks, and the MCU's way through it at the bus's full pace |
-| `record_port.v` | The record's one read port, shared: readout goes first (a word every 17 clocks at most, its timing unchanged), the trace drawer (package D) every clock readout leaves free; a word comes 3 clocks after its grant |
+| `traces.v`, `trace_cols.v`, `trace_layer.v` | The FPGA's own layer: 300 columns of each channel's span read from the record each frame into a double-buffered store (4 ERAM9K), drawn under the MCU's frame with stock's graticule and colours |
+| `record_port.v` | The record's one read port, shared: readout goes first (a word every 17 clocks at most, its timing unchanged), the trace drawer every clock readout leaves free; a word comes 3 clocks after its grant |
 | `vendor/pll_125.v`, `vendor/fpga_reboot.v` | The PLL, and the multi-boot cell (`rebootn` high from configuration on) |
 
 Registers and the bus timing it needs: [gateware-registers.md](gateware-registers.md). Tests and builds:
@@ -31,8 +32,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-17 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 4852 (24.8 %) | 3784 (19.3 %) | 38 of 64 ERAM9K, 16 of 16 ERAM32K | 127 MHz; 0.14 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 8104 (41.3 %) | 3715 (19.0 %) | 36 ERAM32K | no timing |
+| TD 2026.2 SP1, routed | 5563 (28.4 %) | 4227 (21.6 %) | 42 of 64 ERAM9K, 16 of 16 ERAM32K | 127 MHz; 0.14 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 9228 (47.1 %) | 4212 (21.5 %) | 36 ERAM32K, 4 ERAM9K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.

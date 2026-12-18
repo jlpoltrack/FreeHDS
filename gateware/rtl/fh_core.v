@@ -46,11 +46,14 @@ module fh_core #(
     output     [15:0] px_rgb,       // hole and layer not yet applied
     output            px_hole,      // nothing of the MCU's layer here
     output            px_first,
-    output            px_last
+    output            px_last,
+    input      [8:0]  px_x,         // the panel's next pixel
+    input      [7:0]  px_y,
+    output     [15:0] px_below      // what shows through the hole: the traces and graticule
 );
     wire        wr, rd_end, rd_busy, unlocked;
     wire [7:0]  wa, ra;
-    wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec, rd_fe, rd_vrt, rd_panel, rd_board, rd_phase;
+    wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec, rd_fe, rd_vrt, rd_panel, rd_board, rd_phase, rd_trc;
     wire [3:1]  open;
     reg  [15:0] rd;
 
@@ -74,7 +77,9 @@ module fh_core #(
                      .wdata(f_wd), .gate(f_gate));
     frame_store store (.aclk(clk), .a_we(f_we), .a_addr(f_wa), .a_wdata(f_wd), .a_rdata(f_back), .rclk(clk), .re(f_re),
                        .raddr(f_ra), .rdata(f_rd));
-    palette pal (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_pal), .value(p_val), .rgb(p_rgb));
+    wire [15:0] c_ch1, c_ch2, c_dot, c_edge;
+    palette pal (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_pal), .value(p_val), .rgb(p_rgb),
+                 .c_ch1(c_ch1), .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge));
     frame_reader reader (
         .clk(clk), .rst(rst), .start(px_start), .re(f_re), .raddr(f_ra), .rdata(f_rd), .value(p_val),
         .value_rgb(p_rgb), .valid(px_valid), .ready(px_ready), .rgb(px_rgb), .hole(hole), .first(px_first),
@@ -93,10 +98,9 @@ module fh_core #(
                      .pin_light(backlight),
                      .pin_buzzer(buzzer), .pin_comp(probe_comp));
     assign px_hole = hole || !layers[0];
-    wire unused = &{1'b0, layers[1]};       // the traces come with their own block
 
     always @(posedge clk)
-        rd <= rd_sys | rd_pal | rd_adc | rd_acq | rd_rec | rd_fe | rd_vrt | rd_panel | rd_board | rd_phase |
+        rd <= rd_trc | rd_sys | rd_pal | rd_adc | rd_acq | rd_rec | rd_fe | rd_vrt | rd_panel | rd_board | rd_phase |
               (ra == `R_LCD_DATA ? f_back : ra == `R_LCD_WRITE ? {f_gate, f_wa} : 16'd0);
 
     // What drives a relay, a DAC, the generator or any other part takes its writes from here, not from wr
@@ -125,16 +129,20 @@ module fh_core #(
     wire        m_we;
     wire [14:0] m_wa, m_ra, m_first;
     wire [15:0] m_wd, m_rd;
+    wire        d_req, d_gnt, d_val, r_one, r_hires, r_src;   // the drawer's side of the port; the record's format
+    wire [14:0] d_addr;
     acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy),
-                 .rd(rd_acq), .s_a(v_a), .s_b(v_b), .we(m_we), .waddr(m_wa), .wdata(m_wd), .first(m_first));
+                 .rd(rd_acq), .s_a(v_a), .s_b(v_b), .we(m_we), .waddr(m_wa), .wdata(m_wd), .first(m_first),
+                 .rec_one(r_one), .rec_hires(r_hires), .rec_src(r_src));
     record_mem record (.clk(clk), .we(m_we), .waddr(m_wa), .wdata(m_wd), .raddr(m_ra), .rdata(m_rd));
     wire        o_req, o_gnt, o_val;
-    /* verilator lint_off UNUSEDSIGNAL */  // the drawer's side of the port: package D reads it
-    wire        d_gnt, d_val;
-    /* verilator lint_on UNUSEDSIGNAL */
     wire [14:0] o_addr;
     readout out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd[14:0]), .ra(ra), .rd_end(rd_end), .rd(rd_rec),
                  .first(m_first), .req(o_req), .addr(o_addr), .gnt(o_gnt), .val(o_val), .rdata(m_rd));
     record_port port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
-                        .b_req(1'b0), .b_addr(15'd0), .b_gnt(d_gnt), .b_val(d_val), .raddr(m_ra));
+                        .b_req(d_req), .b_addr(d_addr), .b_gnt(d_gnt), .b_val(d_val), .raddr(m_ra));
+    traces trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_trc), .frame(px_start), .x(px_x),
+                .y(px_y), .on(layers[1]), .c_ch1(c_ch1), .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .first(m_first),
+                .one(r_one), .hires(r_hires), .src(r_src), .req(d_req), .addr(d_addr), .gnt(d_gnt), .val(d_val),
+                .rdata(m_rd), .below(px_below));
 endmodule

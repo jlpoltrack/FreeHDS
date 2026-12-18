@@ -70,7 +70,8 @@ has to measure, and the design meets 125 MHz with the traced balls. Package A: p
 a panel model with stock's counts that gets the loader's own register writes. Of B: the front end's lines, the samples'
 scaling, the ADC's clock phase in 125 ps steps and the sampling edge of each half, simulated; their safe levels, 0, are stock's.
 Package C: every trigger kind, holdoff and AC trigger coupling, high resolution and roll, checked against the Python model clock by
-clock, and the record's read port shared, a second reader busy throughout. The firmware's side comes with F.
+clock, and the record's read port shared, a second reader busy throughout. Of D: the traces and graticule as stock draws
+them, pixel by pixel against a Python model. The firmware's side comes with F.
 
 Branch `gateware-draft` has an untested first version of most of A to E with other indexes: read it for ideas, then write each
 block new against its testbench.

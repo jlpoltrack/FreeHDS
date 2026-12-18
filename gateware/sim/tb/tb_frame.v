@@ -23,7 +23,7 @@ module tb_frame;
                  .adc_b_fall(8'd0), .adc_clk_on(), .adc_clk_late(), .adc_step(), .adc_earlier(),
                  .adc_step_done(1'b1), .bus_q(q), .bus_oe(oe), .reboot(reboot), .reboot_addr(reboot_addr),
                  .px_start(start), .px_valid(valid), .px_ready(ready), .px_rgb(rgb), .px_hole(hole),
-                 .px_first(first), .px_last(last));
+                 .px_first(first), .px_last(last), .px_x(9'd0), .px_y(8'd0), .px_below());
 
     reg [15:0] frame [0:19199];
     reg [15:0] pal [0:12];

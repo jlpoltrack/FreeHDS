@@ -19,12 +19,14 @@ import sys
 import zlib
 
 import acq_model
+import trace_model
 
 GW = pathlib.Path(__file__).resolve().parent.parent
 ROOT = GW.parent
 OUT = ROOT / "build" / "gateware-sim"
 BUILD_ID = 0x1234567E
 TIMEOUT = 600
+TRACE_PICTURES = 12        # tb_trace: random records drawn and compared pixel by pixel
 
 
 def tool(name):
@@ -135,6 +137,11 @@ def simulate(name, captures, seed):
             (OUT / file).write_text("\n".join(lines) + "\n")
         (OUT / "panel.hex").unlink(missing_ok=True)
         args = [f"+writes={OUT}/panel.writes", f"+frame={OUT}/panel.frame", f"+want={OUT}/panel.want", f"+out={OUT}/panel.hex"]
+    if name == "trace":
+        pics = trace_model.make(TRACE_PICTURES, seed)
+        (OUT / "trace.txt").write_text("".join(trace_model.text(c) + "\n" for c in pics))
+        (OUT / "trace.out").unlink(missing_ok=True)
+        args = [f"+cases={OUT}/trace.txt", f"+out={OUT}/trace.out"]
     if name == "acq":
         cases = acq_model.make(captures, seed)
         (OUT / "acq.txt").write_text("".join(acq_model.text(c) + "\n" for c in cases))
@@ -156,7 +163,23 @@ def simulate(name, captures, seed):
     if name == "acq" and ok:
         ok, more = acq_report(cases, (OUT / "acq.out").read_text().splitlines())
         text += more
+    if name == "trace" and ok:
+        ok, more = trace_report(pics, (OUT / "trace.out").read_text().splitlines())
+        text += more
     return ok, text
+
+
+def trace_report(pics, lines):
+    """Each picture pixel by pixel against the model's."""
+    wrong = []
+    for i, c in enumerate(pics):
+        got, want = lines[i * 240:(i + 1) * 240], trace_model.picture(c)
+        bad = [(x, y) for y in range(240) for x in range(320) if y >= len(got) or got[y][x:x + 1] != want[y][x]]
+        if bad:
+            wrong.append(f"  picture {i}: {len(bad)} pixels differ, the first at x {bad[0][0]}, y {bad[0][1]}; "
+                         + str({k: v for k, v in c.items() if k != "rec"}) + "\n")
+    text = f"pictures: {len(pics)}, {len(wrong)} differ\n" + "".join(wrong[:8])
+    return not wrong and len(lines) == 240 * len(pics), text
 
 
 def acq_report(cases, lines):

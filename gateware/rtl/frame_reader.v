@@ -30,7 +30,10 @@ module frame_reader #(parameter WORDS = 19200) (
     reg        load;                // rdata moves to cur at the next chance
     reg [14:0] left;                // words still to show, cur included
     reg        top;                 // the next pixel is the frame's first
-    initial left = WORDS[14:0];
+    initial begin
+        left = WORDS[14:0];
+        {raddr, valid, rgb, hole, first, last, cur, fill, fetch, sub, run, load, top} = {15'd0, 20'd0, 16'd0, 8'd0};
+    end
     wire       move = !valid || ready;
     wire       next = load || (run && move && sub == 2'd3);
     assign re = fetch || fill != 2'd0;

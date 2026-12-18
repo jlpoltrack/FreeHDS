@@ -63,7 +63,9 @@ module fh_top (
 
     wire        live, reboot, start, valid, ready, hole, first, last;
     wire [7:0]  reboot_addr;
-    wire [15:0] rgb;
+    wire [15:0] rgb, below;
+    wire [8:0]  px_x;
+    wire [7:0]  px_y;
     fh_core #(.BUILD(`FH_BUILD_ID)) core (
         .clk(clk), .rst(rst), .pll_lock(lock_s[1]), .bus_a(bus_a), .bus_d(bus_d), .bus_ne(bus_ne),
         .bus_noe(bus_noe), .bus_nwe(bus_nwe), .bus_q(q), .bus_oe(oe), .reboot(reboot), .reboot_addr(reboot_addr),
@@ -74,11 +76,12 @@ module fh_top (
         .lcd_reset(lcd_reset), .lcd_cs(lcd_cs), .lcd_scl(lcd_scl), .lcd_sda(lcd_sda), .backlight(backlight),
         .buzzer(buzzer), .probe_comp(probe_comp),
         .px_start(start), .px_valid(valid), .px_ready(ready), .px_rgb(rgb), .px_hole(hole), .px_first(first),
-        .px_last(last));
+        .px_last(last), .px_x(px_x), .px_y(px_y), .px_below(below));
 
     fpga_reboot reload (.clk(clk), .rst(rst), .request(reboot), .flash_addr(reboot_addr));
 
-    panel lcd (.clk(clk), .rst(rst), .live(live), .start(start), .valid(valid), .ready(ready), .rgb(hole ? 16'd0 : rgb),
-               .pin_clk(lcd_clk), .pin_hsync(lcd_hsync), .pin_vsync(lcd_vsync), .pin_de(lcd_de), .pin_rgb(lcd_rgb));
+    panel lcd (.clk(clk), .rst(rst), .live(live), .start(start), .valid(valid), .ready(ready), .rgb(hole ? below : rgb),
+               .pin_clk(lcd_clk), .pin_hsync(lcd_hsync), .pin_vsync(lcd_vsync), .pin_de(lcd_de), .pin_rgb(lcd_rgb),
+               .x(px_x), .y(px_y));
     wire unused = &{1'b0, first, last};
 endmodule
