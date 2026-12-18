@@ -142,11 +142,12 @@ module fh_core #(
     wire [15:0] m_wd, m_rd;
     wire        d_req, d_gnt, d_val, r_one, r_hires, r_src;   // the drawer's side of the port; the record's format
     wire        r_ok, r_split, r_bank, r_peak;                // the record shown: there is one, in a half, which
-    wire        r_new, w_begin, w_split, w_bank, p_split, p_bank;   // a record in; a capture writing; the drawer's half
+    wire        r_new, w_begin, w_split, w_bank, p_busy, p_split, p_bank;    // a record in; a capture writing; a pass
     wire [15:0] r_len;
     wire [14:0] d_addr;
     acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy),
-                 .rd(rd_acq), .s_a(v_a), .s_b(v_b), .we(m_we), .waddr(m_wa), .wdata(m_wd), .first(m_first),
+                 .p_busy(p_busy), .p_split(p_split), .p_bank(p_bank), .rd(rd_acq), .s_a(v_a), .s_b(v_b), .we(m_we),
+                 .waddr(m_wa), .wdata(m_wd), .first(m_first),
                  .rec_ok(r_ok), .rec_split(r_split), .rec_bank(r_bank), .rec_one(r_one), .rec_hires(r_hires),
                  .rec_src(r_src), .rec_peak(r_peak), .rec_len(r_len), .rec_new(r_new), .w_begin(w_begin),
                  .w_split(w_split), .w_bank(w_bank));
@@ -162,7 +163,7 @@ module fh_core #(
                 .y(px_y), .sx(s_x), .sy(s_y), .s_below(s_below), .hold(s_on), .on(layers[1]), .c_ch1(c_ch1),
                 .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .first(m_first),
                 .shown(r_ok), .split(r_split), .bank(r_bank), .rec_new(r_new), .w_begin(w_begin), .w_split(w_split),
-                .w_bank(w_bank), .p_split(p_split), .p_bank(p_bank), .len(r_len), .one(r_one), .hires(r_hires),
-                .peak(r_peak), .src(r_src), .req(d_req), .addr(d_addr), .gnt(d_gnt), .val(d_val),
+                .w_bank(w_bank), .p_busy(p_busy), .p_split(p_split), .p_bank(p_bank), .len(r_len), .one(r_one),
+                .hires(r_hires), .peak(r_peak), .src(r_src), .req(d_req), .addr(d_addr), .gnt(d_gnt), .val(d_val),
                 .rdata(m_rd), .below(px_below));
 endmodule

@@ -25,7 +25,7 @@ core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one
 | `acquire.v` | One capture: decimation, peak detect, high resolution, roll, pre-trigger ring, auto and forced triggers; keeps the last complete record shown in its half of the ring while the next fits the other |
 | `record_mem.v`, `record_block.v`, `readout.v` | The record in all 16 ERAM32K blocks, and the MCU's way through it at the bus's full pace |
 | `traces.v`, `trace_cols.v`, `trace_layer.v`, `trace_pixel.v` | The FPGA's own layer: each frame, 300 columns of each channel's span over a view of the shown record (start and step in 1/256 point, interpolated at the column edges, gain and position for each channel, a 3-pixel pen) into a double-buffered store (4 ERAM9K), drawn under the MCU's frame with stock's graticule and colours; its read port serves the panel first and the read-back between |
-| `record_port.v` | The record's one read port, shared: readout goes first and is never held (two clocks in a row after RD_POS, then one a read), the trace drawer every clock readout leaves free; a word comes 3 clocks after its grant; addresses wrap inside the shown record's half |
+| `record_port.v` | The record's one read port, shared: readout goes first and is never held (two clocks in a row after RD_POS, then one a read), the trace drawer every clock readout leaves free; a word comes 3 clocks after its grant; readout's addresses wrap inside the shown record's half, the drawer's inside the one it took at its start |
 | `vendor/pll_125.v`, `vendor/fpga_reboot.v` | The PLL, and the multi-boot cell (`rebootn` high from configuration on) |
 
 Registers and the bus timing it needs: [gateware-registers.md](gateware-registers.md). Tests and builds:
@@ -33,8 +33,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 8141 (41.5 %) | 5881 (30.0 %) | 42 of 64 ERAM9K, 16 of 16 ERAM32K | 126 MHz; 0.02 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 17856 (91.1 %) | 6220 (31.7 %) | 36 ERAM32K, 4 ERAM9K | no timing |
+| TD 2026.2 SP1, routed | 8126 (41.5 %) | 5868 (29.9 %) | 42 of 64 ERAM9K, 16 of 16 ERAM32K | 127 MHz; 0.10 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 17858 (91.1 %) | 6221 (31.7 %) | 36 ERAM32K, 4 ERAM9K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.

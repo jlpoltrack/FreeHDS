@@ -16,27 +16,34 @@ module tb_flip;
     wire     [AW:0]   r_len;
     wire     [AW-1:0] waddr, first, raddr, t_addr;
     wire     [15:0]   wdata, rdata, rd_acq, rd_trc, below;
-    wire              t_req, t_gnt, t_val, o_gnt, o_val;
+    wire              t_req, t_gnt, t_val, o_gnt, o_val, p_busy;
+    reg               o_req = 0;                // readout's side of the port, driven here
+    reg      [AW-1:0] o_addr = 0;
     acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd_busy(1'b0),
-                            .rd(rd_acq), .s_a(s_a), .s_b(s_b), .we(we), .waddr(waddr), .wdata(wdata), .first(first),
+                            .p_busy(p_busy), .p_split(p_split), .p_bank(p_bank), .rd(rd_acq), .s_a(s_a), .s_b(s_b),
+                            .we(we), .waddr(waddr), .wdata(wdata), .first(first),
                             .rec_ok(r_ok), .rec_split(r_split), .rec_bank(r_bank), .rec_one(r_one),
                             .rec_hires(r_hires), .rec_src(r_src), .rec_peak(r_peak), .rec_len(r_len), .rec_new(r_new),
                             .w_begin(w_begin), .w_split(w_split), .w_bank(w_bank));
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
-    record_port #(.AW(AW)) port_r (.clk(clk), .a_req(1'b0), .a_addr({AW{1'b0}}), .a_gnt(o_gnt), .a_val(o_val),
+    record_port #(.AW(AW)) port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .split(r_split),
                                    .bank(r_bank), .b_split(p_split), .b_bank(p_bank), .raddr(raddr));
     traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_trc), .frame(frame),
                            .x(9'd0), .y(8'd0), .on(1'b1), .sx(9'd0), .sy(8'd0), .s_below(), .hold(1'b0), .c_ch1(16'd1),
                            .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3),
                            .first(first), .shown(r_ok), .split(r_split), .bank(r_bank), .rec_new(r_new),
-                           .w_begin(w_begin), .w_split(w_split), .w_bank(w_bank), .p_split(p_split), .p_bank(p_bank),
-                           .len(r_len), .one(r_one), .hires(r_hires), .peak(r_peak), .src(r_src), .req(t_req),
+                           .w_begin(w_begin), .w_split(w_split), .w_bank(w_bank), .p_busy(p_busy), .p_split(p_split),
+                           .p_bank(p_bank), .len(r_len), .one(r_one), .hires(r_hires), .peak(r_peak), .src(r_src),
+                           .req(t_req),
                            .addr(t_addr), .gnt(t_gnt), .val(t_val), .rdata(rdata), .below(below));
 
-    integer errors = 0, dones = 0, news = 0, begins = 0, begins_busy = 0;
+    integer errors = 0, dones = 0, news = 0, begins = 0, begins_busy = 0, waited = 0;
+    reg     waiting_d = 0;
     always @(posedge clk) begin
         if (trc.done) dones <= dones + 1;
+        if (acq.waiting && !waiting_d) waited <= waited + 1;
+        waiting_d <= acq.waiting;
         if (r_new) news <= news + 1;
         if (w_begin) begins <= begins + 1;
         if (w_begin && trc.busy) begins_busy <= begins_busy + 1;
@@ -51,6 +58,15 @@ module tb_flip;
         begin
             @(posedge clk) #1 frame = 1;
             @(posedge clk) #1 frame = 0;
+        end
+    endtask
+    // One word through readout's side of the port, as readout reads the shown record
+    task rd_a(input [AW-1:0] ad, output [15:0] w);
+        begin
+            @(posedge clk) #1 {o_req, o_addr} = {1'b1, ad};
+            @(posedge clk) #1 o_req = 0;
+            while (!o_val) @(posedge clk) #1;
+            w = rdata;
         end
     endtask
     task wait_pass;
@@ -104,7 +120,21 @@ module tb_flip;
             repeat (4) @(posedge clk);
         end
     endtask
-    integer d0, n0, b0;
+    // ACQ_CMD start with a frame i clocks after it, so the capture's begin may meet the pass's start; another k on
+    task capture_go(input integer i, input integer k);
+        begin
+            fork
+                write(`R_ACQ_CMD, 16'd1);
+                begin
+                    repeat (i) @(posedge clk);
+                    pulse;
+                    repeat (k - 1) @(posedge clk);
+                    pulse;
+                end
+            join
+        end
+    endtask
+    integer d0, n0, b0, i, k;
     reg [15:0] v;
     initial begin
         repeat (4) @(posedge clk);
@@ -125,6 +155,17 @@ module tb_flip;
         repeat (200) @(posedge clk);
         {d0, n0} = {dones, news};
         pulse;
+        while (!r_new) @(posedge clk);
+        repeat (2) @(posedge clk);
+        if (!trc.busy || p_bank == r_bank) begin
+            $display("FAIL flip: no pass on half %0d while record 2 is shown in half %0d", p_bank, r_bank);
+            errors = errors + 1;
+        end
+        rd_a(first + 10'd5, v);
+        if (v[7:0] !== 8'hCE) begin
+            $display("FAIL flip: readout read %h during the pass on record 1, not record 2's (+-50: CE)", v);
+            errors = errors + 1;
+        end
         wait_pass;
         if (news != n0 + 1 || dones != d0 + 1) begin
             $display("FAIL flip: %0d records in during the pass (want 1), %0d passes shown (want 1)", news - n0,
@@ -145,21 +186,25 @@ module tb_flip;
             $display("FAIL flip: record 2 drawn, but bit 6 is 0");
             errors = errors + 1;
         end
-        // a pass on record 2; record 3 goes into half 0 (the pass goes on), record 4 into half 1: that ends it unshown
-        {d0, b0} = {dones, begins_busy};
+        // a pass on record 2; record 3 goes into half 0 (the pass goes on), record 4 would write half 1: it waits
+        {d0, b0, n0} = {dones, begins_busy, waited};
         pulse;
         capture(8'sd20, 16'd0, 16'd16);
         complete;
         capture(-8'sd20, 16'd0, 16'd16);
-        complete;
-        wait_pass;
-        if (dones != d0 || begins_busy != b0 + 2) begin
-            $display("FAIL flip: record 2 written over during its pass: %0d passes shown (want 0), %0d captures begun",
-                     dones - d0, begins_busy - b0);
-            $display("    during it (want 2)");
+        repeat (30) @(posedge clk);
+        if (!trc.busy || acq.state != 3'd1) begin
+            $display("FAIL flip: record 4 not waiting in PREP for the pass on record 2 (state %0d)", acq.state);
             errors = errors + 1;
         end
-        check("after the pass ended unshown", 8'd169);
+        complete;
+        wait_pass;
+        if (dones != d0 + 1 || begins_busy != b0 + 1 || waited != n0 + 1) begin
+            $display("FAIL flip: %0d passes shown (want 1), %0d captures begun during it (want 1), %0d waited",
+                     dones - d0, begins_busy - b0, waited - n0);
+            errors = errors + 1;
+        end
+        check("the pass record 4 waited for", 8'd169);
         write(`R_TRACE_STEP, 16'h000C);             // 14 of its 16 points over 300 columns
         write(`R_TRACE_CTRL, 16'd3);
         pulse;
@@ -182,8 +227,57 @@ module tb_flip;
         pulse;
         wait_pass;
         check("that record (+10: row 109)", 8'd109);
-        // roll begun while a pass runs: it ends unshown
-        d0 = dones;
+        // roll begun in the clock a pass goes (the one cancel left), then a frame 1-8 clocks on: that pass starts clean
+        // The record before fills the memory with the value roll writes, so only a stray write could change a row.
+        for (k = 1; k <= 8; k = k + 1) begin
+            capture(8'sd10, 16'd0, 16'd1024);
+            complete;
+            write(`R_ACQ_MODE, 16'h0040);
+            b0 = begins_busy;
+            for (i = 0; i < 6 && begins_busy == b0; i = i + 1) begin
+                d0 = dones;
+                capture_go(i, k);
+                wait_pass;
+            end
+            if (begins_busy == b0 || dones != d0 + 1) begin
+                $display("FAIL flip: %0d begins met a pass's start, %0d passes then shown (want 1, 1)",
+                         begins_busy - b0, dones - d0);
+                errors = errors + 1;
+            end
+            check("a pass going just after a cancelled one", 8'd109);
+        end
+        // run mode: captures back to back, a frame every 3,000 clocks: every pass is shown
+        {d0, b0} = {dones, begins_busy};
+        fork
+            repeat (12) begin
+                pulse;
+                repeat (2998) @(posedge clk);
+            end
+            repeat (12) begin
+                capture(8'sd30, 16'd0, 16'd512);
+                complete;
+            end
+        join
+        wait_pass;
+        if (dones - d0 < 12 || begins_busy != b0) begin
+            $display("FAIL flip: run mode: %0d of 12 passes shown, %0d captures begun during one", dones - d0,
+                     begins_busy - b0);
+            errors = errors + 1;
+        end
+        // a record in half 1, then roll begun during its pass: roll waits for it, and bit 6 then reads 0
+        capture(8'sd10, 16'd0, 16'd512);
+        complete;
+        capture(8'sd10, 16'd0, 16'd512);
+        complete;
+        pulse;
+        wait_pass;
+        ctrl(v);
+        if (!r_split || !r_bank || !v[6]) begin
+            $display("FAIL flip: the record before roll: split %b, half %b, bit 6 %b (want 1 1 1)", r_split, r_bank,
+                     v[6]);
+            errors = errors + 1;
+        end
+        {d0, n0} = {dones, waited};
         pulse;
         repeat (100) @(posedge clk);
         if (!trc.busy) begin
@@ -194,11 +288,14 @@ module tb_flip;
         write(`R_ACQ_MODE, 16'h0040);
         write(`R_ACQ_CMD, 16'd1);
         wait_pass;
-        if (dones != d0) begin
-            $display("FAIL flip: roll begun during a pass: it was shown");
+        repeat (4) @(posedge clk);
+        ctrl(v);
+        if (dones != d0 + 1 || waited != n0 + 1 || v[6]) begin
+            $display("FAIL flip: roll begun during a pass: %0d shown (want 1), %0d waited (want 1), bit 6 %b (want 0)",
+                     dones - d0, waited - n0, v[6]);
             errors = errors + 1;
         end
-        check("after roll began", 8'd109);
+        check("the pass roll waited for", 8'd109);
         if (errors == 0) $display("PASS flip");
         $finish;
     end

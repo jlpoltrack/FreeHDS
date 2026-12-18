@@ -28,6 +28,7 @@ module traces #(parameter AW = 15) (
     input               w_begin,        // one clock: a capture begins writing half w_bank, or all (not w_split)
     input               w_split,
     input               w_bank,
+    output              p_busy,         // a pass runs, reading half p_bank (or, not p_split, all): acquire waits for it
     output              p_split,        // the half the drawer reads, for record_port
     output              p_bank,
     input      [AW:0]   len,
@@ -65,13 +66,14 @@ module traces #(parameter AW = 15) (
     trace_layer layer (.clk(clk), .rst(rst), .x(x), .y(y), .show(ctrl[1:0]), .grid(ctrl[2]), .c_ch1(c_ch1),
                        .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .we(we), .wa(wa_c), .wd_a(wd_a), .wd_b(wd_b),
                        .swap(done), .below(lay), .sx(sx), .sy(sy), .s_below(s_lay));
+    assign p_busy = busy;
     assign below = on ? lay : 16'h0000;
     assign s_below = on ? s_lay : 16'h0000;
     wire unused = &{1'b0, s1[15:13]};
     always @(posedge clk) begin
+        if (rec_new) {drawn, fresh} <= 2'b00;        // bit 6 tells of the record shown now: a pass going now reads it
         if (go && !busy && shown) fresh <= 1'b1;     // a pass may start now, with the view applied
-        if (done && fresh) drawn <= 1'b1;
-        if (rec_new) {drawn, fresh} <= 2'b00;        // bit 6 tells of the record shown now
+        if (done && fresh && !rec_new) drawn <= 1'b1;
         if (wr && wa == `R_TRACE_CTRL) begin
             ctrl <= wd[3:0];
             {s0, st, s1, ga, gb, pa, pb} <= {w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb};

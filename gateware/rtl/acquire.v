@@ -10,6 +10,9 @@ module acquire #(parameter AW = 15) (
     input             [7:0] ra,
     input                   rd_end,         // a read has ended: ACQ_COUNT's halves
     input                   rd_busy,        // a read is under way at ra
+    input                   p_busy,         // a trace pass reads half p_bank (or, not p_split, all of the record)
+    input                   p_split,
+    input                   p_bank,
     output reg       [15:0] rd,
     input signed      [7:0] s_a,
     input signed      [7:0] s_b,
@@ -26,7 +29,7 @@ module acquire #(parameter AW = 15) (
     output reg              rec_src,
     output reg              rec_peak,
     output reg       [AW:0] rec_len,    // its words (roll: the ring's)
-    output reg              rec_new,    // one clock: a record has completed, the outputs above are its
+    output reg              rec_new,    // one clock: the shown record changed (completed, or a begin wrote over it)
     output reg              w_begin,    // one clock: a capture begins writing, into half w_bank or (not w_split) all
     output                  w_split,
     output                  w_bank
@@ -103,6 +106,11 @@ module acquire #(parameter AW = 15) (
     wire [1:0]    words = pair ? 2'd2 : 2'd1;
     reg  [15:0]   pre_n, post_n;
     wire [16:0]   tot_n = {1'b0, pre_n} + {1'b0, post_n};     // the record's words, as taken at the start
+    reg           waiting;                    // a begun capture waits in PREP for the pass reading where it would write
+    wire          n_split = !roll && tot_n <= SIZE >> 1;
+    wire          n_bank  = n_split && rec_ok && rec_split && !rec_bank;
+    wire          clash   = p_busy && (!n_split || !p_split || n_bank == p_bank);
+    wire          go_w    = (begin_now || (waiting && !start)) && !clash;    // a new start drops a waiting one
     reg  [15:0]   need, remain;             // words still to come before arming, and from the trigger's window on
     wire [15:0]   base = state == ARMED ? post_n : remain, less = base - {14'd0, words};
     wire [15:0]   after = win_end ? less : base;    // win_end only chooses: it comes late in the clock
@@ -143,7 +151,7 @@ module acquire #(parameter AW = 15) (
         {we, wpos, wdata} = {1'b0, {AW{1'b0}}, 16'd0};
         {first, cfirst, rec_ok, rec_split, rec_bank, rec_one, rec_hires, rec_src, rec_peak} = {{(2 * AW){1'b0}}, 7'd0};
         rec_len = {(AW + 1){1'b0}};
-        {rec_new, w_begin} = 2'b00;
+        {rec_new, w_begin, waiting} = 3'b000;
         {wsplit, wbank, ready_d} = 3'd0;
         {cnt, cnt_hi} = 48'd0;
     end
@@ -244,7 +252,7 @@ module acquire #(parameter AW = 15) (
 
         case (state)
             PREP: begin                             // the trigger's limits and the samples settle
-                prep  <= prep - 3'd1;
+                if (!waiting) prep <= prep - 3'd1;
                 twice <= hires ? !one : (one && !full) || peak;
                 fresh <= 1'b1;
                 half  <= 1'b0;
@@ -277,7 +285,7 @@ module acquire #(parameter AW = 15) (
             default: ;
         endcase
 
-        if (stop && state != DONE) state <= IDLE;
+        if (stop && state != DONE) {state, waiting} <= {IDLE, 1'b0};
         if (start) begin
             state <= IDLE;
             refused <= div_w == 24'd0 || mode_w[1:0] == 2'd3 || trg_w[6:4] == 3'd7 || (mode_w[2] && mode_w[5]) ||
@@ -313,12 +321,13 @@ module acquire #(parameter AW = 15) (
             auto_hit  <= 1'b0;
             force_now <= 1'b0;
         end
-        w_begin <= begin_now;
-        if (begin_now) begin
-            state  <= PREP;
-            wsplit <= !roll && tot_n <= SIZE >> 1;
-            wbank  <= !roll && tot_n <= SIZE >> 1 && rec_ok && rec_split && !rec_bank;
-            if (roll || tot_n > SIZE >> 1 || !rec_ok || !rec_split) begin   // the shown record is written over
+        w_begin <= go_w;
+        if (begin_now) state <= PREP;
+        if (begin_now || waiting) waiting <= clash && !start && !(stop && state != DONE);
+        if (go_w) begin
+            wsplit <= n_split;
+            wbank  <= n_bank;
+            if (!n_split || !rec_ok || !rec_split) begin                    // the shown record is written over
                 rec_ok <= roll;                                             // roll shows the ring as it fills
                 {first, rec_split, rec_bank} <= {{AW{1'b0}}, 2'b00};
                 {rec_one, rec_hires, rec_src, rec_peak} <= {one, hires, src, peak};
@@ -326,7 +335,7 @@ module acquire #(parameter AW = 15) (
             end
         end
         ready_d <= ready;
-        rec_new <= ready && !ready_d;
+        rec_new <= (ready && !ready_d) || (go_w && (!n_split || !rec_ok || !rec_split));
         if (ready && !ready_d) begin                                        // complete: shown and read from now
             first <= wsplit ? {wbank, cfirst[AW-2:0]} : cfirst;
             {rec_ok, rec_split, rec_bank} <= {1'b1, wsplit, wbank};
@@ -366,6 +375,7 @@ module acquire #(parameter AW = 15) (
 
         if (rst) begin
             state  <= IDLE;
+            waiting <= 1'b0;
             mode_w <= 7'd0;
             shift_w <= 5'd0;
             written <= 32'd0;

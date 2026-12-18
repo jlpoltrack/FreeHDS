@@ -48,9 +48,10 @@ Keysight does.
 | **Sum** | **57-62** |
 
 Open (2026-12-18): in this design TD 2026.2 put no 43rd ERAM9K beside the 16 ERAM32K (a fifth to eighth 512 x 16
-memory went to LUTs, "for resource limit", or failed: "Eram resource is not enough ... dp mode"), although a small design
-of simple dual-port memories alone got 48 beside them and 64 without. So the screen read-back keeps no buffer. Find the
-cause before E: the generator's table needs 14 more.
+memory went to LUTs, "for resource limit", or failed: "Eram resource is not enough ... dp mode"). Small designs show the
+frame store is what takes the rest: 16 ERAM32K plus 48 simple 512 x 16 memories placed (51 ERAM9K), but with a 19,200 x 16
+frame store beside them, as ours or with port A write-only, no more than 42 in all. So the screen read-back keeps no
+buffer. Find a frame store layout that leaves the rest free before E: the generator's table needs 14.
 If it doesn't fit, the reference traces go first (the MCU can draw them), then the generator's table shrinks to a quarter sine
 plus 4K arbitrary points. The timing margin never gives.
 
@@ -80,7 +81,8 @@ scaling, the ADC's clock phase in 125 ps steps and the sampling edge of each hal
 stock's. Package C: every trigger kind, holdoff and AC trigger coupling, high resolution and roll, checked against the
 Python model clock by clock, and the record's read port shared, a second reader busy throughout. Of D: the traces and
 graticule with stock's geometry (fitted to its real screenshots), a view of the record moved, zoomed in or out and
-scaled for each channel, interpolated between points, and run mode drawing only complete records; pixel by pixel against
+scaled for each channel, interpolated between points, and run mode drawing only complete records (a capture waits
+for the pass reading its half, so captures back to back still let every pass show); pixel by pixel against
 a Python model; the composed screen read back at stock's `A0`-`A5`, so the firmware's screenshot code works unchanged.
 The firmware's side comes with F. Open for roll's display: positions do not wrap at the ring's end
 (the record starts at 0 and spans the ring), so a view cannot cross it, and the part not yet written shows older words.

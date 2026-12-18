@@ -15,7 +15,7 @@ module tb_acq;
     wire       [AW-1:0] waddr, first, raddr;
     wire       [15:0] wdata, rdata, rd_acq, rd_rec;
     acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end),
-                            .rd_busy(rd_busy), .rd(rd_acq),
+                            .rd_busy(rd_busy), .p_busy(1'b0), .p_split(1'b0), .p_bank(1'b0), .rd(rd_acq),
                             .s_a(s[7:0]),
                             .s_b(s[15:8]), .we(we), .waddr(waddr), .wdata(wdata), .first(first),
                             .rec_ok(r_ok), .rec_split(r_split), .rec_bank(r_bank));

@@ -31,7 +31,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `14`, `15` | ACQ_PRE, ACQ_POST | read, write | 0, `8000` | Words before the trigger's, and from it on (1 or more). Together at most 32,768 |
 | `16`, `17` | ACQ_WAIT | read, write | 20 ms | In auto: clocks from armed to a trigger of its own, 32 bits |
 | `18` | ACQ_SHIFT | read, write | 0 | High resolution: the window's sum is rounded and shifted right by this many bits (0 to 31), then clipped to 16 bits |
-| `1A` | ACQ_STATUS | read | | Bits 2:0: 0 idle, 1 starting, 2 filling, 3 armed, 4 after the trigger, 5 done. Bit 3: the record is ready. Bit 4: by a real trigger. Bit 5: the settings were refused, nothing started |
+| `1A` | ACQ_STATUS | read | | Bits 2:0: 0 idle, 1 starting (or waiting for a trace pass, below), 2 filling, 3 armed, 4 after the trigger, 5 done. Bit 3: the record is ready. Bit 4: by a real trigger. Bit 5: the settings were refused, nothing started |
 | `1B` | ACQ_FRAC | read | 0 | Where the signal passed the level: bits 7:0 how far before the trigger's sample, in 1/256 of the time between two samples (8 ns, interleaved 4). Bit 8: interleaved, that sample is lane B's, 4 ns after A's |
 | `1C`, `1D` | ACQ_SUB | read | 0 | Clocks from the start of the trigger word's window to the trigger's sample |
 | `1E`, `1F` | ACQ_COUNT | read | 0 | Words written since the start, 32 bits, wrapping. Read `1E` then `1F`: `1E` holds still while its own read is under way and passes its high half to `1F` as the read ends; `1F` alone gives the last such pair's (0 after a start). A start clears both |
@@ -68,7 +68,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `AD` | BACKLIGHT | read, write | 0 | 0 to 1000 of 1,001 steps, 10.4 kHz; more counts as 1000 |
 | `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed. The traces take C2 (CH1) and C3 (CH2), the graticule's border and ticks C7, as in stock |
 | `CD` | PALETTE_DOTS | read, write | 0 | RGB565 of the graticule's dots and centre axes, as stock's `CD` |
-| `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). A write also applies D1-D7 as written so far, from the next pass. Bit 4 reads 1 while a pass runs; bit 5 while a record is shown (below); bit 6 once a pass of the record shown now, with the view applied, is on the screen (a record completing clears it) |
+| `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). A write also applies D1-D7 as written so far, from the next pass. Bit 4 reads 1 while a pass runs; bit 5 while a record is shown (below); bit 6 once a pass of the record shown now, with the view applied, is on the screen (a record completing, or a capture writing over the shown one, clears it) |
 | `D1` | TRACE_START0 | read, write | 0 | START bits 15:0: the edge before column 0, in 1/256 record points, signed; D3 holds bits 31:16, of which 28:0 count |
 | `D2` | TRACE_STEP | read, write | 0 | Points a column, 8.8 (`0100` one point); 0 counting as `0100` |
 | `D3` | TRACE_START1 | read, write | 0 | START bits 31:16 |
@@ -97,7 +97,9 @@ a point: up to about 270 us for two channels, 530 us for one channel and interle
 20.
 
 A pass draws the record shown at its start, and goes on when the next record completes in the other half (that one is
-drawn from the next frame); it ends unshown when a capture begins writing its half, or the whole ring, or roll begins.
+drawn from the next frame). A capture that would write the half it reads, or the whole ring (a long capture, roll),
+waits in ACQ_STATUS 1 until the pass is done (at most 530 us), so captures back to back still let every pass show. Only a
+capture begun in the very clock a pass starts ends that pass unshown.
 
 The **graticule**, as stock's real screenshots show it (every one of about 45,000 comparable pixels in two of them): the
 border at x 10 and 311, y 19 and 220 (the bottom one hidden there by the menu: *likely*) and ticks 2 pixels deep inside
@@ -154,7 +156,8 @@ RD_DATA as often as there are words: 32,768 take about 5 ms.
 **The record read and drawn is the last complete one**, from the moment bit 3 of ACQ_STATUS sets. A capture of at most
 half the ring (16,384 words) that follows one such writes the other half, so the last record stays readable and drawn
 until the new one is complete, and stays after a stop or a refusal. A longer capture, or roll, writes over it as it
-begins: no record is shown until it completes (roll shows its ring at once), and a trace pass then running ends unshown.
+begins: no record is shown until it completes (roll shows its ring at once); it waits first for a trace pass then
+running, as above.
 Its length is PRE + POST as taken at the start. Readout follows the record shown: one that completes during a read of
 the last changes the words under it, so read a record before starting the capture that may complete during it, or
 check bit 3's rise in between.
