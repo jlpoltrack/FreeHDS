@@ -42,8 +42,12 @@ From AGENTS.md; each comes again where it applies.
 4. **Probe:** SWDIO, SWCLK and GND only. NEVER connect NRST (low switches the scope off) or the header's 3V3; never
    reset the MCU by SYSRESETREQ or nRESET.
 5. **Through stage 5 nothing is connected** to the inputs, Gen Out or the meter jacks unless the step says so. The
-   generator stays off; a step that uses it says so and the owner agrees first. **Stop if the scope draws more current
-   than with stock's gateware** (stage 1 measures that figure).
+   generator stays off; a step that uses it says so and the owner agrees first. **The first power-up of any image of
+   ours is the warm check:** short, then hands on. No current meter fits the USB line (owner, 2026-12-18), so a wrong
+   ball's contention is caught three ways instead: each image drives only balls stage 1 confirmed, every other ball an
+   input; the first run is short (load, `oscm.py fpga 00` and `04` within 10 s, then `tools/gateware.py reload golden`);
+   then **OWNER:** 30 s after a second power-on, a fingertip (or an IR thermometer) on the FPGA, the ADC and the MCU,
+   against the same under stock (stage 1.8). **Warmer than under stock: off at once**, then **STOP**.
 6. NEVER stock's factory commands (`:SECurity`, `SERial`, `DOWNload:TXT`, `Selfcorrec`, `AUTocalibration`,
    `:INTernal`, `PRACTISE:*`); never select a meter current path; `:DEBug:FPGA` writes only to registers a step
    names (its guard knows only stock's map: see stage 2).
@@ -76,10 +80,11 @@ output balls: [gateware-plan.md](gateware-plan.md#owners-decisions)).
 
 ### 1.1 Backup over SWD (20 minutes; reads only)
 
-- **OWNER:** case open, scope on, USB-A to USB-C cable (a C-to-C cable doesn't charge), battery above half. Probe on
-  the MCU's 8-pad header as in [hardware/README.md](hardware/README.md#connecting-to-the-mcu-swd): SWDIO to the pad
-  printed `JMS`, SWCLK to `CLK`, GND to the bottom pad. On an RP2040-Zero, the pins depend on its firmware (the
-  README gives both): with yapicoprobe SWCLK is GP12 and SWDIO GP13, and GP14 (its reset) stays unconnected. Only one probe on USB (the tools pick the first CMSIS-DAP probe).
+- **OWNER:** case open, scope on, USB-A to USB-C cable (a C-to-C cable doesn't charge), battery above half. Probe on the
+  MCU's 8-pad header as in [hardware/README.md](hardware/README.md#connecting-to-the-mcu-swd): SWDIO to the pad printed
+  `JMS`, SWCLK to `CLK`, GND to the bottom pad. On an RP2040-Zero, the pins depend on its firmware (the README gives
+  both): with yapicoprobe SWCLK is GP12 and SWDIO GP13, and GP14 (its reset) stays unconnected. Only one probe on USB
+  (the tools pick the first CMSIS-DAP probe).
 - `python3 tools/re/backup.py` (J-Link: `--interface interface/jlink.cfg`; stay at the default 500 kHz). Run it in
   the background with a 40-minute limit. Expect, after about 15 minutes, `PASS. Copy out/backup/<id> to a second
   place now.`
@@ -150,12 +155,13 @@ The gateware commands (`:SYSTem:GATEware:*`) exist only in this branch's main im
 
 Stock's gateware runs and FreeHDS drives it. These are the figures stages 3 to 7 are judged against.
 
-1. **Supply current.** **OWNER:** a current meter in the USB 5 V line (a breakout and the 6.5-digit meter, or a power
-   analyser in ammeter mode: the owner's choice), the battery near full so charging changes little. Record mA on the
-   scope screen, the meter screen, and with the screen dimmed.
-2. **Is an attenuator coil held?** CH1 at 0.2, 0.5, 0.2, 0.5 V/div (the keys, or
-   `.venv/bin/python tools/host/hds.py set --ch 1 --scale 0.5`), the current read within a minute, three times.
-   Record the difference.
+1. **Warmth under stock.** **OWNER:** 30 s after power-on, and again after 10 minutes, a fingertip (or an IR
+   thermometer) on the FPGA, the ADC and the MCU: the reference for the warm check (rule 5). Supply current is not
+   measured (no meter fits the USB line; deferred, owner 2026-12-18).
+2. **Is an attenuator coil held?** **OWNER:** the bench scope's probe on the relay's coil drive (case open, from
+   stage 1's board photos), CH1 at 0.2, 0.5, 0.2, 0.5 V/div (the keys, or
+   `.venv/bin/python tools/host/hds.py set --ch 1 --scale 0.5`): a pulse, or a level held? Also read the relay's
+   part number for its datasheet (latching or not). Record both.
 3. **Open inputs, every range,** nothing connected: `.venv/bin/python tools/selfcal_check.py zero-means --label stock`
    (to `out/selfcal/zero-stock.json`), then
    `.venv/bin/python tools/gw_bench.py sweep out/bench/stock-open.json --note "inputs open"`.
@@ -203,9 +209,9 @@ write to `FC` sends a word (our firmware writes `FC` alone) and the gap from J12
 - `shasum -a 256 out/pinmap/pinmap.bin`: `c9d6e5bf…` ([development.md](development.md#gateware)); else **STOP**.
 - **WRITE** `.venv/bin/python tools/gateware.py write out/pinmap/pinmap.bin`. Expect `written and checked. Switch the
   scope off and on to load it`. Its ball check must pass on its own: never bypass it.
-- **OWNER:** current meter in the line; off and on. Expect a dark screen and no more current than stock's idle figure
-  (1.8). **More current: off at once**, then **STOP**. The way out, with the owner: on again and
-  `gateware.py restore` at once (the mapping gateware gives way to golden by itself within 84 s).
+- **OWNER:** off and on, the warm check (rule 5) with the mapping gateware's own reading in place of the ID reads.
+  Expect a dark screen. **Warmer than under stock: off at once**, then **STOP**. The way out, with the owner: on again
+  and `gateware.py restore` at once (the mapping gateware gives way to golden by itself within 84 s).
 - Within 45 s of power-on: `.venv/bin/python tools/gateware.py map out/pinmap/result-1.bin`; at once twice more, into
   `result-2.bin` and `result-3.bin` (each run restarts the mapping gateware's timer). Expect `done after ... rounds`,
   `0 address and 0 data errors`, the 27 lines each on a ball with no note, `FPGA clock` with an oscillator of 203 to
@@ -233,14 +239,14 @@ write to `FC` sends a word (our firmware writes `FC` alone) and the gap from J12
 
 **Needs first** (none of it exists on 2026-12-18): `pins.adc`; a build of a small top with only the bus and the clock
 (`gw_build.py` builds only `fh_top`); a firmware command that runs a million bus accesses on the MCU (over SCPI,
-`gw_bench.py bus` manages about a hundred write-and-read pairs a second) and one that reads the ADC port's test
-pattern through the record. (`:DEBug:FPGA` refuses our reload and lock `0B`-`0D`, `50`, `53`, the front end `60`-`63` and the
+`gw_bench.py bus` manages about a hundred write-and-read pairs a second) and one that reads the ADC port's test pattern
+through the record. (`:DEBug:FPGA` refuses our reload and lock `0B`-`0D`, `50`, `53`, the front end `60`-`63` and the
 panel reset `F8` since 2026-12-18.)
 
 1. **Build host:** build it; `python3 tools/re/fpgaio.py <image> --csv` and `trace.py` on it: only the 16 data balls
    drive (in/out), every other used ball is an input. Commit its SHA-256; scp the image.
 2. **Bench, WRITE:** check the SHA-256, `.venv/bin/python tools/gateware.py write <image>` (its ball check passes for
-   an image driving only the data balls). **OWNER:** off and on, current meter in the line: no more than stock's.
+   an image driving only the data balls). **OWNER:** off and on, the warm check (rule 5).
 3. `status`: `freehds`. `.venv/bin/python tools/host/oscm.py fpga 00`, `04`, `05`, `49`, `08`: `4648`, `4453`,
    `0001`, `1`, bit 0 set (PLL locked).
 4. `.venv/bin/python tools/gw_bench.py bus --count 20000`: refuses anything but our gateware; writes and reads SCRATCH
@@ -257,7 +263,7 @@ Goes on when the read-back equals the table and no access in a million fails.
 
 1. **Build host:** `gw_build.py`; `fpgaio.py --csv` and `trace.py` on the bitstream: every used ball as in `pins.adc`,
    direction, standard and drive. Commit its SHA-256; scp.
-2. **Bench, WRITE:** `gateware.py write`; **OWNER:** off and on with the current meter: no more than stock's.
+2. **Bench, WRITE:** `gateware.py write`; **OWNER:** off and on, the warm check (rule 5).
 3. `status`: `freehds`. **OWNER:** FreeHDS's screens stand still with the right colours; `oscm.py shot` of each, side
    by side with stage 1's.
 4. Gen Out while shut (DMM on Gen Out, the owner agreeing): see "Open questions".
@@ -268,8 +274,9 @@ Goes on when the read-back equals the table and no access in a million fails.
 ## Stage 4: the ADC (2 to 4 hours)
 
 **Needs first:** the firmware's ADC path for our gateware (`scope_hw_fh.c`, [gateware-firmware.md](gateware-firmware.md)
-step 3, done 2026-12-18); a host tool that sets ADC_PHASE (`53`) and the edges (`50` bits 2, 3), reads records and counts jumps. The
-generator stays shut: the ramp comes from the bench scope's own generator (**OWNER** agrees and connects it).
+step 3, done 2026-12-18); a host tool that sets ADC_PHASE (`53`) and the edges (`50` bits 2, 3), reads records and
+counts jumps. The generator stays shut: the ramp comes from the bench scope's own generator (**OWNER** agrees and
+connects it).
 
 - A slow ramp over the full scale on CH1 and CH2. Bit order: every code appears, in order, with no code jumping by a
   power of two.
@@ -288,7 +295,8 @@ generator stays shut: the ramp comes from the bench scope's own generator (**OWN
    `python3 tools/gw_bench.py compare out/bench/stock-open.json out/bench/fh-open.json`. Expect `SAME`.
 2. **OWNER:** the probe compensation output to both inputs; `sweep out/bench/fh-comp.json`, `compare` with
    `stock-comp.json`: `SAME`.
-3. Group 3, the attenuator, last: relay timing in "Open questions"; the current at 200 and 500 mV/div as in stage 1.
+3. Group 3, the attenuator, last: relay timing in "Open questions"; the coil drive at 200 and 500 mV/div as in stage
+   1.8.
 
 `compare` allows 0.2 division of mean, 3 % of pk-pk and 0.5 % of frequency by default (`--tol-div`, `--tol-pct`,
 `--tol-freq`), skipping readings clipped in either run. Goes on when each range and coupling reads as in the baseline.
@@ -306,7 +314,7 @@ generator stays shut: the ramp comes from the bench scope's own generator (**OWN
 
 **Needs first:** the firmware opening group 4 around `gen.c` ([gateware-firmware.md](gateware-firmware.md)).
 
-1. Nothing connected: open the group, output on, then off; the current meter as in stage 1.
+1. Nothing connected: open the group, output on, then off; the warm check (rule 5) on the generator's parts too.
 2. **OWNER**, agreeing to the generator: Gen Out to CH1. `.venv/bin/python tools/gencheck.py`: `all checks passed`.
 3. `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-gen.json --gen --note "loopback"`, then
    `python3 tools/gw_bench.py compare out/bench/stock-gen.json out/bench/fh-gen.json`: `SAME`.
@@ -408,7 +416,7 @@ Fill in as each stage runs: date, verdict, values. No unit ID, no `out/` file.
 | 1.3 image: balls, bus, I/O settings, sources, numbers | | |
 | 1.6 fallback on golden | | |
 | 1.7 prove | | |
-| 1.8 current: scope screen, meter screen, dimmed; 200 against 500 mV/div | | |
+| 1.8 warmth under stock; coil drive (pulse or level) and relay part | | |
 | 1.8 cold start into the loader: picture without `F8`? | | |
 | 1.9 measurements (one line each) | | |
 | 1.10 mapping: three runs, bus lines, clock, bus timing | | |
