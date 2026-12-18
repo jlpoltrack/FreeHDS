@@ -126,9 +126,15 @@ module fh_core #(
     wire [14:0] m_wa, m_ra, m_first;
     wire [15:0] m_wd, m_rd;
     acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_acq), .s_a(v_a),
-                 .s_b(v_b), .we(m_we),
-                 .waddr(m_wa), .wdata(m_wd), .first(m_first));
+                 .s_b(v_b), .we(m_we), .waddr(m_wa), .wdata(m_wd), .first(m_first));
     record_mem record (.clk(clk), .we(m_we), .waddr(m_wa), .wdata(m_wd), .raddr(m_ra), .rdata(m_rd));
+    wire        o_req, o_gnt, o_val;
+    /* verilator lint_off UNUSEDSIGNAL */  // the drawer's side of the port: package D reads it
+    wire        d_gnt, d_val;
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire [14:0] o_addr;
     readout out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd[14:0]), .ra(ra), .rd_end(rd_end), .rd(rd_rec),
-                 .first(m_first), .raddr(m_ra), .rdata(m_rd));
+                 .first(m_first), .req(o_req), .addr(o_addr), .gnt(o_gnt), .val(o_val), .rdata(m_rd));
+    record_port port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
+                        .b_req(1'b0), .b_addr(15'd0), .b_gnt(d_gnt), .b_val(d_val), .raddr(m_ra));
 endmodule

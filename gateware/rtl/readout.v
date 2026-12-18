@@ -1,5 +1,5 @@
 // The MCU's way into the record: RD_POS sets the place (0 is the record's oldest word), each RD_DATA read moves on by one.
-// The next word is fetched ahead, so back-to-back reads find theirs ready.
+// Two words are kept fetched ahead, so back-to-back reads find theirs ready; words asked before an RD_POS are dropped.
 `include "fh_regs.vh"
 module readout #(parameter AW = 15) (
     input               clk,
@@ -11,33 +11,60 @@ module readout #(parameter AW = 15) (
     input               rd_end,
     output reg [15:0]   rd,
     input      [AW-1:0] first,      // where the oldest word sits
-    output reg [AW-1:0] raddr,
+    output reg          req,        // to record_port
+    output reg [AW-1:0] addr,
+    input               gnt,
+    input               val,
     input      [15:0]   rdata
 );
     reg [AW-1:0] pos, ask;
-    reg [15:0]   now, next;
-    reg [3:0]    f0, f1;            // a fetch under way for now, for next
+    reg [15:0]   e0, e1;            // the words at pos and pos + 1, as far as they are in
+    reg [1:0]    cnt, fly;          // words in e0/e1; words asked under the current gen, not yet in
+    reg [1:0]    gen, qgen, g1, g2, g3;     // RD_POS's count, carried with each word asked
     wire set = wr && wa == `R_RD_POS;
     wire move = rd_end && ra == `R_RD_DATA;
+    wire pop = move && cnt != 2'd0;
+    wire got = val && g3 == gen;
+    wire issue = !set && {1'b0, cnt} + {1'b0, fly} - {2'd0, pop} < 3'd2 && (!req || gnt);
+    initial begin
+        {pos, ask, addr} = {(3 * AW){1'b0}};
+        {e0, e1, rd} = 48'd0;
+        {cnt, fly, gen, qgen, g1, g2, g3} = 14'd0;
+        req = 1'b0;
+    end
     always @(posedge clk) begin
-        // ask, raddr, the memory's two registers, then here
-        f0 <= {f0[2:0], set};
-        f1 <= {f1[2:0], f0[0] || move};
+        {g1, g2, g3} <= {qgen, g1, g2};
         if (set) begin
-            pos <= wd;
-            ask <= wd;
-        end else if (move) begin
-            pos <= pos + 1'b1;
-            ask <= pos + {{(AW-2){1'b0}}, 2'd2};
-            now <= next;
-        end else if (f0[0]) ask <= ask + 1'b1;
-        raddr <= first + ask;
-        if (f0[3]) now <= rdata;
-        if (f1[3]) next <= rdata;
-        rd <= ra == `R_RD_DATA ? now : ra == `R_RD_POS ? {{(16-AW){1'b0}}, pos} : 16'd0;
+            pos  <= wd;
+            ask  <= wd + 1'b1;
+            addr <= first + wd;
+            req  <= 1'b1;
+            gen  <= gen + 2'd1;
+            qgen <= gen + 2'd1;
+            cnt  <= 2'd0;
+            fly  <= 2'd1;
+        end else begin
+            if (move) pos <= pos + 1'b1;
+            if (pop) begin
+                e0 <= cnt == 2'd2 ? e1 : rdata;
+                if (cnt == 2'd2 && got) e1 <= rdata;
+            end else if (got) begin
+                if (cnt == 2'd0) e0 <= rdata;
+                else e1 <= rdata;
+            end
+            cnt <= cnt + {1'b0, got} - {1'b0, pop};
+            fly <= fly + {1'b0, issue} - {1'b0, got};
+            if (issue) begin
+                req  <= 1'b1;
+                addr <= first + ask;
+                ask  <= ask + 1'b1;
+                qgen <= gen;
+            end else if (gnt) req <= 1'b0;
+        end
+        rd <= ra == `R_RD_DATA ? e0 : ra == `R_RD_POS ? {{(16-AW){1'b0}}, pos} : 16'd0;
         if (rst) begin
-            f0  <= 4'd0;
-            f1  <= 4'd0;
+            {cnt, fly} <= 4'd0;
+            req <= 1'b0;
             pos <= {AW{1'b0}};
         end
     end

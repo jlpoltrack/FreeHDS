@@ -18,9 +18,47 @@ module tb_acq;
                             .s_a(s[7:0]),
                             .s_b(s[15:8]), .we(we), .waddr(waddr), .wdata(wdata), .first(first));
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
+    wire              o_req, o_gnt, o_val, d_gnt, d_val;
+    wire     [AW-1:0] o_addr;
+    reg               d_req;
+    reg      [AW-1:0] d_addr;
     readout #(.AW(AW)) out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd[AW-1:0]), .ra(ra), .rd_end(rd_end),
-              .rd(rd_rec),
-                            .first(first), .raddr(raddr), .rdata(rdata));
+                            .rd(rd_rec), .first(first), .req(o_req), .addr(o_addr), .gnt(o_gnt), .val(o_val),
+                            .rdata(rdata));
+    record_port #(.AW(AW)) port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
+                                   .b_req(d_req), .b_addr(d_addr), .b_gnt(d_gnt), .b_val(d_val), .raddr(raddr));
+
+    // A second reader in the drawer's place, asking most clocks: each word must be the memory's, unless written lately
+    reg  [15:0]   shadow [0:(1 << AW) - 1];
+    integer       wtime [0:(1 << AW) - 1];
+    integer       clk_n = 0, d_bad = 0, d_seen = 0, d_i, d_at [0:3];
+    reg  [AW-1:0] d_q [0:3];
+    initial begin
+        for (d_i = 0; d_i < (1 << AW); d_i = d_i + 1) wtime[d_i] = 0;
+        d_req = 0;
+        d_addr = 0;
+    end
+    always @(posedge clk) begin
+        clk_n <= clk_n + 1;
+        if (we) begin
+            shadow[waddr] <= wdata;
+            wtime[waddr] <= clk_n;
+        end
+        if (d_gnt) begin
+            d_q[0] <= d_addr;
+            d_at[0] <= clk_n;
+        end
+        {d_q[1], d_q[2]} <= {d_q[0], d_q[1]};
+        {d_at[1], d_at[2]} <= {d_at[0], d_at[1]};
+        if (d_val && wtime[d_q[2]] != 0 && wtime[d_q[2]] + 4 < d_at[2]) begin
+            d_seen <= d_seen + 1;
+            if (rdata !== shadow[d_q[2]]) d_bad <= d_bad + 1;
+        end
+        if (!d_req || d_gnt) begin
+            d_req  <= ($random & 7) != 0;
+            d_addr <= $random;
+        end
+    end
 
     reg [15:0] raw [0:65535];
     integer    n, len, fi, fo, got, i, cases, act, act_at, words, settings [0:18], mid [0:5], k;
@@ -165,7 +203,8 @@ module tb_acq;
             cases = cases + 1;
         end
         $fclose(fo);
-        $display("PASS acq (%0d captures played)", cases);
+        if (d_bad != 0 || d_seen < 1000) $display("FAIL acq: the second reader got %0d of %0d words wrong", d_bad, d_seen);
+        else $display("PASS acq (%0d captures played, the second reader checked %0d words)", cases, d_seen);
         $finish;
     end
 endmodule
