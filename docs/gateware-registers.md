@@ -192,21 +192,24 @@ together with NE, and the access mode A that stock also asks for has no effect.
 | Write: address before NWE falls | 41.7 ns (5 HCLK) | 0 ns |
 | Write: NWE low, data valid throughout | 75.0 ns (9 HCLK) | 17 ns |
 | Write: address and data held after NWE rises | 8.3 ns (1 HCLK), at least 7.3 | 0 ns |
-| Read: NE and NOE low | 141.7 ns (17 HCLK) | 112 ns |
-| NE high between accesses | 16.7 ns (2 HCLK), not measured | 9 ns; 10 ns with every edge up to 4 ns late |
+| Read: NE and NOE low | 141.7 ns (17 HCLK) | 112 ns, a value that changes every clock too |
+| NE high between accesses | 16.7 ns (2 HCLK), not measured | 8 ns; 11 ns with every edge up to 4 ns late |
 
 Each was shortened alone, the others staying at the firmware's values. Every bus line's edges arriving up to 4 ns
 late, each on its own, gave no error in 20,000 accesses. Counted in: 15 ns from our register or NOE to the data pads
 (the limit in `constraints/timing.sdc`, which TD meets on every path), and the data valid 32.2 ns before NE and NOE
 rise (GD32F303xx datasheet Rev 3.5, table 4-40; given for the shortest data setup, *likely* the same for longer ones).
 **A read has 29 ns to spare**, with the three clocks of read latency `fh_core.v` gives every block (RAM, its output
-register, the merge). The answer follows the register one clock past those three, which costs no read time, so the
-first RD_DATA after an RD_POS write gets its new word with NOE falling 16 ns after NWE rises (20 ns with the edges 4 ns
-late; `tb_margin`); the firmware gives 25. Keep the firmware's timing until the bus works on the board.
+register, the merge); the simulation reads a value that changes every clock, as ADC_LIVE or a status, and fails if it
+still moves when the MCU takes it. RD_DATA's answer, which stands still in a read, follows one clock longer (21 ns to
+spare), so the first after an RD_POS write gets its new word with NOE falling 16 ns after NWE rises (20 ns with the
+edges 4 ns late; `tb_margin`); the firmware gives 25 (24 at the shortest hold). Keep the firmware's timing until the
+bus works on the board.
 
 - **NE high is all that separates two reads.** If no 8 ns sample sees it, two reads merge and the second returns the first
   one's value. The manual gives the 2 HCLK for this mode in table 21-6, but the register's description speaks only of the
   multiplexed mode: measure NE on the board (possible today, with stock's gateware) before a block relies on it.
 - The data lines are driven only while NE and NOE are both low, straight from the pads, with or without a clock.
 - A write is taken once, after NWE rises, from the last sample with NWE low.
-- A read's answer stops changing once the strobe is seen, so the MCU never samples a value in motion.
+- A read's answer stops changing a fixed number of clocks after the strobe is seen, so the MCU never samples a value
+  in motion. In the access mode A, NOE low only 100 ns, a value that moves needs a longer read than the firmware's.

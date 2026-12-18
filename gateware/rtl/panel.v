@@ -1,5 +1,5 @@
-// The panel's timing with stock's counts (docs/gateware-tracing.md "Stock's numbers"); it runs by itself. The other lines
-// change 5 clocks before the pixel clock rises and 5 after it falls, so either edge can sample them.
+// The panel's timing with stock's counts (docs/gateware-tracing.md "Stock's numbers"); it runs by itself. The other
+// lines change 5 clocks before the pixel clock rises and 5 after it falls, so either edge can sample them.
 module panel #(
     parameter [4:0] CLKS = 5'd19,           // 125 MHz / 19 = 6.58 MHz, 80 frames a second; stock has *likely* 6.49 MHz
     parameter [4:0] RISE = 5'd5,

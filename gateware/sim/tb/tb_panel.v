@@ -1,6 +1,6 @@
 // fh_top with the panel model on its balls. The resident loader's register writes (+writes, from src/lcd.c) and a frame
-// must give that frame on the panel with stock's timing, without a write to F8. Then layers, reset, backlight, buzzer and
-// the probe output, and every output at its safe level when the clock is gone.
+// must give that frame on the panel with stock's timing, without a write to F8. Then layers, reset, backlight, buzzer
+// and the probe output, and every output at its safe level when the clock is gone.
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_panel;

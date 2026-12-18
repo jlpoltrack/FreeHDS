@@ -58,7 +58,7 @@ module fh_core #(
     reg  [15:0] rd;
 
     // Three clocks from address to answer: two for a block's RAM and its output register, one to merge the blocks
-    bus_slave #(.RD_LATENCY(3)) bus (
+    bus_slave #(.RD_LATENCY(3), .LONG(`R_RD_DATA)) bus (
         .clk(clk), .rst(rst), .pin_a(bus_a), .pin_d(bus_d), .pin_ne(bus_ne), .pin_noe(bus_noe), .pin_nwe(bus_nwe),
         .pin_q(bus_q), .pin_oe(bus_oe), .wr(wr), .wr_addr(wa), .wr_data(wd), .rd_addr(ra), .rd_data(rd),
         .rd_end(rd_end), .rd_busy(rd_busy));

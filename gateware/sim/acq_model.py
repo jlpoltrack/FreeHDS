@@ -51,7 +51,7 @@ def nth_case(rnd, t1_zero):
              count=rnd.choice((0, 1, 1, 2, 3)), hold=rnd.choice((0, 0, 0, 1, 2, 3, 5)), hires=False, roll=False,
              shift=0, mid=0)
     if t1_zero:
-        c.update(t1=0, count=rnd.choice((0, 1, 2, 2, 3, 3, 4, 7)), hyst=rnd.choice((0, 1, 1, 5)),
+        c.update(t1=0, count=rnd.choice((0, 1, 2, 2, 3, 3, 4, 5, 7, 65534, 65535)), hyst=rnd.choice((0, 1, 1, 5)),
                  level=rnd.randint(-20, 20))
     return c
 

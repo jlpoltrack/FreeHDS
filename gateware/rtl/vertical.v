@@ -1,6 +1,6 @@
-// The samples' digital part of the vertical scale, as stock's gateware does it for each half of the ADC: plus an offset,
-// clipped to +-CLIP, times TRIM / 1024 rounded down; with GND the position instead. Five clocks, the same for both
-// halves. From reset on it passes samples unchanged.
+// The samples' digital part of the vertical scale, as stock's gateware does it for each half of the ADC: plus an
+// offset, clipped to +-CLIP, times TRIM / 1024 rounded down; with GND the position instead. Five clocks, the same for
+// both halves. From reset on it passes samples unchanged.
 `include "fh_regs.vh"
 module vertical (
     input                    clk,

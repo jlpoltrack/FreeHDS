@@ -15,7 +15,9 @@ module tb_bus;
     wire [7:0]  wa, ra;
     wire [15:0] wd;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
-    assign #15 d = oe ? q : 16'hzzzz;             // the pad delay timing.sdc allows
+    reg [15:0]  q_pad = 16'hzzzz;                 // the pad delay timing.sdc allows, as a delay: every change gets out
+    always @(q or oe) q_pad <= #15 (oe ? q : 16'hzzzz);
+    assign d = q_pad;
     // The lines' skew at our pins: values and strobes each late by their own time, and every edge of every line by up
     // to spread more, but never before that line's edge before it
     real        late_v, late_s, spread;
@@ -56,9 +58,17 @@ module tb_bus;
     reg [15:0] mem [0:255];
     reg [15:0] rd, rd1, rd2;
     reg [15:0] port_n;                            // index FF is a data port: every read moves it on by one
-    integer    writes, ends;
+    reg [15:0] tick = 0;                          // index FE moves every clock, as ADC_LIVE or a status does
+    integer    writes, ends, moved = 0;
+    realtime   changed = 0;
+    always @(d) if (!mcu.noe) changed = $realtime;
+    // Checked with NOE falling with NE (the firmware's mode); falling after the setup it is low too briefly for them
+    reg        fe_read = 0;                       // noted as NOE falls: the address changes in the step NOE rises
+    always @(negedge mcu.noe) fe_read = mcu.a == 8'hFE;
+    always @(posedge mcu.noe) if (fe_read && mcu.noe_with_ne && $realtime - changed < mcu.sample_ns) moved = moved + 1;
     always @(posedge clk) begin
-        rd1 <= ra == 8'hFF ? port_n : mem[ra];
+        tick <= tick + 16'd1;
+        rd1 <= ra == 8'hFF ? port_n : ra == 8'hFE ? tick : mem[ra];
         rd2 <= rd1;
         rd <= rd2;
         if (wr) begin
@@ -87,9 +97,10 @@ module tb_bus;
     reg [7:0]  addr;
     reg [15:0] data;
     task burst(input integer count, output integer bad);  // random back-to-back accesses, then every register read
-        integer reads;
+        integer reads, m0;
         begin
             bad = 0;
+            m0 = moved;
             repeat (4) @(posedge clk);
             #($urandom(seed) % 8000 / 1000.0);
             w0 = writes;
@@ -106,9 +117,10 @@ module tb_bus;
                         n = n + 1;
                     end
                     2: if (addr != 8'hFF) begin
+                        if ($urandom(seed) % 8 == 0) addr = 8'hFE;
                         mcu.read(addr, got);
                         reads = reads + 1;
-                        if (got !== shadow[addr]) bad = bad + 1;
+                        if (got !== shadow[addr] && addr != 8'hFE) bad = bad + 1;    // FE: settled in time, below
                     end
                     3: begin
                         mcu.read(8'hFF, got);
@@ -119,6 +131,7 @@ module tb_bus;
                 endcase
             end
             #100;
+            bad = bad + moved - m0;                 // FE's value still moving when the MCU takes it
             if (writes - w0 != n) bad = bad + 1;    // none lost, none doubled
             if (ends - e0 != reads) bad = bad + 1;
             want_port = port_n;
@@ -162,7 +175,7 @@ module tb_bus;
         errors = errors + bad;
         mcu.noe_with_ne = 0;
         burst(5000, bad);
-        $display("NOE falling after the address setup: %0d errors in 5000", bad);
+        $display("NOE falling after the address setup, values that stand still: %0d errors in 5000", bad);
         errors = errors + bad;
         stock_timing;
         late_v = 3.0;
@@ -229,10 +242,12 @@ module tb_bus;
                 3: $display("shortest NWE high to NE high: %0.0f ns", best);
                 4: $display("shortest NE high, strobes falling after the address setup: %0.0f ns", best);
                 5: $display("shortest NE high when NOE falls with NE: %0.0f ns", best);
-                6: $display("shortest read with NOE falling after the address setup: %0.0f ns", best);
+                6: $display("shortest read with NOE falling after the address setup, values that stand still: %0.0f ns",
+                            best);
                 7: $display("shortest NE high, NOE with NE, every edge up to 4 ns late: %0.0f ns", best);
             endcase
-            if (best < 0 || (kind == 0 && best > 30) || (kind == 2 && best > 125) || ((kind == 4 || kind == 5 || kind == 7) && best > 15))
+            if (best < 0 || (kind == 0 && best > 30) || (kind == 2 && best > 115) ||
+                ((kind == 4 || kind == 5 || kind == 7) && best > 15))
                 errors = errors + 1;
             #200;
             want_port = port_n;

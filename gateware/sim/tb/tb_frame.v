@@ -1,7 +1,7 @@
-// The frame path on its own: the picture in +frame (hex half-words as the firmware sends them) and +palette goes in over
-// the bus; the pixel stream, taken with a ready that stutters, goes to +out as RGB565 for run.py to compare and turn into
-// a PNG. Also the gate, a frame that is too long, a frame begun again, a start in the middle of a frame,
-// and the frame read back and written again while the stream runs.
+// The frame path on its own: the picture in +frame (hex half-words as the firmware sends them) and +palette goes in
+// over the bus; the pixel stream, taken with a ready that stutters, goes to +out as RGB565 for run.py to compare and
+// turn into a PNG. Also the gate, a frame that is too long, a frame begun again, a start in the middle of a frame, and
+// the frame read back and written again while the stream runs.
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_frame;
@@ -126,7 +126,7 @@ module tb_frame;
         @(negedge clk) start = 0;
         repeat (1234) @(posedge clk);
         take(0);
-        fork                                      // the MCU reads the frame, then writes the same one, while it is shown
+        fork                                // the MCU reads the frame, then writes the same one, while it is shown
             begin
                 read_back(19200);
                 send(19200, 0);

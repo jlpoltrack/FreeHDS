@@ -1,5 +1,5 @@
-// The front end at its balls, through the MCU's bus: stock's ten ranges on both channels, the position's duty, and when the
-// lines may move: not while shut, not without a clock, and the attenuators never with lock, reset or too soon.
+// The front end at its balls, through the MCU's bus: stock's ten ranges on both channels, the position's duty, and when
+// the lines may move: not while shut, not without a clock, and the attenuators never with lock, reset or too soon.
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_front;
@@ -35,7 +35,8 @@ module tb_front;
     task check(input ok, input [8*40-1:0] what);
         if (ok !== 1'b1) begin
             errors = errors + 1;
-            $display("%0s: att %b gain %b dc %b bwl %b pos %b at %0.1f us", what, att, gain, dc, bwl, pos, $realtime / 1000);
+            $display("%0s: att %b gain %b dc %b bwl %b pos %b at %0.1f us", what, att, gain, dc, bwl, pos,
+                     $realtime / 1000);
         end
     endtask
     task settle;                                    // until the request is on the lines
@@ -144,7 +145,8 @@ module tb_front;
         wait (dut.rst === 1'b0);
         #300000 check(shut && att === 2'b11 && moves == n, "after the clock came back");
         check(shortest > REST * 8.0 - 10, "two changes too close");
-        if (errors == 0) $display("PASS front (%0d attenuator changes, at least %0.1f us apart)", moves, shortest / 1000);
+        if (errors == 0)
+            $display("PASS front (%0d attenuator changes, at least %0.1f us apart)", moves, shortest / 1000);
         else $display("FAIL front: %0d", errors);
         $finish;
     end

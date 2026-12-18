@@ -26,13 +26,13 @@ module tb_rdq;
     reg  [15:0]   shadow [0:(1 << AW) - 1];
     reg  [AW-1:0] head, base, mpos, i0, i1;
     reg           have = 0, armed = 0;
-    integer inv, bad0, bad1, badpos, missed, dead, quiet, sets, moves, m0, m1, m2, drops, set_req, set_fly, errors;
-    integer lat, lat1max, lat2max, since_set, got1, got2, a_run, a_runmax, underflow, stall_pct, p_set, p_move, spacing;
+    integer inv, bad0, bad1, badpos, dead, quiet, sets, moves, m0, drops, errors;
+    integer lat1max, lat2max, since_set, got1, got2, a_run, a_runmax, underflow, stall_pct, p_set, p_move, spacing;
     wire set = wr && wa == `R_RD_POS;
     wire move = rd_end && ra == `R_RD_DATA;
     task zero;
         begin
-            {inv, bad0, bad1, badpos, missed, dead, quiet, sets, moves, m0, m1, m2, drops, set_req, set_fly} = 0;
+            {inv, bad0, bad1, badpos, dead, quiet, sets, moves, m0, drops} = 0;
             {lat1max, lat2max, since_set, got1, got2, a_run, a_runmax, underflow} = 0;
         end
     endtask
@@ -60,8 +60,6 @@ module tb_rdq;
         end
         if (set) begin
             sets = sets + 1;
-            if (out.req) set_req = set_req + 1;
-            if (out.fly != 0) set_fly = set_fly + 1;
             head = wd;
             base = first;
             mpos = wd;
@@ -72,11 +70,8 @@ module tb_rdq;
         end else if (move) begin
             moves = moves + 1;
             if (out.cnt != 0) mpos = mpos + 1'b1;
-            if (out.cnt == 0) m0 = m0 + 1;
-            if (out.cnt == 1) m1 = m1 + 1;
-            if (out.cnt == 2) m2 = m2 + 1;
+            if (out.cnt == 0) m0 = m0 + 1;      // a read that found the queue empty
             if (out.cnt != 0) head = head + 1'b1;
-            else missed = missed + 1;
             got2 = 1;           // only the fill after a set is timed
         end
         quiet = (set || move || stall || rst) ? 0 : quiet + 1;
@@ -156,6 +151,12 @@ module tb_rdq;
         {p_set, p_move, spacing, stall_pct} = {32'd15, 32'd60, 32'd14, 32'd0};
         run(100000);
         report("bus pace, no stall", 0);
+        // At the bus's pace: first word 5 clocks after RD_POS, both by 6, never two grants in a row more, never empty
+        if (lat1max > 5 || lat2max > 6 || a_runmax > 2 || m0 != 0) begin
+            $display("FAIL rdq: bus pace: first word after %0d clocks, both after %0d, %0d grants in a row, %0d empty",
+                     lat1max, lat2max, a_runmax, m0);
+            errors = errors + 1;
+        end
         zero;
         {p_set, p_move, spacing, stall_pct} = {32'd100, 32'd300, 32'd0, 32'd0};
         run(100000);

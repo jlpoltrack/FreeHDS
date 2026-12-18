@@ -64,7 +64,8 @@ module tb_vertical;
                 wb_ = model(in_b, s8(off[15:8]), clip[15:8], tb, gnd[1], s8(pos[15:8]));
                 if (out_a !== wa_[7:0] || out_b !== wb_[7:0]) begin
                     errors = errors + 1;
-                    if (errors < 10) $display("A %0d -> %0d, not %0d; B %0d -> %0d, not %0d", in_a, out_a, wa_, in_b, out_b, wb_);
+                    if (errors < 10)
+                        $display("A %0d -> %0d, not %0d; B %0d -> %0d, not %0d", in_a, out_a, wa_, in_b, out_b, wb_);
                 end
                 if (!gnd[0] && wa_ != in_a) scaled = scaled + 1;
                 if (in_a + s8(off[7:0]) > clip[7:0]) clipped = clipped + 1;
@@ -87,7 +88,7 @@ module tb_vertical;
         for (round = 0; round < 60; round = round + 1) begin
             ta = round == 0 ? 2047 : round == 1 ? -2048 : 850 + $urandom(seed) % 300;   // the unit's are near 944
             tb = round == 0 ? -2048 : round == 1 ? 2047 : 850 + $urandom(seed) % 300;
-            off = round == 2 ? 16'h7F80 : round == 3 ? 16'hF700 : $urandom(seed);       // round 3: stock's -9 for half B
+            off = round == 2 ? 16'h7F80 : round == 3 ? 16'hF700 : $urandom(seed);   // round 3: stock's -9 for half B
             clip = round < 2 ? 16'h8080 : round == 3 ? 16'h7676 : $urandom(seed) & 16'h7F7F;
             pos = $urandom(seed);
             gnd = $urandom(seed) % 4 == 0 ? $urandom(seed) : 0;

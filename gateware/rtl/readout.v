@@ -1,5 +1,6 @@
-// The MCU's way into the record: RD_POS sets the place (0 is the record's oldest word), each RD_DATA read moves on by one.
-// Two words are kept fetched ahead, so back-to-back reads find theirs ready; words asked before an RD_POS are dropped.
+// The MCU's way into the record: RD_POS sets the place (0 is the record's oldest word), each RD_DATA read moves on by
+// one. Two words are kept fetched ahead, so back-to-back reads find theirs ready; words asked before an RD_POS are
+// dropped.
 `include "fh_regs.vh"
 module readout #(parameter AW = 15) (
     input               clk,

@@ -1,6 +1,6 @@
 // The ADC clock phase and our sampling edge, through fh_top with models of the PLL and the ADC: each step moves the
-// ADC's clock by 125 ps the shorter way, a phase that puts its data change on our rising edge gives bad samples there and
-// good ones on the falling edge, and the clocks stop at once without the PLL's lock.
+// ADC's clock by 125 ps the shorter way, a phase that puts its data change on our rising edge gives bad samples there
+// and good ones on the falling edge, and the clocks stop at once without the PLL's lock.
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_adc;

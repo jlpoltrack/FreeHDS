@@ -25,7 +25,7 @@ GW = pathlib.Path(__file__).resolve().parent.parent
 ROOT = GW.parent
 OUT = ROOT / "build" / "gateware-sim"
 BUILD_ID = 0x1234567E
-TIMEOUT = 600
+TIMEOUT = 1200                              # panel takes 250 s alone, 400 s and more beside other runs
 TRACE_PICTURES = 20        # tb_trace: random records drawn and compared pixel by pixel
 
 
@@ -59,8 +59,8 @@ def lint():
     models = sorted(str(p) for p in (GW / "sim/models").glob("*.v"))
     waiver = OUT / "models.vlt"                 # the models are simulation code, not design: only they are waived
     waiver.write_text("`verilator_config\n" + "".join(f'lint_off -file "{m}"\n' for m in models))
-    r = run([tool("verilator"), "--lint-only", "--timing", "--timescale", "1ns/1ps", "-Wall", "-I" + str(GW / "rtl"), "-I" + str(OUT),
-             "--top-module", "fh_top", str(waiver), *rtl, *vendor, *models])
+    r = run([tool("verilator"), "--lint-only", "--timing", "--timescale", "1ns/1ps", "-Wall", "-I" + str(GW / "rtl"),
+             "-I" + str(OUT), "--top-module", "fh_top", str(waiver), *rtl, *vendor, *models])
     ok = r.returncode == 0 and "%Warning" not in r.stdout
     print("lint: clean" if ok else r.stdout + "lint: FAILED")
     return ok
@@ -68,7 +68,8 @@ def lint():
 
 def test_picture(pal=None):
     """A frame as the firmware sends it and the RGB565 pixels it must become: all 16 values, nothing symmetric."""
-    pal = pal or [0x3A0C, 0x10A3, 0xFF20, 0x6E3E, 0x07E0, 0xCE9B, 0xF8E0, 0x4A69, 0x2187, 0x7431, 0xFBE4, 0x17DE, 0xB9F7]
+    pal = pal or [0x3A0C, 0x10A3, 0xFF20, 0x6E3E, 0x07E0, 0xCE9B, 0xF8E0, 0x4A69, 0x2187, 0x7431, 0xFBE4, 0x17DE,
+                  0xB9F7]
     px = [[0] * 320 for _ in range(240)]
     for y in range(240):
         for x in range(320):
@@ -104,7 +105,8 @@ def write_png(path, rgb565, w=320, h=240):
 
 
 def loader_writes():
-    """The resident loader's register writes before its first frame, from src/lcd.c: [(index, value)], and the palette."""
+    """The resident loader's register writes before its first frame, from src/lcd.c: [(index, value)], and the
+    palette."""
     text = (ROOT / "src/lcd.c").read_text()
     pal = [int(v, 16) for v in re.findall(r"0x\w+", re.search(r"palette\[14\] = \{(.*?)\};", text, re.S)[1])]
     pairs = re.findall(r"\{0x(\w\w), 0x(\w\w)\}", re.search(r"panel_setup\[\]\[2\] = \{(.*?)\};", text, re.S)[1])
@@ -138,7 +140,8 @@ def simulate(name, captures, seed):
                             ("panel.frame", [f"{w:04x}" for w in words]), ("panel.want", [f"{c:04x}" for c in rgb])):
             (OUT / file).write_text("\n".join(lines) + "\n")
         (OUT / "panel.hex").unlink(missing_ok=True)
-        args = [f"+writes={OUT}/panel.writes", f"+frame={OUT}/panel.frame", f"+want={OUT}/panel.want", f"+out={OUT}/panel.hex"]
+        args = [f"+writes={OUT}/panel.writes", f"+frame={OUT}/panel.frame", f"+want={OUT}/panel.want",
+                f"+out={OUT}/panel.hex"]
     if name == "trace":
         pics = trace_model.make(TRACE_PICTURES, seed)
         (OUT / "trace.txt").write_text("".join(trace_model.text(c) + "\n" for c in pics))

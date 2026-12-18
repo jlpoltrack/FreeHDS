@@ -1,5 +1,5 @@
-// The capture with a small record (256 words), from its registers to the read-out words. run.py makes random settings and
-// signals and checks every record against a model of its own (sim/acq_model.py); this only plays and writes down.
+// The capture with a small record (256 words), from its registers to the read-out words. run.py makes random settings
+// and signals and checks every record against a model of its own (sim/acq_model.py); this only plays and writes down.
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_acq;
@@ -14,8 +14,8 @@ module tb_acq;
     wire              we, r_ok, r_split, r_bank;
     wire       [AW-1:0] waddr, first, raddr;
     wire       [15:0] wdata, rdata, rd_acq, rd_rec;
-    acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy),
-                            .rd(rd_acq),
+    acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end),
+                            .rd_busy(rd_busy), .rd(rd_acq),
                             .s_a(s[7:0]),
                             .s_b(s[15:8]), .we(we), .waddr(waddr), .wdata(wdata), .first(first),
                             .rec_ok(r_ok), .rec_split(r_split), .rec_bank(r_bank));
@@ -65,6 +65,12 @@ module tb_acq;
             d_addr <= $random;
         end
     end
+
+    // The Nth count's registered compares, every clock of a capture: c at N, N-1, N-2
+    integer    f_bad = 0;
+    always @(posedge clk)
+        if (acq.run && acq.trg_i.f !== {acq.trg_i.c == acq.trg_i.cn, acq.trg_i.c == acq.trg_i.nm1,
+                                        acq.trg_i.c == acq.trg_i.nm2}) f_bad = f_bad + 1;
 
     reg [15:0] raw [0:65535];
     integer    n, len, fi, fo, got, i, cases, act, act_at, words, settings [0:18], mid [0:5], k;
@@ -240,7 +246,9 @@ module tb_acq;
             cases = cases + 1;
         end
         $fclose(fo);
-        if (p_bad != 0 || p_seen < 100)
+        if (f_bad != 0)
+            $display("FAIL acq: the Nth count's compares wrong in %0d clocks", f_bad);
+        else if (p_bad != 0 || p_seen < 100)
             $display("FAIL acq: the kept record: %0d words wrong in %0d reads", p_bad, p_seen);
         else if (d_bad != 0 || d_seen < 1000 || d_held != 0 || d_vals + 4 < d_gnts || d_vals > d_gnts)
             $display("FAIL acq: second reader: %0d of %0d words wrong; %0d grants, %0d words, %0d free clocks held",

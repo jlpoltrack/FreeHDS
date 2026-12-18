@@ -1,5 +1,5 @@
-// Pads, clock, reset and the vendor wrappers around fh_core. Port names are those of constraints/balls.csv. The balls are
-// traced, not confirmed: TD places and times with them but writes no bitstream (constraints/README.md).
+// Pads, clock, reset and the vendor wrappers around fh_core. Port names are those of constraints/balls.csv. The balls
+// are traced, not confirmed: TD places and times with them but writes no bitstream (constraints/README.md).
 `include "build_id.vh"
 module fh_top (
     input         clk_10m,

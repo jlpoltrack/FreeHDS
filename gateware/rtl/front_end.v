@@ -1,6 +1,7 @@
-// The front end's lines: attenuators, gain codes, coupling, bandwidth limits and the position PWMs (docs/gateware-design.md
-// "Vertical scaling"). Shut or without a PLL lock they are at their safe levels, clock or not. The attenuators differ: what
-// their relays make of an edge is open, so those two lines change on a deliberate write alone, never with lock or reset.
+// The front end's lines: attenuators, gain codes, coupling, bandwidth limits and the position PWMs
+// (docs/gateware-design.md "Vertical scaling"). Shut or without a PLL lock they are at their safe levels, clock or not.
+// The attenuators differ: what their relays make of an edge is open, so those two lines change on a deliberate write
+// alone, never with lock or reset.
 `include "fh_regs.vh"
 module front_end #(
     parameter [23:0] REST_CLKS = 24'd12_500_000,    // 100 ms between two changes of the attenuator lines

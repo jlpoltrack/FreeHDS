@@ -2,8 +2,9 @@
 // Writes: address and data travel through the same registers as the strobe, so the last sample taken with NWE low is
 // used; the MCU holds data only 1 HCLK (8.3 ns) past NWE, too short to sample after a synchronised edge.
 // Reads: the address is followed all the time, so the answer is under way before NOE falls. rd_data must follow
-// rd_addr by RD_LATENCY clocks. Once the strobe is seen the answer is frozen: the MCU never samples a changing one.
-module bus_slave #(parameter RD_LATENCY = 1) (
+// rd_addr by RD_LATENCY clocks. The answer is frozen RD_LATENCY + 1 clocks after the strobe is seen (LONG's one clock
+// later): the MCU never samples a changing one.
+module bus_slave #(parameter RD_LATENCY = 1, parameter [7:0] LONG = 8'hFF) (
     input             clk,
     input             rst,
     input      [7:0]  pin_a,
@@ -66,8 +67,8 @@ module bus_slave #(parameter RD_LATENCY = 1) (
         end
         // After a read the address stays for rd_end. Straight after another read it is taken with the strobe.
         if (r[3:1] == 3'd0 || (r[2:1] == 2'b11 && age == 3'd0)) rd_addr <= a2;
-        // One clock past the latency: a data port's first word after its place was written still makes it in time
-        if (!r[1] || !r[2] || age <= RD_LATENCY[2:0] + 3'd2) pin_q <= rd_data;
+        // LONG, a data port whose word stands still in a read, one clock more: its first after RD_POS makes it in time
+        if (!r[1] || !r[2] || age <= RD_LATENCY[2:0] + (rd_addr == LONG ? 3'd2 : 3'd1)) pin_q <= rd_data;
         if (rst) begin
             w <= 3'd0;
             r <= 3'd0;

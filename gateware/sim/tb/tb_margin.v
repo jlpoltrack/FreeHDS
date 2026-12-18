@@ -13,9 +13,9 @@ module tb_margin;
                 .bus_nwe(nwe), .adc_a_rise(8'd0), .adc_a_fall(8'd0), .adc_b_rise(8'd0), .adc_b_fall(8'd0),
                 .adc_step_done(1'b1), .bus_q(q), .bus_oe(oe), .px_start(1'b0), .px_ready(1'b1),
                 .px_x(9'd0), .px_y(8'd0));
-    integer    k, tries, wrong, stale, n, late, errors;
-    reg [15:0] v, w0, p, last;
-    real       total [0:11];
+    integer    k, tries, wrong, n, late, errors;
+    reg [15:0] v, w0, p;
+    real       total [0:4];
     initial begin
         // the firmware gives 25 ns: at least 20 ns must do with late edges, 16 ns without
         total[0] = 25.0; total[1] = 22.0; total[2] = 20.0; total[3] = 18.0; total[4] = 16.0;
@@ -36,8 +36,6 @@ module tb_margin;
         for (late = 0; late < 2; late = late + 1)
             for (n = 0; n < (late ? 3 : 5); n = n + 1) begin
                 wrong = 0;
-                stale = 0;
-                last = w0 + 16'd3;
                 for (k = 0; k < 1000; k = k + 1) begin
                     p = $urandom & 16'h7FFF;
                     #($urandom % 100 * 0.1);
@@ -48,8 +46,6 @@ module tb_margin;
                     mcu.gap_ns = 16.7;
                     mcu.read(`R_RD_DATA, v);
                     if (v !== w0 + 16'd3 * p) wrong = wrong + 1;
-                    if (v === last) stale = stale + 1;
-                    last = w0 + 16'd3 * p + 16'd3;      // what the queue holds after this read
                 end
                 if (wrong != 0) begin
                     $display("FAIL margin: NWE high to NOE low %0.1f ns%0s: %0d of 1000 first reads wrong", total[n],
