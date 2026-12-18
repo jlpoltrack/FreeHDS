@@ -205,8 +205,9 @@ def multiplier(k, gen):
         for smp in range(0, 16384, 3):
             g.table[0] = smp
             worst[stock_code(smp, amp) - g.code(0)] += 1
-    print("   DAC = (sample x 5B)[29:16] + B above, mod 2^14; minus our model's code over 8 levels x 5462 samples: %s"
-          % dict(sorted(worst.items())))
+    # Only the offset term above is run; the multiplier is outside the map, so its product's bits are assumed
+    print("   assumed (multiplier unmapped): DAC = (sample x 5B)[29:16] + B above, mod 2^14; minus our model's"
+          " code over %d levels x 5462 samples: %s" % (len(gen_model.AMPS) + 4, dict(sorted(worst.items()))))
 
 
 def stock_code(smp, amp):
