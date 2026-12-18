@@ -7,14 +7,14 @@ module tb_acq;
     reg clk, rst;
     initial clk = 0;
     always #4 clk = !clk;
-    reg               wr, rd_end;
+    reg               wr, rd_end, rd_busy;
     reg        [7:0]  wa, ra;
     reg        [15:0] wd;
     reg        [15:0] s;
     wire              we;
     wire       [AW-1:0] waddr, first, raddr;
     wire       [15:0] wdata, rdata, rd_acq, rd_rec;
-    acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_acq),
+    acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy), .rd(rd_acq),
                             .s_a(s[7:0]),
                             .s_b(s[15:8]), .we(we), .waddr(waddr), .wdata(wdata), .first(first));
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
@@ -87,16 +87,17 @@ module tb_acq;
     task get(input [7:0] a, output integer v);     // a read as the bus makes it, its end included
         begin
             @(posedge clk) #1 ra = a;
+            rd_busy = 1;
             repeat (2) @(posedge clk);
             #1 v = rd_acq | rd_rec;
             @(posedge clk) #1 rd_end = 1;
-            @(posedge clk) #1 rd_end = 0;
+            @(posedge clk) #1 {rd_end, rd_busy} = 2'b00;
             repeat (2) @(posedge clk);
         end
     endtask
 
     initial begin
-        {wr, rd_end, playing, rst} = 4'b0001;
+        {wr, rd_end, rd_busy, playing, rst} = 5'b00001;
         {wa, ra, wd} = 0;
         n = 0;
         len = 1;

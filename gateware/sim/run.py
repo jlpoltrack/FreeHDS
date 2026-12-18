@@ -46,7 +46,7 @@ def run(cmd, **kw):
     return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT, **kw)
 
 
-SLOW = {"panel": 250, "frame": 75, "acq": 50, "top": 47, "bus": 40, "capture": 32, "front": 28}  # seconds, 2026-12-17
+SLOW = {"panel": 250, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "front": 28}  # seconds, 2026-12-17
 
 
 def lint():

@@ -15,6 +15,8 @@ module mcu_bus (
     reg        noe_with_ne;                       // NOE falls with NE (EXMC mode 1), not after the setup time (mode A)
     reg [15:0] dq;
     reg        drive;
+    reg        rest;                              // the address stays on the last access between accesses
+    initial rest = 0;
     assign d = drive ? dq : 16'hzzzz;
     initial begin
         a = 8'h00;
@@ -44,7 +46,7 @@ module mcu_bus (
             #(strobe_ns) nwe = 1;
             #(hold_ns) ne = 1;
             drive = 0;
-            a = $random;
+            if (!rest) a = $random;
             #(gap_ns);
         end
     endtask
@@ -57,7 +59,7 @@ module mcu_bus (
             #(read_ns - setup_ns - sample_ns) data = d;
             #(sample_ns) noe = 1;
             ne = 1;
-            a = $random;
+            if (!rest) a = $random;
             #(gap_ns);
         end
     endtask

@@ -19,7 +19,8 @@ module bus_slave #(parameter RD_LATENCY = 1) (
     output reg [15:0] wr_data,
     output reg [7:0]  rd_addr,
     input      [15:0] rd_data,
-    output reg        rd_end    // one pulse after each read, rd_addr still valid: data ports move on
+    output reg        rd_end,   // one pulse after each read, rd_addr still valid: data ports move on
+    output            rd_busy   // a read's strobe is in sight: rd_addr is the read's own until rd_end
 );
     // Only ever driven while the MCU itself asserts chip select and read strobe
     assign pin_oe = !pin_ne && !pin_noe;
@@ -38,6 +39,7 @@ module bus_slave #(parameter RD_LATENCY = 1) (
     reg [15:0] d2, d3;
     reg [3:1]  w, r;
     reg [2:0]  age;
+    assign rd_busy = r[3];
 
     always @(posedge clk) begin
         a1 <= pin_a;

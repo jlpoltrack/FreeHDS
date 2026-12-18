@@ -3,9 +3,9 @@
 Status, 2026-12-17: the skeleton, the bus, the system registers, the MCU's side of the display and the capture
 (sampling, peak detect, high resolution, roll, every trigger kind, 64K samples), the panel and the ADC's clocks are
 built and simulated, and TD places and routes them at 125 MHz ("Built so far" below); nothing has been loaded into a
-scope. The rest is first thoughts (2026-12-16) on an EG4X20 design for the core in [gateware-capabilities.md](gateware-
-capabilities.md) (64K samples on one channel, 32K on two). The plan is in [gateware-plan.md](gateware-plan.md), the
-safety steps in [gateware.md](gateware.md).
+scope. The rest is first thoughts (2026-12-16) on an EG4X20 design for the core in
+[gateware-capabilities.md](gateware-capabilities.md) (64K samples on one channel, 32K on two). The plan is in
+[gateware-plan.md](gateware-plan.md), the safety steps in [gateware.md](gateware.md).
 
 ## Built so far
 
@@ -31,7 +31,7 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-17 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 4854 (24.8 %) | 3788 (19.3 %) | 38 of 64 ERAM9K, 16 of 16 ERAM32K | 127 MHz; 0.14 ns to spare at 125 MHz after 0.3 ns for jitter |
+| TD 2026.2 SP1, routed | 4852 (24.8 %) | 3784 (19.3 %) | 38 of 64 ERAM9K, 16 of 16 ERAM32K | 127 MHz; 0.14 ns to spare at 125 MHz after 0.3 ns for jitter |
 | Yosys | 8104 (41.3 %) | 3715 (19.0 %) | 36 ERAM32K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the

@@ -86,8 +86,13 @@ module tb_adc;
         mcu.write(`R_ADC_PHASE, 16'd9);
         #2000 if (adc_clk_a !== 1'b0 || dut.core.phase.want !== 6'd0) errors = errors + 1;
         mcu.write(`R_UNLOCK, 16'h5A01);
-        mcu.write(`R_ADC_CLOCK, 16'd1);           // the ADC group still shut
+        mcu.write(`R_ADC_CLOCK, 16'd15);          // the ADC group still shut: nothing taken, late neither
         #200 if (adc_clk_a !== 1'b0) errors = errors + 1;
+        mcu.read(`R_ADC_CLOCK, v);
+        if (v !== 16'd0) begin
+            $display("FAIL adc: ADC_CLOCK %h after a write with the group shut", v);
+            errors = errors + 1;
+        end
         mcu.write(`R_OPEN, 16'h0002);
         mcu.write(`R_ADC_CLOCK, 16'd1);
         phase(0, 0);

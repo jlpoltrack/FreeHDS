@@ -36,9 +36,32 @@ def signal(rnd, n, kinds="nsqgw"):
     return out
 
 
+def nth_case(rnd, t1_zero):
+    """A short Nth-edge capture from PRE 0-5 in a noisy signal: tells the start's crossing to the sample."""
+    fmt, n = rnd.choice((ILV, ILV, ONE, TWO)), 400
+    if fmt == ILV:
+        both = signal(rnd, 2 * n, "n" if rnd.random() < 0.7 else "nsq")
+        a, b = both[0::2], both[1::2]
+    else:
+        a, b = signal(rnd, n, "n"), signal(rnd, n, "n")
+    pre = rnd.choice((0, 0, 0, 1, 2, 5))
+    c = dict(fmt=fmt, peak=False, src=rnd.randrange(2), auto=False, div=1, pre=pre, post=16 - pre, wait=0,
+             edge=rnd.randrange(4), tsrc=rnd.randrange(2), level=rnd.randint(-60, 60), hyst=rnd.choice((0, 1, 5, 12)),
+             act=0, at=0, a=a, b=b, kind=NTH, ac=0, level2=0, cond=0, t1=rnd.randint(0, 12), t2=0,
+             count=rnd.choice((0, 1, 1, 2, 3)), hold=rnd.choice((0, 0, 0, 1, 2, 3, 5)), hires=False, roll=False,
+             shift=0, mid=0)
+    if t1_zero:
+        c.update(t1=0, count=rnd.choice((0, 1, 2, 2, 3, 3, 4, 7)), hyst=rnd.choice((0, 1, 1, 5)),
+                 level=rnd.randint(-20, 20))
+    return c
+
+
 def make(count, seed):
     rnd, cases = random.Random(seed), []
     for i in range(count):
+        if i % 10 == 7:                     # the Nth edge counted from the start, to the sample
+            cases.append(nth_case(rnd, i % 20 == 7))
+            continue
         dense = i % 3 == 2                  # short times, holdoff and busy signals, mostly interleaved
         fmt, peak = (ILV if dense and rnd.random() < 0.7 else rnd.choice((TWO, ONE, ILV))), rnd.random() < 0.4
         hires = not peak and rnd.random() < 0.4
@@ -101,7 +124,7 @@ def make(count, seed):
                           hires=hires, roll=roll, shift=shift, mid=mid))
         if nth:
             cases[-1].update(kind=6, t1=rnd.randint(0, 12), hyst=rnd.randint(0, 5))
-    return cases
+    return cases + [nth_case(rnd, k % 2 == 0) for k in range(count // 2)]     # short: they cost little
 
 
 def text(c):
@@ -350,9 +373,12 @@ def rolled(c, status, count, mid, read, clocks, per):
     if bad:
         return f"{len(bad)} ring words wrong, the first at {bad[0]}"
     seen = int(mid[0], 16)                  # the four words before the count read while it ran
+    if c["mid"]:
+        # read about 8 samples after the words it counts (11 in high resolution); odd while a pair is written
+        lo, hi = (sum(per for k in range(len(c["a"])) if written_at(c, k, clocks) <= c["mid"] + d) for d in (-13, -7))
+        if not lo <= seen <= hi + per - 1:
+            return f"{seen} words written mid-run, expected {lo} to {hi + per - 1}"
     if c["mid"] and seen >= 4:
-        if seen > count:
-            return f"{seen} words written mid-run, {count} at the stop"
         got = [int(x, 16) for x in mid[1:]]
         want = [word(j) for j in range(seen - 4, seen)]
         if got != want:

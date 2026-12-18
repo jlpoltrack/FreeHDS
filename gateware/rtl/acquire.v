@@ -9,6 +9,7 @@ module acquire #(parameter AW = 15) (
     input            [15:0] wd,
     input             [7:0] ra,
     input                   rd_end,         // a read has ended: ACQ_COUNT's halves
+    input                   rd_busy,        // a read is under way at ra
     output reg       [15:0] rd,
     input signed      [7:0] s_a,
     input signed      [7:0] s_b,
@@ -173,7 +174,7 @@ module acquire #(parameter AW = 15) (
             wdata <= second;
         end
         if (we) written <= written + 32'd1;
-        if (ra != `R_ACQ_COUNT0 || rd_end) cnt <= written;
+        if (!(rd_busy && ra == `R_ACQ_COUNT0) || rd_end) cnt <= written;    // held only through 1E's own read
         if (ra == `R_ACQ_COUNT0 && rd_end) cnt_hi <= cnt[31:16];
         ra_ <= ha + rnd;
         rb_ <= hb + rnd;
@@ -264,6 +265,7 @@ module acquire #(parameter AW = 15) (
             shift   <= shift_w;
             rnd     <= shift_w == 5'd0 ? 34'sd0 : 34'sd1 <<< (shift_w - 5'd1);
             written <= 32'd0;
+            {cnt, cnt_hi} <= 48'd0;
             first   <= {AW{1'b0}};
             {we, more, hgo, hgo1, hgo2} <= 5'b00000;   // nothing of the last capture is written into this one
             one    <= mode_w[1:0] != 2'd0;

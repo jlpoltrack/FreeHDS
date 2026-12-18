@@ -33,8 +33,8 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `1A` | ACQ_STATUS | read | | Bits 2:0: 0 idle, 1 starting, 2 filling, 3 armed, 4 after the trigger, 5 done. Bit 3: the record is ready. Bit 4: by a real trigger. Bit 5: the settings were refused, nothing started |
 | `1B` | ACQ_FRAC | read | 0 | Where the signal passed the level: bits 7:0 how far before the trigger's sample, in 1/256 of the time between two samples (8 ns, interleaved 4). Bit 8: interleaved, that sample is lane B's, 4 ns after A's |
 | `1C`, `1D` | ACQ_SUB | read | 0 | Clocks from the start of the trigger word's window to the trigger's sample |
-| `1E`, `1F` | ACQ_COUNT | read | 0 | Words written since the start, 32 bits, wrapping. Read `1E` then `1F`: `1E` holds still while it is read and its high half goes to `1F` as the read ends |
-| `30` | TRG_MODE | read, write | 0 | Bits 1:0: the direction, 0 rising, 1 falling, 2 or 3 either (for each kind below). Bit 2: the channel (interleaved: both lanes). Bits 6:4: the kind, below. Bits 12:8: 0 DC; 1 to 24 AC coupling, the mean taken over about 2^n clocks (25 to 31 act as 24). From a start the mean begins again, its step 1/2 and halving each time the samples since double: a mean over k periods is off by up to the amplitude / (pi k), so a capture that arms within a few periods of the start sees the trigger point move (a sine started at the worst phase, level at its middle: 4 % of a period after one period, 1 % after ten) |
+| `1E`, `1F` | ACQ_COUNT | read | 0 | Words written since the start, 32 bits, wrapping. Read `1E` then `1F`: `1E` holds still while its own read is under way and passes its high half to `1F` as the read ends; `1F` alone gives the last such pair's (0 after a start). A start clears both |
+| `30` | TRG_MODE | read, write | 0 | Bits 1:0: the direction, 0 rising, 1 falling, 2 or 3 either (for each kind below). Bit 2: the channel (interleaved: both lanes). Bits 6:4: the kind, below. Bits 12:8: 0 DC; 1 to 24 AC coupling, the mean taken over about 2^n clocks (25 to 31 act as 24). From a start the mean begins again, its step 1/2 and halving each time the samples since double: a capture that arms within a few periods of the start sees the trigger point move (a sine started at the worst phase, level at its middle: 4 % of a period after one period, 1 % after ten) |
 | `31` | TRG_LEVEL | read, write | 0 | ADC counts, signed |
 | `32` | TRG_HYST | read, write | 12 | Counts the signal must have been on the other side of a level since the start; 0 counts as 1. Past the ADC's range it never triggers. For both levels |
 | `33` | TRG_LEVEL2 | read, write | 0 | The second level, for runt, window and slope: the upper level is the larger of the two |
@@ -85,13 +85,13 @@ sum, 128 x samples, just fits 16 bits. The samples summed are the 8-bit ones of 
 has rounded them: their fraction is not kept.
 
 **Roll** (ACQ_MODE bit 6) fills the whole ring without end: it never arms, PRE, POST and the trigger are not used (nor
-refused), a force does nothing, and RD_POS is the ring's own address. ACQ_STATUS reads 2 while it runs and 0 after the
-stop; bit 3 never sets. Word k since the start sits at k modulo the ring's size. To read the newest words: read
-ACQ_COUNT, write RD_POS, then read only words below that count (RD_DATA fetches two ahead, so a batch read on past the
-count, without a new RD_POS, can give two stale words). In the two-word formats the count is odd between a pair's
-writes; it wraps at 2^32 (34 s at DIV 1), so take differences modulo 2^32; a reader slower than the writer reads the
-count again afterwards and drops words older than the count less the ring's size. A stop ends it and leaves the words.
-Works with peak detect and high resolution.
+refused, but for trigger kind 7), a force does nothing, and RD_POS is the ring's own address. ACQ_STATUS reads 2 while
+it runs and 0 after the stop; bit 3 never sets. Word k since the start sits at k modulo the ring's size. To read the
+newest words: read ACQ_COUNT, write RD_POS, then read only words below that count (RD_DATA fetches two ahead, so a batch
+read on past the count, without a new RD_POS, can give two stale words). In the two-word formats the count is odd
+between a pair's writes; it wraps at 2^32 (34 s at DIV 1), so take differences modulo 2^32; a reader slower than the
+writer reads the count again afterwards and drops words older than the count less the ring's size. A stop ends it and
+leaves the words. Works with peak detect and high resolution.
 
 **Trigger kinds** (TRG_MODE bits 6:4), each on crossings of the levels with the hysteresis: 0 edge; 1 pulse width: from
 a crossing of the level to the next the other way (direction 0 a high pulse, 1 a low one), when the width meets

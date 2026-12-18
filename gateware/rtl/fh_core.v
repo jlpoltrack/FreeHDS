@@ -48,7 +48,7 @@ module fh_core #(
     output            px_first,
     output            px_last
 );
-    wire        wr, rd_end, unlocked;
+    wire        wr, rd_end, rd_busy, unlocked;
     wire [7:0]  wa, ra;
     wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec, rd_fe, rd_vrt, rd_panel, rd_board, rd_phase;
     wire [3:1]  open;
@@ -58,7 +58,7 @@ module fh_core #(
     bus_slave #(.RD_LATENCY(3)) bus (
         .clk(clk), .rst(rst), .pin_a(bus_a), .pin_d(bus_d), .pin_ne(bus_ne), .pin_noe(bus_noe), .pin_nwe(bus_nwe),
         .pin_q(bus_q), .pin_oe(bus_oe), .wr(wr), .wr_addr(wa), .wr_data(wd), .rd_addr(ra), .rd_data(rd),
-        .rd_end(rd_end));
+        .rd_end(rd_end), .rd_busy(rd_busy));
 
     sys_regs #(.VERSION(VERSION), .BUILD(BUILD)) sys (
         .clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_sys), .pll_lock(pll_lock),
@@ -125,8 +125,8 @@ module fh_core #(
     wire        m_we;
     wire [14:0] m_wa, m_ra, m_first;
     wire [15:0] m_wd, m_rd;
-    acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_acq), .s_a(v_a),
-                 .s_b(v_b), .we(m_we), .waddr(m_wa), .wdata(m_wd), .first(m_first));
+    acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy),
+                 .rd(rd_acq), .s_a(v_a), .s_b(v_b), .we(m_we), .waddr(m_wa), .wdata(m_wd), .first(m_first));
     record_mem record (.clk(clk), .we(m_we), .waddr(m_wa), .wdata(m_wd), .raddr(m_ra), .rdata(m_rd));
     wire        o_req, o_gnt, o_val;
     /* verilator lint_off UNUSEDSIGNAL */  // the drawer's side of the port: package D reads it
