@@ -11,3 +11,5 @@ set_false_path -to [get_ports {lcd_clk lcd_rgb[*] fe_att[*] fe_gain[*] fe_dc[*] 
 # on and late cross into the ADC's stepped clock only through clock_out's two registers
 set_false_path -from [get_clocks {pll/pll.clkc[0]}] -to [get_clocks {pll/pll.clkc[1]}]
 set_false_path -to [get_ports {lcd_hsync lcd_vsync lcd_de lcd_reset lcd_cs lcd_scl lcd_sda backlight buzzer probe_comp}]
+# The DAC's data and its clock leave pad registers of the same clock, the clock half a period later
+set_false_path -to [get_ports {dac_d[*] dac_clk gen_off gen_range gen_offset}]

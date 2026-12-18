@@ -18,6 +18,11 @@ module fh_top (
     output [1:0]  fe_dc,
     output [1:0]  fe_bwl,
     output [1:0]  fe_pos,
+    output [13:0] dac_d,
+    output        dac_clk,      // rises mid-period, while the DAC's data stands still
+    output        gen_off,
+    output        gen_range,
+    output        gen_offset,
     output        lcd_clk,
     output        lcd_hsync,
     output        lcd_vsync,
@@ -57,6 +62,7 @@ module fh_top (
     assign adc_off = 2'b00;
     clock_out adc_ca (.clk(clk_adc), .alive(lock), .on(adc_on), .late(1'b0), .pin(adc_clk_a));
     clock_out adc_cb (.clk(clk_adc), .alive(lock), .on(adc_on), .late(adc_late), .pin(adc_clk_b));
+    clock_out dac_c (.clk(clk), .alive(lock), .on(1'b1), .late(1'b1), .pin(dac_clk));   // from the lock on, as stock's
     wire [7:0]  a_rise, a_fall, b_rise, b_fall;
     ddr_in adc_da (.clk(clk), .pin(adc_a), .rise(a_rise), .fall(a_fall));
     ddr_in adc_db (.clk(clk), .pin(adc_b), .rise(b_rise), .fall(b_fall));
@@ -73,6 +79,7 @@ module fh_top (
         .adc_b_fall(b_fall), .adc_clk_on(adc_on), .adc_clk_late(adc_late), .adc_step(step), .adc_earlier(earlier),
         .adc_step_done(step_done),
         .alive(lock), .live(live), .fe_att(fe_att), .fe_gain(fe_gain), .fe_dc(fe_dc), .fe_bwl(fe_bwl), .fe_pos(fe_pos),
+        .dac(dac_d), .gen_off(gen_off), .gen_range(gen_range), .gen_offset(gen_offset),
         .lcd_reset(lcd_reset), .lcd_cs(lcd_cs), .lcd_scl(lcd_scl), .lcd_sda(lcd_sda), .backlight(backlight),
         .buzzer(buzzer), .probe_comp(probe_comp),
         .px_start(start), .px_valid(valid), .px_ready(ready), .px_rgb(rgb), .px_hole(hole), .px_first(first),

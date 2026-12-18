@@ -41,14 +41,15 @@ Keysight does.
 | ERAM9K, of 64 | Blocks |
 |---|---|
 | The MCU's frame | 38 |
-| Generator table, 8192 x 14 as now | 14 |
+| Generator table, 8192 x 14 as now | 13 (built: TD packs it) |
 | Trace columns | 2-4 |
 | Reference traces | 3-4 |
 | FIFOs | 0-2 |
-| **Sum** | **57-62** |
+| **Sum** | **56-61** |
 
 Settled (2026-12-18): as one 19,200-word memory the frame store took the room of 22 more ERAM9K; split into 38 memories
-of 512 words with one read port, it leaves 22 free (58 of 64 placed in a test copy), so the table above holds.
+of 512 words with one read port, it leaves 22 free (58 of 64 placed in a test copy), so the table above holds. With
+the generator built, 55 of 64 are used.
 If it doesn't fit, the reference traces go first (the MCU can draw them), then the generator's table shrinks to a quarter sine
 plus 4K arbitrary points. The timing margin never gives.
 
@@ -81,6 +82,10 @@ graticule with stock's geometry (fitted to its real screenshots), a view of the 
 scaled for each channel, interpolated between points, and run mode drawing only complete records (a capture waits
 for the pass reading its half, so captures back to back still let every pass show); pixel by pixel against
 a Python model; the composed screen read back at stock's `A0`-`A5`, so the firmware's screenshot code works unchanged.
+Package E: the generator at stock's registers, so `src/gen.c` drives it unchanged: the DDS over the 8192 x 14 table,
+stock's square engine (its 125 MHz / 2f less 10 holds), pulse by comparison, `5B` as a factor, and `54` and `56` with
+stock's traced PWM, so this unit's stored values give stock's duty; every DAC code checked against a Python model,
+mid-scale whenever the output doesn't play, the clock stopped included. `5B`'s exact bits wait for stage 7.
 The firmware's side comes with F. Open for roll's display: positions do not wrap at the ring's end
 (the record starts at 0 and spans the ring), so a view cannot cross it, and the part not yet written shows older words.
 
@@ -126,4 +131,6 @@ block new against its testbench.
 | Question | Needed before |
 |---|---|
 | **Pin file for the outputs.** AGENTS.md asks for a "pin map confirmed on the board"; the mapping confirms only the bus. Proposed: an output's ball counts as confirmed when the trace of the unit's own backup names it, and its function is confirmed at its stage. Fable finds this sound electrically | stage 2 |
+| **E6 while the generator's group is shut.** Built: low, stock's level after configuration (Safety above). Stock's firmware means 1 by "off" (`B8`), and E6 is 1 under stock whenever the output is off after boot. What E6 switches is unknown | stage 7 |
+| **Gen Out while the group is shut.** `56`'s PWM is then 0, as at stock's power-on, which gave about +3.5 V DC at Gen Out (`src/gen.c`). Under stock it keeps its 0 V code through the loader; ours drops it when the firmware shuts the lock before a hand-over. Keeping `56` running while shut would go against the Safety rule above (shut means the levels after configuration) | stage 7 |
 | **The relay rule** in AGENTS.md is written for stock's registers (`AE`, `7F`, 400 ms) and takes them for the coils. Ours has no such pulse; proposed: FE_ATT is written only on a range change and once after a reload | stage 5 |

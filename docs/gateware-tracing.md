@@ -22,7 +22,7 @@ unused in all but V6.1.0.) The three for the 100 MHz models share only part of i
 | K12, J14, J13 | Panel setup: serial data (high bit first), clock, select (low), from `FC`'s data; *likely* started by the write to `FD` (open: our firmware writes `FC` alone) | traced; names from their behaviour |
 | J12 | Goes high 5,000 clocks after configuration and after a write to `F8`: *likely* the panel's reset | traced; purpose inferred |
 | F16, R12 | Backlight (`AD` / 1000), buzzer (gated by `AB` bit 0) | traced |
-| A10 B10 A9 C9 A8 B8 A7 C7 A6 B6 A5 B5 A4 C4 | Generator DAC bits 0-13; 0 while `90` is 0 | traced |
+| A10 B10 A9 C9 A8 B8 A7 C7 A6 B6 A5 B5 A4 C4 | Generator DAC bits 0-13; while `90` is 0 their registers hold their start values, `2000` (mid-scale: C4's alone is 1), as `sim.py` plays a set/reset (2026-12-18; read as 0 before) | traced |
 | E7 | Generator DAC clock | inferred: a clock output on the DAC data's clock |
 | E6 | Generator off (`B8` bit 0) | traced |
 | C5, D5 | Generator amplitude range (`54`) and offset (`56`), PWM over 12,500 clocks | traced |

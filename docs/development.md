@@ -91,7 +91,9 @@ in and out, pixel by pixel against `gateware/sim/trace_model.py`), `flip` (acqui
 together: records that complete or are written over during a pass, PRE and POST written during a capture, bit 6),
 `panel` (the loader's register writes from `src/lcd.c`, then every pixel and edge against a panel model with stock's
 timing), `capture` (the full record through the pads at the bus's pace, the test pattern, 250 MS/s from a model of the
-ADC, the lock on its clock). `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No bitstream is written before the pin
+ADC, the lock on its clock), `gen` (the generator through the pads: src/gen.c's tables, this unit's stored levels, every
+engine, changes while playing, each DAC code against `gateware/sim/gen_model.py`; the PWMs' duty; mid-scale whenever it
+doesn't play, the clock stopped before and in mid-run). `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No bitstream is written before the pin
 map exists (`gateware/constraints/README.md`), except the pin mapping's own: `python3 gateware/pinmap/run.py
 --bitstream`.
 

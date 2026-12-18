@@ -1,8 +1,8 @@
 # Gateware registers and bus timing
 
 The register map of FreeHDS's own gateware (`gateware/`), as built so far: the bus, the system registers, the MCU's side
-of the display, the ADC's port, the front end, the capture and the traces. Simulated and placed and routed, never loaded
-into a scope. Stock's map is [re/fpga-registers.md](re/fpga-registers.md); the plan is in [gateware.md](gateware.md),
+of the display, the ADC's port, the front end, the capture, the traces and the generator. Simulated and placed and
+routed, never loaded into a scope. Stock's map is [re/fpga-registers.md](re/fpga-registers.md); the plan is in [gateware.md](gateware.md),
 the structure in [gateware-design.md](gateware-design.md). The indexes are in `gateware/rtl/fh_regs.vh`: change both
 together.
 
@@ -24,7 +24,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `0A` | REBOOT_ADDR | read, write | `000D` | Bits 23:16 of the flash address to reload from; `0D` is the golden image's place in the dual-boot plan |
 | `0B` | REBOOT_KEY | write | | `B007` reloads the FPGA from that address (`rebootn` low for 8 us, the address set 16 clocks before); any other value does nothing. Reads 0 |
 | `0C` | UNLOCK | read, write | 0 | Writing `5A01` unlocks what drives hardware, any other value locks it; the low byte is VERSION's. Reads 1 when unlocked |
-| `0D` | OPEN | read, write (locked) | 0 | Opens the outputs group by group, after UNLOCK: bit 1 the ADC (shut, its clocks stop and its phase stays where it is), bit 2 the front end's lines, bit 3 the attenuators. Locking closes all. The other groups of the plan come with their blocks |
+| `0D` | OPEN | read, write (locked) | 0 | Opens the outputs group by group, after UNLOCK: bit 1 the ADC (shut, its clocks stop and its phase stays where it is), bit 2 the front end's lines, bit 3 the attenuators, bit 4 the generator (shutting it turns its output off: GEN_ON 0, GEN_OFF 1). Locking closes all. The other groups of the plan come with their blocks |
 | `10` | ACQ_CMD | write | | Bit 0 starts a capture with the settings as they stand, also while one runs; bit 1 stops one; bit 2 triggers now, or as soon as the pre-trigger words are in |
 | `11` | ACQ_MODE | read, write | 0 | Bits 1:0: 0 two channels, 1 one channel, 2 one channel interleaved (250 MS/s at DIV 1). Bit 2: peak detect. Bit 3: the channel for 1 (0 is A). Bit 4: auto, so WAIT counts. Bit 5: high resolution. Bit 6: roll |
 | `12`, `13` | ACQ_DIV | read, write | 1 | One sample every so many clocks of 8 ns, 24 bits |
@@ -48,6 +48,9 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `51` | ADC_DATA | read, write | 0 | Bit 0: the ADC gives offset binary, not two's complement. Bit 1: the test pattern instead of the ADC: a 16-bit clock count, A its low byte, B its high one |
 | `52` | ADC_LIVE | read | | The sample of the moment: B in bits 15:8, A in 7:0 |
 | `53` | ADC_PHASE | read, write (group 1) | 0 | Bits 5:0: how late the ADC's clocks run against ours, in 125 ps, 64 to the period. *Likely* near stock's `D0` for the unit, but which way and from where stock counts is not known: stage 4 sweeps it. It is reached the shorter way, a step every 136 ns. Reads: bits 5:0 where it is, bit 15 still moving. Kept through resets; a reload starts at 0 |
+| `54` | GEN_RANGE | read, write (group 4) | 0 | Stock's `54`: C5 is high for this many clocks of 12,500 (10 kHz), taken over at a period's start; 12,500 and more: always high |
+| `56` | GEN_OFFSET | read, write (group 4) | 0 | Stock's `56`: the same on D5 |
+| `5B` | GEN_AMP | read, write (group 4) | 0 | Stock's `5B`: the samples' factor, 65536 for one, about mid-scale (below) |
 | `60` | FE_ATT | read, write (group 3) | 0 | Attenuators, 1 for 500 mV/div and up: bit 0 CH1, bit 1 CH2, each taken only with its select bit 8 or 9 set. Two changes are at least 100 ms apart: a later request waits, the latest counts. Reads: bits 1:0 the lines as they are, bit 8 a request waits |
 | `61` | FE_LINES | read, write (group 2) | 0 | Bits 2:0, 5:3: gain codes of CH1, CH2 (stock's `58`). Bits 9:8, 11:10: coupling, 1 DC, 0 AC, 2 GND (stock's `29`). Bits 12, 13: bandwidth limits |
 | `62`, `63` | FE_POS | read, write (group 2) | 0 | Position of CH1, CH2 (stock's `50`, `51`): clocks of 30,000 the line is high, taken over at a period's start |
@@ -58,6 +61,14 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `70` | RD_POS | read, write | 0 | Place in the record, 0 the oldest word; in roll, the ring's own address |
 | `71` | RD_DATA | read | | The word there; each read moves on by one |
 | `49` | READY | read | | 1 once writes are taken, 0.5 ms after the PLL locks; 0 before, as writes made then are lost |
+| `80`-`82` | GEN_STEP | read, write (group 4) | 0 | Stock's: the phase step a clock, f x 2^48 / 125 MHz, low word first; taken whole with the write of `82` |
+| `83` | GEN_TABLE_RST | read, write (group 4) | 0 | Any write starts the table over at entry 0 (stock's firmware writes 1). Reads: bits 12:0 the next entry, bit 15 once the end was passed |
+| `84` | GEN_TABLE | read, write (group 4) | | Stock's: a write stores bits 13:0 into the next entry (8192, offset binary, `2000` the middle). While the output is off a read gives the next entry and moves on; while it plays, reads give 0 and stay |
+| `85`-`87` | GEN_HIGH | read, write (group 4) | 0 | Stock's square engine: clocks held at the half, less 1, 48 bits; taken whole with `87` |
+| `88`-`8A` | GEN_LOW | read, write (group 4) | 0 | The same at 0, taken with `8A`. Stock's firmware writes both alike |
+| `8B` | GEN_ENGINE | read, write (group 4) | 0 | Bits 3:0, stock's: 0 the table, 1 stock's square engine, 2 ramp and 3 pulse (both the table, as stock's firmware loads them); ours: 4 pulse by comparison; others play the table |
+| `8F` | GEN_DUTY | read, write (group 4) | `8000` | Ours: engine 4 gives `3FFF` while the phase's top 16 bits are below this, else 0 |
+| `90` | GEN_ON | read, write (group 4) | 0 | Bit 0: the output plays. Off, the DAC's code is `2000` |
 | `A0` | SHOT_LOAD | read, write | 0 | The screen read back, as stock's screenshot: 1 starts at the pixel SHOT_ADDR and clears SHOT_READY, taken only while SHOT_ON. Pixels are made as read, as the panel shows them (traces and graticule included); the first is ready within 5 µs (the walk to SHOT_ADDR). Reads 1 until then |
 | `A1` | SHOT_ADDR0 | read, write | 0 | The band's first pixel, 0 the top left, 320 a row: low half |
 | `A2` | SHOT_ADDR1 | read, write | 0 | Bit 0: its bit 16 |
@@ -66,6 +77,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `A5` | SHOT_ON | read, write | 0 | Bit 0: read-back on (stock's firmware waits 100 ms after it, needless here). While on, the read-back has the frame store's MCU port (frame writes are dropped, LCD_DATA reads its words) and no trace pass starts, so the picture holds. A write to LCD_WRITE turns it off: drawing a frame ends it, as after an MCU restarted mid-read |
 | `AB` | BUZZER | read, write | 0 | Bit 0: 2 kHz on the buzzer |
 | `AD` | BACKLIGHT | read, write | 0 | 0 to 1000 of 1,001 steps, 10.4 kHz; more counts as 1000 |
+| `B8` | GEN_OFF | read, write (group 4) | 1 | Bit 0 on E6, as stock's (its firmware writes the complement of `90`); E6 is low while the group is shut |
 | `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed. The traces take C2 (CH1) and C3 (CH2), the graticule's border and ticks C7, as in stock |
 | `CD` | PALETTE_DOTS | read, write | 0 | RGB565 of the graticule's dots and centre axes, as stock's `CD` |
 | `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). A write also applies D1-D7 as written so far, from the next pass. Bit 4 reads 1 while a pass runs; bit 5 while a record is shown (below); bit 6 once a pass of the record shown now, with the view applied, is on the screen (a record completing, or a capture writing over the shown one, clears it) |
@@ -163,6 +175,26 @@ the last changes the words under it, so read a record before starting the captur
 check bit 3's rise in between.
 **Without an ADC** (its balls are not confirmed): set ADC_DATA to
 2, and each word is the one before plus DIV, which tests memory, trigger and readout over the bus alone.
+
+**The generator** keeps stock's indexes and meanings, so stock's driver (`src/gen.c`) works unchanged after UNLOCK and
+OPEN bit 4. A 48-bit phase advances by GEN_STEP every clock (8 ns); its top 13 bits pick the table's entry. Engine 4
+compares the phase instead. Engine 1 is stock's square: the phase stops for GEN_LOW + 1 clocks at 0 and GEN_HIGH + 1
+at the half, so with stock's fixed step `0E38 E38E 38E3` (9 clocks a half's walk) a half period is GEN_HIGH + 10
+clocks, as stock's firmware counts it (125 MHz / 2f less 10). A sample s becomes the code `2000` + (s - `2000`) x
+GEN_AMP / 65536, rounded down, 8 clocks after its phase. The DAC takes it on the rise of its clock (E7), which runs
+from the PLL's lock on and rises 4 ns after the data change.
+
+- **Off is `2000`**, mid-scale: with GEN_ON 0, the group shut or locked, in reset, and without a clock (at once). That
+  is stock's: its DAC registers are cleared by `90`'s bit 0 to their start values, of which only C4's (bit 13) is 1
+  ([gateware-tracing.md](gateware-tracing.md#the-balls)). While off the phase rests at 0, so every start begins
+  with entry 0: a sine as stock's firmware writes it starts at `2000`, with no step.
+- **Changes while playing:** GEN_STEP keeps the phase (no jump), GEN_AMP takes effect at once, a table entry when
+  next played.
+- **Stock's transfer, and ours:** the PWMs of `54` and `56` are stock's traced logic, so this unit's stored values
+  give its duty (`54` `0A8C`, `2134`; `56` `1B0B` at 0 V, `17B7` at +0.5 V, `1E4E` at -0.5 V). `5B`'s multiplier is
+  traced, its bits are not: about mid-scale and 65536 for one is *likely* (`56`'s calibration holds at every amplitude,
+  and range 0's amplitude points lie on a line through 0: [re/fpga-registers.md](re/fpga-registers.md)); stage 7
+  measures it.
 
 **A frame word** holds four pixels of 4 bits, in stock's order: bits 7:4 the leftmost, then 3:0, 15:12, 11:8. The
 frame is 320 x 240 from the top row.
