@@ -128,29 +128,35 @@ module gen #(
             hold <= n[47] ? half_hi : half_lo;
         end else p <= n;
 
-    // Sample, centred, times 5B / 65536 rounded down, back to offset binary: 8 clocks from the phase to the pad
+    // As stock's traced logic: sample x 5B / 65536 rounded down, plus (FFFE - 5B) / 8, modulo 2^14 (5B FFFF wraps, as
+    // stock's): 8 clocks from the phase to the pad
     reg        hi1, hi2, hi3, cmp1, cmp2, cmp3;
     reg [6:0]  play;
     reg [13:0] smp;
-    reg signed [13:0] ma;
-    reg signed [16:0] mb;
-    reg signed [30:0] m1, m2;
-    initial {hi1, hi2, hi3, cmp1, cmp2, cmp3, play, smp, ma, mb, m1, m2} = {6'd0, 7'd0, 14'd0, 14'd0, 17'd0, 62'd0};
+    reg [13:0] ma;
+    reg [15:0] mb;
+    reg [29:0] m1, m2;
+    reg [12:0] o1, o2, o3;                          // (FFFE - 5B) / 8 beside the product
+    wire [15:0] less = 16'hFFFE - amp;
+    initial {hi1, hi2, hi3, cmp1, cmp2, cmp3, play, smp, ma, mb, m1, m2, o1, o2, o3} =
+            {6'd0, 7'd0, 14'd0, 14'd0, 16'd0, 60'd0, 39'd0};
     always @(posedge clk) begin
         addr <= run ? p[47:35] : pos;
         {hi1, hi2, hi3} <= {p[47:32] < duty, hi1, hi2};
         {cmp1, cmp2, cmp3} <= {engine == 4'd4, cmp1, cmp2};
         smp  <= cmp3 ? {14{hi3}} : q;
-        ma   <= $signed({~smp[13], smp[12:0]});
-        mb   <= $signed({1'b0, amp});
+        ma   <= smp;
+        mb   <= amp;
+        o1   <= less[15:3];
         m1   <= ma * mb;
         m2   <= m1;
+        {o2, o3} <= {o1, o2};
         play <= {play[5:0], run};          // run as the phase passes each stage
     end
     always @(posedge clk or negedge alive)
         if (!alive) pin_dac <= MID;
-        else pin_dac <= play[6] && live ? {~m2[29], m2[28:16]} : MID;
-    wire unused = &{1'b0, m2[30], m2[15:0]};           // the product's sign copy and its fraction
+        else pin_dac <= play[6] && live ? m2[29:16] + {1'b0, o3} : MID;
+    wire unused = &{1'b0, m2[15:0], less[2:0]};         // the product's fraction, the eighths dropped
 
     genvar i;
     generate

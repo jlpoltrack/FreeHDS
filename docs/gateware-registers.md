@@ -181,7 +181,8 @@ OPEN bit 4. A 48-bit phase advances by GEN_STEP every clock (8 ns); its top 13 b
 compares the phase instead. Engine 1 is stock's square: the phase stops for GEN_LOW + 1 clocks at 0 and GEN_HIGH + 1 at
 the half (no hold carries over from another engine), so with stock's fixed step `0E38 E38E 38E3` (9 clocks a half's
 walk) a half period is GEN_HIGH + 10 clocks, as stock's firmware counts it (125 MHz / 2f less 10). A sample s becomes
-the code `2000` + (s - `2000`) x GEN_AMP / 65536, rounded down, 8 clocks after its phase. The DAC takes it on the rise
+the code s x GEN_AMP / 65536 + (`FFFE` - GEN_AMP) / 8, both rounded down, modulo `4000`: stock's traced logic, so its
+mid-scale while playing is `1FFF` and GEN_AMP `FFFF` wraps (the firmware clamps to it); 8 clocks after its phase. The DAC takes it on the rise
 of its clock (E7), which runs from the PLL's lock on and rises 4 ns after the data change.
 
 - **Off is `2000`**, mid-scale: with GEN_ON 0, the group shut or locked, in reset, and without a clock (at once, on
@@ -192,13 +193,16 @@ of its clock (E7), which runs from the PLL's lock on and rises 4 ns after the da
   with entry 0: a sine as stock's firmware writes it starts at `2000`, with no step.
 - **Changes while playing:** GEN_STEP keeps the phase (no jump), GEN_AMP takes effect at once, a table entry when
   next played.
-- **Stock's transfer, and ours:** where the square engine's holds sit, which register is which half, engines 2 and
-  3, `8C`-`8E` and `83`'s bit are inferred from stock's firmware, not traced: *likely*. The PWMs of `54` and `56` are
-  stock's traced logic, so this unit's stored values
-  give its duty (`54` `0A8C`, `2134`; `56` `1B0B` at 0 V, `17B7` at +0.5 V, `1E4E` at -0.5 V). `5B`'s multiplier is
-  traced, its bits are not: about mid-scale and 65536 for one is *likely* (`56`'s calibration holds at every amplitude,
-  and range 0's amplitude points lie on a line through 0: [re/fpga-registers.md](re/fpga-registers.md)); stage 7
-  measures it.
+- **Stock's transfer, and ours** (run from stock's traced logic by `tools/re/fabric/stockgen.py`, 2026-12-18): the DAC
+  codes equal stock's for every sample and GEN_AMP tried (54,620), and one period of stock's square equals ours for
+  HIGH, LOW 100/100, 37/5, 615/615 and 0/0 with the firmware's square table. Different inside, the same out with that
+  table: stock holds at entries 1820 and 5916 and forces the flat level, ours at 0 and 4096 from the table. Different,
+  our choice: stock takes `80`, `81`, `85`-`8A` alone where ours waits for `82`, `87`, `8A`; a write to `82` restarts
+  stock's phase, ours keeps it (no jump on a frequency change); stock's phase runs while off (`90` only holds the DAC
+  at `2000`), ours starts at 0; stock's engine 4 plays 0, ours a pulse; stock answers no reads here, and while it
+  loads a table it plays the entry being written. Engines 0, 2 and 3 are one in both, and `8C`-`8F` do nothing in
+  both. The PWMs of `54` and `56` are stock's traced logic, so this unit's stored values give its duty (`54` `0A8C`,
+  `2134`; `56` `1B0B` at 0 V, `17B7` at +0.5 V, `1E4E` at -0.5 V).
 
 **A frame word** holds four pixels of 4 bits, in stock's order: bits 7:4 the leftmost, then 3:0, 15:12, 11:8. The
 frame is 320 x 240 from the top row.
