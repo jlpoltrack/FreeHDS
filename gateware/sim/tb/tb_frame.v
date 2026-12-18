@@ -1,8 +1,5 @@
-// The frame path on its own: the picture in +frame (hex half-words as the firmware sends them) and +palette goes in
-// over the bus; the pixel stream, taken with a ready that stutters, goes to +out as RGB565 for run.py to compare and
-// turn into a PNG. Also the gate, a frame that is too long, a frame begun again, a start in the middle of a frame, and
-// the frame read back and written again while the stream runs. Then the composed screen read back in bands (SHOT_*),
-// the graticule below the holes, against stock's rule written out here.
+// The frame path: +frame and +palette in over the bus, the stream (stuttering ready) to +out; the gate, odd frames, the
+// frame read back and rewritten while streaming, and the composed screen read back (SHOT_*) against stock's rule.
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_frame;
@@ -173,7 +170,7 @@ module tb_frame;
         if (got !== 16'h8001) errors = errors + 1;
         mcu.write(`R_LCD_WRITE, 16'd0);
 
-        // the composed screen read back: off, a load is not taken; on, bands from the next frame
+        // the composed screen read back: off, a load is not taken; on, bands made as read
         stutter = 1;
         mcu.write(`R_LAYERS, 16'd3);
         mcu.write(`R_TRACE_CTRL, 16'd4);
@@ -221,6 +218,28 @@ module tb_frame;
         mcu.write(`R_SHOT_ON, 16'd0);
         if (grid < 40) begin                      // 61 in this picture
             $display("read-back: only %0d graticule pixels in the bands", grid);
+            errors = errors + 1;
+        end
+        // while on, a frame write is dropped (the read-back has the port); a write to LCD_WRITE turns it off
+        mcu.write(`R_LCD_WRITE, 16'd1);
+        mcu.write(`R_SHOT_ON, 16'd1);
+        mcu.write(`R_SHOT_ADDR0, 16'd0);             // the read-back's port at word 0, where the write would go
+        mcu.write(`R_SHOT_ADDR1, 16'd0);
+        mcu.write(`R_SHOT_LOAD, 16'd1);
+        got = 0;
+        for (k = 0; k < 100 && got == 16'd0; k = k + 1) mcu.read(`R_SHOT_READY, got);
+        mcu.write(`R_LCD_DATA, ~frame[0]);
+        mcu.read(`R_SHOT_ON, got);
+        if (got !== 16'd1) errors = errors + 1;
+        mcu.write(`R_LCD_WRITE, 16'd0);
+        mcu.read(`R_SHOT_ON, got);
+        if (got !== 16'd0) begin
+            $display("read-back: still on after a write to LCD_WRITE");
+            errors = errors + 1;
+        end
+        mcu.read(`R_LCD_DATA, got);
+        if (got !== frame[0]) begin
+            $display("read-back: a frame write went in while on: %h, not %h", got, frame[0]);
             errors = errors + 1;
         end
 

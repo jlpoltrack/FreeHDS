@@ -18,6 +18,7 @@ module tb_flip;
     wire     [15:0]   wdata, rdata, rd_acq, rd_trc, below;
     wire              t_req, t_gnt, t_val, o_gnt, o_val, p_busy;
     reg               o_req = 0;                // readout's side of the port, driven here
+    reg               hold = 0;                 // the screen read-back is on
     reg      [AW-1:0] o_addr = 0;
     acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd_busy(1'b0),
                             .p_busy(p_busy), .p_split(p_split), .p_bank(p_bank), .rd(rd_acq), .s_a(s_a), .s_b(s_b),
@@ -30,7 +31,7 @@ module tb_flip;
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .split(r_split),
                                    .bank(r_bank), .b_split(p_split), .b_bank(p_bank), .raddr(raddr));
     traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_trc), .frame(frame),
-                           .x(9'd0), .y(8'd0), .on(1'b1), .sx(9'd0), .sy(8'd0), .s_below(), .hold(1'b0), .c_ch1(16'd1),
+                           .x(9'd0), .y(8'd0), .on(1'b1), .sx(9'd0), .sy(8'd0), .s_below(), .hold(hold), .c_ch1(16'd1),
                            .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3),
                            .first(first), .shown(r_ok), .split(r_split), .bank(r_bank), .rec_new(r_new),
                            .w_begin(w_begin), .w_split(w_split), .w_bank(w_bank), .p_busy(p_busy), .p_split(p_split),
@@ -135,6 +136,11 @@ module tb_flip;
         end
     endtask
     integer d0, n0, b0, i, k;
+    initial begin                               // a hang says where it is, not only that run.py's timeout came
+        #40000000 $display("FAIL flip: still running at 40 ms: state %0d, busy %b", acq.state, trc.busy);
+        $finish;
+    end
+    reg [AW-1:0] f0;
     reg [15:0] v;
     initial begin
         repeat (4) @(posedge clk);
@@ -263,6 +269,59 @@ module tb_flip;
             $display("FAIL flip: run mode: %0d of 12 passes shown, %0d captures begun during one", dones - d0,
                      begins_busy - b0);
             errors = errors + 1;
+        end
+        // the screen read-back on: no pass starts
+        hold = 1;
+        pulse;
+        repeat (8) @(posedge clk);
+        if (trc.busy) begin
+            $display("FAIL flip: a pass started while the read-back is on");
+            errors = errors + 1;
+        end
+        hold = 0;
+        // a long capture waiting for a pass: stopped in the pass's last clock or early, it never begins and the record
+        // stays; started again while waiting, it begins once
+        capture(8'sd10, 16'd0, 16'd512);
+        complete;
+        pulse;
+        wait_pass;
+        for (k = 0; k < 3; k = k + 1) begin
+            {b0, f0} = {begins, first};
+            pulse;
+            repeat (100) @(posedge clk);
+            write(`R_ACQ_POST, 16'd1024);
+            write(`R_ACQ_CMD, 16'd1);
+            repeat (20) @(posedge clk);
+            if (!acq.waiting) begin
+                $display("FAIL flip: a long capture did not wait for the pass (%0d)", k);
+                errors = errors + 1;
+            end
+            if (k == 0) begin
+                for (i = 0; i < 100000 && !(trc.cols.we && trc.cols.wa == 9'd299 && trc.busy); i = i + 1)
+                    @(posedge clk) #1;
+                if (i == 100000) begin
+                    $display("FAIL flip: the pass's last column never came");
+                    errors = errors + 1;
+                end
+                {wr, wa, wd} = {1'b1, `R_ACQ_CMD, 16'd2};
+                @(posedge clk) #1 wr = 0;
+            end else write(`R_ACQ_CMD, k == 1 ? 16'd1 : 16'd2);
+            wait_pass;
+            repeat (20) @(posedge clk);
+            ctrl(v);
+            if (k != 1 && (begins != b0 || first != f0 || !r_ok || !v[6])) begin
+                $display("FAIL flip: stopped while waiting (%0d): %0d begins, record %0s, bit 6 %b", k, begins - b0,
+                         first != f0 || !r_ok ? "lost" : "kept", v[6]);
+                errors = errors + 1;
+            end
+            if (k == 1 && begins != b0 + 1) begin
+                $display("FAIL flip: started again while waiting: %0d begins (want 1)", begins - b0);
+                errors = errors + 1;
+            end
+            if (k == 1) begin
+                write(`R_ACQ_CMD, 16'd4);           // the signal is flat: force the trigger
+                complete;
+            end
         end
         // a record in half 1, then roll begun during its pass: roll waits for it, and bit 6 then reads 0
         capture(8'sd10, 16'd0, 16'd512);

@@ -105,12 +105,12 @@ module acquire #(parameter AW = 15) (
     wire          win_end = last && (half || !twice);
     wire [1:0]    words = pair ? 2'd2 : 2'd1;
     reg  [15:0]   pre_n, post_n;
-    wire [16:0]   tot_n = {1'b0, pre_n} + {1'b0, post_n};     // the record's words, as taken at the start
+    wire [15:0]   tot_n = pre_n + post_n;                     // the record's words: at most SIZE, more is refused
     reg           waiting;                    // a begun capture waits in PREP for the pass reading where it would write
-    wire          n_split = !roll && tot_n <= SIZE >> 1;
+    reg           n_split;                    // the capture fits half the ring: set at its start, off the bus's path
     wire          n_bank  = n_split && rec_ok && rec_split && !rec_bank;
     wire          clash   = p_busy && (!n_split || !p_split || n_bank == p_bank);
-    wire          go_w    = (begin_now || (waiting && !start)) && !clash;    // a new start drops a waiting one
+    wire          go_w    = (begin_now || (waiting && !start && !(stop && state != DONE))) && !clash;  // or a stop
     reg  [15:0]   need, remain;             // words still to come before arming, and from the trigger's window on
     wire [15:0]   base = state == ARMED ? post_n : remain, less = base - {14'd0, words};
     wire [15:0]   after = win_end ? less : base;    // win_end only chooses: it comes late in the clock
@@ -151,7 +151,7 @@ module acquire #(parameter AW = 15) (
         {we, wpos, wdata} = {1'b0, {AW{1'b0}}, 16'd0};
         {first, cfirst, rec_ok, rec_split, rec_bank, rec_one, rec_hires, rec_src, rec_peak} = {{(2 * AW){1'b0}}, 7'd0};
         rec_len = {(AW + 1){1'b0}};
-        {rec_new, w_begin, waiting} = 3'b000;
+        {rec_new, w_begin, waiting, n_split} = 4'b0000;
         {wsplit, wbank, ready_d} = 3'd0;
         {cnt, cnt_hi} = 48'd0;
     end
@@ -293,6 +293,7 @@ module acquire #(parameter AW = 15) (
                                        ((mode_w[2] || mode_w[5]) && mode_w[1:0] == 2'd0 && (pre_w[0] || post_w[0]))));
             {auto_on, src, peak} <= {mode_w[4], mode_w[3] && mode_w[0], mode_w[2]};
             {roll, hires} <= mode_w[6:5];
+            n_split <= !mode_w[6] && {1'b0, pre_w} + {1'b0, post_w} <= SIZE >> 1;
             shift   <= shift_w;
             rnd     <= shift_w == 5'd0 ? 34'sd0 : 34'sd1 <<< (shift_w - 5'd1);
             written <= 32'd0;

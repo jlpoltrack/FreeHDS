@@ -10,7 +10,7 @@ module shot (
     input      [7:0]  ra,
     input             rd_end,
     output reg [15:0] rd,
-    output reg        on,               // the frame store's MCU port is ours, and no trace pass runs
+    output reg        on,               // the frame store's MCU port is ours, and no trace pass starts
     input             mcu_on,           // LAYERS bit 0: the MCU's frame shown
     output reg [14:0] f_addr,           // the frame store: f_rdata two clocks after f_addr
     input      [15:0] f_rdata,
@@ -64,6 +64,7 @@ module shot (
                 on <= wd[0];
                 if (!wd[0]) {st, ready} <= {IDLE, 1'b0};
             end
+            `R_LCD_WRITE: {on, st, ready} <= 5'd0;  // drawing a frame ends it (an MCU restarted mid-read)
             `R_SHOT_ADDR0: addr[15:0] <= wd;
             `R_SHOT_ADDR1: addr[16] <= wd[0];
             `R_SHOT_LOAD: if (wd[0] && on) begin

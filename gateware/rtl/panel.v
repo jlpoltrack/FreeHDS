@@ -28,10 +28,12 @@ module panel #(
     reg [7:0] v;
     wire      tick  = n == 5'd0;
     wire      shown = h >= H_FIRST && h < H_FIRST + H_SHOWN && v >= V_FIRST && v < V_FIRST + V_SHOWN;
-    assign ready = tick && shown;
+    reg       shown1;                       // shown, settled long before the next tick: off ready's path
+    assign ready = tick && shown1;
     assign {x, y} = {h - H_FIRST, v - V_FIRST};
     initial begin
         n = 5'd0;
+        shown1 = 1'b0;
         h = 9'd0;
         v = 8'd0;
         {start, pin_clk, pin_hsync, pin_vsync, pin_de} = 5'd0;
@@ -39,6 +41,7 @@ module panel #(
     end
     always @(posedge clk) begin
         n     <= n == CLKS - 5'd1 ? 5'd0 : n + 5'd1;
+        shown1 <= shown;
         start <= tick && h == 9'd0 && v == 8'd0;    // two lines ahead of the first pixel
         if (tick) begin
             h <= h == H_TOTAL - 9'd1 ? 9'd0 : h + 9'd1;

@@ -163,11 +163,12 @@ module tb_trace;
                     end
                     $fwrite(fo, "%0s\n", line);
                 end
-                if (n < 3) for (k = 0; k < 76800; k = k + 1) begin     // at shot.v's pace: 10 clocks a pixel
+                if (n < 3) for (k = 0; k < 76800; k = k + 1) begin
                     sx = k % 320;
                     sy = k / 320;
-                    repeat (10) @(posedge clk);
+                    repeat (9) @(posedge clk);         // sampled as shot.v does; 11 a pixel varies the phase
                     #1 sb[k] = s_below;
+                    repeat (2) @(posedge clk);
                 end
             join
             if (n < 3) begin

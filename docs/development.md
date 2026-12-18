@@ -80,7 +80,8 @@ The FPGA design in `gateware/` ([gateware-design.md](gateware-design.md)) has it
 
 The testbenches: `bus` (the bus slave against an EXMC model with drifting phase and late lines, the data lines'
 direction, the shortest timings), `frame` (a drawn picture through frame port, store and palette, compared pixel by
-pixel; `build/gateware-sim/frame.png`; then the screen read back in bands, graticule included; `trace` also reads three pictures back beside the panel), `top` (the whole design with models of the vendor cells: ID, scratch, ready, a
+pixel; `build/gateware-sim/frame.png`; then the screen read back in bands, graticule included; `trace` also reads three
+pictures back beside the panel), `top` (the whole design with models of the vendor cells: ID, scratch, ready, a
 frame, the reload), `adc` (the ADC clock's phase steps and the sampling edge against an ADC model whose data is unsure
 around each change), `acq` (random captures with a small record, each checked to the clock and the bit against a model
 in Python, `gateware/sim/acq_model.py`, while a second reader takes the record's port), `count` (ACQ_COUNT read through

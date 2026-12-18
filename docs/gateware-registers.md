@@ -61,9 +61,9 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `A0` | SHOT_LOAD | read, write | 0 | The screen read back, as stock's screenshot: 1 starts at the pixel SHOT_ADDR and clears SHOT_READY, taken only while SHOT_ON. Pixels are made as read, as the panel shows them (traces and graticule included); the first is ready within 5 µs (the walk to SHOT_ADDR). Reads 1 until then |
 | `A1` | SHOT_ADDR0 | read, write | 0 | The band's first pixel, 0 the top left, 320 a row: low half |
 | `A2` | SHOT_ADDR1 | read, write | 0 | Bit 0: its bit 16 |
-| `A3` | SHOT_DATA | read | | The next pixel, RGB565, along the rows (on past the band's 1,920 if read on); the one after is made within 80 ns, quicker than reads come |
+| `A3` | SHOT_DATA | read | | The next pixel, RGB565, along the rows (on past the band's 1,920 if read on); the one after is made within 90 ns, quicker than reads come |
 | `A4` | SHOT_READY | read | 0 | 1 once the first pixel is made |
-| `A5` | SHOT_ON | read, write | 0 | Bit 0: read-back on (stock's firmware waits 100 ms after it, needless here). While on, the read-back has the frame store's MCU port (frame writes are dropped, LCD_DATA reads its words) and no trace pass starts, so the picture holds |
+| `A5` | SHOT_ON | read, write | 0 | Bit 0: read-back on (stock's firmware waits 100 ms after it, needless here). While on, the read-back has the frame store's MCU port (frame writes are dropped, LCD_DATA reads its words) and no trace pass starts, so the picture holds. A write to LCD_WRITE turns it off: drawing a frame ends it, as after an MCU restarted mid-read |
 | `AB` | BUZZER | read, write | 0 | Bit 0: 2 kHz on the buzzer |
 | `AD` | BACKLIGHT | read, write | 0 | 0 to 1000 of 1,001 steps, 10.4 kHz; more counts as 1000 |
 | `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed. The traces take C2 (CH1) and C3 (CH2), the graticule's border and ticks C7, as in stock |
@@ -195,8 +195,8 @@ sends the panel its setup. Nothing else is tied to stock.
   merges them with one more register.
 
 **Screenshots:** write 0 to LCD_WRITE, read LCD_DATA 19,200 times (about 3 ms), check the position, read the palette.
-That is the MCU's own layer while it goes on being shown; the firmware adds the traces, which it knows from the
-record. Stock's composed read-back (`A0`-`A5`) has no counterpart.
+That is the MCU's own layer while it goes on being shown. The screen as shown, traces and graticule included, comes
+from stock's read-back at `A0`-`A5`.
 
 ## Bus timing
 

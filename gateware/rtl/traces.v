@@ -11,7 +11,7 @@ module traces #(parameter AW = 15) (
     input               frame,          // the panel begins a frame
     input      [8:0]    x,
     input      [7:0]    y,
-    input      [8:0]    sx,             // the screen read-back's position, and its colour 4 clocks on
+    input      [8:0]    sx,             // the screen read-back's position, and its colour within 9 clocks
     input      [7:0]    sy,
     output     [15:0]   s_below,
     input               hold,           // the read-back is on: no pass, so the picture holds
