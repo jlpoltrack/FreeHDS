@@ -1,6 +1,5 @@
-// The MCU's side of the frame store. Writing R_LCD_WRITE goes to the frame's first word; with its bit 0 at 1 each
-// R_LCD_DATA write stores the next word, with 0 each R_LCD_DATA read gives the next one back (screenshots), from word,
-// fetched ahead: the store's port is shared, so its own latency would sit in the bus's read. LCD_WRITE reads the place.
+// The MCU's side of the frame store: R_LCD_WRITE goes to word 0 and sets the gate (its bit 0); R_LCD_DATA then writes
+// (gate open) or reads (closed) the next word. Reads come from word, fetched ahead, so the port's latency stays out.
 `include "fh_regs.vh"
 module frame_port #(parameter WORDS = 19200) (
     input             clk,

@@ -52,7 +52,7 @@ class Gen:
 
     def shut(self):
         if not self.gen_open():
-            self.on, self.off = 0, 1
+            self.on, self.off, self.range, self.offset = 0, 1, 0, 0
 
     def write(self, i, v):
         if i == 0x0C:
@@ -116,11 +116,12 @@ class Gen:
         return MID + ((s - 8192) * self.amp >> 16)
 
     def next(self, p, hold):
-        square = self.engine == 1
-        if square and hold:
-            return p, hold - 1
         n = (p + self.step) & M48
-        if square and n >> 47 != p >> 47:
+        if self.engine != 1:
+            return n, 0
+        if hold:
+            return p, hold - 1
+        if n >> 47 != p >> 47:
             return n >> 47 << 47, self.half_hi if n >> 47 else self.half_lo
         return n, hold
 
@@ -287,6 +288,11 @@ def make(seed):
     s.capture(500, (0x0D, 0x000E), 1600)        # the generator's group shut in mid-run
     s.r(0x90)
     s.w(0x0D, 0x001E)
+    for i in (0x54, 0x56):                      # opened again: no range or offset back without a write
+        s.r(i)
+    s.pins()
+    s.w(0x54, LEVELS[0][0])
+    s.w(0x56, LEVELS[0][1])
     s.lines.append("q 0")
     s.w(0x90, 1)                                # while playing, 84 gives 0 and stays
     s.r(0x84)
@@ -304,6 +310,9 @@ def make(seed):
     s.halves(60, 60)
     s.w(0x85, 9)                                # staged until 87
     s.capture(800, (0x87, 0), 2000)
+    s.halves(0x10000, 0x10000)                  # a long hold from before may not carry into a change to square
+    s.w(0x8B, 0)
+    s.capture(800, (0x8B, 1), 2000)
 
     s.w(0x8B, 4)                                # pulse by comparison
     s.w(0x5B, AMPS[0])

@@ -97,7 +97,7 @@ module trace_cols #(parameter AW = 15) (
     wire signed [20:0] k_to = k_neg ? (t < 21'sd0 ? t : -21'sd1) : k_end ? t : k1;    // where k goes when need
 
     // After the engine: A the column, B differences, C products, I the edge's value, D the span, E heights, F rows,
-    // R rows clipped, G the pen and the write
+    // R each column's pen rows, G the pen joined with the two columns before, and the write
     reg         va, sa, vb, sb, vc, sc, vi, si, vd, ve, vf, vr;
     reg  signed [15:0] a_al, a_ah, a_bl, a_bh, a_nal, a_nah, a_nbl, a_nbh, a_xal, a_xah, a_xbl, a_xbh;
     reg         a_ia, a_ib, a_xa, a_xb;
@@ -117,15 +117,11 @@ module trace_cols #(parameter AW = 15) (
     reg         e_a, e_b;
     reg  signed [17:0] f_ta, f_ba, f_tb, f_bb;      // F: rows, top and bottom
     reg         f_a, f_b;
-    reg  [7:0]  r_ta, r_ba, r_tb, r_bb;             // R: clipped to 19-220, a row past the area's (the pen takes it)
+    reg  [7:0]  r_ta, r_ba, r_tb, r_bb;             // R: the pen's rows, a row wider within 20-219; FF, 00 for none
     reg         r_a, r_b;
-    reg  [7:0]  g_ta [0:1], g_ba [0:1], g_tb [0:1], g_bb [0:1];      // G: the two columns before
-    reg         g_a1, g_a2, g_b1, g_b2;
+    reg  [7:0]  n_ta, n_ba, n_tb, n_bb, g_ta, g_ba, g_tb, g_bb;     // G: the column before; the two before, joined (j_)
+    reg         n_a, n_b, j_a, j_b;
     reg  [8:0]  ocol;
-    wire [7:0]  top_a = umin3(r_a ? r_ta : 8'hFF, g_a1 ? g_ta[0] : 8'hFF, g_a2 ? g_ta[1] : 8'hFF);
-    wire [7:0]  bot_a = umax3(r_a ? r_ba : 8'h00, g_a1 ? g_ba[0] : 8'h00, g_a2 ? g_ba[1] : 8'h00);
-    wire [7:0]  top_b = umin3(r_b ? r_tb : 8'hFF, g_b1 ? g_tb[0] : 8'hFF, g_b2 ? g_tb[1] : 8'hFF);
-    wire [7:0]  bot_b = umax3(r_b ? r_bb : 8'h00, g_b1 ? g_bb[0] : 8'h00, g_b2 ? g_bb[1] : 8'h00);
     // the products' ends no value reaches
     wire        unused = &{1'b0, c_ral[25:24], c_ral[7:0], c_rah[25:24], c_rah[7:0], c_rbl[25:24], c_rbl[7:0],
                            c_rbh[25:24], c_rbh[7:0], e_al[15:0], e_ah[15:0], e_bl[15:0], e_bh[15:0]};
@@ -149,8 +145,8 @@ module trace_cols #(parameter AW = 15) (
         {b_ia, b_ib, b_xa, b_xb, c_ia, c_ib, c_xa, c_xb, c_ral, c_rah, c_rbl, c_rbh} = {8'd0, 104'd0};
         {z_al, z_ah, z_bl, z_bh, z_a, z_b, d_al, d_ah, d_bl, d_bh, d_a, d_b} = {64'd0, 2'd0, 64'd0, 2'd0};
         {e_al, e_ah, e_bl, e_bh, e_a, e_b, f_ta, f_ba, f_tb, f_bb, f_a, f_b} = {132'd0, 2'd0, 72'd0, 2'd0};
-        for (i = 0; i < 2; i = i + 1) {g_ta[i], g_ba[i], g_tb[i], g_bb[i]} = 32'd0;
-        {g_a1, g_a2, g_b1, g_b2, ocol} = {4'd0, 9'd0};
+        {n_ta, n_ba, n_tb, n_bb, g_ta, g_ba, g_tb, g_bb} = 64'd0;
+        {n_a, n_b, j_a, j_b, ocol} = {4'd0, 9'd0};
         {req, addr, we, wa, wd_a, wd_b, busy, done} = {1'b0, {AW{1'b0}}, 1'b0, 9'd0, 32'd0, 2'b00};
         {p_split, p_bank} = 2'b00;
     end
@@ -167,20 +163,17 @@ module trace_cols #(parameter AW = 15) (
     function signed [15:0] smax3(input signed [15:0] x, input signed [15:0] y, input signed [15:0] z);
         smax3 = x >= y && x >= z ? x : y >= z ? y : z;
     endfunction
-    function [7:0] umin3(input [7:0] x, input [7:0] y, input [7:0] z);
-        umin3 = x <= y && x <= z ? x : y <= z ? y : z;
+    function [7:0] umin(input [7:0] x, input [7:0] y);
+        umin = x <= y ? x : y;
     endfunction
-    function [7:0] umax3(input [7:0] x, input [7:0] y, input [7:0] z);
-        umax3 = x >= y && x >= z ? x : y >= z ? y : z;
+    function [7:0] umax(input [7:0] x, input [7:0] y);
+        umax = x >= y ? x : y;
     endfunction
-    function [7:0] up(input [7:0] r);               // a row higher, down a row: within 20-219
-        up = r <= 8'd20 ? 8'd20 : r - 8'd1;
+    function [7:0] up(input signed [17:0] r);       // a row higher, within 20-219: as clipped to 19-220 first
+        up = r <= TOP ? 8'd20 : r > BOTTOM + 18'sd1 ? 8'd219 : r[7:0] - 8'd1;
     endfunction
-    function [7:0] down(input [7:0] r);
-        down = r >= 8'd219 ? 8'd219 : r + 8'd1;
-    endfunction
-    function [7:0] clip(input signed [17:0] r);     // to 19-220
-        clip = r < TOP - 18'sd1 ? 8'd19 : r > BOTTOM + 18'sd1 ? 8'd220 : r[7:0];
+    function [7:0] down(input signed [17:0] r);     // a row lower
+        down = r >= BOTTOM ? 8'd219 : r < TOP - 18'sd1 ? 8'd20 : r[7:0] + 8'd1;
     endfunction
     function signed [17:0] row(input signed [15:0] p, input signed [16:0] h);     // 119 less position and height
         row = ROW0 - {{2{p[15]}}, p} - {h[16], h};
@@ -293,18 +286,20 @@ module trace_cols #(parameter AW = 15) (
         {f_ta, f_ba, f_tb, f_bb} <= {row(p_a, e_ah[32:16]), row(p_a, e_al[32:16]), row(p_b, e_bh[32:16]),
                                        row(p_b, e_bl[32:16])};
         {f_a, f_b} <= {e_a, e_b};
-        // R: clipped a row past the area, which gives the same as clipping after the pen
+        // R: a row wider each way, clipped to the area as if clipped a row past it before the pen
         vr <= vf;
-        {r_ta, r_ba, r_tb, r_bb, r_a, r_b} <= {clip(f_ta), clip(f_ba), clip(f_tb), clip(f_bb), f_a, f_b};
+        {r_ta, r_ba, r_tb, r_bb, r_a, r_b} <= {f_a ? up(f_ta) : 8'hFF, f_a ? down(f_ba) : 8'h00,
+                                               f_b ? up(f_tb) : 8'hFF, f_b ? down(f_bb) : 8'h00, f_a, f_b};
         // G: the pen, three pixels square: entry i is columns i - 2 to i, a row wider each way, in rows 20-219
         we <= vr && busy;
         if (vr) begin
-            {g_ta[1], g_ba[1], g_a2, g_tb[1], g_bb[1], g_b2} <= {g_ta[0], g_ba[0], g_a1, g_tb[0], g_bb[0], g_b1};
-            {g_ta[0], g_ba[0], g_a1, g_tb[0], g_bb[0], g_b1} <= {r_ta, r_ba, r_a, r_tb, r_bb, r_b};
+            {n_ta, n_ba, n_a, n_tb, n_bb, n_b} <= {r_ta, r_ba, r_a, r_tb, r_bb, r_b};
+            {g_ta, g_ba, j_a} <= {umin(r_ta, n_ta), umax(r_ba, n_ba), r_a || n_a};
+            {g_tb, g_bb, j_b} <= {umin(r_tb, n_tb), umax(r_bb, n_bb), r_b || n_b};
             wa   <= ocol;
             ocol <= ocol + 9'd1;
-            wd_a <= r_a || g_a1 || g_a2 ? {up(top_a), down(bot_a)} : 16'hFF00;
-            wd_b <= r_b || g_b1 || g_b2 ? {up(top_b), down(bot_b)} : 16'hFF00;
+            wd_a <= r_a || j_a ? {umin(r_ta, g_ta), umax(r_ba, g_ba)} : 16'hFF00;
+            wd_b <= r_b || j_b ? {umin(r_tb, g_tb), umax(r_bb, g_bb)} : 16'hFF00;
         end
         if (we && wa == COLS - 9'd1 && busy) begin
             busy <= 1'b0;
@@ -342,7 +337,8 @@ module trace_cols #(parameter AW = 15) (
             {req, run, pre, col, ocol, hv, fw, fr, fcnt} <= {3'b001, 18'd0, 1'b0, 10'd0};
             left  <= {(AW + 1){1'b0}};
             hleft <= 17'd0;
-            {m_a, m_b, z_a, z_b, c_ok, g_a1, g_a2, g_b1, g_b2} <= 9'd0;
+            {m_a, m_b, z_a, z_b, c_ok, n_a, n_b, j_a, j_b} <= 9'd0;
+            {n_ta, n_ba, n_tb, n_bb, g_ta, g_ba, g_tb, g_bb} <= {2{32'hFF00_FF00}};    // none before the first
         end
         if (rst) {req, busy, done, run, prep, va, vb, vc, vi, vd, ve, vf, vr, we} <= 15'd0;
     end

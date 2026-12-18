@@ -34,8 +34,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 8987 (45.9 %) | 6520 (33.3 %) | 55 of 64 ERAM9K, 16 of 16 ERAM32K; 11 multipliers | 127 MHz; 0.12 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 20476 (104.5 %) | 7643 (39.0 %) | 16 ERAM32K, 56 ERAM9K | no timing |
+| TD 2026.2 SP1, routed | 8780 (44.8 %) | 6515 (33.2 %) | 55 of 64 ERAM9K, 16 of 16 ERAM32K; 11 multipliers | 126.9 MHz; 0.12 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 20069 (102.4 %) | 7646 (39.0 %) | 16 ERAM32K, 56 ERAM9K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.

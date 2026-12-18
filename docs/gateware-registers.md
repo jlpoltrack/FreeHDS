@@ -48,8 +48,8 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `51` | ADC_DATA | read, write | 0 | Bit 0: the ADC gives offset binary, not two's complement. Bit 1: the test pattern instead of the ADC: a 16-bit clock count, A its low byte, B its high one |
 | `52` | ADC_LIVE | read | | The sample of the moment: B in bits 15:8, A in 7:0 |
 | `53` | ADC_PHASE | read, write (group 1) | 0 | Bits 5:0: how late the ADC's clocks run against ours, in 125 ps, 64 to the period. *Likely* near stock's `D0` for the unit, but which way and from where stock counts is not known: stage 4 sweeps it. It is reached the shorter way, a step every 136 ns. Reads: bits 5:0 where it is, bit 15 still moving. Kept through resets; a reload starts at 0 |
-| `54` | GEN_RANGE | read, write (group 4) | 0 | Stock's `54`: C5 is high for this many clocks of 12,500 (10 kHz), taken over at a period's start; 12,500 and more: always high |
-| `56` | GEN_OFFSET | read, write (group 4) | 0 | Stock's `56`: the same on D5 |
+| `54` | GEN_RANGE | read, write (group 4) | 0 | Stock's `54`: C5 is high for this many clocks of 12,500 (10 kHz), taken over at a period's start; 12,500 and more: always high. Shutting the group clears it, so reopening puts no old level back |
+| `56` | GEN_OFFSET | read, write (group 4) | 0 | Stock's `56`: the same on D5, cleared the same way |
 | `5B` | GEN_AMP | read, write (group 4) | 0 | Stock's `5B`: the samples' factor, 65536 for one, about mid-scale (below) |
 | `60` | FE_ATT | read, write (group 3) | 0 | Attenuators, 1 for 500 mV/div and up: bit 0 CH1, bit 1 CH2, each taken only with its select bit 8 or 9 set. Two changes are at least 100 ms apart: a later request waits, the latest counts. Reads: bits 1:0 the lines as they are, bit 8 a request waits |
 | `61` | FE_LINES | read, write (group 2) | 0 | Bits 2:0, 5:3: gain codes of CH1, CH2 (stock's `58`). Bits 9:8, 11:10: coupling, 1 DC, 0 AC, 2 GND (stock's `29`). Bits 12, 13: bandwidth limits |
@@ -66,7 +66,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `84` | GEN_TABLE | read, write (group 4) | | Stock's: a write stores bits 13:0 into the next entry (8192, offset binary, `2000` the middle). While the output is off a read gives the next entry and moves on; while it plays, reads give 0 and stay |
 | `85`-`87` | GEN_HIGH | read, write (group 4) | 0 | Stock's square engine: clocks held at the half, less 1, 48 bits; taken whole with `87` |
 | `88`-`8A` | GEN_LOW | read, write (group 4) | 0 | The same at 0, taken with `8A`. Stock's firmware writes both alike |
-| `8B` | GEN_ENGINE | read, write (group 4) | 0 | Bits 3:0, stock's: 0 the table, 1 stock's square engine, 2 ramp and 3 pulse (both the table, as stock's firmware loads them); ours: 4 pulse by comparison; others play the table |
+| `8B` | GEN_ENGINE | read, write (group 4) | 0 | Bits 3:0, stock's: 0 the table, 1 stock's square engine, 2 ramp and 3 pulse (both the table, as stock's firmware loads them: its ramp writes 8,191 entries, so the 8,192nd keeps the last table's, *likely* as stock's, engine 2 being untraced); ours: 4 pulse by comparison; others play the table |
 | `8F` | GEN_DUTY | read, write (group 4) | `8000` | Ours: engine 4 gives `3FFF` while the phase's top 16 bits are below this, else 0 |
 | `90` | GEN_ON | read, write (group 4) | 0 | Bit 0: the output plays. Off, the DAC's code is `2000` |
 | `A0` | SHOT_LOAD | read, write | 0 | The screen read back, as stock's screenshot: 1 starts at the pixel SHOT_ADDR and clears SHOT_READY, taken only while SHOT_ON. Pixels are made as read, as the panel shows them (traces and graticule included); the first is ready within 5 µs (the walk to SHOT_ADDR). Reads 1 until then |
@@ -74,7 +74,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `A2` | SHOT_ADDR1 | read, write | 0 | Bit 0: its bit 16 |
 | `A3` | SHOT_DATA | read | | The next pixel, RGB565, along the rows (on past the band's 1,920 if read on); the one after is made within 90 ns, quicker than reads come |
 | `A4` | SHOT_READY | read | 0 | 1 once the first pixel is made |
-| `A5` | SHOT_ON | read, write | 0 | Bit 0: read-back on (stock's firmware waits 100 ms after it, needless here). While on, the read-back has the frame store's MCU port (frame writes are dropped, LCD_DATA reads its words) and no trace pass starts, so the picture holds. A write to LCD_WRITE turns it off: drawing a frame ends it, as after an MCU restarted mid-read |
+| `A5` | SHOT_ON | read, write | 0 | Bit 0: read-back on (stock's firmware waits 100 ms after it, needless here). While on, the read-back has the frame store's MCU port (frame writes are dropped, LCD_DATA gives the word it already holds) and no trace pass starts, so the picture holds. A write to LCD_WRITE turns it off: drawing a frame ends it, as after an MCU restarted mid-read |
 | `AB` | BUZZER | read, write | 0 | Bit 0: 2 kHz on the buzzer |
 | `AD` | BACKLIGHT | read, write | 0 | 0 to 1000 of 1,001 steps, 10.4 kHz; more counts as 1000 |
 | `B8` | GEN_OFF | read, write (group 4) | 1 | Bit 0 on E6, as stock's (its firmware writes the complement of `90`); E6 is low while the group is shut |
@@ -178,19 +178,23 @@ check bit 3's rise in between.
 
 **The generator** keeps stock's indexes and meanings, so stock's driver (`src/gen.c`) works unchanged after UNLOCK and
 OPEN bit 4. A 48-bit phase advances by GEN_STEP every clock (8 ns); its top 13 bits pick the table's entry. Engine 4
-compares the phase instead. Engine 1 is stock's square: the phase stops for GEN_LOW + 1 clocks at 0 and GEN_HIGH + 1
-at the half, so with stock's fixed step `0E38 E38E 38E3` (9 clocks a half's walk) a half period is GEN_HIGH + 10
-clocks, as stock's firmware counts it (125 MHz / 2f less 10). A sample s becomes the code `2000` + (s - `2000`) x
-GEN_AMP / 65536, rounded down, 8 clocks after its phase. The DAC takes it on the rise of its clock (E7), which runs
-from the PLL's lock on and rises 4 ns after the data change.
+compares the phase instead. Engine 1 is stock's square: the phase stops for GEN_LOW + 1 clocks at 0 and GEN_HIGH + 1 at
+the half (no hold carries over from another engine), so with stock's fixed step `0E38 E38E 38E3` (9 clocks a half's
+walk) a half period is GEN_HIGH + 10 clocks, as stock's firmware counts it (125 MHz / 2f less 10). A sample s becomes
+the code `2000` + (s - `2000`) x GEN_AMP / 65536, rounded down, 8 clocks after its phase. The DAC takes it on the rise
+of its clock (E7), which runs from the PLL's lock on and rises 4 ns after the data change.
 
-- **Off is `2000`**, mid-scale: with GEN_ON 0, the group shut or locked, in reset, and without a clock (at once). That
+- **Off is `2000`**, mid-scale: with GEN_ON 0, the group shut or locked, in reset, and without a clock (at once, on
+  the pads; the DAC latches it only if a clock edge follows, so a PLL whose output stops with its lock leaves the DAC
+  at its last code: the board shows which). That
   is stock's: its DAC registers are cleared by `90`'s bit 0 to their start values, of which only C4's (bit 13) is 1
   ([gateware-tracing.md](gateware-tracing.md#the-balls)). While off the phase rests at 0, so every start begins
   with entry 0: a sine as stock's firmware writes it starts at `2000`, with no step.
 - **Changes while playing:** GEN_STEP keeps the phase (no jump), GEN_AMP takes effect at once, a table entry when
   next played.
-- **Stock's transfer, and ours:** the PWMs of `54` and `56` are stock's traced logic, so this unit's stored values
+- **Stock's transfer, and ours:** where the square engine's holds sit, which register is which half, engines 2 and
+  3, `8C`-`8E` and `83`'s bit are inferred from stock's firmware, not traced: *likely*. The PWMs of `54` and `56` are
+  stock's traced logic, so this unit's stored values
   give its duty (`54` `0A8C`, `2134`; `56` `1B0B` at 0 V, `17B7` at +0.5 V, `1E4E` at -0.5 V). `5B`'s multiplier is
   traced, its bits are not: about mid-scale and 65536 for one is *likely* (`56`'s calibration holds at every amplitude,
   and range 0's amplitude points lie on a line through 0: [re/fpga-registers.md](re/fpga-registers.md)); stage 7

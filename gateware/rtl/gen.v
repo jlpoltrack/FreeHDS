@@ -15,9 +15,9 @@ module gen #(
     input             rd_end,
     output reg [15:0] rd,
     output reg [13:0] pin_dac,
-    output            pin_off,      // E6: B8's bit 0
-    output            pin_range,    // C5: 54's PWM
-    output            pin_offset    // D5: 56's PWM
+    output reg        pin_off,      // E6: B8's bit 0
+    output reg        pin_range,    // C5: 54's PWM
+    output reg        pin_offset    // D5: 56's PWM
 );
     localparam [13:0] MID = 14'h2000;
     wire take = wr && open;
@@ -93,8 +93,9 @@ module gen #(
             default: ;
         endcase
         if (!open) begin                            // shutting turns the output off; opening never turns it on
-            on  <= 1'b0;
+            on  <= 1'b0;                            // nor puts back the last range or offset
             off <= 1'b1;
+            {range, offset} <= 32'd0;
         end
         if (rst) begin
             {s0, s1, s2, h0, h1, h2, l0, l1, l2, amp, range, offset} <= {12{16'd0}};
@@ -118,8 +119,11 @@ module gen #(
         if (!run) begin
             p    <= 48'd0;
             hold <= half_lo;
-        end else if (square && hold != 48'd0) hold <= hold - 48'd1;
-        else if (square && n[47] != p[47]) begin
+        end else if (!square) begin                 // no hold left over for a later change to square
+            p    <= n;
+            hold <= 48'd0;
+        end else if (hold != 48'd0) hold <= hold - 48'd1;
+        else if (n[47] != p[47]) begin
             p    <= {n[47], 47'd0};
             hold <= n[47] ? half_hi : half_lo;
         end else p <= n;
@@ -181,9 +185,10 @@ module gen #(
         end
         pwm <= {{2'b00, count} < run56, {2'b00, count} < run54};
     end
-    assign pin_off    = live && off;
-    assign pin_range  = live && pwm[0];
-    assign pin_offset = live && pwm[1];
+    initial {pin_off, pin_range, pin_offset} = 3'b000;
+    always @(posedge clk or negedge alive)
+        if (!alive) {pin_off, pin_range, pin_offset} <= 3'b000;
+        else {pin_off, pin_range, pin_offset} <= {live && off, live && pwm[0], live && pwm[1]};
 
     always @(posedge clk)
         case (ra)
