@@ -1,7 +1,8 @@
 # Gateware registers and bus timing
 
 The register map of FreeHDS's own gateware (`gateware/`), as built so far: the bus, the system registers, the MCU's side
-of the display, the ADC's port, the front end, the capture, the traces and the generator. Simulated and placed and
+of the display, the ADC's port, the front end, the capture, the traces, the measurements, the frequency counters and the
+generator. Simulated and placed and
 routed, never loaded into a scope. Stock's map is [re/fpga-registers.md](re/fpga-registers.md); the plan is in [gateware.md](gateware.md),
 the structure in [gateware-design.md](gateware-design.md). The indexes are in `gateware/rtl/fh_regs.vh`: change both
 together.
@@ -69,6 +70,12 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `8B` | GEN_ENGINE | read, write (group 4) | 0 | Bits 3:0, stock's: 0 the table, 1 stock's square engine, 2 ramp and 3 pulse (both the table, as stock's firmware loads them: its ramp writes 8,191 entries, so the 8,192nd keeps the last table's, *likely* as stock's, engine 2 being untraced); ours: 4 pulse by comparison; others play the table |
 | `8F` | GEN_DUTY | read, write (group 4) | `8000` | Ours: engine 4 gives `3FFF` while the phase's top 16 bits are below this, else 0 |
 | `90` | GEN_ON | read, write (group 4) | 0 | Bit 0: the output plays. Off, the DAC's code is `2000` |
+| `91` | MEAS_SEQ | read | 0 | Counts the measurement sets published, one with each shown trace pass ("Measurements" below), wrapping; it moves in the clock the screen's columns and points change |
+| `92` | MEAS_IDX | read, write | 0 | Bits 6:0: the word MEAS_DATA gives next (the map below) |
+| `93` | MEAS_DATA | read | | That word; each read moves MEAS_IDX on by one (127 to 0) |
+| `94` | POINTS_IDX | read, write | 0 | Bits 8:0 the column, bit 9 the channel (0 CH1): the screen point POINTS_DATA gives next |
+| `95` | POINTS_DATA | read | | That column's top bytes of the highest and the lowest value, bits 15:8 and 7:0, signed; `807F` where it has no span and past column 299. Each read moves on a column, from 299 to the other channel's 0 |
+| `96` | FREQ_GATE | read, write | 100 | The counters' gate in milliseconds; 0 counts as 1. A gate ends when its milliseconds reach this, so a smaller value ends a longer gate at its next millisecond |
 | `A0` | SHOT_LOAD | read, write | 0 | The screen read back, as stock's screenshot: 1 starts at the pixel SHOT_ADDR and clears SHOT_READY, taken only while SHOT_ON. Pixels are made as read, as the panel shows them (traces and graticule included); the first is ready within 5 µs (the walk to SHOT_ADDR). Reads 1 until then |
 | `A1` | SHOT_ADDR0 | read, write | 0 | The band's first pixel, 0 the top left, 320 a row: low half |
 | `A2` | SHOT_ADDR1 | read, write | 0 | Bit 0: its bit 16 |
@@ -112,6 +119,59 @@ A pass draws the record shown at its start, and goes on when the next record com
 drawn from the next frame). A capture that would write the half it reads, or the whole ring (a long capture, roll),
 waits in ACQ_STATUS 1 until the pass is done (at most 530 us), so captures back to back still let every pass show. Only a
 capture begun in the very clock a pass starts ends that pass unshown.
+
+**Measurements** come from each trace pass, over its **points in view**: those it takes into columns 0-299, from the
+first after START's own to the one at or before START + 300 x STEP, inside the record. For each channel a point has (one
+channel's formats: only that one) they use its values as the traces do, 16 bits signed (an 8-bit sample times 256, or a
+high-resolution sum): a peak point's low and high, any other's one value as both. A point's index counts from 0, the
+first in view. The set is published as the pass shows, MEAS_SEQ moving on; a pass that ends unshown publishes nothing.
+To read: MEAS_SEQ, MEAS_IDX, the words, MEAS_SEQ again; equal, the words belong together (no word holds another's half).
+
+| Word: CH1, CH2 | Name | Meaning |
+|---|---|---|
+| 0, 32 | MAX | The largest high; `8000` with no points |
+| 1, 33 | MIN | The smallest low; `7FFF` with no points |
+| 2-4, 34-36 | SUM | Of low + high, 48 bits signed, low word first: the mean is SUM / 2N |
+| 5-7, 37-39 | SUMSQ | Of low² + high², 48 bits: the RMS is the root of SUMSQ / 2N |
+| 8-9, 40-41 | N | Points, 32 bits |
+| 10, 42 | RISES | Rising edges (below), up to `FFFF` |
+| 11, 43 | FIRST | The first one's point index (0 without) |
+| 12, 44 | LAST | The last one's: the period is (LAST - FIRST) / (RISES - 1) points |
+| 13-14, 45-46 | HIGH_SUM | Points from a rise to the next fall, summed, 32 bits |
+| 15, 47 | HIGH_N | How many, up to `FFFF` |
+| 16-18, 48-50 | LOW_SUM, LOW_N | The same from a fall to the next rise |
+| 19-21, 51-53 | RISE_SUM, RISE_N | Rise times, the same way (below) |
+| 22-24, 54-56 | FALL_SUM, FALL_N | Fall times |
+| 64-69, 72-77 | | The counters of CH1, CH2: SEQ, EDGES (2 words), CLOCKS (3 words, bits 33:0) |
+
+Other words read 0.
+
+- **Levels**, for each channel from its last published set with points (before one: MAX = MIN = 0): the middle (MAX +
+  MIN) / 2 rounded down, the hysteresis the larger of (MAX - MIN) / 8 rounded down and 256 (one count), the upper and lower
+  levels the middle plus and less it; 10 % is MIN + (MAX - MIN) x 205 / 2048 and 90 % MAX less the same, rounded down.
+  So a pass judges edges by the levels of the shown pass before it: after a change of signal, the second set counts.
+- **Edges:** a rise where a point's high reaches the upper level (at or above) while the low state holds, a fall where its
+  low reaches the lower level (at or below) while the high one does; at most one a point. A pass starts in neither
+  state: the first point that reaches a level sets it (the lower if both), with no edge. Widths are counted only between
+  two edges in view.
+- **Rise time:** from the last point whose low is at or below 10 % to the first after it whose high is at or above 90 %
+  (one at or below 10 % between starts it again); fall time the other way round. A point first ends one, then may start
+  the next, so with MAX close to MIN every point does both: ignore the times of a flat signal.
+- A high-resolution pass sets its levels in sums: the counters then compare samples against them, so they need a pass
+  of 8-bit samples first.
+
+**The frequency counters**, CH1 on lane A and CH2 on lane B (in a one-channel mode both lanes carry that channel's
+samples), take the live samples after the vertical scaling, every clock, whether a capture runs or not. Each has a
+comparator as the measurements', with its channel's levels (a sample counting its value times 256). In each gate it counts
+the rising edges after the first (EDGES) and the clocks of 8 ns from the first to the last (CLOCKS): the frequency is
+EDGES x 125 MHz / CLOCKS, none with EDGES 0. Both publish at the gate's end, their SEQ moving on together; gates follow
+each other from the reset, and a rise in the clock that ends a gate is the next gate's first. Read SEQ, the words, SEQ again.
+
+**The 600 screen points:** for each column and channel, the top bytes of the highest and the lowest value of the span its
+trace is drawn from (interpolated edges included, before gain and position), as stock's 300 minimum and maximum pairs a
+channel. They are written with the columns into a bank not shown and change with them, so POINTS_DATA gives what the screen
+shows: read MEAS_SEQ before and after, which moves in the same clock. Write 0 to POINTS_IDX and read 600 words: CH1's
+columns 0-299, then CH2's.
 
 The **graticule**, as stock's real screenshots show it (every one of about 45,000 comparable pixels in two of them): the
 border at x 10 and 311, y 19 and 220 (the bottom one hidden there by the menu: *likely*) and ticks 2 pixels deep inside
@@ -266,8 +326,9 @@ register, the merge); the simulation reads a value that changes every clock, as 
 still moves when the MCU takes it. LCD_DATA's word is fetched ahead, the frame store's port being shared with the
 panel, so it stands ready as a register (`tb_frame` reads it at the shortest timing beside the panel's reads). RD_DATA's answer, which stands still in a read, follows one clock longer (21 ns to
 spare), so the first after an RD_POS write gets its new word with NOE falling 16 ns after NWE rises (20 ns with the
-edges 4 ns late; `tb_margin`); the firmware gives 25 (24 at the shortest hold). Keep the firmware's timing until the
-bus works on the board.
+edges 4 ns late; `tb_margin`); the firmware gives 25 (24 at the shortest hold). MEAS_DATA's next word is ready three
+clocks after a read ends, POINTS_DATA's two: in time for back-to-back reads at the shortest timing above (`tb_freq`; one
+clock later fails there, two at the firmware's). Keep the firmware's timing until the bus works on the board.
 
 - **NE high is all that separates two reads.** If no 8 ns sample sees it, two reads merge and the second returns the
   first one's value. The manual gives the 2 HCLK for this mode in table 21-6, but the register's description speaks only

@@ -42,14 +42,15 @@ Keysight does.
 |---|---|
 | The MCU's frame | 38 |
 | Generator table, 8192 x 14 as now | 13 (built: TD packs it) |
-| Trace columns | 2-4 |
+| Trace columns | 4 (built) |
+| The 600 screen points | 4 (built) |
 | Reference traces | 3-4 |
 | FIFOs | 0-2 |
-| **Sum** | **56-61** |
+| **Sum** | **62-65** |
 
 Settled (2026-12-18): as one 19,200-word memory the frame store took the room of 22 more ERAM9K; split into 38 memories
-of 512 words with one read port, it leaves 22 free (58 of 64 placed in a test copy), so the table above holds. With
-the generator built, 55 of 64 are used.
+of 512 words with one read port, it leaves 22 free (58 of 64 placed in a test copy). With the generator built, 55 of
+64 were used; with the 600 screen points, 59, which leaves 5 for the reference traces and FIFOs.
 If it doesn't fit, the reference traces go first (the MCU can draw them), then the generator's table shrinks to a quarter sine
 plus 4K arbitrary points. The timing margin never gives.
 
@@ -83,7 +84,10 @@ Python model clock by clock, and the record's read port shared, a second reader 
 graticule with stock's geometry (fitted to its real screenshots), a view of the record moved, zoomed in or out and
 scaled for each channel, interpolated between points, and run mode drawing only complete records (a capture waits
 for the pass reading its half, so captures back to back still let every pass show); pixel by pixel against
-a Python model; the composed screen read back at stock's `A0`-`A5`, so the firmware's screenshot code works unchanged.
+a Python model; the composed screen read back at stock's `A0`-`A5`, so the firmware's screenshot code works unchanged;
+the measurements of each shown pass, the 600 screen points that change with the screen and both reciprocal frequency
+counters on the live samples (2026-12-18), the first two against the Python model for every picture, the counters on
+signals of known frequency. Left of D: the reference traces.
 Package E: the generator at stock's registers, so `src/gen.c` drives it unchanged: the DDS over the 8192 x 14 table,
 stock's square engine (its 125 MHz / 2f less 10 holds), pulse by comparison, `5B` as a factor, and `54` and `56` with
 stock's traced PWM, so this unit's stored values give stock's duty; every DAC code checked against a Python model,

@@ -110,6 +110,14 @@
 `define R_GEN_ON      8'h90
 `define R_GEN_OFF     8'hB8
 
+// Measurements of each shown trace pass, the counters, the 600 screen points
+`define R_MEAS_SEQ    8'h91   // counts the published sets
+`define R_MEAS_IDX    8'h92   // the word MEAS_DATA gives next
+`define R_MEAS_DATA   8'h93   // that word; then the index moves on
+`define R_POINTS_IDX  8'h94   // bits 8:0 the column, bit 9 the channel
+`define R_POINTS_DATA 8'h95   // {highest, lowest} top byte; then the next column
+`define R_FREQ_GATE   8'h96   // the counters' gate in ms, 0 counting as 1
+
 `define FH_REBOOT_KEY 16'hB007
 `define FH_UNLOCK_HIGH 8'h5A  // the unlock key's high byte; the low one is the map's version
 

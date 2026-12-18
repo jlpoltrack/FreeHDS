@@ -103,7 +103,11 @@ around each change), `acq` (random captures with a small record, each checked to
 in Python, `gateware/sim/acq_model.py`, while a second reader takes the record's port), `count` (ACQ_COUNT read through
 the pads across 16-bit wraps), `rdq` (readout's queue at any pace, its grant withheld at random), `margin` (the first
 RD_DATA after RD_POS with NOE soon after NWE), `trace` (traces and graticule through TRACE_*, every record format zoomed
-in and out, pixel by pixel against `gateware/sim/trace_model.py`), `flip` (acquire, the read port and the traces
+in and out, pixel by pixel against `gateware/sim/trace_model.py`, and each picture's measurements, after its first shown
+pass and its last, and its 600 screen points against the same model), `freq` (the measurements' port through the bus
+at the firmware's and the shortest timing, values on the levels' edges, an unshown pass; both frequency counters on
+signals of known frequency, near a level with noise inside the hysteresis and without edges, gates of 0, 1 and 2 ms, the
+levels each pass sets), `flip` (acquire, the read port and the traces
 together: records that complete or are written over during a pass, PRE and POST written during a capture, bit 6),
 `panel` (the loader's register writes from `src/lcd.c`, then every pixel and edge against a panel model with stock's
 timing), `capture` (the full record through the pads at the bus's pace, the test pattern, 250 MS/s from a model of the
@@ -132,7 +136,8 @@ the 8-core build machine, 2026-12-18 (seconds, each test alone, run.py's whole c
 |---|---:|---:|---:|
 | panel | 504 | 21 | 17 |
 | frame | 172 | 7 | 2.5 |
-| trace | 169 | 7 | 3.6 |
+| trace | 310 | 8 | 4.7 |
+| freq | 89 | 7 | 1.4 |
 | top | 147 | 6.5 | 2.5 |
 | acq | 99 | 16 | 8 |
 | count | 66 | 6 | 1.6 |
@@ -141,7 +146,7 @@ the 8-core build machine, 2026-12-18 (seconds, each test alone, run.py's whole c
 | bus | 47 | (Icarus) | (Icarus) |
 | margin | 32 | 4.4 | 0.4 |
 | rdq, adc, flip, vertical | 1-12 | 3.5-6 | 0.1-0.3 |
-| the whole suite, lint included | 748 | 126 | 70 (`bus` the longest) |
+| the whole suite, lint included | 771 | 126 before `freq` | 60 (`bus` the longest) |
 
 **On another machine:** clone, check out `gateware`, `uv venv && uv pip install -r tools/requirements.txt`, and unpack OSS
 CAD Suite beside the `Repos` folder. The first day's steps are in [gateware.md](gateware.md#when-the-hardware-arrives). TD runs
