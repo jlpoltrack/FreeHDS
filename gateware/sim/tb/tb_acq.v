@@ -96,6 +96,16 @@ module tb_acq;
             write(`R_TRG_LEVEL, 16'd5);
             write(`R_TRG_COUNT, 16'd9);
             write(`R_ACQ_MODE, 16'd1);
+            write(`R_TRG_MODE, settings[5] ^ 16'h0071);
+            write(`R_TRG_HYST, 16'd3);
+            write(`R_TRG_LEVEL2, settings[11] ^ 16'h0040);
+            write(`R_TRG_COND, settings[12] ^ 16'd1);
+            write(`R_TRG_T1_0, 16'd1);
+            write(`R_TRG_T1_1, 16'd1);
+            write(`R_TRG_T2_0, 16'd7);
+            write(`R_TRG_HOLD0, 16'd9);
+            write(`R_TRG_HOLD1, 16'd2);
+            write(`R_ACQ_SHIFT, 16'd3);
             repeat (4) @(posedge clk);
             while (n < len && !rd_acq[3] && !rd_acq[5] && !(act == 2 && n > act_at + 8)) begin
                 if ((act == 1 || act == 2) && n == act_at) write(`R_ACQ_CMD, act == 1 ? 16'd4 : 16'd2);

@@ -72,6 +72,40 @@ module tb_capture;
         expect_reg(`R_TRG_MODE, 16'h0007);
         expect_reg(`R_TRG_LEVEL, 16'hFF80);
         expect_reg(`R_TRG_HYST, 16'h000C);
+        mcu.write(`R_TRG_MODE, 16'h1A65);         // every trigger register reads back what was written
+        expect_reg(`R_TRG_MODE, 16'h1A65);
+        mcu.write(`R_TRG_LEVEL2, 16'h00F0);
+        expect_reg(`R_TRG_LEVEL2, 16'hFFF0);
+        mcu.write(`R_TRG_COND, 16'h0003);
+        expect_reg(`R_TRG_COND, 16'h0003);
+        mcu.write(`R_TRG_T1_0, 16'h1234);
+        mcu.write(`R_TRG_T1_1, 16'h5678);
+        mcu.write(`R_TRG_T2_0, 16'h9ABC);
+        mcu.write(`R_TRG_T2_1, 16'hDEF0);
+        mcu.write(`R_TRG_HOLD0, 16'h2468);
+        mcu.write(`R_TRG_HOLD1, 16'h1357);
+        mcu.write(`R_TRG_COUNT, 16'hFFFF);
+        mcu.write(`R_ACQ_SHIFT, 16'h0015);
+        expect_reg(`R_TRG_T1_0, 16'h1234);
+        expect_reg(`R_TRG_T1_1, 16'h5678);
+        expect_reg(`R_TRG_T2_0, 16'h9ABC);
+        expect_reg(`R_TRG_T2_1, 16'hDEF0);
+        expect_reg(`R_TRG_HOLD0, 16'h2468);
+        expect_reg(`R_TRG_HOLD1, 16'h1357);
+        expect_reg(`R_TRG_COUNT, 16'hFFFF);
+        expect_reg(`R_ACQ_SHIFT, 16'h0015);
+        expect_reg(`R_ACQ_COUNT0, 16'h0000);
+        mcu.write(`R_TRG_MODE, 16'h0007);
+        mcu.write(`R_TRG_LEVEL2, 16'h0000);
+        mcu.write(`R_TRG_COND, 16'h0000);
+        mcu.write(`R_TRG_T1_0, 16'h0000);
+        mcu.write(`R_TRG_T1_1, 16'h0000);
+        mcu.write(`R_TRG_T2_0, 16'h0000);
+        mcu.write(`R_TRG_T2_1, 16'h0000);
+        mcu.write(`R_TRG_HOLD0, 16'h0000);
+        mcu.write(`R_TRG_HOLD1, 16'h0000);
+        mcu.write(`R_TRG_COUNT, 16'h0001);
+        mcu.write(`R_ACQ_SHIFT, 16'h0000);
 
         // The ADC gets no clock before the lock is open
         mcu.write(`R_ADC_CLOCK, 16'h0003);
@@ -158,9 +192,9 @@ module tb_capture;
             $display("live %h", v);
         end
 
-        // Locking stops the clocks
+        // Locking stops the clocks; late stays, as it may change only with them off
         mcu.write(`R_UNLOCK, 16'h0000);
-        expect_reg(`R_ADC_CLOCK, 16'h0000);
+        expect_reg(`R_ADC_CLOCK, 16'h0002);
         clocks_a = 0;
         #1000 if (clocks_a != 0 || adc_clk_b !== 1'b0) errors = errors + 1;
 

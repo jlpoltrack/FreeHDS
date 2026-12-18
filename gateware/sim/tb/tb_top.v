@@ -4,6 +4,7 @@
 `include "fh_regs.vh"
 `include "build_id.vh"
 module tb_top;
+    wire [1:0] adc_off;
     reg clk10;
     initial clk10 = 0;
     always #50 clk10 = !clk10;
@@ -12,7 +13,7 @@ module tb_top;
     wire        ne, noe, nwe, px_strobe, de;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
-                .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .adc_off(), .fe_att(), .fe_gain(), .fe_dc(),
+                .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .adc_off(adc_off), .fe_att(), .fe_gain(), .fe_dc(),
                 .fe_bwl(),
                 .fe_pos(), .lcd_clk(px_strobe), .lcd_de(de), .lcd_rgb(px_rgb), .lcd_hsync(), .lcd_vsync(), .lcd_reset(),
                 .lcd_cs(), .lcd_scl(), .lcd_sda(), .backlight(), .buzzer(), .probe_comp());
@@ -127,6 +128,7 @@ module tb_top;
         force clk10 = 1'b0;
         #2000 if (dut.rst !== 1'b1 || dut.core.unlocked !== 1'b0) errors = errors + 1;
 
+        if (adc_off !== 2'b00) errors = errors + 1;   // the ADC powered, as stock leaves it
         if (errors == 0) $display("PASS top");
         else $display("FAIL top: %0d", errors);
         $finish;

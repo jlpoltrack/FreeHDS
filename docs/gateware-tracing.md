@@ -19,7 +19,7 @@ unused in all but V6.1.0.) The three for the 100 MHz models share only part of i
 | J4, G3 | Low while CH1, CH2 is on (`27`); *likely* the ADC's power-down | traced; with one channel on, the pad's reset decides and its level is open |
 | L12 L13 M14 M13 G16 / H14 H16 H15 J16 K14 K16 / K15 L16 L14 M16 M15 | Panel blue 0-4 / green 0-5 / red 0-4 | traced; L13 in the other images, M14 through a wire inferred from its likes |
 | N16, P16, N14, R14 | Panel pixel clock, HSYNC (low), VSYNC (low), data enable (high) | traced; names from their timing |
-| K12, J14, J13 | Panel setup: serial data (high bit first), clock, select (low), from `FC` | traced; names from their behaviour |
+| K12, J14, J13 | Panel setup: serial data (high bit first), clock, select (low), from `FC`'s data; *likely* started by the write to `FD` (open: our firmware writes `FC` alone) | traced; names from their behaviour |
 | J12 | Goes high 5,000 clocks after configuration and after a write to `F8`: *likely* the panel's reset | traced; purpose inferred |
 | F16, R12 | Backlight (`AD` / 1000), buzzer (gated by `AB` bit 0) | traced |
 | A10 B10 A9 C9 A8 B8 A7 C7 A6 B6 A5 B5 A4 C4 | Generator DAC bits 0-13; 0 while `90` is 0 | traced |
@@ -47,7 +47,7 @@ the oscillator's frequency (*likely*); every time below scales with it.
 | Panel frame | 244 lines, 81,984 clocks. VSYNC low for 1 line, falling together with HSYNC; the first of the 240 visible lines is the third | run |
 | Panel start | The timing runs from configuration on; no register starts or stops it | run |
 | Pixel clock | 500 MHz / 77 = 6.494 MHz, so 79.2 frames a second. Two such outputs a quarter period apart: N16 is one of them, passed straight through, the panel's other lines change with the other | PLL settings; that these two nets are those two outputs by elimination. **Measure N16 and N14 in stage 1** |
-| Setup port (`FC`) | 16 bits, high bit first. Select low for 512 clocks of 10 MHz; serial clock 312.5 kHz, always running, rising in the middle of each bit. The transfer begins about 18 clocks after the write | run |
+| Setup port (`FC`, `FD`) | 16 bits, high bit first. Select low for 512 clocks of 10 MHz; serial clock 312.5 kHz, always running, rising in the middle of each bit. The transfer begins about 18 clocks after the write | run |
 | Setup port at start | One transfer of `0000` goes out by itself after configuration | run |
 | Panel reset (J12) | Low from configuration for 5,000 pixel clocks (0.77 ms at 6.494 MHz), then high by itself; a write to `F8` does the same again. So the panel comes up without `F8` | run |
 | Backlight (F16) | 1,001 clocks of 10 MHz (9.99 kHz), high for `AD` | run |
@@ -65,13 +65,17 @@ which the panel's logic raises. So generator off (E6), relays, gains, coupling, 
 reset all start low. A4 to A10 (the generator's data) give 0 except C4, the top bit, whose register starts at 1: mid-scale.
 These are our safe levels.
 
-**Left for stage 1** to measure under stock: the pixel clock and frame rate; J4 and G3 with one channel on; T13, which carries
-a 54 kHz pattern (1,204 clocks of 125 MHz on, 1,111 off) that no register stops, for no known reason; the size of a `D0` step; J12 and the picture after a cold start (the main image writes `F8`, which pulls J12 low, after it has set the panel up: either J12 doesn't clear the setup or that order is wrong); the clocks from HSYNC's fall to data enable.
+**Left for stage 1** to measure under stock: the pixel clock and frame rate; J4 and G3 with one channel on; T13, which
+carries a 54 kHz pattern (1,204 clocks of 125 MHz on, 1,111 off) that no register stops, for no known reason; the size
+of a `D0` step; J12 and the picture after a cold start (the main image writes `F8`, which pulls J12 low, after it has
+set the panel up: either J12 doesn't clear the setup or that order is wrong); the clocks from HSYNC's fall to data
+enable; whether stock's setup port sends a word on a 16-bit write to `FC` (watch J13 at boot), and whether the panel
+takes a word that comes about 1 us after its reset ends, as ours sends one written during the reset.
 
-**The panel has no frame memory in use:** it is a plain RGB565 panel of 320 x 240, refreshed all the time from the FPGA's
-block RAM (data enable for 320 clocks from the 10th after HSYNC falls and for 240 lines from the third, as in the table above). So our gateware needs its frame store, as built. At least 13
-ERAM9K blocks are written from `01`'s data; the rest of the frame is *likely* in the ERAM32K blocks, which the map
-doesn't name.
+**The panel has no frame memory in use:** it is a plain RGB565 panel of 320 x 240, refreshed all the time from the
+FPGA's block RAM (data enable for 320 clocks from the 10th after HSYNC falls and for 240 lines from the third, as in the
+table above). So our gateware needs its frame store, as built. At least 13 ERAM9K blocks are written from `01`'s data;
+the rest of the frame is *likely* in the ERAM32K blocks, which the map doesn't name.
 
 **The attenuators** (2026-12-17): K3 and C3 are registers in the pads, clocked by the write to `2A` itself, with no enable and no reset.
 **`AE` and `7F` reach no ball of the front end**, only, through the capture's logic, the MCU's data and the panel's pixels. So they aren't

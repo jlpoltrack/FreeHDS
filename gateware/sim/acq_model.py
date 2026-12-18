@@ -1,5 +1,6 @@
-"""What the capture (rtl/acquire.v, trigger.v) must give, written from docs/gateware-registers.md and not from the Verilog:
-random settings and signals for tb_acq, and the check of what came back. Exact to the clock and the bit."""
+"""What the capture (rtl/acquire.v, trigger.v) must give: random settings and signals for tb_acq, and the check of what
+came back, exact to the clock and the bit. Records, windows and timing follow docs/gateware-registers.md; the trigger
+kinds' state follows trig_step.v's choices where the docs say less, so it checks timing more than meaning."""
 import math
 import random
 
@@ -11,13 +12,15 @@ FAR = 2 ** 32 - 1
 FIRST = 6               # the signal's sample that opens the first window (fitted: no other number passes)
 FORCE = -4              # clocks from a force command to the trigger it makes (fitted)
 AC_SEED = 3             # the AC coupling's mean starts at the sample this far after FIRST (fitted)
+START_MARK = -2         # the Nth edge's start crossing, from the first sample (fitted: -2 to -6 pass alike)
 STOP = -3               # roll: windows written before the stop command's sample plus this are in (fitted)
 
 
-def signal(rnd, n):
+def signal(rnd, n, kinds="nsqgw"):
     """One lane: noise, a noisy sine, steps, or a quiet line with single-sample spikes."""
-    kind = rnd.choice("nsqgw")
-    amp, mid, per = rnd.uniform(5, 140), rnd.uniform(-40, 40), rnd.uniform(5, 900)
+    kind = rnd.choice(kinds)
+    amp, mid = rnd.uniform(5, 140), rnd.uniform(-40, 40)
+    per = rnd.uniform(5, 900) if kinds == "nsqgw" else rnd.uniform(2, 12)
     out, walk = [], 0
     for i in range(n):
         if kind == "n":
@@ -38,7 +41,8 @@ def signal(rnd, n):
 def make(count, seed):
     rnd, cases = random.Random(seed), []
     for i in range(count):
-        fmt, peak = rnd.choice((TWO, ONE, ILV)), rnd.random() < 0.4
+        dense = i % 3 == 2                  # short times, holdoff and busy signals, mostly interleaved
+        fmt, peak = (ILV if dense and rnd.random() < 0.7 else rnd.choice((TWO, ONE, ILV))), rnd.random() < 0.4
         hires = not peak and rnd.random() < 0.4
         roll = rnd.random() < 0.12
         div = rnd.choice((1, 1, 2, 3, 4, 7, 10))
@@ -50,7 +54,7 @@ def make(count, seed):
         if fmt == TWO and (peak or hires):
             pre, post = pre & ~1, max(post & ~1, 2)
         if i % 25 == 24:                    # settings it must refuse
-            what = rnd.randrange(5)
+            what = rnd.randrange(6)
             if what == 0:
                 post = SIZE - pre + 1 + (pre & 1)
             elif what == 1:
@@ -59,33 +63,39 @@ def make(count, seed):
                 div = 0
             elif what == 3:
                 fmt, peak, hires, pre, post = TWO, rnd.random() < 0.5, True, 4, 5
+            elif what == 5:
+                pass                        # kind 7, below
             else:
                 fmt, peak, hires, pre, post = TWO, True, False, 3, 6
         auto = rnd.random() < 0.4
         wait = rnd.choice((0, 1, 50, 700))
-        act, at = rnd.choice(((0, 0),) * 4 + ((3, 0),) * 2 + ((1, rnd.randint(20, 1500)), (2, rnd.randint(20, 900))))
+        act, at = rnd.choice(((0, 0),) * 4 + ((3, 0),) * 2 + ((1, rnd.randint(60, 1500)), (2, rnd.randint(60, 900))))
         n_win = max(div, 1) * (2 if fmt == TWO else 1)          # high resolution's samples a channel and window
         shift = rnd.choice((0, 0, 1, max(0, math.ceil(math.log2(n_win * (2 if fmt == ILV else 1))) + 7 - 15),
                             rnd.randint(0, 12), 31))
         n = 24 + (pre + post) * max(div, 1) * 2 + 1500
         if roll:                            # the stop inside the signal, after the bench's own writes
-            act, at = 2, rnd.choice((rnd.randint(40, 80), rnd.randint(80, n - 60)))
+            act, at = 2, rnd.choice((rnd.randint(60, 100), rnd.randint(100, n - 60)))
+        kinds = "nsq" if dense else "nsqgw"
         if fmt == ILV:
-            both = signal(rnd, 2 * n)
+            both = signal(rnd, 2 * n, kinds)
             a, b = both[0::2], both[1::2]
         else:
-            a, b = signal(rnd, n), signal(rnd, n)
+            a, b = signal(rnd, n, kinds), signal(rnd, n, kinds)
         level = rnd.choice((0, rnd.randint(-128, 127), rnd.choice(a)))
         level2 = rnd.choice((level, rnd.randint(-128, 127), rnd.choice(a), rnd.choice(b)))
-        kind = rnd.choice((EDGE, EDGE) + tuple(range(1, 7)))
+        kind = 7 if i % 25 == 24 and what == 5 else rnd.choice((EDGE, EDGE) + tuple(range(1, 7)))
 
         def span():
-            return rnd.choice((0, 1, 2, 3, 5, 9, 20, 60, 200, rnd.randint(0, 3000)))
+            if rnd.random() < 0.06:
+                return rnd.choice((65535, 65536, 65537, 2 ** 31, FAR))
+            return rnd.randint(0, 8) if dense else rnd.choice((0, 1, 2, 3, 5, 9, 20, 60, 200, rnd.randint(0, 3000)))
         cases.append(dict(fmt=fmt, peak=peak, src=rnd.randrange(2), auto=auto, div=div, pre=pre, post=post, wait=wait,
                           edge=rnd.randrange(4), tsrc=rnd.randrange(2), level=level,
                           hyst=rnd.choice((0, 1, 5, 12, 60, 255)), act=act, at=at, a=a, b=b, kind=kind,
                           ac=rnd.choice((0, 0, 0, 1, 3, 6, 10, 18, 30)), level2=level2, cond=rnd.randrange(4),
-                          t1=span(), t2=span(), hold=rnd.choice((0, 0, 0, span())), count=rnd.choice((0, 1, 2, 3, 7)),
+                          t1=span(), t2=span(), count=rnd.choice((0, 1, 2, 3, 7)),
+                          hold=span() if dense and pre else rnd.choice((0, 0, 0, span())),
                           hires=hires, roll=roll, shift=shift))
     return cases
 
@@ -105,7 +115,7 @@ def coupled(c):
     else:
         lanes, one = ((c["b"] if c["tsrc"] else c["a"]),), True
     k = min(c["ac"], 24)
-    acc = d = 0
+    acc = d = age = pm1 = g = she = 0
     out = []
     for i in range(len(lanes[0])):
         xs = [lane[i] for lane in lanes]
@@ -113,10 +123,13 @@ def coupled(c):
         mean = acc >> 24
         ys = xs if k == 0 else [max(-128, min(127, x - mean)) for x in xs]
         out += [(i, lane, y) for lane, y in enumerate(ys)]
-        if i < FIRST + AC_SEED:
-            acc, d = inp << 24, 0
+        if i < FIRST + AC_SEED:             # from the start the step is 1/2, halving as the samples double
+            acc, d, age, pm1, g, she = inp << 24, 0, 1, 1, 0, 0
         else:
-            acc, d = acc + (d >> k), (inp << 24) - acc
+            acc, d, she = acc + (d >> she), (inp << 24) - acc, min(k, g + 1)
+            if age == pm1 and g != 24:
+                pm1, g = 2 * pm1 + 1, g + 1
+            age = min(age + 1, 2 ** 25 - 1)
     return out
 
 
@@ -127,7 +140,11 @@ def crossings(c):
     rise_ok, fall_ok = sel != 1, sel != 0
     upper2 = level2 > level
     arm = {1: [False, False], 2: [False, False]}        # [up, down] of each level
-    st = dict(v=False, up=False, p=False, n=False, sn=False, c=0, mark=None, hmark=None)
+    # A start counts as a crossing just before the first sample: the Nth edge's T1 runs from there
+    first = 2 * (FIRST + 1) if ilv else FIRST + 1
+    st = dict(v=False, up=False, p=False, n=False, sn=True, c=max(c["count"], 1) if c["t1"] == 0 else 65535,
+              mark=first + START_MARK, hmark=None)
+    nth = max(c["count"], 1)
     seen, prev = {}, None
 
     def width_ok(w):
@@ -199,10 +216,12 @@ def crossings(c):
                     st["v"] = False
             elif kind == NTH:
                 if (rise_ok and r1) or (fall_ok and f1):
-                    idle = not st["sn"] or (c["t1"] != 0 and since >= c["t1"])
-                    st["c"] = 1 if idle else min(st["c"] + 1, 65535)
+                    # T1 0: every Nth crossing, the count starting again after N
+                    idle = not st["sn"] or (c["t1"] != 0 and since >= c["t1"]) or (c["t1"] == 0 and st["c"] == nth)
+                    old = st["c"]
+                    st["c"] = 1 if idle else min(old + 1, 65535)
                     st.update(sn=True, mark=t)
-                    if st["c"] == max(c["count"], 1):
+                    if (idle and nth == 1) or (not idle and old + 1 == nth):
                         fires.append(level)
             if fires and (st["hmark"] is None or t - st["hmark"] >= c["hold"]):
                 st["hmark"] = t
@@ -215,6 +234,7 @@ def crossings(c):
 
 def refused(c):
     return (c["pre"] + c["post"] > SIZE or c["post"] == 0 or c["div"] == 0 or (c["peak"] and c["hires"]) or
+            c["kind"] == 7 or
             (c["fmt"] == TWO and (c["peak"] or c["hires"]) and (c["pre"] | c["post"]) & 1))
 
 

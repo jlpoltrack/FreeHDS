@@ -34,12 +34,16 @@ class Stock:
         s = Sim(self.n, outputs, ("clock", clock) if clock else None)
         # The simulator plays one clock's rising edge: a register on the falling edge or on another clock would be wrong
         other = s.foreign - set(self.reg.values())      # the MCU's write registers are inputs, set by write()
-        kept = {g for g in other if (lambda c: c[1] if c[0] == "clock" else "logic")(self.n.inputs(g)[1]["clk"]) in held}
+        def clock_of(g):
+            c = self.n.inputs(g)[1]["clk"]
+            return c[1] if c[0] == "clock" else "logic"
+        kept = {g for g in other if clock_of(g) in held}
         for g in sorted(kept):
-            print("   held at its configuration value: %s" % self.t.name(g, False))
+            s.inputs[g] = self.n.setup(g)["value"]
+            print("   held at its configuration value %d: %s" % (s.inputs[g], self.t.name(g, False)))
         if s.falling or other - kept:
-            raise SystemExit("%d registers on the falling edge, %d on another clock behind %s: the simulator can't play "
-                             "them" % (len(s.falling), len(other - kept), outputs))
+            raise SystemExit("%d registers on the falling edge, %d on another clock behind %s: the simulator can't "
+                             "play them" % (len(s.falling), len(other - kept), outputs))
         return s
 
     def write(self, s, index, value):
@@ -85,7 +89,8 @@ def panel(k):
 
 def setup_port(k):
     sel, clk, data = (k.pin(b) for b in ("J13", "J14", "K12"))
-    # The panel clock's registers are *likely* its reset's counter, long done; one register's clock is logic
+    # Behind the port counter's carry chain sit panel-clock registers, reset by 2C bit 0, that don't change its timing
+    # (random values each clock gave the same waveforms); FD's write starts a word (*likely*: FC holds the data)
     s = k.sim([sel, clk, data], held=("gclk14", "logic"))
     seen = {c for r, _ in s.regs.values() for q in ("d", "ce", "sr") for c in k.n.cone(r[q])[0]}
     start = [c for c in seen if c[0] == "cell" and c not in s.slot and k.n.inputs(c)[1]["d"][0] == "none"]

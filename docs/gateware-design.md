@@ -1,7 +1,8 @@
 # Gateware design
 
 Status, 2026-12-17: the skeleton, the bus, the system registers, the MCU's side of the display and the capture
-(sampling, peak detect, edge trigger, 64K samples) are built and simulated, and TD places and routes them at 125 MHz ("Built so far" below); nothing has been loaded into a scope. The
+(sampling, peak detect, high resolution, roll, every trigger kind, 64K samples), the panel and the ADC's clocks are
+built and simulated, and TD places and routes them at 125 MHz ("Built so far" below); nothing has been loaded into a scope. The
 rest is first thoughts (2026-12-16) on an EG4X20 design for the core in [gateware-capabilities.md](gateware-capabilities.md)
 (64K samples on one channel, 32K on two). The plan is in [gateware-plan.md](gateware-plan.md), the safety steps in
 [gateware.md](gateware.md).
@@ -18,9 +19,9 @@ rest is first thoughts (2026-12-16) on an EG4X20 design for the core in [gatewar
 | `panel.v` | The panel's timing with stock's counts ([gateware-tracing.md](gateware-tracing.md#stocks-numbers)), at 125 MHz / 19 |
 | `panel_port.v` | The panel's reset and the serial port to its setup registers; which layers are shown |
 | `board_out.v` | Backlight, buzzer, the probe compensation's 1 kHz |
-| `adc_port.v`, `vendor/clock_out.v` | The ADC's data pads, its two clocks (off until the MCU unlocks and turns them on), and a test pattern |
-| `trigger.v` | Edge trigger with hysteresis on every sample, two a clock, and the crossing's place between two samples |
-| `acquire.v` | One capture: decimation, peak detect, pre-trigger ring, auto and forced triggers |
+| `adc_port.v`, `adc_phase.v`, `vendor/clock_out.v` | The ADC's data pads, its two clocks (off until the MCU unlocks, opens the ADC group and turns them on) and their phase, and a test pattern |
+| `trigger.v`, `trig_step.v` | Every trigger kind on two levels with hysteresis, holdoff and AC coupling, on every sample, two a clock, and the crossing's place between two samples |
+| `acquire.v` | One capture: decimation, peak detect, high resolution, roll, pre-trigger ring, auto and forced triggers |
 | `record_mem.v`, `record_block.v`, `readout.v` | The record in all 16 ERAM32K blocks, and the MCU's way through it at the bus's full pace |
 | `vendor/pll_125.v`, `vendor/fpga_reboot.v` | The PLL, and the multi-boot cell (`rebootn` high from configuration on) |
 
@@ -29,8 +30,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-17 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 1807 (9.2 %) | 1948 (9.9 %) | 38 of 64 ERAM9K, 16 of 16 ERAM32K | 129 MHz; 0.26 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 3178 (16.2 %) | 1942 (9.9 %) | 36 ERAM32K | no timing |
+| TD 2026.2 SP1, routed | 4786 (24.4 %) | 3712 (18.9 %) | 38 of 64 ERAM9K, 16 of 16 ERAM32K | 127 MHz; 0.14 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 8104 (41.3 %) | 3715 (19.0 %) | 36 ERAM32K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
@@ -110,7 +111,8 @@ Whether the PLL locks is checked on the board: our gateware shows it in STATUS, 
   through), so the frame store and the panel share one clock.
 - The MCU bus is asynchronous; its strobes are sampled in the 125 MHz domain (built). Stock's timings, which the
   firmware sets too, leave room: [gateware-registers.md](gateware-registers.md#bus-timing).
-- Few clock domains: sample/logic, pixel, and the JTAG/configuration logic that is the chip's own.
+- Few clock domains: sample/logic (which also clocks the panel), the ADC's stepped clock, reached only through
+  `clock_out.v`'s two registers, and the JTAG/configuration logic that is the chip's own.
 
 ## Two lanes everywhere
 

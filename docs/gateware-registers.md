@@ -34,7 +34,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `1B` | ACQ_FRAC | read | 0 | Where the signal passed the level: bits 7:0 how far before the trigger's sample, in 1/256 of the time between two samples (8 ns, interleaved 4). Bit 8: interleaved, that sample is lane B's, 4 ns after A's |
 | `1C`, `1D` | ACQ_SUB | read | 0 | Clocks from the start of the trigger word's window to the trigger's sample |
 | `1E`, `1F` | ACQ_COUNT | read | 0 | Words written since the start, 32 bits |
-| `30` | TRG_MODE | read, write | 0 | Bits 1:0: the direction, 0 rising, 1 falling, 2 or 3 either (for each kind below). Bit 2: the channel (interleaved: both lanes). Bits 6:4: the kind, below. Bits 12:8: 0 DC; 1 to 24 AC coupling, the mean taken over about 2^n clocks |
+| `30` | TRG_MODE | read, write | 0 | Bits 1:0: the direction, 0 rising, 1 falling, 2 or 3 either (for each kind below). Bit 2: the channel (interleaved: both lanes). Bits 6:4: the kind, below. Bits 12:8: 0 DC; 1 to 24 AC coupling, the mean taken over about 2^n clocks (25 to 31 act as 24). From a start the mean settles at once: its step is 1/2 and halves each time the samples since double |
 | `31` | TRG_LEVEL | read, write | 0 | ADC counts, signed |
 | `32` | TRG_HYST | read, write | 12 | Counts the signal must have been on the other side of a level since the start; 0 counts as 1. Past the ADC's range it never triggers. For both levels |
 | `33` | TRG_LEVEL2 | read, write | 0 | The second level, for runt, window and slope: the upper level is the larger of the two |
@@ -42,11 +42,11 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `35`, `36` | TRG_T1 | read, write | 0 | Samples of the trigger's signal (8 ns, interleaved 4), 32 bits |
 | `37`, `38` | TRG_T2 | read, write | 0 | The same |
 | `39`, `3A` | TRG_HOLD | read, write | 0 | Holdoff: a trigger counts only this many samples after the last that counted (whether the capture took it or not); 0 off |
-| `3B` | TRG_COUNT | read, write | 1 | N for the Nth edge; 0 counts as 1 |
-| `50` | ADC_CLOCK | read, write (locked) | 0 | Bit 0: the ADC's clocks on, while OPEN bit 1 is set. Bit 1: half B's half a period late, for interleaving; taken only while the clocks are off (a write may change it and turn them on). Bits 2, 3: half A, B taken on our falling edge, 4 ns later, instead of the rising one |
+| `3B` | TRG_COUNT | read, write | 1 | N for the Nth edge; 0 counts as 1. With T1 0 every Nth crossing triggers, the count starting again after N |
+| `50` | ADC_CLOCK | read, write (group 1) | 0 | Bit 0: the ADC's clocks on, while OPEN bit 1 is set. Bit 1: half B's half a period late, for interleaving; taken only while the clocks are off (a write may change it and turn them on). Bits 2, 3: half A, B taken on our falling edge, 4 ns later, instead of the rising one |
 | `51` | ADC_DATA | read, write | 0 | Bit 0: the ADC gives offset binary, not two's complement. Bit 1: the test pattern instead of the ADC: a 16-bit clock count, A its low byte, B its high one |
 | `52` | ADC_LIVE | read | | The sample of the moment: B in bits 15:8, A in 7:0 |
-| `53` | ADC_PHASE | read, write (locked) | 0 | Bits 5:0: how late the ADC's clocks run against ours, in 125 ps, 64 to the period. *Likely* near stock's `D0` for the unit, but which way and from where stock counts is not known: stage 4 sweeps it. It is reached the shorter way, a step every 136 ns. Reads: bits 5:0 where it is, bit 15 still moving. Kept through resets; a reload starts at 0 |
+| `53` | ADC_PHASE | read, write (group 1) | 0 | Bits 5:0: how late the ADC's clocks run against ours, in 125 ps, 64 to the period. *Likely* near stock's `D0` for the unit, but which way and from where stock counts is not known: stage 4 sweeps it. It is reached the shorter way, a step every 136 ns. Reads: bits 5:0 where it is, bit 15 still moving. Kept through resets; a reload starts at 0 |
 | `60` | FE_ATT | read, write (group 3) | 0 | Attenuators, 1 for 500 mV/div and up: bit 0 CH1, bit 1 CH2, each taken only with its select bit 8 or 9 set. Two changes are at least 100 ms apart: a later request waits, the latest counts. Reads: bits 1:0 the lines as they are, bit 8 a request waits |
 | `61` | FE_LINES | read, write (group 2) | 0 | Bits 2:0, 5:3: gain codes of CH1, CH2 (stock's `58`). Bits 9:8, 11:10: coupling, 1 DC, 0 AC, 2 GND (stock's `29`). Bits 12, 13: bandwidth limits |
 | `62`, `63` | FE_POS | read, write (group 2) | 0 | Position of CH1, CH2 (stock's `50`, `51`): clocks of 30,000 the line is high, taken over at a period's start |
@@ -86,16 +86,21 @@ how many samples went in, scales it once a record. Choose the shift so the large
 is the ring's own address. Word k since the start sits at k modulo the ring's size; read ACQ_COUNT and take the words
 before it. A stop ends it and leaves the words. Works with peak detect and high resolution.
 
-**Trigger kinds** (TRG_MODE bits 6:4), each on crossings of the levels with the hysteresis: 0 edge; 1 pulse width: from a crossing of
-the level to the next the other way (direction 0 a high pulse, 1 a low one), when the width meets TRG_COND; 2 runt: passes the lower
-level up and comes back down without reaching the upper one (direction 1: the same downwards); 3 window: enters the band between the
-levels (direction 1: leaves it); 4 slope: from the lower level to the upper (direction 1: down), when the time meets TRG_COND; 5 timeout:
-the level stays high after a rising crossing (1 low, 2 either) for T1; 6 Nth edge: the Nth crossing after T1 with none (T1 0: from the
-start). A sample that passes both levels counts as crossing the nearer one first. Timeout has no fraction: FRAC is 0.
+**Trigger kinds** (TRG_MODE bits 6:4), each on crossings of the levels with the hysteresis: 0 edge; 1 pulse width: from
+a crossing of the level to the next the other way (direction 0 a high pulse, 1 a low one), when the width meets
+TRG_COND; 2 runt: passes the lower level up and comes back down without reaching the upper one (direction 1: the same
+downwards); 3 window: enters the band between the levels (direction 1: leaves it); 4 slope: from the lower level to the
+upper (direction 1: down), when the time meets TRG_COND; 5 timeout: the level stays high after a rising crossing (1 low,
+2 either) for T1; 6 Nth edge: the Nth crossing after T1 with none (T1 0: from the start). A sample that passes both
+levels counts as crossing the nearer one first. Timeout has no fraction: FRAC's bits 7:0 are 0 (bit 8 still names the
+lane). A start counts as a crossing for the Nth edge, so T1 runs from the start. Holdoff runs from the first trigger
+after a start, so a burst needs a pre-trigger time of at least its length. A runt is seen only if it rises HYST above
+the lower level (falls HYST below the upper). Kind 7 is refused.
 
-The trigger always compares every sample, whatever DIV is. Its word is number PRE of the record, and the moment is
-`SUB` clocks (and 4 ns in lane B) into that word's window, less `FRAC`. **Refused settings:** POST or DIV 0, more than
-32,768 words, mode 3, peak detect with high resolution, odd counts with either on two channels. A stop before the end leaves no record.
+The trigger always compares every sample, whatever DIV is. Its word is number PRE of the record, and the moment is `SUB`
+clocks (and 4 ns in lane B) into that word's window, less `FRAC`. **Refused settings:** POST or DIV 0, more than 32,768
+words, mode 3, trigger kind 7, peak detect with high resolution, odd counts with either on two channels. A stop before
+the end leaves no record.
 
 **A capture:** write the settings, 1 to ACQ_CMD, poll ACQ_STATUS for bit 3, read SUB and FRAC, 0 to RD_POS, then read
 RD_DATA as often as there are words: 32,768 take about 5 ms. **Without an ADC** (its balls are not confirmed): set ADC_DATA to

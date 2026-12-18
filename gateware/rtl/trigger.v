@@ -31,8 +31,11 @@ module trigger (
         b1 <= s_b;
     end
 
-    // 2: AC coupling, minus a running mean kept with 24 bits of fraction; its step uses the last clock's distance
+    // 2: AC coupling, minus a running mean kept with 24 bits of fraction; its step uses the last clock's distance. From a
+    // start the step is 1/2, and halves each time the samples since double, until it is 2^-AC: the mean settles at once
     reg signed [33:0] acc, d;
+    reg        [24:0] age, pm1;                 // samples since the start; when age reaches pm1, the step halves
+    reg        [4:0]  g, she;
     reg signed [7:0]  ya, yb;
     wire signed [8:0] sum = {a1[7], a1} + {b1[7], b1};
     wire signed [7:0] in = ilv ? sum[8:1] : a1;
@@ -45,12 +48,22 @@ module trigger (
     endfunction
     always @(posedge clk) begin
         d   <= in_hi - acc;
-        acc <= acc + (d >>> sh);
+        acc <= acc + (d >>> she);
+        she <= g + 5'd1 > sh ? sh : g + 5'd1;
+        if (age != 25'h1FFFFFF) age <= age + 25'd1;
+        if (age == pm1 && g != 5'd24) begin
+            pm1 <= {pm1[23:0], 1'b1};
+            g   <= g + 5'd1;
+        end
         ya  <= ac == 5'd0 ? a1 : clip({{3{a1[7]}}, a1} - {mean[9], mean});
         yb  <= ac == 5'd0 ? b1 : clip({{3{b1[7]}}, b1} - {mean[9], mean});
         if (clear) begin
             acc <= in_hi;
             d   <= 34'sd0;
+            age <= 25'd1;
+            pm1 <= 25'd1;
+            g   <= 5'd0;
+            she <= 5'd0;
         end
     end
 
@@ -116,6 +129,56 @@ module trigger (
     reg  [15:0] c, nm1, nm2;
     reg  [1:0]  inc;
     reg         z1, z2, upper2, n1, n2;
+    reg  [15:0] cn;                                 // N, 0 counting as 1
+    initial begin                                   // every register starts at 0, as TD would not otherwise
+        a1 = 0;
+        b1 = 0;
+        acc = 0;
+        d = 0;
+        age = 0;
+        pm1 = 0;
+        g = 0;
+        she = 0;
+        ya = 0;
+        yb = 0;
+        lo1 = 0;
+        hi1 = 0;
+        lo2 = 0;
+        hi2 = 0;
+        ya3 = 0;
+        yb3 = 0;
+        ca1 = 0;
+        cb1 = 0;
+        ca2 = 0;
+        cb2 = 0;
+        up1 = 0;
+        dn1 = 0;
+        up2 = 0;
+        dn2 = 0;
+        ea = 0;
+        eb = 0;
+        ya4 = 0;
+        yb4 = 0;
+        p4 = 0;
+        t1i = 0;
+        t1j = 0;
+        t2i = 0;
+        t2j = 0;
+        hi_ = 0;
+        hj_ = 0;
+        le1 = 0;
+        le2 = 0;
+        leh = 0;
+        nm1 = 0;
+        nm2 = 0;
+        inc = 0;
+        z1 = 0;
+        z2 = 0;
+        upper2 = 0;
+        n1 = 0;
+        n2 = 0;
+        cn = 0;
+    end
     wire [4:0]  st_a, st_b;
     wire        mk_a, mk_b, fire_a, fire_b_w, edge_a, idle_a, edge_b, idle_b;
     wire [1:0]  lev_a, lev_b;
@@ -145,19 +208,21 @@ module trigger (
         {z1, z2} <= {t1 == 32'd0, t2 == 32'd0};
         upper2 <= level2 > level;
         n1  <= count <= 16'd1;
+        cn  <= count == 16'd0 ? 16'd1 : count;
         n2  <= count == 16'd2;
         nm1 <= count - 16'd1;
         nm2 <= count - 16'd2;
     end
     wire eq_a = c == nm1 && !n1;
     wire eq_b = edge_a ? (idle_a ? n2 : c == nm2 && !n1 && !n2) : eq_a;
+    wire atn_a = c == cn, atn_b = edge_a ? (idle_a ? n1 : eq_a) : atn_a;    // the count stands at N
     trig_step step_a (.kind(kind), .sel(edge_sel), .cond(cond), .r1(ea[5]), .f1(ea[4]), .rH(ea[3]),
-                      .fH(ea[2]), .rL(ea[1]), .fL(ea[0]), .g1(ga[2]), .g2(ga[1]), .gh(ga[0]), .eq(eq_a),
+                      .fH(ea[2]), .rL(ea[1]), .fL(ea[0]), .g1(ga[2]), .g2(ga[1]), .gh(ga[0]), .eq(eq_a), .atn(atn_a),
                       .n1(n1), .z1(z1), .z2(z2), .o1(le1[0]), .o2(le2[0]), .oh(leh[0]), .mk_in(1'b0), .hmk_in(1'b0),
                       .st_in(st), .st_out(st_a), .edge_o(edge_a), .idle_o(idle_a), .mk(mk_a),
                       .fire(fire_a), .lev(lev_a));
     trig_step step_b (.kind(kind), .sel(edge_sel), .cond(cond), .r1(eb[5]), .f1(eb[4]), .rH(eb[3]),
-                      .fH(eb[2]), .rL(eb[1]), .fL(eb[0]), .g1(gb[2]), .g2(gb[1]), .gh(gb[0]), .eq(eq_b),
+                      .fH(eb[2]), .rL(eb[1]), .fL(eb[0]), .g1(gb[2]), .g2(gb[1]), .gh(gb[0]), .eq(eq_b), .atn(atn_b),
                       .n1(n1), .z1(z1), .z2(z2), .o1(le1[0]), .o2(le2[0]), .oh(leh[0]), .mk_in(mk_a), .hmk_in(fire_a),
                       .st_in(st_a), .st_out(st_b), .edge_o(edge_b), .idle_o(idle_b), .mk(mk_b),
                       .fire(fire_b_w), .lev(lev_b));
@@ -196,20 +261,22 @@ module trigger (
             default: at <= 8'sd0;
         endcase
         frac <= (fire_a ? lev_a : lev_b) != 2'd3;
-        if (clear) begin
-            st  <= 5'd0;
-            c   <= 16'd0;
+        if (clear) begin            // as if a crossing had just been seen: the Nth edge's T1 counts from the start
+            st  <= 5'd1;
+            c   <= z1 ? cn : 16'hFFFF;
             elr  <= FAR;
             elhr <= FAR;
-            {ma_r, mb_r, fa_r, fb_r} <= 4'd0;
-            ga  <= 3'h7;
-            gb  <= 3'h7;
+            {ma_r, mb_r, fa_r, fb_r} <= 4'b0100;
+            {ga[2], gb[2]} <= at_one_1;
+            {ga[1], gb[1]} <= at_one_2;
+            {ga[0], gb[0]} <= 2'b11;
         end
     end
 
     // back = 256 x (cur - at) / (cur - prev), by long division; the first is always the smaller
     reg  [3:0] bits;
     reg  [7:0] num;
+    initial {back, bits} = 12'd0;              // FRAC reads 0 before the first start
     reg  [8:0] den;
     wire       down = cur < prev;
     wire [8:0] over = down ? {at[7], at} - {cur[7], cur} : {cur[7], cur} - {at[7], at};
@@ -219,6 +286,20 @@ module trigger (
     reg  [7:0] over1;
     reg  [8:0] step1;
     reg        begins, real1;
+    initial begin
+        fire = 0;
+        fire_b = 0;
+        prev = 0;
+        cur = 0;
+        at = 0;
+        frac = 0;
+        num = 0;
+        den = 0;
+        over1 = 0;
+        step1 = 0;
+        begins = 0;
+        real1 = 0;
+    end
     assign busy = begins || bits != 4'd0;
     always @(posedge clk) begin
         over1  <= over[7:0];

@@ -1,5 +1,5 @@
 // The ADC's clocks, off until the MCU turns them on, and its two data bytes, each taken on our rising or falling edge.
-// Interleaved, half B's clock runs half a period late, so b is 4 ns after a. Which edge and phase are clear is per unit.
+// Interleaved, half B's clock runs half a period late: b is 4 ns after a. Which edge and phase are clear is per unit.
 `include "fh_regs.vh"
 module adc_port (
     input             clk,
@@ -38,7 +38,8 @@ module adc_port (
         if (wr && wa == `R_ADC_DATA) {test, binary} <= wd[1:0];
         rd <= ra == `R_ADC_CLOCK ? {12'd0, fall, clk_late, clk_on} : ra == `R_ADC_DATA ? {14'd0, test, binary} :
               ra == `R_ADC_LIVE ? {s_b, s_a} : 16'd0;
-        if (rst || !open) {fall, clk_late, clk_on} <= 4'b0000;
+        if (!open) {fall, clk_on} <= 3'b000;        // late only with the clocks off: kept until the next reset
+        if (rst) clk_late <= 1'b0;
         if (rst) begin
             {test, binary} <= 2'b00;
             count <= 16'd0;

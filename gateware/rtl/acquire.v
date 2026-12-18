@@ -114,6 +114,11 @@ module acquire #(parameter AW = 15) (
     wire signed [8:0]  inc_a = ilv ? lo + hi : $signed({a[7], a});
     wire signed [32:0] sum_a = (open ? 33'sd0 : sa) + {{24{inc_a[8]}}, inc_a};
     wire signed [32:0] sum_b = (open ? 33'sd0 : sb) + {{25{b[7]}}, b};
+    initial begin
+        {second, hw, hw1, hw2, hgo, hgo1, hgo2} = {16'd0, {(3 * AW){1'b0}}, 3'd0};
+        {sa, sb, ha, hb, ra_, rb_, qa, qb, rnd} = {66'd0, 238'd0};
+        {we, waddr, wdata} = {1'b0, {AW{1'b0}}, 16'd0};
+    end
     function [15:0] clip(input signed [33:0] v);
         clip = v > 34'sd32767 ? 16'h7FFF : v < -34'sd32768 ? 16'h8000 : v[15:0];
     endfunction
@@ -245,7 +250,7 @@ module acquire #(parameter AW = 15) (
         if (stop && state != DONE) state <= IDLE;
         if (start) begin
             state <= IDLE;
-            refused <= total > SIZE || post_w == 16'd0 || div_w == 24'd0 || mode_w[1:0] == 2'd3 ||
+            refused <= total > SIZE || post_w == 16'd0 || div_w == 24'd0 || mode_w[1:0] == 2'd3 || trg_w[6:4] == 3'd7 ||
                        (mode_w[2] && mode_w[5]) ||
                        ((mode_w[2] || mode_w[5]) && mode_w[1:0] == 2'd0 && (pre_w[0] || post_w[0]));
             {auto_on, src, peak} <= {mode_w[4], mode_w[3] && mode_w[0], mode_w[2]};

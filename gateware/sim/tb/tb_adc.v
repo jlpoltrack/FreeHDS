@@ -131,11 +131,17 @@ module tb_adc;
             $display("locked: %0d edges, phase %h", edges, v);
         end
         mcu.read(`R_ADC_CLOCK, v);
-        if (v !== 16'd0) errors = errors + 1;
+        if (v !== 16'd2) errors = errors + 1;     // on and the edges off; late stays, as the clocks are off
 
-        force clk10 = 1'b0;                       // the PLL's lock gone: the ADC's clocks low at once
+        mcu.write(`R_UNLOCK, 16'h5A01);           // running again, then the PLL's lock gone: the clocks low at once
+        mcu.write(`R_OPEN, 16'h0002);
+        mcu.write(`R_ADC_CLOCK, 16'd3);
+        #500 if (edges == 0) errors = errors + 1;
+        force clk10 = 1'b0;
         wait (dut.lock === 1'b0);
         #1 if (adc_clk_a !== 1'b0 || adc_clk_b !== 1'b0) errors = errors + 1;
+        edges = 0;
+        #2000 if (edges != 0 || adc_clk_a !== 1'b0 || adc_clk_b !== 1'b0) errors = errors + 1;
         if (errors == 0) $display("PASS adc");
         else $display("FAIL adc: %0d", errors);
         $finish;

@@ -7,7 +7,7 @@ module trig_step (
     input             r1, f1,       // crossings of level 1
     input             rH, fH, rL, fL,   // and of the upper and the lower level
     input             g1, g2, gh,   // from a mark (the hold's) before this clock, T1, T2, HOLD are reached
-    input             eq, n1,       // Nth edge: one more crossing reaches N; N is 1
+    input             eq, n1, atn,  // Nth edge: one more crossing reaches N; N is 1; the count is at N
     input             z1, z2, o1, o2, oh,   // T1 or T2 is 0; T1, T2, HOLD at most 1
     input             mk_in,        // a mark in this clock's earlier sample: 1 since then
     input             hmk_in,
@@ -23,8 +23,8 @@ module trig_step (
     reg        v, up, p, n, sn, cand;
     wire       rise_ok = sel != 2'd1, fall_ok = sel != 2'd0;
     wire       a1 = mk_in ? o1 : g1, a2 = mk_in ? o2 : g2;  // reached, from a mark before this sample
-    function width_ok(input t1_reached, input t2_reached);
-        case (cond)
+    function width_ok(input [1:0] how, input t1_reached, input t2_reached);
+        case (how)
             2'd0: width_ok = !t1_reached;
             2'd1: width_ok = t1_reached;
             2'd2: width_ok = t1_reached && !t2_reached;
@@ -40,7 +40,7 @@ module trig_step (
         case (kind)
             EDGE: cand = (rise_ok && r1) || (fall_ok && f1);
             PULSE: begin
-                cand = v && ((f1 && up && rise_ok) || (r1 && !up && fall_ok)) && width_ok(a1, a2);
+                cand = v && ((f1 && up && rise_ok) || (r1 && !up && fall_ok)) && width_ok(cond, a1, a2);
                 if (r1 || f1) {v, up, mk} = {1'b1, r1, 1'b1};
             end
             RUNT: begin
@@ -64,12 +64,12 @@ module trig_step (
             SLOPE: begin
                 if (rL) {v, up, mk} = 3'b111;
                 if (rH) begin
-                    if (v && up && rise_ok) {cand, lev} = {width_ok(mk ? z1 : a1, mk ? z2 : a2), 2'd1};
+                    if (v && up && rise_ok) {cand, lev} = {width_ok(cond, mk ? z1 : a1, mk ? z2 : a2), 2'd1};
                     v = 1'b0;
                 end
                 if (fH) {v, up, mk} = 3'b101;
                 if (fL) begin
-                    if (v && !up && fall_ok) {cand, lev} = {width_ok(mk ? z1 : a1, mk ? z2 : a2), 2'd2};
+                    if (v && !up && fall_ok) {cand, lev} = {width_ok(cond, mk ? z1 : a1, mk ? z2 : a2), 2'd2};
                     v = 1'b0;
                 end
             end
@@ -79,7 +79,7 @@ module trig_step (
                 if (v && (mk ? z1 : a1)) {cand, lev, v} = {1'b1, 2'd3, 1'b0};
             end
             NTH: if ((rise_ok && r1) || (fall_ok && f1)) begin
-                {edge_o, idle_o} = {1'b1, !sn || (!z1 && a1)};
+                {edge_o, idle_o} = {1'b1, !sn || (!z1 && a1) || (z1 && atn)};   // T1 0: every Nth crossing
                 {sn, mk} = 2'b11;
                 cand = idle_o ? n1 : eq;
             end
