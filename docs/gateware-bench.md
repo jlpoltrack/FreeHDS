@@ -373,7 +373,9 @@ at the stage named. "Scope" is the bench scope with 10:1 probes and short ground
 - Instrument: meter, DC volts, a reading a second.
 - Expected: stock gives about +3.5 V until the firmware's first `56` (`src/gen.c`), then 0 V, also in the loader. Ours
   gives +3.5 V whenever the generator's group is shut: from configuration, and at every hand-over and fault.
-- Reading: the levels and how long each lasts go to the owner, who settles the question before stage 3 goes on.
+- Reading: the levels and how long each lasts are recorded. Settled (owner, 2026-12-18): +3.5 V is accepted at the
+  bench with nothing connected to Gen Out until stage 7, which finds `56`'s code for 0 V; the gateware then holds it
+  while the group is shut, before any release runs ours.
 
 ### The DAC when the clock is lost (stage 7)
 
