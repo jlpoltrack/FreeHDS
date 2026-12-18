@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Host check of scope_init(): builds src/scope.c against stub headers, runs it with this unit's calibration
-record, and compares its FPGA writes with stock's boot logged over SWD (out/firmware, git-ignored).
+"""Host check of scope_init(): builds src/scope.c and its stock backend (scope_hw_stock.c) against stub headers, runs
+it with this unit's calibration record, and compares its FPGA writes with stock's boot logged over SWD (out/firmware,
+git-ignored).
 
     tools/scope_boot_check.py [--dumps out/firmware]
 
@@ -78,13 +79,15 @@ def main() -> int:
         t = pathlib.Path(tmp)
         for name, text in STUBS.items():
             (t / name).write_text(text)
-        for name in ("scope.c", "scope.h", "scope_priv.h", "cal.c", "cal.h", "timebase.c", "timebase.h", "screenfreq.c", "screenfreq.h", "ilv.c", "ilv.h", "ctrfilter.c", "ctrfilter.h", "hot.h"):
+        srcs = ("scope.c", "scope_hw.c", "scope_hw_stock.c", "cal.c", "timebase.c", "screenfreq.c", "ilv.c", "ctrfilter.c")
+        for name in srcs + ("scope.h", "scope_priv.h", "scope_hw.h", "deepread.h", "cal.h", "timebase.h", "screenfreq.h",
+                            "ilv.h", "ctrfilter.h", "hot.h"):
             (t / name).write_text((ROOT / "src" / name).read_text())
         (t / "rec.h").write_text("#include <stdint.h>\nextern uint8_t rec_image[];\n")
         exe = t / "host"
         subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffp-contract=off", "-include",
-                        str(t / "rec.h"), "-DREC_BASE=((uintptr_t)rec_image)", f"-I{t}", str(t / "scope.c"),
-                        str(t / "cal.c"), str(t / "timebase.c"), str(t / "screenfreq.c"), str(t / "ilv.c"), str(t / "ctrfilter.c"), str(t / "host.c"), "-o", str(exe)], check=True)
+                        str(t / "rec.h"), "-DREC_BASE=((uintptr_t)rec_image)", f"-I{t}",
+                        *(str(t / n) for n in srcs), str(t / "host.c"), "-o", str(exe)], check=True)
         run = subprocess.run([str(exe), str(args.dumps / "gd32f303-flash-a.bin")], capture_output=True,
                              text=True, check=True)
     ours, notes = [], []
