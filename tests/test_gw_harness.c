@@ -1,0 +1,145 @@
+// Our gateware's core in the Verilator harness (gateware/sim/host/gw_model.h), driven by the firmware's fpga_read and
+// fpga_write: ready after reset, IDs, version and build, scratch, the lock, display registers, the ADC's bytes, a
+// frame on the panel, and scope_hw.c's choice on what the model answers. Skipped without Verilator (gw_model.cmake).
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "gw_model.h"
+#include "scope_hw.h"
+
+static int failures, checks;
+
+#define CHECK(cond)                                                         \
+    do {                                                                    \
+        checks++;                                                           \
+        if (!(cond)) {                                                      \
+            failures++;                                                     \
+            printf("%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); \
+        }                                                                   \
+    } while (0)
+
+static bool logged_ours;
+
+uint16_t fpga_read(uint8_t index) { return gw_read(index); }
+void fpga_write(uint8_t index, uint16_t value) { gw_write(index, value); }
+uint32_t board_millis(void) { return (uint32_t)(gw_time_ns() / 1000000U); }
+void board_watchdog_feed(void) {}
+void log_printf(const char *fmt, ...) { logged_ours = logged_ours || strstr(fmt, "FreeHDS gateware") != NULL; }
+const struct scope_hw scope_hw_stock = {0};  // only its address: the choice gives it while ours has no backend (step 3)
+
+// fpga.c's fpga_wait_ready, which can't be built here (it sets up the EXMC too)
+static bool wait_ready(uint32_t timeout_ms) {
+    uint32_t start = board_millis();
+    while (fpga_read(FPGA_READY) != 1U) {
+        board_watchdog_feed();
+        if (board_millis() - start > timeout_ms) return false;
+    }
+    return true;
+}
+
+static void adc_bytes(void *user, uint64_t clock, struct gw_adc *s) {
+    (void)user;
+    (void)clock;
+    *s = (struct gw_adc){.a_rise = 0x12, .a_fall = 0x56, .b_rise = 0x34, .b_fall = 0x78};
+}
+
+static uint16_t pixel_value(uint16_t v, const uint16_t *pal) { return v == 1 ? 0xFFFF : v < 3 ? 0 : pal[v - 3]; }
+
+// A frame in stock's order (bits 7:4 the leftmost pixel, then 3:0, 15:12, 11:8) and what the panel must show
+static void frame_check(void) {
+    static const uint16_t pal[13] = {0x3A0C, 0x10A3, 0xFF20, 0x6E3E, 0x07E0, 0xCE9B, 0xF8E0,
+                                     0x4A69, 0x2187, 0x7431, 0xFBE4, 0x17DE, 0xB9F7};
+    for (unsigned i = 0; i < 13; i++) fpga_write((uint8_t)(0xC0 + i), pal[i]);
+    fpga_write(0x02, 1);  // LCD_WRITE: the gate open, from the first word
+    for (unsigned w = 0; w < 19200; w++) {
+        unsigned y = w / 80, x = w % 80 * 4;
+        uint16_t v[4];
+        for (unsigned k = 0; k < 4; k++) v[k] = (uint16_t)(1 + (x + k + y * 3) % 15);  // never 0: no hole
+        fpga_write(0x01, (uint16_t)(v[0] << 4 | v[1] | v[2] << 12 | v[3] << 8));
+    }
+    CHECK(fpga_read(0x02) == (0x8000 | 19200));  // the gate, and every word taken
+    fpga_write(0x02, 0);
+    uint32_t seen = gw_panel_frames();
+    while (gw_panel_frames() < seen + 2) gw_run_us(100);  // a whole frame after the last word
+    const uint16_t *px = gw_panel_frame();
+    unsigned wrong = 0;
+    for (unsigned y = 0; y < 240; y++)
+        for (unsigned x = 0; x < 320; x++)
+            wrong += px[y * 320 + x] != pixel_value((uint16_t)(1 + (x + y * 3) % 15), pal);
+    CHECK(wrong == 0);
+}
+
+int main(void) {
+    if (!gw_open(NULL)) return 1;
+    CHECK(fpga_read(FPGA_READY) == 0);  // fh_top's reset: 0.5 ms after the PLL locks
+    CHECK(wait_ready(10));
+    CHECK(gw_time_ns() >= 524000 && gw_time_ns() < 530000);
+
+    CHECK(fpga_read(0x00) == 0x4648);  // ID0 "FH"
+    CHECK(fpga_read(0x04) == 0x4453);  // ID1 "DS"
+    CHECK(fpga_read(0x05) == 0x0001);  // VERSION
+    CHECK(fpga_read(0x06) == (GW_BUILD_ID & 0xFFFF) && fpga_read(0x07) == GW_BUILD_ID >> 16);
+    CHECK(fpga_read(0x08) == 1);       // STATUS: the PLL locked, the lock closed
+    CHECK(fpga_read(0x0A) == 0x000D);  // REBOOT_ADDR: the golden image
+    CHECK(fpga_read(0xFF) == 0);       // an index of nobody's
+
+    CHECK(fpga_read(0x09) == 0);  // SCRATCH, reset to 0, holds what it is given
+    static const uint16_t scratch[] = {0xA55A, 0x5AA5, 0xFFFF, 0x0001, 0x8000, 0x1234};
+    for (unsigned i = 0; i < sizeof scratch / sizeof scratch[0]; i++) {
+        fpga_write(0x09, scratch[i]);
+        CHECK(fpga_read(0x09) == scratch[i]);
+    }
+
+    // The lock: OPEN refused while locked; the key of VERSION 1 opens; any other key closes all again
+    struct gw_pins pins;
+    fpga_write(0x0D, 0x001E);
+    CHECK(fpga_read(0x0C) == 0 && fpga_read(0x0D) == 0);
+    fpga_write(0x0C, 0x5A01);
+    CHECK(fpga_read(0x0C) == 1 && fpga_read(0x08) == 3);
+    fpga_write(0x0D, 0x0010);  // the generator's group
+    CHECK(fpga_read(0x0D) == 0x0010);
+    gw_get_pins(&pins);
+    CHECK(pins.gen_off && pins.dac == 0x2000);  // open, GEN_OFF's reset 1 reaches E6; the DAC at mid-scale
+    fpga_write(0x0C, 0x5A02);
+    CHECK(fpga_read(0x0C) == 0 && fpga_read(0x0D) == 0);
+    gw_get_pins(&pins);
+    CHECK(!pins.gen_off);
+
+    // Display registers, open without the key: palette, backlight, layers
+    fpga_write(0xC5, 0xF81F);
+    CHECK(fpga_read(0xC5) == 0xF81F);
+    fpga_write(0xAD, 500);
+    CHECK(fpga_read(0xAD) == 500);
+    CHECK(fpga_read(0x03) == 1);
+
+    // The ADC's bytes from the harness: ADC_LIVE is {B, A} as the rising edge took them; offset binary flips bit 7
+    gw_adc_source(adc_bytes, NULL);
+    gw_run_clocks(4);
+    CHECK(fpga_read(0x52) == 0x3412);
+    fpga_write(0x51, 1);
+    CHECK(fpga_read(0x52) == 0xB492);
+    fpga_write(0x51, 0);
+    gw_adc_source(NULL, NULL);
+
+    // The bus's cost in model time: fpga.c's 158.4 ns a read and 140.7 ns a write, at 8 ns a clock
+    uint64_t c0 = gw_clocks();
+    for (unsigned i = 0; i < 1000; i++) (void)fpga_read(0x00);
+    CHECK(gw_clocks() - c0 >= 19790 && gw_clocks() - c0 <= 19810);
+    c0 = gw_clocks();
+    for (unsigned i = 0; i < 1000; i++) fpga_write(0x09, (uint16_t)i);
+    CHECK(gw_clocks() - c0 >= 17580 && gw_clocks() - c0 <= 17600);
+
+    frame_check();
+
+    // scope_hw.c on what the model answers: ours told, stock's backend kept until step 3, and said so
+    CHECK(scope_hw_ours(fpga_read(SCOPE_HW_ID0), fpga_read(SCOPE_HW_ID1)));
+    scope_hw_choose();
+    CHECK(scope_hw == &scope_hw_stock && logged_ours);
+
+    CHECK(gw_bus_errors() == 0);
+    printf("%llu clocks (%.2f ms model time)\n", (unsigned long long)gw_clocks(), (double)gw_time_ns() / 1e6);
+    gw_close();
+    printf("%d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}

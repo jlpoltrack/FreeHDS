@@ -1,7 +1,7 @@
 # Firmware for FreeHDS's gateware (package F)
 
 How the main image drives our gateware ([gateware-plan.md](gateware-plan.md) row F) while it keeps driving stock's
-exactly as today. Written 2026-12-18; step 1 (the cut) is built, the rest not yet.
+exactly as today. Written 2026-12-18; steps 1 (the cut) and 2 (the host harness) are built, the rest not yet.
 
 ## One image, chosen at boot
 
@@ -84,11 +84,49 @@ past `0x08040000` in regtrace's `ui` scenario ([internals.md](internals.md)), no
   `scope.h` with a known ADC stream: boot, every range, captures and triggers, the trace view, 600 points,
   measurements and counters, the generator; the results are checked against the gateware's own Python models.
 
+## The host harness (step 2)
+
+`gateware/sim/host/`: `fh_host.v` is `fh_core` with the panel's timing (`panel.v`) and a stand-in for the PLL's phase
+step, in one 125 MHz clock, without pads, PLL or vendor cells; `tests/gw_model.cmake` has Verilator make it the C++
+library `gw_model`, and `gw_model.h` is its C face (building and the skip: [development.md](development.md#tests)).
+One model a process:
+
+| Call | What it does |
+|---|---|
+| `gw_open(cfg)`, `gw_close()` | start (reset held fh_top's 65,538 clocks, registers random from a seed) and end |
+| `gw_write(i, v)`, `gw_read(i)` | one bus access, pin by pin; a test's `fpga_write` and `fpga_read` call them |
+| `gw_run_clocks(n)`, `gw_run_us(us)` | time passes; `gw_clocks()`, `gw_time_ns()` since the start, for `board_millis` |
+| `gw_adc_source(fn, user)` | `fn` gives each clock's four ADC bytes, as the pads' DDR registers take them (else 0) |
+| `gw_get_pins(&p)` | the pins: ADC clock and phase steps, front end, DAC, generator, backlight, buzzer, reloads asked |
+| `gw_panel_frames()`, `gw_panel_frame()` | complete frames, and the last (320 x 240 RGB565) from the panel's pins |
+| `gw_bus_errors()` | reads whose answer moved after the moment the MCU may take it |
+
+**Timing:** each access is `sim/tb/mcu_bus.v`'s, from `fpga.c`'s registers at 120 MHz with the datasheet's worst hold
+and data setup: a write 41.7 ns address to NWE, 75 ns NWE low, 7.3 ns hold, 16.7 ns NE high (140.7 ns, 17.6 clocks);
+a read NE and NOE low 141.7 ns, then 16.7 ns (158.4 ns, 19.8 clocks). The MCU's clock is not the FPGA's, so every
+phase between the two comes round. A read returns the core's pad register 47.2 ns before NOE rises (the MCU's 32.2 ns
+setup and the 15 ns to the pads) and counts a bus error if it moves after that. Time passes only with accesses and
+`gw_run_*`: the CPU's own time between accesses is not counted, so the model's time is a lower bound and a loop
+waiting on `board_millis` moves on by its own polling reads. A read cut to 80 ns fails `test_gw_harness` with stale
+answers and bus errors.
+
+**Not modelled:** the PLL and its lock (always locked), a reload (`REBOOT_KEY` counted in the pins, not done), the ADC
+itself (its clock, phase and lanes: the test gives the bytes the pads would take), and `gen.c`'s table port, which
+writes through the pointer `fpga_reg` and needs a mapping of its own in step 3. About 2.5 million clocks a second on
+the 8-core build machine, 50 times slower than the FPGA: a panel frame (12.5 ms) takes 0.6 s.
+
+`tests/test_gw_harness.c`: ready 0.52 ms after the start through `fpga_wait_ready`'s loop, IDs `4648` `4453`, VERSION,
+BUILD, STATUS, scratch, the lock (OPEN refused while locked, the key, the generator's group on E6, a wrong key
+closing all), palette, backlight and layers, ADC_LIVE from the harness's bytes, a frame written through `01` seen on
+the panel pixel by pixel, the clocks per access, and `scope_hw_ours` true and `scope_hw_choose` keeping stock's
+backend on what the model answers.
+
 ## Steps
 
 1. The cut: `scope_hw_stock.c` and the backend table, stock's behaviour bit for bit (regtrace identical). Done
    2026-12-18 (above).
-2. The Verilator host harness, with a first test that reads our ID registers through `fpga_read`.
+2. The Verilator host harness, with a first test that reads our ID registers through `fpga_read`. Done 2026-12-18
+   (above).
 3. `scope_hw_fh.c`: identification, unlock and open, front end and vertical scaling, acquisition and trigger, readout.
 4. The trace view and the display path: the FPGA draws the traces, so the MCU's frame carries only the UI.
 5. Measurements, counters, 600 points, then the features only ours has.

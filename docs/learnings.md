@@ -4,6 +4,13 @@ Lessons from building and testing the firmware, each with its scope and reason; 
 keep that file short. Read the entries whose scope covers the code you change; record new ones here and delete those whose
 reason no longer holds.
 
+- **A host test that links C++ needs the C compiler's own C++ compiler** (scope: `tests/gw_model.cmake`, any future C++
+  in `tests/`; 2026-12-18): the link runs through the C++ driver with `-fsanitize`, so a `gcc-16` test linked by
+  `g++` 15 would mix two sanitizer runtimes, and a C++ compiler that can't link fails `enable_language(CXX)` and with
+  it the whole configure. On the Linux build machine `clang++` finds no `libstdc++` (it picks GCC 16's install, which
+  has none) and there is no `g++-16`, so only `cc` (GCC 15) runs `gw_harness` there; clang and GCC-16 report it
+  Skipped. `gw_model.cmake` probes the pair in a throwaway project first.
+
 - **Under Verilator, `$urandom(seed)` returns the same number on every call** (scope: gateware benches, 2026-12-18):
   it reseeds without advancing `seed`, so tb_frame's ready never stalled and tb_vertical played one setting 56 times,
   and both passed. Draw with `$unsigned($random(seed))`, which advances under both simulators, and make a bench

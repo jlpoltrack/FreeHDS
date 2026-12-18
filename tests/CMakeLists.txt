@@ -98,6 +98,24 @@ foreach(t deepread scope_hw)
   add_test(NAME ${t} COMMAND test_${t})
 endforeach()
 
+# Our gateware's core under the firmware's fpga_read and fpga_write: the Verilator model of gw_model.cmake, which says
+# why it can't be built (no Verilator 5, no matching C++ compiler); the test is then reported Skipped
+include(${CMAKE_CURRENT_SOURCE_DIR}/gw_model.cmake)
+if(TARGET gw_model)
+  add_executable(test_gw_harness test_gw_harness.c ../src/scope_hw.c)
+  target_include_directories(test_gw_harness PRIVATE ../src)
+  target_compile_options(test_gw_harness PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+    "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+  target_compile_definitions(test_gw_harness PRIVATE GW_BUILD_ID=${GW_BUILD_ID}U)
+  target_link_libraries(test_gw_harness PRIVATE gw_model)
+  target_link_options(test_gw_harness PRIVATE -fsanitize=address,undefined)
+  set_target_properties(test_gw_harness PROPERTIES C_STANDARD 11)
+  add_test(NAME gw_harness COMMAND test_gw_harness)
+else()
+  add_test(NAME gw_harness COMMAND ${CMAKE_COMMAND} -E echo "gw_harness skipped: ${GW_MODEL_SKIP}")
+  set_tests_properties(gw_harness PROPERTIES SKIP_REGULAR_EXPRESSION "skipped")
+endif()
+
 # scope.c's trigger coupling on a fake FPGA, board and log (zeroed record: its fallbacks)
 add_executable(test_scope_trig test_scope_trig.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_scope_trig PRIVATE ../src)

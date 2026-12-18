@@ -222,8 +222,9 @@ quarter-wave sine plus a smaller arbitrary table (the plan's budget).
 - Models: the MCU bus (register writes and reads with EXMC timing), the ADC (sine, square, noise, an interleave
   mismatch), the DAC (captures codes), the LCD (turns scan-out into PNG files).
 - Each block gets a testbench with a reference model; a top-level test replays a firmware register sequence.
-- Later: a Verilator model of the whole design behind FreeHDS's host tests, as `tools/re/fpgaemu.py` stands in for
-  stock's, so the firmware's new driver is tested before any hardware.
+- A Verilator model of the core behind FreeHDS's host tests, as `tools/re/fpgaemu.py` stands in for stock's, so the
+  firmware's new driver is tested before any hardware: built 2026-12-18 (`gateware/sim/host/`,
+  [gateware-firmware.md](gateware-firmware.md#the-host-harness-step-2)).
 
 ## Open questions
 
