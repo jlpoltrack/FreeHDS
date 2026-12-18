@@ -28,6 +28,22 @@ class Pins(unittest.TestCase):
         self.bad(self.good + "set_pin_assignment { more } { LOCATION = J4; }\n", "more: no such port")
         self.bad(self.good + "set_pin_assignment broken\n", "isn't understood")
 
+    def test_bus_top(self):
+        """Stage 2's top takes its own ports' lines of the full file, and drives only the bus's data."""
+        full = self.good
+        gw_build.TOP = "fh_bus_top"
+        try:
+            own = gw_build.own_lines(full)
+            self.assertEqual(gw_build.check_pins(own), [])
+            self.assertEqual(own.count("set_pin_assignment"), len(gw_build.ports()))
+            self.assertEqual({w for p, w in gw_build.ports().items() if not p.startswith("bus_d")}, {"in"})
+            self.bad(full, "fe_att[0]: no such port")
+            gw_build.TOPS["fh_bus_top"]["drive"] = ()
+            self.bad(own, "bus_d[0]: fh_bus_top drives only")
+        finally:
+            gw_build.TOPS["fh_bus_top"]["drive"] = ("bus_d",)
+            gw_build.TOP = "fh_top"
+
 
 if __name__ == "__main__":
     unittest.main()

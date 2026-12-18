@@ -1,6 +1,7 @@
 # Constraints
 
-- `timing.sdc`: clocks and the bus's pad delays. Real.
+- `timing.sdc`: clocks and the bus's pad delays. Real. `timing_bus.sdc` the same for stage 2's `fh_bus_top`, whose
+  pin file `gw_build.py --top fh_bus_top` takes from `pins.adc`'s lines for its own ports.
 - `balls.csv`: what stock's gateware does with each ball ([docs/gateware-tracing.md](../../docs/gateware-tracing.md)): traced, not
   confirmed on the board. Its signal names are `fh_top.v`'s port names.
 - **There is no pin file, on purpose.** `tools/gw_build.py` makes one from `balls.csv` for placement and timing only, and

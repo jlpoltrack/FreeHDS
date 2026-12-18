@@ -78,4 +78,12 @@ uint16_t scope_fe_gain(bool with_ch2);  // gain codes, CH2's in bits 5:3 (58)
 uint16_t scope_fe_att(void);            // attenuators: bit 0 CH1, bit 1 CH2 (2A)
 void scope_fe_interleave(int32_t *off, int32_t *clip);  // half B's offset and the clip limit (B3, B4-B7)
 
+// A bench hold on the front end's registers (fpga_bench.c, our gateware only): told before the backend writes a
+// channel's position, after a full setup (which may rewrite the ADC clock) and every poll. NULL while nothing is held.
+#define SCOPE_FE_POS1 1U
+#define SCOPE_FE_POS2 2U
+#define SCOPE_FE_SETUP 4U
+#define SCOPE_FE_POLL 8U
+extern void (*scope_fe_bench)(unsigned what);
+
 #endif

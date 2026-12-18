@@ -38,7 +38,7 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 11200 (57.1 %) | 10053 (51.3 %) | 59 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 130.6 MHz; 0.35 ns to spare at 125 MHz after 0.3 ns for jitter |
+| TD 2026.2 SP1, routed | 11200 (57.1 %) | 10065 (51.4 %) | 59 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 127.7 MHz; 0.17 ns to spare at 125 MHz after 0.3 ns for jitter |
 | Yosys | 28913 (147.5 %) | 11267 (57.5 %) | 16 ERAM32K, 60 ERAM9K | no timing |
 
 The trigger delay, the finer trace step and the counters' own levels (2026-12-18) added 238 LUTs and 252 registers in
@@ -91,9 +91,10 @@ gateware/
   rtl/            our Verilog, one module per file
   rtl/vendor/     thin wrappers for Anlogic primitives (PLL, I/O delay, DDR), each with a simulation model
   sim/            run.py (lint and every testbench), tb/ (testbenches, the MCU bus), models/ (the vendor cells)
-  constraints/    timing.sdc; pins.adc comes with the pin map
+  constraints/    timing.sdc (timing_bus.sdc: fh_bus_top); pins.adc comes with the pin map
   build.tcl       TD batch flow (as in gateware.md)
-tools/gw_build.py runs Yosys, and TD here or on a build host; reports to build/gateware/
+tools/gw_build.py runs Yosys, and TD here or on a build host; reports to build/gateware/ (--top fh_bus_top: stage 2's
+  bus-and-clock image, rtl/fh_bus_top.v and fh_bus_core.v, to build/gateware/fh_bus_top/)
 ```
 
 - The build host and TD path come from the environment (`FREEHDS_TD_HOST`, `FREEHDS_TD_DIR`), never from the repo.

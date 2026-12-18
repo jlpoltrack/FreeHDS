@@ -95,19 +95,25 @@ def vl_build(name, jobs):
 
 # seconds alone, 2026-12-17: the longest start first
 SLOW = {"panel": 250, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "trace": 150,
-        "front": 28, "gen": 90, "freq": 45}
+        "front": 28, "gen": 90, "freq": 45, "bustop": 20}
+
+
+TOPS = ("fh_top", "fh_bus_top")              # the full image and stage 2's (tools/gw_build.py --top)
 
 
 def lint():
-    """Verilator on the design with the primitives' models; every warning is an error."""
+    """Verilator on the design with the primitives' models, each top; every warning is an error."""
     rtl, vendor = sources()
     models = sorted(str(p) for p in (GW / "sim/models").glob("*.v"))
     waiver = OUT / "models.vlt"                 # the models are simulation code, not design: only they are waived
     waiver.write_text("`verilator_config\n" + "".join(f'lint_off -file "{m}"\n' for m in models))
-    r = run([tool("verilator"), "--lint-only", "--timing", "--timescale", "1ns/1ps", "-Wall", "-I" + str(GW / "rtl"),
-             "-I" + str(OUT), "--top-module", "fh_top", str(waiver), *rtl, *vendor, *models])
-    ok = r.returncode == 0 and "%Warning" not in r.stdout
-    print("lint: clean" if ok else r.stdout + "lint: FAILED")
+    ok = True
+    for top in TOPS:
+        r = run([tool("verilator"), "--lint-only", "--timing", "--timescale", "1ns/1ps", "-Wall",
+                 "-I" + str(GW / "rtl"), "-I" + str(OUT), "--top-module", top, str(waiver), *rtl, *vendor, *models])
+        clean = r.returncode == 0 and "%Warning" not in r.stdout
+        ok = ok and clean
+        print(f"lint {top}: clean" if clean else r.stdout + f"lint {top}: FAILED")
     return ok
 
 

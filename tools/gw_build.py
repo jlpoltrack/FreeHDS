@@ -4,13 +4,15 @@
     python3 tools/gw_build.py            # Yosys, then TD if it is configured
     python3 tools/gw_build.py --no-td    # Yosys only
     python3 tools/gw_build.py --commit HASH   # in a git archive copy: the commit it was made from
+    python3 tools/gw_build.py --top fh_bus_top   # stage 2's image: bus, clock and the ADC's balls, all but D inputs
 
 TD runs where the environment says, and nowhere else:
     FREEHDS_TD_DIR    TD's folder on the build host (the one holding bin/td.sh)
     FREEHDS_TD_HOST   ssh name of the build host; "localhost" for this machine
-Yosys comes from PATH, $OSS_CAD_SUITE/bin or SDKs/oss-cad-suite beside the Repos folder. Reports go to build/gateware/.
-No bitstream is written until gateware/constraints/pins.adc exists; until then the traced balls (constraints/balls.csv)
-serve placement and timing (gateware/constraints/README.md).
+Yosys comes from PATH, $OSS_CAD_SUITE/bin or SDKs/oss-cad-suite beside the Repos folder. Reports go to build/gateware/
+(another top's to build/gateware/<top>/). No bitstream is written until gateware/constraints/pins.adc exists; until
+then the traced balls (constraints/balls.csv) serve placement and timing (gateware/constraints/README.md). A smaller top
+takes its ports' lines of pins.adc, checked the same way.
 """
 import argparse
 import concurrent.futures
@@ -25,7 +27,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GW = ROOT / "gateware"
-OUT = ROOT / "build" / "gateware"
+BUILD = ROOT / "build" / "gateware"
+OUT = BUILD
 # EG4X20BG256 (DS303): what the figures are measured against
 LUTS, REGS, M9K, M32K = 19600, 19600, 64, 16
 FIT = 0.75          # stay below this share so place and route still meets 125 MHz (docs/gateware-capabilities.md)
@@ -43,6 +46,10 @@ PADS = {"bus_a": "IREG", "bus_ne": "IREG", "bus_noe": "IREG", "bus_nwe": "IREG",
         "lcd_rgb": "OREG", "lcd_reset": "OREG", "lcd_cs": "OREG", "lcd_scl": "OREG", "lcd_sda": "OREG"}
 PAD_COUNT = {"bus_a": 8, "bus_d": 16, "adc_a": 8, "adc_b": 8, "dac_d": 14, "lcd_rgb": 16}
 MUST_STAY = ("EG_PHY_PLL", "EG_LOGIC_MBOOT")
+# The tops: their timing constraints, and which ports may drive a ball (None: any that stock drives)
+TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None},
+        "fh_bus_top": {"sdc": "constraints/timing_bus.sdc", "drive": ("bus_d",)}}
+TOP = "fh_top"
 
 
 def build_id(commit):
@@ -68,19 +75,35 @@ def stage(ident):
     shutil.copy(GW / "build.tcl", work)
     real = work / "constraints/pins.adc"
     if not real.exists():
-        (work / "pins-traced.adc").write_text(pin_file())
-    bad = check_pins((real if real.exists() else work / "pins-traced.adc").read_text())
+        pins, text = "pins-traced.adc", pin_file()
+    elif TOP == "fh_top":
+        pins, text = "constraints/pins.adc", real.read_text()
+    else:
+        pins, text = f"pins-{TOP}.adc", own_lines(real.read_text())
+    bad = check_pins(text)
     if bad:
         sys.exit("pin file refused:\n  " + "\n  ".join(bad))
+    if pins != "constraints/pins.adc":
+        (work / pins).write_text(text)
     (work / "rtl/build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{ident:08X}\n")
     files = [p.relative_to(work).as_posix() for p in sorted(work.glob("rtl/**/*.v")) ]
-    (work / "sources.tcl").write_text("set sources {" + " ".join(files) + "}\n")
+    # build.tcl takes these; whether it writes a bitstream it decides itself, by pins.adc
+    (work / "sources.tcl").write_text(f"set top {TOP}\nset pin_file {pins}\nset sdc {TOPS[TOP]['sdc']}\n"
+                                      "set sources {" + " ".join(files) + "}\n")
     return work, files
 
 
+def own_lines(text):
+    """The lines of a pin file for this top's ports: the bus's image takes them from the full one."""
+    want = {p.split("[")[0] for p in ports()}
+    keep = [line for line in text.splitlines(True) if "set_pin_assignment" not in line or
+            (m := re.match(r"^\s*set_pin_assignment\s*\{\s*(\w+)", line)) and m[1] in want]
+    return "".join(keep)
+
+
 def ports():
-    """{port bit: direction} of fh_top."""
-    text = re.sub(r"//.*", "", (GW / "rtl/fh_top.v").read_text())
+    """{port bit: direction} of the top being built."""
+    text = re.sub(r"//.*", "", (GW / f"rtl/{TOP}.v").read_text())
     found = {}
     ports = text.split(");")[0]
     for way, width, name in re.findall(r"^\s*(input|output|inout)\s+(?:\[(\d+):0\]\s+)?(\w+)", ports, re.M):
@@ -121,6 +144,10 @@ def check_pins(text):
             bad.append(f"{port}: no such port")
         elif stock.get(ball) != (want[port], port):
             bad.append(f"{port} ({want[port]}) on {ball}, where stock has {' '.join(stock.get(ball, ('nothing',)))}")
+    drive = TOPS[TOP]["drive"]
+    if drive is not None:
+        bad += [f"{p}: {TOP} drives only {', '.join(drive)}" for p, way in want.items()
+                if way != "in" and p.split("[")[0] not in drive]
     if len(given) != text.count("set_pin_assignment"):
         bad.append("a line that isn't understood")
     return bad
@@ -136,8 +163,8 @@ def yosys(work, files):
     # Yosys's own black box of the PLL lacks load_reg, which TD's primitive has: use one with it
     (work / "pll_bb.v").write_text(pll_black_box())
     script = (f"read_verilog -lib +/anlogic/cells_sim.v +/anlogic/eagle_bb.v; read_verilog -lib -overwrite pll_bb.v; "
-              f"read_verilog -Irtl {' '.join(files)}; hierarchy -check -top fh_top; "
-              "synth_anlogic -top fh_top -run flatten:; check -assert; tee -o stat.txt stat")
+              f"read_verilog -Irtl {' '.join(files)}; hierarchy -check -top {TOP}; "
+              f"synth_anlogic -top {TOP} -run flatten:; check -assert; tee -o stat.txt stat")
     r = subprocess.run([exe, "-l", "yosys.log", "-p", script], cwd=work, capture_output=True, text=True, timeout=900)
     log = work / "yosys.log"
     if log.exists():
@@ -211,7 +238,7 @@ def td(work, host, folder):
     log = r.stdout + r.stderr
     (OUT / "td.log").write_text(log)
     for name in ("rtl.area", "gate.area", "route.area", "route.timing", "check.timing", "exception.timing",
-                 "fh_top.bit", "fh_top.bin"):
+                 f"{TOP}.bit", f"{TOP}.bin"):
         (OUT / name).unlink(missing_ok=True)
         if (work / name).exists():
             shutil.copy(work / name, OUT)
@@ -240,7 +267,7 @@ def td_report(log):
     warn += td_checks(log, used)
     for w in warn:
         print("  " + w[:200])
-    print("TD: bitstream " + (f"{OUT / 'fh_top.bin'}" if (OUT / "fh_top.bin").exists() else
+    print("TD: bitstream " + (f"{OUT / (TOP + '.bin')}" if (OUT / f"{TOP}.bin").exists() else
                               "not written: no pin map (gateware/constraints/README.md)"))
     return met and not warn
 
@@ -257,9 +284,16 @@ def td_checks(log, used):
     for what, n in re.findall(r"^4\. checking (invalid constraint)\((\d+)\)", (OUT / "check.timing").read_text(), re.M):
         if int(n):
             bad.append(f"{n} {what}s in timing.sdc")
-    rows = re.findall(r"^\s+([a-z_0-9]+)(\[\d+\])?\s+(?:INPUT|OUTPUT|INOUT)\s.*?\s(\S+)\s+\S+\s*$",
-                      (OUT / "route.area").read_text(), re.M)
+    area = (OUT / "route.area").read_text()
+    rows = re.findall(r"^\s+([a-z_0-9]+)(\[\d+\])?\s+(?:INPUT|OUTPUT|INOUT)\s.*?\s(\S+)\s+\S+\s*$", area, re.M)
+    mine = {p.split("[")[0] for p in ports()}
+    drive = TOPS[TOP]["drive"]
+    if drive is not None:   # what the pads really are after routing, not only what the top declares
+        bad += [f"{p}{i} is an {way} pad: {TOP} drives only {', '.join(drive)}" for p, i, way in
+                re.findall(r"^\s+([a-z_0-9]+)(\[\d+\])?\s+(OUTPUT|INOUT)\s", area, re.M) if p not in drive]
     for port, want in PADS.items():
+        if port not in mine:
+            continue
         got = [(f"{p}{i}", r) for p, i, r in rows if p == port]
         if len(got) != PAD_COUNT.get(port, 1):
             bad.append(f"{port}: {len(got)} pads in route.area, not {PAD_COUNT.get(port, 1)}")
@@ -285,7 +319,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--no-td", action="store_true", help="Yosys only")
     ap.add_argument("--commit", help="the commit of a copy without .git")
+    ap.add_argument("--top", choices=sorted(TOPS), default="fh_top",
+                    help="fh_bus_top: stage 2's image (docs/gateware-bench.md); reports in build/gateware/<top>/")
     a = ap.parse_args()
+    global TOP, OUT
+    TOP = a.top
+    OUT = BUILD if TOP == "fh_top" else BUILD / TOP
+    OUT.mkdir(parents=True, exist_ok=True)
     ident = build_id(a.commit)
     print(f"build {ident:08X}" + (" (uncommitted changes)" if ident & 1 else ""))
     work, files = stage(ident)

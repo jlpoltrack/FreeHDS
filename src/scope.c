@@ -155,12 +155,21 @@ void scope_fe_interleave(int32_t *off_out, int32_t *clip) {
 
 // ---- setups ----
 
+void (*scope_fe_bench)(unsigned what);
+
+static void bench(unsigned what) {
+    if (scope_fe_bench) scope_fe_bench(what);
+}
+
+static unsigned pos_bit(int ch) { return ch == 1 ? SCOPE_FE_POS1 : ch == 2 ? SCOPE_FE_POS2 : 0U; }
+
 // A full setup: the offset in 15/17 (and 24 at interpolated timebases); rolling, stock keeps the last ones
 // (here those of h = 0). It ends any stopped pan and capture.
 void scope_priv_setup(uint16_t lay) {
     sc.h_win = rolls(sc.tb) ? 0 : hoff;
     sc.layers = lay;
     scope_hw->capture();
+    bench(SCOPE_FE_SETUP);
     sc.tb_applied = sc.tb;
     sc.cap.valid = false;
     sc.pan.on = false;
@@ -290,6 +299,7 @@ void scope_poll(void) {
         if (roll_now()) setup_current();  // the old samples were taken at the old V/div
     }
     struct scope_hw_status st;
+    bench(SCOPE_FE_POLL);
     scope_hw->poll(&st);
     sc.info.r3e = st.r3e;
     sc.info.r3c = st.r3c;
@@ -351,6 +361,7 @@ void scope_run(bool run) {
 // Back from another screen: both front ends, the trigger and its levels as set, then the acquisition running
 // (stock's 0801050C(0) on :MODe OSC) or, stopped, the screen's window over the record kept
 void scope_resume(bool run) {
+    bench(SCOPE_FE_POS1 | SCOPE_FE_POS2);
     scope_hw->channel(1);
     scope_hw->channel(2);
     scope_hw->trigger();
@@ -375,6 +386,7 @@ bool scope_set_range_ch(int ch, int r) {
         return false;
     }
     c->range = (uint8_t)r;
+    bench(pos_bit(ch));
     scope_hw->channel(ch);
     if (!sc.running) {
         scope_deep_restore();  // the stored record redrawn at the new V/div (stock's 0804132C(1))
@@ -394,6 +406,7 @@ bool scope_set_display(int ch, bool on) {
     if (ch != 2) return on;  // CH1 stays on
     if (on == sc.ch2.on) return true;
     sc.ch2.on = on;
+    bench(SCOPE_FE_POS2);
     scope_hw->ch2(on);
     if (!on && sc.trig.source == 2) {
         sc.trig.source = 1;
@@ -524,6 +537,7 @@ bool scope_set_pos(int ch, int counts) {
     long vdiv = ranges[c->range].mv;
     int n = cal_trig_counts(c->trig_uv, vdiv), m = level_clamp(c->pos, n);
     if (m != n) c->trig_uv = counts_uv(m, vdiv);
+    bench(pos_bit(ch));
     scope_hw->position(ch);
     log_printf("CH%d position %d counts: 5%d=%04X", ch, counts, ch == 1 ? 0 : 1, pos_dac(ch, c));
     return true;
@@ -562,6 +576,7 @@ bool scope_set_ilv(const struct ilv_cal *c) {
     ilv = *c;
     memcpy(ilv.unit, unit_tag, sizeof ilv.unit);  // trims in use are this unit's; none set, no tag
     if (ilv_is_zero(&ilv)) memset(ilv.unit, 0, sizeof ilv.unit);
+    bench((zero_moved[0] ? SCOPE_FE_POS1 : 0U) | (zero_moved[1] ? SCOPE_FE_POS2 : 0U));
     scope_hw->trims(d0_moved, zero_moved[0], zero_moved[1]);
     log_printf("interleave trims: %s b3 %d 5a %d, d0 %d", ranges[sc.ch1.range].name, ilv_now()->db3, ilv_now()->d5a,
                ilv.d0);

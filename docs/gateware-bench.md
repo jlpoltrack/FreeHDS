@@ -2,7 +2,7 @@
 
 How to run stages 1 to 7 of [gateware-plan.md](gateware-plan.md#on-the-scope) on the unit, quickly and safely. Written
 2026-12-18; **nothing here has been run on a scope yet**. Stage 1 can be run as soon as the scope is on the bench.
-Stages 2 to 7 still wait for work listed under each one's "Needs first".
+Stages 2 to 7 still wait for work listed under each one's "Needs first" (all of them for `pins.adc`).
 
 **AGENTS.md wins** over this page wherever they differ, and so do the tools: when a tool refuses, stop and ask. Never
 change a tool to get past a refusal.
@@ -50,7 +50,8 @@ From AGENTS.md; each comes again where it applies.
    against the same under stock (stage 1.8). **Warmer than under stock: off at once**, then **STOP**.
 6. NEVER stock's factory commands (`:SECurity`, `SERial`, `DOWNload:TXT`, `Selfcorrec`, `AUTocalibration`,
    `:INTernal`, `PRACTISE:*`); never select a meter current path; `:DEBug:FPGA` writes only to registers a step
-   names (its guard knows only stock's map: see stage 2).
+   names (under our gateware it refuses the reload and lock `0B`-`0D`, `50`, `53`, the front end `60`-`63` and the
+   panel reset `F8`; the ADC's phase, edges and positions go through `:DEBug:ADC:*`, stage 4).
 7. **One session on the scope at a time** (`hds25s.py` holds a lock): close the OpenOSC Panel and other tools.
 8. **Stop at the first result that differs** from the step's "Expect". Don't retry a WRITE or improvise a recovery
    without the owner.
@@ -242,24 +243,33 @@ write to `FC` sends a word (our firmware writes `FC` alone) and the gap from J12
 
 ## Stage 2: bus and clock balls only (about 1 hour)
 
-**Needs first** (none of it exists on 2026-12-18): `pins.adc`; a build of a small top with only the bus and the clock
-(`gw_build.py` builds only `fh_top`); a firmware command that runs a million bus accesses on the MCU (over SCPI,
-`gw_bench.py bus` manages about a hundred write-and-read pairs a second) and one that reads the ADC port's test pattern
-through the record. (`:DEBug:FPGA` refuses our reload and lock `0B`-`0D`, `50`, `53`, the front end `60`-`63` and the
-panel reset `F8` since 2026-12-18.)
+The image is `fh_bus_top` (`gateware/rtl/fh_bus_top.v`): the MCU bus, the 10 MHz clock and its PLL, the ADC's 16 data
+balls as inputs, and only the system registers (`00`-`0D`, `49`) and the ADC port's `51`/`52`. Every other ball,
+the panel's included, is an input with its weak pull-up, so the screen stays dark or shows noise while it runs. The
+MXT2088 has no test pattern of its own (its notes in [vendor-docs.md](vendor-docs.md) name none), so `52` reads the
+balls as they are, or with `51` bit 1 the port's own count: the image runs no ADC clock, so raw values are whatever the
+ADC holds. Simulated by `gateware/sim/run.py bustop`.
 
-1. **Build host:** build it; `python3 tools/re/fpgaio.py <image> --csv` and `trace.py` on it: only the 16 data balls
-   drive (in/out), every other used ball is an input. Commit its SHA-256; scp the image.
+**Needs first:** `pins.adc` (the build takes this top's ports' lines from it and checks them the same way).
+
+1. **Build host:** `python3 tools/gw_build.py --top fh_bus_top`. Expect its pad check (only `bus_d` in/out in TD's
+   pad report) and timing met; the image in `build/gateware/fh_bus_top/`. `python3 tools/re/fpgaio.py <image> --csv`
+   and `trace.py` on it: only the 16 data balls drive (in/out), every other used ball is an input. Commit its SHA-256;
+   scp the image.
 2. **Bench, WRITE:** check the SHA-256, `.venv/bin/python tools/gateware.py write <image>` (its ball check passes for
    an image driving only the data balls). **OWNER:** off and on, the warm check (rule 5).
 3. `status`: `freehds`. `.venv/bin/python tools/host/oscm.py fpga 00`, `04`, `05`, `49`, `08`: `4648`, `4453`,
    `0001`, `1`, bit 0 set (PLL locked).
-4. `.venv/bin/python tools/gw_bench.py bus --count 20000`: refuses anything but our gateware; writes and reads SCRATCH
-   (`09`) only. Expect `SAME: SCRATCH held every value`. Then the firmware's million-access test and the test pattern.
+4. `.venv/bin/python tools/gw_bench.py bus`: refuses anything but our gateware. It runs the firmware's bus test,
+   `:DEBug:FPGA:BUS?` in pieces of a million (`--count`, default a million; each piece about 0.2 s): SCRATCH (`09`)
+   written with a pattern's complement then the pattern, an ID register and SCRATCH read back, walking ones and zeros
+   then pseudo-random patterns. Then the ADC port: `51` bit 1 on, `52` must move, off again, three raw reads shown.
+   Expect `SAME: no access in 1,000,000 failed` and `SAME: the ADC port's count moves`; a failure prints the first
+   access, register, expected and read value and the bits that differ. Run `--count 10000000` once.
 5. `.venv/bin/python tools/gateware.py reload golden`: stock again without the power key; `status`: `stock`.
 6. Back to stock for good: **WRITE** `restore`, then off and on.
 
-Goes on when the read-back equals the table and no access in a million fails.
+Goes on when the read-back equals the table and no access in ten million fails.
 
 ## Stage 3: the full image, only the panel open (1 to 2 hours)
 
@@ -278,19 +288,33 @@ Goes on when the read-back equals the table and no access in a million fails.
 
 ## Stage 4: the ADC (2 to 4 hours)
 
-**Needs first:** the firmware's ADC path for our gateware (`scope_hw_fh.c`, [gateware-firmware.md](gateware-firmware.md)
-step 3, done 2026-12-18); a host tool that steps the position (FE_POS, `62`/`63`) and ADC_PHASE (`53`) with the edges
-(`50` bits 2, 3), reads records, and counts codes and jumps. No external generator (owner, 2026-12-18), and ours stays
-shut: the sources are the scope's own position DAC and its probe compensation output.
+Runs on the full image (stage 3) with the firmware's ADC path for our gateware (`scope_hw_fh.c`,
+[gateware-firmware.md](gateware-firmware.md) step 3). No external generator (owner, 2026-12-18), and ours stays shut:
+the sources are the scope's own position DAC and its probe compensation output. The ADC's phase (`53`), its clock
+edges (`50` bits 2, 3) and the positions (`62`/`63`) are set only by `:DEBug:ADC:*` ([scpi.md](scpi.md#debug-commands)):
+each gives the scope's own value back at `:DEBug:ADC:END`, when the scope writes that register itself, or after 60 s
+without a bench command, and logs it. `gw_bench.py adc` sets the vertical scaling (`64`-`67`) to identity for the run so
+records hold the ADC's codes, keeps every setting it changes, and puts all back at the end, also after an error.
 
-- **Codes and bit order, inputs open:** FE_POS stepped across its range on CH1 and CH2, a record at each step. The
-  input's noise of a count or two fills the codes between steps: every code appears, the means rise in order, and no
-  code jumps by a power of two.
-- **Timing:** **OWNER:** a probe from the compensation output (1 kHz square) to CH1, then CH2. ADC_PHASE 0 to 63 with
-  each edge, a few records each, samples that leave the square's two levels and its edges counted as jumps: the window
-  where none appear; then 10 million samples at its middle and at both ends of the chosen window.
-- Goes on when the bit order is right and there's no jump in 10 million samples over a wide part of the sweep.
-- After stage 7: Gen Out looped to CH1 and CH2, a sine at the highest rate, the same counts; a cross-check, not a gate.
+1. **Codes and bit order, inputs open** (nothing connected):
+   `.venv/bin/python tools/gw_bench.py adc codes out/bench/adc-codes.json`. At 100 mV/div (`--vdiv`) it finds how far
+   a step of FE_POS moves the mean, then steps across the ADC's range so the mean moves about a count a step
+   (`--per-step`), one record a step (`--settle` s after each), CH1 then CH2 (`--ch`). The input's noise of a count or
+   two fills the codes between steps. Expect `SAME: CHn: codes, order and steps as they should be`: every code between
+   the lowest and highest mean seen, means in order, no jump over four steps' worth, no sample far from its record's
+   middle. A STOP names missing codes, means falling back or jumps (marked `near 2^n` when a bit is the likely cause).
+2. **Timing:** **OWNER:** the probe (1x) from the compensation output (1 kHz square) to CH1 and another (or the same,
+   moved) to CH2. `.venv/bin/python tools/gw_bench.py adc phase out/bench/adc-phase.json` (1 V/div, 500 us/div). It
+   steps ADC_PHASE 0 to 63 with both edges rising, then falling, a record a channel at each (`--records`), and counts
+   samples that are on neither of the square's levels and not on one of its edges (`--guard` samples either side): a
+   late or early bit. It prints a line of `.` (clean) and `x` a channel and edge, picks the edges and the widest clean
+   window common to the channels, then counts 10 million samples a channel (`--long`) at the window's middle and both
+   ends. Expect `SAME: no sample off the levels ...; window n of 64`; a window under 16 phases (`--min-window`) is an
+   ASK, a sample off the levels in the long count a STOP.
+3. `:DEBug:LOG?` shows each hold and its give-back (`bench: ... held`, `... given back (end)`).
+
+Goes on when the bit order is right and there's no jump in 10 million samples over a wide part of the sweep.
+After stage 7: Gen Out looped to CH1 and CH2, a sine at the highest rate, the same counts; a cross-check, not a gate.
 
 ## Stage 5: the front end, one line at a time (about 2 hours)
 
