@@ -14,7 +14,7 @@ core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one
 | `fh_top.v` | Pads, clock, reset (until 0.5 ms after the PLL locks) and the vendor wrappers around `fh_core.v` |
 | `bus_slave.v` | The MCU's asynchronous bus into the 125 MHz domain |
 | `sys_regs.v` | ID, version, build, status, scratch, the reload request, the hardware lock |
-| `frame_port.v`, `frame_store.v`, `palette.v` | The MCU's frame into 38 ERAM9K blocks and back out, and its colours |
+| `frame_port.v`, `frame_store.v`, `palette.v` | The MCU's frame into 38 ERAM9K blocks (one read port, the panel's first) and back out, and its colours |
 | `shot.v` | The screen read back as stock's screenshot (`A0`-`A5`), without a buffer: each pixel made on demand from the frame store's MCU port, the palette and the trace layer, traces and graticule included, the next one ahead |
 | `frame_reader.v` | The frame as a stream of RGB565 pixels with valid and ready: the interface a panel driver takes |
 | `panel.v` | The panel's timing with stock's counts ([gateware-tracing.md](gateware-tracing.md#stocks-numbers)), at 125 MHz / 19 |
@@ -33,8 +33,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 8126 (41.5 %) | 5868 (29.9 %) | 42 of 64 ERAM9K, 16 of 16 ERAM32K | 127 MHz; 0.10 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 17858 (91.1 %) | 6221 (31.7 %) | 36 ERAM32K, 4 ERAM9K | no timing |
+| TD 2026.2 SP1, routed | 8378 (42.7 %) | 5875 (30.0 %) | 42 of 64 ERAM9K, 16 of 16 ERAM32K | 126 MHz; 0.05 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 18930 (96.6 %) | 6891 (35.2 %) | 16 ERAM32K, 42 ERAM9K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
@@ -54,6 +54,9 @@ What differs from the first thoughts, and why:
 - **Settings the capture can't do are refused**, with a status bit, rather than giving a record that looks right.
 - **The sixteen memory blocks are written out one by one**, each with its own output register: left to TD as one memory, the
   choice among them sat in the read's own clock and missed 125 MHz by 0.8 ns.
+- **The frame is 38 memories of 512 words, each with one write and one read port**, shared by the panel (first) and the
+  MCU. Left to TD as one 19,200-word memory, with one or two read ports, it took the room of 22 more ERAM9K: beside the
+  record no 43rd would place (2026-12-18). Split, 58 of 64 placed in a test copy.
 - **The ADC's clocks** come from a PLL output of their own, moved in steps of 125 ps against ours (ADC_PHASE), and each half's
   data is taken on our rising or falling edge: stock steps its phase per unit too (`D0`). Which setting is clear of the data's
   change is for the board to show (stage 4).

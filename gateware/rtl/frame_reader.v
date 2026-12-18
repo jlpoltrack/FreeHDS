@@ -1,6 +1,6 @@
 // The frame as a stream of pixels, left to right from the top row: the interface every panel driver builds on.
 // start (one clock) begins a frame, also in the middle of one. A pixel moves when valid and ready are both high; up to
-// one a clock. The first is there 5 clocks after start.
+// one a clock. The first is there 6 clocks after start.
 module frame_reader #(parameter WORDS = 19200) (
     input             clk,
     input             rst,
@@ -20,10 +20,10 @@ module frame_reader #(parameter WORDS = 19200) (
     output reg        first,
     output reg        last
 );
-    // Two words are held: cur, whose pixels are going out, and rdata, the next. Taking one asks for another, which is
-    // back within the four pixels cur lasts, so the memory's enable needs no word from ready.
+    // Two words are held: cur, whose pixels are going out, and rdata, the next. Taking one asks for another, back in
+    // rdata 3 clocks on, within the four pixels cur lasts, so the memory's enable needs no word from ready.
     reg [15:0] cur;
-    reg [1:0]  fill;                // steps still to go before rdata holds the first word
+    reg [1:0]  fill;                // steps still to go before rdata holds the first word, asked for at 3
     reg        fetch;
     reg [1:0]  sub;                 // pixel within cur
     reg        run;                 // cur is valid
@@ -36,7 +36,7 @@ module frame_reader #(parameter WORDS = 19200) (
     end
     wire       move = !valid || ready;
     wire       next = load || (run && move && sub == 2'd3);
-    assign re = fetch || fill != 2'd0;
+    assign re = fetch || fill == 2'd3;
     // Stock's order: the low byte holds the left pair, the high nibble the left pixel
     assign value = sub == 2'd0 ? cur[7:4] : sub == 2'd1 ? cur[3:0] : sub == 2'd2 ? cur[15:12] : cur[11:8];
 
@@ -64,7 +64,7 @@ module frame_reader #(parameter WORDS = 19200) (
         end
         if (start || rst) begin
             raddr <= 15'd0;
-            fill  <= start ? 2'd2 : 2'd0;
+            fill  <= start ? 2'd3 : 2'd0;
             fetch <= 1'b0;
             load  <= 1'b0;
             run   <= 1'b0;

@@ -82,8 +82,8 @@ module fh_core #(
     wire [7:0]  s_y;
     wire [3:0]  s_val;
     wire [15:0] s_rgb, s_below;
-    frame_store store (.aclk(clk), .a_we(f_we && !s_on), .a_addr(s_on ? s_fa : f_wa), .a_wdata(f_wd),
-                       .a_rdata(f_back), .rclk(clk), .re(f_re), .raddr(f_ra), .rdata(f_rd));
+    frame_store store (.clk(clk), .a_we(f_we && !s_on), .a_addr(s_on ? s_fa : f_wa), .a_wdata(f_wd),
+                       .a_rdata(f_back), .re(f_re), .raddr(f_ra), .rdata(f_rd));
     wire [15:0] c_ch1, c_ch2, c_dot, c_edge;
     palette pal (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_pal), .value(p_val), .rgb(p_rgb),
                  .value2(s_val), .rgb2(s_rgb), .c_ch1(c_ch1), .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge));

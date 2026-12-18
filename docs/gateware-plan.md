@@ -47,11 +47,8 @@ Keysight does.
 | FIFOs | 0-2 |
 | **Sum** | **57-62** |
 
-Open (2026-12-18): in this design TD 2026.2 put no 43rd ERAM9K beside the 16 ERAM32K (a fifth to eighth 512 x 16
-memory went to LUTs, "for resource limit", or failed: "Eram resource is not enough ... dp mode"). Small designs show the
-frame store is what takes the rest: 16 ERAM32K plus 48 simple 512 x 16 memories placed (51 ERAM9K), but with a 19,200 x 16
-frame store beside them, as ours or with port A write-only, no more than 42 in all. So the screen read-back keeps no
-buffer. Find a frame store layout that leaves the rest free before E: the generator's table needs 14.
+Settled (2026-12-18): as one 19,200-word memory the frame store took the room of 22 more ERAM9K; split into 38 memories
+of 512 words with one read port, it leaves 22 free (58 of 64 placed in a test copy), so the table above holds.
 If it doesn't fit, the reference traces go first (the MCU can draw them), then the generator's table shrinks to a quarter sine
 plus 4K arbitrary points. The timing margin never gives.
 
