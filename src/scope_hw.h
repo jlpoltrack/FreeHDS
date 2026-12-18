@@ -45,13 +45,15 @@ struct scope_hw {
 };
 
 extern const struct scope_hw scope_hw_stock;  // scope_hw_stock.c: Owon's gateware
+extern const struct scope_hw scope_hw_fh;     // scope_hw_fh.c: FreeHDS's own (gateware/)
 extern const struct scope_hw *scope_hw;       // the one in use; stock's until scope_hw_choose
 
-// Our gateware answers FH DS at 00 and 04 (docs/gateware-registers.md); anything else is taken for stock's
+// Our gateware is up when ID0, ID1 and READY read 4648, 4453, 0001, in that order (docs/gateware-registers.md): a
+// floating bus that keeps its last value can't give three different ones. Anything else is taken for stock's.
 #define SCOPE_HW_ID0 0x00U
 #define SCOPE_HW_ID1 0x04U
-bool scope_hw_ours(uint16_t id0, uint16_t id1);
-const struct scope_hw *scope_hw_pick(uint16_t id0, uint16_t id1);  // stock's for anything this build can't drive
-void scope_hw_choose(void);  // reads the IDs once, at scope_init
+bool scope_hw_ours(uint16_t id0, uint16_t id1, uint16_t ready);
+bool scope_hw_read_ours(void);  // reads the three in that order; gateware.c's check too
+void scope_hw_choose(void);     // once, at scope_init
 
 #endif

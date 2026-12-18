@@ -35,10 +35,21 @@ and DACs (output stays off), and does not touch U15 or the meter pins.
 gateware shares: the settings and their limits, the run state, the horizontal position, trigger levels in microvolts,
 and the front end's values from the calibration record (`scope_fe_*` in `scope_priv.h`, in stock's register units, which
 our gateware takes as they are). Every FPGA access of the scope is a backend's: a `const struct scope_hw` of calls named
-by what changed (`scope_hw.h`), chosen once in `scope_init` by `scope_hw_choose` (`scope_hw.c`), which reads `00` and
-`04` first. Only Owon's gateware has a backend so far (`scope_hw_stock.c`: stock's writes, the measurements, the screen
-readout and the record read, as before); our IDs (`FH` `DS`) are logged and also get stock's, whose writes our gateware
-ignores while locked. The table costs one indirection a call: 488 B of fast flash, regtrace's FPGA traces unchanged.
+by what changed (`scope_hw.h`), chosen once in `scope_init` by `scope_hw_choose` (`scope_hw.c`), which reads `00`, `04`
+and `49` first, in that order (`gateware.c` asks the same function). Owon's gateware gets `scope_hw_stock.c` (stock's
+writes, the measurements, the screen readout and the record read, as before); ours (`FH`, `DS`, ready) gets
+`scope_hw_fh.c` (step 3, below), so stock's backend never runs on ours, whose capture, readout, trace and scaling
+registers take any write, locked or not. The table costs one indirection a call: 488 B of fast flash, regtrace's FPGA
+traces unchanged.
+
+**Our gateware's backend** (`scope_hw_fh.c`, [gateware-firmware.md](gateware-firmware.md) step 3; not yet run on a
+unit). It unlocks the map's version, opens the ADC, front-end and attenuator groups (the generator's bit as it found
+it), and writes the front end from the same `scope_fe_*` values. The record keeps stock's 8000 values a channel, so
+`scope.c`'s limits hold; the FPGA draws the traces from it at the measured trigger (`ACQ_SUB`, `ACQ_FRAC`) on x 160 - h,
+each record's pass drawn before the next capture starts. Peak detect from a divider of 2 up (at 1 every sample is
+kept), one value pair (max, min) a point. Only an attenuator line that changes is written, the capture stopping until
+it has moved and settled 100 ms; before a hand-over to the loader the lock is shut. Measurements and counters read 0
+until step 5.
 
 Calibration comes from the unit's own record in MCU flash (`0x0807D800`, read only): front-end trims, position DAC,
 interleave offset and clip limits, `0xD0`. The trigger-delay shift (`22`/`24`) uses the values stock wrote on this
@@ -408,7 +419,7 @@ Where double stays, and why (call sites after the conversion; "hot" = every fram
 | `cal.c` (51), `timebase.c` (44) | stock's calibration formulas, window start | setup, setting change | bit-exact with stock (`cal_cases.h`, `hpos_cases.h`) |
 | `autoset.c` (44) | ratios, settle times | cold, a few times a second while running | cheap; it is a cold file |
 | `meterfmt.c` (28) | counts times scale, digit formatting, session sum and average | hot: every U15 frame (30 a second) | a sum of thousands of readings and six digits need more than float |
-| `scope.c` (10), `scope_keys.c` (7), `decode_scpi.c`, `debug_scpi.c`, `settings.c`, `selfcal_hw.c`, `meter_scpi.c`, `gen_ui.c`, `genuser.c` | sample rate and frequency fields, trigger level in microvolts, the generator frequency and arbitrary sample rate | per measurement or key | the values come from, or feed, the double code above |
+| `scope_hw_stock.c` (17), `scope_hw_fh.c` (1), `scope_keys.c` (7), `decode_scpi.c`, `debug_scpi.c`, `settings.c`, `selfcal_hw.c`, `meter_scpi.c`, `gen_ui.c`, `genuser.c` | sample rate and frequency fields, trigger level in microvolts, the generator frequency and arbitrary sample rate | per measurement or key | the values come from, or feed, the double code above |
 
 Converted to float (the screens' arithmetic, 56 call sites, 344 B): `ui_fmt_si`/`ui_fmt_si_short` (four digits), the
 cursor strip, the generator screen's labels, `ui_meter_permille`, the per-column scales. Their results are checked by the

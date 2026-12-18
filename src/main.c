@@ -89,7 +89,7 @@ struct status {
     uint32_t scope_setting;   // +0x58: timebase index (0 5us ... 4 1ms, 5 10ms) | CH1 range << 8 | running << 16
     uint32_t scope_fallbacks;  // +0x5C: SCOPE_FB_* bits
     uint32_t frames;           // +0x60: LCD frames sent
-    uint32_t trace_addr;       // +0x64: scope.c's write trace, (reg << 16) | value per word
+    uint32_t trace_addr;       // +0x64: the scope backend's write trace, (reg << 16) | value per word
     uint32_t trace_count;      // +0x68: words in it
     uint32_t readouts;         // +0x6C: screen readouts (:DEBug:WAVe:SCReen<n>?) done
     uint32_t readout_timeouts;  // +0x70: of those requested, given up waiting for reg 0x3B

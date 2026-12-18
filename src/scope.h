@@ -142,7 +142,8 @@ const char *scope_vdiv_name(void);
 const char *scope_timebase_name(void);
 int scope_trigger_mv(void);  // at the probe tip, whole mV
 const char *scope_state_name(enum scope_state s);
-// The first 256 register writes scope.c made, (reg << 16) | value, in order, for reading over SWD
+// The first register writes of stock's backend (scope_hw_stock.c), (reg << 16) | value, in order, for reading over SWD
+// (one word on the scope, 256 on the host); ours keeps none
 const volatile uint32_t *scope_trace(uint32_t *count);
 
 // Interleave trims of the 250 MS/s mode (ilv.h, docs/internals.md "Interleave correction"): the unit's residuals

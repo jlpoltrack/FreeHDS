@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host check of scope_init(): builds src/scope.c and its stock backend (scope_hw_stock.c) against stub headers, runs
+"""Host check of scope_init(): builds src/scope.c and its backends (stock's chosen) against stub headers, runs
 it with this unit's calibration record, and compares its FPGA writes with stock's boot logged over SWD (out/firmware,
 git-ignored).
 
@@ -24,6 +24,7 @@ STUBS = {
 #include <stdio.h>
 static inline void fpga_write(uint8_t i, uint16_t v) { printf("W %02X %04X\\n", i, v); }
 static inline uint16_t fpga_read(uint8_t i) { (void)i; return 0; }
+enum { FPGA_READY = 0x49 };
 """,
     "board.h": """#include <stdint.h>
 static inline uint32_t board_millis(void) { static uint32_t t; return t++; }
@@ -79,7 +80,8 @@ def main() -> int:
         t = pathlib.Path(tmp)
         for name, text in STUBS.items():
             (t / name).write_text(text)
-        srcs = ("scope.c", "scope_hw.c", "scope_hw_stock.c", "cal.c", "timebase.c", "screenfreq.c", "ilv.c", "ctrfilter.c")
+        srcs = ("scope.c", "scope_hw.c", "scope_hw_fh.c", "scope_hw_stock.c", "cal.c", "timebase.c", "screenfreq.c",
+                "ilv.c", "ctrfilter.c")
         for name in srcs + ("scope.h", "scope_priv.h", "scope_hw.h", "deepread.h", "cal.h", "timebase.h", "screenfreq.h",
                             "ilv.h", "ctrfilter.h", "hot.h"):
             (t / name).write_text((ROOT / "src" / name).read_text())

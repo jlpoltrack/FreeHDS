@@ -6,17 +6,17 @@
 
 const struct scope_hw *scope_hw = &scope_hw_stock;
 
-bool scope_hw_ours(uint16_t id0, uint16_t id1) { return id0 == 0x4648U && id1 == 0x4453U; }
+bool scope_hw_ours(uint16_t id0, uint16_t id1, uint16_t ready) {
+    return id0 == 0x4648U && id1 == 0x4453U && ready == 1U;
+}
 
-// Ours has no backend yet (scope_hw_fh.c, step 3): stock's writes leave it alone, as it ignores them while locked
-const struct scope_hw *scope_hw_pick(uint16_t id0, uint16_t id1) {
-    (void)id0;
-    (void)id1;
-    return &scope_hw_stock;
+bool scope_hw_read_ours(void) {
+    uint16_t id0 = fpga_read(SCOPE_HW_ID0), id1 = fpga_read(SCOPE_HW_ID1);
+    return scope_hw_ours(id0, id1, fpga_read(FPGA_READY));
 }
 
 void scope_hw_choose(void) {
-    uint16_t id0 = fpga_read(SCOPE_HW_ID0), id1 = fpga_read(SCOPE_HW_ID1);
-    scope_hw = scope_hw_pick(id0, id1);
-    if (scope_hw_ours(id0, id1)) log_printf("FreeHDS gateware: no scope driver for it in this build, stock's used");
+    bool ours = scope_hw_read_ours();
+    scope_hw = ours ? &scope_hw_fh : &scope_hw_stock;
+    if (ours) log_printf("FreeHDS gateware: its own scope driver");
 }

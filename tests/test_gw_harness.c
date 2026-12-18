@@ -1,6 +1,7 @@
 // Our gateware's core in the Verilator harness (gateware/sim/host/gw_model.h), driven by the firmware's fpga_read and
 // fpga_write: ready after reset, IDs, version and build, scratch, the lock, display registers, the ADC's bytes, a
 // frame on the panel, and scope_hw.c's choice on what the model answers. Skipped without Verilator (gw_model.cmake).
+// The scope on it, through scope.h: test_gw_scope.c.
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -19,6 +20,7 @@ static int failures, checks;
         }                                                                   \
     } while (0)
 
+uint8_t rec_image[0x674];  // zeroed: scope.c's fallbacks (linked, not run here)
 static bool logged_ours;
 
 uint16_t fpga_read(uint8_t index) { return gw_read(index); }
@@ -26,7 +28,6 @@ void fpga_write(uint8_t index, uint16_t value) { gw_write(index, value); }
 uint32_t board_millis(void) { return (uint32_t)(gw_time_ns() / 1000000U); }
 void board_watchdog_feed(void) {}
 void log_printf(const char *fmt, ...) { logged_ours = logged_ours || strstr(fmt, "FreeHDS gateware") != NULL; }
-const struct scope_hw scope_hw_stock = {0};  // only its address: the choice gives it while ours has no backend (step 3)
 
 // fpga.c's fpga_wait_ready, which can't be built here (it sets up the EXMC too)
 static bool wait_ready(uint32_t timeout_ms) {
@@ -132,10 +133,10 @@ int main(void) {
 
     frame_check();
 
-    // scope_hw.c on what the model answers: ours told, stock's backend kept until step 3, and said so
-    CHECK(scope_hw_ours(fpga_read(SCOPE_HW_ID0), fpga_read(SCOPE_HW_ID1)));
+    // scope_hw.c on what the model answers: ours told by ID0, ID1 and READY, our backend chosen and said so
+    CHECK(scope_hw_read_ours());
     scope_hw_choose();
-    CHECK(scope_hw == &scope_hw_stock && logged_ours);
+    CHECK(scope_hw == &scope_hw_fh && logged_ours);
 
     CHECK(gw_bus_errors() == 0);
     printf("%llu clocks (%.2f ms model time)\n", (unsigned long long)gw_clocks(), (double)gw_time_ns() / 1e6);

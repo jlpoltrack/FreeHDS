@@ -1,5 +1,5 @@
 // scope.c's state and front-end values as the backends (scope_hw.h) read them: for scope.c and scope_hw_*.c only.
-// scope.c alone changes the state; a backend turns it into register writes.
+// scope.c alone changes the settings and run state; a backend turns them into register writes and counts in sc.info.
 #ifndef SCOPE_PRIV_H
 #define SCOPE_PRIV_H
 

@@ -1,0 +1,609 @@
+// The scope's backend for FreeHDS's own gateware (scope_hw.h; registers and record formats: docs/gateware-registers.md,
+// the design: docs/gateware-firmware.md). A record of stock's 8000 values a channel; the FPGA draws the traces from it.
+#include "scope_hw.h"
+
+#include "board.h"
+#include "cal.h"
+#include "fpga.h"
+#include "log.h"
+#include "scope_priv.h"
+#include "timebase.h"
+
+// Indexes (gateware/rtl/fh_regs.vh)
+#define R_LAYERS 0x03U
+#define R_VERSION 0x05U
+#define R_UNLOCK 0x0CU
+#define R_OPEN 0x0DU
+#define R_ACQ_CMD 0x10U
+#define R_ACQ_MODE 0x11U
+#define R_ACQ_DIV 0x12U
+#define R_ACQ_PRE 0x14U
+#define R_ACQ_POST 0x15U
+#define R_ACQ_WAIT 0x16U
+#define R_ACQ_STATUS 0x1AU
+#define R_ACQ_FRAC 0x1BU
+#define R_ACQ_SUB 0x1CU
+#define R_ACQ_COUNT 0x1EU
+#define R_TRG_MODE 0x30U
+#define R_TRG_LEVEL 0x31U
+#define R_TRG_HYST 0x32U
+#define R_ADC_CLOCK 0x50U
+#define R_ADC_DATA 0x51U
+#define R_FE_ATT 0x60U
+#define R_FE_LINES 0x61U
+#define R_FE_POS1 0x62U
+#define R_VRT_TRIM_A 0x64U
+#define R_VRT_TRIM_B 0x65U
+#define R_VRT_OFFSET 0x66U
+#define R_VRT_CLIP 0x67U
+#define R_VRT_POS 0x68U
+#define R_RD_POS 0x70U
+#define R_RD_DATA 0x71U
+#define R_TRACE_CTRL 0xD0U
+#define R_TRACE_START0 0xD1U
+#define R_TRACE_STEP 0xD2U
+#define R_TRACE_START1 0xD3U
+#define R_TRACE_GAIN_A 0xD4U
+#define R_TRACE_POS_A 0xD6U
+
+#define MAP_VERSION 1U                   // the map this file drives: UNLOCK's key carries it
+#define OPEN_OURS 0x0EU                  // the ADC, the front end's lines, the attenuators
+#define OPEN_GEN 0x10U                   // gen.c's group, left as it stands
+#define CMD_START 1U
+#define CMD_STOP 2U
+#define CMD_FORCE 4U
+#define ST_STATE 7U
+#define ST_ARMED 3U
+#define ST_READY 8U
+#define ST_REAL 0x10U
+#define ST_REFUSED 0x20U
+#define MODE_ONE 1U
+#define MODE_ILV 2U
+#define MODE_PEAK 4U
+#define MODE_AUTO 0x10U
+#define MODE_ROLL 0x40U
+#define CTRL_CH1 1U
+#define CTRL_CH2 2U
+#define CTRL_GRID 4U
+#define CTRL_HOLD 8U
+#define CTRL_DRAWN 0x40U
+#define ATT_BUSY 0x100U
+#define RING_WORDS 32768U
+
+#define DEPTH TIMEBASE_DEPTH  // values a channel, as stock's record: scope.c's horizontal limits hold unchanged
+#define HYST 12               // stock's (cal_trig)
+#define AC_SHIFT 20U          // AC trigger coupling: the mean over about 2^20 clocks (8 ms), our choice
+#define RELAY_SETTLE_MS 100U  // after the attenuator lines moved, before the next capture (stock's RELAY_SETTLE_MS)
+#define DRAW_WAIT_MS 50U      // a record's pass waited for at most this long before the next capture starts
+#define AUTO_MIN_MS 100U      // Auto triggers by itself after one screen's time, at least this
+#define CENTRE2 297           // the trigger at x 160 - h: column 148 - h, whose centre is 148.5 columns in
+
+// A capture's format: a unit is what is read together, a word or (peak, two channels) a min word and a max word
+struct layout {
+    uint32_t div, step256;  // clocks a sample; record values a screen column, 1/256
+    uint16_t mode;          // ACQ_MODE without the auto bit
+    uint8_t uv, uw;         // values and words in a unit
+    bool one, ilv, peak, roll;
+};
+
+static struct {
+    bool run;                 // the acquisition runs: captures follow one another (Single: one)
+    bool started, drawing;    // a capture is under way; its record waits for its trace pass
+    bool refused, peak;
+    bool att_wait, att_moved;  // an attenuator change: no capture until the lines moved and settled
+    bool armed_seen;
+    bool late;                // ADC_CLOCK bit 1 as written
+    uint16_t att;             // FE_ATT's lines as asked
+    uint16_t ctrl;            // TRACE_CTRL's channel and graticule bits
+    uint32_t draw_at, att_at, armed_at, wait_ms;
+    struct layout cap;        // of the capture set up
+    uint32_t pre;             // its ACQ_PRE
+    struct {                  // the record shown and read: the last complete one (roll: the ring as it fills)
+        bool ok, real;
+        struct layout l;
+        int64_t trig256;      // the trigger's value index, 1/256
+        uint32_t count;       // roll: words written, as last read
+    } rec;
+} fh;
+
+static uint32_t rd32(uint8_t reg) { return fpga_read(reg) | (uint32_t)fpga_read((uint8_t)(reg + 1)) << 16; }
+
+static void wr32(uint8_t reg, uint32_t v) {
+    fpga_write(reg, (uint16_t)v);
+    fpga_write((uint8_t)(reg + 1), (uint16_t)(v >> 16));
+}
+
+static int64_t floor_div(int64_t a, int64_t b) { return a / b - (a % b != 0 && (a < 0) != (b < 0)); }
+
+// ---- the capture's format ----
+
+// Peak only with a divider: at DIV 1 every sample is kept, and peak's pairs would only halve the resolution
+static void layout_of(unsigned t, struct layout *l) {
+    struct timebase_acq a;
+    l->one = !scope_two();
+    timebase_acq_roll(t, l->one, scope_priv_rolls(t), &a);
+    l->ilv = a.mul == 2;
+    l->div = a.div;
+    l->roll = a.roll;
+    l->peak = fh.peak && a.div >= 2;
+    l->uv = l->one || l->peak ? 2 : 1;
+    l->uw = l->peak && !l->one ? 2 : 1;
+    l->mode = (uint16_t)((l->ilv ? MODE_ILV : l->one ? MODE_ONE : 0U) | (l->peak ? MODE_PEAK : 0U) |
+                         (l->roll ? MODE_ROLL : 0U));
+    // values a column: 125 MHz x mul / div x (s/div / 25), times 256
+    l->step256 = (uint32_t)((32ULL * a.mul * timebase_ns(t) + 25ULL * a.div / 2U) / (25ULL * a.div));
+}
+
+static uint32_t words_of(const struct layout *l) { return DEPTH * l->uw / l->uv; }
+
+// The trigger's value: the screen's centre on the record's at h 0, as far as the record reaches (no delay past it)
+static uint32_t pre_of(const struct layout *l, int32_t h) {
+    int64_t t = DEPTH / 2 - floor_div((int64_t)h * l->step256, 256);
+    t = t < 0 ? 0 : t > DEPTH - 1 ? DEPTH - 1 : t;
+    uint32_t p = (uint32_t)t * l->uw / l->uv;
+    return l->uw == 2 ? p & ~1U : p;
+}
+
+// From the trigger word's start: SUB clocks, lane B's 4 ns, less FRAC of a trigger sample (8 ns, interleaved 4)
+static int64_t trig_of(const struct layout *l, uint32_t pre, uint32_t sub, uint16_t frac) {
+    int64_t base = (int64_t)pre * l->uv / l->uw * 256, f = frac & 0xFFU;
+    if (l->ilv) return base + (int64_t)sub * 512 + ((frac & 0x100U) ? 256 : 0) - f;  // two values a clock
+    return base + ((int64_t)sub * 256 - f) / l->div;
+}
+
+// ---- the front end: scope.c's values in stock's units, which ours takes as they are ----
+
+static void fe_lines(void) {
+    uint16_t bwl = (uint16_t)(sc.ch1.bwl | sc.ch2.bwl << 1);
+    fpga_write(R_FE_LINES, (uint16_t)(scope_fe_gain(true) | scope_fe_input() << 8 | bwl << 12));
+}
+
+// Half A is CH1; half B CH2, or CH1 again with one channel on (stock's B2-B7, 37/38 as one register each)
+static void fe_vertical(void) {
+    int32_t off, m;
+    scope_fe_interleave(&off, &m);
+    int16_t pos_b = scope_two() ? sc.ch2.pos : sc.ch1.pos;
+    fpga_write(R_VRT_TRIM_A, scope_fe_trim(sc.ch1.range));
+    fpga_write(R_VRT_TRIM_B, scope_fe_trim_b());
+    fpga_write(R_VRT_OFFSET, (uint16_t)((uint8_t)off << 8));
+    fpga_write(R_VRT_CLIP, (uint16_t)(m << 8 | m));
+    fpga_write(R_VRT_POS, (uint16_t)((uint8_t)pos_b << 8 | (uint8_t)sc.ch1.pos));
+}
+
+static void fe_pos(int ch) { fpga_write((uint8_t)(R_FE_POS1 + ch - 1), scope_fe_pos_dac(ch)); }
+
+static void start(void);
+
+// FE_ATT names only the channel whose line moves, and only when it moves; the gateware keeps 100 ms between changes.
+// A capture under way stops and the next waits for the switch to settle.
+static void fe_att(void) {
+    uint16_t want = scope_fe_att(), sel = (want ^ fh.att) & 3U;
+    if (!sel) return;
+    fpga_write(R_FE_ATT, (uint16_t)(sel << 8 | want));
+    fh.att = want;
+    fh.att_wait = true;
+    fh.att_moved = false;
+    if (fh.started) fpga_write(R_ACQ_CMD, CMD_STOP);
+    fh.started = false;
+}
+
+// ---- trigger ----
+
+static uint16_t ctrl_now(void) { return (uint16_t)(fh.ctrl | (fh.run && fh.started && !fh.cap.roll ? CTRL_HOLD : 0U)); }
+
+static void restart(void) {
+    if (!fh.started) return;
+    fpga_write(R_ACQ_CMD, CMD_START);
+    fh.armed_seen = false;
+}
+
+// Stock's level in counts (cal_trig, its 12-count hysteresis): the level the edge crosses
+static void write_level(void) {
+    struct chan *c = scope_chan(sc.trig.source);
+    int16_t up, lo;
+    cal_trig(*scope_level_of(c), scope_priv_range_mv(c->range), scope_level_pos(c), sc.trig.falling, &up, &lo);
+    fpga_write(R_TRG_LEVEL, (uint16_t)(sc.trig.falling ? lo : up));
+    fpga_write(R_TRG_HYST, HYST);
+}
+
+static void write_trigger(void) {
+    bool b = sc.trig.source == 2 && scope_two();
+    fpga_write(R_TRG_MODE, (uint16_t)((sc.trig.falling ? 1U : 0U) | (b ? 4U : 0U) | (sc.trig.ac ? AC_SHIFT << 8 : 0U)));
+    write_level();
+    fpga_write(R_ACQ_MODE, (uint16_t)(fh.cap.mode | (sc.trig.sweep == SCOPE_SWEEP_AUTO ? MODE_AUTO : 0U)));
+}
+
+static void fh_trigger(void) {
+    write_trigger();
+    restart();
+}
+
+static void fh_levels(int ch) {
+    if (ch != sc.trig.source) return;
+    write_level();
+    restart();
+}
+
+// ---- the trace view ----
+
+struct view {
+    struct layout l;
+    int64_t start256, trig256;  // record values at column 0's left edge, and the trigger's, 1/256
+};
+
+// The record shown: the trigger at x 160 - h; rolling, the newest value at the right edge (positions don't wrap at the
+// ring's end, so just after a wrap only the new part shows). No record yet: the capture's plan.
+static void view_of(struct view *v) {
+    v->l = fh.rec.ok ? fh.rec.l : fh.cap;
+    if (v->l.roll) {
+        uint32_t w = fh.rec.count % RING_WORDS;
+        if (v->l.uw == 2) w &= ~1U;
+        v->trig256 = (int64_t)w * v->l.uv / v->l.uw * 256;
+        v->start256 = v->trig256 - 300 * (int64_t)v->l.step256;
+        return;
+    }
+    v->trig256 = fh.rec.ok ? fh.rec.trig256 : (int64_t)fh.pre * fh.cap.uv / fh.cap.uw * 256;
+    v->start256 = v->trig256 - (CENTRE2 - 2 * (int64_t)sc.h_win) * v->l.step256 / 2;
+}
+
+// A stopped record drawn at the V/div now: (sample - pos) x gain + pos, as stock's 6C-71
+static void view_write(void) {
+    struct view v;
+    view_of(&v);
+    int vpp = v.l.peak ? 2 : 1;  // values a trace point: a peak point spans its max and min
+    int64_t s = floor_div(v.start256, vpp);
+    s = s > 0xFFFFFFF ? 0xFFFFFFF : s < -0x10000000 ? -0x10000000 : s;
+    uint32_t st = v.l.step256 / (uint32_t)vpp;
+    fpga_write(R_TRACE_START0, (uint16_t)s);
+    fpga_write(R_TRACE_START1, (uint16_t)((uint32_t)s >> 16));
+    fpga_write(R_TRACE_STEP, (uint16_t)(st < 1 ? 1 : st > 0xFFFF ? 0xFFFF : st));
+    for (int k = 0; k < 2; k++) {
+        const struct chan *c = k ? &sc.ch2 : &sc.ch1;
+        uint32_t mv = scope_priv_range_mv(c->range), was = scope_priv_range_mv(scope_priv_rec_range(c));
+        uint32_t g = (was << 8) / mv;
+        fpga_write((uint8_t)(R_TRACE_GAIN_A + k), (uint16_t)(g > 0xFFFF ? 0xFFFF : g));
+        fpga_write((uint8_t)(R_TRACE_POS_A + k), (uint16_t)(c->pos - (int32_t)(c->pos * (int32_t)was / (int32_t)mv)));
+    }
+    fh.ctrl = (uint16_t)(CTRL_CH1 | (sc.ch2.on ? CTRL_CH2 : 0U) | CTRL_GRID);
+    fpga_write(R_TRACE_CTRL, ctrl_now());
+}
+
+// ---- acquisition ----
+
+// The record's pass is drawn before the next capture: with the columns held meanwhile, every record shows with its
+// own trigger's view (a view applied late would draw it a sample off)
+static void start(void) {
+    if (!fh.run || fh.started || fh.drawing || fh.att_wait || fh.refused) return;
+    fh.started = true;
+    fh.armed_seen = false;
+    fpga_write(R_TRACE_CTRL, ctrl_now());
+    fpga_write(R_ACQ_CMD, CMD_START);
+}
+
+static void fh_capture(void) {
+    struct layout *l = &fh.cap;
+    layout_of(sc.tb, l);
+    if (l->ilv != fh.late) {  // half B's late clock is taken only while the clocks are off
+        fpga_write(R_ADC_CLOCK, 0);
+        fpga_write(R_ADC_CLOCK, (uint16_t)(1U | (l->ilv ? 2U : 0U)));
+        fh.late = l->ilv;
+    }
+    fpga_write(R_LAYERS, sc.layers);
+    fh.pre = l->roll ? 0 : pre_of(l, sc.h_win);
+    uint64_t ms = timebase_ns(sc.tb) * 12U / 1000000U;
+    fh.wait_ms = ms < AUTO_MIN_MS ? AUTO_MIN_MS : ms > 34000U ? 34000U : (uint32_t)ms;  // 32 bits of 8 ns: 34 s
+    wr32(R_ACQ_DIV, l->div);
+    fpga_write(R_ACQ_PRE, (uint16_t)fh.pre);
+    fpga_write(R_ACQ_POST, (uint16_t)(words_of(l) - fh.pre));
+    wr32(R_ACQ_WAIT, fh.wait_ms * 125000U);
+    write_trigger();
+    if (l->roll || fh.rec.l.roll) {  // roll writes over the shown record, and shows its ring at once
+        fh.rec.ok = l->roll;
+        fh.rec.l = *l;
+        fh.rec.count = 0;
+    }
+    fh.refused = false;
+    fh.started = fh.drawing = false;  // a new start below, also over one under way (the gateware restarts)
+    start();
+    view_write();
+}
+
+static void take_record(uint16_t s) {
+    uint32_t sub = rd32(R_ACQ_SUB);
+    uint16_t frac = fpga_read(R_ACQ_FRAC);
+    fh.rec.ok = true;
+    fh.rec.real = (s & ST_REAL) != 0;
+    fh.rec.l = fh.cap;
+    fh.rec.trig256 = trig_of(&fh.cap, fh.pre, sub, frac);
+    fh.started = false;
+    if (sc.trig.sweep == SCOPE_SWEEP_SINGLE) fh.run = false;  // one capture: scope_poll sees it stopped
+    fh.drawing = fh.run && (sc.layers & 2U);
+    fh.draw_at = board_millis();
+    view_write();
+}
+
+static uint32_t roll_count(void) {
+    uint32_t lo = fpga_read(R_ACQ_COUNT);  // 1E first: it passes its high half to 1F
+    return lo | (uint32_t)fpga_read(R_ACQ_COUNT + 1) << 16;
+}
+
+static void fh_poll(struct scope_hw_status *st) {
+    uint16_t s = fpga_read(R_ACQ_STATUS);
+    uint32_t now = board_millis();
+    if (fh.run && fh.cap.roll) {
+        uint32_t c = roll_count();
+        if (c != fh.rec.count) {
+            fh.rec.count = c;
+            view_write();
+        }
+    } else if (fh.started && (s & ST_REFUSED)) {
+        fh.started = false;
+        fh.refused = true;  // until the next setup: a refused one would only be refused again
+        log_printf("FreeHDS gateware: capture refused (mode %04X)", fpga_read(R_ACQ_MODE));
+    } else if (fh.started && (s & ST_READY)) {
+        take_record(s);
+    } else if (fh.started && (s & ST_STATE) == ST_ARMED && !fh.armed_seen) {
+        fh.armed_seen = true;
+        fh.armed_at = now;
+    }
+    if (fh.drawing && ((fpga_read(R_TRACE_CTRL) & CTRL_DRAWN) || now - fh.draw_at >= DRAW_WAIT_MS)) fh.drawing = false;
+    if (fh.att_wait) {
+        if (fpga_read(R_FE_ATT) & ATT_BUSY) {
+            fh.att_moved = false;
+        } else if (!fh.att_moved) {
+            fh.att_moved = true;
+            fh.att_at = now;
+        } else if (now - fh.att_at >= RELAY_SETTLE_MS) {
+            fh.att_wait = false;
+        }
+    }
+    start();
+    // Normal: no longer triggered once a capture waits armed longer than Auto would
+    bool waits = fh.started && fh.armed_seen && (s & ST_STATE) == ST_ARMED && now - fh.armed_at > fh.wait_ms;
+    *st = (struct scope_hw_status){.r3e = !fh.run, .r3c = s, .stopped = !fh.run, .triggered = fh.rec.real && !waits};
+}
+
+static void fh_run(bool run) {
+    if (run) {  // scope.c's full setup follows and starts it
+        fh.run = true;
+        return;
+    }
+    fpga_write(R_ACQ_CMD, CMD_STOP);  // the last complete record stays, shown and read
+    if (fh.run && fh.cap.roll) fh.rec.count = roll_count();
+    fh.run = false;
+    fh.started = false;
+    fh.drawing = false;
+    view_write();
+}
+
+static void fh_force(void) {
+    if (fh.started) fpga_write(R_ACQ_CMD, CMD_FORCE);
+}
+
+static void fh_peak(bool on) { fh.peak = on; }
+
+static void fh_layers(void) { fpga_write(R_LAYERS, sc.layers); }
+
+static void fh_view(void) {
+    fpga_write(R_LAYERS, sc.layers);
+    view_write();
+}
+
+// ---- the front end's calls ----
+
+static void fh_channel(int ch) {
+    fe_vertical();
+    fe_att();
+    fe_lines();
+    fe_pos(ch);
+    fh_levels(ch);
+}
+
+static void fh_position(int ch) {
+    fe_pos(ch);
+    fe_vertical();
+    fh_levels(ch);
+}
+
+static void fh_ch2(bool on) {
+    (void)on;
+    fe_vertical();
+    fe_lines();
+    fe_pos(2);
+    write_trigger();
+    view_write();  // CH2's trace shown or not
+}
+
+// The ADC clock's phase (stock's D0) waits for stage 4, which finds how ours maps to it
+static void fh_trims(bool d0, bool zero1, bool zero2) {
+    (void)d0;
+    fe_vertical();
+    if (zero1) fe_pos(1);
+    if (zero2) fe_pos(2);
+}
+
+// No relay pulse in ours. Before a hand-over the lock shuts every group, as docs/gateware-plan.md "Safety" asks.
+static void fh_relay_poll(void) {}
+static void fh_relay_release(void) { fpga_write(R_UNLOCK, 0); }
+
+// ---- readings ----
+
+struct reader {
+    struct layout l;
+    bool b, none;    // channel 2's byte; a channel the record doesn't hold (zeros)
+    int64_t unit;    // the unit held
+    int8_t v[2];
+};
+
+static void rd_begin(struct reader *r, const struct layout *l, int ch) {
+    r->l = *l;
+    r->b = ch == 2;
+    r->none = ch == 2 && l->one;
+    r->unit = -2;
+}
+
+// Value k of the record (rolling: of the ring, wrapping); 0 outside it. A unit after the last is read on, others seek.
+static int8_t rd_value(struct reader *r, int64_t k) {
+    const struct layout *l = &r->l;
+    if (r->none) return 0;
+    if (l->roll) {
+        int64_t n = (int64_t)RING_WORDS * l->uv / l->uw;
+        k = (k % n + n) % n;
+    } else if (k < 0 || k >= DEPTH) {
+        return 0;
+    }
+    int64_t u = k / l->uv;
+    if (u != r->unit) {
+        if (u != r->unit + 1) fpga_write(R_RD_POS, (uint16_t)((u * l->uw) & (RING_WORDS - 1)));
+        uint16_t w0 = fpga_read(R_RD_DATA), w1 = l->uw == 2 ? fpga_read(R_RD_DATA) : 0;
+        int8_t lo0 = (int8_t)(uint8_t)w0, hi0 = (int8_t)(uint8_t)(w0 >> 8);
+        if (l->uw == 2) {  // a min word, B over A, then the max word: max first
+            r->v[0] = r->b ? (int8_t)(uint8_t)(w1 >> 8) : (int8_t)(uint8_t)w1;
+            r->v[1] = r->b ? hi0 : lo0;
+        } else if (l->uv == 1) {  // two channels: B over A
+            r->v[0] = r->b ? hi0 : lo0;
+        } else {  // one channel: the earlier sample low; peak: max high, min low, max first
+            r->v[0] = l->peak ? hi0 : lo0;
+            r->v[1] = l->peak ? lo0 : hi0;
+        }
+        r->unit = u;
+    }
+    return r->v[k % l->uv];
+}
+
+// 300 columns of the view as (max, min); at a sample a column or less, the sample at its centre twice
+static int fh_screen(int ch, int8_t *dst, unsigned n) {
+    if (!fh.rec.ok) return -1;
+    struct view v;
+    view_of(&v);
+    struct reader r;
+    rd_begin(&r, &v.l, ch);
+    int64_t step = v.l.step256;
+    for (unsigned c = 0; c < n / 2; c++) {
+        int64_t lo = v.start256 + (int64_t)c * step, hi = lo + step;
+        if (step <= 256) {
+            dst[2 * c] = dst[2 * c + 1] = rd_value(&r, floor_div(lo + hi, 512));
+            continue;
+        }
+        int8_t mx = -128, mn = 127;
+        for (int64_t k = floor_div(lo + 255, 256), e = floor_div(hi + 255, 256); k < e; k++) {
+            int8_t x = rd_value(&r, k);
+            mx = x > mx ? x : mx;
+            mn = x < mn ? x : mn;
+        }
+        dst[2 * c] = mx;
+        dst[2 * c + 1] = mn;
+    }
+    sc.info.readouts++;
+    return (int)n;
+}
+
+// Rolling: the n values before the newest
+static bool fh_record(int ch, int8_t *dst, unsigned n, uint32_t len, struct deep_info *d) {
+    (void)len;
+    d->mode_wait_ms = d->ready_wait_ms = 0;
+    if (!fh.rec.ok) {
+        log_printf("deep read CH%d: no record yet", ch);
+        return false;
+    }
+    struct view v;
+    view_of(&v);
+    struct reader r;
+    rd_begin(&r, &v.l, ch);
+    int64_t k0 = v.l.roll ? v.trig256 / 256 - n : 0;
+    for (unsigned i = 0; i < n; i++) {
+        dst[i] = rd_value(&r, k0 + i);
+        if (i % DEEP_BLOCK == DEEP_BLOCK - 1) board_watchdog_feed();
+    }
+    return true;
+}
+
+static void fh_window(struct scope_window *w) {
+    struct view v;
+    view_of(&v);
+    struct timebase_acq a;
+    timebase_acq_roll(sc.tb_applied, v.l.one, v.l.roll, &a);
+    int64_t t = floor_div(v.trig256, 256);
+    t = t < 0 ? 0 : t > DEPTH ? DEPTH : t;  // rolling, the newest value's place in the ring
+    *w = (struct scope_window){
+        .start = (int32_t)floor_div(v.start256, 256),
+        .step = a.step,
+        .columns = 300,
+        .rate_hz = timebase_rate(sc.tb_applied, v.l.one),
+        .len = DEPTH,
+        .roll = v.l.roll,
+        .trig = (double)((float)v.trig256 / 256.0f),  // exact: below 2^24
+        .pre = (uint32_t)t,
+        .post = (uint32_t)(DEPTH - t),
+    };
+}
+
+// The measurements come with step 5 (docs/gateware-firmware.md): the scale only, every reading 0
+static void fh_measure(int ch, struct scope_meas *m) {
+    const struct chan *c = scope_chan(ch);
+    *m = (struct scope_meas){.on = c->on, .pos = c->pos, .values = SCOPE_SCREEN_POINTS};
+    m->mv = scope_priv_range_mv(scope_priv_rec_range(c)) * c->probe;
+    m->rate_hz = timebase_rate(sc.tb_applied, !scope_two());
+}
+
+static void fh_wait_stop(void) {}  // a stop is at once
+
+static const volatile uint32_t *fh_trace(uint32_t *count) {
+    static const volatile uint32_t none[1];
+    *count = 0;
+    return none;
+}
+
+// ---- boot ----
+
+// UNLOCK carries the map's version: a gateware of another stays locked, its hardware groups shut
+static void fh_init(void) {
+    uint16_t version = fpga_read(R_VERSION);
+    if (version != MAP_VERSION)
+        log_printf("FreeHDS gateware map %u, this build drives %u: left locked", version, MAP_VERSION);
+    fpga_write(R_UNLOCK, (uint16_t)(0x5A00U | MAP_VERSION));
+    fpga_write(R_OPEN, (uint16_t)((fpga_read(R_OPEN) & OPEN_GEN) | OPEN_OURS));
+    fpga_write(R_ADC_DATA, 0);  // two's complement (docs/gateware-tracing.md)
+    fpga_write(R_ADC_CLOCK, 1);
+    fh.late = false;
+    fe_vertical();
+    fe_lines();
+    fe_pos(1);
+    fe_pos(2);
+    fh.att = scope_fe_att();  // once after a reload: both channels named
+    fpga_write(R_FE_ATT, (uint16_t)(0x300U | fh.att));
+    uint16_t att = fpga_read(R_FE_ATT);
+    fh.att_wait = (att & ATT_BUSY) || (att & 3U) != fh.att;  // lines to move: captures wait for them
+    fh.run = true;
+    scope_priv_setup(3);
+    log_printf("FreeHDS gateware: version %u, build %04X%04X, unlocked %u, open %02X", version, fpga_read(0x07),
+               fpga_read(0x06), fpga_read(R_UNLOCK), fpga_read(R_OPEN));
+}
+
+const struct scope_hw scope_hw_fh = {
+    .depth = DEPTH,
+    .init = fh_init,
+    .poll = fh_poll,
+    .relay_poll = fh_relay_poll,
+    .relay_release = fh_relay_release,
+    .channel = fh_channel,
+    .position = fh_position,
+    .ch2 = fh_ch2,
+    .input = fe_lines,
+    .bwl = fe_lines,
+    .trims = fh_trims,
+    .levels = fh_levels,
+    .trigger = fh_trigger,
+    .force = fh_force,
+    .run = fh_run,
+    .peak = fh_peak,
+    .capture = fh_capture,
+    .layers = fh_layers,
+    .view = fh_view,
+    .window = fh_window,
+    .measure = fh_measure,
+    .screen = fh_screen,
+    .record = fh_record,
+    .wait_stop = fh_wait_stop,
+    .trace = fh_trace,
+};
