@@ -11,6 +11,10 @@ module traces #(parameter AW = 15) (
     input               frame,          // the panel begins a frame
     input      [8:0]    x,
     input      [7:0]    y,
+    input      [8:0]    sx,             // the screen read-back's position, and its colour 4 clocks on
+    input      [7:0]    sy,
+    output     [15:0]   s_below,
+    input               hold,           // the read-back is on: no pass, so the picture holds
     input               on,             // LAYERS bit 1
     input      [15:0]   c_ch1,
     input      [15:0]   c_ch2,
@@ -44,8 +48,8 @@ module traces #(parameter AW = 15) (
     reg         drawn, fresh;           // the applied view is on the screen; a pass with it runs
     wire        we, busy, done;
     wire [8:0]  wa_c;
-    wire [15:0] wd_a, wd_b, lay;
-    wire        go = frame && !ctrl[3];
+    wire [15:0] wd_a, wd_b, lay, s_lay;
+    wire        go = frame && !ctrl[3] && !hold;
     initial begin
         {ctrl, w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb} = {4'd0, 48'd0, 16'h0100, 16'h0100, 32'd0};
         {s0, st, s1, ga, gb, pa, pb} = {48'd0, 16'h0100, 16'h0100, 32'd0};
@@ -60,8 +64,9 @@ module traces #(parameter AW = 15) (
                                 .done(done));
     trace_layer layer (.clk(clk), .rst(rst), .x(x), .y(y), .show(ctrl[1:0]), .grid(ctrl[2]), .c_ch1(c_ch1),
                        .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .we(we), .wa(wa_c), .wd_a(wd_a), .wd_b(wd_b),
-                       .swap(done), .below(lay));
+                       .swap(done), .below(lay), .sx(sx), .sy(sy), .s_below(s_lay));
     assign below = on ? lay : 16'h0000;
+    assign s_below = on ? s_lay : 16'h0000;
     wire unused = &{1'b0, s1[15:13]};
     always @(posedge clk) begin
         if (go && !busy && shown) fresh <= 1'b1;     // a pass may start now, with the view applied

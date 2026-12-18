@@ -14,7 +14,8 @@ core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one
 | `fh_top.v` | Pads, clock, reset (until 0.5 ms after the PLL locks) and the vendor wrappers around `fh_core.v` |
 | `bus_slave.v` | The MCU's asynchronous bus into the 125 MHz domain |
 | `sys_regs.v` | ID, version, build, status, scratch, the reload request, the hardware lock |
-| `frame_port.v`, `frame_store.v`, `palette.v` | The MCU's frame into 38 ERAM9K blocks and back out for screenshots, and its colours |
+| `frame_port.v`, `frame_store.v`, `palette.v` | The MCU's frame into 38 ERAM9K blocks and back out, and its colours |
+| `shot.v` | The screen read back as stock's screenshot (`A0`-`A5`), without a buffer: each pixel made on demand from the frame store's MCU port, the palette and the trace layer, traces and graticule included, the next one ahead |
 | `frame_reader.v` | The frame as a stream of RGB565 pixels with valid and ready: the interface a panel driver takes |
 | `panel.v` | The panel's timing with stock's counts ([gateware-tracing.md](gateware-tracing.md#stocks-numbers)), at 125 MHz / 19 |
 | `panel_port.v` | The panel's reset and the serial port to its setup registers; which layers are shown |
@@ -23,7 +24,7 @@ core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one
 | `trigger.v`, `trig_step.v` | Every trigger kind on two levels with hysteresis, holdoff and AC coupling, on every sample, two a clock, and the crossing's place between two samples |
 | `acquire.v` | One capture: decimation, peak detect, high resolution, roll, pre-trigger ring, auto and forced triggers; keeps the last complete record shown in its half of the ring while the next fits the other |
 | `record_mem.v`, `record_block.v`, `readout.v` | The record in all 16 ERAM32K blocks, and the MCU's way through it at the bus's full pace |
-| `traces.v`, `trace_cols.v`, `trace_layer.v` | The FPGA's own layer: each frame, 300 columns of each channel's span over a view of the shown record (start and step in 1/256 point, interpolated at the column edges, gain and position for each channel, a 3-pixel pen) into a double-buffered store (4 ERAM9K), drawn under the MCU's frame with stock's graticule and colours |
+| `traces.v`, `trace_cols.v`, `trace_layer.v`, `trace_pixel.v` | The FPGA's own layer: each frame, 300 columns of each channel's span over a view of the shown record (start and step in 1/256 point, interpolated at the column edges, gain and position for each channel, a 3-pixel pen) into a double-buffered store (4 ERAM9K), drawn under the MCU's frame with stock's graticule and colours; its read port serves the panel first and the read-back between |
 | `record_port.v` | The record's one read port, shared: readout goes first and is never held (two clocks in a row after RD_POS, then one a read), the trace drawer every clock readout leaves free; a word comes 3 clocks after its grant; addresses wrap inside the shown record's half |
 | `vendor/pll_125.v`, `vendor/fpga_reboot.v` | The PLL, and the multi-boot cell (`rebootn` high from configuration on) |
 
@@ -32,8 +33,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 7441 (38.0 %) | 5561 (28.4 %) | 42 of 64 ERAM9K, 16 of 16 ERAM32K | 127 MHz; 0.12 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 16756 (85.5 %) | 5833 (29.8 %) | 36 ERAM32K, 4 ERAM9K | no timing |
+| TD 2026.2 SP1, routed | 8141 (41.5 %) | 5881 (30.0 %) | 42 of 64 ERAM9K, 16 of 16 ERAM32K | 126 MHz; 0.02 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 17856 (91.1 %) | 6220 (31.7 %) | 36 ERAM32K, 4 ERAM9K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.

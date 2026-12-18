@@ -21,6 +21,12 @@
 `define R_LCD_WRITE   8'h02
 `define R_LAYERS      8'h03
 `define R_READY       8'h49
+`define R_SHOT_LOAD   8'hA0   // the screen read back, as stock's: 1 takes the band at SHOT_ADDR from the next frame
+`define R_SHOT_ADDR0  8'hA1   // the band's first pixel (0 the top left), low half
+`define R_SHOT_ADDR1  8'hA2
+`define R_SHOT_DATA   8'hA3   // the band's next pixel, RGB565 as the panel shows it
+`define R_SHOT_READY  8'hA4
+`define R_SHOT_ON     8'hA5
 `define R_BUZZER      8'hAB
 `define R_BACKLIGHT   8'hAD
 `define R_PALETTE     8'hC0  // C0-CC: pixel values 3-15

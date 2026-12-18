@@ -10,6 +10,8 @@ module palette (
     output reg [15:0] rd,           // one clock after ra; 0 for other blocks' indexes
     input      [3:0]  value,
     output     [15:0] rgb,          // combinational
+    input      [3:0]  value2,       // the screen read-back's
+    output     [15:0] rgb2,
     output     [15:0] c_ch1,        // the FPGA layer's colours, as stock: C2, C3, CD, C7
     output     [15:0] c_ch2,
     output reg [15:0] c_dot,
@@ -30,4 +32,6 @@ module palette (
     assign {c_ch1, c_ch2, c_edge} = {entry[5], entry[6], entry[10]};
     initial c_dot = 16'h0000;
     assign rgb = value == 4'd1 ? 16'hFFFF : value < 4'd3 ? 16'h0000 : stored;
+    wire [15:0] stored2 = entry[value2];
+    assign rgb2 = value2 == 4'd1 ? 16'hFFFF : value2 < 4'd3 ? 16'h0000 : stored2;
 endmodule

@@ -54,6 +54,7 @@ module fh_core #(
     wire        wr, rd_end, rd_busy, unlocked;
     wire [7:0]  wa, ra;
     wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec, rd_fe, rd_vrt, rd_panel, rd_board, rd_phase, rd_trc;
+    wire [15:0] rd_shot;
     wire [3:1]  open;
     reg  [15:0] rd;
 
@@ -75,11 +76,17 @@ module fh_core #(
     wire        hole;
     frame_port port (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .we(f_we), .addr(f_wa),
                      .wdata(f_wd), .gate(f_gate));
-    frame_store store (.aclk(clk), .a_we(f_we), .a_addr(f_wa), .a_wdata(f_wd), .a_rdata(f_back), .rclk(clk), .re(f_re),
-                       .raddr(f_ra), .rdata(f_rd));
+    wire        s_on;                   // the screen read-back has the store's MCU port, and holds the traces
+    wire [14:0] s_fa;
+    wire [8:0]  s_x;
+    wire [7:0]  s_y;
+    wire [3:0]  s_val;
+    wire [15:0] s_rgb, s_below;
+    frame_store store (.aclk(clk), .a_we(f_we && !s_on), .a_addr(s_on ? s_fa : f_wa), .a_wdata(f_wd),
+                       .a_rdata(f_back), .rclk(clk), .re(f_re), .raddr(f_ra), .rdata(f_rd));
     wire [15:0] c_ch1, c_ch2, c_dot, c_edge;
     palette pal (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_pal), .value(p_val), .rgb(p_rgb),
-                 .c_ch1(c_ch1), .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge));
+                 .value2(s_val), .rgb2(s_rgb), .c_ch1(c_ch1), .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge));
     frame_reader reader (
         .clk(clk), .rst(rst), .start(px_start), .re(f_re), .raddr(f_ra), .rdata(f_rd), .value(p_val),
         .value_rgb(p_rgb), .valid(px_valid), .ready(px_ready), .rgb(px_rgb), .hole(hole), .first(px_first),
@@ -98,9 +105,13 @@ module fh_core #(
                      .pin_light(backlight),
                      .pin_buzzer(buzzer), .pin_comp(probe_comp));
     assign px_hole = hole || !layers[0];
+    shot snap (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_shot), .on(s_on),
+               .mcu_on(layers[0]), .f_addr(s_fa), .f_rdata(f_back), .value(s_val), .rgb(s_rgb), .sx(s_x),
+               .sy(s_y), .below(s_below));
 
     always @(posedge clk)
         rd <= rd_trc | rd_sys | rd_pal | rd_adc | rd_acq | rd_rec | rd_fe | rd_vrt | rd_panel | rd_board | rd_phase |
+              rd_shot |
               (ra == `R_LCD_DATA ? f_back : ra == `R_LCD_WRITE ? {f_gate, f_wa} : 16'd0);
 
     // What drives a relay, a DAC, the generator or any other part takes its writes from here, not from wr
@@ -148,7 +159,8 @@ module fh_core #(
                         .b_req(d_req), .b_addr(d_addr), .b_gnt(d_gnt), .b_val(d_val), .split(r_split), .bank(r_bank),
                         .b_split(p_split), .b_bank(p_bank), .raddr(m_ra));
     traces trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_trc), .frame(px_start), .x(px_x),
-                .y(px_y), .on(layers[1]), .c_ch1(c_ch1), .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .first(m_first),
+                .y(px_y), .sx(s_x), .sy(s_y), .s_below(s_below), .hold(s_on), .on(layers[1]), .c_ch1(c_ch1),
+                .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .first(m_first),
                 .shown(r_ok), .split(r_split), .bank(r_bank), .rec_new(r_new), .w_begin(w_begin), .w_split(w_split),
                 .w_bank(w_bank), .p_split(p_split), .p_bank(p_bank), .len(r_len), .one(r_one), .hires(r_hires),
                 .peak(r_peak), .src(r_src), .req(d_req), .addr(d_addr), .gnt(d_gnt), .val(d_val),

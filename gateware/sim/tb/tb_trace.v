@@ -13,8 +13,11 @@ module tb_trace;
     reg      [7:0]    wa, ra;
     reg      [8:0]    x;
     reg      [7:0]    y;
+    reg      [8:0]    sx = 0;                 // the screen read-back's walk, sharing the column store's read port
+    reg      [7:0]    sy = 0;
+    reg      [15:0]   pan [0:76799], sb [0:76799];
     wire     [AW-1:0] raddr, t_addr;
-    wire     [15:0]   rdata, rd, below;
+    wire     [15:0]   rdata, rd, below, s_below;
     wire              t_req, t_gnt, t_val, o_gnt, o_val, p_split, p_bank;
     reg               o_req;
     reg      [AW-1:0] o_addr;
@@ -23,9 +26,11 @@ module tb_trace;
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .split(1'b0),
                                    .bank(1'b0), .b_split(p_split), .b_bank(p_bank), .raddr(raddr));
     traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd), .frame(frame), .x(x),
-                           .y(y), .on(1'b1), .c_ch1(16'd1), .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3),
+                           .y(y), .on(1'b1), .sx(sx), .sy(sy), .s_below(s_below), .hold(1'b0), .c_ch1(16'd1),
+                           .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3),
                            .first(first), .shown(shown), .split(1'b0), .bank(1'b0), .rec_new(1'b0), .w_begin(1'b0),
-                           .w_split(1'b0), .w_bank(1'b0), .p_split(p_split), .p_bank(p_bank), .len(len), .one(one), .hires(hires), .peak(peak), .src(src),
+                           .w_split(1'b0), .w_bank(1'b0), .p_split(p_split), .p_bank(p_bank), .len(len), .one(one),
+                           .hires(hires), .peak(peak), .src(src),
                            .req(t_req), .addr(t_addr), .gnt(t_gnt), .val(t_val), .rdata(rdata), .below(below));
     // readout's side, asking at random when busy_on: the drawer waits
     always @(posedge clk) begin
@@ -50,7 +55,7 @@ module tb_trace;
             @(posedge clk) #1 frame = 0;
         end
     endtask
-    integer fi, fo, n, i, k, xi, yi, w, waited, errors;
+    integer fi, fo, n, i, k, k2, xi, yi, w, waited, errors;
     integer v [0:15];
     reg [31:0] r32;
     reg [15:0] c;
@@ -148,13 +153,30 @@ module tb_trace;
                 $display("FAIL trace: TRACE_CTRL %h after the second pass, case %0d", c, n);
                 errors = errors + 1;
             end
-            for (yi = 0; yi < 240; yi = yi + 1) begin
-                for (xi = 0; xi < 320; xi = xi + 1) begin
-                    {x, y} = {xi[8:0], yi[7:0]};
-                    repeat (5) @(posedge clk);
-                    #1 line[(320 - xi) * 8 -: 8] = "0" + below[7:0];
+            fork
+                for (yi = 0; yi < 240; yi = yi + 1) begin
+                    for (xi = 0; xi < 320; xi = xi + 1) begin
+                        {x, y} = {xi[8:0], yi[7:0]};
+                        repeat (5) @(posedge clk);
+                        #1 line[(320 - xi) * 8 -: 8] = "0" + below[7:0];
+                        pan[yi * 320 + xi] = below;
+                    end
+                    $fwrite(fo, "%0s\n", line);
                 end
-                $fwrite(fo, "%0s\n", line);
+                if (n < 3) for (k = 0; k < 76800; k = k + 1) begin     // at shot.v's pace: 10 clocks a pixel
+                    sx = k % 320;
+                    sy = k / 320;
+                    repeat (10) @(posedge clk);
+                    #1 sb[k] = s_below;
+                end
+            join
+            if (n < 3) begin
+                k2 = 0;
+                for (k = 0; k < 76800; k = k + 1) if (sb[k] !== pan[k]) begin
+                    if (k2 < 4) $display("FAIL trace: read-back px %0d %h, panel %h, case %0d", k, sb[k], pan[k], n);
+                    k2 = k2 + 1;
+                end
+                errors = errors + k2;
             end
             n = n + 1;
         end

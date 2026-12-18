@@ -1,7 +1,8 @@
 // The frame path on its own: the picture in +frame (hex half-words as the firmware sends them) and +palette goes in
 // over the bus; the pixel stream, taken with a ready that stutters, goes to +out as RGB565 for run.py to compare and
 // turn into a PNG. Also the gate, a frame that is too long, a frame begun again, a start in the middle of a frame, and
-// the frame read back and written again while the stream runs.
+// the frame read back and written again while the stream runs. Then the composed screen read back in bands (SHOT_*),
+// the graticule below the holes, against stock's rule written out here.
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_frame;
@@ -12,7 +13,7 @@ module tb_frame;
     end
     always #4 clk = !clk;
     wire [7:0]  a;
-    wire [15:0] d, q, rgb;
+    wire [15:0] d, q, rgb, below;
     wire        ne, noe, nwe, oe, valid, hole, first, last, reboot;
     wire [7:0]  reboot_addr;
     reg         start, ready;
@@ -23,7 +24,7 @@ module tb_frame;
                  .adc_b_fall(8'd0), .adc_clk_on(), .adc_clk_late(), .adc_step(), .adc_earlier(),
                  .adc_step_done(1'b1), .bus_q(q), .bus_oe(oe), .reboot(reboot), .reboot_addr(reboot_addr),
                  .px_start(start), .px_valid(valid), .px_ready(ready), .px_rgb(rgb), .px_hole(hole),
-                 .px_first(first), .px_last(last), .px_x(9'd0), .px_y(8'd0), .px_below());
+                 .px_first(first), .px_last(last), .px_x(9'd0), .px_y(8'd0), .px_below(below));
 
     reg [15:0] frame [0:19199];
     reg [15:0] pal [0:12];
@@ -76,6 +77,32 @@ module tb_frame;
     endtask
 
     reg [15:0] got;
+    integer    b, k, at, bad, bands_done, grid = 0;
+    // What the panel shows at pixel p with only the graticule below: stock's border, ticks, dots and axes
+    function [15:0] shown(input integer p);
+        integer x, y;
+        reg area, edge_, dot;
+        begin
+            x = p % 320;
+            y = p / 320;
+            area = x >= 11 && x <= 310 && y >= 20 && y <= 219;
+            edge_ = ((x == 10 || x == 311) && y >= 19 && y <= 220) || ((y == 19 || y == 220) && x >= 10 && x <= 311) ||
+                    (area && (((y <= 21 || y >= 218) && (x - 10) % 5 == 0 && x != 310) ||
+                              ((x <= 12 || x >= 309) && (y - 19) % 5 == 0 && y != 219)));
+            dot = area && x != 310 && y != 219 && ((((x - 10) % 25 == 0 || (x >= 159 && x <= 161)) && (y - 19) % 5 == 0) ||
+                                                   (((y - 19) % 25 == 0 || (y >= 118 && y <= 120)) && (x - 10) % 5 == 0));
+            case (frame_value(p))
+                4'd0: shown = edge_ ? pal[7] : dot ? 16'h1357 : 16'h0000;
+                4'd1: shown = 16'hFFFF;
+                4'd2: shown = 16'h0000;
+                default: shown = pal[frame_value(p) - 3];
+            endcase
+        end
+    endfunction
+    function [3:0] frame_value(input integer p);
+        frame_value = p % 4 == 0 ? frame[p / 4][7:4] : p % 4 == 1 ? frame[p / 4][3:0] : p % 4 == 2 ?
+                      frame[p / 4][15:12] : frame[p / 4][11:8];
+    endfunction
     task read_back(input integer words);
         integer k, bad;
         begin
@@ -144,6 +171,57 @@ module tb_frame;
         mcu.read(`R_LCD_WRITE, got);
         if (got !== 16'h8001) errors = errors + 1;
         mcu.write(`R_LCD_WRITE, 16'd0);
+
+        // the composed screen read back: off, a load is not taken; on, bands from the next frame
+        stutter = 1;
+        mcu.write(`R_LAYERS, 16'd3);
+        mcu.write(`R_TRACE_CTRL, 16'd4);
+        take(0);
+        mcu.write(`R_SHOT_LOAD, 16'd1);
+        take(0);
+        mcu.read(`R_SHOT_READY, got);
+        if (got !== 16'd0) begin
+            $display("read-back: a band taken while off");
+            errors = errors + 1;
+        end
+        mcu.write(`R_SHOT_ON, 16'd1);
+        bands_done = 0;
+        fork
+            begin
+                for (b = 0; b < 5; b = b + 1) begin
+                    at = b == 4 ? 14117 :              // 14117: row 44 (dotted), x 37
+                          (b == 3 ? 39 : b == 2 ? 17 : b) * 1920;
+                    mcu.write(`R_SHOT_ADDR0, at[15:0]);
+                    mcu.write(`R_SHOT_ADDR1, at[31:16]);
+                    mcu.write(`R_SHOT_LOAD, 16'd1);
+                    mcu.read(`R_SHOT_READY, got);
+                    if (got !== 16'd0) errors = errors + 1;     // the band before is not shown as this one
+                    for (k = 0; k < 20000 && got == 16'd0; k = k + 1) mcu.read(`R_SHOT_READY, got);
+                    if (got !== 16'd1) begin
+                        $display("read-back: band at %0d never ready", at);
+                        errors = errors + 1;
+                    end
+                    bad = 0;
+                    for (k = 0; k < 1920; k = k + 1) begin
+                        mcu.read(`R_SHOT_DATA, got);
+                        if (got !== 16'd0 && got === shown(at + k) && frame_value(at + k) == 0) grid = grid + 1;
+                        if (got !== shown(at + k)) begin
+                            if (bad < 4) $display("  px %0d: read %h, panel %h", at + k, got, shown(at + k));
+                            bad = bad + 1;
+                        end
+                    end
+                    if (bad != 0) $display("read-back: band at %0d: %0d of 1920 pixels wrong", at, bad);
+                    errors = errors + bad;
+                end
+                bands_done = 1;
+            end
+            while (!bands_done) take(0);
+        join
+        mcu.write(`R_SHOT_ON, 16'd0);
+        if (grid < 40) begin                      // 61 in this picture
+            $display("read-back: only %0d graticule pixels in the bands", grid);
+            errors = errors + 1;
+        end
 
         if (errors == 0) $display("PASS frame");
         else $display("FAIL frame: %0d", errors);

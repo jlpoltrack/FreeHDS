@@ -58,6 +58,12 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `70` | RD_POS | read, write | 0 | Place in the record, 0 the oldest word; in roll, the ring's own address |
 | `71` | RD_DATA | read | | The word there; each read moves on by one |
 | `49` | READY | read | | 1 once writes are taken, 0.5 ms after the PLL locks; 0 before, as writes made then are lost |
+| `A0` | SHOT_LOAD | read, write | 0 | The screen read back, as stock's screenshot: 1 starts at the pixel SHOT_ADDR and clears SHOT_READY, taken only while SHOT_ON. Pixels are made as read, as the panel shows them (traces and graticule included); the first is ready within 5 µs (the walk to SHOT_ADDR). Reads 1 until then |
+| `A1` | SHOT_ADDR0 | read, write | 0 | The band's first pixel, 0 the top left, 320 a row: low half |
+| `A2` | SHOT_ADDR1 | read, write | 0 | Bit 0: its bit 16 |
+| `A3` | SHOT_DATA | read | | The next pixel, RGB565, along the rows (on past the band's 1,920 if read on); the one after is made within 80 ns, quicker than reads come |
+| `A4` | SHOT_READY | read | 0 | 1 once the first pixel is made |
+| `A5` | SHOT_ON | read, write | 0 | Bit 0: read-back on (stock's firmware waits 100 ms after it, needless here). While on, the read-back has the frame store's MCU port (frame writes are dropped, LCD_DATA reads its words) and no trace pass starts, so the picture holds |
 | `AB` | BUZZER | read, write | 0 | Bit 0: 2 kHz on the buzzer |
 | `AD` | BACKLIGHT | read, write | 0 | 0 to 1000 of 1,001 steps, 10.4 kHz; more counts as 1000 |
 | `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed. The traces take C2 (CH1) and C3 (CH2), the graticule's border and ticks C7, as in stock |

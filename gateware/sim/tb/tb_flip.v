@@ -27,7 +27,8 @@ module tb_flip;
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .split(r_split),
                                    .bank(r_bank), .b_split(p_split), .b_bank(p_bank), .raddr(raddr));
     traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_trc), .frame(frame),
-                           .x(9'd0), .y(8'd0), .on(1'b1), .c_ch1(16'd1), .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3),
+                           .x(9'd0), .y(8'd0), .on(1'b1), .sx(9'd0), .sy(8'd0), .s_below(), .hold(1'b0), .c_ch1(16'd1),
+                           .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3),
                            .first(first), .shown(r_ok), .split(r_split), .bank(r_bank), .rec_new(r_new),
                            .w_begin(w_begin), .w_split(w_split), .w_bank(w_bank), .p_split(p_split), .p_bank(p_bank),
                            .len(r_len), .one(r_one), .hires(r_hires), .peak(r_peak), .src(r_src), .req(t_req),
@@ -74,7 +75,7 @@ module tb_flip;
         begin
             bad = 0;
             for (i = 0; i < 300; i = i + 1) begin
-                e = trc.layer.col_a[{trc.layer.front, i[8:0]}];
+                e = trc.layer.front ? trc.layer.a1[i] : trc.layer.a0[i];
                 if (e !== {row - 8'd1, row + 8'd1}) begin
                     if (bad == 0) $display("FAIL flip: %0s: x %0d rows %0d-%0d, not %0d-%0d", what, 11 + i, e[15:8],
                                            e[7:0], row - 1, row + 1);
