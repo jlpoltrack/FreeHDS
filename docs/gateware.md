@@ -91,7 +91,7 @@ command, its expected output, the stop conditions and the measurements around th
 | 6 | JTAG cable on the board's header, `openFPGALoader --detect` | the IDCODE `00014C35`: the rescue below is ready |
 | 7 | `python tools/gateware.py test-golden`, then off and on, then `status` | `stock`: the fallback works. `none`: it doesn't, but the scope answers. Either way `restore`, then off and on: as before |
 | 8 | `python tools/gateware.py prove`, then off and on | the scope works as before |
-| 9 | `python tools/gateware.py write out/pinmap/pinmap.bin` (made by `gateware/pinmap/run.py --bitstream`), then off and on, reading the supply current | dark screen, `status` says `none`. **More current than with stock: off at once**, then `restore`. Map within 45 s: after that it loads stock's image again by itself |
+| 9 | `python tools/gateware.py write out/pinmap/pinmap.bin` (made by `gateware/pinmap/run.py --bitstream`, which needs `out/fabric/stock-levels.csv`), then off and on, reading the supply current | dark screen, `status` says `none`. **More current than with stock: off at once**, then `restore`. Map within 45 s: after that it loads stock's image again by itself |
 | 10 | `python tools/gateware.py map` | the 27 bus lines, on the balls [gateware-tracing.md](gateware-tracing.md#the-balls) gives |
 | 11 | `python tools/gateware.py restore`, then off and on | stock's gateware again |
 

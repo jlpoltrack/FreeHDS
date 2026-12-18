@@ -1,5 +1,6 @@
 // The MCU's mapping code against the gateware on a made-up board: the lines go to balls in a random order, other balls
-// carry clocks and noise. Counts every moment two parties drive one line. Usage: cosim SCENARIO SEED OSC_MHZ [RESULT]
+// carry clocks and noise. Counts every moment two parties drive one line. Usage: cosim SCENARIO SEED OSC_MHZ RESTS
+// [RESULT]; RESTS: each ball's weak pull, U up, D down, F floating (played as up), from balls.py rests().
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -22,6 +23,8 @@ static uint64_t ticks;
 static int reloads, reload_from;
 static uint32_t burst_reg = 6;
 static std::string what;
+static std::string rest;
+static bool up(int b) { return rest[b] != 'D'; }
 
 static bool bit(const VlWide<6> &w, int i) { return w[i / 32] >> (i % 32) & 1; }
 static void fail(const char *why) {
@@ -30,13 +33,13 @@ static void fail(const char *why) {
 
 static bool other_on() { return what == "other" && !(mcu >> 24 & 3); }  // gateware that answers at once
 
-static void settle() {  // pads: the MCU, the FPGA or the pull-up
+static void settle() {  // pads: the MCU, the FPGA or the weak pull
     for (int pass = 0; pass < 2; pass++) {
         for (int b = 0; b < N; b++) {
             int l = line_of[b];
             bool v = level[b];
             if (l >= 0) {
-                v = true;
+                v = up(l < 16 && ball_of[l] >= 0 ? ball_of[l] : b);    // the line rests where the MCU's ball is pulled
                 for (int c : {b, l < 16 ? ball_of[l] : b}) {
                     if (c < 27 && dut->oe >> c & 1) v = dut->drv >> c & 1;
                 }
@@ -167,8 +170,9 @@ static void codes_differ() {  // no code may be read out of another one's bits, 
 }
 
 int main(int argc, char **argv) {
-    if (argc < 4) return 2;
+    if (argc < 5 || strlen(argv[4]) != N) return 2;
     what = argv[1];
+    rest = argv[4];
     rng.seed(atoi(argv[2]));
     double osc = atof(argv[3]);
     half_ps = (uint64_t)(2e6 / osc + 0.5);                   // the core runs at a quarter of the oscillator
@@ -180,10 +184,12 @@ int main(int argc, char **argv) {
     std::shuffle(order.begin(), order.end(), rng);
     for (int b = 0; b < N; b++) {
         line_of[b] = -1;
-        level[b] = true;
+        level[b] = up(b);
     }
     for (int l = 0; l < PM_LINES; l++) ball_of[l] = order[l];
-    if (what == "moved") ball_of[9] = 150;                   // a data line on a ball we can't drive
+    int moved_to = 150;                     // a data line on a ball we can't drive, pulled up as a bus ball
+    while (!up(moved_to)) moved_to++;
+    if (what == "moved") ball_of[9] = moved_to;
     if (what == "missing") ball_of[19] = -1;                 // an address line that reaches no ball
     for (int l = 0; l < PM_LINES; l++) {
         if (ball_of[l] >= 0) line_of[ball_of[l]] = l;
@@ -260,7 +266,8 @@ int main(int argc, char **argv) {
                 double hz = (double)c.clocks * PM_HZ / c.cycles;
                 check(near(hz, osc * 1e6 / 4, 0.01), "the FPGA's clock measured wrong");
                 if (b == clock_ball) check(near(c.falls * hz / c.clocks, 10e6, 0.01), "10 MHz measured wrong");
-                if (line_of[b] < 0 && (b < 60 || b >= 69) && !(what == "copy" && b == 171)) check(c.falls == 0 && c.highs == c.clocks, "a quiet ball moves");
+                bool quiet = line_of[b] < 0 && (b < 60 || b >= 69) && !(what == "copy" && b == 171);
+                if (quiet) check(c.falls == 0 && c.highs == (up(b) ? c.clocks : 0), "a quiet ball moves");
             }
             check(r.burst_read == 0x5AA5, "writes at full speed got lost");
             const double want[4] = {141.7, 141.7, 124.0, 75.0};
@@ -272,8 +279,8 @@ int main(int argc, char **argv) {
         }
     }
     check(reloads == 0, "a reload nobody asked for");
-    if (argc > 4) {
-        FILE *f = fopen(argv[4], "wb");
+    if (argc > 5) {
+        FILE *f = fopen(argv[5], "wb");
         fwrite(&r, sizeof r, 1, f);
         fclose(f);
     }

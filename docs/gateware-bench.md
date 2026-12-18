@@ -66,7 +66,10 @@ From AGENTS.md; each comes again where it applies.
 3. `cmake -S . -B build && cmake --build build --parallel`: warning-free, `build/install.bin` and `build/app.bin`.
    It needs Arm GNU Toolchain 15.3.Rel2 (`CMakeLists.txt` refuses another).
 4. Copy from the build host: `out/pinmap/pinmap.bin` and `.bit`, `out/fabric/fabric-map.json`,
-   `out/pinmap/fpga-V6.1.0.bin`.
+   `out/pinmap/fpga-V6.1.0.bin`. The build host makes `pinmap.bin` from stock's levels: first
+   `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json` (35 s, to
+   `out/fabric/stock-levels.csv`, never in git), then `python3 gateware/pinmap/run.py --bitstream` (it refuses without
+   the levels file; expect `pinmap: all passed` and the SHA-256 in [development.md](development.md#gateware)).
 5. `python3 tools/gw_bench.py files`. Expect `SAME: all there` (OpenOCD, the toolchain, `.venv`, the four files with
    the right SHA-256). `openFPGALoader` missing is only an `ASK`: it is needed only for the JTAG rescue.
 6. Instruments: ask the owner which are attached; a 4-channel 200 MHz scope, a 6.5-digit meter and a logic analyser
@@ -212,7 +215,7 @@ write to `FC` sends a word (our firmware writes `FC` alone) and the gap from J12
 
 ### 1.10 Pin mapping (WRITE, 20 minutes)
 
-- `shasum -a 256 out/pinmap/pinmap.bin`: `c9d6e5bf…` ([development.md](development.md#gateware)); else **STOP**.
+- `shasum -a 256 out/pinmap/pinmap.bin`: `9ad32426…` ([development.md](development.md#gateware)); else **STOP**.
 - **WRITE** `.venv/bin/python tools/gateware.py write out/pinmap/pinmap.bin`. Expect `written and checked. Switch the
   scope off and on to load it`. Its ball check must pass on its own: never bypass it.
 - **OWNER:** off and on, the warm check (rule 5) with the mapping gateware's own reading in place of the ID reads.
@@ -258,16 +261,18 @@ MCU write, the bus idle) and gives each ball the level it holds: from V6.1.0, 58
 toggles takes the level it holds at least 3/4 of the time (panel syncs and data enable: high), a clock low. Stock's
 inputs keep stock's pull-up. Undecoded, so *likely*: the start of the six pad registers only an MCU write loads
 (attenuators, bandwidth limits, `E6`, `T14`: low, as TD starts its pad registers), and `J4`/`G3` (the ADC's *likely*
-power-down), whose level hangs on a pad reset of unknown polarity: low, the polarity the buzzer's gating shows. `E6` is
-high under stock once its firmware has shut the generator ([E6](#e6-stages-1-and-7)); after configuration it is the
-pad register's start.
+power-down), whose level hangs on a pad reset of unknown polarity: low, the polarity the buzzer's gating shows; stage 1
+measures them. `E6` is high under stock once its firmware has shut the generator ([E6](#e6-stages-1-and-7)); after
+configuration it is the pad register's start. Owner, 2026-12-18: all eight low (E6 as the full image's while shut;
+stage 7 settles E6).
 
 **Needs first:** `pins.adc` (the build takes this top's ports' lines from it and checks them the same way; `T13` and
 `T14`, which `fh_top` has no port for, come from `balls.csv`: a pull follows its ball, not the signal's name), and on
 the build host `out/fabric/stock-levels.csv`.
 
-1. **Build host:** `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json`
-   (35 s; writes `out/fabric/stock-levels.csv`, Owon's levels: never in git). Expect `113 balls, 48 inputs` and
+1. **Build host:** `out/fabric/stock-levels.csv` is there from the mapping gateware's build ("Before the first
+   session"); if not, `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json`
+   (35 s; Owon's levels: never in git). Expect `113 balls, 48 inputs` and
    `2 balls whose level depends on a pad reset's polarity: G3 J4`. Should stage 1.3 have found the unit's image
    different, run it on the unit's `fpgaflash.bin` instead and show the owner the difference first.
 2. **Build host:** `python3 tools/gw_build.py --top fh_bus_top` (refuses without the levels file, `--levels` for

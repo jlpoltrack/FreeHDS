@@ -58,7 +58,7 @@ TOP = "fh_top"
 OWN_PULL = ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m")
 LEVELS = ROOT / "out/fabric/stock-levels.csv"
 MAKE_LEVELS = ("python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json "
-               "(docs/gateware-bench.md, stage 2)")
+               "(docs/gateware-bench.md)")
 PIN_TEXT = ""       # the pin file the build used: td_checks holds TD's pad report against its pulls
 
 
@@ -342,7 +342,7 @@ def td(work, host, folder):
         return False
     ok = td_report(log)
     if ok and TOPS[TOP]["pulls"] and (OUT / f"{TOP}.bin").exists():
-        bad = bit_checks(OUT / f"{TOP}.bin")
+        bad = bit_checks(OUT / f"{TOP}.bin", PIN_TEXT, TOPS[TOP]["drive"])
         for w in bad:
             print("  " + w)
         print(f"TD: the bitstream read back: {len(bad) or 'no'} ball{'s' if len(bad) != 1 else ''} differ from the pin "
@@ -353,14 +353,14 @@ def td(work, host, folder):
     return ok
 
 
-def bit_checks(image):
+def bit_checks(image, pin_text, drive):
     """The bitstream read back by tools/re/fpgaio.py: each ball with the pin file's pull, an unused one with the
-    pull-up, and only the balls of ports that may drive in/out."""
+    pull-up, and only the balls of ports in drive (names without index) in/out. Also for the pin mapping's image."""
     sys.path.insert(0, str(ROOT / "tools/re"))
     import fpgaio
     balls = fpgaio.decode(fpgaio.read_bits(str(image))[0], fpgaio.load_db())
     lines = re.findall(r"^\s*set_pin_assignment\s*\{\s*(\S+)\s*\}\s*\{[^}]*?LOCATION\s*=\s*(\w+);[^}]*?"
-                       r"PULLTYPE\s*=\s*(\w+)", PIN_TEXT, re.M)
+                       r"PULLTYPE\s*=\s*(\w+)", pin_text, re.M)
     want = {ball: (port, pull) for port, ball, pull in lines}
     bad = []
     for ball, r in sorted(balls.items()):
@@ -369,9 +369,8 @@ def bit_checks(image):
             bad.append(f"{ball}: {r['direction']}, though the pin file doesn't name it")
         if r["pull"] != pull:
             bad.append(f"{ball} ({port or 'unused'}): pull {r['pull']} in the bitstream, not {pull}")
-        if port and r["direction"] != "in" and port.split("[")[0] not in TOPS[TOP]["drive"]:
-            bad.append(f"{ball} ({port}): {r['direction']} in the bitstream: {TOP} drives only "
-                       + ", ".join(TOPS[TOP]["drive"]))
+        if port and r["direction"] != "in" and port.split("[")[0] not in drive:
+            bad.append(f"{ball} ({port}): {r['direction']} in the bitstream, where only {', '.join(drive)} may drive")
     return bad
 
 

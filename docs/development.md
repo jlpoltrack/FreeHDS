@@ -167,12 +167,12 @@ ssh. Seven things are not in git:
 
 | File | Where it comes from |
 |---|---|
-| `out/pinmap/pinmap.bin`, the mapping bitstream (and `.bit`, for JTAG) | `run.py --bitstream` with TD, or a copy. SHA-256 of the one made on 2026-12-17: `c9d6e5bf49d0841d08e83fd40972eefb4537abf0dbbf0177518e64946239d145` |
+| `out/pinmap/pinmap.bin`, the mapping bitstream (and `.bit`, for JTAG) | `run.py --bitstream` with TD, or a copy. SHA-256 of the one made on 2026-12-18 (stock's levels as pulls; reproducible): `9ad32426e9606a266cc1cdcb74670e95ff27d1bd6af1b90b822a4379b9a81f0d` |
 | `out/pinmap/pins-V6.1.0.csv`, the balls Owon's V6.1.0 uses | `tools/re/fpgaio.py <image> --csv`, or a copy |
 | `out/fabric/fabric-map.json` (4 MB), the chip map `trace.py` needs | a copy, or built with TD ([gateware-tracing.md](gateware-tracing.md#how-it-works)). SHA-256 of the one made on 2026-12-17: `04f77a3f60798d8a4f4d3cabef76544ee8e2567732209f54b293179e2a9f6506` |
 | `out/pinmap/fpga-V6.1.0.bin`, Owon's V6.1.0 image, the reference `tools/gw_bench.py image` compares with | a copy from the build host (Owon's HDS272S V6.1.0 image: [gateware.md](gateware.md)). SHA-256: `41da9f2a7b8471bf947f6c2f2296ce294bf37ea845bc5310377bccdefd48a013` |
-| `out/pinmap/pinmap.bit`, the mapping bitstream for JTAG (the rescue) | as `pinmap.bin`. SHA-256 of the one made on 2026-12-17: `7d6f4466cfd173fd8da6bacf573d3f9715987cf824fdc24c66d289a36fa73d84` |
-| `out/fabric/stock-levels.csv`, the level stock's gateware gives each ball: stage 2's pulls (`gw_build.py --top fh_bus_top`, which refuses without it; `--levels` for another path) | `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json` (35 s), on the build host only; Owon's levels, so never copied into git |
+| `out/pinmap/pinmap.bit`, the mapping bitstream for JTAG (the rescue) | as `pinmap.bin`. SHA-256 of the one made on 2026-12-18: `bb5b63ed45528a91ed901836b71fb25b1e3c2138f4b6979f8b42c5ca7fe5185f` |
+| `out/fabric/stock-levels.csv`, the level stock's gateware gives each ball: the pulls of the mapping gateware and of stage 2's image (`gateware/pinmap/run.py` and `gw_build.py --top fh_bus_top` refuse without it; `--levels` for another path) | `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json` (35 s), on the build host only; Owon's levels, so never copied into git |
 | `out/backup/<unique ID>/`, the unit's backup | `tools/re/backup.py` on the day; keep a second copy |
 
 ## Tools

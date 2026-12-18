@@ -8,7 +8,7 @@ The MCU can't see the FPGA's balls, but the two chips can work out together whic
 | Mapping gateware | `gateware/pinmap/rtl/` |
 | The MCU's half, in the main image | `src/pinmap.c` the procedure, `src/gateware.c` the pins; `:SYSTem:GATEware:MAP?` runs it |
 | Ball list | `gateware/pinmap/balls.py` |
-| All checks, and the bitstream | `python3 gateware/pinmap/run.py [--td \| --bitstream]`, to `out/pinmap/pinmap.bin` (not in git) |
+| All checks, and the bitstream | `python3 gateware/pinmap/run.py [--td \| --bitstream]`, to `out/pinmap/pinmap.bin` (not in git); needs `out/fabric/stock-levels.csv` (`--levels`) |
 | Load it, run it, read the result | `tools/gateware.py write`, `map`; `gateware/pinmap/decode.py` for a stored result |
 
 ## How it works
@@ -40,28 +40,34 @@ MCU, shows as a missing bit; the list comes through all the same, each number be
 
 ## Why nothing should get hurt
 
-- Every ball is an input with the weak pull-up that unused balls have too. Only the 27 likely bus balls have a driver.
+- Every ball is an input with the weak pull of the level stock's gateware gives it (owner, 2026-12-18), from
+  `out/fabric/stock-levels.csv` (`tools/re/fabric/stocklevels.py`, as stage 2's image): a ball stock holds low a
+  pull-down, one it holds high or reads a pull-up, one it doesn't use the pull-up it has under stock. The 27 likely bus
+  balls must be pulled up (stock's, and the MCU's first read takes all ones for silence), or `run.py` refuses. M14
+  (DOUT), which stock drives and the map leaves out, gets a port of its own for its pull. Only the 27 likely bus balls
+  have a driver.
 - The MCU never drives a data line while NE and NOE are low, and the FPGA never drives one otherwise: either rule alone
   prevents a clash. The simulation counts every violation.
 - The FPGA forgets the lines after about 0.2 s without an access.
 - The MCU's half writes no flash; power hold and watchdog go on as always. It refuses when stock's gateware or ours runs.
-- The bitstream read back with `tools/re/fpgaio.py`: 27 balls can be driven, the likely bus balls; the other 154 are
-  inputs, all with a pull-up.
+- The bitstream read back with `tools/re/fpgaio.py` (by `run.py --bitstream` itself, which keeps no image that fails):
+  27 balls can be driven, the likely bus balls; every other ball is an input with the pull the pin file asks for, and
+  TD's pad report says the same.
 
 - **It doesn't stay:** 46 to 84 s after the last code, or after power-on if none comes, it loads the golden image.
 
-The parts stock drives (relays, panel, backlight, generator) see only pull-ups meanwhile, as they do while the FPGA
-loads. Most of those balls are low under stock (58 of 65, `tools/re/fabric/stocklevels.py`), so for up to 84 s they see
-a level stock gives them only while configuring: not checked as harmless, so the warm check applies
-([gateware-bench.md](gateware-bench.md) rule 5). Stage 2's bus image no longer does this: each such ball gets the pull
-of stock's level (owner, 2026-12-18). This gateware still pulls every ball up (built 2026-12-17, before that decision).
+The parts stock drives (relays, panel, backlight, generator) see meanwhile only weak pulls to the levels stock's
+gateware gives them (58 of its 65 outputs low), not the pull-ups all balls have while the FPGA loads. Until 2026-12-18
+this gateware pulled every ball up, a level stock gives those 58 only while configuring. A weak pull is still not a
+driven level, so the warm check applies ([gateware-bench.md](gateware-bench.md) rule 5).
 
 ## Simulated
 
 `run.py` runs the real MCU code against the real gateware (Verilator) on made-up boards with random wiring, clocks and
 noise: the oscillator at both limits, two balls on one line, a data line on an unexpected ball, a dead data line, a
 missing line, the MCU starting over, slow MCU code, a reload, ordinary firmware on this gateware, and other gateware under
-this program, and nobody mapping at all. TD places and routes it in 2,719 LUTs and 1,018 registers, with 0.49 ns to spare at the fastest oscillator.
+this program, and nobody mapping at all. The simulated board holds each quiet ball at its pull, as the pin file gives it. TD places and routes it in 2,717 LUTs
+and 1,015 registers, with 0.74 ns to spare at the fastest oscillator.
 
 ## Running it
 

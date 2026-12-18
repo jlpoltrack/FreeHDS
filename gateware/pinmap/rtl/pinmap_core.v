@@ -139,7 +139,7 @@ module pinmap_core #(
         if (rst || (armed && idle[IDLE_BITS])) armed <= 1'b0;
     end
 
-    // Stock's outputs see only pull-ups meanwhile, so this gateware doesn't stay when nobody maps
+    // Stock's outputs see only weak pulls meanwhile, so this gateware doesn't stay when nobody maps
     reg  [ALONE_BITS:0] alone;
     wire give_up = &alone[ALONE_BITS-1:0] && !alone[ALONE_BITS];
     always @(posedge clk)

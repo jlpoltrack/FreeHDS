@@ -142,6 +142,46 @@ class Pulls(unittest.TestCase):
         self.assertEqual(gw_build.check_pulls({}, got), ["the pin file asks for no pull at all"])
 
 
+class PinmapPulls(unittest.TestCase):
+    """The pin mapping gateware (gateware/pinmap/balls.py): every ball it doesn't drive pulled as stock holds it."""
+
+    def setUp(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gateware/pinmap"))
+        import balls
+        self.b = balls
+        names = balls.balls()
+        self.bus, self.high, self.low, self.free = names[0], names[40], names[41], names[42]
+        self.levels = {r["ball"]: r for r in (
+            level(self.bus, "inout", "-", "PULLUP", "input"), level(self.high, "out", "1"),
+            level(self.low, "out", "0", how="clock"), level(self.free, "out", "float", "NONE", "tri-stated"),
+            level("M14", "out", "0"))}
+
+    def test_selection(self):
+        pull, bad = self.b.pulls(self.levels)
+        self.assertEqual(bad, [])
+        at = dict(zip(self.b.balls(), pull))
+        self.assertEqual([at[x] for x in (self.bus, self.high, self.low, self.free)],
+                         ["PULLUP", "PULLUP", "PULLDOWN", "NONE"])
+        self.assertEqual({p for x, p in at.items() if x not in self.levels}, {"PULLUP"}, "unused by stock: pulled up")
+        self.assertEqual(self.b.rests(pull)[40:43], "UDF")
+        pins = self.b.pin_file(pull, self.levels)
+        self.assertIn("{ held } { LOCATION = M14; IOSTANDARD = LVCMOS33; PULLTYPE = PULLDOWN; }", pins)
+        self.assertEqual(pins.count("set_pin_assignment"), len(self.b.balls()) + 1)
+        self.assertIn(f"LOCATION = {self.low}; IOSTANDARD = LVCMOS33; PULLTYPE = PULLDOWN;", pins)
+
+    def test_refusals(self):
+        bad = self.b.pulls(dict(self.levels, **{self.bus: level(self.bus, "out", "0")}))[1]
+        self.assertIn(f"{self.bus}: a likely bus ball, but stock gives it PULLDOWN rather than a pull-up", bad)
+        bad = self.b.pulls(dict(self.levels, T3=level("T3", "out", "0")))[1]
+        self.assertIn("T3: stock gives it 0, but it is a configuration or JTAG ball", bad)
+        self.assertIn("2 balls stock holds that the map leaves out (M14 T3), not 1", " ".join(bad))
+        levels = dict(self.levels)
+        del levels["M14"]
+        self.assertIn("0 balls stock holds that the map leaves out", " ".join(self.b.pulls(levels)[1]))
+        bad = self.b.pulls(dict(self.levels, **{self.high: level(self.high, "out", "?")}))[1]
+        self.assertIn(f"{self.high}: no pull for stock's level '?' (steady)", bad)
+
+
 class Judge(unittest.TestCase):
     """stocklevels.py's reading of a ball's levels over the run."""
 

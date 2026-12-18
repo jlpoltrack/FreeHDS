@@ -38,10 +38,10 @@ BALLS = ROOT / "gateware/constraints/balls.csv"
 REFERENCE = ROOT / "out/pinmap/fpga-V6.1.0.bin"
 MAP = ROOT / "out/fabric/fabric-map.json"
 # Not in git; their SHA-256 as recorded in docs/development.md "On another machine"
-FILES = {"out/pinmap/pinmap.bin": "c9d6e5bf49d0841d08e83fd40972eefb4537abf0dbbf0177518e64946239d145",
+FILES = {"out/pinmap/pinmap.bin": "9ad32426e9606a266cc1cdcb74670e95ff27d1bd6af1b90b822a4379b9a81f0d",
          "out/fabric/fabric-map.json": "04f77a3f60798d8a4f4d3cabef76544ee8e2567732209f54b293179e2a9f6506",
          "out/pinmap/fpga-V6.1.0.bin": "41da9f2a7b8471bf947f6c2f2296ce294bf37ea845bc5310377bccdefd48a013",
-         "out/pinmap/pinmap.bit": "7d6f4466cfd173fd8da6bacf573d3f9715987cf824fdc24c66d289a36fa73d84"}
+         "out/pinmap/pinmap.bit": "bb5b63ed45528a91ed901836b71fb25b1e3c2138f4b6979f8b42c5ca7fe5185f"}
 SPI_CONFIG = ("cso_b", "cclk", "mosi", "miso")   # SPI1's balls: undriven, or the MCU can't reach the flash
 SAME, STOP, ASK = 0, 1, 2
 VDIV = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10]   # the scope's ten ranges at probe 1x
