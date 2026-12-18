@@ -32,6 +32,10 @@ module fh_core #(
     output     [1:0]  fe_dc,
     output     [1:0]  fe_bwl,
     output     [1:0]  fe_pos,
+    output     [13:0] dac,
+    output            gen_off,
+    output            gen_range,
+    output            gen_offset,
     output            lcd_reset,
     output            lcd_cs,
     output            lcd_scl,
@@ -54,8 +58,8 @@ module fh_core #(
     wire        wr, rd_end, rd_busy, unlocked;
     wire [7:0]  wa, ra;
     wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec, rd_fe, rd_vrt, rd_panel, rd_board, rd_phase, rd_trc;
-    wire [15:0] rd_shot;
-    wire [3:1]  open;
+    wire [15:0] rd_shot, rd_gen;
+    wire [4:1]  open;
     reg  [15:0] rd;
 
     // Three clocks from address to answer: two for a block's RAM and its output register, one to merge the blocks
@@ -111,7 +115,7 @@ module fh_core #(
 
     always @(posedge clk)
         rd <= rd_trc | rd_sys | rd_pal | rd_adc | rd_acq | rd_rec | rd_fe | rd_vrt | rd_panel | rd_board | rd_phase |
-              rd_shot |
+              rd_shot | rd_gen |
               (ra == `R_LCD_DATA ? f_back : ra == `R_LCD_WRITE ? {f_gate, f_wa} : 16'd0);
 
     // What drives a relay, a DAC, the generator or any other part takes its writes from here, not from wr
@@ -132,6 +136,10 @@ module fh_core #(
                      .wd(wd),
                      .ra(ra), .rd(rd_fe), .pin_att(fe_att), .pin_gain(fe_gain), .pin_dc(fe_dc), .pin_bwl(fe_bwl),
                      .pin_pos(fe_pos), .gnd(gnd));
+    gen dds (.clk(clk), .rst(rst), .alive(alive), .open(open[4]), .wr(wr_hw), .wa(wa), .wd(wd), .ra(ra),
+             .rd_end(rd_end), .rd(rd_gen), .pin_dac(dac), .pin_off(gen_off), .pin_range(gen_range),
+             .pin_offset(gen_offset));
+
     wire signed [7:0] v_a, v_b;
     vertical scale (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_vrt), .gnd(gnd), .in_a(s_a),
                     .in_b(s_b),

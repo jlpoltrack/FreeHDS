@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lint and simulate the gateware: one command, non-zero exit on any failure. Standard library only.
 
-    python3 gateware/sim/run.py [--no-lint] [acq|adc|bus|capture|count|frame|front|margin|panel|rdq|top|trace|...]
+    python3 gateware/sim/run.py [--no-lint] [acq|adc|bus|capture|count|frame|front|gen|margin|panel|rdq|top|trace|...]
 
 Needs iverilog, vvp and verilator: on PATH, or in $OSS_CAD_SUITE/bin, or in SDKs/oss-cad-suite beside the Repos folder.
 Outputs go to build/gateware-sim/ (frame.png: the picture that came out of the pixel stream, panel.png: the one the
@@ -19,6 +19,7 @@ import sys
 import zlib
 
 import acq_model
+import gen_model
 import trace_model
 
 GW = pathlib.Path(__file__).resolve().parent.parent
@@ -50,7 +51,7 @@ def run(cmd, **kw):
 
 # seconds alone, 2026-12-17: the longest start first
 SLOW = {"panel": 250, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "trace": 30,
-        "front": 28}
+        "front": 28, "gen": 90}
 
 
 def lint():
@@ -147,6 +148,11 @@ def simulate(name, captures, seed):
         (OUT / "trace.txt").write_text("".join(trace_model.text(c) + "\n" for c in pics))
         (OUT / "trace.out").unlink(missing_ok=True)
         args = [f"+cases={OUT}/trace.txt", f"+out={OUT}/trace.out"]
+    if name == "gen":
+        script, caps = gen_model.make(seed)
+        (OUT / "gen.txt").write_text("\n".join(script) + "\n")
+        (OUT / "gen.out").unlink(missing_ok=True)
+        args = [f"+cases={OUT}/gen.txt", f"+out={OUT}/gen.out"]
     if name == "acq":
         cases = acq_model.make(captures, seed)
         (OUT / "acq.txt").write_text("".join(acq_model.text(c) + "\n" for c in cases))
@@ -167,6 +173,9 @@ def simulate(name, captures, seed):
         write_png(OUT / "panel.png", [int(line, 16) for line in (OUT / "panel.hex").read_text().split()])
     if name == "acq" and ok:
         ok, more = acq_report(cases, (OUT / "acq.out").read_text().splitlines())
+        text += more
+    if name == "gen" and ok:
+        ok, more = gen_model.report(caps, (OUT / "gen.out").read_text().splitlines())
         text += more
     if name == "trace" and ok:
         ok, more = trace_report(pics, (OUT / "trace.out").read_text().splitlines())

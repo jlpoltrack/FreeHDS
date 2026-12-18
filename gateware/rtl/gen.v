@@ -1,0 +1,210 @@
+// The generator at stock's registers (docs/gateware-registers.md, "The generator"): DDS, table, square, pulse, 5B,
+// the PWMs of 54 and 56. Not playing (off, shut, locked, reset, no clock) the DAC's code is 2000, as stock's.
+`include "fh_regs.vh"
+module gen #(
+    parameter [13:0] PWM_CLKS = 14'd12_500          // stock's period for 54 and 56: their values are counts of it
+) (
+    input             clk,
+    input             rst,
+    input             alive,        // the PLL's lock, straight from it
+    input             open,         // the lock's group
+    input             wr,           // wr_hw: only while unlocked
+    input      [7:0]  wa,
+    input      [15:0] wd,
+    input      [7:0]  ra,
+    input             rd_end,
+    output reg [15:0] rd,
+    output reg [13:0] pin_dac,
+    output            pin_off,      // E6: B8's bit 0
+    output            pin_range,    // C5: 54's PWM
+    output            pin_offset    // D5: 56's PWM
+);
+    localparam [13:0] MID = 14'h2000;
+    wire take = wr && open;
+
+    // Settings. A 48-bit value is taken whole with its high word
+    reg [15:0] s0, s1, s2, h0, h1, h2, l0, l1, l2, duty, amp, range, offset;
+    reg [47:0] step, half_hi, half_lo;
+    reg [3:0]  engine;
+    reg        on, off;
+    initial begin
+        {s0, s1, s2, h0, h1, h2, l0, l1, l2, amp, range, offset} = {12{16'd0}};
+        duty = 16'h8000;
+        {step, half_hi, half_lo} = {3{48'd0}};
+        engine = 4'd0;
+        on  = 1'b0;
+        off = 1'b1;
+        pin_dac = MID;
+    end
+
+    reg live;
+    initial live = 1'b0;
+    always @(posedge clk or negedge alive)
+        if (!alive) live <= 1'b0;
+        else live <= open && !rst;
+    wire run = live && on;
+
+    // The table: written at pos through its own port; read by the DDS while playing, else at pos for the bus
+    reg  [12:0] pos, waddr, addr;
+    reg         wrap, we;
+    reg  [13:0] wdata;
+    wire [13:0] q;
+    initial {pos, waddr, addr, wrap, we, wdata} = {39'd0, 2'b00, 14'd0};
+
+    always @(posedge clk) begin
+        we    <= take && wa == `R_GEN_TABLE;
+        waddr <= pos;
+        wdata <= wd[13:0];
+        if (take && wa == `R_GEN_TABLE) begin
+            pos  <= pos + 13'd1;
+            wrap <= wrap || &pos;
+        end
+        if (rd_end && ra == `R_GEN_TABLE && !run) pos <= pos + 13'd1;
+        if (take) case (wa)
+            `R_GEN_STEP0:   s0 <= wd;
+            `R_GEN_STEP1:   s1 <= wd;
+            `R_GEN_STEP2:   begin
+                s2   <= wd;
+                step <= {wd, s1, s0};
+            end
+            `R_GEN_TABLE_RST: begin
+                pos  <= 13'd0;
+                wrap <= 1'b0;
+            end
+            `R_GEN_HIGH0:   h0 <= wd;
+            `R_GEN_HIGH1:   h1 <= wd;
+            `R_GEN_HIGH2:   begin
+                h2      <= wd;
+                half_hi <= {wd, h1, h0};
+            end
+            `R_GEN_LOW0:    l0 <= wd;
+            `R_GEN_LOW1:    l1 <= wd;
+            `R_GEN_LOW2:    begin
+                l2      <= wd;
+                half_lo <= {wd, l1, l0};
+            end
+            `R_GEN_ENGINE:  engine <= wd[3:0];
+            `R_GEN_DUTY:    duty   <= wd;
+            `R_GEN_ON:      on     <= wd[0];
+            `R_GEN_OFF:     off    <= wd[0];
+            `R_GEN_RANGE:   range  <= wd;
+            `R_GEN_AMP:     amp    <= wd;
+            `R_GEN_OFFSET:  offset <= wd;
+            default: ;
+        endcase
+        if (!open) begin                            // shutting turns the output off; opening never turns it on
+            on  <= 1'b0;
+            off <= 1'b1;
+        end
+        if (rst) begin
+            {s0, s1, s2, h0, h1, h2, l0, l1, l2, amp, range, offset} <= {12{16'd0}};
+            duty <= 16'h8000;
+            {step, half_hi, half_lo} <= {3{48'd0}};
+            engine <= 4'd0;
+            on   <= 1'b0;
+            off  <= 1'b1;
+            pos  <= 13'd0;
+            wrap <= 1'b0;
+            we   <= 1'b0;
+        end
+    end
+
+    // The phase rests at 0 while not playing. Square (engine 1): at 0 and at a half it stops for HIGH or LOW + 1 clocks
+    reg  [47:0] p, hold;
+    wire [47:0] n = p + step;
+    wire        square = engine == 4'd1;
+    initial {p, hold} = 96'd0;
+    always @(posedge clk)
+        if (!run) begin
+            p    <= 48'd0;
+            hold <= half_lo;
+        end else if (square && hold != 48'd0) hold <= hold - 48'd1;
+        else if (square && n[47] != p[47]) begin
+            p    <= {n[47], 47'd0};
+            hold <= n[47] ? half_hi : half_lo;
+        end else p <= n;
+
+    // Sample, centred, times 5B / 65536 rounded down, back to offset binary: 8 clocks from the phase to the pad
+    reg        hi1, hi2, hi3, cmp1, cmp2, cmp3;
+    reg [6:0]  play;
+    reg [13:0] smp;
+    reg signed [13:0] ma;
+    reg signed [16:0] mb;
+    reg signed [30:0] m1, m2;
+    initial {hi1, hi2, hi3, cmp1, cmp2, cmp3, play, smp, ma, mb, m1, m2} = {6'd0, 7'd0, 14'd0, 14'd0, 17'd0, 62'd0};
+    always @(posedge clk) begin
+        addr <= run ? p[47:35] : pos;
+        {hi1, hi2, hi3} <= {p[47:32] < duty, hi1, hi2};
+        {cmp1, cmp2, cmp3} <= {engine == 4'd4, cmp1, cmp2};
+        smp  <= cmp3 ? {14{hi3}} : q;
+        ma   <= $signed({~smp[13], smp[12:0]});
+        mb   <= $signed({1'b0, amp});
+        m1   <= ma * mb;
+        m2   <= m1;
+        play <= {play[5:0], run};          // run as the phase passes each stage
+    end
+    always @(posedge clk or negedge alive)
+        if (!alive) pin_dac <= MID;
+        else pin_dac <= play[6] && live ? {~m2[29], m2[28:16]} : MID;
+    wire unused = &{1'b0, m2[30], m2[15:0]};           // the product's sign copy and its fraction
+
+    genvar i;
+    generate
+        for (i = 0; i < 14; i = i + 1) begin : bit_
+`ifdef YOSYS
+            (* ram_style = "block" *)               // TD's own names for its blocks are unknown to Yosys
+`else
+            (* ram_style = "bram" *)
+`endif
+            reg mem [0:8191];
+            reg r, o;
+            initial {r, o} = 2'b00;
+            always @(posedge clk) begin
+                if (we) mem[waddr] <= wdata[i];
+                r <= mem[addr];
+                o <= r;
+            end
+            assign q[i] = o;
+        end
+    endgenerate
+
+    // 54 and 56: high while the count is below the value, taken over at a period's start, as stock's
+    reg [13:0] count;
+    reg [15:0] run54, run56;
+    reg [1:0]  pwm;
+    initial {count, run54, run56, pwm} = {14'd0, 32'd0, 2'b00};
+    always @(posedge clk) begin
+        count <= count == PWM_CLKS - 14'd1 ? 14'd0 : count + 14'd1;
+        if (count == PWM_CLKS - 14'd1) begin
+            run54 <= range;
+            run56 <= offset;
+        end
+        pwm <= {{2'b00, count} < run56, {2'b00, count} < run54};
+    end
+    assign pin_off    = live && off;
+    assign pin_range  = live && pwm[0];
+    assign pin_offset = live && pwm[1];
+
+    always @(posedge clk)
+        case (ra)
+            `R_GEN_STEP0:     rd <= s0;
+            `R_GEN_STEP1:     rd <= s1;
+            `R_GEN_STEP2:     rd <= s2;
+            `R_GEN_TABLE_RST: rd <= {wrap, 2'd0, pos};
+            `R_GEN_TABLE:     rd <= run ? 16'd0 : {2'd0, q};
+            `R_GEN_HIGH0:     rd <= h0;
+            `R_GEN_HIGH1:     rd <= h1;
+            `R_GEN_HIGH2:     rd <= h2;
+            `R_GEN_LOW0:      rd <= l0;
+            `R_GEN_LOW1:      rd <= l1;
+            `R_GEN_LOW2:      rd <= l2;
+            `R_GEN_ENGINE:    rd <= {12'd0, engine};
+            `R_GEN_DUTY:      rd <= duty;
+            `R_GEN_ON:        rd <= {15'd0, on};
+            `R_GEN_OFF:       rd <= {15'd0, off};
+            `R_GEN_RANGE:     rd <= range;
+            `R_GEN_AMP:       rd <= amp;
+            `R_GEN_OFFSET:    rd <= offset;
+            default:          rd <= 16'd0;
+        endcase
+endmodule

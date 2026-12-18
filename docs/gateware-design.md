@@ -2,7 +2,7 @@
 
 Status, 2026-12-18: the skeleton, the bus, the system registers, the MCU's side of the display and the capture
 (sampling, peak detect, high resolution, roll, every trigger kind, 64K samples), the traces and graticule (moved, zoomed
-and scaled), the panel and the ADC's clocks are built and simulated, and TD places and routes them at 125 MHz ("Built so
+and scaled), the panel, the ADC's clocks and the generator are built and simulated, and TD places and routes them at 125 MHz ("Built so
 far" below); nothing has been loaded into a scope. The rest is first thoughts (2026-12-16) on an EG4X20 design for the
 core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one channel, 32K on two). The plan is in
 [gateware-plan.md](gateware-plan.md), the safety steps in [gateware.md](gateware.md).
@@ -26,6 +26,7 @@ core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one
 | `record_mem.v`, `record_block.v`, `readout.v` | The record in all 16 ERAM32K blocks, and the MCU's way through it at the bus's full pace |
 | `traces.v`, `trace_cols.v`, `trace_layer.v`, `trace_pixel.v` | The FPGA's own layer: each frame, 300 columns of each channel's span over a view of the shown record (start and step in 1/256 point, interpolated at the column edges, gain and position for each channel, a 3-pixel pen) into a double-buffered store (4 ERAM9K), drawn under the MCU's frame with stock's graticule and colours; its read port serves the panel first and the read-back between |
 | `record_port.v` | The record's one read port, shared: readout goes first and is never held (two clocks in a row after RD_POS, then one a read), the trace drawer every clock readout leaves free; a word comes 3 clocks after its grant; readout's addresses wrap inside the shown record's half, the drawer's inside the one it took at its start |
+| `gen.v` | The generator at stock's registers: a 48-bit DDS over the 8192 x 14 table (13 ERAM9K: TD packs 9 of the bits as 1K x 9), stock's square engine, pulse by comparison, the factor `5B` (one multiplier), the PWMs of `54` and `56`; the DAC at mid-scale whenever it doesn't play, clock or not |
 | `vendor/pll_125.v`, `vendor/fpga_reboot.v` | The PLL, and the multi-boot cell (`rebootn` high from configuration on) |
 
 Registers and the bus timing it needs: [gateware-registers.md](gateware-registers.md). Tests and builds:
@@ -33,8 +34,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 8378 (42.7 %) | 5875 (30.0 %) | 42 of 64 ERAM9K, 16 of 16 ERAM32K | 126 MHz; 0.05 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 18930 (96.6 %) | 6891 (35.2 %) | 16 ERAM32K, 42 ERAM9K | no timing |
+| TD 2026.2 SP1, routed | 8961 (45.7 %) | 6453 (32.9 %) | 55 of 64 ERAM9K, 16 of 16 ERAM32K; 11 multipliers | 125.5 MHz; 0.035 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 20390 (104.0 %) | 7579 (38.7 %) | 16 ERAM32K, 56 ERAM9K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
@@ -69,7 +70,7 @@ What differs from the first thoughts, and why:
   and checks that the bus registers sit in the pads and the reload signal reaches the configuration logic.
 - **Settled after the first review** (owner, 2026-12-17), in [gateware-registers.md](gateware-registers.md#rules-for-new-registers):
   three clocks of read latency, the hardware lock, the frame read back by the MCU, and the rules for new registers.
-- **One frame buffer**, so a frame can tear while the MCU writes it. A second would need 38 more ERAM9K blocks; 22 are
+- **One frame buffer**, so a frame can tear while the MCU writes it. A second would need 38 more ERAM9K blocks; 9 are
   left.
 
 ## Repository layout
@@ -176,18 +177,19 @@ record does the same in both. A range is three things in a row, for either chann
 ## MCU interface
 
 Keep stock's mapping (`0x60000000 + (index << 17)`, 256 registers of 16 bits) so the firmware's bus setup stays as
-it is; the contents are new, except that the display's first registers stay at stock's indexes ("Built so far"):
+it is; the contents are new, except that the display's first registers and the generator's stay at stock's indexes
+("Built so far"):
 
 | Indexes | Block |
 |---|---|
 | `00`-`0F` | System: ID (`FH` `DS`), version, build hash, status, scratch, reboot (`rebootn` with an address) |
 | `10`-`2F` | Acquisition: rate, mode, depth, pre-trigger, segments, start/stop, status |
 | `30`-`4F` (but `49`) | Trigger: sources, thresholds, sequencer times, sweep, force; trigger address and fraction |
-| `50`-`6F` | Front end: DACs, relays, coupling, gain, interleave corrections |
+| `50`-`6F` | Front end: DACs, relays, coupling, gain, interleave corrections; the generator's `54`, `56`, `5B` |
 | `70`-`7F` | Readout: start address, count, and a data port that gives two samples per read and moves on by itself |
-| `80`-`9F` | Measurements and counter |
-| `A0`-`BF` | Generator (but `AB`, `AD`) |
-| `C0`-`DF` | Display: palette, screen read-back; at stock's indexes `01`, `02` (frame port), `03` (layers), `49` (ready), `AB` (buzzer), `AD` (backlight), `FC` (panel setup) |
+| `80`-`90` | Generator, at stock's indexes (`8F` ours), and `B8` |
+| `91`-`9F`, `A6`-`BF` (but `AB`, `AD`, `B8`) | Measurements and counter |
+| `C0`-`DF` | Display: palette, trace view; at stock's indexes `A0`-`A5` (screen read-back), `01`, `02` (frame port), `03` (layers), `49` (ready), `AB` (buzzer), `AD` (backlight), `FC` (panel setup) |
 | `E0`-`FF` | Debug and spare |
 
 - **Settings are staged and applied together** by one write (stock's `10` works that way), so a capture never sees
@@ -208,8 +210,11 @@ it is; the contents are new, except that the display's first registers stay at s
 
 ## Generator
 
-DDS with a 48-bit phase accumulator; a quarter-wave sine table plus an arbitrary table in ERAM9K; square and pulse
-by comparing the phase, not from a table; modulation, sweep and burst as inputs to phase, frequency and amplitude.
+Built (2026-12-18, `gen.v`, [gateware-registers.md](gateware-registers.md)): stock's registers and meanings, so stock's
+driver works unchanged; a 48-bit phase accumulator over stock's 8192 x 14 table in 13 ERAM9K; stock's square engine and
+pulse by comparing the phase; `5B` as a factor about mid-scale; `54` and `56` as stock's PWMs. Off is mid-scale, stock's
+level. Later: modulation, sweep and burst as inputs to phase, frequency and amplitude; if the ERAM9K run short, a
+quarter-wave sine plus a smaller arbitrary table (the plan's budget).
 
 ## Simulation before hardware
 

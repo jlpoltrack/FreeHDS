@@ -90,6 +90,26 @@
 `define R_VRT_CLIP    8'h67
 `define R_VRT_POS     8'h68
 
+// The generator, at stock's indexes with stock's meaning (src/gen.c), but GEN_DUTY and engine 4
+`define R_GEN_RANGE   8'h54   // PWM of 12,500 clocks
+`define R_GEN_OFFSET  8'h56   // PWM of 12,500 clocks
+`define R_GEN_AMP     8'h5B   // the samples' factor, 65536 for one
+`define R_GEN_STEP0   8'h80   // 80-82: phase step, taken with 82
+`define R_GEN_STEP1   8'h81
+`define R_GEN_STEP2   8'h82
+`define R_GEN_TABLE_RST 8'h83 // a write starts the table over; reads the position
+`define R_GEN_TABLE   8'h84
+`define R_GEN_HIGH0   8'h85   // 85-87: square, clocks held high less 1, taken with 87
+`define R_GEN_HIGH1   8'h86
+`define R_GEN_HIGH2   8'h87
+`define R_GEN_LOW0    8'h88   // 88-8A: and low, taken with 8A
+`define R_GEN_LOW1    8'h89
+`define R_GEN_LOW2    8'h8A
+`define R_GEN_ENGINE  8'h8B
+`define R_GEN_DUTY    8'h8F   // ours: engine 4's share of the period high
+`define R_GEN_ON      8'h90
+`define R_GEN_OFF     8'hB8
+
 `define FH_REBOOT_KEY 16'hB007
 `define FH_UNLOCK_HIGH 8'h5A  // the unlock key's high byte; the low one is the map's version
 
