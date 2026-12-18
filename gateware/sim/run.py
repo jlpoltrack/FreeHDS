@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Lint and simulate the gateware: one command, non-zero exit on any failure. Standard library only.
 
-    python3 gateware/sim/run.py [--no-lint] [acq|adc|bus|capture|count|frame|front|margin|panel|rdq|top|trace|...]
+    python3 gateware/sim/run.py [--no-lint] [--sim verilator] [acq|adc|bus|capture|count|frame|front|margin|...]
 
 Needs iverilog, vvp and verilator: on PATH, or in $OSS_CAD_SUITE/bin, or in SDKs/oss-cad-suite beside the Repos folder.
 Outputs go to build/gateware-sim/ (frame.png: the picture that came out of the pixel stream, panel.png: the one the
-panel's model showed).
+panel's model showed). With --sim verilator each bench is built once per change of its sources, into
+build/gateware-sim/verilator/.
 """
 import argparse
 import concurrent.futures
+import hashlib
 import os
 import pathlib
 import re
@@ -27,6 +29,8 @@ OUT = ROOT / "build" / "gateware-sim"
 BUILD_ID = 0x1234567E
 TIMEOUT = 1200                              # panel takes 250 s alone, 400 s and more beside other runs
 TRACE_PICTURES = 20        # tb_trace: random records drawn and compared pixel by pixel
+QUICK_PICTURES = 13        # the fewest that hold every format zoomed in and out, and case 12's cancelled pass
+QUICK_CAPTURES = 300       # tb_acq: 9-11 refused over seeds 1-3, where acq_report wants more than 5 of each kind
 
 
 def tool(name):
@@ -44,8 +48,48 @@ def sources():
     return sorted(str(p) for p in (GW / "rtl").glob("*.v")), sorted(str(p) for p in (GW / "rtl/vendor").glob("*.v"))
 
 
+def bench_files(name):
+    """Everything a bench is built from, in the order the simulators take it."""
+    rtl, vendor = sources()
+    models = sorted(str(p) for p in (GW / "sim/models").glob("*.v"))
+    return [str(GW / f"sim/tb/tb_{name}.v"), str(GW / "sim/tb/mcu_bus.v"), *rtl, *vendor, *models]
+
+
 def run(cmd, **kw):
     return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT, **kw)
+
+
+# Lint and style warnings are the design's lint's job (-Wall there); the benches' delays come from variables.
+# C++ at Verilator's -Os: -O2 ran panel 3 % faster and took 2 s longer to build (2026-12-18)
+VL_FLAGS = ["--binary", "--timing", "--timescale", "1ns/1ps", "-Wno-lint", "-Wno-style", "-Wno-ZERODLY"]
+
+
+# Benches that stay on Icarus under --sim verilator, and why (two states only: no z in a register)
+ICARUS_ONLY = {"bus": "its pad's delay is a register that holds z, so Verilator's reads never wait for it"}
+
+
+def vl_build(name, jobs):
+    """(binary or None, text): the bench built by Verilator, or the one built before from the same sources."""
+    files = bench_files(name) + sorted(str(p) for p in (GW / "rtl").glob("*.vh")) + [str(OUT / "build_id.vh")]
+    key = hashlib.sha256(run([tool("verilator"), "--version"]).stdout.encode() + "\0".join(VL_FLAGS).encode())
+    for f in files:
+        key.update(f"\0{os.path.relpath(f, ROOT)}\0".encode() + pathlib.Path(f).read_bytes())
+    home = OUT / "verilator"
+    done = home / f"{name}-{key.hexdigest()[:16]}"
+    if (done / f"Vtb_{name}").exists():
+        return done / f"Vtb_{name}", ""
+    tmp = home / f"{done.name}.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    home.mkdir(exist_ok=True)
+    r = run([tool("verilator"), *VL_FLAGS, "-j", str(jobs), "-I" + str(GW / "rtl"), "-I" + str(OUT), "--top-module",
+             f"tb_{name}", "-Mdir", str(tmp), *bench_files(name)])
+    if r.returncode or "%Warning" in r.stdout:
+        return None, "".join(line + "\n" for line in r.stdout.splitlines() if line.startswith("%")) or r.stdout
+    for old in home.glob(f"{name}-*"):         # one build per bench: the last
+        if old != tmp:
+            shutil.rmtree(old, ignore_errors=True)
+    tmp.rename(done)
+    return done / f"Vtb_{name}", ""
 
 
 # seconds alone, 2026-12-17: the longest start first
@@ -116,16 +160,23 @@ def loader_writes():
     return writes + [(0xFC, int(r + v, 16)) for r, v in pairs], pal
 
 
-def simulate(name, captures, seed):
+def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES):
     """(passed, text to print)"""
-    rtl, vendor = sources()
-    models = [str(p) for p in (GW / "sim/models").glob("*.v")]
-    vvp = OUT / f"{name}.vvp"
-    r = run([tool("iverilog"), "-g2012", "-Wall", "-Wno-timescale", "-o", str(vvp), "-s", f"tb_{name}",
-             "-I" + str(GW / "rtl"), "-I" + str(OUT), str(GW / f"sim/tb/tb_{name}.v"), str(GW / "sim/tb/mcu_bus.v"),
-             *rtl, *vendor, *models])
-    if r.returncode or r.stdout.strip():           # a warning fails too
-        return False, r.stdout
+    if sim == "verilator" and name in ICARUS_ONLY:
+        ok, text = simulate(name, captures, seed, "icarus", jobs, pictures)
+        return ok, f"{name}: on Icarus: {ICARUS_ONLY[name]}\n" + text
+    if sim == "verilator":
+        binary, text = vl_build(name, jobs)
+        if binary is None:
+            return False, text + f"{name}: Verilator's build FAILED\n"
+        cmd = [str(binary), "+verilator+quiet"]
+    else:
+        vvp = OUT / f"{name}.vvp"
+        r = run([tool("iverilog"), "-g2012", "-Wall", "-Wno-timescale", "-o", str(vvp), "-s", f"tb_{name}",
+                 "-I" + str(GW / "rtl"), "-I" + str(OUT), *bench_files(name)])
+        if r.returncode or r.stdout.strip():           # a warning fails too
+            return False, r.stdout
+        cmd = [tool("vvp"), "-n", str(vvp)]
     args = []
     if name == "frame":
         pal, words, rgb = test_picture()
@@ -143,7 +194,7 @@ def simulate(name, captures, seed):
         args = [f"+writes={OUT}/panel.writes", f"+frame={OUT}/panel.frame", f"+want={OUT}/panel.want",
                 f"+out={OUT}/panel.hex"]
     if name == "trace":
-        pics = trace_model.make(TRACE_PICTURES, seed)
+        pics = trace_model.make(pictures, seed)
         (OUT / "trace.txt").write_text("".join(trace_model.text(c) + "\n" for c in pics))
         (OUT / "trace.out").unlink(missing_ok=True)
         args = [f"+cases={OUT}/trace.txt", f"+out={OUT}/trace.out"]
@@ -151,9 +202,10 @@ def simulate(name, captures, seed):
         cases = acq_model.make(captures, seed)
         (OUT / "acq.txt").write_text("".join(acq_model.text(c) + "\n" for c in cases))
         (OUT / "acq.out").unlink(missing_ok=True)
-        args = [f"+cases={OUT}/acq.txt", f"+out={OUT}/acq.out"]
+        # About one capture in six reads the record kept from the last: ask for one in ten
+        args = [f"+cases={OUT}/acq.txt", f"+out={OUT}/acq.out", f"+kept={captures // 10}"]
     try:
-        r = run([tool("vvp"), "-n", str(vvp), *args])
+        r = run([*cmd, *args])
     except subprocess.TimeoutExpired:
         return False, f"{name}: no end after {TIMEOUT} s\n"
     text = r.stdout
@@ -208,19 +260,27 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tests", nargs="*", help=f"any of {', '.join(tests)} (default: all)")
     ap.add_argument("--no-lint", action="store_true")
-    ap.add_argument("--captures", type=int, default=1000,
+    ap.add_argument("--captures", type=int,
                     help="random captures for acq (default 1000, and half as many Nth-edge ones)")
+    ap.add_argument("--quick", action="store_true",
+                    help=f"fewer cases: acq {QUICK_CAPTURES} captures, trace {QUICK_PICTURES} pictures")
     ap.add_argument("--seed", type=int, default=1, help="what makes them random (default 1)")
+    ap.add_argument("--sim", choices=("icarus", "verilator"), default="icarus",
+                    help="the simulator (default icarus); Verilator's builds are kept in build/gateware-sim/verilator/")
     a = ap.parse_args()
     if set(a.tests) - set(tests):
         ap.error(f"unknown test; there are {', '.join(tests)}")
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{BUILD_ID:08X}\n")
     names = a.tests or tests
+    captures = a.captures or (QUICK_CAPTURES if a.quick else 1000)
+    pictures = QUICK_PICTURES if a.quick else TRACE_PICTURES
+    cores = os.cpu_count() or 4
     # Longest first, on every core: the panel test alone takes about four minutes
-    with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
+    with concurrent.futures.ThreadPoolExecutor(cores) as pool:
         linted = None if a.no_lint else pool.submit(lint)
-        jobs = {n: pool.submit(simulate, n, a.captures, a.seed) for n in sorted(names, key=lambda n: -SLOW.get(n, 0))}
+        jobs = {n: pool.submit(simulate, n, captures, a.seed, a.sim, max(1, cores // len(names)), pictures)
+                for n in sorted(names, key=lambda n: -SLOW.get(n, 0))}
         failed = [] if linted is None or linted.result() else ["lint"]
         for name in names:
             ok, text = jobs[name].result()

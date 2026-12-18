@@ -74,8 +74,10 @@ The FPGA design in `gateware/` ([gateware-design.md](gateware-design.md)) has it
 `SDKs/oss-cad-suite` beside the `Repos` folder):
 
     python3 gateware/sim/run.py            # Verilator lint and every testbench (Icarus); any failure or warning exits 1
+    python3 gateware/sim/run.py --sim verilator      # the benches built by Verilator: the suite 6-10 times faster
     python3 gateware/sim/run.py --no-lint bus
     python3 gateware/sim/run.py --captures 3000 --seed 2 acq     # other random captures
+    python3 gateware/sim/run.py --quick --sim verilator acq trace   # acq 300 captures, trace 13 pictures
     python3 tools/gw_build.py              # Yosys, and TD if FREEHDS_TD_HOST and FREEHDS_TD_DIR are set
 
 The testbenches: `bus` (the bus slave against an EXMC model with drifting phase and late lines, the data lines'
@@ -93,6 +95,33 @@ timing), `capture` (the full record through the pads at the bus's pace, the test
 ADC, the lock on its clock). `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No bitstream is written before the pin
 map exists (`gateware/constraints/README.md`), except the pin mapping's own: `python3 gateware/pinmap/run.py
 --bitstream`.
+
+**Verilator** (`--sim verilator`, Icarus stays the default): each bench is built with `--binary --timing` into
+`build/gateware-sim/verilator/<test>-<hash>/`, the hash taken over the Verilator version, its flags and every source
+and include, so a run with nothing changed skips the build. Pass or fail, the pictures (`frame.hex`, `panel.hex`,
+`trace.out`) and the model comparisons are the same as Icarus's. Counts that come from a bench's own `$urandom` differ,
+because the two simulators draw different numbers (acq's second reader and kept-record reads, `vertical`'s clipped
+samples, `bus`'s direction checks), and so does the ACQ_COUNT of 15 acq captures still armed when stopped. `bus` stays
+on Icarus: its pad's 15 ns delay is a register holding `z`, which two-state Verilator can't hold, so its read margins
+came out 0 ns there. Verilator also reads an `x` as 0, so `adc`'s unsure ADC data and acq's unknown-register check are
+weaker under it. `margin` was checked to fail there as under Icarus with its gaps cut to 12-14 ns. `--quick` plays acq
+with 300 captures and trace with 13 pictures, the fewest that keep every kind acq counts and every format. Times on
+the 8-core build machine, 2026-12-18 (seconds, each test alone, run.py's whole call; other work ran beside it):
+
+| Test | Icarus | Verilator, build included | Verilator, built |
+|---|---:|---:|---:|
+| panel | 504 | 21 | 17 |
+| frame | 172 | 7 | 2.5 |
+| trace | 169 | 7 | 3.6 |
+| top | 147 | 6.5 | 2.5 |
+| acq | 99 | 16 | 8 |
+| count | 66 | 6 | 1.6 |
+| capture | 60 | 7 | 1.9 |
+| front | 54 | 5.5 | 1.3 |
+| bus | 47 | (Icarus) | (Icarus) |
+| margin | 32 | 4.4 | 0.4 |
+| rdq, adc, flip, vertical | 1-12 | 3.5-6 | 0.1-0.3 |
+| the whole suite, lint included | 748 | 126 | 70 (`bus` the longest) |
 
 **On another machine:** clone, check out `gateware`, `uv venv && uv pip install -r tools/requirements.txt`, and unpack OSS
 CAD Suite beside the `Repos` folder. The first day's steps are in [gateware.md](gateware.md#when-the-hardware-arrives). TD runs

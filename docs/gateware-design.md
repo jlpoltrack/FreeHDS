@@ -85,7 +85,8 @@ tools/gw_build.py runs Yosys, and TD here or on a build host; reports to build/g
 ```
 
 - The build host and TD path come from the environment (`FREEHDS_TD_HOST`, `FREEHDS_TD_DIR`), never from the repo.
-- Plain Verilog that TD, Yosys and Icarus all accept; block RAM by inference, checked in TD's area report. Keeping
+- Plain Verilog that TD, Yosys, Icarus and Verilator all accept (benches too: `run.py --sim verilator`); block RAM by
+  inference, checked in TD's area report. Keeping
   vendor primitives behind wrappers leaves a path to an open flow if one appears for EAGLE.
 - The BUILD registers carry the git hash; a rebuild must give the same `.bin` apart from it. Our `.bin`
   is a release artifact like `app.bin`, built from the tag; Owon's never enters git.
