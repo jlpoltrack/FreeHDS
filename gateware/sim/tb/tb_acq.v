@@ -77,10 +77,11 @@ module tb_acq;
     reg [15:0] prev [0:(1 << AW) - 1];      // the last complete record, as read
     reg        rd_acq_done;                 // this capture's record was read
     integer    prev_n = 0, p_at, p_pos, p_bad = 0, p_seen = 0;    // its words while it is kept
+    integer    p_min;                       // reads of it that must happen (+kept, default 100)
     reg        playing;
     reg [1023:0] name;
-    always @(posedge clk) begin
-        #1 s = playing ? raw[n < len ? n : len - 1] : 16'h0000;
+    always @(posedge clk) begin                 // before the steps 1 ns after the edge: no race with playing and n
+        #0.5 s = playing ? raw[n < len ? n : len - 1] : 16'h0000;
         if (playing) n = n + 1;
     end
     task write(input [7:0] a, input [15:0] d);
@@ -121,6 +122,7 @@ module tb_acq;
         fi = $fopen(name, "r");
         if (!$value$plusargs("out=%s", name)) $finish;
         fo = $fopen(name, "w");
+        if (!$value$plusargs("kept=%d", p_min)) p_min = 100;
         repeat (5) @(posedge clk);
         #1 rst = 0;
         // mode div pre post wait trigger level hysteresis, what to do (1 force, 2 stop, 3 stop once done) and when, the
@@ -187,7 +189,8 @@ module tb_acq;
                     for (i = 1; i < 5; i = i + 1) get(`R_RD_DATA, mid[i]);
                     ra = `R_ACQ_STATUS;
                     repeat (3) @(posedge clk);
-                end else if (n == p_at) begin
+                // the detour takes about 50 clocks: not when a stop or force is due in them
+                end else if (n == p_at && !((act == 1 || act == 2) && act_at > n && act_at < n + 64)) begin
                     p_pos = $urandom % prev_n;
                     write(`R_RD_POS, p_pos);
                     repeat (9) @(posedge clk);
@@ -248,7 +251,7 @@ module tb_acq;
         $fclose(fo);
         if (f_bad != 0)
             $display("FAIL acq: the Nth count's compares wrong in %0d clocks", f_bad);
-        else if (p_bad != 0 || p_seen < 100)
+        else if (p_bad != 0 || p_seen < p_min)
             $display("FAIL acq: the kept record: %0d words wrong in %0d reads", p_bad, p_seen);
         else if (d_bad != 0 || d_seen < 1000 || d_held != 0 || d_vals + 4 < d_gnts || d_vals > d_gnts)
             $display("FAIL acq: second reader: %0d of %0d words wrong; %0d grants, %0d words, %0d free clocks held",
