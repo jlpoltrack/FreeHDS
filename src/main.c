@@ -173,11 +173,18 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (OpenOSC's command names; tools/host/hds25s.py) ----
 
+// A bench build says so in *IDN? (CMakeLists.txt BENCH_E6, BENCH_GROUPS: the groups' mask in hex)
 #if BENCH_E6
-#define VERSION "0.19.0+bench-e6"  // the bench build says so in *IDN? (CMakeLists.txt BENCH_E6)
+#define VERSION_E6 "+bench-e6"
 #else
-#define VERSION "0.19.0"
+#define VERSION_E6 ""
 #endif
+#ifdef BENCH_GROUPS_TAG
+#define VERSION_G "+bench-g" BENCH_GROUPS_TAG
+#else
+#define VERSION_G ""
+#endif
+#define VERSION "0.19.0" VERSION_E6 VERSION_G
 
 static bool loader_requested, uart_loader_requested;
 
@@ -339,6 +346,7 @@ int main(void) {
     frame_start();
     log_printf("lcd up");
     scope_init();  // the scope's setup at every boot, as stock's (boot_check); running in Auto
+    gen_set_group(scope_gen_group());
     gen_init();
     selfcal_hw_init();
     uint32_t n;
@@ -347,6 +355,7 @@ int main(void) {
     usb_start();
     // Stored settings over the modules' boot state (the defaults), the meter's function before modes_init
     enum app_mode boot = settings_init(BOOT_MODE);
+    scope_settled();  // ours: the attenuators to the stored ranges, only where they differ from the lines
     shots_init(&debug_screen_hw, (uint8_t *)deep_buffer(), scheme_palette, modes_palette_cd);  // after the settings opened the data flash
     refs_init();
     logs_app_init();  // the meter log and the waveform records

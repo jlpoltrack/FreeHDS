@@ -652,6 +652,10 @@ const volatile uint32_t *scope_trace(uint32_t *count) { return scope_hw->trace(c
 void scope_measure(int ch, struct scope_meas *m) { scope_hw->measure(ch, m); }
 int scope_read_screen(int ch, int8_t *dst, unsigned n) { return scope_hw->screen(ch, dst, n); }
 void scope_window(struct scope_window *w) { scope_hw->window(w); }
+void scope_display(struct scope_display *d) { scope_hw->display(d); }
+scope_group_fn scope_gen_group(void) { return scope_hw->gen_group; }
+void scope_settled(void) { scope_hw->settled(); }
+uint32_t scope_fresh_ms(void) { return scope_hw->fresh_ms(); }
 
 // Stock: 0x11 when stopped or waiting for a trigger (0804165E, 0803F052)
 bool scope_redraw_needed(void) { return !sc.running || sc.paused || sc.info.state == SCOPE_READY; }

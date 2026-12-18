@@ -633,15 +633,6 @@ static struct {
     uint32_t stops;  // scope_info.stops of the stopped record last leased
 } L;
 
-// A whole record after the acquisition's last restart: its length and an eighth, plus 5 ms; rolling, at once
-static uint32_t fresh_ms(void) {
-    struct scope_window w;
-    scope_window(&w);
-    if (w.roll || !(w.rate_hz > 0)) return 0;
-    float rec_ms = (float)w.len * 1000.0f / (float)w.rate_hz;
-    return (uint32_t)(rec_ms * 1.125f) + 5U;
-}
-
 static void lease_drop(void) {
     if (L.on && L.held && modes_current() == MODE_SCOPE) deep_resume(true);  // off the scope screen: scope_resume's
     L.on = L.held = false;
@@ -663,7 +654,7 @@ static int lease_take(void) {
     struct scope_info si;
     scope_info(&si);
     if (si.running && si.state != SCOPE_STOP) {
-        uint32_t need = fresh_ms(), gone = board_millis() - si.setup_ms;
+        uint32_t need = scope_fresh_ms(), gone = board_millis() - si.setup_ms;
         if (gone < need && need - gone > LEASE_WAIT_MS) return ERR_NO_DATA;
         while (board_millis() - si.setup_ms < need) {
             if (keys_code() != KEYS_IDLE) return ERR_NO_DATA;

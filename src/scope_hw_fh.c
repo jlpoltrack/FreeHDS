@@ -53,12 +53,18 @@
 
 #define MAP_VERSION 1U                   // the map this file drives: UNLOCK's key carries it
 #define OPEN_OURS 0x0EU                  // the ADC, the front end's lines, the attenuators
-#define OPEN_GEN 0x10U                   // gen.c's group, left as it stands
+#define OPEN_GEN 0x10U                   // gen.c's group: kept at boot, then gen.c's (fh_gen_group)
+#define OPEN_ATT 0x08U
+#ifndef BENCH_GROUPS
+#define BENCH_GROUPS 0x1E                // the groups this build may open: all (CMakeLists.txt BENCH_GROUPS)
+#endif
+#define GROUPS ((uint16_t)(BENCH_GROUPS & 0x1E))
 #define CMD_START 1U
 #define CMD_STOP 2U
 #define CMD_FORCE 4U
 #define ST_STATE 7U
 #define ST_ARMED 3U
+#define ST_DONE 5U
 #define ST_READY 8U
 #define ST_REAL 0x10U
 #define ST_REFUSED 0x20U
@@ -92,6 +98,7 @@ struct layout {
     uint32_t div, step;     // clocks a sample; record values a screen column, 1/65536 (rounded: the gateware's)
     uint64_t num;           // and exactly: num / den, in 1/256 value
     uint32_t den;
+    unsigned tb;            // its timebase
     uint16_t mode;          // ACQ_MODE without the auto bit
     uint8_t uv, uw;         // values and words in a unit
     bool one, ilv, peak, roll;
@@ -103,6 +110,7 @@ static struct {
     bool started, drawing;    // a capture is under way; its record waits for its trace pass
     bool refused, peak;
     bool att_wait, att_moved;  // an attenuator change: no capture until the lines moved and settled
+    bool att_hold;            // from boot until the stored settings are in: the lines stay as found
     bool armed_seen;
     bool late;                // ADC_CLOCK bit 1 as written
     uint16_t att;             // FE_ATT's lines as asked
@@ -139,6 +147,7 @@ static void layout_of(unsigned t, struct layout *l) {
     struct timebase_acq a;
     l->one = !scope_two();
     timebase_acq_roll(t, l->one, scope_priv_rolls(t), &a);
+    l->tb = t;
     l->ilv = a.mul == 2;
     l->div = a.div;
     l->roll = a.roll;
@@ -202,18 +211,20 @@ static void fe_vertical(void) {
 static void fe_pos(int ch) { put((uint8_t)(R_FE_POS1 + ch - 1), scope_fe_pos_dac(ch)); }
 
 static void start(void);
+static void take_done(bool single_ends);
 
 // FE_ATT names only the channel whose line moves, and only when it moves; the gateware keeps 100 ms between changes.
 // A capture under way stops and the next waits for the switch to settle.
 static void fe_att(void) {
     uint16_t want = scope_fe_att(), sel = (want ^ fh.att) & 3U;
-    if (!sel) return;
+    if (!sel || fh.att_hold || !(GROUPS & OPEN_ATT)) return;
     put(R_FE_ATT, (uint16_t)(sel << 8 | want));
     fh.att = want;
     fh.att_wait = true;
     fh.att_moved = false;
     fh.att_since = board_millis();
     if (fh.started) put(R_ACQ_CMD, CMD_STOP);
+    take_done(true);
     fh.started = false;
 }
 
@@ -330,6 +341,7 @@ static void start(void) {
 }
 
 static void fh_capture(void) {
+    take_done(false);  // before the setup it was taken with changes
     struct layout *l = &fh.cap;
     layout_of(sc.tb, l);
     if (l->ilv != fh.late) {  // half B's late clock is taken only while the clocks are off
@@ -359,7 +371,8 @@ static void fh_capture(void) {
     view_write();
 }
 
-static void take_record(uint16_t s) {
+// single_ends: a Single's capture ends the run (not when a new setup takes over)
+static void take_record(uint16_t s, bool single_ends) {
     uint32_t sub = rd32(R_ACQ_SUB);
     uint16_t frac = fpga_read(R_ACQ_FRAC);
     fh.rec.ok = true;
@@ -367,10 +380,19 @@ static void take_record(uint16_t s) {
     fh.rec.l = fh.cap;
     fh.rec.trig256 = trig_of(&fh.cap, fh.pre, fh.delay, sub, frac);
     fh.started = false;
-    if (sc.trig.sweep == SCOPE_SWEEP_SINGLE) fh.run = false;  // one capture: scope_poll sees it stopped
+    if (single_ends && sc.trig.sweep == SCOPE_SWEEP_SINGLE) fh.run = false;  // one capture: scope_poll sees it stopped
     fh.drawing = fh.run && (sc.layers & 2U);
     fh.draw_at = board_millis();
     view_write();
+}
+
+// Before a capture under way is dropped (a stop, an attenuator change, a new setup): a record it completed since the
+// last poll is the one the gateware now shows and reads, so its format and trigger are taken. A stop keeps a done one.
+static void take_done(bool single_ends) {
+    if (!fh.started || fh.cap.roll) return;
+    uint16_t s = fpga_read(R_ACQ_STATUS);
+    for (int k = 0; k < 8 && (s & ST_STATE) == ST_DONE && !(s & ST_READY); k++) s = fpga_read(R_ACQ_STATUS);
+    if (s & ST_READY) take_record(s, single_ends);
 }
 
 static uint32_t roll_count(void) {
@@ -396,7 +418,7 @@ static void fh_poll(struct scope_hw_status *st) {
         fh.refused = true;  // until the next setup: a refused one would only be refused again
         log_printf("FreeHDS gateware: capture refused (mode %04X)", fpga_read(R_ACQ_MODE));
     } else if (fh.started && (s & ST_READY)) {
-        take_record(s);
+        take_record(s, true);
     } else if (fh.started && (s & ST_STATE) == ST_ARMED && !fh.armed_seen) {
         fh.armed_seen = true;
         fh.armed_at = now;
@@ -429,6 +451,7 @@ static void fh_run(bool run) {
         return;
     }
     put(R_ACQ_CMD, CMD_STOP);  // the last complete record stays, shown and read
+    take_done(false);
     if (fh.run && fh.cap.roll) fh.rec.count = roll_count();
     fh.run = false;
     fh.started = false;
@@ -537,7 +560,7 @@ static bool overtaken(void) {
     if (!fh.started) return false;
     uint16_t s = fpga_read(R_ACQ_STATUS);
     if (!(s & ST_READY)) return false;
-    take_record(s);
+    take_record(s, true);
     return true;
 }
 
@@ -624,6 +647,29 @@ static void fh_window(struct scope_window *w) {
     };
 }
 
+// The marks where the view draws the trace: the trigger's x from its value, the map from the view's columns; rolling,
+// stock's (no trigger: x of h, no map). A cursor's column is a 25th of the record's own timebase.
+static void fh_display(struct scope_display *d) {
+    struct view v;
+    view_of(&v);
+    *d = (struct scope_display){.trig_x = -sc.h_win, .s_per_col = (float)timebase_ns(v.l.tb) / 25e9f};
+    if (v.l.roll) return;
+    // value u (1/256) from column 0's left edge sits at x 11.5 + u den / num: the nearest pixel right of x 160
+    d->trig_x = (int32_t)floor_div((v.trig256 - v.start256) * v.l.den - 148 * (int64_t)v.l.num, (int64_t)v.l.num);
+    d->map_len = DEPTH;
+    d->map_start = (int32_t)floor_div(v.start256, 256);
+    d->map_span = (int32_t)((300U * v.l.num + v.l.den * 128ULL) / (v.l.den * 256ULL));
+    d->map_trig = v.trig256 >= 0 && v.trig256 < DEPTH * 256 ? (int32_t)(v.trig256 / 256) : -1;
+}
+
+// gen.c's group, open only while its output plays: true when it was shut (54 and 56 cleared, writes dropped)
+static bool fh_gen_group(bool open) {
+    if (fh.off || !(GROUPS & OPEN_GEN)) return false;
+    uint16_t was = fpga_read(R_OPEN), now = (uint16_t)(open ? was | OPEN_GEN : was & ~OPEN_GEN);
+    if (now != was) put(R_OPEN, now);
+    return open && !(was & OPEN_GEN);
+}
+
 // The measurements come with step 5 (docs/gateware-firmware.md): the scale only, every reading 0
 static void fh_measure(int ch, struct scope_meas *m) {
     const struct chan *c = scope_chan(ch);
@@ -653,7 +699,7 @@ static void fh_init(void) {
         return;
     }
     put(R_UNLOCK, (uint16_t)(0x5A00U | MAP_VERSION));
-    put(R_OPEN, (uint16_t)((fpga_read(R_OPEN) & OPEN_GEN) | OPEN_OURS));
+    put(R_OPEN, (uint16_t)(((fpga_read(R_OPEN) & OPEN_GEN) | OPEN_OURS) & GROUPS));
     put(R_ADC_DATA, 0);  // two's complement (docs/gateware-tracing.md)
     put(R_ADC_CLOCK, 0);  // half B's lateness (bit 1) is taken only with the clocks off: a core reset may leave them on
     put(R_ADC_CLOCK, 1);
@@ -662,16 +708,34 @@ static void fh_init(void) {
     fe_lines();
     fe_pos(1);
     fe_pos(2);
-    fh.att = scope_fe_att();  // once after a reload: both channels named
-    put(R_FE_ATT, (uint16_t)(0x300U | fh.att));
+    // The attenuators hold their state through boot: the lines as they are, until the stored ranges are in (fh_settled)
     uint16_t att = fpga_read(R_FE_ATT);
-    fh.att_wait = (att & ATT_BUSY) || (att & 3U) != fh.att;  // lines to move: captures wait for them
+    fh.att = att & 3U;
+    fh.att_hold = true;
+    fh.att_wait = (att & ATT_BUSY) != 0;  // a request still waits: captures wait for it
     fh.att_moved = false;
     fh.att_since = board_millis();
     fh.run = true;
     scope_priv_setup(3);
     log_printf("FreeHDS gateware: version %u, build %04X%04X, unlocked %u, open %02X", version, fpga_read(0x07),
                fpga_read(0x06), fpga_read(R_UNLOCK), fpga_read(R_OPEN));
+}
+
+// The stored settings are in: FE_ATT once, naming only a channel whose line differs from the lines found at boot
+static void fh_settled(void) {
+    if (fh.off) return;
+    fh.att_hold = false;
+    fe_att();
+}
+
+// A record begun after a setup is in by: its time (the delay's too) and an eighth, Auto's own trigger's wait, 5 ms
+static uint32_t fh_fresh_ms(void) {
+    const struct layout *l = &fh.cap;
+    if (l->roll || !l->num) return 0;
+    float values = (float)DEPTH + (float)fh.delay * (float)l->uv / (float)l->uw;
+    float col_ms = (float)timebase_ns(l->tb) / 25e6f, cols = values * 256.0f * (float)l->den / (float)l->num;
+    uint32_t wait = sc.trig.sweep == SCOPE_SWEEP_AUTO ? fh.wait_ms : 0U;
+    return (uint32_t)(cols * col_ms * 1.125f) + wait + 5U;
 }
 
 const struct scope_hw scope_hw_fh = {
@@ -697,6 +761,10 @@ const struct scope_hw scope_hw_fh = {
     .layers = fh_layers,
     .view = fh_view,
     .window = fh_window,
+    .display = fh_display,
+    .gen_group = fh_gen_group,
+    .settled = fh_settled,
+    .fresh_ms = fh_fresh_ms,
     .measure = fh_measure,
     .screen = fh_screen,
     .record = fh_record,

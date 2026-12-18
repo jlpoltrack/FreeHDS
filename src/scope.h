@@ -170,6 +170,22 @@ struct scope_window {
     int16_t comp;      // and its fine trigger delay (0x24)
 };
 void scope_window(struct scope_window *w);  // of the acquisition the FPGA runs (the applied timebase)
+// Where the screen's marks go, as the FPGA places the trace it draws (docs/gateware-firmware.md step 4)
+struct scope_display {
+    int32_t trig_x;      // the trigger point, pixels right of the grid's centre (x 160)
+    float s_per_col;     // seconds a screen column, for the time cursors
+    uint32_t map_len;    // the record map: record samples, 0 none (rolling)
+    int32_t map_start, map_span;  // the screen's window over the record: its first sample (may lie outside), samples
+    int32_t map_trig;    // the trigger's sample, < 0 none
+};
+void scope_display(struct scope_display *d);
+// After settings_init: the stored state is in. Ours then sets the attenuators, which hold their state through boot.
+void scope_settled(void);
+// After a full setup, the time by which a record begun after it is complete; 0 rolling (WAV: the lease's wait)
+uint32_t scope_fresh_ms(void);
+// Our gateware's generator group (OPEN bit 4) for gen.c: true when it was shut. NULL under stock's, which has none.
+typedef bool (*scope_group_fn)(bool open);
+scope_group_fn scope_gen_group(void);
 bool scope_redraw_needed(void);  // stopped, paused or waiting for a trigger: the FPGA must resample (0x11 = 1)
 // Pause (true) a running acquisition for record reads, or end the pause (false): Stop's and Run's writes, the run state
 // kept. False if there was nothing to do. Run, Stop, Resume, a sweep or peak change end a pause too.

@@ -159,8 +159,9 @@ Every stage's commands, expected output, stop conditions and measurements: [gate
   (proven in stage 1) is the way back; no JTAG rescue on the bench for now.
 - The gateware's VERSION stays `0001` until an image is first loaded onto a unit; from then every image that changes a
   register's behaviour raises it.
-- The attenuator holds its state at boot: never a safe range first. `scope_hw_fh.c` writes FE_ATT once after the reload,
-  to the stored ranges, and otherwise only when the user changes a range (`test_gw_scope` boots at 500 mV/div: one
-  write). Stage 5 checks that the lines' level between configuration and that write does not move the relay.
+- The attenuator holds its state at boot: never a safe range first. `scope_hw_fh.c` takes the lines as they read
+  back and writes FE_ATT once, after the stored settings are in (`scope_settled`), only for a channel whose line
+  differs; otherwise only when the user changes a range (`test_gw_scope` boots through `main.c`'s order: none at
+  200 mV/div, one at 500). Stage 5 checks that the lines' level between configuration and that write does not move the relay.
 - The frequency counters follow the trigger level, not the measurements' levels of the screen: FREQ_LEVEL holds each
   lane's level (the source's as the trigger's, the other channel its own), with TRG_HYST, 12 counts at least.

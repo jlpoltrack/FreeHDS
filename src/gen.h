@@ -18,6 +18,8 @@
 // (genuser.h) on the table engine
 enum gen_shape { GEN_SINE, GEN_SQUARE, GEN_RAMP, GEN_PULSE, GEN_ARB };
 
+// Our gateware's generator group (scope_gen_group), opened while the output plays; before gen_init. NULL: none.
+void gen_set_group(bool (*group)(bool open));
 void gen_init(void);              // checks the record; the output stays off
 bool gen_present(void);           // false on a model without the S (model.h): the output never goes on
 bool gen_shape(enum gen_shape s); // load a shape and its settings, then output on

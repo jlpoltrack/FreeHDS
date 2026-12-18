@@ -8,14 +8,9 @@
 
 uint8_t rec_image[0x674];  // zeroed: gen.c takes its fallback levels
 static uint16_t regs[256];
-static volatile uint16_t table_port;
 
 void fpga_write(uint8_t index, uint16_t value) { regs[index] = value; }
 uint16_t fpga_read(uint8_t index) { return regs[index]; }
-volatile uint16_t *fpga_reg(uint8_t index) {
-    (void)index;
-    return &table_port;
-}
 uint32_t board_millis(void) { return 0; }
 void board_watchdog_feed(void) {}
 void log_printf(const char *fmt, ...) { (void)fmt; }

@@ -38,6 +38,10 @@ struct scope_hw {
     void (*layers)(void);           // the display layers as sc.layers says (03; ours has the same register)
     void (*view)(void);             // stopped or paused: the screen's window over the stored record
     void (*window)(struct scope_window *w);
+    void (*display)(struct scope_display *d);  // scope_display: the marks as the trace is drawn
+    bool (*gen_group)(bool open);  // scope_gen_group: NULL with no generator group
+    void (*settled)(void);          // scope_settled: the stored settings are in
+    uint32_t (*fresh_ms)(void);     // scope_fresh_ms
     void (*measure)(int ch, struct scope_meas *m);
     int (*screen)(int ch, int8_t *dst, unsigned n);  // scope_read_screen
     // n values of the record of length len; false if the gateware didn't answer (logged, d's waits filled)

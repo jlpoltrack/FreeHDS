@@ -278,7 +278,9 @@ Goes on when the read-back equals the table and no access in ten million fails.
 
 1. **Build host:** `gw_build.py`; `fpgaio.py --csv` and `trace.py` on the bitstream: every used ball as in `pins.adc`,
    direction, standard and drive. Commit its SHA-256; scp.
-2. **Bench, WRITE:** `gateware.py write`; **OWNER:** off and on, the warm check (rule 5).
+2. **Bench, WRITE:** first the main image that opens no group but the panel's: `cmake -S . -B build-g0
+   -DBENCH_GROUPS=0 && cmake --build build-g0 --parallel`, then `.venv/bin/python tools/oscupdate.py build-g0/app.bin`;
+   `*IDN?` ends `+bench-g0` (never released). Then `gateware.py write`; **OWNER:** off and on, the warm check (rule 5).
 3. `status`: `freehds`. **OWNER:** FreeHDS's screens stand still with the right colours; `oscm.py shot` of each, side
    by side with stage 1's.
 4. Gen Out while shut (DMM on Gen Out, the owner agreeing): see "Open questions".
@@ -289,7 +291,9 @@ Goes on when the read-back equals the table and no access in ten million fails.
 ## Stage 4: the ADC (2 to 4 hours)
 
 Runs on the full image (stage 3) with the firmware's ADC path for our gateware (`scope_hw_fh.c`,
-[gateware-firmware.md](gateware-firmware.md) step 3). No external generator (owner, 2026-12-18), and ours stays shut:
+[gateware-firmware.md](gateware-firmware.md) step 3), built to open the ADC's group alone: `cmake -S . -B build-g2
+-DBENCH_GROUPS=0x02 && cmake --build build-g2 --parallel`, **WRITE** `.venv/bin/python tools/oscupdate.py
+build-g2/app.bin`; `*IDN?` ends `+bench-g2`. No external generator (owner, 2026-12-18), and ours stays shut:
 the sources are the scope's own position DAC and its probe compensation output. The ADC's phase (`53`), its clock
 edges (`50` bits 2, 3) and the positions (`62`/`63`) are set only by `:DEBug:ADC:*` ([scpi.md](scpi.md#debug-commands)):
 each gives the scope's own value back at `:DEBug:ADC:END`, when the scope writes that register itself, or after 60 s
@@ -322,15 +326,18 @@ After stage 7: Gen Out looped to CH1 and CH2, a sine at the highest rate, the sa
 **Needs first:** nothing more in the firmware (step 3 drives the front end; the relay rule is decided: attenuation
 holds its prior state, FE_ATT written once at boot); a build that opens one group at a time (firmware step 4).
 
-1. Group 2 (gain, coupling, bandwidth, positions), nothing connected:
+1. Group 2 (gain, coupling, bandwidth, positions), nothing connected. **WRITE** the image opening groups 1 and 2:
+   `cmake -S . -B build-g6 -DBENCH_GROUPS=0x06 && cmake --build build-g6 --parallel`, `oscupdate.py build-g6/app.bin`
+   (`*IDN?` ends `+bench-g6`; no FE_ATT write at all). Then
    `.venv/bin/python tools/selfcal_check.py zero-means --label fh`, then
    `.venv/bin/python tools/selfcal_check.py diff stock fh`, and
    `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-open.json --note "inputs open"`, then
    `python3 tools/gw_bench.py compare out/bench/stock-open.json out/bench/fh-open.json`. Expect `SAME`.
 2. **OWNER:** the probe compensation output to both inputs; `sweep out/bench/fh-comp.json`, `compare` with
    `stock-comp.json`: `SAME`.
-3. Group 3, the attenuator, last: relay timing in "Open questions"; the coil drive at 200 and 500 mV/div as in stage
-   1.8.
+3. Group 3, the attenuator, last: **WRITE** `-DBENCH_GROUPS=0x0E` the same way (`build-ge`, `+bench-ge`), which
+   stages 5 and 6 then keep (the generator's group stays shut until stage 7, which takes the release build). Relay
+   timing in "Open questions"; the coil drive at 200 and 500 mV/div as in stage 1.8.
 
 `compare` allows 0.2 division of mean, 3 % of pk-pk and 0.5 % of frequency by default (`--tol-div`, `--tol-pct`,
 `--tol-freq`), skipping readings clipped in either run. Goes on when each range and coupling reads as in the baseline.
@@ -348,9 +355,11 @@ and the tolerances are tightened to it.
 
 ## Stage 7: the generator (about 2 hours)
 
-**Needs first:** the firmware opening group 4 around `gen.c` ([gateware-firmware.md](gateware-firmware.md)).
+**Needs first:** the firmware opening group 4 around `gen.c` ([gateware-firmware.md](gateware-firmware.md), step 4:
+done).
 
-1. Nothing connected: open the group, output on, then off; the warm check (rule 5) on the generator's parts too.
+1. **WRITE** the release build (`build/app.bin`, every group; `*IDN?` without `+bench`). Nothing connected: output on,
+   then off (`gen.c` opens the group and shuts it); the warm check (rule 5) on the generator's parts too.
 2. **OWNER**, agreeing to the generator: Gen Out to CH1. `.venv/bin/python tools/gencheck.py`: `all checks passed`.
 3. `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-gen.json --gen --note "loopback"`, then
    `python3 tools/gw_bench.py compare out/bench/stock-gen.json out/bench/fh-gen.json`: `SAME`.

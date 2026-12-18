@@ -60,6 +60,8 @@ option(METER_NOTES "Show the meter's SETTLING, FAILED and MISMATCH notes (off: n
 option(BATTERY_PB0 "Build with PB0 read as the charger input" ON)
 # A bench-only build (owner, 2026-12-18): :DEBug:FPGA may write B8 (E6) alone, 0 or 1; never released
 option(BENCH_E6 "Bench build: let :DEBug:FPGA write B8 alone (gateware-bench.md, E6)" OFF)
+# Bench-only: the gateware groups our image may open, OPEN's bits 1-4 (gateware-bench.md stages 3-5); empty = all
+set(BENCH_GROUPS "" CACHE STRING "Bench build: OPEN mask of the groups to open, e.g. 0x02 (empty: all)")
 # SPI0 (data flash) clock divider: 4 = 30 MHz (default), 8 = 15 MHz, the fallback (src/spi_hw.h)
 set(DATAFLASH_SCK_DIV 4 CACHE STRING "SPI0 prescaler of the data flash: 4 (30 MHz) or 8 (15 MHz)")
 # Linker scripts are preprocessed with src/layout.h, the one place the flash addresses live
@@ -156,6 +158,11 @@ function(add_app name)
   endif()
   if(BENCH_E6)
     target_compile_definitions(${name} PRIVATE BENCH_E6=1)
+  endif()
+  if(NOT BENCH_GROUPS STREQUAL "")
+    math(EXPR groups "${BENCH_GROUPS} & 0x1E" OUTPUT_FORMAT HEXADECIMAL)
+    string(REGEX REPLACE "^0x" "" gtag "${groups}")
+    target_compile_definitions(${name} PRIVATE BENCH_GROUPS=${groups} BENCH_GROUPS_TAG="${gtag}")
   endif()
   if(NOT BATTERY_PB0)
     target_compile_definitions(${name} PRIVATE BATTERY_PB0_ENABLE=0)
