@@ -259,7 +259,7 @@ ADC holds. Simulated by `gateware/sim/run.py bustop`.
 2. **Bench, WRITE:** check the SHA-256, `.venv/bin/python tools/gateware.py write <image>` (its ball check passes for
    an image driving only the data balls). **OWNER:** off and on, the warm check (rule 5).
 3. `status`: `freehds`. `.venv/bin/python tools/host/oscm.py fpga 00`, `04`, `05`, `49`, `08`: `4648`, `4453`,
-   `0001`, `1`, bit 0 set (PLL locked).
+   `8001` (the bus-only image: the firmware writes nothing to it), `1`, bit 0 set (PLL locked).
 4. `.venv/bin/python tools/gw_bench.py bus`: refuses anything but our gateware. It runs the firmware's bus test,
    `:DEBug:FPGA:BUS?` in pieces of a million (`--count`, default a million; each piece about 0.2 s): SCRATCH (`09`)
    written with a pattern's complement then the pattern, an ID register and SCRATCH read back, walking ones and zeros
@@ -318,7 +318,8 @@ After stage 7: Gen Out looped to CH1 and CH2, a sine at the highest rate, the sa
 
 ## Stage 5: the front end, one line at a time (about 2 hours)
 
-**Needs first:** the firmware's front-end path for our gateware; the owner's decision on the relay rule.
+**Needs first:** nothing more in the firmware (step 3 drives the front end; the relay rule is decided: attenuation
+holds its prior state, FE_ATT written once at boot); a build that opens one group at a time (firmware step 4).
 
 1. Group 2 (gain, coupling, bandwidth, positions), nothing connected:
    `.venv/bin/python tools/selfcal_check.py zero-means --label fh`, then
@@ -390,10 +391,11 @@ at the stage named. "Scope" is the bench scope with 10:1 probes and short ground
   `src/gen.c` writes `90`, `B8` and `56` together, and `:DEBug:FPGA` refuses `90` and `B8`.
 - Reading: the part E6 drives (an output switch, or a power-down) answers it. If E6 high mutes or disconnects Gen Out,
   the owner decides E6's level while the group is shut (built: low).
-- E6 alone (stage 7; agreed by the owner, 2026-12-18): build with `cmake -DBENCH_E6=ON` (`*IDN?` ends `+bench-e6`;
-  never released), Gen Out unloaded, bench scope on E6 and Gen Out. `.venv/bin/python tools/host/oscm.py fpga B8 1`,
-  then `fpga B8 0` (only 0 and 1 are taken): what Gen Out does with E6 alone. Then the release
-  build back over USB.
+- E6 alone (agreed by the owner, 2026-12-18), **under stock's gateware**, where `B8` drives E6 (under ours it obeys
+  the generator's group): build in its own folder, `cmake -S . -B build-e6 -DBENCH_E6=ON` (`*IDN?` ends `+bench-e6`;
+  never released; `tools/release_check.sh` refuses it), Gen Out unloaded, bench scope on E6 and Gen Out.
+  `.venv/bin/python tools/host/oscm.py fpga B8 1`, then `fpga B8 0` (only 0 and 1 are taken): what Gen Out does with
+  E6 alone. Then `build/install.bin`'s release image back over USB.
 
 ### Gen Out while shut (stages 1 and 3)
 

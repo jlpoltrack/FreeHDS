@@ -75,6 +75,10 @@ static int set(const char *line) {
 
 static void bus(void) {
     struct fpga_bus_result r;
+    uint16_t open0 = fpga_read(0x0D), clock0 = fpga_read(0x50);
+    CHECK((open0 & 0x1E) != 0);
+    CHECK(fpga_bench_bus(100, 0, &r) == FB_NOT_OURS);  // refused while a hardware group is open (full image)
+    fpga_write(0x0D, open0 & ~0x1EU);
     fpga_write(0x09, 0x1234);
     uint32_t a0 = accesses;
     uint64_t t0 = gw_clocks();
@@ -85,10 +89,10 @@ static void bus(void) {
     printf("bus test: %.1f clocks an access\n", per);
     CHECK(per > 17 && per < 21);  // fpga.c's timing, back to back
 
-    fault_at = accesses + 4 + 4 * 1000 + 4;  // after the ID checks and SCRATCH kept: round 1000's SCRATCH read
+    fault_at = accesses + 6 + 4 * 1000 + 4;  // after the ID, VERSION and OPEN checks and SCRATCH kept: round 1000's SCRATCH read
     CHECK(fpga_bench_bus(8000, 0, &r) == FB_OK);
     CHECK(r.errors == 1 && r.first == 4 * 1000 + 3 && r.reg == 0x09 && (r.want ^ r.got) == 0x0020);
-    fault_at = accesses + 4 + 4 + 3;  // round 1's ID1
+    fault_at = accesses + 6 + 4 + 3;  // round 1's ID1
     CHECK(fpga_bench_bus(10, 0, &r) == FB_OK);
     CHECK(r.accesses == 12 && r.errors == 1 && r.first == 6 && r.reg == 0x04 && r.want == 0x4453 && r.got == 0x4473);
     fault_at = 0;
@@ -100,6 +104,8 @@ static void bus(void) {
     CHECK(strcmp(run(":DEBug:FPGA:BUS? 0", NULL), "error") == 0);
     CHECK(strcmp(run(":DEBug:FPGA:BUS? 2000001", NULL), "error") == 0);
     CHECK(strcmp(run(":DEBug:FPGA:BUS? 100,1,2", NULL), "error") == 0);
+    fpga_write(0x0D, open0);  // the groups and the ADC clock (cleared while shut) as the scope had them
+    fpga_write(0x50, clock0);
 }
 
 static void phase(void) {

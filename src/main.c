@@ -14,6 +14,7 @@
 #include "layout.h"
 #include "loader_mgr.h"
 #include "fpga.h"
+#include "fpga_bench.h"
 #include "frame.h"
 #include "gateware.h"
 #include "gd32f303.h"
@@ -186,6 +187,7 @@ static __attribute__((noreturn)) void leave_for_loader(uint32_t base, uint32_t m
     selfcal_cancel();
     beep_stop();                         // beep_poll ends a sound only in this loop
     if (gen_is_on()) gen_output(false);  // the loader drives nothing: leave the output off
+    fpga_bench_end();                    // a bench hold (ADC phase, position) back to the scope's own first
     scope_relay_release();               // nor the relay pulse (400 ms at most) held on
     uart_link_stop_tx();     // DMA0 channel 3
     DMA_CHCTL(DMA0, 4) = 0;  // USART0's receive ring is the loader's RAM until it starts its own (review P1)

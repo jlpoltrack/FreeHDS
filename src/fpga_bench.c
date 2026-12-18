@@ -13,12 +13,17 @@
 
 #define R_ID0 0x00U
 #define R_ID1 0x04U
+#define R_VERSION 0x05U
 #define R_SCRATCH 0x09U
+#define R_OPEN 0x0DU
 #define R_ADC_CLOCK 0x50U
 #define R_ADC_PHASE 0x53U
 #define R_FE_POS1 0x62U
 #define ID0 0x4648U
 #define ID1 0x4453U
+#define VERSION_MAP 1U       // the full image's map, scope_hw_fh.c's MAP_VERSION
+#define VERSION_BUS 0x8001U  // stage 2's bus-only image (fh_bus_core.v): nothing but the bus and clock
+#define OPEN_HW 0x1EU        // OPEN's ADC, front end, attenuator and generator groups
 #define CLOCK_KEEP 3U    // ADC_CLOCK's on and late: never changed here
 #define CLOCK_EDGES 0xCU
 #define PHASE_MASK 0x3FU
@@ -33,6 +38,14 @@ static struct {
 } B;
 
 bool fpga_bench_ours(void) { return scope_hw == &scope_hw_fh && scope_hw_read_ours(); }
+
+// The holds need the full image's map; the bus test the bus-only image, or the full one with no hardware group open
+static bool full_map(void) { return fpga_bench_ours() && fpga_read(R_VERSION) == VERSION_MAP; }
+static bool bus_safe(void) {
+    if (!fpga_bench_ours()) return false;
+    uint16_t v = fpga_read(R_VERSION);
+    return v == VERSION_BUS || (v == VERSION_MAP && !(fpga_read(R_OPEN) & OPEN_HW));
+}
 
 // Walking ones, walking zeros, then xorshift32 (as gateware/sim/tb/tb_bustop.v)
 static inline uint16_t pattern(uint32_t i, uint32_t *x) {
@@ -58,7 +71,7 @@ static void __attribute__((noinline)) bus_error(struct fpga_bus_result *r, uint3
 // Hot: back to back as the firmware's own accesses come, so NE's gap between them is the shortest it gets
 enum fpga_bench_r fpga_bench_bus(uint32_t n, uint32_t seed, struct fpga_bus_result *r) {
     if (n == 0 || n > FPGA_BENCH_BUS_MAX) return FB_BAD;
-    if (!fpga_bench_ours()) return FB_NOT_OURS;
+    if (!bus_safe()) return FB_NOT_OURS;
     uint32_t rounds = (n + 3U) / 4U, x = seed ? seed : 0x2545F491U;
     uint16_t keep = fpga_read(R_SCRATCH);
     *r = (struct fpga_bus_result){.first = -1, .accesses = rounds * 4U};
@@ -87,7 +100,7 @@ static const char *const names[4] = {"CH1 position", "CH2 position", "ADC phase"
 // Under another gateware (a reload since the hold) these indexes mean other things: the holds are only dropped
 SLOW static void give_back(unsigned bits, const char *why) {
     bits &= B.held;
-    bool ours = bits && fpga_bench_ours();
+    bool ours = bits && full_map();
     for (unsigned k = 0; k < 4; k++) {
         if (!(bits & 1U << k)) continue;
         uint16_t v = 0;
@@ -124,7 +137,7 @@ SLOW static void hold(unsigned bit) {
 
 SLOW enum fpga_bench_r fpga_bench_phase(unsigned phase) {
     if (phase > PHASE_MASK) return FB_BAD;
-    if (!fpga_bench_ours()) return FB_NOT_OURS;
+    if (!full_map()) return FB_NOT_OURS;
     if (!(B.held & FB_HELD_PHASE)) B.phase0 = (uint16_t)(fpga_read(R_ADC_PHASE) & PHASE_MASK);
     fpga_write(R_ADC_PHASE, (uint16_t)phase);
     hold(FB_HELD_PHASE);
@@ -133,7 +146,7 @@ SLOW enum fpga_bench_r fpga_bench_phase(unsigned phase) {
 
 SLOW enum fpga_bench_r fpga_bench_edges(unsigned a, unsigned b) {
     if (a > 1U || b > 1U) return FB_BAD;
-    if (!fpga_bench_ours()) return FB_NOT_OURS;
+    if (!full_map()) return FB_NOT_OURS;
     B.edges = (uint16_t)(a << 2 | b << 3);
     fpga_write(R_ADC_CLOCK, (uint16_t)((fpga_read(R_ADC_CLOCK) & CLOCK_KEEP) | B.edges));
     hold(FB_HELD_EDGES);
@@ -142,7 +155,7 @@ SLOW enum fpga_bench_r fpga_bench_edges(unsigned a, unsigned b) {
 
 SLOW enum fpga_bench_r fpga_bench_pos(int ch, unsigned value) {
     if ((ch != 1 && ch != 2) || value > FPGA_BENCH_POS_MAX) return FB_BAD;
-    if (!fpga_bench_ours()) return FB_NOT_OURS;
+    if (!full_map()) return FB_NOT_OURS;
     fpga_write((uint8_t)(R_FE_POS1 + ch - 1), (uint16_t)value);
     hold(ch == 1 ? FB_HELD_POS1 : FB_HELD_POS2);
     return FB_OK;

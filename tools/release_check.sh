@@ -9,12 +9,16 @@ gcc=${GCC:-/opt/homebrew/bin/gcc-16}
 mkdir -p "$work"
 
 print "== ARM build (warning-free)"
-cmake -S "$root" -B "$work/arm" -DCMAKE_BUILD_TYPE=Release > /dev/null
+cmake -S "$root" -B "$work/arm" -DCMAKE_BUILD_TYPE=Release -DBENCH_E6=OFF > /dev/null  # bench builds never ship
 arm=0
 cmake --build "$work/arm" --parallel > "$work/arm.log" 2>&1 || arm=$?  # its status, not a pipe's (an error once passed)
 grep -E "warning|error|install.bin:" "$work/arm.log" || true
 if (( arm )) || grep -q -i "warning" "$work/arm.log"; then
   print "ARM build failed or has warnings"
+  exit 1
+fi
+if grep -a -q "+bench" "$work/arm/app.bin"; then
+  print "app.bin is a bench build (its version carries +bench): reconfigure without the bench options"
   exit 1
 fi
 

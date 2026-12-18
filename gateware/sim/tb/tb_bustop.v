@@ -77,7 +77,7 @@ module tb_bustop;
         expect_reg(`R_ID0, 16'h4648);
         expect_reg(`R_ID1, 16'h4453);
         expect_reg(`R_READY, 16'h0001);
-        expect_reg(`R_VERSION, 16'h0001);
+        expect_reg(`R_VERSION, 16'h8001);
         expect_reg(`R_BUILD0, `FH_BUILD_ID & 32'hFFFF);
         expect_reg(`R_BUILD1, `FH_BUILD_ID >> 16);
         expect_reg(`R_STATUS, 16'h0001);

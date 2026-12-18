@@ -2,7 +2,7 @@
 // BUILD, STATUS, SCRATCH, READY, reload, lock) and the ADC port read live. Nothing in it drives a ball.
 `include "fh_regs.vh"
 module fh_bus_core #(
-    parameter [15:0] VERSION = 16'h0001,
+    parameter [15:0] VERSION = 16'h8001,  // bit 15: the bus-only image; the firmware then drives nothing
     parameter [31:0] BUILD = 32'h0
 ) (
     input             clk,

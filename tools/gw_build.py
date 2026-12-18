@@ -245,8 +245,20 @@ def td(work, host, folder):
     if r.returncode or "FREEHDS: build finished" not in log or not (OUT / "route.timing").exists():
         print(f"TD failed, see {OUT / 'td.log'}")
         print("\n".join(line for line in log.splitlines() if "ERROR" in line.upper())[-2000:])
+        drop_bitstream()
         return False
-    return td_report(log)
+    ok = td_report(log)
+    if not ok:
+        drop_bitstream()
+    return ok
+
+
+def drop_bitstream():
+    """A build that failed its timing or checks leaves no bitstream that could be taken for a good one."""
+    for name in (f"{TOP}.bit", f"{TOP}.bin"):
+        if (OUT / name).exists():
+            (OUT / name).unlink()
+            print(f"TD: {name} removed: the build failed")
 
 
 def td_report(log):

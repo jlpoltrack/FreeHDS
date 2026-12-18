@@ -18,7 +18,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `02` | LCD_WRITE | read, write | 0 | Write bit 0: 1 opens the gate, 0 closes it; either goes back to the frame's first word and ends the screen read-back (`A5`). Reads: bit 15 the gate, bits 14:0 the position in words |
 | `03` | LAYERS | read, write | 1 | Bit 0: the MCU's frame is shown; black without it. Bit 1: the traces and graticule (below) |
 | `04` | ID1 | read | `4453` | "DS" |
-| `05` | VERSION | read | `0001` | Version of this map |
+| `05` | VERSION | read | `0001` | Version of this map; `8001` (bit 15) is stage 2's bus-only image of it, to which the firmware writes nothing |
 | `06`, `07` | BUILD | read | | Low and high half of the build: 28 bits of the git commit, then 4 bits, of which bit 0 is set when `gateware/` had uncommitted changes |
 | `08` | STATUS | read | | Bit 0: PLL locked. Bit 1: unlocked (`0C`). The rest reads 0 |
 | `09` | SCRATCH | read, write | 0 | Holds what is written: a bus test |

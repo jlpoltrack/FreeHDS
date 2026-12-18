@@ -640,6 +640,8 @@ def adc_phase(s, a, b, rec, sleep) -> int:
             if not set_phase(s, p, sleep) or not held(s, "EDGE", [e, e]):
                 return say(STOP, f"phase {p}, edge {e}: the hold didn't stand (the scope took it back?)")
             sleep(a.settle)
+            for ch in a.ch:          # the first record may have begun before the change: not counted
+                b.record(ch)
             for _ in range(a.records):
                 for ch in a.ch:
                     g = glitches(b.record(ch), a.guard)
@@ -663,14 +665,17 @@ def adc_phase(s, a, b, rec, sleep) -> int:
         if not set_phase(s, p, sleep) or not held(s, "EDGE", [ea, eb]):
             return say(STOP, f"phase {p}: the hold didn't stand")
         sleep(a.settle)
-        n, bad = 0, {ch: 0 for ch in a.ch}
+        for ch in a.ch:
+            b.record(ch)
+        n, bad, last = 0, {ch: 0 for ch in a.ch}, time.monotonic()
         while n < a.long:
             for ch in a.ch:
                 x = b.record(ch)
                 g = glitches(x, a.guard)
                 bad[ch] += len(x) if g is None else len(g)
             n += len(x)
-            if n // len(x) % 200 == 0:   # a query also keeps the holds from their idle end (60 s)
+            if time.monotonic() - last > 15:   # a query also keeps the holds from their idle end (60 s)
+                last = time.monotonic()
                 if not held(s, "PHAS", [p]) or not held(s, "EDGE", [ea, eb]):
                     return say(STOP, f"phase {p}: the hold didn't stand")
                 print(f"  phase {p}: {n:,} samples a channel, {sum(bad.values())} off")
