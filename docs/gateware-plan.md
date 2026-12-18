@@ -137,3 +137,9 @@ block new against its testbench.
 | **Gen Out while the group is shut.** `56`'s PWM is then 0, as at stock's power-on, which gave about +3.5 V DC at Gen Out (`src/gen.c`). Under stock it keeps its 0 V code through the loader; ours drops it when the firmware shuts the lock before a hand-over. Keeping `56` running while shut would go against the Safety rule above (shut means the levels after configuration). It starts with the first full image (stage 3), not stage 7, and comes back at every hand-over and fault | stage 3 |
 | **The DAC when the clock is lost.** The pads go to `2000` at once, but the DAC latches only on a clock edge: if the PLL's output stops with its lock (as the simulation's model assumes), the DAC keeps its last code. Whether the real PLL drops lock and stops when the 10 MHz stops, and on which edge the DAC latches, only the board shows | stage 7 |
 | **The relay rule** in AGENTS.md is written for stock's registers (`AE`, `7F`, 400 ms) and takes them for the coils. Ours has no such pulse; proposed: FE_ATT is written only on a range change and once after a reload | stage 5 |
+
+**Decided** (owner, 2026-12-18):
+
+- `5B` = `FFFF` wraps by half scale as stock's does (the codes stay stock's; this unit's calibrated values stay far below it).
+- The gateware's VERSION stays `0001` until an image is first loaded onto a unit; from then every image that changes a
+  register's behaviour raises it.
