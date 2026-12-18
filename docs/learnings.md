@@ -4,6 +4,11 @@ Lessons from building and testing the firmware, each with its scope and reason; 
 keep that file short. Read the entries whose scope covers the code you change; record new ones here and delete those whose
 reason no longer holds.
 
+- **Two bench processes that wake in the same time step race, and Icarus and Verilator order them differently** (scope:
+  `gateware/sim/tb/`, `run.py --sim verilator`; 2026-12-18): `tb_acq`'s sample player and its main block both acted 1 ns
+  after the clock edge, and Verilator started every signal a clock early (803 of 1500 captures wrong). Give a process
+  that feeds another its own moment (the player now runs at 0.5 ns). A bench's `$urandom` stream differs between the
+  two as well, so a step it skips by chance under one may be hit under the other (a stop due during a detour).
 - **OpenOSC's `WAV:SEQ?` names the record a session holds; it is no capture counter** (scope: `zoyi_scpi.c` waveform
   reads, any host that pairs channels; 2026-12-11): OpenOSC's panel finds a new record by a repeated `WAV:PRE?` on CH1
   (which lets its record go) and pairs CH1 and CH2 by equal numbers from two `WAV:DATA?` reads. Ours counted reads and
