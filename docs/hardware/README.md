@@ -64,15 +64,15 @@ The GD32F303 answers on **SWD only**; JTAG on the same header reads all zeroes. 
 [`photos/swd-wiring.jpg`](photos/swd-wiring.jpg), drawn on the teardown photo by `tools/swd_wiring_image.py` (the browser
 flasher's first install shows the same picture, `flasher/`). The board prints TMS as `JMS`.
 
-| Header pad (top to bottom) | Raspberry Pi Debug Probe (D port) | RP2040-Zero debugprobe | J-Link 20-pin | Needed |
+| Header pad (top to bottom) | Raspberry Pi Debug Probe (D port) | RP2040-Zero, yapicoprobe (older debugprobe build) | J-Link 20-pin | Needed |
 |---|---|---|---|---|
 | 3V3 (square) | | | 1 (VTref) | do not connect (the probe has its own supply; J-Link: VTref, fixed 3.3 V mod) |
 | TRST, TDI | | | 3, 5 | do not connect (JTAG only) |
-| JMS (TMS) | SD (yellow) | GP12 | 7 (SWDIO) | yes |
-| CLK | SC (orange) | GP11 | 9 (SWCLK) | yes |
+| JMS (TMS) | SD (yellow) | GP13 (GP12) | 7 (SWDIO) | yes |
+| CLK | SC (orange) | GP12 (GP11) | 9 (SWCLK) | yes |
 | TDO | | | 13 | do not connect (JTAG only) |
 | NRST | | | 15 | **do not connect**: low switches the scope off |
-| unlabeled (bottom) | GND (black) | a GND pin (not GP10/GP14: see below) | 4–20 even | yes; GND (continuity checked by the owner, 2026-12-07) |
+| unlabeled (bottom) | GND (black) | a GND pin (not GP10/GP14: see below; yapicoprobe's GP11 and GP14 stay unconnected) | 4–20 even | yes; GND (continuity checked by the owner, 2026-12-07) |
 
 The J-Link table of the teardown, for reference:
 
@@ -115,7 +115,8 @@ Debug probes that work on this header (both SWD, 500 kHz):
 | Probe | OpenOCD interface | Reset |
 |---|---|---|
 | J-Link EDU V11 (fixed 3.3 V VTref mod) | `-f interface/jlink.cfg` | pin 15 |
-| RP2040-Zero, owner's debugprobe build `27b4d0e` (`waveshare_rp2040_zero`) | `-f interface/cmsis-dap.cfg` | GP13; SWCLK GP11, SWDIO GP12, GND a real GND pin: GP10/GP14 driven low garbled long reads (2026-12-07) |
+| RP2040-Zero, yapicoprobe (owner's probes since 2026-12-09) | `-f interface/cmsis-dap.cfg` | GP14, not connected; SWCLK GP12, SWDIO GP13 |
+| RP2040-Zero, owner's older debugprobe build `27b4d0e` (`waveshare_rp2040_zero`) | `-f interface/cmsis-dap.cfg` | GP13; SWCLK GP11, SWDIO GP12, GND a real GND pin: GP10/GP14 driven low garbled long reads (2026-12-07) |
 
 OpenOCD 0.12.0 (Homebrew `open-ocd`), run from the repo root:
 

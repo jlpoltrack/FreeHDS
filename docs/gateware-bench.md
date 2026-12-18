@@ -78,9 +78,8 @@ output balls: [gateware-plan.md](gateware-plan.md#owners-decisions)).
 
 - **OWNER:** case open, scope on, USB-A to USB-C cable (a C-to-C cable doesn't charge), battery above half. Probe on
   the MCU's 8-pad header as in [hardware/README.md](hardware/README.md#connecting-to-the-mcu-swd): SWDIO to the pad
-  printed `JMS`, SWCLK to `CLK`, GND to the bottom pad. On an RP2040-Zero, the pins depend on its firmware: the
-  README's table is for the older debugprobe build; with yapicoprobe SWCLK is GP12 and SWDIO GP13, and GP14 (its
-  reset) stays unconnected. Only one probe on USB (the tools pick the first CMSIS-DAP probe).
+  printed `JMS`, SWCLK to `CLK`, GND to the bottom pad. On an RP2040-Zero, the pins depend on its firmware (the
+  README gives both): with yapicoprobe SWCLK is GP12 and SWDIO GP13, and GP14 (its reset) stays unconnected. Only one probe on USB (the tools pick the first CMSIS-DAP probe).
 - `python3 tools/re/backup.py` (J-Link: `--interface interface/jlink.cfg`; stay at the default 500 kHz). Run it in
   the background with a 40-minute limit. Expect, after about 15 minutes, `PASS. Copy out/backup/<id> to a second
   place now.`
