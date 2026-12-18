@@ -101,10 +101,14 @@ endforeach()
 # Our gateware's core under the firmware's fpga_read and fpga_write: the Verilator model of gw_model.cmake, which says
 # why it can't be built (no Verilator 5, no matching C++ compiler); the tests are then reported Skipped.
 # test_gw_scope: scope.c and scope_hw_fh.c through scope.h on it (docs/gateware-firmware.md step 3).
+# test_gw_fpga_bench: the bench commands of fpga_bench.c through scpi.c (docs/gateware-bench.md stages 2 and 4).
 include(${CMAKE_CURRENT_SOURCE_DIR}/gw_model.cmake)
-foreach(t gw_harness gw_scope)
+foreach(t gw_harness gw_scope gw_fpga_bench)
   if(TARGET gw_model)
     add_executable(test_${t} test_${t}.c ${SCOPE_SOURCES} ../src/deepread.c)
+    if(t STREQUAL gw_fpga_bench)
+      target_sources(test_${t} PRIVATE ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c)
+    endif()
     target_include_directories(test_${t} PRIVATE ../src)
     target_compile_options(test_${t} PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
       "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")

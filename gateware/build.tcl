@@ -1,14 +1,14 @@
-# Anlogic TD batch flow, run by tools/gw_build.py in a folder holding rtl/, constraints/ and sources.tcl (the list of
-# Verilog files). A bitstream is written only when constraints/pins.adc exists (constraints/README.md); without it the
-# traced balls (pins-traced.adc, made by gw_build.py) serve placement and timing.
+# Anlogic TD batch flow, run by tools/gw_build.py in a folder holding rtl/, constraints/ and sources.tcl (the top, its
+# pin file, its timing constraints and the Verilog files). A bitstream is written only when constraints/pins.adc exists
+# (constraints/README.md); without it the traced balls (pins-traced.adc, made by gw_build.py) serve placement and timing.
 import_device eagle_20.db -package EG4X20BG256
 source sources.tcl
-read_hdl -file $sources -top fh_top
+read_hdl -file $sources -top $top
 set pins [file exists constraints/pins.adc]
-read_adc [expr {$pins ? "constraints/pins.adc" : "pins-traced.adc"}]
+read_adc $pin_file
 optimize_rtl
 report_area -file rtl.area
-read_sdc constraints/timing.sdc
+read_sdc $sdc
 optimize_gate
 legalize_phy_inst
 report_area -file gate.area
@@ -22,7 +22,7 @@ report_timing_exception -file exception.timing
 # TD folds the multi-boot cell into its own config_inst
 puts "FREEHDS: rebootn reaches: [get_cells -of [get_nets {reload/rebootn}]]"
 if {$pins} {
-    bitgen -bit fh_top.bit -bin fh_top.bin -no_date_info
+    bitgen -bit $top.bit -bin $top.bin -no_date_info
 } else {
     puts "FREEHDS: no pins.adc, so no bitstream"
 }

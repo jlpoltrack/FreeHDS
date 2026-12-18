@@ -1,9 +1,11 @@
-"""tools/gw_bench.py offline: the mapping and sweep comparisons, the trace parser, and the scope commands on a fake."""
+"""tools/gw_bench.py offline: the mapping and sweep comparisons, the trace parser, the scope commands on a fake, and
+stage 4's ADC analysis on synthetic records."""
 import argparse
 import csv
 import io
 import json
 import math
+import random
 import sys
 import tempfile
 import unittest
@@ -19,7 +21,7 @@ class Fake:
 
     def __init__(self, gateware="freehds", outp="0", stuck=0):
         self.sent, self.regs, self.stuck, self.closed = [], {0: 0x4648, 4: 0x4453, 0x49: 1}, stuck, False
-        self.gateware, self.outp = gateware, outp
+        self.gateware, self.outp, self.bus_calls = gateware, outp, []
 
     def write(self, cmd):
         self.sent.append(cmd)
@@ -30,7 +32,15 @@ class Fake:
     def query(self, cmd):
         self.sent.append(cmd)
         if cmd.startswith(":DEBug:FPGA? "):
-            return str(self.regs.get(int(cmd.split(" ")[1]), 0))
+            r = int(cmd.split(" ")[1])
+            if r == 0x52:   # ADC_LIVE: the port's count with ADC_DATA bit 1, else the balls
+                self.regs[0x52] = self.regs.get(0x52, 0) + 21 if self.regs.get(0x51, 0) & 2 else 0x7F80
+            return str(self.regs.get(r, 0))
+        if cmd.startswith(":DEBug:FPGA:BUS? "):
+            n, seed = (int(x) for x in cmd.split(" ")[1].split(","))
+            self.bus_calls.append((n, seed))
+            wrong = 2 if self.stuck else 0
+            return f"{n},{wrong},{n // 5000},{17 if wrong else -1},9,{0x0001 if wrong else 0},{0x0101 if wrong else 0}"
         info = f"C84015,{self.gateware},0,851968,786432,160"
         return {"*IDN?": "FreeHDS,HDS25S,SERIAL,0.30.0", ":SYST:GATE:INFO?": info,
                 "OUTP?": self.outp, ":SYST:ERR?": "0,\"No error\""}.get(cmd, "1")
@@ -117,12 +127,19 @@ class Scope(unittest.TestCase):
     def test_bus(self):
         s = Fake(gateware="stock")
         self.assertEqual(quiet(gb.bus, args(), s), gb.STOP)
-        self.assertFalse([c for c in s.sent if c.startswith(":DEBug:FPGA ")], "nothing written under stock")
+        self.assertFalse([c for c in s.sent if c.startswith((":DEBug:FPGA ", ":DEBug:FPGA:"))], "nothing under stock")
         s = Fake()
-        self.assertEqual(quiet(gb.bus, args(), s), gb.SAME)
-        self.assertEqual(s.sent[-2], ":DEBug:FPGA 9,0")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(gb.bus(args(count=2_500_000), s), gb.SAME)
+        self.assertEqual(s.bus_calls, [(1_000_000, 1), (1_000_000, 2), (500_000, 3)])
+        self.assertIn("2,500,000 bus accesses", out.getvalue())
+        self.assertEqual(s.regs[0x51], 0, "ADC_DATA as found")
         self.assertTrue(s.closed)
-        self.assertEqual(quiet(gb.bus, args(), Fake(stuck=0x0100)), gb.STOP)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(gb.bus(args(count=1000), Fake(stuck=1)), gb.STOP)
+        self.assertIn("access 17, register 09 read 0101 for 0001 (bits 0100)", out.getvalue())
 
     def test_sweep(self):
         with tempfile.TemporaryDirectory() as d:
@@ -162,6 +179,155 @@ class Scope(unittest.TestCase):
         self.assertTrue(gb.near(math.nan, math.nan, 1))
         self.assertFalse(gb.near(math.nan, 0.0, 1))
         self.assertTrue(gb.near(1.0, 1.1, 0.2))
+
+
+class FakeAdc(Fake):
+    """Our gateware with the :DEBug:ADC holds; records of a model ADC: an offset from FE_POS and noise (codes), or the
+    probe compensation square (phase), each through a fault: a code map, or phases that give stray samples."""
+
+    def __init__(self, gateware="freehds", k=0.5, fault=None, bad=None, n=1000):
+        super().__init__(gateware)
+        self.own, self.k, self.fault, self.bad, self.n = {1: 15000, 2: 15100}, k, fault, bad or {}, n
+        self.pos, self.phase, self.edges, self.holds = dict(self.own), 0, [0, 0], set()
+        self.regs |= {100: 944, 101: 950, 102: 0x0300, 103: 0x7F7F}
+        self.rng = random.Random(3)
+
+    def write(self, cmd):
+        super().write(cmd)
+        head, _, arg = cmd.partition(" ")
+        if not head.startswith(":DEBug:ADC"):
+            return
+        v = [int(x) for x in arg.split(",")] if arg else []
+        if head == ":DEBug:ADC:POS":
+            self.pos[v[0]] = v[1]
+            self.holds.add(f"pos{v[0]}")
+        elif head == ":DEBug:ADC:PHAS":
+            self.phase = v[0]
+            self.holds.add("phase")
+        elif head == ":DEBug:ADC:EDGE":
+            self.edges = v
+            self.holds.add("edges")
+        elif head == ":DEBug:ADC:END":
+            self.pos, self.phase, self.edges, self.holds = dict(self.own), 0, [0, 0], set()
+
+    def query(self, cmd):
+        head, _, arg = cmd.partition(" ")
+        if head == ":DEBug:ADC:POS?":
+            self.sent.append(cmd)
+            ch = int(arg)
+            return f"{self.pos[ch]},{self.own[ch]},{int(f'pos{ch}' in self.holds)}"
+        if head == ":DEBug:ADC:PHAS?":
+            self.sent.append(cmd)
+            return f"{self.phase},0,{int('phase' in self.holds)}"
+        if head == ":DEBug:ADC:EDGE?":
+            self.sent.append(cmd)
+            return f"{self.edges[0]},{self.edges[1]},{int('edges' in self.holds)}"
+        return super().query(cmd)
+
+    def code(self, x):
+        v = round(x)
+        v = self.fault(v) if self.fault else v
+        return max(gb.WAV_LO, min(gb.WAV_HI, v))
+
+    def counts(self, ch):
+        if self.bad is None or not self.bad:
+            m = self.k * (self.pos[ch] - self.own[ch])
+            return {}, [self.code(m + self.rng.gauss(0, 1.2)) for _ in range(self.n)]
+        stray = self.phase in self.bad.get((ch, self.edges[ch - 1]), ())
+        out = []
+        for i in range(self.n):
+            lvl = 84 if i % 600 >= 300 else 0
+            if i % 300 == 0:
+                lvl = 42     # one sample on the edge
+            out.append(self.code(lvl + self.rng.gauss(0, 0.7)))
+        if stray:
+            out[450] += 32
+        return {}, out
+
+
+def adc_args(what, out, **kw):
+    base = dict(dry_run=False, ble=None, what=what, out=out, ch=[1, 2], note="", vdiv=0.1, tb=5e-4, settle=0,
+                per_step=1.0, records=1, long=10_000, guard=8, min_window=16)
+    return argparse.Namespace(**base | kw)
+
+
+class Adc(unittest.TestCase):
+    def steps(self, fault=None):
+        s, out = FakeAdc(fault=fault), []
+        for p in range(14740, 15262, 2):   # one count a step, past both ends
+            s.pos[1] = p
+            out.append(gb.code_step(p, s.counts(1)[1]))
+        return out
+
+    def test_codes(self):
+        v, lines = gb.analyse_codes(self.steps(), 1.0)
+        self.assertEqual(v, gb.SAME, lines)
+        v, lines = gb.analyse_codes(self.steps(lambda c: c & ~4), 1.0)   # bit 2 stuck low
+        self.assertEqual(v, gb.STOP)
+        self.assertIn("missing codes", " ".join(lines))
+        swap = lambda c: (c & ~0x18) | (c >> 1 & 8) | (c << 1 & 16)   # noqa: E731  bits 3 and 4 swapped
+        v, lines = gb.analyse_codes(self.steps(swap), 1.0)
+        self.assertEqual(v, gb.STOP)
+        self.assertIn("means falling back", " ".join(lines))
+        flip = random.Random(5)
+        v, lines = gb.analyse_codes(self.steps(lambda c: c ^ 64 if flip.random() < 1e-4 else c), 1.0)
+        self.assertEqual(v, gb.STOP)
+        self.assertIn("far from their record's middle", " ".join(lines))
+
+    def test_glitches(self):
+        sq = [0] * 100 + [40] + [84] * 100 + [0] * 100
+        self.assertEqual(gb.glitches(sq), [])
+        self.assertEqual(gb.glitches([42] + sq + [42]), [], "the record's ends up to a level aren't judged")
+        sq[50] = 16
+        sq[150] = 52
+        sq[195] = 60   # inside the guard after the edge at 100: not judged
+        self.assertEqual(gb.glitches(sq), [50, 150])
+        self.assertIsNone(gb.glitches([3, 4, 5] * 100))
+
+    def test_window(self):
+        clean = [True] * 64
+        self.assertEqual(gb.circular_run(clean), (0, 64))
+        clean[10:20] = [False] * 10
+        self.assertEqual(gb.circular_run(clean), (20, 54))
+        self.assertEqual(gb.window_points(20, 54), [47, 20, 9])
+        self.assertEqual(gb.circular_run([False] * 64), (0, 0))
+        self.assertEqual(gb.window_points(0, 64), [0, 21, 42])
+
+    def test_codes_on_scope(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "codes.json"
+            s = FakeAdc(gateware="stock")
+            self.assertEqual(quiet(gb.adc, adc_args("codes", str(out)), s), gb.STOP)
+            self.assertFalse([c for c in s.sent if c.startswith(":DEBug:ADC") or c.startswith(":DEBug:FPGA ")])
+            s = FakeAdc()
+            self.assertEqual(quiet(gb.adc, adc_args("codes", str(out)), s), gb.SAME)
+            rec = json.loads(out.read_text())
+            self.assertEqual(rec["ch1"]["step"], 2)
+            self.assertEqual(s.holds, set())
+            self.assertEqual([s.regs[r] for r in gb.VRT], [944, 950, 0x0300, 0x7F7F], "VRT given back")
+            self.assertIn(":DEBug:FPGA 100,1024", s.sent)
+            self.assertEqual(quiet(gb.adc, adc_args("codes", str(out), ch=[2]), FakeAdc(fault=lambda c: c & ~4)),
+                             gb.STOP)
+
+    def test_phase_on_scope(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "phase.json"
+            # CH1 rising clean in 20-50, falling nowhere; CH2 rising clean everywhere but 0-9
+            bad = {(1, 0): set(range(64)) - set(range(20, 51)), (1, 1): set(range(64)), (2, 0): set(range(10))}
+            s = FakeAdc(bad=bad)
+            self.assertEqual(quiet(gb.adc, adc_args("phase", str(out), vdiv=1.0), s), gb.SAME)
+            w = json.loads(out.read_text())["window"]
+            self.assertEqual(w, {"edges": [0, 0], "start": 20, "length": 31, "points": [35, 20, 50]})
+            self.assertEqual(s.holds, set())
+            # Narrow: an ASK; nowhere clean: a STOP
+            bad[(1, 0)] = set(range(64)) - {30, 31, 32}
+            self.assertEqual(quiet(gb.adc, adc_args("phase", str(out)), FakeAdc(bad=bad)), gb.ASK)
+            bad[(1, 0)] = set(range(64))
+            self.assertEqual(quiet(gb.adc, adc_args("phase", str(out)), FakeAdc(bad=bad)), gb.STOP)
+            # CH2 alone: its falling edge, clean all round (half A left rising); the long count a third apart
+            self.assertEqual(quiet(gb.adc, adc_args("phase", str(out), ch=[2]), FakeAdc(bad=bad)), gb.SAME)
+            w = json.loads(out.read_text())["window"]
+            self.assertEqual((w["edges"], w["length"], w["points"]), ([0, 1], 64, [0, 21, 42]))
 
 
 if __name__ == "__main__":

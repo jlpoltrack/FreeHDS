@@ -10,6 +10,7 @@
 #include "dflash_etest.h"
 #include "fault.h"
 #include "fpga.h"
+#include "fpga_bench_scpi.h"
 #include "gen.h"
 #include "ilv.h"
 #include "keyev.h"
@@ -206,7 +207,8 @@ _Static_assert(SCRBMP_BYTES >= 10000U && SCRBMP_BYTES < 100000U, "the block's le
 // the screenshot's read-back (A0-A5); the backlight (AD) only up to stock's 1000.
 
 static bool write_allowed(uint32_t reg, uint32_t v) {
-    // Ours (gateware-registers.md): reload, the lock, the ADC clock and phase, the front end's lines, the panel's reset
+    // Ours (gateware-registers.md): reload, the lock, the ADC clock and phase, the front end's lines, the panel's
+    // reset. The ADC phase, edges and positions only through :DEBug:ADC (fpga_bench.c), which gives them back
     if (scope_hw == &scope_hw_fh && ((reg >= 0x0BU && reg <= 0x0DU) || reg == 0x50U || reg == 0x53U ||
                                      (reg >= 0x60U && reg <= 0x63U) || reg == 0xF8U)) return false;
 #if BENCH_E6
@@ -377,6 +379,7 @@ static const scpi_cmd_t cmds[] = {
     {":DISPlay:DATA", NULL, q_screen, NULL},
     {":DEBug:DFLASH:ETEST", s_etest, q_etest, NULL},
     {":DEBug:DFLASH", NULL, q_dflash, NULL},
+    FPGA_BENCH_SCPI_CMDS,
     {":DEBug:FPGA", s_fpga, q_fpga, NULL},
     {":DEBug:WINDow", NULL, q_window, NULL},
     {":DEBug:GEN:FREQuency", s_gen_freq, q_gen_freq, NULL},

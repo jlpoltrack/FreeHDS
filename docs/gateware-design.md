@@ -84,9 +84,10 @@ gateware/
   rtl/            our Verilog, one module per file
   rtl/vendor/     thin wrappers for Anlogic primitives (PLL, I/O delay, DDR), each with a simulation model
   sim/            run.py (lint and every testbench), tb/ (testbenches, the MCU bus), models/ (the vendor cells)
-  constraints/    timing.sdc; pins.adc comes with the pin map
+  constraints/    timing.sdc (timing_bus.sdc: fh_bus_top); pins.adc comes with the pin map
   build.tcl       TD batch flow (as in gateware.md)
-tools/gw_build.py runs Yosys, and TD here or on a build host; reports to build/gateware/
+tools/gw_build.py runs Yosys, and TD here or on a build host; reports to build/gateware/ (--top fh_bus_top: stage 2's
+  bus-and-clock image, rtl/fh_bus_top.v and fh_bus_core.v, to build/gateware/fh_bus_top/)
 ```
 
 - The build host and TD path come from the environment (`FREEHDS_TD_HOST`, `FREEHDS_TD_DIR`), never from the repo.

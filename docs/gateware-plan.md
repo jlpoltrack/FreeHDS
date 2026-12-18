@@ -127,7 +127,7 @@ Every stage's commands, expected output, stop conditions and measurements: [gate
 | Stage | Do | Goes on when |
 |---|---|---|
 | 1 | The steps of "When the hardware arrives" in [gateware.md](gateware.md#when-the-hardware-arrives): backup, its FPGA image traced, golden copy, way back proven, pins mapped. A baseline under stock: every range and coupling with a known signal, the generator read by the scope itself, current drawn, a cold start into the loader (does the panel show without `F8`?), and package 0's open measurements | table, trace and mapping agree; then `pins.adc` is made |
-| 2 | **A small image: bus and clock balls only**, read back first with `fpgaio.py` and `trace.py`. Bus test, ID, scratch, frame memory, the ADC port's test pattern through the record, reload back to stock | the read-back equals the table; no error in a million accesses |
+| 2 | **A small image: bus and clock balls only** (`fh_bus_top`), read back first with `fpgaio.py` and `trace.py`. Bus test (`gw_bench.py bus`), ID, scratch, the ADC port's own count through `ADC_LIVE` (the MXT2088 has no test pattern; frame memory and the pattern through the record wait for stage 3's full image), reload back to stock | the read-back equals the table; no error in a million accesses |
 | 3 | The full image, read back the same way. Only the panel group opens | FreeHDS's screens stand still and have the right colours |
 | 4 | ADC group: clocks on, phase and edge swept on a slow ramp | bit order right; no jump in 10 million samples over a wide part of the sweep |
 | 5 | Front end, one line at a time, the attenuator last | each range and coupling reads as in the baseline |
