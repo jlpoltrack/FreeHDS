@@ -26,8 +26,8 @@ module bus_slave #(parameter RD_LATENCY = 1) (
     assign pin_oe = !pin_ne && !pin_noe;
 
     generate
-        if (RD_LATENCY < 1 || RD_LATENCY > 5) begin : refuse
-            RD_LATENCY_must_be_1_to_5 stop();       // age would not reach it
+        if (RD_LATENCY < 1 || RD_LATENCY > 4) begin : refuse
+            RD_LATENCY_must_be_1_to_4 stop();       // age saturates at 7: the answer would never freeze
         end
     endgenerate
 
@@ -66,7 +66,8 @@ module bus_slave #(parameter RD_LATENCY = 1) (
         end
         // After a read the address stays for rd_end. Straight after another read it is taken with the strobe.
         if (r[3:1] == 3'd0 || (r[2:1] == 2'b11 && age == 3'd0)) rd_addr <= a2;
-        if (!r[1] || !r[2] || age <= RD_LATENCY[2:0] + 3'd1) pin_q <= rd_data;
+        // One clock past the latency: a data port's first word after its place was written still makes it in time
+        if (!r[1] || !r[2] || age <= RD_LATENCY[2:0] + 3'd2) pin_q <= rd_data;
         if (rst) begin
             w <= 3'd0;
             r <= 3'd0;

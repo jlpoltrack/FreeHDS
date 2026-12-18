@@ -83,7 +83,8 @@ the shortest timings), `frame` (a drawn picture through frame port, store and pa
 `build/gateware-sim/frame.png`), `top` (the whole design with models of the vendor cells: ID, scratch, ready, a frame,
 the reload), `adc` (the ADC clock's phase steps and the sampling edge against an ADC model whose data is unsure around each change), `acq` (random captures with a small record, each checked to the clock and the bit against a model in Python,
 `gateware/sim/acq_model.py`, while a second reader takes the record's port), `count` (ACQ_COUNT read through the pads
-across 16-bit wraps), `trace` (traces and graticule from random records, pixel by pixel against
+across 16-bit wraps), `rdq` (readout's queue at any pace, its grant withheld at random), `margin` (the first
+RD_DATA after RD_POS with NOE soon after NWE), `trace` (traces and graticule from random records, pixel by pixel against
 `gateware/sim/trace_model.py`), `panel` (the loader's register writes from `src/lcd.c`, then every
 pixel and edge against a panel model with stock's timing), `capture` (the full record through the pads at the bus's pace, the test pattern, 250 MS/s from a
 model of the ADC, the lock on its clock). `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No bitstream is written before the pin map exists

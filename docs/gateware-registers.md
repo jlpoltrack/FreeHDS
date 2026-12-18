@@ -182,7 +182,9 @@ late, each on its own, gave no error in 20,000 accesses. Counted in: 15 ns from 
 (the limit in `constraints/timing.sdc`, which TD meets on every path), and the data valid 32.2 ns before NE and NOE
 rise (GD32F303xx datasheet Rev 3.5, table 4-40; given for the shortest data setup, *likely* the same for longer ones).
 **A read has 29 ns to spare**, with the three clocks of read latency `fh_core.v` gives every block (RAM, its output
-register, the merge). Keep the firmware's timing until the bus works on the board.
+register, the merge). The answer follows the register one clock past those three, which costs no read time, so the
+first RD_DATA after an RD_POS write gets its new word with NOE falling 16 ns after NWE rises (20 ns with the edges 4 ns
+late; `tb_margin`); the firmware gives 25. Keep the firmware's timing until the bus works on the board.
 
 - **NE high is all that separates two reads.** If no 8 ns sample sees it, two reads merge and the second returns the first
   one's value. The manual gives the 2 HCLK for this mode in table 21-6, but the register's description speaks only of the

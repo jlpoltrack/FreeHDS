@@ -1,5 +1,5 @@
-// The record's one read port, shared by readout (the MCU, a word every 17 clocks at most) and the trace drawer.
-// Readout goes first, so its timing is fixed; a word comes 3 clocks after its grant, flagged by that reader's valid.
+// The record's one read port: readout goes first and is never held (its word after RD_POS is needed 4 clocks on), the
+// traces take the clocks left. A word comes 3 clocks after its grant, flagged by that reader's valid.
 module record_port #(parameter AW = 15) (
     input               clk,
     input               a_req,          // readout

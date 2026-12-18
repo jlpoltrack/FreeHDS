@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lint and simulate the gateware: one command, non-zero exit on any failure. Standard library only.
 
-    python3 gateware/sim/run.py [--no-lint] [acq|adc|bus|capture|frame|front|panel|top|vertical ...]
+    python3 gateware/sim/run.py [--no-lint] [acq|adc|bus|capture|count|frame|front|margin|panel|rdq|top|trace|...]
 
 Needs iverilog, vvp and verilator: on PATH, or in $OSS_CAD_SUITE/bin, or in SDKs/oss-cad-suite beside the Repos folder.
 Outputs go to build/gateware-sim/ (frame.png: the picture that came out of the pixel stream, panel.png: the one the
@@ -48,7 +48,9 @@ def run(cmd, **kw):
     return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT, **kw)
 
 
-SLOW = {"panel": 250, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "front": 28}  # seconds, 2026-12-17
+# seconds alone, 2026-12-17: the longest start first
+SLOW = {"panel": 250, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "trace": 30,
+        "front": 28}
 
 
 def lint():
@@ -200,7 +202,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tests", nargs="*", help=f"any of {', '.join(tests)} (default: all)")
     ap.add_argument("--no-lint", action="store_true")
-    ap.add_argument("--captures", type=int, default=1000, help="random captures for acq (default 1000)")
+    ap.add_argument("--captures", type=int, default=1000,
+                    help="random captures for acq (default 1000, and half as many Nth-edge ones)")
     ap.add_argument("--seed", type=int, default=1, help="what makes them random (default 1)")
     a = ap.parse_args()
     if set(a.tests) - set(tests):

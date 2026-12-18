@@ -59,9 +59,6 @@ def nth_case(rnd, t1_zero):
 def make(count, seed):
     rnd, cases = random.Random(seed), []
     for i in range(count):
-        if i % 10 == 7:                     # the Nth edge counted from the start, to the sample
-            cases.append(nth_case(rnd, i % 20 == 7))
-            continue
         dense = i % 3 == 2                  # short times, holdoff and busy signals, mostly interleaved
         fmt, peak = (ILV if dense and rnd.random() < 0.7 else rnd.choice((TWO, ONE, ILV))), rnd.random() < 0.4
         hires = not peak and rnd.random() < 0.4
@@ -374,10 +371,12 @@ def rolled(c, status, count, mid, read, clocks, per):
         return f"{len(bad)} ring words wrong, the first at {bad[0]}"
     seen = int(mid[0], 16)                  # the four words before the count read while it ran
     if c["mid"]:
-        # read about 8 samples after the words it counts (11 in high resolution); odd while a pair is written
-        lo, hi = (sum(per for k in range(len(c["a"])) if written_at(c, k, clocks) <= c["mid"] + d) for d in (-13, -7))
-        if not lo <= seen <= hi + per - 1:
-            return f"{seen} words written mid-run, expected {lo} to {hi + per - 1}"
+        # the pipeline: a word is counted 8 samples after its last (11 in high resolution), a pair's second one more
+        d = 11 if c["hires"] else 8
+        when = [written_at(c, k, clocks) for k in range(len(c["a"]))]
+        want = sum((t <= c["mid"] - d) + (per == 2 and t <= c["mid"] - d - 1) for t in when)
+        if seen != want:
+            return f"{seen} words written mid-run, expected {want}"
     if c["mid"] and seen >= 4:
         got = [int(x, 16) for x in mid[1:]]
         want = [word(j) for j in range(seen - 4, seen)]

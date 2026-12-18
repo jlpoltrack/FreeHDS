@@ -14,7 +14,8 @@ module tb_acq;
     wire              we;
     wire       [AW-1:0] waddr, first, raddr;
     wire       [15:0] wdata, rdata, rd_acq, rd_rec;
-    acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy), .rd(rd_acq),
+    acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy),
+                            .rd(rd_acq),
                             .s_a(s[7:0]),
                             .s_b(s[15:8]), .we(we), .waddr(waddr), .wdata(wdata), .first(first));
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
@@ -31,7 +32,7 @@ module tb_acq;
     // A second reader in the drawer's place, asking most clocks: each word must be the memory's, unless written lately
     reg  [15:0]   shadow [0:(1 << AW) - 1];
     integer       wtime [0:(1 << AW) - 1];
-    integer       clk_n = 0, d_bad = 0, d_seen = 0, d_i, d_at [0:3];
+    integer       clk_n = 0, d_bad = 0, d_seen = 0, d_i, d_at [0:3], d_gnts = 0, d_vals = 0, d_held = 0;
     reg  [AW-1:0] d_q [0:3];
     initial begin
         for (d_i = 0; d_i < (1 << AW); d_i = d_i + 1) wtime[d_i] = 0;
@@ -44,6 +45,9 @@ module tb_acq;
             shadow[waddr] <= wdata;
             wtime[waddr] <= clk_n;
         end
+        if (d_gnt) d_gnts <= d_gnts + 1;
+        if (d_val) d_vals <= d_vals + 1;
+        if (d_req && !o_req && !d_gnt) d_held <= d_held + 1;    // a free clock not given
         if (d_gnt) begin
             d_q[0] <= d_addr;
             d_at[0] <= clk_n;
@@ -109,7 +113,7 @@ module tb_acq;
         repeat (5) @(posedge clk);
         #1 rst = 0;
         // mode div pre post wait trigger level hysteresis, what to do (1 force, 2 stop, 3 stop once done) and when, the
-        // signal's length, level 2, condition, T1, T2, holdoff, count, high resolution's shift, roll: when to read mid-run
+        // signal's length, level 2, condition, T1, T2, holdoff, count, high resolution's shift, roll's mid-run read
         while ($fscanf(fi, "%d", settings[0]) == 1) begin
             for (i = 1; i < 19; i = i + 1) got = $fscanf(fi, "%d", settings[i]);
             len = settings[10];
@@ -204,7 +208,9 @@ module tb_acq;
             cases = cases + 1;
         end
         $fclose(fo);
-        if (d_bad != 0 || d_seen < 1000) $display("FAIL acq: the second reader got %0d of %0d words wrong", d_bad, d_seen);
+        if (d_bad != 0 || d_seen < 1000 || d_held != 0 || d_vals + 4 < d_gnts || d_vals > d_gnts)
+            $display("FAIL acq: second reader: %0d of %0d words wrong; %0d grants, %0d words, %0d free clocks held",
+                     d_bad, d_seen, d_gnts, d_vals, d_held);
         else $display("PASS acq (%0d captures played, the second reader checked %0d words)", cases, d_seen);
         $finish;
     end

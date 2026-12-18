@@ -130,6 +130,8 @@ module trigger (
     reg  [1:0]  inc;
     reg         z1, z2, upper2, n1, n2;
     reg  [15:0] cn;                                 // N, 0 counting as 1
+    reg  [2:0]  f, f_one, f_two, f_top, f_clr;      // c == {cn, nm1, nm2}, now; for c 1, 2, FFFF, at a clear
+    reg  [15:0] p1n, p1a, p1b, p2n, p2a, p2b;       // cn, nm1, nm2 less 1 and 2: c + 1 or 2 equals them
     reg         rok, fok;                           // EDGE decoded: it holds still through a capture
     always @(posedge clk) {rok, fok} <= {edge_sel != 2'd1, edge_sel != 2'd0};
     initial begin                                   // every register starts at 0, as TD would not otherwise
@@ -180,6 +182,8 @@ module trigger (
         n1 = 0;
         n2 = 0;
         cn = 0;
+        {f, f_one, f_two, f_top, f_clr} = 15'd0;
+        {p1n, p1a, p1b, p2n, p2a, p2b} = 96'd0;
     end
     wire [4:0]  st_a, st_b;
     wire        mk_a, mk_b, fire_a, fire_b_w, edge_a, idle_a, edge_b, idle_b;
@@ -214,10 +218,15 @@ module trigger (
         n2  <= count == 16'd2;
         nm1 <= count - 16'd1;
         nm2 <= count - 16'd2;
+        {p1n, p1a, p1b, p2n, p2a, p2b} <= {cn - 16'd1, nm1 - 16'd1, nm2 - 16'd1, cn - 16'd2, nm1 - 16'd2, nm2 - 16'd2};
+        f_one <= {cn == 16'd1, nm1 == 16'd1, nm2 == 16'd1};
+        f_two <= {cn == 16'd2, nm1 == 16'd2, nm2 == 16'd2};
+        f_top <= {cn == 16'hFFFF, nm1 == 16'hFFFF, nm2 == 16'hFFFF};
+        f_clr <= z1 ? {1'b1, cn == nm1, cn == nm2} : f_top;
     end
-    wire eq_a = c == nm1 && !n1;
-    wire eq_b = edge_a ? (idle_a ? n2 : c == nm2 && !n1 && !n2) : eq_a;
-    wire atn_a = c == cn, atn_b = edge_a ? (idle_a ? n1 : eq_a) : atn_a;    // the count stands at N
+    wire eq_a = f[1] && !n1;
+    wire eq_b = edge_a ? (idle_a ? n2 : f[0] && !n1 && !n2) : eq_a;
+    wire atn_a = f[2], atn_b = edge_a ? (idle_a ? n1 : eq_a) : atn_a;    // the count stands at N
     trig_step step_a (.kind(kind), .rise_ok(rok), .fall_ok(fok), .cond(cond), .r1(ea[5]), .f1(ea[4]), .rH(ea[3]),
                       .fH(ea[2]), .rL(ea[1]), .fL(ea[0]), .g1(ga[2]), .g2(ga[1]), .gh(ga[0]), .eq(eq_a), .atn(atn_a),
                       .n1(n1), .z1(z1), .z2(z2), .o1(le1[0]), .o2(le2[0]), .oh(leh[0]), .mk_in(1'b0), .hmk_in(1'b0),
@@ -235,6 +244,8 @@ module trigger (
     wire [32:0] el_up = {1'b0, el} + {31'd0, inc}, elh_up = {1'b0, elh} + {31'd0, inc};
     wire [16:0] c1 = {1'b0, c} + 17'd1, c2 = {1'b0, c} + 17'd2;
     wire [15:0] c1s = c1[16] ? 16'hFFFF : c1[15:0], c2s = c2[16] ? 16'hFFFF : c2[15:0];
+    wire [2:0]  f1s = c1[16] ? f_top : {c == p1n, c == p1a, c == p1b};    // f for c1s, c2s
+    wire [2:0]  f2s = c2[16] ? f_top : {c == p2n, c == p2a, c == p2b};
     // {at sample a, at sample b}: after a mark at sample b the count is 1 at the next sample a, after one at a, inc
     wire [1:0]  at_one_1 = {le1[0], le1[1]}, at_inc_1 = inc == 2'd2 ? {le1[1], le1[2]} : {le1[0], le1[1]};
     wire [1:0]  at_one_2 = {le2[0], le2[1]}, at_inc_2 = inc == 2'd2 ? {le2[1], le2[2]} : {le2[0], le2[1]};
@@ -252,6 +263,8 @@ module trigger (
         {ga[0], gb[0]} <= hb ? at_one_h : fire_a ? at_inc_h : {elh >= hi_, elh >= hj_};
         c <= use_b && edge_b && idle_b ? 16'd1 : edge_a && idle_a ? (use_b && edge_b ? 16'd2 : 16'd1) :
              edge_a && use_b && edge_b ? c2s : edge_a || (use_b && edge_b) ? c1s : c;
+        f <= use_b && edge_b && idle_b ? f_one : edge_a && idle_a ? (use_b && edge_b ? f_two : f_one) :
+             edge_a && use_b && edge_b ? f2s : edge_a || (use_b && edge_b) ? f1s : f;
         fire   <= !clear && (fire_a || (use_b && fire_b_w));
         fire_b <= !fire_a;
         prev   <= fire_a ? p4 : ya4;
@@ -266,6 +279,7 @@ module trigger (
         if (clear) begin            // as if a crossing had just been seen: the Nth edge's T1 counts from the start
             st  <= 5'd1;
             c   <= z1 ? cn : 16'hFFFF;
+            f   <= f_clr;
             elr  <= FAR;
             elhr <= FAR;
             {ma_r, mb_r, fa_r, fb_r} <= 4'b0100;
