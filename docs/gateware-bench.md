@@ -279,15 +279,18 @@ Goes on when the read-back equals the table and no access in a million fails.
 ## Stage 4: the ADC (2 to 4 hours)
 
 **Needs first:** the firmware's ADC path for our gateware (`scope_hw_fh.c`, [gateware-firmware.md](gateware-firmware.md)
-step 3, done 2026-12-18); a host tool that sets ADC_PHASE (`53`) and the edges (`50` bits 2, 3), reads records and
-counts jumps. The generator stays shut: the ramp comes from the bench scope's own generator (**OWNER** agrees and
-connects it).
+step 3, done 2026-12-18); a host tool that steps the position (FE_POS, `62`/`63`) and ADC_PHASE (`53`) with the edges
+(`50` bits 2, 3), reads records, and counts codes and jumps. No external generator (owner, 2026-12-18), and ours stays
+shut: the sources are the scope's own position DAC and its probe compensation output.
 
-- A slow ramp over the full scale on CH1 and CH2. Bit order: every code appears, in order, with no code jumping by a
-  power of two.
-- ADC_PHASE 0 to 63 with each edge, a few records each: the window where no sample jumps; then 10 million samples at
-  its middle and at both ends of the chosen window.
+- **Codes and bit order, inputs open:** FE_POS stepped across its range on CH1 and CH2, a record at each step. The
+  input's noise of a count or two fills the codes between steps: every code appears, the means rise in order, and no
+  code jumps by a power of two.
+- **Timing:** **OWNER:** a probe from the compensation output (1 kHz square) to CH1, then CH2. ADC_PHASE 0 to 63 with
+  each edge, a few records each, samples that leave the square's two levels and its edges counted as jumps: the window
+  where none appear; then 10 million samples at its middle and at both ends of the chosen window.
 - Goes on when the bit order is right and there's no jump in 10 million samples over a wide part of the sweep.
+- After stage 7: Gen Out looped to CH1 and CH2, a sine at the highest rate, the same counts; a cross-check, not a gate.
 
 ## Stage 5: the front end, one line at a time (about 2 hours)
 
