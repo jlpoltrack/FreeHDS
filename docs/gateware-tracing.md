@@ -63,7 +63,8 @@ the oscillator's frequency (*likely*); every time below scales with it.
 **Levels after configuration**, before any write: every output is low but J14 and K12, whose registers start at 1, and P16, N14 and J13,
 which the panel's logic raises. So generator off (E6), relays, gains, coupling, bandwidth limits, positions, buzzer, backlight and panel
 reset all start low. A4 to A10 (the generator's data) give 0 except C4, the top bit, whose register starts at 1: mid-scale.
-These are our safe levels.
+These are our safe levels. `stocklevels.py` gives each ball's level once
+the logic runs (a clock, a sync line idle high, the panel reset gone high), which stage 2's image takes as pulls.
 
 **Left for stage 1** to measure under stock: the pixel clock and frame rate; J4 and G3 with one channel on; T13, which
 carries a 54 kHz pattern (1,204 clocks of 125 MHz on, 1,111 off) that no register stops, for no known reason; the size
@@ -105,6 +106,7 @@ anything of Owon's.
 | Run an Owon image's panel, setup port, PWMs and clock steps | `stocknums.py` | a minute |
 | Compare an Owon image's front-end balls with ours | `stockfront.py` | 20 s |
 | Run an Owon image's generator: phase, holds, table loading, `5B` | `stockgen.py` | 25 s |
+| Each ball's level after configuration, for stage 2's pulls (to `out/fabric/stock-levels.csv`) | `stocklevels.py` | 35 s |
 
     export FREEHDS_TD_DIR=<TD install>
     python3 tools/re/fabric/designs.py out/fabric/designs logic 1 40          # then clocks, edges, strobes, resets;
@@ -115,13 +117,15 @@ anything of Owon's.
     python3 tools/re/fabric/stocknums.py <image> out/fabric/fabric-map.json
     python3 tools/re/fabric/stockfront.py <image> out/fabric/fabric-map.json
     python3 tools/re/fabric/stockgen.py <image> out/fabric/fabric-map.json
+    python3 tools/re/fabric/stocklevels.py <image> out/fabric/fabric-map.json
 
 - **Checked on six designs left out of the learning**, read from their images alone and compared with TD's netlist: 21,267
   connections right, none open or wrong. An image from another TD version, as Owon's is, can't be checked this way.
 - **The simulator** (`sim.py`) gave the same next state as the Verilog in 890,400 cases from 24 designs, with every mix of resets,
   enables, counters and adders. All 149 PLLs of the test designs read back as written (`pll.py`).
 - **On V6.1.0** 575,946 of 578,294 set bits have a name.
-- **Not covered:** the ERAM32K blocks, and memory and multiplier settings.
+- **Not covered:** the ERAM32K blocks, memory and multiplier settings, and a pad register's start value and its reset's
+  polarity (`stocklevels.py` says where they decide a ball's level).
 - `out/` is not in git: neither the map (4 MB, rebuilt by the steps above) nor anything read from Owon's images but the
   table here.
 

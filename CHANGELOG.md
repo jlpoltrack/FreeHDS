@@ -15,7 +15,9 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   as before; only stock's backend exists yet.
 - Bench checks for our gateware only ([docs/gateware-bench.md](docs/gateware-bench.md) stages 2 and 4): `:DEBug:FPGA:BUS?`
   (a million bus accesses at full speed), `:DEBug:ADC:*` (the ADC's phase, edges and positions held, then given back),
-  `tools/gw_bench.py bus` and `adc`, and stage 2's bus-and-clock image `fh_bus_top`. Not yet run on a scope.
+  `tools/gw_bench.py bus`, `port` and `adc`, and stage 2's bus-and-clock image `fh_bus_top`. It and the pin mapping
+  gateware give every ball they don't drive the weak pull of the level stock's gateware gives it
+  (`tools/re/fabric/stocklevels.py`). Not yet run on a scope.
 - Our gateware's display path and generator group ([docs/gateware-firmware.md](docs/gateware-firmware.md) step 4):
   the trigger marker, time cursors and record map placed where our gateware draws the trace; `gen.c` opens the
   generator's group around its use and shuts it when the output is off. The attenuators hold their state through boot

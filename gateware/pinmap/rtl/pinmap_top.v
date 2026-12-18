@@ -3,7 +3,8 @@
 // (docs/gateware-design.md "PLL settings"). FIN is the fastest oscillator, as in timing.sdc; it sets nothing.
 module pinmap_top #(parameter N = 181) (
     inout  [26:0]   bus,
-    input  [N-28:0] other
+    input  [N-28:0] other,
+    input           held    // a ball stock drives that the map leaves out (M14, DOUT): read by nothing, only its pull
 );
     wire       osc, clk, lock, ps;
     wire [4:0] c;
@@ -32,4 +33,5 @@ module pinmap_top #(parameter N = 181) (
             assign bus[g] = oe[g] ? drv[g] : 1'bz;
         end
     endgenerate
+    wire unused = &{1'b0, held};
 endmodule

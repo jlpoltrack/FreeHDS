@@ -1,9 +1,18 @@
 # Constraints
 
 - `timing.sdc`: clocks and the bus's pad delays. Real. `timing_bus.sdc` the same for stage 2's `fh_bus_top`, whose
-  pin file `gw_build.py --top fh_bus_top` takes from `pins.adc`'s lines for its own ports.
-- `balls.csv`: what stock's gateware does with each ball ([docs/gateware-tracing.md](../../docs/gateware-tracing.md)): traced, not
-  confirmed on the board. Its signal names are `fh_top.v`'s port names.
+  pin file `gw_build.py --top fh_bus_top` takes from `pins.adc`'s lines for its own ports (`T13`, `T14`, which
+  `fh_top` lacks, from `balls.csv`).
+- **Stage 2's pulls:** `fh_bus_top` has a port, an input, on every ball of `balls.csv`. Each but the bus's and the
+  clock's gets the weak pull of the level stock's gateware gives that ball (`PULLUP` for high, `PULLDOWN` for low,
+  stock's own pull for a ball stock reads or leaves floating), from `out/fabric/stock-levels.csv` (made by
+  `tools/re/fabric/stocklevels.py`; Owon's levels, so never in git). Without that file the build refuses; it fails
+  when TD's pad report or the bitstream read back shows another pull, or when a ball stock holds other than pulled up
+  has no port (a ball without one keeps TD's pull-up; owner, 2026-12-18;
+  [docs/gateware-bench.md](../../docs/gateware-bench.md) stage 2).
+- `balls.csv`: what stock's gateware does with each ball ([docs/gateware-tracing.md](../../docs/gateware-tracing.md)):
+  traced, not confirmed on the board. Its signal names are `fh_top.v`'s port names, and `meter[0]` and `meter[1]`,
+  which only `fh_bus_top` has.
 - **There is no pin file, on purpose.** `tools/gw_build.py` makes one from `balls.csv` for placement and timing only, and
   `build.tcl` stops after them: without `pins.adc` it writes **no bitstream**, so there is none to load by mistake.
 - **Any pin file is checked first** (`gw_build.py`, `tests/test_gw_pins.py`): every port on one ball, and only a ball that stock uses

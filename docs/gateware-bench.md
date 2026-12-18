@@ -66,7 +66,10 @@ From AGENTS.md; each comes again where it applies.
 3. `cmake -S . -B build && cmake --build build --parallel`: warning-free, `build/install.bin` and `build/app.bin`.
    It needs Arm GNU Toolchain 15.3.Rel2 (`CMakeLists.txt` refuses another).
 4. Copy from the build host: `out/pinmap/pinmap.bin` and `.bit`, `out/fabric/fabric-map.json`,
-   `out/pinmap/fpga-V6.1.0.bin`.
+   `out/pinmap/fpga-V6.1.0.bin`. The build host makes `pinmap.bin` from stock's levels: first
+   `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json` (35 s, to
+   `out/fabric/stock-levels.csv`, never in git), then `python3 gateware/pinmap/run.py --bitstream` (it refuses without
+   the levels file; expect `pinmap: all passed` and the SHA-256 in [development.md](development.md#gateware)).
 5. `python3 tools/gw_bench.py files`. Expect `SAME: all there` (OpenOCD, the toolchain, `.venv`, the four files with
    the right SHA-256). `openFPGALoader` missing is only an `ASK`: it is needed only for the JTAG rescue.
 6. Instruments: ask the owner which are attached; a 4-channel 200 MHz scope, a 6.5-digit meter and a logic analyser
@@ -212,7 +215,7 @@ write to `FC` sends a word (our firmware writes `FC` alone) and the gap from J12
 
 ### 1.10 Pin mapping (WRITE, 20 minutes)
 
-- `shasum -a 256 out/pinmap/pinmap.bin`: `c9d6e5bf…` ([development.md](development.md#gateware)); else **STOP**.
+- `shasum -a 256 out/pinmap/pinmap.bin`: `9ad32426…` ([development.md](development.md#gateware)); else **STOP**.
 - **WRITE** `.venv/bin/python tools/gateware.py write out/pinmap/pinmap.bin`. Expect `written and checked. Switch the
   scope off and on to load it`. Its ball check must pass on its own: never bypass it.
 - **OWNER:** off and on, the warm check (rule 5) with the mapping gateware's own reading in place of the ID reads.
@@ -241,35 +244,74 @@ write to `FC` sends a word (our firmware writes `FC` alone) and the gap from J12
 - Commit (Markdown only: `tools/release_check.sh` is not needed); push when the owner says.
 - Next, on the build host: the owner's decision on the output balls, then `pins.adc`.
 
-## Stage 2: bus and clock balls only (about 1 hour)
+## Stage 2: bus and clock balls only (about 1 hour, our image running under 2 minutes of it)
 
 The image is `fh_bus_top` (`gateware/rtl/fh_bus_top.v`): the MCU bus, the 10 MHz clock and its PLL, the ADC's 16 data
-balls as inputs, and only the system registers (`00`-`0D`, `49`) and the ADC port's `51`/`52`. Every other ball,
-the panel's included, is an input with its weak pull-up, so the screen stays dark or shows noise while it runs. The
+balls as inputs, and only the system registers (`00`-`0D`, `49`) and the ADC port's `51`/`52`. It drives nothing but
+the bus's data. **Every other ball stock uses is an input with the weak pull of the level stock's gateware gives it**
+(owner, 2026-12-18: relay drivers, buzzer, backlight, the DAC's data and the generator's and meter's lines must see no
+level stock never gives them), so the screen stays dark. Balls stock doesn't use keep TD's pull-up, as under stock,
+and so do the four inputs stock reads that `balls.csv` doesn't name (stock pulls them up). The
 MXT2088 has no test pattern of its own (its notes in [vendor-docs.md](vendor-docs.md) name none), so `52` reads the
 balls as they are, or with `51` bit 1 the port's own count: the image runs no ADC clock, so raw values are whatever the
 ADC holds. Simulated by `gateware/sim/run.py bustop`.
 
-**Needs first:** `pins.adc` (the build takes this top's ports' lines from it and checks them the same way).
+**The pulls** come from `tools/re/fabric/stocklevels.py`, which runs stock's traced logic from its configuration (no
+MCU write, the bus idle) and gives each ball the level it holds: from V6.1.0, 58 balls low and 7 high; an output that
+toggles takes the level it holds at least 3/4 of the time (panel syncs and data enable: high), a clock low. Stock's
+inputs keep stock's pull-up. Undecoded, so *likely*: the start of the six pad registers only an MCU write loads
+(attenuators, bandwidth limits, `E6`, `T14`: low, as TD starts its pad registers), and `J4`/`G3` (the ADC's *likely*
+power-down), whose level hangs on a pad reset of unknown polarity: low, the polarity the buzzer's gating shows; stage 1
+measures them. `E6` is high under stock once its firmware has shut the generator ([E6](#e6-stages-1-and-7)); after
+configuration it is the pad register's start. Owner, 2026-12-18: all eight low (E6 as the full image's while shut;
+stage 7 settles E6).
 
-1. **Build host:** `python3 tools/gw_build.py --top fh_bus_top`. Expect its pad check (only `bus_d` in/out in TD's
-   pad report) and timing met; the image in `build/gateware/fh_bus_top/`. `python3 tools/re/fpgaio.py <image> --csv`
-   and `trace.py` on it: only the 16 data balls drive (in/out), every other used ball is an input. Commit its SHA-256;
-   scp the image.
-2. **Bench, WRITE:** check the SHA-256, `.venv/bin/python tools/gateware.py write <image>` (its ball check passes for
-   an image driving only the data balls). **OWNER:** off and on, the warm check (rule 5).
-3. `status`: `freehds`. `.venv/bin/python tools/host/oscm.py fpga 00`, `04`, `05`, `49`, `08`: `4648`, `4453`,
-   `8001` (the bus-only image: the firmware writes nothing to it), `1`, bit 0 set (PLL locked).
-4. `.venv/bin/python tools/gw_bench.py bus`: refuses anything but our gateware. It runs the firmware's bus test,
-   `:DEBug:FPGA:BUS?` in pieces of a million (`--count`, default a million; each piece about 0.2 s): SCRATCH (`09`)
-   written with a pattern's complement then the pattern, an ID register and SCRATCH read back, walking ones and zeros
-   then pseudo-random patterns. Then the ADC port: `51` bit 1 on, `52` must move, off again, three raw reads shown.
-   Expect `SAME: no access in 1,000,000 failed` and `SAME: the ADC port's count moves`; a failure prints the first
-   access, register, expected and read value and the bits that differ. Run `--count 10000000` once.
-5. `.venv/bin/python tools/gateware.py reload golden`: stock again without the power key; `status`: `stock`.
-6. Back to stock for good: **WRITE** `restore`, then off and on.
+**Needs first:** `pins.adc` (the build takes this top's ports' lines from it and checks them the same way; `T13` and
+`T14`, which `fh_top` has no port for, come from `balls.csv`: a pull follows its ball, not the signal's name), and on
+the build host `out/fabric/stock-levels.csv`.
 
-Goes on when the read-back equals the table and no access in ten million fails.
+1. **Build host:** `out/fabric/stock-levels.csv` is there from the mapping gateware's build ("Before the first
+   session"); if not, `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json`
+   (35 s; Owon's levels: never in git). Expect `113 balls, 48 inputs` and
+   `2 balls whose level depends on a pad reset's polarity: G3 J4`. Should stage 1.3 have found the unit's image
+   different, run it on the unit's `fpgaflash.bin` instead and show the owner the difference first.
+2. **Build host:** `python3 tools/gw_build.py --top fh_bus_top` (refuses without the levels file, `--levels` for
+   another). Expect `pulls from stock-levels.csv (...): 58 PULLDOWN, 51 PULLUP`, its pad checks (only `bus_d` in/out,
+   every pad's pull in TD's report as the pin file asks), timing met, and `the bitstream read back: no balls differ
+   from the pin file's pulls and directions` (fpgaio.py on the image: each ball's pull, unused ones pulled up, only
+   the 16 data balls in/out); the image in `build/gateware/fh_bus_top/`. `trace.py` on it: only the data balls drive.
+   Commit its SHA-256; scp the image.
+3. **Bench, WRITE:** check the SHA-256, `.venv/bin/python tools/gateware.py write <image>` (its ball check passes for
+   an image driving only the data balls). Nothing runs it yet: the primary loads at the next power-on.
+
+**Run A: IDs and the bus (about 20 s of our image).** The warm check's short first run (rule 5), with the bus test,
+which takes seconds, added.
+
+4. **OWNER:** off and on. Within 10 s: `.venv/bin/python tools/host/oscm.py fpga 00`, `04`: `4648`, `4453`. Anything
+   else: `tools/gateware.py reload golden` at once, then **STOP**.
+5. `oscm.py fpga 05`, `49`, `08`: `8001` (the bus-only image: the firmware writes nothing to it), `1`, bit 0 set (PLL
+   locked).
+6. `.venv/bin/python tools/gw_bench.py bus` (about 1 s), then `bus --count 10000000` (about 3 s): refuses anything but
+   our gateware. It runs the firmware's bus test, `:DEBug:FPGA:BUS?` in pieces of a million (each about 0.2 s):
+   SCRATCH (`09`) written with a pattern's complement then the pattern, an ID register and SCRATCH read back, walking
+   ones and zeros then pseudo-random patterns. Expect `SAME: no access in 1,000,000 failed`, then 10,000,000; a
+   failure prints the first access, register, expected and read value and the bits that differ.
+7. `.venv/bin/python tools/gateware.py reload golden` (stock again without the power key); `status`: `stock`.
+
+**Run B: warmth and the ADC port (about 45 s of our image).**
+
+8. **OWNER:** off and on (the primary, ours, loads), and 30 s later the warm check's fingertip on the FPGA, the ADC
+   and the MCU against stage 1.8. **Warmer than under stock: off at once**, then **STOP**.
+9. `oscm.py fpga 00`, `04`: `4648`, `4453`. `.venv/bin/python tools/gw_bench.py port` (about 1 s): `51` bit 1 on,
+   `52` must move, off again, three raw reads shown. Expect `SAME: the ADC port's count moves through ADC_LIVE`.
+10. `.venv/bin/python tools/gateware.py reload golden`; `status`: `stock`.
+
+A run to repeat: `tools/gateware.py reload` loads the primary (ours) without the power key, then the run's steps, then
+`reload golden`.
+
+11. Back to stock for good: **WRITE** `restore`, then off and on.
+
+Goes on when the read-back equals the table, no access in ten million fails and the port's count moves.
 
 ## Stage 3: the full image, only the panel open (1 to 2 hours)
 
@@ -474,7 +516,9 @@ Fill in as each stage runs: date, verdict, values. No unit ID, no `out/` file.
 | 1.8 cold start into the loader: picture without `F8`? | | |
 | 1.9 measurements (one line each) | | |
 | 1.10 mapping: three runs, bus lines, clock, bus timing | | |
-| 2 | | |
+| 2 build: pulls, pad and read-back checks | | |
+| 2 run A: IDs, bus (1 and 10 million) | | |
+| 2 run B: warmth, ADC port | | |
 | 3 | | |
 | 4 | | |
 | 5 | | |

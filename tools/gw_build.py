@@ -4,7 +4,7 @@
     python3 tools/gw_build.py            # Yosys, then TD if it is configured
     python3 tools/gw_build.py --no-td    # Yosys only
     python3 tools/gw_build.py --commit HASH   # in a git archive copy: the commit it was made from
-    python3 tools/gw_build.py --top fh_bus_top   # stage 2's image: bus, clock and the ADC's balls, all but D inputs
+    python3 tools/gw_build.py --top fh_bus_top   # stage 2's image: every traced ball an input but the bus's data
 
 TD runs where the environment says, and nowhere else:
     FREEHDS_TD_DIR    TD's folder on the build host (the one holding bin/td.sh)
@@ -12,9 +12,11 @@ TD runs where the environment says, and nowhere else:
 Yosys comes from PATH, $OSS_CAD_SUITE/bin or SDKs/oss-cad-suite beside the Repos folder. Reports go to build/gateware/
 (another top's to build/gateware/<top>/). No bitstream is written until gateware/constraints/pins.adc exists; until
 then the traced balls (constraints/balls.csv) serve placement and timing (gateware/constraints/README.md). A smaller top
-takes its ports' lines of pins.adc, checked the same way.
+takes its ports' lines of pins.adc, checked the same way. Stage 2's top gives each ball it only listens to the weak
+pull of the level stock's gateware gives it (--levels, made by tools/re/fabric/stocklevels.py), and refuses without.
 """
 import argparse
+import collections
 import concurrent.futures
 import csv
 import os
@@ -46,10 +48,18 @@ PADS = {"bus_a": "IREG", "bus_ne": "IREG", "bus_noe": "IREG", "bus_nwe": "IREG",
         "lcd_rgb": "OREG", "lcd_reset": "OREG", "lcd_cs": "OREG", "lcd_scl": "OREG", "lcd_sda": "OREG"}
 PAD_COUNT = {"bus_a": 8, "bus_d": 16, "adc_a": 8, "adc_b": 8, "dac_d": 14, "lcd_rgb": 16}
 MUST_STAY = ("EG_PHY_PLL", "EG_LOGIC_MBOOT")
-# The tops: their timing constraints, and which ports may drive a ball (None: any that stock drives)
-TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None},
-        "fh_bus_top": {"sdc": "constraints/timing_bus.sdc", "drive": ("bus_d",)}}
+# The tops: their timing constraints, which ports may drive a ball (None: any that stock drives), whether the balls
+# it only listens to take stock's levels as pulls (but the bus's and the clock's, which keep pins.adc's), and the ports
+# its logic uses (None: all); the others only hold a ball's pull
+TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": False, "uses": None},
+        "fh_bus_top": {"sdc": "constraints/timing_bus.sdc", "drive": ("bus_d",), "pulls": True,
+                       "uses": ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m", "adc_a", "adc_b")}}
 TOP = "fh_top"
+OWN_PULL = ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m")
+LEVELS = ROOT / "out/fabric/stock-levels.csv"
+MAKE_LEVELS = ("python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json "
+               "(docs/gateware-bench.md)")
+PIN_TEXT = ""       # the pin file the build used: td_checks holds TD's pad report against its pulls
 
 
 def build_id(commit):
@@ -81,8 +91,15 @@ def stage(ident):
     else:
         pins, text = f"pins-{TOP}.adc", own_lines(real.read_text())
     bad = check_pins(text)
+    if not bad and TOPS[TOP]["pulls"]:
+        text, bad = with_pulls(text, read_levels(LEVELS))
+        n = collections.Counter(pin_pulls(text).values())
+        print(f"pulls from {LEVELS.name} ({LEVELS.read_text().splitlines()[0].lstrip('# ')[:80]}): "
+              + ", ".join(f"{c} {k}" for k, c in sorted(n.items())))
     if bad:
         sys.exit("pin file refused:\n  " + "\n  ".join(bad))
+    global PIN_TEXT
+    PIN_TEXT = text
     if pins != "constraints/pins.adc":
         (work / pins).write_text(text)
     (work / "rtl/build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{ident:08X}\n")
@@ -94,11 +111,86 @@ def stage(ident):
 
 
 def own_lines(text):
-    """The lines of a pin file for this top's ports: the bus's image takes them from the full one."""
+    """The lines of a pin file for this top's ports: the bus's image takes them from the full one. A port that only
+    holds a ball's pull and that the full top lacks (T13, T14) takes its traced ball: the pull follows the ball."""
     want = {p.split("[")[0] for p in ports()}
     keep = [line for line in text.splitlines(True) if "set_pin_assignment" not in line or
             (m := re.match(r"^\s*set_pin_assignment\s*\{\s*(\w+)", line)) and m[1] in want]
+    if TOPS[TOP]["pulls"]:
+        have = set(re.findall(r"^\s*set_pin_assignment\s*\{\s*(\S+)", text, re.M))
+        keep += [line for line in pin_file().splitlines(True) if (p := line.split()[2]) not in have
+                 and p.split("[")[0] not in OWN_PULL and ports()[p] == "in"]
     return "".join(keep)
+
+
+def read_levels(path):
+    """{ball: row} of stocklevels.py's file: what stock's gateware gives each ball it uses."""
+    path = pathlib.Path(path)
+    if not path.exists():
+        sys.exit(f"{TOP} needs stock's level on each ball, and {path} isn't there: make it with\n  {MAKE_LEVELS}")
+    lines = [line for line in path.read_text().splitlines() if not line.startswith("#")]
+    rows = {r["ball"]: r for r in csv.DictReader(lines)}
+    if not rows or any(set(r) != {"ball", "signal", "stock", "pull", "level", "how", "high", "note"}
+                       for r in rows.values()):
+        sys.exit(f"{path}: not stocklevels.py's columns; make it again with\n  {MAKE_LEVELS}")
+    return rows
+
+
+def stock_pull(row):
+    """The weak pull that holds a ball where stock's gateware holds it, or None. A ball stock reads keeps stock's own
+    pull, and so does one stock leaves floating: it floats as under stock (with stock's NONE)."""
+    if row["stock"] in ("in", "inout") or row["level"] == "float":
+        return row["pull"] if row["pull"] in ("PULLUP", "PULLDOWN", "NONE", "KEEPER") else None
+    return {"0": "PULLDOWN", "1": "PULLUP"}.get(row["level"])
+
+
+def with_pulls(text, levels):
+    """(pin file, faults): each port but the bus's and the clock's gets the pull of stock's level on its ball, and
+    no ball stock holds otherwise is left to the pull-up TD gives balls the design doesn't use."""
+    out, bad, seen = [], [], set()
+    for line in text.splitlines(True):
+        m = re.match(r"^\s*set_pin_assignment\s*\{\s*(\S+)\s*\}\s*\{([^}]*)\}", line)
+        if not m:
+            out.append(line)
+            continue
+        port, attrs = m[1], dict(re.findall(r"(\w+)\s*=\s*([\w.]+)", m[2]))
+        ball = attrs.get("LOCATION")
+        seen.add(ball)
+        if port.split("[")[0] in OWN_PULL:
+            out.append(line)
+            continue
+        row = levels.get(ball)
+        pull = stock_pull(row) if row else None
+        if pull is None:
+            bad.append(f"{port} on {ball}: " + (f"no pull for stock's level {row['level']!r} ({row['how']})" if row
+                                               else "stock's levels file doesn't have this ball"))
+            continue
+        out.append(f"set_pin_assignment {{ {port} }} {{ LOCATION = {ball}; "
+                   f"IOSTANDARD = {attrs.get('IOSTANDARD', 'LVCMOS33')}; PULLTYPE = {pull}; }}\n")
+    for ball, row in sorted(levels.items()):
+        if ball not in seen and stock_pull(row) != "PULLUP":
+            bad.append(f"{ball} ({row['signal'] or 'not in balls.csv'}): stock gives it {row['level']} "
+                       f"({row['stock']}), but no port of {TOP} is on it, so TD's pull-up would hold it")
+    return "".join(out), bad
+
+
+def pin_pulls(text):
+    """{port: PULLTYPE} of a pin file."""
+    return dict(re.findall(r"^\s*set_pin_assignment\s*\{\s*(\S+)\s*\}\s*\{[^}]*?PULLTYPE\s*=\s*(\w+)", text, re.M))
+
+
+def pad_pulls(area):
+    """{port: PullType} of route.area's detailed IO report."""
+    return {p + i: pull for p, i, pull in
+            re.findall(r"^\s+([a-z_0-9]+)(\[\d+\])?\s+(?:INPUT|OUTPUT|INOUT)\s+\w+\s+\w+\s+\w+\s+\S+\s+(\w+)\s",
+                       area, re.M)}
+
+
+def check_pulls(want, got):
+    """Every port's pad has the pull its pin file asked for."""
+    bad = [f"{p}: pull {got.get(p, 'missing: no pad')} in route.area, not {w}" for p, w in sorted(want.items())
+           if got.get(p) != w]
+    return bad or ([] if want else ["the pin file asks for no pull at all"])
 
 
 def ports():
@@ -139,12 +231,13 @@ def check_pins(text):
     for what, names in (("port", [p for p, _ in given]), ("ball", [b for _, b in given])):
         bad += [f"{what} {n} twice" for n in sorted({n for n in names if names.count(n) > 1})]
     bad += [f"{p}: no ball, so TD would choose one" for p in want if p not in dict(given)]
+    drive = TOPS[TOP]["drive"]
     for port, ball in given:
+        listens = drive is not None and want.get(port) == "in"     # an input drives nothing, on any ball of its signal
         if port not in want:
             bad.append(f"{port}: no such port")
-        elif stock.get(ball) != (want[port], port):
+        elif stock.get(ball) != (want[port], port) and not (listens and stock.get(ball, ("", ""))[1] == port):
             bad.append(f"{port} ({want[port]}) on {ball}, where stock has {' '.join(stock.get(ball, ('nothing',)))}")
-    drive = TOPS[TOP]["drive"]
     if drive is not None:
         bad += [f"{p}: {TOP} drives only {', '.join(drive)}" for p, way in want.items()
                 if way != "in" and p.split("[")[0] not in drive]
@@ -248,9 +341,37 @@ def td(work, host, folder):
         drop_bitstream()
         return False
     ok = td_report(log)
+    if ok and TOPS[TOP]["pulls"] and (OUT / f"{TOP}.bin").exists():
+        bad = bit_checks(OUT / f"{TOP}.bin", PIN_TEXT, TOPS[TOP]["drive"])
+        for w in bad:
+            print("  " + w)
+        print(f"TD: the bitstream read back: {len(bad) or 'no'} ball{'s' if len(bad) != 1 else ''} differ from the pin "
+              "file's pulls and directions")
+        ok = not bad
     if not ok:
         drop_bitstream()
     return ok
+
+
+def bit_checks(image, pin_text, drive):
+    """The bitstream read back by tools/re/fpgaio.py: each ball with the pin file's pull, an unused one with the
+    pull-up, and only the balls of ports in drive (names without index) in/out. Also for the pin mapping's image."""
+    sys.path.insert(0, str(ROOT / "tools/re"))
+    import fpgaio
+    balls = fpgaio.decode(fpgaio.read_bits(str(image))[0], fpgaio.load_db())
+    lines = re.findall(r"^\s*set_pin_assignment\s*\{\s*(\S+)\s*\}\s*\{[^}]*?LOCATION\s*=\s*(\w+);[^}]*?"
+                       r"PULLTYPE\s*=\s*(\w+)", pin_text, re.M)
+    want = {ball: (port, pull) for port, ball, pull in lines}
+    bad = []
+    for ball, r in sorted(balls.items()):
+        port, pull = want.get(ball, (None, "PULLUP"))
+        if port is None and r["direction"] != "unused":
+            bad.append(f"{ball}: {r['direction']}, though the pin file doesn't name it")
+        if r["pull"] != pull:
+            bad.append(f"{ball} ({port or 'unused'}): pull {r['pull']} in the bitstream, not {pull}")
+        if port and r["direction"] != "in" and port.split("[")[0] not in drive:
+            bad.append(f"{ball} ({port}): {r['direction']} in the bitstream, where only {', '.join(drive)} may drive")
+    return bad
 
 
 def drop_bitstream():
@@ -275,13 +396,21 @@ def td_report(log):
     print(f"TD: {fmax} MHz after routing, worst slack {setup} ns setup, {hold} ns hold: timing "
           + ("met at 125 MHz" if met else "NOT MET"))
     warn = sorted({w for w in re.findall(r"\b[A-Z]+-\d+ (?:CRITICAL-)?WARNING: .*", log)
-                   if not TD_EXPECTED.search(w)})
+                   if not TD_EXPECTED.search(w) and not held_port(w)})
     warn += td_checks(log, used)
     for w in warn:
         print("  " + w[:200])
     print("TD: bitstream " + (f"{OUT / (TOP + '.bin')}" if (OUT / f"{TOP}.bin").exists() else
                               "not written: no pin map (gateware/constraints/README.md)"))
     return met and not warn
+
+
+def held_port(warning):
+    """TD's "no load" on a port that only holds its ball's pull: by design, so not a fault."""
+    m = re.match(rf'SYN-5014 WARNING: Port "(\w+)(\[\d+\])?" in model {TOP} is either unconnected or has no load',
+                 warning)
+    uses = TOPS[TOP]["uses"]
+    return bool(m and uses is not None and m[1] in {p.split("[")[0] for p in ports()} and m[1] not in uses)
 
 
 def td_checks(log, used):
@@ -303,8 +432,9 @@ def td_checks(log, used):
     if drive is not None:   # what the pads really are after routing, not only what the top declares
         bad += [f"{p}{i} is an {way} pad: {TOP} drives only {', '.join(drive)}" for p, i, way in
                 re.findall(r"^\s+([a-z_0-9]+)(\[\d+\])?\s+(OUTPUT|INOUT)\s", area, re.M) if p not in drive]
+    uses = TOPS[TOP]["uses"]
     for port, want in PADS.items():
-        if port not in mine:
+        if port not in mine or uses is not None and port not in uses:
             continue
         got = [(f"{p}{i}", r) for p, i, r in rows if p == port]
         if len(got) != PAD_COUNT.get(port, 1):
@@ -322,20 +452,22 @@ def td_checks(log, used):
         bad.append("check.timing has no section 2.4 (local clocks): its format changed")
     if severe and (severe != ["1"] or not local or local[2].split() != ["pll/pll.clkc[0]"]):
         bad.append(f"{severe[0]} severe timing constraint issues besides the step clock (check.timing)")
+    bad += check_pulls(pin_pulls(PIN_TEXT), pad_pulls(area))
     if not re.search(r"^FREEHDS: rebootn reaches: .*config_inst", log, re.M):
         bad.append("the reload cell is gone after routing")
     return bad
 
 
 def main():
+    global TOP, OUT, LEVELS
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--no-td", action="store_true", help="Yosys only")
     ap.add_argument("--commit", help="the commit of a copy without .git")
     ap.add_argument("--top", choices=sorted(TOPS), default="fh_top",
                     help="fh_bus_top: stage 2's image (docs/gateware-bench.md); reports in build/gateware/<top>/")
+    ap.add_argument("--levels", default=str(LEVELS), help="fh_bus_top: stock's level on each ball (stocklevels.py)")
     a = ap.parse_args()
-    global TOP, OUT
-    TOP = a.top
+    TOP, LEVELS = a.top, pathlib.Path(a.levels)
     OUT = BUILD if TOP == "fh_top" else BUILD / TOP
     OUT.mkdir(parents=True, exist_ok=True)
     ident = build_id(a.commit)

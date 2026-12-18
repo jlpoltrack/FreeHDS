@@ -13,8 +13,13 @@ module tb_bustop;
     wire        ne, noe, nwe;
     reg  [7:0]  adc_a, adc_b;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
+    // Stock's output balls: only their pulls (the pin file) hold them, here at 0
     fh_bus_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe), .adc_a(adc_a),
-                    .adc_b(adc_b));
+                    .adc_b(adc_b), .adc_clk_a(1'b0), .adc_clk_b(1'b0), .adc_off(2'b0), .fe_att(2'b0), .fe_gain(6'b0),
+                    .fe_dc(2'b0), .fe_bwl(2'b0), .fe_pos(2'b0), .dac_d(14'b0), .dac_clk(1'b0), .gen_off(1'b0),
+                    .gen_range(1'b0), .gen_offset(1'b0), .lcd_clk(1'b0), .lcd_hsync(1'b0), .lcd_vsync(1'b0),
+                    .lcd_de(1'b0), .lcd_rgb(16'b0), .lcd_reset(1'b0), .lcd_cs(1'b0), .lcd_scl(1'b0), .lcd_sda(1'b0),
+                    .backlight(1'b0), .buzzer(1'b0), .probe_comp(1'b0), .meter(2'b0));
 
     integer    errors, i, wrong, first;
     reg [15:0] v, w, p;

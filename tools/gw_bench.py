@@ -5,13 +5,14 @@
     python3 tools/gw_bench.py image out/backup/<id>/fpgaflash.bin [--numbers]   # stage 1: the unit's FPGA image
     python3 tools/gw_bench.py map out/pinmap/result-1.csv [...]    # stage 1: the pin mapping against the traced bus
     .venv/bin/python tools/gw_bench.py bus [--count N]       # stage 2: the firmware's bus test, our gateware only
+    .venv/bin/python tools/gw_bench.py port                  # stage 2: the ADC port's count and raw balls, the same
     .venv/bin/python tools/gw_bench.py adc codes|phase OUT.json [--ch 1 2]   # stage 4: the ADC, our gateware only
     .venv/bin/python tools/gw_bench.py sweep OUT.json [--gen] [--dry-run]    # stages 1, 5, 7: readings over SCPI
     python3 tools/gw_bench.py compare BASE.json NEW.json     # stages 5, 7: against stage 1's readings
 
 Verdicts: SAME (exit 0), ASK (exit 2: show the owner before going on), STOP (exit 1: the runbook says what not to do
-next). files, image, map and compare are offline. bus, adc and sweep talk to the scope over USB (or --ble): they write
-no flash, never select a meter current path, and touch the generator only with --gen; settings are put back.
+next). files, image, map and compare are offline. bus, port, adc and sweep talk to the scope over USB (or --ble): they
+write no flash, never select a meter current path, and touch the generator only with --gen; settings are put back.
 """
 import argparse
 import csv
@@ -37,10 +38,10 @@ BALLS = ROOT / "gateware/constraints/balls.csv"
 REFERENCE = ROOT / "out/pinmap/fpga-V6.1.0.bin"
 MAP = ROOT / "out/fabric/fabric-map.json"
 # Not in git; their SHA-256 as recorded in docs/development.md "On another machine"
-FILES = {"out/pinmap/pinmap.bin": "c9d6e5bf49d0841d08e83fd40972eefb4537abf0dbbf0177518e64946239d145",
+FILES = {"out/pinmap/pinmap.bin": "9ad32426e9606a266cc1cdcb74670e95ff27d1bd6af1b90b822a4379b9a81f0d",
          "out/fabric/fabric-map.json": "04f77a3f60798d8a4f4d3cabef76544ee8e2567732209f54b293179e2a9f6506",
          "out/pinmap/fpga-V6.1.0.bin": "41da9f2a7b8471bf947f6c2f2296ce294bf37ea845bc5310377bccdefd48a013",
-         "out/pinmap/pinmap.bit": "7d6f4466cfd173fd8da6bacf573d3f9715987cf824fdc24c66d289a36fa73d84"}
+         "out/pinmap/pinmap.bit": "bb5b63ed45528a91ed901836b71fb25b1e3c2138f4b6979f8b42c5ca7fe5185f"}
 SPI_CONFIG = ("cso_b", "cclk", "mosi", "miso")   # SPI1's balls: undriven, or the MCU can't reach the flash
 SAME, STOP, ASK = 0, 1, 2
 VDIV = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10]   # the scope's ten ranges at probe 1x
@@ -317,7 +318,7 @@ BUS_CHUNK = 1_000_000   # accesses a :DEBug:FPGA:BUS? (the firmware takes up to 
 
 
 def bus(a, s=None) -> int:
-    """The firmware's bus test (:DEBug:FPGA:BUS?, src/fpga_bench.c) at full speed, then the ADC port read live."""
+    """The firmware's bus test (:DEBug:FPGA:BUS?, src/fpga_bench.c) at full speed."""
     s = s or connect(a)
     try:
         v = ours(s)
@@ -337,8 +338,17 @@ def bus(a, s=None) -> int:
         if first:
             print(f"the first: access {first[0]:,}, register {first[1]:02X} read {first[3]:04X} for {first[2]:04X} "
                   f"(bits {first[2] ^ first[3]:04X})")
-        v = say(STOP, "the bus loses data") if errors else say(SAME, f"no access in {total:,} failed")
-        return worst(v, adc_port(s, rd))
+        return say(STOP, "the bus loses data") if errors else say(SAME, f"no access in {total:,} failed")
+    finally:
+        s.close()
+
+
+def port(a, s=None) -> int:
+    """Stage 2's second run: the ADC port read live, our gateware only."""
+    s = s or connect(a)
+    try:
+        v = ours(s)
+        return v if v is not None else adc_port(s, lambda r: int(s.query(f":DEBug:FPGA? {r}")))
     finally:
         s.close()
 
@@ -834,6 +844,9 @@ def main(argv=None) -> int:
     p.add_argument("--out", default=str(OUT))
     p = sub.add_parser("map", help="pin mapping results (CSV from gateware.py map) against the traced bus")
     p.add_argument("csv", nargs="+")
+    p = sub.add_parser("port", help="the ADC port's count and raw balls, our gateware only")
+    p.add_argument("--ble", nargs="?", const="HDS25S", help="over the BLE bridge (its name)")
+    p.set_defaults(dry_run=False)
     for name, help_ in (("bus", "SCRATCH over the bus, our gateware only"), ("sweep", "readings over SCPI")):
         p = sub.add_parser(name, help=help_)
         p.add_argument("--ble", nargs="?", const="HDS25S", help="over the BLE bridge (its name)")
@@ -876,7 +889,7 @@ def main(argv=None) -> int:
         a.dry_run = False
         a.vdiv = a.vdiv or (0.1 if a.what == "codes" else 1.0)
     return {"files": files, "image": image, "map": lambda a: check_map([Path(p) for p in a.csv], traced()),
-            "bus": bus, "sweep": sweep, "compare": compare, "adc": adc}[a.cmd](a)
+            "bus": bus, "port": port, "sweep": sweep, "compare": compare, "adc": adc}[a.cmd](a)
 
 
 if __name__ == "__main__":
