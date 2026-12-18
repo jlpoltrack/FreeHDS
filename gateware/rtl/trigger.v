@@ -241,7 +241,10 @@ module trigger (
     wire        mb = use_b && mk_b, hb = use_b && fire_b_w;
     wire [31:0] el  = mb_r ? 32'd1 : ma_r ? {30'd0, inc} : elr;
     wire [31:0] elh = fb_r ? 32'd1 : fa_r ? {30'd0, inc} : elhr;
-    wire [32:0] el_up = {1'b0, el} + {31'd0, inc}, elh_up = {1'b0, elh} + {31'd0, inc};
+    wire [31:0] el_up = el + {30'd0, inc}, elh_up = elh + {30'd0, inc};
+    // their carries out, without the adder's chain: only elr and elhr can be near FAR (timing, 2026-12-18)
+    wire        el_sat = !mb_r && !ma_r && &elr[31:2] && {1'b0, elr[1:0]} + {1'b0, inc} > 3'd3;
+    wire        elh_sat = !fb_r && !fa_r && &elhr[31:2] && {1'b0, elhr[1:0]} + {1'b0, inc} > 3'd3;
     wire [16:0] c1 = {1'b0, c} + 17'd1, c2 = {1'b0, c} + 17'd2;
     wire [15:0] c1s = c1[16] ? 16'hFFFF : c1[15:0], c2s = c2[16] ? 16'hFFFF : c2[15:0];
     wire [2:0]  f1s = c1[16] ? f_top : {c == p1n, c == p1a, c == p1b};    // f for c1s, c2s
@@ -251,12 +254,15 @@ module trigger (
     wire [1:0]  at_one_2 = {le2[0], le2[1]}, at_inc_2 = inc == 2'd2 ? {le2[1], le2[2]} : {le2[0], le2[1]};
     wire [1:0]  at_one_h = {leh[0], leh[1]}, at_inc_h = inc == 2'd2 ? {leh[1], leh[2]} : {leh[0], leh[1]};
 
-    reg signed [7:0] prev, cur, at;
+    reg signed [7:0] prev, cur;
+    reg        [1:0] lv;                     // the level that fired; at, the level, follows it combinationally
+    wire signed [7:0] at = lv == 2'd0 ? level : lv == 2'd1 ? (upper2 ? level2 : level) :
+                           lv == 2'd2 ? (upper2 ? level : level2) : 8'sd0;
     reg              frac;
     always @(posedge clk) begin
         st  <= use_b ? st_b : st_a;
-        elr  <= el_up[32] ? FAR : el_up[31:0];
-        elhr <= elh_up[32] ? FAR : elh_up[31:0];
+        elr  <= el_sat ? FAR : el_up;
+        elhr <= elh_sat ? FAR : elh_up;
         {ma_r, mb_r, fa_r, fb_r} <= {mk_a, mb, fire_a, hb};
         {ga[2], gb[2]} <= mb ? at_one_1 : mk_a ? at_inc_1 : {el >= t1i, el >= t1j};
         {ga[1], gb[1]} <= mb ? at_one_2 : mk_a ? at_inc_2 : {el >= t2i, el >= t2j};
@@ -269,12 +275,7 @@ module trigger (
         fire_b <= !fire_a;
         prev   <= fire_a ? p4 : ya4;
         cur    <= fire_a ? ya4 : yb4;
-        case (fire_a ? lev_a : lev_b)
-            2'd0: at <= level;
-            2'd1: at <= upper2 ? level2 : level;
-            2'd2: at <= upper2 ? level : level2;
-            default: at <= 8'sd0;
-        endcase
+        lv     <= fire_a ? lev_a : lev_b;
         frac <= (fire_a ? lev_a : lev_b) != 2'd3;
         if (clear) begin            // as if a crossing had just been seen: the Nth edge's T1 counts from the start
             st  <= 5'd1;
@@ -307,7 +308,7 @@ module trigger (
         fire_b = 0;
         prev = 0;
         cur = 0;
-        at = 0;
+        lv = 0;
         frac = 0;
         num = 0;
         den = 0;

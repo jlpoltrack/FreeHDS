@@ -38,7 +38,7 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 10929 (55.8 %) | 9757 (49.8 %) | 59 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 128.8 MHz; 0.24 ns to spare at 125 MHz after 0.3 ns for jitter |
+| TD 2026.2 SP1, routed | 10953 (55.9 %) | 9800 (50.0 %) | 59 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 126.7 MHz; 0.11 ns to spare at 125 MHz after 0.3 ns for jitter |
 | Yosys | 26471 (135.1 %) | 10982 (56.0 %) | 16 ERAM32K, 60 ERAM9K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
@@ -226,8 +226,9 @@ quarter-wave sine plus a smaller arbitrary table (the plan's budget).
 - Models: the MCU bus (register writes and reads with EXMC timing), the ADC (sine, square, noise, an interleave
   mismatch), the DAC (captures codes), the LCD (turns scan-out into PNG files).
 - Each block gets a testbench with a reference model; a top-level test replays a firmware register sequence.
-- Later: a Verilator model of the whole design behind FreeHDS's host tests, as `tools/re/fpgaemu.py` stands in for
-  stock's, so the firmware's new driver is tested before any hardware.
+- A Verilator model of the core behind FreeHDS's host tests, as `tools/re/fpgaemu.py` stands in for stock's, so the
+  firmware's new driver is tested before any hardware: built 2026-12-18 (`gateware/sim/host/`,
+  [gateware-firmware.md](gateware-firmware.md#the-host-harness-step-2)).
 
 ## Open questions
 
