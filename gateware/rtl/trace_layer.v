@@ -1,5 +1,5 @@
-// What lies below the MCU's frame at the panel's position: CH1 over CH2 over the graticule over black, in stock's
-// geometry (border x 10, 311 and y 19, 220; dots every 5 pixels on lines every 25). Ready 4 clocks after x, y move.
+// What lies below the MCU's frame at the panel's position: CH1 over CH2 over the graticule over black, as stock's real
+// screenshots show it (docs/gateware-registers.md "Traces"). Ready 4 clocks after x, y move.
 module trace_layer (
     input             clk,
     input             rst,
@@ -7,7 +7,7 @@ module trace_layer (
     input      [7:0]  y,
     input      [1:0]  show,             // CH1, CH2
     input             grid,
-    input      [15:0] c_ch1,            // stock's colours: C2, C3, C7 for the dots, CD for the border
+    input      [15:0] c_ch1,            // stock's colours: C2, C3, CD for dots and axes, C7 for border and ticks
     input      [15:0] c_ch2,
     input      [15:0] c_dot,
     input      [15:0] c_edge,
@@ -23,7 +23,7 @@ module trace_layer (
     reg         front;
     reg  [8:0]  px;
     reg  [7:0]  py;
-    reg  [2:0]  x5, y5;                 // place within 5 and 25 pixels from the first column and row of the area
+    reg  [2:0]  x5, y5;                 // place within 5 and 25 pixels from the border's column and row
     reg  [4:0]  x25, y25;
     reg  [15:0] qa, qb;
     reg         in1, edge1, dot1;
@@ -38,6 +38,11 @@ module trace_layer (
     wire area = px >= 9'd11 && px <= 9'd310 && py >= 8'd20 && py <= 8'd219;
     wire border = ((px == 9'd10 || px == 9'd311) && py >= 8'd19 && py <= 8'd220) ||
                   ((py == 8'd19 || py == 8'd220) && px >= 9'd10 && px <= 9'd311);
+    wire mark = px != 9'd310 && py != 8'd219;   // the last column and row of the area take no ticks across them
+    wire tick = area && (((py <= 8'd21 || py >= 8'd218) && x5 == 3'd0 && px != 9'd310) ||
+                         ((px <= 9'd12 || px >= 9'd309) && y5 == 3'd0 && py != 8'd219));
+    wire dot  = area && mark && (((x25 == 5'd0 || (px >= 9'd159 && px <= 9'd161)) && y5 == 3'd0) ||
+                                 ((y25 == 5'd0 || (py >= 8'd118 && py <= 8'd120)) && x5 == 3'd0));
     wire [8:0] col = px - 9'd11;
     always @(posedge clk) begin
         if (we) begin
@@ -49,19 +54,19 @@ module trace_layer (
         px <= x;
         py <= y;
         if (x != px) begin
-            x5  <= x == 9'd11 || x5 == 3'd4 ? 3'd0 : x5 + 3'd1;
-            x25 <= x == 9'd11 || x25 == 5'd24 ? 5'd0 : x25 + 5'd1;
+            x5  <= x == 9'd10 || x5 == 3'd4 ? 3'd0 : x5 + 3'd1;
+            x25 <= x == 9'd10 || x25 == 5'd24 ? 5'd0 : x25 + 5'd1;
         end
         if (y != py) begin
-            y5  <= y == 8'd20 || y5 == 3'd4 ? 3'd0 : y5 + 3'd1;
-            y25 <= y == 8'd20 || y25 == 5'd24 ? 5'd0 : y25 + 5'd1;
+            y5  <= y == 8'd19 || y5 == 3'd4 ? 3'd0 : y5 + 3'd1;
+            y25 <= y == 8'd19 || y25 == 5'd24 ? 5'd0 : y25 + 5'd1;
         end
         // 2: the column's spans, and the graticule
         qa <= col_a[{front, col}];
         qb <= col_b[{front, col}];
         in1   <= area;
-        edge1 <= border;
-        dot1  <= area && ((x25 == 5'd0 && y5 == 3'd0) || (y25 == 5'd0 && x5 == 3'd0));
+        edge1 <= border || tick;
+        dot1  <= dot;
         // 3: within a span
         on3   <= {in1 && show[1] && py >= qb[15:8] && py <= qb[7:0], in1 && show[0] && py >= qa[15:8] && py <= qa[7:0]};
         {edge3, dot3} <= {edge1 && grid, dot1 && grid};

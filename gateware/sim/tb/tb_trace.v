@@ -1,43 +1,64 @@
-// The traces against trace_model.py: a record, one column pass while readout's side is busy or not, then every pixel.
+// The traces against trace_model.py, through TRACE_*: a record, a view, a pass while readout's side is busy or not,
+// frames and other views written meanwhile; then every pixel. Some passes end unshown, their record gone mid-way.
 `timescale 1ns/1ps
+`include "fh_regs.vh"
 module tb_trace;
     localparam AW = 10;
     reg               clk = 0, rst = 1;
     always #4 clk = !clk;
-    reg               we, go, swap, grid, one, hires, src, busy_on;
-    reg      [AW-1:0] waddr, first, start;
-    reg      [15:0]   wdata, step;
-    reg      [1:0]    show;
+    reg               we, wr, frame, one, hires, peak, src, shown, busy_on;
+    reg      [AW-1:0] waddr, first;
+    reg      [AW:0]   len;
+    reg      [15:0]   wdata, wd;
+    reg      [7:0]    wa, ra;
     reg      [8:0]    x;
     reg      [7:0]    y;
     wire     [AW-1:0] raddr, t_addr;
-    wire     [15:0]   rdata, wd_a, wd_b, below;
-    wire              t_req, t_gnt, t_val, o_gnt, o_val, c_we, busy, done;
-    wire     [8:0]    c_wa;
+    wire     [15:0]   rdata, rd, below;
+    wire              t_req, t_gnt, t_val, o_gnt, o_val;
     reg               o_req;
     reg      [AW-1:0] o_addr;
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
     record_port #(.AW(AW)) port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
-                                   .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .split(1'b0), .bank(1'b0),
-                                   .raddr(raddr));
-    trace_cols #(.AW(AW)) cols (.clk(clk), .rst(rst), .go(go), .keep(1'b1), .start(start), .step(step), .first(first), .one(one),
-                                .hires(hires), .src(src), .req(t_req), .addr(t_addr), .gnt(t_gnt), .val(t_val),
-                                .rdata(rdata), .we(c_we), .wa(c_wa), .wd_a(wd_a), .wd_b(wd_b), .busy(busy),
-                                .done(done));
-    trace_layer layer (.clk(clk), .rst(rst), .x(x), .y(y), .show(show), .grid(grid), .c_ch1(16'd1), .c_ch2(16'd2),
-                       .c_dot(16'd4), .c_edge(16'd3), .we(c_we), .wa(c_wa), .wd_a(wd_a), .wd_b(wd_b), .swap(swap),
-                       .below(below));
+                                   .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .split(1'b0),
+                                   .bank(1'b0), .raddr(raddr));
+    traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd), .frame(frame), .x(x),
+                           .y(y), .on(1'b1), .c_ch1(16'd1), .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3),
+                           .first(first), .shown(shown), .len(len), .one(one), .hires(hires), .peak(peak), .src(src),
+                           .req(t_req), .addr(t_addr), .gnt(t_gnt), .val(t_val), .rdata(rdata), .below(below));
     // readout's side, asking at random when busy_on: the drawer waits
     always @(posedge clk) begin
         o_req  <= busy_on && ($random & 3) != 0;
         o_addr <= $random;
     end
-    integer fi, fo, n, i, k, xi, yi, v1, v2, v3, v4, v5, v6, v7, v8, v9, w, clocks, waited;
+    task write(input [7:0] a, input [15:0] d);
+        begin
+            @(posedge clk) #1 {wr, wa, wd} = {1'b1, a, d};
+            @(posedge clk) #1 wr = 0;
+        end
+    endtask
+    task read(input [7:0] a, output [15:0] q);
+        begin
+            @(posedge clk) #1 ra = a;
+            @(posedge clk) #1 q = rd;
+        end
+    endtask
+    task pulse;
+        begin
+            @(posedge clk) #1 frame = 1;
+            @(posedge clk) #1 frame = 0;
+        end
+    endtask
+    integer fi, fo, n, i, k, xi, yi, w, waited, errors;
+    integer v [0:15];
+    reg [31:0] r32;
+    reg [15:0] c;
     reg [8*400:1] name;
     reg [320*8:1] line;
     initial begin
-        {we, go, swap, grid, one, hires, src, busy_on, o_req} = 9'd0;
-        {waddr, first, start, wdata, step, show, x, y} = 0;
+        {we, wr, frame, one, hires, peak, src, shown, busy_on, o_req} = 10'd0;
+        {waddr, first, len, wdata, wd, wa, ra, x, y} = 0;
+        errors = 0;
         if (!$value$plusargs("cases=%s", name)) $finish;
         fi = $fopen(name, "r");
         if (!$value$plusargs("out=%s", name)) $finish;
@@ -45,23 +66,67 @@ module tb_trace;
         repeat (4) @(posedge clk);
         #1 rst = 0;
         n = 0;
-        while ($fscanf(fi, "%d %d %d %h %h %h %d %d %d", v1, v2, v3, v4, v5, v6, v7, v8, v9) == 9) begin
+        while ($fscanf(fi, "%d %d %d %d %h %h %h %h %h %h %h %h %d %d %d %d", v[0], v[1], v[2], v[3], v[4], v[5], v[6],
+                       v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]) == 16) begin
             for (k = 0; k < (1 << AW); k = k + 1) begin
                 i = $fscanf(fi, "%h", w);
                 @(posedge clk) #1 {we, waddr, wdata} = {1'b1, k[AW-1:0], w[15:0]};
             end
             @(posedge clk) #1 we = 0;
-            {one, hires, src, first, start, step, show, grid, busy_on} =
-                {v1[0], v2[0], v3[0], v4[AW-1:0], v5[AW-1:0], v6[15:0], v7[1:0], v8[0], v9[0]};
-            @(posedge clk) #1 go = 1;
-            @(posedge clk) #1 go = 0;
-            waited = 0;
-            while (!done && waited < 400000) begin
-                @(posedge clk) #1 waited = waited + 1;
+            one = v[0] != 0;
+            hires = v[1] != 0;
+            peak = v[2] != 0;
+            src = v[3] != 0;
+            first = v[4];
+            len = v[5];
+            busy_on = v[14] != 0;
+            shown = 1;
+            r32 = v[6];
+            write(`R_TRACE_START0, r32[15:0]);
+            write(`R_TRACE_START1, r32[31:16]);
+            write(`R_TRACE_STEP, v[7]);
+            write(`R_TRACE_GAIN_A, v[8]);
+            write(`R_TRACE_GAIN_B, v[9]);
+            write(`R_TRACE_POS_A, v[10]);
+            write(`R_TRACE_POS_B, v[11]);
+            write(`R_TRACE_CTRL, (v[13] != 0 ? 16'd4 : 16'd0) | v[12]);
+            read(`R_TRACE_STEP, c);
+            r32 = v[7];
+            if (c !== r32[15:0]) begin
+                $display("FAIL trace: TRACE_STEP reads %h, not %h", c, r32[15:0]);
+                errors = errors + 1;
             end
-            if (!done) $display("FAIL trace: no end to the pass in case %0d", n);
-            swap = 1;
-            @(posedge clk) #1 swap = 0;
+            read(`R_TRACE_CTRL, c);
+            if (c[6] !== 1'b0 || c[5] !== 1'b1) begin
+                $display("FAIL trace: TRACE_CTRL %h after a write, case %0d", c, n);
+                errors = errors + 1;
+            end
+            pulse;
+            // meanwhile: frames, and another view written but not applied
+            for (k = 0; k < 6; k = k + 1) begin
+                repeat ($urandom % 40) @(posedge clk);
+                pulse;
+                r32 = $urandom;
+                write(`R_TRACE_START0 + k, r32[15:0]);
+                if (v[15] != 0 && k == 2) shown = 0;     // the record goes: the pass ends unshown
+            end
+            waited = 0;
+            c = 16'h0010;
+            while (c[4] && waited < 100000) begin
+                read(`R_TRACE_CTRL, c);
+                waited = waited + 1;
+            end
+            if (c[4] || c[6] !== (v[15] == 0)) begin
+                $display("FAIL trace: TRACE_CTRL %h at the end, case %0d", c, n);
+                errors = errors + 1;
+            end
+            pulse;                                  // again: the view applied, not the one written since
+            repeat (3) @(posedge clk);
+            c = 16'h0010;
+            while (c[4] && waited < 200000) begin
+                read(`R_TRACE_CTRL, c);
+                waited = waited + 1;
+            end
             for (yi = 0; yi < 240; yi = yi + 1) begin
                 for (xi = 0; xi < 320; xi = xi + 1) begin
                     {x, y} = {xi[8:0], yi[7:0]};
@@ -72,7 +137,7 @@ module tb_trace;
             end
             n = n + 1;
         end
-        $display("PASS trace (%0d pictures drawn)", n);
+        if (errors == 0) $display("PASS trace (%0d pictures drawn)", n);
         $finish;
     end
 endmodule

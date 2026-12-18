@@ -1,8 +1,8 @@
 # Gateware design
 
-Status, 2026-12-17: the skeleton, the bus, the system registers, the MCU's side of the display and the capture
-(sampling, peak detect, high resolution, roll, every trigger kind, 64K samples), the panel and the ADC's clocks are
-built and simulated, and TD places and routes them at 125 MHz ("Built so far" below); nothing has been loaded into a
+Status, 2026-12-18: the skeleton, the bus, the system registers, the MCU's side of the display and the capture
+(sampling, peak detect, high resolution, roll, every trigger kind, 64K samples), the traces and graticule (moved,
+zoomed and scaled), the panel and the ADC's clocks are built and simulated, and TD places and routes them at 125 MHz ("Built so far" below); nothing has been loaded into a
 scope. The rest is first thoughts (2026-12-16) on an EG4X20 design for the core in
 [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one channel, 32K on two). The plan is in
 [gateware-plan.md](gateware-plan.md), the safety steps in [gateware.md](gateware.md).
@@ -23,7 +23,7 @@ scope. The rest is first thoughts (2026-12-16) on an EG4X20 design for the core 
 | `trigger.v`, `trig_step.v` | Every trigger kind on two levels with hysteresis, holdoff and AC coupling, on every sample, two a clock, and the crossing's place between two samples |
 | `acquire.v` | One capture: decimation, peak detect, high resolution, roll, pre-trigger ring, auto and forced triggers; keeps the last complete record shown in its half of the ring while the next fits the other |
 | `record_mem.v`, `record_block.v`, `readout.v` | The record in all 16 ERAM32K blocks, and the MCU's way through it at the bus's full pace |
-| `traces.v`, `trace_cols.v`, `trace_layer.v` | The FPGA's own layer: 300 columns of each channel's span read from the record each frame into a double-buffered store (4 ERAM9K), drawn under the MCU's frame with stock's graticule and colours |
+| `traces.v`, `trace_cols.v`, `trace_layer.v` | The FPGA's own layer: each frame, 300 columns of each channel's span over a view of the shown record (start and step in 1/256 point, interpolated at the column edges, gain and position for each channel, a 3-pixel pen) into a double-buffered store (4 ERAM9K), drawn under the MCU's frame with stock's graticule and colours |
 | `record_port.v` | The record's one read port, shared: readout goes first and is never held (two clocks in a row after RD_POS, then one a read), the trace drawer every clock readout leaves free; a word comes 3 clocks after its grant; addresses wrap inside the shown record's half |
 | `vendor/pll_125.v`, `vendor/fpga_reboot.v` | The PLL, and the multi-boot cell (`rebootn` high from configuration on) |
 
@@ -32,8 +32,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-17 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 5752 (29.3 %) | 4356 (22.2 %) | 42 of 64 ERAM9K, 16 of 16 ERAM32K | 127 MHz; 0.12 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 9481 (48.4 %) | 4345 (22.2 %) | 36 ERAM32K, 4 ERAM9K | no timing |
+| TD 2026.2 SP1, routed | 7394 (37.7 %) | 5545 (28.3 %) | 42 of 64 ERAM9K, 16 of 16 ERAM32K | 127 MHz; 0.12 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 16704 (85.2 %) | 5829 (29.7 %) | 36 ERAM32K, 4 ERAM9K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
@@ -65,7 +65,7 @@ What differs from the first thoughts, and why:
   and checks that the bus registers sit in the pads and the reload signal reaches the configuration logic.
 - **Settled after the first review** (owner, 2026-12-17), in [gateware-registers.md](gateware-registers.md#rules-for-new-registers):
   three clocks of read latency, the hardware lock, the frame read back by the MCU, and the rules for new registers.
-- **One frame buffer**, so a frame can tear while the MCU writes it. A second would need 38 more ERAM9K blocks; 26 are
+- **One frame buffer**, so a frame can tear while the MCU writes it. A second would need 38 more ERAM9K blocks; 22 are
   left.
 
 ## Repository layout

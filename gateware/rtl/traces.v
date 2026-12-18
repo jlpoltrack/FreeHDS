@@ -16,10 +16,12 @@ module traces #(parameter AW = 15) (
     input      [15:0]   c_ch2,
     input      [15:0]   c_dot,
     input      [15:0]   c_edge,
-    input      [AW-1:0] first,          // the record
+    input      [AW-1:0] first,          // the record shown
     input               shown,          // there is one: a pass ends unshown when it goes
+    input      [AW:0]   len,
     input               one,
     input               hires,
+    input               peak,
     input               src,
     output              req,            // record_port's second side
     output     [AW-1:0] addr,
@@ -28,27 +30,59 @@ module traces #(parameter AW = 15) (
     input      [15:0]   rdata,
     output     [15:0]   below
 );
-    reg  [3:0]    ctrl;                 // CH1, CH2, graticule, hold the columns
-    reg  [AW-1:0] start;
-    reg  [15:0]   step;
-    wire          we, busy, done;
-    wire [8:0]    wa_c;
-    wire [15:0]   wd_a, wd_b, lay;
-    initial {ctrl, start, step, rd} = {4'd0, {AW{1'b0}}, 32'd0};
-    trace_cols #(.AW(AW)) cols (.clk(clk), .rst(rst), .go(frame && !ctrl[3]), .keep(shown), .start(start), .step(step),
-                                .first(first), .one(one), .hires(hires), .src(src), .req(req), .addr(addr), .gnt(gnt),
+    reg  [3:0]  ctrl;                   // CH1, CH2, graticule, hold the columns
+    reg  [15:0] w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb;   // D1-D7 as written
+    reg  [15:0] s0, st, s1, ga, gb, pa, pb;                 // and as applied by the last TRACE_CTRL write
+    reg         drawn, fresh;           // the applied view is on the screen; a pass with it runs
+    wire        we, busy, done;
+    wire [8:0]  wa_c;
+    wire [15:0] wd_a, wd_b, lay;
+    wire        go = frame && !ctrl[3];
+    initial begin
+        {ctrl, w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb} = {4'd0, 48'd0, 16'h0100, 16'h0100, 32'd0};
+        {s0, st, s1, ga, gb, pa, pb} = {48'd0, 16'h0100, 16'h0100, 32'd0};
+        {drawn, fresh, rd} = {2'b00, 16'd0};
+    end
+    trace_cols #(.AW(AW)) cols (.clk(clk), .rst(rst), .go(go), .keep(shown), .start({s1[12:0], s0}), .step(st),
+                                .gain_a(ga), .gain_b(gb), .pos_a(pa), .pos_b(pb), .first(first), .len(len),
+                                .one(one), .hires(hires), .peak(peak), .src(src), .req(req), .addr(addr), .gnt(gnt),
                                 .val(val), .rdata(rdata), .we(we), .wa(wa_c), .wd_a(wd_a), .wd_b(wd_b), .busy(busy),
                                 .done(done));
     trace_layer layer (.clk(clk), .rst(rst), .x(x), .y(y), .show(ctrl[1:0]), .grid(ctrl[2]), .c_ch1(c_ch1),
                        .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .we(we), .wa(wa_c), .wd_a(wd_a), .wd_b(wd_b),
                        .swap(done), .below(lay));
     assign below = on ? lay : 16'h0000;
+    wire unused = &{1'b0, s1[15:13]};
     always @(posedge clk) begin
-        if (wr && wa == `R_TRACE_CTRL) ctrl <= wd[3:0];
-        if (wr && wa == `R_TRACE_START) start <= wd[AW-1:0];
-        if (wr && wa == `R_TRACE_STEP) step <= wd;
-        rd <= ra == `R_TRACE_CTRL ? {10'd0, shown, busy, ctrl} : ra == `R_TRACE_START ? {{(16-AW){1'b0}}, start} :
-              ra == `R_TRACE_STEP ? step : 16'd0;
-        if (rst) {ctrl, start, step} <= {4'd0, {AW{1'b0}}, 16'd0};
+        if (go && !busy && shown) fresh <= 1'b1;     // a pass may start now, with the view applied
+        if (done && fresh) drawn <= 1'b1;
+        if (wr && wa == `R_TRACE_CTRL) begin
+            ctrl <= wd[3:0];
+            {s0, st, s1, ga, gb, pa, pb} <= {w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb};
+            {drawn, fresh} <= 2'b00;
+        end
+        if (wr && wa == `R_TRACE_START0) w_s0 <= wd;
+        if (wr && wa == `R_TRACE_STEP) w_st <= wd;
+        if (wr && wa == `R_TRACE_START1) w_s1 <= wd;
+        if (wr && wa == `R_TRACE_GAIN_A) w_ga <= wd;
+        if (wr && wa == `R_TRACE_GAIN_B) w_gb <= wd;
+        if (wr && wa == `R_TRACE_POS_A) w_pa <= wd;
+        if (wr && wa == `R_TRACE_POS_B) w_pb <= wd;
+        case (ra)
+            `R_TRACE_CTRL:   rd <= {9'd0, drawn || (done && fresh), shown, busy, ctrl};    // with busy's fall
+            `R_TRACE_START0: rd <= w_s0;
+            `R_TRACE_STEP:   rd <= w_st;
+            `R_TRACE_START1: rd <= w_s1;
+            `R_TRACE_GAIN_A: rd <= w_ga;
+            `R_TRACE_GAIN_B: rd <= w_gb;
+            `R_TRACE_POS_A:  rd <= w_pa;
+            `R_TRACE_POS_B:  rd <= w_pb;
+            default:         rd <= 16'd0;
+        endcase
+        if (rst) begin
+            {ctrl, w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb} <= {4'd0, 48'd0, 16'h0100, 16'h0100, 32'd0};
+            {s0, st, s1, ga, gb, pa, pb} <= {48'd0, 16'h0100, 16'h0100, 32'd0};
+            {drawn, fresh} <= 2'b00;
+        end
     end
 endmodule

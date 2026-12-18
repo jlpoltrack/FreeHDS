@@ -23,7 +23,9 @@ module acquire #(parameter AW = 15) (
     output reg              rec_bank,
     output reg              rec_one,    // its format, for the traces
     output reg              rec_hires,
-    output reg              rec_src
+    output reg              rec_src,
+    output reg              rec_peak,
+    output reg       [AW:0] rec_len     // its words (roll: the ring's)
 );
     localparam IDLE = 3'd0, PREP = 3'd1, FILL = 3'd2, ARMED = 3'd3, POST = 3'd4, DONE = 3'd5;
     localparam [16:0] SIZE = 17'd1 << AW;
@@ -133,7 +135,8 @@ module acquire #(parameter AW = 15) (
         {second, hw, hw1, hw2, hgo, hgo1, hgo2} = {16'd0, {(3 * AW){1'b0}}, 3'd0};
         {sa, sb, ha, hb, ra_, rb_, qa, qb, rnd} = {66'd0, 238'd0};
         {we, wpos, wdata} = {1'b0, {AW{1'b0}}, 16'd0};
-        {first, cfirst, rec_ok, rec_split, rec_bank, rec_one, rec_hires, rec_src} = {{(2 * AW){1'b0}}, 6'd0};
+        {first, cfirst, rec_ok, rec_split, rec_bank, rec_one, rec_hires, rec_src, rec_peak} = {{(2 * AW){1'b0}}, 7'd0};
+        rec_len = {(AW + 1){1'b0}};
         {wsplit, wbank, ready_d} = 3'd0;
         {cnt, cnt_hi} = 48'd0;
     end
@@ -310,14 +313,16 @@ module acquire #(parameter AW = 15) (
             if (roll || total > SIZE >> 1 || !rec_ok || !rec_split) begin   // the shown record is written over
                 rec_ok <= roll;                                             // roll shows the ring as it fills
                 {first, rec_split, rec_bank} <= {{AW{1'b0}}, 2'b00};
-                {rec_one, rec_hires, rec_src} <= {one, hires, src};
+                {rec_one, rec_hires, rec_src, rec_peak} <= {one, hires, src, peak};
+                rec_len <= SIZE[AW:0];
             end
         end
         ready_d <= ready;
         if (ready && !ready_d) begin                                        // complete: shown and read from now
             first <= wsplit ? {wbank, cfirst[AW-2:0]} : cfirst;
             {rec_ok, rec_split, rec_bank} <= {1'b1, wsplit, wbank};
-            {rec_one, rec_hires, rec_src} <= {one, hires, src};
+            {rec_one, rec_hires, rec_src, rec_peak} <= {one, hires, src, peak};
+            rec_len <= total[AW:0];
         end
 
         case (ra)

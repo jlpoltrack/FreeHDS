@@ -14,7 +14,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `00` | ID0 | read | `4648` | "FH": tells our gateware from stock's |
 | `01` | LCD_DATA | read, write | | Gate open: a write stores the frame's next word. Gate closed: a read gives the next word back. Words past the 19,200th are dropped; reads there mean nothing |
 | `02` | LCD_WRITE | read, write | 0 | Write bit 0: 1 opens the gate, 0 closes it; either goes back to the frame's first word. Reads: bit 15 the gate, bits 14:0 the position in words |
-| `03` | LAYERS | read, write | 1 | Bit 0: the MCU's frame is shown; black without it. Bit 1: the traces (not built yet) |
+| `03` | LAYERS | read, write | 1 | Bit 0: the MCU's frame is shown; black without it. Bit 1: the traces and graticule (below) |
 | `04` | ID1 | read | `4453` | "DS" |
 | `05` | VERSION | read | `0001` | Version of this map |
 | `06`, `07` | BUILD | read | | Low and high half of the build: 28 bits of the git commit, then 4 bits, of which bit 0 is set when `gateware/` had uncommitted changes |
@@ -59,24 +59,36 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `49` | READY | read | | 1 once writes are taken, 0.5 ms after the PLL locks; 0 before, as writes made then are lost |
 | `AB` | BUZZER | read, write | 0 | Bit 0: 2 kHz on the buzzer |
 | `AD` | BACKLIGHT | read, write | 0 | 0 to 1000 of 1,001 steps, 10.4 kHz; more counts as 1000 |
-| `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed. The traces take C2 (CH1) and C3 (CH2), the graticule's dots C7, as in stock |
-| `CD` | PALETTE_EDGE | read, write | 0 | RGB565 of the graticule's border, as stock's `CD` |
-| `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). Bit 4 reads 1 while a pass runs; bit 5 reads 1 while a record is shown (below) |
-| `D1` | TRACE_START | read, write | 0 | The first record word drawn, counted as RD_POS |
-| `D2` | TRACE_STEP | read, write | 0 | Record words a column, 0 counting as 1 |
+| `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed. The traces take C2 (CH1) and C3 (CH2), the graticule's border and ticks C7, as in stock |
+| `CD` | PALETTE_DOTS | read, write | 0 | RGB565 of the graticule's dots and centre axes, as stock's `CD` |
+| `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). A write also applies D1-D7 as written so far, from the next pass. Bit 4 reads 1 while a pass runs; bit 5 while a record is shown (below); bit 6 once a pass with the view applied is on the screen |
+| `D1` | TRACE_START0 | read, write | 0 | START bits 15:0: the edge before column 0, in 1/256 record points, signed; D3 holds bits 31:16, of which 28:0 count |
+| `D2` | TRACE_STEP | read, write | 0 | Points a column, 8.8 (`0100` one point); 0 counting as `0100` |
+| `D3` | TRACE_START1 | read, write | 0 | START bits 31:16 |
+| `D4`, `D5` | TRACE_GAIN_A, _B | read, write | `0100` | Rows a channel's 8-bit sample count, 8.8: `0100` one row a count; a high-resolution sum counts as 1/256 of a sample |
+| `D6`, `D7` | TRACE_POS_A, _B | read, write | 0 | Rows a channel's 0 is raised, signed |
 | `F8` | PANEL_RESET | read, write | | Any write resets the panel for 0.77 ms; it is also reset once by itself when the PLL has locked. Reads 1 when the panel is out of reset |
 | `FC` | PANEL_SETUP | read, write | 0 | A write sends 16 bits to the panel's setup registers, in 52 us. One more may wait; the next replaces it. A word waits while the panel is in reset (`F8`). Reads 1 while any is left |
 
 Every other index reads 0 and ignores writes.
 
 **Traces** (LAYERS bit 1 shows them, under the MCU's frame where its pixel value is 0): at each frame's start, unless
-one is still running, a pass reads 300 columns of TRACE_STEP words from TRACE_START on, through the record's port, and
-shows them once all are in. A column spans each channel's lowest to highest sample and reaches to the last sample of the
-column before, so the trace never breaks, as stock draws it. Samples sit 25 a division with 0 on row 120 and are clipped
-to rows 20-219; columns are x 11-310, inside stock's border at x 10 and 311, y 19 and 220, with dots every 5 pixels on
-lines every 25. The record's format decides the samples: two channels give one each a word, one channel and interleaved
-both bytes to the captured channel, high resolution the word's high byte (two channels: words alternate A, B; keep
-TRACE_STEP even). CH1 is drawn over CH2.
+one is still running or the columns are held, a pass takes the view last applied and the record shown, reads the record
+through its port and shows the 300 columns once all are in. A **point** is one sample of each channel in the record:
+a word (two channels; peak and high resolution of one channel), half a word (one channel and interleaved: the earlier
+sample in bits 7:0) or two words (peak and high resolution of two channels). A peak point spans its minimum and maximum.
+Column c covers START + c x STEP to START + (c + 1) x STEP: it spans, for each channel, the points inside and the
+trace's value at both edges, taken between the two points around an edge in proportion (rounded down), so columns join
+and a view zoomed in draws lines. Nothing is drawn where there is no point: before the record, after it, or for the
+channel not captured. A value v (an 8-bit sample times 256, or a high-resolution sum) sits on row 119 - POS - v x GAIN
+/ 65536, rounded down; column c's centre is x = 12 + c. The pen is 3 pixels square, *likely* as stock's (its two real
+screenshots fit it best but not exactly), and the trace is clipped to rows 20-219 and x 11-310. CH1 is drawn over CH2.
+To change the view: write D1-D7, then TRACE_CTRL; bit 6 tells when it shows (a pass takes 2 to about 270 us).
+
+The **graticule**, as stock's real screenshots show it (every one of about 45,000 comparable pixels in two of them): the
+border at x 10 and 311, y 19 and 220 (the bottom one hidden there by the menu: *likely*) and ticks 2 pixels deep inside
+it every 5 pixels from it, all in C7's colour; dots every 5 pixels on the lines every 25 from the border, and the centre
+lines x 160 and y 119 drawn 3 pixels wide, in CD's colour. The area's last column and row take no ticks or dots.
 
 **A record word** holds two 8-bit signed samples (in high resolution one 16-bit sum), and covers a window of time:
 

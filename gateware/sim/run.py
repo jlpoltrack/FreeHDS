@@ -26,7 +26,7 @@ ROOT = GW.parent
 OUT = ROOT / "build" / "gateware-sim"
 BUILD_ID = 0x1234567E
 TIMEOUT = 600
-TRACE_PICTURES = 12        # tb_trace: random records drawn and compared pixel by pixel
+TRACE_PICTURES = 20        # tb_trace: random records drawn and compared pixel by pixel
 
 
 def tool(name):
@@ -174,14 +174,17 @@ def simulate(name, captures, seed):
 def trace_report(pics, lines):
     """Each picture pixel by pixel against the model's."""
     wrong = []
-    for i, c in enumerate(pics):
-        got, want = lines[i * 240:(i + 1) * 240], trace_model.picture(c)
+    for i, (c, want) in enumerate(zip(pics, trace_model.pictures(pics))):
+        got = lines[i * 240:(i + 1) * 240]
         bad = [(x, y) for y in range(240) for x in range(320) if y >= len(got) or got[y][x:x + 1] != want[y][x]]
         if bad:
             wrong.append(f"  picture {i}: {len(bad)} pixels differ, the first at x {bad[0][0]}, y {bad[0][1]}; "
                          + str({k: v for k, v in c.items() if k != "rec"}) + "\n")
-    text = f"pictures: {len(pics)}, {len(wrong)} differ\n" + "".join(wrong[:8])
-    return not wrong and len(lines) == 240 * len(pics), text
+    drawn = {c["fmt"] for c in pics if not c["cancel"]}
+    cover = drawn == set(trace_model.FORMATS) and any(c["cancel"] for c in pics)
+    text = (f"pictures: {len(pics)}, {len(wrong)} differ" + ("" if cover else "; a format or a cancelled pass missing")
+            + "\n" + "".join(wrong[:8]))
+    return not wrong and cover and len(lines) == 240 * len(pics), text
 
 
 def acq_report(cases, lines):

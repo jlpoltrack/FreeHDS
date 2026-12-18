@@ -130,12 +130,13 @@ module fh_core #(
     wire [14:0] m_wa, m_ra, m_first;
     wire [15:0] m_wd, m_rd;
     wire        d_req, d_gnt, d_val, r_one, r_hires, r_src;   // the drawer's side of the port; the record's format
-    wire        r_ok, r_split, r_bank;                        // the record shown: there is one, in a half, which
+    wire        r_ok, r_split, r_bank, r_peak;                // the record shown: there is one, in a half, which
+    wire [15:0] r_len;
     wire [14:0] d_addr;
     acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy),
                  .rd(rd_acq), .s_a(v_a), .s_b(v_b), .we(m_we), .waddr(m_wa), .wdata(m_wd), .first(m_first),
                  .rec_ok(r_ok), .rec_split(r_split), .rec_bank(r_bank), .rec_one(r_one), .rec_hires(r_hires),
-                 .rec_src(r_src));
+                 .rec_src(r_src), .rec_peak(r_peak), .rec_len(r_len));
     record_mem record (.clk(clk), .we(m_we), .waddr(m_wa), .wdata(m_wd), .raddr(m_ra), .rdata(m_rd));
     wire        o_req, o_gnt, o_val;
     wire [14:0] o_addr;
@@ -146,6 +147,7 @@ module fh_core #(
                         .raddr(m_ra));
     traces trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_trc), .frame(px_start), .x(px_x),
                 .y(px_y), .on(layers[1]), .c_ch1(c_ch1), .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .first(m_first),
-                .shown(r_ok), .one(r_one), .hires(r_hires), .src(r_src), .req(d_req), .addr(d_addr), .gnt(d_gnt), .val(d_val),
+                .shown(r_ok), .len(r_len), .one(r_one), .hires(r_hires),
+                .peak(r_peak), .src(r_src), .req(d_req), .addr(d_addr), .gnt(d_gnt), .val(d_val),
                 .rdata(m_rd), .below(px_below));
 endmodule

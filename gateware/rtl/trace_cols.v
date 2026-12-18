@@ -1,22 +1,28 @@
-// The traces' columns: at go, 300 columns of STEP record words each, from START on, into the column store's back bank.
-// A column keeps each channel's span from its lowest to its highest sample and the last one before it, as stock does.
+// The traces' columns: at go, the view and the shown record are taken, and 300 entries written into the column store's
+// back bank. Positions count record points, 1/256 a point (docs/gateware-registers.md "Traces").
 module trace_cols #(parameter AW = 15) (
     input               clk,
     input               rst,
     input               go,             // a frame begins: start a pass, unless one is running
     input               keep,           // the record stays: without it no pass starts, and one running ends unshown
-    input      [AW-1:0] start,          // the first word, from the record's oldest
-    input      [15:0]   step,           // words a column, 0 counting as 1
-    input      [AW-1:0] first,          // the record: where its oldest word sits, and its format
-    input               one,            // one channel or interleaved: both bytes are the captured channel's
-    input               hires,          // a word is one 16-bit sum: its high byte is drawn
+    input signed [28:0] start,          // the edge before column 0
+    input      [15:0]   step,           // points a column, 8.8; 0 counting as 1
+    input      [15:0]   gain_a,         // 8.8: an 8-bit sample times gain_a / 256 is its height in rows
+    input      [15:0]   gain_b,
+    input signed [15:0] pos_a,          // rows the trace is raised
+    input signed [15:0] pos_b,
+    input      [AW-1:0] first,          // the record: where its oldest word sits, its words, its format
+    input      [AW:0]   len,
+    input               one,            // one channel or interleaved: the captured channel's samples only
+    input               hires,          // a word is a 16-bit sum
+    input               peak,           // a point is a minimum and a maximum
     input               src,            // the captured channel of one, 1 for B
     output reg          req,            // to record_port
     output reg [AW-1:0] addr,
     input               gnt,
     input               val,
     input      [15:0]   rdata,
-    output reg          we,             // both channels' spans at once: {y_lo, y_hi}, FF00 none
+    output reg          we,             // both channels' entries at once: {top row, bottom row}, FF00 none
     output reg [8:0]    wa,
     output reg [15:0]   wd_a,
     output reg [15:0]   wd_b,
@@ -24,124 +30,311 @@ module trace_cols #(parameter AW = 15) (
     output reg          done            // one clock: the pass is in, the bank may be shown
 );
     localparam [8:0] COLS = 9'd300;
-    wire [15:0] stp = step == 16'd0 ? 16'd1 : step;
-    reg  [15:0] iw, rw;                 // words of the column asked, received
-    reg  [8:0]  ic, rc;                 // columns asked, received
-    reg         par;                    // the received word's place in its pair (two-channel high resolution)
-    // A: one word's values for each channel; B: the column so far; C: its span, joined to the last column's last sample
-    reg         a_v, a_end, a_ea, a_eb;
-    reg  signed [7:0] a_mna, a_mxa, a_lsa, a_mnb, a_mxb, a_lsb;
-    reg  [8:0]  a_col, b_col, c_col;
-    reg         b_fin, fresh, b_ha, b_hb;
-    reg  signed [7:0] b_mna, b_mxa, b_lsa, b_mnb, b_mxb, b_lsb;
-    reg         p_ha, p_hb;             // the last column had a sample of A, of B
-    reg  signed [7:0] p_a, p_b;         // and its last one
-    reg         c_v, c_oa, c_ob;
-    reg  signed [7:0] c_loa, c_hia, c_lob, c_hib;
-    wire signed [7:0] lo = rdata[7:0], hi = rdata[15:8];
-    wire signed [7:0] lmin = lo < hi ? lo : hi, lmax = lo < hi ? hi : lo;
+    localparam signed [17:0] ROW0 = 18'sd119, TOP = 18'sd20, BOTTOM = 18'sd219;
+    localparam signed [15:0] MAX16 = 16'sh7FFF, MIN16 = -16'sh8000;
+
+    // The view and the record, as taken at go
+    reg  signed [28:0] e;               // the right edge of the column the engine works on
+    reg  [15:0] stp, g_a, g_b;
+    reg  signed [15:0] p_a, p_b;
+    reg  [AW-1:0] fst;
+    reg  [AW:0] lw;
+    reg         f_half, f_two, f_one, f_peak, f_hires, f_src;   // two points a word, two words a point; the format
+    reg  [16:0] npts;                   // points in the record
+    reg  [1:0]  prep;
+    reg  signed [20:0] kl;              // the first point fetched
+    wire [16:0] lw17 = {{(16 - AW){1'b0}}, lw};
+
+    // Fetch: words in order into an 8-word queue, never more asked than it can take
+    reg  [15:0] fq [0:7];
+    reg  [2:0]  fw, fr;
+    reg  [3:0]  fcnt;
+    reg  [2:0]  fly;
+    reg  [AW:0] left;                   // words still to ask
+    wire        push = val && busy;
+    wire        pop1, pop2;             // the assembler takes one word, or two
+    wire [3:0]  fcnt_n = fcnt + {3'd0, push} - {3'd0, pop1} - {2'd0, pop2, 1'b0};
+    wire [2:0]  fly_n = fly + {2'd0, gnt} - {2'd0, val};
+    wire [AW:0] left_n = left - {{AW{1'b0}}, gnt};
+
+    // Assembler: the head point, each channel's {low, high} as 16-bit values (an 8-bit sample on top)
+    reg         hv, hsub;               // a point waits; the byte of a two-point word next
+    reg  [16:0] hleft;                  // points still to make
+    reg  signed [15:0] h_al, h_ah, h_bl, h_bh;
+    reg         h_ea, h_eb;
+    wire [15:0] w0 = fq[fr], w1 = fq[fr + 3'd1];
+    wire [15:0] lo8 = {w0[7:0], 8'd0}, hi8 = {w0[15:8], 8'd0};
+    wire        hpop;                   // the engine takes the head
+    wire        can = f_two ? fcnt >= 4'd2 : fcnt >= 4'd1;
+    wire        load = (!hv || hpop) && can && hleft != 17'd0 && busy && prep == 2'd0;
+    assign pop1 = load && !f_two && (!f_half || hsub || hleft == 17'd1);
+    assign pop2 = load && f_two;
+
+    // Engine: one point into the column, or one column out, a clock
+    reg         run, pre;               // pre: the column before column 0, of which only its right edge is used
+    reg  [8:0]  col;
+    reg  signed [20:0] k;               // the point in c_*
+    reg  signed [15:0] c_al, c_ah, c_bl, c_bh;
+    reg         c_ok, c_ea, c_eb;
+    reg  signed [15:0] m_al, m_ah, m_bl, m_bh;      // the points inside the column: lowest and highest
+    reg         m_a, m_b;
+    wire signed [20:0] t = e[28:8];     // the point at or before the edge
+    wire        [7:0]  f = e[7:0];
+    wire signed [20:0] k1 = k + 21'sd1;
+    wire signed [20:0] n21 = {4'd0, npts};
+    reg         k_neg, k_end;           // k + 1 lies before the record, past it
+    wire        need = k < t;
+    wire        hold = f != 8'd0 && c_ok && !k_end && !hv;    // the edge lies before a point not yet in
+    wire        emit = run && !need && !hold;
+    assign hpop = run && need && !k_neg && !k_end && hv;
+    wire signed [20:0] k_to = k_neg ? (t < 21'sd0 ? t : -21'sd1) : k_end ? t : k1;    // where k goes when need
+
+    // After the engine: A the column, B differences, C products, I the edge's value, D the span, E heights, F rows,
+    // R rows clipped, G the pen and the write
+    reg         va, sa, vb, sb, vc, sc, vi, si, vd, ve, vf, vr;
+    reg  signed [15:0] a_al, a_ah, a_bl, a_bh, a_nal, a_nah, a_nbl, a_nbh, a_xal, a_xah, a_xbl, a_xbh;
+    reg         a_ia, a_ib, a_xa, a_xb;
+    reg  [7:0]  a_f, b_f;
+    reg  signed [16:0] b_dal, b_dah, b_dbl, b_dbh;
+    reg  signed [15:0] b_al, b_ah, b_bl, b_bh, b_xal, b_xah, b_xbl, b_xbh, c_ual, c_uah, c_ubl, c_ubh;
+    reg  signed [15:0] c_xal, c_xah, c_xbl, c_xbh;
+    reg         b_ia, b_ib, b_xa, b_xb, c_ia, c_ib, c_xa, c_xb;
+    reg  signed [25:0] c_ral, c_rah, c_rbl, c_rbh;
+    reg  signed [15:0] i_al, i_ah, i_bl, i_bh, i_xal, i_xah, i_xbl, i_xbh;      // the edge's value; the inside's
+    reg         i_ia, i_ib, i_xa, i_xb;
+    reg  signed [15:0] z_al, z_ah, z_bl, z_bh;      // the last edge's
+    reg         z_a, z_b;
+    reg  signed [15:0] d_al, d_ah, d_bl, d_bh;      // D: the span
+    reg         d_a, d_b;
+    reg  signed [32:0] e_al, e_ah, e_bl, e_bh;      // E: heights, 1/65536 row
+    reg         e_a, e_b;
+    reg  signed [17:0] f_ta, f_ba, f_tb, f_bb;      // F: rows, top and bottom
+    reg         f_a, f_b;
+    reg  [7:0]  r_ta, r_ba, r_tb, r_bb;             // R: clipped to 19-220, a row past the area's (the pen takes it)
+    reg         r_a, r_b;
+    reg  [7:0]  g_ta [0:1], g_ba [0:1], g_tb [0:1], g_bb [0:1];      // G: the two columns before
+    reg         g_a1, g_a2, g_b1, g_b2;
+    reg  [8:0]  ocol;
+    wire [7:0]  top_a = umin3(r_a ? r_ta : 8'hFF, g_a1 ? g_ta[0] : 8'hFF, g_a2 ? g_ta[1] : 8'hFF);
+    wire [7:0]  bot_a = umax3(r_a ? r_ba : 8'h00, g_a1 ? g_ba[0] : 8'h00, g_a2 ? g_ba[1] : 8'h00);
+    wire [7:0]  top_b = umin3(r_b ? r_tb : 8'hFF, g_b1 ? g_tb[0] : 8'hFF, g_b2 ? g_tb[1] : 8'hFF);
+    wire [7:0]  bot_b = umax3(r_b ? r_bb : 8'h00, g_b1 ? g_bb[0] : 8'h00, g_b2 ? g_bb[1] : 8'h00);
+    // the products' ends no value reaches
+    wire        unused = &{1'b0, c_ral[25:24], c_ral[7:0], c_rah[25:24], c_rah[7:0], c_rbl[25:24], c_rbl[7:0],
+                           c_rbh[25:24], c_rbh[7:0], e_al[15:0], e_ah[15:0], e_bl[15:0], e_bh[15:0]};
+    integer     i;
     initial begin
+        {e, stp, g_a, g_b, p_a, p_b, fst, lw} = {29'd0, 80'd0, {(2 * AW + 1){1'b0}}};
+        {f_half, f_two, f_one, f_peak, f_hires, f_src, npts, prep, kl} = {6'd0, 17'd0, 2'd0, 21'd0};
+        for (i = 0; i < 8; i = i + 1) fq[i] = 16'd0;
+        {fw, fr, fcnt, fly, left} = {13'd0, {(AW + 1){1'b0}}};
+        {hv, hsub, hleft, h_al, h_ah, h_bl, h_bh, h_ea, h_eb} = {2'd0, 17'd0, 64'd0, 2'd0};
+        {run, pre, col, k, c_al, c_ah, c_bl, c_bh, c_ok, c_ea, c_eb} = {2'd0, 9'd0, 21'd0, 64'd0, 3'd0};
+        {k_neg, k_end} = 2'b00;
+        {m_al, m_ah, m_bl, m_bh, m_a, m_b} = {64'd0, 2'd0};
+        {va, sa, vb, sb, vc, sc, vi, si, vd, ve, vf, vr} = 12'd0;
+        {i_al, i_ah, i_bl, i_bh, i_xal, i_xah, i_xbl, i_xbh, i_ia, i_ib, i_xa, i_xb} = {128'd0, 4'd0};
+        {r_ta, r_ba, r_tb, r_bb, r_a, r_b} = {32'd0, 2'd0};
+        {a_al, a_ah, a_bl, a_bh, a_nal, a_nah, a_nbl, a_nbh, a_xal, a_xah, a_xbl, a_xbh} = 192'd0;
+        {a_ia, a_ib, a_xa, a_xb, a_f, b_f} = {4'd0, 16'd0};
+        {b_dal, b_dah, b_dbl, b_dbh, b_al, b_ah, b_bl, b_bh, b_xal, b_xah, b_xbl, b_xbh} = {68'd0, 128'd0};
+        {c_ual, c_uah, c_ubl, c_ubh, c_xal, c_xah, c_xbl, c_xbh} = 128'd0;
+        {b_ia, b_ib, b_xa, b_xb, c_ia, c_ib, c_xa, c_xb, c_ral, c_rah, c_rbl, c_rbh} = {8'd0, 104'd0};
+        {z_al, z_ah, z_bl, z_bh, z_a, z_b, d_al, d_ah, d_bl, d_bh, d_a, d_b} = {64'd0, 2'd0, 64'd0, 2'd0};
+        {e_al, e_ah, e_bl, e_bh, e_a, e_b, f_ta, f_ba, f_tb, f_bb, f_a, f_b} = {132'd0, 2'd0, 72'd0, 2'd0};
+        for (i = 0; i < 2; i = i + 1) {g_ta[i], g_ba[i], g_tb[i], g_bb[i]} = 32'd0;
+        {g_a1, g_a2, g_b1, g_b2, ocol} = {4'd0, 9'd0};
         {req, addr, we, wa, wd_a, wd_b, busy, done} = {1'b0, {AW{1'b0}}, 1'b0, 9'd0, 32'd0, 2'b00};
-        {iw, rw, ic, rc, par} = {32'd0, 18'd0, 1'b0};
-        {a_v, a_end, a_ea, a_eb, a_mna, a_mxa, a_lsa, a_mnb, a_mxb, a_lsb, a_col} = {4'd0, 48'd0, 9'd0};
-        {b_col, c_col, b_fin, fresh, b_ha, b_hb} = {18'd0, 4'b0100};
-        {b_mna, b_mxa, b_lsa, b_mnb, b_mxb, b_lsb, p_ha, p_hb, p_a, p_b} = {48'd0, 2'b00, 16'd0};
-        {c_v, c_oa, c_ob, c_loa, c_hia, c_lob, c_hib} = {3'd0, 32'd0};
     end
-    function signed [7:0] smin(input signed [7:0] x, input signed [7:0] y);
+    function signed [15:0] smin(input signed [15:0] x, input signed [15:0] y);
         smin = x < y ? x : y;
     endfunction
-    function signed [7:0] smax(input signed [7:0] x, input signed [7:0] y);
+    function signed [15:0] smax(input signed [15:0] x, input signed [15:0] y);
         smax = x < y ? y : x;
     endfunction
-    function [7:0] row(input signed [7:0] s);   // the screen row of a sample: 0 on row 120, 25 a division, clipped
-        reg signed [9:0] t;
-        begin
-            t = 10'sd120 - {{2{s[7]}}, s};
-            row = t < 10'sd20 ? 8'd20 : t > 10'sd219 ? 8'd219 : t[7:0];
-        end
+    // three-way minimum and maximum, the three comparisons side by side
+    function signed [15:0] smin3(input signed [15:0] x, input signed [15:0] y, input signed [15:0] z);
+        smin3 = x <= y && x <= z ? x : y <= z ? y : z;
     endfunction
+    function signed [15:0] smax3(input signed [15:0] x, input signed [15:0] y, input signed [15:0] z);
+        smax3 = x >= y && x >= z ? x : y >= z ? y : z;
+    endfunction
+    function [7:0] umin3(input [7:0] x, input [7:0] y, input [7:0] z);
+        umin3 = x <= y && x <= z ? x : y <= z ? y : z;
+    endfunction
+    function [7:0] umax3(input [7:0] x, input [7:0] y, input [7:0] z);
+        umax3 = x >= y && x >= z ? x : y >= z ? y : z;
+    endfunction
+    function [7:0] up(input [7:0] r);               // a row higher, down a row: within 20-219
+        up = r <= 8'd20 ? 8'd20 : r - 8'd1;
+    endfunction
+    function [7:0] down(input [7:0] r);
+        down = r >= 8'd219 ? 8'd219 : r + 8'd1;
+    endfunction
+    function [7:0] clip(input signed [17:0] r);     // to 19-220
+        clip = r < TOP - 18'sd1 ? 8'd19 : r > BOTTOM + 18'sd1 ? 8'd220 : r[7:0];
+    endfunction
+    function signed [17:0] row(input signed [15:0] p, input signed [16:0] h);     // 119 less position and height
+        row = ROW0 - {{2{p[15]}}, p} - {h[16], h};
+    endfunction
+
     always @(posedge clk) begin
         done <= 1'b0;
-        // asking: STEP words a column, in order; the port answers in order
-        if (gnt) begin
-            addr <= addr + 1'b1;
-            iw   <= iw == stp ? 16'd1 : iw + 16'd1;
-            if (iw == stp) begin
-                ic <= ic + 9'd1;
-                if (ic == COLS - 9'd1) req <= 1'b0;
+        // Fetch
+        if (push) begin
+            fq[fw] <= rdata;
+            fw <= fw + 3'd1;
+        end
+        if (gnt) addr <= addr + 1'b1;
+        fcnt <= fcnt_n;
+        fly  <= fly_n;
+        left <= left_n;
+        // from this clock's counts: with this clock's grant and the next, at most 7 words are queued or on the way
+        req  <= busy && prep == 2'd0 && left_n != {(AW + 1){1'b0}} && {1'b0, fcnt} + {2'd0, fly} < 5'd5;
+        if (pop1) fr <= fr + 3'd1;
+        if (pop2) fr <= fr + 3'd2;
+        // Assembler
+        if (hpop) hv <= 1'b0;
+        if (load) begin
+            hv    <= 1'b1;
+            hsub  <= f_half && !hsub;
+            hleft <= hleft - 17'd1;
+            if (f_two) begin                    // peak: {B min, A min}, {B max, A max}; high resolution: A, B
+                {h_al, h_bl} <= f_peak ? {lo8, hi8} : {w0, w1};
+                {h_ah, h_bh} <= f_peak ? {w1[7:0], 8'd0, w1[15:8], 8'd0} : {w0, w1};
+                {h_ea, h_eb} <= 2'b11;
+            end else if (f_one) begin           // peak: {max, min}; high resolution: the sum; else two samples
+                {h_al, h_ah} <= f_peak ? {lo8, hi8} : f_hires ? {w0, w0} : hsub ? {hi8, hi8} : {lo8, lo8};
+                {h_bl, h_bh} <= f_peak ? {lo8, hi8} : f_hires ? {w0, w0} : hsub ? {hi8, hi8} : {lo8, lo8};
+                {h_ea, h_eb} <= {!f_src, f_src};
+            end else begin                      // two channels: B, A
+                {h_al, h_ah, h_bl, h_bh} <= {lo8, lo8, hi8, hi8};
+                {h_ea, h_eb} <= 2'b11;
             end
         end
-        // A: the word's samples by the record's format
-        a_v <= val && busy;
-        if (val && busy) begin
-            rw <= rw == stp ? 16'd1 : rw + 16'd1;
-            if (rw == stp) rc <= rc + 9'd1;
-            par <= !par;
-            a_end <= rw == stp;
-            a_col <= rc;
-            if (hires) begin
-                {a_ea, a_eb} <= one ? {!src, src} : {!par, par};
-                {a_mna, a_mxa, a_lsa, a_mnb, a_mxb, a_lsb} <= {6{hi}};
-            end else if (one) begin
-                {a_ea, a_eb} <= {!src, src};
-                {a_mna, a_mxa, a_lsa, a_mnb, a_mxb, a_lsb} <= {lmin, lmax, hi, lmin, lmax, hi};
-            end else begin
-                {a_ea, a_eb} <= 2'b11;
-                {a_mna, a_mxa, a_lsa, a_mnb, a_mxb, a_lsb} <= {lo, lo, lo, hi, hi, hi};
+        // Engine
+        if (run && need && (k_neg || k_end || hv)) begin
+            k     <= k_to;
+            k_neg <= k_to < -21'sd1;
+            k_end <= k_to >= n21 - 21'sd1;
+        end
+        if (run && need) begin
+            if (k_neg || k_end) begin           // outside the record: no points, straight to the edge (or to -1)
+                c_ok <= 1'b0;
+            end else if (hv) begin
+                {c_al, c_ah, c_bl, c_bh, c_ok, c_ea, c_eb} <= {h_al, h_ah, h_bl, h_bh, 1'b1, h_ea, h_eb};
+                if (h_ea) {m_al, m_ah, m_a} <= m_a ? {smin(m_al, h_al), smax(m_ah, h_ah), 1'b1} : {h_al, h_ah, 1'b1};
+                if (h_eb) {m_bl, m_bh, m_b} <= m_b ? {smin(m_bl, h_bl), smax(m_bh, h_bh), 1'b1} : {h_bl, h_bh, 1'b1};
             end
         end
-        // B: the column so far; a column's first word starts it afresh
-        b_fin <= a_v && a_end;
-        if (a_v) begin
-            b_col <= a_col;
-            fresh <= a_end;
-            if (a_ea) begin
-                b_mna <= fresh || !b_ha ? a_mna : smin(b_mna, a_mna);
-                b_mxa <= fresh || !b_ha ? a_mxa : smax(b_mxa, a_mxa);
-                b_lsa <= a_lsa;
-            end
-            if (a_eb) begin
-                b_mnb <= fresh || !b_hb ? a_mnb : smin(b_mnb, a_mnb);
-                b_mxb <= fresh || !b_hb ? a_mxb : smax(b_mxb, a_mxb);
-                b_lsb <= a_lsb;
-            end
-            b_ha <= a_ea || (!fresh && b_ha);
-            b_hb <= a_eb || (!fresh && b_hb);
+        // A: the column out; the edge's value is the point at it, or between it and the next
+        va <= emit;
+        if (emit) begin
+            sa <= pre;
+            {a_al, a_ah, a_bl, a_bh} <= {c_al, c_ah, c_bl, c_bh};
+            {a_nal, a_nah, a_nbl, a_nbh} <= {h_al, h_ah, h_bl, h_bh};
+            a_f  <= f;
+            a_ia <= c_ok && c_ea && (f == 8'd0 || !k_end);
+            a_ib <= c_ok && c_eb && (f == 8'd0 || !k_end);
+            {a_xal, a_xah, a_xbl, a_xbh, a_xa, a_xb} <= {m_al, m_ah, m_bl, m_bh, m_a, m_b};
+            {m_a, m_b} <= 2'b00;
+            e   <= e + {13'd0, stp};
+            pre <= 1'b0;
+            if (!pre) col <= col + 9'd1;
+            if (!pre && col == COLS - 9'd1) run <= 1'b0;
         end
-        // C: the finished column, joined to the last one; a channel without a sample here repeats its last
-        c_v <= b_fin;
-        if (b_fin) begin
-            c_col <= b_col;
-            c_oa  <= b_ha || p_ha;
-            c_ob  <= b_hb || p_hb;
-            c_loa <= !b_ha ? p_a : p_ha ? smin(b_mna, p_a) : b_mna;
-            c_hia <= !b_ha ? p_a : p_ha ? smax(b_mxa, p_a) : b_mxa;
-            c_lob <= !b_hb ? p_b : p_hb ? smin(b_mnb, p_b) : b_mnb;
-            c_hib <= !b_hb ? p_b : p_hb ? smax(b_mxb, p_b) : b_mxb;
-            if (b_ha) {p_ha, p_a} <= {1'b1, b_lsa};
-            if (b_hb) {p_hb, p_b} <= {1'b1, b_lsb};
+        // B: differences to the next point
+        {vb, sb, b_f} <= {va, sa, a_f};
+        {b_dal, b_dah, b_dbl, b_dbh} <= a_f == 8'd0 ? 68'd0 :
+            {{a_nal[15], a_nal} - {a_al[15], a_al}, {a_nah[15], a_nah} - {a_ah[15], a_ah},
+             {a_nbl[15], a_nbl} - {a_bl[15], a_bl}, {a_nbh[15], a_nbh} - {a_bh[15], a_bh}};
+        {b_al, b_ah, b_bl, b_bh, b_ia, b_ib} <= {a_al, a_ah, a_bl, a_bh, a_ia, a_ib};
+        {b_xal, b_xah, b_xbl, b_xbh, b_xa, b_xb} <= {a_xal, a_xah, a_xbl, a_xbh, a_xa, a_xb};
+        // C: the products; the edge's value is its point plus (next - point) x fraction / 256, rounded down
+        {vc, sc} <= {vb, sb};
+        c_ral <= b_dal * $signed({1'b0, b_f});
+        c_rah <= b_dah * $signed({1'b0, b_f});
+        c_rbl <= b_dbl * $signed({1'b0, b_f});
+        c_rbh <= b_dbh * $signed({1'b0, b_f});
+        {c_ual, c_uah, c_ubl, c_ubh, c_ia, c_ib} <= {b_al, b_ah, b_bl, b_bh, b_ia, b_ib};
+        {c_xal, c_xah, c_xbl, c_xbh, c_xa, c_xb} <= {b_xal, b_xah, b_xbl, b_xbh, b_xa, b_xb};
+        // I: the edge's value
+        {vi, si} <= {vc, sc};
+        {i_al, i_ah} <= {c_ual + c_ral[23:8], c_uah + c_rah[23:8]};
+        {i_bl, i_bh} <= {c_ubl + c_rbl[23:8], c_ubh + c_rbh[23:8]};
+        {i_ia, i_ib, i_xal, i_xah, i_xbl, i_xbh, i_xa, i_xb} <= {c_ia, c_ib, c_xal, c_xah, c_xbl, c_xbh, c_xa, c_xb};
+        // D: the span over the last edge's value, the points inside and this edge's value
+        vd <= vi && !si;
+        if (vi) begin
+            {z_al, z_ah, z_bl, z_bh, z_a, z_b} <= {i_al, i_ah, i_bl, i_bh, i_ia, i_ib};
+            d_al <= smin3(i_xa ? i_xal : MAX16, z_a ? z_al : MAX16, i_ia ? i_al : MAX16);
+            d_ah <= smax3(i_xa ? i_xah : MIN16, z_a ? z_ah : MIN16, i_ia ? i_ah : MIN16);
+            d_bl <= smin3(i_xb ? i_xbl : MAX16, z_b ? z_bl : MAX16, i_ib ? i_bl : MAX16);
+            d_bh <= smax3(i_xb ? i_xbh : MIN16, z_b ? z_bh : MIN16, i_ib ? i_bh : MIN16);
+            {d_a, d_b} <= {i_xa || z_a || i_ia, i_xb || z_b || i_ib};
         end
-        // D: rows, top first
-        we   <= c_v;
-        wa   <= c_col;
-        wd_a <= c_oa ? {row(c_hia), row(c_loa)} : 16'hFF00;
-        wd_b <= c_ob ? {row(c_hib), row(c_lob)} : 16'hFF00;
+        // E: heights
+        ve <= vd;
+        e_al <= d_al * $signed({1'b0, g_a});
+        e_ah <= d_ah * $signed({1'b0, g_a});
+        e_bl <= d_bl * $signed({1'b0, g_b});
+        e_bh <= d_bh * $signed({1'b0, g_b});
+        {e_a, e_b} <= {d_a, d_b};
+        // F: rows, the higher value on top
+        vf <= ve;
+        {f_ta, f_ba, f_tb, f_bb} <= {row(p_a, e_ah[32:16]), row(p_a, e_al[32:16]), row(p_b, e_bh[32:16]),
+                                       row(p_b, e_bl[32:16])};
+        {f_a, f_b} <= {e_a, e_b};
+        // R: clipped a row past the area, which gives the same as clipping after the pen
+        vr <= vf;
+        {r_ta, r_ba, r_tb, r_bb, r_a, r_b} <= {clip(f_ta), clip(f_ba), clip(f_tb), clip(f_bb), f_a, f_b};
+        // G: the pen, three pixels square: entry i is columns i - 2 to i, a row wider each way, in rows 20-219
+        we <= vr && busy;
+        if (vr) begin
+            {g_ta[1], g_ba[1], g_a2, g_tb[1], g_bb[1], g_b2} <= {g_ta[0], g_ba[0], g_a1, g_tb[0], g_bb[0], g_b1};
+            {g_ta[0], g_ba[0], g_a1, g_tb[0], g_bb[0], g_b1} <= {r_ta, r_ba, r_a, r_tb, r_bb, r_b};
+            wa   <= ocol;
+            ocol <= ocol + 9'd1;
+            wd_a <= r_a || g_a1 || g_a2 ? {up(top_a), down(bot_a)} : 16'hFF00;
+            wd_b <= r_b || g_b1 || g_b2 ? {up(top_b), down(bot_b)} : 16'hFF00;
+        end
         if (we && wa == COLS - 9'd1 && busy) begin
             busy <= 1'b0;
             done <= 1'b1;
         end
-        if (!keep) {req, busy} <= 2'b00;
-        if (go && !busy && keep) begin
+        // Prepare: the record's points, the first one wanted and its word
+        if (prep == 2'd2) begin
+            npts <= f_half ? {lw17[15:0], 1'b0} : f_two ? {1'b0, lw17[16:1]} : lw17;
+            kl   <= t < 21'sd0 ? 21'sd0 : t;
+            prep <= 2'd1;
+        end
+        if (prep == 2'd1) begin
+            prep <= 2'd0;
+            run  <= 1'b1;
+            k     <= t - 21'sd1;
+            k_neg <= t - 21'sd1 < -21'sd1;
+            k_end <= t - 21'sd1 >= n21 - 21'sd1;
+            hsub <= f_half && kl[0];
+            if (kl < n21) begin
+                addr  <= fst + (f_half ? kl[AW:1] : f_two ? {kl[AW-2:0], 1'b0} : kl[AW-1:0]);
+                left  <= lw - (f_half ? kl[AW+1:1] : f_two ? {kl[AW-1:0], 1'b0} : kl[AW:0]);
+                hleft <= npts - kl[16:0];
+            end
+        end
+        if (!keep) {req, busy, run} <= 3'b000;
+        if (go && !busy && keep && fly == 3'd0) begin
             busy <= 1'b1;
-            req  <= 1'b1;
-            addr <= first + start;
-            {iw, rw, ic, rc} <= {16'd1, 16'd1, 9'd0, 9'd0};
-            par  <= start[0];
-            {fresh, p_ha, p_hb} <= 3'b100;
+            prep <= 2'd2;
+            {e, stp, g_a, g_b, p_a, p_b} <= {start, step == 16'd0 ? 16'h0100 : step, gain_a, gain_b, pos_a, pos_b};
+            {fst, lw} <= {first, len};
+            {f_one, f_hires, f_peak, f_src} <= {one, hires, peak, src};
+            f_half <= one && !peak && !hires;
+            f_two  <= !one && (peak || hires);
+            {req, run, pre, col, ocol, hv, fw, fr, fcnt} <= {3'b001, 18'd0, 1'b0, 10'd0};
+            left  <= {(AW + 1){1'b0}};
+            hleft <= 17'd0;
+            {m_a, m_b, z_a, z_b, c_ok, g_a1, g_a2, g_b1, g_b2} <= 9'd0;
         end
-        if (rst) begin
-            {req, busy, done, a_v, b_fin, c_v, we} <= 7'd0;
-        end
+        if (rst) {req, busy, done, run, prep, va, vb, vc, vi, vd, ve, vf, vr, we} <= 15'd0;
     end
 endmodule
