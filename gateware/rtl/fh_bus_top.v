@@ -1,5 +1,5 @@
 // Stage 2's image (docs/gateware-bench.md): the 10 MHz clock, the PLL, the MCU's bus and the ADC's data balls, all
-// inputs but the bus's 16 data balls, which drive only while NE and NOE are low. Every other ball stays unused.
+// inputs but the bus's 16 data balls, which drive only while NE and NOE are low. Stock's outputs are inputs here.
 `include "build_id.vh"
 module fh_bus_top (
     input         clk_10m,
@@ -9,7 +9,34 @@ module fh_bus_top (
     input         bus_noe,
     input         bus_nwe,
     input  [7:0]  adc_a,
-    input  [7:0]  adc_b
+    input  [7:0]  adc_b,
+    // fh_top's outputs, read by nothing: each gets the weak pull of the level stock gives it (tools/gw_build.py)
+    input         adc_clk_a,
+    input         adc_clk_b,
+    input  [1:0]  adc_off,
+    input  [1:0]  fe_att,
+    input  [5:0]  fe_gain,
+    input  [1:0]  fe_dc,
+    input  [1:0]  fe_bwl,
+    input  [1:0]  fe_pos,
+    input  [13:0] dac_d,
+    input         dac_clk,
+    input         gen_off,
+    input         gen_range,
+    input         gen_offset,
+    input         lcd_clk,
+    input         lcd_hsync,
+    input         lcd_vsync,
+    input         lcd_de,
+    input  [15:0] lcd_rgb,
+    input         lcd_reset,
+    input         lcd_cs,
+    input         lcd_scl,
+    input         lcd_sda,
+    input         backlight,
+    input         buzzer,
+    input         probe_comp,
+    input  [1:0]  meter         // T13, T14: stock's meter lines (AA); fh_top has no port for them
 );
     wire clk, clk_adc, lock, step_done;
     pll_125 pll (.clk_10m(clk_10m), .clk_125m(clk), .clk_adc(clk_adc), .lock(lock), .step(1'b0), .earlier(1'b0),
@@ -45,5 +72,7 @@ module fh_bus_top (
         .adc_a_rise(a_rise), .adc_a_fall(a_fall), .adc_b_rise(b_rise), .adc_b_fall(b_fall));
 
     fpga_reboot reload (.clk(clk), .rst(rst), .request(reboot), .flash_addr(reboot_addr));
-    wire unused = &{1'b0, clk_adc, step_done};
+    wire unused = &{1'b0, clk_adc, step_done, adc_clk_a, adc_clk_b, adc_off, fe_att, fe_gain, fe_dc, fe_bwl, fe_pos,
+                    dac_d, dac_clk, gen_off, gen_range, gen_offset, lcd_clk, lcd_hsync, lcd_vsync, lcd_de, lcd_rgb,
+                    lcd_reset, lcd_cs, lcd_scl, lcd_sda, backlight, buzzer, probe_comp, meter};
 endmodule

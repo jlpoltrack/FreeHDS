@@ -134,12 +134,22 @@ class Scope(unittest.TestCase):
             self.assertEqual(gb.bus(args(count=2_500_000), s), gb.SAME)
         self.assertEqual(s.bus_calls, [(1_000_000, 1), (1_000_000, 2), (500_000, 3)])
         self.assertIn("2,500,000 bus accesses", out.getvalue())
-        self.assertEqual(s.regs[0x51], 0, "ADC_DATA as found")
+        self.assertNotIn(0x51, s.regs, "the ADC port is the second run's")
         self.assertTrue(s.closed)
         out = io.StringIO()
         with redirect_stdout(out):
             self.assertEqual(gb.bus(args(count=1000), Fake(stuck=1)), gb.STOP)
         self.assertIn("access 17, register 09 read 0101 for 0001 (bits 0100)", out.getvalue())
+
+    def test_port(self):
+        s = Fake(gateware="stock")
+        self.assertEqual(quiet(gb.port, args(), s), gb.STOP)
+        self.assertFalse([c for c in s.sent if c.startswith((":DEBug:FPGA ", ":DEBug:FPGA:"))], "nothing under stock")
+        s = Fake()
+        self.assertEqual(quiet(gb.port, args(), s), gb.SAME)
+        self.assertEqual(s.regs[0x51], 0, "ADC_DATA as found")
+        self.assertEqual(s.bus_calls, [])
+        self.assertTrue(s.closed)
 
     def test_sweep(self):
         with tempfile.TemporaryDirectory() as d:

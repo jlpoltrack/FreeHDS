@@ -51,7 +51,10 @@ MCU, shows as a missing bit; the list comes through all the same, each number be
 - **It doesn't stay:** 46 to 84 s after the last code, or after power-on if none comes, it loads the golden image.
 
 The parts stock drives (relays, panel, backlight, generator) see only pull-ups meanwhile, as they do while the FPGA
-loads. *Likely* harmless for that minute; not checked, so watch the supply current.
+loads. Most of those balls are low under stock (58 of 65, `tools/re/fabric/stocklevels.py`), so for up to 84 s they see
+a level stock gives them only while configuring: not checked as harmless, so the warm check applies
+([gateware-bench.md](gateware-bench.md) rule 5). Stage 2's bus image no longer does this: each such ball gets the pull
+of stock's level (owner, 2026-12-18). This gateware still pulls every ball up (built 2026-12-17, before that decision).
 
 ## Simulated
 
