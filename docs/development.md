@@ -109,7 +109,8 @@ on Icarus: its pad's 15 ns delay is a register holding `z`, which two-state Veri
 came out 0 ns there. Verilator also reads an `x` as 0, so `adc`'s unsure ADC data and acq's unknown-register check are
 weaker under it. `margin` was checked to fail there as under Icarus with its gaps cut to 12-14 ns. `--quick` plays acq
 with 300 captures and trace with 13 pictures, the fewest that keep every kind acq counts and every format. Times on
-the 8-core build machine, 2026-12-18 (seconds, each test alone, run.py's whole call; other work ran beside it):
+the 8-core build machine, 2026-12-18 (seconds, each test alone, run.py's whole call; other work ran beside it;
+[gateware/sim/benchmark.md](../gateware/sim/benchmark.md) has the machine and how to compare another):
 
 | Test | Icarus | Verilator, build included | Verilator, built |
 |---|---:|---:|---:|
