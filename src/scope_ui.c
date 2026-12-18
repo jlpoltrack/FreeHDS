@@ -649,24 +649,14 @@ void scope_ui_set_dec_table(bool on) {
     force = true;
 }
 
-// The top bar's sample rate and record map, of the acquisition the FPGA runs. The window as WAV:VIEW? maps it: the
-// columns' samples from 100 ns/div, faster (a column under a sample) 150 - h columns before the trigger
-static void record_view(ui_scope_view_t *v) {
-    unsigned tb = scope_timebase_applied();
-    ui_fmt_si_short(v->rate, (float)scope_timebase_rate_hz(tb), "S/s");
-    struct scope_window w;
-    scope_window(&w);
-    if (w.roll || !w.len || w.len > UINT16_MAX) return;
-    v->map_len = (uint16_t)w.len;
-    v->map_trig = w.trig >= 0 ? (int32_t)w.trig : -1;
-    if (scope_timebase_ns(tb) >= 100 && w.step >= 1) {
-        v->map_start = w.start;
-        v->map_span = (int32_t)(w.step * w.columns);
-    } else {
-        float col = (float)scope_timebase_ns(tb) * 1e-9f / 25.0f * (float)w.rate_hz;  // samples per column
-        v->map_start = (int32_t)((float)w.trig - (float)(150 - scope_hoff_shown()) * col);
-        v->map_span = (int32_t)(col * 300.0f + 0.5f);
-    }
+// The top bar's sample rate and record map, of the acquisition the FPGA runs, placed as its trace (scope_display)
+static void record_view(ui_scope_view_t *v, const struct scope_display *d) {
+    ui_fmt_si_short(v->rate, (float)scope_timebase_rate_hz(scope_timebase_applied()), "S/s");
+    if (!d->map_len || d->map_len > UINT16_MAX) return;
+    v->map_len = (uint16_t)d->map_len;
+    v->map_trig = d->map_trig;
+    v->map_start = d->map_start;
+    v->map_span = d->map_span;
 }
 
 static void fill(ui_scope_view_t *v) {
@@ -708,8 +698,9 @@ static void fill(ui_scope_view_t *v) {
     v->trig_ch = t.source;
     const struct scope_channel *src = &c[t.source == 2 ? 1 : 0];
     v->trig_y = (int16_t)(level_counts(&t, src) + src->pos);
-    int32_t hs = scope_hoff_shown();  // columns = pixels: the trigger point is that far left of the centre
-    v->trig_x = (int16_t)(hs > 400 ? -400 : hs < -400 ? 400 : -hs);
+    struct scope_display d;
+    scope_display(&d);  // the trigger point, the map and the cursors' scale as the FPGA draws the trace
+    v->trig_x = (int16_t)(d.trig_x < -400 ? -400 : d.trig_x > 400 ? 400 : d.trig_x);
     v->trig_hidden = scope_hoff_rolling();
     v->battery = battery_percent();
     v->battery_low = powermgr_battery_low();
@@ -717,7 +708,7 @@ static void fill(ui_scope_view_t *v) {
     v->usb = usb_configured();
     v->ble = uart_scpi_host_recent(board_millis());
     v->gen = gen_is_on();
-    record_view(v);
+    record_view(v, &d);
     for (int i = 0; i < 2; i++) {
         v->ch[i].on = c[i].on;
         copy(v->ch[i].vdiv, sizeof v->ch[i].vdiv, sk_vdiv_name(&c[i]));
@@ -776,7 +767,7 @@ static void fill(ui_scope_view_t *v) {
         v->cur_ch = (uint8_t)(k + 1);
         memcpy(v->cur_x, cu->x, sizeof cu->x);
         memcpy(v->cur_y, cu->y, sizeof cu->y);
-        v->cur_s_per_col = (float)scope_timebase_ns(scope_timebase_applied()) / 25e9f;
+        v->cur_s_per_col = d.s_per_col;
         v->cur_v_per_count = (float)sk_tip_mv(&c[k]) / (1000.0f * COUNTS_PER_DIV);
     }
 }

@@ -330,6 +330,37 @@ static void stock_window(struct scope_window *w) {
     w->comp = (int16_t)c.comp;
 }
 
+// The trigger h columns left of the centre; the map as WAV:VIEW? maps the window: the columns' samples from 100 ns/div,
+// faster (a column under a sample) 150 - h columns before the trigger
+static void stock_display(struct scope_display *d) {
+    unsigned tb = sc.tb_applied;
+    *d = (struct scope_display){.trig_x = -sc.h_win, .s_per_col = (float)timebase_ns(tb) / 25e9f};
+    struct scope_window w;
+    stock_window(&w);
+    if (w.roll || !w.len) return;
+    d->map_len = w.len;
+    d->map_trig = w.trig >= 0 ? (int32_t)w.trig : -1;
+    if (timebase_ns(tb) >= 100 && w.step >= 1) {
+        d->map_start = w.start;
+        d->map_span = (int32_t)(w.step * w.columns);
+    } else {
+        float col = (float)timebase_ns(tb) * 1e-9f / 25.0f * (float)w.rate_hz;
+        d->map_start = (int32_t)((float)w.trig - (float)(150 - sc.h_win) * col);
+        d->map_span = (int32_t)(col * 300.0f + 0.5f);
+    }
+}
+
+// A whole record after the acquisition's last restart: its length and an eighth, plus 5 ms; rolling, at once
+static uint32_t stock_fresh_ms(void) {
+    struct scope_window w;
+    stock_window(&w);
+    if (w.roll || !(w.rate_hz > 0)) return 0;
+    float rec_ms = (float)w.len * 1000.0f / (float)w.rate_hz;
+    return (uint32_t)(rec_ms * 1.125f) + 5U;
+}
+
+static void stock_settled(void) {}  // the boot setup wrote all
+
 // ---- boot and the main loop's pass ----
 
 static void stock_init(void) {
@@ -636,6 +667,10 @@ const struct scope_hw scope_hw_stock = {
     .layers = stock_layers,
     .view = stock_view,
     .window = stock_window,
+    .display = stock_display,
+    .gen_group = 0,  // no group: the generator is always driven
+    .settled = stock_settled,
+    .fresh_ms = stock_fresh_ms,
     .measure = stock_measure,
     .screen = stock_screen,
     .record = stock_record,

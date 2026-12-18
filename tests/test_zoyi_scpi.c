@@ -87,6 +87,9 @@ void deep_resume(bool r) {
 void scope_window(struct scope_window *w) {
     *w = (struct scope_window){852, 20, 300, win_rate, 8000, rolling, 0, 3967, 4031, 4033, 0};
 }
+uint32_t scope_fresh_ms(void) {  // stock's (scope_hw_stock.c): the record's time and an eighth, plus 5 ms
+    return rolling ? 0 : (uint32_t)(8000.0 * 1000.0 / win_rate * 1.125) + 5U;
+}
 void scope_channel(int c, struct scope_channel *o) {
     *o = ch[c - 1];
     o->rec_range = o->range;  // running

@@ -43,8 +43,43 @@ static long at_load_mv(long open) { return load_ohm ? (long)((long long)open * l
 static void write_levels(bool out_on);
 static void write_output(bool want);
 
-// Output off and the 0 V levels at boot: after a power-up the offset DAC otherwise sat at its reset
-// value and Gen Out showed about +3.5 V DC with the output "off" (measured 2026-11-29).
+// Our gateware's generator group (OPEN bit 4), open only while the output plays; NULL under stock's. Shut, it has 54
+// and 56 cleared and drops what is written to it (docs/gateware-firmware.md step 4).
+static bool (*group)(bool open);
+static bool shut, stale;  // shut by us; a table written meanwhile, so dropped
+
+void gen_set_group(bool (*g)(bool open)) { group = g; }
+
+static void table_start(void) {
+    fpga_write(GEN_TABLE_RST, 1);
+    stale = shut;
+}
+static void table_put(uint16_t v) { fpga_write(GEN_TABLE, v); }
+
+// Output off and the 0 V levels: after a power-up the offset DAC otherwise sat at its reset value and Gen Out showed
+// about +3.5 V DC with the output "off" (measured 2026-11-29)
+static void init_writes(void) {
+    write_output(false);
+    write_levels(false);
+}
+
+// Before the output plays. A group found shut gets gen_init's writes first (54, 56 cleared); true then: the step,
+// the engine and a table written while shut go again.
+static bool group_open(void) {
+    if (!group || absent) return false;
+    bool was = group(true) || shut;
+    shut = false;
+    if (was) init_writes();
+    return was;
+}
+
+// The output off: shut. Gen Out then sits where 56 cleared puts it, about +3.5 V (accepted, owner 2026-12-18)
+static void group_shut(void) {
+    if (!group || shut) return;
+    group(false);
+    shut = true;
+}
+
 void gen_init(void) {
     cal_ok = !(cal_check(CAL_REC) & CAL_BAD_GEN);
     struct model m;
@@ -52,8 +87,9 @@ void gen_init(void) {
     absent = !m.gen;
     if (absent) log_printf("gen: not fitted on this model (%s)", m.name);
     else if (!cal_ok) log_printf("gen: record implausible: FALLBACK to stock's 1 Vpp, 0 V values only");
-    write_output(false);
-    write_levels(false);
+    init_writes();
+    shut = false;  // as found: shut it
+    group_shut();
 }
 
 bool gen_present(void) { return !absent; }
@@ -65,11 +101,10 @@ static void load_sine(void) {
     // Rotation recurrence instead of sin(): one step of 2*pi/8192, renormalised every 1024 points.
     const double c = 0.99999970586288223, s = 7.6699031874270453e-4;
     double x = 1.0, y = 0.0;
-    fpga_write(GEN_TABLE_RST, 1);
-    volatile uint16_t *t = fpga_reg(GEN_TABLE);
+    table_start();
     for (int i = 0; i < TABLE_LEN; i++) {
         int v = (int)(8192.0 - 8191.0 * y + 0.5);  // always 1..16383, so +0.5 rounds
-        *t = (uint16_t)(v < 0 ? 0 : v > 0x3FFF ? 0x3FFF : v);  // starts at 0x2000, goes down first as stock
+        table_put((uint16_t)(v < 0 ? 0 : v > 0x3FFF ? 0x3FFF : v));  // starts at 0x2000, goes down first as stock
         double nx = x * c - y * s, ny = x * s + y * c;
         x = nx;
         y = ny;
@@ -85,22 +120,20 @@ static void load_sine(void) {
 
 // Square as stock: 2296 low, an 1800-step rise, 2296 high, an 1800-step fall (fpga-registers.md, "Table shapes")
 static void load_square(void) {
-    fpga_write(GEN_TABLE_RST, 1);
-    volatile uint16_t *t = fpga_reg(GEN_TABLE);
-    for (int i = 0; i < 2296; i++) *t = 0;
-    for (int i = 0; i < 1800; i++) *t = (uint16_t)((i * 0x3FFF + 900) / 1800);
-    for (int i = 0; i < 2296; i++) *t = 0x3FFF;
-    for (int i = 0; i < 1800; i++) *t = (uint16_t)(0x3FFF - (i * 0x3FFF + 900) / 1800);
+    table_start();
+    for (int i = 0; i < 2296; i++) table_put(0);
+    for (int i = 0; i < 1800; i++) table_put((uint16_t)((i * 0x3FFF + 900) / 1800));
+    for (int i = 0; i < 2296; i++) table_put(0x3FFF);
+    for (int i = 0; i < 1800; i++) table_put((uint16_t)(0x3FFF - (i * 0x3FFF + 900) / 1800));
     loaded = true;
 }
 
 // Ramp as stock: 8191 points, a fall for (100 - symmetry) % of the period, then the rise
 static void load_ramp(void) {
     const int n = 8191, fall = n * (100 - symmetry) / 100, rise = n - fall;
-    fpga_write(GEN_TABLE_RST, 1);
-    volatile uint16_t *t = fpga_reg(GEN_TABLE);
-    for (int i = 0; i < fall; i++) *t = (uint16_t)(0x3FFF - (long)i * 0x3FFF / fall);
-    for (int i = 0; i < rise; i++) *t = (uint16_t)((long)i * 0x3FFF / (rise > 1 ? rise - 1 : 1));
+    table_start();
+    for (int i = 0; i < fall; i++) table_put((uint16_t)(0x3FFF - (long)i * 0x3FFF / fall));
+    for (int i = 0; i < rise; i++) table_put((uint16_t)((long)i * 0x3FFF / (rise > 1 ? rise - 1 : 1)));
     for (int r = 0x8C; r <= 0x8E; r++) fpga_write((uint8_t)r, 0);
     loaded = true;
 }
@@ -117,21 +150,19 @@ static void load_pulse(int pct) {
     if (high < 0) high = 0;
     if (high > 8192 - 2 * edge) high = 8192 - 2 * edge;  // the four parts always fill exactly 8192 entries
     int low = 8192 - 2 * edge - high;
-    fpga_write(GEN_TABLE_RST, 1);
-    volatile uint16_t *t = fpga_reg(GEN_TABLE);
-    for (int i = 0; i < edge; i++) *t = (uint16_t)((long)(i + 1) * 0x3FFF / (edge + 1));
-    for (int i = 0; i < high; i++) *t = 0x3FFF;
-    for (int i = 0; i < edge; i++) *t = (uint16_t)(0x3FFF - (long)(i + 1) * 0x3FFF / (edge + 1));
-    for (int i = 0; i < low; i++) *t = 0;
+    table_start();
+    for (int i = 0; i < edge; i++) table_put((uint16_t)((long)(i + 1) * 0x3FFF / (edge + 1)));
+    for (int i = 0; i < high; i++) table_put(0x3FFF);
+    for (int i = 0; i < edge; i++) table_put((uint16_t)(0x3FFF - (long)(i + 1) * 0x3FFF / (edge + 1)));
+    for (int i = 0; i < low; i++) table_put(0);
     for (int r = 0x8C; r <= 0x8E; r++) fpga_write((uint8_t)r, 0);
     loaded = true;
 }
 
 // A library shape, computed point by point (genwave.c)
 static void load_arb(void) {
-    fpga_write(GEN_TABLE_RST, 1);
-    volatile uint16_t *t = fpga_reg(GEN_TABLE);
-    for (int i = 0; i < TABLE_LEN; i++) *t = (uint16_t)(genwave_value(arb, (float)i / TABLE_LEN) * 0x3FFF + 0.5f);
+    table_start();
+    for (int i = 0; i < TABLE_LEN; i++) table_put((uint16_t)(genwave_value(arb, (float)i / TABLE_LEN) * 0x3FFF + 0.5f));
     for (int r = 0x8C; r <= 0x8E; r++) fpga_write((uint8_t)r, 0);
     loaded = true;
 }
@@ -140,9 +171,8 @@ static void load_arb(void) {
 static void load_user(void) {
     const uint16_t *c = genuser_codes();
     unsigned n = genuser_points();
-    fpga_write(GEN_TABLE_RST, 1);
-    volatile uint16_t *t = fpga_reg(GEN_TABLE);
-    for (unsigned i = 0; i < TABLE_LEN; i++) *t = genuser_entry(c, n, i);
+    table_start();
+    for (unsigned i = 0; i < TABLE_LEN; i++) table_put(genuser_entry(c, n, i));
     for (int r = 0x8C; r <= 0x8E; r++) fpga_write((uint8_t)r, 0);
     loaded = true;
 }
@@ -227,11 +257,13 @@ bool gen_load(enum gen_shape s, bool out) {
     static const char *const names[] = {"sine", "square", "ramp", "pulse", "library"};
     if (s > GEN_ARB) return false;
     set_shape(s);
+    if (out) group_open();
     load_shape();
     write_step();
     write_levels(out);
     fpga_write(GEN_ENGINE, engine());
     write_output(out);
+    if (!out) group_shut();
     log_printf("gen: shape %s%s%s", names[s], s == GEN_ARB ? " " : "",
                user_plays() ? "user table" : s == GEN_ARB ? genwave_names[arb] : "");
     return true;
@@ -255,12 +287,12 @@ bool gen_uart(const char *text, long baud) {
     int bits = n * 10 + 12;  // 12 idle bits after the text, so a decoder can find the frame start
     double f = (double)baud / bits;
     if (f > GEN_FREQ_MAX_HZ) return false;
-    fpga_write(GEN_TABLE_RST, 1);
-    volatile uint16_t *t = fpga_reg(GEN_TABLE);
+    group_open();
+    table_start();
     for (int i = 0; i < TABLE_LEN; i++) {
         int bit = i * bits / TABLE_LEN, ch = bit / 10, pos = bit % 10, level = 1;
         if (ch < n) level = pos == 0 ? 0 : pos == 9 ? 1 : ((unsigned char)text[ch] >> (pos - 1)) & 1;
-        *t = level ? 0x3FFF : 0;
+        table_put(level ? 0x3FFF : 0);
     }
     for (int r = 0x8C; r <= 0x8E; r++) fpga_write((uint8_t)r, 0);
     loaded = true;
@@ -415,11 +447,17 @@ void gen_output(bool want) {
         return;
     }
     if (want) {
+        if (group_open()) {  // what the shut group dropped
+            if (stale) load_shape();
+            write_step();
+            fpga_write(GEN_ENGINE, engine());
+        }
         write_levels(true);
         write_output(true);
     } else {
         write_output(false);
         if (loaded) write_levels(false);
+        group_shut();
     }
 }
 

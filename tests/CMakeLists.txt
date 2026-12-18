@@ -84,6 +84,10 @@ target_link_options(test_timebase PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_timebase PROPERTIES C_STANDARD 11)
 add_test(NAME timebase COMMAND test_timebase)
 
+# The UI toolkit (src/ui/): drawing, fonts, widgets, menus; also under test_gw_display
+set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/fonts_text.c ../src/ui/widgets.c ../src/ui/menu.c ../src/ui/menu_scope.c
+  ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c ../src/ui/loader_screen.c ../src/genwave.c)
+
 # deepread.c through scope.c and the stock backend on a fake FPGA; the backend's choice by the ID registers
 set(SCOPE_SOURCES ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c
   ../src/ilv.c ../src/ctrfilter.c)
@@ -102,17 +106,39 @@ endforeach()
 # why it can't be built (no Verilator 5, no matching C++ compiler); the tests are then reported Skipped.
 # test_gw_scope: scope.c and scope_hw_fh.c through scope.h on it (docs/gateware-firmware.md step 3).
 # test_gw_fpga_bench: the bench commands of fpga_bench.c through scpi.c (docs/gateware-bench.md stages 2 and 4).
+# test_gw_display: the scope screen over the traces on the panel, roll after the ring's end, gen.c's group (step 4).
 include(${CMAKE_CURRENT_SOURCE_DIR}/gw_model.cmake)
-foreach(t gw_harness gw_scope gw_fpga_bench)
+foreach(t gw_harness gw_scope gw_fpga_bench gw_display)
   if(TARGET gw_model)
     add_executable(test_${t} test_${t}.c ${SCOPE_SOURCES} ../src/deepread.c)
     if(t STREQUAL gw_fpga_bench)
       target_sources(test_${t} PRIVATE ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c)
+    elseif(t STREQUAL gw_display)
+      target_sources(test_${t} PRIVATE ../src/frame.c ../src/gen.c ../src/genuser.c ../src/model.c ${UI_SOURCES})
     endif()
     target_include_directories(test_${t} PRIVATE ../src)
     target_compile_options(test_${t} PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
       "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
     target_compile_definitions(test_${t} PRIVATE GW_BUILD_ID=${GW_BUILD_ID}U)
+    target_link_libraries(test_${t} PRIVATE gw_model)
+    target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
+    set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
+    add_test(NAME ${t} COMMAND test_${t})
+  else()
+    add_test(NAME ${t} COMMAND ${CMAKE_COMMAND} -E echo "${t} skipped: ${GW_MODEL_SKIP}")
+    set_tests_properties(${t} PROPERTIES SKIP_REGULAR_EXPRESSION "skipped")
+  endif()
+endforeach()
+# test_gw_groups_<mask>: a bench build's BENCH_GROUPS (gateware-bench.md stages 3-5): only those groups opened
+foreach(g 0x00 0x06 0x1E)
+  set(t gw_groups_${g})
+  if(TARGET gw_model)
+    add_executable(test_${t} test_gw_groups.c ${SCOPE_SOURCES} ../src/deepread.c ../src/gen.c ../src/genuser.c
+      ../src/model.c ../src/genwave.c)
+    target_include_directories(test_${t} PRIVATE ../src)
+    target_compile_options(test_${t} PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+      "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+    target_compile_definitions(test_${t} PRIVATE GW_BUILD_ID=${GW_BUILD_ID}U BENCH_GROUPS=${g})
     target_link_libraries(test_${t} PRIVATE gw_model)
     target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
     set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
@@ -371,9 +397,7 @@ target_link_options(test_fastmem PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_fastmem PROPERTIES C_STANDARD 11)
 add_test(NAME fastmem COMMAND test_fastmem)
 
-# UI toolkit (src/ui/): drawing, fonts, widgets, menus
-set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/fonts_text.c ../src/ui/widgets.c ../src/ui/menu.c ../src/ui/menu_scope.c
-  ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c ../src/ui/loader_screen.c ../src/genwave.c)
+# UI toolkit (src/ui/): drawing, fonts, widgets, menus (UI_SOURCES, above)
 
 # frame.c (the screen in bands) on a fake lcd.c
 add_executable(test_frame test_frame.c ../src/frame.c ${UI_SOURCES})

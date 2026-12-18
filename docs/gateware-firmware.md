@@ -116,8 +116,8 @@ waiting on `board_millis` moves on by its own polling reads. A read cut to 80 ns
 answers and bus errors.
 
 **Not modelled:** the PLL and its lock (always locked), a reload (`REBOOT_KEY` counted in the pins, not done), the ADC
-itself (its clock, phase and lanes: the test gives the bytes the pads would take), and `gen.c`'s table port, which
-writes through the pointer `fpga_reg` and needs a mapping of its own in step 3. About 2.5 million clocks a second on
+itself (its clock, phase and lanes: the test gives the bytes the pads would take). `gen.c`'s table port goes through
+`fpga_write` since step 4, so the model sees it. About 2.5 million clocks a second on
 the 8-core build machine, 50 times slower than the FPGA: a panel frame (12.5 ms) takes 0.6 s.
 
 `tests/test_gw_harness.c`: ready 0.52 ms after the start through `fpga_wait_ready`'s loop, IDs `4648` `4453`, VERSION,
@@ -133,9 +133,13 @@ runs it through `scope.h` on the harness. What it does, and what it leaves:
 
 - **Boot:** UNLOCK with map 1's key, OPEN bits 1-3 with bit 4 kept as found (the generator's, for `gen.c`), the ADC
   in two's complement with its clocks off and then on (half B's lateness is taken only with them off, and a core-only
-  reset may leave them on), the whole front end, FE_ATT once with both channels named, to the stored ranges: never a
-  safe range first (owner, 2026-12-18). Under another map's gateware it logs once and writes nothing at all, whatever
-  the scope is asked. Panel, palette and backlight stay `lcd.c`'s; `F8` is not written (ours resets the panel).
+  reset may leave them on), the whole front end. FE_ATT is not written by `scope_init`, which runs at the compiled
+  defaults: the attenuators hold their state (the lines read back) until `scope_settled`, after `settings_init`, writes
+  FE_ATT once to the stored ranges, naming only a channel whose line differs; never a safe range first (owner,
+  2026-12-18; review of e0485135). Under another map's gateware it logs once and writes nothing at all, whatever the
+  scope is asked. Panel, palette and backlight stay `lcd.c`'s; `F8` is not written (ours resets the panel). A bench
+  build opens only the groups `-DBENCH_GROUPS=<mask>` names (OPEN bits 1-4, `gen.c`'s too; the panel always), and
+  writes no FE_ATT without bit 3 ([gateware-bench.md](gateware-bench.md) stages 3-5).
 - **Front end:** FE_LINES from `scope_fe_gain(true)`, `scope_fe_input()` and the bandwidth bits; FE_POS from the
   position DACs; VRT_TRIM, VRT_OFFSET, VRT_CLIP and VRT_POS as stock's `59`/`5A`, `B2`/`B3`, `B4`-`B7`, `37`/`38`.
   FE_ATT is written only when a channel's attenuator bit changes, naming that channel alone; a capture under way
@@ -162,7 +166,10 @@ runs it through `scope.h` on the harness. What it does, and what it leaves:
 - **Readout:** `record` and `screen` read RD_POS/RD_DATA; the screen gives 300 (max, min) columns of the trace view.
   `window` gives the view's start and the measured trigger. A one-channel record has no CH2: zeros. While captures
   follow each other one may complete during a read, and the gateware then reads the new record: ACQ_STATUS bit 3 is
-  checked before and after, and the read is done again from the new record (at most 3 times).
+  checked before and after, and the read is done again from the new record (at most 3 times). A record completed
+  since the last poll is taken before a capture is dropped (Stop, a new setup, an attenuator change), as the gateware
+  then shows and reads it. The record lease's wait for a fresh record (`zoyi_scpi.c`) is the backend's `fresh_ms`:
+  ours adds Auto's own trigger wait (at least 100 ms) to the record's time.
 - **Refused under ours** until their stage: Auto Setup (it acts on `measure`'s readings, zeros until step 5, and
   would walk ranges across the attenuator) and self calibration (`:SYSTem:TRIM`, its keys: trims found before stage 4
   maps the ADC clock's phase would be stored for the wrong one). `scope_hw`'s `autoset` and `selfcal` say so; the UI
@@ -172,7 +179,7 @@ runs it through `scope.h` on the harness. What it does, and what it leaves:
   none yet), shutting the lock on a fault (before a hand-over `relay_release` shuts it).
 
 **Where ours falls short of stock** (gateware, not firmware): roll's positions do not wrap at the ring's end, so just
-after a wrap only the new part shows. The two gaps step 3 found are closed (2026-12-18): a horizontal position past half
+after a wrap only the new part shows (step 4 below says what the gateware needs). The two gaps step 3 found are closed (2026-12-18): a horizontal position past half
 a record showed an empty screen for want of a trigger delay (now ACQ_DELAY), and TRACE_STEP's 8 fractional bits put the
 5-20 ns/div views up to 6 % off in scale (now 16 with TRACE_STEP_FINE: 0.02 % at 5 ns).
 
@@ -188,8 +195,11 @@ and the panel showing the record where the view puts it; a 3-clock sine at 5 ns/
 within one (TRACE_STEP alone made it 128). Every capture's trigger is checked on the stream as well as on the record.
 Also: positions within the record (h +-40 at 5 us/div, -4000 at 5 ns/div: PRE moved, no delay, the screen readout's
 trigger column); peak with both channels (each channel's pairs and envelope, and its screen readout); CH2 as the source
-(half B's edges, at CH2's level); Auto Setup and self calibration refused; a boot at 500 mV/div (one FE_ATT write, to
-the stored state; the lines move after the gateware's 100 ms rest, captures 100 ms later); and a gateware of another
+(half B's edges, at CH2's level); Auto Setup and self calibration refused; every boot through `main.c`'s order
+(defaults, `scope_init`, the stored ranges, `scope_settled`): no FE_ATT write when the stored ranges match the lines,
+one naming CH1 alone at 500 mV/div (the lines move after the gateware's 100 ms rest, captures 100 ms later); a record
+completed between polls then a Stop, a new setup or CH2's attenuator, each after a change of format: the record read
+back equals the stream, its trigger on the level; the lease's wait (Auto at least 105 ms); and a gateware of another
 map, to which nothing is written.
 
 ## Steps
@@ -202,5 +212,40 @@ map, to which nothing is written.
    and the trace view set from each record. Done 2026-12-18 (above).
 4. The display path: the MCU's frame carries only the UI over the FPGA's traces (the trigger marker, cursors and
    record map placed as the view places the trace), roll's view across the ring's end, the generator's group opened
-   by `gen.c`.
-5. Measurements, counters, 600 points, then the features only ours has.
+   by `gen.c`. Done 2026-12-18 (below), but for roll's view across the ring's end, which needs the gateware.
+5. Measurements, counters, 600 points, then the features only ours has. Also left from step 4: decode labels under
+   ours still use the nominal step `w.step` (at 500 ns/div with two channels 3 values a column against the view's 2.5),
+   and roll's view across the ring's end once the gateware allows it.
+
+## The display path (step 4)
+
+- **Marks from the backend:** `scope_display` (a backend call) gives the trigger's x, seconds a screen column and the
+  record map; `scope_ui.c` draws the marker, the time cursors and the map from it. Stock's reproduces the old
+  arithmetic exactly (`regtrace --fpga-only` and the `ui_preview` PNGs identical). Ours derives them from the view
+  that draws the trace: the trigger's x from the record's measured trigger and START, the cursors' scale from the
+  record's own timebase, the map's span from the exact values a column (750 at 500 ns/div with two channels, where
+  stock's nominal `1E` gives 900). The UI keeps its frame free of traces (pixel value 0 everywhere else).
+- **Roll across the ring's end:** not possible with map 1. Roll records into the whole 32768-word ring with
+  `first` 0 and `rec_len` the ring's (`acquire.v`), and `trace_cols.v` draws nothing for a point below 0 or past
+  `npts`, without wrapping. So after a wrap the view shows the newest values only from address 0 up. The gateware
+  needs either, in roll, the shown record's first word to follow the write position once wrapped (`first` the oldest
+  word, ACQ_COUNT mod 32768) or the pass's point index and address taken modulo the ring; the firmware's roll view
+  then puts the newest word at the right edge with the older ones before it, unchanged. Reading the record
+  (`deep_read`) already wraps in software.
+- **The generator's group (OPEN bit 4):** `gen.c` opens it before any write while the output is on or a load is for
+  the output, runs `gen_init`'s writes again after each opening (the gateware clears `54` and `56` on a shut), reloads
+  a table written while shut (those writes are dropped), and shuts the group when the output goes off. Shut, E6 is
+  built low and Gen Out is accepted at +3.5 V until stage 7 finds `56`'s 0 V code (owner, 2026-12-18). Under stock
+  `gen.c`'s writes are unchanged (no group: `scope_gen_group` is NULL). Its table port goes through `fpga_write`
+  (it wrote the pointer `fpga_reg`). A UART table survives off and on unless a load happened while shut.
+
+Tests (`test_gw_display`, about 26 s for 404 ms of model time): the scope screen drawn by `frame.c` over the FPGA's
+traces and read off the panel. The trigger marker's apex on the trace's level crossing within a pixel at 5 us/div (h
+0, 40, a stopped pan to -70), 500 ns/div with two channels, and 5 ns/div (h 0, -60), and the edge arrow with h 3000
+(delayed past the record); time cursors placed at the record's rising crossings land on the trace's crossings within
+a pixel, and their dT is one period; the record map's start, span and trigger. Roll after a wrap: the trace from the
+ring's address 0 (the gap above) with no column missing, no map, and the record read across the ring's end without a
+step. The generator on and off twice: OPEN bit 4 written, then `gen_init`'s `90`, `B8`, `54`, `5B`, `56`, E6 low,
+the DAC's pins playing the sine table for 256 clocks; off: the group shut, DAC `2000`, `54` and `56` cleared; a
+square loaded while shut is played after the next opening. `test_gw_groups_<mask>` builds the bench masks 0, `06`
+and `1E`: only those groups opened, and no FE_ATT write without bit 3.

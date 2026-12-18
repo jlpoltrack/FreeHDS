@@ -1,7 +1,8 @@
 // scope.c and scope_hw_fh.c through scope.h on our gateware's Verilated core (gw_model.h): boot, every range's pins,
 // captures of known ADC streams, Single, the screen readout, the traces on the panel, positions past the record (the
 // trigger delay), positions within it, CH2 as the source, two-channel peak, a 5 ns/div period on the panel, roll, the
-// attenuator's timing, a boot at 500 mV/div, and another map's gateware left alone.
+// attenuator's timing, a boot at 500 mV/div through main.c's order, records completed between polls, and another map's
+// gateware left alone.
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -197,7 +198,9 @@ static unsigned panel_check(const int8_t *rec, double per_col, double start, uns
 static void wait_drawn(void) {
     scope_poll();
     uint32_t f0 = gw_panel_frames();
-    while (!(fpga_read(0xD0) & 0x40) || gw_panel_frames() < f0 + 2) gw_run_us(200);
+    uint64_t end = gw_time_ns() + 500000000U;  // bounded: a fault fails the check below rather than hanging
+    while ((!(fpga_read(0xD0) & 0x40) || gw_panel_frames() < f0 + 2) && gw_time_ns() < end) gw_run_us(200);
+    CHECK(gw_time_ns() < end);
 }
 
 // A Single capture of the stream; the record read back of channel ch and its trigger checked: the record crosses the
@@ -249,19 +252,27 @@ static void single_capture(bool falling, double per_value, bool ilv, const char 
 
 // ---- tests ----
 
-// range: CH1's as loaded (4, 200 mV/div: no attenuator to move at boot)
+// main.c's order: scope_init at the compiled defaults (CH1 1 V/div, CH2 100 mV), then settings_init's stored ranges
+// (CH1 range, CH2 200 mV), then scope_settled. The attenuator lines (low after configuration) hold until then.
 static void boot(int range) {
     CHECK(gw_open(NULL));
     while (fpga_read(0x49) != 1) {}  // fpga_wait_ready
     fpga_write(0x0C, 0x5A01);        // the generator's group opened as gen.c would: init keeps it
     fpga_write(0x0D, 0x10);
-    sc.ch1.range = range;
-    sc.ch2.range = 4;
+    sc.ch1.range = 6;
+    sc.ch2.range = 3;
+    n_att = 0;
     scope_init();
     CHECK(scope_hw == &scope_hw_fh);
+    CHECK(n_att == 0);  // the defaults move nothing
+    scope_set_range_ch(1, range);
+    scope_set_range_ch(2, 4);
+    CHECK(n_att == 0);
+    scope_settled();
     if (other_map) return;
     CHECK(fpga_read(0x0C) == 1 && fpga_read(0x0D) == 0x1E);
     CHECK(fpga_read(0x50) == 1 && fpga_read(0x60) == (range >= 5 ? 0x100 : 0));  // 500 mV and up: lines to move
+    CHECK(n_att == (range >= 5) && (range < 5 || att_writes[0] == 0x101));  // only where stored and lines differ
     scope_set_probe(1, 1);
     scope_set_probe(2, 1);
     // The MCU's layer clear (pixel value 0): the traces below show; palette as the UI sets it
@@ -455,6 +466,86 @@ static void ch2_source(void) {
     scope_set_trigger_uv(162000);
 }
 
+// Polls for ms: Normal on the sine takes records all the while
+static void poll_ms(uint32_t ms) {
+    uint64_t end = gw_time_ns() + (uint64_t)ms * 1000000U;
+    while (gw_time_ns() < end) scope_poll();
+}
+
+// Until a capture under way completes, with no poll: the gateware then shows a record the firmware hasn't seen
+static void unseen_ready(void) {
+    poll_until(armed, 20);
+    uint64_t end = gw_time_ns() + 20000000U;
+    while (!(fpga_read(0x1A) & 8) && gw_time_ns() < end) gw_run_us(20);
+    CHECK(fpga_read(0x1A) & 8);
+}
+
+// CH1 read back after a stop against the stream: values and the trigger's place
+static void stopped_record(const char *what, double per_value, bool ilv) {
+    struct vert v;
+    vert_now(&v);
+    struct scope_window w;
+    scope_window(&w);
+    CHECK(deep_read(1, rec1, DEEP_LEN) == (int)DEEP_LEN);
+    double t0 = 0;
+    unsigned bad = match(rec1, 0, per_value, ilv, &v, &t0);
+    printf("%s: %u of %u values differ, trigger at %.2f\n", what, bad, DEEP_LEN, w.trig);
+    CHECK(bad == 0 && stream_trigger(t0, per_value, ilv, &v, w.trig, false));
+}
+
+// A record completed between polls, then a stop, a new setup or an attenuator change: the firmware takes that record
+// (format and trigger) before dropping the capture, as the gateware now shows it. Each case changes the format first.
+static void unseen(void) {
+    sig[0] = (struct sig){.period = 277, .amp = 100, .phase = 13, .on = true};
+    sig[1] = (struct sig){.period = 191, .amp = 60, .on = true};
+    gw_adc_source(adc, NULL);
+    scope_set_source(1);
+    scope_set_edge(false);
+    scope_set_trigger_uv(162000);
+    scope_set_timebase(9);
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
+    scope_run(true);
+
+    // Stop: two channels shown, then one channel captured unseen
+    scope_set_display(2, true);
+    poll_ms(5);  // two-channel records taken
+    scope_set_display(2, false);
+    unseen_ready();
+    scope_run(false);
+    stopped_record("stop after an unseen one-channel record", 1, false);
+
+    // A new setup: one channel taken, two captured unseen, then 10 us/div asked and stopped before it completes
+    scope_run(true);
+    poll_ms(5);
+    scope_set_display(2, true);
+    unseen_ready();
+    scope_set_timebase(10);
+    scope_run(false);
+    stopped_record("a setup after an unseen two-channel record, then stop", 1, false);
+
+    // CH2's attenuator: one channel taken, two captured unseen, CH2 to 500 mV/div, stop
+    scope_set_timebase(9);
+    scope_set_display(2, false);
+    scope_run(true);
+    poll_ms(5);
+    scope_set_display(2, true);
+    unseen_ready();
+    scope_set_range_ch(2, 5);
+    scope_run(false);
+    stopped_record("CH2's attenuator after an unseen two-channel record, then stop", 1, false);
+    scope_set_range_ch(2, 4);
+
+    // The lease's wait for a record begun after a setup (zoyi_scpi.c): Auto waits for its own trigger too, 100 ms
+    scope_run(true);
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    uint32_t a = scope_fresh_ms();
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
+    uint32_t n = scope_fresh_ms();
+    printf("fresh record: Auto %u ms, Normal %u ms at 5 us/div\n", a, n);
+    CHECK(a >= 105 && n == 5);  // 8000 values of 8 ns and an eighth: 0.07 ms
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+}
+
 // Positions past half a record: the trigger before the record, by ACQ_DELAY. The record is the stream DELAY words on,
 // the trigger where the stream crosses the level, the panel the record at x 160 - h. A 37-clock sine shows a word off.
 static void delayed(void) {
@@ -609,7 +700,6 @@ static void front_end(void) {
 // Booted at 500 mV/div: the attenuator moves once the gateware's rest since configuration is over; until it has
 // settled no capture starts, then a Single completes with the record as the stream
 static void boot_500mv(void) {
-    n_att = 0;
     boot(5);
     struct gw_pins p;
     gw_get_pins(&p);
@@ -630,7 +720,7 @@ static void boot_500mv(void) {
     }
     printf("500 mV/div at boot: the lines moved at %.1f ms, the first capture at %.1f ms\n", moved / 1e6, first / 1e6);
     CHECK(moved >= 99000000U && moved < 102000000U && first >= moved + 99000000U);
-    CHECK(n_att == 1 && att_writes[0] == 0x301);  // one write, both channels as stored: no safe range first
+    CHECK(n_att == 1 && att_writes[0] == 0x101);  // one write, CH1 alone (CH2's line is as stored): no safe range first
     single_capture(false, 1, false, "500 mV/div after the move", DEEP_LEN / 2.0);
     CHECK(gw_bus_errors() == 0);
     gw_close();
@@ -664,6 +754,7 @@ int main(void) {
     ch2_source();
     delayed();
     fine_step();
+    unseen();  // last: CH2's attenuator settles 200 ms after it
     CHECK(gw_bus_errors() == 0);
     printf("%llu clocks (%.2f ms model time)\n", (unsigned long long)gw_clocks(), (double)gw_time_ns() / 1e6);
     gw_close();

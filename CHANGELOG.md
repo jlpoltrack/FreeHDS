@@ -16,6 +16,12 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - Bench checks for our gateware only ([docs/gateware-bench.md](docs/gateware-bench.md) stages 2 and 4): `:DEBug:FPGA:BUS?`
   (a million bus accesses at full speed), `:DEBug:ADC:*` (the ADC's phase, edges and positions held, then given back),
   `tools/gw_bench.py bus` and `adc`, and stage 2's bus-and-clock image `fh_bus_top`. Not yet run on a scope.
+- Our gateware's display path and generator group ([docs/gateware-firmware.md](docs/gateware-firmware.md) step 4):
+  the trigger marker, time cursors and record map placed where our gateware draws the trace; `gen.c` opens the
+  generator's group around its use and shuts it when the output is off. The attenuators hold their state through boot
+  until the stored ranges are in, and a record completed between polls is no longer lost at a Stop. A bench-only
+  build option `-DBENCH_GROUPS=<mask>` opens our gateware's groups one at a time (`*IDN?` ends `+bench-g<mask>`).
+  Stock's gateware is driven exactly as before. Not yet run on a scope.
 - `tools/re/backup.py`: the whole backup over SWD in one command.
 - `tools/re/fabric/`: traces what an FPGA image does with every ball; stock V6.1.0's table is in
   [docs/gateware-tracing.md](docs/gateware-tracing.md).

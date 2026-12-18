@@ -85,12 +85,6 @@ static void make_record(int ch) {
     }
 }
 
-static volatile uint16_t table_port;
-volatile uint16_t *fpga_reg(uint8_t index) {
-    (void)index;
-    return &table_port;
-}
-
 void fpga_write(uint8_t index, uint16_t value) {
     regs[index] = value;
     if (index == 0x3A) rd_ch = 0;
