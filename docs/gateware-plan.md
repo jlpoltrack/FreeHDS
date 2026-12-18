@@ -122,6 +122,8 @@ block new against its testbench.
 
 ## On the scope
 
+Every stage's commands, expected output, stop conditions and measurements: [gateware-bench.md](gateware-bench.md).
+
 | Stage | Do | Goes on when |
 |---|---|---|
 | 1 | The steps of "When the hardware arrives" in [gateware.md](gateware.md#when-the-hardware-arrives): backup, its FPGA image traced, golden copy, way back proven, pins mapped. A baseline under stock: every range and coupling with a known signal, the generator read by the scope itself, current drawn, a cold start into the loader (does the panel show without `F8`?), and package 0's open measurements | table, trace and mapping agree; then `pins.adc` is made |

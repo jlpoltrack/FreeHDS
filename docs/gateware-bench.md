@@ -1,0 +1,421 @@
+# Gateware on the scope: the bench runbook
+
+How to run stages 1 to 7 of [gateware-plan.md](gateware-plan.md#on-the-scope) on the unit, quickly and safely. Written
+2026-12-18; **nothing here has been run on a scope yet**. Stage 1 can be run as soon as the scope is on the bench.
+Stages 2 to 7 still wait for work listed under each one's "Needs first".
+
+**AGENTS.md wins** over this page wherever they differ, and so do the tools: when a tool refuses, stop and ask. Never
+change a tool to get past a refusal.
+
+## Machines, people, hand-over
+
+- **Bench machine** (Mac or Linux): everything that talks to the scope (the SWD probe, the FPGA's JTAG, USB, the
+  instruments). It holds the unit's backup.
+- **Build host** (Linux x86-64): TD (bitstreams), Verilator, Icarus, Yosys: `gw_build.py`, `gateware/sim/run.py`,
+  `gateware/pinmap/run.py`. It never talks to the scope.
+- **The owner:** every hands-on step: cables, probes, the power key, the F keys, reading the screen and the meters.
+- **A Claude session on the bench machine** runs the commands below in order, stops where a step says STOP and asks
+  before every WRITE step.
+
+- **The hand-over is the pushed `gateware` branch.** Each machine pulls before it starts and commits what it found.
+  Push when the owner says so.
+- **Files not in git** move over the private network (scp), and only those in
+  [development.md](development.md#gateware) "On another machine", each checked by its SHA-256 there
+  (`tools/gw_bench.py files`). A bitstream of ours goes the same way, its SHA-256 in the commit that made it.
+- **Never in git or a commit message:** anything under `out/`, Owon's images and what the tracing tools print about
+  them, the unit's serial number or unique ID (the backup's folder is named by the ID: write `out/backup/<id>/`).
+- Markers below: **OWNER** a hands-on step; **WRITE** a step that writes a flash: ask the owner, wait for yes;
+  **STOP** stop, show the output and wait; **NEVER** a rule from AGENTS.md at the point it applies.
+
+## Rules at the bench
+
+From AGENTS.md; each comes again where it applies.
+
+1. **Flash writes only through** `tools/re/mcuflash.py` (once, SWD), `tools/oscupdate.py` (USB) and
+   `tools/gateware.py` (the FPGA's flash, USB). NEVER OpenOCD's flash commands by hand, an erase by hand, or a chip
+   erase. MCU flash `0x08000000`-`0x0800C7FF` and `0x0807D000`-`0x0807FFFF` and the data flash below `0x100000` are
+   never written: the tools refuse them; nothing here asks for them.
+2. **The FPGA's flash:** nothing of ours before `gateware.py prove` has passed (the tool refuses). Golden is only ever
+   a copy of stock's (`keep`). One SWD backup, then everything over USB.
+3. **No pin file** (`gateware/constraints/pins.adc`) until stage 1's results are in; before that the only bitstream
+   that may be loaded is the mapping gateware, `out/pinmap/pinmap.bin`.
+4. **Probe:** SWDIO, SWCLK and GND only. NEVER connect NRST (low switches the scope off) or the header's 3V3; never
+   reset the MCU by SYSRESETREQ or nRESET.
+5. **Through stage 5 nothing is connected** to the inputs, Gen Out or the meter jacks unless the step says so. The
+   generator stays off; a step that uses it says so and the owner agrees first. **Stop if the scope draws more current
+   than with stock's gateware** (stage 1 measures that figure).
+6. NEVER stock's factory commands (`:SECurity`, `SERial`, `DOWNload:TXT`, `Selfcorrec`, `AUTocalibration`,
+   `:INTernal`, `PRACTISE:*`); never select a meter current path; `:DEBug:FPGA` writes only to registers a step
+   names (its guard knows only stock's map: see stage 2).
+7. **One session on the scope at a time** (`hds25s.py` holds a lock): close the OpenOSC Panel and other tools.
+8. **Stop at the first result that differs** from the step's "Expect". Don't retry a WRITE or improvise a recovery
+   without the owner.
+
+## Before the first session (bench machine, about 30 minutes)
+
+1. `git clone` the repo (or fetch), `git checkout gateware`, `git pull`. A clone with changes of its own: show them
+   first.
+2. `uv venv && uv pip install -r tools/requirements.txt`; on Linux a udev rule giving the user USB 1209:0002
+   ([web-flasher.md](web-flasher.md)); on a Mac libusb from Homebrew. Run `tools/gateware.py`, `tools/oscupdate.py`
+   and `tools/host/*` with `.venv/bin/python`.
+3. `cmake -S . -B build && cmake --build build --parallel`: warning-free, `build/install.bin` and `build/app.bin`.
+   It needs Arm GNU Toolchain 15.3.Rel2 (`CMakeLists.txt` refuses another).
+4. Copy from the build host: `out/pinmap/pinmap.bin` and `.bit`, `out/fabric/fabric-map.json`,
+   `out/pinmap/fpga-V6.1.0.bin`.
+5. `python3 tools/gw_bench.py files`. Expect `SAME: all there` (OpenOCD, the toolchain, `.venv`, the four files with
+   the right SHA-256). `openFPGALoader` missing is only an `ASK`: it is needed only for the JTAG rescue.
+6. Instruments: ask the owner which are attached; a 4-channel 200 MHz scope, a 6.5-digit meter and a logic analyser
+   are used below. **Ask the owner first** for any source (a supply output, a generator, the scope's own generator).
+
+## Stage 1: backup, way back, pin mapping, baseline under stock (about 4 to 5 hours)
+
+Plan: [gateware.md](gateware.md#when-the-hardware-arrives) steps 1 to 11, then the baseline and package 0's open
+measurements ([gateware-tracing.md](gateware-tracing.md#stocks-numbers)). All on the bench machine. Goes on when the
+table, the trace and the mapping agree; then the build host makes `pins.adc` (after the owner's decision on the
+output balls: [gateware-plan.md](gateware-plan.md#owners-decisions)).
+
+### 1.1 Backup over SWD (20 minutes; reads only)
+
+- **OWNER:** case open, scope on, USB-A to USB-C cable (a C-to-C cable doesn't charge), battery above half. Probe on
+  the MCU's 8-pad header as in [hardware/README.md](hardware/README.md#connecting-to-the-mcu-swd): SWDIO to the pad
+  printed `JMS`, SWCLK to `CLK`, GND to the bottom pad. On an RP2040-Zero, the pins depend on its firmware: the
+  README's table is for the older debugprobe build; with yapicoprobe SWCLK is GP12 and SWDIO GP13, and GP14 (its
+  reset) stays unconnected. Only one probe on USB (the tools pick the first CMSIS-DAP probe).
+- `python3 tools/re/backup.py` (J-Link: `--interface interface/jlink.cfg`; stay at the default 500 kHz). Run it in
+  the background with a 40-minute limit. Expect, after about 15 minutes, `PASS. Copy out/backup/<id> to a second
+  place now.`
+- `python3 tools/re/backup.py --check out/backup/<id>`. Expect `out/backup/<id>: complete and as it was read`.
+- `shasum -a 256 out/backup/<id>/fpgaflash.bin` (Linux: `sha256sum`). If it is `1dc9e1ec…`
+  ([hardware/README.md](hardware/README.md)), the FPGA flash is as dumped on 2026-11-29. Note it either way.
+- **OWNER:** copy `out/backup/<id>/` to a second place; the session waits for the owner's word that it is done.
+- **STOP** on `FAIL`. Never delete, move or overwrite a backup (the tool never replaces a file).
+
+### 1.2 FreeHDS of this branch on the scope (WRITE, 2 minutes)
+
+The gateware commands (`:SYSTem:GATEware:*`) exist only in this branch's main image.
+
+- Ask the owner what runs. **On FreeHDS** (the owner's unit, since 2026-11-30): probe not needed;
+  `.venv/bin/python tools/oscupdate.py --status`, then **WRITE** `.venv/bin/python tools/oscupdate.py build/app.bin`.
+  Expect `100 %, ... bytes` and `running: FreeHDS,HDS25S,...`.
+- **On stock only:** **WRITE** `python3 tools/re/mcuflash.py write-app build/install.bin` (global flags such as
+  `--interface` go before `write-app`). Expect it to check, erase, program and verify `0x0800C800`-`0x0807CFFF` in
+  about a minute; FreeHDS's screen after.
+- **OWNER:** the probe comes off for good.
+
+### 1.3 Is the unit's FPGA image the one the work assumes? (5 to 10 minutes, offline)
+
+- `python3 tools/gw_bench.py image out/backup/<id>/fpgaflash.bin --numbers`. It reads the image with `fpgaio.py` and
+  `trace.py` (and `stocknums.py`, `stockfront.py`, `stockgen.py` with `--numbers`) and compares with the traced table
+  (`gateware/constraints/balls.csv`) and with the same tools' output on V6.1.0.
+- Expect `SAME` on every line. **STOP** on any `STOP` (a ball, direction or bus line differs): `pinmap.bin` must not be
+  loaded; the build host changes the package first. **ASK** lines: show the owner and wait (other I/O settings, other
+  sources of an output, other numbers).
+- Records in `out/bench/` (not for git). Its verdicts, not the output, go into the log below.
+
+### 1.4 Status and golden copy (WRITE, 5 minutes)
+
+- `.venv/bin/python tools/gateware.py status`. Expect `flash C84015, gateware running: stock`, `primary slot: stock
+  image, as in the backup`, `golden slot: not the stock image`, `writing stock back: not proven yet (prove)`.
+- **WRITE** `.venv/bin/python tools/gateware.py keep`. Expect `the golden slot holds stock's image`; then `status`:
+  both slots `stock image, as in the backup`.
+- NEVER anything into the golden slot but this copy. **STOP** if `keep` refuses (the backup has something else there).
+
+### 1.5 JTAG ready for a rescue (15 minutes, reads only)
+
+- **OWNER:** J-Link on CO6 beside the FPGA: TMS 7, TCK 9, TDI 5, TDO 13, GND 4, 3V open
+  ([hardware/README.md](hardware/README.md)).
+- `openocd -f interface/jlink.cfg -c "transport select jtag" -c "adapter speed 1000" -c init -c scan_chain -c shutdown`.
+  Expect one TAP with IDCODE `0x00014c35`.
+- `openFPGALoader --list-cables`, then `openFPGALoader --cable jlink --detect`. Expect the IDCODE; the EG4X20 is not
+  in its part table yet, so loading `out/pinmap/pinmap.bit` into RAM is untried (gateware.md, "If the screen stays
+  dark"). The rescue is ready only if the owner accepts that.
+- NEVER EXTEST, INTEST, CLAMP, HIGHZ, PROG_EFUSE or SPI_PROGRAM; nothing but IDCODE and SAMPLE.
+
+### 1.6 Does the FPGA fall back on golden? (WRITE, 10 minutes)
+
+- **WRITE** `.venv/bin/python tools/gateware.py test-golden`. Expect `the primary slot is empty. Switch the scope off
+  and on, then run status ...`.
+- **OWNER:** power off, power on. A dark screen is possible: USB answers after about 6 s.
+- `.venv/bin/python tools/gateware.py status`. `gateware running: stock`: the fallback works. `none`: it doesn't.
+- **WRITE** `.venv/bin/python tools/gateware.py restore`. Expect `stock's image is back in the primary slot`.
+  **OWNER:** off and on; FreeHDS's screen with a trace. `status`: primary `stock image, as in the backup`.
+- **STOP** after the restore if it said `none`: the plan's way back assumes the fallback; the owner decides whether to
+  go on. **STOP** if `restore` fails: the JTAG rescue in [gateware.md](gateware.md#when-the-hardware-arrives).
+
+### 1.7 Prove the way back (WRITE, 5 minutes)
+
+- **WRITE** `.venv/bin/python tools/gateware.py prove`. Expect `stock's image written back and read back whole`.
+- **OWNER:** off and on: the scope works as before. `status`: `writing stock back: proven`.
+
+### 1.8 Baseline under stock (about 1.5 hours)
+
+Stock's gateware runs and FreeHDS drives it. These are the figures stages 3 to 7 are judged against.
+
+1. **Supply current.** **OWNER:** a current meter in the USB 5 V line (a breakout and the 6.5-digit meter, or a power
+   analyser in ammeter mode: the owner's choice), the battery near full so charging changes little. Record mA on the
+   scope screen, the meter screen, and with the screen dimmed.
+2. **Is an attenuator coil held?** CH1 at 0.2, 0.5, 0.2, 0.5 V/div (the keys, or
+   `.venv/bin/python tools/host/hds.py set --ch 1 --scale 0.5`), the current read within a minute, three times.
+   Record the difference.
+3. **Open inputs, every range,** nothing connected: `.venv/bin/python tools/selfcal_check.py zero-means --label stock`
+   (to `out/selfcal/zero-stock.json`), then
+   `.venv/bin/python tools/gw_bench.py sweep out/bench/stock-open.json --note "inputs open"`.
+4. **A known signal.** **OWNER:** the probe compensation output (3.36 Vpp, 1 kHz) to CH1 and CH2.
+   `.venv/bin/python tools/gw_bench.py sweep out/bench/stock-comp.json --note "probe comp, 1x"`.
+5. **The generator.** **OWNER**, after agreeing to use the generator: Gen Out to CH1, no terminator, nothing on CH2.
+   `.venv/bin/python tools/gencheck.py`: expect `all checks passed`. Then
+   `.venv/bin/python tools/gw_bench.py sweep out/bench/stock-gen.json --gen --note "loopback"`.
+6. **On-scope checks,** loopback as in 5, each with `.venv/bin/python`: `tools/viewcheck.py`, `tools/stopcheck.py`,
+   `tools/singlesave_check.py`, `tools/openosc_scpi_check.py`, `tools/respcheck.py`. Record pass or fail of each.
+   **OWNER:** Gen Out unplugged afterwards.
+7. **Cold start into the loader.** **OWNER:** off; hold F1 and switch on. Is the loader's screen there (the loader
+   writes no `F8`)? `.venv/bin/python tools/oscupdate.py --status` gives `loader V<n> slot X`; F1 starts the image.
+8. **Screenshots:** `.venv/bin/python tools/host/oscm.py shot -o out/bench/stock-scope.png` on the scope screen, and
+   the same for the meter and generator screens.
+
+The sweep runs about 2 minutes: ten ranges, DC, AC and GND, both channels, five measurements each; it puts every
+setting back and refuses to start with the generator on. `--dry-run` prints what it would send; `--probe 10` for 10:1
+probes. The same command and connection under our gateware later make the comparison fair.
+
+### 1.9 Package 0's open measurements (1 to 1.5 hours, OWNER probing)
+
+From [gateware-tracing.md](gateware-tracing.md#stocks-numbers) "Left for stage 1" and the open questions below. The
+balls are under the BGA: probe at their far ends (the panel's connector, the ADC's and DAC's pins, the 22 ohm arrays),
+found by the owner. Stock runs; nothing is written but where a row says so. Record each value with where it was probed.
+
+| Measure | Instrument, where | Expected (traced) |
+|---|---|---|
+| Pixel clock N16; frame rate (VSYNC, N14) | scope or logic analyser, panel connector | 6.494 MHz; 79.2 Hz |
+| Pixel clocks from HSYNC (P16) falling to data enable (R14) | logic analyser, panel connector | 10 |
+| The oscillator X1 | frequency counter, at its output | 10.000 MHz |
+| J12 (panel reset), cold start with and without F1 | logic analyser, panel connector | low 0.77 ms, then high |
+| Setup port at boot: select J13, clock J14, data K12 | logic analyser, panel connector | a `0000` word by itself |
+| T13 | scope, its far end (meter section) | 54.0 kHz: 9.63 us high, 8.89 us low |
+| J4, G3 with one channel on | meter, the ADC's power-down pins | low while its channel is on |
+| NE high between accesses | scope, the MCU's PD7, screen redrawing | 16.7 ns |
+| A `D0` step; the DAC clock; Gen Out while shut; E6 | "Open questions" below | see there |
+| MXT2088's S1, S2, DFS; an MCU line to PROGRAMN | **scope off, unplugged:** continuity | strapped, or FPGA-driven |
+
+J12 goes low again at the firmware's `F8`: note whether the picture survives it. The setup port: note whether a 16-bit
+write to `FC` sends a word (our firmware writes `FC` alone) and the gap from J12 rising to the first word.
+
+### 1.10 Pin mapping (WRITE, 20 minutes)
+
+- `shasum -a 256 out/pinmap/pinmap.bin`: `c9d6e5bf…` ([development.md](development.md#gateware)); else **STOP**.
+- **WRITE** `.venv/bin/python tools/gateware.py write out/pinmap/pinmap.bin`. Expect `written and checked. Switch the
+  scope off and on to load it`. Its ball check must pass on its own: never bypass it.
+- **OWNER:** current meter in the line; off and on. Expect a dark screen and no more current than stock's idle figure
+  (1.8). **More current: off at once**, then **STOP**. The way out, with the owner: on again and
+  `gateware.py restore` at once (the mapping gateware gives way to golden by itself within 84 s).
+- Within 45 s of power-on: `.venv/bin/python tools/gateware.py map out/pinmap/result-1.bin`; at once twice more, into
+  `result-2.bin` and `result-3.bin` (each run restarts the mapping gateware's timer). Expect `done after ... rounds`,
+  `0 address and 0 data errors`, the 27 lines each on a ball with no note, `FPGA clock` with an oscillator of 203 to
+  377 MHz, T7 among the other balls at about 10 MHz, `writes at full speed: arrived` and the bus's low times (NE, NOE,
+  NWE: record them); exit 0. Each run also writes its `.csv`.
+- `python3 tools/gw_bench.py map out/pinmap/result-1.csv out/pinmap/result-2.csv out/pinmap/result-3.csv`. Expect
+  `SAME` three times. **STOP** if a line sits elsewhere than the trace says or the runs disagree.
+
+### 1.11 Back to stock (WRITE, 5 minutes)
+
+- **WRITE** `.venv/bin/python tools/gateware.py restore`.
+- `status` says `none` (the mapping gateware still runs): `.venv/bin/python tools/gateware.py reload`. It says
+  `stock` (it gave way to golden by itself): **OWNER** off and on.
+- `status`: `stock`, primary `stock image, as in the backup`, `proven`. The screen as before.
+
+### 1.12 Record and hand over (15 minutes)
+
+- Fill in the stage 1 rows of the log below: verdicts and measured values, no `out/` file, no unit ID.
+- Update [gateware-tracing.md](gateware-tracing.md) "Stock's numbers" with the measured values, and the "not yet run on
+  a scope" lines in [gateware.md](gateware.md) and [gateware-pinmap.md](gateware-pinmap.md) with what was seen.
+- Commit (Markdown only: `tools/release_check.sh` is not needed); push when the owner says.
+- Next, on the build host: the owner's decision on the output balls, then `pins.adc`.
+
+## Stage 2: bus and clock balls only (about 1 hour)
+
+**Needs first** (none of it exists on 2026-12-18): `pins.adc`; a build of a small top with only the bus and the clock
+(`gw_build.py` builds only `fh_top`); a firmware command that runs a million bus accesses on the MCU (over SCPI,
+`gw_bench.py bus` manages about a hundred write-and-read pairs a second) and one that reads the ADC port's test
+pattern through the record. (`:DEBug:FPGA` refuses our lock `0C`, `0D`, FE_ATT `60` and the panel reset `F8` since
+2026-12-18.)
+
+1. **Build host:** build it; `python3 tools/re/fpgaio.py <image> --csv` and `trace.py` on it: only the 16 data balls
+   drive (in/out), every other used ball is an input. Commit its SHA-256; scp the image.
+2. **Bench, WRITE:** check the SHA-256, `.venv/bin/python tools/gateware.py write <image>` (its ball check passes for
+   an image driving only the data balls). **OWNER:** off and on, current meter in the line: no more than stock's.
+3. `status`: `freehds`. `.venv/bin/python tools/host/oscm.py fpga 00`, `04`, `05`, `49`, `08`: `4648`, `4453`,
+   `0001`, `1`, bit 0 set (PLL locked).
+4. `.venv/bin/python tools/gw_bench.py bus --count 20000`: refuses anything but our gateware; writes and reads SCRATCH
+   (`09`) only. Expect `SAME: SCRATCH held every value`. Then the firmware's million-access test and the test pattern.
+5. `.venv/bin/python tools/gateware.py reload golden`: stock again without the power key; `status`: `stock`.
+6. Back to stock for good: **WRITE** `restore`, then off and on.
+
+Goes on when the read-back equals the table and no access in a million fails.
+
+## Stage 3: the full image, only the panel open (1 to 2 hours)
+
+**Needs first:** package G's image with `pins.adc`; `tools/gateware.py write` allowing the balls `pins.adc` lists
+(today it refuses any image that drives a ball but the bus's data); the owner's decision on Gen Out while shut.
+
+1. **Build host:** `gw_build.py`; `fpgaio.py --csv` and `trace.py` on the bitstream: every used ball as in `pins.adc`,
+   direction, standard and drive. Commit its SHA-256; scp.
+2. **Bench, WRITE:** `gateware.py write`; **OWNER:** off and on with the current meter: no more than stock's.
+3. `status`: `freehds`. **OWNER:** FreeHDS's screens stand still with the right colours; `oscm.py shot` of each, side
+   by side with stage 1's.
+4. Gen Out while shut (DMM on Gen Out, the owner agreeing): see "Open questions".
+5. The configuration time of an image: `gateware.py reload` with a scope on J12 or the backlight: from the reload to
+   the picture.
+6. Leave with `gateware.py reload golden`, or **WRITE** `restore`.
+
+## Stage 4: the ADC (2 to 4 hours)
+
+**Needs first:** the firmware's ADC path for our gateware (`scope_hw_fh.c`, [gateware-firmware.md](gateware-firmware.md)
+step 3, done 2026-12-18); a host tool that sets ADC_PHASE (`53`) and the edges (`50` bits 2, 3), reads records and counts jumps. The
+generator stays shut: the ramp comes from the bench scope's own generator (**OWNER** agrees and connects it).
+
+- A slow ramp over the full scale on CH1 and CH2. Bit order: every code appears, in order, with no code jumping by a
+  power of two.
+- ADC_PHASE 0 to 63 with each edge, a few records each: the window where no sample jumps; then 10 million samples at
+  its middle and at both ends of the chosen window.
+- Goes on when the bit order is right and there's no jump in 10 million samples over a wide part of the sweep.
+
+## Stage 5: the front end, one line at a time (about 2 hours)
+
+**Needs first:** the firmware's front-end path for our gateware; the owner's decision on the relay rule.
+
+1. Group 2 (gain, coupling, bandwidth, positions), nothing connected:
+   `.venv/bin/python tools/selfcal_check.py zero-means --label fh`, then
+   `.venv/bin/python tools/selfcal_check.py diff stock fh`, and
+   `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-open.json --note "inputs open"`, then
+   `python3 tools/gw_bench.py compare out/bench/stock-open.json out/bench/fh-open.json`. Expect `SAME`.
+2. **OWNER:** the probe compensation output to both inputs; `sweep out/bench/fh-comp.json`, `compare` with
+   `stock-comp.json`: `SAME`.
+3. Group 3, the attenuator, last: relay timing in "Open questions"; the current at 200 and 500 mV/div as in stage 1.
+
+`compare` allows 0.2 division of mean, 3 % of pk-pk and 0.5 % of frequency by default (`--tol-div`, `--tol-pct`,
+`--tol-freq`), skipping readings clipped in either run. Goes on when each range and coupling reads as in the baseline.
+
+## Stage 6: capture, triggers, traces, measurements (2 to 3 hours)
+
+**Needs first:** steps 4 and 5 of [gateware-firmware.md](gateware-firmware.md).
+
+- Without the generator: `tools/singlesave_check.py`, `tools/openosc_scpi_check.py`, `tools/respcheck.py`, and the
+  probe compensation output on both inputs at every timebase.
+- `tools/viewcheck.py` and `tools/stopcheck.py` use the loopback, so they run after stage 7.
+- `oscm.py shot` against stage 1's screenshots: the trace's pen and the graticule (both *likely* as stock's).
+
+## Stage 7: the generator (about 2 hours)
+
+**Needs first:** the firmware opening group 4 around `gen.c` ([gateware-firmware.md](gateware-firmware.md)).
+
+1. Nothing connected: open the group, output on, then off; the current meter as in stage 1.
+2. **OWNER**, agreeing to the generator: Gen Out to CH1. `.venv/bin/python tools/gencheck.py`: `all checks passed`.
+3. `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-gen.json --gen --note "loopback"`, then
+   `python3 tools/gw_bench.py compare out/bench/stock-gen.json out/bench/fh-gen.json`: `SAME`.
+4. Then `viewcheck.py` and `stopcheck.py` (stage 6), and the open questions marked for stage 7.
+
+Goes on when amplitude, offset and frequency read as in the baseline.
+
+## Open questions: what to measure
+
+From the owner's table in [gateware-plan.md](gateware-plan.md#owners-decisions) and the *likely* entries of
+[gateware-registers.md](gateware-registers.md). Each is measured under stock in stage 1 where it can be, and under ours
+at the stage named. "Scope" is the bench scope with 10:1 probes and short ground springs.
+
+### `5B`'s product bits (stage 7)
+
+- Setup: the loopback; `gw_bench.py sweep --gen` under stock (1.8) and under ours. `src/gen.c` writes `5B` from the
+  unit's calibration in both, so the same amplitude asks for the same codes.
+- Instrument: the scope itself; the bench scope on Gen Out for a second reading.
+- Expected: ours equals stock's for every amplitude (`gw_bench.py compare`).
+- Pass: every pk-pk within 3 %. Fail: half, double, or a wrap at the larger amplitudes: the product's bits are off by
+  one. Generator off, report to the build host.
+
+### The DAC's clock edge (stages 1 and 7)
+
+- Setup: a 10 MHz sine at 2 Vpp, Gen Out unloaded (the owner agrees to the generator). One probe on the DAC's CLOCK
+  (U53 pin 28), one on DB13 (pin 1) ([hardware/README.md](hardware/README.md)); trigger on the clock.
+- Instrument: the bench scope at its highest sample rate, averaging.
+- Expected: ours rises about 4 ns after the data change ([gateware-registers.md](gateware-registers.md)); stock's is
+  recorded in stage 1.
+- Pass: setup and hold each at least the MS9714 datasheet's minimum (`vendor/MS9708-MS9714_Datasheet_V1.4.pdf`), and
+  a slow full-scale ramp shows no single-sample spike that stock's doesn't. Fail: either one: generator off, report.
+
+### E6 (stages 1 and 7)
+
+- Setup: under stock, one probe at E6's far end and one on Gen Out (unloaded) while the output goes on and off (1 kHz,
+  1 Vpp). Then, **scope off and unplugged**, the owner follows E6's net to the part it drives (continuity).
+- Instrument: scope; meter in continuity mode.
+- Expected: E6 high whenever the output is off (traced); what it switches is unknown. E6 can't be set alone:
+  `src/gen.c` writes `90`, `B8` and `56` together, and `:DEBug:FPGA` refuses `90` and `B8`.
+- Reading: the part E6 drives (an output switch, or a power-down) answers it. If E6 high mutes or disconnects Gen Out,
+  the owner decides E6's level while the group is shut (built: low). A test of E6 alone needs a test build: the
+  owner's call.
+
+### Gen Out while shut (stages 1 and 3)
+
+- Setup: the meter on Gen Out, nothing else connected; power-on, a cold start into the loader (F1 held), F1 back to
+  the image.
+- Instrument: meter, DC volts, a reading a second.
+- Expected: stock gives about +3.5 V until the firmware's first `56` (`src/gen.c`), then 0 V, also in the loader. Ours
+  gives +3.5 V whenever the generator's group is shut: from configuration, and at every hand-over and fault.
+- Reading: the levels and how long each lasts go to the owner, who settles the question before stage 3 goes on.
+
+### The DAC when the clock is lost (stage 7)
+
+- Setup: the generator playing a 1 kHz square into the scope; `gateware.py reload` stops every clock while the FPGA
+  loads again. Stopping the 10 MHz oscillator itself is board work: not done.
+- Instrument: the bench scope, single shot on Gen Out.
+- Expected: the DAC keeps its last code until the new image clocks `2000` in.
+- Pass: Gen Out stays within the playing range. Fail: full scale or a step outside it: the owner decides.
+
+### Relay timing (stages 1 and 5)
+
+- Setup: a probe on CH1's attenuator drive (K3's far end, at the relay). V/div 0.2, 0.5, 0.2 a second apart; then the
+  V/div keys back and forth as fast as the owner can; then a reload and a cold start into the loader.
+- Instrument: the bench scope, 200 ms/div, single shot.
+- Expected: one edge per change, high from 500 mV/div up; edges at least 100 ms apart; none at a reload, a lock or a
+  reset. Stock's pattern is recorded in stage 1.
+- Pass: as expected. Fail: an edge at a reload or lock, two closer than 100 ms, or another pattern than stock's: the
+  attenuator group stays shut.
+
+### A `D0` step's size (stage 1)
+
+- Setup: under stock, one probe on the ADC's clock (at U10), one on the oscillator X1's output; trigger on X1. Note
+  what `.venv/bin/python tools/host/hds.py query ":DEBug:ILV:D0?"` gives; read the delay after
+  `hds.py query ":DEBug:ILV:D0 -8"`, then after `":DEBug:ILV:D0 8"` (16 steps apart); set the noted value back (it is
+  stored with the settings).
+- Instrument: the bench scope at its highest sample rate, averaging 64.
+- Expected: 2.0 ns for the 16 steps: 125 ps a step, 1/8 of the 1 GHz VCO's period
+  ([gateware-tracing.md](gateware-tracing.md#stocks-numbers)).
+- Reading: 125 ps: ADC_PHASE's steps equal stock's. Another size: tell the build host. [internals.md](internals.md)
+  gives 2.5 ps a step from the interleave work: this settles which is right.
+
+### Smaller ones
+
+- **ADC_PHASE near stock's `D0`** (stage 4): the sweep's good window; record the phase that matches stock's `D0`.
+- **The ramp's 8,192nd entry** (`8B` engine 2, stage 7): `SOUR:FUNC RAMP` at 1 kHz, stock then ours, the scope on Gen
+  Out: the last step as stock's.
+- **NE high between accesses** (stage 1): the scope at PD7 while the screen redraws: 16.7 ns expected; at least 11 ns
+  keeps the bus safe as built.
+- **The trace's pen and the hidden border** (stage 6): screenshots against stock's.
+
+## Log
+
+Fill in as each stage runs: date, verdict, values. No unit ID, no `out/` file.
+
+| Stage, step | Date | Result |
+|---|---|---|
+| 1.1 backup | | |
+| 1.3 image: balls, bus, I/O settings, sources, numbers | | |
+| 1.6 fallback on golden | | |
+| 1.7 prove | | |
+| 1.8 current: scope screen, meter screen, dimmed; 200 against 500 mV/div | | |
+| 1.8 cold start into the loader: picture without `F8`? | | |
+| 1.9 measurements (one line each) | | |
+| 1.10 mapping: three runs, bus lines, clock, bus timing | | |
+| 2 | | |
+| 3 | | |
+| 4 | | |
+| 5 | | |
+| 6 | | |
+| 7 | | |
