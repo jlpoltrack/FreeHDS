@@ -32,6 +32,10 @@ traced ([gateware-tracing.md](gateware-tracing.md)), so nearly everything can be
 | Generator: sine, square, ramp, pulse, arbitrary as now | AM, FM, PM, sweeps and bursts: after parity works on the scope |
 | | FFT: never, the panel does it (owner, 2026-12-17) |
 
+**Run mode draws the last complete record** (owner, 2026-12-18): a capture that fits half the ring writes the other half,
+so readout and the traces never see one half-written; with persistence, a later image may draw every capture as Keysight
+does.
+
 **Budget:** below 75 % of the LUTs, 125 MHz with 0.3 ns for jitter, all 16 ERAM32K for the record. ERAM9K is the tight one:
 
 | ERAM9K, of 64 | Blocks |

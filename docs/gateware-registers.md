@@ -61,7 +61,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `AD` | BACKLIGHT | read, write | 0 | 0 to 1000 of 1,001 steps, 10.4 kHz; more counts as 1000 |
 | `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed. The traces take C2 (CH1) and C3 (CH2), the graticule's dots C7, as in stock |
 | `CD` | PALETTE_EDGE | read, write | 0 | RGB565 of the graticule's border, as stock's `CD` |
-| `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). Bit 4 reads 1 while a pass runs |
+| `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). Bit 4 reads 1 while a pass runs; bit 5 reads 1 while a record is shown (below) |
 | `D1` | TRACE_START | read, write | 0 | The first record word drawn, counted as RD_POS |
 | `D2` | TRACE_STEP | read, write | 0 | Record words a column, 0 counting as 1 |
 | `F8` | PANEL_RESET | read, write | | Any write resets the panel for 0.77 ms; it is also reset once by itself when the PLL has locked. Reads 1 when the panel is out of reset |
@@ -123,7 +123,13 @@ words, mode 3, trigger kind 7, peak detect with high resolution, odd counts with
 the end leaves no record.
 
 **A capture:** write the settings, 1 to ACQ_CMD, poll ACQ_STATUS for bit 3, read SUB and FRAC, 0 to RD_POS, then read
-RD_DATA as often as there are words: 32,768 take about 5 ms. **Without an ADC** (its balls are not confirmed): set ADC_DATA to
+RD_DATA as often as there are words: 32,768 take about 5 ms.
+
+**The record read and drawn is the last complete one**, from the moment bit 3 of ACQ_STATUS sets. A capture of at most
+half the ring (16,384 words) that follows one such writes the other half, so the last record stays readable and drawn
+until the new one is complete, and stays after a stop or a refusal. A longer capture, or roll, writes over it as it
+begins: no record is shown until it completes (roll shows its ring at once), and a trace pass then running ends unshown.
+**Without an ADC** (its balls are not confirmed): set ADC_DATA to
 2, and each word is the one before plus DIV, which tests memory, trigger and readout over the bus alone.
 
 **A frame word** holds four pixels of 4 bits, in stock's order: bits 7:4 the leftmost, then 3:0, 15:12, 11:8. The

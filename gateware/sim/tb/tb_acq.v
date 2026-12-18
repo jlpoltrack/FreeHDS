@@ -11,13 +11,14 @@ module tb_acq;
     reg        [7:0]  wa, ra;
     reg        [15:0] wd;
     reg        [15:0] s;
-    wire              we;
+    wire              we, r_ok, r_split, r_bank;
     wire       [AW-1:0] waddr, first, raddr;
     wire       [15:0] wdata, rdata, rd_acq, rd_rec;
     acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy),
                             .rd(rd_acq),
                             .s_a(s[7:0]),
-                            .s_b(s[15:8]), .we(we), .waddr(waddr), .wdata(wdata), .first(first));
+                            .s_b(s[15:8]), .we(we), .waddr(waddr), .wdata(wdata), .first(first),
+                            .rec_ok(r_ok), .rec_split(r_split), .rec_bank(r_bank));
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
     wire              o_req, o_gnt, o_val, d_gnt, d_val;
     wire     [AW-1:0] o_addr;
@@ -27,7 +28,8 @@ module tb_acq;
                             .rd(rd_rec), .first(first), .req(o_req), .addr(o_addr), .gnt(o_gnt), .val(o_val),
                             .rdata(rdata));
     record_port #(.AW(AW)) port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
-                                   .b_req(d_req), .b_addr(d_addr), .b_gnt(d_gnt), .b_val(d_val), .raddr(raddr));
+                                   .b_req(d_req), .b_addr(d_addr), .b_gnt(d_gnt), .b_val(d_val), .split(r_split),
+                                   .bank(r_bank), .raddr(raddr));
 
     // A second reader in the drawer's place, asking most clocks: each word must be the memory's, unless written lately
     reg  [15:0]   shadow [0:(1 << AW) - 1];
@@ -49,7 +51,7 @@ module tb_acq;
         if (d_val) d_vals <= d_vals + 1;
         if (d_req && !o_req && !d_gnt) d_held <= d_held + 1;    // a free clock not given
         if (d_gnt) begin
-            d_q[0] <= d_addr;
+            d_q[0] <= r_split ? {r_bank, d_addr[AW-2:0]} : d_addr;     // as the port wraps it
             d_at[0] <= clk_n;
         end
         {d_q[1], d_q[2]} <= {d_q[0], d_q[1]};
@@ -66,6 +68,9 @@ module tb_acq;
 
     reg [15:0] raw [0:65535];
     integer    n, len, fi, fo, got, i, cases, act, act_at, words, settings [0:18], mid [0:5], k;
+    reg [15:0] prev [0:(1 << AW) - 1];      // the last complete record, as read
+    reg        rd_acq_done;                 // this capture's record was read
+    integer    prev_n = 0, p_at, p_pos, p_bad = 0, p_seen = 0;    // its words while it is kept
     reg        playing;
     reg [1023:0] name;
     always @(posedge clk) begin
@@ -162,6 +167,8 @@ module tb_acq;
             write(`R_ACQ_SHIFT, 16'd3);
             repeat (4) @(posedge clk);
             for (i = 0; i < 6; i = i + 1) mid[i] = 0;
+            // a record that fits half the ring keeps the last one, if it did too, until it is complete
+            p_at = prev_n != 0 && words <= (1 << (AW - 1)) && !settings[0][6] ? 20 + $urandom % 400 : -1;
             while (n < len && !rd_acq[3] && !rd_acq[5] && !(act == 2 && n > act_at + 8)) begin
                 if ((act == 1 || act == 2) && n == act_at) write(`R_ACQ_CMD, act == 1 ? 16'd4 : 16'd2);
                 else if (settings[18] != 0 && n == settings[18]) begin
@@ -172,6 +179,20 @@ module tb_acq;
                     write(`R_RD_POS, (mid[0] - 4) & ((1 << AW) - 1));
                     repeat (9) @(posedge clk);
                     for (i = 1; i < 5; i = i + 1) get(`R_RD_DATA, mid[i]);
+                    ra = `R_ACQ_STATUS;
+                    repeat (3) @(posedge clk);
+                end else if (n == p_at) begin
+                    p_pos = $urandom % prev_n;
+                    write(`R_RD_POS, p_pos);
+                    repeat (9) @(posedge clk);
+                    for (i = 1; i < 5; i = i + 1) get(`R_RD_DATA, mid[i]);
+                    get(`R_ACQ_STATUS, k);
+                    if (!k[3]) begin                // still the last record's
+                        for (i = 1; i < 5; i = i + 1)
+                            if (p_pos + i - 1 < prev_n && mid[i][15:0] !== prev[p_pos + i - 1]) p_bad = p_bad + 1;
+                        p_seen = p_seen + 1;
+                    end
+                    for (i = 1; i < 5; i = i + 1) mid[i] = 0;
                     ra = `R_ACQ_STATUS;
                     repeat (3) @(posedge clk);
                 end else @(posedge clk);
@@ -192,26 +213,40 @@ module tb_acq;
             if (rd_acq === 16'hxxxx) $display("FAIL acq: unknown register");
             ra = `R_ACQ_STATUS;
             repeat (3) @(posedge clk);
+            rd_acq_done = 0;
             #1 if (rd_acq[3] || settings[0][6]) begin   // roll: the ring as it stands
+                rd_acq_done = 1;
                 write(`R_RD_POS, 16'd0);
                 repeat (9) @(posedge clk);
                 for (i = 0; i < words; i = i + 1) begin
                     read(`R_RD_DATA);
+                    prev[i] = rd_rec;
                     @(posedge clk) #1 rd_end = 1;
                     @(posedge clk) #1 rd_end = 0;
                     repeat (2) @(posedge clk);
                 end
                 read(`R_RD_POS);
+                prev_n = settings[0][6] || words > (1 << (AW - 1)) ? 0 : words;
             end
+            else if (settings[0][6] || words > (1 << (AW - 1))) prev_n = 0;    // refused or stopped: kept if it fit
             $fwrite(fo, "\n");
             playing = 0;
+            if (!settings[0][6]) begin          // an auto trigger could still end it: stop, so the record kept is known
+                write(`R_ACQ_CMD, 16'd2);
+                get(`R_ACQ_STATUS, k);
+                if (k[3] && !rd_acq_done) prev_n = 0;
+                #1;                             // the phase every case ends in
+            end
             cases = cases + 1;
         end
         $fclose(fo);
-        if (d_bad != 0 || d_seen < 1000 || d_held != 0 || d_vals + 4 < d_gnts || d_vals > d_gnts)
+        if (p_bad != 0 || p_seen < 100)
+            $display("FAIL acq: the kept record: %0d words wrong in %0d reads", p_bad, p_seen);
+        else if (d_bad != 0 || d_seen < 1000 || d_held != 0 || d_vals + 4 < d_gnts || d_vals > d_gnts)
             $display("FAIL acq: second reader: %0d of %0d words wrong; %0d grants, %0d words, %0d free clocks held",
                      d_bad, d_seen, d_gnts, d_vals, d_held);
-        else $display("PASS acq (%0d captures played, the second reader checked %0d words)", cases, d_seen);
+        else $display("PASS acq (%0d captures played, the second reader checked %0d words, %0d reads of a kept record)",
+                      cases, d_seen, p_seen);
         $finish;
     end
 endmodule

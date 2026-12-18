@@ -14,12 +14,16 @@ module acquire #(parameter AW = 15) (
     input signed      [7:0] s_a,
     input signed      [7:0] s_b,
     output reg              we,
-    output reg     [AW-1:0] waddr,
+    output         [AW-1:0] waddr,
     output reg       [15:0] wdata,
-    output reg     [AW-1:0] first,      // the ring address of the record's oldest word
-    output                  rec_one,    // and its format, for the traces
-    output                  rec_hires,
-    output                  rec_src
+    // The record shown and read: the last complete one, kept in its half of the ring while the next fits the other
+    output reg     [AW-1:0] first,      // the ring address of its oldest word
+    output reg              rec_ok,     // there is one
+    output reg              rec_split,  // it sits in half rec_bank: readers' addresses wrap inside it
+    output reg              rec_bank,
+    output reg              rec_one,    // its format, for the traces
+    output reg              rec_hires,
+    output reg              rec_src
 );
     localparam IDLE = 3'd0, PREP = 3'd1, FILL = 3'd2, ARMED = 3'd3, POST = 3'd4, DONE = 3'd5;
     localparam [16:0] SIZE = 17'd1 << AW;
@@ -36,7 +40,9 @@ module acquire #(parameter AW = 15) (
     reg [31:0] t1_w, t1, t2_w, t2, hold_w, hold;
     reg [15:0] count_w, count;
     reg        one, ilv, peak, src, auto_on, hires, roll;
-    assign {rec_one, rec_hires, rec_src} = {one, hires, src};
+    reg        wsplit, wbank, ready_d;      // this capture writes half wbank only; the last clock's ready
+    reg [AW-1:0] cfirst, wpos;              // this capture's oldest word and write address, in its ring
+    assign waddr = wsplit ? {wbank, wpos[AW-2:0]} : wpos;
     reg [31:0] written;                     // words since the start
     reg [31:0] cnt;                         // written, still while COUNT0 is read
     reg [15:0] cnt_hi;                      // and its high half, as COUNT0's read ends
@@ -119,13 +125,16 @@ module acquire #(parameter AW = 15) (
     reg  signed [33:0] qa, qb;
     reg  [AW-1:0] hw, hw1, hw2;
     reg           hgo, hgo1, hgo2;
+    wire          ready = state == DONE && !busy && !hgo && !hgo1 && !hgo2 && !more;  // every word written
     wire signed [8:0]  inc_a = ilv ? lo + hi : $signed({a[7], a});
     wire signed [32:0] sum_a = (open ? 33'sd0 : sa) + {{24{inc_a[8]}}, inc_a};
     wire signed [32:0] sum_b = (open ? 33'sd0 : sb) + {{25{b[7]}}, b};
     initial begin
         {second, hw, hw1, hw2, hgo, hgo1, hgo2} = {16'd0, {(3 * AW){1'b0}}, 3'd0};
         {sa, sb, ha, hb, ra_, rb_, qa, qb, rnd} = {66'd0, 238'd0};
-        {we, waddr, wdata} = {1'b0, {AW{1'b0}}, 16'd0};
+        {we, wpos, wdata} = {1'b0, {AW{1'b0}}, 16'd0};
+        {first, cfirst, rec_ok, rec_split, rec_bank, rec_one, rec_hires, rec_src} = {{(2 * AW){1'b0}}, 6'd0};
+        {wsplit, wbank, ready_d} = 3'd0;
         {cnt, cnt_hi} = 48'd0;
     end
     function [15:0] clip(input signed [33:0] v);
@@ -174,7 +183,7 @@ module acquire #(parameter AW = 15) (
         hgo2 <= hgo1;
         if (more) begin
             we    <= 1'b1;
-            waddr <= waddr + 1'b1;
+            wpos  <= wpos + 1'b1;
             wdata <= second;
         end
         if (we) written <= written + 32'd1;
@@ -188,7 +197,7 @@ module acquire #(parameter AW = 15) (
         hw2 <= hw1;
         if (hgo2) begin
             we     <= 1'b1;
-            waddr  <= hw2;
+            wpos   <= hw2;
             wdata  <= clip(qa);
             second <= clip(qb);
             more   <= pair;
@@ -205,7 +214,7 @@ module acquire #(parameter AW = 15) (
             end
             if (!hires && (peak ? win_end : (fresh && (half || !twice)))) begin
                 we    <= 1'b1;
-                waddr <= win;
+                wpos  <= win;
                 wdata <= peak ? (one ? {ahi, alo} : {blo, alo}) : twice ? {a, held} : {b, a};
                 more  <= pair;
             end
@@ -243,7 +252,7 @@ module acquire #(parameter AW = 15) (
                 wait_n   <= wait_n - 32'd1;
                 auto_hit <= auto_on && wait_n == 32'd0;
                 if (accept) begin
-                    first    <= win - pre_n[AW-1:0];
+                    cfirst   <= win - pre_n[AW-1:0];
                     trg_sub  <= sub;
                     real_trg <= fire;
                     lane_b   <= fire && fire_b;
@@ -270,7 +279,7 @@ module acquire #(parameter AW = 15) (
             rnd     <= shift_w == 5'd0 ? 34'sd0 : 34'sd1 <<< (shift_w - 5'd1);
             written <= 32'd0;
             {cnt, cnt_hi} <= 48'd0;
-            first   <= {AW{1'b0}};
+            cfirst  <= {AW{1'b0}};
             {we, more, hgo, hgo1, hgo2} <= 5'b00000;   // nothing of the last capture is written into this one
             one    <= mode_w[1:0] != 2'd0;
             ilv    <= mode_w[1:0] == 2'd2;
@@ -294,7 +303,22 @@ module acquire #(parameter AW = 15) (
             auto_hit  <= 1'b0;
             force_now <= 1'b0;
         end
-        if (begin_now) state <= PREP;
+        if (begin_now) begin
+            state  <= PREP;
+            wsplit <= !roll && total <= SIZE >> 1;
+            wbank  <= !roll && total <= SIZE >> 1 && rec_ok && rec_split && !rec_bank;
+            if (roll || total > SIZE >> 1 || !rec_ok || !rec_split) begin   // the shown record is written over
+                rec_ok <= roll;                                             // roll shows the ring as it fills
+                {first, rec_split, rec_bank} <= {{AW{1'b0}}, 2'b00};
+                {rec_one, rec_hires, rec_src} <= {one, hires, src};
+            end
+        end
+        ready_d <= ready;
+        if (ready && !ready_d) begin                                        // complete: shown and read from now
+            first <= wsplit ? {wbank, cfirst[AW-2:0]} : cfirst;
+            {rec_ok, rec_split, rec_bank} <= {1'b1, wsplit, wbank};
+            {rec_one, rec_hires, rec_src} <= {one, hires, src};
+        end
 
         case (ra)
             `R_ACQ_MODE:   rd <= {9'd0, mode_w};
@@ -307,8 +331,7 @@ module acquire #(parameter AW = 15) (
             `R_ACQ_POST:   rd <= post_w;
             `R_ACQ_WAIT0:  rd <= wait_w[15:0];
             `R_ACQ_WAIT1:  rd <= wait_w[31:16];
-            `R_ACQ_STATUS: rd <= {10'd0, refused, real_trg, state == DONE && !busy && !hgo && !hgo1 && !hgo2 && !more,
-                              state};
+            `R_ACQ_STATUS: rd <= {10'd0, refused, real_trg, ready, state};
             `R_ACQ_FRAC:   rd <= {7'd0, lane_b, back};
             `R_ACQ_SUB0:   rd <= trg_sub[15:0];
             `R_ACQ_SUB1:   rd <= {7'd0, trg_sub[24:16]};
@@ -359,7 +382,7 @@ module acquire #(parameter AW = 15) (
             stop  <= 1'b0;
             we    <= 1'b0;
             more  <= 1'b0;
-            first <= {AW{1'b0}};
+            {first, cfirst, rec_ok} <= {{(2 * AW){1'b0}}, 1'b0};
             prep  <= 3'd7;
             fresh <= 1'b1;
         end

@@ -130,19 +130,22 @@ module fh_core #(
     wire [14:0] m_wa, m_ra, m_first;
     wire [15:0] m_wd, m_rd;
     wire        d_req, d_gnt, d_val, r_one, r_hires, r_src;   // the drawer's side of the port; the record's format
+    wire        r_ok, r_split, r_bank;                        // the record shown: there is one, in a half, which
     wire [14:0] d_addr;
     acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy),
                  .rd(rd_acq), .s_a(v_a), .s_b(v_b), .we(m_we), .waddr(m_wa), .wdata(m_wd), .first(m_first),
-                 .rec_one(r_one), .rec_hires(r_hires), .rec_src(r_src));
+                 .rec_ok(r_ok), .rec_split(r_split), .rec_bank(r_bank), .rec_one(r_one), .rec_hires(r_hires),
+                 .rec_src(r_src));
     record_mem record (.clk(clk), .we(m_we), .waddr(m_wa), .wdata(m_wd), .raddr(m_ra), .rdata(m_rd));
     wire        o_req, o_gnt, o_val;
     wire [14:0] o_addr;
     readout out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd[14:0]), .ra(ra), .rd_end(rd_end), .rd(rd_rec),
                  .first(m_first), .req(o_req), .addr(o_addr), .gnt(o_gnt), .val(o_val), .rdata(m_rd));
     record_port port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
-                        .b_req(d_req), .b_addr(d_addr), .b_gnt(d_gnt), .b_val(d_val), .raddr(m_ra));
+                        .b_req(d_req), .b_addr(d_addr), .b_gnt(d_gnt), .b_val(d_val), .split(r_split), .bank(r_bank),
+                        .raddr(m_ra));
     traces trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_trc), .frame(px_start), .x(px_x),
                 .y(px_y), .on(layers[1]), .c_ch1(c_ch1), .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .first(m_first),
-                .one(r_one), .hires(r_hires), .src(r_src), .req(d_req), .addr(d_addr), .gnt(d_gnt), .val(d_val),
+                .shown(r_ok), .one(r_one), .hires(r_hires), .src(r_src), .req(d_req), .addr(d_addr), .gnt(d_gnt), .val(d_val),
                 .rdata(m_rd), .below(px_below));
 endmodule

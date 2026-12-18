@@ -18,8 +18,9 @@ module tb_trace;
     reg      [AW-1:0] o_addr;
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
     record_port #(.AW(AW)) port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
-                                   .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .raddr(raddr));
-    trace_cols #(.AW(AW)) cols (.clk(clk), .rst(rst), .go(go), .start(start), .step(step), .first(first), .one(one),
+                                   .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .split(1'b0), .bank(1'b0),
+                                   .raddr(raddr));
+    trace_cols #(.AW(AW)) cols (.clk(clk), .rst(rst), .go(go), .keep(1'b1), .start(start), .step(step), .first(first), .one(one),
                                 .hires(hires), .src(src), .req(t_req), .addr(t_addr), .gnt(t_gnt), .val(t_val),
                                 .rdata(rdata), .we(c_we), .wa(c_wa), .wd_a(wd_a), .wd_b(wd_b), .busy(busy),
                                 .done(done));

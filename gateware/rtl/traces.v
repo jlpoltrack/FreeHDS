@@ -17,6 +17,7 @@ module traces #(parameter AW = 15) (
     input      [15:0]   c_dot,
     input      [15:0]   c_edge,
     input      [AW-1:0] first,          // the record
+    input               shown,          // there is one: a pass ends unshown when it goes
     input               one,
     input               hires,
     input               src,
@@ -34,7 +35,7 @@ module traces #(parameter AW = 15) (
     wire [8:0]    wa_c;
     wire [15:0]   wd_a, wd_b, lay;
     initial {ctrl, start, step, rd} = {4'd0, {AW{1'b0}}, 32'd0};
-    trace_cols #(.AW(AW)) cols (.clk(clk), .rst(rst), .go(frame && !ctrl[3]), .start(start), .step(step),
+    trace_cols #(.AW(AW)) cols (.clk(clk), .rst(rst), .go(frame && !ctrl[3]), .keep(shown), .start(start), .step(step),
                                 .first(first), .one(one), .hires(hires), .src(src), .req(req), .addr(addr), .gnt(gnt),
                                 .val(val), .rdata(rdata), .we(we), .wa(wa_c), .wd_a(wd_a), .wd_b(wd_b), .busy(busy),
                                 .done(done));
@@ -46,7 +47,7 @@ module traces #(parameter AW = 15) (
         if (wr && wa == `R_TRACE_CTRL) ctrl <= wd[3:0];
         if (wr && wa == `R_TRACE_START) start <= wd[AW-1:0];
         if (wr && wa == `R_TRACE_STEP) step <= wd;
-        rd <= ra == `R_TRACE_CTRL ? {11'd0, busy, ctrl} : ra == `R_TRACE_START ? {{(16-AW){1'b0}}, start} :
+        rd <= ra == `R_TRACE_CTRL ? {10'd0, shown, busy, ctrl} : ra == `R_TRACE_START ? {{(16-AW){1'b0}}, start} :
               ra == `R_TRACE_STEP ? step : 16'd0;
         if (rst) {ctrl, start, step} <= {4'd0, {AW{1'b0}}, 16'd0};
     end

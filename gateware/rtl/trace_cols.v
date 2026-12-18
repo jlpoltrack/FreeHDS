@@ -4,6 +4,7 @@ module trace_cols #(parameter AW = 15) (
     input               clk,
     input               rst,
     input               go,             // a frame begins: start a pass, unless one is running
+    input               keep,           // the record stays: without it no pass starts, and one running ends unshown
     input      [AW-1:0] start,          // the first word, from the record's oldest
     input      [15:0]   step,           // words a column, 0 counting as 1
     input      [AW-1:0] first,          // the record: where its oldest word sits, and its format
@@ -72,8 +73,8 @@ module trace_cols #(parameter AW = 15) (
             end
         end
         // A: the word's samples by the record's format
-        a_v <= val;
-        if (val) begin
+        a_v <= val && busy;
+        if (val && busy) begin
             rw <= rw == stp ? 16'd1 : rw + 16'd1;
             if (rw == stp) rc <= rc + 9'd1;
             par <= !par;
@@ -126,11 +127,12 @@ module trace_cols #(parameter AW = 15) (
         wa   <= c_col;
         wd_a <= c_oa ? {row(c_hia), row(c_loa)} : 16'hFF00;
         wd_b <= c_ob ? {row(c_hib), row(c_lob)} : 16'hFF00;
-        if (we && wa == COLS - 9'd1) begin
+        if (we && wa == COLS - 9'd1 && busy) begin
             busy <= 1'b0;
             done <= 1'b1;
         end
-        if (go && !busy) begin
+        if (!keep) {req, busy} <= 2'b00;
+        if (go && !busy && keep) begin
             busy <= 1'b1;
             req  <= 1'b1;
             addr <= first + start;
