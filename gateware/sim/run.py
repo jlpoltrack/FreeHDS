@@ -30,7 +30,8 @@ OUT = ROOT / "build" / "gateware-sim"
 BUILD_ID = 0x1234567E
 TIMEOUT = 1200                              # panel takes 250 s alone, 400 s and more beside other runs
 TRACE_PICTURES = 20        # tb_trace: random records drawn and compared pixel by pixel
-QUICK_PICTURES = 13        # the fewest that hold every format zoomed in and out, and case 12's cancelled pass
+QUICK_PICTURES = 16        # the fewest that hold every format zoomed in and out, case 12's cancelled pass and roll's
+                           # three views (before the ring's first wrap, just after, many wraps later)
 QUICK_CAPTURES = 300       # tb_acq: 9-11 refused over seeds 1-3, where acq_report wants more than 5 of each kind
 
 
@@ -254,9 +255,11 @@ def trace_report(pics, lines, meas):
             wrong.append(f"  picture {i}: {len(bad)} pixels differ, the first at x {bad[0][0]}, y {bad[0][1]}; "
                          + str({k: v for k, v in c.items() if k != "rec"}) + "\n")
     drawn = {c["fmt"] for c in pics if not c["cancel"]}
-    cover = drawn == set(trace_model.FORMATS) and any(c["cancel"] for c in pics)
+    rolls = {c["roll"] for c in pics} >= {"before", "after", "later"}
+    cover = drawn == set(trace_model.FORMATS) and any(c["cancel"] for c in pics) and rolls
     bad = trace_model.meas_report(pics, meas)
-    text = (f"pictures: {len(pics)}, {len(wrong)} differ" + ("" if cover else "; a format or a cancelled pass missing")
+    text = (f"pictures: {len(pics)}, {len(wrong)} differ"
+            + ("" if cover else "; a format, a cancelled pass or a roll view missing")
             + f"; measurements and points: {len(bad)} wrong\n" + "".join(wrong[:8]) + "".join(bad[:8]))
     return not wrong and not bad and cover and len(lines) == 240 * len(pics), text
 
@@ -265,8 +268,12 @@ def acq_report(cases, lines):
     """Every capture against the model, and how many of each kind there were: a check that checks nothing fails."""
     wrong = [(i, why) for i, (c, line) in enumerate(zip(cases, lines)) if (why := acq_model.check(c, line))]
     status = [int(line.split()[1], 16) for line in lines]
+    rolled = [int(line.split()[5], 16) << 16 | int(line.split()[6], 16) for c, line in zip(cases, lines)
+              if c["roll"] and not acq_model.refused(c)]
     kinds = {"triggered": sum(s & 16 > 0 for s in status), "forced or timed": sum(s & 24 == 8 for s in status),
-             "refused": sum(s & 32 > 0 for s in status), "stopped or waiting": sum(s & 40 == 0 for s in status)}
+             "refused": sum(s & 32 > 0 for s in status), "stopped or waiting": sum(s & 40 == 0 for s in status),
+             "rolled within the ring": sum(n < acq_model.SIZE for n in rolled),
+             "rolled past its end": sum(n >= acq_model.SIZE for n in rolled)}
     text = "captures: " + ", ".join(f"{n} {k}" for k, n in kinds.items()) + f"; {len(wrong)} wrong\n"
     for i, why in wrong[:12]:
         c = {k: v for k, v in cases[i].items() if k not in "ab"}

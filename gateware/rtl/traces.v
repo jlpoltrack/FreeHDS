@@ -34,6 +34,7 @@ module traces #(parameter AW = 15) (
     output              p_split,        // the half the drawer reads, for record_port
     output              p_bank,
     input      [AW:0]   len,
+    input               wrap,           // roll, the ring written through: the view runs across its end
     input               one,
     input               hires,
     input               peak,
@@ -78,11 +79,11 @@ module traces #(parameter AW = 15) (
                                 .w_begin(w_begin), .w_split(w_split), .w_bank(w_bank), .p_split(p_split),
                                 .p_bank(p_bank), .start({s1[12:0], s0}), .step({st, sf}),
                                 .gain_a(ga), .gain_b(gb), .pos_a(pa), .pos_b(pb), .first(first), .len(len),
-                                .one(one), .hires(hires), .peak(peak), .src(src), .req(req), .addr(addr), .gnt(gnt),
-                                .val(val), .rdata(rdata), .we(we), .wa(wa_c), .wd_a(wd_a), .wd_b(wd_b), .busy(busy),
-                                .done(done), .t_go(m_go), .t_take(m_take), .t_ea(m_ea), .t_eb(m_eb), .t_al(m_al),
-                                .t_ah(m_ah), .t_bl(m_bl), .t_bh(m_bh), .s_we(s_we), .s_col(s_col), .s_a(s_a),
-                                .s_b(s_b));
+                                .wrap(wrap), .one(one), .hires(hires), .peak(peak), .src(src), .req(req), .addr(addr),
+                                .gnt(gnt), .val(val), .rdata(rdata), .we(we), .wa(wa_c), .wd_a(wd_a), .wd_b(wd_b),
+                                .busy(busy), .done(done), .t_go(m_go), .t_take(m_take), .t_ea(m_ea), .t_eb(m_eb),
+                                .t_al(m_al), .t_ah(m_ah), .t_bl(m_bl), .t_bh(m_bh), .s_we(s_we), .s_col(s_col),
+                                .s_a(s_a), .s_b(s_b));
     trace_layer layer (.clk(clk), .rst(rst), .x(x), .y(y), .show(ctrl[1:0]), .grid(ctrl[2]), .c_ch1(c_ch1),
                        .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .we(we), .wa(wa_c), .wd_a(wd_a), .wd_b(wd_b),
                        .swap(done), .below(lay), .sx(sx), .sy(sy), .s_below(s_lay));

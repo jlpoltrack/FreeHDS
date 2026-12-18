@@ -305,8 +305,8 @@ static void marks(void) {
 }
 
 // Roll, stopped after the ring's end (a short divider written behind the backend to get there quickly): the newest
-// value at the right edge; the gateware draws no point before the ring's first word, so the columns left of where it
-// sits stay empty (the gap docs/gateware-firmware.md reports). The record read runs across the ring's end in order.
+// value at the right edge and the older ones before it across the ring's end, every column drawn. The record read runs
+// across the ring's end in order.
 static void roll(void) {
     period = 4000;
     amp = 50;
@@ -341,11 +341,11 @@ static void roll(void) {
         if (seen && first < 0) first = x;
         missing += first >= 0 && !seen;
     }
-    int want = 12 + (int)((6000 - w) / 20);  // the column holding the ring's word 0
+    int end = 12 + (int)((6000 - w) / 20);  // the column holding the ring's word 0
     printf("roll after the ring's end: %lu words written, the newest at ring address %lu; the trace from x %d "
-           "(the ring's start at x %d) to the right edge, %d columns missing\n",
-           (unsigned long)c, (unsigned long)w, first, want, missing);
-    CHECK(abs(first - want) <= 1 && missing == 0);
+           "across the ring's end at x %d to the right edge, %d columns missing\n",
+           (unsigned long)c, (unsigned long)w, first, end, missing);
+    CHECK(end > 13 && first <= 13 && missing == 0);
 
     // The newest 8000 values, across the ring's end: the sine sampled every 4 clocks, without a step or a flat stretch
     CHECK(deep_read(1, rec, DEEP_LEN) == (int)DEEP_LEN);

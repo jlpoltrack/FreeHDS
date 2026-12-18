@@ -11,7 +11,7 @@ module tb_flip;
     reg      [7:0]    wa = 0, ra = `R_ACQ_STATUS;
     reg      [15:0]   wd = 0;
     reg signed [7:0]  s_a = 0, s_b = 0;
-    wire              we, r_ok, r_split, r_bank, r_one, r_hires, r_src, r_peak, r_new, w_begin, w_split, w_bank;
+    wire              we, r_ok, r_split, r_bank, r_one, r_hires, r_src, r_peak, r_new, w_begin, w_split, w_bank, r_wrap;
     wire              p_split, p_bank;
     wire     [AW:0]   r_len;
     wire     [AW-1:0] waddr, first, raddr, t_addr;
@@ -25,7 +25,7 @@ module tb_flip;
                             .we(we), .waddr(waddr), .wdata(wdata), .first(first),
                             .rec_ok(r_ok), .rec_split(r_split), .rec_bank(r_bank), .rec_one(r_one),
                             .rec_hires(r_hires), .rec_src(r_src), .rec_peak(r_peak), .rec_len(r_len), .rec_new(r_new),
-                            .w_begin(w_begin), .w_split(w_split), .w_bank(w_bank));
+                            .rec_wrap(r_wrap), .w_begin(w_begin), .w_split(w_split), .w_bank(w_bank));
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
     record_port #(.AW(AW)) port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .split(r_split),
@@ -36,7 +36,8 @@ module tb_flip;
                            .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3),
                            .first(first), .shown(r_ok), .split(r_split), .bank(r_bank), .rec_new(r_new),
                            .w_begin(w_begin), .w_split(w_split), .w_bank(w_bank), .p_busy(p_busy), .p_split(p_split),
-                           .p_bank(p_bank), .len(r_len), .one(r_one), .hires(r_hires), .peak(r_peak), .src(r_src),
+                           .p_bank(p_bank), .len(r_len), .wrap(r_wrap), .one(r_one), .hires(r_hires), .peak(r_peak),
+                           .src(r_src),
                            .req(t_req),
                            .addr(t_addr), .gnt(t_gnt), .val(t_val), .rdata(rdata), .below(below));
 

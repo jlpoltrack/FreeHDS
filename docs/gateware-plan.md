@@ -92,8 +92,8 @@ Package E: the generator at stock's registers, so `src/gen.c` drives it unchange
 stock's square engine (its 125 MHz / 2f less 10 holds), pulse by comparison, `5B` as a factor, and `54` and `56` with
 stock's traced PWM, so this unit's stored values give stock's duty; every DAC code checked against a Python model,
 mid-scale whenever the output doesn't play, the clock stopped included. `5B`'s exact bits wait for stage 7.
-The firmware's side comes with F. Open for roll's display: positions do not wrap at the ring's end
-(the record starts at 0 and spans the ring), so a view cannot cross it, and the part not yet written shows older words.
+The firmware's side comes with F. Roll's display crosses the ring's end once the ring has been written through
+(2026-12-18: the trace pass takes its points modulo the ring; [gateware-firmware.md](gateware-firmware.md)).
 
 Branch `gateware-draft` has an untested first version of most of A to E with other indexes: read it for ideas, then write each
 block new against its testbench.

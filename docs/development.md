@@ -98,7 +98,7 @@ OSS CAD Suite (2026-12-17 used; on PATH, in `$OSS_CAD_SUITE`, or in
     python3 gateware/sim/run.py --sim verilator      # the benches built by Verilator: the suite 6-10 times faster
     python3 gateware/sim/run.py --no-lint bus
     python3 gateware/sim/run.py --captures 3000 --seed 2 acq     # other random captures
-    python3 gateware/sim/run.py --quick --sim verilator acq trace   # acq 300 captures, trace 13 pictures
+    python3 gateware/sim/run.py --quick --sim verilator acq trace   # acq 300 captures, trace 16 pictures
     python3 tools/gw_build.py              # Yosys, and TD if FREEHDS_TD_HOST and FREEHDS_TD_DIR are set
     python3 tools/gw_build.py --top fh_bus_top   # stage 2's image: bus, clock, ADC balls; to build/gateware/fh_bus_top/
 
@@ -109,10 +109,12 @@ pictures back beside the panel), `top` (the whole design with models of the vend
 frame, the reload), `adc` (the ADC clock's phase steps and the sampling edge against an ADC model whose data is unsure
 around each change), `acq` (random captures with a small record, each checked to the clock and the bit against a model
 in Python, `gateware/sim/acq_model.py`, while a second reader takes the record's port; trigger delays among them, and
-past 2^16 words, at DIV 255 and, in full runs, the widest, 16.7 million words at DIV 1), `count` (ACQ_COUNT read through
+past 2^16 words, at DIV 255 and, in full runs, the widest, 16.7 million words at DIV 1; roll stopped before and after
+the ring's first wrap, with the flag that lets the traces cross its end), `count` (ACQ_COUNT read through
 the pads across 16-bit wraps), `rdq` (readout's queue at any pace, its grant withheld at random), `margin` (the first
 RD_DATA after RD_POS with NOE soon after NWE), `trace` (traces and graticule through TRACE_*, every record format zoomed
-in (5, 10 and 20 ns/div's steps among them) and out, pixel by pixel against `gateware/sim/trace_model.py`, and each picture's measurements, after its first shown
+in (5, 10 and 20 ns/div's steps among them) and out, roll's view before the ring's first wrap, just after it and many
+wraps later (one and two channels), pixel by pixel against `gateware/sim/trace_model.py`, and each picture's measurements, after its first shown
 pass and its last, and its 600 screen points against the same model), `bustop` (stage 2's `fh_bus_top`: the lock
 reset, IDs, SCRATCH under 900 rounds of the firmware's bus test at its timing and the shortest, the ADC port raw and
 counting, every other index reading 0, the reload, and the data lines never driven against the MCU), `freq` (the measurements' port through the bus
@@ -141,7 +143,7 @@ on Icarus: its pad's 15 ns delay is a register holding `z`, which two-state Veri
 came out 0 ns there. Verilator also reads an `x` as 0, so `adc`'s unsure ADC data and acq's unknown-register check are
 weaker under it. `margin` was checked to fail there as under Icarus with its gaps cut to 12-14 ns. `--quick` plays acq
 with 300 captures, leaving out its 16.7 M-word trigger delay (33 M clocks: most of a full run's time), and trace with
-13 pictures, the fewest that keep every kind acq counts and every format. Times on
+16 pictures, the fewest that keep every kind acq counts, every format and roll's three views. Times on
 the 8-core build machine, 2026-12-18 (seconds, each test alone, run.py's whole call; other work ran beside it;
 [gateware/sim/benchmark.md](../gateware/sim/benchmark.md) has the machine and how to compare another):
 

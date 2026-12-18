@@ -351,10 +351,12 @@ class Held:
 def check(c, line):
     """'' when the result is right, else what is wrong."""
     got = line.split()[1:]
-    status, frac, sub1, sub0, count1, count0 = (int(x, 16) for x in got[:6])
-    count, got = count1 << 16 | count0, got[:4] + got[6:]
-    if refused(c):
+    status, frac, sub1, sub0, count1, count0, wrap = (int(x, 16) for x in got[:7])
+    count, got = count1 << 16 | count0, got[:4] + got[7:]
+    if refused(c):                          # the record shown is still the last one
         return "" if status == 0x20 else f"not refused: status {status:x}"
+    if wrap != (c["roll"] and count >= SIZE):   # the traces draw the record shown across the ring's end
+        return f"rec_wrap {wrap} after {count} words written" + (" in roll" if c["roll"] else "")
     clocks, per = clocks_of(c)
     if c["roll"]:
         return rolled(c, status, count, got[4:9], got[9:-1], clocks, per)

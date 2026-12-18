@@ -178,8 +178,8 @@ runs it through `scope.h` on the harness. What it does, and what it leaves:
   high resolution (it needs a setting and its SCPI command first), the other trigger kinds and holdoff (`scope.c` has
   none yet), shutting the lock on a fault (before a hand-over `relay_release` shuts it).
 
-**Where ours falls short of stock** (gateware, not firmware): roll's positions do not wrap at the ring's end, so just
-after a wrap only the new part shows (step 4 below says what the gateware needs). The two gaps step 3 found are closed (2026-12-18): a horizontal position past half
+**Where ours fell short of stock** (gateware, not firmware), all closed on 2026-12-18: roll's view now crosses the
+ring's end (step 4 below), and the two gaps step 3 found: a horizontal position past half
 a record showed an empty screen for want of a trigger delay (now ACQ_DELAY), and TRACE_STEP's 8 fractional bits put the
 5-20 ns/div views up to 6 % off in scale (now 16 with TRACE_STEP_FINE: 0.02 % at 5 ns).
 
@@ -212,10 +212,9 @@ map, to which nothing is written.
    and the trace view set from each record. Done 2026-12-18 (above).
 4. The display path: the MCU's frame carries only the UI over the FPGA's traces (the trigger marker, cursors and
    record map placed as the view places the trace), roll's view across the ring's end, the generator's group opened
-   by `gen.c`. Done 2026-12-18 (below), but for roll's view across the ring's end, which needs the gateware.
+   by `gen.c`. Done 2026-12-18 (below), roll's view across the ring's end with the gateware's wrap that day.
 5. Measurements, counters, 600 points, then the features only ours has. Also left from step 4: decode labels under
-   ours still use the nominal step `w.step` (at 500 ns/div with two channels 3 values a column against the view's 2.5),
-   and roll's view across the ring's end once the gateware allows it.
+   ours still use the nominal step `w.step` (at 500 ns/div with two channels 3 values a column against the view's 2.5).
 
 ## The display path (step 4)
 
@@ -225,13 +224,14 @@ map, to which nothing is written.
   that draws the trace: the trigger's x from the record's measured trigger and START, the cursors' scale from the
   record's own timebase, the map's span from the exact values a column (750 at 500 ns/div with two channels, where
   stock's nominal `1E` gives 900). The UI keeps its frame free of traces (pixel value 0 everywhere else).
-- **Roll across the ring's end:** not possible with map 1. Roll records into the whole 32768-word ring with
-  `first` 0 and `rec_len` the ring's (`acquire.v`), and `trace_cols.v` draws nothing for a point below 0 or past
-  `npts`, without wrapping. So after a wrap the view shows the newest values only from address 0 up. The gateware
-  needs either, in roll, the shown record's first word to follow the write position once wrapped (`first` the oldest
-  word, ACQ_COUNT mod 32768) or the pass's point index and address taken modulo the ring; the firmware's roll view
-  then puts the newest word at the right edge with the older ones before it, unchanged. Reading the record
-  (`deep_read`) already wraps in software.
+- **Roll across the ring's end** (gateware, 2026-12-18; no firmware or register change): roll records into the whole
+  32768-word ring with `first` 0, so its points count from the ring's address 0, as RD_POS does, and the firmware's
+  view puts the newest at the right edge from ACQ_COUNT mod 32768, START below 0 just after a wrap. Once the ring has
+  been written through (`acquire.v` `rec_wrap`), `trace_cols.v` takes START's point modulo the ring and reads on
+  past its end, so the older words are drawn before the newest in time order, measurements and the 600 points with
+  them. Of the two ways, `first` following the write position would have moved RD_POS and START off the ring's
+  addresses, a firmware change; this one costs a flag and a mask. Before the first wrap nothing is drawn left of
+  address 0, as before. Reading the record (`deep_read`) wraps in software.
 - **The generator's group (OPEN bit 4):** `gen.c` opens it before any write while the output is on or a load is for
   the output, runs `gen_init`'s writes again after each opening (the gateware clears `54` and `56` on a shut), reloads
   a table written while shut (those writes are dropped), and shuts the group when the output goes off. Shut, E6 is
@@ -243,8 +243,8 @@ Tests (`test_gw_display`, about 26 s for 404 ms of model time): the scope screen
 traces and read off the panel. The trigger marker's apex on the trace's level crossing within a pixel at 5 us/div (h
 0, 40, a stopped pan to -70), 500 ns/div with two channels, and 5 ns/div (h 0, -60), and the edge arrow with h 3000
 (delayed past the record); time cursors placed at the record's rising crossings land on the trace's crossings within
-a pixel, and their dT is one period; the record map's start, span and trigger. Roll after a wrap: the trace from the
-ring's address 0 (the gap above) with no column missing, no map, and the record read across the ring's end without a
+a pixel, and their dT is one period; the record map's start, span and trigger. Roll after a wrap: the trace across
+the ring's end from the left edge with no column missing, no map, and the record read across the ring's end without a
 step. The generator on and off twice: OPEN bit 4 written, then `gen_init`'s `90`, `B8`, `54`, `5B`, `56`, E6 low,
 the DAC's pins playing the sine table for 256 clocks; off: the group shut, DAC `2000`, `54` and `56` cleared; a
 square loaded while shut is played after the next opening. `test_gw_groups_<mask>` builds the bench masks 0, `06`
