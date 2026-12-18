@@ -158,9 +158,16 @@ module tb_frame;
             end
             repeat (6) take(0);
         join
-        mcu.gap_ns = 8.4;                         // reads as close and as short as the bus slave allows
-        mcu.read_ns = 115;
-        read_back(3000);
+        mcu.gap_ns = 8.4;                         // reads as close and as short as the bus slave allows, beside the
+        mcu.read_ns = 115;                        // panel's reads of the store
+        bands_done = 0;
+        fork
+            begin
+                read_back(19200);
+                bands_done = 1;
+            end
+            while (!bands_done) take(0);
+        join
         mcu.gap_ns = 16.7;
         mcu.read_ns = 141.7;
         mcu.write(`R_LCD_WRITE, 16'd1);           // reads with the gate open stay where they are

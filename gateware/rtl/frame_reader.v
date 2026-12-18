@@ -20,8 +20,8 @@ module frame_reader #(parameter WORDS = 19200) (
     output reg        first,
     output reg        last
 );
-    // Two words are held: cur, whose pixels are going out, and rdata, the next. Taking one asks for another, back in
-    // rdata 3 clocks on, within the four pixels cur lasts, so the memory's enable needs no word from ready.
+    // Two words: cur, whose pixels go out, and rdata, the next. Taking one asks for another, in rdata 4 clocks after the
+    // take, just as the next take can first come (at one pixel a clock): the memory's enable needs no word from ready.
     reg [15:0] cur;
     reg [1:0]  fill;                // steps still to go before rdata holds the first word, asked for at 3
     reg        fetch;

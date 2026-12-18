@@ -12,7 +12,7 @@ module shot (
     output reg [15:0] rd,
     output reg        on,               // the frame store's MCU port is ours, and no trace pass starts
     input             mcu_on,           // LAYERS bit 0: the MCU's frame shown
-    output reg [14:0] f_addr,           // the frame store: f_rdata two clocks after f_addr
+    output reg [14:0] f_addr,           // the frame store: f_rdata 3 clocks after f_addr, more if the panel reads
     input      [15:0] f_rdata,
     output     [3:0]  value,            // the palette: rgb for value, at once
     input      [15:0] rgb,

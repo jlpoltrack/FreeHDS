@@ -74,20 +74,20 @@ module fh_core #(
         .reboot(reboot), .reboot_addr(reboot_addr));
 
     wire        f_we, f_re, f_gate;
-    wire [14:0] f_wa, f_ra;
-    wire [15:0] f_wd, f_rd, f_back, p_rgb;
+    wire [14:0] f_wa, f_ra, f_fetch, f_at;
+    wire [15:0] f_wd, f_rd, f_back, f_word, p_rgb;
     wire [3:0]  p_val;
     wire        hole;
     frame_port port (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .we(f_we), .addr(f_wa),
-                     .wdata(f_wd), .gate(f_gate));
+                     .wdata(f_wd), .gate(f_gate), .fetch(f_fetch), .rdata(f_back), .at(f_at), .word(f_word));
     wire        s_on;                   // the screen read-back has the store's MCU port, and holds the traces
     wire [14:0] s_fa;
     wire [8:0]  s_x;
     wire [7:0]  s_y;
     wire [3:0]  s_val;
     wire [15:0] s_rgb, s_below;
-    frame_store store (.clk(clk), .a_we(f_we && !s_on), .a_addr(s_on ? s_fa : f_wa), .a_wdata(f_wd),
-                       .a_rdata(f_back), .re(f_re), .raddr(f_ra), .rdata(f_rd));
+    frame_store store (.clk(clk), .a_we(f_we && !s_on), .a_addr(f_wa), .a_wdata(f_wd), .a_raddr(s_on ? s_fa : f_fetch),
+                       .a_rdata(f_back), .a_at(f_at), .re(f_re), .raddr(f_ra), .rdata(f_rd));
     wire [15:0] c_ch1, c_ch2, c_dot, c_edge;
     palette pal (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_pal), .value(p_val), .rgb(p_rgb),
                  .value2(s_val), .rgb2(s_rgb), .c_ch1(c_ch1), .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge));
@@ -116,7 +116,7 @@ module fh_core #(
     always @(posedge clk)
         rd <= rd_trc | rd_sys | rd_pal | rd_adc | rd_acq | rd_rec | rd_fe | rd_vrt | rd_panel | rd_board | rd_phase |
               rd_shot | rd_gen |
-              (ra == `R_LCD_DATA ? f_back : ra == `R_LCD_WRITE ? {f_gate, f_wa} : 16'd0);
+              (ra == `R_LCD_DATA ? f_word : ra == `R_LCD_WRITE ? {f_gate, f_wa} : 16'd0);
 
     // What drives a relay, a DAC, the generator or any other part takes its writes from here, not from wr
     wire wr_hw = wr && unlocked;

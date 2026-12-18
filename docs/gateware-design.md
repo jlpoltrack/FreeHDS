@@ -34,8 +34,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 8989 (45.9 %) | 6478 (33.1 %) | 55 of 64 ERAM9K, 16 of 16 ERAM32K; 11 multipliers | 126 MHz; 0.09 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 20365 (103.9 %) | 7581 (38.7 %) | 16 ERAM32K, 56 ERAM9K | no timing |
+| TD 2026.2 SP1, routed | 8987 (45.9 %) | 6520 (33.3 %) | 55 of 64 ERAM9K, 16 of 16 ERAM32K; 11 multipliers | 127 MHz; 0.12 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 20476 (104.5 %) | 7643 (39.0 %) | 16 ERAM32K, 56 ERAM9K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
@@ -45,8 +45,8 @@ What differs from the first thoughts, and why:
 - **The display keeps stock's indexes** (`01`, `02`, `49`, `C0`-`CC`) instead of `C0`-`DF`: Owon's bootloader and our
   resident loader use them whatever gateware runs.
 - **One clock so far.** The frame is read at 125 MHz with a pace set by the panel driver, whose pixel clock is a register:
-  6.58 MHz against stock's 6.49 (*likely*), 80 frames a second. The frame store already has
-  two clocks, for a panel that needs its own.
+  6.58 MHz against stock's 6.49 (*likely*), 80 frames a second. A panel that needs its own clock would need the frame
+  store's read side to cross into it.
 - **The PLL's feedback stays inside it.** Through a clock output, TD warned of an unpredictable delay, and the clock's
   phase against the oscillator doesn't matter here.
 - **One capture per start.** It does not arm itself again: the MCU has to read the record first anyway. Segments and averaging

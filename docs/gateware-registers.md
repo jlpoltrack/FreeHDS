@@ -14,7 +14,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 |---|---|---|---|---|
 | `00` | ID0 | read | `4648` | "FH": tells our gateware from stock's |
 | `01` | LCD_DATA | read, write | | Gate open: a write stores the frame's next word. Gate closed: a read gives the next word back. Words past the 19,200th are dropped; reads there mean nothing |
-| `02` | LCD_WRITE | read, write | 0 | Write bit 0: 1 opens the gate, 0 closes it; either goes back to the frame's first word. Reads: bit 15 the gate, bits 14:0 the position in words |
+| `02` | LCD_WRITE | read, write | 0 | Write bit 0: 1 opens the gate, 0 closes it; either goes back to the frame's first word and ends the screen read-back (`A5`). Reads: bit 15 the gate, bits 14:0 the position in words |
 | `03` | LAYERS | read, write | 1 | Bit 0: the MCU's frame is shown; black without it. Bit 1: the traces and graticule (below) |
 | `04` | ID1 | read | `4453` | "DS" |
 | `05` | VERSION | read | `0001` | Version of this map |
@@ -254,7 +254,8 @@ late, each on its own, gave no error in 20,000 accesses. Counted in: 15 ns from 
 rise (GD32F303xx datasheet Rev 3.5, table 4-40; given for the shortest data setup, *likely* the same for longer ones).
 **A read has 29 ns to spare**, with the three clocks of read latency `fh_core.v` gives every block (RAM, its output
 register, the merge); the simulation reads a value that changes every clock, as ADC_LIVE or a status, and fails if it
-still moves when the MCU takes it. RD_DATA's answer, which stands still in a read, follows one clock longer (21 ns to
+still moves when the MCU takes it. LCD_DATA's word is fetched ahead, the frame store's port being shared with the
+panel, so it stands ready as a register (`tb_frame` reads it at the shortest timing beside the panel's reads). RD_DATA's answer, which stands still in a read, follows one clock longer (21 ns to
 spare), so the first after an RD_POS write gets its new word with NOE falling 16 ns after NWE rises (20 ns with the
 edges 4 ns late; `tb_margin`); the firmware gives 25 (24 at the shortest hold). Keep the firmware's timing until the
 bus works on the board.

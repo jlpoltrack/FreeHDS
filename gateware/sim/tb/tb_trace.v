@@ -169,6 +169,7 @@ module tb_trace;
                     repeat (9) @(posedge clk);         // sampled as shot.v does; 11 a pixel varies the phase
                     #1 sb[k] = s_below;
                     repeat (2) @(posedge clk);
+                    #1;
                 end
             join
             if (n < 3) begin

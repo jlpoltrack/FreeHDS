@@ -296,16 +296,16 @@ module tb_flip;
                 $display("FAIL flip: a long capture did not wait for the pass (%0d)", k);
                 errors = errors + 1;
             end
-            if (k == 0) begin
+            if (k != 2) begin                       // in the pass's last clock: a stop, or a start again
                 for (i = 0; i < 100000 && !(trc.cols.we && trc.cols.wa == 9'd299 && trc.busy); i = i + 1)
                     @(posedge clk) #1;
                 if (i == 100000) begin
                     $display("FAIL flip: the pass's last column never came");
                     errors = errors + 1;
                 end
-                {wr, wa, wd} = {1'b1, `R_ACQ_CMD, 16'd2};
+                {wr, wa, wd} = {1'b1, `R_ACQ_CMD, k == 0 ? 16'd2 : 16'd1};
                 @(posedge clk) #1 wr = 0;
-            end else write(`R_ACQ_CMD, k == 1 ? 16'd1 : 16'd2);
+            end else write(`R_ACQ_CMD, 16'd2);
             wait_pass;
             repeat (20) @(posedge clk);
             ctrl(v);

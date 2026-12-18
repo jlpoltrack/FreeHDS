@@ -110,7 +110,8 @@ module acquire #(parameter AW = 15) (
     reg           n_split;                    // the capture fits half the ring: set at its start, off the bus's path
     wire          n_bank  = n_split && rec_ok && rec_split && !rec_bank;
     wire          clash   = p_busy && (!n_split || !p_split || n_bank == p_bank);
-    wire          go_w    = (begin_now || (waiting && !start && !(stop && state != DONE))) && !clash;  // or a stop
+    // a waiting begin goes when the pass is done; a new start or a stop drops it
+    wire          go_w    = (begin_now || (waiting && !start && !(stop && state != DONE))) && !clash;
     reg  [15:0]   need, remain;             // words still to come before arming, and from the trigger's window on
     wire [15:0]   base = state == ARMED ? post_n : remain, less = base - {14'd0, words};
     wire [15:0]   after = win_end ? less : base;    // win_end only chooses: it comes late in the clock
