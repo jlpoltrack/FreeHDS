@@ -308,6 +308,8 @@ shut: the sources are the scope's own position DAC and its probe compensation ou
 
 `compare` allows 0.2 division of mean, 3 % of pk-pk and 0.5 % of frequency by default (`--tol-div`, `--tol-pct`,
 `--tol-freq`), skipping readings clipped in either run. Goes on when each range and coupling reads as in the baseline.
+These are agreed for the first pass (owner, 2026-12-18); stage 1's repeated runs under stock show the real spread,
+and the tolerances are tightened to it.
 
 ## Stage 6: capture, triggers, traces, measurements (2 to 3 hours)
 

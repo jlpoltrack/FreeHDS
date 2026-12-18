@@ -151,6 +151,8 @@ Every stage's commands, expected output, stop conditions and measurements: [gate
   [gateware-bench.md](gateware-bench.md), rule 5.
 - Gen Out at about +3.5 V while the generator's group is shut is accepted at the bench, with nothing connected to it
   until stage 7; stage 7 finds `56`'s code for 0 V, and the gateware holds it while shut before any release runs ours.
+- Stage 4 uses the position DAC and the compensation output (no external generator); the stock-against-ours
+  tolerances are 0.2 division, 3 % and 0.5 % until stage 1's repeated runs give tighter ones.
 - If stage 1 finds that the FPGA doesn't fall back on golden, the work goes on: the MCU rewriting the FPGA's flash
   (proven in stage 1) is the way back; no JTAG rescue on the bench for now.
 - The gateware's VERSION stays `0001` until an image is first loaded onto a unit; from then every image that changes a
