@@ -1,5 +1,6 @@
-"""The FPGA's layer for tb_trace: pictures of random records and views, written from the doc's rules
-(docs/gateware-registers.md "Traces"), not from the RTL. The graticule's rule fits stock's real screenshots."""
+"""The FPGA's layer for tb_trace: pictures of random records and views, the measurements and the 600 screen points,
+written from the doc's rules (docs/gateware-registers.md "Traces", "Measurements"), not from the RTL. The graticule's
+rule fits stock's real screenshots."""
 import math
 import random
 
@@ -120,22 +121,26 @@ def at_edge(pts, e, ch):
     return tuple(a[i] + (b[i] - a[i]) * f // 256 for i in (0, 1))
 
 
-def columns(c):
-    """Each of the 300 entries (x 11-310): for A and B, (top row, bottom row) or None."""
-    pts, step = points(c), c["step"] or 256
-    rows = []                                   # each column's (top, bottom) or None, before the pen
+def spans(c):
+    """Each column's values for A and B: (lowest, highest) over its edges and the points inside, or None."""
+    pts, step, out = points(c), c["step"] or 256, []
     for col in range(COLS):
         e0, e1 = c["start"] + col * step, c["start"] + (col + 1) * step
-        spans = []
-        for ch, gain, pos in ((0, c["gain_a"], c["pos_a"]), (1, c["gain_b"], c["pos_b"])):
+        cols = []
+        for ch in (0, 1):
             vals = [v for v in (at_edge(pts, e0, ch), at_edge(pts, e1, ch)) if v is not None]
             vals += [pts[k][ch] for k in range(max(0, (e0 >> 8) + 1), min(len(pts), (e1 >> 8) + 1)) if ch in pts[k]]
-            if not vals:
-                spans.append(None)
-                continue
-            lo, hi = min(v[0] for v in vals), max(v[1] for v in vals)
-            spans.append((119 - pos - hi * gain // 65536, 119 - pos - lo * gain // 65536))
-        rows.append(spans)
+            cols.append((min(v[0] for v in vals), max(v[1] for v in vals)) if vals else None)
+        out.append(cols)
+    return out
+
+
+def columns(c):
+    """Each of the 300 entries (x 11-310): for A and B, (top row, bottom row) or None."""
+    rows = []                                   # each column's (top, bottom) or None, before the pen
+    for sp in spans(c):
+        rows.append([None if v is None else (119 - pos - v[1] * gain // 65536, 119 - pos - v[0] * gain // 65536)
+                     for v, gain, pos in zip(sp, (c["gain_a"], c["gain_b"]), (c["pos_a"], c["pos_b"]))])
     out = []
     for i in range(COLS):                       # the pen: columns i - 2 to i, a row wider each way, clipped
         ent = []
@@ -190,3 +195,112 @@ def picture(c, cols):
             line.append(str(v))
         rows.append("".join(line))
     return rows
+
+
+def screen_points(c):
+    """POINTS_DATA from column 0 of CH1 on: CH1's 300 words, then CH2's; {highest, lowest} top byte, 807F none."""
+    sp = spans(c)
+    return [0x807F if sp[col][ch] is None else (sp[col][ch][1] & 0xFF00) | (sp[col][ch][0] & 0xFFFF) >> 8
+            for ch in (0, 1) for col in range(COLS)]
+
+
+def in_view(c):
+    """The points a pass measures: those inside columns 0-299 (past START, up to its last edge), in the record."""
+    pts, step = points(c), c["step"] or 256
+    return pts[max(0, (c["start"] >> 8) + 1):max(0, min(len(pts), ((c["start"] + COLS * step) >> 8) + 1))]
+
+
+def levels(lv):
+    """(upper, lower, 10 %, 90 %) from the (MAX, MIN) a channel's last published set with points gave."""
+    big, small = lv
+    hyst, tenth = max((big - small) // 8, 256), (big - small) * 205 // 2048
+    mid = (big + small) // 2
+    return mid + hyst, mid - hyst, small + tenth, big - tenth
+
+
+def measure(view, ch, lv):
+    """MEAS words 0-24 of one channel over the points in view, its levels from lv."""
+    upper, lower, p10, p90 = levels(lv)
+    n, big, small, total, squares = 0, -32768, 32767, 0, 0
+    state, rise_at, fall_at, rises = None, None, None, []
+    high_w, low_w, rise_t, fall_t = [], [], [], []
+    rise_from, fall_from = None, None           # where a rise time or fall time started
+    for i, p in enumerate(view):
+        if ch not in p:
+            continue
+        lo, hi = p[ch]
+        n, big, small = n + 1, max(big, hi), min(small, lo)
+        total, squares = total + lo + hi, squares + lo * lo + hi * hi
+        if state == "high" and lo <= lower:
+            state = "low"
+            if rise_at is not None:
+                high_w.append(i - rise_at)
+            fall_at = i
+        elif state == "low" and hi >= upper:
+            state = "high"
+            rises.append(i)
+            if fall_at is not None:
+                low_w.append(i - fall_at)
+            rise_at = i
+        elif state is None:
+            state = "low" if lo <= lower else "high" if hi >= upper else None
+        if rise_from is not None and hi >= p90:
+            rise_t.append(i - rise_from)
+            rise_from = None
+        if lo <= p10:
+            rise_from = i
+        if fall_from is not None and lo <= p10:
+            fall_t.append(i - fall_from)
+            fall_from = None
+        if hi >= p90:
+            fall_from = i
+
+    def words(v, k):
+        return [v >> (16 * j) & 0xFFFF for j in range(k)]
+
+    def times(t):
+        return words(sum(t), 2) + [min(len(t), 0xFFFF)]
+    return (words(big, 1) + words(small, 1) + words(total, 3) + words(squares, 3) + words(n, 2)
+            + [min(len(rises), 0xFFFF), rises[0] if rises else 0, rises[-1] if rises else 0]
+            + times(high_w) + times(low_w) + times(rise_t) + times(fall_t))
+
+
+def meas_report(cases, lines):
+    """tb_trace's reads (F after the first wait, E at the end, P the points) against the model: (wrong, text)."""
+    wrong, lv, last, seq, shown_pts = [], [(0, 0), (0, 0)], [0] * 50, None, [0x807F] * 600
+    if len(lines) != 3 * len(cases):
+        return [f"  {len(lines)} lines of measurements for {len(cases)} pictures\n"]
+    for i, c in enumerate(cases):
+        f, e, pl = (lines[3 * i + j].split() for j in range(3))
+        view = in_view(c)
+        sets = []                               # the sets passes publish: the first, then with its levels
+        for _ in range(2):
+            got = measure(view, 0, lv[0]) + measure(view, 1, lv[1])
+            sets.append(got)
+            if c["cancel"]:                     # nothing published: the levels stay
+                break
+            lv = [(s16(got[25 * ch]), s16(got[25 * ch + 1])) if got[25 * ch + 8] or got[25 * ch + 9] else lv[ch]
+                  for ch in (0, 1)]
+        dones_f, dones_e = int(f[1]), int(e[1])
+        got_f, got_e = [int(w, 16) for w in f[3:]], [int(w, 16) for w in e[3:]]
+        if c["cancel"]:
+            want_f, want_e, ok_n = last, last, dones_e == 0
+        else:
+            want_f, want_e, ok_n = sets[0] if dones_f == 1 else got_f, sets[1], dones_e >= 2
+            shown_pts, last = screen_points(c), sets[1]
+        if seq is not None and int(e[2], 16) != (seq + dones_e) & 0xFFFF:
+            wrong.append(f"  picture {i}: MEAS_SEQ {e[2]} after {dones_e} shown passes, {seq:04x} before\n")
+        seq = int(e[2], 16)
+        for tag, got, want in (("first pass", got_f, want_f), ("last pass", got_e, want_e)):
+            if got != want:
+                k = next(j for j in range(50) if j >= len(got) or got[j] != want[j])
+                wrong.append(f"  picture {i}, {tag}: CH{k // 25 + 1} word {k % 25} {got[k] if k < len(got) else None}"
+                             f", model {want[k]}; {c['fmt']}\n")
+        if not ok_n:
+            wrong.append(f"  picture {i}: {dones_e} shown passes\n")
+        got_p = [int(w, 16) for w in pl[1:]]
+        if got_p != shown_pts:
+            k = next(j for j in range(600) if j >= len(got_p) or got_p[j] != shown_pts[j])
+            got = pl[k + 1] if k < len(got_p) else None
+            wrong.append(f"  picture {i}: point {k} {got}, model {shown_pts[k]:04x}\n")
+    return wrong

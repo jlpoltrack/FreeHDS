@@ -94,8 +94,8 @@ def vl_build(name, jobs):
 
 
 # seconds alone, 2026-12-17: the longest start first
-SLOW = {"panel": 250, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "trace": 30,
-        "front": 28, "gen": 90}
+SLOW = {"panel": 250, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "trace": 150,
+        "front": 28, "gen": 90, "freq": 45}
 
 
 def lint():
@@ -198,7 +198,8 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         pics = trace_model.make(pictures, seed)
         (OUT / "trace.txt").write_text("".join(trace_model.text(c) + "\n" for c in pics))
         (OUT / "trace.out").unlink(missing_ok=True)
-        args = [f"+cases={OUT}/trace.txt", f"+out={OUT}/trace.out"]
+        (OUT / "trace.meas").unlink(missing_ok=True)
+        args = [f"+cases={OUT}/trace.txt", f"+out={OUT}/trace.out", f"+meas={OUT}/trace.meas"]
     if name == "gen":
         script, caps = gen_model.make(seed)
         (OUT / "gen.txt").write_text("\n".join(script) + "\n")
@@ -230,13 +231,14 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         ok, more = gen_model.report(caps, (OUT / "gen.out").read_text().splitlines())
         text += more
     if name == "trace" and ok:
-        ok, more = trace_report(pics, (OUT / "trace.out").read_text().splitlines())
+        ok, more = trace_report(pics, (OUT / "trace.out").read_text().splitlines(),
+                                (OUT / "trace.meas").read_text().splitlines())
         text += more
     return ok, text
 
 
-def trace_report(pics, lines):
-    """Each picture pixel by pixel against the model's."""
+def trace_report(pics, lines, meas):
+    """Each picture pixel by pixel against the model's, and its measurements and screen points."""
     wrong = []
     for i, (c, want) in enumerate(zip(pics, trace_model.pictures(pics))):
         got = lines[i * 240:(i + 1) * 240]
@@ -246,9 +248,10 @@ def trace_report(pics, lines):
                          + str({k: v for k, v in c.items() if k != "rec"}) + "\n")
     drawn = {c["fmt"] for c in pics if not c["cancel"]}
     cover = drawn == set(trace_model.FORMATS) and any(c["cancel"] for c in pics)
+    bad = trace_model.meas_report(pics, meas)
     text = (f"pictures: {len(pics)}, {len(wrong)} differ" + ("" if cover else "; a format or a cancelled pass missing")
-            + "\n" + "".join(wrong[:8]))
-    return not wrong and cover and len(lines) == 240 * len(pics), text
+            + f"; measurements and points: {len(bad)} wrong\n" + "".join(wrong[:8]) + "".join(bad[:8]))
+    return not wrong and not bad and cover and len(lines) == 240 * len(pics), text
 
 
 def acq_report(cases, lines):

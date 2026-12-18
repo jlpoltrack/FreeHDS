@@ -9,6 +9,10 @@ reason no longer holds.
   after the clock edge, and Verilator started every signal a clock early (803 of 1500 captures wrong). Give a process
   that feeds another its own moment (the player now runs at 0.5 ns). A bench's `$urandom` stream differs between the
   two as well, so a step it skips by chance under one may be hit under the other (a stop due during a detour).
+- **A new input port left unconnected in another bench passes under Verilator, not Icarus** (scope: `gateware/sim/tb/`,
+  any module a bench instantiates by itself; 2026-12-18): `run.py --sim verilator` builds benches with `-Wno-lint`, so
+  `tb_flip`'s `traces` without `rd_end` ran green there and failed only in the Icarus suite. After adding a port, grep the
+  benches for the module (`tb_trace`, `tb_flip` take `traces`) and connect it.
 - **OpenOSC's `WAV:SEQ?` names the record a session holds; it is no capture counter** (scope: `zoyi_scpi.c` waveform
   reads, any host that pairs channels; 2026-12-11): OpenOSC's panel finds a new record by a repeated `WAV:PRE?` on CH1
   (which lets its record go) and pairs CH1 and CH2 by equal numbers from two `WAV:DATA?` reads. Ours counted reads and

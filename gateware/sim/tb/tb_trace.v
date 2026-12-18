@@ -1,12 +1,13 @@
 // The traces against trace_model.py, through TRACE_*: a record, a view, a pass while readout's side is busy or not,
 // frames and other views written meanwhile; then every pixel. Some passes end unshown, their record gone mid-way.
+// After the first shown pass and at the end: the measurements and the 600 screen points, for run.py to compare.
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_trace;
     localparam AW = 10;
     reg               clk = 0, rst = 1;
     always #4 clk = !clk;
-    reg               we, wr, frame, one, hires, peak, src, shown, busy_on, rewrite;
+    reg               we, wr, frame, one, hires, peak, src, shown, busy_on, rewrite, rd_end;
     reg      [AW-1:0] waddr, first;
     reg      [AW:0]   len;
     reg      [15:0]   wdata, wd;
@@ -17,7 +18,8 @@ module tb_trace;
     reg      [7:0]    sy = 0;
     reg      [15:0]   pan [0:76799], sb [0:76799];
     wire     [AW-1:0] raddr, t_addr;
-    wire     [15:0]   rdata, rd, below, s_below;
+    wire     [15:0]   rdata, rd, below, s_below, rd_m, m_al, m_ah, m_bl, m_bh;
+    wire              m_go, m_take, m_ea, m_eb, m_done;
     wire              t_req, t_gnt, t_val, o_gnt, o_val, p_split, p_bank;
     reg               o_req;
     reg      [AW-1:0] o_addr;
@@ -25,18 +27,30 @@ module tb_trace;
     record_port #(.AW(AW)) port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .split(1'b0),
                                    .bank(1'b0), .b_split(p_split), .b_bank(p_bank), .raddr(raddr));
-    traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd), .frame(frame), .x(x),
+    traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd),
+                           .frame(frame), .x(x),
                            .y(y), .on(1'b1), .sx(sx), .sy(sy), .s_below(s_below), .hold(1'b0), .c_ch1(16'd1),
                            .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3),
                            .first(first), .shown(shown), .split(1'b0), .bank(1'b0), .rec_new(1'b0), .w_begin(1'b0),
                            .w_split(1'b0), .w_bank(1'b0), .p_split(p_split), .p_bank(p_bank), .len(len), .one(one),
                            .hires(hires), .peak(peak), .src(src),
-                           .req(t_req), .addr(t_addr), .gnt(t_gnt), .val(t_val), .rdata(rdata), .below(below));
+                           .req(t_req), .addr(t_addr), .gnt(t_gnt), .val(t_val), .rdata(rdata), .below(below),
+                           .m_go(m_go), .m_take(m_take), .m_ea(m_ea), .m_eb(m_eb), .m_al(m_al), .m_ah(m_ah),
+                           .m_bl(m_bl), .m_bh(m_bh), .m_done(m_done));
+    meas mz (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_m), .go(m_go),
+             .take(m_take), .ea(m_ea), .eb(m_eb), .al(m_al), .ah(m_ah), .bl(m_bl), .bh(m_bh), .done(m_done),
+             .s_a(8'sd0), .s_b(8'sd0));
+    integer dones = 0;                        // shown passes in this case
+    always @(posedge clk) if (trc.done) dones <= dones + 1;
     // readout's side, asking at random when busy_on: the drawer waits
     always @(posedge clk) begin
         o_req  <= busy_on && ($random & 3) != 0;
         o_addr <= $random;
     end
+    integer fi, fo, fm, n, i, k, k2, xi, yi, w, waited, errors, ch, m;
+    integer v [0:15];
+    reg [31:0] r32;
+    reg [15:0] c, sq0, sq1;
     task write(input [7:0] a, input [15:0] d);
         begin
             @(posedge clk) #1 {wr, wa, wd} = {1'b1, a, d};
@@ -46,7 +60,42 @@ module tb_trace;
     task read(input [7:0] a, output [15:0] q);
         begin
             @(posedge clk) #1 ra = a;
-            @(posedge clk) #1 q = rd;
+            @(posedge clk) #1 q = rd | rd_m;
+        end
+    endtask
+    // a data port: its word 3 clocks after its index moved, then rd_end moves it on
+    task rport(input [7:0] a, output [15:0] q);
+        begin
+            @(posedge clk) #1 ra = a;
+            repeat (3) @(posedge clk);
+            #1 q = rd | rd_m;
+            rd_end = 1;
+            @(posedge clk) #1 rd_end = 0;
+        end
+    endtask
+    // the measurements as "<tag> <shown passes> <MEAS_SEQ> <CH1's 25 words> <CH2's 25>", MEAS_SEQ the same after
+    task read_set(input [7:0] tag);
+        begin
+            read(`R_MEAS_SEQ, sq0);
+            $fwrite(fm, "%c %0d %h", tag, dones, sq0);
+            for (ch = 0; ch < 2; ch = ch + 1) begin
+                write(`R_MEAS_IDX, ch * 32);
+                for (m = 0; m < 25; m = m + 1) begin
+                    rport(`R_MEAS_DATA, c);
+                    $fwrite(fm, " %h", c);
+                end
+                read(`R_MEAS_IDX, c);
+                if (c !== ch * 32 + 25) begin
+                    $display("FAIL trace: MEAS_IDX %h after 25 reads, case %0d", c, n);
+                    errors = errors + 1;
+                end
+            end
+            read(`R_MEAS_SEQ, sq1);
+            if (sq1 !== sq0) begin
+                $display("FAIL trace: MEAS_SEQ moved during a read with no pass, case %0d", n);
+                errors = errors + 1;
+            end
+            $fwrite(fm, "\n");
         end
     endtask
     task pulse;
@@ -55,20 +104,18 @@ module tb_trace;
             @(posedge clk) #1 frame = 0;
         end
     endtask
-    integer fi, fo, n, i, k, k2, xi, yi, w, waited, errors;
-    integer v [0:15];
-    reg [31:0] r32;
-    reg [15:0] c;
     reg [8*400:1] name;
     reg [320*8:1] line;
     initial begin
-        {we, wr, frame, one, hires, peak, src, shown, busy_on, o_req} = 10'd0;
+        {we, wr, frame, one, hires, peak, src, shown, busy_on, o_req, rd_end} = 11'd0;
         {waddr, first, len, wdata, wd, wa, ra, x, y} = 0;
         errors = 0;
         if (!$value$plusargs("cases=%s", name)) $finish;
         fi = $fopen(name, "r");
         if (!$value$plusargs("out=%s", name)) $finish;
         fo = $fopen(name, "w");
+        if (!$value$plusargs("meas=%s", name)) $finish;
+        fm = $fopen(name, "w");
         repeat (4) @(posedge clk);
         #1 rst = 0;
         n = 0;
@@ -79,6 +126,7 @@ module tb_trace;
                 @(posedge clk) #1 {we, waddr, wdata} = {1'b1, k[AW-1:0], w[15:0]};
             end
             @(posedge clk) #1 we = 0;
+            dones = 0;
             one = v[0] != 0;
             hires = v[1] != 0;
             peak = v[2] != 0;
@@ -135,6 +183,7 @@ module tb_trace;
                 $display("FAIL trace: TRACE_CTRL %h at the end, case %0d", c, n);
                 errors = errors + 1;
             end
+            read_set("F");
             // again: the view applied, not the one written since; a frame may find a word still on its way
             for (k = 0; k < 20 && (k == 0 || (shown && !trc.busy)); k = k + 1) begin
                 pulse;
@@ -151,6 +200,19 @@ module tb_trace;
             end
             if (c[6] !== (v[15] == 0)) begin
                 $display("FAIL trace: TRACE_CTRL %h after the second pass, case %0d", c, n);
+                errors = errors + 1;
+            end
+            read_set("E");
+            write(`R_POINTS_IDX, 16'd0);               // CH1's 300 columns, then CH2's
+            $fwrite(fm, "P");
+            for (m = 0; m < 600; m = m + 1) begin
+                rport(`R_POINTS_DATA, c);
+                $fwrite(fm, " %h", c);
+            end
+            $fwrite(fm, "\n");
+            read(`R_POINTS_IDX, c);
+            if (c !== 16'd0) begin
+                $display("FAIL trace: POINTS_IDX %h after 600 reads, case %0d", c, n);
                 errors = errors + 1;
             end
             fork

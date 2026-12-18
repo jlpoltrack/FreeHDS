@@ -27,6 +27,11 @@ Each test alone, seconds. Verilator "compile included" builds the bench first; "
 | rdq, adc, flip, vertical | 1-12 | 3.5-6 | 0.1-0.3 |
 | **Whole suite, lint included** | **748** | **126** | **70** |
 
+Later the same day the measurements came in (package D): `trace` grew to 310 s under Icarus (4.7 s built under
+Verilator), the new `freq` takes 89 s (1.4 s), and the whole suite 771 s under Icarus (TD ran beside part of it) and
+60 s under Verilator with its builds reused ([development.md](../../docs/development.md#gateware)). Compare against
+the commit the times were taken at.
+
 The whole suite with `--sim verilator`, gen included and most builds reused, on an otherwise idle moment: **45.8 s**
 wall clock, 5 min 9 s of CPU over the cores.
 

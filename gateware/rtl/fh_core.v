@@ -58,7 +58,7 @@ module fh_core #(
     wire        wr, rd_end, rd_busy, unlocked;
     wire [7:0]  wa, ra;
     wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec, rd_fe, rd_vrt, rd_panel, rd_board, rd_phase, rd_trc;
-    wire [15:0] rd_shot, rd_gen;
+    wire [15:0] rd_shot, rd_gen, rd_meas;
     wire [4:1]  open;
     reg  [15:0] rd;
 
@@ -115,7 +115,7 @@ module fh_core #(
 
     always @(posedge clk)
         rd <= rd_trc | rd_sys | rd_pal | rd_adc | rd_acq | rd_rec | rd_fe | rd_vrt | rd_panel | rd_board | rd_phase |
-              rd_shot | rd_gen |
+              rd_shot | rd_gen | rd_meas |
               (ra == `R_LCD_DATA ? f_word : ra == `R_LCD_WRITE ? {f_gate, f_wa} : 16'd0);
 
     // What drives a relay, a DAC, the generator or any other part takes its writes from here, not from wr
@@ -167,11 +167,18 @@ module fh_core #(
     record_port port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                         .b_req(d_req), .b_addr(d_addr), .b_gnt(d_gnt), .b_val(d_val), .split(r_split), .bank(r_bank),
                         .b_split(p_split), .b_bank(p_bank), .raddr(m_ra));
-    traces trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_trc), .frame(px_start), .x(px_x),
-                .y(px_y), .sx(s_x), .sy(s_y), .s_below(s_below), .hold(s_on), .on(layers[1]), .c_ch1(c_ch1),
+    wire        m_go, m_take, m_ea, m_eb, m_done;
+    wire [15:0] m_al, m_ah, m_bl, m_bh;
+    traces trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_trc),
+                .frame(px_start), .x(px_x), .y(px_y), .sx(s_x), .sy(s_y), .s_below(s_below), .hold(s_on),
+                .on(layers[1]), .c_ch1(c_ch1),
                 .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .first(m_first),
                 .shown(r_ok), .split(r_split), .bank(r_bank), .rec_new(r_new), .w_begin(w_begin), .w_split(w_split),
                 .w_bank(w_bank), .p_busy(p_busy), .p_split(p_split), .p_bank(p_bank), .len(r_len), .one(r_one),
                 .hires(r_hires), .peak(r_peak), .src(r_src), .req(d_req), .addr(d_addr), .gnt(d_gnt), .val(d_val),
-                .rdata(m_rd), .below(px_below));
+                .rdata(m_rd), .below(px_below), .m_go(m_go), .m_take(m_take), .m_ea(m_ea), .m_eb(m_eb), .m_al(m_al),
+                .m_ah(m_ah), .m_bl(m_bl), .m_bh(m_bh), .m_done(m_done));
+    meas mz (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_meas), .go(m_go),
+             .take(m_take), .ea(m_ea), .eb(m_eb), .al(m_al), .ah(m_ah), .bl(m_bl), .bh(m_bh), .done(m_done), .s_a(v_a),
+             .s_b(v_b));
 endmodule

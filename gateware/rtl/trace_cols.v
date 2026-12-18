@@ -34,7 +34,19 @@ module trace_cols #(parameter AW = 15) (
     output reg          busy,
     output reg          p_split,        // the half of the record the pass reads, for record_port
     output reg          p_bank,
-    output reg          done            // one clock: the pass is in, the bank may be shown
+    output reg          done,           // one clock: the pass is in, the bank may be shown
+    output              t_go,           // one clock: a pass begins
+    output              t_take,         // a point in view (columns 0-299, in the record): h_* below
+    output              t_ea,           // which channels it has, each {low, high}
+    output              t_eb,
+    output     [15:0]   t_al,
+    output     [15:0]   t_ah,
+    output     [15:0]   t_bl,
+    output     [15:0]   t_bh,
+    output              s_we,           // each column's span, both channels: {top byte of the highest, of the lowest},
+    output     [8:0]    s_col,          // 807F for none
+    output     [15:0]   s_a,
+    output     [15:0]   s_b
 );
     localparam [8:0] COLS = 9'd300;
     localparam signed [17:0] ROW0 = 18'sd119, TOP = 18'sd20, BOTTOM = 18'sd219;
@@ -121,7 +133,7 @@ module trace_cols #(parameter AW = 15) (
     reg         r_a, r_b;
     reg  [7:0]  n_ta, n_ba, n_tb, n_bb, g_ta, g_ba, g_tb, g_bb;     // G: the column before; the two before, joined (j_)
     reg         n_a, n_b, j_a, j_b;
-    reg  [8:0]  ocol;
+    reg  [8:0]  ocol, dcol;             // the column in G, in D
     // the products' ends no value reaches
     wire        unused = &{1'b0, c_ral[25:24], c_ral[7:0], c_rah[25:24], c_rah[7:0], c_rbl[25:24], c_rbl[7:0],
                            c_rbh[25:24], c_rbh[7:0], e_al[15:0], e_ah[15:0], e_bl[15:0], e_bh[15:0]};
@@ -146,7 +158,7 @@ module trace_cols #(parameter AW = 15) (
         {z_al, z_ah, z_bl, z_bh, z_a, z_b, d_al, d_ah, d_bl, d_bh, d_a, d_b} = {64'd0, 2'd0, 64'd0, 2'd0};
         {e_al, e_ah, e_bl, e_bh, e_a, e_b, f_ta, f_ba, f_tb, f_bb, f_a, f_b} = {132'd0, 2'd0, 72'd0, 2'd0};
         {n_ta, n_ba, n_tb, n_bb, g_ta, g_ba, g_tb, g_bb} = 64'd0;
-        {n_a, n_b, j_a, j_b, ocol} = {4'd0, 9'd0};
+        {n_a, n_b, j_a, j_b, ocol, dcol} = {4'd0, 18'd0};
         {req, addr, we, wa, wd_a, wd_b, busy, done} = {1'b0, {AW{1'b0}}, 1'b0, 9'd0, 32'd0, 2'b00};
         {p_split, p_bank} = 2'b00;
     end
@@ -175,6 +187,14 @@ module trace_cols #(parameter AW = 15) (
     function [7:0] down(input signed [17:0] r);     // a row lower
         down = r >= BOTTOM ? 8'd219 : r < TOP - 18'sd1 ? 8'd20 : r[7:0] + 8'd1;
     endfunction
+    wire        begin_pass = go && !busy && keep && fly == 3'd0;
+    assign t_go = begin_pass;
+    assign t_take = hpop && !pre;
+    assign {t_ea, t_eb, t_al, t_ah, t_bl, t_bh} = {h_ea, h_eb, h_al, h_ah, h_bl, h_bh};
+    assign s_we = vd && busy;
+    assign s_col = dcol;
+    assign s_a = d_a ? {d_ah[15:8], d_al[15:8]} : 16'h807F;
+    assign s_b = d_b ? {d_bh[15:8], d_bl[15:8]} : 16'h807F;
     function signed [17:0] row(input signed [15:0] p, input signed [16:0] h);     // 119 less position and height
         row = ROW0 - {{2{p[15]}}, p} - {h[16], h};
     endfunction
@@ -274,6 +294,7 @@ module trace_cols #(parameter AW = 15) (
             d_bh <= smax3(i_xb ? i_xbh : MIN16, z_b ? z_bh : MIN16, i_ib ? i_bh : MIN16);
             {d_a, d_b} <= {i_xa || z_a || i_ia, i_xb || z_b || i_ib};
         end
+        if (vd) dcol <= dcol + 9'd1;
         // E: heights
         ve <= vd;
         e_al <= d_al * $signed({1'b0, g_a});
@@ -325,7 +346,7 @@ module trace_cols #(parameter AW = 15) (
             end
         end
         if (!keep || (w_begin && (!w_split || !p_split || w_bank == p_bank))) {req, busy, run, prep} <= 5'd0;
-        if (go && !busy && keep && fly == 3'd0) begin
+        if (begin_pass) begin
             busy <= 1'b1;
             prep <= 2'd2;
             {e, stp, g_a, g_b, p_a, p_b} <= {start, step == 16'd0 ? 16'h0100 : step, gain_a, gain_b, pos_a, pos_b};
@@ -334,7 +355,7 @@ module trace_cols #(parameter AW = 15) (
             {f_one, f_hires, f_peak, f_src} <= {one, hires, peak, src};
             f_half <= one && !peak && !hires;
             f_two  <= !one && (peak || hires);
-            {req, run, pre, col, ocol, hv, fw, fr, fcnt} <= {3'b001, 18'd0, 1'b0, 10'd0};
+            {req, run, pre, col, ocol, dcol, hv, fw, fr, fcnt} <= {3'b001, 27'd0, 1'b0, 10'd0};
             left  <= {(AW + 1){1'b0}};
             hleft <= 17'd0;
             {m_a, m_b, z_a, z_b, c_ok, n_a, n_b, j_a, j_b} <= 9'd0;

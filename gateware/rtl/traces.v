@@ -1,4 +1,5 @@
-// The FPGA's own layer: TRACE_* registers, the column pass at each frame's start and the pixels below the MCU's frame.
+// The FPGA's own layer: TRACE_* registers, the column pass at each frame's start and the pixels below the MCU's frame;
+// the 600 screen points (POINTS_*) and, for meas.v, the points each pass takes.
 `include "fh_regs.vh"
 module traces #(parameter AW = 15) (
     input               clk,
@@ -7,7 +8,8 @@ module traces #(parameter AW = 15) (
     input      [7:0]    wa,
     input      [15:0]   wd,
     input      [7:0]    ra,
-    output reg [15:0]   rd,
+    input               rd_end,
+    output     [15:0]   rd,
     input               frame,          // the panel begins a frame
     input      [8:0]    x,
     input      [7:0]    y,
@@ -41,7 +43,16 @@ module traces #(parameter AW = 15) (
     input               gnt,
     input               val,
     input      [15:0]   rdata,
-    output     [15:0]   below
+    output     [15:0]   below,
+    output              m_go,           // to meas.v: a pass begins, a point in view and its values, the pass is shown
+    output              m_take,
+    output              m_ea,
+    output              m_eb,
+    output     [15:0]   m_al,
+    output     [15:0]   m_ah,
+    output     [15:0]   m_bl,
+    output     [15:0]   m_bh,
+    output              m_done
 );
     reg  [3:0]  ctrl;                   // CH1, CH2, graticule, hold the columns
     reg  [15:0] w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb;   // D1-D7 as written
@@ -51,10 +62,16 @@ module traces #(parameter AW = 15) (
     wire [8:0]  wa_c;
     wire [15:0] wd_a, wd_b, lay, s_lay;
     wire        go = frame && !ctrl[3] && !hold;
+    wire        s_we;
+    wire [8:0]  s_col;
+    wire [15:0] s_a, s_b, rd_pts;
+    reg  [15:0] rd_reg;
+    assign rd = rd_reg | rd_pts;
+    assign m_done = done;
     initial begin
         {ctrl, w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb} = {4'd0, 48'd0, 16'h0100, 16'h0100, 32'd0};
         {s0, st, s1, ga, gb, pa, pb} = {48'd0, 16'h0100, 16'h0100, 32'd0};
-        {drawn, fresh, rd} = {2'b00, 16'd0};
+        {drawn, fresh, rd_reg} = {2'b00, 16'd0};
     end
     trace_cols #(.AW(AW)) cols (.clk(clk), .rst(rst), .go(go), .keep(shown), .split(split), .bank(bank),
                                 .w_begin(w_begin), .w_split(w_split), .w_bank(w_bank), .p_split(p_split),
@@ -62,10 +79,14 @@ module traces #(parameter AW = 15) (
                                 .gain_a(ga), .gain_b(gb), .pos_a(pa), .pos_b(pb), .first(first), .len(len),
                                 .one(one), .hires(hires), .peak(peak), .src(src), .req(req), .addr(addr), .gnt(gnt),
                                 .val(val), .rdata(rdata), .we(we), .wa(wa_c), .wd_a(wd_a), .wd_b(wd_b), .busy(busy),
-                                .done(done));
+                                .done(done), .t_go(m_go), .t_take(m_take), .t_ea(m_ea), .t_eb(m_eb), .t_al(m_al),
+                                .t_ah(m_ah), .t_bl(m_bl), .t_bh(m_bh), .s_we(s_we), .s_col(s_col), .s_a(s_a),
+                                .s_b(s_b));
     trace_layer layer (.clk(clk), .rst(rst), .x(x), .y(y), .show(ctrl[1:0]), .grid(ctrl[2]), .c_ch1(c_ch1),
                        .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .we(we), .wa(wa_c), .wd_a(wd_a), .wd_b(wd_b),
                        .swap(done), .below(lay), .sx(sx), .sy(sy), .s_below(s_lay));
+    points pts (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd[9:0]), .ra(ra), .rd_end(rd_end), .rd(rd_pts), .we(s_we),
+                .wcol(s_col), .wd_a(s_a), .wd_b(s_b), .swap(done));
     assign p_busy = busy;
     assign below = on ? lay : 16'h0000;
     assign s_below = on ? s_lay : 16'h0000;
@@ -87,15 +108,15 @@ module traces #(parameter AW = 15) (
         if (wr && wa == `R_TRACE_POS_A) w_pa <= wd;
         if (wr && wa == `R_TRACE_POS_B) w_pb <= wd;
         case (ra)
-            `R_TRACE_CTRL:   rd <= {9'd0, drawn || (done && fresh), shown, busy, ctrl};    // with busy's fall
-            `R_TRACE_START0: rd <= w_s0;
-            `R_TRACE_STEP:   rd <= w_st;
-            `R_TRACE_START1: rd <= w_s1;
-            `R_TRACE_GAIN_A: rd <= w_ga;
-            `R_TRACE_GAIN_B: rd <= w_gb;
-            `R_TRACE_POS_A:  rd <= w_pa;
-            `R_TRACE_POS_B:  rd <= w_pb;
-            default:         rd <= 16'd0;
+            `R_TRACE_CTRL:   rd_reg <= {9'd0, drawn || (done && fresh), shown, busy, ctrl};    // with busy's fall
+            `R_TRACE_START0: rd_reg <= w_s0;
+            `R_TRACE_STEP:   rd_reg <= w_st;
+            `R_TRACE_START1: rd_reg <= w_s1;
+            `R_TRACE_GAIN_A: rd_reg <= w_ga;
+            `R_TRACE_GAIN_B: rd_reg <= w_gb;
+            `R_TRACE_POS_A:  rd_reg <= w_pa;
+            `R_TRACE_POS_B:  rd_reg <= w_pb;
+            default:         rd_reg <= 16'd0;
         endcase
         if (rst) begin
             {ctrl, w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb} <= {4'd0, 48'd0, 16'h0100, 16'h0100, 32'd0};
