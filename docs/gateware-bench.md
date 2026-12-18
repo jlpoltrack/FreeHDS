@@ -291,9 +291,10 @@ Goes on when the read-back equals the table and no access in ten million fails.
 ## Stage 4: the ADC (2 to 4 hours)
 
 Runs on the full image (stage 3) with the firmware's ADC path for our gateware (`scope_hw_fh.c`,
-[gateware-firmware.md](gateware-firmware.md) step 3), built to open the ADC's group alone: `cmake -S . -B build-g2
--DBENCH_GROUPS=0x02 && cmake --build build-g2 --parallel`, **WRITE** `.venv/bin/python tools/oscupdate.py
-build-g2/app.bin`; `*IDN?` ends `+bench-g2`. No external generator (owner, 2026-12-18), and ours stays shut:
+[gateware-firmware.md](gateware-firmware.md) step 3), built to open the ADC's group and the front end's lines (the
+sweep moves FE_POS, which is group 2; the attenuator, group 3, stays shut): `cmake -S . -B build-g6
+-DBENCH_GROUPS=0x06 && cmake --build build-g6 --parallel`, **WRITE** `.venv/bin/python tools/oscupdate.py
+build-g6/app.bin`; `*IDN?` ends `+bench-g6`. No external generator (owner, 2026-12-18), and ours stays shut:
 the sources are the scope's own position DAC and its probe compensation output. The ADC's phase (`53`), its clock
 edges (`50` bits 2, 3) and the positions (`62`/`63`) are set only by `:DEBug:ADC:*` ([scpi.md](scpi.md#debug-commands)):
 each gives the scope's own value back at `:DEBug:ADC:END`, when the scope writes that register itself, or after 60 s
@@ -323,8 +324,8 @@ After stage 7: Gen Out looped to CH1 and CH2, a sine at the highest rate, the sa
 
 ## Stage 5: the front end, one line at a time (about 2 hours)
 
-**Needs first:** nothing more in the firmware (step 3 drives the front end; the relay rule is decided: attenuation
-holds its prior state, FE_ATT written once at boot); a build that opens one group at a time (firmware step 4).
+Stage 4 has already run with groups 1 and 2 open (the ADC and the front end's lines), so this stage checks them
+against stock before the attenuator's group opens.
 
 1. Group 2 (gain, coupling, bandwidth, positions), nothing connected. **WRITE** the image opening groups 1 and 2:
    `cmake -S . -B build-g6 -DBENCH_GROUPS=0x06 && cmake --build build-g6 --parallel`, `oscupdate.py build-g6/app.bin`
@@ -405,7 +406,7 @@ at the stage named. "Scope" is the bench scope with 10:1 probes and short ground
   the generator's group): build in its own folder, `cmake -S . -B build-e6 -DBENCH_E6=ON` (`*IDN?` ends `+bench-e6`;
   never released; `tools/release_check.sh` refuses it), Gen Out unloaded, bench scope on E6 and Gen Out.
   `.venv/bin/python tools/host/oscm.py fpga B8 1`, then `fpga B8 0` (only 0 and 1 are taken): what Gen Out does with
-  E6 alone. Then `build/install.bin`'s release image back over USB.
+  E6 alone. Then the release image back over USB: `tools/oscupdate.py build/app.bin`.
 
 ### Gen Out while shut (stages 1 and 3)
 
@@ -431,10 +432,12 @@ at the stage named. "Scope" is the bench scope with 10:1 probes and short ground
 - Setup: a probe on CH1's attenuator drive (K3's far end, at the relay). V/div 0.2, 0.5, 0.2 a second apart; then the
   V/div keys back and forth as fast as the owner can; then a reload and a cold start into the loader.
 - Instrument: the bench scope, 200 ms/div, single shot.
-- Expected: one edge per change, high from 500 mV/div up; edges at least 100 ms apart; none at a reload, a lock or a
-  reset. Stock's pattern is recorded in stage 1.
-- Pass: as expected. Fail: an edge at a reload or lock, two closer than 100 ms, or another pattern than stock's: the
-  attenuator group stays shut.
+- Expected: one edge per change, high from 500 mV/div up; edges at least 100 ms apart. A reload or a cold start
+  drops a high line (configuration starts every pad low), then the firmware writes it once to the stored range: run
+  those at 200 mV/div (line low throughout: no edge at all), and once at 500 mV/div to record the dip's length
+  against stock's in stage 1. Stock's pattern is recorded in stage 1.
+- Pass: as expected. Fail: an edge at 200 mV/div across a reload or lock, two closer than 100 ms, or another pattern
+  than stock's: the attenuator group stays shut.
 
 ### A `D0` step's size (stage 1)
 

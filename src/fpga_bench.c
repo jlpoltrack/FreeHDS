@@ -15,7 +15,9 @@
 #define R_ID1 0x04U
 #define R_VERSION 0x05U
 #define R_SCRATCH 0x09U
+#define R_UNLOCK 0x0CU
 #define R_OPEN 0x0DU
+#define UNLOCK_KEY 0x5A01U  // both images' VERSION low byte is 01
 #define R_ADC_CLOCK 0x50U
 #define R_ADC_PHASE 0x53U
 #define R_FE_POS1 0x62U
@@ -41,10 +43,12 @@ bool fpga_bench_ours(void) { return scope_hw == &scope_hw_fh && scope_hw_read_ou
 
 // The holds need the full image's map; the bus test the bus-only image, or the full one with no hardware group open
 static bool full_map(void) { return fpga_bench_ours() && fpga_read(R_VERSION) == VERSION_MAP; }
-static bool bus_safe(void) {
+// open: OPEN as found. The test runs locked, so a write aliased onto OPEN or reload can't take (review of 567555df)
+static bool bus_safe(uint16_t *open) {
     if (!fpga_bench_ours()) return false;
     uint16_t v = fpga_read(R_VERSION);
-    return v == VERSION_BUS || (v == VERSION_MAP && !(fpga_read(R_OPEN) & OPEN_HW));
+    *open = fpga_read(R_OPEN);
+    return v == VERSION_BUS || (v == VERSION_MAP && !(*open & OPEN_HW));
 }
 
 // Walking ones, walking zeros, then xorshift32 (as gateware/sim/tb/tb_bustop.v)
@@ -71,7 +75,10 @@ static void __attribute__((noinline)) bus_error(struct fpga_bus_result *r, uint3
 // Hot: back to back as the firmware's own accesses come, so NE's gap between them is the shortest it gets
 enum fpga_bench_r fpga_bench_bus(uint32_t n, uint32_t seed, struct fpga_bus_result *r) {
     if (n == 0 || n > FPGA_BENCH_BUS_MAX) return FB_BAD;
-    if (!bus_safe()) return FB_NOT_OURS;
+    uint16_t open;
+    if (!bus_safe(&open)) return FB_NOT_OURS;
+    bool unlocked = fpga_read(R_UNLOCK) & 1U;
+    fpga_write(R_UNLOCK, 0);
     uint32_t rounds = (n + 3U) / 4U, x = seed ? seed : 0x2545F491U;
     uint16_t keep = fpga_read(R_SCRATCH);
     *r = (struct fpga_bus_result){.first = -1, .accesses = rounds * 4U};
@@ -88,6 +95,10 @@ enum fpga_bench_r fpga_bench_bus(uint32_t n, uint32_t seed, struct fpga_bus_resu
     }
     r->ms = board_millis() - t0;
     fpga_write(R_SCRATCH, keep);
+    if (unlocked) {
+        fpga_write(R_UNLOCK, UNLOCK_KEY);
+        fpga_write(R_OPEN, open);
+    }
     log_printf("bench: bus test, %lu accesses, %lu errors, %lu ms", (unsigned long)r->accesses,
                (unsigned long)r->errors, (unsigned long)r->ms);
     return FB_OK;

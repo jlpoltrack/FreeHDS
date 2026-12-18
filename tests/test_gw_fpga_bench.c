@@ -85,14 +85,15 @@ static void bus(void) {
     CHECK(fpga_bench_bus(20000, 0, &r) == FB_OK);
     CHECK(r.accesses == 20000 && r.errors == 0 && r.first == -1);
     CHECK(fpga_read(0x09) == 0x1234);  // SCRATCH as it was
+    CHECK(fpga_read(0x0C) == 1 && fpga_read(0x0D) == (open0 & ~0x1EU));  // ran locked, unlocked again as found
     double per = (double)(gw_clocks() - t0) / (double)(accesses - a0);
     printf("bus test: %.1f clocks an access\n", per);
     CHECK(per > 17 && per < 21);  // fpga.c's timing, back to back
 
-    fault_at = accesses + 6 + 4 * 1000 + 4;  // after the ID, VERSION and OPEN checks and SCRATCH kept: round 1000's SCRATCH read
+    fault_at = accesses + 8 + 4 * 1000 + 4;  // after the checks, the lock and SCRATCH kept: round 1000's SCRATCH read
     CHECK(fpga_bench_bus(8000, 0, &r) == FB_OK);
     CHECK(r.errors == 1 && r.first == 4 * 1000 + 3 && r.reg == 0x09 && (r.want ^ r.got) == 0x0020);
-    fault_at = accesses + 6 + 4 + 3;  // round 1's ID1
+    fault_at = accesses + 8 + 4 + 3;  // round 1's ID1
     CHECK(fpga_bench_bus(10, 0, &r) == FB_OK);
     CHECK(r.accesses == 12 && r.errors == 1 && r.first == 6 && r.reg == 0x04 && r.want == 0x4453 && r.got == 0x4473);
     fault_at = 0;
