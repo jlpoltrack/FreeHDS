@@ -19,6 +19,9 @@ headers into `third_party/` (each file checked against its SHA-256). The microco
 
 Three features are on by default and can be compiled out: `-DMETER_FREQ=OFF` (U15 command `05`, frequency on AC V),
 `-DBATTERY_PB0=OFF` (PB0 as the charger input, charging bolt and offset; both checked on the scope on 2026-11-30)
+One is off and only for the bench: `-DBENCH_E6=ON` lets `:DEBug:FPGA` write `B8` (E6) alone, 0 or 1, for stage 7's
+E6 test (owner, 2026-12-18; [gateware-bench.md](gateware-bench.md)); its `*IDN?` version ends `+bench-e6`. Never
+release it.
 
 Optimisation: `-Os` for every file of the main image and the loaders (2026-12-10; the owner's rule: `-O2` only for a
 measured miss, judged against the time there is, as narrowly as the need, with the number in a comment; no `-O3`, no

@@ -58,6 +58,8 @@ set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/
 option(METER_FREQ "Build with U15 command 05 (frequency on AC V)" ON)
 option(METER_NOTES "Show the meter's SETTLING, FAILED and MISMATCH notes (off: no use to the user)" OFF)
 option(BATTERY_PB0 "Build with PB0 read as the charger input" ON)
+# A bench-only build (owner, 2026-12-18): :DEBug:FPGA may write B8 (E6) alone, 0 or 1; never released
+option(BENCH_E6 "Bench build: let :DEBug:FPGA write B8 alone (gateware-bench.md, E6)" OFF)
 # SPI0 (data flash) clock divider: 4 = 30 MHz (default), 8 = 15 MHz, the fallback (src/spi_hw.h)
 set(DATAFLASH_SCK_DIV 4 CACHE STRING "SPI0 prescaler of the data flash: 4 (30 MHz) or 8 (15 MHz)")
 # Linker scripts are preprocessed with src/layout.h, the one place the flash addresses live
@@ -151,6 +153,9 @@ function(add_app name)
   endif()
   if(METER_NOTES)
     target_compile_definitions(${name} PRIVATE METER_NOTES=1)
+  endif()
+  if(BENCH_E6)
+    target_compile_definitions(${name} PRIVATE BENCH_E6=1)
   endif()
   if(NOT BATTERY_PB0)
     target_compile_definitions(${name} PRIVATE BATTERY_PB0_ENABLE=0)

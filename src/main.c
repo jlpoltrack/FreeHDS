@@ -172,7 +172,11 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (OpenOSC's command names; tools/host/hds25s.py) ----
 
+#if BENCH_E6
+#define VERSION "0.19.0+bench-e6"  // the bench build says so in *IDN? (CMakeLists.txt BENCH_E6)
+#else
 #define VERSION "0.19.0"
+#endif
 
 static bool loader_requested, uart_loader_requested;
 

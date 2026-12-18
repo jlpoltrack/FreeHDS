@@ -209,6 +209,9 @@ static bool write_allowed(uint32_t reg, uint32_t v) {
     // Ours (gateware-registers.md): reload, the lock, the ADC clock and phase, the front end's lines, the panel's reset
     if (scope_hw == &scope_hw_fh && ((reg >= 0x0BU && reg <= 0x0DU) || reg == 0x50U || reg == 0x53U ||
                                      (reg >= 0x60U && reg <= 0x63U) || reg == 0xF8U)) return false;
+#if BENCH_E6
+    if (reg == 0xB8U) return v <= 1U;  // bench build only: E6 alone, for gateware-bench.md's E6 test
+#endif
     switch (reg) {
         case 0x2A: case 0x7F: case 0xAE: case 0xAA: case 0x90: case 0xB8: case 0xFC: return false;
         case 0xAD: return v <= 1000U;

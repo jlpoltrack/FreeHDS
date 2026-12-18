@@ -360,8 +360,11 @@ at the stage named. "Scope" is the bench scope with 10:1 probes and short ground
 - Expected: E6 high whenever the output is off (traced); what it switches is unknown. E6 can't be set alone:
   `src/gen.c` writes `90`, `B8` and `56` together, and `:DEBug:FPGA` refuses `90` and `B8`.
 - Reading: the part E6 drives (an output switch, or a power-down) answers it. If E6 high mutes or disconnects Gen Out,
-  the owner decides E6's level while the group is shut (built: low). A test of E6 alone needs a test build: the
-  owner's call.
+  the owner decides E6's level while the group is shut (built: low).
+- E6 alone (stage 7; agreed by the owner, 2026-12-18): build with `cmake -DBENCH_E6=ON` (`*IDN?` ends `+bench-e6`;
+  never released), Gen Out unloaded, bench scope on E6 and Gen Out. `.venv/bin/python tools/host/oscm.py fpga B8 1`,
+  then `fpga B8 0` (only 0 and 1 are taken): what Gen Out does with E6 alone. Then the release
+  build back over USB.
 
 ### Gen Out while shut (stages 1 and 3)
 
