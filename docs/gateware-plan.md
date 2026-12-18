@@ -147,5 +147,9 @@ Every stage's commands, expected output, stop conditions and measurements: [gate
 **Decided** (owner, 2026-12-18):
 
 - `5B` = `FFFF` wraps by half scale as stock's does (the codes stay stock's; this unit's calibrated values stay far below it).
+- No supply current is measured (no meter fits the USB line): a first power-up of ours is the warm check in
+  [gateware-bench.md](gateware-bench.md), rule 5.
+- If stage 1 finds that the FPGA doesn't fall back on golden, the work goes on: the MCU rewriting the FPGA's flash
+  (proven in stage 1) is the way back; no JTAG rescue on the bench for now.
 - The gateware's VERSION stays `0001` until an image is first loaded onto a unit; from then every image that changes a
   register's behaviour raises it.

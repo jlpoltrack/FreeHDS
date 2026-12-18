@@ -124,7 +124,11 @@ The gateware commands (`:SYSTem:GATEware:*`) exist only in this branch's main im
   both slots `stock image, as in the backup`.
 - NEVER anything into the golden slot but this copy. **STOP** if `keep` refuses (the backup has something else there).
 
-### 1.5 JTAG ready for a rescue (15 minutes, reads only)
+### 1.5 JTAG ready for a rescue (15 minutes, reads only; skipped while there is no JTAG)
+
+No JTAG on the bench for now (owner, 2026-12-18): skip this step. The way back is the MCU rewriting the FPGA's flash
+(`prove`, 1.7), which needs no working FPGA. Run it when a JTAG probe is on hand.
+
 
 - **OWNER:** J-Link on CO6 beside the FPGA: TMS 7, TCK 9, TDI 5, TDO 13, GND 4, 3V open
   ([hardware/README.md](hardware/README.md)).
@@ -143,8 +147,9 @@ The gateware commands (`:SYSTem:GATEware:*`) exist only in this branch's main im
 - `.venv/bin/python tools/gateware.py status`. `gateware running: stock`: the fallback works. `none`: it doesn't.
 - **WRITE** `.venv/bin/python tools/gateware.py restore`. Expect `stock's image is back in the primary slot`.
   **OWNER:** off and on; FreeHDS's screen with a trace. `status`: primary `stock image, as in the backup`.
-- **STOP** after the restore if it said `none`: the plan's way back assumes the fallback; the owner decides whether to
-  go on. **STOP** if `restore` fails: the JTAG rescue in [gateware.md](gateware.md#when-the-hardware-arrives).
+- After the restore, `none` is recorded and the work goes on (owner, 2026-12-18): the MCU can always rewrite the
+  FPGA's flash, and 1.7 proves it before anything of ours is written. **STOP** if `restore` fails: leave the scope on,
+  retry once, then ask (no JTAG rescue on the bench for now).
 
 ### 1.7 Prove the way back (WRITE, 5 minutes)
 
