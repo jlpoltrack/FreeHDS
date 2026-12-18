@@ -32,9 +32,9 @@ traced ([gateware-tracing.md](gateware-tracing.md)), so nearly everything can be
 | Generator: sine, square, ramp, pulse, arbitrary as now | AM, FM, PM, sweeps and bursts: after parity works on the scope |
 | | FFT: never, the panel does it (owner, 2026-12-17) |
 
-**Run mode draws the last complete record** (owner, 2026-12-18): a capture that fits half the ring writes the other half,
-so readout and the traces never see one half-written; with persistence, a later image may draw every capture as Keysight
-does.
+**Run mode draws the last complete record** (owner, 2026-12-18): a capture that fits half the ring writes the other
+half, so readout and the traces never see one half-written; with persistence, a later image may draw every capture as
+Keysight does.
 
 **Budget:** below 75 % of the LUTs, 125 MHz with 0.3 ns for jitter, all 16 ERAM32K for the record. ERAM9K is the tight one:
 
@@ -72,11 +72,13 @@ a commit. 0 comes first. A and B come next; C before D; E at any time after 0; F
 **Done so far** (2026-12-17): package 0: stock's numbers are in [gateware-tracing.md](gateware-tracing.md#stocks-numbers), with what stage 1
 has to measure, and the design meets 125 MHz with the traced balls. Package A: panel, backlight, buzzer and probe output, checked by
 a panel model with stock's counts that gets the loader's own register writes. Of B: the front end's lines, the samples'
-scaling, the ADC's clock phase in 125 ps steps and the sampling edge of each half, simulated; their safe levels, 0, are stock's.
-Package C: every trigger kind, holdoff and AC trigger coupling, high resolution and roll, checked against the Python model clock by
-clock, and the record's read port shared, a second reader busy throughout. Of D: the traces and graticule with stock's geometry
-(fitted to its real screenshots), a view of the record moved, zoomed in or out and scaled for each channel, interpolated
-between points, and run mode drawing only complete records; pixel by pixel against a Python model. The firmware's side comes with F.
+scaling, the ADC's clock phase in 125 ps steps and the sampling edge of each half, simulated; their safe levels, 0, are
+stock's. Package C: every trigger kind, holdoff and AC trigger coupling, high resolution and roll, checked against the
+Python model clock by clock, and the record's read port shared, a second reader busy throughout. Of D: the traces and
+graticule with stock's geometry (fitted to its real screenshots), a view of the record moved, zoomed in or out and
+scaled for each channel, interpolated between points, and run mode drawing only complete records; pixel by pixel against
+a Python model. The firmware's side comes with F. Open for roll's display: positions do not wrap at the ring's end
+(the record starts at 0 and spans the ring), so a view cannot cross it, and the part not yet written shows older words.
 
 Branch `gateware-draft` has an untested first version of most of A to E with other indexes: read it for ideas, then write each
 block new against its testbench.

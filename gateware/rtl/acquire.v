@@ -25,7 +25,11 @@ module acquire #(parameter AW = 15) (
     output reg              rec_hires,
     output reg              rec_src,
     output reg              rec_peak,
-    output reg       [AW:0] rec_len     // its words (roll: the ring's)
+    output reg       [AW:0] rec_len,    // its words (roll: the ring's)
+    output reg              rec_new,    // one clock: a record has completed, the outputs above are its
+    output reg              w_begin,    // one clock: a capture begins writing, into half w_bank or (not w_split) all
+    output                  w_split,
+    output                  w_bank
 );
     localparam IDLE = 3'd0, PREP = 3'd1, FILL = 3'd2, ARMED = 3'd3, POST = 3'd4, DONE = 3'd5;
     localparam [16:0] SIZE = 17'd1 << AW;
@@ -45,6 +49,7 @@ module acquire #(parameter AW = 15) (
     reg        wsplit, wbank, ready_d;      // this capture writes half wbank only; the last clock's ready
     reg [AW-1:0] cfirst, wpos;              // this capture's oldest word and write address, in its ring
     assign waddr = wsplit ? {wbank, wpos[AW-2:0]} : wpos;
+    assign {w_split, w_bank} = {wsplit, wbank};
     reg [31:0] written;                     // words since the start
     reg [31:0] cnt;                         // written, still while COUNT0 is read
     reg [15:0] cnt_hi;                      // and its high half, as COUNT0's read ends
@@ -97,6 +102,7 @@ module acquire #(parameter AW = 15) (
     wire          win_end = last && (half || !twice);
     wire [1:0]    words = pair ? 2'd2 : 2'd1;
     reg  [15:0]   pre_n, post_n;
+    wire [16:0]   tot_n = {1'b0, pre_n} + {1'b0, post_n};     // the record's words, as taken at the start
     reg  [15:0]   need, remain;             // words still to come before arming, and from the trigger's window on
     wire [15:0]   base = state == ARMED ? post_n : remain, less = base - {14'd0, words};
     wire [15:0]   after = win_end ? less : base;    // win_end only chooses: it comes late in the clock
@@ -137,6 +143,7 @@ module acquire #(parameter AW = 15) (
         {we, wpos, wdata} = {1'b0, {AW{1'b0}}, 16'd0};
         {first, cfirst, rec_ok, rec_split, rec_bank, rec_one, rec_hires, rec_src, rec_peak} = {{(2 * AW){1'b0}}, 7'd0};
         rec_len = {(AW + 1){1'b0}};
+        {rec_new, w_begin} = 2'b00;
         {wsplit, wbank, ready_d} = 3'd0;
         {cnt, cnt_hi} = 48'd0;
     end
@@ -306,11 +313,12 @@ module acquire #(parameter AW = 15) (
             auto_hit  <= 1'b0;
             force_now <= 1'b0;
         end
+        w_begin <= begin_now;
         if (begin_now) begin
             state  <= PREP;
-            wsplit <= !roll && total <= SIZE >> 1;
-            wbank  <= !roll && total <= SIZE >> 1 && rec_ok && rec_split && !rec_bank;
-            if (roll || total > SIZE >> 1 || !rec_ok || !rec_split) begin   // the shown record is written over
+            wsplit <= !roll && tot_n <= SIZE >> 1;
+            wbank  <= !roll && tot_n <= SIZE >> 1 && rec_ok && rec_split && !rec_bank;
+            if (roll || tot_n > SIZE >> 1 || !rec_ok || !rec_split) begin   // the shown record is written over
                 rec_ok <= roll;                                             // roll shows the ring as it fills
                 {first, rec_split, rec_bank} <= {{AW{1'b0}}, 2'b00};
                 {rec_one, rec_hires, rec_src, rec_peak} <= {one, hires, src, peak};
@@ -318,11 +326,12 @@ module acquire #(parameter AW = 15) (
             end
         end
         ready_d <= ready;
+        rec_new <= ready && !ready_d;
         if (ready && !ready_d) begin                                        // complete: shown and read from now
             first <= wsplit ? {wbank, cfirst[AW-2:0]} : cfirst;
             {rec_ok, rec_split, rec_bank} <= {1'b1, wsplit, wbank};
             {rec_one, rec_hires, rec_src, rec_peak} <= {one, hires, src, peak};
-            rec_len <= total[AW:0];
+            rec_len <= tot_n[AW:0];
         end
 
         case (ra)

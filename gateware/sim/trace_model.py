@@ -11,8 +11,8 @@ FORMATS = ("two", "one", "peak two", "peak one", "hires one", "hires two")
 
 
 def make(count, seed):
-    """First each format zoomed in, then out, inside the record, both channels scaled; then any view. Case 7's pass
-    ends unshown (case 1 drew its format), as some later ones do."""
+    """First each format zoomed in, then out, inside the record from an odd point, both channels scaled; then any
+    view. Case 12's pass ends unshown, as some later ones do."""
     rnd, cases = random.Random(seed), []
     for i in range(count):
         fmt = FORMATS[i % len(FORMATS)] if i < 2 * len(FORMATS) else rnd.choice(FORMATS)
@@ -47,12 +47,16 @@ def make(count, seed):
         step = {"in": rnd.randint(1, 255), "out": rnd.randint(257, 4 * 256), "one": rnd.choice((0, 256)),
                 "any": rnd.randint(0, 65535)}[zoom]
         span = 300 * (step or 256)
-        inside = rnd.randint(0, max(0, npts * 256 - span))
+        lim = max(0, npts * 256 - span)
+        inside = rnd.randint(0, lim)
+        if aimed and lim >= 512:                    # from an odd point: a two-point word's second sample first
+            p = inside >> 8 | 1
+            inside = (p if p * 256 + 255 <= lim else p - 2) * 256 + rnd.randrange(256)
         start = inside if aimed else rnd.choice((rnd.randint(-span, npts * 256), -256, rnd.randint(-2 ** 20, 2 ** 20),
                                                  inside))
         gains = [rnd.randint(64, 1024) if aimed else rnd.choice((256, 256, rnd.randint(0, 1024),
                                                                  rnd.randint(0, 65535))) for _ in (0, 1)]
-        cancel = i == 7 or (i >= 12 and not cases[-1]["cancel"] and rnd.random() < 0.15)    # 7: a format 1 drew
+        cancel = i == 12 or (i > 12 and not cases[-1]["cancel"] and rnd.random() < 0.15)
         pos = [rnd.randint(-40, 40) if aimed else rnd.choice((0, rnd.randint(-150, 150), rnd.randint(-32768, 32767)))
                for _ in (0, 1)]
         cases.append(dict(fmt=fmt, src=i // len(FORMATS) % 2 if aimed else rnd.randrange(2), first=rnd.randrange(SIZE),

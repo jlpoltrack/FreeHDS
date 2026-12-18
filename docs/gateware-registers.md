@@ -1,9 +1,10 @@
 # Gateware registers and bus timing
 
-The register map of FreeHDS's own gateware (`gateware/`), as built so far: the bus, the system registers, the MCU's
-side of the display, the ADC's port, the front end and the capture. Simulated and placed and routed, never loaded into a scope. Stock's map is
-[re/fpga-registers.md](re/fpga-registers.md); the plan is in [gateware.md](gateware.md), the structure in
-[gateware-design.md](gateware-design.md). The indexes are in `gateware/rtl/fh_regs.vh`: change both together.
+The register map of FreeHDS's own gateware (`gateware/`), as built so far: the bus, the system registers, the MCU's side
+of the display, the ADC's port, the front end, the capture and the traces. Simulated and placed and routed, never loaded
+into a scope. Stock's map is [re/fpga-registers.md](re/fpga-registers.md); the plan is in [gateware.md](gateware.md),
+the structure in [gateware-design.md](gateware-design.md). The indexes are in `gateware/rtl/fh_regs.vh`: change both
+together.
 
 Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 
@@ -61,7 +62,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `AD` | BACKLIGHT | read, write | 0 | 0 to 1000 of 1,001 steps, 10.4 kHz; more counts as 1000 |
 | `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed. The traces take C2 (CH1) and C3 (CH2), the graticule's border and ticks C7, as in stock |
 | `CD` | PALETTE_DOTS | read, write | 0 | RGB565 of the graticule's dots and centre axes, as stock's `CD` |
-| `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). A write also applies D1-D7 as written so far, from the next pass. Bit 4 reads 1 while a pass runs; bit 5 while a record is shown (below); bit 6 once a pass with the view applied is on the screen |
+| `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). A write also applies D1-D7 as written so far, from the next pass. Bit 4 reads 1 while a pass runs; bit 5 while a record is shown (below); bit 6 once a pass of the record shown now, with the view applied, is on the screen (a record completing clears it) |
 | `D1` | TRACE_START0 | read, write | 0 | START bits 15:0: the edge before column 0, in 1/256 record points, signed; D3 holds bits 31:16, of which 28:0 count |
 | `D2` | TRACE_STEP | read, write | 0 | Points a column, 8.8 (`0100` one point); 0 counting as `0100` |
 | `D3` | TRACE_START1 | read, write | 0 | START bits 31:16 |
@@ -81,9 +82,16 @@ Column c covers START + c x STEP to START + (c + 1) x STEP: it spans, for each c
 trace's value at both edges, taken between the two points around an edge in proportion (rounded down), so columns join
 and a view zoomed in draws lines. Nothing is drawn where there is no point: before the record, after it, or for the
 channel not captured. A value v (an 8-bit sample times 256, or a high-resolution sum) sits on row 119 - POS - v x GAIN
-/ 65536, rounded down; column c's centre is x = 12 + c. The pen is 3 pixels square, *likely* as stock's (its two real
-screenshots fit it best but not exactly), and the trace is clipped to rows 20-219 and x 11-310. CH1 is drawn over CH2.
-To change the view: write D1-D7, then TRACE_CTRL; bit 6 tells when it shows (a pass takes 2 to about 270 us).
+/ 65536, rounded down; column c's centre is x = 12 + c, so the point at x is START + (c + 1/2) x STEP (a trigger on
+x 160 needs START = its point - 148.5 x STEP). The pen is 3 pixels square, *likely* as stock's (its two real
+screenshots fit it best but not exactly). A span reaching past rows 20-219 is cut there, and one wholly outside them
+is drawn along that edge row (our choice, to be compared with stock); x 11 and 12 get no pen from columns before 0.
+CH1 is drawn over CH2. To change the view: write D1-D7, then TRACE_CTRL; bit 6 tells when it shows. A pass takes a clock
+a point: up to about 270 us for two channels, 530 us for one channel and interleaved (65,536 points), all before row
+20.
+
+A pass draws the record shown at its start, and goes on when the next record completes in the other half (that one is
+drawn from the next frame); it ends unshown when a capture begins writing its half, or the whole ring, or roll begins.
 
 The **graticule**, as stock's real screenshots show it (every one of about 45,000 comparable pixels in two of them): the
 border at x 10 and 311, y 19 and 220 (the bottom one hidden there by the menu: *likely*) and ticks 2 pixels deep inside
@@ -141,19 +149,23 @@ RD_DATA as often as there are words: 32,768 take about 5 ms.
 half the ring (16,384 words) that follows one such writes the other half, so the last record stays readable and drawn
 until the new one is complete, and stays after a stop or a refusal. A longer capture, or roll, writes over it as it
 begins: no record is shown until it completes (roll shows its ring at once), and a trace pass then running ends unshown.
+Its length is PRE + POST as taken at the start. Readout follows the record shown: one that completes during a read of
+the last changes the words under it, so read a record before starting the capture that may complete during it, or
+check bit 3's rise in between.
 **Without an ADC** (its balls are not confirmed): set ADC_DATA to
 2, and each word is the one before plus DIV, which tests memory, trigger and readout over the bus alone.
 
 **A frame word** holds four pixels of 4 bits, in stock's order: bits 7:4 the leftmost, then 3:0, 15:12, 11:8. The
 frame is 320 x 240 from the top row.
 
-**A range change:** VRT_TRIM, then FE_ATT and FE_LINES, FE_POS, the trigger level. Poll FE_ATT until bit 8 is 0 and wait for
-the relay to settle before the next capture (stock waits 100 ms before the change and 400 ms after it). With one channel on, the
-fields of CH2 and half B carry CH1's values, as with stock.
+**A range change:** VRT_TRIM, then FE_ATT and FE_LINES, FE_POS, the trigger level. Poll FE_ATT until bit 8 is 0 and wait
+for the relay to settle before the next capture (stock waits 100 ms before the change and 400 ms after it). With one
+channel on, the fields of CH2 and half B carry CH1's values, as with stock.
 
-**Why the display sits at stock's indexes:** Owon's bootloader waits for `49` without a time limit in its install mode, and FreeHDS's
-resident loader draws its screen through `01`, `02` and the palette (`src/loader/loader.c`). Neither can be changed by a
-gateware update, so any gateware must answer them, and `03`, `AD`, `F8` and `FC` with them: the loader sends the panel its setup. Nothing else is tied to stock.
+**Why the display sits at stock's indexes:** Owon's bootloader waits for `49` without a time limit in its install mode,
+and FreeHDS's resident loader draws its screen through `01`, `02` and the palette (`src/loader/loader.c`). Neither can
+be changed by a gateware update, so any gateware must answer them, and `03`, `AD`, `F8` and `FC` with them: the loader
+sends the panel its setup. Nothing else is tied to stock.
 
 ## Rules for new registers
 
@@ -206,9 +218,9 @@ spare), so the first after an RD_POS write gets its new word with NOE falling 16
 edges 4 ns late; `tb_margin`); the firmware gives 25 (24 at the shortest hold). Keep the firmware's timing until the
 bus works on the board.
 
-- **NE high is all that separates two reads.** If no 8 ns sample sees it, two reads merge and the second returns the first
-  one's value. The manual gives the 2 HCLK for this mode in table 21-6, but the register's description speaks only of the
-  multiplexed mode: measure NE on the board (possible today, with stock's gateware) before a block relies on it.
+- **NE high is all that separates two reads.** If no 8 ns sample sees it, two reads merge and the second returns the
+  first one's value. The manual gives the 2 HCLK for this mode in table 21-6, but the register's description speaks only
+  of the multiplexed mode: measure NE on the board (possible today, with stock's gateware) before a block relies on it.
 - The data lines are driven only while NE and NOE are both low, straight from the pads, with or without a clock.
 - A write is taken once, after NWE rises, from the last sample with NWE low.
 - A read's answer stops changing a fixed number of clocks after the strobe is seen, so the MCU never samples a value

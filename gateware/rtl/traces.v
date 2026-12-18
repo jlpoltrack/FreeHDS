@@ -18,6 +18,14 @@ module traces #(parameter AW = 15) (
     input      [15:0]   c_edge,
     input      [AW-1:0] first,          // the record shown
     input               shown,          // there is one: a pass ends unshown when it goes
+    input               split,          // it sits in half bank
+    input               bank,
+    input               rec_new,        // one clock: a record has completed
+    input               w_begin,        // one clock: a capture begins writing half w_bank, or all (not w_split)
+    input               w_split,
+    input               w_bank,
+    output              p_split,        // the half the drawer reads, for record_port
+    output              p_bank,
     input      [AW:0]   len,
     input               one,
     input               hires,
@@ -43,7 +51,9 @@ module traces #(parameter AW = 15) (
         {s0, st, s1, ga, gb, pa, pb} = {48'd0, 16'h0100, 16'h0100, 32'd0};
         {drawn, fresh, rd} = {2'b00, 16'd0};
     end
-    trace_cols #(.AW(AW)) cols (.clk(clk), .rst(rst), .go(go), .keep(shown), .start({s1[12:0], s0}), .step(st),
+    trace_cols #(.AW(AW)) cols (.clk(clk), .rst(rst), .go(go), .keep(shown), .split(split), .bank(bank),
+                                .w_begin(w_begin), .w_split(w_split), .w_bank(w_bank), .p_split(p_split),
+                                .p_bank(p_bank), .start({s1[12:0], s0}), .step(st),
                                 .gain_a(ga), .gain_b(gb), .pos_a(pa), .pos_b(pb), .first(first), .len(len),
                                 .one(one), .hires(hires), .peak(peak), .src(src), .req(req), .addr(addr), .gnt(gnt),
                                 .val(val), .rdata(rdata), .we(we), .wa(wa_c), .wd_a(wd_a), .wd_b(wd_b), .busy(busy),
@@ -56,6 +66,7 @@ module traces #(parameter AW = 15) (
     always @(posedge clk) begin
         if (go && !busy && shown) fresh <= 1'b1;     // a pass may start now, with the view applied
         if (done && fresh) drawn <= 1'b1;
+        if (rec_new) {drawn, fresh} <= 2'b00;        // bit 6 tells of the record shown now
         if (wr && wa == `R_TRACE_CTRL) begin
             ctrl <= wd[3:0];
             {s0, st, s1, ga, gb, pa, pb} <= {w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb};

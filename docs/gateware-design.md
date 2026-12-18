@@ -1,10 +1,10 @@
 # Gateware design
 
 Status, 2026-12-18: the skeleton, the bus, the system registers, the MCU's side of the display and the capture
-(sampling, peak detect, high resolution, roll, every trigger kind, 64K samples), the traces and graticule (moved,
-zoomed and scaled), the panel and the ADC's clocks are built and simulated, and TD places and routes them at 125 MHz ("Built so far" below); nothing has been loaded into a
-scope. The rest is first thoughts (2026-12-16) on an EG4X20 design for the core in
-[gateware-capabilities.md](gateware-capabilities.md) (64K samples on one channel, 32K on two). The plan is in
+(sampling, peak detect, high resolution, roll, every trigger kind, 64K samples), the traces and graticule (moved, zoomed
+and scaled), the panel and the ADC's clocks are built and simulated, and TD places and routes them at 125 MHz ("Built so
+far" below); nothing has been loaded into a scope. The rest is first thoughts (2026-12-16) on an EG4X20 design for the
+core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one channel, 32K on two). The plan is in
 [gateware-plan.md](gateware-plan.md), the safety steps in [gateware.md](gateware.md).
 
 ## Built so far
@@ -30,10 +30,10 @@ scope. The rest is first thoughts (2026-12-16) on an EG4X20 design for the core 
 Registers and the bus timing it needs: [gateware-registers.md](gateware-registers.md). Tests and builds:
 [development.md](development.md#gateware).
 
-| 2026-12-17 | LUTs (of 19,600) | Registers | Block RAM | Clock |
+| 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 7411 (37.8 %) | 5546 (28.3 %) | 42 of 64 ERAM9K, 16 of 16 ERAM32K | 127 MHz; 0.11 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 16782 (85.6 %) | 5829 (29.7 %) | 36 ERAM32K, 4 ERAM9K | no timing |
+| TD 2026.2 SP1, routed | 7441 (38.0 %) | 5561 (28.4 %) | 42 of 64 ERAM9K, 16 of 16 ERAM32K | 127 MHz; 0.12 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 16756 (85.5 %) | 5833 (29.8 %) | 36 ERAM32K, 4 ERAM9K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.

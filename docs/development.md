@@ -78,17 +78,21 @@ The FPGA design in `gateware/` ([gateware-design.md](gateware-design.md)) has it
     python3 gateware/sim/run.py --captures 3000 --seed 2 acq     # other random captures
     python3 tools/gw_build.py              # Yosys, and TD if FREEHDS_TD_HOST and FREEHDS_TD_DIR are set
 
-The testbenches: `bus` (the bus slave against an EXMC model with drifting phase and late lines, the data lines' direction,
-the shortest timings), `frame` (a drawn picture through frame port, store and palette, compared pixel by pixel;
-`build/gateware-sim/frame.png`), `top` (the whole design with models of the vendor cells: ID, scratch, ready, a frame,
-the reload), `adc` (the ADC clock's phase steps and the sampling edge against an ADC model whose data is unsure around each change), `acq` (random captures with a small record, each checked to the clock and the bit against a model in Python,
-`gateware/sim/acq_model.py`, while a second reader takes the record's port), `count` (ACQ_COUNT read through the pads
-across 16-bit wraps), `rdq` (readout's queue at any pace, its grant withheld at random), `margin` (the first
-RD_DATA after RD_POS with NOE soon after NWE), `trace` (traces and graticule through TRACE_*, every record format zoomed in and
-out, pixel by pixel against `gateware/sim/trace_model.py`), `panel` (the loader's register writes from `src/lcd.c`, then every
-pixel and edge against a panel model with stock's timing), `capture` (the full record through the pads at the bus's pace, the test pattern, 250 MS/s from a
-model of the ADC, the lock on its clock). `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No bitstream is written before the pin map exists
-(`gateware/constraints/README.md`), except the pin mapping's own: `python3 gateware/pinmap/run.py --bitstream`.
+The testbenches: `bus` (the bus slave against an EXMC model with drifting phase and late lines, the data lines'
+direction, the shortest timings), `frame` (a drawn picture through frame port, store and palette, compared pixel by
+pixel; `build/gateware-sim/frame.png`), `top` (the whole design with models of the vendor cells: ID, scratch, ready, a
+frame, the reload), `adc` (the ADC clock's phase steps and the sampling edge against an ADC model whose data is unsure
+around each change), `acq` (random captures with a small record, each checked to the clock and the bit against a model
+in Python, `gateware/sim/acq_model.py`, while a second reader takes the record's port), `count` (ACQ_COUNT read through
+the pads across 16-bit wraps), `rdq` (readout's queue at any pace, its grant withheld at random), `margin` (the first
+RD_DATA after RD_POS with NOE soon after NWE), `trace` (traces and graticule through TRACE_*, every record format zoomed
+in and out, pixel by pixel against `gateware/sim/trace_model.py`), `flip` (acquire, the read port and the traces
+together: records that complete or are written over during a pass, PRE and POST written during a capture, bit 6),
+`panel` (the loader's register writes from `src/lcd.c`, then every pixel and edge against a panel model with stock's
+timing), `capture` (the full record through the pads at the bus's pace, the test pattern, 250 MS/s from a model of the
+ADC, the lock on its clock). `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No bitstream is written before the pin
+map exists (`gateware/constraints/README.md`), except the pin mapping's own: `python3 gateware/pinmap/run.py
+--bitstream`.
 
 **On another machine:** clone, check out `gateware`, `uv venv && uv pip install -r tools/requirements.txt`, and unpack OSS
 CAD Suite beside the `Repos` folder. The first day's steps are in [gateware.md](gateware.md#when-the-hardware-arrives). TD runs

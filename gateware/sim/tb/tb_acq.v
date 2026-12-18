@@ -29,7 +29,7 @@ module tb_acq;
                             .rdata(rdata));
     record_port #(.AW(AW)) port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(d_req), .b_addr(d_addr), .b_gnt(d_gnt), .b_val(d_val), .split(r_split),
-                                   .bank(r_bank), .raddr(raddr));
+                                   .bank(r_bank), .b_split(r_split), .b_bank(r_bank), .raddr(raddr));
 
     // A second reader in the drawer's place, asking most clocks: each word must be the memory's, unless written lately
     reg  [15:0]   shadow [0:(1 << AW) - 1];

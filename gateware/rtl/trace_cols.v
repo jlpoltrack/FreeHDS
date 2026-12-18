@@ -4,7 +4,12 @@ module trace_cols #(parameter AW = 15) (
     input               clk,
     input               rst,
     input               go,             // a frame begins: start a pass, unless one is running
-    input               keep,           // the record stays: without it no pass starts, and one running ends unshown
+    input               keep,           // a record is shown: without it no pass starts, and one running ends unshown
+    input               split,          // the shown record sits in half bank
+    input               bank,
+    input               w_begin,        // a capture begins writing half w_bank, or all of the ring (not w_split):
+    input               w_split,        // a pass whose record is there ends unshown
+    input               w_bank,
     input signed [28:0] start,          // the edge before column 0
     input      [15:0]   step,           // points a column, 8.8; 0 counting as 1
     input      [15:0]   gain_a,         // 8.8: an 8-bit sample times gain_a / 256 is its height in rows
@@ -27,6 +32,8 @@ module trace_cols #(parameter AW = 15) (
     output reg [15:0]   wd_a,
     output reg [15:0]   wd_b,
     output reg          busy,
+    output reg          p_split,        // the half of the record the pass reads, for record_port
+    output reg          p_bank,
     output reg          done            // one clock: the pass is in, the bank may be shown
 );
     localparam [8:0] COLS = 9'd300;
@@ -145,6 +152,7 @@ module trace_cols #(parameter AW = 15) (
         for (i = 0; i < 2; i = i + 1) {g_ta[i], g_ba[i], g_tb[i], g_bb[i]} = 32'd0;
         {g_a1, g_a2, g_b1, g_b2, ocol} = {4'd0, 9'd0};
         {req, addr, we, wa, wd_a, wd_b, busy, done} = {1'b0, {AW{1'b0}}, 1'b0, 9'd0, 32'd0, 2'b00};
+        {p_split, p_bank} = 2'b00;
     end
     function signed [15:0] smin(input signed [15:0] x, input signed [15:0] y);
         smin = x < y ? x : y;
@@ -321,12 +329,13 @@ module trace_cols #(parameter AW = 15) (
                 hleft <= npts - kl[16:0];
             end
         end
-        if (!keep) {req, busy, run} <= 3'b000;
+        if (!keep || (w_begin && (!w_split || !p_split || w_bank == p_bank))) {req, busy, run, prep} <= 5'd0;
         if (go && !busy && keep && fly == 3'd0) begin
             busy <= 1'b1;
             prep <= 2'd2;
             {e, stp, g_a, g_b, p_a, p_b} <= {start, step == 16'd0 ? 16'h0100 : step, gain_a, gain_b, pos_a, pos_b};
-            {fst, lw} <= {first, len};
+            {fst, lw, p_split, p_bank} <= {first, len, split, bank};
+            {va, sa, vb, sb, vc, sc, vi, si, vd, ve, vf, vr, we} <= 13'd0;    // nothing of a cancelled pass written
             {f_one, f_hires, f_peak, f_src} <= {one, hires, peak, src};
             f_half <= one && !peak && !hires;
             f_two  <= !one && (peak || hires);

@@ -6,7 +6,7 @@ module tb_trace;
     localparam AW = 10;
     reg               clk = 0, rst = 1;
     always #4 clk = !clk;
-    reg               we, wr, frame, one, hires, peak, src, shown, busy_on;
+    reg               we, wr, frame, one, hires, peak, src, shown, busy_on, rewrite;
     reg      [AW-1:0] waddr, first;
     reg      [AW:0]   len;
     reg      [15:0]   wdata, wd;
@@ -15,16 +15,17 @@ module tb_trace;
     reg      [7:0]    y;
     wire     [AW-1:0] raddr, t_addr;
     wire     [15:0]   rdata, rd, below;
-    wire              t_req, t_gnt, t_val, o_gnt, o_val;
+    wire              t_req, t_gnt, t_val, o_gnt, o_val, p_split, p_bank;
     reg               o_req;
     reg      [AW-1:0] o_addr;
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
     record_port #(.AW(AW)) port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .split(1'b0),
-                                   .bank(1'b0), .raddr(raddr));
+                                   .bank(1'b0), .b_split(p_split), .b_bank(p_bank), .raddr(raddr));
     traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd), .frame(frame), .x(x),
                            .y(y), .on(1'b1), .c_ch1(16'd1), .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3),
-                           .first(first), .shown(shown), .len(len), .one(one), .hires(hires), .peak(peak), .src(src),
+                           .first(first), .shown(shown), .split(1'b0), .bank(1'b0), .rec_new(1'b0), .w_begin(1'b0),
+                           .w_split(1'b0), .w_bank(1'b0), .p_split(p_split), .p_bank(p_bank), .len(len), .one(one), .hires(hires), .peak(peak), .src(src),
                            .req(t_req), .addr(t_addr), .gnt(t_gnt), .val(t_val), .rdata(rdata), .below(below));
     // readout's side, asking at random when busy_on: the drawer waits
     always @(posedge clk) begin
@@ -89,6 +90,13 @@ module tb_trace;
             write(`R_TRACE_GAIN_B, v[9]);
             write(`R_TRACE_POS_A, v[10]);
             write(`R_TRACE_POS_B, v[11]);
+            write(`R_TRACE_CTRL, (v[13] != 0 ? 16'd4 : 16'd0) | v[12] | 16'd8);    // held: a frame starts no pass
+            pulse;
+            repeat (4) @(posedge clk);
+            if (trc.busy) begin
+                $display("FAIL trace: a pass began while held, case %0d", n);
+                errors = errors + 1;
+            end
             write(`R_TRACE_CTRL, (v[13] != 0 ? 16'd4 : 16'd0) | v[12]);
             read(`R_TRACE_STEP, c);
             r32 = v[7];
@@ -103,8 +111,10 @@ module tb_trace;
             end
             pulse;
             // meanwhile: frames, and another view written but not applied
+            rewrite = v[15] == 0 && n % 3 == 1;    // CTRL written again during the pass: bit 6 waits for the next
             for (k = 0; k < 6; k = k + 1) begin
                 repeat ($urandom % 40) @(posedge clk);
+                if (rewrite && k == 0) write(`R_TRACE_CTRL, (v[13] != 0 ? 16'd4 : 16'd0) | v[12]);
                 pulse;
                 r32 = $urandom;
                 write(`R_TRACE_START0 + k, r32[15:0]);
@@ -116,16 +126,27 @@ module tb_trace;
                 read(`R_TRACE_CTRL, c);
                 waited = waited + 1;
             end
-            if (c[4] || c[6] !== (v[15] == 0)) begin
+            if (c[4] || c[6] !== (v[15] == 0 && !rewrite)) begin
                 $display("FAIL trace: TRACE_CTRL %h at the end, case %0d", c, n);
                 errors = errors + 1;
             end
-            pulse;                                  // again: the view applied, not the one written since
-            repeat (3) @(posedge clk);
+            // again: the view applied, not the one written since; a frame may find a word still on its way
+            for (k = 0; k < 20 && (k == 0 || (shown && !trc.busy)); k = k + 1) begin
+                pulse;
+                repeat (2) @(posedge clk);
+            end
+            if (shown && !trc.busy) begin
+                $display("FAIL trace: no second pass, case %0d", n);
+                errors = errors + 1;
+            end
             c = 16'h0010;
             while (c[4] && waited < 200000) begin
                 read(`R_TRACE_CTRL, c);
                 waited = waited + 1;
+            end
+            if (c[6] !== (v[15] == 0)) begin
+                $display("FAIL trace: TRACE_CTRL %h after the second pass, case %0d", c, n);
+                errors = errors + 1;
             end
             for (yi = 0; yi < 240; yi = yi + 1) begin
                 for (xi = 0; xi < 320; xi = xi + 1) begin
