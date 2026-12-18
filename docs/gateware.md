@@ -77,7 +77,9 @@ a simulated chip on 2026-12-17 (`src/fpgaflash.c`, `src/gateware.c`, `tools/gate
 
 ### When the hardware arrives
 
-The probe is needed once, for steps 1 and 2. Everything after that is over USB.
+The probe is needed once, for steps 1 and 2. Everything after that is over USB. The runbook for the bench, with every
+command, its expected output, the stop conditions and the measurements around these steps:
+[gateware-bench.md](gateware-bench.md) (stage 1, and stages 2 to 7).
 
 | # | Do | Expect |
 |---|---|---|
@@ -146,6 +148,7 @@ The board has no schematic. **What stock's V6.1.0 image does with every ball is 
 ## Plan
 
 The work, its order and the stages on the scope: [gateware-plan.md](gateware-plan.md) (2026-12-17; it replaced the phases here).
+How to run those stages at the bench: [gateware-bench.md](gateware-bench.md).
 
 ## Decisions
 
