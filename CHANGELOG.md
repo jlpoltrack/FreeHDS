@@ -10,6 +10,9 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   for work on our own gateware. Keeps a copy of stock's image to fall back on, writes and checks an image, puts
   stock's back, runs the pin mapping, and loads the FPGA again where its gateware can. Nothing uses it by itself. Not yet run
   on a scope.
+- The scope's FPGA code sits behind a backend chosen at boot by the gateware's ID registers (`src/scope_hw.h`,
+  [docs/gateware-firmware.md](docs/gateware-firmware.md)): groundwork for our own gateware. Stock's is driven exactly
+  as before; only stock's backend exists yet.
 - `tools/re/backup.py`: the whole backup over SWD in one command.
 - `tools/re/fabric/`: traces what an FPGA image does with every ball; stock V6.1.0's table is in
   [docs/gateware-tracing.md](docs/gateware-tracing.md).

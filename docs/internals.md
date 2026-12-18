@@ -26,10 +26,19 @@ handler (`0801C3A8`, mode byte `20001C70`) and Mode-key paths (`0803515E`, `0803
 
 Owon's FPGA bitstream stays in place and does the work, as under the stock firmware: it acquires, draws the graticule
 and the trace into the waveform area (x 10-311, y 19-220), which our frame leaves at pixel value 0. `scope_init()`
-(`src/scope.c`) writes the FPGA setup the stock boot writes for CH1 at stock's saved settings (1 ms/div, CH1 1 V/div
-DC, trigger CH1 rising 480 mV auto), in the same order and with the same 220 values (`tools/scope_boot_check.py`
-compares them with the stock boot logged over SWD). It leaves out the generator's table and DACs (output stays off),
-and does not touch U15 or the meter pins.
+(`src/scope.c`, through `src/scope_hw_stock.c`) writes the FPGA setup the stock boot writes for CH1 at stock's saved
+settings (1 ms/div, CH1 1 V/div DC, trigger CH1 rising 480 mV auto), in the same order and with the same 220 values
+(`tools/scope_boot_check.py` compares them with the stock boot logged over SWD). It leaves out the generator's table
+and DACs (output stays off), and does not touch U15 or the meter pins.
+
+**The scope backend** (since 2026-12-18, [gateware-firmware.md](gateware-firmware.md) step 1). `scope.c` keeps what any
+gateware shares: the settings and their limits, the run state, the horizontal position, trigger levels in microvolts,
+and the front end's values from the calibration record (`scope_fe_*` in `scope_priv.h`, in stock's register units, which
+our gateware takes as they are). Every FPGA access of the scope is a backend's: a `const struct scope_hw` of calls named
+by what changed (`scope_hw.h`), chosen once in `scope_init` by `scope_hw_choose` (`scope_hw.c`), which reads `00` and
+`04` first. Only Owon's gateware has a backend so far (`scope_hw_stock.c`: stock's writes, the measurements, the screen
+readout and the record read, as before); our IDs (`FH` `DS`) are logged and also get stock's, whose writes our gateware
+ignores while locked. The table costs one indirection a call: 488 B of fast flash, regtrace's FPGA traces unchanged.
 
 Calibration comes from the unit's own record in MCU flash (`0x0807D800`, read only): front-end trims, position DAC,
 interleave offset and clip limits, `0xD0`. The trigger-delay shift (`22`/`24`) uses the values stock wrote on this
@@ -50,8 +59,8 @@ unit, because its lookup in the record is not decoded yet; the log says so at bo
 ## Vertical ranges and the attenuator relays
 
 Stock's ten ranges, 10 mV to 10 V per division at the BNC (`CHAN1:SCAL` picks the nearest of them), for both
-channels; with a probe 10X, 100X or 1000X only the names at the tip change. A step rewrites, in stock's order (`scope.c`
-`fe_apply`, from `080235C8` and the sweeps in `out/firmware/sweep-vdiv.txt`): the trims `59`/`5A` from the record
+channels; with a probe 10X, 100X or 1000X only the names at the tip change. A step rewrites, in stock's order
+(`scope_hw_stock.c` `fe_apply`, from `080235C8` and the sweeps in `out/firmware/sweep-vdiv.txt`): the trims `59`/`5A` from the record
 (+0x280, +0x2A0), the attenuator and gain `2A`/`58`, the channel position `37`/`38`/`29`, the position DAC `50`/`51`
 (two record points per range, +0x200 and +0x240) with `B2`-`B7`, and the trigger thresholds `33`-`36`.
 
@@ -256,8 +265,8 @@ It cannot help if the bad reads are the majority or if the pair stays wrong for 
 ## Self calibration
 
 `src/selfcal.c` (a stepped state machine, hardware-free over `struct selfcal_ops`, host-tested on a model of the unit in
-`tests/test_selfcal.c`), `selfcal_hw.c` (the ops on `scope.c`, `deepread.c`, `gen.c`; `tests/test_selfcal_hw.c` runs both
-on a fake FPGA with this unit's record), `selfcal_scpi.c` (`:SYSTem:TRIM`), the prompts and results in `scope_ui.c`.
+`tests/test_selfcal.c`), `selfcal_hw.c` (the ops on `scope.c` and its backend, `deepread.c`, `gen.c`;
+`tests/test_selfcal_hw.c` runs both on a fake FPGA with this unit's record), `selfcal_scpi.c` (`:SYSTem:TRIM`), the prompts and results in `scope_ui.c`.
 `selfcal_poll` is called from the scope screen's poll; it never waits: each call makes one change (a range, a trim) and sets
 a time to wait, or reads and analyses one record (about the deep read's time, blocking), and the record buffer is only
 used when no reply is going out (`ready`). Back, a screen change, power-off and the loader's request cancel it; every end
@@ -554,7 +563,7 @@ the reservation. The meter log and waveform records (2026-12-03) took 1,208 B: `
 
 | Candidate | Saves | Risk | Status |
 |---|---|---|---|
-| `scope.c` write trace: one word on the scope, 256 on the host | 1,016 B | None on screen or over SCPI: its contents were read only over SWD; `scope_boot_check.py` compares the boot setup on the host | Done |
+| The scope's write trace (`scope_hw_stock.c`): one word on the scope, 256 on the host | 1,016 B | None on screen or over SCPI: its contents were read only over SWD; `scope_boot_check.py` compares the boot setup on the host | Done |
 | `log.c` ring, 2 to 1 KB | 1,024 B | Low: `:DEBug:LOG` and `swdlog.py` keep half the history; a boot's log may no longer fit | Owner's call (debug value) |
 | `selfcal_ui.c` results text (420 B) built in the record buffer | 420 B | Medium: the buffer is lent to replies and decodes while the results box is up; needs a lock or a redraw from the report | Not done |
 | One view for the scope, meter and generator screens (712, 360 and 88 B) | ~440 B | Medium: every cross-mode caller must refill the view on entry (toasts from SCPI, `modes_toast`); needs the preview and the scope | Not done |
@@ -568,15 +577,17 @@ the reservation. The meter log and waveform records (2026-12-03) took 1,208 B: `
 Over SWD, or over USB with `:DEBug:STATus?` ([scpi.md](scpi.md#debug-commands)): the status block at `0x20000004`
 (state, last `0x3E`/`0x3C` reads, CH1 max/min, settings, frames sent, screen readouts and their last wait for `0x3B` at
 +0x6C-0x77, the last frame's transfer time in microseconds at +0x88, and at +0x8C the open menu: depth, editing (bit 7),
-selected item's id from `menu_scope.h` in the high half) and, from `status.trace_addr`, `scope.c`'s first FPGA register
-write (`status.trace_count` words, register in the high half, value in the low half). The scope keeps one word since
+selected item's id from `menu_scope.h` in the high half) and, from `status.trace_addr`, the scope's first FPGA register
+writes (`scope_hw_stock.c`'s trace: `status.trace_count` words, register in the high half, value in the low half). The
+scope keeps one word since
 2026-11-30 (1 KB of RAM): the boot setup's 220 writes are compared with stock's on the host (`tools/scope_boot_check.py`),
 whose build keeps 256.
 
 ## Deep read and decode alignment
 
 Stock has no decode and no deep-memory command over SCPI; its whole-record read serves only the CSV export
-(`08023F00`). `src/deepread.c` does that read the same way: deep-read mode (`39` = 1, wait for `4E`), a window of the
+(`08023F00`). `src/deepread.c` (the buffer and the pause) and the stock backend (`scope_hw_stock.c` `stock_record`)
+do that read the same way: deep-read mode (`39` = 1, wait for `4E`), a window of the
 whole record (`22` = 0, `1C` = 0, `1E` = 1, `20` = 8000, `25` = 1, `11` = 1 when stopped or waiting), `3A` = 1 and wait
 for `3B`, then two discarded reads and 8000 reads of `4B`/`4C`, then `39` = 0, `4D` = 1. Running, a full setup resumes
 the acquisition (as stock); stopped, the screen's window is written back (stock's stopped redraw, `0804132C(1)`).

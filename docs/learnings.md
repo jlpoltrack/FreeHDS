@@ -69,10 +69,11 @@ reason no longer holds.
   40 MHz as 416 Hz and every check at that rate agreed. Auto Setup surveys at 100 ns and 2 us/div first, where a
   period shows twice on the screen.
 
-- **The 250 MS/s interleave image is the gain difference stock leaves, and `5A` trims it** (scope: `ilv.c`, `scope.c`
-  `fe_trim`, `fe_interleave`; 2026-11-30): stock corrects the second ADC half once per unit (`B3` one record pair,
-  position only, whole counts; `5A` one record word; `D0` the factory menu's "clock phase"), not per range, and leaves 1.2-1.5 %
-  of gain on 10-500 mV (image -42..-44 dB). `ilv_cal` adds per-range `db3` and `d5a` on top (0.14 % a step, linear), zero =
+- **The 250 MS/s interleave image is the gain difference stock leaves, and `5A` trims it** (scope: `ilv.c`, `scope.c`'s
+  front-end values, `scope_hw_stock.c` `fe_trim`, `fe_interleave`; 2026-11-30): stock corrects the second ADC half
+  once per unit (`B3` one record pair, position only, whole counts; `5A` one record word; `D0` the factory menu's
+  "clock phase"), not per range, and leaves 1.2-1.5 % of gain on 10-500 mV (image -42..-44 dB). `ilv_cal` adds
+  per-range `db3` and `d5a` on top (0.14 % a step, linear), zero =
   stock's registers (`scope_boot_check.py` 0 differences); this unit's `d5a` brought the image to -62..-70 dB
   (the owner's bench notes, `results/interleave.md`, `ilvcheck.py`). The loopback's generator is locked to the ADC clock and its DAC
   image at 125 MHz - f looks exactly like a gain error, so gain is judged at 0.2 MHz, never by the 10 MHz line alone.
@@ -224,8 +225,8 @@ reason no longer holds.
   2's digits that the FPGA read-back didn't show (owner, 2026-11-29; whether the setup cures both is to be
   confirmed by eye). A flash by probe resets only the core, so the panel keeps its earlier setup: power-cycle
   before judging the picture. Details: `docs/re/bringup-notes.md` section 6.
-- **Copy stock's per-pass FPGA writes, and test after a power cycle** (scope: `scope_poll`, anything stock's
-  loop rewrites; `out/firmware/emu-idle.log`). FPGA registers survive `mcuflash.py`'s core reset, so
+- **Copy stock's per-pass FPGA writes, and test after a power cycle** (scope: `scope_hw_stock.c` `stock_poll`, anything
+  stock's loop rewrites; `out/firmware/emu-idle.log`). FPGA registers survive `mcuflash.py`'s core reset, so
   values stock left behind hide missing writes: without D6-D9 a sine read 3-7x its frequency only after a power
   cycle (2026-11-29). ADC0 setup hid the same way.
 - **Screen read-back: after `A0` = 1, wait for `A4` to drop before waiting for it to rise** (scope:
@@ -263,7 +264,7 @@ reason no longer holds.
 - **Check trigger positions with an edge taken at the trigger level, one edge a record** (scope: the owner's bench script `tbcheck.py`,
   `WAV:PRE`, `scope_window`; 2026-12-02): a sine's nearest crossing hides whole periods (the record was 250 samples off
   and passed), and the middle of what the screen shows moves when a slow edge is only partly on it (20 columns at 5 ns/div).
-- **The FPGA reads the fine delay `24` as 8 bits** (scope: `record_trigger` in `scope.c`, `cal.c`; 2026-12-02): a negative
+- **The FPGA reads the fine delay `24` as 8 bits** (scope: `record_trigger` in `scope_hw_stock.c`, `cal.c`; 2026-12-02): a negative
   value moves the record's trigger by `24 & 0xFF` samples, and which timebases have it depends on the position and the
   unit's calibration, so a table per timebase fitted at one position fails at others. Fit records against the registers.
 - **A record in flash needs a check written in its own program step, after its data** (scope: `mlog.c` rows, and any

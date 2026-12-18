@@ -1,0 +1,57 @@
+// The scope's backend: the register-level half of scope.c, one per gateware, chosen once at boot by the FPGA's
+// ID registers (docs/gateware-firmware.md). Each call says what changed in scope.c's state (scope_priv.h).
+#ifndef SCOPE_HW_H
+#define SCOPE_HW_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "deepread.h"
+#include "scope.h"
+
+struct scope_hw_status {
+    uint16_t r3e, r3c;     // stock's stopped and triggered words, for scope_info and the status block
+    int16_t max, min;      // CH1's maximum and minimum, counts
+    bool stopped, triggered;
+};
+
+struct scope_hw {
+    uint32_t depth;                 // record points per channel: the horizontal position's limits
+    void (*init)(void);             // the boot setup after fpga_wait_ready; calls scope_priv_setup for its full setups
+    void (*poll)(struct scope_hw_status *s);  // every main-loop pass: status, and what the gateware needs each pass
+    void (*relay_poll)(void);       // ends an attenuator relay pulse when its time is up
+    void (*relay_release)(void);    // ends it now
+    void (*channel)(int ch);        // a channel's whole front end and its trigger levels (range, gain, position)
+    void (*position)(int ch);       // a channel's position, then its trigger levels
+    void (*ch2)(bool on);           // CH2 switched on or off: the front end for the new channel set
+    void (*input)(void);            // the couplings
+    void (*bwl)(void);              // the bandwidth limits
+    void (*trims)(bool d0, bool zero1, bool zero2);  // the interleave trims; d0, zero1, zero2: what moved
+    void (*levels)(int ch);         // a channel's trigger levels
+    void (*trigger)(void);          // source, edge, sweep and coupling
+    void (*force)(void);            // a trigger now
+    void (*run)(bool run);          // starts or stops the acquisition, the setup unchanged
+    void (*peak)(bool on);          // peak detect or sample, taken at the next capture
+    void (*capture)(void);          // a full acquisition setup at sc.tb, sc.h_win and sc.layers, started
+    void (*layers)(void);           // the display layers as sc.layers says (03; ours has the same register)
+    void (*view)(void);             // stopped or paused: the screen's window over the stored record
+    void (*window)(struct scope_window *w);
+    void (*measure)(int ch, struct scope_meas *m);
+    int (*screen)(int ch, int8_t *dst, unsigned n);  // scope_read_screen
+    // n values of the record of length len; false if the gateware didn't answer (logged, d's waits filled)
+    bool (*record)(int ch, int8_t *dst, unsigned n, uint32_t len, struct deep_info *d);
+    void (*wait_stop)(void);        // after a pause: until the acquisition has stopped (bounded, logged)
+    const volatile uint32_t *(*trace)(uint32_t *count);  // scope_trace
+};
+
+extern const struct scope_hw scope_hw_stock;  // scope_hw_stock.c: Owon's gateware
+extern const struct scope_hw *scope_hw;       // the one in use; stock's until scope_hw_choose
+
+// Our gateware answers FH DS at 00 and 04 (docs/gateware-registers.md); anything else is taken for stock's
+#define SCOPE_HW_ID0 0x00U
+#define SCOPE_HW_ID1 0x04U
+bool scope_hw_ours(uint16_t id0, uint16_t id1);
+const struct scope_hw *scope_hw_pick(uint16_t id0, uint16_t id1);  // stock's for anything this build can't drive
+void scope_hw_choose(void);  // reads the IDs once, at scope_init
+
+#endif

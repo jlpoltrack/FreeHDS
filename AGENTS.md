@@ -90,7 +90,7 @@ Startup, hand-over and hardware:
 - **Pass between stage 0, loader and main image with `handoff_jump`, never a system reset**: a reset releases PA1 and *likely*
   powers the board off before Owon's bootloader drives it again.
 - **`scope_init()` writes what stock's boot writes, in its order**: `tools/scope_boot_check.py` must report 0 differences.
-- **Attenuator relays switch only in `scope.c` `fe_gain`/`relay_pulse`, as stock does**: a pulse only when `2A` changes
+- **Attenuator relays switch only in `scope_hw_stock.c` `fe_gain`/`relay_pulse`, as stock does**: a pulse only when `2A` changes
   (200 mV <-> 500 mV/div), never at boot, resume or unasked, never holding `AE`/`7F` past 400 ms (latching relays, checked
   2026-12-02: `docs/internals.md` "Vertical ranges"). `test_scope_vdiv` holds the sequence.
 - **The meter: never select a current path unasked** (a shunt across the leads would short a voltage source; owner): boot,
