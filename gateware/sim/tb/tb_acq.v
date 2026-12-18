@@ -73,7 +73,7 @@ module tb_acq;
                                         acq.trg_i.c == acq.trg_i.nm2}) f_bad = f_bad + 1;
 
     reg [15:0] raw [0:65535];
-    integer    n, len, fi, fo, got, i, cases, act, act_at, words, settings [0:18], mid [0:5], k;
+    integer    n, len, play_n, fi, fo, got, i, cases, act, act_at, words, settings [0:20], mid [0:5], k;
     reg [15:0] prev [0:(1 << AW) - 1];      // the last complete record, as read
     reg        rd_acq_done;                 // this capture's record was read
     integer    prev_n = 0, p_at, p_pos, p_bad = 0, p_seen = 0;    // its words while it is kept
@@ -117,6 +117,7 @@ module tb_acq;
         {wa, ra, wd} = 0;
         n = 0;
         len = 1;
+        play_n = 1;
         cases = 0;
         if (!$value$plusargs("cases=%s", name)) $finish;
         fi = $fopen(name, "r");
@@ -126,10 +127,12 @@ module tb_acq;
         repeat (5) @(posedge clk);
         #1 rst = 0;
         // mode div pre post wait trigger level hysteresis, what to do (1 force, 2 stop, 3 stop once done) and when, the
-        // signal's length, level 2, condition, T1, T2, holdoff, count, high resolution's shift, roll's mid-run read
+        // signal's length, level 2, condition, T1, T2, holdoff, count, high resolution's shift, roll's mid-run read,
+        // the delay, the samples to play (the last held from the signal's end on)
         while ($fscanf(fi, "%d", settings[0]) == 1) begin
-            for (i = 1; i < 19; i = i + 1) got = $fscanf(fi, "%d", settings[i]);
+            for (i = 1; i < 21; i = i + 1) got = $fscanf(fi, "%d", settings[i]);
             len = settings[10];
+            play_n = settings[20];
             for (i = 0; i < len; i = i + 1) got = $fscanf(fi, "%h", raw[i]);
             act = settings[8];
             act_at = settings[9];
@@ -139,6 +142,8 @@ module tb_acq;
             write(`R_ACQ_DIV1, settings[1] >> 16);
             write(`R_ACQ_PRE, settings[2]);
             write(`R_ACQ_POST, settings[3]);
+            write(`R_ACQ_DELAY0, settings[19] & 65535);
+            write(`R_ACQ_DELAY1, settings[19] >> 16);
             write(`R_ACQ_WAIT0, settings[4] & 65535);
             write(`R_ACQ_WAIT1, settings[4] >> 16);
             write(`R_TRG_MODE, settings[5]);
@@ -173,11 +178,13 @@ module tb_acq;
             write(`R_TRG_HOLD0, 16'd9);
             write(`R_TRG_HOLD1, 16'd2);
             write(`R_ACQ_SHIFT, 16'd3);
+            write(`R_ACQ_DELAY0, settings[19] ^ 16'h0005);
+            write(`R_ACQ_DELAY1, 16'h0001);
             repeat (4) @(posedge clk);
             for (i = 0; i < 6; i = i + 1) mid[i] = 0;
             // a record that fits half the ring keeps the last one, if it did too, until it is complete
             p_at = prev_n != 0 && words <= (1 << (AW - 1)) && !settings[0][6] ? 20 + $urandom % 400 : -1;
-            while (n < len && !rd_acq[3] && !rd_acq[5] && !(act == 2 && n > act_at + 8)) begin
+            while (n < play_n && !rd_acq[3] && !rd_acq[5] && !(act == 2 && n > act_at + 8)) begin
                 if ((act == 1 || act == 2) && n == act_at) write(`R_ACQ_CMD, act == 1 ? 16'd4 : 16'd2);
                 else if (settings[18] != 0 && n == settings[18]) begin
                     // Roll, read as the firmware will: the count, low half first, then the four words before it

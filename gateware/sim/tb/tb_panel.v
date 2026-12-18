@@ -17,8 +17,9 @@ module tb_panel;
                 .fe_pos(), .lcd_clk(px_clk), .lcd_hsync(hs), .lcd_vsync(vs), .lcd_de(de), .lcd_rgb(rgb),
                 .lcd_reset(rst_n), .lcd_cs(cs), .lcd_scl(scl), .lcd_sda(sda), .backlight(light), .buzzer(buzz),
                 .probe_comp(comp));
-    panel_model lcd (.px_clk(px_clk), .hsync(hs), .vsync(vs), .de(de), .rgb(rgb), .reset(rst_n), .cs(cs), .scl(scl),
-                     .sda(sda));
+    // panel.v's own margin, 5 clocks (40 ns) either side of the pixel clock's edges: a clock less fails
+    panel_model #(.MIN_NS(39.0)) lcd (.px_clk(px_clk), .hsync(hs), .vsync(vs), .de(de), .rgb(rgb), .reset(rst_n),
+                                      .cs(cs), .scl(scl), .sda(sda));
 
     // 48 setup writes: stock waits 5 ms after each, here 60 us, a little more than a transfer takes
     reg [23:0] list [0:127];

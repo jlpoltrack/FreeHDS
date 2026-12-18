@@ -32,10 +32,11 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `14`, `15` | ACQ_PRE, ACQ_POST | read, write | 0, `8000` | Words before the trigger's, and from it on (1 or more). Together at most 32,768 |
 | `16`, `17` | ACQ_WAIT | read, write | 20 ms | In auto: clocks from armed to a trigger of its own, 32 bits |
 | `18` | ACQ_SHIFT | read, write | 0 | High resolution: the window's sum is rounded and shifted right by this many bits (0 to 31), then clipped to 16 bits |
-| `1A` | ACQ_STATUS | read | | Bits 2:0: 0 idle, 1 starting (or waiting for a trace pass, below), 2 filling, 3 armed, 4 after the trigger, 5 done. Bit 3: the record is ready. Bit 4: by a real trigger. Bit 5: the settings were refused, nothing started |
+| `1A` | ACQ_STATUS | read | | Bits 2:0: 0 idle, 1 starting (or waiting for a trace pass, below), 2 filling, 3 armed, 4 after the trigger (the delay included), 5 done. Bit 3: the record is ready. Bit 4: by a real trigger. Bit 5: the settings were refused, nothing started |
 | `1B` | ACQ_FRAC | read | 0 | Where the signal passed the level: bits 7:0 how far before the trigger's sample, in 1/256 of the time between two samples (8 ns, interleaved 4). Bit 8: interleaved, that sample is lane B's, 4 ns after A's |
-| `1C`, `1D` | ACQ_SUB | read | 0 | Clocks from the start of the trigger word's window to the trigger's sample |
-| `1E`, `1F` | ACQ_COUNT | read | 0 | Words written since the start, 32 bits, wrapping. Read `1E` then `1F`: `1E` holds still while its own read is under way and passes its high half to `1F` as the read ends; `1F` alone gives the last such pair's (0 after a start). A start clears both |
+| `1C`, `1D` | ACQ_SUB | read | 0 | Clocks from the start of the trigger word's window to the trigger's sample (that word is number PRE - DELAY of the record, below: before it with a delay past PRE) |
+| `1E`, `1F` | ACQ_COUNT | read | 0 | Words written since the start (a delay's included), 32 bits, wrapping. Read `1E` then `1F`: `1E` holds still while its own read is under way and passes its high half to `1F` as the read ends; `1F` alone gives the last such pair's (0 after a start). A start clears both |
+| `20`, `21` | ACQ_DELAY | read, write | 0 | Trigger delay: words from the trigger's on that come before POST's, 24 bits (`21` bits 7:0). The ring is written all the while, so the record is the PRE + POST words that end DELAY + POST words from the trigger's, its first DELAY - PRE words after the trigger's word. Not used in roll; even with two words a window (below) |
 | `30` | TRG_MODE | read, write | 0 | Bits 1:0: the direction, 0 rising, 1 falling, 2 or 3 either (for each kind below). Bit 2: the channel (interleaved: both lanes). Bits 6:4: the kind, below. Bits 12:8: 0 DC; 1 to 24 AC coupling, the mean taken over about 2^n clocks (25 to 31 act as 24). From a start the mean begins again, its step 1/2 and halving each time the samples since double: a capture that arms within a few periods of the start sees the trigger point move (a sine started at the worst phase, level at its middle: 4 % of a period after one period, 1 % after ten) |
 | `31` | TRG_LEVEL | read, write | 0 | ADC counts, signed |
 | `32` | TRG_HYST | read, write | 12 | Counts the signal must have been on the other side of a level since the start; 0 counts as 1. Past the ADC's range it never triggers. For both levels |
@@ -76,6 +77,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `94` | POINTS_IDX | read, write | 0 | Bits 8:0 the column, bit 9 the channel (0 CH1): the screen point POINTS_DATA gives next |
 | `95` | POINTS_DATA | read | | That column's top bytes of the highest and the lowest value, bits 15:8 and 7:0, signed; `807F` where it has no span and past column 299. Each read moves on a column, from 299 to the other channel's 0 |
 | `96` | FREQ_GATE | read, write | 100 | The counters' gate in milliseconds; 0 counts as 1. A gate ends when its milliseconds reach this, so a smaller value ends a longer gate at its next millisecond |
+| `97` | FREQ_LEVEL | read, write | 0 | The counters' levels in ADC counts, signed as TRG_LEVEL: bits 7:0 lane A's (CH1), 15:8 lane B's (CH2, or CH1 with one channel) |
 | `A0` | SHOT_LOAD | read, write | 0 | The screen read back, as stock's screenshot: 1 starts at the pixel SHOT_ADDR and clears SHOT_READY, taken only while SHOT_ON. Pixels are made as read, as the panel shows them (traces and graticule included); the first is ready within 5 µs (the walk to SHOT_ADDR). Reads 1 until then |
 | `A1` | SHOT_ADDR0 | read, write | 0 | The band's first pixel, 0 the top left, 320 a row: low half |
 | `A2` | SHOT_ADDR1 | read, write | 0 | Bit 0: its bit 16 |
@@ -89,10 +91,11 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `CD` | PALETTE_DOTS | read, write | 0 | RGB565 of the graticule's dots and centre axes, as stock's `CD` |
 | `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). A write also applies D1-D7 as written so far, from the next pass. Bit 4 reads 1 while a pass runs; bit 5 while a record is shown (below); bit 6 once a pass of the record shown now, with the view applied, is on the screen (a record completing, or a capture writing over the shown one, clears it) |
 | `D1` | TRACE_START0 | read, write | 0 | START bits 15:0: the edge before column 0, in 1/256 record points, signed; D3 holds bits 31:16, of which 28:0 count |
-| `D2` | TRACE_STEP | read, write | 0 | Points a column, 8.8 (`0100` one point); 0 counting as `0100` |
+| `D2` | TRACE_STEP | read, write | 0 | Points a column, 8.8 (`0100` one point); with D8 below it, 8.16. 0 in both counts as one point |
 | `D3` | TRACE_START1 | read, write | 0 | START bits 31:16 |
 | `D4`, `D5` | TRACE_GAIN_A, _B | read, write | `0100` | Rows a channel's 8-bit sample count, 8.8: `0100` one row a count; a high-resolution sum counts as 1/256 of a sample |
 | `D6`, `D7` | TRACE_POS_A, _B | read, write | 0 | Rows a channel's 0 is raised, signed |
+| `D8` | TRACE_STEP_FINE | read, write | 0 | Bits 7:0: the step's 8 bits below TRACE_STEP's, so a step of 0.025 point (5 ns/div) is `0006` `66` (0.02 % short) where `0006` alone was 6 % short. 0, its reset, leaves TRACE_STEP's meaning as it was |
 | `F8` | PANEL_RESET | read, write | | Any write resets the panel for 0.77 ms; it is also reset once by itself when the PLL has locked. Reads 1 when the panel is out of reset |
 | `FC` | PANEL_SETUP | read, write | 0 | A write sends 16 bits to the panel's setup registers, in 52 us. One more may wait; the next replaces it. A word waits while the panel is in reset (`F8`). Reads 1 while any is left |
 
@@ -103,9 +106,9 @@ one is still running or the columns are held, a pass takes the view last applied
 through its port and shows the 300 columns once all are in. A **point** is one sample of each channel in the record:
 a word (two channels; peak and high resolution of one channel), half a word (one channel and interleaved: the earlier
 sample in bits 7:0) or two words (peak and high resolution of two channels). A peak point spans its minimum and maximum.
-Column c covers START + c x STEP to START + (c + 1) x STEP: it spans, for each channel, the points inside and the
-trace's value at both edges, taken between the two points around an edge in proportion (rounded down), so columns join
-and a view zoomed in draws lines. Nothing is drawn where there is no point: before the record, after it, or for the
+Column c covers START + c x STEP to START + (c + 1) x STEP, its edges placed to 1/65536 point (STEP 8.16, START's
+1/256 extended): it spans, for each channel, the points inside and the trace's value at both edges, taken between the
+two points around an edge in proportion to its 1/256 (rounded down), so columns join and a view zoomed in draws lines. Nothing is drawn where there is no point: before the record, after it, or for the
 channel not captured. A value v (an 8-bit sample times 256, or a high-resolution sum) sits on row 119 - POS - v x GAIN
 / 65536, rounded down; column c's centre is x = 12 + c, so the point at x is START + (c + 1/2) x STEP (a trigger on
 x 160 needs START = its point - 148.5 x STEP). The pen is 3 pixels square, *likely* as stock's (its two real
@@ -150,6 +153,8 @@ Other words read 0.
   MIN) / 2 rounded down, the hysteresis the larger of (MAX - MIN) / 8 rounded down and 256 (one count), the upper and lower
   levels the middle plus and less it; 10 % is MIN + (MAX - MIN) x 205 / 2048 and 90 % MAX less the same, rounded down.
   So a pass judges edges by the levels of the shown pass before it: after a change of signal, the second set counts.
+  The same after a change between high resolution (levels in sums) and 8-bit points: the first set's edges and widths
+  are judged by the other format's levels.
 - **Edges:** a rise where a point's high reaches the upper level (at or above) while the low state holds, a fall where its
   low reaches the lower level (at or below) while the high one does; at most one a point. A pass starts in neither
   state: the first point that reaches a level sets it (the lower if both), with no edge. Widths are counted only between
@@ -157,15 +162,16 @@ Other words read 0.
 - **Rise time:** from the last point whose low is at or below 10 % to the first after it whose high is at or above 90 %
   (one at or below 10 % between starts it again); fall time the other way round. A point first ends one, then may start
   the next, so with MAX close to MIN every point does both: ignore the times of a flat signal.
-- A high-resolution pass sets its levels in sums: the counters then compare samples against them, so they need a pass
-  of 8-bit samples first.
 
 **The frequency counters**, CH1 on lane A and CH2 on lane B (in a one-channel mode both lanes carry that channel's
-samples), take the live samples after the vertical scaling, every clock, whether a capture runs or not. Each has a
-comparator as the measurements', with its channel's levels (a sample counting its value times 256). In each gate it counts
-the rising edges after the first (EDGES) and the clocks of 8 ns from the first to the last (CLOCKS): the frequency is
-EDGES x 125 MHz / CLOCKS, none with EDGES 0. Both publish at the gate's end, their SEQ moving on together; gates follow
-each other from the reset, and a rise in the clock that ends a gate is the next gate's first. Read SEQ, the words, SEQ again.
+samples), take the live samples after the vertical scaling, every clock, whether a capture runs or not. Each follows its
+FREQ_LEVEL as the trigger its level, not the measurements' levels (owner, 2026-12-18): a rise is a sample at or above
+the level after one at or below the level less TRG_HYST as written (12 counts at least, whatever is written; no AC
+coupling). The firmware writes each channel's own DC trigger level there. A reset clears the counts. In each gate it
+counts the rising edges after the first (EDGES) and the clocks of 8 ns from the first to the last (CLOCKS): the
+frequency is EDGES x 125 MHz / CLOCKS, none with EDGES 0. Both publish at the gate's end, their SEQ moving on together;
+gates follow each other from the reset, and a rise in the clock that ends a gate is the next gate's first. Read SEQ, the
+words, SEQ again.
 
 **The 600 screen points:** for each column and channel, the top bytes of the highest and the lowest value of the span its
 trace is drawn from (interpolated edges included, before gain and position), as stock's 300 minimum and maximum pairs a
@@ -197,8 +203,8 @@ clipped: the firmware, which knows how many samples went in, scales it once a re
 sum, 128 x samples, just fits 16 bits. The samples summed are the 8-bit ones of the record, after the vertical scaling
 has rounded them: their fraction is not kept.
 
-**Roll** (ACQ_MODE bit 6) fills the whole ring without end: it never arms, PRE, POST and the trigger are not used (nor
-refused, but for trigger kind 7), a force does nothing, and RD_POS is the ring's own address. ACQ_STATUS reads 2 while
+**Roll** (ACQ_MODE bit 6) fills the whole ring without end: it never arms, PRE, POST, DELAY and the trigger are not used
+(nor refused, but for trigger kind 7), a force does nothing, and RD_POS is the ring's own address. ACQ_STATUS reads 2 while
 it runs and 0 after the stop; bit 3 never sets. Word k since the start sits at k modulo the ring's size. To read the
 newest words: read ACQ_COUNT, write RD_POS, then read only words below that count (RD_DATA fetches two ahead, so a batch
 read on past the count, without a new RD_POS, can give two stale words). In the two-word formats the count is odd
@@ -217,13 +223,22 @@ lane). A start counts as a crossing for the Nth edge, so T1 runs from the start.
 after a start, so a burst needs a pre-trigger time of at least its length. A runt is seen only if it rises HYST above
 the lower level (falls HYST below the upper). Kind 7 is refused.
 
-The trigger always compares every sample, whatever DIV is. Its word is number PRE of the record, and the moment is `SUB`
-clocks (and 4 ns in lane B) into that word's window, less `FRAC`. **Refused settings:** POST or DIV 0, more than 32,768
-words, mode 3, trigger kind 7, peak detect with high resolution, odd counts with either on two channels. A stop before
-the end leaves no record.
+The trigger always compares every sample, whatever DIV is. Its word is number PRE - DELAY of the record (negative: that
+many words before its first), and the moment is `SUB` clocks (and 4 ns in lane B) into that word's window, less `FRAC`,
+as without a delay. **Refused settings:** POST or DIV 0, more than 32,768 words, mode 3, trigger kind 7, peak detect
+with high resolution, odd PRE, POST or DELAY with either on two channels. A stop before the end, the delay's included,
+leaves no record.
 
-**A capture:** write the settings, 1 to ACQ_CMD, poll ACQ_STATUS for bit 3, read SUB and FRAC, 0 to RD_POS, then read
-RD_DATA as often as there are words: 32,768 take about 5 ms.
+**The trigger delay** counts record words, not clocks, so it means the same at every DIV: a word is a window (two in
+peak and high resolution of two channels, where it must be even), a window DIV or 2 x DIV clocks (the table below), so
+interleaved at DIV 1 a word is 8 ns and two samples. Its 24 bits reach 16.7 million words: stock's largest
+horizontal position, 5 million samples from the screen's centre, is 5 million words with two channels and 2.5 million
+with one. With PRE 0 and DELAY d, the record begins d words after the trigger's; with d below PRE the trigger sits PRE -
+d words in, as PRE - d would put it. While it runs the capture reads 4 and writes its half of the ring (or all of it) as
+before, the count moving on.
+
+**A capture:** write the settings (DELAY 0 for a trigger in the record), 1 to ACQ_CMD, poll ACQ_STATUS for bit 3, read
+SUB and FRAC, 0 to RD_POS, then read RD_DATA as often as there are words: 32,768 take about 5 ms.
 
 **The record read and drawn is the last complete one**, from the moment bit 3 of ACQ_STATUS sets. A capture of at most
 half the ring (16,384 words) that follows one such writes the other half, so the last record stays readable and drawn

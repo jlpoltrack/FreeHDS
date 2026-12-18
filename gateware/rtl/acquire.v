@@ -1,5 +1,5 @@
-// One capture: windows of samples into a ring until POST words from the trigger's on are in (roll: without end), every
-// setting taken at the start. Samples are delayed to meet the trigger; docs/gateware-registers.md has the formats.
+// One capture: windows of samples into a ring until DELAY + POST words from the trigger's on are in (roll: without
+// end), every setting taken at the start. Samples are delayed to meet the trigger; docs/gateware-registers.md: formats.
 `include "fh_regs.vh"
 module acquire #(parameter AW = 15) (
     input                   clk,
@@ -28,6 +28,7 @@ module acquire #(parameter AW = 15) (
     output reg              rec_hires,
     output reg              rec_src,
     output reg              rec_peak,
+    output           [7:0]  hyst_now,   // TRG_HYST as written, for the frequency counters
     output reg       [AW:0] rec_len,    // its words (roll: the ring's)
     output reg              rec_new,    // one clock: the shown record changed (completed, or a begin wrote over it)
     output reg              w_begin,    // one clock: a capture begins writing, into half w_bank or (not w_split) all
@@ -42,9 +43,11 @@ module acquire #(parameter AW = 15) (
     reg [4:0]  shift_w, shift;
     reg [23:0] div_w, div;
     reg [15:0] pre_w, post_w;
+    reg [23:0] delay_w;
     reg [31:0] wait_w;
     reg [12:0] trg_w, trg;                  // bits 1:0 edge, 2 channel, 6:4 kind, 12:8 AC
     reg [7:0]  level_w, level, hyst_w, hyst, level2_w, level2;
+    assign hyst_now = hyst_w;
     reg [1:0]  cond_w, cond;
     reg [31:0] t1_w, t1, t2_w, t2, hold_w, hold;
     reg [15:0] count_w, count;
@@ -113,7 +116,13 @@ module acquire #(parameter AW = 15) (
     // a waiting begin goes when the pass is done; a new start or a stop drops it
     wire          go_w    = (begin_now || (waiting && !start && !(stop && state != DONE))) && !clash;
     reg  [15:0]   need, remain;             // words still to come before arming, and from the trigger's window on
-    wire [15:0]   base = state == ARMED ? post_n : remain, less = base - {14'd0, words};
+    // The delay, in windows: DELAY words before POST's count begins; dly while they run (state POST)
+    reg  [23:0]   dwin, dleft;
+    reg           dw0, dw1, dw2, d1, dly;   // dwin is 0, 1, 2; dleft is 1
+    reg  [AW-1:0] back_n;                   // PRE less DELAY: the trigger's word less the record's first
+    wire          pair_w = (mode_w[2] || mode_w[5]) && mode_w[1:0] == 2'd0;
+    wire [23:0]   dwin_w = pair_w ? {1'b0, delay_w[23:1]} : delay_w;
+    wire [15:0]   base = remain, less = base - {14'd0, words};     // remain is post_n until the trigger (timing)
     wire [15:0]   after = win_end ? less : base;    // win_end only chooses: it comes late in the clock
     wire          after0 = win_end ? less == 16'd0 : base == 16'd0;
     reg  [31:0]   wait_n;
@@ -126,6 +135,8 @@ module acquire #(parameter AW = 15) (
         count_w = 16'd1;
         prep   = 3'd7;
         fresh  = 1'b1;
+        {delay_w, dwin, dleft, dw0, dw1, dw2, d1, dly} = {72'd0, 5'b10000};
+        back_n = {AW{1'b0}};
     end
 
     // Peak detect
@@ -176,6 +187,8 @@ module acquire #(parameter AW = 15) (
             `R_ACQ_DIV1:  div_w[23:16] <= wd[7:0];
             `R_ACQ_PRE:   pre_w <= wd;
             `R_ACQ_POST:  post_w <= wd;
+            `R_ACQ_DELAY0: delay_w[15:0] <= wd;
+            `R_ACQ_DELAY1: delay_w[23:16] <= wd[7:0];
             `R_ACQ_WAIT0: wait_w[15:0] <= wd;
             `R_ACQ_WAIT1: wait_w[31:16] <= wd;
             `R_TRG_MODE:  trg_w <= wd[12:0];
@@ -271,15 +284,25 @@ module acquire #(parameter AW = 15) (
                 wait_n   <= wait_n - 32'd1;
                 auto_hit <= auto_on && wait_n == 32'd0;
                 if (accept) begin
-                    cfirst   <= win - pre_n[AW-1:0];
+                    cfirst   <= win - back_n;
                     trg_sub  <= sub;
                     real_trg <= fire;
                     lane_b   <= fire && fire_b;
-                    remain   <= after;
-                    state    <= after0 ? DONE : POST;
+                    remain   <= dw0 ? after : post_n;
+                    state    <= dw0 && after0 ? DONE : POST;
+                    // the trigger's window is the delay's first; a delay of one window ends with it
+                    dly      <= !dw0 && !(win_end && dw1);
+                    dleft    <= win_end ? dwin - 24'd1 : dwin;
+                    d1       <= win_end ? dw2 : dw1;
                 end
             end
-            POST: begin
+            POST: if (dly) begin
+                if (win_end) begin
+                    dleft <= dleft - 24'd1;
+                    d1    <= dleft == 24'd2;
+                    if (d1) dly <= 1'b0;
+                end
+            end else begin
                 remain <= after;
                 if (after0) state <= DONE;
             end
@@ -290,8 +313,8 @@ module acquire #(parameter AW = 15) (
         if (start) begin
             state <= IDLE;
             refused <= div_w == 24'd0 || mode_w[1:0] == 2'd3 || trg_w[6:4] == 3'd7 || (mode_w[2] && mode_w[5]) ||
-                       (!mode_w[6] && (total > SIZE || post_w == 16'd0 ||          // roll uses no PRE and POST
-                                       ((mode_w[2] || mode_w[5]) && mode_w[1:0] == 2'd0 && (pre_w[0] || post_w[0]))));
+                       (!mode_w[6] && (total > SIZE || post_w == 16'd0 ||  // roll uses no PRE, POST and DELAY
+                                       (pair_w && (pre_w[0] || post_w[0] || delay_w[0]))));
             {auto_on, src, peak} <= {mode_w[4], mode_w[3] && mode_w[0], mode_w[2]};
             {roll, hires} <= mode_w[6:5];
             n_split <= !mode_w[6] && {1'b0, pre_w} + {1'b0, post_w} <= SIZE >> 1;
@@ -307,6 +330,10 @@ module acquire #(parameter AW = 15) (
             div    <= div_w;
             pre_n  <= pre_w;
             post_n <= post_w;
+            remain <= post_w;
+            back_n <= pre_w[AW-1:0] - delay_w[AW-1:0];
+            dwin   <= dwin_w;
+            {dw0, dw1, dw2} <= {dwin_w == 24'd0, dwin_w == 24'd1, dwin_w == 24'd2};
             wait_n <= wait_w;
             trg    <= trg_w;
             level  <= level_w;
@@ -354,6 +381,8 @@ module acquire #(parameter AW = 15) (
             `R_ACQ_DIV1:   rd <= {8'd0, div_w[23:16]};
             `R_ACQ_PRE:    rd <= pre_w;
             `R_ACQ_POST:   rd <= post_w;
+            `R_ACQ_DELAY0: rd <= delay_w[15:0];
+            `R_ACQ_DELAY1: rd <= {8'd0, delay_w[23:16]};
             `R_ACQ_WAIT0:  rd <= wait_w[15:0];
             `R_ACQ_WAIT1:  rd <= wait_w[31:16];
             `R_ACQ_STATUS: rd <= {10'd0, refused, real_trg, ready, state};
@@ -389,6 +418,8 @@ module acquire #(parameter AW = 15) (
             div_w  <= 24'd1;
             pre_w  <= 16'd0;
             post_w <= SIZE[15:0];
+            delay_w <= 24'd0;
+            dly    <= 1'b0;
             wait_w <= 32'd2500000;          // 20 ms
             trg_w  <= 13'd0;
             level2_w <= 8'd0;

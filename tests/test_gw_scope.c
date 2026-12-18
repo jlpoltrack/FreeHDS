@@ -1,5 +1,7 @@
 // scope.c and scope_hw_fh.c through scope.h on our gateware's Verilated core (gw_model.h): boot, every range's pins,
-// captures of known ADC streams, Single, the screen readout, the traces on the panel, roll, the attenuator's timing.
+// captures of known ADC streams, Single, the screen readout, the traces on the panel, positions past the record (the
+// trigger delay), positions within it, CH2 as the source, two-channel peak, a 5 ns/div period on the panel, roll, the
+// attenuator's timing, a boot at 500 mV/div, and another map's gateware left alone.
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -25,11 +27,13 @@ static int failures, checks;
     } while (0)
 
 static uint16_t att_writes[16];
-static unsigned n_att;
+static unsigned n_att, n_writes;
+static bool other_map;  // VERSION reads as the next map's
 
-uint16_t fpga_read(uint8_t index) { return gw_read(index); }
+uint16_t fpga_read(uint8_t index) { return index == 0x05 && other_map ? gw_read(index) + 1 : gw_read(index); }
 void fpga_write(uint8_t index, uint16_t value) {
     if (index == 0x60 && n_att < 16) att_writes[n_att++] = value;
+    n_writes++;
     gw_write(index, value);
 }
 uint32_t board_millis(void) { return (uint32_t)(gw_time_ns() / 1000000U); }
@@ -45,7 +49,7 @@ void log_printf(const char *fmt, ...) {
 
 // ---- the ADC's streams: per channel a sine (or nothing), interleaved B half a clock late ----
 
-static struct {
+static struct sig {
     double period, amp, phase;  // clocks; counts
     bool on;
 } sig[2];
@@ -143,9 +147,62 @@ static unsigned match(const int8_t *r, int k, double per_value, bool ilv, const 
 
 static int level_now(void) { return (int8_t)(fpga_read(0x31) & 0xFF); }
 
+// CH1's scaled stream at clock t (interleaved, a half clock on: half B)
+static double stream_at(double t, bool ilv, const struct vert *v) {
+    bool half_b = ilv && fmod(t, 1.0) != 0.0;
+    int in = sample(0, t);
+    return half_b ? scaled(in, v->off_b, v->clip_b, v->trim_b) : scaled(in, 0, v->clip_a, v->trim_a);
+}
+
+// The trigger where the record says it is (value 0 at clock t0), on the stream itself: it holds outside the record too.
+// Between the sample at or after it and the one before.
+static bool stream_trigger(double t0, double per_value, bool ilv, const struct vert *v, double trig, bool falling) {
+    double t = t0 + trig * per_value, dt = ilv ? 0.5 : 1.0, b = ceil(t / dt) * dt, a = b - dt;
+    double x0 = stream_at(a, ilv, v), x1 = stream_at(b, ilv, v), at = x0 + (x1 - x0) * (t - a) / dt;
+    printf("  the stream at the trigger (clock %.2f): %.1f, level %d, slope %.0f\n", t, at, level_now(), x1 - x0);
+    return fabs(at - level_now()) <= 1.5 && (falling ? x1 < x0 : x1 > x0);
+}
+
+// The panel's CH1 against the record: in every column within the record's values there, pen included; column 299's
+// centre is the border's x 311. Columns past the record are skipped. Returns the columns checked; *bad those without
+// the trace or with pixels astray.
+static unsigned panel_check(const int8_t *rec, double per_col, double start, unsigned *bad) {
+    const uint16_t *px = gw_panel_frame();
+    unsigned n = 0;
+    *bad = 0;
+    for (unsigned c = 0; c < 299; c++) {
+        int mx = -200, mn = 200;
+        // the pen is 3 pixels: the columns either side reach in
+        int k0 = (int)ceil(start + (c - 1.0) * per_col) - 1, k1 = (int)floor(start + (c + 2.0) * per_col) + 1;
+        if (k0 < 0 || k1 >= (int)DEEP_LEN) continue;
+        for (int k = k0; k <= k1; k++) {
+            mx = rec[k] > mx ? rec[k] : mx;
+            mn = rec[k] < mn ? rec[k] : mn;
+        }
+        bool seen = false, stray = false;
+        for (int y = 20; y < 220; y++) {
+            if (px[y * 320 + 12 + c] != 0xF800) continue;
+            bool in = y >= 119 - mx - 2 && y <= 119 - mn + 2;
+            seen = seen || in;
+            stray = stray || (!in && (y > 119 - mn + 4 || y < 119 - mx - 4));
+        }
+        n++;
+        *bad += !seen || stray;
+
+    }
+    return n;
+}
+
+// Until the record's own pass is on the panel
+static void wait_drawn(void) {
+    scope_poll();
+    uint32_t f0 = gw_panel_frames();
+    while (!(fpga_read(0xD0) & 0x40) || gw_panel_frames() < f0 + 2) gw_run_us(200);
+}
+
 // A Single capture of the stream; the record read back of channel ch and its trigger checked: the record crosses the
-// level there, on the edge asked for
-static void single_capture(bool falling, double per_value, bool ilv, const char *what) {
+// level there, on the edge asked for, and so does the stream; the trigger at value want_trig
+static void single_capture(bool falling, double per_value, bool ilv, const char *what, double want_trig) {
     scope_set_edge(falling);
     scope_set_sweep(SCOPE_SWEEP_SINGLE);
     if (getenv("GW_DEBUG")) {
@@ -169,9 +226,10 @@ static void single_capture(bool falling, double per_value, bool ilv, const char 
     double t0 = 0;
     unsigned bad = match(rec1, 0, per_value, ilv, &v, &t0);
     int lev = level_now();
-    double at = interp(rec1, w.trig), slope = interp(rec1, w.trig + 1) - interp(rec1, w.trig - 1);
+    bool inside = w.trig >= 1 && w.trig < DEEP_LEN - 2;
+    double at = inside ? interp(rec1, w.trig) : lev, slope = interp(rec1, w.trig + 1) - interp(rec1, w.trig - 1);
     printf("%s: %u of %u values differ, trigger at %.2f (pre %lu), record there %.1f, level %d, slope %.1f\n",
-           what, bad, DEEP_LEN, w.trig, (unsigned long)w.pre, at, lev, slope);
+           what, bad, DEEP_LEN, w.trig, (unsigned long)w.pre, at, lev, inside ? slope : 0.0);
     if (bad && getenv("GW_DEBUG")) {
         unsigned shown = 0;
         for (unsigned i = 0; i < DEEP_LEN && shown < 12; i++) {
@@ -184,22 +242,26 @@ static void single_capture(bool falling, double per_value, bool ilv, const char 
         }
     }
     CHECK(bad == 0);
-    CHECK(fabs(at - lev) <= 2.5 && (falling ? slope < 0 : slope > 0));
-    CHECK(fabs(w.trig - DEEP_LEN / 2.0) < 4);  // h 0: the record's middle
+    CHECK(!inside || (fabs(at - lev) <= 2.5 && (falling ? slope < 0 : slope > 0)));
+    CHECK(stream_trigger(t0, per_value, ilv, &v, w.trig, falling));
+    CHECK(fabs(w.trig - want_trig) < 4);
 }
 
 // ---- tests ----
 
-static void boot(void) {
+// range: CH1's as loaded (4, 200 mV/div: no attenuator to move at boot)
+static void boot(int range) {
     CHECK(gw_open(NULL));
     while (fpga_read(0x49) != 1) {}  // fpga_wait_ready
     fpga_write(0x0C, 0x5A01);        // the generator's group opened as gen.c would: init keeps it
     fpga_write(0x0D, 0x10);
-    sc.ch1.range = 4;  // 200 mV/div: settings as loaded, no attenuator to move at boot
+    sc.ch1.range = range;
+    sc.ch2.range = 4;
     scope_init();
     CHECK(scope_hw == &scope_hw_fh);
+    if (other_map) return;
     CHECK(fpga_read(0x0C) == 1 && fpga_read(0x0D) == 0x1E);
-    CHECK(fpga_read(0x50) == 1 && fpga_read(0x60) == 0);
+    CHECK(fpga_read(0x50) == 1 && fpga_read(0x60) == (range >= 5 ? 0x100 : 0));  // 500 mV and up: lines to move
     scope_set_probe(1, 1);
     scope_set_probe(2, 1);
     // The MCU's layer clear (pixel value 0): the traces below show; palette as the UI sets it
@@ -226,7 +288,7 @@ static void captures(void) {
     // Two channels at 5 us/div (125 MS/s, a value a clock); both records against their streams
     scope_set_display(2, true);
     scope_set_timebase(9);
-    single_capture(false, 1, false, "two channels, 5 us, rising");
+    single_capture(false, 1, false, "two channels, 5 us, rising", DEEP_LEN / 2.0);
     struct vert v;
     vert_now(&v);
     double t0;
@@ -247,33 +309,12 @@ static void captures(void) {
     CHECK(pairs && scr[2 * 148] >= level_now() - 3 && scr[2 * 148 + 1] <= level_now() + 3);
 
     // The traces drawn by the FPGA from the record: CH1's colour in every column, within its values there
-    scope_poll();
-    uint32_t f0 = gw_panel_frames();
-    while (!(fpga_read(0xD0) & 0x40) || gw_panel_frames() < f0 + 2) gw_run_us(200);
+    wait_drawn();
     const uint16_t *px = gw_panel_frame();
     struct scope_window w;
     scope_window(&w);
-    double per_col = 25, start = w.trig - 148.5 * per_col;  // 5 us/div at 125 MS/s: 25 values a column
-    unsigned cols_ok = 0, stray = 0;
-    for (unsigned c = 0; c < 300; c++) {
-        int mx = -200, mn = 200;
-        // the pen is 3 pixels: the columns either side reach in
-        int k0 = (int)ceil(start + (c - 1.0) * per_col) - 1, k1 = (int)floor(start + (c + 2.0) * per_col) + 1;
-        for (int k = k0; k <= k1; k++) {
-            if (k < 0 || k >= (int)DEEP_LEN) continue;
-            mx = rec1[k] > mx ? rec1[k] : mx;
-            mn = rec1[k] < mn ? rec1[k] : mn;
-        }
-        bool seen = false;
-        for (int y = 20; y < 220; y++) {
-            if (px[y * 320 + 12 + c] != 0xF800) continue;
-            bool in = y >= 119 - mx - 2 && y <= 119 - mn + 2;
-            seen = seen || in;
-            stray += !in && (y > 119 - mn + 4 || y < 119 - mx - 4);
-        }
-        cols_ok += seen;
-    }
-    printf("traces: CH1 in %u of 300 columns, %u pixels astray\n", cols_ok, stray);
+    unsigned wrong, cols = panel_check(rec1, 25, w.trig - 148.5 * 25, &wrong);  // 5 us/div: 25 values a column
+    printf("traces: CH1 checked in %u of 300 columns, %u wrong\n", cols, wrong);
     if (getenv("GW_PPM")) {
         FILE *f = fopen(getenv("GW_PPM"), "wb");
         fprintf(f, "P6 320 240 255\n");
@@ -284,21 +325,22 @@ static void captures(void) {
         }
         fclose(f);
     }
-    CHECK(cols_ok >= 298 && stray == 0);
+    CHECK(cols == 299 && wrong == 0);
     unsigned ch2 = 0;
     for (unsigned k = 0; k < 320 * 240; k++) ch2 += px[k] == 0x07E0;
     CHECK(ch2 > 300);
 
-    // One channel at 10 us/div (DIV 2, two samples a word), falling
+    // One channel at 10 us/div (DIV 2, two samples a word), falling; both counters at CH1's level
     scope_set_display(2, false);
+    CHECK(fpga_read(0x97) == 0x1414);
     scope_set_timebase(10);
-    single_capture(true, 2, false, "one channel, 10 us, falling");
+    single_capture(true, 2, false, "one channel, 10 us, falling", DEEP_LEN / 2.0);
     CHECK(deep_read(2, rec2, 10) == 10 && rec2[0] == 0 && rec2[9] == 0);  // no CH2 in a one-channel record
 
     // Interleaved at 2 us/div: 250 MS/s, half B a half clock later with its own trim and offset
     sig[1].on = false;
     scope_set_timebase(8);
-    single_capture(false, 0.5, true, "interleaved, 2 us, rising");
+    single_capture(false, 0.5, true, "interleaved, 2 us, rising", DEEP_LEN / 2.0);
 
     // Normal: triggered once a record by a real trigger is in
     scope_set_timebase(9);
@@ -339,6 +381,155 @@ static void captures(void) {
     struct scope_meas m;
     scope_measure(1, &m);
     CHECK(m.on && m.max == 0 && m.periods == 0 && m.rate_hz > 0);
+    CHECK(!scope_can_autoset() && !scope_can_selfcal());  // so Auto Setup and self calibration are refused
+}
+
+// Peak with both channels: two words a window, (max, min) of each channel's own stream; the screen readout of CH2 too
+static void peak_two(void) {
+    sig[0] = (struct sig){.period = 277, .amp = 100, .phase = 13, .on = true};
+    sig[1] = (struct sig){.period = 191, .amp = 60, .on = true};
+    scope_set_display(2, true);
+    scope_set_source(1);
+    scope_set_timebase(11);
+    scope_set_peak(true);
+    scope_set_sweep(SCOPE_SWEEP_SINGLE);
+    poll_until(stopped, 50);
+    CHECK(stopped() && (fpga_read(0x11) & 0x04));
+    struct vert v;
+    vert_now(&v);
+    int8_t *recs[2] = {rec1, rec2};
+    for (int k = 0; k < 2; k++) {
+        CHECK(deep_read(k + 1, recs[k], DEEP_LEN) == (int)DEEP_LEN);
+        int amp = (int)sig[k].amp;
+        int top = k ? scaled(amp, v.off_b, v.clip_b, v.trim_b) : scaled(amp, 0, v.clip_a, v.trim_a);
+        int bottom = k ? scaled(-amp, v.off_b, v.clip_b, v.trim_b) : scaled(-amp, 0, v.clip_a, v.trim_a);
+        int hi = -200, lo = 200;
+        bool ordered = true;
+        for (unsigned i = 0; i < DEEP_LEN; i += 2) {
+            ordered = ordered && recs[k][i] >= recs[k][i + 1];
+            hi = recs[k][i] > hi ? recs[k][i] : hi;
+            lo = recs[k][i + 1] < lo ? recs[k][i + 1] : lo;
+        }
+        printf("peak, two channels: CH%d %d..%d (stream %d..%d)%s\n", k + 1, lo, hi, bottom, top,
+               ordered ? "" : ", pairs out of order");
+        CHECK(ordered && hi == top && lo == bottom);
+        int8_t scr[SCOPE_SCREEN_POINTS];
+        CHECK(scope_read_screen(k + 1, scr, SCOPE_SCREEN_POINTS) == (int)SCOPE_SCREEN_POINTS);
+        int shi = -200, slo = 200;
+        for (unsigned c = 0; c < 300; c++) {
+            shi = scr[2 * c] > shi ? scr[2 * c] : shi;
+            slo = scr[2 * c + 1] < slo ? scr[2 * c + 1] : slo;
+        }
+        CHECK(shi == top && slo == bottom);
+    }
+    scope_set_peak(false);
+}
+
+// CH2 as the source: the gateware takes half B's edges; CH2's record crosses the level at the trigger, CH1's need not
+static void ch2_source(void) {
+    sig[0] = (struct sig){.period = 277, .amp = 100, .phase = 13, .on = true};
+    sig[1] = (struct sig){.period = 191, .amp = 60, .phase = 7, .on = true};
+    scope_set_display(2, true);
+    scope_set_timebase(9);
+    scope_set_sweep(SCOPE_SWEEP_AUTO);  // running: positions are set only then
+    scope_set_pos(2, 0);  // the position is analog: the model's stream stays put, the level would not
+    CHECK(scope_set_source(2));
+    scope_set_trigger_uv(-81000);  // -10 counts at 200 mV/div
+    scope_set_edge(true);
+    scope_set_sweep(SCOPE_SWEEP_SINGLE);
+    poll_until(stopped, 50);
+    CHECK(stopped() && (fpga_read(0x30) & 4));
+    struct vert v;
+    vert_now(&v);
+    struct scope_window w;
+    scope_window(&w);
+    CHECK(deep_read(2, rec2, DEEP_LEN) == (int)DEEP_LEN);
+    double t0;
+    CHECK(match(rec2, 1, 1, false, &v, &t0) == 0);
+    double at = interp(rec2, w.trig), slope = interp(rec2, w.trig + 1) - interp(rec2, w.trig - 1);
+    printf("CH2 source: trigger at %.2f, CH2 there %.1f, level %d, slope %.1f\n", w.trig, at, level_now(), slope);
+    CHECK(level_now() == -10 && fabs(at - level_now()) <= 2.5 && slope < 0 && fabs(w.trig - DEEP_LEN / 2.0) < 4);
+    CHECK(fpga_read(0x97) == 0xF614);  // the counters' levels: CH2's -10 on lane B, CH1's 20 on lane A
+    scope_set_edge(false);
+    CHECK(scope_set_source(1));
+    scope_set_trigger_uv(162000);
+}
+
+// Positions past half a record: the trigger before the record, by ACQ_DELAY. The record is the stream DELAY words on,
+// the trigger where the stream crosses the level, the panel the record at x 160 - h. A 37-clock sine shows a word off.
+static void delayed(void) {
+    sig[0] = (struct sig){.period = 37, .amp = 100, .phase = 5, .on = true};
+    sig[1] = (struct sig){.period = 53, .amp = 60, .on = true};
+    scope_set_display(2, true);
+    static const struct {
+        unsigned tb;
+        int32_t h;          // INT32_MAX: as far as scope.c allows (stock's 5 M values)
+        double per_col;     // values a column
+        const char *what;
+    } cases[] = {
+        {9, 40, 25, "5 us/div, h 40: the trigger 1,000 values early"},
+        {9, -40, 25, "5 us/div, h -40: 1,000 values late"},
+        {9, 3000, 25, "5 us/div, h 3000: 71,000 words of delay"},
+        {0, INT32_MAX, 0.025, "5 ns/div, the largest h: 5 M words"},
+        {0, -4000, 0.025, "5 ns/div, h -4000: 100 values late"},
+    };
+    for (unsigned k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+        scope_set_sweep(SCOPE_SWEEP_AUTO);  // running: stopped, h stays within the record held
+        scope_set_timebase(cases[k].tb);
+        scope_set_hoff(cases[k].h);
+        int32_t h = scope_hoff();
+        double want = DEEP_LEN / 2.0 - h * cases[k].per_col;
+        single_capture(false, 1, false, cases[k].what, want);
+        uint32_t delay = fpga_read(0x20) | (uint32_t)fpga_read(0x21) << 16;
+        printf("  h %ld, ACQ_DELAY %lu, PRE %u\n", (long)h, (unsigned long)delay, fpga_read(0x14));
+        double past = h * cases[k].per_col - DEEP_LEN / 2.0;  // values before the record's first
+        if (past > 0)
+            CHECK(fpga_read(0x14) == 0 && fabs(delay - past) <= 1);
+        else
+            CHECK(delay == 0 && fabs(fpga_read(0x14) + past) <= 1);
+        CHECK(h != INT32_MAX || delay > 4900000);
+        if (past < 0 && h > -150) {  // the trigger's column on the screen readout, x 160 - h
+            int8_t scr[SCOPE_SCREEN_POINTS];
+            unsigned c = (unsigned)(148 - h);
+            CHECK(scope_read_screen(1, scr, SCOPE_SCREEN_POINTS) == (int)SCOPE_SCREEN_POINTS);
+            CHECK(scr[2 * c] >= level_now() - 3 && scr[2 * c + 1] <= level_now() + 3);
+        }
+        wait_drawn();
+        struct scope_window w;
+        scope_window(&w);
+        unsigned wrong, cols = panel_check(rec1, cases[k].per_col, w.trig + (h - 148.5) * cases[k].per_col, &wrong);
+        printf("  traces: CH1 checked in %u of 300 columns, %u wrong\n", cols, wrong);
+        CHECK(cols == 299 && wrong == 0);
+    }
+    scope_set_hoff(0);
+}
+
+// 5 ns/div: 0.025 values a column, which TRACE_STEP alone gave as 6/256. A sine of 3 clocks (24 ns) is 120 columns on
+// the panel: the rising crossings of its middle row, found to a fraction of a pixel, are that far apart within one.
+static void fine_step(void) {
+    sig[0] = (struct sig){.period = 3, .amp = 100, .phase = 0.4, .on = true};
+    sig[1].on = false;
+    scope_set_display(2, true);
+    scope_set_timebase(0);
+    single_capture(false, 1, false, "5 ns/div, a 3-clock sine", DEEP_LEN / 2.0);
+    wait_drawn();
+    const uint16_t *px = gw_panel_frame();
+    double mid[300], cross[4];
+    unsigned n = 0;
+    for (unsigned c = 0; c < 300; c++) {
+        int top = -1, bottom = -1;
+        for (int y = 20; y < 220; y++)
+            if (px[y * 320 + 12 + c] == 0xF800) {
+                top = top < 0 ? y : top;
+                bottom = y;
+            }
+        mid[c] = top < 0 ? -1 : (top + bottom) / 2.0;
+        if (c > 0 && mid[c - 1] >= 119 && mid[c] >= 0 && mid[c] < 119 && n < 4)
+            cross[n++] = c - 1 + (mid[c - 1] - 119) / (mid[c - 1] - mid[c]);
+    }
+    double period = n >= 2 ? (cross[n - 1] - cross[0]) / (n - 1) : 0;
+    printf("5 ns/div: %u rising crossings, %.2f columns apart (120 wanted)\n", n, period);
+    CHECK(n >= 2 && fabs(period - 120) <= 1);
 }
 
 static void roll(void) {
@@ -415,14 +606,69 @@ static void front_end(void) {
     CHECK(t_settle >= t_change[1] + 99000000U);  // 100 ms of board_millis, whole ms
 }
 
+// Booted at 500 mV/div: the attenuator moves once the gateware's rest since configuration is over; until it has
+// settled no capture starts, then a Single completes with the record as the stream
+static void boot_500mv(void) {
+    n_att = 0;
+    boot(5);
+    struct gw_pins p;
+    gw_get_pins(&p);
+    CHECK(p.fe_att == 0);  // asked; the pins wait for the rest
+    sig[0] = (struct sig){.period = 277, .amp = 100, .phase = 13, .on = true};
+    sig[1].on = false;
+    gw_adc_source(adc, NULL);
+    scope_set_display(2, false);
+    scope_set_timebase(9);
+    scope_set_trigger_uv(405000);  // 20 counts at 500 mV/div
+    uint64_t moved = 0, first = 0;
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    while (gw_time_ns() < 400000000U && !first) {
+        scope_poll();
+        gw_get_pins(&p);
+        if (!moved && p.fe_att == 1) moved = gw_time_ns();
+        if (fpga_read(0x1A) & 7) first = gw_time_ns();
+    }
+    printf("500 mV/div at boot: the lines moved at %.1f ms, the first capture at %.1f ms\n", moved / 1e6, first / 1e6);
+    CHECK(moved >= 99000000U && moved < 102000000U && first >= moved + 99000000U);
+    CHECK(n_att == 1 && att_writes[0] == 0x301);  // one write, both channels as stored: no safe range first
+    single_capture(false, 1, false, "500 mV/div after the move", DEEP_LEN / 2.0);
+    CHECK(gw_bus_errors() == 0);
+    gw_close();
+}
+
+// A gateware of another map: the backend logs and writes nothing, whatever the scope is asked
+static void other_version(void) {
+    other_map = true;
+    boot(4);
+    n_writes = 0;
+    scope_set_timebase(10);
+    scope_set_range_ch(1, 5);
+    scope_set_display(2, true);
+    scope_set_hoff(100);
+    scope_set_sweep(SCOPE_SWEEP_SINGLE);
+    for (int k = 0; k < 200; k++) scope_poll();
+    int8_t scr[SCOPE_SCREEN_POINTS];
+    scope_read_screen(1, scr, SCOPE_SCREEN_POINTS);
+    printf("another map: %u writes after boot, OPEN %04X\n", n_writes, fpga_read(0x0D));
+    CHECK(n_writes == 0 && fpga_read(0x0D) == 0x10);  // the generator's group only, as the test opened it
+    gw_close();
+    other_map = false;
+}
+
 int main(void) {
-    boot();
+    boot(4);
     captures();
     roll();
-    front_end();
+    front_end();  // first: it needs the gateware's attenuator rest since boot
+    peak_two();
+    ch2_source();
+    delayed();
+    fine_step();
     CHECK(gw_bus_errors() == 0);
     printf("%llu clocks (%.2f ms model time)\n", (unsigned long long)gw_clocks(), (double)gw_time_ns() / 1e6);
     gw_close();
+    boot_500mv();
+    other_version();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

@@ -152,13 +152,14 @@ module fh_core #(
     wire        r_ok, r_split, r_bank, r_peak;                // the record shown: there is one, in a half, which
     wire        r_new, w_begin, w_split, w_bank, p_busy, p_split, p_bank;    // a record in; a capture writing; a pass
     wire [15:0] r_len;
+    wire [7:0]  t_hyst;
     wire [14:0] d_addr;
     acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy),
                  .p_busy(p_busy), .p_split(p_split), .p_bank(p_bank), .rd(rd_acq), .s_a(v_a), .s_b(v_b), .we(m_we),
                  .waddr(m_wa), .wdata(m_wd), .first(m_first),
                  .rec_ok(r_ok), .rec_split(r_split), .rec_bank(r_bank), .rec_one(r_one), .rec_hires(r_hires),
-                 .rec_src(r_src), .rec_peak(r_peak), .rec_len(r_len), .rec_new(r_new), .w_begin(w_begin),
-                 .w_split(w_split), .w_bank(w_bank));
+                 .rec_src(r_src), .rec_peak(r_peak), .hyst_now(t_hyst), .rec_len(r_len), .rec_new(r_new),
+                 .w_begin(w_begin), .w_split(w_split), .w_bank(w_bank));
     record_mem record (.clk(clk), .we(m_we), .waddr(m_wa), .wdata(m_wd), .raddr(m_ra), .rdata(m_rd));
     wire        o_req, o_gnt, o_val;
     wire [14:0] o_addr;
@@ -179,6 +180,6 @@ module fh_core #(
                 .rdata(m_rd), .below(px_below), .m_go(m_go), .m_take(m_take), .m_ea(m_ea), .m_eb(m_eb), .m_al(m_al),
                 .m_ah(m_ah), .m_bl(m_bl), .m_bh(m_bh), .m_done(m_done));
     meas mz (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_meas), .go(m_go),
-             .take(m_take), .ea(m_ea), .eb(m_eb), .al(m_al), .ah(m_ah), .bl(m_bl), .bh(m_bh), .done(m_done), .s_a(v_a),
-             .s_b(v_b));
+             .take(m_take), .ea(m_ea), .eb(m_eb), .al(m_al), .ah(m_ah), .bl(m_bl), .bh(m_bh), .done(m_done),
+             .hyst(t_hyst), .s_a(v_a), .s_b(v_b));
 endmodule

@@ -35,7 +35,8 @@ module trigger (
     // a start the step is 1/2, and halves each time the samples since double, until it is 2^-AC
     reg signed [33:0] acc, d;
     reg        [24:0] age, pm1;                 // samples since the start; when age reaches pm1, the step halves
-    reg        [4:0]  g, she;
+    reg        [4:0]  g;
+    reg        [2:0]  she;                     // she_n's low bits, a clock on
     reg signed [7:0]  ya, yb;
     wire signed [8:0] sum = {a1[7], a1} + {b1[7], b1};
     wire signed [7:0] in = ilv ? sum[8:1] : a1;
@@ -43,13 +44,16 @@ module trigger (
     wire signed [33:0] in_hi = {{2{in[7]}}, in, 24'd0};
     wire signed [9:0] mean = acc[33:24];
     wire        [4:0] sh = ac > 5'd24 ? 5'd24 : ac;
+    // d is kept shifted by she's top bits, from the value she takes with it: one shift is split over two clocks
+    wire        [4:0] she_n = clear ? 5'd0 : g + 5'd1 > sh ? sh : g + 5'd1;
+    wire signed [33:0] d_n = in_hi - acc;
     function signed [7:0] clip(input signed [10:0] x);
         clip = x > 11'sd127 ? 8'sd127 : x < -11'sd128 ? -8'sd128 : x[7:0];
     endfunction
     always @(posedge clk) begin
-        d   <= in_hi - acc;
+        d   <= d_n >>> {she_n[4:3], 3'd0};
         acc <= acc + (d >>> she);
-        she <= g + 5'd1 > sh ? sh : g + 5'd1;
+        she <= she_n[2:0];
         if (age != 25'h1FFFFFF) age <= age + 25'd1;
         if (age == pm1 && g != 5'd24) begin
             pm1 <= {pm1[23:0], 1'b1};
@@ -63,7 +67,6 @@ module trigger (
             age <= 25'd1;
             pm1 <= 25'd1;
             g   <= 5'd0;
-            she <= 5'd0;
         end
     end
 

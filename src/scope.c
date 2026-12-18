@@ -679,6 +679,8 @@ bool scope_priv_rolls(unsigned t) { return rolls(t); }
 // ---- horizontal position: the interface ----
 
 int32_t scope_hoff(void) { return roll_now() ? roll_h : hoff; }
+bool scope_can_autoset(void) { return scope_hw->autoset; }
+bool scope_can_selfcal(void) { return scope_hw->selfcal; }
 int32_t scope_hoff_setting(void) { return hoff; }
 bool scope_hoff_rolling(void) { return roll_now(); }
 int32_t scope_hoff_shown(void) { return sc.h_win; }

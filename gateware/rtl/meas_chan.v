@@ -1,5 +1,5 @@
 // One channel's measurements over a trace pass's points in view, published when the pass is shown, and the levels its
-// next pass and its counter use, from the last published set with points (docs/gateware-registers.md "Measurements").
+// next pass uses, from the last published set with points (docs/gateware-registers.md "Measurements").
 module meas_chan (
     input                    clk,
     input                    rst,
@@ -9,19 +9,18 @@ module meas_chan (
     input      signed [15:0] hi,
     input             [15:0] idx,       // its place among the points in view
     input                    pub,       // the pass is shown: at least 5 clocks after its last point
-    output            [399:0] words,    // the published set, word 0 in bits 15:0
-    output reg signed [17:0] upper,     // the comparator's levels
-    output reg signed [17:0] lower
+    output            [399:0] words     // the published set, word 0 in bits 15:0
 );
     localparam signed [15:0] MAX16 = 16'sh7FFF, MIN16 = -16'sh8000;
     localparam [1:0] UNK = 2'd0, LOW = 2'd1, HIGH = 2'd2;
 
-    // Levels: from the last published MAX and MIN with points, three clocks on
+    // Levels: from the last published MAX and MIN with points, four clocks on
     reg  signed [15:0] lv_max, lv_min, mid, p10, p90;
+    reg  signed [17:0] upper, lower;
     reg         [16:0] dif;
     reg         [12:0] q, hy;
-    wire        [24:0] dq = {dif, 7'd0} + {1'b0, dif, 6'd0} + {4'd0, dif, 3'd0} + {5'd0, dif, 2'd0} +
-                            {7'd0, dif};    // x 205 in adders: a multiplier each, else
+    reg         [24:0] dqa, dqb;        // x 205 in adders over two clocks (a multiplier each, else): 192 and 13
+    wire        [24:0] dq = dqa + dqb;
     wire        [16:0] lv_sum = {lv_max[15], lv_max} + {lv_min[15], lv_min};
     // S1: compared, squared, summed
     reg                v1, c1, up1, dn1, h90, l10;
@@ -54,7 +53,7 @@ module meas_chan (
                     o_r_first, o_r_cnt, o_n, o_sumsq, o_sum, o_mn, o_mx};
     wire unused = &{1'b0, dq[24:23], dq[10:0], ql1[31], qh1[31], lv_sum[0]};
     initial begin
-        {lv_max, lv_min, mid, p10, p90, dif, q, hy, upper, lower} = {80'd0, 17'd0, 26'd0, 36'd0};
+        {lv_max, lv_min, mid, p10, p90, dif, q, hy, upper, lower, dqa, dqb} = {80'd0, 17'd0, 26'd0, 36'd0, 50'd0};
         {v1, c1, up1, dn1, h90, l10, s1, lo1, hi1, ql1, qh1, i1} = {6'd0, 17'd0, 32'd0, 64'd0, 16'd0};
         {v2, c2, mx, mn, n, sum, sq2, cs} = {2'b00, MIN16, MAX16, 32'd0, 48'd0, 32'd0, UNK};
         {have_r, have_f, arm_r, arm_f, last_r, last_f, st_r, st_f, i2} = {4'd0, 80'd0};
@@ -72,6 +71,8 @@ module meas_chan (
         dif <= {lv_max[15], lv_max} - {lv_min[15], lv_min};
         mid <= lv_sum[16:1];
         hy  <= dif[16:11] == 6'd0 ? 13'd256 : dif[15:3];
+        dqa <= {dif, 7'd0} + {1'b0, dif, 6'd0};
+        dqb <= {4'd0, dif, 3'd0} + {5'd0, dif, 2'd0} + {7'd0, dif};
         q   <= dq[23:11];
         upper <= {{2{mid[15]}}, mid} + {5'd0, hy};
         lower <= {{2{mid[15]}}, mid} - {5'd0, hy};

@@ -5,6 +5,7 @@ import math
 import random
 
 SIZE = 256              # words, as tb_acq's record
+DELAY_MAX = 2 ** 24 - 1 # ACQ_DELAY's widest
 TWO, ONE, ILV = 0, 1, 2
 RISE, FALL = 0, 1
 EDGE, PULSE, RUNT, WINDOW, SLOPE, TIMEOUT, NTH = range(7)
@@ -49,7 +50,7 @@ def nth_case(rnd, t1_zero):
              edge=rnd.randrange(4), tsrc=rnd.randrange(2), level=rnd.randint(-60, 60), hyst=rnd.choice((0, 1, 5, 12)),
              act=0, at=0, a=a, b=b, kind=NTH, ac=0, level2=0, cond=0, t1=rnd.randint(0, 12), t2=0,
              count=rnd.choice((0, 1, 1, 2, 3)), hold=rnd.choice((0, 0, 0, 1, 2, 3, 5)), hires=False, roll=False,
-             shift=0, mid=0)
+             shift=0, mid=0, delay=0, until=n)
     if t1_zero:
         c.update(t1=0, count=rnd.choice((0, 1, 2, 2, 3, 3, 4, 5, 7, 65534, 65535)), hyst=rnd.choice((0, 1, 1, 5)),
                  level=rnd.randint(-20, 20))
@@ -73,7 +74,7 @@ def make(count, seed):
         if fmt == TWO and (peak or hires):
             pre, post = pre & ~1, max(post & ~1, 2)
         if i % 25 == 24:                    # settings it must refuse
-            what = rnd.randrange(6)
+            what = rnd.randrange(7)
             if what == 0:
                 post = SIZE - pre + 1 + (pre & 1)
             elif what == 1:
@@ -84,6 +85,9 @@ def make(count, seed):
                 fmt, peak, hires, pre, post = TWO, rnd.random() < 0.5, True, 4, 5
             elif what == 5:
                 pass                        # kind 7, below
+            elif what == 6:                 # an odd delay with two words a window
+                fmt, peak, hires, pre, post = TWO, rnd.random() < 0.5, False, 4, 6
+                hires = not peak
             else:
                 fmt, peak, hires, pre, post = TWO, True, False, 3, 6
         auto = rnd.random() < 0.4
@@ -92,7 +96,15 @@ def make(count, seed):
         n_win = max(div, 1) * (2 if fmt == TWO else 1)          # high resolution's samples a channel and window
         shift = rnd.choice((0, 0, 1, max(0, math.ceil(math.log2(n_win * (2 if fmt == ILV else 1))) + 7 - 15),
                             rnd.randint(0, 12), rnd.randint(13, 30), 31))
-        n = min(24 + (pre + post) * max(div, 1) * 2 + 1500, 65000)     # tb_acq holds 65,536 samples
+        # DELAY: in front of POST, past the record or inside it; roll ignores it
+        room = max(0, 30000 // max(div, 1) - pre - post)
+        delay = 0 if rnd.random() < 0.6 else min(room, rnd.choice((1, 2, 3, rnd.randint(1, 40), rnd.randint(0, pre + 1),
+                                                                    rnd.randint(pre, pre + 3 * SIZE))))
+        if fmt == TWO and (peak or hires) and not roll:
+            delay &= ~1
+        if i % 25 == 24 and what == 6:
+            delay = 3
+        n = min(24 + (pre + post + delay) * max(div, 1) * 2 + 1500, 65000)     # tb_acq holds 65,536 samples
         mid = 0
         if roll:                            # the stop inside the signal, after the bench's own writes
             act, at = 2, rnd.choice((rnd.randint(60, 100), rnd.randint(100, n - 60)))
@@ -118,17 +130,36 @@ def make(count, seed):
                           ac=rnd.choice((0, 0, 0, 1, 3, 6, 10, 18, 30)), level2=level2, cond=rnd.randrange(4),
                           t1=span(), t2=span(), count=rnd.choice((0, 1, 2, 3, 7)),
                           hold=span() if dense and pre else rnd.choice((0, 0, 0, span())),
-                          hires=hires, roll=roll, shift=shift, mid=mid))
+                          hires=hires, roll=roll, shift=shift, mid=mid, delay=delay, until=n))
         if nth:
             cases[-1].update(kind=6, t1=rnd.randint(0, 12), hyst=rnd.randint(0, 5))
-    return cases + [nth_case(rnd, k % 2 == 0) for k in range(count // 2)]     # short: they cost little
+    return cases + [nth_case(rnd, k % 2 == 0) for k in range(count // 2)] + long_delays(rnd, count >= 1000)
+
+
+def long_delays(rnd, widest):
+    """A sine's first rise, then DELAY words past 2^16, its widest at DIV 1 (full runs only: 33 M clocks), and one at a
+    long DIV; the signal held at its last sample while they run."""
+    out = []
+    for fmt, peak, hires, div, pre, post, delay in ((TWO, False, False, 1, 0, 16, 65538),
+                                                   (ONE, True, False, 3, 2, 30, 70001),
+                                                   (TWO, False, True, 255, 4, 8, 300),
+                                                   (ILV, False, False, 1, 0, 8, DELAY_MAX))[:4 if widest else 3]:
+        n = 3000
+        a = [round(90 * math.sin(2 * math.pi * k / 97)) for k in range(n)]
+        b = [round(70 * math.sin(2 * math.pi * k / 61)) for k in range(n)]
+        out.append(dict(fmt=fmt, peak=peak, src=0, auto=False, div=div, pre=pre, post=post, wait=0, edge=RISE, tsrc=0,
+                        level=10, hyst=12, act=0, at=0, a=a, b=b, kind=EDGE, ac=0, level2=0, cond=0, t1=0, t2=0,
+                        count=1, hold=0, hires=hires, roll=False, shift=8 if hires else 0, mid=0, delay=delay,
+                        until=FIRST + 2 * (pre + post + delay + 300) * div + 400))
+    return out
 
 
 def text(c):
     mode = c["fmt"] | c["peak"] << 2 | c["src"] << 3 | c["auto"] << 4 | c["hires"] << 5 | c["roll"] << 6
     trg = c["edge"] | c["tsrc"] << 2 | c["kind"] << 4 | c["ac"] << 8
     head = (mode, c["div"], c["pre"], c["post"], c["wait"], trg, c["level"], c["hyst"], c["act"], c["at"], len(c["a"]),
-            c["level2"], c["cond"], c["t1"], c["t2"], c["hold"], c["count"], c["shift"], c["mid"])
+            c["level2"], c["cond"], c["t1"], c["t2"], c["hold"], c["count"], c["shift"], c["mid"], c["delay"],
+            c["until"])
     return " ".join(map(str, head)) + "\n" + " ".join(f"{(b & 255) << 8 | a & 255:04x}" for a, b in zip(c["a"], c["b"]))
 
 
@@ -259,8 +290,9 @@ def crossings(c):
 def refused(c):
     if c["div"] == 0 or (c["peak"] and c["hires"]) or c["kind"] == 7:
         return True
+    pair = c["fmt"] == TWO and (c["peak"] or c["hires"])
     return not c["roll"] and (c["pre"] + c["post"] > SIZE or c["post"] == 0 or
-                              (c["fmt"] == TWO and (c["peak"] or c["hires"]) and (c["pre"] | c["post"]) & 1))
+                              (pair and (c["pre"] | c["post"] | c["delay"]) & 1))
 
 
 def clocks_of(c):
@@ -279,8 +311,12 @@ def high(c, values):
 
 
 def window(c, start, clocks):
-    """The words of the window opening at sample start."""
-    a, b = c["a"], c["b"]
+    """The words of the window opening at sample start; past the signal's end its last sample, as tb_acq plays it."""
+    end = len(c["a"]) - 1
+    if start + 2 * clocks > end:
+        a, b = (Held(c[k]) for k in "ab")
+    else:
+        a, b = c["a"], c["b"]
     x = b if c["fmt"] == ONE and c["src"] else a
 
     def word(high, low):
@@ -301,6 +337,17 @@ def window(c, start, clocks):
     return [word(x[start + c["div"]], x[start])]
 
 
+class Held:
+    """A lane read past its end gives its last sample."""
+    def __init__(self, lane):
+        self.lane = lane
+
+    def __getitem__(self, k):
+        if isinstance(k, slice):
+            return [self[i] for i in range(k.start, k.stop)]
+        return self.lane[min(k, len(self.lane) - 1)]
+
+
 def check(c, line):
     """'' when the result is right, else what is wrong."""
     got = line.split()[1:]
@@ -318,14 +365,14 @@ def check(c, line):
     if c["act"] == 1:
         other.append(max(armed, c["at"] + FORCE))
     at = min([i for i in (real, *other) if i is not None], default=None)
-    end = None if at is None else at - (at - FIRST) % clocks + c["post"] // per * clocks
+    end = None if at is None else at - (at - FIRST) % clocks + (c["delay"] + c["post"]) // per * clocks
     if c["act"] == 2 and (end is None or end > c["at"] - 8):
         if end is not None and end < c["at"] + 8:
             return ""                       # done or stopped, within the command's own delay
         return "" if status & 0x0F == 0 else f"not stopped: status {status:x}"
-    if at is not None and abs(end - len(c["a"])) < 16:
+    if at is not None and abs(end - c["until"]) < 16:
         return ""                           # the signal ended with the capture
-    if at is None or end > len(c["a"]):
+    if at is None or end > c["until"]:
         return "" if not status & 8 else f"a trigger from nothing: status {status:x}"
     want = 5 | 8 | (16 if at == real else 0)
     if status != want:
@@ -335,7 +382,7 @@ def check(c, line):
     lane, back = seen[at] if at == real else (0, 0)
     if frac != lane << 8 | back:
         return f"fraction {frac:x}, expected {lane << 8 | back:x}"
-    begin = at - (at - FIRST) % clocks - c["pre"] // per * clocks
+    begin = at - (at - FIRST) % clocks + (c["delay"] - c["pre"]) // per * clocks
     words = [w for k in range((c["pre"] + c["post"]) // per) for w in window(c, begin + k * clocks, clocks)]
     read = [int(x, 16) if "x" not in x else -1 for x in got[4:-1]]
     if read != words:
@@ -343,6 +390,8 @@ def check(c, line):
         return f"{len(bad)} of {len(words)} words wrong, the first at {bad[0] if bad else 'the end'}"
     if int(got[-1], 16) != (c["pre"] + c["post"]) % SIZE:
         return f"position {got[-1]} after the last read"
+    if count != (at - FIRST) // clocks * per + c["delay"] + c["post"]:
+        return f"{count} words written, expected {(at - FIRST) // clocks * per + c['delay'] + c['post']}"
     return ""
 
 

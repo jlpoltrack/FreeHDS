@@ -128,7 +128,7 @@ block new against its testbench.
 | 2 | **A small image: bus and clock balls only**, read back first with `fpgaio.py` and `trace.py`. Bus test, ID, scratch, frame memory, the ADC port's test pattern through the record, reload back to stock | the read-back equals the table; no error in a million accesses |
 | 3 | The full image, read back the same way. Only the panel group opens | FreeHDS's screens stand still and have the right colours |
 | 4 | ADC group: clocks on, phase and edge swept on a slow ramp | bit order right; no jump in 10 million samples over a wide part of the sweep |
-| 5 | Front end, one line at a time, the attenuator last | each range and coupling reads as in the baseline |
+| 5 | Front end, one line at a time, the attenuator last; the attenuator lines' level from configuration to the first FE_ATT write, booted at 200 and 500 mV/div | each range and coupling reads as in the baseline; the relay doesn't move before that write |
 | 6 | Capture, triggers, traces, measurements | the host tests that need a scope pass |
 | 7 | Generator, first with nothing connected | amplitude, offset and frequency as in the baseline |
 
@@ -140,10 +140,15 @@ block new against its testbench.
 | **E6 while the generator's group is shut.** Built: low, stock's level after configuration (Safety above). Stock's firmware means 1 by "off" (`B8`), and E6 is 1 under stock whenever the output is off after boot. What E6 switches is unknown. Stock's firmware writes `B8` = 1 as its first FPGA write, which argues against low; and E6 is the one generator line that still acts if the clock is lost | stage 7 |
 | **Gen Out while the group is shut.** `56`'s PWM is then 0, as at stock's power-on, which gave about +3.5 V DC at Gen Out (`src/gen.c`). Under stock it keeps its 0 V code through the loader; ours drops it when the firmware shuts the lock before a hand-over. Keeping `56` running while shut would go against the Safety rule above (shut means the levels after configuration). It starts with the first full image (stage 3), not stage 7, and comes back at every hand-over and fault | stage 3 |
 | **The DAC when the clock is lost.** The pads go to `2000` at once, but the DAC latches only on a clock edge: if the PLL's output stops with its lock (as the simulation's model assumes), the DAC keeps its last code. Whether the real PLL drops lock and stops when the 10 MHz stops, and on which edge the DAC latches, only the board shows | stage 7 |
-| **The relay rule** in AGENTS.md is written for stock's registers (`AE`, `7F`, 400 ms) and takes them for the coils. Ours has no such pulse; proposed: FE_ATT is written only on a range change and once after a reload | stage 5 |
+| **The relay rule** in AGENTS.md is written for stock's registers (`AE`, `7F`, 400 ms) and takes them for the coils. Ours has no such pulse. Decided (below): FE_ATT is written once after a reload, to the stored ranges, and otherwise only on a range change. Stage 5 checks that the lines' level between configuration and that first write does not move the relay | stage 5 |
 
 **Decided** (owner, 2026-12-18):
 
 - `5B` = `FFFF` wraps by half scale as stock's does (the codes stay stock's; this unit's calibrated values stay far below it).
 - The gateware's VERSION stays `0001` until an image is first loaded onto a unit; from then every image that changes a
   register's behaviour raises it.
+- The attenuator holds its state at boot: never a safe range first. `scope_hw_fh.c` writes FE_ATT once after the reload,
+  to the stored ranges, and otherwise only when the user changes a range (`test_gw_scope` boots at 500 mV/div: one
+  write). Stage 5 checks that the lines' level between configuration and that write does not move the relay.
+- The frequency counters follow the trigger level, not the measurements' levels of the screen: FREQ_LEVEL holds each
+  lane's level (the source's as the trigger's, the other channel its own), with TRG_HYST, 12 counts at least.
