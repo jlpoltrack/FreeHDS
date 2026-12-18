@@ -234,8 +234,8 @@ write to `FC` sends a word (our firmware writes `FC` alone) and the gap from J12
 **Needs first** (none of it exists on 2026-12-18): `pins.adc`; a build of a small top with only the bus and the clock
 (`gw_build.py` builds only `fh_top`); a firmware command that runs a million bus accesses on the MCU (over SCPI,
 `gw_bench.py bus` manages about a hundred write-and-read pairs a second) and one that reads the ADC port's test
-pattern through the record. (`:DEBug:FPGA` refuses our lock `0C`, `0D`, FE_ATT `60` and the panel reset `F8` since
-2026-12-18.)
+pattern through the record. (`:DEBug:FPGA` refuses our reload and lock `0B`-`0D`, `50`, `53`, the front end `60`-`63` and the
+panel reset `F8` since 2026-12-18.)
 
 1. **Build host:** build it; `python3 tools/re/fpgaio.py <image> --csv` and `trace.py` on it: only the 16 data balls
    drive (in/out), every other used ball is an input. Commit its SHA-256; scp the image.
