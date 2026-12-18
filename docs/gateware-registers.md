@@ -33,17 +33,17 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `1A` | ACQ_STATUS | read | | Bits 2:0: 0 idle, 1 starting, 2 filling, 3 armed, 4 after the trigger, 5 done. Bit 3: the record is ready. Bit 4: by a real trigger. Bit 5: the settings were refused, nothing started |
 | `1B` | ACQ_FRAC | read | 0 | Where the signal passed the level: bits 7:0 how far before the trigger's sample, in 1/256 of the time between two samples (8 ns, interleaved 4). Bit 8: interleaved, that sample is lane B's, 4 ns after A's |
 | `1C`, `1D` | ACQ_SUB | read | 0 | Clocks from the start of the trigger word's window to the trigger's sample |
-| `1E`, `1F` | ACQ_COUNT | read | 0 | Words written since the start, 32 bits |
-| `30` | TRG_MODE | read, write | 0 | Bits 1:0: the direction, 0 rising, 1 falling, 2 or 3 either (for each kind below). Bit 2: the channel (interleaved: both lanes). Bits 6:4: the kind, below. Bits 12:8: 0 DC; 1 to 24 AC coupling, the mean taken over about 2^n clocks (25 to 31 act as 24). From a start the mean settles at once: its step is 1/2 and halves each time the samples since double |
+| `1E`, `1F` | ACQ_COUNT | read | 0 | Words written since the start, 32 bits, wrapping. Read `1E` then `1F`: `1E` holds still while it is read and its high half goes to `1F` as the read ends |
+| `30` | TRG_MODE | read, write | 0 | Bits 1:0: the direction, 0 rising, 1 falling, 2 or 3 either (for each kind below). Bit 2: the channel (interleaved: both lanes). Bits 6:4: the kind, below. Bits 12:8: 0 DC; 1 to 24 AC coupling, the mean taken over about 2^n clocks (25 to 31 act as 24). From a start the mean begins again, its step 1/2 and halving each time the samples since double: a mean over k periods is off by up to the amplitude / (pi k), so a capture that arms within a few periods of the start sees the trigger point move (a sine started at the worst phase, level at its middle: 4 % of a period after one period, 1 % after ten) |
 | `31` | TRG_LEVEL | read, write | 0 | ADC counts, signed |
 | `32` | TRG_HYST | read, write | 12 | Counts the signal must have been on the other side of a level since the start; 0 counts as 1. Past the ADC's range it never triggers. For both levels |
 | `33` | TRG_LEVEL2 | read, write | 0 | The second level, for runt, window and slope: the upper level is the larger of the two |
 | `34` | TRG_COND | read, write | 0 | For a width or a slope's time w: 0 w < T1, 1 w >= T1, 2 T1 <= w < T2, 3 w < T1 or w >= T2 |
-| `35`, `36` | TRG_T1 | read, write | 0 | Samples of the trigger's signal (8 ns, interleaved 4), 32 bits |
+| `35`, `36` | TRG_T1 | read, write | 0 | Samples of the trigger's signal (8 ns, interleaved 4), 32 bits. The Nth edge counts it from the start, as if a crossing had been seen at the last sample before the first window |
 | `37`, `38` | TRG_T2 | read, write | 0 | The same |
 | `39`, `3A` | TRG_HOLD | read, write | 0 | Holdoff: a trigger counts only this many samples after the last that counted (whether the capture took it or not); 0 off |
 | `3B` | TRG_COUNT | read, write | 1 | N for the Nth edge; 0 counts as 1. With T1 0 every Nth crossing triggers, the count starting again after N |
-| `50` | ADC_CLOCK | read, write (group 1) | 0 | Bit 0: the ADC's clocks on, while OPEN bit 1 is set. Bit 1: half B's half a period late, for interleaving; taken only while the clocks are off (a write may change it and turn them on). Bits 2, 3: half A, B taken on our falling edge, 4 ns later, instead of the rising one |
+| `50` | ADC_CLOCK | read, write (group 1) | 0 | Bit 0: the ADC's clocks on, while OPEN bit 1 is set. Bit 1: half B's half a period late, for interleaving; taken only while the clocks are off (a write may change it and turn them on). Bits 2, 3: half A, B taken on our falling edge, 4 ns later, instead of the rising one. Shutting group 1 clears bits 0, 2 and 3 and keeps bit 1 |
 | `51` | ADC_DATA | read, write | 0 | Bit 0: the ADC gives offset binary, not two's complement. Bit 1: the test pattern instead of the ADC: a 16-bit clock count, A its low byte, B its high one |
 | `52` | ADC_LIVE | read | | The sample of the moment: B in bits 15:8, A in 7:0 |
 | `53` | ADC_PHASE | read, write (group 1) | 0 | Bits 5:0: how late the ADC's clocks run against ours, in 125 ps, 64 to the period. *Likely* near stock's `D0` for the unit, but which way and from where stock counts is not known: stage 4 sweeps it. It is reached the shorter way, a step every 136 ns. Reads: bits 5:0 where it is, bit 15 still moving. Kept through resets; a reload starts at 0 |
@@ -54,7 +54,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `66` | VRT_OFFSET | read, write | 0 | Added to each sample first (stock's `B2`, `B3`): half B in bits 15:8, half A in 7:0, signed |
 | `67` | VRT_CLIP | read, write | `8080` | Then the limit either way (stock's `B4`-`B7`): half B, half A, 0 to 128 |
 | `68` | VRT_POS | read, write | 0 | What a half gives with its channel on GND (stock's `37`, `38`): half B, half A, signed |
-| `70` | RD_POS | read, write | 0 | Place in the record, 0 the oldest word |
+| `70` | RD_POS | read, write | 0 | Place in the record, 0 the oldest word; in roll, the ring's own address |
 | `71` | RD_DATA | read | | The word there; each read moves on by one |
 | `49` | READY | read | | 1 once writes are taken, 0.5 ms after the PLL locks; 0 before, as writes made then are lost |
 | `AB` | BUZZER | read, write | 0 | Bit 0: 2 kHz on the buzzer |
@@ -65,7 +65,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 
 Every other index reads 0 and ignores writes.
 
-**A record word** holds two 8-bit signed samples, and covers a window of time:
+**A record word** holds two 8-bit signed samples (in high resolution one 16-bit sum), and covers a window of time:
 
 | Mode | Word: bits 15:8, 7:0 | Window |
 |---|---|---|
@@ -79,12 +79,19 @@ Every other index reads 0 and ignores writes.
 | High resolution, one channel | the sum of DIV samples | DIV |
 | High resolution, interleaved | the sum of both halves' 2 x DIV samples | DIV |
 
-A high-resolution word is a signed 16-bit sum, rounded and shifted right by ACQ_SHIFT and clipped: the firmware, which knows
-how many samples went in, scales it once a record. Choose the shift so the largest sum, 128 x samples, just fits 16 bits.
+A high-resolution word is a signed 16-bit sum, rounded half up (towards plus infinity), shifted right by ACQ_SHIFT and
+clipped: the firmware, which knows how many samples went in, scales it once a record. Choose the shift so the largest
+sum, 128 x samples, just fits 16 bits. The samples summed are the 8-bit ones of the record, after the vertical scaling
+has rounded them: their fraction is not kept.
 
-**Roll** (ACQ_MODE bit 6) fills the whole ring without end: it never arms, PRE, POST and the trigger are not used, and RD_POS
-is the ring's own address. Word k since the start sits at k modulo the ring's size; read ACQ_COUNT and take the words
-before it. A stop ends it and leaves the words. Works with peak detect and high resolution.
+**Roll** (ACQ_MODE bit 6) fills the whole ring without end: it never arms, PRE, POST and the trigger are not used (nor
+refused), a force does nothing, and RD_POS is the ring's own address. ACQ_STATUS reads 2 while it runs and 0 after the
+stop; bit 3 never sets. Word k since the start sits at k modulo the ring's size. To read the newest words: read
+ACQ_COUNT, write RD_POS, then read only words below that count (RD_DATA fetches two ahead, so a batch read on past the
+count, without a new RD_POS, can give two stale words). In the two-word formats the count is odd between a pair's
+writes; it wraps at 2^32 (34 s at DIV 1), so take differences modulo 2^32; a reader slower than the writer reads the
+count again afterwards and drops words older than the count less the ring's size. A stop ends it and leaves the words.
+Works with peak detect and high resolution.
 
 **Trigger kinds** (TRG_MODE bits 6:4), each on crossings of the levels with the hysteresis: 0 edge; 1 pulse width: from
 a crossing of the level to the next the other way (direction 0 a high pulse, 1 a low one), when the width meets

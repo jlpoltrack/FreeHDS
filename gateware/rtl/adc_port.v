@@ -33,12 +33,12 @@ module adc_port (
         s_b <= test ? count[15:8] : {b1[7] ^ binary, b1[6:0]};
         if (wr_hw && wa == `R_ADC_CLOCK) begin     // late is taken only while the clocks are off
             {fall, clk_on} <= {wd[3:2], wd[0]};
-            if (!clk_on) clk_late <= wd[1];
+            if (!clk_on && open) clk_late <= wd[1];
         end
         if (wr && wa == `R_ADC_DATA) {test, binary} <= wd[1:0];
         rd <= ra == `R_ADC_CLOCK ? {12'd0, fall, clk_late, clk_on} : ra == `R_ADC_DATA ? {14'd0, test, binary} :
               ra == `R_ADC_LIVE ? {s_b, s_a} : 16'd0;
-        if (!open) {fall, clk_on} <= 3'b000;        // late only with the clocks off: kept until the next reset
+        if (rst || !open) {fall, clk_on} <= 3'b000;        // late only with the clocks off: kept until the next reset
         if (rst) clk_late <= 1'b0;
         if (rst) begin
             {test, binary} <= 2'b00;

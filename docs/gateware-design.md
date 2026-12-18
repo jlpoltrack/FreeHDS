@@ -2,10 +2,10 @@
 
 Status, 2026-12-17: the skeleton, the bus, the system registers, the MCU's side of the display and the capture
 (sampling, peak detect, high resolution, roll, every trigger kind, 64K samples), the panel and the ADC's clocks are
-built and simulated, and TD places and routes them at 125 MHz ("Built so far" below); nothing has been loaded into a scope. The
-rest is first thoughts (2026-12-16) on an EG4X20 design for the core in [gateware-capabilities.md](gateware-capabilities.md)
-(64K samples on one channel, 32K on two). The plan is in [gateware-plan.md](gateware-plan.md), the safety steps in
-[gateware.md](gateware.md).
+built and simulated, and TD places and routes them at 125 MHz ("Built so far" below); nothing has been loaded into a
+scope. The rest is first thoughts (2026-12-16) on an EG4X20 design for the core in [gateware-capabilities.md](gateware-
+capabilities.md) (64K samples on one channel, 32K on two). The plan is in [gateware-plan.md](gateware-plan.md), the
+safety steps in [gateware.md](gateware.md).
 
 ## Built so far
 
@@ -30,7 +30,7 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-17 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 4786 (24.4 %) | 3712 (18.9 %) | 38 of 64 ERAM9K, 16 of 16 ERAM32K | 127 MHz; 0.14 ns to spare at 125 MHz after 0.3 ns for jitter |
+| TD 2026.2 SP1, routed | 4838 (24.7 %) | 3769 (19.2 %) | 38 of 64 ERAM9K, 16 of 16 ERAM32K | 126 MHz; 0.08 ns to spare at 125 MHz after 0.3 ns for jitter |
 | Yosys | 8104 (41.3 %) | 3715 (19.0 %) | 36 ERAM32K | no timing |
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
@@ -153,7 +153,7 @@ record does the same in both. A range is three things in a row, for either chann
 - **The samples' way:** plus the offset, clipped, times trim / 1024 rounded down, then the capture and the trigger. With GND
   the position's value takes the sample's place: stock has no line for GND.
 - **Resolution:** 25 of the ADC's counts are a division. The trim takes 8 % of the range and adds no noise, only rounding;
-  high resolution mode (package C) can keep the product's fraction, which stock drops.
+  high resolution (built) sums the rounded 8-bit samples; keeping the product's fraction, which stock drops, is not done.
 - **The attenuator lines are plain levels**, and nothing of stock's holds or times them but the firmware's writes. What the board
   makes of a level is open (a held coil, or a pulse from each edge for a latching relay), so ours suits both: the lines keep
   their level through lock, reset and a lost clock, change only on a write that names the channel, and not more often than every 100 ms.

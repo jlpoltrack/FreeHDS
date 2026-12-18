@@ -31,8 +31,8 @@ module trigger (
         b1 <= s_b;
     end
 
-    // 2: AC coupling, minus a running mean kept with 24 bits of fraction; its step uses the last clock's distance. From a
-    // start the step is 1/2, and halves each time the samples since double, until it is 2^-AC: the mean settles at once
+    // 2: AC coupling, minus a running mean kept with 24 bits of fraction; its step uses the last clock's distance. From
+    // a start the step is 1/2, and halves each time the samples since double, until it is 2^-AC
     reg signed [33:0] acc, d;
     reg        [24:0] age, pm1;                 // samples since the start; when age reaches pm1, the step halves
     reg        [4:0]  g, she;
@@ -130,6 +130,8 @@ module trigger (
     reg  [1:0]  inc;
     reg         z1, z2, upper2, n1, n2;
     reg  [15:0] cn;                                 // N, 0 counting as 1
+    reg         rok, fok;                           // EDGE decoded: it holds still through a capture
+    always @(posedge clk) {rok, fok} <= {edge_sel != 2'd1, edge_sel != 2'd0};
     initial begin                                   // every register starts at 0, as TD would not otherwise
         a1 = 0;
         b1 = 0;
@@ -216,12 +218,12 @@ module trigger (
     wire eq_a = c == nm1 && !n1;
     wire eq_b = edge_a ? (idle_a ? n2 : c == nm2 && !n1 && !n2) : eq_a;
     wire atn_a = c == cn, atn_b = edge_a ? (idle_a ? n1 : eq_a) : atn_a;    // the count stands at N
-    trig_step step_a (.kind(kind), .sel(edge_sel), .cond(cond), .r1(ea[5]), .f1(ea[4]), .rH(ea[3]),
+    trig_step step_a (.kind(kind), .rise_ok(rok), .fall_ok(fok), .cond(cond), .r1(ea[5]), .f1(ea[4]), .rH(ea[3]),
                       .fH(ea[2]), .rL(ea[1]), .fL(ea[0]), .g1(ga[2]), .g2(ga[1]), .gh(ga[0]), .eq(eq_a), .atn(atn_a),
                       .n1(n1), .z1(z1), .z2(z2), .o1(le1[0]), .o2(le2[0]), .oh(leh[0]), .mk_in(1'b0), .hmk_in(1'b0),
                       .st_in(st), .st_out(st_a), .edge_o(edge_a), .idle_o(idle_a), .mk(mk_a),
                       .fire(fire_a), .lev(lev_a));
-    trig_step step_b (.kind(kind), .sel(edge_sel), .cond(cond), .r1(eb[5]), .f1(eb[4]), .rH(eb[3]),
+    trig_step step_b (.kind(kind), .rise_ok(rok), .fall_ok(fok), .cond(cond), .r1(eb[5]), .f1(eb[4]), .rH(eb[3]),
                       .fH(eb[2]), .rL(eb[1]), .fL(eb[0]), .g1(gb[2]), .g2(gb[1]), .gh(gb[0]), .eq(eq_b), .atn(atn_b),
                       .n1(n1), .z1(z1), .z2(z2), .o1(le1[0]), .o2(le2[0]), .oh(leh[0]), .mk_in(mk_a), .hmk_in(fire_a),
                       .st_in(st_a), .st_out(st_b), .edge_o(edge_b), .idle_o(idle_b), .mk(mk_b),

@@ -1,7 +1,5 @@
-// One capture: windows of samples into a ring, until POST words from the trigger's window on are in (in roll, without
-// end). A window is one word (two with peak or high resolution on two channels) and lasts DIV clocks, or 2 x DIV where
-// it needs two samples. The samples are delayed to meet the trigger: "this clock's sample" is the one fire speaks of.
-// Every setting is taken over at the start. docs/gateware-registers.md has the formats.
+// One capture: windows of samples into a ring until POST words from the trigger's on are in (roll: without end), every
+// setting taken at the start. Samples are delayed to meet the trigger; docs/gateware-registers.md has the formats.
 `include "fh_regs.vh"
 module acquire #(parameter AW = 15) (
     input                   clk,
@@ -10,6 +8,7 @@ module acquire #(parameter AW = 15) (
     input             [7:0] wa,
     input            [15:0] wd,
     input             [7:0] ra,
+    input                   rd_end,         // a read has ended: ACQ_COUNT's halves
     output reg       [15:0] rd,
     input signed      [7:0] s_a,
     input signed      [7:0] s_b,
@@ -34,6 +33,8 @@ module acquire #(parameter AW = 15) (
     reg [15:0] count_w, count;
     reg        one, ilv, peak, src, auto_on, hires, roll;
     reg [31:0] written;                     // words since the start
+    reg [31:0] cnt;                         // written, still while COUNT0 is read
+    reg [15:0] cnt_hi;                      // and its high half, as COUNT0's read ends
 
     reg [2:0]  state, prep;
     reg        start, stop, force_now, refused, real_trg, lane_b;
@@ -49,7 +50,8 @@ module acquire #(parameter AW = 15) (
     reg        auto_hit;
     wire accept = state == ARMED && !stop && (fire || force_now || auto_hit);
     // The trigger forgets until a clock before the first window: its pipeline is longer than the samples'
-    trigger trg_i (.clk(clk), .clear(state == PREP && prep != 3'd0), .edge_sel(trg[1:0]), .src(trg[2]), .ilv(ilv),
+    trigger trg_i (.clk(clk), .clear(rst || (state == PREP && prep != 3'd0)), .edge_sel(trg[1:0]), .src(trg[2]),
+                   .ilv(ilv),
                    .kind(trg[6:4]),
                    .cond(cond), .ac(trg[12:8]), .level(level), .level2(level2), .hyst(hyst), .t1(t1), .t2(t2),
                    .hold(hold), .count(count), .s_a(s_a), .s_b(s_b), .fire(fire), .fire_b(fire_b), .accept(accept),
@@ -83,8 +85,9 @@ module acquire #(parameter AW = 15) (
     wire [1:0]    words = pair ? 2'd2 : 2'd1;
     reg  [15:0]   pre_n, post_n;
     reg  [15:0]   need, remain;             // words still to come before arming, and from the trigger's window on
-    wire [15:0]   step = {14'd0, win_end ? words : 2'd0};
-    wire [15:0]   after = (state == ARMED ? post_n : remain) - step;
+    wire [15:0]   base = state == ARMED ? post_n : remain, less = base - {14'd0, words};
+    wire [15:0]   after = win_end ? less : base;    // win_end only chooses: it comes late in the clock
+    wire          after0 = win_end ? less == 16'd0 : base == 16'd0;
     reg  [31:0]   wait_n;
 
     initial begin                           // as the reset sets them
@@ -118,6 +121,7 @@ module acquire #(parameter AW = 15) (
         {second, hw, hw1, hw2, hgo, hgo1, hgo2} = {16'd0, {(3 * AW){1'b0}}, 3'd0};
         {sa, sb, ha, hb, ra_, rb_, qa, qb, rnd} = {66'd0, 238'd0};
         {we, waddr, wdata} = {1'b0, {AW{1'b0}}, 16'd0};
+        {cnt, cnt_hi} = 48'd0;
     end
     function [15:0] clip(input signed [33:0] v);
         clip = v > 34'sd32767 ? 16'h7FFF : v < -34'sd32768 ? 16'h8000 : v[15:0];
@@ -169,6 +173,8 @@ module acquire #(parameter AW = 15) (
             wdata <= second;
         end
         if (we) written <= written + 32'd1;
+        if (ra != `R_ACQ_COUNT0 || rd_end) cnt <= written;
+        if (ra == `R_ACQ_COUNT0 && rd_end) cnt_hi <= cnt[31:16];
         ra_ <= ha + rnd;
         rb_ <= hb + rnd;
         hw1 <= hw;
@@ -225,8 +231,8 @@ module acquire #(parameter AW = 15) (
                 if (prep == 3'd0) state <= pre_n == 16'd0 && !roll ? ARMED : FILL;
             end
             FILL: if (win_end && !roll) begin
-                need <= need - step;
-                if (need == step) state <= ARMED;
+                need <= need - {14'd0, words};
+                if (need == {14'd0, words}) state <= ARMED;
             end
             ARMED: begin
                 wait_n   <= wait_n - 32'd1;
@@ -237,12 +243,12 @@ module acquire #(parameter AW = 15) (
                     real_trg <= fire;
                     lane_b   <= fire && fire_b;
                     remain   <= after;
-                    state    <= after == 16'd0 ? DONE : POST;
+                    state    <= after0 ? DONE : POST;
                 end
             end
             POST: begin
                 remain <= after;
-                if (after == 16'd0) state <= DONE;
+                if (after0) state <= DONE;
             end
             default: ;
         endcase
@@ -250,9 +256,9 @@ module acquire #(parameter AW = 15) (
         if (stop && state != DONE) state <= IDLE;
         if (start) begin
             state <= IDLE;
-            refused <= total > SIZE || post_w == 16'd0 || div_w == 24'd0 || mode_w[1:0] == 2'd3 || trg_w[6:4] == 3'd7 ||
-                       (mode_w[2] && mode_w[5]) ||
-                       ((mode_w[2] || mode_w[5]) && mode_w[1:0] == 2'd0 && (pre_w[0] || post_w[0]));
+            refused <= div_w == 24'd0 || mode_w[1:0] == 2'd3 || trg_w[6:4] == 3'd7 || (mode_w[2] && mode_w[5]) ||
+                       (!mode_w[6] && (total > SIZE || post_w == 16'd0 ||          // roll uses no PRE and POST
+                                       ((mode_w[2] || mode_w[5]) && mode_w[1:0] == 2'd0 && (pre_w[0] || post_w[0]))));
             {auto_on, src, peak} <= {mode_w[4], mode_w[3] && mode_w[0], mode_w[2]};
             {roll, hires} <= mode_w[6:5];
             shift   <= shift_w;
@@ -287,8 +293,8 @@ module acquire #(parameter AW = 15) (
         case (ra)
             `R_ACQ_MODE:   rd <= {9'd0, mode_w};
             `R_ACQ_SHIFT:  rd <= {11'd0, shift_w};
-            `R_ACQ_COUNT0: rd <= written[15:0];
-            `R_ACQ_COUNT1: rd <= written[31:16];
+            `R_ACQ_COUNT0: rd <= cnt[15:0];
+            `R_ACQ_COUNT1: rd <= cnt_hi;
             `R_ACQ_DIV0:   rd <= div_w[15:0];
             `R_ACQ_DIV1:   rd <= {8'd0, div_w[23:16]};
             `R_ACQ_PRE:    rd <= pre_w;
@@ -320,6 +326,8 @@ module acquire #(parameter AW = 15) (
             mode_w <= 7'd0;
             shift_w <= 5'd0;
             written <= 32'd0;
+            cnt     <= 32'd0;
+            cnt_hi  <= 16'd0;
             hgo   <= 1'b0;
             hgo1  <= 1'b0;
             hgo2  <= 1'b0;

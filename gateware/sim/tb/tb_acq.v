@@ -14,7 +14,8 @@ module tb_acq;
     wire              we;
     wire       [AW-1:0] waddr, first, raddr;
     wire       [15:0] wdata, rdata, rd_acq, rd_rec;
-    acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_acq), .s_a(s[7:0]),
+    acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_acq),
+                            .s_a(s[7:0]),
                             .s_b(s[15:8]), .we(we), .waddr(waddr), .wdata(wdata), .first(first));
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
     readout #(.AW(AW)) out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd[AW-1:0]), .ra(ra), .rd_end(rd_end),
@@ -22,7 +23,7 @@ module tb_acq;
                             .first(first), .raddr(raddr), .rdata(rdata));
 
     reg [15:0] raw [0:65535];
-    integer    n, len, fi, fo, got, i, cases, act, act_at, words, settings [0:17];
+    integer    n, len, fi, fo, got, i, cases, act, act_at, words, settings [0:18], mid [0:5], k;
     reg        playing;
     reg [1023:0] name;
     always @(posedge clk) begin
@@ -45,6 +46,16 @@ module tb_acq;
             #1 $fwrite(fo, " %h", rd_acq | rd_rec);
         end
     endtask
+    task get(input [7:0] a, output integer v);     // a read as the bus makes it, its end included
+        begin
+            @(posedge clk) #1 ra = a;
+            repeat (2) @(posedge clk);
+            #1 v = rd_acq | rd_rec;
+            @(posedge clk) #1 rd_end = 1;
+            @(posedge clk) #1 rd_end = 0;
+            repeat (2) @(posedge clk);
+        end
+    endtask
 
     initial begin
         {wr, rd_end, playing, rst} = 4'b0001;
@@ -59,9 +70,9 @@ module tb_acq;
         repeat (5) @(posedge clk);
         #1 rst = 0;
         // mode div pre post wait trigger level hysteresis, what to do (1 force, 2 stop, 3 stop once done) and when, the
-        // signal's length, level 2, condition, T1, T2, holdoff, count, high resolution's shift
+        // signal's length, level 2, condition, T1, T2, holdoff, count, high resolution's shift, roll: when to read mid-run
         while ($fscanf(fi, "%d", settings[0]) == 1) begin
-            for (i = 1; i < 18; i = i + 1) got = $fscanf(fi, "%d", settings[i]);
+            for (i = 1; i < 19; i = i + 1) got = $fscanf(fi, "%d", settings[i]);
             len = settings[10];
             for (i = 0; i < len; i = i + 1) got = $fscanf(fi, "%h", raw[i]);
             act = settings[8];
@@ -107,9 +118,20 @@ module tb_acq;
             write(`R_TRG_HOLD1, 16'd2);
             write(`R_ACQ_SHIFT, 16'd3);
             repeat (4) @(posedge clk);
+            for (i = 0; i < 6; i = i + 1) mid[i] = 0;
             while (n < len && !rd_acq[3] && !rd_acq[5] && !(act == 2 && n > act_at + 8)) begin
                 if ((act == 1 || act == 2) && n == act_at) write(`R_ACQ_CMD, act == 1 ? 16'd4 : 16'd2);
-                else @(posedge clk);
+                else if (settings[18] != 0 && n == settings[18]) begin
+                    // Roll, read as the firmware will: the count, low half first, then the four words before it
+                    get(`R_ACQ_COUNT0, mid[0]);
+                    get(`R_ACQ_COUNT1, k);
+                    mid[0] = mid[0] | k << 16;
+                    write(`R_RD_POS, (mid[0] - 4) & ((1 << AW) - 1));
+                    repeat (9) @(posedge clk);
+                    for (i = 1; i < 5; i = i + 1) get(`R_RD_DATA, mid[i]);
+                    ra = `R_ACQ_STATUS;
+                    repeat (3) @(posedge clk);
+                end else @(posedge clk);
                 #2;
             end
             if (act == 3) write(`R_ACQ_CMD, 16'd2);     // a finished record stays
@@ -118,8 +140,12 @@ module tb_acq;
             read(`R_ACQ_FRAC);
             read(`R_ACQ_SUB1);
             read(`R_ACQ_SUB0);
-            read(`R_ACQ_COUNT1);
-            read(`R_ACQ_COUNT0);
+            get(`R_ACQ_COUNT0, k);
+            get(`R_ACQ_COUNT1, i);
+            $fwrite(fo, " %h %h", i[15:0], k[15:0]);
+            if (settings[0][6]) $fwrite(fo, " %h %h %h %h %h", mid[0], mid[1][15:0], mid[2][15:0], mid[3][15:0],
+                                       mid[4][15:0]);
+            ra = `R_ACQ_STATUS;
             if (rd_acq === 16'hxxxx) $display("FAIL acq: unknown register");
             ra = `R_ACQ_STATUS;
             repeat (3) @(posedge clk);

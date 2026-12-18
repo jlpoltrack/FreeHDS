@@ -12,8 +12,6 @@ FAR = 2 ** 32 - 1
 FIRST = 6               # the signal's sample that opens the first window (fitted: no other number passes)
 FORCE = -4              # clocks from a force command to the trigger it makes (fitted)
 AC_SEED = 3             # the AC coupling's mean starts at the sample this far after FIRST (fitted)
-START_MARK = -2         # the Nth edge's start crossing, from the first sample (fitted: -2 to -6 pass alike)
-STOP = -3               # roll: windows written before the stop command's sample plus this are in (fitted)
 
 
 def signal(rnd, n, kinds="nsqgw"):
@@ -45,11 +43,12 @@ def make(count, seed):
         fmt, peak = (ILV if dense and rnd.random() < 0.7 else rnd.choice((TWO, ONE, ILV))), rnd.random() < 0.4
         hires = not peak and rnd.random() < 0.4
         roll = rnd.random() < 0.12
-        div = rnd.choice((1, 1, 2, 3, 4, 7, 10))
-        total = rnd.choice((SIZE, SIZE, rnd.randint(2, SIZE), 2))
+        big = i % 7 == 3                    # long windows, short records: high resolution's sums reach 16 bits
+        div = rnd.randint(150, 255) if big else rnd.choice((1, 1, 2, 3, 4, 7, 10))
+        total = rnd.randint(2, 40) if big else rnd.choice((SIZE, SIZE, rnd.randint(2, SIZE), 2))
         pre = rnd.choice((0, total // 2, rnd.randint(0, total - 1), total - 1))
         post = total - pre
-        if roll:
+        if roll and not big and rnd.random() < 0.7:     # roll ignores PRE and POST; tb reads that many ring words
             pre, post = 0, SIZE
         if fmt == TWO and (peak or hires):
             pre, post = pre & ~1, max(post & ~1, 2)
@@ -72,10 +71,12 @@ def make(count, seed):
         act, at = rnd.choice(((0, 0),) * 4 + ((3, 0),) * 2 + ((1, rnd.randint(60, 1500)), (2, rnd.randint(60, 900))))
         n_win = max(div, 1) * (2 if fmt == TWO else 1)          # high resolution's samples a channel and window
         shift = rnd.choice((0, 0, 1, max(0, math.ceil(math.log2(n_win * (2 if fmt == ILV else 1))) + 7 - 15),
-                            rnd.randint(0, 12), 31))
-        n = 24 + (pre + post) * max(div, 1) * 2 + 1500
+                            rnd.randint(0, 12), rnd.randint(13, 30), 31))
+        n = min(24 + (pre + post) * max(div, 1) * 2 + 1500, 65000)     # tb_acq holds 65,536 samples
+        mid = 0
         if roll:                            # the stop inside the signal, after the bench's own writes
             act, at = 2, rnd.choice((rnd.randint(60, 100), rnd.randint(100, n - 60)))
+            mid = at // 2 if at > 300 else 0    # and a read while it runs
         kinds = "nsq" if dense else "nsqgw"
         if fmt == ILV:
             both = signal(rnd, 2 * n, kinds)
@@ -90,13 +91,16 @@ def make(count, seed):
             if rnd.random() < 0.06:
                 return rnd.choice((65535, 65536, 65537, 2 ** 31, FAR))
             return rnd.randint(0, 8) if dense else rnd.choice((0, 1, 2, 3, 5, 9, 20, 60, 200, rnd.randint(0, 3000)))
+        nth = dense and rnd.random() < 0.3      # T1 counted from the start, to the sample
         cases.append(dict(fmt=fmt, peak=peak, src=rnd.randrange(2), auto=auto, div=div, pre=pre, post=post, wait=wait,
                           edge=rnd.randrange(4), tsrc=rnd.randrange(2), level=level,
                           hyst=rnd.choice((0, 1, 5, 12, 60, 255)), act=act, at=at, a=a, b=b, kind=kind,
                           ac=rnd.choice((0, 0, 0, 1, 3, 6, 10, 18, 30)), level2=level2, cond=rnd.randrange(4),
                           t1=span(), t2=span(), count=rnd.choice((0, 1, 2, 3, 7)),
                           hold=span() if dense and pre else rnd.choice((0, 0, 0, span())),
-                          hires=hires, roll=roll, shift=shift))
+                          hires=hires, roll=roll, shift=shift, mid=mid))
+        if nth:
+            cases[-1].update(kind=6, t1=rnd.randint(0, 12), hyst=rnd.randint(0, 5))
     return cases
 
 
@@ -104,7 +108,7 @@ def text(c):
     mode = c["fmt"] | c["peak"] << 2 | c["src"] << 3 | c["auto"] << 4 | c["hires"] << 5 | c["roll"] << 6
     trg = c["edge"] | c["tsrc"] << 2 | c["kind"] << 4 | c["ac"] << 8
     head = (mode, c["div"], c["pre"], c["post"], c["wait"], trg, c["level"], c["hyst"], c["act"], c["at"], len(c["a"]),
-            c["level2"], c["cond"], c["t1"], c["t2"], c["hold"], c["count"], c["shift"])
+            c["level2"], c["cond"], c["t1"], c["t2"], c["hold"], c["count"], c["shift"], c["mid"])
     return " ".join(map(str, head)) + "\n" + " ".join(f"{(b & 255) << 8 | a & 255:04x}" for a, b in zip(c["a"], c["b"]))
 
 
@@ -140,10 +144,10 @@ def crossings(c):
     rise_ok, fall_ok = sel != 1, sel != 0
     upper2 = level2 > level
     arm = {1: [False, False], 2: [False, False]}        # [up, down] of each level
-    # A start counts as a crossing just before the first sample: the Nth edge's T1 runs from there
+    # A start counts as a crossing at the last sample of clock FIRST - 1: the Nth edge's T1 runs from there
     first = 2 * (FIRST + 1) if ilv else FIRST + 1
     st = dict(v=False, up=False, p=False, n=False, sn=True, c=max(c["count"], 1) if c["t1"] == 0 else 65535,
-              mark=first + START_MARK, hmark=None)
+              mark=first - 3 if ilv else first - 2, hmark=None)
     nth = max(c["count"], 1)
     seen, prev = {}, None
 
@@ -233,9 +237,10 @@ def crossings(c):
 
 
 def refused(c):
-    return (c["pre"] + c["post"] > SIZE or c["post"] == 0 or c["div"] == 0 or (c["peak"] and c["hires"]) or
-            c["kind"] == 7 or
-            (c["fmt"] == TWO and (c["peak"] or c["hires"]) and (c["pre"] | c["post"]) & 1))
+    if c["div"] == 0 or (c["peak"] and c["hires"]) or c["kind"] == 7:
+        return True
+    return not c["roll"] and (c["pre"] + c["post"] > SIZE or c["post"] == 0 or
+                              (c["fmt"] == TWO and (c["peak"] or c["hires"]) and (c["pre"] | c["post"]) & 1))
 
 
 def clocks_of(c):
@@ -285,7 +290,7 @@ def check(c, line):
         return "" if status == 0x20 else f"not refused: status {status:x}"
     clocks, per = clocks_of(c)
     if c["roll"]:
-        return rolled(c, status, count, got[4:-1], clocks, per)
+        return rolled(c, status, count, got[4:9], got[9:-1], clocks, per)
     armed = FIRST + c["pre"] // per * clocks
     seen = crossings(c)
     real = min((i for i in seen if i >= armed), default=None)
@@ -329,16 +334,27 @@ def written_at(c, k, clocks):
     return start + (c["div"] if clocks == 2 * c["div"] else 0)
 
 
-def rolled(c, status, count, read, clocks, per):
-    """Roll: the ring holds the last words written, at their number modulo its size, until the stop."""
+def rolled(c, status, count, mid, read, clocks, per):
+    """Roll: the ring holds the last words written, at their number modulo its size, until the stop; the stop takes
+    effect where a force would trigger."""
     if status & 0x3F:
         return f"status {status:x} after the stop"
-    wins = sum(1 for k in range(len(c["a"])) if written_at(c, k, clocks) < c["at"] + STOP)
+    wins = sum(1 for k in range(len(c["a"])) if written_at(c, k, clocks) <= c["at"] + FORCE)
     if count != wins * per:
         return f"{count} words written, expected {wins * per}"
-    ring = {}
-    for k in range(min(wins, (len(c["a"]) - FIRST) // clocks)):
-        for w, word in enumerate(window(c, FIRST + k * clocks, clocks)):
-            ring[(k * per + w) % SIZE] = word
-    bad = [k for k, x in enumerate(read) if k in ring and ("x" in x or int(x, 16) != ring[k])]
-    return f"{len(bad)} ring words wrong, the first at {bad[0]}" if bad else ""
+
+    def word(j):
+        return window(c, FIRST + j // per * clocks, clocks)[j % per]
+    ring = {j % SIZE: word(j) for j in range(max(0, count - SIZE), count)}
+    bad = [k for k, x in enumerate(read) if k % SIZE in ring and ("x" in x or int(x, 16) != ring[k % SIZE])]
+    if bad:
+        return f"{len(bad)} ring words wrong, the first at {bad[0]}"
+    seen = int(mid[0], 16)                  # the four words before the count read while it ran
+    if c["mid"] and seen >= 4:
+        if seen > count:
+            return f"{seen} words written mid-run, {count} at the stop"
+        got = [int(x, 16) for x in mid[1:]]
+        want = [word(j) for j in range(seen - 4, seen)]
+        if got != want:
+            return f"mid-run words {got}, expected {want} below {seen}"
+    return ""

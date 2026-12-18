@@ -125,7 +125,8 @@ module fh_core #(
     wire        m_we;
     wire [14:0] m_wa, m_ra, m_first;
     wire [15:0] m_wd, m_rd;
-    acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_acq), .s_a(v_a), .s_b(v_b), .we(m_we),
+    acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_acq), .s_a(v_a),
+                 .s_b(v_b), .we(m_we),
                  .waddr(m_wa), .wdata(m_wd), .first(m_first));
     record_mem record (.clk(clk), .we(m_we), .waddr(m_wa), .wdata(m_wd), .raddr(m_ra), .rdata(m_rd));
     readout out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd[14:0]), .ra(ra), .rd_end(rd_end), .rd(rd_rec),
