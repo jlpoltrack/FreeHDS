@@ -232,8 +232,8 @@ static int q_fpga(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// The screen's window into the record as scope.c sets it (1C-26 are write-only): start,shift,step,columns,len,roll,
-// then the capture's pre, post, fine delay 24 and the trigger's record sample in tenths
+// The screen's window into the record as the scope backend gives it (stock's 1C-26 are write-only): start,shift,
+// step,columns,len,roll, then the capture's pre, post, fine delay 24 and the trigger's record sample in tenths
 static int q_window(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct scope_window w;

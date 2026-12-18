@@ -10,12 +10,11 @@
 #include "loader_mgr.h"
 #include "log.h"
 #include "pinmap.h"
+#include "scope_hw.h"
 #include "spi1_hw.h"
 #include "usb.h"
 
 // docs/gateware-registers.md, gateware/rtl/fh_regs.vh
-#define FH_ID0 0x00U
-#define FH_ID1 0x04U
 #define FH_REBOOT_ADDR 0x0AU
 #define FH_REBOOT_KEY 0x0BU
 
@@ -24,7 +23,7 @@ static int reload_from = -1;
 static enum gw_running running(void) {
     for (int i = 0; i < 256; i++) (void)fpga_read(FPGA_READY);  // 40 us: lines nobody drives settle to their pull-ups
     if (fpga_read(FPGA_READY) != 1U) return GW_NONE;
-    return fpga_read(FH_ID0) == 0x4648U && fpga_read(FH_ID1) == 0x4453U ? GW_FREEHDS : GW_STOCK;
+    return scope_hw_read_ours() ? GW_FREEHDS : GW_STOCK;
 }
 
 static bool power_ok(void) { return usb_configured() || battery_mv() >= LOADER_MIN_MV; }

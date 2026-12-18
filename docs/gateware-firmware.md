@@ -1,12 +1,13 @@
 # Firmware for FreeHDS's gateware (package F)
 
 How the main image drives our gateware ([gateware-plan.md](gateware-plan.md) row F) while it keeps driving stock's
-exactly as today. Written 2026-12-18; steps 1 (the cut) and 2 (the host harness) are built, the rest not yet.
+exactly as today. Written 2026-12-18; steps 1 (the cut), 2 (the host harness) and 3 (our backend) are built, the rest
+not yet. No unit runs our gateware yet, so nothing a user sees has changed.
 
 ## One image, chosen at boot
 
-- **Our ID registers decide:** after `fpga_wait_ready`, `00` and `04` read `FH` `DS` only under our gateware
-  ([gateware-registers.md](gateware-registers.md)). Anything else is stock's, driven as today.
+- **Our ID registers decide:** after `fpga_wait_ready`, `00`, `04` and `49` read `FH`, `DS` and 1, in that order,
+  only under our gateware ([gateware-registers.md](gateware-registers.md)). Anything else is stock's, driven as today.
 - **Under stock nothing changes:** the register trace of every `tools/regtrace.py` scenario stays identical, and
   `tools/scope_boot_check.py` still reports 0 differences.
 - **No second build:** a unit switches gateware with a flash write and a reload (stage 3 onwards), and its main image
@@ -61,17 +62,20 @@ couplings, gain codes, attenuators, interleave offset and clip), in stock's unit
 | `record`, `wait_stop` | the whole record of a channel (`deep_read`); after a pause, until the acquisition has stopped |
 | `trace` | `scope_trace`: the first register writes, for SWD and the boot check |
 
-`scope_hw_choose` (`scope_hw.c`) reads `00` and `04` at the start of `scope_init`: `scope_hw_ours` is true for `FH`
-`DS` only, and `scope_hw_pick` gives stock's backend for anything this build can't drive, ours included until step 3
-(logged; our gateware ignores stock's writes while locked). `tests/test_scope_hw.c` holds the choice. Under stock the
-cut changed nothing: regtrace's FPGA writes, reads and results are identical in every scenario, blank or plausible
-record; the full trace differs only in the USART0 receive buffer's RAM address (DMA0 channel 4), as the scope's state
-moved from `.bss` to `.data`.
+`scope_hw_choose` (`scope_hw.c`) reads `00`, `04` and `49` at the start of `scope_init` (`scope_hw_read_ours`, which
+`gateware.c` uses too): ours for `FH`, `DS`, 1, stock's for anything else. Until step 3 ours also got stock's backend,
+which was wrong to call harmless: only the ADC, front-end and generator groups obey the lock, while the capture,
+readout, trace view and vertical scaling take any write. With step 3 stock's backend never runs on ours.
+`tests/test_scope_hw.c` holds the choice. Under stock the cut changed nothing: regtrace's FPGA writes and the results
+of its scope scenario are identical in every scenario, blank or plausible record (regtrace hooks writes, not reads:
+the reads differ by the ID reads, now three); the full trace differs only in the USART0 receive buffer's RAM address
+(DMA0 channel 4), as the scope's state moved from `.bss` to `.data`.
 
 ## Fast flash
 
-19.3 KB of the zero-wait flash was free before the cut (`_fast_end` `0x0803B478`, 2026-12-18), 18.4 KB after it
-(`0x0803B660`: the table, its calls and the shared values cost 488 B). Stock's register-level code is about
+19.3 KB of the zero-wait flash was free before the cut (`_fast_end` `0x0803B478`, 2026-12-18), 18.8 KB after it
+(`0x0803B660`: the table, its calls and the shared values cost 488 B), 14.3 KB after step 3 (`0x0803C6E8`: our
+backend is 4,232 B, all hot). Stock's register-level code is about
 16 KB of `scope.c`, `scope_meas.c` and `deepread.c` together with their policy. Ours goes in hot; if the two no longer
 fit, stock's backend joins `COLD_FILES` (only a unit still on stock's gateware runs it), judged by the bytes executed
 past `0x08040000` in regtrace's `ui` scenario ([internals.md](internals.md)), not by guess.
@@ -121,12 +125,58 @@ closing all), palette, backlight and layers, ADC_LIVE from the harness's bytes, 
 the panel pixel by pixel, the clocks per access, and `scope_hw_ours` true and `scope_hw_choose` keeping stock's
 backend on what the model answers.
 
+## Our backend (step 3)
+
+`src/scope_hw_fh.c` drives map version 1 ([gateware-registers.md](gateware-registers.md)); `tests/test_gw_scope.c`
+runs it through `scope.h` on the harness. What it does, and what it leaves:
+
+- **Boot:** UNLOCK with map 1's key (another version stays locked: logged), OPEN bits 1-3 with bit 4 kept as found
+  (the generator's, for `gen.c`), the ADC in two's complement with its clocks on, the whole front end, FE_ATT once
+  with both channels named. Panel, palette and backlight stay `lcd.c`'s; `F8` is not written (ours resets the panel).
+- **Front end:** FE_LINES from `scope_fe_gain(true)`, `scope_fe_input()` and the bandwidth bits; FE_POS from the
+  position DACs; VRT_TRIM, VRT_OFFSET, VRT_CLIP and VRT_POS as stock's `59`/`5A`, `B2`/`B3`, `B4`-`B7`, `37`/`38`.
+  FE_ATT is written only when a channel's attenuator bit changes, naming that channel alone; a capture under way
+  stops, and the next starts once FE_ATT's bit 8 is clear and 100 ms more have passed (stock's settle time). The ADC
+  clock phase (`D0`) is not written: how ours maps to stock's is stage 4's sweep.
+- **Acquisition:** stock's 8000 values a channel, so `scope.c`'s horizontal limits and pan hold (64K is step 5): two
+  channels one value a word, one channel two, interleaved at 250 MS/s (half B half a clock late) at stock's fast
+  timebases. Peak detect only from a divider of 2 (at 1 every sample is kept): a (max, min) pair over two sample times,
+  read back as max, min. PRE puts the trigger at the record's middle at h 0, moved by h columns as far as the record
+  reaches. Auto triggers by itself after one screen's time, at least 100 ms. `poll` starts each capture after the last,
+  Single stops after one; a trigger setting restarts the capture under way (ours takes them at its start). Roll is set
+  up (mode bit 6), its view following ACQ_COUNT.
+- **Trigger:** edge, with `cal_trig`'s level and stock's 12 counts of hysteresis, the source, AC coupling (the mean
+  over 2^20 clocks, 8 ms: our choice), force.
+- **Trace view:** each record's view puts its measured trigger (PRE, SUB, FRAC) on x 160 - h, with the gain and raise
+  of a V/div changed since the stop (stock's `6C`-`71`). While a capture runs the columns are held; a record's own
+  pass is drawn before the next capture starts (at most 50 ms waited), so no record is drawn with another's view.
+- **Readout:** `record` and `screen` read RD_POS/RD_DATA; the screen gives 300 (max, min) columns of the trace view.
+  `window` gives the view's start and the measured trigger. A one-channel record has no CH2: zeros.
+- **Left for later:** measurements and counters (step 5: `measure` gives the scale and zeros, `poll` no max and min),
+  high resolution (it needs a setting and its SCPI command first), the other trigger kinds and holdoff (`scope.c` has
+  none yet), shutting the lock on a fault (before a hand-over `relay_release` shuts it).
+
+**Where ours falls short of stock** (gateware, not firmware): no trigger delay past the record (PRE + POST at most
+32,768 words, all of them the record), so a horizontal position past half a record shows an empty screen where stock
+delays; TRACE_STEP's 8 fractional bits put the 5-20 ns/div views off in scale, up to 6 % (two channels at 5 ns: 0.025
+points a column as 6/256); roll's positions do not wrap at the ring's end, so just after a wrap only the new part shows.
+
+Tests (`test_gw_scope`, about 15 s for 300 ms of model time): boot picks ours, unlocks and opens, keeps the generator's
+bit; captures of known sines at 5 us (two channels), 10 us (one channel, DIV 2, falling) and 2 us (interleaved), each
+record equal to the scaled stream value for value, with the trigger on the level and edge; Single stops after one;
+Normal reports TRIG; peak's pairs and envelope; force; the screen readout's pairs; the panel shows CH1 in every column
+within its values, and CH2; roll's setup; every range on both channels gives stock's gain and coupling pins; FE_ATT
+written only on a change; the lines move 100 ms after the last change, and captures start again 100 ms after that.
+
 ## Steps
 
 1. The cut: `scope_hw_stock.c` and the backend table, stock's behaviour bit for bit (regtrace identical). Done
    2026-12-18 (above).
 2. The Verilator host harness, with a first test that reads our ID registers through `fpga_read`. Done 2026-12-18
    (above).
-3. `scope_hw_fh.c`: identification, unlock and open, front end and vertical scaling, acquisition and trigger, readout.
-4. The trace view and the display path: the FPGA draws the traces, so the MCU's frame carries only the UI.
+3. `scope_hw_fh.c`: identification, unlock and open, front end and vertical scaling, acquisition and trigger, readout,
+   and the trace view set from each record. Done 2026-12-18 (above).
+4. The display path: the MCU's frame carries only the UI over the FPGA's traces (the trigger marker, cursors and
+   record map placed as the view places the trace), roll's view across the ring's end, the generator's group opened
+   by `gen.c`.
 5. Measurements, counters, 600 points, then the features only ours has.

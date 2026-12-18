@@ -87,12 +87,12 @@ static const uint32_t *record_writes(uint32_t *n, uint32_t *after) {
     return &writes[i];
 }
 
-// scope_deep_restore ran after the read: the window put back ends with 11 = 1, a full setup with 10 = 1
+// scope_deep_restore ran once after the read: paused or stopped, the window put back ends with 11 = 1 (a running
+// read's restart afterwards is a full setup, 10 = 1, and no restore)
 static bool restored_after(uint32_t from) {
-    for (uint32_t i = from; i < nwrites; i++) {
-        if (writes[i] == 0x110001 || writes[i] == 0x100001) return true;
-    }
-    return false;
+    unsigned n = 0;
+    for (uint32_t i = from; i < nwrites; i++) n += writes[i] == 0x110001;
+    return n == 1;
 }
 
 static int8_t out[DEEP_LEN];
@@ -146,6 +146,9 @@ static void test_hold(void) {
     CHECK(held && count(0x2D0001) == 1 && scope_paused() && running());  // paused, still running to the screen and the status
     CHECK(!deep_hold() && count(0x2D0001) == 1);  // nested (a read inside a lease): nothing more
     CHECK(deep_read(1, out, 10) == 10 && count(0x2D0001) == 1 && count(0x2D0000) == 0 && scope_paused());  // left paused
+    uint32_t n, after;
+    record_writes(&n, &after);
+    CHECK(n == 14 && restored_after(after));
     deep_resume(held);
     CHECK(count(0x2D0000) == 1 && running() && !scope_paused());
     scope_run(false);
