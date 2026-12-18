@@ -29,7 +29,10 @@ module tb_panel;
 
     integer in_reset;                         // select low while the panel is in reset
     initial in_reset = 0;
-    always @(negedge cs) if (rst_n === 1'b0) in_reset = in_reset + 1;
+    always @(negedge cs) if (rst_n === 1'b0 && $realtime > 0) begin     // at 0: the simulator's start values
+        in_reset = in_reset + 1;
+        $display("select fell in the panel's reset at %0t ns", $realtime);
+    end
     task word_in(input integer k, input [15:0] w);    // a word reaches the panel within 1 ms
         begin
             fork : seen

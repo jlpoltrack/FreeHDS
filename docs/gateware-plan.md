@@ -77,7 +77,8 @@ has to measure, and the design meets 125 MHz with the traced balls. Package A: p
 a panel model with stock's counts that gets the loader's own register writes. Of B: the front end's lines, the samples'
 scaling, the ADC's clock phase in 125 ps steps and the sampling edge of each half, simulated; their safe levels, 0, are
 stock's, and stock's traced logic gives the same gain and coupling balls for all of its values of `58` and `29`
-(`stockfront.py`, 2026-12-18; `2A` and `2E` sit in pad registers, which match bit for bit but can't be run). Package C: every trigger kind, holdoff and AC trigger coupling, high resolution and roll, checked against the
+(`stockfront.py`, 2026-12-18; `2A` and `2E` sit in pad registers, which take the right data bits on one write clock
+each, *likely* their strobes, but can't be run). Package C: every trigger kind, holdoff and AC trigger coupling, high resolution and roll, checked against the
 Python model clock by clock, and the record's read port shared, a second reader busy throughout. Of D: the traces and
 graticule with stock's geometry (fitted to its real screenshots), a view of the record moved, zoomed in or out and
 scaled for each channel, interpolated between points, and run mode drawing only complete records (a capture waits

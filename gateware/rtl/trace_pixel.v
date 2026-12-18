@@ -1,10 +1,10 @@
 // One position's colour below the MCU's frame: CH1 over CH2 over the graticule over black, as stock's real screenshots
-// show it. x, y must pass through every place in order (the pattern counts steps); the colour is ready 4 clocks on.
+// show it. x, y pass through every place in order (the pattern counts steps); colour 4 clocks on, 1 more per late q.
 module trace_pixel (
     input             clk,
     input      [8:0]  x,
     input      [7:0]  y,
-    output     [8:0]  col,              // the column to read, with its {top, bottom} rows in qa, qb one clock later
+    output     [8:0]  col,              // the column to read; its {top, bottom} rows in qa, qb a clock or more later
     input      [15:0] qa,
     input      [15:0] qb,
     input      [1:0]  show,             // CH1, CH2

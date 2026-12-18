@@ -170,7 +170,8 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         binary, text = vl_build(name, jobs)
         if binary is None:
             return False, text + f"{name}: Verilator's build FAILED\n"
-        cmd = [str(binary), "+verilator+quiet"]
+        # registers start random, not 0, so a missing reset can't pass as Icarus's x would fail it
+        cmd = [str(binary), "+verilator+quiet", "+verilator+rand+reset+2", "+verilator+seed+7"]
     else:
         vvp = OUT / f"{name}.vvp"
         r = run([tool("iverilog"), "-g2012", "-Wall", "-Wno-timescale", "-o", str(vvp), "-s", f"tb_{name}",

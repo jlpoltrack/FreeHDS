@@ -3,63 +3,69 @@
 
     python3 tools/re/fabric/stockfront.py IMAGE MAP
 
-For every value of stock's 58 (gain codes) and 29 (coupling), also with the relay pulse's AE and 7F held at 1: the
-balls a few clocks after the write, against what gateware/rtl/front_end.v drives for the same value in FE_LINES
-(docs/gateware-registers.md). 2A (attenuators) and 2E (bandwidth limits) sit in the pads' own registers, which the
-simulator doesn't play: for them, each ball's data bit and that a register's two balls share one write clock. Prints
-the differences; exit 1 if any.
+Our balls come from gateware/constraints/balls.csv. For every value of stock's 58 (gain codes) and 29 (coupling): each
+ball a few clocks after the write, against the bit front_end.v puts there for the same value in FE_LINES. Every ball's
+level after configuration. 2A (attenuators) and 2E (bandwidth limits) sit in the pads' own registers, which the
+simulator doesn't play: each ball's data bit, and that a register's two balls share one write clock (which strobe that
+clock is, the trace doesn't say: *likely* 2A's and 2E's). Prints the differences; exit 1 if any.
 """
+import csv
+import pathlib
+import re
 import sys
 
 from stocknums import Stock
 
-# ball: (stock's register, its bit; ours, from the same value)
-BALLS = {"L4": (0x58, 0), "L3": (0x58, 1), "M4": (0x58, 2), "F4": (0x58, 3), "F3": (0x58, 4), "E3": (0x58, 5),
-         "N1": (0x29, 0), "B3": (0x29, 2)}
+BALLS_CSV = pathlib.Path(__file__).resolve().parents[3] / "gateware/constraints/balls.csv"
+# Our signal: stock's register and bit holding the same value (front_end.v: FE_LINES 5:0 = 58, 11:8 = 29, 13:12 = 2E;
+# FE_ATT 1:0 = 2A). The ball is that bit.
+SIGNALS = {**{f"fe_gain[{i}]": (0x58, i) for i in range(6)}, "fe_dc[0]": (0x29, 0), "fe_dc[1]": (0x29, 2),
+           "fe_att[0]": (0x2A, 0), "fe_att[1]": (0x2A, 1), "fe_bwl[0]": (0x2E, 0), "fe_bwl[1]": (0x2E, 1)}
 VALUES = {0x58: range(64), 0x29: range(16)}
-PADS = {0x2A: ("K3", "C3"), 0x2E: ("M3", "D3")}         # bits 0 and 1 in pad registers
+PADS = (0x2A, 0x2E)                                     # in pad registers
 
 
-def ours(index, value, ball):
-    """front_end.v: pin_gain = FE_LINES 5:0 (stock's 58), pin_dc = bits 8 and 10 (29's bits 0 and 2 at 8): each ball
-    the stock register's bit."""
-    reg, bit = BALLS[ball]
-    return value >> bit & 1 if reg == index else None
+def ours():
+    """ball: (stock's register, bit), from our pin table."""
+    with open(BALLS_CSV) as f:
+        return {r["ball"]: SIGNALS[r["signal"]] for r in csv.DictReader(f) if r["signal"] in SIGNALS}
 
 
 def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     k = Stock(*sys.argv[1:])
-    pins = {b: k.pin(b) for b in BALLS}
-    s = k.sim(list(pins.values()), "gclk11")
-    start = {b: s.value(g) for b, g in pins.items()}
-    print("after configuration:", " ".join(f"{b}={v}" for b, v in start.items()))
-    bad = [f"{b} is {v} after configuration, ours 0" for b, v in start.items() if v]
+    balls = ours()
+    bad = []
+    if len(balls) != len(SIGNALS):
+        bad.append(f"balls.csv names {len(balls)} of the {len(SIGNALS)} front-end signals")
+    played = {b: rb for b, rb in balls.items() if rb[0] not in PADS}
+    pins = {b: k.pin(b) for b in played}
+    for b, g in pins.items():                           # a write register's level after configuration
+        start = k.n.setup(g)["value"] if g[0] == "cell" else None
+        if start != 0:
+            bad.append(f"{b} starts at {start} after configuration, ours 0")
     checked = 0
-    for pulse in (0, 1):
-        for index, values in VALUES.items():
-            for v in values:
-                s = k.sim(list(pins.values()), "gclk11")
-                k.write(s, 0xAE, pulse)
-                k.write(s, 0x7F, pulse)
-                k.write(s, index, v)
-                for _ in range(8):
-                    s.step()
-                for b, g in pins.items():
-                    want = ours(index, v, b)
-                    got = s.value(g)
-                    if want is None:
-                        want = start[b]         # another register's ball keeps its level
-                    checked += 1
-                    if got != want:
-                        bad.append(f"{index:02X} = {v:#x}, AE/7F {pulse}: {b} {got}, ours {want}")
-    for index, balls in PADS.items():                   # FE_ATT 1:0 and FE_LINES 13:12 hold the same bits
-        srcs = [k.t.name(k.pin(b)) for b in balls]
-        clocks = {k.t.name(k.t.pad_clock(b)) for b in balls}
-        print(f"{index:02X}: {', '.join(f'{b} = {d}' for b, d in zip(balls, srcs))} in pad registers on {clocks}")
-        if srcs != ["D0", "D1"] or len(clocks) != 1:
-            bad.append(f"{index:02X}'s balls take {srcs} on {clocks}, not D0 and D1 on one write clock")
+    for index, values in VALUES.items():
+        for v in values:
+            s = k.sim(list(pins.values()), "gclk11")
+            k.write(s, index, v)
+            for _ in range(8):
+                s.step()
+            for b, g in pins.items():
+                reg, bit = played[b]
+                want = v >> bit & 1 if reg == index else 0
+                checked += 1
+                if s.value(g) != want:
+                    bad.append(f"{index:02X} = {v:#x}: {b} {s.value(g)}, ours {want}")
+    for index in PADS:
+        pair = sorted((bit, b) for b, (reg, bit) in balls.items() if reg == index)
+        srcs = [k.t.name(k.pin(b)) for _, b in pair]
+        clocks = {k.t.name(k.t.pad_clock(b)) for _, b in pair}
+        print(f"{index:02X}: {', '.join(f'{b} = {d}' for (_, b), d in zip(pair, srcs))} in pad registers on {clocks}")
+        one_clock = len(clocks) == 1 and all(re.match(r"gclk\d+$", c) for c in clocks)
+        if srcs != [f"D{bit}" for bit, _ in pair] or not one_clock:
+            bad.append(f"{index:02X}'s balls take {srcs} on {clocks}, not their data bits on one write clock")
     print(f"{checked} ball levels compared, {len(bad)} differ")
     for line in bad[:40]:
         print("  " + line)

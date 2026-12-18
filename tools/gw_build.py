@@ -30,16 +30,18 @@ OUT = ROOT / "build" / "gateware"
 LUTS, REGS, M9K, M32K = 19600, 19600, 64, 16
 FIT = 0.75          # stay below this share so place and route still meets 125 MHz (docs/gateware-capabilities.md)
 TD_TIMEOUT = 1800
-# The frame store, the record and the generator's table (the MCU loads it) power up with whatever they hold, so nothing
-# is lost with TD's block RAM initialisation off. TMST-7700 is judged in td_checks. The eight panel balls that can't
-# float while the FPGA loads are stock's too. SYN-5025 names no net; TD gives it for the pin mapping design as well
+# Block RAMs whose start contents nothing needs (frame store, record, the MCU-loaded generator table), panel balls that
+# can't float during loading (as stock's), SYN-5025 (no net named; the pin map build has it too); TMST-7700 in td_checks
 TD_EXPECTED = re.compile(r'SYN-5025 |SYN-6562 WARNING: The init value of "core/(store|record|dds/bit_\[\d+\]\$mem)|'
                          r'TMST-7700 |'
                          r'SYN-6021 CRITICAL-WARNING: .*"lcd_(hsync|rgb\[(0|1|11|12|13|14|15)\])"')
 TD_VERSION = "Release_2026.2_SP1"
-# Lines whose first or last register must sit in the pad: bus and ADC in; bus, the ADC's clocks, the panel's lines and
-# the DAC's data out. The DAC's are also checked by name: they and its clock must leave pad registers together
-PAD_INPUTS, PAD_OUTPUTS = 27 + 16, 16 + 2 + 20 + 14
+# Each port's register that must sit in its pad (route.area's column), by name: the bus, the ADC, the panel, the DAC
+PADS = {"bus_a": "IREG", "bus_ne": "IREG", "bus_noe": "IREG", "bus_nwe": "IREG", "bus_d": "IREG;OREG",
+        "adc_a": "DDRX1", "adc_b": "DDRX1", "adc_clk_a": "DDRX1", "adc_clk_b": "DDRX1", "dac_clk": "DDRX1",
+        "dac_d": "OREG", "lcd_clk": "OREG", "lcd_hsync": "OREG", "lcd_vsync": "OREG", "lcd_de": "OREG",
+        "lcd_rgb": "OREG", "lcd_reset": "OREG", "lcd_cs": "OREG", "lcd_scl": "OREG", "lcd_sda": "OREG"}
+PAD_COUNT = {"bus_a": 8, "bus_d": 16, "adc_a": 8, "adc_b": 8, "dac_d": 14, "lcd_rgb": 16}
 MUST_STAY = ("EG_PHY_PLL", "EG_LOGIC_MBOOT")
 
 
@@ -80,7 +82,8 @@ def ports():
     """{port bit: direction} of fh_top."""
     text = re.sub(r"//.*", "", (GW / "rtl/fh_top.v").read_text())
     found = {}
-    for way, width, name in re.findall(r"^\s*(input|output|inout)\s+(?:\[(\d+):0\]\s+)?(\w+)", text.split(");")[0], re.M):
+    ports = text.split(");")[0]
+    for way, width, name in re.findall(r"^\s*(input|output|inout)\s+(?:\[(\d+):0\]\s+)?(\w+)", ports, re.M):
         found.update({f"{name}[{i}]" if width else name: way.replace("put", "") for i in range(int(width or 0) + 1)})
     return found
 
@@ -105,7 +108,8 @@ def pin_file():
 
 
 def check_pins(text):
-    """What is wrong with a pin file: each port bit on one ball, each ball used the way stock uses it, and for that signal."""
+    """What is wrong with a pin file: each port bit on one ball, each ball used the way stock uses it, and for that
+    signal."""
     stock = {r["ball"]: (r["direction"], r["signal"]) for r in traced()}
     given = re.findall(r"^\s*set_pin_assignment\s*\{\s*(\S+)\s*\}\s*\{[^}]*?LOCATION\s*=\s*(\w+)", text, re.M)
     want, bad = ports(), []
@@ -193,7 +197,8 @@ def td_run(work, host, folder):
         q = shlex.quote(remote)
         try:
             subprocess.run(["rsync", "-a", f"{work}/", f"{host}:{remote}/"], check=True, timeout=300)
-            r = subprocess.run(["ssh", host, f"cd {q} && timeout {TD_TIMEOUT} {shlex.quote(tool)} -b build.tcl -log td.log"],
+            cmd = f"cd {q} && timeout {TD_TIMEOUT} {shlex.quote(tool)} -b build.tcl -log td.log"
+            r = subprocess.run(["ssh", host, cmd],
                                capture_output=True, text=True, timeout=TD_TIMEOUT + 60)
             subprocess.run(["rsync", "-a", f"{host}:{remote}/", f"{work}/"], check=True, timeout=300)
         finally:
@@ -205,7 +210,8 @@ def td(work, host, folder):
     r = td_run(work, host, folder)
     log = r.stdout + r.stderr
     (OUT / "td.log").write_text(log)
-    for name in ("rtl.area", "gate.area", "route.area", "route.timing", "check.timing", "exception.timing", "fh_top.bit", "fh_top.bin"):
+    for name in ("rtl.area", "gate.area", "route.area", "route.timing", "check.timing", "exception.timing",
+                 "fh_top.bit", "fh_top.bin"):
         (OUT / name).unlink(missing_ok=True)
         if (work / name).exists():
             shutil.copy(work / name, OUT)
@@ -251,12 +257,13 @@ def td_checks(log, used):
     for what, n in re.findall(r"^4\. checking (invalid constraint)\((\d+)\)", (OUT / "check.timing").read_text(), re.M):
         if int(n):
             bad.append(f"{n} {what}s in timing.sdc")
-    if used("ireg") < PAD_INPUTS or used("oreg") < PAD_OUTPUTS:
-        bad.append(f"registers left the pads: {used('ireg')} in, {used('oreg')} out")
-    pads = dict(re.findall(r"^\s+(dac_\w+(?:\[\d+\])?)\s+OUTPUT\s.*?\s(\w+)\s+\w+\s*$",
-                           (OUT / "route.area").read_text(), re.M))
-    want = {f"dac_d[{i}]": "OREG" for i in range(14)} | {"dac_clk": "DDRX1"}
-    bad += [f"{p} leaves {pads.get(p, 'no pad')}, not {r}" for p, r in want.items() if pads.get(p) != r]
+    rows = re.findall(r"^\s+([a-z_0-9]+)(\[\d+\])?\s+(?:INPUT|OUTPUT|INOUT)\s.*?\s(\S+)\s+\S+\s*$",
+                      (OUT / "route.area").read_text(), re.M)
+    for port, want in PADS.items():
+        got = [(f"{p}{i}", r) for p, i, r in rows if p == port]
+        if len(got) != PAD_COUNT.get(port, 1):
+            bad.append(f"{port}: {len(got)} pads in route.area, not {PAD_COUNT.get(port, 1)}")
+        bad += [f"{p} has {r}, not {want}: its register left the pad" for p, r in got if r != want]
     # The PLL's step clock is its own output 0, which only local routing reaches: adc_phase.v holds its inputs still
     check = (OUT / "check.timing").read_text()
     local = re.search(r"^2\.4 There (?:is|are) (\d+) local clocks?\..*?\n\n(.*?)\n\n", check, re.M | re.S)

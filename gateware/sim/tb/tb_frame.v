@@ -26,8 +26,9 @@ module tb_frame;
     reg [15:0] frame [0:19199];
     reg [15:0] pal [0:12];
     reg [8*256-1:0] name;
-    integer out, i, n, errors, seed, stutter;
-    always @(posedge clk) ready <= stutter == 0 || $urandom(seed) % 4 != 0;
+    integer out, i, n, errors, seed, stutter, stalls;
+    always @(posedge clk) ready <= stutter == 0 || $unsigned($random(seed)) % 4 != 0;
+    always @(posedge clk) if (stutter != 0 && !ready) stalls = stalls + 1;     // the stutter must stall
 
     always @(posedge clk) if (dut.f_we && dut.f_wa >= 19200) errors = errors + 1;  // past the store's end
 
@@ -121,6 +122,7 @@ module tb_frame;
     initial begin
         errors = 0;
         seed = 7;
+        stalls = 0;
         start = 0;
         stutter = 0;
         waiting = 0;
@@ -250,6 +252,10 @@ module tb_frame;
             errors = errors + 1;
         end
 
+        if (stalls < 1000) begin
+            $display("FAIL frame: ready dropped only %0d times while stuttering", stalls);
+            errors = errors + 1;
+        end
         if (errors == 0) $display("PASS frame");
         else $display("FAIL frame: %0d", errors);
         $finish;

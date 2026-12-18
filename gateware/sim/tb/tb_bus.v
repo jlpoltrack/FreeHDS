@@ -26,7 +26,7 @@ module tb_bus;
     function real wait_ns(input integer line, input real late);
         real t;
         begin
-            t = $realtime + late + spread * ($urandom(sseed) % 1000) / 1000.0;
+            t = $realtime + late + spread * ($unsigned($random(sseed)) % 1000) / 1000.0;
             if (t < last[line] + 0.001) t = last[line] + 0.001;
             last[line] = t;
             wait_ns = t - $realtime;
@@ -102,22 +102,22 @@ module tb_bus;
             bad = 0;
             m0 = moved;
             repeat (4) @(posedge clk);
-            #($urandom(seed) % 8000 / 1000.0);
+            #($unsigned($random(seed)) % 8000 / 1000.0);
             w0 = writes;
             e0 = ends;
             n = 0;
             reads = 0;
             for (i = 0; i < count; i = i + 1) begin
-                addr = $urandom(seed);
-                data = $urandom(seed);
-                case ($urandom(seed) % 4)
+                addr = $unsigned($random(seed));
+                data = $unsigned($random(seed));
+                case ($unsigned($random(seed)) % 4)
                     0, 1: if (addr != 8'hFF) begin
                         mcu.write(addr, data);
                         shadow[addr] = data;
                         n = n + 1;
                     end
                     2: if (addr != 8'hFF) begin
-                        if ($urandom(seed) % 8 == 0) addr = 8'hFE;
+                        if ($unsigned($random(seed)) % 8 == 0) addr = 8'hFE;
                         mcu.read(addr, got);
                         reads = reads + 1;
                         if (got !== shadow[addr] && addr != 8'hFE) bad = bad + 1;    // FE: settled in time, below
@@ -267,7 +267,7 @@ module tb_bus;
             w0 = writes;
             for (k = 0; k < count; k = k + 1) begin
                 addr = k % 255;
-                data = $urandom(seed);
+                data = $unsigned($random(seed));
                 mcu.write(addr, data);
                 shadow[addr] = data;
             end

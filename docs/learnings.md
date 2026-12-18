@@ -4,6 +4,10 @@ Lessons from building and testing the firmware, each with its scope and reason; 
 keep that file short. Read the entries whose scope covers the code you change; record new ones here and delete those whose
 reason no longer holds.
 
+- **Under Verilator, `$urandom(seed)` returns the same number on every call** (scope: gateware benches, 2026-12-18):
+  it reseeds without advancing `seed`, so tb_frame's ready never stalled and tb_vertical played one setting 56 times,
+  and both passed. Draw with `$unsigned($random(seed))`, which advances under both simulators, and make a bench
+  fail when its random stimulus didn't vary (stalls seen, a setting reached).
 - **Two bench processes that wake in the same time step race, and Icarus and Verilator order them differently** (scope:
   `gateware/sim/tb/`, `run.py --sim verilator`; 2026-12-18): `tb_acq`'s sample player and its main block both acted 1 ns
   after the clock edge, and Verilator started every signal a clock early (803 of 1500 captures wrong). Give a process
