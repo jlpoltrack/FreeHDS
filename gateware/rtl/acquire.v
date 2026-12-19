@@ -30,6 +30,7 @@ module acquire #(parameter AW = 15) (
     output reg              rec_peak,
     output           [7:0]  hyst_now,   // TRG_HYST as written, for the frequency counters
     output reg       [AW:0] rec_len,    // its words (roll: the ring's)
+    output reg              rec_wrap,   // roll, the ring written through: its words run on across its end
     output reg              rec_new,    // one clock: the shown record changed (completed, or a begin wrote over it)
     output reg              w_begin,    // one clock: a capture begins writing, into half w_bank or (not w_split) all
     output                  w_split,
@@ -163,7 +164,7 @@ module acquire #(parameter AW = 15) (
         {we, wpos, wdata} = {1'b0, {AW{1'b0}}, 16'd0};
         {first, cfirst, rec_ok, rec_split, rec_bank, rec_one, rec_hires, rec_src, rec_peak} = {{(2 * AW){1'b0}}, 7'd0};
         rec_len = {(AW + 1){1'b0}};
-        {rec_new, w_begin, waiting, n_split} = 4'b0000;
+        {rec_new, w_begin, waiting, n_split, rec_wrap} = 5'b00000;
         {wsplit, wbank, ready_d} = 3'd0;
         {cnt, cnt_hi} = 48'd0;
     end
@@ -219,6 +220,7 @@ module acquire #(parameter AW = 15) (
             wdata <= second;
         end
         if (we) written <= written + 32'd1;
+        if (roll && written[AW]) rec_wrap <= 1'b1;      // every address written; cleared as a capture writes over
         if (!(rd_busy && ra == `R_ACQ_COUNT0) || rd_end) cnt <= written;    // held only through 1E's own read
         if (ra == `R_ACQ_COUNT0 && rd_end) cnt_hi <= cnt[31:16];
         ra_ <= ha + rnd;
@@ -358,7 +360,7 @@ module acquire #(parameter AW = 15) (
             wbank  <= n_bank;
             if (!n_split || !rec_ok || !rec_split) begin                    // the shown record is written over
                 rec_ok <= roll;                                             // roll shows the ring as it fills
-                {first, rec_split, rec_bank} <= {{AW{1'b0}}, 2'b00};
+                {first, rec_split, rec_bank, rec_wrap} <= {{AW{1'b0}}, 3'b000};
                 {rec_one, rec_hires, rec_src, rec_peak} <= {one, hires, src, peak};
                 rec_len <= SIZE[AW:0];
             end
@@ -439,7 +441,7 @@ module acquire #(parameter AW = 15) (
             stop  <= 1'b0;
             we    <= 1'b0;
             more  <= 1'b0;
-            {first, cfirst, rec_ok} <= {{(2 * AW){1'b0}}, 1'b0};
+            {first, cfirst, rec_ok, rec_wrap} <= {{(2 * AW){1'b0}}, 2'b00};
             prep  <= 3'd7;
             fresh <= 1'b1;
         end

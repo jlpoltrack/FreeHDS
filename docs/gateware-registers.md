@@ -109,7 +109,11 @@ sample in bits 7:0) or two words (peak and high resolution of two channels). A p
 Column c covers START + c x STEP to START + (c + 1) x STEP, its edges placed to 1/65536 point (STEP 8.16, START's
 1/256 extended): it spans, for each channel, the points inside and the trace's value at both edges, taken between the
 two points around an edge in proportion to its 1/256 (rounded down), so columns join and a view zoomed in draws lines. Nothing is drawn where there is no point: before the record, after it, or for the
-channel not captured. A value v (an 8-bit sample times 256, or a high-resolution sum) sits on row 119 - POS - v x GAIN
+channel not captured. **Roll** counts points from the ring's address 0 (RD_POS's addresses), so the firmware puts
+the newest at the right edge from ACQ_COUNT; once the ring has been written through (ACQ_COUNT at least its 32,768
+words), the record has no ends: a point's index is taken modulo the ring's points, so a START below 0 (or whole rings
+away) draws the oldest words at the left and runs across the ring's end in time order. A view up to 65,533 points wide
+is drawn whole (roll's screen holds 6,000). Before that first wrap, as for any record, nothing is drawn before point 0. A value v (an 8-bit sample times 256, or a high-resolution sum) sits on row 119 - POS - v x GAIN
 / 65536, rounded down; column c's centre is x = 12 + c, so the point at x is START + (c + 1/2) x STEP (a trigger on
 x 160 needs START = its point - 148.5 x STEP). The pen is 3 pixels square, *likely* as stock's (its two real
 screenshots fit it best but not exactly). A span reaching past rows 20-219 is cut there, and one wholly outside them
@@ -124,7 +128,8 @@ waits in ACQ_STATUS 1 until the pass is done (at most 530 us), so captures back 
 capture begun in the very clock a pass starts ends that pass unshown.
 
 **Measurements** come from each trace pass, over its **points in view**: those it takes into columns 0-299, from the
-first after START's own to the one at or before START + 300 x STEP, inside the record. For each channel a point has (one
+first after START's own to the one at or before START + 300 x STEP, inside the record (roll's ring once written
+through: every one, in the order drawn). For each channel a point has (one
 channel's formats: only that one) they use its values as the traces do, 16 bits signed (an 8-bit sample times 256, or a
 high-resolution sum): a peak point's low and high, any other's one value as both. A point's index counts from 0, the
 first in view. The set is published as the pass shows, MEAS_SEQ moving on; a pass that ends unshown publishes nothing.
@@ -205,7 +210,8 @@ has rounded them: their fraction is not kept.
 
 **Roll** (ACQ_MODE bit 6) fills the whole ring without end: it never arms, PRE, POST, DELAY and the trigger are not used
 (nor refused, but for trigger kind 7), a force does nothing, and RD_POS is the ring's own address. ACQ_STATUS reads 2 while
-it runs and 0 after the stop; bit 3 never sets. Word k since the start sits at k modulo the ring's size. To read the
+it runs and 0 after the stop; bit 3 never sets. Word k since the start sits at k modulo the ring's size. The traces
+draw it across the ring's end once it has been written through ("Traces" above). To read the
 newest words: read ACQ_COUNT, write RD_POS, then read only words below that count (RD_DATA fetches two ahead, so a batch
 read on past the count, without a new RD_POS, can give two stale words). In the two-word formats the count is odd
 between a pair's writes; it wraps at 2^32 (34 s at DIV 1), so take differences modulo 2^32; a reader slower than the

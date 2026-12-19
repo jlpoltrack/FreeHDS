@@ -25,7 +25,7 @@ core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one
 | `trigger.v`, `trig_step.v` | Every trigger kind on two levels with hysteresis, holdoff and AC coupling, on every sample, two a clock, and the crossing's place between two samples |
 | `acquire.v` | One capture: decimation, peak detect, high resolution, roll, pre-trigger ring, a trigger delay of up to 16.7 M words (a counter, no memory), auto and forced triggers; keeps the last complete record shown in its half of the ring while the next fits the other |
 | `record_mem.v`, `record_block.v`, `readout.v` | The record in all 16 ERAM32K blocks, and the MCU's way through it at the bus's full pace |
-| `traces.v`, `trace_cols.v`, `trace_layer.v`, `trace_pixel.v` | The FPGA's own layer: each frame, 300 columns of each channel's span over a view of the shown record (start in 1/256 point, step in 1/65536, interpolated at the column edges, gain and position for each channel, a 3-pixel pen) into a double-buffered store (4 ERAM9K), drawn under the MCU's frame with stock's graticule and colours; its read port serves the panel first and the read-back between |
+| `traces.v`, `trace_cols.v`, `trace_layer.v`, `trace_pixel.v` | The FPGA's own layer: each frame, 300 columns of each channel's span over a view of the shown record (start in 1/256 point, step in 1/65536, interpolated at the column edges, gain and position for each channel, a 3-pixel pen; roll's across the ring's end once written through) into a double-buffered store (4 ERAM9K), drawn under the MCU's frame with stock's graticule and colours; its read port serves the panel first and the read-back between |
 | `points.v` | The 600 screen points: each column's highest and lowest value's top byte per channel, taken where the column's span is formed, double-buffered as the column store (4 ERAM9K) so the MCU reads what the screen shows |
 | `meas.v`, `meas_chan.v` | The measurements of each shown pass over its points in view: extremes, sums, sums of squares, rising edges, widths, rise and fall times, with levels from the last shown pass (four multipliers for the squares); published at once with a sequence count, read by an index and a data port |
 | `freq.v` | A reciprocal frequency counter on each lane's live samples, at its FREQ_LEVEL with the trigger's hysteresis (12 counts at least), and a gate in milliseconds |
@@ -38,15 +38,16 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 11200 (57.1 %) | 10065 (51.4 %) | 59 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 127.7 MHz; 0.17 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 28913 (147.5 %) | 11267 (57.5 %) | 16 ERAM32K, 60 ERAM9K | no timing |
+| TD 2026.2 SP1, routed | 11230 (57.3 %) | 10055 (51.3 %) | 59 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 127.4 MHz; 0.15 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 28932 (147.6 %) | 11269 (57.5 %) | 16 ERAM32K, 60 ERAM9K | no timing |
 
 The trigger delay, the finer trace step and the counters' own levels (2026-12-18) added 238 LUTs and 252 registers in
 TD. On the way the worst path moved by more than 1 ns from run to run, to 106.7 MHz at worst, as placement changed:
 the panel's pins, the trigger's AC mean, the measurements' 10 % level, the trace engine's next point and the capture's
 state. Each of those is now shorter (`panel.v`'s registered `tick`, `trigger.v`'s `d` kept shifted, `meas_chan.v`'s
 `dqa`/`dqb`, `trace_cols.v`'s `kn_to`/`ke_to`, `acquire.v`'s `remain` holding POST from the start), with the benches'
-results unchanged.
+results unchanged. Roll's view across the ring's end (later that day: a flag from `acquire.v`, START's point taken
+modulo the ring in `trace_cols.v`) added 30 LUTs.
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.

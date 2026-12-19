@@ -18,6 +18,7 @@ module trace_cols #(parameter AW = 15) (
     input signed [15:0] pos_b,
     input      [AW-1:0] first,          // the record: where its oldest word sits, its words, its format
     input      [AW:0]   len,
+    input               wrap,           // roll, the ring written through (len the ring's): its points repeat
     input               one,            // one channel or interleaved: the captured channel's samples only
     input               hires,          // a word is a 16-bit sum
     input               peak,           // a point is a minimum and a maximum
@@ -60,6 +61,7 @@ module trace_cols #(parameter AW = 15) (
     reg  [AW-1:0] fst;
     reg  [AW:0] lw;
     reg         f_half, f_two, f_one, f_peak, f_hires, f_src;   // two points a word, two words a point; the format
+    reg         f_wrap;                 // no ends: START's point modulo 2^(AW+1), whole rings; read on past the ring
     reg  [16:0] npts;                   // points in the record
     reg  [1:0]  prep;
     reg  signed [20:0] kl;              // the first point fetched
@@ -146,7 +148,7 @@ module trace_cols #(parameter AW = 15) (
     integer     i;
     initial begin
         {e, stp, g_a, g_b, p_a, p_b, fst, lw} = {37'd0, 88'd0, {(2 * AW + 1){1'b0}}};
-        {f_half, f_two, f_one, f_peak, f_hires, f_src, npts, prep, kl} = {6'd0, 17'd0, 2'd0, 21'd0};
+        {f_half, f_two, f_one, f_peak, f_hires, f_src, f_wrap, npts, prep, kl} = {7'd0, 17'd0, 2'd0, 21'd0};
         for (i = 0; i < 8; i = i + 1) fq[i] = 16'd0;
         {fw, fr, fcnt, fly, left} = {13'd0, {(AW + 1){1'b0}}};
         {hv, hsub, hleft, h_al, h_ah, h_bl, h_bh, h_ea, h_eb} = {2'd0, 17'd0, 64'd0, 2'd0};
@@ -217,7 +219,7 @@ module trace_cols #(parameter AW = 15) (
         fly  <= fly_n;
         left <= left_n;
         // from this clock's counts: with this clock's grant and the next, at most 7 words are queued or on the way
-        req  <= busy && prep == 2'd0 && left_n != {(AW + 1){1'b0}} && {1'b0, fcnt} + {2'd0, fly} < 5'd5;
+        req  <= busy && prep == 2'd0 && (f_wrap || left_n != {(AW + 1){1'b0}}) && {1'b0, fcnt} + {2'd0, fly} < 5'd5;
         if (pop1) fr <= fr + 3'd1;
         if (pop2) fr <= fr + 3'd2;
         // Assembler
@@ -334,7 +336,8 @@ module trace_cols #(parameter AW = 15) (
         end
         // Prepare: the record's points, the first one wanted and its word
         if (prep == 2'd2) begin
-            npts <= f_half ? {lw17[15:0], 1'b0} : f_two ? {1'b0, lw17[16:1]} : lw17;
+            // wrapped: points up to 2^17 - 2 (START's below 2^16), so a view up to 65,533 points wide is drawn whole
+            npts <= f_wrap ? 17'h1FFFF : f_half ? {lw17[15:0], 1'b0} : f_two ? {1'b0, lw17[16:1]} : lw17;
             kl   <= t < 21'sd0 ? 21'sd0 : t;
             prep <= 2'd1;
         end
@@ -355,11 +358,11 @@ module trace_cols #(parameter AW = 15) (
         if (begin_pass) begin
             busy <= 1'b1;
             prep <= 2'd2;
-            {e, stp, g_a, g_b, p_a, p_b} <= {start, 8'd0, step == 24'd0 ? 24'h010000 : step, gain_a, gain_b, pos_a,
-                                             pos_b};
+            {e, stp, g_a, g_b, p_a, p_b} <= {start[28:AW+9] & {(20 - AW){!wrap}}, start[AW+8:0], 8'd0,
+                                             step == 24'd0 ? 24'h010000 : step, gain_a, gain_b, pos_a, pos_b};
             {fst, lw, p_split, p_bank} <= {first, len, split, bank};
             {va, sa, vb, sb, vc, sc, vi, si, vd, ve, vf, vr, we} <= 13'd0;    // nothing of a cancelled pass written
-            {f_one, f_hires, f_peak, f_src} <= {one, hires, peak, src};
+            {f_one, f_hires, f_peak, f_src, f_wrap} <= {one, hires, peak, src, wrap};
             f_half <= one && !peak && !hires;
             f_two  <= !one && (peak || hires);
             {req, run, pre, col, ocol, dcol, hv, fw, fr, fcnt} <= {3'b001, 27'd0, 1'b0, 10'd0};

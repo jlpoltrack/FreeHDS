@@ -11,16 +11,22 @@ BLACK, CH1, CH2, EDGE, DOT = range(5)
 FORMATS = ("two", "one", "peak two", "peak one", "hires one", "hires two")
 ONE_POINT = 1 << 16                     # the step's unit: 1/65536 point a column
 FINE = (1638, 3277, 6554, 3, 255)       # 5, 10, 20 ns/div's steps (0.025, 0.05, 0.1 point), and the finest bits
+# Cases 13-18: roll as the firmware views it, the newest point at the right edge: before the ring's first wrap, just
+# after it (the view across the ring's end), many wraps later (START also whole rings away)
+ROLLS = {13: ("before", "two"), 14: ("after", "one"), 15: ("later", "two"), 16: ("before", "one"),
+         17: ("after", "two"), 18: ("later", "one")}
 
 
 def make(count, seed):
-    """First each format zoomed in, then out, inside the record from an odd point, both channels scaled; then any
-    view. Case 12's pass ends unshown, as some later ones do."""
+    """First each format zoomed in, then out, inside the record from an odd point, both channels scaled; then roll's
+    (ROLLS) and any view. Case 12's pass ends unshown, as some later ones do."""
     rnd, cases = random.Random(seed), []
     for i in range(count):
-        fmt = FORMATS[i % len(FORMATS)] if i < 2 * len(FORMATS) else rnd.choice(FORMATS)
+        roll, roll_fmt = ROLLS.get(i, (None, None))
+        fmt = FORMATS[i % len(FORMATS)] if i < 2 * len(FORMATS) else roll_fmt or rnd.choice(FORMATS)
         aimed = i < 2 * len(FORMATS)
-        kind = ("noise", "sine")[i % 2] if aimed else rnd.choice(("noise", "sine", "square", "flat", "rails"))
+        kind = ("noise", "sine")[i % 2] if aimed else "sine" if roll else rnd.choice(("noise", "sine", "square",
+                                                                                        "flat", "rails"))
         hires = fmt.startswith("hires")
         period = rnd.choice((7.0, 23.0, 61.0, 150.0))
         scale = rnd.choice((40, 256))
@@ -62,13 +68,22 @@ def make(count, seed):
                                                  inside))
         gains = [rnd.randint(64, 1024) if aimed else rnd.choice((256, 256, rnd.randint(0, 1024),
                                                                  rnd.randint(0, 65535))) for _ in (0, 1)]
-        cancel = i == 12 or (i > 12 and not cases[-1]["cancel"] and rnd.random() < 0.15)
+        cancel = i == 12 or (i > 12 and not roll and not cases[-1]["cancel"] and rnd.random() < 0.15)
         pos = [rnd.randint(-40, 40) if aimed else rnd.choice((0, rnd.randint(-150, 150), rnd.randint(-32768, 32767)))
                for _ in (0, 1)]
         cases.append(dict(fmt=fmt, src=i // len(FORMATS) % 2 if aimed else rnd.randrange(2), first=rnd.randrange(SIZE),
                           len=n_words, start=start, step=step, gain_a=gains[0], gain_b=gains[1], pos_a=pos[0],
                           pos_b=pos[1], show=3 if aimed else rnd.choice((3, 3, 1, 2, 0)), grid=rnd.random() < 0.8,
-                          busy=rnd.random() < 0.5, cancel=cancel, rec=rec))
+                          busy=rnd.random() < 0.5, cancel=cancel, wrap=False, roll=roll, rec=rec))
+        if roll:                                    # the whole ring, the newest point new at the right edge
+            npts = points_in(fmt, SIZE)
+            step = rnd.randint(ONE_POINT // 2, npts * ONE_POINT * 9 // 10 // COLS)
+            span = COLS * step // 256
+            new = rnd.randint(1, span // 256) if roll != "later" else rnd.randrange(npts)
+            start = new * 256 - span + (rnd.randint(-400, 400) * npts * 256 if roll == "later" and i % 2 else 0)
+            cases[-1].update(first=0, len=SIZE, step=step, start=start, wrap=roll != "before", show=3, grid=True,
+                             gain_a=rnd.randint(64, 1024), gain_b=rnd.randint(64, 1024), pos_a=rnd.randint(-40, 40),
+                             pos_b=rnd.randint(-40, 40))
     return cases
 
 
@@ -81,7 +96,7 @@ def text(c):
     return (f"{int(one)} {int(hires)} {int(peak)} {c['src']} {c['first']:x} {c['len']:x} {c['start'] & 0xFFFFFFFF:x} "
             f"{c['step'] >> 8:x} {c['step'] & 255:x} {c['gain_a']:x} {c['gain_b']:x} {c['pos_a'] & 0xFFFF:x} "
             f"{c['pos_b'] & 0xFFFF:x} "
-            f"{c['show']} {int(c['grid'])} {int(c['busy'])} {int(c['cancel'])} "
+            f"{c['show']} {int(c['grid'])} {int(c['busy'])} {int(c['cancel'])} {int(c['wrap'])} "
             + " ".join(f"{w:04x}" for w in c["rec"]))
 
 
@@ -114,16 +129,22 @@ def points(c):
     return out
 
 
-def at_edge(pts, e, ch):
+def at(pts, k, wrap):
+    """Point k, or None outside the record; wrapped (roll), the ring's points repeat without end."""
+    return pts[k % len(pts)] if wrap else pts[k] if 0 <= k < len(pts) else None
+
+
+def at_edge(pts, e, ch, wrap):
     """The trace's value at position e (1/256 point): the point there, or between it and the next; None outside."""
     t, f = e >> 8, e & 255
-    if not 0 <= t < len(pts) or ch not in pts[t]:
+    p, q = at(pts, t, wrap), at(pts, t + 1, wrap)
+    if p is None or ch not in p:
         return None
     if f == 0:
-        return pts[t][ch]
-    if t + 1 >= len(pts):
+        return p[ch]
+    if q is None:
         return None
-    a, b = pts[t][ch], pts[t + 1][ch]
+    a, b = p[ch], q[ch]
     return tuple(a[i] + (b[i] - a[i]) * f // 256 for i in (0, 1))
 
 
@@ -135,8 +156,10 @@ def spans(c):
         e0, e1 = c["start"] * 256 + col * step, c["start"] * 256 + (col + 1) * step
         cols = []
         for ch in (0, 1):
-            vals = [v for v in (at_edge(pts, e0 >> 8, ch), at_edge(pts, e1 >> 8, ch)) if v is not None]
-            vals += [pts[k][ch] for k in range(max(0, (e0 >> 16) + 1), min(len(pts), (e1 >> 16) + 1)) if ch in pts[k]]
+            vals = [v for v in (at_edge(pts, e0 >> 8, ch, c["wrap"]), at_edge(pts, e1 >> 8, ch, c["wrap"]))
+                    if v is not None]
+            inside = [at(pts, k, c["wrap"]) for k in range((e0 >> 16) + 1, (e1 >> 16) + 1)]
+            vals += [p[ch] for p in inside if p is not None and ch in p]
             cols.append((min(v[0] for v in vals), max(v[1] for v in vals)) if vals else None)
         out.append(cols)
     return out
@@ -214,7 +237,8 @@ def screen_points(c):
 def in_view(c):
     """The points a pass measures: those inside columns 0-299 (past START, up to its last edge), in the record."""
     pts, step = points(c), c["step"] or ONE_POINT
-    return pts[max(0, (c["start"] >> 8) + 1):max(0, min(len(pts), ((c["start"] * 256 + COLS * step) >> 16) + 1))]
+    ks = range((c["start"] >> 8) + 1, ((c["start"] * 256 + COLS * step) >> 16) + 1)
+    return [p for p in (at(pts, k, c["wrap"]) for k in ks) if p is not None]
 
 
 def levels(lv):

@@ -7,7 +7,7 @@ module tb_trace;
     localparam AW = 10;
     reg               clk = 0, rst = 1;
     always #4 clk = !clk;
-    reg               we, wr, frame, one, hires, peak, src, shown, busy_on, rewrite, rd_end;
+    reg               we, wr, frame, one, hires, peak, src, shown, busy_on, rewrite, rd_end, wrap;
     reg      [AW-1:0] waddr, first;
     reg      [AW:0]   len;
     reg      [15:0]   wdata, wd;
@@ -32,8 +32,8 @@ module tb_trace;
                            .y(y), .on(1'b1), .sx(sx), .sy(sy), .s_below(s_below), .hold(1'b0), .c_ch1(16'd1),
                            .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3),
                            .first(first), .shown(shown), .split(1'b0), .bank(1'b0), .rec_new(1'b0), .w_begin(1'b0),
-                           .w_split(1'b0), .w_bank(1'b0), .p_split(p_split), .p_bank(p_bank), .len(len), .one(one),
-                           .hires(hires), .peak(peak), .src(src),
+                           .w_split(1'b0), .w_bank(1'b0), .p_split(p_split), .p_bank(p_bank), .len(len), .wrap(wrap),
+                           .one(one), .hires(hires), .peak(peak), .src(src),
                            .req(t_req), .addr(t_addr), .gnt(t_gnt), .val(t_val), .rdata(rdata), .below(below),
                            .m_go(m_go), .m_take(m_take), .m_ea(m_ea), .m_eb(m_eb), .m_al(m_al), .m_ah(m_ah),
                            .m_bl(m_bl), .m_bh(m_bh), .m_done(m_done));
@@ -48,7 +48,7 @@ module tb_trace;
         o_addr <= $random;
     end
     integer fi, fo, fm, n, i, k, k2, xi, yi, w, waited, errors, ch, m;
-    integer v [0:16];
+    integer v [0:17];
     reg [31:0] r32;
     reg [15:0] c, sq0, sq1;
     task write(input [7:0] a, input [15:0] d);
@@ -107,7 +107,7 @@ module tb_trace;
     reg [8*400:1] name;
     reg [320*8:1] line;
     initial begin
-        {we, wr, frame, one, hires, peak, src, shown, busy_on, o_req, rd_end} = 11'd0;
+        {we, wr, frame, one, hires, peak, src, shown, busy_on, o_req, rd_end, wrap} = 12'd0;
         {waddr, first, len, wdata, wd, wa, ra, x, y} = 0;
         errors = 0;
         if (!$value$plusargs("cases=%s", name)) $finish;
@@ -119,9 +119,10 @@ module tb_trace;
         repeat (4) @(posedge clk);
         #1 rst = 0;
         n = 0;
-        // format, the record's place and length, START, STEP and its fine bits, gains, positions, what is shown, ...
-        while ($fscanf(fi, "%d %d %d %d %h %h %h %h %h %h %h %h %h %d %d %d %d", v[0], v[1], v[2], v[3], v[4], v[5],
-                       v[6], v[7], v[16], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]) == 17) begin
+        // format, the record's place and length, START, STEP and its fine bits, gains, positions, what is shown, ...,
+        // roll's ring written through
+        while ($fscanf(fi, "%d %d %d %d %h %h %h %h %h %h %h %h %h %d %d %d %d %d", v[0], v[1], v[2], v[3], v[4], v[5],
+                       v[6], v[7], v[16], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15], v[17]) == 18) begin
             for (k = 0; k < (1 << AW); k = k + 1) begin
                 i = $fscanf(fi, "%h", w);
                 @(posedge clk) #1 {we, waddr, wdata} = {1'b1, k[AW-1:0], w[15:0]};
@@ -134,6 +135,7 @@ module tb_trace;
             src = v[3] != 0;
             first = v[4];
             len = v[5];
+            wrap = v[17] != 0;
             busy_on = v[14] != 0;
             shown = 1;
             r32 = v[6];
