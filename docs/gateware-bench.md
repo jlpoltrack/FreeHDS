@@ -542,6 +542,7 @@ Fill in as each stage runs: date, verdict, values. No unit ID, no `out/` file.
 | 1.5 JTAG | 2026-12-19 | Skipped: none on the bench |
 | 1.6 fallback on golden | 2026-12-19 | **Works**: primary emptied, off and on, the screen lit and `gateware running: stock` from golden. `restore` done, both slots stock's image again |
 | 1.7 prove | 2026-12-19 | Passed: stock's image written back over USB and read back whole; off and on, works as before; `proven` |
+| 1.8 sweeps and checks under stock | 2026-12-19 | Firmware `64d6227`. Recorded: zero means, sweeps with open inputs, probe compensation (CH1, then CH2) and generator loopback, three screenshots. **Connection: one probe at 1X, also for the loopback (no BNC cable): use the same later.** Probe compensation 3.3-4.4 Vpp at 1 kHz where it fits. `gencheck` all passed; loopback to 1 MHz within 2 %. `stopcheck`, `singlesave_check`, `openosc_scpi_check` passed, `respcheck` ran. `viewcheck`: 17 of 18; at 50 ns/div the crossing is 1.22, 1.22 and 1.27 columns early in three runs (limit 1.0): cause open, no HDS25S figure to compare. `viewcheck` or another check left CH1 at 100 V/div instead of 10. Readouts hidden after the probe compensation sweeps (the display fault in 1.2) |
 | 1.8 warmth under stock; coil drive (pulse or level) and relay part | | |
 | 1.8 cold start into the loader: picture without `F8`? | | |
 | 1.9 measurements (one line each) | | |
