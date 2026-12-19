@@ -176,9 +176,9 @@ value last stored (50 columns on entering), keys and the menu do nothing, no tri
 returns when the roll ends. *Not checked on the scope yet* (`re/horizontal-position.md`, "Checks on the scope");
 nominal samples per column are used, as stock's own at 5 ns, 200 ns and 2 us read differently on the scope.
 
-**The edge at 50 ns/div** (open, 2026-12-19): under stock's gateware an HDS242S showed the trigger crossing 1.22, 1.22
+**The edge at 50 ns/div** (2026-12-19): under stock's gateware an HDS242S showed the trigger crossing 1.22, 1.22
 and 1.27 columns early in `tools/viewcheck.py` (limit 1.0; a 1X probe on Gen Out), all other timebases passing; the HDS25S
-stayed within 0.6 (2026-12-03, a cable). What is known without the scope:
+stayed within 0.6 (2026-12-03, a cable). What the registers say:
 
 - A column is 2 ns there and a sample 4 ns (250 MS/s), so this is 2.4-2.5 ns: 0.6 of a sample, 0.3 of the FPGA's 8 ns clock.
 - Our registers leave no remainder: `15` x columns per sample + `24` + offset is the same number for every offset at
@@ -192,9 +192,10 @@ stayed within 0.6 (2026-12-03, a cable). What is known without the scope:
 - A 1X probe's slow edge alone moves nothing: the trigger and the view see the same samples. It turns a level error into
   time (a count, 7.5 mV, is 0.3 ns on a 30 ns edge of 0.8 V), far too little for 2.5 ns.
 
-So the limit stays. `tools/viewcheck.py --edge` settles it on the scope (read `22` and `24` there too): a range of about
-4 ns over the trigger level is a trigger taken at samples, 8 ns one taken at the FPGA's clock, and the limit then follows
-from it; the same shift at every level is the delay table, to compare with a cable and with the HDS25S.
+**Measured** (`tools/viewcheck.py --edge`, HDS242S, 1X probe, stock's gateware, 2026-12-19): over the trigger level the crossing
+moves from -3.6 to +0.2 ns at 50 ns/div, a span of 3.9 ns on the rising edge and 4.0 on the falling one; 1.7-1.9 ns
+wide at 20 ns/div, centred on 0; over the position it stays within 0.25 ns. So stock's trigger is *likely* taken at a 4 ns
+sample, and at 50 ns/div a crossing 0-2 columns early is stock's own: `viewcheck.py` allows 2.2 there, one column elsewhere.
 
 ## Key events
 

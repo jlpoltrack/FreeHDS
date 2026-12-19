@@ -4,11 +4,12 @@
     viewcheck.py [--ble [NAME]] [--edge]
 
 A square on CH1, triggered on its rising edge: at each timebase and horizontal position the view's crossing of the
-trigger level nearest t = 0 must lie within a column of 0, and its levels must match the record's (WAV:DATA?) within
-a division's tenth. Also times WAV:VIEW? against WAV:FRAM?. Settings and the generator are put back.
+trigger level nearest t = 0 must lie within a column of 0 (at 50 ns/div up to 2.2 before it), and its levels must
+match the record's (WAV:DATA?) within a division's tenth. Also times WAV:VIEW? against WAV:FRAM?. Settings and the generator are put back.
 
---edge measures instead, without a verdict: the crossing in columns and ns at 20, 50 and 100 ns/div, against the position
-(nine columns), then against the trigger level on the rising and the falling edge. What each says: docs/internals.md, "The edge at 50 ns/div".
+--edge measures instead, without a verdict: the crossing in columns and ns at 20, 50 and 100 ns/div, against the
+position (nine columns), then against the trigger level on the rising and the falling edge. What each says:
+docs/internals.md, "The edge at 50 ns/div".
 Run in this repo's .venv with the scope on the open firmware.
 """
 import argparse
@@ -21,6 +22,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 KEYS = ("TIM:SCAL", "TIM:OFFS", "CHAN1:SCAL", "CHAN1:PROB", "CHAN1:OFFS", "CHAN2:DISP", "TRIG:EDGE:SOUR", "TRIG:EDGE:SLOP",
         "TRIG:EDGE:LEV", "TRIG:SWE", "SOUR:FUNC", "SOUR:FREQ", "SOUR:VOLT", "OUTP")
+EARLY_TB = 50e-9        # stock triggers at a sample, 4 ns or two columns apart there: the crossing is 0-2 columns early
 fails = 0
 
 
@@ -122,7 +124,8 @@ def main():
             s.write(f"TIM:OFFS {offs_div * tb}")
             time.sleep(0.6)
             off, spread, _ = crossings(s, 0.2)
-            check(f"{tb * 1e6:g} us/div, offset {offs_div} div: rising crossing at t=0", abs(off) <= 1.0,
+            check(f"{tb * 1e6:g} us/div, offset {offs_div} div: rising crossing at t=0",
+                  (-2.2 if tb == EARLY_TB else -1.0) <= off <= 1.0,
                   f"{off:+.2f} columns (spread {spread:.2f})")
             (*_, mm), = parse_frame(s.query_ieee("WAV:VIEW? 300", 3000))
             r = s.waveform(1)[1]
