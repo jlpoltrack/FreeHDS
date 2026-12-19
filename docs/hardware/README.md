@@ -92,7 +92,15 @@ Diagram of the full wiring: <https://claude.ai/artifact/PuBsoz5ym6ds6SSbxFFy7G> 
   reads; 500 kHz dumped all 512 KB in 15 s (34 KiB/s). With the RP2040-Zero on a real GND pin (2026-12-07), the
   browser flasher's backup (then in the panel; 512 KB read twice, from Node) passed twice each at 1, 2, 4 and 8 MHz, matching OpenOCD's dump:
   18.5 s, 11.0 s, 7.3 s, 7.1 s. With its ground on GP10 (an I/O pin driven low), every long read broke, at any clock.
-- Memory reads go through the debug port without halting the CPU: the scope keeps running.
+- Memory reads go through the debug port and need no halt, and the scope kept running through them on the HDS25S. Don't
+  count on it: see the next point.
+- **The watchdog switches the scope off about 19 s after the core stops** (2026-12-19, HDS242S on stock V8.6.4, probe held
+  by hand). Owon's bootloader starts FWDGT and only the firmware's main loop feeds it; its reset releases PA1, the power
+  hold. OpenOCD sessions that never sent `halt` found the core halted (DHCSR `0xE000EDF0` = `0x00030003`; why is not
+  established), and the scope had gone off about 19 s after contact. With the watchdog fed it stayed on. So in any session, read-only
+  ones too: set FWDGT_HOLD (`DBG_CTL0` `0xE0042004` bit 8; it holds the watchdog only while the core is halted), write
+  `0xAAAA` to `0x40003000` between long reads, and resume or core-reset the MCU at the end. A scope that switches off
+  while probed is therefore not always a wire on NRST.
 - **Holding NRST low switches the scope off** (2026-11-29, connect-under-reset through the debugprobe). *Likely*
   the MCU holds its own power on through a GPIO latch, released in reset. Afterwards NRST reads 0 and SWD gets no
   reply until the power button is pressed. To reset while debugging, hold the power button through the reset, or
