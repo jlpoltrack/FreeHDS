@@ -36,7 +36,8 @@ static uint32_t win_len = 8000, depth_max = 8000, depth_set = 8000;  // stock's;
 static unsigned reads_at;  // deep_read_at calls
 static int8_t buf[DEEP_BUF_LEN];
 static struct scope_channel ch[2] = {{true, 5, 0, 10, SCOPE_IN_DC, false, 5}, {true, 5, 0, 10, SCOPE_IN_DC, false, 5}};  // range 5 = 500 mV? the table below
-static struct scope_trigger trig = {1, false, SCOPE_SWEEP_AUTO, 0, 0, false};
+static struct scope_trigger trig = {.source = 1, .sweep = SCOPE_SWEEP_AUTO, .nth = SCOPE_TRIG_NTH_DEFAULT,
+                                    .low_ns = SCOPE_TRIG_LOW_NS, .up_ns = SCOPE_TRIG_UP_NS};
 static struct scope_info info = {.running = true, .state = SCOPE_AUTO, .timebase = 16};
 static int32_t hoff;
 static enum app_mode mode = MODE_SCOPE;
@@ -193,6 +194,39 @@ void scope_set_sweep(enum scope_sweep s) {
     info.running = true;
 }
 void scope_set_trigger_uv(int64_t uv) { trig.level_uv = uv; }
+// The trigger kinds as scope.c refuses them under stock's gateware (kinds_ours false): Edge, holdoff 0
+static bool kinds_ours;
+bool scope_can_trig_kinds(void) { return kinds_ours; }
+bool scope_set_trig_kind(enum scope_trig_kind k) {
+    if (k != SCOPE_TK_EDGE && !kinds_ours) return false;
+    trig.kind = k;
+    return true;
+}
+bool scope_set_trig_when(enum scope_when w) {
+    if (!kinds_ours) return false;
+    trig.when = w;
+    return true;
+}
+bool scope_set_trig_time(bool upper, uint32_t ns) {
+    if (!kinds_ours || ns < SCOPE_TRIG_NS_MIN || ns > SCOPE_TRIG_NS_MAX) return false;
+    *(upper ? &trig.up_ns : &trig.low_ns) = ns;
+    return true;
+}
+bool scope_set_holdoff(uint32_t ns) {
+    if (ns && !kinds_ours) return false;
+    trig.hold_ns = ns;
+    return true;
+}
+bool scope_set_nth(unsigned n) {
+    if (!kinds_ours) return false;
+    trig.nth = (uint16_t)n;
+    return true;
+}
+bool scope_set_trigger2_uv(int64_t uv) {
+    if (!kinds_ours) return false;
+    trig.level2_uv = uv;
+    return true;
+}
 enum app_mode modes_current(void) { return mode; }
 bool modes_set(enum app_mode m, uint32_t now) {
     (void)now;
@@ -329,6 +363,95 @@ static size_t via_bridge(struct rssitag *t, const char *in, int dbm, char *out) 
     }
     out[n] = 0;
     return n;
+}
+
+// The trigger kinds over SCPI: OpenOSC's TRIG:MODE, :POL, :WHEN, :TIME:*, :LEV:LOW|HIGH, Rigol's :HOLD and
+// :NEDG:EDGE for ours; under stock's gateware only what it has (EDGE, holdoff 0), the rest -241, the values kept
+static void clear_errors(void);
+static void test_trig_kinds(void) {
+    clear_errors();
+    kinds_ours = false;
+    CHECK(!strcmp(q("TRIG:WHEN?"), "GRE") && !strcmp(q("TRIG:TIME:LOW?"), "1.000000e-06"));
+    CHECK(!strcmp(q("TRIG:TIME:UPP?"), "1.000000e-05") && !strcmp(q("TRIG:NEDG:EDGE?"), "2"));
+    CHECK(!strcmp(q("TRIG:HOLD?"), "0.000000e+00") && err() == 0);
+    static const char *const refused[] = {"TRIG:MODE RUNT", "TRIG:MODE WIND", "TRIG:MODE TIM", "TRIG:MODE NEDG",
+                                          "TRIG:WHEN LESS", "TRIG:TIME:LOW 5us", "TRIG:TIME:UPP 1ms",
+                                          "TRIG:HOLD 1us", "TRIG:NEDG:EDGE 3", "TRIG:LEV:LOW 0.1", "TRIG:LEV:HIGH 1"};
+    for (unsigned i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+        q(refused[i]);
+        CHECK(err() == -241);
+    }
+    q("TRIG:HOLD 0");
+    q("TRIG:MODE EDGE");
+    CHECK(err() == 0 && trig.kind == SCOPE_TK_EDGE && trig.when == SCOPE_WHEN_GREATER && trig.low_ns == 1000);
+
+    kinds_ours = true;
+    static const char *const modes[] = {"EDGE", "PULSe", "RUNT", "WINDow", "SLOPe", "TIMeout", "NEDGe"};
+    static const char *const mode_replies[] = {"EDGE", "PULS", "RUNT", "WIND", "SLOP", "TIM", "NEDG"};
+    for (unsigned k = 0; k < SCOPE_TK_COUNT; k++) {
+        char line[24] = "TRIG:MODE ";
+        strcat(line, modes[k]);
+        q(line);
+        CHECK(err() == 0 && trig.kind == (enum scope_trig_kind)k && !strcmp(q("TRIG:MODE?"), mode_replies[k]));
+    }
+    q("TRIG:MODE VID");  // no video trigger here
+    CHECK(err() == -241 && trig.kind == SCOPE_TK_NTH);
+    q("TRIG:MODE PULS");
+    static const char *const whens[] = {"GRE", "LESS", "INS", "OUTS", "ANY"};
+    for (unsigned w = 0; w < SCOPE_WHENS; w++) {
+        char line[24] = "TRIG:WHEN ";
+        strcat(line, whens[w]);
+        q(line);
+        CHECK(err() == 0 && trig.when == (enum scope_when)w && !strcmp(q("TRIG:WHEN?"), whens[w]));
+    }
+    q("TRIG:WHEN BETWEEN");
+    CHECK(err() == -224);
+    q("TRIG:TIME:LOW 2.5us");
+    q("TRIG:TIME:UPP 0.0003");
+    CHECK(err() == 0 && trig.low_ns == 2500 && trig.up_ns == 300000);
+    CHECK(!strcmp(q("TRIG:TIME:LOW?"), "2.500000e-06") && !strcmp(q("TRIG:TIME:UPP?"), "3.000000e-04"));
+    q("TRIG:TIME:LOW 1ns");
+    q("TRIG:TIME:UPP 1s");
+    CHECK(err() == 0 && trig.low_ns == 1 && trig.up_ns == 1000000000);
+    q("TRIG:TIME:LOW 0.4ns");  // under OpenOSC's 1 ns, over its 1 s
+    CHECK(err() == -222);
+    q("TRIG:TIME:UPP 1.1");
+    CHECK(err() == -222 && trig.low_ns == 1 && trig.up_ns == 1000000000);
+    q("TRIG:HOLD 20ms");
+    CHECK(err() == 0 && trig.hold_ns == 20000000 && !strcmp(q("TRIG:HOLD?"), "2.000000e-02"));
+    q("TRIG:HOLD 2");
+    CHECK(err() == -222 && trig.hold_ns == 20000000);
+    q("TRIG:HOLD 0");
+    CHECK(err() == 0 && trig.hold_ns == 0);
+    q("TRIG:NEDG:EDGE 65535");
+    CHECK(err() == 0 && trig.nth == 65535 && !strcmp(q("TRIG:NEDG:EDGE?"), "65535"));
+    q("TRIG:NEDG:EDGE 0");
+    q("TRIG:NEDG:EDGE 65536");
+    CHECK(err() == -222 && err() == -222 && trig.nth == 65535);
+    q("TRIG:POL NEG");
+    CHECK(trig.falling && !strcmp(q("TRIG:POL?"), "NEG") && !strcmp(q("TRIG:EDGE:SLOP?"), "NEG"));
+    q("TRIG:POL POS");
+    CHECK(!trig.falling && !strcmp(q("TRIG:POL?"), "POS"));
+    // The band: the first level (EDGE:LEV's) at 1 V, the second at 0.2 V; LOW names the lower whichever it is
+    trig.level_uv = 1000000, trig.level2_uv = 200000;
+    CHECK(!strcmp(q("TRIG:LEV:LOW?"), "2.000000e-01") && !strcmp(q("TRIG:LEV:HIGH?"), "1.000000e+00"));
+    q("TRIG:LEV:LOW 0.5");
+    CHECK(err() == 0 && trig.level2_uv == 500000 && trig.level_uv == 1000000);
+    q("TRIG:LEV:HIGH 1.5");
+    CHECK(err() == 0 && trig.level_uv == 1500000);
+    q("TRIG:LEV:LOW 2");  // above the high end
+    CHECK(err() == -222 && trig.level2_uv == 500000);
+    q("TRIG:LEV:HIGH 0.2");
+    CHECK(err() == -222 && trig.level_uv == 1500000);
+    trig.level_uv = 0, trig.level2_uv = 300000;  // the first is now the lower end
+    q("TRIG:LEV:LOW -0.1");
+    CHECK(err() == 0 && trig.level_uv == -100000 && !strcmp(q("TRIG:LEV:HIGH?"), "3.000000e-01"));
+
+    q("TRIG:MODE EDGE");
+    trig.when = SCOPE_WHEN_GREATER, trig.low_ns = SCOPE_TRIG_LOW_NS, trig.up_ns = SCOPE_TRIG_UP_NS;
+    trig.nth = SCOPE_TRIG_NTH_DEFAULT, trig.level_uv = trig.level2_uv = 0;
+    kinds_ours = false;
+    clear_errors();
 }
 
 // SYST:WIRE:RSSI?: OpenOSC's reply, the BLE level from the bridge's tag; only the query alone on its line is tagged
@@ -784,6 +907,7 @@ int main(void) {
     CHECK(err() == -241 && !strcmp(q("TRIG:MODE?"), "EDGE"));
     q("TRIG:MODE FOO");
     CHECK(err() == -224);
+    test_trig_kinds();
     q("AUT");
     CHECK(inject == 14);
     clear_errors();

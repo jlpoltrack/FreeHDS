@@ -180,6 +180,15 @@ static uint8_t stored_acq(void) {
     return settings_acq(&s);
 }
 
+// The trigger block of the newest record in the ring
+static struct settings_trig stored_trig(void) {
+    struct settings s;
+    uint16_t ver, len;
+    memset(&s, 0, sizeof s);
+    CHECK(slog_read_newest(&ring_fl, &ver, &s, sizeof s, &len) && len == sizeof s);
+    return s.trig;
+}
+
 // A save: SETTINGS_SAVE_MS without a change, quiet
 static void settle(void) {
     for (int k = 0; k < 20; k++) {
@@ -198,11 +207,19 @@ int main(void) {
     s.gen_duty = 50, s.gen_symmetry = 50, s.gen_freq_hz = 1000, s.gen_amp_mv = 1000, s.dec_source = 1;
     s.trend_span = METER_SPAN_DEFAULT;
     settings_set_acq(&s, 3 | SETTINGS_A_HRES);
+    // and our gateware's trigger: a negative runt between two levels, holdoff 1 ms
+    s.trig = (struct settings_trig){.kind = SCOPE_TK_RUNT, .when = SCOPE_WHEN_INSIDE, .nth = 3, .low_ns = 400,
+                                    .up_ns = 9000, .hold_ns = 1000000, .level2 = -12};
+    settings_trig_seal(&s.trig);
+    const struct settings_trig trig_was = s.trig;
     CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
     now = 1000;
     settings_init(MODE_SCOPE);
     CHECK(!scope_can_hires() && scope_acq() == SCOPE_ACQ_SAMPLE);
     CHECK(strcmp(mode_text(), "high_resolution") == 0);  // kept, not applied
+    struct scope_trigger t;
+    scope_trigger(&t);
+    CHECK(!scope_can_trig_kinds() && t.kind == SCOPE_TK_EDGE && t.hold_ns == 0 && t.nth == SCOPE_TRIG_NTH_DEFAULT);
     settle();
     printf("under stock, the stored Hi-res and 32K: %s, Acquire byte %02X\n", mode_text(), stored_acq());
     CHECK(stored_acq() == (3 | SETTINGS_A_HRES));  // nothing changed: the ring keeps the record as it was
@@ -216,6 +233,11 @@ int main(void) {
     CHECK(strcmp(mode_text(), "sample") == 0);
     settle();
     CHECK(stored_acq() == 3);
+    // Stock's Edge was never stored over the trigger block: two saves later it is the record's, byte for byte
+    struct settings_trig now_trig = stored_trig();
+    CHECK(memcmp(&now_trig, &trig_was, sizeof now_trig) == 0);
+    printf("under stock, the stored Runt trigger kept: kind %u, holdoff %u ns\n", now_trig.kind,
+           (unsigned)now_trig.hold_ns);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

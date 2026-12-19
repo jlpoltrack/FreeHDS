@@ -140,10 +140,25 @@ static int meas_row(uint16_t id) {
 
 // ---- channels ----
 
-static int level_counts(const struct scope_trigger *t, const struct scope_channel *src) {
+static int level_counts(int64_t level_uv, const struct scope_channel *src) {
     long long uv = sk_tip_mv(src) * 1000LL;  // a division, in microvolts
-    long long n = t->level_uv * COUNTS_PER_DIV;
+    long long n = level_uv * COUNTS_PER_DIV;
     return (int)((n + (n < 0 ? -uv / 2 : uv / 2)) / uv);
+}
+
+static int32_t whole_mv(int64_t uv) { return (int32_t)(uv >= 0 ? (uv + 500) / 1000 : -((-uv + 500) / 1000)); }
+
+// Trigger's rows for the kind set (our gateware's), a menu open on the page kept on a row it has
+static void trig_rows(void) {
+    struct scope_trigger t;
+    scope_trigger(&t);
+    unsigned n = ui_trig_rows(scope_can_trig_kinds(), t.kind);
+    for (unsigned d = 0; d < menu.depth; d++) {
+        ui_menu_level_t *l = &menu.stack[d];
+        if (l->page != &ui_trigger_menu) continue;
+        if (l->sel >= n) l->sel = (uint8_t)(n - 1);
+        if (l->top > l->sel) l->top = l->sel;
+    }
 }
 
 // ---- toasts ----
@@ -209,6 +224,13 @@ static int32_t op_get(uint16_t id) {
     case UI_TRIG_SWEEP: return t.sweep;
     case UI_TRIG_COUPLING: return t.ac;  // ui_coupling_names: DC, AC
     case UI_TRIG_SAVE: return single_save;
+    case UI_TRIG_KIND: return t.kind;
+    case UI_TRIG_LEVEL2: return whole_mv(t.level2_uv);
+    case UI_TRIG_WHEN: return t.when;
+    case UI_TRIG_TLOW: return (int32_t)t.low_ns;
+    case UI_TRIG_TUP: return (int32_t)t.up_ns;
+    case UI_TRIG_HOLD: return (int32_t)t.hold_ns;
+    case UI_TRIG_NTH: return t.nth;
     case UI_DEC_VIEW: return dec_table;
     case UI_MEAS_SOURCE: return meas_both ? 2 : meas_ch - 1;  // CH1, CH2, Both
     case UI_DISP_READOUTS: return readouts;
@@ -276,6 +298,15 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_TRIG_SWEEP: scope_set_sweep((enum scope_sweep)v); break;
     case UI_TRIG_COUPLING: scope_set_coupling(v != 0); break;
     case UI_TRIG_SAVE: scope_ui_set_single_save(v != 0); break;
+    case UI_TRIG_KIND:  // refused under stock's gateware, which shows no Type row
+        scope_set_trig_kind((enum scope_trig_kind)v);
+        trig_rows();
+        break;
+    case UI_TRIG_LEVEL2: scope_set_trigger2_uv((int64_t)v * 1000); break;
+    case UI_TRIG_WHEN: scope_set_trig_when((enum scope_when)v); break;
+    case UI_TRIG_TLOW: case UI_TRIG_TUP: scope_set_trig_time(id == UI_TRIG_TUP, (uint32_t)v); break;
+    case UI_TRIG_HOLD: scope_set_holdoff((uint32_t)v); break;
+    case UI_TRIG_NTH: scope_set_nth((unsigned)v); break;
     case UI_DEC_VIEW: scope_ui_set_dec_table(v != 0); break;
     case UI_MEAS_SOURCE:
         meas_both = v == 2;
@@ -382,6 +413,14 @@ static bool op_enabled(uint16_t id) {
     case UI_CH1_COUPLING: case UI_CH2_COUPLING: case UI_CH1_BWLIMIT: case UI_CH2_BWLIMIT: case UI_DISP_GRID:
     case UI_SYS_BEEP: case UI_TB_MODE: case UI_ACQ_MODE: case UI_ACQ_DEPTH: case UI_MEAS_SPAN: return true;
     case UI_TB_POS: return !scope_hoff_rolling();  // stock ignores the offset while rolling
+    case UI_TRIG_KIND: case UI_TRIG_LEVEL2: case UI_TRIG_WHEN: case UI_TRIG_HOLD: case UI_TRIG_NTH: return true;
+    case UI_TRIG_TLOW: case UI_TRIG_TUP: {  // Greater takes the lower limit, Less the upper, Any neither
+        struct scope_trigger t;
+        scope_trigger(&t);
+        if (!scope_trig_kind_timed(t.kind)) return id == UI_TRIG_TLOW;  // Timeout's time, the Nth edge's idle time
+        if (t.when == SCOPE_WHEN_INSIDE || t.when == SCOPE_WHEN_OUTSIDE) return true;
+        return t.when == (id == UI_TRIG_TLOW ? SCOPE_WHEN_GREATER : SCOPE_WHEN_LESS);
+    }
     case UI_REF_SOURCE: return ch2_on() || refs_app_source() == 2;
     case UI_REF_SLOT: case UI_REF_SAVE: return true;
     case UI_TRIG_FORCE: {  // stock writes nothing while stopped
@@ -400,9 +439,10 @@ static bool op_enabled(uint16_t id) {
     }
 }
 
-// The trigger level moves in whole counts (25 a division): one at the probe tip, in mV
+// The trigger levels move in whole counts (25 a division): one at the probe tip, in mV; times by the trigger's sample
 static int32_t op_quantum(uint16_t id) {
-    if (id != UI_TRIG_LEVEL) return 0;
+    if (id == UI_TRIG_TLOW || id == UI_TRIG_TUP || id == UI_TRIG_HOLD) return (int32_t)scope_trig_step_ns();
+    if (id != UI_TRIG_LEVEL && id != UI_TRIG_LEVEL2) return 0;
     struct scope_trigger t;
     struct scope_channel c;
     scope_trigger(&t);
@@ -706,7 +746,11 @@ static void fill(ui_scope_view_t *v) {
     }
     v->trig_ch = t.source;
     const struct scope_channel *src = &c[t.source == 2 ? 1 : 0];
-    v->trig_y = (int16_t)(level_counts(&t, src) + src->pos);
+    v->trig_y = (int16_t)(level_counts(t.level_uv, src) + src->pos);
+    trig_rows();  // a kind set over SCPI or by the settings
+    v->trig_kind = (uint8_t)t.kind;
+    v->trig_two = scope_trig_two_levels();
+    v->trig_y2 = v->trig_two ? (int16_t)(level_counts(t.level2_uv, src) + src->pos) : 0;
     struct scope_display d;
     scope_display(&d);  // the trigger point, the map and the cursors' scale as the FPGA draws the trace
     v->trig_x = (int16_t)(d.trig_x < -400 ? -400 : d.trig_x > 400 ? 400 : d.trig_x);
@@ -825,6 +869,7 @@ void scope_ui_init(const char *version) {
     if (!keys_ready) sk_init();
     keys_ready = true;
     ui_acq_offer(scope_can_hires(), scope_can_depth());
+    trig_rows();
     send_palette();
     ui_scope_ref_reader(refs_read);
     refs_app_layer_forget();

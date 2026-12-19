@@ -11,7 +11,7 @@ enum {
     UI_CH2_ON = 0x20, UI_CH2_VDIV, UI_CH2_COUPLING, UI_CH2_PROBE, UI_CH2_POS, UI_CH2_BWLIMIT,
     UI_TB_SCALE = 0x30, UI_TB_POS, UI_TB_MODE,
     UI_TRIG_SOURCE = 0x40, UI_TRIG_EDGE, UI_TRIG_LEVEL, UI_TRIG_SWEEP, UI_TRIG_COUPLING, UI_TRIG_NOISE, UI_TRIG_FORCE,
-    UI_TRIG_SAVE,
+    UI_TRIG_SAVE, UI_TRIG_KIND, UI_TRIG_LEVEL2, UI_TRIG_WHEN, UI_TRIG_TLOW, UI_TRIG_TUP, UI_TRIG_HOLD, UI_TRIG_NTH,
     UI_ACQ_MODE = 0x50,  // Averages and Persistence removed (owner, 2026-12-01: no RAM or layer for them)
     UI_ACQ_DEPTH,        // our gateware only (ui_acq_offer)
     UI_MEAS_SOURCE = 0x60, UI_MEAS_SPAN, UI_MEAS_COUNTER, UI_MEAS_FREQ, UI_MEAS_PERIOD, UI_MEAS_PKPK,
@@ -29,6 +29,10 @@ enum {
 
 // Acquire's rows for the gateware in use, once at boot: Mode's Hi-res and the Record row are shown only when offered
 void ui_acq_offer(bool hires, bool depth);
+// Trigger's rows: stock's (Edge alone) unless KINDS (our gateware): then Type, the rows of KIND (scope.h's enum
+// scope_trig_kind) and Holdoff. Returns the rows; changes nothing when called again with the same pair.
+#define UI_TRIG_KINDS 7
+unsigned ui_trig_rows(bool kinds, unsigned kind);
 extern const char *const ui_log_intervals[];  // Meter > Log interval: mlog.h's order
 extern const char *const ui_decode_names[];  // Off, UART, I2C, SPI, RS-232, RS-485, LIN, CAN, Modbus, 1-Wire, MDIO, IR, WS2812 (decode_scpi.h's order)
 #define UI_BAUD_N 12
@@ -53,7 +57,8 @@ extern const char *const ui_scheme_names[];    // Standard, High contrast (Syste
 
 // Root: channels, trigger, timebase, acquire, measure, decode, display, reference, generator, system; the others open directly
 extern const ui_page_t ui_settings_menu, ui_settings_nogen_menu;  // the second without the Generator row (no S)
-extern const ui_page_t ui_ch1_menu, ui_ch2_menu, ui_trigger_menu, ui_measure_menu, ui_gen_menu, ui_reference_menu;
+extern const ui_page_t ui_ch1_menu, ui_ch2_menu, ui_measure_menu, ui_gen_menu, ui_reference_menu;
+extern ui_page_t ui_trigger_menu;  // its rows follow ui_trig_rows
 // F4's Analyze menu: cursors, measurements, decode, Auto Setup, Home view, trigger level 50 %, readouts
 extern const ui_page_t ui_analyze_menu;
 // The other screens' Settings: the meter's (Meter, System) and the shared System page (the generator opens it directly)

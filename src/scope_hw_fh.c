@@ -33,6 +33,12 @@
 #define R_TRG_MODE 0x30U
 #define R_TRG_LEVEL 0x31U
 #define R_TRG_HYST 0x32U
+#define R_TRG_LEVEL2 0x33U
+#define R_TRG_COND 0x34U
+#define R_TRG_T1 0x35U
+#define R_TRG_T2 0x37U
+#define R_TRG_HOLD 0x39U
+#define R_TRG_COUNT 0x3BU
 #define R_ADC_CLOCK 0x50U
 #define R_ADC_DATA 0x51U
 #define R_FE_ATT 0x60U
@@ -323,19 +329,50 @@ static void write_counter_levels(void) {
     put(R_FREQ_LEVEL, (uint16_t)(counter_level(&sc.ch1) | counter_level(scope_two() ? &sc.ch2 : &sc.ch1) << 8));
 }
 
-// Stock's level in counts (cal_trig, its 12-count hysteresis): the level the edge crosses; and the counters'
+// Stock's level in counts (cal_trig, its 12-count hysteresis): the level the edge crosses; the second level (runt,
+// window, slope) the same way; and the counters'
 static void write_level(void) {
     struct chan *c = scope_chan(sc.trig.source);
     int16_t up, lo;
     cal_trig(*scope_level_of(c), scope_priv_range_mv(c->range), scope_level_pos(c), sc.trig.falling, &up, &lo);
     put(R_TRG_LEVEL, (uint16_t)(sc.trig.falling ? lo : up));
+    cal_trig(*scope_level2_of(c), scope_priv_range_mv(c->range), scope_level_pos(c), false, &up, &lo);
+    put(R_TRG_LEVEL2, (uint16_t)up);
     put(R_TRG_HYST, HYST);
     write_counter_levels();
 }
 
+// Times in the trigger's samples (8 ns, interleaved 4): T1 and T2 compare whole samples, so a strict limit of an
+// exact number of samples is neither shorter nor longer (OpenOSC's rule). Recomputed at each capture's setup.
+static uint32_t samples_up(uint32_t ns, uint32_t step) { return (ns + step - 1U) / step; }  // w < this: w < ns
+static uint32_t samples_past(uint32_t ns, uint32_t step) { return ns / step + 1U; }       // w >= this: w > ns
+
+static void write_kind(void) {
+    uint32_t step = fh.cap.ilv ? 4U : 8U, lo = sc.trig.low_ns, up = sc.trig.up_ns, t1 = 0, t2 = 0;
+    uint16_t cond = 1;  // TRG_COND: 0 w < T1, 1 w >= T1, 2 T1 <= w < T2, 3 w < T1 or w >= T2
+    if (scope_trig_kind_timed((enum scope_trig_kind)sc.trig.kind)) {
+        switch (sc.trig.when) {
+        case SCOPE_WHEN_GREATER: t1 = samples_past(lo, step); break;
+        case SCOPE_WHEN_LESS: cond = 0, t1 = samples_up(up, step); break;
+        case SCOPE_WHEN_INSIDE: cond = 2, t1 = samples_past(lo, step), t2 = samples_up(up, step); break;
+        case SCOPE_WHEN_OUTSIDE: cond = 3, t1 = samples_up(lo, step), t2 = samples_past(up, step); break;
+        default: break;  // any width: w >= 0
+        }
+    } else if (sc.trig.kind == SCOPE_TK_TIMEOUT || sc.trig.kind == SCOPE_TK_NTH) {
+        t1 = samples_up(lo, step);  // the time the level stays, or the idle time before the first edge counted
+    }
+    put(R_TRG_COND, cond);
+    wr32(R_TRG_T1, t1);
+    wr32(R_TRG_T2, t2);
+    wr32(R_TRG_HOLD, samples_up(sc.trig.hold_ns, step));
+    put(R_TRG_COUNT, sc.trig.nth);
+}
+
 static void write_trigger(void) {
     bool b = sc.trig.source == 2 && scope_two();
-    put(R_TRG_MODE, (uint16_t)((sc.trig.falling ? 1U : 0U) | (b ? 4U : 0U) | (sc.trig.ac ? AC_SHIFT << 8 : 0U)));
+    write_kind();
+    put(R_TRG_MODE, (uint16_t)((sc.trig.falling ? 1U : 0U) | (b ? 4U : 0U) | (uint16_t)(sc.trig.kind & 7U) << 4 |
+                               (sc.trig.ac ? AC_SHIFT << 8 : 0U)));
     write_level();
     put(R_ACQ_MODE, (uint16_t)(fh.cap.mode | (sc.trig.sweep == SCOPE_SWEEP_AUTO ? MODE_AUTO : 0U)));
 }
@@ -1034,6 +1071,7 @@ const struct scope_hw scope_hw_fh = {
     .depth_max = DEPTH_MAX,
     .autoset = true,   // measure() reads the gateware's set since step 5 (docs/gateware-firmware.md)
     .selfcal = false,  // trims found before stage 4 maps the ADC clock's phase would be stored for the wrong one
+    .trig_kinds = true,
     .init = fh_init,
     .poll = fh_poll,
     .relay_poll = fh_relay_poll,

@@ -103,15 +103,16 @@ static void references(const ui_scope_view_t *v) {
     gfx_clip_set(was);
 }
 
-// Trigger level marker in the right margin, in the source's colour, tip touching the grid
-static void level_marker(int ch, int counts, int bottom) {
+// Trigger level marker in the right margin, in the source's colour, tip touching the grid; the second level's hollow
+static void level_marker(int ch, int counts, int bottom, bool second) {
     int y = clamp(UI_SCOPE_CY - counts, UI_GRID_Y + 5, bottom - 6);
     uint8_t c = ui_channel_colour(ch);
     int x = UI_GRID_X + UI_GRID_W;
     gfx_vline(x, y - 1, 3, c);
     gfx_vline(x + 1, y - 3, 7, c);
-    gfx_fill(x + 2, y - 5, GFX_W - x - 2, 11, c);
-    gfx_text(x + 2, y - 5, "T", &font_small, UI_BLACK);
+    if (second) gfx_rect(x + 2, y - 5, GFX_W - x - 2, 11, c);
+    else gfx_fill(x + 2, y - 5, GFX_W - x - 2, 11, c);
+    gfx_text(x + 2, y - 5, "T", &font_small, second ? c : UI_BLACK);
 }
 
 static void markers(const ui_scope_view_t *v) {
@@ -119,7 +120,33 @@ static void markers(const ui_scope_view_t *v) {
     for (int i = 1; i >= 0; i--) {  // CH1 drawn last, on top
         if (v->ch[i].on) ground_marker(i + 1, v->ch[i].pos, bottom);
     }
-    level_marker(v->trig_ch, v->trig_y, bottom);
+    if (v->trig_two) level_marker(v->trig_ch, v->trig_y2, bottom, true);
+    level_marker(v->trig_ch, v->trig_y, bottom, false);  // over the second where they meet
+}
+
+// The top bar's glyphs of the trigger kinds after Edge (scope.h's order), 9 x 11 as its: rows from the top, bit 8 the
+// left column. A pulse, a runt under its dotted upper level, a step into a dotted band, a slope, a level held past a
+// tick, two edges and the Nth; then the window's exit. The other polarity is drawn upside down.
+static const uint16_t kind_glyphs[7][11] = {
+    {0x07C, 0x044, 0x044, 0x044, 0x044, 0x044, 0x044, 0x044, 0x044, 0x044, 0x1C7},
+    {0x155, 0x000, 0x000, 0x000, 0x000, 0x07C, 0x044, 0x044, 0x044, 0x044, 0x1C7},
+    {0x000, 0x000, 0x155, 0x000, 0x000, 0x03F, 0x020, 0x020, 0x175, 0x020, 0x1E0},
+    {0x003, 0x004, 0x004, 0x008, 0x008, 0x010, 0x020, 0x020, 0x040, 0x040, 0x180},
+    {0x07E, 0x040, 0x041, 0x041, 0x041, 0x040, 0x040, 0x040, 0x040, 0x040, 0x1C0},
+    {0x007, 0x004, 0x004, 0x004, 0x004, 0x0A4, 0x0A4, 0x0A4, 0x0A4, 0x0A4, 0x1FC},
+    {0x000, 0x000, 0x155, 0x000, 0x000, 0x1F8, 0x008, 0x008, 0x15D, 0x008, 0x00F},
+};
+
+static int kind_icon(int x, int y, unsigned kind, bool neg, uint8_t c) {
+    if (kind == 0 || kind > 6) return ui_edge_icon(x, y, neg, c);
+    bool exit = neg && kind == 3, flip = neg && !exit;
+    const uint16_t *g = kind_glyphs[exit ? 6 : kind - 1];
+    for (int r = 0; r < 11; r++) {
+        for (int i = 0; i < 9; i++) {
+            if (g[flip ? 10 - r : r] >> (8 - i) & 1U) gfx_pixel(x + i, y + r, c);
+        }
+    }
+    return x + 9;
 }
 
 // Trigger point: a small triangle on the grid's top edge, pointing down. Past the edge (the horizontal
@@ -419,7 +446,7 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
         int ty = ui_readout_y(0);  // the pills' row
         uint8_t tc = ui_channel_colour(v->trig_ch);
         char tag[2] = {(char)('0' + v->trig_ch), 0};
-        x = ui_edge_icon(x, 4, v->trig_falling, tc) + 3;
+        x = kind_icon(x, 4, v->trig_kind, v->trig_falling, tc) + 3;
         x = ui_tag(x, 1, 17, tag, &font_small, tc, UI_BLACK) + 3;
         gfx_text(x, ty, v->trig_level, &font_small, tc);
         gfx_clip_set(was);

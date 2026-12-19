@@ -1035,6 +1035,18 @@ static void test_menu_jump(void) {
     for (int i = 0; i < 6; i++) CHECK(!strcmp(ui_trigger_menu.items[i].name, trig[i]), "trigger row %d", i);
     CHECK(ui_trigger_menu.items[7].kind == UI_ITEM_TOGGLE && ui_trigger_menu.items[7].id == UI_TRIG_SAVE);
     CHECK(ui_trigger_menu.items[3].kind == UI_ITEM_ACTION && ui_trigger_menu.items[3].id == UI_AN_LEVEL50);
+    // Our gateware: Type first, each kind's rows, Holdoff; stock's eight again without it, whatever the kind
+    static const unsigned rows[UI_TRIG_KINDS] = {10, 13, 11, 11, 14, 11, 12};
+    for (unsigned k = 0; k < UI_TRIG_KINDS; k++) {
+        CHECK(ui_trig_rows(true, k) == rows[k] && ui_trigger_menu.items[0].id == UI_TRIG_KIND, "kind %u rows", k);
+        bool hold = false, level2 = false;
+        for (unsigned i = 0; i < ui_trigger_menu.count; i++) {
+            hold = hold || ui_trigger_menu.items[i].id == UI_TRIG_HOLD;
+            level2 = level2 || ui_trigger_menu.items[i].id == UI_TRIG_LEVEL2;
+        }
+        CHECK(hold && level2 == (k >= 2 && k <= 4), "kind %u: Holdoff, Level 2 for runt, window, slope", k);
+    }
+    CHECK(ui_trig_rows(false, 4) == 8 && !strcmp(ui_trigger_menu.items[1].name, "Edge"));
 }
 
 // The one progress bar (power-off box, Auto Setup): frame, empty and full

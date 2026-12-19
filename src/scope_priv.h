@@ -21,6 +21,7 @@ struct chan {
     uint8_t input;       // enum scope_input: 0 (DC) by default
     bool bwl;
     uint8_t rec_range;   // the range the stored record was taken at (set at a stop)
+    int32_t trig2_uv, trig2_ac_uv;  // the second level (our gateware's runt, window, slope), as trig_uv, trig_ac_uv
 };
 
 struct scope_core {
@@ -30,6 +31,9 @@ struct scope_core {
         bool falling;
         bool ac;  // trigger coupling (settings +0x41 in stock)
         enum scope_sweep sweep;
+        uint8_t kind, when;        // enum scope_trig_kind, scope_when: Edge, Greater under stock's gateware
+        uint16_t nth;
+        uint32_t low_ns, up_ns, hold_ns;  // the limits (Timeout's and the Nth edge's time: low_ns), holdoff
     } trig;
     struct {
         bool ok, tdelay_ok;  // record parts plausible
@@ -61,6 +65,7 @@ static inline uint16_t scope_chan_mask(void) { return (uint16_t)((sc.ch1.on ? 1U
 // (080212C0, 08021454; emulated: an AC level stayed put when the position moved)
 static inline int32_t *scope_level_of(struct chan *c) { return sc.trig.ac ? &c->trig_ac_uv : &c->trig_uv; }
 static inline int scope_level_pos(const struct chan *c) { return sc.trig.ac ? 0 : c->pos; }
+static inline int32_t *scope_level2_of(struct chan *c) { return sc.trig.ac ? &c->trig2_ac_uv : &c->trig2_uv; }
 
 uint8_t scope_priv_rec_range(const struct chan *c);  // rec_range while stopped, range while running
 uint16_t scope_priv_range_mv(int r);

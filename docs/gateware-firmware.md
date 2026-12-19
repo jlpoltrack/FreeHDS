@@ -81,7 +81,8 @@ fixes (`0x0803CA98`; Auto Setup's and self calibration's checks are in other fil
 (`0x0803D280`; `0x0803D2B0` with the bench fixes), 7.8 KB after step 5 (`0x0803E0C8`: the measurements, high
 resolution, record lengths and their streaming over SCPI, 3,608 B), 7.0 KB with its review's fixes and the
 references (`0x0803E410`), 6.4 KB with the review of 87afb7f9 and 1ae19d28 (`0x0803E650`: the waiting Stop, the
-lease's wait). Stock's register-level code is about 16 KB of `scope.c`, `scope_meas.c` and `deepread.c`
+lease's wait), 3.8 KB with the trigger kinds and holdoff (`0x0803F0A0`: 2,640 B, mostly the Trigger page's rows,
+the kinds' registers and the screen's glyphs; the SCPI setters, their queries and the settings code are `SLOW` or cold). Stock's register-level code is about 16 KB of `scope.c`, `scope_meas.c` and `deepread.c`
 together with their policy. Ours goes in hot; if the two no longer fit, stock's backend joins `COLD_FILES` (only a
 unit still on stock's gateware runs it), judged by the bytes executed past `0x08040000` in regtrace's `ui` scenario ([internals.md](internals.md)), not by guess.
 
@@ -179,8 +180,8 @@ runs it through `scope.h` on the harness. What it does, and what it leaves:
   maps the ADC clock's phase would be stored for the wrong one; owner, 2026-12-18: it stays refused until stage 4).
   `scope_hw`'s `selfcal` says so; self calibration shows its refusal message. Auto Setup was refused until step 5 gave
   `measure` real readings, and runs since.
-- **Left for later:** the other trigger kinds and holdoff (`scope.c` has none yet), shutting the lock on a fault
-  (before a hand-over `relay_release` shuts it).
+- **Left for later:** shutting the lock on a fault (before a hand-over `relay_release` shuts it). The other trigger
+  kinds and holdoff came later ("Trigger kinds and holdoff" below).
 
 **Where ours fell short of stock** (gateware, not firmware), all closed on 2026-12-18: roll's view now crosses the
 ring's end (step 4 below), and the two gaps step 3 found: a horizontal position past half
@@ -394,3 +395,37 @@ horizontal position for the pan (`sc.cap.h`; its timebase and channel set are no
 most 255.996) can't scale a stopped high-resolution record zoomed in V/div more than `nsum / 2^shift` times, the
 samples a count holds: 2 at 10 us/div with one channel, 5 at 20 us/div, 4 and 10 with two; the trace is then drawn
 flattened (`view_write` clamps it). The gain wants more bits or a shift of its own.
+
+## Trigger kinds and holdoff
+
+Our gateware's trigger kinds (`docs/gateware-registers.md` "Trigger kinds") and holdoff, through `scope.h`:
+
+- **Settings** (`struct scope_trigger`): the kind (Edge, Pulse, Runt, Window, Slope, Timeout, Nth edge), OpenOSC's
+  time condition (Greater, Less, Inside, Outside, Any: strict, `t > lower`, `t < upper`) with its lower and upper
+  time (1 ns to 1 s, OpenOSC's defaults 1 us and 10 us), the second level (runt, window, slope; at the probe tip as
+  the first, kept to whole counts within the screen), the Nth edge's N (1-65535, default 2) and holdoff (0 off, up to
+  1 s). The edge setting is each kind's direction: a pulse's or runt's polarity, the window's enter or exit, the slope's
+  way, the level Timeout waits in. Timeout's time and the Nth edge's idle time are the lower time.
+- **Counts** (`scope_hw_fh.c` `write_kind`, at each capture's start and each trigger change): the times in the
+  trigger's samples, 8 ns, 4 ns interleaved (`scope_trig_step_ns`), whatever DIV is. A strict condition takes the
+  sample past the time (`t > lower`: T1 = lower / step + 1, as w >= T1), a strict upper the time rounded up (`t <
+  upper`: T1 = ceil(upper / step), as w < T1); holdoff is rounded up. So a timebase change that turns interleave on
+  or off rewrites them (1 us: 126 samples at 8 ns, 251 at 4).
+- **Stock** has Edge alone (`scope_hw.trig_kinds` false): `scope.c` refuses the other kinds, the condition, the
+  times, N, the second level and a holdoff other than 0; the Trigger page keeps stock's eight rows and
+  `regtrace --fpga-only` is identical. The settings record grows by a 24-byte block (offset 144, its own check, zeros
+  Edge and holdoff off); under stock a stored block is not applied and is written back as it was, so a fall back to
+  stock's gateware loses none of it (as for Hi-res).
+- **UI:** under ours the Trigger page starts with Type and shows only the kind's rows (`ui_trig_rows`), Holdoff
+  before Force trigger; Lower and Upper are greyed where the condition doesn't use them and step by the trigger's
+  sample. The top bar shows the kind's glyph in place of the edge's (`kind_icon`), and a hollow second marker
+  shows the second level. Up and Down move the first level, OpenOSC's primary one; the second is set in the menu or
+  over SCPI (`TRIG:LEV:LOW`/`HIGH`, `docs/scpi.md`).
+
+Tests: `test_gw_trig` on the harness, two channels at 5 us/div: each kind fires on a stream that should fire it and
+not on one that shouldn't (edge; pulse over 1 us, under 300 ns, inside 400 ns to 1 us, the record's pulse as wide;
+runt, window, slope between two levels; timeout 2 us, the record high that long up to the trigger; the third edge
+after 2 us without one); holdoff of 10 us and 3 us on pulses coded by width, the trigger taken the first counted one
+from the arming at three skews; T1, T2 and HOLD at 8 ns, then 4 ns with one channel at 200 ns/div, and back.
+`test_zoyi_scpi` the commands' round trips and stock's refusals, `test_record` the block, `test_settings_acq` stock
+keeping a stored Runt and holdoff through two saves, `test_ui` the rows of each kind.

@@ -1,6 +1,7 @@
 #include "settings_record.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #include "decode_scpi.h"
 #include "gen.h"
@@ -17,7 +18,9 @@ _Static_assert(offsetof(struct settings, meas_both) == SETTINGS_V1B_LEN, "meas_b
 _Static_assert(offsetof(struct settings, trend_span) == SETTINGS_V1C_LEN, "trend_span follows the 120-byte record");
 _Static_assert(offsetof(struct settings, hv_off) == SETTINGS_V1D_LEN, "hv_off follows the 128-byte record");
 _Static_assert(offsetof(struct settings, acq_ext) == SETTINGS_V1E_LEN, "acq_ext follows the 136-byte record");
-_Static_assert(sizeof(struct settings) == 144, "struct settings has padding");
+_Static_assert(offsetof(struct settings, trig) == SETTINGS_V1F_LEN, "trig follows the 144-byte record");
+_Static_assert(sizeof(struct settings_trig) == 24, "struct settings_trig has padding");
+_Static_assert(sizeof(struct settings) == 168, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
 
 // The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
@@ -119,6 +122,34 @@ uint8_t settings_acq_keep(uint8_t running, uint8_t stored, bool can_depth, bool 
     return hres_kept ? (uint8_t)(v | (stored & SETTINGS_A_HRES)) : v;
 }
 
+#define TRIG_CHECK 0x6BU
+
+// A byte over every field but the check and the spares; 0 when they are all zero, so zeros are the defaults
+static uint8_t trig_check(const struct settings_trig *t) {
+    const uint8_t *b = (const uint8_t *)t;
+    uint8_t x = 0, any = 0;
+    for (size_t i = 0; i < offsetof(struct settings_trig, check); i++) {
+        x = (uint8_t)((x << 1 | x >> 7) ^ b[i]);  // rotated, so two swapped bytes don't pass
+        any |= b[i];
+    }
+    return any ? (uint8_t)(x ^ TRIG_CHECK) : 0U;
+}
+
+static bool trig_ns_ok(uint32_t ns) { return ns == 0 || (ns >= SCOPE_TRIG_NS_MIN && ns <= SCOPE_TRIG_NS_MAX); }
+
+bool settings_trig_valid(const struct settings_trig *t) {
+    return t->check == trig_check(t) && t->kind < SCOPE_TK_COUNT && t->when < SCOPE_WHENS && trig_ns_ok(t->low_ns) &&
+           trig_ns_ok(t->up_ns) && t->hold_ns <= SCOPE_TRIG_NS_MAX && t->level2 >= -100 && t->level2 <= 100;
+}
+
+void settings_trig_seal(struct settings_trig *t) { t->check = trig_check(t); }
+
+static bool trig_block_valid(const void *block) {
+    struct settings_trig t;
+    memcpy(&t, block, sizeof t);
+    return settings_trig_valid(&t);
+}
+
 static bool ilv_block_valid(const void *block) { return ilv_valid(block); }
 // The old thermocouple block: Both in its first byte, the rest spare (any content; older builds take any)
 static bool spare_block_valid(const void *block) { return *(const uint8_t *)block <= 1; }
@@ -156,6 +187,7 @@ const struct slog_block settings_blocks[] = {
     {SETTINGS_V1C_LEN, spare_block_valid},
     {SETTINGS_V1D_LEN, tail_valid},
     {SETTINGS_V1E_LEN, hv_valid},
-    {sizeof(struct settings), acq_valid},
+    {SETTINGS_V1F_LEN, acq_valid},
+    {sizeof(struct settings), trig_block_valid},
 };
 const int settings_block_count = (int)(sizeof settings_blocks / sizeof settings_blocks[0]);

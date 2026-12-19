@@ -471,18 +471,128 @@ static int q_tslop(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// OpenOSC's trigger type: we have the edge trigger only, so the other types are -241 (OpenOSC's scope.cpp words)
+// OpenOSC's trigger types (EDGE, PULSe, RUNT, SLOPe) and ours where it has none (Rigol's WINDow, TIMeout, NEDGe), in
+// enum scope_trig_kind's order; VIDeo is none here. Stock's gateware: EDGE only, the others -241
+static const char *const tmode_words[] = {"EDGE",    "PULSe", "RUNT",  "WINDow", "SLOPe",
+                                          "TIMeout", "NEDGe", "VIDeo", NULL};
+static const char *const tmode_replies[] = {"EDGE", "PULS", "RUNT", "WIND", "SLOP", "TIM", "NEDG"};
+_Static_assert(sizeof tmode_replies / sizeof tmode_replies[0] == SCOPE_TK_COUNT, "a reply per kind");
+
 static int q_tmode(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
-    scpi_out_str(out, "EDGE");
+    struct scope_trigger t;
+    scope_trigger(&t);
+    scpi_out_str(out, tmode_replies[t.kind]);
     return SCPI_OK;
 }
 
 SLOW static int s_tmode(const scpi_req_t *req) {
-    static const char *const choices[] = {"EDGE", "PULSe", "RUNT", "SLOPe", "VIDeo", NULL};
-    int c = scpi_param_choice(req->params, choices);
+    int c = scpi_param_choice(req->params, tmode_words);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
-    return c == 0 ? SCPI_OK : ERR_HARDWARE;
+    return c < (int)SCOPE_TK_COUNT && scope_set_trig_kind((enum scope_trig_kind)c) ? SCPI_OK : ERR_HARDWARE;
+}
+
+// OpenOSC's time condition, strict: GREater (t > lower), LESS (t < upper), INSide, OUTSide, ANY (scope_when's order)
+static const char *const when_words[] = {"GREater", "LESS", "INSide", "OUTSide", "ANY", NULL};
+static const char *const when_replies[] = {"GRE", "LESS", "INS", "OUTS", "ANY"};
+_Static_assert(sizeof when_replies / sizeof when_replies[0] == SCOPE_WHENS, "a reply per condition");
+
+SLOW static int q_twhen(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_trigger t;
+    scope_trigger(&t);
+    scpi_out_str(out, when_replies[t.when]);
+    return SCPI_OK;
+}
+
+SLOW static int s_twhen(const scpi_req_t *req) {
+    int c = scpi_param_choice(req->params, when_words);
+    if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    return scope_set_trig_when((enum scope_when)c) ? SCPI_OK : ERR_HARDWARE;
+}
+
+// A time argument in whole ns, from lo; -1 off the range (OpenOSC's limits: 1 ns to 1 s)
+SLOW static long time_ns(const scpi_req_t *req, long lo, int *err) {
+    double v;
+    *err = SCPI_OK;
+    if (!oscfmt_parse(req->params, "s", &v)) *err = SCPI_ERR_DATA_TYPE;
+    else if (!(v * 1e9 >= lo - 0.5 && v * 1e9 < SCOPE_TRIG_NS_MAX + 0.5)) *err = ERR_RANGE;
+    return *err ? -1 : (long)oscfmt_round(v * 1e9);
+}
+
+// TRIG:TIME:LOWer and :UPPer (ctx 1): pulse width's and slope's limits; Timeout's time and the Nth edge's idle time
+// are the lower one
+SLOW static int q_ttime(const scpi_req_t *req, scpi_out_t *out) {
+    struct scope_trigger t;
+    scope_trigger(&t);
+    scpi_out_sci(out, (double)(req->ctx ? t.up_ns : t.low_ns) * 1e-9, 6);
+    return SCPI_OK;
+}
+
+SLOW static int s_ttime(const scpi_req_t *req) {
+    int err;
+    long ns = time_ns(req, SCOPE_TRIG_NS_MIN, &err);
+    if (err) return err;
+    return scope_set_trig_time(req->ctx != NULL, (uint32_t)ns) ? SCPI_OK : ERR_HARDWARE;
+}
+
+// Rigol's :TRIGger:HOLDoff (OpenOSC has none): 0 (off) to 1 s; stock's gateware takes only 0
+SLOW static int q_thold(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_trigger t;
+    scope_trigger(&t);
+    scpi_out_sci(out, (double)t.hold_ns * 1e-9, 6);
+    return SCPI_OK;
+}
+
+SLOW static int s_thold(const scpi_req_t *req) {
+    int err;
+    long ns = time_ns(req, 0, &err);
+    if (err) return err;
+    return scope_set_holdoff((uint32_t)ns) ? SCPI_OK : ERR_HARDWARE;
+}
+
+// Rigol's :TRIGger:NEDGe:EDGE: the Nth edge's N, 1-65535
+SLOW static int q_tnth(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_trigger t;
+    scope_trigger(&t);
+    scpi_out_int(out, t.nth);
+    return SCPI_OK;
+}
+
+SLOW static int s_tnth(const scpi_req_t *req) {
+    long n;
+    if (!scpi_param_long(req->params, &n)) return req->params[0] ? SCPI_ERR_DATA_TYPE : SCPI_ERR_MISSING_PARAM;
+    if (n < 1 || n > (long)SCOPE_TRIG_NTH_MAX) return ERR_RANGE;
+    return scope_set_nth((unsigned)n) ? SCPI_OK : ERR_HARDWARE;
+}
+
+// OpenOSC's TRIG:LEV:LOW and :HIGH (ctx 1): the band's ends, of the two levels the lower and the higher; the first
+// level is the one TRIG:EDGE:LEV and the keys move. A low above the other end, or a high below it, is -222.
+SLOW static int q_tband(const scpi_req_t *req, scpi_out_t *out) {
+    struct scope_trigger t;
+    scope_trigger(&t);
+    bool high = req->ctx != NULL, first = high == (t.level_uv >= t.level2_uv);
+    scpi_out_sci(out, (double)(first ? t.level_uv : t.level2_uv) * 1e-6, 6);
+    return SCPI_OK;
+}
+
+SLOW static int s_tband(const scpi_req_t *req) {
+    double v;
+    if (!oscfmt_parse(req->params, "V", &v)) return SCPI_ERR_DATA_TYPE;
+    double uv = v * 1e6;
+    if (!(uv >= -5e10 && uv <= 5e10)) return ERR_RANGE;
+    if (!scope_can_trig_kinds()) return ERR_HARDWARE;
+    struct scope_trigger t;
+    scope_trigger(&t);
+    bool high = req->ctx != NULL, first = high == (t.level_uv >= t.level2_uv);
+    double other = (double)(first ? t.level2_uv : t.level_uv);
+    if (high ? uv < other : uv > other) return ERR_RANGE;
+    int64_t n = (int64_t)(uv < 0 ? uv - 0.5 : uv + 0.5);
+    if (first) scope_set_trigger_uv(n);
+    else scope_set_trigger2_uv(n);
+    return SCPI_OK;
 }
 
 SLOW static int s_tslop(const scpi_req_t *req) {
@@ -1128,6 +1238,14 @@ static const scpi_cmd_t cmds[] = {
     {":TRIGger:EDGE:SOURce", s_tsour, q_tsour, NULL},
     {":TRIGger:EDGE:SLOPe", s_tslop, q_tslop, NULL},
     {":TRIGger:EDGE:LEVel", s_tlev, q_tlev, NULL},
+    {":TRIGger:POLarity", s_tslop, q_tslop, NULL},  // OpenOSC's: the qualified kinds' polarity, EDGE:SLOP's setting
+    {":TRIGger:WHEN", s_twhen, q_twhen, NULL},
+    {":TRIGger:TIME:LOWer", s_ttime, q_ttime, NULL},
+    {":TRIGger:TIME:UPPer", s_ttime, q_ttime, (void *)1},
+    {":TRIGger:LEVel:LOW", s_tband, q_tband, NULL},
+    {":TRIGger:LEVel:HIGH", s_tband, q_tband, (void *)1},
+    {":TRIGger:HOLDoff", s_thold, q_thold, NULL},
+    {":TRIGger:NEDGe:EDGE", s_tnth, q_tnth, NULL},
     {":TRIGger:EDGE:NREJect", s_nrej, q_int, (void *)0},
     {":TRIGger:POSition", s_tpos, q_tpos, NULL},
     {":TIMebase:SCALe", s_tscal, q_tscal, NULL},

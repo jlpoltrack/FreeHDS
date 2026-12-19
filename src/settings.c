@@ -45,6 +45,7 @@ static uint32_t changed_at, last_check, retry_at, lines_seen, lines_at;
 static struct busy_wait busy;
 static uint8_t acq_stored;          // the acquisition byte applied last: what this gateware can't take is kept from it
 static enum scope_acq acq_applied;  // the mode applying it gave
+static struct settings_trig trig_stored;  // the trigger block applied last: stock's gateware stores it back unchanged
 
 static const struct slog_flash *fl;  // the data flash's settings ring; NULL without the chip: nothing is kept
 static const char *store_text = "none (data flash unusable, nothing is kept)";
@@ -60,6 +61,35 @@ static uint8_t depth_code(uint32_t values) {
 static unsigned depth_index(uint8_t acq) {
     unsigned c = acq & SETTINGS_A_DEPTH;
     return c == 0 ? SCOPE_DEPTH_DEFAULT : c == 1 ? 0U : c;
+}
+
+// Our gateware's trigger kinds as the record keeps them: a default as 0
+static void collect_trig(struct settings_trig *b, const struct scope_trigger *t, long tip_mv) {
+    memset(b, 0, sizeof *b);
+    b->kind = (uint8_t)t->kind;
+    b->when = (uint8_t)t->when;
+    b->nth = t->nth == SCOPE_TRIG_NTH_DEFAULT ? 0U : t->nth;
+    b->low_ns = t->low_ns == SCOPE_TRIG_LOW_NS ? 0U : t->low_ns;
+    b->up_ns = t->up_ns == SCOPE_TRIG_UP_NS ? 0U : t->up_ns;
+    b->hold_ns = t->hold_ns;
+    b->level2 = (int16_t)(settings_level_pack(t->level2_uv, tip_mv) - SL_ZERO);
+    settings_trig_seal(b);
+}
+
+// Each only where it differs; the kind last, so its first capture has its limits and levels
+static void apply_trig(const struct settings_trig *b, long tip_mv) {
+    struct scope_trigger t;
+    scope_trigger(&t);
+    uint32_t low = b->low_ns ? b->low_ns : SCOPE_TRIG_LOW_NS, up = b->up_ns ? b->up_ns : SCOPE_TRIG_UP_NS;
+    unsigned nth = b->nth ? b->nth : SCOPE_TRIG_NTH_DEFAULT;
+    int64_t uv2 = settings_level_unpack((int16_t)(SL_ZERO + b->level2), tip_mv);
+    if (low != t.low_ns) scope_set_trig_time(false, low);
+    if (up != t.up_ns) scope_set_trig_time(true, up);
+    if (b->when != t.when) scope_set_trig_when((enum scope_when)b->when);
+    if (nth != t.nth) scope_set_nth(nth);
+    if (b->hold_ns != t.hold_ns) scope_set_holdoff(b->hold_ns);
+    if (uv2 != t.level2_uv) scope_set_trigger2_uv(uv2);
+    if (b->kind != t.kind) scope_set_trig_kind((enum scope_trig_kind)b->kind);
 }
 
 static void collect(struct settings *s) {
@@ -130,6 +160,9 @@ static void collect(struct settings *s) {
     if (scope_acq() != acq_applied) acq_stored &= (uint8_t)~SETTINGS_A_HRES;  // a mode picked: Hi-res given up for good
     bool hres_kept = (acq_stored & SETTINGS_A_HRES) && !scope_can_hires();
     settings_set_acq(s, settings_acq_keep(acq, acq_stored, scope_can_depth(), hres_kept));
+    // Stock's gateware can't take the kinds: its block stays as stored, so a fall back to stock loses none (owner)
+    if (scope_can_trig_kinds()) collect_trig(&s->trig, &t, (long)scope_range_mv(src.range) * src.probe);
+    else s->trig = trig_stored;
 }
 
 // Each setting through the setter its menu, key or SCPI command uses, only where it differs (an unchanged
@@ -166,6 +199,16 @@ void settings_text(struct tw *w) {
     tw_kv(w, "trigger_edge", s.trig_falling ? "falling" : "rising");
     tw_kv(w, "trigger_sweep", sweeps[s.trig_sweep > 2 ? 0 : s.trig_sweep]);
     tw_kv(w, "trigger_coupling", s.trig_ac ? "ac" : "dc");
+    static const char *const kinds[] = {"edge", "pulse", "runt", "window", "slope", "timeout", "nth_edge"};
+    static const char *const whens[] = {"greater", "less", "inside", "outside", "any"};
+    struct settings_trig tb = s.trig;  // collect sealed it: in range
+    tw_kv(w, "trigger_type", kinds[tb.kind < SCOPE_TK_COUNT ? tb.kind : 0]);
+    tw_kv(w, "trigger_when", whens[tb.when < SCOPE_WHENS ? tb.when : 0]);
+    tw_kvu(w, "trigger_lower_ns", tb.low_ns ? tb.low_ns : SCOPE_TRIG_LOW_NS);
+    tw_kvu(w, "trigger_upper_ns", tb.up_ns ? tb.up_ns : SCOPE_TRIG_UP_NS);
+    tw_kvu(w, "trigger_holdoff_ns", tb.hold_ns);
+    tw_kvu(w, "trigger_nth_edge", tb.nth ? tb.nth : SCOPE_TRIG_NTH_DEFAULT);
+    tw_kvi(w, "trigger_level2_counts", tb.level2);
     tw_kv(w, "single_save", settings_more(&s) & SETTINGS_M_SINGLE_SAVE ? "on" : "off");
     tw_kv(w, "decode_view", settings_more(&s) & SETTINGS_M_DEC_TABLE ? "table" : "strip");
     tw_kv(w, "meter_log_interval", mlog_interval_name((settings_more(&s) & SETTINGS_M_LOGINT) >> SETTINGS_M_LOGINT_SHIFT));
@@ -258,6 +301,10 @@ static void apply(const struct settings *s) {
     scope_channel(t.source, &c);
     int64_t uv = settings_level_unpack(s->trig_mv, (long)scope_range_mv(c.range) * c.probe);
     if (uv != t.level_uv) scope_set_trigger_uv(uv);
+    bool trig_ok = settings_trig_valid(&s->trig);  // under stock's gateware kept, not applied
+    if (trig_ok && scope_can_trig_kinds()) apply_trig(&s->trig, (long)scope_range_mv(c.range) * c.probe);
+    if (trig_ok) trig_stored = s->trig;
+    else memset(&trig_stored, 0, sizeof trig_stored);
     if (s->trig_sweep != t.sweep) scope_set_sweep((enum scope_sweep)s->trig_sweep);
     scope_ui_set_prefs((uint16_t)(s->meas_on | s->meas_more << SETTINGS_MEAS_CORE), s->meas_ch, s->readouts);
     scope_ui_set_meas_both(s->meas_both != 0);

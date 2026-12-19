@@ -28,6 +28,8 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 | Command | Reply / effect |
 |---|---|
 | `:TRIGger:COUPling DC\|AC`, `?` | Trigger coupling, as the menu |
+| `:TRIGger:HOLDoff <time>`, `?` | Trigger > Holdoff (our gateware only; Rigol's name: OpenOSC has none): a trigger counts only that long after the last that counted, 0 (off) to 1 s, in the trigger's samples (8 ns, interleaved 4, rounded up); reply in seconds. Past the range `-222`; other than 0 under stock's gateware `-241` |
+| `:TRIGger:NEDGe:EDGE <n>`, `?` | Trigger > Count (our gateware only; Rigol's name): the Nth edge's N, 1-65535 (default 2); outside `-222`, under stock `-241` |
 | `:ACQuire:TYPE NORMal\|PEAK\|HRESolution`, `?` | Acquire > Mode: sample, peak detect or (our gateware only) high resolution (Rigol's names: OpenOSC has none; reply `NORM`, `PEAK` or `HRES`; `HRES` under stock's gateware `-241`; `src/menu_scpi.c`, as are the rows below) |
 | `:MEASure:SOURce CHANnel1\|CHANnel2\|BOTH`, `?` | Measure > Source (BOTH: CH1 and CH2 panels, first 4 items, the screen's values). Span is OpenOSC's `MEAS:CONT BASIS` ([Menu rows](#menu-rows)) |
 | `:MEASure:SHOW <item>[,<item>...]\|NONE`, `?` | Exactly these items in the panel: `COUNter`, `FREQuency`, `PERiod`, `VPP`, `VMAX`, `VMIN`, `VAVG`, `VRMS`, `RTIMe`, `FTIMe`, `PDUTy`, `VAMP` (amplitude, top minus base; 2026-12-04); the query lists them in that order, or `NONE` |
@@ -166,7 +168,11 @@ all serial ports**.
 | `TFOR`, `TRIG:FORC` | Force trigger: one frame now without a trigger (FPGA reg `30`); a waiting Single capture completes and stops. Refused `-221` while stopped |
 | `TRIG:STAT?` | `STOP`, `AUTO`, `TD` (triggered), `WAIT` |
 | `TRIG:SWE`, `TRIG:EDGE:SOUR\|SLOP\|LEV`, `TRIG:POS` | `AUTO\|NORM\|SING`, `CHAN1\|CHAN2`, `POS\|NEG`, volts at the tip, percent (50 - h/3) |
-| `TRIG:MODE EDGE`, `?` | the trigger type: `EDGE` only (the panel's Bode sweep sets it); `PULS`, `RUNT`, `SLOP`, `VID` are `-241` (no qualified trigger), any other word `-224` |
+| `TRIG:MODE EDGE\|PULSe\|RUNT\|SLOPe\|WINDow\|TIMeout\|NEDGe`, `?` | the trigger type, reply `EDGE`, `PULS`, `RUNT`, `SLOP`, `WIND`, `TIM`, `NEDG`. OpenOSC's four; window, timeout and Nth edge are ours (Rigol's names: OpenOSC has none). All but `EDGE` need our gateware (under stock `-241`, as is `VID` always); any other word `-224` |
+| `TRIG:POL POS\|NEG`, `?` | OpenOSC's polarity of the qualified types: the same setting as `TRIG:EDGE:SLOP` (a pulse's or runt's polarity, the window's enter or exit, the slope's way, the level a timeout waits in) |
+| `TRIG:WHEN GREater\|LESS\|INSide\|OUTSide\|ANY`, `?` | OpenOSC's time condition of a pulse width or slope, strict: longer than the lower time, shorter than the upper, between, outside, any; reply `GRE`, `LESS`, `INS`, `OUTS`, `ANY`. Our gateware only (`-241` under stock) |
+| `TRIG:TIME:LOW\|UPP <time>`, `?` | OpenOSC's lower and upper times, 1 ns to 1 s (else `-222`), default 1 us and 10 us, taken in the trigger's samples (8 ns, interleaved 4). The lower is also the timeout's time and the Nth edge's idle time. Our gateware only |
+| `TRIG:LEV:LOW\|HIGH <V>`, `?` | OpenOSC's band of runt, window and slope: its lower and upper end, volts at the tip; the first of the two levels is `TRIG:EDGE:LEV`'s, the other the second level. A low above the high end or a high below the low end `-222`. Setting needs our gateware (`-241` under stock); the queries answer either way |
 | `TRIG:EDGE:NREJ` | reads `0`; `1` refused `-241` (stock has no noise reject) |
 | `TIM:SCAL`, `TIM:OFFS` | the nearest of our 29 steps (5 ns-10 s); seconds = columns x s/div / 25 (25 columns a division) |
 | `CHAN<n>:DISP\|SCAL\|OFFS\|PROB\|COUP` | on `1\|0`; V/div at the tip (nearest range); volts of the trace's rise (position / 25 x V/div); 1, 10, 100, 1000; `DC\|AC\|GND` (OpenOSC has DC and AC; GND is the front end's third code) |
