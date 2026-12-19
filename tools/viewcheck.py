@@ -21,7 +21,8 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-KEYS = ("TIM:SCAL", "TIM:OFFS", "CHAN1:SCAL", "CHAN1:PROB", "CHAN1:OFFS", "CHAN2:DISP", "TRIG:EDGE:SOUR", "TRIG:EDGE:SLOP",
+KEYS = ("TIM:SCAL", "TIM:OFFS", "CHAN1:SCAL", "CHAN1:PROB", "CHAN1:OFFS", "CHAN1:COUP", "CHAN2:DISP",
+        "TRIG:EDGE:SOUR", "TRIG:EDGE:SLOP",
         "TRIG:EDGE:LEV", "TRIG:SWE", "SOUR:FUNC", "SOUR:FREQ", "SOUR:VOLT", "OUTP")
 EARLY_TB = 50e-9    # stock triggers at a sample, 4 ns or two columns there: the crossing is 0-2 columns early
 fails = 0
@@ -113,7 +114,8 @@ def main():
     s = hds25s.HDS25S(ble=a.ble) if a.ble else hds25s.HDS25S()
     with s.kept(*KEYS):
         for c in ("SOUR:FUNC SQU", "SOUR:VOLT 1", "OUTP ON", "CHAN2:DISP OFF", "CHAN1:PROB 1", "CHAN1:SCAL 0.2",
-                  "CHAN1:OFFS 0", "TRIG:EDGE:SOUR CHAN1", "TRIG:EDGE:SLOP POS", "TRIG:EDGE:LEV 0.2", "TRIG:SWE AUTO", "RUN"):
+                  "CHAN1:OFFS 0", "CHAN1:COUP DC", "TRIG:EDGE:SOUR CHAN1", "TRIG:EDGE:SLOP POS", "TRIG:EDGE:LEV 0.2",
+                  "TRIG:SWE AUTO", "RUN"):
             s.write(c)
         if a.edge:
             edge(s)

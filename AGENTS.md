@@ -96,8 +96,8 @@ Startup, hand-over and hardware:
   powers the board off before Owon's bootloader drives it again.
 - **`scope_init()` writes what stock's boot writes, in its order**: `tools/scope_boot_check.py` must report 0 differences.
 - **Attenuator relays switch only in `scope_hw_stock.c` `fe_gain`/`relay_pulse`, as stock does**: a pulse only when `2A` changes
-  (200 mV <-> 500 mV/div), never at boot, resume or unasked, never holding `AE`/`7F` past 400 ms (latching relays, checked
-  2026-12-02: `docs/internals.md` "Vertical ranges"). `test_scope_vdiv` holds the sequence.
+  (200 mV <-> 500 mV/div), never at boot, resume or unasked, never holding `AE`/`7F` past 400 ms (they kept their
+  place on the HDS25S, 2026-12-02, but follow the FPGA's line K3/C3 on the HDS242S: `docs/internals.md` "Vertical ranges"). `test_scope_vdiv` holds the sequence.
 - **The meter: never select a current path unasked** (a shunt across the leads would short a voltage source; owner): boot,
   defaults and a stored current function give DC V; current needs a deliberate key or `CONF:CURR`/`CONF:MCUR`, and
   stays across a visit to another screen (volts meanwhile; owner, 2026-12-03). **U15 gets only

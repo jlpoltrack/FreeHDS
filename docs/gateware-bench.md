@@ -552,23 +552,30 @@ with the output off Gen Out should be at 0 V and E6 high, as under stock.
 - A wrong range or offset line: amplitude or offset off by a factor in `gencheck` and the sweep. Output off, report.
 - E6 does more than switch the output: nothing here would show it. It gets stock's level for each state, so ours asks nothing new of it.
 
+**No run under stock is needed, and one probe connection serves steps 2 to 6** (owner, 2026-12-19: few switches, mostly hands-off).
+`stock-gen.json`'s generator rows stand: they were taken with the trigger on CH1 at each signal's middle. Only its range rows had the wrong
+trigger, and stage 5 has judged the ranges. Every measurement triggers on the channel it reads, at mid-signal.
+
 1. **First run, nothing on Gen Out.** First `tools/gateware.py status`: ours must run (after a `restore`, the image is written again first).
    At 200 mV/div **WRITE** the release build (`build/app.bin`, every group; `*IDN?` without `+bench`).
    By SCPI: `OUTP ON`, 5 s, `OUTP OFF`, `:SYST:ERR?`, the log, the IDs. Pass: our gateware still answers, no error, and the log's `gen:` lines show
    the output on, then off; and, as the log shows only what was meant, the registers: `:DEBug:FPGA? 13` (OPEN) = 30 throughout,
    `? 144` / `? 184` = 1 / 0 with the output on and 0 / 1 off, `? 86` the log's `56=` value. **OWNER:** nothing heard or smelt; else off.
-2. **OWNER:** the probe at **1X** from Gen Out to CH1 (as stage 1's loopback; it stays there to the end; +3.5 V does CH1 no harm).
-   `.venv/bin/python tools/gw_bench.py genoff`: the level with the output off, a 2 Vpp sine, off again. Pass: `SAME`. "its off state failed" (over 1 V): STOP, the
-   probe off Gen Out. "no 2 Vpp sine": check the connection once, then STOP. An `ASK`: note the level, go on.
+2. **OWNER:** the probe at **1X** from Gen Out to CH1; it stays there to the end (+3.5 V does CH1 no harm). Then the Mac alone:
+   **the relay after a load:** `CHAN1:PROB 1`, `CHAN1:SCAL 1` (one click), 5 s, `tools/gateware.py reload` (ours again, no hands; a click or
+   two is right), then `.venv/bin/python tools/gw_bench.py genoff`, which measures at 1 V/div: the level with the output off, a 2 Vpp sine,
+   off again. Pass: `SAME`, so the firmware set the relay again by itself. A sine off by about ten, or clipped: the relay wasn't set: **OWNER** off.
+   "its off state failed" (over 1 V): STOP, the probe off Gen Out. "no 2 Vpp sine": check the connection once, then STOP. An `ASK`: note the
+   level, go on.
 3. `.venv/bin/python tools/gencheck.py`: `all checks passed`. Under ours a square is judged by its record's top and base alone, as its
    overshoot counts in Pk-pk and Amplitude. Failed forms or levels: output off, STOP.
-4. `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-gen.json --gen --note "loopback"`, then
-   `python3 tools/gw_bench.py compare out/bench/stock-gen.json out/bench/fh-gen.json`: `SAME`. After a STOP, `--tol-pct 10`: note what the
-   first run listed, and look at what still differs. Range rows (an idle Gen Out on CH1) are only noted; a generator row off by a factor ("`5B`'s product bits", below): output off, STOP.
+4. `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-gen.json --gen-only --note "loopback"`, then
+   `python3 tools/gw_bench.py compare out/bench/stock-gen.json out/bench/fh-gen.json`: `SAME`. After a STOP, again with `--tol-pct 10`: note what
+   the first run listed, and look at what still differs; a row off by a factor ("`5B`'s product bits", below): output off, STOP.
 5. `.venv/bin/python tools/viewcheck.py`, then `.venv/bin/python tools/stopcheck.py`: `all checks passed` each. These judge the capture, not
    the generator: note failures, go on.
-6. No open question is left for a session to measure: the DAC's clock edge and E6's purpose need probes on the board. Then the probe off, `gateware.py restore`,
-   **OWNER** off and on, the log and the report.
+6. No open question is left for a session to measure: the DAC's clock edge and E6's purpose need probes on the board. `OUTP OFF`, then
+   **OWNER:** the probe off; **WRITE** `gateware.py restore`, **OWNER** off and on; the log and the report.
 
 Goes on when amplitude, offset and frequency read as in the baseline.
 
@@ -706,6 +713,4 @@ Fill in as each stage runs: date, verdict, values. No unit ID, no `out/` file.
 | 6 steps 1, 2 | 2026-12-19 | `singlesave_check.py` ok, `openosc_scpi_check.py` 0 failed. `respcheck.py`, stock and ours: `*IDN?` median 2.00 and 2.00 ms still, 0.87 and 0.85 redrawing (p99 6.5 and 7.1); frames 18.2 and 17.5 a second redrawing, 1.7 and 0.7 on a still screen |
 | 6 steps 3 to 5, timebases and triggers | 2026-12-19 | 10X probe on CH1, 100 mV/div, level 0.15 V, triggered throughout. 5 ns to 10 ms/div, both channels and CH1 alone: 1.000 kHz in all 40, pk-pk 0.34 to 0.352 V from 50 us/div up (faster than 200 ns/div the screen holds part of the edge), the edge at the marker in all 40 screenshots, no torn record. CH1 alone 250 MS/s to 2 us/div, both 125. Rising and falling 20 of 20 each; Normal with the level outside waits; Single waits, captures once, stops. Boot and errors clean; MCU sensor 32 degC |
 | 4 | | |
-| 5 | | |
-| 6 | | |
 | 7 | | |

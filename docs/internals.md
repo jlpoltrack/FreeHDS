@@ -84,7 +84,9 @@ other steps are as they were before the lower ranges existed: the call blocks th
 on: one still running when the loader is requested is ended first. Stock rewrites the trims, `37`-`38`, `29`, `50` and the levels twice per change and does not write `59`
 for a CH2 step in two-channel mode; ours writes each once and both trims, with the same values.
 
-**The relays *likely* latch** (owner, 2026-12-17: a battery device). What was seen (2026-12-02, the owner's bench script `vdivcheck.py` on both channels and a power cycle): after a 200 mV <-> 500 mV
+**Whether the relays latch is open; they follow the FPGA's line** (HDS242S, 2026-12-19: our gateware loaded at 500 mV/div with that line left low
+read about ten times too much, and stock loaded again read right). So after every load of the FPGA the firmware must set the lines for the stored
+ranges: stock's backend by writing `2A`, ours in `fh_settled`. What was seen before (2026-12-02, the owner's bench script `vdivcheck.py` on both channels and a power cycle): after a 200 mV <-> 500 mV
 step both positions hold once `AE`/`7F` are back at 0 (seven steps each way, the amplitude right from 1 s on), and they click at
 that step only (the owner, by ear). CH2 left at 200 mV/div with CH1 at 1 V/div (so `2A` = 1, what `scope_init` writes, and
 no pulse at boot) read the same 1 Vpp before and after a power-off (4.96 and 4.92 div): its relay kept the low position with no

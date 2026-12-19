@@ -1102,6 +1102,14 @@ def read_ch(s, ch: int) -> dict:
     return out | {"peak_counts": peak, "clipped": peak >= CLIP}
 
 
+def trigger_on(s, ch: int, level: float, sleep, wait: float) -> bool:
+    """The trigger on the channel measured, at mid-signal (owner, 2026-12-19: every measurement): True once it holds."""
+    s.write(f"TRIG:EDGE:SOUR CHAN{ch}")
+    s.write(f"TRIG:EDGE:LEV {level:.4g}")
+    sleep(wait)
+    return sum(s.query("TRIG:STAT?") == "TD" for _ in range(5)) >= 3
+
+
 def sweep(a, s=None, sleep=time.sleep) -> int:
     s = s or connect(a)
     settle = 0 if a.dry_run else a.settle
@@ -1111,14 +1119,14 @@ def sweep(a, s=None, sleep=time.sleep) -> int:
         rec["gateware"] = s.query(":SYST:GATE:INFO?").split(",")[1]
         if s.query("OUTP?") not in ("0", "OFF"):
             return say(STOP, "the generator's output is on: switch it off first (OUTP OFF)")
-        was = {k: s.query(k + "?") for k in keys(a.gen)}
+        was = {k: s.query(k + "?") for k in keys(a.gen or a.gen_only)}
         try:
             for c in ("SYST:MODE SCOP", "RUN", "TIM:SCAL 0.0002", "TIM:OFFS 0", "TRIG:SWE AUTO", "TRIG:EDGE:SOUR CHAN1",
                       "TRIG:EDGE:SLOP POS", "TRIG:EDGE:LEV 0", "CHAN1:DISP 1", "CHAN2:DISP 1", f"CHAN1:PROB {a.probe}",
                       f"CHAN2:PROB {a.probe}"):
                 s.write(c)
             rec["probe"], rec["ranges"] = a.probe, []
-            for v in VDIV:   # couplings inside a range: the attenuator moves only twice a channel
+            for v in [] if a.gen_only else VDIV:   # couplings inside a range: the attenuator moves only twice a channel
                 vd = v * a.probe
                 for ch in (1, 2):
                     s.write(f"CHAN{ch}:SCAL {vd:g}")
@@ -1128,14 +1136,18 @@ def sweep(a, s=None, sleep=time.sleep) -> int:
                         s.write(f"CHAN{ch}:COUP {coup}")
                     sleep(settle)
                     for ch in (1, 2):
-                        r = {"ch": ch, "vdiv": vd, "coupling": coup} | read_ch(s, ch)
+                        hi, lo = s.measure(ch, "MAX"), s.measure(ch, "MIN")
+                        # under a division it is noise, which has no level to trigger on
+                        trig = trigger_on(s, ch, (hi + lo) / 2, sleep, settle) if hi - lo > vd else None
+                        r = {"ch": ch, "vdiv": vd, "coupling": coup, "trig": trig} | read_ch(s, ch)
                         rec["ranges"].append(r)
                         print(f"CH{ch} {vd:g} V/div {coup:3}: mean {r['aver']:+.4g} V, pk-pk {r['pkpk']:.4g} V, "
-                              f"{r['freq']:.5g} Hz" + (" (clipped)" if r["clipped"] else ""))
-            if a.gen:
+                              f"{r['freq']:.5g} Hz" + (" (clipped)" if r["clipped"] else "")
+                              + (" (no trigger)" if trig is False else ""))
+            if a.gen or a.gen_only:
                 rec["gen"] = gen_sweep(s, settle, sleep)
         finally:
-            if a.gen:
+            if a.gen or a.gen_only:
                 s.write("OUTP OFF")
             for k, v in sorted(was.items(), key=lambda kv: ":PROB" not in kv[0]):   # probes before their scales
                 s.write(f"{k} {v}")
@@ -1163,12 +1175,14 @@ def gen_sweep(s, settle, sleep) -> list[dict]:
         if not i:
             s.write("OUTP ON")
         sleep(settle)
-        r = {"shape": shape, "freq_set": f, "amp_set": amp, "offs_set": offs} | {
+        # the same source and level as ever, at the signal's middle: older files compare
+        r = {"shape": shape, "freq_set": f, "amp_set": amp, "offs_set": offs,
+             "trig": trigger_on(s, 1, offs, sleep, 0)} | {
             k: median(lambda: s.measure(1, item)) for k, item in (("pkpk", "PKPK"), ("aver", "AVER"), ("freq", "FREQ"),
                                                                   ("vamp", "VAMP"))}
         rows.append(r)
         print(f"gen {shape} {f:g} Hz {amp:g} Vpp {offs:+g} V: pk-pk {r['pkpk']:.4g} V, mean {r['aver']:+.4g} V, "
-              f"{r['freq']:.6g} Hz")
+              f"{r['freq']:.6g} Hz" + ("" if r["trig"] else " (no trigger)"))
     return rows
 
 
@@ -1186,13 +1200,13 @@ def compare(a) -> int:
           f"new: {new['when']} gateware {new['gateware']} ({new.get('note', '')})")
     bad, skipped = [], 0
     nr = {(r["ch"], r["vdiv"], r["coupling"]): r for r in new.get("ranges", [])}
-    for r in base.get("ranges", []):
+    for r in base.get("ranges", []) if new.get("ranges") else []:     # a --gen-only run has none
         k = (r["ch"], r["vdiv"], r["coupling"])
         n = nr.get(k)
         if n is None:
             bad.append(f"CH{k[0]} {k[1]:g} V/div {k[2]}: not in the new run")
             continue
-        if r["clipped"] or n["clipped"]:
+        if r["clipped"] or n["clipped"] or False in (r.get("trig"), n.get("trig")):
             skipped += 1
             continue
         div = a.tol_div * r["vdiv"]
@@ -1208,6 +1222,9 @@ def compare(a) -> int:
         if n is None:
             bad.append(f"gen {k}: not in the new run")
             continue
+        if n.get("trig") is False:
+            bad.append(f"gen {k}: the scope didn't trigger on it")
+            continue
         # 0.05 V is 2.5 counts at 0.5 V/div: ours counts noise peaks in pk-pk
         checks = [("pk-pk", "pkpk", max(0.05, a.tol_pct / 100 * abs(g["pkpk"]))),
                   ("mean", "aver", 0.05 + a.tol_pct / 100 * abs(g["aver"])),
@@ -1215,7 +1232,7 @@ def compare(a) -> int:
         bad += [f"gen {k[0]} {k[1]:g} Hz {k[2]:g} Vpp {k[3]:+g} V {name}: {g[key]:.4g} then {n[key]:.4g}"
                 for name, key, tol in checks if not near(g[key], n[key], tol)]
     if skipped:
-        print(f"{skipped} range readings clipped in one run: not compared")
+        print(f"{skipped} range readings clipped or without a trigger in one run: not compared")
     if bad:
         return say(STOP, f"{len(bad)} readings differ:\n  " + "\n  ".join(bad))
     if new["gateware"] != "freehds":
@@ -1251,6 +1268,7 @@ def main(argv=None) -> int:
         else:
             p.add_argument("out")
             p.add_argument("--gen", action="store_true", help="also the generator on the loopback (Gen Out to CH1)")
+            p.add_argument("--gen-only", action="store_true", help="the generator alone, no ranges")
             p.add_argument("--probe", type=int, default=1, choices=(1, 10), help="the probe setting of both channels")
             p.add_argument("--note", default="", help="what is connected, e.g. 'inputs open'")
             p.add_argument("--settle", type=float, default=0.8, help="seconds after each change")

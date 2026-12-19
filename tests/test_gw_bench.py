@@ -53,7 +53,7 @@ class Fake:
             return f"{n},{wrong},{n // 5000},{17 if wrong else -1},9,{0x0001 if wrong else 0},{0x0101 if wrong else 0}"
         info = f"C84015,{self.gateware},0,851968,786432,160"
         return {"*IDN?": "FreeHDS,HDS25S,SERIAL,0.30.0", ":SYST:GATE:INFO?": info,
-                "OUTP?": self.outp, ":SYST:ERR?": "0,\"No error\""}.get(cmd, "1")
+                "OUTP?": self.outp, "TRIG:STAT?": "TD", ":SYST:ERR?": "0,\"No error\""}.get(cmd, "1")
 
     def measure(self, ch, item):
         return {"AVER": 0.01 * ch, "PKPK": 0.004, "FREQ": float("nan"), "MAX": 0.012, "MIN": 0.008,
@@ -67,7 +67,8 @@ class Fake:
 
 
 def args(**kw):
-    base = dict(dry_run=False, ble=None, gen=False, probe=1, note="", settle=0, count=100, seed=1, out="")
+    base = dict(dry_run=False, ble=None, gen=False, gen_only=False, probe=1, note="", settle=0, count=100, seed=1,
+                out="")
     return argparse.Namespace(**base | kw)
 
 
@@ -193,7 +194,25 @@ class Scope(unittest.TestCase):
             self.assertLess(on, off)
             self.assertEqual(s.sent.count("OUTP ON"), 1)
             self.assertTrue(all(not c.startswith("CHAN") for c in s.sent[off - 1:off]), "OUTP OFF before the rest")
-            self.assertEqual(len(json.loads(out.read_text())["gen"]), len(gb.GEN_CASES))
+            full = json.loads(out.read_text())
+            self.assertEqual(len(full["gen"]), len(gb.GEN_CASES))
+            self.assertTrue(all(g["trig"] for g in full["gen"]))
+            # The generator alone, against a file that has the ranges too
+            only, tols = Path(d) / "o.json", dict(tol_div=0.2, tol_pct=3, tol_freq=0.5)
+            self.assertEqual(quiet(gb.sweep, args(out=str(only), gen_only=True), Fake()), gb.SAME)
+            self.assertEqual(json.loads(only.read_text())["ranges"], [])
+            self.assertEqual(quiet(gb.compare, args(base=str(out), new=str(only), **tols)), gb.SAME)
+            full["gen"][0]["trig"] = False
+            only.write_text(json.dumps(full))
+            self.assertEqual(quiet(gb.compare, args(base=str(out), new=str(only), **tols)), gb.STOP)
+
+            class Signal(Fake):         # a square of 3 V on both channels: the trigger follows the channel read
+                def measure(self, ch, item):
+                    return {"MAX": 3.0, "MIN": 0.0, "PKPK": 3.0}.get(item, super().measure(ch, item))
+            s = Signal()
+            self.assertEqual(quiet(gb.sweep, args(out=str(only)), s), gb.SAME)
+            at = s.sent.index("TRIG:EDGE:SOUR CHAN2")
+            self.assertEqual(s.sent[at + 1], "TRIG:EDGE:LEV 1.5")
 
             s = Fake(outp="1")
             self.assertEqual(quiet(gb.sweep, args(out=str(Path(d) / "n.json")), s), gb.STOP)
