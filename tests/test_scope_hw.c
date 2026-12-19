@@ -184,8 +184,8 @@ static bool three_reads(void) {
 
 // Review of 316c12f7, the same capture: a read refused restarted it (a full setup), so it never completed and a Stop
 // waiting for it never ended. A mode change during the wait stops at once (it restarted the run). A Stop waits also
-// for a capture past its time, armed (Normal, no trigger: a second Stop drops it) or after a late trigger (owner,
-// 2026-12-19, review of 5bedc87a: both stopped at once).
+// for a capture past its time, armed (Normal, no trigger: a second Stop drops it) or after a late trigger (review of
+// 5bedc87a: both stopped at once; provisional, 2026-12-19: chosen for the owner, to confirm).
 static void long_reads(void) {
     scope_set_depth(65536);
     scope_set_sweep(SCOPE_SWEEP_AUTO);  // runs
@@ -252,8 +252,63 @@ static void long_reads(void) {
     scope_poll();
     scope_info(&i);
     CHECK(stopped() && scope_has_record() && i.stops == stops + 1);
+    // Review of c322ef60: Single armed past its time, a Stop waits; the record arriving then is the Single's (counted,
+    // so Save on Single fires), not a plain Stop's
+    scope_set_sweep(SCOPE_SWEEP_SINGLE);
+    acq_status = 3;
+    scope_poll();
+    clock_ms += scope_fresh_ms() + 100;
+    CHECK(scope_busy_ms() == UINT32_MAX);
+    scope_run(false);
+    scope_poll();
+    scope_info(&i);
+    CHECK(i.running && i.stopping);
+    unsigned singles = i.singles;
+    acq_status = 0x1D;
+    scope_poll();
+    scope_info(&i);
+    CHECK(stopped() && scope_has_record() && i.singles == singles + 1);
     scope_set_sweep(SCOPE_SWEEP_AUTO);
     scope_set_depth(8000);
+}
+
+static unsigned tb_named(const char *name) {
+    unsigned tb = 0;
+    while (tb < scope_timebase_count() && strcmp(scope_timebase_name_of(tb), name) != 0) tb++;
+    return tb;
+}
+
+// A Stop that finds the capture complete and stopped, the capture's record kept
+static bool stop_waits_for_record(void) {
+    struct scope_info i;
+    scope_run(false);
+    scope_poll();
+    scope_info(&i);
+    bool waited = i.running && i.stopping;
+    acq_status = 0x1D;
+    scope_poll();
+    return waited && stopped() && scope_has_record();
+}
+
+// Review of c322ef60: with no record a short capture counted as not over, so a Stop stopped at once and kept none:
+// a restart after a long capture had dropped the record, and the first capture after a kind change out of roll
+static void no_record_waits(void) {
+    scope_run(true);
+    CHECK(scope_set_depth(65536));
+    acq_status = 3;
+    scope_poll();
+    CHECK(!scope_has_record());
+    CHECK(scope_set_depth(8000));  // a restart at 8K: the record is already gone
+    scope_poll();
+    CHECK(!scope_has_record() && scope_busy_ms() > 0 && stop_waits_for_record());
+    scope_run(true);
+    CHECK(scope_set_roll(SCOPE_ROLL_AUTO) && scope_set_timebase(tb_named("100ms")));  // Edge rolls
+    acq_status = 3;
+    scope_poll();
+    CHECK(scope_set_trig_kind(SCOPE_TK_PULSE));  // triggered records: roll's ring is no record of theirs
+    scope_poll();
+    CHECK(!scope_has_record() && scope_busy_ms() > 0 && stop_waits_for_record());
+    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE) && scope_set_roll(SCOPE_ROLL_OFF) && scope_set_timebase(tb_named("10ms")));
 }
 
 int main(void) {
@@ -288,6 +343,7 @@ int main(void) {
     CHECK(scope_can_hires() && scope_can_depth() && scope_depth_max() == 65536);
     long_stop();
     long_reads();
+    no_record_waits();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

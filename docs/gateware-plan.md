@@ -177,3 +177,26 @@ Every stage's commands, expected output, stop conditions and measurements: [gate
   200 mV/div, one at 500). Stage 5 checks that the lines' level between configuration and that write does not move the relay.
 - The frequency counters follow the trigger level, not the measurements' levels of the screen: FREQ_LEVEL holds each
   lane's level (the source's as the trigger's, the other channel its own), with TRG_HYST, 12 counts at least.
+
+**Provisional choices, to confirm** (made for the owner by the coordinating agent on 2026-12-18 and 12-19, and
+labelled "provisional, <date>: chosen for the owner, to confirm" where the code and docs give them; each stands until
+the owner says otherwise):
+
+- Stop never blocks the main loop: a Stop over a capture that writes over the record shown waits for it (`WAIT`), also
+  for one armed past its time (Normal, Single) or triggered late, and a second Stop stops at once; this replaced a Stop
+  past its time stopping at once ([gateware-firmware.md](gateware-firmware.md) step 5).
+- A change of acquisition mode, a screen change, and Auto Setup or self calibration ending on a scope stopped or
+  stopping, stop at once without waiting.
+- Under stock's gateware a stored Hi-res, a record longer than 8K and the trigger kinds' block are kept, not applied
+  and not saved back; `ACQ:TYPE HRES` answers `-241` there.
+- The decoders and CSV saves take a long record's first 8000 values, `WAV:MEAS?` a window's first 8000, Span Record
+  the 8000 the screen shows; references take the screen readout.
+- With the trace layer off (a Single armed) the MCU draws every shown reference on its frame.
+- The runt has no width condition: `TRIG:MODE RUNT` is taken at any condition, a `TRIG:WHEN` other than `ANY` while
+  Runt is set is `-221`, and its page has no When or times.
+- Auto Setup from another trigger kind sets Edge, rising (OpenOSC's), keeps it on success and gives the kind back
+  otherwise.
+- A trigger kind other than Edge takes triggered records at the timebases that would roll (OpenOSC's); Edge rolls.
+- Stage 4's code sweep steps FE_POS only just past the ADC's end codes, not its whole 0-30000, and its build opens the
+  ADC's and the front end's lines (`-DBENCH_GROUPS=0x06`: the attenuators stay shut)
+  ([gateware-bench.md](gateware-bench.md)).

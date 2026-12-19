@@ -824,6 +824,13 @@ int main(int argc, char **argv) {
     strcpy(view.toast, "Position: Run first");
     scope_screen();
     save(argv[1], "toast");
+    const char *state = view.state;  // a Stop waiting for an armed capture (ours): WAIT and why
+    view.state = "WAIT";
+    strcpy(view.toast, "Waiting for trigger: Stop again to end");
+    scope_screen();
+    save(argv[1], "toast-stop-wait");
+    view.state = state;
+    strcpy(view.toast, "Position: Run first");  // the screens below as before
 
     // The loader's screens, and the power-off box beside the update box: one progress design
     ui_loader_view_t lv = {.state = UI_LOADER_IDLE, .version = "loader V5 slot A", .why = "key held at power-on",

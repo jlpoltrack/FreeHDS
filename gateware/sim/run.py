@@ -59,14 +59,20 @@ def bench_files(name):
     return [str(GW / f"sim/tb/tb_{name}.v"), str(GW / "sim/tb/mcu_bus.v"), *rtl, *vendor, *models]
 
 
-def run(cmd, **kw):
-    """A tool's run; a timeout is a failure that keeps what it printed (where it hung), never an exception."""
+def run(cmd, bench=None, **kw):
+    """A tool's run; a timeout is a failure that keeps what it printed (where it hung), never an exception, and is
+    marked timed_out. bench: what the tool works on, named in the timeout's message."""
     try:
-        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT, **kw)
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT, **kw)
+        r.timed_out = False
+        return r
     except subprocess.TimeoutExpired as e:
         out = e.output.decode(errors="replace") if isinstance(e.output, bytes) else (e.output or "")
         tail = "".join(out.splitlines(True)[-20:])
-        return subprocess.CompletedProcess(cmd, -9, tail + f"{pathlib.Path(cmd[0]).name}: no end after {TIMEOUT} s\n")
+        who = pathlib.Path(cmd[0]).name + (f" on {bench}" if bench else "")
+        r = subprocess.CompletedProcess(cmd, -9, tail + f"{who}: no end after {TIMEOUT} s\n")
+        r.timed_out = True
+        return r
 
 
 # Lint and style warnings are the design's lint's job (-Wall there); the benches' delays come from variables.
@@ -81,7 +87,10 @@ ICARUS_ONLY = {"bus": "its pad's delay is a register that holds z, so Verilator'
 def vl_build(name, jobs):
     """(binary or None, text): the bench built by Verilator, or the one built before from the same sources."""
     files = bench_files(name) + sorted(str(p) for p in (GW / "rtl").glob("*.vh")) + [str(OUT / "build_id.vh")]
-    key = hashlib.sha256(run([tool("verilator"), "--version"]).stdout.encode() + "\0".join(VL_FLAGS).encode())
+    version = run([tool("verilator"), "--version"])
+    if version.returncode:                      # else its error text would key the build
+        return None, version.stdout + "verilator --version FAILED\n"
+    key = hashlib.sha256(version.stdout.encode() + "\0".join(VL_FLAGS).encode())
     for f in files:
         key.update(f"\0{os.path.relpath(f, ROOT)}\0".encode() + pathlib.Path(f).read_bytes())
     home = OUT / "verilator"
@@ -92,7 +101,9 @@ def vl_build(name, jobs):
     shutil.rmtree(tmp, ignore_errors=True)
     home.mkdir(exist_ok=True)
     r = run([tool("verilator"), *VL_FLAGS, "-j", str(jobs), "-I" + str(GW / "rtl"), "-I" + str(OUT), "--top-module",
-             f"tb_{name}", "-Mdir", str(tmp), *bench_files(name)])
+             f"tb_{name}", "-Mdir", str(tmp), *bench_files(name)], bench=f"tb_{name}")
+    if r.timed_out:                             # its last lines and the timeout, not only the % lines among them
+        return None, r.stdout
     if r.returncode or "%Warning" in r.stdout:
         return None, "".join(line + "\n" for line in r.stdout.splitlines() if line.startswith("%")) or r.stdout
     for old in home.glob(f"{name}-*"):         # one build per bench: the last
@@ -119,7 +130,8 @@ def lint():
     ok = True
     for top in TOPS:
         r = run([tool("verilator"), "--lint-only", "--timing", "--timescale", "1ns/1ps", "-Wall",
-                 "-I" + str(GW / "rtl"), "-I" + str(OUT), "--top-module", top, str(waiver), *rtl, *vendor, *models])
+                 "-I" + str(GW / "rtl"), "-I" + str(OUT), "--top-module", top, str(waiver), *rtl, *vendor, *models],
+                bench=top)
         clean = r.returncode == 0 and "%Warning" not in r.stdout
         ok = ok and clean
         print(f"lint {top}: clean" if clean else r.stdout + f"lint {top}: FAILED")
@@ -190,7 +202,7 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
     else:
         vvp = OUT / f"{name}.vvp"
         r = run([tool("iverilog"), "-g2012", "-Wall", "-Wno-timescale", "-o", str(vvp), "-s", f"tb_{name}",
-                 "-I" + str(GW / "rtl"), "-I" + str(OUT), *bench_files(name)])
+                 "-I" + str(GW / "rtl"), "-I" + str(OUT), *bench_files(name)], bench=f"tb_{name}")
         if r.returncode or r.stdout.strip():           # a warning fails too
             return False, r.stdout
         cmd = [tool("vvp"), "-n", str(vvp)]
@@ -238,7 +250,7 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         args = [f"+regs={OUT}/start.regs"]
     if name == "acfilter" and (quick or sim == "icarus"):    # its full 57 M clocks take Icarus over 20 minutes
         args = ["+short"]
-    r = run([*cmd, *args])
+    r = run([*cmd, *args], bench=f"tb_{name}")
     text = r.stdout
     ok = r.returncode == 0 and f"PASS {name}" in r.stdout and "FAIL" not in r.stdout
     if name == "frame" and ok:

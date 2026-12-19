@@ -95,8 +95,8 @@ void settings_trig_seal(struct settings_trig *t);
 #define SETTINGS_A_HRES 0x08U
 uint8_t settings_acq(const struct settings *s);
 void settings_set_acq(struct settings *s, uint8_t v);
-// The byte to store: `running`'s, but what stock's gateware can't take stays as `stored` had it, so a unit back on
-// stock keeps it (owner, 2026-12-18): the length without can_depth, Hi-res while hres_kept (unapplied, mode unchanged)
+// The byte to store: `running`'s, but what stock's gateware can't take (the length without can_depth, Hi-res while
+// hres_kept) stays as `stored` had it, kept for stock (provisional, 2026-12-18: chosen for the owner, to confirm)
 uint8_t settings_acq_keep(uint8_t running, uint8_t stored, bool can_depth, bool hres_kept);
 
 // The references' state (refs_app.h's: bits 0-3 shown, 4-7 follow the scale, 8 source CH2) with a check byte, as old

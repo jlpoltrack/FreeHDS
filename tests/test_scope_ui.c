@@ -50,6 +50,7 @@ uint8_t rec_image[0x674];
 static uint16_t regs[256];
 static bool ours;          // our gateware's IDs and map: scope_init picks its backend
 static unsigned ref_data;  // REF_DATA (DB) writes
+static uint16_t acq_status;  // ours: ACQ_STATUS (1A); 0 never ready
 void fpga_write(uint8_t index, uint16_t value) {
     regs[index] = value;
     ref_data += index == 0xDB;
@@ -57,12 +58,11 @@ void fpga_write(uint8_t index, uint16_t value) {
 uint16_t fpga_read(uint8_t index) {
     if (ours && (index == 0x00 || index == 0x04 || index == 0x49 || index == 0x05))
         return index == 0x00 ? 0x4648 : index == 0x04 ? 0x4453 : 1;
+    if (ours && index == 0x1A) return acq_status;
     return index == 0x3B || index == 0x4E ? 1 : index == 0x62 || index == 0x63 || index == 0x03 ? regs[index] : 0;
 }
-uint32_t board_millis(void) {
-    static uint32_t t;
-    return t++;
-}
+static uint32_t clock_ms;  // a millisecond a call; a test may jump it
+uint32_t board_millis(void) { return clock_ms++; }
 void board_watchdog_feed(void) {}
 void log_printf(const char *fmt, ...) { (void)fmt; }
 
@@ -433,6 +433,68 @@ static void test_decode_busy(void) {
     ours = false;
 }
 
+// Review of c322ef60: a Stop that waits says so, armed with no trigger (Normal past its time) or finishing a capture
+static void test_stop_toast(void) {
+    ours = true;
+    scope_init();
+    scope_settled();
+    scope_ui_init("test");
+    CHECK(scope_set_depth(65536), "64K");
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
+    acq_status = 3;  // armed, no trigger
+    for (int k = 0; k < 2000 && !scope_busy_ms(); k++) scope_poll();
+    clock_ms += scope_fresh_ms() + 100;
+    CHECK(scope_busy_ms() == UINT32_MAX, "armed past its time: %u ms", (unsigned)scope_busy_ms());
+    scope_run(false);
+    frame();
+    CHECK(!strcmp(drawn.toast, "Waiting for trigger: Stop again to end"), "toast '%s'", drawn.toast);
+    scope_run(false);
+    frame();
+    scope_set_sweep(SCOPE_SWEEP_AUTO);  // runs: the capture's own time, so the Stop says it is finishing
+    for (int k = 0; k < 2000 && !scope_busy_ms(); k++) scope_poll();
+    now += 2000;  // the last toast gone
+    frame();
+    scope_run(false);
+    frame();
+    CHECK(!strcmp(drawn.toast, "Waiting for capture: Stop again to end"), "toast '%s'", drawn.toast);
+    scope_run(false);
+    acq_status = 0;
+    scope_set_depth(8000);
+    ours = false;
+}
+
+// Review of c322ef60: a kind other than Edge at 100 ms/div takes triggered 8K records, which a read's restore (a full
+// setup) restarts; the decoder's tick waits as the lease does, for a record begun after the last setup
+static void test_decode_fresh(void) {
+    ours = true;
+    scope_init();
+    scope_settled();
+    scope_ui_init("test");
+    struct scope_info si;
+    scope_info(&si);
+    unsigned tb = 0, tb0 = si.timebase;
+    while (tb < scope_timebase_count() && strcmp(scope_timebase_name_of(tb), "100ms") != 0) tb++;
+    CHECK(scope_set_trig_kind(SCOPE_TK_PULSE) && scope_set_timebase(tb), "Pulse at 100 ms/div");
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    acq_status = 0x1D;  // done, ready, triggered
+    for (int k = 0; k < 2000 && !scope_has_record(); k++) scope_poll();
+    acq_status = 3;  // the next capture under way, not over the record (8K)
+    scope_run(true);  // a full setup
+    uint32_t fresh = scope_fresh_ms();
+    CHECK(scope_has_record() && scope_busy_ms() == 0 && fresh > 2000, "a record, nothing busy, fresh %u ms",
+          (unsigned)fresh);
+    proto = DECODE_UART;
+    decodes = 0;
+    for (uint32_t t = 0; t + 1000 < fresh; t += 500, now += 500, clock_ms += 500) frame();
+    CHECK(decodes == 0, "%u decodes before a record could be in", decodes);
+    for (int k = 0; k < 4; k++, now += 500, clock_ms += 500) frame();
+    CHECK(decodes > 0, "then %u decodes", decodes);
+    proto = DECODE_OFF;
+    acq_status = 0;
+    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE) && scope_set_timebase(tb0), "Edge again");
+    ours = false;
+}
+
 // Review of 3b7d0776, under our backend: a host changing the trigger kind while Lower's number editor is open left it
 // on another row of the new kind's page. The rows follow once the editor closes, on the same setting where it stays.
 static void test_trig_rows_editing(void) {
@@ -479,6 +541,8 @@ int main(void) {
     test_span_pan();
     test_refs_ours();
     test_decode_busy();
+    test_decode_fresh();
+    test_stop_toast();
     test_trig_rows_editing();
     CHECK(bands_differ == 0, "%u bands drew another view than their frame's first", bands_differ);
     printf("%d checks, %d failures\n", checks, failures);

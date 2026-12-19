@@ -388,7 +388,8 @@ static void test_trig_kinds(void) {
     CHECK(err() == 0 && trig.kind == SCOPE_TK_EDGE && trig.when == SCOPE_WHEN_GREATER && trig.low_ns == 1000);
 
     kinds_ours = true;
-    q("TRIG:WHEN ANY");  // RUNT takes no other condition (below)
+    q("TRIG:MODE RUNT");  // from the defaults (GRE): the runt ignores the condition, so it is taken
+    CHECK(err() == 0 && trig.kind == SCOPE_TK_RUNT && trig.when == SCOPE_WHEN_GREATER);
     static const char *const modes[] = {"EDGE", "PULSe", "RUNT", "WINDow", "SLOPe", "TIMeout", "NEDGe"};
     static const char *const mode_replies[] = {"EDGE", "PULS", "RUNT", "WIND", "SLOP", "TIM", "NEDG"};
     for (unsigned k = 0; k < SCOPE_TK_COUNT; k++) {
@@ -399,13 +400,12 @@ static void test_trig_kinds(void) {
     }
     q("TRIG:MODE VID");  // no video trigger here
     CHECK(err() == -241 && trig.kind == SCOPE_TK_NTH);
-    // Our runt has no width condition (owner, 2026-12-19): RUNT over another condition, or one over RUNT, is -221
+    // Our runt has no width condition (provisional, 2026-12-19: chosen for the owner, to confirm): RUNT over any
+    // condition is taken, a condition other than ANY over RUNT is -221
     q("TRIG:MODE PULS");
-    q("TRIG:WHEN GRE");
+    q("TRIG:WHEN LESS");
     q("TRIG:MODE RUNT");
-    CHECK(err() == -221 && trig.kind == SCOPE_TK_PULSE);
-    q("TRIG:WHEN ANY");
-    q("TRIG:MODE RUNT");
+    CHECK(err() == 0 && trig.kind == SCOPE_TK_RUNT && trig.when == SCOPE_WHEN_LESS);
     q("TRIG:WHEN ANY");
     CHECK(err() == 0 && trig.kind == SCOPE_TK_RUNT && trig.when == SCOPE_WHEN_ANY);
     q("TRIG:WHEN LESS");

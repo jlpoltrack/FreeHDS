@@ -586,7 +586,8 @@ static void reads_mid_capture(void) {
     struct scope_window w;
     scope_window(&w);
     CHECK(stopped() && scope_has_record() && w.len == 65536 && refused >= 1);
-    // Auto Setup over a waiting Stop gives back a stopped scope, at once (owner): no capture awaited at its end
+    // Auto Setup over a waiting Stop gives back a stopped scope, at once: no capture awaited at its end
+    // (provisional, 2026-12-19: chosen for the owner, to confirm)
     scope_run(true);
     run_ms(20);
     into_next_capture(1000);

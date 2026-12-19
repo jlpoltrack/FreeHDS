@@ -398,7 +398,8 @@ static void negatives(void) {
     CHECK(scope_set_trig_kind(SCOPE_TK_EDGE));
 }
 
-// At 100 ms/div (rolling with Edge) another kind takes triggered records, as OpenOSC's; Edge rolls again (owner)
+// At 100 ms/div (rolling with Edge) another kind takes triggered records, as OpenOSC's; Edge rolls again
+// (provisional, 2026-12-19: chosen for the owner, to confirm)
 static void roll_kinds(void) {
     scope_set_sweep(SCOPE_SWEEP_AUTO);
     scope_set_timebase(22);

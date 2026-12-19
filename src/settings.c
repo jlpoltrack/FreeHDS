@@ -160,7 +160,8 @@ static void collect(struct settings *s) {
     if (scope_acq() != acq_applied) acq_stored &= (uint8_t)~SETTINGS_A_HRES;  // a mode picked: Hi-res given up for good
     bool hres_kept = (acq_stored & SETTINGS_A_HRES) && !scope_can_hires();
     settings_set_acq(s, settings_acq_keep(acq, acq_stored, scope_can_depth(), hres_kept));
-    // Stock's gateware can't take the kinds: its block stays as stored, so a fall back to stock loses none (owner)
+    // Stock's gateware can't take the kinds: its block stays as stored, so a fall back to stock loses none
+    // (provisional, 2026-12-19: chosen for the owner, to confirm)
     if (scope_can_trig_kinds()) collect_trig(&s->trig, &t, (long)scope_range_mv(src.range) * src.probe);
     else s->trig = trig_stored;
 }

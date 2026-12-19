@@ -85,6 +85,7 @@ static bool single_save, save_due;
 static bool dec_table;    // Decode > View: the table instead of the strip
 static unsigned dec_top;  // the table's first row shown (frame index), kept within the last capture's frames
 static uint32_t singles_seen, save_at;
+static bool stop_wait_seen;  // scope_info.stopping as last seen: a toast when a Stop starts waiting
 static struct {
     bool ok, shown;  // shown: the last panel refresh used it
     uint32_t key, first;  // first: the record's first value read (a longer record's, panned: deep_shown_first)
@@ -190,6 +191,12 @@ static void toast(const char *a, const char *b, uint32_t now) {
     view.toast[n] = 0;
     toast_until = now + TOAST_MS;
     force = true;
+}
+
+// A Stop that waits says why (ours: a capture over the shown record): armed with no trigger in sight, or finishing
+SLOW static void stop_wait_toast(uint32_t now) {
+    bool armed = scope_busy_ms() == UINT32_MAX;  // Normal or Single past its time, no trigger yet
+    toast(armed ? "Waiting for trigger: Stop again to end" : "Waiting for capture: Stop again to end", "", now);
 }
 
 static const char *level_text(char *buf, int64_t uv) { return ui_fmt_si_short(buf, (float)uv / 1e6f, "V"); }
@@ -1111,13 +1118,18 @@ bool scope_ui_poll(uint32_t now) {
             save_at = now + SINGLE_SAVE_MS;
         }
     }
+    if (si.stopping != stop_wait_seen) {
+        stop_wait_seen = si.stopping;
+        if (si.stopping) stop_wait_toast(now);
+    }
     if (si.running != dec_running) {  // run/stop: the record on screen changes; decode it now
         dec_running = si.running;
         last_decode = 0;
     }
-    // Not while a capture over the shown record runs or a Stop waits for it: no record to read until it ends
+    // Not while a capture over the shown record runs or a Stop waits for it, nor before a record newer than the last
+    // setup can be in (the lease's wait): a read's restore restarts the capture, which then never completes
     if (decode_proto() != DECODE_OFF && (now - last_decode >= DECODE_MS || last_decode == 0) && !si.stopping &&
-        !scope_busy_ms()) {
+        !scope_busy_ms() && (!si.running || board_millis() - si.setup_ms >= scope_fresh_ms())) {
         decode_capture();  // the result (or why none) shows in the next fill
         last_decode = now ? now : 1;
     }
