@@ -39,7 +39,14 @@ LINE, BLOCK = 160, 2048      # bytes in a PUT? line (256 characters) and a READ?
 START = bytes.fromhex("cc55aa33f000000600014c35")  # sync word and the EG4X20's IDCODE, after FF padding
 JOB_S = 300.0                # the longest job: 192 sectors at 300 ms, and reading
 TRIES = 8                    # lines in a row that got no further
+BACK_S = 25.0                # after a reload: how long the scope may take to answer again
+PEEK = 0x10000               # of a slot: enough to tell its image from another
+PINMAP = ROOT / "out/pinmap/pinmap.bin"
 ERR = hds25s.HDS25SError
+
+
+class Refused(ERR):
+    pass
 
 
 def image_ok(img: bytes) -> str | None:
@@ -121,15 +128,21 @@ class Gateware:
             raise ERR(f"another layout than this tool's: {f}")
         self.jedec, self.running = f[0], f[1]
 
-    def order(self, cmd: str):
+    def clear_errors(self):
         for _ in range(20):
             if self.s.query(":SYST:ERR?").startswith("0"):
                 break
-        self.s.write(cmd)
+
+    def accepted(self, cmd: str):
         e = self.s.query(":SYST:ERR?")
         if not e.startswith("0"):
-            raise ERR(f"the scope refused {cmd.split(' ')[0]}: {e} (battery low without USB, a job running, the "
+            raise Refused(f"the scope refused {cmd.split(' ')[0]}: {e} (battery low without USB, a job running, the "
                       "flash still busy, or stock's gateware where ours is needed)")
+
+    def order(self, cmd: str):
+        self.clear_errors()
+        self.s.write(cmd)
+        self.accepted(cmd)
 
     def state(self) -> dict:
         for left in (2, 1, 0):  # asking changes nothing, so a lost reply costs only time
@@ -223,21 +236,67 @@ class Gateware:
         self.order(":SYST:GATE:END")
         self.wait("checking what was written")
 
-    def reload(self, which: str):
-        self.order(f":SYST:GATE:REL {which}")
-
-
-def again(connect, seconds: float = 25.0) -> Gateware:
-    """After a reload the firmware starts over: the scope comes back on the link."""
-    time.sleep(1.0)
-    end = time.monotonic() + seconds
-    while True:
+    def reload(self, which: str) -> tuple[float, str]:
+        """Sends it and closes the link: when it was sent, and what the link said as the scope left. A scope that takes
+        the command leaves at once, before it answers ERR? (src/main.c), so only a refusal gets an answer; that it
+        did start over is checked afterwards (back())."""
+        cmd, gone = f":SYST:GATE:REL {which}", ""
+        self.clear_errors()
+        sent = time.monotonic()
+        self.s.write(cmd)  # an error here is a real one: the command did not arrive
         try:
-            return Gateware(connect())
+            self.accepted(cmd)
+        except Refused:
+            raise
         except (ERR, OSError) as e:
-            if time.monotonic() > end:
-                raise ERR(f"the scope did not come back: {e}") from None
-            time.sleep(0.5)
+            gone = str(e)
+        hang_up(self.s)
+        return sent, gone
+
+    def uptime(self) -> float:
+        """Seconds since the main image started (struct status in src/main.c: millis at +8)."""
+        data = self.s.query_ieee(":DEB:STAT?")
+        if len(data) < 12:
+            raise ERR(f"a status block of {len(data)} bytes")
+        return int.from_bytes(data[8:12], "little") / 1000
+
+    def expected(self) -> str:
+        """What runs when the primary image does, judged by its start: golden is always stock's."""
+        if self.crc(0, PEEK) == self.crc(GOLDEN, PEEK):
+            return "stock"
+        if PINMAP.exists():
+            img = PINMAP.read_bytes()[:PEEK]
+            if img and self.crc(0, len(img)) == zlib.crc32(img):
+                return "none"
+        return "freehds"
+
+
+def hang_up(scope):
+    """Closes a link whose other end may be gone."""
+    try:
+        scope.close()
+    except (ERR, OSError):
+        pass
+
+
+def back(connect, sent: float, gone: str = "", say=print, seconds: float = BACK_S) -> Gateware:
+    """The scope once it answers again after a reload sent at `sent`: started over, so up for less time than that."""
+    time.sleep(1.0)
+    while True:
+        s = None
+        try:
+            s = connect()
+            g = Gateware(s, say)
+            if g.uptime() < time.monotonic() - sent:
+                return g
+            raise ERR("it answers, but did not start over")
+        except (ERR, OSError) as e:
+            if s is not None:
+                hang_up(s)
+            if time.monotonic() - sent > seconds:
+                raise ERR(f"reload sent, but the scope is not back after {seconds:.0f} s: {e}"
+                          + (f" (as it left: {gone})" if gone else "")) from None
+        time.sleep(0.5)
 
 
 def command(a, connect, say=print) -> int:
@@ -256,9 +315,18 @@ def command(a, connect, say=print) -> int:
         import decode
         return int(decode.decode(data, out.with_suffix(".csv")))
     if a.cmd == "reload":
-        g.reload("GOLD" if a.file == "golden" else "PRIM")
-        g.s.close()
-        say(f"the scope is back; gateware running: {again(connect).running}")
+        golden = a.file == "golden"
+        sent, gone = g.reload("GOLD" if golden else "PRIM")
+        g = back(connect, sent, gone, say)
+        try:
+            say(f"the scope is back after {time.monotonic() - sent:.0f} s; gateware running: {g.running}")
+            want = "stock" if golden else g.expected()
+        finally:
+            hang_up(g.s)
+        if g.running != want:
+            raise ERR(f"{g.running} runs, but the {a.file or 'primary'} slot holds "
+                      + {"stock": "stock's image", "none": "the mapping gateware", "freehds": "another image than stock's"}[want]
+                      + (": the FPGA fell back on golden" if g.running == "stock" else ""))
         return 0
     b = None
     try:

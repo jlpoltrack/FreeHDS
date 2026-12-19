@@ -8,9 +8,11 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "tools"), str(Path(__file__).resolve().parents[1] / "tools/host")]
 import gateware  # noqa: E402
@@ -74,7 +76,7 @@ class Link:
         self.p.stdout.close()
 
 
-class GatewareTest(unittest.TestCase):
+class ScopeTest(unittest.TestCase):
     def setUp(self):
         gateware.balls_refused = lambda img, path: []  # the images here are random bytes; test_balls has the real check
         self.dir = tempfile.TemporaryDirectory()
@@ -109,6 +111,8 @@ class GatewareTest(unittest.TestCase):
         with self.assertRaisesRegex(hds25s.HDS25SError, text):
             self.run_tool(*a, **kw)
 
+
+class GatewareTest(ScopeTest):
     def test_the_first_day(self):
         self.refused("prove first", "write", self.ours)
         self.refused("keep first", "prove")
@@ -204,6 +208,165 @@ class GatewareTest(unittest.TestCase):
     def stock_file(self):
         (self.ours.parent / "other.bin").write_bytes(image(gateware.SLOT, 4))
         return "other.bin"
+
+
+class Clock:
+    """gateware.py's time: it passes only in sleep() and by what a try costs."""
+    def __init__(self):
+        self.t, self.strftime = 1000.0, time.strftime
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+class ReloadLink(Link):
+    """A scope that leaves USB when it takes the reload, as src/main.c does: before it answers ERR?."""
+    def __init__(self, scope, chip, what):
+        super().__init__(chip, what)
+        self.scope, self.gone, self.status, self.kept = scope, False, False, None
+
+    def ask(self, line):
+        super().write(line, 0)
+        return super().reply(0)
+
+    def write(self, data, timeout_ms, response=True):
+        if self.gone:
+            raise OSError(5, "Input/Output Error")
+        if b"GATE:REL" in data:
+            if self.scope.cable:
+                raise OSError(5, "Input/Output Error")
+            super().write(data, timeout_ms)
+            self.kept = self.ask(b":SYST:ERR?\n")
+            if self.kept.startswith(b"0"):
+                self.gone, self.kept = self.scope.usb, None
+                self.silent = not self.scope.usb  # over BLE the link stays, and nothing answers
+                self.scope.reloaded(b"GOLD" in data)
+            return
+        self.status = b":DEB:STAT?" in data
+        if not self.status and self.kept is None and not getattr(self, "silent", False):
+            super().write(data, timeout_ms)
+
+    def reply(self, timeout_ms):
+        if self.gone:
+            raise OSError(5, "Input/Output Error")
+        if getattr(self, "silent", False):
+            raise TimeoutError
+        if self.kept is not None:
+            kept, self.kept = self.kept, None
+            return kept
+        if self.status:
+            up = int((gateware.time.monotonic() - self.scope.started) * 1000)
+            return b"#3160" + struct.pack("<III", 0x4F53434D, 7, up).ljust(160, b"\0") + b"\n"
+        return super().reply(timeout_ms)
+
+    def close(self):
+        super().close()
+        if self.gone:
+            raise OSError(19, "No such device")
+
+
+class ReloadTest(ScopeTest):
+    """reload: the disconnect is expected only once the command was taken; what then runs is checked."""
+    def setUp(self):
+        super().setUp()
+        self.clock, self.what = Clock(), FREEHDS
+        self.started = self.clock.t - 60
+        self.usb, self.cable, self.away, self.restarts, self.runs = True, False, 3.0, True, {True: STOCK, False: FREEHDS}
+        self.until = 0.0
+        self.links = []
+        for patch in (mock.patch.object(gateware, "time", self.clock),
+                      mock.patch.object(gateware, "PINMAP", Path(self.dir.name) / "pinmap.bin", create=True)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        chip = bytearray(self.chip.read_bytes())  # golden stock's, ours in the primary slot
+        chip[gateware.GOLDEN:gateware.GOLDEN + gateware.SLOT] = self.stock
+        chip[:gateware.SLOT] = self.ours.read_bytes().ljust(gateware.SLOT, b"\xff")
+        self.chip.write_bytes(chip)
+
+    def reloaded(self, golden):
+        self.until = self.clock.t + self.away
+        if self.restarts:
+            self.started = self.until - 0.5
+            self.what = self.runs[golden]
+
+    def connect(self):
+        if self.clock.t < self.until:
+            raise (OSError(5, "Input/Output Error") if len(self.links) % 2 else hds25s.HDS25SError("HDS25S not found"))
+        self.links.append(ReloadLink(self, self.chip, self.what))
+        return hds25s.HDS25S(link=self.links[-1], lock=False)
+
+    def reload(self, which=None):
+        try:
+            r = gateware.command(argparse.Namespace(cmd="reload", file=which, backup="none"), self.connect, self.said.append)
+            self.assertTrue(all(hasattr(link, "code") for link in self.links), "a link left open")
+            return r
+        finally:
+            for link in self.links:
+                if not hasattr(link, "code"):
+                    link.gone = False
+                    link.close()
+
+    def fails(self, text, which=None, kind=hds25s.HDS25SError):
+        with self.assertRaisesRegex(kind, text):
+            self.reload(which)
+
+    def test_golden(self):
+        self.assertEqual(self.reload("golden"), 0)
+        self.assertIn("gateware running: stock", self.said[-1])
+
+    def test_primary(self):
+        self.assertEqual(self.reload(), 0)
+        self.assertIn("gateware running: freehds", self.said[-1])
+
+    def test_over_ble_nothing_answers(self):
+        self.usb = False
+        self.assertEqual(self.reload("golden"), 0)
+
+    def test_another_image_than_asked(self):
+        self.runs[True] = FREEHDS
+        self.fails("freehds runs, but the golden slot holds stock's image", "golden")
+        self.runs[True] = NONE
+        self.fails("none runs, but the golden slot holds stock's image", "golden")
+
+    def test_primary_fell_back(self):
+        self.runs[False] = STOCK
+        self.fails("stock runs, but the primary slot holds another image than stock's: the FPGA fell back on golden")
+
+    def test_primary_is_dark(self):
+        self.runs[False] = NONE
+        self.fails("none runs, but the primary slot holds another image than stock's")
+        gateware.PINMAP.write_bytes(self.ours.read_bytes())  # unless it is the mapping gateware
+        self.what, self.started = FREEHDS, self.clock.t - 60
+        self.assertEqual(self.reload(), 0)
+
+    def test_primary_holds_stock(self):
+        self.chip.write_bytes(self.stock.ljust(gateware.GOLDEN, b"\xff") + self.chip.read_bytes()[gateware.GOLDEN:])
+        self.fails("freehds runs, but the primary slot holds stock's image")
+        self.runs[False] = STOCK
+        self.assertEqual(self.reload(), 0)
+
+    def test_it_does_not_come_back(self):
+        self.away = 1e6
+        before = self.clock.t
+        self.fails("not back after 25 s: .*as it left: .*Input/Output Error", "golden")
+        self.assertLess(self.clock.t - before, 30)
+
+    def test_it_did_not_start_over(self):
+        self.restarts = False  # a link lost for another reason: the same firmware answers again
+        self.fails("did not start over", "golden")
+
+    def test_refused_is_no_disconnect(self):
+        self.what = STOCK
+        before = self.clock.t
+        self.fails("the scope refused", "golden")
+        self.assertLess(self.clock.t - before, 1)
+
+    def test_an_error_before_the_command_arrived(self):
+        self.cable = True
+        self.fails("Input/Output Error", "golden", OSError)
 
 
 if __name__ == "__main__":

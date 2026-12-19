@@ -7,6 +7,7 @@ import sys
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import oscupdate  # noqa: E402
@@ -361,6 +362,31 @@ class RunCheck(unittest.TestCase):
             oscupdate.wait_running(lambda: self.LOADER, 5.0, sleep, clock)
         self.assertIn("did not start", str(e.exception))
         self.assertIn("loader V10", str(e.exception))
+
+    def test_usb_errors_while_it_comes_back(self):
+        """pyusb's own errors from a device caught leaving or arriving are no end, a lasting one is raised."""
+        clock, sleep = self.clock()
+        tries = iter([OSError(5, "Input/Output Error"), oscupdate.hds25s.HDS25SError("not found"), "scope"])
+
+        def opened():
+            r = next(tries)
+            if isinstance(r, Exception):
+                raise r
+            return r
+        fake = mock.Mock(time=clock, sleep=sleep)
+        with mock.patch.object(oscupdate.hds25s, "HDS25S", opened), mock.patch.object(oscupdate, "time", fake):
+            self.assertEqual(oscupdate.connect(), "scope")
+        with mock.patch.object(oscupdate.hds25s, "HDS25S", mock.Mock(side_effect=OSError(13, "Access denied"))), \
+                mock.patch.object(oscupdate, "time", fake), self.assertRaisesRegex(OSError, "Access denied"):
+            oscupdate.connect()
+        replies = iter([OSError(19, "No such device"), self.MAIN])
+
+        def get():
+            r = next(replies)
+            if isinstance(r, Exception):
+                raise r
+            return r
+        self.assertEqual(oscupdate.wait_running(get, 15.0, sleep, clock), self.MAIN)
 
     def test_no_answer_fails(self):
         def get():

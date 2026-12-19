@@ -15,8 +15,9 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   Not yet seen on a scope.
 - **The FPGA's configuration flash over USB or BLE** (`:SYSTem:GATEware:*`, `tools/gateware.py`; [docs/gateware.md](docs/gateware.md)):
   for work on our own gateware. Keeps a copy of stock's image to fall back on, writes and checks an image, puts
-  stock's back, runs the pin mapping, and loads the FPGA again where its gateware can. Nothing uses it by itself. Not yet run
-  on a scope.
+  stock's back, runs the pin mapping, and loads the FPGA again where its gateware can. Nothing uses it by itself. Run on an
+  HDS242S on 2026-12-19. `gateware.py reload` no longer ends with an I/O error as the scope leaves USB to start over: it
+  waits for the scope and fails only if it isn't back in 25 s, did not start over, or runs another image than asked.
 - The scope's FPGA code sits behind a backend chosen at boot by the gateware's ID registers (`src/scope_hw.h`,
   [docs/gateware-firmware.md](docs/gateware-firmware.md)): groundwork for our own gateware. Stock's is driven exactly
   as before; only stock's backend exists yet.

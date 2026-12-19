@@ -73,7 +73,7 @@ def connect(timeout_s: float = 10.0) -> hds25s.HDS25S:
     while True:
         try:
             return hds25s.HDS25S()
-        except hds25s.HDS25SError:
+        except (hds25s.HDS25SError, OSError):  # OSError: pyusb's, from a device caught leaving or just arriving
             if time.time() > end:
                 raise
             time.sleep(0.3)
@@ -104,7 +104,7 @@ def is_loader(s: hds25s.HDS25S) -> bool:
 
 def wait_running(get_idn, wait_s: float = RUN_WAIT_S, sleep=time.sleep, clock=time.monotonic) -> str:
     """The identity of what answers after :LOADer:RUN, once it is not the loader. get_idn() returns it or raises
-    HDS25SError/TimeoutError (the link is still coming back). The loader still answering at the end means RUN did not
+    HDS25SError/OSError, TimeoutError included (the link is still coming back). The loader still answering at the end means RUN did not
     start the image: exit with that, nonzero."""
     end, last = clock() + wait_s, "no answer"
     while True:
@@ -113,7 +113,7 @@ def wait_running(get_idn, wait_s: float = RUN_WAIT_S, sleep=time.sleep, clock=ti
             last = idn
             if not idn_is_loader(idn):
                 return idn
-        except (hds25s.HDS25SError, TimeoutError) as e:
+        except (hds25s.HDS25SError, OSError) as e:
             last = f"no answer ({e})"
         if clock() >= end:
             raise SystemExit(f"the image did not start after :LOADer:RUN: {last}. The loader is still in charge: "

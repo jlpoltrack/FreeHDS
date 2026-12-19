@@ -66,7 +66,10 @@ a simulated chip on 2026-12-17 (`src/fpgaflash.c`, `src/gateware.c`, `tools/gate
   scope answers over USB and `write` or `restore` works. Owon's bootloader waits for the FPGA without limit only in its
   install mode.
 - **Reload without switching off:** our gateware and the mapping gateware load either slot on command
-  (`gateware.py reload`), then the firmware starts over. **Stock's can't**, and no MCU line to `PROGRAMN` (ball T2) is
+  (`gateware.py reload [golden]`), then the firmware starts over. The scope leaves USB for that without answering, so a
+  lost link right after the command is normal; the tool finds the scope again (25 s at most), checks that it started over
+  (its uptime) and what runs: `golden` must end as `stock`, the primary as the image it holds. Anything else, a refusal or
+  an error before the command arrived is `FAIL`, exit 1. **Stock's can't**, and no MCU line to `PROGRAMN` (ball T2) is
   known, so going from stock to ours takes one press of the power key.
 - **The firmware tells which gateware runs** from READY and the ID registers (`:SYSTem:GATEware:INFO?`).
 - **Our gateware leaves the configuration balls alone** (the SPI1 lines, PROGRAMN, INITN, DONE), as the MCU can only reach
