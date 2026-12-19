@@ -11,6 +11,10 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 
 ## Registers
 
+Reset is what a register reads from configuration on, with no write: `tb_start` (`gateware/sim/start_model.py`) reads
+every index and compares. Empty: no fixed value. A row of several indexes takes one value each ("0, `8000`"), the same
+value in each ("each"), or one value split across them, low word first; "20 ms" counts clocks of 8 ns.
+
 | Index | Name | Access | Reset | Meaning |
 |---|---|---|---|---|
 | `00` | ID0 | read | `4648` | "FH": tells our gateware from stock's |
@@ -56,7 +60,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `60` | FE_ATT | read, write (group 3) | 0 | Attenuators, 1 for 500 mV/div and up: bit 0 CH1, bit 1 CH2, each taken only with its select bit 8 or 9 set. Two changes are at least 100 ms apart: a later request waits, the latest counts. Reads: bits 1:0 the lines as they are, bit 8 a request waits |
 | `61` | FE_LINES | read, write (group 2) | 0 | Bits 2:0, 5:3: gain codes of CH1, CH2 (stock's `58`). Bits 9:8, 11:10: coupling, 1 DC, 0 AC, 2 GND (stock's `29`). Bits 12, 13: bandwidth limits |
 | `62`, `63` | FE_POS | read, write (group 2) | 0 | Position of CH1, CH2 (stock's `50`, `51`): clocks of 30,000 the line is high, taken over at a period's start |
-| `64`, `65` | VRT_TRIM | read, write | 1024 | Gain of ADC half A, B in 1/1024 (stock's `59`, `5A`), 12 bits signed |
+| `64`, `65` | VRT_TRIM | read, write | 1024 each | Gain of ADC half A, B in 1/1024 (stock's `59`, `5A`), 12 bits signed |
 | `66` | VRT_OFFSET | read, write | 0 | Added to each sample first (stock's `B2`, `B3`): half B in bits 15:8, half A in 7:0, signed |
 | `67` | VRT_CLIP | read, write | `8080` | Then the limit either way (stock's `B4`-`B7`): half B, half A, 0 to 128 |
 | `68` | VRT_POS | read, write | 0 | What a half gives with its channel on GND (stock's `37`, `38`): half B, half A, signed |
@@ -94,7 +98,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `D1` | TRACE_START0 | read, write | 0 | START bits 15:0: the edge before column 0, in 1/256 record points, signed; D3 holds bits 31:16, of which 28:0 count |
 | `D2` | TRACE_STEP | read, write | 0 | Points a column, 8.8 (`0100` one point); with D8 below it, 8.16. 0 in both counts as one point |
 | `D3` | TRACE_START1 | read, write | 0 | START bits 31:16 |
-| `D4`, `D5` | TRACE_GAIN_A, _B | read, write | `0100` | Rows a channel's 8-bit sample count, 8.8: `0100` one row a count; a high-resolution sum counts as 1/256 of a sample |
+| `D4`, `D5` | TRACE_GAIN_A, _B | read, write | `0100` each | Rows a channel's 8-bit sample count, 8.8: `0100` one row a count; a high-resolution sum counts as 1/256 of a sample |
 | `D6`, `D7` | TRACE_POS_A, _B | read, write | 0 | Rows a channel's 0 is raised, signed |
 | `D8` | TRACE_STEP_FINE | read, write | 0 | Bits 7:0: the step's 8 bits below TRACE_STEP's, so a step of 0.025 point (5 ns/div) is `0006` `66` (0.02 % short) where `0006` alone was 6 % short. 0, its reset, leaves TRACE_STEP's meaning as it was |
 | `D9` | REF_SHOW | read, write | 0 | Bit 0: reference slot 0 shown; bit 1: slot 1 ([Reference slots](#reference-slots)) |

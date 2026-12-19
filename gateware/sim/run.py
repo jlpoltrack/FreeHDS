@@ -23,6 +23,7 @@ import zlib
 import acq_model
 import gen_model
 import ref_model
+import start_model
 import trace_model
 
 GW = pathlib.Path(__file__).resolve().parent.parent
@@ -97,7 +98,7 @@ def vl_build(name, jobs):
 
 # seconds alone, 2026-12-17: the longest start first
 SLOW = {"panel": 250, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "trace": 150,
-        "front": 28, "gen": 90, "freq": 45, "bustop": 20, "acfilter": 146, "ref": 60}
+        "front": 28, "gen": 90, "freq": 45, "bustop": 20, "acfilter": 146, "ref": 60, "start": 185}
 
 
 TOPS = ("fh_top", "fh_bus_top")              # the full image and stage 2's (tools/gw_build.py --top)
@@ -226,6 +227,9 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         (OUT / "acq.out").unlink(missing_ok=True)
         # About one capture in six reads the record kept from the last: ask for one in ten
         args = [f"+cases={OUT}/acq.txt", f"+out={OUT}/acq.out", f"+kept={captures // 10}"]
+    if name == "start":
+        (OUT / "start.regs").write_text("".join(f"{i:02x}\n" for i in start_model.plan()[0]))
+        args = [f"+regs={OUT}/start.regs"]
     if name == "acfilter" and (quick or sim == "icarus"):    # its full 57 M clocks take Icarus over 20 minutes
         args = ["+short"]
     try:
@@ -250,6 +254,9 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
     if name == "ref" and ok:
         ok, more = ref_model.report(ref_base, ref_cases, (OUT / "ref.out").read_text().splitlines())
         text += more
+    if name == "start" and ok:
+        ok, more = start_model.report(r.stdout.splitlines())
+        text = "".join(line + "\n" for line in text.splitlines() if not line.startswith(("reg ", "pad "))) + more
     if name == "trace" and ok:
         ok, more = trace_report(pics, (OUT / "trace.out").read_text().splitlines(),
                                 (OUT / "trace.meas").read_text().splitlines())

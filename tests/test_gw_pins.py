@@ -1,4 +1,6 @@
 """tools/gw_build.py's check of a pin file: it must refuse every way a ball could be driven against the board."""
+import hashlib
+import re
 import sys
 import tempfile
 import unittest
@@ -58,6 +60,7 @@ class Pins(unittest.TestCase):
 # without one takes TD's pull-up, not stock's level or signal (T13 and T14, the meter's, were missing until 2026-12-18)
 NO_PORT = {}
 LEVELS = Path(__file__).resolve().parents[1] / "out/fabric/stock-levels.csv"
+STOCK_IMAGE = Path(__file__).resolve().parents[1] / "out/pinmap/fpga-V6.1.0.bin"
 
 
 class StockBalls(unittest.TestCase):
@@ -88,6 +91,127 @@ class StockBalls(unittest.TestCase):
         used = gw_build.read_levels(LEVELS)
         self.assertEqual(sorted(b for b in used if b not in rows and b not in balls.CONFIG), [])
         self.assertEqual([b for b, r in used.items() if b in rows and r["stock"] != rows[b]["direction"]], [])
+
+    def test_stock_io_from_image(self):
+        """gw_build's table of stock's pads is what fpgaio reads from V6.1.0's image (out/, not in git)."""
+        if not STOCK_IMAGE.exists():
+            self.skipTest(f"{STOCK_IMAGE} not there (docs/gateware-pinmap.md)")
+        self.assertEqual(hashlib.sha256(STOCK_IMAGE.read_bytes()).hexdigest(), gw_build.REF_SHA)
+        balls = gw_build.read_image(STOCK_IMAGE)
+        wrong = []
+        for r in gw_build.traced():
+            got, io = balls[r["ball"]], gw_build.stock_io(r["ball"], r["direction"])
+            if got["direction"] != gw_build.IMAGE_WAY[r["direction"]] or got["pull"] != io["pull"]:
+                wrong.append(f"{r['ball']}: {got['direction']} {got['pull']}")
+            wrong += [f"{r['ball']} {k}: {got[k]}" for k in ("standard", "drive", "slew")
+                      if set(got[k]) != (io[k] or set())]
+        self.assertEqual(wrong, [])
+
+
+def area_row(port, way, ball, drive="8", pull="NONE", std="LVCMOS33"):
+    """A line of route.area's detailed IO report."""
+    return f"  {port:>12}  {way:>9}  {ball:>6}  {std:>10}  PAD  {drive:>6}  {pull:>8}  NONE  NONE  \n"
+
+
+def fake_area(pins):
+    """route.area as TD writes it for a pin file whose settings it kept."""
+    way = gw_build.ports()
+    rows = ""
+    for port, a in gw_build.pin_attrs(pins).items():
+        kind = {"in": "INPUT", "out": "OUTPUT", "inout": "INOUT"}[way[port]]
+        rows += area_row(port, kind, a["LOCATION"], "N/A" if kind == "INPUT" else a.get("DRIVESTRENGTH", "8"),
+                         a.get("PULLTYPE", "PULLUP"), a["IOSTANDARD"])
+    return "Detailed IO Report\n\n     Name  Direction  Location  IOStandard  IOType  DriveStrength  PullType  " \
+           "PackReg  DiffResistor\n" + rows
+
+
+class ImageIO(unittest.TestCase):
+    """The image's I/O against stock's: route.area on every build, the bitstream read back when there is one."""
+
+    def setUp(self):
+        self.pins = gw_build.pin_file()
+        self.area = fake_area(self.pins)
+
+    def bad(self, why, area=None, pins=None):
+        self.assertIn(why, " | ".join(gw_build.io_checks(self.area if area is None else area,
+                                                         self.pins if pins is None else pins)))
+
+    def test_traced_file(self):
+        self.assertEqual(len(gw_build.area_pads(self.area)), len(gw_build.ports()))
+        self.assertEqual(gw_build.io_checks(self.area, self.pins), [])
+        self.assertIn("SLEWRATE = FAST", next(x for x in self.pins.splitlines() if "{ adc_clk_a }" in x))
+
+    def test_route_report_refusals(self):
+        def edit(port, **change):
+            line = next(x for x in self.area.splitlines(True) if re.match(rf"\s+{re.escape(port)}\s", x))
+            old = gw_build.area_pads(line)[port]
+            kind = {"in": "INPUT", "out": "OUTPUT", "inout": "INOUT"}[change.get("way", old["way"])]
+            return self.area.replace(line, area_row(port, kind, change.get("ball", old["ball"]),
+                                                    change.get("drive", old["drive"]), change.get("pull", old["pull"]),
+                                                    change.get("std", old["standard"])))
+        self.bad("fe_att[0] on K3: drive 4, stock's 8", edit("fe_att[0]", drive="4"))
+        self.bad("gen_off on E6: LVCMOS25, stock's LVCMOS33/LVTTL33", edit("gen_off", std="LVCMOS25"))
+        self.bad("gen_off on E6: pull PULLDOWN, stock's NONE", edit("gen_off", pull="PULLDOWN"))
+        self.bad("adc_a[0] on H1: out after routing, stock's is in", edit("adc_a[0]", way="out"))
+        self.bad("buzzer on R3: a configuration or JTAG ball", edit("buzzer", ball="R3"))
+        self.bad("buzzer on R3: a ball stock doesn't use", edit("buzzer", ball="R3"))
+        self.bad("buzzer on K3: stock's fe_att[0]", edit("buzzer", ball="K3"))
+        self.bad("buzzer: no pad in route.area", self.area.replace(
+            next(x for x in self.area.splitlines(True) if " buzzer " in x), ""))
+        self.bad("odd: a pad in route.area, but no port", self.area + area_row("odd", "INPUT", "T3", "N/A", "PULLUP"))
+        self.bad("odd on T3: a configuration or JTAG ball", self.area + area_row("odd", "INPUT", "T3", "N/A"))
+
+    def test_slew_refusals(self):
+        line = next(x for x in self.pins.splitlines(True) if "{ buzzer }" in x)
+        self.bad("buzzer on R12: slew FAST in the pin file, stock's SLOW",
+                 pins=self.pins.replace(line, line.replace("SLOW", "FAST")))
+        line = next(x for x in self.pins.splitlines(True) if "{ bus_d[3] }" in x)
+        self.bad("bus_d[3] on F15: slew not set", pins=self.pins.replace(line, line.replace(" SLEWRATE = SLOW;", "")))
+        line = next(x for x in self.pins.splitlines(True) if "{ adc_clk_b }" in x)
+        self.assertEqual(gw_build.io_checks(self.area, self.pins.replace(line, line.replace("FAST", "MED"))), [])
+
+    def test_bus_top(self):
+        """Stage 2's image listens on stock's outputs: inputs there pass, its pulls are check_pulls' job."""
+        gw_build.TOP = "fh_bus_top"
+        try:
+            levels = {r["ball"]: level(r["ball"], r["direction"], "0" if r["direction"] == "out" else "-", "PULLUP")
+                      for r in gw_build.traced()}
+            pins, bad = gw_build.with_pulls(gw_build.own_lines(self.pins), levels)
+            self.assertEqual(bad, [])
+            self.assertEqual(gw_build.io_checks(fake_area(pins), pins), [])
+            self.assertIn("bus_d[0] on C15: in after routing, stock's is inout", " ".join(gw_build.io_checks(
+                fake_area(pins).replace("INOUT", "INPUT"), pins)))
+        finally:
+            gw_build.TOP = "fh_top"
+
+    def image(self):
+        """fpgaio.decode's reading of a bitstream made from the traced pin file as written."""
+        way = {"in": "in", "out": "out", "inout": "in/out"}
+        balls = {b: dict(direction="unused", pull="PULLUP", standard=[], drive=[], slew=[])
+                 for b in ("A1", "R3", "T3", "P10")}
+        for port, a in gw_build.pin_attrs(self.pins).items():
+            balls[a["LOCATION"]] = dict(direction=way[gw_build.ports()[port]], pull=a["PULLTYPE"],
+                                        standard=["LVCMOS33", "LVTTL33"], drive=[a.get("DRIVESTRENGTH", "")][:1],
+                                        slew=[a.get("SLEWRATE", "")][:1])
+        return balls
+
+    def test_bitstream(self):
+        balls = self.image()
+        self.assertEqual(gw_build.image_io(balls, self.pins), [])
+        self.assertEqual(gw_build.bit_checks_balls(balls, self.pins, None), [])
+
+        def bad(why, ball, **change):
+            changed = dict(balls, **{ball: dict(balls[ball], **change)})
+            got = gw_build.image_io(changed, self.pins) + gw_build.bit_checks_balls(changed, self.pins, None)
+            self.assertIn(why, " | ".join(got))
+        bad("gen_off on E6: in/out in the bitstream, not out", "E6", direction="in/out")
+        bad("gen_off on E6: drive 4 in the bitstream, stock's 8", "E6", drive=["4"])
+        bad("gen_off on E6: slew FAST in the bitstream, stock's SLOW", "E6", slew=["FAST"])
+        bad("adc_clk_a on H3: slew SLOW in the bitstream, stock's FAST/MED", "H3", slew=["SLOW"])
+        bad("gen_off on E6: standard LVCMOS18 in the bitstream", "E6", standard=["LVCMOS18"])
+        bad("T3: in, though the pin file doesn't name it", "T3", direction="in")
+        bad("R3 (unused): pull NONE in the bitstream, not PULLUP", "R3", pull="NONE")
+        bad("E6 (gen_off): pull PULLUP in the bitstream, not NONE", "E6", pull="PULLUP")
 
 
 def level(ball, stock, level, pull="NONE", how="steady"):
