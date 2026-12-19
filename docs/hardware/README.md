@@ -96,11 +96,12 @@ Diagram of the full wiring: <https://claude.ai/artifact/PuBsoz5ym6ds6SSbxFFy7G> 
   count on it: see the next point.
 - **The watchdog switches the scope off about 19 s after the core stops** (2026-12-19, HDS242S on stock V8.6.4, probe held
   by hand). Owon's bootloader starts FWDGT and only the firmware's main loop feeds it; its reset releases PA1, the power
-  hold. OpenOCD sessions that never sent `halt` found the core halted (DHCSR `0xE000EDF0` = `0x00030003`; why is not
-  established), and the scope had gone off about 19 s after contact. With the watchdog fed it stayed on. So in any session, read-only
+  hold. OpenOCD sessions that never sent `halt` found the core halted (DHCSR `0xE000EDF0` = `0x00030003`), and the scope had gone off about 19 s after contact. With the watchdog fed it stayed on. So in any session, read-only
   ones too: set FWDGT_HOLD (`DBG_CTL0` `0xE0042004` bit 8; it holds the watchdog only while the core is halted), write
   `0xAAAA` to `0x40003000` between long reads, and resume or core-reset the MCU at the end. A scope that switches off
-  while probed is therefore not always a wire on NRST.
+  while probed is therefore not always a wire on NRST. *Likely* cause (read in the source, not yet tested): yapicoprobe's
+  RTT task, on by default, halts each newly detected target, then "runs" it only by pulsing nRESET, which we leave
+  unconnected, so every fresh contact stops the core; its setting `rtt` = 0 turns that off.
 - **Holding NRST low switches the scope off** (2026-11-29, connect-under-reset through the debugprobe). *Likely*
   the MCU holds its own power on through a GPIO latch, released in reset. Afterwards NRST reads 0 and SWD gets no
   reply until the power button is pressed. To reset while debugging, hold the power button through the reset, or
