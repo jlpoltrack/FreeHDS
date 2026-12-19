@@ -590,16 +590,18 @@ def relay(a, s=None, sleep=time.sleep) -> int:
 # --- genoff (stage 7) ----------------------------------------------------------------------------------------------
 
 def genoff(a, s=None, sleep=time.sleep) -> int:
-    """Gen Out on CH1: the level with the output off, a 1 Vpp sine, off again. Off must be about 0 V: near +3.5 V the
+    """Gen Out on CH1: the level with the output off, a 2 Vpp sine, off again. Off must be about 0 V: near +3.5 V the
     generator's off state isn't stock's (56 not at its 0 V code)."""
     s = s or connect(a)
     v, off = SAME, []
     try:
         open_firmware(s)
+        if not a.any_off and ours(s) is not None:
+            return STOP
         print(f"gateware {s.query(':SYST:GATE:INFO?').split(',')[1]}")
         with s.kept(*keys(True), "OUTP"):
             for c in ("SYST:MODE SCOP", "RUN", "OUTP OFF", "OUTP:LOAD INF", "SOUR:FUNC SIN", "SOUR:FREQ 1000",
-                      "SOUR:VOLT 1", "SOUR:VOLT:OFFS 0", "CHAN1:DISP 1", "CHAN1:PROB 1", "CHAN1:SCAL 1", "CHAN1:OFFS 0",
+                      "SOUR:VOLT 2", "SOUR:VOLT:OFFS 0", "CHAN1:DISP 1", "CHAN1:PROB 1", "CHAN1:SCAL 1", "CHAN1:OFFS 0",
                       "CHAN1:COUP DC", "TIM:SCAL 0.0002", "TIM:OFFS 0", "TRIG:EDGE:SOUR CHAN1", "TRIG:EDGE:SLOP POS",
                       "TRIG:EDGE:LEV 0", "TRIG:SWE AUTO"):
                 s.write(c)
@@ -611,12 +613,12 @@ def genoff(a, s=None, sleep=time.sleep) -> int:
                 if on:
                     f = median(lambda: s.measure(1, "FREQ"))
                     print(f"            {f:.5g} Hz")
-                    if not (0.8 <= pk <= 1.25 and near(f, 1000, 5)):
-                        v = worst(v, say(STOP, "no 1 Vpp sine of 1 kHz on CH1: Gen Out connected, the probe at 1X?"))
+                    if not (1.6 <= pk <= 2.5 and near(f, 1000, 5)):
+                        v = worst(v, say(STOP, "no 2 Vpp sine of 1 kHz on CH1: Gen Out connected, the probe at 1X?"))
                 else:
                     off.append((aver, pk))
-                    if aver > 2.5 and not a.any_off:
-                        return say(STOP, "Gen Out stands at about +3.5 V with the output off: its off state failed")
+                    if abs(aver) > 1 and not a.any_off:
+                        return say(STOP, f"Gen Out stands at {aver:+.1f} V with the output off: its off state failed")
             err = s.query(":SYST:ERR?")
             if not err.startswith("0"):
                 v = worst(v, say(STOP, f"the scope refused a setting: {err}"))
@@ -1214,7 +1216,11 @@ def compare(a) -> int:
                 for name, key, tol in checks if not near(g[key], n[key], tol)]
     if skipped:
         print(f"{skipped} range readings clipped in one run: not compared")
-    return say(STOP, f"{len(bad)} readings differ:\n  " + "\n  ".join(bad)) if bad else say(SAME, "as in the base run")
+    if bad:
+        return say(STOP, f"{len(bad)} readings differ:\n  " + "\n  ".join(bad))
+    if new["gateware"] != "freehds":
+        return say(ASK, f"as in the base run, but the new run is {new['gateware']}'s gateware, not ours")
+    return say(SAME, "as in the base run")
 
 
 def main(argv=None) -> int:

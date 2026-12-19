@@ -552,20 +552,22 @@ with the output off Gen Out should be at 0 V and E6 high, as under stock.
 - A wrong range or offset line: amplitude or offset off by a factor in `gencheck` and the sweep. Output off, report.
 - E6 does more than switch the output: nothing here would show it. It gets stock's level for each state, so ours asks nothing new of it.
 
-1. **First run, nothing on Gen Out.** At 200 mV/div **WRITE** the release build (`build/app.bin`, every group; `*IDN?` without `+bench`).
+1. **First run, nothing on Gen Out.** First `tools/gateware.py status`: ours must run (after a `restore`, the image is written again first).
+   At 200 mV/div **WRITE** the release build (`build/app.bin`, every group; `*IDN?` without `+bench`).
    By SCPI: `OUTP ON`, 5 s, `OUTP OFF`, `:SYST:ERR?`, the log, the IDs. Pass: our gateware still answers, no error, and the log's `gen:` lines show
-   the output on, then off. **OWNER:** nothing heard or smelt; else off.
+   the output on, then off; and, as the log shows only what was meant, the registers: `:DEBug:FPGA? 13` (OPEN) = 30 throughout,
+   `? 144` / `? 184` = 1 / 0 with the output on and 0 / 1 off, `? 86` the log's `56=` value. **OWNER:** nothing heard or smelt; else off.
 2. **OWNER:** the probe at **1X** from Gen Out to CH1 (as stage 1's loopback; it stays there to the end; +3.5 V does CH1 no harm).
-   `.venv/bin/python tools/gw_bench.py genoff`: the level with the output off, a 1 Vpp sine, off again. Pass: `SAME`. "about +3.5 V": STOP, the
-   probe off Gen Out. "no 1 Vpp sine": check the connection once, then STOP. An `ASK`: note the level, go on.
-3. `.venv/bin/python tools/gencheck.py`: `all checks passed`. Under ours a square's Pk-pk may be up to 15 % over (its overshoot counts, and in
-   Amplitude too); its top and base are judged from the record. Failed forms or levels: output off, STOP.
+   `.venv/bin/python tools/gw_bench.py genoff`: the level with the output off, a 2 Vpp sine, off again. Pass: `SAME`. "its off state failed" (over 1 V): STOP, the
+   probe off Gen Out. "no 2 Vpp sine": check the connection once, then STOP. An `ASK`: note the level, go on.
+3. `.venv/bin/python tools/gencheck.py`: `all checks passed`. Under ours a square is judged by its record's top and base alone, as its
+   overshoot counts in Pk-pk and Amplitude. Failed forms or levels: output off, STOP.
 4. `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-gen.json --gen --note "loopback"`, then
-   `python3 tools/gw_bench.py compare out/bench/stock-gen.json out/bench/fh-gen.json`: `SAME`. Generator readings off by up to 10 %: note them,
-   go on; by a factor ("`5B`'s product bits", below): output off, STOP.
+   `python3 tools/gw_bench.py compare out/bench/stock-gen.json out/bench/fh-gen.json`: `SAME`. After a STOP, `--tol-pct 10`: note what the
+   first run listed, and look at what still differs. Range rows (an idle Gen Out on CH1) are only noted; a generator row off by a factor ("`5B`'s product bits", below): output off, STOP.
 5. `.venv/bin/python tools/viewcheck.py`, then `.venv/bin/python tools/stopcheck.py`: `all checks passed` each. These judge the capture, not
    the generator: note failures, go on.
-6. The open questions below marked for stage 7 that need no probing on the board. Then the probe off, `gateware.py restore`,
+6. No open question is left for a session to measure: the DAC's clock edge and E6's purpose need probes on the board. Then the probe off, `gateware.py restore`,
    **OWNER** off and on, the log and the report.
 
 Goes on when amplitude, offset and frequency read as in the baseline.

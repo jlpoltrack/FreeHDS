@@ -174,6 +174,10 @@ class Scope(unittest.TestCase):
             restore = s.sent[s.sent.index("CHAN1:PROB 1", 20):]
             self.assertEqual(restore[:2], ["CHAN1:PROB 1", "CHAN2:PROB 1"])
             self.assertEqual(quiet(gb.compare, args(base=str(out), new=str(out), tol_div=0.2, tol_pct=3, tol_freq=0.5)),
+                             gb.ASK, "stock's against stock's proves nothing of ours")
+            rec["gateware"] = "freehds"
+            out.write_text(json.dumps(rec))
+            self.assertEqual(quiet(gb.compare, args(base=str(out), new=str(out), tol_div=0.2, tol_pct=3, tol_freq=0.5)),
                              gb.SAME)
             rec["ranges"][0]["aver"] += 0.5 * rec["ranges"][0]["vdiv"]
             rec["ranges"][1]["clipped"] = True
@@ -582,7 +586,7 @@ class Relay(unittest.TestCase):
 class GenOff(unittest.TestCase):
     """Gen Out on CH1: 0 V off, the sine on; +3.5 V while off stops before the output goes on."""
 
-    def run_with(self, off=0.02, connected=True, err="0", **kw):
+    def run_with(self, off=0.02, connected=True, err="0", gateware="freehds", **kw):
         class Scope(Fake):
             on = False
 
@@ -596,13 +600,13 @@ class GenOff(unittest.TestCase):
             def measure(self, ch, item):
                 if not connected:
                     return {"AVER": 0.0, "PKPK": 0.08, "FREQ": float("nan")}[item]
-                return {"AVER": 0.01 if self.on else off, "PKPK": 1.06 if self.on else 0.08, "FREQ": 1000.1}[item]
+                return {"AVER": 0.01 if self.on else off, "PKPK": 2.06 if self.on else 0.08, "FREQ": 1000.1}[item]
 
             @contextlib.contextmanager
             def kept(self, *keys):
                 yield {}
                 self.write("OUTP OFF")
-        s = Scope()
+        s = Scope(gateware)
         with redirect_stdout(io.StringIO()) as out:
             v = gb.genoff(args(any_off=False, **kw), s, sleep=lambda t: None)
         self.assertTrue(s.closed and not s.on)
@@ -613,6 +617,8 @@ class GenOff(unittest.TestCase):
         v, text, sent = self.run_with(off=3.5)
         self.assertEqual(v, gb.STOP)
         self.assertIn("+3.5 V", text)
+        self.assertEqual(self.run_with(off=1.4)[0], gb.STOP)
+        self.assertEqual(self.run_with(gateware="stock")[0], gb.STOP)
         self.assertNotIn("OUTP ON", sent)
         self.assertEqual(self.run_with(off=0.6)[0], gb.ASK)
         self.assertEqual(self.run_with(connected=False)[0], gb.STOP)      # 0 V read from nothing is no pass

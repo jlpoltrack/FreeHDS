@@ -917,6 +917,7 @@ static int fh_gen_group(bool open) {
     if (fh.off || !(GROUPS & OPEN_GEN)) return open ? -1 : 0;
     uint16_t was = fpga_read(R_OPEN), now = (uint16_t)(open ? was | OPEN_GEN : was & ~OPEN_GEN);
     if (now != was) put(R_OPEN, now);
+    if (open && !(fpga_read(R_OPEN) & OPEN_GEN)) return -1;  // locked (the PLL's lock was lost): it doesn't take
     return open && !(was & OPEN_GEN) ? 1 : 0;
 }
 

@@ -108,11 +108,11 @@ def main():
             time.sleep(1.0)
             pk = np.median([s.measure(1, "PKPK") for _ in range(3)])
             amp = np.median([s.measure(1, "VAMP") for _ in range(3)])
-            over = 0.15 if fh and shape == "SQU" else 0.06
-            check(f"{shape}: Pk-pk {AMP} V set", -0.06 * AMP <= pk - AMP <= over * AMP, f"{pk:.3f} V")
-            check(f"{shape}: Amplitude", -0.06 * AMP <= amp - AMP <= over * AMP and amp <= pk * 1.01,
-                  f"{amp:.3f} V (Pk-pk {pk:.3f})")
-            if over > 0.06:
+            if not (fh and shape == "SQU"):
+                check(f"{shape}: Pk-pk {AMP} V set", abs(pk - AMP) <= 0.06 * AMP, f"{pk:.3f} V")
+                check(f"{shape}: Amplitude", abs(amp - AMP) <= 0.06 * AMP and amp <= pk * 1.01, f"{amp:.3f} V (Pk-pk {pk:.3f})")
+            else:
+                print(f"SQU: Pk-pk {pk:.3f} V, Amplitude {amp:.3f} V (not judged: overshoot counts)")
                 base, top = np.percentile(s.waveform(1)[1], (25, 75))
                 check("SQU: top minus base, from the record", abs(top - base - AMP) <= 0.06 * AMP,
                       f"{top - base:.3f} V")
