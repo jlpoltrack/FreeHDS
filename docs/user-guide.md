@@ -66,7 +66,7 @@ no screen's pattern repeats those.
 - Left margin: a numbered marker per channel at its 0 V level. Right margin: the trigger level (`T`, in the source's
   colour). Top edge of the grid: the trigger point, at the centre for offset 0 and `h` columns left of it for `h`
   (triangle at the grid's edge when it is beyond it); none while rolling.
-- Measurement strip (along the grid's bottom, a dotted panel the traces show through; Display > Readouts): the Measure menu's items for one
+- Measurement strip (along the grid's bottom, a panel the traces show through on every other row; solid when the screen is crowded; Display > Readouts): the Measure menu's items for one
   channel after its numbered tag, in even columns over as few rows as fit them (with Source Both a strip per channel), refreshed at 2 Hz;
   `----` when the FPGA has no value, `>`/`<` when clipped at the screen's edge, `~` before Freq and Period when the value is uncertain (the counter and the screen's own period disagree, or the counter's reads had no majority: the digits are still four, but the last ones may be wrong; the SCPI replies carry no mark). Default: Freq, Pk-pk, Max, Min of CH1.
 - `CAL` at the grid's top right when the calibration record looked wrong.
@@ -89,7 +89,8 @@ no screen's pattern repeats those.
   ([horizontal-position.md](re/horizontal-position.md), "Checks on the scope").
 - Cursors (Analyze > Cursors): two time cursors and two voltage cursors in pink over the grid; the selected line(s)
   solid, the others dotted, tagged `T1`/`T2` and `V1`/`V2`. A strip above the measurements (`Cur`) shows dT, 1/dT, V1,
-  V2 and dV for the Measure menu's source channel.
+  V2 and dV for the Measure menu's source channel. With the cursors on and more than the screen can hold (a decode strip
+  or a toast beside several measurements), the measurement strip is left out until there is room.
 - Rise and fall time (Measure menu, `:MEASure:CHANnel<n>:RTIMe?`/`FTIMe?`): 10-90 %, within +0.3 to +1.3 % of ramps with
   known slopes from 2 us to 10 ms/div; `?` when the edges are faster than a sample (a square at 1 ms/div).
 - Timebases: stock's 1-2-5 steps from 5 ns to 10 s per division (a screen at 10 s/div takes 2 minutes; stock's 20 s
@@ -108,7 +109,7 @@ no screen's pattern repeats those.
   icon. Left/Right move the trigger point: the toast tells
   where, and the record map's grey window shows which part of the record is on screen.
 - A toast (1.5 s) tells what the screen doesn't already show: a limit reached, a refusal (`Force: Run first`), a result, a
-  hint; a value you can watch change (V/div, timebase, trigger level and edge, sweep, CH2, the generator's output) gets none; System > About (the firmware and both loader slots' versions, the time) shows a message box until any key.
+  hint; a value you can watch change (V/div, timebase, trigger level and edge, sweep, CH2, the generator's output) gets none. Over a menu on the scope screen it takes the cards' place meanwhile; System > About (the firmware and both loader slots' versions, the time) shows a message box until any key.
 
 ## Scope keys
 
@@ -406,7 +407,7 @@ view is big; Down shows the trend under smaller digits, with the unit beside the
 segments (about 110 px tall in the big view; Plex digits, OpenOSC's, reach only about 60 across the width), the unit
 beside it in Plex. The trend view is a graph of 10 s, 1 min,
 10 min or 1 h (Left/Right; 1 min at first; 240 columns, each the lowest and highest reading of its slice of time, drawn
-as a bar, so a slow trend keeps its spikes; autoscaled, OL as orange marks along the top, gaps without a reading;
+as a bar, so a slow trend keeps its spikes; a very noisy one in wider bars; autoscaled, OL as orange marks along the top, gaps without a reading;
 frozen by hold, restarted by a function change, relative, Back or a change of span). The soft keys (cards, as on the scope) show each key's
 unit and group; the top bar names the function. Down shows the trend. System opens **Settings**: a Meter page (Log, Log interval, Trend span, Trend graph, Auto hold, Diode beep, dBm (OFF, 50 Ω, 600 Ω), Voltage warning, Warn at DC, Warn at AC, Warning color, Debug line: frame and bad-frame counts, the last frame in hex) and the System page the scope and generator share (Brightness, Colors, Dim after, Auto off, Wake on, Key beep, Restore defaults, About).
 

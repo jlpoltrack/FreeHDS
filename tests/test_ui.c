@@ -406,7 +406,7 @@ static void test_meter_screen(void) {
     ring[7] = 6;
     v.trend = (ui_trend_t){ring, ring, 8, 0, 8, 8, 0.1f, "V", 0, UI_CH2};
     gfx_clear(UI_BG);
-    ui_trend(20, 100, 200, 50, &v.trend);
+    ui_trend(20, 100, 200, 50, &v.trend, 1000);
     int in = 0, out = 0;
     for (int y = 0; y < GFX_H; y++) {
         for (int x = 0; x < GFX_W; x++) {
@@ -421,7 +421,7 @@ static void test_meter_screen(void) {
     static float lo[3] = {2, 1, 2}, hi[3] = {2, 3, 2};
     v.trend = (ui_trend_t){lo, hi, 3, 0, 3, 3, 0.1f, "V", "10s", UI_CH2};
     gfx_clear(UI_BG);
-    ui_trend(20, 100, 200, 50, &v.trend);
+    ui_trend(20, 100, 200, 50, &v.trend, 1000);
     int bar = 0, point = 0;
     for (int y = 100; y < 150; y++) {
         bar += gfx_get(91, y) == UI_CH2;   // the middle column of three

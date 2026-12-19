@@ -292,9 +292,6 @@ static int item_w(const ui_meas_t *m) {
     return gfx_text_width(m->name, &font_small) + 5 + gfx_text_width(t, &font_small);  // as strip_draw
 }
 
-// Text readable over the traces: a 1 px black outline under each glyph, the trace showing between the glyphs
-static void halo_text(int x, int y, const char *t, const gfx_font_t *f, uint8_t c) { gfx_text_halo(x, y, t, f, c, UI_BLACK); }
-
 static int strip_x0(const char *tag) { return STRIP_X0 + 3 + gfx_text_width(tag, &font_small) + 6 + STRIP_GAP; }
 
 // Rows needed for N items in even columns from the tag's end to the strip's
@@ -308,11 +305,12 @@ static int strip_rows(const char *tag, const ui_meas_t *m, int n) {
     return n > 0 ? n : 1;
 }
 
-// A dotted panel (owner, 2026-12-04): the trace shows on every other pixel, the text over a black halo
-static void strip_draw(int top, int rows, const char *tag, uint8_t tag_bg, const ui_meas_t *m, int n) {
-    for (int y = top; y < top + rows * UI_STRIP_H; y++) {
-        gfx_hdots(STRIP_X0 + (y & 1), y, STRIP_X1 - STRIP_X0 - 1, 2, UI_PANEL);
-    }
+// A see-through panel: the trace shows on every other row, the text over a black halo. Whole rows, not dots: stock's
+// FPGA holds 8,192 colour runs a frame, and dots took 300 a row (docs/internals.md "Run limit"). SOLID: see strip_load.
+static void strip_draw(int top, int rows, const char *tag, uint8_t tag_bg, const ui_meas_t *m, int n, bool solid) {
+    int h = rows * UI_STRIP_H;
+    if (solid) gfx_fill(STRIP_X0, top, STRIP_X1 - STRIP_X0, h, UI_PANEL);
+    else for (int y = top + 2; y < top + h; y += 2) gfx_hline(STRIP_X0, y, STRIP_X1 - STRIP_X0, UI_PANEL);
     gfx_hline(STRIP_X0, top, STRIP_X1 - STRIP_X0, UI_FRAME);
     ui_tag(STRIP_X0 + 3, top + 2, 11, tag, &font_small, tag_bg, UI_BLACK);
     int x0 = strip_x0(tag), per = (n + rows - 1) / rows, colw = (STRIP_X1 - 2 - x0) / (per ? per : 1);
@@ -321,21 +319,21 @@ static void strip_draw(int top, int rows, const char *tag, uint8_t tag_bg, const
         char t[20];
         unspaced(t, m[i].value);
         int lw = gfx_text_width(m[i].name, &font_small) + 5;  // font_small: halos clear of the next row
-        halo_text(x, y + 2, m[i].name, &font_small, UI_TEXT);
-        halo_text(x + lw, y + 2, t, &font_small,
-                  m[i].colour ? m[i].colour : UI_TEXT);
+        uint8_t c = m[i].colour ? m[i].colour : UI_TEXT, halo = solid ? UI_PANEL : UI_BLACK;
+        gfx_text_halo(x, y + 2, m[i].name, &font_small, UI_TEXT, halo);
+        gfx_text_halo(x + lw, y + 2, t, &font_small, c, halo);
     }
 }
 
 // A strip stacked up from *BOTTOM (moved up by its rows)
-static void strip(int *bottom, const char *tag, uint8_t tag_bg, const ui_meas_t *m, int n) {
+static void strip(int *bottom, const char *tag, uint8_t tag_bg, const ui_meas_t *m, int n, bool solid) {
     int rows = strip_rows(tag, m, n);
     *bottom -= rows * UI_STRIP_H;
-    if (gfx_rows_visible(*bottom - 1, rows * UI_STRIP_H + 2)) strip_draw(*bottom, rows, tag, tag_bg, m, n);
+    if (gfx_rows_visible(*bottom - 1, rows * UI_STRIP_H + 2)) strip_draw(*bottom, rows, tag, tag_bg, m, n, solid);
 }
 
 // The cursors' readout: dT = T2 - T1, 1/dT, V1 and V2 from the channel's 0 V, dV = V2 - V1
-static void cursor_strip(const ui_scope_view_t *v, int *bottom) {
+static void cursor_strip(const ui_scope_view_t *v, int *bottom, bool solid) {
     char t[5][20];
     float dt = (float)(v->cur_x[1] - v->cur_x[0]) * v->cur_s_per_col;
     int pos = v->ch[v->cur_ch == 2 ? 1 : 0].pos;
@@ -347,11 +345,11 @@ static void cursor_strip(const ui_scope_view_t *v, int *bottom) {
     ui_fmt_si(t[4], v2 - v1, "V");
     uint8_t c = ui_channel_colour(v->cur_ch);
     ui_meas_t m[5] = {{"dT", t[0], 0}, {"1/dT", inv, 0}, {"V1", t[2], c}, {"V2", t[3], c}, {"dV", t[4], c}};
-    strip(bottom, "Cur", UI_PINK, m, 5);  // V1, V2 and dV in the channel's colour
+    strip(bottom, "Cur", UI_PINK, m, 5, solid);  // V1, V2 and dV in the channel's colour
 }
 
 // The measurement strip(s): one channel's items, or CH1's row and CH2's with Source Both
-static void meas_strips(const ui_scope_view_t *v, int *bottom) {
+static void meas_strips(const ui_scope_view_t *v, int *bottom, bool solid) {
     if (v->meas_both) {
         ui_meas_t m1[UI_SCOPE_MEAS_BOTH], m2[UI_SCOPE_MEAS_BOTH];
         int n = v->nmeas > UI_SCOPE_MEAS_BOTH ? UI_SCOPE_MEAS_BOTH : v->nmeas;
@@ -359,15 +357,24 @@ static void meas_strips(const ui_scope_view_t *v, int *bottom) {
             m1[i] = (ui_meas_t){v->meas_name[i], v->meas_value[i], ui_channel_colour(1)};
             m2[i] = (ui_meas_t){v->meas_name[i], v->meas_value2[i], ui_channel_colour(2)};
         }
-        strip(bottom, "2", ui_channel_colour(2), m2, n);
-        strip(bottom, "1", ui_channel_colour(1), m1, n);
+        strip(bottom, "2", ui_channel_colour(2), m2, n, solid);
+        strip(bottom, "1", ui_channel_colour(1), m1, n, solid);
         return;
     }
     ui_meas_t m[UI_SCOPE_MEAS];
     int n = v->nmeas > UI_SCOPE_MEAS ? UI_SCOPE_MEAS : v->nmeas;
     for (int i = 0; i < n; i++) m[i] = (ui_meas_t){v->meas_name[i], v->meas_value[i], ui_channel_colour(v->meas_ch)};
     const char *tag = v->meas_record ? (v->meas_ch == 2 ? "2 Rec" : "1 Rec") : v->meas_ch == 2 ? "2" : "1";
-    strip(bottom, tag, ui_channel_colour(v->meas_ch), m, n);
+    strip(bottom, tag, ui_channel_colour(v->meas_ch), m, n, solid);
+}
+
+// What the strips, decode strip and toast cost of the FPGA's 8,192 runs, in strip rows at the widest texts (up to 890
+// runs each, 610 solid, over a screen of 3,300): past SOLID the strips are solid, past MOST the measurements give way
+#define LOAD_SOLID 5
+#define LOAD_MOST 7
+static int strip_load(const ui_scope_view_t *v) {
+    int meas = !v->readouts ? 0 : v->meas_both ? 2 * ((v->nmeas + 1) / 2) : (v->nmeas + 1) / 2;
+    return meas + (v->cursors ? 3 : 0) + (v->decode[0] ? 2 : 0) + (v->toast[0] ? 2 : 0);
 }
 
 static void scopy(char *o, size_t n, const char *s) {
@@ -460,11 +467,15 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
     // The strips stack up from the cards (over the grid's last rows), over the decode strip when it is shown
     int bottom = UI_KEYS_Y - 1, dec_y = bottom - 14;
     if (v->decode[0] && !v->dec_table) bottom = dec_y;
-    // No strips under a menu (they would show between it and its card keys) or the decode table (the toast then sits low)
-    bool menu_open = menu && ui_menu_is_open(menu), strips = !menu_open && !(v->decode[0] && v->dec_table);
-    if (v->readouts && v->nmeas && strips) meas_strips(v, &bottom);
+    // No strips under a menu (they would show between it and its card keys), a message box (too many runs with the trim
+    // results) or the decode table (the toast then sits low)
+    bool menu_open = menu && ui_menu_is_open(menu);
+    bool strips = !menu_open && !v->msg_title && !(v->decode[0] && v->dec_table);
+    int load = strip_load(v);
+    bool solid = load > LOAD_SOLID;
+    if (v->readouts && v->nmeas && strips && load <= LOAD_MOST) meas_strips(v, &bottom, solid);
     if (v->cursors) {
-        if (strips) cursor_strip(v, &bottom);
+        if (strips) cursor_strip(v, &bottom, solid);
         cursor_tags(v);
     }
     if (v->cal_fb) {  // the record looked wrong: the grid's top right, clear of the V tags (the T tags move down)
@@ -488,7 +499,12 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
         else ui_softkeys(k, UI_FOOT_Y, UI_FOOT_H, v->key_sel - 1);
     }
     if (v->toast[0]) {
-        ui_toast_at(v->toast, UI_ACCENT, bottom - 18 - 6);  // above the strips
+        int y = bottom - 18 - 6;  // above the strips
+        if (menu_open) {  // in the menu's cards' place: its rows stay readable, and menu, cards and toast are too many runs
+            gfx_fill(0, UI_KEYS_Y, GFX_W, UI_KEYS_H, UI_BG);
+            y = UI_KEYS_Y + (UI_KEYS_H - 18) / 2;
+        }
+        ui_toast_at(v->toast, UI_ACCENT, y);
     }
     if (v->prog_title[0]) ui_progress_box(v->prog_title, v->progress, v->prog_hint);
     if (v->msg_title) {

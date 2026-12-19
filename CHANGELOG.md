@@ -6,6 +6,13 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- **Fixed: the status bar repeated over the key cards on the scope screen** (v0.19.0 and earlier, with the measurement
+  strip on). Stock's FPGA holds 8,192 colour runs a frame, and the strip's dots took more. The strip now shows the traces
+  on every other row; it is solid on a crowded screen, and the measurements are left out when cursors, decode and toasts
+  leave no room. Other screens that could pass the limit: a noisy meter trend is drawn in wider bars, the trim results in
+  the smaller font, a toast over a menu in the cards' place. A test counts every screen's runs. Still possible with a
+  saved reference of many tall edges, or a user wave of many cycles ([docs/internals.md](docs/internals.md#run-limit)).
+  Not yet seen on a scope.
 - **The FPGA's configuration flash over USB or BLE** (`:SYSTem:GATEware:*`, `tools/gateware.py`; [docs/gateware.md](docs/gateware.md)):
   for work on our own gateware. Keeps a copy of stock's image to fall back on, writes and checks an image, puts
   stock's back, runs the pin mapping, and loads the FPGA again where its gateware can. Nothing uses it by itself. Not yet run
