@@ -69,6 +69,9 @@ reset all start low. A4 to A10 (the generator's data) give 0 except C4, the top 
 These are our safe levels. `stocklevels.py` gives each ball's level once
 the logic runs (a clock, the panel reset gone high), which stage 2's image takes as pulls.
 
+**Measured by the mapping gateware** (2026-12-19, HDS242S, three runs): all 27 bus lines on the traced balls; T7 carries the
+10 MHz clock; the firmware's accesses hold NE low 143 ns and NOE 141 ns on a read, NE 126 ns and NWE 75 ns on a write.
+
 **Left for stage 1** to measure under stock: the pixel clock and frame rate; J4 and G3 with one channel on; T13 with the meter on and off; the size
 of a `D0` step; J12 and the picture after a cold start (the main image writes `F8`, which pulls J12 low, after it has
 set the panel up: either J12 doesn't clear the setup or that order is wrong); the clocks from HSYNC to data

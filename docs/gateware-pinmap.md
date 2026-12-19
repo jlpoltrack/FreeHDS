@@ -1,7 +1,8 @@
 # Finding the FPGA's pins without a probe
 
 The MCU can't see the FPGA's balls, but the two chips can work out together which ball is on which bus line. State
-(2026-12-17): built, simulated and made into a bitstream, **never run on a scope**.
+(2026-12-19): run three times on the owner's HDS242S (stock image V8), all 27 bus lines on the traced balls, no errors
+([gateware-bench.md](gateware-bench.md), log 1.10).
 
 | Part | Where |
 |---|---|

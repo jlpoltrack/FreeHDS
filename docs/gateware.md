@@ -39,13 +39,13 @@ registers: [gateware-registers.md](gateware-registers.md).
 | Place & route, bitstream | Anlogic Tang Dynasty (TD) | Required: no open-source P&R for EAGLE exists (nextpnr-himbaechel has gowin/gatemate/machxo2/ng-ultra/xilinx; Project Tang documents the bitstream and has `libtang` for EG4X20BG256, but no complete flow). TD 2026.2 SP1 for Linux x86-64 works headless (2026-12-16): the licence goes in the install's `license/` (no host lock); on Ubuntu 26.04 it also needs `libxcb-glx0 libgl1 libgtk2.0-0t64 libxcb-util1` from apt, even in batch mode. The build host is the owner's and not described here. Batch: `bin/td.sh -b build.tcl -log build.log` with `import_device eagle_20.db -package EG4X20BG256`, `read_hdl`, `read_adc`, `read_sdc`, `optimize_rtl`, `optimize_gate`, `legalize_phy_inst`, `place`, `route`, `bitgen -bit x.bit -bin x.bin` (SWUG105 section 3.2). A test counter built in 2.5 s; `.bit` is ASCII, `.bin` is the flash image (`FF` to `0x20`, sync `CC 55 AA 33`, IDCODE `00014C35`, as stock's). |
 | Pin constraints | TD `.adc` file (port to BGA ball) | `set_pin_assignment { clk } { LOCATION = R7; IOSTANDARD = LVCMOS33; }`. Ball names: `vendor/DS300_Eagle_Datasheet_en.pdf` section 4.3 (p.106; configuration modes and PLL too). Which ball reaches which part: "Pinout" below |
 | Dev loading | JTAG SRAM through openFPGALoader | Volatile: power cycle restores Owon's bitstream. Add EG4X20 to the part table (or `--fpga-part`); the Anlogic `.bit` MEM_MODE path is REFRESH → JTAG_PROGRAM → CFG_IN → JTAG_START, no flash write |
-| Permanent loading | The gateware store (below): MCU SPI1 to the config flash (PB12-15), as stock's section 0 | Built, not yet run on a scope; the stock image is written back and verified before anything of ours (AGENTS.md) |
+| Permanent loading | The gateware store (below): MCU SPI1 to the config flash (PB12-15), as stock's section 0 | Run on an HDS242S (2026-12-19): `keep`, the golden fallback, `prove`, a write of ours and `restore`; the stock image is written back and verified before anything of ours (AGENTS.md) |
 
 ## Gateware store: loading without JTAG
 
 The firmware writes the FPGA's flash itself, over USB or BLE, and keeps Owon's image as a fallback. Built and tested on
 a simulated chip on 2026-12-17 (`src/fpgaflash.c`, `src/gateware.c`, `tools/gateware.py`, commands in
-[scpi.md](scpi.md#gateware)); **not yet run on a scope**.
+[scpi.md](scpi.md#gateware)); run on an HDS242S over USB on 2026-12-19 ([gateware-bench.md](gateware-bench.md), log 1.4 to 1.11).
 
 | Slot | Flash | Holds | Written by |
 |---|---|---|---|
@@ -135,8 +135,8 @@ The board has no schematic. **What stock's V8 image does with every ball is trac
   side of the likely ADC balls, columns 1-3; X1 (marked 10.000 MHz) and the configuration flash (U5, GD25Q16E) sit at the
   bottom edge, where T7 and the flash balls are; rows of 22 ohm arrays face the side of the MCU's and other outputs' balls.
 - **Without a probe: the MCU and the FPGA find the bus pins together**, [gateware-pinmap.md](gateware-pinmap.md): built and
-  simulated, its bitstream made, not yet run on the scope. It confirms the bus; the ADC's bits and the
-  outputs rest on the trace until then.
+  simulated, and run on an HDS242S (2026-12-19): all 27 bus lines are on the traced balls. The ADC's bits and the
+  outputs still rest on the trace.
 - **A second check: JTAG SAMPLE while stock runs** and the MCU writes known patterns, untried. TD ships no BSDL file but writes
   one (`import_device eagle_20.db -package EG4X20BG256`, then `gen_bsdl`; a vendor file, not for git). Only SAMPLE leaves
   the pins alone: never EXTEST, INTEST, CLAMP, HIGHZ, PROG_EFUSE or SPI_PROGRAM.
