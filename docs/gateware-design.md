@@ -39,8 +39,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed, the median of place seeds 0-2 | 11378 (58.1 %) | 10229 (52.2 %) | 61 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 127.7 MHz; 0.17 ns to spare at 125 MHz after 0.3 ns for jitter (0.13-0.20) |
-| Yosys | 29283 (149.4 %) | 11447 (58.4 %) | 16 ERAM32K, 62 ERAM9K | no timing |
+| TD 2026.2 SP1, routed, the median of place seeds 0-2 | 11387 (58.1 %) | 10212 (52.1 %) | 61 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 128.4 MHz; 0.21 ns to spare at 125 MHz after 0.3 ns for jitter (0.16-0.24) |
+| Yosys | 29186 (148.9 %) | 11447 (58.4 %) | 16 ERAM32K, 62 ERAM9K | no timing |
 
 The trigger delay, the finer trace step and the counters' own levels (2026-12-18) added 238 LUTs and 252 registers in
 TD. On the way the worst path moved by more than 1 ns from run to run, to 106.7 MHz at worst, as placement changed:
@@ -60,9 +60,11 @@ The trigger's sequencer (later that day) decodes a clock ahead what depends only
 and each value of the state bits they meet, and resolves holdoff last; the AC step's shift and FRAC's division each
 lost a comparison. Its outputs are the same on every clock (a formal check of the sequencer against the old one, and
 54 M clocks of both side by side). At place seeds 0-2 its worst path has 0.62, 0.55 and 0.38 ns to spare, against
-0.44, 0.53 and 0.17 before (the same build ID); 80 registers more, 4 LUTs fewer. The image's worst path is elsewhere
-now and moves with the seed and even the build ID: the frame store's read address, the trace columns' multiplier
-inputs, the capture's state. One build's summary is one sample ([learnings](learnings.md)).
+0.44, 0.53 and 0.17 before (the same build ID); 80 registers more, 4 LUTs fewer. Built as committed (942a97a9, the
+table): 0.64, 0.52 and 0.17, the last T2 reached through pulse width's candidate into holdoff. The image's worst path
+is elsewhere now and moves with the seed and even the build ID: the frame store's read address, the trace columns'
+multiplier inputs and points-left count, the capture's state. One build's summary is one sample
+([learnings](learnings.md)).
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
