@@ -185,7 +185,7 @@ static bool three_reads(void) {
 // Review of 316c12f7, the same capture: a read refused restarted it (a full setup), so it never completed and a Stop
 // waiting for it never ended. A mode change during the wait stops at once (it restarted the run). A Stop waits also
 // for a capture past its time, armed (Normal, no trigger: a second Stop drops it) or after a late trigger (review of
-// 5bedc87a: both stopped at once; provisional, 2026-12-19: chosen for the owner, to confirm).
+// 5bedc87a: both stopped at once; owner, 2026-12-19).
 static void long_reads(void) {
     scope_set_depth(65536);
     scope_set_sweep(SCOPE_SWEEP_AUTO);  // runs

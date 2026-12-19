@@ -378,7 +378,7 @@ static void run_now(bool run) {
 }
 
 // A Stop always waits for the capture under way, also one waiting for its trigger; a second Stop drops it (review of
-// 5bedc87a; provisional, 2026-12-19: chosen for the owner, to confirm)
+// 5bedc87a; owner, 2026-12-19)
 void scope_run(bool run) {
     bool wait = !run && sc.running && !sc.paused && !sc.info.stopping && scope_hw->stop_soon;
     if (wait && scope_hw->stop_soon()) {

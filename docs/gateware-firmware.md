@@ -330,14 +330,14 @@ output reported off when its group can't open).
   capture begins (`acquire.v`), and the backend does too (`begin`: `rec.ok` false), so no readout, screen readout or
   view takes a half-written record. With no record at all (one dropped so and a setup restarting the capture, or the
   first capture after a kind change out of roll) any capture counts as such, so a Stop waits there too. Nothing waits
-  for such a capture in the main loop (provisional, 2026-12-18: chosen for the owner, to confirm): a Stop marks itself
+  for such a capture in the main loop (owner, 2026-12-19): a Stop marks itself
   waiting (`stop_soon`, `scope_info.stopping`, the state READY, which the screen shows as `WAIT`, as for a Single armed)
   and the capture under way finishes, however long (64K one channel from 10 ms/div, 32K two from 20 ms/div run past 1
   s), its record ends the run in `poll` and is shown; the screen says why it waits (`Waiting for trigger: Stop again to
   end` armed past its time, else `Waiting for capture: ...`), and in Single that record counts as the Single's
   (`singles`, so Save on Single fires). A second Stop stops at once, with no record if none was complete (logged). A
   Stop waits also for a capture past its time: armed (`busy_ms` `UINT32_MAX`, Normal or Single with nothing to trigger
-  on: the second Stop ends it) or after a late trigger (provisional, 2026-12-19: chosen for the owner, to confirm,
+  on: the second Stop ends it) or after a late trigger (owner, 2026-12-19,
   reversing that day's stop at once, which dropped a capture triggered 30 ms into a 13 ms one 0.5 ms after its trigger).
   `busy_ms` reads the capture's state: after the trigger the post-trigger words' time left (from the poll that first saw
   it), armed past `fresh_ms` not known, else `fresh_ms` from its start. A setup meanwhile keeps the waiting Stop for its

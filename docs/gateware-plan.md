@@ -177,14 +177,14 @@ Every stage's commands, expected output, stop conditions and measurements: [gate
   200 mV/div, one at 500). Stage 5 checks that the lines' level between configuration and that write does not move the relay.
 - The frequency counters follow the trigger level, not the measurements' levels of the screen: FREQ_LEVEL holds each
   lane's level (the source's as the trigger's, the other channel its own), with TRG_HYST, 12 counts at least.
+- Stop never blocks the main loop: a Stop over a capture that writes over the record shown waits for it (`WAIT`), also
+  for one armed past its time (Normal, Single) or triggered late, and a second Stop stops at once; this replaced a Stop
+  past its time stopping at once ([gateware-firmware.md](gateware-firmware.md) step 5). Confirmed 2026-12-19.
 
 **Provisional choices, to confirm** (made for the owner by the coordinating agent on 2026-12-18 and 12-19, and
 labelled "provisional, <date>: chosen for the owner, to confirm" where the code and docs give them; each stands until
 the owner says otherwise):
 
-- Stop never blocks the main loop: a Stop over a capture that writes over the record shown waits for it (`WAIT`), also
-  for one armed past its time (Normal, Single) or triggered late, and a second Stop stops at once; this replaced a Stop
-  past its time stopping at once ([gateware-firmware.md](gateware-firmware.md) step 5).
 - A change of acquisition mode, a screen change, and Auto Setup or self calibration ending on a scope stopped or
   stopping, stop at once without waiting.
 - Under stock's gateware a stored Hi-res, a record longer than 8K and the trigger kinds' block are kept, not applied
