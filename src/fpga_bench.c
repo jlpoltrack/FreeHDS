@@ -96,7 +96,7 @@ enum fpga_bench_r fpga_bench_bus(uint32_t n, uint32_t seed, struct fpga_bus_resu
         if ((i & 0xFFFU) == 0) board_watchdog_feed();
     }
     r->ms = board_millis() - t0;
-    fpga_write(R_SCRATCH, keep);
+    fpga_write(R_SCRATCH, keep == 0xB007U ? 0U : keep);  // never reload's key, as pattern()
     if (unlocked) {
         fpga_write(R_UNLOCK, UNLOCK_KEY);
         fpga_write(R_OPEN, open);

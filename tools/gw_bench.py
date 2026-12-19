@@ -230,19 +230,33 @@ def image(a) -> int:
                                           lineterm="", n=0))
             v = worst(v, say(ASK, f"{script}: differs from V6.1.0's\n" + "\n".join(d[:60])) if d or rc_u else
                       say(SAME, f"{script}: as V6.1.0's"))
-    if a.numbers:   # the mapping image's and stage 2's pulls are V6.1.0's levels: this image must give the same
-        made = out / "unit-levels.csv"
-        rc, text = run_tool("stocklevels.py", img, "--out", str(made))
-        lv = lambda p: {r[0]: r[4] for r in csv.reader(l for l in p.read_text().splitlines() if not l.startswith("#"))}
-        ref_lv = ROOT / "out/fabric/stock-levels.csv"
-        d = sorted(b for b in set(lv(made)) | set(lv(ref_lv)) if lv(made).get(b) != lv(ref_lv).get(b)) if rc == 0 \
-            and made.exists() and ref_lv.exists() else None
-        v = worst(v, say(STOP, "stocklevels.py on this image failed, or out/fabric/stock-levels.csv is missing")
-                  if d is None else say(STOP, f"levels differ from V6.1.0's on {' '.join(d)}: don't load pinmap.bin "
-                                              "or the bus image; rebuild them from this image's levels") if d
-                  else say(SAME, "every ball's level as V6.1.0's"))
+    if a.numbers and ref:   # the mapping image's and stage 2's pulls are V6.1.0's levels: this image must give them
+        v = worst(v, levels_check(img, ref, out))
     print(f"outputs in {out} (not for git: they describe Owon's image)")
     return v
+
+
+def read_lv(p: Path) -> dict[str, tuple[str, str]]:
+    """{ball: (level, how)} of a stocklevels.py file."""
+    rows = csv.DictReader(line for line in p.read_text().splitlines() if not line.startswith("#"))
+    return {r["ball"]: (r["level"], r["how"]) for r in rows}
+
+
+def levels_check(img: Path, ref: Path, out: Path) -> str:
+    """Each ball's level and how it is held, this image against V6.1.0 (both made here: nothing copied)."""
+    got = {}
+    for name, image_ in (("unit", img), ("reference", ref)):
+        made = out / f"{name}-levels.csv"
+        rc, _ = run_tool("stocklevels.py", image_, "--out", str(made))
+        if rc or not made.exists():
+            return say(STOP, f"stocklevels.py on the {name} image failed")
+        got[name] = read_lv(made)
+    u, r = got["unit"], got["reference"]
+    d = [f"{b}: V6.1.0 {r.get(b, '-')}, this {u.get(b, '-')}" for b in sorted(set(u) | set(r)) if u.get(b) != r.get(b)]
+    return (say(STOP, "levels after configuration differ from V6.1.0's (pinmap.bin and the bus image take V6.1.0's "
+                "as their pulls; T13's way of driving decides meter_out.v): don't load them; the owner and the "
+                "build host decide:\n  " + "\n  ".join(d)) if d
+            else say(SAME, "every ball's level after configuration, and how it is held, as V6.1.0's"))
 
 
 # --- map -----------------------------------------------------------------------------------------------------------

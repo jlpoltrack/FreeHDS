@@ -2,6 +2,10 @@
 
 How to run stages 1 to 7 of [gateware-plan.md](gateware-plan.md#on-the-scope) on the unit, quickly and safely. Written
 2026-12-18; **nothing here has been run on a scope yet**. Stage 1 can be run as soon as the scope is on the bench.
+
+**Starting a bench session:** in a clone on the bench machine, a Claude session reads AGENTS.md in full, then this page,
+and runs "Before the first session", then stage 1 from 1.1, in order: one step at a time, asking before every WRITE,
+stopping at every STOP, and filling in the log at the end of this page as it goes.
 Stages 2 to 7 still wait for work listed under each one's "Needs first" (all of them for `pins.adc`).
 
 **AGENTS.md wins** over this page wherever they differ, and so do the tools: when a tool refuses, stop and ask. Never
@@ -65,8 +69,11 @@ From AGENTS.md; each comes again where it applies.
    and `tools/host/*` with `.venv/bin/python`.
 3. `cmake -S . -B build && cmake --build build --parallel`: warning-free, `build/install.bin` and `build/app.bin`.
    It needs Arm GNU Toolchain 15.3.Rel2 (`CMakeLists.txt` refuses another).
-4. Copy from the build host: `out/pinmap/pinmap.bin` and `.bit`, `out/fabric/fabric-map.json`,
-   `out/pinmap/fpga-V6.1.0.bin`. The build host makes `pinmap.bin` from stock's levels: first
+4. Copy from the build host, from the repo's top folder: `mkdir -p out/pinmap out/fabric`, then
+   `scp '<build-host>:<repo>/out/pinmap/{pinmap.bin,pinmap.bit,fpga-V6.1.0.bin}' out/pinmap/` and
+   `scp <build-host>:<repo>/out/fabric/fabric-map.json out/fabric/` (the owner gives the host and path). Stage 1.3
+   makes both images' levels itself, so `stock-levels.csv` stays on the build host. The build host makes `pinmap.bin`
+   from stock's levels: first
    `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json` (35 s, to
    `out/fabric/stock-levels.csv`, never in git), then `python3 gateware/pinmap/run.py --bitstream` (it refuses without
    the levels file; expect `pinmap: all passed` and the SHA-256 in [development.md](development.md#gateware)).
@@ -274,8 +281,8 @@ has a port on every ball of `balls.csv`, so all of this top's are there), and on
 1. **Build host:** `out/fabric/stock-levels.csv` is there from the mapping gateware's build ("Before the first
    session"); if not, `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json`
    (35 s; Owon's levels: never in git). Expect `113 balls, 48 inputs` and
-   `2 balls whose level depends on a pad reset's polarity: G3 J4`. Should stage 1.3 have found the unit's image
-   different, run it on the unit's `fpgaflash.bin` instead and show the owner the difference first.
+   `2 balls whose level depends on a pad reset's polarity: G3 J4`. The builds take only V6.1.0's levels: if stage 1.3
+   found the unit's differ, stage 2 waits for the owner and a build-host change.
 2. **Build host:** `python3 tools/gw_build.py --top fh_bus_top` (refuses without the levels file, `--levels` for
    another). Expect `pulls from stock-levels.csv (...): 58 PULLDOWN, 51 PULLUP`, its pad checks (only `bus_d` in/out,
    every pad's pull in TD's report as the pin file asks), timing met, and `the bitstream read back: no balls differ

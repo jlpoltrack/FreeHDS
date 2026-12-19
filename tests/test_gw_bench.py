@@ -340,5 +340,32 @@ class Adc(unittest.TestCase):
             self.assertEqual((w["edges"], w["length"], w["points"]), ([0, 1], 64, [0, 21, 42]))
 
 
+
+class Levels(unittest.TestCase):
+    """Stage 1.3's levels check: both images' levels made on the spot, a level or a way of driving that differs STOPs."""
+
+    def run_with(self, unit_rows):
+        ref_rows = ["A1,x,out,NONE,0,steady,,", "T13,x,out,NONE,0,clock,,"]
+        head = "# made here\nball,signal,stock,pull,level,how,high,note\n"
+
+        def fake(script, image, *extra):
+            rows = unit_rows if Path(image).name == "unit.bin" else ref_rows
+            Path(extra[1]).write_text(head + "\n".join(rows) + "\n")
+            return 0, ""
+        keep, gb.run_tool = gb.run_tool, fake
+        try:
+            with tempfile.TemporaryDirectory() as d, redirect_stdout(io.StringIO()) as out:
+                v = gb.levels_check(Path(d) / "unit.bin", Path(d) / "ref.bin", Path(d))
+            return v, out.getvalue()
+        finally:
+            gb.run_tool = keep
+
+    def test_levels(self):
+        self.assertEqual(self.run_with(["A1,x,out,NONE,0,steady,,", "T13,x,out,NONE,0,clock,,"])[0], gb.SAME)
+        v, text = self.run_with(["A1,x,out,NONE,0,steady,,", "T13,x,out,NONE,0,write,,"])   # T13 from AA bit 0
+        self.assertEqual(v, gb.STOP)
+        self.assertIn("T13: V6.1.0 ('0', 'clock'), this ('0', 'write')", text)
+        self.assertEqual(self.run_with(["A1,x,out,NONE,1,steady,,", "T13,x,out,NONE,0,clock,,"])[0], gb.STOP)
+
 if __name__ == "__main__":
     unittest.main()

@@ -144,9 +144,9 @@ class Pulls(unittest.TestCase):
         _, bad = self.pulls(self.text.replace(line("low", "A2"), ""))
         self.assertEqual(len(bad), 1)
         self.assertIn("A2 (not in balls.csv): stock gives it 0 (out), but no port", bad[0])
-        _, bad = self.pulls(self.text.replace(line("bus_ne", "A2", "PULLUP").replace("A2", "A7"),
-                                              line("bus_ne", "A7", "PULLDOWN")))
-        self.assertIn("bus_ne on A7: the bus is pulled up, not PULLDOWN", bad)
+        self.assertEqual(gw_build.bus_pulls(self.text), [])
+        self.assertEqual(gw_build.bus_pulls(line("bus_ne", "A7", "PULLDOWN") + line("clk_10m", "A8", "NONE")),
+                         ["bus_ne: the bus is pulled up, not PULLDOWN"])   # the clock keeps its own
         # a ball stock pulls up may stay unused: TD's default pull-up is the same
         self.assertEqual(self.pulls(self.text.replace(line("adc_a[0]", "A4", "NONE"), ""))[1], [])
 

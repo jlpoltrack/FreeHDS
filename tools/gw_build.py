@@ -157,8 +157,6 @@ def with_pulls(text, levels):
         ball = attrs.get("LOCATION")
         seen.add(ball)
         if port.split("[")[0] in OWN_PULL:
-            if port != "clk_10m" and attrs.get("PULLTYPE") != "PULLUP":   # NE, NOE low unasked: we'd drive the bus
-                bad.append(f"{port} on {ball}: the bus is pulled up, not {attrs.get('PULLTYPE', 'TD default')}")
             out.append(line)
             continue
         row = levels.get(ball)
@@ -245,6 +243,16 @@ def check_pins(text):
                 if way != "in" and p.split("[")[0] not in drive]
     if len(given) != text.count("set_pin_assignment"):
         bad.append("a line that isn't understood")
+    return bad + bus_pulls(text)
+
+
+def bus_pulls(text):
+    """Every top's bus lines pulled up: NE and NOE low unasked would let us drive the bus."""
+    bad = []
+    for m in re.finditer(r"^\s*set_pin_assignment\s*\{\s*(\S+)\s*\}\s*\{([^}]*)\}", text, re.M):
+        pull = dict(re.findall(r"(\w+)\s*=\s*([\w.]+)", m[2])).get("PULLTYPE", "TD default")
+        if m[1].split("[")[0] in OWN_PULL and m[1] != "clk_10m" and pull != "PULLUP":
+            bad.append(f"{m[1]}: the bus is pulled up, not {pull}")
     return bad
 
 
