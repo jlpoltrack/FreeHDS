@@ -19,27 +19,28 @@ module frame_port #(parameter WORDS = 19200) (
     output reg [15:0] word          // R_LCD_DATA's read: the word at addr
 );
     reg  prime;                     // word is not yet the one at addr
+    reg  [14:0] addr1;              // addr + 1, kept beside it: no adder before the store's 38 address inputs
     wire more = addr != WORDS[14:0];
-    assign fetch = prime ? addr : addr + 15'd1;
-    initial {prime, word} = {1'b1, 16'd0};
+    assign fetch = prime ? addr : addr1;
+    initial {prime, word, addr1} = {1'b1, 16'd0, 15'd1};
     always @(posedge clk) begin
         we    <= wr && wa == `R_LCD_DATA && gate && more;
         wdata <= wd;
         if (prime && at == addr) {word, prime} <= {rdata, 1'b0};
-        if (we || (rd_end && ra == `R_LCD_DATA && !gate && more)) addr <= addr + 15'd1;
+        if (we || (rd_end && ra == `R_LCD_DATA && !gate && more)) {addr, addr1} <= {addr1, addr1 + 15'd1};
         if (rd_end && ra == `R_LCD_DATA && !gate && more) begin
             word  <= rdata;                         // the one after, in long since
-            prime <= at != addr + 15'd1;            // or, read faster than it came, fetched again
+            prime <= at != addr1;                   // or, read faster than it came, fetched again
         end
         if (wr && wa == `R_LCD_WRITE) begin
             gate  <= wd[0];
-            addr  <= 15'd0;
+            {addr, addr1} <= {15'd0, 15'd1};
             prime <= 1'b1;
         end
         if (rst) begin
             we   <= 1'b0;
             gate <= 1'b0;
-            addr <= 15'd0;
+            {addr, addr1} <= {15'd0, 15'd1};
             prime <= 1'b1;
         end
     end

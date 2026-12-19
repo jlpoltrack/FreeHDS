@@ -37,10 +37,10 @@ core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one
 Registers and the bus timing it needs: [gateware-registers.md](gateware-registers.md). Tests and builds:
 [development.md](development.md#gateware).
 
-| 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
+| 2026-12-19 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed, the median of place seeds 0-2 | 11387 (58.1 %) | 10212 (52.1 %) | 61 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 128.4 MHz; 0.21 ns to spare at 125 MHz after 0.3 ns for jitter (0.16-0.24) |
-| Yosys | 29186 (148.9 %) | 11447 (58.4 %) | 16 ERAM32K, 62 ERAM9K | no timing |
+| TD 2026.2 SP1, routed at place seed 0, the median of build IDs 0000000, 1111111 and 2222222 | 11443 (58.4 %) | 10258 (52.3 %) | 61 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 130.3 MHz; 0.32 ns to spare at 125 MHz after 0.3 ns for jitter (0.15-0.33) |
+| Yosys | 29014 (148.0 %) | 11513 (58.7 %) | 16 ERAM32K, 62 ERAM9K | no timing |
 
 The trigger delay, the finer trace step and the counters' own levels (2026-12-18) added 238 LUTs and 252 registers in
 TD. On the way the worst path moved by more than 1 ns from run to run, to 106.7 MHz at worst, as placement changed:
@@ -66,13 +66,29 @@ is elsewhere now and moves with the seed and even the build ID: the frame store'
 multiplier inputs and points-left count, the capture's state. One build's summary is one sample
 ([learnings](learnings.md)).
 
+The trace columns' worst paths (2026-12-19) ran into the multipliers' input registers, which TD packs into the DSP
+column, so the logic before them ended at a fixed place: the span's three-way choice there read -1.44 ns in one build.
+Now Q copies the span into the multipliers' registers, and E's heights go straight to the pen's rows (`up`, `down` take
+position and height: one stage less); I applies the missing value's MAX16 or MIN16 and joins the points inside with
+the last edge's value, so D compares two values; the engine's `need` is decided a clock ahead, from `k1` and `en`
+(k + 1, e + stp) kept beside k and e; `frame_port.v` keeps addr + 1 for the store's 38 address inputs. Outputs are the
+same on every clock: 150 M clocks of the old and the new `trace_cols` side by side, 4 M of `frame_port`, and a SAT
+proof of the rows for every position and height. Built at seed 0 with build IDs 0000000, 1111111 and 2222222, the
+worst path had +0.32, +0.33 and +0.15 ns at high effort (-1.44, +0.31 and -0.32 before) and +0.19, +0.27 and +0.33 at
+TD's default (+0.19, +0.18 and +0.15 before); 70 LUTs and 37 registers more. `gw_build.py` places with seed 0 and
+tries seeds 1-3 only while timing fails ([development.md](development.md#gateware)).
+
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
 
 TD runs above its timing defaults (`build.tcl`, 2026-12-18): `set_param place effort high`, `set_param place
 opt_timing high` and `set_param route effort high`, where TD's defaults are medium and normal. Reason: the routed speed
 spread 120-131 MHz from run to run as placement moved; with the reference slots merged, the trigger's step chain gave
-120.2 MHz at the defaults and 124.5 MHz with these. The runs take longer.
+120.2 MHz at the defaults and 124.5 MHz with these. Measured again on 2026-12-19 over nine builds at seed 0 (the
+design before the trace columns' retiming, one step of it and the result, each with build IDs 0000000, 1111111 and
+2222222): high effort missed 125 MHz in three (-1.44 ns at worst, median +0.15) and TD's default in none (+0.11 at
+worst, median +0.19), and place and route took about as long (60-120 s). So the defaults look the safer choice;
+`build.tcl` keeps high effort until that is decided, and the seed sweep catches a miss either way.
 
 What differs from the first thoughts, and why:
 

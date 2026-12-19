@@ -102,23 +102,27 @@ module trace_cols #(parameter AW = 15) (
     reg         m_a, m_b;
     wire signed [20:0] t = e[36:16];    // the point at or before the edge, and how far past it (1/256)
     wire        [7:0]  f = e[15:8];
-    wire signed [20:0] k1 = k + 21'sd1;
+    reg  signed [20:0] k1;              // k + 1, and e + stp: what k and e become next, kept beside them
+    reg  signed [36:0] en;
+    wire signed [20:0] tn = en[36:16];
     wire signed [20:0] n21 = {4'd0, npts};
     reg         k_neg, k_end;           // k + 1 lies before the record, past it
-    wire        need = k < t;
+    reg         need;                   // k < t, decided a clock ahead: k and e never move in the same clock
     wire        hold = f != 8'd0 && c_ok && !k_end && !hv;    // the edge lies before a point not yet in
     wire        emit = run && !need && !hold;
+    wire        kstep = run && need && (k_neg || k_end || hv);
     assign hpop = run && need && !k_neg && !k_end && hv;
     wire signed [20:0] k_to = k_neg ? (t < 21'sd0 ? t : -21'sd1) : k_end ? t : k1;    // where k goes when need
+    wire signed [20:0] k1_to = k_neg ? (t < 21'sd0 ? t + 21'sd1 : 21'sd0) : k_end ? t + 21'sd1 : k1 + 21'sd1;
     // k_neg and k_end for k_to, from each choice in parallel: no adder before the compares. k_neg is k < -1, so
     // without it k + 1 is never before the record
     wire        kn_t = t < -21'sd1, ke_t = t >= n21 - 21'sd1;
     wire        kn_to = (k_neg || k_end) && kn_t;
     wire        ke_to = k_neg ? (t < 21'sd0 ? ke_t : npts == 17'd0) : k_end ? ke_t : k >= n21 - 21'sd2;
 
-    // After the engine: A the column, B differences, C products, I the edge's value, D the span, E heights, F rows,
-    // R each column's pen rows, G the pen joined with the two columns before, and the write
-    reg         va, sa, vb, sb, vc, sc, vi, si, vd, ve, vf, vr;
+    // After the engine: A the column, B differences, C products, I the edge's value, D the span, Q its copy for the
+    // multipliers' input registers, E heights, R each column's pen rows, G the pen joined with the two columns before
+    reg         va, sa, vb, sb, vc, sc, vi, si, vd, vq, ve, vr;
     reg  signed [15:0] a_al, a_ah, a_bl, a_bh, a_nal, a_nah, a_nbl, a_nbh, a_xal, a_xah, a_xbl, a_xbh;
     reg         a_ia, a_ib, a_xa, a_xb;
     reg  [7:0]  a_f, b_f;
@@ -127,16 +131,20 @@ module trace_cols #(parameter AW = 15) (
     reg  signed [15:0] c_xal, c_xah, c_xbl, c_xbh;
     reg         b_ia, b_ib, b_xa, b_xb, c_ia, c_ib, c_xa, c_xb;
     reg  signed [25:0] c_ral, c_rah, c_rbl, c_rbh;
-    reg  signed [15:0] i_al, i_ah, i_bl, i_bh, i_xal, i_xah, i_xbl, i_xbh;      // the edge's value; the inside's
+    // From A on, a lowest value missing is MAX16 and a highest MIN16, so D compares without its flags
+    reg  signed [15:0] i_al, i_ah, i_bl, i_bh;      // the edge's value
     reg         i_ia, i_ib, i_xa, i_xb;
     reg  signed [15:0] z_al, z_ah, z_bl, z_bh;      // the last edge's
+    reg  signed [15:0] w_al, w_ah, w_bl, w_bh;      // the inside's and the last edge's together, for D
+    wire signed [15:0] zn_al = vi ? i_al : z_al, zn_ah = vi ? i_ah : z_ah;     // z at the next clock
+    wire signed [15:0] zn_bl = vi ? i_bl : z_bl, zn_bh = vi ? i_bh : z_bh;
     reg         z_a, z_b;
     reg  signed [15:0] d_al, d_ah, d_bl, d_bh;      // D: the span
     reg         d_a, d_b;
+    reg  signed [15:0] q_al, q_ah, q_bl, q_bh;      // Q: the span again, nothing but a multiplier behind it
+    reg         q_a, q_b;
     reg  signed [32:0] e_al, e_ah, e_bl, e_bh;      // E: heights, 1/65536 row
     reg         e_a, e_b;
-    reg  signed [17:0] f_ta, f_ba, f_tb, f_bb;      // F: rows, top and bottom
-    reg         f_a, f_b;
     reg  [7:0]  r_ta, r_ba, r_tb, r_bb;             // R: the pen's rows, a row wider within 20-219; FF, 00 for none
     reg         r_a, r_b;
     reg  [7:0]  n_ta, n_ba, n_tb, n_bb, g_ta, g_ba, g_tb, g_bb;     // G: the column before; the two before, joined (j_)
@@ -153,10 +161,10 @@ module trace_cols #(parameter AW = 15) (
         {fw, fr, fcnt, fly, left} = {13'd0, {(AW + 1){1'b0}}};
         {hv, hsub, hleft, h_al, h_ah, h_bl, h_bh, h_ea, h_eb} = {2'd0, 17'd0, 64'd0, 2'd0};
         {run, pre, col, k, c_al, c_ah, c_bl, c_bh, c_ok, c_ea, c_eb} = {2'd0, 9'd0, 21'd0, 64'd0, 3'd0};
-        {k_neg, k_end} = 2'b00;
+        {k_neg, k_end, need, k1, en} = {3'd0, 21'd1, 37'd0};
         {m_al, m_ah, m_bl, m_bh, m_a, m_b} = {64'd0, 2'd0};
-        {va, sa, vb, sb, vc, sc, vi, si, vd, ve, vf, vr} = 12'd0;
-        {i_al, i_ah, i_bl, i_bh, i_xal, i_xah, i_xbl, i_xbh, i_ia, i_ib, i_xa, i_xb} = {128'd0, 4'd0};
+        {va, sa, vb, sb, vc, sc, vi, si, vd, vq, ve, vr} = 12'd0;
+        {i_al, i_ah, i_bl, i_bh, i_ia, i_ib, i_xa, i_xb} = {64'd0, 4'd0};
         {r_ta, r_ba, r_tb, r_bb, r_a, r_b} = {32'd0, 2'd0};
         {a_al, a_ah, a_bl, a_bh, a_nal, a_nah, a_nbl, a_nbh, a_xal, a_xah, a_xbl, a_xbh} = 192'd0;
         {a_ia, a_ib, a_xa, a_xb, a_f, b_f} = {4'd0, 16'd0};
@@ -164,7 +172,8 @@ module trace_cols #(parameter AW = 15) (
         {c_ual, c_uah, c_ubl, c_ubh, c_xal, c_xah, c_xbl, c_xbh} = 128'd0;
         {b_ia, b_ib, b_xa, b_xb, c_ia, c_ib, c_xa, c_xb, c_ral, c_rah, c_rbl, c_rbh} = {8'd0, 104'd0};
         {z_al, z_ah, z_bl, z_bh, z_a, z_b, d_al, d_ah, d_bl, d_bh, d_a, d_b} = {64'd0, 2'd0, 64'd0, 2'd0};
-        {e_al, e_ah, e_bl, e_bh, e_a, e_b, f_ta, f_ba, f_tb, f_bb, f_a, f_b} = {132'd0, 2'd0, 72'd0, 2'd0};
+        {w_al, w_ah, w_bl, w_bh} = 64'd0;
+        {q_al, q_ah, q_bl, q_bh, q_a, q_b, e_al, e_ah, e_bl, e_bh, e_a, e_b} = {64'd0, 2'd0, 132'd0, 2'd0};
         {n_ta, n_ba, n_tb, n_bb, g_ta, g_ba, g_tb, g_bb} = 64'd0;
         {n_a, n_b, j_a, j_b, ocol, dcol} = {4'd0, 18'd0};
         {req, addr, we, wa, wd_a, wd_b, busy, done} = {1'b0, {AW{1'b0}}, 1'b0, 9'd0, 32'd0, 2'b00};
@@ -176,24 +185,27 @@ module trace_cols #(parameter AW = 15) (
     function signed [15:0] smax(input signed [15:0] x, input signed [15:0] y);
         smax = x < y ? y : x;
     endfunction
-    // three-way minimum and maximum, the three comparisons side by side
-    function signed [15:0] smin3(input signed [15:0] x, input signed [15:0] y, input signed [15:0] z);
-        smin3 = x <= y && x <= z ? x : y <= z ? y : z;
-    endfunction
-    function signed [15:0] smax3(input signed [15:0] x, input signed [15:0] y, input signed [15:0] z);
-        smax3 = x >= y && x >= z ? x : y >= z ? y : z;
-    endfunction
     function [7:0] umin(input [7:0] x, input [7:0] y);
         umin = x <= y ? x : y;
     endfunction
     function [7:0] umax(input [7:0] x, input [7:0] y);
         umax = x >= y ? x : y;
     endfunction
-    function [7:0] up(input signed [17:0] r);       // a row higher, within 20-219: as clipped to 19-220 first
-        up = r <= TOP ? 8'd20 : r > BOTTOM + 18'sd1 ? 8'd219 : r[7:0] - 8'd1;
+    // The pen's rows from position p and height h: row 119 - p - h a row higher (up) or lower (down), within 20-219
+    // as if clipped to 19-220 first. With s = p + h: row <= 20 is s >= 99, row > 220 is s < -101, and so on
+    function [7:0] up(input signed [15:0] p, input signed [16:0] h);
+        reg signed [17:0] s;
+        begin
+            s  = {{2{p[15]}}, p} + {h[16], h};
+            up = s >= ROW0 - TOP ? 8'd20 : s < ROW0 - BOTTOM - 18'sd1 ? 8'd219 : 8'd118 - p[7:0] - h[7:0];
+        end
     endfunction
-    function [7:0] down(input signed [17:0] r);     // a row lower
-        down = r >= BOTTOM ? 8'd219 : r < TOP - 18'sd1 ? 8'd20 : r[7:0] + 8'd1;
+    function [7:0] down(input signed [15:0] p, input signed [16:0] h);
+        reg signed [17:0] s;
+        begin
+            s    = {{2{p[15]}}, p} + {h[16], h};
+            down = s <= ROW0 - BOTTOM ? 8'd219 : s > ROW0 - TOP + 18'sd1 ? 8'd20 : 8'd120 - p[7:0] - h[7:0];
+        end
     endfunction
     wire        begin_pass = go && !busy && keep && fly == 3'd0;
     assign t_go = begin_pass;
@@ -203,9 +215,6 @@ module trace_cols #(parameter AW = 15) (
     assign s_col = dcol;
     assign s_a = d_a ? {d_ah[15:8], d_al[15:8]} : 16'h807F;
     assign s_b = d_b ? {d_bh[15:8], d_bl[15:8]} : 16'h807F;
-    function signed [17:0] row(input signed [15:0] p, input signed [16:0] h);     // 119 less position and height
-        row = ROW0 - {{2{p[15]}}, p} - {h[16], h};
-    endfunction
 
     always @(posedge clk) begin
         done <= 1'b0;
@@ -241,12 +250,15 @@ module trace_cols #(parameter AW = 15) (
                 {h_ea, h_eb} <= 2'b11;
             end
         end
-        // Engine
-        if (run && need && (k_neg || k_end || hv)) begin
+        // Engine; need follows whichever of k and e moves
+        if (kstep) begin
             k     <= k_to;
+            k1    <= k1_to;
             k_neg <= kn_to;
             k_end <= ke_to;
         end
+        if (kstep) need <= k_neg ? !t[20] : !k_end && k1 < t;
+        else if (emit) need <= k < tn;
         if (run && need) begin
             if (k_neg || k_end) begin           // outside the record: no points, straight to the edge (or to -1)
                 c_ok <= 1'b0;
@@ -265,13 +277,16 @@ module trace_cols #(parameter AW = 15) (
             a_f  <= f;
             a_ia <= c_ok && c_ea && (f == 8'd0 || !k_end);
             a_ib <= c_ok && c_eb && (f == 8'd0 || !k_end);
-            {a_xal, a_xah, a_xbl, a_xbh, a_xa, a_xb} <= {m_al, m_ah, m_bl, m_bh, m_a, m_b};
+            {a_xal, a_xah, a_xa} <= m_a ? {m_al, m_ah, 1'b1} : {MAX16, MIN16, 1'b0};
+            {a_xbl, a_xbh, a_xb} <= m_b ? {m_bl, m_bh, 1'b1} : {MAX16, MIN16, 1'b0};
             {m_a, m_b} <= 2'b00;
-            e   <= e + {13'd0, stp};
+            e   <= en;
             pre <= 1'b0;
             if (!pre) col <= col + 9'd1;
             if (!pre && col == COLS - 9'd1) run <= 1'b0;
         end
+        if (prep == 2'd2) en <= e;                  // then e + stp from before the first emit on
+        else if (emit || prep == 2'd1) en <= en + {13'd0, stp};
         // B: differences to the next point
         {vb, sb, b_f} <= {va, sa, a_f};
         {b_dal, b_dah, b_dbl, b_dbh} <= a_f == 8'd0 ? 68'd0 :
@@ -287,38 +302,36 @@ module trace_cols #(parameter AW = 15) (
         c_rbh <= b_dbh * $signed({1'b0, b_f});
         {c_ual, c_uah, c_ubl, c_ubh, c_ia, c_ib} <= {b_al, b_ah, b_bl, b_bh, b_ia, b_ib};
         {c_xal, c_xah, c_xbl, c_xbh, c_xa, c_xb} <= {b_xal, b_xah, b_xbl, b_xbh, b_xa, b_xb};
-        // I: the edge's value
+        // I: the edge's value; the span of the points inside and the last edge's value (z as at D)
         {vi, si} <= {vc, sc};
-        {i_al, i_ah} <= {c_ual + c_ral[23:8], c_uah + c_rah[23:8]};
-        {i_bl, i_bh} <= {c_ubl + c_rbl[23:8], c_ubh + c_rbh[23:8]};
-        {i_ia, i_ib, i_xal, i_xah, i_xbl, i_xbh, i_xa, i_xb} <= {c_ia, c_ib, c_xal, c_xah, c_xbl, c_xbh, c_xa, c_xb};
-        // D: the span over the last edge's value, the points inside and this edge's value
+        {i_al, i_ah} <= c_ia ? {c_ual + c_ral[23:8], c_uah + c_rah[23:8]} : {MAX16, MIN16};
+        {i_bl, i_bh} <= c_ib ? {c_ubl + c_rbl[23:8], c_ubh + c_rbh[23:8]} : {MAX16, MIN16};
+        {w_al, w_ah} <= {smin(c_xal, zn_al), smax(c_xah, zn_ah)};
+        {w_bl, w_bh} <= {smin(c_xbl, zn_bl), smax(c_xbh, zn_bh)};
+        {i_ia, i_ib, i_xa, i_xb} <= {c_ia, c_ib, c_xa, c_xb};
+        // D: that span and this edge's value
         vd <= vi && !si;
         if (vi) begin
             {z_al, z_ah, z_bl, z_bh, z_a, z_b} <= {i_al, i_ah, i_bl, i_bh, i_ia, i_ib};
-            d_al <= smin3(i_xa ? i_xal : MAX16, z_a ? z_al : MAX16, i_ia ? i_al : MAX16);
-            d_ah <= smax3(i_xa ? i_xah : MIN16, z_a ? z_ah : MIN16, i_ia ? i_ah : MIN16);
-            d_bl <= smin3(i_xb ? i_xbl : MAX16, z_b ? z_bl : MAX16, i_ib ? i_bl : MAX16);
-            d_bh <= smax3(i_xb ? i_xbh : MIN16, z_b ? z_bh : MIN16, i_ib ? i_bh : MIN16);
+            {d_al, d_ah, d_bl, d_bh} <= {smin(w_al, i_al), smax(w_ah, i_ah), smin(w_bl, i_bl), smax(w_bh, i_bh)};
             {d_a, d_b} <= {i_xa || z_a || i_ia, i_xb || z_b || i_ib};
         end
         if (vd) dcol <= dcol + 9'd1;
-        // E: heights
-        ve <= vd;
-        e_al <= d_al * $signed({1'b0, g_a});
-        e_ah <= d_ah * $signed({1'b0, g_a});
-        e_bl <= d_bl * $signed({1'b0, g_b});
-        e_bh <= d_bh * $signed({1'b0, g_b});
-        {e_a, e_b} <= {d_a, d_b};
-        // F: rows, the higher value on top
-        vf <= ve;
-        {f_ta, f_ba, f_tb, f_bb} <= {row(p_a, e_ah[32:16]), row(p_a, e_al[32:16]), row(p_b, e_bh[32:16]),
-                                       row(p_b, e_bl[32:16])};
-        {f_a, f_b} <= {e_a, e_b};
-        // R: a row wider each way, clipped to the area as if clipped a row past it before the pen
-        vr <= vf;
-        {r_ta, r_ba, r_tb, r_bb, r_a, r_b} <= {f_a ? up(f_ta) : 8'hFF, f_a ? down(f_ba) : 8'h00,
-                                               f_b ? up(f_tb) : 8'hFF, f_b ? down(f_bb) : 8'h00, f_a, f_b};
+        // Q, E: heights
+        {vq, q_al, q_ah, q_bl, q_bh, q_a, q_b} <= {vd, d_al, d_ah, d_bl, d_bh, d_a, d_b};
+        ve <= vq;
+        e_al <= q_al * $signed({1'b0, g_a});
+        e_ah <= q_ah * $signed({1'b0, g_a});
+        e_bl <= q_bl * $signed({1'b0, g_b});
+        e_bh <= q_bh * $signed({1'b0, g_b});
+        {e_a, e_b} <= {q_a, q_b};
+        // R: rows, the higher value on top, a row wider each way
+        vr <= ve;
+        r_ta <= e_a ? up(p_a, e_ah[32:16]) : 8'hFF;
+        r_ba <= e_a ? down(p_a, e_al[32:16]) : 8'h00;
+        r_tb <= e_b ? up(p_b, e_bh[32:16]) : 8'hFF;
+        r_bb <= e_b ? down(p_b, e_bl[32:16]) : 8'h00;
+        {r_a, r_b} <= {e_a, e_b};
         // G: the pen, three pixels square: entry i is columns i - 2 to i, a row wider each way, in rows 20-219
         we <= vr && busy;
         if (vr) begin
@@ -345,6 +358,8 @@ module trace_cols #(parameter AW = 15) (
             prep <= 2'd0;
             run  <= 1'b1;
             k     <= t - 21'sd1;
+            k1    <= t;
+            need  <= t != {1'b1, 20'd0};       // t - 1 < t, but where t - 1 wraps
             k_neg <= t - 21'sd1 < -21'sd1;
             k_end <= t - 21'sd1 >= n21 - 21'sd1;
             hsub <= f_half && kl[0];
@@ -361,7 +376,7 @@ module trace_cols #(parameter AW = 15) (
             {e, stp, g_a, g_b, p_a, p_b} <= {start[28:AW+9] & {(20 - AW){!wrap}}, start[AW+8:0], 8'd0,
                                              step == 24'd0 ? 24'h010000 : step, gain_a, gain_b, pos_a, pos_b};
             {fst, lw, p_split, p_bank} <= {first, len, split, bank};
-            {va, sa, vb, sb, vc, sc, vi, si, vd, ve, vf, vr, we} <= 13'd0;    // nothing of a cancelled pass written
+            {va, sa, vb, sb, vc, sc, vi, si, vd, vq, ve, vr, we} <= 13'd0;    // nothing of a cancelled pass written
             {f_one, f_hires, f_peak, f_src, f_wrap} <= {one, hires, peak, src, wrap};
             f_half <= one && !peak && !hires;
             f_two  <= !one && (peak || hires);
@@ -369,8 +384,9 @@ module trace_cols #(parameter AW = 15) (
             left  <= {(AW + 1){1'b0}};
             hleft <= 17'd0;
             {m_a, m_b, z_a, z_b, c_ok, n_a, n_b, j_a, j_b} <= 9'd0;
+            {z_al, z_ah, z_bl, z_bh} <= {MAX16, MIN16, MAX16, MIN16};
             {n_ta, n_ba, n_tb, n_bb, g_ta, g_ba, g_tb, g_bb} <= {2{32'hFF00_FF00}};    // none before the first
         end
-        if (rst) {req, busy, done, run, prep, va, vb, vc, vi, vd, ve, vf, vr, we} <= 15'd0;
+        if (rst) {req, busy, done, run, prep, va, vb, vc, vi, vd, vq, ve, vr, we} <= 15'd0;
     end
 endmodule

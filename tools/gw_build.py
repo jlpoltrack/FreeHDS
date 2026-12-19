@@ -5,6 +5,7 @@
     python3 tools/gw_build.py --no-td    # Yosys only
     python3 tools/gw_build.py --commit HASH   # in a git archive copy: the commit it was made from
     python3 tools/gw_build.py --top fh_bus_top   # stage 2's image: every traced ball an input but the bus's data
+    python3 tools/gw_build.py --seed 2   # TD's place seed 2 only, instead of trying 0-3 until timing is met
 
 TD runs where the environment says, and nowhere else:
     FREEHDS_TD_DIR    TD's folder on the build host (the one holding bin/td.sh)
@@ -14,6 +15,10 @@ Yosys comes from PATH, $OSS_CAD_SUITE/bin or SDKs/oss-cad-suite beside the Repos
 then the traced balls (constraints/balls.csv) serve placement and timing (gateware/constraints/README.md). A smaller top
 takes its ports' lines of pins.adc, checked the same way. Stage 2's top gives each ball it only listens to the weak
 pull of the level stock's gateware gives it (--levels, made by tools/re/fabric/stocklevels.py), and refuses without.
+
+TD places with seed 0 first and, if only the timing failed, again with seeds 1, 2 and 3, keeping the first build that
+meets it. The seed goes into BUILD's bits 3-1 (a seed-0 build's BUILD is the commit's alone), so the scope's BUILD and
+--commit --seed rebuild that bitstream exactly.
 """
 import argparse
 import collections
@@ -35,6 +40,7 @@ OUT = BUILD
 LUTS, REGS, M9K, M32K = 19600, 19600, 64, 16
 FIT = 0.75          # stay below this share so place and route still meets 125 MHz (docs/gateware-capabilities.md)
 TD_TIMEOUT = 1800
+SEEDS = (0, 1, 2, 3)    # TD's place seeds tried in turn: one build's slack moves +-0.4 ns with placement
 # Block RAMs whose start contents nothing needs (frame store, record, the MCU-loaded generator table), panel balls and
 # T13 that can't float during loading (outputs in stock's image too), SYN-5025 (no net named; the pin map build has
 # it too); TMST-7700 in td_checks
@@ -65,7 +71,8 @@ PIN_TEXT = ""       # the pin file the build used: td_checks holds TD's pad repo
 
 
 def build_id(commit):
-    """28 bits of the commit, then 1 in the lowest bit when gateware/ has uncommitted changes."""
+    """28 bits of the commit, then 1 in the lowest bit when gateware/ has uncommitted changes; bits 3-1 take the
+    place seed (with_seed)."""
     if commit:
         return int(commit[:7], 16) << 4
 
@@ -77,7 +84,12 @@ def build_id(commit):
     return int(git("rev-parse", "HEAD")[:7], 16) << 4 | dirty
 
 
-def stage(ident):
+def with_seed(ident, seed):
+    """BUILD for a place seed: in bits 3-1, beside the commit and the dirty bit."""
+    return ident & ~0xE | seed << 1
+
+
+def stage(ident, seed=0):
     """A clean copy of what the tools read, with the generated files."""
     work = OUT / "work"
     shutil.rmtree(work, ignore_errors=True)
@@ -108,7 +120,7 @@ def stage(ident):
     files = [p.relative_to(work).as_posix() for p in sorted(work.glob("rtl/**/*.v")) ]
     # build.tcl takes these; whether it writes a bitstream it decides itself, by pins.adc
     (work / "sources.tcl").write_text(f"set top {TOP}\nset pin_file {pins}\nset sdc {TOPS[TOP]['sdc']}\n"
-                                      "set sources {" + " ".join(files) + "}\n")
+                                      f"set seed {seed}\nset sources {{" + " ".join(files) + "}\n")
     return work, files
 
 
@@ -337,6 +349,8 @@ def td_run(work, host, folder):
 
 
 def td(work, host, folder):
+    """(outcome, worst setup slack or None): "met", "timing" when only the timing failed (another seed may meet
+    it), or "failed"."""
     r = td_run(work, host, folder)
     log = r.stdout + r.stderr
     (OUT / "td.log").write_text(log)
@@ -349,8 +363,9 @@ def td(work, host, folder):
         print(f"TD failed, see {OUT / 'td.log'}")
         print("\n".join(line for line in log.splitlines() if "ERROR" in line.upper())[-2000:])
         drop_bitstream()
-        return False
-    ok = td_report(log)
+        return "failed", None
+    met, warn, slack = td_report(log)
+    ok = met and not warn
     if ok and TOPS[TOP]["pulls"] and (OUT / f"{TOP}.bin").exists():
         bad = bit_checks(OUT / f"{TOP}.bin", PIN_TEXT, TOPS[TOP]["drive"])
         for w in bad:
@@ -360,7 +375,7 @@ def td(work, host, folder):
         ok = not bad
     if not ok:
         drop_bitstream()
-    return ok
+    return ("met" if ok else "timing" if not met and not warn else "failed"), slack
 
 
 def bit_checks(image, pin_text, drive):
@@ -412,7 +427,7 @@ def td_report(log):
         print("  " + w[:200])
     print("TD: bitstream " + (f"{OUT / (TOP + '.bin')}" if (OUT / f"{TOP}.bin").exists() else
                               "not written: no pin map (gateware/constraints/README.md)"))
-    return met and not warn
+    return met, warn, setup
 
 
 def held_port(warning):
@@ -468,6 +483,18 @@ def td_checks(log, used):
     return bad
 
 
+def sweep(seeds, attempt):
+    """[(seed, outcome, slack)] of attempt(seed) over seeds in turn, up to the first that meets timing; a failure that
+    isn't the timing's ends it too, as another placement won't mend it."""
+    tried = []
+    for seed in seeds:
+        outcome, slack = attempt(seed)
+        tried.append((seed, outcome, slack))
+        if outcome != "timing":
+            break
+    return tried
+
+
 def main():
     global TOP, OUT, LEVELS
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -476,23 +503,46 @@ def main():
     ap.add_argument("--top", choices=sorted(TOPS), default="fh_top",
                     help="fh_bus_top: stage 2's image (docs/gateware-bench.md); reports in build/gateware/<top>/")
     ap.add_argument("--levels", default=str(LEVELS), help="fh_bus_top: stock's level on each ball (stocklevels.py)")
+    ap.add_argument("--seed", type=int, choices=range(8), metavar="0-7",
+                    help=f"TD's place seed, this one only (default: {', '.join(map(str, SEEDS))} until one meets)")
     a = ap.parse_args()
     TOP, LEVELS = a.top, pathlib.Path(a.levels)
     OUT = BUILD if TOP == "fh_top" else BUILD / TOP
     OUT.mkdir(parents=True, exist_ok=True)
     ident = build_id(a.commit)
-    print(f"build {ident:08X}" + (" (uncommitted changes)" if ident & 1 else ""))
-    work, files = stage(ident)
     host, folder = os.environ.get("FREEHDS_TD_HOST"), os.environ.get("FREEHDS_TD_DIR")
     use_td = bool(host and folder) and not a.no_td
-    with concurrent.futures.ThreadPoolExecutor() as pool:   # neither reads what the other writes
-        placed = pool.submit(td, work, host, folder) if use_td else None
-        ok = yosys(work, files)
-        if placed:
-            ok = placed.result() and ok
-    if not use_td and not a.no_td:
-        print("TD: not run (FREEHDS_TD_HOST and FREEHDS_TD_DIR not set), so no timing")
-    return not ok
+    seeds = SEEDS if a.seed is None else (a.seed,)
+    synth = []
+
+    def attempt(seed):
+        ident_s = with_seed(ident, seed)
+        print(f"build {ident_s:08X}, place seed {seed}" + (" (uncommitted changes)" if ident & 1 else ""))
+        work, files = stage(ident_s, seed)
+        if synth:
+            return td(work, host, folder)
+        with concurrent.futures.ThreadPoolExecutor() as pool:   # neither reads what the other writes
+            placed = pool.submit(td, work, host, folder)
+            synth.append(yosys(work, files))
+            return placed.result()
+
+    if not use_td:
+        ident_s = with_seed(ident, seeds[0])
+        print(f"build {ident_s:08X}" + (" (uncommitted changes)" if ident & 1 else ""))
+        ok = yosys(*stage(ident_s, seeds[0]))
+        if not a.no_td:
+            print("TD: not run (FREEHDS_TD_HOST and FREEHDS_TD_DIR not set), so no timing")
+        return not ok
+    tried = sweep(seeds, attempt)
+    seed, outcome, _ = tried[-1]
+    slacks = ", ".join(f"seed {s} {'failed' if v is None else f'{v:+.3f} ns'}" for s, _, v in tried)
+    if outcome == "met":
+        print(f"TD: timing met with place seed {seed} ({slacks}); its outputs are in {OUT}; rebuild it with "
+              f"--commit {ident >> 4:07x} --seed {seed}" + (", but gateware/ had uncommitted changes" if ident & 1
+                                                            else ""))
+    else:
+        print(f"TD: no build met timing and its checks ({slacks}); {OUT} has place seed {seed}'s")
+    return not (outcome == "met" and synth[0])
 
 
 if __name__ == "__main__":
