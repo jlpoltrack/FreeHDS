@@ -147,7 +147,7 @@ static void restore(void) {
         if (c.on && c.range != st.was.range[ch - 1]) scope_set_range_ch(ch, st.was.range[ch - 1]);
     }
     scope_set_sweep(st.was.sweep);
-    if (!st.was.running) scope_run(false);
+    if (!st.was.running) scope_stop_now();  // stopped (or stopping) before: at once, no fresh record awaited
 }
 
 void autoset_start(uint32_t now) {
@@ -156,7 +156,7 @@ void autoset_start(uint32_t now) {
     scope_info(&si);
     scope_trigger(&t);
     st.was.tb = si.timebase;
-    st.was.running = si.running;
+    st.was.running = si.running && !si.stopping;
     st.was.sweep = t.sweep;
     st.source = (uint8_t)t.source;
     for (int ch = 1; ch <= 2; ch++) {

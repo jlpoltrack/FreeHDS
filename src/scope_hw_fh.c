@@ -553,7 +553,9 @@ static void fh_poll(struct scope_hw_status *st) {
         fh.armed_seen = true;
         fh.armed_at = now;
     }
-    if (fh.drawing && ((fpga_read(R_TRACE_CTRL) & CTRL_DRAWN) || now - fh.draw_at >= DRAW_WAIT_MS)) fh.drawing = false;
+    // signed: take_record above may set draw_at after `now` was read (review of 3b7d0776)
+    if (fh.drawing && ((fpga_read(R_TRACE_CTRL) & CTRL_DRAWN) || (int32_t)(now - fh.draw_at) >= (int32_t)DRAW_WAIT_MS))
+        fh.drawing = false;
     if (fh.att_wait && now - fh.att_since >= ATT_LIMIT_MS) {
         log_printf("FreeHDS gateware: the attenuator lines did not move in %u ms (FE_ATT %04X): captures go on",
                    ATT_LIMIT_MS, fpga_read(R_FE_ATT));

@@ -92,7 +92,7 @@ set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/fonts_text.c ../src/u
 set(SCOPE_SOURCES ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c
   ../src/ilv.c ../src/ctrfilter.c)
 add_executable(test_deepread test_deepread.c ../src/deepread.c ${SCOPE_SOURCES})
-add_executable(test_scope_hw test_scope_hw.c ${SCOPE_SOURCES})
+add_executable(test_scope_hw test_scope_hw.c ../src/deepread.c ${SCOPE_SOURCES})
 foreach(t deepread scope_hw)
   target_include_directories(test_${t} PRIVATE ../src)
   target_compile_options(test_${t} PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
@@ -508,6 +508,17 @@ endforeach()
 target_link_options(test_scope_ui PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_scope_ui PROPERTIES C_STANDARD 11)
 add_test(NAME scope_ui COMMAND test_scope_ui)
+
+# modes.c on scope.c and our backend with a fake ACQ_STATUS, its other neighbours stubbed: a screen change during a
+# waiting Stop leaves the scope stopped
+add_executable(test_modes test_modes.c ../src/modes.c ../src/deepread.c ../src/led.c ${SCOPE_SOURCES})
+target_include_directories(test_modes PRIVATE ../src)
+target_compile_options(test_modes PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_modes_env.h")
+target_link_options(test_modes PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_modes PROPERTIES C_STANDARD 11)
+add_test(NAME modes COMMAND test_modes)
 
 # keyev.c: press, hold, repeat, release, injection
 add_executable(test_keyev test_keyev.c ../src/keyev.c)

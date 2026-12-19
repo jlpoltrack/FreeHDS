@@ -1,11 +1,13 @@
 // Host test of the scope backend's choice (scope_hw.c): ours only for ID0 FH, ID1 DS and READY 1, read in that order
 // first in scope_init; anything else gets stock's backend and its boot setup. Stock's scope_display and scope_fresh_ms
 // against the arithmetic scope_ui.c and zoyi_scpi.c had before they moved into the backend (98750be8). Ours on a fake
-// ACQ_STATUS: a Stop during a capture of more than 1 s waits for it without blocking, a second Stop drops it.
+// ACQ_STATUS: a Stop during a capture of more than 1 s waits for it without blocking, a second Stop drops it; record
+// reads (deepread.c) during it refused without a restart; a mode change or a capture past its time stops at once.
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "deepread.h"
 #include "scope.h"
 #include "scope_hw.h"
 
@@ -23,7 +25,7 @@ static int failures, checks;
 
 static uint16_t ids[3];  // what 00, 04 and 49 answer
 static uint8_t reads[4];
-static uint32_t nreads, nwrites, first_writes[2];
+static uint32_t nreads, nwrites, first_writes[2], starts;  // starts: ours' CMD_START (10 = 1)
 static bool logged_ours;
 
 static uint32_t clock_ms;  // a millisecond a call; a test may jump it
@@ -35,6 +37,7 @@ void log_printf(const char *fmt, ...) { logged_ours = logged_ours || strstr(fmt,
 void fpga_write(uint8_t r, uint16_t v) {
     if (nwrites < 2) first_writes[nwrites] = (uint32_t)r << 16 | v;
     nwrites++;
+    starts += ids[2] == 1 && r == 0x10 && v == 1;
 }
 
 uint16_t fpga_read(uint8_t r) {
@@ -165,6 +168,67 @@ static void long_stop(void) {
     scope_set_depth(8000);
 }
 
+// Three record reads 500 ms apart (the decoder's tick), each refused; true if none restarted the capture
+static bool three_reads(void) {
+    uint32_t s0 = starts;
+    int8_t a[64];
+    bool refused = true;
+    for (int k = 0; k < 3; k++) {
+        clock_ms += 500;
+        scope_poll();
+        refused = refused && deep_read_at(1, a, 0, sizeof a) == -1;
+    }
+    return refused && starts == s0;
+}
+
+// Review of 316c12f7, the same capture: a read refused restarted it (a full setup), so it never completed and a Stop
+// waiting for it never ended. A mode change during the wait stops at once (it restarted the run); a Stop when the
+// capture is past its time (Normal, no trigger) too (owner, 2026-12-19).
+static void long_reads(void) {
+    scope_set_depth(65536);
+    scope_set_sweep(SCOPE_SWEEP_AUTO);  // runs
+    acq_status = 3;
+    scope_poll();
+    uint32_t busy = scope_busy_ms();
+    CHECK(busy > 1000 && three_reads() && scope_busy_ms() < busy - 1000);
+    uint32_t s0 = starts;
+    acq_status = 0x1D;
+    scope_poll();
+    CHECK(scope_busy_ms() == 0 && starts == s0);  // taken; the next capture waits for the trace pass (at most 50 ms)
+    clock_ms += 60;
+    scope_poll();
+    CHECK(starts == s0 + 1);
+    acq_status = 3;  // a Stop waits for that one, through the reads
+    scope_poll();
+    scope_run(false);
+    struct scope_info i;
+    scope_info(&i);
+    CHECK(i.stopping && three_reads());
+    acq_status = 0x1D;
+    scope_poll();
+    CHECK(stopped() && scope_has_record());
+    // Peak chosen while a Stop waits: stopped at once, not running again
+    scope_run(true);
+    acq_status = 3;
+    scope_poll();
+    scope_run(false);
+    scope_set_acq(SCOPE_ACQ_PEAK);
+    scope_poll();
+    CHECK(stopped());
+    scope_set_acq(SCOPE_ACQ_SAMPLE);
+    // Normal past its time: the Stop doesn't wait
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
+    acq_status = 3;
+    scope_poll();
+    clock_ms += scope_fresh_ms() + 100;
+    CHECK(scope_busy_ms() == UINT32_MAX);
+    scope_run(false);
+    scope_poll();
+    CHECK(stopped() && !scope_has_record());
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_set_depth(8000);
+}
+
 int main(void) {
     static const uint16_t others[][3] = {{0, 0, 1}, {0xFFFF, 0xFFFF, 0xFFFF}, {0x4453, 0x4648, 1}, {0x4648, 0, 1},
                                          {0, 0x4453, 1}, {0x4648, 0x4454, 1}, {0x4649, 0x4453, 1},
@@ -196,6 +260,7 @@ int main(void) {
     CHECK(scope_hw == &scope_hw_fh && logged_ours);
     CHECK(scope_can_hires() && scope_can_depth() && scope_depth_max() == 65536);
     long_stop();
+    long_reads();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

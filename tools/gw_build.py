@@ -458,7 +458,7 @@ def td(work, host, folder):
     if r.returncode or "FREEHDS: build finished" not in log or not (OUT / "route.timing").exists():
         print(f"TD failed, see {OUT / 'td.log'}")
         print("\n".join(line for line in log.splitlines() if "ERROR" in line.upper())[-2000:])
-        drop_bitstream()
+        drop_bitstream(work)
         return "failed", None
     met, warn, slack = td_report(log)
     ok = met and not warn
@@ -472,7 +472,7 @@ def td(work, host, folder):
         LAST["io_faults"] += len(bad)
         ok = not bad
     if not ok:
-        drop_bitstream()
+        drop_bitstream(work)
     return ("met" if ok else "timing" if not met and not warn else "failed"), slack
 
 
@@ -507,12 +507,14 @@ def read_image(image):
     return fpgaio.decode(fpgaio.read_bits(str(image))[0], fpgaio.load_db())
 
 
-def drop_bitstream():
-    """A build that failed its timing or checks leaves no bitstream that could be taken for a good one."""
-    for name in (f"{TOP}.bit", f"{TOP}.bin"):
-        if (OUT / name).exists():
-            (OUT / name).unlink()
-            print(f"TD: {name} removed: the build failed")
+def drop_bitstream(work):
+    """A build that failed its timing or checks leaves no bitstream that could be taken for a good one: neither the
+    copy in OUT nor TD's own in the work folder, which the last seed tried leaves behind."""
+    for folder in (OUT, work):
+        for name in (f"{TOP}.bit", f"{TOP}.bin"):
+            if (folder / name).exists():
+                (folder / name).unlink()
+                print(f"TD: {folder.name}/{name} removed: the build failed")
 
 
 def td_report(log):

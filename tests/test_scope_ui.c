@@ -107,7 +107,11 @@ void selfcal_ui_cancelled(void) {}
 static uint32_t stat_baud;  // the last decode's rate, for the tag
 enum decode_proto decode_proto(void) { return proto; }
 void decode_set_proto(enum decode_proto p) { proto = p; }
-int decode_capture(void) { return 0; }
+static unsigned decodes;  // decode_capture calls
+int decode_capture(void) {
+    decodes++;
+    return 0;
+}
 void decode_status(struct decode_status *s) {
     memset(s, 0, sizeof *s);
     s->proto = proto;
@@ -399,6 +403,33 @@ static void test_refs_ours(void) {
     ours = false;
 }
 
+// Review of 316c12f7: the decoder's tick reads no record while a capture over the shown one runs (ours, 64K) or a Stop
+// waits for it; the fake's ACQ_STATUS never says ready, so it does run once the scope is stopped
+static void test_decode_busy(void) {
+    ours = true;
+    scope_init();
+    scope_settled();
+    scope_ui_init("test");
+    proto = DECODE_UART;
+    CHECK(scope_set_depth(65536), "64K");
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    for (int k = 0; k < 2000 && !scope_busy_ms(); k++) scope_poll();  // the attenuators settle (a ms a clock read)
+    decodes = 0;
+    for (int k = 0; k < 6; k++, now += 500) frame();
+    CHECK(scope_busy_ms() && decodes == 0, "running: %u decodes during the capture", decodes);
+    scope_run(false);
+    struct scope_info si;
+    scope_info(&si);
+    for (int k = 0; k < 4; k++, now += 500) frame();
+    CHECK(si.stopping && decodes == 0, "a Stop waiting: %u decodes", decodes);
+    scope_run(false);
+    for (int k = 0; k < 2; k++, now += 500) frame();
+    CHECK(decodes > 0, "stopped: %u decodes", decodes);
+    proto = DECODE_OFF;
+    scope_set_depth(8000);
+    ours = false;
+}
+
 int main(void) {
     scope_init();
     scope_ui_init("test");
@@ -409,6 +440,7 @@ int main(void) {
     test_cards_boxes();
     test_span_pan();
     test_refs_ours();
+    test_decode_busy();
     CHECK(bands_differ == 0, "%u bands drew another view than their frame's first", bands_differ);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

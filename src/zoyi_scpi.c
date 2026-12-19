@@ -777,6 +777,7 @@ static int lease_take(void) {
     struct scope_info si;
     scope_info(&si);
     if (si.running && si.state != SCOPE_STOP) {
+        if (si.stopping) return ERR_NO_DATA;  // no pause until the Stop's capture ends: nothing to wait for here
         uint32_t t0 = board_millis(), need = scope_fresh_ms(), gone = t0 - si.setup_ms;
         if (gone < need && need - gone > LEASE_WAIT_MS) return ERR_NO_DATA;
         // Then a capture under way that wrote over the shown record (ours, past half its ring): a pause would keep

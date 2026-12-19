@@ -22,6 +22,12 @@ int deep_read_at(int ch, int8_t *dst, uint32_t first, unsigned n) {
     // Stopped while reading: a capture finishing mid-read reset the window after the first block, and the
     // rest came at the screen's step (edges 25x too close, 2026-11-29). Nested in deep_hold() it is a no-op.
     bool held = deep_hold();
+    struct scope_info si;
+    scope_info(&si);
+    if (!held && si.running && !scope_paused()) {  // refused (ours: busy_ms, stopping): a restore would restart
+        info.timeouts++;                             // the capture under way, which a Stop may be waiting for
+        return -1;
+    }
     bool ok = scope_hw->record(ch, dst, first, n, w.len, &info);
     scope_deep_restore();
     deep_resume(held);

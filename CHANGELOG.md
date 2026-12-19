@@ -50,6 +50,11 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   stops at once. A host's read waits for the capture before it pauses (at most 1 s, else `NAN`), and a read that finds
   no record leaves the scope running instead of paused for good. References show while a Single is armed. Span Record
   reads again after a pan. Under stock a stored Hi-res no longer comes back after Sample, Peak, Sample.
+  Fixes from the review of the timing work: with a decoder on, such a capture completes and a waiting Stop ends (each
+  decode restarted the capture); a Stop when the capture has already waited past its time for a trigger stops at
+  once; a screen change, a new acquisition mode, Auto Setup or self calibration during a waiting Stop leaves the scope
+  stopped instead of running; a host's read during the wait answers `NAN` at once. A gateware build that fails
+  leaves no bitstream in its work folder either.
   Not yet run on a scope.
 - Under our gateware ([docs/gateware-firmware.md](docs/gateware-firmware.md#trigger-kinds-and-holdoff)): the trigger
   types pulse width, runt, window, slope, timeout and Nth edge, and holdoff (Settings > Trigger > Type and Holdoff;

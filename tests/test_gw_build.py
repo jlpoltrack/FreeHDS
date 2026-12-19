@@ -1,10 +1,12 @@
 """tools/gw_build.py's place seed sweep, with TD faked: seeds in turn until timing is met, the seed in BUILD and in
-build.tcl's place, a failure other than timing ending the sweep, --seed alone. The summary each build writes."""
+build.tcl's place, a failure other than timing ending the sweep, --seed alone. The summary each build writes. td()
+itself on a faked TD process: each seed's outcome, and no bitstream left by a failed one, in OUT or the work folder."""
 import contextlib
 import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -103,6 +105,69 @@ class Main(unittest.TestCase):
         self.assertFalse(code)
         self.assertEqual([s for s, _ in seen], [0, 1])
 
+
+class Outcome(unittest.TestCase):
+    """td() over a faked TD process (td_run) and its reports, per seed: {seed: (exit code, met, warnings, I/O
+    faults)}. Its own classification and bitstream dropping run as they are."""
+
+    FIG = dict(luts=11460, registers=10255, eram9k=61, eram32k=16, multipliers=15, setup_slack_ns=0.1,
+               hold_slack_ns=0.08, fmax_mhz=127.4, io_faults=0)
+
+    def run_main(self, results):
+        def fake_td_run(work, host, folder):
+            seed = int(re.search(r"^set seed (\d+)$", (work / "sources.tcl").read_text(), re.M)[1])
+            for name in ("route.area", "route.timing", "check.timing", f"{gw_build.TOP}.bit", f"{gw_build.TOP}.bin"):
+                (work / name).write_text("x")
+            return subprocess.CompletedProcess([], results[seed][0], f"FREEHDS: build finished\nseed {seed}\n", "")
+
+        def fake_report(log):
+            _, met, warn, _ = results[int(re.search(r"^seed (\d+)$", log, re.M)[1])]
+            gw_build.LAST.update(self.FIG, setup_slack_ns=0.1 if met else -0.2)
+            return met, warn, 0.1 if met else -0.2
+
+        def fake_checks(image, pin_text, drive):
+            return results[int(re.search(r"^seed (\d+)$", (gw_build.OUT / "td.log").read_text(), re.M)[1])][3]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(gw_build, "BUILD", Path(tmp)), \
+                mock.patch.object(gw_build, "td_run", fake_td_run), \
+                mock.patch.object(gw_build, "td_report", fake_report), \
+                mock.patch.object(gw_build, "bit_checks", fake_checks), \
+                mock.patch.object(gw_build, "image_io", lambda balls, pin_text: []), \
+                mock.patch.object(gw_build, "read_image", lambda image: {}), \
+                mock.patch.object(gw_build, "yosys", lambda work, files: True), \
+                mock.patch.dict(os.environ, {"FREEHDS_TD_HOST": "localhost", "FREEHDS_TD_DIR": "/nowhere"}), \
+                mock.patch.object(sys, "argv", ["gw_build.py", "--commit", "abcdef1"]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = gw_build.main()
+            summary = json.loads((gw_build.OUT / gw_build.SUMMARY).read_text())
+            left = sorted(str(f.relative_to(tmp)) for f in Path(tmp).rglob(f"{gw_build.TOP}.bi[nt]"))
+        self.assertEqual(gw_build.check_summary(summary), [])
+        return code, [(x["seed"], x["outcome"]) for x in summary["tried"]], summary["bitstream"], left
+
+    def test_timing_then_met(self):
+        code, tried, bit, left = self.run_main({0: (0, False, [], []), 1: (0, True, [], [])})
+        self.assertFalse(code)
+        self.assertEqual(tried, [(0, "timing"), (1, "met")])
+        self.assertTrue(bit)
+        self.assertIn("fh_top.bin", left)
+
+    def test_all_timing_leaves_no_bitstream(self):
+        code, tried, bit, left = self.run_main(dict.fromkeys(range(4), (0, False, [], [])))
+        self.assertTrue(code)
+        self.assertEqual(tried, [(s, "timing") for s in range(4)])
+        self.assertFalse(bit)
+        self.assertEqual(left, [])          # not even the work folder's, which the last seed leaves
+
+    def test_failures(self):
+        for res in ((0, False, ["a check"], []),     # timing and a check: not placement's alone
+                    (0, True, ["a check"], []),      # met, a check failed
+                    (0, True, [], ["A1: pull"]),     # met, a ball read back wrong
+                    (1, True, [], [])):              # TD itself failed
+            code, tried, bit, left = self.run_main({0: (0, False, [], []), 1: res})
+            self.assertTrue(code)
+            self.assertEqual(tried, [(0, "timing"), (1, "failed")], res)
+            self.assertFalse(bit)
+            self.assertEqual(left, [], res)
 
 
 class Summary(unittest.TestCase):

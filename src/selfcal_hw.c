@@ -77,7 +77,7 @@ static bool hw_begin(void *ctx, enum selfcal_step step, char *why, size_t cap) {
     sv.level[0] = scope_level_dc_uv(1);
     sv.level[1] = scope_level_dc_uv(2);
     sv.ch2_on = c2.on;
-    sv.running = si.running;
+    sv.running = si.running && !si.stopping;
     sv.tb = si.timebase;
     sv.sweep = t.sweep;
     sv.trig_source = t.source;
@@ -150,7 +150,7 @@ static void hw_end(void *ctx) {
     if (sv.peak) scope_set_peak(true);
     scope_level_dc_restore(1, sv.level[0]);  // after the positions: valid only at those
     scope_level_dc_restore(2, sv.level[1]);
-    if (!sv.running) scope_run(false);
+    if (!sv.running) scope_stop_now();  // stopped (or stopping) before: at once, no fresh record awaited
     log_printf("self calibration: settings restored");
 }
 
