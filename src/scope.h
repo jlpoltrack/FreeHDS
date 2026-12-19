@@ -45,13 +45,36 @@ struct scope_channel {
     uint8_t rec_range;  // the stored record's range: the one at the stop while stopped (V/div changes rescale the view)
 };
 
+// Trigger kinds, our gateware's TRG_MODE kinds 0-6 (docs/gateware-registers.md); stock's gateware has Edge only
+enum scope_trig_kind {
+    SCOPE_TK_EDGE, SCOPE_TK_PULSE, SCOPE_TK_RUNT, SCOPE_TK_WINDOW, SCOPE_TK_SLOPE, SCOPE_TK_TIMEOUT, SCOPE_TK_NTH,
+    SCOPE_TK_COUNT
+};
+// A pulse width's or a slope's time t against the limits, strictly, as OpenOSC's TRIG:WHEN: t > lower, t < upper,
+// between, outside, or any t. Greater is 0, the stored default.
+enum scope_when {
+    SCOPE_WHEN_GREATER, SCOPE_WHEN_LESS, SCOPE_WHEN_INSIDE, SCOPE_WHEN_OUTSIDE, SCOPE_WHEN_ANY, SCOPE_WHENS
+};
+#define SCOPE_TRIG_NS_MIN 1U              // the limits' range, OpenOSC's (1 ns to 1 s); holdoff 0 (off) to 1 s
+#define SCOPE_TRIG_NS_MAX 1000000000U
+#define SCOPE_TRIG_LOW_NS 1000U           // the defaults, OpenOSC's: 1 us and 10 us
+#define SCOPE_TRIG_UP_NS 10000U
+#define SCOPE_TRIG_NTH_DEFAULT 2U         // the Nth edge: 1 to 65535
+#define SCOPE_TRIG_NTH_MAX 65535U
+
 struct scope_trigger {
     uint8_t source;  // 1 or 2
-    bool falling;
+    bool falling;    // also a pulse's or runt's polarity (negative), window's exit, timeout's low
     enum scope_sweep sweep;
     int64_t level_uv;  // of the source channel, at the probe tip, in microvolts as stock keeps it; the coupling in use
     int level_mv;      // the same in whole mV
     bool ac;       // trigger coupling AC (reg 0x2F = 1), else DC
+    enum scope_trig_kind kind;
+    enum scope_when when;
+    uint32_t low_ns, up_ns;  // the limits; Timeout's time and the Nth edge's idle time are the lower one
+    uint32_t hold_ns;        // holdoff, 0 off
+    uint16_t nth;
+    int64_t level2_uv;       // the second level (runt, window, slope), as level_uv
 };
 
 // FPGA measurement registers of one channel (fpga-registers.md, "Measurements and counters"), plus scaling
@@ -142,6 +165,18 @@ void scope_set_trigger_mv(int mv);   // source channel, at the probe tip; whole 
 void scope_set_trigger_uv(int64_t uv);  // the same in microvolts: a count is 0.4 mV at 10 mV/div
 // Stock's 08041C6C: 0x2F and the levels. Each channel keeps one level per coupling; AC's excludes the position.
 void scope_set_coupling(bool ac);
+// The trigger kinds, their limits, the second level and holdoff: our gateware only (false under stock's, which keeps
+// Edge without holdoff). Times in ns, SCOPE_TRIG_NS_MIN to _MAX (holdoff from 0); false outside.
+bool scope_can_trig_kinds(void);
+bool scope_set_trig_kind(enum scope_trig_kind k);
+bool scope_set_trig_when(enum scope_when w);
+bool scope_set_trig_time(bool upper, uint32_t ns);
+bool scope_set_holdoff(uint32_t ns);
+bool scope_set_nth(unsigned n);
+bool scope_set_trigger2_uv(int64_t uv);   // the second level, as scope_set_trigger_uv
+bool scope_trig_two_levels(void);         // the kind set uses the second level
+bool scope_trig_kind_timed(enum scope_trig_kind k);  // pulse width and slope: the limits and TRIG:WHEN
+uint32_t scope_trig_step_ns(void);        // the trigger's sample time at the timebase set: 4 interleaved, else 8
 void scope_measure(int ch, struct scope_meas *m);
 // Stock's screen readout: n values of CH1 or CH2 (n = SCOPE_SCREEN_POINTS) as 300 (max, min) pairs; -1 if the FPGA
 // isn't ready in time. Where the FPGA gives one value per column (100 ns/div and faster) each is sent twice.

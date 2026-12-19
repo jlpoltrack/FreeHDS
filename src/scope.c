@@ -4,6 +4,7 @@
 
 #include "board.h"
 #include "cal.h"
+#include "hot.h"
 #include "ilv.h"
 #include "log.h"
 #include "scope_hw.h"
@@ -54,9 +55,10 @@ static const uint16_t fb_pos_ch1[RANGE_COUNT] = {0x3AAF, 0x3AA5, 0x3A79, 0x3A43,
 // Stock's saved settings on this unit: CH1 1 V DC, trigger 480 mV rising auto (AC level 0); CH2 off at 100 mV, -2 div
 // (the probes are ours: 10X)
 struct scope_core sc = {
-    .ch1 = {6, 0, 480000, true, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 6},
-    .ch2 = {3, -50, 0, false, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 3},
-    .trig = {1, false, false, SCOPE_SWEEP_AUTO},
+    .ch1 = {6, 0, 480000, true, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 6, 0, 0},
+    .ch2 = {3, -50, 0, false, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 3, 0, 0},
+    .trig = {.source = 1, .sweep = SCOPE_SWEEP_AUTO, .nth = SCOPE_TRIG_NTH_DEFAULT, .low_ns = SCOPE_TRIG_LOW_NS,
+             .up_ns = SCOPE_TRIG_UP_NS},
     .tb = TB_BOOT,
     .tb_applied = TB_BOOT,
 };
@@ -578,6 +580,77 @@ void scope_set_coupling(bool ac) {
     log_printf("trigger coupling %s", ac ? "AC" : "DC");
 }
 
+// ---- our gateware's trigger kinds (docs/gateware-firmware.md "Trigger kinds"): each a setting the backend writes ----
+
+bool scope_can_trig_kinds(void) { return scope_hw->trig_kinds; }
+
+bool scope_trig_two_levels(void) {
+    return sc.trig.kind == SCOPE_TK_RUNT || sc.trig.kind == SCOPE_TK_WINDOW || sc.trig.kind == SCOPE_TK_SLOPE;
+}
+
+bool scope_trig_kind_timed(enum scope_trig_kind k) { return k == SCOPE_TK_PULSE || k == SCOPE_TK_SLOPE; }
+
+uint32_t scope_trig_step_ns(void) {
+    struct timebase_acq a;
+    timebase_acq_roll(sc.tb, !scope_two(), rolls(sc.tb), &a);
+    return a.mul == 2 ? 4U : 8U;  // the trigger compares every sample: 125 MS/s a lane, 250 interleaved
+}
+
+SLOW static void trig_changed(const char *what, long v) {
+    scope_hw->trigger();
+    log_printf("trigger %s %ld", what, v);
+}
+
+SLOW bool scope_set_trig_kind(enum scope_trig_kind k) {
+    if ((unsigned)k >= SCOPE_TK_COUNT || (k != SCOPE_TK_EDGE && !scope_hw->trig_kinds)) return false;
+    if (k == sc.trig.kind) return true;  // stock's Edge: nothing written
+    sc.trig.kind = (uint8_t)k;
+    trig_changed("kind", (long)k);
+    return true;
+}
+
+SLOW bool scope_set_trig_when(enum scope_when w) {
+    if ((unsigned)w >= SCOPE_WHENS || !scope_hw->trig_kinds) return false;
+    sc.trig.when = (uint8_t)w;
+    trig_changed("condition", (long)w);
+    return true;
+}
+
+SLOW bool scope_set_trig_time(bool upper, uint32_t ns) {
+    if (ns < SCOPE_TRIG_NS_MIN || ns > SCOPE_TRIG_NS_MAX || !scope_hw->trig_kinds) return false;
+    *(upper ? &sc.trig.up_ns : &sc.trig.low_ns) = ns;
+    trig_changed(upper ? "upper ns" : "lower ns", (long)ns);
+    return true;
+}
+
+SLOW bool scope_set_holdoff(uint32_t ns) {
+    if (ns > SCOPE_TRIG_NS_MAX || (ns && !scope_hw->trig_kinds)) return false;
+    if (ns == sc.trig.hold_ns) return true;  // stock's 0: nothing written
+    sc.trig.hold_ns = ns;
+    trig_changed("holdoff ns", (long)ns);
+    return true;
+}
+
+SLOW bool scope_set_nth(unsigned n) {
+    if (n < 1 || n > SCOPE_TRIG_NTH_MAX || !scope_hw->trig_kinds) return false;
+    sc.trig.nth = (uint16_t)n;
+    trig_changed("nth", (long)n);
+    return true;
+}
+
+// As the first level: whole counts within +-4 div on screen, one per channel and coupling
+SLOW bool scope_set_trigger2_uv(int64_t uv) {
+    if (!scope_hw->trig_kinds) return false;
+    struct chan *c = scope_chan(sc.trig.source);
+    long vdiv = ranges[c->range].mv;
+    uv = uv > 50000000000LL ? 50000000000LL : uv < -50000000000LL ? -50000000000LL : uv;
+    int n = level_clamp(scope_level_pos(c), cal_trig_counts(uv, vdiv * c->probe));
+    *scope_level2_of(c) = counts_uv(n, vdiv);
+    scope_hw->levels(sc.trig.source);
+    log_printf("trigger level 2 CH%d %ld uV at the BNC (%d counts)", sc.trig.source, (long)*scope_level2_of(c), n);
+    return true;
+}
+
 bool scope_set_probe(int ch, int factor) {
     if ((ch != 1 && ch != 2) || (factor != 1 && factor != 10 && factor != 100 && factor != 1000)) return false;
     scope_chan(ch)->probe = (uint16_t)factor;
@@ -594,6 +667,8 @@ bool scope_set_pos(int ch, int counts) {
     long vdiv = ranges[c->range].mv;
     int n = cal_trig_counts(c->trig_uv, vdiv), m = level_clamp(c->pos, n);
     if (m != n) c->trig_uv = counts_uv(m, vdiv);
+    n = cal_trig_counts(c->trig2_uv, vdiv), m = level_clamp(c->pos, n);
+    if (m != n) c->trig2_uv = counts_uv(m, vdiv);
     bench(pos_bit(ch));
     scope_hw->position(ch);
     log_printf("CH%d position %d counts: 5%d=%04X", ch, counts, ch == 1 ? 0 : 1, pos_dac(ch, c));
@@ -648,6 +723,13 @@ void scope_trigger(struct scope_trigger *t) {
     t->level_uv = (int64_t)*scope_level_of(c) * c->probe;
     t->level_mv = (int)(t->level_uv >= 0 ? (t->level_uv + 500) / 1000 : -((-t->level_uv + 500) / 1000));
     t->ac = sc.trig.ac;
+    t->kind = (enum scope_trig_kind)sc.trig.kind;
+    t->when = (enum scope_when)sc.trig.when;
+    t->low_ns = sc.trig.low_ns;
+    t->up_ns = sc.trig.up_ns;
+    t->hold_ns = sc.trig.hold_ns;
+    t->nth = sc.trig.nth;
+    t->level2_uv = (int64_t)*scope_level2_of(c) * c->probe;
 }
 
 void scope_info(struct scope_info *s) {

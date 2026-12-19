@@ -80,8 +80,11 @@ typedef struct {
     const char *key_title[4];  // soft keys F1-F4 while no menu is open: OpenOSC's cards
     char key_value[4][16];
     uint8_t key_colour[4];     // the colour of what a card acts on: its value, its fill when selected
-    bool trig_falling;         // the status bar's trigger summary: edge, source (trig_ch) and level
+    bool trig_falling;         // the status bar's trigger summary: edge (or kind), source (trig_ch) and level
     char trig_level[10];
+    uint8_t trig_kind;         // scope.h's enum scope_trig_kind: its glyph in the top bar (0 Edge, stock's only)
+    bool trig_two;             // a second level (runt, window, slope): its marker too, hollow
+    int16_t trig_y2;           // that level, as trig_y
     uint8_t key_sel;           // 1-4: F1-F4 owns the arrows (drawn selected); 0 none
     bool cards;                // the two-line cards over the grid's foot (after a key); else values under the grid
     int32_t gen_hz, gen_mvpp, gen_offset_mv;  // not drawn here: an open generator menu shows them

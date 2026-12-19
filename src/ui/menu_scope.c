@@ -34,6 +34,9 @@ static const char *const autooff[] = {"Never", "10min", "30min", "1h", 0};
 static const ui_num_t ch_pos = {-400, 400, 2, 3, "div", false};
 static const ui_num_t tb_pos = {-5000, 5000, 2, 4, "div", false};
 static const ui_num_t trig_level = {-40000000, 40000000, 3, 8, "V", false};  // mV at the tip: 4 div at 10 kV/div, 1000X
+static const ui_num_t trig_time = {1, 999999999, 3, 9, "us", true};  // ns, OpenOSC's 1 ns to 1 s; steps of a sample
+static const ui_num_t trig_hold = {0, 999999999, 3, 9, "us", true};  // 0 off
+static const ui_num_t trig_nth = {1, 65535, 0, 5, 0, false};
 static const ui_num_t gen_freq = {1, 25000000, 0, 8, "Hz", true};  // the sine's limit; other shapes clamped lower
 static const ui_num_t gen_amp = {10, 5000, 3, 4, "Vpp", false};  // mV, at the load (half the limits at 50 ohm: gen.c refuses)
 static const char *const gen_loads[] = {"High-Z", "50\x81", 0};  // 50 ohm (UI_OHM)
@@ -71,7 +74,70 @@ static const ui_item_t trig_items[] = {
     {"Force trigger", UI_ITEM_ACTION, UI_TRIG_FORCE, 0},  // also in Analyze
     {"Save on Single", UI_ITEM_TOGGLE, UI_TRIG_SAVE, 0},   // a screenshot of each finished Single
 };
-PAGE(ui_trigger_menu, "Trigger", trig_items);
+ui_page_t ui_trigger_menu = {"Trigger", trig_items, COUNT(trig_items), 0};
+
+// Our gateware's Trigger page: every row with the kinds it shows for (bit k: kind k), in order. The direction row
+// is named for what it picks in each kind; Lower is also Timeout's time and the Nth edge's idle time.
+static const char *const trig_kind_names[] = {"Edge", "Pulse", "Runt", "Window", "Slope", "Timeout", "Nth edge", 0};
+static const char *const polarities[] = {"Positive", "Negative", 0};
+static const char *const windows[] = {"Enter", "Exit", 0};
+static const char *const stays[] = {"High", "Low", 0};
+static const char *const whens[] = {"Greater", "Less", "Inside", "Outside", "Any", 0};  // scope.h enum scope_when
+#define K_ALL 0x7FU
+#define K_EDGE 0x01U
+#define K_PULSE 0x02U
+#define K_RUNT 0x04U
+#define K_WINDOW 0x08U
+#define K_SLOPE 0x10U
+#define K_TIMEOUT 0x20U
+#define K_NTH 0x40U
+static const ui_item_t trig_all[] = {
+    {"Type", UI_ITEM_CHOICE, UI_TRIG_KIND, trig_kind_names},
+    {"Source", UI_ITEM_CHOICE, UI_TRIG_SOURCE, sources},
+    {"Edge", UI_ITEM_CHOICE, UI_TRIG_EDGE, edges},
+    {"Polarity", UI_ITEM_CHOICE, UI_TRIG_EDGE, polarities},
+    {"Window", UI_ITEM_CHOICE, UI_TRIG_EDGE, windows},
+    {"Slope", UI_ITEM_CHOICE, UI_TRIG_EDGE, edges},
+    {"Stays", UI_ITEM_CHOICE, UI_TRIG_EDGE, stays},
+    {"Level", UI_ITEM_NUMBER, UI_TRIG_LEVEL, &trig_level},
+    {"Level 2", UI_ITEM_NUMBER, UI_TRIG_LEVEL2, &trig_level},
+    {"When", UI_ITEM_CHOICE, UI_TRIG_WHEN, whens},
+    {"Lower", UI_ITEM_NUMBER, UI_TRIG_TLOW, &trig_time},
+    {"Upper", UI_ITEM_NUMBER, UI_TRIG_TUP, &trig_time},
+    {"Time", UI_ITEM_NUMBER, UI_TRIG_TLOW, &trig_time},
+    {"Idle", UI_ITEM_NUMBER, UI_TRIG_TLOW, &trig_time},
+    {"Count", UI_ITEM_NUMBER, UI_TRIG_NTH, &trig_nth},
+    {"Trigger 50%", UI_ITEM_ACTION, UI_AN_LEVEL50, 0},
+    {"Sweep", UI_ITEM_CHOICE, UI_TRIG_SWEEP, ui_sweep_names},
+    {"Coupling", UI_ITEM_CHOICE, UI_TRIG_COUPLING, ui_coupling_names},
+    {"Holdoff", UI_ITEM_NUMBER, UI_TRIG_HOLD, &trig_hold},
+    {"Force trigger", UI_ITEM_ACTION, UI_TRIG_FORCE, 0},
+    {"Save on Single", UI_ITEM_TOGGLE, UI_TRIG_SAVE, 0},
+};
+static const uint8_t trig_kinds[] = {
+    K_ALL, K_ALL, K_EDGE | K_NTH, K_PULSE | K_RUNT, K_WINDOW, K_SLOPE, K_TIMEOUT, K_ALL, K_RUNT | K_WINDOW | K_SLOPE,
+    K_PULSE | K_SLOPE, K_PULSE | K_SLOPE, K_PULSE | K_SLOPE, K_TIMEOUT, K_NTH, K_NTH, K_ALL, K_ALL, K_ALL, K_ALL, K_ALL,
+    K_ALL,
+};
+_Static_assert(sizeof trig_kinds == COUNT(trig_all), "the kinds of every row");
+_Static_assert(COUNT(trig_kind_names) == UI_TRIG_KINDS + 1, "a name per kind");
+#define TRIG_ROWS_MAX 14U  // Slope's
+static ui_item_t trig_rows[TRIG_ROWS_MAX];
+
+unsigned ui_trig_rows(bool kinds, unsigned kind) {
+    static uint8_t shown = 0xFF;  // the kind the rows hold; 0xFF stock's
+    uint8_t want = kinds && kind < UI_TRIG_KINDS ? (uint8_t)kind : 0xFFU;
+    if (want != shown) {
+        shown = want;
+        unsigned n = 0;
+        for (unsigned i = 0; i < COUNT(trig_all) && want != 0xFF; i++) {
+            if ((trig_kinds[i] >> want & 1U) && n < TRIG_ROWS_MAX) trig_rows[n++] = trig_all[i];
+        }
+        ui_trigger_menu.items = want == 0xFF ? trig_items : trig_rows;
+        ui_trigger_menu.count = (uint8_t)(want == 0xFF ? COUNT(trig_items) : n);
+    }
+    return ui_trigger_menu.count;
+}
 
 static const ui_item_t acq_items[] = {
     {"Mode", UI_ITEM_CHOICE, UI_ACQ_MODE, acq_modes},

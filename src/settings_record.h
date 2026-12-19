@@ -11,6 +11,18 @@
 
 #define SETTINGS_VERSION 1  // change it whenever struct settings changes: older records then give defaults
 
+// Our gateware's trigger kinds (2026-12-19): zeros are the defaults, Edge, Greater, 1 us and 10 us, the 2nd edge, no
+// holdoff, level 2 at 0 V. Stock's gateware keeps the block as stored (settings_trig_valid; settings.c)
+struct settings_trig {
+    uint8_t kind, when;        // enum scope_trig_kind, scope_when
+    uint16_t nth;              // 0: SCOPE_TRIG_NTH_DEFAULT
+    uint32_t low_ns, up_ns;    // 0: SCOPE_TRIG_LOW_NS, SCOPE_TRIG_UP_NS
+    uint32_t hold_ns;          // 0: off
+    int16_t level2;            // counts of the source's V/div at its probe tip, as trig_mv's (within +-100)
+    uint8_t check;             // settings_trig_seal's: 0 with every field zero
+    uint8_t spare[5];          // zero, any content accepted: for later fields of this block
+};
+
 // Laid out without padding, so two copies compare with memcmp
 struct settings {
     double gen_freq_hz;
@@ -48,6 +60,7 @@ struct settings {
     uint8_t acq_ext;         // SETTINGS_A_*: the record length's code, high resolution; settings_acq()
     uint8_t acq_check;       // acq_ext ^ SETTINGS_A_CHECK, or 0 with it
     uint8_t spare_acq[6];    // zero, any content accepted: for later fields of this block
+    struct settings_trig trig;  // offset 144 (2026-12-19): our gateware's trigger kinds, a block of its own
 };
 #define SETTINGS_MEAS_CORE 9U  // panel rows meas_on keeps: 0.6 refuses a record with more
 #define SETTINGS_METER_FUNC_TEMP 13U  // the removed thermocouple function: a record with it starts in DC V
@@ -68,6 +81,11 @@ struct settings {
 #define SETTINGS_V1C_LEN 120U // the record before `trend_span`: the same first 120 bytes
 #define SETTINGS_V1D_LEN 128U // the record before `hv_off`: the most older builds read (their SLOG_MAX)
 #define SETTINGS_V1E_LEN 136U // the record before `acq_ext`
+#define SETTINGS_V1F_LEN 144U // the record before `trig`
+
+// The trigger block: fields in range and its check right (zeros pass); seal writes the check
+bool settings_trig_valid(const struct settings_trig *t);
+void settings_trig_seal(struct settings_trig *t);
 
 // Acquire's settings under our gateware (2026-12-18): Record's code in bits 0-2 (0 8000, 1 4000, 2-4 16384-65536,
 // settings.c maps them) and Mode High resolution in bit 3, which then writes Sample in flags, so an older build or

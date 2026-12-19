@@ -51,6 +51,12 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   no record leaves the scope running instead of paused for good. References show while a Single is armed. Span Record
   reads again after a pan. Under stock a stored Hi-res no longer comes back after Sample, Peak, Sample.
   Not yet run on a scope.
+- Under our gateware ([docs/gateware-firmware.md](docs/gateware-firmware.md#trigger-kinds-and-holdoff)): the trigger
+  types pulse width, runt, window, slope, timeout and Nth edge, and holdoff (Settings > Trigger > Type and Holdoff;
+  OpenOSC's `TRIG:MODE`, `TRIG:POL`, `TRIG:WHEN`, `TRIG:TIME:LOW|UPP`, `TRIG:LEV:LOW|HIGH`, and ours where it has none:
+  `TRIG:MODE WIND|TIM|NEDG`, `:TRIGger:HOLDoff`, `:TRIGger:NEDGe:EDGE`). The top bar shows the type's sign, and a
+  hollow `T` the second level. Stock's gateware: Edge only, its rows and replies unchanged; a stored type stays in the
+  settings for ours. Not yet run on a scope.
 - Under our gateware the first two references shown (R1-R4, Settings > Reference, `:REFerence`) are drawn by the
   gateware's two reference slots, the others by the firmware as before; they look the same and sit in the same place
   ([docs/gateware-firmware.md](docs/gateware-firmware.md#references)). Stock's gateware: no change. Not yet run on a

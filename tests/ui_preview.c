@@ -181,6 +181,9 @@ static bool enabled(uint16_t id) {  // every row, but the decode ones as scope_u
     if (id == UI_DEC_SOURCE) return !pair || store[UI_DEC_INPUT & 0xFF];
     if (id == UI_DEC_BAUD) return p == 1 || (p >= 4 && p <= 8 && p != 7);  // UART, RS-232, RS-485, LIN, Modbus
     if (id == UI_DEC_BITRATE) return p == 7;
+    int w = store[UI_TRIG_WHEN & 0xFF];  // pulse width's limits as scope_ui.c greys them: Greater takes the lower
+    if (id == UI_TRIG_TUP) return w == 1 || w == 2 || w == 3;
+    if (id == UI_TRIG_TLOW) return w != 1 && w != 4;
     return true;
 }
 static const ui_menu_ops_t ops = {get, set, 0, enabled, NULL};
@@ -703,6 +706,39 @@ int main(int argc, char **argv) {
     save(argv[1], "menu-acquire-ours");
     ui_acq_offer(false, false);
     store[UI_ACQ_MODE & 0xFF] = store[UI_ACQ_DEPTH & 0xFF] = 0;
+
+    // Our gateware's trigger kinds: the Trigger page of a pulse width and of the Nth edge; each kind's glyph in the
+    // top bar, and the second level's hollow marker for runt, window and slope (2 div below the first)
+    store[UI_TRIG_TLOW & 0xFF] = 1000;
+    store[UI_TRIG_TUP & 0xFF] = 10000;
+    store[UI_TRIG_NTH & 0xFF] = 2;
+    store[UI_TRIG_LEVEL2 & 0xFF] = -1520;
+    store[UI_TRIG_KIND & 0xFF] = 1;
+    ui_trig_rows(true, 1);
+    ui_menu_open(&m, &ui_settings_menu, &ops);
+    press(&m, (const int[]){KEY_DOWN, KEY_DOWN, KEY_RIGHT, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN}, 8);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-trigger-pulse");
+    store[UI_TRIG_KIND & 0xFF] = 6;
+    ui_trig_rows(true, 6);
+    ui_menu_open(&m, &ui_settings_menu, &ops);
+    press(&m, (const int[]){KEY_DOWN, KEY_DOWN, KEY_RIGHT}, 3);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-trigger-nth");
+    ui_trig_rows(false, 0);
+    store[UI_TRIG_KIND & 0xFF] = 0;
+    static const char *const kinds[] = {"pulse", "runt", "window", "slope", "timeout", "nth"};
+    for (unsigned k = 1; k <= 6; k++) {
+        char name[32] = "scope-trig-";
+        strcat(name, kinds[k - 1]);
+        view.trig_kind = (uint8_t)k;
+        view.trig_two = k >= 2 && k <= 4;
+        view.trig_y2 = (int16_t)(view.trig_y - 50);
+        view.trig_falling = k == 2;  // a negative runt: the glyph upside down
+        scope_screen();
+        save(argv[1], name);
+    }
+    view.trig_kind = 0, view.trig_two = false, view.trig_y2 = 0, view.trig_falling = false;
 
     ui_menu_open(&m, &ui_gen_menu, &ops);
     ui_scope_draw(&view, &m);

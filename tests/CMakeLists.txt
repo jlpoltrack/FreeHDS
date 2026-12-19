@@ -110,8 +110,9 @@ endforeach()
 # test_gw_meas: measurements, counters, Auto Setup, 64K records and high resolution (step 5).
 # test_gw_scpi: zoyi_scpi.c's ACQ:MDEP and record queries on it (step 5).
 # test_gw_refs: the reference waveforms in the gateware's two slots and the MCU's frame.
+# test_gw_trig: the trigger kinds, holdoff and their counts at each timebase.
 include(${CMAKE_CURRENT_SOURCE_DIR}/gw_model.cmake)
-foreach(t gw_harness gw_scope gw_fpga_bench gw_display gw_meas gw_scpi gw_refs)
+foreach(t gw_harness gw_scope gw_fpga_bench gw_display gw_meas gw_scpi gw_refs gw_trig)
   if(TARGET gw_model)
     add_executable(test_${t} test_${t}.c ${SCOPE_SOURCES} ../src/deepread.c)
     if(t STREQUAL gw_fpga_bench)
