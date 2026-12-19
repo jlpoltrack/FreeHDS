@@ -8,12 +8,20 @@ import math
 import random
 import sys
 import tempfile
+import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import gw_bench as gb  # noqa: E402
+
+try:
+    import hds25s
+except ImportError:      # no .venv: the library's error is all these tests need
+    hds25s = types.ModuleType("hds25s")
+    hds25s.HDS25SError = type("HDS25SError", (Exception,), {})
+    sys.modules["hds25s"] = hds25s
 
 
 class Fake:
@@ -339,6 +347,61 @@ class Adc(unittest.TestCase):
             w = json.loads(out.read_text())["window"]
             self.assertEqual((w["edges"], w["length"], w["points"]), ([0, 1], 64, [0, 21, 42]))
 
+
+
+class Stage2(unittest.TestCase):
+    """The one run of stage 2's image: golden is loaded again however it ends."""
+
+    def run_with(self, version=0x8001, stuck=0, gateware="freehds", back=True, fail=0, broken=False):
+        state = dict(gateware=gateware, tries=0, golden=0, t=0.0)
+
+        class Scope(Fake):
+            def query(self, cmd):
+                if broken and cmd.startswith(":DEBug:FPGA:BUS?"):
+                    raise hds25s.HDS25SError("no reply")
+                if cmd == ":SYST:GATE:INFO?":
+                    return f"C84015,{state['gateware']},0,851968,786432,160"
+                return super().query(cmd)
+
+            def write(self, cmd):
+                if cmd == ":SYST:GATE:REL GOLD":
+                    state["golden"] += 1
+                    if back:
+                        state["gateware"] = "stock"
+                    raise OSError(5, "Input/Output Error")     # the scope starts over under the link
+                super().write(cmd)
+
+        def open_():
+            state["tries"] += 1
+            if state["tries"] <= fail:
+                raise hds25s.HDS25SError("not there yet")
+            s = Scope(stuck=stuck)
+            s.regs |= {5: version, 8: 1}
+            return s
+
+        def sleep(t):
+            state["t"] += t
+        with redirect_stdout(io.StringIO()) as out:
+            v = gb.stage2(args(count=3_000_000), open_, sleep=sleep, now=lambda: state["t"])
+        return v, state["golden"], out.getvalue()
+
+    def test_good(self):
+        v, golden, text = self.run_with(fail=5)
+        self.assertEqual((v, golden), (gb.SAME, 1))
+        self.assertIn("no access in 3,000,000 failed", text)
+        self.assertIn("stock's gateware runs again", text)
+
+    def test_golden_whatever_happens(self):
+        for kw in (dict(version=0x0001), dict(stuck=0x100), dict(broken=True), dict(gateware="none")):
+            v, golden, text = self.run_with(**kw)
+            self.assertEqual((v, golden), (gb.STOP, 1), kw)
+        v, golden, text = self.run_with(back=False)
+        self.assertEqual((v, golden), (gb.STOP, 1))
+        self.assertIn("SWITCH THE SCOPE OFF", text)
+
+    def test_nothing_to_test(self):
+        self.assertEqual(self.run_with(gateware="stock")[:2], (gb.STOP, 0))
+        self.assertEqual(self.run_with(fail=10_000)[:2], (gb.STOP, 0))
 
 
 class Levels(unittest.TestCase):

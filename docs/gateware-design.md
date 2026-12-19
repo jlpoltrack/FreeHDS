@@ -113,8 +113,8 @@ What differs from the first thoughts, and why:
   change is for the board to show (stage 4).
 - **An older draft** of the other triggers, segments, trace drawing, generator, counters and a panel driver is on branch
   `gateware-draft`: neither checked nor simulated, with other register indexes. A source of ideas, not to be merged.
-- **No placeholder pin file.** Without `constraints/pins.adc`, TD places and times the design but writes no bitstream,
-  which is safer than one marked not to be loaded.
+- **No bitstream that must not be loaded.** TD places and times every top, but writes a bitstream only for one that drives no
+  more than its bench stage allows ([constraints/README.md](../gateware/constraints/README.md)); `fh_top` drives everything.
 - **Constraints TD ignores fail the build.** A false path from NE and NOE once cancelled the 15 ns limit to the data pads
   while the timing summary still said met (review, 2026-12-17), so `tools/gw_build.py` reads TD's constraint check too,
   and checks that the bus registers sit in the pads and the reload signal reaches the configuration logic.
@@ -138,7 +138,7 @@ gateware/
   rtl/            our Verilog, one module per file
   rtl/vendor/     thin wrappers for Anlogic primitives (PLL, I/O delay, DDR), each with a simulation model
   sim/            run.py (lint and every testbench), tb/ (testbenches, the MCU bus), models/ (the vendor cells)
-  constraints/    timing.sdc (timing_bus.sdc: fh_bus_top); pins.adc comes with the pin map
+  constraints/    timing.sdc (timing_bus.sdc: fh_bus_top); pins.adc, the balls (README.md)
   build.tcl       TD batch flow (as in gateware.md)
 tools/gw_build.py runs Yosys, and TD here or on a build host; reports to build/gateware/ (--top fh_bus_top: stage 2's
   bus-and-clock image, rtl/fh_bus_top.v and fh_bus_core.v, to build/gateware/fh_bus_top/)

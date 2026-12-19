@@ -21,6 +21,29 @@ class Pins(unittest.TestCase):
         self.assertEqual(gw_build.check_pins(self.good), [])
         self.assertGreater(len(gw_build.ports()), 70)
 
+    def test_pins_adc(self):
+        """constraints/pins.adc is balls.csv with stock's settings, line for line."""
+        text = (gw_build.GW / "constraints/pins.adc").read_text()
+        self.assertEqual("".join(x for x in text.splitlines(True) if not x.startswith("#")), self.good)
+        self.assertEqual(gw_build.check_pins(text), [])
+
+    def test_only_a_stage_gets_a_bitstream(self):
+        """pins.adc names every ball, so what may be loaded hangs on the top: one that may drive any group never is."""
+        for top, t in gw_build.TOPS.items():
+            self.assertEqual(t["stage"] is None, t["drive"] is None, f"{top}: a stage's top names the ports it drives")
+        tcl = (gw_build.GW / "build.tcl").read_text()
+        self.assertIn("set pins [expr {[file exists constraints/pins.adc] && $loadable}]", tcl)
+        self.assertIn("if {$pins} {\n    bitgen ", tcl)
+        self.assertEqual(tcl.count("bitgen"), 1)
+        keep = gw_build.OUT, gw_build.TOP, gw_build.LEVELS
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                gw_build.OUT, gw_build.TOP = Path(d), "fh_top"
+                work, _ = gw_build.stage(0)
+                self.assertIn("\nset loadable 0\n", (work / "sources.tcl").read_text())
+            finally:
+                gw_build.OUT, gw_build.TOP, gw_build.LEVELS = keep
+
     def test_refusals(self):
         line = next(x for x in self.good.splitlines(True) if "{ fe_att[0] }" in x)
         self.bad(self.good.replace(line, ""), "fe_att[0]: no ball")

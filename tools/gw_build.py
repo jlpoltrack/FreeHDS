@@ -11,8 +11,9 @@ TD runs where the environment says, and nowhere else:
     FREEHDS_TD_DIR    TD's folder on the build host (the one holding bin/td.sh)
     FREEHDS_TD_HOST   ssh name of the build host; "localhost" for this machine
 Yosys comes from PATH, $OSS_CAD_SUITE/bin or SDKs/oss-cad-suite beside the Repos folder. Reports go to build/gateware/
-(another top's to build/gateware/<top>/). No bitstream is written until gateware/constraints/pins.adc exists; until
-then the traced balls (constraints/balls.csv) serve placement and timing (gateware/constraints/README.md). A smaller top
+(another top's to build/gateware/<top>/). A bitstream is written only with gateware/constraints/pins.adc, and only
+for a top that drives no more than the groups its bench stage allows (TOPS: fh_top never, as it drives all of them;
+owner, 2026-12-19; gateware/constraints/README.md). A smaller top
 takes its ports' lines of pins.adc, checked the same way. Stage 2's top gives each ball it only listens to the weak
 pull of the level stock's gateware gives it (--levels, made by tools/re/fabric/stocklevels.py), and refuses without.
 
@@ -58,9 +59,10 @@ PAD_COUNT = {"bus_a": 8, "bus_d": 16, "adc_a": 8, "adc_b": 8, "dac_d": 14, "lcd_
 MUST_STAY = ("EG_PHY_PLL", "EG_LOGIC_MBOOT")
 # The tops: their timing constraints, which ports may drive a ball (None: any that stock drives), whether the balls
 # it only listens to take stock's levels as pulls (but the bus's and the clock's, which keep pins.adc's), and the ports
-# its logic uses (None: all); the others only hold a ball's pull
-TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": False, "uses": None},
-        "fh_bus_top": {"sdc": "constraints/timing_bus.sdc", "drive": ("bus_d",), "pulls": True,
+# its logic uses (None: all); the others only hold a ball's pull. "stage": the bench stage whose groups it drives; only
+# with one does a build write a bitstream (an image drives the groups that passed and the one under test, no other)
+TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": False, "uses": None, "stage": None},
+        "fh_bus_top": {"sdc": "constraints/timing_bus.sdc", "drive": ("bus_d",), "pulls": True, "stage": 2,
                        "uses": ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m", "adc_a", "adc_b")}}
 TOP = "fh_top"
 OWN_PULL = ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m")
@@ -139,9 +141,10 @@ def stage(ident, seed=0):
         (work / pins).write_text(text)
     (work / "rtl/build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{ident:08X}\n")
     files = [p.relative_to(work).as_posix() for p in sorted(work.glob("rtl/**/*.v")) ]
-    # build.tcl takes these; whether it writes a bitstream it decides itself, by pins.adc
+    # build.tcl takes these; it writes a bitstream only with pins.adc there and a stage's top
     (work / "sources.tcl").write_text(f"set top {TOP}\nset pin_file {pins}\nset sdc {TOPS[TOP]['sdc']}\n"
-                                      f"set seed {seed}\nset sources {{" + " ".join(files) + "}\n")
+                                      f"set seed {seed}\nset loadable {int(TOPS[TOP]['stage'] is not None)}\n"
+                                      "set sources {" + " ".join(files) + "}\n")
     return work, files
 
 
@@ -466,6 +469,11 @@ def td(work, host, folder):
     if ok and (OUT / f"{TOP}.bin").exists():
         bad = bit_checks(OUT / f"{TOP}.bin", PIN_TEXT, TOPS[TOP]["drive"])
         bad += image_io(read_image(OUT / f"{TOP}.bin"), PIN_TEXT)
+        if TOPS[TOP]["drive"] == ("bus_d",):
+            drives = driver_faults(OUT / f"{TOP}.bin")
+            bad += drives
+            print("TD: what the bitstream can drive (tools/re/fabric/drivers.py): " + (f"{len(drives)} faults" if drives
+                  else "only the 16 data balls, each only while NE and NOE are low"))
         for w in bad:
             print("  " + w)
         print(f"TD: the bitstream read back: {len(bad) or 'no'} ball{'s' if len(bad) != 1 else ''} differ from the pin "
@@ -499,6 +507,15 @@ def bit_checks_balls(balls, pin_text, drive):
         if port and drive is not None and r["direction"] != "in" and port.split("[")[0] not in drive:
             bad.append(f"{ball} ({port}): {r['direction']} in the bitstream, where only {', '.join(drive)} may drive")
     return bad
+
+
+def driver_faults(image):
+    """tools/re/fabric/drivers.py on a bitstream that may drive only the bus's data."""
+    sys.path.insert(0, str(ROOT / "tools/re/fabric"))
+    import drivers
+    if not drivers.MAP.exists():
+        return [f"{drivers.MAP} missing: what the image can drive isn't proven (docs/development.md)"]
+    return drivers.faults(str(image))
 
 
 def read_image(image):
@@ -543,7 +560,9 @@ def td_report(log):
     for w in warn:
         print("  " + w[:200])
     print("TD: bitstream " + (f"{OUT / (TOP + '.bin')}" if (OUT / f"{TOP}.bin").exists() else
-                              "not written: no pin map (gateware/constraints/README.md)"))
+                              "not written: " + ("no pin map" if TOPS[TOP]["stage"] else
+                              f"{TOP} drives every group, more than any stage allows")
+                              + " (gateware/constraints/README.md)"))
     return met, warn, setup
 
 

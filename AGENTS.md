@@ -32,9 +32,12 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   `fpgaflash.c`: the golden slot is only ever a copy of the primary made once, a host's image goes only to the primary and
   only while golden has the CRC the host knows, and a slot's first sector is erased first and programmed last
   (`test_fpgaflash`). Over USB or BLE, not SWD (owner, 2026-12-17: one SWD backup, then everything over USB).
-- **Our gateware (`gateware/`) gets a pin file only from a pin map confirmed on the board** (2026-12-17): until
-  `constraints/pins.adc` exists, `build.tcl` writes no bitstream. Reason: a wrong ball can drive against the ADC, the MCU
-  or the configuration flash. One exception, agreed by the owner on 2026-12-17: the pin mapping gateware
+- **Our gateware's pin file, `gateware/constraints/pins.adc`, is `balls.csv` with stock's settings** (owner, 2026-12-19): the
+  bus and clock balls confirmed on the board (stage 1), every other ball by the trace of the unit's own image. **So an image
+  may drive only the groups that have passed their bench stage and the one under test**; every other ball is an input with
+  the weak pull of stock's level. `gw_build.py` writes a bitstream only for such a top (`TOPS` `stage`; never `fh_top`),
+  proves from it what can drive, and `gateware.py write` proves it again. Reason: a wrong ball can drive against the ADC, the MCU
+  or the configuration flash, and nothing on the bench would show it (no probing, JTAG or temperature checks). The exception, agreed by the owner on 2026-12-17: the pin mapping gateware
   (`gateware/pinmap/`, `docs/gateware-pinmap.md`), built on *likely* pins, may be made into a bitstream
   (`run.py --bitstream`, to `out/`, never in git); it drives only data balls it has found, while NE and NOE are low.
   `rtl/fh_regs.vh` and `docs/gateware-registers.md` change together.

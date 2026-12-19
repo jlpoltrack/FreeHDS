@@ -129,6 +129,7 @@ anything of Owon's.
 | Run an Owon image's panel, setup port, PWMs and clock steps | `stocknums.py` | a minute |
 | Compare an Owon image's front-end balls with ours | `stockfront.py` | 20 s |
 | Run an Owon image's generator: phase, holds, table loading, `5B` | `stockgen.py` | 25 s |
+| What an image of ours can drive, before it is loaded (stage 2) | `drivers.py` | 10 s |
 | Each ball's level after configuration, for stage 2's pulls (to `out/fabric/stock-levels.csv`) | `stocklevels.py` | 35 s |
 
     export FREEHDS_TD_DIR=<TD install>

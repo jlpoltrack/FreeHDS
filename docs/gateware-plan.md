@@ -110,8 +110,10 @@ block new against its testbench.
 
 ## Safety
 
-- **The draft pin file can't become a bitstream.** `gw_build.py` makes it from `constraints/balls.csv`, for placement and timing only.
-  `build.tcl` writes a bitstream only with `constraints/pins.adc`, which comes out of stage 1 (AGENTS.md).
+- **An image drives only the groups that have passed their stage and the one under test** (owner, 2026-12-19). `build.tcl` writes a
+  bitstream only with `constraints/pins.adc` and for a top that `gw_build.py`'s `TOPS` gives a bench stage: `fh_bus_top` so
+  far. `fh_top` drives every group, so it gets none: each later stage needs its own top, or `fh_top` with the groups not yet
+  open as inputs with stock's pulls.
   `tools/gw_build.py` refuses a port without a ball and a ball that stock doesn't drive that way.
 - **A ball is driven only if stock's image on this unit drives it**, with the same standard, and for the same purpose.
 - **The lock has a bit for each group:** panel, ADC, front end, generator. The meter's lines are no group (2026-12-18): they
@@ -139,7 +141,7 @@ Every stage's commands, expected output, stop conditions and measurements: [gate
 | Stage | Do | Goes on when |
 |---|---|---|
 | 1 | The steps of "When the hardware arrives" in [gateware.md](gateware.md#when-the-hardware-arrives): backup, its FPGA image traced, golden copy, way back proven, pins mapped. A baseline under stock: every range and coupling with a known signal, the generator read by the scope itself, current drawn, a cold start into the loader (does the panel show without `F8`?), and package 0's open measurements | table, trace and mapping agree; then `pins.adc` is made |
-| 2 | **A small image: bus and clock balls only** (`fh_bus_top`; every other ball stock uses an input with the pull of stock's level there), read back first with `fpgaio.py` and `trace.py`. Two short runs: bus test (`gw_bench.py bus`), ID, scratch; then the ADC port's own count through `ADC_LIVE` (`port`) (the MXT2088 has no test pattern; frame memory and the pattern through the record wait for stage 3's full image), reload back to stock | the read-back equals the table; no error in a million accesses |
+| 2 | **A small image: bus and clock balls only** (`fh_bus_top`; every other ball stock uses an input with the pull of stock's level there), read back first with `fpgaio.py` and `trace.py`. One run of seconds (`gw_bench.py stage2`): IDs, bus test, then the ADC port's own count through `ADC_LIVE` (the MXT2088 has no test pattern; frame memory and the pattern through the record wait for stage 3's full image), reload back to stock | the read-back equals the table; no error in ten million accesses |
 | 3 | The full image, read back the same way. Only the panel group opens | FreeHDS's screens stand still and have the right colours |
 | 4 | ADC group: clocks on, phase and edge swept on a slow ramp | bit order right; no jump in 10 million samples over a wide part of the sweep |
 | 5 | Front end, one line at a time, the attenuator last; the attenuator lines' level from configuration to the first FE_ATT write, booted at 200 and 500 mV/div | each range and coupling reads as in the baseline; the relay doesn't move before that write |
@@ -150,16 +152,21 @@ Every stage's commands, expected output, stop conditions and measurements: [gate
 
 | Question | Needed before |
 |---|---|
-| **Pin file for the outputs.** AGENTS.md asks for a "pin map confirmed on the board"; the mapping confirms only the bus. Proposed: an output's ball counts as confirmed when the trace of the unit's own backup names it, and its function is confirmed at its stage. Fable finds this sound electrically | stage 2 |
 | **E6 while the generator's group is shut.** Built: low, stock's level after configuration (Safety above). Stock's firmware means 1 by "off" (`B8`), and E6 is 1 under stock whenever the output is off after boot. What E6 switches is unknown. Stock's firmware writes `B8` = 1 as its first FPGA write, which argues against low; and E6 is the one generator line that still acts if the clock is lost | stage 7 |
 | **Gen Out while the group is shut.** `56`'s PWM is then 0, as at stock's power-on, which gave about +3.5 V DC at Gen Out (`src/gen.c`). Under stock it keeps its 0 V code through the loader; ours drops it when the firmware shuts the lock before a hand-over. Keeping `56` running while shut would go against the Safety rule above (shut means the levels after configuration). It starts with the first full image (stage 3), not stage 7, and comes back at every hand-over and fault | stage 3 |
 | **The DAC when the clock is lost.** The pads go to `2000` at once, but the DAC latches only on a clock edge: if the PLL's output stops with its lock (as the simulation's model assumes), the DAC keeps its last code. Whether the real PLL drops lock and stops when the 10 MHz stops, and on which edge the DAC latches, only the board shows | stage 7 |
 | **The relay rule** in AGENTS.md is written for stock's registers (`AE`, `7F`, 400 ms) and takes them for the coils. Ours has no such pulse. Decided (below): FE_ATT is written once after a reload, to the stored ranges, and otherwise only on a range change. Stage 5 checks that the lines' level between configuration and that first write does not move the relay | stage 5 |
 
-**Decided** (owner, 2026-12-18):
+**Decided** (owner, 2026-12-18 unless dated):
 
+- An output's ball counts as confirmed when the trace of the unit's own image names it (2026-12-19), with the rule that an
+  image drives only the groups that passed and the one under test (Safety above). What this leaves: a ball whose purpose,
+  level or timing we have wrong shows only in how the scope behaves.
+- No temperature tests, no probing on the board, no JTAG (2026-12-19). In their place: what an image can drive is proven from its
+  bitstream, its first run is seconds long and ends by itself, and groups open one at a time. J4 and G3 (the ADC's *likely*
+  power-down) and the relays stay undriven until a check through the scope's own behaviour is agreed.
 - `5B` = `FFFF` wraps by half scale as stock's does (the codes stay stock's; this unit's calibrated values stay far below it).
-- No supply current is measured (no meter fits the USB line): a first power-up of ours is the warm check in
+- No supply current is measured (no meter fits the USB line): what a first power-up of ours rests on is in
   [gateware-bench.md](gateware-bench.md), rule 5.
 - Gen Out at about +3.5 V while the generator's group is shut is accepted at the bench, with nothing connected to it
   until stage 7; stage 7 finds `56`'s code for 0 V, and the gateware holds it while shut before any release runs ours.

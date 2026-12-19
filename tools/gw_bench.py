@@ -329,6 +329,12 @@ def connect(a):
     return hds25s.HDS25S(ble=a.ble) if a.ble else hds25s.HDS25S()
 
 
+def lost() -> tuple:
+    """What a link raises that went away or brought no reply; the library only where it is used (it needs .venv)."""
+    import hds25s
+    return OSError, hds25s.HDS25SError
+
+
 def open_firmware(s) -> str:
     idn = s.query("*IDN?")
     if not idn.startswith("FreeHDS,"):
@@ -384,6 +390,70 @@ def port(a, s=None) -> int:
         return v if v is not None else adc_port(s, lambda r: int(s.query(f":DEBug:FPGA? {r}")))
     finally:
         s.close()
+
+
+def stage2(a, open_=None, reload_=None, sleep=time.sleep, now=time.monotonic) -> int:
+    """Stage 2 in one run of our image: waits for the scope, its IDs, the bus test, the ADC port, then golden again,
+    whatever happened."""
+    open_, reload_ = open_ or (lambda: connect(a)), reload_ or golden
+    print("waiting for the scope: switch it on now", flush=True)
+    s, running, end = None, "", now() + 90
+    while s is None:
+        try:
+            s = open_()
+            open_firmware(s)
+            running = s.query(":SYST:GATE:INFO?").split(",")[1]
+        except lost() as e:
+            s = None
+            if now() > end:
+                return say(STOP, f"no scope on USB after 90 s ({e}): switch it off")
+            sleep(0.3)
+    start = now()
+    if running == "stock":
+        s.close()
+        return say(STOP, "stock's gateware runs, not ours: nothing was tested (golden, or the primary slot is stock's)")
+    v = STOP
+    try:
+        ids = {n: int(s.query(f":DEBug:FPGA? {r}"))
+               for n, r in (("ID0", 0), ("ID1", 4), ("VERSION", 5), ("READY", 0x49), ("STATUS", 8))}
+        s.close()
+        print(", ".join(f"{k} {x:04X}" for k, x in ids.items()))
+        good = [*ids.values()][:4] == [0x4648, 0x4453, 0x8001, 1] and ids["STATUS"] & 1
+        v = say(SAME, "stage 2's image answers, its PLL locked") if good else \
+            say(STOP, "not stage 2's image: ID0 4648, ID1 4453, VERSION 8001, READY 1, STATUS bit 0 expected")
+        if good:
+            v = worst(bus(a, open_()), port(a, open_()))
+    except (*lost(), ValueError, IndexError) as e:
+        v = say(STOP, f"the run broke off: {e}")
+    finally:
+        back = reload_(a, open_, sleep, now)
+        print(f"our image ran {now() - start:.0f} s after USB came up")
+    if back != "stock":
+        return say(STOP, f"golden did not come back (running: {back}). SWITCH THE SCOPE OFF, then on, "
+                         "and gateware.py restore")
+    return worst(v, say(SAME, "stock's gateware runs again"))
+
+
+def golden(a, open_, sleep, now) -> str:
+    """The FPGA loads stock's golden copy; what runs afterwards. The firmware starts over, so the link may break."""
+    end, got = now() + 30, "nothing answers"
+    try:
+        s = open_()
+        s.write(":SYST:GATE:REL GOLD")
+        s.close()
+    except lost():
+        pass
+    while now() < end:
+        sleep(1.0)
+        try:
+            s = open_()
+            got = s.query(":SYST:GATE:INFO?").split(",")[1]
+            s.close()
+            if got == "stock":
+                return got
+        except (*lost(), IndexError):
+            pass
+    return got
 
 
 def adc_port(s, rd) -> int:
@@ -880,6 +950,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("port", help="the ADC port's count and raw balls, our gateware only")
     p.add_argument("--ble", nargs="?", const="HDS25S", help="over the BLE bridge (its name)")
     p.set_defaults(dry_run=False)
+    p = sub.add_parser("stage2", help="stage 2 in one run: IDs, bus, ADC port, then golden again")
+    p.set_defaults(dry_run=False, ble=None, count=10_000_000, seed=1)
     for name, help_ in (("bus", "SCRATCH over the bus, our gateware only"), ("sweep", "readings over SCPI")):
         p = sub.add_parser(name, help=help_)
         p.add_argument("--ble", nargs="?", const="HDS25S", help="over the BLE bridge (its name)")
@@ -922,7 +994,7 @@ def main(argv=None) -> int:
         a.dry_run = False
         a.vdiv = a.vdiv or (0.1 if a.what == "codes" else 1.0)
     return {"files": files, "image": image, "map": lambda a: check_map([Path(p) for p in a.csv], traced()),
-            "bus": bus, "port": port, "sweep": sweep, "compare": compare, "adc": adc}[a.cmd](a)
+            "bus": bus, "port": port, "stage2": stage2, "sweep": sweep, "compare": compare, "adc": adc}[a.cmd](a)
 
 
 if __name__ == "__main__":

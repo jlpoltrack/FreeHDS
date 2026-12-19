@@ -76,7 +76,7 @@ class Link:
 
 class GatewareTest(unittest.TestCase):
     def setUp(self):
-        gateware.balls_refused = lambda img: []  # the images here are random bytes; test_balls has the real check
+        gateware.balls_refused = lambda img, path: []  # the images here are random bytes; test_balls has the real check
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         d = Path(self.dir.name)
@@ -164,9 +164,11 @@ class GatewareTest(unittest.TestCase):
 
     @unittest.skipUnless((MADE / "pinmap/pinmap.bin").exists(), "no pinmap.bin: gateware/pinmap/run.py --bitstream")
     def test_balls_of_real_images(self):
-        self.assertEqual(REAL_CHECK((MADE / "pinmap/pinmap.bin").read_bytes()), [])
+        self.assertEqual(REAL_CHECK((MADE / "pinmap/pinmap.bin").read_bytes(), None), [])
         for other in sorted(MADE.glob("fabric/designs/logic/s*/x.bin"))[::10]:
-            self.assertTrue(REAL_CHECK(other.read_bytes()), other)
+            self.assertTrue(REAL_CHECK(other.read_bytes(), other), other)
+        for other in MADE.glob("fabric/designs-tri/s*/x.bin"):   # only an output and the data balls, enabled by others
+            self.assertTrue(REAL_CHECK(other.read_bytes(), other), other)
 
     def test_another_golden(self):
         self.backup.write_bytes(self.stock.ljust(gateware.GOLDEN, b"\xff") + b"\x00".ljust(gateware.SIZE - gateware.GOLDEN, b"\xff"))

@@ -60,7 +60,7 @@ MCU, shows as a missing bit; the list comes through all the same, each number be
 The parts stock drives (relays, panel, backlight, generator) see meanwhile only weak pulls to the levels stock's
 gateware gives them (58 of its 65 outputs low), not the pull-ups all balls have while the FPGA loads. Until 2026-12-18
 this gateware pulled every ball up, a level stock gives those 58 only while configuring. A weak pull is still not a
-driven level, so the warm check applies ([gateware-bench.md](gateware-bench.md) rule 5).
+driven level, so rule 5 of [gateware-bench.md](gateware-bench.md) applies.
 
 ## Simulated
 

@@ -27,11 +27,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-sys.path[:0] = [str(HERE / "host"), str(HERE / "re"), str(ROOT / "gateware/pinmap")]
+sys.path[:0] = [str(HERE / "host"), str(HERE / "re"), str(HERE / "re/fabric"), str(ROOT / "gateware/pinmap")]
 import balls  # noqa: E402
+import drivers  # noqa: E402
 import fpgaio  # noqa: E402
 import hds25s  # noqa: E402
 
+PINMAP_SHA = "9ad32426e9606a266cc1cdcb74670e95ff27d1bd6af1b90b822a4379b9a81f0d"   # the mapping bitstream (docs/development.md)
 SLOT, GOLDEN, SECTOR, HEAD, SIZE = 0xC0000, 0xD0000, 0x1000, 0x80, 0x200000  # src/fpgaflash.h, checked against INFO?
 LINE, BLOCK = 160, 2048      # bytes in a PUT? line (256 characters) and a READ? block
 START = bytes.fromhex("cc55aa33f000000600014c35")  # sync word and the EG4X20's IDCODE, after FF padding
@@ -49,9 +51,11 @@ def image_ok(img: bytes) -> str | None:
     return None
 
 
-def balls_refused(img: bytes) -> list[str]:
-    """The balls an image may drive though none but the bus's data balls may be driven: there is no pins.adc yet."""
-    allowed = set(balls.TWO_WAY)
+def balls_refused(img: bytes, path: Path) -> list[str]:
+    """The balls an image could drive though only the bus's data may be driven so far (bench stage 2), and any of those
+    it could drive outside a read (tools/re/fabric/drivers.py). The mapping gateware drives what it has found."""
+    mapping = hashlib.sha256(img).hexdigest() == PINMAP_SHA
+    allowed = set(balls.TWO_WAY if mapping else drivers.trace.DATA)
     try:
         bits, _ = fpgaio.parse(img, None)
     except (ValueError, IndexError) as e:
@@ -59,8 +63,13 @@ def balls_refused(img: bytes) -> list[str]:
     used = {b: r for b, r in fpgaio.decode(bits, fpgaio.load_db()).items() if r["direction"] != "unused"}
     if not used:
         raise ERR("no ball is used in it: not a design for this board, or it can't be read")
-    return [f"{b} ({r['direction']})" for b, r in used.items()
-            if r["direction"] != "in" and not (b in allowed and r["direction"] == "in/out")]
+    bad = [f"{b} ({r['direction']})" for b, r in used.items()
+           if r["direction"] != "in" and not (b in allowed and r["direction"] == "in/out")]
+    if bad or mapping:
+        return bad
+    if not drivers.MAP.exists():
+        raise ERR(f"{drivers.MAP} is missing, so what the image can drive can't be proven (docs/development.md)")
+    return drivers.faults(str(path))
 
 
 def part_end(at: int, n: int) -> int:
@@ -295,7 +304,7 @@ def command(a, connect, say=print) -> int:
         if not b.proven() and img != b.slot[:len(img)]:
             raise ERR("writing stock's image back is not proven for this backup yet: run prove first (AGENTS.md)")
         if img != b.slot[:len(img)]:
-            bad = balls_refused(img)
+            bad = balls_refused(img, Path(a.file))
             if bad:
                 raise ERR(f"{a.file}: it can drive balls that nothing of ours may drive: {', '.join(bad)}")
         g.write(img, b)

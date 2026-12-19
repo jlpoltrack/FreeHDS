@@ -7,7 +7,7 @@ byte.
 **Starting a bench session:** in a clone on the bench machine, a Claude session reads AGENTS.md in full, then this page,
 and runs "Before the first session", then stage 1 from 1.1, in order: one step at a time, asking before every WRITE,
 stopping at every STOP, and filling in the log at the end of this page as it goes.
-Stages 2 to 7 still wait for work listed under each one's "Needs first" (all of them for `pins.adc`).
+Stage 1 is done and stage 2 ready (2026-12-19); stages 3 to 7 wait for work listed under each one's "Needs first".
 
 **AGENTS.md wins** over this page wherever they differ, and so do the tools: when a tool refuses, stop and ask. Never
 change a tool to get past a refusal.
@@ -42,17 +42,22 @@ From AGENTS.md; each comes again where it applies.
    never written: the tools refuse them; nothing here asks for them.
 2. **The FPGA's flash:** nothing of ours before `gateware.py prove` has passed (the tool refuses). Golden is only ever
    a copy of stock's (`keep`). One SWD backup, then everything over USB.
-3. **No pin file** (`gateware/constraints/pins.adc`) until stage 1's results are in; before that the only bitstream
-   that may be loaded is the mapping gateware, `out/pinmap/pinmap.bin`.
+3. **An image drives only the groups that have passed their stage and the one under test** (owner, 2026-12-19): the build
+   writes no other bitstream, and `gateware.py write` refuses one.
 4. **Probe:** SWDIO, SWCLK and GND only. NEVER connect NRST (low switches the scope off) or the header's 3V3; never
    reset the MCU by SYSRESETREQ or nRESET.
 5. **Through stage 5 nothing is connected** to the inputs, Gen Out or the meter jacks unless the step says so. The
-   generator stays off; a step that uses it says so and the owner agrees first. **The first power-up of any image of
-   ours is the warm check:** short, then hands on. No current meter fits the USB line (owner, 2026-12-18), so a wrong
-   ball's contention is caught three ways instead: each image drives only balls stage 1 confirmed, every other ball an
-   input; the first run is short (load, `oscm.py fpga 00` and `04` within 10 s, then `tools/gateware.py reload golden`);
-   then **OWNER:** 30 s after a second power-on, a fingertip (or an IR thermometer) on the FPGA, the ADC and the MCU,
-   against the same under stock (stage 1.8). **Warmer than under stock: off at once**, then **STOP**.
+   generator stays off; a step that uses it says so and the owner agrees first. **A wrong ball
+   can't be noticed on the bench:** no current meter fits the USB line, the board can't be probed, there is no JTAG, and the
+   owner wants no temperature tests (2026-12-19). In their place:
+   - what the image can drive is proven from the bitstream before it is loaded, in the build and again in `write`
+     (`tools/re/fabric/drivers.py`, `fpgaio.py`), and every other ball is an input;
+   - its first run lasts seconds and ends by itself: a script waits for the scope, tests, and loads golden whatever
+     happened (`gw_bench.py stage2`);
+   - groups open one at a time, each with its own short first run. **OWNER:** odd noise, smell or a picture where none
+     belongs: switch off at once, then **STOP**.
+
+   What remains: the proof covers which balls drive and when, not whether a ball does what we take it to do.
 6. NEVER stock's factory commands (`:SECurity`, `SERial`, `DOWNload:TXT`, `Selfcorrec`, `AUTocalibration`,
    `:INTernal`, `PRACTISE:*`); never select a meter current path; `:DEBug:FPGA` writes only to registers a step
    names (under our gateware it refuses the reload and lock `0B`-`0D`, `50`, `53`, the front end `60`-`63` and the
@@ -175,7 +180,8 @@ No JTAG on the bench for now (owner, 2026-12-18): skip this step. The way back i
 Stock's gateware runs and FreeHDS drives it. These are the figures stages 3 to 7 are judged against.
 
 1. **Warmth under stock.** **OWNER:** 30 s after power-on, and again after 10 minutes, a fingertip (or an IR
-   thermometer) on the FPGA, the ADC and the MCU: the reference for the warm check (rule 5). Supply current is not
+   thermometer) on the FPGA, the ADC and the MCU: a reference no later stage uses since the owner ended
+   the temperature tests (2026-12-19). Supply current is not
    measured (no meter fits the USB line; deferred, owner 2026-12-18).
 2. **Is an attenuator coil held?** **OWNER:** the bench scope's probe on the relay's coil drive (case open, from
    stage 1's board photos), CH1 at 0.2, 0.5, 0.2, 0.5 V/div (the keys, or
@@ -232,9 +238,7 @@ from J12 rising to the first word.
 - `shasum -a 256 out/pinmap/pinmap.bin`: `9ad32426…` ([development.md](development.md#gateware)); else **STOP**.
 - **WRITE** `.venv/bin/python tools/gateware.py write out/pinmap/pinmap.bin`. Expect `written and checked. Switch the
   scope off and on to load it`. Its ball check must pass on its own: never bypass it.
-- **OWNER:** off and on, the warm check (rule 5) with the mapping gateware's own reading in place of the ID reads.
-  Expect a dark screen. **Warmer than under stock: off at once**, then **STOP**. The way out, with the owner: on again
-  and `gateware.py restore` at once (the mapping gateware gives way to golden by itself within 84 s).
+- **OWNER:** off and on. Expect a dark screen. The way out, with the owner: on again and `gateware.py restore` at once (the mapping gateware gives way to golden by itself within 84 s).
 - Within 45 s of power-on: `.venv/bin/python tools/gateware.py map out/pinmap/result-1.bin`; at once twice more, into
   `result-2.bin` and `result-3.bin` (each run restarts the mapping gateware's timer). Expect `done after ... rounds`,
   `0 address and 0 data errors`, the 27 lines each on a ball with no note, `FPGA clock` with an oscillator of 203 to
@@ -277,7 +281,7 @@ inputs keep stock's pull-up. Nothing is left to guess, as it was in V6.1.0 (pad 
 `E6`'s and `T14`'s registers read 0, and `J4`/`G3` (the ADC's *likely* power-down) are low by their logic. `E6` is high
 under stock once its firmware has shut the generator ([E6](#e6-stages-1-and-7)); stage 7 settles it.
 
-**Needs first:** `pins.adc` (the build takes this top's ports' lines from it and checks them the same way: `fh_top`
+**Needs first:** `pins.adc`, made on 2026-12-19 (the build takes this top's ports' lines from it and checks them the same way: `fh_top`
 has a port on every ball of `balls.csv`, so all of this top's are there), and on the build host
 `out/fabric/stock-levels.csv`.
 
@@ -289,43 +293,38 @@ has a port on every ball of `balls.csv`, so all of this top's are there), and on
    another). Expect `pulls from stock-levels.csv (...): 59 PULLDOWN, 50 PULLUP`, its pad checks (only `bus_d` in/out,
    every pad's pull in TD's report as the pin file asks), timing met, and `the bitstream read back: no balls differ
    from the pin file's pulls and directions` (fpgaio.py on the image: each ball's pull, unused ones pulled up, only
-   the 16 data balls in/out); the image in `build/gateware/fh_bus_top/`. `trace.py` on it: only the data balls drive.
-   Commit its SHA-256; scp the image.
-3. **Bench, WRITE:** check the SHA-256, `.venv/bin/python tools/gateware.py write <image>` (its ball check passes for
-   an image driving only the data balls). Nothing runs it yet: the primary loads at the next power-on.
+   the 16 data balls in/out), and `what the bitstream can drive (tools/re/fabric/drivers.py): only the 16 data balls, each
+   only while NE and NOE are low`; the image in `build/gateware/fh_bus_top/`. Commit its SHA-256; scp the image.
+3. **Bench, WRITE:** check the SHA-256, `.venv/bin/python tools/gateware.py write <image>`. It proves again that the image
+   drives only the data balls, each only while NE and NOE are low (it needs `out/fabric/fabric-map.json`). Expect `written and
+   checked`. Nothing runs it yet: the primary loads at the next power-on.
 
-**Run A: IDs and the bus (about 20 s of our image).** The warm check's short first run (rule 5), with the bus test,
-which takes seconds, added.
+**The run: one command, our image up for about 15 s,** with nothing connected to the scope.
 
-4. **OWNER:** off and on. Within 10 s: `.venv/bin/python tools/host/oscm.py fpga 00`, `04`: `4648`, `4453`. Anything
-   else: `tools/gateware.py reload golden` at once, then **STOP**.
-5. `oscm.py fpga 05`, `49`, `08`: `8001` (the bus-only image: the firmware writes nothing to it), `1`, bit 0 set (PLL
-   locked).
-6. `.venv/bin/python tools/gw_bench.py bus` (about 1 s), then `bus --count 10000000` (about 3 s): refuses anything but
-   our gateware. It runs the firmware's bus test, `:DEBug:FPGA:BUS?` in pieces of a million (each about 0.2 s):
-   SCRATCH (`09`) written with a pattern's complement then the pattern, an ID register and SCRATCH read back, walking
-   ones and zeros then pseudo-random patterns. Expect `SAME: no access in 1,000,000 failed`, then 10,000,000; a
-   failure prints the first access, register, expected and read value and the bits that differ.
-7. `.venv/bin/python tools/gateware.py reload golden` (stock again without the power key); `status`: `stock`.
-
-**Run B: warmth and the ADC port (about 45 s of our image).**
-
-8. **OWNER:** off and on (the primary, ours, loads), and 30 s later the warm check's fingertip on the FPGA, the ADC
-   and the MCU against stage 1.8. **Warmer than under stock: off at once**, then **STOP**.
-9. `oscm.py fpga 00`, `04`: `4648`, `4453`. `.venv/bin/python tools/gw_bench.py port` (about 1 s): `51` bit 1 on,
-   `52` must move, off again, three raw reads shown. Expect `SAME: the ADC port's count moves through ADC_LIVE`.
-10. `.venv/bin/python tools/gateware.py reload golden`; `status`: `stock`.
-
-A run to repeat: `tools/gateware.py reload` loads the primary (ours) without the power key, then the run's steps, then
-`reload golden`.
-
-11. Back to stock for good: **WRITE** `restore`, then off and on.
+4. **OWNER:** scope off. Start `.venv/bin/python tools/gw_bench.py stage2`; at `switch it on now` **OWNER:** on. The screen
+   stays dark until golden is back. By itself it:
+   - reads `00`, `04`, `05`, `49`, `08`: `4648`, `4453`, `8001` (the bus-only image: the firmware writes nothing to it), `1`,
+     and bit 0 set (PLL locked);
+   - runs the firmware's bus test, `:DEBug:FPGA:BUS?`, ten million accesses in about 3 s: SCRATCH (`09`) written with a
+     pattern's complement then the pattern, an ID register and SCRATCH read back, walking ones and zeros then pseudo-random
+     patterns. A failure prints the first access, register, expected and read value and the bits that differ;
+   - reads the ADC port: `51` bit 1 on, `52` must move, off again, three raw reads shown;
+   - loads golden again, also after a failure, and checks that stock runs.
+5. Expect four `SAME`: `stage 2's image answers, its PLL locked`, `no access in 10,000,000 failed`, `the ADC port's count
+   moves through ADC_LIVE`, `stock's gateware runs again`; exit 0, and the scope's screen back.
+   **Still waiting 30 s after switching on, or `SWITCH THE SCOPE OFF`: OWNER** off, then on, and **WRITE** `restore` at once:
+   the MCU writes that flash itself, whatever the FPGA runs. **STOP** on any `STOP`; run nothing twice without
+   the owner.
+6. A second time the same way, from a cold start: both runs must agree.
+7. Back to stock for good: **WRITE** `.venv/bin/python tools/gateware.py restore`, then **OWNER** off and on; `status`:
+   `stock`, both slots stock's image.
 
 Goes on when the read-back equals the table, no access in ten million fails and the port's count moves.
 
 ## Stage 3: the full image, only the panel open (1 to 2 hours)
 
-**Needs first:** package G's image with `pins.adc`, its checks passed on the build host (step 1); `tools/gateware.py
+**Needs first:** an image that drives the panel's group and no other (rule 3; `fh_top` gets no bitstream), its checks
+passed on the build host (step 1); `tools/gateware.py
 write` allowing the balls `pins.adc` lists (today it refuses any image that drives a ball but the bus's data); the
 owner's decision on Gen Out while shut. The checks have run since 2026-12-19 on the traced balls, so only `pins.adc`
 is new to them.
@@ -349,7 +348,7 @@ is new to them.
      ID (it equals BUILD, `06`/`07`, on the scope); scp the image.
 2. **Bench, WRITE:** first the main image that opens no group but the panel's: `cmake -S . -B build-g0
    -DBENCH_GROUPS=0 && cmake --build build-g0 --parallel`, then `.venv/bin/python tools/oscupdate.py build-g0/app.bin`;
-   `*IDN?` ends `+bench-g0` (never released). Then `gateware.py write`; **OWNER:** off and on, the warm check (rule 5).
+   `*IDN?` ends `+bench-g0` (never released). Then `gateware.py write`; **OWNER:** off and on (rule 5).
 3. `status`: `freehds`. **OWNER:** FreeHDS's screens stand still with the right colours; `oscm.py shot` of each, side
    by side with stage 1's.
 4. Gen Out while shut (DMM on Gen Out, the owner agreeing): see "Open questions".
@@ -431,7 +430,7 @@ and the tolerances are tightened to it.
 done).
 
 1. **WRITE** the release build (`build/app.bin`, every group; `*IDN?` without `+bench`). Nothing connected: output on,
-   then off (`gen.c` opens the group and shuts it); the warm check (rule 5) on the generator's parts too.
+   then off (`gen.c` opens the group and shuts it); rule 5's short first run.
 2. **OWNER**, agreeing to the generator: Gen Out to CH1. `.venv/bin/python tools/gencheck.py`: `all checks passed`.
 3. `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-gen.json --gen --note "loopback"`, then
    `python3 tools/gw_bench.py compare out/bench/stock-gen.json out/bench/fh-gen.json`: `SAME`.

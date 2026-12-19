@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/re/fabric"))
+import drivers  # noqa: E402
 import stocklevels  # noqa: E402
 import trace  # noqa: E402
 
@@ -24,6 +25,23 @@ class Strobes(unittest.TestCase):
         for odd in ({"D14": 0}, {"D14": 0, "E15": 1}, {"D14": 1, "E15": 0}):
             writes, reads = trace.split_reads({"w": ADDRESS | WRITE, "odd": ADDRESS | odd})
             self.assertEqual((len(writes), reads), (2, {}), odd)
+
+
+class Drivers(unittest.TestCase):
+    """The proof that stage 2's image drives only in reads (drivers.py), on tables; gw_build runs it on the image."""
+
+    def test_enable(self):
+        self.assertIsNone(drivers.enable_fault(["D14", "E15"], [1, 0, 0, 0]))
+        self.assertIsNone(drivers.enable_fault(["E15", "D14"], [1, 0, 0, 0]))
+        for names, table, why in ((["D14", "E15"], [0, 1, 1, 1], "not 1 only"),
+                                  (["D14", "E15"], [1, 0, 1, 0], "not 1 only"),
+                                  (["D14"], [1, 0], "alone"), (["D14", "E15", "D16"], [1] + [0] * 7, "alone"),
+                                  ([], [1], "nothing"), (["D14", "E15", None], [1] + [0] * 7, "register")):
+            self.assertIn(why, drivers.enable_fault(names, table))
+
+    def test_wires(self):
+        self.assertEqual([drivers.enable_wire(*p) for p in ((0, 20, 0), (0, 8, 2), (0, 8, 3), (12, 0, 1), (4, 0, 3))],
+                         [(0, 20, "c0"), (0, 7, "c1"), (0, 7, "c0"), (12, 0, "c1"), (5, 0, "c0")])
 
 
 class FakeNet:

@@ -1,11 +1,11 @@
 # Anlogic TD batch flow, run by tools/gw_build.py in a folder holding rtl/, constraints/ and sources.tcl (the top, its
-# pin file, its timing constraints, the place seed and the Verilog files). A bitstream is written only when
-# constraints/pins.adc exists (constraints/README.md); without it the traced balls (pins-traced.adc, made by
-# gw_build.py) serve placement and timing.
+# pin file, its timing constraints, the place seed, whether it may be loaded, and the Verilog files). A bitstream is
+# written only when constraints/pins.adc exists and the top drives no more than its bench stage allows ($loadable;
+# constraints/README.md).
 import_device eagle_20.db -package EG4X20BG256
 source sources.tcl
 read_hdl -file $sources -top $top
-set pins [file exists constraints/pins.adc]
+set pins [expr {[file exists constraints/pins.adc] && $loadable}]
 read_adc $pin_file
 optimize_rtl
 report_area -file rtl.area
@@ -27,6 +27,6 @@ puts "FREEHDS: rebootn reaches: [get_cells -of [get_nets {reload/rebootn}]]"
 if {$pins} {
     bitgen -bit $top.bit -bin $top.bin -no_date_info
 } else {
-    puts "FREEHDS: no pins.adc, so no bitstream"
+    puts "FREEHDS: no pins.adc or not a stage's top, so no bitstream"
 }
 puts "FREEHDS: build finished"

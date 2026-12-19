@@ -10,17 +10,21 @@
   has no port (a ball without one keeps TD's pull-up; owner, 2026-12-18;
   [docs/gateware-bench.md](../../docs/gateware-bench.md) stage 2).
 - `balls.csv`: what stock's gateware does with each ball ([docs/gateware-tracing.md](../../docs/gateware-tracing.md)):
-  traced, not confirmed on the board. Its signal names are `fh_top.v`'s port names: `fh_top` has a port, in stock's
+  traced; the bus and the clock also confirmed on the board. Its signal names are `fh_top.v`'s port names: `fh_top` has a port, in stock's
   direction, on each of its balls, and `tests/test_gw_pins.py` fails on a ball without one unless its `NO_PORT`
   gives the reason.
-- **There is no pin file, on purpose.** `tools/gw_build.py` makes one from `balls.csv` for placement and timing only, and
-  `build.tcl` stops after them: without `pins.adc` it writes **no bitstream**, so there is none to load by mistake.
+- **`pins.adc` is the pin file** (2026-12-19): `balls.csv` with stock's I/O settings, made by `tools/gw_build.py` `pin_file()`;
+  `tests/test_gw_pins.py` holds the two together. The bus's 27 balls and the 10 MHz clock are confirmed on the board by the pin
+  mapping; the others by the trace of the unit's own image, which the owner accepts as confirmation.
+- **A bitstream is written only for a stage's top**: one whose `stage` in `gw_build.py`'s `TOPS` is set, which drives only
+  the groups that passed and the one under test. `fh_top` drives everything and gets none. A stage 2 bitstream must also
+  pass `tools/re/fabric/drivers.py`: only the 16 data balls can drive, each only while NE and NOE are low, by plain logic
+  of those two balls.
 - **Any pin file is checked first** (`gw_build.py`, `tests/test_gw_pins.py`): every port on one ball, and only a ball that stock uses
   in that direction for that signal. A wrong pin could drive against the ADC, the MCU or the
   configuration flash. After routing, TD's pad report (and a bitstream read back) must give every ball stock's
   direction, standard, drive and pull, and the pin file every driver stock's slew (`SLEWRATE`: `SLOW`, the ADC's
-  clocks `FAST`) and drive (`DRIVESTRENGTH = 8`), the bus's data too ([docs/development.md](../../docs/development.md),
+  clocks and the DAC `FAST`) and drive (`DRIVESTRENGTH = 8`), the bus's data too ([docs/development.md](../../docs/development.md),
   "The image's I/O").
-- `pins.adc` comes with the pin map, each ball confirmed on the board. It must never assign the configuration balls
-  (SPI1's four lines, PROGRAMN, INITN, DONE) or JTAG, and it gives NE, NOE and NWE a pull-up, so an MCU that doesn't
+- `pins.adc` never assigns the configuration balls (SPI1's four lines, PROGRAMN, INITN, DONE) or JTAG, and it gives NE, NOE and NWE a pull-up, so an MCU that doesn't
   drive them can't cause accesses.
