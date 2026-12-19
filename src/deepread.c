@@ -10,16 +10,19 @@ static struct deep_info info;
 
 int8_t *deep_buffer(void) { return buf; }
 
-int deep_read(int ch, int8_t *dst, unsigned n) {
+int deep_read(int ch, int8_t *dst, unsigned n) { return deep_read_at(ch, dst, 0, n); }
+
+int deep_read_at(int ch, int8_t *dst, uint32_t first, unsigned n) {
     struct scope_window w;
     scope_window(&w);
-    if (n > w.len) n = w.len;
+    if (first > w.len) first = w.len;
+    if (n > w.len - first) n = w.len - first;
     if (n > DEEP_LEN) n = DEEP_LEN;
     info.ready_wait_ms = 0;
     // Stopped while reading: a capture finishing mid-read reset the window after the first block, and the
     // rest came at the screen's step (edges 25x too close, 2026-11-29). Nested in deep_hold() it is a no-op.
     bool held = deep_hold();
-    bool ok = scope_hw->record(ch, dst, n, w.len, &info);
+    bool ok = scope_hw->record(ch, dst, first, n, w.len, &info);
     scope_deep_restore();
     deep_resume(held);
     if (!ok) {

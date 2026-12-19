@@ -49,6 +49,17 @@ static const char *store_text = "none (data flash unusable, nothing is kept)";
 
 static unsigned probe_idx(unsigned factor) { return factor >= 1000 ? 3 : factor >= 100 ? 2 : factor >= 10 ? 1 : 0; }
 
+// Record lengths stored as codes whose 0 is 8000 (the default): 1 is 4000, then the menu's order
+static uint8_t depth_code(uint32_t values) {
+    unsigned i = 0;
+    while (i + 1 < SCOPE_DEPTHS && scope_depth_value(i) != values) i++;
+    return (uint8_t)(i == SCOPE_DEPTH_DEFAULT ? 0U : i == 0 ? 1U : i);
+}
+static unsigned depth_index(uint8_t acq) {
+    unsigned c = acq & SETTINGS_A_DEPTH;
+    return c == 0 ? SCOPE_DEPTH_DEFAULT : c == 1 ? 0U : c;
+}
+
 static void collect(struct settings *s) {
     struct scope_info si;
     struct scope_channel c1, c2;
@@ -113,6 +124,7 @@ static void collect(struct settings *s) {
                          (scope_ui_grid() ? 0U : SETTINGS_F_NO_GRID) | (beep_enabled() ? SETTINGS_F_BEEP : 0U) |
                          (unsigned)scope_roll_mode() << SETTINGS_F_ROLL_SHIFT | (scope_peak() ? SETTINGS_F_PEAK : 0U));
     s->disp = (uint8_t)((scope_ui_span_record() ? SETTINGS_D_SPAN_RECORD : 0U) | ((unsigned)powermgr_wake() & SETTINGS_D_WAKE_MASK));
+    settings_set_acq(s, (uint8_t)(depth_code(scope_depth()) | (scope_acq() == SCOPE_ACQ_HRES ? SETTINGS_A_HRES : 0U)));
 }
 
 // Each setting through the setter its menu, key or SCPI command uses, only where it differs (an unchanged
@@ -185,7 +197,9 @@ void settings_text(struct tw *w) {
     tw_kv(w, "wake_on", (const char *const[]){"keys", "meter", "scope", "both"}[s.disp & SETTINGS_D_WAKE_MASK]);
     static const char *const rolls[] = {"auto", "roll", "normal", "?"};
     tw_kv(w, "timebase_mode", rolls[(s.flags & SETTINGS_F_ROLL_MASK) >> SETTINGS_F_ROLL_SHIFT]);
-    tw_kv(w, "acquire_mode", s.flags & SETTINGS_F_PEAK ? "peak" : "sample");
+    const char *acq = s.flags & SETTINGS_F_PEAK ? "peak" : "sample";
+    tw_kv(w, "acquire_mode", settings_acq(&s) & SETTINGS_A_HRES ? "high_resolution" : acq);
+    tw_kvu(w, "record_length", scope_depth_value(depth_index(settings_acq(&s))));
     tw_kv(w, "measure_span", s.disp & SETTINGS_D_SPAN_RECORD ? "record" : "screen");
     tw_kv(w, "grid", s.flags & SETTINGS_F_NO_GRID ? "off" : "on");
     tw_kv(w, "key_beep", s.flags & SETTINGS_F_BEEP ? "on" : "off");
@@ -217,8 +231,12 @@ static void apply(const struct settings *s) {
     if (s->ch2_range != c.range) scope_set_range_ch(2, s->ch2_range);
     enum scope_roll roll = (enum scope_roll)((s->flags & SETTINGS_F_ROLL_MASK) >> SETTINGS_F_ROLL_SHIFT);
     if (roll != scope_roll_mode()) scope_set_roll(roll);  // before the timebase and position: it decides the window
-    bool peak = (s->flags & SETTINGS_F_PEAK) != 0;
-    if (peak != scope_peak()) scope_set_peak(peak);
+    uint8_t acq = settings_acq(s);  // high resolution and lengths past 8000 only under our gateware
+    enum scope_acq mode = s->flags & SETTINGS_F_PEAK ? SCOPE_ACQ_PEAK : SCOPE_ACQ_SAMPLE;
+    if ((acq & SETTINGS_A_HRES) && scope_can_hires()) mode = SCOPE_ACQ_HRES;
+    if (mode != scope_acq()) scope_set_acq(mode);
+    uint32_t depth = scope_depth_value(depth_index(acq));
+    if (depth != scope_depth()) scope_set_depth(depth);
     scope_info(&si);
     unsigned tb = s->timebase < scope_timebase_count() ? s->timebase : scope_timebase_count() - 1U;  // 20-1000 s: 10 s
     int32_t hoff = tb == s->timebase ? s->hoff : 0;

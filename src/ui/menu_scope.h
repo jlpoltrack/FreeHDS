@@ -13,6 +13,7 @@ enum {
     UI_TRIG_SOURCE = 0x40, UI_TRIG_EDGE, UI_TRIG_LEVEL, UI_TRIG_SWEEP, UI_TRIG_COUPLING, UI_TRIG_NOISE, UI_TRIG_FORCE,
     UI_TRIG_SAVE,
     UI_ACQ_MODE = 0x50,  // Averages and Persistence removed (owner, 2026-12-01: no RAM or layer for them)
+    UI_ACQ_DEPTH,        // our gateware only (ui_acq_offer)
     UI_MEAS_SOURCE = 0x60, UI_MEAS_SPAN, UI_MEAS_COUNTER, UI_MEAS_FREQ, UI_MEAS_PERIOD, UI_MEAS_PKPK,
     UI_MEAS_MAX, UI_MEAS_MIN, UI_MEAS_MEAN, UI_MEAS_RMS, UI_MEAS_RISE, UI_MEAS_FALL, UI_MEAS_DUTY, UI_MEAS_AMP,
     UI_DISP_GRID = 0x71, UI_DISP_READOUTS, UI_DISP_CURSORS,
@@ -26,6 +27,8 @@ enum {
     UI_REF_SOURCE = 0xD0, UI_REF_SLOT, UI_REF_SAVE, UI_REF_CLEAR, UI_REF_SHOW1,  // R2-R4: UI_REF_SHOW1 + 1..3
 };
 
+// Acquire's rows for the gateware in use, once at boot: Mode's Hi-res and the Record row are shown only when offered
+void ui_acq_offer(bool hires, bool depth);
 extern const char *const ui_log_intervals[];  // Meter > Log interval: mlog.h's order
 extern const char *const ui_decode_names[];  // Off, UART, I2C, SPI, RS-232, RS-485, LIN, CAN, Modbus, 1-Wire, MDIO, IR, WS2812 (decode_scpi.h's order)
 #define UI_BAUD_N 12

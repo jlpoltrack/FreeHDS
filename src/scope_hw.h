@@ -16,7 +16,8 @@ struct scope_hw_status {
 };
 
 struct scope_hw {
-    uint32_t depth;                 // record points per channel: the horizontal position's limits
+    uint32_t (*depth)(void);        // record values a channel: the stored record's stopped, else the capture's
+    uint32_t depth_max;             // the most any capture holds (WAV: windows, ACQ:MDEP)
     // What may run on it: Auto Setup needs measure()'s readings, self calibration a known ADC clock phase
     bool autoset, selfcal;
     void (*init)(void);             // the boot setup after fpga_wait_ready; calls scope_priv_setup for its full setups
@@ -34,18 +35,24 @@ struct scope_hw {
     void (*force)(void);            // a trigger now
     void (*run)(bool run);          // starts or stops the acquisition, the setup unchanged
     void (*peak)(bool on);          // peak detect or sample, taken at the next capture
+    void (*hires)(bool on);         // high resolution, taken at the next capture; NULL: none (stock)
+    void (*set_depth)(uint32_t values);  // the record length asked, taken at the next capture; NULL: stock's only
     void (*capture)(void);          // a full acquisition setup at sc.tb, sc.h_win and sc.layers, started
     void (*layers)(void);           // the display layers as sc.layers says (03; ours has the same register)
     void (*view)(void);             // stopped or paused: the screen's window over the stored record
     void (*window)(struct scope_window *w);
     void (*display)(struct scope_display *d);  // scope_display: the marks as the trace is drawn
-    bool (*gen_group)(bool open);  // scope_gen_group: NULL with no generator group
+    // The stored record's timebase and channel set, which a Stop before a new setup's first record keeps from the
+    // old setup; NULL: the applied ones (stock's, whose record follows the setup)
+    void (*shown)(unsigned *tb, bool *one);
+    int (*gen_group)(bool open);  // scope_gen_group: NULL with no generator group
     void (*settled)(void);          // scope_settled: the stored settings are in
     uint32_t (*fresh_ms)(void);     // scope_fresh_ms
     void (*measure)(int ch, struct scope_meas *m);
     int (*screen)(int ch, int8_t *dst, unsigned n);  // scope_read_screen
-    // n values of the record of length len; false if the gateware didn't answer (logged, d's waits filled)
-    bool (*record)(int ch, int8_t *dst, unsigned n, uint32_t len, struct deep_info *d);
+    // n values from value first of the record of length len (stock: first 0 only); false if the gateware didn't
+    // answer (logged, d's waits filled)
+    bool (*record)(int ch, int8_t *dst, uint32_t first, unsigned n, uint32_t len, struct deep_info *d);
     void (*wait_stop)(void);        // after a pause: until the acquisition has stopped (bounded, logged)
     const volatile uint32_t *(*trace)(uint32_t *count);  // scope_trace
 };

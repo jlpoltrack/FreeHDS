@@ -30,14 +30,14 @@ struct row {
     int32_t lo, hi;
 };
 
-static const char *const acq_types[] = {"NORMal", "PEAK", NULL};
+static const char *const acq_types[] = {"NORMal", "PEAK", "HRESolution", NULL};  // HRES: our gateware only
 static const char *const sources[] = {"CHANnel1", "CHANnel2", "BOTH", NULL};
 // MEAS:SHOW's names, in id order from UI_MEAS_COUNTER (Rigol's item names)
 static const char *const items[] = {"COUNter", "FREQuency", "PERiod", "VPP", "VMAX", "VMIN",
                                     "VAVG",    "VRMS",      "RTIMe",  "FTIMe", "PDUTy", "VAMP", NULL};
 _Static_assert(sizeof items / sizeof items[0] == UI_MEAS_AMP - UI_MEAS_COUNTER + 2, "one name per Measure item");
 
-static const struct row acq_type = {UI_ACQ_MODE, acq_types, 0, 1};
+static const struct row acq_type = {UI_ACQ_MODE, acq_types, 0, 2};
 static const struct row meas_source = {UI_MEAS_SOURCE, sources, 0, 2};
 static const struct row meas_display = {UI_DISP_READOUTS, NULL, 0, 1};
 static const struct row beeper = {UI_SYS_BEEP, NULL, 0, 1};
@@ -70,7 +70,7 @@ static int s_row(const scpi_req_t *req) {
         v = on;
     }
     scope_ui_set_setting(r->id, (int32_t)v);
-    return SCPI_OK;
+    return r == &acq_type && scope_ui_setting(r->id) != v ? ERR_HARDWARE : SCPI_OK;  // HRES under stock's gateware
 }
 
 static int q_row(const scpi_req_t *req, scpi_out_t *out) {

@@ -24,7 +24,9 @@ static const char *const sources[] = {"CH1", "CH2", 0};
 static const char *const meas_sources[] = {"CH1", "CH2", "Both", 0};  // Both: a strip per channel, 4 items each
 static const char *const edges[] = {"Rising", "Falling", 0};
 static const char *const tb_modes[] = {"Auto", "Roll", "Normal", 0};  // enum scope_roll
-static const char *const acq_modes[] = {"Sample", "Peak", 0};  // Average comes with averaging
+// Hi-res and Record only under our gateware (ui_acq_offer); Average comes with averaging
+static const char *acq_modes[] = {"Sample", "Peak", 0, 0};
+static const char *const depths[] = {"4K", "8K", "16K", "32K", "64K", 0};  // scope.h scope_depth_value's order
 const char *const ui_span_names[] = {"Screen", "Record", 0};
 static const char *const dim[] = {"Never", "30s", "1min", "5min", 0};
 static const char *const autooff[] = {"Never", "10min", "30min", "1h", 0};
@@ -73,8 +75,14 @@ PAGE(ui_trigger_menu, "Trigger", trig_items);
 
 static const ui_item_t acq_items[] = {
     {"Mode", UI_ITEM_CHOICE, UI_ACQ_MODE, acq_modes},
+    {"Record", UI_ITEM_CHOICE, UI_ACQ_DEPTH, depths},
 };
-static PAGE(acq_page, "Acquire", acq_items);
+static ui_page_t acq_page = {"Acquire", acq_items, 1, 0};  // Record shown only where offered
+
+void ui_acq_offer(bool hires, bool depth) {
+    acq_modes[2] = hires ? "Hi-res" : 0;
+    acq_page.count = depth ? COUNT(acq_items) : 1U;
+}
 
 static const ui_item_t meas_items[] = {
     {"Source", UI_ITEM_CHOICE, UI_MEAS_SOURCE, meas_sources},

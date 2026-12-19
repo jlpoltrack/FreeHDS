@@ -189,7 +189,12 @@ static int32_t op_get(uint16_t id) {
         if (!((refs_app_mask() >> (id - UI_REF_SHOW1)) & 1U)) return 0;
         return refs_app_follows(id - UI_REF_SHOW1) ? 2 : 1;
     case UI_TB_MODE: return scope_roll_mode();
-    case UI_ACQ_MODE: return scope_peak();
+    case UI_ACQ_MODE: return scope_acq();  // Sample, Peak, Hi-res
+    case UI_ACQ_DEPTH: {
+        unsigned i = 0;
+        while (i + 1 < SCOPE_DEPTHS && scope_depth_value(i) != scope_depth()) i++;
+        return (int32_t)i;
+    }
     case UI_MEAS_SPAN: return span_record;
     case UI_CH1_POS: case UI_CH2_POS: return c.pos * 4;  // hundredths of a division
     case UI_DISP_CURSORS: return sk_cursors()->on;
@@ -258,7 +263,8 @@ SLOW static void op_set(uint16_t id, int32_t v) {
         if (v) refs_app_set_follow(id - UI_REF_SHOW1, v == 2);
         break;
     case UI_TB_MODE: scope_set_roll((enum scope_roll)v); break;
-    case UI_ACQ_MODE: scope_set_peak(v != 0); break;
+    case UI_ACQ_MODE: scope_set_acq((enum scope_acq)v); break;  // Hi-res refused under stock's gateware
+    case UI_ACQ_DEPTH: scope_set_depth(scope_depth_value((unsigned)v)); break;
     case UI_MEAS_SPAN: scope_ui_set_span_record(v != 0); break;
     case UI_CH1_POS: case UI_CH2_POS: scope_set_pos(ch_of(id), (int)((v + (v < 0 ? -2 : 2)) / 4)); break;
     case UI_DISP_CURSORS: sk_cursors_set(v != 0); break;  // on: the arrows move them
@@ -374,7 +380,7 @@ static bool op_enabled(uint16_t id) {
     case UI_CH1_PROBE: case UI_CH2_PROBE: case UI_DISP_CURSORS: case UI_AN_HOME: case UI_AN_LEVEL50: case UI_AN_AUTOSET:
     case UI_SYS_SELFCAL: case UI_SYS_TRIMS: case UI_SYS_TRIMRESET: return true;
     case UI_CH1_COUPLING: case UI_CH2_COUPLING: case UI_CH1_BWLIMIT: case UI_CH2_BWLIMIT: case UI_DISP_GRID:
-    case UI_SYS_BEEP: case UI_TB_MODE: case UI_ACQ_MODE: case UI_MEAS_SPAN: return true;
+    case UI_SYS_BEEP: case UI_TB_MODE: case UI_ACQ_MODE: case UI_ACQ_DEPTH: case UI_MEAS_SPAN: return true;
     case UI_TB_POS: return !scope_hoff_rolling();  // stock ignores the offset while rolling
     case UI_REF_SOURCE: return ch2_on() || refs_app_source() == 2;
     case UI_REF_SLOT: case UI_REF_SAVE: return true;
@@ -651,7 +657,7 @@ void scope_ui_set_dec_table(bool on) {
 
 // The top bar's sample rate and record map, of the acquisition the FPGA runs, placed as its trace (scope_display)
 static void record_view(ui_scope_view_t *v, const struct scope_display *d) {
-    ui_fmt_si_short(v->rate, (float)scope_timebase_rate_hz(scope_timebase_applied()), "S/s");
+    ui_fmt_si_short(v->rate, d->rate_hz, "S/s");
     if (!d->map_len || d->map_len > UINT16_MAX) return;
     v->map_len = (uint16_t)d->map_len;
     v->map_trig = d->map_trig;
@@ -814,6 +820,7 @@ void scope_ui_init(const char *version) {
     static bool keys_ready;  // the mode and the cursors stay as they were over a trip to the meter
     if (!keys_ready) sk_init();
     keys_ready = true;
+    ui_acq_offer(scope_can_hires(), scope_can_depth());
     send_palette();
     ui_scope_ref_reader(refs_read);
     sysmenu_init(version);

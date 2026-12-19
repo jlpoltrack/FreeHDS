@@ -46,9 +46,10 @@ static int sets, acts, last_act, stats_cleared;
 static bool busy, refuse_act, have_reading, rel;
 static enum app_mode mode = MODE_SCOPE;
 int32_t scope_ui_setting(uint16_t id) { return store[id & 0xFF]; }
-static bool refuse_vdiv;
+static bool refuse_vdiv, stock_gw = true;  // stock's gateware: Mode's Hi-res is refused (scope.c scope_set_acq)
 void scope_ui_set_setting(uint16_t id, int32_t v) {
     if (refuse_vdiv && id == UI_CH2_VDIV) return;
+    if (stock_gw && id == UI_ACQ_MODE && v == 2) return;
     store[id & 0xFF] = v;
     sets++;
 }
@@ -113,6 +114,12 @@ int main(void) {
     CHECK(store[UI_ACQ_MODE] == 0 && !strcmp(q(":ACQ:TYPE?"), "NORM"));
     q(":ACQ:TYPE AVER");  // averaging is not built
     CHECK(err() == SCPI_ERR_ILLEGAL_VALUE && store[UI_ACQ_MODE] == 0);
+    q(":ACQ:TYPE HRES");  // high resolution: our gateware only
+    CHECK(err() == -241 && store[UI_ACQ_MODE] == 0);
+    stock_gw = false;
+    q(":ACQ:TYPE HRESolution");
+    CHECK(err() == 0 && store[UI_ACQ_MODE] == 2 && !strcmp(q(":ACQ:TYPE?"), "HRES"));
+    q(":ACQ:TYPE NORM");
     q(":MEAS:SOUR CHAN2");
     CHECK(store[UI_MEAS_SOURCE] == 1 && !strcmp(q(":MEAS:SOUR?"), "CHAN2"));
     q(":MEAS:SOUR BOTH");

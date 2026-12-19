@@ -106,6 +106,7 @@ static bool stopped(void) {
 
 static bool idle_att(void) { return (fpga_read(0x60) & 0x100) == 0; }
 static bool armed(void) { return (fpga_read(0x1A) & 7) == 3; }
+static bool capturing(void) { return (fpga_read(0x1A) & 7) == 3 || (fpga_read(0x1A) & 7) == 4; }
 
 static uint64_t t_change[4];
 static unsigned changes;
@@ -388,11 +389,12 @@ static void captures(void) {
     poll_until(stopped, 10);
     CHECK(stopped() && (fpga_read(0x1A) & 0x18) == 0x08);
 
-    // Measurements wait for step 5: zeros, no crash
+    // The flat record's measurements once its pass shows (test_gw_meas has the rest); Auto Setup allowed since step 5
+    wait_drawn();
     struct scope_meas m;
     scope_measure(1, &m);
-    CHECK(m.on && m.max == 0 && m.periods == 0 && m.rate_hz > 0);
-    CHECK(!scope_can_autoset() && !scope_can_selfcal());  // so Auto Setup and self calibration are refused
+    CHECK(m.on && m.max == 0 && m.min == 0 && m.periods == 0 && m.rate_hz > 0);
+    CHECK(scope_can_autoset() && !scope_can_selfcal());  // self calibration stays refused until stage 4
 }
 
 // Peak with both channels: two words a window, (max, min) of each channel's own stream; the screen readout of CH2 too
@@ -522,6 +524,11 @@ static void unseen(void) {
     scope_set_timebase(10);
     scope_run(false);
     stopped_record("a setup after an unseen two-channel record, then stop", 1, false);
+    struct scope_window w;  // the record's own rate and timebase, not 10 us/div's: no pan over it
+    struct scope_display d;
+    scope_window(&w);
+    scope_display(&d);
+    CHECK(w.rate_hz == 125e6 && d.rate_hz == 125e6f && sc.cap.tb == 9 && !sc.cap.one);
 
     // CH2's attenuator: one channel taken, two captured unseen, CH2 to 500 mV/div, stop
     scope_set_timebase(9);
@@ -534,6 +541,34 @@ static void unseen(void) {
     scope_run(false);
     stopped_record("CH2's attenuator after an unseen two-channel record, then stop", 1, false);
     scope_set_range_ch(2, 4);
+
+    // Single: a record completed unseen, then CH1's attenuator: that record is shown, but the Single ends only with one
+    // captured after the lines settled
+    scope_run(true);
+    poll_ms(300);  // CH2's lines back: the gateware's 100 ms rest, then 100 ms settling
+    struct scope_info si;
+    scope_info(&si);
+    unsigned singles = si.singles;
+    scope_set_timebase(12);  // 50 us/div: a record of 640 us, not over between two polls
+    scope_set_sweep(SCOPE_SWEEP_SINGLE);
+    poll_until(capturing, 20);  // armed or past: a trigger comes within a period of the signal
+    uint64_t end = gw_time_ns() + 20000000U;
+    while (!(fpga_read(0x1A) & 8) && gw_time_ns() < end) gw_run_us(20);
+    scope_info(&si);
+    CHECK(si.running && (fpga_read(0x1A) & 0xF) == 0xD);  // still running, its record done but not taken
+    uint64_t t_att = gw_time_ns();
+    scope_set_range_ch(1, 5);
+    scope_poll();
+    scope_info(&si);
+    CHECK(si.running && si.singles == singles);
+    poll_until(stopped, 400);
+    scope_info(&si);
+    printf("Single over an attenuator change: stopped %.1f ms after it\n", (gw_time_ns() - t_att) / 1e6);
+    CHECK(stopped() && si.singles == singles + 1 && gw_time_ns() - t_att >= 99000000U && sc.ch1.rec_range == 5);
+    scope_set_range_ch(1, 4);
+    scope_set_timebase(9);
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
+    poll_ms(300);
 
     // The lease's wait for a record begun after a setup (zoyi_scpi.c): Auto waits for its own trigger too, 100 ms
     scope_run(true);
@@ -627,6 +662,7 @@ static void roll(void) {
     scope_set_sweep(SCOPE_SWEEP_AUTO);
     scope_set_timebase(22);  // 100 ms/div: rolling
     scope_poll();
+    for (int k = 0; k < 100 && (fpga_read(0x1A) & 7) != 2; k++) gw_run_us(200);  // after a trace pass under way
     CHECK((fpga_read(0x11) & 0x40) && (fpga_read(0x1A) & 7) == 2);
     scope_run(false);
     CHECK((fpga_read(0x1A) & 7) == 0);
@@ -722,6 +758,27 @@ static void boot_500mv(void) {
     CHECK(moved >= 99000000U && moved < 102000000U && first >= moved + 99000000U);
     CHECK(n_att == 1 && att_writes[0] == 0x101);  // one write, CH1 alone (CH2's line is as stored): no safe range first
     single_capture(false, 1, false, "500 mV/div after the move", DEEP_LEN / 2.0);
+
+    // A restart with the lines high (the main image again, the gateware as it was): locked, scope_init at the
+    // compiled defaults, then the stored ranges. CH1 stored as it is: no FE_ATT write; at 200 mV: one, CH1's
+    for (int stored = 5; stored >= 4; stored--) {
+        fpga_write(0x0C, 0);  // locked: every group shut, the attenuators' lines as they are
+        poll_ms(1);
+        sc.ch1.range = 6;
+        sc.ch2.range = 3;
+        n_att = 0;
+        scope_init();
+        scope_set_range_ch(1, stored);
+        scope_set_range_ch(2, 4);
+        CHECK(n_att == 0);
+        scope_settled();
+        gw_get_pins(&p);
+        printf("restart, CH1 stored at range %d: FE_ATT writes %u, lines %u\n", stored, n_att, p.fe_att);
+        CHECK(stored == 5 ? n_att == 0 : n_att == 1 && att_writes[0] == 0x100);
+        poll_ms(150);
+        gw_get_pins(&p);
+        CHECK(p.fe_att == (stored == 5 ? 1 : 0));
+    }
     CHECK(gw_bus_errors() == 0);
     gw_close();
 }
@@ -730,6 +787,11 @@ static void boot_500mv(void) {
 static void other_version(void) {
     other_map = true;
     boot(4);
+    struct scope_display d;  // no format planned yet: drawn and measured without one (a division by zero before)
+    scope_display(&d);
+    struct scope_meas m;
+    scope_measure(1, &m);
+    CHECK(d.map_span == 0 && m.max == m.pos && m.min == m.pos && m.periods == 0);
     n_writes = 0;
     scope_set_timebase(10);
     scope_set_range_ch(1, 5);

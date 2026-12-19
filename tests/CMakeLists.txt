@@ -107,14 +107,17 @@ endforeach()
 # test_gw_scope: scope.c and scope_hw_fh.c through scope.h on it (docs/gateware-firmware.md step 3).
 # test_gw_fpga_bench: the bench commands of fpga_bench.c through scpi.c (docs/gateware-bench.md stages 2 and 4).
 # test_gw_display: the scope screen over the traces on the panel, roll after the ring's end, gen.c's group (step 4).
+# test_gw_meas: measurements, counters, Auto Setup, 64K records and high resolution (step 5).
 include(${CMAKE_CURRENT_SOURCE_DIR}/gw_model.cmake)
-foreach(t gw_harness gw_scope gw_fpga_bench gw_display)
+foreach(t gw_harness gw_scope gw_fpga_bench gw_display gw_meas)
   if(TARGET gw_model)
     add_executable(test_${t} test_${t}.c ${SCOPE_SOURCES} ../src/deepread.c)
     if(t STREQUAL gw_fpga_bench)
       target_sources(test_${t} PRIVATE ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c)
     elseif(t STREQUAL gw_display)
       target_sources(test_${t} PRIVATE ../src/frame.c ../src/gen.c ../src/genuser.c ../src/model.c ${UI_SOURCES})
+    elseif(t STREQUAL gw_meas)
+      target_sources(test_${t} PRIVATE ../src/autoset.c ../src/scope_keys.c ../src/oscfmt.c ../src/scpi.c ${UI_SOURCES})
     endif()
     target_include_directories(test_${t} PRIVATE ../src)
     target_compile_options(test_${t} PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
@@ -130,7 +133,7 @@ foreach(t gw_harness gw_scope gw_fpga_bench gw_display)
   endif()
 endforeach()
 # test_gw_groups_<mask>: a bench build's BENCH_GROUPS (gateware-bench.md stages 3-5): only those groups opened
-foreach(g 0x00 0x06 0x1E)
+foreach(g 0x00 0x02 0x06 0x0E 0x1E)
   set(t gw_groups_${g})
   if(TARGET gw_model)
     add_executable(test_${t} test_gw_groups.c ${SCOPE_SOURCES} ../src/deepread.c ../src/gen.c ../src/genuser.c

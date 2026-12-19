@@ -1,6 +1,7 @@
 // A bench build's group mask (CMakeLists.txt BENCH_GROUPS, docs/gateware-bench.md stages 3-5) on our gateware's
 // Verilated core: built with BENCH_GROUPS, scope_hw_fh.c and gen.c open no other group, and with the attenuator's group
-// shut FE_ATT is never written, through main.c's boot order, range changes on both channels and the generator.
+// shut FE_ATT is never written, through main.c's boot order, range changes on both channels and the generator, whose
+// output reads off when its group can't open.
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,7 +78,9 @@ int main(void) {
     run_ms(250);
     gen_output(true);
     CHECK(fpga_read(0x0D) == mask);
+    CHECK(gen_is_on() == ((mask & 0x10) != 0));  // a group that can't open: the output reported off
     gen_output(false);
+    CHECK(!gen_is_on());
     struct gw_pins p;
     gw_get_pins(&p);
     printf("FE_ATT writes %u, lines %u, OPEN writes %u asking %02X, bus errors %u\n", n_att, p.fe_att, n_open, opened,
