@@ -138,7 +138,12 @@ record and one past 2^16 words, 250 MS/s from a model of the ADC, the lock on it
 engine, changes while playing, each DAC code against `gateware/sim/gen_model.py`; the PWMs' duty; mid-scale whenever it
 doesn't play, the clock stopped before and in mid-run), `meter` (T13 clock for clock against stock's 1,204 high and
 1,111 low from the first clock, through the lock and our reset; METER and T14 as `meter.c` writes them, never unlocked,
-held through our reset; both low with no clock). `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No bitstream is written before the pin
+held through our reset; both low with no clock), `start` (package G: `fh_top` from configuration with no write: every
+index of `fh_regs.vh` read against the Reset column of [gateware-registers.md](gateware-registers.md), and every output
+ball's levels over 5 ms, judged as `stocklevels.py` judges stock's, against `out/fabric/stock-levels.csv`; without that
+file the levels are only shown, with a note. The differences it accepts, each with its reason, are in
+`gateware/sim/start_model.py` and printed on every run). `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No
+bitstream is written before the pin
 map exists (`gateware/constraints/README.md`), except the pin mapping's own: `python3 gateware/pinmap/run.py
 --bitstream`.
 
@@ -149,6 +154,17 @@ ends it at once, for either top). It prints the seed with the line that rebuilds
 and the seed goes into BUILD's bits 3-1 (a seed-0 build's BUILD is the commit's, as before), so the scope's BUILD names
 the exact build. `--seed N` (0-7) builds that one seed. `tests/test_gw_build.py` (ctest `gw_build`) checks the sweep
 with TD faked.
+
+**The image's I/O and its record** (package G, 2026-12-19): every TD build, with or without a bitstream, holds TD's pad
+report (`route.area`) against stock's I/O: each port on its ball of `balls.csv` in stock's direction (stage 2's top: an
+input where it only listens), with stock's standard, drive and pull, and the pin file's slew (`route.area` doesn't show
+it) as stock's; no ball outside `balls.csv`, none of configuration or JTAG. It prints `TD: I/O after routing
+(<pin file>): 109 pads ...: none differ`; a difference fails the build. Stock's settings are a table in `gw_build.py`
+(`STOCK_IO`, as `fpgaio.py` reads V6.1.0's image; `test_gw_pins.py` compares the two when `out/pinmap/` has the image).
+With a bitstream, `fpgaio.py` reads it back: each named ball's direction, standard, drive, slew and pull, and every
+other ball unused and pulled up. Each build also writes `summary.json` beside its outputs (not in git): top, build ID,
+commit, dirty, seed, outcome and the seeds tried, LUTs, registers, ERAM9K, ERAM32K, multipliers, setup and hold slack,
+Fmax, the I/O check's faults, whether a bitstream was written; `check_summary` (ctest `gw_build`) holds its form.
 
 **Verilator** (`--sim verilator`, Icarus stays the default): each bench is built with `--binary --timing` into
 `build/gateware-sim/verilator/<test>-<hash>/`, the hash taken over the Verilator version, its flags and every source
@@ -180,6 +196,7 @@ the 8-core build machine, 2026-12-18 (seconds, each test alone, run.py's whole c
 | capture | 60 | 7 | 1.9 |
 | front | 54 | 5.5 | 1.3 |
 | meter | 19 | 5.3 | 0.5 |
+| start (2026-12-19) | 185 | 12 | 1.9 |
 | bus | 47 | (Icarus) | (Icarus) |
 | margin | 32 | 4.4 | 0.4 |
 | rdq, adc, flip, vertical | 1-12 | 3.5-6 | 0.1-0.3 |
