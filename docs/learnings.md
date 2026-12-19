@@ -4,6 +4,21 @@ Lessons from building and testing the firmware, each with its scope and reason; 
 keep that file short. Read the entries whose scope covers the code you change; record new ones here and delete those whose
 reason no longer holds.
 
+- **One TD build's slack is one sample, not the design's** (scope: gateware timing, `tools/gw_build.py`, TD 2026.2
+  SP1; 2026-12-18): place seeds 0-2 of one design spread up to 0.4 ns, and the build ID alone (a constant in the
+  design, `--commit`) moved it as much: 1ae19d28 gave +0.19, +0.14 and +0.12 ns with ID 0000000, +0.34, +0.11 and
+  -0.04 with its own. The worst path changed module nearly every build (the frame store's address, the trace columns'
+  multipliers, the capture, the measurements, the trigger). `build.tcl`'s high place and route effort was not reliably
+  better than TD's default over the same seeds (medians +0.135 high against +0.194 default for 1ae19d28, +0.169 against
+  +0.115 with the retimed trigger). The same input and seed give the same result. So judge a timing change by its own
+  paths over seeds 0-2 (`set_param place seed N` before `place`; `report_timing_summary -ep_num 300` goes past
+  `route.timing`'s ten endpoints), not by one summary, and leave about 0.15 ns. Reason: the trigger's paths read -0.32
+  to +0.57 ns over builds of the same RTL, so a fix judged on one build may only have moved placement.
+- **At 58 % of the LUTs, 300 more can break timing everywhere** (scope: gateware timing; 2026-12-18): comparing the
+  trigger's time counts against 1 and `inc` apart from the 32-bit compare (`ti <= {30'd0, inc}`, twelve of them) made
+  each a carry chain: 400 adder bits in Yosys, 320 LUTs in TD, and seeds 0-2 fell from +0.17/+0.13/+0.20 ns to
+  -1.35/-0.40/-2.06 in modules it didn't touch (reverted). Reason: compare a retime's LUT count (`gw_build.py` prints
+  Yosys's adder bits and TD's LUTs) with the last build's before trusting its local gain.
 - **A host test that links C++ needs the C compiler's own C++ compiler** (scope: `tests/gw_model.cmake`, any future C++
   in `tests/`; 2026-12-18): the link runs through the C++ driver with `-fsanitize`, so a `gcc-16` test linked by
   `g++` 15 would mix two sanitizer runtimes, and a C++ compiler that can't link fails `enable_language(CXX)` and with
@@ -19,7 +34,9 @@ reason no longer holds.
 - **Under Verilator, `$urandom(seed)` returns the same number on every call** (scope: gateware benches, 2026-12-18):
   it reseeds without advancing `seed`, so tb_frame's ready never stalled and tb_vertical played one setting 56 times,
   and both passed. Draw with `$unsigned($random(seed))`, which advances under both simulators, and make a bench
-  fail when its random stimulus didn't vary (stalls seen, a setting reached).
+  fail when its random stimulus didn't vary (stalls seen, a setting reached). Not from inside a function, though:
+  Verilator 5.055 kept no advance of the module's `seed` made there, so a task drawing settings through one returned
+  the same settings at every call (a trigger bench, later that day); call it in the process, or use plain `$random`.
 - **Two bench processes that wake in the same time step race, and Icarus and Verilator order them differently** (scope:
   `gateware/sim/tb/`, `run.py --sim verilator`; 2026-12-18): `tb_acq`'s sample player and its main block both acted 1 ns
   after the clock edge, and Verilator started every signal a clock early (803 of 1500 captures wrong). Give a process

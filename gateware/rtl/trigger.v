@@ -38,14 +38,13 @@ module trigger (
     // a start the step is 1/2, and halves each time the samples since double, until it is 2^-AC
     reg signed [33:0] acc, d;
     reg        [24:0] age, pm1;                 // samples since the start; when age reaches pm1, the step halves
-    reg        [4:0]  g;
+    reg        [4:0]  g, gc;                   // gc: g + 1, at most 24
     reg        [1:0]  she;                     // she_n's low bits, a clock on
     reg signed [7:0]  ya, yb;
     wire signed [33:0] in_hi = {{2{in[7]}}, in, 24'd0};
     wire signed [9:0] mean = acc[33:24];
-    wire        [4:0] sh = ac > 5'd24 ? 5'd24 : ac;
     // d is kept shifted by she's top bits, from the value she takes with it: one shift is split over two clocks
-    wire        [4:0] she_n = clear ? 5'd0 : g + 5'd1 > sh ? sh : g + 5'd1;
+    wire        [4:0] she_n = clear ? 5'd0 : gc > ac ? ac : gc;     // the step's shift, AC 25-31 as 24
     wire signed [33:0] d_n = in_hi - acc;
     function signed [7:0] clip(input signed [10:0] x);
         clip = x > 11'sd127 ? 8'sd127 : x < -11'sd128 ? -8'sd128 : x[7:0];
@@ -58,6 +57,7 @@ module trigger (
         if (age == pm1 && g != 5'd24) begin
             pm1 <= {pm1[23:0], 1'b1};
             g   <= g + 5'd1;
+            gc  <= g == 5'd23 ? 5'd24 : g + 5'd2;
         end
         ya  <= ac == 5'd0 ? a1 : clip({{3{a1[7]}}, a1} - {mean[9], mean});
         yb  <= ac == 5'd0 ? b1 : clip({{3{b1[7]}}, b1} - {mean[9], mean});
@@ -67,6 +67,7 @@ module trigger (
             age <= 25'd1;
             pm1 <= 25'd1;
             g   <= 5'd0;
+            gc  <= 5'd1;
         end
     end
 
@@ -105,16 +106,16 @@ module trigger (
     wire up2a = ca2[1] || (up2 && !ca2[3]), dn2a = ca2[0] || (dn2 && !ca2[2]);
     wire up1b = cb1[1] || (up1a && !cb1[3]), dn1b = cb1[0] || (dn1a && !cb1[2]);
     wire up2b = cb2[1] || (up2a && !cb2[3]), dn2b = cb2[0] || (dn2a && !cb2[2]);
-    reg  [5:0] ea, eb;                      // {rise 1, fall 1, rise upper, fall upper, rise lower, fall lower}
+    // {rise 1, fall 1, rise upper, fall upper, rise lower, fall lower} at sample a, b: registered in the sequencer
     wire       u2 = level2 > level;         // level 2 is the upper one
+    wire [5:0] ea_n = order(u2, up1 && ca1[3], dn1 && ca1[2], up2 && ca2[3], dn2 && ca2[2]);     // but none at a clear
+    wire [5:0] eb_n = !ilv ? 6'd0 : order(u2, up1a && cb1[3], dn1a && cb1[2], up2a && cb2[3], dn2a && cb2[2]);
     reg signed [7:0] ya4, yb4, p4;          // p4: the sample before ya4
     always @(posedge clk) begin
         up1 <= !clear && (ilv ? up1b : up1a);
         dn1 <= !clear && (ilv ? dn1b : dn1a);
         up2 <= !clear && (ilv ? up2b : up2a);
         dn2 <= !clear && (ilv ? dn2b : dn2a);
-        ea  <= clear ? 6'd0 : order(u2, up1 && ca1[3], dn1 && ca1[2], up2 && ca2[3], dn2 && ca2[2]);
-        eb  <= clear || !ilv ? 6'd0 : order(u2, up1a && cb1[3], dn1a && cb1[2], up2a && cb2[3], dn2a && cb2[2]);
         ya4 <= ya3;
         yb4 <= yb3;
         p4  <= ilv ? yb4 : ya4;
@@ -135,8 +136,6 @@ module trigger (
     reg  [15:0] cn;                                 // N, 0 counting as 1
     reg  [2:0]  f, f_one, f_two, f_top, f_clr;      // c == {cn, nm1, nm2}, now; for c 1, 2, FFFF, at a clear
     reg  [15:0] p1n, p1a, p1b, p2n, p2a, p2b;       // cn, nm1, nm2 less 1 and 2: c + 1 or 2 equals them
-    reg         rok, fok;                           // EDGE decoded: it holds still through a capture
-    always @(posedge clk) {rok, fok} <= {edge_sel != 2'd1, edge_sel != 2'd0};
     initial begin                                   // every register starts at 0, as TD would not otherwise
         a1 = 0;
         b1 = 0;
@@ -146,6 +145,7 @@ module trigger (
         age = 0;
         pm1 = 0;
         g = 0;
+        gc = 1;
         she = 0;
         ya = 0;
         yb = 0;
@@ -163,8 +163,6 @@ module trigger (
         dn1 = 0;
         up2 = 0;
         dn2 = 0;
-        ea = 0;
-        eb = 0;
         ya4 = 0;
         yb4 = 0;
         p4 = 0;
@@ -190,7 +188,8 @@ module trigger (
         {p1n, p1a, p1b, p2n, p2a, p2b} = 96'd0;
     end
     wire [4:0]  st_a, st_b;
-    wire        mk_a, mk_b, fire_a, fire_b_w, edge_a, idle_a, edge_b, idle_b;
+    wire        cand_a, cand_b, mk_a, mk_b, edge_a, idle_a, edge_b, idle_b;
+    wire        t1_0 = t1 == 32'd0, t1_1 = t1 <= 32'd1;
     wire [1:0]  lev_a, lev_b;
     function [31:0] less(input [31:0] t, input [2:0] k);
         less = t > {29'd0, k} ? t - {29'd0, k} : 32'd0;
@@ -212,10 +211,10 @@ module trigger (
         t2j <= less(t2, {1'b0, inc} + 3'd1);
         hi_ <= less(hold, {1'b0, inc});
         hj_ <= less(hold, {1'b0, inc} + 3'd1);
-        le1 <= {t1 <= 32'd3, t1 <= 32'd2, t1 <= 32'd1};
+        le1 <= {t1 <= 32'd3, t1 <= 32'd2, t1_1};
         le2 <= {t2 <= 32'd3, t2 <= 32'd2, t2 <= 32'd1};
         leh <= {hold <= 32'd3, hold <= 32'd2, hold <= 32'd1};
-        {z1, z2} <= {t1 == 32'd0, t2 == 32'd0};
+        {z1, z2} <= {t1_0, t2 == 32'd0};
         upper2 <= level2 > level;
         n1  <= count <= 16'd1;
         cn  <= count == 16'd0 ? 16'd1 : count;
@@ -228,21 +227,13 @@ module trigger (
         f_top <= {cn == 16'hFFFF, nm1 == 16'hFFFF, nm2 == 16'hFFFF};
         f_clr <= z1 ? {1'b1, cn == nm1, cn == nm2} : f_top;
     end
-    wire eq_a = f[1] && !n1;
-    wire eq_b = edge_a ? (idle_a ? n2 : f[0] && !n1 && !n2) : eq_a;
-    wire atn_a = f[2], atn_b = edge_a ? (idle_a ? n1 : eq_a) : atn_a;    // the count stands at N
-    trig_step step_a (.kind(kind), .rise_ok(rok), .fall_ok(fok), .cond(cond), .r1(ea[5]), .f1(ea[4]), .rH(ea[3]),
-                      .fH(ea[2]), .rL(ea[1]), .fL(ea[0]), .g1(ga[2]), .g2(ga[1]), .gh(ga[0]), .eq(eq_a), .atn(atn_a),
-                      .n1(n1), .z1(z1), .z2(z2), .o1(le1[0]), .o2(le2[0]), .oh(leh[0]), .mk_in(1'b0), .hmk_in(1'b0),
-                      .st_in(st), .st_out(st_a), .edge_o(edge_a), .idle_o(idle_a), .mk(mk_a),
-                      .fire(fire_a), .lev(lev_a));
-    trig_step step_b (.kind(kind), .rise_ok(rok), .fall_ok(fok), .cond(cond), .r1(eb[5]), .f1(eb[4]), .rH(eb[3]),
-                      .fH(eb[2]), .rL(eb[1]), .fL(eb[0]), .g1(gb[2]), .g2(gb[1]), .gh(gb[0]), .eq(eq_b), .atn(atn_b),
-                      .n1(n1), .z1(z1), .z2(z2), .o1(le1[0]), .o2(le2[0]), .oh(leh[0]), .mk_in(mk_a), .hmk_in(fire_a),
-                      .st_in(st_a), .st_out(st_b), .edge_o(edge_b), .idle_o(idle_b), .mk(mk_b),
-                      .fire(fire_b_w), .lev(lev_b));
+    trig_step seq (.clk(clk), .clear(clear), .ea_n(ea_n), .eb_n(eb_n), .rok_n(edge_sel != 2'd1),
+                   .fok_n(edge_sel != 2'd0), .z1_n(t1_0), .o1_n(t1_1), .kind(kind), .cond(cond), .ga(ga[2:1]),
+                   .gb(gb[2:1]), .f(f), .n1(n1), .n2(n2), .z1(z1), .z2(z2), .o1(le1[0]), .o2(le2[0]), .st(st),
+                   .st_a(st_a), .st_b(st_b), .cand_a(cand_a), .cand_b(cand_b), .mk_a(mk_a), .mk_b(mk_b),
+                   .edge_a(edge_a), .idle_a(idle_a), .edge_b(edge_b), .idle_b(idle_b), .lev_a(lev_a), .lev_b(lev_b));
     wire        use_b = ilv;
-    wire        mb = use_b && mk_b, hb = use_b && fire_b_w;
+    wire        mb = use_b && mk_b;
     wire [31:0] el  = mb_r ? 32'd1 : ma_r ? {30'd0, inc} : elr;
     wire [31:0] elh = fb_r ? 32'd1 : fa_r ? {30'd0, inc} : elhr;
     wire [31:0] el_up = el + {30'd0, inc}, elh_up = elh + {30'd0, inc};
@@ -257,6 +248,10 @@ module trigger (
     wire [1:0]  at_one_1 = {le1[0], le1[1]}, at_inc_1 = inc == 2'd2 ? {le1[1], le1[2]} : {le1[0], le1[1]};
     wire [1:0]  at_one_2 = {le2[0], le2[1]}, at_inc_2 = inc == 2'd2 ? {le2[1], le2[2]} : {le2[0], le2[1]};
     wire [1:0]  at_one_h = {leh[0], leh[1]}, at_inc_h = inc == 2'd2 ? {leh[1], leh[2]} : {leh[0], leh[1]};
+    // holdoff, last: fire_a and hb (hold marks), and the hold's reached bits picked by the candidates (timing)
+    wire        fire_a = cand_a && ga[0], hb = use_b && cand_b && (fire_a ? leh[0] : gb[0]);
+    wire [1:0]  h00 = {elh >= hi_, elh >= hj_}, h01 = use_b && gb[0] ? at_one_h : h00;
+    wire [1:0]  h10 = ga[0] ? at_inc_h : h00, h11 = ga[0] ? (use_b && leh[0] ? at_one_h : at_inc_h) : h01;
 
     reg signed [7:0] prev, cur;
     reg        [1:0] lv;                     // the level that fired; at, the level, follows it combinationally
@@ -270,12 +265,12 @@ module trigger (
         {ma_r, mb_r, fa_r, fb_r} <= {mk_a, mb, fire_a, hb};
         {ga[2], gb[2]} <= mb ? at_one_1 : mk_a ? at_inc_1 : {el >= t1i, el >= t1j};
         {ga[1], gb[1]} <= mb ? at_one_2 : mk_a ? at_inc_2 : {el >= t2i, el >= t2j};
-        {ga[0], gb[0]} <= hb ? at_one_h : fire_a ? at_inc_h : {elh >= hi_, elh >= hj_};
+        {ga[0], gb[0]} <= cand_b ? (cand_a ? h11 : h01) : cand_a ? h10 : h00;
         c <= use_b && edge_b && idle_b ? 16'd1 : edge_a && idle_a ? (use_b && edge_b ? 16'd2 : 16'd1) :
              edge_a && use_b && edge_b ? c2s : edge_a || (use_b && edge_b) ? c1s : c;
         f <= use_b && edge_b && idle_b ? f_one : edge_a && idle_a ? (use_b && edge_b ? f_two : f_one) :
              edge_a && use_b && edge_b ? f2s : edge_a || (use_b && edge_b) ? f1s : f;
-        fire   <= !clear && (fire_a || (use_b && fire_b_w));
+        fire   <= !clear && (fire_a || (use_b && cand_b && gb[0]));
         fire_b <= !fire_a;
         prev   <= fire_a ? p4 : ya4;
         cur    <= fire_a ? ya4 : yb4;
@@ -302,8 +297,9 @@ module trigger (
     wire       down = cur < prev;
     wire [8:0] over = down ? {at[7], at} - {cur[7], cur} : {cur[7], cur} - {at[7], at};
     wire [8:0] step = down ? {prev[7], prev} - {cur[7], cur} : {cur[7], cur} - {prev[7], prev};
-    wire       one = {num, 1'b0} >= den;
-    wire [8:0] rest = {num, 1'b0} - (one ? den : 9'd0);
+    wire [9:0] dif = {1'b0, num, 1'b0} - {1'b0, den};     // one subtraction: its borrow is the bit (timing)
+    wire       one = !dif[9];
+    wire [7:0] rest = one ? dif[7:0] : {num[6:0], 1'b0};
     reg  [7:0] over1;
     reg  [8:0] step1;
     reg        begins, real1;
@@ -334,7 +330,7 @@ module trigger (
             back <= 8'd0;
         end else if (bits != 4'd0) begin
             bits <= bits - 4'd1;
-            num  <= rest[7:0];
+            num  <= rest;
             back <= {back[6:0], one};
         end
         if (clear) begin
@@ -342,5 +338,5 @@ module trigger (
             back <= 8'd0;
         end
     end
-    wire unused = &{1'b0, over[8], rest[8], unused_sum};
+    wire unused = &{1'b0, over[8], dif[8], unused_sum};
 endmodule
