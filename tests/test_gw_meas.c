@@ -269,6 +269,8 @@ static void readings(void) {
     two_passes();
     scope_measure(1, &m);
     CHECK(m.max - m.min <= 2 && m.periods == 0 && !(item(OSCFMT_FREQ, &m) > 0));
+    printf("open input: widths %d %d, rise %d, fall %d events\n", m.pw_n, m.nw_n, m.rt_n, m.ft_n);
+    CHECK(m.pw_n == 0 && m.nw_n == 0 && m.rt_n == 0 && m.ft_n == 0);  // nor widths or edge times, as no period
 }
 
 // The counters: FREQ_GATE two screens' time within 100-500 ms; a running count exact to the clock, held when stopped
@@ -388,6 +390,9 @@ static void deep(void) {
     CHECK(scope_set_hoff(1000) && scope_hoff() == 1000);  // 25 values a column: 25,000 from the centre
     int8_t a[64];
     CHECK(deep_read_at(1, a, 40000, 64) == 64 && memcmp(a, rec[0] + 40000, 64) == 0);
+    uint32_t shown = deep_shown_first(DEEP_LEN);  // Span Record's 8000: about the screen's centre, 57,768 values in
+    printf("the 8000 shown of the panned 64K record from %lu\n", (unsigned long)shown);
+    CHECK(shown > 57768 - 4000 - 50 && shown < 57768 - 4000 + 50);
     scope_set_hoff(0);
     // two channels hold 32768 a channel
     scope_set_display(2, true);
@@ -396,6 +401,116 @@ static void deep(void) {
     CHECK(w.len == 32768 && scope_hw->depth() == 32768 && scope_depth() == 65536);
     scope_set_display(2, false);
     CHECK(scope_set_depth(8000));
+}
+
+// Polled until a record is complete and the next capture has begun filling, then us more
+static void into_next_capture(uint32_t us) {
+    uint64_t end = gw_time_ns() + 200000000U;
+    bool done = false;
+    while (gw_time_ns() < end) {
+        scope_poll();
+        uint16_t s = fpga_read(0x1A);
+        done = done || (s & 8U);
+        if (done && ((s & 7U) == 2U || (s & 7U) == 3U)) break;
+        gw_run_us(20);
+    }
+    CHECK(gw_time_ns() < end);
+    gw_run_us(us);
+}
+
+// A capture of more than half the ring writes over the shown record (acquire.v). A pause or a Stop 3 ms into the next
+// capture waits for it: 64K at 100 us/div (DIV 25, 13 ms a record), two channels' 32K; the record read is one
+// capture's, equal to the stream. With nothing to trigger on in Normal, a Stop gives up after the capture's time.
+static void mid_capture(void) {
+    sig[0] = (struct sig){.period = 277, .amp = 100, .phase = 0.3, .on = true};
+    sig[1] = (struct sig){.period = 191, .amp = 60, .on = true};
+    scope_set_display(2, false);
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_set_timebase(13);
+    CHECK(scope_set_depth(65536));
+    scope_run(true);
+    run_ms(40);
+    into_next_capture(3000);
+    CHECK(deep_hold());  // a host's pause (the record lease)
+    struct scope_window w;
+    scope_window(&w);
+    read_all(1, w.len);
+    unsigned bad = match(0, w.len, 25, 1);
+    printf("64K, paused 3 ms into a capture: %u of %lu values differ from the stream\n", bad, (unsigned long)w.len);
+    CHECK(w.len == 65536 && bad == 0);
+    deep_resume(true);
+    run_ms(20);
+    into_next_capture(3000);
+    scope_run(false);
+    scope_window(&w);
+    read_all(1, w.len);
+    bad = match(0, w.len, 25, 1);
+    printf("64K, stopped 3 ms into a capture: %u of %lu values differ\n", bad, (unsigned long)w.len);
+    CHECK(w.len == 65536 && bad == 0);
+    // two channels: 32768 words, also past half the ring
+    scope_set_display(2, true);
+    scope_run(true);
+    run_ms(20);
+    into_next_capture(3000);
+    scope_run(false);
+    scope_window(&w);
+    read_all(1, w.len);
+    read_all(2, w.len);
+    unsigned bad1 = match(0, w.len, 25, 1), bad2 = match(1, w.len, 25, 1);
+    printf("32K two channels, stopped 3 ms into a capture: %u and %u values differ\n", bad1, bad2);
+    CHECK(w.len == 32768 && bad1 == 0 && bad2 == 0);
+    // Normal, the signal gone mid-capture: the Stop waits the capture's time (14.8 ms and 5), then there is no record
+    scope_set_display(2, false);
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
+    scope_run(true);
+    run_ms(20);
+    into_next_capture(3000);
+    sig[0].on = false;
+    uint32_t t0 = board_millis();
+    scope_run(false);
+    uint32_t waited = board_millis() - t0;
+    int8_t a[64];
+    printf("Normal, no trigger: the Stop waited %lu ms\n", (unsigned long)waited);
+    CHECK(waited >= 14 && waited <= 25 && deep_read_at(1, a, 0, 64) == -1);
+    sig[0].on = true;
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    CHECK(scope_set_depth(8000));
+    scope_set_timebase(9);
+    scope_run(true);
+}
+
+// Roll with a 64K record (a short divider written behind the backend to fill the ring quickly, as test_gw_display):
+// each piece read is its own part of the ring, oldest to newest, and together they are the sine without a step
+static void roll_long(void) {
+    sig[0] = (struct sig){.period = 4100, .amp = 100, .on = true};  // 1025 values a period: 8000 is no whole number
+    scope_set_display(2, false);
+    CHECK(scope_set_depth(65536));
+    scope_set_timebase(22);  // 100 ms/div: rolling
+    scope_poll();
+    CHECK(fpga_read(0x11) & 0x40);
+    fpga_write(0x12, 4);  // DIV 4: the ring's 32,768 words in 2 ms
+    fpga_write(0x13, 0);
+    fpga_write(0x10, 1);
+    uint32_t c = 0;
+    while (c < 32768 + 3000) {
+        scope_poll();
+        c = fpga_read(0x1E) | (uint32_t)fpga_read(0x1F) << 16;
+    }
+    scope_run(false);
+    struct scope_window w;
+    scope_window(&w);
+    CHECK(w.len == 65536 && w.roll);
+    read_all(1, w.len);
+    unsigned jumps = 0;
+    for (unsigned k = 1; k < w.len; k++) jumps += abs(rec[0][k] - rec[0][k - 1]) > 2;  // 0.61 counts a value at most
+    int8_t last[DEEP_LEN];
+    CHECK(deep_read(1, last, DEEP_LEN) == (int)DEEP_LEN);
+    bool first_differs = memcmp(rec[0], rec[0] + 8000, 8000) != 0;
+    printf("64K roll: %u steps over the record; pieces 0 and 8000 %s\n", jumps, first_differs ? "differ" : "equal");
+    CHECK(jumps == 0 && first_differs && memcmp(rec[0], last, DEEP_LEN) == 0);  // deep_read: the oldest 8000
+    CHECK(scope_set_depth(8000));
+    scope_set_timebase(9);
+    scope_run(true);
 }
 
 // High resolution: one channel's sums of DIV samples a value; two channels' of 2 x DIV, A's word then B's, at half the
@@ -455,6 +570,8 @@ int main(void) {
     counters();
     auto_setup();
     deep();
+    mid_capture();
+    roll_long();
     hires();
     CHECK(gw_bus_errors() == 0);
     printf("%llu clocks (%.2f ms model time)\n", (unsigned long long)gw_clocks(), (double)gw_time_ns() / 1e6);

@@ -302,7 +302,9 @@ where the stored range differs from its line, records completed between polls ta
 attenuator change, the lease's wait, another map's gateware left unwritten, self calibration refused, a Stop before a
 new setup's first record at its own rate, a Single over an attenuator change, a restart with the lines high),
 `test_gw_meas.c` (step 5 on the same model: measurements against the record read back, the counters and their gate,
-Auto Setup on an open input and on a sine, a 64K record read in pieces and panned, high resolution's records),
+Auto Setup on an open input and on a sine, a 64K record read in pieces and panned, a pause and a Stop mid-capture past
+half the ring, a 64K roll, high resolution's records), `test_gw_scpi.c` (`zoyi_scpi.c` on the same model: ACQ:MDEP
+with a record shown, WAV:FRAM? and WAV:DATA? after a setting, a 64K WAV:DATA? while running),
 `test_gw_display.c` (the scope screen drawn by `frame.c` over the traces on the same model, read off the panel: the
 trigger marker and time cursors on the trace within a pixel at 5 us, 500 ns and 5 ns/div, delayed and panned, the
 record map, roll after the ring's end, and `gen.c` opening and shutting the generator's group with its table on the

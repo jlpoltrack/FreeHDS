@@ -98,6 +98,8 @@
 #define AC_SHIFT 20U          // AC trigger coupling: the mean over about 2^20 clocks (8 ms), our choice
 #define RELAY_SETTLE_MS 100U  // after the attenuator lines moved, before the next capture (stock's RELAY_SETTLE_MS)
 #define DRAW_WAIT_MS 50U      // a record's pass waited for at most this long before the next capture starts
+#define STOP_WAIT_MS 1000U    // a Stop or pause waits at most this for a capture that wrote over the record (stock's
+                              // DEEP_TIMEOUT_MS)
 #define AUTO_MIN_MS 100U      // Auto triggers by itself after one screen's time, at least this
 #define ATT_LIMIT_MS 1000U    // an attenuator change not done by then is given up (logged): its rest is 100 ms
 #define READ_TRIES 3          // a readout that a completing record overtook is read again from it
@@ -129,6 +131,7 @@ static struct {
     bool off;                 // the gateware's map is not this file's: nothing is written
     bool run;                 // the acquisition runs: captures follow one another (Single: one)
     bool started, drawing;    // a capture is under way; its record waits for its trace pass
+    bool over;                // the capture under way writes where a record would be shown: none is (begin)
     bool refused, peak, hres;
     uint32_t depth;           // values a channel asked (scope_set_depth)
     uint16_t gate;            // FREQ_GATE as written
@@ -139,7 +142,7 @@ static struct {
     bool late;                // ADC_CLOCK bit 1 as written
     uint16_t att;             // FE_ATT's lines as asked
     uint16_t ctrl;            // TRACE_CTRL's channel and graticule bits
-    uint32_t draw_at, att_at, att_since, armed_at, wait_ms;
+    uint32_t draw_at, att_at, att_since, armed_at, wait_ms, start_at;
     struct layout cap;        // of the capture set up
     uint32_t pre, delay;      // its ACQ_PRE and ACQ_DELAY
     struct {                  // the record shown and read: the last complete one (roll: the ring as it fills)
@@ -258,6 +261,18 @@ static void fe_pos(int ch) { put((uint8_t)(R_FE_POS1 + ch - 1), scope_fe_pos_dac
 
 static void start(void);
 static void take_done(bool single_ends);
+static uint32_t fh_fresh_ms(void);
+
+// CMD_START. A capture of more than half the ring, or any after such a record, writes over the shown record: the
+// gateware drops it as the capture begins (acquire.v), and so does this file
+static void begin(void) {
+    put(R_ACQ_CMD, CMD_START);
+    fh.armed_seen = false;
+    fh.start_at = board_millis();
+    fh.over = !fh.cap.roll &&
+              (words_of(&fh.cap) > RING_WORDS / 2U || (fh.rec.ok && words_of(&fh.rec.l) > RING_WORDS / 2U));
+    if (fh.over) fh.rec.ok = false;
+}
 
 // FE_ATT names only the channel whose line moves, and only when it moves; the gateware keeps 100 ms between changes.
 // A capture under way stops and the next waits for the switch to settle.
@@ -284,8 +299,7 @@ static void restart(void) {
     put(R_ACQ_CMD, CMD_STOP);
     take_done(false);
     if (!fh.started) return;
-    put(R_ACQ_CMD, CMD_START);
-    fh.armed_seen = false;
+    begin();
 }
 
 // A channel's DC level in counts for the frequency counters, which compare raw samples (no AC mean): with AC
@@ -398,9 +412,8 @@ static void view_write(void) {
 static void start(void) {
     if (fh.off || !fh.run || fh.started || fh.drawing || fh.att_wait || fh.refused) return;
     fh.started = true;
-    fh.armed_seen = false;
     put(R_TRACE_CTRL, ctrl_now());
-    put(R_ACQ_CMD, CMD_START);
+    begin();
 }
 
 static void fh_capture(void) {
@@ -514,13 +527,24 @@ static void fh_poll(struct scope_hw_status *st) {
     meas_poll(st);
 }
 
+// A Stop or pause during a capture that wrote over the shown record waits for it, or no record would be left to show
+// and read: at most the capture's own time from its start (fresh_ms) and STOP_WAIT_MS
+static void finish_capture(void) {
+    if (!fh.started || !fh.over) return;
+    uint32_t need = fh_fresh_ms(), limit = need < STOP_WAIT_MS ? need : STOP_WAIT_MS;
+    while (!(fpga_read(R_ACQ_STATUS) & (ST_READY | ST_REFUSED)) && board_millis() - fh.start_at < limit)
+        board_watchdog_feed();
+}
+
 static void fh_run(bool run) {
     if (run) {  // scope.c's full setup follows and starts it
         fh.run = true;
         return;
     }
+    finish_capture();
     put(R_ACQ_CMD, CMD_STOP);  // the last complete record stays, shown and read
     take_done(false);
+    if (fh.started && fh.over && !fh.rec.ok) log_printf("FreeHDS gateware: stopped mid-capture: no record");
     if (fh.run && fh.cap.roll) fh.rec.count = roll_count();
     fh.run = false;
     fh.started = false;
@@ -699,7 +723,7 @@ static void screen_once(int ch, int8_t *dst, unsigned n) {
     }
 }
 
-// From value first; rolling, the n values before the newest
+// From value first; rolling, of the len values up to the newest
 static bool fh_record(int ch, int8_t *dst, uint32_t first, unsigned n, uint32_t len, struct deep_info *d) {
     (void)len;
     d->mode_wait_ms = d->ready_wait_ms = 0;
@@ -713,7 +737,7 @@ static bool fh_record(int ch, int8_t *dst, uint32_t first, unsigned n, uint32_t 
         view_of(&v);
         struct reader r;
         rd_begin(&r, &v.l, ch);
-        int64_t k0 = v.l.roll ? v.trig256 / 256 - n : (int64_t)first;
+        int64_t k0 = v.l.roll ? v.trig256 / 256 - (int64_t)v.l.len + first : (int64_t)first;
         for (unsigned i = 0; i < n; i++) {
             dst[i] = rd_value(&r, k0 + i);
             if (i % DEEP_BLOCK == DEEP_BLOCK - 1) board_watchdog_feed();
@@ -834,8 +858,8 @@ static void fh_measure(int ch, struct scope_meas *m) {
     uint16_t w[MEAS_WORDS];
     uint32_t n = 0;
     if (meas_read((uint8_t)(32 * k), w, MEAS_WORDS, false)) n = u32_of(w + 8);
-    double point_hz = value_rate(&v.l) / (v.l.peak ? 2.0 : 1.0);  // a peak point is a pair of values
-    m->rate_hz = point_hz;
+    float point_hz = (float)value_rate(&v.l) / (v.l.peak ? 2.0f : 1.0f);  // a peak point is a pair of values
+    m->rate_hz = (double)point_hz;  // float's 7 digits: the readings show 4 or 5
     m->avg_sum = 600 * c->pos;
     if (!n) return;  // no points in view (or CH2 in a one-channel record): 0 V, no edges
     float u = meas_unit(&v.l);
@@ -848,7 +872,8 @@ static void fh_measure(int ch, struct scope_meas *m) {
     m->rms_sum = (int32_t)((float)u48_of(w + 5) / pts2 / (u * u) * 600.0f);
     unsigned j = 0;
     while ((n >> j) > 32767U) j++;
-    m->rate_hz = point_hz / (double)(1U << j);
+    float rate = point_hz / (float)(1U << j);
+    m->rate_hz = (double)rate;
     // Edges as screenfreq.c takes the screen's: a swing of SF_MIN_SWING, a period of 2 points at least (the halves'
     // mismatch can cross the level a few times at one crossing), on the screen 4.5 (pairs 8) to 150 columns
     uint32_t periods = w[10] >= 2 ? w[10] - 1U : 0U, pspan = (uint32_t)(uint16_t)(w[12] - w[11]) >> j;
@@ -859,8 +884,9 @@ static void fh_measure(int ch, struct scope_meas *m) {
         float cols = (float)pspan / (float)periods * (float)(1U << j) * 65536.0f * (v.l.peak ? 2.0f : 1.0f) /
                      (float)v.l.step;
         if (periods >= 2 && cols >= (v.l.peak ? SF_MIN_COLS_PAIRS : SF_MIN_COLS) && cols <= SF_MAX_COLS)
-            m->scr_hz = m->rate_hz * (double)periods / (double)pspan;
+            m->scr_hz = (double)(rate * (float)periods / (float)pspan);
     }
+    if (span < SF_MIN_SWING) return;  // no edges in a flat trace: no widths or edge times either, as no period
     width_pair(w + 13, j, &m->pw_sum, &m->pw_n);
     width_pair(w + 16, j, &m->nw_sum, &m->nw_n);
     width_pair(w + 19, j, &m->rt_sum, &m->rt_n);
@@ -943,13 +969,15 @@ static uint32_t fh_fresh_ms(void) {
     return (uint32_t)(cols * col_ms * 1.125f) + wait + 5U;
 }
 
-// Stopped, the stored record's length (the pan's limits); else the next capture's
-static uint32_t fh_depth(void) {
-    if (!fh.run && fh.rec.ok && !fh.rec.l.roll) return fh.rec.l.len;
+// The next capture's length: the one asked, as its format holds it
+static uint32_t fh_capture_depth(void) {
     struct layout l;
     layout_of(sc.tb, &l);
     return l.len;
 }
+
+// Stopped, the stored record's length (the pan's limits); else the next capture's
+static uint32_t fh_depth(void) { return !fh.run && fh.rec.ok && !fh.rec.l.roll ? fh.rec.l.len : fh_capture_depth(); }
 
 static void fh_shown(unsigned *tb, bool *one) {
     if (!fh.rec.ok || fh.rec.l.roll || !fh.rec.l.num) return;
@@ -959,6 +987,7 @@ static void fh_shown(unsigned *tb, bool *one) {
 
 const struct scope_hw scope_hw_fh = {
     .depth = fh_depth,
+    .capture_depth = fh_capture_depth,
     .depth_max = DEPTH_MAX,
     .autoset = true,   // measure() reads the gateware's set since step 5 (docs/gateware-firmware.md)
     .selfcal = false,  // trims found before stage 4 maps the ADC clock's phase would be stored for the wrong one

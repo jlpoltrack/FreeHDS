@@ -78,7 +78,8 @@ the reads differ by the ID reads, now three); the full trace differs only in the
 backend is 4,232 B, all hot), 13.4 KB with the trigger delay, the finer step, the counters' levels and the review's
 fixes (`0x0803CA98`; Auto Setup's and self calibration's checks are in other files), 11.6 KB after step 4
 (`0x0803D280`; `0x0803D2B0` with the bench fixes), 7.8 KB after step 5 (`0x0803E0C8`: the measurements, high
-resolution, record lengths and their streaming over SCPI, 3,608 B). Stock's register-level code is about 16 KB of
+resolution, record lengths and their streaming over SCPI, 3,608 B), 7.3 KB with its review's fixes (`0x0803E2C8`, 496 B
+more than `0x0803E0D8` at 9f2f033d). Stock's register-level code is about 16 KB of
 `scope.c`, `scope_meas.c` and `deepread.c` together with their policy. Ours goes in hot; if the two no longer fit,
 stock's backend joins `COLD_FILES` (only a unit still on stock's gateware runs it), judged by the bytes executed
 past `0x08040000` in regtrace's `ui` scenario ([internals.md](internals.md)), not by guess.
@@ -272,10 +273,20 @@ output reported off when its group can't open).
   attenuator crossed at most twice, and ends "no signal"; a 200 kHz 1.6 Vpp sine ends at 500 mV/div and 1 us/div.
 - **Record length** (Acquire > Record, `ACQ:MDEPth`): 4K, 8K (the default), 16K, 32K, 64K values a channel at the
   timebase's own rate, so a longer record reaches further either side of the screen; the format caps it: two channels
-  32768, high resolution 32768 with one channel, it and peak 16384 with two. `scope.c`'s horizontal limits and the stopped pan
-  follow the backend's `depth()` (the stored record's while stopped). `deep_read_at` reads it in pieces of 8000;
-  WAV:DATA?, WAV:FRAM? and WAV:ENV? stream a window longer than the record buffer in pieces under the lease, each
-  piece read behind the last; WAV:MEAS? measures a window's first 8000 values. `SYST:CAP?` gives `REC=65536`.
+  32768 (in peak 16,384 pairs, two words each), high resolution 32768 with one channel and 16384 with two. `scope.c`'s
+  horizontal limits and the stopped pan follow the backend's `depth()` (the stored record's while stopped); `ACQ:MDEP`
+  and its `?` the next capture's (`capture_depth`, `scope_depth_format`), as OpenOSC's configuration. `deep_read_at`
+  reads it in pieces of 8000; WAV:DATA?, WAV:FRAM? and WAV:ENV? stream a window longer than the record buffer in
+  pieces under the lease, each piece read behind the last (a first piece that fails answers `NAN` and `-230`, a later
+  one goes out as 128s with `-230` queued; the lease's 2 s idle limit is 10 s while a block is owed); WAV:MEAS?
+  measures a window's first 8000 values, Span Record the 8000 the screen shows (`deep_shown_first`). `SYST:CAP?`
+  gives `REC=65536`.
+- **A capture past half the ring** (more than 16,384 words: 64K one channel, 32K two, high resolution's 32K and 16K)
+  writes over the record shown, and so does any capture after such a record: the gateware drops its record as the
+  capture begins (`acquire.v`), and the backend does too (`begin`: `rec.ok` false), so no readout, screen readout or
+  view takes a half-written record. A Stop or a pause (the record lease) waits for the capture under way: at most its
+  own time from its start (`fresh_ms`) and 1 s (stock's `DEEP_TIMEOUT_MS`), the watchdog fed; a capture that doesn't
+  end in that time (Normal with nothing to trigger on, the slowest timebases) leaves no record (logged).
 - **High resolution** (Acquire > Mode Hi-res, `ACQ:TYPE HRESolution`, Rigol's name: OpenOSC has none): from DIV 2,
   one channel a sum of DIV samples a value, two channels of 2 x DIV samples at half the rate (A's word, then B's), the
   shift the smallest that fits 256 samples; the firmware divides each sum to a count, rounded. Peak and high
@@ -283,7 +294,9 @@ output reported off when its group can't open).
 - **Under stock** nothing changes: the Record row and Hi-res are not offered (the menu shows stock's rows),
   `ACQ:TYPE HRES` and an `ACQ:MDEP` other than 8000 are refused, `regtrace --fpga-only` and the `ui_preview` PNGs
   are identical. The settings record grows by an 8-byte block (offset 136, its own check; zeros are 8K and Sample),
-  so an older build or a unit on stock's gateware keeps the rest.
+  so an older build or a unit on stock's gateware keeps the rest. A stored Hi-res or length past 8K is kept there
+  under stock, not applied and not saved back as Sample and 8K, so a fall back to stock's gateware loses neither
+  (owner, 2026-12-18; `settings_acq_keep`); a mode picked under stock drops the Hi-res.
 - **The review of 567555df** (fixed here): a Stop before a new setup's first record showed the old record under the
   new timebase's rate, label and pan (`window`, `display`'s new `rate_hz` and `scope.c`'s `capture_note` now take the
   record's own timebase and channel set, through the backend's `shown`); a capture completing during a new setup's or a
@@ -291,18 +304,36 @@ output reported off when its group can't open).
   record from the old range (now kept running for one at the new); another map's zero format divided by zero; a
   masked build's generator reported ON (now off, with a log line). Stock's Single has the same attenuator race
   (`scope.c` notes the new range as the record's); fixing it would change stock's writes, so it stays.
+- **The review of 79f912d3** (fixed here): a Stop or pause during a capture past half the ring read a record partly
+  from the new capture (64K at DIV 25 paused 3 ms in: 14,995 of 65,536 values; now waited for, above); `ACQ:MDEP`
+  judged a new length by the stored record's (now the next capture's); a rolling record past 8K read every piece as
+  the newest 8000 (now each from its place: the newest less the length, plus `first`); WAV:FRAM?, WAV:ENV? and a first
+  WAV:DATA? described the record before a setting (now the lease is taken first, as PRE?'s); a flat input showed
+  rise and fall times (widths now gated on `SF_MIN_SWING` with the period); a host's stall over 2 s mid-stream gave
+  128s silently (now 10 s, then `-230`).
 
 Tests (`test_gw_meas`): a sine and a 30 % square on two channels at 5 us/div, every reading against the record read
 back (max, min within a count, mean within 0.05, RMS within 0.5 %, periods to half a point, a sine's 10-90 % rise time,
 the square's width, duty and rise), CH1's poll maximum and minimum, POINTS' envelope; an open input; FREQ_GATE at five
 timebases, both counters exact to the clock and held when stopped; a 50 us/div period at the points' rate; Auto Setup
 on an open input and on a sine; a 64K record read in pieces equal to the stream, panned 25,000 values from the centre,
-two channels capped at 32768; high resolution's one- and two-channel records equal to the summed stream, its
-measurements in counts, the shift at 1 ms/div. `test_zoyi_scpi` streams 32K records through WAV:DATA? and WAV:FRAM?
-and checks ACQ:MDEP; `test_record` the new settings block; `test_scope_hw` stock's `display` and `fresh_ms` against
-the arithmetic they replaced (580 cases).
+two channels capped at 32768, the screen's 8000 about the panned centre; a pause and a Stop 3 ms into a 64K capture
+at 100 us/div and a Stop into a two-channel 32K one, each record equal to the stream, and a Stop in Normal with the
+signal gone giving no record after the capture's time; a 64K roll read in pieces without a step, pieces 0 and 8000
+different; an open input without widths or edge times; high resolution's one- and two-channel records equal to the
+summed stream, its measurements in counts, the shift at 1 ms/div. `test_gw_scpi` runs `zoyi_scpi.c` on the harness:
+ACQ:MDEP raised and refused with an 8K record shown, `?` the configured length; WAV:FRAM? after a timebase change and
+WAV:DATA? after a length change with the new record's rate and length; WAV:DATA? of a 64K record while running equal to
+the stream. `test_zoyi_scpi` streams 32K records through WAV:DATA? and WAV:FRAM?,
+a 3 s stall mid-block (the record kept) and an 11 s one (128s and `-230`), a failed first piece (`NAN`), and checks
+ACQ:MDEP; `test_record` the new settings block and what stock keeps of it; `test_scope_hw` stock's `display` and
+`fresh_ms` against the arithmetic they replaced (580 cases).
 
-**Left after step 5:** the decoders, the screen's record-wide measurement (`scope_ui.c`), CSV saves and the references
-still take a deeper record's first 8000 values; a Stop before a new setup's first record keeps the old record's
-horizontal position for the pan (`sc.cap.h`; its timebase and channel set are now the record's). Gateware needs found:
-none.
+**Left after step 5:** the decoders, CSV saves and the references still take a deeper record's first 8000 values (a
+rolling one's oldest), a known limit the user guide states: each places its results by sample from the record's start,
+so taking the screen's 8000 needs its own offset; a Stop before a new setup's first record keeps the old record's
+horizontal position for the pan (`sc.cap.h`; its timebase and channel set are now the record's); a lost PLL lock
+(which resets the whole core, `AA`'s write too) is not noticed. Gateware needs found: **TRACE_GAIN's 8.8 bits** (at
+most 255.996) can't scale a stopped high-resolution record zoomed in V/div more than `nsum / 2^shift` times, the
+samples a count holds: 2 at 10 us/div with one channel, 5 at 20 us/div, 4 and 10 with two; the trace is then drawn
+flattened (`view_write` clamps it). The gain wants more bits or a shift of its own.

@@ -33,6 +33,17 @@ int deep_read_at(int ch, int8_t *dst, uint32_t first, unsigned n) {
     return (int)n;
 }
 
+uint32_t deep_shown_first(unsigned n) {
+    struct scope_window w;
+    scope_window(&w);
+    if (w.len <= n) return 0;  // stock's 8000: from 0 as ever
+    if (w.roll) return w.len - n;
+    struct scope_display d;
+    scope_display(&d);
+    int64_t c = (int64_t)d.map_start + d.map_span / 2 - (int64_t)(n / 2U);
+    return (uint32_t)(c < 0 ? 0 : c > (int64_t)(w.len - n) ? (int64_t)(w.len - n) : c);
+}
+
 // Stop's and Run's writes as a pause: the screen and the status keep reading running (scope_pause)
 bool deep_hold(void) {
     info.stopped_for_pair = scope_pause(true);

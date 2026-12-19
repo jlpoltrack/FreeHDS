@@ -450,6 +450,7 @@ static const uint32_t depths[SCOPE_DEPTHS] = {4000, TIMEBASE_DEPTH, 16384, 32768
 uint32_t scope_depth_value(unsigned i) { return i < SCOPE_DEPTHS ? depths[i] : 0; }
 bool scope_can_depth(void) { return scope_hw->set_depth != 0; }
 uint32_t scope_depth(void) { return depth_set; }
+uint32_t scope_depth_format(void) { return scope_hw->capture_depth ? scope_hw->capture_depth() : scope_hw->depth(); }
 uint32_t scope_depth_max(void) { return scope_hw->depth_max; }
 
 // Taken at the next capture, as a timebase change: the position clamped to the new limits, running a full setup
