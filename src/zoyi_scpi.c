@@ -544,11 +544,10 @@ static int q_srat(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// As OpenOSC's (its scpi/scope.cpp): the configuration's values a channel, the next capture's, not a stored record's
 static int q_mdep(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
-    struct scope_window w;
-    scope_window(&w);
-    scpi_out_int(out, (long)w.len);
+    scpi_out_int(out, (long)scope_depth_format());
     return SCPI_OK;
 }
 
@@ -556,17 +555,14 @@ static int q_mdep(const scpi_req_t *req, scpi_out_t *out) {
 // the format holds -222. Stock's gateware: its 8000 only.
 SLOW static int s_mdep(const scpi_req_t *req) {
     long v;
-    struct scope_window w;
     if (!scpi_param_long(req->params, &v)) return SCPI_ERR_DATA_TYPE;
-    scope_window(&w);
-    if (!scope_can_depth()) return v == (long)w.len ? SCPI_OK : ERR_RANGE;  // the stock bitstream's 8000
+    if (!scope_can_depth()) return v == (long)scope_depth_format() ? SCPI_OK : ERR_RANGE;  // the stock bitstream's 8000
     uint32_t was = scope_depth();
     for (unsigned i = 0; v >= 1 && i < SCOPE_DEPTHS; i++) {
         uint32_t d = scope_depth_value(i);
         if (d < (unsigned long)v) continue;
-        scope_set_depth(d);
-        scope_window(&w);  // the format may hold less: two channels 32768, their sums 16384
-        if (w.len >= (unsigned long)v) return SCPI_OK;
+        scope_set_depth(d);  // the format may hold less: two channels 32768, their sums 16384
+        if (scope_depth_format() >= (unsigned long)v) return SCPI_OK;
         break;
     }
     scope_set_depth(was);
@@ -640,7 +636,7 @@ static bool running(void) {
 // PRE? again on a channel, FRAM?/ENV?/VIEW?, a set command, a key or LEASE_IDLE_MS without a read. Running, the
 // acquisition is paused meanwhile (scope_pause), as OpenOSC's lease holds its capture. WAV:SEQ? numbers the records.
 #define LEASE_IDLE_MS 2000U  // OpenOSC's is 10 s; the scope's own trace stands still while one is held
-#define LEASE_FRAME_MS 10000U  // while a frame's second channel is owed: a host that stopped reading ends it too
+#define LEASE_FRAME_MS 10000U  // while a block is owed (a frame's second channel, a piece): a stalled host ends it too
 #define LEASE_WAIT_MS 1000U  // the longest a read waits for a record newer than the last restart, as OpenOSC's
 
 static struct {
@@ -785,7 +781,7 @@ static int q_pre(const scpi_req_t *req, scpi_out_t *out) {
 // A window past the record buffer (our gateware's records, to 65536 values) goes out in pieces: each piece's values
 // read from the FPGA behind the last, under the lease, and reduced in place. One channel after the other (WAV:FRAM?).
 static struct stream {
-    bool active, peak;
+    bool active, peak, failed;  // failed: a piece went out as mid-scale (-230 queued once)
     uint8_t nch, i;    // channels to send, the one being sent
     int chs[2];
     struct wav_span s;  // over the whole record
@@ -793,8 +789,9 @@ static struct stream {
 } S;
 
 // chs[i]'s next points into b (room bytes, at most a record buffer's values); 0 when all are out. A read that fails,
-// or a lease let go meanwhile, sends mid-scale for them, so the block keeps the length its header gave.
-static size_t piece(uint8_t *b, size_t room) {
+// or a lease let go meanwhile, sends mid-scale for them, so the block keeps the length its header gave: *ok false.
+static size_t piece(uint8_t *b, size_t room, bool *ok) {
+    *ok = true;
     while (S.i < S.nch && S.k >= S.s.sent) {
         S.i++;
         S.k = 0;
@@ -806,7 +803,8 @@ static size_t piece(uint8_t *b, size_t room) {
     e = e < S.s.end ? e : S.s.end;
     struct wav_span sub = {0, e - a, S.s.stride, pts, true};
     size_t bytes = pts * (S.peak ? 2U : 1U);
-    if (!L.on || deep_read_at(S.chs[S.i], (int8_t *)b, a, e - a) != (int)(e - a)) memset(b, 128, bytes);
+    *ok = L.on && deep_read_at(S.chs[S.i], (int8_t *)b, a, e - a) == (int)(e - a);
+    if (!*ok) memset(b, 128, bytes);
     else wav_extract((const int8_t *)b, b, &sub, S.peak);
     S.k += pts;
     return bytes;
@@ -820,7 +818,10 @@ static size_t stream_more(const uint8_t *rest, size_t rest_n, const uint8_t **ne
     }
     L.at = board_millis();
     if (rest_n) memmove(b, rest, rest_n);
-    size_t room = DEEP_BUF_LEN - rest_n, n = piece(b + rest_n, room < DEEP_LEN ? room : DEEP_LEN);
+    bool ok;
+    size_t room = DEEP_BUF_LEN - rest_n, n = piece(b + rest_n, room < DEEP_LEN ? room : DEEP_LEN, &ok);
+    if (!ok && !S.failed) scpi_error_push(ERR_NO_DATA);  // the block's length stands: the error tells the host
+    S.failed |= !ok;
     if (!n) {
         S.active = false;
         return rest_n;
@@ -838,30 +839,45 @@ static void block_head(scpi_out_t *out, uint32_t n) {
     scpi_out_int(out, (long)n);
 }
 
-static int stream_start(scpi_out_t *out, const int *chs, int nch, const struct wav_span *s, bool peak) {
-    if (out->overflow) return SCPI_ERR_TOO_MUCH_DATA;
+// The first piece, read before any header is written: false if it failed, which the query answers NAN as for no record
+static bool stream_begin(const int *chs, int nch, const struct wav_span *s, bool peak, size_t *n) {
     S = (struct stream){.active = true, .peak = peak, .nch = (uint8_t)nch, .s = *s};
     S.chs[0] = chs[0];
     S.chs[1] = nch > 1 ? chs[1] : 0;
+    bool ok;
+    *n = piece((uint8_t *)deep_buffer(), DEEP_LEN, &ok);
+    S.active = ok;
+    return ok;
+}
+
+static int stream_reply(scpi_out_t *out, size_t n) {
+    if (out->overflow) {
+        S.active = false;
+        return SCPI_ERR_TOO_MUCH_DATA;
+    }
     out->ext = (const uint8_t *)deep_buffer();
-    out->ext_len = piece((uint8_t *)deep_buffer(), DEEP_LEN);
+    out->ext_len = n;
     out->more = stream_more;
     return SCPI_OK;
 }
 
+// The lease first, as PRE?'s: the record it takes (after a setting, a newer one) is the one described and sent
 static int q_data(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct rec r;
-    if (!ready() || !rec_params(Z.source, &r)) return reply_nan(out, ERR_NO_DATA);
+    if (!ready()) return reply_nan(out, ERR_NO_DATA);
+    int e = lease_take();
+    if (e) return reply_nan(out, e);
+    if (!rec_params(Z.source, &r)) return reply_nan(out, ERR_NO_DATA);
     struct wav_span s = wav_span(Z.star, Z.stop, Z.poin, r.len);
     if (!s.range) return reply_nan(out, ERR_RANGE);
     bool peak = Z.peak && Z.poin && s.stride >= 2;
-    int e = lease_take();
-    if (e) return reply_nan(out, e);
     if (s.end > DEEP_LEN) {  // our gateware's longer records: in pieces
         int ch[1] = {Z.source};
+        size_t n;
+        if (!stream_begin(ch, 1, &s, peak, &n)) return reply_nan(out, ERR_NO_DATA);
         block_head(out, s.sent * (peak ? 2U : 1U));
-        return stream_start(out, ch, 1, &s, peak);
+        return stream_reply(out, n);
     }
     if (deep_read(Z.source, deep_buffer(), s.end) < 0) return reply_nan(out, ERR_NO_DATA);
     uint32_t bytes = wav_extract(deep_buffer(), (uint8_t *)deep_buffer(), &s, peak);
@@ -892,7 +908,8 @@ static size_t frame_more(const uint8_t *rest, size_t rest_n, const uint8_t **nex
     if (rest_n) memmove(b, rest, rest_n);
     size_t room = DEEP_BUF_LEN - rest_n;
     int n = room >= F.s.end ? deep_read(F.ch, (int8_t *)b + rest_n, F.s.end) : -1;
-    if (n < 0) {  // the record was lost (or no room, which the assert above rules out): mid-scale stands in for it
+    if (n < 0) {  // the record was lost (or no room, which the assert above rules out): mid-scale stands in, and -230
+        scpi_error_push(ERR_NO_DATA);
         size_t fill = F.bytes < room ? F.bytes : room;
         memset(b + rest_n, 128, fill);
         *next = b;
@@ -907,6 +924,9 @@ static int frame_reply(scpi_out_t *out, uint32_t start, uint32_t stop, uint32_t 
     struct rec r[2];
     int chs[2], nch = 0;
     if (!ready()) return reply_nan(out, ERR_NO_DATA);
+    lease_drop();  // OpenOSC: each frame is a newer record (the same one while stopped); described once it is taken
+    int e = lease_take();
+    if (e) return reply_nan(out, e);
     for (int ch = 1; ch <= 2; ch++) {
         if (rec_params(ch, &r[nch])) chs[nch++] = ch;
     }
@@ -916,11 +936,10 @@ static int frame_reply(scpi_out_t *out, uint32_t start, uint32_t stop, uint32_t 
     bool peak = (peak_forced || (Z.peak && points)) && s.stride >= 2;
     uint32_t bytes = s.sent * (peak ? 2U : 1U);
     if (peak_forced && s.stride < 2) return reply_nan(out, ERR_RANGE);
-    lease_drop();  // OpenOSC: each frame is a newer record (the same one while stopped)
-    int e = lease_take();
-    if (e) return reply_nan(out, e);
     bool pieces = s.end > DEEP_LEN;  // our gateware's longer records
-    if (!pieces && deep_read(chs[0], deep_buffer(), s.end) < 0) return reply_nan(out, ERR_NO_DATA);
+    size_t first = 0;
+    if (pieces ? !stream_begin(chs, nch, &s, peak, &first) : deep_read(chs[0], deep_buffer(), s.end) < 0)
+        return reply_nan(out, ERR_NO_DATA);
     // the header: "#9" and nine digits for the length, patched when the lines are in
     scpi_out_str(out, "#9000000000");
     size_t text0 = out->len;
@@ -931,13 +950,13 @@ static int frame_reply(scpi_out_t *out, uint32_t start, uint32_t stop, uint32_t 
         put_pre(out, &r[i], peak, s.sent, s.stride, s.first);
         scpi_out_str(out, "\n");
     }
-    if (out->overflow) return SCPI_ERR_TOO_MUCH_DATA;
+    if (out->overflow) return stream_reply(out, 0);  // too much data; a stream begun ends
     uint32_t total = (uint32_t)(out->len - text0) + bytes * (uint32_t)nch;
     for (int i = 10; i >= 2; i--) {
         out->buf[i] = (char)('0' + total % 10U);
         total /= 10U;
     }
-    if (pieces) return stream_start(out, chs, nch, &s, peak);
+    if (pieces) return stream_reply(out, first);
     wav_extract(deep_buffer(), (uint8_t *)deep_buffer(), &s, peak);
     out->ext = (const uint8_t *)deep_buffer();
     out->ext_len = bytes;
@@ -1143,5 +1162,6 @@ void zoyi_scpi_register(const char *version, volatile uint32_t *inject_key) {
 
 void zoyi_scpi_poll(uint32_t now) {
     if (!L.on) return;
-    if (now - L.at >= (F.active ? LEASE_FRAME_MS : LEASE_IDLE_MS) || modes_current() != MODE_SCOPE) lease_drop();
+    bool owed = F.active || S.active;  // a block still going out: a host reading it slowly keeps its record
+    if (now - L.at >= (owed ? LEASE_FRAME_MS : LEASE_IDLE_MS) || modes_current() != MODE_SCOPE) lease_drop();
 }

@@ -186,6 +186,13 @@ int main(void) {
     CHECK(settings_acq(&aq) == 0 && store(&fl, &aq, sizeof aq) && load(&fl, &r, &defaults) == 5);
     settings_set_acq(&aq, 0);
     CHECK(aq.acq_ext == 0 && aq.acq_check == 0);
+    // Under stock's gateware (no lengths, no Hi-res) a stored 64K and Hi-res are kept, not saved back as 8K and Sample;
+    // a mode picked meanwhile drops Hi-res. Under ours what runs is stored.
+    CHECK(settings_acq_keep(0, 4 | SETTINGS_A_HRES, false, true) == (4 | SETTINGS_A_HRES));
+    CHECK(settings_acq_keep(0, 4 | SETTINGS_A_HRES, false, false) == 4);
+    CHECK(settings_acq_keep(0, 0, false, false) == 0);
+    CHECK(settings_acq_keep(2, 4 | SETTINGS_A_HRES, true, false) == 2);
+    CHECK(settings_acq_keep(3 | SETTINGS_A_HRES, 0, true, false) == (3 | SETTINGS_A_HRES));
 
     // The 120-byte record of the build before the trend span and the probes: they stay at their defaults
     CHECK(store(&fl, &w, 120));

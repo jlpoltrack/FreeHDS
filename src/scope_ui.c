@@ -454,7 +454,7 @@ static bool record_now(void) {
     uint32_t key = si.stops << 16 ^ (uint32_t)meas_ch << 12 ^ (uint32_t)c.range << 4 ^ c.probe;
     if (rec.ok && rec.key == key) return true;
     if (!res_record_may_read()) return rec.ok && rec.key == key;
-    int n = deep_read(meas_ch, deep_buffer(), DEEP_LEN);
+    int n = deep_read_at(meas_ch, deep_buffer(), deep_shown_first(DEEP_LEN), DEEP_LEN);  // a longer one: what shows
     rec.ok = n > 0;
     c.range = c.rec_range;  // the record's V/div
     if (rec.ok) wav_measure(deep_buffer(), 0, (uint32_t)n, 1.0f, (float)sk_tip_mv(&c) / 1000.0f, c.pos, &rec.w);

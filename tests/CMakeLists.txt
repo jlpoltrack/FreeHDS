@@ -108,8 +108,9 @@ endforeach()
 # test_gw_fpga_bench: the bench commands of fpga_bench.c through scpi.c (docs/gateware-bench.md stages 2 and 4).
 # test_gw_display: the scope screen over the traces on the panel, roll after the ring's end, gen.c's group (step 4).
 # test_gw_meas: measurements, counters, Auto Setup, 64K records and high resolution (step 5).
+# test_gw_scpi: zoyi_scpi.c's ACQ:MDEP and record queries on it (step 5).
 include(${CMAKE_CURRENT_SOURCE_DIR}/gw_model.cmake)
-foreach(t gw_harness gw_scope gw_fpga_bench gw_display gw_meas)
+foreach(t gw_harness gw_scope gw_fpga_bench gw_display gw_meas gw_scpi)
   if(TARGET gw_model)
     add_executable(test_${t} test_${t}.c ${SCOPE_SOURCES} ../src/deepread.c)
     if(t STREQUAL gw_fpga_bench)
@@ -118,6 +119,9 @@ foreach(t gw_harness gw_scope gw_fpga_bench gw_display gw_meas)
       target_sources(test_${t} PRIVATE ../src/frame.c ../src/gen.c ../src/genuser.c ../src/model.c ${UI_SOURCES})
     elseif(t STREQUAL gw_meas)
       target_sources(test_${t} PRIVATE ../src/autoset.c ../src/scope_keys.c ../src/oscfmt.c ../src/scpi.c ${UI_SOURCES})
+    elseif(t STREQUAL gw_scpi)
+      target_sources(test_${t} PRIVATE ../src/zoyi_scpi.c ../src/wav_calc.c ../src/scpi.c ../src/oscfmt.c)
+      target_compile_definitions(test_${t} PRIVATE FLASH_FOR_APP)  # scpi.c's set hook, as the main image builds it
     endif()
     target_include_directories(test_${t} PRIVATE ../src)
     target_compile_options(test_${t} PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"

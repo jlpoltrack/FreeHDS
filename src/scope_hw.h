@@ -17,6 +17,7 @@ struct scope_hw_status {
 
 struct scope_hw {
     uint32_t (*depth)(void);        // record values a channel: the stored record's stopped, else the capture's
+    uint32_t (*capture_depth)(void);  // the next capture's, whether stopped or not; NULL: depth's
     uint32_t depth_max;             // the most any capture holds (WAV: windows, ACQ:MDEP)
     // What may run on it: Auto Setup needs measure()'s readings, self calibration a known ADC clock phase
     bool autoset, selfcal;

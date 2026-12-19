@@ -171,8 +171,8 @@ all serial ports**.
 | `TIM:SCAL`, `TIM:OFFS` | the nearest of our 29 steps (5 ns-10 s); seconds = columns x s/div / 25 (25 columns a division) |
 | `CHAN<n>:DISP\|SCAL\|OFFS\|PROB\|COUP` | on `1\|0`; V/div at the tip (nearest range); volts of the trace's rise (position / 25 x V/div); 1, 10, 100, 1000; `DC\|AC\|GND` (OpenOSC has DC and AC; GND is the front end's third code) |
 | `CHAN<n>:BWL ON\|OFF`, `?` | The bandwidth limit, about 20 MHz (FPGA reg `2E`); replies `1\|0`. OpenOSC accepts only OFF |
-| `ACQ:SRAT?`, `ACQ:MDEP <n>`, `?`, `ACQ:ROLL ON\|OFF\|FORCe` | the record's rate; its length a channel (8000 or 4000 under stock's gateware, which takes `MDEP` only at its length; under ours, as OpenOSC, the shortest of 4000, 8000, 16384, 32768 and 65536 holding `n`, which Acquire > Record shows, `-222` past what the format holds: 32768 with two channels, 16384 with two in peak or high resolution); roll as OpenOSC's auto roll: `ON` rolls from 100 ms/div (the menu's Auto), `OFF` never (Normal), `FORCe` (ours) the menu's Roll from 20 ms/div, which reads `1` |
-| `WAV:SOUR\|MODE\|FORM\|STAR\|STOP\|POIN\|POIN:MODE` | the session, as OpenOSC: `RAW` and `BYTE` only; windows 1 to the longest record (8000; 65536 under our gateware); `POIN` 0 or 100 to it. A window past 8000 values goes out in pieces, read behind each other under the lease; `WAV:MEAS?` measures its first 8000 |
+| `ACQ:SRAT?`, `ACQ:MDEP <n>`, `?`, `ACQ:ROLL ON\|OFF\|FORCe` | the record's rate; its length a channel (8000 or 4000 under stock's gateware, which takes `MDEP` only at its length; under ours, as OpenOSC, the shortest of 4000, 8000, 16384, 32768 and 65536 holding `n`, which Acquire > Record shows, `-222` past what the format holds: 32768 with two channels (in peak 16,384 pairs), 16384 with two in high resolution; `?` the next capture's length, as OpenOSC's configuration, not a stored record's); roll as OpenOSC's auto roll: `ON` rolls from 100 ms/div (the menu's Auto), `OFF` never (Normal), `FORCe` (ours) the menu's Roll from 20 ms/div, which reads `1` |
+| `WAV:SOUR\|MODE\|FORM\|STAR\|STOP\|POIN\|POIN:MODE` | the session, as OpenOSC: `RAW` and `BYTE` only; windows 1 to the longest record (8000; 65536 under our gateware); `POIN` 0 or 100 to it. A window past 8000 values goes out in pieces, read behind each other under the lease (a first piece that can't be read answers `NAN` and `-230`; a later one goes out as 128s with `-230` queued, the block's length standing); `WAV:MEAS?` measures its first 8000 |
 | `WAV:SNAP`, `WAV:SEQ?` | `SEQ?` the number of the record the reads get ([One record](#one-record)): it takes the newest record if none is held, so it moves only after `SNAP` (which lets the record go), a repeated `PRE?` or a setting, and only while the scope runs; stopped, a new Stop or finished Single is the next number. `NAN` and `-221` off the scope screen |
 | `WAV:PRE?`, `WAV:DATA?` | ten-field preamble (the whole record with `POIN 0`, else the window); one channel as `#<d><n>` + bytes + LF. Both of the held record; `PRE?` again on a channel it already described takes a newer one |
 | `WAV:FRAM?`, `WAV:ENV? [n]` | one `#9` block: `seq,channels`, a `CHANn,0,type,points,1,xinc,xorig,0,yinc,yorg,128` line each, then the bytes (type 1: min, max pairs). Each takes a newer record (running) and holds it; the second channel is read behind the first (one record buffer). `ENV?` 100-4000 buckets |
@@ -197,7 +197,7 @@ As OpenOSC's lease (its `scpi/engine.cpp` `frame()`, `scpi/waveform.cpp`; since 
 `DATA?`, `SEQ?`, `MEAS?` takes the newest record, and every read after it, of either channel, is of that record until
 it is let go: by `WAV:SNAP`; by `WAV:PRE?` asked again of a channel it already described; by `WAV:FRAM?`, `ENV?` (which
 take a newer one) or `VIEW?`; by any set command but the `WAV:` session's and the common ones (`*CLS`, `*ESE`, ...), let
-go before the setting acts; by a key; and after 2 s without a read (OpenOSC: 10 s). `STOP` and the Run/Stop key keep
+go before the setting acts; by a key; and after 2 s without a read (OpenOSC: 10 s), 10 s while a block is still going out. `STOP` and the Run/Stop key keep
 the held record as the stopped one. So `WAV:SOUR CHAN1;WAV:PRE?`,
 `WAV:DATA?`, `WAV:SOUR CHAN2;WAV:PRE?`, `WAV:DATA?` read both channels of one acquisition under one `WAV:SEQ?`.
 
@@ -205,7 +205,9 @@ While the scope runs, a held record keeps the acquisition paused (as OpenOSC's l
 screen stands still, the run state and `TRIG:STAT?` stay as they were (`scope_pause`, `src/scope.c`). A new record must
 have begun after the acquisition's last restart (any full setup: a setting, Run, the end of a hold): the read waits for
 its length and an eighth plus 5 ms from the restart (none while rolling), at most 1 s, as OpenOSC; further off it answers
-`NAN` and `-230` at once, and a client asks again. The screen stands still during the wait (190 ms at 10 ms/div, 0.9 s at
+`NAN` and `-230` at once, and a client asks again. Under our gateware a capture of more than half its memory (64K one
+channel, 32K two, Hi-res 32K and 16K) writes over the record shown, so the pause waits for the capture under way (its
+own time, at most 1 s); none ends in that time (Normal with no trigger) and there is no record: `NAN`, `-230`. The screen stands still during the wait (190 ms at 10 ms/div, 0.9 s at
 50 ms/div); a key pressed ends it, with `NAN` and `-230`. `WAV:SEQ?` counts the records taken while running (not every capture:
 the FPGA reports none), so a host sees consecutive numbers; stopped, the record is one until the next Stop or finished
 Single. No record is held while Auto Setup or Self calibration runs (`NAN`, `-221`): they read records of their own.

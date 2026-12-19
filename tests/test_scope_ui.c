@@ -119,7 +119,10 @@ bool decode_rx(void) { return false; }
 void decode_set_rx(bool rx) { (void)rx; }
 static int8_t deep[16];
 int8_t *deep_buffer(void) { return deep; }
-int deep_read(int ch, int8_t *dst, unsigned n) { return (void)ch, (void)dst, (void)n, -1; }
+int deep_read_at(int ch, int8_t *dst, uint32_t first, unsigned n) {
+    return (void)ch, (void)dst, (void)first, (void)n, -1;
+}
+uint32_t deep_shown_first(unsigned n) { return (void)n, 0; }
 bool res_record_may_read(void) { return false; }
 void wav_measure(const int8_t *rec, uint32_t first, uint32_t end, float rate, float vdiv, int pos, struct wav_meas *m) {
     (void)rec, (void)first, (void)end, (void)rate, (void)vdiv, (void)pos;

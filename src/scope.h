@@ -107,6 +107,7 @@ bool scope_can_hires(void);
 uint32_t scope_depth_value(unsigned i);
 bool scope_set_depth(uint32_t values);
 uint32_t scope_depth(void);
+uint32_t scope_depth_format(void);  // values a channel the next capture holds: the length asked, as its format allows
 uint32_t scope_depth_max(void);  // the backend's longest record, values a channel
 bool scope_can_depth(void);
 bool scope_set_roll(enum scope_roll m);  // Auto from 100 ms/div (stock), Roll from 20 ms/div, Normal never; a full setup

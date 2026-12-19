@@ -72,6 +72,7 @@ int deep_read_at(int c, int8_t *dst, uint32_t first, unsigned n) {
 uint32_t scope_depth_max(void) { return depth_max; }
 bool scope_can_depth(void) { return depth_max > 8000; }
 uint32_t scope_depth(void) { return depth_set; }
+uint32_t scope_depth_format(void) { return win_len; }  // the next capture's: what its format holds of depth_set
 uint32_t scope_depth_value(unsigned i) {
     static const uint32_t d[SCOPE_DEPTHS] = {4000, 8000, 16384, 32768, 65536};
     return i < SCOPE_DEPTHS ? d[i] : 0;
@@ -276,6 +277,32 @@ static void run_all(const char *line, size_t keep, uint8_t *dst, size_t cap, siz
         }
         p = next;
         n = m;
+    }
+}
+
+// WAV:DATA? in pieces with a stall of stall_ms before the second (zoyi_scpi_poll sees the time pass)
+static void run_stalled(const char *line, uint32_t stall_ms, uint8_t *dst, size_t cap, size_t *len) {
+    static char lb[SCPI_LINE_MAX + 1];
+    scpi_out_t out = {.buf = tb, .cap = sizeof tb};
+    strcpy(lb, line);
+    *len = 0;
+    if (!scpi_execute(lb, strlen(lb), &out)) return;
+    memcpy(dst, tb, out.len);
+    *len = out.len;
+    const uint8_t *p = out.ext;
+    size_t n = out.ext_len;
+    for (int k = 0; p; k++) {
+        CHECK(*len + n <= cap);
+        memcpy(dst + *len, p, n);
+        *len += n;
+        if (!out.more) break;
+        if (k == 0) {
+            now_ms += stall_ms;
+            zoyi_scpi_poll(now_ms);
+        }
+        const uint8_t *next = NULL;
+        n = out.more(NULL, 0, &next);
+        p = n ? next : NULL;
     }
 }
 
@@ -597,6 +624,23 @@ static void test_long(void) {
         CHECK(same && reads_at == 5);  // 8000 values a piece
         q("WAV:SNAP");
     }
+    // A host that stalls 3 s mid-block keeps its record (the lease's 2 s idle limit waits for the block); one that
+    // stalls past 10 s gets mid-scale for the rest and -230 queued, once
+    clear_errors();
+    run_stalled("WAV:DATA?", 3000, big, sizeof big, &n);
+    bool kept = n == 7 + 32768 && memcmp(big, "#532768", 7) == 0;
+    for (unsigned i = 0; kept && i < 32768; i++) kept = big[7 + i] == wav_byte(rec[1][i]);
+    CHECK(kept && paused && err() == 0);
+    run_stalled("WAV:DATA?", 11000, big, sizeof big, &n);
+    bool mid = n == 7 + 32768 && big[7] == wav_byte(rec[1][0]);
+    for (unsigned i = DEEP_LEN; mid && i < 32768; i++) mid = big[7 + i] == 128;
+    CHECK(mid && err() == -230 && err() == 0);
+    q("WAV:SNAP");
+    // A first piece that fails: NAN and -230, as a record that can't be read, not a block of mid-scale
+    read_fail = true;
+    CHECK(strcmp(q("WAV:DATA?"), "NAN") == 0 && err() == -230 && err() == 0);
+    CHECK(strcmp(q("WAV:FRAM?"), "NAN") == 0 && err() == -230 && err() == 0);
+    read_fail = false;
     // a window with points: every 3rd value from 101 to 30100, PEAK as min and max of each 3
     q("WAV:STAR 101;:WAV:STOP 30100;:WAV:POIN 10000;:WAV:POIN:MODE PEAK;:WAV:SOUR CHAN1");
     run_all("WAV:DATA?", 56, big, sizeof big, &n);

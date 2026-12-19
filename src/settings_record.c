@@ -114,6 +114,11 @@ void settings_set_acq(struct settings *s, uint8_t v) {  // 0 is written as zeros
     s->acq_check = v ? (uint8_t)(v ^ ACQ_CHECK) : 0U;
 }
 
+uint8_t settings_acq_keep(uint8_t running, uint8_t stored, bool can_depth, bool hres_kept) {
+    uint8_t v = can_depth ? running : (uint8_t)((running & ~SETTINGS_A_DEPTH) | (stored & SETTINGS_A_DEPTH));
+    return hres_kept ? (uint8_t)(v | (stored & SETTINGS_A_HRES)) : v;
+}
+
 static bool ilv_block_valid(const void *block) { return ilv_valid(block); }
 // The old thermocouple block: Both in its first byte, the rest spare (any content; older builds take any)
 static bool spare_block_valid(const void *block) { return *(const uint8_t *)block <= 1; }

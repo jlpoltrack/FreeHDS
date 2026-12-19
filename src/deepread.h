@@ -22,6 +22,8 @@ struct deep_info {
 int deep_read(int ch, int8_t *dst, unsigned n);
 // The same from value first: a record longer than DEEP_LEN (our gateware's, to 65536) is read in pieces
 int deep_read_at(int ch, int8_t *dst, uint32_t first, unsigned n);
+// The first of the n values the screen shows of a longer record: rolling the newest n, else those about its centre
+uint32_t deep_shown_first(unsigned n);
 
 // Before reading both channels of one record: pauses a running acquisition (true if it did; false when stopped or
 // already paused), so both reads see the same record. deep_resume(true) restarts it.

@@ -419,7 +419,7 @@ Where double stays, and why (call sites after the conversion; "hot" = every fram
 | `cal.c` (51), `timebase.c` (44) | stock's calibration formulas, window start | setup, setting change | bit-exact with stock (`cal_cases.h`, `hpos_cases.h`) |
 | `autoset.c` (44) | ratios, settle times | cold, a few times a second while running | cheap; it is a cold file |
 | `meterfmt.c` (28) | counts times scale, digit formatting, session sum and average | hot: every U15 frame (30 a second) | a sum of thousands of readings and six digits need more than float |
-| `scope_hw_stock.c` (17), `scope_hw_fh.c` (2), `scope_keys.c` (7), `decode_scpi.c`, `debug_scpi.c`, `settings.c`, `selfcal_hw.c`, `meter_scpi.c`, `gen_ui.c`, `genuser.c` | sample rate and frequency fields, trigger level in microvolts, the generator frequency and arbitrary sample rate; the trigger's place in `scope_window`, which a trigger delay puts past float's 2^24 | per measurement or key | the values come from, or feed, the double code above |
+| `scope_hw_stock.c` (17), `scope_hw_fh.c` (8), `scope_keys.c` (7), `decode_scpi.c`, `debug_scpi.c`, `settings.c`, `selfcal_hw.c`, `meter_scpi.c`, `gen_ui.c`, `genuser.c` | sample rate and frequency fields, trigger level in microvolts, the generator frequency and arbitrary sample rate; the trigger's place in `scope_window`, which a trigger delay puts past float's 2^24 | per measurement or key | the values come from, or feed, the double code above |
 
 Converted to float (the screens' arithmetic, 56 call sites, 344 B): `ui_fmt_si`/`ui_fmt_si_short` (four digits), the
 cursor strip, the generator screen's labels, `ui_meter_permille`, the per-column scales. Their results are checked by the

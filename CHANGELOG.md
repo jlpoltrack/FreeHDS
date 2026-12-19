@@ -34,6 +34,13 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   Fixes from the review of step 4: a Stop before a new setup's first record shows that record's own rate and timebase;
   a record completed during a setup is taken; an attenuator change no longer ends a Single with the old range's
   record; a generator whose group can't open reads off. Stock's gateware: no change (these rows are not offered).
+  Fixes from the review of step 5: a Stop or a host's read during a capture longer than half the gateware's memory
+  (64K one channel, 32K two) waits for it instead of reading a half-overwritten record; `ACQ:MDEP` can raise the
+  length while a record is shown, and `ACQ:MDEP?` answers the configured length, as OpenOSC; a rolling record past
+  8K reads each piece from its own place; `WAV:FRAM?`, `WAV:ENV?` and `WAV:DATA?` describe the record they send after a
+  setting; a flat input shows no widths or edge times; a host reading a long block slowly keeps its record (10 s), and
+  a piece that can't be read queues `-230` (a first one answers `NAN`). Span Record measures the 8K the screen shows of
+  a longer record. Under stock's gateware a stored Hi-res mode or long Record stays in the settings for ours.
   Not yet run on a scope.
 - `tools/re/backup.py`: the whole backup over SWD in one command.
 - `tools/re/fabric/`: traces what an FPGA image does with every ball; stock V6.1.0's table is in

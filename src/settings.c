@@ -43,6 +43,8 @@
 static struct settings defaults, stored, seen;
 static uint32_t changed_at, last_check, retry_at, lines_seen, lines_at;
 static struct busy_wait busy;
+static uint8_t acq_stored;          // the acquisition byte applied last: what this gateware can't take is kept from it
+static enum scope_acq acq_applied;  // the mode applying it gave
 
 static const struct slog_flash *fl;  // the data flash's settings ring; NULL without the chip: nothing is kept
 static const char *store_text = "none (data flash unusable, nothing is kept)";
@@ -124,7 +126,9 @@ static void collect(struct settings *s) {
                          (scope_ui_grid() ? 0U : SETTINGS_F_NO_GRID) | (beep_enabled() ? SETTINGS_F_BEEP : 0U) |
                          (unsigned)scope_roll_mode() << SETTINGS_F_ROLL_SHIFT | (scope_peak() ? SETTINGS_F_PEAK : 0U));
     s->disp = (uint8_t)((scope_ui_span_record() ? SETTINGS_D_SPAN_RECORD : 0U) | ((unsigned)powermgr_wake() & SETTINGS_D_WAKE_MASK));
-    settings_set_acq(s, (uint8_t)(depth_code(scope_depth()) | (scope_acq() == SCOPE_ACQ_HRES ? SETTINGS_A_HRES : 0U)));
+    uint8_t acq = (uint8_t)(depth_code(scope_depth()) | (scope_acq() == SCOPE_ACQ_HRES ? SETTINGS_A_HRES : 0U));
+    bool hres_kept = (acq_stored & SETTINGS_A_HRES) && !scope_can_hires() && scope_acq() == acq_applied;
+    settings_set_acq(s, settings_acq_keep(acq, acq_stored, scope_can_depth(), hres_kept));
 }
 
 // Each setting through the setter its menu, key or SCPI command uses, only where it differs (an unchanged
@@ -237,6 +241,8 @@ static void apply(const struct settings *s) {
     if (mode != scope_acq()) scope_set_acq(mode);
     uint32_t depth = scope_depth_value(depth_index(acq));
     if (depth != scope_depth()) scope_set_depth(depth);
+    acq_stored = acq;  // under stock's gateware Hi-res and the length are kept in the settings, not applied
+    acq_applied = scope_acq();
     scope_info(&si);
     unsigned tb = s->timebase < scope_timebase_count() ? s->timebase : scope_timebase_count() - 1U;  // 20-1000 s: 10 s
     int32_t hoff = tb == s->timebase ? s->hoff : 0;
