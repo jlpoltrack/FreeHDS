@@ -150,6 +150,9 @@ def main():
         shutil.copy(made, final)
         shutil.copy(made.with_suffix(".bit"), final.with_suffix(".bit"))   # for JTAG: docs/gateware.md "If the screen stays dark"
         print(f"{final}: {final.stat().st_size} bytes, SHA-256 {hashlib.sha256(final.read_bytes()).hexdigest()}")
+    elif a.bitstream:   # TD's own copy of an image that failed a check goes too
+        made.unlink(missing_ok=True)
+        made.with_suffix(".bit").unlink(missing_ok=True)
     print("pinmap: " + ("FAILED: " + ", ".join(failed) if failed else "all passed"))
     return bool(failed)
 

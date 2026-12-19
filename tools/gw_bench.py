@@ -221,7 +221,8 @@ def image(a) -> int:
         v = worst(v, say(ASK, f"{len(diff)} outputs have other sources than V6.1.0's:\n  " + "\n  ".join(diff)) if diff
                   else say(SAME, f"all {len(u)} outputs have V6.1.0's sources"))
     if a.numbers and not ref:
-        v = worst(v, say(ASK, "--numbers needs the reference image: not run"))
+        v = worst(v, say(STOP, "--numbers needs the reference image (out/pinmap/fpga-V6.1.0.bin): the numbers and "
+                               "levels checks didn't run"))
     if a.numbers and ref:
         for script in ("stocknums.py", "stockfront.py", "stockgen.py"):
             (rc_u, tu), (_, tr) = run_tool(script, img), run_tool(script, ref)
