@@ -1,10 +1,11 @@
 // The flasher's SWD code (src/swd/) on a real probe and scope, node-usb's WebUSB standing in for the browser's. Read only:
-// `npm run hw:swd -- info` or `npm run hw:swd -- backup <out.bin>` (writes out.bin and out.json). Never halts the core.
+// `npm run hw:swd -- info` or `npm run hw:swd -- backup <out.bin>` (writes out.bin and out.json). Never halts the core; holds
+// the watchdog, and starts a core found halted again where that is safe.
 import { writeFileSync } from 'node:fs';
 import { WebUSB } from 'usb';
 import { Dap } from '../src/swd/dap.ts';
 import { Swd } from '../src/swd/adi.ts';
-import { backup, identify, SWD_HZ } from '../src/swd/gd32.ts';
+import { backup, contact, identify, SWD_HZ } from '../src/swd/gd32.ts';
 import { openProbe, PI_PROBE } from '../src/swd/webusb.ts';
 
 const [cmd, out] = process.argv.slice(2);
@@ -23,6 +24,7 @@ try {
   await sw.connect(hz);
   console.log(`SWD clock ${hz / 1000} kHz`);
   console.log(`DPIDR 0x${sw.dpidr.toString(16)}, AP IDR 0x${sw.apidr.toString(16)}`);
+  console.log(`core: ${await contact(sw, { log: (s) => console.log(s), progress: () => {} })}`);
   const t = await identify(sw);
   console.log(`DBGMCU_IDCODE ${t.idcode}, unit ${t.uid}, app range: ${t.app}`);
   if (cmd === 'backup') {

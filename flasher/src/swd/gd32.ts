@@ -1,7 +1,7 @@
 // The HDS25S's GD32F303 over SWD: tools/re/mcuflash.py's session, guards and install checks (backup, write-app,
 // restore-app). Only FMC page erase and halfword program, only inside 0x0800C800-0x0807CFFF (docs/web-flasher.md).
 import { crc32, hex8 } from '../fw/update';
-import { Swd, SwdError, REG_SPECIAL, type Batch } from './adi';
+import { Swd, SwdError, REG_PC, REG_SPECIAL, type Batch } from './adi';
 
 // Repeated from FreeHDS src/layout.h (tools/check_layout.py compares them)
 export const FLASH_PAGE = 0x800;
@@ -159,6 +159,38 @@ async function readUid(sw: Swd) {
   return [0, 4, 8].map((o) => hex8(u32(b, o))).join(''); // as the firmware's USB serial
 }
 
+// --- Contact (tools/re/swd_guard.tcl: the same rules)
+
+// The bootloader's watchdog runs on while the core is halted, and its reset switches the scope off after 19 s
+// (docs/hardware): so hold it for a halted core (bit 8), and fill it up, before anything else
+async function holdWatchdog(sw: Swd) {
+  await sw.write32(DBGMCU_CTL, ((await sw.read32(DBGMCU_CTL)) | FWDGT_HOLD) >>> 0);
+  await feed(sw);
+}
+
+const bootEntry = async (sw: Swd) => ((await sw.read32(FLASH + 4)) & ~1) >>> 0;
+
+// May a core found halted run on? Not in an unfinished write (our session: the bootloader's entry with interrupts masked),
+// not in a tool's code in RAM, not without an app: the bootloader would drop the power hold
+async function mayRun(sw: Swd) {
+  const pc = await sw.readCoreReg(REG_PC), primask = (await sw.readCoreReg(REG_SPECIAL)) & 1;
+  if (pc < FLASH || pc >= FLASH + FLASH_SIZE || (primask && pc === await bootEntry(sw))) return false;
+  return (await sw.read32(STAGE0_BASE)) !== 0xffffffff;
+}
+
+// Right after connecting. A probe may stop the core by itself (yapicoprobe, 2026-12-19): it is started again where safe
+export async function contact(sw: Swd, r: Report): Promise<'running' | 'resumed' | 'halted'> {
+  await holdWatchdog(sw);
+  if (!(await sw.halted())) return 'running';
+  if (!(await mayRun(sw))) {
+    r.log('the core was found halted in an unfinished write: left halted; install or restore to finish it');
+    return 'halted';
+  }
+  await sw.resume();
+  r.log('the core was found halted (the probe stops it on contact): running again');
+  return 'resumed';
+}
+
 // Reads who is there; refuses anything but a GD32F303 with 512 KB (device ID 0x414)
 export async function identify(sw: Swd): Promise<Target> {
   const idcode = await sw.read32(DBGMCU_IDCODE), kb = (await sw.read32(FLASH_KB)) & 0xffff;
@@ -197,6 +229,7 @@ export async function backup(sw: Swd, r: Report): Promise<{ flash: Uint8Array; m
     param: Array.from(first.subarray(PARAM - FLASH, PARAM - FLASH + 16), (x) => x.toString(16).padStart(2, '0')).join(''),
     model: text(first, REC_MODEL), version: text(first, REC_VERSION), dpidr: t.dpidr, idcode: t.idcode, app: t.app,
   };
+  if (await sw.halted()) await contact(sw, r); // the probe may stop the core later than at contact
   r.log(`backup: sha256 ${meta.sha256}${meta.model ? `, ${meta.model} ${meta.version}` : ''}`);
   return { flash: first, meta };
 }
@@ -211,13 +244,13 @@ async function holdPower(sw: Swd) { // PA1 = power hold: GPIOA clock on, PA1 pus
 
 const feed = (sw: Swd) => sw.write32(FWDGT_CTL, 0xaaaa);
 
-// halt; FWDGT held; power held; core-only reset into a halt; power held again; PRIMASK set
+// FWDGT held; halt; power held; core-only reset into a halt; power held again; PRIMASK set
 async function prepare(sw: Swd, r: Report) {
+  await holdWatchdog(sw);
   await sw.halt();
-  await sw.write32(DBGMCU_CTL, ((await sw.read32(DBGMCU_CTL)) | FWDGT_HOLD) >>> 0);
   await holdPower(sw);
   const pc = await sw.resetHalt();
-  const entry = ((await sw.read32(FLASH + 4)) & ~1) >>> 0;
+  const entry = await bootEntry(sw);
   if (pc !== entry) throw new FlashFailed(`core reset: PC ${hex(pc)}, not the bootloader's entry ${hex(entry)}`);
   await holdPower(sw);
   await sw.writeCoreReg(REG_SPECIAL, (((await sw.readCoreReg(REG_SPECIAL)) & ~0xff) | 1) >>> 0);

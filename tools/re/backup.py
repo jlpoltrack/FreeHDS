@@ -32,8 +32,12 @@ SUMS = "SHA256SUMS"
 
 
 def openocd(args, script: str) -> str:
-    p = subprocess.run(["openocd", "-f", args.interface, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                       text=True, timeout=900)
+    try:
+        p = subprocess.run(["openocd", "-f", args.interface, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, timeout=900)
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):  # OpenOCD was killed with the core halted
+        ran = mcuflash.let_go(args.interface, args.speed)
+        raise SystemExit("FAIL: stopped before the end; the scope " + ("runs again" if ran else "may be halted: switch it off and on"))
     if p.returncode:
         raise SystemExit(p.stdout + "\nFAIL: OpenOCD (scope on? probe wired? docs/hardware/README.md)")
     return p.stdout
@@ -73,11 +77,11 @@ def backup(args) -> int:
     tmp = ROOT / "out" / "backup" / "reading"
     tmp.mkdir(parents=True, exist_ok=True)
     print("MCU flash and option bytes, twice ...", flush=True)
-    script = mcuflash.PREAMBLE_HEAD.format(speed=args.speed) + f'echo "UID [read_memory {UNIQUE:#x} 32 3]"\n'
+    script = mcuflash.connect(args.speed) + f'reading {{\nhalt\necho "UID [read_memory {UNIQUE:#x} 32 3]"\n'
     for k in "ab":
-        script += (f"dump_image {{{tmp}/flash-{k}}} {FLASH:#x} {FLASH_LEN:#x}\n"
+        script += (f"feed\ndump_image {{{tmp}/flash-{k}}} {FLASH:#x} {FLASH_LEN:#x}\n"
                    f"dump_image {{{tmp}/opt-{k}}} {OPTIONS:#x} {OPTIONS_LEN:#x}\n")
-    uid = re.search(r"UID ((?:0x[0-9a-f]+ ?){3})", openocd(args, script + "resume\nshutdown\n"))
+    uid = re.search(r"UID ((?:0x[0-9a-f]+ ?){3})", openocd(args, script + "}\nlet_go\nshutdown\n"))
     if not uid:
         raise SystemExit("FAIL: no unique ID")
     files = {}

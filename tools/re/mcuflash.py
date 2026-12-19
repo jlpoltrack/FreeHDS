@@ -13,6 +13,11 @@
                           stage 0 (the migration images that rewrote it are gone: tags layout-v1-migration and
                           layout-v2-migration).
   hold-power:             with the power key held, halt the MCU and drive PA1 (power hold) high.
+  resume:                 start a core found halted (a probe stops it on contact, a killed session leaves it so), where
+                          that is safe (swd_guard.tcl).
+
+Every session holds the watchdog before it halts the core (swd_guard.tcl). A read that fails lets the core run on; once a
+write has begun a failure leaves it halted, its power held: running half-written flash would switch the scope off.
 
 Refuses any page outside 0x0800C800-0x0807CFFF: the Owon bootloader and the per-unit pages
 (0x0807D000-0x0807FFFF) are never written (docs/install-recovery.md). Layout V3 (src/layout.h): write-app takes
@@ -68,51 +73,57 @@ CHUNK = 0x8000  # programmed per algorithm run; the watchdog is fed between chun
 FMC = 0x40022000  # KEY0 +0x04, STAT0 +0x0C, CTL0 +0x10, ADDR0 +0x14
 PATTERN = [0x1234, 0x5678, 0x9ABC, 0xDEF0, 0x0F0F, 0xA55A, 0x0000, 0xFFFE]
 
-PREAMBLE_HEAD = """transport select swd
+GUARD = (HERE / "swd_guard.tcl").read_text()  # rd32, feed, contact, reading, let_go
+
+
+def connect(speed: int, target: str = "", more: str = "") -> str:
+    """The start of every session: the target (TARGET: more of its options, MORE: more set-up), then contact."""
+    return f"""transport select swd
 adapter speed {speed}
 swd newdap chip cpu -enable
 dap create chip.dap -chain-position chip.cpu
-target create chip.cpu cortex_m -dap chip.dap
-gdb_port disabled
+target create chip.cpu cortex_m -dap chip.dap{target}
+{more}gdb_port disabled
 tcl_port disabled
 telnet_port disabled
-init
-halt
-# FWDGT_HOLD: freeze the watchdog while halted
-mww 0xE0042004 [expr {{[lindex [read_memory 0xE0042004 32 1] 0] | 0x100}}]
+{GUARD}init
+contact
 """
-FMC_PROCS = """proc rd32 {{a}} {{ return [lindex [read_memory $a 32 1] 0] }}
-proc fmc_wait {{}} {{
-  for {{set i 0}} {{$i < 100000}} {{incr i}} {{ if {{!([rd32 0x4002200C] & 1)}} return }}
+
+
+FMC_PROCS = """proc fmc_wait {} {
+  for {set i 0} {$i < 100000} {incr i} { if {!([rd32 0x4002200C] & 1)} return }
   error "FMC busy timeout"
-}}
-proc fmc_check {{what}} {{
+}
+proc fmc_check {what} {
   set s [rd32 0x4002200C]
-  if {{$s & 0x14}} {{ error "$what: FMC error, STAT0 [format 0x%x $s]" }}
-}}
-proc fmc_unlock {{}} {{
-  if {{[rd32 0x40022010] & 0x80}} {{ mww 0x40022004 0x45670123; mww 0x40022004 0xCDEF89AB }}
-  if {{[rd32 0x40022010] & 0x80}} {{ error "FMC did not unlock" }}
+  if {$s & 0x14} { error "$what: FMC error, STAT0 [format 0x%x $s]" }
+}
+proc fmc_unlock {} {
+  if {[rd32 0x40022010] & 0x80} { mww 0x40022004 0x45670123; mww 0x40022004 0xCDEF89AB }
+  if {[rd32 0x40022010] & 0x80} { error "FMC did not unlock" }
   mww 0x4002200C 0x34
-}}
-proc fmc_lock {{}} {{ mww 0x40022010 0x80 }}
-proc page_blank {{p}} {{
-  foreach w [read_memory $p 32 512] {{ if {{$w != 0xffffffff}} {{ return 0 }} }}
+}
+proc fmc_lock {} { mww 0x40022010 0x80 }
+proc page_blank {p} {
+  foreach w [read_memory $p 32 512] { if {$w != 0xffffffff} { return 0 } }
   return 1
-}}
-proc page_erase {{p}} {{
+}
+proc page_erase {p} {
   mww 0x40022010 0x2; mww 0x40022014 $p; mww 0x40022010 0x42
   fmc_wait; mww 0x40022010 0; fmc_check "erase [format 0x%08x $p]"
-}}
+}
 """
-PREAMBLE = PREAMBLE_HEAD + FMC_PROCS
 
 
 def selftest_script(page: int, speed: int) -> str:
     prog = "\n".join(f"mwh {page + 2 * i:#x} {v:#06x}; fmc_wait" for i, v in enumerate(PATTERN))
     expect = " ".join(f"{v:#x}" for v in PATTERN)
-    return PREAMBLE.format(speed=speed) + f"""
-if {{![page_blank {page:#x}]}} {{ resume; error "page {page:#010x} is not blank: not touching it" }}
+    return connect(speed) + FMC_PROCS + f"""
+reading {{
+  halt
+  if {{![page_blank {page:#x}]}} {{ error "page {page:#010x} is not blank: not touching it" }}
+}}
 echo "page {page:#010x} blank"
 fmc_unlock
 mww 0x40022010 0x1
@@ -120,45 +131,40 @@ mww 0x40022010 0x1
 mww 0x40022010 0; fmc_check program
 set got [read_memory {page:#x} 16 {len(PATTERN)}]
 echo "programmed: $got"
-foreach a $got b {{{expect}}} {{ if {{$a != $b}} {{ fmc_lock; resume; error "readback mismatch" }} }}
+foreach a $got b {{{expect}}} {{ if {{$a != $b}} {{ fmc_lock; let_go; error "readback mismatch" }} }}
 echo "readback OK"
 page_erase {page:#x}
 fmc_lock
-if {{![page_blank {page:#x}]}} {{ resume; error "page not blank after erase" }}
+if {{![page_blank {page:#x}]}} {{ let_go; error "page not blank after erase" }}
 echo "erased, blank again: SELFTEST PASS"
-resume
+let_go
 shutdown
 """
 
 
-SESSION = """transport select swd
-adapter speed {speed}
-swd newdap chip cpu -enable
-dap create chip.dap -chain-position chip.cpu
-target create chip.cpu cortex_m -dap chip.dap -work-area-phys 0x20000000 -work-area-size 0x4000 -work-area-backup 0
-cortex_m reset_config vectreset
-flash bank gd32 stm32f1x 0x08000000 0 0 0 chip.cpu
-gdb_port disabled
-tcl_port disabled
-telnet_port disabled
-init
-halt
-mww 0xE0042004 [expr {{[lindex [read_memory 0xE0042004 32 1] 0] | 0x100}}]
-proc feed {{}} {{ mww 0x40003000 0xAAAA }}
-# PA1 = power hold: GPIOA clock on, PA1 push-pull output, high
-proc hold_power {{}} {{
-  mww 0x40021018 [expr {{[lindex [read_memory 0x40021018 32 1] 0] | 0x4}}]
-  mww 0x40010800 [expr {{([lindex [read_memory 0x40010800 32 1] 0] & ~0xF0) | 0x30}}]
+HOLD_POWER = """# PA1 = power hold: GPIOA clock on, PA1 push-pull output, high
+proc hold_power {} {
+  mww 0x40021018 [expr {[rd32 0x40021018] | 0x4}]
+  mww 0x40010800 [expr {([rd32 0x40010800] & ~0xF0) | 0x30}]
   mww 0x40010810 0x2
-}}
+}
 """
 
 
+def session(speed: int) -> str:
+    """A session that may write the flash: the core still runs after it."""
+    return connect(speed, " -work-area-phys 0x20000000 -work-area-size 0x4000 -work-area-backup 0",
+                   "cortex_m reset_config vectreset\nflash bank gd32 stm32f1x 0x08000000 0 0 0 chip.cpu\n") + HOLD_POWER
+
+
 # Right after the halt, before power, reset or flash are touched: another model runs on as it was
-CHECK_MODEL = f"""set model ""
+CHECK_MODEL = f"""reading {{
+halt
+set model ""
 foreach b [read_memory {REC_MODEL:#x} 8 20] {{ if {{$b == 0}} break; append model [format %c $b] }}
-if {{![regexp {{{MODEL_RE}}} $model]}} {{ resume; error "refused: FreeHDS does not run on this model: $model" }}
+if {{![regexp {{{MODEL_RE}}} $model]}} {{ error "refused: FreeHDS does not run on this model: $model" }}
 echo "model $model"
+}}
 """
 
 
@@ -169,6 +175,12 @@ def openocd(interface: str, script: str) -> subprocess.CompletedProcess:
     return proc
 
 
+def let_go(interface: str, speed: int) -> bool:
+    """Start a core that was left halted, where swd_guard.tcl finds that safe; True when it runs."""
+    proc = openocd(interface, connect(speed) + "let_go\nif {![core_halted]} { echo RUNNING }\nshutdown\n")
+    return proc.returncode == 0 and "RUNNING" in proc.stdout
+
+
 def restore_app(args) -> int:
     full = Path(args.image).read_bytes()
     if len(full) != 0x80000:
@@ -177,14 +189,14 @@ def restore_app(args) -> int:
     app = full[APP_START - FLASH:APP_END - FLASH]
     OUT.mkdir(parents=True, exist_ok=True)
     before = OUT / "app_before.bin"
-    pre = SESSION.format(speed=args.speed)
     size = APP_END - APP_START
 
     # 1. Read what is there now; resume the firmware untouched. Skipped with --no-precheck (app known broken:
     # resuming it would run the bootloader, which drops the power hold).
     if not args.no_precheck:
         proc = openocd(args.interface,
-                       pre + f"dump_image {{{before}}} {APP_START:#x} {size:#x}\nresume\nshutdown\n")
+                       session(args.speed) + f"reading {{ halt; dump_image {{{before}}} {APP_START:#x} {size:#x} }}\n"
+                       "let_go\nshutdown\n")
         if proc.returncode or not before.exists():
             print("FAIL: could not read the app range")
             return 1
@@ -208,7 +220,7 @@ def program_app(args, data: bytes, check: str = "") -> int:
     # Erase the app pages in groups and program in chunks, feeding the watchdog in between. A core-only
     # reset (vectreset) clears firmware interrupts (an IRQ into erased flash hung the flash algorithm,
     # 2026-11-29) but leaves GPIO alone, and PA1 is driven high anyway so the board stays powered.
-    lines = [SESSION.format(speed=args.speed) + check, "hold_power", "reset halt", "hold_power", "reg primask 1",
+    lines = [session(args.speed) + (check or "reading { halt }"), "hold_power", "reset halt", "hold_power", "reg primask 1",
              "flash probe 0"]
     # By address, not OpenOCD's sector numbers (right only while it reports 2 KB sectors, review P11): without
     # "pad", a range that does not start and end on its sectors is refused, never widened into the per-unit pages
@@ -226,6 +238,7 @@ def program_app(args, data: bytes, check: str = "") -> int:
         return 2
     if proc.returncode or not after.exists() or after.read_bytes() != data:
         print("FAIL: the app range does not match the image; rerun to retry (bootloader untouched)")
+        print("If the write had begun, the core stays halted with its power held: leave the scope on and the probe wired")
         return 1
     print(f"PASS: {len(data)} bytes written and verified, sha256 {hashlib.sha256(data).hexdigest()}; reset")
     return 0
@@ -312,7 +325,8 @@ def write_stage0_script(page: bytes, speed: int, after: Path) -> str:
     # high half last: the commit
     order = list(range(4, STAGE0_SIZE // 2)) + [2, 3, 0, 1]
     body_lines = [f"mwh {STAGE0_BASE + 2 * i:#x} {words[i]:#06x}; fmc_wait" for i in order if words[i] != 0xFFFF]
-    return (SESSION.format(speed=speed) + FMC_PROCS.format() + f"""
+    return (session(speed) + FMC_PROCS + f"""
+reading {{ halt }}
 hold_power
 reset halt
 hold_power
@@ -343,7 +357,8 @@ def write_stage0(args) -> int:
     proc = openocd(args.interface, write_stage0_script(page, args.speed, after))
     want = page.ljust(STAGE0_SIZE, b"\xff")
     if proc.returncode or not after.exists() or after.read_bytes() != want:
-        print("FAIL: the stage 0 page does not match the image; rerun to retry (nothing else was written)")
+        print("FAIL: the stage 0 page does not match the image; rerun to retry (nothing else was written; the core may be "
+              "halted with its power held)")
         return 1
     print(f"PASS: stage 0 page written and verified, sha256 {hashlib.sha256(want).hexdigest()}; reset")
     return 0
@@ -376,6 +391,7 @@ def main() -> int:
     ws = sub.add_parser("write-stage0", help="rewrite only the stage 0 page from build/stage0.bin")
     ws.add_argument("image", help="FreeHDS build/stage0.bin (or a page image)")
     sub.add_parser("hold-power", help="halt the MCU and drive PA1 (power hold) high; hold the power key first")
+    sub.add_parser("resume", help="start a core that a probe or a killed session left halted, where that is safe")
     wa = sub.add_parser("write-app", help="erase the app range and write FreeHDS's install.bin")
     wa.add_argument("image", help="FreeHDS build/install.bin")
     args = ap.parse_args()
@@ -386,9 +402,11 @@ def main() -> int:
     if args.cmd == "write-stage0":
         return write_stage0(args)
     if args.cmd == "hold-power":
-        proc = openocd(args.interface, SESSION.format(speed=args.speed) +
-                       "hold_power\necho \"PA1 high: power key can be released\"\nshutdown\n")
+        proc = openocd(args.interface, session(args.speed) +
+                       "halt\nhold_power\necho \"PA1 high: power key can be released\"\nshutdown\n")
         return 0 if proc.returncode == 0 and "PA1 high" in proc.stdout else 1
+    if args.cmd == "resume":
+        return 0 if let_go(args.interface, args.speed) else 1
 
     if args.page % PAGE or not (APP_START <= args.page and args.page + PAGE <= APP_END):
         print(f"refused: {args.page:#010x} is not a page inside {APP_START:#010x}-{APP_END - 1:#010x}")

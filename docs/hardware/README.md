@@ -97,8 +97,11 @@ Diagram of the full wiring: <https://claude.ai/artifact/PuBsoz5ym6ds6SSbxFFy7G> 
 - **The watchdog switches the scope off about 19 s after the core stops** (2026-12-19, HDS242S on stock V8.6.4, probe held
   by hand). Owon's bootloader starts FWDGT and only the firmware's main loop feeds it; its reset releases PA1, the power
   hold. OpenOCD sessions that never sent `halt` found the core halted (DHCSR `0xE000EDF0` = `0x00030003`), and the scope had gone off about 19 s after contact. With the watchdog fed it stayed on. So in any session, read-only
-  ones too: set FWDGT_HOLD (`DBG_CTL0` `0xE0042004` bit 8; it holds the watchdog only while the core is halted), write
-  `0xAAAA` to `0x40003000` between long reads, and resume or core-reset the MCU at the end. A scope that switches off
+  ones too: set FWDGT_HOLD (`DBG_CTL0` `0xE0042004` bit 8; it holds the watchdog only while the core is halted) before any
+  halt, write `0xAAAA` to `0x40003000` between long reads, and resume or core-reset the MCU at the end. All our tools do
+  (`tools/re/swd_guard.tcl` for OpenOCD, `contact` in `flasher/src/swd/gd32.ts`; since 2026-12-19, *not yet run on the
+  scope*), and so do the commands below. They leave a core halted only in an unfinished write, where running it would
+  switch the scope off. `tools/re/mcuflash.py resume` starts a core some other session left halted. A scope that switches off
   while probed is therefore not always a wire on NRST. *Likely* cause (read in the source, not yet tested): yapicoprobe's
   RTT task, on by default, halts each newly detected target, then "runs" it only by pulsing nRESET, which we leave
   unconnected, so every fresh contact stops the core; its setting `rtt` = 0 turns that off.
@@ -132,10 +135,11 @@ OpenOCD 0.12.0 (Homebrew `open-ocd`), run from the repo root:
     openocd -f interface/jlink.cfg -c "transport select swd" -c "adapter speed 500" \
       -c "swd newdap chip cpu -enable" -c "dap create chip.dap -chain-position chip.cpu" \
       -c "target create chip.cpu cortex_m -dap chip.dap" -c "gdb_port disabled" \
-      -c "tcl_port disabled" -c "telnet_port disabled" -c init \
-      -c "dump_image out/firmware/gd32f303-flash.bin 0x08000000 0x80000" -c shutdown
+      -c "tcl_port disabled" -c "telnet_port disabled" -f tools/re/swd_guard.tcl -c init -c contact \
+      -c "reading {dump_image out/firmware/gd32f303-flash.bin 0x08000000 0x80000}" -c let_go -c shutdown
 
-Swap the `dump_image` line for `-c "mdw <addr> [count]"` to read single words.
+`contact` holds the watchdog, `reading` lets the core run on if the read fails, `let_go` does so at the end. Swap the
+`dump_image` for `mdw <addr> [count]` to read single words.
 
 ## FPGA JTAG (CO6), 2026-11-29
 
@@ -167,9 +171,9 @@ In `out/firmware/` (git-ignored: Owon's firmware stays out of git). Firmware rep
 | `fpgaflash.bin` (two passes, identical) | SPI1 FPGA configuration flash, 2 MB | `1dc9e1ecdb9c3d46814ec2c7bfb5fd6d077f6924db2ef7db631b8184500695b6` |
 
 - A new unit: `tools/re/backup.py` makes all of these files in one go, into `out/backup/<unique ID>/`.
-- Both SPI flashes are read by `tools/re/spiflash.py dump spi0|spi1` (debugprobe, 500 kHz SWD). It halts the MCU,
-  freezes the watchdog (`FWDGT_HOLD`), drives PA1 (power hold) high, runs `tools/re/spi_xfer.S` from RAM in 32 KB
-  chunks, reads the chip twice (size from the JEDEC ID), then resets the core: the scope reboots. About 26 KB/s.
+- Both SPI flashes are read by `tools/re/spiflash.py dump spi0|spi1` (debugprobe, 500 kHz SWD). It freezes the
+  watchdog (`FWDGT_HOLD`), halts the MCU, drives PA1 (power hold) high, runs `tools/re/spi_xfer.S` from RAM in 32 KB
+  chunks, reads the chip twice (size from the JEDEC ID), then (after a failure too) resets the core: the scope reboots. About 26 KB/s.
   (The backups above were made by its read-only predecessor, `spiflash_dump.py`.)
 - **Data-flash write-back proven** (2026-11-29): `tools/re/spiflash.py selftest` checked sector `0x7FF000` blank in
   the backup and on the chip, programmed a 256-byte page, read it back, erased the sector and checked it blank.
@@ -207,8 +211,9 @@ In `out/firmware/` (git-ignored: Owon's firmware stays out of git). Firmware rep
 | FMC_OBSTAT `0x4002201C` | `0x03FFFFFC` | SPC bit clear: **no read protection** |
 | Flash `0x08000000` | `2000FA68 08000145 …` | vector table readable: initial SP, reset handler |
 
-Read-only command used:
+Read-only command used (the guard, `contact` and `let_go` added since, for the watchdog):
 
     openocd -f interface/jlink.cfg -c "transport select swd" -c "adapter speed 1000" \
       -c "swd newdap chip cpu -enable" -c "dap create chip.dap -chain-position chip.cpu" \
-      -c "target create chip.cpu cortex_m -dap chip.dap" -c init -c "dap info" -c "mdw 0xE0042000" -c shutdown
+      -c "target create chip.cpu cortex_m -dap chip.dap" -f tools/re/swd_guard.tcl -c init -c contact \
+      -c "reading {dap info}" -c "reading {mdw 0xE0042000}" -c let_go -c shutdown

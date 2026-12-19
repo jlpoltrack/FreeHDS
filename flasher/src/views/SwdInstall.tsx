@@ -6,7 +6,7 @@ import wiring from '../assets/swd-wiring.jpg';
 import { Swd } from '../swd/adi';
 import { Dap, type Transport } from '../swd/dap';
 import {
-  backup, backupName, checkDump, checkInstall, checkRestore, identify, install, restore, sha256, SWD_HZ,
+  backup, backupName, checkDump, checkInstall, checkRestore, contact, identify, install, restore, sha256, SWD_HZ,
   type Report, type RestoreCheck, type Target,
 } from '../swd/gd32';
 import { openProbe, pickProbe } from '../swd/webusb';
@@ -71,6 +71,7 @@ async function connect() {
     conn = { transport, dap, sw: new Swd(dap) };
     await dap.init();
     await conn.sw.connect(SWD_HZ);
+    await contact(conn.sw, report);
     const target = await identify(conn.sw);
     put({ probe: `${name.replace(/\s*\([^)]*$/, '')} (${dap.product})`, target }); // its USB name may end cut off
     say(`unit ${target.uid}: ${target.app}`);

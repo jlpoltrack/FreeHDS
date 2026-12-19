@@ -51,7 +51,7 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   mcuflash ported: same session, guards and checks; `npm run check:swd`; `docs/web-flasher.md`).** The flasher is its
   own page with its own WebUSB connections and refuses a scope whose `*IDN?` isn't FreeHDS's (a genuine OpenOSC unit
   shares the USB IDs).
-  Both SWD writers keep PA1 high, reset only the core (VECTRESET; never SYSRESETREQ or nRESET) and refuse any page
+  Both SWD writers hold the watchdog before they halt the core (`tools/re/swd_guard.tcl`, `gd32.ts` `contact`), keep PA1 high, reset only the core (VECTRESET; never SYSRESETREQ or nRESET) and refuse any page
   outside `0x0800C800`-`0x0807CFFF`, and to install on a model outside `MODEL_RE` (the 100 and 200 MHz boards have
   another ADC: `docs/models.md`); change them together. `write-app` takes only
   a complete V3 `install.bin`, `write-stage0` rewrites only stage 0, `restore-app` writes a full 512 KB dump; halting stock and

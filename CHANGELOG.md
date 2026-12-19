@@ -22,6 +22,10 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   (10 V/div at 10X came back as 100 V/div, its position and trigger level moved too): V/div is at the probe tip, and they
   gave it back before the probe factor. All on-scope checks now give every setting back on every exit, the screen and a
   stopped scope included, and say what was not taken (`HDS25S.kept`).
+- **SWD tools and the browser's first install: the watchdog is held from the first contact on, before anything halts the
+  MCU.** A probe can stop the MCU by itself on contact, and the scope then switched off after 19 s in the middle of a
+  backup (HDS242S, 2026-12-19). A MCU found halted, or left so by a read that failed, runs again; only an unfinished
+  write stays halted, its power held, for the retry. New: `tools/re/mcuflash.py resume`. Not yet run on a scope.
 - `tools/viewcheck.py --edge` measures where the trigger's crossing sits at 20-100 ns/div, against the position and the
   level: an HDS242S has it 1.2-1.3 columns early at 50 ns/div, cause open.
 - `:DEBug:TEMPerature?`: the MCU's own temperature sensor in degC and raw counts, for comparing warmth between builds

@@ -408,6 +408,8 @@ add_test(NAME layout_relations COMMAND test_layout_c)
 # mcuflash.py's check of what write-app may flash (synthetic images, no probe)
 add_test(NAME mcuflash COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_mcuflash.py)
 add_test(NAME backup COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_backup.py)
+# The SWD tools' OpenOCD sessions whole, against fake_openocd.tcl (skips without tclsh)
+add_test(NAME swd_guard COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_swd_guard.py)
 # gateware/sim/run.py's tool runs with a fake Verilator: a timeout's message and tail, --version checked
 add_test(NAME gw_run COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_gw_run.py)
 add_test(NAME fabric COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_fabric.py)

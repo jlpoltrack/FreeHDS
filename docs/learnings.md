@@ -339,3 +339,12 @@ reason no longer holds.
   `test_migrate`, tag `layout-v2-migration`; 2026-12-10): V3 slot A's header erase kills V2's B' at once, but V2's A' lasts until slot A's image pages reach A''s
   header, 14 KB in: the real 23 KB loader gets there, the tests' 3 KB fake does not. Either way the V2 stage 0 boots
   something (A', or M3 itself), so the tests accept both.
+- **A probe may halt the MCU by itself, so hold the watchdog at contact, not at your own halt** (scope: every SWD tool,
+  `tools/re/swd_guard.tcl`, `flasher/src/swd/gd32.ts` `contact`; 2026-12-19): yapicoprobe *likely* stops each newly
+  detected target and never starts it again; the bootloader's watchdog then switched an HDS242S off 19 s later, in
+  read-only sessions that never sent `halt`. Start a core found halted again, but not in an unfinished write.
+- **OpenOCD prints a command's output only at top level** (scope: Tcl procs in our OpenOCD scripts; 0.12, 2026-12-19): inside
+  `catch` or a proc `mdw` returns its text instead, so a wrapper has to `echo` it.
+- **Volts over SCPI are at the probe tip: give the probe factor back before the V/div, the position and the trigger level**
+  (scope: every script that borrows settings; 2026-12-19): the other order left CH1 ten times out (100 V/div instead of
+  10). `HDS25S.kept(...)` has the order, and reads back what it set.
