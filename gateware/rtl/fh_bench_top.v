@@ -1,6 +1,6 @@
 // The image of the bench stages from 3 on (docs/gateware-bench.md): fh_top driving only the groups that have passed
 // and the one under test. Now: the bus, the panel, the buzzer, the probe compensation,
-// the meter's lines and the ADC's clocks. The other groups' balls are inputs, read by nothing, each with
+// the meter's lines, the ADC's clocks and the front end's lines but the relays. The other groups' balls are inputs, read by nothing, each with
 // the weak pull of stock's level (tools/gw_build.py). A stage opens its group here, in TOPS and in drivers.py OPENED.
 `include "build_id.vh"
 module fh_bench_top (
@@ -16,10 +16,10 @@ module fh_bench_top (
     output        adc_clk_b,
     input  [1:0]  adc_off,
     input  [1:0]  fe_att,
-    input  [5:0]  fe_gain,
-    input  [1:0]  fe_dc,
-    input  [1:0]  fe_bwl,
-    input  [1:0]  fe_pos,
+    output [5:0]  fe_gain,
+    output [1:0]  fe_dc,
+    output [1:0]  fe_bwl,
+    output [1:0]  fe_pos,
     input  [13:0] dac_d,
     input         dac_clk,
     input         gen_off,
@@ -73,16 +73,16 @@ module fh_bench_top (
     wire [15:0] rgb, below;
     wire [8:0]  px_x;
     wire [7:0]  px_y;
-    wire [30:0] shut;           // the shut groups' lines, which leave the core and end here
+    wire [18:0] shut;           // the shut groups' lines, which leave the core and end here
     fh_core #(.BUILD(`FH_BUILD_ID)) core (
         .clk(clk), .rst(rst), .pll_lock(lock_s[1]), .bus_a(bus_a), .bus_d(bus_d), .bus_ne(bus_ne),
         .bus_noe(bus_noe), .bus_nwe(bus_nwe), .bus_q(q), .bus_oe(oe), .reboot(reboot), .reboot_addr(reboot_addr),
         .adc_a_rise(a_rise), .adc_a_fall(a_fall), .adc_b_rise(b_rise),
         .adc_b_fall(b_fall), .adc_clk_on(adc_on), .adc_clk_late(adc_late), .adc_step(step), .adc_earlier(earlier),
         .adc_step_done(step_done),
-        .alive(lock), .live(live), .fe_att(shut[1:0]), .fe_gain(shut[7:2]), .fe_dc(shut[9:8]), .fe_bwl(shut[11:10]),
-        .fe_pos(shut[13:12]),
-        .dac(shut[27:14]), .gen_off(shut[28]), .gen_range(shut[29]), .gen_offset(shut[30]),
+        .alive(lock), .live(live), .fe_att(shut[1:0]), .fe_gain(fe_gain), .fe_dc(fe_dc), .fe_bwl(fe_bwl),
+        .fe_pos(fe_pos),
+        .dac(shut[15:2]), .gen_off(shut[16]), .gen_range(shut[17]), .gen_offset(shut[18]),
         .lcd_reset(lcd_reset), .lcd_cs(lcd_cs), .lcd_scl(lcd_scl), .lcd_sda(lcd_sda), .backlight(backlight),
         .buzzer(buzzer), .probe_comp(probe_comp), .meter(meter),
         .px_start(start), .px_valid(valid), .px_ready(ready), .px_rgb(rgb), .px_hole(hole), .px_first(first),
@@ -93,6 +93,5 @@ module fh_bench_top (
     panel lcd (.clk(clk), .rst(rst), .live(live), .start(start), .valid(valid), .ready(ready), .rgb(hole ? below : rgb),
                .pin_clk(lcd_clk), .pin_hsync(lcd_hsync), .pin_vsync(lcd_vsync), .pin_de(lcd_de), .pin_rgb(lcd_rgb),
                .x(px_x), .y(px_y));
-    wire unused = &{1'b0, first, last, shut, adc_off, fe_att,
-                    fe_gain, fe_dc, fe_bwl, fe_pos, dac_d, dac_clk, gen_off, gen_range, gen_offset};
+    wire unused = &{1'b0, first, last, shut, adc_off, fe_att, dac_d, dac_clk, gen_off, gen_range, gen_offset};
 endmodule

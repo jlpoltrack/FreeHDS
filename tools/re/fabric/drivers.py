@@ -22,9 +22,11 @@ MAP = ROOT / "out/fabric/fabric-map.json"
 NE, NOE = "D14", "E15"
 # Outputs an image may drive beside the bus's data: the groups that passed their bench stage and the one under test
 # (owner, 2026-12-19; AGENTS.md). Grows by one group a stage, with gateware/rtl/fh_bench_top.v. Stage 3: the panel, then the buzzer,
-# the probe compensation and the meter's lines. Stage 4: the ADC's clocks
+# the probe compensation and the meter's lines. Stage 4: the ADC's clocks,
+# then the front end's lines but the relays
 OPENED = ("lcd_clk", "lcd_hsync", "lcd_vsync", "lcd_de", "lcd_rgb", "lcd_reset", "lcd_cs", "lcd_scl", "lcd_sda",
-          "backlight", "buzzer", "probe_comp", "meter", "adc_clk_a", "adc_clk_b")
+          "backlight", "buzzer", "probe_comp", "meter", "adc_clk_a", "adc_clk_b",
+          "fe_gain", "fe_dc", "fe_bwl", "fe_pos")
 
 
 def signal_balls(names):
