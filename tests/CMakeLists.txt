@@ -219,6 +219,14 @@ target_compile_options(test_battery PRIVATE ${HOST_FLAGS})
 target_compile_definitions(test_battery PRIVATE BATTERY_HOST_TEST)
 target_link_options(test_battery PRIVATE -fsanitize=address,undefined)
 add_test(NAME battery COMMAND test_battery)
+# battery.c on a fake ADC0: the MCU's temperature sensor beside the battery and PC3
+add_executable(test_battery_adc test_battery_adc.c)
+target_include_directories(test_battery_adc PRIVATE ../src)
+target_include_directories(test_battery_adc SYSTEM PRIVATE fake_regs)
+target_compile_options(test_battery_adc PRIVATE ${HOST_FLAGS})
+target_link_options(test_battery_adc PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_battery_adc PROPERTIES C_STANDARD 11)
+add_test(NAME battery_adc COMMAND test_battery_adc)
 
 # powermgr.c's backlight (dim, wake, low-battery halving, the blank at power-off) against stubbed lcd, log and line counters
 add_executable(test_powermgr test_powermgr.c ../src/powermgr.c ../src/power_scpi.c ../src/scpi.c ../src/battery.c)

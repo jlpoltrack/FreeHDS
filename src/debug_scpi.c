@@ -12,6 +12,7 @@
 #include "fpga.h"
 #include "fpga_bench_scpi.h"
 #include "gen.h"
+#include "hot.h"
 #include "ilv.h"
 #include "keyev.h"
 #include "log.h"
@@ -363,6 +364,21 @@ static int q_pc3(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// :DEBug:TEMPerature?: the MCU's own sensor, "<degC>,<counts>" (battery.h: typical constants, so only differences count)
+SLOW static int q_temp(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    uint32_t sum = battery_mcu_sum();
+    if (!sum) return SCPI_ERR_EXEC;
+    int t = battery_mcu_tenths(sum), a = t < 0 ? -t : t;
+    if (t < 0) scpi_out_str(out, "-");
+    scpi_out_int(out, a / 10);
+    scpi_out_str(out, ".");
+    scpi_out_int(out, a % 10);
+    scpi_out_str(out, ",");
+    scpi_out_int(out, (long)((sum + BATTERY_AVG_N / 2) / BATTERY_AVG_N));
+    return SCPI_OK;
+}
+
 // :DEBug:FAULT: an undefined instruction, to check the fault screen (the scope powers off about 19 s later)
 static int s_fault(const scpi_req_t *req) {
     (void)req;
@@ -387,6 +403,7 @@ static const scpi_cmd_t cmds[] = {
     {":DEBug:ILV:CLEar", s_ilv_clear, NULL, NULL},
     {":DEBug:ILV", s_ilv, q_ilv, NULL},
     {":DEBug:PC3", NULL, q_pc3, NULL},
+    {":DEBug:TEMPerature", NULL, q_temp, NULL},
 };
 
 void debug_scpi_register(const volatile void *status, size_t len, volatile uint32_t *inject_key) {

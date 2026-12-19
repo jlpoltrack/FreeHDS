@@ -299,6 +299,7 @@ assumes IRC40K at 40 kHz; GD's tolerance on IRC40K is wide, so feed at least eve
   (check Gen Out on the 4000X during our first image).
 - **ADC0** on PC3/PC5 (channels 13 and 15), APB2 /12. Inserted group, software trigger: rank 0 = ch15 (PC5),
   rank 1 = ch13 (PC3), so results in `IDATA0` (`0x4001243C`) and `IDATA1` (`0x40012440`).
+  Since 2026-12-19 ours adds a third, ch16 (the MCU's temperature sensor, TSVREN, 239.5 cycles), for `:DEBug:TEMPerature?`.
   - **The bootloader leaves this set up** (checked 2026-11-29 under our image: CTL1 `0xF001`, ISQ `0x16BC00`,
     SAMPT0 `0x30C00`), but with the ADC clock at APB2/2 = 60 MHz, above the 40 MHz limit; stock's app sets /12.
   - The inserted group follows the STM32F1 layout (SWICST = CTL1 bit 21; STAT EOIC bit 2, STIC bit 3), checked
