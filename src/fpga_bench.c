@@ -120,7 +120,10 @@ SLOW static void give_back(unsigned bits, const char *why) {
         if (!ours) why = "dropped, not our gateware";
         else if (k < 2) fpga_write((uint8_t)(R_FE_POS1 + k), v = scope_fe_pos_dac((int)k + 1));
         else if (k == 2) fpga_write(R_ADC_PHASE, v = B.phase0);
-        else fpga_write(R_ADC_CLOCK, v = (uint16_t)(fpga_read(R_ADC_CLOCK) & CLOCK_KEEP));
+        else {
+            v = fpga_read(R_ADC_CLOCK) & CLOCK_KEEP;
+            fpga_write(R_ADC_CLOCK, v = (uint16_t)(v | FH_ADC_EDGES(v)));
+        }
         log_printf("bench: %s given back (%s): %u, after %lu writes", names[k], why, v, (unsigned long)B.steps[k]);
         B.steps[k] = 0;
     }

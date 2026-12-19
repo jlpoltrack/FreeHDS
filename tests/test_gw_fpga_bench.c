@@ -128,12 +128,12 @@ static void phase(void) {
     CHECK(set(":DEBug:ADC:END") == 0);
     gw_run_us(10);
     gw_get_pins(&p);
-    CHECK(p.adc_steps == 0 && fpga_bench_held() == 0 && scope_fe_bench == NULL);
-    CHECK(strcmp(run(":DEBug:ADC:PHAS?", NULL), "0,0,0") == 0);
+    CHECK(p.adc_steps == 3 && fpga_bench_held() == 0 && scope_fe_bench == NULL);
+    CHECK(strcmp(run(":DEBug:ADC:PHAS?", NULL), "3,0,0") == 0);
 }
 
 static void edges(void) {
-    CHECK(fpga_read(0x50) == 1);  // clocks on, both edges rising, as the backend leaves them
+    CHECK(fpga_read(0x50) == 9);  // clocks on, half B on the falling edge, as the backend leaves them
     CHECK(set(":DEBug:ADC:EDGE 1,0") == 0);
     CHECK(fpga_read(0x50) == 5 && strcmp(run(":DEBug:ADC:EDGE?", NULL), "1,0,1") == 0);
     CHECK(set(":DEBug:ADC:EDGE 0,1") == 0 && fpga_read(0x50) == 9);
@@ -150,7 +150,7 @@ static void edges(void) {
     CHECK(set(":DEBug:ADC:END") == 0 && fpga_read(0x50) == 3);
     scope_set_display(2, true);
     scope_set_timebase(9);
-    CHECK(fpga_read(0x50) == 1);
+    CHECK(fpga_read(0x50) == 9);
 }
 
 static void positions(void) {
@@ -191,7 +191,7 @@ static void idle(void) {
     ms_ahead += 2000U;
     scope_poll();
     gw_run_us(10);
-    CHECK(fpga_bench_held() == 0 && fpga_read(0x53) == 0 && fpga_read(0x63) == scope_fe_pos_dac(2));
+    CHECK(fpga_bench_held() == 0 && fpga_read(0x53) == 3 && fpga_read(0x63) == scope_fe_pos_dac(2));
 }
 
 static void refused(void) {
@@ -211,7 +211,7 @@ static void refused(void) {
     scope_hw = was;
     gw_run_us(10);
     CHECK(set(":DEBug:ADC:END") == 0 && (fpga_read(0x53) & 0x3F) == 9);  // nothing held: nothing written
-    fpga_write(0x53, 0);
+    fpga_write(0x53, 3);
 }
 
 int main(void) {

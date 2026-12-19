@@ -154,8 +154,8 @@ runs it through `scope.h` on the harness. What it does, and what it leaves:
   position DACs; VRT_TRIM, VRT_OFFSET, VRT_CLIP and VRT_POS as stock's `59`/`5A`, `B2`/`B3`, `B4`-`B7`, `37`/`38`.
   FE_ATT is written only when a channel's attenuator bit changes, naming that channel alone; a capture under way
   stops, and the next starts once FE_ATT's bit 8 is clear and 100 ms more have passed (stock's settle time); a bit 8
-  still set after 1 s is logged and captures go on. The ADC
-  clock phase (`D0`) is not written: how ours maps to stock's is stage 4's sweep.
+  still set after 1 s is logged and captures go on. The ADC's
+  phase and edges are fixed, from stage 4's sweep ([gateware-registers.md](gateware-registers.md#adc-timing)); stock's `D0` is not used.
 - **Acquisition:** stock's 8000 values a channel by default (4000 to 65536 since step 5, below): two
   channels one value a word, one channel two, interleaved at 250 MS/s (half B half a clock late) at stock's fast
   timebases. Peak detect only from a divider of 2 (at 1 every sample is kept): a (max, min) pair over two sample times,

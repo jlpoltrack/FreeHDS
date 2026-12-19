@@ -42,6 +42,7 @@
 #define R_TRG_COUNT 0x3BU
 #define R_ADC_CLOCK 0x50U
 #define R_ADC_DATA 0x51U
+#define R_ADC_PHASE 0x53U
 #define R_FE_ATT 0x60U
 #define R_FE_LINES 0x61U
 #define R_FE_POS1 0x62U
@@ -500,6 +501,12 @@ static void start(void) {
     begin();
 }
 
+// The ADC's clocks on, half B's late for interleaving, each half's data on its clean edge
+static uint16_t adc_clock(bool late) {
+    uint16_t v = late ? 3U : 1U;
+    return (uint16_t)(v | FH_ADC_EDGES(v));
+}
+
 static void fh_capture(void) {
     if (fh.started) put(R_ACQ_CMD, CMD_STOP);  // a record completed during the writes below isn't lost
     take_done(false);  // before the setup it was taken with changes
@@ -507,7 +514,7 @@ static void fh_capture(void) {
     layout_of(sc.tb, l);
     if (l->ilv != fh.late) {  // half B's late clock is taken only while the clocks are off
         put(R_ADC_CLOCK, 0);
-        put(R_ADC_CLOCK, (uint16_t)(1U | (l->ilv ? 2U : 0U)));
+        put(R_ADC_CLOCK, adc_clock(l->ilv));
         fh.late = l->ilv;
     }
     put(R_LAYERS, sc.layers);
@@ -707,7 +714,7 @@ static void fh_ch2(bool on) {
     view_write();  // CH2's trace shown or not
 }
 
-// The ADC clock's phase (stock's D0) waits for stage 4, which finds how ours maps to it
+// Stock's D0 moves the interleaved halves apart; ours has one fixed phase (FH_ADC_PHASE), so d0 changes nothing
 static void fh_trims(bool d0, bool zero1, bool zero2) {
     (void)d0;
     fe_vertical();
@@ -1066,7 +1073,8 @@ static void fh_init(void) {
     put(R_OPEN, (uint16_t)(((fpga_read(R_OPEN) & OPEN_GEN) | OPEN_OURS) & GROUPS));
     put(R_ADC_DATA, 0);  // two's complement (docs/gateware-tracing.md)
     put(R_ADC_CLOCK, 0);  // half B's lateness (bit 1) is taken only with the clocks off: a core reset may leave them on
-    put(R_ADC_CLOCK, 1);
+    put(R_ADC_PHASE, FH_ADC_PHASE);
+    put(R_ADC_CLOCK, adc_clock(false));
     fh.late = false;
     fe_vertical();
     fe_lines();

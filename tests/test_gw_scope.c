@@ -272,7 +272,7 @@ static void boot(int range) {
     scope_settled();
     if (other_map) return;
     CHECK(fpga_read(0x0C) == 1 && fpga_read(0x0D) == 0x1E);
-    CHECK(fpga_read(0x50) == 1 && fpga_read(0x60) == (range >= 5 ? 0x100 : 0));  // 500 mV and up: lines to move
+    CHECK(fpga_read(0x50) == 9 && fpga_read(0x53) == 3 && fpga_read(0x60) == (range >= 5 ? 0x100 : 0));  // 500 mV and up: lines to move
     CHECK(n_att == (range >= 5) && (range < 5 || att_writes[0] == 0x101));  // only where stored and lines differ
     scope_set_probe(1, 1);
     scope_set_probe(2, 1);

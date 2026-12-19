@@ -53,7 +53,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `50` | ADC_CLOCK | read, write (group 1) | 0 | Bit 0: the ADC's clocks on, while OPEN bit 1 is set. Bit 1: half B's half a period late, for interleaving; taken only while the clocks are off (a write may change it and turn them on). Bits 2, 3: half A, B taken on our falling edge, 4 ns later, instead of the rising one. Shutting group 1 clears bits 0, 2 and 3 and keeps bit 1 |
 | `51` | ADC_DATA | read, write | 0 | Bit 0: the ADC gives offset binary, not two's complement. Bit 1: the test pattern instead of the ADC: a 16-bit clock count, A its low byte, B its high one |
 | `52` | ADC_LIVE | read | | The sample of the moment: B in bits 15:8, A in 7:0 |
-| `53` | ADC_PHASE | read, write (group 1) | 0 | Bits 5:0: how late the ADC's clocks run against ours, in 125 ps, 64 to the period. *Likely* near stock's `D0` for the unit, but which way and from where stock counts is not known: stage 4 sweeps it. It is reached the shorter way, a step every 136 ns. Reads: bits 5:0 where it is, bit 15 still moving. Kept through resets; a reload starts at 0 |
+| `53` | ADC_PHASE | read, write (group 1) | 0 | Bits 5:0: how late the ADC's clocks run against ours, in 125 ps, 64 to the period. The firmware writes 3 ([ADC timing](#adc-timing)). How it maps to stock's `D0` is not known. It is reached the shorter way, a step every 136 ns. Reads: bits 5:0 where it is, bit 15 still moving. Kept through resets; a reload starts at 0 |
 | `54` | GEN_RANGE | read, write (group 4) | 0 | Stock's `54`: C5 is high for this many clocks of 12,500 (10 kHz), taken over at a period's start; 12,500 and more: always high. Shutting the group clears it, so reopening puts no old level back |
 | `56` | GEN_OFFSET | read, write (group 4) | 0 | Stock's `56`: the same on D5, cleared the same way |
 | `5B` | GEN_AMP | read, write (group 4) | 0 | Stock's `5B`: the samples' factor, 65536 for one, about mid-scale (below) |
@@ -356,6 +356,22 @@ would stay at the level it stopped at, and a converter's drive must not stay hig
 an older FreeHDS means here what it meant there, which is what the lock guards against; stock drives them from
 configuration; meter.c writes `AA` and nothing unlocks for it. Neither line reaches a current path: current is chosen
 only by the MCU's own pins (`meter.c` `apply_pattern`). `:DEBug:FPGA` refuses `AA` under both gateware.
+
+## ADC timing
+
+Measured on the HDS242S at stage 4 (2026-12-19), both halves clocked together, the probe compensation's low level at codes
+-1 and 0. Strays, so the data changing, show only here (phases of 125 ps):
+
+| Half | Taken on the rising edge | On the falling edge |
+|---|---|---|
+| A (CH1) | 33, 36 | 1, 4, 5 |
+| B (CH2) | 63, 0, 1, 3 | 32, 33, 35, 36 |
+
+- Half B's data changes 32 phases, half a period, after A's: the MXT2088 has such a mode, and samples both halves at the same moment in it.
+- So the firmware takes A on the rising and B on the falling edge, at phase 3 (`FH_ADC_PHASE`, `FH_ADC_EDGES` in `src/scope_priv.h`): about 30
+  phases from any change on either side, and both bytes of a word are from one moment.
+- Interleaved, half B's clock runs half a period late, so its data should change with A's again: both rising. Whether B's sample then comes
+  4 ns after A's in the same word, or 4 ns before (a word late), is **open** until both halves see one signal.
 
 ## Rules for new registers
 

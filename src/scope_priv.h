@@ -89,6 +89,11 @@ void scope_fe_interleave(int32_t *off, int32_t *clip);  // half B's offset and t
 #define SCOPE_FE_POS2 2U
 #define SCOPE_FE_SETUP 4U
 #define SCOPE_FE_POLL 8U
+
+// Our gateware's ADC timing, from stage 4's sweep (docs/gateware-registers.md "ADC timing"). Half B's data comes half a
+// period after A's: taken on the falling edge. Interleaved (ADC_CLOCK bit 1) its clock runs late itself: rising
+#define FH_ADC_PHASE 3U
+#define FH_ADC_EDGES(clock) ((clock) & 2U ? 0U : 8U)
 extern void (*scope_fe_bench)(unsigned what);
 
 #endif
