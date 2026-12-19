@@ -174,7 +174,7 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (OpenOSC's command names; tools/host/hds25s.py) ----
 
-// A bench build says so in *IDN? (CMakeLists.txt BENCH_E6, BENCH_GROUPS: the groups' mask in hex)
+// A bench build says so in *IDN? (CMakeLists.txt BENCH_E6, BENCH_GROUPS: the groups' mask in hex, BENCH_LOCKED)
 #if BENCH_E6
 #define VERSION_E6 "+bench-e6"
 #else
@@ -185,7 +185,12 @@ static void scope_log(void) {
 #else
 #define VERSION_G ""
 #endif
-#define VERSION "0.19.0" VERSION_E6 VERSION_G
+#if BENCH_LOCKED
+#define VERSION_L "+bench-locked"
+#else
+#define VERSION_L ""
+#endif
+#define VERSION "0.19.0" VERSION_E6 VERSION_G VERSION_L
 
 static bool loader_requested, uart_loader_requested;
 

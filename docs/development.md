@@ -19,11 +19,13 @@ headers into `third_party/` (each file checked against its SHA-256). The microco
 
 Three features are on by default and can be compiled out: `-DMETER_FREQ=OFF` (U15 command `05`, frequency on AC V),
 `-DBATTERY_PB0=OFF` (PB0 as the charger input, charging bolt and offset; both checked on the scope on 2026-11-30)
-Two are only for the bench, never released: `-DBENCH_E6=ON` lets `:DEBug:FPGA` write `B8` (E6) alone, 0 or 1, for
+Three are only for the bench, never released: `-DBENCH_E6=ON` lets `:DEBug:FPGA` write `B8` (E6) alone, 0 or 1, for
 stage 7's E6 test (owner, 2026-12-18; [gateware-bench.md](gateware-bench.md)); its `*IDN?` version ends `+bench-e6`.
 `-DBENCH_GROUPS=<mask>` lets our gateware's backend and `gen.c` open only the groups of OPEN's bits 1-4 in the mask
 (stages 3-5 open them one at a time; the panel always works), and writes no FE_ATT without bit 3; `*IDN?` ends
 `+bench-g<mask in hex>`. Empty (the default) opens all.
+`-DBENCH_LOCKED=ON` is the rescue build: it leaves our gateware locked and unused, so it reaches USB whatever our backend
+does, for `gateware.py restore`; `*IDN?` ends `+bench-locked`.
 
 Optimisation: `-Os` for every file of the main image and the loaders (2026-12-10; the owner's rule: `-O2` only for a
 measured miss, judged against the time there is, as narrowly as the need, with the number in a comment; no `-O3`, no

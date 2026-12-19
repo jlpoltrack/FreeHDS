@@ -339,18 +339,23 @@ three places that `tests/test_gw_pins.py` holds together: the top's port, `gw_bu
      `the bitstream read back: no balls differ`. Commit its SHA-256 and build ID; scp the image.
 2. **Bench, WRITE:** first the main image that opens no other group: `cmake -S . -B build-g0 -DBENCH_GROUPS=0 && cmake
    --build build-g0 --parallel`, then `.venv/bin/python tools/oscupdate.py build-g0/app.bin`; `*IDN?` ends `+bench-g0` (never
-   released). Under stock's gateware it works as usual.
+   released). Under stock's gateware it works as usual. Build the rescue image too, `-B build-locked -DBENCH_LOCKED=ON`:
+   if the main image ever dies under ours (fault screen, or dark and no USB), the primary slot loads ours again at every
+   start, so `restore` has no main image to talk to. **Rescue:** **OWNER** off, F1 held, on (the loader; its screen may be
+   dark); **WRITE** `.venv/bin/python tools/oscupdate.py build-locked/app.bin`, which starts with our gateware locked, then **WRITE**
+   `gateware.py restore`.
 3. `oscm.py shot` of each screen under stock, for step 6. Then nothing connected but USB (**OWNER**).
 4. **WRITE** `gateware.py write out/gateware/fh_bench_top.bin`; **OWNER:** off. Start `gw_bench.py stage3`, **OWNER:** on when it
    says so. It checks the IDs (VERSION 0001), runs ten million bus accesses, leaves the picture up for 20 s and loads golden
    again whatever happened: three `SAME`, exit 0, and the owner's word that the picture stood still in the right colours.
-   `SWITCH THE SCOPE OFF`, or no USB 30 s after power-on: **OWNER** off, on, **WRITE** `restore`, STOP.
+   `SWITCH THE SCOPE OFF`, or no USB 30 s after power-on: **OWNER** off, on, **WRITE** `restore` (no USB again: the rescue
+   of step 2), STOP. **From here to step 9 never open the meter screen:** its lines aren't driven.
 5. **OWNER:** off and on: ours runs and stays. Expect Owon's start, our loader and FreeHDS on
    the screen, `gateware.py status`: `freehds`, and BUILD the image's. Dark, rolling or torn for 10 s: **OWNER** off and
    on once; still so: `gateware.py reload golden`, or if USB doesn't answer off, on, **WRITE** `restore`. STOP, and note what
    was seen.
 6. **OWNER:** each screen stands still, right colours, no shimmer, at full and at low brightness; the Mac takes the same `oscm.py
-   shot`s: equal to step 3's but for the waveform area and live numbers. Leave the meter screen out.
+   shot`s: equal to step 3's but for the waveform area and live numbers.
 7. 10 minutes on, a menu opened now and then: no flicker, no lost picture; `:DEBug:FPGA?` IDs and STATUS unchanged.
 8. `gateware.py reload golden`: the time from the command to the picture. Then `reload` back to ours, five times: the picture
    each time. Off and on five times: the same.

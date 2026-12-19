@@ -77,6 +77,9 @@
 #ifndef BENCH_GROUPS
 #define BENCH_GROUPS 0x1E                // the groups this build may open: all (CMakeLists.txt BENCH_GROUPS)
 #endif
+#ifndef BENCH_LOCKED
+#define BENCH_LOCKED 0                   // 1: the rescue build, which never unlocks our gateware
+#endif
 #define GROUPS ((uint16_t)(BENCH_GROUPS & 0x1E))
 #define CMD_START 1U
 #define CMD_STOP 2U
@@ -1053,7 +1056,7 @@ static void fh_init(void) {
     fh.depth = depth;
     fh.ref_idx = 0xFFFFU;  // a core-only reset may find REF_IDX anywhere
     uint16_t version = fpga_read(R_VERSION);
-    fh.off = version != MAP_VERSION;
+    fh.off = version != MAP_VERSION || BENCH_LOCKED;
     if (fh.off) {
         log_printf("FreeHDS gateware map %u, this build drives %u: left locked, nothing written", version,
                    MAP_VERSION);
