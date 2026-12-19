@@ -105,7 +105,7 @@ Direction is from the MCU. Values in backticks are hexadecimal, plain numbers de
 | `02` | `01` | W | 16 | Frame write gate: 1 before the 19200 words, 0 after | `0803BDB8`, `0803BDD6` | E |
 | `03` | `7B` | W | 16 | Display layers. 1 = MCU frame only, 3 = frame plus waveform layer (*likely* bit 1 = show traces). Written 3 by every acquisition setup, 1 while Normal/Single waits for its first trigger, during autoset and self-calibration, and by the bootloader | `0804132C` (`08041382`-`080413BC`), `08021584`, `0803B610`, `0802D0B0` | E value, *likely* meaning |
 | `49` | `6F` | R | 16 | FPGA ready: boot loops until it reads 1 | `08043540` | E |
-| `F8` | `C8` | W | 16 | 1, once, right after the ready wait. *Likely* the panel's reset: ball J12 goes low for 5,000 clocks, as it also does by itself after configuration ([gateware-tracing.md](../gateware-tracing.md), V6.1.0) | `0803E3B6` | E value |
+| `F8` | `C8` | W | 16 | 1, once, right after the ready wait. *Likely* the panel's reset: ball J12 goes low for 1,000 pixel clocks, as it also does by itself after configuration ([gateware-tracing.md](../gateware-tracing.md)) | `0803E3B6` | E value |
 | `AD` | `7A` | W | 16 | Backlight duty, 0-1000 (`0x136` at the saved brightness); rewritten every loop pass | `08031F52`, `0802DCA4` | E |
 | `AB` | `77` | W | 16 | Buzzer: 1 for the beep time, then 0 | `0802E084` and four more | S |
 | `C0`-`CD` | `8F`-`9C` | W | 16 | Palette, RGB565: pixel values 3-15 use `C0`-`CC` (0 transparent, 1 white, 2 black are fixed); `CD` colours only the FPGA's own layer (measured 2026-11-29, `bringup-notes.md` section 6) | `0802F1A8` at the end of boot; autoset rewrites it | E |

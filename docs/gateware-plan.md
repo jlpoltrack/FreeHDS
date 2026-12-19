@@ -15,7 +15,7 @@ traced ([gateware-tracing.md](gateware-tracing.md)), so nearly everything can be
 
 | Assumption | Evidence | Checked by |
 |---|---|---|
-| The unit's V8 image uses the balls as V6.1.0's does (owner, 2026-12-17: assume so) | Seven different 242/272 images up to V6.1.0 agree. The V8 image is a different file: it ends at `0xB5425`, V6.1.0's at `0xB47EB`, and no image here has the hash of the unit's flash, which equals the HDS272S V8.8.2 package's | `fpgaio.py` and `trace.py` on the unit's own backup, before anything of ours is loaded (stage 1) |
+| Stock's V8 image is the reference (owner, 2026-12-19; V6.1.0 before) | The HDS25S's, the HDS242S's and the HDS272S V8.8.2 package's are the same file; all balls, directions and the bus are as in V6.1.0, and [where the two differ](gateware-tracing.md#v8-against-v610) we follow V8 | done: the unit's own backup, read on 2026-12-19 (stage 1.3) |
 | The bus order | traced; 106 of 108 registers fit | the mapping gateware (stage 1) |
 | The ADC's bits, format and clocks | traced; the edge its data is clear of is open | a slow ramp and a known signal (stages 4 and 5) |
 

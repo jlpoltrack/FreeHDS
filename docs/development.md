@@ -162,7 +162,7 @@ report (`route.area`) against stock's I/O: each port on its ball of `balls.csv` 
 input where it only listens), with stock's standard, drive and pull, and the pin file's slew (`route.area` doesn't show
 it) as stock's; no ball outside `balls.csv`, none of configuration or JTAG. It prints `TD: I/O after routing
 (<pin file>): 109 pads ...: none differ`; a difference fails the build. Stock's settings are a table in `gw_build.py`
-(`STOCK_IO`, as `fpgaio.py` reads V6.1.0's image; `test_gw_pins.py` compares the two when `out/pinmap/` has the image).
+(`STOCK_IO`, as `fpgaio.py` reads stock's V8 image; `test_gw_pins.py` compares the two when `out/pinmap/` has the image).
 With a bitstream, `fpgaio.py` reads it back: each named ball's direction, standard, drive, slew and pull, and every
 other ball unused and pulled up. Each build also writes `summary.json` beside its outputs (not in git): top, build ID,
 commit, dirty, seed, outcome and the seeds tried, LUTs, registers, ERAM9K, ERAM32K, multipliers, setup and hold slack,
@@ -207,16 +207,17 @@ the 8-core build machine, 2026-12-18 (seconds, each test alone, run.py's whole c
 **On another machine:** clone, check out `gateware`, `uv venv && uv pip install -r tools/requirements.txt`, and unpack OSS
 CAD Suite beside the `Repos` folder. The first day's steps are in [gateware.md](gateware.md#when-the-hardware-arrives). TD runs
 only on Linux x86-64 and is needed only to build bitstreams: point `FREEHDS_TD_HOST` at the machine that has it, over
-ssh. Seven things are not in git:
+ssh. Eight things are not in git:
 
 | File | Where it comes from |
 |---|---|
-| `out/pinmap/pinmap.bin`, the mapping bitstream (and `.bit`, for JTAG) | `run.py --bitstream` with TD, or a copy. SHA-256 of the one made on 2026-12-18 (stock's levels as pulls; reproducible): `9ad32426e9606a266cc1cdcb74670e95ff27d1bd6af1b90b822a4379b9a81f0d` |
+| `out/pinmap/pinmap.bin`, the mapping bitstream (and `.bit`, for JTAG) | `run.py --bitstream` with TD, or a copy. SHA-256 of the one made on 2026-12-18 (V6.1.0's levels as pulls; kept, [gateware-tracing.md](gateware-tracing.md#v8-against-v610)): `9ad32426e9606a266cc1cdcb74670e95ff27d1bd6af1b90b822a4379b9a81f0d` |
 | `out/pinmap/pins-V6.1.0.csv`, the balls Owon's V6.1.0 uses | `tools/re/fpgaio.py <image> --csv`, or a copy |
 | `out/fabric/fabric-map.json` (4 MB), the chip map `trace.py` needs | a copy, or built with TD ([gateware-tracing.md](gateware-tracing.md#how-it-works)). SHA-256 of the one made on 2026-12-17: `04f77a3f60798d8a4f4d3cabef76544ee8e2567732209f54b293179e2a9f6506` |
-| `out/pinmap/fpga-V6.1.0.bin`, Owon's V6.1.0 image, the reference `tools/gw_bench.py image` compares with | a copy from the build host (Owon's HDS272S V6.1.0 image: [gateware.md](gateware.md)). SHA-256: `41da9f2a7b8471bf947f6c2f2296ce294bf37ea845bc5310377bccdefd48a013` |
+| `out/pinmap/fpga-V8.bin`, stock's V8 image, the reference for the levels, the pads and `tools/gw_bench.py image` | a copy of a V8 unit's `fpgaflash.bin`; on the build host only. SHA-256 in [hardware/README.md](hardware/README.md) (`1dc9e1ec…`) |
+| `out/pinmap/fpga-V6.1.0.bin`, Owon's V6.1.0 image, the second witness | on the build host only (Owon's HDS272S V6.1.0 image: [gateware.md](gateware.md)). SHA-256: `41da9f2a7b8471bf947f6c2f2296ce294bf37ea845bc5310377bccdefd48a013` |
 | `out/pinmap/pinmap.bit`, the mapping bitstream for JTAG (the rescue) | as `pinmap.bin`. SHA-256 of the one made on 2026-12-18: `bb5b63ed45528a91ed901836b71fb25b1e3c2138f4b6979f8b42c5ca7fe5185f` |
-| `out/fabric/stock-levels.csv`, the level stock's gateware gives each ball: the pulls of the mapping gateware and of stage 2's image (`gateware/pinmap/run.py` and `gw_build.py --top fh_bus_top` refuse without it; `--levels` for another path) | `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json` (35 s), on the build host only; Owon's levels, so never copied into git |
+| `out/fabric/stock-levels.csv`, the level stock's gateware gives each ball: the pulls of the mapping gateware and of stage 2's image (`gateware/pinmap/run.py` and `gw_build.py --top fh_bus_top` refuse without it; `--levels` for another path) | `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V8.bin out/fabric/fabric-map.json` (4 minutes), on the build host only; Owon's levels, so never copied into git |
 | `out/backup/<unique ID>/`, the unit's backup | `tools/re/backup.py` on the day; keep a second copy |
 
 ## Tools
@@ -251,7 +252,7 @@ ssh. Seven things are not in git:
 | `tools/gw_build.py`, `gateware/sim/run.py` | The gateware's build (Yosys, TD: size and timing) and its simulations ("Gateware" above) |
 | `gateware/pinmap/run.py`, `gateware/pinmap/decode.py` | Finding the FPGA's pins without a probe: simulation, build and bitstream; a stored result in words ([gateware-pinmap.md](gateware-pinmap.md)) |
 | `tools/gateware.py` | The FPGA's flash over USB or BLE, in `.venv`: keep stock's image, write one of ours, put stock's back, reload, run the pin mapping ([gateware.md](gateware.md#gateware-store-loading-without-jtag)) |
-| `tools/gw_bench.py` | The checks of the stages on the scope ([gateware-bench.md](gateware-bench.md)): `files` (this machine's tools and the files not in git), `image` (the unit's FPGA image against the traced table and V6.1.0), `map` (mapping results against the traced bus), `bus` and `port` (stage 2's two runs: the firmware's bus test `:DEBug:FPGA:BUS?`, then the ADC port; our gateware only), `adc codes` and `adc phase` (stage 4: the ADC's codes over the position DAC, its clock's phase and edges on the probe compensation square, through `:DEBug:ADC:*`), `sweep` and `compare` (every range and coupling, and the generator, over SCPI against stage 1's readings; ctest `gw_bench`) |
+| `tools/gw_bench.py` | The checks of the stages on the scope ([gateware-bench.md](gateware-bench.md)): `files` (this machine's tools and the files not in git), `image` (the unit's FPGA image against the traced table and stock's V8), `map` (mapping results against the traced bus), `bus` and `port` (stage 2's two runs: the firmware's bus test `:DEBug:FPGA:BUS?`, then the ADC port; our gateware only), `adc codes` and `adc phase` (stage 4: the ADC's codes over the position DAC, its clock's phase and edges on the probe compensation square, through `:DEBug:ADC:*`), `sweep` and `compare` (every range and coupling, and the generator, over SCPI against stage 1's readings; ctest `gw_bench`) |
 | `tools/re/` | Stock-firmware analysis, the emulator and the SWD tools (see the layout table) |
 | `tools/host/` | The host library and everyday tools over USB or BLE, in `.venv`: `hds25s.py` (class `HDS25S`, the session lock, USB link), `hds25s_ble.py` (the bridge's link), `hds.py` (status, capture, meter, generator, raw SCPI), `oscm.py` (debug commands, screenshots, keys), `blelog.py` (the log over BLE), `screenpng.py` |
 

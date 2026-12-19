@@ -65,19 +65,20 @@ TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": Fals
 TOP = "fh_top"
 OWN_PULL = ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m")
 LEVELS = ROOT / "out/fabric/stock-levels.csv"
-REF_SHA = "41da9f2a7b8471bf947f6c2f2296ce294bf37ea845bc5310377bccdefd48a013"  # V6.1.0 (tools/gw_bench.py's reference)
-MAKE_LEVELS = ("python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json "
+REF_SHA = "1dc9e1ecdb9c3d46814ec2c7bfb5fd6d077f6924db2ef7db631b8184500695b6"  # stock's V8, gw_bench.py's reference
+MAKE_LEVELS = ("python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V8.bin out/fabric/fabric-map.json "
                "(docs/gateware-bench.md)")
 PIN_TEXT = ""       # the pin file the build used: td_checks holds TD's pad report against its pulls
 PIN_NAME = ""
-# Stock's pads as tools/re/fpgaio.py reads V6.1.0's image (2026-12-17): each setting's candidates, as its bits allow
-# (tests/test_gw_pins.py compares them with the image when out/pinmap/ has it). H3 and F1 are the ADC's clocks
-_IN = {"standard": {"PCI33", "LVCMOS33", "LVCMOS18", "LVCMOS25", "LVTTL33"}, "drive": None, "slew": None,
+# Stock's pads as tools/re/fpgaio.py reads V8's image (2026-12-19): each setting's candidates, as its bits allow
+# (tests/test_gw_pins.py compares them with the image when out/pinmap/ has it). The faster: converter clocks, DAC data
+_IN = {"standard": {"LVCMOS33", "LVCMOS18", "LVCMOS25", "LVTTL33"}, "drive": None, "slew": None,
        "pull": "PULLUP"}
 _OUT = {"standard": {"LVCMOS33", "LVTTL33"}, "drive": {"8"}, "slew": {"SLOW"}, "pull": "NONE"}
 STOCK_IO = {"in": _IN, "out": _OUT, "inout": dict(_OUT, pull="PULLUP")}
-STOCK_IO_BALL = dict.fromkeys(("H3", "F1"), dict(_OUT, standard={"LVCMOS33", "LVCMOS18", "LVTTL33"}, drive={"8", "4"},
-                                                 slew={"FAST", "MED"}))
+STOCK_IO_BALL = dict.fromkeys("H3 F1 E7 A10 B10 A9 C9 A8 B8 A7 C7 A6 B6 A5 B5 A4 C4".split(),
+                              dict(_OUT, standard={"LVCMOS33", "LVCMOS18", "LVTTL33"}, drive={"8", "4"},
+                                   slew={"FAST", "MED"}))
 # SPI1's four lines, PROGRAMN, INITN, DONE and JTAG: never a port (gateware/constraints/README.md)
 CONFIG_BALLS = ("T3", "R11", "T10", "P10", "T2", "R3", "P13", "C12", "A15", "C14", "E14")
 AREA_WAY = {"INPUT": "in", "OUTPUT": "out", "INOUT": "inout"}
@@ -159,7 +160,7 @@ def read_levels(path):
         sys.exit(f"{TOP} needs stock's level on each ball, and {path} isn't there: make it with\n  {MAKE_LEVELS}")
     text = path.read_text().splitlines()
     if not text or not text[0].startswith("#") or REF_SHA not in text[0]:
-        sys.exit(f"{path}: not made from V6.1.0's image ({REF_SHA[:16]}...); make it again with\n  {MAKE_LEVELS}")
+        sys.exit(f"{path}: not made from stock's V8 image ({REF_SHA[:16]}...); make it again with\n  {MAKE_LEVELS}")
     lines = [line for line in text if not line.startswith("#")]
     rows = {r["ball"]: r for r in csv.DictReader(lines)}
     if not rows or any(set(r) != {"ball", "signal", "stock", "pull", "level", "how", "high", "note"}
@@ -320,7 +321,7 @@ def pin_file():
     ball = {r["signal"]: r["ball"] for r in traced()}
     out = ""
     for port, way in ports().items():
-        fast = port.startswith("adc_clk")
+        fast = port.startswith(("adc_clk", "dac_"))
         slew = "FAST;" if fast else "SLOW;"
         how = {"in": " PULLTYPE = PULLUP;", "inout": " PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW;",
                "out": " PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = " + slew}[way]

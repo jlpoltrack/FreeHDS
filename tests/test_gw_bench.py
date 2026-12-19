@@ -364,7 +364,7 @@ class Levels(unittest.TestCase):
         self.assertEqual(self.run_with(["A1,x,out,NONE,0,steady,,", "T13,x,out,NONE,0,clock,,"])[0], gb.SAME)
         v, text = self.run_with(["A1,x,out,NONE,0,steady,,", "T13,x,out,NONE,0,write,,"])   # T13 from AA bit 0
         self.assertEqual(v, gb.STOP)
-        self.assertIn("T13: V6.1.0 ('0', 'clock'), this ('0', 'write')", text)
+        self.assertIn("T13: V8 ('0', 'clock'), this ('0', 'write')", text)
         self.assertEqual(self.run_with(["A1,x,out,NONE,1,steady,,", "T13,x,out,NONE,0,clock,,"])[0], gb.STOP)
 
 if __name__ == "__main__":

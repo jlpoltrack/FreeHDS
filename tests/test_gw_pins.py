@@ -60,7 +60,7 @@ class Pins(unittest.TestCase):
 # without one takes TD's pull-up, not stock's level or signal (T13 and T14, the meter's, were missing until 2026-12-18)
 NO_PORT = {}
 LEVELS = Path(__file__).resolve().parents[1] / "out/fabric/stock-levels.csv"
-STOCK_IMAGE = Path(__file__).resolve().parents[1] / "out/pinmap/fpga-V6.1.0.bin"
+STOCK_IMAGE = Path(__file__).resolve().parents[1] / "out/pinmap/fpga-V8.bin"
 
 
 class StockBalls(unittest.TestCase):
@@ -93,7 +93,7 @@ class StockBalls(unittest.TestCase):
         self.assertEqual([b for b, r in used.items() if b in rows and r["stock"] != rows[b]["direction"]], [])
 
     def test_stock_io_from_image(self):
-        """gw_build's table of stock's pads is what fpgaio reads from V6.1.0's image (out/, not in git)."""
+        """gw_build's table of stock's pads is what fpgaio reads from stock's V8 image (out/, not in git)."""
         if not STOCK_IMAGE.exists():
             self.skipTest(f"{STOCK_IMAGE} not there (docs/gateware-pinmap.md)")
         self.assertEqual(hashlib.sha256(STOCK_IMAGE.read_bytes()).hexdigest(), gw_build.REF_SHA)
@@ -281,13 +281,13 @@ class Pulls(unittest.TestCase):
                 gw_build.read_levels(path)
             self.assertIn("stocklevels.py", str(e.exception))
             body = "ball,signal,stock,pull,level,how,high,note\nA1,x,out,NONE,1,steady,,\n"
-            path.write_text(f"# fpga-V6.1.0.bin sha256 {gw_build.REF_SHA}: by hand\n" + body)
+            path.write_text(f"# fpga-V8.bin sha256 {gw_build.REF_SHA}: by hand\n" + body)
             self.assertEqual(gw_build.read_levels(path)["A1"]["level"], "1")
-            for head in ("# fpga-V8.bin sha256 " + "0" * 64 + "\n", ""):   # another image's levels, or no header
+            for head in ("# fpga-V6.1.0.bin sha256 " + "0" * 64 + "\n", ""):   # another image's levels, or no header
                 path.write_text(head + body)
                 with self.assertRaises(SystemExit) as e:
                     gw_build.read_levels(path)
-                self.assertIn("not made from V6.1.0's image", str(e.exception))
+                self.assertIn("not made from stock's V8 image", str(e.exception))
             path.write_text("ball,level\nA1,1\n")
             with self.assertRaises(SystemExit):
                 gw_build.read_levels(path)

@@ -85,7 +85,7 @@ command, its expected output, the stop conditions and the measurements around th
 |---|---|---|
 | 1 | Scope on, probe wired ([hardware/README.md](hardware/README.md)): `python3 tools/re/backup.py` | `PASS` after about 15 minutes. Copy the folder to a second place |
 | 2 | `python3 tools/re/mcuflash.py write-app build/install.bin` (or the browser flasher), then the probe off | FreeHDS runs |
-| 3 | `python3 tools/re/fpgaio.py out/backup/<id>/fpgaflash.bin` | the same balls and directions as V6.1.0's (`pins-V6.1.0.csv`, [development.md](development.md#gateware)). **If not, stop**: the mapping gateware is built for those. Then `python3 tools/re/fabric/trace.py out/backup/<id>/fpgaflash.bin out/fabric/fabric-map.json` (20 s): the same table as [gateware-tracing.md](gateware-tracing.md#the-balls)'s. **A ball that differs: stop**, its package changes first |
+| 3 | `python3 tools/re/fpgaio.py out/backup/<id>/fpgaflash.bin` | the traced balls and directions (`gateware/constraints/balls.csv`; `tools/gw_bench.py image` compares). **If not, stop**: the mapping gateware is built for those. Then `python3 tools/re/fabric/trace.py out/backup/<id>/fpgaflash.bin out/fabric/fabric-map.json` (20 s): the same table as [gateware-tracing.md](gateware-tracing.md#the-balls)'s. **A ball that differs: stop**, its package changes first |
 | 4 | `python tools/gateware.py status` | flash `C84015`, gateware `stock`, primary is the backup's image |
 | 5 | `python tools/gateware.py keep` | the golden copy is made |
 | 6 | JTAG cable on the board's header, `openFPGALoader --detect` | the IDCODE `00014C35`: the rescue below is ready |
@@ -105,7 +105,7 @@ those pins alone, so `restore` over USB works within its 45 s.
 
 ## Pinout: traced, not confirmed
 
-The board has no schematic. **What stock's V6.1.0 image does with every ball is traced:
+The board has no schematic. **What stock's V8 image does with every ball is traced:
 [gateware-tracing.md](gateware-tracing.md).** It still has to be confirmed on this unit before a pin file exists:
 
 - **MCU EXMC bus** (16 data, 8 address, NOE/NWE/NE0): MCU pins are known, so continuity from the MCU to vias near
@@ -116,10 +116,9 @@ The board has no schematic. **What stock's V6.1.0 image does with every ball is 
   standard, pull, PCI clamp and registers. On random TD designs not used to build its database every one of these was
   right (144 designs; the clamp on 12); settings that give the same bits are all listed. Keep its output out of git.
   Run on ten of Owon's images, from the packages of V1.7.0 to V6.1.0 (github.com/fuho/owon_hds200, 2026-12-17), it
-  reads every ball. **The HDS25S's own V8 image is another file and not yet read**; the work assumes
-  V6.1.0's pins (owner, 2026-12-17), checked on the unit's backup before anything of ours is loaded, so for this unit all
-  this is *likely*. The bus, ADC and
-  clock balls are the same in all seven 242/272 images. Everything is 3.3 V. In V6.1.0, 113 balls are used:
+  reads every ball. The V8 image of the owner's scopes, read on
+  2026-12-19, uses the same balls the same way. The bus, ADC and
+  clock balls are the same in all seven older 242/272 images too. Everything is 3.3 V. In V8 as in V6.1.0, 113 balls are used:
 
   | Balls | Likely | Why |
   |---|---|---|

@@ -35,12 +35,14 @@ import fpgaio  # noqa: E402
 
 OUT = ROOT / "out" / "bench"
 BALLS = ROOT / "gateware/constraints/balls.csv"
-REFERENCE = ROOT / "out/pinmap/fpga-V6.1.0.bin"
+# Stock's V8 image, the reference (owner, 2026-12-19): the 2 MB flash of an HDS25S or HDS242S on V8, so a unit's own
+# backup is it when the SHA-256 agrees; the file is needed only to compare another image
+REFERENCE = ROOT / "out/pinmap/fpga-V8.bin"
+REF_SHA = "1dc9e1ecdb9c3d46814ec2c7bfb5fd6d077f6924db2ef7db631b8184500695b6"
 MAP = ROOT / "out/fabric/fabric-map.json"
 # Not in git; their SHA-256 as recorded in docs/development.md "On another machine"
 FILES = {"out/pinmap/pinmap.bin": "9ad32426e9606a266cc1cdcb74670e95ff27d1bd6af1b90b822a4379b9a81f0d",
          "out/fabric/fabric-map.json": "04f77a3f60798d8a4f4d3cabef76544ee8e2567732209f54b293179e2a9f6506",
-         "out/pinmap/fpga-V6.1.0.bin": "41da9f2a7b8471bf947f6c2f2296ce294bf37ea845bc5310377bccdefd48a013",
          "out/pinmap/pinmap.bit": "bb5b63ed45528a91ed901836b71fb25b1e3c2138f4b6979f8b42c5ca7fe5185f"}
 SPI_CONFIG = ("cso_b", "cclk", "mosi", "miso")   # SPI1's balls: undriven, or the MCU can't reach the flash
 SAME, STOP, ASK = 0, 1, 2
@@ -66,7 +68,7 @@ def sha256(path: Path) -> str:
 
 
 def traced() -> list[dict]:
-    """gateware/constraints/balls.csv: what stock's V6.1.0 does with each ball, as traced."""
+    """gateware/constraints/balls.csv: what stock does with each ball, as traced (V8 and V6.1.0 alike)."""
     with BALLS.open() as f:
         return list(csv.DictReader(f))
 
@@ -198,11 +200,16 @@ def image(a) -> int:
     bad = check_balls(unit, table, db["refused"])
     v = say(STOP, "balls or directions differ from the traced table:\n  " + "\n  ".join(bad)) if bad else \
         say(SAME, f"every ball and direction as traced ({len(table)} balls, SPI1 undriven)")
-    ref = REFERENCE if REFERENCE.exists() else None
-    if ref:
+    same = sha256(img) == REF_SHA
+    ref = REFERENCE if REFERENCE.exists() and not same else None
+    if ref and sha256(ref) != REF_SHA:
+        return worst(v, say(STOP, f"{REFERENCE.relative_to(ROOT)} isn't stock's V8 image ({REF_SHA[:8]}...)"))
+    if same:
+        say(SAME, "this is stock's V8 image byte for byte, the reference itself: settings, sources, numbers and levels")
+    elif ref:
         cols = check_columns(unit, io_rows(ref))
-        v = worst(v, say(ASK, "I/O settings differ from V6.1.0's:\n  " + "\n  ".join(cols)) if cols else
-                  say(SAME, "every ball's I/O settings as V6.1.0's"))
+        v = worst(v, say(ASK, "I/O settings differ from V8's:\n  " + "\n  ".join(cols)) if cols else
+                  say(SAME, "every ball's I/O settings as V8's"))
     else:
         v = worst(v, say(ASK, f"{REFERENCE.relative_to(ROOT)} missing: only balls and directions were compared"))
     if not MAP.exists():
@@ -216,22 +223,22 @@ def image(a) -> int:
         rc_r, text_r = run_tool("trace.py", ref)
         (out / "reference-trace.txt").write_text(text_r)
         u, r = trace_rows(text), trace_rows(text_r)
-        diff = [f"{b}: V6.1.0 {r.get(b, '-')}\n      this  {u.get(b, '-')}" for b in sorted(set(u) | set(r),
+        diff = [f"{b}: V8    {r.get(b, '-')}\n      this  {u.get(b, '-')}" for b in sorted(set(u) | set(r),
                 key=fpgaio.ball_order) if u.get(b) != r.get(b)]
-        v = worst(v, say(ASK, f"{len(diff)} outputs have other sources than V6.1.0's:\n  " + "\n  ".join(diff)) if diff
-                  else say(SAME, f"all {len(u)} outputs have V6.1.0's sources"))
-    if a.numbers and not ref:
-        v = worst(v, say(STOP, "--numbers needs the reference image (out/pinmap/fpga-V6.1.0.bin): the numbers and "
+        v = worst(v, say(ASK, f"{len(diff)} outputs have other sources than V8's:\n  " + "\n  ".join(diff)) if diff
+                  else say(SAME, f"all {len(u)} outputs have V8's sources"))
+    if a.numbers and not ref and not same:
+        v = worst(v, say(STOP, "--numbers needs the reference image (out/pinmap/fpga-V8.bin): the numbers and "
                                "levels checks didn't run"))
     if a.numbers and ref:
         for script in ("stocknums.py", "stockfront.py", "stockgen.py"):
             (rc_u, tu), (_, tr) = run_tool(script, img), run_tool(script, ref)
             (out / f"unit-{script[:-3]}.txt").write_text(tu)
-            d = list(difflib.unified_diff(norm(tr).splitlines(), norm(tu).splitlines(), "V6.1.0", "this image",
+            d = list(difflib.unified_diff(norm(tr).splitlines(), norm(tu).splitlines(), "V8", "this image",
                                           lineterm="", n=0))
-            v = worst(v, say(ASK, f"{script}: differs from V6.1.0's\n" + "\n".join(d[:60])) if d or rc_u else
-                      say(SAME, f"{script}: as V6.1.0's"))
-    if a.numbers and ref:   # the mapping image's and stage 2's pulls are V6.1.0's levels: this image must give them
+            v = worst(v, say(ASK, f"{script}: differs from V8's\n" + "\n".join(d[:60])) if d or rc_u else
+                      say(SAME, f"{script}: as V8's"))
+    if a.numbers and ref:   # stage 2's pulls are V8's levels: this image must give them
         v = worst(v, levels_check(img, ref, out))
     print(f"outputs in {out} (not for git: they describe Owon's image)")
     return v
@@ -244,7 +251,7 @@ def read_lv(p: Path) -> dict[str, tuple[str, str]]:
 
 
 def levels_check(img: Path, ref: Path, out: Path) -> str:
-    """Each ball's level and how it is held, this image against V6.1.0 (both made here: nothing copied)."""
+    """Each ball's level and how it is held, this image against V8 (both made here: nothing copied)."""
     got = {}
     for name, image_ in (("unit", img), ("reference", ref)):
         made = out / f"{name}-levels.csv"
@@ -253,11 +260,11 @@ def levels_check(img: Path, ref: Path, out: Path) -> str:
             return say(STOP, f"stocklevels.py on the {name} image failed")
         got[name] = read_lv(made)
     u, r = got["unit"], got["reference"]
-    d = [f"{b}: V6.1.0 {r.get(b, '-')}, this {u.get(b, '-')}" for b in sorted(set(u) | set(r)) if u.get(b) != r.get(b)]
-    return (say(STOP, "levels after configuration differ from V6.1.0's (pinmap.bin and the bus image take V6.1.0's "
-                "as their pulls; T13's way of driving decides meter_out.v): don't load them; the owner and the "
-                "build host decide:\n  " + "\n  ".join(d)) if d
-            else say(SAME, "every ball's level after configuration, and how it is held, as V6.1.0's"))
+    d = [f"{b}: V8 {r.get(b, '-')}, this {u.get(b, '-')}" for b in sorted(set(u) | set(r)) if u.get(b) != r.get(b)]
+    return (say(STOP, "levels after configuration differ from V8's (the bus image takes V8's as its pulls; T13's way "
+                "of driving decides meter_out.v): load nothing of ours; the owner and the build host decide:\n  "
+                + "\n  ".join(d)) if d
+            else say(SAME, "every ball's level after configuration, and how it is held, as V8's"))
 
 
 # --- map -----------------------------------------------------------------------------------------------------------
@@ -864,7 +871,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("files", help="tools and files not in git, with their hashes")
-    p = sub.add_parser("image", help="an FPGA flash image against the traced table and V6.1.0")
+    p = sub.add_parser("image", help="an FPGA flash image against the traced table and stock's V8")
     p.add_argument("image")
     p.add_argument("--numbers", action="store_true", help="also stocknums, stockfront, stockgen (minutes)")
     p.add_argument("--out", default=str(OUT))

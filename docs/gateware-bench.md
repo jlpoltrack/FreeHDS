@@ -1,7 +1,8 @@
 # Gateware on the scope: the bench runbook
 
 How to run stages 1 to 7 of [gateware-plan.md](gateware-plan.md#on-the-scope) on the unit, quickly and safely. Written
-2026-12-18; **nothing here has been run on a scope yet**. Stage 1 can be run as soon as the scope is on the bench.
+2026-12-18. Stage 1 started on 2026-12-19, on an HDS242S (the log at the end); its FPGA image is the HDS25S's, byte for
+byte.
 
 **Starting a bench session:** in a clone on the bench machine, a Claude session reads AGENTS.md in full, then this page,
 and runs "Before the first session", then stage 1 from 1.1, in order: one step at a time, asking before every WRITE,
@@ -70,15 +71,13 @@ From AGENTS.md; each comes again where it applies.
 3. `cmake -S . -B build && cmake --build build --parallel`: warning-free, `build/install.bin` and `build/app.bin`.
    It needs Arm GNU Toolchain 15.3.Rel2 (`CMakeLists.txt` refuses another).
 4. Copy from the build host, from the repo's top folder: `mkdir -p out/pinmap out/fabric`, then
-   `scp <build-host>:<repo>/out/pinmap/pinmap.bin out/pinmap/`, the same for `pinmap.bit` and `fpga-V6.1.0.bin` (one
-   file a command: `{a,b}` isn't expanded on the far side), and
-   `scp <build-host>:<repo>/out/fabric/fabric-map.json out/fabric/` (the owner gives the host and path). Stage 1.3
-   makes both images' levels itself, so `stock-levels.csv` stays on the build host. The build host makes `pinmap.bin`
-   from stock's levels: first
-   `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json` (35 s, to
-   `out/fabric/stock-levels.csv`, never in git), then `python3 gateware/pinmap/run.py --bitstream` (it refuses without
-   the levels file; expect `pinmap: all passed` and the SHA-256 in [development.md](development.md#gateware)).
-5. `python3 tools/gw_bench.py files`. Expect `SAME: all there` (OpenOCD, the toolchain, `.venv`, the four files with
+   `scp <build-host>:<repo>/out/pinmap/pinmap.bin out/pinmap/`, the same for `pinmap.bit` (one file a
+   command: `{a,b}` isn't expanded on the far side), and
+   `scp <build-host>:<repo>/out/fabric/fabric-map.json out/fabric/` (the owner gives the host and path). Stock's
+   image and its levels stay on the build host: the unit's own backup is the reference when its SHA-256 is. `pinmap.bin` was
+   built with V6.1.0's levels as pulls and is kept (owner, 2026-12-19; [gateware-tracing.md](gateware-tracing.md#v8-against-v610));
+   a rebuild would take V8's, with another SHA-256.
+5. `python3 tools/gw_bench.py files`. Expect `SAME: all there` (OpenOCD, the toolchain, `.venv`, the three files with
    the right SHA-256). `openFPGALoader` missing is only an `ASK`: it is needed only for the JTAG rescue.
 6. Instruments: ask the owner which are attached; a 4-channel 200 MHz scope, a 6.5-digit meter and a logic analyser
    are used below. **Ask the owner first** for any source (a supply output, a generator, the scope's own generator).
@@ -121,12 +120,14 @@ The gateware commands (`:SYSTem:GATEware:*`) exist only in this branch's main im
 ### 1.3 Is the unit's FPGA image the one the work assumes? (5 to 10 minutes, offline)
 
 - `python3 tools/gw_bench.py image out/backup/<id>/fpgaflash.bin --numbers`. It reads the image with `fpgaio.py` and
-  `trace.py` (and `stocknums.py`, `stockfront.py`, `stockgen.py` and `stocklevels.py` with `--numbers`) and compares
-  with the traced table (`gateware/constraints/balls.csv`) and with the same tools' output on V6.1.0.
-- Expect `SAME` on every line. **STOP** on any `STOP` (a ball, direction or bus line differs, or a ball's level after
-  configuration does: `pinmap.bin` and the bus image take V6.1.0's levels as their pulls): `pinmap.bin` must not be
-  loaded; the build host changes the package first. **ASK** lines: show the owner and wait (other I/O settings, other
-  sources of an output, other numbers).
+  `trace.py` and compares with the traced table (`gateware/constraints/balls.csv`) and with stock's V8 image, the
+  reference (owner, 2026-12-19).
+- A V8 unit: `SAME` on three lines, the second `this is stock's V8 image byte for byte, the reference itself ...` (the
+  backup's SHA-256 is `1dc9e1ec…`). Nothing else is needed.
+- Another image: it needs `out/pinmap/fpga-V8.bin` from the build host (or the other scope's backup), and with
+  `--numbers` runs `stocknums.py`, `stockfront.py`, `stockgen.py` and `stocklevels.py` on both. **STOP** on any `STOP` (a
+  ball, direction or bus line differs, or a ball's level after configuration does: the bus image takes V8's levels as its
+  pulls): load nothing of ours; the build host decides first. **ASK** lines: show the owner and wait.
 - Records in `out/bench/` (not for git). Its verdicts, not the output, go into the log below.
 
 ### 1.4 Status and golden copy (WRITE, 5 minutes)
@@ -205,25 +206,29 @@ probes. The same command and connection under our gateware later make the compar
 From [gateware-tracing.md](gateware-tracing.md#stocks-numbers) "Left for stage 1" and the open questions below. The
 balls are under the BGA: probe at their far ends (the panel's connector, the ADC's and DAC's pins, the 22 ohm arrays),
 found by the owner. Stock runs; nothing is written but where a row says so. Record each value with where it was probed.
+Skipped on 2026-12-19 (the owner can't probe the board): the traced values, V8's since that day, stand unconfirmed.
 
 | Measure | Instrument, where | Expected (traced) |
 |---|---|---|
-| Pixel clock N16; frame rate (VSYNC, N14) | scope or logic analyser, panel connector | 6.494 MHz; 79.2 Hz |
-| Pixel clocks from HSYNC (P16) falling to data enable (R14) | logic analyser, panel connector | 10 |
+| Pixel clock N16; frame rate (VSYNC, N14) | scope or logic analyser, panel connector | 6.494 MHz; 65.6 Hz (375 x 264 clocks) |
+| Pixel clocks from HSYNC (P16) rising to data enable (R14) | logic analyser, panel connector | 49; HSYNC high for 4 clocks, VSYNC for 4 lines |
 | The oscillator X1 | frequency counter, at its output | 10.000 MHz |
-| J12 (panel reset), cold start with and without F1 | logic analyser, panel connector | low 0.77 ms, then high |
-| Setup port at boot: select J13, clock J14, data K12 | logic analyser, panel connector | a `0000` word by itself |
-| T13 | scope, its far end (meter section) | 54.0 kHz: 9.63 us high, 8.89 us low |
-| J4, G3 with one channel on | meter, the ADC's power-down pins | low while its channel is on |
+| J12 (panel reset), cold start with and without F1 | logic analyser, panel connector | low 0.154 ms, then high |
+| Setup port at boot: select J13, clock J14, data K12 | logic analyser, panel connector | all three high until the firmware's first word; no word by itself |
+| T13 | scope, its far end (meter section) | meter screen: 54.0 kHz, 9.63 us high, 8.89 us low; low once `AA` bit 0 is 0 (five minutes after leaving the meter) |
+| J4, G3 with one channel on | meter, the ADC's power-down pins | CH1 alone: G3 high, J4 low; CH2 alone: J4 high, G3 low; both: low |
 | NE high between accesses | scope, the MCU's PD7, screen redrawing | 16.7 ns |
 | A `D0` step; the DAC clock; Gen Out while shut; E6 | "Open questions" below | see there |
 | MXT2088's S1, S2, DFS; an MCU line to PROGRAMN | **scope off, unplugged:** continuity | strapped, or FPGA-driven |
 
-J12 goes low again at the firmware's `F8`: note whether the picture survives it. The setup port: note whether a 16-bit
-write to `FC` sends a word (our firmware writes `FC` alone) and the gap from J12 rising to the first word.
+J12 goes low again at the firmware's `F8`: note whether the picture survives it. The setup port: note the gap
+from J12 rising to the first word.
 
 ### 1.10 Pin mapping (WRITE, 20 minutes)
 
+- Cleared for a V8 unit (owner, 2026-12-19), as built on 2026-12-18: it drives only the bus's data balls, with NE and NOE
+  low, as V8 does. Five of its weak pulls (J14, K12, L13, N14, P16) aren't V8's levels: inputs of the dark panel, which
+  nothing else drives.
 - `shasum -a 256 out/pinmap/pinmap.bin`: `9ad32426…` ([development.md](development.md#gateware)); else **STOP**.
 - **WRITE** `.venv/bin/python tools/gateware.py write out/pinmap/pinmap.bin`. Expect `written and checked. Switch the
   scope off and on to load it`. Its ball check must pass on its own: never bypass it.
@@ -266,26 +271,22 @@ balls as they are, or with `51` bit 1 the port's own count: the image runs no AD
 ADC holds. Simulated by `gateware/sim/run.py bustop`.
 
 **The pulls** come from `tools/re/fabric/stocklevels.py`, which runs stock's traced logic from its configuration (no
-MCU write, the bus idle) and gives each ball the level it holds: from V6.1.0, 58 balls low and 7 high; an output that
-toggles takes the level it holds at least 3/4 of the time (panel syncs and data enable: high), a clock low. Stock's
-inputs keep stock's pull-up. Undecoded, so *likely*: the start of the six pad registers only an MCU write loads
-(attenuators, bandwidth limits, `E6`, `T14`: low, as TD starts its pad registers), and `J4`/`G3` (the ADC's *likely*
-power-down), whose level hangs on a pad reset of unknown polarity: low, the polarity the buzzer's gating shows; stage 1
-measures them. `E6` is high under stock once its firmware has shut the generator ([E6](#e6-stages-1-and-7)); after
-configuration it is the pad register's start. Owner, 2026-12-18: all eight low (E6 as the full image's while shut;
-stage 7 settles E6).
+MCU write, the bus idle) and gives each ball the level it holds: from V8, 59 outputs low and 6 high (C4, J12, J13, J14, K12, R14); an output that
+toggles takes the level it holds at least 3/4 of the time, a clock low. Stock's
+inputs keep stock's pull-up. Nothing is left to guess, as it was in V6.1.0 (pad registers): the start values of the attenuators', bandwidth limits',
+`E6`'s and `T14`'s registers read 0, and `J4`/`G3` (the ADC's *likely* power-down) are low by their logic. `E6` is high
+under stock once its firmware has shut the generator ([E6](#e6-stages-1-and-7)); stage 7 settles it.
 
 **Needs first:** `pins.adc` (the build takes this top's ports' lines from it and checks them the same way: `fh_top`
 has a port on every ball of `balls.csv`, so all of this top's are there), and on the build host
 `out/fabric/stock-levels.csv`.
 
 1. **Build host:** `out/fabric/stock-levels.csv` is there from the mapping gateware's build ("Before the first
-   session"); if not, `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json`
-   (35 s; Owon's levels: never in git). Expect `113 balls, 48 inputs` and
-   `2 balls whose level depends on a pad reset's polarity: G3 J4`. The builds take only V6.1.0's levels: if stage 1.3
-   found the unit's differ, stage 2 waits for the owner and a build-host change.
+   session"); if not, `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V8.bin out/fabric/fabric-map.json`
+   (4 minutes; Owon's levels: never in git). Expect `113 balls, 48 inputs`.
+   The builds take only V8's levels: if stage 1.3 found the unit's differ, stage 2 waits for the owner and a build-host change.
 2. **Build host:** `python3 tools/gw_build.py --top fh_bus_top` (refuses without the levels file, `--levels` for
-   another). Expect `pulls from stock-levels.csv (...): 58 PULLDOWN, 51 PULLUP`, its pad checks (only `bus_d` in/out,
+   another). Expect `pulls from stock-levels.csv (...): 59 PULLDOWN, 50 PULLUP`, its pad checks (only `bus_d` in/out,
    every pad's pull in TD's report as the pin file asks), timing met, and `the bitstream read back: no balls differ
    from the pin file's pulls and directions` (fpgaio.py on the image: each ball's pull, unused ones pulled up, only
    the 16 data balls in/out); the image in `build/gateware/fh_bus_top/`. `trace.py` on it: only the data balls drive.
@@ -337,7 +338,7 @@ is new to them.
      J12 0 then 1, R12 0, F16 0, T13 clock, T14 0`, `pads: 65 outputs against stock's levels, 0 differ, 18 accepted`
      (the panel's 16 data lines, J14, K12; each reason printed) and `gateware: all passed`. `NOT compared with
      stock's levels` means `out/fabric/stock-levels.csv` is missing: make it (stage 2, step 1) and run again.
-   - `python3 tests/test_gw_pins.py`: with `out/pinmap/fpga-V6.1.0.bin` there, `test_stock_io_from_image` holds
+   - `python3 tests/test_gw_pins.py`: with `out/pinmap/fpga-V8.bin` there, `test_stock_io_from_image` holds
      `gw_build.py`'s table of stock's pads against the image itself; `OK`, no skip.
    - `python3 tools/gw_build.py` (exit 0). Expect `TD: I/O after routing (constraints/pins.adc): 109 pads against
      stock's balls, ...: none differ`, timing met, `TD: the bitstream read back: no balls differ from the pin file's
@@ -352,8 +353,8 @@ is new to them.
 3. `status`: `freehds`. **OWNER:** FreeHDS's screens stand still with the right colours; `oscm.py shot` of each, side
    by side with stage 1's.
 4. Gen Out while shut (DMM on Gen Out, the owner agreeing): see "Open questions".
-5. The meter's lines, open from configuration as under stock, nothing on the jacks: T13 as stage 1 measured it; T14
-   high in the meter's mV, ohms and capacitance, low in V and A.
+5. The meter's lines, open from configuration as under stock, nothing on the jacks: T13's 54 kHz only
+   while the meter is on (`AA` bit 0), low otherwise; T14 high in the meter's mV, ohms and capacitance, low in V and A.
 6. The configuration time of an image: `gateware.py reload` with a scope on J12 or the backlight: from the reload to
    the picture.
 7. Leave with `gateware.py reload golden`, or **WRITE** `restore`.
