@@ -83,6 +83,10 @@ reason no longer holds.
   restarts it with a full setup (since 2026-12-11 at the end of a host's lease), and the trace on the LCD flickers at the read rate; a client's 20 reads a second (our former panel's)
   left it blank (owner, watching the screen at 2, 5, 10, 20 reads/s), while the screen readout at 600 a second left it
   solid. A live client reads `WAV:VIEW?`; records only stopped or on demand.
+- **A read whose pause is refused must not read at all** (scope: `deepread.c` and any reader that pauses, under our
+  backend; 2026-12-19): its restore is a full setup while running, so a refused pause (a capture over the shown
+  record, a waiting Stop) restarted that capture, and the decoder's 500 ms tick kept a 64K capture from ever
+  completing. `deep_read_at` now answers -1 untouched; a new periodic reader checks `scope_busy_ms()` first.
 - **A menu setter may ignore a value without saying so; SCPI checks the readback** (scope: `menu_scpi.c` `<menu>:CONT`,
   any SCPI write through `scope_ui_set_setting`; 2026-12-03): the V/div row's names run 10 mV-10 kV at the probe tip and
   `sk_range_to` drops one outside the probe's ten, so `CHAN1:CONT SCALE,18` at 1X answered OK and changed nothing (found

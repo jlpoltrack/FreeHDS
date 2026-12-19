@@ -68,6 +68,8 @@ def make(count, seed):
                                                  inside))
         gains = [rnd.randint(64, 1024) if aimed else rnd.choice((256, 256, rnd.randint(0, 1024),
                                                                  rnd.randint(0, 65535))) for _ in (0, 1)]
+        if i == count - 1 and count > 12:           # the firmware's lowest START (view_write's clamp): its edge's
+            start = -0x10000000                     # point is -2^20, where t - 1 wraps (trace_cols.v's need)
         cancel = i == 12 or (i > 12 and not roll and not cases[-1]["cancel"] and rnd.random() < 0.15)
         pos = [rnd.randint(-40, 40) if aimed else rnd.choice((0, rnd.randint(-150, 150), rnd.randint(-32768, 32767)))
                for _ in (0, 1)]

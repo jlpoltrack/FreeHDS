@@ -484,6 +484,13 @@ static void mid_capture(void) {
     int8_t a[64];
     printf("Normal, no trigger: a second Stop after 30 ms, %.1f us in the call\n", (double)took / 1e3);
     CHECK(took < 100000U && stopped() && !scope_has_record() && deep_read_at(1, a, 0, 64) == -1);
+    // a Stop when the capture is already past its time (Normal, nothing to trigger on) stops at once (owner)
+    scope_run(true);
+    run_ms(30);
+    CHECK(scope_busy_ms() == UINT32_MAX);
+    scope_run(false);
+    scope_poll();
+    CHECK(stopped() && !scope_has_record());
     sig[0].on = true;
     // the Mode key's Stop and a new acquisition mode never wait for the capture under way
     scope_set_sweep(SCOPE_SWEEP_AUTO);
@@ -498,6 +505,64 @@ static void mid_capture(void) {
     t0 = gw_time_ns();
     scope_stop_now();
     CHECK(gw_time_ns() - t0 < 100000U && !scope_has_record());
+    CHECK(scope_set_depth(8000));
+    scope_set_timebase(9);
+    scope_run(true);
+}
+
+// Polled for ms, a record read (the decoder's tick) every `every` ms; true if a record was complete at some poll
+static bool reads_while(uint32_t ms, uint32_t every, unsigned *refused) {
+    uint64_t end = gw_time_ns() + (uint64_t)ms * 1000000U, next = 0;
+    bool seen = false;
+    int8_t a[64];
+    while (gw_time_ns() < end) {
+        if (gw_time_ns() >= next) {
+            *refused += deep_read_at(1, a, 0, sizeof a) == -1;
+            next = gw_time_ns() + (uint64_t)every * 1000000U;
+        }
+        scope_poll();
+        seen = seen || scope_has_record();
+        gw_run_us(50);
+    }
+    return seen;
+}
+
+// Review of 316c12f7: a read refused while a capture over the shown record ran restarted that capture, so with the
+// decoder's reads more often than a capture lasts none completed and a waiting Stop never ended. 64K at 100 us/div
+// (13 ms a capture), a read every 5 ms: refused, the capture completes; a Stop waiting meanwhile ends with its record.
+// test_scope_hw does the same at 10 ms/div on a fake ACQ_STATUS (500 ms between reads, as the decoder's tick).
+static void reads_mid_capture(void) {
+    sig[0] = (struct sig){.period = 277, .amp = 100, .phase = 0.3, .on = true};
+    scope_set_display(2, false);
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_set_timebase(13);
+    CHECK(scope_set_depth(65536));
+    scope_run(true);
+    run_ms(40);
+    into_next_capture(1000);
+    unsigned refused = 0;
+    CHECK(scope_busy_ms() > 0 && !scope_has_record());
+    bool done = reads_while(40, 5, &refused);
+    printf("64K at 100 us/div, a read every 5 ms: %u refused, a record %s\n", refused, done ? "completed" : "never");
+    CHECK(done && refused >= 1);
+    into_next_capture(1000);
+    scope_run(false);
+    CHECK(stopping());
+    refused = 0;
+    reads_while(40, 5, &refused);
+    struct scope_window w;
+    scope_window(&w);
+    CHECK(stopped() && scope_has_record() && w.len == 65536 && refused >= 1);
+    // Auto Setup over a waiting Stop gives back a stopped scope, at once (owner): no capture awaited at its end
+    scope_run(true);
+    run_ms(20);
+    into_next_capture(1000);
+    scope_run(false);
+    CHECK(stopping());
+    autoset_start(100000);
+    autoset_cancel();
+    scope_poll();
+    CHECK(stopped());
     CHECK(scope_set_depth(8000));
     scope_set_timebase(9);
     scope_run(true);
@@ -595,6 +660,7 @@ int main(void) {
     auto_setup();
     deep();
     mid_capture();
+    reads_mid_capture();
     roll_long();
     hires();
     CHECK(gw_bus_errors() == 0);

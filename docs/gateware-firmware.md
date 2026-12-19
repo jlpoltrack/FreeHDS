@@ -328,12 +328,17 @@ output reported off when its group can't open).
   marks itself waiting (`stop_soon`, `scope_info.stopping`, the state READY, which the screen shows as `WAIT`, as for a
   Single armed) and the capture under way finishes, however long (64K one channel from 10 ms/div, 32K two from 20
   ms/div run past 1 s), its record ends the run in `poll` and is shown. A second Stop stops at once, with no record if
-  none was complete (logged); in Normal with nothing to trigger on the Stop waits for it. A setup meanwhile keeps the
+  none was complete (logged). A Stop when the capture is already past its time (`busy_ms` `UINT32_MAX`: Normal or
+  Single with nothing to trigger on) stops at once (owner, 2026-12-19); one that began waiting earlier waits for the
+  trigger. A setup meanwhile keeps the
   waiting Stop for its own capture; one that rolls, an attenuator change or a refused capture stops at once. A change
-  of acquisition mode and the Mode key's Stop (`scope_stop_now`) don't wait: their record isn't wanted. A pause is
-  refused while such a capture runs (`busy_ms`); the record lease waits for it before pausing, servicing USART0, within
-  its own 1 s, else answers no data (`docs/scpi.md` "One record"), and a lease whose pause finds no record lets the
-  scope run on (`has_record`).
+  of acquisition mode, a screen change (`scope_stop_now`) don't wait: their record isn't wanted, and the scope comes
+  back stopped (`modes.c`); Auto Setup ending on a scope stopped or stopping stops at once too (owner, 2026-12-19).
+  A pause is refused while such a capture runs (`busy_ms`) or a Stop waits; a record read then (`deep_read_at`)
+  answers -1 and touches nothing, since a restore would restart the capture, and the decoder's tick skips. The
+  record lease waits for such a capture before pausing, servicing USART0, within its own 1 s, else answers no data
+  (`docs/scpi.md` "One record"), at once while a Stop waits; a lease whose pause finds no record lets the scope run
+  on (`has_record`).
 - **High resolution** (Acquire > Mode Hi-res, `ACQ:TYPE HRESolution`, Rigol's name: OpenOSC has none): from DIV 2,
   one channel a sum of DIV samples a value, two channels of 2 x DIV samples at half the rate (A's word, then B's), the
   shift the smallest that fits 256 samples; the firmware divides each sum to a count, rounded. Peak and high
@@ -352,6 +357,11 @@ stores Sample: `test_settings_acq`, through `settings.c` on the real `scope.c`).
   record from the old range (now kept running for one at the new); another map's zero format divided by zero; a
   masked build's generator reported ON (now off, with a log line). Stock's Single has the same attenuator race
   (`scope.c` notes the new range as the record's); fixing it would change stock's writes, so it stays.
+- **The review of 316c12f7 and 496dfd22** (fixed here): a record read refused while such a capture ran restored with
+  a full setup, restarting it, so with the decoder's 500 ms tick a capture longer than that never completed and a
+  waiting Stop never ended; a screen change during a waiting Stop came back running, and so did a change of
+  acquisition mode (its restart dropped the Stop), Auto Setup and self calibration (they took the scope as running);
+  a read during a waiting Stop waited up to 1 s for nothing (now `NAN` at once).
 - **The review of 87afb7f9 and 1ae19d28** (fixed here): a lease taken with no record held the pause for good (64K
   Normal, the signal gone: every answer `NAN`, the scope paused while a host polled, still after the signal came back);
   Stop and the lease's pause blocked the main loop up to 1 s (the beeper and USART0's ring not serviced) and a capture
@@ -374,15 +384,24 @@ on an open input and on a sine; a 64K record read in pieces equal to the stream,
 two channels capped at 32768, the screen's 8000 about the panned centre; 3 ms into a 64K capture at 100 us/div a pause
 refused and a Stop returning at once, waiting (READY) and stopping with the capture's record equal to the stream, the
 same for a two-channel 32K one, in Normal with the signal gone a Stop still waiting after 30 ms and a second one
-stopping at once without a record, a mode change and `scope_stop_now` without a wait; a 64K roll read in pieces without a step, pieces 0 and 8000
+stopping at once without a record, then a Stop past the capture's time at once, a mode change and `scope_stop_now`
+without a wait; reads every 5 ms during a 64K capture at 100 us/div refused while it completes, and while a Stop
+waits, which then ends with its record; Auto Setup over a waiting Stop ending stopped;
+a 64K roll read in pieces without a step, pieces 0 and 8000
 different; an open input without widths or edge times; high resolution's one- and two-channel records equal to the
 summed stream, its measurements in counts, the shift at 1 ms/div. `test_gw_scpi` runs `zoyi_scpi.c` on the harness:
 ACQ:MDEP raised and refused with an 8K record shown, `?` the configured length; WAV:FRAM? after a timebase change and
 WAV:DATA? after a length change with the new record's rate and length; WAV:DATA? of a 64K record while running equal to
 the stream (the lease waiting for the capture under way); 64K in Normal with the signal gone, WAV:DATA? and WAV:SEQ?
 asked again and again answering NAN with the scope never paused, the block again once the signal is back; a second
-STOP leaving no record, then RUN at 8K with no signal: NAN, nothing held. `test_scope_hw` puts a 64K capture at 10
-ms/div on a fake ACQ_STATUS: a Stop returns at once and still waits 1.5 s later, the record taken when it completes. `test_zoyi_scpi` streams 32K records through WAV:DATA? and WAV:FRAM?,
+STOP leaving no record, then RUN at 8K with no signal: NAN, nothing held; WAV:DATA? during a waiting Stop `NAN` at
+once, the Stop's record once stopped. `test_scope_hw` puts a 64K capture at 10
+ms/div on a fake ACQ_STATUS: a Stop returns at once and still waits 1.5 s later, the record taken when it completes;
+record reads 500 ms apart during it and during a waiting Stop refused without a restart (`deepread.c`), Peak
+chosen while a Stop waits and a Stop in Normal past its time stopping at once. `test_modes` runs `modes.c` over
+the same fake: a screen change during a waiting Stop, by the Mode key or `modes_set`, comes back stopped.
+`test_scope_ui`: no decode while such a capture runs or a Stop waits.
+`test_zoyi_scpi` streams 32K records through WAV:DATA? and WAV:FRAM?,
 a 3 s stall mid-block (the record kept) and an 11 s one (128s and `-230`), a failed first piece (`NAN`), and checks
 ACQ:MDEP; `test_record` the new settings block and what stock keeps of it; `test_scope_hw` stock's `display` and
 `fresh_ms` against the arithmetic they replaced (580 cases).

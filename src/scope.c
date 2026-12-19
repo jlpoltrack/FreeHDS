@@ -375,8 +375,12 @@ static void run_now(bool run) {
     log_printf("%s at %s", run ? "run" : "stop", timebase_name(sc.tb_applied));
 }
 
+// A capture already past its time (Single or Normal, no trigger) isn't waited for: it may never end (owner, 2026-12-19)
 void scope_run(bool run) {
-    if (!run && sc.running && !sc.paused && !sc.info.stopping && scope_hw->stop_soon && scope_hw->stop_soon()) {
+    bool wait = !run && sc.running && !sc.paused && !sc.info.stopping && scope_hw->stop_soon;
+    if (wait && scope_busy_ms() == UINT32_MAX) {
+        log_printf("stop at once: the capture under way is past its time");
+    } else if (wait && scope_hw->stop_soon()) {
         sc.info.stopping = true;
         log_printf("stop: waiting for the capture under way (a second Stop drops it)");
         return;
@@ -458,7 +462,9 @@ bool scope_set_acq(enum scope_acq m) {
     acq = m;
     scope_hw->peak(m == SCOPE_ACQ_PEAK);
     if (scope_hw->hires) scope_hw->hires(m == SCOPE_ACQ_HRES);
-    if (sc.running) {
+    if (sc.info.stopping) {
+        scope_stop_now();  // the waiting Stop's record isn't wanted in the old mode: stopped at once, not restarted
+    } else if (sc.running) {
         hw_run(false);
         hw_run(true);
         setup_current();

@@ -1095,7 +1095,9 @@ bool scope_ui_poll(uint32_t now) {
         dec_running = si.running;
         last_decode = 0;
     }
-    if (decode_proto() != DECODE_OFF && (now - last_decode >= DECODE_MS || last_decode == 0)) {
+    // Not while a capture over the shown record runs or a Stop waits for it: no record to read until it ends
+    if (decode_proto() != DECODE_OFF && (now - last_decode >= DECODE_MS || last_decode == 0) && !si.stopping &&
+        !scope_busy_ms()) {
         decode_capture();  // the result (or why none) shows in the next fill
         last_decode = now ? now : 1;
     }

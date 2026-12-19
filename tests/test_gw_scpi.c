@@ -1,7 +1,8 @@
 // zoyi_scpi.c's record commands on our gateware's Verilated core (docs/gateware-firmware.md step 5): ACQ:MDEP judged
 // and answered from the next capture's format, not a stored record's; WAV:FRAM? and WAV:DATA? describing the record the
 // lease takes after a timebase or length change; WAV:DATA? of a 64K record while captures follow each other; a lease
-// with no record to hold (Normal, the signal gone) answers NAN and leaves the scope running.
+// with no record to hold (Normal, the signal gone) answers NAN and leaves the scope running, and one during a waiting
+// Stop at once.
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -301,6 +302,34 @@ static void data_running(void) {
     scope_set_timebase(9);
 }
 
+// Review of 316c12f7: during a Stop that waits for a 64K capture a read answers NAN at once (no pause is allowed
+// before it ends, so a wait would be for nothing); once stopped, the Stop's record
+static void read_while_stopping(void) {
+    sig[0] = (struct sig){.period = 277, .amp = 100, .on = true};
+    scope_set_display(2, false);
+    scope_set_timebase(13);
+    q("ACQ:MDEP 65536");
+    q("WAV:SNAP");
+    run_ms(40);
+    into_next_capture(1000);
+    q("STOP");
+    struct scope_info si;
+    scope_info(&si);
+    CHECK(si.running && si.stopping);
+    clear_errors();
+    uint64_t t0 = gw_time_ns();
+    CHECK(strcmp(q("WAV:DATA?"), "NAN") == 0 && err() == -230);
+    uint64_t took = gw_time_ns() - t0;
+    printf("WAV:DATA? while a Stop waits: NAN after %.3f ms\n", (double)took / 1e6);
+    CHECK(took < 1000000U);
+    uint64_t end = gw_time_ns() + 40000000U;
+    while (!stopped() && gw_time_ns() < end) run_ms(1);
+    run("WAV:DATA?");
+    CHECK(stopped() && err() == 0 && strncmp((const char *)reply, "#565536", 7) == 0 && reply_len == 7 + 65536);
+    q("WAV:SNAP;:ACQ:MDEP 8000;:RUN");
+    scope_set_timebase(9);
+}
+
 // Review of 87afb7f9: a lease that found no record held the pause for good. 64K in Normal, the signal gone: a host
 // asking WAV:DATA? again and again gets NAN while the scope runs on, so it records again once the signal is back. Then
 // a second STOP drops a capture (no record); RUN at 8K in Normal with no signal: the pause finds none, holds none.
@@ -353,6 +382,7 @@ int main(void) {
     mdep();
     after_change();
     data_running();
+    read_while_stopping();
     lease_no_record();
     CHECK(gw_bus_errors() == 0);
     printf("%llu clocks (%.2f ms model time)\n", (unsigned long long)gw_clocks(), (double)gw_time_ns() / 1e6);
