@@ -546,7 +546,7 @@ Fill in as each stage runs: date, verdict, values. No unit ID, no `out/` file.
 | 1.8 warmth under stock | 2026-12-19 | The chips sit under a shielding can, so no fingertip on them. The can about 15 minutes after power-on: mildly warm. Board sensor `:DEBug:PC3?` (raw counts, case open, on USB): 493 soon after power-on, 1255 six minutes later, 1590 ten minutes later, still rising |
 | 1.8 coil drive (pulse or level) and relay part | 2026-12-19 | **Not measured**: the owner can't probe the front end (shielding can). Open, to settle before our gateware drives the relays; the same goes for 1.9's points under the can |
 | 1.8 cold start into the loader: picture without `F8`? | 2026-12-19 | **Yes**: off, F1 held, on: the loader's screen is there; over USB `loader V26 slot A`, `key held at power-on` (it names itself HDS25S on this HDS242S) |
-| 1.9 measurements (one line each) | | |
+| 1.9 measurements (one line each) | 2026-12-19 | **None measured**: the owner can't probe the board's signals. Owner: what can't be validated is assumed good, so the traced values stand, **unconfirmed on the board**. Not confirmed by this: J14 and K12's start level, J4 and G3's polarity, T13 (1.3 found J14, K12 and T13 differ between V8 and V6.1.0), and 1.8's coil drive. The relays were heard clicking during 1.8's sweeps, so they switch; whether a coil is held stays open |
 | 1.10 mapping: three runs, bus lines, clock, bus timing | | |
 | 2 build: pulls, pad and read-back checks | | |
 | 2 run A: IDs, bus (1 and 10 million) | | |
