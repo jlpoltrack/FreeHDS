@@ -1,5 +1,7 @@
 // scope_ui.c on scope.c and scope_keys.c with a fake FPGA (as test_scope_keys); Auto Setup, Self calibration, decode,
-// references, generator and menus stubbed. Its ui_scope_draw is spy_scope_draw here: the test sees each view drawn.
+// generator and menus stubbed, refs_app.c real on references in RAM. Its ui_scope_draw is spy_scope_draw here: the test
+// sees each view drawn, every band of a frame alike. Span Record read again after a pan; under our backend (the fake's
+// IDs) the references in the gateware's slots, and all on the frame with its trace layer off.
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -45,9 +47,16 @@ static int failures, checks;
 // The fake FPGA and board (test_scope_keys.c's)
 uint8_t rec_image[0x674];
 static uint16_t regs[256];
-void fpga_write(uint8_t index, uint16_t value) { regs[index] = value; }
+static bool ours;          // our gateware's IDs and map: scope_init picks its backend
+static unsigned ref_data;  // REF_DATA (DB) writes
+void fpga_write(uint8_t index, uint16_t value) {
+    regs[index] = value;
+    ref_data += index == 0xDB;
+}
 uint16_t fpga_read(uint8_t index) {
-    return index == 0x3B || index == 0x4E ? 1 : index == 0x62 || index == 0x63 ? regs[index] : 0;
+    if (ours && (index == 0x00 || index == 0x04 || index == 0x49 || index == 0x05))
+        return index == 0x00 ? 0x4648 : index == 0x04 ? 0x4453 : 1;
+    return index == 0x3B || index == 0x4E ? 1 : index == 0x62 || index == 0x63 || index == 0x03 ? regs[index] : 0;
 }
 uint32_t board_millis(void) {
     static uint32_t t;
@@ -56,10 +65,11 @@ uint32_t board_millis(void) {
 void board_watchdog_feed(void) {}
 void log_printf(const char *fmt, ...) { (void)fmt; }
 
-// What the screen drew last
+// What the screen drew last; a band whose view differs from its frame's first (paint must be pure)
 static ui_scope_view_t drawn;
-static unsigned draws;
+static unsigned draws, band, bands_differ;
 void spy_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
+    if (band++ && memcmp(&drawn, v, sizeof drawn)) bands_differ++;
     drawn = *v;
     draws++;
     ui_scope_draw(v, menu);
@@ -117,34 +127,53 @@ int decode_source(void) { return 1; }
 void decode_set_source(int ch) { (void)ch; }
 bool decode_rx(void) { return false; }
 void decode_set_rx(bool rx) { (void)rx; }
-static int8_t deep[16];
+static int8_t deep[DEEP_BUF_LEN];
+static bool may_read;  // the record buffer free
+static unsigned deep_reads;
+static uint32_t shown_first, read_first;  // a longer record's 8000 on the screen (deep_shown_first); the last read's
 int8_t *deep_buffer(void) { return deep; }
 int deep_read_at(int ch, int8_t *dst, uint32_t first, unsigned n) {
-    return (void)ch, (void)dst, (void)first, (void)n, -1;
+    (void)ch, (void)dst;
+    deep_reads++;
+    read_first = first;
+    return (int)n;
 }
-uint32_t deep_shown_first(unsigned n) { return (void)n, 0; }
-bool res_record_may_read(void) { return false; }
+uint32_t deep_shown_first(unsigned n) { return (void)n, shown_first; }
+bool res_record_may_read(void) { return may_read; }
 void wav_measure(const int8_t *rec, uint32_t first, uint32_t end, float rate, float vdiv, int pos, struct wav_meas *m) {
     (void)rec, (void)first, (void)end, (void)rate, (void)vdiv, (void)pos;
     memset(m, 0, sizeof *m);
 }
 
-enum ref_result refs_app_save(unsigned n, int ch) { return (void)n, (void)ch, REF_OK; }
-enum ref_result refs_app_clear(unsigned n) { return (void)n, REF_OK; }
-void refs_app_text(char *buf, unsigned n, enum ref_result r, bool saved) { (void)n, (void)r, (void)saved, buf[0] = 0; }
-int refs_app_source(void) { return 1; }
-void refs_app_set_source(int ch) { (void)ch; }
-bool refs_app_shown(unsigned n) { return (void)n, false; }
-void refs_app_show(unsigned n, bool on) { (void)n, (void)on; }
-uint8_t refs_app_mask(void) { return 0; }
-bool refs_app_follows(unsigned n) { return (void)n, false; }
-void refs_app_set_follow(unsigned n, bool on) { (void)n, (void)on; }
-void refs_app_scale(unsigned n, float *gain, int16_t *from, int16_t *to) { (void)n, *gain = 1, *from = 0, *to = 0; }
-void refs_app_layer(ui_scope_view_t *v) { (void)v; }
-void refs_app_layer_forget(void) {}
-bool refs_valid(unsigned n) { return (void)n, false; }
-bool refs_read(unsigned n, unsigned off, int8_t *buf, unsigned len) { return (void)n, (void)off, (void)buf, (void)len, false; }
-uint32_t refs_signature(void) { return 0; }
+// refs.h over RAM (test_refs.c covers the flash)
+static int8_t ref_pts[REF_SLOTS][REF_POINTS];
+static struct ref_info ref_inf[REF_SLOTS];
+static bool ref_held[REF_SLOTS];
+static uint32_t ref_sig = 1;
+bool refs_valid(unsigned n) { return n < REF_SLOTS && ref_held[n]; }
+bool refs_info(unsigned n, struct ref_info *i) {
+    if (!refs_valid(n)) return false;
+    *i = ref_inf[n];
+    return true;
+}
+enum ref_result refs_save(unsigned n, const struct ref_info *i, const int8_t *pts) {
+    memcpy(ref_pts[n], pts, REF_POINTS);
+    ref_inf[n] = *i;
+    ref_held[n] = true;
+    ref_sig++;
+    return REF_OK;
+}
+enum ref_result refs_clear(unsigned n) {
+    ref_held[n] = false;
+    ref_sig++;
+    return REF_OK;
+}
+bool refs_read(unsigned n, unsigned off, int8_t *buf, unsigned len) {
+    if (!refs_valid(n) || off + len > REF_POINTS) return false;
+    memcpy(buf, ref_pts[n] + off, len);
+    return true;
+}
+uint32_t refs_signature(void) { return ref_sig; }
 
 enum gen_shape gen_shape_now(void) { return GEN_SINE; }
 bool gen_set_arb(int w) { return (void)w, true; }
@@ -174,7 +203,7 @@ enum app_mode modes_current(void) { return MODE_SCOPE; }
 void modes_send_palette(uint16_t cd) { (void)cd; }
 void ui_time_begin(int screen) { (void)screen; }
 void ui_time_end(int screen) { (void)screen; }
-void lcd_frame_begin(void) {}
+void lcd_frame_begin(void) { band = 0; }
 void lcd_frame_rows(const uint8_t *rows, unsigned bytes) { (void)rows, (void)bytes; }
 void lcd_frame_end(void) {}
 void settings_defaults(void) {}
@@ -321,6 +350,55 @@ static void test_cards_boxes(void) {
     CHECK(!drawn.cards, "none after it");
 }
 
+// Span Record: the stopped record's 8000 shown read once, again after a pan moved them (a longer record's), not before
+static void test_span_pan(void) {
+    scope_run(false);
+    scope_ui_set_span_record(true);
+    may_read = true;
+    deep_reads = 0;
+    shown_first = 0;
+    for (int k = 0; k < 3; k++, now += 500) frame();
+    CHECK(deep_reads == 1 && read_first == 0 && drawn.meas_record, "the record read once: %u reads", deep_reads);
+    shown_first = 25000;  // panned: other values on the screen, same stop, channel and V/div
+    for (int k = 0; k < 3; k++, now += 500) frame();
+    CHECK(deep_reads == 2 && read_first == 25000, "the pan's 8000 read: %u reads, from %u", deep_reads,
+          (unsigned)read_first);
+    scope_ui_set_span_record(false);
+    may_read = false;
+    shown_first = 0;
+    scope_run(true);
+}
+
+// Under our backend: scope_ui.c's fill through refs_app_layer puts R1 and R2 in the slots (600 REF_DATA writes,
+// REF_SHOW 3) and R3 on the frame; a Single armed turns the trace layer off: all three on the frame, REF_SHOW 0,
+// nothing loaded; back on, the slots again without a load
+static void test_refs_ours(void) {
+    ours = true;
+    scope_init();
+    scope_ui_init("test");
+    for (unsigned n = 0; n < 3; n++) {
+        int8_t pts[REF_POINTS];
+        memset(pts, (int)(20 * n) - 20, sizeof pts);
+        struct ref_info i = {0, 1, 4, 0, 9, 0, 0};
+        CHECK(refs_save(n, &i, pts) == REF_OK, "R%u saved", n + 1);
+        refs_app_show(n, true);
+    }
+    ref_data = 0;
+    frame();
+    CHECK(drawn.refs == 7 && drawn.ref_below == 3 && regs[0xD9] == 3 && ref_data == 600,
+          "R1-R3: below %02X, REF_SHOW %u, %u REF_DATA writes", drawn.ref_below, regs[0xD9], ref_data);
+    scope_set_sweep(SCOPE_SWEEP_SINGLE);
+    frame();
+    CHECK(regs[0x03] == 1 && drawn.ref_below == 0 && regs[0xD9] == 0 && ref_data == 600,
+          "the layer off: below %02X, REF_SHOW %u", drawn.ref_below, regs[0xD9]);
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    frame();
+    CHECK(regs[0x03] == 3 && drawn.ref_below == 3 && regs[0xD9] == 3 && ref_data == 600,
+          "the layer on: below %02X, REF_SHOW %u, %u writes", drawn.ref_below, regs[0xD9], ref_data);
+    for (unsigned n = 0; n < 3; n++) refs_app_show(n, false);
+    ours = false;
+}
+
 int main(void) {
     scope_init();
     scope_ui_init("test");
@@ -329,6 +407,9 @@ int main(void) {
     test_tag();
     test_cards_timer();
     test_cards_boxes();
+    test_span_pan();
+    test_refs_ours();
+    CHECK(bands_differ == 0, "%u bands drew another view than their frame's first", bands_differ);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

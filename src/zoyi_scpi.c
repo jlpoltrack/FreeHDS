@@ -667,15 +667,24 @@ static int lease_take(void) {
     struct scope_info si;
     scope_info(&si);
     if (si.running && si.state != SCOPE_STOP) {
-        uint32_t need = scope_fresh_ms(), gone = board_millis() - si.setup_ms;
+        uint32_t t0 = board_millis(), need = scope_fresh_ms(), gone = t0 - si.setup_ms;
         if (gone < need && need - gone > LEASE_WAIT_MS) return ERR_NO_DATA;
-        while (board_millis() - si.setup_ms < need) {
+        // Then a capture under way that wrote over the shown record (ours, past half its ring): a pause would keep
+        // none, so it is waited for within the same LEASE_WAIT_MS, or no data (Normal without a trigger)
+        for (;;) {
+            uint32_t now = board_millis(), spent = now - t0, busy = 0;
+            if (now - si.setup_ms >= need && (busy = scope_busy_ms()) == 0) break;
+            if (busy && (spent >= LEASE_WAIT_MS || busy > LEASE_WAIT_MS - spent)) return ERR_NO_DATA;
             if (keys_code() != KEYS_IDLE) return ERR_NO_DATA;
             board_watchdog_feed();
             uart_link_poll();  // the bridge's bytes into the line queue: its ring holds 14 ms
             scope_relay_poll();  // a range change's relay pulse ends on time
         }
         if (!deep_hold()) return ERR_NO_DATA;
+        if (!scope_has_record()) {  // none yet (Normal without a trigger): the scope runs on, nothing held
+            deep_resume(true);
+            return ERR_NO_DATA;
+        }
         L.held = true;
         Z.seq++;
     } else if (si.stops != L.stops) {  // another stopped record: a Stop, a finished Single

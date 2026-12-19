@@ -133,10 +133,12 @@ static void load_column(void *user, int c, int y0, int y1) {
     load.x = x + 1;
 }
 
+// With the gateware's layer off (a Single armed) the MCU draws them all, the slots hidden but kept: when the layer
+// returns before the next fill, no stale slot shows and the frame still has every line
 void refs_app_layer(ui_scope_view_t *v) {
-    unsigned slots = scope_ref_slots(), s = 0, mask = 0;
-    if (slots > GW_SLOTS) slots = GW_SLOTS;
-    for (unsigned n = 0; n < UI_SCOPE_REFS && s < slots; n++) {
+    unsigned slots = scope_ref_slots(), s = 0, mask = 0, layer = scope_trace_layer() ? slots : 0U;
+    if (layer > GW_SLOTS) layer = GW_SLOTS;
+    for (unsigned n = 0; n < UI_SCOPE_REFS && s < layer; n++) {
         if (!(v->refs >> n & 1U)) continue;
         struct slot_ref *r = &slot_ref[s];
         if (r->held != n + 1U || r->sig != v->ref_sig || r->gain != v->ref_gain[n] || r->from != v->ref_from[n] ||

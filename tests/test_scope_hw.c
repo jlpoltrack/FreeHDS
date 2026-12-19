@@ -1,6 +1,7 @@
 // Host test of the scope backend's choice (scope_hw.c): ours only for ID0 FH, ID1 DS and READY 1, read in that order
 // first in scope_init; anything else gets stock's backend and its boot setup. Stock's scope_display and scope_fresh_ms
-// against the arithmetic scope_ui.c and zoyi_scpi.c had before they moved into the backend (98750be8).
+// against the arithmetic scope_ui.c and zoyi_scpi.c had before they moved into the backend (98750be8). Ours on a fake
+// ACQ_STATUS: a Stop during a capture of more than 1 s waits for it without blocking, a second Stop drops it.
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -25,10 +26,9 @@ static uint8_t reads[4];
 static uint32_t nreads, nwrites, first_writes[2];
 static bool logged_ours;
 
-uint32_t board_millis(void) {
-    static uint32_t t;
-    return t++;
-}
+static uint32_t clock_ms;  // a millisecond a call; a test may jump it
+static uint16_t acq_status;  // ours: ACQ_STATUS (1A)
+uint32_t board_millis(void) { return clock_ms++; }
 void board_watchdog_feed(void) {}
 void log_printf(const char *fmt, ...) { logged_ours = logged_ours || strstr(fmt, "FreeHDS gateware") != NULL; }
 
@@ -40,6 +40,7 @@ void fpga_write(uint8_t r, uint16_t v) {
 uint16_t fpga_read(uint8_t r) {
     if (nreads < sizeof reads) reads[nreads] = r;
     nreads++;
+    if (ids[2] == 1 && (r == 0x05 || r == 0x1A)) return r == 0x05 ? 1 : acq_status;  // ours: map 1, the capture's state
     return r == 0x00 ? ids[0] : r == 0x04 ? ids[1] : r == 0x49 ? ids[2] : r == 0x3B || r == 0x4E ? 1 : 0;
 }
 
@@ -103,6 +104,67 @@ static void stock_display_same(void) {
     CHECK(cases > 500 && bad == 0);
 }
 
+static bool stopped(void) {
+    struct scope_info i;
+    scope_info(&i);
+    return !i.running && i.state == SCOPE_STOP && !i.stopping;
+}
+
+// Ours, one channel's 64K at 10 ms/div: a capture of over a second writes over the shown record. A Stop during it
+// returns at once and waits for it (state READY, as a Single armed shows) however long it runs; a second Stop drops it.
+static void long_stop(void) {
+    scope_init();
+    scope_settled();
+    unsigned tb = 0;
+    while (tb < scope_timebase_count() && strcmp(scope_timebase_name_of(tb), "10ms") != 0) tb++;
+    scope_set_display(2, false);
+    CHECK(scope_set_roll(SCOPE_ROLL_OFF) && scope_set_timebase(tb) && scope_set_depth(65536));
+    CHECK(scope_fresh_ms() > 1000);
+    acq_status = 3;  // armed, then filling: no record yet
+    for (int k = 0; k < 10 && !scope_busy_ms(); k++) {  // an attenuator change settles first (100 ms)
+        clock_ms += 200;
+        scope_poll();
+    }
+    CHECK(scope_busy_ms() > 1000 && !scope_has_record());
+    uint32_t t0 = clock_ms;
+    scope_run(false);
+    struct scope_info i;
+    scope_info(&i);
+    printf("ours, Stop during a 64K capture at 10 ms/div: %lu ms in the call, stopping %d\n",
+           (unsigned long)(clock_ms - t0), i.stopping);
+    CHECK(clock_ms - t0 < 20 && i.running && i.stopping && !scope_pause(true));
+    clock_ms += 1500;  // the capture runs on past a second
+    for (int k = 0; k < 5; k++) scope_poll();
+    scope_info(&i);
+    CHECK(i.running && i.stopping && i.state == SCOPE_READY);
+    unsigned stops = i.stops;
+    acq_status = 0x1D;  // done, ready, triggered: its record
+    scope_poll();
+    scope_info(&i);
+    CHECK(stopped() && scope_has_record() && i.stops == stops + 1 && scope_busy_ms() == 0);
+    // Run again: the next capture writes over that record; a second Stop drops it at once, with no record left
+    scope_run(true);
+    acq_status = 3;
+    scope_poll();
+    scope_run(false);
+    scope_info(&i);
+    CHECK(i.running && i.stopping && !scope_has_record());
+    t0 = clock_ms;
+    scope_run(false);
+    uint32_t dt = clock_ms - t0;
+    scope_poll();
+    CHECK(stopped() && !scope_has_record() && dt < 20);
+    // A Stop whose record isn't wanted (another screen) never waits either
+    scope_run(true);
+    scope_poll();
+    t0 = clock_ms;
+    scope_stop_now();
+    dt = clock_ms - t0;
+    scope_poll();
+    CHECK(stopped() && dt < 20);
+    scope_set_depth(8000);
+}
+
 int main(void) {
     static const uint16_t others[][3] = {{0, 0, 1}, {0xFFFF, 0xFFFF, 0xFFFF}, {0x4453, 0x4648, 1}, {0x4648, 0, 1},
                                          {0, 0x4453, 1}, {0x4648, 0x4454, 1}, {0x4649, 0x4453, 1},
@@ -133,6 +195,7 @@ int main(void) {
     CHECK(nreads == 3 && reads[0] == 0x00 && reads[1] == 0x04 && reads[2] == 0x49);
     CHECK(scope_hw == &scope_hw_fh && logged_ours);
     CHECK(scope_can_hires() && scope_can_depth() && scope_depth_max() == 65536);
+    long_stop();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

@@ -1,6 +1,7 @@
 // zoyi_scpi.c's record commands on our gateware's Verilated core (docs/gateware-firmware.md step 5): ACQ:MDEP judged
 // and answered from the next capture's format, not a stored record's; WAV:FRAM? and WAV:DATA? describing the record the
-// lease takes after a timebase or length change; WAV:DATA? of a 64K record while captures follow each other.
+// lease takes after a timebase or length change; WAV:DATA? of a 64K record while captures follow each other; a lease
+// with no record to hold (Normal, the signal gone) answers NAN and leaves the scope running.
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -300,11 +301,59 @@ static void data_running(void) {
     scope_set_timebase(9);
 }
 
+// Review of 87afb7f9: a lease that found no record held the pause for good. 64K in Normal, the signal gone: a host
+// asking WAV:DATA? again and again gets NAN while the scope runs on, so it records again once the signal is back. Then
+// a second STOP drops a capture (no record); RUN at 8K in Normal with no signal: the pause finds none, holds none.
+static void lease_no_record(void) {
+    sig[0] = (struct sig){.period = 277, .amp = 100, .on = true};
+    scope_set_display(2, false);
+    scope_set_timebase(13);
+    q("ACQ:MDEP 65536");
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
+    run_ms(40);
+    into_next_capture(3000);  // the capture under way wrote over the record: none is shown
+    sig[0].on = false;
+    run_ms(20);
+    clear_errors();
+    for (int k = 0; k < 4; k++) {
+        CHECK(strcmp(q("WAV:DATA?"), "NAN") == 0 && err() == -230 && !scope_paused());
+        CHECK(strcmp(q("WAV:SEQ?"), "NAN") == 0 && err() == -230 && !scope_paused());
+        run_ms(5);
+    }
+    sig[0].on = true;
+    run_ms(40);
+    run("WAV:DATA?");
+    printf("64K Normal, the signal back: %.7s, %zu bytes\n", (const char *)reply, reply_len);
+    CHECK(err() == 0 && strncmp((const char *)reply, "#565536", 7) == 0 && reply_len == 7 + 65536);
+    q("WAV:SNAP");
+    into_next_capture(3000);
+    q("STOP");
+    struct scope_info si;
+    scope_info(&si);
+    CHECK(si.running && si.stopping);
+    q("STOP");
+    scope_poll();
+    CHECK(stopped() && !scope_has_record());
+    q("ACQ:MDEP 8000");
+    sig[0].on = false;
+    q("RUN");
+    clear_errors();
+    CHECK(strcmp(q("WAV:DATA?"), "NAN") == 0 && err() == -230 && !scope_paused() && !stopped());
+    sig[0].on = true;
+    run_ms(10);
+    run("WAV:DATA?");
+    CHECK(err() == 0 && strncmp((const char *)reply, "#48000", 6) == 0 && reply_len == 6 + 8000);
+    q("WAV:SNAP");
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_set_timebase(9);
+}
+
 int main(void) {
     boot();
     mdep();
     after_change();
     data_running();
+    lease_no_record();
     CHECK(gw_bus_errors() == 0);
     printf("%llu clocks (%.2f ms model time)\n", (unsigned long long)gw_clocks(), (double)gw_time_ns() / 1e6);
     gw_close();

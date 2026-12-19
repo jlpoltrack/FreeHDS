@@ -1,0 +1,221 @@
+// settings.c's Acquire block under stock's gateware (real scope.c on a fake FPGA, the settings ring in RAM): a stored
+// Hi-res that stock can't apply is kept while the mode stays, and given up for good once another mode is picked, so
+// Sample, Peak, Sample stores Sample (review of 87afb7f9: Hi-res came back). The other modules are stubbed.
+#include <stdio.h>
+#include <string.h>
+
+#include "beep.h"
+#include "dataflash.h"
+#include "decode_scpi.h"
+#include "dflash_report.h"
+#include "gen.h"
+#include "genwave.h"
+#include "logs_app.h"
+#include "meter.h"
+#include "meter_ui.h"
+#include "mlog.h"
+#include "modes.h"
+#include "powermgr.h"
+#include "refs_app.h"
+#include "scheme.h"
+#include "scope.h"
+#include "scope_ui.h"
+#include "scpi.h"
+#include "settings.h"
+#include "settings_log.h"
+#include "settings_record.h"
+#include "spi_hw.h"
+#include "sysmenu.h"
+#include "textwin.h"
+#include "uart_scpi.h"
+
+static int failures, checks;
+
+#define CHECK(cond)                                                         \
+    do {                                                                    \
+        checks++;                                                           \
+        if (!(cond)) {                                                      \
+            failures++;                                                     \
+            printf("%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); \
+        }                                                                   \
+    } while (0)
+
+// The board and stock's gateware as test_scope_hw's fake answers: ready flags set, no IDs
+uint8_t rec_image[0x674];
+fake_dwt_t fake_dwt;
+fake_coredebug_t fake_coredebug;
+static uint32_t now;
+uint32_t board_millis(void) { return now++; }  // a millisecond a call: stock's waits end
+void board_watchdog_feed(void) {}
+void log_printf(const char *fmt, ...) { (void)fmt; }
+void fpga_write(uint8_t r, uint16_t v) { (void)r, (void)v; }
+uint16_t fpga_read(uint8_t r) { return r == 0x3B || r == 0x4E ? 1 : 0; }
+uint32_t rcu_ck_sys(void) { return 120000000U; }
+
+// The data flash: two 4 KB units of the settings ring in RAM
+#define UNIT 4096U
+static uint8_t ring[2 * UNIT];
+static bool ring_erase(uint32_t a) {
+    memset(ring + a, 0xFF, UNIT);
+    return true;
+}
+static bool ring_program(uint32_t a, const void *d, size_t n) {
+    for (size_t i = 0; i < n; i++) ring[a + i] &= ((const uint8_t *)d)[i];
+    return true;
+}
+static const struct slog_flash ring_fl = {.mem = ring, .page = UNIT, .erase = ring_erase, .program = ring_program};
+static struct df_info info = {.state = DF_READY};
+const struct df_bus spi_hw_bus;
+void spi_hw_init(void) {}
+uint32_t spi_hw_hz(void) { return 0; }
+void df_init(const struct df_bus *bus) { (void)bus; }
+enum df_state df_open(void) { return DF_READY; }
+const struct df_info *df_info(void) { return &info; }
+const char *df_state_name(enum df_state s) { return (void)s, "ready"; }
+const struct slog_flash *df_ring(void) { return &ring_fl; }
+bool df_busy(void) { return false; }
+size_t dflash_report(char *buf, size_t cap, const char *store, uint32_t sck_hz) {
+    return (void)buf, (void)cap, (void)store, (void)sck_hz, 0;
+}
+
+// The other modules at their boot state
+void beep_set(bool on) { (void)on; }
+bool beep_enabled(void) { return false; }
+void beep_stop(void) {}
+enum decode_proto decode_proto(void) { return DECODE_OFF; }
+void decode_set_proto(enum decode_proto p) { (void)p; }
+uint32_t decode_baud(void) { return 0; }
+void decode_set_baud(uint32_t b) { (void)b; }
+int decode_source(void) { return 1; }
+void decode_set_source(int ch) { (void)ch; }
+bool decode_rx(void) { return false; }
+void decode_set_rx(bool rx) { (void)rx; }
+long gen_amplitude_mv(void) { return 1000; }
+int gen_arb(void) { return 0; }
+int gen_duty(void) { return 50; }
+double gen_freq(void) { return 1000; }
+bool gen_is_on(void) { return false; }
+unsigned gen_load_ohm(void) { return 0; }
+long gen_offset_mv(void) { return 0; }
+void gen_output(bool on) { (void)on; }
+bool gen_select_shape(enum gen_shape s) { return (void)s, true; }
+bool gen_set_amplitude(long mv) { return (void)mv, true; }
+bool gen_set_arb(int w) { return (void)w, true; }
+bool gen_set_duty(int p) { return (void)p, true; }
+bool gen_set_freq(double hz) { return (void)hz, true; }
+bool gen_set_load(unsigned ohm) { return (void)ohm, true; }
+bool gen_set_offset(long mv) { return (void)mv, true; }
+bool gen_set_symmetry(int p) { return (void)p, true; }
+enum gen_shape gen_shape_now(void) { return GEN_SINE; }
+int gen_symmetry(void) { return 50; }
+const char *const genwave_names[] = {"sine", 0};
+unsigned logs_app_interval(void) { return 0; }
+void logs_app_set_interval(unsigned i) { (void)i; }
+bool meter_diode_beep(void) { return false; }
+bool meter_is_current(enum meter_func f) { return (void)f, false; }
+enum meter_func meter_saved_func(void) { return METER_DCV; }
+void meter_set_diode_beep(bool on) { (void)on; }
+void meter_set_resume(enum meter_func f) { (void)f; }
+unsigned meter_ui_dbm_ref(void) { return 0; }
+unsigned meter_ui_hv_colour(void) { return 0; }
+bool meter_ui_hv_on(void) { return true; }
+unsigned meter_ui_hv_volts(bool ac) { return ac ? METER_HV_AC : METER_HV_DC; }
+bool meter_ui_set_dbm_ref(unsigned r) { return (void)r, true; }
+bool meter_ui_set_hv_colour(unsigned c) { return (void)c, true; }
+void meter_ui_set_hv_on(bool on) { (void)on; }
+bool meter_ui_set_hv_volts(bool ac, unsigned v) { return (void)ac, (void)v, true; }
+void meter_ui_set_trend_span(uint8_t s) { (void)s; }
+uint8_t meter_ui_trend_span(void) { return METER_SPAN_DEFAULT; }
+const char *mlog_interval_name(unsigned i) { return (void)i, "1 s"; }
+enum app_mode modes_current(void) { return MODE_SCOPE; }
+const char *modes_name(enum app_mode m) { return (void)m, "OSC"; }
+int powermgr_autooff(void) { return 0; }
+int powermgr_brightness(void) { return 5; }
+int powermgr_dim(void) { return 0; }
+void powermgr_set_autooff(int c) { (void)c; }
+void powermgr_set_brightness(int l) { (void)l; }
+void powermgr_set_dim(int c) { (void)c; }
+void powermgr_set_wake(int c) { (void)c; }
+int powermgr_wake(void) { return 0; }
+void refs_app_restore(uint16_t v) { (void)v; }
+uint16_t refs_app_state(void) { return 0; }
+bool scheme_contrast(void) { return false; }
+bool scope_ui_dec_table(void) { return false; }
+bool scope_ui_grid(void) { return true; }
+bool scope_ui_meas_both(void) { return false; }
+void scope_ui_prefs(uint16_t *m, uint8_t *ch, bool *r) { *m = 0, *ch = 1, *r = false; }
+void scope_ui_set_dec_table(bool on) { (void)on; }
+void scope_ui_set_grid(bool on) { (void)on; }
+void scope_ui_set_meas_both(bool on) { (void)on; }
+void scope_ui_set_prefs(uint16_t m, uint8_t ch, bool r) { (void)m, (void)ch, (void)r; }
+void scope_ui_set_single_save(bool on) { (void)on; }
+void scope_ui_set_span_record(bool on) { (void)on; }
+bool scope_ui_single_save(void) { return false; }
+bool scope_ui_span_record(void) { return false; }
+uint32_t scpi_lines(void) { return 0; }
+void sysmenu_set_scheme(bool c) { (void)c; }
+uint32_t uart_scpi_lines(void) { return 0; }
+
+// settings_text's "acquire_mode=" value
+static const char *mode_text(void) {
+    static uint8_t text[4096];
+    static char v[32];
+    struct tw w;
+    memset(text, 0, sizeof text);
+    tw_init(&w, text, 0, sizeof text - 1);
+    settings_text(&w);
+    const char *p = strstr((const char *)text, "acquire_mode=");
+    size_t n = 0;
+    for (p = p ? p + 13 : ""; p[n] && p[n] != '\n' && n + 1 < sizeof v; n++) v[n] = p[n];
+    v[n] = 0;
+    return v;
+}
+
+// The Acquire byte of the newest record in the ring
+static uint8_t stored_acq(void) {
+    struct settings s;
+    uint16_t ver, len;
+    memset(&s, 0, sizeof s);
+    CHECK(slog_read_newest(&ring_fl, &ver, &s, sizeof s, &len) && len == sizeof s);
+    return settings_acq(&s);
+}
+
+// A save: SETTINGS_SAVE_MS without a change, quiet
+static void settle(void) {
+    for (int k = 0; k < 20; k++) {
+        now += 500;
+        settings_poll(now, true);
+    }
+}
+
+int main(void) {
+    scope_init();
+    // A record made under our gateware: Hi-res and 32K, saved, then the unit back on stock's
+    memset(ring, 0xFF, sizeof ring);
+    struct settings s;
+    memset(&s, 0, sizeof s);
+    s.timebase = 16, s.ch1_range = 6, s.ch2_range = 3, s.trig_source = 1, s.meas_ch = 1, s.brightness = 5;
+    s.gen_duty = 50, s.gen_symmetry = 50, s.gen_freq_hz = 1000, s.gen_amp_mv = 1000, s.dec_source = 1;
+    s.trend_span = METER_SPAN_DEFAULT;
+    settings_set_acq(&s, 3 | SETTINGS_A_HRES);
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+    now = 1000;
+    settings_init(MODE_SCOPE);
+    CHECK(!scope_can_hires() && scope_acq() == SCOPE_ACQ_SAMPLE);
+    CHECK(strcmp(mode_text(), "high_resolution") == 0);  // kept, not applied
+    settle();
+    printf("under stock, the stored Hi-res and 32K: %s, Acquire byte %02X\n", mode_text(), stored_acq());
+    CHECK(stored_acq() == (3 | SETTINGS_A_HRES));  // nothing changed: the ring keeps the record as it was
+    // Peak picked: Hi-res given up; Sample again: it stays given up, saved as Sample with the length kept
+    CHECK(scope_set_acq(SCOPE_ACQ_PEAK));
+    CHECK(strcmp(mode_text(), "peak") == 0);
+    settle();
+    CHECK(stored_acq() == 3);
+    CHECK(scope_set_acq(SCOPE_ACQ_SAMPLE));
+    printf("Peak, then Sample: %s, Acquire byte %02X\n", mode_text(), stored_acq());
+    CHECK(strcmp(mode_text(), "sample") == 0);
+    settle();
+    CHECK(stored_acq() == 3);
+    printf("%d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}

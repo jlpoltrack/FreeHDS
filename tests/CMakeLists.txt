@@ -490,10 +490,12 @@ set_target_properties(test_scope_keys PROPERTIES C_STANDARD 11)
 add_test(NAME scope_keys COMMAND test_scope_keys)
 
 # scope_ui.c on the same scope.c and fake FPGA, its other neighbours stubbed; its ui_scope_draw renamed so the test
-# sees each view drawn: Back and the decode table, the cards' timer and boxes
+# sees each view drawn: Back and the decode table, the cards' timer and boxes, Span Record after a pan, the real
+# refs_app.c's slots
 add_library(scope_ui_spy OBJECT ../src/scope_ui.c)
 add_executable(test_scope_ui test_scope_ui.c $<TARGET_OBJECTS:scope_ui_spy> ../src/scope_keys.c ../src/scope.c
-  ../src/scope_hw.c ../src/scope_hw_fh.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/oscfmt.c ../src/scpi.c ../src/screenfreq.c ../src/ilv.c
+  ../src/refs_app.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c
+  ../src/oscfmt.c ../src/scpi.c ../src/screenfreq.c ../src/ilv.c
   ../src/ctrfilter.c ../src/frame.c ${UI_SOURCES})
 target_compile_definitions(scope_ui_spy PRIVATE ui_scope_draw=spy_scope_draw)
 foreach(t scope_ui_spy test_scope_ui)
@@ -557,6 +559,18 @@ target_compile_definitions(test_record PRIVATE BATTERY_HOST_TEST)
 target_link_options(test_record PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_record PROPERTIES C_STANDARD 11)
 add_test(NAME record COMMAND test_record)
+
+# settings.c's Acquire block under stock's gateware: a stored Hi-res kept until another mode is picked, then given up
+add_executable(test_settings_acq test_settings_acq.c ../src/settings.c ${SCOPE_SOURCES} ../src/settings_record.c
+  ../src/settings_level.c ../src/settings_log.c ../src/crc32.c ../src/meterfmt.c ../src/battery.c ../src/textwin.c)
+target_include_directories(test_settings_acq PRIVATE ../src)
+target_compile_options(test_settings_acq PRIVATE ${HOST_FLAGS}
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_gd32.h" "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+target_compile_definitions(test_settings_acq PRIVATE BATTERY_HOST_TEST)
+target_link_options(test_settings_acq PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_settings_acq PROPERTIES C_STANDARD 11)
+add_test(NAME settings_acq COMMAND test_settings_acq)
 
 # scope.c's interleave trims (B3, B4-B7, 5A, D0) on a fake FPGA
 add_executable(test_scope_ilv test_scope_ilv.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)

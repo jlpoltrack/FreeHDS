@@ -127,7 +127,8 @@ static void collect(struct settings *s) {
                          (unsigned)scope_roll_mode() << SETTINGS_F_ROLL_SHIFT | (scope_peak() ? SETTINGS_F_PEAK : 0U));
     s->disp = (uint8_t)((scope_ui_span_record() ? SETTINGS_D_SPAN_RECORD : 0U) | ((unsigned)powermgr_wake() & SETTINGS_D_WAKE_MASK));
     uint8_t acq = (uint8_t)(depth_code(scope_depth()) | (scope_acq() == SCOPE_ACQ_HRES ? SETTINGS_A_HRES : 0U));
-    bool hres_kept = (acq_stored & SETTINGS_A_HRES) && !scope_can_hires() && scope_acq() == acq_applied;
+    if (scope_acq() != acq_applied) acq_stored &= (uint8_t)~SETTINGS_A_HRES;  // a mode picked: Hi-res given up for good
+    bool hres_kept = (acq_stored & SETTINGS_A_HRES) && !scope_can_hires();
     settings_set_acq(s, settings_acq_keep(acq, acq_stored, scope_can_depth(), hres_kept));
 }
 
