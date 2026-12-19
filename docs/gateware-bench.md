@@ -362,9 +362,9 @@ three places that `tests/test_gw_pins.py` holds together: the top's port, `gw_bu
 9. **WRITE** `restore`, **OWNER** off and on, `status` stock.
 10. **Second image, when 1-9 passed** (about 10 minutes, `+bench-g0` stays): the buzzer, the probe compensation and the meter's lines
    driven too. Nothing but USB connected, the meter jacks empty.
-   - Under stock first, the Mac alone: the meter screen in DC V, then ohms, by `CONF:` (never a current function): a reading and a shot each.
+   - Under stock first, the Mac alone: `SYST:MODE DMM` (`CONF:` is refused elsewhere), the meter in DC V, then ohms, by `CONF:` (never a current function): a reading and a shot each.
    - **WRITE** `gateware.py write out/gateware/fh_bench_top-2.bin`, **OWNER** off; `gw_bench.py stage3`, **OWNER** on: as in step 4, three `SAME`.
-   - **OWNER** off and on, a key pressed: one short beep, then silence. A tone that stays: off, STOP.
+   - Key beep on (`:SYSTem:BEEPer?`, given back after). **OWNER** off and on, a key pressed: one short beep, then silence. A tone that stays: off, STOP.
    - The Mac: the meter in DC V, then ohms: readings as under stock (near 0 V, open), no `FAILED`, back to the scope screen.
      The probe compensation's 1 kHz is seen only once stage 6 captures.
    - **WRITE** `restore`, **OWNER** off and on, `status` stock.
@@ -381,6 +381,19 @@ build-g6/app.bin`; `*IDN?` ends `+bench-g6`.
    It checks the IDs and the bus, reads 200 codes from each half of the ADC, and loads golden again. `SAME` is a changing
    code from both. An `ASK` (a half that stands still) is expected with the first image, whose position lines rest at one end;
    with the second it is a STOP. Then **OWNER** off and on for the steps below (the second image).
+
+**What confirms the ADC without a probe**
+
+| Question | What answers it | If it is wrong |
+|---|---|---|
+| J4, G3: is low "powered"? | Stock itself: its traced image holds both low while both channels are on, and both work then. We don't drive them; a weak pull-down holds the same level | A half stands at one code in the second image, wherever its position line goes: STOP, back to golden. Nothing is driven against them |
+| Is the pull-down strong enough? | Both halves follow FE_POS (step 1) | The same, or codes that come and go: STOP |
+| Does the clock reach the ADC? | Codes change from read to read (step 0), and step 1's means follow FE_POS | A half stands still. With the first image that alone proves nothing, as its input may be clipped; with the second it does |
+| Is it the right clock, at the right moment? | 1 kHz of the probe compensation reads as 1 kHz; step 2 finds a wide clean window | Wrong frequency; no clean window, or strays beside the square's levels |
+| Do A and B go to CH1 and CH2? | Step 1 moves one channel's position at a time | The other channel moves |
+
+A dead ADC, a dead clock line and a ball that isn't what the trace says look the same here: a still half. The run says which half,
+not why.
 
 **Every range here is 200 mV/div or less:** from 500 mV/div up the attenuator relay would have to switch.
 
