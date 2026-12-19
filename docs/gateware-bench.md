@@ -398,6 +398,28 @@ records hold the ADC's codes, keeps every setting it changes, and puts all back 
 Goes on when the bit order is right and there's no jump in 10 million samples over a wide part of the sweep.
 After stage 7: Gen Out looped to CH1 and CH2, a sine at the highest rate, the same counts; a cross-check, not a gate.
 
+### Before the ADC's power-down and the relays are driven (proposed 2026-12-19, the owner to agree)
+
+**J4, G3** (*likely* the ADC's power-down; stock drives both low with both channels on or off, one high with one channel on):
+- Ours never drives them high: no image has logic that could (`fh_top` holds them at constant 0).
+- Through stage 7 they stay inputs with a weak pull-down, stock's level with both channels on. Stage 4 shows whether that is enough: codes
+  of both channels that follow the position DAC mean a powered ADC. A channel stuck at one code: STOP, nothing driven.
+- Only then may an image drive them, low, the level already there; the same codes must come back. What is given up: the
+  power stock saves with one channel on.
+
+**The relays** (K3, C3; stock writes plain levels, no pulse, and every load of the FPGA starts them low, stock's too):
+1. With the group still shut (stage 4's image, lines held low weakly): under stock at 500 mV/div, the probe compensation on
+   CH1, note pk-pk; load ours without changing the range; read pk-pk again. Attenuated as before: the relay latches, or its driver
+   ignores the level. Much larger or clipped: it follows the level. Either is safe; it says what to expect below.
+2. The same at 200 mV/div: no click, no change.
+3. Open the group at 200 mV/div: the first write gives the level already there. Expect no click and the same pk-pk.
+4. One change to 500 mV/div, 5 s, one back. Expect one click each and the baseline's pk-pk in both. The gateware keeps changes 100 ms
+   apart whatever the firmware asks. No click, a click that repeats, or another scale: **OWNER** off, STOP.
+5. Only then the full sweep.
+
+What remains: a coil driven longer than stock drives it would show nowhere but in heat. Against it: the trace shows stock holding
+the same steady level for as long as a range stays.
+
 ## Stage 5: the front end, one line at a time (about 2 hours)
 
 Stage 4 has already run with groups 1 and 2 open (the ADC and the front end's lines), so this stage checks them
