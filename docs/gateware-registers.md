@@ -19,7 +19,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `03` | LAYERS | read, write | 1 | Bit 0: the MCU's frame is shown; black without it. Bit 1: the traces and graticule (below) |
 | `04` | ID1 | read | `4453` | "DS" |
 | `05` | VERSION | read | `0001` | Version of this map; `8001` (bit 15) is stage 2's bus-only image of it, which the scope backend leaves alone (the image ignores what `gen.c` and `lcd.c` still write) |
-| `06`, `07` | BUILD | read | | Low and high half of the build: 28 bits of the git commit, then 4 bits, of which bit 0 is set when `gateware/` had uncommitted changes |
+| `06`, `07` | BUILD | read | | Low and high half of the build: 28 bits of the git commit, then TD's place seed in bits 3-1 (`gw_build.py --seed`; 0 for most builds) and in bit 0 a 1 when `gateware/` had uncommitted changes |
 | `08` | STATUS | read | | Bit 0: PLL locked. Bit 1: unlocked (`0C`). The rest reads 0 |
 | `09` | SCRATCH | read, write | 0 | Holds what is written: a bus test |
 | `0A` | REBOOT_ADDR | read, write | `000D` | Bits 23:16 of the flash address to reload from; `0D` is the golden image's place in the dual-boot plan |

@@ -100,6 +100,7 @@ OSS CAD Suite (2026-12-17 used; on PATH, in `$OSS_CAD_SUITE`, or in
     python3 gateware/sim/run.py --captures 3000 --seed 2 acq     # other random captures
     python3 gateware/sim/run.py --quick --sim verilator acq trace   # acq 300 captures, trace 16 pictures
     python3 tools/gw_build.py              # Yosys, and TD if FREEHDS_TD_HOST and FREEHDS_TD_DIR are set
+    python3 tools/gw_build.py --seed 2     # TD's place seed 2 only (by default 0, then 1-3 while timing fails)
     python3 tools/gw_build.py --top fh_bus_top   # stage 2's image: bus, clock, ADC balls; to build/gateware/fh_bus_top/
                                                  # its other balls pulled as stock holds them: needs --levels (below)
 
@@ -140,6 +141,14 @@ doesn't play, the clock stopped before and in mid-run), `meter` (T13 clock for c
 held through our reset; both low with no clock). `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No bitstream is written before the pin
 map exists (`gateware/constraints/README.md`), except the pin mapping's own: `python3 gateware/pinmap/run.py
 --bitstream`.
+
+**Place seeds** (2026-12-19): one TD build's slack moves about 0.4 ns either way with placement
+([learnings](learnings.md)), so `gw_build.py` places with seed 0 (TD's default) and, if only the timing failed, again
+with seeds 1, 2 and 3, keeping the first build that meets it; it fails only when all four miss (any other failed check
+ends it at once, for either top). It prints the seed with the line that rebuilds it (`--commit <hash> --seed <n>`),
+and the seed goes into BUILD's bits 3-1 (a seed-0 build's BUILD is the commit's, as before), so the scope's BUILD names
+the exact build. `--seed N` (0-7) builds that one seed. `tests/test_gw_build.py` (ctest `gw_build`) checks the sweep
+with TD faked.
 
 **Verilator** (`--sim verilator`, Icarus stays the default): each bench is built with `--binary --timing` into
 `build/gateware-sim/verilator/<test>-<hash>/`, the hash taken over the Verilator version, its flags and every source

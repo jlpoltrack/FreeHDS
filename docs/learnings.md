@@ -13,7 +13,16 @@ reason no longer holds.
   +0.115 with the retimed trigger). The same input and seed give the same result. So judge a timing change by its own
   paths over seeds 0-2 (`set_param place seed N` before `place`; `report_timing_summary -ep_num 300` goes past
   `route.timing`'s ten endpoints), not by one summary, and leave about 0.15 ns. Reason: the trigger's paths read -0.32
-  to +0.57 ns over builds of the same RTL, so a fix judged on one build may only have moved placement.
+  to +0.57 ns over builds of the same RTL, so a fix judged on one build may only have moved placement. Measured again
+  on 2026-12-19 over nine builds at seed 0 (three designs, three build IDs): high effort missed 125 MHz three times
+  (-1.44 ns at worst), the default never (+0.11), so `build.tcl` uses TD's defaults again. TD's default seed is 0 (`set_param place seed 0` gave the same
+  build), and `gw_build.py` now tries seeds 1-3 when seed 0 misses (`docs/development.md` "Place seeds").
+- **What feeds a hard multiplier is packed into the DSP, with the logic before it** (scope: gateware timing, any
+  product in `rtl/`; 2026-12-19): TD takes the register in front of a multiplier as the DSP's input register, so the
+  logic that computes it must reach the DSP column; `trace_cols.v`'s three-way span choice there read -1.44 ns, 77 %
+  of it routing. Feed a multiplier from a register with only a register before it (`q_*`) and win the clock back
+  elsewhere. A three-way compare-and-select into plain registers scattered too (-2.5 ns) until half of it moved a stage
+  earlier. Reason: those paths were the image's worst in most builds of 2026-12-18 and 12-19.
 - **At 58 % of the LUTs, 300 more can break timing everywhere** (scope: gateware timing; 2026-12-18): comparing the
   trigger's time counts against 1 and `inc` apart from the 32-bit compare (`ti <= {30'd0, inc}`, twelve of them) made
   each a carry chain: 400 adder bits in Yosys, 320 LUTs in TD, and seeds 0-2 fell from +0.17/+0.13/+0.20 ns to
