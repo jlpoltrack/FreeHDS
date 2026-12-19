@@ -541,7 +541,7 @@ Fill in as each stage runs: date, verdict, values. No unit ID, no `out/` file.
 | 1.4 status and golden copy | 2026-12-19 | As expected: flash `C84015`, stock running, primary the backup's; `keep` done, both slots stock's image |
 | 1.5 JTAG | 2026-12-19 | Skipped: none on the bench |
 | 1.6 fallback on golden | 2026-12-19 | **Works**: primary emptied, off and on, the screen lit and `gateware running: stock` from golden. `restore` done, both slots stock's image again |
-| 1.7 prove | | |
+| 1.7 prove | 2026-12-19 | Passed: stock's image written back over USB and read back whole; off and on, works as before; `proven` |
 | 1.8 warmth under stock; coil drive (pulse or level) and relay part | | |
 | 1.8 cold start into the loader: picture without `F8`? | | |
 | 1.9 measurements (one line each) | | |
