@@ -45,10 +45,11 @@ static void write_output(bool want);
 
 // Our gateware's generator group (OPEN bit 4), open only while the output plays; NULL under stock's. Shut, it has 54
 // and 56 cleared and drops what is written to it (docs/gateware-firmware.md step 4).
-static bool (*group)(bool open);
+static int (*group)(bool open);
 static bool shut, stale;  // shut by us; a table written meanwhile, so dropped
+static bool blocked;      // the group can't open (a bench build's mask, another map): the output stays off
 
-void gen_set_group(bool (*g)(bool open)) { group = g; }
+void gen_set_group(int (*g)(bool open)) { group = g; }
 
 static void table_start(void) {
     fpga_write(GEN_TABLE_RST, 1);
@@ -67,7 +68,10 @@ static void init_writes(void) {
 // the engine and a table written while shut go again.
 static bool group_open(void) {
     if (!group || absent) return false;
-    bool was = group(true) || shut;
+    int g = group(true);
+    blocked = g < 0;
+    if (blocked) return false;
+    bool was = g > 0 || shut;
     shut = false;
     if (was) init_writes();
     return was;
@@ -234,7 +238,8 @@ static void write_levels(bool out_on) {
 }
 
 static void write_output(bool want) {
-    if (absent) want = false;
+    if (want && blocked) log_printf("gen: output kept off: this build or gateware can't open the generator's group");
+    if (absent || blocked) want = false;
     fpga_write(GEN_ON, want ? 1 : 0);
     fpga_write(GEN_OFF, want ? 0 : 1);
     on = want;

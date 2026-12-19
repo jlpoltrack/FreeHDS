@@ -16,7 +16,8 @@ _Static_assert(offsetof(struct settings, ilv) == SETTINGS_V1_LEN, "ilv follows t
 _Static_assert(offsetof(struct settings, meas_both) == SETTINGS_V1B_LEN, "meas_both follows the 112-byte record");
 _Static_assert(offsetof(struct settings, trend_span) == SETTINGS_V1C_LEN, "trend_span follows the 120-byte record");
 _Static_assert(offsetof(struct settings, hv_off) == SETTINGS_V1D_LEN, "hv_off follows the 128-byte record");
-_Static_assert(sizeof(struct settings) == 136, "struct settings has padding");
+_Static_assert(offsetof(struct settings, acq_ext) == SETTINGS_V1E_LEN, "acq_ext follows the 136-byte record");
+_Static_assert(sizeof(struct settings) == 144, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
 
 // The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
@@ -99,6 +100,20 @@ void settings_set_dec_proto(struct settings *s, uint8_t p, bool rx) {
     s->dec_ext_check = ext ? (uint8_t)(v ^ DEC_EXT_CHECK) : 0U;
 }
 
+#define ACQ_CHECK 0xA6U
+
+static bool acq_ok(uint8_t v, uint8_t check) {
+    return v == 0 ? check == 0 : check == (uint8_t)(v ^ ACQ_CHECK) && !(v & ~(SETTINGS_A_DEPTH | SETTINGS_A_HRES)) &&
+                                     (v & SETTINGS_A_DEPTH) < SETTINGS_A_DEPTHS;
+}
+
+uint8_t settings_acq(const struct settings *s) { return acq_ok(s->acq_ext, s->acq_check) ? s->acq_ext : 0U; }
+
+void settings_set_acq(struct settings *s, uint8_t v) {  // 0 is written as zeros, like the defaults
+    s->acq_ext = v;
+    s->acq_check = v ? (uint8_t)(v ^ ACQ_CHECK) : 0U;
+}
+
 static bool ilv_block_valid(const void *block) { return ilv_valid(block); }
 // The old thermocouple block: Both in its first byte, the rest spare (any content; older builds take any)
 static bool spare_block_valid(const void *block) { return *(const uint8_t *)block <= 1; }
@@ -117,6 +132,12 @@ static bool tail_valid(const void *block) {
 // The voltage warning: a threshold 0 (default) or 10-250 V, a known colour
 static bool hv_volts_ok(uint8_t v) { return v == 0 || (v >= METER_HV_MIN && v <= METER_HV_MAX); }
 
+// Acquire's block: acq_ext and its check (zero, or the check)
+static bool acq_valid(const void *block) {
+    const uint8_t *b = block;
+    return acq_ok(b[0], b[1]);
+}
+
 static bool hv_valid(const void *block) {
     const uint8_t *b = block;
 #define HV(f) b[offsetof(struct settings, f) - SETTINGS_V1D_LEN]
@@ -129,6 +150,7 @@ const struct slog_block settings_blocks[] = {
     {SETTINGS_V1B_LEN, ilv_block_valid},
     {SETTINGS_V1C_LEN, spare_block_valid},
     {SETTINGS_V1D_LEN, tail_valid},
-    {sizeof(struct settings), hv_valid},
+    {SETTINGS_V1E_LEN, hv_valid},
+    {sizeof(struct settings), acq_valid},
 };
 const int settings_block_count = (int)(sizeof settings_blocks / sizeof settings_blocks[0]);

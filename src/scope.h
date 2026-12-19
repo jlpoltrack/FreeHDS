@@ -95,6 +95,20 @@ bool scope_set_input(int ch, enum scope_input in);  // DC, AC or GND (reg 29, 2 
 bool scope_set_bwl(int ch, bool on);  // the bandwidth limit (reg 2E bit ch-1); false for no such channel
 void scope_set_peak(bool on);  // Acquire > Mode: peak detect (reg 2B) or sample
 bool scope_peak(void);
+// Acquire > Mode: sample, peak detect, or high resolution (our gateware only: false under stock's)
+enum scope_acq { SCOPE_ACQ_SAMPLE, SCOPE_ACQ_PEAK, SCOPE_ACQ_HRES };
+bool scope_set_acq(enum scope_acq m);
+enum scope_acq scope_acq(void);
+bool scope_can_hires(void);
+// Acquire > Record: values a channel asked, one of scope_depth_value(0..SCOPE_DEPTHS-1); a capture holds at most what
+// its format allows (scope_window's len). Stock's gateware: 8000 only (set_depth false for others).
+#define SCOPE_DEPTHS 5U
+#define SCOPE_DEPTH_DEFAULT 1U  // 8000, stock's
+uint32_t scope_depth_value(unsigned i);
+bool scope_set_depth(uint32_t values);
+uint32_t scope_depth(void);
+uint32_t scope_depth_max(void);  // the backend's longest record, values a channel
+bool scope_can_depth(void);
 bool scope_set_roll(enum scope_roll m);  // Auto from 100 ms/div (stock), Roll from 20 ms/div, Normal never; a full setup
 enum scope_roll scope_roll_mode(void);
 // Counts, within +-100 (4 div): stock's position writes. Refused while stopped (the record wouldn't follow).
@@ -177,14 +191,16 @@ struct scope_display {
     uint32_t map_len;    // the record map: record samples, 0 none (rolling)
     int32_t map_start, map_span;  // the screen's window over the record: its first sample (may lie outside), samples
     int32_t map_trig;    // the trigger's sample, < 0 none
+    float rate_hz;       // the shown record's values a second (the top bar)
 };
 void scope_display(struct scope_display *d);
 // After settings_init: the stored state is in. Ours then sets the attenuators, which hold their state through boot.
 void scope_settled(void);
 // After a full setup, the time by which a record begun after it is complete; 0 rolling (WAV: the lease's wait)
 uint32_t scope_fresh_ms(void);
-// Our gateware's generator group (OPEN bit 4) for gen.c: true when it was shut. NULL under stock's, which has none.
-typedef bool (*scope_group_fn)(bool open);
+// Our gateware's generator group (OPEN bit 4) for gen.c: 1 when it was shut, -1 when it can't open (a build's mask,
+// another map), else 0. NULL under stock's, which has none.
+typedef int (*scope_group_fn)(bool open);
 scope_group_fn scope_gen_group(void);
 bool scope_redraw_needed(void);  // stopped, paused or waiting for a trigger: the FPGA must resample (0x11 = 1)
 // Pause (true) a running acquisition for record reads, or end the pause (false): Stop's and Run's writes, the run state

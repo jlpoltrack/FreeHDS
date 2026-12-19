@@ -694,6 +694,16 @@ int main(int argc, char **argv) {
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-root");
 
+    ui_acq_offer(true, true);  // our gateware's Acquire page: Hi-res and Record
+    store[UI_ACQ_MODE & 0xFF] = 2;
+    store[UI_ACQ_DEPTH & 0xFF] = 4;
+    ui_menu_open(&m, &ui_settings_menu, &ops);
+    press(&m, (const int[]){KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_RIGHT}, 5);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-acquire-ours");
+    ui_acq_offer(false, false);
+    store[UI_ACQ_MODE & 0xFF] = store[UI_ACQ_DEPTH & 0xFF] = 0;
+
     ui_menu_open(&m, &ui_gen_menu, &ops);
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-gen");

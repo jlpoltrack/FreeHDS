@@ -28,6 +28,13 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   which the meter writes unchanged, and stock's free-running 54 kHz on the other
   ([docs/gateware-registers.md](docs/gateware-registers.md#the-meters-lines)). A test now fails if our gateware leaves
   any ball stock uses without a port. Not yet run on a scope.
+- Under our gateware ([docs/gateware-firmware.md](docs/gateware-firmware.md) step 5): measurements and the frequency
+  counters from the gateware's own sets, Auto Setup again, record lengths of 4K to 64K a channel (Acquire > Record,
+  `ACQ:MDEPth`; WAV reads stream the longer ones), and high resolution (Acquire > Mode Hi-res, `ACQ:TYPE HRESolution`).
+  Fixes from the review of step 4: a Stop before a new setup's first record shows that record's own rate and timebase;
+  a record completed during a setup is taken; an attenuator change no longer ends a Single with the old range's
+  record; a generator whose group can't open reads off. Stock's gateware: no change (these rows are not offered).
+  Not yet run on a scope.
 - `tools/re/backup.py`: the whole backup over SWD in one command.
 - `tools/re/fabric/`: traces what an FPGA image does with every ball; stock V6.1.0's table is in
   [docs/gateware-tracing.md](docs/gateware-tracing.md).

@@ -334,7 +334,8 @@ static void stock_window(struct scope_window *w) {
 // faster (a column under a sample) 150 - h columns before the trigger
 static void stock_display(struct scope_display *d) {
     unsigned tb = sc.tb_applied;
-    *d = (struct scope_display){.trig_x = -sc.h_win, .s_per_col = (float)timebase_ns(tb) / 25e9f};
+    *d = (struct scope_display){.trig_x = -sc.h_win, .s_per_col = (float)timebase_ns(tb) / 25e9f,
+                                .rate_hz = (float)timebase_rate(tb, !scope_two())};
     struct scope_window w;
     stock_window(&w);
     if (w.roll || !w.len) return;
@@ -602,8 +603,9 @@ static bool wait_flag(uint8_t reg, uint32_t *waited) {
 
 // Stock's whole-record read (08023F00, window 0804160C, blocks 0803EFCC), our code; past the trace, as the screen
 // readout's. scope_deep_restore() puts the acquisition setup back.
-static bool stock_record(int ch, int8_t *dst, unsigned n, uint32_t len, struct deep_info *d) {
+static bool stock_record(int ch, int8_t *dst, uint32_t first, unsigned n, uint32_t len, struct deep_info *d) {
     uint8_t src = ch == 2 ? 0x4C : 0x4B;
+    if (first) return false;  // the readout starts at the record's first sample: callers read from 0 (8000 fit)
     bool ok = false;
     const char *what = "4E";
     fpga_write(0x39, 1);  // deep-read mode
@@ -644,8 +646,11 @@ static void stock_wait_stop(void) {
     if (!wait_flag(0x3E, &waited)) log_printf("deep hold: 3E not 1 after %lu ms", (unsigned long)waited);
 }
 
+static uint32_t stock_depth(void) { return TIMEBASE_DEPTH; }
+
 const struct scope_hw scope_hw_stock = {
-    .depth = TIMEBASE_DEPTH,
+    .depth = stock_depth,
+    .depth_max = TIMEBASE_DEPTH,
     .autoset = true,
     .selfcal = true,
     .init = stock_init,
@@ -663,11 +668,14 @@ const struct scope_hw scope_hw_stock = {
     .force = stock_force,
     .run = stock_run,
     .peak = stock_peak,
+    .hires = 0,      // no high resolution
+    .set_depth = 0,  // 8000 only (stock's 4000 is not modelled)
     .capture = stock_capture,
     .layers = stock_layers,
     .view = stock_view,
     .window = stock_window,
     .display = stock_display,
+    .shown = 0,  // its record follows the setup
     .gen_group = 0,  // no group: the generator is always driven
     .settled = stock_settled,
     .fresh_ms = stock_fresh_ms,

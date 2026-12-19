@@ -196,6 +196,7 @@ static void capture_note(void) {
     sc.cap.valid = true;
     sc.cap.one = !scope_two();
     sc.cap.tb = sc.tb_applied;
+    if (scope_hw->shown) scope_hw->shown(&sc.cap.tb, &sc.cap.one);  // an older setup's: no pan (pannable)
     sc.cap.h = sc.h_win;
     sc.pan.on = false;
 }
@@ -209,11 +210,11 @@ static bool pannable(void) {
 static void hoff_limits(int32_t *lo, int32_t *hi) {
     if (pannable()) {
         struct timebase_pan p;
-        timebase_pan(sc.tb, sc.cap.one, scope_hw->depth, sc.cap.h, hoff, &p);
+        timebase_pan(sc.tb, sc.cap.one, scope_hw->depth(), sc.cap.h, hoff, &p);
         *lo = p.lo;
         *hi = p.hi;
     } else {
-        timebase_hlimits(sc.tb, !scope_two(), scope_hw->depth, lo, hi);
+        timebase_hlimits(sc.tb, !scope_two(), scope_hw->depth(), lo, hi);
     }
 }
 
@@ -236,7 +237,7 @@ static void hoff_recompute(void) { hoff = hclamp(hoff_ps / (int64_t)timebase_col
 
 static void pan_apply(void) {
     struct timebase_pan p;
-    timebase_pan(sc.tb, sc.cap.one, scope_hw->depth, sc.cap.h, hoff, &p);
+    timebase_pan(sc.tb, sc.cap.one, scope_hw->depth(), sc.cap.h, hoff, &p);
     sc.pan.on = true;
     sc.pan.start = p.start;
     sc.pan.first = p.first;
@@ -420,21 +421,50 @@ bool scope_set_display(int ch, bool on) {
     return true;
 }
 
-static bool peak;
+static enum scope_acq acq;
+static uint32_t depth_set = TIMEBASE_DEPTH;
 
 // A new mode takes effect only from a restarted acquisition (2026-12-01: 2B alone changed nothing): Stop, Run, setup
-void scope_set_peak(bool on) {
-    peak = on;
-    scope_hw->peak(on);
+bool scope_set_acq(enum scope_acq m) {
+    if (m > SCOPE_ACQ_HRES || (m == SCOPE_ACQ_HRES && !scope_hw->hires)) return false;
+    acq = m;
+    scope_hw->peak(m == SCOPE_ACQ_PEAK);
+    if (scope_hw->hires) scope_hw->hires(m == SCOPE_ACQ_HRES);
     if (sc.running) {
         scope_hw->run(false);
         scope_hw->run(true);
         setup_current();
         sc.paused = false;
     }
+    return true;
 }
 
-bool scope_peak(void) { return peak; }
+enum scope_acq scope_acq(void) { return acq; }
+bool scope_can_hires(void) { return scope_hw->hires != 0; }
+void scope_set_peak(bool on) { scope_set_acq(on ? SCOPE_ACQ_PEAK : SCOPE_ACQ_SAMPLE); }
+bool scope_peak(void) { return acq == SCOPE_ACQ_PEAK; }
+
+// Record lengths a channel, the menu's order: stock's 4K and 8K, then ours
+static const uint32_t depths[SCOPE_DEPTHS] = {4000, TIMEBASE_DEPTH, 16384, 32768, 65536};
+
+uint32_t scope_depth_value(unsigned i) { return i < SCOPE_DEPTHS ? depths[i] : 0; }
+bool scope_can_depth(void) { return scope_hw->set_depth != 0; }
+uint32_t scope_depth(void) { return depth_set; }
+uint32_t scope_depth_max(void) { return scope_hw->depth_max; }
+
+// Taken at the next capture, as a timebase change: the position clamped to the new limits, running a full setup
+bool scope_set_depth(uint32_t values) {
+    unsigned i = 0;
+    while (i < SCOPE_DEPTHS && depths[i] != values) i++;
+    if (i == SCOPE_DEPTHS || (!scope_hw->set_depth && values != TIMEBASE_DEPTH)) return false;
+    if (values == depth_set) return true;
+    depth_set = values;
+    scope_hw->set_depth(values);
+    hoff_recompute();
+    if (sc.running) setup_current();
+    log_printf("record length %lu", (unsigned long)values);
+    return true;
+}
 
 bool scope_set_roll(enum scope_roll m) {
     if (m > SCOPE_ROLL_OFF) return false;
@@ -724,7 +754,7 @@ bool scope_set_hoff(int32_t h) {
 // The saved setting comes back whatever the screen is doing now; the clamp is the running one
 void scope_hoff_restore(int32_t h) {
     int32_t lo, hi;
-    timebase_hlimits(sc.tb, !scope_two(), scope_hw->depth, &lo, &hi);
+    timebase_hlimits(sc.tb, !scope_two(), scope_hw->depth(), &lo, &hi);
     hoff = h < lo ? lo : h > hi ? hi : h;
     hoff_ps = ps_of(hoff, sc.tb);
     if (sc.running) setup_current();

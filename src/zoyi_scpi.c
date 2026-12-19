@@ -70,14 +70,17 @@ SLOW static int s_only(const scpi_req_t *req) {
 
 // --- system --------------------------------------------------------------------------------------------------
 
-// OpenOSC's capability line (its docs/SCPI_DESKTOP.md): 2 inputs, 8000 points, interleave by timebase, no parallel
+// OpenOSC's capability line (its docs/SCPI_DESKTOP.md): 2 inputs, the longest record (8000; our gateware's 65536),
+// interleave by timebase, no parallel
 // screens, no OpenOSC upload or install; GEN and DMM left out (neither value fits). zoyi_gui shows panels by DATA and CAL.
 // FW is our version; OPENOSC= (ours) the OpenOSC command level we answer (scpi.h).
 static int q_cap(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_str(out, "MODEL=HDS25S,FW=");
     scpi_out_str(out, Z.version);
-    scpi_out_str(out, ",OPENOSC=" OPENOSC_LEVEL ",CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF,CAL=ZERO");
+    scpi_out_str(out, ",OPENOSC=" OPENOSC_LEVEL ",CHAN=2,REC=");
+    scpi_out_int(out, (long)scope_depth_max());
+    scpi_out_str(out, ",INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF,CAL=ZERO");
     return SCPI_OK;
 }
 
@@ -549,12 +552,25 @@ static int q_mdep(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// OpenOSC's: the shortest length that gives each channel at least v values (Acquire > Record shows it); longer than
+// the format holds -222. Stock's gateware: its 8000 only.
 SLOW static int s_mdep(const scpi_req_t *req) {
     long v;
     struct scope_window w;
     if (!scpi_param_long(req->params, &v)) return SCPI_ERR_DATA_TYPE;
     scope_window(&w);
-    return v == (long)w.len ? SCPI_OK : ERR_RANGE;  // the record is the stock bitstream's, 8000 or 4000
+    if (!scope_can_depth()) return v == (long)w.len ? SCPI_OK : ERR_RANGE;  // the stock bitstream's 8000
+    uint32_t was = scope_depth();
+    for (unsigned i = 0; v >= 1 && i < SCOPE_DEPTHS; i++) {
+        uint32_t d = scope_depth_value(i);
+        if (d < (unsigned long)v) continue;
+        scope_set_depth(d);
+        scope_window(&w);  // the format may hold less: two channels 32768, their sums 16384
+        if (w.len >= (unsigned long)v) return SCPI_OK;
+        break;
+    }
+    scope_set_depth(was);
+    return ERR_RANGE;
 }
 
 // --- waveform ------------------------------------------------------------------------------------------------
@@ -579,12 +595,13 @@ SLOW static int s_wpoint(const scpi_req_t *req) {  // STAR, STOP (ctx 0, 1) and 
     int which = (int)(intptr_t)req->ctx;
     if (v != (double)(uint32_t)v) return ERR_RANGE;
     uint32_t n = (uint32_t)v;
+    uint32_t most = scope_depth_max();  // the backend's longest record: stock's 8000
     if (which < 2) {
-        if (n < 1 || n > DEEP_LEN) return ERR_RANGE;
+        if (n < 1 || n > most) return ERR_RANGE;
         if (which == 0) Z.star = n;
         else Z.stop = n;
     } else {
-        if ((n && n < 100) || n > DEEP_LEN) return ERR_RANGE;
+        if ((n && n < 100) || n > most) return ERR_RANGE;
         Z.poin = n;
     }
     return SCPI_OK;
@@ -765,6 +782,73 @@ static int q_pre(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// A window past the record buffer (our gateware's records, to 65536 values) goes out in pieces: each piece's values
+// read from the FPGA behind the last, under the lease, and reduced in place. One channel after the other (WAV:FRAM?).
+static struct stream {
+    bool active, peak;
+    uint8_t nch, i;    // channels to send, the one being sent
+    int chs[2];
+    struct wav_span s;  // over the whole record
+    uint32_t k;         // chs[i]'s next point
+} S;
+
+// chs[i]'s next points into b (room bytes, at most a record buffer's values); 0 when all are out. A read that fails,
+// or a lease let go meanwhile, sends mid-scale for them, so the block keeps the length its header gave.
+static size_t piece(uint8_t *b, size_t room) {
+    while (S.i < S.nch && S.k >= S.s.sent) {
+        S.i++;
+        S.k = 0;
+    }
+    if (S.i >= S.nch) return 0;
+    uint32_t pts = (uint32_t)(room / S.s.stride), left = S.s.sent - S.k;
+    pts = pts < left ? pts : left;
+    uint32_t a = S.s.first + S.k * S.s.stride, e = a + pts * S.s.stride;
+    e = e < S.s.end ? e : S.s.end;
+    struct wav_span sub = {0, e - a, S.s.stride, pts, true};
+    size_t bytes = pts * (S.peak ? 2U : 1U);
+    if (!L.on || deep_read_at(S.chs[S.i], (int8_t *)b, a, e - a) != (int)(e - a)) memset(b, 128, bytes);
+    else wav_extract((const int8_t *)b, b, &sub, S.peak);
+    S.k += pts;
+    return bytes;
+}
+
+static size_t stream_more(const uint8_t *rest, size_t rest_n, const uint8_t **next) {
+    uint8_t *b = (uint8_t *)deep_buffer();
+    if (!next || !S.active) {  // dropped, or already done
+        S.active = false;
+        return rest_n;
+    }
+    L.at = board_millis();
+    if (rest_n) memmove(b, rest, rest_n);
+    size_t room = DEEP_BUF_LEN - rest_n, n = piece(b + rest_n, room < DEEP_LEN ? room : DEEP_LEN);
+    if (!n) {
+        S.active = false;
+        return rest_n;
+    }
+    *next = b;
+    return rest_n + n;
+}
+
+// The block's header for n bytes still to come: "#<digits><n>"
+static void block_head(scpi_out_t *out, uint32_t n) {
+    char d = '1';
+    for (uint32_t t = n; t >= 10U; t /= 10U) d++;
+    scpi_out_str(out, "#");
+    scpi_out_bytes(out, &d, 1);
+    scpi_out_int(out, (long)n);
+}
+
+static int stream_start(scpi_out_t *out, const int *chs, int nch, const struct wav_span *s, bool peak) {
+    if (out->overflow) return SCPI_ERR_TOO_MUCH_DATA;
+    S = (struct stream){.active = true, .peak = peak, .nch = (uint8_t)nch, .s = *s};
+    S.chs[0] = chs[0];
+    S.chs[1] = nch > 1 ? chs[1] : 0;
+    out->ext = (const uint8_t *)deep_buffer();
+    out->ext_len = piece((uint8_t *)deep_buffer(), DEEP_LEN);
+    out->more = stream_more;
+    return SCPI_OK;
+}
+
 static int q_data(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct rec r;
@@ -774,6 +858,11 @@ static int q_data(const scpi_req_t *req, scpi_out_t *out) {
     bool peak = Z.peak && Z.poin && s.stride >= 2;
     int e = lease_take();
     if (e) return reply_nan(out, e);
+    if (s.end > DEEP_LEN) {  // our gateware's longer records: in pieces
+        int ch[1] = {Z.source};
+        block_head(out, s.sent * (peak ? 2U : 1U));
+        return stream_start(out, ch, 1, &s, peak);
+    }
     if (deep_read(Z.source, deep_buffer(), s.end) < 0) return reply_nan(out, ERR_NO_DATA);
     uint32_t bytes = wav_extract(deep_buffer(), (uint8_t *)deep_buffer(), &s, peak);
     scpi_out_block(out, deep_buffer(), bytes);
@@ -830,7 +919,8 @@ static int frame_reply(scpi_out_t *out, uint32_t start, uint32_t stop, uint32_t 
     lease_drop();  // OpenOSC: each frame is a newer record (the same one while stopped)
     int e = lease_take();
     if (e) return reply_nan(out, e);
-    if (deep_read(chs[0], deep_buffer(), s.end) < 0) return reply_nan(out, ERR_NO_DATA);
+    bool pieces = s.end > DEEP_LEN;  // our gateware's longer records
+    if (!pieces && deep_read(chs[0], deep_buffer(), s.end) < 0) return reply_nan(out, ERR_NO_DATA);
     // the header: "#9" and nine digits for the length, patched when the lines are in
     scpi_out_str(out, "#9000000000");
     size_t text0 = out->len;
@@ -847,6 +937,7 @@ static int frame_reply(scpi_out_t *out, uint32_t start, uint32_t stop, uint32_t 
         out->buf[i] = (char)('0' + total % 10U);
         total /= 10U;
     }
+    if (pieces) return stream_start(out, chs, nch, &s, peak);
     wav_extract(deep_buffer(), (uint8_t *)deep_buffer(), &s, peak);
     out->ext = (const uint8_t *)deep_buffer();
     out->ext_len = bytes;
@@ -950,9 +1041,15 @@ static int q_meas(const scpi_req_t *req, scpi_out_t *out) {
     if (!s.range) return reply_nan(out, ERR_RANGE);
     int e = lease_take();  // OpenOSC: the leased record, as WAV:SEQ? names it
     if (e) return reply_nan(out, e);
-    if (deep_read(Z.source, deep_buffer(), s.end) < 0) return reply_nan(out, ERR_NO_DATA);
     struct wav_meas m;
-    wav_measure(deep_buffer(), s.first, s.end, r.rate, r.vdiv, r.pos, &m);
+    if (s.end > DEEP_LEN) {  // our gateware's longer records: the window's first record buffer of values
+        uint32_t n = s.end - s.first < DEEP_LEN ? s.end - s.first : DEEP_LEN;
+        if (deep_read_at(Z.source, deep_buffer(), s.first, n) != (int)n) return reply_nan(out, ERR_NO_DATA);
+        wav_measure(deep_buffer(), 0, n, r.rate, r.vdiv, r.pos, &m);
+    } else {
+        if (deep_read(Z.source, deep_buffer(), s.end) < 0) return reply_nan(out, ERR_NO_DATA);
+        wav_measure(deep_buffer(), s.first, s.end, r.rate, r.vdiv, r.pos, &m);
+    }
     for (int i = 0; i < 15; i++) {
         if (i) scpi_out_str(out, ",");
         if (m.v[i] != m.v[i]) scpi_out_str(out, "NAN");

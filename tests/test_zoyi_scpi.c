@@ -30,7 +30,10 @@ static int fails;
     } while (0)
 
 // --- the fake scope ---------------------------------------------------------------------------------------------
-static int8_t rec[2][DEEP_LEN];
+#define LONG_LEN 65536U  // our gateware's longest record
+static int8_t rec[2][LONG_LEN];
+static uint32_t win_len = 8000, depth_max = 8000, depth_set = 8000;  // stock's; test_long sets ours
+static unsigned reads_at;  // deep_read_at calls
 static int8_t buf[DEEP_BUF_LEN];
 static struct scope_channel ch[2] = {{true, 5, 0, 10, SCOPE_IN_DC, false, 5}, {true, 5, 0, 10, SCOPE_IN_DC, false, 5}};  // range 5 = 500 mV? the table below
 static struct scope_trigger trig = {1, false, SCOPE_SWEEP_AUTO, 0, 0, false};
@@ -57,6 +60,27 @@ uint16_t keys_code(void) { return key_down; }
 void uart_link_poll(void) { link_polls++; }
 
 int8_t *deep_buffer(void) { return buf; }
+int deep_read_at(int c, int8_t *dst, uint32_t first, unsigned n) {
+    if (read_fail || first > win_len) return -1;
+    if (n > win_len - first) n = win_len - first;
+    if (n > DEEP_LEN) n = DEEP_LEN;
+    reads_at++;
+    memcpy(dst, rec[c - 1] + first, n);
+    read_capture[c - 1] = capture;
+    return (int)n;
+}
+uint32_t scope_depth_max(void) { return depth_max; }
+bool scope_can_depth(void) { return depth_max > 8000; }
+uint32_t scope_depth(void) { return depth_set; }
+uint32_t scope_depth_value(unsigned i) {
+    static const uint32_t d[SCOPE_DEPTHS] = {4000, 8000, 16384, 32768, 65536};
+    return i < SCOPE_DEPTHS ? d[i] : 0;
+}
+bool scope_set_depth(uint32_t v) {  // two channels hold 32768 at most
+    depth_set = v;
+    win_len = v < 32768 ? v : 32768;
+    return true;
+}
 int deep_read(int c, int8_t *dst, unsigned n) {
     if (read_fail) return -1;
     if (n > DEEP_LEN) n = DEEP_LEN;
@@ -85,7 +109,7 @@ void deep_resume(bool r) {
     info.setup_ms = board_millis();  // a full setup: the acquisition starts again
 }
 void scope_window(struct scope_window *w) {
-    *w = (struct scope_window){852, 20, 300, win_rate, 8000, rolling, 0, 3967, 4031, 4033, 0};
+    *w = (struct scope_window){852, 20, 300, win_rate, win_len, rolling, 0, 3967, 4031, 4033, 0};
 }
 uint32_t scope_fresh_ms(void) {  // stock's (scope_hw_stock.c): the record's time and an eighth, plus 5 ms
     return rolling ? 0 : (uint32_t)(8000.0 * 1000.0 / win_rate * 1.125) + 5U;
@@ -222,6 +246,37 @@ static bool run(const char *line, size_t keep) {
     }
     reply[reply_len] = 0;
     return true;
+}
+
+// The same with every piece the producer gives (the transport keeps KEEP bytes of each as the next call's rest)
+static void run_all(const char *line, size_t keep, uint8_t *dst, size_t cap, size_t *len) {
+    static char lb[SCPI_LINE_MAX + 1];
+    scpi_out_t out = {.buf = tb, .cap = sizeof tb};
+    strcpy(lb, line);
+    *len = 0;
+    if (!scpi_execute(lb, strlen(lb), &out)) return;
+    memcpy(dst, tb, out.len);
+    *len = out.len;
+    const uint8_t *p = out.ext;
+    size_t n = out.ext_len;
+    while (p) {
+        size_t cut = out.more && n > keep ? n - keep : n;
+        CHECK(*len + cut <= cap);
+        memcpy(dst + *len, p, cut);
+        *len += cut;
+        if (!out.more) break;
+        uint8_t rest[64];
+        memcpy(rest, p + cut, n - cut);
+        const uint8_t *next = NULL;
+        size_t m = out.more(rest, n - cut, &next);
+        if (m == n - cut) {  // done: the rest goes out as it is
+            memcpy(dst + *len, rest, m);
+            *len += m;
+            break;
+        }
+        p = next;
+        n = m;
+    }
 }
 
 static const char *q(const char *line) {
@@ -511,6 +566,67 @@ static void test_lease(void) {
     q("RUN;STOP");
     CHECK(seq_of("WAV:SEQ?") == s + 1 && !paused);
     q("RUN");
+    clear_errors();
+}
+
+// Our gateware's records past the record buffer: WAV:DATA? and WAV:FRAM? in pieces, every byte the record's; ACQ:MDEP
+static void test_long(void) {
+    static uint8_t big[2 * LONG_LEN + 400];
+    size_t n;
+    depth_max = LONG_LEN;
+    for (int c = 0; c < 2; c++) {
+        for (unsigned i = 0; i < LONG_LEN; i++)
+            rec[c][i] = (int8_t)((c ? 40 : 90) * sin(i * (c ? 0.0005 : 0.0002)) + (i % 7));
+    }
+    CHECK(strstr(q("SYST:CAP?"), ",REC=65536,") != NULL);
+    q("ACQ:MDEP 20000");  // two channels: the shortest that holds it, 32768
+    CHECK(err() == 0 && depth_set == 32768 && strcmp(q("ACQ:MDEP?"), "32768") == 0);
+    q("ACQ:MDEP 40000");  // 65536 asked, two channels hold 32768: refused, the length as it was
+    CHECK(err() == -222 && depth_set == 32768 && win_len == 32768);
+    q("WAV:SNAP;:WAV:POIN 0;:WAV:STAR 1;:WAV:SOUR CHAN2");
+    CHECK(strcmp(q("WAV:STOP 40000;:WAV:STOP?"), "40000") == 0 && err() == 0);  // within ours' 65536, past this record
+    CHECK(strcmp(q("WAV:DATA?"), "NAN") == 0 && err() == -222);
+    q("WAV:STOP 70000");  // past the longest
+    CHECK(err() == -222);
+    q("WAV:STOP 32768");
+    for (size_t keep = 0; keep <= 56; keep += 56) {
+        reads_at = 0;
+        run_all("WAV:DATA?", keep, big, sizeof big, &n);
+        bool same = n == 7 + 32768 + 0 && memcmp(big, "#532768", 7) == 0;
+        for (unsigned i = 0; same && i < 32768; i++) same = big[7 + i] == wav_byte(rec[1][i]);
+        CHECK(same && reads_at == 5);  // 8000 values a piece
+        q("WAV:SNAP");
+    }
+    // a window with points: every 3rd value from 101 to 30100, PEAK as min and max of each 3
+    q("WAV:STAR 101;:WAV:STOP 30100;:WAV:POIN 10000;:WAV:POIN:MODE PEAK;:WAV:SOUR CHAN1");
+    run_all("WAV:DATA?", 56, big, sizeof big, &n);
+    bool same = n == 7 + 20000 && memcmp(big, "#520000", 7) == 0;
+    for (unsigned k = 0; same && k < 10000; k++) {
+        int8_t lo = 127, hi = -128;
+        for (unsigned i = 100 + 3 * k; i < 103 + 3 * k; i++) {
+            lo = rec[0][i] < lo ? rec[0][i] : lo;
+            hi = rec[0][i] > hi ? rec[0][i] : hi;
+        }
+        same = big[7 + 2 * k] == wav_byte(lo) && big[8 + 2 * k] == wav_byte(hi);
+    }
+    CHECK(same);
+    // WAV:FRAM? of both channels' whole records: the header's lines, then CH1's bytes and CH2's
+    q("WAV:SNAP;:WAV:STAR 1;:WAV:STOP 32768;:WAV:POIN 0;:WAV:POIN:MODE STR");
+    run_all("WAV:FRAM?", 56, big, sizeof big, &n);
+    const char *nl = memchr(big, '\n', n);
+    nl = nl ? memchr(nl + 1, '\n', n) : NULL;
+    nl = nl ? memchr(nl + 1, '\n', n) : NULL;  // seq line, CHAN1's, CHAN2's
+    size_t head = nl ? (size_t)(nl + 1 - (const char *)big) : 0;
+    char digits[10] = {0};
+    memcpy(digits, big + 2, 9);  // "#9" and nine digits of length
+    same = head && n == head + 2 * 32768 && atol(digits) == (long)(n - 11);
+    for (unsigned i = 0; same && i < 32768; i++)
+        same = big[head + i] == wav_byte(rec[0][i]) && big[head + 32768 + i] == wav_byte(rec[1][i]);
+    CHECK(same);
+    q("WAV:SNAP;:WAV:POIN 0;:WAV:STOP 8000");
+    depth_max = win_len = depth_set = 8000;
+    q("WAV:STOP 8001");  // stock's again: 8000 at most
+    CHECK(err() == -222 && strstr(q("SYST:CAP?"), ",REC=8000,") != NULL);
     clear_errors();
 }
 
@@ -844,6 +960,7 @@ int main(void) {
     clear_errors();
 
     test_lease();
+    test_long();
     test_replywait();
     clear_errors();
     printf(fails ? "test_zoyi_scpi: %d failures\n" : "test_zoyi_scpi: all passed\n", fails);
