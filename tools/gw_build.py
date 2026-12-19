@@ -61,9 +61,14 @@ MUST_STAY = ("EG_PHY_PLL", "EG_LOGIC_MBOOT")
 # it only listens to take stock's levels as pulls (but the bus's and the clock's, which keep pins.adc's), and the ports
 # its logic uses (None: all); the others only hold a ball's pull. "stage": the bench stage whose groups it drives; only
 # with one does a build write a bitstream (an image drives the groups that passed and the one under test, no other)
+PANEL = ("lcd_clk", "lcd_hsync", "lcd_vsync", "lcd_de", "lcd_rgb", "lcd_reset", "lcd_cs", "lcd_scl", "lcd_sda",
+         "backlight")
 TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": False, "uses": None, "stage": None},
         "fh_bus_top": {"sdc": "constraints/timing_bus.sdc", "drive": ("bus_d",), "pulls": True, "stage": 2,
-                       "uses": ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m", "adc_a", "adc_b")}}
+                       "uses": ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m", "adc_a", "adc_b")},
+        "fh_bench_top": {"sdc": "constraints/timing_bench.sdc", "drive": ("bus_d", *PANEL), "pulls": True, "stage": 3,
+                         "uses": ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m", "adc_a", "adc_b",
+                                  *PANEL)}}
 TOP = "fh_top"
 OWN_PULL = ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m")
 LEVELS = ROOT / "out/fabric/stock-levels.csv"
@@ -181,8 +186,9 @@ def stock_pull(row):
 
 
 def with_pulls(text, levels):
-    """(pin file, faults): each port but the bus's and the clock's gets the pull of stock's level on its ball, and
-    no ball stock holds otherwise is left to the pull-up TD gives balls the design doesn't use."""
+    """(pin file, faults): each port the top only listens to, but the bus's and the clock's, gets the pull of stock's
+    level on its ball, and no ball stock holds otherwise is left to the pull-up TD gives balls the design doesn't
+    use."""
     out, bad, seen = [], [], set()
     for line in text.splitlines(True):
         m = re.match(r"^\s*set_pin_assignment\s*\{\s*(\S+)\s*\}\s*\{([^}]*)\}", line)
@@ -192,7 +198,7 @@ def with_pulls(text, levels):
         port, attrs = m[1], dict(re.findall(r"(\w+)\s*=\s*([\w.]+)", m[2]))
         ball = attrs.get("LOCATION")
         seen.add(ball)
-        if port.split("[")[0] in OWN_PULL:
+        if port.split("[")[0] in (*OWN_PULL, *(TOPS[TOP]["drive"] or ())):
             out.append(line)
             continue
         row = levels.get(ball)
@@ -276,7 +282,7 @@ def io_checks(area, pin_text):
             bad.append(f"{port} on {ball}: {pad['standard']}, stock's {'/'.join(sorted(io['standard']))}")
         if io["drive"] and pad["drive"] not in io["drive"]:
             bad.append(f"{port} on {ball}: drive {pad['drive']}, stock's {'/'.join(sorted(io['drive']))}")
-        if not TOPS[TOP]["pulls"] and pad["pull"] != io["pull"]:
+        if (not TOPS[TOP]["pulls"] or way == "out") and pad["pull"] != io["pull"]:
             bad.append(f"{port} on {ball}: pull {pad['pull']}, stock's {io['pull']}")
         slew = attrs.get(port, {}).get("SLEWRATE")
         if io["slew"] and slew not in io["slew"]:
@@ -469,11 +475,12 @@ def td(work, host, folder):
     if ok and (OUT / f"{TOP}.bin").exists():
         bad = bit_checks(OUT / f"{TOP}.bin", PIN_TEXT, TOPS[TOP]["drive"])
         bad += image_io(read_image(OUT / f"{TOP}.bin"), PIN_TEXT)
-        if TOPS[TOP]["drive"] == ("bus_d",):
+        if TOPS[TOP]["drive"]:
             drives = driver_faults(OUT / f"{TOP}.bin")
             bad += drives
             print("TD: what the bitstream can drive (tools/re/fabric/drivers.py): " + (f"{len(drives)} faults" if drives
-                  else "only the 16 data balls, each only while NE and NOE are low"))
+                  else "the 16 data balls only while NE and NOE are low" + ("" if TOPS[TOP]["drive"] == ("bus_d",) else
+                  ", and the open groups' outputs")))
         for w in bad:
             print("  " + w)
         print(f"TD: the bitstream read back: {len(bad) or 'no'} ball{'s' if len(bad) != 1 else ''} differ from the pin "
@@ -510,12 +517,12 @@ def bit_checks_balls(balls, pin_text, drive):
 
 
 def driver_faults(image):
-    """tools/re/fabric/drivers.py on a bitstream that may drive only the bus's data."""
+    """tools/re/fabric/drivers.py on a bitstream: what it may drive beside the bus's data is its top's."""
     sys.path.insert(0, str(ROOT / "tools/re/fabric"))
     import drivers
     if not drivers.MAP.exists():
         return [f"{drivers.MAP} missing: what the image can drive isn't proven (docs/development.md)"]
-    return drivers.faults(str(image))
+    return drivers.faults(str(image), out=drivers.signal_balls(TOPS[TOP]["drive"]))
 
 
 def read_image(image):
@@ -692,8 +699,9 @@ def main():
     ap.add_argument("--no-td", action="store_true", help="Yosys only")
     ap.add_argument("--commit", help="the commit of a copy without .git")
     ap.add_argument("--top", choices=sorted(TOPS), default="fh_top",
-                    help="fh_bus_top: stage 2's image (docs/gateware-bench.md); reports in build/gateware/<top>/")
-    ap.add_argument("--levels", default=str(LEVELS), help="fh_bus_top: stock's level on each ball (stocklevels.py)")
+                    help="fh_bus_top: stage 2's image, fh_bench_top: stage 3's on "
+                    "(docs/gateware-bench.md); reports in build/gateware/<top>/")
+    ap.add_argument("--levels", default=str(LEVELS), help="a stage's top: stock's level on each ball (stocklevels.py)")
     ap.add_argument("--seed", type=int, choices=range(8), metavar="0-7",
                     help=f"TD's place seed, this one only (default: {', '.join(map(str, SEEDS))} until one meets)")
     a = ap.parse_args()

@@ -111,9 +111,9 @@ block new against its testbench.
 ## Safety
 
 - **An image drives only the groups that have passed their stage and the one under test** (owner, 2026-12-19). `build.tcl` writes a
-  bitstream only with `constraints/pins.adc` and for a top that `gw_build.py`'s `TOPS` gives a bench stage: `fh_bus_top` so
-  far. `fh_top` drives every group, so it gets none: each later stage needs its own top, or `fh_top` with the groups not yet
-  open as inputs with stock's pulls.
+  bitstream only with `constraints/pins.adc` and for a top that `gw_build.py`'s `TOPS` gives a bench stage: `fh_bus_top`
+  (stage 2) and `fh_bench_top` (from 3 on: the full design, its groups opened one stage at a time, the others inputs with stock's
+  pulls). `fh_top` drives every group, so it gets none.
   `tools/gw_build.py` refuses a port without a ball and a ball that stock doesn't drive that way.
 - **A ball is driven only if stock's image on this unit drives it**, with the same standard, and for the same purpose.
 - **The lock has a bit for each group:** panel, ADC, front end, generator. The meter's lines are no group (2026-12-18): they
@@ -142,7 +142,7 @@ Every stage's commands, expected output, stop conditions and measurements: [gate
 |---|---|---|
 | 1 | The steps of "When the hardware arrives" in [gateware.md](gateware.md#when-the-hardware-arrives): backup, its FPGA image traced, golden copy, way back proven, pins mapped. A baseline under stock: every range and coupling with a known signal, the generator read by the scope itself, current drawn, a cold start into the loader (does the panel show without `F8`?), and package 0's open measurements | table, trace and mapping agree; then `pins.adc` is made |
 | 2 | **A small image: bus and clock balls only** (`fh_bus_top`; every other ball stock uses an input with the pull of stock's level there), read back first with `fpgaio.py` and `trace.py`. One run of seconds (`gw_bench.py stage2`): IDs, bus test, then the ADC port's own count through `ADC_LIVE` (the MXT2088 has no test pattern; frame memory and the pattern through the record wait for stage 3's full image), reload back to stock | the read-back equals the table; no error in ten million accesses |
-| 3 | The full image, read back the same way. Only the panel group opens | FreeHDS's screens stand still and have the right colours |
+| 3 | The full design (`fh_bench_top`), read back the same way, driving only the bus and the panel; then the buzzer, probe compensation and meter lines | FreeHDS's screens stand still and have the right colours |
 | 4 | ADC group: clocks on, phase and edge swept on a slow ramp | bit order right; no jump in 10 million samples over a wide part of the sweep |
 | 5 | Front end, one line at a time, the attenuator last; the attenuator lines' level from configuration to the first FE_ATT write, booted at 200 and 500 mV/div | each range and coupling reads as in the baseline; the relay doesn't move before that write |
 | 6 | Capture, triggers, traces, measurements | the host tests that need a scope pass |

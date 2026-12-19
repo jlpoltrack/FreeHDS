@@ -12,6 +12,7 @@ core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one
 
 | File in `gateware/rtl/` | Does |
 |---|---|
+| `fh_bench_top.v` | `fh_top` for the bench stages from 3 on: only the groups open so far are driven |
 | `fh_top.v` | Pads, clock, reset (until 0.5 ms after the PLL locks) and the vendor wrappers around `fh_core.v` |
 | `bus_slave.v` | The MCU's asynchronous bus into the 125 MHz domain |
 | `sys_regs.v` | ID, version, build, status, scratch, the reload request, the hardware lock |
@@ -141,7 +142,7 @@ gateware/
   rtl/            our Verilog, one module per file
   rtl/vendor/     thin wrappers for Anlogic primitives (PLL, I/O delay, DDR), each with a simulation model
   sim/            run.py (lint and every testbench), tb/ (testbenches, the MCU bus), models/ (the vendor cells)
-  constraints/    timing.sdc (timing_bus.sdc: fh_bus_top); pins.adc, the balls (README.md)
+  constraints/    timing.sdc (timing_bus.sdc: fh_bus_top, timing_bench.sdc: fh_bench_top); pins.adc, the balls (README.md)
   build.tcl       TD batch flow (as in gateware.md)
 tools/gw_build.py runs Yosys, and TD here or on a build host; reports to build/gateware/ (--top fh_bus_top: stage 2's
   bus-and-clock image, rtl/fh_bus_top.v and fh_bus_core.v, to build/gateware/fh_bus_top/)

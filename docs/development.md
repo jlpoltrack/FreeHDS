@@ -102,6 +102,7 @@ OSS CAD Suite (2026-12-17 used; on PATH, in `$OSS_CAD_SUITE`, or in
     python3 tools/gw_build.py              # Yosys, and TD if FREEHDS_TD_HOST and FREEHDS_TD_DIR are set
     python3 tools/gw_build.py --seed 2     # TD's place seed 2 only (by default 0, then 1-3 while timing fails)
     python3 tools/gw_build.py --top fh_bus_top   # stage 2's image: bus, clock, ADC balls; to build/gateware/fh_bus_top/
+    python3 tools/gw_build.py --top fh_bench_top # stage 3's on: the full design, only the open groups driven
                                                  # its other balls pulled as stock holds them: needs --levels (below)
 
 The testbenches: `bus` (the bus slave against an EXMC model with drifting phase and late lines, the data lines'
@@ -125,7 +126,7 @@ against `gateware/sim/trace_model.py`, and each picture's measurements, after it
 pass and its last, and its 600 screen points against the same model), `ref` (the two reference slots through REF_*
 over a record's live traces: both, one, none, rewritten and cut at the area's edges, pixel by pixel against
 `gateware/sim/ref_model.py`, the first picture read back too; a last case's words carry one wrong word, which must show
-in its column alone), `bustop` (stage 2's `fh_bus_top`: the lock
+in its column alone), `benchtop` (`tb_top`'s checks on `fh_bench_top`, the shut groups' balls floating), `bustop` (stage 2's `fh_bus_top`: the lock
 reset, IDs, SCRATCH under 900 rounds of the firmware's bus test at its timing and the shortest, the ADC port raw and
 counting, every other index reading 0, the reload, and the data lines never driven against the MCU), `freq` (the measurements' port through the bus
 at the firmware's and the shortest timing, values on the levels' edges, an unshown pass; both frequency counters on

@@ -352,7 +352,7 @@ class Adc(unittest.TestCase):
 class Stage2(unittest.TestCase):
     """The one run of stage 2's image: golden is loaded again however it ends."""
 
-    def run_with(self, version=0x8001, stuck=0, gateware="freehds", back=True, fail=0, broken=False, slow=False):
+    def run_with(self, version=0x8001, stage=gb.stage2, stuck=0, gateware="freehds", back=True, fail=0, broken=False, slow=False):
         state = dict(gateware=gateware, tries=0, golden=0, t=0.0)
         links = []
 
@@ -387,7 +387,7 @@ class Stage2(unittest.TestCase):
         def sleep(t):
             state["t"] += t
         with redirect_stdout(io.StringIO()) as out:
-            v = gb.stage2(args(count=3_000_000), open_, sleep=sleep, now=lambda: state["t"])
+            v = stage(args(count=3_000_000), open_, sleep=sleep, now=lambda: state["t"])
         return v, state["golden"], out.getvalue()
 
     def test_good(self):
@@ -395,6 +395,14 @@ class Stage2(unittest.TestCase):
         self.assertEqual((v, golden), (gb.SAME, 1))
         self.assertIn("no access in 3,000,000 failed", text)
         self.assertIn("stock's gateware runs again", text)
+
+    def test_stage3(self):
+        v, golden, text = self.run_with(version=1, stage=gb.stage3)
+        self.assertEqual((v, golden), (gb.SAME, 1))
+        self.assertIn("LOOK AT THE SCREEN", text)
+        self.assertNotIn("ADC port", text)
+        self.assertEqual(self.run_with(stage=gb.stage3)[:2], (gb.STOP, 1))     # stage 2's image
+        self.assertEqual(self.run_with(version=1, stage=gb.stage3, broken=True)[:2], (gb.STOP, 1))
 
     def test_golden_whatever_happens(self):
         for kw in (dict(version=0x0001), dict(stuck=0x100), dict(broken=True), dict(gateware="none")):

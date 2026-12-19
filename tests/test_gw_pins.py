@@ -54,6 +54,36 @@ class Pins(unittest.TestCase):
         self.bad(self.good + "set_pin_assignment { more } { LOCATION = J4; }\n", "more: no such port")
         self.bad(self.good + "set_pin_assignment broken\n", "isn't understood")
 
+    def test_bench_top(self):
+        """The later stages' top drives the open groups' outputs and the bus's data, keeps stock's settings on them and
+        takes stock's levels as pulls elsewhere; drivers.py, which gateware.py write asks, opens the same groups."""
+        sys.path.insert(0, str(gw_build.ROOT / "tools/re/fabric"))
+        import drivers
+        gw_build.TOP = "fh_bench_top"
+        try:
+            drive = gw_build.TOPS["fh_bench_top"]["drive"]
+            self.assertEqual(sorted(drive), sorted(("bus_d", *drivers.OPENED)))
+            out = {p for p, way in gw_build.ports().items() if way == "out"}
+            self.assertEqual({p.split("[")[0] for p in out}, set(drivers.OPENED))
+            self.assertEqual({r["ball"] for r in gw_build.traced() if r["signal"] in out},
+                             drivers.signal_balls(drivers.OPENED))
+            own = gw_build.own_lines(self.good)
+            self.assertEqual(own, self.good)
+            self.assertEqual(gw_build.check_pins(own), [])
+            levels = {r["ball"]: {"signal": r["signal"], "stock": r["direction"], "level": "1", "pull": "PULLUP"}
+                      for r in gw_build.traced()}
+            text, bad = gw_build.with_pulls(own, levels)
+            self.assertEqual(bad, [])
+            line = {x.split()[2]: x for x in text.splitlines() if x.startswith("set_pin")}
+            self.assertIn(line["lcd_clk"] + "\n", own)
+            self.assertIn("PULLTYPE = PULLUP", line["dac_d[0]"])
+            self.assertNotIn("DRIVESTRENGTH", line["fe_att[0]"])
+            gw_build.TOPS["fh_bench_top"]["drive"] = ("bus_d",)
+            self.bad(own, "lcd_clk: fh_bench_top drives only")
+        finally:
+            gw_build.TOPS["fh_bench_top"]["drive"] = ("bus_d", *gw_build.PANEL)
+            gw_build.TOP = "fh_top"
+
     def test_bus_top(self):
         """Stage 2's top takes its own ports' lines of the full file, and drives only the bus's data."""
         full = self.good

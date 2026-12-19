@@ -56,7 +56,8 @@ def bench_files(name):
     """Everything a bench is built from, in the order the simulators take it."""
     rtl, vendor = sources()
     models = sorted(str(p) for p in (GW / "sim/models").glob("*.v"))
-    return [str(GW / f"sim/tb/tb_{name}.v"), str(GW / "sim/tb/mcu_bus.v"), *rtl, *vendor, *models]
+    shared = [str(GW / "sim/tb/tb_top.v")] if name == "benchtop" else []
+    return [str(GW / f"sim/tb/tb_{name}.v"), *shared, str(GW / "sim/tb/mcu_bus.v"), *rtl, *vendor, *models]
 
 
 def run(cmd, bench=None, **kw):
@@ -81,7 +82,8 @@ VL_FLAGS = ["--binary", "--timing", "--timescale", "1ns/1ps", "-Wno-lint", "-Wno
 
 
 # Benches that stay on Icarus under --sim verilator, and why (two states only: no z in a register)
-ICARUS_ONLY = {"bus": "its pad's delay is a register that holds z, so Verilator's reads never wait for it"}
+ICARUS_ONLY = {"benchtop": "it checks that the shut groups' balls float",
+               "bus": "its pad's delay is a register that holds z, so Verilator's reads never wait for it"}
 
 
 def vl_build(name, jobs):
@@ -115,10 +117,10 @@ def vl_build(name, jobs):
 
 # seconds alone, 2026-12-17: the longest start first
 SLOW = {"panel": 250, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "trace": 150,
-        "front": 28, "gen": 90, "freq": 45, "bustop": 20, "acfilter": 146, "ref": 60, "start": 185}
+        "front": 28, "gen": 90, "freq": 45, "bustop": 20, "benchtop": 47, "acfilter": 146, "ref": 60, "start": 185}
 
 
-TOPS = ("fh_top", "fh_bus_top")              # the full image and stage 2's (tools/gw_build.py --top)
+TOPS = ("fh_top", "fh_bus_top", "fh_bench_top")     # the full image, stage 2's, the later stages' (tools/gw_build.py)
 
 
 def lint():

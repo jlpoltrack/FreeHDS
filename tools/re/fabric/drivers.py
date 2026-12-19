@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""What an image of ours can drive, when only the bus may: proven from the bitstream before it is loaded (offline).
+"""What an image of ours can drive: proven from the bitstream before it is loaded (offline).
 
     python3 tools/re/fabric/drivers.py IMAGE [MAP]      # MAP: out/fabric/fabric-map.json
 
-Every ball is an input or unused but the MCU's 16 data balls, and each of those has an output enable that is plain
-logic of NE (D14) and NOE (E15) alone, on only while both are low. With no register in between, no clock, reset or
-state of ours can make it drive at another time. The enable drives at 1, as stock's does (its 63 read indexes are the 1s of its
-table). It stands in for the warm check, which the owner ended (2026-12-19; docs/gateware-bench.md rule 5).
-tools/gw_build.py runs it on stage 2's image and leaves none that fails; tools/gateware.py write runs it again.
+Every ball is an input or unused but the outputs of the groups open so far (OPENED) and the MCU's 16 data balls. Each
+data ball's output enable is plain logic of NE (D14) and NOE (E15) alone, on only while both are low. With no register
+in between, no clock, reset or state of ours can make it drive at another time. The enable drives at 1, as stock's does
+(its 63 read indexes are the 1s of its table). It stands in for the warm check, which the owner ended (2026-12-19; docs/gateware-bench.md rule 5).
+tools/gw_build.py runs it on each stage's image and leaves none that fails; tools/gateware.py write runs it again.
 """
+import csv
 import pathlib
 import sys
 
@@ -18,6 +19,16 @@ import trace
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 MAP = ROOT / "out/fabric/fabric-map.json"
 NE, NOE = "D14", "E15"
+# Outputs an image may drive beside the bus's data: the groups that passed their bench stage and the one under test
+# (owner, 2026-12-19; AGENTS.md). Grows by one group a stage, with gateware/rtl/fh_bench_top.v. Stage 3: the panel
+OPENED = ("lcd_clk", "lcd_hsync", "lcd_vsync", "lcd_de", "lcd_rgb", "lcd_reset", "lcd_cs", "lcd_scl", "lcd_sda",
+          "backlight")
+
+
+def signal_balls(names):
+    """The balls of balls.csv where stock drives one of these signals out (names without index)."""
+    with open(ROOT / "gateware/constraints/balls.csv") as f:
+        return {r["ball"] for r in csv.DictReader(f) if r["direction"] == "out" and r["signal"].split("[")[0] in names}
 
 
 def enable_fault(names, table):
@@ -40,15 +51,16 @@ def enable_wire(x, y, pad):
     return x, y, "c%d" % (pad in (1, 2))
 
 
-def faults(image, db_path=MAP):
-    """What in the image could drive a ball but the bus's data in a read; [] when nothing can."""
+def faults(image, db_path=MAP, out=()):
+    """What in the image could drive a ball but the bus's data in a read and the outputs out; [] when nothing can."""
     t = trace.Trace.__new__(trace.Trace)        # its readings without its search for stock's registers
     db = fabric.load(db_path)
     t.n = fabric.Net(fabric.Image(image, db, None), db)
     t.balls = trace.fpgaio.decode(t.n.im.bits, trace.fpgaio.load_db())
     t.at = {trace.pad_tile(r["site"]): b for b, r in t.balls.items()}
-    bad = [f"{b}: {r['direction']}, only the bus's data may drive" for b, r in sorted(t.balls.items())
-           if r["direction"] not in ("in", "unused") and b not in trace.DATA]
+    bad = [f"{b}: {r['direction']}, not one that may drive" for b, r in sorted(t.balls.items())
+           if r["direction"] not in ("in", "unused") and b not in trace.DATA
+           and not (b in out and r["direction"] == "out")]
     for b in trace.DATA:
         if t.balls[b]["direction"] != "in/out":
             bad.append(f"{b}: {t.balls[b]['direction']}, not in/out")
@@ -63,12 +75,14 @@ def faults(image, db_path=MAP):
 def main():
     if len(sys.argv) not in (2, 3):
         raise SystemExit(__doc__)
-    bad = faults(*sys.argv[1:])
+    bad = faults(*sys.argv[1:], out=signal_balls(OPENED))
     for line in bad:
         print("  " + line)
     if bad:
-        raise SystemExit("STOP: this image could drive more than the bus's data in a read: don't load it")
-    print(f"SAME: only the 16 data balls can drive, each only while NE and NOE are low: {sys.argv[1]}")
+        raise SystemExit("STOP: this image could drive more than the open groups and the bus's data in a read: "
+                         "don't load it")
+    print("SAME: only the open groups' outputs can drive, and the 16 data balls only while NE and NOE are low: "
+          + sys.argv[1])
 
 
 if __name__ == "__main__":

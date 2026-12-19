@@ -53,7 +53,7 @@ From AGENTS.md; each comes again where it applies.
    - what the image can drive is proven from the bitstream before it is loaded, in the build and again in `write`
      (`tools/re/fabric/drivers.py`, `fpgaio.py`), and every other ball is an input;
    - its first run lasts seconds and ends by itself: a script waits for the scope, tests, and loads golden whatever
-     happened (`gw_bench.py stage2`);
+     happened (`gw_bench.py stage2`, `stage3`);
    - groups open one at a time, each with its own short first run. **OWNER:** odd noise, smell or a picture where none
      belongs: switch off at once, then **STOP**.
 
@@ -321,42 +321,43 @@ has a port on every ball of `balls.csv`, so all of this top's are there), and on
 
 Goes on when the read-back equals the table, no access in ten million fails and the port's count moves.
 
-## Stage 3: the full image, only the panel open (1 to 2 hours)
+## Stage 3: the full design, only the panel open (about 1 hour)
 
-**Needs first:** an image that drives the panel's group and no other (rule 3; `fh_top` gets no bitstream), its checks
-passed on the build host (step 1); `tools/gateware.py
-write` allowing the balls `pins.adc` lists (today it refuses any image that drives a ball but the bus's data); the
-owner's decision on Gen Out while shut. The checks have run since 2026-12-19 on the traced balls, so only `pins.adc`
-is new to them.
+The image is `fh_bench_top` (`gateware/rtl/fh_bench_top.v`): the whole design of `fh_top`, but it drives only the groups that
+have passed and the one under test, here the bus and the panel (`lcd_*` and the backlight, 25 balls). The converters, the
+front end with its relays, the generator, the buzzer, the probe compensation and the meter's lines are inputs with the weak pull of
+stock's level, as in stage 2, so nothing of theirs works: no trace, no beep, no meter. Each later stage opens its group in
+three places that `tests/test_gw_pins.py` holds together: the top's port, `gw_build.py` `TOPS` and
+`tools/re/fabric/drivers.py` `OPENED`, which `gateware.py write` obeys.
 
-1. **Build host**, before anything is sent, all on the commit to be loaded (nothing uncommitted under `gateware/`):
-   - `python3 gateware/sim/run.py --sim verilator start` (about 15 s, 2 s once built): every register from
-     configuration against its Reset in [gateware-registers.md](gateware-registers.md), every output ball's levels
-     against stock's. Expect
-     `registers: 121 read, 105 against their start value, 16 without one`, `safe levels: DAC 2000, E6 0, K3/C3 00,
-     J12 0 then 1, R12 0, F16 0, T13 clock, T14 0`, `pads: 65 outputs against stock's levels, 0 differ, 18 accepted`
-     (the panel's 16 data lines, J14, K12; each reason printed) and `gateware: all passed`. `NOT compared with
-     stock's levels` means `out/fabric/stock-levels.csv` is missing: make it (stage 2, step 1) and run again.
-   - `python3 tests/test_gw_pins.py`: with `out/pinmap/fpga-V8.bin` there, `test_stock_io_from_image` holds
-     `gw_build.py`'s table of stock's pads against the image itself; `OK`, no skip.
-   - `python3 tools/gw_build.py` (exit 0). Expect `TD: I/O after routing (constraints/pins.adc): 109 pads against
-     stock's balls, ...: none differ`, timing met, `TD: the bitstream read back: no balls differ from the pin file's
-     pulls, stock's directions, standards, drives and slews, or an unused ball's pull-up`, the image in
-     `build/gateware/`, and `summary: build/gateware/summary.json` with `"outcome": "met"`, `"bitstream": true`,
-     `"io_faults": 0`, `"dirty": false`. Any I/O line, or a pull check, fails the build and removes the image: STOP.
-   - `trace.py` on the bitstream: every driven ball as in `pins.adc`. Commit its SHA-256 and `summary.json`'s build
-     ID (it equals BUILD, `06`/`07`, on the scope); scp the image.
-2. **Bench, WRITE:** first the main image that opens no group but the panel's: `cmake -S . -B build-g0
-   -DBENCH_GROUPS=0 && cmake --build build-g0 --parallel`, then `.venv/bin/python tools/oscupdate.py build-g0/app.bin`;
-   `*IDN?` ends `+bench-g0` (never released). Then `gateware.py write`; **OWNER:** off and on (rule 5).
-3. `status`: `freehds`. **OWNER:** FreeHDS's screens stand still with the right colours; `oscm.py shot` of each, side
-   by side with stage 1's.
-4. Gen Out while shut (DMM on Gen Out, the owner agreeing): see "Open questions".
-5. The meter's lines, open from configuration as under stock, nothing on the jacks: T13's 54 kHz only
-   while the meter is on (`AA` bit 0), low otherwise; T14 high in the meter's mV, ohms and capacitance, low in V and A.
-6. The configuration time of an image: `gateware.py reload` with a scope on J12 or the backlight: from the reload to
-   the picture.
-7. Leave with `gateware.py reload golden`, or **WRITE** `restore`.
+1. **Build host**, all on the commit to be loaded (nothing uncommitted under `gateware/`):
+   - `python3 gateware/sim/run.py benchtop start panel`: the shut balls float, a picture passes; `start` compares every
+     register's and output's start with stock's.
+   - `python3 tests/test_gw_pins.py`: `OK`, no skip.
+   - `python3 tools/gw_build.py --top fh_bench_top` (exit 0). Expect timing met, `109 pads against stock's ...: none differ`,
+     `what the bitstream can drive ...: the 16 data balls only while NE and NOE are low, and the open groups' outputs`,
+     `the bitstream read back: no balls differ`. Commit its SHA-256 and build ID; scp the image.
+2. **Bench, WRITE:** first the main image that opens no other group: `cmake -S . -B build-g0 -DBENCH_GROUPS=0 && cmake
+   --build build-g0 --parallel`, then `.venv/bin/python tools/oscupdate.py build-g0/app.bin`; `*IDN?` ends `+bench-g0` (never
+   released). Under stock's gateware it works as usual.
+3. `oscm.py shot` of each screen under stock, for step 6. Then nothing connected but USB (**OWNER**).
+4. **WRITE** `gateware.py write out/gateware/fh_bench_top.bin`; **OWNER:** off. Start `gw_bench.py stage3`, **OWNER:** on when it
+   says so. It checks the IDs (VERSION 0001), runs ten million bus accesses, leaves the picture up for 20 s and loads golden
+   again whatever happened: three `SAME`, exit 0, and the owner's word that the picture stood still in the right colours.
+   `SWITCH THE SCOPE OFF`, or no USB 30 s after power-on: **OWNER** off, on, **WRITE** `restore`, STOP.
+5. **OWNER:** off and on: ours runs and stays. Expect Owon's start, our loader and FreeHDS on
+   the screen, `gateware.py status`: `freehds`, and BUILD the image's. Dark, rolling or torn for 10 s: **OWNER** off and
+   on once; still so: `gateware.py reload golden`, or if USB doesn't answer off, on, **WRITE** `restore`. STOP, and note what
+   was seen.
+6. **OWNER:** each screen stands still, right colours, no shimmer, at full and at low brightness; the Mac takes the same `oscm.py
+   shot`s: equal to step 3's but for the waveform area and live numbers. Leave the meter screen out.
+7. 10 minutes on, a menu opened now and then: no flicker, no lost picture; `:DEBug:FPGA?` IDs and STATUS unchanged.
+8. `gateware.py reload golden`: the time from the command to the picture. Then `reload` back to ours, five times: the picture
+   each time. Off and on five times: the same.
+9. **WRITE** `restore`, **OWNER** off and on, `status` stock.
+10. **Second image, when 1-9 pass:** the buzzer, the probe compensation and the meter's lines open too. Key beep; the 1 kHz square (seen only
+   once stage 6 captures); T13 and T14 as `meter.c` writes them: the meter in DC V and ohms with nothing on the jacks. No
+   current function.
 
 ## Stage 4: the ADC (2 to 4 hours)
 

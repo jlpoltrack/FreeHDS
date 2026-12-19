@@ -59,10 +59,11 @@ def image_ok(img: bytes) -> str | None:
 
 
 def balls_refused(img: bytes, path: Path) -> list[str]:
-    """The balls an image could drive though only the bus's data may be driven so far (bench stage 2), and any of those
-    it could drive outside a read (tools/re/fabric/drivers.py). The mapping gateware drives what it has found."""
+    """The balls an image could drive beside the bus's data and the groups open so far (tools/re/fabric/drivers.py
+    OPENED), and the data balls it could drive outside a read. The mapping gateware drives what it has found."""
     mapping = hashlib.sha256(img).hexdigest() == PINMAP_SHA
     allowed = set(balls.TWO_WAY if mapping else drivers.trace.DATA)
+    out = set() if mapping else drivers.signal_balls(drivers.OPENED)
     try:
         bits, _ = fpgaio.parse(img, None)
     except (ValueError, IndexError) as e:
@@ -71,12 +72,13 @@ def balls_refused(img: bytes, path: Path) -> list[str]:
     if not used:
         raise ERR("no ball is used in it: not a design for this board, or it can't be read")
     bad = [f"{b} ({r['direction']})" for b, r in used.items()
-           if r["direction"] != "in" and not (b in allowed and r["direction"] == "in/out")]
+           if r["direction"] != "in" and not (b in allowed and r["direction"] == "in/out")
+           and not (b in out and r["direction"] == "out")]
     if bad or mapping:
         return bad
     if not drivers.MAP.exists():
         raise ERR(f"{drivers.MAP} is missing, so what the image can drive can't be proven (docs/development.md)")
-    return drivers.faults(str(path))
+    return drivers.faults(str(path), out=out)
 
 
 def part_end(at: int, n: int) -> int:

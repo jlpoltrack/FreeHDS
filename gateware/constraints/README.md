@@ -2,6 +2,7 @@
 
 - `timing.sdc`: clocks and the bus's pad delays. Real. `timing_bus.sdc` the same for stage 2's `fh_bus_top`, whose
   pin file `gw_build.py --top fh_bus_top` takes from `pins.adc`'s lines for its own ports.
+  `timing_bench.sdc` the same for `fh_bench_top`, the later stages': `timing.sdc` without the shut groups' outputs.
 - **Stage 2's pulls:** `fh_bus_top` has a port, an input, on every ball of `balls.csv`. Each but the bus's and the
   clock's gets the weak pull of the level stock's gateware gives that ball (`PULLUP` for high, `PULLDOWN` for low,
   stock's own pull for a ball stock reads or leaves floating), from `out/fabric/stock-levels.csv` (made by
@@ -17,9 +18,9 @@
   `tests/test_gw_pins.py` holds the two together. The bus's 27 balls and the 10 MHz clock are confirmed on the board by the pin
   mapping; the others by the trace of the unit's own image, which the owner accepts as confirmation.
 - **A bitstream is written only for a stage's top**: one whose `stage` in `gw_build.py`'s `TOPS` is set, which drives only
-  the groups that passed and the one under test. `fh_top` drives everything and gets none. A stage 2 bitstream must also
-  pass `tools/re/fabric/drivers.py`: only the 16 data balls can drive, each only while NE and NOE are low, by plain logic
-  of those two balls.
+  the groups that passed and the one under test. `fh_top` drives everything and gets none. The bitstream must also
+  pass `tools/re/fabric/drivers.py`: outputs only on the open groups' balls (its `OPENED`), and the 16 data balls driven only
+  while NE and NOE are low, by plain logic of those two balls. `fh_bench_top` takes stage 2's pulls for the shut groups.
 - **Any pin file is checked first** (`gw_build.py`, `tests/test_gw_pins.py`): every port on one ball, and only a ball that stock uses
   in that direction for that signal. A wrong pin could drive against the ADC, the MCU or the
   configuration flash. After routing, TD's pad report (and a bitstream read back) must give every ball stock's

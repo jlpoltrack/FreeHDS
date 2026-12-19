@@ -1,0 +1,96 @@
+// The image of the bench stages from 3 on (docs/gateware-bench.md): fh_top driving only the groups that have passed
+// and the one under test. Now: the bus and the panel. The other groups' balls are inputs, read by nothing, each with
+// the weak pull of stock's level (tools/gw_build.py). A stage opens its group here, in TOPS and in drivers.py OPENED.
+`include "build_id.vh"
+module fh_bench_top (
+    input         clk_10m,
+    input  [7:0]  bus_a,
+    inout  [15:0] bus_d,
+    input         bus_ne,
+    input         bus_noe,
+    input         bus_nwe,
+    input  [7:0]  adc_a,
+    input  [7:0]  adc_b,
+    input         adc_clk_a,
+    input         adc_clk_b,
+    input  [1:0]  adc_off,
+    input  [1:0]  fe_att,
+    input  [5:0]  fe_gain,
+    input  [1:0]  fe_dc,
+    input  [1:0]  fe_bwl,
+    input  [1:0]  fe_pos,
+    input  [13:0] dac_d,
+    input         dac_clk,
+    input         gen_off,
+    input         gen_range,
+    input         gen_offset,
+    output        lcd_clk,
+    output        lcd_hsync,
+    output        lcd_vsync,
+    output        lcd_de,
+    output [15:0] lcd_rgb,
+    output        lcd_reset,
+    output        lcd_cs,
+    output        lcd_scl,
+    output        lcd_sda,
+    output        backlight,
+    input         buzzer,
+    input         probe_comp,
+    input  [1:0]  meter
+);
+    wire clk, clk_adc, lock, step, earlier, step_done;
+    pll_125 pll (.clk_10m(clk_10m), .clk_125m(clk), .clk_adc(clk_adc), .lock(lock), .step(step), .earlier(earlier),
+                 .step_done(step_done));
+
+    // Reset until the PLL has been locked for 0.5 ms, and again whenever it loses lock
+    reg [1:0] lock_s;
+    reg [16:0] up;
+    initial begin
+        lock_s = 2'b00;
+        up = 17'd0;
+    end
+    wire      rst = !up[16];
+    always @(posedge clk) begin
+        lock_s <= {lock_s[0], lock};
+        if (!lock_s[1]) up <= 17'd0;
+        else if (rst) up <= up + 17'd1;
+    end
+
+    wire [15:0] q;
+    wire        oe;
+    assign bus_d = oe ? q : 16'hzzzz;
+
+    wire        adc_on, adc_late;
+    wire [7:0]  a_rise, a_fall, b_rise, b_fall;
+    ddr_in adc_da (.clk(clk), .pin(adc_a), .rise(a_rise), .fall(a_fall));
+    ddr_in adc_db (.clk(clk), .pin(adc_b), .rise(b_rise), .fall(b_fall));
+
+    wire        live, reboot, start, valid, ready, hole, first, last;
+    wire [7:0]  reboot_addr;
+    wire [15:0] rgb, below;
+    wire [8:0]  px_x;
+    wire [7:0]  px_y;
+    wire [34:0] shut;           // the shut groups' lines, which leave the core and end here
+    fh_core #(.BUILD(`FH_BUILD_ID)) core (
+        .clk(clk), .rst(rst), .pll_lock(lock_s[1]), .bus_a(bus_a), .bus_d(bus_d), .bus_ne(bus_ne),
+        .bus_noe(bus_noe), .bus_nwe(bus_nwe), .bus_q(q), .bus_oe(oe), .reboot(reboot), .reboot_addr(reboot_addr),
+        .adc_a_rise(a_rise), .adc_a_fall(a_fall), .adc_b_rise(b_rise),
+        .adc_b_fall(b_fall), .adc_clk_on(adc_on), .adc_clk_late(adc_late), .adc_step(step), .adc_earlier(earlier),
+        .adc_step_done(step_done),
+        .alive(lock), .live(live), .fe_att(shut[1:0]), .fe_gain(shut[7:2]), .fe_dc(shut[9:8]), .fe_bwl(shut[11:10]),
+        .fe_pos(shut[13:12]),
+        .dac(shut[27:14]), .gen_off(shut[28]), .gen_range(shut[29]), .gen_offset(shut[30]),
+        .lcd_reset(lcd_reset), .lcd_cs(lcd_cs), .lcd_scl(lcd_scl), .lcd_sda(lcd_sda), .backlight(backlight),
+        .buzzer(shut[31]), .probe_comp(shut[32]), .meter(shut[34:33]),
+        .px_start(start), .px_valid(valid), .px_ready(ready), .px_rgb(rgb), .px_hole(hole), .px_first(first),
+        .px_last(last), .px_x(px_x), .px_y(px_y), .px_below(below));
+
+    fpga_reboot reload (.clk(clk), .rst(rst), .request(reboot), .flash_addr(reboot_addr));
+
+    panel lcd (.clk(clk), .rst(rst), .live(live), .start(start), .valid(valid), .ready(ready), .rgb(hole ? below : rgb),
+               .pin_clk(lcd_clk), .pin_hsync(lcd_hsync), .pin_vsync(lcd_vsync), .pin_de(lcd_de), .pin_rgb(lcd_rgb),
+               .x(px_x), .y(px_y));
+    wire unused = &{1'b0, first, last, shut, clk_adc, adc_on, adc_late, adc_clk_a, adc_clk_b, adc_off, fe_att,
+                    fe_gain, fe_dc, fe_bwl, fe_pos, dac_d, dac_clk, gen_off, gen_range, gen_offset, buzzer, probe_comp,
+                    meter};
+endmodule

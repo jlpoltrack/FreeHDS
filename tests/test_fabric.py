@@ -41,6 +41,14 @@ class Drivers(unittest.TestCase):
                                   ([], [1], "nothing"), (["D14", "E15", None], [1] + [0] * 7, "register")):
             self.assertIn(why, drivers.enable_fault(names, table))
 
+    def test_open_groups(self):
+        """Only the panel's balls are open beside the bus: no converter, relay, generator or meter ball."""
+        out = drivers.signal_balls(drivers.OPENED)
+        shut = drivers.signal_balls(("adc_clk_a", "adc_clk_b", "adc_off", "fe_att", "fe_gain", "fe_dc", "fe_bwl",
+                                     "fe_pos", "dac_d", "dac_clk", "gen_off", "gen_range", "gen_offset", "buzzer",
+                                     "probe_comp", "meter"))
+        self.assertEqual((out & shut, len(out | shut)), (set(), 65))
+
     def test_wires(self):
         self.assertEqual([drivers.enable_wire(*p) for p in ((0, 20, 0), (0, 8, 2), (0, 8, 3), (12, 0, 1), (4, 0, 3))],
                          [(0, 20, "c0"), (0, 7, "c1"), (0, 7, "c0"), (12, 0, "c1"), (5, 0, "c0")])

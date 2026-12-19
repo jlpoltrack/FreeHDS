@@ -393,9 +393,18 @@ def port(a, s=None) -> int:
         s.close()
 
 
-def stage2(a, open_=None, reload_=None, sleep=time.sleep, now=time.monotonic) -> int:
-    """Stage 2 in one run of our image: waits for the scope, its IDs, the bus test, the ADC port, then golden again,
-    whatever happened."""
+LOOK_S = 20     # stage 3's first run: how long the owner looks at the picture
+
+
+def stage3(a, *args, **kw) -> int:
+    """Stage 3's first run (docs/gateware-bench.md rule 5): stage 2's, with the picture on for a while."""
+    return stage2(a, *args, stage=3, **kw)
+
+
+def stage2(a, open_=None, reload_=None, sleep=time.sleep, now=time.monotonic, stage=2) -> int:
+    """A stage's first run of our image: waits for the scope, its IDs, the bus test, the ADC port (stage 2) or the
+    picture for LOOK_S (stage 3), then golden again, whatever happened."""
+    version = {2: 0x8001, 3: 1}[stage]
     open_, reload_ = open_ or (lambda: connect(a)), reload_ or golden
     print("waiting for the scope: switch it on now", flush=True)
     running, end = None, now() + 90
@@ -415,11 +424,17 @@ def stage2(a, open_=None, reload_=None, sleep=time.sleep, now=time.monotonic) ->
             ids = {n: int(s.query(f":DEBug:FPGA? {r}"))
                    for n, r in (("ID0", 0), ("ID1", 4), ("VERSION", 5), ("READY", 0x49), ("STATUS", 8))}
         print(", ".join(f"{k} {x:04X}" for k, x in ids.items()))
-        good = [*ids.values()][:4] == [0x4648, 0x4453, 0x8001, 1] and ids["STATUS"] & 1
-        v = say(SAME, "stage 2's image answers, its PLL locked") if good else \
-            say(STOP, "not stage 2's image: ID0 4648, ID1 4453, VERSION 8001, READY 1, STATUS bit 0 expected")
+        good = [*ids.values()][:4] == [0x4648, 0x4453, version, 1] and ids["STATUS"] & 1
+        v = say(SAME, f"stage {stage}'s image answers, its PLL locked") if good else \
+            say(STOP, f"not stage {stage}'s image: ID0 4648, ID1 4453, VERSION {version:04X}, READY 1, STATUS bit 0 "
+                      "expected")
         if good:
-            v = worst(bus(a, open_()), port(a, open_()))
+            v = bus(a, open_())
+            if stage == 2:
+                v = worst(v, port(a, open_()))
+            else:
+                print(f"LOOK AT THE SCREEN for {LOOK_S} s: a still picture in the right colours?", flush=True)
+                sleep(LOOK_S)
     except (*lost(), ValueError, IndexError) as e:
         v = say(STOP, f"the run broke off: {e}")
     finally:
@@ -951,8 +966,9 @@ def main(argv=None) -> int:
     p = sub.add_parser("port", help="the ADC port's count and raw balls, our gateware only")
     p.add_argument("--ble", nargs="?", const="HDS25S", help="over the BLE bridge (its name)")
     p.set_defaults(dry_run=False)
-    p = sub.add_parser("stage2", help="stage 2 in one run: IDs, bus, ADC port, then golden again")
-    p.set_defaults(dry_run=False, ble=None, count=10_000_000, seed=1)
+    for name, what in (("stage2", "IDs, bus, ADC port"), ("stage3", f"IDs, bus, the picture for {LOOK_S} s")):
+        p = sub.add_parser(name, help=f"stage {name[-1]}'s first run: {what}, then golden again")
+        p.set_defaults(dry_run=False, ble=None, count=10_000_000, seed=1)
     for name, help_ in (("bus", "SCRATCH over the bus, our gateware only"), ("sweep", "readings over SCPI")):
         p = sub.add_parser(name, help=help_)
         p.add_argument("--ble", nargs="?", const="HDS25S", help="over the BLE bridge (its name)")
@@ -995,7 +1011,8 @@ def main(argv=None) -> int:
         a.dry_run = False
         a.vdiv = a.vdiv or (0.1 if a.what == "codes" else 1.0)
     return {"files": files, "image": image, "map": lambda a: check_map([Path(p) for p in a.csv], traced()),
-            "bus": bus, "port": port, "stage2": stage2, "sweep": sweep, "compare": compare, "adc": adc}[a.cmd](a)
+            "bus": bus, "port": port, "stage2": stage2, "stage3": stage3, "sweep": sweep, "compare": compare,
+            "adc": adc}[a.cmd](a)
 
 
 if __name__ == "__main__":

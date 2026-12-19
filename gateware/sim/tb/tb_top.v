@@ -3,7 +3,12 @@
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 `include "build_id.vh"
-module tb_top;
+`ifndef TB_DUT
+`define TB_DUT fh_top
+`define TB_MODULE tb_top
+`define TB_PASS "PASS top"
+`endif
+module `TB_MODULE;
     wire [1:0] adc_off;
     reg clk10;
     initial clk10 = 0;
@@ -12,12 +17,18 @@ module tb_top;
     wire [15:0] d, px_rgb;
     wire        ne, noe, nwe, px_strobe, de;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
-    fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
-                .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .adc_off(adc_off), .fe_att(), .fe_gain(),
-                .fe_dc(),
-                .fe_bwl(),
-                .fe_pos(), .lcd_clk(px_strobe), .lcd_de(de), .lcd_rgb(px_rgb), .lcd_hsync(), .lcd_vsync(), .lcd_reset(),
-                .lcd_cs(), .lcd_scl(), .lcd_sda(), .backlight(), .buzzer(), .probe_comp());
+    // The converters', front end's, generator's, buzzer's and meter's balls: fh_top's outputs, fh_bench_top's inputs
+    wire        adc_clk_a, adc_clk_b, dac_clk, gen_off, gen_range, gen_offset, buzzer, probe_comp;
+    wire [1:0]  fe_att, fe_dc, fe_bwl, fe_pos, meter;
+    wire [5:0]  fe_gain;
+    wire [13:0] dac_d;
+    `TB_DUT dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
+                 .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(adc_clk_a), .adc_clk_b(adc_clk_b), .adc_off(adc_off),
+                 .fe_att(fe_att), .fe_gain(fe_gain), .fe_dc(fe_dc), .fe_bwl(fe_bwl), .fe_pos(fe_pos), .dac_d(dac_d),
+                 .dac_clk(dac_clk), .gen_off(gen_off), .gen_range(gen_range), .gen_offset(gen_offset),
+                 .lcd_clk(px_strobe), .lcd_de(de), .lcd_rgb(px_rgb), .lcd_hsync(), .lcd_vsync(), .lcd_reset(),
+                 .lcd_cs(), .lcd_scl(), .lcd_sda(), .backlight(), .buzzer(buzzer), .probe_comp(probe_comp),
+                 .meter(meter));
     defparam dut.lcd.CLKS = 5;                   // 4 ms a frame; tb_panel has the real clock
     defparam dut.lcd.RISE = 1;
     defparam dut.lcd.FALL = 3;
@@ -129,8 +140,13 @@ module tb_top;
         force clk10 = 1'b0;
         #2000 if (dut.rst !== 1'b1 || dut.core.unlocked !== 1'b0) errors = errors + 1;
 
-        if (adc_off !== 2'b00) errors = errors + 1;   // the ADC powered, as stock leaves it
-        if (errors == 0) $display("PASS top");
+`ifdef TB_SHUT                              // a shut group's ball floats here: nothing in the image drives it
+        if ({adc_clk_a, adc_clk_b, adc_off, fe_att, fe_gain, fe_dc, fe_bwl, fe_pos, dac_d, dac_clk, gen_off, gen_range,
+             gen_offset, buzzer, probe_comp, meter} !== {40{1'bz}}) errors = errors + 1;
+`else
+        if (adc_off !== 2'b00) errors = errors + 1;     // the ADC powered, as stock leaves it
+`endif
+        if (errors == 0) $display("%s", `TB_PASS);
         else $display("FAIL top: %0d", errors);
         $finish;
     end
