@@ -25,6 +25,7 @@ struct scope_info {
     uint32_t stops;  // captures that ended (Stop, a finished Single): a new stopped record each
     uint32_t singles;  // Single captures that finished by themselves (the FPGA stopped on a trigger)
     bool running;
+    bool stopping;  // a Stop waits for the capture under way, which becomes the record (scope_run); state READY
     uint8_t timebase, range;  // index into scope.c's timebase list; CH1 range, 0 = 10 mV ... 9 = 10 V
     uint32_t fallbacks;
     uint32_t readouts, readout_timeouts, readout_wait_ms;  // screen readouts done, given up, last wait for 0x3B
@@ -80,7 +81,10 @@ struct scope_meas {
 void scope_init(void);       // after fpga_wait_ready and lcd_init: stock's boot order, then running in Auto
 void scope_poll(void);       // every main-loop pass: 0x3E/0x3C reads and D6-D9, F2/F3 writes as stock's loop
 bool scope_force_trigger(void);  // reg 30: a frame now without a trigger (Single then stops); false while stopped
-void scope_run(bool run);    // 0x2D; Run also rewrites the full acquisition setup, as stock does
+// 0x2D; Run also rewrites the full acquisition setup, as stock does. A Stop during a capture that wrote over the shown
+// record (ours, past half its ring) lets it finish (scope_info.stopping); a second Stop meanwhile stops at once
+void scope_run(bool run);
+void scope_stop_now(void);   // a Stop whose record isn't wanted (another screen): never waits for a capture
 void scope_resume(bool run);  // back from the meter or generator: front ends, trigger, then run or stopped window
 bool scope_set_range(int r);         // CH1 range index 0 (10 mV) to 9 (10 V); false outside
 // Crossing 200 mV <-> 500 mV switches the attenuator relay as stock does: 0xAE/0x7F high, 100 ms (this call waits),
@@ -148,6 +152,7 @@ int scope_read_screen(int ch, int8_t *dst, unsigned n);
 unsigned scope_ref_slots(void);
 void scope_ref_column(unsigned slot, int x, int top, int bottom);
 void scope_ref_show(unsigned mask);
+bool scope_trace_layer(void);  // the gateware's layer (LAYERS bit 1, its traces and slots) is shown
 void scope_channel(int ch, struct scope_channel *c);
 unsigned scope_range_count(void);
 bool scope_range_settable(int r);
@@ -210,10 +215,14 @@ uint32_t scope_fresh_ms(void);
 typedef int (*scope_group_fn)(bool open);
 scope_group_fn scope_gen_group(void);
 bool scope_redraw_needed(void);  // stopped, paused or waiting for a trigger: the FPGA must resample (0x11 = 1)
-// Pause (true) a running acquisition for record reads, or end the pause (false): Stop's and Run's writes, the run state
-// kept. False if there was nothing to do. Run, Stop, Resume, a sweep or peak change end a pause too.
+// Pause (true) a running acquisition for record reads, or end it (false): Stop's and Run's writes, the run state kept.
+// False if nothing was done: also while scope_busy_ms or a Stop waits. Run, Stop, Resume, a sweep change end a pause.
 bool scope_pause(bool on);
 bool scope_paused(void);
+// Ms until the capture under way, which wrote over the shown record, is complete; 0 none (or done), UINT32_MAX past
+// its time (Normal waiting for a trigger). A record lease waits for it before pausing.
+uint32_t scope_busy_ms(void);
+bool scope_has_record(void);  // a record to show and read (ours: none from boot or a capture over it until one ends)
 bool scope_can_autoset(void);  // the gateware's backend allows Auto Setup
 bool scope_can_selfcal(void);  // and self calibration
 void scope_deep_restore(void);   // after a deep read: running, a full setup; stopped, the screen's window

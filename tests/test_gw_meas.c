@@ -418,9 +418,17 @@ static void into_next_capture(uint32_t us) {
     gw_run_us(us);
 }
 
-// A capture of more than half the ring writes over the shown record (acquire.v). A pause or a Stop 3 ms into the next
-// capture waits for it: 64K at 100 us/div (DIV 25, 13 ms a record), two channels' 32K; the record read is one
-// capture's, equal to the stream. With nothing to trigger on in Normal, a Stop gives up after the capture's time.
+static bool stopping(void) {  // after a poll: the state shown
+    struct scope_info i;
+    scope_poll();
+    scope_info(&i);
+    return i.running && i.stopping && i.state == SCOPE_READY;
+}
+
+// A capture of more than half the ring writes over the shown record (acquire.v): 64K at 100 us/div (DIV 25, 13 ms a
+// record), two channels' 32K. 3 ms into the next capture a pause is refused (a lease waits first: test_gw_scpi), and a
+// Stop returns at once and waits (state READY) for the capture, whose record, equal to the stream, is then shown. In
+// Normal with nothing to trigger on the Stop waits until a second Stop drops the capture: no record.
 static void mid_capture(void) {
     sig[0] = (struct sig){.period = 277, .amp = 100, .phase = 0.3, .on = true};
     sig[1] = (struct sig){.period = 191, .amp = 60, .on = true};
@@ -431,49 +439,65 @@ static void mid_capture(void) {
     scope_run(true);
     run_ms(40);
     into_next_capture(3000);
-    CHECK(deep_hold());  // a host's pause (the record lease)
+    uint32_t busy = scope_busy_ms();
+    CHECK(busy > 105 && busy < 130 && !deep_hold() && !scope_paused() && !scope_has_record());  // Auto's 100 ms too
+    uint64_t t0 = gw_time_ns();
+    scope_run(false);
+    uint64_t took = gw_time_ns() - t0;
+    CHECK(took < 100000U && stopping() && !scope_pause(true));  // the call: a few bus accesses, no wait
+    poll_until(stopped, 30);
     struct scope_window w;
     scope_window(&w);
     read_all(1, w.len);
     unsigned bad = match(0, w.len, 25, 1);
-    printf("64K, paused 3 ms into a capture: %u of %lu values differ from the stream\n", bad, (unsigned long)w.len);
-    CHECK(w.len == 65536 && bad == 0);
-    deep_resume(true);
-    run_ms(20);
-    into_next_capture(3000);
-    scope_run(false);
-    scope_window(&w);
-    read_all(1, w.len);
-    bad = match(0, w.len, 25, 1);
-    printf("64K, stopped 3 ms into a capture: %u of %lu values differ\n", bad, (unsigned long)w.len);
-    CHECK(w.len == 65536 && bad == 0);
+    printf("64K, stopped 3 ms into a capture (%.1f us in the call): %u of %lu values differ\n", (double)took / 1e3,
+           bad, (unsigned long)w.len);
+    CHECK(stopped() && w.len == 65536 && bad == 0);
     // two channels: 32768 words, also past half the ring
     scope_set_display(2, true);
     scope_run(true);
     run_ms(20);
     into_next_capture(3000);
     scope_run(false);
+    CHECK(stopping());
+    poll_until(stopped, 30);
     scope_window(&w);
     read_all(1, w.len);
     read_all(2, w.len);
     unsigned bad1 = match(0, w.len, 25, 1), bad2 = match(1, w.len, 25, 1);
     printf("32K two channels, stopped 3 ms into a capture: %u and %u values differ\n", bad1, bad2);
-    CHECK(w.len == 32768 && bad1 == 0 && bad2 == 0);
-    // Normal, the signal gone mid-capture: the Stop waits the capture's time (14.8 ms and 5), then there is no record
+    CHECK(stopped() && w.len == 32768 && bad1 == 0 && bad2 == 0);
+    // Normal, the signal gone mid-capture: the Stop waits for a trigger (still at 30 ms), a second drops the capture
     scope_set_display(2, false);
     scope_set_sweep(SCOPE_SWEEP_NORMAL);
     scope_run(true);
     run_ms(20);
     into_next_capture(3000);
     sig[0].on = false;
-    uint32_t t0 = board_millis();
     scope_run(false);
-    uint32_t waited = board_millis() - t0;
+    run_ms(30);
+    CHECK(stopping() && scope_busy_ms() == UINT32_MAX);
+    t0 = gw_time_ns();
+    scope_run(false);
+    took = gw_time_ns() - t0;
+    scope_poll();
     int8_t a[64];
-    printf("Normal, no trigger: the Stop waited %lu ms\n", (unsigned long)waited);
-    CHECK(waited >= 14 && waited <= 25 && deep_read_at(1, a, 0, 64) == -1);
+    printf("Normal, no trigger: a second Stop after 30 ms, %.1f us in the call\n", (double)took / 1e3);
+    CHECK(took < 100000U && stopped() && !scope_has_record() && deep_read_at(1, a, 0, 64) == -1);
     sig[0].on = true;
+    // the Mode key's Stop and a new acquisition mode never wait for the capture under way
     scope_set_sweep(SCOPE_SWEEP_AUTO);
+    run_ms(20);
+    into_next_capture(3000);
+    t0 = gw_time_ns();
+    scope_set_acq(SCOPE_ACQ_PEAK);
+    CHECK(gw_time_ns() - t0 < 200000U);
+    scope_set_acq(SCOPE_ACQ_SAMPLE);
+    run_ms(20);
+    into_next_capture(3000);
+    t0 = gw_time_ns();
+    scope_stop_now();
+    CHECK(gw_time_ns() - t0 < 100000U && !scope_has_record());
     CHECK(scope_set_depth(8000));
     scope_set_timebase(9);
     scope_run(true);

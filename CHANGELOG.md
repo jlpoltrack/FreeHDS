@@ -41,6 +41,11 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   setting; a flat input shows no widths or edge times; a host reading a long block slowly keeps its record (10 s), and
   a piece that can't be read queues `-230` (a first one answers `NAN`). Span Record measures the 8K the screen shows of
   a longer record. Under stock's gateware a stored Hi-res mode or long Record stays in the settings for ours.
+  Fixes from the review of the step 5 fixes and the reference slots: Stop no longer holds the scope up to 1 s during
+  such a capture; it shows `WAIT` and stops when the capture ends, however long (64K from 10 ms/div), and a second Stop
+  stops at once. A host's read waits for the capture before it pauses (at most 1 s, else `NAN`), and a read that finds
+  no record leaves the scope running instead of paused for good. References show while a Single is armed. Span Record
+  reads again after a pan. Under stock a stored Hi-res no longer comes back after Sample, Peak, Sample.
   Not yet run on a scope.
 - Under our gateware the first two references shown (R1-R4, Settings > Reference, `:REFerence`) are drawn by the
   gateware's two reference slots, the others by the firmware as before; they look the same and sit in the same place

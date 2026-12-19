@@ -87,7 +87,7 @@ static unsigned dec_top;  // the table's first row shown (frame index), kept wit
 static uint32_t singles_seen, save_at;
 static struct {
     bool ok, shown;  // shown: the last panel refresh used it
-    uint32_t key;
+    uint32_t key, first;  // first: the record's first value read (a longer record's, panned: deep_shown_first)
     struct wav_meas w;  // wav_calc.c, as WAV:MEAS?: volts at the tip
 } rec;
 
@@ -444,7 +444,8 @@ void scope_ui_set_span_record(bool on) {
     force = true;
 }
 
-// The stopped record's voltages, read when the stop, channel, V/div or probe changed and the record buffer is free
+// The stopped record's voltages, read when the stop, channel, V/div, probe or (a pan) the values shown changed and the
+// record buffer is free
 static bool record_now(void) {
     struct scope_info si;
     scope_info(&si);
@@ -452,10 +453,12 @@ static bool record_now(void) {
     struct scope_channel c;
     scope_channel(meas_ch, &c);
     uint32_t key = si.stops << 16 ^ (uint32_t)meas_ch << 12 ^ (uint32_t)c.range << 4 ^ c.probe;
-    if (rec.ok && rec.key == key) return true;
-    if (!res_record_may_read()) return rec.ok && rec.key == key;
-    int n = deep_read_at(meas_ch, deep_buffer(), deep_shown_first(DEEP_LEN), DEEP_LEN);  // a longer one: what shows
+    uint32_t first = deep_shown_first(DEEP_LEN);  // a longer record: the 8000 the screen shows
+    bool same = rec.ok && rec.key == key && rec.first == first;
+    if (same || !res_record_may_read()) return same;
+    int n = deep_read_at(meas_ch, deep_buffer(), first, DEEP_LEN);
     rec.ok = n > 0;
+    rec.first = first;
     c.range = c.rec_range;  // the record's V/div
     if (rec.ok) wav_measure(deep_buffer(), 0, (uint32_t)n, 1.0f, (float)sk_tip_mv(&c) / 1000.0f, c.pos, &rec.w);
     rec.key = key;
@@ -1010,7 +1013,7 @@ void scope_ui_hold(int key, uint32_t now) {
     } else if (key == KEY_PLAY) {  // Run/Stop back, and the generator output the other way
         struct scope_info si;
         scope_info(&si);
-        scope_run(!si.running);
+        scope_run(!si.running || si.stopping);  // a Stop still waiting is taken back too
         if (gen_present()) {
             gen_output(!gen_is_on());
             toast("Generator ", gen_is_on() ? "ON" : "OFF", now);

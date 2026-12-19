@@ -54,7 +54,8 @@ couplings, gain codes, attenuators, interleave offset and clip), in stock's unit
 | `input`, `bwl` | the couplings; the bandwidth limits |
 | `trims(d0, z1, z2)` | the interleave and zero trims, with what moved |
 | `levels(ch)`, `trigger` | a channel's trigger levels; source, edge, sweep and coupling |
-| `force`, `run(on)`, `peak(on)` | a trigger now; start or stop, the setup kept; peak detect or sample |
+| `force`, `run(on)`, `peak(on)` | a trigger now; start or stop, the setup kept (never waits); peak detect or sample |
+| `stop_soon`, `busy_ms`, `has_record` | ours (NULL in stock's): a Stop that lets a capture writing over the shown record finish; that capture's time left; a record to show |
 | `capture` | a full acquisition setup at the timebase, position and layers set, started |
 | `layers` | the display layers (`03`, the same register in ours) |
 | `view` | stopped or paused: the screen's window over the stored record |
@@ -79,7 +80,8 @@ backend is 4,232 B, all hot), 13.4 KB with the trigger delay, the finer step, th
 fixes (`0x0803CA98`; Auto Setup's and self calibration's checks are in other files), 11.6 KB after step 4
 (`0x0803D280`; `0x0803D2B0` with the bench fixes), 7.8 KB after step 5 (`0x0803E0C8`: the measurements, high
 resolution, record lengths and their streaming over SCPI, 3,608 B), 7.0 KB with its review's fixes and the
-references (`0x0803E410`). Stock's register-level code is about 16 KB of `scope.c`, `scope_meas.c` and `deepread.c`
+references (`0x0803E410`), 6.4 KB with the review of 87afb7f9 and 1ae19d28 (`0x0803E650`: the waiting Stop, the
+lease's wait). Stock's register-level code is about 16 KB of `scope.c`, `scope_meas.c` and `deepread.c`
 together with their policy. Ours goes in hot; if the two no longer fit, stock's backend joins `COLD_FILES` (only a
 unit still on stock's gateware runs it), judged by the bytes executed past `0x08040000` in regtrace's `ui` scenario ([internals.md](internals.md)), not by guess.
 
@@ -219,6 +221,10 @@ draws the line ([gateware-registers.md](gateware-registers.md#reference-slots)):
   signature) or its Follow scale change: 300 REF_DATA writes and at most one REF_IDX, about 45 us of bus time; the
   flash is read then, not at each redraw. REF_SHOW follows the slots in use. A load whose points can't be read (an
   erase runs) is left to the MCU, which then can't read them either, as under stock.
+- **With the trace layer off** (LAYERS bit 1, a Single armed) the slots can't show: the MCU draws every shown
+  reference on its frame as under stock, REF_SHOW 0 and the slots kept, and the slots take over at the next fill once
+  the layer is back. Hidden first, no stale slot shows if the layer returns before that fill, and the frame then still
+  has every line; when the layer goes off, the slots' lines are missing until the next frame is drawn.
 - **The others, and every tag `Rn`, are the MCU's**, drawn on its frame as under stock (`ref_below` and `ref_tag_y`
   in the view tell `references()` which lines are below). The frame is over the gateware's layer, so a reference
   drawn by either sits over the traces and under the markers, cursors and menus, in the same violet (CB).
@@ -231,8 +237,11 @@ R1-R3 shown, REF_SHOW 3, R1 and R2 below the frame and R3 on it, 600 REF_DATA wr
 the live trace's pixels under them violet (over the traces), a time cursor's dots across them pink (under the frame);
 a redraw with nothing changed loads nothing; Follow at 100 mV/div loaded again and drawn twice as tall; R1 cleared, R2
 and R3 moving into the slots; all hidden, no violet and REF_SHOW 0. A wrong word put into slot 0's load at column 150
-shows on the panel in x 161 alone, and the next load is right again. `refs.c` is replaced by RAM there
-(`test_refs` covers its flash).
+shows on the panel in x 161 alone, and the next load is right again. A Single armed (LAYERS 1): R1-R3 all on the panel
+from the MCU's frame, REF_SHOW 0, nothing loaded; R2 cleared meanwhile and the layer back before a fill: no stale R2;
+filled, the slots again. Points that can't be read (an erase runs): no slot, no line; loaded once they can. `refs.c`
+is replaced by RAM there (`test_refs` covers its flash). `test_scope_ui` runs `scope_ui.c`'s own fill with the real
+`refs_app.c` under our backend on a fake FPGA: R1 and R2 in the slots, all on the frame while a Single is armed.
 
 ## Steps
 
@@ -314,9 +323,16 @@ output reported off when its group can't open).
 - **A capture past half the ring** (more than 16,384 words: 64K one channel, 32K two, high resolution's 32K and 16K)
   writes over the record shown, and so does any capture after such a record: the gateware drops its record as the
   capture begins (`acquire.v`), and the backend does too (`begin`: `rec.ok` false), so no readout, screen readout or
-  view takes a half-written record. A Stop or a pause (the record lease) waits for the capture under way: at most its
-  own time from its start (`fresh_ms`) and 1 s (stock's `DEEP_TIMEOUT_MS`), the watchdog fed; a capture that doesn't
-  end in that time (Normal with nothing to trigger on, the slowest timebases) leaves no record (logged).
+  view takes a half-written record. Nothing waits for such a capture in the main loop (owner, 2026-12-18): a Stop
+  marks itself waiting (`stop_soon`, `scope_info.stopping`, the state READY, which the screen shows as `WAIT`, as for a
+  Single armed) and the capture under way finishes, however long (64K one channel from 10 ms/div, 32K two from 20
+  ms/div run past 1 s), its record ends the run in `poll` and is shown. A second Stop stops at once, with no record if
+  none was complete (logged); in Normal with nothing to trigger on the Stop waits for it. A setup meanwhile keeps the
+  waiting Stop for its own capture; one that rolls, an attenuator change or a refused capture stops at once. A change
+  of acquisition mode and the Mode key's Stop (`scope_stop_now`) don't wait: their record isn't wanted. A pause is
+  refused while such a capture runs (`busy_ms`); the record lease waits for it before pausing, servicing USART0, within
+  its own 1 s, else answers no data (`docs/scpi.md` "One record"), and a lease whose pause finds no record lets the
+  scope run on (`has_record`).
 - **High resolution** (Acquire > Mode Hi-res, `ACQ:TYPE HRESolution`, Rigol's name: OpenOSC has none): from DIV 2,
   one channel a sum of DIV samples a value, two channels of 2 x DIV samples at half the rate (A's word, then B's), the
   shift the smallest that fits 256 samples; the firmware divides each sum to a count, rounded. Peak and high
@@ -326,7 +342,8 @@ output reported off when its group can't open).
   are identical. The settings record grows by an 8-byte block (offset 136, its own check; zeros are 8K and Sample),
   so an older build or a unit on stock's gateware keeps the rest. A stored Hi-res or length past 8K is kept there
   under stock, not applied and not saved back as Sample and 8K, so a fall back to stock's gateware loses neither
-  (owner, 2026-12-18; `settings_acq_keep`); a mode picked under stock drops the Hi-res.
+  (owner, 2026-12-18; `settings_acq_keep`); a mode picked under stock drops the Hi-res for good (Sample, Peak, Sample
+stores Sample: `test_settings_acq`, through `settings.c` on the real `scope.c`).
 - **The review of 567555df** (fixed here): a Stop before a new setup's first record showed the old record under the
   new timebase's rate, label and pan (`window`, `display`'s new `rate_hz` and `scope.c`'s `capture_note` now take the
   record's own timebase and channel set, through the backend's `shown`); a capture completing during a new setup's or a
@@ -334,6 +351,12 @@ output reported off when its group can't open).
   record from the old range (now kept running for one at the new); another map's zero format divided by zero; a
   masked build's generator reported ON (now off, with a log line). Stock's Single has the same attenuator race
   (`scope.c` notes the new range as the record's); fixing it would change stock's writes, so it stays.
+- **The review of 87afb7f9 and 1ae19d28** (fixed here): a lease taken with no record held the pause for good (64K
+  Normal, the signal gone: every answer `NAN`, the scope paused while a host polled, still after the signal came back);
+  Stop and the lease's pause blocked the main loop up to 1 s (the beeper and USART0's ring not serviced) and a capture
+  over 1 s left no record (now the waiting Stop above); with the trace layer off (a Single armed) the slots' references
+  vanished (now the MCU draws them all, "References"); Span Record kept the 8000 read before a pan; a stored Hi-res came
+  back under stock after Sample, Peak, Sample (now given up once another mode is collected, `settings.c`).
 - **The review of 79f912d3** (fixed here): a Stop or pause during a capture past half the ring read a record partly
   from the new capture (64K at DIV 25 paused 3 ms in: 14,995 of 65,536 values; now waited for, above); `ACQ:MDEP`
   judged a new length by the stored record's (now the next capture's); a rolling record past 8K read every piece as
@@ -347,20 +370,23 @@ back (max, min within a count, mean within 0.05, RMS within 0.5 %, periods to ha
 the square's width, duty and rise), CH1's poll maximum and minimum, POINTS' envelope; an open input; FREQ_GATE at five
 timebases, both counters exact to the clock and held when stopped; a 50 us/div period at the points' rate; Auto Setup
 on an open input and on a sine; a 64K record read in pieces equal to the stream, panned 25,000 values from the centre,
-two channels capped at 32768, the screen's 8000 about the panned centre; a pause and a Stop 3 ms into a 64K capture
-at 100 us/div and a Stop into a two-channel 32K one, each record equal to the stream, and a Stop in Normal with the
-signal gone giving no record after the capture's time; a 64K roll read in pieces without a step, pieces 0 and 8000
+two channels capped at 32768, the screen's 8000 about the panned centre; 3 ms into a 64K capture at 100 us/div a pause
+refused and a Stop returning at once, waiting (READY) and stopping with the capture's record equal to the stream, the
+same for a two-channel 32K one, in Normal with the signal gone a Stop still waiting after 30 ms and a second one
+stopping at once without a record, a mode change and `scope_stop_now` without a wait; a 64K roll read in pieces without a step, pieces 0 and 8000
 different; an open input without widths or edge times; high resolution's one- and two-channel records equal to the
 summed stream, its measurements in counts, the shift at 1 ms/div. `test_gw_scpi` runs `zoyi_scpi.c` on the harness:
 ACQ:MDEP raised and refused with an 8K record shown, `?` the configured length; WAV:FRAM? after a timebase change and
 WAV:DATA? after a length change with the new record's rate and length; WAV:DATA? of a 64K record while running equal to
-the stream. `test_zoyi_scpi` streams 32K records through WAV:DATA? and WAV:FRAM?,
+the stream (the lease waiting for the capture under way); 64K in Normal with the signal gone, WAV:DATA? and WAV:SEQ?
+asked again and again answering NAN with the scope never paused, the block again once the signal is back; a second
+STOP leaving no record, then RUN at 8K with no signal: NAN, nothing held. `test_scope_hw` puts a 64K capture at 10
+ms/div on a fake ACQ_STATUS: a Stop returns at once and still waits 1.5 s later, the record taken when it completes. `test_zoyi_scpi` streams 32K records through WAV:DATA? and WAV:FRAM?,
 a 3 s stall mid-block (the record kept) and an 11 s one (128s and `-230`), a failed first piece (`NAN`), and checks
 ACQ:MDEP; `test_record` the new settings block and what stock keeps of it; `test_scope_hw` stock's `display` and
 `fresh_ms` against the arithmetic they replaced (580 cases).
 
-**Left after step 5:** the decoders, the screen's record-wide measurement (`scope_ui.c`) and CSV saves still take a
-deeper record's first 8000 values (a rolling one's oldest; a reference takes the screen readout, "References" above), a
+**Left after step 5:** the decoders and CSV saves still take a deeper record's first 8000 values (a rolling one's oldest; a reference takes the screen readout, "References" above), a
 known limit the user guide states: each places its results by sample from the record's start,
 so taking the screen's 8000 needs its own offset; a Stop before a new setup's first record keeps the old record's
 horizontal position for the pan (`sc.cap.h`; its timebase and channel set are now the record's); a lost PLL lock

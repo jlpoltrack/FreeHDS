@@ -161,6 +161,12 @@ static void bench(unsigned what) {
     if (scope_fe_bench) scope_fe_bench(what);
 }
 
+// Every start or stop of the backend: it ends a Stop that waits for the capture under way
+static void hw_run(bool run) {
+    sc.info.stopping = false;
+    scope_hw->run(run);
+}
+
 static unsigned pos_bit(int ch) { return ch == 1 ? SCOPE_FE_POS1 : ch == 2 ? SCOPE_FE_POS2 : 0U; }
 
 // A full setup: the offset in 15/17 (and 24 at interpolated timebases); rolling, stock keeps the last ones
@@ -311,16 +317,24 @@ void scope_poll(void) {
     if (sc.paused) {
         // 3E reads stopped while paused: the state stays what it was
     } else if (!sc.running || st.stopped) {
-        if (sc.running && sc.trig.sweep == SCOPE_SWEEP_SINGLE) {
+        if (sc.running && (sc.trig.sweep == SCOPE_SWEEP_SINGLE || sc.info.stopping)) {
+            bool single = !sc.info.stopping;
             sc.running = false;
             sc.info.running = false;
+            sc.info.stopping = false;
             sc.layers = 3;
             scope_hw->layers();
             capture_note();
-            sc.info.singles++;
-            log_printf("single capture done (3E=1, 3C=%04X)", st.r3c);
+            if (single) {
+                sc.info.singles++;
+                log_printf("single capture done (3E=1, 3C=%04X)", st.r3c);
+            } else {
+                log_printf("stopped: the capture the Stop waited for is the record");
+            }
         }
         sc.info.state = SCOPE_STOP;
+    } else if (sc.info.stopping) {
+        sc.info.state = SCOPE_READY;  // shown as a Single armed is: the record still to come
     } else if (sc.trig.sweep == SCOPE_SWEEP_AUTO) {
         sc.info.state = st.triggered ? SCOPE_TRIG : SCOPE_AUTO;
     } else if (sc.trig.sweep == SCOPE_SWEEP_NORMAL && st.triggered) {
@@ -346,9 +360,9 @@ bool scope_force_trigger(void) {
     return true;
 }
 
-void scope_run(bool run) {
+static void run_now(bool run) {
     sc.paused = false;
-    scope_hw->run(run);
+    hw_run(run);
     if (run) {
         setup_current();
     } else if (sc.running) {
@@ -358,6 +372,18 @@ void scope_run(bool run) {
     sc.info.running = run;
     log_printf("%s at %s", run ? "run" : "stop", timebase_name(sc.tb_applied));
 }
+
+void scope_run(bool run) {
+    if (!run && sc.running && !sc.paused && !sc.info.stopping && scope_hw->stop_soon && scope_hw->stop_soon()) {
+        sc.info.stopping = true;
+        log_printf("stop: waiting for the capture under way (a second Stop drops it)");
+        return;
+    }
+    if (!run && sc.info.stopping) log_printf("stop at once: the capture under way is dropped");
+    run_now(run);
+}
+
+void scope_stop_now(void) { run_now(false); }
 
 // Back from another screen: both front ends, the trigger and its levels as set, then the acquisition running
 // (stock's 0801050C(0) on :MODe OSC) or, stopped, the screen's window over the record kept
@@ -371,7 +397,7 @@ void scope_resume(bool run) {
     sc.running = run;
     sc.info.running = run;
     sc.paused = false;
-    scope_hw->run(run);
+    hw_run(run);
     if (run) {
         setup_current();
     } else {
@@ -431,8 +457,8 @@ bool scope_set_acq(enum scope_acq m) {
     scope_hw->peak(m == SCOPE_ACQ_PEAK);
     if (scope_hw->hires) scope_hw->hires(m == SCOPE_ACQ_HRES);
     if (sc.running) {
-        scope_hw->run(false);
-        scope_hw->run(true);
+        hw_run(false);
+        hw_run(true);
         setup_current();
         sc.paused = false;
     }
@@ -510,7 +536,7 @@ bool scope_set_source(int ch) {
 void scope_set_sweep(enum scope_sweep s) {
     sc.trig.sweep = s;
     scope_hw->trigger();
-    scope_hw->run(true);
+    hw_run(true);
     setup_current();
     sc.running = true;
     sc.info.running = true;
@@ -691,6 +717,7 @@ void scope_ref_column(unsigned slot, int x, int top, int bottom) {
 void scope_ref_show(unsigned mask) {
     if (scope_ref_slots()) scope_hw->ref_show(mask);
 }
+bool scope_trace_layer(void) { return (sc.layers & 2U) != 0; }
 void scope_window(struct scope_window *w) { scope_hw->window(w); }
 void scope_display(struct scope_display *d) { scope_hw->display(d); }
 scope_group_fn scope_gen_group(void) { return scope_hw->gen_group; }
@@ -704,8 +731,8 @@ bool scope_redraw_needed(void) { return !sc.running || sc.paused || sc.info.stat
 // rec_range is the range the record was taken at, as at a Stop (scope_deep_restore's gain stays 1).
 bool scope_pause(bool on) {
     if (on) {
-        if (!sc.running || sc.paused) return false;
-        scope_hw->run(false);
+        if (!sc.running || sc.paused || sc.info.stopping || scope_busy_ms()) return false;
+        hw_run(false);
         sc.ch1.rec_range = sc.ch1.range;
         sc.ch2.rec_range = sc.ch2.range;
         sc.paused = true;
@@ -714,13 +741,15 @@ bool scope_pause(bool on) {
     if (!sc.paused) return false;
     sc.paused = false;
     if (sc.running) {
-        scope_hw->run(true);
+        hw_run(true);
         setup_current();
     }
     return true;
 }
 
 bool scope_paused(void) { return sc.paused; }
+uint32_t scope_busy_ms(void) { return scope_hw->busy_ms ? scope_hw->busy_ms() : 0U; }
+bool scope_has_record(void) { return !scope_hw->has_record || scope_hw->has_record(); }
 
 // Stock resumes a running acquisition with a full setup (08023FA6). Stopped, the screen's window over the record.
 void scope_deep_restore(void) {

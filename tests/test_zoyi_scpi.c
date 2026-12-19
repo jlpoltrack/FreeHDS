@@ -54,6 +54,12 @@ void board_watchdog_feed(void) {}
 void scope_relay_poll(void) {}
 bool res_acq_may_hold(void) { return !busy; }
 bool scope_paused(void) { return paused; }
+// Ours: a capture under way that wrote over the record ends at capture_end (late: Normal without a trigger), and
+// none is shown from boot or after such a capture until one ends
+static uint32_t capture_end;
+static bool capture_late, no_record;
+uint32_t scope_busy_ms(void) { return capture_late ? UINT32_MAX : capture_end > now_ms ? capture_end - now_ms : 0U; }
+bool scope_has_record(void) { return !no_record; }
 static uint16_t key_down = KEYS_IDLE;
 static unsigned link_polls;
 uint16_t keys_code(void) { return key_down; }
@@ -571,6 +577,35 @@ static void test_lease(void) {
     uint32_t t2 = now_ms;
     seq_of("WAV:SEQ?");
     CHECK(paused && now_ms - t2 < 10);
+
+    // Ours: a capture under way that wrote over the record is waited for, the bridge's bytes taken, then paused; one
+    // due past the lease's 1 s, or late (Normal without a trigger), answers NAN at once and nothing is paused
+    q("WAV:SNAP");
+    info.setup_ms = now_ms - 100000U;
+    capture_end = now_ms + 300U;
+    link_polls = 0;
+    seq_of("WAV:SEQ?");
+    CHECK(paused && now_ms >= capture_end && link_polls > 0);
+    q("WAV:SNAP");
+    info.setup_ms = now_ms - 100000U;
+    capture_end = now_ms + 1500U;
+    uint32_t t3 = now_ms;
+    clear_errors();
+    CHECK(strcmp(q("WAV:SEQ?"), "NAN") == 0 && err() == -230 && !paused && now_ms - t3 < 10);
+    capture_end = 0;
+    capture_late = true;
+    CHECK(strcmp(q("WAV:DATA?"), "NAN") == 0 && err() == -230 && !paused && now_ms - t3 < 20);
+    capture_late = false;
+    // No record once paused (none since boot or the last capture over it): NAN, the scope runs on, nothing held, and
+    // a host asking again keeps getting NAN without the scope ever staying paused
+    no_record = true;
+    resumes = 0;
+    for (int k = 0; k < 3; k++) {
+        CHECK(strcmp(q("WAV:DATA?"), "NAN") == 0 && err() == -230 && !paused);
+        CHECK(strcmp(q("WAV:SEQ?"), "NAN") == 0 && err() == -230 && !paused);
+    }
+    CHECK(resumes == 6);
+    no_record = false;
 
     // STOP under a lease keeps the held record: no restart before it
     resumes = 0;

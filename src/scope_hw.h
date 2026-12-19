@@ -34,7 +34,12 @@ struct scope_hw {
     void (*levels)(int ch);         // a channel's trigger levels
     void (*trigger)(void);          // source, edge, sweep and coupling
     void (*force)(void);            // a trigger now
-    void (*run)(bool run);          // starts or stops the acquisition, the setup unchanged
+    void (*run)(bool run);          // starts or stops the acquisition, the setup unchanged; never waits
+    // A Stop: true if the capture under way wrote over the shown record and is let finish (poll then reports
+    // stopped), false to stop now with run(false). NULL: never (stock's, whose record survives a stop)
+    bool (*stop_soon)(void);
+    uint32_t (*busy_ms)(void);      // scope_busy_ms; NULL: 0
+    bool (*has_record)(void);       // scope_has_record; NULL: always one
     void (*peak)(bool on);          // peak detect or sample, taken at the next capture
     void (*hires)(bool on);         // high resolution, taken at the next capture; NULL: none (stock)
     void (*set_depth)(uint32_t values);  // the record length asked, taken at the next capture; NULL: stock's only

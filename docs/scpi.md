@@ -162,7 +162,7 @@ all serial ports**.
 | `SOUR:LEV:PROF\|LOW\|HIGH\|PATH`, `SOUR:SQU:DRIV` | the ZT703S DAC's level and drive nodes: not this model's, so `-241` and, asked, `NAN` (as OpenOSC on its other model; zoyi_gui asks at connect) |
 | `MEAS:FCNT?`, `CHAN<n>:FCNT?`, `MEAS:FCNT:QUAL?` | the hardware counter alone (no screen fallback) of the trigger source or of channel n, in Hz; the quality as `CLEAN\|FILTERED\|UNVERIFIED\|UNCERTAIN,<agreeing reads>` (all reads agreed, a majority did, one read, no majority or the screen's period disagrees); no count: `NAN` and `-230` Since 2026-12-01 the gate counter answers first (any timebase, `CLEAN,1`); the period counter only when it has no count (below about 4 Hz). |
 | `SYST:PAR?`, `SYST:REM?`, `SYST:VERS?` | `0`, `0`, `1999.0`; `ON` for the first two is refused (`-221`) |
-| `RUN`, `STOP`, `SING`, `AUT` | mapped: run state, sweep Single (starts it), the AUTO key |
+| `RUN`, `STOP`, `SING`, `AUT` | mapped: run state, sweep Single (starts it), the AUTO key. Under our gateware a `STOP` during a capture that writes over the record shown (64K one channel, 32K two, Hi-res 32K and 16K) lets it finish and stops then, its record the stopped one; meanwhile `TRIG:STAT?` reads `WAIT`, and a second `STOP` stops at once, with no record if none was complete |
 | `TFOR`, `TRIG:FORC` | Force trigger: one frame now without a trigger (FPGA reg `30`); a waiting Single capture completes and stops. Refused `-221` while stopped |
 | `TRIG:STAT?` | `STOP`, `AUTO`, `TD` (triggered), `WAIT` |
 | `TRIG:SWE`, `TRIG:EDGE:SOUR\|SLOP\|LEV`, `TRIG:POS` | `AUTO\|NORM\|SING`, `CHAN1\|CHAN2`, `POS\|NEG`, volts at the tip, percent (50 - h/3) |
@@ -206,9 +206,12 @@ screen stands still, the run state and `TRIG:STAT?` stay as they were (`scope_pa
 have begun after the acquisition's last restart (any full setup: a setting, Run, the end of a hold): the read waits for
 its length and an eighth plus 5 ms from the restart (none while rolling), at most 1 s, as OpenOSC; further off it answers
 `NAN` and `-230` at once, and a client asks again. Under our gateware a capture of more than half its memory (64K one
-channel, 32K two, Hi-res 32K and 16K) writes over the record shown, so the pause waits for the capture under way (its
-own time, at most 1 s); none ends in that time (Normal with no trigger) and there is no record: `NAN`, `-230`. The screen stands still during the wait (190 ms at 10 ms/div, 0.9 s at
-50 ms/div); a key pressed ends it, with `NAN` and `-230`. `WAV:SEQ?` counts the records taken while running (not every capture:
+channel, 32K two, Hi-res 32K and 16K) writes over the record shown, so the read waits for the capture under way before
+it pauses, within the same 1 s from the read (the screen keeps running meanwhile); one due later, or past its time
+(Normal with no trigger), answers `NAN` and `-230` at once, nothing paused. A pause that finds no record at all (none
+since the last capture over it, or since boot) lets the acquisition run on and answers `NAN` and `-230`: a lease is never
+held without a record (review of 87afb7f9: one was, and kept the scope paused while a host polled). A key pressed during
+a wait ends it, with `NAN` and `-230`. `WAV:SEQ?` counts the records taken while running (not every capture:
 the FPGA reports none), so a host sees consecutive numbers; stopped, the record is one until the next Stop or finished
 Single. No record is held while Auto Setup or Self calibration runs (`NAN`, `-221`): they read records of their own.
 

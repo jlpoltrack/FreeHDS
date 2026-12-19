@@ -59,6 +59,11 @@ logic is not among the ten worst. The tightest hold path is now the bus's write 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
 
+TD runs above its timing defaults (`build.tcl`, 2026-12-18): `set_param place effort high`, `set_param place
+opt_timing high` and `set_param route effort high`, where TD's defaults are medium and normal. Reason: the routed speed
+spread 120-131 MHz from run to run as placement moved; with the reference slots merged, the trigger's step chain gave
+120.2 MHz at the defaults and 124.5 MHz with these. The runs take longer.
+
 What differs from the first thoughts, and why:
 
 - **The display keeps stock's indexes** (`01`, `02`, `49`, `C0`-`CC`) instead of `C0`-`DF`: Owon's bootloader and our

@@ -101,8 +101,6 @@
 #define AC_SHIFT 20U          // AC trigger coupling: the mean over about 2^20 clocks (8 ms), our choice
 #define RELAY_SETTLE_MS 100U  // after the attenuator lines moved, before the next capture (stock's RELAY_SETTLE_MS)
 #define DRAW_WAIT_MS 50U      // a record's pass waited for at most this long before the next capture starts
-#define STOP_WAIT_MS 1000U    // a Stop or pause waits at most this for a capture that wrote over the record (stock's
-                              // DEEP_TIMEOUT_MS)
 #define AUTO_MIN_MS 100U      // Auto triggers by itself after one screen's time, at least this
 #define ATT_LIMIT_MS 1000U    // an attenuator change not done by then is given up (logged): its rest is 100 ms
 #define READ_TRIES 3          // a readout that a completing record overtook is read again from it
@@ -140,6 +138,7 @@ static struct {
     bool run;                 // the acquisition runs: captures follow one another (Single: one)
     bool started, drawing;    // a capture is under way; its record waits for its trace pass
     bool over;                // the capture under way writes where a record would be shown: none is (begin)
+    bool stop_pending;        // a Stop waits for the capture under way: its record ends the run (fh_stop_soon)
     bool refused, peak, hres;
     uint32_t depth;           // values a channel asked (scope_set_depth)
     uint16_t gate;            // FREQ_GATE as written
@@ -468,7 +467,8 @@ static void take_record(uint16_t s, bool single_ends) {
     fh.rec.l = fh.cap;
     fh.rec.trig256 = trig_of(&fh.cap, fh.pre, fh.delay, sub, frac);
     fh.started = false;
-    if (single_ends && sc.trig.sweep == SCOPE_SWEEP_SINGLE) fh.run = false;  // one capture: scope_poll sees it stopped
+    if (single_ends && (sc.trig.sweep == SCOPE_SWEEP_SINGLE || fh.stop_pending)) fh.run = false;  // scope_poll: stopped
+    if (!fh.run) fh.stop_pending = false;
     fh.drawing = fh.run && (sc.layers & 2U);
     fh.draw_at = board_millis();
     view_write();
@@ -489,6 +489,7 @@ static uint32_t roll_count(void) {
 }
 
 static void meas_poll(struct scope_hw_status *st);
+static void fh_run(bool run);
 
 static void fh_poll(struct scope_hw_status *st) {
     if (fh.off) {
@@ -497,6 +498,8 @@ static void fh_poll(struct scope_hw_status *st) {
     }
     uint16_t s = fpga_read(R_ACQ_STATUS);
     uint32_t now = board_millis();
+    // A Stop waits for a capture: none under way (refused, an attenuator change, a setup that rolls) stops now
+    if (fh.stop_pending && (fh.cap.roll || !fh.started)) fh_run(false);
     if (fh.run && fh.cap.roll) {
         uint32_t c = roll_count();
         if (c != fh.rec.count) {
@@ -536,21 +539,34 @@ static void fh_poll(struct scope_hw_status *st) {
     meas_poll(st);
 }
 
-// A Stop or pause during a capture that wrote over the shown record waits for it, or no record would be left to show
-// and read: at most the capture's own time from its start (fresh_ms) and STOP_WAIT_MS
-static void finish_capture(void) {
-    if (!fh.started || !fh.over) return;
-    uint32_t need = fh_fresh_ms(), limit = need < STOP_WAIT_MS ? need : STOP_WAIT_MS;
-    while (!(fpga_read(R_ACQ_STATUS) & (ST_READY | ST_REFUSED)) && board_millis() - fh.start_at < limit)
-        board_watchdog_feed();
+// A capture under way that wrote over the shown record and isn't complete: stopping it now would leave no record
+static bool busy(void) {
+    return !fh.off && fh.run && fh.started && fh.over && !fh.cap.roll &&
+           !(fpga_read(R_ACQ_STATUS) & (ST_READY | ST_REFUSED));
 }
 
+// Its time left, from its start: fresh_ms's; past that (Normal waiting for a trigger) not known
+static uint32_t fh_busy_ms(void) {
+    if (!busy()) return 0;
+    uint32_t need = fh_fresh_ms(), gone = board_millis() - fh.start_at;
+    return gone < need ? need - gone : UINT32_MAX;
+}
+
+// A Stop lets such a capture finish: its record ends the run (take_record), however long it takes (no wait here)
+static bool fh_stop_soon(void) {
+    if (!busy()) return false;
+    fh.stop_pending = true;
+    return true;
+}
+
+static bool fh_has_record(void) { return fh.rec.ok; }
+
 static void fh_run(bool run) {
+    fh.stop_pending = false;
     if (run) {  // scope.c's full setup follows and starts it
         fh.run = true;
         return;
     }
-    finish_capture();
     put(R_ACQ_CMD, CMD_STOP);  // the last complete record stays, shown and read
     take_done(false);
     if (fh.started && fh.over && !fh.rec.ok) log_printf("FreeHDS gateware: stopped mid-capture: no record");
@@ -1032,6 +1048,9 @@ const struct scope_hw scope_hw_fh = {
     .trigger = fh_trigger,
     .force = fh_force,
     .run = fh_run,
+    .stop_soon = fh_stop_soon,
+    .busy_ms = fh_busy_ms,
+    .has_record = fh_has_record,
     .peak = fh_peak,
     .hires = fh_hires,
     .set_depth = fh_set_depth,

@@ -2,7 +2,9 @@
 // from a stopped record and R2 from a running one through refs_app.c and the backend's screen readout; R1-R3 shown, the
 // first two in the gateware's slots and R3 by the MCU, read off the panel: violet exactly where the screen's own line
 // (ui_scope_ref_line) puts each, over the live trace and under the MCU's frame (a cursor's dots); Follow at another
-// V/div; cleared, the slots moved on; all hidden; a wrong word put into a slot's load must show, in its column only.
+// V/div; cleared, the slots moved on; all hidden; a wrong word put into a slot's load must show, in its column only;
+// with the trace layer off (a Single armed) all three on the MCU's frame, and no stale slot when the layer returns; a
+// load whose points can't be read (an erase runs) left out, and loaded once they can.
 // refs.c's flash is replaced by RAM here (tests/test_refs.c covers it).
 #include <math.h>
 #include <stdarg.h>
@@ -68,6 +70,7 @@ static int8_t store[REF_SLOTS][REF_POINTS];
 static struct ref_info store_info[REF_SLOTS];
 static bool held[REF_SLOTS];
 static uint32_t sig = 1;
+static bool read_fails;  // an erase runs: no reference can be read
 
 bool refs_valid(unsigned n) { return n < REF_SLOTS && held[n]; }
 
@@ -92,7 +95,7 @@ enum ref_result refs_clear(unsigned n) {
 }
 
 bool refs_read(unsigned n, unsigned off, int8_t *buf, unsigned len) {
-    if (!refs_valid(n) || off + len > REF_POINTS) return false;
+    if (read_fails || !refs_valid(n) || off + len > REF_POINTS) return false;
     memcpy(buf, store[n] + off, len);
     return true;
 }
@@ -340,6 +343,49 @@ int main(void) {
     bad = compare(0, &fx, &lx, false);
     report("all hidden", bad, fx);
     CHECK(bad == 0 && fpga_read(R_REF_SHOW) == 0);
+
+    // A Single armed turns the trace layer off (LAYERS 1): R1-R3 all on the MCU's frame, the slots hidden
+    memset(store[0], -40, REF_POINTS);  // R1 again: a flat line at -40 counts
+    store_info[0] = (struct ref_info){0, 1, 4, 0, 9, 0, 0};
+    held[0] = true;
+    sig++;
+    refs_app_show(0, true), refs_app_show(1, true), refs_app_show(2, true);
+    draw(-1);
+    CHECK(compare(7, &fx, &lx, false) == 0 && fpga_read(R_REF_SHOW) == 3 && view.ref_below == 3);
+    scope_set_sweep(SCOPE_SWEEP_SINGLE);  // armed, and not polled: it stays armed here
+    w0 = ref_data_writes;
+    draw(-1);
+    bad = compare(7, &fx, &lx, false);
+    report("R1-R3, the trace layer off", bad, fx);
+    CHECK(bad == 0 && fpga_read(0x03) == 1 && fpga_read(R_REF_SHOW) == 0 && view.ref_below == 0);
+    CHECK(ref_data_writes == w0);  // the slots kept as they are
+    // R2 cleared meanwhile; the layer back (the Single done) before the next fill: no stale R2 from its slot
+    CHECK(refs_app_clear(1) == REF_OK);
+    draw(-1);
+    for (uint64_t end = gw_time_ns() + 50000000U; !stopped() && gw_time_ns() < end;) scope_poll();
+    uint32_t f1 = gw_panel_frames();
+    while (gw_panel_frames() < f1 + 2) gw_run_us(500);
+    bad = compare(5, &fx, &lx, false);
+    report("the layer back, before a fill", bad, fx);
+    CHECK(stopped() && fpga_read(0x03) == 3 && bad == 0);
+    draw(-1);  // the slots take over again
+    bad = compare(5, &fx, &lx, false);
+    report("the layer back, filled", bad, fx);
+    CHECK(bad == 0 && fpga_read(R_REF_SHOW) == 3 && view.ref_below == 5);
+
+    // A load whose points can't be read (an erase runs): no slot shows it, the MCU can't draw it either; read again
+    // once the erase is over
+    refs_app_layer_forget();
+    read_fails = true;
+    draw(-1);
+    bad = compare(0, &fx, &lx, false);
+    CHECK(bad == 0 && fpga_read(R_REF_SHOW) == 0 && view.ref_below == 0);
+    read_fails = false;
+    w0 = ref_data_writes;
+    draw(-1);
+    bad = compare(5, &fx, &lx, false);
+    report("read again after the erase", bad, fx);
+    CHECK(bad == 0 && fpga_read(R_REF_SHOW) == 3 && view.ref_below == 5 && ref_data_writes - w0 == 600);
 
     CHECK(gw_bus_errors() == 0);
     printf("%llu clocks (%.2f ms model time)\n", (unsigned long long)gw_clocks(), (double)gw_time_ns() / 1e6);
