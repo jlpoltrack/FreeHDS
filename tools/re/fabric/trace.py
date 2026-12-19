@@ -18,6 +18,7 @@ import fabric
 from fabric import fpgaio
 
 REGISTERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../docs/re/fpga-registers.md")
+READS = {"D14": 0, "E15": 0}                          # NE and NOE low: the strobes of a decoder that acts on a read
 DATA = "C15 C16 E16 F15 C11 A11 B12 A12 C13 A13 B14 C10 E10 A14 B15 B16".split()  # D0 to D15
 # vtk wire of the clock network by the bits a ctmux sets for one clock, from our designs with clocks and strobes.
 VTK = {"": 0, "S0S1": 1, "S0S2": 2, "S0S3": 3, "S0S4": 4, "Z0Z1": 6, "S0S2Z0Z1": 8, "S0S3Z0Z1": 9, "S0S4Z0Z1": 10,
@@ -47,6 +48,13 @@ def documented():
                 w = list(range(w[0], w[1] + 1))
             (written if "W" in m[2] else read).update(w)
     return written, read - written
+
+
+def split_reads(found):
+    """({clock: decoder} of the writes, the same of the reads): a register may be clocked by the read of an index (V8
+    clears a flag so), which is no write and must not hide a strobe all the writes share."""
+    reads = {c: d for c, d in found.items() if READS.items() <= d.items()}
+    return {c: d for c, d in found.items() if c not in reads}, reads
 
 
 class Trace:
@@ -97,6 +105,7 @@ class Trace:
 
     def solve_address(self):
         found = {c: d for c, d in ((c, self.decoder(c)) for c in self.regs) if d and len(d) >= 10}
+        found, self.on_read = split_reads(found)
         used = collections.Counter(b for d in found.values() for b in d)
         common = [b for b, c in used.items() if c == len(found)]
         levels = {b: {d[b] for d in found.values()} for b in common}
@@ -116,6 +125,7 @@ class Trace:
         self.score = best[0][0], len(best[0][2]), best[1][0], sorted(best[0][2] - written)
         self.order = dict(zip(self.address, best[0][1]))
         self.index = {c: self.number(d) for c, d in found.items()}
+        self.on_read = sorted(self.number(d) for d in self.on_read.values())
 
     def number(self, levels):
         return sum(levels[b] << s for b, s in self.order.items())
@@ -260,6 +270,8 @@ def main():
           % (" ".join(sorted(t.order, key=t.order.get)), " ".join("%s=%d" % v for v in t.strobes.items())))
     print("  %d of %d decoded registers are documented as written (next best order: %d); not documented: %s"
           % (t.score[0], t.score[1], t.score[2], " ".join("%02X" % v for v in t.score[3]) or "none"))
+    if t.on_read:
+        print("registers clocked by a read (NE and NOE low) at: %s" % " ".join("%02X" % v for v in t.on_read))
     r = t.reads()
     if r:
         new = sorted(set(r[1]) - documented()[1])

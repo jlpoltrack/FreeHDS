@@ -38,6 +38,8 @@ class Gen:
 
     def __init__(self, k):
         self.k, self.n, self.t = k, k.n, k.t
+        if any(len(k.strobes.get(c, ())) != (14 if i == 0x84 else 16) for c, i in STROBE.items()):
+            raise SystemExit("the generator's write strobes aren't V6.1.0's, whose places this tool has: not compared")
         n = self.n
         # The multiplier at x16y0 is unmapped: its pins are those of dsp[0] at x16y27, 27 rows down
         self.a = [n.src(*self.shift(n.into[16, 27, "dsp[0].a[%d]" % i])) for i in range(14)]
@@ -46,7 +48,8 @@ class Gen:
             mine = {n.inputs(n.inputs(g)[1]["d"])[1]["d"] for g in self.a[:13]}
             by_d = {n.inputs(g)[1]["d"]: g for g in self.on_clock()}
             users = [g for g in self.slot_users(SEL["force"]) if g in by_d and g not in mine]
-            assert len(users) == 1, users
+            if len(users) != 1:
+                raise SystemExit("the generator isn't placed as in V6.1.0, which this tool's places are: not compared")
             self.a[13] = by_d[by_d[users[0]]]
             print("multiplier: a13's wire has a switch pattern the map lacks; the sample bit left over is %s, "
                   "two registers on" % self.nm(users[0]))
@@ -133,7 +136,8 @@ class Gen:
         s.inputs[self.nwe] = 1
         for _ in range(low):
             self.step()
-        self.k.write(s, index, v)
+        if any(i == index for i, _ in self.k.reg):
+            self.k.write(s, index, v)
         for c, i in STROBE.items():
             if i == index:
                 for b, g in self.groups[c].items():

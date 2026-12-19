@@ -70,7 +70,8 @@ From AGENTS.md; each comes again where it applies.
 3. `cmake -S . -B build && cmake --build build --parallel`: warning-free, `build/install.bin` and `build/app.bin`.
    It needs Arm GNU Toolchain 15.3.Rel2 (`CMakeLists.txt` refuses another).
 4. Copy from the build host, from the repo's top folder: `mkdir -p out/pinmap out/fabric`, then
-   `scp '<build-host>:<repo>/out/pinmap/{pinmap.bin,pinmap.bit,fpga-V6.1.0.bin}' out/pinmap/` and
+   `scp <build-host>:<repo>/out/pinmap/pinmap.bin out/pinmap/`, the same for `pinmap.bit` and `fpga-V6.1.0.bin` (one
+   file a command: `{a,b}` isn't expanded on the far side), and
    `scp <build-host>:<repo>/out/fabric/fabric-map.json out/fabric/` (the owner gives the host and path). Stage 1.3
    makes both images' levels itself, so `stock-levels.csv` stays on the build host. The build host makes `pinmap.bin`
    from stock's levels: first

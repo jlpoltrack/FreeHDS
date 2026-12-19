@@ -9,8 +9,9 @@ pad's clock. `tools/gw_build.py --top fh_bus_top` gives each ball it doesn't dri
 about 35 s, offline. The file describes Owon's image: it stays in out/, never in git (docs/gateware-bench.md stage 2).
 
 How: steady (one level throughout), settles (changes, then holds for the run's second half), mostly (toggles but holds
-one level at least 3/4 of the second half), clock (toggles nearer even: 0, the level of a stopped clock), write (a pad
-register only an MCU write loads: its start isn't decoded, 0 as TD's pad registers start, *likely*). A pad's own reset
+one level at least 3/4 of the second half), clock (toggles nearer even: 0, the level of a stopped clock), write (a
+register only an MCU write loads: a fabric register's start is read; a pad register's isn't decoded, 0 as TD's start,
+*likely*), unread (the pad's data wire isn't in the map: the level is what 1 there gives, a guess). A pad's own reset
 is wired on a few balls and its polarity isn't decoded: both are run, taken to give 0 (*likely*), and where they lead
 to different levels the row says so and keeps the active-low one's: the buzzer (R12), whose data runs freely, is silent
 until `AB` bit 0 is set only if its reset acts on 0.
@@ -93,6 +94,19 @@ class Levels:
             return None            # a clock network: toggles
         return {b: {pin: levels(g, pin) for pin, g in p.items()} for b, p in pads.items()}
 
+    def written(self, g):
+        """The register an MCU write loads that a source only passes on, through registers with no reset or enable."""
+        for _ in range(4):
+            if g in self.k.reg.values() and self.t.ball(self.n.inputs(g)[1]["d"]) in trace.DATA:
+                return g
+            if g[0] != "cell" or g[4] != "q":
+                return None
+            r = self.n.inputs(g)[1]
+            if r["ce"][0] != "none" or r["sr"][0] not in ("none", "const"):
+                return None
+            g = r["d"]
+        return None
+
     def output(self, ball, r, got):
         """(level, how, high, note) of one output ball."""
         d0, d1, rst = got["d0"], got["d1"], got["rst"]
@@ -101,9 +115,15 @@ class Levels:
             return 0, "write", "", f"pad register loaded by {self.t.name(self.t.pad_clock(ball))} from the MCU's data"
         if d0 is None:
             return 0, "clock", "", "a clock network's output, straight to the pad"
+        reg = self.written(src)
+        if reg and all(v == d0[0] for v in d0):
+            return (d0[0], "write", "", f"{self.t.name(reg)}, its start value read")
         ddr = any(x.startswith("DDR") for x in r["registers"])
         data = [a if not ddr or a == b else 0.5 for a, b in zip(d0, d1)]
-        note = "data wire unset: read as 1, as fpgaio.py does" if src[0] == "none" else ""
+        if src[0] == "none":
+            v = judge(data if rst is None or rst[0] is None else [0 if q == 0 else d for d, q in zip(data, rst)])
+            return v[0], "unread", v[2], f"data wire not in the map: {v[1]} if it is 1; not proof of what drives it"
+        note = ""
         if rst is None or rst[0] is None:
             return (*judge(data), note)
         res = [judge([0 if q == act else v for v, q in zip(data, rst)]) for act in (0, 1)]

@@ -5,9 +5,10 @@
 
 Our balls come from gateware/constraints/balls.csv. For every value of stock's 58 (gain codes) and 29 (coupling): each
 ball a few clocks after the write, against the bit front_end.v puts there for the same value in FE_LINES. Every ball's
-level after configuration. 2A (attenuators) and 2E (bandwidth limits) sit in the pads' own registers, which the
-simulator doesn't play: each ball's data bit, and that a register's two balls share one write clock (which strobe that
-clock is, the trace doesn't say: *likely* 2A's and 2E's). Prints the differences; exit 1 if any.
+level after configuration. 2A (attenuators) and 2E (bandwidth limits) go to the ball by the write alone: either a pad
+register, which the simulator doesn't play (each ball's data bit, and that a register's two balls share one write clock;
+which strobe that is, the trace doesn't say: *likely* 2A's and 2E's), or, in V8, a fabric register whose strobe is
+decoded. Prints the differences; exit 1 if any.
 """
 import csv
 import pathlib
@@ -48,7 +49,7 @@ def main():
     checked = 0
     for index, values in VALUES.items():
         for v in values:
-            s = k.sim(list(pins.values()), "gclk11")
+            s = k.sim(list(pins.values()), k.clock("L4"))
             k.write(s, index, v)
             for _ in range(8):
                 s.step()
@@ -60,6 +61,10 @@ def main():
                     bad.append(f"{index:02X} = {v:#x}: {b} {s.value(g)}, ours {want}")
     for index in PADS:
         pair = sorted((bit, b) for b, (reg, bit) in balls.items() if reg == index)
+        if all(k.reg.get((index, f"D{bit}")) == k.pin(b) for bit, b in pair):
+            print(f"{index:02X}: {', '.join(f'{b} = D{bit}' for bit, b in pair)} straight from the register it writes")
+            bad += [f"{b} starts at 1" for _, b in pair if k.n.setup(k.pin(b))["value"]]
+            continue
         srcs = [k.t.name(k.pin(b)) for _, b in pair]
         clocks = {k.t.name(k.t.pad_clock(b)) for _, b in pair}
         print(f"{index:02X}: {', '.join(f'{b} = {d}' for (_, b), d in zip(pair, srcs))} in pad registers on {clocks}")

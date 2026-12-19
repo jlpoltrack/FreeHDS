@@ -402,6 +402,7 @@ add_test(NAME mcuflash COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/
 add_test(NAME backup COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_backup.py)
 # gateware/sim/run.py's tool runs with a fake Verilator: a timeout's message and tail, --version checked
 add_test(NAME gw_run COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_gw_run.py)
+add_test(NAME fabric COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_fabric.py)
 
 # The main image's word-wide memset, built here as os_memset and compared with the host's
 add_executable(test_fastmem test_fastmem.c ../src/fastmem.c)
