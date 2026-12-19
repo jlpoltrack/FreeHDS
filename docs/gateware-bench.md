@@ -535,7 +535,7 @@ Fill in as each stage runs: date, verdict, values. No unit ID, no `out/` file.
 
 | Stage, step | Date | Result |
 |---|---|---|
-| 1.1 backup | | |
+| 1.1 backup | 2026-12-19 | Unit: an **HDS242S** on stock V8.6.4 (record `HDS242S_1`), not the HDS25S this page assumes. PASS, `--check` complete; `fpgaflash.bin` is `1dc9e1ec…`, as the HDS25S's of 2026-11-29. Data flash: stock's FAT holds only `SYSTEM/TABLE.BIN` (below `0x47000`); `0x100000`-`0x16BFFF` old bytes in free clusters, blank from there. Read with the probe held by hand, by a resumable helper (in `out/`, `backup.py`'s files and checks) at 1 and 4 MHz. Connecting left the core halted (DHCSR `0x30003`, cause not found) and the scope switched off about 19 s later, *likely* the watchdog; feeding it between reads kept the scope on |
 | 1.3 image: balls, bus, I/O settings, sources, numbers | | |
 | 1.6 fallback on golden | | |
 | 1.7 prove | | |
