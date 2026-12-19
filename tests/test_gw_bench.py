@@ -352,13 +352,16 @@ class Adc(unittest.TestCase):
 class Stage2(unittest.TestCase):
     """The one run of stage 2's image: golden is loaded again however it ends."""
 
-    def run_with(self, version=0x8001, stuck=0, gateware="freehds", back=True, fail=0, broken=False):
+    def run_with(self, version=0x8001, stuck=0, gateware="freehds", back=True, fail=0, broken=False, slow=False):
         state = dict(gateware=gateware, tries=0, golden=0, t=0.0)
+        links = []
 
         class Scope(Fake):
             def query(self, cmd):
                 if broken and cmd.startswith(":DEBug:FPGA:BUS?"):
                     raise hds25s.HDS25SError("no reply")
+                if cmd == ":SYST:GATE:INFO?" and len(links) == 1 and slow:
+                    raise hds25s.HDS25SError("half a reply")
                 if cmd == ":SYST:GATE:INFO?":
                     return f"C84015,{state['gateware']},0,851968,786432,160"
                 return super().query(cmd)
@@ -377,6 +380,8 @@ class Stage2(unittest.TestCase):
                 raise hds25s.HDS25SError("not there yet")
             s = Scope(stuck=stuck)
             s.regs |= {5: version, 8: 1}
+            self.assertTrue(all(x.closed for x in links), "the library's lock takes one link at a time")
+            links.append(s)
             return s
 
         def sleep(t):
@@ -386,7 +391,7 @@ class Stage2(unittest.TestCase):
         return v, state["golden"], out.getvalue()
 
     def test_good(self):
-        v, golden, text = self.run_with(fail=5)
+        v, golden, text = self.run_with(fail=5, slow=True)
         self.assertEqual((v, golden), (gb.SAME, 1))
         self.assertIn("no access in 3,000,000 failed", text)
         self.assertIn("stock's gateware runs again", text)

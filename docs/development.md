@@ -207,7 +207,7 @@ the 8-core build machine, 2026-12-18 (seconds, each test alone, run.py's whole c
 **On another machine:** clone, check out `gateware`, `uv venv && uv pip install -r tools/requirements.txt`, and unpack OSS
 CAD Suite beside the `Repos` folder. The first day's steps are in [gateware.md](gateware.md#when-the-hardware-arrives). TD runs
 only on Linux x86-64 and is needed only to build bitstreams: point `FREEHDS_TD_HOST` at the machine that has it, over
-ssh. Eight things are not in git:
+ssh. Nine things are not in git:
 
 | File | Where it comes from |
 |---|---|
@@ -217,6 +217,7 @@ ssh. Eight things are not in git:
 | `out/pinmap/fpga-V8.bin`, stock's V8 image, the reference for the levels, the pads and `tools/gw_bench.py image` | a copy of a V8 unit's `fpgaflash.bin`; on the build host only. SHA-256 in [hardware/README.md](hardware/README.md) (`1dc9e1ec…`) |
 | `out/pinmap/fpga-V6.1.0.bin`, Owon's V6.1.0 image, the second witness | on the build host only (Owon's HDS272S V6.1.0 image: [gateware.md](gateware.md)). SHA-256: `41da9f2a7b8471bf947f6c2f2296ce294bf37ea845bc5310377bccdefd48a013` |
 | `out/pinmap/pinmap.bit`, the mapping bitstream for JTAG (the rescue) | as `pinmap.bin`. SHA-256 of the one made on 2026-12-18: `bb5b63ed45528a91ed901836b71fb25b1e3c2138f4b6979f8b42c5ca7fe5185f` |
+| `out/gateware/fh_bus_top.bin`, stage 2's image | `tools/gw_build.py --top fh_bus_top --commit 6acd21e --seed 0` with TD, or a copy. Build ID `6ACD21E0`, SHA-256: `98f34158c63adb6165087c818be3f0d1f2d0372f3bcf715426380782b5798cf3` |
 | `out/fabric/stock-levels.csv`, the level stock's gateware gives each ball: the pulls of the mapping gateware and of stage 2's image (`gateware/pinmap/run.py` and `gw_build.py --top fh_bus_top` refuse without it; `--levels` for another path) | `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V8.bin out/fabric/fabric-map.json` (4 minutes), on the build host only; Owon's levels, so never copied into git |
 | `out/backup/<unique ID>/`, the unit's backup | `tools/re/backup.py` on the day; keep a second copy |
 

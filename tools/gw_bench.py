@@ -15,6 +15,7 @@ next). files, image, map and compare are offline. bus, port, adc and sweep talk 
 write no flash, never select a meter current path, and touch the generator only with --gen; settings are put back.
 """
 import argparse
+import contextlib
 import csv
 import datetime
 import difflib
@@ -397,26 +398,22 @@ def stage2(a, open_=None, reload_=None, sleep=time.sleep, now=time.monotonic) ->
     whatever happened."""
     open_, reload_ = open_ or (lambda: connect(a)), reload_ or golden
     print("waiting for the scope: switch it on now", flush=True)
-    s, running, end = None, "", now() + 90
-    while s is None:
+    running, end = None, now() + 90
+    while running is None:
         try:
-            s = open_()
-            open_firmware(s)
-            running = s.query(":SYST:GATE:INFO?").split(",")[1]
-        except lost() as e:
-            s = None
+            running = runs(open_)
+        except (*lost(), IndexError) as e:     # IndexError: the loader, or half a reply
             if now() > end:
                 return say(STOP, f"no scope on USB after 90 s ({e}): switch it off")
             sleep(0.3)
     start = now()
     if running == "stock":
-        s.close()
         return say(STOP, "stock's gateware runs, not ours: nothing was tested (golden, or the primary slot is stock's)")
     v = STOP
     try:
-        ids = {n: int(s.query(f":DEBug:FPGA? {r}"))
-               for n, r in (("ID0", 0), ("ID1", 4), ("VERSION", 5), ("READY", 0x49), ("STATUS", 8))}
-        s.close()
+        with contextlib.closing(open_()) as s:
+            ids = {n: int(s.query(f":DEBug:FPGA? {r}"))
+                   for n, r in (("ID0", 0), ("ID1", 4), ("VERSION", 5), ("READY", 0x49), ("STATUS", 8))}
         print(", ".join(f"{k} {x:04X}" for k, x in ids.items()))
         good = [*ids.values()][:4] == [0x4648, 0x4453, 0x8001, 1] and ids["STATUS"] & 1
         v = say(SAME, "stage 2's image answers, its PLL locked") if good else \
@@ -434,21 +431,25 @@ def stage2(a, open_=None, reload_=None, sleep=time.sleep, now=time.monotonic) ->
     return worst(v, say(SAME, "stock's gateware runs again"))
 
 
+def runs(open_) -> str:
+    """Which gateware runs, over a link closed again whatever happens (the library locks the scope while it is open)."""
+    with contextlib.closing(open_()) as s:
+        open_firmware(s)
+        return s.query(":SYST:GATE:INFO?").split(",")[1]
+
+
 def golden(a, open_, sleep, now) -> str:
     """The FPGA loads stock's golden copy; what runs afterwards. The firmware starts over, so the link may break."""
     end, got = now() + 30, "nothing answers"
     try:
-        s = open_()
-        s.write(":SYST:GATE:REL GOLD")
-        s.close()
+        with contextlib.closing(open_()) as s:
+            s.write(":SYST:GATE:REL GOLD")
     except lost():
         pass
     while now() < end:
         sleep(1.0)
         try:
-            s = open_()
-            got = s.query(":SYST:GATE:INFO?").split(",")[1]
-            s.close()
+            got = runs(open_)
             if got == "stock":
                 return got
         except (*lost(), IndexError):
