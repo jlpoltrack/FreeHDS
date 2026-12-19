@@ -6,8 +6,8 @@
 Every ball is an input or unused but the outputs of the groups open so far (OPENED) and the MCU's 16 data balls. Each
 data ball's output enable is plain logic of NE (D14) and NOE (E15) alone, on only while both are low. With no register
 in between, no clock, reset or state of ours can make it drive at another time. The enable drives at 1, as stock's does
-(its 63 read indexes are the 1s of its table). It stands in for the warm check, which the owner ended (2026-12-19; docs/gateware-bench.md rule 5).
-tools/gw_build.py runs it on each stage's image and leaves none that fails; tools/gateware.py write runs it again.
+(its 63 read indexes are the 1s of its table). It stands in for the warm check, which the owner ended (2026-12-19;
+docs/gateware-bench.md rule 5). tools/gw_build.py runs it on each stage's image and leaves none that fails; tools/gateware.py write runs it again.
 """
 import csv
 import pathlib
