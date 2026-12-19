@@ -16,7 +16,7 @@ module tb_meter;
                 .adc_b(8'd0), .lcd_clk(), .lcd_rgb(), .meter(meter));
 
     // T13 after the k-th clock, its gate on: high while (k - 1) modulo 2,315 is below 1,204, stock's traced counter.
-    // gate: METER's bit 0 as written; not judged for 10 clocks after a write that changes it, or after the lock's return
+    // gate: METER's bit 0 as written; not judged for 10 clocks after it changes or the lock returns
     integer errors, k, wrong, highs, lows, run, unsure;
     reg     was, gate;
     initial {k, wrong, highs, lows, run, unsure, was, gate} = 0;

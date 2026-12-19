@@ -117,7 +117,7 @@ block new against its testbench.
   `tools/gw_build.py` refuses a port without a ball and a ball that stock doesn't drive that way.
 - **A ball is driven only if stock's image on this unit drives it**, with the same standard, and for the same purpose.
 - **The lock has a bit for each group:** panel, ADC, front end, generator. The meter's lines are no group (2026-12-18): they
-  keep stock's `AA` and its free-running T13 from configuration, so meter.c works unchanged, and no current path is
+  keep stock's `AA` and its gated T13 from configuration, so meter.c works unchanged, and no current path is
   among them ([gateware-registers.md](gateware-registers.md#the-meters-lines)). Shut, at every reset and while the PLL isn't
   locked, it **forces** the group's outputs to their safe levels without needing a clock; blocking writes, as built so far, is
   not enough. Every output register has the same level as its initial value. Testbenches stop the clock from configuration on, and

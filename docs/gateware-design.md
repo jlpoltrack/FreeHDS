@@ -40,8 +40,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-19 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed at place seed 0, the median of build IDs 0000000, 1111111 and 2222222 | 11437 (58.4 %) | 10248 (52.3 %) | 61 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 129.2 MHz; 0.26 ns to spare at 125 MHz after 0.3 ns for jitter (0.17-0.30) |
-| Yosys | 29067 (148.3 %) | 11512 (58.7 %) | 16 ERAM32K, 62 ERAM9K | no timing |
+| TD 2026.2 SP1, routed at place seed 0, the median of build IDs 0000000, 1111111 and 2222222 | 11454 (58.4 %) | 10283 (52.5 %) | 61 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 127.5 MHz; 0.16 ns to spare at 125 MHz after 0.3 ns for jitter (0.12-0.23) |
+| Yosys | 29028 (148.1 %) | 11514 (58.7 %) | 16 ERAM32K, 62 ERAM9K | no timing |
 
 The trigger delay, the finer trace step and the counters' own levels (2026-12-18) added 238 LUTs and 252 registers in
 TD. On the way the worst path moved by more than 1 ns from run to run, to 106.7 MHz at worst, as placement changed:
@@ -79,8 +79,10 @@ worst path had +0.32, +0.33 and +0.15 ns at high effort (-1.44, +0.31 and -0.32 
 TD's default (+0.19, +0.18 and +0.15 before); 70 LUTs and 37 registers more. `gw_build.py` places with seed 0 and
 tries seeds 1-3 only while timing fails ([development.md](development.md#gateware)).
 
-The panel, setup port and meter lines of stock's V8 image (2026-12-19, the table) changed the size by under 20 LUTs; the
-three build IDs had 0.17, 0.26 and 0.30 ns to spare, within the spread placement gives.
+The panel, setup port and meter lines of stock's V8 image (2026-12-19, the table) cost 11 LUTs and 25 registers; the
+three build IDs had 0.16, 0.12 and 0.23 ns to spare. Before the setup port's two compares were registered, they had
+0.17, 0.26 and 0.30, but a fourth build ID missed at seed 0 (-1.38 ns) and 1 (-0.25): nets up to 86 % of the delay,
+most of them in the screen read-back's graticule (`shot`'s `trace_pixel`), two in the setup port. Seed 2 met it.
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.

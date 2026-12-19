@@ -185,13 +185,13 @@ came out 0 ns there. Verilator also reads an `x` as 0, so `adc`'s unsure ADC dat
 weaker under it. `margin` was checked to fail there as under Icarus with its gaps cut to 12-14 ns. `--quick` plays acq
 with 300 captures, leaving out its 16.7 M-word trigger delay (33 M clocks: most of a full run's time), and trace with
 16 pictures, the fewest that keep every kind acq counts, every format and roll's three views; acfilter goes to
-2^-20 only, as always under Icarus, where its full run took more than run.py's 1,200 s. Times on
+2^-20 only, as always under Icarus, where its full run took more than 1,200 s. Times on
 the 8-core build machine, 2026-12-18 (seconds, each test alone, run.py's whole call; other work ran beside it;
 [gateware/sim/benchmark.md](../gateware/sim/benchmark.md) has the machine and how to compare another):
 
 | Test | Icarus | Verilator, build included | Verilator, built |
 |---|---:|---:|---:|
-| panel | 504 | 21 | 17 |
+| panel (2026-12-19, V8's longer frame; a TD build beside Icarus) | 921 | | 33 |
 | frame | 172 | 7 | 2.5 |
 | trace | 310 | 8 | 4.7 |
 | freq | 89 | 7 | 1.4 |

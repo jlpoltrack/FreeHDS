@@ -25,13 +25,14 @@ module panel_port #(
     reg [4:0]  left;                // bits still to show, the present one included
     reg [15:0] bits, next;
     reg        waiting;
-    wire       fall = n == BIT_CLKS - 9'd1;
-    wire       up   = wait_n == RESET_CLKS;
+    reg        fall, up;            // n is the bit's last, the panel out of reset: registered, off the words' paths
+    wire       over = wait_n == RESET_CLKS;
     wire       rest = left == 5'd0 && !(waiting && up);   // a word waits while the panel is in reset
     initial begin
         layers = 2'b01;
         wait_n = 15'd0;
         n = BIT_CLKS - LEAD_CLKS;
+        {fall, up} = 2'b00;
         left = 5'd0;
         bits = 16'd0;
         next = 16'd0;
@@ -39,7 +40,9 @@ module panel_port #(
         {pin_reset, pin_cs, pin_scl, pin_sda} = 4'b0011;    // as stock's after configuration
     end
     always @(posedge clk) begin
-        if (!up) wait_n <= wait_n + 15'd1;
+        if (!over) wait_n <= wait_n + 15'd1;
+        up   <= over;
+        fall <= n == BIT_CLKS - 9'd2;
         n <= rest ? BIT_CLKS - LEAD_CLKS : fall ? 9'd0 : n + 9'd1;    // a word right behind another: a bit between
         if (fall) begin
             if (left != 5'd0) begin
@@ -53,7 +56,7 @@ module panel_port #(
         end
         if (wr) case (wa)
             `R_LAYERS:      layers <= wd[1:0];
-            `R_PANEL_RESET: wait_n <= 15'd0;
+            `R_PANEL_RESET: {wait_n, up} <= 16'd0;
             `R_PANEL_SETUP: begin   // one may wait; a second one replaces it
                 next    <= wd;
                 waiting <= 1'b1;
@@ -68,7 +71,7 @@ module panel_port #(
         endcase
         if (rst) begin
             layers  <= 2'b01;
-            wait_n  <= 15'd0;
+            {wait_n, up, fall} <= 17'd0;
             n       <= BIT_CLKS - LEAD_CLKS;
             left    <= 5'd0;
             waiting <= 1'b0;

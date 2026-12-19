@@ -30,7 +30,7 @@ GW = pathlib.Path(__file__).resolve().parent.parent
 ROOT = GW.parent
 OUT = ROOT / "build" / "gateware-sim"
 BUILD_ID = 0x1234567E
-TIMEOUT = 1200                              # panel takes 250 s alone, 400 s and more beside other runs
+TIMEOUT = 2400                              # panel on Icarus: 920 s beside a TD build, over 1,200 s at a load of 20
 TRACE_PICTURES = 20        # tb_trace: random records drawn and compared pixel by pixel
 QUICK_PICTURES = 16        # the fewest that hold every format zoomed in and out, case 12's cancelled pass and roll's
                            # three views (before the ring's first wrap, just after, many wraps later)
@@ -116,7 +116,7 @@ def vl_build(name, jobs):
 
 
 # seconds alone, 2026-12-17: the longest start first
-SLOW = {"panel": 250, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "trace": 150,
+SLOW = {"panel": 900, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "trace": 150,
         "front": 28, "gen": 90, "freq": 45, "bustop": 20, "benchtop": 47, "acfilter": 146, "ref": 60, "start": 185}
 
 
@@ -339,7 +339,7 @@ def main():
     captures = a.captures or (QUICK_CAPTURES if a.quick else 1000)
     pictures = QUICK_PICTURES if a.quick else TRACE_PICTURES
     cores = os.cpu_count() or 4
-    # Longest first, on every core: the panel test alone takes about four minutes
+    # Longest first, on every core: the panel test alone takes about 15 minutes on Icarus
     with concurrent.futures.ThreadPoolExecutor(cores) as pool:
         linted = None if a.no_lint else pool.submit(lint)
         jobs = {n: pool.submit(simulate, n, captures, a.seed, a.sim, max(1, cores // len(names)), pictures, a.quick)
