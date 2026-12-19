@@ -323,11 +323,28 @@ Goes on when the read-back equals the table, no access in ten million fails and 
 
 ## Stage 3: the full image, only the panel open (1 to 2 hours)
 
-**Needs first:** package G's image with `pins.adc`; `tools/gateware.py write` allowing the balls `pins.adc` lists
-(today it refuses any image that drives a ball but the bus's data); the owner's decision on Gen Out while shut.
+**Needs first:** package G's image with `pins.adc`, its checks passed on the build host (step 1); `tools/gateware.py
+write` allowing the balls `pins.adc` lists (today it refuses any image that drives a ball but the bus's data); the
+owner's decision on Gen Out while shut. The checks have run since 2026-12-19 on the traced balls, so only `pins.adc`
+is new to them.
 
-1. **Build host:** `gw_build.py`; `fpgaio.py --csv` and `trace.py` on the bitstream: every used ball as in `pins.adc`,
-   direction, standard and drive. Commit its SHA-256; scp.
+1. **Build host**, before anything is sent, all on the commit to be loaded (nothing uncommitted under `gateware/`):
+   - `python3 gateware/sim/run.py --sim verilator start` (about 15 s, 2 s once built): every register from
+     configuration against its Reset in [gateware-registers.md](gateware-registers.md), every output ball's levels
+     against stock's. Expect
+     `registers: 121 read, 105 against their start value, 16 without one`, `safe levels: DAC 2000, E6 0, K3/C3 00,
+     J12 0 then 1, R12 0, F16 0, T13 clock, T14 0`, `pads: 65 outputs against stock's levels, 0 differ, 18 accepted`
+     (the panel's 16 data lines, J14, K12; each reason printed) and `gateware: all passed`. `NOT compared with
+     stock's levels` means `out/fabric/stock-levels.csv` is missing: make it (stage 2, step 1) and run again.
+   - `python3 tests/test_gw_pins.py`: with `out/pinmap/fpga-V6.1.0.bin` there, `test_stock_io_from_image` holds
+     `gw_build.py`'s table of stock's pads against the image itself; `OK`, no skip.
+   - `python3 tools/gw_build.py` (exit 0). Expect `TD: I/O after routing (constraints/pins.adc): 109 pads against
+     stock's balls, ...: none differ`, timing met, `TD: the bitstream read back: no balls differ from the pin file's
+     pulls, stock's directions, standards, drives and slews, or an unused ball's pull-up`, the image in
+     `build/gateware/`, and `summary: build/gateware/summary.json` with `"outcome": "met"`, `"bitstream": true`,
+     `"io_faults": 0`, `"dirty": false`. Any I/O line, or a pull check, fails the build and removes the image: STOP.
+   - `trace.py` on the bitstream: every driven ball as in `pins.adc`. Commit its SHA-256 and `summary.json`'s build
+     ID (it equals BUILD, `06`/`07`, on the scope); scp the image.
 2. **Bench, WRITE:** first the main image that opens no group but the panel's: `cmake -S . -B build-g0
    -DBENCH_GROUPS=0 && cmake --build build-g0 --parallel`, then `.venv/bin/python tools/oscupdate.py build-g0/app.bin`;
    `*IDN?` ends `+bench-g0` (never released). Then `gateware.py write`; **OWNER:** off and on, the warm check (rule 5).

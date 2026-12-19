@@ -28,6 +28,10 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   which the meter writes unchanged, and stock's free-running 54 kHz on the other
   ([docs/gateware-registers.md](docs/gateware-registers.md#the-meters-lines)). A test now fails if our gateware leaves
   any ball stock uses without a port. Not yet run on a scope.
+- Checks of our whole gateware image before it is first loaded ([docs/gateware-bench.md](docs/gateware-bench.md)
+  stage 3): a simulation reads every register from configuration against its documented start value and compares
+  each output ball's levels with stock's; every build holds its I/O (ball, direction, standard, drive, pull, slew)
+  against stock's, and writes a summary of its resources, timing, seed and build ID.
 - Under our gateware ([docs/gateware-firmware.md](docs/gateware-firmware.md) step 5): measurements and the frequency
   counters from the gateware's own sets, Auto Setup again, record lengths of 4K to 64K a channel (Acquire > Record,
   `ACQ:MDEPth`; WAV reads stream the longer ones), and high resolution (Acquire > Mode Hi-res, `ACQ:TYPE HRESolution`).

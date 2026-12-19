@@ -24,6 +24,7 @@ import argparse
 import collections
 import concurrent.futures
 import csv
+import json
 import os
 import pathlib
 import re
@@ -68,6 +69,25 @@ REF_SHA = "41da9f2a7b8471bf947f6c2f2296ce294bf37ea845bc5310377bccdefd48a013"  # 
 MAKE_LEVELS = ("python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json "
                "(docs/gateware-bench.md)")
 PIN_TEXT = ""       # the pin file the build used: td_checks holds TD's pad report against its pulls
+PIN_NAME = ""
+# Stock's pads as tools/re/fpgaio.py reads V6.1.0's image (2026-12-17): each setting's candidates, as its bits allow
+# (tests/test_gw_pins.py compares them with the image when out/pinmap/ has it). H3 and F1 are the ADC's clocks
+_IN = {"standard": {"PCI33", "LVCMOS33", "LVCMOS18", "LVCMOS25", "LVTTL33"}, "drive": None, "slew": None,
+       "pull": "PULLUP"}
+_OUT = {"standard": {"LVCMOS33", "LVTTL33"}, "drive": {"8"}, "slew": {"SLOW"}, "pull": "NONE"}
+STOCK_IO = {"in": _IN, "out": _OUT, "inout": dict(_OUT, pull="PULLUP")}
+STOCK_IO_BALL = dict.fromkeys(("H3", "F1"), dict(_OUT, standard={"LVCMOS33", "LVCMOS18", "LVTTL33"}, drive={"8", "4"},
+                                                 slew={"FAST", "MED"}))
+# SPI1's four lines, PROGRAMN, INITN, DONE and JTAG: never a port (gateware/constraints/README.md)
+CONFIG_BALLS = ("T3", "R11", "T10", "P10", "T2", "R3", "P13", "C12", "A15", "C14", "E14")
+AREA_WAY = {"INPUT": "in", "OUTPUT": "out", "INOUT": "inout"}
+IMAGE_WAY = {"in": "in", "out": "out", "inout": "in/out"}
+LAST = {}           # what td_report read of the build under way
+# The record each build leaves beside its outputs (not in git): its keys and their types; None where TD didn't say
+SUMMARY = "summary.json"
+FIGURES = {"luts": int, "registers": int, "eram9k": int, "eram32k": int, "multipliers": int, "setup_slack_ns": float,
+           "hold_slack_ns": float, "fmax_mhz": float, "io_faults": int}
+OUTCOMES = ("met", "timing", "failed", "not run")
 
 
 def build_id(commit):
@@ -112,8 +132,8 @@ def stage(ident, seed=0):
               + ", ".join(f"{c} {k}" for k, c in sorted(n.items())))
     if bad:
         sys.exit("pin file refused:\n  " + "\n  ".join(bad))
-    global PIN_TEXT
-    PIN_TEXT = text
+    global PIN_TEXT, PIN_NAME
+    PIN_TEXT, PIN_NAME = text, pins
     if pins != "constraints/pins.adc":
         (work / pins).write_text(text)
     (work / "rtl/build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{ident:08X}\n")
@@ -205,6 +225,81 @@ def check_pulls(want, got):
     return bad or ([] if want else ["the pin file asks for no pull at all"])
 
 
+def area_pads(area):
+    """{port: {way, ball, standard, drive, pull, reg}} of route.area's detailed IO report."""
+    row = r"^\s+([a-z_0-9]+)(\[\d+\])?\s+(INPUT|OUTPUT|INOUT)\s+(\w+)\s+(\w+)\s+\w+\s+(\S+)\s+(\w+)\s+(\S+)\s+\S+\s*$"
+    return {p + i: dict(way=AREA_WAY[way], ball=ball, standard=std, drive=drive, pull=pull, reg=reg)
+            for p, i, way, ball, std, drive, pull, reg in re.findall(row, area, re.M)}
+
+
+def pin_attrs(text):
+    """{port: {setting: value}} of a pin file."""
+    return {m[1]: dict(re.findall(r"(\w+)\s*=\s*([\w.]+)", m[2]))
+            for m in re.finditer(r"^\s*set_pin_assignment\s*\{\s*(\S+)\s*\}\s*\{([^}]*)\}", text, re.M)}
+
+
+def stock_io(ball, way):
+    """Stock's settings for a ball used this way: the ball's own where fpgaio reads them so, else its direction's."""
+    if ball in STOCK_IO_BALL and {r["ball"]: r["direction"] for r in traced()}.get(ball) == way:
+        return STOCK_IO_BALL[ball]
+    return STOCK_IO[way]
+
+
+def io_checks(area, pin_text):
+    """What in route.area (and the pin file's slew, which it doesn't report) differs from stock's I/O: each port on
+    its traced ball in stock's direction (an input where a top only listens), with stock's standard, drive and pull
+    (a top that takes stock's levels as pulls: check_pulls), no ball outside balls.csv, none of configuration or
+    JTAG."""
+    stock = {r["ball"]: r for r in traced()}
+    pads, want, attrs, drive = area_pads(area), ports(), pin_attrs(pin_text), TOPS[TOP]["drive"]
+    bad = [f"{p}: no pad in route.area" for p in want if p not in pads]
+    for port, pad in sorted(pads.items()):
+        ball, way, row = pad["ball"], pad["way"], stock.get(pad["ball"])
+        listens = drive is not None and want.get(port) == way == "in"
+        if port not in want:
+            bad.append(f"{port}: a pad in route.area, but no port of {TOP}")
+        if ball in CONFIG_BALLS:
+            bad.append(f"{port} on {ball}: a configuration or JTAG ball")
+        if row is None:
+            bad.append(f"{port} on {ball}: a ball stock doesn't use (not in balls.csv)")
+            continue
+        if row["signal"] != port:
+            bad.append(f"{port} on {ball}: stock's {row['signal']}")
+        if way != row["direction"] and not listens:
+            bad.append(f"{port} on {ball}: {way} after routing, stock's is {row['direction']}")
+        io = stock_io(ball, way)
+        if pad["standard"] not in io["standard"]:
+            bad.append(f"{port} on {ball}: {pad['standard']}, stock's {'/'.join(sorted(io['standard']))}")
+        if io["drive"] and pad["drive"] not in io["drive"]:
+            bad.append(f"{port} on {ball}: drive {pad['drive']}, stock's {'/'.join(sorted(io['drive']))}")
+        if not TOPS[TOP]["pulls"] and pad["pull"] != io["pull"]:
+            bad.append(f"{port} on {ball}: pull {pad['pull']}, stock's {io['pull']}")
+        slew = attrs.get(port, {}).get("SLEWRATE")
+        if io["slew"] and slew not in io["slew"]:
+            bad.append(f"{port} on {ball}: slew {slew or 'not set'} in the pin file, stock's "
+                       + "/".join(sorted(io["slew"])))
+    return bad
+
+
+def image_io(balls, pin_text):
+    """What in the bitstream read back (fpgaio.decode) differs from stock's I/O on the pin file's balls: the
+    direction, and standard, drive and slew where fpgaio reads candidates. bit_checks covers pulls and unused balls."""
+    want, bad = ports(), []
+    for port, attrs in sorted(pin_attrs(pin_text).items()):
+        ball, way = attrs.get("LOCATION"), want.get(port)
+        r = balls.get(ball)
+        if r is None or way is None:
+            bad.append(f"{port} on {ball}: " + ("no such port" if r else "a ball fpgaio doesn't know"))
+            continue
+        if r["direction"] != IMAGE_WAY[way]:
+            bad.append(f"{port} on {ball}: {r['direction']} in the bitstream, not {IMAGE_WAY[way]}")
+        io = stock_io(ball, way)
+        bad += [f"{port} on {ball}: {key} {'/'.join(r[key]) or 'none'} in the bitstream, stock's "
+                + "/".join(sorted(io[key])) for key in ("standard", "drive", "slew")
+                if io[key] and not set(r[key]) & io[key]]
+    return bad
+
+
 def ports():
     """{port bit: direction} of the top being built."""
     text = re.sub(r"//.*", "", (GW / f"rtl/{TOP}.v").read_text())
@@ -227,7 +322,8 @@ def pin_file():
     for port, way in ports().items():
         fast = port.startswith("adc_clk")
         slew = "FAST;" if fast else "SLOW;"
-        how = " PULLTYPE = PULLUP;" if way != "out" else " PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = " + slew
+        how = {"in": " PULLTYPE = PULLUP;", "inout": " PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW;",
+               "out": " PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = " + slew}[way]
         if port not in ball:
             sys.exit(f"{port}: no ball of that name in gateware/constraints/balls.csv")
         out += f"set_pin_assignment {{ {port} }} {{ LOCATION = {ball[port]}; IOSTANDARD = LVCMOS33;{how} }}\n"
@@ -366,12 +462,14 @@ def td(work, host, folder):
         return "failed", None
     met, warn, slack = td_report(log)
     ok = met and not warn
-    if ok and TOPS[TOP]["pulls"] and (OUT / f"{TOP}.bin").exists():
+    if ok and (OUT / f"{TOP}.bin").exists():
         bad = bit_checks(OUT / f"{TOP}.bin", PIN_TEXT, TOPS[TOP]["drive"])
+        bad += image_io(read_image(OUT / f"{TOP}.bin"), PIN_TEXT)
         for w in bad:
             print("  " + w)
         print(f"TD: the bitstream read back: {len(bad) or 'no'} ball{'s' if len(bad) != 1 else ''} differ from the pin "
-              "file's pulls and directions")
+              "file's pulls, stock's directions, standards, drives and slews, or an unused ball's pull-up")
+        LAST["io_faults"] += len(bad)
         ok = not bad
     if not ok:
         drop_bitstream()
@@ -380,11 +478,14 @@ def td(work, host, folder):
 
 def bit_checks(image, pin_text, drive):
     """The bitstream read back by tools/re/fpgaio.py: each ball with the pin file's pull, an unused one with the
-    pull-up, and only the balls of ports in drive (names without index) in/out. Also for the pin mapping's image."""
-    sys.path.insert(0, str(ROOT / "tools/re"))
-    import fpgaio
-    balls = fpgaio.decode(fpgaio.read_bits(str(image))[0], fpgaio.load_db())
-    lines = re.findall(r"^\s*set_pin_assignment\s*\{\s*(\S+)\s*\}\s*\{[^}]*?LOCATION\s*=\s*(\w+);[^}]*?"
+    pull-up, and only the balls of ports in drive (names without index; None: any) in/out. Also for the pin mapping's
+    image."""
+    return bit_checks_balls(read_image(image), pin_text, drive)
+
+
+def bit_checks_balls(balls, pin_text, drive):
+    """bit_checks on fpgaio.decode's reading."""
+    lines =re.findall(r"^\s*set_pin_assignment\s*\{\s*(\S+)\s*\}\s*\{[^}]*?LOCATION\s*=\s*(\w+);[^}]*?"
                        r"PULLTYPE\s*=\s*(\w+)", pin_text, re.M)
     want = {ball: (port, pull) for port, ball, pull in lines}
     bad = []
@@ -394,9 +495,16 @@ def bit_checks(image, pin_text, drive):
             bad.append(f"{ball}: {r['direction']}, though the pin file doesn't name it")
         if r["pull"] != pull:
             bad.append(f"{ball} ({port or 'unused'}): pull {r['pull']} in the bitstream, not {pull}")
-        if port and r["direction"] != "in" and port.split("[")[0] not in drive:
+        if port and drive is not None and r["direction"] != "in" and port.split("[")[0] not in drive:
             bad.append(f"{ball} ({port}): {r['direction']} in the bitstream, where only {', '.join(drive)} may drive")
     return bad
+
+
+def read_image(image):
+    """{ball: settings} of a bitstream, by tools/re/fpgaio.py."""
+    sys.path.insert(0, str(ROOT / "tools/re"))
+    import fpgaio
+    return fpgaio.decode(fpgaio.read_bits(str(image))[0], fpgaio.load_db())
 
 
 def drop_bitstream():
@@ -420,9 +528,15 @@ def td_report(log):
     met = setup >= 0 and hold >= 0
     print(f"TD: {fmax} MHz after routing, worst slack {setup} ns setup, {hold} ns hold: timing "
           + ("met at 125 MHz" if met else "NOT MET"))
+    io = io_checks(area, PIN_TEXT)
+    print(f"TD: I/O after routing ({PIN_NAME}): {len(area_pads(area))} pads against stock's balls, directions, "
+          f"standards, drives, pulls and slews, none on configuration or JTAG balls: {len(io) or 'none'} differ")
+    LAST.update(luts=used("lut"), registers=used("reg"), eram9k=used("bram9k"), eram32k=used("bram32k"),
+                multipliers=used("dsp"), setup_slack_ns=setup, hold_slack_ns=hold, fmax_mhz=float(fmax),
+                io_faults=len(io))
     warn = sorted({w for w in re.findall(r"\b[A-Z]+-\d+ (?:CRITICAL-)?WARNING: .*", log)
                    if not TD_EXPECTED.search(w) and not held_port(w)})
-    warn += td_checks(log, used)
+    warn += td_checks(log, used) + io
     for w in warn:
         print("  " + w[:200])
     print("TD: bitstream " + (f"{OUT / (TOP + '.bin')}" if (OUT / f"{TOP}.bin").exists() else
@@ -483,6 +597,61 @@ def td_checks(log, used):
     return bad
 
 
+def commit_of(commit):
+    """The full commit, or --commit's as given."""
+    if commit:
+        return commit
+    return subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+def summary(ident, commit, tried, figures, bitstream):
+    """The record of a build: the kept seed's figures ({seed: td_report's}), every seed tried, the build's ID."""
+    seed, outcome, _ = tried[-1]
+    got = figures.get(seed, {})
+    return {"format": 1, "top": TOP, "build": f"{with_seed(ident, seed):08X}", "commit": commit,
+            "dirty": bool(ident & 1), "seed": seed, "outcome": outcome,
+            "tried": [{"seed": s, "outcome": o, "setup_slack_ns": v} for s, o, v in tried],
+            **{k: got.get(k) for k in FIGURES}, "bitstream": bitstream, "td": TD_VERSION if got else None}
+
+
+def check_summary(rec):
+    """What is wrong with a summary's form: its keys, their types, and a met build's figures all there."""
+    keys = ["format", "top", "build", "commit", "dirty", "seed", "outcome", "tried", *FIGURES, "bitstream", "td"]
+    if not isinstance(rec, dict) or list(rec) != keys:
+        return [f"keys {list(rec) if isinstance(rec, dict) else type(rec).__name__}, not {keys}"]
+    bad = [f"{k}: {rec[k]!r}" for k, ok in (
+        ("format", rec["format"] == 1), ("top", rec["top"] in TOPS),
+        ("build", isinstance(rec["build"], str) and re.fullmatch(r"[0-9A-F]{8}", rec["build"])),
+        ("commit", isinstance(rec["commit"], str) and re.fullmatch(r"[0-9a-f]{7,40}", rec["commit"])),
+        ("dirty", isinstance(rec["dirty"], bool)), ("seed", rec["seed"] in range(8)),
+        ("outcome", rec["outcome"] in OUTCOMES), ("bitstream", isinstance(rec["bitstream"], bool)),
+        ("td", rec["td"] in (None, TD_VERSION))) if not ok]
+    if bad:
+        return bad
+    if int(rec["build"], 16) != int(rec["commit"][:7], 16) << 4 | rec["seed"] << 1 | rec["dirty"]:
+        bad.append(f"build {rec['build']}: not commit {rec['commit'][:7]}, seed {rec['seed']}, dirty {rec['dirty']}")
+    for k, kind in FIGURES.items():
+        v = rec[k]
+        if v is None and rec["outcome"] == "met" or v is not None and (type(v) is not kind and not
+                                                                     (kind is float and type(v) is int)):
+            bad.append(f"{k}: {v!r}")
+    tried = rec["tried"]
+    if not isinstance(tried, list) or not tried or any(
+            not isinstance(x, dict) or set(x) != {"seed", "outcome", "setup_slack_ns"} or x["outcome"] not in OUTCOMES
+            for x in tried) or (tried[-1]["seed"], tried[-1]["outcome"]) != (rec["seed"], rec["outcome"]):
+        bad.append(f"tried: {tried!r}")
+    return bad
+
+
+def write_summary(rec):
+    bad = check_summary(rec)
+    if bad:
+        sys.exit("summary not written, its form is wrong: " + "; ".join(bad))
+    (OUT / SUMMARY).write_text(json.dumps(rec, indent=1) + "\n")
+    print(f"summary: {OUT / SUMMARY}")
+
+
 def sweep(seeds, attempt):
     """[(seed, outcome, slack)] of attempt(seed) over seeds in turn, up to the first that meets timing; a failure that
     isn't the timing's ends it too, as another placement won't mend it."""
@@ -513,18 +682,24 @@ def main():
     host, folder = os.environ.get("FREEHDS_TD_HOST"), os.environ.get("FREEHDS_TD_DIR")
     use_td = bool(host and folder) and not a.no_td
     seeds = SEEDS if a.seed is None else (a.seed,)
-    synth = []
+    synth, figures = [], {}
+    commit = commit_of(a.commit)
+    (OUT / SUMMARY).unlink(missing_ok=True)
 
     def attempt(seed):
         ident_s = with_seed(ident, seed)
         print(f"build {ident_s:08X}, place seed {seed}" + (" (uncommitted changes)" if ident & 1 else ""))
         work, files = stage(ident_s, seed)
+        LAST.clear()
         if synth:
-            return td(work, host, folder)
-        with concurrent.futures.ThreadPoolExecutor() as pool:   # neither reads what the other writes
-            placed = pool.submit(td, work, host, folder)
-            synth.append(yosys(work, files))
-            return placed.result()
+            got = td(work, host, folder)
+        else:
+            with concurrent.futures.ThreadPoolExecutor() as pool:   # neither reads what the other writes
+                placed = pool.submit(td, work, host, folder)
+                synth.append(yosys(work, files))
+                got = placed.result()
+        figures[seed] = dict(LAST)
+        return got
 
     if not use_td:
         ident_s = with_seed(ident, seeds[0])
@@ -532,9 +707,11 @@ def main():
         ok = yosys(*stage(ident_s, seeds[0]))
         if not a.no_td:
             print("TD: not run (FREEHDS_TD_HOST and FREEHDS_TD_DIR not set), so no timing")
+        write_summary(summary(ident, commit, [(seeds[0], "not run", None)], {}, False))
         return not ok
     tried = sweep(seeds, attempt)
     seed, outcome, _ = tried[-1]
+    write_summary(summary(ident, commit, tried, figures, (OUT / f"{TOP}.bin").exists()))
     slacks = ", ".join(f"seed {s} {'failed' if v is None else f'{v:+.3f} ns'}" for s, _, v in tried)
     if outcome == "met":
         print(f"TD: timing met with place seed {seed} ({slacks}); its outputs are in {OUT}; rebuild it with "

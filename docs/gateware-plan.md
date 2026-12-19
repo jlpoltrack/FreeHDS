@@ -93,7 +93,16 @@ Package E: the generator at stock's registers, so `src/gen.c` drives it unchange
 stock's square engine (its 125 MHz / 2f less 10 holds), pulse by comparison, `5B` as a factor, and `54` and `56` with
 stock's traced PWM, so this unit's stored values give stock's duty; every DAC code checked against a Python model,
 mid-scale whenever the output doesn't play, the clock stopped included. `5B`'s exact bits wait for stage 7.
-The firmware's side comes with F. Roll's display crosses the ring's end once the ring has been written through
+The firmware's side comes with F. Of G (2026-12-19), the checks that need no pin file, so the full image is ready
+once stage 1 gives `pins.adc`: `run.py start` reads every register from configuration, with no write, against its
+Reset in [gateware-registers.md](gateware-registers.md) (105 with a value, all equal), and judges every output ball's
+levels against stock's (`stock-levels.csv`): all equal but three accepted, each with its reason in
+`start_model.py`: the panel's pixel data (the frame store's contents aren't set by configuration), and J14 and K12,
+where the trace disagrees with itself (stage 1 watches them). Every TD build holds `route.area` against stock's
+balls, directions, standards, drives, pulls and slews, and the bitstream too once there is one; it passes with the
+traced balls. Each build writes `summary.json` (resources, slack, seed, build ID, commit). Left for G: the same checks
+with `pins.adc`, and its bitstream read back ([gateware-bench.md](gateware-bench.md) stage 3). Roll's display
+crosses the ring's end once the ring has been written through
 (2026-12-18: the trace pass takes its points modulo the ring; [gateware-firmware.md](gateware-firmware.md)).
 
 Branch `gateware-draft` has an untested first version of most of A to E with other indexes: read it for ideas, then write each
