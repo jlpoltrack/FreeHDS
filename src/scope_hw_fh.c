@@ -59,6 +59,9 @@
 #define R_POINTS_DATA 0x95U
 #define R_FREQ_GATE 0x96U
 #define R_FREQ_LEVEL 0x97U
+#define R_REF_SHOW 0xD9U
+#define R_REF_IDX 0xDAU
+#define R_REF_DATA 0xDBU
 
 #define MAP_VERSION 1U                   // the map this file drives: UNLOCK's key carries it
 #define OPEN_OURS 0x0EU                  // the ADC, the front end's lines, the attenuators
@@ -111,6 +114,11 @@
 #define GATE_MIN_MS 100U      // the counters' gate: two screens' time within these (gate_ms)
 #define GATE_MAX_MS 500U      // its clocks then stay below oscfmt's SCOPE_GATE_TIMEOUT
 #define WIDTH_N_MAX 40        // oscfmt's limit on a width's count
+#define REF_SLOTS 2U          // the reference slots: a slot's column c at screen x 11 + c, rows 20-219 drawn
+#define REF_X0 11
+#define REF_TOP 20
+#define REF_BOTTOM 219
+#define REF_NONE 0xFF00U      // a column without a span: top row below the bottom one
 
 // A capture's format: a unit is what is read together, a word or (two channels) a min and a max word, or A's and B's
 // high-resolution sums
@@ -142,6 +150,7 @@ static struct {
     bool late;                // ADC_CLOCK bit 1 as written
     uint16_t att;             // FE_ATT's lines as asked
     uint16_t ctrl;            // TRACE_CTRL's channel and graticule bits
+    uint16_t ref_idx;         // where REF_DATA writes next, as REF_IDX moves on (0xFFFF: not known)
     uint32_t draw_at, att_at, att_since, armed_at, wait_ms, start_at;
     struct layout cap;        // of the capture set up
     uint32_t pre, delay;      // its ACQ_PRE and ACQ_DELAY
@@ -912,6 +921,23 @@ static const volatile uint32_t *fh_trace(uint32_t *count) {
     return none;
 }
 
+// ---- reference slots ----
+
+// A column of slot s, cut to the rows drawn; REF_IDX is written only where the last column's write didn't leave it
+static void fh_ref_column(unsigned slot, int x, int top, int bottom) {
+    int c = x - REF_X0;
+    if (slot >= REF_SLOTS || c < 0 || c >= (int)COLS) return;
+    top = top < REF_TOP ? REF_TOP : top;
+    bottom = bottom > REF_BOTTOM ? REF_BOTTOM : bottom;
+    uint16_t idx = (uint16_t)(slot << 9 | (unsigned)c);
+    if (idx != fh.ref_idx) put(R_REF_IDX, idx);
+    put(R_REF_DATA, top > bottom ? (uint16_t)REF_NONE : (uint16_t)(top << 8 | bottom));
+    fh.ref_idx = c == (int)COLS - 1 ? (uint16_t)((slot ^ 1U) << 9) : (uint16_t)(idx + 1U);
+}
+
+static void fh_ref_show(unsigned mask) { put(R_REF_SHOW, (uint16_t)(mask & 3U)); }
+static unsigned fh_ref_slots(void) { return fh.off ? 0U : REF_SLOTS; }  // another map's: the MCU draws them all
+
 // ---- boot ----
 
 // UNLOCK carries the map's version: a gateware of another stays locked, its hardware groups shut
@@ -922,6 +948,7 @@ static void fh_init(void) {
     fh.peak = peak;  // scope.c's settings stand
     fh.hres = hres;
     fh.depth = depth;
+    fh.ref_idx = 0xFFFFU;  // a core-only reset may find REF_IDX anywhere
     uint16_t version = fpga_read(R_VERSION);
     fh.off = version != MAP_VERSION;
     if (fh.off) {
@@ -1019,6 +1046,9 @@ const struct scope_hw scope_hw_fh = {
     .fresh_ms = fh_fresh_ms,
     .measure = fh_measure,
     .screen = fh_screen,
+    .ref_slots = fh_ref_slots,
+    .ref_column = fh_ref_column,
+    .ref_show = fh_ref_show,
     .record = fh_record,
     .wait_stop = fh_wait_stop,
     .trace = fh_trace,

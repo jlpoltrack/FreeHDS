@@ -1,5 +1,5 @@
-// One position's colour below the MCU's frame: CH1 over CH2 over the graticule over black, as stock's real screenshots
-// show it. x, y pass through every place in order (the pattern counts steps); colour 4 clocks on, 1 more per late q.
+// One position's colour below the MCU's frame: the references over CH1 over CH2 over the graticule over black (stock's
+// screenshots; the references as FreeHDS draws them under stock, over its traces). x, y pass through every place in order (the pattern counts steps); colour 4 clocks on, 1 more per late q.
 module trace_pixel (
     input             clk,
     input      [8:0]  x,
@@ -13,6 +13,10 @@ module trace_pixel (
     input      [15:0] c_ch2,
     input      [15:0] c_dot,
     input      [15:0] c_edge,
+    input      [15:0] qr0,              // the reference slots' {top, bottom} rows, as qa
+    input      [15:0] qr1,
+    input      [1:0]  r_show,
+    input      [15:0] c_ref,
     output reg [15:0] below
 );
     reg  [8:0]  px;
@@ -21,10 +25,11 @@ module trace_pixel (
     reg  [4:0]  x25, y25;
     reg         in1, edge1, dot1;
     reg  [1:0]  on3;
+    reg         ref3;
     reg         edge3, dot3;
     initial begin
         {px, py, x5, y5, x25, y25} = {17'd0, 16'd0};
-        {in1, edge1, dot1, on3, edge3, dot3, below} = {3'd0, 4'd0, 16'd0};
+        {in1, edge1, dot1, on3, ref3, edge3, dot3, below} = {3'd0, 5'd0, 16'd0};
     end
     wire area = px >= 9'd11 && px <= 9'd310 && py >= 8'd20 && py <= 8'd219;
     wire border = ((px == 9'd10 || px == 9'd311) && py >= 8'd19 && py <= 8'd220) ||
@@ -53,8 +58,10 @@ module trace_pixel (
         dot1  <= dot;
         // 3: within a span
         on3   <= {in1 && show[1] && py >= qb[15:8] && py <= qb[7:0], in1 && show[0] && py >= qa[15:8] && py <= qa[7:0]};
+        ref3  <= in1 && ((r_show[0] && py >= qr0[15:8] && py <= qr0[7:0]) ||
+                         (r_show[1] && py >= qr1[15:8] && py <= qr1[7:0]));
         {edge3, dot3} <= {edge1 && grid, dot1 && grid};
         // 4: the colour
-        below <= on3[0] ? c_ch1 : on3[1] ? c_ch2 : edge3 ? c_edge : dot3 ? c_dot : 16'h0000;
+        below <= ref3 ? c_ref : on3[0] ? c_ch1 : on3[1] ? c_ch2 : edge3 ? c_edge : dot3 ? c_dot : 16'h0000;
     end
 endmodule

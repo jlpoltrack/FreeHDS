@@ -1,8 +1,8 @@
 # Gateware registers and bus timing
 
 The register map of FreeHDS's own gateware (`gateware/`), as built so far: the bus, the system registers, the MCU's side
-of the display, the ADC's port, the front end, the capture, the traces, the measurements, the frequency counters, the
-generator and the meter's lines. Simulated and placed and
+of the display, the ADC's port, the front end, the capture, the traces and the two reference slots, the measurements,
+the frequency counters, the generator and the meter's lines. Simulated and placed and
 routed, never loaded into a scope. Stock's map is [re/fpga-registers.md](re/fpga-registers.md); the plan is in [gateware.md](gateware.md),
 the structure in [gateware-design.md](gateware-design.md). The indexes are in `gateware/rtl/fh_regs.vh`: change both
 together.
@@ -88,7 +88,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `AB` | BUZZER | read, write | 0 | Bit 0: 2 kHz on the buzzer |
 | `AD` | BACKLIGHT | read, write | 0 | 0 to 1000 of 1,001 steps, 10.4 kHz; more counts as 1000 |
 | `B8` | GEN_OFF | read, write (group 4) | 1 | Bit 0 on E6, as stock's (its firmware writes the complement of `90`); E6 is low while the group is shut |
-| `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed. The traces take C2 (CH1) and C3 (CH2), the graticule's border and ticks C7, as in stock |
+| `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed. The traces take C2 (CH1) and C3 (CH2), the graticule's border and ticks C7, as in stock; the reference slots CB, the MCU's violet |
 | `CD` | PALETTE_DOTS | read, write | 0 | RGB565 of the graticule's dots and centre axes, as stock's `CD` |
 | `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). A write also applies D1-D7 as written so far, from the next pass. Bit 4 reads 1 while a pass runs; bit 5 while a record is shown (below); bit 6 once a pass of the record shown now, with the view applied, is on the screen (a record completing, or a capture writing over the shown one, clears it) |
 | `D1` | TRACE_START0 | read, write | 0 | START bits 15:0: the edge before column 0, in 1/256 record points, signed; D3 holds bits 31:16, of which 28:0 count |
@@ -97,6 +97,9 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `D4`, `D5` | TRACE_GAIN_A, _B | read, write | `0100` | Rows a channel's 8-bit sample count, 8.8: `0100` one row a count; a high-resolution sum counts as 1/256 of a sample |
 | `D6`, `D7` | TRACE_POS_A, _B | read, write | 0 | Rows a channel's 0 is raised, signed |
 | `D8` | TRACE_STEP_FINE | read, write | 0 | Bits 7:0: the step's 8 bits below TRACE_STEP's, so a step of 0.025 point (5 ns/div) is `0006` `66` (0.02 % short) where `0006` alone was 6 % short. 0, its reset, leaves TRACE_STEP's meaning as it was |
+| `D9` | REF_SHOW | read, write | 0 | Bit 0: reference slot 0 shown; bit 1: slot 1 ([Reference slots](#reference-slots)) |
+| `DA` | REF_IDX | read, write | 0 | Bits 8:0 the column, bit 9 the slot: where REF_DATA writes next |
+| `DB` | REF_DATA | write | | That column's span: top row in bits 15:8, bottom row in 7:0; top below bottom (`FF00`, the contents after configuration) draws nothing. Each write moves on a column, from 299 to the other slot's 0. Reads 0 and move nothing |
 | `F8` | PANEL_RESET | read, write | | Any write resets the panel for 0.77 ms; it is also reset once by itself when the PLL has locked. Reads 1 when the panel is out of reset |
 | `FC` | PANEL_SETUP | read, write | 0 | A write sends 16 bits to the panel's setup registers, in 52 us. One more may wait; the next replaces it. A word waits while the panel is in reset (`F8`). Reads 1 while any is left |
 
@@ -298,6 +301,19 @@ channel on, the fields of CH2 and half B carry CH1's values, as with stock.
 and FreeHDS's resident loader draws its screen through `01`, `02` and the palette (`src/loader/loader.c`). Neither can
 be changed by a gateware update, so any gateware must answer them, and `03`, `AD`, `F8` and `FC` with them: the loader
 sends the panel its setup. Nothing else is tied to stock.
+
+### Reference slots
+
+Two reference waveforms drawn by the gateware in its own layer (LAYERS bit 1), in CB's colour, over both traces and the
+graticule and under the MCU's frame: where FreeHDS's references sit under stock's gateware, which it draws on its
+frame over stock's traces. Each slot holds 300 columns of a span of rows, as the MCU computes them (the reference's
+points, scaled when it follows its channel, each column joined to the one before): column c at x 11 + c, its rows
+from top to bottom, cut to rows 20-219 as the traces are. The firmware's references R1-R4 go to the slots as they are
+shown, the first two shown in the slots, the others drawn by the MCU (owner, 2026-12-18: two in the gateware, more by
+the MCU). Nothing else changes a slot: no capture, pass or reset clears it (a reset only hides both), so a column
+keeps its span until written. To load one: REF_IDX at its column 0, 300 words to REF_DATA (600 for both slots from
+slot 0's), then REF_SHOW. A slot is one memory, read by the panel as the MCU writes it, so a frame can show it half
+written; the firmware writes only while no screenshot reads back (`A5`). Each slot is one ERAM9K.
 
 ### The meter's lines
 

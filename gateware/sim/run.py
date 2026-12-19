@@ -22,6 +22,7 @@ import zlib
 
 import acq_model
 import gen_model
+import ref_model
 import trace_model
 
 GW = pathlib.Path(__file__).resolve().parent.parent
@@ -96,7 +97,7 @@ def vl_build(name, jobs):
 
 # seconds alone, 2026-12-17: the longest start first
 SLOW = {"panel": 250, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "trace": 150,
-        "front": 28, "gen": 90, "freq": 45, "bustop": 20, "acfilter": 146}
+        "front": 28, "gen": 90, "freq": 45, "bustop": 20, "acfilter": 146, "ref": 60}
 
 
 TOPS = ("fh_top", "fh_bus_top")              # the full image and stage 2's (tools/gw_build.py --top)
@@ -208,6 +209,12 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         (OUT / "trace.out").unlink(missing_ok=True)
         (OUT / "trace.meas").unlink(missing_ok=True)
         args = [f"+cases={OUT}/trace.txt", f"+out={OUT}/trace.out", f"+meas={OUT}/trace.meas"]
+    if name == "ref":
+        ref_base, ref_cases = ref_model.make(seed)
+        (OUT / "ref.txt").write_text(ref_model.record_text(ref_base) + "\n"
+                                     + "".join(ref_model.text(ref_base, c) + "\n" for c in ref_cases))
+        (OUT / "ref.out").unlink(missing_ok=True)
+        args = [f"+cases={OUT}/ref.txt", f"+out={OUT}/ref.out"]
     if name == "gen":
         script, caps = gen_model.make(seed)
         (OUT / "gen.txt").write_text("\n".join(script) + "\n")
@@ -239,6 +246,9 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         text += more
     if name == "gen" and ok:
         ok, more = gen_model.report(caps, (OUT / "gen.out").read_text().splitlines())
+        text += more
+    if name == "ref" and ok:
+        ok, more = ref_model.report(ref_base, ref_cases, (OUT / "ref.out").read_text().splitlines())
         text += more
     if name == "trace" and ok:
         ok, more = trace_report(pics, (OUT / "trace.out").read_text().splitlines(),

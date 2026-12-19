@@ -11,6 +11,11 @@ reason no longer holds.
   has none) and there is no `g++-16`, so only `cc` (GCC 15) runs `gw_harness` there; clang and GCC-16 report it
   Skipped. `gw_model.cmake` probes the pair in a throwaway project first.
 
+- **On the gateware model, a running scope moves on only in `scope_poll`** (scope: `tests/test_gw_*.c`; 2026-12-18):
+  while a capture runs `scope_hw_fh.c` holds the trace columns (TRACE_CTRL bit 3) until a poll takes its record, so a
+  wait for TRACE_CTRL bit 6 that polls once and then only reads hangs in Auto (it works after a Single, which stops).
+  Running, wait by calling `scope_poll` until the model's time has passed, as `test_gw_refs` does.
+
 - **Under Verilator, `$urandom(seed)` returns the same number on every call** (scope: gateware benches, 2026-12-18):
   it reseeds without advancing `seed`, so tb_frame's ready never stalled and tb_vertical played one setting 56 times,
   and both passed. Draw with `$unsigned($random(seed))`, which advances under both simulators, and make a bench

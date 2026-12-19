@@ -89,9 +89,10 @@ module fh_core #(
     wire [15:0] s_rgb, s_below;
     frame_store store (.clk(clk), .a_we(f_we && !s_on), .a_addr(f_wa), .a_wdata(f_wd), .a_raddr(s_on ? s_fa : f_fetch),
                        .a_rdata(f_back), .a_at(f_at), .re(f_re), .raddr(f_ra), .rdata(f_rd));
-    wire [15:0] c_ch1, c_ch2, c_dot, c_edge;
+    wire [15:0] c_ch1, c_ch2, c_dot, c_edge, c_ref;
     palette pal (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_pal), .value(p_val), .rgb(p_rgb),
-                 .value2(s_val), .rgb2(s_rgb), .c_ch1(c_ch1), .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge));
+                 .value2(s_val), .rgb2(s_rgb), .c_ch1(c_ch1), .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge),
+                 .c_ref(c_ref));
     frame_reader reader (
         .clk(clk), .rst(rst), .start(px_start), .re(f_re), .raddr(f_ra), .rdata(f_rd), .value(p_val),
         .value_rgb(p_rgb), .valid(px_valid), .ready(px_ready), .rgb(px_rgb), .hole(hole), .first(px_first),
@@ -177,7 +178,7 @@ module fh_core #(
     traces trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_trc),
                 .frame(px_start), .x(px_x), .y(px_y), .sx(s_x), .sy(s_y), .s_below(s_below), .hold(s_on),
                 .on(layers[1]), .c_ch1(c_ch1),
-                .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .first(m_first),
+                .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .c_ref(c_ref), .first(m_first),
                 .shown(r_ok), .split(r_split), .bank(r_bank), .rec_new(r_new), .w_begin(w_begin), .w_split(w_split),
                 .w_bank(w_bank), .p_busy(p_busy), .p_split(p_split), .p_bank(p_bank), .len(r_len), .wrap(r_wrap),
                 .one(r_one), .hires(r_hires), .peak(r_peak), .src(r_src), .req(d_req), .addr(d_addr), .gnt(d_gnt),

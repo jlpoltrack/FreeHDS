@@ -42,6 +42,10 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   a piece that can't be read queues `-230` (a first one answers `NAN`). Span Record measures the 8K the screen shows of
   a longer record. Under stock's gateware a stored Hi-res mode or long Record stays in the settings for ours.
   Not yet run on a scope.
+- Under our gateware the first two references shown (R1-R4, Settings > Reference, `:REFerence`) are drawn by the
+  gateware's two reference slots, the others by the firmware as before; they look the same and sit in the same place
+  ([docs/gateware-firmware.md](docs/gateware-firmware.md#references)). Stock's gateware: no change. Not yet run on a
+  scope.
 - `tools/re/backup.py`: the whole backup over SWD in one command.
 - `tools/re/fabric/`: traces what an FPGA image does with every ball; stock V6.1.0's table is in
   [docs/gateware-tracing.md](docs/gateware-tracing.md).

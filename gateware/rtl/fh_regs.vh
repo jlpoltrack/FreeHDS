@@ -41,6 +41,9 @@
 `define R_TRACE_POS_A 8'hD6
 `define R_TRACE_POS_B 8'hD7
 `define R_TRACE_STEP_FINE 8'hD8   // the step's 8 bits below TRACE_STEP's
+`define R_REF_SHOW    8'hD9   // bits 1:0: the two reference slots shown
+`define R_REF_IDX     8'hDA   // bits 8:0 the column, bit 9 the slot: where REF_DATA writes next
+`define R_REF_DATA    8'hDB   // {top row, bottom row} of that column; then the next column
 `define R_PANEL_RESET 8'hF8
 `define R_PANEL_SETUP 8'hFC
 

@@ -12,6 +12,10 @@ read_sdc $sdc
 optimize_gate
 legalize_phy_inst
 report_area -file gate.area
+# Timing-driven effort above TD's medium/normal defaults: the routed speed spread 120-131 MHz between runs (2026-12-18)
+set_param place effort high
+set_param place opt_timing high
+set_param route effort high
 place
 route
 report_area -io_info -file route.area

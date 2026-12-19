@@ -78,11 +78,10 @@ the reads differ by the ID reads, now three); the full trace differs only in the
 backend is 4,232 B, all hot), 13.4 KB with the trigger delay, the finer step, the counters' levels and the review's
 fixes (`0x0803CA98`; Auto Setup's and self calibration's checks are in other files), 11.6 KB after step 4
 (`0x0803D280`; `0x0803D2B0` with the bench fixes), 7.8 KB after step 5 (`0x0803E0C8`: the measurements, high
-resolution, record lengths and their streaming over SCPI, 3,608 B), 7.3 KB with its review's fixes (`0x0803E2C8`, 496 B
-more than `0x0803E0D8` at 9f2f033d). Stock's register-level code is about 16 KB of
-`scope.c`, `scope_meas.c` and `deepread.c` together with their policy. Ours goes in hot; if the two no longer fit,
-stock's backend joins `COLD_FILES` (only a unit still on stock's gateware runs it), judged by the bytes executed
-past `0x08040000` in regtrace's `ui` scenario ([internals.md](internals.md)), not by guess.
+resolution, record lengths and their streaming over SCPI, 3,608 B), 7.0 KB with its review's fixes and the
+references (`0x0803E410`). Stock's register-level code is about 16 KB of `scope.c`, `scope_meas.c` and `deepread.c`
+together with their policy. Ours goes in hot; if the two no longer fit, stock's backend joins `COLD_FILES` (only a
+unit still on stock's gateware runs it), judged by the bytes executed past `0x08040000` in regtrace's `ui` scenario ([internals.md](internals.md)), not by guess.
 
 ## Tests
 
@@ -205,6 +204,36 @@ completed between polls then a Stop, a new setup or CH2's attenuator, each after
 back equals the stream, its trigger on the level; the lease's wait (Auto at least 105 ms); and a gateware of another
 map, to which nothing is written.
 
+## References
+
+R1-R4 work as under stock (Settings > Reference, `:REFerence<n>:*`, `refs.c`'s store unchanged): a save is the
+channel's screen readout (`scope_read_screen`, ours the shown pass's 600 points, or the view read from the record:
+the stored record when stopped, the newest drawn one when running), Fixed or Follow as before. What differs is who
+draws the line ([gateware-registers.md](gateware-registers.md#reference-slots)):
+
+- **The first two shown go to the gateware's slots** (`refs_app_layer` in `refs_app.c`, from `scope_ui.c`'s fill,
+  which runs only while the screen may be drawn: never during a screenshot's read-back or a data-flash erase with a
+  reference shown). Each slot's 300 columns are what the MCU would draw: `ui_scope_ref_line` (`src/ui/scope_screen.c`,
+  the same walk that draws them on the frame) gives each column's rows, cut to the grid by the backend
+  (`scope_ref_column`), so the two can't differ. A slot is loaded only when its reference, its points (the store's
+  signature) or its Follow scale change: 300 REF_DATA writes and at most one REF_IDX, about 45 us of bus time; the
+  flash is read then, not at each redraw. REF_SHOW follows the slots in use. A load whose points can't be read (an
+  erase runs) is left to the MCU, which then can't read them either, as under stock.
+- **The others, and every tag `Rn`, are the MCU's**, drawn on its frame as under stock (`ref_below` and `ref_tag_y`
+  in the view tell `references()` which lines are below). The frame is over the gateware's layer, so a reference
+  drawn by either sits over the traces and under the markers, cursors and menus, in the same violet (CB).
+- **Under stock** `scope_ref_slots()` is 0: nothing is written, the MCU draws all four (`regtrace --fpga-only` and
+  the `ui_preview` PNGs identical).
+
+Tests (`test_gw_refs`, about 80 s beside the other tests): R1 saved from a stopped record and R2 from a running one
+through `refs_app.c` and our screen readout (each spanning the stream's sine after the trim), R3 a flat line; with
+R1-R3 shown, REF_SHOW 3, R1 and R2 below the frame and R3 on it, 600 REF_DATA writes; the panel violet exactly where `ui_scope_ref_line` puts the three in the grid,
+the live trace's pixels under them violet (over the traces), a time cursor's dots across them pink (under the frame);
+a redraw with nothing changed loads nothing; Follow at 100 mV/div loaded again and drawn twice as tall; R1 cleared, R2
+and R3 moving into the slots; all hidden, no violet and REF_SHOW 0. A wrong word put into slot 0's load at column 150
+shows on the panel in x 161 alone, and the next load is right again. `refs.c` is replaced by RAM there
+(`test_refs` covers its flash).
+
 ## Steps
 
 1. The cut: `scope_hw_stock.c` and the backend table, stock's behaviour bit for bit (regtrace identical). Done
@@ -217,8 +246,9 @@ map, to which nothing is written.
    record map placed as the view places the trace), roll's view across the ring's end, the generator's group opened
    by `gen.c`. Done 2026-12-18 (below), roll's view across the ring's end with the gateware's wrap that day.
 5. Measurements, counters, 600 points, then the features only ours has: Auto Setup again, record lengths to 64K, high
-   resolution. Done 2026-12-18 (below). Left: see the end of that section; also from step 4, decode labels under ours
-   still use the nominal step `w.step` (at 500 ns/div with two channels 3 values a column against the view's 2.5).
+   resolution. Done 2026-12-18 (below). The references in the gateware's two slots followed that day (above). Left:
+   see the end of that section; also from step 4, decode labels under ours still use the nominal step `w.step` (at 500
+   ns/div with two channels 3 values a column against the view's 2.5).
 
 ## The display path (step 4)
 
@@ -329,8 +359,9 @@ a 3 s stall mid-block (the record kept) and an 11 s one (128s and `-230`), a fai
 ACQ:MDEP; `test_record` the new settings block and what stock keeps of it; `test_scope_hw` stock's `display` and
 `fresh_ms` against the arithmetic they replaced (580 cases).
 
-**Left after step 5:** the decoders, CSV saves and the references still take a deeper record's first 8000 values (a
-rolling one's oldest), a known limit the user guide states: each places its results by sample from the record's start,
+**Left after step 5:** the decoders, the screen's record-wide measurement (`scope_ui.c`) and CSV saves still take a
+deeper record's first 8000 values (a rolling one's oldest; a reference takes the screen readout, "References" above), a
+known limit the user guide states: each places its results by sample from the record's start,
 so taking the screen's 8000 needs its own offset; a Stop before a new setup's first record keeps the old record's
 horizontal position for the pan (`sc.cap.h`; its timebase and channel set are now the record's); a lost PLL lock
 (which resets the whole core, `AA`'s write too) is not noticed. Gateware needs found: **TRACE_GAIN's 8.8 bits** (at

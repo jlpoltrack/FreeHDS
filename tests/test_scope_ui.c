@@ -140,6 +140,8 @@ uint8_t refs_app_mask(void) { return 0; }
 bool refs_app_follows(unsigned n) { return (void)n, false; }
 void refs_app_set_follow(unsigned n, bool on) { (void)n, (void)on; }
 void refs_app_scale(unsigned n, float *gain, int16_t *from, int16_t *to) { (void)n, *gain = 1, *from = 0, *to = 0; }
+void refs_app_layer(ui_scope_view_t *v) { (void)v; }
+void refs_app_layer_forget(void) {}
 bool refs_valid(unsigned n) { return (void)n, false; }
 bool refs_read(unsigned n, unsigned off, int8_t *buf, unsigned len) { return (void)n, (void)off, (void)buf, (void)len, false; }
 uint32_t refs_signature(void) { return 0; }

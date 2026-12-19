@@ -105,6 +105,71 @@ void refs_app_text(char *buf, unsigned n, enum ref_result r, bool saved) {
     cat(buf, r == REF_OK ? " cleared" : r == REF_BUSY ? ": busy, try again" : r == REF_NO_CHIP ? ": no data flash" : ": failed");
 }
 
+// ---- the gateware's slots ----
+
+// Each slot is loaded when its reference, points or scale change; REF_SHOW written when the slots shown do
+#define GW_SLOTS 2U                 // the most scope_ref_slots gives (our gateware's)
+struct slot_ref {
+    uint8_t held;  // the reference in it, plus 1; 0 none
+    uint32_t sig;
+    float gain;
+    int16_t from, to, tag;
+};
+static struct slot_ref slot_ref[GW_SLOTS];
+static int16_t slots_shown = -1;  // REF_SHOW as written; -1 not known (a mode entry, a boot)
+static struct {
+    unsigned slot;
+    int x;  // the next screen column to write
+} load;
+
+#define REF_X_FIRST (UI_GRID_X + 1)  // the grid's inside, where the MCU's references draw
+#define REF_X_LAST (UI_GRID_X + UI_GRID_W - 2)
+
+static void load_column(void *user, int c, int y0, int y1) {
+    (void)user;
+    int x = UI_TRACE_X0 + c;
+    for (; load.x < x && load.x <= REF_X_LAST; load.x++) scope_ref_column(load.slot, load.x, 1, 0);  // not drawn
+    if (x <= REF_X_LAST) scope_ref_column(load.slot, x, y0, y1);
+    load.x = x + 1;
+}
+
+void refs_app_layer(ui_scope_view_t *v) {
+    unsigned slots = scope_ref_slots(), s = 0, mask = 0;
+    if (slots > GW_SLOTS) slots = GW_SLOTS;
+    for (unsigned n = 0; n < UI_SCOPE_REFS && s < slots; n++) {
+        if (!(v->refs >> n & 1U)) continue;
+        struct slot_ref *r = &slot_ref[s];
+        if (r->held != n + 1U || r->sig != v->ref_sig || r->gain != v->ref_gain[n] || r->from != v->ref_from[n] ||
+            r->to != v->ref_to[n]) {
+            int mid;
+            r->held = 0;
+            load.slot = s;
+            load.x = REF_X_FIRST;
+            bool ok = ui_scope_ref_line(v, n, load_column, NULL, &mid);
+            for (; load.x <= REF_X_LAST; load.x++) scope_ref_column(s, load.x, 1, 0);
+            if (ok) {
+                r->held = (uint8_t)(n + 1U), r->sig = v->ref_sig, r->gain = v->ref_gain[n];
+                r->from = v->ref_from[n], r->to = v->ref_to[n], r->tag = (int16_t)mid;
+            }
+        }
+        if (r->held == n + 1U) {  // else the MCU tries (its points can't be read now: an erase runs)
+            v->ref_below |= (uint8_t)(1U << n);
+            v->ref_tag_y[n] = r->tag;
+            mask |= 1U << s;
+        }
+        s++;
+    }
+    if (slots && (int16_t)mask != slots_shown) {
+        scope_ref_show(mask);
+        slots_shown = (int16_t)mask;
+    }
+}
+
+void refs_app_layer_forget(void) {
+    for (unsigned s = 0; s < GW_SLOTS; s++) slot_ref[s].held = 0;
+    slots_shown = -1;
+}
+
 // --- :REFerence ---------------------------------------------------------------------------------------------
 
 static int slot_of(const scpi_req_t *req) {
