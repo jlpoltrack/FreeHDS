@@ -12,7 +12,7 @@ module fh_top (
     input  [7:0]  adc_b,
     output        adc_clk_a,
     output        adc_clk_b,
-    output [1:0]  adc_off,      // J4, G3: *likely* the ADC's power-down, low as stock's with both channels on
+    output [1:0]  adc_off,      // J4, G3: what the ADC halves listen to, low as stock with both channels on
     output [1:0]  fe_att,
     output [5:0]  fe_gain,
     output [1:0]  fe_dc,

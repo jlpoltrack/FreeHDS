@@ -411,7 +411,8 @@ each gives the scope's own value back at `:DEBug:ADC:END`, when the scope writes
 without a bench command, and logs it. `gw_bench.py adc` sets the vertical scaling (`64`-`67`) to identity for the run so
 records hold the ADC's codes, keeps every setting it changes, and puts all back at the end, also after an error.
 
-1. **Timing:** **OWNER:** the probe, its switch at **10X**, from the compensation output (1 kHz square) to CH1 and another (or the
+1. **Timing** (10 million samples take about 4.5 minutes, so a channel 14): **OWNER** trims the 10X probe first, `ACQ:TYPE HRES` on for a
+   quiet trace (an untrimmed one gave strays at every phase, 2026-12-19), then the probe, its switch at **10X**, from the compensation output (1 kHz square) to CH1 and another (or the
    same, moved; then `--ch 1` and `--ch 2`, a run each) to CH2. `.venv/bin/python tools/gw_bench.py adc phase out/bench/adc-phase.json
    --vdiv 0.1` (500 us/div; about 0.33 V at the input, so the relay isn't needed). It
    steps ADC_PHASE 0 to 63 with both edges rising, then falling, a record a channel at each (`--records`), and counts
@@ -442,15 +443,11 @@ After stage 7: Gen Out looped to CH1 and CH2, a sine at the highest rate, the sa
 
 ### Before the ADC's power-down and the relays are driven (proposed 2026-12-19, the owner to agree)
 
-**J4, G3** (stock drives both low with both channels on or off, one high with one channel on). What they do is **open**. They were taken
-for the ADC's power-down, but stock raises G3 with CH1 alone, just when it interleaves both halves on CH1
-([internals.md](internals.md#interleave-correction)): a half in use can't be powered down. So they *likely* send the lone channel to
-the other half too (inferred in review, 2026-12-19).
-- Through stage 7 they stay inputs with a weak pull-down, stock's level with both channels on. Codes of both channels that follow the
-  position line mean that level works. A channel stuck at one code: STOP, nothing driven.
-- If stage 4's step 3 shows routing: one channel at 2 us/div and faster alternates CH1 and CH2 until ours drives them as stock does, so
-  until then the firmware must not interleave (125 MS/s instead of 250).
-- Driving them, at stock's levels for each channel setting, then needs the owner's agreement and its own image.
+**J4, G3** choose what the ADC's halves listen to; they are not its power-down. Stage 4's step 3 (2026-12-19): with both low and CH1 alone,
+every other sample is CH2's input. Stock raises G3 with CH1 alone and J4 with CH2 alone, *likely* sending the lone channel to both halves.
+- Until ours drives them, one channel at 2 us/div and faster shows CH1 and CH2 in turn.
+- Proposed: ours drives them as stock does: low from configuration on and with both channels on, G3 high only with CH1 alone. No other level
+  is ever given. Check: step 3 again, the probe on CH1: every sample on the square. Anything else: both low again, STOP.
 
 **The relays** (K3, C3; stock writes plain levels, no pulse, and every load of the FPGA starts them low, stock's too):
 1. With the group still shut (stage 4's image, lines held low weakly): under stock at 500 mV/div, the probe compensation on
