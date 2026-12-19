@@ -122,7 +122,8 @@ the 8-core build machine, 50 times slower than the FPGA: a panel frame (12.5 ms)
 
 `tests/test_gw_harness.c`: ready 0.52 ms after the start through `fpga_wait_ready`'s loop, IDs `4648` `4453`, VERSION,
 BUILD, STATUS, scratch, the lock (OPEN refused while locked, the key, the generator's group on E6, a wrong key
-closing all), palette, backlight and layers, ADC_LIVE from the harness's bytes, a frame written through `01` seen on
+closing all), palette, backlight and layers, `meter.c`'s METER values on T14 with the lock closed and T13's 1,204 of
+2,315 clocks high, ADC_LIVE from the harness's bytes, a frame written through `01` seen on
 the panel pixel by pixel, the clocks per access, and `scope_hw_ours` true and `scope_hw_choose` keeping stock's
 backend on what the model answers.
 

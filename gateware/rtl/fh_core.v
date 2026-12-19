@@ -43,6 +43,7 @@ module fh_core #(
     output            backlight,
     output            buzzer,
     output            probe_comp,
+    output     [1:0]  meter,        // T13, T14: stock's meter lines, open as stock's (meter_out.v)
     // pixel stream to the panel driver
     input             px_start,
     output            px_valid,
@@ -58,7 +59,7 @@ module fh_core #(
     wire        wr, rd_end, rd_busy, unlocked;
     wire [7:0]  wa, ra;
     wire [15:0] wd, rd_sys, rd_pal, rd_adc, rd_acq, rd_rec, rd_fe, rd_vrt, rd_panel, rd_board, rd_phase, rd_trc;
-    wire [15:0] rd_shot, rd_gen, rd_meas;
+    wire [15:0] rd_shot, rd_gen, rd_meas, rd_meter;
     wire [4:1]  open;
     reg  [15:0] rd;
 
@@ -108,6 +109,9 @@ module fh_core #(
     board_out board (.clk(clk), .rst(rst), .live(live), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_board),
                      .pin_light(backlight),
                      .pin_buzzer(buzzer), .pin_comp(probe_comp));
+    // Stock's meaning at stock's index, unlocked: meter.c writes it under either gateware, and no current path is here
+    meter_out meter_lines (.clk(clk), .wr(wr), .wa(wa), .wd(wd[1:0]), .ra(ra), .rd(rd_meter), .pin_func(meter[1]),
+                           .pin_wave(meter[0]));
     assign px_hole = hole || !layers[0];
     shot snap (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_shot), .on(s_on),
                .mcu_on(layers[0]), .f_addr(s_fa), .f_rdata(f_back), .value(s_val), .rgb(s_rgb), .sx(s_x),
@@ -115,7 +119,7 @@ module fh_core #(
 
     always @(posedge clk)
         rd <= rd_trc | rd_sys | rd_pal | rd_adc | rd_acq | rd_rec | rd_fe | rd_vrt | rd_panel | rd_board | rd_phase |
-              rd_shot | rd_gen | rd_meas |
+              rd_shot | rd_gen | rd_meas | rd_meter |
               (ra == `R_LCD_DATA ? f_word : ra == `R_LCD_WRITE ? {f_gate, f_wa} : 16'd0);
 
     // What drives a relay, a DAC, the generator or any other part takes its writes from here, not from wr

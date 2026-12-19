@@ -186,6 +186,7 @@ void gw_get_pins(struct gw_pins *p) {
     p->backlight = t.backlight;
     p->buzzer = t.buzzer;
     p->probe_comp = t.probe_comp;
+    p->meter = t.meter;
     p->lcd_reset = t.lcd_reset;
     p->reboots = gw->reboots;
     p->reboot_addr = t.reboot_addr;

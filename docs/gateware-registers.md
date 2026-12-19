@@ -1,8 +1,8 @@
 # Gateware registers and bus timing
 
 The register map of FreeHDS's own gateware (`gateware/`), as built so far: the bus, the system registers, the MCU's side
-of the display, the ADC's port, the front end, the capture, the traces, the measurements, the frequency counters and the
-generator. Simulated and placed and
+of the display, the ADC's port, the front end, the capture, the traces, the measurements, the frequency counters, the
+generator and the meter's lines. Simulated and placed and
 routed, never loaded into a scope. Stock's map is [re/fpga-registers.md](re/fpga-registers.md); the plan is in [gateware.md](gateware.md),
 the structure in [gateware-design.md](gateware-design.md). The indexes are in `gateware/rtl/fh_regs.vh`: change both
 together.
@@ -84,6 +84,7 @@ Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 | `A3` | SHOT_DATA | read | | The next pixel, RGB565, along the rows (on past the band's 1,920 if read on); the one after is made within 90 ns, quicker than reads come |
 | `A4` | SHOT_READY | read | 0 | 1 once the first pixel is made |
 | `A5` | SHOT_ON | read, write | 0 | Bit 0: read-back on (stock's firmware waits 100 ms after it, needless here). While on, the read-back has the frame store's MCU port (frame writes are dropped, LCD_DATA gives the word it already holds) and no trace pass starts, so the picture holds. A write to LCD_WRITE turns it off: drawing a frame ends it, as after an MCU restarted mid-read |
+| `AA` | METER | read, write | 0 | Stock's `AA`, open (below): bit 1 on T14, the meter's function line; bit 0 read back but on no ball, as in stock V6.1.0. Held through the lock, our reset and a lost clock. T13 runs by itself ([The meter's lines](#the-meters-lines)) |
 | `AB` | BUZZER | read, write | 0 | Bit 0: 2 kHz on the buzzer |
 | `AD` | BACKLIGHT | read, write | 0 | 0 to 1000 of 1,001 steps, 10.4 kHz; more counts as 1000 |
 | `B8` | GEN_OFF | read, write (group 4) | 1 | Bit 0 on E6, as stock's (its firmware writes the complement of `90`); E6 is low while the group is shut |
@@ -298,13 +299,32 @@ and FreeHDS's resident loader draws its screen through `01`, `02` and the palett
 be changed by a gateware update, so any gateware must answer them, and `03`, `AD`, `F8` and `FC` with them: the loader
 sends the panel its setup. Nothing else is tied to stock.
 
+### The meter's lines
+
+T13 and T14 as stock V6.1.0 drives them (`meter_out.v`, 2026-12-18), so `src/meter.c` works unchanged under either
+gateware. **T14** is METER's bit 1, written by meter.c's patterns (1 in mV, ohms and capacitance). It starts low at
+configuration and then changes only on a write to METER: no reset, lock or lost clock moves it, as stock's pad register
+written by `AA` alone, so meter.c's copy of `AA` stays true. **METER's bit 0** (meter.c's "U15 on") is kept and read
+back but reaches no ball: in V6.1.0 stock's `AA` bit 0 drives nothing, and T13 carries instead **a free-running
+54.0 kHz**: from the first clock after configuration, 1,204 clocks high and 1,111 low, 2,315 a period, under no
+register; low before the first clock. That is stock's traced logic: a counter of 13 registers on the 125 MHz clock with
+no other input, reset only by its own count, setting T13's pad register's reset ([gateware-tracing.md](gateware-tracing.md)).
+Which level is the 1,204 hangs on that reset's polarity, not decoded: high, as the buzzer's gating shows for its
+pad (*likely*). In older images T13 is `AA` bit 0; this unit's V8 image is not traced yet (stage 1).
+
+**Open, not a group of the lock:** the meter's lines keep stock's meaning bit for bit, so a write from stock's code or
+an older FreeHDS means here what it meant there, which is what the lock guards against; stock drives them from
+configuration; meter.c writes `AA` and nothing unlocks for it. Neither line reaches a current path: current is chosen
+only by the MCU's own pins (`meter.c` `apply_pattern`). `:DEBug:FPGA` refuses `AA` under both gateware.
+
 ## Rules for new registers
 
 - **What drives hardware obeys the lock.** Relays, DACs, the generator and every other block that moves something
   outside the FPGA takes its writes from `wr_hw` in `fh_core.v`, which is dead until UNLOCK holds the key of this map.
   So stock's code or an older FreeHDS, whose writes mean something else here, can't switch anything. Display, backlight,
-  buzzer, scratch and reload stay open. It locks again at every reset and reload. A change to the meaning of an existing register
-  raises VERSION, and with it the key.
+  buzzer, scratch, reload and the meter's lines (stock's meaning: [The meter's lines](#the-meters-lines)) stay open.
+  It locks again at every reset and reload. A change to the meaning of an existing register raises VERSION, and with
+  it the key.
 - **Our gateware is up when ID0, ID1 and READY read `4648`, `4453`, `0001`**, in that order: a floating bus that keeps
   its last value can't give three different ones.
 - **Tables and records take two indexes**: a position, whose write sets where to start, and a data port that moves on

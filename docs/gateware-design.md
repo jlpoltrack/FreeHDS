@@ -2,8 +2,8 @@
 
 Status, 2026-12-18: the skeleton, the bus, the system registers, the MCU's side of the display and the capture
 (sampling, peak detect, high resolution, roll, every trigger kind, a trigger delay, 64K samples), the traces and graticule (moved, zoomed
-and scaled), the measurements, the 600 screen points and both frequency counters, the panel, the ADC's clocks and the
-generator are built and simulated, and TD places and routes them at 125 MHz ("Built so
+and scaled), the measurements, the 600 screen points and both frequency counters, the panel, the ADC's clocks, the
+generator and the meter's lines are built and simulated, and TD places and routes them at 125 MHz ("Built so
 far" below); nothing has been loaded into a scope. The rest is first thoughts (2026-12-16) on an EG4X20 design for the
 core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one channel, 32K on two). The plan is in
 [gateware-plan.md](gateware-plan.md), the safety steps in [gateware.md](gateware.md).
@@ -21,6 +21,7 @@ core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one
 | `panel.v` | The panel's timing with stock's counts ([gateware-tracing.md](gateware-tracing.md#stocks-numbers)), at 125 MHz / 19 |
 | `panel_port.v` | The panel's reset and the serial port to its setup registers; which layers are shown |
 | `board_out.v` | Backlight, buzzer, the probe compensation's 1 kHz |
+| `meter_out.v` | The meter's lines as stock V6.1.0's: T14 from `AA` bit 1, T13 its free-running 54 kHz; open, with no reset |
 | `adc_port.v`, `adc_phase.v`, `vendor/clock_out.v` | The ADC's data pads, its two clocks (off until the MCU unlocks, opens the ADC group and turns them on) and their phase, and a test pattern |
 | `trigger.v`, `trig_step.v` | Every trigger kind on two levels with hysteresis, holdoff and AC coupling, on every sample, two a clock, and the crossing's place between two samples |
 | `acquire.v` | One capture: decimation, peak detect, high resolution, roll, pre-trigger ring, a trigger delay of up to 16.7 M words (a counter, no memory), auto and forced triggers; keeps the last complete record shown in its half of the ring while the next fits the other |
@@ -38,8 +39,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 11230 (57.3 %) | 10055 (51.3 %) | 59 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 127.4 MHz; 0.15 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 28932 (147.6 %) | 11269 (57.5 %) | 16 ERAM32K, 60 ERAM9K | no timing |
+| TD 2026.2 SP1, routed | 11275 (57.5 %) | 10077 (51.4 %) | 59 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 129.7 MHz; 0.29 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 28939 (147.6 %) | 11286 (57.6 %) | 16 ERAM32K, 60 ERAM9K | no timing |
 
 The trigger delay, the finer trace step and the counters' own levels (2026-12-18) added 238 LUTs and 252 registers in
 TD. On the way the worst path moved by more than 1 ns from run to run, to 106.7 MHz at worst, as placement changed:
@@ -47,7 +48,8 @@ the panel's pins, the trigger's AC mean, the measurements' 10 % level, the trace
 state. Each of those is now shorter (`panel.v`'s registered `tick`, `trigger.v`'s `d` kept shifted, `meas_chan.v`'s
 `dqa`/`dqb`, `trace_cols.v`'s `kn_to`/`ke_to`, `acquire.v`'s `remain` holding POST from the start), with the benches'
 results unchanged. Roll's view across the ring's end (later that day: a flag from `acquire.v`, START's point taken
-modulo the ring in `trace_cols.v`) added 30 LUTs.
+modulo the ring in `trace_cols.v`) added 30 LUTs, and the meter's lines (`meter_out.v`, T13 and T14 in `fh_top`)
+about 25.
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
@@ -188,6 +190,9 @@ record does the same in both. A range is three things in a row, for either chann
 - The attenuator's lines, the generator's state at reset and the lock: [gateware-plan.md](gateware-plan.md#safety).
 - EXMC data lines are driven only while chip select and read strobe are both asserted.
 - The configuration balls (SPI1, PROGRAMN, INITN, DONE) and JTAG stay untouched.
+- `fh_top` has a port on every other ball stock's gateware uses, in stock's direction (`tests/test_gw_pins.py`): one
+  left out would take TD's pull-up instead of stock's level. The meter's two are open as stock's, outside the lock
+  ([gateware-registers.md](gateware-registers.md#the-meters-lines)).
 - Optionally: if the MCU stops accessing the FPGA for some seconds, the generator output turns off.
 
 ## MCU interface
@@ -204,8 +209,8 @@ it is; the contents are new, except that the display's first registers and the g
 | `50`-`6F` | Front end: DACs, relays, coupling, gain, interleave corrections; the generator's `54`, `56`, `5B` |
 | `70`-`7F` | Readout: start address, count, and a data port that gives two samples per read and moves on by itself |
 | `80`-`90` | Generator, at stock's indexes (`8F` ours), and `B8` |
-| `91`-`9F`, `A6`-`BF` (but `AB`, `AD`, `B8`) | Measurements, the 600 screen points and the counters (`91`-`97` built) |
-| `C0`-`DF` | Display: palette, trace view; at stock's indexes `A0`-`A5` (screen read-back), `01`, `02` (frame port), `03` (layers), `49` (ready), `AB` (buzzer), `AD` (backlight), `FC` (panel setup) |
+| `91`-`9F`, `A6`-`BF` (but `AA`, `AB`, `AD`, `B8`) | Measurements, the 600 screen points and the counters (`91`-`97` built) |
+| `C0`-`DF` | Display: palette, trace view; at stock's indexes `A0`-`A5` (screen read-back), `01`, `02` (frame port), `03` (layers), `49` (ready), `AA` (the meter's lines), `AB` (buzzer), `AD` (backlight), `FC` (panel setup) |
 | `E0`-`FF` | Debug and spare |
 
 - **Settings are staged and applied together** by one write (stock's `10` works that way), so a capture never sees

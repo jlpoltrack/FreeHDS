@@ -25,10 +25,13 @@ module trigger (
     output                  busy
 );
     // 1: the lanes
-    reg signed [7:0] a1, b1;
+    reg signed [7:0] a1, b1, in;
+    wire signed [8:0] sum = {s_a[7], s_a} + {s_b[7], s_b};
+    wire unused_sum = sum[0];
     always @(posedge clk) begin
         a1 <= (src && !ilv) ? s_b : s_a;
         b1 <= s_b;
+        in <= ilv ? sum[8:1] : src ? s_b : s_a;   // the filter's input, formed at a1's clock for timing
     end
 
     // 2: AC coupling, minus a running mean kept with 24 bits of fraction; its step uses the last clock's distance. From
@@ -36,11 +39,8 @@ module trigger (
     reg signed [33:0] acc, d;
     reg        [24:0] age, pm1;                 // samples since the start; when age reaches pm1, the step halves
     reg        [4:0]  g;
-    reg        [2:0]  she;                     // she_n's low bits, a clock on
+    reg        [1:0]  she;                     // she_n's low bits, a clock on
     reg signed [7:0]  ya, yb;
-    wire signed [8:0] sum = {a1[7], a1} + {b1[7], b1};
-    wire signed [7:0] in = ilv ? sum[8:1] : a1;
-    wire unused_sum = sum[0];
     wire signed [33:0] in_hi = {{2{in[7]}}, in, 24'd0};
     wire signed [9:0] mean = acc[33:24];
     wire        [4:0] sh = ac > 5'd24 ? 5'd24 : ac;
@@ -51,9 +51,9 @@ module trigger (
         clip = x > 11'sd127 ? 8'sd127 : x < -11'sd128 ? -8'sd128 : x[7:0];
     endfunction
     always @(posedge clk) begin
-        d   <= d_n >>> {she_n[4:3], 3'd0};
+        d   <= d_n >>> {she_n[4:2], 2'd0};
         acc <= acc + (d >>> she);
-        she <= she_n[2:0];
+        she <= she_n[1:0];
         if (age != 25'h1FFFFFF) age <= age + 25'd1;
         if (age == pm1 && g != 5'd24) begin
             pm1 <= {pm1[23:0], 1'b1};
@@ -140,6 +140,7 @@ module trigger (
     initial begin                                   // every register starts at 0, as TD would not otherwise
         a1 = 0;
         b1 = 0;
+        in = 0;
         acc = 0;
         d = 0;
         age = 0;
