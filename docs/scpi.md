@@ -28,8 +28,8 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 | Command | Reply / effect |
 |---|---|
 | `:TRIGger:COUPling DC\|AC`, `?` | Trigger coupling, as the menu |
-| `:TRIGger:HOLDoff <time>`, `?` | Trigger > Holdoff (our gateware only; Rigol's name: OpenOSC has none): a trigger counts only that long after the last that counted, 0 (off) to 1 s, in the trigger's samples (8 ns, interleaved 4, rounded up); reply in seconds. Past the range `-222`; other than 0 under stock's gateware `-241` |
-| `:TRIGger:NEDGe:EDGE <n>`, `?` | Trigger > Count (our gateware only; Rigol's name): the Nth edge's N, 1-65535 (default 2); outside `-222`, under stock `-241` |
+| `:TRIGger:HOLDoff <time>`, `?` | Trigger > Holdoff (our gateware only; after Rigol's naming, OpenOSC has none: see the note below the table): a trigger counts only that long after the last that counted, 0 (off) to 1 s, in the trigger's samples (8 ns, interleaved 4, rounded up); reply in seconds, 10 significant digits. Past the range `-222`; other than 0 under stock's gateware `-241` |
+| `:TRIGger:NEDGe:EDGE <n>`, `?` | Trigger > Count (our gateware only; after Rigol's naming, see the note below the table): the Nth edge's N, 1-65535 (default 2); outside `-222`, under stock `-241` |
 | `:ACQuire:TYPE NORMal\|PEAK\|HRESolution`, `?` | Acquire > Mode: sample, peak detect or (our gateware only) high resolution (Rigol's names: OpenOSC has none; reply `NORM`, `PEAK` or `HRES`; `HRES` under stock's gateware `-241`; `src/menu_scpi.c`, as are the rows below) |
 | `:MEASure:SOURce CHANnel1\|CHANnel2\|BOTH`, `?` | Measure > Source (BOTH: CH1 and CH2 panels, first 4 items, the screen's values). Span is OpenOSC's `MEAS:CONT BASIS` ([Menu rows](#menu-rows)) |
 | `:MEASure:SHOW <item>[,<item>...]\|NONE`, `?` | Exactly these items in the panel: `COUNter`, `FREQuency`, `PERiod`, `VPP`, `VMAX`, `VMIN`, `VAVG`, `VRMS`, `RTIMe`, `FTIMe`, `PDUTy`, `VAMP` (amplitude, top minus base; 2026-12-04); the query lists them in that order, or `NONE` |
@@ -37,6 +37,11 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 | `:SYSTem:BEEPer ON\|OFF`, `?` | System > Key beep |
 | `:MEASure:CHANnel<n>:<item>?` | The FPGA's measurement registers: `MAXimum`, `MINimum`, `PKPK`, `VAMP`, `AVERage`, `RMS` (at 200 ns/div and faster from the screen's values, the FPGA's sum being wrong there) (volts at the probe tip, `%.4e`; `>` or `<` before a value clipped at the screen's edge), `FREQuency` (` %.4e` Hz), `PERiod`, `PWIDth`, `NWIDth`, `RTIMe`, `FTIMe` (` %.4e` **picoseconds**, stock's scaling); `  ?` invalid, `OFF` channel off; a frequency the screen marks `~` is still a plain number. Was `:MEASurement:CHn:<item>?` (stock's) |
 | `:DEBug:WAVe:SCReen<n>?` | Debug: the FPGA's screen readout as an IEEE block of 600 signed bytes, 300 (max, min) pairs (`0x3A`, `0x3B` up to 300 ms, `0x4B`/`0x4C`, `0x4D`; one value a column at 100 ns/div and faster, sent twice), for comparing with the record (the owner's bench script `deepcheck.py`). The record itself: `WAV:DATA?` |
+
+**Rigol's names, unverified** (2026-12-19): where OpenOSC has no command, ours follow Rigol's naming as remembered
+(`TRIG:MODE WIND|TIM|NEDG`, `:TRIGger:HOLDoff`, `:TRIGger:NEDGe:EDGE`, `ACQ:TYPE HRES`). No Rigol programming guide
+(DS1000Z, MSO5000) is in this repository or OpenOSC's, so these spellings have not been checked against one; a client
+written for a Rigol scope may need others (such as a long form `WINDows`).
 
 ## Menu rows
 
@@ -164,15 +169,15 @@ all serial ports**.
 | `SOUR:LEV:PROF\|LOW\|HIGH\|PATH`, `SOUR:SQU:DRIV` | the ZT703S DAC's level and drive nodes: not this model's, so `-241` and, asked, `NAN` (as OpenOSC on its other model; zoyi_gui asks at connect) |
 | `MEAS:FCNT?`, `CHAN<n>:FCNT?`, `MEAS:FCNT:QUAL?` | the hardware counter alone (no screen fallback) of the trigger source or of channel n, in Hz; the quality as `CLEAN\|FILTERED\|UNVERIFIED\|UNCERTAIN,<agreeing reads>` (all reads agreed, a majority did, one read, no majority or the screen's period disagrees); no count: `NAN` and `-230` Since 2026-12-01 the gate counter answers first (any timebase, `CLEAN,1`); the period counter only when it has no count (below about 4 Hz). |
 | `SYST:PAR?`, `SYST:REM?`, `SYST:VERS?` | `0`, `0`, `1999.0`; `ON` for the first two is refused (`-221`) |
-| `RUN`, `STOP`, `SING`, `AUT` | mapped: run state, sweep Single (starts it), the AUTO key. Under our gateware a `STOP` during a capture that writes over the record shown (64K one channel, 32K two, Hi-res 32K and 16K) lets it finish and stops then, its record the stopped one; meanwhile `TRIG:STAT?` reads `WAIT`, and a second `STOP` stops at once, with no record if none was complete |
+| `RUN`, `STOP`, `SING`, `AUT` | mapped: run state, sweep Single (starts it), the AUTO key. Under our gateware a `STOP` during a capture that writes over the record shown (64K one channel, 32K two, Hi-res 32K and 16K) lets it finish and stops then, its record the stopped one; meanwhile `TRIG:STAT?` reads `WAIT`, and a second `STOP` stops at once, with no record if none was complete. It waits also for a capture still waiting for its trigger (Normal, Single), which the second `STOP` ends, and for one triggered after its own time |
 | `TFOR`, `TRIG:FORC` | Force trigger: one frame now without a trigger (FPGA reg `30`); a waiting Single capture completes and stops. Refused `-221` while stopped |
 | `TRIG:STAT?` | `STOP`, `AUTO`, `TD` (triggered), `WAIT` |
 | `TRIG:SWE`, `TRIG:EDGE:SOUR\|SLOP\|LEV`, `TRIG:POS` | `AUTO\|NORM\|SING`, `CHAN1\|CHAN2`, `POS\|NEG`, volts at the tip, percent (50 - h/3) |
-| `TRIG:MODE EDGE\|PULSe\|RUNT\|SLOPe\|WINDow\|TIMeout\|NEDGe`, `?` | the trigger type, reply `EDGE`, `PULS`, `RUNT`, `SLOP`, `WIND`, `TIM`, `NEDG`. OpenOSC's four; window, timeout and Nth edge are ours (Rigol's names: OpenOSC has none). All but `EDGE` need our gateware (under stock `-241`, as is `VID` always); any other word `-224` |
+| `TRIG:MODE EDGE\|PULSe\|RUNT\|SLOPe\|WINDow\|TIMeout\|NEDGe`, `?` | the trigger type, reply `EDGE`, `PULS`, `RUNT`, `SLOP`, `WIND`, `TIM`, `NEDG`. OpenOSC's four; window, timeout and Nth edge are ours (after Rigol's naming, OpenOSC has none: [unverified](#scope)). All but `EDGE` need our gateware (under stock `-241`, as is `VID` always); any other word `-224`. `RUNT` while `TRIG:WHEN` is other than `ANY` is `-221` (settings conflict, as OpenOSC answers a setting the state can't take): our runt has no width condition |
 | `TRIG:POL POS\|NEG`, `?` | OpenOSC's polarity of the qualified types: the same setting as `TRIG:EDGE:SLOP` (a pulse's or runt's polarity, the window's enter or exit, the slope's way, the level a timeout waits in) |
-| `TRIG:WHEN GREater\|LESS\|INSide\|OUTSide\|ANY`, `?` | OpenOSC's time condition of a pulse width or slope, strict: longer than the lower time, shorter than the upper, between, outside, any; reply `GRE`, `LESS`, `INS`, `OUTS`, `ANY`. Our gateware only (`-241` under stock) |
-| `TRIG:TIME:LOW\|UPP <time>`, `?` | OpenOSC's lower and upper times, 1 ns to 1 s (else `-222`), default 1 us and 10 us, taken in the trigger's samples (8 ns, interleaved 4). The lower is also the timeout's time and the Nth edge's idle time. Our gateware only |
-| `TRIG:LEV:LOW\|HIGH <V>`, `?` | OpenOSC's band of runt, window and slope: its lower and upper end, volts at the tip; the first of the two levels is `TRIG:EDGE:LEV`'s, the other the second level. A low above the high end or a high below the low end `-222`. Setting needs our gateware (`-241` under stock); the queries answer either way |
+| `TRIG:WHEN GREater\|LESS\|INSide\|OUTSide\|ANY`, `?` | OpenOSC's time condition of a pulse width or slope, strict: longer than the lower time, shorter than the upper, between, outside, any; reply `GRE`, `LESS`, `INS`, `OUTS`, `ANY`. Our gateware only (`-241` under stock). Inside and Outside take the limits in either order, as OpenOSC. With `RUNT` set, any but `ANY` is `-221`: the runt has no width condition (owner, 2026-12-19), and the setting is ignored for it |
+| `TRIG:TIME:LOW\|UPP <time>`, `?` | OpenOSC's lower and upper times, 1 ns to 1 s (else `-222`), default 1 us and 10 us, taken in the trigger's samples (8 ns, interleaved 4); reply in seconds, 10 significant digits (every ns up to 1 s). The lower is also the timeout's time and the Nth edge's idle time. In Auto the scope's own trigger waits that time more (and the holdoff), so a real one can come first. Our gateware only |
+| `TRIG:LEV:LOW\|HIGH <V>`, `?` | OpenOSC's band of runt, window and slope: its lower and upper end, volts at the tip; the first of the two levels is `TRIG:EDGE:LEV`'s, the other the second level. A low above the high end or a high below the low end `-222`, judged in whole counts as the level is kept (OpenOSC compares the rounded codes). Setting needs our gateware (`-241` under stock); the queries answer either way |
 | `TRIG:EDGE:NREJ` | reads `0`; `1` refused `-241` (stock has no noise reject) |
 | `TIM:SCAL`, `TIM:OFFS` | the nearest of our 29 steps (5 ns-10 s); seconds = columns x s/div / 25 (25 columns a division) |
 | `CHAN<n>:DISP\|SCAL\|OFFS\|PROB\|COUP` | on `1\|0`; V/div at the tip (nearest range); volts of the trace's rise (position / 25 x V/div); 1, 10, 100, 1000; `DC\|AC\|GND` (OpenOSC has DC and AC; GND is the front end's third code) |
@@ -213,8 +218,9 @@ have begun after the acquisition's last restart (any full setup: a setting, Run,
 its length and an eighth plus 5 ms from the restart (none while rolling), at most 1 s, as OpenOSC; further off it answers
 `NAN` and `-230` at once, and a client asks again. Under our gateware a capture of more than half its memory (64K one
 channel, 32K two, Hi-res 32K and 16K) writes over the record shown, so the read waits for the capture under way before
-it pauses, within the same 1 s from the read (the screen keeps running meanwhile); one due later, or past its time
-(Normal with no trigger), answers `NAN` and `-230` at once, nothing paused. A pause that finds no record at all (none
+it pauses, within the same 1 s from the read (the screen keeps running meanwhile; after its trigger, the post-trigger
+time left); one due later, or armed past its time (Normal with no trigger), answers `NAN` and `-230` at once, nothing
+paused. A pause that finds no record at all (none
 since the last capture over it, or since boot) lets the acquisition run on and answers `NAN` and `-230`: a lease is never
 held without a record (review of 87afb7f9: one was, and kept the scope paused while a host polled). A key pressed during
 a wait ends it, with `NAN` and `-230`. `WAV:SEQ?` counts the records taken while running (not every capture:

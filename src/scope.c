@@ -71,8 +71,10 @@ static uint8_t unit_tag[3];  // names this unit, from its calibration record: tr
 #define ROLL_H 50  // what stock forces while rolling
 static enum scope_roll roll_mode = SCOPE_ROLL_AUTO;
 
-// Timebase > Mode: Auto rolls from 100 ms/div as stock; Roll from 20 ms/div; Normal never (both seen on the scope)
+// Timebase > Mode: Auto rolls from 100 ms/div as stock; Roll from 20 ms/div; Normal never (both seen on the scope).
+// A trigger kind other than Edge takes triggered records there, as OpenOSC's (request.hpp rolling(); owner)
 static bool rolls(unsigned t) {
+    if (sc.trig.kind != SCOPE_TK_EDGE) return false;
     if (roll_mode == SCOPE_ROLL_AUTO) return timebase_roll(t);
     return roll_mode == SCOPE_ROLL_ON && t >= TIMEBASE_ROLL_FORCE_FIRST && t < TB_COUNT;
 }
@@ -375,12 +377,11 @@ static void run_now(bool run) {
     log_printf("%s at %s", run ? "run" : "stop", timebase_name(sc.tb_applied));
 }
 
-// A capture already past its time (Single or Normal, no trigger) isn't waited for: it may never end (owner, 2026-12-19)
+// A Stop always waits for the capture under way, also one waiting for its trigger; a second Stop drops it (owner,
+// 2026-12-19, review of 5bedc87a)
 void scope_run(bool run) {
     bool wait = !run && sc.running && !sc.paused && !sc.info.stopping && scope_hw->stop_soon;
-    if (wait && scope_busy_ms() == UINT32_MAX) {
-        log_printf("stop at once: the capture under way is past its time");
-    } else if (wait && scope_hw->stop_soon()) {
+    if (wait && scope_hw->stop_soon()) {
         sc.info.stopping = true;
         log_printf("stop: waiting for the capture under way (a second Stop drops it)");
         return;
@@ -596,7 +597,7 @@ bool scope_trig_two_levels(void) {
 
 bool scope_trig_kind_timed(enum scope_trig_kind k) { return k == SCOPE_TK_PULSE || k == SCOPE_TK_SLOPE; }
 
-uint32_t scope_trig_step_ns(void) {
+SLOW uint32_t scope_trig_step_ns(void) {
     struct timebase_acq a;
     timebase_acq_roll(sc.tb, !scope_two(), rolls(sc.tb), &a);
     return a.mul == 2 ? 4U : 8U;  // the trigger compares every sample: 125 MS/s a lane, 250 interleaved
@@ -607,11 +608,19 @@ SLOW static void trig_changed(const char *what, long v) {
     log_printf("trigger %s %ld", what, v);
 }
 
+// Edge and the others at a timebase that rolls with Edge: a full setup, as a roll mode change
 SLOW bool scope_set_trig_kind(enum scope_trig_kind k) {
     if ((unsigned)k >= SCOPE_TK_COUNT || (k != SCOPE_TK_EDGE && !scope_hw->trig_kinds)) return false;
     if (k == sc.trig.kind) return true;  // stock's Edge: nothing written
+    bool rolled = rolls(sc.tb);
     sc.trig.kind = (uint8_t)k;
-    trig_changed("kind", (long)k);
+    if (rolls(sc.tb) == rolled) {
+        trig_changed("kind", (long)k);
+        return true;
+    }
+    hoff_recompute();
+    hoff_commit();
+    log_printf("trigger kind %d: %s", (int)k, rolled ? "triggered records, not roll" : "roll");
     return true;
 }
 
@@ -642,6 +651,14 @@ SLOW bool scope_set_nth(unsigned n) {
     sc.trig.nth = (uint16_t)n;
     trig_changed("nth", (long)n);
     return true;
+}
+
+// What a level setter keeps of uv (at the probe tip): whole counts of the source's V/div within +-4 div on screen
+SLOW int64_t scope_trig_level_round(int64_t uv) {
+    struct chan *c = scope_chan(sc.trig.source);
+    long vdiv = ranges[c->range].mv;
+    uv = uv > 50000000000LL ? 50000000000LL : uv < -50000000000LL ? -50000000000LL : uv;
+    return (int64_t)counts_uv(level_clamp(scope_level_pos(c), cal_trig_counts(uv, vdiv * c->probe)), vdiv) * c->probe;
 }
 
 // As the first level: whole counts within +-4 div on screen, one per channel and coupling

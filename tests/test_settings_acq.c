@@ -1,6 +1,8 @@
 // settings.c's Acquire block under stock's gateware (real scope.c on a fake FPGA, the settings ring in RAM): a stored
 // Hi-res that stock can't apply is kept while the mode stays, and given up for good once another mode is picked, so
 // Sample, Peak, Sample stores Sample (review of 87afb7f9: Hi-res came back). The other modules are stubbed.
+// Built with GW_HARNESS (ctest gw_settings): the trigger block under our gateware's Verilated core, applied through
+// scope.c's setters into its registers and collected back unchanged, then changes stored (review of 3b7d0776).
 #include <stdio.h>
 #include <string.h>
 
@@ -28,6 +30,9 @@
 #include "sysmenu.h"
 #include "textwin.h"
 #include "uart_scpi.h"
+#ifdef GW_HARNESS
+#include "gw_model.h"
+#endif
 
 static int failures, checks;
 
@@ -40,16 +45,23 @@ static int failures, checks;
         }                                                                   \
     } while (0)
 
-// The board and stock's gateware as test_scope_hw's fake answers: ready flags set, no IDs
 uint8_t rec_image[0x674];
 fake_dwt_t fake_dwt;
 fake_coredebug_t fake_coredebug;
 static uint32_t now;
-uint32_t board_millis(void) { return now++; }  // a millisecond a call: stock's waits end
 void board_watchdog_feed(void) {}
 void log_printf(const char *fmt, ...) { (void)fmt; }
+#ifdef GW_HARNESS
+// Our gateware's core: the scope's time is the model's; settings_poll gets the test's own `now`
+uint32_t board_millis(void) { return (uint32_t)(gw_time_ns() / 1000000U); }
+void fpga_write(uint8_t r, uint16_t v) { gw_write(r, v); }
+uint16_t fpga_read(uint8_t r) { return gw_read(r); }
+#else
+// The board and stock's gateware as test_scope_hw's fake answers: ready flags set, no IDs
+uint32_t board_millis(void) { return now++; }  // a millisecond a call: stock's waits end
 void fpga_write(uint8_t r, uint16_t v) { (void)r, (void)v; }
 uint16_t fpga_read(uint8_t r) { return r == 0x3B || r == 0x4E ? 1 : 0; }
+#endif
 uint32_t rcu_ck_sys(void) { return 120000000U; }
 
 // The data flash: two 4 KB units of the settings ring in RAM
@@ -156,20 +168,22 @@ uint32_t scpi_lines(void) { return 0; }
 void sysmenu_set_scheme(bool c) { (void)c; }
 uint32_t uart_scpi_lines(void) { return 0; }
 
-// settings_text's "acquire_mode=" value
-static const char *mode_text(void) {
+// A value of settings_text, KEY ending in '='
+static const char *text_value(const char *key) {
     static uint8_t text[4096];
     static char v[32];
     struct tw w;
     memset(text, 0, sizeof text);
     tw_init(&w, text, 0, sizeof text - 1);
     settings_text(&w);
-    const char *p = strstr((const char *)text, "acquire_mode=");
+    const char *p = strstr((const char *)text, key);
     size_t n = 0;
-    for (p = p ? p + 13 : ""; p[n] && p[n] != '\n' && n + 1 < sizeof v; n++) v[n] = p[n];
+    for (p = p ? p + strlen(key) : ""; p[n] && p[n] != '\n' && n + 1 < sizeof v; n++) v[n] = p[n];
     v[n] = 0;
     return v;
 }
+
+static const char *mode_text(void) { return text_value("acquire_mode="); }
 
 // The Acquire byte of the newest record in the ring
 static uint8_t stored_acq(void) {
@@ -197,16 +211,82 @@ static void settle(void) {
     }
 }
 
+// A record as our gateware leaves it: the core, Hi-res and 32K
+static void base_record(struct settings *s) {
+    memset(s, 0, sizeof *s);
+    s->timebase = 16, s->ch1_range = 6, s->ch2_range = 3, s->trig_source = 1, s->meas_ch = 1, s->brightness = 5;
+    s->gen_duty = 50, s->gen_symmetry = 50, s->gen_freq_hz = 1000, s->gen_amp_mv = 1000, s->dec_source = 1;
+    s->trend_span = METER_SPAN_DEFAULT;
+    settings_set_acq(s, 3 | SETTINGS_A_HRES);
+}
+
+#ifdef GW_HARNESS
+static uint32_t reg32(uint8_t lo) { return fpga_read(lo) | (uint32_t)fpga_read((uint8_t)(lo + 1)) << 16; }
+
+// Under our gateware: a stored Runt applied into the trigger's registers and collected back byte for byte; then each
+// field changed through the setters and stored, and the defaults stored as zeros
+int main(void) {
+    CHECK(gw_open(NULL));
+    while (fpga_read(0x49) != 1) {}  // fpga_wait_ready
+    scope_init();
+    CHECK(scope_can_trig_kinds());
+    memset(ring, 0xFF, sizeof ring);
+    struct settings s;
+    base_record(&s);
+    s.trig = (struct settings_trig){.kind = SCOPE_TK_RUNT, .when = SCOPE_WHEN_INSIDE, .nth = 3, .low_ns = 400,
+                                    .up_ns = 9000, .hold_ns = 1000000, .level2 = -12};
+    settings_trig_seal(&s.trig);
+    const struct settings_trig trig_was = s.trig;
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+    now = 1000;
+    settings_init(MODE_SCOPE);
+    struct scope_trigger t;
+    scope_trigger(&t);
+    CHECK(t.kind == SCOPE_TK_RUNT && t.when == SCOPE_WHEN_INSIDE && t.nth == 3 && t.low_ns == 400 &&
+          t.up_ns == 9000 && t.hold_ns == 1000000);
+    struct scope_channel c;
+    scope_channel(1, &c);
+    int64_t count_uv = (int64_t)scope_range_mv(c.range) * c.probe * 1000 / 25;  // a count at the probe tip
+    CHECK(t.level2_uv == -12 * count_uv);
+    printf("applied: TRG_MODE %04X, HOLD %lu, COUNT %u, LEVEL2 %d, level 2 %lld uV\n", fpga_read(0x30),
+           (unsigned long)reg32(0x39), fpga_read(0x3B), (int8_t)fpga_read(0x33), (long long)t.level2_uv);
+    CHECK((fpga_read(0x30) >> 4 & 7) == 2 && reg32(0x39) == 125000 && fpga_read(0x3B) == 3);
+    CHECK(strcmp(text_value("trigger_type="), "runt") == 0);
+    settle();
+    struct settings_trig got = stored_trig();
+    CHECK(memcmp(&got, &trig_was, sizeof got) == 0);  // nothing changed: collected as applied
+    CHECK(scope_acq() == SCOPE_ACQ_HRES && strcmp(mode_text(), "high_resolution") == 0);
+    CHECK(stored_acq() == (3 | SETTINGS_A_HRES));  // ours takes the Acquire block too
+    // Each field through its setter, stored (the limits as set, swapped ones too)
+    CHECK(scope_set_trig_kind(SCOPE_TK_SLOPE) && scope_set_trig_when(SCOPE_WHEN_OUTSIDE));
+    CHECK(scope_set_trig_time(false, 2500) && scope_set_trig_time(true, 700) && scope_set_holdoff(0) &&
+          scope_set_nth(7) && scope_set_trigger2_uv(20 * count_uv));
+    settle();
+    got = stored_trig();
+    printf("stored: kind %u when %u low %lu up %lu hold %lu nth %u level2 %d\n", got.kind, got.when,
+           (unsigned long)got.low_ns, (unsigned long)got.up_ns, (unsigned long)got.hold_ns, got.nth, got.level2);
+    CHECK(settings_trig_valid(&got) && got.kind == SCOPE_TK_SLOPE && got.when == SCOPE_WHEN_OUTSIDE &&
+          got.low_ns == 2500 && got.up_ns == 700 && got.hold_ns == 0 && got.nth == 7 && got.level2 == 20);
+    CHECK(fpga_read(0x34) == 3 && reg32(0x35) == 88 && reg32(0x37) == 313);  // 700 ns, 2500 ns sorted
+    // The defaults: a block of zeros
+    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE) && scope_set_trig_when(SCOPE_WHEN_GREATER));
+    CHECK(scope_set_trig_time(false, SCOPE_TRIG_LOW_NS) && scope_set_trig_time(true, SCOPE_TRIG_UP_NS) &&
+          scope_set_nth(SCOPE_TRIG_NTH_DEFAULT) && scope_set_trigger2_uv(0));
+    settle();
+    got = stored_trig();
+    static const struct settings_trig zero;
+    CHECK(memcmp(&got, &zero, sizeof got) == 0);
+    gw_close();
+    printf("%d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}
+#else
 int main(void) {
     scope_init();
     // A record made under our gateware: Hi-res and 32K, saved, then the unit back on stock's
     memset(ring, 0xFF, sizeof ring);
     struct settings s;
-    memset(&s, 0, sizeof s);
-    s.timebase = 16, s.ch1_range = 6, s.ch2_range = 3, s.trig_source = 1, s.meas_ch = 1, s.brightness = 5;
-    s.gen_duty = 50, s.gen_symmetry = 50, s.gen_freq_hz = 1000, s.gen_amp_mv = 1000, s.dec_source = 1;
-    s.trend_span = METER_SPAN_DEFAULT;
-    settings_set_acq(&s, 3 | SETTINGS_A_HRES);
+    base_record(&s);
     // and our gateware's trigger: a negative runt between two levels, holdoff 1 ms
     s.trig = (struct settings_trig){.kind = SCOPE_TK_RUNT, .when = SCOPE_WHEN_INSIDE, .nth = 3, .low_ns = 400,
                                     .up_ns = 9000, .hold_ns = 1000000, .level2 = -12};
@@ -241,3 +321,4 @@ int main(void) {
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
+#endif

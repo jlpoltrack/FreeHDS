@@ -1,6 +1,7 @@
 // Our gateware's trigger kinds through scope.c and scope_hw_fh.c on the Verilated core (gw_model.h): each kind fires
-// on a stream that should fire it and not on one that shouldn't, the pulse width's record meets its condition, holdoff
-// spaces the triggers it counts, and T1, T2 and HOLD follow the trigger's sample when the timebase changes.
+// on a stream that should fire it and not on one that shouldn't, each direction, the widths at the limits at 8 and 4
+// ns, the pulse width's record meets its condition, holdoff spaces the triggers it counts, T1, T2 and HOLD follow the
+// trigger's sample when the timebase changes, roll gives way to triggered records, and Auto waits for the kind's time.
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,14 +39,16 @@ void log_printf(const char *fmt, ...) {
     va_end(ap);
 }
 
-// ---- CH1's stream: a period of PER clocks, LOW outside the shape, from clock GO on (low before) ----
+// ---- CH1's stream: a period of PER samples, LOW outside the shape, from sample GO on (low before). A sample is a
+// clock (lane A; CH2 on lane B is 0), or interleaved (ILV) half a clock, lane A's then lane B's ----
 
-enum shape { S_FLAT, S_PULSE, S_TRIANGLE, S_BURST, S_CODED };
+enum shape { S_FLAT, S_PULSE, S_TRIANGLE, S_BURST, S_CODED, S_SAW };
 static struct stim {
     enum shape shape;
-    int per, width, low, high;  // clocks; ADC counts
-    int every, wide;            // S_PULSE: every EVERY-th pulse WIDE clocks (0: none); S_BURST: EVERY edges per period
-    int skew;                   // clocks the stream starts later
+    int per, width, low, high;  // samples; ADC counts
+    int every, wide;            // S_PULSE: every EVERY-th pulse WIDE samples (0: none); S_BURST: EVERY edges per period
+    int skew;                   // samples the stream starts later
+    bool ilv;
     uint64_t go;
 } st;
 
@@ -60,14 +63,18 @@ static int value(uint64_t clock) {
         return st.low + (st.high - st.low) * up / st.width;
     }
     case S_BURST: return ph < st.every * st.width * 2 && (ph / st.width) % 2 == 0 ? st.high : st.low;
+    case S_SAW: {  // up over WIDTH samples, down over WIDE, LOW for the rest
+        int up = ph < st.width ? ph * st.wide : ph < st.width + st.wide ? (st.width + st.wide - ph) * st.width : 0;
+        return st.low + (st.high - st.low) * up / (st.width * st.wide);
+    }
     default: return ph < 4 + (int)(k % 64) ? st.high : st.low;  // S_CODED: pulse k's width tells k (mod 64)
     }
 }
 
 static void adc(void *user, uint64_t clock, struct gw_adc *s) {
     (void)user;
-    s->a_rise = s->a_fall = (uint8_t)(int8_t)value(clock);
-    s->b_rise = s->b_fall = 0;
+    s->a_rise = s->a_fall = (uint8_t)(int8_t)value(st.ilv ? 2 * clock : clock);
+    s->b_rise = s->b_fall = st.ilv ? (uint8_t)(int8_t)value(2 * clock + 1) : 0;
 }
 
 // ---- helpers ----
@@ -85,7 +92,7 @@ static bool single(struct stim s, uint32_t us) {
     scope_set_sweep(SCOPE_SWEEP_SINGLE);
     uint64_t end = gw_time_ns() + 5000000U;
     while ((fpga_read(0x1A) & 7) < 2 && gw_time_ns() < end) gw_run_clocks(8);
-    st.go = gw_clocks() + 16 + (uint64_t)s.skew;
+    st.go = (gw_clocks() + 16) * (s.ilv ? 2U : 1U) + (uint64_t)s.skew;
     end = gw_time_ns() + (uint64_t)us * 1000U;
     while (!stopped() && gw_time_ns() < end) scope_poll();
     return stopped();
@@ -281,6 +288,160 @@ static void recomputed(void) {
     CHECK((fpga_read(0x30) >> 4 & 7) == 0);
 }
 
+// A stream of NARROW-sample pulses (or dips) with every fourth W samples wide: fires or not
+static bool every_fourth(int narrow, int w, bool dips, bool ilv) {
+    struct stim p = {.shape = S_PULSE, .per = 600, .width = narrow, .low = -60, .high = 60, .every = 4, .wide = w,
+                     .ilv = ilv};
+    if (dips) p.low = 60, p.high = -60;
+    return single(p, 300);
+}
+
+// The limits at 8 ns (two channels at 5 us/div) and 4 ns (one channel at 200 ns/div, interleaved): a strict limit of
+// a whole number of samples neither fires at it nor misses one sample past it, either polarity
+static void boundaries(void) {
+    CHECK(scope_set_trig_kind(SCOPE_TK_PULSE) && scope_set_trig_time(false, 1000) && scope_set_trig_time(true, 300));
+    for (int ilv = 0; ilv < 2; ilv++) {
+        int k = ilv ? 2 : 1;  // samples a clock
+        if (ilv) {
+            scope_set_display(2, false);
+            scope_set_timebase(5);
+        }
+        for (int neg = 0; neg < 2; neg++) {
+            scope_set_edge(neg);
+            CHECK(scope_set_trig_when(SCOPE_WHEN_GREATER));
+            bool at = every_fourth(50 * k, 125 * k, neg, ilv), past = every_fourth(50 * k, 125 * k + 1, neg, ilv);
+            CHECK(scope_set_trig_when(SCOPE_WHEN_LESS));  // under 300 ns: 37.5 samples at 8 ns, 75 at 4
+            bool under = every_fourth(50 * k, ilv ? 74 : 37, neg, ilv);
+            bool at_up = every_fourth(50 * k, ilv ? 75 : 38, neg, ilv);
+            printf("%d ns, %s: > 1 us at it %d, a sample past %d; < 300 ns under %d, at the next sample %d\n", 8 / k,
+                   neg ? "negative" : "positive", at, past, under, at_up);
+            CHECK(!at && past && under && !at_up);
+        }
+    }
+    scope_set_edge(false);
+    scope_set_display(2, true);
+    scope_set_timebase(9);
+}
+
+// Outside 400 ns to 1 us, Inside and Outside with the limits swapped (OpenOSC sorts them), Any
+static void conditions(void) {
+    CHECK(scope_set_trig_kind(SCOPE_TK_PULSE));
+    struct stim inside = {.shape = S_PULSE, .per = 400, .width = 80, .low = -60, .high = 60};
+    struct stim narrow = inside, wide = inside;
+    narrow.every = 3, narrow.wide = 20;
+    wide.every = 3, wide.wide = 200;
+    for (int swap = 0; swap < 2; swap++) {
+        CHECK(scope_set_trig_time(swap, 400) && scope_set_trig_time(!swap, 1000));
+        CHECK(scope_set_trig_when(SCOPE_WHEN_OUTSIDE));
+        printf("outside %s: T1 %u, T2 %u\n", swap ? "swapped" : "in order", (unsigned)reg32(0x35),
+               (unsigned)reg32(0x37));
+        CHECK(fpga_read(0x34) == 3 && reg32(0x35) == 50 && reg32(0x37) == 126);
+        CHECK(!single(inside, 300) && single(narrow, 300) && single(wide, 300));
+        CHECK(scope_set_trig_when(SCOPE_WHEN_INSIDE));
+        CHECK(fpga_read(0x34) == 2 && reg32(0x35) == 51 && reg32(0x37) == 125);
+        struct stim out = narrow;
+        out.width = 200;  // 200 and 20: never inside
+        CHECK(single(inside, 300) && !single(out, 300));
+    }
+    CHECK(scope_set_trig_when(SCOPE_WHEN_ANY));
+    CHECK(fpga_read(0x34) == 1 && reg32(0x35) == 0);
+    struct stim brief = inside;
+    brief.width = 3;
+    CHECK(single(brief, 300));
+    CHECK(scope_set_trig_time(false, SCOPE_TRIG_LOW_NS) && scope_set_trig_time(true, SCOPE_TRIG_UP_NS));
+}
+
+// The other direction of each kind: a low pulse, a runt downwards, leaving the window, a falling slope, a level that
+// stays low, the third falling edge
+static void negatives(void) {
+    scope_set_edge(true);
+    CHECK((fpga_read(0x30) & 3) == 1);
+    CHECK(scope_set_trig_kind(SCOPE_TK_PULSE) && scope_set_trig_when(SCOPE_WHEN_GREATER));
+    CHECK(!every_fourth(50, 50, true, false) && every_fourth(50, 200, true, false));
+
+    scope_set_trigger_uv(uv(40));
+    CHECK(scope_set_trig_kind(SCOPE_TK_RUNT) && scope_set_trigger2_uv(uv(-20)));
+    struct stim full = {.shape = S_PULSE, .per = 200, .width = 80, .low = 70, .high = -60};  // dips from +70
+    struct stim runt = full;
+    runt.high = 10;
+    CHECK(!single(full, 300) && single(runt, 300));
+    struct stim up_runt = {.shape = S_PULSE, .per = 200, .width = 80, .low = -60, .high = 10};
+    CHECK(!single(up_runt, 300));
+
+    CHECK(scope_set_trig_kind(SCOPE_TK_WINDOW));
+    struct stim stays = {.shape = S_PULSE, .per = 200, .width = 80, .low = 0, .high = 30};  // inside the band
+    struct stim leaves = stays;
+    leaves.high = 70;
+    CHECK(!single(stays, 300) && single(leaves, 300));
+
+    CHECK(scope_set_trig_kind(SCOPE_TK_SLOPE) && scope_set_trig_when(SCOPE_WHEN_GREATER));
+    CHECK(scope_set_trig_time(false, 400));
+    struct stim slow_down = {.shape = S_SAW, .per = 600, .width = 15, .wide = 300, .low = -70, .high = 70};
+    struct stim slow_up = slow_down;
+    slow_up.width = 300, slow_up.wide = 15;
+    CHECK(single(slow_down, 300) && !single(slow_up, 300));
+    scope_set_trigger_uv(0);
+    CHECK(scope_set_trigger2_uv(0));
+
+    CHECK(scope_set_trig_kind(SCOPE_TK_TIMEOUT) && scope_set_trig_time(false, 2000));
+    struct stim brief = {.shape = S_PULSE, .per = 200, .width = 100, .low = 60, .high = -60};
+    struct stim held = {.shape = S_PULSE, .per = 600, .width = 400, .low = 60, .high = -60};
+    CHECK(!single(brief, 300) && single(held, 300));
+
+    CHECK(scope_set_trig_kind(SCOPE_TK_NTH) && scope_set_nth(3));
+    struct stim two = {.shape = S_BURST, .per = 700, .width = 20, .low = 60, .high = -60, .every = 2};
+    struct stim three = two;
+    three.every = 3;
+    CHECK(!single(two, 300) && single(three, 300));
+    CHECK(scope_set_nth(SCOPE_TRIG_NTH_DEFAULT) && scope_set_trig_time(false, SCOPE_TRIG_LOW_NS));
+    scope_set_edge(false);
+    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE));
+}
+
+// At 100 ms/div (rolling with Edge) another kind takes triggered records, as OpenOSC's; Edge rolls again (owner)
+static void roll_kinds(void) {
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_set_timebase(22);
+    CHECK((fpga_read(0x11) & 0x40) && scope_hoff_rolling());
+    CHECK(scope_set_trig_kind(SCOPE_TK_PULSE));
+    CHECK(!(fpga_read(0x11) & 0x40) && !scope_hoff_rolling() && (fpga_read(0x30) >> 4 & 7) == 1);
+    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE));
+    CHECK((fpga_read(0x11) & 0x40) && scope_hoff_rolling());
+    scope_set_timebase(9);
+    CHECK(!(fpga_read(0x11) & 0x40));
+}
+
+// Auto's own trigger waits one screen's time (at least 100 ms) and the kind's time: its limit, idle or level time and
+// the holdoff (review of 3b7d0776). A level rising 80 ms after the arming and held 30 ms is a real trigger at 110 ms.
+static void auto_wait(void) {
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    const uint32_t ms = 125000U;  // ACQ_WAIT's clocks a ms
+    CHECK(reg32(0x16) == 100 * ms);
+    CHECK(scope_set_trig_time(false, 2000000) && scope_set_trig_time(true, 3000000));
+    CHECK(scope_set_trig_kind(SCOPE_TK_PULSE) && scope_set_trig_when(SCOPE_WHEN_GREATER) && reg32(0x16) == 102 * ms);
+    CHECK(scope_set_trig_when(SCOPE_WHEN_LESS) && reg32(0x16) == 103 * ms);
+    CHECK(scope_set_trig_when(SCOPE_WHEN_OUTSIDE) && reg32(0x16) == 103 * ms);
+    CHECK(scope_set_trig_when(SCOPE_WHEN_ANY) && reg32(0x16) == 100 * ms);
+    CHECK(scope_set_trig_kind(SCOPE_TK_NTH) && reg32(0x16) == 102 * ms);
+    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE) && scope_set_holdoff(5000000) && reg32(0x16) == 105 * ms);
+    CHECK(scope_set_holdoff(0) && scope_set_trig_when(SCOPE_WHEN_GREATER));
+    CHECK(scope_set_trig_time(false, SCOPE_TRIG_LOW_NS) && scope_set_trig_time(true, SCOPE_TRIG_UP_NS));
+
+    st = (struct stim){.shape = S_FLAT, .low = -60};
+    CHECK(scope_set_trig_kind(SCOPE_TK_TIMEOUT) && scope_set_trig_time(false, 30000000) && reg32(0x16) == 130 * ms);
+    uint64_t end = gw_time_ns() + 5000000U;
+    while ((fpga_read(0x1A) & 7) != 3 && gw_time_ns() < end) gw_run_clocks(8);
+    st = (struct stim){.shape = S_PULSE, .per = 100000000, .width = 50000000, .low = -60, .high = 60};
+    st.go = gw_clocks() + 80U * ms;
+    uint16_t s = 0;
+    end = gw_time_ns() + 200000000U;
+    while (!((s = fpga_read(0x1A)) & 8) && gw_time_ns() < end) gw_run_us(100);
+    printf("Auto, timeout 30 ms, the level up 80 ms after the arming: a record after %.1f ms, %s\n",
+           (double)(gw_time_ns() - (end - 200000000U)) / 1e6, s & 0x10 ? "a real trigger" : "Auto's own");
+    CHECK((s & 8) && (s & 0x10));
+    CHECK(scope_set_trig_time(false, SCOPE_TRIG_LOW_NS) && scope_set_trig_kind(SCOPE_TK_EDGE));
+}
+
 int main(void) {
     boot();
     edge_and_pulse();
@@ -288,6 +449,11 @@ int main(void) {
     timeout_and_nth();
     holdoff();
     recomputed();
+    boundaries();
+    conditions();
+    negatives();
+    roll_kinds();
+    auto_wait();
     gw_close();
     printf("gw_trig: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

@@ -227,6 +227,8 @@ bool scope_set_trigger2_uv(int64_t uv) {
     trig.level2_uv = uv;
     return true;
 }
+// Whole counts of 8 mV (200 mV/div at 1X), as scope.c keeps a level; the fake setters keep what they get
+int64_t scope_trig_level_round(int64_t uv) { return (uv >= 0 ? (uv + 4000) / 8000 : -((-uv + 4000) / 8000)) * 8000; }
 enum app_mode modes_current(void) { return mode; }
 bool modes_set(enum app_mode m, uint32_t now) {
     (void)now;
@@ -371,9 +373,9 @@ static void clear_errors(void);
 static void test_trig_kinds(void) {
     clear_errors();
     kinds_ours = false;
-    CHECK(!strcmp(q("TRIG:WHEN?"), "GRE") && !strcmp(q("TRIG:TIME:LOW?"), "1.000000e-06"));
-    CHECK(!strcmp(q("TRIG:TIME:UPP?"), "1.000000e-05") && !strcmp(q("TRIG:NEDG:EDGE?"), "2"));
-    CHECK(!strcmp(q("TRIG:HOLD?"), "0.000000e+00") && err() == 0);
+    CHECK(!strcmp(q("TRIG:WHEN?"), "GRE") && !strcmp(q("TRIG:TIME:LOW?"), "1.000000000e-06"));
+    CHECK(!strcmp(q("TRIG:TIME:UPP?"), "1.000000000e-05") && !strcmp(q("TRIG:NEDG:EDGE?"), "2"));
+    CHECK(!strcmp(q("TRIG:HOLD?"), "0.000000000e+00") && err() == 0);
     static const char *const refused[] = {"TRIG:MODE RUNT", "TRIG:MODE WIND", "TRIG:MODE TIM", "TRIG:MODE NEDG",
                                           "TRIG:WHEN LESS", "TRIG:TIME:LOW 5us", "TRIG:TIME:UPP 1ms",
                                           "TRIG:HOLD 1us", "TRIG:NEDG:EDGE 3", "TRIG:LEV:LOW 0.1", "TRIG:LEV:HIGH 1"};
@@ -386,6 +388,7 @@ static void test_trig_kinds(void) {
     CHECK(err() == 0 && trig.kind == SCOPE_TK_EDGE && trig.when == SCOPE_WHEN_GREATER && trig.low_ns == 1000);
 
     kinds_ours = true;
+    q("TRIG:WHEN ANY");  // RUNT takes no other condition (below)
     static const char *const modes[] = {"EDGE", "PULSe", "RUNT", "WINDow", "SLOPe", "TIMeout", "NEDGe"};
     static const char *const mode_replies[] = {"EDGE", "PULS", "RUNT", "WIND", "SLOP", "TIM", "NEDG"};
     for (unsigned k = 0; k < SCOPE_TK_COUNT; k++) {
@@ -396,6 +399,17 @@ static void test_trig_kinds(void) {
     }
     q("TRIG:MODE VID");  // no video trigger here
     CHECK(err() == -241 && trig.kind == SCOPE_TK_NTH);
+    // Our runt has no width condition (owner, 2026-12-19): RUNT over another condition, or one over RUNT, is -221
+    q("TRIG:MODE PULS");
+    q("TRIG:WHEN GRE");
+    q("TRIG:MODE RUNT");
+    CHECK(err() == -221 && trig.kind == SCOPE_TK_PULSE);
+    q("TRIG:WHEN ANY");
+    q("TRIG:MODE RUNT");
+    q("TRIG:WHEN ANY");
+    CHECK(err() == 0 && trig.kind == SCOPE_TK_RUNT && trig.when == SCOPE_WHEN_ANY);
+    q("TRIG:WHEN LESS");
+    CHECK(err() == -221 && trig.when == SCOPE_WHEN_ANY);
     q("TRIG:MODE PULS");
     static const char *const whens[] = {"GRE", "LESS", "INS", "OUTS", "ANY"};
     for (unsigned w = 0; w < SCOPE_WHENS; w++) {
@@ -409,7 +423,9 @@ static void test_trig_kinds(void) {
     q("TRIG:TIME:LOW 2.5us");
     q("TRIG:TIME:UPP 0.0003");
     CHECK(err() == 0 && trig.low_ns == 2500 && trig.up_ns == 300000);
-    CHECK(!strcmp(q("TRIG:TIME:LOW?"), "2.500000e-06") && !strcmp(q("TRIG:TIME:UPP?"), "3.000000e-04"));
+    CHECK(!strcmp(q("TRIG:TIME:LOW?"), "2.500000000e-06") && !strcmp(q("TRIG:TIME:UPP?"), "3.000000000e-04"));
+    q("TRIG:TIME:LOW 0.100000008");  // every ns of a limit near 1 s in the reply
+    CHECK(err() == 0 && trig.low_ns == 100000008 && !strcmp(q("TRIG:TIME:LOW?"), "1.000000080e-01"));
     q("TRIG:TIME:LOW 1ns");
     q("TRIG:TIME:UPP 1s");
     CHECK(err() == 0 && trig.low_ns == 1 && trig.up_ns == 1000000000);
@@ -418,9 +434,11 @@ static void test_trig_kinds(void) {
     q("TRIG:TIME:UPP 1.1");
     CHECK(err() == -222 && trig.low_ns == 1 && trig.up_ns == 1000000000);
     q("TRIG:HOLD 20ms");
-    CHECK(err() == 0 && trig.hold_ns == 20000000 && !strcmp(q("TRIG:HOLD?"), "2.000000e-02"));
+    CHECK(err() == 0 && trig.hold_ns == 20000000 && !strcmp(q("TRIG:HOLD?"), "2.000000000e-02"));
+    q("TRIG:HOLD 0.999999999");
+    CHECK(err() == 0 && trig.hold_ns == 999999999 && !strcmp(q("TRIG:HOLD?"), "9.999999990e-01"));
     q("TRIG:HOLD 2");
-    CHECK(err() == -222 && trig.hold_ns == 20000000);
+    CHECK(err() == -222 && trig.hold_ns == 999999999);
     q("TRIG:HOLD 0");
     CHECK(err() == 0 && trig.hold_ns == 0);
     q("TRIG:NEDG:EDGE 65535");
@@ -446,6 +464,12 @@ static void test_trig_kinds(void) {
     trig.level_uv = 0, trig.level2_uv = 300000;  // the first is now the lower end
     q("TRIG:LEV:LOW -0.1");
     CHECK(err() == 0 && trig.level_uv == -100000 && !strcmp(q("TRIG:LEV:HIGH?"), "3.000000e-01"));
+    // judged in whole counts as OpenOSC's codes: 0.501 V is the low end's 63 counts (504 mV), so not below it
+    trig.level_uv = 504000, trig.level2_uv = 1000000;
+    q("TRIG:LEV:HIGH 0.501");
+    CHECK(err() == 0 && trig.level2_uv == 501000);
+    q("TRIG:LEV:HIGH 0.499");  // 62 counts: below
+    CHECK(err() == -222 && trig.level2_uv == 501000);
 
     q("TRIG:MODE EDGE");
     trig.when = SCOPE_WHEN_GREATER, trig.low_ns = SCOPE_TRIG_LOW_NS, trig.up_ns = SCOPE_TRIG_UP_NS;

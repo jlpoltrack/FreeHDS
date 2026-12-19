@@ -46,7 +46,8 @@ static struct {
     struct {
         uint8_t tb, range[2];
         enum scope_sweep sweep;
-        bool running;
+        bool running, falling;
+        uint8_t kind;  // enum scope_trig_kind
     } was;
 } st;
 
@@ -138,6 +139,10 @@ static bool search_down(uint32_t now) {
 }
 
 static void restore(void) {
+    if (st.was.kind != SCOPE_TK_EDGE) {  // the kind and its direction Auto Setup replaced
+        scope_set_trig_kind((enum scope_trig_kind)st.was.kind);
+        if (st.was.falling) scope_set_edge(true);
+    }
     struct scope_info si;
     scope_info(&si);
     if (si.timebase != st.was.tb) scope_set_timebase(st.was.tb);
@@ -158,7 +163,13 @@ void autoset_start(uint32_t now) {
     st.was.tb = si.timebase;
     st.was.running = si.running && !si.stopping;
     st.was.sweep = t.sweep;
+    st.was.kind = (uint8_t)t.kind;
+    st.was.falling = t.falling;
     st.source = (uint8_t)t.source;
+    if (t.kind != SCOPE_TK_EDGE) {  // as OpenOSC's auto_setup.cpp: Edge, rising for a qualified kind; kept at the end
+        scope_set_trig_kind(SCOPE_TK_EDGE);
+        if (t.falling) scope_set_edge(false);
+    }
     for (int ch = 1; ch <= 2; ch++) {
         struct scope_channel c;
         scope_channel(ch, &c);

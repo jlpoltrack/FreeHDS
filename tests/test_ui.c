@@ -1045,7 +1045,21 @@ static void test_menu_jump(void) {
             level2 = level2 || ui_trigger_menu.items[i].id == UI_TRIG_LEVEL2;
         }
         CHECK(hold && level2 == (k >= 2 && k <= 4), "kind %u: Holdoff, Level 2 for runt, window, slope", k);
+        for (unsigned i = 0; i < ui_trigger_menu.count; i++) {  // the times reach 1 s, as TRIG:TIME and TRIG:HOLD
+            const ui_item_t *it = &ui_trigger_menu.items[i];
+            if (it->id != UI_TRIG_TLOW && it->id != UI_TRIG_TUP && it->id != UI_TRIG_HOLD) continue;
+            const ui_num_t *n = it->ref;
+            CHECK(n->max == 1000000000 && n->digits == 10, "kind %u, %s: up to %ld ns", k, it->name, (long)n->max);
+        }
     }
+    // 1 s in the editor: ten digits, its leading 1 drawn and a step at it
+    ui_numedit_t e;
+    ui_numedit_begin(&e, 1000000000, 1, 1000000000, 3, 10, "us");
+    CHECK(e.digits == 10 && e.value == 1000000000, "1 s in the editor");
+    ui_numedit_key(&e, KEY_LEFT);
+    for (int k = 0; k < 9; k++) ui_numedit_key(&e, KEY_LEFT);
+    ui_numedit_key(&e, KEY_DOWN);
+    CHECK(e.cursor == 9 && e.value == 1, "the second's digit steps: %ld", (long)e.value);
     CHECK(ui_trig_rows(false, 4) == 8 && !strcmp(ui_trigger_menu.items[1].name, "Edge"));
 }
 

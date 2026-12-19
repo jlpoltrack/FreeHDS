@@ -719,6 +719,12 @@ int main(int argc, char **argv) {
     press(&m, (const int[]){KEY_DOWN, KEY_DOWN, KEY_RIGHT, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN}, 8);
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-trigger-pulse");
+    store[UI_TRIG_TLOW & 0xFF] = 1000000000;  // Lower's editor at its top, 1 s: ten digits
+    press(&m, (const int[]){KEY_RIGHT}, 1);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-trigger-edit-1s");
+    press(&m, (const int[]){KEY_BACK}, 1);
+    store[UI_TRIG_TLOW & 0xFF] = 1000;
     store[UI_TRIG_KIND & 0xFF] = 6;
     ui_trig_rows(true, 6);
     ui_menu_open(&m, &ui_settings_menu, &ops);

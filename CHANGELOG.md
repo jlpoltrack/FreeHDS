@@ -51,8 +51,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   no record leaves the scope running instead of paused for good. References show while a Single is armed. Span Record
   reads again after a pan. Under stock a stored Hi-res no longer comes back after Sample, Peak, Sample.
   Fixes from the review of the timing work: with a decoder on, such a capture completes and a waiting Stop ends (each
-  decode restarted the capture); a Stop when the capture has already waited past its time for a trigger stops at
-  once; a screen change, a new acquisition mode, Auto Setup or self calibration during a waiting Stop leaves the scope
+  decode restarted the capture); a screen change, a new acquisition mode, Auto Setup or self calibration during a waiting Stop leaves the scope
   stopped instead of running; a host's read during the wait answers `NAN` at once. A gateware build that fails
   leaves no bitstream in its work folder either.
   Not yet run on a scope.
@@ -61,7 +60,13 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   OpenOSC's `TRIG:MODE`, `TRIG:POL`, `TRIG:WHEN`, `TRIG:TIME:LOW|UPP`, `TRIG:LEV:LOW|HIGH`, and ours where it has none:
   `TRIG:MODE WIND|TIM|NEDG`, `:TRIGger:HOLDoff`, `:TRIGger:NEDGe:EDGE`). The top bar shows the type's sign, and a
   hollow `T` the second level. Stock's gateware: Edge only, its rows and replies unchanged; a stored type stays in the
-  settings for ours. Not yet run on a scope.
+  settings for ours. Fixes from their review: Stop waits for a capture still waiting for its trigger or triggered late
+  (a second Stop ends it; it used to stop at once, dropping a record triggered after its own time); Auto Setup sets
+  Edge, rising, and gives the type back when cancelled or without a signal; Inside and Outside work with the limits in
+  either order; Runt refuses a width condition (`-221`); in Auto a long time or holdoff no longer lets the scope's own
+  trigger come first; slow timebases that would roll take triggered records with a type other than Edge; times reply
+  to 10 digits and the menu reaches 1 s; a host's type change no longer moves an open editor to another row;
+  `TRIG:LEV:LOW|HIGH` judge the order in whole counts. Not yet run on a scope.
 - Under our gateware the first two references shown (R1-R4, Settings > Reference, `:REFerence`) are drawn by the
   gateware's two reference slots, the others by the firmware as before; they look the same and sit in the same place
   ([docs/gateware-firmware.md](docs/gateware-firmware.md#references)). Stock's gateware: no change. Not yet run on a

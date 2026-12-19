@@ -474,7 +474,7 @@ void ui_numedit_begin(ui_numedit_t *e, int32_t value, int32_t min, int32_t max, 
     e->min = min;
     e->max = max;
     e->decimals = decimals;
-    e->digits = digits > 9 ? 9 : digits < 1 ? 1 : digits;
+    e->digits = digits > 10 ? 10 : digits < 1 ? 1 : digits;  // pow10[]'s
     e->unit = unit;
     e->grid = false;
     e->quantum = 0;

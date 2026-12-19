@@ -225,7 +225,8 @@ reason no longer holds.
   tests only): check with `:SYSTem:KEY F1,1200`, `RIGHT,1000` and the real keys.
 - **Auto Setup measures, so it waits and is bounded** (scope: `autoset.c`; owner, 2026-11-30): a round is a change,
   then the window's time twice over (0.3-2.5 s) before max, min and frequency are read, at most 8 rounds and 15 s;
-  it never touches positions, coupling, edge or CH2 on/off, makes at most one attenuator change per channel and round
+  it never touches positions, coupling, edge or CH2 on/off (but a trigger kind other than Edge: it sets Edge, rising, as
+  OpenOSC, kept on success, given back with its direction otherwise; owner, 2026-12-19), makes at most one attenuator change per channel and round
   and restores V/div, timebase and sweep when cancelled or without a signal. Its tests use a model of the measurement
   registers (periods and span from the timebase's window), which is only as good as that model: the FPGA's own
   counts at slow or fast timebases and in roll mode (100 ms/div and slower) are not checked on the scope.

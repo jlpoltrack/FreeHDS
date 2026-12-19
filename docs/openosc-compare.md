@@ -70,7 +70,7 @@ host tool; X-Y and MATH only as MCU-drawn full-screen views, later; no FFT on th
 | 4 bits per pixel, 13 usable colours; the same palette registers colour the FPGA trace and grid | Themes are palette swaps only (cheap); no anti-aliased fonts, no per-element RGB themes with 13+ colours |
 | 8K record (4000 or 8000 points), deep read stops/restarts the acquisition | No 64K-512K record choice, no Zoom & Pan beyond the FPGA's own window (research item), MATH/decode only on stopped or short reads |
 | Measurements come from FPGA registers (12 items per channel) | Footer readouts are possible; OpenOSC's computed items (duty, pulse count, AC RMS) and counter are not, unless computed from the 8K read |
-| Edge trigger only in our code (stock FPGA trigger word) | No Pulse width, Runt, Rise/fall, Video trigger types, no noise-reject row (already removed, stock has none) |
+| Edge trigger only under stock's gateware (its trigger word) | No Pulse width, Runt, Rise/fall, Video trigger types there, no noise-reject row (already removed, stock has none); under our gateware ([gateware-firmware.md](gateware-firmware.md#trigger-kinds-and-holdoff)) pulse, runt, slope, window, timeout, Nth edge and holdoff, no video |
 | Keys: 18 plus power | Key layer built 2026-11-30 (hold, repeat, release); the power-hold progress bar is the shared progress box |
 | Generator through FPGA, 1 Hz-10 MHz, amplitude and offset set | No on-device AWG editor, Level profiles or DAC-code rows (the host's tables over SCPI are built, F8); amplitude and offset rows stay |
 | Meter chip U15: commands step range upward (0x03), no per-key group model | Range Down is "step until the frames show it" (as `RANG` does); current stays a deliberate two-press |
@@ -150,7 +150,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Aspect | OpenOSC | Ours | Hardware? | Recommendation | Effort | Prio |
 |---|---|---|---|---|---|---|
 | Mode cycle | F3 again: Auto, Normal, Single; the menu's words on the card (`CH1 Auto`); held record: staged for next Run | Trigger menu Sweep row (Auto/Normal/Single); toast on Trig edge | Yes | Adopt via F3 (decided arrow mode) | S | P1 |
-| Types | Edge, Pulse width, Runt, Rise/fall, Video | Edge | Qualification of pulses needs samples from the 8K record, rising rate low; stock FPGA trigger word unknown beyond edge (**guess**: no) | Skip | - | P4 |
+| Types | Edge, Pulse width, Runt, Rise/fall, Video | Edge under stock's gateware; under ours also Pulse, Runt, Slope, Window, Timeout, Nth edge (no Video) | Stock's trigger word unknown beyond edge (**guess**: no); ours qualifies in the gateware | Done under our gateware (2026-12-19) | - | - |
 | Level | Up/Down with acceleration; limit pulses the arrow, warning triangle; `(min)`/`(max)` in menu | Up/Down 0.2 div, clamp +-4 div | Yes | Adopt acceleration (item 1) and a limit hint (S) | S | P2 |
 | Set level to 50 % | Hold F3 and menu action | None | Midpoint from FPGA max/min (**guess**: good enough when a signal is present) | Adopt | S | P2 |
 | Pretrigger / centre trigger | Left/Right on card, Center trigger action | Horizontal position muted ("known only at 1 ms/div") | Depends on `horizontal-position.md` work | Adopt when the position model is done | M | P2 |
@@ -373,8 +373,8 @@ work. IDs point into the tables.
 | 17 | `FUNC2 FREQ` / `MEAS2?` (frequency on AC volts) | U15's `05` byte is approved and already toggles cleanly; zoyi_gui sends `FUNC2` (usbdev covers the setting, the reading is the missing part) | U15 `05` | S-M | E3 |
 | 18 | `WAV:VIEW?` | A min/max preview in at most 1024 buckets; falls out of `WAV:ENV?` | 8K record | S | D8 |
 
-Not worth doing, with the reason in the tables: qualified triggers (pulse, runt, slope, video: the FPGA trigger word is
-edge only), `ACQ:MDEP` beyond 8000, `ACQ:INT` switch, `SYST:CLOC:MODE` (the ADC clock is fixed), `SYST:PAR` parallel use
+Not worth doing, with the reason in the tables: qualified triggers under stock's gateware (pulse, runt, slope, video:
+its trigger word is edge only; our gateware has them but video, under our gateware ([gateware-firmware.md](gateware-firmware.md#trigger-kinds-and-holdoff))), `ACQ:MDEP` beyond 8000, `ACQ:INT` switch, `SYST:CLOC:MODE` (the ADC clock is fixed), `SYST:PAR` parallel use
 (screens are exclusive and simultaneous use is unproven), the generator's ZT703S level and square-drive nodes, `OUTP:STAR REST`
 (the output starts off by the owner's rule), and everything file-based except the screenshots.
 
@@ -401,7 +401,7 @@ the cheap half; the reply format needs a dialect flag per table entry (S per com
 
 | Limit | Effect on this list |
 |---|---|
-| Edge trigger only (FPGA trigger word `31`/`32`) | `TRIG:MODE`, `POL`, `WHEN`, `TIME:*`, `LEV:LOW|HIGH`, `VID:*` cannot be offered |
+| Edge trigger only under stock's gateware (trigger word `31`/`32`) | There `TRIG:MODE`, `POL`, `WHEN`, `TIME:*`, `LEV:LOW|HIGH`, `VID:*` cannot be offered; under our gateware ([gateware-firmware.md](gateware-firmware.md#trigger-kinds-and-holdoff)) all but `VID:*` are |
 | Records of 4000 or 8000 points (`1A`), one rate (`14`) | `ACQ:MDEP` beyond 8000, `WAV:` ranges to 524,288 and `WAV:ENV?` up to that many buckets are limited to 8000; 4000 halves the rate and is not modelled |
 | Roll by itself from 100 ms/div (`26`) | `ACQ:ROLL ON|OFF` sets Auto or Normal; `FORCe` (ours) rolls from 20 ms/div (done 2026-12-01) |
 | Interleave by stock's own rule (`14` = 2 on one channel) | `ACQ:INT` cannot be switched; its state follows from the timebase and channels |
@@ -475,7 +475,7 @@ and its effort. A row's `Ours` text names our command and its differences.
 | B20 | `ACQ:PROG?` | 1 | Capture progress | missing | their DMA pipeline | n/a | - |
 | B21 | `ACQ:INT`, `ACQ:INT:STAT?`, `ACQ:INT:MATC?` | 3 | Interleave switch, state with blocker bits, gain profile match | missing; stock interleaves by rule, our trims are `:DEBug:ILV` | no switch | n/a | - |
 | B22 | `ACQ:STAT?`, `ACQ:SETT?` | 2 | Nine and twenty-six replies in one `\|` line | missing | yes | add (after the aliases) | S-M |
-| B23 | `TRIG:MODE`, `TRIG:POL`, `TRIG:WHEN`, `TRIG:TIME:LOW`, `TRIG:TIME:UPP`, `TRIG:LEV:LOW`, `TRIG:LEV:HIGH` | 7 | Trigger type (edge, pulse, runt, slope, video) and its qualifiers | missing | no: edge only | n/a | - |
+| B23 | `TRIG:MODE`, `TRIG:POL`, `TRIG:WHEN`, `TRIG:TIME:LOW`, `TRIG:TIME:UPP`, `TRIG:LEV:LOW`, `TRIG:LEV:HIGH` | 7 | Trigger type (edge, pulse, runt, slope, video) and its qualifiers | same under our gateware but video (2026-12-19); edge only under stock's | ours only | n/a | - |
 | B24 | `TRIG:VID:STAN`, `TRIG:VID:SYNC`, `TRIG:VID:LINE` | 3 | Video trigger standard, sync, line | missing | no | n/a | - |
 | B25 | `MEAS:FCNT?` (`MEAS:COUN?`), `CHAN<n>:FCNT?` | 2 | The hardware counter's frequency for the trigger channel, and per channel | equiv: `:MEASurement:CHn:FREQuency?` (counter and screen merged, no quality) | yes (counter registers `41`-`48`) | add (zoyi_gui polls it) | S-M |
 | B26 | `MEAS:FCNT:QUAL?` | 1 | Quality word (CLEAN, FILTERED, UNVERIFIED, UNCERTAIN, CHANGING) and filter count | missing; `ctrfilter.c` holds the group size | yes | add (zoyi_gui polls it) | S-M |

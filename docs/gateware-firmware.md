@@ -82,7 +82,9 @@ fixes (`0x0803CA98`; Auto Setup's and self calibration's checks are in other fil
 resolution, record lengths and their streaming over SCPI, 3,608 B), 7.0 KB with its review's fixes and the
 references (`0x0803E410`), 6.4 KB with the review of 87afb7f9 and 1ae19d28 (`0x0803E650`: the waiting Stop, the
 lease's wait), 3.8 KB with the trigger kinds and holdoff (`0x0803F0A0`: 2,640 B, mostly the Trigger page's rows,
-the kinds' registers and the screen's glyphs; the SCPI setters, their queries and the settings code are `SLOW` or cold). Stock's register-level code is about 16 KB of `scope.c`, `scope_meas.c` and `deepread.c`
+the kinds' registers and the screen's glyphs; the SCPI setters, their queries and the settings code are `SLOW` or cold;
+`0x0803F130` with the review of 316c12f7), 4.1 KB with the review of 3b7d0776 (`0x0803EF90`: the kinds' register
+writes, the trigger step, `TRIG:MODE?` and half the Trigger page's row rebuild moved to `SLOW`, 416 B). Stock's register-level code is about 16 KB of `scope.c`, `scope_meas.c` and `deepread.c`
 together with their policy. Ours goes in hot; if the two no longer fit, stock's backend joins `COLD_FILES` (only a
 unit still on stock's gateware runs it), judged by the bytes executed past `0x08040000` in regtrace's `ui` scenario ([internals.md](internals.md)), not by guess.
 
@@ -328,9 +330,11 @@ output reported off when its group can't open).
   marks itself waiting (`stop_soon`, `scope_info.stopping`, the state READY, which the screen shows as `WAIT`, as for a
   Single armed) and the capture under way finishes, however long (64K one channel from 10 ms/div, 32K two from 20
   ms/div run past 1 s), its record ends the run in `poll` and is shown. A second Stop stops at once, with no record if
-  none was complete (logged). A Stop when the capture is already past its time (`busy_ms` `UINT32_MAX`: Normal or
-  Single with nothing to trigger on) stops at once (owner, 2026-12-19); one that began waiting earlier waits for the
-  trigger. A setup meanwhile keeps the
+  none was complete (logged). A Stop waits also for a capture past its time: armed (`busy_ms` `UINT32_MAX`, Normal or
+  Single with nothing to trigger on: the second Stop ends it) or after a late trigger (owner, 2026-12-19, reversing
+  that day's stop at once, which dropped a capture triggered 30 ms into a 13 ms one 0.5 ms after its trigger).
+  `busy_ms` reads the capture's state: after the trigger the post-trigger words' time left (from the poll that first
+  saw it), armed past `fresh_ms` not known, else `fresh_ms` from its start. A setup meanwhile keeps the
   waiting Stop for its own capture; one that rolls, an attenuator change or a refused capture stops at once. A change
   of acquisition mode, a screen change (`scope_stop_now`) don't wait: their record isn't wanted, and the scope comes
   back stopped (`modes.c`); Auto Setup ending on a scope stopped or stopping stops at once too (owner, 2026-12-19).
@@ -380,12 +384,14 @@ Tests (`test_gw_meas`): a sine and a 30 % square on two channels at 5 us/div, ev
 back (max, min within a count, mean within 0.05, RMS within 0.5 %, periods to half a point, a sine's 10-90 % rise time,
 the square's width, duty and rise), CH1's poll maximum and minimum, POINTS' envelope; an open input; FREQ_GATE at five
 timebases, both counters exact to the clock and held when stopped; a 50 us/div period at the points' rate; Auto Setup
-on an open input and on a sine; a 64K record read in pieces equal to the stream, panned 25,000 values from the centre,
+on an open input (from a negative pulse trigger, given back, also on a cancel) and on a sine (from a 1 ms timeout:
+ending on Edge, rising, triggered); a 64K record read in pieces equal to the stream, panned 25,000 values from the centre,
 two channels capped at 32768, the screen's 8000 about the panned centre; 3 ms into a 64K capture at 100 us/div a pause
 refused and a Stop returning at once, waiting (READY) and stopping with the capture's record equal to the stream, the
 same for a two-channel 32K one, in Normal with the signal gone a Stop still waiting after 30 ms and a second one
-stopping at once without a record, then a Stop past the capture's time at once, a mode change and `scope_stop_now`
-without a wait; reads every 5 ms during a 64K capture at 100 us/div refused while it completes, and while a Stop
+stopping at once without a record, then armed past its time and triggered at 30 ms, a Stop 0.5 ms after the trigger
+waiting 5-15 ms and ending with that record (the trigger at its middle, the sine after it), a mode change and
+`scope_stop_now` without a wait; reads every 5 ms during a 64K capture at 100 us/div refused while it completes, and while a Stop
 waits, which then ends with its record; Auto Setup over a waiting Stop ending stopped;
 a 64K roll read in pieces without a step, pieces 0 and 8000
 different; an open input without widths or edge times; high resolution's one- and two-channel records equal to the
@@ -398,7 +404,8 @@ STOP leaving no record, then RUN at 8K with no signal: NAN, nothing held; WAV:DA
 once, the Stop's record once stopped. `test_scope_hw` puts a 64K capture at 10
 ms/div on a fake ACQ_STATUS: a Stop returns at once and still waits 1.5 s later, the record taken when it completes;
 record reads 500 ms apart during it and during a waiting Stop refused without a restart (`deepread.c`), Peak
-chosen while a Stop waits and a Stop in Normal past its time stopping at once. `test_modes` runs `modes.c` over
+chosen while a Stop waits; in Normal armed past its time a Stop waiting and a second dropping the capture, and
+triggered late the post-trigger time left (half the record's) and the Stop ending with its record. `test_modes` runs `modes.c` over
 the same fake: a screen change during a waiting Stop, by the Mode key or `modes_set`, comes back stopped.
 `test_scope_ui`: no decode while such a capture runs or a Stop waits.
 `test_zoyi_scpi` streams 32K records through WAV:DATA? and WAV:FRAM?,
@@ -424,12 +431,24 @@ Our gateware's trigger kinds (`docs/gateware-registers.md` "Trigger kinds") and 
   time (1 ns to 1 s, OpenOSC's defaults 1 us and 10 us), the second level (runt, window, slope; at the probe tip as
   the first, kept to whole counts within the screen), the Nth edge's N (1-65535, default 2) and holdoff (0 off, up to
   1 s). The edge setting is each kind's direction: a pulse's or runt's polarity, the window's enter or exit, the slope's
-  way, the level Timeout waits in. Timeout's time and the Nth edge's idle time are the lower time.
+  way, the level Timeout waits in. Timeout's time and the Nth edge's idle time are the lower time. Our runt has no
+  width condition: the condition is ignored for it and its page has no When or times (owner, 2026-12-19; SCPI:
+  `docs/scpi.md`).
 - **Counts** (`scope_hw_fh.c` `write_kind`, at each capture's start and each trigger change): the times in the
   trigger's samples, 8 ns, 4 ns interleaved (`scope_trig_step_ns`), whatever DIV is. A strict condition takes the
   sample past the time (`t > lower`: T1 = lower / step + 1, as w >= T1), a strict upper the time rounded up (`t <
   upper`: T1 = ceil(upper / step), as w < T1); holdoff is rounded up. So a timebase change that turns interleave on
-  or off rewrites them (1 us: 126 samples at 8 ns, 251 at 4).
+  or off rewrites them (1 us: 126 samples at 8 ns, 251 at 4). Inside and Outside take the two limits in either order,
+  the smaller as the lower, as OpenOSC sorts them (`trigger_qualifier.cpp`).
+- **Auto** triggers by itself after one screen's time (at least 100 ms) plus what a real trigger of the kind needs
+  from the arming: the limit the condition uses (the larger of the two for Inside and Outside, none for Any), the
+  timeout's or idle time, and the holdoff (`write_wait`, ACQ_WAIT; a record lease's `fresh_ms` with it). Without that
+  a 30 ms timeout never showed a real trigger in Auto (review of 3b7d0776).
+- **Roll:** with a kind other than Edge the slow timebases that would roll take triggered records instead, as
+  OpenOSC's (`rolling()` in `request.hpp`); Edge rolls as before (owner, 2026-12-19). A kind change that turns roll on
+  or off is a full setup, as a roll mode change.
+- **Auto Setup** measures with Edge: from another kind it sets Edge, rising (OpenOSC's `auto_setup.cpp`), keeps it when
+  it succeeds and gives the kind and its direction back on a cancel or without a signal.
 - **Stock** has Edge alone (`scope_hw.trig_kinds` false): `scope.c` refuses the other kinds, the condition, the
   times, N, the second level and a holdoff other than 0; the Trigger page keeps stock's eight rows and
   `regtrace --fpga-only` is identical. The settings record grows by a 24-byte block (offset 144, its own check, zeros
@@ -437,14 +456,31 @@ Our gateware's trigger kinds (`docs/gateware-registers.md` "Trigger kinds") and 
   stock's gateware loses none of it (as for Hi-res).
 - **UI:** under ours the Trigger page starts with Type and shows only the kind's rows (`ui_trig_rows`), Holdoff
   before Force trigger; Lower and Upper are greyed where the condition doesn't use them and step by the trigger's
-  sample. The top bar shows the kind's glyph in place of the edge's (`kind_icon`), and a hollow second marker
-  shows the second level. Up and Down move the first level, OpenOSC's primary one; the second is set in the menu or
+  sample, up to 1 s as over SCPI. The top bar shows the kind's glyph in place of the edge's (`kind_icon`), and a
+  hollow second marker shows the second level. A kind set by a host while a number editor is open on the page leaves
+  its rows until the editor closes; then the page keeps the same setting's row where the new kind has it. Up and Down move the first level, OpenOSC's primary one; the second is set in the menu or
   over SCPI (`TRIG:LEV:LOW`/`HIGH`, `docs/scpi.md`).
 
 Tests: `test_gw_trig` on the harness, two channels at 5 us/div: each kind fires on a stream that should fire it and
 not on one that shouldn't (edge; pulse over 1 us, under 300 ns, inside 400 ns to 1 us, the record's pulse as wide;
 runt, window, slope between two levels; timeout 2 us, the record high that long up to the trigger; the third edge
-after 2 us without one); holdoff of 10 us and 3 us on pulses coded by width, the trigger taken the first counted one
-from the arming at three skews; T1, T2 and HOLD at 8 ns, then 4 ns with one channel at 200 ns/div, and back.
-`test_zoyi_scpi` the commands' round trips and stock's refusals, `test_record` the block, `test_settings_acq` stock
-keeping a stored Runt and holdoff through two saves, `test_ui` the rows of each kind.
+after 2 us without one), and each the other way (a low pulse, a runt downwards, leaving the window, a falling slope
+told from a slow rising one, a level held low, the third falling edge); widths at the limits at 8 ns and at 4 ns (one
+channel interleaved), both polarities: over 1 us not at 125 or 250 samples, at 126 or 251; under 300 ns at 37 or 74,
+not at 38 or 75; Outside and Inside with the limits in order and swapped, Any; holdoff of 10 us and 3 us on pulses
+coded by width, the trigger taken the first counted one from the arming at three skews; T1, T2 and HOLD at 8 ns, then
+4 ns with one channel at 200 ns/div, and back; roll at 100 ms/div off with Pulse and on again with Edge; ACQ_WAIT for
+each condition, the Nth edge and holdoff, and in Auto a 30 ms timeout on a level that rises 80 ms after the arming
+triggering for real at 110 ms. `test_gw_settings` (`test_settings_acq.c` on the harness): a stored runt applied into
+the registers and collected back byte for byte, every field changed and stored, the defaults stored as zeros.
+`test_gw_meas` Auto Setup from other kinds, `test_scope_ui` the rows under an open editor, `test_zoyi_scpi` the
+commands' round trips, ten-digit times, the runt's conflict, the band judged in counts and stock's refusals,
+`test_record` the block, `test_settings_acq` stock keeping a stored Runt and holdoff through two saves, `test_ui` the
+rows of each kind and their 1 s limit.
+
+**The review of 3b7d0776 and 5bedc87a** (fixed here): a Stop dropped a capture whose trigger came after its own time
+(`busy_ms` judged by elapsed time alone; now by its state, above); Auto Setup kept the kind, so a qualified kind it
+never fires left Auto's own trigger drawing; Inside and Outside with the lower limit above the upper never fired;
+`TRIG:WHEN` was taken for Runt, which has no width condition; Auto's own trigger came before a long limit's real
+one; time replies had 7 digits (100,000,008 ns read 0.1 s); the menu's times stopped short of 1 s; a host's kind
+change moved an open editor to another row; `TRIG:LEV:LOW`/`HIGH` judged the order before rounding to counts.

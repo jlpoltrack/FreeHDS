@@ -105,7 +105,8 @@ void scope_init(void);       // after fpga_wait_ready and lcd_init: stock's boot
 void scope_poll(void);       // every main-loop pass: 0x3E/0x3C reads and D6-D9, F2/F3 writes as stock's loop
 bool scope_force_trigger(void);  // reg 30: a frame now without a trigger (Single then stops); false while stopped
 // 0x2D; Run also rewrites the full acquisition setup, as stock does. A Stop during a capture that wrote over the shown
-// record (ours, past half its ring) lets it finish (scope_info.stopping); a second Stop meanwhile stops at once
+// record (ours, past half its ring) lets it finish (scope_info.stopping), even one still waiting for its trigger; a
+// second Stop meanwhile stops at once
 void scope_run(bool run);
 void scope_stop_now(void);   // a Stop whose record isn't wanted (another screen): never waits for a capture
 void scope_resume(bool run);  // back from the meter or generator: front ends, trigger, then run or stopped window
@@ -174,6 +175,7 @@ bool scope_set_trig_time(bool upper, uint32_t ns);
 bool scope_set_holdoff(uint32_t ns);
 bool scope_set_nth(unsigned n);
 bool scope_set_trigger2_uv(int64_t uv);   // the second level, as scope_set_trigger_uv
+int64_t scope_trig_level_round(int64_t uv);  // the level those keep of uv: whole counts within the screen
 bool scope_trig_two_levels(void);         // the kind set uses the second level
 bool scope_trig_kind_timed(enum scope_trig_kind k);  // pulse width and slope: the limits and TRIG:WHEN
 uint32_t scope_trig_step_ns(void);        // the trigger's sample time at the timebase set: 4 interleaved, else 8
@@ -254,8 +256,8 @@ bool scope_redraw_needed(void);  // stopped, paused or waiting for a trigger: th
 // False if nothing was done: also while scope_busy_ms or a Stop waits. Run, Stop, Resume, a sweep change end a pause.
 bool scope_pause(bool on);
 bool scope_paused(void);
-// Ms until the capture under way, which wrote over the shown record, is complete; 0 none (or done), UINT32_MAX past
-// its time (Normal waiting for a trigger). A record lease waits for it before pausing.
+// Ms until the capture under way, which wrote over the shown record, is complete (after its trigger: the post-trigger
+// time left); 0 none (or done), UINT32_MAX armed past its time (Normal waiting for a trigger). A lease waits for it.
 uint32_t scope_busy_ms(void);
 bool scope_has_record(void);  // a record to show and read (ours: none from boot or a capture over it until one ends)
 bool scope_can_autoset(void);  // the gateware's backend allows Auto Setup

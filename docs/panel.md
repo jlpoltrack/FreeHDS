@@ -50,8 +50,10 @@ work the upstream job's panel reviews port:
 
 - `ACQ:STAT?`, `ACQ:SETT?` (the 0.22 grouped reads; the panel falls back to single queries, about 5 frames a second)
 - `ACQ:INT?`, `ACQ:INT:STAT?`, `ACQ:PROG?`
-- the qualified trigger: `TRIG:WHEN?`, `TRIG:TIME:LOW?|UPP?`, `TRIG:LEV:LOW?|HIGH?` (`TRIG:MODE` answers `EDGE` and
-  takes only it since 2026-12-11: the Bode sweep stopped at its `TRIG:MODE EDGE` before)
+- the qualified trigger under stock's gateware: there `TRIG:MODE` answers `EDGE` and takes only it (since 2026-12-11:
+  the Bode sweep stopped at its `TRIG:MODE EDGE` before), and `TRIG:WHEN`, `TRIG:TIME:LOW|UPP` and setting
+  `TRIG:LEV:LOW|HIGH` are `-241`. Under our gateware all of them are answered, with pulse, runt, slope and ours
+  (window, timeout, Nth edge; [scpi.md](scpi.md))
 - the meter's `DMM:` forms (`DMM:FUNC?`, `DMM:AUTO?`), `SYST:DMM:TEMP:*`
 - `DISP:CONT? POSITION<n>` (answered `NAN`)
 - an unknown query is answered `error`; OpenOSC raises `-113` and sends nothing
