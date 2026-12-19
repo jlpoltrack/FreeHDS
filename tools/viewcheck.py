@@ -53,10 +53,7 @@ def main():
     sys.path.append(str(HERE / "host"))
     import hds25s  # noqa: E402
     s = hds25s.HDS25S(ble=a.ble) if a.ble else hds25s.HDS25S()
-    s.write("SYST:MODE SCOP")
-    time.sleep(0.3)
-    was = {k: s.query(k + "?") for k in KEYS}
-    try:
+    with s.kept(*KEYS):
         for c in ("SOUR:FUNC SQU", "SOUR:VOLT 1", "OUTP ON", "CHAN2:DISP OFF", "CHAN1:PROB 1", "CHAN1:SCAL 0.2", "CHAN1:OFFS 0",
                   "TRIG:EDGE:SOUR CHAN1", "TRIG:EDGE:SLOP POS", "TRIG:EDGE:LEV 0.2", "TRIG:SWE AUTO", "RUN"):
             s.write(c)
@@ -90,11 +87,6 @@ def main():
                 s.query_ieee(q, 3000)
                 ts.append((time.perf_counter() - t0) * 1000)
             print(f"     {q}: median {sorted(ts)[5]:.1f} ms")
-    finally:
-        for k, v in was.items():
-            if k != "OUTP":
-                s.write(f"{k} {v}")
-        s.write(f"OUTP {was['OUTP']}")
     print(f"{fails} check(s) failed" if fails else "all checks passed")
     sys.exit(1 if fails else 0)
 

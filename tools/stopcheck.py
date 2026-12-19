@@ -24,14 +24,11 @@ def main():
     sys.path.append(str(HERE / "host"))
     import hds25s  # noqa: E402
     s = hds25s.HDS25S(ble=a.ble) if a.ble else hds25s.HDS25S()
-    s.write("SYST:MODE SCOP")
-    time.sleep(0.3)
-    was = {k: s.query(k + "?") for k in KEYS}
     fails = 0
 
     def data():
         return s.query_ieee("WAV:DATA?", 5000)
-    try:
+    with s.kept(*KEYS):
         for c in ("SOUR:FUNC SIN", "SOUR:VOLT 1", "OUTP ON", "CHAN2:DISP OFF", "CHAN1:PROB 1", "CHAN1:SCAL 0.2",
                   "CHAN1:OFFS 0", "TRIG:EDGE:LEV 0", "TRIG:SWE AUTO", "WAV:SOUR CHAN1", "WAV:STAR 1", "WAV:STOP 8000",
                   "WAV:POIN 0"):
@@ -52,11 +49,7 @@ def main():
                 differ = sum(x != y for x, y in zip(held, kept))
                 print(f"{'ok  ' if ok else 'FAIL'} {tb * 1e3:g} ms/div, {how}: {running} -> {state}, "
                       f"{differ} of {len(held)} samples differ")
-    finally:
-        s.write("RUN")
-        for k, v in was.items():
-            s.write(f"{k} {v}")
-        s.close()
+    s.close()
     print("all checks passed" if not fails else f"{fails} failed")
     return 1 if fails else 0
 

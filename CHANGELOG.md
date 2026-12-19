@@ -18,6 +18,10 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   stock's back, runs the pin mapping, and loads the FPGA again where its gateware can. Nothing uses it by itself. Run on an
   HDS242S on 2026-12-19. `gateware.py reload` no longer ends with an I/O error as the scope leaves USB to start over: it
   waits for the scope and fails only if it isn't back in 25 s, did not start over, or runs another image than asked.
+- **Fixed: `viewcheck.py`, `stopcheck.py` and `gencheck.py` left CH1 at another V/div** when its probe factor was not 1X
+  (10 V/div at 10X came back as 100 V/div, its position and trigger level moved too): V/div is at the probe tip, and they
+  gave it back before the probe factor. All on-scope checks now give every setting back on every exit, the screen and a
+  stopped scope included, and say what was not taken (`HDS25S.kept`).
 - The scope's FPGA code sits behind a backend chosen at boot by the gateware's ID registers (`src/scope_hw.h`,
   [docs/gateware-firmware.md](docs/gateware-firmware.md)): groundwork for our own gateware. Stock's is driven exactly
   as before; only stock's backend exists yet.

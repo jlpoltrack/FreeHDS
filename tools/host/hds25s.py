@@ -1,8 +1,10 @@
 """Owon HDS25S over USB (raw bulk SCPI, no USBTMC) or the internal BLE bridge. Commands: docs/scpi.md."""
 from __future__ import annotations
 
+import contextlib
 import datetime
 import fcntl
+import math
 import os
 import pathlib
 import re
@@ -33,6 +35,11 @@ DMM_CONF = {"DCV": "CONF:VOLT:DC", "ACV": "CONF:VOLT:AC", "DCMV": "CONF:MVOL:DC"
             "RES": "CONF:RES", "CONT": "CONF:CONT", "DIOD": "CONF:DIOD", "CAP": "CONF:CAP",
             "FREQ": "CONF:VOLT:AC"}
 DMM_UNITS = {"DCV": "V", "ACV": "V", "DCA": "A", "ACA": "A", "RES": "Ω", "CAP": "F"}
+
+
+# kept(): what decides another setting's unit or limit goes back first. Volts are at the probe tip, the generator's
+# largest Vpp hangs on its load, an offset and the trigger level on the V/div; TRIG:SWE starts the acquisition
+GIVE_BACK = {"PROB": 0, "LOAD": 0, "SCAL": 1, "FUNC": 1, "SOUR": 1, "LEV": 3, "SWE": 4, "OUTP": 5}
 
 
 LOCK_PATH = pathlib.Path.home() / ".cache" / "hds25s.lock"
@@ -74,6 +81,14 @@ def parse_si(text: str) -> float:
     if not m:
         raise ValueError(f"can't parse {text!r}")
     return float(m.group(1)) * SI[m.group(2)]
+
+
+def _same(a: str, b: str) -> bool:
+    """Two replies for the same setting: the same text, or numbers within 1 %."""
+    try:
+        return a == b or math.isclose(float(a), float(b), rel_tol=0.01, abs_tol=1e-12)
+    except ValueError:
+        return False
 
 
 def _range_label(full: float, unit: str) -> str:
@@ -314,6 +329,48 @@ class HDS25S:
 
     def idn(self) -> str:
         return self.query("*IDN?")
+
+    @contextlib.contextmanager
+    def kept(self, *keys: str):
+        """Around a check: the scope screen is shown, and these settings, the screen and run or stop are given back on
+        every exit, then read again. HDS25SError names what was not taken (printed instead when the check itself failed)."""
+        mode = self.query("SYST:MODE?")
+        if mode != "SCOP":
+            self.write("SYST:MODE SCOP")
+            time.sleep(0.3)
+        stopped = self.query("TRIG:STAT?") == "STOP"
+        was = {k: self.query(k + "?") for k in keys}
+        try:
+            yield was
+        except BaseException:
+            try:
+                self.link.drain()  # a reply the check no longer waited for
+                left = self._give_back(was, mode, stopped)
+            except (HDS25SError, OSError) as e:
+                left = [str(e)]
+            if left:
+                print("not given back: " + "; ".join(left))
+            raise
+        left = self._give_back(was, mode, stopped)
+        if left:
+            raise HDS25SError("not given back: " + "; ".join(left))
+
+    def _give_back(self, was: dict[str, str], mode: str, stopped: bool) -> list[str]:
+        if "OUTP" in was:
+            self.write("OUTP OFF")  # until its settings are back
+        if self.query("SYST:MODE?") != "SCOP":
+            self.write("SYST:MODE SCOP")
+            time.sleep(0.3)
+        self.write("RUN")           # a stopped scope takes no V/div or position
+        order = sorted(was, key=lambda k: GIVE_BACK.get(k.split(":")[-1], 2))
+        for k in order:
+            self.write(f"{k} {was[k]}")
+        left = [f"{k} is {now}, was {was[k]}" for k in order if not _same(now := self.query(k + "?"), was[k])]
+        if stopped:
+            self.write("STOP")
+        if mode != "SCOP":
+            self.write(f"SYST:MODE {mode}")
+        return left
 
     def settings(self) -> dict:
         """The scope's settings, one query each: timebase (s/div), offset (s), rate (Sa/s), run state,
