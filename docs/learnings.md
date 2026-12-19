@@ -204,6 +204,12 @@ reason no longer holds.
   register, or the bands of one frame disagree. Cost grows with work done before the clip rejects it (the generator's
   64-bit layout arithmetic runs five times); skip what lies outside the band early (`gfx.c` does for glyph rows, text
   lines and lines). `test_ui_bands` compares every preview screen band by band with the whole frame.
+- **A screen may have 8,192 colour runs, no more: no dotted fills, no text over patterns** (scope: everything drawn in
+  our layer under stock's FPGA; 2026-12-19): past it the panel shows the top of the frame again at the bottom. The dotted
+  strips shipped that way to v0.19.0 although a checkerboard had already come back garbled on 2026-12-02: the previews
+  looked right, and nobody counted. `ui_preview` counts now; add a new screen or overlay there with its widest texts and
+  everything else on. What follows a signal (references, user waves) isn't bounded: `docs/internals.md` "Run limit".
+  Our own gateware keeps every pixel; the rule stays while stock's is supported.
 
 - **SCPI over USART0 cost 1,792 B of static RAM** (scope: `uart_scpi.c`, 2026-11-30): the line ring 1,028 B (as the
   loader's), a 512-byte reply buffer (USB's size, so the same replies fit in place) and a 256-byte TX ring; headroom

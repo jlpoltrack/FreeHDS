@@ -7,6 +7,7 @@
 #include <zlib.h>
 
 #include "keys.h"
+#include "lcd_runs.h"
 #include "png_enc.h"
 #include "ui/fonts.h"
 #include "ui/gen_screen.h"
@@ -129,7 +130,28 @@ static void save_fw(const char *dir, const char *name) {
     printf("firmware PNG %-28s %6zu bytes\n", name, n);
 }
 
+// Every screen saved must fit the runs stock's FPGA holds; the fullest ones are listed at the end
+static struct { char name[40]; int runs; } fullest[12];
+static int over;
+
+static void check_runs(const char *name) {
+    int end, runs = lcd_runs(gfx_frame(), &end);
+    if (runs > LCD_RUNS_MAX) {
+        over++;
+        fprintf(stderr, "FAIL %s: %d colour runs, the FPGA holds %d: the frame ends at row %d\n", name, runs, LCD_RUNS_MAX,
+                end / GFX_W);
+    }
+    const int n = (int)(sizeof fullest / sizeof fullest[0]);
+    int i = n;
+    while (i > 0 && runs > fullest[i - 1].runs) i--;
+    if (i == n) return;
+    memmove(&fullest[i + 1], &fullest[i], (size_t)(n - 1 - i) * sizeof fullest[0]);
+    snprintf(fullest[i].name, sizeof fullest[i].name, "%s", name);
+    fullest[i].runs = runs;
+}
+
 static void save(const char *dir, const char *name) {
+    check_runs(name);
     save_fw(dir, name);
     int w = GFX_W * scale, h = GFX_H * scale;
     size_t raw_len = (size_t)h * (1 + 3 * (size_t)w);
@@ -654,6 +676,186 @@ static void palette_screen(void) {
     gfx_text(8, 186, "-0.123 OL 45:E", &font_large, UI_ACCENT);
 }
 
+// The fullest screens: the widest texts, and everything that can be on at once (the colour runs' worst cases)
+static void full_scope(const char *dir, const char *name, int nmeas, bool both, bool cursors, bool decode, const char *toast) {
+    static const char *const names[] = {"Pk-pk", "Mean", "Period", "Min", "Freq", "Rise", "Duty", "Amp"};
+    static const char *const values[] = {"-888.8 mV", "-888.8 mV", "888.8 ms", "-888.8 mV", "~888.8 kHz", ">888.8 us", "88.8 %", "-888.8 mV"};
+    mock_view();
+    for (int i = 0; i < nmeas; i++) {
+        view.meas_name[i] = names[i];
+        strcpy(view.meas_value[i], values[i]);
+        if (i < UI_SCOPE_MEAS_BOTH) strcpy(view.meas_value2[i], values[i]);
+    }
+    view.nmeas = (uint8_t)nmeas;
+    view.meas_both = both;
+    view.gen = true;
+    view.battery = 88;
+    view.trig_two = true;
+    strcpy(view.trig_level, "-888.8mV");
+    if (cursors) {
+        view.cursors = true;
+        view.cur_ch = 1;
+        view.cur_x[0] = 75, view.cur_x[1] = 175;
+        view.cur_y[0] = 95, view.cur_y[1] = -95;
+        view.cur_s_per_col = 8.888e-6f;
+        view.cur_v_per_count = 0.04677f;
+        view.key_title[3] = "Cursor";
+        strcpy(view.key_value[3], "T1+2");
+    }
+    if (decode) {
+        strcpy(view.decode, "UART 9600");
+        view.dec_colour = UI_CH1;
+        for (int x = 64; x + 15 < 300; x += 17) {
+            ui_dec_label_t *l = &view.labels[view.nlabels++];
+            *l = (ui_dec_label_t){(int16_t)x, (int16_t)(x + 15), "4B", view.nlabels % 2 == 0};
+        }
+    }
+    strcpy(view.toast, toast);
+    scope_screen();
+    save(dir, name);
+}
+
+static void full_meter(const char *dir, const char *name, int kind, bool debug) {  // KIND 0 noise, 1 spikes, 2 a square
+    meter_view("DC mV", 0, "200mV", "-188.88", "mV");
+    strcpy(mv.min, "-188.88");
+    strcpy(mv.max, "-188.88");
+    strcpy(mv.avg, "-188.88");
+    mv.battery = 88;
+    mv.rel = mv.rec = mv.hold = mv.hv = true;
+    strcpy(mv.rel_ref, "-188.88 mV");
+    strcpy(mv.dbm, "-88.8dBm 600" UI_OHM);
+    strcpy(mv.toast, "Auto hold: holds steady values");
+    mv.debug = debug;
+    mv.bad = debug;
+    history(TREND_SLOTS, 0.0f, 0.0f, 1.0f, 7);
+    for (int i = 0; kind && i < TREND_SLOTS; i++) {
+        if (kind == 2) hist[i] = i / 8 % 2 ? 0.5f : -0.5f;
+        else if (i % 2) hist[i] = -0.5f;
+        hist_hi[i] = hist[i];
+    }
+    ui_meter_draw(&mv);
+    save(dir, name);
+}
+
+// Every menu page under ROOT, on each row, its values the widest: counted only, a picture each would be too many
+static const ui_page_t *walked[64];
+static int nwalked;
+
+static void menu_pages(const ui_page_t *page, void (*draw)(const ui_menu_t *m)) {
+    for (int i = 0; i < nwalked; i++) {
+        if (walked[i] == page) return;
+    }
+    if (nwalked == 64) abort();
+    walked[nwalked++] = page;
+    int32_t was[256];
+    memcpy(was, store, sizeof was);
+    for (int i = 0; i < page->count; i++) {
+        const ui_item_t *it = &page->items[i];
+        int32_t *v = &store[it->id & 0xFF];
+        if (it->kind == UI_ITEM_NUMBER) {
+            const ui_num_t *n = it->ref;
+            *v = n->min < 0 && -n->min >= n->max ? n->min : n->max;
+        } else if (it->kind == UI_ITEM_CHOICE) {
+            const char *const *c = it->ref;
+            *v = 0;
+            for (int k = 1; c[k]; k++) {
+                if (gfx_text_width(c[k], &font_medium) > gfx_text_width(c[*v], &font_medium)) *v = k;
+            }
+        }
+    }
+    for (int i = 0; i < page->count; i++) {
+        ui_menu_t m;
+        char name[40];
+        ui_menu_open(&m, page, &ops);
+        for (int k = 0; k < i; k++) ui_menu_key(&m, KEY_DOWN);
+        draw(&m);
+        snprintf(name, sizeof name, "menu %.20s row %d", page->title, i + 1);
+        check_runs(name);
+    }
+    memcpy(store, was, sizeof was);
+    for (int i = 0; i < page->count; i++) {
+        if (page->items[i].kind == UI_ITEM_MENU) menu_pages(page->items[i].ref, draw);
+    }
+}
+
+static void menu_on_scope(const ui_menu_t *m) { ui_scope_draw(&view, m); }
+static void menu_on_meter(const ui_menu_t *m) {
+    ui_meter_draw(&mv);
+    ui_menu_draw(m);
+}
+
+static void full_screens(const char *dir) {
+    static const char longest[] = "Waiting for trigger: Stop again to end";
+    full_scope(dir, "full-meas", 8, false, false, false, "");
+    full_scope(dir, "full-both", 4, true, false, false, "");
+    full_scope(dir, "full-both-toast", 4, true, false, false, longest);
+    full_scope(dir, "full-both-decode", 4, true, false, true, "");
+    full_scope(dir, "full-meas-decode", 8, false, false, true, "");
+    full_scope(dir, "full-cursors-4", 4, false, true, false, "");
+    full_scope(dir, "full-cursors-4-decode", 4, false, true, true, "");
+    full_scope(dir, "full-cursors-meas", 8, false, true, false, "");
+    full_scope(dir, "full-cursors-both", 4, true, true, false, "");
+    ui_progress_box("Hold to power off", 430, "release to cancel");  // power_ui.c's box over it
+    save(dir, "full-cursors-both-power");
+    full_scope(dir, "full-cursors-both-decode", 4, true, true, true, "");
+    full_scope(dir, "full-everything", 4, true, true, true, longest);
+    ui_scope_ref_reader(ref_points);
+    view.refs = 0x05;
+    for (int n = 0; n < UI_SCOPE_REFS; n++) view.ref_gain[n] = 1.0f;
+    scope_screen();
+    save(dir, "full-everything-refs");
+
+    ui_menu_t m;  // a long menu page over the cursors and references
+    ui_menu_open(&m, &ui_settings_menu, &ops);
+    press(&m, (const int[]){KEY_UP, KEY_RIGHT, KEY_DOWN, KEY_DOWN}, 4);
+    ui_scope_draw(&view, &m);
+    save(dir, "full-menu-system");
+    view.toast[0] = 0;  // a toast takes the cards' place: fewer runs
+    static const ui_page_t *const roots[] = {&ui_settings_menu, &ui_analyze_menu, &ui_reference_menu, &ui_gen_menu};
+    ui_acq_offer(true, true);
+    for (int kind = 0; kind <= 6; kind += 3) {  // the Trigger page of our gateware's kinds too
+        ui_trig_rows(true, (unsigned)kind);
+        nwalked = 0;
+        for (unsigned i = 0; i < sizeof roots / sizeof roots[0]; i++) menu_pages(roots[i], menu_on_scope);
+    }
+    ui_trig_rows(false, 0);
+    ui_acq_offer(false, false);
+
+    mock_view();
+    view.cards = false;
+    view.gen = true;
+    view.battery = 88;
+    view.msg_title = "Trim results";  // the widest cells
+    view.msg_text = "Range\tCH1mV\tCH2mV\t5A\tdB\n10mV\t-2.8\t-2.8\t28\t-68.8\n20mV\t-3.8\t-3.8\t28\t-68.8\n"
+                    "50mV\t-8.8\t-8.8\t28\t-68.8\n100mV\t-18.8\t-18.8\t28\t-68.8\n200mV\t-38.8\t-38.8\t28\t-68.8\n"
+                    "500mV\t-88.8\t-88.8\t28\t-68.8\n1V\t-88.8\t-88.8\t28\t-68.8\n2V\t-288.8\t-288.8\t28*\t-48.8\n"
+                    "5V\t-388.8\t-388.8\t28c\t--\n10V\t-888.8\t-888.8\t28c\t--";
+    scope_screen();
+    save(dir, "full-selfcal-results");
+    mock_view();
+
+    full_meter(dir, "full-meter-noise", 0, false);
+    full_meter(dir, "full-meter-spikes", 1, false);
+    full_meter(dir, "full-meter-square", 2, false);
+    full_meter(dir, "full-meter-debug", 0, true);
+    nwalked = 0;
+    menu_pages(&ui_meter_settings, menu_on_meter);
+
+    ui_gen_view_t g;
+    memset(&g, 0, sizeof g);
+    g.usb = g.ble = g.load50 = true;
+    g.battery = 88;
+    g.shape = UI_GEN_RAMP;
+    g.freq_hz = 888888;
+    g.amp_mv = 2888;
+    g.offset_mv = -888;
+    g.symmetry = 88;
+    g.sel = 5;
+    strcpy(g.toast, "Amplitude limited to 2.888 V");
+    ui_gen_draw(&g);
+    save(dir, "full-gen");
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s <out dir> [scale]\n", argv[0]);
@@ -1166,7 +1368,11 @@ int main(int argc, char **argv) {
     meter_screens(argv[1]);
     gen_screens(argv[1]);
 
+    full_screens(argv[1]);
+
     palette_screen();
     save(argv[1], "palette");
-    return 0;
+    printf("colour runs of the fullest screens (the FPGA holds %d a frame):\n", LCD_RUNS_MAX);
+    for (unsigned i = 0; i < sizeof fullest / sizeof fullest[0]; i++) printf("  %-28s %5d\n", fullest[i].name, fullest[i].runs);
+    return over ? 1 : 0;
 }

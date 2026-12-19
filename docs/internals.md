@@ -449,11 +449,31 @@ receive ring moved into the line queue (`uart_link_poll`: no FPGA access, no out
 the stream to the FPGA has pauses between bands but no other register access inside it. The loaders keep the whole
 frame (`lcd_frame()`, `lcd_flush()`): they have the RAM (58.7 KB of statics) and draw rarely.
 
-The same pixels as before, checked three ways: `test_ui_bands` draws every `ui_preview` screen (79) in bands and compares
+The same pixels as before, checked three ways: `test_ui_bands` draws every `ui_preview` screen in bands and compares
 each band with the whole frame (guard bytes around the band catch writes outside it); the full-frame previews are
 byte-identical to 0.14's; and `tools/regtrace.py --fpga-only` gives the same 88,008 FPGA writes in its `ui` scenario as
 0.14's image, every half-word of every frame included (its frame CRCs now come from the LCD stream, so images with and
 without a frame buffer compare).
+
+<a id="run-limit"></a>**Run limit: 8,192 colour runs a frame under stock's FPGA.** The firmware sends every pixel; stock's FPGA *likely* keeps
+them as runs of one colour, 8,192 a frame, and shows the top of the frame again where they end. Seen on the scope
+(2026-12-19): the status bar repeated from about row 206, over the cards, and not with a menu open. Counted on the host,
+the dotted strips of then gave the default screen 9,100-9,900 runs, the 8,192nd ending in row 206; with the
+probe compensation's readings, runs going on over a row's end and no longest run, at pixel 66051, as first worked out. So the coding
+fits, but its rules are inferred. `ui_preview` (`tests/lcd_runs.h`) fails when a screen passes 8,192, with
+a new run at each row's start to be safe (at most 239 more): all previews, every menu page, and `full-*`, the widest texts
+with everything on. The fullest are 8,126 (generator), 8,088 (meter with its debug line) and 8,081 (Meter menu). What keeps them there:
+
+- The strips are panel colour on every other row, not dotted, the trace showing between. `strip_load` counts strips, decode strip and
+  toast: past 5 rows' worth the strips are solid, without halos; past 7 the measurements give way to the cursors'
+  readout, the decode strip and the toast. None under a message box.
+- A toast over a menu takes its cards' place. The trim results are in the 12 px font.
+- The meter's trend is drawn as bars of 1-32 readings, the fewest that keep it under its share (`ui_trend`'s MOST).
+
+**Not bounded:** lines that follow the signal. A saved reference drawn by the MCU takes two runs a row for each edge: a
+square 4 divisions tall passes the limit from about 10 periods on the screen, 2 divisions tall between 15 and 30. The
+generator's preview of a host's table passes it from about 8 to 64 cycles in the table. Our gateware stores all
+19,200 words (`frame_store.v`), so it has no such limit.
 
 **Redraw cadence.** The frame is redrawn only when what it shows changes (keys, menus, SCPI, the FPGA's state, the 2 Hz
 measurements), checked every 10 ms and sent at most 20 times a second as a full frame (10 until 2026-12-02, 30 until 2026-12-10). The traces are
@@ -476,7 +496,7 @@ a second (969); replies to a query that lands mid-frame wait for it: on the scop
 After the footer keys and the measurement strips (2026-12-04, the same check, four measurements on): the scope's first
 frame 283k instructions, 543k on average; a frame 5.8 ms (`ui: scope draw 5859 us`); the loop 1,307 passes a second
 still and 866 redrawing at 24 frames a second; mid-frame replies median 0.59 ms, worst 3.3 ms. The strips' outlined
-text (`gfx_text_halo`, two passes) and dots (`gfx_hdots`, four bytes a word) keep that; nine passes doubled it. The
+text (`gfx_text_halo`, two passes) and dots (`gfx_hdots`, four bytes a word; whole rows since 2026-12-19) keep that; nine passes doubled it. The
 heaviest strips (`respcheck.py --heavy one|both`: eight measurements or Source Both, and the cursors): a frame 10.6 ms
 (12.1 before the dots went by words and the outlines by 2-byte rows), mid-frame replies median 0.6 ms, 90 % under 6.3
 ms, worst 10.7 ms, as the generator screen's. Light case after the same change: 5.6 ms, worst reply 6.3 ms.
@@ -993,8 +1013,7 @@ readouts rows 221-239. Menus and card keys (30 px) are drawn over the waveform a
 there. Pixel value 0 leaves the FPGA layer visible. There is no blending (a 4-bit palette and one key colour), and
 the FPGA can't take dense patterns in our layer: a checkerboard over a panel or the soft keys came back garbled
 (2026-12-02: the read-back screen, BMP and PNG alike, repeated the top quarter in shifted bands), while alternate whole
-rows read back clean. *Likely* the FPGA keeps our layer run-length coded in a buffer smaller than a full frame, so a
-frame with many colour changes along its rows overflows it; text and panels stay well within it. A see-through menu
+rows read back clean: the [run limit](#run-limit). A see-through menu
 built on alternate rows was removed again (owner, 2026-12-02: little gain for a second drawing path).
 
 **Palette** (`gfx_palette`, regs `C0`-`CC` for values 3-15; 0 transparent, 1 white, 2 black are fixed). The FPGA colours

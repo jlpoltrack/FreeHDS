@@ -209,7 +209,7 @@ void ui_meter_draw(const ui_meter_view_t *v) {
             debug_line(v, y);
             y += DEBUG_H;
         }
-        ui_trend(MARGIN, y, GFX_W - 2 * MARGIN, KEYS_Y - 5 - y, &v->trend);
+        ui_trend(MARGIN, y, GFX_W - 2 * MARGIN, KEYS_Y - 5 - y, &v->trend, v->debug ? 300 : 600);  // the raw frame takes 800 runs
     }
     ui_key_t k[4];
     for (int i = 0; i < 4; i++) {

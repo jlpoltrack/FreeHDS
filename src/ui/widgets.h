@@ -95,7 +95,8 @@ typedef struct {
     uint8_t colour;
 } ui_trend_t;
 
-void ui_trend(int x, int y, int w, int h, const ui_trend_t *t);
+// MOST rows crossed (two colour runs each: docs/internals.md "Run limit"): a noisier trend gets bars of 2-32 readings
+void ui_trend(int x, int y, int w, int h, const ui_trend_t *t, int most);
 
 // Message box centred on the screen; TEXT may hold '\n'
 void ui_msgbox(const char *title, const char *text, uint8_t accent);  // a line with tabs: a table's row
