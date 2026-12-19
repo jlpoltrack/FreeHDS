@@ -35,11 +35,12 @@ OUT = BUILD
 LUTS, REGS, M9K, M32K = 19600, 19600, 64, 16
 FIT = 0.75          # stay below this share so place and route still meets 125 MHz (docs/gateware-capabilities.md)
 TD_TIMEOUT = 1800
-# Block RAMs whose start contents nothing needs (frame store, record, the MCU-loaded generator table), panel balls that
-# can't float during loading (as stock's), SYN-5025 (no net named; the pin map build has it too); TMST-7700 in td_checks
+# Block RAMs whose start contents nothing needs (frame store, record, the MCU-loaded generator table), panel balls and
+# T13 that can't float during loading (outputs in stock's image too), SYN-5025 (no net named; the pin map build has
+# it too); TMST-7700 in td_checks
 TD_EXPECTED = re.compile(r'SYN-5025 |SYN-6562 WARNING: The init value of "core/(store|record|dds/bit_\[\d+\]\$mem)|'
                          r'TMST-7700 |'
-                         r'SYN-6021 CRITICAL-WARNING: .*"lcd_(hsync|rgb\[(0|1|11|12|13|14|15)\])"')
+                         r'SYN-6021 CRITICAL-WARNING: .*"(lcd_(hsync|rgb\[(0|1|11|12|13|14|15)\])|meter\[0\])"')
 TD_VERSION = "Release_2026.2_SP1"
 # Each port's register that must sit in its pad (route.area's column), by name: the bus, the ADC, the panel, the DAC
 PADS = {"bus_a": "IREG", "bus_ne": "IREG", "bus_noe": "IREG", "bus_nwe": "IREG", "bus_d": "IREG;OREG",
@@ -111,16 +112,11 @@ def stage(ident):
 
 
 def own_lines(text):
-    """The lines of a pin file for this top's ports: the bus's image takes them from the full one. A port that only
-    holds a ball's pull and that the full top lacks (T13, T14) takes its traced ball: the pull follows the ball."""
+    """The lines of a pin file for this top's ports: the bus's image takes them from the full one, which has a port on
+    every ball of balls.csv (tests/test_gw_pins.py), so none is left out."""
     want = {p.split("[")[0] for p in ports()}
-    keep = [line for line in text.splitlines(True) if "set_pin_assignment" not in line or
-            (m := re.match(r"^\s*set_pin_assignment\s*\{\s*(\w+)", line)) and m[1] in want]
-    if TOPS[TOP]["pulls"]:
-        have = set(re.findall(r"^\s*set_pin_assignment\s*\{\s*(\S+)", text, re.M))
-        keep += [line for line in pin_file().splitlines(True) if (p := line.split()[2]) not in have
-                 and p.split("[")[0] not in OWN_PULL and ports()[p] == "in"]
-    return "".join(keep)
+    return "".join(line for line in text.splitlines(True) if "set_pin_assignment" not in line or
+                   (m := re.match(r"^\s*set_pin_assignment\s*\{\s*(\w+)", line)) and m[1] in want)
 
 
 def read_levels(path):

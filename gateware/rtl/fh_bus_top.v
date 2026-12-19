@@ -36,7 +36,7 @@ module fh_bus_top (
     input         backlight,
     input         buzzer,
     input         probe_comp,
-    input  [1:0]  meter         // T13, T14: stock's meter lines (AA); fh_top has no port for them
+    input  [1:0]  meter         // T13, T14: stock's meter lines
 );
     wire clk, clk_adc, lock, step_done;
     pll_125 pll (.clk_10m(clk_10m), .clk_125m(clk), .clk_adc(clk_adc), .lock(lock), .step(1'b0), .earlier(1'b0),

@@ -31,7 +31,7 @@ unused in all but V6.1.0.) The three for the 100 MHz models share only part of i
 | N1, B3 | Coupling (`29` bits 0 and 2), CH1, CH2 | traced |
 | K3, C3 | Attenuator (`2A` bits 0 and 1), CH1, CH2 | traced |
 | M3, D3 | Bandwidth limit (`2E` bits 0 and 1), CH1, CH2 | traced |
-| T13, T14 | `AA` bits 0 and 1 (meter) | T14 traced. In V6.1.0, T13 is the 54 kHz pattern below and `AA` bit 0 reaches no ball; in the older images it is that bit |
+| T13, T14 | `AA` bits 0 and 1 (meter) | T14 traced. In V6.1.0, T13 is the 54 kHz pattern below and `AA` bit 0 reaches no ball; in the older images it is that bit. Ours does as V6.1.0 ([gateware-registers.md](gateware-registers.md#the-meters-lines)) |
 | E4 | A free-running square wave, 10,000 clocks a period, under no register | traced; *likely* the probe compensation output |
 
 A PWM output is high while its counter is below the register's value.
@@ -67,7 +67,9 @@ These are our safe levels. `stocklevels.py` gives each ball's level once
 the logic runs (a clock, a sync line idle high, the panel reset gone high), which stage 2's image takes as pulls.
 
 **Left for stage 1** to measure under stock: the pixel clock and frame rate; J4 and G3 with one channel on; T13, which
-carries a 54 kHz pattern (1,204 clocks of 125 MHz on, 1,111 off) that no register stops, for no known reason; the size
+carries a 54 kHz pattern (1,204 clocks of 125 MHz on, 1,111 off, from a counter of its own with no other input) that no
+register stops, for no known reason, and which ours copies: which level is the 1,204 (the pad reset's polarity), and
+whether V8 does the same or drives `AA` bit 0 there as the older images do (then ours must follow before stage 3); the size
 of a `D0` step; J12 and the picture after a cold start (the main image writes `F8`, which pulls J12 low, after it has
 set the panel up: either J12 doesn't clear the setup or that order is wrong); the clocks from HSYNC's fall to data
 enable; whether stock's setup port sends a word on a 16-bit write to `FC` (watch J13 at boot), and whether the panel

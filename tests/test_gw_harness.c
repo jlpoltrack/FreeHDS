@@ -114,6 +114,27 @@ int main(void) {
     CHECK(fpga_read(0xAD) == 500);
     CHECK(fpga_read(0x03) == 1);
 
+    // The meter's lines, locked as meter.c leaves us: its METER values (boot, U15 on, patterns, U15 off), bit 1 on T14
+    gw_get_pins(&pins);
+    CHECK(fpga_read(FPGA_METER) == 0 && !(pins.meter & 2U));
+    static const uint16_t aa[] = {0, 1, 3, 1, 0, 2, 3, 2, 0};
+    for (unsigned i = 0; i < sizeof aa / sizeof aa[0]; i++) {
+        fpga_write(FPGA_METER, aa[i]);
+        CHECK(fpga_read(FPGA_METER) == aa[i]);  // the write is in by the read's end: then the line
+        gw_get_pins(&pins);
+        CHECK((pins.meter >> 1 & 1U) == aa[i] >> 1);
+    }
+    unsigned high = 0, edges = 0;  // T13 by itself: two periods of 2,315 clocks, 1,204 high in each
+    bool was = pins.meter & 1U;
+    for (unsigned i = 0; i < 2 * 2315; i++) {
+        gw_run_clocks(1);
+        gw_get_pins(&pins);
+        high += pins.meter & 1U;
+        edges += (bool)(pins.meter & 1U) != was;
+        was = pins.meter & 1U;
+    }
+    CHECK(high == 2 * 1204 && edges >= 3 && edges <= 4);
+
     // The ADC's bytes from the harness: ADC_LIVE is {B, A} as the rising edge took them; offset binary flips bit 7
     gw_adc_source(adc_bytes, NULL);
     gw_run_clocks(4);

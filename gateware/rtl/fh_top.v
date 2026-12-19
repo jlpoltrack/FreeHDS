@@ -34,7 +34,8 @@ module fh_top (
     output        lcd_sda,
     output        backlight,
     output        buzzer,
-    output        probe_comp
+    output        probe_comp,
+    output [1:0]  meter         // T13: stock's free-running 54 kHz; T14: the meter's function line (METER bit 1)
 );
     wire clk, clk_adc, lock, step, earlier, step_done;
     pll_125 pll (.clk_10m(clk_10m), .clk_125m(clk), .clk_adc(clk_adc), .lock(lock), .step(step), .earlier(earlier),
@@ -81,7 +82,7 @@ module fh_top (
         .alive(lock), .live(live), .fe_att(fe_att), .fe_gain(fe_gain), .fe_dc(fe_dc), .fe_bwl(fe_bwl), .fe_pos(fe_pos),
         .dac(dac_d), .gen_off(gen_off), .gen_range(gen_range), .gen_offset(gen_offset),
         .lcd_reset(lcd_reset), .lcd_cs(lcd_cs), .lcd_scl(lcd_scl), .lcd_sda(lcd_sda), .backlight(backlight),
-        .buzzer(buzzer), .probe_comp(probe_comp),
+        .buzzer(buzzer), .probe_comp(probe_comp), .meter(meter),
         .px_start(start), .px_valid(valid), .px_ready(ready), .px_rgb(rgb), .px_hole(hole), .px_first(first),
         .px_last(last), .px_x(px_x), .px_y(px_y), .px_below(below));
 

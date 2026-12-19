@@ -24,6 +24,10 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   until the stored ranges are in, and a record completed between polls is no longer lost at a Stop. A bench-only
   build option `-DBENCH_GROUPS=<mask>` opens our gateware's groups one at a time (`*IDN?` ends `+bench-g<mask>`).
   Stock's gateware is driven exactly as before. Not yet run on a scope.
+- Our gateware drives the meter's two FPGA lines as stock's V6.1.0 does: the function line from stock's register `AA`,
+  which the meter writes unchanged, and stock's free-running 54 kHz on the other
+  ([docs/gateware-registers.md](docs/gateware-registers.md#the-meters-lines)). A test now fails if our gateware leaves
+  any ball stock uses without a port. Not yet run on a scope.
 - `tools/re/backup.py`: the whole backup over SWD in one command.
 - `tools/re/fabric/`: traces what an FPGA image does with every ball; stock V6.1.0's table is in
   [docs/gateware-tracing.md](docs/gateware-tracing.md).

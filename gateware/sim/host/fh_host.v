@@ -35,6 +35,7 @@ module fh_host #(parameter [31:0] BUILD = 32'h0) (
     output        backlight,
     output        buzzer,
     output        probe_comp,
+    output [1:0]  meter,
     output        lcd_clk,
     output        lcd_hsync,
     output        lcd_vsync,
@@ -70,7 +71,7 @@ module fh_host #(parameter [31:0] BUILD = 32'h0) (
         .alive(1'b1), .live(live), .fe_att(fe_att), .fe_gain(fe_gain), .fe_dc(fe_dc), .fe_bwl(fe_bwl),
         .fe_pos(fe_pos), .dac(dac), .gen_off(gen_off), .gen_range(gen_range), .gen_offset(gen_offset),
         .lcd_reset(lcd_reset), .lcd_cs(lcd_cs), .lcd_scl(lcd_scl), .lcd_sda(lcd_sda), .backlight(backlight),
-        .buzzer(buzzer), .probe_comp(probe_comp),
+        .buzzer(buzzer), .probe_comp(probe_comp), .meter(meter),
         .px_start(start), .px_valid(valid), .px_ready(ready), .px_rgb(rgb), .px_hole(hole), .px_first(first),
         .px_last(last), .px_x(px_x), .px_y(px_y), .px_below(below));
 

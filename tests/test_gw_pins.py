@@ -39,10 +39,11 @@ class Pins(unittest.TestCase):
             self.assertEqual(own.count("set_pin_assignment"), len(gw_build.ports()))
             self.assertEqual({w for p, w in gw_build.ports().items() if not p.startswith("bus_d")}, {"in"})
             # every ball stock uses has a port here, so none is left to TD's pull-up; stock's outputs are inputs.
-            # T13 and T14, which fh_top lacks, come from balls.csv
-            self.assertEqual(own, full + "".join(x for x in gw_build.pin_file().splitlines(True) if "meter[" in x))
+            # fh_top has the same ports, so the full file's lines are all taken
+            self.assertEqual(own, full)
             self.assertEqual(own.count("{ meter["), 2)
-            self.bad(full, "meter[0]: no ball")
+            self.bad(full.replace(next(x for x in full.splitlines(True) if "{ meter[0] }" in x), ""),
+                     "meter[0]: no ball")
             self.bad(full + "set_pin_assignment { more } { LOCATION = R3; }\n", "more: no such port")
             swapped = own.replace("= K3;", "= @;").replace("= C3;", "= K3;").replace("= @;", "= C3;")
             self.bad(swapped, "fe_att[0] (in) on C3, where stock has out fe_att[1]")
@@ -51,6 +52,42 @@ class Pins(unittest.TestCase):
         finally:
             gw_build.TOPS["fh_bus_top"]["drive"] = ("bus_d",)
             gw_build.TOP = "fh_top"
+
+
+# Balls stock's gateware uses that fh_top may leave without a port, each with its reason. Empty on purpose: a ball
+# without one takes TD's pull-up, not stock's level or signal (T13 and T14, the meter's, were missing until 2026-12-18)
+NO_PORT = {}
+LEVELS = Path(__file__).resolve().parents[1] / "out/fabric/stock-levels.csv"
+
+
+class StockBalls(unittest.TestCase):
+    """fh_top has a port, in stock's direction, on every ball stock's gateware uses (balls.csv, from the trace)."""
+
+    def test_every_ball_has_a_port(self):
+        ports = gw_build.ports()
+        missing = [f"{r['ball']} ({r['direction']} {r['signal']}): " +
+                   (f"fh_top's port is {ports[r['signal']]}" if r["signal"] in ports else "no port in fh_top")
+                   for r in gw_build.traced() if r["ball"] not in NO_PORT and ports.get(r["signal"]) != r["direction"]]
+        self.assertEqual(missing, [], "stock uses these balls; give fh_top a port or NO_PORT a reason")
+
+    def test_exceptions_hold(self):
+        """Each exception is a ball of balls.csv that still has no port, and says why."""
+        ports, rows = gw_build.ports(), {r["ball"]: r for r in gw_build.traced()}
+        for ball, why in NO_PORT.items():
+            self.assertIn(ball, rows)
+            self.assertNotIn(rows[ball]["signal"], ports, f"{ball} has a port now: drop its exception")
+            self.assertGreater(len(why), 20)
+
+    def test_trace_has_no_other_ball(self):
+        """With the trace's levels file (out/, not in git): balls.csv holds every ball stock uses but configuration."""
+        if not LEVELS.exists():
+            self.skipTest(f"{LEVELS} not made (tools/re/fabric/stocklevels.py)")
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gateware/pinmap"))
+        import balls
+        rows = {r["ball"]: r for r in gw_build.traced()}
+        used = gw_build.read_levels(LEVELS)
+        self.assertEqual(sorted(b for b in used if b not in rows and b not in balls.CONFIG), [])
+        self.assertEqual([b for b, r in used.items() if b in rows and r["stock"] != rows[b]["direction"]], [])
 
 
 def level(ball, stock, level, pull="NONE", how="steady"):

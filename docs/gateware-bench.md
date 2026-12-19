@@ -266,9 +266,9 @@ measures them. `E6` is high under stock once its firmware has shut the generator
 configuration it is the pad register's start. Owner, 2026-12-18: all eight low (E6 as the full image's while shut;
 stage 7 settles E6).
 
-**Needs first:** `pins.adc` (the build takes this top's ports' lines from it and checks them the same way; `T13` and
-`T14`, which `fh_top` has no port for, come from `balls.csv`: a pull follows its ball, not the signal's name), and on
-the build host `out/fabric/stock-levels.csv`.
+**Needs first:** `pins.adc` (the build takes this top's ports' lines from it and checks them the same way: `fh_top`
+has a port on every ball of `balls.csv`, so all of this top's are there), and on the build host
+`out/fabric/stock-levels.csv`.
 
 1. **Build host:** `out/fabric/stock-levels.csv` is there from the mapping gateware's build ("Before the first
    session"); if not, `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json`
@@ -326,9 +326,11 @@ Goes on when the read-back equals the table, no access in ten million fails and 
 3. `status`: `freehds`. **OWNER:** FreeHDS's screens stand still with the right colours; `oscm.py shot` of each, side
    by side with stage 1's.
 4. Gen Out while shut (DMM on Gen Out, the owner agreeing): see "Open questions".
-5. The configuration time of an image: `gateware.py reload` with a scope on J12 or the backlight: from the reload to
+5. The meter's lines, open from configuration as under stock, nothing on the jacks: T13 as stage 1 measured it; T14
+   high in the meter's mV, ohms and capacitance, low in V and A.
+6. The configuration time of an image: `gateware.py reload` with a scope on J12 or the backlight: from the reload to
    the picture.
-6. Leave with `gateware.py reload golden`, or **WRITE** `restore`.
+7. Leave with `gateware.py reload golden`, or **WRITE** `restore`.
 
 ## Stage 4: the ADC (2 to 4 hours)
 
