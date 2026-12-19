@@ -111,7 +111,11 @@ frame, the reload), `adc` (the ADC clock's phase steps and the sampling edge aga
 around each change), `acq` (random captures with a small record, each checked to the clock and the bit against a model
 in Python, `gateware/sim/acq_model.py`, while a second reader takes the record's port; trigger delays among them, and
 past 2^16 words, at DIV 255 and, in full runs, the widest, 16.7 million words at DIV 1; roll stopped before and after
-the ring's first wrap, with the flag that lets the traces cross its end), `count` (ACQ_COUNT read through
+the ring's first wrap, with the flag that lets the traces cross its end), `acfilter` (the trigger's AC coupling alone,
+from a clear through every step to 2^-20, 2^-24 and AC 31, taken as 24, past 2^25 samples where its count stops, one
+lane, the other and interleaved, against the plain formula every clock, through a ramp and two steps: acq's captures
+end before the step passes 2^-16; 57 M clocks under Verilator, only the four runs to 2^-20 under Icarus and with
+`--quick`), `count` (ACQ_COUNT read through
 the pads across 16-bit wraps), `rdq` (readout's queue at any pace, its grant withheld at random), `margin` (the first
 RD_DATA after RD_POS with NOE soon after NWE), `trace` (traces and graticule through TRACE_*, every record format zoomed
 in (5, 10 and 20 ns/div's steps among them) and out, roll's view before the ring's first wrap, just after it and many
@@ -146,7 +150,8 @@ on Icarus: its pad's 15 ns delay is a register holding `z`, which two-state Veri
 came out 0 ns there. Verilator also reads an `x` as 0, so `adc`'s unsure ADC data and acq's unknown-register check are
 weaker under it. `margin` was checked to fail there as under Icarus with its gaps cut to 12-14 ns. `--quick` plays acq
 with 300 captures, leaving out its 16.7 M-word trigger delay (33 M clocks: most of a full run's time), and trace with
-16 pictures, the fewest that keep every kind acq counts, every format and roll's three views. Times on
+16 pictures, the fewest that keep every kind acq counts, every format and roll's three views; acfilter goes to
+2^-20 only, as always under Icarus, where its full run took more than run.py's 1,200 s. Times on
 the 8-core build machine, 2026-12-18 (seconds, each test alone, run.py's whole call; other work ran beside it;
 [gateware/sim/benchmark.md](../gateware/sim/benchmark.md) has the machine and how to compare another):
 
@@ -158,6 +163,7 @@ the 8-core build machine, 2026-12-18 (seconds, each test alone, run.py's whole c
 | freq | 89 | 7 | 1.4 |
 | top | 147 | 6.5 | 2.5 |
 | acq | 630 (99 with `--quick`'s cases) | 22 | 19 |
+| acfilter | 146 (its runs to 2^-20 only) | 21 | 35 (at a load of 11) |
 | count | 66 | 6 | 1.6 |
 | capture | 60 | 7 | 1.9 |
 | front | 54 | 5.5 | 1.3 |

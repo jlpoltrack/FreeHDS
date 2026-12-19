@@ -96,7 +96,7 @@ def vl_build(name, jobs):
 
 # seconds alone, 2026-12-17: the longest start first
 SLOW = {"panel": 250, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "trace": 150,
-        "front": 28, "gen": 90, "freq": 45, "bustop": 20}
+        "front": 28, "gen": 90, "freq": 45, "bustop": 20, "acfilter": 146}
 
 
 TOPS = ("fh_top", "fh_bus_top")              # the full image and stage 2's (tools/gw_build.py --top)
@@ -168,10 +168,10 @@ def loader_writes():
     return writes + [(0xFC, int(r + v, 16)) for r, v in pairs], pal
 
 
-def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES):
+def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES, quick=False):
     """(passed, text to print)"""
     if sim == "verilator" and name in ICARUS_ONLY:
-        ok, text = simulate(name, captures, seed, "icarus", jobs, pictures)
+        ok, text = simulate(name, captures, seed, "icarus", jobs, pictures, quick)
         return ok, f"{name}: on Icarus: {ICARUS_ONLY[name]}\n" + text
     if sim == "verilator":
         binary, text = vl_build(name, jobs)
@@ -219,6 +219,8 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         (OUT / "acq.out").unlink(missing_ok=True)
         # About one capture in six reads the record kept from the last: ask for one in ten
         args = [f"+cases={OUT}/acq.txt", f"+out={OUT}/acq.out", f"+kept={captures // 10}"]
+    if name == "acfilter" and (quick or sim == "icarus"):    # its full 57 M clocks take Icarus over 20 minutes
+        args = ["+short"]
     try:
         r = run([*cmd, *args])
     except subprocess.TimeoutExpired:
@@ -289,7 +291,8 @@ def main():
     ap.add_argument("--captures", type=int,
                     help="random captures for acq (default 1000, and half as many Nth-edge ones)")
     ap.add_argument("--quick", action="store_true",
-                    help=f"fewer cases: acq {QUICK_CAPTURES} captures, trace {QUICK_PICTURES} pictures")
+                    help=f"fewer cases: acq {QUICK_CAPTURES} captures, trace {QUICK_PICTURES} pictures, acfilter "
+                         "to 2^-20 only (as under Icarus)")
     ap.add_argument("--seed", type=int, default=1, help="what makes them random (default 1)")
     ap.add_argument("--sim", choices=("icarus", "verilator"), default="icarus",
                     help="the simulator (default icarus); Verilator's builds are kept in build/gateware-sim/verilator/")
@@ -305,7 +308,7 @@ def main():
     # Longest first, on every core: the panel test alone takes about four minutes
     with concurrent.futures.ThreadPoolExecutor(cores) as pool:
         linted = None if a.no_lint else pool.submit(lint)
-        jobs = {n: pool.submit(simulate, n, captures, a.seed, a.sim, max(1, cores // len(names)), pictures)
+        jobs = {n: pool.submit(simulate, n, captures, a.seed, a.sim, max(1, cores // len(names)), pictures, a.quick)
                 for n in sorted(names, key=lambda n: -SLOW.get(n, 0))}
         failed = [] if linted is None or linted.result() else ["lint"]
         for name in names:
