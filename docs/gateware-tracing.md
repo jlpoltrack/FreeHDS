@@ -17,7 +17,7 @@ but V6.1.0 and V8). The three for the 100 MHz models share only part of it. It d
 | T7 | Main clock input | *likely* the 10 MHz oscillator |
 | H1 H2 J1 J3 K1 K2 L1 M2 / E1 D1 C2 C1 B2 B1 A2 A3 | ADC bits 0-7, CH1 / CH2: two's complement, a sample per clock | traced |
 | H3, F1 | Clocks to the ADC's two halves | inferred: clock outputs on the 125 MHz clock |
-| J4, G3 | High while only the other channel is on: `27` = 1 (CH1) raises G3, 2 (CH2) raises J4, both on or off raises neither; *likely* the ADC's power-down | traced in V8; in V6.1.0 a pad reset of unknown polarity hides it |
+| J4, G3 | High while only the other channel is on: `27` = 1 (CH1) raises G3, 2 (CH2) raises J4, both on or off raises neither. Use open: *likely* the lone channel's route to the ADC's other half, not its power-down, as stock interleaves both halves just then | traced in V8; in V6.1.0 a pad reset of unknown polarity hides it |
 | L12 L13 M14 M13 G16 / H14 H16 H15 J16 K14 K16 / K15 L16 L14 M16 M15 | Panel blue 0-4 / green 0-5 / red 0-4 | traced; L13 in the other images, M14 through a wire inferred from its likes |
 | N16, P16, N14, R14 | Panel pixel clock, HSYNC (high), VSYNC (high; both low in V6.1.0), data enable (high) | traced; names from their timing |
 | K12, J14, J13 | Panel setup: serial data (high bit first), clock, select (low), from `FC`'s data; a write to `FC` or `FD` starts it (one strobe serves both), so our firmware's write to `FC` alone does | traced; names from their behaviour |

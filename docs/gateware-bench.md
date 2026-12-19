@@ -377,20 +377,26 @@ and the generator stay undriven. One firmware for both, which opens the ADC's gr
 -DBENCH_GROUPS=0x06 && cmake --build build-g6 --parallel`, **WRITE** `.venv/bin/python tools/oscupdate.py
 build-g6/app.bin`; `*IDN?` ends `+bench-g6`.
 
-0. **First run of each image**, only USB connected: **WRITE** the image, **OWNER** off; `gw_bench.py stage4`, **OWNER** on.
-   It checks the IDs and the bus, reads 200 codes from each half of the ADC, and loads golden again. `SAME` is a changing
-   code from both. An `ASK` (a half that stands still) is expected with the first image, whose position lines rest at one end;
-   with the second it is a STOP. Then **OWNER** off and on for the steps below (the second image).
+0. **First run of each image**, only USB connected.
+   - Under stock first, the Mac alone, as the relays stay where stock leaves them and the stored settings decide where the trace sits:
+     both channels on, 100 mV/div, DC, offset 0, probe 1x, `ACQ:TYPE NORM`, then `SYST:MODE SCOP` and a read-back.
+   - **WRITE** the image, **OWNER** off; `gw_bench.py stage4`, **OWNER** on. It checks the IDs, writes and reads SCRATCH 50 times (the fast bus
+     test refuses to run with a hardware group open), reads 200 codes from each half of the ADC, and loads golden again.
+   - `SAME`: changing codes from both halves. **First image:** an `ASK`, a half still at 127 or -128, passes too: its position line
+     rests at one end. A half still at any other code is a STOP: -1 or 0 is what the balls read with no ADC driving them.
+   - **Second image:** both halves must change; an `ASK` is a STOP here.
+   - Stop after the first image and report: the build host opens the second image's lines in `gateware.py write` only then.
+     After the second image's run, **OWNER** off and on for the steps below.
 
 **What confirms the ADC without a probe**
 
 | Question | What answers it | If it is wrong |
 |---|---|---|
-| J4, G3: is low "powered"? | Stock itself: its traced image holds both low while both channels are on, and both work then. We don't drive them; a weak pull-down holds the same level | A half stands at one code in the second image, wherever its position line goes: STOP, back to golden. Nothing is driven against them |
-| Is the pull-down strong enough? | Both halves follow FE_POS (step 1) | The same, or codes that come and go: STOP |
-| Does the clock reach the ADC? | Codes change from read to read (step 0), and step 1's means follow FE_POS | A half stands still. With the first image that alone proves nothing, as its input may be clipped; with the second it does |
-| Is it the right clock, at the right moment? | 1 kHz of the probe compensation reads as 1 kHz; step 2 finds a wide clean window | Wrong frequency; no clean window, or strays beside the square's levels |
-| Do A and B go to CH1 and CH2? | Step 1 moves one channel's position at a time | The other channel moves |
+| J4, G3: is low right? | Stock itself: its traced image holds both low while both channels are on, and both work then. We don't drive them; a weak pull-down holds the same level | A half stands still in the second image, wherever its position line goes: STOP, back to golden. Nothing is driven against them |
+| Is the pull-down strong enough? | Both halves follow FE_POS (step 2) | The same, or codes that come and go: STOP |
+| Does the clock reach the ADC? | Codes change from read to read (step 0), and step 2's means follow FE_POS | A half stands still. With the first image that alone proves nothing, as its input may be clipped; with the second it does |
+| Is it the right clock, at the right moment? | 1 kHz of the probe compensation reads as 1 kHz; step 1 finds a wide clean window | Wrong frequency; no clean window, or strays beside the square's levels |
+| Do A and B go to CH1 and CH2? | Step 2 moves one channel's position at a time | The other channel moves |
 
 A dead ADC, a dead clock line and a ball that isn't what the trace says look the same here: a still half. The run says which half,
 not why.
@@ -403,41 +409,51 @@ each gives the scope's own value back at `:DEBug:ADC:END`, when the scope writes
 without a bench command, and logs it. `gw_bench.py adc` sets the vertical scaling (`64`-`67`) to identity for the run so
 records hold the ADC's codes, keeps every setting it changes, and puts all back at the end, also after an error.
 
-1. **Codes and bit order, inputs open** (nothing connected):
-   `.venv/bin/python tools/gw_bench.py adc codes out/bench/adc-codes.json`. At 100 mV/div (`--vdiv`) it finds how far
+1. **Timing:** **OWNER:** the probe, its switch at **10X**, from the compensation output (1 kHz square) to CH1 and another (or the
+   same, moved; then `--ch 1` and `--ch 2`, a run each) to CH2. `.venv/bin/python tools/gw_bench.py adc phase out/bench/adc-phase.json
+   --vdiv 0.1` (500 us/div; about 0.33 V at the input, so the relay isn't needed). It
+   steps ADC_PHASE 0 to 63 with both edges rising, then falling, a record a channel at each (`--records`), and counts
+   samples that are on neither of the square's levels and not on one of its edges (`--guard` samples either side): a
+   late or early bit. First it puts the square's low level between codes -1 and 0, where every bit changes at once; elsewhere a
+   wrong moment would hardly show. It prints a line of `.` (clean) and `x` a channel and edge, picks the edges and the widest clean
+   window common to the channels, then counts 10 million samples a channel (`--long`) at the window's middle and both
+   ends. Expect `SAME: no sample off the levels ...; window n of 64`; a window under 16 phases (`--min-window`) is an
+   ASK, as is 64 of 64 (the sweep then saw nothing and picks nothing), a sample off the levels in the long count a STOP.
+   Stray samples at every phase and edge alike are the probe's tail, not the clock: **OWNER** trims the 10X probe, or `--guard 60`.
+2. **Codes and bit order, inputs open** (**OWNER:** the probes off), at the phase and edges step 1 chose:
+   `.venv/bin/python tools/gw_bench.py adc codes out/bench/adc-codes.json --phase <middle> --edge <A> <B>`. Without them it runs at phase 0,
+   where a sample taken at the wrong moment looks like a bad bit. At 100 mV/div (`--vdiv`) it finds how far
    a step of FE_POS moves the mean, then steps only as far as carries the ADC just past its end codes, not FE_POS's
    whole 0-30000 (provisional, 2026-12-18: chosen for the owner, to confirm), so the mean moves about a count a step
    (`--per-step`), one record a step (`--settle` s after each), CH1 then CH2 (`--ch`). The input's noise of a count or
    two fills the codes between steps. Expect `SAME: CHn: codes, order and steps as they should be`: every code between
    the lowest and highest mean seen, means in order, no jump over four steps' worth, no sample far from its record's
    middle. A STOP names missing codes, means falling back or jumps (marked `near 2^n` when a bit is the likely cause).
-2. **Timing:** **OWNER:** the probe, its switch at **10X**, from the compensation output (1 kHz square) to CH1 and another (or the
-   same, moved; then `--ch 1` and `--ch 2`, a run each) to CH2. `.venv/bin/python tools/gw_bench.py adc phase out/bench/adc-phase.json
-   --vdiv 0.1` (500 us/div; about 0.33 V at the input, so the relay isn't needed). It
-   steps ADC_PHASE 0 to 63 with both edges rising, then falling, a record a channel at each (`--records`), and counts
-   samples that are on neither of the square's levels and not on one of its edges (`--guard` samples either side): a
-   late or early bit. It prints a line of `.` (clean) and `x` a channel and edge, picks the edges and the widest clean
-   window common to the channels, then counts 10 million samples a channel (`--long`) at the window's middle and both
-   ends. Expect `SAME: no sample off the levels ...; window n of 64`; a window under 16 phases (`--min-window`) is an
-   ASK, a sample off the levels in the long count a STOP.
-3. `:DEBug:LOG?` shows each hold and its give-back (`bench: ... held`, `... given back (end)`).
+3. **One channel alone:** CH2 off, 1 us/div, the probe compensation (10X) on CH1, trigger on CH1 at 0.15 V. Right of the edge, every other sample high and the rest flat means
+   that J4 and G3 normally send the lone channel to both halves ("Before the ADC's power-down", below). It is a finding, not a STOP.
+4. `:DEBug:LOG?` shows each hold and its give-back (`bench: ... held`, `... given back (end)`).
 
 Goes on when the bit order is right and there's no jump in 10 million samples over a wide part of the sweep.
+Report the phase and edges: the build host makes them the firmware's own before stage 5, which would otherwise run at phase 0.
 After stage 7: Gen Out looped to CH1 and CH2, a sine at the highest rate, the same counts; a cross-check, not a gate.
 
 ### Before the ADC's power-down and the relays are driven (proposed 2026-12-19, the owner to agree)
 
-**J4, G3** (*likely* the ADC's power-down; stock drives both low with both channels on or off, one high with one channel on):
-- Ours never drives them high: no image has logic that could (`fh_top` holds them at constant 0).
-- Through stage 7 they stay inputs with a weak pull-down, stock's level with both channels on. Stage 4 shows whether that is enough: codes
-  of both channels that follow the position DAC mean a powered ADC. A channel stuck at one code: STOP, nothing driven.
-- Only then may an image drive them, low, the level already there; the same codes must come back. What is given up: the
-  power stock saves with one channel on.
+**J4, G3** (stock drives both low with both channels on or off, one high with one channel on). What they do is **open**. They were taken
+for the ADC's power-down, but stock raises G3 with CH1 alone, just when it interleaves both halves on CH1
+([internals.md](internals.md#interleave-correction)): a half in use can't be powered down. So they *likely* send the lone channel to
+the other half too (inferred in review, 2026-12-19).
+- Through stage 7 they stay inputs with a weak pull-down, stock's level with both channels on. Codes of both channels that follow the
+  position line mean that level works. A channel stuck at one code: STOP, nothing driven.
+- If stage 4's step 3 shows routing: one channel at 2 us/div and faster alternates CH1 and CH2 until ours drives them as stock does, so
+  until then the firmware must not interleave (125 MS/s instead of 250).
+- Driving them, at stock's levels for each channel setting, then needs the owner's agreement and its own image.
 
 **The relays** (K3, C3; stock writes plain levels, no pulse, and every load of the FPGA starts them low, stock's too):
 1. With the group still shut (stage 4's image, lines held low weakly): under stock at 500 mV/div, the probe compensation on
    CH1, note pk-pk; load ours without changing the range; read pk-pk again. Attenuated as before: the relay latches, or its driver
    ignores the level. Much larger or clipped: it follows the level. Either is safe; it says what to expect below.
+   Then the same power cycle under stock alone at 500 mV/div, which says what stock's own start does.
 2. The same at 200 mV/div: no click, no change.
 3. Open the group at 200 mV/div: the first write gives the level already there. Expect no click and the same pk-pk.
 4. One change to 500 mV/div, 5 s, one back. Expect one click each and the baseline's pk-pk in both. The gateware keeps changes 100 ms

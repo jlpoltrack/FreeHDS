@@ -204,12 +204,12 @@ class FakeAdc(Fake):
     """Our gateware with the :DEBug:ADC holds; records of a model ADC: an offset from FE_POS and noise (codes), or the
     probe compensation square (phase), each through a fault: a code map, or phases that give stray samples."""
 
-    def __init__(self, gateware="freehds", k=0.5, fault=None, bad=None, n=1000):
+    def __init__(self, gateware="freehds", k=0.5, fault=None, bad=None, n=1000, low=0):
         super().__init__(gateware)
         self.own, self.k, self.fault, self.bad, self.n = {1: 15000, 2: 15100}, k, fault, bad or {}, n
         self.pos, self.phase, self.edges, self.holds = dict(self.own), 0, [0, 0], set()
         self.regs |= {100: 944, 101: 950, 102: 0x0300, 103: 0x7F7F}
-        self.rng = random.Random(3)
+        self.rng, self.low = random.Random(3), low
 
     def write(self, cmd):
         super().write(cmd)
@@ -258,7 +258,7 @@ class FakeAdc(Fake):
             lvl = 84 if i % 600 >= 300 else 0
             if i % 300 == 0:
                 lvl = 42     # one sample on the edge
-            out.append(self.code(lvl + self.rng.gauss(0, 0.7)))
+            out.append(self.code(lvl + self.low + self.k * (self.pos[ch] - self.own[ch]) + self.rng.gauss(0, 0.7)))
         if stray:
             out[450] += 32
         return {}, out
@@ -266,7 +266,7 @@ class FakeAdc(Fake):
 
 def adc_args(what, out, **kw):
     base = dict(dry_run=False, ble=None, what=what, out=out, ch=[1, 2], note="", vdiv=0.1, tb=5e-4, settle=0,
-                per_step=1.0, records=1, long=10_000, guard=8, min_window=16)
+                per_step=1.0, records=1, phase=None, edge=[0, 0], long=10_000, guard=8, min_window=16)
     return argparse.Namespace(**base | kw)
 
 
@@ -344,10 +344,30 @@ class Adc(unittest.TestCase):
             bad[(1, 0)] = set(range(64))
             self.assertEqual(quiet(gb.adc, adc_args("phase", str(out)), FakeAdc(bad=bad)), gb.STOP)
             # CH2 alone: its falling edge, clean all round (half A left rising); the long count a third apart
-            self.assertEqual(quiet(gb.adc, adc_args("phase", str(out), ch=[2]), FakeAdc(bad=bad)), gb.SAME)
+            self.assertEqual(quiet(gb.adc, adc_args("phase", str(out), ch=[2]), FakeAdc(bad=bad)), gb.ASK)
             w = json.loads(out.read_text())["window"]
             self.assertEqual((w["edges"], w["length"], w["points"]), ([0, 1], 64, [0, 21, 42]))
 
+    def test_low_level_centred(self):
+        """The square's low level is moved to codes -1 and 0 first; where the position doesn't move it, a STOP."""
+        bad = {(c, 0): set(range(64)) - set(range(20, 51)) for c in (1, 2)} | {(c, 1): set(range(64)) for c in (1, 2)}
+        with tempfile.TemporaryDirectory() as d:
+            out = str(Path(d) / "p.json")
+            s = FakeAdc(bad=bad, low=13)
+            self.assertEqual(quiet(gb.adc, adc_args("phase", out), s), gb.SAME)
+            held = [c for c in s.sent if c.startswith(":DEBug:ADC:POS ")]
+            self.assertTrue(held)
+            self.assertEqual((s.holds, s.regs[0x51] if 0x51 in s.regs else 0), (set(), 0))
+            s = FakeAdc(bad=bad, low=13, k=0)
+            self.assertEqual(quiet(gb.adc, adc_args("phase", out), s), gb.STOP)
+
+    def test_codes_at_a_phase(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = FakeAdc()
+            a = adc_args("codes", str(Path(d) / "c.json"), phase=35, edge=[0, 1])
+            self.assertEqual(quiet(gb.adc, a, s), gb.SAME)
+            self.assertLess(s.sent.index(":DEBug:ADC:PHAS 35"), s.sent.index(":DEBug:ADC:POS? 1"))
+            self.assertEqual(s.sent.count(":DEBug:ADC:END"), 1)     # held for both channels
 
 
 class Stage2(unittest.TestCase):
@@ -423,7 +443,9 @@ class Stage2(unittest.TestCase):
         self.assertIn("ADC half B: -1 to 2", text)
         v, golden, text = run(codes=[0x7F00, 0x7F01])           # B clipped
         self.assertEqual((v, golden), (gb.ASK, 1))
-        self.assertIn("half B stands at 127", text)
+        self.assertIn("half B stands at", text)
+        self.assertEqual(run(codes=[0x00FF])[0], gb.STOP)       # stage 2's reading: no ADC drives the balls
+        self.assertEqual(run(stuck=4)[0], gb.STOP)
         self.assertEqual(run(clock=0)[:2], (gb.STOP, 1))
 
     def test_golden_whatever_happens(self):
@@ -445,7 +467,7 @@ class Stage2(unittest.TestCase):
 
 
 class Levels(unittest.TestCase):
-    """Stage 1.3's levels check: both images' levels made on the spot, a level or a way of driving that differs STOPs."""
+    """Stage 1.3's levels check: levels made on the spot; a level or a way of driving that differs STOPs."""
 
     def run_with(self, unit_rows):
         ref_rows = ["A1,x,out,NONE,0,steady,,", "T13,x,out,NONE,0,clock,,"]

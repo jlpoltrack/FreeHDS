@@ -22,6 +22,7 @@ import difflib
 import hashlib
 import json
 import math
+import random
 import re
 import shutil
 import subprocess
@@ -402,12 +403,28 @@ def stage3(a, *args, **kw) -> int:
 
 
 def stage4(a, *args, **kw) -> int:
-    """Stage 4's first run: stage 2's, with the ADC clocked and its codes of the moment read from both halves."""
+    """Stage 4's first run: the IDs, SCRATCH over USB (the bus test refuses an open hardware group) and the codes of
+    the moment from both halves of the clocked ADC."""
     return stage2(a, *args, stage=4, **kw)
 
 
+def scratch(a, s) -> int:
+    """Random words written to SCRATCH and read back, the ADC's clocks running."""
+    rng, wrong, n = random.Random(a.seed), 0, min(a.live, 50)      # each write takes a line of the scope's log
+    try:
+        for _ in range(n):
+            w = rng.randrange(0xB000)      # below B007, the reload word
+            s.write(f":DEBug:FPGA 9,{w}")
+            wrong += int(s.query(":DEBug:FPGA? 9")) != w
+    finally:
+        s.close()
+    return say(STOP, f"SCRATCH: {wrong} of {n} words read back wrong") if wrong else \
+        say(SAME, f"SCRATCH: {n} words written and read back")
+
+
 def adc_live(a, s) -> int:
-    """Both halves' codes through ADC_LIVE with the clocks on: alive when they change; a still one may be clipped."""
+    """Both halves' codes through ADC_LIVE with the clocks on: alive when they change. A still half is clipped only at
+    127 or -128; FF or 00 is what the balls read with no ADC driving them (stage 2)."""
     try:
         rd = lambda r: int(s.query(f":DEBug:FPGA? {r}"))  # noqa: E731
         clock, word = rd(0x50), [rd(0x52) for _ in range(a.live)]
@@ -421,7 +438,9 @@ def adc_live(a, s) -> int:
         print(f"ADC half {name}: {min(code)} to {max(code)}, mean {mean(code):.1f}, "
               f"{len(set(code))} codes in {len(code)}")
         if len(set(code)) == 1:
-            v = worst(v, say(ASK, f"half {name} stands at {code[0]}: clipped (its position line), or not running"))
+            v = worst(v, say(ASK, f"half {name} stands at {code[0]}: clipped, its position line at one end?")
+                      if code[0] in (127, -128) else
+                      say(STOP, f"half {name} stands at {code[0]}, no clipped code: no clock, or its outputs are off"))
     return v if v != SAME else say(SAME, "both halves of the ADC give changing codes")
 
 
@@ -453,7 +472,7 @@ def stage2(a, open_=None, reload_=None, sleep=time.sleep, now=time.monotonic, st
             say(STOP, f"not stage {stage}'s image: ID0 4648, ID1 4453, VERSION {version:04X}, READY 1, STATUS bit 0 "
                       "expected")
         if good:
-            v = bus(a, open_())
+            v = scratch(a, open_()) if stage == 4 else bus(a, open_())
             if stage == 2:
                 v = worst(v, port(a, open_()))
             elif stage == 4:
@@ -524,7 +543,7 @@ WAV_LO, WAV_HI = -120, 119   # WAV:DATA? carries counts in this range: the ends 
 VRT = (100, 101, 102, 103)   # VRT_TRIM_A, _B, VRT_OFFSET, VRT_CLIP: set to identity, so records hold the ADC's codes
 VRT_IDENTITY = (1024, 1024, 0, 0x8080)
 ADC_KEYS = [f"CHAN{c}:{x}" for c in (1, 2) for x in ("DISP", "PROB", "SCAL", "OFFS", "COUP")] + \
-    ["TIM:SCAL", "TIM:OFFS", "TRIG:SWE"]
+    ["TIM:SCAL", "TIM:OFFS", "TRIG:SWE", ":ACQuire:TYPE"]
 
 
 def mean(x) -> float:
@@ -689,7 +708,7 @@ class Bench:
         self.was = {k: s.query(k + "?") for k in ADC_KEYS}
         self.vrt = [int(s.query(f":DEBug:FPGA? {r}")) for r in VRT]
         for c in ("SYST:MODE SCOP", "RUN", "TRIG:SWE AUTO", "CHAN1:DISP 1", "CHAN2:DISP 1", f"TIM:SCAL {self.a.tb:g}",
-                  "TIM:OFFS 0"):
+                  "TIM:OFFS 0", ":ACQuire:TYPE NORM"):      # averages would hide a stray sample
             s.write(c)
         for ch in (1, 2):
             for c in ("PROB 1", f"SCAL {self.a.vdiv:g}", "OFFS 0", "COUP DC"):
@@ -735,6 +754,11 @@ def adc(a, s=None, sleep=time.sleep) -> int:
 def adc_codes(s, a, b, rec, sleep) -> int:
     """FE_POS stepped across the ADC's range, inputs open: a record a step (docs/gateware-bench.md stage 4)."""
     v = SAME
+    if a.phase is not None:
+        s.write(f":DEBug:ADC:EDGE {a.edge[0]},{a.edge[1]}")
+        if not set_phase(s, a.phase, sleep) or not held(s, "EDGE", a.edge):
+            return say(STOP, f"phase {a.phase}: the hold didn't stand")
+        rec["phase"], rec["edge"] = a.phase, a.edge
     for ch in a.ch:
         own = int(s.query(f":DEBug:ADC:POS? {ch}").split(",")[1])
 
@@ -762,7 +786,7 @@ def adc_codes(s, a, b, rec, sleep) -> int:
             steps.append(code_step(p, at(p)))
             if i % 50 == 0:
                 print(f"  {p}: mean {steps[-1]['mean']:+.1f}")
-        s.write(":DEBug:ADC:END")
+        s.write(f":DEBug:ADC:POS {ch},{own}")      # the phase's hold stays for the next channel
         verdict, lines = analyse_codes(steps, k * step)
         for line in lines:
             print(f"CH{ch}: {line}")
@@ -789,8 +813,46 @@ def set_phase(s, p: int, sleep) -> bool:
     return False
 
 
+def centre(s, a, b, ch: int, sleep) -> bool:
+    """FE_POS held where the square's low level lies between codes -1 and 0, so its noise changes every bit."""
+    def low(p: int) -> tuple[float, bool]:
+        s.write(f":DEBug:ADC:POS {ch},{p}")
+        sleep(a.settle)
+        b.record(ch)
+        x = b.record(ch)
+        lv = square_levels(x)
+        if lv is None:
+            return float("nan"), False
+        near = [v for v in x if abs(v - lv[0]) <= lv[2]]
+        return mean(near), min(x.count(-1), x.count(0)) >= len(x) // 200
+    p = int(s.query(f":DEBug:ADC:POS? {ch}").split(",")[1])
+    at, ok = low(p)
+    d = 64 if p <= 15000 else -64
+    k = (low(p + d)[0] - at) / d
+    if not abs(k) > 1e-3:       # nan too
+        return False
+    for _ in range(6):
+        p = min(30000, max(0, round(p - (at + 0.5) / k)))
+        at, ok = low(p)
+        if ok:
+            print(f"CH{ch}: FE_POS held at {p}, the low level at {at:+.1f}")
+            return True
+    return False
+
+
 def adc_phase(s, a, b, rec, sleep) -> int:
-    """ADC_PHASE 0-63 with each edge on the probe compensation square, then the long count in the window."""
+    """ADC_PHASE 0-63 with each edge on the probe compensation square, then the long count in the window. A wrong
+    moment shows where many bits change at once, so the square's low level must sit at 0 to -1 (all eight)."""
+    for ch in a.ch:
+        x = b.record(ch)
+        lv = square_levels(x)
+        if lv is None:
+            return say(STOP, f"CH{ch}: no square in the record: the probe on the compensation output?")
+        near0 = [sum(v == c for v in x) / len(x) for c in (-1, 0)]
+        print(f"CH{ch}: levels {lv[0]:.0f} and {lv[1]:.0f}; codes -1 and 0 in {near0[0]:.0%} and {near0[1]:.0%}")
+        if min(near0) < 0.005:
+            if not centre(s, a, b, ch, sleep):
+                return say(STOP, f"CH{ch}: the low level can't be put between codes -1 and 0: the phase isn't judged")
     table = {ch: {0: [0] * 64, 1: [0] * 64} for ch in a.ch}
     for e in (0, 1):
         s.write(f":DEBug:ADC:EDGE {e},{e}")
@@ -811,7 +873,8 @@ def adc_phase(s, a, b, rec, sleep) -> int:
     rec["sweep"] = {str(ch): {str(e): table[ch][e] for e in (0, 1)} for ch in a.ch}
     pick = choose(table, a.ch)
     if pick is None:
-        return say(STOP, "no phase is clean with any edge")
+        return say(STOP, "no phase is clean with any edge. If every phase is alike on both edges it is the signal, not "
+                         "the clock: trim the 10X probe, or judge less of each edge's tail with --guard 60")
     (ea, eb), start, length = pick
     pts = window_points(start, length)
     print(f"clean window: phases {start} to {(start + length - 1) % 64} ({length} of 64), edges A "
@@ -842,6 +905,8 @@ def adc_phase(s, a, b, rec, sleep) -> int:
     rec["long"] = long
     if any(k for r in long.values() for k in r["off"].values()):
         return say(STOP, "samples off the levels in the long count")
+    if length >= 64:
+        return say(ASK, "no phase showed a stray sample: the sweep didn't see the ADC's change, so it picks no phase")
     if length < a.min_window:
         return say(ASK, f"the clean window is {length} of 64 phases, under {a.min_window}")
     return say(SAME, f"no sample off the levels in {a.long:,} at each of {pts}; window {length} of 64")
@@ -1019,9 +1084,12 @@ def main(argv=None) -> int:
     p.add_argument("--ble", nargs="?", const="HDS25S", help="over the BLE bridge (its name)")
     p.add_argument("--ch", type=int, nargs="+", choices=(1, 2), default=[1, 2], help="channels (default both)")
     p.add_argument("--note", default="", help="what is connected")
-    p.add_argument("--vdiv", type=float, help="V/div of both channels (codes 0.1, phase 1)")
+    p.add_argument("--vdiv", type=float, help="V/div of both channels (default 0.1)")
     p.add_argument("--tb", type=float, default=5e-4, help="s/div (default 500 us: two channels, both levels)")
     p.add_argument("--settle", type=float, default=0.3, help="seconds after each change (default 0.3)")
+    p.add_argument("--phase", type=int, choices=range(64), metavar="0-63", help="codes: ADC_PHASE, held for the run")
+    p.add_argument("--edge", type=int, nargs=2, choices=(0, 1), default=[0, 0], help="codes: with --phase, A's and "
+                   "B's edge (1 falling)")
     p.add_argument("--per-step", type=float, default=1.0, help="codes: counts the mean moves a step (default 1)")
     p.add_argument("--records", type=int, default=2, help="phase: records a channel at each phase (default 2)")
     p.add_argument("--long", type=int, default=10_000_000, help="phase: samples a channel at each point of the "
@@ -1039,7 +1107,7 @@ def main(argv=None) -> int:
         ap.error("bus has no dry run: it refuses anything but our gateware anyway")
     if a.cmd == "adc":
         a.dry_run = False
-        a.vdiv = a.vdiv or (0.1 if a.what == "codes" else 1.0)
+        a.vdiv = a.vdiv or 0.1
     return {"files": files, "image": image, "map": lambda a: check_map([Path(p) for p in a.csv], traced()),
             "bus": bus, "port": port, "stage2": stage2, "stage3": stage3, "stage4": stage4, "sweep": sweep,
             "compare": compare, "adc": adc}[a.cmd](a)
