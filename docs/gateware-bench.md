@@ -501,16 +501,21 @@ DAC, E6, C5, D5). Tested one after the other: `+bench-g6` keeps the relays and t
      From ours to stock: `:SYSTem:GATEware:RELoad GOLDen`, no hands. From stock to ours: only **OWNER** off and on.
    - At 200 mV/div **WRITE** the firmware `-DBENCH_GROUPS=0x0E` (`build-ge`, `+bench-ge`): its first FE_ATT names no line, so no click.
    - `gw_bench.py relay` under stock, then under ours: `SAME` and one click at each of the two announced changes. Then `--ch 2`, the probe
-     moved. No click, a repeated one or a STOP: **OWNER** off.
+     moved. `relay` passes when the 500 mV/div reading is within half to twice the one at 200 (noise peaks count in it; a relay left behind is
+     off by about ten) and the return within 15 %. No click, a repeated one, or "the amplitude changes with the range": **OWNER** off. "The
+     scope refused a setting" or "no square" is the set-up: put it right and repeat.
+   - `--now` judges nothing: write its figures down.
 3. **The whole front end**, probes off: `.venv/bin/python tools/selfcal_check.py zero-means --label fh`, then
    `.venv/bin/python tools/selfcal_check.py diff stock fh`, and
    `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-open.json --note "inputs open"`, then
    `python3 tools/gw_bench.py compare out/bench/stock-open.json out/bench/fh-open.json`. Expect `SAME`.
-4. **OWNER:** the probe compensation output to both inputs; `sweep out/bench/fh-comp.json`, `compare` with
+   `diff`'s table has no limit of its own: report it.
+4. **OWNER:** the probe's switch back to **1X** (the baseline's), the compensation output to both inputs; `sweep out/bench/fh-comp.json`, `compare` with
    `stock-comp.json`: `SAME`.
 
 `compare` allows 0.2 division of mean, 3 % of pk-pk and 0.5 % of frequency by default (`--tol-div`, `--tol-pct`,
 `--tol-freq`), skipping readings clipped in either run. Goes on when each range and coupling reads as in the baseline.
+A STOP from `compare` in steps 3 and 4 is no danger: note the ranges and go on, unless a range is off by about ten (a relay): **OWNER** off.
 These are agreed for the first pass (owner, 2026-12-18); stage 1's repeated runs under stock show the real spread,
 and the tolerances are tightened to it.
 
@@ -521,10 +526,11 @@ Straight on from stage 5, its image and `+bench-ge` kept. Nothing on Gen Out. If
 
 1. No hands, nothing connected: `.venv/bin/python tools/singlesave_check.py` and `.venv/bin/python tools/openosc_scpi_check.py`. Pass: exit 0 each.
    Anything else: note the failed lines, go on, report at the end.
-2. `.venv/bin/python tools/respcheck.py` under stock and under ours. Pass: `*IDN?` replies and frames no slower than twice stock's.
-3. **OWNER:** the probe (10X) from the compensation output to CH1, 100 mV/div, trigger CH1 at 0.15 V; both channels on, then CH1 alone.
+2. `.venv/bin/python tools/respcheck.py` under stock and under ours. It always exits 0: compare the figures. Pass: `*IDN?` replies and frames
+   no slower than twice stock's; slower: note it, go on.
+3. **OWNER:** the probe (back to **10X**) from the compensation output to CH1, 100 mV/div, trigger CH1 at 0.15 V; both channels on, then CH1 alone.
    At every timebase from 5 ns to 10 ms/div: `:MEASure:CHANnel1:FREQ?` 1 kHz within 0.5 % wherever a full period is on the screen, pk-pk
-   0.33 V within 10 %, and a screenshot with the edge at the trigger marker. Pass: all of them. A wrong frequency or a record torn in
+   0.33 V within 10 % from 50 us/div up (faster, the screen may hold only part of the square: write it down), and a screenshot with the edge at the trigger marker. Pass: all of them. A wrong frequency or a record torn in
    two: STOP. An odd-looking trace: note it and go on.
 4. Triggers on the same signal: rising and falling, Normal with the level outside the signal (no capture), Single (one capture, then stopped).
 5. `oscm.py shot` of step 3's 200 us/div against stage 1's: graticule and trace colours the same; the pen may differ (note it).
@@ -539,7 +545,7 @@ done).
 1. Stage 5's image stays; only the firmware changes. First the owner's decision on E6 while shut ([gateware-plan.md](gateware-plan.md)).
    **WRITE** the release build (`build/app.bin`, every group; `*IDN?` without `+bench`). Nothing connected: output on,
    then off (`gen.c` opens the group and shuts it); rule 5's short first run.
-2. **OWNER**, agreeing to the generator: Gen Out to CH1. `.venv/bin/python tools/gencheck.py`: `all checks passed`.
+2. **OWNER**, agreeing to the generator: Gen Out to CH1. Output on first: with it off, about +3.5 V may stand on CH1. `.venv/bin/python tools/gencheck.py`: `all checks passed`.
 3. `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-gen.json --gen --note "loopback"`, then
    `python3 tools/gw_bench.py compare out/bench/stock-gen.json out/bench/fh-gen.json`: `SAME`.
 4. Then `viewcheck.py` and `stopcheck.py` (stage 6), and the open questions marked for stage 7.

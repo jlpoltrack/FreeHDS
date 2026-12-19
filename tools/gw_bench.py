@@ -555,8 +555,8 @@ def relay(a, s=None, sleep=time.sleep) -> int:
             return say(STOP, f"CH{ch} is at {here:g} V/div (probe 1x): set 200 mV/div first, or the start clicks too")
         keys_ = [*RELAY_KEYS] + [f"CHAN{ch}:{k}" for k in ("DISP", "PROB", "SCAL", "OFFS", "COUP")]
         with s.kept(*keys_):
-            for c in (f"CHAN{ch}:DISP 1", "RUN", "TIM:SCAL 0.0002", "TIM:OFFS 0", f"TRIG:EDGE:SOUR CHAN{ch}",
-                      "TRIG:EDGE:SLOP POS", "TRIG:SWE AUTO"):
+            for c in ("SYST:MODE SCOP", f"CHAN{ch}:DISP 1", "RUN", "TIM:SCAL 0.0002", "TIM:OFFS 0",
+                      f"TRIG:EDGE:SOUR CHAN{ch}", "TRIG:EDGE:SLOP POS", "TRIG:SWE AUTO"):
                 s.write(c)
             if a.now:
                 sleep(1.0)
@@ -574,11 +574,15 @@ def relay(a, s=None, sleep=time.sleep) -> int:
                 sleep(5.0)
                 got.append(s.measure(ch, "VAMP"))
                 print(f"CH{ch} {v:g} V/div: amplitude {got[-1]:.4g} V")
+            err = s.query(":SYST:ERR?")
+            if not err.startswith("0"):
+                return say(STOP, f"the scope refused a setting, so nothing is judged: {err}")
     finally:
         s.close()
     if not 0.2 <= got[0] <= 0.5:
         return say(STOP, "no square of about 0.33 V at 200 mV/div: the probe at 10X on the compensation output?")
-    if not (near(got[1], got[0], 0.2 * got[0]) and near(got[2], got[0], 0.05 * got[0])):
+    # Wide: ours reads noise peaks too, 16 counts of signal at 500 mV/div; a relay left behind is off by about ten
+    if not (0.5 * got[0] < got[1] < 2 * got[0] and near(got[2], got[0], 0.15 * got[0])):
         return say(STOP, "the amplitude changes with the range: the relay didn't follow, or not back")
     return say(SAME, "the same amplitude in both ranges and back; the owner's two clicks complete it")
 
@@ -999,12 +1003,20 @@ def adc_order(s, a, b, rec, sleep) -> int:
         s.write(f"TRIG:EDGE:SLOP {slope}")
         sleep(a.settle)
         b.record(1)
-        lag, flat, stray = [], 0, 0
+        lag, flat, stray, tail = [], 0, 0, 0
         for _ in range(a.edges):
             x = b.record(1)
             lanes = x[0::2], x[1::2]
             at = [crossing(lane, slope == "POS") for lane in lanes]
-            stray += sum(len(glitches(lane, a.guard) or []) for lane in lanes)
+            for lane, edge in zip(lanes, at):
+                off = glitches(lane, a.guard) or []
+                # A probe's tail is small and soon after the edge; a mistimed sample falls anywhere, mostly far off
+                lv = square_levels(lane) if off and edge is not None else None
+                soft = [k for k in off if lv and 0 < k - edge < 400 and
+                        min(abs(lane[k] - lv[0]), abs(lane[k] - lv[1])) < 0.15 * (lv[1] - lv[0])]
+                tail += len(soft)
+                stray -= len(soft)
+                stray += len(off)
             if at[0] is not None and at[1] is None:
                 flat += 1
             elif None not in at:
@@ -1017,8 +1029,9 @@ def adc_order(s, a, b, rec, sleep) -> int:
                              "compensation output?")
         # b half a clock after a passes the level half a clock earlier in its own count
         late = -mean(lag)
-        rec["order"][slope] = {"b_after_a_clocks": round(late, 3), "edges": len(lag), "stray": stray}
-        print(f"{slope}: half B samples {late * 8:+.1f} ns after half A ({len(lag)} edges), {stray} strays")
+        rec["order"][slope] = {"b_after_a_clocks": round(late, 3), "edges": len(lag), "stray": stray, "tail": tail}
+        print(f"{slope}: half B samples {late * 8:+.1f} ns after half A ({len(lag)} edges), {stray} strays"
+              + (f", {tail} in the edges' tails (the probe's trim)" if tail else ""))
         if stray:
             v = worst(v, say(STOP, "samples off the levels: the phase or edges don't suit interleaving"))
         if abs(late + 0.5) < 0.25:

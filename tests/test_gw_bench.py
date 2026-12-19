@@ -379,7 +379,7 @@ class Adc(unittest.TestCase):
 class Order(unittest.TestCase):
     """CH1 alone, interleaved: the compensation's edge through both halves, b a given time after a."""
 
-    def run_with(self, after=0.5, route=True, clock=0x23, square=True, rise=1.2):
+    def run_with(self, after=0.5, route=True, clock=0x23, square=True, rise=1.2, tail=0, late=0.0):
         class Scope(FakeAdc):
             slope = 1
 
@@ -396,6 +396,10 @@ class Order(unittest.TestCase):
                 at = lambda t: 82 * min(1, max(0, 0.5 + self.slope * (t - t0) / rise))  # noqa: E731
                 for n in range(1000):
                     a, b = (at(n), at(n + after)) if square else (0, 0)
+                    over = tail * self.slope * math.exp((t0 - n) / 80) if n > t0 else 0      # an untrimmed probe's
+                    a, b = a + over, b + over
+                    if self.rng.random() < late:
+                        b += 32                                 # a bit taken at the wrong moment
                     out += [round(v + self.rng.gauss(0, 0.4)) for v in (a, b if route else -55)]
                 return {}, out
         with tempfile.TemporaryDirectory() as d, redirect_stdout(io.StringIO()) as text:
@@ -411,6 +415,12 @@ class Order(unittest.TestCase):
             self.assertEqual(v, gb.STOP)
             self.assertIn("swapped", text)
         self.assertEqual(self.run_with(after=0)[0], gb.ASK)
+        v, text = self.run_with(tail=14)
+        self.assertEqual(v, gb.SAME)
+        self.assertIn("in the edges' tails", text)
+        v, text = self.run_with(late=1e-3)
+        self.assertEqual(v, gb.STOP)
+        self.assertIn("don't suit interleaving", text)
 
     def test_refused(self):
         for kw, word in ((dict(route=False), "stays flat"), (dict(square=False), "records have an edge"),
