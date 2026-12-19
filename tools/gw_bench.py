@@ -401,10 +401,34 @@ def stage3(a, *args, **kw) -> int:
     return stage2(a, *args, stage=3, **kw)
 
 
+def stage4(a, *args, **kw) -> int:
+    """Stage 4's first run: stage 2's, with the ADC clocked and its codes of the moment read from both halves."""
+    return stage2(a, *args, stage=4, **kw)
+
+
+def adc_live(a, s) -> int:
+    """Both halves' codes through ADC_LIVE with the clocks on: alive when they change; a still one may be clipped."""
+    try:
+        rd = lambda r: int(s.query(f":DEBug:FPGA? {r}"))  # noqa: E731
+        clock, word = rd(0x50), [rd(0x52) for _ in range(a.live)]
+    finally:
+        s.close()
+    if not clock & 1:
+        return say(STOP, "the ADC's clocks are off (ADC_CLOCK bit 0): this firmware doesn't open the ADC's group")
+    v = SAME
+    for name, shift in (("A", 0), ("B", 8)):
+        code = [(x >> shift & 255 ^ 128) - 128 for x in word]
+        print(f"ADC half {name}: {min(code)} to {max(code)}, mean {mean(code):.1f}, "
+              f"{len(set(code))} codes in {len(code)}")
+        if len(set(code)) == 1:
+            v = worst(v, say(ASK, f"half {name} stands at {code[0]}: clipped (its position line), or not running"))
+    return v if v != SAME else say(SAME, "both halves of the ADC give changing codes")
+
+
 def stage2(a, open_=None, reload_=None, sleep=time.sleep, now=time.monotonic, stage=2) -> int:
     """A stage's first run of our image: waits for the scope, its IDs, the bus test, the ADC port (stage 2) or the
     picture for LOOK_S (stage 3), then golden again, whatever happened."""
-    version = {2: 0x8001, 3: 1}[stage]
+    version = {2: 0x8001, 3: 1, 4: 1}[stage]
     open_, reload_ = open_ or (lambda: connect(a)), reload_ or golden
     print("waiting for the scope: switch it on now", flush=True)
     running, end = None, now() + 90
@@ -432,6 +456,8 @@ def stage2(a, open_=None, reload_=None, sleep=time.sleep, now=time.monotonic, st
             v = bus(a, open_())
             if stage == 2:
                 v = worst(v, port(a, open_()))
+            elif stage == 4:
+                v = worst(v, adc_live(a, open_()))
             else:
                 print(f"LOOK AT THE SCREEN for {LOOK_S} s: a still picture in the right colours?", flush=True)
                 sleep(LOOK_S)
@@ -969,9 +995,10 @@ def main(argv=None) -> int:
     p = sub.add_parser("port", help="the ADC port's count and raw balls, our gateware only")
     p.add_argument("--ble", nargs="?", const="HDS25S", help="over the BLE bridge (its name)")
     p.set_defaults(dry_run=False)
-    for name, what in (("stage2", "IDs, bus, ADC port"), ("stage3", f"IDs, bus, the picture for {LOOK_S} s")):
+    for name, what in (("stage2", "IDs, bus, ADC port"), ("stage3", f"IDs, bus, the picture for {LOOK_S} s"),
+                       ("stage4", "IDs, bus, the ADC's codes")):
         p = sub.add_parser(name, help=f"stage {name[-1]}'s first run: {what}, then golden again")
-        p.set_defaults(dry_run=False, ble=None, count=10_000_000, seed=1)
+        p.set_defaults(dry_run=False, ble=None, count=10_000_000, seed=1, live=200)
     for name, help_ in (("bus", "SCRATCH over the bus, our gateware only"), ("sweep", "readings over SCPI")):
         p = sub.add_parser(name, help=help_)
         p.add_argument("--ble", nargs="?", const="HDS25S", help="over the BLE bridge (its name)")
@@ -1014,8 +1041,8 @@ def main(argv=None) -> int:
         a.dry_run = False
         a.vdiv = a.vdiv or (0.1 if a.what == "codes" else 1.0)
     return {"files": files, "image": image, "map": lambda a: check_map([Path(p) for p in a.csv], traced()),
-            "bus": bus, "port": port, "stage2": stage2, "stage3": stage3, "sweep": sweep, "compare": compare,
-            "adc": adc}[a.cmd](a)
+            "bus": bus, "port": port, "stage2": stage2, "stage3": stage3, "stage4": stage4, "sweep": sweep,
+            "compare": compare, "adc": adc}[a.cmd](a)
 
 
 if __name__ == "__main__":

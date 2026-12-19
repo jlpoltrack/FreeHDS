@@ -81,7 +81,7 @@ class Pins(unittest.TestCase):
             gw_build.TOPS["fh_bench_top"]["drive"] = ("bus_d",)
             self.bad(own, "lcd_clk: fh_bench_top drives only")
         finally:
-            gw_build.TOPS["fh_bench_top"]["drive"] = ("bus_d", *gw_build.PANEL, *gw_build.SOUND)
+            gw_build.TOPS["fh_bench_top"]["drive"] = ("bus_d", *gw_build.PANEL, *gw_build.SOUND, *gw_build.ADC)
             gw_build.TOP = "fh_top"
 
     def test_bus_top(self):

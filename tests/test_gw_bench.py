@@ -3,6 +3,7 @@ stage 4's ADC analysis on synthetic records."""
 import argparse
 import csv
 import io
+import itertools
 import json
 import math
 import random
@@ -353,12 +354,14 @@ class Stage2(unittest.TestCase):
     """The one run of stage 2's image: golden is loaded again however it ends."""
 
     def run_with(self, version=0x8001, stage=gb.stage2, stuck=0, gateware="freehds", back=True, fail=0, broken=False,
-                 slow=False, hiccup=False, garbled=0):
+                 slow=False, hiccup=False, garbled=0, clock=1, codes=None):
         state = dict(gateware=gateware, tries=0, golden=0, t=0.0, garbled=garbled)
         links = []
 
         class Scope(Fake):
             def query(self, cmd):
+                if stage is gb.stage4 and cmd == f":DEBug:FPGA? {0x52}":
+                    return str(next(self.codes))
                 if cmd == "*IDN?" and state["garbled"]:
                     state["garbled"] -= 1
                     return "1"             # another query's reply
@@ -386,7 +389,8 @@ class Stage2(unittest.TestCase):
             if state["tries"] <= fail:
                 raise hds25s.HDS25SError("not there yet")
             s = Scope(stuck=stuck)
-            s.regs |= {5: version, 8: 1}
+            s.regs |= {5: version, 8: 1, 0x50: clock}
+            s.codes = itertools.cycle(codes or [0x01FF, 0x02FE, 0xFF00])
             self.assertTrue(all(x.closed for x in links), "the library's lock takes one link at a time")
             links.append(s)
             return s
@@ -394,7 +398,7 @@ class Stage2(unittest.TestCase):
         def sleep(t):
             state["t"] += t
         with redirect_stdout(io.StringIO()) as out:
-            v = stage(args(count=3_000_000), open_, sleep=sleep, now=lambda: state["t"])
+            v = stage(args(count=3_000_000, live=20), open_, sleep=sleep, now=lambda: state["t"])
         return v, state["golden"], out.getvalue()
 
     def test_good(self):
@@ -410,6 +414,17 @@ class Stage2(unittest.TestCase):
         self.assertNotIn("ADC port", text)
         self.assertEqual(self.run_with(stage=gb.stage3)[:2], (gb.STOP, 1))     # stage 2's image
         self.assertEqual(self.run_with(version=1, stage=gb.stage3, broken=True)[:2], (gb.STOP, 1))
+
+    def test_stage4(self):
+        run = lambda **kw: self.run_with(version=1, stage=gb.stage4, **kw)  # noqa: E731
+        v, golden, text = run()
+        self.assertEqual((v, golden), (gb.SAME, 1))
+        self.assertIn("ADC half A: -2 to 0, mean -1.1, 3 codes in 20", text)
+        self.assertIn("ADC half B: -1 to 2", text)
+        v, golden, text = run(codes=[0x7F00, 0x7F01])           # B clipped
+        self.assertEqual((v, golden), (gb.ASK, 1))
+        self.assertIn("half B stands at 127", text)
+        self.assertEqual(run(clock=0)[:2], (gb.STOP, 1))
 
     def test_golden_whatever_happens(self):
         for kw in (dict(version=0x0001), dict(stuck=0x100), dict(broken=True), dict(gateware="none")):

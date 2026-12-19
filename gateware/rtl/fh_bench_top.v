@@ -1,6 +1,6 @@
 // The image of the bench stages from 3 on (docs/gateware-bench.md): fh_top driving only the groups that have passed
-// and the one under test. Now: the bus, the panel, the buzzer, the probe compensation
-// and the meter's lines. The other groups' balls are inputs, read by nothing, each with
+// and the one under test. Now: the bus, the panel, the buzzer, the probe compensation,
+// the meter's lines and the ADC's clocks. The other groups' balls are inputs, read by nothing, each with
 // the weak pull of stock's level (tools/gw_build.py). A stage opens its group here, in TOPS and in drivers.py OPENED.
 `include "build_id.vh"
 module fh_bench_top (
@@ -12,8 +12,8 @@ module fh_bench_top (
     input         bus_nwe,
     input  [7:0]  adc_a,
     input  [7:0]  adc_b,
-    input         adc_clk_a,
-    input         adc_clk_b,
+    output        adc_clk_a,
+    output        adc_clk_b,
     input  [1:0]  adc_off,
     input  [1:0]  fe_att,
     input  [5:0]  fe_gain,
@@ -62,6 +62,8 @@ module fh_bench_top (
     assign bus_d = oe ? q : 16'hzzzz;
 
     wire        adc_on, adc_late;
+    clock_out adc_ca (.clk(clk_adc), .alive(lock), .on(adc_on), .late(1'b0), .pin(adc_clk_a));
+    clock_out adc_cb (.clk(clk_adc), .alive(lock), .on(adc_on), .late(adc_late), .pin(adc_clk_b));
     wire [7:0]  a_rise, a_fall, b_rise, b_fall;
     ddr_in adc_da (.clk(clk), .pin(adc_a), .rise(a_rise), .fall(a_fall));
     ddr_in adc_db (.clk(clk), .pin(adc_b), .rise(b_rise), .fall(b_fall));
@@ -91,6 +93,6 @@ module fh_bench_top (
     panel lcd (.clk(clk), .rst(rst), .live(live), .start(start), .valid(valid), .ready(ready), .rgb(hole ? below : rgb),
                .pin_clk(lcd_clk), .pin_hsync(lcd_hsync), .pin_vsync(lcd_vsync), .pin_de(lcd_de), .pin_rgb(lcd_rgb),
                .x(px_x), .y(px_y));
-    wire unused = &{1'b0, first, last, shut, clk_adc, adc_on, adc_late, adc_clk_a, adc_clk_b, adc_off, fe_att,
+    wire unused = &{1'b0, first, last, shut, adc_off, fe_att,
                     fe_gain, fe_dc, fe_bwl, fe_pos, dac_d, dac_clk, gen_off, gen_range, gen_offset};
 endmodule
