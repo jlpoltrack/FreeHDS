@@ -224,6 +224,7 @@ ssh. Nine things are not in git:
 | `out/gateware/fh_bus_top.bin`, stage 2's image | `tools/gw_build.py --top fh_bus_top --commit 6acd21e --seed 0` with TD, or a copy. Build ID `6ACD21E0`, SHA-256: `98f34158c63adb6165087c818be3f0d1f2d0372f3bcf715426380782b5798cf3` |
 | `out/gateware/fh_bench_top.bin`, stage 3's image | `tools/gw_build.py --top fh_bench_top --commit 4272301 --seed 0` with TD, or a copy. Build ID `42723010`, SHA-256: `113917cf723d1f06ab7cdd07d28137a123d99fe6466a70464dfa983afd5cc905` |
 | `out/gateware/fh_bench_top-2.bin`, stage 3's second image | `tools/gw_build.py --top fh_bench_top --commit 955a11a --seed 0` with TD, or a copy. Build ID `955A11A0`, SHA-256: `5fc451745264eda2de59642ed12ad5c007a6939ac966a76b1260102e4d36cdd0` |
+| `out/gateware/fh_bench_top-4a.bin`, stage 4's first image | `tools/gw_build.py --top fh_bench_top --commit 3c6e2ad --seed 0` with TD, or a copy. Build ID `3C6E2AD0`, SHA-256: `091e34c3513495f97aa3852a5bff1e02b07c6380df6d33e16eaa31eb1ddd114e` |
 | `out/fabric/stock-levels.csv`, the level stock's gateware gives each ball: the pulls of the mapping gateware and of stage 2's image (`gateware/pinmap/run.py` and `gw_build.py --top fh_bus_top` refuse without it; `--levels` for another path) | `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V8.bin out/fabric/fabric-map.json` (4 minutes), on the build host only; Owon's levels, so never copied into git |
 | `out/backup/<unique ID>/`, the unit's backup | `tools/re/backup.py` on the day; keep a second copy |
 
