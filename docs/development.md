@@ -220,6 +220,7 @@ ssh. Nine things are not in git:
 | `out/pinmap/fpga-V6.1.0.bin`, Owon's V6.1.0 image, the second witness | on the build host only (Owon's HDS272S V6.1.0 image: [gateware.md](gateware.md)). SHA-256: `41da9f2a7b8471bf947f6c2f2296ce294bf37ea845bc5310377bccdefd48a013` |
 | `out/pinmap/pinmap.bit`, the mapping bitstream for JTAG (the rescue) | as `pinmap.bin`. SHA-256 of the one made on 2026-12-18: `bb5b63ed45528a91ed901836b71fb25b1e3c2138f4b6979f8b42c5ca7fe5185f` |
 | `out/gateware/fh_bus_top.bin`, stage 2's image | `tools/gw_build.py --top fh_bus_top --commit 6acd21e --seed 0` with TD, or a copy. Build ID `6ACD21E0`, SHA-256: `98f34158c63adb6165087c818be3f0d1f2d0372f3bcf715426380782b5798cf3` |
+| `out/gateware/fh_bench_top.bin`, stage 3's image | `tools/gw_build.py --top fh_bench_top --commit 4272301 --seed 0` with TD, or a copy. Build ID `42723010`, SHA-256: `113917cf723d1f06ab7cdd07d28137a123d99fe6466a70464dfa983afd5cc905` |
 | `out/fabric/stock-levels.csv`, the level stock's gateware gives each ball: the pulls of the mapping gateware and of stage 2's image (`gateware/pinmap/run.py` and `gw_build.py --top fh_bus_top` refuse without it; `--levels` for another path) | `python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V8.bin out/fabric/fabric-map.json` (4 minutes), on the build host only; Owon's levels, so never copied into git |
 | `out/backup/<unique ID>/`, the unit's backup | `tools/re/backup.py` on the day; keep a second copy |
 

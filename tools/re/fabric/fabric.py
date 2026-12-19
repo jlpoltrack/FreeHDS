@@ -473,7 +473,7 @@ class Net:
         if g[0] == "const":
             return g[1]
         if g[0] == "none":
-            return 1
+            return getattr(self, "unset", 1)        # a wire nothing is found to drive reads 1 on the chip
         if g[0] != "cell" or g[4] == "q":
             raise KeyError(g)
         kind, ins = self.inputs(g)

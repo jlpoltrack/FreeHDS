@@ -126,7 +126,8 @@ class Gateware:
             f = scope.query(":SYST:GATE:INFO?").split(",")
         except ERR as e:
             raise ERR(f"{e}: is this FreeHDS's main image, with :SYSTem:GATEware?") from None
-        if len(f) != 6 or [int(x) for x in f[2:5]] != [0, GOLDEN, SLOT] or int(f[5]) < LINE:
+        if len(f) != 6 or not all(x.strip().isdecimal() for x in f[2:]) or \
+                [int(x) for x in f[2:5]] != [0, GOLDEN, SLOT] or int(f[5]) < LINE:
             raise ERR(f"another layout than this tool's: {f}")
         self.jedec, self.running = f[0], f[1]
 
@@ -137,6 +138,8 @@ class Gateware:
 
     def accepted(self, cmd: str):
         e = self.s.query(":SYST:ERR?")
+        if not e.strip():
+            raise ERR(f"no answer to whether {cmd.split(' ')[0]} was accepted")
         if not e.startswith("0"):
             raise Refused(f"the scope refused {cmd.split(' ')[0]}: {e} (battery low without USB, a job running, the "
                       "flash still busy, or stock's gateware where ours is needed)")

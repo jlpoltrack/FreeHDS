@@ -352,13 +352,18 @@ class Adc(unittest.TestCase):
 class Stage2(unittest.TestCase):
     """The one run of stage 2's image: golden is loaded again however it ends."""
 
-    def run_with(self, version=0x8001, stage=gb.stage2, stuck=0, gateware="freehds", back=True, fail=0, broken=False, slow=False):
-        state = dict(gateware=gateware, tries=0, golden=0, t=0.0)
+    def run_with(self, version=0x8001, stage=gb.stage2, stuck=0, gateware="freehds", back=True, fail=0, broken=False, slow=False,
+                 hiccup=False, garbled=0):
+        state = dict(gateware=gateware, tries=0, golden=0, t=0.0, garbled=garbled)
         links = []
 
         class Scope(Fake):
             def query(self, cmd):
+                if cmd == "*IDN?" and state["garbled"]:
+                    state["garbled"] -= 1
+                    return "1"             # another query's reply
                 if broken and cmd.startswith(":DEBug:FPGA:BUS?"):
+                    state["hiccup"] = hiccup
                     raise hds25s.HDS25SError("no reply")
                 if cmd == ":SYST:GATE:INFO?" and len(links) == 1 and slow:
                     raise hds25s.HDS25SError("half a reply")
@@ -376,6 +381,8 @@ class Stage2(unittest.TestCase):
 
         def open_():
             state["tries"] += 1
+            if state.pop("hiccup", False):
+                raise hds25s.HDS25SError("busy")     # the open that should load golden
             if state["tries"] <= fail:
                 raise hds25s.HDS25SError("not there yet")
             s = Scope(stuck=stuck)
@@ -408,8 +415,13 @@ class Stage2(unittest.TestCase):
         for kw in (dict(version=0x0001), dict(stuck=0x100), dict(broken=True), dict(gateware="none")):
             v, golden, text = self.run_with(**kw)
             self.assertEqual((v, golden), (gb.STOP, 1), kw)
-        v, golden, text = self.run_with(back=False)
+        v, golden, text = self.run_with(broken=True, hiccup=True)
         self.assertEqual((v, golden), (gb.STOP, 1))
+        self.assertIn("stock's gateware runs again", text)
+        self.assertEqual(self.run_with(garbled=3)[:2], (gb.SAME, 1))
+        v, golden, text = self.run_with(back=False)
+        self.assertEqual(v, gb.STOP)
+        self.assertGreater(golden, 1)           # asked again while ours still answers
         self.assertIn("SWITCH THE SCOPE OFF", text)
 
     def test_nothing_to_test(self):

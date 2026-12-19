@@ -41,6 +41,13 @@ class Drivers(unittest.TestCase):
                                   ([], [1], "nothing"), (["D14", "E15", None], [1] + [0] * 7, "register")):
             self.assertIn(why, drivers.enable_fault(names, table))
 
+    def test_polarity(self):
+        """An enable that drives at 0 would fight the MCU in every write: its table alone doesn't show it."""
+        pad = lambda p, treg="NONE": {"pattern": {"pad": p}, "reg": {"treg": [treg]}}  # noqa: E731
+        self.assertIsNone(drivers.pad_fault(pad("0000001000")))
+        self.assertIn("drives at 0", drivers.pad_fault(pad("0000000000")))
+        self.assertIn("register", drivers.pad_fault(pad("0000001000", "OUTCLK")))
+
     def test_open_groups(self):
         """Only the panel's balls are open beside the bus: no converter, relay, generator or meter ball."""
         out = drivers.signal_balls(drivers.OPENED)

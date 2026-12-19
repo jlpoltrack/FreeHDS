@@ -411,7 +411,7 @@ def stage2(a, open_=None, reload_=None, sleep=time.sleep, now=time.monotonic, st
     while running is None:
         try:
             running = runs(open_)
-        except (*lost(), IndexError) as e:     # IndexError: the loader, or half a reply
+        except (*lost(), IndexError, SystemExit) as e:     # the loader, half a reply, or one read as the identity
             if now() > end:
                 return say(STOP, f"no scope on USB after 90 s ({e}): switch it off")
             sleep(0.3)
@@ -435,8 +435,8 @@ def stage2(a, open_=None, reload_=None, sleep=time.sleep, now=time.monotonic, st
             else:
                 print(f"LOOK AT THE SCREEN for {LOOK_S} s: a still picture in the right colours?", flush=True)
                 sleep(LOOK_S)
-    except (*lost(), ValueError, IndexError) as e:
-        v = say(STOP, f"the run broke off: {e}")
+    except (*lost(), ValueError, IndexError, SystemExit, KeyboardInterrupt) as e:
+        v = say(STOP, f"the run broke off: {e or type(e).__name__}")
     finally:
         back = reload_(a, open_, sleep, now)
         print(f"our image ran {now() - start:.0f} s after USB came up")
@@ -454,21 +454,24 @@ def runs(open_) -> str:
 
 
 def golden(a, open_, sleep, now) -> str:
-    """The FPGA loads stock's golden copy; what runs afterwards. The firmware starts over, so the link may break."""
+    """The FPGA loads stock's golden copy; what runs afterwards. The firmware starts over, so the link may break. Asked
+    again for as long as ours still answers: one lost link must not leave it running."""
     end, got = now() + 30, "nothing answers"
-    try:
-        with contextlib.closing(open_()) as s:
-            s.write(":SYST:GATE:REL GOLD")
-    except lost():
-        pass
     while now() < end:
-        sleep(1.0)
         try:
-            got = runs(open_)
+            with contextlib.closing(open_()) as s:
+                s.write(":SYST:GATE:REL GOLD")
+        except lost():
+            pass
+        for _ in range(8):          # it is back within about 5 s; until then nothing answers
+            sleep(1.0)
+            try:
+                got = runs(open_)
+            except (*lost(), IndexError, SystemExit):
+                continue
             if got == "stock":
                 return got
-        except (*lost(), IndexError):
-            pass
+            break
     return got
 
 

@@ -43,6 +43,17 @@ def enable_fault(names, table):
     return None
 
 
+def pad_fault(r):
+    """What is wrong with a data ball's pad (fpgaio.decode), or None: its enable drives at 1 (place 6 of the pad's
+    pattern, TD's TSINV: set in V8 and in every tri-state design of ours, clear for one that drives at 0) and passes no
+    register of the pad."""
+    if r["pattern"]["pad"][6] != "1":
+        return "its enable drives at 0: it would drive whenever it isn't read"
+    if r["reg"]["treg"] != ["NONE"]:
+        return "its enable passes a register"
+    return None
+
+
 def enable_wire(x, y, pad):
     """The wire of a left or bottom pad's output enable (`ts`), which the chip map lacks on the bottom edge: as TD's
     netlists of three tri-state designs of our own have it, for all 16 data balls (2026-12-19). x = 0: the left edge."""
@@ -65,8 +76,13 @@ def faults(image, db_path=MAP, out=()):
         if t.balls[b]["direction"] != "in/out":
             bad.append(f"{b}: {t.balls[b]['direction']}, not in/out")
             continue
-        leaf, table = t.n.table(t.n.src(*enable_wire(*trace.pad_tile(t.balls[b]["site"]))))
-        why = enable_fault([t.ball(c) for c in leaf], table)
+        wire = t.n.src(*enable_wire(*trace.pad_tile(t.balls[b]["site"])))
+        leaf, table = t.n.table(wire)
+        why = pad_fault(t.balls[b]) or enable_fault([t.ball(c) for c in leaf], table)
+        t.n.unset = 0           # an input with nothing found on it may not matter either way
+        if not why and t.n.table(wire)[1] != table:
+            why = "its enable hangs on a wire whose source isn't known"
+        t.n.unset = 1
         if why:
             bad.append(f"{b}: {why}")
     return bad
