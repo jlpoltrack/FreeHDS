@@ -1,5 +1,6 @@
-// A panel that accepts stock's timing and nothing else (docs/gateware-tracing.md "Stock's numbers"). It samples on both
-// edges of the pixel clock, which must agree, rebuilds the picture, and decodes the setup port.
+// A panel that accepts the timing of stock's V8 image and nothing else (docs/gateware-registers.md "The panel's
+// timing"). It samples on both edges of the pixel clock, which must agree, rebuilds the picture, and decodes the
+// setup port, whose clock and data rest high between words.
 `timescale 1ns/1ps
 module panel_model #(parameter real MIN_NS = 30.0) (
     input        px_clk, hsync, vsync, de, reset, cs, scl, sda,
@@ -14,7 +15,7 @@ module panel_model #(parameter real MIN_NS = 30.0) (
     realtime   changed, edge_at, scl_at;
     initial begin
         errors = 0; frames = 0; words = 0; h = 0; v = 0; shown = 0; n = 0;
-        synced = 0; hs_was = 1; vs_was = 1;
+        synced = 0; hs_was = 0; vs_was = 0;
         changed = 0; edge_at = 0; scl_at = 0;
     end
     task wrong(input [8*40-1:0] what);
@@ -36,11 +37,11 @@ module panel_model #(parameter real MIN_NS = 30.0) (
         wrong("the clock's edges see different data");
     always @(posedge px_clk) begin
         at_rise = {hsync, vsync, de, rgb};
-        if (hs_was && !hsync) begin
-            if (synced && h != 335) wrong("line length");
+        if (!hs_was && hsync) begin
+            if (synced && h != 374) wrong("line length");
             h = 0;
-            if (vs_was && !vsync) begin
-                if (synced && (v != 243 || shown != 76800)) wrong("frame length");
+            if (!vs_was && vsync) begin
+                if (synced && (v != 263 || shown != 76800)) wrong("frame length");
                 if (synced) frames = frames + 1;
                 synced = 1;
                 v = 0;
@@ -48,9 +49,9 @@ module panel_model #(parameter real MIN_NS = 30.0) (
             end else v = v + 1;
         end else h = h + 1;
         if (synced) begin
-            if (hsync !== (h != 0)) wrong("HSYNC");
-            if (vsync !== (v != 0)) wrong("VSYNC");
-            if (de !== (h >= 10 && h < 330 && v >= 2 && v < 242)) wrong("data enable");
+            if (hsync !== (h < 4)) wrong("HSYNC");
+            if (vsync !== (v < 4)) wrong("VSYNC");
+            if (de !== (h >= 49 && h < 369 && v >= 16 && v < 256)) wrong("data enable");
             if (de) begin
                 picture[shown] = rgb;
                 shown = shown + 1;
@@ -58,6 +59,9 @@ module panel_model #(parameter real MIN_NS = 30.0) (
         end
         hs_was = hsync;
         vs_was = vsync;
+    end
+    always @(scl, sda, cs) begin
+        #0.001 if (reset === 1'b1 && cs === 1'b1 && {scl, sda} !== 2'b11) wrong("the idle port's lines not high");
     end
     always @(negedge cs) begin
         n = 0;

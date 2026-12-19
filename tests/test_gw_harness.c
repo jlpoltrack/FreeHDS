@@ -61,8 +61,16 @@ static void frame_check(void) {
     }
     CHECK(fpga_read(0x02) == (0x8000 | 19200));  // the gate, and every word taken
     fpga_write(0x02, 0);
+    // two whole frames after the last word, the second one timed: 375 x 264 pixels of 19 clocks
     uint32_t seen = gw_panel_frames();
-    while (gw_panel_frames() < seen + 2) gw_run_us(100);  // a whole frame after the last word
+    uint64_t end = gw_clocks() + 10000000U, at = 0;
+    while (gw_panel_frames() < seen + 3 && gw_clocks() < end) {
+        gw_run_us(20);
+        if (!at && gw_panel_frames() == seen + 2) at = gw_clocks();
+    }
+    uint64_t frame = gw_clocks() - at;
+    CHECK(gw_panel_frames() == seen + 3 && frame > 1881000 - 2600 && frame < 1881000 + 2600);
+    if (!gw_panel_frames()) return;
     const uint16_t *px = gw_panel_frame();
     unsigned wrong = 0;
     for (unsigned y = 0; y < 240; y++)
@@ -124,16 +132,23 @@ int main(void) {
         gw_get_pins(&pins);
         CHECK((pins.meter >> 1 & 1U) == aa[i] >> 1);
     }
-    unsigned high = 0, edges = 0;  // T13 by itself: two periods of 2,315 clocks, 1,204 high in each
-    bool was = pins.meter & 1U;
-    for (unsigned i = 0; i < 2 * 2315; i++) {
-        gw_run_clocks(1);
+    // T13: low while bit 0 is 0; with it, 1,204 clocks high in every 2,315
+    for (unsigned on = 0; on < 2; on++) {
+        fpga_write(FPGA_METER, (uint16_t)on);
+        gw_run_clocks(4);
+        unsigned high = 0, edges = 0;
         gw_get_pins(&pins);
-        high += pins.meter & 1U;
-        edges += (bool)(pins.meter & 1U) != was;
-        was = pins.meter & 1U;
+        bool was = pins.meter & 1U;
+        for (unsigned i = 0; i < 2 * 2315; i++) {
+            gw_run_clocks(1);
+            gw_get_pins(&pins);
+            high += pins.meter & 1U;
+            edges += (bool)(pins.meter & 1U) != was;
+            was = pins.meter & 1U;
+        }
+        CHECK(high == on * 2 * 1204 && (on ? edges >= 3 && edges <= 4 : edges == 0));
     }
-    CHECK(high == 2 * 1204 && edges >= 3 && edges <= 4);
+    fpga_write(FPGA_METER, 0);
 
     // The ADC's bytes from the harness: ADC_LIVE is {B, A} as the rising edge took them; offset binary flips bit 7
     gw_adc_source(adc_bytes, NULL);

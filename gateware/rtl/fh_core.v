@@ -111,8 +111,8 @@ module fh_core #(
                      .pin_light(backlight),
                      .pin_buzzer(buzzer), .pin_comp(probe_comp));
     // Stock's meaning at stock's index, unlocked: meter.c writes it under either gateware, and no current path is here
-    meter_out meter_lines (.clk(clk), .wr(wr), .wa(wa), .wd(wd[1:0]), .ra(ra), .rd(rd_meter), .pin_func(meter[1]),
-                           .pin_wave(meter[0]));
+    meter_out meter_lines (.clk(clk), .alive(alive), .wr(wr), .wa(wa), .wd(wd[1:0]), .ra(ra), .rd(rd_meter),
+                           .pin_func(meter[1]), .pin_wave(meter[0]));
     assign px_hole = hole || !layers[0];
     shot snap (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_shot), .on(s_on),
                .mcu_on(layers[0]), .f_addr(s_fa), .f_rdata(f_back), .value(s_val), .rgb(s_rgb), .sx(s_x),

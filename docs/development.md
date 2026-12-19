@@ -78,7 +78,7 @@ and runtime build with its own flags (its list of `-Wno-*`) and without sanitize
 the C one's (`gcc-16` takes `g++-16`, `clang` `clang++`, `cc` `c++`; `-DCMAKE_CXX_COMPILER=` names another), of the
 same kind and version, and must link with the sanitizers, whose runtimes would otherwise differ. Without it, or
 without Verilator (as in CI), ctest reports the model tests (`gw_*`) Skipped and the configure says why (`gateware
-model tests skipped: ...`). `gw_harness` takes about 1.4 s alone (3.2 million clocks at 2.2 million a second),
+model tests skipped: ...`). `gw_harness` takes about 2.6 s alone (5.7 million clocks at 2.2 million a second),
 `gw_scope` about 48 s (490 ms of model time, then two more boots: the attenuator's 100 ms rest and settle, and a 5 M-word
 trigger delay).
 
@@ -133,13 +133,14 @@ signals of known frequency at FREQ_LEVEL, each lane its own, near a level with n
 below 12 (12) and above it, without edges, gates of 0, 1 and 2 ms, a slow noisy signal while passes show a narrow range,
 a reset mid-gate), `flip` (acquire, the read port and the traces
 together: records that complete or are written over during a pass, PRE and POST written during a capture, bit 6),
-`panel` (the loader's register writes from `src/lcd.c`, then every pixel and edge against a panel model with stock's
-timing, and `panel.v`'s own 5 clocks either side of the pixel clock's edges), `capture` (the full record through the pads at the bus's pace, the test pattern, a trigger delay inside the
+`panel` (the loader's register writes from `src/lcd.c`, then every pixel and edge against a panel model with the timing
+of stock's V8 image, and `panel.v`'s own 5 clocks either side of the pixel clock's edges; the panel's reset, the setup
+port's start after a write and its lines high between words, the frame's start 16 lines ahead of its first pixel), `capture` (the full record through the pads at the bus's pace, the test pattern, a trigger delay inside the
 record and one past 2^16 words, 250 MS/s from a model of the ADC, the lock on its clock), `gen` (the generator through the pads: src/gen.c's tables, this unit's stored levels, every
 engine, changes while playing, each DAC code against `gateware/sim/gen_model.py`; the PWMs' duty; mid-scale whenever it
 doesn't play, the clock stopped before and in mid-run), `meter` (T13 clock for clock against stock's 1,204 high and
-1,111 low from the first clock, through the lock and our reset; METER and T14 as `meter.c` writes them, never unlocked,
-held through our reset; both low with no clock), `start` (package G: `fh_top` from configuration with no write: every
+1,111 low while METER's bit 0 is 1, turned on and off from 40 places in the period, low otherwise and without the
+PLL's lock; METER and T14 as `meter.c` writes them, never unlocked, held through our reset; both low with no clock), `start` (package G: `fh_top` from configuration with no write: every
 index of `fh_regs.vh` read against the Reset column of [gateware-registers.md](gateware-registers.md), and every output
 ball's levels over 5 ms, judged as `stocklevels.py` judges stock's, against `out/fabric/stock-levels.csv`; without that
 file the levels are only shown, with a note. The differences it accepts, each with its reason, are in

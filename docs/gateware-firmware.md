@@ -127,13 +127,13 @@ answers and bus errors.
 **Not modelled:** the PLL and its lock (always locked), a reload (`REBOOT_KEY` counted in the pins, not done), the ADC
 itself (its clock, phase and lanes: the test gives the bytes the pads would take). `gen.c`'s table port goes through
 `fpga_write` since step 4, so the model sees it. About 2.5 million clocks a second on
-the 8-core build machine, 50 times slower than the FPGA: a panel frame (12.5 ms) takes 0.6 s.
+the 8-core build machine, 50 times slower than the FPGA: a panel frame (15 ms) takes 0.8 s.
 
 `tests/test_gw_harness.c`: ready 0.52 ms after the start through `fpga_wait_ready`'s loop, IDs `4648` `4453`, VERSION,
 BUILD, STATUS, scratch, the lock (OPEN refused while locked, the key, the generator's group on E6, a wrong key
-closing all), palette, backlight and layers, `meter.c`'s METER values on T14 with the lock closed and T13's 1,204 of
-2,315 clocks high, ADC_LIVE from the harness's bytes, a frame written through `01` seen on
-the panel pixel by pixel, the clocks per access, and `scope_hw_ours` true and `scope_hw_choose` keeping stock's
+closing all), palette, backlight and layers, `meter.c`'s METER values on T14 with the lock closed, T13 low with
+bit 0 at 0 and 1,204 of 2,315 clocks high with it at 1, ADC_LIVE from the harness's bytes, a frame written through `01`
+seen on the panel pixel by pixel, a frame's 375 x 264 pixels of 19 clocks, the clocks per access, and `scope_hw_ours` true and `scope_hw_choose` keeping stock's
 backend on what the model answers.
 
 ## Our backend (step 3)
@@ -172,7 +172,8 @@ runs it through `scope.h` on the harness. What it does, and what it leaves:
 - **Trace view:** each record's view puts its measured trigger (PRE - DELAY, SUB, FRAC) on x 160 - h, off the screen
   when h is past 148, with the step in 8.16 (TRACE_STEP and TRACE_STEP_FINE), and the gain and raise
   of a V/div changed since the stop (stock's `6C`-`71`). While a capture runs the columns are held; a record's own
-  pass is drawn before the next capture starts (at most 50 ms waited), so no record is drawn with another's view.
+  pass is drawn before the next capture starts (at most 50 ms waited, where the next frame's pass ends within 16), so
+  no record is drawn with another's view.
 - **Readout:** `record` and `screen` read RD_POS/RD_DATA; the screen gives 300 (max, min) columns of the trace view.
   `window` gives the view's start and the measured trigger. A one-channel record has no CH2: zeros. While captures
   follow each other one may complete during a read, and the gateware then reads the new record: ACQ_STATUS bit 3 is
@@ -287,7 +288,7 @@ is replaced by RAM there (`test_refs` covers its flash). `test_scope_ui` runs `s
   `gen.c`'s writes are unchanged (no group: `scope_gen_group` is NULL). Its table port goes through `fpga_write`
   (it wrote the pointer `fpga_reg`). A UART table survives off and on unless a load happened while shut.
 
-Tests (`test_gw_display`, about 26 s for 404 ms of model time): the scope screen drawn by `frame.c` over the FPGA's
+Tests (`test_gw_display`, about 31 s for 487 ms of model time): the scope screen drawn by `frame.c` over the FPGA's
 traces and read off the panel. The trigger marker's apex on the trace's level crossing within a pixel at 5 us/div (h
 0, 40, a stopped pan to -70), 500 ns/div with two channels, and 5 ns/div (h 0, -60), and the edge arrow with h 3000
 (delayed past the record); time cursors placed at the record's rising crossings land on the trace's crossings within

@@ -18,7 +18,7 @@ module tb_top;
                 .fe_bwl(),
                 .fe_pos(), .lcd_clk(px_strobe), .lcd_de(de), .lcd_rgb(px_rgb), .lcd_hsync(), .lcd_vsync(), .lcd_reset(),
                 .lcd_cs(), .lcd_scl(), .lcd_sda(), .backlight(), .buzzer(), .probe_comp());
-    defparam dut.lcd.CLKS = 5;                   // 3.3 ms a frame; tb_panel has the real clock
+    defparam dut.lcd.CLKS = 5;                   // 4 ms a frame; tb_panel has the real clock
     defparam dut.lcd.RISE = 1;
     defparam dut.lcd.FALL = 3;
 

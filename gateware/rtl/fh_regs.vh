@@ -27,7 +27,7 @@
 `define R_SHOT_DATA   8'hA3   // the band's next pixel, RGB565 as the panel shows it
 `define R_SHOT_READY  8'hA4
 `define R_SHOT_ON     8'hA5
-`define R_METER       8'hAA   // bit 1 on T14, the meter's function line; bit 0 reaches no ball (stock V6.1.0)
+`define R_METER       8'hAA   // bit 0 lets the 54 kHz onto T13 (*likely* U15's power); bit 1 on T14, the function line
 `define R_BUZZER      8'hAB
 `define R_BACKLIGHT   8'hAD
 `define R_PALETTE     8'hC0  // C0-CC: pixel values 3-15

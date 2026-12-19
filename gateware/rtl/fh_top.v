@@ -35,7 +35,7 @@ module fh_top (
     output        backlight,
     output        buzzer,
     output        probe_comp,
-    output [1:0]  meter         // T13: stock's free-running 54 kHz; T14: the meter's function line (METER bit 1)
+    output [1:0]  meter         // T13: stock's 54 kHz while METER bit 0 is 1; T14: the meter's function line (bit 1)
 );
     wire clk, clk_adc, lock, step, earlier, step_done;
     pll_125 pll (.clk_10m(clk_10m), .clk_125m(clk), .clk_adc(clk_adc), .lock(lock), .step(step), .earlier(earlier),

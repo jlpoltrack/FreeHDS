@@ -16,14 +16,10 @@ REGS = ROOT / "gateware/rtl/fh_regs.vh"
 LEVELS = ROOT / "out/fabric/stock-levels.csv"
 CLOCK_NS = 8
 
-# Ports whose levels may differ from stock's, each with its reason; the check fails on any other difference
+# Ports whose levels may differ from stock's, each with its reason and all its bits; any other difference fails
 ACCEPTED = {
     "lcd_rgb": "the panel's pixel data: ours shows the frame store, whose contents configuration doesn't set, and "
-               "stocklevels.py doesn't run stock's RAM (its L13 has no data wire at all); no hazard on a data line",
-    "lcd_scl": "open: docs/gateware-tracing.md has stock's J14 and K12 registers start at 1 and the clock always "
-               "running (ours does that), stocklevels.py's run with their pad reset gives 0; stage 1 watches them "
-               "(docs/gateware-bench.md)",
-    "lcd_sda": "the same as lcd_scl",
+               "stocklevels.py doesn't run stock's RAM; no hazard on a data line",
 }
 
 
@@ -170,7 +166,7 @@ def check_pads(lines, levels_path=LEVELS):
         elif not fits(row, (level, how), first):
             why = f"{port} on {b}: ours {how} {level} (at configuration {first}), stock's {row['how']} {row['level']}"
             if key in ACCEPTED:
-                accepted.setdefault(key, []).append(port)
+                accepted[key] = [p for p in ours if p.split("[")[0] == key]
             else:
                 bad.append(why)
     names = {p.split("[")[0] for p in ours}

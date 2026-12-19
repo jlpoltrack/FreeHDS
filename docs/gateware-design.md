@@ -18,10 +18,10 @@ core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one
 | `frame_port.v`, `frame_store.v`, `palette.v` | The MCU's frame into 38 ERAM9K blocks (one read port, the panel's first) and back out, and its colours |
 | `shot.v` | The screen read back as stock's screenshot (`A0`-`A5`), without a buffer: each pixel made on demand from the frame store's MCU port, the palette and the trace layer, traces and graticule included, the next one ahead |
 | `frame_reader.v` | The frame as a stream of RGB565 pixels with valid and ready: the interface a panel driver takes |
-| `panel.v` | The panel's timing with stock's counts ([gateware-tracing.md](gateware-tracing.md#stocks-numbers)), at 125 MHz / 19 |
-| `panel_port.v` | The panel's reset and the serial port to its setup registers; which layers are shown |
+| `panel.v` | The panel's timing with the counts of stock's V8 image ([gateware-registers.md](gateware-registers.md#the-panels-timing)), at 125 MHz / 19 |
+| `panel_port.v` | The panel's reset and the serial port to its setup registers, as V8's; which layers are shown |
 | `board_out.v` | Backlight, buzzer, the probe compensation's 1 kHz |
-| `meter_out.v` | The meter's lines as stock V6.1.0's: T14 from `AA` bit 1, T13 its free-running 54 kHz; open, with no reset |
+| `meter_out.v` | The meter's lines as stock V8's: T14 from `AA` bit 1, T13 a 54 kHz wave while `AA` bit 0 is 1; open, with no reset (T13 low without the PLL's lock) |
 | `adc_port.v`, `adc_phase.v`, `vendor/clock_out.v` | The ADC's data pads, its two clocks (off until the MCU unlocks, opens the ADC group and turns them on) and their phase, and a test pattern |
 | `trigger.v`, `trig_step.v` | Every trigger kind on two levels with hysteresis, holdoff and AC coupling, on every sample, two a clock, and the crossing's place between two samples |
 | `acquire.v` | One capture: decimation, peak detect, high resolution, roll, pre-trigger ring, a trigger delay of up to 16.7 M words (a counter, no memory), auto and forced triggers; keeps the last complete record shown in its half of the ring while the next fits the other |
@@ -39,8 +39,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-19 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed at place seed 0, the median of build IDs 0000000, 1111111 and 2222222 | 11443 (58.4 %) | 10258 (52.3 %) | 61 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 130.3 MHz; 0.32 ns to spare at 125 MHz after 0.3 ns for jitter (0.15-0.33) |
-| Yosys | 29014 (148.0 %) | 11513 (58.7 %) | 16 ERAM32K, 62 ERAM9K | no timing |
+| TD 2026.2 SP1, routed at place seed 0, the median of build IDs 0000000, 1111111 and 2222222 | 11437 (58.4 %) | 10248 (52.3 %) | 61 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 129.2 MHz; 0.26 ns to spare at 125 MHz after 0.3 ns for jitter (0.17-0.30) |
+| Yosys | 29067 (148.3 %) | 11512 (58.7 %) | 16 ERAM32K, 62 ERAM9K | no timing |
 
 The trigger delay, the finer trace step and the counters' own levels (2026-12-18) added 238 LUTs and 252 registers in
 TD. On the way the worst path moved by more than 1 ns from run to run, to 106.7 MHz at worst, as placement changed:
@@ -78,6 +78,9 @@ worst path had +0.32, +0.33 and +0.15 ns at high effort (-1.44, +0.31 and -0.32 
 TD's default (+0.19, +0.18 and +0.15 before); 70 LUTs and 37 registers more. `gw_build.py` places with seed 0 and
 tries seeds 1-3 only while timing fails ([development.md](development.md#gateware)).
 
+The panel, setup port and meter lines of stock's V8 image (2026-12-19, the table) changed the size by under 20 LUTs; the
+three build IDs had 0.17, 0.26 and 0.30 ns to spare, within the spread placement gives.
+
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
 
@@ -95,7 +98,7 @@ What differs from the first thoughts, and why:
 - **The display keeps stock's indexes** (`01`, `02`, `49`, `C0`-`CC`) instead of `C0`-`DF`: Owon's bootloader and our
   resident loader use them whatever gateware runs.
 - **One clock so far.** The frame is read at 125 MHz with a pace set by the panel driver, whose pixel clock is a register:
-  6.58 MHz against stock's 6.49 (*likely*), 80 frames a second. A panel that needs its own clock would need the frame
+  6.58 MHz against stock's 6.49 (*likely*), 66.5 frames a second. A panel that needs its own clock would need the frame
   store's read side to cross into it.
 - **The PLL's feedback stays inside it.** Through a clock output, TD warned of an unpredictable delay, and the clock's
   phase against the oscillator doesn't matter here.

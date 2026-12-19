@@ -36,10 +36,13 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   until the stored ranges are in, and a record completed between polls is no longer lost at a Stop. A bench-only
   build option `-DBENCH_GROUPS=<mask>` opens our gateware's groups one at a time (`*IDN?` ends `+bench-g<mask>`).
   Stock's gateware is driven exactly as before. Not yet run on a scope.
-- Our gateware drives the meter's two FPGA lines as stock's V6.1.0 does: the function line from stock's register `AA`,
-  which the meter writes unchanged, and stock's free-running 54 kHz on the other
+- Our gateware drives the meter's two FPGA lines as stock's V8 image does, from stock's register `AA`, which the meter
+  writes unchanged: the function line, and a 54 kHz wave (*likely* the meter chip's power) only while the meter is on
   ([docs/gateware-registers.md](docs/gateware-registers.md#the-meters-lines)). A test now fails if our gateware leaves
   any ball stock uses without a port. Not yet run on a scope.
+- Our gateware's panel timing, panel reset and setup port are those of stock's V8 image, which the owner's scopes run,
+  no longer V6.1.0's: 375 x 264 pixel clocks, 66.5 frames a second, syncs high
+  ([docs/gateware-registers.md](docs/gateware-registers.md#the-panels-timing)). Not yet run on a scope.
 - Checks of our whole gateware image before it is first loaded ([docs/gateware-bench.md](docs/gateware-bench.md)
   stage 3): a simulation reads every register from configuration against its documented start value and compares
   each output ball's levels with stock's; every build holds its I/O (ball, direction, standard, drive, pull, slew)

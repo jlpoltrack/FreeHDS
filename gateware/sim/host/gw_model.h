@@ -30,7 +30,7 @@ struct gw_pins {
     uint16_t dac;
     bool gen_off, gen_range, gen_offset;
     bool backlight, buzzer, probe_comp, lcd_reset;
-    uint8_t meter;  // bit 0 T13 (stock's 54 kHz), bit 1 T14 (METER bit 1)
+    uint8_t meter;  // bit 0 T13 (stock's 54 kHz while METER bit 0 is 1), bit 1 T14 (METER bit 1)
     uint32_t reboots;  // reload requests (REBOOT_KEY) since gw_open
     uint8_t reboot_addr;
 };

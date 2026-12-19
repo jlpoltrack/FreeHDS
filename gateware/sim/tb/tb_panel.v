@@ -28,6 +28,17 @@ module tb_panel;
     integer errors, i, count, sent, bad, last, out;
     realtime t0, high, period;
 
+    // The frame's start leads its first pixel by 16 lines: 114,000 clocks, where a trace pass takes up to 66,000
+    integer lead, short_lead, leads;
+    initial {lead, short_lead, leads} = 0;
+    always @(posedge dut.clk) begin
+        if (dut.start) lead = 0;
+        else lead = lead + 1;
+    end
+    always @(posedge de) if (lcd.synced && lcd.v == 16) begin     // the model counts the line at the clock after
+        leads = leads + 1;
+        if (lead < 114000 || lead > 115500) short_lead = short_lead + 1;
+    end
     integer in_reset;                         // select low while the panel is in reset
     initial in_reset = 0;
     always @(negedge cs) if (rst_n === 1'b0 && $realtime > 0) begin     // at 0: the simulator's start values
@@ -54,7 +65,11 @@ module tb_panel;
     task compare(input black);
         begin
             last = lcd.frames;
-            wait (lcd.frames == last + 2);        // the first may have been half shown at the change
+            fork : shown                          // the first may have been half shown at the change
+                wait (lcd.frames == last + 2) disable shown;
+                #50000000 disable shown;
+            join
+            check(lcd.frames == last + 2, "no frames on the panel");
             bad = 0;
             for (i = 0; i < 76800; i = i + 1) if (lcd.picture[i] !== (black ? 16'd0 : want[i])) bad = bad + 1;
             if (bad != 0) $display("%0d pixels wrong", bad);
@@ -84,7 +99,7 @@ module tb_panel;
         while (v !== 16'd1) mcu.read(`R_READY, v);
         t0 = $realtime;
         fork
-            @(posedge rst_n) check($realtime - t0 > 0.76e6 && $realtime - t0 < 0.78e6, "the panel's reset");
+            @(posedge rst_n) check($realtime - t0 > 0.1535e6 && $realtime - t0 < 0.1545e6, "the panel's reset");
         join_none
         sent = 0;
         for (i = 0; list[i] !== 24'hFFFFFF; i = i + 1) begin
@@ -110,8 +125,15 @@ module tb_panel;
         mcu.read(`R_LAYERS, v);
         check(v === 16'd3, "layers read back");
 
+        // A word starts 18 clocks of 10 MHz after its write, as stock's, from any moment
+        for (i = 0; i < 5; i = i + 1) begin
+            #(100000 + 700 * i) mcu.write(`R_PANEL_SETUP, 16'h0F00 + i);
+            t0 = $realtime;
+            @(negedge cs) check($realtime - t0 > 1750 && $realtime - t0 < 1850, "a word's start");
+            @(posedge cs) check($realtime - t0 > 52900 && $realtime - t0 < 53100, "a word's end");
+        end
         // Two setup writes at once: the second waits; a third one before it has started replaces it
-        sent = lcd.words;
+        #1000 sent = lcd.words;
         mcu.write(`R_PANEL_SETUP, 16'h1234);
         #5000 mcu.write(`R_PANEL_SETUP, 16'h5678);
         mcu.write(`R_PANEL_SETUP, 16'h9ABC);
@@ -148,10 +170,12 @@ module tb_panel;
         t0 = $realtime;
         #1000 check(rst_n === 1'b0, "reset by F8");
         mcu.write(`R_PANEL_SETUP, 16'h4321);      // a word right after F8 waits for the reset's end
-        @(posedge rst_n) check($realtime - t0 > 0.76e6 && $realtime - t0 < 0.78e6, "the length of F8's reset");
+        @(posedge rst_n) check($realtime - t0 > 0.1535e6 && $realtime - t0 < 0.1545e6,
+                               "the length of F8's reset");
         word_in(lcd.words + 1, 16'h4321);
         check(in_reset == 0, "no transfer in reset");
         check(lcd.errors == 0, "the panel's timing");
+        check(leads > 3 && short_lead == 0, "the start's lead on the first line");
 
         lcd.synced = 0;                           // the model stops judging
         force clk10 = 1'b0;                       // no reference: the PLL unlocks, and its output may stop anywhere

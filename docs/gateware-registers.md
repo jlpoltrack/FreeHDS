@@ -88,7 +88,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `A3` | SHOT_DATA | read | | The next pixel, RGB565, along the rows (on past the band's 1,920 if read on); the one after is made within 90 ns, quicker than reads come |
 | `A4` | SHOT_READY | read | 0 | 1 once the first pixel is made |
 | `A5` | SHOT_ON | read, write | 0 | Bit 0: read-back on (stock's firmware waits 100 ms after it, needless here). While on, the read-back has the frame store's MCU port (frame writes are dropped, LCD_DATA gives the word it already holds) and no trace pass starts, so the picture holds. A write to LCD_WRITE turns it off: drawing a frame ends it, as after an MCU restarted mid-read |
-| `AA` | METER | read, write | 0 | Stock's `AA`, open (below): bit 1 on T14, the meter's function line; bit 0 read back but on no ball, as in stock V6.1.0. Held through the lock, our reset and a lost clock, but a write while our reset is held is lost (stock's pad register takes it on the write itself). The firmware does not notice a lost lock yet ([gateware-firmware.md](gateware-firmware.md), left for later; the reset clears every other register too): such a write stays lost until `meter.c`'s next one (a function change or U15's power). T13 runs by itself ([The meter's lines](#the-meters-lines)) |
+| `AA` | METER | read, write | 0 | Stock's `AA`, open (below): bit 0 lets the 54 kHz onto T13, *likely* U15's power; bit 1 on T14, the meter's function line. Held through the lock, our reset and a lost clock, but a write while our reset is held is lost (stock's pad register takes it on the write itself). The firmware does not notice a lost lock yet ([gateware-firmware.md](gateware-firmware.md), left for later; the reset clears every other register too): such a write stays lost until `meter.c`'s next one (a function change or U15's power) ([The meter's lines](#the-meters-lines)) |
 | `AB` | BUZZER | read, write | 0 | Bit 0: 2 kHz on the buzzer |
 | `AD` | BACKLIGHT | read, write | 0 | 0 to 1000 of 1,001 steps, 10.4 kHz; more counts as 1000 |
 | `B8` | GEN_OFF | read, write (group 4) | 1 | Bit 0 on E6, as stock's (its firmware writes the complement of `90`); E6 is low while the group is shut |
@@ -104,8 +104,8 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `D9` | REF_SHOW | read, write | 0 | Bit 0: reference slot 0 shown; bit 1: slot 1 ([Reference slots](#reference-slots)) |
 | `DA` | REF_IDX | read, write | 0 | Bits 8:0 the column, bit 9 the slot: where REF_DATA writes next |
 | `DB` | REF_DATA | write | | That column's span: top row in bits 15:8, bottom row in 7:0; top below bottom (`FF00`, the contents after configuration) draws nothing. Each write moves on a column, from 299 to the other slot's 0. Reads 0 and move nothing |
-| `F8` | PANEL_RESET | read, write | | Any write resets the panel for 0.77 ms; it is also reset once by itself when the PLL has locked. Reads 1 when the panel is out of reset |
-| `FC` | PANEL_SETUP | read, write | 0 | A write sends 16 bits to the panel's setup registers, in 52 us. One more may wait; the next replaces it. A word waits while the panel is in reset (`F8`). Reads 1 while any is left |
+| `F8` | PANEL_RESET | read, write | | Any write resets the panel for 0.154 ms; it is also reset once by itself when the PLL has locked. Reads 1 when the panel is out of reset |
+| `FC` | PANEL_SETUP | read, write | 0 | A write sends 16 bits to the panel's setup registers, done 53 us after it ([The panel's timing](#the-panels-timing)). One more may wait; the next replaces it. A word waits while the panel is in reset (`F8`). Reads 1 while any is left |
 
 Every other index reads 0 and ignores writes.
 
@@ -127,8 +127,8 @@ x 160 needs START = its point - 148.5 x STEP). The pen is 3 pixels square, *like
 screenshots fit it best but not exactly). A span reaching past rows 20-219 is cut there, and one wholly outside them
 is drawn along that edge row (our choice, to be compared with stock); x 11 and 12 get no pen from columns before 0.
 CH1 is drawn over CH2. To change the view: write D1-D8, then TRACE_CTRL; bit 6 tells when it shows. A pass takes a clock
-a point: up to about 270 us for two channels, 530 us for one channel and interleaved (65,536 points), all before row
-20.
+a point: up to about 270 us for two channels, 530 us for one channel and interleaved (65,536 points), all before
+the frame's first row (0.91 ms after its start).
 
 A pass draws the record shown at its start, and goes on when the next record completes in the other half (that one is
 drawn from the next frame). A capture that would write the half it reads, or the whole ring (a long capture, roll),
@@ -319,18 +319,38 @@ keeps its span until written. To load one: REF_IDX at its column 0, 300 words to
 slot 0's), then REF_SHOW. A slot is one memory, read by the panel as the MCU writes it, so a frame can show it half
 written; the firmware writes only while no screenshot reads back (`A5`). Each slot is one ERAM9K.
 
+### The panel's timing
+
+`panel.v` gives the panel the counts of stock's V8 image, which runs on both of the owner's scopes and is the reference
+since 2026-12-19 (owner; traced by running its logic). The V6.1.0 image it copied before has other ones (336 x 244
+clocks, syncs low), and the panel's setup words come from a V8.8 firmware, so only V8's timing is proven with them.
+
+| What | Value |
+|---|---|
+| Line | 375 pixel clocks, counted from HSYNC's rise: HSYNC high for 4, data enable high for 320 from the 49th clock after it |
+| Frame | 264 lines, 99,000 clocks. VSYNC high for 4 lines (1,500 clocks), rising with HSYNC; the first of the 240 visible lines is the 17th (16 lines after) |
+| Rate | 125 MHz / 19 = 6.58 MHz: 15.05 ms a frame, 66.5 a second. Stock's 6.494 MHz gives 65.6 |
+| Between | Both syncs, data enable and the pixel lines low, as while there is no clock |
+| Reset (J12) | Low for 1,000 of stock's pixel clocks (0.154 ms) after our reset and after a write to `F8` |
+| Setup port | 16 bits, high bit first, J13 low for 512 clocks of 10 MHz (51.2 us); J14 rises in the middle of each bit. Between words J14 and K12 rest high and J14 doesn't run. A word starts 18 clocks of 10 MHz (1.8 us) after the write to `FC`, or after the panel's reset when it waited for it; a word that waited for another follows it after 3.2 us. None goes out by itself |
+
+In V8 one strobe serves `FC` and `FD`; ours takes `FC` alone, the only one the firmware and its loader write. The frame's
+start, from which the trace pass and the frame store's reader run, is the moment VSYNC rises: 16 lines (0.91 ms) ahead
+of the first pixel, where a pass takes 0.53 ms at most.
+
 ### The meter's lines
 
-T13 and T14 as stock V6.1.0 drives them (`meter_out.v`, 2026-12-18), so `src/meter.c` works unchanged under either
+T13 and T14 as stock's V8 image drives them (`meter_out.v`, 2026-12-19), so `src/meter.c` works unchanged under either
 gateware. **T14** is METER's bit 1, written by meter.c's patterns (1 in mV, ohms and capacitance). It starts low at
 configuration and then changes only on a write to METER: no reset, lock or lost clock moves it, as stock's pad register
-written by `AA` alone, so meter.c's copy of `AA` stays true. **METER's bit 0** (meter.c's "U15 on") is kept and read
-back but reaches no ball: in V6.1.0 stock's `AA` bit 0 drives nothing, and T13 carries instead **a free-running
-54.0 kHz**: from the first clock after configuration, 1,204 clocks high and 1,111 low, 2,315 a period, under no
-register; low before the first clock. That is stock's traced logic: a counter of 13 registers on the 125 MHz clock with
-no other input, reset only by its own count, setting T13's pad register's reset ([gateware-tracing.md](gateware-tracing.md)).
-Which level is the 1,204 hangs on that reset's polarity, not decoded: high, as the buzzer's gating shows for its
-pad (*likely*). In older images T13 is `AA` bit 0; this unit's V8 image is not traced yet (stage 1).
+written by `AA` alone, so meter.c's copy of `AA` stays true. **T13** is a 54.0 kHz wave (1,204 clocks of 8 ns high, 1,111
+low) **while METER's bit 0 is 1, and low otherwise**: a counter running freely from configuration gates a register fed
+by the bit, so the wave's phase is the counter's, not the write's, and turning it on can give a short first pulse. It is
+*likely* the drive of U15's power supply: meter.c treats the bit as "U15 on" and clears it to save the battery. V6.1.0
+seemed to run it under no register: a wire our chip map lacks, read as constant 1 until 2026-12-19.
+
+**Ours differs in one thing:** T13 is low while the PLL's lock is lost, clock or not, then goes on by METER's bit. Stock's
+would stay at the level it stopped at, and a converter's drive must not stay high.
 
 **Open, not a group of the lock:** the meter's lines keep stock's meaning bit for bit, so a write from stock's code or
 an older FreeHDS means here what it meant there, which is what the lock guards against; stock drives them from

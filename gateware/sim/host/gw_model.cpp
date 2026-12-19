@@ -28,7 +28,7 @@ struct Model {
     uint32_t bus_errors = 0, reboots = 0;
     gw_adc_fn adc = nullptr;
     void *adc_user = nullptr;
-    bool clk_was = false, hs_was = true, vs_was = true, synced = false;
+    bool clk_was = false, hs_was = false, vs_was = false, synced = false;
     uint32_t shown = 0, frames = 0;
     std::vector<uint16_t> picture, last;
 };
@@ -41,12 +41,12 @@ uint16_t garbage() {
     return static_cast<uint16_t>(gw->noise);
 }
 
-// The panel's side: count clocks and lines from the syncs, keep the pixels while DE is high
+// The panel's side: a frame begins where both syncs rise, keep the pixels while DE is high
 void panel(const Vfh_host &t) {
     bool rise = t.lcd_clk && !gw->clk_was;
     gw->clk_was = t.lcd_clk;
     if (!rise) return;
-    if (gw->hs_was && !t.lcd_hsync && gw->vs_was && !t.lcd_vsync) {
+    if (!gw->hs_was && t.lcd_hsync && !gw->vs_was && t.lcd_vsync) {
         if (gw->synced && gw->shown == PIXELS) {
             std::swap(gw->picture, gw->last);
             gw->frames++;
