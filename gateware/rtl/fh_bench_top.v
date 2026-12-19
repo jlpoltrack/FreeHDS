@@ -1,5 +1,6 @@
 // The image of the bench stages from 3 on (docs/gateware-bench.md): fh_top driving only the groups that have passed
-// and the one under test. Now: the bus and the panel. The other groups' balls are inputs, read by nothing, each with
+// and the one under test. Now: the bus, the panel, the buzzer, the probe compensation
+// and the meter's lines. The other groups' balls are inputs, read by nothing, each with
 // the weak pull of stock's level (tools/gw_build.py). A stage opens its group here, in TOPS and in drivers.py OPENED.
 `include "build_id.vh"
 module fh_bench_top (
@@ -34,9 +35,9 @@ module fh_bench_top (
     output        lcd_scl,
     output        lcd_sda,
     output        backlight,
-    input         buzzer,
-    input         probe_comp,
-    input  [1:0]  meter
+    output        buzzer,
+    output        probe_comp,
+    output [1:0]  meter
 );
     wire clk, clk_adc, lock, step, earlier, step_done;
     pll_125 pll (.clk_10m(clk_10m), .clk_125m(clk), .clk_adc(clk_adc), .lock(lock), .step(step), .earlier(earlier),
@@ -70,7 +71,7 @@ module fh_bench_top (
     wire [15:0] rgb, below;
     wire [8:0]  px_x;
     wire [7:0]  px_y;
-    wire [34:0] shut;           // the shut groups' lines, which leave the core and end here
+    wire [30:0] shut;           // the shut groups' lines, which leave the core and end here
     fh_core #(.BUILD(`FH_BUILD_ID)) core (
         .clk(clk), .rst(rst), .pll_lock(lock_s[1]), .bus_a(bus_a), .bus_d(bus_d), .bus_ne(bus_ne),
         .bus_noe(bus_noe), .bus_nwe(bus_nwe), .bus_q(q), .bus_oe(oe), .reboot(reboot), .reboot_addr(reboot_addr),
@@ -81,7 +82,7 @@ module fh_bench_top (
         .fe_pos(shut[13:12]),
         .dac(shut[27:14]), .gen_off(shut[28]), .gen_range(shut[29]), .gen_offset(shut[30]),
         .lcd_reset(lcd_reset), .lcd_cs(lcd_cs), .lcd_scl(lcd_scl), .lcd_sda(lcd_sda), .backlight(backlight),
-        .buzzer(shut[31]), .probe_comp(shut[32]), .meter(shut[34:33]),
+        .buzzer(buzzer), .probe_comp(probe_comp), .meter(meter),
         .px_start(start), .px_valid(valid), .px_ready(ready), .px_rgb(rgb), .px_hole(hole), .px_first(first),
         .px_last(last), .px_x(px_x), .px_y(px_y), .px_below(below));
 
@@ -91,6 +92,5 @@ module fh_bench_top (
                .pin_clk(lcd_clk), .pin_hsync(lcd_hsync), .pin_vsync(lcd_vsync), .pin_de(lcd_de), .pin_rgb(lcd_rgb),
                .x(px_x), .y(px_y));
     wire unused = &{1'b0, first, last, shut, clk_adc, adc_on, adc_late, adc_clk_a, adc_clk_b, adc_off, fe_att,
-                    fe_gain, fe_dc, fe_bwl, fe_pos, dac_d, dac_clk, gen_off, gen_range, gen_offset, buzzer, probe_comp,
-                    meter};
+                    fe_gain, fe_dc, fe_bwl, fe_pos, dac_d, dac_clk, gen_off, gen_range, gen_offset};
 endmodule

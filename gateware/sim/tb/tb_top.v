@@ -142,7 +142,7 @@ module `TB_MODULE;
 
 `ifdef TB_SHUT                              // a shut group's ball floats here: nothing in the image drives it
         if ({adc_clk_a, adc_clk_b, adc_off, fe_att, fe_gain, fe_dc, fe_bwl, fe_pos, dac_d, dac_clk, gen_off, gen_range,
-             gen_offset, buzzer, probe_comp, meter} !== {40{1'bz}}) errors = errors + 1;
+             gen_offset} !== {36{1'bz}}) errors = errors + 1;
 `else
         if (adc_off !== 2'b00) errors = errors + 1;     // the ADC powered, as stock leaves it
 `endif
