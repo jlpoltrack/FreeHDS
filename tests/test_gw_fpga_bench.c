@@ -133,21 +133,21 @@ static void phase(void) {
 }
 
 static void edges(void) {
-    CHECK(fpga_read(0x50) == 9);  // clocks on, half B on the falling edge, as the backend leaves them
+    CHECK(fpga_read(0x50) == 0x29);  // as the backend leaves it: CH1 alone, to both halves
     CHECK(set(":DEBug:ADC:EDGE 1,0") == 0);
-    CHECK(fpga_read(0x50) == 5 && strcmp(run(":DEBug:ADC:EDGE?", NULL), "1,0,1") == 0);
-    CHECK(set(":DEBug:ADC:EDGE 0,1") == 0 && fpga_read(0x50) == 9);
+    CHECK(fpga_read(0x50) == 0x25 && strcmp(run(":DEBug:ADC:EDGE?", NULL), "1,0,1") == 0);
+    CHECK(set(":DEBug:ADC:EDGE 0,1") == 0 && fpga_read(0x50) == 0x29);
     CHECK(set(":DEBug:ADC:EDGE 2,0") == SCPI_ERR_ILLEGAL_VALUE && set(":DEBug:ADC:EDGE 1") == SCPI_ERR_MISSING_PARAM);
     scope_priv_setup(3);
-    CHECK(fpga_bench_held() == FB_HELD_EDGES && fpga_read(0x50) == 9);
+    CHECK(fpga_bench_held() == FB_HELD_EDGES && fpga_read(0x50) == 0x29);
     // CH1 alone at 2 us/div interleaves: the backend writes the ADC clock again, and the hold ends
     unsigned before = given_back;
     scope_set_display(2, false);
     scope_set_timebase(8);
     CHECK(fpga_bench_held() == 0 && given_back == before + 1);
-    CHECK(fpga_read(0x50) == 3);  // on, half B late, rising edges: the scope's own
-    CHECK(set(":DEBug:ADC:EDGE 1,1") == 0 && fpga_read(0x50) == 15);
-    CHECK(set(":DEBug:ADC:END") == 0 && fpga_read(0x50) == 3);
+    CHECK(fpga_read(0x50) == 0x23);  // on, half B late, CH1 to both halves, rising edges: the scope's own
+    CHECK(set(":DEBug:ADC:EDGE 1,1") == 0 && fpga_read(0x50) == 0x2F);
+    CHECK(set(":DEBug:ADC:END") == 0 && fpga_read(0x50) == 0x23);
     scope_set_display(2, true);
     scope_set_timebase(9);
     CHECK(fpga_read(0x50) == 9);

@@ -37,7 +37,9 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   may drive only the groups that have passed their bench stage and the one under test**; every other ball is an input with
   the weak pull of stock's level. `gw_build.py` writes a bitstream only for such a top (`TOPS` `stage`; never `fh_top`),
   proves from it what can drive, and `gateware.py write` proves it again. Reason: a wrong ball can drive against the ADC, the MCU
-  or the configuration flash, and nothing on the bench would show it (no probing, JTAG or temperature checks). The exception, agreed by the owner on 2026-12-17: the pin mapping gateware
+  or the configuration flash, and nothing on the bench would show it (no probing, JTAG or temperature checks). **One image
+  serves stages 5 to 7** (owner, 2026-12-19): it drives every group, the later ones held at stock's levels after configuration by
+  their shut lock bits, and the firmware's `BENCH_GROUPS` still opens one group at a time. The other exception, agreed by the owner on 2026-12-17: the pin mapping gateware
   (`gateware/pinmap/`, `docs/gateware-pinmap.md`), built on *likely* pins, may be made into a bitstream
   (`run.py --bitstream`, to `out/`, never in git); it drives only data balls it has found, while NE and NOE are low.
   `rtl/fh_regs.vh` and `docs/gateware-registers.md` change together.

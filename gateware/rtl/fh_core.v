@@ -22,6 +22,7 @@ module fh_core #(
     input      [7:0]  adc_b_fall,
     output            adc_clk_on,
     output            adc_clk_late,
+    output     [1:0]  adc_route,
     output            adc_step,
     output            adc_earlier,
     input             adc_step_done,
@@ -127,7 +128,8 @@ module fh_core #(
     wire wr_hw = wr && unlocked;
 
     wire signed [7:0] s_a, s_b;
-    adc_port adc (.clk(clk), .rst(rst), .open(open[1]), .wr(wr), .wr_hw(wr_hw), .wa(wa), .wd(wd[3:0]), .ra(ra),
+    adc_port adc (.clk(clk), .rst(rst), .alive(alive), .open(open[1]), .wr(wr), .wr_hw(wr_hw), .wa(wa), .wd(wd[6:0]),
+                  .ra(ra), .pin_route(adc_route),
                   .rd(rd_adc),
                   .a_rise(adc_a_rise), .a_fall(adc_a_fall), .b_rise(adc_b_rise), .b_fall(adc_b_fall),
                   .clk_on(adc_clk_on), .clk_late(adc_clk_late), .s_a(s_a), .s_b(s_b));

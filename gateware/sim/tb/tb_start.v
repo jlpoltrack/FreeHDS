@@ -12,12 +12,12 @@ module tb_start;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     wire        adc_clk_a, adc_clk_b, dac_clk, gen_off, gen_range, gen_offset, lcd_clk, lcd_hsync, lcd_vsync, lcd_de;
     wire        lcd_reset, lcd_cs, lcd_scl, lcd_sda, backlight, buzzer, probe_comp;
-    wire [1:0]  adc_off, fe_att, fe_dc, fe_bwl, fe_pos, meter;
+    wire [1:0]  adc_route, fe_att, fe_dc, fe_bwl, fe_pos, meter;
     wire [5:0]  fe_gain;
     wire [13:0] dac_d;
     wire [15:0] lcd_rgb;
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
-                .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(adc_clk_a), .adc_clk_b(adc_clk_b), .adc_off(adc_off),
+                .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(adc_clk_a), .adc_clk_b(adc_clk_b), .adc_route(adc_route),
                 .fe_att(fe_att), .fe_gain(fe_gain), .fe_dc(fe_dc), .fe_bwl(fe_bwl), .fe_pos(fe_pos), .dac_d(dac_d),
                 .dac_clk(dac_clk), .gen_off(gen_off), .gen_range(gen_range), .gen_offset(gen_offset),
                 .lcd_clk(lcd_clk), .lcd_hsync(lcd_hsync), .lcd_vsync(lcd_vsync), .lcd_de(lcd_de), .lcd_rgb(lcd_rgb),
@@ -28,7 +28,7 @@ module tb_start;
     localparam N = 65;
     wire [N-1:0] pads = {meter, probe_comp, buzzer, backlight, lcd_sda, lcd_scl, lcd_cs, lcd_reset, lcd_rgb, lcd_de,
                          lcd_vsync, lcd_hsync, lcd_clk, gen_offset, gen_range, gen_off, dac_clk, dac_d, fe_pos, fe_bwl,
-                         fe_dc, fe_gain, fe_att, adc_off, adc_clk_b, adc_clk_a};
+                         fe_dc, fe_gain, fe_att, adc_route, adc_clk_b, adc_clk_a};
 
     // Sampled every 3 ns (no common multiple with the 8 ns and 100 ns clocks below 24 ns): what stocklevels.py's
     // judge needs, over the run and over its second half

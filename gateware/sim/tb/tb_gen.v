@@ -13,7 +13,7 @@ module tb_gen;
     wire        dac_clk, off, range, offset;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe), .adc_a(8'd0),
-                .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .adc_off(), .lcd_clk(), .lcd_rgb(), .dac_d(dac),
+                .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .adc_route(), .lcd_clk(), .lcd_rgb(), .dac_d(dac),
                 .dac_clk(dac_clk), .gen_off(off), .gen_range(range), .gen_offset(offset));
     localparam [13:0] MID = 14'h2000;
 

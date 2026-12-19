@@ -158,7 +158,7 @@ static struct {
     bool att_wait, att_moved;  // an attenuator change: no capture until the lines moved and settled
     bool att_hold;            // from boot until the stored settings are in: the lines stay as found
     bool armed_seen, trig_seen;  // the capture under way seen armed, and after its trigger
-    bool late;                // ADC_CLOCK bit 1 as written
+    uint16_t clock;           // ADC_CLOCK as written
     uint16_t att;             // FE_ATT's lines as asked
     uint16_t ctrl;            // TRACE_CTRL's channel and graticule bits
     uint16_t ref_idx;         // where REF_DATA writes next, as REF_IDX moves on (0xFFFF: not known)
@@ -501,10 +501,15 @@ static void start(void) {
     begin();
 }
 
-// The ADC's clocks on, half B's late for interleaving, each half's data on its clean edge
-static uint16_t adc_clock(bool late) {
-    uint16_t v = late ? 3U : 1U;
-    return (uint16_t)(v | FH_ADC_EDGES(v));
+// The ADC's clocks on, half B's late for interleaving, each half's data on its clean edge, and with CH1 alone its input
+// on both halves at every timebase (G3 high), as stock's `27` = 1 gives
+static void adc_clock(bool late) {
+    uint16_t v = (uint16_t)((late ? 3U : 1U) | (scope_chan_mask() == 1U ? 0x20U : 0U));
+    v |= FH_ADC_EDGES(v);
+    if (v == fh.clock) return;
+    if ((v ^ fh.clock) & 2U) put(R_ADC_CLOCK, (uint16_t)(v & ~1U));  // lateness is taken only while the clocks are off
+    put(R_ADC_CLOCK, v);
+    fh.clock = v;
 }
 
 static void fh_capture(void) {
@@ -512,11 +517,7 @@ static void fh_capture(void) {
     take_done(false);  // before the setup it was taken with changes
     struct layout *l = &fh.cap;
     layout_of(sc.tb, l);
-    if (l->ilv != fh.late) {  // half B's late clock is taken only while the clocks are off
-        put(R_ADC_CLOCK, 0);
-        put(R_ADC_CLOCK, adc_clock(l->ilv));
-        fh.late = l->ilv;
-    }
+    adc_clock(l->ilv);
     put(R_LAYERS, sc.layers);
     fh.pre = fh.delay = 0;
     if (!l->roll) place_trigger(l, sc.h_win, &fh.pre, &fh.delay);
@@ -1074,8 +1075,8 @@ static void fh_init(void) {
     put(R_ADC_DATA, 0);  // two's complement (docs/gateware-tracing.md)
     put(R_ADC_CLOCK, 0);  // half B's lateness (bit 1) is taken only with the clocks off: a core reset may leave them on
     put(R_ADC_PHASE, FH_ADC_PHASE);
-    put(R_ADC_CLOCK, adc_clock(false));
-    fh.late = false;
+    fh.clock = 0;
+    adc_clock(false);
     fe_vertical();
     fe_lines();
     fe_pos(1);

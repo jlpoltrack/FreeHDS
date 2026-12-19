@@ -45,8 +45,8 @@ A2,in,adc_b[6]
 A3,in,adc_b[7]
 H3,out,adc_clk_a
 F1,out,adc_clk_b
-J4,out,adc_off[0]
-G3,out,adc_off[1]
+J4,out,adc_route[0]
+G3,out,adc_route[1]
 L12,out,lcd_rgb[0]
 L13,out,lcd_rgb[1]
 M14,out,lcd_rgb[2]

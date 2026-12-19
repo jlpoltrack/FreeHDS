@@ -49,7 +49,7 @@ class Pins(unittest.TestCase):
         self.bad(self.good.replace(line, ""), "fe_att[0]: no ball")
         self.bad(self.good + line, "port fe_att[0] twice")
         self.bad(self.good.replace("LOCATION = K3;", "LOCATION = H1;"), "ball H1 twice")
-        self.bad(self.good.replace("LOCATION = K3;", "LOCATION = J4;"), "on J4, where stock has out adc_off[0]")
+        self.bad(self.good.replace("LOCATION = K3;", "LOCATION = J4;"), "on J4, where stock has out adc_route[0]")
         self.bad(self.good.replace("LOCATION = K3;", "LOCATION = R3;"), "on R3, where stock has nothing")
         self.bad(self.good + "set_pin_assignment { more } { LOCATION = J4; }\n", "more: no such port")
         self.bad(self.good + "set_pin_assignment broken\n", "isn't understood")
@@ -76,13 +76,12 @@ class Pins(unittest.TestCase):
             self.assertEqual(bad, [])
             line = {x.split()[2]: x for x in text.splitlines() if x.startswith("set_pin")}
             self.assertIn(line["lcd_clk"] + "\n", own)
-            self.assertIn("PULLTYPE = PULLUP", line["dac_d[0]"])
-            self.assertNotIn("DRIVESTRENGTH", line["fe_att[0]"])
             gw_build.TOPS["fh_bench_top"]["drive"] = ("bus_d",)
             self.bad(own, "lcd_clk: fh_bench_top drives only")
         finally:
             gw_build.TOPS["fh_bench_top"]["drive"] = ("bus_d", *gw_build.PANEL, *gw_build.SOUND, *gw_build.ADC,
-                                                         *gw_build.FRONT)
+                                                         *gw_build.FRONT, *gw_build.RELAYS, *gw_build.ROUTE,
+                                                         *gw_build.GEN)
             gw_build.TOP = "fh_top"
 
     def test_bus_top(self):

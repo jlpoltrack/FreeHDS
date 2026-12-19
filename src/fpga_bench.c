@@ -26,7 +26,7 @@
 #define VERSION_MAP 1U       // the full image's map, scope_hw_fh.c's MAP_VERSION
 #define VERSION_BUS 0x8001U  // stage 2's bus-only image (fh_bus_core.v): nothing but the bus and clock
 #define OPEN_HW 0x1EU        // OPEN's ADC, front end, attenuator and generator groups
-#define CLOCK_KEEP 3U    // ADC_CLOCK's on and late: never changed here
+#define CLOCK_KEEP 0x73U // ADC_CLOCK's on, late, routing and A later: never changed here
 #define CLOCK_EDGES 0xCU
 #define PHASE_MASK 0x3FU
 #define FB_HELD_ALL (FB_HELD_POS1 | FB_HELD_POS2 | FB_HELD_PHASE | FB_HELD_EDGES)

@@ -13,7 +13,7 @@ module fh_bus_top (
     // fh_top's outputs, read by nothing: each gets the weak pull of the level stock gives it (tools/gw_build.py)
     input         adc_clk_a,
     input         adc_clk_b,
-    input  [1:0]  adc_off,
+    input  [1:0]  adc_route,
     input  [1:0]  fe_att,
     input  [5:0]  fe_gain,
     input  [1:0]  fe_dc,
@@ -72,7 +72,7 @@ module fh_bus_top (
         .adc_a_rise(a_rise), .adc_a_fall(a_fall), .adc_b_rise(b_rise), .adc_b_fall(b_fall));
 
     fpga_reboot reload (.clk(clk), .rst(rst), .request(reboot), .flash_addr(reboot_addr));
-    wire unused = &{1'b0, clk_adc, step_done, adc_clk_a, adc_clk_b, adc_off, fe_att, fe_gain, fe_dc, fe_bwl, fe_pos,
+    wire unused = &{1'b0, clk_adc, step_done, adc_clk_a, adc_clk_b, adc_route, fe_att, fe_gain, fe_dc, fe_bwl, fe_pos,
                     dac_d, dac_clk, gen_off, gen_range, gen_offset, lcd_clk, lcd_hsync, lcd_vsync, lcd_de, lcd_rgb,
                     lcd_reset, lcd_cs, lcd_scl, lcd_sda, backlight, buzzer, probe_comp, meter};
 endmodule

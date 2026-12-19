@@ -9,7 +9,7 @@
 `define TB_PASS "PASS top"
 `endif
 module `TB_MODULE;
-    wire [1:0] adc_off;
+    wire [1:0] adc_route;
     reg clk10;
     initial clk10 = 0;
     always #50 clk10 = !clk10;
@@ -17,13 +17,13 @@ module `TB_MODULE;
     wire [15:0] d, px_rgb;
     wire        ne, noe, nwe, px_strobe, de;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
-    // The converters', front end's, generator's, buzzer's and meter's balls: fh_top's outputs, fh_bench_top's inputs
+    // The converters', front end's, generator's, buzzer's and meter's balls: both tops' outputs
     wire        adc_clk_a, adc_clk_b, dac_clk, gen_off, gen_range, gen_offset, buzzer, probe_comp;
     wire [1:0]  fe_att, fe_dc, fe_bwl, fe_pos, meter;
     wire [5:0]  fe_gain;
     wire [13:0] dac_d;
     `TB_DUT dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
-                 .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(adc_clk_a), .adc_clk_b(adc_clk_b), .adc_off(adc_off),
+                 .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(adc_clk_a), .adc_clk_b(adc_clk_b), .adc_route(adc_route),
                  .fe_att(fe_att), .fe_gain(fe_gain), .fe_dc(fe_dc), .fe_bwl(fe_bwl), .fe_pos(fe_pos), .dac_d(dac_d),
                  .dac_clk(dac_clk), .gen_off(gen_off), .gen_range(gen_range), .gen_offset(gen_offset),
                  .lcd_clk(px_strobe), .lcd_de(de), .lcd_rgb(px_rgb), .lcd_hsync(), .lcd_vsync(), .lcd_reset(),
@@ -32,6 +32,19 @@ module `TB_MODULE;
     defparam dut.lcd.CLKS = 5;                   // 4 ms a frame; tb_panel has the real clock
     defparam dut.lcd.RISE = 1;
     defparam dut.lcd.FALL = 3;
+
+    // The generator's group is never opened here (firmware mask 0E, stages 5 and 6): its lines stand at stock's levels
+    // after configuration from the first moment on, whatever is written; only the DAC's clock runs, from the lock on
+    wire [16:0] gen_lines = {dac_d, gen_off, gen_range, gen_offset};
+    reg         watch;
+    integer     gen_moved, dac_edges;
+    initial begin
+        {watch, gen_moved, dac_edges} = 0;
+        #1 if (gen_lines !== {14'h2000, 3'b000} || dac_clk !== 1'b0 || fe_att !== 2'b00) gen_moved = 1;
+        watch = 1'b1;
+    end
+    always @(gen_lines or fe_att) if (watch) gen_moved = gen_moved + 1;
+    always @(posedge dac_clk) dac_edges = dac_edges + 1;
 
     integer errors, i;
     reg [15:0] v;
@@ -76,6 +89,7 @@ module `TB_MODULE;
         // The bus stays quiet until the PLL has locked, and is never driven by us
         #500 if (dut.oe !== 1'b0) errors = errors + 1;
         wait (dut.lock === 1'b1);
+        if (dac_edges != 0) errors = errors + 1;
         #1000 expect_reg(`R_READY, 16'h0000);     // not before writes are taken
         wait (dut.rst === 1'b0);
         @(posedge dut.clk) t0 = $realtime;
@@ -109,6 +123,14 @@ module `TB_MODULE;
         expect_reg(`R_ID0, 16'h4648);
         expect_reg(`R_SCRATCH, 16'hA5C3);
 
+        mcu.write(`R_OPEN, 16'h000E);             // every group but the generator's; the relays' lines written nowhere
+        expect_reg(`R_OPEN, 16'h000E);
+        mcu.write(8'h54, 16'd3000);
+        mcu.write(8'h56, 16'd6000);
+        mcu.write(8'h5B, 16'hFFFF);
+        mcu.write(8'hB8, 16'd1);
+        mcu.write(8'h90, 16'd1);                  // stock's order of an output going on, into a shut group
+
         for (i = 0; i < 13; i = i + 1) mcu.write(`R_PALETTE + i, 16'h1003 + i);
         for (i = 0; i < 13; i = i + 1) expect_reg(`R_PALETTE + i, 16'h1003 + i);
         mcu.write(`R_LCD_WRITE, 16'd1);
@@ -136,16 +158,17 @@ module `TB_MODULE;
         end
         if (dut.reload.mboot.glitches != 0) errors = errors + 1;
 
+        if (gen_moved != 0 || dac_edges < 1000) begin
+            errors = errors + 1;
+            $display("generator shut: %0d moves, %0d DAC clocks", gen_moved, dac_edges);
+        end
+
         // Without its reference the PLL unlocks and the design goes back into reset
         force clk10 = 1'b0;
         #2000 if (dut.rst !== 1'b1 || dut.core.unlocked !== 1'b0) errors = errors + 1;
 
-`ifdef TB_SHUT                              // a shut group's ball floats here: nothing in the image drives it
-        if ({adc_off, fe_att, dac_d, dac_clk, gen_off, gen_range,
-             gen_offset} !== {22{1'bz}}) errors = errors + 1;
-`else
-        if (adc_off !== 2'b00) errors = errors + 1;     // the ADC powered, as stock leaves it
-`endif
+        if (gen_moved != 0) errors = errors + 1;
+        if (adc_route !== 2'b00) errors = errors + 1;     // each half of the ADC on its own channel, as stock starts
         if (errors == 0) $display("%s", `TB_PASS);
         else $display("FAIL top: %0d", errors);
         $finish;

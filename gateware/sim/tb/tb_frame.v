@@ -18,7 +18,7 @@ module tb_frame;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_core dut (.clk(clk), .rst(rst), .pll_lock(1'b1), .alive(1'b1), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe),
                  .bus_nwe(nwe), .adc_a_rise(8'd0), .adc_a_fall(8'd0), .adc_b_rise(8'd0),
-                 .adc_b_fall(8'd0), .adc_clk_on(), .adc_clk_late(), .adc_step(), .adc_earlier(),
+                 .adc_b_fall(8'd0), .adc_clk_on(), .adc_clk_late(), .adc_route(), .adc_step(), .adc_earlier(),
                  .adc_step_done(1'b1), .bus_q(q), .bus_oe(oe), .reboot(reboot), .reboot_addr(reboot_addr),
                  .px_start(start), .px_valid(valid), .px_ready(ready), .px_rgb(rgb), .px_hole(hole),
                  .px_first(first), .px_last(last), .px_x(9'd0), .px_y(8'd0), .px_below(below));

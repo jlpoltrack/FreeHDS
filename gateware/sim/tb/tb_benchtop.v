@@ -2,4 +2,3 @@
 `define TB_DUT fh_bench_top
 `define TB_MODULE tb_benchtop
 `define TB_PASS "PASS benchtop"
-`define TB_SHUT

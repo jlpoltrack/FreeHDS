@@ -118,6 +118,13 @@ static void watch_att(void) {
     att_pins = p.fe_att;
 }
 
+// ADC_CLOCK and the routing pins: bit 1 (G3) with CH1 alone, none with both channels
+static bool route_is(uint16_t clock, uint8_t pins) {
+    struct gw_pins p;
+    gw_get_pins(&p);
+    return fpga_read(0x50) == clock && p.adc_route == pins;
+}
+
 static int8_t rec1[DEEP_LEN], rec2[DEEP_LEN];
 
 static double interp(const int8_t *r, double t) {
@@ -272,7 +279,10 @@ static void boot(int range) {
     scope_settled();
     if (other_map) return;
     CHECK(fpga_read(0x0C) == 1 && fpga_read(0x0D) == 0x1E);
-    CHECK(fpga_read(0x50) == 9 && fpga_read(0x53) == 3 && fpga_read(0x60) == (range >= 5 ? 0x100 : 0));  // 500 mV and up: lines to move
+    CHECK(fpga_read(0x60) == (range >= 5 ? 0x100 : 0));  // 500 mV and up: lines to move
+    struct scope_channel c2;
+    scope_channel(2, &c2);  // on in the later boots
+    CHECK(fpga_read(0x53) == 3 && (c2.on ? route_is(9, 0) : route_is(0x29, 2)));  // CH1 alone: to both halves
     CHECK(n_att == (range >= 5) && (range < 5 || att_writes[0] == 0x101));  // only where stored and lines differ
     scope_set_probe(1, 1);
     scope_set_probe(2, 1);
@@ -301,6 +311,7 @@ static void captures(void) {
     scope_set_display(2, true);
     scope_set_timebase(9);
     single_capture(false, 1, false, "two channels, 5 us, rising", DEEP_LEN / 2.0);
+    CHECK(route_is(9, 0));
     struct vert v;
     vert_now(&v);
     double t0;
@@ -347,12 +358,14 @@ static void captures(void) {
     CHECK(fpga_read(0x97) == 0x1414);
     scope_set_timebase(10);
     single_capture(true, 2, false, "one channel, 10 us, falling", DEEP_LEN / 2.0);
+    CHECK(route_is(0x29, 2));
     CHECK(deep_read(2, rec2, 10) == 10 && rec2[0] == 0 && rec2[9] == 0);  // no CH2 in a one-channel record
 
     // Interleaved at 2 us/div: 250 MS/s, half B a half clock later with its own trim and offset
     sig[1].on = false;
     scope_set_timebase(8);
     single_capture(false, 0.5, true, "interleaved, 2 us, rising", DEEP_LEN / 2.0);
+    CHECK(route_is(0x23, 2));
 
     // Normal: triggered once a record by a real trigger is in
     scope_set_timebase(9);

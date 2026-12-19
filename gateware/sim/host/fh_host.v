@@ -16,6 +16,7 @@ module fh_host #(parameter [31:0] BUILD = 32'h0) (
     input  [7:0]  adc_b_fall,
     output        adc_clk_on,
     output        adc_clk_late,
+    output [1:0]  adc_route,    // bit 0 J4 (CH2 to both halves), bit 1 G3 (CH1)
     output reg [5:0] adc_steps, // the ADC clock's phase steps taken, modulo a period
     output        reboot,
     output [7:0]  reboot_addr,
@@ -66,7 +67,8 @@ module fh_host #(parameter [31:0] BUILD = 32'h0) (
         .clk(clk), .rst(rst), .pll_lock(1'b1), .bus_a(bus_a), .bus_d(bus_d), .bus_ne(bus_ne), .bus_noe(bus_noe),
         .bus_nwe(bus_nwe), .bus_q(bus_q), .bus_oe(bus_oe), .reboot(reboot), .reboot_addr(reboot_addr),
         .adc_a_rise(adc_a_rise), .adc_a_fall(adc_a_fall), .adc_b_rise(adc_b_rise), .adc_b_fall(adc_b_fall),
-        .adc_clk_on(adc_clk_on), .adc_clk_late(adc_clk_late), .adc_step(step), .adc_earlier(earlier),
+        .adc_clk_on(adc_clk_on), .adc_clk_late(adc_clk_late), .adc_route(adc_route),
+        .adc_step(step), .adc_earlier(earlier),
         .adc_step_done(busy == 2'd0),
         .alive(1'b1), .live(live), .fe_att(fe_att), .fe_gain(fe_gain), .fe_dc(fe_dc), .fe_bwl(fe_bwl),
         .fe_pos(fe_pos), .dac(dac), .gen_off(gen_off), .gen_range(gen_range), .gen_offset(gen_offset),

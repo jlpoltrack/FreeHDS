@@ -49,10 +49,8 @@ class Drivers(unittest.TestCase):
         self.assertIn("register", drivers.pad_fault(pad("0000001000", "OUTCLK")))
 
     def test_open_groups(self):
-        """The panel, buzzer, probe compensation, meter the ADC's clocks and the front end are open: no relay, generator or power-down."""
-        out = drivers.signal_balls(drivers.OPENED)
-        shut = drivers.signal_balls(("adc_off", "fe_att", "dac_d", "dac_clk", "gen_off", "gen_range", "gen_offset"))
-        self.assertEqual((out & shut, len(out | shut)), (set(), 65))
+        """One image for stages 5 to 7: every output fh_top has is open, and nothing else."""
+        self.assertEqual(len(drivers.signal_balls(drivers.OPENED)), 65)
 
     def test_wires(self):
         self.assertEqual([drivers.enable_wire(*p) for p in ((0, 20, 0), (0, 8, 2), (0, 8, 3), (12, 0, 1), (4, 0, 3))],

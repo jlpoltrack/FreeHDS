@@ -25,6 +25,7 @@ typedef void (*gw_adc_fn)(void *user, uint64_t clock, struct gw_adc *s);
 // The pins the core drives, as they stand after the last clock
 struct gw_pins {
     bool adc_clk_on, adc_clk_late;
+    uint8_t adc_route;  // bit 0 J4 (CH2 to both halves), bit 1 G3 (CH1)
     uint8_t adc_steps;  // the PLL's phase steps taken, modulo 64
     uint8_t fe_att, fe_gain, fe_dc, fe_bwl, fe_pos;
     uint16_t dac;

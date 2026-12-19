@@ -12,7 +12,7 @@ module tb_panel;
     wire        ne, noe, nwe, px_clk, hs, vs, de, rst_n, cs, scl, sda, light, buzz, comp;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
-                .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .adc_off(), .fe_att(), .fe_gain(), .fe_dc(),
+                .adc_a(8'd0), .adc_b(8'd0), .adc_clk_a(), .adc_clk_b(), .adc_route(), .fe_att(), .fe_gain(), .fe_dc(),
                 .fe_bwl(),
                 .fe_pos(), .lcd_clk(px_clk), .lcd_hsync(hs), .lcd_vsync(vs), .lcd_de(de), .lcd_rgb(rgb),
                 .lcd_reset(rst_n), .lcd_cs(cs), .lcd_scl(scl), .lcd_sda(sda), .backlight(light), .buzzer(buzz),

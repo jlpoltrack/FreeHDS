@@ -66,13 +66,17 @@ PANEL = ("lcd_clk", "lcd_hsync", "lcd_vsync", "lcd_de", "lcd_rgb", "lcd_reset", 
 SOUND = ("buzzer", "probe_comp", "meter")     # stage 3's second image
 ADC = ("adc_clk_a", "adc_clk_b")               # stage 4's first
 FRONT = ("fe_gain", "fe_dc", "fe_bwl", "fe_pos")     # stage 4's second: the relays (fe_att) stay shut
+RELAYS = ("fe_att",)                          # stage 5, with:
+ROUTE = ("adc_route",)                        # J4, G3: what the ADC's halves listen to
+GEN = ("dac_d", "dac_clk", "gen_off", "gen_range", "gen_offset")     # stage 7, in the same image
 TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": False, "uses": None, "stage": None},
         "fh_bus_top": {"sdc": "constraints/timing_bus.sdc", "drive": ("bus_d",), "pulls": True, "stage": 2,
                        "uses": ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m", "adc_a", "adc_b")},
-        "fh_bench_top": {"sdc": "constraints/timing_bench.sdc", "drive": ("bus_d", *PANEL, *SOUND, *ADC, *FRONT), "pulls": True,
-                         "stage": 4,
+        "fh_bench_top": {"sdc": "constraints/timing_bench.sdc",
+                         "drive": ("bus_d", *PANEL, *SOUND, *ADC, *FRONT, *RELAYS, *ROUTE, *GEN),
+                         "pulls": True, "stage": 5,
                          "uses": ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m", "adc_a", "adc_b",
-                                  *PANEL, *SOUND, *ADC, *FRONT)}}
+                                  *PANEL, *SOUND, *ADC, *FRONT, *RELAYS, *ROUTE, *GEN)}}
 TOP = "fh_top"
 OWN_PULL = ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m")
 LEVELS = ROOT / "out/fabric/stock-levels.csv"

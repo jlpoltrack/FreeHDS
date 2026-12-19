@@ -114,6 +114,10 @@ block new against its testbench.
   bitstream only with `constraints/pins.adc` and for a top that `gw_build.py`'s `TOPS` gives a bench stage: `fh_bus_top`
   (stage 2) and `fh_bench_top` (from 3 on: the full design, its groups opened one stage at a time, the others inputs with stock's
   pulls). `fh_top` drives every group, so it gets none.
+- **One image for stages 5 to 7** (owner, 2026-12-19: fewer builds and waits between stages): `fh_bench_top` then drives every group, the
+  relays, the ADC's routing and the generator too. The groups not yet under test are shut by the lock, so the gateware drives them at stock's
+  levels after configuration, and the bench firmware's `BENCH_GROUPS` opens one at a time. What is given up: those balls are
+  driven, not just pulled, before their stage; `tb_top` checks that the generator's never move while shut.
   `tools/gw_build.py` refuses a port without a ball and a ball that stock doesn't drive that way.
 - **A ball is driven only if stock's image on this unit drives it**, with the same standard, and for the same purpose.
 - **The lock has a bit for each group:** panel, ADC, front end, generator. The meter's lines are no group (2026-12-18): they
@@ -163,8 +167,9 @@ Every stage's commands, expected output, stop conditions and measurements: [gate
   image drives only the groups that passed and the one under test (Safety above). What this leaves: a ball whose purpose,
   level or timing we have wrong shows only in how the scope behaves.
 - No temperature tests, no probing on the board, no JTAG (2026-12-19). In their place: what an image can drive is proven from its
-  bitstream, its first run is seconds long and ends by itself, and groups open one at a time. J4 and G3 (the ADC's *likely*
-  power-down) and the relays stay undriven until a check through the scope's own behaviour is agreed.
+  bitstream, its first run is seconds long and ends by itself, and groups open one at a time. J4 and G3 (they route
+  the inputs to the ADC's halves) and the relays are driven from stage 5's image on, at stock's levels, each checked through the scope's
+  own behaviour, one after the other, in the one image for stages 5 to 7 (owner, 2026-12-19; [gateware-bench.md](gateware-bench.md) stage 5).
 - The generator's codes are stock's. (`5B` = `FFFF` was taken to wrap by half scale, as stock's seemed to; the tracing
   simulator had a carry wrong. Neither stock's nor ours wraps, 2026-12-19.)
 - No supply current is measured (no meter fits the USB line): what a first power-up of ours rests on is in

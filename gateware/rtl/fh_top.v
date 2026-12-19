@@ -12,7 +12,7 @@ module fh_top (
     input  [7:0]  adc_b,
     output        adc_clk_a,
     output        adc_clk_b,
-    output [1:0]  adc_off,      // J4, G3: what the ADC halves listen to, low as stock with both channels on
+    output [1:0]  adc_route,    // J4, G3: CH2 alone, CH1 alone to both halves of the ADC; low with both on
     output [1:0]  fe_att,
     output [5:0]  fe_gain,
     output [1:0]  fe_dc,
@@ -60,7 +60,6 @@ module fh_top (
     assign bus_d = oe ? q : 16'hzzzz;
 
     wire        adc_on, adc_late;
-    assign adc_off = 2'b00;
     clock_out adc_ca (.clk(clk_adc), .alive(lock), .on(adc_on), .late(1'b0), .pin(adc_clk_a));
     clock_out adc_cb (.clk(clk_adc), .alive(lock), .on(adc_on), .late(adc_late), .pin(adc_clk_b));
     clock_out dac_c (.clk(clk), .alive(lock), .on(1'b1), .late(1'b1), .pin(dac_clk));   // from the lock on, as stock's
@@ -77,7 +76,8 @@ module fh_top (
         .clk(clk), .rst(rst), .pll_lock(lock_s[1]), .bus_a(bus_a), .bus_d(bus_d), .bus_ne(bus_ne),
         .bus_noe(bus_noe), .bus_nwe(bus_nwe), .bus_q(q), .bus_oe(oe), .reboot(reboot), .reboot_addr(reboot_addr),
         .adc_a_rise(a_rise), .adc_a_fall(a_fall), .adc_b_rise(b_rise),
-        .adc_b_fall(b_fall), .adc_clk_on(adc_on), .adc_clk_late(adc_late), .adc_step(step), .adc_earlier(earlier),
+        .adc_b_fall(b_fall), .adc_clk_on(adc_on), .adc_clk_late(adc_late), .adc_route(adc_route),
+        .adc_step(step), .adc_earlier(earlier),
         .adc_step_done(step_done),
         .alive(lock), .live(live), .fe_att(fe_att), .fe_gain(fe_gain), .fe_dc(fe_dc), .fe_bwl(fe_bwl), .fe_pos(fe_pos),
         .dac(dac_d), .gen_off(gen_off), .gen_range(gen_range), .gen_offset(gen_offset),

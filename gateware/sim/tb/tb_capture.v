@@ -11,7 +11,7 @@ module tb_capture;
     wire        ne, noe, nwe, px_strobe, adc_clk_a, adc_clk_b;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe), .adc_a(adc_a),
-                .adc_b(adc_b), .adc_clk_a(adc_clk_a), .adc_clk_b(adc_clk_b), .adc_off(), .fe_att(), .fe_gain(),
+                .adc_b(adc_b), .adc_clk_a(adc_clk_a), .adc_clk_b(adc_clk_b), .adc_route(), .fe_att(), .fe_gain(),
                 .fe_dc(), .fe_bwl(),
                 .fe_pos(), .lcd_clk(px_strobe), .lcd_rgb(px_rgb));
 

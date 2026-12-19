@@ -50,7 +50,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `37`, `38` | TRG_T2 | read, write | 0 | The same |
 | `39`, `3A` | TRG_HOLD | read, write | 0 | Holdoff: a trigger counts only this many samples after the last that counted (whether the capture took it or not); 0 off |
 | `3B` | TRG_COUNT | read, write | 1 | N for the Nth edge; 0 counts as 1. With T1 0 every Nth crossing triggers, the count starting again after N |
-| `50` | ADC_CLOCK | read, write (group 1) | 0 | Bit 0: the ADC's clocks on, while OPEN bit 1 is set. Bit 1: half B's half a period late, for interleaving; taken only while the clocks are off (a write may change it and turn them on). Bits 2, 3: half A, B taken on our falling edge, 4 ns later, instead of the rising one. Shutting group 1 clears bits 0, 2 and 3 and keeps bit 1 |
+| `50` | ADC_CLOCK | read, write (group 1) | 0 | Bit 0: the ADC's clocks on, while OPEN bit 1 is set. Bit 1: half B's half a period late, for interleaving; taken only while the clocks are off (a write may change it and turn them on). Bits 2, 3: half A, B taken on our falling edge, 4 ns later, instead of the rising one. Bits 5:4: the routing balls, 01 J4 high (CH2 to both halves), 10 G3 high (CH1 to both), 11 taken as 00; low from configuration on, while group 1 is shut and without the PLL's lock. Bit 6: half A's sample taken a clock later, should half B's come 4 ns before it when interleaved. Shutting group 1 clears all but bit 1. Images before stage 5's have no bits 4 to 6: they read 0 |
 | `51` | ADC_DATA | read, write | 0 | Bit 0: the ADC gives offset binary, not two's complement. Bit 1: the test pattern instead of the ADC: a 16-bit clock count, A its low byte, B its high one |
 | `52` | ADC_LIVE | read | | The sample of the moment: B in bits 15:8, A in 7:0 |
 | `53` | ADC_PHASE | read, write (group 1) | 0 | Bits 5:0: how late the ADC's clocks run against ours, in 125 ps, 64 to the period. The firmware writes 3 ([ADC timing](#adc-timing)). How it maps to stock's `D0` is not known. It is reached the shorter way, a step every 136 ns. Reads: bits 5:0 where it is, bit 15 still moving. Kept through resets; a reload starts at 0 |
@@ -371,7 +371,9 @@ Measured on the HDS242S at stage 4 (2026-12-19), both halves clocked together, t
 - So the firmware takes A on the rising and B on the falling edge, at phase 3 (`FH_ADC_PHASE`, `FH_ADC_EDGES` in `src/scope_priv.h`): about 30
   phases from any change on either side, and both bytes of a word are from one moment.
 - Interleaved, half B's clock runs half a period late, so its data should change with A's again: both rising. Whether B's sample then comes
-  4 ns after A's in the same word, or 4 ns before (a word late), is **open** until both halves see one signal.
+  4 ns after A's in the same word, or 4 ns before (a word late), is **open** until stage 5
+  (`gw_bench.py adc order`); if before, the firmware sets ADC_CLOCK's bit 6.
+- With CH1 alone the firmware raises G3 at every timebase, as stock's `27` = 1 does, so both halves sample CH1.
 
 ## Rules for new registers
 

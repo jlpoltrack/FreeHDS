@@ -81,7 +81,7 @@
 `define R_RD_DATA     8'h71
 
 // The ADC
-`define R_ADC_CLOCK   8'h50
+`define R_ADC_CLOCK   8'h50     // on, late, the edges, the routing balls, A a clock later
 `define R_ADC_DATA    8'h51
 `define R_ADC_LIVE    8'h52
 `define R_ADC_PHASE   8'h53

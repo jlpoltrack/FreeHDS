@@ -156,6 +156,7 @@ runs it through `scope.h` on the harness. What it does, and what it leaves:
   stops, and the next starts once FE_ATT's bit 8 is clear and 100 ms more have passed (stock's settle time); a bit 8
   still set after 1 s is logged and captures go on. The ADC's
   phase and edges are fixed, from stage 4's sweep ([gateware-registers.md](gateware-registers.md#adc-timing)); stock's `D0` is not used.
+  With CH1 alone ADC_CLOCK bit 5 (G3) sends it to both halves; an image without that bit ignores it, and interleaved shows CH1 and CH2 in turn.
 - **Acquisition:** stock's 8000 values a channel by default (4000 to 65536 since step 5, below): two
   channels one value a word, one channel two, interleaved at 250 MS/s (half B half a clock late) at stock's fast
   timebases. Peak detect only from a divider of 2 (at 1 every sample is kept): a (max, min) pair over two sample times,

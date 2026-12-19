@@ -10,9 +10,10 @@ module tb_adc;
     wire [7:0]  a, adc_a, adc_b;
     wire [15:0] d;
     wire        ne, noe, nwe, adc_clk_a, adc_clk_b;
+    wire [1:0]  route;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
     fh_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe), .adc_a(adc_a),
-                .adc_b(adc_b), .adc_clk_a(adc_clk_a), .adc_clk_b(adc_clk_b), .adc_off(), .fe_att(), .fe_gain(),
+                .adc_b(adc_b), .adc_clk_a(adc_clk_a), .adc_clk_b(adc_clk_b), .adc_route(route), .fe_att(), .fe_gain(),
                 .fe_dc(), .fe_bwl(),
                 .fe_pos(), .lcd_clk(), .lcd_hsync(), .lcd_vsync(), .lcd_de(), .lcd_rgb(), .lcd_reset(), .lcd_cs(),
                 .lcd_scl(), .lcd_sda(), .backlight(), .buzzer(), .probe_comp());
@@ -76,6 +77,28 @@ module tb_adc;
         end
     endtask
 
+    // ADC_CLOCK written: its route and later bits as they read back, and the routing balls
+    task route_is(input [15:0] w, input [1:0] want);
+        begin
+            mcu.write(`R_ADC_CLOCK, w);
+            mcu.read(`R_ADC_CLOCK, v);
+            if (route !== want || v[5:4] !== want || v[6] !== w[6]) begin
+                errors = errors + 1;
+                $display("ADC_CLOCK %h: balls %b, reads %h", w, route, v);
+            end
+        end
+    endtask
+    reg routed;                                   // a routing ball high where none may be
+    always @(route) if (route !== 2'b00 && (routed || dut.lock !== 1'b1)) begin
+        errors = errors + 1;
+        $display("routing balls %b at %0t", route, $realtime);
+    end
+
+    initial begin
+        routed = 1'b1;
+        #1 if (route !== 2'b00) errors = errors + 1;    // from configuration on
+    end
+
     initial begin
         errors = 0;
         bad = 0;
@@ -86,7 +109,7 @@ module tb_adc;
         mcu.write(`R_ADC_PHASE, 16'd9);
         #2000 if (adc_clk_a !== 1'b0 || dut.core.phase.want !== 6'd0) errors = errors + 1;
         mcu.write(`R_UNLOCK, 16'h5A01);
-        mcu.write(`R_ADC_CLOCK, 16'd15);          // the ADC group still shut: nothing taken, late neither
+        mcu.write(`R_ADC_CLOCK, 16'h7F);          // the ADC group still shut: nothing taken, late neither
         #200 if (adc_clk_a !== 1'b0) errors = errors + 1;
         mcu.read(`R_ADC_CLOCK, v);
         if (v !== 16'd0) begin
@@ -126,10 +149,30 @@ module tb_adc;
         if (v !== 16'd11) errors = errors + 1;
         run(0, 0, "phase 5, interleaved");
 
+        // Half A a clock later: b is then 3 codes ahead instead of 1
+        mcu.write(`R_ADC_CLOCK, 16'h4B);
+        repeat (20) @(posedge dut.clk);
+        @(negedge dut.clk) if (dut.core.adc.s_b !== dut.core.adc.s_a + 8'd3) begin
+            errors = errors + 1;
+            $display("A later: a %h, b %h", dut.core.adc.s_a, dut.core.adc.s_b);
+        end
+
+        // The routing balls: one of them or none, never both; low at once with the group shut and without the lock
+        routed = 1'b0;
+        route_is(16'h2B, 2'b10);                  // CH1 alone: G3
+        route_is(16'h1B, 2'b01);                  // CH2 alone: J4
+        route_is(16'h3B, 2'b00);
+        route_is(16'h4B, 2'b00);
+        route_is(16'h2A, 2'b10);                  // the clocks off: the route stays
+        route_is(16'h2B, 2'b10);
+
         // Shutting the lock stops the clocks and a phase change under way
         mcu.write(`R_ADC_PHASE, 16'd40);
         #1000 mcu.write(`R_UNLOCK, 16'h0000);
-        #200 edges = 0;
+        #200 if (route !== 2'b00) errors = errors + 1;
+        mcu.write(`R_ADC_CLOCK, 16'h2B);
+        #200 if (route !== 2'b00) errors = errors + 1;
+        edges = 0;
         #5000 mcu.read(`R_ADC_PHASE, v);
         if (edges != 0 || adc_clk_a !== 1'b0 || adc_clk_b !== 1'b0 || v[15] || v[5:0] == 6'd40 || v[5:0] == 6'd5) begin
             errors = errors + 1;
@@ -140,11 +183,12 @@ module tb_adc;
 
         mcu.write(`R_UNLOCK, 16'h5A01);           // running again, then the PLL's lock gone: the clocks low at once
         mcu.write(`R_OPEN, 16'h0002);
-        mcu.write(`R_ADC_CLOCK, 16'd3);
-        #500 if (edges == 0) errors = errors + 1;
+        mcu.write(`R_ADC_CLOCK, 16'h23);
+        #500 if (route !== 2'b10) errors = errors + 1;
+        if (edges == 0) errors = errors + 1;
         force clk10 = 1'b0;
         wait (dut.lock === 1'b0);
-        #1 if (adc_clk_a !== 1'b0 || adc_clk_b !== 1'b0) errors = errors + 1;
+        #1 if (route !== 2'b00 || adc_clk_a !== 1'b0 || adc_clk_b !== 1'b0) errors = errors + 1;
         edges = 0;
         #2000 if (edges != 0 || adc_clk_a !== 1'b0 || adc_clk_b !== 1'b0) errors = errors + 1;
         if (errors == 0) $display("PASS adc");

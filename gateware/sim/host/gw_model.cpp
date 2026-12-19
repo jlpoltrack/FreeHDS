@@ -173,6 +173,7 @@ void gw_get_pins(struct gw_pins *p) {
     *p = gw_pins{};
     p->adc_clk_on = t.adc_clk_on;
     p->adc_clk_late = t.adc_clk_late;
+    p->adc_route = t.adc_route;
     p->adc_steps = t.adc_steps;
     p->fe_att = t.fe_att;
     p->fe_gain = t.fe_gain;

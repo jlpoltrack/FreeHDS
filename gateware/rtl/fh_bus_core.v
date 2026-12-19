@@ -41,11 +41,13 @@ module fh_bus_core #(
     // The MXT2088 has no test pattern of its own: ADC_LIVE gives the balls as they are (no ADC clock here, so
     // whatever the ADC holds), or with ADC_DATA bit 1 the port's own clock count
     wire              clk_on, clk_late;
+    wire        [1:0] route;        // the group stays shut here: low
     wire signed [7:0] s_a, s_b;
-    adc_port adc (.clk(clk), .rst(rst), .open(1'b0), .wr(wr), .wr_hw(1'b0), .wa(wa), .wd(wd[3:0]), .ra(ra),
-                  .rd(rd_adc), .a_rise(adc_a_rise), .a_fall(adc_a_fall), .b_rise(adc_b_rise), .b_fall(adc_b_fall),
+    adc_port adc (.clk(clk), .rst(rst), .alive(1'b1), .open(1'b0), .wr(wr), .wr_hw(1'b0), .wa(wa), .wd(wd[6:0]),
+                  .ra(ra), .rd(rd_adc), .pin_route(route), .a_rise(adc_a_rise),
+                  .a_fall(adc_a_fall), .b_rise(adc_b_rise), .b_fall(adc_b_fall),
                   .clk_on(clk_on), .clk_late(clk_late), .s_a(s_a), .s_b(s_b));
 
     always @(posedge clk) rd <= rd_sys | rd_adc;
-    wire unused = &{1'b0, rd_end, rd_busy, unlocked, open, clk_on, clk_late, s_a, s_b};
+    wire unused = &{1'b0, rd_end, rd_busy, unlocked, open, clk_on, clk_late, route, s_a, s_b};
 endmodule
