@@ -690,10 +690,12 @@ def choose(table: dict, chans: list[int]) -> tuple[tuple[int, int], int, int] | 
 
 
 def window_points(start: int, length: int) -> list[int]:
-    """The middle of the window, then its ends; a full circle: three phases a third apart."""
+    """The middle of the window, then halfway to each end: two records a phase can miss a rare stray at the very ends
+    (2026-12-19). A full circle: three phases a third apart."""
     if length >= 64:
         return [0, 21, 42]
-    pts = [(start + length // 2) % 64, start % 64, (start + length - 1) % 64]
+    mid = start + length // 2
+    pts = [mid % 64, (mid - length // 4) % 64, (mid + length // 4) % 64]
     return list(dict.fromkeys(pts))
 
 
@@ -853,6 +855,8 @@ def adc_phase(s, a, b, rec, sleep) -> int:
         if min(near0) < 0.005:
             if not centre(s, a, b, ch, sleep):
                 return say(STOP, f"CH{ch}: the low level can't be put between codes -1 and 0: the phase isn't judged")
+    if a.phase is not None:
+        return adc_long(s, a, b, rec, sleep, a.edge, [a.phase])
     table = {ch: {0: [0] * 64, 1: [0] * 64} for ch in a.ch}
     for e in (0, 1):
         s.write(f":DEBug:ADC:EDGE {e},{e}")
@@ -874,16 +878,28 @@ def adc_phase(s, a, b, rec, sleep) -> int:
     pick = choose(table, a.ch)
     if pick is None:
         return say(STOP, "no phase is clean with any edge. If every phase is alike on both edges it is the signal, not "
-                         "the clock: trim the 10X probe, or judge less of each edge's tail with --guard 60")
+                         "the clock: trim the 10X probe, or judge less of each edge's tail with --guard")
     (ea, eb), start, length = pick
     pts = window_points(start, length)
     print(f"clean window: phases {start} to {(start + length - 1) % 64} ({length} of 64), edges A "
           f"{'falling' if ea else 'rising'}, B {'falling' if eb else 'rising'}; long count at {pts}")
     rec["window"] = {"edges": [ea, eb], "start": start, "length": length, "points": pts}
-    s.write(f":DEBug:ADC:EDGE {ea},{eb}")
+    v = adc_long(s, a, b, rec, sleep, [ea, eb], pts)
+    if v != SAME:
+        return v
+    if length >= 64:
+        return say(ASK, "no phase showed a stray sample: the sweep didn't see the ADC's change, so it picks no phase")
+    if length < a.min_window:
+        return say(ASK, f"the clean window is {length} of 64 phases, under {a.min_window}")
+    return say(SAME, f"the clean window is {length} of 64 phases")
+
+
+def adc_long(s, a, b, rec, sleep, edge: list[int], pts: list[int]) -> int:
+    """The long count: no sample off the square's levels at each of these phases."""
+    s.write(f":DEBug:ADC:EDGE {edge[0]},{edge[1]}")
     long = {}
     for p in pts:
-        if not set_phase(s, p, sleep) or not held(s, "EDGE", [ea, eb]):
+        if not set_phase(s, p, sleep) or not held(s, "EDGE", edge):
             return say(STOP, f"phase {p}: the hold didn't stand")
         sleep(a.settle)
         for ch in a.ch:
@@ -897,7 +913,7 @@ def adc_phase(s, a, b, rec, sleep) -> int:
             n += len(x)
             if time.monotonic() - last > 15:   # a query also keeps the holds from their idle end (60 s)
                 last = time.monotonic()
-                if not held(s, "PHAS", [p]) or not held(s, "EDGE", [ea, eb]):
+                if not held(s, "PHAS", [p]) or not held(s, "EDGE", edge):
                     return say(STOP, f"phase {p}: the hold didn't stand")
                 print(f"  phase {p}: {n:,} samples a channel, {sum(bad.values())} off")
         long[str(p)] = {"samples": n, "off": bad}
@@ -905,11 +921,7 @@ def adc_phase(s, a, b, rec, sleep) -> int:
     rec["long"] = long
     if any(k for r in long.values() for k in r["off"].values()):
         return say(STOP, "samples off the levels in the long count")
-    if length >= 64:
-        return say(ASK, "no phase showed a stray sample: the sweep didn't see the ADC's change, so it picks no phase")
-    if length < a.min_window:
-        return say(ASK, f"the clean window is {length} of 64 phases, under {a.min_window}")
-    return say(SAME, f"no sample off the levels in {a.long:,} at each of {pts}; window {length} of 64")
+    return say(SAME, f"no sample off the levels in {a.long:,} at each of {pts}")
 
 
 def keys(gen: bool) -> list[str]:
@@ -1087,14 +1099,16 @@ def main(argv=None) -> int:
     p.add_argument("--vdiv", type=float, help="V/div of both channels (default 0.1)")
     p.add_argument("--tb", type=float, default=5e-4, help="s/div (default 500 us: two channels, both levels)")
     p.add_argument("--settle", type=float, default=0.3, help="seconds after each change (default 0.3)")
-    p.add_argument("--phase", type=int, choices=range(64), metavar="0-63", help="codes: ADC_PHASE, held for the run")
-    p.add_argument("--edge", type=int, nargs=2, choices=(0, 1), default=[0, 0], help="codes: with --phase, A's and "
+    p.add_argument("--phase", type=int, choices=range(64), metavar="0-63", help="codes: ADC_PHASE, held for "
+                   "the run; phase: no sweep, the long count at it")
+    p.add_argument("--edge", type=int, nargs=2, choices=(0, 1), default=[0, 0], help="with --phase: A's and "
                    "B's edge (1 falling)")
     p.add_argument("--per-step", type=float, default=1.0, help="codes: counts the mean moves a step (default 1)")
     p.add_argument("--records", type=int, default=2, help="phase: records a channel at each phase (default 2)")
     p.add_argument("--long", type=int, default=10_000_000, help="phase: samples a channel at each point of the "
                    "window (default 10 million)")
-    p.add_argument("--guard", type=int, default=8, help="phase: samples either side of an edge not judged")
+    p.add_argument("--guard", type=int, default=60, help="phase: samples either side of an edge not judged "
+                   "(default 60: a 10X probe's overshoot)")
     p.add_argument("--min-window", type=int, default=16, help="phase: a narrower clean window is an ASK")
     p = sub.add_parser("compare", help="two sweep files")
     p.add_argument("base")

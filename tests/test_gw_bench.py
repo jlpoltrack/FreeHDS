@@ -308,7 +308,7 @@ class Adc(unittest.TestCase):
         self.assertEqual(gb.circular_run(clean), (0, 64))
         clean[10:20] = [False] * 10
         self.assertEqual(gb.circular_run(clean), (20, 54))
-        self.assertEqual(gb.window_points(20, 54), [47, 20, 9])
+        self.assertEqual(gb.window_points(20, 54), [47, 34, 60])
         self.assertEqual(gb.circular_run([False] * 64), (0, 0))
         self.assertEqual(gb.window_points(0, 64), [0, 21, 42])
 
@@ -336,8 +336,13 @@ class Adc(unittest.TestCase):
             s = FakeAdc(bad=bad)
             self.assertEqual(quiet(gb.adc, adc_args("phase", str(out), vdiv=1.0), s), gb.SAME)
             w = json.loads(out.read_text())["window"]
-            self.assertEqual(w, {"edges": [0, 0], "start": 20, "length": 31, "points": [35, 20, 50]})
+            self.assertEqual(w, {"edges": [0, 0], "start": 20, "length": 31, "points": [35, 28, 42]})
             self.assertEqual(s.holds, set())
+            # At a given phase: the long count alone
+            s = FakeAdc(bad=bad)
+            self.assertEqual(quiet(gb.adc, adc_args("phase", str(out), phase=35), s), gb.SAME)
+            self.assertEqual(list(json.loads(out.read_text())["long"]), ["35"])
+            self.assertEqual(quiet(gb.adc, adc_args("phase", str(out), phase=5), FakeAdc(bad=bad)), gb.STOP)
             # Narrow: an ASK; nowhere clean: a STOP
             bad[(1, 0)] = set(range(64)) - {30, 31, 32}
             self.assertEqual(quiet(gb.adc, adc_args("phase", str(out)), FakeAdc(bad=bad)), gb.ASK)

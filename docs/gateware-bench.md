@@ -418,10 +418,11 @@ records hold the ADC's codes, keeps every setting it changes, and puts all back 
    samples that are on neither of the square's levels and not on one of its edges (`--guard` samples either side): a
    late or early bit. First it puts the square's low level between codes -1 and 0, where every bit changes at once; elsewhere a
    wrong moment would hardly show. It prints a line of `.` (clean) and `x` a channel and edge, picks the edges and the widest clean
-   window common to the channels, then counts 10 million samples a channel (`--long`) at the window's middle and both
-   ends. Expect `SAME: no sample off the levels ...; window n of 64`; a window under 16 phases (`--min-window`) is an
+   window common to the channels, then counts 10 million samples a channel (`--long`) at the window's middle and
+   halfway to both ends (its very ends can pass two records and fail the long count). `--phase <p> --edge <A> <B>` runs only that count
+   at one phase. Expect `SAME`; a window under 16 phases (`--min-window`) is an
    ASK, as is 64 of 64 (the sweep then saw nothing and picks nothing), a sample off the levels in the long count a STOP.
-   Stray samples at every phase and edge alike are the probe's tail, not the clock: **OWNER** trims the 10X probe, or `--guard 60`.
+   Stray samples at every phase and edge alike are the probe's tail, not the clock: **OWNER** trims the 10X probe, or a larger `--guard` (60 by default).
 2. **Codes and bit order, inputs open** (**OWNER:** the probes off), at the phase and edges step 1 chose:
    `.venv/bin/python tools/gw_bench.py adc codes out/bench/adc-codes.json --phase <middle> --edge <A> <B>`. Without them it runs at phase 0,
    where a sample taken at the wrong moment looks like a bad bit. At 100 mV/div (`--vdiv`) it finds how far
