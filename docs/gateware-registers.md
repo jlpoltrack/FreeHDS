@@ -94,7 +94,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `B8` | GEN_OFF | read, write (group 4) | 1 | Bit 0 on E6, as stock's (its firmware writes the complement of `90`); E6 is low while the group is shut |
 | `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed. The traces take C2 (CH1) and C3 (CH2), the graticule's border and ticks C7, as in stock; the reference slots CB, the MCU's violet |
 | `CD` | PALETTE_DOTS | read, write | 0 | RGB565 of the graticule's dots and centre axes, as stock's `CD` |
-| `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). A write also applies D1-D7 as written so far, from the next pass. Bit 4 reads 1 while a pass runs; bit 5 while a record is shown (below); bit 6 once a pass of the record shown now, with the view applied, is on the screen (a record completing, or a capture writing over the shown one, clears it) |
+| `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). A write also applies D1-D8 as written so far, from the next pass. Bit 4 reads 1 while a pass runs; bit 5 while a record is shown (below); bit 6 once a pass of the record shown now, with the view applied, is on the screen (a record completing, or a capture writing over the shown one, clears it) |
 | `D1` | TRACE_START0 | read, write | 0 | START bits 15:0: the edge before column 0, in 1/256 record points, signed; D3 holds bits 31:16, of which 28:0 count |
 | `D2` | TRACE_STEP | read, write | 0 | Points a column, 8.8 (`0100` one point); with D8 below it, 8.16. 0 in both counts as one point |
 | `D3` | TRACE_START1 | read, write | 0 | START bits 31:16 |
@@ -126,7 +126,7 @@ is drawn whole (roll's screen holds 6,000). Before that first wrap, as for any r
 x 160 needs START = its point - 148.5 x STEP). The pen is 3 pixels square, *likely* as stock's (its two real
 screenshots fit it best but not exactly). A span reaching past rows 20-219 is cut there, and one wholly outside them
 is drawn along that edge row (our choice, to be compared with stock); x 11 and 12 get no pen from columns before 0.
-CH1 is drawn over CH2. To change the view: write D1-D7, then TRACE_CTRL; bit 6 tells when it shows. A pass takes a clock
+CH1 is drawn over CH2. To change the view: write D1-D8, then TRACE_CTRL; bit 6 tells when it shows. A pass takes a clock
 a point: up to about 270 us for two channels, 530 us for one channel and interleaved (65,536 points), all before row
 20.
 

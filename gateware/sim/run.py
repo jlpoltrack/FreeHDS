@@ -60,7 +60,13 @@ def bench_files(name):
 
 
 def run(cmd, **kw):
-    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT, **kw)
+    """A tool's run; a timeout is a failure that keeps what it printed (where it hung), never an exception."""
+    try:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT, **kw)
+    except subprocess.TimeoutExpired as e:
+        out = e.output.decode(errors="replace") if isinstance(e.output, bytes) else (e.output or "")
+        tail = "".join(out.splitlines(True)[-20:])
+        return subprocess.CompletedProcess(cmd, -9, tail + f"{pathlib.Path(cmd[0]).name}: no end after {TIMEOUT} s\n")
 
 
 # Lint and style warnings are the design's lint's job (-Wall there); the benches' delays come from variables.
@@ -232,10 +238,7 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         args = [f"+regs={OUT}/start.regs"]
     if name == "acfilter" and (quick or sim == "icarus"):    # its full 57 M clocks take Icarus over 20 minutes
         args = ["+short"]
-    try:
-        r = run([*cmd, *args])
-    except subprocess.TimeoutExpired:
-        return False, f"{name}: no end after {TIMEOUT} s\n"
+    r = run([*cmd, *args])
     text = r.stdout
     ok = r.returncode == 0 and f"PASS {name}" in r.stdout and "FAIL" not in r.stdout
     if name == "frame" and ok:
