@@ -288,14 +288,14 @@ static bool ask(const char *line) {  // a set command: true when it was taken
     return scpi_error_pop() == 0;
 }
 
-static void put_line(char *line, uint32_t off, const uint8_t *d, size_t n, uint32_t crc) {
+static void put_line(char *line, size_t cap, uint32_t off, const uint8_t *d, size_t n, uint32_t crc) {
     static const char set[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    int at = sprintf(line, ":SYST:GATE:PUT? %u,", off);
+    int at = snprintf(line, cap, ":SYST:GATE:PUT? %u,", off);
     for (size_t i = 0; i < n; i += 3) {
         uint32_t v = (uint32_t)d[i] << 16 | (i + 1 < n ? (uint32_t)d[i + 1] << 8 : 0) | (i + 2 < n ? d[i + 2] : 0U);
         for (size_t k = 0; k < (n - i >= 3 ? 4U : n - i + 1U); k++) line[at++] = set[v >> (18U - 6U * k) & 63U];
     }
-    sprintf(line + at, ",%08X", crc);
+    snprintf(line + at, cap - (size_t)at, ",%08X", crc);
 }
 
 static void test_commands(void) {
@@ -312,22 +312,22 @@ static void test_commands(void) {
     CHECK(!ask(":SYST:GATE:READ? 0,2049") && !ask(":SYST:GATE:READ? 2097152,1") && !ask(":SYST:GATE:READ? 0"));
     CHECK(!ask(":SYST:GATE:MAP?") && !ask(":SYST:GATE:REL PRIM") && gateware_take_reload() == -1);  // stock runs
     CHECK(!ask(":SYST:GATE:KEEP") && !ask(":SYST:GATE:KEEP 123") && !ask(":SYST:GATE:KEEP 1234567X"));
-    sprintf(line, ":SYST:GATE:KEEP %08X", stock_crc);
+    snprintf(line, sizeof line, ":SYST:GATE:KEEP %08X", stock_crc);
     power_good = false;
     CHECK(!ask(line) && c.ops == 0);
     power_good = true;
     CHECK(ask(line) && !ask(line) && !ask(":SYST:GATE:READ? 0,1"));  // one job at a time
     CHECK(ask(":SYST:GATE:STAT?") && !strncmp(text, "busy,keep,", 10));
     CHECK(run().state == FF_DONE && ask(":SYST:GATE:STAT?") && !strncmp(text, "done,keep,", 10));
-    sprintf(line, ":SYST:GATE:BEG 5000,%08X,%08X", crc32(0, ours, 5000), stock_crc);
+    snprintf(line, sizeof line, ":SYST:GATE:BEG 5000,%08X,%08X", crc32(0, ours, 5000), stock_crc);
     CHECK(!ask(":SYST:GATE:PUT? 0,AAAA,00000000") && ask(line) && run().state == FF_RECEIVING);
     now_running = GW_NONE;
     CHECK(!ask(":SYST:GATE:MAP?") && !ask(":SYST:GATE:REL GOLD"));   // not with half an image
-    put_line(line, 4096, ours + 4096, 160, crc32(0, ours + 4096, 160) ^ 1U);
+    put_line(line, sizeof line, 4096, ours + 4096, 160, crc32(0, ours + 4096, 160) ^ 1U);
     CHECK(strlen(line) <= SCPI_LINE_MAX && ask(line) && !strcmp(text, "4096\n"));  // damaged: the same offset again
     for (uint32_t off = 4096, done = 0; done < 5000;) {
         uint32_t end = off < 128 ? 128 : off < 4096 ? 4096 : 5000, n = end - off < 160 ? end - off : 160;
-        put_line(line, off, ours + off, n, crc32(0, ours + off, n));
+        put_line(line, sizeof line, off, ours + off, n, crc32(0, ours + off, n));
         CHECK(ask(line));
         if (rnd() % 4U == 0) CHECK(ask(line) && atol(text) == (long)(off < 128 ? 5000U : off + n < end ? off + n : off < 4096 ? 0U : 128U));  // the reply was lost: sent twice
         done += n;
@@ -339,7 +339,7 @@ static void test_commands(void) {
     now_running = GW_FREEHDS;
     CHECK(ask(":SYST:GATE:REL GOLD") && gateware_take_reload() == 0x0D && !ask(":SYST:GATE:REL 5") && !ask(":SYST:GATE:MAP?"));
     CHECK(ask(":SYST:GATE:CRC 0,5000") && run().crc == crc32(0, ours, 5000));
-    sprintf(line, ":SYST:GATE:REST %08X", stock_crc);
+    snprintf(line, sizeof line, ":SYST:GATE:REST %08X", stock_crc);
     CHECK(ask(line) && run().state == FF_DONE && is(FF_PRIMARY, stock, FF_SLOT));
     CHECK(c.outside == 0 && c.wrong == 0);
 }
