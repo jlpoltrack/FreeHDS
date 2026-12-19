@@ -107,6 +107,9 @@ class Pulls(unittest.TestCase):
         _, bad = self.pulls(self.text.replace(line("low", "A2"), ""))
         self.assertEqual(len(bad), 1)
         self.assertIn("A2 (not in balls.csv): stock gives it 0 (out), but no port", bad[0])
+        _, bad = self.pulls(self.text.replace(line("bus_ne", "A2", "PULLUP").replace("A2", "A7"),
+                                              line("bus_ne", "A7", "PULLDOWN")))
+        self.assertIn("bus_ne on A7: the bus is pulled up, not PULLDOWN", bad)
         # a ball stock pulls up may stay unused: TD's default pull-up is the same
         self.assertEqual(self.pulls(self.text.replace(line("adc_a[0]", "A4", "NONE"), ""))[1], [])
 
@@ -116,8 +119,14 @@ class Pulls(unittest.TestCase):
             with self.assertRaises(SystemExit) as e:
                 gw_build.read_levels(path)
             self.assertIn("stocklevels.py", str(e.exception))
-            path.write_text("# made by hand\nball,signal,stock,pull,level,how,high,note\nA1,x,out,NONE,1,steady,,\n")
+            body = "ball,signal,stock,pull,level,how,high,note\nA1,x,out,NONE,1,steady,,\n"
+            path.write_text(f"# fpga-V6.1.0.bin sha256 {gw_build.REF_SHA}: by hand\n" + body)
             self.assertEqual(gw_build.read_levels(path)["A1"]["level"], "1")
+            for head in ("# fpga-V8.bin sha256 " + "0" * 64 + "\n", ""):   # another image's levels, or no header
+                path.write_text(head + body)
+                with self.assertRaises(SystemExit) as e:
+                    gw_build.read_levels(path)
+                self.assertIn("not made from V6.1.0's image", str(e.exception))
             path.write_text("ball,level\nA1,1\n")
             with self.assertRaises(SystemExit):
                 gw_build.read_levels(path)
@@ -155,6 +164,8 @@ class PinmapPulls(unittest.TestCase):
             level(self.bus, "inout", "-", "PULLUP", "input"), level(self.high, "out", "1"),
             level(self.low, "out", "0", how="clock"), level(self.free, "out", "float", "NONE", "tri-stated"),
             level("M14", "out", "0"))}
+        for r in gw_build.traced():   # every traced ball needs a row: the rest as inputs stock pulls up
+            self.levels.setdefault(r["ball"], level(r["ball"], "in", "-", "PULLUP", "input"))
 
     def test_selection(self):
         pull, bad = self.b.pulls(self.levels)
@@ -170,6 +181,8 @@ class PinmapPulls(unittest.TestCase):
         self.assertIn(f"LOCATION = {self.low}; IOSTANDARD = LVCMOS33; PULLTYPE = PULLDOWN;", pins)
 
     def test_refusals(self):
+        short = {b: x for b, x in self.levels.items() if b != "T14"}
+        self.assertIn("T14: a traced ball (constraints/balls.csv) with no levels row", self.b.pulls(short)[1])
         bad = self.b.pulls(dict(self.levels, **{self.bus: level(self.bus, "out", "0")}))[1]
         self.assertIn(f"{self.bus}: a likely bus ball, but stock gives it PULLDOWN rather than a pull-up", bad)
         bad = self.b.pulls(dict(self.levels, T3=level("T3", "out", "0")))[1]

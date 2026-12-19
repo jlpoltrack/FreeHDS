@@ -46,6 +46,8 @@ def pulls(levels):
             bad.append(f"{b}: a likely bus ball, but stock gives it {pull} rather than a pull-up")
         out.append(pull)
     have, db = set(balls()), json.loads(DB.read_text())
+    traced = {line.split(",")[0] for line in (ROOT / "gateware/constraints/balls.csv").read_text().splitlines()[1:]}
+    bad += [f"{b}: a traced ball (constraints/balls.csv) with no levels row" for b in sorted(traced - set(levels))]
     for b in held(levels):
         if b in CONFIG or "dedicate" in db["refused"].get(b, []):
             bad.append(f"{b}: stock gives it {levels[b]['level']}, but it is a configuration or JTAG ball")

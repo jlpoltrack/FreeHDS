@@ -113,9 +113,10 @@ The gateware commands (`:SYSTem:GATEware:*`) exist only in this branch's main im
 ### 1.3 Is the unit's FPGA image the one the work assumes? (5 to 10 minutes, offline)
 
 - `python3 tools/gw_bench.py image out/backup/<id>/fpgaflash.bin --numbers`. It reads the image with `fpgaio.py` and
-  `trace.py` (and `stocknums.py`, `stockfront.py`, `stockgen.py` with `--numbers`) and compares with the traced table
-  (`gateware/constraints/balls.csv`) and with the same tools' output on V6.1.0.
-- Expect `SAME` on every line. **STOP** on any `STOP` (a ball, direction or bus line differs): `pinmap.bin` must not be
+  `trace.py` (and `stocknums.py`, `stockfront.py`, `stockgen.py` and `stocklevels.py` with `--numbers`) and compares
+  with the traced table (`gateware/constraints/balls.csv`) and with the same tools' output on V6.1.0.
+- Expect `SAME` on every line. **STOP** on any `STOP` (a ball, direction or bus line differs, or a ball's level after
+  configuration does: `pinmap.bin` and the bus image take V6.1.0's levels as their pulls): `pinmap.bin` must not be
   loaded; the build host changes the package first. **ASK** lines: show the owner and wait (other I/O settings, other
   sources of an output, other numbers).
 - Records in `out/bench/` (not for git). Its verdicts, not the output, go into the log below.

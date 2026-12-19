@@ -43,7 +43,7 @@ bool fpga_bench_ours(void) { return scope_hw == &scope_hw_fh && scope_hw_read_ou
 
 // The holds need the full image's map; the bus test the bus-only image, or the full one with no hardware group open
 static bool full_map(void) { return fpga_bench_ours() && fpga_read(R_VERSION) == VERSION_MAP; }
-// open: OPEN as found. The test runs locked, so a write aliased onto OPEN or reload can't take (review of 567555df)
+// open: OPEN as found. The test runs locked, so a write aliased onto OPEN can't take (review of 567555df)
 static bool bus_safe(uint16_t *open) {
     if (!fpga_bench_ours()) return false;
     uint16_t v = fpga_read(R_VERSION);
@@ -51,14 +51,16 @@ static bool bus_safe(uint16_t *open) {
     return v == VERSION_BUS || (v == VERSION_MAP && !(*open & OPEN_HW));
 }
 
-// Walking ones, walking zeros, then xorshift32 (as gateware/sim/tb/tb_bustop.v)
+// Walking ones, walking zeros, then xorshift32 (as gateware/sim/tb/tb_bustop.v); never B007 (reload) as p or ~p:
+// the lock doesn't cover reload, and a write aliased onto 0B would take it
 static inline uint16_t pattern(uint32_t i, uint32_t *x) {
     if (i < 16U) return (uint16_t)(1U << i);
     if (i < 32U) return (uint16_t)~(1U << (i - 16U));
     *x ^= *x << 13;
     *x ^= *x >> 17;
     *x ^= *x << 5;
-    return (uint16_t)*x;
+    uint16_t p = (uint16_t)*x;
+    return p == 0xB007U || p == 0x4FF8U ? (uint16_t)(p ^ 0x0100U) : p;
 }
 
 static void __attribute__((noinline)) bus_error(struct fpga_bus_result *r, uint32_t at, uint8_t reg, uint16_t want,

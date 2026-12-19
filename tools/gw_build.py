@@ -57,6 +57,7 @@ TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": Fals
 TOP = "fh_top"
 OWN_PULL = ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m")
 LEVELS = ROOT / "out/fabric/stock-levels.csv"
+REF_SHA = "41da9f2a7b8471bf947f6c2f2296ce294bf37ea845bc5310377bccdefd48a013"  # V6.1.0 (tools/gw_bench.py's reference)
 MAKE_LEVELS = ("python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V6.1.0.bin out/fabric/fabric-map.json "
                "(docs/gateware-bench.md)")
 PIN_TEXT = ""       # the pin file the build used: td_checks holds TD's pad report against its pulls
@@ -94,7 +95,7 @@ def stage(ident):
     if not bad and TOPS[TOP]["pulls"]:
         text, bad = with_pulls(text, read_levels(LEVELS))
         n = collections.Counter(pin_pulls(text).values())
-        print(f"pulls from {LEVELS.name} ({LEVELS.read_text().splitlines()[0].lstrip('# ')[:80]}): "
+        print(f"pulls from {LEVELS.name} ({LEVELS.read_text().splitlines()[0].lstrip('# ')}): "
               + ", ".join(f"{c} {k}" for k, c in sorted(n.items())))
     if bad:
         sys.exit("pin file refused:\n  " + "\n  ".join(bad))
@@ -128,7 +129,10 @@ def read_levels(path):
     path = pathlib.Path(path)
     if not path.exists():
         sys.exit(f"{TOP} needs stock's level on each ball, and {path} isn't there: make it with\n  {MAKE_LEVELS}")
-    lines = [line for line in path.read_text().splitlines() if not line.startswith("#")]
+    text = path.read_text().splitlines()
+    if not text or not text[0].startswith("#") or REF_SHA not in text[0]:
+        sys.exit(f"{path}: not made from V6.1.0's image ({REF_SHA[:16]}...); make it again with\n  {MAKE_LEVELS}")
+    lines = [line for line in text if not line.startswith("#")]
     rows = {r["ball"]: r for r in csv.DictReader(lines)}
     if not rows or any(set(r) != {"ball", "signal", "stock", "pull", "level", "how", "high", "note"}
                        for r in rows.values()):
@@ -157,6 +161,8 @@ def with_pulls(text, levels):
         ball = attrs.get("LOCATION")
         seen.add(ball)
         if port.split("[")[0] in OWN_PULL:
+            if port != "clk_10m" and attrs.get("PULLTYPE") != "PULLUP":   # NE, NOE low unasked: we'd drive the bus
+                bad.append(f"{port} on {ball}: the bus is pulled up, not {attrs.get('PULLTYPE', 'TD default')}")
             out.append(line)
             continue
         row = levels.get(ball)

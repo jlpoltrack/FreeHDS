@@ -48,6 +48,7 @@ module tb_bustop;
                     x = x ^ (x >> 17);
                     x = x ^ (x << 5);
                     p = x[15:0];
+                    if (p == 16'hB007 || p == 16'h4FF8) p = p ^ 16'h0100;   // never reload's key (fpga_bench.c)
                 end
                 mcu.write(`R_SCRATCH, ~p);
                 mcu.write(`R_SCRATCH, p);
