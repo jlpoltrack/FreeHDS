@@ -285,14 +285,14 @@ static void start(void);
 static void take_done(bool single_ends);
 static uint32_t fh_fresh_ms(void);
 
-// CMD_START. A capture of more than half the ring, or any after such a record, writes over the shown record: the
-// gateware drops it as the capture begins (acquire.v), and so does this file
+// CMD_START. A capture past half the ring, or any after such a record, drops the shown one (acquire.v, and this file);
+// with no record (dropped, or out of roll) any capture counts so: a Stop waits for it, as there is nothing to keep
 static void begin(void) {
     put(R_ACQ_CMD, CMD_START);
     fh.armed_seen = fh.trig_seen = false;
     fh.start_at = board_millis();
-    fh.over = !fh.cap.roll &&
-              (words_of(&fh.cap) > RING_WORDS / 2U || (fh.rec.ok && words_of(&fh.rec.l) > RING_WORDS / 2U));
+    fh.over = !fh.cap.roll && (!fh.rec.ok || words_of(&fh.cap) > RING_WORDS / 2U ||
+                               words_of(&fh.rec.l) > RING_WORDS / 2U);
     if (fh.over) fh.rec.ok = false;
 }
 

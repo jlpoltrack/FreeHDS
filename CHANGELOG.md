@@ -66,7 +66,12 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   either order; Runt refuses a width condition (`-221`); in Auto a long time or holdoff no longer lets the scope's own
   trigger come first; slow timebases that would roll take triggered records with a type other than Edge; times reply
   to 10 digits and the menu reaches 1 s; a host's type change no longer moves an open editor to another row;
-  `TRIG:LEV:LOW|HIGH` judge the order in whole counts. Not yet run on a scope.
+  `TRIG:LEV:LOW|HIGH` judge the order in whole counts. Fixes from the review of those fixes: `TRIG:MODE RUNT` is
+  taken at any `TRIG:WHEN` (Runt ignores it; only a condition other than `ANY` while Runt is set is `-221`); a
+  power-off during Auto Setup no longer stores its temporary trigger; a Stop that waits says why (`Waiting for
+  trigger: Stop again to end`), and in Single the record it waited for still counts as the Single (Save on Single);
+  with no record (just dropped, or out of roll) a Stop waits for the capture instead of keeping none; with a decoder
+  on, a slow type's records complete (each decode restarted the capture). Not yet run on a scope.
 - Under our gateware the first two references shown (R1-R4, Settings > Reference, `:REFerence`) are drawn by the
   gateware's two reference slots, the others by the firmware as before; they look the same and sit in the same place
   ([docs/gateware-firmware.md](docs/gateware-firmware.md#references)). Stock's gateware: no change. Not yet run on a

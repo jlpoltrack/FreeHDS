@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "autoset.h"
 #include "battery.h"
 #include "beep.h"
 #include "board.h"
@@ -292,7 +293,8 @@ static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint
 // hold released
 static void power_off(const char *why, const char *title) {
     log_printf("power off: %s", why);  // only read if a poll lands before the rail drops
-    selfcal_cancel();  // else the settings written below would be its temporary ones
+    autoset_cancel();  // else the settings written below would be their temporary ones
+    selfcal_cancel();
     shots_abort();     // the last frame is drawn over the one a save holds
     if (title) power_ui_final(title);
     settings_flush();

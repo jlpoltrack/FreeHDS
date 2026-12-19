@@ -86,7 +86,9 @@ reason no longer holds.
 - **A read whose pause is refused must not read at all** (scope: `deepread.c` and any reader that pauses, under our
   backend; 2026-12-19): its restore is a full setup while running, so a refused pause (a capture over the shown
   record, a waiting Stop) restarted that capture, and the decoder's 500 ms tick kept a 64K capture from ever
-  completing. `deep_read_at` now answers -1 untouched; a new periodic reader checks `scope_busy_ms()` first.
+  completing. `deep_read_at` now answers -1 untouched; a new periodic reader checks `scope_busy_ms()` first and,
+  running, waits `scope_fresh_ms()` from `setup_ms` as the lease does: a read that pauses fine still restores with a
+  full setup, so the decoder's tick restarted every 8K record longer than 500 ms (Pulse at 100 ms/div; 2026-12-19).
 - **A menu setter may ignore a value without saying so; SCPI checks the readback** (scope: `menu_scpi.c` `<menu>:CONT`,
   any SCPI write through `scope_ui_set_setting`; 2026-12-03): the V/div row's names run 10 mV-10 kV at the probe tip and
   `sk_range_to` drops one outside the probe's ten, so `CHAN1:CONT SCALE,18` at 1X answered OK and changed nothing (found
@@ -223,13 +225,14 @@ reason no longer holds.
   seen (a missed scan is not one); a press that only woke the dimmed screen is cancelled for hold and repeat. The old
   "same arrow within 0.4 s doubles the step" is replaced by the repeat count (`sk_step`). Untested on the scope (host
   tests only): check with `:SYSTem:KEY F1,1200`, `RIGHT,1000` and the real keys.
-- **Auto Setup measures, so it waits and is bounded** (scope: `autoset.c`; owner, 2026-11-30): a round is a change,
-  then the window's time twice over (0.3-2.5 s) before max, min and frequency are read, at most 8 rounds and 15 s;
-  it never touches positions, coupling, edge or CH2 on/off (but a trigger kind other than Edge: it sets Edge, rising, as
-  OpenOSC, kept on success, given back with its direction otherwise; owner, 2026-12-19), makes at most one attenuator change per channel and round
-  and restores V/div, timebase and sweep when cancelled or without a signal. Its tests use a model of the measurement
-  registers (periods and span from the timebase's window), which is only as good as that model: the FPGA's own
-  counts at slow or fast timebases and in roll mode (100 ms/div and slower) are not checked on the scope.
+- **Auto Setup measures, so it waits and is bounded** (scope: `autoset.c`; owner, 2026-11-30): a round is a change, then
+  the window's time twice over (0.3-2.5 s) before max, min and frequency are read, at most 8 rounds and 15 s; it never
+  touches positions, coupling, edge or CH2 on/off (but a trigger kind other than Edge: it sets Edge, rising, as OpenOSC,
+  kept on success, given back with its direction otherwise; provisional, 2026-12-19: chosen for the owner, to confirm),
+  makes at most one attenuator change per channel and round and restores V/div, timebase and sweep when cancelled or
+  without a signal. Its tests use a model of the measurement registers (periods and span from the timebase's window),
+  which is only as good as that model: the FPGA's own counts at slow or fast timebases and in roll mode (100 ms/div and
+  slower) are not checked on the scope.
 - **The power key's hold ends in the dark, the other shutdowns lit** (scope: `main.c` `power_off`, `powermgr_blank`; owner, 2026-11-30,
   OpenOSC #245): backlight reg `0xAD` = 0 (stock's own value when its backlight timer runs out) once the hold box is full, then the
   settings write; auto off and the battery cut-out keep their "Powering off" / "Battery low" box as a warning. No shutdown is refused

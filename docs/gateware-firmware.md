@@ -75,18 +75,20 @@ the reads differ by the ID reads, now three); the full trace differs only in the
 ## Fast flash
 
 19.3 KB of the zero-wait flash was free before the cut (`_fast_end` `0x0803B478`, 2026-12-18), 18.8 KB after it
-(`0x0803B660`: the table, its calls and the shared values cost 488 B), 14.3 KB after step 3 (`0x0803C6E8`: our
-backend is 4,232 B, all hot), 13.4 KB with the trigger delay, the finer step, the counters' levels and the review's
-fixes (`0x0803CA98`; Auto Setup's and self calibration's checks are in other files), 11.6 KB after step 4
-(`0x0803D280`; `0x0803D2B0` with the bench fixes), 7.8 KB after step 5 (`0x0803E0C8`: the measurements, high
-resolution, record lengths and their streaming over SCPI, 3,608 B), 7.0 KB with its review's fixes and the
-references (`0x0803E410`), 6.4 KB with the review of 87afb7f9 and 1ae19d28 (`0x0803E650`: the waiting Stop, the
-lease's wait), 3.8 KB with the trigger kinds and holdoff (`0x0803F0A0`: 2,640 B, mostly the Trigger page's rows,
-the kinds' registers and the screen's glyphs; the SCPI setters, their queries and the settings code are `SLOW` or cold;
-`0x0803F130` with the review of 316c12f7), 4.1 KB with the review of 3b7d0776 (`0x0803EF90`: the kinds' register
-writes, the trigger step, `TRIG:MODE?` and half the Trigger page's row rebuild moved to `SLOW`, 416 B). Stock's register-level code is about 16 KB of `scope.c`, `scope_meas.c` and `deepread.c`
-together with their policy. Ours goes in hot; if the two no longer fit, stock's backend joins `COLD_FILES` (only a
-unit still on stock's gateware runs it), judged by the bytes executed past `0x08040000` in regtrace's `ui` scenario ([internals.md](internals.md)), not by guess.
+(`0x0803B660`: the table, its calls and the shared values cost 488 B), 14.3 KB after step 3 (`0x0803C6E8`: our backend
+is 4,232 B, all hot), 13.4 KB with the trigger delay, the finer step, the counters' levels and the review's fixes
+(`0x0803CA98`; Auto Setup's and self calibration's checks are in other files), 11.6 KB after step 4 (`0x0803D280`;
+`0x0803D2B0` with the bench fixes), 7.8 KB after step 5 (`0x0803E0C8`: the measurements, high resolution, record lengths
+and their streaming over SCPI, 3,608 B), 7.0 KB with its review's fixes and the references (`0x0803E410`), 6.4 KB with
+the review of 87afb7f9 and 1ae19d28 (`0x0803E650`: the waiting Stop, the lease's wait), 3.8 KB with the trigger kinds
+and holdoff (`0x0803F0A0`: 2,640 B, mostly the Trigger page's rows, the kinds' registers and the screen's glyphs; the
+SCPI setters, their queries and the settings code are `SLOW` or cold; `0x0803F130` with the review of 316c12f7), 4.1 KB
+with the review of 3b7d0776 (`0x0803EF90`: the kinds' register writes, the trigger step, `TRIG:MODE?` and half the
+Trigger page's row rebuild moved to `SLOW`, 416 B), 4.0 KB with the review of c322ef60 (`0x0803F028`: the decoder's wait
+for a fresh record and the waiting Stop's message, 152 B). Stock's register-level code is about 16 KB of `scope.c`,
+`scope_meas.c` and `deepread.c` together with their policy. Ours goes in hot; if the two no longer fit, stock's backend
+joins `COLD_FILES` (only a unit still on stock's gateware runs it), judged by the bytes executed past `0x08040000` in
+regtrace's `ui` scenario ([internals.md](internals.md)), not by guess.
 
 ## Tests
 
@@ -326,34 +328,39 @@ output reported off when its group can't open).
 - **A capture past half the ring** (more than 16,384 words: 64K one channel, 32K two, high resolution's 32K and 16K)
   writes over the record shown, and so does any capture after such a record: the gateware drops its record as the
   capture begins (`acquire.v`), and the backend does too (`begin`: `rec.ok` false), so no readout, screen readout or
-  view takes a half-written record. Nothing waits for such a capture in the main loop (owner, 2026-12-18): a Stop
-  marks itself waiting (`stop_soon`, `scope_info.stopping`, the state READY, which the screen shows as `WAIT`, as for a
-  Single armed) and the capture under way finishes, however long (64K one channel from 10 ms/div, 32K two from 20
-  ms/div run past 1 s), its record ends the run in `poll` and is shown. A second Stop stops at once, with no record if
-  none was complete (logged). A Stop waits also for a capture past its time: armed (`busy_ms` `UINT32_MAX`, Normal or
-  Single with nothing to trigger on: the second Stop ends it) or after a late trigger (owner, 2026-12-19, reversing
-  that day's stop at once, which dropped a capture triggered 30 ms into a 13 ms one 0.5 ms after its trigger).
-  `busy_ms` reads the capture's state: after the trigger the post-trigger words' time left (from the poll that first
-  saw it), armed past `fresh_ms` not known, else `fresh_ms` from its start. A setup meanwhile keeps the
-  waiting Stop for its own capture; one that rolls, an attenuator change or a refused capture stops at once. A change
-  of acquisition mode, a screen change (`scope_stop_now`) don't wait: their record isn't wanted, and the scope comes
-  back stopped (`modes.c`); Auto Setup ending on a scope stopped or stopping stops at once too (owner, 2026-12-19).
-  A pause is refused while such a capture runs (`busy_ms`) or a Stop waits; a record read then (`deep_read_at`)
-  answers -1 and touches nothing, since a restore would restart the capture, and the decoder's tick skips. The
-  record lease waits for such a capture before pausing, servicing USART0, within its own 1 s, else answers no data
-  (`docs/scpi.md` "One record"), at once while a Stop waits; a lease whose pause finds no record lets the scope run
-  on (`has_record`).
+  view takes a half-written record. With no record at all (one dropped so and a setup restarting the capture, or the
+  first capture after a kind change out of roll) any capture counts as such, so a Stop waits there too. Nothing waits
+  for such a capture in the main loop (provisional, 2026-12-18: chosen for the owner, to confirm): a Stop marks itself
+  waiting (`stop_soon`, `scope_info.stopping`, the state READY, which the screen shows as `WAIT`, as for a Single armed)
+  and the capture under way finishes, however long (64K one channel from 10 ms/div, 32K two from 20 ms/div run past 1
+  s), its record ends the run in `poll` and is shown; the screen says why it waits (`Waiting for trigger: Stop again to
+  end` armed past its time, else `Waiting for capture: ...`), and in Single that record counts as the Single's
+  (`singles`, so Save on Single fires). A second Stop stops at once, with no record if none was complete (logged). A
+  Stop waits also for a capture past its time: armed (`busy_ms` `UINT32_MAX`, Normal or Single with nothing to trigger
+  on: the second Stop ends it) or after a late trigger (provisional, 2026-12-19: chosen for the owner, to confirm,
+  reversing that day's stop at once, which dropped a capture triggered 30 ms into a 13 ms one 0.5 ms after its trigger).
+  `busy_ms` reads the capture's state: after the trigger the post-trigger words' time left (from the poll that first saw
+  it), armed past `fresh_ms` not known, else `fresh_ms` from its start. A setup meanwhile keeps the waiting Stop for its
+  own capture; one that rolls, an attenuator change or a refused capture stops at once. A change of acquisition mode, a
+  screen change (`scope_stop_now`) don't wait: their record isn't wanted, and the scope comes back stopped (`modes.c`);
+  Auto Setup ending on a scope stopped or stopping stops at once too (provisional, 2026-12-19: chosen for the owner, to
+  confirm). A pause is refused while such a capture runs (`busy_ms`) or a Stop waits; a record read then
+  (`deep_read_at`) answers -1 and touches nothing, since a restore would restart the capture, and the decoder's tick
+  skips; running, the tick also waits `fresh_ms` from the last setup, as the lease does, or a record longer than its 500
+  ms (a kind other than Edge at 100 ms/div and slower) never completed. The record lease waits for such a capture before
+  pausing, servicing USART0, within its own 1 s, else answers no data (`docs/scpi.md` "One record"), at once while a
+  Stop waits; a lease whose pause finds no record lets the scope run on (`has_record`).
 - **High resolution** (Acquire > Mode Hi-res, `ACQ:TYPE HRESolution`, Rigol's name: OpenOSC has none): from DIV 2,
   one channel a sum of DIV samples a value, two channels of 2 x DIV samples at half the rate (A's word, then B's), the
   shift the smallest that fits 256 samples; the firmware divides each sum to a count, rounded. Peak and high
   resolution are one setting, so never both.
-- **Under stock** nothing changes: the Record row and Hi-res are not offered (the menu shows stock's rows),
-  `ACQ:TYPE HRES` and an `ACQ:MDEP` other than 8000 are refused, `regtrace --fpga-only` and the `ui_preview` PNGs
-  are identical. The settings record grows by an 8-byte block (offset 136, its own check; zeros are 8K and Sample),
-  so an older build or a unit on stock's gateware keeps the rest. A stored Hi-res or length past 8K is kept there
-  under stock, not applied and not saved back as Sample and 8K, so a fall back to stock's gateware loses neither
-  (owner, 2026-12-18; `settings_acq_keep`); a mode picked under stock drops the Hi-res for good (Sample, Peak, Sample
-stores Sample: `test_settings_acq`, through `settings.c` on the real `scope.c`).
+- **Under stock** nothing changes: the Record row and Hi-res are not offered (the menu shows stock's rows), `ACQ:TYPE
+  HRES` and an `ACQ:MDEP` other than 8000 are refused, `regtrace --fpga-only` and the `ui_preview` PNGs are identical.
+  The settings record grows by an 8-byte block (offset 136, its own check; zeros are 8K and Sample), so an older build
+  or a unit on stock's gateware keeps the rest. A stored Hi-res or length past 8K is kept there under stock, not applied
+  and not saved back as Sample and 8K, so a fall back to stock's gateware loses neither (provisional, 2026-12-18: chosen
+  for the owner, to confirm; `settings_acq_keep`); a mode picked under stock drops the Hi-res for good (Sample, Peak,
+  Sample stores Sample: `test_settings_acq`, through `settings.c` on the real `scope.c`).
 - **The review of 567555df** (fixed here): a Stop before a new setup's first record showed the old record under the
   new timebase's rate, label and pan (`window`, `display`'s new `rate_hz` and `scope.c`'s `capture_note` now take the
   record's own timebase and channel set, through the backend's `shown`); a capture completing during a new setup's or a
@@ -407,7 +414,10 @@ record reads 500 ms apart during it and during a waiting Stop refused without a 
 chosen while a Stop waits; in Normal armed past its time a Stop waiting and a second dropping the capture, and
 triggered late the post-trigger time left (half the record's) and the Stop ending with its record. `test_modes` runs `modes.c` over
 the same fake: a screen change during a waiting Stop, by the Mode key or `modes_set`, comes back stopped.
-`test_scope_ui`: no decode while such a capture runs or a Stop waits.
+`test_scope_ui`: no decode while such a capture runs or a Stop waits, nor before `fresh_ms` after a setup (Pulse at
+100 ms/div); the waiting Stop's two messages. `test_scope_hw` also: a Single armed past its time, the record after the
+Stop counted as the Single's; a restart at 8K after a 64K capture dropped the record, and Pulse after roll, each Stop
+waiting for its record.
 `test_zoyi_scpi` streams 32K records through WAV:DATA? and WAV:FRAM?,
 a 3 s stall mid-block (the record kept) and an 11 s one (128s and `-230`), a failed first piece (`NAN`), and checks
 ACQ:MDEP; `test_record` the new settings block and what stock keeps of it; `test_scope_hw` stock's `display` and
@@ -426,14 +436,14 @@ flattened (`view_write` clamps it). The gain wants more bits or a shift of its o
 
 Our gateware's trigger kinds (`docs/gateware-registers.md` "Trigger kinds") and holdoff, through `scope.h`:
 
-- **Settings** (`struct scope_trigger`): the kind (Edge, Pulse, Runt, Window, Slope, Timeout, Nth edge), OpenOSC's
-  time condition (Greater, Less, Inside, Outside, Any: strict, `t > lower`, `t < upper`) with its lower and upper
-  time (1 ns to 1 s, OpenOSC's defaults 1 us and 10 us), the second level (runt, window, slope; at the probe tip as
-  the first, kept to whole counts within the screen), the Nth edge's N (1-65535, default 2) and holdoff (0 off, up to
-  1 s). The edge setting is each kind's direction: a pulse's or runt's polarity, the window's enter or exit, the slope's
-  way, the level Timeout waits in. Timeout's time and the Nth edge's idle time are the lower time. Our runt has no
-  width condition: the condition is ignored for it and its page has no When or times (owner, 2026-12-19; SCPI:
-  `docs/scpi.md`).
+- **Settings** (`struct scope_trigger`): the kind (Edge, Pulse, Runt, Window, Slope, Timeout, Nth edge), OpenOSC's time
+  condition (Greater, Less, Inside, Outside, Any: strict, `t > lower`, `t < upper`) with its lower and upper time (1 ns
+  to 1 s, OpenOSC's defaults 1 us and 10 us), the second level (runt, window, slope; at the probe tip as the first, kept
+  to whole counts within the screen), the Nth edge's N (1-65535, default 2) and holdoff (0 off, up to 1 s). The edge
+  setting is each kind's direction: a pulse's or runt's polarity, the window's enter or exit, the slope's way, the level
+  Timeout waits in. Timeout's time and the Nth edge's idle time are the lower time. Our runt has no width condition: the
+  condition is ignored for it and its page has no When or times (provisional, 2026-12-19: chosen for the owner, to
+  confirm; SCPI: `docs/scpi.md`).
 - **Counts** (`scope_hw_fh.c` `write_kind`, at each capture's start and each trigger change): the times in the
   trigger's samples, 8 ns, 4 ns interleaved (`scope_trig_step_ns`), whatever DIV is. A strict condition takes the
   sample past the time (`t > lower`: T1 = lower / step + 1, as w >= T1), a strict upper the time rounded up (`t <
@@ -444,9 +454,9 @@ Our gateware's trigger kinds (`docs/gateware-registers.md` "Trigger kinds") and 
   from the arming: the limit the condition uses (the larger of the two for Inside and Outside, none for Any), the
   timeout's or idle time, and the holdoff (`write_wait`, ACQ_WAIT; a record lease's `fresh_ms` with it). Without that
   a 30 ms timeout never showed a real trigger in Auto (review of 3b7d0776).
-- **Roll:** with a kind other than Edge the slow timebases that would roll take triggered records instead, as
-  OpenOSC's (`rolling()` in `request.hpp`); Edge rolls as before (owner, 2026-12-19). A kind change that turns roll on
-  or off is a full setup, as a roll mode change.
+- **Roll:** with a kind other than Edge the slow timebases that would roll take triggered records instead, as OpenOSC's
+  (`rolling()` in `request.hpp`); Edge rolls as before (provisional, 2026-12-19: chosen for the owner, to confirm). A
+  kind change that turns roll on or off is a full setup, as a roll mode change.
 - **Auto Setup** measures with Edge: from another kind it sets Edge, rising (OpenOSC's `auto_setup.cpp`), keeps it when
   it succeeds and gives the kind and its direction back on a cancel or without a signal.
 - **Stock** has Edge alone (`scope_hw.trig_kinds` false): `scope.c` refuses the other kinds, the condition, the
@@ -484,3 +494,11 @@ never fires left Auto's own trigger drawing; Inside and Outside with the lower l
 `TRIG:WHEN` was taken for Runt, which has no width condition; Auto's own trigger came before a long limit's real
 one; time replies had 7 digits (100,000,008 ns read 0.1 s); the menu's times stopped short of 1 s; a host's kind
 change moved an open editor to another row; `TRIG:LEV:LOW`/`HIGH` judged the order before rounding to counts.
+
+**The review of c322ef60 and 3263b87e** (fixed here): `TRIG:MODE RUNT` answered `-221` at the default condition
+(now always taken; only `TRIG:WHEN` other than `ANY` while Runt is set is `-221`); a power-off during Auto Setup
+stored its temporary trigger (now cancelled first, as self calibration); the first Stop on an armed capture showed
+nothing (now a message) and its record didn't count as the Single's; a restart after the record was dropped, and the
+first capture out of roll, let a Stop stop at once with no record; the decoder's tick restarted a slow kind's every
+record; `run.py` dropped a Verilator build's timeout message when its last lines held a `%` line, keyed builds by a
+failed `--version` and didn't name the bench that hung (`tests/test_gw_run.py`).

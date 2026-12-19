@@ -373,7 +373,7 @@ records hold the ADC's codes, keeps every setting it changes, and puts all back 
 1. **Codes and bit order, inputs open** (nothing connected):
    `.venv/bin/python tools/gw_bench.py adc codes out/bench/adc-codes.json`. At 100 mV/div (`--vdiv`) it finds how far
    a step of FE_POS moves the mean, then steps only as far as carries the ADC just past its end codes, not FE_POS's
-   whole 0-30000 (the owner left the range to us, 2026-12-18), so the mean moves about a count a step
+   whole 0-30000 (provisional, 2026-12-18: chosen for the owner, to confirm), so the mean moves about a count a step
    (`--per-step`), one record a step (`--settle` s after each), CH1 then CH2 (`--ch`). The input's noise of a count or
    two fills the codes between steps. Expect `SAME: CHn: codes, order and steps as they should be`: every code between
    the lowest and highest mean seen, means in order, no jump over four steps' worth, no sample far from its record's

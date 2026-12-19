@@ -486,18 +486,9 @@ SLOW static int q_tmode(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// Our runt has no width condition (owner, 2026-12-19): RUNT with a condition other than ANY, or TRIG:WHEN other
-// than ANY with RUNT set, is a settings conflict
-static bool runt_conflict(enum scope_trig_kind k, enum scope_when w) {
-    return k == SCOPE_TK_RUNT && w != SCOPE_WHEN_ANY && scope_can_trig_kinds();
-}
-
 SLOW static int s_tmode(const scpi_req_t *req) {
     int c = scpi_param_choice(req->params, tmode_words);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
-    struct scope_trigger t;
-    scope_trigger(&t);
-    if (runt_conflict((enum scope_trig_kind)c, t.when)) return ERR_STATE;
     return c < (int)SCOPE_TK_COUNT && scope_set_trig_kind((enum scope_trig_kind)c) ? SCPI_OK : ERR_HARDWARE;
 }
 
@@ -519,7 +510,9 @@ SLOW static int s_twhen(const scpi_req_t *req) {
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
     struct scope_trigger t;
     scope_trigger(&t);
-    if (runt_conflict(t.kind, (enum scope_when)c)) return ERR_STATE;
+    // Our runt has no width condition (provisional, 2026-12-19: chosen for the owner, to confirm): RUNT ignores the
+    // condition, so RUNT is always taken and only a condition other than ANY while it is set is a settings conflict
+    if (t.kind == SCOPE_TK_RUNT && c != SCOPE_WHEN_ANY && scope_can_trig_kinds()) return ERR_STATE;
     return scope_set_trig_when((enum scope_when)c) ? SCPI_OK : ERR_HARDWARE;
 }
 

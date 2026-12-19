@@ -71,8 +71,8 @@ static uint8_t unit_tag[3];  // names this unit, from its calibration record: tr
 #define ROLL_H 50  // what stock forces while rolling
 static enum scope_roll roll_mode = SCOPE_ROLL_AUTO;
 
-// Timebase > Mode: Auto rolls from 100 ms/div as stock; Roll from 20 ms/div; Normal never (both seen on the scope).
-// A trigger kind other than Edge takes triggered records there, as OpenOSC's (request.hpp rolling(); owner)
+// Timebase > Mode: Auto rolls from 100 ms/div as stock, Roll from 20 ms/div, Normal never (seen on the scope); a kind
+// other than Edge takes triggered records, as OpenOSC's (provisional, 2026-12-19: chosen for the owner, to confirm)
 static bool rolls(unsigned t) {
     if (sc.trig.kind != SCOPE_TK_EDGE) return false;
     if (roll_mode == SCOPE_ROLL_AUTO) return timebase_roll(t);
@@ -322,7 +322,7 @@ void scope_poll(void) {
         // 3E reads stopped while paused: the state stays what it was
     } else if (!sc.running || st.stopped) {
         if (sc.running && (sc.trig.sweep == SCOPE_SWEEP_SINGLE || sc.info.stopping)) {
-            bool single = !sc.info.stopping;
+            bool single = sc.trig.sweep == SCOPE_SWEEP_SINGLE;  // a Stop waited for it: still the Single's record
             sc.running = false;
             sc.info.running = false;
             sc.info.stopping = false;
@@ -377,8 +377,8 @@ static void run_now(bool run) {
     log_printf("%s at %s", run ? "run" : "stop", timebase_name(sc.tb_applied));
 }
 
-// A Stop always waits for the capture under way, also one waiting for its trigger; a second Stop drops it (owner,
-// 2026-12-19, review of 5bedc87a)
+// A Stop always waits for the capture under way, also one waiting for its trigger; a second Stop drops it (review of
+// 5bedc87a; provisional, 2026-12-19: chosen for the owner, to confirm)
 void scope_run(bool run) {
     bool wait = !run && sc.running && !sc.paused && !sc.info.stopping && scope_hw->stop_soon;
     if (wait && scope_hw->stop_soon()) {
