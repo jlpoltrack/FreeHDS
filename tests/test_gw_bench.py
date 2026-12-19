@@ -352,8 +352,8 @@ class Adc(unittest.TestCase):
 class Stage2(unittest.TestCase):
     """The one run of stage 2's image: golden is loaded again however it ends."""
 
-    def run_with(self, version=0x8001, stage=gb.stage2, stuck=0, gateware="freehds", back=True, fail=0, broken=False, slow=False,
-                 hiccup=False, garbled=0):
+    def run_with(self, version=0x8001, stage=gb.stage2, stuck=0, gateware="freehds", back=True, fail=0, broken=False,
+                 slow=False, hiccup=False, garbled=0):
         state = dict(gateware=gateware, tries=0, golden=0, t=0.0, garbled=garbled)
         links = []
 

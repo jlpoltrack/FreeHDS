@@ -109,8 +109,8 @@ def main():
     import hds25s  # noqa: E402
     s = hds25s.HDS25S(ble=a.ble) if a.ble else hds25s.HDS25S()
     with s.kept(*KEYS):
-        for c in ("SOUR:FUNC SQU", "SOUR:VOLT 1", "OUTP ON", "CHAN2:DISP OFF", "CHAN1:PROB 1", "CHAN1:SCAL 0.2", "CHAN1:OFFS 0",
-                  "TRIG:EDGE:SOUR CHAN1", "TRIG:EDGE:SLOP POS", "TRIG:EDGE:LEV 0.2", "TRIG:SWE AUTO", "RUN"):
+        for c in ("SOUR:FUNC SQU", "SOUR:VOLT 1", "OUTP ON", "CHAN2:DISP OFF", "CHAN1:PROB 1", "CHAN1:SCAL 0.2",
+                  "CHAN1:OFFS 0", "TRIG:EDGE:SOUR CHAN1", "TRIG:EDGE:SLOP POS", "TRIG:EDGE:LEV 0.2", "TRIG:SWE AUTO", "RUN"):
             s.write(c)
         if a.edge:
             edge(s)
