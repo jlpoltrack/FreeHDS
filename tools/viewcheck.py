@@ -22,7 +22,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 KEYS = ("TIM:SCAL", "TIM:OFFS", "CHAN1:SCAL", "CHAN1:PROB", "CHAN1:OFFS", "CHAN2:DISP", "TRIG:EDGE:SOUR", "TRIG:EDGE:SLOP",
         "TRIG:EDGE:LEV", "TRIG:SWE", "SOUR:FUNC", "SOUR:FREQ", "SOUR:VOLT", "OUTP")
-EARLY_TB = 50e-9        # stock triggers at a sample, 4 ns or two columns apart there: the crossing is 0-2 columns early
+EARLY_TB = 50e-9    # stock triggers at a sample, 4 ns or two columns there: the crossing is 0-2 columns early
 fails = 0
 
 
