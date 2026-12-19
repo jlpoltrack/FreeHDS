@@ -113,7 +113,7 @@ class Gen:
         if not self.playing():
             return MID
         s = (0x3FFF if p >> 32 < self.duty else 0) if self.engine == 4 else self.table[p >> 35]
-        return ((s * self.amp >> 16) + ((0xFFFE - self.amp) % 65536 >> 3)) & 0x3FFF     # stock's (stockgen.py)
+        return ((s * self.amp >> 16) + ((0xFFFF - self.amp) >> 3)) & 0x3FFF     # stock's (stockgen.py)
 
     def next(self, p, hold):
         n = (p + self.step) & M48

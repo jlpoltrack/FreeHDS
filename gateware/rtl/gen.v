@@ -128,16 +128,16 @@ module gen #(
             hold <= n[47] ? half_hi : half_lo;
         end else p <= n;
 
-    // As stock's traced logic: sample x 5B / 65536 rounded down, plus (FFFE - 5B) / 8, modulo 2^14 (5B FFFF wraps, as
-    // stock's): 8 clocks from the phase to the pad
+    // As stock's traced logic: sample x 5B / 65536 rounded down, plus (FFFF - 5B) / 8, so the output stays
+    // centred: 8 clocks from the phase to the pad
     reg        hi1, hi2, hi3, cmp1, cmp2, cmp3;
     reg [6:0]  play;
     reg [13:0] smp;
     reg [13:0] ma;
     reg [15:0] mb;
     reg [29:0] m1, m2;
-    reg [12:0] o1, o2, o3;                          // (FFFE - 5B) / 8 beside the product
-    wire [15:0] less = 16'hFFFE - amp;
+    reg [12:0] o1, o2, o3;                          // (FFFF - 5B) / 8 beside the product
+    wire [15:0] less = 16'hFFFF - amp;
     initial {hi1, hi2, hi3, cmp1, cmp2, cmp3, play, smp, ma, mb, m1, m2, o1, o2, o3} =
             {6'd0, 7'd0, 14'd0, 14'd0, 16'd0, 60'd0, 39'd0};
     always @(posedge clk) begin

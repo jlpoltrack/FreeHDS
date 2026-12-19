@@ -56,7 +56,7 @@ the oscillator's frequency (*likely*); every time below scales with it.
 | E4 | 5,000 low, 5,000 high of 10 MHz: 1 kHz | run |
 | `54`, `56` (C5, D5) | 12,500 clocks of 125 MHz (10 kHz), high for the value | run |
 | `50`, `51` (N5, P4) | 30,000 clocks of 125 MHz (4.17 kHz), high for the value | run |
-| `5B` | No DAC: a factor on the generator's samples, through a multiplier before the DAC | traced |
+| `5B` | No DAC: a factor on the generator's samples, through a multiplier before the DAC, which adds (`FFFF` - `5B`) / 8, rounded down, so the output stays centred | traced; the sum run; the multiplier's output bits assumed |
 | `D0`, `D1` | The write to `D1` resets the second PLL; then it gets as many phase steps as the low byte of `D0` says, one every 16,384 clocks (131 us), the first after one such wait; `D0` bit 8 gives the direction. A step is *likely* 1/8 of its VCO's period, 125 ps at 1 GHz, so `12` is 2.25 ns, and 64 steps are one 8 ns period | run; the step's size from the PLL's settings |
 | PLLs | One at x40y0 from the oscillator: VCO 500 MHz, outputs 10, 125, 6.494, 125, 6.494 MHz. One at x0y0: 125 MHz in, four outputs of 125 MHz, *likely* the ADC's and DAC's | settings; the second one's input is inferred |
 | ADC sampling | The data balls have double-rate input cells, of which only the first half is used. H3 is the clock inverted, so the ADC is clocked in mid-period; F1 can be either way (interleaving) | traced |
@@ -128,7 +128,7 @@ anything of Owon's.
 | Read an image's PLL settings | `pll.py` | 2 s |
 | Run an Owon image's panel, setup port, PWMs and clock steps | `stocknums.py` | a minute |
 | Compare an Owon image's front-end balls with ours | `stockfront.py` | 20 s |
-| Run an Owon image's generator: phase, holds, table loading, `5B` | `stockgen.py` | 25 s |
+| Run an Owon image's generator: phase, holds, table loading, `5B`; `--verdict` compares it with V6.1.0's | `stockgen.py` | 50 s |
 | What an image of ours can drive, before it is loaded (stage 2) | `drivers.py` | 10 s |
 | Each ball's level after configuration, for stage 2's pulls (to `out/fabric/stock-levels.csv`) | `stocklevels.py` | 35 s |
 
@@ -140,13 +140,21 @@ anything of Owon's.
     python3 tools/re/fabric/pll.py out/fabric/designs <image>
     python3 tools/re/fabric/stocknums.py <image> out/fabric/fabric-map.json
     python3 tools/re/fabric/stockfront.py <image> out/fabric/fabric-map.json
-    python3 tools/re/fabric/stockgen.py <image> out/fabric/fabric-map.json
+    python3 tools/re/fabric/stockgen.py <image> out/fabric/fabric-map.json --verdict
     python3 tools/re/fabric/stocklevels.py <image> out/fabric/fabric-map.json
 
 - **Checked on six designs left out of the learning**, read from their images alone and compared with TD's netlist: 21,267
   connections right, none open or wrong. An image from another TD version, as Owon's is, can't be checked this way.
 - **The simulator** (`sim.py`) gave the same next state as the Verilog in 890,400 cases from 24 designs, with every mix of resets,
   enables, counters and adders. All 149 PLLs of the test designs read back as written (`pll.py`).
+- **The generator** (`stockgen.py`, 2026-12-19) finds its places from the logic, back from the DAC's balls, and stops where one
+  can't be proven. V8's does as V6.1.0's: phase, staging, holds, engine choice, table loading, `90` and every delay run; only
+  the first LOW hold after a write to `82` is a clock shorter. Not run: the memories and the multiplier (its output bits and
+  its delay, so when a new `5B` takes effect).
+- **`sim.py` had one carry wrong until 2026-12-19:** a subtraction starting in slice 2 of a tile borrowed one too many. No
+  `resets` design has one; it showed in V6.1.0's generator as `FFFE` for `5B`'s `FFFF`, which our model and `gen.v` had
+  copied. The carry now comes from the cell's table: right on three designs of subtractions made for it, the `resets`
+  check unchanged, and `stocknums.py`, `stockfront.py` and `stocklevels.py` give the same for both images.
 - **On V6.1.0** 575,946 of 578,294 set bits have a name.
 - **Not covered:** the ERAM32K blocks, memory and multiplier settings, a few pads' data wires (`stocklevels.py` calls them
   "unread"), and a pad register's start value and its reset's polarity (`stocklevels.py` says where they decide a ball's level).

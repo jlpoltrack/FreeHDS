@@ -113,7 +113,7 @@ class Sim:
             src = [self.n.src(x, y, c + str(j)) for c in pins]
             at = self.name("|".join("%s<<%d" % (self.expr(s), b) for b, s in enumerate(src)))
             same = self.name("%d >> %s & 1" % (t, at))
-            own = "%d >> (%s & 3) & 1" % (t, at) if k < 2 else "%s >> %d & 1" % (at, o == "fx")
+            own = "%d >> (%s & 3) & 1" % (t, at)    # the table's word for its two low pins, inverted in a subtraction
             self.code["sum", g] = self.name("%s ^ %s" % (same, ci)), self.name("%s if %s else %s" % (ci, same, own))
         return self.code["sum", g]
 

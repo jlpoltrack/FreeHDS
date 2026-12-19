@@ -165,7 +165,8 @@ Every stage's commands, expected output, stop conditions and measurements: [gate
 - No temperature tests, no probing on the board, no JTAG (2026-12-19). In their place: what an image can drive is proven from its
   bitstream, its first run is seconds long and ends by itself, and groups open one at a time. J4 and G3 (the ADC's *likely*
   power-down) and the relays stay undriven until a check through the scope's own behaviour is agreed.
-- `5B` = `FFFF` wraps by half scale as stock's does (the codes stay stock's; this unit's calibrated values stay far below it).
+- The generator's codes are stock's. (`5B` = `FFFF` was taken to wrap by half scale, as stock's seemed to; the tracing
+  simulator had a carry wrong. Neither stock's nor ours wraps, 2026-12-19.)
 - No supply current is measured (no meter fits the USB line): what a first power-up of ours rests on is in
   [gateware-bench.md](gateware-bench.md), rule 5.
 - Gen Out at about +3.5 V while the generator's group is shut is accepted at the bench, with nothing connected to it

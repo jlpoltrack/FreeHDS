@@ -270,9 +270,9 @@ OPEN bit 4. A 48-bit phase advances by GEN_STEP every clock (8 ns); its top 13 b
 compares the phase instead. Engine 1 is stock's square: the phase stops for GEN_LOW + 1 clocks at 0 and GEN_HIGH + 1 at
 the half (no hold carries over from another engine), so with stock's fixed step `0E38 E38E 38E3` (9 clocks a half's
 walk) a half period is GEN_HIGH + 10 clocks, as stock's firmware counts it (125 MHz / 2f less 10). A sample s becomes
-the code s x GEN_AMP / 65536 + (`FFFE` - GEN_AMP) / 8, both rounded down, modulo `4000`: as stock's (the offset term
+the code s x GEN_AMP / 65536 + (`FFFF` - GEN_AMP) / 8, both rounded down: as stock's (the offset term
 and the multiplier's inputs traced, its product's bits *likely*; stage 7 measures it), so its
-mid-scale while playing is `1FFF` and GEN_AMP `FFFF` wraps (the firmware clamps to it); 8 clocks after its phase. The DAC takes it on the rise
+mid-scale while playing is `1FFF` at every GEN_AMP; 8 clocks after its phase. The DAC takes it on the rise
 of its clock (E7), which runs from the PLL's lock on and rises 4 ns after the data change.
 
 - **Off is `2000`**, mid-scale: with GEN_ON 0, the group shut or locked, in reset, and without a clock (at once, on

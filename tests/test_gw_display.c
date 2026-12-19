@@ -384,7 +384,7 @@ static void sine_table(void) {
     }
 }
 static uint16_t code_of(uint16_t s, uint16_t a) {
-    return (uint16_t)(((uint32_t)s * a / 65536 + (0xFFFEU - a) / 8) & 0x3FFF);
+    return (uint16_t)(((uint32_t)s * a / 65536 + (0xFFFFU - a) / 8) & 0x3FFF);
 }
 
 static uint16_t dac_run[8192];

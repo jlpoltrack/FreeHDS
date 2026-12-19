@@ -1,12 +1,14 @@
 """tools/re/fabric's reading rules on made-up nets (no image of Owon's, no chip map): a register clocked by a read hides
-no write strobe, a pad wire the map lacks is never proof of a level, and a write's register is named through plain
-ones."""
+no write strobe, a pad wire the map lacks is never proof of a level, a write's register is named through plain ones, and
+stockgen's places are taken from logic only one reading fits."""
+import itertools
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/re/fabric"))
 import drivers  # noqa: E402
+import stockgen  # noqa: E402
 import stocklevels  # noqa: E402
 import trace  # noqa: E402
 
@@ -95,6 +97,49 @@ class Output(unittest.TestCase):
         self.assertEqual(levels(regs, cell(2), pad).output("L4", OUT, got)[:2], (0, "write"))
         regs[cell(1)]["sr"] = cell(3)                    # reset by something else: no longer the write alone
         self.assertEqual(levels(regs, cell(2), pad).output("T13", OUT, got)[:2], (0, "steady"))
+
+
+class Generator(unittest.TestCase):
+    BITS = list(itertools.product((0, 1), repeat=3))
+
+    def test_selector(self):
+        for s, a, b in itertools.permutations(range(3)):
+            tab = [v[b] if v[s] else v[a] for v in self.BITS]
+            self.assertEqual(stockgen.mux("xyz", tab), ("xyz"[s], "xyz"[a], "xyz"[b]))
+        self.assertIsNone(stockgen.mux("xyz", [v[0] ^ v[1] ^ v[2] for v in self.BITS]))
+        self.assertIsNone(stockgen.mux("xyz", [v[0] for v in self.BITS]))     # fits a selector of neither
+        self.assertIsNone(stockgen.mux("xy", [0, 0, 0, 1]))
+        self.assertIsNone(stockgen.mux("xyz", None))
+
+    def rows(self, sample):
+        return {v: sample(*v) for v in itertools.product((0, 1), repeat=5)}
+
+    def test_sample_controls(self):
+        for turn in (0, 1):
+            rows = self.rows(lambda bank, force, level, *ram, t=turn: level if force else ram[bank ^ t])
+            self.assertEqual(stockgen.roles(rows), (1, 2, 0))
+        self.assertIsNone(stockgen.roles(self.rows(lambda b, f, v, *ram: v if not f else ram[b])))
+        self.assertIsNone(stockgen.roles(self.rows(lambda b, f, v, *ram: 0 if f else ram[b])))
+
+    def test_hold_strobes(self):
+        """What a 1 in each net's register alone makes LOW last; None past the limit."""
+        def stop(lengths):
+            return lambda net, limit: lengths[net] if lengths[net] and lengths[net] < limit else None
+        good = {"b": 2, "c": 65537, "a": None}
+        self.assertEqual(stockgen.order_holds("abc", stop(good)), {"b": 0x88, "c": 0x89, "a": 0x8A})
+        for bad in ({"a": 2}, {"c": 65500}, {"c": None}, {"b": None}):
+            self.assertIsNone(stockgen.order_holds("abc", stop(good | bad)), bad)
+        self.assertIsNone(stockgen.order_holds("bc", stop(good)))
+
+    def test_dac_reset(self):
+        """90's reset is found behind a fabric register before the ball (V8) as in front of a pad's (V6.1.0)."""
+        on, regs = cell(9), {cell(1): {"d": cell(2)}, cell(2): {"d": cell(3), "sr": cell(9)}, cell(3): {}}
+        for low, value, want in ((True, 1, 1), (True, 0, 0), (False, 1, None)):
+            net = FakeNet(regs)
+            net.setup = lambda g, how=dict(sr_low=low, value=value): how
+            self.assertEqual(stockgen.reset_by(net, cell(1), [on]), want)
+            self.assertEqual(stockgen.reset_by(net, cell(2), [on]), want)
+            self.assertIsNone(stockgen.reset_by(net, cell(1), [cell(8)]))
 
 
 if __name__ == "__main__":
