@@ -539,8 +539,7 @@ Straight on from stage 5, its image and `+bench-ge` kept. Nothing on Gen Out. If
 
 ## Stage 7: the generator (about 1 hour, two hands-on steps)
 
-**Needs first:** the owner's agreement to E6 as stock's off state ([gateware-plan.md](gateware-plan.md), "E6 with the output off"); stage
-6 passed; if `adc order` found the halves swapped, the firmware that corrects it (CH1 alone interleaves at 2 us/div and faster).
+**Needs first:** stage 6 passed (E6 as stock's off state is agreed: [gateware-plan.md](gateware-plan.md), "E6 with the output off"); if `adc order` found the halves swapped, the firmware that corrects it (CH1 alone interleaves at 2 us/div and faster).
 Stage 5's image stays; only the firmware changes.
 
 **Newly live:** the DAC's 14 lines, C5 and D5 (range and offset), E6. From this firmware on the generator's group opens at boot, so
