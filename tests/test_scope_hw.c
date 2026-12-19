@@ -2,7 +2,8 @@
 // first in scope_init; anything else gets stock's backend and its boot setup. Stock's scope_display and scope_fresh_ms
 // against the arithmetic scope_ui.c and zoyi_scpi.c had before they moved into the backend (98750be8). Ours on a fake
 // ACQ_STATUS: a Stop during a capture of more than 1 s waits for it without blocking, a second Stop drops it; record
-// reads (deepread.c) during it refused without a restart; a mode change or a capture past its time stops at once.
+// reads (deepread.c) during it refused without a restart; a mode change stops at once; a Stop in Normal waits for the
+// trigger, and after a late trigger for the post-trigger time.
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -182,8 +183,9 @@ static bool three_reads(void) {
 }
 
 // Review of 316c12f7, the same capture: a read refused restarted it (a full setup), so it never completed and a Stop
-// waiting for it never ended. A mode change during the wait stops at once (it restarted the run); a Stop when the
-// capture is past its time (Normal, no trigger) too (owner, 2026-12-19).
+// waiting for it never ended. A mode change during the wait stops at once (it restarted the run). A Stop waits also
+// for a capture past its time, armed (Normal, no trigger: a second Stop drops it) or after a late trigger (owner,
+// 2026-12-19, review of 5bedc87a: both stopped at once).
 static void long_reads(void) {
     scope_set_depth(65536);
     scope_set_sweep(SCOPE_SWEEP_AUTO);  // runs
@@ -216,7 +218,7 @@ static void long_reads(void) {
     scope_poll();
     CHECK(stopped());
     scope_set_acq(SCOPE_ACQ_SAMPLE);
-    // Normal past its time: the Stop doesn't wait
+    // Normal armed past its time: the Stop waits (READY), a second drops the capture
     scope_set_sweep(SCOPE_SWEEP_NORMAL);
     acq_status = 3;
     scope_poll();
@@ -224,7 +226,32 @@ static void long_reads(void) {
     CHECK(scope_busy_ms() == UINT32_MAX);
     scope_run(false);
     scope_poll();
+    scope_info(&i);
+    CHECK(i.running && i.stopping && i.state == SCOPE_READY);
+    scope_run(false);
+    scope_poll();
     CHECK(stopped() && !scope_has_record());
+    // Normal, triggered late (past fresh_ms): the post-trigger time left (half the record at h 0), the Stop waits and
+    // ends with the record
+    scope_run(true);
+    CHECK(scope_set_hoff(0));  // running: a full setup (stopped, the pan's limits)
+    acq_status = 3;
+    scope_poll();
+    clock_ms += scope_fresh_ms() + 100;
+    acq_status = 4;  // after the trigger
+    scope_poll();
+    uint32_t post = scope_busy_ms();
+    printf("ours, Normal triggered late: %lu ms left of %lu\n", (unsigned long)post, (unsigned long)scope_fresh_ms());
+    CHECK(post > scope_fresh_ms() / 3 && post < scope_fresh_ms() && post != UINT32_MAX);
+    scope_run(false);
+    scope_poll();
+    scope_info(&i);
+    CHECK(i.running && i.stopping);
+    unsigned stops = i.stops;
+    acq_status = 0x1D;
+    scope_poll();
+    scope_info(&i);
+    CHECK(stopped() && scope_has_record() && i.stops == stops + 1);
     scope_set_sweep(SCOPE_SWEEP_AUTO);
     scope_set_depth(8000);
 }

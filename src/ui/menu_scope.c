@@ -1,6 +1,7 @@
 #include "menu_scope.h"
 
 #include "../genwave.h"
+#include "../hot.h"
 #include "../meterfmt.h"
 
 #define COUNT(a) ((uint8_t)(sizeof(a) / sizeof((a)[0])))
@@ -34,8 +35,8 @@ static const char *const autooff[] = {"Never", "10min", "30min", "1h", 0};
 static const ui_num_t ch_pos = {-400, 400, 2, 3, "div", false};
 static const ui_num_t tb_pos = {-5000, 5000, 2, 4, "div", false};
 static const ui_num_t trig_level = {-40000000, 40000000, 3, 8, "V", false};  // mV at the tip: 4 div at 10 kV/div, 1000X
-static const ui_num_t trig_time = {1, 999999999, 3, 9, "us", true};  // ns, OpenOSC's 1 ns to 1 s; steps of a sample
-static const ui_num_t trig_hold = {0, 999999999, 3, 9, "us", true};  // 0 off
+static const ui_num_t trig_time = {1, 1000000000, 3, 10, "us", true};  // ns, OpenOSC's 1 ns to 1 s; steps of a sample
+static const ui_num_t trig_hold = {0, 1000000000, 3, 10, "us", true};  // 0 off; up to 1 s as TRIG:HOLD
 static const ui_num_t trig_nth = {1, 65535, 0, 5, 0, false};
 static const ui_num_t gen_freq = {1, 25000000, 0, 8, "Hz", true};  // the sine's limit; other shapes clamped lower
 static const ui_num_t gen_amp = {10, 5000, 3, 4, "Vpp", false};  // mV, at the load (half the limits at 50 ohm: gen.c refuses)
@@ -124,17 +125,22 @@ _Static_assert(COUNT(trig_kind_names) == UI_TRIG_KINDS + 1, "a name per kind");
 #define TRIG_ROWS_MAX 14U  // Slope's
 static ui_item_t trig_rows[TRIG_ROWS_MAX];
 
+// Run only when the kind changes: linked past the fast flash
+SLOW static void trig_rebuild(uint8_t want) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < COUNT(trig_all) && want != 0xFF; i++) {
+        if ((trig_kinds[i] >> want & 1U) && n < TRIG_ROWS_MAX) trig_rows[n++] = trig_all[i];
+    }
+    ui_trigger_menu.items = want == 0xFF ? trig_items : trig_rows;
+    ui_trigger_menu.count = (uint8_t)(want == 0xFF ? COUNT(trig_items) : n);
+}
+
 unsigned ui_trig_rows(bool kinds, unsigned kind) {
     static uint8_t shown = 0xFF;  // the kind the rows hold; 0xFF stock's
     uint8_t want = kinds && kind < UI_TRIG_KINDS ? (uint8_t)kind : 0xFFU;
     if (want != shown) {
         shown = want;
-        unsigned n = 0;
-        for (unsigned i = 0; i < COUNT(trig_all) && want != 0xFF; i++) {
-            if ((trig_kinds[i] >> want & 1U) && n < TRIG_ROWS_MAX) trig_rows[n++] = trig_all[i];
-        }
-        ui_trigger_menu.items = want == 0xFF ? trig_items : trig_rows;
-        ui_trigger_menu.count = (uint8_t)(want == 0xFF ? COUNT(trig_items) : n);
+        trig_rebuild(want);
     }
     return ui_trigger_menu.count;
 }

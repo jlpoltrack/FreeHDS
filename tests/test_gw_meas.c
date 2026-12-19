@@ -1,7 +1,7 @@
 // Step 5 under our gateware's Verilated core (docs/gateware-firmware.md): scope_measure from the MEAS words against the
 // record read back (max, min, mean, RMS, periods, widths, rise time, duty), the frequency counters and their gate, Auto
-// Setup on an open input and on a sine, a 64K record read in pieces against the stream and panned past 8000 values,
-// high resolution's record formats and measurement scale.
+// Setup on an open input and on a sine from other trigger kinds, a 64K record read in pieces against the stream and
+// panned past 8000 values, high resolution's record formats and measurement scale.
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -334,10 +334,16 @@ static bool autoset_run(char *toast, size_t n, unsigned *rounds) {
     return false;
 }
 
+// An open input from a falling pulse trigger: no signal, the kind and edge given back (and on a cancel). A sine from a
+// 1 ms timeout: Edge, rising, kept, and the scope triggers (review of 3b7d0776: Auto's own trigger drew)
 static void auto_setup(void) {
     char toast[48];
     unsigned rounds;
-    // An open input from 1 V/div: down to 50 and 10 mV and back, each attenuator across twice at most
+    struct scope_trigger t;
+    // An open input from 1 V/div: down to 50 and 10 mV and back, each attenuator across twice at most; from a negative
+    // pulse trigger, which it measures with Edge rising and gives back without a signal (as OpenOSC's)
+    CHECK(scope_set_trig_kind(SCOPE_TK_PULSE));
+    scope_set_edge(true);
     sig[0].on = sig[1].on = false;
     scope_set_display(2, true);
     scope_set_range_ch(1, 6);
@@ -356,17 +362,29 @@ static void auto_setup(void) {
            p.fe_att);
     CHECK(strcmp(toast, "Auto Setup: no signal") == 0 && n_att <= 4 && p.fe_att == p0.fe_att && p0.fe_att == 3);
     CHECK(sc.ch1.range == 6 && sc.ch2.range == 6 && i.timebase == 16);
+    scope_trigger(&t);
+    CHECK(t.kind == SCOPE_TK_PULSE && t.falling);
+    autoset_start(100000);  // Edge, rising while it runs; a cancel gives the kind back
+    scope_trigger(&t);
+    CHECK(t.kind == SCOPE_TK_EDGE && !t.falling);
+    autoset_cancel();
+    scope_trigger(&t);
+    CHECK(t.kind == SCOPE_TK_PULSE && t.falling);
 
-    // A 200 kHz sine of 1.6 Vpp on CH1: 500 mV/div, 1 us/div, the trigger on it
+    // A 200 kHz sine of 1.6 Vpp on CH1: 500 mV/div, 1 us/div, the trigger on it. From a 1 ms timeout, which the sine
+    // never fires: it ends on Edge, rising, triggered (review of 3b7d0776: the kind stayed, Auto's own trigger drew it)
+    CHECK(scope_set_trig_kind(SCOPE_TK_TIMEOUT) && scope_set_trig_time(false, 1000000));
     sig[0] = (struct sig){.period = 625, .amp = 0.8, .on = true, .volts = true};
     scope_set_display(2, false);
     CHECK(autoset_run(toast, sizeof toast, &rounds));
+    run_ms(300);
     scope_info(&i);
-    struct scope_trigger t;
     scope_trigger(&t);
-    printf("sine: \"%s\" after %u rounds, CH1 range %d, timebase %u\n", toast, rounds, sc.ch1.range, i.timebase);
+    printf("sine: \"%s\" after %u rounds, CH1 range %d, timebase %u, kind %d, state %d\n", toast, rounds,
+           sc.ch1.range, i.timebase, (int)t.kind, (int)i.state);
     CHECK(strncmp(toast, "Auto CH1", 8) == 0 && strstr(toast, "200kHz") && sc.ch1.range == 5 && i.timebase == 7);
-    CHECK(t.source == 1);
+    CHECK(t.source == 1 && t.kind == SCOPE_TK_EDGE && !t.falling && i.state == SCOPE_TRIG);
+    CHECK(scope_set_trig_time(false, SCOPE_TRIG_LOW_NS));
     sig[0].volts = false;
     scope_set_range_ch(1, 4);
     run_ms(300);
@@ -428,7 +446,8 @@ static bool stopping(void) {  // after a poll: the state shown
 // A capture of more than half the ring writes over the shown record (acquire.v): 64K at 100 us/div (DIV 25, 13 ms a
 // record), two channels' 32K. 3 ms into the next capture a pause is refused (a lease waits first: test_gw_scpi), and a
 // Stop returns at once and waits (state READY) for the capture, whose record, equal to the stream, is then shown. In
-// Normal with nothing to trigger on the Stop waits until a second Stop drops the capture: no record.
+// Normal with nothing to trigger on the Stop waits until a second Stop drops the capture: no record. Triggered late
+// (30 ms, past the capture's own time), a Stop 0.5 ms after the trigger ends with that record (review of 5bedc87a).
 static void mid_capture(void) {
     sig[0] = (struct sig){.period = 277, .amp = 100, .phase = 0.3, .on = true};
     sig[1] = (struct sig){.period = 191, .amp = 60, .on = true};
@@ -484,14 +503,28 @@ static void mid_capture(void) {
     int8_t a[64];
     printf("Normal, no trigger: a second Stop after 30 ms, %.1f us in the call\n", (double)took / 1e3);
     CHECK(took < 100000U && stopped() && !scope_has_record() && deep_read_at(1, a, 0, 64) == -1);
-    // a Stop when the capture is already past its time (Normal, nothing to trigger on) stops at once (owner)
+    // armed past its time, then triggered at 30 ms: a Stop 0.5 ms later waits the post-trigger time for the record
     scope_run(true);
     run_ms(30);
-    CHECK(scope_busy_ms() == UINT32_MAX);
-    scope_run(false);
-    scope_poll();
-    CHECK(stopped() && !scope_has_record());
+    CHECK(scope_busy_ms() == UINT32_MAX && !scope_has_record());
     sig[0].on = true;
+    gw_run_us(500);
+    uint32_t post = scope_busy_ms();
+    scope_run(false);
+    CHECK(stopping());
+    poll_until(stopped, 30);
+    scope_window(&w);
+    read_all(1, w.len);
+    int after = 0, before = 0;
+    for (uint32_t k = 0; k < 4000; k++) {
+        after = abs(rec[0][32768 + 200 + k]) > after ? abs(rec[0][32768 + 200 + k]) : after;
+        before = abs(rec[0][32768 - 200 - k]) > before ? abs(rec[0][32768 - 200 - k]) : before;
+    }
+    printf("Normal, triggered 30 ms in, a Stop 0.5 ms later (%lu ms left): %s, trigger at %.1f, peaks %d before, %d "
+           "after\n", (unsigned long)post, stopped() && scope_has_record() ? "its record" : "no record", w.trig, before,
+           after);
+    CHECK(post > 5 && post < 15 && stopped() && scope_has_record() && w.len == 65536);
+    CHECK(fabs(w.trig - 32768) < 30 && before <= 3 && after > 50);
     // the Mode key's Stop and a new acquisition mode never wait for the capture under way
     scope_set_sweep(SCOPE_SWEEP_AUTO);
     run_ms(20);

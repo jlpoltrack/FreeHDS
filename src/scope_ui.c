@@ -148,17 +148,37 @@ static int level_counts(int64_t level_uv, const struct scope_channel *src) {
 
 static int32_t whole_mv(int64_t uv) { return (int32_t)(uv >= 0 ? (uv + 500) / 1000 : -((-uv + 500) / 1000)); }
 
-// Trigger's rows for the kind set (our gateware's), a menu open on the page kept on a row it has
-static void trig_rows(void) {
-    struct scope_trigger t;
-    scope_trigger(&t);
-    unsigned n = ui_trig_rows(scope_can_trig_kinds(), t.kind);
+static uint8_t trig_rows_kind = 0xFE;  // the kind the Trigger page's rows were built for; 0xFF stock's
+
+// A menu open on the page stays on the same row where the new rows have it. Not under an open number editor (a
+// host's change): its row would move under it, so the rows follow once it closes (review of 3b7d0776).
+SLOW static void trig_rows_rebuild(uint8_t want) {
+    uint16_t id[UI_MENU_DEPTH] = {0};
+    for (unsigned d = 0; d < menu.depth; d++) {
+        const ui_menu_level_t *l = &menu.stack[d];
+        if (l->page != &ui_trigger_menu) continue;
+        if (menu.editing) return;
+        id[d] = l->sel < l->page->count ? l->page->items[l->sel].id : 0;
+    }
+    trig_rows_kind = want;
+    unsigned n = ui_trig_rows(want != 0xFF, want);
     for (unsigned d = 0; d < menu.depth; d++) {
         ui_menu_level_t *l = &menu.stack[d];
         if (l->page != &ui_trigger_menu) continue;
+        for (unsigned i = 0; i < n; i++) {
+            if (ui_trigger_menu.items[i].id == id[d]) l->sel = (uint8_t)i;
+        }
         if (l->sel >= n) l->sel = (uint8_t)(n - 1);
         if (l->top > l->sel) l->top = l->sel;
     }
+}
+
+// Trigger's rows for the kind set (our gateware's)
+static void trig_rows(void) {
+    struct scope_trigger t;
+    scope_trigger(&t);
+    uint8_t want = scope_can_trig_kinds() ? (uint8_t)t.kind : 0xFFU;
+    if (want != trig_rows_kind) trig_rows_rebuild(want);
 }
 
 // ---- toasts ----

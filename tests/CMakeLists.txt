@@ -583,6 +583,23 @@ target_compile_definitions(test_settings_acq PRIVATE BATTERY_HOST_TEST)
 target_link_options(test_settings_acq PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_settings_acq PROPERTIES C_STANDARD 11)
 add_test(NAME settings_acq COMMAND test_settings_acq)
+# The same file under our gateware's core (gw_model.cmake): the trigger block applied, collected and changed
+if(TARGET gw_model)
+  add_executable(test_gw_settings test_settings_acq.c ../src/settings.c ${SCOPE_SOURCES} ../src/settings_record.c
+    ../src/settings_level.c ../src/settings_log.c ../src/crc32.c ../src/meterfmt.c ../src/battery.c ../src/textwin.c)
+  target_include_directories(test_gw_settings PRIVATE ../src)
+  target_compile_options(test_gw_settings PRIVATE ${HOST_FLAGS}
+    "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_gd32.h" "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+    "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+  target_compile_definitions(test_gw_settings PRIVATE BATTERY_HOST_TEST GW_HARNESS GW_BUILD_ID=${GW_BUILD_ID}U)
+  target_link_libraries(test_gw_settings PRIVATE gw_model)
+  target_link_options(test_gw_settings PRIVATE -fsanitize=address,undefined)
+  set_target_properties(test_gw_settings PROPERTIES C_STANDARD 11)
+  add_test(NAME gw_settings COMMAND test_gw_settings)
+else()
+  add_test(NAME gw_settings COMMAND ${CMAKE_COMMAND} -E echo "gw_settings skipped: ${GW_MODEL_SKIP}")
+  set_tests_properties(gw_settings PROPERTIES SKIP_REGULAR_EXPRESSION "skipped")
+endif()
 
 # scope.c's interleave trims (B3, B4-B7, 5A, D0) on a fake FPGA
 add_executable(test_scope_ilv test_scope_ilv.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)

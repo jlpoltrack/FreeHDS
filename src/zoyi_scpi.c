@@ -478,7 +478,7 @@ static const char *const tmode_words[] = {"EDGE",    "PULSe", "RUNT",  "WINDow",
 static const char *const tmode_replies[] = {"EDGE", "PULS", "RUNT", "WIND", "SLOP", "TIM", "NEDG"};
 _Static_assert(sizeof tmode_replies / sizeof tmode_replies[0] == SCOPE_TK_COUNT, "a reply per kind");
 
-static int q_tmode(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_tmode(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct scope_trigger t;
     scope_trigger(&t);
@@ -486,9 +486,18 @@ static int q_tmode(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// Our runt has no width condition (owner, 2026-12-19): RUNT with a condition other than ANY, or TRIG:WHEN other
+// than ANY with RUNT set, is a settings conflict
+static bool runt_conflict(enum scope_trig_kind k, enum scope_when w) {
+    return k == SCOPE_TK_RUNT && w != SCOPE_WHEN_ANY && scope_can_trig_kinds();
+}
+
 SLOW static int s_tmode(const scpi_req_t *req) {
     int c = scpi_param_choice(req->params, tmode_words);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    struct scope_trigger t;
+    scope_trigger(&t);
+    if (runt_conflict((enum scope_trig_kind)c, t.when)) return ERR_STATE;
     return c < (int)SCOPE_TK_COUNT && scope_set_trig_kind((enum scope_trig_kind)c) ? SCPI_OK : ERR_HARDWARE;
 }
 
@@ -508,6 +517,9 @@ SLOW static int q_twhen(const scpi_req_t *req, scpi_out_t *out) {
 SLOW static int s_twhen(const scpi_req_t *req) {
     int c = scpi_param_choice(req->params, when_words);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    struct scope_trigger t;
+    scope_trigger(&t);
+    if (runt_conflict(t.kind, (enum scope_when)c)) return ERR_STATE;
     return scope_set_trig_when((enum scope_when)c) ? SCPI_OK : ERR_HARDWARE;
 }
 
@@ -525,7 +537,7 @@ SLOW static long time_ns(const scpi_req_t *req, long lo, int *err) {
 SLOW static int q_ttime(const scpi_req_t *req, scpi_out_t *out) {
     struct scope_trigger t;
     scope_trigger(&t);
-    scpi_out_sci(out, (double)(req->ctx ? t.up_ns : t.low_ns) * 1e-9, 6);
+    scpi_out_sci(out, (double)(req->ctx ? t.up_ns : t.low_ns) * 1e-9, 9);  // 10 digits: 1 ns in 1 s
     return SCPI_OK;
 }
 
@@ -541,7 +553,7 @@ SLOW static int q_thold(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct scope_trigger t;
     scope_trigger(&t);
-    scpi_out_sci(out, (double)t.hold_ns * 1e-9, 6);
+    scpi_out_sci(out, (double)t.hold_ns * 1e-9, 9);
     return SCPI_OK;
 }
 
@@ -569,7 +581,8 @@ SLOW static int s_tnth(const scpi_req_t *req) {
 }
 
 // OpenOSC's TRIG:LEV:LOW and :HIGH (ctx 1): the band's ends, of the two levels the lower and the higher; the first
-// level is the one TRIG:EDGE:LEV and the keys move. A low above the other end, or a high below it, is -222.
+// level is the one TRIG:EDGE:LEV and the keys move. A low above the other end, or a high below it, is -222, judged in
+// whole counts as the level is kept (OpenOSC compares the rounded code).
 SLOW static int q_tband(const scpi_req_t *req, scpi_out_t *out) {
     struct scope_trigger t;
     scope_trigger(&t);
@@ -587,9 +600,9 @@ SLOW static int s_tband(const scpi_req_t *req) {
     struct scope_trigger t;
     scope_trigger(&t);
     bool high = req->ctx != NULL, first = high == (t.level_uv >= t.level2_uv);
-    double other = (double)(first ? t.level2_uv : t.level_uv);
-    if (high ? uv < other : uv > other) return ERR_RANGE;
-    int64_t n = (int64_t)(uv < 0 ? uv - 0.5 : uv + 0.5);
+    int64_t other = first ? t.level2_uv : t.level_uv, n = (int64_t)(uv < 0 ? uv - 0.5 : uv + 0.5);
+    int64_t kept = scope_trig_level_round(n);
+    if (high ? kept < other : kept > other) return ERR_RANGE;
     if (first) scope_set_trigger_uv(n);
     else scope_set_trigger2_uv(n);
     return SCPI_OK;

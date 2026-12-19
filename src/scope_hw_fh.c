@@ -8,6 +8,7 @@
 #include "board.h"
 #include "cal.h"
 #include "fpga.h"
+#include "hot.h"
 #include "log.h"
 #include "scope_priv.h"
 #include "screenfreq.h"
@@ -82,6 +83,7 @@
 #define CMD_FORCE 4U
 #define ST_STATE 7U
 #define ST_ARMED 3U
+#define ST_AFTER 4U
 #define ST_DONE 5U
 #define ST_READY 8U
 #define ST_REAL 0x10U
@@ -151,12 +153,12 @@ static struct {
     uint32_t held_edges[2], held_clocks[2];  // the counters' last running count, kept with a stopped record
     bool att_wait, att_moved;  // an attenuator change: no capture until the lines moved and settled
     bool att_hold;            // from boot until the stored settings are in: the lines stay as found
-    bool armed_seen;
+    bool armed_seen, trig_seen;  // the capture under way seen armed, and after its trigger
     bool late;                // ADC_CLOCK bit 1 as written
     uint16_t att;             // FE_ATT's lines as asked
     uint16_t ctrl;            // TRACE_CTRL's channel and graticule bits
     uint16_t ref_idx;         // where REF_DATA writes next, as REF_IDX moves on (0xFFFF: not known)
-    uint32_t draw_at, att_at, att_since, armed_at, wait_ms, start_at;
+    uint32_t draw_at, att_at, att_since, armed_at, trig_at, wait_ms, start_at;
     struct layout cap;        // of the capture set up
     uint32_t pre, delay;      // its ACQ_PRE and ACQ_DELAY
     struct {                  // the record shown and read: the last complete one (roll: the ring as it fills)
@@ -215,6 +217,12 @@ static uint32_t words_of(const struct layout *l) { return l->len * l->uw / l->uv
 
 // Clocks a value covers (not interleaved): two channels' sums take 2 x DIV for one value each
 static uint32_t clocks_per_value(const struct layout *l) { return l->hres && !l->one ? 2U * l->div : l->div; }
+
+// The time VALUES of the format take (a trigger delay's words counted as values), in ms
+static float values_ms(const struct layout *l, float values) {
+    float col_ms = (float)timebase_ns(l->tb) / 25e6f, cols = values * 256.0f * (float)l->den / (float)l->num;
+    return cols * col_ms;
+}
 
 // A high-resolution sum in counts, rounded
 static int8_t hres_count(uint16_t w, const struct layout *l) {
@@ -281,7 +289,7 @@ static uint32_t fh_fresh_ms(void);
 // gateware drops it as the capture begins (acquire.v), and so does this file
 static void begin(void) {
     put(R_ACQ_CMD, CMD_START);
-    fh.armed_seen = false;
+    fh.armed_seen = fh.trig_seen = false;
     fh.start_at = board_millis();
     fh.over = !fh.cap.roll &&
               (words_of(&fh.cap) > RING_WORDS / 2U || (fh.rec.ok && words_of(&fh.rec.l) > RING_WORDS / 2U));
@@ -347,15 +355,17 @@ static void write_level(void) {
 static uint32_t samples_up(uint32_t ns, uint32_t step) { return (ns + step - 1U) / step; }  // w < this: w < ns
 static uint32_t samples_past(uint32_t ns, uint32_t step) { return ns / step + 1U; }       // w >= this: w > ns
 
-static void write_kind(void) {
+// Inside and Outside take the limits in either order, as OpenOSC sorts them (trigger_qualifier.cpp)
+SLOW static void write_kind(void) {
     uint32_t step = fh.cap.ilv ? 4U : 8U, lo = sc.trig.low_ns, up = sc.trig.up_ns, t1 = 0, t2 = 0;
+    uint32_t a = lo < up ? lo : up, b = lo < up ? up : lo;
     uint16_t cond = 1;  // TRG_COND: 0 w < T1, 1 w >= T1, 2 T1 <= w < T2, 3 w < T1 or w >= T2
     if (scope_trig_kind_timed((enum scope_trig_kind)sc.trig.kind)) {
         switch (sc.trig.when) {
         case SCOPE_WHEN_GREATER: t1 = samples_past(lo, step); break;
         case SCOPE_WHEN_LESS: cond = 0, t1 = samples_up(up, step); break;
-        case SCOPE_WHEN_INSIDE: cond = 2, t1 = samples_past(lo, step), t2 = samples_up(up, step); break;
-        case SCOPE_WHEN_OUTSIDE: cond = 3, t1 = samples_up(lo, step), t2 = samples_past(up, step); break;
+        case SCOPE_WHEN_INSIDE: cond = 2, t1 = samples_past(a, step), t2 = samples_up(b, step); break;
+        case SCOPE_WHEN_OUTSIDE: cond = 3, t1 = samples_up(a, step), t2 = samples_past(b, step); break;
         default: break;  // any width: w >= 0
         }
     } else if (sc.trig.kind == SCOPE_TK_TIMEOUT || sc.trig.kind == SCOPE_TK_NTH) {
@@ -368,9 +378,35 @@ static void write_kind(void) {
     put(R_TRG_COUNT, sc.trig.nth);
 }
 
-static void write_trigger(void) {
+// The longest a real trigger of the kind set needs from the arming, in ns: its limit, idle time or level time, and
+// the holdoff (review of 3b7d0776: Auto's own trigger came first)
+static uint32_t trig_need_ns(void) {
+    uint32_t lo = sc.trig.low_ns, up = sc.trig.up_ns, t = 0;
+    if (scope_trig_kind_timed((enum scope_trig_kind)sc.trig.kind)) {
+        switch (sc.trig.when) {
+        case SCOPE_WHEN_GREATER: t = lo; break;
+        case SCOPE_WHEN_LESS: t = up; break;
+        case SCOPE_WHEN_ANY: break;
+        default: t = lo > up ? lo : up; break;  // inside, outside
+        }
+    } else if (sc.trig.kind == SCOPE_TK_TIMEOUT || sc.trig.kind == SCOPE_TK_NTH) {
+        t = lo;
+    }
+    return t + sc.trig.hold_ns;  // each at most 1 s
+}
+
+// Auto triggers by itself after one screen's time, at least AUTO_MIN_MS, and the time the kind set needs
+SLOW static void write_wait(void) {
+    uint64_t ms = timebase_ns(sc.tb) * 12U / 1000000U;
+    ms = (ms < AUTO_MIN_MS ? AUTO_MIN_MS : ms) + (trig_need_ns() + 999999U) / 1000000U;
+    fh.wait_ms = ms > 34000U ? 34000U : (uint32_t)ms;  // 32 bits of 8 ns: 34 s
+    wr32(R_ACQ_WAIT, fh.wait_ms * 125000U);
+}
+
+SLOW static void write_trigger(void) {
     bool b = sc.trig.source == 2 && scope_two();
     write_kind();
+    write_wait();
     put(R_TRG_MODE, (uint16_t)((sc.trig.falling ? 1U : 0U) | (b ? 4U : 0U) | (uint16_t)(sc.trig.kind & 7U) << 4 |
                                (sc.trig.ac ? AC_SHIFT << 8 : 0U)));
     write_level();
@@ -474,15 +510,12 @@ static void fh_capture(void) {
     put(R_LAYERS, sc.layers);
     fh.pre = fh.delay = 0;
     if (!l->roll) place_trigger(l, sc.h_win, &fh.pre, &fh.delay);
-    uint64_t ms = timebase_ns(sc.tb) * 12U / 1000000U;
-    fh.wait_ms = ms < AUTO_MIN_MS ? AUTO_MIN_MS : ms > 34000U ? 34000U : (uint32_t)ms;  // 32 bits of 8 ns: 34 s
     wr32(R_ACQ_DIV, l->div);
     put(R_ACQ_SHIFT, l->shift);
     put(R_ACQ_PRE, (uint16_t)fh.pre);
     put(R_ACQ_POST, (uint16_t)(words_of(l) - fh.pre));
     wr32(R_ACQ_DELAY, fh.delay);
-    wr32(R_ACQ_WAIT, fh.wait_ms * 125000U);
-    write_trigger();
+    write_trigger();  // ACQ_WAIT too
     write_gate();
     if (l->roll || fh.rec.l.roll) {  // roll writes over the shown record, and shows its ring at once
         fh.rec.ok = l->roll;
@@ -552,6 +585,9 @@ static void fh_poll(struct scope_hw_status *st) {
     } else if (fh.started && (s & ST_STATE) == ST_ARMED && !fh.armed_seen) {
         fh.armed_seen = true;
         fh.armed_at = now;
+    } else if (fh.started && (s & ST_STATE) == ST_AFTER && !fh.trig_seen) {
+        fh.trig_seen = true;
+        fh.trig_at = now;
     }
     // signed: take_record above may set draw_at after `now` was read (review of 3b7d0776)
     if (fh.drawing && ((fpga_read(R_TRACE_CTRL) & CTRL_DRAWN) || (int32_t)(now - fh.draw_at) >= (int32_t)DRAW_WAIT_MS))
@@ -578,22 +614,34 @@ static void fh_poll(struct scope_hw_status *st) {
     meas_poll(st);
 }
 
-// A capture under way that wrote over the shown record and isn't complete: stopping it now would leave no record
-static bool busy(void) {
-    return !fh.off && fh.run && fh.started && fh.over && !fh.cap.roll &&
-           !(fpga_read(R_ACQ_STATUS) & (ST_READY | ST_REFUSED));
+// A capture under way that wrote over the shown record and isn't complete (its ACQ_STATUS in *s): stopping it now
+// would leave no record
+static bool busy(uint16_t *s) {
+    if (fh.off || !fh.run || !fh.started || !fh.over || fh.cap.roll) return false;
+    *s = fpga_read(R_ACQ_STATUS);
+    return !(*s & (ST_READY | ST_REFUSED));
 }
 
-// Its time left, from its start: fresh_ms's; past that (Normal waiting for a trigger) not known
+// Its time left: after the trigger, the post-trigger words' (review of 5bedc87a: a late trigger read as past its
+// time); else fresh_ms's from its start. Armed past that, not known (Normal or Single waiting for a trigger).
 static uint32_t fh_busy_ms(void) {
-    if (!busy()) return 0;
-    uint32_t need = fh_fresh_ms(), gone = board_millis() - fh.start_at;
-    return gone < need ? need - gone : UINT32_MAX;
+    uint16_t s;
+    if (!busy(&s)) return 0;
+    uint32_t now = board_millis(), need = fh_fresh_ms(), gone = now - fh.start_at;
+    if ((s & ST_STATE) == ST_AFTER) {
+        if (!fh.trig_seen) fh.trig_seen = true, fh.trig_at = now;
+        float values = (float)(words_of(&fh.cap) - fh.pre + fh.delay) * (float)fh.cap.uv / (float)fh.cap.uw;
+        uint32_t post = (uint32_t)(values_ms(&fh.cap, values) * 1.125f) + 5U, since = now - fh.trig_at;
+        return since < post ? post - since : 1U;
+    }
+    if (gone < need) return need - gone;
+    return (s & ST_STATE) == ST_ARMED ? UINT32_MAX : 1U;
 }
 
 // A Stop lets such a capture finish: its record ends the run (take_record), however long it takes (no wait here)
 static bool fh_stop_soon(void) {
-    if (!busy()) return false;
+    uint16_t s;
+    if (!busy(&s)) return false;
     fh.stop_pending = true;
     return true;
 }
@@ -1046,9 +1094,8 @@ static uint32_t fh_fresh_ms(void) {
     const struct layout *l = &fh.cap;
     if (l->roll || !l->num) return 0;
     float values = (float)l->len + (float)fh.delay * (float)l->uv / (float)l->uw;
-    float col_ms = (float)timebase_ns(l->tb) / 25e6f, cols = values * 256.0f * (float)l->den / (float)l->num;
     uint32_t wait = sc.trig.sweep == SCOPE_SWEEP_AUTO ? fh.wait_ms : 0U;
-    return (uint32_t)(cols * col_ms * 1.125f) + wait + 5U;
+    return (uint32_t)(values_ms(l, values) * 1.125f) + wait + 5U;
 }
 
 // The next capture's length: the one asked, as its format holds it

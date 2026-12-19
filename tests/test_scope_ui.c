@@ -26,6 +26,7 @@
 #include "settings.h"
 #include "sysmenu.h"
 #include "uart_scpi.h"
+#include "ui/menu_scope.h"
 #include "ui/scope_screen.h"
 #include "ui_time.h"
 #include "usb.h"
@@ -67,10 +68,12 @@ void log_printf(const char *fmt, ...) { (void)fmt; }
 
 // What the screen drew last; a band whose view differs from its frame's first (paint must be pure)
 static ui_scope_view_t drawn;
+static const ui_menu_t *drawn_menu;
 static unsigned draws, band, bands_differ;
 void spy_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
     if (band++ && memcmp(&drawn, v, sizeof drawn)) bands_differ++;
     drawn = *v;
+    drawn_menu = menu;
     draws++;
     ui_scope_draw(v, menu);
 }
@@ -430,6 +433,41 @@ static void test_decode_busy(void) {
     ours = false;
 }
 
+// Review of 3b7d0776, under our backend: a host changing the trigger kind while Lower's number editor is open left it
+// on another row of the new kind's page. The rows follow once the editor closes, on the same setting where it stays.
+static void test_trig_rows_editing(void) {
+    ours = true;
+    scope_init();
+    scope_ui_init("test");
+    CHECK(scope_set_trig_kind(SCOPE_TK_PULSE), "Pulse");
+    frame();
+    key(KEY_SYSTEM);
+    key(KEY_DOWN);
+    key(KEY_DOWN);
+    key(KEY_RIGHT);  // Trigger: Type, Source, Polarity, Level, When, Lower
+    for (int k = 0; k < 5; k++) key(KEY_DOWN);
+    key(KEY_RIGHT);
+    frame();
+    const ui_item_t *it = ui_menu_item(drawn_menu);
+    CHECK(drawn_menu->editing && it && it->id == UI_TRIG_TLOW, "Lower's editor open: row %s", it ? it->name : "-");
+    CHECK(scope_set_trig_kind(SCOPE_TK_TIMEOUT), "a host's Timeout");
+    frame();
+    it = ui_menu_item(drawn_menu);
+    CHECK(drawn_menu->editing && it && it->id == UI_TRIG_TLOW && !strcmp(it->name, "Lower"),
+          "still Lower's editor under it: row %s", it ? it->name : "-");
+    key(KEY_UP);
+    key(KEY_F1);  // done: the lower time a step up
+    frame();
+    it = ui_menu_item(drawn_menu);
+    CHECK(!drawn_menu->editing && it && it->id == UI_TRIG_TLOW && !strcmp(it->name, "Time"),
+          "then Timeout's rows, on Time: row %s", it ? it->name : "-");
+    key(KEY_BACK);
+    key(KEY_BACK);
+    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE) && scope_set_trig_time(false, SCOPE_TRIG_LOW_NS), "back to Edge");
+    frame();
+    ours = false;
+}
+
 int main(void) {
     scope_init();
     scope_ui_init("test");
@@ -441,6 +479,7 @@ int main(void) {
     test_span_pan();
     test_refs_ours();
     test_decode_busy();
+    test_trig_rows_editing();
     CHECK(bands_differ == 0, "%u bands drew another view than their frame's first", bands_differ);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
