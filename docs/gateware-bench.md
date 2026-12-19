@@ -379,12 +379,14 @@ build-g6/app.bin`; `*IDN?` ends `+bench-g6`.
 
 0. **First run of each image**, only USB connected.
    - Under stock first, the Mac alone, as the relays stay where stock leaves them and the stored settings decide where the trace sits:
-     both channels on, 100 mV/div, DC, offset 0, probe 1x, `ACQ:TYPE NORM`, then `SYST:MODE SCOP` and a read-back.
+     both channels on, 100 mV/div, DC, probe 1x, `ACQ:TYPE NORM`, then `SYST:MODE SCOP` and a read-back. Positions aren't stored: each
+     start puts CH1 at 0 and CH2 2 divisions down (-0.2 V here), which is wanted below.
    - **WRITE** the image, **OWNER** off; `gw_bench.py stage4`, **OWNER** on. It checks the IDs, writes and reads SCRATCH 50 times (the fast bus
      test refuses to run with a hardware group open), reads 200 codes from each half of the ADC, and loads golden again.
    - `SAME`: changing codes from both halves. **First image:** an `ASK`, a half still at 127 or -128, passes too: its position line
      rests at one end. A half still at any other code is a STOP: -1 or 0 is what the balls read with no ADC driving them.
-   - **Second image:** both halves must change; an `ASK` is a STOP here.
+   - **Second image:** both halves must change; an `ASK` is a STOP here. With the inputs open, half A's mean should lie near 0 and half B's about
+     50 codes from it (2 divisions): the same mean in both, or the two swapped, goes into the report.
    - Stop after the first image and report: the build host opens the second image's lines in `gateware.py write` only then.
      After the second image's run, **OWNER** off and on for the steps below.
 
