@@ -4,8 +4,9 @@
     viewcheck.py [--ble [NAME]] [--edge]
 
 A square on CH1, triggered on its rising edge: at each timebase and horizontal position the view's crossing of the
-trigger level nearest t = 0 must lie within a column of 0 (at 50 ns/div up to 2.2 before it), and its levels must
-match the record's (WAV:DATA?) within a division's tenth. Also times WAV:VIEW? against WAV:FRAM?. Settings and the generator are put back.
+trigger level nearest t = 0 must lie within a column of 0 (under stock's gateware at 50 ns/div up to 2.2 before it),
+and its levels must match the record's (WAV:DATA?) within 20 mV (ours 30: its columns hold every sample's noise).
+Also times WAV:VIEW? against WAV:FRAM?. Settings and the generator are put back.
 
 --edge measures instead, without a verdict: the crossing in columns and ns at 20, 50 and 100 ns/div, against the
 position (nine columns), then against the trigger level on the rising and the falling edge. What each says:
@@ -117,6 +118,8 @@ def main():
         if a.edge:
             edge(s)
             return
+        fh = (s.query(":SYST:GATE:INFO?").split(",") + [""])[1] == "freehds"
+        tol = 0.03 if fh else 0.02
         for freq, tb, offs_div in ((5e6, 20e-9, 0), (5e6, 50e-9, 0), (2e6, 100e-9, 0), (2e6, 200e-9, 2), (200e3, 1e-6, 0),
                                   (200e3, 2e-6, -3), (20e3, 20e-6, 1), (2e3, 100e-6, 0), (200, 1e-3, 0)):
             s.write(f"SOUR:FREQ {freq}")
@@ -125,13 +128,13 @@ def main():
             time.sleep(0.6)
             off, spread, _ = crossings(s, 0.2)
             check(f"{tb * 1e6:g} us/div, offset {offs_div} div: rising crossing at t=0",
-                  (-2.2 if tb == EARLY_TB else -1.0) <= off <= 1.0,
+                  (-2.2 if tb == EARLY_TB and not fh else -1.0) <= off <= 1.0,
                   f"{off:+.2f} columns (spread {spread:.2f})")
             (*_, mm), = parse_frame(s.query_ieee("WAV:VIEW? 300", 3000))
             r = s.waveform(1)[1]
             hi_v, lo_v = np.percentile(mm[:, 1], 90), np.percentile(mm[:, 0], 10)
             hi_r, lo_r = np.percentile(r, 90), np.percentile(r, 10)
-            check("  levels against the record", abs(hi_v - hi_r) < 0.02 and abs(lo_v - lo_r) < 0.02,
+            check("  levels against the record", abs(hi_v - hi_r) < tol and abs(lo_v - lo_r) < tol,
                   f"view {lo_v:.3f}/{hi_v:.3f} V, record {lo_r:.3f}/{hi_r:.3f} V")
         for q in ("WAV:VIEW? 300", "WAV:FRAM?"):
             ts = []

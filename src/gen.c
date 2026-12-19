@@ -43,8 +43,8 @@ static long at_load_mv(long open) { return load_ohm ? (long)((long long)open * l
 static void write_levels(bool out_on);
 static void write_output(bool want);
 
-// Our gateware's generator group (OPEN bit 4), open from gen_init on; NULL under stock's. Off is then stock's off: 90 = 0,
-// B8 = 1, 56 at 0 V. Shut (a hand-over's lock), it clears 54 and 56 and drops writes (docs/gateware-firmware.md step 4).
+// Our gateware's generator group (OPEN bit 4), open from gen_init on; NULL under stock's. Off is then stock's off:
+// 90 = 0, B8 = 1, 56 at 0 V. Shut (a hand-over's lock), it clears 54 and 56 and drops writes (gateware-firmware.md).
 static int (*group)(bool open);
 static bool blocked;  // the group can't open (a bench build's mask, another map): the output stays off
 

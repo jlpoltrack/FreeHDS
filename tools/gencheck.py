@@ -63,6 +63,11 @@ def fit(t, v, table):
     return best
 
 
+def ours(s) -> bool:
+    """FreeHDS's own gateware runs: its Amplitude is the screen's max minus min, as Pk-pk."""
+    return (s.query(":SYST:GATE:INFO?").split(",") + [""])[1] == "freehds"
+
+
 def upload(s, codes, rate):
     """A table of codes 0-4095 played at RATE points a second, sent as the OpenOSC Panel does."""
     data = codes.astype("<u2").tobytes()
@@ -95,14 +100,22 @@ def main():
         time.sleep(1.0)
         err = s.query("SYST:ERR?")
         check("generator settings taken", err.startswith("0"), err)
-        # Amplitude (top minus base) against Pk-pk: equal on a sine, the set figure on a square
+        # Amplitude (top minus base) against Pk-pk: equal on a sine, the set figure on a square. Under ours it equals
+        # Pk-pk, so a square's overshoot counts in both: its top and base are then read from the record
+        fh = ours(s)
         for shape in ("SIN", "SQU"):
             s.write(f"SOUR:FUNC {shape}")
             time.sleep(1.0)
             pk = np.median([s.measure(1, "PKPK") for _ in range(3)])
             amp = np.median([s.measure(1, "VAMP") for _ in range(3)])
-            check(f"{shape}: Pk-pk {AMP} V set", abs(pk - AMP) <= 0.06 * AMP, f"{pk:.3f} V")
-            check(f"{shape}: Amplitude", abs(amp - AMP) <= 0.06 * AMP and amp <= pk * 1.01, f"{amp:.3f} V (Pk-pk {pk:.3f})")
+            over = 0.15 if fh and shape == "SQU" else 0.06
+            check(f"{shape}: Pk-pk {AMP} V set", -0.06 * AMP <= pk - AMP <= over * AMP, f"{pk:.3f} V")
+            check(f"{shape}: Amplitude", -0.06 * AMP <= amp - AMP <= over * AMP and amp <= pk * 1.01,
+                  f"{amp:.3f} V (Pk-pk {pk:.3f})")
+            if over > 0.06:
+                base, top = np.percentile(s.waveform(1)[1], (25, 75))
+                check("SQU: top minus base, from the record", abs(top - base - AMP) <= 0.06 * AMP,
+                      f"{top - base:.3f} V")
         s.write("SOUR:FUNC ARB")
         for w, name in enumerate(SHAPES):
             s.write(f"SOUR:ARB:WAVE {name}")

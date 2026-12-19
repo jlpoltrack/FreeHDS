@@ -282,12 +282,13 @@ is replaced by RAM there (`test_refs` covers its flash). `test_scope_ui` runs `s
   them. Of the two ways, `first` following the write position would have moved RD_POS and START off the ring's
   addresses, a firmware change; this one costs a flag and a mask. Before the first wrap nothing is drawn left of
   address 0, as before. Reading the record (`deep_read`) wraps in software.
-- **The generator's group (OPEN bit 4):** `gen.c` opens it before any write while the output is on or a load is for
-  the output, runs `gen_init`'s writes again after each opening (the gateware clears `54` and `56` on a shut), reloads
-  a table written while shut (those writes are dropped), and shuts the group when the output goes off. Shut, E6 is
-  built low and Gen Out is accepted at +3.5 V until stage 7 finds `56`'s 0 V code (owner, 2026-12-18). Under stock
+- **The generator's group (OPEN bit 4):** `gen_init` opens it at boot, then writes stock's off state (`90` = 0, `B8` = 1, `54`, `5B`,
+  `56` at its 0 V code), and it stays open, so with the output off Gen Out is at 0 V and E6 high, as under stock. (Until 2026-12-19 it
+  was open only while the output played, and Gen Out stood at about +3.5 V otherwise.) It opens with the output off, E6 high and `54`
+  and `56` at 0, the level they had while shut, so opening adds no step of its own. The lock before a hand-over shuts it: E6 low, `56` at 0, about
+  +3.5 V until the next boot. Found shut later, the next opening writes all of it again, the table too. Under stock
   `gen.c`'s writes are unchanged (no group: `scope_gen_group` is NULL). Its table port goes through `fpga_write`
-  (it wrote the pointer `fpga_reg`). A UART table survives off and on unless a load happened while shut.
+  (it wrote the pointer `fpga_reg`). A UART table survives off and on.
 
 Tests (`test_gw_display`, about 31 s for 487 ms of model time): the scope screen drawn by `frame.c` over the FPGA's
 traces and read off the panel. The trigger marker's apex on the trace's level crossing within a pixel at 5 us/div (h
@@ -295,9 +296,9 @@ traces and read off the panel. The trigger marker's apex on the trace's level cr
 (delayed past the record); time cursors placed at the record's rising crossings land on the trace's crossings within
 a pixel, and their dT is one period; the record map's start, span and trigger. Roll after a wrap: the trace across
 the ring's end from the left edge with no column missing, no map, and the record read across the ring's end without a
-step. The generator on and off twice: OPEN bit 4 written, then `gen_init`'s `90`, `B8`, `54`, `5B`, `56`, E6 low,
-the DAC's pins playing the sine table for 256 clocks; off: the group shut, DAC `2000`, `54` and `56` cleared; a
-square loaded while shut is played after the next opening. `test_gw_groups_<mask>` builds the bench masks 0, `06`
+step. The generator at boot: OPEN bit 4 written, then `gen_init`'s `90`, `B8`, `54`,
+`5B`, `56`; off: DAC `2000`, E6 high, `54` and `56` at their codes. On, as it stands and after a lock shut the group: E6 low,
+the DAC's pins playing the sine table for 256 clocks; a square loaded while shut is played after the next opening. `test_gw_groups_<mask>` builds the bench masks 0, `06`
 and `1E`: only those groups opened, and no FE_ATT write without bit 3 (step 5 adds `02` and `0E`, and the generator's
 output reported off when its group can't open).
 

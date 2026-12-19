@@ -156,8 +156,8 @@ Every stage's commands, expected output, stop conditions and measurements: [gate
 
 | Question | Needed before |
 |---|---|
-| **E6 while the generator's group is shut.** Built: low, stock's level after configuration (Safety above). Stock's firmware means 1 by "off" (`B8`), and E6 is 1 under stock whenever the output is off after boot. What E6 switches is unknown. Stock's firmware writes `B8` = 1 as its first FPGA write, which argues against low; and E6 is the one generator line that still acts if the clock is lost | stage 7 |
-| **Gen Out while the group is shut.** `56`'s PWM is then 0, as at stock's power-on, which gave about +3.5 V DC at Gen Out (`src/gen.c`). Under stock it keeps its 0 V code through the loader; ours drops it when the firmware shuts the lock before a hand-over. Keeping `56` running while shut would go against the Safety rule above (shut means the levels after configuration). It starts with the first full image (stage 3), not stage 7, and comes back at every hand-over and fault | stage 3 |
+| **E6 with the output off.** Proposed (2026-12-19, the owner to agree): high whenever the generator's group is open, as `B8` = 1 under stock; the firmware opens the group at boot and keeps it open. While shut E6 stays low, stock's level after configuration: during the FPGA's start, in the loader and after a fault. What E6 switches is unknown, and it still acts if the clock is lost | stage 7 |
+| **Gen Out while the group is shut.** About +3.5 V, as at stock's power-on. With the group open from boot this is left only until the main image starts, in the loader (stock keeps 0 V there), and after a fault. Holding 0 V there too needs `56`'s code in the gateware: a new image | before a release runs ours |
 | **The DAC when the clock is lost.** The pads go to `2000` at once, but the DAC latches only on a clock edge: if the PLL's output stops with its lock (as the simulation's model assumes), the DAC keeps its last code. Whether the real PLL drops lock and stops when the 10 MHz stops, and on which edge the DAC latches, only the board shows | stage 7 |
 | **The relay rule** in AGENTS.md is written for stock's registers (`AE`, `7F`, 400 ms) and takes them for the coils. Ours has no such pulse. Decided (below): FE_ATT is written once after a reload, to the stored ranges, and otherwise only on a range change. Stage 5 checks that the lines' level between configuration and that first write does not move the relay | stage 5 |
 
@@ -175,7 +175,7 @@ Every stage's commands, expected output, stop conditions and measurements: [gate
 - No supply current is measured (no meter fits the USB line): what a first power-up of ours rests on is in
   [gateware-bench.md](gateware-bench.md), rule 5.
 - Gen Out at about +3.5 V while the generator's group is shut is accepted at the bench, with nothing connected to it
-  until stage 7; stage 7 finds `56`'s code for 0 V, and the gateware holds it while shut before any release runs ours.
+  until stage 7 (from then on the firmware keeps the group open, output on or off); stage 7 finds `56`'s code for 0 V, and the gateware holds it while shut before any release runs ours.
 - Stage 4 uses the position DAC and the compensation output (no external generator); the stock-against-ours
   tolerances are 0.2 division, 3 % and 0.5 % until stage 1's repeated runs give tighter ones.
 - Segmented capture is the first feature after stage 6 has proven capture on the board; reference traces stay at

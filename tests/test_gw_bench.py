@@ -579,6 +579,46 @@ class Relay(unittest.TestCase):
         self.assertEqual(self.run_with(scale=0.5, now=True)[:2], (gb.SAME, []))
 
 
+class GenOff(unittest.TestCase):
+    """Gen Out on CH1: 0 V off, the sine on; +3.5 V while off stops before the output goes on."""
+
+    def run_with(self, off=0.02, connected=True, err="0", **kw):
+        class Scope(Fake):
+            on = False
+
+            def write(self, cmd):
+                self.on = cmd == "OUTP ON" if cmd.startswith("OUTP ") else self.on
+                super().write(cmd)
+
+            def query(self, cmd):
+                return err if cmd == ":SYST:ERR?" else super().query(cmd)
+
+            def measure(self, ch, item):
+                if not connected:
+                    return {"AVER": 0.0, "PKPK": 0.08, "FREQ": float("nan")}[item]
+                return {"AVER": 0.01 if self.on else off, "PKPK": 1.06 if self.on else 0.08, "FREQ": 1000.1}[item]
+
+            @contextlib.contextmanager
+            def kept(self, *keys):
+                yield {}
+                self.write("OUTP OFF")
+        s = Scope()
+        with redirect_stdout(io.StringIO()) as out:
+            v = gb.genoff(args(any_off=False, **kw), s, sleep=lambda t: None)
+        self.assertTrue(s.closed and not s.on)
+        return v, out.getvalue(), s.sent
+
+    def test_verdicts(self):
+        self.assertEqual(self.run_with()[0], gb.SAME)
+        v, text, sent = self.run_with(off=3.5)
+        self.assertEqual(v, gb.STOP)
+        self.assertIn("+3.5 V", text)
+        self.assertNotIn("OUTP ON", sent)
+        self.assertEqual(self.run_with(off=0.6)[0], gb.ASK)
+        self.assertEqual(self.run_with(connected=False)[0], gb.STOP)      # 0 V read from nothing is no pass
+        self.assertEqual(self.run_with(err="-221")[0], gb.STOP)
+
+
 class Levels(unittest.TestCase):
     """Stage 1.3's levels check: levels made on the spot; a level or a way of driving that differs STOPs."""
 

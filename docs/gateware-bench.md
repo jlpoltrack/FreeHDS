@@ -537,18 +537,37 @@ Straight on from stage 5, its image and `+bench-ge` kept. Nothing on Gen Out. If
 
 `tools/viewcheck.py` and `tools/stopcheck.py` use the generator's loopback: stage 7. Then the report of both stages and the log.
 
-## Stage 7: the generator (about 2 hours)
+## Stage 7: the generator (about 1 hour, two hands-on steps)
 
-**Needs first:** the firmware opening group 4 around `gen.c` ([gateware-firmware.md](gateware-firmware.md), step 4:
-done).
+**Needs first:** the owner's agreement to E6 as stock's off state ([gateware-plan.md](gateware-plan.md), "E6 with the output off"); stage
+6 passed; if `adc order` found the halves swapped, the firmware that corrects it (CH1 alone interleaves at 2 us/div and faster).
+Stage 5's image stays; only the firmware changes.
 
-1. Stage 5's image stays; only the firmware changes. First the owner's decision on E6 while shut ([gateware-plan.md](gateware-plan.md)).
-   **WRITE** the release build (`build/app.bin`, every group; `*IDN?` without `+bench`). Nothing connected: output on,
-   then off (`gen.c` opens the group and shuts it); rule 5's short first run.
-2. **OWNER**, agreeing to the generator: Gen Out to CH1. Output on first: with it off, about +3.5 V may stand on CH1. `.venv/bin/python tools/gencheck.py`: `all checks passed`.
-3. `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-gen.json --gen --note "loopback"`, then
-   `python3 tools/gw_bench.py compare out/bench/stock-gen.json out/bench/fh-gen.json`: `SAME`.
-4. Then `viewcheck.py` and `stopcheck.py` (stage 6), and the open questions marked for stage 7.
+**Newly live:** the DAC's 14 lines, C5 and D5 (range and offset), E6. From this firmware on the generator's group opens at boot, so
+with the output off Gen Out should be at 0 V and E6 high, as under stock.
+
+**What could go wrong**, and what shows it:
+- The off state fails and Gen Out stays at about +3.5 V: `genoff` says so, with the output never switched on. No danger to CH1; STOP.
+- The DAC gets its data at the wrong moment or a data ball is another than traced: single spikes or a wrong form on the sine; `gencheck`'s
+  forms fail. Output off, go on with nothing else, report.
+- A wrong range or offset line: amplitude or offset off by a factor in `gencheck` and the sweep. Output off, report.
+- E6 does more than switch the output: nothing here would show it. It gets stock's level for each state, so ours asks nothing new of it.
+
+1. **First run, nothing on Gen Out.** At 200 mV/div **WRITE** the release build (`build/app.bin`, every group; `*IDN?` without `+bench`).
+   By SCPI: `OUTP ON`, 5 s, `OUTP OFF`, `:SYST:ERR?`, the log, the IDs. Pass: our gateware still answers, no error, and the log's `gen:` lines show
+   the output on, then off. **OWNER:** nothing heard or smelt; else off.
+2. **OWNER:** the probe at **1X** from Gen Out to CH1 (as stage 1's loopback; it stays there to the end; +3.5 V does CH1 no harm).
+   `.venv/bin/python tools/gw_bench.py genoff`: the level with the output off, a 1 Vpp sine, off again. Pass: `SAME`. "about +3.5 V": STOP, the
+   probe off Gen Out. "no 1 Vpp sine": check the connection once, then STOP. An `ASK`: note the level, go on.
+3. `.venv/bin/python tools/gencheck.py`: `all checks passed`. Under ours a square's Pk-pk may be up to 15 % over (its overshoot counts, and in
+   Amplitude too); its top and base are judged from the record. Failed forms or levels: output off, STOP.
+4. `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-gen.json --gen --note "loopback"`, then
+   `python3 tools/gw_bench.py compare out/bench/stock-gen.json out/bench/fh-gen.json`: `SAME`. Generator readings off by up to 10 %: note them,
+   go on; by a factor ("`5B`'s product bits", below): output off, STOP.
+5. `.venv/bin/python tools/viewcheck.py`, then `.venv/bin/python tools/stopcheck.py`: `all checks passed` each. These judge the capture, not
+   the generator: note failures, go on.
+6. The open questions below marked for stage 7 that need no probing on the board. Then the probe off, `gateware.py restore`,
+   **OWNER** off and on, the log and the report.
 
 Goes on when amplitude, offset and frequency read as in the baseline.
 
@@ -585,7 +604,7 @@ at the stage named. "Scope" is the bench scope with 10:1 probes and short ground
 - Expected: E6 high whenever the output is off (traced); what it switches is unknown. E6 can't be set alone:
   `src/gen.c` writes `90`, `B8` and `56` together, and `:DEBug:FPGA` refuses `90` and `B8`.
 - Reading: the part E6 drives (an output switch, or a power-down) answers it. If E6 high mutes or disconnects Gen Out,
-  the owner decides E6's level while the group is shut (built: low).
+  the owner decides E6's level while the group is shut (built: low; open with the output off it is high, as stock's).
 - E6 alone (agreed by the owner, 2026-12-18), **under stock's gateware**, where `B8` drives E6 (under ours it obeys
   the generator's group): build in its own folder, `cmake -S . -B build-e6 -DBENCH_E6=ON` (`*IDN?` ends `+bench-e6`;
   never released; `tools/release_check.sh` refuses it), Gen Out unloaded, bench scope on E6 and Gen Out.

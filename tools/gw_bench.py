@@ -587,6 +587,46 @@ def relay(a, s=None, sleep=time.sleep) -> int:
     return say(SAME, "the same amplitude in both ranges and back; the owner's two clicks complete it")
 
 
+# --- genoff (stage 7) ----------------------------------------------------------------------------------------------
+
+def genoff(a, s=None, sleep=time.sleep) -> int:
+    """Gen Out on CH1: the level with the output off, a 1 Vpp sine, off again. Off must be about 0 V: near +3.5 V the
+    generator's off state isn't stock's (56 not at its 0 V code)."""
+    s = s or connect(a)
+    v, off = SAME, []
+    try:
+        open_firmware(s)
+        print(f"gateware {s.query(':SYST:GATE:INFO?').split(',')[1]}")
+        with s.kept(*keys(True), "OUTP"):
+            for c in ("SYST:MODE SCOP", "RUN", "OUTP OFF", "OUTP:LOAD INF", "SOUR:FUNC SIN", "SOUR:FREQ 1000",
+                      "SOUR:VOLT 1", "SOUR:VOLT:OFFS 0", "CHAN1:DISP 1", "CHAN1:PROB 1", "CHAN1:SCAL 1", "CHAN1:OFFS 0",
+                      "CHAN1:COUP DC", "TIM:SCAL 0.0002", "TIM:OFFS 0", "TRIG:EDGE:SOUR CHAN1", "TRIG:EDGE:SLOP POS",
+                      "TRIG:EDGE:LEV 0", "TRIG:SWE AUTO"):
+                s.write(c)
+            for on in (False, True, False):
+                s.write(f"OUTP {'ON' if on else 'OFF'}")
+                sleep(2.0)
+                aver, pk = (median(lambda: s.measure(1, x)) for x in ("AVER", "PKPK"))
+                print(f"output {'on ' if on else 'off'}: mean {aver:+.3f} V, pk-pk {pk:.3f} V")
+                if on:
+                    f = median(lambda: s.measure(1, "FREQ"))
+                    print(f"            {f:.5g} Hz")
+                    if not (0.8 <= pk <= 1.25 and near(f, 1000, 5)):
+                        v = worst(v, say(STOP, "no 1 Vpp sine of 1 kHz on CH1: Gen Out connected, the probe at 1X?"))
+                else:
+                    off.append((aver, pk))
+                    if aver > 2.5 and not a.any_off:
+                        return say(STOP, "Gen Out stands at about +3.5 V with the output off: its off state failed")
+            err = s.query(":SYST:ERR?")
+            if not err.startswith("0"):
+                v = worst(v, say(STOP, f"the scope refused a setting: {err}"))
+    finally:
+        s.close()
+    if v == SAME and not all(abs(m) <= 0.25 and p <= 0.3 for m, p in off):
+        v = say(ASK, "off isn't quiet at 0 V within 0.25 V")
+    return v if v != SAME else say(SAME, "off is 0 V, on plays the sine, and off is 0 V again")
+
+
 # --- adc (stage 4) -------------------------------------------------------------------------------------------------
 
 WAV_LO, WAV_HI = -120, 119   # WAV:DATA? carries counts in this range: the ends are clipped samples
@@ -1166,7 +1206,8 @@ def compare(a) -> int:
         if n is None:
             bad.append(f"gen {k}: not in the new run")
             continue
-        checks = [("pk-pk", "pkpk", a.tol_pct / 100 * abs(g["pkpk"])),
+        # 0.05 V is 2.5 counts at 0.5 V/div: ours counts noise peaks in pk-pk
+        checks = [("pk-pk", "pkpk", max(0.05, a.tol_pct / 100 * abs(g["pkpk"]))),
                   ("mean", "aver", 0.05 + a.tol_pct / 100 * abs(g["aver"])),
                   ("frequency", "freq", a.tol_freq / 100 * abs(g["freq"]))]
         bad += [f"gen {k[0]} {k[1]:g} Hz {k[2]:g} Vpp {k[3]:+g} V {name}: {g[key]:.4g} then {n[key]:.4g}"
@@ -1233,6 +1274,9 @@ def main(argv=None) -> int:
     p.add_argument("--ch", type=int, choices=(1, 2), default=1)
     p.add_argument("--now", action="store_true", help="only read the amplitude at the range set, changing none")
     p.set_defaults(dry_run=False, ble=None)
+    p = sub.add_parser("genoff", help="stage 7: Gen Out on CH1 with the output off, on and off again")
+    p.add_argument("--any-off", action="store_true", help="go on to the sine even with about +3.5 V while off")
+    p.set_defaults(dry_run=False, ble=None)
     p = sub.add_parser("compare", help="two sweep files")
     p.add_argument("base")
     p.add_argument("new")
@@ -1247,7 +1291,8 @@ def main(argv=None) -> int:
         a.vdiv = a.vdiv or 0.1
     return {"files": files, "image": image, "map": lambda a: check_map([Path(p) for p in a.csv], traced()),
             "bus": bus, "port": port, "stage2": stage2, "stage3": stage3, "stage4": stage4, "sweep": sweep,
-            "compare": compare, "adc": adc, "relay": relay}[a.cmd](a)
+            "compare": compare, "adc": adc, "relay": relay,
+            "genoff": genoff}[a.cmd](a)
 
 
 if __name__ == "__main__":
