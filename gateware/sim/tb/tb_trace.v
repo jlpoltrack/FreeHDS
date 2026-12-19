@@ -30,7 +30,7 @@ module tb_trace;
     traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd),
                            .frame(frame), .x(x),
                            .y(y), .on(1'b1), .sx(sx), .sy(sy), .s_below(s_below), .hold(1'b0), .c_ch1(16'd1),
-                           .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3),
+                           .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3), .c_ref(16'd5),
                            .first(first), .shown(shown), .split(1'b0), .bank(1'b0), .rec_new(1'b0), .w_begin(1'b0),
                            .w_split(1'b0), .w_bank(1'b0), .p_split(p_split), .p_bank(p_bank), .len(len), .wrap(wrap),
                            .one(one), .hires(hires), .peak(peak), .src(src),

@@ -50,6 +50,10 @@ struct scope_hw {
     uint32_t (*fresh_ms)(void);     // scope_fresh_ms
     void (*measure)(int ch, struct scope_meas *m);
     int (*screen)(int ch, int8_t *dst, unsigned n);  // scope_read_screen
+    // The gateware's own reference slots, drawn below the frame (scope_ref_*): how many; NULL, none (stock's)
+    unsigned (*ref_slots)(void);
+    void (*ref_column)(unsigned slot, int x, int top, int bottom);
+    void (*ref_show)(unsigned mask);
     // n values from value first of the record of length len (stock: first 0 only); false if the gateware didn't
     // answer (logged, d's waits filled)
     bool (*record)(int ch, int8_t *dst, uint32_t first, unsigned n, uint32_t len, struct deep_info *d);

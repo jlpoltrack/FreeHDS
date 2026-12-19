@@ -114,6 +114,8 @@ typedef struct {
     float ref_gain[4];       // a reference's counts c are drawn at ref_to + (c - ref_from) * ref_gain (Follow scale)
     int16_t ref_from[4], ref_to[4];
     uint32_t ref_sig;        // changes when a reference's points do: the view then differs
+    uint8_t ref_below;       // bit n: Rn+1's line is drawn below the frame (our gateware's slots): only its tag here,
+    int16_t ref_tag_y[4];    // at this row (the middle of its last column; UI_REF_NO_TAG none)
 } ui_scope_view_t;
 
 #define UI_CURSOR_COLS 300  // time cursors' last column (x = UI_GRID_X + column), 25 per division
@@ -123,6 +125,12 @@ typedef struct {
 #define UI_REF_POINTS 600  // a reference: 300 columns of (max, min) counts above the centre, as the FPGA's readout
 // Where the drawing reads a reference's points (refs.h refs_read): N 0-3, points OFF..; false stops that one
 void ui_scope_ref_reader(bool (*read)(unsigned n, unsigned off, int8_t *buf, unsigned len));
+// Reference N's line as the screen draws it: COL(user, c, y0, y1) for each column c drawn, at x UI_TRACE_X0 + c, rows
+// y0-y1 not clipped; *MID the middle row of column 299 when drawn (its tag's), else UI_REF_NO_TAG. False if its
+// points could not all be read.
+#define UI_REF_NO_TAG INT16_MIN
+bool ui_scope_ref_line(const ui_scope_view_t *v, unsigned n, void (*col)(void *user, int c, int y0, int y1), void *user,
+                       int *mid);
 
 // The timebase without stock's ".0" ("5.0ns": "5ns"); F1's value: the selected channel's V/div and it ("1V 5ns"),
 // "0.5V" for "500mV" and then "0.5s" for "500ms" where the pair is too wide for a key

@@ -884,6 +884,8 @@ settings it was taken at (channel, range, probe, timebase, position, horizontal 
 ([fpga-registers.md](re/fpga-registers.md#reference-waveforms)). Loaded as stock does, with `75` at 1, 15 or 255, `77` at 0 or
 `0x400` and `03` at 7, nothing showed, on the screen or the read-back (2026-12-02). The firmware draws them instead, in violet
 (`UI_VIOLET`, CB) on the MCU layer under the markers, panels and menus, each column joined to the one before, `Rn` at the right end.
+Under our gateware the first two shown are loaded into its two reference slots as those columns and drawn there, in
+the same place and colour; the MCU draws the rest and every tag ([gateware-firmware.md](gateware-firmware.md#references)).
 
 *Storage.* Each reference has two sectors used in turn. A sector: a 32-byte header at +0 (magic `OREF`, sequence, kind 1 trace or
 0 cleared, channel, range, probe, timebase, position, horizontal position, the points' CRC-32, a CRC-32 of the header), the 600

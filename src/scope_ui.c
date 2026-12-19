@@ -765,6 +765,7 @@ static void fill(ui_scope_view_t *v) {
     v->refs = refs_app_mask();
     v->ref_sig = refs_signature();
     for (unsigned n = 0; n < UI_SCOPE_REFS; n++) refs_app_scale(n, &v->ref_gain[n], &v->ref_from[n], &v->ref_to[n]);
+    refs_app_layer(v);
     if (cu->on) {  // the applied timebase: a change while stopped shows only at Run
         int k = meas_ch == 2 && c[1].on ? 1 : 0;
         v->cursors = true;
@@ -823,6 +824,7 @@ void scope_ui_init(const char *version) {
     ui_acq_offer(scope_can_hires(), scope_can_depth());
     send_palette();
     ui_scope_ref_reader(refs_read);
+    refs_app_layer_forget();
     sysmenu_init(version);
     measure_refresh();
     last_meas = 0;

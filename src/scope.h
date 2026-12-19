@@ -141,6 +141,12 @@ void scope_measure(int ch, struct scope_meas *m);
 // Stock's screen readout: n values of CH1 or CH2 (n = SCOPE_SCREEN_POINTS) as 300 (max, min) pairs; -1 if the FPGA
 // isn't ready in time. Where the FPGA gives one value per column (100 ns/div and faster) each is sent twice.
 int scope_read_screen(int ch, int8_t *dst, unsigned n);
+// Our gateware's reference slots, drawn over its traces below the frame (docs/gateware-registers.md "Reference
+// slots"): how many (0 under stock's: the MCU draws every reference); slot S's column at screen x, rows top-bottom (cut
+// to the grid; top > bottom draws none); the slots shown, bit s
+unsigned scope_ref_slots(void);
+void scope_ref_column(unsigned slot, int x, int top, int bottom);
+void scope_ref_show(unsigned mask);
 void scope_channel(int ch, struct scope_channel *c);
 unsigned scope_range_count(void);
 bool scope_range_settable(int r);

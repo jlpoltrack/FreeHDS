@@ -33,7 +33,7 @@ module tb_flip;
     traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd(rd_trc),
                            .frame(frame),
                            .x(9'd0), .y(8'd0), .on(1'b1), .sx(9'd0), .sy(8'd0), .s_below(), .hold(hold), .c_ch1(16'd1),
-                           .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3),
+                           .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3), .c_ref(16'd5),
                            .first(first), .shown(r_ok), .split(r_split), .bank(r_bank), .rec_new(r_new),
                            .w_begin(w_begin), .w_split(w_split), .w_bank(w_bank), .p_busy(p_busy), .p_split(p_split),
                            .p_bank(p_bank), .len(r_len), .wrap(r_wrap), .one(r_one), .hires(r_hires), .peak(r_peak),

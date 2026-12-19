@@ -35,6 +35,10 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   a record completed during a setup is taken; an attenuator change no longer ends a Single with the old range's
   record; a generator whose group can't open reads off. Stock's gateware: no change (these rows are not offered).
   Not yet run on a scope.
+- Under our gateware the first two references shown (R1-R4, Settings > Reference, `:REFerence`) are drawn by the
+  gateware's two reference slots, the others by the firmware as before; they look the same and sit in the same place
+  ([docs/gateware-firmware.md](docs/gateware-firmware.md#references)). Stock's gateware: no change. Not yet run on a
+  scope.
 - `tools/re/backup.py`: the whole backup over SWD in one command.
 - `tools/re/fabric/`: traces what an FPGA image does with every ball; stock V6.1.0's table is in
   [docs/gateware-tracing.md](docs/gateware-tracing.md).

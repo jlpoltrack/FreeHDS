@@ -2,7 +2,7 @@
 
 Status, 2026-12-18: the skeleton, the bus, the system registers, the MCU's side of the display and the capture
 (sampling, peak detect, high resolution, roll, every trigger kind, a trigger delay, 64K samples), the traces and graticule (moved, zoomed
-and scaled), the measurements, the 600 screen points and both frequency counters, the panel, the ADC's clocks, the
+and scaled), two reference waveforms, the measurements, the 600 screen points and both frequency counters, the panel, the ADC's clocks, the
 generator and the meter's lines are built and simulated, and TD places and routes them at 125 MHz ("Built so
 far" below); nothing has been loaded into a scope. The rest is first thoughts (2026-12-16) on an EG4X20 design for the
 core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one channel, 32K on two). The plan is in
@@ -26,7 +26,7 @@ core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one
 | `trigger.v`, `trig_step.v` | Every trigger kind on two levels with hysteresis, holdoff and AC coupling, on every sample, two a clock, and the crossing's place between two samples |
 | `acquire.v` | One capture: decimation, peak detect, high resolution, roll, pre-trigger ring, a trigger delay of up to 16.7 M words (a counter, no memory), auto and forced triggers; keeps the last complete record shown in its half of the ring while the next fits the other |
 | `record_mem.v`, `record_block.v`, `readout.v` | The record in all 16 ERAM32K blocks, and the MCU's way through it at the bus's full pace |
-| `traces.v`, `trace_cols.v`, `trace_layer.v`, `trace_pixel.v` | The FPGA's own layer: each frame, 300 columns of each channel's span over a view of the shown record (start in 1/256 point, step in 1/65536, interpolated at the column edges, gain and position for each channel, a 3-pixel pen; roll's across the ring's end once written through) into a double-buffered store (4 ERAM9K), drawn under the MCU's frame with stock's graticule and colours; its read port serves the panel first and the read-back between |
+| `traces.v`, `trace_cols.v`, `trace_layer.v`, `trace_pixel.v` | The FPGA's own layer: each frame, 300 columns of each channel's span over a view of the shown record (start in 1/256 point, step in 1/65536, interpolated at the column edges, gain and position for each channel, a 3-pixel pen; roll's across the ring's end once written through) into a double-buffered store (4 ERAM9K), drawn under the MCU's frame with stock's graticule and colours; its read port serves the panel first and the read-back between. Two reference slots beside it (1 ERAM9K each): 300 column spans each, written by the MCU, drawn over the traces |
 | `points.v` | The 600 screen points: each column's highest and lowest value's top byte per channel, taken where the column's span is formed, double-buffered as the column store (4 ERAM9K) so the MCU reads what the screen shows |
 | `meas.v`, `meas_chan.v` | The measurements of each shown pass over its points in view: extremes, sums, sums of squares, rising edges, widths, rise and fall times, with levels from the last shown pass (four multipliers for the squares); published at once with a sequence count, read by an index and a data port |
 | `freq.v` | A reciprocal frequency counter on each lane's live samples, at its FREQ_LEVEL with the trigger's hysteresis (12 counts at least), and a gate in milliseconds |
@@ -39,8 +39,8 @@ Registers and the bus timing it needs: [gateware-registers.md](gateware-register
 
 | 2026-12-18 | LUTs (of 19,600) | Registers | Block RAM | Clock |
 |---|---|---|---|---|
-| TD 2026.2 SP1, routed | 11275 (57.5 %) | 10077 (51.4 %) | 59 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 129.7 MHz; 0.29 ns to spare at 125 MHz after 0.3 ns for jitter |
-| Yosys | 28939 (147.6 %) | 11286 (57.6 %) | 16 ERAM32K, 60 ERAM9K | no timing |
+| TD 2026.2 SP1, routed | 11376 (58.0 %) | 10171 (51.9 %) | 61 of 64 ERAM9K, 16 of 16 ERAM32K; 15 multipliers | 128.2 MHz; 0.20 ns to spare at 125 MHz after 0.3 ns for jitter |
+| Yosys | 29395 (150.0 %) | 11384 (58.1 %) | 16 ERAM32K, 62 ERAM9K | no timing |
 
 The trigger delay, the finer trace step and the counters' own levels (2026-12-18) added 238 LUTs and 252 registers in
 TD. On the way the worst path moved by more than 1 ns from run to run, to 106.7 MHz at worst, as placement changed:
@@ -50,6 +50,11 @@ state. Each of those is now shorter (`panel.v`'s registered `tick`, `trigger.v`'
 results unchanged. Roll's view across the ring's end (later that day: a flag from `acquire.v`, START's point taken
 modulo the ring in `trace_cols.v`) added 30 LUTs, and the meter's lines (`meter_out.v`, T13 and T14 in `fh_top`)
 about 25.
+
+The two reference slots (later that day) added 101 LUTs, 94 registers and 2 ERAM9K in TD. The worst path stayed in
+the trigger (`trg_i`'s holdoff count to `pm1`), 0.29 ns to spare before and 0.20 after as placement moved; the slots'
+logic is not among the ten worst. The tightest hold path is now the bus's write data into slot 1's memory, met by
+0.024 ns: TD routes hold, but watch it if a later build reports a violation there.
 
 Yosys picks its own block type for the frame store, so only TD's block figure counts. TD chose the pads itself, so the
 timing will move with the real pin map.
@@ -84,8 +89,16 @@ What differs from the first thoughts, and why:
   and checks that the bus registers sit in the pads and the reload signal reaches the configuration logic.
 - **Settled after the first review** (owner, 2026-12-17), in [gateware-registers.md](gateware-registers.md#rules-for-new-registers):
   three clocks of read latency, the hardware lock, the frame read back by the MCU, and the rules for new registers.
-- **One frame buffer**, so a frame can tear while the MCU writes it. A second would need 38 more ERAM9K blocks; 9 are
+- **One frame buffer**, so a frame can tear while the MCU writes it. A second would need 38 more ERAM9K blocks; 3 are
   left.
+- **References as column spans the MCU computes**, not samples the gateware scales: the firmware already draws R1-R4
+  from 600 stored points (a reference keeps the screen readout of its save, not the record), so the gateware only needs
+  what to paint. A slot is one ERAM9K of 300 {top, bottom} rows with no second bank (written only when a reference, its
+  scale or the slots shown change), read at the column store's address in the same clock, and one more comparison and
+  colour in `trace_pixel.v`: 101 LUTs. Drawn by the MCU alone (as under stock, where it works today) would have cost
+  nothing in the FPGA, but puts the lines in the MCU's frame, which under ours carries only the UI, and reads every shown
+  reference from the data flash at each redraw; the owner chose two in the gateware (2026-12-18). A third and fourth
+  stay the MCU's.
 
 ## Repository layout
 

@@ -1,5 +1,5 @@
 // The FPGA's own layer: TRACE_* registers, the column pass at each frame's start and the pixels below the MCU's frame;
-// the 600 screen points (POINTS_*) and, for meas.v, the points each pass takes.
+// the 600 screen points (POINTS_*), the two reference slots (REF_*) and, for meas.v, the points each pass takes.
 `include "fh_regs.vh"
 module traces #(parameter AW = 15) (
     input               clk,
@@ -22,6 +22,7 @@ module traces #(parameter AW = 15) (
     input      [15:0]   c_ch2,
     input      [15:0]   c_dot,
     input      [15:0]   c_edge,
+    input      [15:0]   c_ref,
     input      [AW-1:0] first,          // the record shown
     input               shown,          // there is one: a pass ends unshown when it goes
     input               split,          // it sits in half bank
@@ -68,12 +69,17 @@ module traces #(parameter AW = 15) (
     wire [8:0]  s_col;
     wire [15:0] s_a, s_b, rd_pts;
     reg  [15:0] rd_reg;
+    reg  [1:0]  r_show;                 // REF_SHOW
+    reg         r_slot;                 // REF_IDX: where REF_DATA writes next
+    reg  [8:0]  r_col;
+    wire        r_we = wr && wa == `R_REF_DATA;
     assign rd = rd_reg | rd_pts;
     assign m_done = done;
     initial begin
         {ctrl, w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb} = {4'd0, 48'd0, 16'h0100, 16'h0100, 32'd0};
         {s0, st, s1, ga, gb, pa, pb} = {48'd0, 16'h0100, 16'h0100, 32'd0};
         {drawn, fresh, rd_reg, w_sf, sf} = {2'b00, 32'd0};
+        {r_show, r_slot, r_col} = 12'd0;
     end
     trace_cols #(.AW(AW)) cols (.clk(clk), .rst(rst), .go(go), .keep(shown), .split(split), .bank(bank),
                                 .w_begin(w_begin), .w_split(w_split), .w_bank(w_bank), .p_split(p_split),
@@ -86,7 +92,8 @@ module traces #(parameter AW = 15) (
                                 .s_a(s_a), .s_b(s_b));
     trace_layer layer (.clk(clk), .rst(rst), .x(x), .y(y), .show(ctrl[1:0]), .grid(ctrl[2]), .c_ch1(c_ch1),
                        .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .we(we), .wa(wa_c), .wd_a(wd_a), .wd_b(wd_b),
-                       .swap(done), .below(lay), .sx(sx), .sy(sy), .s_below(s_lay));
+                       .swap(done), .below(lay), .sx(sx), .sy(sy), .s_below(s_lay), .r_show(r_show),
+                       .c_ref(c_ref), .r_we(r_we), .r_wa({r_slot, r_col}), .r_wd(wd));
     points pts (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd[9:0]), .ra(ra), .rd_end(rd_end), .rd(rd_pts), .we(s_we),
                 .wcol(s_col), .wd_a(s_a), .wd_b(s_b), .swap(done));
     assign p_busy = busy;
@@ -110,6 +117,12 @@ module traces #(parameter AW = 15) (
         if (wr && wa == `R_TRACE_GAIN_B) w_gb <= wd;
         if (wr && wa == `R_TRACE_POS_A) w_pa <= wd;
         if (wr && wa == `R_TRACE_POS_B) w_pb <= wd;
+        if (wr && wa == `R_REF_SHOW) r_show <= wd[1:0];
+        if (wr && wa == `R_REF_IDX) {r_slot, r_col} <= wd[9:0];
+        else if (r_we) begin                         // column 299 goes on to the other slot's 0
+            r_col <= r_col == 9'd299 ? 9'd0 : r_col + 9'd1;
+            if (r_col == 9'd299) r_slot <= !r_slot;
+        end
         case (ra)
             `R_TRACE_CTRL:   rd_reg <= {9'd0, drawn || (done && fresh), shown, busy, ctrl};    // with busy's fall
             `R_TRACE_START0: rd_reg <= w_s0;
@@ -120,6 +133,8 @@ module traces #(parameter AW = 15) (
             `R_TRACE_GAIN_B: rd_reg <= w_gb;
             `R_TRACE_POS_A:  rd_reg <= w_pa;
             `R_TRACE_POS_B:  rd_reg <= w_pb;
+            `R_REF_SHOW:     rd_reg <= {14'd0, r_show};
+            `R_REF_IDX:      rd_reg <= {6'd0, r_slot, r_col};
             default:         rd_reg <= 16'd0;
         endcase
         if (rst) begin
@@ -127,6 +142,7 @@ module traces #(parameter AW = 15) (
             {s0, st, s1, ga, gb, pa, pb} <= {48'd0, 16'h0100, 16'h0100, 32'd0};
             {w_sf, sf} <= 16'd0;
             {drawn, fresh} <= 2'b00;
+            {r_show, r_slot, r_col} <= 12'd0;
         end
     end
 endmodule

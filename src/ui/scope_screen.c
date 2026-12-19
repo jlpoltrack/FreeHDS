@@ -51,34 +51,52 @@ static int ref_y(const ui_scope_view_t *v, unsigned n, int c) {
     return UI_SCOPE_CY - (int)(y < -1000.0f ? -1000.0f : y > 1000.0f ? 1000.0f : y + (y < 0 ? -0.5f : 0.5f));
 }
 
-// The shown references in violet, under everything but the FPGA's traces, each column joined to the one before;
-// "Rn" at the right end. Read a chunk at a time: the points are not kept in RAM. Scaled, a column that was off the
-// screen at the save (the readout clipped it) is left out.
+// Each column joined to the one before. Read a chunk at a time: the points are not kept in RAM. Scaled, a column that
+// was off the screen at the save (the readout clipped it) is left out.
+bool ui_scope_ref_line(const ui_scope_view_t *v, unsigned n, void (*col_fn)(void *user, int c, int y0, int y1),
+                       void *user, int *mid) {
+    int8_t b[60];
+    bool scaled = v->ref_gain[n] != 1.0f || v->ref_from[n] != v->ref_to[n], joined = false;
+    int col = 0, top = 0, bot = 0;
+    unsigned off = 0;
+    for (; ref_read && off < UI_REF_POINTS && ref_read(n, off, b, sizeof b); off += sizeof b) {
+        for (unsigned j = 0; j < sizeof b; j += 2, col++) {
+            int hi = b[j] > b[j + 1] ? b[j] : b[j + 1], lo = b[j] + b[j + 1] - hi;
+            if (scaled && (hi >= 127 || lo <= -128)) {
+                joined = false;
+                continue;
+            }
+            int y0 = ref_y(v, n, hi), y1 = ref_y(v, n, lo), d0 = y0, d1 = y1;
+            if (joined && d0 > bot) d0 = bot;  // below the last column: reach up to it
+            if (joined && d1 < top) d1 = top;
+            col_fn(user, col, d0, d1);
+            top = y0, bot = y1, joined = true;
+        }
+    }
+    *mid = col && joined ? (top + bot) / 2 : UI_REF_NO_TAG;
+    return off >= UI_REF_POINTS;
+}
+
+static void ref_vline(void *user, int c, int y0, int y1) {
+    (void)user;
+    gfx_vline(UI_TRACE_X0 + c, y0, y1 - y0 + 1, UI_VIOLET);
+}
+
+// The shown references in violet, under everything but the FPGA's traces; "Rn" at the right end. A line our
+// gateware draws below the frame (ref_below) gets only its tag here.
 static void references(const ui_scope_view_t *v) {
     gfx_rect_t was = gfx_clip_get();
     gfx_clip(UI_GRID_X + 1, UI_GRID_Y + 1, UI_GRID_W - 2, UI_GRID_H - 2);
-    for (unsigned n = 0; n < UI_SCOPE_REFS && ref_read; n++) {
+    for (unsigned n = 0; n < UI_SCOPE_REFS; n++) {
         if (!(v->refs >> n & 1U)) continue;
-        int8_t b[60];
-        bool scaled = v->ref_gain[n] != 1.0f || v->ref_from[n] != v->ref_to[n], joined = false;
-        int col = 0, top = 0, bot = 0;
-        for (unsigned off = 0; off < UI_REF_POINTS && ref_read(n, off, b, sizeof b); off += sizeof b) {
-            for (unsigned j = 0; j < sizeof b; j += 2, col++) {
-                int hi = b[j] > b[j + 1] ? b[j] : b[j + 1], lo = b[j] + b[j + 1] - hi;
-                if (scaled && (hi >= 127 || lo <= -128)) {
-                    joined = false;
-                    continue;
-                }
-                int y0 = ref_y(v, n, hi), y1 = ref_y(v, n, lo), d0 = y0, d1 = y1;
-                if (joined && d0 > bot) d0 = bot;  // below the last column: reach up to it
-                if (joined && d1 < top) d1 = top;
-                gfx_vline(UI_TRACE_X0 + col, d0, d1 - d0 + 1, UI_VIOLET);
-                top = y0, bot = y1, joined = true;
-            }
+        int mid = v->ref_tag_y[n];
+        if (!(v->ref_below >> n & 1U)) {
+            if (!ref_read) continue;
+            ui_scope_ref_line(v, n, ref_vline, NULL, &mid);
         }
-        if (col && joined) {
+        if (mid != UI_REF_NO_TAG) {
             char tag[3] = {'R', (char)('1' + n), 0};
-            int y = clamp((top + bot) / 2 - 5, UI_GRID_Y + 2, UI_GRID_Y + UI_GRID_H - 12);
+            int y = clamp(mid - 5, UI_GRID_Y + 2, UI_GRID_Y + UI_GRID_H - 12);
             gfx_text(UI_GRID_X + UI_GRID_W - 15, y, tag, &font_small, UI_VIOLET);
         }
     }

@@ -44,13 +44,13 @@ Keysight does.
 | Generator table, 8192 x 14 as now | 13 (built: TD packs it) |
 | Trace columns | 4 (built) |
 | The 600 screen points | 4 (built) |
-| Reference traces | 3-4 |
+| Reference traces | 2 (built) |
 | FIFOs | 0-2 |
-| **Sum** | **62-65** |
+| **Sum** | **61-63** |
 
 Settled (2026-12-18): as one 19,200-word memory the frame store took the room of 22 more ERAM9K; split into 38 memories
 of 512 words with one read port, it leaves 22 free (58 of 64 placed in a test copy). With the generator built, 55 of
-64 were used; with the 600 screen points, 59, which leaves 5 for the reference traces and FIFOs.
+64 were used; with the 600 screen points, 59; with the two reference slots, 61, which leaves 3 for FIFOs.
 If it doesn't fit, the reference traces go first (the MCU can draw them), then the generator's table shrinks to a quarter sine
 plus 4K arbitrary points. The timing margin never gives.
 
@@ -87,7 +87,8 @@ for the pass reading its half, so captures back to back still let every pass sho
 a Python model; the composed screen read back at stock's `A0`-`A5`, so the firmware's screenshot code works unchanged;
 the measurements of each shown pass, the 600 screen points that change with the screen and both reciprocal frequency
 counters on the live samples (2026-12-18), the first two against the Python model for every picture, the counters on
-signals of known frequency. Left of D: the reference traces.
+signals of known frequency. The two reference slots (2026-12-18), drawn over the traces under the MCU's frame, against a
+model too, so package D is done; the firmware loads them from R1-R4 ([gateware-firmware.md](gateware-firmware.md#references)).
 Package E: the generator at stock's registers, so `src/gen.c` drives it unchanged: the DDS over the 8192 x 14 table,
 stock's square engine (its 125 MHz / 2f less 10 holds), pulse by comparison, `5B` as a factor, and `54` and `56` with
 stock's traced PWM, so this unit's stored values give stock's duty; every DAC code checked against a Python model,
