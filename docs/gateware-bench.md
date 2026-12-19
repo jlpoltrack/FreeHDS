@@ -369,14 +369,22 @@ three places that `tests/test_gw_pins.py` holds together: the top's port, `gw_bu
      The probe compensation's 1 kHz is seen only once stage 6 captures.
    - **WRITE** `restore`, **OWNER** off and on, `status` stock.
 
-## Stage 4: the ADC (2 to 4 hours)
+## Stage 4: the ADC (1 to 2 hours, most of it without hands)
 
-Runs on the full image (stage 3) with the firmware's ADC path for our gateware (`scope_hw_fh.c`,
-[gateware-firmware.md](gateware-firmware.md) step 3), built to open the ADC's group and the front end's lines (the
-sweep moves FE_POS, which is group 2; the attenuator, group 3, stays shut): `cmake -S . -B build-g6
+Two images of `fh_bench_top`, after stage 3's second: the first drives the ADC's clocks too, the second also the front end's gain,
+coupling, bandwidth and position lines (the sweep moves FE_POS). The relays (K3, C3), the ADC's power-down (J4, G3)
+and the generator stay undriven. One firmware for both, which opens the ADC's group and the front end's lines: `cmake -S . -B build-g6
 -DBENCH_GROUPS=0x06 && cmake --build build-g6 --parallel`, **WRITE** `.venv/bin/python tools/oscupdate.py
-build-g6/app.bin`; `*IDN?` ends `+bench-g6`. No external generator (owner, 2026-12-18), and ours stays shut:
-the sources are the scope's own position DAC and its probe compensation output. The ADC's phase (`53`), its clock
+build-g6/app.bin`; `*IDN?` ends `+bench-g6`.
+
+0. **First run of each image**, only USB connected: **WRITE** the image, **OWNER** off; `gw_bench.py stage4`, **OWNER** on.
+   It checks the IDs and the bus, reads 200 codes from each half of the ADC, and loads golden again. `SAME` is a changing
+   code from both. An `ASK` (a half that stands still) is expected with the first image, whose position lines rest at one end;
+   with the second it is a STOP. Then **OWNER** off and on for the steps below (the second image).
+
+**Every range here is 200 mV/div or less:** from 500 mV/div up the attenuator relay would have to switch.
+
+No external generator (owner, 2026-12-18), and ours stays shut: the sources are the scope's own position DAC and its probe compensation output. The ADC's phase (`53`), its clock
 edges (`50` bits 2, 3) and the positions (`62`/`63`) are set only by `:DEBug:ADC:*` ([scpi.md](scpi.md#debug-commands)):
 each gives the scope's own value back at `:DEBug:ADC:END`, when the scope writes that register itself, or after 60 s
 without a bench command, and logs it. `gw_bench.py adc` sets the vertical scaling (`64`-`67`) to identity for the run so
@@ -390,8 +398,9 @@ records hold the ADC's codes, keeps every setting it changes, and puts all back 
    two fills the codes between steps. Expect `SAME: CHn: codes, order and steps as they should be`: every code between
    the lowest and highest mean seen, means in order, no jump over four steps' worth, no sample far from its record's
    middle. A STOP names missing codes, means falling back or jumps (marked `near 2^n` when a bit is the likely cause).
-2. **Timing:** **OWNER:** the probe (1x) from the compensation output (1 kHz square) to CH1 and another (or the same,
-   moved) to CH2. `.venv/bin/python tools/gw_bench.py adc phase out/bench/adc-phase.json` (1 V/div, 500 us/div). It
+2. **Timing:** **OWNER:** the probe, its switch at **10X**, from the compensation output (1 kHz square) to CH1 and another (or the
+   same, moved; then `--ch 1` and `--ch 2`, a run each) to CH2. `.venv/bin/python tools/gw_bench.py adc phase out/bench/adc-phase.json
+   --vdiv 0.1` (500 us/div; about 0.33 V at the input, so the relay isn't needed). It
    steps ADC_PHASE 0 to 63 with both edges rising, then falling, a record a channel at each (`--records`), and counts
    samples that are on neither of the square's levels and not on one of its edges (`--guard` samples either side): a
    late or early bit. It prints a line of `.` (clean) and `x` a channel and edge, picks the edges and the widest clean
@@ -430,7 +439,8 @@ the same steady level for as long as a range stays.
 Stage 4 has already run with groups 1 and 2 open (the ADC and the front end's lines), so this stage checks them
 against stock before the attenuator's group opens.
 
-1. Group 2 (gain, coupling, bandwidth, positions), nothing connected. **WRITE** the image opening groups 1 and 2:
+1. Group 2 (gain, coupling, bandwidth, positions), nothing connected; judge the ranges to 200 mV/div only, as the relays stay shut
+   until step 3. **WRITE** the firmware opening groups 1 and 2, if it isn't on from stage 4:
    `cmake -S . -B build-g6 -DBENCH_GROUPS=0x06 && cmake --build build-g6 --parallel`, `oscupdate.py build-g6/app.bin`
    (`*IDN?` ends `+bench-g6`; no FE_ATT write at all). Then
    `.venv/bin/python tools/selfcal_check.py zero-means --label fh`, then

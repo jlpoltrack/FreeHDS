@@ -378,6 +378,8 @@ def command(a, connect, say=print) -> int:
             raise ERR("writing stock's image back is not proven for this backup yet: run prove first (AGENTS.md)")
         if img != b.slot[:len(img)]:
             bad = balls_refused(img, Path(a.file))
+            if Path(a.file).read_bytes() != img:    # the proof reads the file again
+                raise ERR(f"{a.file} changed while it was checked")
             if bad:
                 raise ERR(f"{a.file}: it can drive balls that nothing of ours may drive: {', '.join(bad)}")
         g.write(img, b)
