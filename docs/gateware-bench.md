@@ -357,12 +357,17 @@ three places that `tests/test_gw_pins.py` holds together: the top's port, `gw_bu
 6. **OWNER:** each screen stands still, right colours, no shimmer, at full and at low brightness; the Mac takes the same `oscm.py
    shot`s: equal to step 3's but for the waveform area and live numbers.
 7. 10 minutes on, a menu opened now and then: no flicker, no lost picture; `:DEBug:FPGA?` IDs and STATUS unchanged.
-8. `gateware.py reload golden`: the time from the command to the picture. Then `reload` back to ours, five times: the picture
-   each time. Off and on five times: the same.
+8. Five `gateware.py reload`s of ours from itself, timed from the command to the picture, and five times off and on: the
+   picture each time. Last `gateware.py reload golden`; stock's gateware can't load ours again, only a power-on does.
 9. **WRITE** `restore`, **OWNER** off and on, `status` stock.
-10. **Second image, when 1-9 pass:** the buzzer, the probe compensation and the meter's lines open too. Key beep; the 1 kHz square (seen only
-   once stage 6 captures); T13 and T14 as `meter.c` writes them: the meter in DC V and ohms with nothing on the jacks. No
-   current function.
+10. **Second image, when 1-9 passed** (about 10 minutes, `+bench-g0` stays): the buzzer, the probe compensation and the meter's lines
+   driven too. Nothing but USB connected, the meter jacks empty.
+   - Under stock first, the Mac alone: the meter screen in DC V, then ohms, by `CONF:` (never a current function): a reading and a shot each.
+   - **WRITE** `gateware.py write out/gateware/fh_bench_top-2.bin`, **OWNER** off; `gw_bench.py stage3`, **OWNER** on: as in step 4, three `SAME`.
+   - **OWNER** off and on, a key pressed: one short beep, then silence. A tone that stays: off, STOP.
+   - The Mac: the meter in DC V, then ohms: readings as under stock (near 0 V, open), no `FAILED`, back to the scope screen.
+     The probe compensation's 1 kHz is seen only once stage 6 captures.
+   - **WRITE** `restore`, **OWNER** off and on, `status` stock.
 
 ## Stage 4: the ADC (2 to 4 hours)
 
