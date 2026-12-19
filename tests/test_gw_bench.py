@@ -1,6 +1,7 @@
 """tools/gw_bench.py offline: the mapping and sweep comparisons, the trace parser, the scope commands on a fake, and
 stage 4's ADC analysis on synthetic records."""
 import argparse
+import contextlib
 import csv
 import io
 import itertools
@@ -266,7 +267,7 @@ class FakeAdc(Fake):
 
 def adc_args(what, out, **kw):
     base = dict(dry_run=False, ble=None, what=what, out=out, ch=[1, 2], note="", vdiv=0.1, tb=5e-4, settle=0,
-                per_step=1.0, records=1, phase=None, edge=[0, 0], long=10_000, guard=8, min_window=16)
+                per_step=1.0, records=1, edges=20, phase=None, edge=[0, 0], long=10_000, guard=8, min_window=16)
     return argparse.Namespace(**base | kw)
 
 
@@ -375,6 +376,50 @@ class Adc(unittest.TestCase):
             self.assertEqual(s.sent.count(":DEBug:ADC:END"), 1)     # held for both channels
 
 
+class Order(unittest.TestCase):
+    """CH1 alone, interleaved: the compensation's edge through both halves, b a given time after a."""
+
+    def run_with(self, after=0.5, route=True, clock=0x23, square=True, rise=1.2):
+        class Scope(FakeAdc):
+            slope = 1
+
+            def write(self, cmd):
+                if cmd.startswith("TRIG:EDGE:SLOP"):
+                    self.slope = -1 if cmd.endswith("NEG") else 1
+                super().write(cmd)
+
+            def query(self, cmd):
+                return str(clock) if cmd == ":DEBug:FPGA? 80" else super().query(cmd)
+
+            def counts(self, ch):
+                t0, out = 500 + self.rng.random(), []       # clocks; the edge spans `rise` of them
+                at = lambda t: 82 * min(1, max(0, 0.5 + self.slope * (t - t0) / rise))  # noqa: E731
+                for n in range(1000):
+                    a, b = (at(n), at(n + after)) if square else (0, 0)
+                    out += [round(v + self.rng.gauss(0, 0.4)) for v in (a, b if route else -55)]
+                return {}, out
+        with tempfile.TemporaryDirectory() as d, redirect_stdout(io.StringIO()) as text:
+            s = Scope()
+            v = gb.adc(adc_args("order", str(Path(d) / "o.json"), ch=[1]), s, sleep=lambda t: None)
+        self.assertFalse([c for c in s.sent if c.startswith((":DEBug:ADC:EDGE ", ":DEBug:ADC:PHAS "))])
+        return v, text.getvalue()
+
+    def test_order(self):
+        for rise in (0.6, 1.2, 4):
+            self.assertEqual(self.run_with(rise=rise)[0], gb.SAME, rise)
+            v, text = self.run_with(after=-0.5, rise=rise)
+            self.assertEqual(v, gb.STOP)
+            self.assertIn("swapped", text)
+        self.assertEqual(self.run_with(after=0)[0], gb.ASK)
+
+    def test_refused(self):
+        for kw, word in ((dict(route=False), "stays flat"), (dict(square=False), "records have an edge"),
+                         (dict(clock=0x03), "G3 isn't high"), (dict(clock=0x29), "doesn't interleave")):
+            v, text = self.run_with(**kw)
+            self.assertEqual(v, gb.STOP)
+            self.assertIn(word, text)
+
+
 class Stage2(unittest.TestCase):
     """The one run of stage 2's image: golden is loaded again however it ends."""
 
@@ -469,6 +514,59 @@ class Stage2(unittest.TestCase):
     def test_nothing_to_test(self):
         self.assertEqual(self.run_with(gateware="stock")[:2], (gb.STOP, 0))
         self.assertEqual(self.run_with(fail=10_000)[:2], (gb.STOP, 0))
+
+
+class Relay(unittest.TestCase):
+    """The relay check: a relay that moves keeps the amplitude; one that doesn't is read through the wrong factor."""
+
+    def run_with(self, stuck=None, scale=0.2, volts=0.33, now=False):
+        class Scope(Fake):
+            def __init__(self):
+                super().__init__()
+                self.set, self.changes = {"CHAN1:SCAL": str(scale), "CHAN1:PROB": "1"}, []
+
+            def write(self, cmd):
+                key, _, v = cmd.partition(" ")
+                if key == "CHAN1:SCAL" and (float(v) > 0.201) != (float(self.set[key]) > 0.201):
+                    self.changes.append(float(v))
+                self.set[key] = v
+                super().write(cmd)
+
+            def query(self, cmd):
+                return self.set[cmd[:-1]] if cmd[:-1] in self.set else super().query(cmd)
+
+            def measure(self, ch, item):
+                want = float(self.set["CHAN1:SCAL"]) > 0.201
+                have = want if stuck is None else stuck
+                return volts * (1 if have == want else 10 if want else 0.1)
+
+            @contextlib.contextmanager
+            def kept(self, *keys):
+                was = {k: self.query(k + "?") for k in keys}
+                yield was
+                for k, v in was.items():
+                    self.write(f"{k} {v}")
+        s = Scope()
+        with redirect_stdout(io.StringIO()) as out:
+            v = gb.relay(args(ch=1, now=now), s, sleep=lambda t: None)
+        self.assertTrue(s.closed)
+        return v, s.changes, out.getvalue()
+
+    def test_moves(self):
+        self.assertEqual(self.run_with()[:2], (gb.SAME, [0.5, 0.2]))        # two changes, two clicks
+
+    def test_stuck(self):
+        for stuck in (False, True):
+            self.assertEqual(self.run_with(stuck=stuck)[0], gb.STOP)
+
+    def test_refused(self):
+        self.assertEqual(self.run_with(scale=1)[:2], (gb.STOP, []))         # its start would click too
+        v, changes, text = self.run_with(volts=0.004)
+        self.assertEqual(v, gb.STOP)
+        self.assertIn("no square", text)
+
+    def test_now_changes_nothing(self):
+        self.assertEqual(self.run_with(scale=0.5, now=True)[:2], (gb.SAME, []))
 
 
 class Levels(unittest.TestCase):

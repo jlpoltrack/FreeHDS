@@ -537,13 +537,60 @@ def adc_port(s, rd) -> int:
         say(STOP, "the ADC port's count stands still: " + " ".join(f"{x:04X}" for x in count))
 
 
+# --- relay (stage 5) -----------------------------------------------------------------------------------------------
+
+RELAY_KEYS = ("TIM:SCAL", "TIM:OFFS", "TRIG:EDGE:SOUR", "TRIG:EDGE:SLOP", "TRIG:EDGE:LEV", "TRIG:SWE")
+
+
+def relay(a, s=None, sleep=time.sleep) -> int:
+    """One attenuator relay, under either gateware: the 1 kHz square through a 10X probe reads the same at 200 mV/div
+    (relay off), 500 (on) and 200 again. Two range changes in all, so the owner counts two clicks. --now only reads."""
+    s = s or connect(a)
+    ch = a.ch
+    try:
+        open_firmware(s)
+        print(f"gateware {s.query(':SYST:GATE:INFO?').split(',')[1]}, CH{ch}")
+        here = float(s.query(f"CHAN{ch}:SCAL?")) / float(s.query(f"CHAN{ch}:PROB?"))
+        if not a.now and here > 0.201:
+            return say(STOP, f"CH{ch} is at {here:g} V/div (probe 1x): set 200 mV/div first, or the start clicks too")
+        keys_ = [*RELAY_KEYS] + [f"CHAN{ch}:{k}" for k in ("DISP", "PROB", "SCAL", "OFFS", "COUP")]
+        with s.kept(*keys_):
+            for c in (f"CHAN{ch}:DISP 1", "RUN", "TIM:SCAL 0.0002", "TIM:OFFS 0", f"TRIG:EDGE:SOUR CHAN{ch}",
+                      "TRIG:EDGE:SLOP POS", "TRIG:SWE AUTO"):
+                s.write(c)
+            if a.now:
+                sleep(1.0)
+                print(f"CH{ch} at {here:g} V/div: amplitude {s.measure(ch, 'VAMP'):.4g} V, "
+                      f"pk-pk {s.measure(ch, 'PKPK'):.4g} V")
+                return SAME
+            for c in ("PROB 1", "SCAL 0.2", "OFFS 0", "COUP DC"):
+                s.write(f"CHAN{ch}:{c}")
+            s.write("TRIG:EDGE:LEV 0.15")
+            got = []
+            for v in (0.2, 0.5, 0.2):
+                if got:
+                    print(f"to {v:g} V/div now: listen for one click", flush=True)
+                s.write(f"CHAN{ch}:SCAL {v:g}")
+                sleep(5.0)
+                got.append(s.measure(ch, "VAMP"))
+                print(f"CH{ch} {v:g} V/div: amplitude {got[-1]:.4g} V")
+    finally:
+        s.close()
+    if not 0.2 <= got[0] <= 0.5:
+        return say(STOP, "no square of about 0.33 V at 200 mV/div: the probe at 10X on the compensation output?")
+    if not (near(got[1], got[0], 0.2 * got[0]) and near(got[2], got[0], 0.05 * got[0])):
+        return say(STOP, "the amplitude changes with the range: the relay didn't follow, or not back")
+    return say(SAME, "the same amplitude in both ranges and back; the owner's two clicks complete it")
+
+
 # --- adc (stage 4) -------------------------------------------------------------------------------------------------
 
 WAV_LO, WAV_HI = -120, 119   # WAV:DATA? carries counts in this range: the ends are clipped samples
 VRT = (100, 101, 102, 103)   # VRT_TRIM_A, _B, VRT_OFFSET, VRT_CLIP: set to identity, so records hold the ADC's codes
 VRT_IDENTITY = (1024, 1024, 0, 0x8080)
 ADC_KEYS = [f"CHAN{c}:{x}" for c in (1, 2) for x in ("DISP", "PROB", "SCAL", "OFFS", "COUP")] + \
-    ["TIM:SCAL", "TIM:OFFS", "TRIG:SWE", ":ACQuire:TYPE"]
+    ["TIM:SCAL", "TIM:OFFS", "TRIG:SWE", ":ACQuire:TYPE", "TRIG:EDGE:SOUR",
+     "TRIG:EDGE:SLOP", "TRIG:EDGE:LEV"]
 
 
 def mean(x) -> float:
@@ -741,7 +788,7 @@ def adc(a, s=None, sleep=time.sleep) -> int:
             return v
         rec["idn"] = s.query("*IDN?").split(",")[3]
         with Bench(s, a, a.ch) as b:
-            v = (adc_codes if a.what == "codes" else adc_phase)(s, a, b, rec, sleep)
+            v = {"codes": adc_codes, "phase": adc_phase, "order": adc_order}[a.what](s, a, b, rec, sleep)
         err = s.query(":SYST:ERR?")
         if not err.startswith("0"):
             v = worst(v, say(STOP, f"the scope reported {err}"))
@@ -924,6 +971,63 @@ def adc_long(s, a, b, rec, sleep, edge: list[int], pts: list[int]) -> int:
     return say(SAME, f"no sample off the levels in {a.long:,} at each of {pts}")
 
 
+def crossing(lane: list[int], rising: bool) -> float | None:
+    """Where a half's samples first pass the middle of their two levels, in clocks; None without the edge."""
+    lv = square_levels(lane)
+    if lv is None:
+        return None
+    mid = (lv[0] + lv[1]) / 2
+    for i, (x, y) in enumerate(zip(lane, lane[1:])):
+        if (x < mid <= y) if rising else (x >= mid > y):
+            return i + (mid - x) / (y - x)
+    return None
+
+
+def adc_order(s, a, b, rec, sleep) -> int:
+    """CH1 alone, interleaved, at the firmware's own phase and edges: both halves must show CH1's square (G3's route),
+    and half B's sample of a word must come half a clock after half A's, not before it."""
+    for c in ("CHAN2:DISP 0", "TIM:SCAL 0.000001", "TRIG:EDGE:SOUR CHAN1", "TRIG:EDGE:LEV 0.15"):
+        s.write(c)
+    clock = int(s.query(":DEBug:FPGA? 80"))
+    print(f"ADC_CLOCK {clock:02X}")
+    if not clock & 2:
+        return say(STOP, "the scope doesn't interleave: CH2 off and 1 us/div not taken?")
+    if clock & 0x30 != 0x20:
+        return say(STOP, "G3 isn't high: this image or firmware doesn't route CH1 to both halves")
+    v, rec["order"] = SAME, {}
+    for slope in ("POS", "NEG"):
+        s.write(f"TRIG:EDGE:SLOP {slope}")
+        sleep(a.settle)
+        b.record(1)
+        lag, flat, stray = [], 0, 0
+        for _ in range(a.edges):
+            x = b.record(1)
+            lanes = x[0::2], x[1::2]
+            at = [crossing(lane, slope == "POS") for lane in lanes]
+            stray += sum(len(glitches(lane, a.guard) or []) for lane in lanes)
+            if at[0] is not None and at[1] is None:
+                flat += 1
+            elif None not in at:
+                lag.append(at[1] - at[0])
+        if flat > a.edges // 4:
+            return say(STOP, f"half B stays flat in {flat} of {a.edges} records where half A has the edge: it doesn't "
+                             "listen to CH1")
+        if len(lag) < max(1, a.edges // 4):
+            return say(STOP, f"only {len(lag)} of {a.edges} records have an edge: the probe on CH1 and the "
+                             "compensation output?")
+        # b half a clock after a passes the level half a clock earlier in its own count
+        late = -mean(lag)
+        rec["order"][slope] = {"b_after_a_clocks": round(late, 3), "edges": len(lag), "stray": stray}
+        print(f"{slope}: half B samples {late * 8:+.1f} ns after half A ({len(lag)} edges), {stray} strays")
+        if stray:
+            v = worst(v, say(STOP, "samples off the levels: the phase or edges don't suit interleaving"))
+        if abs(late + 0.5) < 0.25:
+            v = worst(v, say(STOP, "the halves are swapped: half A's sample must come a clock later (ADC_CLOCK bit 6)"))
+        elif abs(late - 0.5) >= 0.25:
+            v = worst(v, say(ASK, "neither 4 ns after nor 4 ns before"))
+    return v if v != SAME else say(SAME, "both halves see CH1, half B 4 ns after half A")
+
+
 def keys(gen: bool) -> list[str]:
     k = [f"CHAN{c}:{x}" for c in (1, 2) for x in ("DISP", "PROB", "SCAL", "OFFS", "COUP")]
     k += ["TIM:SCAL", "TIM:OFFS", "TRIG:EDGE:SOUR", "TRIG:EDGE:SLOP", "TRIG:EDGE:LEV", "TRIG:SWE"]
@@ -1091,7 +1195,8 @@ def main(argv=None) -> int:
             p.add_argument("--note", default="", help="what is connected, e.g. 'inputs open'")
             p.add_argument("--settle", type=float, default=0.8, help="seconds after each change")
     p = sub.add_parser("adc", help="stage 4: the ADC's codes (inputs open) or its clock's phase (probe compensation)")
-    p.add_argument("what", choices=("codes", "phase"))
+    p.add_argument("what", choices=("codes", "phase", "order"), help="order: stage 5, CH1 alone interleaved: both "
+                   "halves on CH1, and in the right order")
     p.add_argument("out", help="the results, JSON")
     p.add_argument("--ble", nargs="?", const="HDS25S", help="over the BLE bridge (its name)")
     p.add_argument("--ch", type=int, nargs="+", choices=(1, 2), default=[1, 2], help="channels (default both)")
@@ -1107,9 +1212,14 @@ def main(argv=None) -> int:
     p.add_argument("--records", type=int, default=2, help="phase: records a channel at each phase (default 2)")
     p.add_argument("--long", type=int, default=10_000_000, help="phase: samples a channel at each point of the "
                    "window (default 10 million)")
+    p.add_argument("--edges", type=int, default=40, help="order: records on each slope (default 40)")
     p.add_argument("--guard", type=int, default=60, help="phase: samples either side of an edge not judged "
                    "(default 60: a 10X probe's overshoot)")
     p.add_argument("--min-window", type=int, default=16, help="phase: a narrower clean window is an ASK")
+    p = sub.add_parser("relay", help="stage 5: one attenuator relay on and off, judged by the square's amplitude")
+    p.add_argument("--ch", type=int, choices=(1, 2), default=1)
+    p.add_argument("--now", action="store_true", help="only read the amplitude at the range set, changing none")
+    p.set_defaults(dry_run=False, ble=None)
     p = sub.add_parser("compare", help="two sweep files")
     p.add_argument("base")
     p.add_argument("new")
@@ -1124,7 +1234,7 @@ def main(argv=None) -> int:
         a.vdiv = a.vdiv or 0.1
     return {"files": files, "image": image, "map": lambda a: check_map([Path(p) for p in a.csv], traced()),
             "bus": bus, "port": port, "stage2": stage2, "stage3": stage3, "stage4": stage4, "sweep": sweep,
-            "compare": compare, "adc": adc}[a.cmd](a)
+            "compare": compare, "adc": adc, "relay": relay}[a.cmd](a)
 
 
 if __name__ == "__main__":

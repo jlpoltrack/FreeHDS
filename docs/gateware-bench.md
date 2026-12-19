@@ -43,7 +43,8 @@ From AGENTS.md; each comes again where it applies.
 2. **The FPGA's flash:** nothing of ours before `gateware.py prove` has passed (the tool refuses). Golden is only ever
    a copy of stock's (`keep`). One SWD backup, then everything over USB.
 3. **An image drives only the groups that have passed their stage and the one under test** (owner, 2026-12-19): the build
-   writes no other bitstream, and `gateware.py write` refuses one.
+   writes no other bitstream, and `gateware.py write` refuses one. From stage 5 on one image drives every group (owner, 2026-12-19), and the
+   firmware's `BENCH_GROUPS` opens them one at a time: the groups it doesn't name stand at stock's levels after configuration.
 4. **Probe:** SWDIO, SWCLK and GND only. NEVER connect NRST (low switches the scope off) or the header's 3V3; never
    reset the MCU by SYSRESETREQ or nRESET.
 5. **Through stage 5 nothing is connected** to the inputs, Gen Out or the meter jacks unless the step says so. The
@@ -222,7 +223,7 @@ Skipped on 2026-12-19 (the owner can't probe the board): the traced values, V8's
 | J12 (panel reset), cold start with and without F1 | logic analyser, panel connector | low 0.154 ms, then high |
 | Setup port at boot: select J13, clock J14, data K12 | logic analyser, panel connector | all three high until the firmware's first word; no word by itself |
 | T13 | scope, its far end (meter section) | meter screen: 54.0 kHz, 9.63 us high, 8.89 us low; low once `AA` bit 0 is 0 (five minutes after leaving the meter) |
-| J4, G3 with one channel on | meter, the ADC's power-down pins | CH1 alone: G3 high, J4 low; CH2 alone: J4 high, G3 low; both: low |
+| J4, G3 with one channel on | meter, the ADC's routing lines | CH1 alone: G3 high, J4 low; CH2 alone: J4 high, G3 low; both: low |
 | NE high between accesses | scope, the MCU's PD7, screen redrawing | 16.7 ns |
 | A `D0` step; the DAC clock; Gen Out while shut; E6 | "Open questions" below | see there |
 | MXT2088's S1, S2, DFS; an MCU line to PROGRAMN | **scope off, unplugged:** continuity | strapped, or FPGA-driven |
@@ -278,7 +279,7 @@ ADC holds. Simulated by `gateware/sim/run.py bustop`.
 MCU write, the bus idle) and gives each ball the level it holds: from V8, 59 outputs low and 6 high (C4, J12, J13, J14, K12, R14); an output that
 toggles takes the level it holds at least 3/4 of the time, a clock low. Stock's
 inputs keep stock's pull-up. Nothing is left to guess, as it was in V6.1.0 (pad registers): the start values of the attenuators', bandwidth limits',
-`E6`'s and `T14`'s registers read 0, and `J4`/`G3` (the ADC's *likely* power-down) are low by their logic. `E6` is high
+`E6`'s and `T14`'s registers read 0, and `J4`/`G3` (the ADC's input routing) are low by their logic. `E6` is high
 under stock once its firmware has shut the generator ([E6](#e6-stages-1-and-7)); stage 7 settles it.
 
 **Needs first:** `pins.adc`, made on 2026-12-19 (the build takes this top's ports' lines from it and checks them the same way: `fh_top`
@@ -326,7 +327,7 @@ Goes on when the read-back equals the table, no access in ten million fails and 
 The image is `fh_bench_top` (`gateware/rtl/fh_bench_top.v`): the whole design of `fh_top`, but it drives only the groups that
 have passed and the one under test, here the bus and the panel (`lcd_*` and the backlight, 25 balls). The converters, the
 front end with its relays, the generator, the buzzer, the probe compensation and the meter's lines are inputs with the weak pull of
-stock's level, as in stage 2, so nothing of theirs works: no trace, no beep, no meter. Each later stage opens its group in
+stock's level, as in stage 2, so nothing of theirs works: no trace, no beep, no meter. Each later group, the last ones together for stages 5 to 7, opens in
 three places that `tests/test_gw_pins.py` holds together: the top's port, `gw_build.py` `TOPS` and
 `tools/re/fabric/drivers.py` `OPENED`, which `gateware.py write` obeys.
 
@@ -372,7 +373,7 @@ three places that `tests/test_gw_pins.py` holds together: the top's port, `gw_bu
 ## Stage 4: the ADC (1 to 2 hours, most of it without hands)
 
 Two images of `fh_bench_top`, after stage 3's second: the first drives the ADC's clocks too, the second also the front end's gain,
-coupling, bandwidth and position lines (the sweep moves FE_POS). The relays (K3, C3), the ADC's power-down (J4, G3)
+coupling, bandwidth and position lines (the sweep moves FE_POS). The relays (K3, C3), the ADC's routing (J4, G3)
 and the generator stay undriven. One firmware for both, which opens the ADC's group and the front end's lines: `cmake -S . -B build-g6
 -DBENCH_GROUPS=0x06 && cmake --build build-g6 --parallel`, **WRITE** `.venv/bin/python tools/oscupdate.py
 build-g6/app.bin`; `*IDN?` ends `+bench-g6`.
@@ -434,22 +435,22 @@ records hold the ADC's codes, keeps every setting it changes, and puts all back 
    the lowest and highest mean seen, means in order, no jump over four steps' worth, no sample far from its record's
    middle. A STOP names missing codes, means falling back or jumps (marked `near 2^n` when a bit is the likely cause).
 3. **One channel alone:** CH2 off, 1 us/div, the probe compensation (10X) on CH1, trigger on CH1 at 0.15 V. Right of the edge, every other sample high and the rest flat means
-   that J4 and G3 normally send the lone channel to both halves ("Before the ADC's power-down", below). It is a finding, not a STOP.
+   that J4 and G3 normally send the lone channel to both halves (below). It is a finding, not a STOP.
 4. `:DEBug:LOG?` shows each hold and its give-back (`bench: ... held`, `... given back (end)`).
 
 Goes on when the bit order is right and there's no jump in 10 million samples over a wide part of the sweep.
 Report the phase and edges: the build host makes them the firmware's own before stage 5, which would otherwise run at phase 0.
 After stage 7: Gen Out looped to CH1 and CH2, a sine at the highest rate, the same counts; a cross-check, not a gate.
 
-### Before the ADC's power-down and the relays are driven (proposed 2026-12-19, the owner to agree)
+### J4, G3 and the relays: the checks (agreed by the owner, 2026-12-19)
 
 **J4, G3** choose what the ADC's halves listen to; they are not its power-down. Stage 4's step 3 (2026-12-19): with both low and CH1 alone,
 every other sample is CH2's input. Stock raises G3 with CH1 alone and J4 with CH2 alone, *likely* sending the lone channel to both halves.
-- Until ours drives them, one channel at 2 us/div and faster shows CH1 and CH2 in turn.
-- Proposed: ours drives them as stock does: low from configuration on and with both channels on, G3 high only with CH1 alone. No other level
-  is ever given. Check: step 3 again, the probe on CH1: every sample on the square. Anything else: both low again, STOP.
+- Before stage 5's image, one channel at 2 us/div and faster shows CH1 and CH2 in turn.
+- Ours drives them as stock does: low from configuration on and with both channels on, G3 high only with CH1 alone. No other level
+  is ever given. Check: `gw_bench.py adc order` (stage 5 step 1). Anything but both halves on CH1: golden, STOP.
 
-**The relays** (K3, C3; stock writes plain levels, no pulse, and every load of the FPGA starts them low, stock's too):
+**The relays**, done in stage 5 step 2 (K3, C3; stock writes plain levels, no pulse, and every load of the FPGA starts them low, stock's too):
 1. With the group still shut (stage 4's image, lines held low weakly): under stock at 500 mV/div, the probe compensation on
    CH1, note pk-pk; load ours without changing the range; read pk-pk again. Attenuated as before: the relay latches, or its driver
    ignores the level. Much larger or clipped: it follows the level. Either is safe; it says what to expect below.
@@ -463,24 +464,50 @@ every other sample is CH2's input. Stock raises G3 with CH1 alone and J4 with CH
 What remains: a coil driven longer than stock drives it would show nowhere but in heat. Against it: the trace shows stock holding
 the same steady level for as long as a range stays.
 
-## Stage 5: the front end, one line at a time (about 2 hours)
+## Stage 5: the ADC's routing, the relays, the whole front end (about 1.5 hours)
 
-Stage 4 has already run with groups 1 and 2 open (the ADC and the front end's lines), so this stage checks them
-against stock before the attenuator's group opens.
+**Stages 5 and 6 run in one go**, judged at the bench by each step's own criteria: no report between them unless a step says STOP, gives an
+`ASK` or asks for a decision. One image, `fh_bench_top-5.bin`, serves stages 5, 6 and 7 and stays in the primary slot between them;
+golden stays stock's. A bench day still ends with `gateware.py restore`, **OWNER** off and on.
 
-1. Group 2 (gain, coupling, bandwidth, positions), nothing connected; judge the ranges to 200 mV/div only, as the relays stay shut
-   until step 3. **WRITE** the firmware opening groups 1 and 2, if it isn't on from stage 4:
-   `cmake -S . -B build-g6 -DBENCH_GROUPS=0x06 && cmake --build build-g6 --parallel`, `oscupdate.py build-g6/app.bin`
-   (`*IDN?` ends `+bench-g6`; no FE_ATT write at all). Then
-   `.venv/bin/python tools/selfcal_check.py zero-means --label fh`, then
+Writes, each for the owner to approve: the firmware `+bench-g6` (again, as the ADC's routing is new in it), the image, the firmware
+`+bench-ge` (step 2; stage 6 keeps it). Build both firmwares before starting.
+
+**Newly driven:** J4 and G3 (what the ADC's halves listen to), K3 and C3 (the two attenuator relays), and the generator's 18 lines (its
+DAC, E6, C5, D5). Tested one after the other: `+bench-g6` keeps the relays and the generator shut, `+bench-ge` the generator, which
+`gen.c` then can't open. Shut lines stand at stock's levels after configuration; only the DAC's clock runs, as stock's does.
+
+**What could go wrong**, and what shows it:
+- G3 does something else than the trace and stage 4 suggest: both halves don't show CH1 in step 1. STOP, golden.
+- The image's own start moves a relay, K3 and C3 being driven low from configuration on: a click at power-on that stock doesn't give. Set
+  200 mV/div or less first, where low is the relay's present state.
+- A relay doesn't follow, or not back: a wrong amplitude in step 2. STOP.
+- A coil driven longer than stock drives it: nothing here would show it but heat. The trace has stock holding the same steady level.
+- **Gen Out may stand at about +3.5 V** while ours runs, as at stock's power-on ("Gen Out while shut", below): **nothing connected to Gen Out
+  until stage 7**. E6 is low while shut, stock's level after configuration; stock's firmware then raises it with the output off. What E6
+  switches is unknown.
+
+0. **First run**, only USB connected. **WRITE** the firmware `-DBENCH_GROUPS=0x06` built from this commit (the routing is new in it; `*IDN?`
+   `+bench-g6`). Under stock: both channels on, 100 mV/div, DC, probe 1x, `ACQ:TYPE NORM`. **WRITE** the image, **OWNER** off;
+   `gw_bench.py stage4`, **OWNER** on. Expect `SAME`: half A's mean near 0, half B's about 55 below. **OWNER** listens: no more clicks than
+   under stock.
+1. **The routing:** **OWNER** off and on; the probe (10X, trimmed) from the compensation output to CH1.
+   `.venv/bin/python tools/gw_bench.py adc order out/bench/adc-order.json`: CH2 off, 1 us/div, 40 edges of each slope. Expect
+   `SAME: both halves see CH1, half B 4 ns after half A`. "stays flat" means G3 doesn't route: STOP, golden. "the halves are swapped" is
+   not a hardware fault: go on with step 2 (slow timebases don't interleave) and report it; the build host then sets ADC_CLOCK bit 6 in the
+   firmware, with no new image.
+2. **The relays**, the probe still on CH1, as listed above ("J4, G3 and the relays"), 500 mV/div first set **under stock**:
+   - `gw_bench.py relay --now` under stock at 500 mV/div, then under ours after a power cycle; then both at 200 mV/div. A finding.
+     From ours to stock: `:SYSTem:GATEware:RELoad GOLDen`, no hands. From stock to ours: only **OWNER** off and on.
+   - At 200 mV/div **WRITE** the firmware `-DBENCH_GROUPS=0x0E` (`build-ge`, `+bench-ge`): its first FE_ATT names no line, so no click.
+   - `gw_bench.py relay` under stock, then under ours: `SAME` and one click at each of the two announced changes. Then `--ch 2`, the probe
+     moved. No click, a repeated one or a STOP: **OWNER** off.
+3. **The whole front end**, probes off: `.venv/bin/python tools/selfcal_check.py zero-means --label fh`, then
    `.venv/bin/python tools/selfcal_check.py diff stock fh`, and
    `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-open.json --note "inputs open"`, then
    `python3 tools/gw_bench.py compare out/bench/stock-open.json out/bench/fh-open.json`. Expect `SAME`.
-2. **OWNER:** the probe compensation output to both inputs; `sweep out/bench/fh-comp.json`, `compare` with
+4. **OWNER:** the probe compensation output to both inputs; `sweep out/bench/fh-comp.json`, `compare` with
    `stock-comp.json`: `SAME`.
-3. Group 3, the attenuator, last: **WRITE** `-DBENCH_GROUPS=0x0E` the same way (`build-ge`, `+bench-ge`), which
-   stages 5 and 6 then keep (the generator's group stays shut until stage 7, which takes the release build). Relay
-   timing in "Open questions"; the coil drive at 200 and 500 mV/div as in stage 1.8.
 
 `compare` allows 0.2 division of mean, 3 % of pk-pk and 0.5 % of frequency by default (`--tol-div`, `--tol-pct`,
 `--tol-freq`), skipping readings clipped in either run. Goes on when each range and coupling reads as in the baseline.
@@ -489,19 +516,28 @@ and the tolerances are tightened to it.
 
 ## Stage 6: capture, triggers, traces, measurements (2 to 3 hours)
 
-**Needs first:** steps 4 and 5 of [gateware-firmware.md](gateware-firmware.md).
+Straight on from stage 5, its image and `+bench-ge` kept. Nothing on Gen Out. If `adc order` found the halves swapped, judge no trace at
+2 us/div and faster with CH1 alone until the build host's firmware is on.
 
-- Without the generator: `tools/singlesave_check.py`, `tools/openosc_scpi_check.py`, `tools/respcheck.py`, and the
-  probe compensation output on both inputs at every timebase.
-- `tools/viewcheck.py` and `tools/stopcheck.py` use the loopback, so they run after stage 7.
-- `oscm.py shot` against stage 1's screenshots: the trace's pen and the graticule (both *likely* as stock's).
+1. No hands, nothing connected: `.venv/bin/python tools/singlesave_check.py` and `.venv/bin/python tools/openosc_scpi_check.py`. Pass: exit 0 each.
+   Anything else: note the failed lines, go on, report at the end.
+2. `.venv/bin/python tools/respcheck.py` under stock and under ours. Pass: `*IDN?` replies and frames no slower than twice stock's.
+3. **OWNER:** the probe (10X) from the compensation output to CH1, 100 mV/div, trigger CH1 at 0.15 V; both channels on, then CH1 alone.
+   At every timebase from 5 ns to 10 ms/div: `:MEASure:CHANnel1:FREQ?` 1 kHz within 0.5 % wherever a full period is on the screen, pk-pk
+   0.33 V within 10 %, and a screenshot with the edge at the trigger marker. Pass: all of them. A wrong frequency or a record torn in
+   two: STOP. An odd-looking trace: note it and go on.
+4. Triggers on the same signal: rising and falling, Normal with the level outside the signal (no capture), Single (one capture, then stopped).
+5. `oscm.py shot` of step 3's 200 us/div against stage 1's: graticule and trace colours the same; the pen may differ (note it).
+
+`tools/viewcheck.py` and `tools/stopcheck.py` use the generator's loopback: stage 7. Then the report of both stages and the log.
 
 ## Stage 7: the generator (about 2 hours)
 
 **Needs first:** the firmware opening group 4 around `gen.c` ([gateware-firmware.md](gateware-firmware.md), step 4:
 done).
 
-1. **WRITE** the release build (`build/app.bin`, every group; `*IDN?` without `+bench`). Nothing connected: output on,
+1. Stage 5's image stays; only the firmware changes. First the owner's decision on E6 while shut ([gateware-plan.md](gateware-plan.md)).
+   **WRITE** the release build (`build/app.bin`, every group; `*IDN?` without `+bench`). Nothing connected: output on,
    then off (`gen.c` opens the group and shuts it); rule 5's short first run.
 2. **OWNER**, agreeing to the generator: Gen Out to CH1. `.venv/bin/python tools/gencheck.py`: `all checks passed`.
 3. `.venv/bin/python tools/gw_bench.py sweep out/bench/fh-gen.json --gen --note "loopback"`, then
