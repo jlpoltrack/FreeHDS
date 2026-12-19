@@ -66,7 +66,7 @@ int main(void) {
     scope_set_range_ch(2, 4);
     scope_settled();
     printf("BENCH_GROUPS %02X: OPEN %02X after boot\n", mask, fpga_read(0x0D));
-    CHECK(fpga_read(0x0D) == (mask & 0x0E));  // read back as {open[4:1], 0}; the panel needs no bit
+    CHECK(fpga_read(0x0D) == mask);  // read back as {open[4:1], 0}; the panel needs no bit
     for (int ch = 1; ch <= 2; ch++) {
         for (int r = 4; r <= 7; r++) {
             scope_set_range_ch(ch, r);
@@ -83,6 +83,7 @@ int main(void) {
     CHECK(!gen_is_on());
     struct gw_pins p;
     gw_get_pins(&p);
+    CHECK(p.gen_off == ((mask & 0x10) != 0));  // E6: stock's off with the group open, low while shut
     printf("FE_ATT writes %u, lines %u, OPEN writes %u asking %02X, bus errors %u\n", n_att, p.fe_att, n_open, opened,
            gw_bus_errors());
     CHECK((opened & ~mask) == 0);

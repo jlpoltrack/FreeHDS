@@ -43,18 +43,14 @@ static long at_load_mv(long open) { return load_ohm ? (long)((long long)open * l
 static void write_levels(bool out_on);
 static void write_output(bool want);
 
-// Our gateware's generator group (OPEN bit 4), open only while the output plays; NULL under stock's. Shut, it has 54
-// and 56 cleared and drops what is written to it (docs/gateware-firmware.md step 4).
+// Our gateware's generator group (OPEN bit 4), open from gen_init on; NULL under stock's. Off is then stock's off: 90 = 0,
+// B8 = 1, 56 at 0 V. Shut (a hand-over's lock), it clears 54 and 56 and drops writes (docs/gateware-firmware.md step 4).
 static int (*group)(bool open);
-static bool shut, stale;  // shut by us; a table written meanwhile, so dropped
-static bool blocked;      // the group can't open (a bench build's mask, another map): the output stays off
+static bool blocked;  // the group can't open (a bench build's mask, another map): the output stays off
 
 void gen_set_group(int (*g)(bool open)) { group = g; }
 
-static void table_start(void) {
-    fpga_write(GEN_TABLE_RST, 1);
-    stale = shut;
-}
+static void table_start(void) { fpga_write(GEN_TABLE_RST, 1); }
 static void table_put(uint16_t v) { fpga_write(GEN_TABLE, v); }
 
 // Output off and the 0 V levels: after a power-up the offset DAC otherwise sat at its reset value and Gen Out showed
@@ -64,24 +60,14 @@ static void init_writes(void) {
     write_levels(false);
 }
 
-// Before the output plays. A group found shut gets gen_init's writes first (54, 56 cleared); true then: the step,
-// the engine and a table written while shut go again.
+// Before the output plays. Open since gen_init; true when found shut all the same (a lock since): it gets gen_init's
+// writes first, and what it dropped meanwhile (table, step, engine) must go again.
 static bool group_open(void) {
     if (!group || absent) return false;
     int g = group(true);
     blocked = g < 0;
-    if (blocked) return false;
-    bool was = g > 0 || shut;
-    shut = false;
-    if (was) init_writes();
-    return was;
-}
-
-// The output off: shut. Gen Out then sits where 56 cleared puts it, about +3.5 V (accepted, owner 2026-12-18)
-static void group_shut(void) {
-    if (!group || shut) return;
-    group(false);
-    shut = true;
+    if (g > 0) init_writes();
+    return g > 0;
 }
 
 void gen_init(void) {
@@ -91,9 +77,9 @@ void gen_init(void) {
     absent = !m.gen;
     if (absent) log_printf("gen: not fitted on this model (%s)", m.name);
     else if (!cal_ok) log_printf("gen: record implausible: FALLBACK to stock's 1 Vpp, 0 V values only");
+    // Opened first, as a shut group drops the writes; it opens with the output off, 54 and 56 as it stood while shut
+    if (group) blocked = group(!absent) < 0;
     init_writes();
-    shut = false;  // as found: shut it
-    group_shut();
 }
 
 bool gen_present(void) { return !absent; }
@@ -268,7 +254,6 @@ bool gen_load(enum gen_shape s, bool out) {
     write_levels(out);
     fpga_write(GEN_ENGINE, engine());
     write_output(out);
-    if (!out) group_shut();
     log_printf("gen: shape %s%s%s", names[s], s == GEN_ARB ? " " : "",
                user_plays() ? "user table" : s == GEN_ARB ? genwave_names[arb] : "");
     return true;
@@ -453,7 +438,7 @@ void gen_output(bool want) {
     }
     if (want) {
         if (group_open()) {  // what the shut group dropped
-            if (stale) load_shape();
+            load_shape();
             write_step();
             fpga_write(GEN_ENGINE, engine());
         }
@@ -462,7 +447,6 @@ void gen_output(bool want) {
     } else {
         write_output(false);
         if (loaded) write_levels(false);
-        group_shut();
     }
 }
 

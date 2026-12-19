@@ -188,20 +188,42 @@ static double rec_rise(double k0) {
     return -1;
 }
 
+// Opening: the OPEN write with bit 4, then gen_init's (90 = 0, B8 = 1, 54, 5B, 56) before the output goes on
+static bool opened_with_init(void) {
+    unsigned i = 0;
+    while (i < n_wlog && !(wlog[i] >> 16 == 0x0D && (wlog[i] & 0x10))) i++;
+    static const uint8_t init[] = {0x90, 0xB8, 0x54, 0x5B, 0x56};
+    for (unsigned j = 0; j < 5; j++)
+        if (++i >= n_wlog || wlog[i] >> 16 != init[j]) return false;
+    return (wlog[i - 4] & 0xFFFF) == 0 && (wlog[i - 3] & 0xFFFF) == 1;
+}
+
+// Output off: the group open, the DAC at its middle, E6 high and 54 and 56 at the 0 V codes, as stock leaves them
+static bool gen_rests(void) {
+    struct gw_pins p;
+    gw_run_clocks(16);
+    gw_get_pins(&p);
+    return fpga_read(0x0D) == 0x1E && !fpga_read(0x90) && p.dac == 0x2000 && p.gen_off && fpga_read(0x54) == 0x0A8C &&
+           fpga_read(0x56) == 0x1B0B;
+}
+
+static void lock_group(void) { fpga_write(0x0D, 0x0E); }
+
 // ---- tests ----
 
 static void boot(void) {
     CHECK(gw_open(NULL));
     while (fpga_read(0x49) != 1) {}  // fpga_wait_ready
-    fpga_write(0x0C, 0x5A01);        // the generator's group found open, as after a core-only reset
-    fpga_write(0x0D, 0x10);
     sc.ch1.range = 4;  // 200 mV/div: no attenuator to move
     sc.ch2.range = 4;
     scope_init();
     CHECK(scope_hw == &scope_hw_fh);
     gen_set_group(scope_gen_group());
-    gen_init();
-    CHECK(fpga_read(0x0D) == 0x0E);  // gen_init shut the generator's group: the output is off
+    n_wlog = 0;
+    logging = true;
+    gen_init();  // opens the generator's group, then stock's off: 90 = 0, B8 = 1, 56 at 0 V
+    logging = false;
+    CHECK(opened_with_init() && gen_rests());
     scope_set_probe(1, 1);
     scope_set_probe(2, 1);
     frame_init(NULL);
@@ -407,16 +429,6 @@ static bool plays(const uint16_t *table, unsigned n, uint16_t a) {
     return false;
 }
 
-// Opening: the OPEN write with bit 4, then gen_init's (90 = 0, B8 = 1, 54, 5B, 56) before the output goes on
-static bool opened_with_init(void) {
-    unsigned i = 0;
-    while (i < n_wlog && !(wlog[i] >> 16 == 0x0D && (wlog[i] & 0x10))) i++;
-    static const uint8_t init[] = {0x90, 0xB8, 0x54, 0x5B, 0x56};
-    for (unsigned j = 0; j < 5; j++)
-        if (++i >= n_wlog || wlog[i] >> 16 != init[j]) return false;
-    return (wlog[i - 4] & 0xFFFF) == 0 && (wlog[i - 3] & 0xFFFF) == 1;
-}
-
 static void generator(void) {
     sine_table();
     CHECK(gen_set_freq(125e6 / 8192));  // step 2^35: an entry a clock
@@ -424,6 +436,7 @@ static void generator(void) {
     for (int round = 0; round < 2; round++) {
         n_wlog = 0;
         logging = true;
+        if (round) lock_group();
         gen_output(true);
         logging = false;
         uint16_t a = fpga_read(0x5B);
@@ -432,7 +445,7 @@ static void generator(void) {
         gw_get_pins(&p);
         printf("generator on (%d): OPEN %02X, GEN_ON %u, AMP %04X, 54 %04X, 56 %04X, E6 %u\n", round, fpga_read(0x0D),
                fpga_read(0x90), a, fpga_read(0x54), fpga_read(0x56), p.gen_off);
-        CHECK((fpga_read(0x0D) & 0x10) && opened_with_init());
+        CHECK((fpga_read(0x0D) & 0x10) && opened_with_init() == (round == 1));
         CHECK(fpga_read(0x90) == 1 && !p.gen_off && fpga_read(0x54) == 0x0A8C && fpga_read(0x56) == 0x1B0B);
         CHECK(plays(sine_entry, 256, a));
         gen_output(false);
@@ -440,9 +453,10 @@ static void generator(void) {
         gw_get_pins(&p);
         printf("  off: OPEN %02X, DAC %04X, E6 %u, 54 %04X, 56 %04X\n", fpga_read(0x0D), p.dac, p.gen_off,
                fpga_read(0x54), fpga_read(0x56));
-        CHECK(fpga_read(0x0D) == 0x0E && p.dac == 0x2000 && !p.gen_off && fpga_read(0x54) == 0 && fpga_read(0x56) == 0);
+        CHECK(gen_rests());
     }
-    // A shape chosen while shut is dropped by the gateware: the next opening writes its table
+    // A shape loaded while a lock has shut the group is dropped by the gateware: the next opening writes its table
+    lock_group();
     CHECK(gen_load(GEN_SQUARE, false) && fpga_read(0x0D) == 0x0E);
     gen_output(true);
     uint16_t a = fpga_read(0x5B), hi = code_of(0x3FFF, a), lo = code_of(0, a);
@@ -456,7 +470,7 @@ static void generator(void) {
     printf("square after a load while shut: %u high, %u low of 8192\n", n_hi, n_lo);
     CHECK(n_hi > 4000 && n_lo > 4000 && fpga_read(0x8B) == 3);
     gen_output(false);
-    CHECK(fpga_read(0x0D) == 0x0E);
+    CHECK(gen_rests());
 }
 
 int main(void) {

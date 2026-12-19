@@ -911,7 +911,7 @@ static void fh_display(struct scope_display *d) {
     d->map_trig = v.trig256 >= 0 && v.trig256 < (int64_t)v.l.len * 256 ? (int32_t)(v.trig256 / 256) : -1;
 }
 
-// gen.c's group, open only while its output plays: 1 when it was shut (54 and 56 cleared, writes dropped), -1 when
+// gen.c's group, open from its gen_init on: 1 when it was shut (54 and 56 cleared, writes dropped), -1 when
 // this build or the gateware can't open it
 static int fh_gen_group(bool open) {
     if (fh.off || !(GROUPS & OPEN_GEN)) return open ? -1 : 0;
