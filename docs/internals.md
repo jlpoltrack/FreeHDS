@@ -176,6 +176,26 @@ value last stored (50 columns on entering), keys and the menu do nothing, no tri
 returns when the roll ends. *Not checked on the scope yet* (`re/horizontal-position.md`, "Checks on the scope");
 nominal samples per column are used, as stock's own at 5 ns, 200 ns and 2 us read differently on the scope.
 
+**The edge at 50 ns/div** (open, 2026-12-19): under stock's gateware an HDS242S showed the trigger crossing 1.22, 1.22
+and 1.27 columns early in `tools/viewcheck.py` (limit 1.0; a 1X probe on Gen Out), all other timebases passing; the HDS25S
+stayed within 0.6 (2026-12-03, a cable). What is known without the scope:
+
+- A column is 2 ns there and a sample 4 ns (250 MS/s), so this is 2.4-2.5 ns: 0.6 of a sample, 0.3 of the FPGA's 8 ns clock.
+- Our registers leave no remainder: `15` x columns per sample + `24` + offset is the same number for every offset at
+  5-50 ns/div, so the even rounding of `15` is made good in `24`. They are stock's own writes (`tests/hpos_cases.h`).
+- `22`, from the unit's record, moves the window in whole samples (*likely*), 2 columns here, so a record can be up to a
+  column out at best; only `24`'s part from the record is finer (0 at 20 and 50 ns on the HDS25S).
+- Stock's trigger compares samples (*likely*). If it doesn't interpolate, the crossing lies 0-4 ns before the trigger's
+  sample: 0-2 columns early, and the same in every run, as the generator runs on the ADC's clock. That gives the sign,
+  the size and the steadiness, but not why 20 ns/div passed (under 0.8 ns) with the same edge: the two differ by 1.6-3.3 ns,
+  less than a sample, so a delay of its own per timebase is in it too.
+- A 1X probe's slow edge alone moves nothing: the trigger and the view see the same samples. It turns a level error into
+  time (a count, 7.5 mV, is 0.3 ns on a 30 ns edge of 0.8 V), far too little for 2.5 ns.
+
+So the limit stays. `tools/viewcheck.py --edge` settles it on the scope (read `22` and `24` there too): a range of about
+4 ns over the trigger level is a trigger taken at samples, 8 ns one taken at the FPGA's clock, and the limit then follows
+from it; the same shift at every level is the delay table, to compare with a cable and with the HDS25S.
+
 ## Key events
 
 `src/keyev.c` (hardware-free, `tests/test_keyev.c`). `keys.c` scans the matrix every 20 ms and reports the key down at

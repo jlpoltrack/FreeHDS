@@ -49,6 +49,8 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 
 - **Decode:** I2C and SPI on hardware (a board on CH1/CH2); a frame starting under the tag is not shown; boxes while running
   (a frozen display refreshed about 2 Hz); timebases under 200 ns in the deep read.
+- **The edge at 50 ns/div on the HDS242S** is 1.2-1.3 columns early: `tools/viewcheck.py --edge` under stock's gateware, with
+  the 1X probe and with a cable, and on the HDS25S ([internals.md](internals.md#horizontal-position), 2026-12-19).
 - **Interleave trims at 2 V, 5 V and 10 V/div** are not set by hand; Self calibration's image step finds them. Not run yet: a
   second unit, and the offset difference (0.25-0.45 count) and timing skew are untouched.
 - **Self calibration's image step on a model without the generator** (HDS242, 252, 272; idea, 2026-12-12): the HDS25S's
