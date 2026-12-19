@@ -552,9 +552,9 @@ Fill in as each stage runs: date, verdict, values. No unit ID, no `out/` file.
 | 1.11 back to stock | 2026-12-19 | Passed: `restore`, then `reload` from the mapping gateware; `status`: stock, both slots stock's, `proven`; boot log without errors, the screen as before. `reload` itself ended with `[Errno 5] Input/Output Error` (exit 1), *likely* from the scope leaving USB to start over: the tool should take that as normal |
 | Display fix (firmware `43b1be5`) | 2026-12-19 | **Fixed**: installed over USB; probe compensation on CH1, then CH2, both channels and the measurements on: one status bar, whole F-key cards, the striped strip looks right (owner, and screenshots). Host tests: none failed; the nine that need the HDS25S's dump skipped (owner accepted: only `src/ui/` differs from `64d6227`) |
 | 1.12 hand-over | 2026-12-19 | In this row's commit message. Stage 1 ends here |
-| 2 build: pulls, pad and read-back checks | | |
-| 2 run A: IDs, bus (1 and 10 million) | | |
-| 2 run B: warmth, ADC port | | |
+| 2 build: pulls, pad and read-back checks | 2026-12-19 | Bench side only: image `98f34158…`, SHA-256 as the build host gave it; `gateware.py write` at `414a8a2` took it (its proof of what the image can drive passed), written and checked. The build's own checks: build host |
+| 2 run 1 (`gw_bench.py stage2`, cold start) | 2026-12-19 | **Passed**, four SAME, exit 0: ID0 4648, ID1 4453, VERSION 8001, READY 1, STATUS 1 (PLL locked); 10,000,000 bus accesses in 2460 ms (4,065,041 a second), 0 wrong; the ADC port's count moves, raw A, B `FF 00` three times (no ADC clock in this image); golden back by itself, our image ran 5 s after USB came up. Screen back (owner) |
+| 2 run 2 (the same, from another cold start) | 2026-12-19 | **Passed**, every value as in run 1. No warm check (owner). Then `restore`, off and on: stock runs, both slots stock's, boot log without errors |
 | 3 | | |
 | 4 | | |
 | 5 | | |
