@@ -519,14 +519,21 @@ int main(void) {
     }
 
     // system
-    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.15.0,OPENOSC=0.23.7,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF,CAL=ZERO") == 0);
+    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.15.0,OPENOSC=0.23.7,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF;PROF,CAL=ZERO") == 0);
     test_rssi();
     test_buzz();
     CHECK(strcmp(q("SYST:MODE?"), "SCOP") == 0);
+    CHECK(strcmp(q("SYST:PROF?"), "DS1052") == 0);  // OpenOSC's profile of the scope screen
     q("SYST:MODE DMM");
     CHECK(mode == MODE_METER && strcmp(q("SYST:MODE?"), "DMM") == 0);
+    CHECK(strcmp(q("SYST:PROF?"), "XDM1041") == 0);  // and of the meter's
     q("SYST:MODE SCOP");
-    CHECK(mode == MODE_SCOPE);
+    CHECK(mode == MODE_SCOPE && strcmp(q("SYST:PROF?"), "DS1052") == 0);
+    clear_errors();
+    CHECK(strcmp(q("SYST:PROF? x"), "NAN") == 0 && err() == -108);  // a parameter: NAN and -108, as OpenOSC
+    q("SYST:PROF DS1052");
+    CHECK(err() == -108);
+    CHECK(err() == 0);
     CHECK(strcmp(q("SYST:PAR?"), "0") == 0 && strcmp(q("SYST:REM?"), "0") == 0 && strcmp(q("SYST:VERS?"), "1999.0") == 0);
     clear_errors();
     q("SYST:PAR ON");

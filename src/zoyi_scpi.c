@@ -77,7 +77,7 @@ static int q_cap(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_str(out, "MODEL=HDS25S,FW=");
     scpi_out_str(out, Z.version);
-    scpi_out_str(out, ",OPENOSC=" OPENOSC_LEVEL ",CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF,CAL=ZERO");
+    scpi_out_str(out, ",OPENOSC=" OPENOSC_LEVEL ",CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF;PROF,CAL=ZERO");
     return SCPI_OK;
 }
 
@@ -136,6 +136,21 @@ SLOW static int s_mode(const scpi_req_t *req) {
     int c = scpi_param_choice(req->params, choices);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
     return modes_set((enum app_mode)c, board_millis()) ? SCPI_OK : ERR_STATE;  // GENerator where none is fitted
+}
+
+// OpenOSC's SYST:PROF? (its GitHub #551, OpenOSC 1a82c269): the command profile the unprefixed
+// commands follow, DS1052 (scope) or XDM1041 (meter). OpenOSC keeps it apart from *IDN?; ours is always FreeHDS's. It
+// follows the screen, as OpenOSC's follows the measurement: the meter's commands answer on the meter screen only. A
+// parameter is -108, as OpenOSC gives for a query that takes none
+SLOW static int q_prof(const scpi_req_t *req, scpi_out_t *out) {
+    if (req->params[0]) return reply_nan(out, SCPI_ERR_PARAM_NOT_ALLOWED);
+    scpi_out_str(out, modes_current() == MODE_METER ? "XDM1041" : "DS1052");
+    return SCPI_OK;
+}
+
+SLOW static int s_prof(const scpi_req_t *req) {
+    (void)req;
+    return SCPI_ERR_PARAM_NOT_ALLOWED;
 }
 
 // Parallel use of the screens and the remote lock are not built: they read 0, and only OFF is accepted
@@ -982,6 +997,7 @@ static const scpi_cmd_t cmds[] = {
     {"*WAI", s_none, NULL, NULL},
     {":SYSTem:CAPabilities", NULL, q_cap, NULL},
     {":SYSTem:MODE", s_mode, q_mode, NULL},
+    {":SYSTem:PROFile", s_prof, q_prof, NULL},
     {":SYSTem:PARallel", s_off_only, q_int, (void *)0},
     {":SYSTem:REMote", s_off_only, q_int, (void *)0},
     {":SYSTem:VERSion", NULL, q_text, (void *)"1999.0"},
