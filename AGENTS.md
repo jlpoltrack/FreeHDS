@@ -150,7 +150,8 @@ Commands, UI and code:
 - **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests); run
   `tools/release_check.sh` before every commit that changes anything but Markdown (owner, 2026-12-07: no check reads
   the `.md` files, so a commit of only those skips it). The pre-commit hook in `tools/hooks/` does it: enable it once per
-  clone with `git config core.hooksPath tools/hooks`, and never pass it by with `--no-verify` unless the owner agrees.
+  clone with `git config core.hooksPath tools/hooks`, and never pass it by with `--no-verify` unless the owner agrees. It takes a few minutes: give
+  `git commit` a 10-minute limit.
 - **One ARM compiler: Arm GNU Toolchain 15.3.Rel2** for releases, CI (`ci.yml` pins it) and the upstream job;
   `CMakeLists.txt` refuses another (owner, 2026-12-05). Change all three together. Reason: Ubuntu's 14.2 built a 1.5 %
   larger image, so the job's sizes didn't match the releases.
