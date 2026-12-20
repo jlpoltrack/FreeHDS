@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs tools/release_check.sh before a commit that changes anything but Markdown (AGENTS.md).
+# Enable once per clone: git config core.hooksPath tools/hooks
+if ! git diff --cached --name-only --no-renames | grep -qv '\.md$'; then exit 0; fi
+root=$(git rev-parse --show-toplevel) || exit 1
+unset $(git rev-parse --local-env-vars)  # git's hook variables would misdirect git calls made by the builds
+exec "$root/tools/release_check.sh" --allow-no-dump

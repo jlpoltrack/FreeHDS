@@ -1,8 +1,11 @@
 #!/bin/zsh
 # Everything CI leaves out, before a release: the ARM build, every host test (labelled "full" included) with clang and
 # GCC, the stock boot comparison, the BLE bridge's build (ESP-IDF, tools/idf.sh) and the browser flasher's checks (npm). Needs out/firmware/ (the unit's dump) and .venv (tools/requirements.txt).
-# Usage: tools/release_check.sh [work_dir]   (default build/release-check, kept so reruns only rebuild what changed)
+# Usage: tools/release_check.sh [--allow-no-dump] [work_dir]   (default build/release-check, kept so reruns only rebuild what changed)
+# --allow-no-dump (the commit hook): without the HDS25S dump, skip the stock boot comparison and say so. Never for a release.
 set -e
+allow_no_dump=0
+if [[ $1 == --allow-no-dump ]]; then allow_no_dump=1; shift; fi
 root=${0:A:h:h}
 work=${1:-$root/build/release-check}
 gcc=${GCC:-/opt/homebrew/bin/gcc-16}
@@ -47,7 +50,13 @@ if grep -q -i "warning" "$work"/host-*.build.log; then
 fi
 
 print "== stock boot comparison"
-python3 "$root/tools/scope_boot_check.py"
+skipped=""
+if (( allow_no_dump )) && [[ ! -e $root/out/firmware/gd32f303-flash-a.bin ]]; then
+  skipped=" except the stock boot comparison (no HDS25S dump in out/firmware)"
+  print "SKIPPED: no HDS25S dump in out/firmware"
+else
+  python3 "$root/tools/scope_boot_check.py"
+fi
 
 print "== BLE bridge (ESP-IDF; its own code warning-free)"
 bridge=0
@@ -65,4 +74,4 @@ if (( flasher )); then
   print "flasher failed: see $work/flasher.log"
   exit 1
 fi
-print "release check: ok"
+print "release check: ok$skipped"

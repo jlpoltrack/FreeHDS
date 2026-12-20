@@ -149,67 +149,19 @@ Commands, UI and code:
   is fetched into `third_party/`, never committed.
 - **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests); run
   `tools/release_check.sh` before every commit that changes anything but Markdown (owner, 2026-12-07: no check reads
-  the `.md` files, so a commit of only those skips it).
+  the `.md` files, so a commit of only those skips it). The pre-commit hook in `tools/hooks/` does it: enable it once per
+  clone with `git config core.hooksPath tools/hooks`, and never pass it by with `--no-verify` unless the owner agrees.
 - **One ARM compiler: Arm GNU Toolchain 15.3.Rel2** for releases, CI (`ci.yml` pins it) and the upstream job;
   `CMakeLists.txt` refuses another (owner, 2026-12-05). Change all three together. Reason: Ubuntu's 14.2 built a 1.5 %
   larger image, so the job's sizes didn't match the releases.
-- **Versions and tags only at a release** (owner, 2026-12-01): changes collect under "Unreleased" in `CHANGELOG.md`. A
-  release starts with a Fable review from the last one's commit, its fixes committed and logged in `docs/reviews.md` (owner,
-  2026-12-04); then it bumps `VERSION` (`main.c`), tags `v<version>` and makes a GitHub release with `app.bin`, `install.bin`
-  and the bridge's `ble_bridge.bin` built from the tag, their SHA-256 in the notes (the pair must match). Build them in a
-  `git archive` copy, the bridge with that copy as the current directory and `IDF_PATH` set (`idf.sh` takes the firmware
-  folder from the current directory and the SDK from beside the script). Other tags only mark archives (`pre-squash-*`,
-  `layout-v1-migration`, `layout-v2-migration`).
-  **Version format X.Y.Z from 0.15.0** (owner, 2026-12-03: one scheme across repos, as ECK and GPIB-Adapters): `VERSION`
-  is `"X.Y.Z"`, tags `vX.Y.Z`, CHANGELOG headings `## X.Y.Z (date)`, GitHub release titles "FreeHDS vX.Y.Z" (as ECK's
-  "ECK vX.Y.Z"). Tags v0.7-v0.14 keep their names, and tools keep accepting X.Y: units in the field report it.
-- **History: one commit per release** (owner, 2026-12-04, as ECK): commit work between releases as normal commits; the
-  release squashes every commit since the last tag into `FreeHDS vX.Y.Z: <summary>` (body: the squashed subjects),
-  tags it (annotated, the same title) and force-pushes `main` and the tag. First `git bundle create
-  backups/git-history/pre-squash-<date>.bundle --all` and a `pre-squash-<date>` tag on the old head (a second that day:
-  `<date>b`; it keeps the hashes the docs quote reachable); then fix those hashes (`docs/reviews.md`).
+- **Versions, tags and squashed history only at a release** (owner, 2026-12-01): until then, changes collect under
+  "Unreleased" in `CHANGELOG.md`. Before a release or a tag, read [docs/releasing.md](docs/releasing.md) in full.
 - **Refactors keep images identical** (`tools/build_hashes.sh` on a `git archive HEAD` copy and the tree); a change that
   must alter code but not hardware behaviour passes `tools/regtrace.py old.elf new.elf`.
 - **`status` is pinned at `0x20000004`** by `ld/app.ld` (the link fails if it moves); `inject_key` stays at status + `0x3C`.
 
-BLE bridge (`bridge/`, ESP-IDF on the ESP32-C3 inside the scope; `docs/bridge-ota.md`):
-
-- **The bridge forwards bytes both ways and adds XON/XOFF; it is not strictly transparent** (owner, 2026-12-06: we own
-  both ends, so it may take part where only it knows the answer). It still never answers a command itself, so the scope
-  answers every line in turn; command checks belong in the scope or the host tools. Its parts, each in a header with a
-  host test: the clock sync, `:SYST:CLOC:SYNC?` sent only with no BLE host connected and its reply kept from the FIFO
-  (owner, 2026-12-03; `bridge/main/clocksync.h`, `docs/bridge-ota.md` "Clock"), the BLE level appended to a host's
-  `SYST:WIRE:RSSI?` line (`bridge/main/rssitag.h`, "Signal level"), the scope's `B64` lines decoded so a BLE host gets
-  binary replies as USB gives them (owner, 2026-12-11: so Fyfar's OpenOSC Panel reads them as over USB; `bridge/main/b64rx.h`,
-  "Binary replies"), and the reply wait (`bridge/main/replywait.h`, "Slow replies"). It forwards scope output only as a
-  reply: it light-sleeps between BLE events with no UART wake, a write keeps it awake 2 s, a line the scope answers (a
-  header ending in `?`) until its reply line is in, at most 10 s; with nothing owed, reply data cuts the wait to 30 ms
-  after the last line end (250 ms if mid-line). So unsolicited bytes are lost.
-- **XON/XOFF from its FIFO's level, never a dropped byte** (`bridge/main/flow.h`, `fifo.h`, `main.c` `flow_check`): XOFF at
-  `high`, repeated every 250 ms while holding (the scope ends a pause 1 s after the last XOFF), XON at `low` and twice more;
-  flow bytes only after the FIFO first passed `high`. `tests/test_flow_link.c` runs our side against these headers. The FIFO
-  is allocated after BLE starts (up to 16 KB), and `uart_task` never blocks on the radio (`notify_task` does).
-- **Power: advertise fast, then 152.5 ms; no LED** (owner, 2026-12-05): 20 ms for 30 s after boot or a disconnect.
-  Slower than 152.5 ms stretched macOS connects (Tools-Bench `hds25s/docs/power-plan.md`). GPIO8's LED stays
-  unconfigured: the C3 sits in a closed case. The 7.5-15 ms connection interval stays until the PPK2 shows what a
-  slower one or peripheral latency would save.
-- **One link request at a time after connecting** (251-byte packets, 2M PHY, 7.5-15 ms interval; `main.c` `link_request`):
-  the link layer runs one procedure at a time, and none may be waited for or break the link.
-- **Scope off means the UART line low for 1 ms, not one low sample**: a full-rate reply is low about half the time, and
-  sampling put the bridge into deep sleep mid-screenshot (2026-11-30). Its counters survive: `tools/c3update.py --stats`.
-- **Its identities**: the update self-test (`bridge/main/idn.h`) accepts `OWON,HDS`, `FreeHDS,HDS`, `OpenHDS,HDS`
-  (the name until 2026-12-04) and `OpenScopemeter,HDS` (until 2026-12-01), never an `OpenOSC,` form (owner,
-  2026-12-11); a fix to it is installed by the update that carries it.
-- **Its flash layout changes only over USB** (`bridge/partitions.csv`, bootloader settings, case open): BLE updates replace the
-  app only. Keep `ota_0`/`ota_1` and rollback, or the C3 inside the scope can no longer be updated. Erase as you go
-  (`OTA_WITH_SEQUENTIAL_WRITES`): an up-front erase stalled the radio and dropped the link (2026-11-23).
-- **Build with `tools/idf.sh bridge build` on ESP-IDF 6.1.1** (`$IDF_PATH`, else `../../SDKs/esp-idf`; pinned in the script).
-  Settings live in `sdkconfig.defaults`: the generated `sdkconfig` is ignored, delete it after changing the defaults. Clear
-  all wake sources before deep sleep, then arm the wanted one (an armed timer woke it in a loop, 2026-11-23). The five
-  CMake "Private include directory" warnings are ESP-IDF's own; our code stays warning-free. Power it through 5V, never 3V3.
-- **Deploy in order: the scope first, then the bridge** (rate, flow and identity changes): the bridge's update self-test
-  talks to the scope. `tools/oscupdate.py --ble` sends nothing while the loader writes flash (windows of base64 lines, one
-  reply per window), and only to a layout V3 loader with an image linked for it.
+BLE bridge: **before changing `bridge/` or anything the scope and the bridge share** (the UART link, flow control, replies over
+BLE, identities, update order), read [bridge/AGENTS.md](bridge/AGENTS.md) in full; its rules count as much as these.
 
 ## Learnings
 
