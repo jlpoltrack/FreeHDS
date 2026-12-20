@@ -73,7 +73,7 @@ every path, for a group (`"power"`) the paths under it, for a path its offered v
 | Path | Values here |
 |---|---|
 | `display.brightness` | 10-100 %: our ten levels, the nearest one taken (65 is level 7, read back as 70) |
-| `display.backlight_timeout_s` | 0, 30, 60, 300 (System > Dim after; OpenOSC offers 120, not 300) |
+| `display.backlight_timeout_s` | 0, 30, 60, 300 (System > Dim after; OpenOSC offers 0, 30, 60, 120, 300, 600 and 1800 since 0f89b14b: ours lacks 120, 600 and 1800) |
 | `display.backlight_idle_percent` | 6 (fixed) |
 | `display.swap_channels` | `false` (no swap here; zoyi_gui polls it) |
 | `scope.keys.keep_offset` | `true` (Auto Setup never moves a channel's position: OpenOSC's "Keep 0 V") |
