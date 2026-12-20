@@ -8,6 +8,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 - `SYST:PROF?` (OpenOSC's) answers the command profile, `XDM1041` on the meter screen and `DS1052` otherwise, and
   `SYST:CAP?` lists `PROF` in `DATA=`. `*IDN?` is unchanged.
+- `SOUR:FUNC:MODE` (OpenOSC's sweep and burst program, which this generator lacks) answers `-241`, and `NAN` when
+  asked, as OpenOSC does on a board without it.
 - USART0's receive pin (PA10) has its pull-up on in the main image: on a unit without the BLE bridge (the HDS242S tried
   first) a floating line could read noise as commands, or as XOFF, which pauses replies to the bridge. With a bridge
   fitted nothing changes: it drives the line. The loaders keep it floating (unchanged, so no loader update).

@@ -160,7 +160,7 @@ all serial ports**.
 | `SYST:SET`, `SYST:SET?`, `SYST:SET:KEYS?` | the Settings rows by their `settings.json` paths: [Settings paths](#settings-paths) |
 | `DISP:CONT`, `CHAN<n>:CONT`, `ACQ:CONT`, `MEAS:CONT`, `SYST:DMM:CONT` (`?`, `:OPT?`), `ANAL:ACT` | menu rows and Analyze actions: [Menu rows](#menu-rows) |
 | `SYST:CAL:ZERO`, `:ABOR`, `:STAT?` | Self calibration's zero step: [Self calibration](#self-calibration) |
-| `SOUR:LEV:PROF\|LOW\|HIGH\|PATH`, `SOUR:SQU:DRIV` | the ZT703S DAC's level and drive nodes: not this model's, so `-241` and, asked, `NAN` (as OpenOSC on its other model; zoyi_gui asks at connect) |
+| `SOUR:LEV:PROF\|LOW\|HIGH\|PATH`, `SOUR:SQU:DRIV`, `SOUR:FUNC:MODE` | the ZT703S DAC's level and drive nodes and its sweep and burst program (`SOUR:FUNC:MODE?` answers `CONT`, `LIN`, `LOG` or `BURS` there; OpenOSC 3092742f): not this model's, so `-241` and, asked, `NAN` (as OpenOSC on its other model; zoyi_gui asks at connect). The generator here has no sweep or burst, so `SOUR:FREQ?` never answers a sweep's frequency (OpenOSC's other change in that commit) |
 | `MEAS:FCNT?`, `CHAN<n>:FCNT?`, `MEAS:FCNT:QUAL?` | the hardware counter alone (no screen fallback) of the trigger source or of channel n, in Hz; the quality as `CLEAN\|FILTERED\|UNVERIFIED\|UNCERTAIN,<agreeing reads>` (all reads agreed, a majority did, one read, no majority or the screen's period disagrees); no count: `NAN` and `-230` Since 2026-12-01 the gate counter answers first (any timebase, `CLEAN,1`); the period counter only when it has no count (below about 4 Hz). |
 | `SYST:PAR?`, `SYST:REM?`, `SYST:VERS?` | `0`, `0`, `1999.0`; `ON` for the first two is refused (`-221`) |
 | `RUN`, `STOP`, `SING`, `AUT` | mapped: run state, sweep Single (starts it), the AUTO key |

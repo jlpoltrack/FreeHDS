@@ -225,7 +225,8 @@ static int q_startup(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 // The ZT703S DAC's level profile, codes, path and square drive: not this model's, so -241 and, asked, NAN, as OpenOSC
-// answers on its other model (src/scpi/generator.cpp); zoyi_gui probes them at connect
+// answers on its other model (src/scpi/generator.cpp); zoyi_gui probes them at connect. SOUR:FUNC:MODE (the ZT703S's
+// sweep and burst program: OpenOSC 3092742f) is the same: -241 on a board without them, the set form too
 static int s_zt703s(const scpi_req_t *req) {
     (void)req;
     return ERR_HARDWARE;
@@ -240,6 +241,7 @@ static int q_zt703s(const scpi_req_t *req, scpi_out_t *out) {
 
 static const scpi_cmd_t cmds[] = {
     {":SOURce:FUNCtion", s_shape, q_shape, NULL},
+    {":SOURce:FUNCtion:MODE", s_zt703s, q_zt703s, NULL},
     {":SOURce:ARBitrary:WAVE", s_wave, q_wave, NULL},
     {":SOURce:ARBitrary:DATA", s_data, q_data, NULL},
     {":SOURce:ARBitrary:SRATe", s_srate, q_srate, NULL},

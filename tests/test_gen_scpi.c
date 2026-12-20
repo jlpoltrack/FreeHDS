@@ -340,13 +340,15 @@ int main(void) {
     CHECK(err_of("OUTP:STAR REST") == -241);
 
     // the ZT703S's level and drive nodes: not this model's, NAN and -241 as OpenOSC on its other model (zoyi_gui asks)
-    static const char *const zt[] = {"SOUR:LEV:PROF?", "SOUR:LEV:LOW?", "SOUR:LEV:HIGH?", "SOUR:LEV:PATH?", "SOUR:SQU:DRIV?"};
+    // (SOUR:FUNC:MODE?, the sweep and burst program, with them: OpenOSC 3092742f)
+    static const char *const zt[] = {"SOUR:LEV:PROF?", "SOUR:LEV:LOW?", "SOUR:LEV:HIGH?", "SOUR:LEV:PATH?", "SOUR:SQU:DRIV?",
+                                     "SOUR:FUNC:MODE?"};
     for (unsigned i = 0; i < sizeof zt / sizeof zt[0]; i++) {
         run("*CLS");
         CHECK(expect(zt[i], "NAN\n") && scpi_error_pop() == -241);
     }
     CHECK(err_of("SOUR:LEV:PROF DED") == -241 && err_of("SOUR:SQU:DRIV PWM") == -241);
-
+    CHECK(err_of("SOUR:FUNC:MODE LIN") == -241);
     // the Owon forms are gone
     CHECK(expect(":FUNC?", "error\n"));
     CHECK(err_of(":CHAN ON") == SCPI_ERR_UNDEFINED_HEADER && !on);
