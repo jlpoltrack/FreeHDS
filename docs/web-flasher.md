@@ -2,7 +2,8 @@
 
 `flasher/` is one web page with the two ways FreeHDS gets onto a scope, so no Python is needed:
 
-1. **Update over USB** through our resident loader, as `tools/oscupdate.py` does ([loader-and-updates.md](loader-and-updates.md)).
+1. **Update over USB** through our resident loader, and our FPGA image to the running main image, which installs it by
+   itself, as `tools/oscupdate.py` does ([loader-and-updates.md](loader-and-updates.md), [gateware.md](gateware.md#by-itself)).
 2. **First install with a debug probe** (CMSIS-DAP over WebUSB), as `tools/re/mcuflash.py` does, with a full backup first and the
    way back to stock from it (built; backup and install tried on hardware, restore not yet: section 3).
 
@@ -53,14 +54,40 @@ spare slot*. The same path finds a scope already in the loader (a cut-short upda
 - `src/fw/update.ts`: `oscupdate.py`'s USB sequence over an injected pipe: `*IDN?`, `:SYSTem:LOADer`, reopen,
   `:LOADer:LAYout?` and the image checks (`check_image`), `:LOADer:BEGin`, `:LOADer:DATA` lines of 112 bytes with an
   error check every 64, `:LOADer:END?`, `:LOADer:RUN`, then waits for the main image's `*IDN?`.
+- `src/fw/fpga.ts` (2026-12-21): our FPGA image, packed by `tools/gateware.py pack`, to the running main image, as
+  `oscupdate.py` `store_fpga` over USB. It only stores the image: the scope's firmware installs it (`gwinstall.c`,
+  `gwauto.c`); nothing here writes the FPGA's flash, and no Restore, `KEEP`, `BEGin` or `INST`/`AUTO` setting is sent.
+  Before anything is opened: the file's header and both CRCs (`fpga_package`), and with a firmware picked too, its
+  `FPGA-MAP:<n>` against the image's VERSION (`firmware_map`, `sort_files`); the firmware then goes first. To the main
+  image: `*IDN?` (the loader is refused), `:SYST:GATE:STOR?` (the same image already there: nothing sent, its install
+  followed as below; `error`: a firmware that takes none), `INST?` while an earlier install is busy, `STOR:BEG`, `STOR:STAT?` until erased, one
+  answered `:SYST:GATE:STOR:PUT? <offset>,<base64>,<CRC-32>` line of 160 bytes at a time (a damaged line or a lost
+  reply is sent again from the count the scope gives), `STOR:END`, `STOR:STAT?` until `done`. Then it follows the
+  scope's own install: `INST?` (percent) and `AUTO?` (what it waits for, or why it won't) every 1.5 s, and stops asking
+  once it is done, since the scope loads the new image only after 10 s without a command. `INST?` keeps the last
+  install's result, maybe an older image's, so only an install seen busy counts. Before that, an image that runs already
+  is told by `INFO?` (`freehds`) and its BUILD registers (`:DEBug:FPGA? 6` and `7`, reads), since `gwauto.c` then says
+  nothing; one installed while nobody watched by `AUTO?`'s "Loads when the scope is idle" or "Switch off and on to
+  finish". A refusal the scope keeps (another register map, a choice it holds, three tries) ends the watch with the
+  scope's words; the dialog's Stop watching leaves the scope to finish alone. "Done" means the image runs or is
+  installed. With both files, a failure after the firmware ran says the firmware is done.
 - `src/fw/webusb.ts`: the pipe: open, claim the vendor interface (never set the configuration again: it would reset the
   host's drivers on the other interfaces), one read loop into a line buffer.
-- `src/views/FwUpdate.tsx`: pick `app.bin`, show size, CRC-32 and SHA-256, run, progress, log. Its state lives in its
-  own store (`useFwUpdate`), which the landing page opens.
-- Checks: `npm run check:fwupdate` runs the sequence against a fake loader (the image arrives intact; refusals; a failed
-  END). `tools/check_layout.py` compares `src/fw/update.ts`'s layout constants with `layout.h`.
-- `npm run hw:fwupdate -- ../build/app.bin` runs the same code on the scope, node-usb's WebUSB standing in for the
-  browser's. On the owner's unit (2026-12-07, loader V17, from the panel): 258 KB in 10.3 s, the same as
+- `src/views/FwUpdate.tsx`: pick `app.bin`, the FPGA image, or both (told apart by content: the image starts `OSGW`),
+  show what each is, size, CRC-32 and SHA-256, run, progress with what it counts, log; the install's outcome at the
+  end. Its state lives in its own store (`useFwUpdate`), which the landing page opens.
+- Checks: `npm run check:fwupdate` runs both against a fake scope: a fake loader (the image arrives intact; refusals; a
+  failed END) and the main image's store and install as `gateware_scpi.c`, `gwstore.c` and `gwauto.c` answer (a good
+  image stored and installed, and no question after its end; a damaged file or another register map refused before a
+  connection opens; firmware and image picked in either order, the firmware first; a transfer cut short keeps nothing
+  and the next run stores it; a damaged line and a lost reply; the loader, a firmware without the store, a refused,
+  failed or held install, an earlier install running, Stop watching; an image already stored, pending, refused, held
+  or installed, and one the FPGA runs already; an earlier image's result still in `INST?`; another identity).
+  The fake keeps `INST?`'s last result as `gwinstall.c` does. `tools/check_layout.py` compares
+  `src/fw/update.ts`'s layout constants with `layout.h`.
+- `npm run hw:fwupdate -- ../build/app.bin [fpga.bin]` runs the same code on the scope, node-usb's WebUSB standing in
+  for the browser's. Not yet run with an FPGA image (2026-12-21): the transfer's speed and the install's progress over
+  WebUSB are unmeasured. On the owner's unit (2026-12-07, loader V17, from the panel): 258 KB in 10.3 s, the same as
   `oscupdate.py`; the loader's flash writes set the pace, not the USB round trips (16 lines a transfer changed nothing).
 - In Chrome on macOS (owner, 2026-12-07, in the panel): it claims the vendor interface while the OS holds the drive and
   the serial port. The first update asks once for WebUSB access; later ones reuse it.
@@ -152,8 +179,8 @@ Not yet tried from the standalone page on hardware (2026-12-11): the code is the
 
 ## 4. Images from the GitHub release (later)
 
-Picking a `.bin` by hand is clumsy: both dialogs should offer the latest release's image (`app.bin` for the USB update,
-`install.bin` for the first install), with the file picker kept for builds of our own, checking the SHA-256 from the
+Picking a `.bin` by hand is clumsy: both dialogs should offer the latest release's image (`app.bin` and the FPGA image for
+the USB update, `install.bin` for the first install), with the file picker kept for builds of our own, checking the SHA-256 from the
 release notes before writing. Not built: it waits for the repository to go public (release assets of a private
 repository can't be fetched from the browser), and release downloads send no CORS headers, so the Pages build would
 copy the latest release's images and a manifest (tag, sizes, SHA-256) into `dist/` instead.

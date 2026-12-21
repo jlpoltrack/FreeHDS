@@ -2,7 +2,8 @@
 
 One browser page that puts FreeHDS onto an Owon HDS25S over WebUSB (Chrome or Edge on a desktop):
 
-- **Update over USB**: `app.bin` through the scope's resident loader, as `tools/oscupdate.py` does over USB.
+- **Update over USB**: `app.bin` through the scope's resident loader, and the FPGA image to the running firmware, which
+  installs it by itself, as `tools/oscupdate.py` does over USB.
 - **First install with a debug probe**: a CMSIS-DAP v2 probe on the SWD pads backs up the whole flash, installs
   `install.bin` into the app range and restores stock from the backup, as `tools/re/mcuflash.py` does.
 

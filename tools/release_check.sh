@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Everything CI leaves out, before a release: the ARM build, every host test (labelled "full" included) with clang and
-# GCC, the stock boot comparison, the BLE bridge's build (ESP-IDF, tools/idf.sh) and the browser flasher's checks (npm). Needs out/firmware/ (the unit's dump) and .venv (tools/requirements.txt).
+# GCC, the stock boot comparison, the BLE bridge's build (ESP-IDF, tools/idf.sh) and the browser flasher's checks (npm). Needs out/firmware/ (the unit's dump), .venv (tools/requirements.txt) and Verilator (OSS_CAD_SUITE): it fails without the last two.
 # Usage: tools/release_check.sh [--allow-no-dump] [work_dir]   (default build/release-check, kept so reruns only rebuild what changed)
 # --allow-no-dump (before a merge): without the HDS25S dump, skip the stock boot comparison and say so. Never for a release.
 set -e
@@ -48,6 +48,13 @@ for cc in cc "$gcc"; do
 done
 if (( s1 || s2 )); then
   print "host tests failed: see $work/host-*.build.log and *.test.log"
+  exit 1
+fi
+# A test that can't be built skips itself: a release needs them all (an archive copy once ran without the model tests)
+models=$(ctest --test-dir "$work/host-cc" -N -L model | sed -n 's/^Total Tests: //p')
+if (( ${models:-0} < 10 )) \
+   || ! ctest --test-dir "$work/host-cc" -N -R '^hds25s$' | grep -q "Total Tests: 1"; then
+  print "host tests incomplete: the gateware model's or the tools' left out (set OSS_CAD_SUITE for Verilator; .venv or TOOLS_PYTHON)"
   exit 1
 fi
 if grep -q -i "warning" "$work"/host-*.build.log; then

@@ -11,6 +11,16 @@ registers: [gateware-registers.md](gateware-registers.md).
 
 ![Our gateware against Owon's](images/gateware-vs-stock.svg)
 
+## For users: installing our FPGA image
+
+From the first release that carries it, the image is a file of the GitHub release (`freehds-fpga-<version>.fpga`), beside `app.bin`.
+Send both with `python tools/oscupdate.py app.bin freehds-fpga-<version>.fpga` (or with the browser flasher): the firmware keeps the
+image in the scope's data flash and installs it into the FPGA's flash by itself, Owon's staying as the fallback. Leave the scope on
+until it says it is done. The first time, from Owon's design, it then asks you to switch it off and on (Owon's design can't load another);
+later images it loads by itself. **Tested on an HDS242S only: the HDS25S is untested under it**, where the
+ADC clock's timing and the relays' click may differ. Back to Owon's: Settings > System > FPGA image > Restore Stock, and always
+before installing FreeHDS 0.19.0 or older.
+
 ## What is already known
 
 - **FPGA:** Anlogic EG4X20BG256 (EAGLE 20K: 19,600 LUTs, 1088 Kbit BRAM, 193 user I/O), 10.000 MHz oscillator
@@ -118,7 +128,7 @@ waits in the data flash:
 | Step | Where | What |
 |---|---|---|
 | 1 | build host | `python tools/gateware.py pack IMAGE.bin fpga.bin --build <ID>`: the proof of what the image can drive, then a 64-byte header (length, CRC, BUILD, VERSION) and the image. With `gw_build.py`'s `summary.json` beside the image (or `IMAGE.json`) an ID other than the build's is refused |
-| 2 | any computer, USB or BLE | `python tools/oscupdate.py [--ble] [app.bin] fpga.bin` (the firmware first, if given; both must be for the same register map): into the data flash, `0x100000`-`0x1C4FFF` (`src/gwstore.c`), if stock's FAT allows it (below). Nothing is written to the FPGA |
+| 2 | any computer, USB or BLE | `python tools/oscupdate.py [--ble] [app.bin] fpga.bin` (the firmware first, if given; both must be for the same register map), or over USB from the browser flasher's Update over USB, which does the same and shows the install that follows ([web-flasher.md](web-flasher.md)): into the data flash, `0x100000`-`0x1C4FFF` (`src/gwstore.c`), if stock's FAT allows it (below). Nothing is written to the FPGA |
 | 3 | the scope alone | by itself ([below](#by-itself)), or Settings > System > FPGA image > Install, and a question (`src/gwinstall.c`, `gateware_ui.c`; over SCPI `:SYST:GATE:INST FREE`) |
 | 4 | the scope | switched off and on: stock's gateware can't load another image. From ours, "Load now" does it |
 

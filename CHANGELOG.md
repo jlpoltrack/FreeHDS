@@ -4,6 +4,19 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## 0.21.0 (2026-12-21)
+
+- **Our FPGA image is released** (owner, 2026-12-21): `freehds-fpga-0.21.0.fpga` beside `app.bin`, installed by the firmware
+  itself (`oscupdate.py app.bin freehds-fpga-0.21.0.fpga`, or the browser flasher), Owon's kept as the fallback. Passed its
+  bench stages on an HDS242S; **the HDS25S is untested under it** ([docs/gateware.md](docs/gateware.md)).
+- The release check fails when the gateware model's or the tools' tests were left out.
+
+- **The browser flasher sends the FPGA image too.** Update over USB takes `app.bin`, the FPGA image, or both: the firmware
+  first, then the image to it, which the scope keeps and installs by itself; the page shows the install until it is done.
+  A damaged image, or one for another register map than the firmware picked with it, is refused before anything is sent,
+  and a transfer cut short leaves nothing behind: run it again ([web-flasher.md](docs/web-flasher.md)). Run again with the
+  image already on the scope, it follows the install all the same, and it says done only once the image runs or is installed.
+
 ## 0.20.0 (2026-12-21)
 
 - **Trigger out on the compensation terminal, with the next gateware image: the pulse the right way round.** The board inverts the FPGA's line on

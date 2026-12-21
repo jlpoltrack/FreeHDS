@@ -8,7 +8,11 @@ file short. Paths are from the repo's root.
   2026-12-04); then it bumps `VERSION` (`main.c`), tags `v<version>` and makes a GitHub release with `app.bin`, `install.bin`
   and the bridge's `ble_bridge.bin` built from the tag, their SHA-256 in the notes (the pair must match). Build them in a
   `git archive` copy, the bridge with that copy as the current directory and `IDF_PATH` set (`idf.sh` takes the firmware
-  folder from the current directory and the SDK from beside the script). Other tags only mark archives (`pre-squash-*`,
+  folder from the current directory and the SDK from beside the script).
+  **Our FPGA image** (owner, 2026-12-21): from the release's commit, `tools/gw_build.py --top fh_bench_top --commit <hash> --seed <n>`
+  (the first seed that meets timing and passes `drivers.py`), then `tools/gateware.py pack ... --build <ID>`, published as
+  `freehds-fpga-<version>.fpga` with its SHA-256, the seed and the build ID in the notes, never in git. A release whose gateware is
+  unchanged may carry the last one's image again. The notes say on which models it ran (so far the HDS242S; the HDS25S untested). Other tags only mark archives (`pre-squash-*`,
   `layout-v1-migration`, `layout-v2-migration`).
   **Version format X.Y.Z from 0.15.0** (owner, 2026-12-03: one scheme across repos, as ECK and GPIB-Adapters): `VERSION`
   is `"X.Y.Z"`, tags `vX.Y.Z`, CHANGELOG headings `## X.Y.Z (date)`, GitHub release titles "FreeHDS vX.Y.Z" (as ECK's

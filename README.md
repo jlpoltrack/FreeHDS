@@ -89,7 +89,7 @@ install image ([wiring and backups](docs/hardware/README.md)):
     tools/re/mcuflash.py write-app build/install.bin
 
 Or from Chrome or Edge without Python: the browser flasher (`flasher/`, [docs/web-flasher.md](docs/web-flasher.md))
-installs with a CMSIS-DAP probe (backup first, restore from it) and updates over USB.
+installs with a CMSIS-DAP probe (backup first, restore from it) and updates over USB, the FPGA image too.
 
 Later updates go over USB (about 4 s) or BLE (about 15 s), with Python
 (`uv venv && uv pip install -r tools/requirements.txt`, and libusb from Homebrew or your distribution):
