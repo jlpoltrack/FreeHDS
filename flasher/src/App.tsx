@@ -31,13 +31,13 @@ export function App() {
       )}
       <div className="grid gap-4 sm:grid-cols-2">
         <Action icon={<Cpu size={16} className="text-accent" />} title="Update over USB" onClick={openFwUpdate}>
-          For a scope already on FreeHDS: plug it in over USB and pick <b className="text-fg">app.bin</b>, the
-          <b className="text-fg"> FPGA image</b>, or both. The scope's loader takes the firmware, checks it and starts it;
-          the firmware keeps the FPGA image and installs it by itself.
+          For a scope already on FreeHDS: plug it in over USB and update it to the latest release, which comes with this
+          page. The scope's loader takes the firmware, checks it and starts it; the firmware keeps the FPGA image and
+          installs it by itself. Your own build's files can be picked instead.
         </Action>
         <Action icon={<Cable size={16} className="text-accent" />} title="First install with a debug probe" onClick={openSwdInstall}>
           For a scope on Owon's firmware: a CMSIS-DAP probe (such as the Raspberry Pi Debug Probe) on its SWD pads backs
-          up the whole flash, then installs <b className="text-fg">install.bin</b>. Also the way back to stock.
+          up the whole flash, then installs the latest release's <b className="text-fg">install.bin</b>. Also the way back to stock.
         </Action>
       </div>
       <footer className="mt-auto text-xs text-muted">

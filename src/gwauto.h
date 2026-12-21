@@ -15,7 +15,7 @@
 #define GWA_SETTLE_MS 10000U  // after the start
 #define GWA_STORE_MS 3000U    // after a transfer: the host's last questions first
 #define GWA_RETRY_MS 2000U    // between looks at a refusal that can pass
-#define GWA_NOTICE_MS 5000U   // between two notices of the progress
+#define GWA_NOTICE_MS 1000U   // between two notices: under a toast's 1.5 s, so it stays up the whole time (owner)
 #define GWA_ASK_MS 500U       // does anything answer on the FPGA's bus? Asked from the start on
 #define GWA_ASKS 10U          // the same answer in a row is believed, not before GWA_SETTLE_MS
 

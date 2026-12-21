@@ -701,7 +701,7 @@ it says so, off and on. `.venv/bin/python tools/gateware.py status`: stock's; af
 `SAME` against the first session's. If the menu fails: `.venv/bin/python tools/gateware.py restore`. A dark screen after a power-on: leave the scope on for two minutes, it puts stock's back by itself.
 
 **A later session then starts from ours.** A newer image installs over it the same way; golden stays stock's copy. From ours nobody has to switch off and on: the
-image loads by itself after 10 s without a key or a command, with the output off, the scope running, no Single armed and not on the meter screen (F1 Load now does it at once).
+image loads by itself at once, the settings saved first, unless a save or a meter log is in progress (0.21.1; 0.21.0 waited for 10 s without a key or a command, the output off, the scope running, no Single armed and not on the meter screen; F1 Load now does it at once).
 
 **Not tested here:** two channels, peak detect and high resolution with captures that follow by themselves (`test_gw_fast`, `test_gw_zoom`); the limits of either
 noise reject or the filters' corners (`test_gw_trig`); the live panel itself; rare glitches shorter than 10 us, the length of a point in a table of 10 ms (32 ns spikes: `test_gw_fast`).
@@ -729,8 +729,8 @@ averaging and back, at step 6's second scene and back, and where a script first 
 2. **The image installs over the running one and loads by itself, nobody switches off and on.** `.venv/bin/python tools/host/hds.py query "OUTP OFF" "RUN"`, the scope screen on show.
    **WRITE, one approval for all of it: the firmware, the image into the data flash, and the install into the FPGA's flash that follows without a further question:**
    `.venv/bin/python tools/oscupdate.py build/app.bin out/gateware/fh_bench_top-11.fpga`. Then `:SYST:GATE:INST?` every 5 s until `done`. `failed`: its message, `:DEBug:LOG?`, STOP; -10 still runs.
-   Still `idle` after 30 s: `:SYST:GATE:AUTO?` says what it waits for. At `done` the screen says `FPGA update done: loads soon`, and **now send nothing and press nothing for 20 s**: the
-   load waits for 10 s without a key or a command. USB goes away and comes back as the firmware starts over. Then `:DEBug:FPGA? 15` = 511 (31 before: not loaded yet, wait
+   Still `idle` after 30 s: `:SYST:GATE:AUTO?` says what it waits for. At `done` the screen says `FPGA ready: waits for log/save` until it does, and **now send nothing and press nothing for 20 s**: the
+   load comes at once (0.21.0: after 10 s without a key or a command). USB goes away and comes back as the firmware starts over. Then `:DEBug:FPGA? 15` = 511 (31 before: not loaded yet, wait
    again, or F1 Load), `:SYST:GATE:AUTO?` starts with `1`, `:DEBug:LOG?` has the new build's line `FreeHDS gateware: version ...`, `:DEBug:GATEware:FAULt?` starts with `ok,0`: else STOP.
 3. **Trigger out, before anything else:** `.venv/bin/python tools/gw_bench.py trgout` (about three minutes). First how fast Gen Out's offset filter is, by the generator; then Gen Out's idle level while it comes on and goes off, and its pulses, at 1.8, 2.5 and 3.3 V both
    ways round; what must be refused; the terminal's pulse, both delays, its 1 kHz back. `STOP` with `output off`: Gen Out went below -0.3 V or more than 0.3 V over the level: **OWNER** takes the

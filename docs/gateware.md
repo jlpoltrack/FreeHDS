@@ -128,7 +128,7 @@ waits in the data flash:
 | Step | Where | What |
 |---|---|---|
 | 1 | build host | `python tools/gateware.py pack IMAGE.bin fpga.bin --build <ID>`: the proof of what the image can drive, then a 64-byte header (length, CRC, BUILD, VERSION) and the image. With `gw_build.py`'s `summary.json` beside the image (or `IMAGE.json`) an ID other than the build's is refused |
-| 2 | any computer, USB or BLE | `python tools/oscupdate.py [--ble] [app.bin] fpga.bin` (the firmware first, if given; both must be for the same register map), or over USB from the browser flasher's Update over USB, which does the same and shows the install that follows ([web-flasher.md](web-flasher.md)): into the data flash, `0x100000`-`0x1C4FFF` (`src/gwstore.c`), if stock's FAT allows it (below). Nothing is written to the FPGA |
+| 2 | any computer, USB or BLE | `python tools/oscupdate.py [--ble] [app.bin] fpga.bin` (the firmware first, if given; both must be for the same register map), or over USB from the browser flasher's Update over USB, which does the same and shows the install that follows, except that after Restore Stock it sends the image only when asked ([web-flasher.md](web-flasher.md)): into the data flash, `0x100000`-`0x1C4FFF` (`src/gwstore.c`), if stock's FAT allows it (below). Nothing is written to the FPGA |
 | 3 | the scope alone | by itself ([below](#by-itself)), or Settings > System > FPGA image > Install, and a question (`src/gwinstall.c`, `gateware_ui.c`; over SCPI `:SYST:GATE:INST FREE`) |
 | 4 | the scope | switched off and on: stock's gateware can't load another image. From ours, "Load now" does it |
 
@@ -170,9 +170,9 @@ Owner, 2026-12-19: "If there are two slots - we should install ours automaticall
 - **A refusal that can pass** (generator on, battery low) is looked at again every 2 s. **A lasting one** (model, another register
   map, no known stock image, a failed proof) is said once for that image, not at every start.
 - **Meanwhile** the scope works as usual: the FPGA's flash has pins of its own, and a step takes a few ms of the main loop.
-  A notice every 5 s says how far it is and to leave the scope on; a cut is safe, the next start goes on. The generator may be switched on meanwhile.
-- **Then**, from ours: the new image is loaded and the firmware starts over once nothing is lost by it: 10 s without a key or a command,
-  output off, not on the meter screen, no meter log or save, the scope running and not armed for a single. From
+  A notice stays up saying how far it is and to leave the scope on (other notices first); a cut is safe, the next start goes on. The generator may be switched on meanwhile.
+- **Then**, from ours: the new image is loaded and the firmware starts over at once, its settings saved (owner, 2026-12-21; 0.21.0 waited for 10 s without a key or a command,
+  output off, not on the meter screen, the scope running), once no save or meter log is in progress. From
   stock's, which can't load another image: "Switch off and on to finish".
 - **A lasting choice for what is there:** Restore Stock (menu or `INST STOC`), `:SYST:GATE:AUTO OFF`, and every write by a host
   (`KEEP`, `REStore`, `BEGin`: `tools/gateware.py`). It is a mark in the data flash (`gws_choose`, sector `0x1C4000`), not a setting: written when the command returns, before the FPGA's flash is

@@ -6,6 +6,9 @@ import {
   APP_BASE, APP_MAX, checkImage, crc32, hex8, parseLayout, update, UpdateError, vectorsOk, type Opener, type Pipe, type Report,
 } from '../src/fw/update.ts';
 import { firmwareMap, fpgaPackage, sendAll, sortFiles, timing } from '../src/fw/fpga.ts';
+import {
+  fetchRelease, parseRelease, planUpdate, RELEASE_DIR, releaseEntry, releaseUpdateFiles, type Fetch,
+} from '../src/fw/release.ts';
 import { check, passed } from './count.mts';
 
 let MAIN_IDN = 'FreeHDS,HDS25S,0123456789ABCDEF01234567,0.19.0';
@@ -45,9 +48,24 @@ class FakeScope {
   opens = 0;
   lines: string[] = [];
 
-  private reenumerate(to: 'main' | 'loader') {
+  epoch = 0; // a link opened before a re-enumeration stays dead, as WebUSB's
+  private reenumerate(to: 'main' | 'loader', ms = 300, then = () => {}) {
     this.side = 'gone';
-    setTimeout(() => (this.side = to), 300);
+    this.epoch++;
+    if (ms !== Infinity) setTimeout(() => { this.side = to; then(); }, ms);
+  }
+
+  // 0.21.1 restarts with an installed image at once (gwauto.c A_RELOAD): the link drops, the scope comes back after
+  // backMs running it. dropAt: at the INST? that would say done, or at the command after it. 0.21.0 waits and answers
+  gen: '0.21.0' | '0.21.1' = '0.21.1';
+  backMs = 400;
+  dropAt: 'busy' | 'done' = 'busy';
+  restarts = 0;
+  private restartNext = false;
+  private restart() {
+    this.restarts++;
+    this.restartNext = false;
+    this.reenumerate('main', this.backMs, () => { this.build = this.stored!.build; this.auto.text = ''; });
   }
 
   // The main image's FPGA image store and its own install (src/gateware_scpi.c, gwstore.c, gwauto.c)
@@ -129,8 +147,14 @@ class FakeScope {
         if (i.pct >= 100) {
           this.doneAt = this.lines.length;
           Object.assign(i, this.failWith ? { state: 'failed', msg: this.failWith } : { state: 'done', pct: 100, msg: 'FreeHDS image installed' });
-          this.auto.text = this.failWith || (this.running === 'stock' ? 'Switch off and on to finish' : 'Loads when the scope is idle');
+          const reloads = !this.failWith && this.running === 'freehds';
+          this.auto.text = this.failWith || (!reloads ? 'Switch off and on to finish'
+            : this.gen === '0.21.0' ? 'Loads when the scope is idle' : 'Loads once nothing is saving');
           if (/send again/.test(this.failWith)) this.stored = null; // gws_forget
+          if (reloads && this.gen === '0.21.1') {
+            if (this.dropAt === 'busy') { this.restart(); throw new Error('USB link closed'); }
+            this.restartNext = true;
+          }
         }
       }
       return `${i.state},${i.target},${i.pct},${i.msg}`;
@@ -154,6 +178,7 @@ class FakeScope {
 
   answer(line: string): string | null {
     this.lines.push(line);
+    if (this.restartNext) { this.restart(); throw new Error('USB link closed'); }
     const [head, arg = ''] = line.split(' ', 2);
     if (head === '*IDN?') return this.side === 'loader' ? LOADER_IDN : MAIN_IDN;
     if (is(head, ':SYSTem:ERRor?')) return this.errors.shift() ?? '0,"No error"';
@@ -204,9 +229,10 @@ class FakeScope {
     }
     this.opens++;
     let replies: string[] = [], open = true;
+    const epoch = this.epoch;
     const pipe: Pipe = {
       write: async (line) => {
-        if (!open || this.side === 'gone' || this.cut) throw new Error('USB link closed');
+        if (!open || this.side === 'gone' || this.cut || epoch !== this.epoch) throw new Error('USB link closed');
         const r = this.answer(line);
         if (r !== null) replies.push(r);
       },
@@ -365,28 +391,63 @@ const fpga = packed(20_011), fpgaImg = fpga.subarray(64); // not a multiple of t
   }
 }
 
-// --- the image alone: stored whole, the scope's own install followed to its end, then left alone
+// --- the image alone: stored whole, the scope's own install followed to its end, through 0.21.1's restart with it
 {
   const s = new FakeScope(), { out, r } = reporter();
   const res = await sendAll([fpga], s.opener, r);
   assert.deepEqual(s.stored?.data, fpgaImg); check();
   assert.equal(res.idn, null); check();
   assert.equal(res.image?.done, true); check();
-  assert.match(res.image!.text, /left alone for 10 s/); check();
+  assert.match(res.image!.text, /restarted and runs the new FPGA image/); check();
   assert.equal(s.installs, 1); check();
-  assert.equal(s.askedAfterDone, 0); check(); // a command now would hold up the scope's reload
+  assert.equal(s.restarts, 1); check();
+  assert.equal(s.opens, 2); check(); // the same scope opened again after its restart
+  assert.equal(s.askedAfterDone, 0); check();
   assert.deepEqual(out.last, [100, 100]); check();
   assert.ok(out.stages.some((t) => /installs the FPGA image: leave it on/.test(t))); check();
   assert.ok(!s.lines.includes(':SYSTem:LOADer')); check();
   assert.deepEqual(gateLines(s).filter((l) => !ALLOWED.test(l)), []); check();
   assert.deepEqual(s.lines.filter((l) => /^:DEB/i.test(l) && !/^:DEBug:FPGA\? [67]$/.test(l)), []); check(); // reads of BUILD only
   assert.ok(s.lines.every((l) => l.length <= 256), 'every line fits SCPI_LINE_MAX'); check();
-  // the same image again, installed meanwhile and waiting for a quiet moment to load: nothing sent, said as installed
+  // the same image again, running now: nothing sent
   const begun = s.lines.length;
   const again = await sendAll([fpga], s.opener, quiet);
-  assert.match(again.image!.text, /left alone for 10 s/); check();
+  assert.match(again.image!.text, /runs this image already/); check();
   assert.equal(s.installs, 1); check();
   assert.ok(!s.lines.slice(begun).some((l) => l.startsWith(':SYST:GATE:STOR:BEG'))); check();
+}
+
+// --- 0.21.1's restart a command later (INST? said done first); 0.21.0, which answers on and loads after 10 s alone;
+// and a scope that never comes back
+{
+  const late = new FakeScope();
+  late.dropAt = 'done';
+  const l = await sendAll([fpga], late.opener, quiet);
+  assert.deepEqual([l.image?.done, late.restarts], [true, 1]); check();
+  assert.match(l.image!.text, /restarted and runs/); check();
+
+  const old = new FakeScope(), { out, r } = reporter();
+  old.gen = '0.21.0';
+  const o = await sendAll([fpga], old.opener, r);
+  assert.equal(o.image?.done, true); check();
+  assert.match(o.image!.text, /left alone for 10 s/); check();
+  assert.equal(old.askedAfterDone, 0); check(); // a command now would hold up its reload
+  assert.equal(old.opens, 1); check();
+  assert.deepEqual(out.last, [100, 100]); check();
+  // installed while nobody watched, waiting for its quiet moment: nothing sent, said as installed
+  const begun = old.lines.length;
+  assert.match((await sendAll([fpga], old.opener, quiet)).image!.text, /left alone for 10 s/); check();
+  assert.ok(!old.lines.slice(begun).some((x) => x.startsWith(':SYST:GATE:STOR:BEG'))); check();
+
+  const gone = new FakeScope();
+  gone.backMs = Infinity;
+  timing.back = 600;
+  const t0 = Date.now();
+  const g = await sendAll([fpga], gone.opener, quiet);
+  assert.equal(g.image?.done, false); check();
+  assert.match(g.image!.text, /did not come back with the new FPGA image within 1 s/); check();
+  assert.ok(Date.now() - t0 < 5000); check();
+  timing.back = 5000;
 }
 
 // --- the image already stored but not installed (a run after Stop watching or a lost link): its install is followed
@@ -406,13 +467,36 @@ const fpga = packed(20_011), fpgaImg = fpga.subarray(64); // not a multiple of t
   assert.equal(r2.image?.done, false); check();
   assert.match(r2.image!.text, /Not installed: System menu/); check();
 
-  const held = new FakeScope(); // stored, then Restore Stock
+  const held = new FakeScope(); // stored, then Restore Stock: sent anyway, the same CRC doesn't end that choice
   preload(held, fpga);
   held.auto = { held: true, text: '' };
   held.look();
-  const r3 = await sendAll([fpga], held.opener, quiet);
+  const r3 = await sendAll([fpga], held.opener, quiet, true);
   assert.equal(r3.image?.done, false); check();
   assert.match(r3.image!.text, /earlier choice/); check();
+}
+
+// --- Restore Stock on the scope (AUTO? 0): the firmware goes, the image doesn't, unless sent anyway
+{
+  const s = new FakeScope(), app = firmware(1, 8192);
+  s.auto = { held: true, text: '' };
+  s.running = 'stock';
+  const res = await sendAll([app, fpga], s.opener, quiet);
+  assert.deepEqual(s.flash, app); check();
+  assert.deepEqual([res.idn, res.image?.done, res.image?.held], [MAIN_IDN, false, true]); check();
+  assert.equal(res.image!.text, "Owon's FPGA design was chosen on the scope (Restore Stock): our image isn't sent."); check();
+  assert.deepEqual(gateLines(s), [':SYST:GATE:AUTO?']); check(); // nothing stored: the choice stands
+  assert.equal(s.auto.held, true); check();
+  // Install our FPGA image anyway: stored, which ends the choice (another CRC), and installed
+  const any = await sendAll([fpga], s.opener, quiet, true);
+  assert.deepEqual(s.stored?.data, fpgaImg); check();
+  assert.deepEqual([s.auto.held, s.installs, any.image?.done, any.image?.held], [false, 1, true, undefined]); check();
+  assert.match(any.image!.text, /Switch the scope off and on/); check(); // stock's gateware ran: no reload
+  const unread = new FakeScope(); // a choice it can't read holds it back the same way, and says so
+  unread.auto = { held: true, text: 'Choice unreadable: System menu' };
+  const u = await sendAll([fpga], unread.opener, quiet);
+  assert.match(u.image!.text, /Restore Stock; Choice unreadable: System menu\): our image isn't sent/); check();
+  assert.equal(unread.stored, null); check();
 }
 
 // --- the FPGA runs this image already: gwauto.c says nothing, and the flasher tells it by the BUILD registers
@@ -536,9 +620,9 @@ const fpga = packed(20_011), fpgaImg = fpga.subarray(64); // not a multiple of t
   assert.match(b.image!.text, /run this again to send it/); check();
   assert.doesNotMatch(b.image!.text, /next start/); check();
 
-  const held = new FakeScope(); // a choice it can't read holds the automatic install back
+  const held = new FakeScope(); // a choice it can't read holds the automatic install back, even sent anyway
   held.auto = { held: true, text: 'Choice unreadable: System menu' };
-  const h = await sendAll([fpga], held.opener, quiet);
+  const h = await sendAll([fpga], held.opener, quiet, true);
   assert.match(h.image!.text, /earlier choice.*Choice unreadable/); check();
   assert.equal(held.installs, 0); check();
 
@@ -552,6 +636,103 @@ const fpga = packed(20_011), fpgaImg = fpga.subarray(64); // not a multiple of t
   const w = await sendAll([fpga], watched.opener, { ...quiet, stopped: () => true });
   assert.match(w.image!.text, /Stopped watching/); check();
   assert.deepEqual(watched.stored?.data, fpgaImg); check();
+}
+
+// ===== The release that comes with the page (src/fw/release.ts) =====
+const hexOf = async (d: Uint8Array) => Buffer.from(await crypto.subtle.digest('SHA-256', d as Uint8Array<ArrayBuffer>)).toString('hex');
+// release/ as the Pages build writes it: the files and their release.json; SERVE overrides what is served
+async function site(version: string, files: Record<string, Uint8Array>, serve: Record<string, Uint8Array> = {}) {
+  const entries = await Promise.all(Object.entries(files).map(async ([name, d]) => ({ name, size: d.length, sha256: await hexOf(d) })));
+  const json = { tag: `v${version}`, version, files: entries };
+  const got: string[] = [];
+  const fetchFn: Fetch = async (url) => {
+    got.push(url);
+    const name = url.replace(/^\.\/release\//, '');
+    if (name === 'release.json') return Response.json(json);
+    const d = serve[name] ?? files[name];
+    return d ? new Response(d as Uint8Array<ArrayBuffer>) : new Response('', { status: 404 });
+  };
+  return { json, fetchFn, got };
+}
+const relApp = firmware(1, 6000);
+
+// --- release.json: read as the workflow writes it; anything malformed refused
+{
+  const { json, fetchFn } = await site('0.21.0', { 'app.bin': relApp, 'freehds-fpga-0.21.0.fpga': fpga, 'install.bin': install });
+  const rel = (await fetchRelease(RELEASE_DIR, fetchFn))!;
+  assert.deepEqual([rel.tag, rel.version, rel.files.length], ['v0.21.0', '0.21.0', 3]); check();
+  assert.equal(releaseEntry(rel, 'fpga')?.name, 'freehds-fpga-0.21.0.fpga'); check();
+  assert.equal(releaseEntry(rel, 'install.bin')?.size, install.length); check();
+  const f0 = json.files[0];
+  for (const [bad, why] of [
+    [null, /not an object/], [{ ...json, tag: 'v0.20.0' }, /tag and version/], [{ ...json, files: 'x' }, /no file list/],
+    [{ ...json, files: [{ ...f0, name: '../app.bin' }] }, /a file name/], [{ ...json, files: [{ ...f0, size: 1.5 }] }, /size/],
+    [{ ...json, files: [{ ...f0, sha256: 'AB' }] }, /SHA-256/],
+    [{ ...json, files: [{ ...f0, name: 'freehds-fpga-a.fpga' }, { ...f0, name: 'freehds-fpga-b.fpga' }] }, /more than one FPGA/],
+  ] as [unknown, RegExp][]) { assert.throws(() => parseRelease(bad), why); check(); }
+  assert.equal(await fetchRelease(RELEASE_DIR, async () => new Response('', { status: 404 })), null); check(); // a page without one
+}
+
+// --- a file that isn't release.json's: refused before any connection
+{
+  const tampered = relApp.slice(); tampered[3000] ^= 1;
+  const a = await site('0.21.0', { 'app.bin': relApp, 'freehds-fpga-0.21.0.fpga': fpga }, { 'app.bin': tampered });
+  await assert.rejects(releaseUpdateFiles((await fetchRelease(RELEASE_DIR, a.fetchFn))!, RELEASE_DIR, a.fetchFn), /app\.bin: its SHA-256 differs/); check();
+  const b = await site('0.21.0', { 'app.bin': relApp, 'freehds-fpga-0.21.0.fpga': fpga }, { 'freehds-fpga-0.21.0.fpga': fpga.subarray(0, 1000) });
+  await assert.rejects(releaseUpdateFiles((await fetchRelease(RELEASE_DIR, b.fetchFn))!, RELEASE_DIR, b.fetchFn), /1000 bytes, the release says/); check();
+  const c = await site('0.21.0', { 'app.bin': relApp, 'freehds-fpga-0.21.0.fpga': packed(500, 2) }); // the pair apart
+  await assert.rejects(releaseUpdateFiles((await fetchRelease(RELEASE_DIR, c.fetchFn))!, RELEASE_DIR, c.fetchFn), /map 1.*map 2/); check();
+  const d = await site('0.21.0', { 'install.bin': install });
+  await assert.rejects(releaseUpdateFiles((await fetchRelease(RELEASE_DIR, d.fetchFn))!, RELEASE_DIR, d.fetchFn), /no app\.bin/); check();
+}
+
+// --- the whole release to an older scope: both files, firmware first; again: up to date, nothing sent
+{
+  const { fetchFn, got } = await site('0.21.0', { 'app.bin': relApp, 'freehds-fpga-0.21.0.fpga': fpga });
+  const rel = (await fetchRelease(RELEASE_DIR, fetchFn))!;
+  const files = await releaseUpdateFiles(rel, RELEASE_DIR, fetchFn);
+  assert.ok(got.every((u) => u.startsWith('./release/'))); check(); // the page's own folder: no other origin
+  const s = new FakeScope();
+  const plan = await planUpdate(files, rel.version, s.opener);
+  assert.equal(plan.running, '0.19.0'); check();
+  assert.deepEqual(plan.send, [relApp, fpga]); check();
+  await sendAll(plan.send, s.opener, quiet);
+  assert.deepEqual([s.flash, s.stored?.data], [relApp, fpgaImg]); check();
+  const ours = MAIN_IDN;
+  MAIN_IDN = MAIN_IDN.replace(/[^,]*$/, '0.21.0'); // the fake's main image starts as the new version
+  s.build = fpgaPackage(fpga).build; // and the FPGA loads the new image
+  const before = s.lines.length;
+  const again = await planUpdate(files, rel.version, s.opener);
+  assert.deepEqual([again.running, again.fpgaRuns, again.send.length], ['0.21.0', true, 0]); check();
+  assert.deepEqual(s.lines.slice(before).filter((l) => !/^(\*IDN\?|:SYST:GATE:INFO\?|:DEBug:FPGA\? [67])$/.test(l)), []); check(); // questions only
+  // the firmware the release's, its FPGA image not running yet: only the image goes
+  s.build = 0x0badc0de;
+  assert.deepEqual((await planUpdate(files, rel.version, s.opener)).send, [fpga]); check();
+  // a bench build of the same version is not the release's firmware
+  MAIN_IDN = MAIN_IDN.replace(/[^,]*$/, '0.21.0+bench-e6');
+  assert.deepEqual((await planUpdate(files, rel.version, s.opener)).send, [relApp, fpga]); check();
+  MAIN_IDN = ours;
+}
+
+// --- a release without an FPGA image: the firmware alone; a scope in its loader gets it whatever it ran
+{
+  const { fetchFn } = await site('0.21.0', { 'app.bin': relApp, 'install.bin': install });
+  const rel = (await fetchRelease(RELEASE_DIR, fetchFn))!;
+  const files = await releaseUpdateFiles(rel, RELEASE_DIR, fetchFn);
+  assert.equal(files.fpga, undefined); check();
+  const s = new FakeScope();
+  const plan = await planUpdate(files, rel.version, s.opener);
+  assert.deepEqual(plan.send, [relApp]); check();
+  const res = await sendAll(plan.send, s.opener, quiet);
+  assert.deepEqual([res.idn, res.image], [MAIN_IDN, null]); check();
+  assert.deepEqual(gateLines(s).filter((l) => !/^:SYST:GATE:INFO\?$/.test(l)), []); check(); // nothing of the FPGA's but a question
+  const l = new FakeScope();
+  l.side = 'loader';
+  assert.deepEqual((await planUpdate(files, rel.version, l.opener)).send, [relApp]); check();
+  const ours = MAIN_IDN;
+  MAIN_IDN = 'OpenOSC,DS1052,0123456789ABCDEF01234567,0.21.0';
+  await assert.rejects(planUpdate(files, rel.version, new FakeScope().opener), /not a FreeHDS scope/); check();
+  MAIN_IDN = ours;
 }
 
 passed('fwupdate');

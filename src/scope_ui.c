@@ -1297,5 +1297,7 @@ uint32_t scope_ui_flush_us(void) { return frame_us(); }
 void scope_ui_redraw(void) { force = true; }  // after an overlay drawn by someone else (power_ui.c)
 
 void scope_ui_toast(const char *text, uint32_t now) { toast(text, "", now); }
+// Free for a progress notice: no toast up, or the FPGA install's own (it changes with the percentage)
+bool scope_ui_toast_free(uint32_t now) { return (int32_t)(now - toast_until) >= 0 || !strncmp(view.toast, "FPGA", 4); }
 
 uint32_t scope_ui_state(void) { return ui_menu_state(&menu); }

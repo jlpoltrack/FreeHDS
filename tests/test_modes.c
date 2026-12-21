@@ -60,6 +60,7 @@ void scope_ui_key(int key, uint32_t now) { (void)key, (void)now; }
 void scope_ui_hold(int key, uint32_t now) { (void)key, (void)now; }
 void scope_ui_repeat(int key, unsigned n, uint32_t now) { (void)key, (void)n, (void)now; }
 void scope_ui_toast(const char *text, uint32_t now) { (void)text, (void)now; }
+bool scope_ui_toast_free(uint32_t now) { return (void)now, true; }
 uint32_t scope_ui_state(void) { return 0; }
 uint16_t scope_ui_palette_cd(void) { return 0; }
 bool scope_ui_single_save_due(uint32_t now, uint32_t *since) { return (void)now, (void)since, false; }
@@ -78,6 +79,7 @@ void meter_ui_key(int key, uint32_t now) { (void)key, (void)now; }
 void meter_ui_hold(int key, uint32_t now) { (void)key, (void)now; }
 void meter_ui_repeat(int key) { (void)key; }
 void meter_ui_toast(const char *text, uint32_t now) { (void)text, (void)now; }
+bool meter_ui_toast_free(uint32_t now) { return (void)now, true; }
 uint32_t meter_ui_state(void) { return 0; }
 void gen_ui_enter(void) {}
 bool gen_present(void) { return true; }
@@ -93,6 +95,7 @@ void gen_ui_key(int key, uint32_t now) { (void)key, (void)now; }
 void gen_ui_repeat(int key, uint32_t now) { (void)key, (void)now; }
 bool gen_ui_poll(uint32_t now) { return (void)now, false; }
 void gen_ui_toast(const char *text, uint32_t now) { (void)text, (void)now; }
+bool gen_ui_toast_free(uint32_t now) { return (void)now, true; }
 uint32_t gen_ui_state(void) { return 0; }
 void logs_app_saved(bool scope, uint32_t now) { (void)scope, (void)now; }
 void meter_session(struct meter_session *s) { memset(s, 0, sizeof *s); }

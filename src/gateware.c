@@ -138,17 +138,6 @@ static const struct gw_hw hw = {running, power_ok, map, blocked};
 
 // --- the automatic install's view of the scope (gwauto.h) ---
 
-#define IDLE_MS 10000U  // without a key or a command line, before the scope starts over
-
-static uint32_t last_use;  // of a key or a command link
-
-static void note_use(uint32_t now) {
-    static uint32_t lines;
-    uint32_t n = scpi_lines() + uart_scpi_lines();
-    if (n != lines || keys_code() != KEYS_IDLE) last_use = now;
-    lines = n;
-}
-
 SLOW static bool calm(void) {
     return !res_replying() && !autoset_active() && !selfcal_active() && !shots_busy() && !waves_busy() && !scrpng_active() &&
            !power_ui_shown() && !gateware_ui_shown();
@@ -160,20 +149,14 @@ SLOW static bool dark(void) {
     return fpga_read(SCOPE_HW_ID0) != SCOPE_HW_ID0_IS && fpga_read(SCOPE_HW_ID1) != SCOPE_HW_ID1_IS;
 }
 
-// A stopped record, an armed single, a save, a meter reading or log and the output would all be lost
-SLOW static bool may_reload(void) {
-    struct scope_trigger t;
-    struct scope_info si;
-    scope_trigger(&t);
-    scope_info(&si);
-    return calm() && board_millis() - last_use >= IDLE_MS && !gen_is_on() && modes_current() != MODE_METER &&
-           !logs_app_meter_log() && !shots_active() && !waves_active() && si.running && t.sweep != SCOPE_SWEEP_SINGLE;
-}
+// At once (owner, 2026-12-21: no idle wait), but not through a save or a meter log; the settings are saved on the way out
+SLOW static bool may_reload(void) { return calm() && !logs_app_meter_log() && !shots_active() && !waves_active(); }
 
 SLOW static uint32_t build(void) { return fpga_read(FH_BUILD) | (uint32_t)fpga_read(FH_BUILD + 1U) << 16; }
 
 SLOW static void notice(const char *text, bool last) {
-    modes_toast(text, board_millis());
+    if (last) modes_toast(text, board_millis());
+    else modes_toast_behind(text, board_millis());  // "Battery low" and the like stay readable
     if (last) gateware_ui_tell(text);
     if (last) log_printf("FPGA image: %s", text);
 }
@@ -193,7 +176,6 @@ void gateware_poll(void) {
     gws_poll(board_millis());
     ff_poll();
     gwi_poll();
-    note_use(board_millis());
     gwauto_poll(board_millis());
     if (was && !gwi_active()) {
         struct gwi_status st;

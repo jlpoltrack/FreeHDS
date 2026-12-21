@@ -334,15 +334,19 @@ after each step, and a screen or power change, or the loader, cancels it the sam
 ## FPGA image
 
 The scope can run FreeHDS's own image in its FPGA instead of stock's. A release carries it as `freehds-fpga-<version>.fpga`:
-take it with the same release's `app.bin`. It has run on an HDS242S; on the HDS25S it is untested. Send it from the browser
-flasher's **Update over USB** (pick `app.bin` and the `.fpga` file together, or the `.fpga` file alone; the page shows the install
-until it is done), or with `python tools/oscupdate.py app.bin freehds-fpga-<version>.fpga` (or `--ble`; the `.fpga` file alone
-works too). Both only hand it to the scope's firmware, which installs it.
+take it with the same release's `app.bin`. It has run on an HDS242S; on the HDS25S it is untested. The browser flasher
+(https://jlpoltrack.github.io/FreeHDS/) sends it with nothing to download: **Update over USB**, then **Update to
+<version>** gives the scope the latest release's firmware and FPGA image, whichever it lacks, says so when it has both,
+and shows the install until it is done, through the scope's restart with the new image (**Use my own files instead**
+takes a build of your own). After **Restore Stock** on the scope it sends no FPGA image unless you click **Install our
+FPGA image anyway**. Or with
+`python tools/oscupdate.py app.bin freehds-fpga-<version>.fpga` (or `--ble`; the `.fpga` file alone works too). Both only
+hand it to the scope's firmware, which installs it.
 
 The scope then **installs it by itself**, within seconds: it keeps a copy of stock's image, the first time also tests putting that back, writes
 FreeHDS's and checks it. This takes a minute or two, and you can go on using the scope; a notice shows how far it is. Leave the scope on if you can: switched off,
 it starts with stock's image and goes on next time. The first time, with stock's design still in the FPGA (it can't load another), it asks you at the end to
-**switch the scope off and on**; a later update loads without that, once the scope has been idle for 10 s with the generator off. It waits while the generator is on or the battery is low, and says so if it can't install.
+**switch the scope off and on**; a later update restarts the scope with it at once (it waits only for a save or a running meter log). It waits while the generator is on or the battery is low, and says so if it can't install.
 
 Settings > System > **FPGA image** (scope screen) shows what the FPGA runs and what is stored:
 

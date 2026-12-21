@@ -20,7 +20,7 @@ OpenOSC device, so the live page at https://fyfar.github.io/openosc-panel/ refus
 
 | | FreeHDS answers | The fork |
 |---|---|---|
-| USB | 1209:0002 (main image and loader); product string `FreeHDS HDS25S` | Web Serial's port filter, with our IDs added |
+| USB | 1209:0002 (main image and loader); product string `FreeHDS` | Web Serial's port filter, with our IDs added |
 | `*IDN?` | `FreeHDS,HDS25S,<serial>,<version>` | takes any `FreeHDS,...` as an HDS25S board, a sister model's name ([models.md](models.md)) included |
 | `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,OPENOSC=0.23.7,CHAN=2,REC=8000,...` | `MODEL=` picks the board's limits; `OPENOSC=` is the OpenOSC command level its feature gates compare, in place of our version |
 

@@ -20,13 +20,14 @@ export const timing = {
   busy: 1000, // between two looks at an earlier install
   erase: 200, // between two looks at its data flash
   start: 90_000, // for its install to begin while it names nothing it waits for
+  back: 30_000, // for the scope to come back on USB after its restart with the new image
 };
 const INSTALL_MS = 600_000; // the scope's own install, waited for
 const ERASE_MS = 180_000; // 157 sectors, 800 ms each at worst, 45 ms typical
 // What the scope's AUTO? names while it waits (gateware.c blocked(), gwauto.c wait_step): anything else ends the wait
 const PASSING = ['Waits for a quiet moment', 'Switch the generator off first', 'Battery low: connect USB'];
 const FINISH = 'Switch off and on to finish'; // gwauto.c finish_text: in the FPGA's flash, loaded at the next power-on
-const RELOAD = 'Loads when the scope is idle'; // gwauto.c run_step: the stored image installed, loaded at a quiet moment
+const RELOAD = ['Loads once nothing is saving', 'Loads when the scope is idle']; // gwauto.c run_step: installed, about to load (0.21.0's text second)
 
 export type FpgaPackage = { img: Uint8Array; build: number; version: number };
 
@@ -77,14 +78,19 @@ export const putLine = (img: Uint8Array, off: number, n: number) => {
   return `${PUT}? ${off},${b64(part)},${hex8(crc32(part))}`;
 };
 
+// FreeHDS's main image on P, or refused
+async function mainImage(p: Pipe) {
+  const idn = await query(p, '*IDN?');
+  if (isLoader(idn)) throw new UpdateError('the loader runs: the FPGA image goes to the main image, start that first (power off and on)');
+  if (!isFreeHds(idn)) throw new UpdateError(`not a FreeHDS scope: ${idn}`);
+}
+
 // Sends the packed image to the main image on P; false: the scope holds it already
 export async function storeFpga(data: Uint8Array, p: Pipe, r: Report): Promise<boolean> {
   const { img, build, version } = fpgaPackage(data);
   const crc = crc32(img);
   r.stage?.('Asking the scope about its FPGA image');
-  const idn = await query(p, '*IDN?');
-  if (isLoader(idn)) throw new UpdateError('the loader runs: the FPGA image goes to the main image, start that first (power off and on)');
-  if (!isFreeHds(idn)) throw new UpdateError(`not a FreeHDS scope: ${idn}`);
+  await mainImage(p);
   const held = await query(p, ':SYST:GATE:STOR?').catch(() => 'error');
   if (held === 'error') throw new UpdateError('this firmware takes no FPGA image: update it first (app.bin)');
   if (held === `${img.length},${hex8(crc)},${hex8(build)},${version}`) {
@@ -152,35 +158,74 @@ export async function storeFpga(data: Uint8Array, p: Pipe, r: Report): Promise<b
   return true;
 }
 
-export type Installed = { done: boolean; text: string };
+// held: not sent, by the scope's lasting choice of Owon's design (sendAll's ANYWAY overrides it)
+export type Installed = { done: boolean; text: string; held?: boolean };
 
 // Does the FPGA run the image with BUILD? INFO?'s second field, then our gateware's BUILD registers 06 and 07 (read only;
 // docs/gateware-registers.md). gwauto.c says nothing then, as for an image it hasn't looked at yet
-async function runs(p: Pipe, build: number): Promise<boolean> {
+export async function runs(p: Pipe, build: number): Promise<boolean> {
   if ((await query(p, ':SYST:GATE:INFO?').catch(() => '')).split(',')[1] !== 'freehds') return false;
   const [lo, hi] = [Number(await query(p, ':DEBug:FPGA? 6')), Number(await query(p, ':DEBug:FPGA? 7'))];
   return ((hi << 16 | lo) >>> 0) === build;
 }
 
+// AUTO?: 1|0 (0: the lasting choice holds it back), then what it waits for or ended with
+async function autoState(p: Pipe) {
+  const a = await query(p, ':SYST:GATE:AUTO?').catch(() => 'error');
+  if (a === 'error') return { held: false, text: '' }; // a firmware without it: INST? alone
+  const [on, text] = splitN(a, 1);
+  return { held: on === '0', text: text === '-' ? '' : text };
+}
+
+const STOPPED = 'Stopped watching: the scope goes on by itself and says on its screen when it is done.';
+
+// The open link, replaced when the scope comes back from a restart
+export type Link = { p: Pipe };
+
+// 0.21.1 restarts with the installed image at once (gwauto.c A_RELOAD), so the link drops: wait for the same scope to
+// come back (its serial; WebUSB's grant survives) and tell the image by its BUILD registers
+async function restarted(link: Link, open: Opener, r: Report, build: number): Promise<Installed> {
+  r.stage?.('The scope restarts with the new FPGA image: leave it on');
+  r.progress(100, 100);
+  const end = Date.now() + timing.back;
+  for (;;) {
+    if (r.stopped?.()) return { done: false, text: STOPPED };
+    try {
+      await query(link.p, '*IDN?'); // throws on a dropped link; runs() alone would not
+      if (await runs(link.p, build)) return { done: true, text: 'Installed: the scope restarted and runs the new FPGA image.' };
+    } catch {
+      await link.p.close().catch(() => {});
+      const left = end - Date.now();
+      if (left > 0) {
+        try { link.p = await open(left); continue; } catch { /* not back */ }
+      }
+    }
+    if (Date.now() >= end) break;
+    await sleep(timing.poll);
+  }
+  return { done: false, text: `The scope did not come back with the new FPGA image within ${Math.round(timing.back / 1000)} s. Look at its screen; System > FPGA image shows what it runs.` };
+}
+
 // Follows the scope's own install of the stored image with BUILD, from :SYST:GATE:INST? (state,target,percent,message)
-// and AUTO? (1|0,text). Stops asking once it is done: the scope loads the image only after 10 s without a command.
-// INST? keeps the last install's result, maybe an older image's: only one seen busy here counts
-export async function followInstall(p: Pipe, r: Report, build: number): Promise<Installed> {
-  const auto = async () => {
-    const a = await query(p, ':SYST:GATE:AUTO?').catch(() => 'error');
-    if (a === 'error') return { held: false, text: '' }; // a firmware without it: INST? alone
-    const [on, text] = splitN(a, 1);
-    return { held: on === '0', text: text === '-' ? '' : text };
-  };
-  const reloads = 'Installed. The scope starts over with it once it has been left alone for 10 s (no key, no command, generator off): leave it on.';
+// and AUTO?. 0.21.1 then restarts with it (followed through the link's drop); 0.21.0 loads it after 10 s without a
+// command, so the asking stops. INST? keeps the last install's result, maybe an older image's: only one seen busy counts
+export async function followInstall(link: Link, open: Opener, r: Report, build: number): Promise<Installed> {
+  const reloads = 'Installed. The scope loads it once it has been left alone for 10 s (FreeHDS 0.21.0; later versions at once): leave it on.';
   const t0 = Date.now();
   let started = 0, said = '';
   r.stage?.('Waiting for the scope to start its install');
   r.progress(0, 100);
   await sleep(timing.settle);
   for (;;) {
-    if (r.stopped?.()) return { done: false, text: 'Stopped watching: the scope goes on by itself and says on its screen when it is done.' };
-    const st = splitN(await query(p, ':SYST:GATE:INST?'), 3);
+    if (r.stopped?.()) return { done: false, text: STOPPED };
+    let reply: string;
+    try {
+      reply = await query(link.p, ':SYST:GATE:INST?');
+    } catch (e) {
+      if (started) return restarted(link, open, r, build); // the restart at the install's end
+      throw e;
+    }
+    const st = splitN(reply, 3);
     if (st[0] === 'busy') {
       if (!started) {
         started = Date.now();
@@ -192,18 +237,20 @@ export async function followInstall(p: Pipe, r: Report, build: number): Promise<
     } else if (started) {
       if (st[0] === 'done' && st[1] === 'freehds') {
         r.progress(100, 100);
-        const { text } = await auto();
-        return { done: true, text: text === FINISH ? 'Installed. Switch the scope off and on to finish.' : reloads };
+        const { text } = await autoState(link.p); // no answer: the restart has begun
+        if (text === FINISH) return { done: true, text: 'Installed. Switch the scope off and on to finish.' };
+        return text === RELOAD[1] ? { done: true, text: reloads } : restarted(link, open, r, build);
       }
       const next = /send again/i.test(st[3]) ? 'The scope dropped its stored copy: run this again to send it.' : 'System > FPGA image on the scope shows what it can do next.';
       return { done: false, text: `The install did not finish: ${st[3]}. ${next}` };
     } else {
-      if (await runs(p, build)) {
+      if (await runs(link.p, build)) {
         r.progress(100, 100);
         return { done: true, text: 'The FPGA runs this image already.' };
       }
-      const a = await auto();
-      if (a.text === RELOAD) return { done: true, text: reloads }; // installed while nobody watched
+      const a = await autoState(link.p);
+      if (a.text === RELOAD[0]) return restarted(link, open, r, build); // installed while nobody watched, restarting
+      if (a.text === RELOAD[1]) return { done: true, text: reloads };
       if (a.held)
         return { done: false, text: `The scope keeps the FPGA image it has, by an earlier choice (Restore Stock, or a computer wrote its FPGA flash)${a.text ? `: ${a.text}` : ''}. To install this one: System > FPGA image > Install FreeHDS.` };
       if (a.text === FINISH) return { done: true, text: 'The image is in the FPGA\'s flash already. Switch the scope off and on to finish.' };
@@ -219,9 +266,10 @@ export async function followInstall(p: Pipe, r: Report, build: number): Promise<
 
 export type Result = { idn: string | null; image: Installed | null };
 
-// Firmware first (through the loader), then the FPGA image to the new main image, then its install followed.
-// Both files are checked, and against each other, before anything is sent
-export async function sendAll(picked: Uint8Array[], open: Opener, r: Report): Promise<Result> {
+// Firmware first (through the loader), then the FPGA image to the new main image, then its install followed. Both files
+// are checked, and against each other, before anything is sent. A scope holding Owon's design by a lasting choice
+// (Restore Stock) gets no image unless ANYWAY: storing one with another CRC would end that choice (gwauto.c)
+export async function sendAll(picked: Uint8Array[], open: Opener, r: Report, anyway = false): Promise<Result> {
   const files = sortFiles(picked);
   const res: Result = { idn: null, image: null };
   if (files.app) {
@@ -230,16 +278,23 @@ export async function sendAll(picked: Uint8Array[], open: Opener, r: Report): Pr
   }
   if (!files.fpga) return res;
   if (res.idn) r.firmware?.(res.idn);
-  const p = await open(10000);
+  const link: Link = { p: await open(10000) };
   try {
+    await mainImage(link.p);
+    const a = await autoState(link.p);
+    if (a.held && !anyway) {
+      res.image = { done: false, held: true, text: `Owon's FPGA design was chosen on the scope (Restore Stock${a.text ? `; ${a.text}` : ''}): our image isn't sent.` };
+      r.log(res.image.text);
+      return res;
+    }
     // Already stored (a run after Stop watching or a lost link): its install is followed all the same
-    await storeFpga(files.fpga, p, r);
-    res.image = await followInstall(p, r, fpgaPackage(files.fpga).build).catch((e: Error) => ({
+    await storeFpga(files.fpga, link.p, r);
+    res.image = await followInstall(link, open, r, fpgaPackage(files.fpga).build).catch((e: Error) => ({
       done: false, text: `No answer while it installs (${e.message}): the scope goes on by itself and says on its screen when it is done. Leave it on.`,
     }));
     r.log(res.image.text);
     return res;
   } finally {
-    await p.close();
+    await link.p.close();
   }
 }

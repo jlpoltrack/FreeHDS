@@ -169,8 +169,8 @@ static void run_step(uint32_t now) {
     A.power_on = false;
     if (A.hw->running() == GW_FREEHDS) {
         A.phase = A_RELOAD;
-        A.text = "Loads when the scope is idle";
-        A.hw->notice("FPGA update done: loads soon", false);
+        A.text = "Loads once nothing is saving";
+        A.due = now;
     } else {
         off(finish_text);
         A.hw->notice(finish_text, true);
@@ -257,7 +257,10 @@ void gwauto_poll(uint32_t now) {
     case A_SUM: sum_step(now); return;
     case A_WAIT: wait_step(now); return;
     case A_RELOAD:
-        if (A.hw->may_reload() && gateware_ask_reload()) off("");
+        if (A.hw->may_reload() && gateware_ask_reload()) return off("");
+        if ((int32_t)(now - A.due) < 0) return;
+        A.due = now + GWA_NOTICE_MS;
+        A.hw->notice("FPGA ready: waits for log/save", false);  // in the FPGA's flash, not running yet
         return;
     default: return;
     }

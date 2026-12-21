@@ -427,6 +427,10 @@ class Tests(unittest.TestCase):
             self.assertIs(hds25s._find(None), ours)           # ours only by its product string
         with mock.patch.object(hds25s.usb.core, "find", finder(None, [other])):
             self.assertIsNone(hds25s._find(None))             # a test device sharing the IDs is not taken
+        for name in ("FreeHDS", "FreeHDS HDS25S"):               # 0.21.1's name for every model, and the one before
+            new = Dev(product=name)
+            with mock.patch.object(hds25s.usb.core, "find", finder(None, [other, new])):
+                self.assertIs(hds25s._find(None), new)
 
 
 if __name__ == "__main__":

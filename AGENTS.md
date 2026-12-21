@@ -93,7 +93,7 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   fails its check takes its defaults alone; a bad core (first 48 bytes) refuses the record. Anything else needs a new
   `SETTINGS_VERSION`. Keep a downgrade in mind: older builds check the core and the blocks they know (0.6 refused a core field
   holding new bits, 2026-12-01). A stored list index keeps its order once released.
-- **Settings are written only from `settings_poll`'s quiet moments or at power-off**; the data-flash erase is started ahead
+- **Settings are written only from `settings_poll`'s quiet moments, at power-off, or just before an FPGA reload** (`main.c`, after Auto Setup and self calibration are cancelled, as at power-off); the data-flash erase is started ahead
   and polled, never waited out in the main loop (power-off and Restore defaults wait, bounded).
 - **Dumps, vendor PDFs, Owon code and Owon's FPGA bitstream stay out of git.** The original dumps (MCU flash, option bytes, both
   SPI flashes) are in Tools-Bench `hds25s/out/firmware/`: never delete or move them; tools here read copies in `out/firmware/`
@@ -152,7 +152,7 @@ Commands, UI and code:
 - **OpenOSC's command set is the only SCPI dialect** (owner): its names and reply forms, never two commands for one thing,
   our own names only where OpenOSC has none (`docs/scpi.md`). Check zoyi_gui's parser before changing a reply.
 - **FreeHDS keeps its own identity and never impersonates OpenOSC** (owner, 2026-12-11): USB 1209:0002 for main image
-  and loader (shared, so WebUSB's grant survives the hand-off), product string `FreeHDS HDS25S`, `*IDN?`
+  and loader (shared, so WebUSB's grant survives the hand-off), product string `FreeHDS`, `*IDN?`
   `FreeHDS,HDS25S,<serial>,<version>` (a 242/252/272 its own name, `src/model.c`, `docs/models.md`; the loader's version `loader V<n> slot X`). Fyfar's OpenOSC Panel is used through
   the owner's fork (jlpoltrack/openosc-panel, branch `hds25s-model`), which accepts FreeHDS (`docs/panel.md`).
   `SYST:CAP?` gives `MODEL=HDS25S` and `OPENOSC=<OPENOSC_LEVEL>` (`src/scpi.h`), the OpenOSC command level we answer,
@@ -174,7 +174,9 @@ Commands, UI and code:
   from the User Manual. **GPL-3.0**: copied OpenOSC files keep their notices and source commit; CMSIS Core (Apache-2.0)
   is fetched into `third_party/`, never committed.
 - **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests); run
-  `tools/release_check.sh` once before anything but Markdown is merged into `main` or `gateware`, and before a release; a commit gets the
+  `tools/release_check.sh` once before anything but Markdown is merged into `main` or `gateware`, and before a release; a change confined to `flasher/` and its Pages workflow needs only
+  `npm --prefix flasher ci`, `run build` and `run check` (Node 23.6 or newer), then goes to `main` at once, where the page deploys (owner,
+  2026-12-21: web-only updates in minutes; the workflow runs the checks again); a commit gets the
   tests that cover its change. No commit hook, on any machine (owner, 2026-12-20; before that the check ran at every commit).
 - **One ARM compiler: Arm GNU Toolchain 15.3.Rel2** for releases, CI (`ci.yml` pins it) and the upstream job;
   `CMakeLists.txt` refuses another (owner, 2026-12-05). Change all three together. Reason: Ubuntu's 14.2 built a 1.5 %

@@ -88,8 +88,9 @@ install image ([wiring and backups](docs/hardware/README.md)):
     cmake -S . -B build && cmake --build build         # CMake 3.25+, Arm GNU Toolchain 15.3.Rel2
     tools/re/mcuflash.py write-app build/install.bin
 
-Or from Chrome or Edge without Python: the browser flasher (`flasher/`, [docs/web-flasher.md](docs/web-flasher.md))
-installs with a CMSIS-DAP probe (backup first, restore from it) and updates over USB, the FPGA image too.
+Or from Chrome or Edge without Python or downloads: the browser flasher (https://jlpoltrack.github.io/FreeHDS/;
+`flasher/`, [docs/web-flasher.md](docs/web-flasher.md)) carries the latest release, installs it with a CMSIS-DAP probe
+(backup first, restore from it) and updates over USB, the FPGA image too.
 
 Later updates go over USB (about 4 s) or BLE (about 15 s), with Python
 (`uv venv && uv pip install -r tools/requirements.txt`, and libusb from Homebrew or your distribution):

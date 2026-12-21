@@ -493,10 +493,15 @@ static bool calm(void) { return is_calm; }
 static bool may_reload(void) { return may; }
 static uint32_t fake_build(void) { return fpga_build; }
 static bool fake_dark(void) { return now_running == GW_NONE; }
+static uint32_t shown_at, gap;                 // the last notice of the progress, the longest time without one
+static const char *last_shown;
 static void notice(const char *t, bool last) {
     CHECK(strlen(t) <= 30U && !strchr(t, '\n'));
     if (last) said++, last_said = t;
-    else shown++;
+    else {
+        if (shown && now_ms - shown_at > gap) gap = now_ms - shown_at;
+        shown++, shown_at = now_ms, last_shown = t;
+    }
 }
 static const struct gwa_hw ahw = {unfit, blocked, calm, may_reload, fake_running, fake_dark, fake_build, notice};
 
@@ -531,7 +536,7 @@ static void auto_fresh(void) {
     fresh();
     may = silent = false;
     takes = true;
-    said = shown = 0;
+    said = shown = gap = 0;
     CHECK(store());
     start_over(true);
 }
@@ -580,9 +585,14 @@ static void test_auto_reload(void) {
     CHECK(!gwi_active());
     pass_ms(LONG);
     CHECK(is(FF_PRIMARY, ours, LEN) && gateware_take_reload() == -1 && said == 0);
+    // the toast (1.5 s) stays up through the install and the wait for the reload (owner)
+    CHECK(gap <= 1500U && now_ms - shown_at <= 1500U && !strcmp(last_shown, "FPGA ready: waits for log/save"));
     may = true;
     pass_ms(10);
     CHECK(gateware_take_reload() == 0);
+    unsigned was = shown;
+    pass_ms(5000);
+    CHECK(shown == was);  // loaded: no more
     pass_ms(60000);
     CHECK(gateware_take_reload() == -1);  // once
     start_over(false);                    // it went wrong: an older one still runs. No reload after reload

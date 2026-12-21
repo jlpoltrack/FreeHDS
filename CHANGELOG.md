@@ -4,6 +4,28 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## 0.21.1 (2026-12-21)
+
+- **The browser flasher follows the scope through its restart with the new FPGA image** and says done once the scope is back
+  running it, where every successful install ended with "No answer while it installs". A scope not back within 30 s is said so.
+- **The browser flasher keeps a Restore Stock:** a scope that chose Owon's FPGA design gets the firmware but not our image,
+  which would have ended that choice; **Install our FPGA image anyway** sends it.
+- **An installed FPGA image starts at once** (owner, 2026-12-21): the scope restarts with it as soon as the install is done,
+  the settings saved first, rather than after 10 s with no key pressed. It still waits for a save in progress or a running meter log.
+- **The FPGA install's notice stays on the screen the whole time** with its percentage (it flashed up every 5 s before), giving way
+  to other notices such as "Battery low". It no longer says "done: loads soon" while the new image isn't running yet: the scope
+  restarts with it, or says "FPGA ready: waits for log/save" while a save or a meter log holds it.
+- **The first install leads on to the FPGA image:** once the probe has installed the firmware, the page offers to send our
+  FPGA image over USB (the probe writes only the MCU's flash).
+- **USB: the scope is "FreeHDS"** for every model (it was "FreeHDS HDS25S", also on an HDS242S); the host tools take both names. Loader V27 for the same
+  name during updates, written by the firmware itself at the next update.
+- **The browser flasher carries the latest release: nothing to download.** Update over USB offers **Update to
+  <version>**: it shows the version the scope runs against the release's, sends only what the scope lacks (the firmware,
+  the FPGA image, or both, the firmware first) and says plainly when the scope is up to date. The first install with a
+  probe takes the release's `install.bin` the same way. The files come with the page (its build copies them from the
+  GitHub release, and again at every release) and are checked against the release's SHA-256 before anything connects.
+  Your own build's files can still be picked ([web-flasher.md](docs/web-flasher.md)).
+
 ## 0.21.0 (2026-12-21)
 
 - **Our FPGA image is released** (owner, 2026-12-21): `freehds-fpga-0.21.0.fpga` beside `app.bin`, installed by the firmware

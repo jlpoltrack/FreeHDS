@@ -512,6 +512,14 @@ static void test_stop_toast(void) {
 
 // Segments: their line while they run and stopped, Up and Down through them in Trigger mode, each decoded anew
 // The top bar's rate: whole from 10 up unless an exact half, one decimal below (owner, 2026-12-20)
+// A progress notice gives way to another toast while it is up, and replaces its own (FPGA install, owner 2026-12-21)
+static void test_toast_free(void) {
+    scope_ui_toast("Battery low", 100000);
+    CHECK(!scope_ui_toast_free(100500) && scope_ui_toast_free(101600), "another toast up, then gone");
+    scope_ui_toast("FPGA update 10 %: leave it on", 102000);
+    CHECK(scope_ui_toast_free(102100), "its own notice may be replaced");
+}
+
 static void test_rate_shown(void) {
     ours = true;
     scope_init();
@@ -727,6 +735,7 @@ int main(void) {
     test_decode_fresh();
     test_stop_toast();
     test_rate_shown();
+    test_toast_free();
     test_segments();
     test_trigger_out();
     test_trig_rows_editing();

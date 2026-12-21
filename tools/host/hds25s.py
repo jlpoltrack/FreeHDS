@@ -124,7 +124,7 @@ def _find(backend):
     for vid, pid in OPEN_IDS:
         for d in usb.core.find(find_all=True, idVendor=vid, idProduct=pid, backend=backend) or []:
             try:
-                if d.product in (f"{n} HDS25S" for n in OPEN_NAMES):
+                if d.product in OPEN_NAMES or d.product in (f"{n} HDS25S" for n in OPEN_NAMES):  # "FreeHDS" from 0.21.1
                     return d
             except (ValueError, usb.core.USBError, NotImplementedError):
                 continue

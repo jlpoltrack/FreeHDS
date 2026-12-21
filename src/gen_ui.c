@@ -266,6 +266,8 @@ void gen_ui_repeat(int key, uint32_t now) {
     if (editing || key == KEY_UP || key == KEY_DOWN) gen_ui_key(key, now);
 }
 
+bool gen_ui_toast_free(uint32_t now) { return (int32_t)(now - toast_until) >= 0 || !strncmp(view.toast, "FPGA", 4); }
+
 void gen_ui_toast(const char *text, uint32_t now) {
     toast(text, "", now);
     force = true;

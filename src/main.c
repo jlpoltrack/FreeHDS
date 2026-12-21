@@ -194,7 +194,7 @@ static void scope_log(void) {
 #else
 #define VERSION_L ""
 #endif
-#define VERSION "0.21.0" VERSION_E6 VERSION_G VERSION_L
+#define VERSION "0.21.1" VERSION_E6 VERSION_G VERSION_L
 
 static bool loader_requested, uart_loader_requested;
 
@@ -402,6 +402,10 @@ int main(void) {
         }
         if (!res_replying() && gateware_reload_due()) {
             log_printf("the FPGA loads again, then we start over");
+            autoset_cancel();  // as power_off: their temporary settings aren't the ones to keep
+            selfcal_cancel();
+            scope_relay_release();  // no relay pulse held through the write
+            settings_flush();       // nothing changed just before is lost: the reload no longer waits for a quiet moment
             leave_for_loader(STAGE0_BASE, 0);
         }
         gateware_poll();

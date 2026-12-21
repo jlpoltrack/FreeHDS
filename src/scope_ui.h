@@ -20,6 +20,7 @@ uint32_t scope_ui_flush_us(void);  // the last frame's time, painting and sendin
 void scope_ui_redraw(void);          // full redraw on the next poll (after an overlay)
 uint32_t scope_ui_state(void);     // menu depth | editing << 7 | selected item id << 16; 0 when closed
 void scope_ui_toast(const char *text, uint32_t now);
+bool scope_ui_toast_free(uint32_t now);  // no toast up but the FPGA install's own
 // :SYSTem:TRIM:RUN: starts a Self calibration step unless a prompt, Auto Setup or another run is up; false if not
 bool scope_ui_trim_start(enum selfcal_step step, uint32_t now);
 // The message box and toast, for selfcal_ui.c: a box with its own keys (no Restore-defaults confirm), closed by the caller

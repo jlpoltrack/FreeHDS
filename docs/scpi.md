@@ -1,6 +1,6 @@
 # SCPI reference
 
-Commands the main image answers over USB (`1209:0002`, product string `FreeHDS HDS25S`) and over USART0, the BLE
+Commands the main image answers over USB (`1209:0002`, product string `FreeHDS`) and over USART0, the BLE
 bridge's link. It keeps its own identity, never OpenOSC's (owner, 2026-12-11; `*IDN?` and `SYST:CAP?`
 [below](#openoscs-desktop-commands)); Fyfar's OpenOSC Panel takes it through the owner's fork ([panel.md](panel.md)).
 Since 2026-11-30 OpenOSC's command set is the only dialect (owner): stock's Owon forms are gone, never two

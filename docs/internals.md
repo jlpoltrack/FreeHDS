@@ -691,7 +691,7 @@ Measured on the loopback (the owner's bench script `hds25s/tools/deepcheck.py`, 
 The main image's USB device (`src/usb_comp.c`, which replaces `usb.c` there; the loaders keep `usb.c` and their binaries did not
 change: SHA-256 of `loader_a.bin` and `loader_b.bin` the same before and after, `LOADER_VERSION` stays 10) has four interfaces
 (below). It and the loader share our IDs 1209:0002 (pid.codes; `src/usb.h`), so a browser's WebUSB grant survives the
-jump between them; the product string is `FreeHDS HDS25S`. Loader V24 alone used 0483:572A (2026-12-11, reverted);
+jump between them; the product string is `FreeHDS` (`FreeHDS HDS25S` up to 0.21.0). Loader V24 alone used 0483:572A (2026-12-11, reverted);
 FreeHDS never takes OpenOSC's identity (owner, 2026-12-11; [panel.md](panel.md)).
 
 | Interface | Endpoints | Use |

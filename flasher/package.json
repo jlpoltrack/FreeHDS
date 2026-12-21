@@ -17,7 +17,8 @@
     "check:fwupdate": "node --import ./scripts/ts-resolve.mjs scripts/check-fwupdate.mts",
     "check:swd": "node --import ./scripts/ts-resolve.mjs scripts/check-swd.mts",
     "hw:fwupdate": "node --import ./scripts/ts-resolve.mjs scripts/hw-fwupdate.mts",
-    "hw:swd": "node --import ./scripts/ts-resolve.mjs scripts/hw-swd.mts"
+    "hw:swd": "node --import ./scripts/ts-resolve.mjs scripts/hw-swd.mts",
+    "release:files": "node --import ./scripts/ts-resolve.mjs scripts/release-files.mts"
   },
   "dependencies": {
     "lucide-react": "^1.78.0",

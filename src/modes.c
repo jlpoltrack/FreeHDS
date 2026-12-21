@@ -258,6 +258,14 @@ void modes_key_repeat(int key, unsigned n, uint32_t now) {
     else meter_ui_repeat(key);
 }
 
+void modes_toast_behind(const char *text, uint32_t now) {
+    bool free = mode == MODE_SCOPE ? scope_ui_toast_free(now) : mode == MODE_METER ? meter_ui_toast_free(now) : gen_ui_toast_free(now);
+    if (!free) return;
+    if (mode == MODE_SCOPE) scope_ui_toast(text, now);
+    else if (mode == MODE_METER) meter_ui_toast(text, now);
+    else gen_ui_toast(text, now);
+}
+
 void modes_toast(const char *text, uint32_t now) {
     if (mode == MODE_SCOPE) scope_ui_toast(text, now);
     else if (mode == MODE_METER) meter_ui_toast(text, now);

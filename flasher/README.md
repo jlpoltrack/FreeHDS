@@ -7,12 +7,15 @@ One browser page that puts FreeHDS onto an Owon HDS25S over WebUSB (Chrome or Ed
 - **First install with a debug probe**: a CMSIS-DAP v2 probe on the SWD pads backs up the whole flash, installs
   `install.bin` into the app range and restores stock from the backup, as `tools/re/mcuflash.py` does.
 
+Both take the latest release's files, which the Pages build puts beside the page (`release/`); one's own can be picked.
+
 How it works, its checks and the hardware results: [docs/web-flasher.md](../docs/web-flasher.md).
 
     npm ci                  # once
     npm run check           # type checks, the fake-scope and fake-probe checks
     npm run build           # dist/
     npx vite preview        # http://localhost:4173 (WebUSB needs localhost or https)
+    npm run release:files -- <folder> <tag> public/release   # a release's files for dev and preview
 
 ## Licence
 

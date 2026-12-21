@@ -16,6 +16,7 @@ void meter_ui_hold(int key, uint32_t now);  // a key held 1 s: Trig toggles rela
 void meter_ui_log(void);
 void meter_ui_redraw(void);          // full redraw on the next poll (after an overlay)
 void meter_ui_toast(const char *text, uint32_t now);
+bool meter_ui_toast_free(uint32_t now);  // no toast up but the FPGA install's own
 // The trend's time span (meterfmt.h METER_SPAN_*): Up/Down on the meter screen; kept with the settings
 // The voltage warning's settings (meterfmt.h METER_HV_*): on, thresholds in volts (10-250), the reading's colour index
 void meter_ui_tick(uint32_t now);  // every loop pass on the meter screen: the voltage warning and the last reading's time

@@ -293,6 +293,8 @@ void meter_ui_toast(const char *text, uint32_t now) {
     toast_until = now + TOAST_MS;
     force = true;
 }
+// Free for a progress notice: no toast up, or the FPGA install's own (it changes with the percentage)
+bool meter_ui_toast_free(uint32_t now) { return (int32_t)(now - toast_until) >= 0 || !strncmp(toast, "FPGA", 4); }
 
 void meter_ui_log(void) {
     struct meter_reading r;

@@ -5,7 +5,11 @@
 1. **Update over USB** through our resident loader, and our FPGA image to the running main image, which installs it by
    itself, as `tools/oscupdate.py` does ([loader-and-updates.md](loader-and-updates.md), [gateware.md](gateware.md#by-itself)).
 2. **First install with a debug probe** (CMSIS-DAP over WebUSB), as `tools/re/mcuflash.py` does, with a full backup first and the
-   way back to stock from it (built; backup and install tried on hardware, restore not yet: section 3).
+   way back to stock from it (built; backup and install tried on hardware, restore not yet: section 3). Once done, it offers our FPGA
+   image over USB: the update dialog, which sends only the image (the probe writes only the MCU's flash).
+
+Both take the latest release's files, which come with the page (section 4): nothing to download first. Picking files
+stays, for builds of one's own.
 
 Both use WebUSB: Chrome and Edge on a desktop. Built in the web panel on 2026-12-07 and moved into its own app on
 2026-12-11, when our copy of the panel (`panel/`) was retired in favour of Fyfar's panel ([panel.md](panel.md)): `src/fw/` and `src/swd/` came
@@ -26,17 +30,18 @@ Decided (owner, 2026-12-07):
     npm run check             # type checks (app, vite config, scripts), check:fwupdate and check:swd
     npm run build             # dist/
     npx vite preview          # http://localhost:4173 (WebUSB needs localhost or https)
+    npm run release:files -- <folder> v0.21.0 public/release   # a release's files for dev and preview (section 4)
 
 The page: a landing with **Update over USB** and **First install with a debug probe**, each opening its dialog. The
 build's name in the footer is the last commit that changed `flasher/`. Vite's `base` is `./`, so one build works at
 `/` and under a project page; `npm run build -- --base /FreeHDS/` gives absolute URLs.
 `tools/release_check.sh` runs `npm ci`, `build` and `check`; CI does not.
 
-**Hosting:** GitHub Pages, by `.github/workflows/flasher-pages.yml` (pushes to `main` that touch `flasher/`, and by
-hand), which runs only once the repository is public (`github.event.repository.visibility == 'public'`); the
-repository is private for now, so nothing is published. It runs the checks, builds with
-`--base /<repository name>/` and deploys `flasher/dist`. Pages must be set to "GitHub Actions" in the repository's
-settings first. No service worker: the page needs the network only to load.
+**Hosting:** GitHub Pages (https://jlpoltrack.github.io/FreeHDS/), by `.github/workflows/flasher-pages.yml` (pushes
+to `main` that touch `flasher/`, and by hand: after each release, `gh workflow run flasher-pages.yml --ref main`, as only `main` may deploy), which runs only while the repository is public
+(`github.event.repository.visibility == 'public'`). It runs the checks, builds `main` with `--base /<repository name>/`,
+puts the latest release's files into `dist/release/` (section 4) and deploys `flasher/dist`. Pages is set to "GitHub
+Actions" in the repository's settings. No service worker: the page needs the network only to load.
 
 **Licence:** GPL-3.0 as the repository, except the files whose first line says they come from Fyfar's OpenOSC Panel
 (the check runner, `ts-resolve.mjs`, `check-asserts.mjs`, the check counter, `Btn` and `download`, the colours): MIT,
@@ -60,30 +65,50 @@ spare slot*. The same path finds a scope already in the loader (a cut-short upda
   Before anything is opened: the file's header and both CRCs (`fpga_package`), and with a firmware picked too, its
   `FPGA-MAP:<n>` against the image's VERSION (`firmware_map`, `sort_files`); the firmware then goes first. To the main
   image: `*IDN?` (the loader is refused), `:SYST:GATE:STOR?` (the same image already there: nothing sent, its install
-  followed as below; `error`: a firmware that takes none), `INST?` while an earlier install is busy, `STOR:BEG`, `STOR:STAT?` until erased, one
+  followed as below; `error`: a firmware that takes none), `AUTO?` (below), `INST?` while an earlier install is busy, `STOR:BEG`, `STOR:STAT?` until erased, one
   answered `:SYST:GATE:STOR:PUT? <offset>,<base64>,<CRC-32>` line of 160 bytes at a time (a damaged line or a lost
   reply is sent again from the count the scope gives), `STOR:END`, `STOR:STAT?` until `done`. Then it follows the
-  scope's own install: `INST?` (percent) and `AUTO?` (what it waits for, or why it won't) every 1.5 s, and stops asking
-  once it is done, since the scope loads the new image only after 10 s without a command. `INST?` keeps the last
-  install's result, maybe an older image's, so only an install seen busy counts. Before that, an image that runs already
-  is told by `INFO?` (`freehds`) and its BUILD registers (`:DEBug:FPGA? 6` and `7`, reads), since `gwauto.c` then says
-  nothing; one installed while nobody watched by `AUTO?`'s "Loads when the scope is idle" or "Switch off and on to
-  finish". A refusal the scope keeps (another register map, a choice it holds, three tries) ends the watch with the
-  scope's words; the dialog's Stop watching leaves the scope to finish alone. "Done" means the image runs or is
-  installed. With both files, a failure after the firmware ran says the firmware is done.
+  scope's own install: `INST?` (percent) and `AUTO?` (what it waits for, or why it won't) every 1.5 s. From 0.21.1 the
+  scope restarts with the new image as soon as its install is done (`AUTO?` "Loads once nothing is saving" meanwhile),
+  so the link drops, at the last busy `INST?` or just after its `done`: the flasher closes it, opens the same scope
+  again (its serial; WebUSB's grant survives) for up to 30 s (`timing.back`) and says done once its BUILD registers
+  are the image's; a scope that isn't back by then gets "did not come back". 0.21.0 answers on and loads the image only
+  after 10 s without a command ("Loads when the scope is idle"), so there the asking stops at `done`. `INST?` keeps the
+  last install's result, maybe an older image's, so only an install seen busy counts. Before that, an image that runs
+  already is told by `INFO?` (`freehds`) and its BUILD registers (`:DEBug:FPGA? 6` and `7`, reads), since `gwauto.c`
+  then says nothing; one installed while nobody watched by `AUTO?`'s reload texts or "Switch off and on to finish". A
+  refusal the scope keeps (another register map, three tries) ends the watch with the scope's words; the dialog's Stop
+  watching leaves the scope to finish alone. "Done" means the image runs or is installed. With both files, a failure
+  after the firmware ran says the firmware is done.
+- **Restore Stock is respected:** storing an image with another CRC ends the scope's lasting choice of Owon's design
+  ([gateware.md](gateware.md) "A lasting choice"), so before storing, `sendAll` asks `AUTO?`; a choice it reports (`0,...`,
+  "Choice unreadable" included) means no image is sent: "Owon's FPGA design was chosen on the scope (Restore Stock): our
+  image isn't sent". The firmware is still updated. The dialog then offers **Install our FPGA image anyway**, which
+  sends the image alone (`anyway`); the same image as the one the choice was made over keeps the choice, and the
+  dialog says to use the scope's menu.
 - `src/fw/webusb.ts`: the pipe: open, claim the vendor interface (never set the configuration again: it would reset the
   host's drivers on the other interfaces), one read loop into a line buffer.
-- `src/views/FwUpdate.tsx`: pick `app.bin`, the FPGA image, or both (told apart by content: the image starts `OSGW`),
-  show what each is, size, CRC-32 and SHA-256, run, progress with what it counts, log; the install's outcome at the
-  end. Its state lives in its own store (`useFwUpdate`), which the landing page opens.
-- Checks: `npm run check:fwupdate` runs both against a fake scope: a fake loader (the image arrives intact; refusals; a
+- `src/views/FwUpdate.tsx`: **Update to <version>**, from the release that comes with the page (section 4): its files are
+  fetched and checked when the dialog opens, and the button runs `planUpdate` (`src/fw/release.ts`): `*IDN?`'s version
+  against the release's, and whether the FPGA runs the release image's BUILD (as above). Only what differs is sent,
+  the firmware first; a bench build (`0.21.0+bench-e6`) is not the release's firmware, and a scope in its loader gets
+  everything. Nothing differs: "Up to date", nothing sent. **Use my own files instead**: pick `app.bin`, the FPGA image,
+  or both (told apart by content: the image starts `OSGW`), shown with size, CRC-32 and SHA-256, all sent. Then
+  progress with what it counts, log; the install's outcome at the end. Its state lives in its own store
+  (`useFwUpdate`), which the landing page opens.
+- Checks: `npm run check:fwupdate` runs both, and the release's part, against a fake scope: a fake loader (the image arrives intact; refusals; a
   failed END) and the main image's store and install as `gateware_scpi.c`, `gwstore.c` and `gwauto.c` answer (a good
   image stored and installed, and no question after its end; a damaged file or another register map refused before a
   connection opens; firmware and image picked in either order, the firmware first; a transfer cut short keeps nothing
   and the next run stores it; a damaged line and a lost reply; the loader, a firmware without the store, a refused,
   failed or held install, an earlier install running, Stop watching; an image already stored, pending, refused, held
-  or installed, and one the FPGA runs already; an earlier image's result still in `INST?`; another identity).
-  The fake keeps `INST?`'s last result as `gwinstall.c` does. `tools/check_layout.py` compares
+  or installed, and one the FPGA runs already; an earlier image's result still in `INST?`; another identity; from a
+  fake page: `release.json` read and its malformed forms refused, a file whose SHA-256 or size isn't the release's and a
+  firmware and image of different maps refused before any connection, a release without an FPGA image (the firmware
+  alone), an older scope given both, then up to date with nothing but questions sent, the image alone when only it
+  differs, a bench build, the loader; the fake restarts as 0.21.1 at the install's end, at the last busy `INST?` or
+  the command after `done`, and comes back running the image, or never; in 0.21.0's way it answers on; Restore Stock
+  keeps the image back while the firmware goes, and anyway ends the choice). The fake keeps `INST?`'s last result as `gwinstall.c` does. `tools/check_layout.py` compares
   `src/fw/update.ts`'s layout constants with `layout.h`.
 - `npm run hw:fwupdate -- ../build/app.bin [fpga.bin]` runs the same code on the scope, node-usb's WebUSB standing in
   for the browser's. Not yet run with an FPGA image (2026-12-21): the transfer's speed and the install's progress over
@@ -120,7 +145,8 @@ ST-Link are not supported. mLRS-Web-Flasher (ST-Link only) was read for structur
   (`tools/check_layout.py` compares them). SWD at 2 MHz (`SWD_HZ`; `mcuflash.py` stays at 500 kHz): on the owner's
   unit 1-8 MHz all read cleanly once the probe's ground was a real GND pin (2026-12-07).
 - `src/swd/webusb.ts`: the probe chooser (2E8A:000C, or any vendor-class device, checked for a "CMSIS-DAP" interface
-  after opening) and the bulk transport. `src/views/SwdInstall.tsx`: the dialog, state in its own store.
+  after opening) and the bulk transport. `src/views/SwdInstall.tsx`: the dialog, state in its own store; it takes the
+  release's `install.bin` (section 4) unless one's own is picked.
 
 The steps, as `mcuflash.py`:
 
@@ -177,10 +203,20 @@ Results (owner's unit, RP2040-Zero debugprobe, CMSIS-DAP 2.0.0, 64-byte packets 
 
 Not yet tried from the standalone page on hardware (2026-12-11): the code is the panel's, run by the same checks.
 
-## 4. Images from the GitHub release (later)
+## 4. The release's files with the page (built 2026-12-21)
 
-Picking a `.bin` by hand is clumsy: both dialogs should offer the latest release's image (`app.bin` and the FPGA image for
-the USB update, `install.bin` for the first install), with the file picker kept for builds of our own, checking the SHA-256 from the
-release notes before writing. Not built: it waits for the repository to go public (release assets of a private
-repository can't be fetched from the browser), and release downloads send no CORS headers, so the Pages build would
-copy the latest release's images and a manifest (tag, sizes, SHA-256) into `dist/` instead.
+Owner, 2026-12-21: no download step; it is all handled in the browser. The Pages build copies the latest GitHub
+release's `app.bin`, `install.bin` and FPGA image (`freehds-fpga-*.fpga`; a release may carry none) into
+`dist/release/` (`gh release download` with the workflow's token, `contents: read`), and `npm run release:files`
+(`scripts/release-files.mts`) writes `release.json` beside them: tag, version (the tag without its `v`), and each file's
+name, size and SHA-256. The page fetches them from its own origin (release downloads send no CORS headers), with
+`cache: 'no-cache'` so a new `release.json` never meets an old cached file. `src/fw/release.ts` refuses a malformed
+`release.json`, and a file whose size or SHA-256 isn't its own, before any connection; firmware and image must share a
+register map (`sortFiles`). A page without `release/` (a local build) offers only the file pickers.
+
+Not tested in CI: the workflow's download step. Tried by hand on 2026-12-21 (`gh release download` of v0.21.0, whose
+hashes `release.json` matched the release notes, and of v0.19.0, which has no FPGA image: gh skips that pattern).
+The dialogs were checked by type checks and the fake-scope checks only, not yet in a browser.
+
+For `npm run dev` or `preview`, fill `public/release/` (ignored by git) from a folder holding a release's files:
+`npm run release:files -- <folder> <tag> public/release` (then `npm run build` for preview).

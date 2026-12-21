@@ -12,7 +12,10 @@ file short. Paths are from the repo's root.
   **Our FPGA image** (owner, 2026-12-21): from the release's commit, `tools/gw_build.py --top fh_bench_top --commit <hash> --seed <n>`
   (the first seed that meets timing and passes `drivers.py`), then `tools/gateware.py pack ... --build <ID>`, published as
   `freehds-fpga-<version>.fpga` with its SHA-256, the seed and the build ID in the notes, never in git. A release whose gateware is
-  unchanged may carry the last one's image again. The notes say on which models it ran (so far the HDS242S; the HDS25S untested). Other tags only mark archives (`pre-squash-*`,
+  unchanged may carry the last one's image again. The notes say on which models it ran (so far the HDS242S; the HDS25S untested).
+  **Then the page:** `gh workflow run flasher-pages.yml --ref main`, once the GitHub release is published, so the browser flasher
+  carries its files (only `main` may deploy; a release's own event runs on the tag and would be refused); check
+  `https://jlpoltrack.github.io/FreeHDS/release/release.json` shows the new version. Other tags only mark archives (`pre-squash-*`,
   `layout-v1-migration`, `layout-v2-migration`).
   **Version format X.Y.Z from 0.15.0** (owner, 2026-12-03: one scheme across repos, as ECK and GPIB-Adapters): `VERSION`
   is `"X.Y.Z"`, tags `vX.Y.Z`, CHANGELOG headings `## X.Y.Z (date)`, GitHub release titles "FreeHDS vX.Y.Z" (as ECK's
