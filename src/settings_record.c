@@ -1,11 +1,13 @@
 #include "settings_record.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #include "decode_scpi.h"
 #include "gen.h"
 #include "genwave.h"
 #include "meterfmt.h"
+#include "meterloop.h"
 #include "modes.h"
 #include "powermgr.h"
 #include "scope.h"
@@ -16,7 +18,15 @@ _Static_assert(offsetof(struct settings, ilv) == SETTINGS_V1_LEN, "ilv follows t
 _Static_assert(offsetof(struct settings, meas_both) == SETTINGS_V1B_LEN, "meas_both follows the 112-byte record");
 _Static_assert(offsetof(struct settings, trend_span) == SETTINGS_V1C_LEN, "trend_span follows the 120-byte record");
 _Static_assert(offsetof(struct settings, hv_off) == SETTINGS_V1D_LEN, "hv_off follows the 128-byte record");
-_Static_assert(sizeof(struct settings) == 136, "struct settings has padding");
+_Static_assert(offsetof(struct settings, acq_ext) == SETTINGS_V1E_LEN, "acq_ext follows the 136-byte record");
+_Static_assert(offsetof(struct settings, trig) == SETTINGS_V1F_LEN, "trig follows the 144-byte record");
+_Static_assert(sizeof(struct settings_trig) == 24, "struct settings_trig has padding");
+_Static_assert(offsetof(struct settings, own) == SETTINGS_V1G_LEN, "own follows the 168-byte record");
+_Static_assert(sizeof(struct settings_own_trims) == 64, "struct settings_own_trims has padding");
+_Static_assert(offsetof(struct settings, loop_low) == SETTINGS_V1H_LEN, "loop_low follows the 232-byte record");
+_Static_assert(offsetof(struct settings, gen_tri) == SETTINGS_V1I_LEN, "gen_tri follows the 248-byte record");
+_Static_assert(offsetof(struct settings, tref) == SETTINGS_V1J_LEN, "tref follows the 252-byte record");
+_Static_assert(sizeof(struct settings) == 256, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
 
 // The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
@@ -99,6 +109,106 @@ void settings_set_dec_proto(struct settings *s, uint8_t p, bool rx) {
     s->dec_ext_check = ext ? (uint8_t)(v ^ DEC_EXT_CHECK) : 0U;
 }
 
+#define ACQ_CHECK 0xA6U
+
+static bool acq_ok(uint8_t v, uint8_t check) {
+    return v == 0 ? check == 0 : check == (uint8_t)(v ^ ACQ_CHECK) && !(v & ~(SETTINGS_A_DEPTH | SETTINGS_A_HRES)) &&
+                                     (v & SETTINGS_A_DEPTH) < SETTINGS_A_DEPTHS;
+}
+
+uint8_t settings_acq(const struct settings *s) { return acq_ok(s->acq_ext, s->acq_check) ? s->acq_ext : 0U; }
+
+void settings_set_acq(struct settings *s, uint8_t v) {  // 0 is written as zeros, like the defaults
+    s->acq_ext = v;
+    s->acq_check = v ? (uint8_t)(v ^ ACQ_CHECK) : 0U;
+}
+
+uint8_t settings_acq_keep(uint8_t running, uint8_t stored, bool hres_kept) {
+    return (uint8_t)(running | (stored & (hres_kept ? SETTINGS_A_DEPTH | SETTINGS_A_HRES : SETTINGS_A_DEPTH)));
+}
+
+uint8_t settings_avg(const struct settings *s) {
+    return s->avg & ~(SETTINGS_V_LOG2 | SETTINGS_V_ON) || (s->avg & SETTINGS_V_LOG2) > SCOPE_AVG_LOG2_MAX ? 0U : s->avg;
+}
+
+unsigned settings_segs(const struct settings *s) {
+    return s->segs && s->segs <= SCOPE_SEGS ? s->segs - 1U : SCOPE_SEGS_DEFAULT;
+}
+
+#define TRIG_CHECK 0x6BU
+
+// A byte over a block's fields before its check and spares; 0 when they are all zero, so zeros are the defaults
+static uint8_t block_check(const void *block, size_t n, uint8_t key) {
+    const uint8_t *b = block;
+    uint8_t x = 0, any = 0;
+    for (size_t i = 0; i < n; i++) {
+        x = (uint8_t)((x << 1 | x >> 7) ^ b[i]);  // rotated, so two swapped bytes don't pass
+        any |= b[i];
+    }
+    return any ? (uint8_t)(x ^ key) : 0U;
+}
+
+static uint8_t trig_check(const struct settings_trig *t) {
+    return block_check(t, offsetof(struct settings_trig, check), TRIG_CHECK);
+}
+
+static bool trig_ns_ok(uint32_t ns) { return ns == 0 || (ns >= SCOPE_TRIG_NS_MIN && ns <= SCOPE_TRIG_NS_MAX); }
+
+bool settings_trig_valid(const struct settings_trig *t) {
+    return t->check == trig_check(t) && t->kind < SCOPE_TK_COUNT && t->when < SCOPE_WHENS && trig_ns_ok(t->low_ns) &&
+           trig_ns_ok(t->up_ns) && t->hold_ns <= SCOPE_TRIG_NS_MAX && t->level2 >= -100 && t->level2 <= 100;
+}
+
+void settings_trig_seal(struct settings_trig *t) { t->check = trig_check(t); }
+
+#define TRIG_MORE_CHECK 0x39U
+
+uint8_t settings_trig_more(const struct settings_trig *t) {
+    return t->more && t->more_check == (uint8_t)(t->more ^ TRIG_MORE_CHECK) ? (uint8_t)(t->more & SETTINGS_T_ALL) : 0U;
+}
+
+void settings_trig_set_more(struct settings_trig *t, uint8_t v) {  // 0 is written as zeros, like the defaults
+    t->more = v;
+    t->more_check = v ? (uint8_t)(v ^ TRIG_MORE_CHECK) : 0U;
+}
+
+static bool trig_block_valid(const void *block) {
+    struct settings_trig t;
+    memcpy(&t, block, sizeof t);
+    return settings_trig_valid(&t);
+}
+
+#define OWN_CHECK 0x97U
+
+static uint8_t own_check(const struct settings_own_trims *t) {
+    return block_check(t, offsetof(struct settings_own_trims, check), OWN_CHECK);
+}
+
+static bool own_take(const struct settings_own_trims *t, struct ilv_cal *c) {
+    memset(c, 0, sizeof *c);
+    if (t->check != own_check(t)) return false;
+    memcpy(c->r, t->r, sizeof c->r);
+    memcpy(c->unit, t->unit, sizeof c->unit);
+    if (ilv_valid(c)) return true;
+    memset(c, 0, sizeof *c);
+    return false;
+}
+
+bool settings_own_trims(const struct settings *s, struct ilv_cal *c) { return own_take(&s->own, c); }
+
+void settings_set_own_trims(struct settings *s, const struct ilv_cal *c) {
+    memcpy(s->own.r, c->r, sizeof s->own.r);
+    memcpy(s->own.unit, c->unit, sizeof s->own.unit);
+    s->own.check = own_check(&s->own);
+}
+
+static bool own_block_valid(const void *block) {
+    struct settings_own_trims t;
+    struct ilv_cal c;
+    memcpy(&t, block, sizeof t);
+    return own_take(&t, &c);
+}
+
 static bool ilv_block_valid(const void *block) { return ilv_valid(block); }
 // The old thermocouple block: Both in its first byte, the rest spare (any content; older builds take any)
 static bool spare_block_valid(const void *block) { return *(const uint8_t *)block <= 1; }
@@ -117,6 +227,12 @@ static bool tail_valid(const void *block) {
 // The voltage warning: a threshold 0 (default) or 10-250 V, a known colour
 static bool hv_volts_ok(uint8_t v) { return v == 0 || (v >= METER_HV_MIN && v <= METER_HV_MAX); }
 
+// Acquire's block: acq_ext and its check (zero, or the check)
+static bool acq_valid(const void *block) {
+    const uint8_t *b = block;
+    return acq_ok(b[0], b[1]);
+}
+
 static bool hv_valid(const void *block) {
     const uint8_t *b = block;
 #define HV(f) b[offsetof(struct settings, f) - SETTINGS_V1D_LEN]
@@ -124,11 +240,38 @@ static bool hv_valid(const void *block) {
 #undef HV
 }
 
+// The loop: ends within limits, a known unit and flags (the spare bytes any content, for a later field)
+static bool loop_valid(const void *block) {
+    struct meterloop c;
+    memcpy(&c.low, block, 4);
+    memcpy(&c.high, (const uint8_t *)block + 4, 4);
+    if (c.high < METERLOOP_MIN - SETTINGS_LOOP_HIGH || c.high > METERLOOP_MAX - SETTINGS_LOOP_HIGH) return false;
+    c.high += SETTINGS_LOOP_HIGH;
+    c.unit = ((const uint8_t *)block)[8];
+    c.flags = ((const uint8_t *)block)[9];
+    return meterloop_valid(&c);
+}
+
+// The switches of 2026-12-14 (PR #2), each 0 or 1; the spare bytes any content
+static bool switches_valid(const void *block) {
+    const uint8_t *b = block;  // gen_tri, dec_ascii
+    return b[0] <= 1 && b[1] <= 1;
+}
+
+// The trigger point's place (Timebase > Trig point): 0 the centre, else 1 + enum scope_tref; the spare bytes any content
+static bool tref_valid(const void *block) { return *(const uint8_t *)block <= 1 + SCOPE_TREF_RIGHT; }
+
 const struct slog_block settings_blocks[] = {
     {SETTINGS_V1_LEN, core_valid},
     {SETTINGS_V1B_LEN, ilv_block_valid},
     {SETTINGS_V1C_LEN, spare_block_valid},
     {SETTINGS_V1D_LEN, tail_valid},
-    {sizeof(struct settings), hv_valid},
+    {SETTINGS_V1E_LEN, hv_valid},
+    {SETTINGS_V1F_LEN, acq_valid},
+    {SETTINGS_V1G_LEN, trig_block_valid},
+    {SETTINGS_V1H_LEN, own_block_valid},
+    {SETTINGS_V1I_LEN, loop_valid},
+    {SETTINGS_V1J_LEN, switches_valid},
+    {sizeof(struct settings), tref_valid},
 };
 const int settings_block_count = (int)(sizeof settings_blocks / sizeof settings_blocks[0]);

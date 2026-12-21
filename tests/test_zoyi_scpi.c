@@ -14,6 +14,7 @@
 #include "scope.h"
 #include "scpi.h"
 #include "timebase.h"
+#include "trigout.h"
 #include "usb.h"
 #include "wav_calc.h"
 #include "zoyi_scpi.h"
@@ -30,10 +31,18 @@ static int fails;
     } while (0)
 
 // --- the fake scope ---------------------------------------------------------------------------------------------
-static int8_t rec[2][DEEP_LEN];
+#define LONG_LEN 65536U  // our gateware's longest record
+static int8_t rec[2][LONG_LEN];
+static unsigned depth_restarts;
+static bool half_record;
+static double next_rate;  // a setting's new record: its rate and length, shown once that record is in (deep_hold)
+static uint32_t next_len;
+static uint32_t win_len = 8000, depth_max = 8000, depth_set = 8000;  // stock's; test_long sets ours
+static unsigned reads_at;  // deep_read_at calls
 static int8_t buf[DEEP_BUF_LEN];
-static struct scope_channel ch[2] = {{true, 5, 0, 10, SCOPE_IN_DC, false, 5}, {true, 5, 0, 10, SCOPE_IN_DC, false, 5}};  // range 5 = 500 mV? the table below
-static struct scope_trigger trig = {1, false, SCOPE_SWEEP_AUTO, 0, 0, false};
+static struct scope_channel ch[2] = {{true, 5, 0, 10, SCOPE_IN_DC, false, 5, 0}, {true, 5, 0, 10, SCOPE_IN_DC, false, 5, 0}};  // range 5 = 500 mV? the table below
+static struct scope_trigger trig = {.source = 1, .sweep = SCOPE_SWEEP_AUTO, .nth = SCOPE_TRIG_NTH_DEFAULT,
+                                    .low_ns = SCOPE_TRIG_LOW_NS, .up_ns = SCOPE_TRIG_UP_NS};
 static struct scope_info info = {.running = true, .state = SCOPE_AUTO, .timebase = 16};
 static int32_t hoff;
 static enum app_mode mode = MODE_SCOPE;
@@ -43,6 +52,7 @@ static uint32_t inject;
 static const uint32_t range_mv[10] = {10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000};
 // The acquisition as scope.c's pause leaves it: paused for a lease, the run state kept; a capture number per restart
 static bool paused, busy, rolling;
+static bool zooms;  // ours: the stopped record, taken at range 5 and 12 counts, shown at the settings
 static unsigned capture, read_capture[2], reads_running;
 static double win_rate = 5e5;  // 8000 samples: 16 ms a record
 static uint32_t now_ms = 1000;
@@ -51,12 +61,51 @@ void board_watchdog_feed(void) {}
 void scope_relay_poll(void) {}
 bool res_acq_may_hold(void) { return !busy; }
 bool scope_paused(void) { return paused; }
+// Ours: a capture under way that wrote over the record ends at capture_end (late: Normal without a trigger), and
+// none is shown from boot or after such a capture until one ends
+static uint32_t capture_end;
+static bool capture_late, no_record;
+uint32_t scope_busy_ms(void) { return capture_late ? UINT32_MAX : capture_end > now_ms ? capture_end - now_ms : 0U; }
+bool scope_has_record(void) { return !no_record; }
 static uint16_t key_down = KEYS_IDLE;
 static unsigned link_polls;
 uint16_t keys_code(void) { return key_down; }
 void uart_link_poll(void) { link_polls++; }
 
 int8_t *deep_buffer(void) { return buf; }
+int deep_read_at(int c, int8_t *dst, uint32_t first, unsigned n) {
+    if (read_fail || first > win_len) return -1;
+    if (n > win_len - first) n = win_len - first;
+    if (n > DEEP_LEN) n = DEEP_LEN;
+    reads_at++;
+    memcpy(dst, rec[c - 1] + first, n);
+    read_capture[c - 1] = capture;
+    return (int)n;
+}
+uint32_t scope_depth_max(void) { return depth_max; }
+static bool segments;
+static enum trigout_err gen_err;
+enum trigout_err trigout_source_gen(void) {
+    trig.gen = gen_err == TRIGOUT_OK;
+    return gen_err;
+}
+bool scope_can_segments(void) { return segments; }
+uint32_t scope_depth_whole(bool running) {  // two channels'
+    return depth_max <= 32768 ? depth_max : running ? 16384 : 32768;
+}
+bool scope_can_depth(void) { return depth_max > 8000; }
+uint32_t scope_depth(void) { return depth_set; }
+uint32_t scope_depth_format(void) { return half_record ? win_len / 2 : win_len; }  // the record a read gets
+uint32_t scope_depth_value(unsigned i) {
+    static const uint32_t d[SCOPE_DEPTHS] = {4000, 8000, 16384, 32768, 65536};
+    return i < SCOPE_DEPTHS ? d[i] : 0;
+}
+bool scope_set_depth(uint32_t v) {  // two channels hold 32768 at most
+    depth_restarts += v != depth_set;
+    depth_set = v;
+    win_len = v < 32768 ? v : 32768;
+    return true;
+}
 int deep_read(int c, int8_t *dst, unsigned n) {
     if (read_fail) return -1;
     if (n > DEEP_LEN) n = DEEP_LEN;
@@ -64,6 +113,15 @@ int deep_read(int c, int8_t *dst, unsigned n) {
     read_capture[c - 1] = capture;
     reads_running += info.running && !paused;  // a read of a running acquisition: not one record
     return (int)n;
+}
+static uint32_t measured_end;
+bool deep_measure(int c, uint32_t first, uint32_t end, float rate, float vdiv, int pos, struct wav_meas *m) {
+    if (read_fail) return false;
+    measured_end = end;
+    read_capture[c - 1] = capture;
+    reads_running += info.running && !paused;
+    wav_measure(rec[c - 1], first, end, rate, vdiv, pos, m);
+    return true;
 }
 static int8_t screen[2][SCOPE_SCREEN_POINTS];  // the FPGA's screen readout: (max, min) per column
 int scope_read_screen(int c, int8_t *dst, unsigned n) {
@@ -75,6 +133,8 @@ bool deep_hold(void) {
     if (!info.running || paused) return false;
     holds++;
     paused = true;
+    if (next_rate > 0) win_rate = next_rate, win_len = next_len;
+    next_rate = 0;
     return true;
 }
 void deep_resume(bool r) {
@@ -84,13 +144,21 @@ void deep_resume(bool r) {
     capture++;
     info.setup_ms = board_millis();  // a full setup: the acquisition starts again
 }
+static double win_trig = 3967;
 void scope_window(struct scope_window *w) {
-    *w = (struct scope_window){852, 20, 300, win_rate, 8000, rolling, 0, 3967, 4031, 4033, 0};
+    *w = (struct scope_window){.start = 852, .step = 20, .columns = 300, .rate_hz = win_rate,
+                               .len = half_record ? win_len / 2 : win_len,
+                               .roll = rolling, .trig = win_trig, .pre = 4031, .post = 4033};
+}
+uint32_t scope_fresh_ms(void) {  // stock's (scope_hw_stock.c): the record's time and an eighth, plus 5 ms
+    return rolling ? 0 : (uint32_t)(8000.0 * 1000.0 / win_rate * 1.125) + 5U;
 }
 void scope_channel(int c, struct scope_channel *o) {
     *o = ch[c - 1];
-    o->rec_range = o->range;  // running
+    o->rec_range = o->range, o->rec_pos = o->pos;  // running
+    if (zooms && !info.running) o->rec_range = 5, o->rec_pos = 12;
 }
+bool scope_can_zoom(void) { return zooms && !info.running; }
 void scope_trigger(struct scope_trigger *t) { *t = trig; }
 static struct scope_meas meas[2];  // the counter: periods and span at rate_hz, the reads it was picked from
 void scope_measure(int c, struct scope_meas *m) { *m = meas[c - 1]; }
@@ -122,7 +190,7 @@ bool scope_set_range_ch(int c, int r) {
     return true;
 }
 bool scope_set_pos(int c, int n) {
-    if (!info.running) return false;
+    if (!info.running && !zooms) return false;
     ch[c - 1].pos = (int16_t)n;
     return true;
 }
@@ -153,12 +221,57 @@ bool scope_set_source(int c) {
     trig.source = (uint8_t)c;
     return true;
 }
-void scope_set_edge(bool falling) { trig.falling = falling; }
 void scope_set_sweep(enum scope_sweep s) {
     trig.sweep = s;
     info.running = true;
 }
+void scope_choose_sweep(enum scope_sweep s) { trig.sweep = s; }  // stopped it stays so
 void scope_set_trigger_uv(int64_t uv) { trig.level_uv = uv; }
+// The trigger kinds as scope.c refuses them under stock's gateware (kinds_ours false): Edge, holdoff 0
+static bool kinds_ours;
+bool scope_can_trig_kinds(void) { return kinds_ours; }
+bool scope_set_edge(enum scope_edge e) {
+    if (e == SCOPE_EDGE_EITHER && (!kinds_ours || (trig.kind != SCOPE_TK_EDGE && trig.kind != SCOPE_TK_RUNT))) return false;
+    trig.edge = e;
+    return true;
+}
+bool scope_set_trig_kind(enum scope_trig_kind k) {
+    if (k != SCOPE_TK_EDGE && !kinds_ours) return false;
+    trig.kind = k;
+    return true;
+}
+bool scope_set_trig_when(enum scope_when w) {
+    if (!kinds_ours) return false;
+    trig.when = w;
+    return true;
+}
+bool scope_set_trig_time(bool upper, uint32_t ns) {
+    if (!kinds_ours || ns < SCOPE_TRIG_NS_MIN || ns > SCOPE_TRIG_NS_MAX) return false;
+    *(upper ? &trig.up_ns : &trig.low_ns) = ns;
+    return true;
+}
+bool scope_set_holdoff(uint32_t ns) {
+    if (ns && !kinds_ours) return false;
+    trig.hold_ns = ns;
+    return true;
+}
+bool scope_set_nth(unsigned n) {
+    if (!kinds_ours) return false;
+    trig.nth = (uint16_t)n;
+    return true;
+}
+bool scope_set_noise_reject(bool on) {
+    if (on && !kinds_ours) return false;
+    trig.nrej = on;
+    return true;
+}
+bool scope_set_trigger2_uv(int64_t uv) {
+    if (!kinds_ours) return false;
+    trig.level2_uv = uv;
+    return true;
+}
+// Whole counts of 8 mV (200 mV/div at 1X), as scope.c keeps a level; the fake setters keep what they get
+int64_t scope_trig_level_round(int64_t uv) { return (uv >= 0 ? (uv + 4000) / 8000 : -((-uv + 4000) / 8000)) * 8000; }
 enum app_mode modes_current(void) { return mode; }
 bool modes_set(enum app_mode m, uint32_t now) {
     (void)now;
@@ -221,6 +334,63 @@ static bool run(const char *line, size_t keep) {
     return true;
 }
 
+// The same with every piece the producer gives (the transport keeps KEEP bytes of each as the next call's rest)
+static void run_all(const char *line, size_t keep, uint8_t *dst, size_t cap, size_t *len) {
+    static char lb[SCPI_LINE_MAX + 1];
+    scpi_out_t out = {.buf = tb, .cap = sizeof tb};
+    strcpy(lb, line);
+    *len = 0;
+    if (!scpi_execute(lb, strlen(lb), &out)) return;
+    memcpy(dst, tb, out.len);
+    *len = out.len;
+    const uint8_t *p = out.ext;
+    size_t n = out.ext_len;
+    while (p) {
+        size_t cut = out.more && n > keep ? n - keep : n;
+        CHECK(*len + cut <= cap);
+        memcpy(dst + *len, p, cut);
+        *len += cut;
+        if (!out.more) break;
+        uint8_t rest[64];
+        memcpy(rest, p + cut, n - cut);
+        const uint8_t *next = NULL;
+        size_t m = out.more(rest, n - cut, &next);
+        if (m == n - cut) {  // done: the rest goes out as it is
+            memcpy(dst + *len, rest, m);
+            *len += m;
+            break;
+        }
+        p = next;
+        n = m;
+    }
+}
+
+// WAV:DATA? in pieces with a stall of stall_ms before the second (zoyi_scpi_poll sees the time pass)
+static void run_stalled(const char *line, uint32_t stall_ms, uint8_t *dst, size_t cap, size_t *len) {
+    static char lb[SCPI_LINE_MAX + 1];
+    scpi_out_t out = {.buf = tb, .cap = sizeof tb};
+    strcpy(lb, line);
+    *len = 0;
+    if (!scpi_execute(lb, strlen(lb), &out)) return;
+    memcpy(dst, tb, out.len);
+    *len = out.len;
+    const uint8_t *p = out.ext;
+    size_t n = out.ext_len;
+    for (int k = 0; p; k++) {
+        CHECK(*len + n <= cap);
+        memcpy(dst + *len, p, n);
+        *len += n;
+        if (!out.more) break;
+        if (k == 0) {
+            now_ms += stall_ms;
+            zoyi_scpi_poll(now_ms);
+        }
+        const uint8_t *next = NULL;
+        n = out.more(NULL, 0, &next);
+        p = n ? next : NULL;
+    }
+}
+
 static const char *q(const char *line) {
     run(line, 0);
     while (reply_len && reply[reply_len - 1] == '\n') reply[--reply_len] = 0;
@@ -240,7 +410,194 @@ static size_t via_bridge(struct rssitag *t, const char *in, int dbm, char *out) 
     return n;
 }
 
+// The trigger kinds over SCPI: OpenOSC's TRIG:MODE, :POL, :WHEN, :TIME:*, :LEV:LOW|HIGH, Rigol's :HOLD and
+// :NEDG:EDGE for ours; under stock's gateware only what it has (EDGE, holdoff 0), the rest -241, the values kept
+static void clear_errors(void);
+static void test_trig_kinds(void) {
+    clear_errors();
+    kinds_ours = false;
+    CHECK(!strcmp(q("TRIG:WHEN?"), "GRE") && !strcmp(q("TRIG:TIME:LOW?"), "1.000000000e-06"));
+    CHECK(!strcmp(q("TRIG:TIME:UPP?"), "1.000000000e-05") && !strcmp(q("TRIG:NEDG:EDGE?"), "2"));
+    CHECK(!strcmp(q("TRIG:HOLD?"), "0.000000000e+00") && err() == 0);
+    static const char *const refused[] = {"TRIG:MODE RUNT", "TRIG:MODE WIND", "TRIG:MODE TIM", "TRIG:MODE NEDG",
+                                          "TRIG:WHEN LESS", "TRIG:TIME:LOW 5us", "TRIG:TIME:UPP 1ms",
+                                          "TRIG:HOLD 1us", "TRIG:NEDG:EDGE 3", "TRIG:LEV:LOW 0.1", "TRIG:LEV:HIGH 1"};
+    for (unsigned i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+        q(refused[i]);
+        CHECK(err() == -241);
+    }
+    q("TRIG:HOLD 0");
+    q("TRIG:MODE EDGE");
+    CHECK(err() == 0 && trig.kind == SCOPE_TK_EDGE && trig.when == SCOPE_WHEN_GREATER && trig.low_ns == 1000);
+
+    kinds_ours = true;
+    q("TRIG:MODE RUNT");  // from the defaults (GRE): the runt ignores the condition, so it is taken
+    CHECK(err() == 0 && trig.kind == SCOPE_TK_RUNT && trig.when == SCOPE_WHEN_GREATER);
+    static const char *const modes[] = {"EDGE", "PULSe", "RUNT", "WINDow", "SLOPe", "TIMeout", "NEDGe"};
+    static const char *const mode_replies[] = {"EDGE", "PULS", "RUNT", "WIND", "SLOP", "TIM", "NEDG"};
+    for (unsigned k = 0; k < SCOPE_TK_COUNT; k++) {
+        char line[24] = "TRIG:MODE ";
+        strcat(line, modes[k]);
+        q(line);
+        CHECK(err() == 0 && trig.kind == (enum scope_trig_kind)k && !strcmp(q("TRIG:MODE?"), mode_replies[k]));
+    }
+    q("TRIG:MODE VID");  // no video trigger here
+    CHECK(err() == -241 && trig.kind == SCOPE_TK_NTH);
+    // Our runt has no width condition (provisional, 2026-12-19: chosen for the owner, to confirm): RUNT over any
+    // condition is taken, a condition other than ANY over RUNT is -221
+    q("TRIG:MODE PULS");
+    q("TRIG:WHEN LESS");
+    q("TRIG:MODE RUNT");
+    CHECK(err() == 0 && trig.kind == SCOPE_TK_RUNT && trig.when == SCOPE_WHEN_LESS);
+    q("TRIG:WHEN ANY");
+    CHECK(err() == 0 && trig.kind == SCOPE_TK_RUNT && trig.when == SCOPE_WHEN_ANY);
+    q("TRIG:WHEN LESS");
+    CHECK(err() == -221 && trig.when == SCOPE_WHEN_ANY);
+    q("TRIG:MODE PULS");
+    static const char *const whens[] = {"GRE", "LESS", "INS", "OUTS", "ANY"};
+    for (unsigned w = 0; w < SCOPE_WHENS; w++) {
+        char line[24] = "TRIG:WHEN ";
+        strcat(line, whens[w]);
+        q(line);
+        CHECK(err() == 0 && trig.when == (enum scope_when)w && !strcmp(q("TRIG:WHEN?"), whens[w]));
+    }
+    q("TRIG:WHEN BETWEEN");
+    CHECK(err() == -224);
+    q("TRIG:TIME:LOW 2.5us");
+    q("TRIG:TIME:UPP 0.0003");
+    CHECK(err() == 0 && trig.low_ns == 2500 && trig.up_ns == 300000);
+    CHECK(!strcmp(q("TRIG:TIME:LOW?"), "2.500000000e-06") && !strcmp(q("TRIG:TIME:UPP?"), "3.000000000e-04"));
+    q("TRIG:TIME:LOW 0.100000008");  // every ns of a limit near 1 s in the reply
+    CHECK(err() == 0 && trig.low_ns == 100000008 && !strcmp(q("TRIG:TIME:LOW?"), "1.000000080e-01"));
+    q("TRIG:TIME:LOW 1ns");
+    q("TRIG:TIME:UPP 1s");
+    CHECK(err() == 0 && trig.low_ns == 1 && trig.up_ns == 1000000000);
+    q("TRIG:TIME:LOW 0.4ns");  // under OpenOSC's 1 ns, over its 1 s
+    CHECK(err() == -222);
+    q("TRIG:TIME:UPP 1.1");
+    CHECK(err() == -222 && trig.low_ns == 1 && trig.up_ns == 1000000000);
+    q("TRIG:HOLD 20ms");
+    CHECK(err() == 0 && trig.hold_ns == 20000000 && !strcmp(q("TRIG:HOLD?"), "2.000000000e-02"));
+    q("TRIG:HOLD 0.999999999");
+    CHECK(err() == 0 && trig.hold_ns == 999999999 && !strcmp(q("TRIG:HOLD?"), "9.999999990e-01"));
+    q("TRIG:HOLD 2");
+    CHECK(err() == -222 && trig.hold_ns == 999999999);
+    q("TRIG:HOLD 0");
+    CHECK(err() == 0 && trig.hold_ns == 0);
+    q("TRIG:EDGE:NREJ ON");
+    CHECK(err() == 0 && trig.nrej && !strcmp(q("TRIG:EDGE:NREJ?"), "1"));
+    q("TRIG:EDGE:NREJ LOTS");
+    q("TRIG:EDGE:NREJ 0");
+    CHECK(err() == -104 && err() == 0 && !trig.nrej && !strcmp(q("TRIG:EDGE:NREJ?"), "0"));
+    q("TRIG:NEDG:EDGE 65535");
+    CHECK(err() == 0 && trig.nth == 65535 && !strcmp(q("TRIG:NEDG:EDGE?"), "65535"));
+    q("TRIG:NEDG:EDGE 0");
+    q("TRIG:NEDG:EDGE 65536");
+    CHECK(err() == -222 && err() == -222 && trig.nth == 65535);
+    q("TRIG:POL NEG");
+    CHECK(trig.edge == SCOPE_EDGE_FALL && !strcmp(q("TRIG:POL?"), "NEG") && !strcmp(q("TRIG:EDGE:SLOP?"), "NEG"));
+    q("TRIG:POL POS");
+    CHECK(trig.edge == SCOPE_EDGE_RISE && !strcmp(q("TRIG:POL?"), "POS"));
+    // Either, Keysight's word: Edge and Runt only, and -241 under stock's
+    q("TRIG:MODE EDGE");
+    q("TRIG:EDGE:SLOP EITHer");
+    CHECK(err() == 0 && trig.edge == SCOPE_EDGE_EITHER && !strcmp(q("TRIG:EDGE:SLOP?"), "EITH"));
+    q("TRIG:EDGE:SLOP POS");
+    q("TRIG:MODE PULS");
+    q("TRIG:POL EITH");
+    CHECK(err() == -221 && trig.edge == SCOPE_EDGE_RISE);
+    q("TRIG:EDGE:SLOP ALT");
+    CHECK(err() == -224 && trig.edge == SCOPE_EDGE_RISE);
+    q("TRIG:MODE EDGE");
+    // The band: the first level (EDGE:LEV's) at 1 V, the second at 0.2 V; LOW names the lower whichever it is
+    trig.level_uv = 1000000, trig.level2_uv = 200000;
+    CHECK(!strcmp(q("TRIG:LEV:LOW?"), "2.000000e-01") && !strcmp(q("TRIG:LEV:HIGH?"), "1.000000e+00"));
+    q("TRIG:LEV:LOW 0.5");
+    CHECK(err() == 0 && trig.level2_uv == 500000 && trig.level_uv == 1000000);
+    q("TRIG:LEV:HIGH 1.5");
+    CHECK(err() == 0 && trig.level_uv == 1500000);
+    q("TRIG:LEV:LOW 2");  // above the high end
+    CHECK(err() == -222 && trig.level2_uv == 500000);
+    q("TRIG:LEV:HIGH 0.2");
+    CHECK(err() == -222 && trig.level_uv == 1500000);
+    trig.level_uv = 0, trig.level2_uv = 300000;  // the first is now the lower end
+    q("TRIG:LEV:LOW -0.1");
+    CHECK(err() == 0 && trig.level_uv == -100000 && !strcmp(q("TRIG:LEV:HIGH?"), "3.000000e-01"));
+    // judged in whole counts as OpenOSC's codes: 0.501 V is the low end's 63 counts (504 mV), so not below it
+    trig.level_uv = 504000, trig.level2_uv = 1000000;
+    q("TRIG:LEV:HIGH 0.501");
+    CHECK(err() == 0 && trig.level2_uv == 501000);
+    q("TRIG:LEV:HIGH 0.499");  // 62 counts: below
+    CHECK(err() == -222 && trig.level2_uv == 501000);
+
+    q("TRIG:MODE EDGE");
+    trig.when = SCOPE_WHEN_GREATER, trig.low_ns = SCOPE_TRIG_LOW_NS, trig.up_ns = SCOPE_TRIG_UP_NS;
+    trig.nth = SCOPE_TRIG_NTH_DEFAULT, trig.level_uv = trig.level2_uv = 0;
+    kinds_ours = false;
+    clear_errors();
+}
+
 // SYST:WIRE:RSSI?: OpenOSC's reply, the BLE level from the bridge's tag; only the query alone on its line is tagged
+// Bucket K (STRIDE values from FIRST, up to END) of channel C's record as MEAN's four bytes at D
+static bool mean_ok(const uint8_t *d, int c, unsigned first, unsigned end, unsigned stride, unsigned k) {
+    int8_t lo = 127, hi = -128;
+    int sum = 0, n = 0;
+    for (unsigned i = first + stride * k; i < first + stride * (k + 1) && i < end; i++, n++) {
+        lo = rec[c][i] < lo ? rec[c][i] : lo;
+        hi = rec[c][i] > hi ? rec[c][i] : hi;
+        sum += wav_byte(rec[c][i]) - 128;
+    }
+    return d[0] == wav_byte(lo) && d[1] == wav_byte(hi) && (int16_t)(d[2] | d[3] << 8) == sum * 256 / n;
+}
+
+// WAV:POIN:MODE MEAN over a record read in pieces (32768 values, both channels on): every bucket is the record's own
+// over each piece's seam; too short a stride goes down a mode, and the block's length says so too
+static void test_long_mean(void) {
+    static uint8_t big[2 * 4 * 16384 + 1024];
+    size_t n;
+    q("WAV:SNAP;:WAV:STAR 101;:WAV:STOP 30102;:WAV:POIN 6000;:WAV:POIN:MODE MEAN;:WAV:SOUR CHAN2");
+    CHECK(strncmp(q("WAV:PRE?"), "0,2,5001,1,", 11) == 0);  // stride 6, the last bucket 2 values
+    for (size_t keep = 0; keep <= 56; keep += 56) {
+        run_all("WAV:DATA?", keep, big, sizeof big, &n);
+        bool same = n == 7 + 4 * 5001 && memcmp(big, "#520004", 7) == 0;
+        for (unsigned k = 0; same && k < 5001; k++) same = mean_ok(big + 7 + 4 * k, 1, 100, 30102, 6, k);
+        CHECK(same);
+        run_all("WAV:FRAM?", keep, big, sizeof big, &n);
+        const uint8_t *d = big + n - 2 * 4 * 5001;
+        same = n > 2 * 4 * 5001 && strstr((char *)big, "CHAN1,0,2,5001,1,") && strstr((char *)big, "CHAN2,0,2,5001,1,");
+        for (unsigned k = 0; same && k < 5001; k++)
+            same = mean_ok(d + 4 * k, 0, 100, 30102, 6, k) && mean_ok(d + 4 * (5001 + k), 1, 100, 30102, 6, k);
+        CHECK(same && err() == 0);
+    }
+    // The record let go mid-block: the rest are buckets of 0, means too, and -230
+    run_stalled("WAV:DATA?", 11000, big, sizeof big, &n);
+    bool mid = n == 7 + 4 * 5001 && mean_ok(big + 7, 1, 100, 30102, 6, 0);
+    for (unsigned k = DEEP_LEN / 6; mid && k < 5001; k++) mid = memcmp(big + 7 + 4 * k, "\x80\x80\0\0", 4) == 0;
+    CHECK(mid && err() == -230 && err() == 0);
+    q("WAV:SNAP;:WAV:STAR 1;:WAV:STOP 32768;:WAV:POIN 8192");  // stride 4: MEAN's shortest
+    CHECK(strncmp(q("WAV:PRE?"), "0,2,8192,1,", 11) == 0);
+    run_all("WAV:DATA?", 56, big, sizeof big, &n);
+    bool same = n == 7 + 32768 && memcmp(big, "#532768", 7) == 0;
+    for (unsigned k = 0; same && k < 8192; k++) same = mean_ok(big + 7 + 4 * k, 1, 0, 32768, 4, k);
+    CHECK(same);
+    q("WAV:SNAP;:WAV:POIN 8193");  // stride 4 still; from 10923 on 3: PEAK
+    CHECK(strncmp(q("WAV:PRE?"), "0,2,", 4) == 0);
+    q("WAV:SNAP;:WAV:POIN 10923");
+    CHECK(strncmp(q("WAV:PRE?"), "0,1,10923,1,", 12) == 0);
+    run_all("WAV:DATA?", 0, big, sizeof big, &n);
+    CHECK(n == 7 + 21846 && memcmp(big, "#521846", 7) == 0);
+    q("WAV:SNAP;:WAV:POIN 32768");  // every value: STR
+    CHECK(strncmp(q("WAV:PRE?"), "0,0,32768,1,", 12) == 0);
+    run_all("WAV:DATA?", 0, big, sizeof big, &n);
+    CHECK(n == 7 + 32768 && big[7 + 32767] == wav_byte(rec[1][32767]));
+    q("WAV:SNAP;:WAV:POIN 4000");
+    run_all("WAV:VIEW?", 0, big, sizeof big, &n);  // the screen's and ENV?'s stay type 1
+    CHECK(strstr((char *)big, "CHAN1,0,1,"));
+    run_all("WAV:ENV? 1000", 0, big, sizeof big, &n);
+    CHECK(strstr((char *)big, "CHAN1,0,1,"));
+    CHECK(err() == 0);
+}
+
 static void test_rssi(void) {
     CHECK(!strcmp(q("SYST:WIRE:RSSI?"), "NAN,NAN,0") && err() == 0);  // USB: no level
     CHECK(!strcmp(q("SYST:WIRE:RSSI? -67"), "NAN,-67,0"));
@@ -368,7 +725,7 @@ static struct block parse_block(void) {
     }
     for (int k = 0; k < b.n; k++) {
         b.c[k].data = reply + pos;
-        pos += (size_t)b.c[k].pts * (b.c[k].type == 1 ? 2U : 1U);
+        pos += (size_t)b.c[k].pts << b.c[k].type;  // type 0, 1, 2: 1, 2, 4 bytes a point
     }
     b.ok = pos == reply_len - 1;
     return b;
@@ -487,6 +844,35 @@ static void test_lease(void) {
     seq_of("WAV:SEQ?");
     CHECK(paused && now_ms - t2 < 10);
 
+    // Ours: a capture under way that wrote over the record is waited for, the bridge's bytes taken, then paused; one
+    // due past the lease's 1 s, or late (Normal without a trigger), answers NAN at once and nothing is paused
+    q("WAV:SNAP");
+    info.setup_ms = now_ms - 100000U;
+    capture_end = now_ms + 300U;
+    link_polls = 0;
+    seq_of("WAV:SEQ?");
+    CHECK(paused && now_ms >= capture_end && link_polls > 0);
+    q("WAV:SNAP");
+    info.setup_ms = now_ms - 100000U;
+    capture_end = now_ms + 1500U;
+    uint32_t t3 = now_ms;
+    clear_errors();
+    CHECK(strcmp(q("WAV:SEQ?"), "NAN") == 0 && err() == -230 && !paused && now_ms - t3 < 10);
+    capture_end = 0;
+    capture_late = true;
+    CHECK(strcmp(q("WAV:DATA?"), "NAN") == 0 && err() == -230 && !paused && now_ms - t3 < 20);
+    capture_late = false;
+    // No record once paused (none since boot or the last capture over it): NAN, the scope runs on, nothing held, and
+    // a host asking again keeps getting NAN without the scope ever staying paused
+    no_record = true;
+    resumes = 0;
+    for (int k = 0; k < 3; k++) {
+        CHECK(strcmp(q("WAV:DATA?"), "NAN") == 0 && err() == -230 && !paused);
+        CHECK(strcmp(q("WAV:SEQ?"), "NAN") == 0 && err() == -230 && !paused);
+    }
+    CHECK(resumes == 6);
+    no_record = false;
+
     // STOP under a lease keeps the held record: no restart before it
     resumes = 0;
     unsigned kept = capture;
@@ -511,6 +897,122 @@ static void test_lease(void) {
     clear_errors();
 }
 
+// Our gateware's records past the record buffer: WAV:DATA? and WAV:FRAM? in pieces, every byte the record's; ACQ:MDEP
+static void test_long(void) {
+    static uint8_t big[2 * LONG_LEN + 400];
+    size_t n;
+    depth_max = LONG_LEN;
+    for (int c = 0; c < 2; c++) {
+        for (unsigned i = 0; i < LONG_LEN; i++)
+            rec[c][i] = (int8_t)((c ? 40 : 90) * sin(i * (c ? 0.0005 : 0.0002)) + (i % 7));
+    }
+    CHECK(strstr(q("SYST:CAP?"), ",REC=65536,") != NULL);
+    q("ACQ:MDEP 20000");  // two channels: the shortest that holds it, 32768, all they have: the whole memory
+    CHECK(err() == 0 && depth_set == 65536 && strcmp(q("ACQ:MDEP?"), "32768") == 0);
+    q("ACQ:MDEP 40000");  // 65536 asked, two channels hold 32768: refused, the length as it was
+    CHECK(err() == -222 && depth_set == 65536 && win_len == 32768);
+    q("ACQ:MDEP 4001");
+    CHECK(err() == 0 && depth_set == 8000 && strcmp(q("ACQ:MDEP?"), "8000") == 0);
+    q("ACQ:MDEP 0");
+    CHECK(err() == -222 && depth_set == 8000);
+    q("ACQ:MDEP 8001");  // 16384: what a running record of the whole memory holds
+    CHECK(err() == 0 && depth_set == 65536);
+    q("ACQ:MDEP 8000");
+    q("ACQ:MDEP 32768");
+    CHECK(err() == 0 && depth_set == 65536);
+    unsigned restarts = depth_restarts;  // the length in use again, or one refused: no restart; another: one
+    q("ACQ:MDEP 32768;:ACQ:MDEP 30000");
+    CHECK(err() == 0 && depth_restarts == restarts);
+    q("ACQ:MDEP 40000");
+    CHECK(err() == -222 && depth_restarts == restarts);
+    q("ACQ:MDEP 8000;:ACQ:MDEP 8000;:ACQ:MDEP 7000");
+    CHECK(err() == 0 && depth_restarts == restarts + 1);
+    q("ACQ:MDEP 32768");
+    CHECK(err() == 0 && depth_restarts == restarts + 2);
+    q("WAV:SNAP;:WAV:POIN 0;:WAV:STAR 1;:WAV:SOUR CHAN2");
+    // Running, a record holds half a Single's: ACQ:MDEP? says so, giving it back changes nothing, a longer stop is cut
+    half_record = true;
+    CHECK(strcmp(q("ACQ:MDEP?"), "16384") == 0);
+    q("ACQ:MDEP 16384");
+    CHECK(err() == 0 && depth_set == 65536 && depth_restarts == restarts + 2);
+    q("WAV:STOP 32768;:WAV:SNAP");
+    CHECK(strstr(q("WAV:PRE?"), "0,0,16384,1,") != NULL);
+    run_all("WAV:DATA?", 0, big, sizeof big, &n);
+    CHECK(n == 7 + 16384 && memcmp(big, "#516384", 7) == 0 && err() == 0);
+    run_all("WAV:FRAM?", 0, big, sizeof big, &n);
+    CHECK(n > 2 * 16384 && n < 2 * 16384 + 400 && err() == 0);
+    q("WAV:MEAS?");
+    CHECK(err() == 0);
+    q("WAV:STAR 20000;:WAV:SNAP");  // a start past the record stays an error
+    CHECK(strcmp(q("WAV:DATA?"), "NAN") == 0 && err() == -222);
+    half_record = false;
+    q("WAV:STAR 1;:WAV:SNAP");
+    // a stop for one channel's Single, in two channels' record: cut, whatever mode is set now
+    CHECK(strcmp(q("WAV:STOP 40000;:WAV:STOP?"), "40000") == 0 && err() == 0);
+    run_all("WAV:DATA?", 0, big, sizeof big, &n);
+    CHECK(n == 7 + 32768 && memcmp(big, "#532768", 7) == 0 && err() == 0);
+    q("WAV:STOP 70000");  // past the longest
+    CHECK(err() == -222);
+    q("WAV:STOP 32768");
+    for (size_t keep = 0; keep <= 56; keep += 56) {
+        reads_at = 0;
+        run_all("WAV:DATA?", keep, big, sizeof big, &n);
+        bool same = n == 7 + 32768 + 0 && memcmp(big, "#532768", 7) == 0;
+        for (unsigned i = 0; same && i < 32768; i++) same = big[7 + i] == wav_byte(rec[1][i]);
+        CHECK(same && reads_at == 5);  // 8000 values a piece
+        q("WAV:SNAP");
+    }
+    // A host that stalls 3 s mid-block keeps its record (the lease's 2 s idle limit waits for the block); one that
+    // stalls past 10 s gets mid-scale for the rest and -230 queued, once
+    clear_errors();
+    run_stalled("WAV:DATA?", 3000, big, sizeof big, &n);
+    bool kept = n == 7 + 32768 && memcmp(big, "#532768", 7) == 0;
+    for (unsigned i = 0; kept && i < 32768; i++) kept = big[7 + i] == wav_byte(rec[1][i]);
+    CHECK(kept && paused && err() == 0);
+    run_stalled("WAV:DATA?", 11000, big, sizeof big, &n);
+    bool mid = n == 7 + 32768 && big[7] == wav_byte(rec[1][0]);
+    for (unsigned i = DEEP_LEN; mid && i < 32768; i++) mid = big[7 + i] == 128;
+    CHECK(mid && err() == -230 && err() == 0);
+    q("WAV:SNAP");
+    // A first piece that fails: NAN and -230, as a record that can't be read, not a block of mid-scale
+    read_fail = true;
+    CHECK(strcmp(q("WAV:DATA?"), "NAN") == 0 && err() == -230 && err() == 0);
+    CHECK(strcmp(q("WAV:FRAM?"), "NAN") == 0 && err() == -230 && err() == 0);
+    read_fail = false;
+    // a window with points: every 3rd value from 101 to 30100, PEAK as min and max of each 3
+    q("WAV:STAR 101;:WAV:STOP 30100;:WAV:POIN 10000;:WAV:POIN:MODE PEAK;:WAV:SOUR CHAN1");
+    run_all("WAV:DATA?", 56, big, sizeof big, &n);
+    bool same = n == 7 + 20000 && memcmp(big, "#520000", 7) == 0;
+    for (unsigned k = 0; same && k < 10000; k++) {
+        int8_t lo = 127, hi = -128;
+        for (unsigned i = 100 + 3 * k; i < 103 + 3 * k; i++) {
+            lo = rec[0][i] < lo ? rec[0][i] : lo;
+            hi = rec[0][i] > hi ? rec[0][i] : hi;
+        }
+        same = big[7 + 2 * k] == wav_byte(lo) && big[8 + 2 * k] == wav_byte(hi);
+    }
+    CHECK(same);
+    test_long_mean();
+    // WAV:FRAM? of both channels' whole records: the header's lines, then CH1's bytes and CH2's
+    q("WAV:SNAP;:WAV:STAR 1;:WAV:STOP 32768;:WAV:POIN 0;:WAV:POIN:MODE STR");
+    run_all("WAV:FRAM?", 56, big, sizeof big, &n);
+    const char *nl = memchr(big, '\n', n);
+    nl = nl ? memchr(nl + 1, '\n', n) : NULL;
+    nl = nl ? memchr(nl + 1, '\n', n) : NULL;  // seq line, CHAN1's, CHAN2's
+    size_t head = nl ? (size_t)(nl + 1 - (const char *)big) : 0;
+    char digits[10] = {0};
+    memcpy(digits, big + 2, 9);  // "#9" and nine digits of length
+    same = head && n == head + 2 * 32768 && atol(digits) == (long)(n - 11);
+    for (unsigned i = 0; same && i < 32768; i++)
+        same = big[head + i] == wav_byte(rec[0][i]) && big[head + 32768 + i] == wav_byte(rec[1][i]);
+    CHECK(same);
+    q("WAV:SNAP;:WAV:POIN 0;:WAV:STOP 8000");
+    depth_max = win_len = depth_set = 8000;
+    q("WAV:STOP 8001");  // stock's again: 8000 at most
+    CHECK(err() == -222 && strstr(q("SYST:CAP?"), ",REC=8000,") != NULL);
+    clear_errors();
+}
+
 int main(void) {
     scpi_init("SER", "1");
     zoyi_scpi_register("0.15.0", &inject);
@@ -519,14 +1021,21 @@ int main(void) {
     }
 
     // system
-    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.15.0,OPENOSC=0.23.7,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF,CAL=ZERO") == 0);
+    CHECK(strcmp(q("SYST:CAP?"), "MODEL=HDS25S,FW=0.15.0,OPENOSC=0.23.7,CHAN=2,REC=8000,INTL=AUTO,PAR=0,UPL=0,INST=0,DATA=WAVE;ENV;VIEW;MEAS;DEC;CONT;MENU;FILES;CLOCK;VWARN;RSSI;REF;PROF,CAL=ZERO") == 0);
     test_rssi();
     test_buzz();
     CHECK(strcmp(q("SYST:MODE?"), "SCOP") == 0);
+    CHECK(strcmp(q("SYST:PROF?"), "DS1052") == 0);  // OpenOSC's profile of the scope screen
     q("SYST:MODE DMM");
     CHECK(mode == MODE_METER && strcmp(q("SYST:MODE?"), "DMM") == 0);
+    CHECK(strcmp(q("SYST:PROF?"), "XDM1041") == 0);  // and of the meter's
     q("SYST:MODE SCOP");
-    CHECK(mode == MODE_SCOPE);
+    CHECK(mode == MODE_SCOPE && strcmp(q("SYST:PROF?"), "DS1052") == 0);
+    clear_errors();
+    CHECK(strcmp(q("SYST:PROF? x"), "NAN") == 0 && err() == -108);  // a parameter: NAN and -108, as OpenOSC
+    q("SYST:PROF DS1052");
+    CHECK(err() == -108);
+    CHECK(err() == 0);
     CHECK(strcmp(q("SYST:PAR?"), "0") == 0 && strcmp(q("SYST:REM?"), "0") == 0 && strcmp(q("SYST:VERS?"), "1999.0") == 0);
     clear_errors();
     q("SYST:PAR ON");
@@ -575,8 +1084,14 @@ int main(void) {
     info.state = SCOPE_AUTO;
     q("SING");
     CHECK(trig.sweep == SCOPE_SWEEP_SINGLE && strcmp(q("TRIG:SWE?"), "SING") == 0);
+    q("STOP");  // TRIG:SWE leaves a stopped record, as OpenOSC; SING arms
     q("TRIG:SWE NORM");
-    CHECK(strcmp(q("TRIG:SWE?"), "NORM") == 0);
+    CHECK(strcmp(q("TRIG:SWE?"), "NORM") == 0 && !info.running);
+    q("TRIG:SWE SING");
+    CHECK(strcmp(q("TRIG:SWE?"), "SING") == 0 && !info.running);
+    q("SING");
+    CHECK(info.running);
+    q("RUN");
     q("TRIG:SWE AUTO");
     CHECK(strcmp(q("TRIG:SWE?"), "AUTO") == 0);
     // TRIG:MODE: the panel's Bode sweep sets EDGE first; the qualified types the HDS25S lacks are -241
@@ -586,6 +1101,7 @@ int main(void) {
     CHECK(err() == -241 && !strcmp(q("TRIG:MODE?"), "EDGE"));
     q("TRIG:MODE FOO");
     CHECK(err() == -224);
+    test_trig_kinds();
     q("AUT");
     CHECK(inject == 14);
     clear_errors();
@@ -601,15 +1117,28 @@ int main(void) {
     CHECK(strcmp(q("TRIG:EDGE:SOUR?"), "CHAN1") == 0);
     q("TRIG:EDGE:SOUR CHAN2");
     CHECK(trig.source == 2 && strcmp(q("TRIG:EDGE:SOUR?"), "CHAN2") == 0);
+    q("TRIG:EDGE:SOUR WGEN");  // Keysight's
+    CHECK(err() == 0 && strcmp(q("TRIG:EDGE:SOUR?"), "WGEN") == 0);
+    trig.gen = false;
+    gen_err = TRIGOUT_NONE;
+    q("TRIG:EDGE:SOUR WGEN");
+    CHECK(err() == -241);
+    gen_err = TRIGOUT_KIND;
+    q("TRIG:EDGE:SOUR WGEN");
+    CHECK(err() == -221 && strcmp(q("TRIG:EDGE:SOUR?"), "CHAN2") == 0);
     q("TRIG:EDGE:SOUR CHAN1");
     q("TRIG:EDGE:SLOP NEG");
-    CHECK(trig.falling && strcmp(q("TRIG:EDGE:SLOP?"), "NEG") == 0);
+    CHECK(trig.edge == SCOPE_EDGE_FALL && strcmp(q("TRIG:EDGE:SLOP?"), "NEG") == 0);
     q("TRIG:EDGE:SLOP POS");
     q("TRIG:EDGE:LEV 0.25");
     CHECK(trig.level_uv == 250000 && fabs(atof(q("TRIG:EDGE:LEV?")) - 0.25) < 1e-9);
     CHECK(strcmp(q("TRIG:EDGE:NREJ?"), "0") == 0);
+    q("TRIG:EDGE:SLOP EITH");  // stock's gateware has none, nor noise reject
+    CHECK(err() == -241 && trig.edge == SCOPE_EDGE_RISE);
     q("TRIG:EDGE:NREJ 1");
-    CHECK(err() == -241);
+    CHECK(err() == -241 && !trig.nrej);
+    q("TRIG:EDGE:NREJ 0");
+    CHECK(err() == 0);
 
     // timebase: the nearest step, the position in the offset's seconds and the percent
     q("TIM:SCAL 1e-3");
@@ -730,6 +1259,34 @@ int main(void) {
     }
     ch[0].pos = 0;
 
+    // Stopped and zoomed (ours): the record and the view keep the V/div and position they were taken with
+    {
+        char was[300], view[200];
+        zooms = true;
+        ch[0].pos = 12;
+        q("STOP");
+        strcpy(was, q("WAV:PRE?"));
+        run("WAV:VIEW?", 0);
+        memcpy(view, reply + 11, 100);
+        view[100] = 0;
+        char *end = strchr(strchr(view, '\n') + 1, '\n'), *org = end ? (*end = 0, strrchr(view, ',')) : NULL;
+        CHECK(org && (*org = 0, fabs(atof(strrchr(view, ',') + 1) - 12.8) < 1e-9));
+        q("CHAN1:OFFS 0");
+        CHECK(err() == 0 && ch[0].pos == 0);
+        q("CHAN1:SCAL 0.5");
+        CHECK(strcmp(q("WAV:PRE?"), was) == 0 && ch[0].range == 2 && atof(q("CHAN1:OFFS?")) == 0);
+        char now[200];
+        run("WAV:VIEW?", 0);
+        memcpy(now, reply + 11, 100);
+        now[100] = 0;
+        strchr(strchr(now, '\n') + 1, '\n')[0] = 0;
+        CHECK(strcmp(strrchr(now, ','), ",128") == 0 && strncmp(now, view, strlen(view)) == 0);
+        ch[0].range = 5;
+        zooms = false;
+        q("RUN");
+        CHECK(run("WAV:DATA?", 40));  // a record held again, as before this block
+    }
+
     // WAV:FRAM? with both channels, the second read behind the first: the 40 last bytes of the first piece are kept back
     q("WAV:POIN 4000");
     q("WAV:POIN:MODE PEAK");
@@ -749,6 +1306,41 @@ int main(void) {
             }
         }
     }
+    // MEAN (OpenOSC 54f4aeda): stride 2 is too short for 4 bytes a bucket, so PEAK's type 1; at stride 4 type 2
+    q("WAV:POIN:MODE MEAN");
+    CHECK(strcmp(q("WAV:POIN:MODE?"), "MEAN") == 0);
+    CHECK(run("WAV:FRAM?", 40));
+    CHECK(parse_block().ok && parse_block().c[0].type == 1);
+    q("WAV:POIN 2000");
+    CHECK(run("WAV:FRAM?", 40));
+    {
+        struct block b = parse_block();
+        CHECK(b.ok && b.n == 2 && b.c[0].type == 2 && b.c[1].type == 2 && b.c[0].pts == 2000);
+        for (unsigned k = 0; k < 2000; k += 97) {
+            for (int c = 0; c < 2; c++) {
+                int lo = 127, hi = -128, sum = 0;
+                for (unsigned i = 4 * k; i < 4 * k + 4; i++) {
+                    lo = rec[c][i] < lo ? rec[c][i] : lo;
+                    hi = rec[c][i] > hi ? rec[c][i] : hi;
+                    sum += wav_byte(rec[c][i]) - 128;
+                }
+                const uint8_t *d = b.c[c].data + 4 * k;
+                CHECK(d[0] == wav_byte((int8_t)lo) && d[1] == wav_byte((int8_t)hi));
+                CHECK((int16_t)(d[2] | d[3] << 8) == sum * 256 / 4);
+            }
+        }
+    }
+    q("WAV:STOP 7");  // 7 samples as 100 points would be stride 1: STR's bytes
+    CHECK(run("WAV:DATA?", 0) && strncmp((char *)reply, "#17", 3) == 0);
+    q("WAV:STAR 1;WAV:STOP 1003;WAV:POIN 100");  // stride 11, a short last bucket of two, its mean over those two
+    CHECK(strncmp(q("WAV:PRE?"), "0,2,92,", 7) == 0);
+    CHECK(run("WAV:DATA?", 0) && strncmp((char *)reply, "#3368", 5) == 0);
+    {
+        int sum = (wav_byte(rec[0][1001]) - 128) + (wav_byte(rec[0][1002]) - 128);
+        CHECK((int16_t)(reply[5 + 91 * 4 + 2] | reply[5 + 91 * 4 + 3] << 8) == sum * 256 / 2);
+    }
+    q("WAV:STOP 8000");
+
     // stride sampling, one channel on, the window narrower than the points
     q("WAV:POIN:MODE STR");
     q("WAV:POIN 0");
@@ -760,6 +1352,43 @@ int main(void) {
         struct block b = parse_block();
         CHECK(b.ok && b.n == 1 && b.c[0].type == 0 && b.c[0].pts == 100 && fabs(b.c[0].xorig - (-3967 + 100) * 2e-6) < 1e-9);
         CHECK(b.c[0].data[0] == wav_byte(rec[0][100]) && b.c[0].data[99] == wav_byte(rec[0][199]));
+    }
+    // The trigger a few samples on in later records: WAV:FRAM? and WAV:DATA? follow it from the sample WAV:PRE? told, its
+    // samples and xorig the record's; not past 3 samples or the record's end. A half sample is told rounded up
+    {
+        static const struct {
+            double trig;  // told at sample 3967
+            int first, by;  // START from 0, the samples it moves
+            bool still;  // a panel reckons the trigger where it was told
+        } to[] = {{3968.75, 100, 2, true}, {3964.5, 100, -2, true}, {3966.5, 100, 0, true}, {3970.25, 100, 3, true},
+                  {3971, 100, 0, false}, {3966, 0, 0, false}, {3968, 7899, 1, true}, {3968, 7900, 0, false}};
+        for (unsigned k = 0; k < sizeof to / sizeof *to; k++) {
+            char line[40];
+            win_trig = 3967;
+            q("WAV:SNAP");
+            q("WAV:PRE?");
+            win_trig = to[k].trig;
+            snprintf(line, sizeof line, "WAV:STAR %d", to[k].first + 1);
+            q(line);
+            snprintf(line, sizeof line, "WAV:STOP %d", to[k].first + 100);
+            q(line);
+            CHECK(run("WAV:FRAM?", 0));
+            struct block b = parse_block();
+            int first = to[k].first + to[k].by;
+            CHECK(b.ok && b.c[0].pts == 100 && fabs(b.c[0].xorig * 5e5 - (first - win_trig)) < 0.01);
+            CHECK((floor(to[k].first - b.c[0].xorig * 5e5 + 0.5) == 3967) == to[k].still);
+            uint8_t frame[100];
+            memcpy(frame, b.c[0].data, sizeof frame);
+            unsigned bad = 0;
+            for (int i = 0; i < 100; i++) bad += frame[i] != wav_byte(rec[0][first + i]);
+            CHECK(bad == 0);
+            CHECK(run("WAV:DATA?", 0) && memcmp(reply + 5, frame, sizeof frame) == 0);  // "#3100"
+            CHECK(run("WAV:ENV? 100", 0) && run("WAV:DATA?", 0));  // the whole record's own numbers again
+            CHECK(reply[5] == wav_byte(rec[0][to[k].first]));
+        }
+        win_trig = 3967;
+        q("WAV:SNAP");
+        q("WAV:PRE?");
     }
     ch[1].on = true;
     q("WAV:STAR 1");
@@ -773,8 +1402,8 @@ int main(void) {
     hoff = 12;
     holds = resumes = 0;
     uint8_t tb_was = info.timebase;
-    info.timebase = 7;  // 1 us/div: the window's map, 20 samples a column at 500 kS/s, column 0 at sample 852
-    CHECK(run("WAV:VIEW? 300", 0));
+    info.timebase = 16;  // 1 ms/div: the window's map, 20 samples a column at 500 kS/s, column 0 at sample 852
+    CHECK(run("WAV:VIEW? 300", 0));  // the whole record, past the screen: the columns themselves
     {
         struct block b = parse_block();
         CHECK(b.ok && b.n == 2 && b.c[0].type == 1 && b.c[0].pts == 300 && b.c[1].pts == 300 && holds == 0);
@@ -826,6 +1455,13 @@ int main(void) {
         CHECK(fabs(atof(f[12]) - 100 * 0.2) < 0.01);
         strcpy(p, q("WAV:MEAS? REC"));
         CHECK(strstr(p, "EDGE") != NULL);
+        // after a setting the record it takes is another, at its own rate and length: described once taken, not before
+        q("RUN;:WAV:SNAP");
+        next_rate = 1e6, next_len = 4000;
+        strcpy(p, q("WAV:MEAS? REC"));
+        CHECK(fabs(atof(p) - 10000) < 10 && measured_end == 4000);
+        q("WAV:SNAP");
+        win_rate = 5e5, win_len = 8000;
     }
 
     // refusals: a read that fails, the record buffer lent out, the meter on screen
@@ -841,6 +1477,7 @@ int main(void) {
     clear_errors();
 
     test_lease();
+    test_long();
     test_replywait();
     clear_errors();
     printf(fails ? "test_zoyi_scpi: %d failures\n" : "test_zoyi_scpi: all passed\n", fails);

@@ -36,6 +36,7 @@ typedef struct {
     char unit[10];         // "mV", "k" UI_OHM
     char rel_ref[16];      // reference while REL is on, e.g. "1.234 V"
     char dbm[20];          // AC V and AC mV with Meter > dBm on: "-12.3dBm", "-12.3dBm 600" UI_OHM; "" for none
+    char loop[32];         // the 4-20 mA loop: "122.0" UI_DEGREE "F 50.0%", "50.0% LOW", "OPEN"; "" for none
     const char *note;      // a note under the reading: "SETTLING", "FAILED", "MISMATCH" (only with -DMETER_NOTES); NULL for none
     uint8_t note_colour;
     char min[16], max[16], avg[16];  // in the reading's unit and decimals, the unit left out

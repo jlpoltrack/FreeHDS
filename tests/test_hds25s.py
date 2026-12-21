@@ -91,6 +91,27 @@ def FakeMeter(func: str, meas: str, rang: str = "3", ranges: str = "5,0.2,2,20,2
 
 
 class Tests(unittest.TestCase):
+    def test_kept_gives_an_unset_stop_back_whole(self):
+        """A WAV:STOP never set answers the 32K record's length; given back as that, it cut a later 64K Single (session 4)."""
+        class Scope(hds25s.HDS25S):
+            def __init__(self, stop=None):
+                self.stop, self.sent = stop, []
+            def query(self, cmd):
+                return {"WAV:STOP?": self.stop or "32768", "ACQ:MDEP?": "32768", "SYST:MODE?": "SCOP", "TRIG:STAT?": "RUN"}.get(cmd, "0")
+            def write(self, cmd):
+                self.sent.append(cmd)
+                if cmd.startswith("WAV:STOP "):
+                    self.stop = cmd.split()[1]
+        s = Scope()
+        with s.kept("CHAN1:SCAL"):  # no WAV:STOP among the keys: nothing about it (a KeyError once)
+            pass
+        self.assertEqual(s.stop, None)
+        for set_, end in ((None, "65536"), ("1000", "1000")):
+            s = Scope(set_)
+            with s.kept("WAV:STOP"):
+                pass
+            self.assertEqual(s.stop, end)
+
     def test_dmm(self):
         self.assertEqual(FakeMeter('"RES"', "1E+9").dmm_read(), float("inf"))  # overload
         self.assertAlmostEqual(FakeMeter('"VOLT"', "1.200000e-04").dmm_read(), 1.2e-4)  # SI, mV ranges too

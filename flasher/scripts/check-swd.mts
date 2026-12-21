@@ -7,7 +7,7 @@ import { Swd } from '../src/swd/adi.ts';
 import {
   MODEL_RE, APP_BASE, COMMIT_MAGIC, COMMIT_PAGE, FLASH, FLASH_END, FLASH_PAGE, FLASH_SIZE, LOADER_TAG_MAGIC, LOADER_TAG_OFF, SLOT_A_BASE,
   SLOT_B_BASE, SLOT_MAGIC, SLOT_SIZE, STAGE0_BASE, STAGE0_TAG_MAGIC, STAGE0_TAG_OFF, STAGE0_VERSION, SWD_HZ,
-  backup, checkDump, checkInstall, checkRestore, guard, identify, install, restore,
+  backup, checkDump, checkInstall, checkRestore, contact, guard, identify, install, restore,
 } from '../src/swd/gd32.ts';
 import { check, passed } from './count.mts';
 
@@ -24,7 +24,7 @@ class FakeGd32 {
   events: string[] = [];
   writes = 0; // memory writes of any kind
   halted = false; cHalt = false; debugen = false; demcr = 0; pc = 0x08003456; special = 0; dcrdr = 0;
-  dbgmcu = 0; rcu = 0; gpioCtl0 = 0x44444444; octl = 0; feeds = 0;
+  dbgmcu = 0; unheld = 0; rcu = 0; gpioCtl0 = 0x44444444; octl = 0; feeds = 0;
   locked = true; key = 0; ctl = 0x80; stat = 0; addr = 0; busy = 0;
   corruptAt = -1; // a halfword that programs wrong (a weak cell): only the read back can see it
   skipErase = -1; // a page whose erase does nothing
@@ -107,7 +107,7 @@ class FakeGd32 {
     if (v >>> 16 !== 0xa05f) throw new Error('DHCSR without DBGKEY');
     this.debugen = (v & 1) !== 0;
     this.cHalt = (v & 2) !== 0;
-    if (this.cHalt && !this.halted) { this.halted = true; this.event('halt'); }
+    if (this.cHalt && !this.halted) { this.halted = true; this.event('halt'); if (!(this.dbgmcu & 0x100)) this.unheld++; }
     if (!this.cHalt && this.halted) { this.halted = false; this.event('run'); }
   }
 
@@ -424,6 +424,38 @@ const before = t.flash.slice();
   assert.match(id.app, /Owon stock/); check();
 }
 
+// --- contact: the watchdog held and fed first; a core the probe stopped runs again, an unfinished write stays halted
+{
+  const runs = new FakeGd32();
+  assert.equal(await contact((await session(runs)).sw, quiet), 'running'); check();
+  assert.deepEqual(runs.events, ['fwdgt-hold']); check();
+  assert.equal(runs.feeds, 1); check();
+
+  const stopped = new FakeGd32(); // as yapicoprobe leaves it: DHCSR 0x00030003, somewhere in the firmware
+  stopped.halted = stopped.cHalt = stopped.debugen = true;
+  const said: string[] = [];
+  assert.equal(await contact((await session(stopped)).sw, { ...quiet, log: (s) => said.push(s) }), 'resumed'); check();
+  assert.deepEqual(stopped.events, ['fwdgt-hold', 'run']); check();
+  assert.ok(stopped.feeds >= 1 && !stopped.halted && stopped.dbgmcu & 0x100); check();
+  assert.match(said.join('\n'), /halted/); check();
+  stopped.halted = stopped.cHalt = true;
+  stopped.special = 1; // a critical section: still the firmware, so it runs on
+  assert.equal(await contact((await session(stopped)).sw, quiet), 'resumed'); check();
+
+  const unsafe: [string, (u: FakeGd32) => void][] = [
+    ['our write session', (u) => { u.pc = BOOT_ENTRY; u.special = 1; }],
+    ['code in RAM', (u) => { u.pc = 0x20000040; }],
+    ['no app to run', (u) => { u.flash.fill(0xff, STAGE0_BASE - FLASH, FLASH_END - FLASH); }],
+  ];
+  for (const [what, set] of unsafe) {
+    const u = new FakeGd32();
+    u.halted = u.cHalt = u.debugen = true;
+    set(u);
+    assert.equal(await contact((await session(u)).sw, quiet), 'halted', what); check();
+    assert.ok(u.halted && !u.events.includes('run') && u.feeds === 1 && u.dbgmcu & 0x100, what); check();
+  }
+}
+
 // --- backup: the whole flash, read twice, the sidecar's fields; nothing written, nothing halted
 const { sw, dap } = await session(t);
 const { flash, meta } = await backup(sw, quiet);
@@ -435,6 +467,14 @@ assert.equal(meta.model, 'HDS2-25-2S_1'); check();
 assert.equal(meta.version, 'V8.8.0'); check();
 assert.equal(meta.param, '135fc55c0000000000000000ffffffff'); check();
 assert.equal(meta.sha256.length, 64); check();
+
+{ // the probe stops the core during the read: it runs again at the end
+  const late = new FakeGd32();
+  const { sw: s } = await session(late);
+  let n = 0;
+  await backup(s, { log: () => {}, progress: () => { if (n++ === 5) late.halted = late.cHalt = true; } });
+  assert.deepEqual(late.events, ['fwdgt-hold', 'run']); check();
+}
 
 // --- refusals: nothing halted, nothing erased
 await assert.rejects(install(sw, img, null, quiet), /no backup of this unit/); check();
@@ -467,9 +507,10 @@ assert.deepEqual(t.flash, before); check();
   const want = new Uint8Array(FLASH_END - STAGE0_BASE).fill(0xff);
   want.set(img);
   assert.deepEqual(range(t.flash, STAGE0_BASE, FLASH_END), want); check();
-  order(t.events, ['halt', 'fwdgt-hold', 'pa1-high', 'vectreset-halt', 'pa1-high', 'primask', 'unlock', 'erase', 'program', 'lock', 'vectreset', 'run']); check();
+  order(t.events, ['fwdgt-hold', 'halt', 'pa1-high', 'vectreset-halt', 'pa1-high', 'primask', 'unlock', 'erase', 'program', 'lock', 'vectreset', 'run']); check();
   assert.equal(t.events.at(-1), 'run'); check();
   assert.ok(!t.halted && !(t.demcr & 1)); check();
+  assert.equal(t.unheld, 0); check(); // the watchdog was held before the core stopped
   assert.ok(t.feeds >= 15 + 1); check(); // per 16 pages erased and per 32 KB programmed
   assert.deepEqual([...phases].sort(), ['erase', 'program', 'verify']); check();
   const id = await identify(sw);
@@ -482,6 +523,7 @@ assert.deepEqual(t.flash, before); check();
   t.corruptAt = APP_BASE + 0x40;
   await assert.rejects(install(sw, img, UID_TEXT, quiet), /verify: 0x0800d040.*rerun to retry \(bootloader untouched/); check();
   assert.ok(!t.events.includes('run') && t.halted && t.locked && t.pa1High()); check();
+  assert.equal(await contact(sw, quiet), 'halted'); check(); // connecting again leaves it for the retry
   t.corruptAt = -1;
   assert.deepEqual(range(t.flash, FLASH, STAGE0_BASE), range(before, FLASH, STAGE0_BASE)); check();
 }

@@ -21,10 +21,36 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
 
 - **Never write MCU flash `0x08000000`-`0x0800C7FF` (Owon's bootloader) or `0x0807D000`-`0x0807FFFF` (upgrade flag,
   identity, calibration: the only copy)**, and never the data flash below `0x100000` (stock's FAT volume: its boot
-  sector at `0x3F000`, FAT, root and `SYSTEM/table.bin`; stock reformats it if mounting fails) or the FPGA's SPI1 flash
+  sector at `0x3F000`, FAT, root and `SYSTEM/table.bin`; stock reformats it if mounting fails)
   (owner, 2026-11-29/30). Stock's volume nominally spans the whole chip but holds 8 KB, all below `0x48000`. Everything of
   ours fits `0x0800C800`-`0x0807CFFF` and the data flash's `0x100000`-`0x7FFFFF` (clusters stock's FAT marks free; the
   owner gave `0x100000`-`0x6FFFFF` to our logs on 2026-12-03); its map is `src/dflash_layout.h`.
+- **The FPGA's SPI1 flash is written only for gateware work, and only after its restore is proven** (owner, 2026-12-16;
+  read-only before that): first the backup is verified, then the stock image is itself written back and verified
+  (`tools/gateware.py prove`; its `write` refuses anything else before). The way back must not depend on our gateware:
+  the MCU writes that flash itself, stock stays as the dual-boot golden image, and JTAG still works. All writes go through
+  `fpgaflash.c`: the golden slot is only ever a copy of the primary made once, a host's image goes only to the primary and
+  only while golden has the CRC the host knows, and a slot's first sector is erased first and programmed last
+  (`test_fpgaflash`). Over USB or BLE, not SWD (owner, 2026-12-17: one SWD backup, then everything over USB). **The scope's own install**
+  (`gwinstall.c`; owner, 2026-12-19: part of the firmware, in slow flash) does that proof itself, once per unit, before the first image
+  of ours: stock's image, known by `GWI_STOCK_CRC` (which stands for the verified backup), kept in golden, written back from it and
+  checked (`test_gwinstall`). The image waits in the data flash (`gwstore.c`, `DF_GW_*`), where nothing is erased unless stock's FAT
+  marks its clusters free (`stockfat.c`). **What it may drive is proven by `gateware.py pack`, not by the firmware**, which takes any image
+  with the right CRCs and an EG4X20's start: send only packed files. **It starts by itself** (`gwauto.c`; owner, 2026-12-19) for a stored image the firmware's map knows, under the same refusals, at most 3 times an
+  image, and never against the lasting choice (Restore Stock, or a host that wrote the FPGA's flash: `gateware.py`), a mark in the data flash
+  (`gws_choose`) written before the FPGA's flash is touched; one it can't read holds it back too. If nothing answers after a power-on with the
+  stored image in place, it puts stock's back by itself.
+- **Our gateware's pin file, `gateware/constraints/pins.adc`, is `balls.csv` with stock's settings** (owner, 2026-12-19): the
+  bus and clock balls confirmed on the board (stage 1), every other ball by the trace of the unit's own image. **So an image
+  may drive only the groups that have passed their bench stage and the one under test**; every other ball is an input with
+  the weak pull of stock's level. `gw_build.py` writes a bitstream only for such a top (`TOPS` `stage`; never `fh_top`),
+  proves from it what can drive, and `gateware.py write` proves it again. Reason: a wrong ball can drive against the ADC, the MCU
+  or the configuration flash, and nothing on the bench would show it (no probing, JTAG or temperature checks). **One image
+  serves stages 5 to 7** (owner, 2026-12-19): it drives every group, the later ones held at stock's levels after configuration by
+  their shut lock bits (the generator's, since the image after stage 7, at stock's off: 0 V), and the firmware's `BENCH_GROUPS` still opens one group at a time. The other exception, agreed by the owner on 2026-12-17: the pin mapping gateware
+  (`gateware/pinmap/`, `docs/gateware-pinmap.md`), built on *likely* pins, may be made into a bitstream
+  (`run.py --bitstream`, to `out/`, never in git); it drives only data balls it has found, while NE and NOE are low.
+  `rtl/fh_regs.vh` and `docs/gateware-registers.md` change together.
 - **Our flash writes go through `flash.c` and `flash_policy.c`; data-flash writes are decided only in `dataflash_policy.c`**
   (no chip or block erase exists; the loaders have no SPI code). The loader writes only the main image's pages and the commit
   page; the main image only the one loader slot being written, between `flash_arm_slot` calls. Never stage 0, never the slot that booted, never a slot from the loader: a failed update always leaves the loader in
@@ -35,7 +61,7 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   mcuflash ported: same session, guards and checks; `npm run check:swd`; `docs/web-flasher.md`).** The flasher is its
   own page with its own WebUSB connections and refuses a scope whose `*IDN?` isn't FreeHDS's (a genuine OpenOSC unit
   shares the USB IDs).
-  Both SWD writers keep PA1 high, reset only the core (VECTRESET; never SYSRESETREQ or nRESET) and refuse any page
+  Both SWD writers hold the watchdog before they halt the core (`tools/re/swd_guard.tcl`, `gd32.ts` `contact`), keep PA1 high, reset only the core (VECTRESET; never SYSRESETREQ or nRESET) and refuse any page
   outside `0x0800C800`-`0x0807CFFF`, and to install on a model outside `MODEL_RE` (the 100 and 200 MHz boards have
   another ADC: `docs/models.md`); change them together. `write-app` takes only
   a complete V3 `install.bin`, `write-stage0` rewrites only stage 0, `restore-app` writes a full 512 KB dump; halting stock and
@@ -66,7 +92,7 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   holding new bits, 2026-12-01). A stored list index keeps its order once released.
 - **Settings are written only from `settings_poll`'s quiet moments or at power-off**; the data-flash erase is started ahead
   and polled, never waited out in the main loop (power-off and Restore defaults wait, bounded).
-- **Dumps, vendor PDFs, Owon code and the FPGA bitstream stay out of git.** The original dumps (MCU flash, option bytes, both
+- **Dumps, vendor PDFs, Owon code and Owon's FPGA bitstream stay out of git.** The original dumps (MCU flash, option bytes, both
   SPI flashes) are in Tools-Bench `hds25s/out/firmware/`: never delete or move them; tools here read copies in `out/firmware/`
   whose SHA-256 matches `docs/hardware/README.md`. Record each vendor PDF's source in `docs/vendor-docs.md`.
 
@@ -77,9 +103,9 @@ Startup, hand-over and hardware:
 - **Pass between stage 0, loader and main image with `handoff_jump`, never a system reset**: a reset releases PA1 and *likely*
   powers the board off before Owon's bootloader drives it again.
 - **`scope_init()` writes what stock's boot writes, in its order**: `tools/scope_boot_check.py` must report 0 differences.
-- **Attenuator relays switch only in `scope.c` `fe_gain`/`relay_pulse`, as stock does**: a pulse only when `2A` changes
-  (200 mV <-> 500 mV/div), never at boot, resume or unasked, never holding `AE`/`7F` past 400 ms (latching relays, checked
-  2026-12-02: `docs/internals.md` "Vertical ranges"). `test_scope_vdiv` holds the sequence.
+- **Attenuator relays switch only in `scope_hw_stock.c` `fe_gain`/`relay_pulse`, as stock does**: a pulse only when `2A` changes
+  (200 mV <-> 500 mV/div), never at boot, resume or unasked, never holding `AE`/`7F` past 400 ms (they kept their
+  place on the HDS25S, 2026-12-02, but follow the FPGA's line K3/C3 on the HDS242S: `docs/internals.md` "Vertical ranges"). `test_scope_vdiv` holds the sequence.
 - **The meter: never select a current path unasked** (a shunt across the leads would short a voltage source; owner): boot,
   defaults and a stored current function give DC V; current needs a deliberate key or `CONF:CURR`/`CONF:MCUR`, and
   stays across a visit to another screen (volts meanwhile; owner, 2026-12-03). **U15 gets only
@@ -93,7 +119,8 @@ Startup, hand-over and hardware:
   only the position DAC and `5A`, gives every borrowed setting back on every exit (`selfcal_cancel`; `test_selfcal_hw`),
   stores nothing on failure and applies trims only with this unit's tag.
 - **Keep `:DEBug:FPGA`'s write guard** (`debug_scpi.c` `write_allowed`): it refuses the relays, U15's power, the generator
-  output and the panel driver; add a register there before driving it from a script.
+  output and the panel driver, and under our gateware its reload, lock, ADC clock and front end; add a register there
+  before driving it from a script.
 - **Keep the hot code and every constant below `0x08040000`** (the zero-wait flash; the link asserts `_fast_end`). Rarely
   run files go in `COLD_FILES`, linked after them, and may run past it (owner, 2026-12-03), as may single rarely run
   functions marked `SLOW` (`src/hot.h`, 2026-12-10); code on a data path, command tables and decoder loops stay hot.
@@ -129,7 +156,7 @@ Commands, UI and code:
   which the fork gates features on; raising it is the owner's call. Our tools, the flasher and the bridge know only
   these identities and the older FreeHDS names: no `OpenOSC,` form and no 0483:572A (owner, 2026-12-11, after loader V24
   and that day's main images briefly used them).
-- **Upstream reviews arrive as PRs** from yoga's daily `upstream-pr` job (OpenOSC, and what each OpenOSC Panel release
+- **Upstream reviews arrive as PRs** from the owner's daily `upstream-pr` job (OpenOSC, and what each OpenOSC Panel release
   asks of the instrument), each adding its review
   to `docs/upstream/`: merging takes it in, closing drops it; nothing else to update (owner, 2026-12-06). Reason: the
   job keeps its own position, and PRs sharing no file merge in any order. **What to port, ask about or drop, and the
@@ -144,68 +171,19 @@ Commands, UI and code:
   from the User Manual. **GPL-3.0**: copied OpenOSC files keep their notices and source commit; CMSIS Core (Apache-2.0)
   is fetched into `third_party/`, never committed.
 - **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests); run
-  `tools/release_check.sh` before every commit that changes anything but Markdown (owner, 2026-12-07: no check reads
-  the `.md` files, so a commit of only those skips it).
-- **One ARM compiler: Arm GNU Toolchain 15.3.Rel2** for releases, CI (`ci.yml` pins it) and the yoga upstream job;
+  `tools/release_check.sh` once before anything but Markdown is merged into `main` or `gateware`, and before a release; a commit gets the
+  tests that cover its change. No commit hook, on any machine (owner, 2026-12-20; before that the check ran at every commit).
+- **One ARM compiler: Arm GNU Toolchain 15.3.Rel2** for releases, CI (`ci.yml` pins it) and the upstream job;
   `CMakeLists.txt` refuses another (owner, 2026-12-05). Change all three together. Reason: Ubuntu's 14.2 built a 1.5 %
   larger image, so the job's sizes didn't match the releases.
-- **Versions and tags only at a release** (owner, 2026-12-01): changes collect under "Unreleased" in `CHANGELOG.md`. A
-  release starts with a Fable review from the last one's commit, its fixes committed and logged in `docs/reviews.md` (owner,
-  2026-12-04); then it bumps `VERSION` (`main.c`), tags `v<version>` and makes a GitHub release with `app.bin`, `install.bin`
-  and the bridge's `ble_bridge.bin` built from the tag, their SHA-256 in the notes (the pair must match). Build them in a
-  `git archive` copy, the bridge with that copy as the current directory and `IDF_PATH` set (`idf.sh` takes the firmware
-  folder from the current directory and the SDK from beside the script). Other tags only mark archives (`pre-squash-*`,
-  `layout-v1-migration`, `layout-v2-migration`).
-  **Version format X.Y.Z from 0.15.0** (owner, 2026-12-03: one scheme across repos, as ECK and GPIB-Adapters): `VERSION`
-  is `"X.Y.Z"`, tags `vX.Y.Z`, CHANGELOG headings `## X.Y.Z (date)`, GitHub release titles "FreeHDS vX.Y.Z" (as ECK's
-  "ECK vX.Y.Z"). Tags v0.7-v0.14 keep their names, and tools keep accepting X.Y: units in the field report it.
-- **History: one commit per release** (owner, 2026-12-04, as ECK): commit work between releases as normal commits; the
-  release squashes every commit since the last tag into `FreeHDS vX.Y.Z: <summary>` (body: the squashed subjects),
-  tags it (annotated, the same title) and force-pushes `main` and the tag. First `git bundle create
-  backups/git-history/pre-squash-<date>.bundle --all` and a `pre-squash-<date>` tag on the old head (a second that day:
-  `<date>b`; it keeps the hashes the docs quote reachable); then fix those hashes (`docs/reviews.md`).
+- **Versions, tags and squashed history only at a release** (owner, 2026-12-01): until then, changes collect under
+  "Unreleased" in `CHANGELOG.md`. Before a release or a tag, read [docs/releasing.md](docs/releasing.md) in full.
 - **Refactors keep images identical** (`tools/build_hashes.sh` on a `git archive HEAD` copy and the tree); a change that
   must alter code but not hardware behaviour passes `tools/regtrace.py old.elf new.elf`.
 - **`status` is pinned at `0x20000004`** by `ld/app.ld` (the link fails if it moves); `inject_key` stays at status + `0x3C`.
 
-BLE bridge (`bridge/`, ESP-IDF on the ESP32-C3 inside the scope; `docs/bridge-ota.md`):
-
-- **The bridge forwards bytes both ways and adds XON/XOFF; it is not strictly transparent** (owner, 2026-12-06: we own
-  both ends, so it may take part where only it knows the answer). It still never answers a command itself, so the scope
-  answers every line in turn; command checks belong in the scope or the host tools. Its parts, each in a header with a
-  host test: the clock sync, `:SYST:CLOC:SYNC?` sent only with no BLE host connected and its reply kept from the FIFO
-  (owner, 2026-12-03; `bridge/main/clocksync.h`, `docs/bridge-ota.md` "Clock"), the BLE level appended to a host's
-  `SYST:WIRE:RSSI?` line (`bridge/main/rssitag.h`, "Signal level"), the scope's `B64` lines decoded so a BLE host gets
-  binary replies as USB gives them (owner, 2026-12-11: so Fyfar's OpenOSC Panel reads them as over USB; `bridge/main/b64rx.h`,
-  "Binary replies"), and the reply wait (`bridge/main/replywait.h`, "Slow replies"). It forwards scope output only as a
-  reply: it light-sleeps between BLE events with no UART wake, a write keeps it awake 2 s, a line the scope answers (a
-  header ending in `?`) until its reply line is in, at most 10 s; with nothing owed, reply data cuts the wait to 30 ms
-  after the last line end (250 ms if mid-line). So unsolicited bytes are lost.
-- **XON/XOFF from its FIFO's level, never a dropped byte** (`bridge/main/flow.h`, `fifo.h`, `main.c` `flow_check`): XOFF at
-  `high`, repeated every 250 ms while holding (the scope ends a pause 1 s after the last XOFF), XON at `low` and twice more;
-  flow bytes only after the FIFO first passed `high`. `tests/test_flow_link.c` runs our side against these headers. The FIFO
-  is allocated after BLE starts (up to 16 KB), and `uart_task` never blocks on the radio (`notify_task` does).
-- **Power: advertise fast, then 152.5 ms; no LED** (owner, 2026-12-05): 20 ms for 30 s after boot or a disconnect.
-  Slower than 152.5 ms stretched macOS connects (Tools-Bench `hds25s/docs/power-plan.md`). GPIO8's LED stays
-  unconfigured: the C3 sits in a closed case. The 7.5-15 ms connection interval stays until the PPK2 shows what a
-  slower one or peripheral latency would save.
-- **One link request at a time after connecting** (251-byte packets, 2M PHY, 7.5-15 ms interval; `main.c` `link_request`):
-  the link layer runs one procedure at a time, and none may be waited for or break the link.
-- **Scope off means the UART line low for 1 ms, not one low sample**: a full-rate reply is low about half the time, and
-  sampling put the bridge into deep sleep mid-screenshot (2026-11-30). Its counters survive: `tools/c3update.py --stats`.
-- **Its identities**: the update self-test (`bridge/main/idn.h`) accepts `OWON,HDS`, `FreeHDS,HDS`, `OpenHDS,HDS`
-  (the name until 2026-12-04) and `OpenScopemeter,HDS` (until 2026-12-01), never an `OpenOSC,` form (owner,
-  2026-12-11); a fix to it is installed by the update that carries it.
-- **Its flash layout changes only over USB** (`bridge/partitions.csv`, bootloader settings, case open): BLE updates replace the
-  app only. Keep `ota_0`/`ota_1` and rollback, or the C3 inside the scope can no longer be updated. Erase as you go
-  (`OTA_WITH_SEQUENTIAL_WRITES`): an up-front erase stalled the radio and dropped the link (2026-11-23).
-- **Build with `tools/idf.sh bridge build` on ESP-IDF 6.1.1** (`$IDF_PATH`, else `../../SDKs/esp-idf`; pinned in the script).
-  Settings live in `sdkconfig.defaults`: the generated `sdkconfig` is ignored, delete it after changing the defaults. Clear
-  all wake sources before deep sleep, then arm the wanted one (an armed timer woke it in a loop, 2026-11-23). The five
-  CMake "Private include directory" warnings are ESP-IDF's own; our code stays warning-free. Power it through 5V, never 3V3.
-- **Deploy in order: the scope first, then the bridge** (rate, flow and identity changes): the bridge's update self-test
-  talks to the scope. `tools/oscupdate.py --ble` sends nothing while the loader writes flash (windows of base64 lines, one
-  reply per window), and only to a layout V3 loader with an image linked for it.
+BLE bridge: **before changing `bridge/` or anything the scope and the bridge share** (the UART link, flow control, replies over
+BLE, identities, update order), read [bridge/AGENTS.md](bridge/AGENTS.md) in full; its rules count as much as these.
 
 ## Learnings
 

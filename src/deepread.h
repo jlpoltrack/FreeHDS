@@ -18,8 +18,23 @@ struct deep_info {
 };
 
 // n (<= DEEP_LEN) values of CH1 or CH2, signed counts (25 per division, as the screen readout).
-// Returns n, or -1 if a ready flag didn't come; the acquisition setup is restored either way.
+// Returns n, or -1 if a ready flag didn't come; the acquisition setup is restored either way. Also -1, nothing
+// touched, while running and no pause is allowed (ours: a capture over the shown record, or a Stop waiting for it).
 int deep_read(int ch, int8_t *dst, unsigned n);
+// The same from value first: a record longer than DEEP_LEN (our gateware's, to 65536) is read in pieces
+int deep_read_at(int ch, int8_t *dst, uint32_t first, unsigned n);
+// wav_measure over values first to end of a record of any length, read through deep_buffer(): a longer one in pieces,
+// twice, so the caller holds it (stopped, or the lease). False if a read failed.
+struct wav_meas;
+bool deep_measure(int ch, uint32_t first, uint32_t end, float rate, float vdiv, int pos, struct wav_meas *m);
+// A save's values: at most n, every stride-th from first, so that they cover the screen of a longer record, about its
+// centre. A peak record keeps its (max, min) pairs: each is of 2 x stride values.
+struct deep_cut {
+    uint32_t first, stride, n;
+    bool peak;
+};
+void deep_cut_shown(struct deep_cut *c, unsigned n);
+int deep_read_cut(int ch, int8_t *dst, const struct deep_cut *c);  // dst has DEEP_BUF_LEN bytes; c->n, or -1
 
 // Before reading both channels of one record: pauses a running acquisition (true if it did; false when stopped or
 // already paused), so both reads see the same record. deep_resume(true) restarts it.

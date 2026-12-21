@@ -8,7 +8,8 @@
 
 #include "decode/decode.h"
 
-#define DECODE_MAX 200U  // frames kept per capture (UART at 4 samples per bit fits at most 200 in 8000)
+// Frames kept per capture, from the record's start (UART at 4 samples a bit fits 200 in 8000; a longer record more)
+#define DECODE_MAX 200U
 
 // The order is the menu's and the settings record's: append only. RS-232 is UART decoded inverted (TIA-232);
 // RS-485 is UART on CH1 - CH2, or on a receiver's output on the UART source channel. LIN shares UART's source and baud.
@@ -36,6 +37,7 @@ struct decode_status {
     enum decode_proto proto;
     enum decode_state state;
     double rate_hz;          // record's sample rate
+    uint32_t len;            // and length
     int32_t trig;            // the trigger's record sample, when TRIG_KNOWN (not in roll mode)
     bool trig_known;
     uint32_t baud;           // UART baud used (detected or set)
@@ -72,5 +74,7 @@ int decode_source(void);  // the protocol's own line: UART data, I2C SDA, SPI cl
 void decode_set_source(int ch);
 bool decode_rx(void);  // RS-485, CAN or Modbus from one channel (an RO or RXD pin, decode_source()); else CH1 - CH2
 void decode_set_rx(bool rx);
+bool decode_ascii(void);  // UART, RS-232, RS-485: the strip's labels as characters (DEC:DATA? stays hex)
+void decode_set_ascii(bool on);
 
 #endif

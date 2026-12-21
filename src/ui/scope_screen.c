@@ -51,57 +51,107 @@ static int ref_y(const ui_scope_view_t *v, unsigned n, int c) {
     return UI_SCOPE_CY - (int)(y < -1000.0f ? -1000.0f : y > 1000.0f ? 1000.0f : y + (y < 0 ? -0.5f : 0.5f));
 }
 
-// The shown references in violet, under everything but the FPGA's traces, each column joined to the one before;
-// "Rn" at the right end. Read a chunk at a time: the points are not kept in RAM. Scaled, a column that was off the
-// screen at the save (the readout clipped it) is left out.
+// Each column joined to the one before. Read a chunk at a time: the points are not kept in RAM. Scaled, a column that
+// was off the screen at the save (the readout clipped it) is left out.
+bool ui_scope_ref_line(const ui_scope_view_t *v, unsigned n, void (*col_fn)(void *user, int c, int y0, int y1),
+                       void *user, int *mid) {
+    int8_t b[60];
+    bool scaled = v->ref_gain[n] != 1.0f || v->ref_from[n] != v->ref_to[n], joined = false;
+    int col = 0, top = 0, bot = 0;
+    unsigned off = 0;
+    for (; ref_read && off < UI_REF_POINTS && ref_read(n, off, b, sizeof b); off += sizeof b) {
+        for (unsigned j = 0; j < sizeof b; j += 2, col++) {
+            int hi = b[j] > b[j + 1] ? b[j] : b[j + 1], lo = b[j] + b[j + 1] - hi;
+            if (scaled && (hi >= 127 || lo <= -128)) {
+                joined = false;
+                continue;
+            }
+            int y0 = ref_y(v, n, hi), y1 = ref_y(v, n, lo), d0 = y0, d1 = y1;
+            if (joined && d0 > bot) d0 = bot;  // below the last column: reach up to it
+            if (joined && d1 < top) d1 = top;
+            col_fn(user, col, d0, d1);
+            top = y0, bot = y1, joined = true;
+        }
+    }
+    *mid = col && joined ? (top + bot) / 2 : UI_REF_NO_TAG;
+    return off >= UI_REF_POINTS;
+}
+
+static void ref_vline(void *user, int c, int y0, int y1) {
+    (void)user;
+    gfx_vline(UI_TRACE_X0 + c, y0, y1 - y0 + 1, UI_VIOLET);
+}
+
+// The shown references in violet, under everything but the FPGA's traces; "Rn" at the right end. A line our
+// gateware draws below the frame (ref_below) gets only its tag here.
 static void references(const ui_scope_view_t *v) {
     gfx_rect_t was = gfx_clip_get();
     gfx_clip(UI_GRID_X + 1, UI_GRID_Y + 1, UI_GRID_W - 2, UI_GRID_H - 2);
-    for (unsigned n = 0; n < UI_SCOPE_REFS && ref_read; n++) {
+    for (unsigned n = 0; n < UI_SCOPE_REFS; n++) {
         if (!(v->refs >> n & 1U)) continue;
-        int8_t b[60];
-        bool scaled = v->ref_gain[n] != 1.0f || v->ref_from[n] != v->ref_to[n], joined = false;
-        int col = 0, top = 0, bot = 0;
-        for (unsigned off = 0; off < UI_REF_POINTS && ref_read(n, off, b, sizeof b); off += sizeof b) {
-            for (unsigned j = 0; j < sizeof b; j += 2, col++) {
-                int hi = b[j] > b[j + 1] ? b[j] : b[j + 1], lo = b[j] + b[j + 1] - hi;
-                if (scaled && (hi >= 127 || lo <= -128)) {
-                    joined = false;
-                    continue;
-                }
-                int y0 = ref_y(v, n, hi), y1 = ref_y(v, n, lo), d0 = y0, d1 = y1;
-                if (joined && d0 > bot) d0 = bot;  // below the last column: reach up to it
-                if (joined && d1 < top) d1 = top;
-                gfx_vline(UI_TRACE_X0 + col, d0, d1 - d0 + 1, UI_VIOLET);
-                top = y0, bot = y1, joined = true;
-            }
+        int mid = v->ref_tag_y[n];
+        if (!(v->ref_below >> n & 1U)) {
+            if (!ref_read) continue;
+            ui_scope_ref_line(v, n, ref_vline, NULL, &mid);
         }
-        if (col && joined) {
+        if (mid != UI_REF_NO_TAG) {
             char tag[3] = {'R', (char)('1' + n), 0};
-            int y = clamp((top + bot) / 2 - 5, UI_GRID_Y + 2, UI_GRID_Y + UI_GRID_H - 12);
+            int y = clamp(mid - 5, UI_GRID_Y + 2, UI_GRID_Y + UI_GRID_H - 12);
             gfx_text(UI_GRID_X + UI_GRID_W - 15, y, tag, &font_small, UI_VIOLET);
         }
     }
     gfx_clip_set(was);
 }
 
-// Trigger level marker in the right margin, in the source's colour, tip touching the grid
-static void level_marker(int ch, int counts, int bottom) {
+// Trigger level marker in the right margin, in the source's colour, tip touching the grid; the second level's hollow
+static void level_marker(int ch, int counts, int bottom, bool second) {
     int y = clamp(UI_SCOPE_CY - counts, UI_GRID_Y + 5, bottom - 6);
     uint8_t c = ui_channel_colour(ch);
     int x = UI_GRID_X + UI_GRID_W;
     gfx_vline(x, y - 1, 3, c);
     gfx_vline(x + 1, y - 3, 7, c);
-    gfx_fill(x + 2, y - 5, GFX_W - x - 2, 11, c);
-    gfx_text(x + 2, y - 5, "T", &font_small, UI_BLACK);
+    if (second) gfx_rect(x + 2, y - 5, GFX_W - x - 2, 11, c);
+    else gfx_fill(x + 2, y - 5, GFX_W - x - 2, 11, c);
+    gfx_text(x + 2, y - 5, "T", &font_small, second ? c : UI_BLACK);
 }
+
+static uint8_t trig_colour(const ui_scope_view_t *v) { return v->trig_gen ? UI_ACCENT : ui_channel_colour(v->trig_ch); }
 
 static void markers(const ui_scope_view_t *v) {
     int bottom = v->cards ? UI_KEYS_Y : UI_FOOT_Y;  // above the keys
     for (int i = 1; i >= 0; i--) {  // CH1 drawn last, on top
         if (v->ch[i].on) ground_marker(i + 1, v->ch[i].pos, bottom);
     }
-    level_marker(v->trig_ch, v->trig_y, bottom);
+    if (v->trig_gen) return;
+    if (v->trig_two) level_marker(v->trig_ch, v->trig_y2, bottom, true);
+    level_marker(v->trig_ch, v->trig_y, bottom, false);  // over the second where they meet
+}
+
+// The top bar's glyphs of the trigger kinds after Edge (scope.h's order), 9 x 11 as its: rows from the top, bit 8 the
+// left column. A pulse, a runt under its dotted upper level, a step into a dotted band, a slope, a level held past a
+// tick, two edges and the Nth; then the window's exit and a runt of either polarity. The other polarity is drawn upside
+// down.
+static const uint16_t kind_glyphs[8][11] = {
+    {0x07C, 0x044, 0x044, 0x044, 0x044, 0x044, 0x044, 0x044, 0x044, 0x044, 0x1C7},
+    {0x155, 0x000, 0x000, 0x000, 0x000, 0x07C, 0x044, 0x044, 0x044, 0x044, 0x1C7},
+    {0x000, 0x000, 0x155, 0x000, 0x000, 0x03F, 0x020, 0x020, 0x175, 0x020, 0x1E0},
+    {0x003, 0x004, 0x004, 0x008, 0x008, 0x010, 0x020, 0x020, 0x040, 0x040, 0x180},
+    {0x07E, 0x040, 0x041, 0x041, 0x041, 0x040, 0x040, 0x040, 0x040, 0x040, 0x1C0},
+    {0x007, 0x004, 0x004, 0x004, 0x004, 0x0A4, 0x0A4, 0x0A4, 0x0A4, 0x0A4, 0x1FC},
+    {0x000, 0x000, 0x155, 0x000, 0x000, 0x1F8, 0x008, 0x008, 0x15D, 0x008, 0x00F},
+    {0x155, 0x000, 0x0F0, 0x090, 0x090, 0x193, 0x012, 0x012, 0x01E, 0x000, 0x155},
+};
+
+static int kind_icon(int x, int y, unsigned kind, unsigned edge, uint8_t c) {
+    if (kind == 0 || kind > 6) return ui_edge_icon(x, y, edge, c);
+    bool exit = edge == 1 && kind == 3, flip = edge == 1 && !exit;
+    const uint16_t *g = kind_glyphs[exit ? 6 : kind == 2 && edge == 2 ? 7 : kind - 1];
+    for (int r = 0; r < 11; r++) {
+        for (int i = 0; i < 9; i++) {
+            if (g[flip ? 10 - r : r] >> (8 - i) & 1U) gfx_pixel(x + i, y + r, c);
+        }
+    }
+    return x + 9;
 }
 
 // Trigger point: a small triangle on the grid's top edge, pointing down. Past the edge (the horizontal
@@ -215,7 +265,7 @@ static void cursor_lines(const ui_scope_view_t *v) {
 // Names drawn last: time cursors' at the top (a row lower under CAL), voltage cursors' at the left edge. Two that would
 // overlap are stacked: T2 a row lower, V2 beside V1.
 static void cursor_tags(const ui_scope_view_t *v) {
-    int tx[2], vy[2], ty = CUR_Y0 + 6 + (v->cal_fb ? 13 : 0);
+    int tx[2], vy[2], ty = CUR_Y0 + 6 + (v->cal_fb || v->seg[0] ? 13 : 0);
     for (int i = 0; i < 2; i++) {
         int x = cur_px(v, i), y = cur_py(v, i);
         tx[i] = x + CUR_TAG_W + 1 > CUR_X0 + CUR_W ? x - CUR_TAG_W : x + 1;
@@ -247,9 +297,6 @@ static int item_w(const ui_meas_t *m) {
     return gfx_text_width(m->name, &font_small) + 5 + gfx_text_width(t, &font_small);  // as strip_draw
 }
 
-// Text readable over the traces: a 1 px black outline under each glyph, the trace showing between the glyphs
-static void halo_text(int x, int y, const char *t, const gfx_font_t *f, uint8_t c) { gfx_text_halo(x, y, t, f, c, UI_BLACK); }
-
 static int strip_x0(const char *tag) { return STRIP_X0 + 3 + gfx_text_width(tag, &font_small) + 6 + STRIP_GAP; }
 
 // Rows needed for N items in even columns from the tag's end to the strip's
@@ -263,11 +310,12 @@ static int strip_rows(const char *tag, const ui_meas_t *m, int n) {
     return n > 0 ? n : 1;
 }
 
-// A dotted panel (owner, 2026-12-04): the trace shows on every other pixel, the text over a black halo
-static void strip_draw(int top, int rows, const char *tag, uint8_t tag_bg, const ui_meas_t *m, int n) {
-    for (int y = top; y < top + rows * UI_STRIP_H; y++) {
-        gfx_hdots(STRIP_X0 + (y & 1), y, STRIP_X1 - STRIP_X0 - 1, 2, UI_PANEL);
-    }
+// A see-through panel: the trace shows on every other row, the text over a black halo. Whole rows, not dots: stock's
+// FPGA holds 8,192 colour runs a frame, and dots took 300 a row (docs/internals.md "Run limit"). SOLID: see strip_load.
+static void strip_draw(int top, int rows, const char *tag, uint8_t tag_bg, const ui_meas_t *m, int n, bool solid) {
+    int h = rows * UI_STRIP_H;
+    if (solid) gfx_fill(STRIP_X0, top, STRIP_X1 - STRIP_X0, h, UI_PANEL);
+    else for (int y = top + 2; y < top + h; y += 2) gfx_hline(STRIP_X0, y, STRIP_X1 - STRIP_X0, UI_PANEL);
     gfx_hline(STRIP_X0, top, STRIP_X1 - STRIP_X0, UI_FRAME);
     ui_tag(STRIP_X0 + 3, top + 2, 11, tag, &font_small, tag_bg, UI_BLACK);
     int x0 = strip_x0(tag), per = (n + rows - 1) / rows, colw = (STRIP_X1 - 2 - x0) / (per ? per : 1);
@@ -276,21 +324,21 @@ static void strip_draw(int top, int rows, const char *tag, uint8_t tag_bg, const
         char t[20];
         unspaced(t, m[i].value);
         int lw = gfx_text_width(m[i].name, &font_small) + 5;  // font_small: halos clear of the next row
-        halo_text(x, y + 2, m[i].name, &font_small, UI_TEXT);
-        halo_text(x + lw, y + 2, t, &font_small,
-                  m[i].colour ? m[i].colour : UI_TEXT);
+        uint8_t c = m[i].colour ? m[i].colour : UI_TEXT, halo = solid ? UI_PANEL : UI_BLACK;
+        gfx_text_halo(x, y + 2, m[i].name, &font_small, UI_TEXT, halo);
+        gfx_text_halo(x + lw, y + 2, t, &font_small, c, halo);
     }
 }
 
 // A strip stacked up from *BOTTOM (moved up by its rows)
-static void strip(int *bottom, const char *tag, uint8_t tag_bg, const ui_meas_t *m, int n) {
+static void strip(int *bottom, const char *tag, uint8_t tag_bg, const ui_meas_t *m, int n, bool solid) {
     int rows = strip_rows(tag, m, n);
     *bottom -= rows * UI_STRIP_H;
-    if (gfx_rows_visible(*bottom - 1, rows * UI_STRIP_H + 2)) strip_draw(*bottom, rows, tag, tag_bg, m, n);
+    if (gfx_rows_visible(*bottom - 1, rows * UI_STRIP_H + 2)) strip_draw(*bottom, rows, tag, tag_bg, m, n, solid);
 }
 
 // The cursors' readout: dT = T2 - T1, 1/dT, V1 and V2 from the channel's 0 V, dV = V2 - V1
-static void cursor_strip(const ui_scope_view_t *v, int *bottom) {
+static void cursor_strip(const ui_scope_view_t *v, int *bottom, bool solid) {
     char t[5][20];
     float dt = (float)(v->cur_x[1] - v->cur_x[0]) * v->cur_s_per_col;
     int pos = v->ch[v->cur_ch == 2 ? 1 : 0].pos;
@@ -302,11 +350,11 @@ static void cursor_strip(const ui_scope_view_t *v, int *bottom) {
     ui_fmt_si(t[4], v2 - v1, "V");
     uint8_t c = ui_channel_colour(v->cur_ch);
     ui_meas_t m[5] = {{"dT", t[0], 0}, {"1/dT", inv, 0}, {"V1", t[2], c}, {"V2", t[3], c}, {"dV", t[4], c}};
-    strip(bottom, "Cur", UI_PINK, m, 5);  // V1, V2 and dV in the channel's colour
+    strip(bottom, "Cur", UI_PINK, m, 5, solid);  // V1, V2 and dV in the channel's colour
 }
 
 // The measurement strip(s): one channel's items, or CH1's row and CH2's with Source Both
-static void meas_strips(const ui_scope_view_t *v, int *bottom) {
+static void meas_strips(const ui_scope_view_t *v, int *bottom, bool solid) {
     if (v->meas_both) {
         ui_meas_t m1[UI_SCOPE_MEAS_BOTH], m2[UI_SCOPE_MEAS_BOTH];
         int n = v->nmeas > UI_SCOPE_MEAS_BOTH ? UI_SCOPE_MEAS_BOTH : v->nmeas;
@@ -314,15 +362,24 @@ static void meas_strips(const ui_scope_view_t *v, int *bottom) {
             m1[i] = (ui_meas_t){v->meas_name[i], v->meas_value[i], ui_channel_colour(1)};
             m2[i] = (ui_meas_t){v->meas_name[i], v->meas_value2[i], ui_channel_colour(2)};
         }
-        strip(bottom, "2", ui_channel_colour(2), m2, n);
-        strip(bottom, "1", ui_channel_colour(1), m1, n);
+        strip(bottom, "2", ui_channel_colour(2), m2, n, solid);
+        strip(bottom, "1", ui_channel_colour(1), m1, n, solid);
         return;
     }
     ui_meas_t m[UI_SCOPE_MEAS];
     int n = v->nmeas > UI_SCOPE_MEAS ? UI_SCOPE_MEAS : v->nmeas;
     for (int i = 0; i < n; i++) m[i] = (ui_meas_t){v->meas_name[i], v->meas_value[i], ui_channel_colour(v->meas_ch)};
     const char *tag = v->meas_record ? (v->meas_ch == 2 ? "2 Rec" : "1 Rec") : v->meas_ch == 2 ? "2" : "1";
-    strip(bottom, tag, ui_channel_colour(v->meas_ch), m, n);
+    strip(bottom, tag, ui_channel_colour(v->meas_ch), m, n, solid);
+}
+
+// What the strips, decode strip and toast cost of the FPGA's 8,192 runs, in strip rows at the widest texts (up to 890
+// runs each, 610 solid, over a screen of 3,300): past SOLID the strips are solid, past MOST the measurements give way
+#define LOAD_SOLID 5
+#define LOAD_MOST 7
+static int strip_load(const ui_scope_view_t *v) {
+    int meas = !v->readouts ? 0 : v->meas_both ? 2 * ((v->nmeas + 1) / 2) : (v->nmeas + 1) / 2;
+    return meas + (v->cursors ? 3 : 0) + (v->decode[0] ? 2 : 0) + (v->toast[0] ? 2 : 0);
 }
 
 static void scopy(char *o, size_t n, const char *s) {
@@ -399,9 +456,9 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
         gfx_rect_t was = gfx_clip_get();
         gfx_clip(x, 0, icons - x, UI_STATUS_H - 1);
         int ty = ui_readout_y(0);  // the pills' row
-        uint8_t tc = ui_channel_colour(v->trig_ch);
-        char tag[2] = {(char)('0' + v->trig_ch), 0};
-        x = ui_edge_icon(x, 4, v->trig_falling, tc) + 3;
+        uint8_t tc = trig_colour(v);
+        char tag[2] = {v->trig_gen ? 'G' : (char)('0' + v->trig_ch), 0};
+        x = kind_icon(x, 4, v->trig_kind, v->trig_edge, tc) + 3;
         x = ui_tag(x, 1, 17, tag, &font_small, tc, UI_BLACK) + 3;
         gfx_text(x, ty, v->trig_level, &font_small, tc);
         gfx_clip_set(was);
@@ -409,23 +466,28 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
     if (v->refs) references(v);
 
     markers(v);
-    if (!v->trig_hidden) position_marker(v->trig_x, ui_channel_colour(v->trig_ch));
+    if (!v->trig_hidden) position_marker(v->trig_x, trig_colour(v));
     if (v->cursors) cursor_lines(v);
 
     // The strips stack up from the cards (over the grid's last rows), over the decode strip when it is shown
     int bottom = UI_KEYS_Y - 1, dec_y = bottom - 14;
     if (v->decode[0] && !v->dec_table) bottom = dec_y;
-    // No strips under a menu (they would show between it and its card keys) or the decode table (the toast then sits low)
-    bool menu_open = menu && ui_menu_is_open(menu), strips = !menu_open && !(v->decode[0] && v->dec_table);
-    if (v->readouts && v->nmeas && strips) meas_strips(v, &bottom);
+    // No strips under a menu (they would show between it and its card keys), a message box (too many runs with the trim
+    // results) or the decode table (the toast then sits low)
+    bool menu_open = menu && ui_menu_is_open(menu);
+    bool strips = !menu_open && !v->msg_title && !(v->decode[0] && v->dec_table);
+    int load = strip_load(v);
+    bool solid = load > LOAD_SOLID;
+    if (v->readouts && v->nmeas && strips && load <= LOAD_MOST) meas_strips(v, &bottom, solid);
     if (v->cursors) {
-        if (strips) cursor_strip(v, &bottom);
+        if (strips) cursor_strip(v, &bottom, solid);
         cursor_tags(v);
     }
     if (v->cal_fb) {  // the record looked wrong: the grid's top right, clear of the V tags (the T tags move down)
         ui_tag(UI_GRID_X + UI_GRID_W - 3 - (gfx_text_width("CAL", &font_small) + 6), UI_GRID_Y + 3, 11, "CAL", &font_small,
                UI_RED, UI_WHITE);
     }
+    if (v->seg[0]) ui_tag(UI_GRID_X + 3, UI_GRID_Y + 3, 11, v->seg, &font_small, UI_PANEL, UI_TEXT);
     if (v->decode[0] && v->dec_table) decode_table(v);
     else if (v->decode[0]) decode_strip(v, dec_y);
 
@@ -443,7 +505,12 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
         else ui_softkeys(k, UI_FOOT_Y, UI_FOOT_H, v->key_sel - 1);
     }
     if (v->toast[0]) {
-        ui_toast_at(v->toast, UI_ACCENT, bottom - 18 - 6);  // above the strips
+        int y = bottom - 18 - 6;  // above the strips
+        if (menu_open) {  // in the menu's cards' place: its rows stay readable, and menu, cards and toast are too many runs
+            gfx_fill(0, UI_KEYS_Y, GFX_W, UI_KEYS_H, UI_BG);
+            y = UI_KEYS_Y + (UI_KEYS_H - 18) / 2;
+        }
+        ui_toast_at(v->toast, UI_ACCENT, y);
     }
     if (v->prog_title[0]) ui_progress_box(v->prog_title, v->progress, v->prog_hint);
     if (v->msg_title) {

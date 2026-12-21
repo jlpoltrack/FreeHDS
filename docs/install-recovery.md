@@ -300,7 +300,9 @@ between 4 and 5 boots stock with a non-`FF` last page. Stock never reads that pa
 - Verify the whole source before the first erase. Read back after programming. The commit word or journal state
   goes last.
 - Param page writes keep +12 = `FFFFFFFF`, and set +8 = 0 unless deliberately arming Owon's path.
-- Our firmware never writes the FPGA flash, `/system/`, or a `txt.bin`.
+- Our firmware never writes `/system/` or a `txt.bin`, and writes the FPGA flash only through the gateware store
+  ([gateware.md](gateware.md)). Check 3 needs that flash byte-identical to the dump over `0`-`0x176FFF`: a return to
+  stock first writes the whole 2 MB dump back.
 
 ### What the Owon bootloader leaves in place after an install through (a)
 
@@ -361,7 +363,7 @@ the host tests (`test_loader_update.c`), and the old loader always stays bootabl
    `python tools/re/mcuflash.py write-app build/install.bin`.
    `write-app` first checks the image (stage 0 vectors, both slot headers and CRCs, the main image and its commit
    record) and refuses anything else, including an old-layout `install.bin` or a bare loader or main image. Then it
-   does what it always did: halts the core, freezes the watchdog, drives PA1 high, resets the core only, **erases
+   does what it always did: freezes the watchdog, halts the core, drives PA1 high, resets the core only, **erases
    `0800C800`-`0807CFFF` in 16-page groups (225 pages, the watchdog fed between them)**, programs the image in
    32 KB chunks, reads the range back and compares it, resets the core. About a minute. It erases the old loader,
    the old main image and the internal settings pages (`0807B800`-`0807C7FF`): since C1 those are only a frozen copy, the settings live in the SPI0 data flash and survive; a unit that never ran C1 starts at defaults. Nothing

@@ -27,6 +27,7 @@ enum pm_event { PM_NONE, PM_BATTERY_WARN, PM_AUTO_OFF, PM_BATTERY_OFF };
 
 void powermgr_init(uint32_t now);
 void powermgr_frame_shown(void);  // the first frame is out: the backlight comes on (dark from lcd_init until then)
+void powermgr_light_again(void);  // the backlight as it should be, after the FPGA lost its registers
 void powermgr_activity(uint32_t now);  // a key's hold, repeat or injection: both clocks again, wakes a dimmed screen
 bool powermgr_key(uint32_t now);       // a key press: true when it only woke the dimmed screen (drop the key)
 // Backlight off for good: the power key's hold has completed and the shutdown finishes unseen. There is no way back

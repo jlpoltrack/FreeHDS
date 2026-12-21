@@ -1,7 +1,7 @@
 # The HDS200 family: which models FreeHDS can run on
 
 What Owon's firmware packages, their emulation and the EEVblog HDS200 thread say about the HDS25's sister models
-(2026-12-12). **Nothing here has been tried on a scope other than the owner's HDS25S.** The packages (V1.4.1 to V8.8.2)
+(2026-12-12). **FreeHDS runs on the owner's HDS25S and, since 2026-12-19, on an HDS242S;** nothing here has been tried on another model. The packages (V1.4.1 to V8.8.2)
 are in `out/firmware/upp/` on the Mac they were fetched on; Owon code and bitstreams stay out of git.
 
 ## Summary
@@ -12,7 +12,7 @@ are in `out/firmware/upp/` on the Mac they were fetched on; Owon code and bitstr
 | Top rate, one channel | 250 MS/s | 500 MS/s | 500 MS/s | 1 GS/s |
 | ADC and clock setup at boot (`FE`/`FF` writes) | none | 34 | 44 | 44 |
 | FPGA | EG4X20, the same image on all with V8 firmware | same chip ID, another image | same chip ID, another image | same chip ID (OpenHDS), not seen by us |
-| FreeHDS | HDS25S; the others prepared, untested | no | no | no |
+| FreeHDS | HDS25S, HDS242S; the others prepared, untested | no | no | no |
 
 The S is the generator. Every package carries the same FPGA IDCODE (`00014C35`), so the chip type is one; the images are
 not interchangeable, as the pins may be wired differently.
@@ -47,12 +47,28 @@ owner measured a rise time of 5 ns or less (70 MHz). The parts are under the shi
   GigaDevice only: it is another command on other makers' chips.
 - Both SWD installers refuse a unit whose record names another board (`MODEL_RE`), before anything is written.
 
-## To check on the first 242/272
+## Checked on the HDS242S, and still open
 
-1. Back up the flash first (`docs/install-recovery.md`), and note the record's model and version strings.
-2. `:DEBug:DFLASH?`: the chip's ID and `state=ready`. `region not ours` means stock's files reach into our region.
-   That the clusters above `0x100000` are free is known from the owner's HDS25S only: on another unit look in stock's FAT
-   (the dump) for user files there before the first log.
+Installed by probe on 2026-12-19: board type known, calibration record accepted, panel type 0, data flash `C84017`, ready
+([gateware-bench.md](gateware-bench.md#log), where its bench sessions are). Stock's FPGA image is the HDS25S's file. It has no
+BLE bridge.
+
+Open on it:
+
+- V/div and offset against a known voltage: a battery measured on the meter, then probed on each channel at several V/div, in
+  both relay ranges (200 mV and 500 mV/div) and positions.
+- The bandwidth limit on each channel with a 25 MHz sine and a 10X probe (about 5 dB down); bit 1 for CH2 is still assumed.
+  70 MHz can't be measured with the generator.
+- Stock in the emulator with this unit's record, its FPGA writes against ours (`scope_boot_check.py` on its dump): expected
+  to differ in `2E` (bandwidth limit) and the 20 MHz sine only.
+- USB updates without a bridge: the loaders leave PA10 floating (the main image pulls it up), so watch one for stalls.
+
+On the next model (252, 272, or one without the S), first:
+
+1. Back up as in [install-recovery.md](install-recovery.md), and note the record's model and version strings. V1.7 lacks 13 of the
+   FPGA's registers: stop there.
+2. `:DEBug:DFLASH?`: the chip's ID and `state=ready`. `region not ours` means stock's files reach into our region: look in stock's FAT
+   (the dump) for user files above `0x100000` before the first log (`0x200000` up). Storing an FPGA image looks by itself and refuses.
    For a Macronix chip, compare the timings and commands in its datasheet first.
 3. The boot log: the panel type (record +0x7C, +0x7D), and whether the calibration record passed. A part that fails takes
    the values of the owner's HDS25S, which would be wrong on another unit.

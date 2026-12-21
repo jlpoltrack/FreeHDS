@@ -11,6 +11,27 @@
 
 #define SETTINGS_VERSION 1  // change it whenever struct settings changes: older records then give defaults
 
+// Our gateware's trigger kinds (2026-12-19): zeros are the defaults, Edge, Greater, 1 us and 10 us, the 2nd edge, no
+// holdoff, level 2 at 0 V. Stock's gateware keeps the block as stored (settings_trig_valid; settings.c)
+struct settings_trig {
+    uint8_t kind, when;        // enum scope_trig_kind, scope_when
+    uint16_t nth;              // 0: SCOPE_TRIG_NTH_DEFAULT
+    uint32_t low_ns, up_ns;    // 0: SCOPE_TRIG_LOW_NS, SCOPE_TRIG_UP_NS
+    uint32_t hold_ns;          // 0: off
+    int16_t level2;            // counts of the source's V/div at its probe tip, as trig_mv's (within +-100)
+    uint8_t check;             // settings_trig_seal's: 0 with every field zero
+    uint8_t more, more_check;  // SETTINGS_T_*, settings_trig_more()'s: spare bytes before 2026-12-20, zero
+    uint8_t spare[3];          // zero, any content accepted: for later fields of this block
+};
+
+// Self calibration's trims found under our gateware (2026-12-19), apart from stock's (`ilv`): neither is ever applied
+// under the other. Zeros are no trims; unit: the tag of the unit they were found on (ilv.h). No D0: ours has none
+struct settings_own_trims {
+    struct ilv_trim r[ILV_RANGES];
+    uint8_t unit[3];
+    uint8_t check;             // settings_set_own_trims's: 0 with every byte zero
+};
+
 // Laid out without padding, so two copies compare with memcmp
 struct settings {
     double gen_freq_hz;
@@ -44,6 +65,27 @@ struct settings {
                              // (an unreleased 2026-12-05 build kept its digit font here: 1 Segment, now 50 ohm dBm)
     uint8_t meter_diode;     // Meter > Diode beep (2026-12-07): 1 on; anything else off, outside the block's check
     uint8_t dec_ext, dec_ext_check;  // settings_dec_proto() (2026-12-10); spare before, zero, any content accepted
+    // Offset 136 (2026-12-18): the acquisition only our gateware offers, a block of its own; zeros are the defaults
+    uint8_t acq_ext;         // SETTINGS_A_*: the record length's code, high resolution; settings_acq()
+    uint8_t acq_check;       // acq_ext ^ SETTINGS_A_CHECK, or 0 with it
+    uint8_t persist;         // Display > Persistence: 1 infinite, anything else off (other lengths may come)
+    uint8_t avg;             // SETTINGS_V_*: averaging, spare until 2026-12-20; settings_avg()
+    uint8_t segs;            // Acquire > Segments' number, spare until 2026-12-20; settings_segs()
+    uint8_t spare_acq[3];    // zero, any content accepted: for later fields of this block
+    struct settings_trig trig;  // offset 144 (2026-12-19): our gateware's trigger kinds, a block of its own
+    struct settings_own_trims own;  // offset 168 (2026-12-19): our gateware's trims, a block of its own
+    // Offset 232 (2026-12-20): Meter > 4-20mA loop, meterloop.h's struct, a block of its own; zeros are the defaults
+    int32_t loop_low, loop_high;    // tenths at the span's bottom, and at 20 mA less SETTINGS_LOOP_HIGH
+    uint8_t loop_unit, loop_flags;  // meterloop.h's unit index and METERLOOP_F_*
+    uint8_t spare_loop[6];          // zero, any content accepted: for later fields of this block
+    // Offset 248 (2026-12-14, here since 2026-12-20): switches, a block of its own; zeros are the defaults
+    uint8_t gen_tri;         // 1: Triangle is the shape while gen_shape holds the ramp, which older builds play
+    uint8_t dec_ascii;       // 1: Decode > Format ASCII
+    uint8_t spare_e[2];      // written as zeros, any content accepted
+    // Offset 252 (2026-12-17, here since 2026-12-20): Timebase > Trig point, a block of its own; zeros are the defaults.
+    // It ends at 256, the most 0.19.0 reads (a longer record it skips as damaged: learnings.md)
+    uint8_t tref;            // 0 the centre, else 1 + enum scope_tref
+    uint8_t spare_tref[3];   // written as zero, any content accepted
 };
 #define SETTINGS_MEAS_CORE 9U  // panel rows meas_on keeps: 0.6 refuses a record with more
 #define SETTINGS_METER_FUNC_TEMP 13U  // the removed thermocouple function: a record with it starts in DC V
@@ -55,7 +97,7 @@ struct settings {
 #define SETTINGS_F_ROLL_MASK 0x30U
 #define SETTINGS_F_PEAK 0x40U     // Acquire > Mode Peak
 #define SETTINGS_F_ALL 0x7FU
-#define SETTINGS_D_WAKE_MASK 0x03U     // System > Wake on: enum wake_on (bits 0-2 were Persistence's, never stored)
+#define SETTINGS_D_WAKE_MASK 0x03U     // System > Wake on: enum wake_on (bits 0-2 were an older Persistence's, never stored)
 #define SETTINGS_D_SPAN_RECORD 0x08U   // Measure > Span: Record
 #define SETTINGS_D_ALL 0x0BU
 #define SETTINGS_V1_LEN 48U   // the record before `ilv`: same VERSION, same first 48 bytes
@@ -63,6 +105,48 @@ struct settings {
 #define SETTINGS_V1B_LEN 112U // the record before `tc`: the same first 112 bytes
 #define SETTINGS_V1C_LEN 120U // the record before `trend_span`: the same first 120 bytes
 #define SETTINGS_V1D_LEN 128U // the record before `hv_off`: the most older builds read (their SLOG_MAX)
+#define SETTINGS_V1E_LEN 136U // the record before `acq_ext`: 0.19.0's
+#define SETTINGS_V1F_LEN 144U // the record before `trig`
+#define SETTINGS_V1G_LEN 168U // the record before `own`
+#define SETTINGS_V1H_LEN 232U // the record before `loop_low`
+#define SETTINGS_V1I_LEN 248U // the record before `gen_tri`
+#define SETTINGS_V1J_LEN 252U // the record before `tref`
+#define SETTINGS_LOOP_HIGH 1000  // loop_high is kept less this, meterloop.h's default
+
+// Our gateware's trims as scope.c takes them: none (false) if the block fails its check
+bool settings_own_trims(const struct settings *s, struct ilv_cal *c);
+void settings_set_own_trims(struct settings *s, const struct ilv_cal *c);
+
+// The trigger block: fields in range and its check right (zeros pass); seal writes the check
+bool settings_trig_valid(const struct settings_trig *t);
+void settings_trig_seal(struct settings_trig *t);
+// The block's switches with a check byte of their own, which a failed check turns all off
+#define SETTINGS_T_NREJ 0x01U         // Trigger > Noise reject
+#define SETTINGS_T_EITHER 0x02U       // Edge Either, with trig_falling 0 (older builds: rising)
+#define SETTINGS_T_LFREJ 0x04U        // Coupling LF reject, with trig_ac 1 (older builds: AC)
+#define SETTINGS_T_ALL 0x07U
+uint8_t settings_trig_more(const struct settings_trig *t);
+void settings_trig_set_more(struct settings_trig *t, uint8_t v);
+
+// Acquire's settings under our gateware: bits 0-2 the length older builds' Record row set (0 8000, 1 4000, 2-4
+// 16384-65536), kept, not applied; bit 3 High resolution (flags then say Sample, for older builds). 0: check failed.
+#define SETTINGS_A_DEPTH 0x07U
+#define SETTINGS_A_DEPTHS 5U
+#define SETTINGS_A_HRES 0x08U
+uint8_t settings_acq(const struct settings *s);
+void settings_set_acq(struct settings *s, uint8_t v);
+// The byte to store: `running`'s Hi-res with `stored`'s length, left for an older build that uses it, and while
+// hres_kept (stock's gateware can't take it) `stored`'s Hi-res (provisional, 2026-12-18: to confirm)
+uint8_t settings_acq_keep(uint8_t running, uint8_t stored, bool hres_kept);
+
+// Acquire > Averages: log2 N, 0 the default (8), and whether Average is the mode (an older build then shows Sample)
+#define SETTINGS_V_LOG2 0x07U
+#define SETTINGS_V_ON 0x08U
+uint8_t settings_avg(const struct settings *s);  // 0 for any other content
+
+// 0 the default (25), else 1 + the index of the number. Whether they are on isn't kept: a scope that starts waiting for
+// triggers looks dead
+unsigned settings_segs(const struct settings *s);  // the index; any other content gives the default's
 
 // The references' state (refs_app.h's: bits 0-3 shown, 4-7 follow the scale, 8 source CH2) with a check byte, as old
 // records hold any content there: bytes that fail the check (all zero included) read as 0, none shown and CH1

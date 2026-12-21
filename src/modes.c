@@ -89,14 +89,21 @@ static bool scope_running(void) {
     return si.running;
 }
 
+// Running and no Stop waiting: what the scope comes back as from another screen
+static bool scope_runs_on(void) {
+    struct scope_info si;
+    scope_info(&si);
+    return si.running && !si.stopping;
+}
+
 static void leave(enum app_mode m) {
     switch (m) {
     case MODE_SCOPE:
         autoset_cancel();  // its measurements would stop with this screen
         selfcal_cancel();
         scope_ui_single_save_clear();  // a save not yet started would show another screen
-        scope_wish = scope_running();
-        if (scope_wish) scope_run(false);  // stock stops the acquisition for the other screens
+        scope_wish = scope_runs_on();
+        if (scope_running()) scope_stop_now();  // stock stops the acquisition for the other screens
         break;
     case MODE_METER: meter_suspend(); break;
     default: break;

@@ -406,7 +406,7 @@ static void test_meter_screen(void) {
     ring[7] = 6;
     v.trend = (ui_trend_t){ring, ring, 8, 0, 8, 8, 0.1f, "V", 0, UI_CH2};
     gfx_clear(UI_BG);
-    ui_trend(20, 100, 200, 50, &v.trend);
+    ui_trend(20, 100, 200, 50, &v.trend, 1000);
     int in = 0, out = 0;
     for (int y = 0; y < GFX_H; y++) {
         for (int x = 0; x < GFX_W; x++) {
@@ -421,7 +421,7 @@ static void test_meter_screen(void) {
     static float lo[3] = {2, 1, 2}, hi[3] = {2, 3, 2};
     v.trend = (ui_trend_t){lo, hi, 3, 0, 3, 3, 0.1f, "V", "10s", UI_CH2};
     gfx_clear(UI_BG);
-    ui_trend(20, 100, 200, 50, &v.trend);
+    ui_trend(20, 100, 200, 50, &v.trend, 1000);
     int bar = 0, point = 0;
     for (int y = 100; y < 150; y++) {
         bar += gfx_get(91, y) == UI_CH2;   // the middle column of three
@@ -452,6 +452,7 @@ static void test_gen_screen(void) {
     CHECK(ui_gen_wave(UI_GEN_SINE, 0.75f, 0, 0, 0) < -0.998f);
     CHECK(ui_gen_wave(UI_GEN_PULSE, 0.2f, 25, 0, 0) == 1 && ui_gen_wave(UI_GEN_PULSE, 0.3f, 25, 0, 0) == -1);
     CHECK(ui_gen_wave(UI_GEN_RAMP, 0.999f, 0, 100, 0) > 0.99f);  // 100 %: a rising saw
+    CHECK(ui_gen_wave(UI_GEN_TRI, 0.5f, 0, 100, 0) == 1 && ui_gen_wave(UI_GEN_TRI, 0.75f, 0, 100, 0) == 0);  // its own 50 %
     CHECK(ui_gen_wave(UI_GEN_RAMP, 0.25f, 0, 50, 0) == 0 && ui_gen_wave(UI_GEN_RAMP, 0.75f, 0, 50, 0) == 0);
 
     v.on = true;
@@ -1035,6 +1036,33 @@ static void test_menu_jump(void) {
     for (int i = 0; i < 6; i++) CHECK(!strcmp(ui_trigger_menu.items[i].name, trig[i]), "trigger row %d", i);
     CHECK(ui_trigger_menu.items[7].kind == UI_ITEM_TOGGLE && ui_trigger_menu.items[7].id == UI_TRIG_SAVE);
     CHECK(ui_trigger_menu.items[3].kind == UI_ITEM_ACTION && ui_trigger_menu.items[3].id == UI_AN_LEVEL50);
+    // Our gateware: Type first, each kind's rows, Holdoff; stock's eight again without it, whatever the kind
+    static const unsigned rows[UI_TRIG_KINDS] = {11, 14, 12, 12, 15, 12, 13};
+    for (unsigned k = 0; k < UI_TRIG_KINDS; k++) {
+        CHECK(ui_trig_rows(true, k) == rows[k] && ui_trigger_menu.items[0].id == UI_TRIG_KIND, "kind %u rows", k);
+        bool hold = false, level2 = false, noise = false;
+        for (unsigned i = 0; i < ui_trigger_menu.count; i++) {
+            hold = hold || ui_trigger_menu.items[i].id == UI_TRIG_HOLD;
+            level2 = level2 || ui_trigger_menu.items[i].id == UI_TRIG_LEVEL2;
+            noise = noise || ui_trigger_menu.items[i].id == UI_TRIG_NOISE;
+        }
+        CHECK(hold && noise && level2 == (k >= 2 && k <= 4), "kind %u: Holdoff, Noise reject, Level 2 for runt, window, slope", k);
+        for (unsigned i = 0; i < ui_trigger_menu.count; i++) {  // the times reach 1 s, as TRIG:TIME and TRIG:HOLD
+            const ui_item_t *it = &ui_trigger_menu.items[i];
+            if (it->id != UI_TRIG_TLOW && it->id != UI_TRIG_TUP && it->id != UI_TRIG_HOLD) continue;
+            const ui_num_t *n = it->ref;
+            CHECK(n->max == 1000000000 && n->digits == 10, "kind %u, %s: up to %ld ns", k, it->name, (long)n->max);
+        }
+    }
+    // 1 s in the editor: ten digits, its leading 1 drawn and a step at it
+    ui_numedit_t e;
+    ui_numedit_begin(&e, 1000000000, 1, 1000000000, 3, 10, "us");
+    CHECK(e.digits == 10 && e.value == 1000000000, "1 s in the editor");
+    ui_numedit_key(&e, KEY_LEFT);
+    for (int k = 0; k < 9; k++) ui_numedit_key(&e, KEY_LEFT);
+    ui_numedit_key(&e, KEY_DOWN);
+    CHECK(e.cursor == 9 && e.value == 1, "the second's digit steps: %ld", (long)e.value);
+    CHECK(ui_trig_rows(false, 4) == 8 && !strcmp(ui_trigger_menu.items[1].name, "Edge"));
 }
 
 // The one progress bar (power-off box, Auto Setup): frame, empty and full

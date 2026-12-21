@@ -1,7 +1,7 @@
 // Layout of the SPI0 data flash (8 MB, 4 KB sectors: GigaDevice GD25Q64E, or a Macronix of that size; docs/internals.md "Settings storage").
 // Stock's FAT volume nominally spans the chip but holds 8 KB below 0x48000; its free clusters up to 0x16EFFF still hold
-// old bytes. Below 0x100000 is never touched (AGENTS.md); the logs fill 0x200000-0x6FFFFF, in clusters stock's FAT
-// marks free and that were blank. Our raw region is the last 1 MB: superblock, settings ring, one test sector, the
+// old bytes. Below 0x100000 is never touched (AGENTS.md); the FPGA image waiting to be installed takes 0x100000-0x1C4FFF
+// (stock's leftovers there are erased first), the logs 0x200000-0x6FFFFF, in clusters stock's FAT marks free. Our raw region is the last 1 MB: superblock, settings ring, one test sector, the
 // screenshot slots and the reference waveforms; its last 80 KB stay erased.
 #ifndef DFLASH_LAYOUT_H
 #define DFLASH_LAYOUT_H
@@ -29,6 +29,14 @@
 #define DF_REF_BASE DF_SHOT_END
 #define DF_REF_SLOTS 4U
 #define DF_REF_END (DF_REF_BASE + 2U * DF_REF_SLOTS * DF_SECTOR)  // 0x7EC000
+
+// Our gateware's image for the FPGA (src/gwstore.c): a header sector, then room for the longest image (FF_SLOT), then
+// four marks of one sector each (gwstore.h); 0x1C5000-0x1FFFFF stays free
+#define DF_GW_BASE 0x100000U
+#define DF_GW_IMAGE (DF_GW_BASE + DF_SECTOR)
+#define DF_GW_IMAGE_MAX 0xC0000U
+#define DF_GW_MARKS (DF_GW_IMAGE + DF_GW_IMAGE_MAX)  // 0x1C1000
+#define DF_GW_END (DF_GW_MARKS + 4U * DF_SECTOR)     // 0x1C5000
 
 // The meter logs (src/mlog.c): a ring of sectors shared by up to 20 logs, each sector tagged first
 #define DF_MLOG_BASE 0x200000U

@@ -16,9 +16,16 @@ static unsigned interval;
 static bool told;            // the log's own end reported
 static uint32_t saved_stops;  // the capture a requested record belongs to (scope_info.stops at the Save)
 
+static struct deep_cut cut;   // its values of a record longer than a slot: those that cover the screen
+
+static int cut_read(int ch, int8_t *dst, unsigned n) {
+    int got = deep_read_cut(ch, dst, &cut);
+    return got == (int)n ? got : -1;
+}
+
 void logs_app_init(void) {
     mlog_init();
-    waves_init(deep_read, deep_buffer());
+    waves_init(cut_read, deep_buffer());
 }
 
 static bool running(uint32_t *stops) {
@@ -35,9 +42,10 @@ void logs_app_saved(bool scope, uint32_t now) {
     struct wave_meta m;
     memset(&m, 0, sizeof m);
     shots_request_id(&m.seq, &m.ms);
-    m.len = w.len < DEEP_LEN ? w.len : DEEP_LEN;
-    m.rate = (float)w.rate_hz;
-    m.trig = (float)w.trig;
+    deep_cut_shown(&cut, DEEP_LEN);
+    m.len = cut.n;
+    m.rate = (float)w.rate_hz / (float)cut.stride;
+    m.trig = (float)((w.trig - cut.first) / cut.stride);
     m.when = clock_local_now(now);
     for (int ch = 1; ch <= 2; ch++) {
         struct scope_channel c;
@@ -45,7 +53,7 @@ void logs_app_saved(bool scope, uint32_t now) {
         if (!c.on) continue;
         m.chmask |= (uint8_t)(1U << (ch - 1));
         m.vdiv[ch - 1] = (float)scope_range_mv(c.rec_range) * (float)c.probe * 1e-3f;  // the record's V/div
-        m.pos[ch - 1] = c.pos;
+        m.pos[ch - 1] = c.rec_pos;
     }
     if (!waves_request(&m)) log_printf("waveform record not taken");
 }

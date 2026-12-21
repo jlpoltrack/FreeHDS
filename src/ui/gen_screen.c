@@ -1,5 +1,7 @@
 #include "gen_screen.h"
 
+#include <string.h>
+
 #include "../genwave.h"
 #include "menu_scope.h"
 
@@ -43,8 +45,8 @@ float ui_gen_wave(uint8_t shape, float p, uint8_t duty, uint8_t symmetry, uint8_
     case UI_GEN_ARB: return 2 * genwave_value(arb, p) - 1;
     case UI_GEN_SQUARE: return p < 0.5f ? 1 : -1;
     case UI_GEN_PULSE: return p < duty / 100.0f ? 1 : -1;
-    case UI_GEN_RAMP: {
-        float r = symmetry / 100.0f;  // rising part of the period
+    case UI_GEN_TRI: case UI_GEN_RAMP: {
+        float r = shape == UI_GEN_TRI ? 0.5f : symmetry / 100.0f;  // rising part of the period
         if (p < r) return -1 + 2 * p / r;
         return 1 - 2 * (p - r) / (1 - r);
     }
@@ -189,6 +191,13 @@ static void preview(const ui_gen_view_t *v) {
     }
     if (!v->on) {
         gfx_text(PLOT_X + 4, PREV_Y + 3, "Output off", &font_small, UI_MUTED);
+    }
+    if (v->lent_mv) {  // the rows are the generator's, for later; Output is the pulse's
+        char t[24] = "Trigger out 0-";
+        ui_fmt_fixed(t + strlen(t), v->lent_mv / 100, 1);
+        strcat(t, "V");
+        ui_tag(PREV_X + (PREV_W - gfx_text_width(t, &font_small)) / 2 - 3, PREV_Y + PREV_H / 2 - 6, 11, t, &font_small, UI_ACCENT,
+               UI_BLACK);
     }
     if (v->load50) {  // Gen Out is a 50 ohm source: with nothing connected the jack carries twice the figures
         ui_fmt_si_short(a, (float)v->amp_mv / 500.0f, "Vpp");

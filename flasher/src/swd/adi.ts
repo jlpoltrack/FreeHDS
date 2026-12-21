@@ -20,7 +20,7 @@ const WAIT_RETRY = 100;
 const DHCSR = 0xe000edf0, DCRSR = 0xe000edf4, DCRDR = 0xe000edf8, DEMCR = 0xe000edfc, AIRCR = 0xe000ed0c;
 const DBGKEY = 0xa05f0000, C_DEBUGEN = 1, C_HALT = 2, S_REGRDY = 1 << 16, S_HALT = 1 << 17;
 const REGWNR = 1 << 16, VC_CORERESET = 1, VECTKEY = 0x05fa0000, VECTRESET = 1;
-const REG_PC = 15;
+export const REG_PC = 15;
 export const REG_SPECIAL = 0x14; // special: CONTROL, FAULTMASK, BASEPRI, PRIMASK (bits 7:0)
 const HALT_MS = 500;
 
@@ -226,6 +226,13 @@ export class Swd {
       if (v & bit) return v;
       if (Date.now() > end) throw new SwdError(`${what}: timeout (DHCSR 0x${v.toString(16)})`);
     }
+  }
+
+  async halted() { return ((await this.read32(DHCSR)) & S_HALT) !== 0; }
+
+  async resume() {
+    await this.write32(DHCSR, DBGKEY | C_DEBUGEN);
+    if (await this.halted()) throw new SwdError('the core did not start again: power-cycle the scope');
   }
 
   async halt() {

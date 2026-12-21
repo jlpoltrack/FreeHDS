@@ -11,6 +11,7 @@
 #include "log.h"
 #include "logs_app.h"
 #include "meter.h"
+#include "meterloop.h"
 #include "powermgr.h"
 #include "sysmenu.h"
 #include "uart_scpi.h"
@@ -121,6 +122,24 @@ static uint8_t hv_dc = METER_HV_DC, hv_ac = METER_HV_AC, hv_colour;
 static uint8_t dbm_ref;  // Settings > Meter > dBm: 0 off, else meterfmt_dbm_ohms' index
 static uint32_t hv_seq, fed_ms;  // fed_ms: when the last frame the session took arrived (the key light's blip)
 static bool hv_shown;
+static struct meterloop loop_cfg = METERLOOP_DEFAULT;
+static bool loop_on;  // the loop view: dropped in meter_ui_tick once mA DC is no longer the target
+
+// The loop's text and, with Big digits Scaled, its value in the digits; not of a relative delta, OL or no reading
+static void loop_fill(ui_meter_view_t *v, const struct meter_session *s) {
+    copy(v->func, sizeof v->func, loop_cfg.flags & METERLOOP_F_ZERO ? "0-20mA" : "4-20mA");
+    if (!s->have || s->ol || s->rel || s->func != METER_DCMA) return;
+    struct meterloop_out o;
+    meterloop_eval(&loop_cfg, (float)s->shown * 1000.0f, &o);
+    char ma[24];
+    copy(ma, sizeof ma, s->text);
+    copy(ma + strlen(ma), sizeof ma - strlen(ma), s->last.unit);
+    meterloop_text(v->loop, sizeof v->loop, &loop_cfg, &o, ma);
+    if ((loop_cfg.flags & METERLOOP_F_SCALED) && o.state != METERLOOP_OPEN) {
+        meterloop_value(v->reading, sizeof v->reading, &loop_cfg, &o);
+        copy(v->unit, sizeof v->unit, meterloop_unit(&loop_cfg));
+    }
+}
 
 // Once per frame the session took: one left out (a switch, the settle, a range change's first) keeps the state
 static void hv_update(uint32_t now) {
@@ -190,6 +209,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
         }
     }
     if (s.rel) eng(v->rel_ref, sizeof v->rel_ref, s.rel_ref, base);
+    if (meter_ui_loop()) loop_fill(v, &s);
 #if METER_NOTES
     if (meter_failed()) {
         v->note = "FAILED";
@@ -220,6 +240,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     v->key_value[0] = fq ? "DC/AC/Hz" : "DC/AC";
     v->key_value[1] = UI_OHM_WIDE UI_SPEAKER UI_DIODE " F";
     v->key_value[2] = v->key_value[3] = "DC/AC";
+    if (cur) v->key_value[3] = "DC/AC/Loop";  // F4 in current: mA DC, mA AC, the 4-20 mA loop
     v->key_sel = (int8_t)(t == METER_DCV || t == METER_ACV || t == METER_FREQ ? 0
                           : t == METER_OHM || t == METER_CONT || t == METER_DIODE || t == METER_CAP ? 1
                           : t == METER_DCA || t == METER_ACA ? 2
@@ -343,6 +364,7 @@ static void trend_key(int key, uint32_t now) {
 }
 
 void meter_ui_tick(uint32_t now) {
+    if (loop_on && meter_target() != METER_DCMA) loop_on = false;  // another function, by a key, SCPI or a resume
     struct meter_reading r;
     bool have = meter_latest(&r);
     if (have) hv_update(now);
@@ -409,9 +431,20 @@ static int32_t op_get(uint16_t id) {
     case UI_METER_HV_COLOUR: return hv_colour;
     case UI_METER_DBM: return dbm_ref;
     case UI_METER_DIODE: return meter_diode_beep();
+    case UI_METER_LOOP_PRESET: return meterloop_preset(&loop_cfg);
+    case UI_METER_LOOP_LOW: return loop_cfg.low;
+    case UI_METER_LOOP_HIGH: return loop_cfg.high;
+    case UI_METER_LOOP_UNIT: return loop_cfg.unit;
+    case UI_METER_LOOP_RES: return !!(loop_cfg.flags & METERLOOP_F_WHOLE);
+    case UI_METER_LOOP_INPUT: return !!(loop_cfg.flags & METERLOOP_F_ZERO);
+    case UI_METER_LOOP_XFER: return !!(loop_cfg.flags & METERLOOP_F_SQRT);
+    case UI_METER_LOOP_NAMUR: return !!(loop_cfg.flags & METERLOOP_F_NAMUR);
+    case UI_METER_LOOP_DIGITS: return !!(loop_cfg.flags & METERLOOP_F_SCALED);
     default: return 0;
     }
 }
+
+static void loop_flag(uint8_t bit, int32_t on) { loop_cfg.flags = (uint8_t)(on ? loop_cfg.flags | bit : loop_cfg.flags & ~bit); }
 
 static void op_set(uint16_t id, int32_t v) {
     if (sysmenu_set(id, v)) return;
@@ -432,11 +465,35 @@ static void op_set(uint16_t id, int32_t v) {
     case UI_METER_HV_COLOUR: meter_ui_set_hv_colour((unsigned)v); break;
     case UI_METER_DBM: meter_ui_set_dbm_ref((unsigned)v); break;
     case UI_METER_DIODE: meter_set_diode_beep(v != 0); break;
+    case UI_METER_LOOP_PRESET: meterloop_set_preset(&loop_cfg, (int)v); break;
+    case UI_METER_LOOP_LOW: loop_cfg.low = meterloop_align(&loop_cfg, v); break;
+    case UI_METER_LOOP_HIGH: loop_cfg.high = meterloop_align(&loop_cfg, v); break;
+    case UI_METER_LOOP_UNIT: if (v >= 0 && v < METERLOOP_UNITS) loop_cfg.unit = (uint8_t)v; break;
+    case UI_METER_LOOP_RES: meterloop_set_whole(&loop_cfg, v != 0); break;
+    case UI_METER_LOOP_INPUT: loop_flag(METERLOOP_F_ZERO, v); break;
+    case UI_METER_LOOP_XFER: loop_flag(METERLOOP_F_SQRT, v); break;
+    case UI_METER_LOOP_NAMUR: loop_flag(METERLOOP_F_NAMUR, v); break;
+    case UI_METER_LOOP_DIGITS: loop_flag(METERLOOP_F_SCALED, v); break;
     default: break;
     }
 }
 
-static void op_action(uint16_t id) { sysmenu_action(id); }
+static void op_action(uint16_t id) {
+    if (id == UI_METER_LOOP_RESET) loop_cfg = (struct meterloop)METERLOOP_DEFAULT;  // OpenOSC's Reset to 0-100%
+    else sysmenu_action(id);
+}
+
+bool meter_ui_loop(void) { return loop_on && meter_target() == METER_DCMA; }
+void meter_ui_set_loop(bool on) { loop_on = on && meter_target() == METER_DCMA; }
+const struct meterloop *meter_ui_loop_settings(void) { return &loop_cfg; }
+void meter_ui_set_loop_settings(const struct meterloop *c) {
+    loop_cfg = meterloop_valid(c) ? *c : (struct meterloop)METERLOOP_DEFAULT;
+}
+int32_t meter_ui_setting(uint16_t id) { return op_get(id); }
+void meter_ui_set_setting(uint16_t id, int32_t v) {
+    if (id == UI_METER_LOOP_RESET) op_action(id);
+    else op_set(id, v);
+}
 
 static const ui_menu_ops_t menu_ops = {op_get, op_set, op_action, NULL, NULL};
 
@@ -447,7 +504,9 @@ static void on_key(int key, uint32_t now) {
     switch (key) {
         case KEY_F1: case KEY_F2: case KEY_F3: case KEY_F4: {  // F3 (A) and F4 from current: the current keys
             enum meter_func f = meterfmt_f_key(key - KEY_F1, t, meter_freq_enabled());
-            meter_select(f, meter_is_current(f));
+            bool loop = key == KEY_F4 && t == METER_ACMA;  // F4 in mA: DC, AC, the loop (mA DC), then DC
+            if (!(key == KEY_F4 && loop_on)) meter_select(f, meter_is_current(f));  // loop to mA DC: no switch
+            loop_on = loop;
             break;
         }
         case KEY_MEASURE:

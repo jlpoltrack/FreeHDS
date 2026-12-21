@@ -2,9 +2,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "gen.h"
 #include "menu_scpi.h"
 #include "meter.h"
+#include "meterloop.h"
 #include "modes.h"
+#include "scope.h"
 #include "scope_ui.h"
 #include "scpi.h"
 #include "ui/menu_scope.h"
@@ -23,6 +26,7 @@ static int checks, fails;
 const char *const ui_input_names[] = {"DC", "AC", "GND", 0};
 const char *const ui_probe_names[] = {"1X", "10X", "100X", "1000X", 0};
 const char *const ui_vdiv_names[] = {"10mV", "20mV", "50mV", "100mV", "200mV", "500mV", "1V", "2V", "5V", "10V", 0};
+const char *const ui_avg_names[] = {"2x", "4x", "8x", "16x", "32x", 0};
 const char *const ui_span_names[] = {"Screen", "Record", 0};
 const char *const ui_warn_colours[] = {"Red", "Orange", "Yellow", "Pink", "Violet", "Blue", "Green", "White", 0};
 static bool hv_on = true;
@@ -39,6 +43,31 @@ bool meter_ui_set_dbm_ref(unsigned r) { return r < 3 && (dbm_ref = r, true); }
 static bool diode_beep;
 void meter_set_diode_beep(bool on) { diode_beep = on; }
 bool meter_diode_beep(void) { return diode_beep; }
+// meter_ui.c's loop rows, as its op_get/op_set make them
+static struct meterloop loop = METERLOOP_DEFAULT;
+int32_t meter_ui_setting(uint16_t id) {
+    switch (id) {
+    case UI_METER_LOOP_PRESET: return meterloop_preset(&loop);
+    case UI_METER_LOOP_LOW: return loop.low;
+    case UI_METER_LOOP_HIGH: return loop.high;
+    case UI_METER_LOOP_UNIT: return loop.unit;
+    case UI_METER_LOOP_RES: return !!(loop.flags & METERLOOP_F_WHOLE);
+    case UI_METER_LOOP_NAMUR: return !!(loop.flags & METERLOOP_F_NAMUR);
+    default: return 0;
+    }
+}
+void meter_ui_set_setting(uint16_t id, int32_t v) {
+    switch (id) {
+    case UI_METER_LOOP_PRESET: meterloop_set_preset(&loop, (int)v); break;
+    case UI_METER_LOOP_LOW: loop.low = meterloop_align(&loop, v); break;
+    case UI_METER_LOOP_HIGH: loop.high = meterloop_align(&loop, v); break;
+    case UI_METER_LOOP_UNIT: loop.unit = (uint8_t)v; break;
+    case UI_METER_LOOP_RES: meterloop_set_whole(&loop, v != 0); break;
+    case UI_METER_LOOP_NAMUR: loop.flags = (uint8_t)(v ? loop.flags | METERLOOP_F_NAMUR : loop.flags & ~METERLOOP_F_NAMUR); break;
+    case UI_METER_LOOP_RESET: loop = (struct meterloop)METERLOOP_DEFAULT; break;
+    default: break;
+    }
+}
 
 static int32_t store[256];
 static bool greyed[256];
@@ -46,13 +75,63 @@ static int sets, acts, last_act, stats_cleared;
 static bool busy, refuse_act, have_reading, rel;
 static enum app_mode mode = MODE_SCOPE;
 int32_t scope_ui_setting(uint16_t id) { return store[id & 0xFF]; }
-static bool refuse_vdiv;
+static bool refuse_vdiv, stock_gw = true;  // stock's gateware: Mode's Hi-res is refused (scope.c scope_set_acq)
 void scope_ui_set_setting(uint16_t id, int32_t v) {
     if (refuse_vdiv && id == UI_CH2_VDIV) return;
+    if (stock_gw && id == UI_ACQ_MODE && v >= 2) return;
     store[id & 0xFF] = v;
     sets++;
 }
+bool scope_can_average(void) { return !stock_gw; }
+
+// trigout.c's neighbours: the registers it last wrote, the generator's output and Gen Out lent to the pulse
+static bool gen_on;
+void log_printf(const char *fmt, ...) { (void)fmt; }
+static int lent;
+static uint16_t out_mode, out_width;
+bool scope_can_trgout(void) { return !stock_gw; }
+void scope_trgout(uint16_t mode, uint16_t width) { out_mode = mode, out_width = width; }
+void scope_trigger(struct scope_trigger *t) { memset(t, 0, sizeof *t); }
+bool scope_set_source_gen(void) { return true; }
+bool gen_can_lend(void) { return true; }
+bool gen_ramping(void) { return false; }
+void gen_wait(void) {}
+void gen_output(bool o) { gen_on = o; }
+int gen_lent(void) { return lent; }
+bool gen_lend(int mv) { return mv && gen_on ? false : (lent = mv, true); }
+bool gen_is_on(void) { return gen_on; }
+bool gen_present(void) { return true; }
+enum gen_shape gen_shape_now(void) { return GEN_SINE; }
+
+// Segments, as scope.c keeps them: 5 held and the last shown once stopped
+static struct scope_segs segs;
+static bool segs_on, segs_run;
+static unsigned segs_i;
+bool scope_can_segments(void) { return !stock_gw; }
+bool scope_segments_on(void) { return segs_on; }
+bool scope_set_segments(bool on) {
+    if (on && stock_gw) return false;
+    segs_on = on;
+    return true;
+}
+unsigned scope_segments_value(unsigned i) { return i < SCOPE_SEGS ? (const uint8_t[]){2, 5, 10, 25, 50, 100, 200}[i] : 0; }
+unsigned scope_segments(void) { return segs_i; }
+bool scope_set_segments_n(unsigned i) { return segs_i = i, true; }
+void scope_segs(struct scope_segs *s) { *s = segs; }
+bool scope_segment_show(unsigned i, bool all) {
+    if (segs_run) return false;
+    segs.shown = (uint8_t)i;
+    segs.all = all;
+    return true;
+}
+bool scope_segment_time(unsigned i, int64_t *t64) {
+    *t64 = i == 5 ? 2000000LL * 64000000000 + 63999999999 : (int64_t)(i - 1) * 33;
+    return true;
+}
 bool scope_ui_setting_enabled(uint16_t id) { return !greyed[id & 0xFF]; }
+static int row_runs;
+static uint16_t last_row;
+void scope_ui_run_row(uint16_t id) { row_runs++, last_row = id; }
 static int32_t (*rows_get)(uint16_t);  // power_scpi.c's hook for SYST:SET's scope paths
 static void (*rows_set)(uint16_t, int32_t);
 void power_scpi_rows(int32_t (*get)(uint16_t id), void (*set)(uint16_t id, int32_t v)) {
@@ -107,12 +186,114 @@ int main(void) {
     CHECK(rows_get == scope_ui_setting && rows_set == scope_ui_set_setting);
 
     // our own rows
+    q(":TIM:REF LEFT");
+    CHECK(store[UI_TB_TREF] == 0 && sets == 1 && !strcmp(q(":TIM:REF?"), "LEFT"));
+    q(":TIMebase:REFerence right");
+    CHECK(store[UI_TB_TREF] == 2 && !strcmp(q(":TIM:REF?"), "RIGH"));
+    q(":TIM:REF CENT");
+    CHECK(store[UI_TB_TREF] == 1 && !strcmp(q(":TIM:REF?"), "CENT"));
+    q(":TIM:REF 10");
+    CHECK(err() == SCPI_ERR_ILLEGAL_VALUE && store[UI_TB_TREF] == 1);
     q(":ACQ:TYPE PEAK");
     CHECK(store[UI_ACQ_MODE] == 1 && !strcmp(q(":ACQ:TYPE?"), "PEAK"));
     q(":ACQuire:TYPE normal");
     CHECK(store[UI_ACQ_MODE] == 0 && !strcmp(q(":ACQ:TYPE?"), "NORM"));
-    q(":ACQ:TYPE AVER");  // averaging is not built
-    CHECK(err() == SCPI_ERR_ILLEGAL_VALUE && store[UI_ACQ_MODE] == 0);
+    q(":ACQ:TYPE AVER");  // averaging, high resolution: our gateware only
+    CHECK(err() == -241 && store[UI_ACQ_MODE] == 0);
+    q(":ACQ:TYPE HRES");
+    CHECK(err() == -241 && store[UI_ACQ_MODE] == 0);
+    q(":ACQ:COUN 8");
+    CHECK(err() == -241);
+    q(":ACQ:COUN?");
+    CHECK(err() == -241);
+    static const char *const none[] = {":ACQ:MODE SEGM", ":ACQ:SEGM:COUN 5", ":ACQ:SEGM:COUN?", ":ACQ:SEGM:IND 1",
+                                       ":ACQ:SEGM:ANAL", ":WAV:SEGM:COUN?", ":WAV:SEGM:TTAG?", ":TRIG:OUTP COMP", ":TRIG:OUTP:SIGN?",
+                                       ":TRIG:OUTP:WIDT 1us", ":TRIG:OUTP:LEV?", ":TRIG:OUTP:POL POS"};
+    for (unsigned i = 0; i < sizeof none / sizeof none[0]; i++) {
+        q(none[i]);
+        CHECK(err() == -241);
+    }
+    stock_gw = false;
+    q(":ACQ:TYPE HRESolution");
+    CHECK(err() == 0 && store[UI_ACQ_MODE] == 2 && !strcmp(q(":ACQ:TYPE?"), "HRES"));
+    q(":ACQ:TYPE AVERage");
+    CHECK(err() == 0 && store[UI_ACQ_MODE] == 3 && !strcmp(q(":ACQ:TYPE?"), "AVER"));
+    for (int i = 0; i < 5; i++) {  // 2 to 32: only these
+        char line[24], want[8];
+        snprintf(line, sizeof line, ":ACQ:COUNt %d", 2 << i);
+        snprintf(want, sizeof want, "%d", 2 << i);
+        q(line);
+        CHECK(err() == 0 && store[UI_ACQ_AVG] == i && !strcmp(q(":ACQ:COUN?"), want));
+    }
+    static const char *const wrong[] = {":ACQ:COUN 1", ":ACQ:COUN 3", ":ACQ:COUN 64", ":ACQ:COUN 0", ":ACQ:COUN -2"};
+    for (unsigned i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        q(wrong[i]);
+        CHECK(err() == -222 && store[UI_ACQ_AVG] == 4);
+    }
+    q(":ACQ:COUN");
+    CHECK(err() == SCPI_ERR_MISSING_PARAM);
+    // Trigger out
+    CHECK(!strcmp(q(":TRIG:OUTP?"), "OFF") && !strcmp(q(":TRIG:OUTP:SIGN?"), "TRIG") && !strcmp(q(":TRIG:OUTP:POL?"), "POS"));
+    CHECK(!strcmp(q(":TRIG:OUTP:WIDT?"), "5.000000e-06") && !strcmp(q(":TRIG:OUTP:LEV?"), "3.300e+00"));
+    q(":TRIGger:OUTPut COMP");
+    q(":TRIG:OUTP:SIGN WAVEgen");
+    q(":TRIG:OUTP:POL NEG");
+    q(":TRIG:OUTP:WIDT 5us");
+    CHECK(err() == 0 && out_mode == 6 && out_width == 625 && !strcmp(q(":TRIG:OUTP?"), "COMP"));
+    CHECK(!strcmp(q(":TRIG:OUTP:SIGN?"), "WAVE") && !strcmp(q(":TRIG:OUTP:POL?"), "NEG"));
+    q(":TRIG:OUTP:WIDT 0.6ms");
+    CHECK(err() == -222 && out_width == 625);
+    q(":TRIG:OUTP:LEV 2.5");
+    CHECK(err() == 0 && !strcmp(q(":TRIG:OUTP:LEV?"), "2.500e+00"));
+    q(":TRIG:OUTP:LEV 5");
+    CHECK(err() == -222);
+    gen_on = true;
+    q(":TRIG:OUTP GEN");
+    CHECK(err() == -221 && !lent && !strcmp(q(":TRIG:OUTP?"), "COMP"));
+    gen_on = false;
+    q(":TRIG:OUTP GEN");
+    CHECK(err() == 0 && lent == 2500 && (out_mode & 3) == 0);
+    gen_on = true;  // the pulse
+    q(":TRIG:OUTP:LEV 1.8");
+    CHECK(err() == -221);
+    q(":TRIG:OUTP OFF");
+    CHECK(err() == 0 && !lent && out_mode == 0);
+    q(":TRIG:OUTP BOTH");
+    CHECK(err() == SCPI_ERR_ILLEGAL_VALUE);
+    gen_on = false;
+    // Segments
+    CHECK(!strcmp(q(":ACQ:MODE?"), "RTIM"));
+    q(":ACQuire:MODE SEGMented");
+    CHECK(err() == 0 && segs_on && !strcmp(q(":ACQ:MODE?"), "SEGM"));
+    q(":ACQ:MODE ETIM");
+    CHECK(err() == SCPI_ERR_ILLEGAL_VALUE && segs_on);
+    q(":ACQ:SEGM:COUN 200");
+    CHECK(err() == 0 && segs_i == 6 && !strcmp(q(":ACQ:SEGM:COUN?"), "200"));
+    q(":ACQ:SEGM:COUN 7");
+    CHECK(err() == -222 && segs_i == 6);
+    segs = (struct scope_segs){.n = 10, .held = 5};  // running
+    segs_run = true;
+    CHECK(!strcmp(q(":WAV:SEGM:COUN?"), "5") && !strcmp(q(":ACQ:SEGM:IND?"), "5"));
+    q(":ACQ:SEGM:IND 2");
+    CHECK(err() == -221);
+    q(":ACQ:SEGM:ANAL");
+    CHECK(err() == -221);
+    q(":WAV:SEGM:TTAG?");
+    CHECK(err() == -221);
+    segs_run = false;
+    segs.shown = 5;
+    CHECK(!strcmp(q(":WAV:SEGM:TTAG?"), "2000000.999999999984"));
+    q(":ACQ:SEGM:ANAL");
+    CHECK(err() == 0 && segs.all && segs.shown == 5);
+    q(":ACQ:SEGM:IND 2");
+    CHECK(err() == 0 && !segs.all && segs.shown == 2 && !strcmp(q(":WAV:SEGM:TTAG?"), "0.000000000515"));
+    q(":ACQ:SEGM:IND 6");
+    CHECK(err() == -222 && segs.shown == 2);
+    q(":ACQ:SEGM:IND 0");
+    CHECK(err() == -222);
+    q(":ACQ:MODE RTIM");
+    CHECK(err() == 0 && !segs_on);
+    q(":ACQ:TYPE NORM");
     q(":MEAS:SOUR CHAN2");
     CHECK(store[UI_MEAS_SOURCE] == 1 && !strcmp(q(":MEAS:SOUR?"), "CHAN2"));
     q(":MEAS:SOUR BOTH");
@@ -154,7 +335,23 @@ int main(void) {
     q("DISP:CONT TIMECURSORS,ON");
     CHECK(err() == 0 && store[UI_DISP_CURSORS] == 1 && !strcmp(q("DISP:CONT? VOLTAGECURSORS"), "1,\"On\""));
     CHECK(!strcmp(q("DISP:CONT:OPT? GRID"), "2,2,\"Off\",\"On\""));
-    CHECK(!strcmp(q("DISP:CONT? PERSISTENCE"), "NAN") && err() == SCPI_ERR_ILLEGAL_VALUE);  // not built here
+    CHECK(!strcmp(q("DISP:CONT? GLOW"), "NAN") && err() == SCPI_ERR_ILLEGAL_VALUE);  // not built here
+    // Persistence, and the action that clears what has added up; both greyed under stock's gateware
+    CHECK(!strcmp(q("DISP:CONT:OPT? PERSISTENCE"), "2,2,\"Off\",\"Infinite\""));
+    q("DISP:CONT PERSISTENCE,1");
+    CHECK(err() == 0 && store[UI_DISP_PERSIST & 0xFF] == 1 && !strcmp(q("DISP:CONT? PERSISTENCE"), "1,\"Infinite\""));
+    q("DISP:CONT PERSISTENCE,6");  // OpenOSC's Infinite: off this list
+    CHECK(err() == -222 && store[UI_DISP_PERSIST & 0xFF] == 1);
+    q("DISP:CONT CLEAR");
+    CHECK(err() == 0 && row_runs == 1 && last_row == UI_DISP_CLEAR && !strcmp(q("DISP:CONT? CLEAR"), "ACTION"));
+    q("DISP:CONT CLEAR,1");
+    CHECK(err() == SCPI_ERR_PARAM_NOT_ALLOWED && row_runs == 1);
+    greyed[UI_DISP_PERSIST & 0xFF] = greyed[UI_DISP_CLEAR & 0xFF] = true;
+    store[UI_DISP_PERSIST & 0xFF] = 0;
+    q("DISP:CONT PERSISTENCE,1");
+    CHECK(err() == -221 && store[UI_DISP_PERSIST & 0xFF] == 0);
+    q("DISP:CONT CLEAR");
+    CHECK(err() == -221 && row_runs == 1 && stats_cleared == 0);
     q("DISP:CONT GRID,2");
     CHECK(err() == -222 && store[UI_DISP_GRID] == 0);
     q("DISP:CONT GRID,0.5");
@@ -255,6 +452,27 @@ int main(void) {
     CHECK(err() == 0 && !diode_beep);
     q("SYST:DMM:CONT DIODEBEEP,2");
     CHECK(err() == -222 && !diode_beep);
+    // the 4-20 mA loop (OpenOSC b8a6df53): the ends in tenths, presets and units by OpenOSC's names
+    CHECK(!strcmp(q("SYST:DMM:CONT? LOOPPRESET"), "1,\"0..100%\"") && !strcmp(q("SYST:DMM:CONT? LOOPHIGH"), "1000"));
+    q("SYST:DMM:CONT LOOPPRESET,5");
+    CHECK(err() == 0 && loop.low == 320 && loop.high == 2120 && !strcmp(q("SYST:DMM:CONT? LOOPUNIT"), "2,\"\xC2\xB0" "F\""));
+    CHECK(!strcmp(q("SYST:DMM:CONT? LOOPPRESET"), "5,\"32..212 \xC2\xB0" "F\""));
+    CHECK(!strncmp(q("SYST:DMM:CONT:OPT? LOOPPRESET"), "12,12,\"Custom\",\"0..100%\",\"0..60 Hz\",", 36));
+    q("SYST:DMM:CONT LOOPLOW,-1000001");
+    CHECK(err() == -222 && loop.low == 320);
+    q("SYST:DMM:CONT LOOPLOW,-15");
+    CHECK(err() == 0 && loop.low == -15 && !strcmp(q("SYST:DMM:CONT? LOOPPRESET"), "0,\"Custom\""));
+    q("SYST:DMM:CONT LOOPRES,1");  // whole units round the ends
+    CHECK(err() == 0 && loop.low == -20 && !strcmp(q("SYST:DMM:CONT? LOOPRES"), "1,\"1\""));
+    q("SYST:DMM:CONT LOOPHIGH,1234");
+    CHECK(err() == 0 && loop.high == 1230);
+    q("SYST:DMM:CONT LOOPNAMUR,ON");
+    CHECK(err() == 0 && (loop.flags & METERLOOP_F_NAMUR));
+    q("SYST:DMM:CONT LOOPUNIT,16");
+    CHECK(err() == -222 && loop.unit == 2);
+    CHECK(!strcmp(q("SYST:DMM:CONT? LOOPRESET"), "ACTION"));
+    q("SYST:DMM:CONT LOOPRESET");
+    CHECK(err() == 0 && loop.low == 0 && loop.high == 1000 && loop.flags == 0 && loop.unit == 0);
     q("ANAL:ACT RESETPAN");
     CHECK(err() == SCPI_ERR_UNDEFINED_HEADER && acts == 0);
     mode = MODE_SCOPE;

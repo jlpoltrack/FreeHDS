@@ -22,7 +22,7 @@ jobs:
       - run: ctest --test-dir build-host --output-on-failure --parallel 4 --label-exclude full
 
   # The firmware (stage 0, loaders, main image) with Arm GNU Toolchain 15.3.Rel2, the compiler of the release builds
-  # and the yoga job (CMakeLists.txt refuses another unless FREEHDS_ANY_GCC); warning-free, sizes in the log.
+  # and the upstream job (CMakeLists.txt refuses another unless FREEHDS_ANY_GCC); warning-free, sizes in the log.
   firmware:
     runs-on: ubuntu-24.04
     steps:

@@ -1,6 +1,6 @@
 # Porting from OpenOSC: what to take
 
-Guidance for whoever reviews OpenOSC's new commits for FreeHDS: the yoga server's daily `upstream-pr` job, which opens
+Guidance for whoever reviews OpenOSC's new commits for FreeHDS: the owner's daily `upstream-pr` job, which opens
 one PR per day with its review in this folder as `<date>-openosc.md` (and `<date>-panel.md` for the OpenOSC Panel,
 below). Read it before sorting a commit into ported, needs the owner, deferred or dropped. AGENTS.md's rules come first; [openosc-compare.md](../openosc-compare.md) holds the full
 comparison and the hardware limits.
@@ -33,7 +33,7 @@ A report that proposes a decided item again was written without reading this fil
 
 - A new setting or menu row, or a change to what a screen shows or where.
 - New notices, pop-ups or sounds.
-- Anything of effort L (a week or more), or a new view (FFT, split decode, X-Y).
+- Anything of effort L (a week or more), or a new view (split decode, X-Y).
 - Anything near the safety rules (meter current, relays, the generator's output at boot), even when upstream did it.
 
 Say in the item how it sits beside what FreeHDS already does, and which line of Decided it touches, if any.
@@ -58,7 +58,6 @@ only in the parts that leave the decision standing.
 | 2026-12-05 | Scope cards show for 4 s after an F-key or arrow; otherwise one quiet line under the grid, so the grid stays whole | Owner: the bottom half division was lost |
 | 2026-12-05 | F1 card shows the timebase only (V/div is in the top bar), without stock's `.0`; F3 in the menu's sweep words; F4 `Menu` | Owner: no value shown twice, no jargon (`Y-T`) |
 | 2026-12-05 | **Toasts only for what the screen doesn't show** (a limit, a refusal, a result, a hint); none for a value that visibly changes. OpenOSC's adjustment pop-ups (#395, #418) are not adopted | Owner: a toast repeating a value on screen is noise |
-| 2026-12-05 | An on-scope FFT is to be tried (`docs/todo.md`); until it exists FFT items (THD, `WAV:SPEC?`) are deferred, then taken with it | Fyfar's panel has one; the scope's for use away from a computer |
 | 2026-12-06 | Meter voltage warning defaults are OpenOSC's: 60 V DC, 30 V AC (48 V DC dropped); the panel follows the scope's own settings | Owner: one threshold for scope and panel, as upstream |
 | 2026-12-06 | The bridge need not be strictly transparent: it may add what only it knows to a host's line (the BLE level for `SYST:WIRE:RSSI?`), but never answers a command itself | Owner: we own the firmware at both ends |
 | 2026-12-07 | OpenOSC's diode tones are taken as Settings > Meter > Diode beep (On/Off, off by default; `SYST:DMM:CONT DIODEBEEP`) on the scope's own one-pitch beeper | Owner: PR #4's call |
@@ -66,6 +65,18 @@ only in the parts that leave the decision standing.
 | 2026-12-11 | **No OpenOSC identity**: FreeHDS keeps USB 1209:0002 and `*IDN?` `FreeHDS,HDS25S,...`, never impersonates OpenOSC; Fyfar's panel is used through the owner's fork (`jlpoltrack/openosc-panel`, branch `hds25s-model`), which takes FreeHDS; `SYST:CAP?` `OPENOSC=` gives the OpenOSC command level the fork gates on | Owner: reverted the same day's OpenOSC identity (loader V24) |
 | 2026-12-12 | The panel's servo tester (0.45.0) is hidden for the HDS25S in the fork when it takes 0.45.0; the square stays at 50 %. If wanted later: 0.1 % duty on `PULS`, and the fork's card plays `PULS` | Owner, PR #8: the card sets a 50 Hz `SQU` with a 0.1 % duty; ours would play a 10 ms pulse while the panel shows 1.6 ms |
 | 2026-12-12 | `OPENOSC_LEVEL` stays 0.23.7: the panel's `rcDec` rows (0.23.20: MAVLINK, SBUS, CRSF, DSHOT through `DEC:PROT`) stay hidden | Owner, PR #8: those decoders aren't built on the scope (2026-12-10) |
+| 2026-12-14 | No SDI-12 or DCF77 decoder on the scope; `DEC:PROT` answers `-224` to both | Owner, the 2026-12-14 review |
+| 2026-12-14 | OpenOSC's menu reorganisation (0.23.2x: Keys & tips, key guide, F-keys while browsing menus) and `meter.f2_priority` are not taken | Owner, the 2026-12-14 review: our own menus and meter keys stay |
+| 2026-12-14 | The meter trend's spans stay 10 s, 1 min, 10 min, 1 h; OpenOSC's 3-24 h are not taken | Owner, the 2026-12-14 review |
+| 2026-12-14 | Taken: `SOUR:FUNC TRI` as a shape of its own, in the Shape menu too, apart from the ramp's symmetry; `DEC:UART:FORM HEX\|ASC` for the screen only, `DEC:DATA?` stays hex. The fork takes panel 0.48.0 and deploys it with the FreeHDS release that has them | Owner, the 2026-12-14 review: the panel's curve tracer sends `TRI`, which 0.19.0 refuses |
+| 2026-12-17 | No FFT on the scope, neither by the MCU nor in our own gateware; its items (THD, `WAV:SPEC?`, waterfall) are dropped. Replaces "to be tried" of 2026-12-05 | Owner: the panel does it, with more points than the MCU's RAM holds |
+| 2026-12-16 | Taken: `WAV:POIN:MODE MEAN` (preamble type 2). Where a bucket is shorter than the mode's bytes, the next mode down is sent and the preamble says which, since our record buffer is rewritten in place | Owner, the 2026-12-16 review: little flash |
+| 2026-12-16 | `WAV:TONE?` (the audio tone detector) is not taken | Owner, the 2026-12-16 review |
+| 2026-12-16 | No SMBus or SWD decoder on the scope | Owner, the 2026-12-16 review |
+| 2026-12-16 | Taken: the DMM 4-20 mA loop, as F4's third step in mA (DC, AC, Loop) with its rows in Settings > Meter > 4-20mA loop; `CONF:LOOP`, `FUNC?` `"LOOP"`, the `SYST:DMM:CONT LOOP*` rows. The loop isn't kept over power-off: no current unasked | Owner, the 2026-12-16 review |
+| 2026-12-20 | `OPENOSC_LEVEL` stays 0.23.7 until the fork hides, feature by feature, what FreeHDS can't answer (panel 0.50-0.52: calibration gain runs, HD mean, loop, buzzer) | Owner, PR #4: a raise would show the panel features that end in errors |
+| 2026-12-20 | The fork moves onto panel 0.52.1 (capability record) soon, keeping FreeHDS an HDS25S board | Owner, PR #5: work in the fork repo, not here |
+| 2026-12-20 | Backlight 600 and 1800 s wait until a downgrade to 0.19.0 no longer matters | Owner, PR #5: an older build resets all settings on a choice it doesn't know |
 
 ## The OpenOSC Panel (Fyfar/openosc-panel)
 

@@ -141,7 +141,8 @@ class Model(unittest.TestCase):
         for m in self.YES + self.NO:
             rec = " ".join(f"{b:#x}" for b in m.encode("latin-1").ljust(20, b"\0"))
             tcl = (f"proc read_memory {{a w n}} {{ return {{{rec}}} }}\nproc echo {{s}} {{ puts $s }}\n"
-                   "proc resume {} { puts RESUMED }\n" + M.CHECK_MODEL + "puts GOES-ON\n")
+                   "proc halt {} {}\n"
+                   "proc reading {b} { if {[catch {uplevel #0 $b} e]} { puts RESUMED; error $e } }\n" + M.CHECK_MODEL + "puts GOES-ON\n")
             p = subprocess.run(["tclsh"], input=f"if {{[catch {{{tcl}}} e]}} {{ puts $e }}\n", capture_output=True, text=True,
                                timeout=20, errors="replace")
             self.assertEqual("GOES-ON" in p.stdout, m in self.YES, (m, p.stdout, p.stderr))

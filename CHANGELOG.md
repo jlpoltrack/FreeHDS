@@ -4,6 +4,220 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## 0.20.0 (2026-12-21)
+
+- **Trigger out on the compensation terminal, with the next gateware image: the pulse the right way round.** The board inverts the FPGA's line on
+  its way to the terminal, so a pulse came upside down (session 4: idle at 3.3 V, low for 3.4 us; Inverted gave none). The terminal also rises
+  some 1.4 us late and slowly, so time from its falling edge: Inverted gives a low pulse at once, about 1.4 us longer than Width; a high pulse
+  shows from about 2 us of Width, the generator's rhythm up to some 200 kHz ([user guide](docs/user-guide.md#trigger-out)).
+- The top bar's sample rate is rounded: whole numbers from 10 up unless an exact half (`62.5MS/s`), one decimal below (`9.6MS/s`, `2MS/s`), where it showed four digits (`2.016MS/s`). The rate itself and the SCPI replies are unchanged.
+- **Zoom and move a stopped trace with our own gateware,** as on a Keysight 4000X: stopped, the timebase draws the stored
+  record wider or closer about the middle of the screen, Left and Right pan it at every timebase, roll's too, and the channel
+  positions move the trace. Measurements, cursors, decoding and references follow what is shown; Run captures at it. With
+  Owon's FPGA design nothing changes.
+  ([docs/gateware-firmware.md](docs/gateware-firmware.md#stopped-zoom-and-move)).
+- **A sweep (Auto, Normal, Single) chosen while stopped keeps the stored trace and acts at Run,** by key, menu and `TRIG:SWE`, as on a
+  Keysight 4000X and as OpenOSC takes `TRIG:SWE`; it used to start the scope at once. A script that started it with `TRIG:SWE` sends
+  `RUN`, or `SING` for one capture.
+- **Amplitude without overshoot, with our own gateware:** top minus base from a histogram of the trace, as a Keysight 4000X defines it, where
+  it was maximum minus minimum; a sine, a triangle and noise read peak-peak as before. Span Record and `WAV:MEAS?` use the same rule with
+  either FPGA design; a sine's amplitude there was the distance of its halves' means, 36 % low.
+- **Fixed, with our own gateware: maximum, minimum, mean and RMS were wrong by the channel's position** when it wasn't 0.
+- **Far more captures a second with our own gateware:** the FPGA starts each capture by itself and shows all of a
+  frame's as one trace, so a rare glitch is seen: about 7,500 a second to 5 us/div with the whole memory, where one a
+  frame was drawn (some 66). Timebases to 2 ms/div; slower ones as before. Maximum, minimum and Vpp are over all of
+  them, as the screen; the other measurements are the last capture's. After a Stop the picture stays until you move it,
+  zoom or change V/div; then the last capture alone is shown. For the next gateware image (none is released yet); on an HDS242S
+  7,576 a second at 5 us/div
+  ([docs/gateware-firmware.md](docs/gateware-firmware.md#captures-that-follow-by-themselves)).
+- **A rare glitch shows dimmed, with the next gateware image:** of all captures in a frame the last is drawn bright and what the others
+  reached beyond it at half brightness, with persistence on or off; they used to be one bright band. Run on an HDS242S, as are averaging and segments below
+  ([docs/gateware-design.md](docs/gateware-design.md#the-last-capture-bright-the-others-dim)).
+- **Averaging, with the next gateware image:** Acquire > Mode Average with 2x to 32x captures (`ACQ:TYPE AVERage`, `ACQ:COUNt`), 8000
+  values a channel: noise down by the square root of the number at every timebase, with the full bandwidth. Single stops once all are in.
+  On an HDS242S the noise fell from 0.68 to 0.32 counts at 32x ([docs/user-guide.md](docs/user-guide.md)).
+- **Segments, with the next gateware image:** Acquire > Segments splits the memory into 2 to 200 records of one trigger each, so rare or
+  fast events are all caught with no gap drawn between them. Single fills them once; Run keeps the newest. Stopped, Up and Down in Trigger
+  mode step through them, each with its time after the first and after the one before; Show All draws them together. SCPI
+  `ACQ:MODE SEGMented`, `ACQ:SEGM:*`, `WAV:SEGM:*` (Keysight's), and `hds.py segments` saves them all to a PC. Run on an HDS242S
+  ([docs/user-guide.md](docs/user-guide.md#segments)).
+- **Trigger out, with the next gateware image:** Trigger > Trigger out gives a pulse a trigger (8 ns to 500 us, either way round) on the probe
+  compensation terminal or on Gen Out (1.8, 2.5 or 3.3 V, only once you switch that output on), or the generator's cycle on the terminal.
+  Trigger > Source Gen triggers on the generator's cycle. SCPI `TRIG:OUTP*` and `TRIG:EDGE:SOUR WGEN`. None of it is kept over power-off.
+  On an HDS242S: forced pulses at 1.8, 2.5 and 3.3 V, 5 us wide, both ways round; on the terminal a pulse 0.3 us after a real
+  trigger (inverted) or 2.9 us (its slow release). Gen Out's pulse after a real trigger is still to be measured, with a second instrument ([docs/user-guide.md](docs/user-guide.md#trigger-out)).
+- **Fixed, with our own gateware: `WAV:VIEW?` slowed the scope at 1 ms/div and slower.** Each answer read the whole record
+  (108 ms on an HDS242S); it takes the points already on the screen now.
+- **Persistence, with the next gateware image:** Settings > Display > Persistence keeps the highest and lowest level each
+  column has reached on the screen, dimmed behind the trace, until you change the timebase, V/div, position, trigger or
+  channels, or choose Clear display. Off by default; not with Owon's FPGA design. Over SCPI: `DISP:CONT PERSISTENCE` and
+  `DISP:CONT CLEAR` ([docs/gateware-design.md](docs/gateware-design.md#persistence)).
+- **OpenOSC Panel draws the live trace much faster:** some 170 to 220 frames a second in simulation, where it
+  was 5 to 9. Its every request for the screen's trace came back with the whole screen instead of the part asked for, so it
+  dropped the frame and read all settings again. `WAV:VIEW? [n]` now answers `WAV:STAR..STOP` in at most
+  `n` buckets (100-1024, 320 without), as OpenOSC's; a window past the screen gets the 300 columns, as before. Under our own gateware
+  `WAV:FRAM?` and `WAV:VIEW?` also keep the trigger at the sample the host was told, though it falls up to 2 samples apart from
+  record to record ([docs/scpi.md](docs/scpi.md)). An HDS242S answers 215 to 249 views a second over USB; the panel itself is not yet tried on it.
+- Fixed: `WAV:VIEW?`'s time axis was twice too long at 100 ns/div with both channels on under stock's gateware.
+- With the next gateware image, period, duty, widths and rise and fall times read in high resolution at 10 to 50 us/div for
+  small signals too, where they stayed blank.
+- **Fixed: the status bar repeated over the key cards on the scope screen** (v0.19.0 and earlier, with the measurement
+  strip on). Stock's FPGA holds 8,192 colour runs a frame, and the strip's dots took more. The strip now shows the traces
+  on every other row; it is solid on a crowded screen, and the measurements are left out when cursors, decode and toasts
+  leave no room. Other screens that could pass the limit: a noisy meter trend is drawn in wider bars, the trim results in
+  the smaller font, a toast over a menu in the cards' place. A test counts every screen's runs. Still possible with a
+  saved reference of many tall edges, or a user wave of many cycles ([docs/internals.md](docs/internals.md#run-limit)).
+  Not yet seen on a scope.
+- **The scope installs an FPGA image by itself** (owner, 2026-12-19): `tools/oscupdate.py app.bin fpga.bin` sends the firmware, then the
+  image into the data flash, over USB or BLE. The scope keeps a copy of stock's image, proves on a unit's first install that it can be put back,
+  writes the new one and checks it, while you go on working. Settings > System > FPGA image and `:SYSTem:GATEware:INSTall` do it by
+  hand or put stock's back, which then stays (`:SYSTem:GATEware:AUTO`), as does `oscupdate.py --fpga-stock` without the screen. An image that
+  leaves the FPGA silent after a power-on is replaced by stock's by itself. Nothing is stored over files of stock's. For our own gateware, of
+  which no image is released yet. Run on an HDS242S ([docs/gateware.md](docs/gateware.md#install-from-the-scope)).
+- The generator's and most of the meter's code runs from the slow flash: 23 KB of the fast one are free. A meter frame takes 0.3 ms longer by emulation; not measured on a scope.
+- **The FPGA's configuration flash over USB or BLE** (`:SYSTem:GATEware:*`, `tools/gateware.py`; [docs/gateware.md](docs/gateware.md)):
+  for work on our own gateware. Keeps a copy of stock's image to fall back on, writes and checks an image, puts
+  stock's back, runs the pin mapping, and loads the FPGA again where its gateware can. The scope's own install builds on it. Run on an
+  HDS242S on 2026-12-19. `gateware.py reload` no longer ends with an I/O error as the scope leaves USB to start over: it
+  waits for the scope and fails only if it isn't back in 25 s, did not start over, or runs another image than asked.
+- **Fixed: `viewcheck.py`, `stopcheck.py` and `gencheck.py` left CH1 at another V/div** when its probe factor was not 1X
+  (10 V/div at 10X came back as 100 V/div, its position and trigger level moved too): V/div is at the probe tip, and they
+  gave it back before the probe factor. All on-scope checks now give every setting back on every exit, the screen and a
+  stopped scope included, and say what was not taken (`HDS25S.kept`).
+- **SWD tools and the browser's first install: the watchdog is held from the first contact on, before anything halts the
+  MCU.** A probe can stop the MCU by itself on contact, and the scope then switched off after 19 s in the middle of a
+  backup (HDS242S, 2026-12-19). A MCU found halted, or left so by a read that failed, runs again; only an unfinished
+  write stays halted, its power held, for the retry. New: `tools/re/mcuflash.py resume`. Not yet run on a scope.
+- `tools/viewcheck.py --edge` measures where the trigger's crossing sits at 20-100 ns/div, against the position and the
+  level: an HDS242S has it 1.2-1.3 columns early at 50 ns/div, cause open.
+- `:DEBug:TEMPerature?`: the MCU's own temperature sensor in degC and raw counts, for comparing warmth between builds
+  and gatewares. It shows the MCU, not the FPGA; only differences count ([docs/scpi.md](docs/scpi.md)). Not yet read on a scope.
+- The scope's FPGA code sits behind a backend chosen at boot by the gateware's ID registers (`src/scope_hw.h`,
+  [docs/gateware-firmware.md](docs/gateware-firmware.md)): groundwork for our own gateware. Stock's is driven exactly
+  as before.
+- Bench checks for our gateware only ([docs/gateware-bench.md](docs/gateware-bench.md) stages 2 and 4): `:DEBug:FPGA:BUS?`
+  (a million bus accesses at full speed), `:DEBug:ADC:*` (the ADC's phase, edges and positions held, then given back),
+  `tools/gw_bench.py bus`, `port` and `adc`, and stage 2's bus-and-clock image `fh_bus_top`. It and the pin mapping
+  gateware give every ball they don't drive the weak pull of the level stock's gateware gives it
+  (`tools/re/fabric/stocklevels.py`). Not yet run on a scope.
+- Our gateware's display path and generator group ([docs/gateware-firmware.md](docs/gateware-firmware.md) step 4):
+  the trigger marker, time cursors and record map placed where our gateware draws the trace; `gen.c` opens the
+  generator's group around its use and shuts it when the output is off. The attenuators hold their state through boot
+  until the stored ranges are in, and a record completed between polls is no longer lost at a Stop. A bench-only
+  build option `-DBENCH_GROUPS=<mask>` opens our gateware's groups one at a time (`*IDN?` ends `+bench-g<mask>`).
+  Stock's gateware is driven exactly as before. Not yet run on a scope.
+- Our gateware drives the meter's two FPGA lines as stock's V8 image does, from stock's register `AA`, which the meter
+  writes unchanged: the function line, and a 54 kHz wave (*likely* the meter chip's power) only while the meter is on
+  ([docs/gateware-registers.md](docs/gateware-registers.md#the-meters-lines)). A test now fails if our gateware leaves
+  any ball stock uses without a port. Not yet run on a scope.
+- Our gateware's panel timing, panel reset and setup port are those of stock's V8 image, which the owner's scopes run,
+  no longer V6.1.0's: 375 x 264 pixel clocks, 66.5 frames a second, syncs high
+  ([docs/gateware-registers.md](docs/gateware-registers.md#the-panels-timing)). Not yet run on a scope.
+- Checks of our whole gateware image before it is first loaded ([docs/gateware-bench.md](docs/gateware-bench.md)
+  stage 3): a simulation reads every register from configuration against its documented start value and compares
+  each output ball's levels with stock's; every build holds its I/O (ball, direction, standard, drive, pull, slew)
+  against stock's, and writes a summary of its resources, timing, seed and build ID.
+- Under our gateware ([docs/gateware-firmware.md](docs/gateware-firmware.md) step 5): measurements and the frequency
+  counters from the gateware's own sets, Auto Setup again, the whole record memory in every record (32K values running and 64K for a Single
+  with one channel, half with two, at 4 to 8 times the sample rate from 10 us/div down to the slowest; `ACQ:MDEPth` takes a shorter one; `?` gives the length of the record a read gets; a `WAV:STOP` past it is cut to the record; WAV reads stream
+  the longer ones; the decoders, `WAV:MEAS?` and Span Record cover the whole record, so UART decodes to 4 times the baud at a timebase), and high resolution (Acquire > Mode Hi-res, `ACQ:TYPE HRESolution`: 8000 values a channel, each averaging as many samples as that leaves, 25 at 100 us/div).
+  Fixes from the review of step 4: a Stop before a new setup's first record shows that record's own rate and timebase;
+  a record completed during a setup is taken; an attenuator change no longer ends a Single with the old range's
+  record; a generator whose group can't open reads off. Stock's gateware: no change (these rows are not offered).
+  Fixes from the review of step 5: a Stop or a host's read during a capture longer than half the gateware's memory
+  (64K one channel, 32K two) waits for it instead of reading a half-overwritten record; `ACQ:MDEP` can raise the
+  length while a record is shown, and `ACQ:MDEP?` answers the configured length, as OpenOSC; a rolling record past
+  8K reads each piece from its own place; `WAV:FRAM?`, `WAV:ENV?` and `WAV:DATA?` describe the record they send after a
+  setting; a flat input shows no widths or edge times; a host reading a long block slowly keeps its record (10 s), and
+  a piece that can't be read queues `-230` (a first one answers `NAN`). Under stock's gateware a stored Hi-res mode stays in the settings for ours.
+  Fixes from the review of the step 5 fixes and the reference slots: Stop no longer holds the scope up to 1 s during
+  such a capture; it shows `WAIT` and stops when the capture ends, however long (a Single's 64K from 100 ms/div), and a second Stop
+  stops at once. A host's read waits for the capture before it pauses (at most 1 s, else `NAN`), and a read that finds
+  no record leaves the scope running instead of paused for good. References show while a Single is armed. Span Record
+  reads again after a pan. Under stock a stored Hi-res no longer comes back after Sample, Peak, Sample.
+  Fixes from the review of the timing work: with a decoder on, such a capture completes and a waiting Stop ends (each
+  decode restarted the capture); a screen change, a new acquisition mode, Auto Setup or self calibration during a waiting Stop leaves the scope
+  stopped instead of running; a host's read during the wait answers `NAN` at once. A gateware build that fails
+  leaves no bitstream in its work folder either.
+  Not yet run on a scope.
+- Under our gateware ([docs/gateware-firmware.md](docs/gateware-firmware.md#fault-recovery)): Gen Out stands at 0 V whenever
+  the generator is shut (at power-on once the FPGA runs, in the loader, after a fault), not at about +3.5 V; needs the new
+  image. When the gateware loses its setup (its PLL's lock, a reset) the firmware notices within 20 ms and sets everything up
+  again without a restart, the generator's output off; after three times in a row it stops and says what to do. Self calibration runs, with
+  trims of its own: those found under stock's gateware are never used under ours, nor the reverse. Not yet run on a scope.
+- Under our gateware ([docs/gateware-firmware.md](docs/gateware-firmware.md#trigger-kinds-and-holdoff)): the trigger
+  types pulse width, runt, window, slope, timeout and Nth edge, and holdoff (Settings > Trigger > Type and Holdoff;
+  OpenOSC's `TRIG:MODE`, `TRIG:POL`, `TRIG:WHEN`, `TRIG:TIME:LOW|UPP`, `TRIG:LEV:LOW|HIGH`, and ours where it has none:
+  `TRIG:MODE WIND|TIM|NEDG`, `:TRIGger:HOLDoff`, `:TRIGger:NEDGe:EDGE`). The top bar shows the type's sign, and a
+  hollow `T` the second level. Stock's gateware: Edge only, its rows and replies unchanged; a stored type stays in the
+  settings for ours. Fixes from their review: Stop waits for a capture still waiting for its trigger or triggered late
+  (a second Stop ends it; it used to stop at once, dropping a record triggered after its own time); Auto Setup sets
+  Edge, rising, and gives the type back when cancelled or without a signal; Inside and Outside work with the limits in
+  either order; Runt refuses a width condition (`-221`); in Auto a long time or holdoff no longer lets the scope's own
+  trigger come first; slow timebases that would roll take triggered records with a type other than Edge; times reply
+  to 10 digits and the menu reaches 1 s; a host's type change no longer moves an open editor to another row;
+  `TRIG:LEV:LOW|HIGH` judge the order in whole counts. Fixes from the review of those fixes: `TRIG:MODE RUNT` is
+  taken at any `TRIG:WHEN` (Runt ignores it; only a condition other than `ANY` while Runt is set is `-221`); a
+  power-off during Auto Setup no longer stores its temporary trigger; a Stop that waits says why (`Waiting for
+  trigger: Stop again to end`), and in Single the record it waited for still counts as the Single (Save on Single);
+  with no record (just dropped, or out of roll) a Stop waits for the capture instead of keeping none; with a decoder
+  on, a slow type's records complete (each decode restarted the capture). Not yet run on a scope.
+- Under our gateware ([docs/gateware-firmware.md](docs/gateware-firmware.md#either-edge)): the trigger's edge can be
+  Either, for the Edge and Runt types: Settings > Trigger > Edge or Polarity, the Trig key's third press, or
+  `TRIG:EDGE:SLOP EITHer` (Keysight's word; OpenOSC has none). The top bar shows a double arrow. The panel shows it as
+  rising. Not yet run on a scope.
+- Under our gateware ([docs/gateware-firmware.md](docs/gateware-firmware.md#trigger-coupling)): Settings > Trigger >
+  Coupling has LF reject (`:TRIGger:COUPling LFReject`): what is slower than about 39 kHz, such as hum, no longer moves
+  the trigger. AC trigger coupling takes out only what is slower than 9.5 Hz, not 19. Not yet run on a scope.
+- Under our gateware ([docs/gateware-firmware.md](docs/gateware-firmware.md#noise-reject)): Settings > Trigger > Noise
+  reject (OpenOSC's `TRIG:EDGE:NREJ`), for every trigger type, off by default: the signal has to move 24 counts, about a
+  division, before the next edge counts, instead of 12, so noise on a slow edge doesn't trigger. While on, the frequency
+  counter too needs that swing. Not yet run on a scope.
+- Under our gateware the first two references shown (R1-R4, Settings > Reference, `:REFerence`) are drawn by the
+  gateware's two reference slots, the others by the firmware as before; they look the same and sit in the same place
+  ([docs/gateware-firmware.md](docs/gateware-firmware.md#references)). Stock's gateware: no change. Not yet run on a
+  scope.
+- `tools/re/backup.py`: the whole backup over SWD in one command.
+- `tools/re/fabric/`: traces what an FPGA image does with every ball; stock V6.1.0's table is in
+  [docs/gateware-tracing.md](docs/gateware-tracing.md).
+- USART0's receive pin (PA10) has its pull-up on in the main image: on a unit without the BLE bridge (the HDS242S tried
+  first) a floating line could read noise as commands, or as XOFF, which pauses replies to the bridge. With a bridge
+  fitted nothing changes: it drives the line. The loaders keep it floating (unchanged, so no loader update).
+- `SYST:CAL:GAIN? <ch>,<V/div>` and `SYST:CAL:ZERO?` (OpenOSC 0.23.28, 33ca6f70): the stored calibration, read. We keep no gain
+  profile, so every channel and range of this model answers `1.00000000,0` (factor 1, not in use); `ZERO?` answers `HARD`
+  while a zero trim of Self calibration is in use, else `FACT` (never `SOFT`). A channel or range the model lacks is `NAN`
+  and `-222`. Setting `GAIN` stays `-241`. As OpenOSC, an empty field is `-109` and a V/div that is not a whole number of
+  mV is `-222`.
+- **4-20 mA loop on the meter** (OpenOSC 0.23.30): F4 in mA steps DC, AC, then Loop. The big digits keep the current;
+  the state row adds the span's percentage and the value in units (`30.0°C 50.0%`), with `OPEN`, `LOW`, `HIGH` and NAMUR
+  NE43's `FAULT LO`/`FAULT HI`. Settings > Meter > 4-20mA loop: OpenOSC's eleven presets, the two ends, unit,
+  resolution, 0-20 mA input, square root, NE43, and the scaled value in the big digits. Kept over power-off in a new
+  settings block (older builds ignore it); the loop itself is not taken up at power-on. `CONF:LOOP`, `FUNC?` `"LOOP"`,
+  `SYST:DMM:RES?` function 14 and the `SYST:DMM:CONT LOOP*` rows.
+- `WAV:POIN:MODE MEAN` (OpenOSC 0.23.28): each point is min, max and the mean (int16, codes x 256), preamble type 2.
+  A stride too short for it sends PEAK or STR instead and the preamble says which.
+- `SYST:PROF?` (OpenOSC's) answers the command profile, `XDM1041` on the meter screen and `DS1052` otherwise, and
+  `SYST:CAP?` lists `PROF` in `DATA=`. `*IDN?` is unchanged.
+- `SOUR:FUNC:MODE` (OpenOSC's sweep and burst program, which this generator lacks) answers `-241`, and `NAN` when
+  asked, as OpenOSC does on a board without it.
+- **Triangle is a generator shape** (owner, 2026-12-14): in the Shape lists and as OpenOSC's `SOUR:FUNC TRI`, up to 1 MHz,
+  apart from the ramp and its symmetry. The OpenOSC Panel's X-Y curve tracer (0.47.0) sweeps with it. An older build
+  loads the saved settings with the ramp in its place.
+- **Fixed: after `SOUR:UART` the next shape kept the UART signal's repeat rate** (a 1 kHz triangle played at 94 Hz, seen
+  2026-12-20): the frequency from before comes back with the next shape, and is the one kept over power-off.
+- **Trigger out's pulse is 5 us wide at first** (it was 1 us): the probe compensation terminal releases slowly and shows no high pulse under about 2 us.
+- **Fixed: the triangle dropped to its bottom for a moment at every peak** (seen 2026-12-20; a ramp of symmetry 1-99 %
+  too), after a pulse or square had played: the ramp left the generator table's last point from the shape before. It now
+  fills the whole table, with either FPGA design.
+- **Decoded UART bytes as characters** (owner, 2026-12-14): Decode > Format Hex or ASCII, OpenOSC's `DEC:UART:FORM HEX|ASC`,
+  for UART, RS-232 and RS-485 on the strip; bytes without a visible character stay in hex. `DEC:DATA?` is unchanged.
+- **Timebase > Trig point: 10 %, 50 % or 90 % of the screen** (owner, 2026-12-17; after Keysight's time reference;
+  `:TIMebase:REFerence LEFT|CENTer|RIGHt`): where the trigger point sits, 50 % as before by default. It stays there when
+  the timebase changes; Home view, Trigger 50 % and Auto Setup bring the trigger point back to it. Kept over power-off.
+  A stopped zoom with our own gateware still draws about the middle of the screen. Not tried on a scope yet.
+- **Room for four times as many settings** (owner, 2026-12-17): a stored record may hold 1024 bytes instead of 256 (256
+  are used). Records are written in pieces, so this takes no RAM. 0.19.0 still reads today's records after a downgrade.
+
 ## 0.19.0 (2026-12-12)
 
 - **Renamed FreeHDS on GitHub** (it was Hardware-FreeHDS) **and made public** (2026-12-12): the history starts with the
@@ -39,7 +253,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   as in 0.18.0. Fyfar's OpenOSC Panel takes it as built from the owner's fork (`jlpoltrack/openosc-panel`, branch
   `hds25s-model`; [docs/panel.md](docs/panel.md)). Loader V26 (V25: its USB IDs back; V26: no code change, so units holding V24 in their spare slot replace it). Builds of 2026-12-11 briefly
   answered as OpenOSC on 0483:572A (loader V24); the tools, the flasher and the bridge no longer take that form.
-- Our copy of the panel (`panel/`) is removed: we follow upstream's panel through the owner's fork instead. The yoga
+- Our copy of the panel (`panel/`) is removed: we follow upstream's panel through the owner's fork instead. The upstream
   job that reviewed it now reviews what each upstream panel release asks of the instrument and ports the firmware
   side ([docs/panel.md](docs/panel.md)). `tools/openosc_panel_check.py` runs the panel headless against the scope on
   USB (Web Serial stood in for, every command logged, a screenshot per view); it replaces `tools/panel_cmd_probe.py`,

@@ -5,6 +5,7 @@
 #include "clock.h"
 #include "crc32.h"
 #include "dataflash.h"
+#include "hot.h"
 #include "logcsv.h"
 
 #define N DF_MLOG_SECTORS
@@ -303,7 +304,7 @@ static uint32_t last_rows(uint32_t session, uint16_t idx) {
     return lo;
 }
 
-void mlog_init(void) {
+SLOW void mlog_init(void) {
     memset(&L, 0, sizeof L);
     L.next_session = 1;
     L.ready = -1;

@@ -47,6 +47,9 @@ static struct {
         uint8_t tb, range[2];
         enum scope_sweep sweep;
         bool running;
+        enum scope_edge edge;
+        uint8_t kind;  // enum scope_trig_kind
+        bool segs;     // off meanwhile: they wait for triggers
     } was;
 } st;
 
@@ -100,7 +103,7 @@ static void read_sig(int ch, struct sig *s) {
     s->lo = lo;
     s->pp = hi - lo;
     s->clipped = f1 || f2;
-    s->valid = m.max - m.min >= MIN_PP_COUNTS;
+    s->valid = m.swing >= MIN_PP_COUNTS;
     log_printf("auto setup: CH%d raw max %d min %d, V/div %lu mV, %s", ch, m.max, m.min, (unsigned long)m.mv,
                s->valid ? "signal" : "none");
     s->has_hz = s->valid && oscfmt_measure_value(OSCFMT_FREQ, &m, &hz, &f3);
@@ -138,6 +141,10 @@ static bool search_down(uint32_t now) {
 }
 
 static void restore(void) {
+    if (st.was.kind != SCOPE_TK_EDGE || st.was.edge == SCOPE_EDGE_EITHER) {  // what Auto Setup replaced
+        scope_set_trig_kind((enum scope_trig_kind)st.was.kind);
+        if (st.was.edge != SCOPE_EDGE_RISE) scope_set_edge(st.was.edge);
+    }
     struct scope_info si;
     scope_info(&si);
     if (si.timebase != st.was.tb) scope_set_timebase(st.was.tb);
@@ -146,8 +153,9 @@ static void restore(void) {
         scope_channel(ch, &c);
         if (c.on && c.range != st.was.range[ch - 1]) scope_set_range_ch(ch, st.was.range[ch - 1]);
     }
+    if (st.was.segs) scope_set_segments(true);
     scope_set_sweep(st.was.sweep);
-    if (!st.was.running) scope_run(false);
+    if (!st.was.running) scope_stop_now();  // stopped (or stopping) before: at once, no fresh record awaited
 }
 
 void autoset_start(uint32_t now) {
@@ -155,10 +163,20 @@ void autoset_start(uint32_t now) {
     struct scope_trigger t;
     scope_info(&si);
     scope_trigger(&t);
+    st.was.segs = scope_segments_on();
+    scope_set_segments(false);
     st.was.tb = si.timebase;
-    st.was.running = si.running;
+    st.was.running = si.running && !si.stopping;
     st.was.sweep = t.sweep;
+    st.was.kind = (uint8_t)t.kind;
+    st.was.edge = t.edge;
     st.source = (uint8_t)t.source;
+    // As OpenOSC's auto_setup.cpp: Edge, rising for a qualified kind, kept at the end; for Either too, which would draw
+    // the signal both ways round
+    if (t.kind != SCOPE_TK_EDGE || t.edge == SCOPE_EDGE_EITHER) {
+        scope_set_trig_kind(SCOPE_TK_EDGE);
+        if (t.edge != SCOPE_EDGE_RISE) scope_set_edge(SCOPE_EDGE_RISE);
+    }
     for (int ch = 1; ch <= 2; ch++) {
         struct scope_channel c;
         scope_channel(ch, &c);
@@ -200,9 +218,10 @@ static void finish(const struct sig sg[2], int lead, char *toast, size_t n) {
     struct scope_channel c;
     scope_trigger(&tr);
     scope_set_source(lead);
-    double mid = tr.ac ? 0 : (sg[lead - 1].hi + sg[lead - 1].lo) / 2 * 1e6;
+    double mid = tr.coupling != SCOPE_TC_DC ? 0 : (sg[lead - 1].hi + sg[lead - 1].lo) / 2 * 1e6;
     scope_set_trigger_uv((int64_t)(mid < 0 ? mid - 0.5 : mid + 0.5));
-    scope_set_hoff(0);
+    scope_hoff_home();
+    if (st.was.segs) scope_set_segments(true);
     st.active = false;
     scope_channel(lead, &c);
     struct scope_info si;

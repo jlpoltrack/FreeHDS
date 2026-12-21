@@ -119,6 +119,7 @@ static void fill(ui_gen_view_t *v) {
     v->rate = gen_srate();
     v->levels_fixed = gen_levels_fixed();
     v->load50 = gen_load_ohm() != 0;
+    v->lent_mv = (uint16_t)gen_lent();
     uint8_t rows[UI_GEN_ROWS_MAX];
     int n = ui_gen_rows(v, rows);
     if (sel >= n) sel = (uint8_t)(n - 1);

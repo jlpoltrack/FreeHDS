@@ -3,13 +3,15 @@
    0x0807D000-0x0807FFFF per-unit pages are never ours. Preprocessed with layout.h. */
 #include "layout.h"
 /* Cold code (rare or on user action: self calibration, loader updater, thermocouples, meter, generator, menu and power
-   SCPI, Auto Setup, settings; single SLOW functions) comes after every constant, the least rare first, and may run past the fast flash. Code on a data path stays hot:
-   the data flash's reads (dataflash, spi_hw), the logs (mlog, waves: polled every pass, read by the USB drive), CSV text. */
+   SCPI, Auto Setup, settings, the generator and the meter but for what docs/development.md keeps fast; single SLOW functions) comes after every constant, the least rare first, and may run past the fast flash. Code on a data path stays hot:
+   the data flash's reads (dataflash, spi_hw), the pin mapping (pinmap, gateware: its codes have a time limit), the logs (mlog, waves: polled every pass, read by the USB drive), CSV text. */
 #define OBJ(f) */f.c.obj
 #define OBJ_TEXT(f) */f.c.obj(.text*)
-#define COLD_FILES(X) X(settings) X(settings_record) X(settings_log) X(dataflash_policy) X(dflash_report) X(dflash_etest) \
-  X(settings_level) X(autoset) X(meter_scpi) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update) \
-  X(refs) X(refs_app) X(clock_scpi) X(genwave) X(gen_scpi) X(power_scpi) X(menu_scpi) X(selfcal_ui) X(usb_info)
+#define COLD_FILES(X) X(trigout) X(settings) X(settings_record) X(settings_log) X(dataflash_policy) X(dflash_report) X(dflash_etest) \
+  X(settings_level) X(autoset) X(meter_scpi) X(meterloop) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update) \
+  X(refs) X(refs_app) X(clock_scpi) X(genwave) X(gen_scpi) X(power_scpi) X(menu_scpi) X(selfcal_ui) X(usb_info) \
+  X(gateware_scpi) X(gwinstall) X(gwstore) X(stockfat) X(gwauto) X(gateware_ui) X(fpgaflash) X(spi1_hw) \
+  X(gen) X(gen_ui) X(meter_ui) X(meter_screen) X(meterfmt)
 /* Constants the hot code reads per frame, poll or sample: the UI files' own, the fonts, and the timebase, V/div,
    calibration, CRC, decoder, trim and meter tables (string literals are merged across files: every constant is fast) */
 #define UI_FILES(X) X(widgets) X(scope_screen) X(meter_screen) X(gen_screen) X(menu) X(scope_ui) X(meter_ui) X(gen_ui) \
@@ -61,7 +63,8 @@ SECTIONS
   _image_end = LOADADDR(.data) + SIZEOF(.data);
   /* Hot code and every constant in fast flash; cold code and the loader copy (read only to rewrite a slot) may run past */
   ASSERT(_fast_end <= FLASH_ZERO_WAIT_END, "hot code and constants no longer fit the zero-wait flash: make a file cold (COLD_FILES)")
-  /* Worst-case stack 2016 B (autoset's measure logging, tools/stack_depth.py, 2026-12-10) and 384 B of nested IRQs */
+  /* Worst-case stack 2636 B (Span Record: deep_measure to topbase, 512 B of it wav_acc's histogram; tools/stack_depth.py,
+     2026-12-20) and 272 B of USB interrupt, 376 B if every IRQ nests */
   _min_stack = 0x1000;
   ASSERT(_edata + _min_stack <= _estack, "static RAM has grown into the 4 KB stack reservation")
 }

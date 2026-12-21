@@ -34,10 +34,17 @@ static bool sc_running, shot_busy, shot_ok = true, buf_free = true;
 static uint32_t sc_stops = 1, shot_seq = 7;
 
 int8_t *deep_buffer(void) { return record; }
-int deep_read(int ch, int8_t *dst, unsigned n) {
+// A record of 32768 values, 6500 of them taken every 5th from 100 on (deepread.c's choice: test_scope_hw)
+static struct deep_cut taken;
+void deep_cut_shown(struct deep_cut *c, unsigned n) {
+    CHECK(n == DEEP_LEN);
+    *c = (struct deep_cut){.first = 100, .stride = 5, .n = 6500};
+}
+int deep_read_cut(int ch, int8_t *dst, const struct deep_cut *c) {
     reads++;
-    for (unsigned i = 0; i < n; i++) dst[i] = (int8_t)(i * (unsigned)ch);
-    return (int)n;
+    taken = *c;
+    for (unsigned i = 0; i < c->n; i++) dst[i] = (int8_t)(i * (unsigned)ch);
+    return (int)c->n;
 }
 void log_printf(const char *fmt, ...) { (void)fmt; }
 bool res_wave_may_read(void) { return buf_free; }
@@ -49,15 +56,16 @@ void scope_info(struct scope_info *s) {
 void scope_window(struct scope_window *w) {
     memset(w, 0, sizeof *w);
     w->rate_hz = 1e6;
-    w->len = 8000;
-    w->trig = 4000;
+    w->len = 32768;
+    w->trig = 16384;
 }
 void scope_channel(int ch, struct scope_channel *c) {
     memset(c, 0, sizeof *c);
     c->on = true;
     c->rec_range = 5;
     c->probe = 1;
-    c->pos = (int16_t)(ch * 10);
+    c->rec_pos = (int16_t)(ch * 10);  // moved since on the screen
+    c->pos = 0;
 }
 uint32_t scope_range_mv(int r) { return (uint32_t)r * 100U; }
 bool shots_busy(void) { return shot_busy; }
@@ -118,6 +126,10 @@ int main(void) {
     buf_free = true;
     run(2000, true, false);
     CHECK(reads == 2 && !waves_busy() && stored());
+    struct wave_meta m;  // the file's time axis is of the values kept
+    unsigned slot;
+    CHECK(taken.stride == 5 && waves_find(shot_seq, 1000U + shot_seq, &m, &slot) && m.len == 6500);
+    CHECK(m.rate == 2e5f && m.trig == 3256.8f);
 
     // the scope screen left while the shot is stored: dropped at once, never read (the meter's trend is in the buffer)
     reads = 0;

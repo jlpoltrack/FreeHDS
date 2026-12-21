@@ -99,12 +99,15 @@ The steps, as `mcuflash.py`:
 
 1. Wiring (the picture `src/assets/swd-wiring.jpg`, drawn by `tools/swd_wiring_image.py`, folded away once connected);
    Connect shows probe, DPIDR, unit ID and what the app range holds (stage 0's tag: FreeHDS, or likely stock). Nothing
-   is halted.
+   is halted. First the watchdog is held for a halted core (`DBGMCU_CTL` `|= 0x100`) and filled up: a probe can stop the
+   core on contact (yapicoprobe, 2026-12-19), and the scope switched off 19 s later. A core found halted is started
+   again, unless it stands in an unfinished write (the bootloader's entry with PRIMASK set, code in RAM, or an erased app
+   range), where running it would drop the power hold: the log then says to install or restore.
 2. Backup: the whole 512 KB read twice and compared, the firmware left running; saves `hds25s-<unit ID>-flash.bin` and
    `.json` (unit ID, SHA-256, CRC-32, date, the 16 param bytes at `0x0807D000`, the record's model and version at
    `0x0807D83C`/`0x0807D814`). Install and Restore stay disabled until a backup of the connected unit was saved in this
    session; the write path reads the unit ID again and refuses another.
-3. Install `install.bin` (refused unless `check_install` passes and the record names a model FreeHDS runs on, `MODEL_RE`, `models.md`): halt, `DBGMCU_CTL` `|= 0x100` (watchdog held), PA1
+3. Install `install.bin` (refused unless `check_install` passes and the record names a model FreeHDS runs on, `MODEL_RE`, `models.md`): `DBGMCU_CTL` `|= 0x100` (watchdog held) and fed, halt, PA1
    high, core-only reset into a halt at the reset vector (`VC_CORERESET`, VECTRESET; the PC must be the bootloader's
    entry), PA1 high again, PRIMASK set; unlock, erase the 225 pages (watchdog fed every 16), program halfword by
    halfword with a BUSY poll after each (erased halfwords skipped; fed every 32 KB; STAT0's error bits read per packet),
@@ -122,12 +125,12 @@ Checks: `npm run check:swd` runs all of it against a fake probe and a fake GD32 
 and PGERR, the debug registers, PA1, the watchdog) that throws on a write outside the app range, an erase before the
 session is complete, SYSRESETREQ, nRESET or a mass erase: backup equals the flash; install changes only the app range,
 in the session's order; a weak cell fails the verify and nothing runs; an erase that did nothing fails on PGERR; the
-refusals; restore. `npm run hw:swd -- info` and `-- backup <out.bin>` run the read-only part on a real probe (node-usb).
+refusals; restore; contact with a running core, one the probe stopped, and three unfinished writes. `npm run hw:swd -- info` and `-- backup <out.bin>` run the read-only part on a real probe (node-usb).
 
 To test on hardware, in this order (the owner's unit, debugprobe wired as the picture):
 
 1. `npm run hw:swd -- info`: DPIDR `0x2BA01477`, `DBGMCU_IDCODE` `0x21040414`, the unit ID of `docs/hardware`. Packet
-   size and count of the debugprobe are printed; nothing is halted.
+   size and count of the debugprobe are printed, and whether the core was found running; nothing is halted.
 2. `npm run hw:swd -- backup out.bin`: its SHA-256 must equal the dump's in `docs/hardware/README.md` if the unit runs
    stock, else compare it with an OpenOCD `dump_image` taken right after. Note the time (OpenOCD: 15 s per read).
 3. In Chrome: the chooser, Connect, Backup (two downloads; Chrome may ask to allow several).

@@ -21,7 +21,7 @@ static int failures, checks;
 static int8_t raw[N], raw2[N];
 static uint8_t bits[(N + 7) / 8], bits2[(N + 7) / 8];
 static struct dec_item items[200];
-static struct dec_result res = {items, 200, 0, false};
+static struct dec_result res = {items, 200, 0, false, 0, 0};
 
 static struct dig to_dig(const int8_t *s, uint8_t *b, bool invert) {
     struct dig_level lv;
@@ -541,7 +541,7 @@ static void test_onewire(void) {
     synth_hold(&y, 1, N);
     d = to_dig(raw, bits, false);
     struct dec_item two[2];
-    struct dec_result small = {two, 2, 0, false};
+    struct dec_result small = {two, 2, 0, false, 0, 0};
     CHECK(onewire_decode(&d, 1, &small) == 2 && small.overflow);
     CHECK(two[0].flags == (DEC_F_START | DEC_F_ACK) && two[1].value == 0xCC && two[1].flags == DEC_F_CMD);
 }
@@ -788,7 +788,7 @@ static void test_can(void) {
 static void test_visible(void) {
     struct dec_item it[] = {{100, 199, 1, 0}, {900, 1100, 2, 0}, {5000, 5100, 3, 0}, {6990, 7100, 4, 0},
                             {7200, 7300, 5, 0}};
-    struct dec_result r = {it, 5, 5, false};
+    struct dec_result r = {it, 5, 5, false, 0, 0};
     struct dec_label l[8];
     // 1 ms/div: window from 999 - 147 = 852, 20 samples per column, 300 columns (852 .. 6851)
     unsigned n = dec_visible(&r, 852, 20, 300, l, 8);
@@ -801,7 +801,100 @@ static void test_visible(void) {
     CHECK(dec_visible(&r, 1000, 20, 300, l, 1) == 1);
 }
 
+// A list that fills before `keep` makes room by dropping items that end before it: what is left is the whole list's own
+// end, I2C's ACK ends and stops and 1-Wire's presence on the right items
+static void test_keep(void) {
+    static struct dec_item full[200], few[8];
+    for (unsigned proto = 0; proto < 2; proto++) {
+        struct dig a, b = {0};
+        if (proto == 0) {
+            synth_init(&ya, raw, N, -50, 50, 1, 3);
+            synth_init(&yb, raw2, N, -50, 50, 1, 3);
+            both(1, 1, 20);
+            for (unsigned f = 0; f < 16; f++) {
+                i2c_start(3);
+                i2c_byte(3, 0x50 << 1, 1);
+                i2c_byte(3, 0x10 + f, f & 1);
+                i2c_stop(3);
+                both(1, 1, 30);
+            }
+            both(1, 1, N);
+            a = to_dig(raw, bits, false);
+            b = to_dig(raw2, bits2, false);
+        } else {
+            struct synth y;
+            synth_init(&y, raw, N, -40, 40, 0.1f, 2);
+            synth_hold(&y, 1, 30);
+            for (unsigned f = 0; f < 12; f++) {
+                synth_ow_reset(&y, 0.3f, f & 1);
+                synth_ow_byte(&y, 0.3f, 0x40 + f);
+            }
+            synth_hold(&y, 1, N);
+            a = to_dig(raw, bits, false);
+        }
+        struct dec_result all = {full, 200, 0, false, 0, 0}, part = {few, 8, 0, false, 0, 0};
+        int n = proto ? onewire_decode(&a, 0.3f, &all) : i2c_decode(&a, &b, &all);
+        CHECK(n >= 24 && !all.overflow);
+        unsigned last = all.n - 8;  // keep the last 8: a list of 8 must end as those
+        part.keep = all.item[last].end;
+        n = proto ? onewire_decode(&a, 0.3f, &part) : i2c_decode(&a, &b, &part);
+        CHECK(n >= 1 && n <= 8 && part.overflow);
+        for (int i = 0; i < n; i++) CHECK(!memcmp(&few[n - 1 - i], &full[all.n - 1 - i], sizeof few[0]));
+        CHECK(few[0].start <= full[last].start);
+        part.keep = 0;  // none to drop: the first 8, as ever
+        n = proto ? onewire_decode(&a, 0.3f, &part) : i2c_decode(&a, &b, &part);
+        CHECK(n == 8 && part.overflow && !memcmp(few, full, 7 * sizeof few[0]));
+    }
+}
+
+// Modbus from a list whose head was dropped: the first byte kept is a frame's fourth, 1 character after the last one
+// dropped, so its frame isn't readable; the frames after it are
+static void test_modbus_dropped(void) {
+    static const uint8_t rd[] = {0x11, 0x03, 0x00, 0x6B, 0x00, 0x03};
+    static const struct uart_fmt f8e1 = {8, UART_PARITY_EVEN, 1};
+    struct synth y;
+    synth_init(&y, raw, N, -40, 40, 1.5f, 2);
+    synth_hold(&y, 1, 400);
+    for (unsigned f = 0; f < 5; f++) {
+        mb_frame(&y, rd, 6, false, 99);
+        synth_hold(&y, 1, 400);
+    }
+    synth_hold(&y, 1, N);
+    struct dig d = to_dig(raw, bits, false);
+    static struct dec_item full[200], few[30];
+    struct dec_result all = {full, 200, 0, false, 0, 0}, part = {few, 30, 0, false, 0, 0};
+    CHECK(uart_decode(&d, 10, &f8e1, &all) == 40);
+    part.keep = full[11].start;  // the list is full at the 31st byte: 11 go, the second frame's first three among them
+    CHECK(uart_decode(&d, 10, &f8e1, &part) == 29 && part.item[0].start == full[11].start && part.lost == full[10].end);
+    modbus_frames(&part, N, 10, &f8e1, 9600, 0.5f);
+    CHECK(part.n == 21);  // three frames of 7 items
+    CHECK(part.item[0].start == full[16].start && part.item[0].flags == DEC_F_ADDR && part.item[0].value == 0x11);
+}
+
+// Bits longer than 511 samples in the shortest long record are found
+static void test_autobaud_8192(void) {
+    enum { LONG = 8192 };
+    static int8_t s[LONG];
+    static uint8_t b[LONG / 8];
+    struct synth y;
+    synth_init(&y, s, LONG, -40, 40, 4, 3);
+    synth_hold(&y, 1, 700);
+    synth_uart(&y, 600, 0x55, 8, 0, 1);
+    synth_hold(&y, 1, LONG);
+    struct dig_level lv;
+    CHECK(dig_levels(s, LONG, &lv));
+    dig_threshold(s, LONG, &lv, false, b);
+    struct dig d = {b, LONG};
+    float p = uart_bit_samples(&d);
+    CHECK(p > 590 && p < 610);
+    d.n = 8000;  // stock's record: as ever
+    CHECK(uart_bit_samples(&d) == 0);
+}
+
 int main(void) {
+    test_keep();
+    test_modbus_dropped();
+    test_autobaud_8192();
     test_levels();
     test_uart_basic();
     test_uart_limits();

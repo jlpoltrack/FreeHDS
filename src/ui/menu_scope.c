@@ -1,7 +1,9 @@
 #include "menu_scope.h"
 
 #include "../genwave.h"
+#include "../hot.h"
 #include "../meterfmt.h"
+#include "../meterloop.h"
 
 #define COUNT(a) ((uint8_t)(sizeof(a) / sizeof((a)[0])))
 #define PAGE(name, title, items) const ui_page_t name = {title, items, COUNT(items), 0}
@@ -19,19 +21,27 @@ const char *const ui_coupling_names[] = {"DC", "AC", 0};
 const char *const ui_input_names[] = {"DC", "AC", "GND", 0};
 const char *const ui_probe_names[] = {"1X", "10X", "100X", "1000X", 0};
 const char *const ui_sweep_names[] = {"Auto", "Normal", "Single", 0};
-const char *const ui_shape_names[] = {"Sine", "Square", "Ramp", "Pulse", "Arb", 0};
+const char *const ui_shape_names[] = {"Sine", "Square", "Ramp", "Pulse", "Triangle", "Arb", 0};
 static const char *const sources[] = {"CH1", "CH2", 0};
 static const char *const meas_sources[] = {"CH1", "CH2", "Both", 0};  // Both: a strip per channel, 4 items each
 static const char *const edges[] = {"Rising", "Falling", 0};
 static const char *const tb_modes[] = {"Auto", "Roll", "Normal", 0};  // enum scope_roll
-static const char *const acq_modes[] = {"Sample", "Peak", 0};  // Average comes with averaging
+static const char *const trig_points[] = {"10%", "50%", "90%", 0};  // enum scope_tref, from the screen's left
+static const char *acq_modes[] = {"Sample", "Peak", 0, 0, 0};  // Hi-res, Average: ui_acq_offer
+const char *const ui_avg_names[] = {"2x", "4x", "8x", "16x", "32x", 0};
+static const char *const segs[] = {"OFF", "2", "5", "10", "25", "50", "100", "200", 0};  // scope_segments_value's
+static const char *const seg_shows[] = {"One", "All", 0};
 const char *const ui_span_names[] = {"Screen", "Record", 0};
+static const char *const persists[] = {"OFF", "Infinite", 0};
 static const char *const dim[] = {"Never", "30s", "1min", "5min", 0};
 static const char *const autooff[] = {"Never", "10min", "30min", "1h", 0};
 
 static const ui_num_t ch_pos = {-400, 400, 2, 3, "div", false};
 static const ui_num_t tb_pos = {-5000, 5000, 2, 4, "div", false};
 static const ui_num_t trig_level = {-40000000, 40000000, 3, 8, "V", false};  // mV at the tip: 4 div at 10 kV/div, 1000X
+static const ui_num_t trig_time = {1, 1000000000, 3, 10, "us", true};  // ns, OpenOSC's 1 ns to 1 s; steps of a sample
+static const ui_num_t trig_hold = {0, 1000000000, 3, 10, "us", true};  // 0 off; up to 1 s as TRIG:HOLD
+static const ui_num_t trig_nth = {1, 65535, 0, 5, 0, false};
 static const ui_num_t gen_freq = {1, 25000000, 0, 8, "Hz", true};  // the sine's limit; other shapes clamped lower
 static const ui_num_t gen_amp = {10, 5000, 3, 4, "Vpp", false};  // mV, at the load (half the limits at 50 ohm: gen.c refuses)
 static const char *const gen_loads[] = {"High-Z", "50\x81", 0};  // 50 ohm (UI_OHM)
@@ -55,6 +65,7 @@ PAGE(ui_ch2_menu, "Channel 2", ch2_items);
 static const ui_item_t tb_items[] = {
     {"Scale", UI_ITEM_CHOICE, UI_TB_SCALE, ui_timebase_names},
     {"Position", UI_ITEM_NUMBER, UI_TB_POS, &tb_pos},
+    {"Trig point", UI_ITEM_CHOICE, UI_TB_TREF, trig_points},
     {"Mode", UI_ITEM_CHOICE, UI_TB_MODE, tb_modes},
 };
 static PAGE(tb_page, "Timebase", tb_items);
@@ -69,12 +80,118 @@ static const ui_item_t trig_items[] = {
     {"Force trigger", UI_ITEM_ACTION, UI_TRIG_FORCE, 0},  // also in Analyze
     {"Save on Single", UI_ITEM_TOGGLE, UI_TRIG_SAVE, 0},   // a screenshot of each finished Single
 };
-PAGE(ui_trigger_menu, "Trigger", trig_items);
+ui_page_t ui_trigger_menu = {"Trigger", trig_items, COUNT(trig_items), 0};
+
+// Our gateware's Trigger page: every row with the kinds it shows for (bit k: kind k), in order. The direction row
+// is named for what it picks in each kind; Lower is also Timeout's time and the Nth edge's idle time.
+static const char *trig_sources[] = {"CH1", "CH2", 0, 0};  // Gen: ui_trigout_offer
+static const char *const trgouts[] = {"OFF", "Comp", "Gen Out", 0};
+static const char *const trgout_signals[] = {"Trigger", "Gen cycle", 0};
+static const char *const trgout_levels[] = {"1.8V", "2.5V", "3.3V", 0};
+static const ui_num_t trgout_width = {8, 500000, 3, 6, "us", true};  // ns, steps of a clock
+static const ui_item_t trgout_items[] = {
+    {"Output", UI_ITEM_CHOICE, UI_TRGOUT, trgouts},
+    {"Signal", UI_ITEM_CHOICE, UI_TRGOUT_SIGNAL, trgout_signals},
+    {"Width", UI_ITEM_NUMBER, UI_TRGOUT_WIDTH, &trgout_width},
+    {"Level", UI_ITEM_CHOICE, UI_TRGOUT_LEVEL, trgout_levels},
+    {"Inverted", UI_ITEM_TOGGLE, UI_TRGOUT_INVERT, 0},
+};
+static PAGE(trgout_page, "Trigger out", trgout_items);
+static bool trgout_offered;
+static const char *const trig_kind_names[] = {"Edge", "Pulse", "Runt", "Window", "Slope", "Timeout", "Nth edge", 0};
+static const char *const polarities[] = {"Positive", "Negative", 0};
+static const char *const edges3[] = {"Rising", "Falling", "Either", 0};  // scope_can_either()'s kinds
+static const char *const polarities3[] = {"Positive", "Negative", "Either", 0};
+static const char *const windows[] = {"Enter", "Exit", 0};
+static const char *const stays[] = {"High", "Low", 0};
+static const char *const couplings3[] = {"DC", "AC", "LF reject", 0};  // scope.h enum scope_trig_coupling
+static const char *const whens[] = {"Greater", "Less", "Inside", "Outside", "Any", 0};  // scope.h enum scope_when
+#define K_ALL 0x7FU
+#define K_EDGE 0x01U
+#define K_PULSE 0x02U
+#define K_RUNT 0x04U
+#define K_WINDOW 0x08U
+#define K_SLOPE 0x10U
+#define K_TIMEOUT 0x20U
+#define K_NTH 0x40U
+static const ui_item_t trig_all[] = {
+    {"Type", UI_ITEM_CHOICE, UI_TRIG_KIND, trig_kind_names},
+    {"Source", UI_ITEM_CHOICE, UI_TRIG_SOURCE, trig_sources},
+    {"Edge", UI_ITEM_CHOICE, UI_TRIG_EDGE, edges3},
+    {"Edge", UI_ITEM_CHOICE, UI_TRIG_EDGE, edges},
+    {"Polarity", UI_ITEM_CHOICE, UI_TRIG_EDGE, polarities},
+    {"Polarity", UI_ITEM_CHOICE, UI_TRIG_EDGE, polarities3},
+    {"Window", UI_ITEM_CHOICE, UI_TRIG_EDGE, windows},
+    {"Slope", UI_ITEM_CHOICE, UI_TRIG_EDGE, edges},
+    {"Stays", UI_ITEM_CHOICE, UI_TRIG_EDGE, stays},
+    {"Level", UI_ITEM_NUMBER, UI_TRIG_LEVEL, &trig_level},
+    {"Level 2", UI_ITEM_NUMBER, UI_TRIG_LEVEL2, &trig_level},
+    {"When", UI_ITEM_CHOICE, UI_TRIG_WHEN, whens},
+    {"Lower", UI_ITEM_NUMBER, UI_TRIG_TLOW, &trig_time},
+    {"Upper", UI_ITEM_NUMBER, UI_TRIG_TUP, &trig_time},
+    {"Time", UI_ITEM_NUMBER, UI_TRIG_TLOW, &trig_time},
+    {"Idle", UI_ITEM_NUMBER, UI_TRIG_TLOW, &trig_time},
+    {"Count", UI_ITEM_NUMBER, UI_TRIG_NTH, &trig_nth},
+    {"Trigger 50%", UI_ITEM_ACTION, UI_AN_LEVEL50, 0},
+    {"Sweep", UI_ITEM_CHOICE, UI_TRIG_SWEEP, ui_sweep_names},
+    {"Coupling", UI_ITEM_CHOICE, UI_TRIG_COUPLING, couplings3},
+    {"Noise reject", UI_ITEM_TOGGLE, UI_TRIG_NOISE, 0},
+    {"Holdoff", UI_ITEM_NUMBER, UI_TRIG_HOLD, &trig_hold},
+    {"Force trigger", UI_ITEM_ACTION, UI_TRIG_FORCE, 0},
+    {"Save on Single", UI_ITEM_TOGGLE, UI_TRIG_SAVE, 0},
+    {"Trigger out", UI_ITEM_MENU, 0, &trgout_page},  // the last: left out unless offered
+};
+static const uint8_t trig_kinds[] = {
+    K_ALL, K_ALL, K_EDGE, K_NTH, K_PULSE, K_RUNT, K_WINDOW, K_SLOPE, K_TIMEOUT, K_ALL, K_RUNT | K_WINDOW | K_SLOPE,
+    K_PULSE | K_SLOPE, K_PULSE | K_SLOPE, K_PULSE | K_SLOPE, K_TIMEOUT, K_NTH, K_NTH, K_ALL, K_ALL, K_ALL, K_ALL, K_ALL,
+    K_ALL, K_ALL, K_ALL,
+};
+_Static_assert(sizeof trig_kinds == COUNT(trig_all), "the kinds of every row");
+_Static_assert(COUNT(trig_kind_names) == UI_TRIG_KINDS + 1, "a name per kind");
+#define TRIG_ROWS_MAX 16U  // Slope's
+static ui_item_t trig_rows[TRIG_ROWS_MAX];
+
+// Run only when the kind changes: linked past the fast flash
+SLOW static void trig_rebuild(uint8_t want) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < COUNT(trig_all) - (trgout_offered ? 0U : 1U) && want != 0xFF; i++) {
+        if ((trig_kinds[i] >> want & 1U) && n < TRIG_ROWS_MAX) trig_rows[n++] = trig_all[i];
+    }
+    ui_trigger_menu.items = want == 0xFF ? trig_items : trig_rows;
+    ui_trigger_menu.count = (uint8_t)(want == 0xFF ? COUNT(trig_items) : n);
+}
+
+static uint8_t shown = 0xFF;  // the kind the rows hold; 0xFF stock's, 0xFE to be built again
+
+void ui_trigout_offer(bool on) {
+    trig_sources[2] = on ? "Gen" : 0;
+    trgout_offered = on;
+    shown = 0xFE;
+}
+
+unsigned ui_trig_rows(bool kinds, unsigned kind) {
+    uint8_t want = kinds && kind < UI_TRIG_KINDS ? (uint8_t)kind : 0xFFU;
+    if (want != shown) {
+        shown = want;
+        trig_rebuild(want);
+    }
+    return ui_trigger_menu.count;
+}
 
 static const ui_item_t acq_items[] = {
     {"Mode", UI_ITEM_CHOICE, UI_ACQ_MODE, acq_modes},
+    {"Averages", UI_ITEM_CHOICE, UI_ACQ_AVG, ui_avg_names},  // with Average
+    {"Segments", UI_ITEM_CHOICE, UI_ACQ_SEGS, segs},
+    {"Show", UI_ITEM_CHOICE, UI_ACQ_SEG_SHOW, seg_shows},
 };
-static PAGE(acq_page, "Acquire", acq_items);
+static ui_page_t acq_page = {"Acquire", acq_items, 1, 0};
+
+// A list ends at its first 0: no image has averaging without Hi-res, nor segments without averaging
+void ui_acq_offer(bool hires, bool average, bool segments) {
+    acq_modes[2] = hires ? "Hi-res" : 0;
+    acq_modes[3] = average ? "Average" : 0;
+    acq_page.count = average && segments ? 4 : average ? 2 : 1;
+}
 
 static const ui_item_t meas_items[] = {
     {"Source", UI_ITEM_CHOICE, UI_MEAS_SOURCE, meas_sources},
@@ -107,6 +224,7 @@ PAGE(ui_gen_menu, "Generator", gen_items);
 
 const char *const ui_decode_names[] = {"OFF", "UART", "I2C", "SPI", "RS-232", "RS-485", "LIN", "CAN", "Modbus", "1-Wire", "MDIO", "IR", "WS2812", 0};  // OFF as the switches
 static const char *const dec_inputs[] = {"CH1-CH2", "Receiver", 0};  // RS-485, CAN: the pair, or an RO/RXD pin on Source
+static const char *const dec_formats[] = {"Hex", "ASCII", 0};
 static const char *const dec_views[] = {"Strip", "Table", 0};
 static const char *const bauds[] = {"Auto", "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200",
                                     "230400", "460800", "921600", 0};
@@ -121,6 +239,7 @@ static const ui_item_t dec_items[] = {
     {"Source", UI_ITEM_CHOICE, UI_DEC_SOURCE, sources},  // UART data, I2C SDA, SPI clock, MDC; 1-Wire, IR, WS2812
     {"Baud", UI_ITEM_CHOICE, UI_DEC_BAUD, bauds},
     {"Bit rate", UI_ITEM_CHOICE, UI_DEC_BITRATE, can_rates},  // CAN only
+    {"Format", UI_ITEM_CHOICE, UI_DEC_FORMAT, dec_formats},  // UART, RS-232, RS-485 on the strip (the table shows both)
     {"View", UI_ITEM_CHOICE, UI_DEC_VIEW, dec_views},  // the strip over the grid, or a table instead of the traces
 };
 static PAGE(dec_page, "Decode", dec_items);
@@ -143,8 +262,13 @@ static const ui_item_t disp_items[] = {
     {"Grid", UI_ITEM_TOGGLE, UI_DISP_GRID, 0},  // frame and dots together: one palette entry (CD)
     {"Readouts", UI_ITEM_TOGGLE, UI_DISP_READOUTS, 0},
     {"Cursors", UI_ITEM_TOGGLE, UI_DISP_CURSORS, 0},
+    {"Persistence", UI_ITEM_CHOICE, UI_DISP_PERSIST, persists},  // these two: ui_disp_offer
+    {"Clear display", UI_ITEM_ACTION, UI_DISP_CLEAR, 0},
 };
-static PAGE(disp_page, "Display", disp_items);
+#define DISP_STOCK (COUNT(disp_items) - 2U)
+static ui_page_t disp_page = {"Display", disp_items, DISP_STOCK, 0};
+
+void ui_disp_offer(bool adds_up) { disp_page.count = (uint8_t)(adds_up ? COUNT(disp_items) : DISP_STOCK); }
 
 // Reference waveforms: Save stores the source's screen in the slot and shows it; R1-R4: Off, Fixed (where it was
 // seen) or Follow (at its channel's V/div and position now)
@@ -181,6 +305,7 @@ static const ui_item_t sys_items[] = {
     {"Self calibration", UI_ITEM_ACTION, UI_SYS_SELFCAL, 0},
     {"Trim results", UI_ITEM_ACTION, UI_SYS_TRIMS, 0},
     {"Reset trims", UI_ITEM_ACTION, UI_SYS_TRIMRESET, 0},
+    {"FPGA image", UI_ITEM_ACTION, UI_SYS_FPGA, 0},
     {"About", UI_ITEM_ACTION, UI_SYS_ABOUT, 0},
 };
 static PAGE(sys_page, "System", sys_items);
@@ -200,6 +325,26 @@ static const ui_num_t hv_volts = {METER_HV_MIN, METER_HV_MAX, 0, 3, "V", false};
 const char *const ui_dbm_refs[] = {"OFF", "50\x81", "600\x81", 0};  // ohm (UI_OHM); OFF as the switches
 _Static_assert(sizeof ui_dbm_refs / sizeof ui_dbm_refs[0] == METER_DBM_REFS + 1, "a name per reference");
 
+// The 4-20 mA loop (OpenOSC b8a6df53), a view of mA DC: F4 in current steps DC, AC, then it
+static const ui_num_t loop_end = {METERLOOP_MIN, METERLOOP_MAX, 1, 7, 0, false};
+static const char *const loop_res[] = {"0.1", "1", 0};
+static const char *const loop_inputs[] = {"4-20mA", "0-20mA", 0};
+static const char *const loop_xfers[] = {"Linear", "Square root", 0};
+static const char *const loop_digits[] = {"mA", "Scaled", 0};
+static const ui_item_t loop_items[] = {
+    {"Preset", UI_ITEM_CHOICE, UI_METER_LOOP_PRESET, meterloop_preset_names},
+    {"Low value", UI_ITEM_NUMBER, UI_METER_LOOP_LOW, &loop_end},  // at 4 mA, or 0 mA with a 0-20 mA input
+    {"20mA value", UI_ITEM_NUMBER, UI_METER_LOOP_HIGH, &loop_end},
+    {"Unit", UI_ITEM_CHOICE, UI_METER_LOOP_UNIT, meterloop_unit_names},
+    {"Resolution", UI_ITEM_CHOICE, UI_METER_LOOP_RES, loop_res},
+    {"Input span", UI_ITEM_CHOICE, UI_METER_LOOP_INPUT, loop_inputs},
+    {"Transfer", UI_ITEM_CHOICE, UI_METER_LOOP_XFER, loop_xfers},
+    {"NAMUR NE43", UI_ITEM_TOGGLE, UI_METER_LOOP_NAMUR, 0},
+    {"Big digits", UI_ITEM_CHOICE, UI_METER_LOOP_DIGITS, loop_digits},
+    {"Reset to 0-100%", UI_ITEM_ACTION, UI_METER_LOOP_RESET, 0},
+};
+static PAGE(loop_page, "4-20mA loop", loop_items);
+
 static const ui_item_t meter_items[] = {
     {"Log", UI_ITEM_TOGGLE, UI_METER_LOG, 0},
     {"Log interval", UI_ITEM_CHOICE, UI_METER_LOGINT, ui_log_intervals},
@@ -208,6 +353,7 @@ static const ui_item_t meter_items[] = {
     {"Auto hold", UI_ITEM_TOGGLE, UI_METER_AUTOHOLD, 0},
     {"Diode beep", UI_ITEM_TOGGLE, UI_METER_DIODE, 0},
     {"dBm", UI_ITEM_CHOICE, UI_METER_DBM, ui_dbm_refs},
+    {"4-20mA loop", UI_ITEM_MENU, 0, &loop_page},
     {"Voltage warning", UI_ITEM_TOGGLE, UI_METER_HV, 0},
     {"Warn at DC", UI_ITEM_NUMBER, UI_METER_HV_DC, &hv_volts},
     {"Warn at AC", UI_ITEM_NUMBER, UI_METER_HV_AC, &hv_volts},

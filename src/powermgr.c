@@ -36,10 +36,12 @@ static void backlight(uint16_t d) {
     if (shown) lcd_backlight(d);
 }
 
+void powermgr_light_again(void) { backlight(blanked ? 0 : dimmed ? DIM_DUTY : bright()); }
+
 void powermgr_frame_shown(void) {
     if (shown) return;
     shown = true;
-    lcd_backlight(blanked ? 0 : dimmed ? DIM_DUTY : bright());
+    powermgr_light_again();
 }
 
 void powermgr_init(uint32_t now) {

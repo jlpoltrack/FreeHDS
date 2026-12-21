@@ -28,6 +28,11 @@ bool dig_levels(const int8_t *s, uint32_t n, struct dig_level *lv);
 // Comparator with hysteresis: goes high above hi, low below lo; invert flips the result.
 // bits needs (n + 7) / 8 bytes.
 void dig_threshold(const int8_t *s, uint32_t n, const struct dig_level *lv, bool invert, uint8_t *bits);
+// Both over a record in pieces of whole bytes: its values counted (HIST zeroed first), the levels from N counts (1 or
+// more), then each piece thresholded with the state the last one left (first: 1 above the middle)
+void dig_count(const int8_t *s, uint32_t n, uint32_t hist[256]);
+bool dig_hist_levels(const uint32_t hist[256], uint32_t n, struct dig_level *lv);
+void dig_threshold_on(const int8_t *s, uint32_t n, const struct dig_level *lv, bool invert, uint8_t *bits, int *state);
 
 // --- results -------------------------------------------------------------------------------------------
 
@@ -58,10 +63,13 @@ struct dec_result {
     struct dec_item *item;
     uint16_t cap, n;
     bool overflow;  // more frames than cap: the rest were dropped
+    uint32_t lost;  // the last dropped item's end (0: none)
+    uint32_t keep;  // the caller's, kept by dec_reset: a full list first drops its items that end before this sample
 };
 
 void dec_reset(struct dec_result *r);
-void dec_push(struct dec_result *r, uint32_t start, uint32_t end, uint32_t value, unsigned flags);
+// False: dropped. A push that made room has moved the items kept to the list's start.
+bool dec_push(struct dec_result *r, uint32_t start, uint32_t end, uint32_t value, unsigned flags);
 
 // --- UART ----------------------------------------------------------------------------------------------
 
@@ -201,5 +209,8 @@ struct dec_label {
 // Frames overlapping the window: column c shows samples start + c * step .. + step - 1
 unsigned dec_visible(const struct dec_result *r, int32_t start, uint32_t step, uint32_t columns,
                      struct dec_label *out, unsigned max);
+// The same with both in 1/65536 sample: our gateware's columns aren't whole samples
+unsigned dec_visible16(const struct dec_result *r, int64_t start, uint32_t step, uint32_t columns,
+                       struct dec_label *out, unsigned max);
 
 #endif

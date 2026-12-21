@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "autoset.h"
 #include "battery.h"
 #include "beep.h"
 #include "board.h"
@@ -14,10 +15,15 @@
 #include "layout.h"
 #include "loader_mgr.h"
 #include "fpga.h"
+#include "fpga_bench.h"
+#include "fpgaflash.h"
 #include "frame.h"
+#include "gateware.h"
 #include "gd32f303.h"
 #include "gen.h"
 #include "gen_scpi.h"
+#include "gwfault.h"
+#include "gwfault_hw.h"
 #include "hw.h"
 #include "keyev.h"
 #include "keys.h"
@@ -48,6 +54,7 @@
 #include "refs.h"
 #include "refs_app.h"
 #include "ui/gfx.h"
+#include "trigout.h"
 #include "uart_scpi.h"
 #include "usb.h"
 #include "zoyi_scpi.h"
@@ -88,12 +95,12 @@ struct status {
     uint32_t scope_setting;   // +0x58: timebase index (0 5us ... 4 1ms, 5 10ms) | CH1 range << 8 | running << 16
     uint32_t scope_fallbacks;  // +0x5C: SCOPE_FB_* bits
     uint32_t frames;           // +0x60: LCD frames sent
-    uint32_t trace_addr;       // +0x64: scope.c's write trace, (reg << 16) | value per word
+    uint32_t trace_addr;       // +0x64: the scope backend's write trace, (reg << 16) | value per word
     uint32_t trace_count;      // +0x68: words in it
     uint32_t readouts;         // +0x6C: screen readouts (:DEBug:WAVe:SCReen<n>?) done
     uint32_t readout_timeouts;  // +0x70: of those requested, given up waiting for reg 0x3B
     uint32_t readout_wait_ms;   // +0x74: the last one's wait for 0x3B
-    uint32_t trigger;           // +0x78: source (1, 2) | falling << 8 | sweep << 16 (0 auto, 1 normal, 2 single)
+    uint32_t trigger;           // +0x78: source (1, 2) | enum scope_edge << 8 | sweep << 16 (0 auto, 1 normal, 2 single)
     int32_t trigger_mv;         // +0x7C: level of the source channel
     uint32_t channels;          // +0x80: bit 0 CH1 on, bit 1 CH2 on | CH2 range << 8
     uint32_t run_led;           // +0x84: 1 while PB9 is driven low (the key light green)
@@ -155,7 +162,7 @@ static void scope_update_status(void) {
     scope_trigger(&t);
     scope_channel(1, &c1);
     scope_channel(2, &c2);
-    status.trigger = t.source | ((uint32_t)t.falling << 8) | ((uint32_t)t.sweep << 16);
+    status.trigger = t.source | ((uint32_t)t.edge << 8) | ((uint32_t)t.sweep << 16);
     status.trigger_mv = t.level_mv;
     status.channels = (c1.on ? 1U : 0U) | (c2.on ? 2U : 0U) | ((uint32_t)c2.range << 8);
     status.flush_us = scope_ui_flush_us();
@@ -171,7 +178,23 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (OpenOSC's command names; tools/host/hds25s.py) ----
 
-#define VERSION "0.19.0"
+// A bench build says so in *IDN? (CMakeLists.txt BENCH_E6, BENCH_GROUPS: the groups' mask in hex, BENCH_LOCKED)
+#if BENCH_E6
+#define VERSION_E6 "+bench-e6"
+#else
+#define VERSION_E6 ""
+#endif
+#ifdef BENCH_GROUPS_TAG
+#define VERSION_G "+bench-g" BENCH_GROUPS_TAG
+#else
+#define VERSION_G ""
+#endif
+#if BENCH_LOCKED
+#define VERSION_L "+bench-locked"
+#else
+#define VERSION_L ""
+#endif
+#define VERSION "0.20.0" VERSION_E6 VERSION_G VERSION_L
 
 static bool loader_requested, uart_loader_requested;
 
@@ -180,10 +203,14 @@ static bool loader_requested, uart_loader_requested;
 static __attribute__((noreturn)) void leave_for_loader(uint32_t base, uint32_t mailbox) {
     selfcal_cancel();
     beep_stop();                         // beep_poll ends a sound only in this loop
+    trigout_end();                       // Gen Out lent to the trigger's pulse: ramped down and given back
     if (gen_is_on()) gen_output(false);  // the loader drives nothing: leave the output off
+    fpga_bench_end();                    // a bench hold (ADC phase, position) back to the scope's own first
     scope_relay_release();               // nor the relay pulse (400 ms at most) held on
     uart_link_stop_tx();     // DMA0 channel 3
     DMA_CHCTL(DMA0, 4) = 0;  // USART0's receive ring is the loader's RAM until it starts its own (review P1)
+    ff_leave();              // the SPI1 pins to the FPGA; a write cut here is as safe as a power cut
+    gateware_reload();       // if that is why we leave
     handoff_jump(base, mailbox);
 }
 
@@ -198,6 +225,8 @@ static int s_loader(const scpi_req_t *req) {
 static const scpi_cmd_t loader_cmd[] = {{":SYSTem:LOADer", s_loader, NULL, NULL}};
 
 static struct model model;  // kept: *IDN? and INFO.TXT point at its name
+
+static bool power_on;  // this start was the scope being switched on, not a jump from the loader
 
 // Every command set in every mode, as stock's table; meter changes are refused off the meter screen (meter.c)
 static void usb_start(void) {
@@ -222,6 +251,8 @@ static void usb_start(void) {
     refs_scpi_register();     // :REFerence*
     SCPI_REGISTER(loader_cmd);
     loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
+    gateware_init(power_on);  // :SYSTem:GATEware:*
+    gwfault_scpi_register();  // :DEBug:GATEware:FAULt
 #ifdef USB_COMPOSITE  // the drive and the serial port: usb_comp.c, docs/internals.md "Composite USB"
     usb_info_init(model.name, VERSION);
     _Static_assert(FLASH_END + 12288U == 0x08080000U, "CAL.BIN is the per-unit pages up to the end of flash");
@@ -276,7 +307,9 @@ static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint
 // hold released
 static void power_off(const char *why, const char *title) {
     log_printf("power off: %s", why);  // only read if a poll lands before the rail drops
-    selfcal_cancel();  // else the settings written below would be its temporary ones
+    autoset_cancel();  // else the settings written below would be their temporary ones
+    selfcal_cancel();
+    trigout_end();     // Gen Out ramped down, or it would jump
     shots_abort();     // the last frame is drawn over the one a save holds
     if (title) power_ui_final(title);
     settings_flush();
@@ -286,6 +319,7 @@ static void power_off(const char *why, const char *title) {
 // Reset flags as the bootloader left them (it doesn't clear them, likely); cleared so the next boot shows its own.
 static void log_reset_cause(void) {
     uint32_t r = RCU_RSTSCK;
+    power_on = r & RCU_RSTSCK_PORRSTF;
     log_printf("reset flags 0x%08lX:%s%s%s%s%s%s", r, r & RCU_RSTSCK_PORRSTF ? " power" : "",
                r & RCU_RSTSCK_EPRSTF ? " pin" : "", r & RCU_RSTSCK_SWRSTF ? " software" : "",
                r & RCU_RSTSCK_FWDGTRSTF ? " watchdog" : "", r & RCU_RSTSCK_WWDGTRSTF ? " window-watchdog" : "",
@@ -330,6 +364,7 @@ int main(void) {
     frame_start();
     log_printf("lcd up");
     scope_init();  // the scope's setup at every boot, as stock's (boot_check); running in Auto
+    gen_set_group(scope_gen_group());
     gen_init();
     selfcal_hw_init();
     uint32_t n;
@@ -338,11 +373,13 @@ int main(void) {
     usb_start();
     // Stored settings over the modules' boot state (the defaults), the meter's function before modes_init
     enum app_mode boot = settings_init(BOOT_MODE);
+    scope_settled();  // ours: the attenuators to the stored ranges, only where they differ from the lines
     shots_init(&debug_screen_hw, (uint8_t *)deep_buffer(), scheme_palette, modes_palette_cd);  // after the settings opened the data flash
     refs_init();
     logs_app_init();  // the meter log and the waveform records
     modes_init(boot, VERSION);  // after usb_start: the screen shows the USB state
     powermgr_init(board_millis());
+    gwfault_hw_init();
     status.mode = modes_current();
 
     uint32_t last_draw = 0, last_log = 0;
@@ -363,6 +400,14 @@ int main(void) {
             log_printf("into the loader (%s)", loader_requested ? "USB" : "UART");
             leave_for_loader(STAGE0_BASE, loader_requested ? MAILBOX_LOADER : MAILBOX_LOADER_UART);
         }
+        if (!res_replying() && gateware_reload_due()) {
+            log_printf("the FPGA loads again, then we start over");
+            leave_for_loader(STAGE0_BASE, 0);
+        }
+        gateware_poll();
+        gen_poll();
+        trigout_poll();
+        gwfault_poll(board_millis());  // our gateware's registers lost: set up again, the generator off
         uint32_t now = board_millis();
         status.loops++;
         status.millis = now;
@@ -423,7 +468,7 @@ int main(void) {
         }
 
         // Auto-off waits while a host has configured USB or the generator drives its output
-        enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on() || selfcal_active() || logs_app_meter_log());
+        enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on() || selfcal_active() || logs_app_meter_log() || gateware_busy());
         if (pe == PM_BATTERY_WARN) modes_toast("Battery low", now);
         else if (pe == PM_AUTO_OFF) power_off("auto off", "Powering off");
         else if (pe == PM_BATTERY_OFF) power_off("battery low", "Battery low");

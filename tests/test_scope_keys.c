@@ -129,6 +129,33 @@ static void test_sweep_cycle(void) {
     CHECK(sweep() == SCOPE_SWEEP_SINGLE, "then Single");
     press(KEY_F3);
     CHECK(sweep() == SCOPE_SWEEP_AUTO, "then Auto");
+    // Stopped, the choice waits for Run: no full setup, the toast says so; a hold takes it back without starting
+    scope_run(false);
+    regs[0x11] = 0x55;
+    regs[0x2D] = 0;  // as a finished Single leaves it: the gateware would go on at another sweep in 31 (bits 13:12)
+    regs[0x31] = 0xAA;
+    struct scope_info i;
+    press(KEY_F3);
+    scope_info(&i);
+    CHECK(sweep() == SCOPE_SWEEP_NORMAL && !i.running && !strcmp(toast, "Normal at Run") && regs[0x11] == 0x55, "stopped: %s", toast);
+    CHECK(regs[0x31] == 0xAA, "stopped, the sweep isn't written: 31=%04X", regs[0x31]);
+    scope_set_edge(SCOPE_EDGE_FALL);
+    CHECK(regs[0x31] == 1, "nor by an edge change: 31=%04X", regs[0x31]);
+    scope_set_edge(SCOPE_EDGE_RISE);
+    press(KEY_F3);
+    scope_info(&i);
+    CHECK(sweep() == SCOPE_SWEEP_SINGLE && !i.running && !strcmp(toast, "Single at Run"), "Single too: %s", toast);
+    sk_hold(KEY_F3, now, toast, sizeof toast);
+    scope_info(&i);
+    CHECK(sweep() == SCOPE_SWEEP_NORMAL && !i.running, "a hold stopped: the tap taken back, still stopped");
+    scope_run(true);
+    CHECK(regs[0x31] == SCOPE_SWEEP_NORMAL << 12, "Run writes it: 31=%04X", regs[0x31]);
+    press(KEY_F3);  // running, the tap arms a Single; its capture ends before the hold
+    scope_stop_now();
+    sk_hold(KEY_F3, now, toast, sizeof toast);
+    scope_info(&i);
+    CHECK(sweep() == SCOPE_SWEEP_NORMAL && i.running, "a hold while running: running again");
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
 }
 
 static void test_scale(void) {
@@ -346,6 +373,14 @@ static void test_holds(void) {
     sk_hold(KEY_F2, now, toast, sizeof toast);
     CHECK(pos_of(1) == 20 && scope_hoff() == 0 && strstr(toast, "Trig point centered"), "stopped: only the trigger point (%s)", toast);
     scope_run(true);
+    scope_set_tref(SCOPE_TREF_LEFT);  // Timebase > Trig point 10%: the holds go there, a fast step stops there
+    scope_set_hoff(40);
+    sk_hold(KEY_F2, now, toast, sizeof toast);
+    CHECK(scope_hoff() == 120 && strstr(toast, "View centered"), "home view at 10 %%: %d (%s)", (int)scope_hoff(), toast);
+    scope_set_hoff(40);
+    sk_hold(KEY_F3, now, toast, sizeof toast);
+    CHECK(scope_hoff() == 120 && strstr(toast, "rig point at 10%"), "level 50 %% at 10 %%: %d (%s)", (int)scope_hoff(), toast);
+    scope_set_tref(SCOPE_TREF_CENTER);
     CHECK(!sk_hold(KEY_F4, now, toast, sizeof toast), "F4 held with the cursors off: the tap opened the menu");
     CHECK(!sk_hold(KEY_PLAY, now, toast, sizeof toast), "Play's hold is scope_ui's");
     scope_set_pos(1, 0);

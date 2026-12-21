@@ -49,6 +49,8 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 
 - **Decode:** I2C and SPI on hardware (a board on CH1/CH2); a frame starting under the tag is not shown; boxes while running
   (a frozen display refreshed about 2 Hz); timebases under 200 ns in the deep read.
+- **The edge at 50 ns/div on the HDS242S** is 1.2-1.3 columns early: `tools/viewcheck.py --edge` under stock's gateware, with
+  the 1X probe and with a cable, and on the HDS25S ([internals.md](internals.md#horizontal-position), 2026-12-19).
 - **Interleave trims at 2 V, 5 V and 10 V/div** are not set by hand; Self calibration's image step finds them. Not run yet: a
   second unit, and the offset difference (0.25-0.45 count) and timing skew are untouched.
 - **Self calibration's image step on a model without the generator** (HDS242, 252, 272; idea, 2026-12-12): the HDS25S's
@@ -133,15 +135,7 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 A portable scope: Bode, X-Y, math, masks and the pulse-width or runt trigger are of little use here (owner). Logging on
 the USB drive is built (item 10 above).
 
-- **An FFT on the scope, to try (owner, 2026-12-05; replaces "of little use" for FFT).** Fyfar's OpenOSC Panel has one
-  (its `src/views/ScopeFft.tsx`); this is for use away from a computer. Plan: a full-screen MCU-drawn view (the FPGA
-  draws the trace; we can only overlay), from a record read a few times a second or on Single (a read stops the
-  acquisition, so not at screen rate); float real FFT (Cortex-M4F at 120 MHz: about 5 ms for 4096 points, unverified
-  here), Hann window, dB scale, a peak marker; then OpenOSC's THD readout and `WAV:SPEC?`. Room measured on `5a3f932`+1
-  (2026-12-05): static RAM 28,340 B free above the 2 KB stack reserve (`_edata` `0x2000893C`), so a 4096-point float
-  buffer (16 KB) fits; the 8,064 B record buffer is gated in `res.c`; hot flash 18,256 B free (`_fast_end`
-  `0x0803B8B0`): FFT code fits, twiddle tables go in RAM or cold flash; the image 255,884 of 358,400 B then (layout V2; 391,168 B since V3).
-  Open: whether a channel whose FPGA trace is off keeps acquiring (then the spectrum could share the grid).
+- **No FFT on the scope** (owner, 2026-12-17; it was "to try" since 2026-12-05): the panel has one.
 
 From Kerry Wong's HDS272S/HDS2102S reviews (2026-12-04, owner chose these):
 

@@ -56,6 +56,29 @@ def cmd_capture(s: HDS25S, a):
     print(f"wrote {stem}.csv/.json" + ("" if a.no_plot else "/.png"))
 
 
+def cmd_segments(s: HDS25S, a):
+    import numpy as np
+    n = int(s.query(":WAV:SEGM:COUN?"))
+    if not n:
+        raise HDS25SError("no segments held: Acquire > Segments, and stop the scope")
+    shown = int(s.query(":ACQ:SEGM:IND?"))
+    chans = a.ch or [i + 1 for i, c in enumerate(s.settings()["channels"]) if c["on"]]
+    OUT.mkdir(exist_ok=True)
+    stem = OUT / (a.name or datetime.datetime.now().strftime("segments_%Y%m%d_%H%M%S"))
+    times = []
+    for i in range(1, n + 1):
+        s.write(f":ACQ:SEGM:IND {i}")
+        times.append(s.query(":WAV:SEGM:TTAG?"))  # its error while the scope runs: nothing written
+        float(times[-1])
+        data = {ch: s.waveform(ch) for ch in chans}
+        t = next(iter(data.values()))[0]
+        np.savetxt(f"{stem}_{i:03d}.csv", np.column_stack([t] + [v for _, v in data.values()]), delimiter=",",
+                   header="t_s," + ",".join(f"ch{c}_v" for c in data), comments="", fmt="%.6g")
+    s.write(f":ACQ:SEGM:IND {shown}")
+    Path(f"{stem}_times.csv").write_text("segment,t_s\n" + "".join(f"{i},{t}\n" for i, t in enumerate(times, 1)))
+    print(f"wrote {n} segments to {stem}_001.csv and on, their times to {stem}_times.csv")
+
+
 def cmd_dmm(s: HDS25S, a):
     if a.func:
         s.dmm_set_function(a.func)
@@ -127,6 +150,9 @@ def main():
     c.add_argument("--ch", type=int, action="append", choices=[1, 2], help="channel (default: displayed ones)")
     c.add_argument("--name", help="output file stem")
     c.add_argument("--no-plot", action="store_true")
+    g = sub.add_parser("segments", help="every segment of a stopped scope to out/<name>_NNN.csv, and their trigger times")
+    g.add_argument("--ch", type=int, action="append", choices=[1, 2], help="channel (default: displayed ones)")
+    g.add_argument("--name", help="output file stem")
     d = sub.add_parser("dmm", help="multimeter readings as CSV (unix time, value)")
     d.add_argument("-n", type=int, default=1)
     d.add_argument("--interval", type=float, default=0.5, help="seconds between readings")
