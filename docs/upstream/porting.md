@@ -77,6 +77,7 @@ only in the parts that leave the decision standing.
 | 2026-12-20 | `OPENOSC_LEVEL` stays 0.23.7 until the fork hides, feature by feature, what FreeHDS can't answer (panel 0.50-0.52: calibration gain runs, HD mean, loop, buzzer) | Owner, PR #4: a raise would show the panel features that end in errors |
 | 2026-12-20 | The fork moves onto panel 0.52.1 (capability record) soon, keeping FreeHDS an HDS25S board | Owner, PR #5: work in the fork repo, not here |
 | 2026-12-20 | Backlight 600 and 1800 s wait until a downgrade to 0.19.0 no longer matters | Owner, PR #5: an older build resets all settings on a choice it doesn't know |
+| 2026-12-21 | Settings downgrades matter back to 0.20.0 only, so the row above can go ahead | Owner. 0.20.0 to 0.21.1 refuse a `dim` past 3 as well: keep the core's at 3 (5 min) and the real choice in a block past byte 256 |
 
 ## The OpenOSC Panel (Fyfar/openosc-panel)
 

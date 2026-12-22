@@ -81,8 +81,8 @@ static void adc(void *user, uint64_t clock, struct gw_adc *s) {
 static void boot(void) {
     CHECK(gw_open(NULL));
     while (fpga_read(0x49) != 1) {}  // fpga_wait_ready
-    sc.ch1.range = 6;
-    sc.ch2.range = 3;
+    sc.ch1.range = 6, sc.ch1.uv = 1000000;
+    sc.ch2.range = 3, sc.ch2.uv = 100000;
     scope_init();
     CHECK(scope_hw == &scope_hw_fh);
     scope_set_range_ch(1, 4);
@@ -330,7 +330,7 @@ static void kept_edges(void) {
 // ---- persistence ----
 
 static void leave_spike(void) {  // until the band has one, its picture long gone
-    for (unsigned k = 0; k < 4; k++) {
+    for (unsigned k = 0; k < 16; k++) {  // with a holdoff the captures' views see a fifth of the time
         spike_at = gw_clocks() + 1000U;
         spike_more = 3;
         poll_frames(4);
@@ -371,7 +371,8 @@ static void change(unsigned k) {
     case 12: CHECK(scope_set_noise_reject(true)); break;
     case 13: CHECK(scope_set_edge(SCOPE_EDGE_EITHER)); break;
     case 14: CHECK(scope_set_coupling(SCOPE_TC_LFREJ)); break;
-    default: scope_set_holdoff(100000); break;
+    case 15: scope_set_holdoff(100000); break;
+    default: CHECK(scope_set_vdiv_uv(1, 90000) && fpga_read(0xD4) == 0x11C); break;  // of the 100 mV range: its gain alone
     }
 }
 
@@ -403,7 +404,7 @@ static void persist_changes(unsigned from, unsigned to) {
 }
 
 static void persist_moves(void) { persist_changes(0, 8); }
-static void persist_settings(void) { persist_changes(8, 16); }
+static void persist_settings(void) { persist_changes(8, 17); }
 
 static void poll_records(unsigned n);
 static void leave_slow_spike(void) {  // at 2 ms/div: a capture takes 8 to 15 of the quick model's frames

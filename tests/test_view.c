@@ -1,6 +1,7 @@
 // WAV:VIEW? through the real scope.c and stock's backend on a fake FPGA that draws a known picture: the window WAV:STAR..STOP
 // asks for, as a panel cuts it from WAV:PRE?, gets the columns drawn at its samples' times (at every kind of timebase,
-// one and two channels, positions off the centre); a window past the screen gets the columns themselves.
+// one and two channels, positions off the centre); a window past the screen gets the columns themselves. And WAV:FRAM?'s
+// two channels with a key between them: one record's, or the second is 128s with -230.
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,13 +47,22 @@ static bool single;  // one value a column (stock at 100 ns/div and faster)
 static int8_t top(int ch, int c) { return (int8_t)(c == SPIKE ? 110 : c * 7 % 80 - (ch == 2 ? 60 : 20)); }
 static int8_t bottom(int ch, int c) { return (int8_t)(single ? top(ch, c) : top(ch, c) - 3 - c % 5); }
 
+// The deep record: each its own, another from every start and every full setup that isn't stopped
+static unsigned record_no;
+static int8_t deep(int ch, unsigned i, unsigned no) { return (int8_t)((i * (ch == 2 ? 7U : 3U) + no * 31U) % 101U - 50U); }
+
 static uint16_t regs[256];
 static unsigned stream[2];
 void fpga_write(uint8_t r, uint16_t v) {
+    record_no += (r == 0x2D && !v && regs[r]) || (r == 0x10 && !regs[0x2D]);
     regs[r] = v;
     if (r == 0x3A) stream[0] = stream[1] = 0;
 }
 uint16_t fpga_read(uint8_t r) {
+    if ((r == 0x4B || r == 0x4C) && regs[0x39] == 1) {  // two values to discard, then the record
+        unsigned k = stream[r - 0x4B]++;
+        return k < 2 ? 0x55 : (uint8_t)deep(r - 0x4A, k - 2, record_no);
+    }
     if (r == 0x4B || r == 0x4C) {  // one value to discard, then the columns
         int ch = r - 0x4A;
         int k = (int)stream[ch - 1]++ - 1;
@@ -215,6 +225,90 @@ static void edges(double s_div) {
     columns(&v, s_div, 0);
 }
 
+// ACQ:INT:STAT? against stock's register 14, 2 at 250 MS/s, at every timebase with one channel and two
+static void interleave(void) {
+    unsigned ran = 0;
+    for (int two = 0; two < 2; two++) {
+        scope_set_display(2, two);
+        for (unsigned i = 0; i < scope_timebase_count(); i++) {
+            scope_set_timebase(i);
+            const char *want = regs[0x14] == 2 ? "1,0" : two ? "0,8" : "0,4";
+            if (scope_hoff_rolling()) want = two ? "0,28" : "0,20";
+            CHECK(strcmp(run("ACQ:INT:STAT?"), want) == 0);
+            ran += regs[0x14] == 2;
+        }
+    }
+    CHECK(ran == 9);  // CH1 alone, 5 ns to 2 us/div
+    scope_set_timebase(TIMEBASE_BOOT);
+}
+
+// What a key does between the channels, the lease told first as main.c's key_event does (Play lets nothing go)
+static void k_none(void) { zoyi_scpi_key(); }
+static void k_range(void) { scope_set_range_ch(2, 3); }
+static void k_pos(void) { scope_set_pos(2, 20); }
+static void k_edge(void) { scope_set_edge(SCOPE_EDGE_FALL); }
+static void k_timebase(void) { scope_set_timebase(10); }
+static void k_hoff(void) { scope_set_hoff(30); }
+static void k_sweep(void) { scope_choose_sweep(SCOPE_SWEEP_NORMAL); }
+static void k_peak(void) { scope_set_acq(SCOPE_ACQ_PEAK); }
+static void k_ch2(void) { scope_set_display(2, false); }
+static void k_force(void) { CHECK(scope_force_trigger()); }
+static void k_play(void) { scope_run(false); }
+static void k_play2(void) {
+    scope_run(false);
+    scope_run(true);
+}
+
+static void between(void) {
+    static const struct {
+        const char *what;
+        void (*act)(void);
+        bool kept, stops;  // one record all the same; the scope is stopped after
+    } keys[] = {{"no setting", k_none, true, false},   {"V/div", k_range, true, false},   {"position", k_pos, true, false},
+                {"edge", k_edge, true, false},         {"timebase", k_timebase, false, false}, {"trigger point", k_hoff, false, false},
+                {"sweep", k_sweep, false, false},      {"peak", k_peak, false, false},    {"CH2 off", k_ch2, false, false},
+                {"force", k_force, false, false},      {"Stop", k_play, true, true},      {"Stop, Run", k_play2, false, false}};
+    for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++) {
+        scope_set_display(2, true);
+        scope_set_timebase(9);
+        scope_set_hoff(0);
+        scope_set_acq(SCOPE_ACQ_SAMPLE);
+        scope_set_edge(SCOPE_EDGE_RISE);
+        scope_set_range_ch(2, 5);
+        scope_set_pos(2, 0);
+        scope_set_sweep(SCOPE_SWEEP_AUTO);
+        while (scpi_error_pop()) {}
+        static char lb[] = "WAV:SNAP;:WAV:STAR 1;:WAV:STOP 8000;:WAV:POIN 0;:WAV:FRAM?";
+        char line[sizeof lb];
+        memcpy(line, lb, sizeof lb);
+        scpi_out_t out = {.buf = tb, .cap = sizeof tb - 1};
+        CHECK(scpi_execute(line, strlen(line), &out) && out.ext_len == 8000 && out.more && scope_paused());
+        if (!out.more) return;
+        unsigned no = record_no, bad = 0;
+        for (unsigned k = 0; k < 8000; k++) bad += out.ext[k] != wav_byte(deep(1, k, no));
+        CHECK(bad == 0);
+        bool play = keys[i].act == k_play || keys[i].act == k_play2;
+        if (!play) zoyi_scpi_key();
+        keys[i].act();
+        zoyi_scpi_poll(board_millis());
+        const uint8_t *next = NULL;
+        CHECK(out.more(NULL, 0, &next) == 8000 && next);
+        for (unsigned k = 0; next && k < 8000; k++) bad += next[k] != (keys[i].kept ? wav_byte(deep(2, k, no)) : 128);
+        int e = scpi_error_pop();
+        struct scope_info si;
+        scope_info(&si);
+        bool ok = !bad && e == (keys[i].kept ? 0 : -230) && !scope_paused() && si.running == !keys[i].stops &&
+                  regs[0x2D] == keys[i].stops;
+        if (!ok) printf("a key between the channels (%s): %u values wrong, error %d\n", keys[i].what, bad, e);
+        CHECK(ok);
+        zoyi_scpi_release();
+        scope_run(true);
+    }
+    scope_set_acq(SCOPE_ACQ_SAMPLE);
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    run("WAV:SNAP");
+}
+
 int main(void) {
     static const int tbs[] = {3, 4, 5, 7, 9, 11, 16};  // 50, 100, 200 ns, 1, 5, 20 us, 1 ms
     static const int hs[] = {0, 1, 37, 120, -50, -90};
@@ -240,6 +334,8 @@ int main(void) {
             if (w.step > 1) edges(s_div);
         }
     }
+    interleave();
+    between();
     while (scpi_error_pop()) {}
     CHECK(strcmp(run("WAV:VIEW? 99"), "NAN") == 0 && scpi_error_pop() == -222);  // 100 to 1024, as OpenOSC's
     CHECK(strcmp(run("WAV:VIEW? 1025"), "NAN") == 0 && scpi_error_pop() == -222);

@@ -7,15 +7,15 @@
 #define UI_CH_STRIDE 0x10  // CH2's id = CH1's + stride
 
 enum {
-    UI_CH1_ON = 0x10, UI_CH1_VDIV, UI_CH1_COUPLING, UI_CH1_PROBE, UI_CH1_POS, UI_CH1_BWLIMIT,
-    UI_CH2_ON = 0x20, UI_CH2_VDIV, UI_CH2_COUPLING, UI_CH2_PROBE, UI_CH2_POS, UI_CH2_BWLIMIT,
-    UI_TB_SCALE = 0x30, UI_TB_POS, UI_TB_MODE, UI_TB_TREF,
+    UI_CH1_ON = 0x10, UI_CH1_VDIV, UI_CH1_COUPLING, UI_CH1_PROBE, UI_CH1_POS, UI_CH1_BWLIMIT, UI_CH1_FINE,
+    UI_CH2_ON = 0x20, UI_CH2_VDIV, UI_CH2_COUPLING, UI_CH2_PROBE, UI_CH2_POS, UI_CH2_BWLIMIT, UI_CH2_FINE,
+    UI_TB_SCALE = 0x30, UI_TB_POS, UI_TB_MODE, UI_TB_TREF, UI_TB_FINE,
     UI_TRIG_SOURCE = 0x40, UI_TRIG_EDGE, UI_TRIG_LEVEL, UI_TRIG_SWEEP, UI_TRIG_COUPLING, UI_TRIG_NOISE, UI_TRIG_FORCE,
     UI_TRIG_SAVE, UI_TRIG_KIND, UI_TRIG_LEVEL2, UI_TRIG_WHEN, UI_TRIG_TLOW, UI_TRIG_TUP, UI_TRIG_HOLD, UI_TRIG_NTH,
     UI_ACQ_MODE = 0x50, UI_ACQ_AVG, UI_ACQ_SEGS, UI_ACQ_SEG_SHOW,  // Averages: our gateware's (the MCU has no RAM for them; owner, 2026-12-01)
     UI_MEAS_SOURCE = 0x60, UI_MEAS_SPAN, UI_MEAS_COUNTER, UI_MEAS_FREQ, UI_MEAS_PERIOD, UI_MEAS_PKPK,
     UI_MEAS_MAX, UI_MEAS_MIN, UI_MEAS_MEAN, UI_MEAS_RMS, UI_MEAS_RISE, UI_MEAS_FALL, UI_MEAS_DUTY, UI_MEAS_AMP,
-    UI_DISP_GRID = 0x71, UI_DISP_READOUTS, UI_DISP_CURSORS, UI_DISP_PERSIST, UI_DISP_CLEAR,
+    UI_DISP_GRID = 0x71, UI_DISP_READOUTS, UI_DISP_CURSORS, UI_DISP_PERSIST, UI_DISP_CLEAR, UI_DISP_INTERP,
     UI_SYS_BRIGHTNESS = 0x80, UI_SYS_DIM, UI_SYS_AUTOOFF, UI_SYS_BEEP, UI_SYS_DEFAULTS,
     UI_SYS_ABOUT, UI_SYS_SELFCAL, UI_SYS_TRIMS, UI_SYS_TRIMRESET, UI_SYS_WAKE, UI_SYS_SCHEME,
     UI_SYS_FPGA,
@@ -24,17 +24,19 @@ enum {
     UI_AN_AUTOSET = 0xB0, UI_AN_HOME, UI_AN_LEVEL50,
     UI_METER_SPAN = 0xC0, UI_METER_TREND, UI_METER_AUTOHOLD, UI_METER_DEBUG, UI_METER_LOG, UI_METER_LOGINT,
     UI_METER_HV, UI_METER_HV_DC, UI_METER_HV_AC, UI_METER_HV_COLOUR, UI_METER_DBM, UI_METER_DIODE,
+    UI_METER_ALARM, UI_METER_ALARM_UNIT, UI_METER_ALARM_HIGH, UI_METER_ALARM_LOW,  // Meter > Limit alarm
     UI_TRGOUT = 0xE0, UI_TRGOUT_SIGNAL, UI_TRGOUT_WIDTH, UI_TRGOUT_LEVEL, UI_TRGOUT_INVERT,  // Trigger > Trigger out
     UI_REF_SOURCE = 0xD0, UI_REF_SLOT, UI_REF_SAVE, UI_REF_CLEAR, UI_REF_SHOW1,  // R2-R4: UI_REF_SHOW1 + 1..3
     // Meter > 4-20mA loop, in OpenOSC's row order (its SYST:DMM:CONT LOOP... rows)
     UI_METER_LOOP_PRESET = 0xE0, UI_METER_LOOP_LOW, UI_METER_LOOP_HIGH, UI_METER_LOOP_UNIT, UI_METER_LOOP_RES,
     UI_METER_LOOP_INPUT, UI_METER_LOOP_XFER, UI_METER_LOOP_NAMUR, UI_METER_LOOP_DIGITS, UI_METER_LOOP_RESET,
+    UI_METER_CLAMP, UI_METER_CLAMP_PRESET, UI_METER_CLAMP_FACTOR,  // Meter > Current clamp
 };
 
 // Acquire's rows for the gateware in use, once at boot: what it lacks isn't shown
 void ui_acq_offer(bool hires, bool average, bool segments);
-// Display's the same way: Persistence and Clear display only where something adds up on the screen (our gateware)
-void ui_disp_offer(bool adds_up);
+// Display's the same way: Persistence, Clear display and Interpolation only where they can be (our gateware)
+void ui_disp_offer(bool ours);
 // Trigger out's page at the end of Trigger's rows and Gen among its sources (our gateware), once at boot
 void ui_trigout_offer(bool on);
 // Trigger's rows: stock's (Edge alone) unless KINDS (our gateware): then Type, the rows of KIND (scope.h's enum

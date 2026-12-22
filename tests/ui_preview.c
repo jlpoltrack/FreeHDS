@@ -210,7 +210,9 @@ static bool enabled(uint16_t id) {  // every row, but the decode ones as scope_u
     if (id == UI_DEC_FORMAT) return p == 1 || p == 4 || p == 5;
     return true;
 }
-static const ui_menu_ops_t ops = {get, set, 0, enabled, NULL};
+static const char *vdiv_text;  // a fine V/div's name, as scope_ui.c's op_text gives it
+static const char *text(uint16_t id) { return id == UI_CH1_VDIV ? vdiv_text : NULL; }
+static const ui_menu_ops_t ops = {get, set, 0, enabled, NULL, text};
 
 static void defaults(void) {
     store[UI_CH1_ON] = 1;
@@ -498,6 +500,44 @@ static void meter_screens(const char *dir) {
         save(dir, "meter-loop-settings");
     }
     mv.jack = 0;
+
+    // a current clamp (meter_ui.c fill), and the widest state row with it: the reference gives way
+    meter_view("CLAMP AC", 0, "200mV", "12.345", "A");
+    meter_cards("AC mV");
+    mv.big = true;
+    strcpy(mv.clamp, "10mV/A");
+    ui_meter_draw(&mv);
+    save(dir, "meter-clamp");
+    mv.hv = mv.autohold = mv.rel = true;
+    mv.autorange = false;
+    mv.hv_colour = UI_RED;
+    strcpy(mv.rel_ref, "-12.345A");
+    strcpy(mv.clamp, "1234.56mV/A");
+    ui_meter_draw(&mv);
+    save(dir, "meter-clamp-widest");
+    {
+        ui_menu_t m;
+        ui_menu_open(&m, &ui_meter_settings, &ops);
+        ui_menu_key(&m, KEY_RIGHT);
+        for (int i = 0; i < 13; i++) ui_menu_key(&m, KEY_DOWN);
+        store[UI_METER_CLAMP] = 1, store[UI_METER_CLAMP_FACTOR] = 6670;
+        ui_menu_key(&m, KEY_RIGHT);
+        ui_meter_draw(&mv);
+        ui_menu_draw(&m);
+        save(dir, "meter-clamp-settings");
+        ui_menu_key(&m, KEY_BACK);
+        ui_menu_key(&m, KEY_DOWN);
+        store[UI_METER_ALARM] = 3, store[UI_METER_ALARM_UNIT] = 5, store[UI_METER_ALARM_HIGH] = 99999999, store[UI_METER_ALARM_LOW] = -99999999;
+        ui_menu_key(&m, KEY_RIGHT);
+        ui_menu_key(&m, KEY_DOWN);
+        ui_menu_key(&m, KEY_DOWN);
+        ui_menu_key(&m, KEY_RIGHT);  // editing the high limit
+        ui_meter_draw(&mv);
+        ui_menu_draw(&m);
+        save(dir, "meter-alarm-settings");
+        store[UI_METER_ALARM] = store[UI_METER_ALARM_UNIT] = store[UI_METER_ALARM_HIGH] = store[UI_METER_ALARM_LOW] = 0;
+        store[UI_METER_CLAMP] = store[UI_METER_CLAMP_FACTOR] = 0;
+    }
 
     meter_view("DC mV", 0, "200mV", "-0.42", "mV");
     mv.hold = mv.rel = true;
@@ -966,15 +1006,19 @@ int main(int argc, char **argv) {
     save(argv[1], "scope-segment-long");
     view.cal_fb = false;
     view.seg[0] = 0;
-    for (unsigned ours = 0; ours < 2; ours++) {  // Display: stock's rows, then ours with Persistence and Clear display
+    for (unsigned ours = 0; ours < 2; ours++) {  // Display: stock's rows, then ours with three more
         ui_disp_offer(ours);
-        store[UI_DISP_PERSIST & 0xFF] = 1;
+        store[UI_DISP_PERSIST & 0xFF] = store[UI_DISP_INTERP & 0xFF] = 1;
         ui_menu_open(&m, &ui_settings_menu, &ops);
         while (strcmp(m.stack[0].page->items[m.stack[0].sel].name, "Display")) press(&m, (const int[]){KEY_DOWN}, 1);
         press(&m, (const int[]){KEY_RIGHT}, 1);
         if (ours) press(&m, (const int[]){KEY_DOWN, KEY_DOWN, KEY_DOWN}, 3);
         ui_scope_draw(&view, &m);
         save(argv[1], ours ? "menu-display-ours" : "menu-display");
+        if (!ours) continue;
+        press(&m, (const int[]){KEY_DOWN, KEY_DOWN}, 2);
+        ui_scope_draw(&view, &m);
+        save(argv[1], "menu-display-interpolation");
     }
     ui_disp_offer(false);
     ui_acq_offer(false, false, false);
@@ -1233,6 +1277,13 @@ int main(int argc, char **argv) {
     strcpy(view.decode, "RS-232 115200");  // the longest tag a protocol with a baud gives
     scope_screen();
     save(argv[1], "scope-decode-rs232");
+    view.nlabels = 0;  // three wide frames, the first from the screen's edge: drawn from the tag's end on
+    for (int i = 0; i < 3; i++) {
+        ui_dec_label_t *l = &view.labels[view.nlabels++];
+        *l = (ui_dec_label_t){(int16_t)(i ? 40 + i * 90 : 0), (int16_t)(i < 2 ? 125 + i * 90 : 299), "48", false};
+    }
+    scope_screen();
+    save(argv[1], "scope-decode-cut");
     static const char *const can_labels[] = {"ID1ABCDEF0", "48", "69", "CK1A2B"};  // the longest ID a label holds
     strcpy(view.decode, "CAN 500k");
     view.nlabels = 0;
@@ -1247,6 +1298,13 @@ int main(int argc, char **argv) {
     }
     scope_screen();
     save(argv[1], "scope-decode-can");
+    strcpy(view.decode, "CAN 500k inv");  // read the other way round; the frames clear of it
+    for (int i = 0; i < 4; i++) {
+        view.labels[i].x0 = (int16_t)(view.labels[i].x0 + 5);
+        view.labels[i].x1 = (int16_t)(view.labels[i].x1 + 5);
+    }
+    scope_screen();
+    save(argv[1], "scope-decode-can-inv");
 
     strcpy(view.decode, "I2C no signal");  // nothing decoded: the tag alone
     view.nlabels = 0;
@@ -1442,6 +1500,19 @@ int main(int argc, char **argv) {
     strcpy(view.ch[0].vdiv, "10kV");
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-ch1-probe-1000x");
+
+    store[UI_CH1_PROBE] = 1, store[UI_CH1_FINE] = 1;  // our gateware's Fine, the page's last row
+    vdiv_text = "88.8mV";
+    ui_menu_open(&m, &ui_ch1_menu, &ops);
+    press(&m, (const int[]){KEY_UP}, 1);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-ch1-fine");
+    vdiv_text = NULL, store[UI_CH1_FINE] = 0;
+    m.depth = 0;
+    view.cards = true;
+    ui_scope_scale_value(view.key_value[0], sizeof view.key_value[0], "88.8mV", "8.88" UI_MICRO "s");
+    ui_scope_draw(&view, &m);
+    save(argv[1], "scale-card-fine");
     scope_screen();
     save(argv[1], "scope-probe-1000x");
     view.ch[0].coupling = "GND";  // the widest footer cell: 10kV GND 1000X; CH2 on AC

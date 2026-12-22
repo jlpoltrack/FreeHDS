@@ -1,5 +1,7 @@
 #include "scope_screen.h"
 
+#include "../hot.h"
+
 static int clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 static int64_t clamp64(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -170,22 +172,29 @@ static void position_marker(int dx, uint8_t c) {  // in the trigger source's col
     }
 }
 
-// One row of frames along the grid's bottom: a box per frame, its value inside when it fits; the tag at left
+#define DEC_TAG_X (UI_GRID_X + 2)
+#define DEC_TAG_GAP 3
+int ui_scope_dec_first(const char *tag) { return DEC_TAG_X + gfx_text_width(tag, &font_small) + 6 + DEC_TAG_GAP - UI_TRACE_X0; }
+
+// One row of frames along the grid's bottom: a box per frame, its value inside when it fits; the tag at left. A frame
+// that starts under the tag is drawn from the tag's edge on, its box open there: it began earlier.
 static void decode_strip(const ui_scope_view_t *v, int y) {
     int h = 13;
-    int tx = ui_tag(UI_GRID_X + 2, y + 1, 11, v->decode, &font_small, v->dec_colour, UI_BLACK) + 3;
+    int tx = ui_tag(DEC_TAG_X, y + 1, 11, v->decode, &font_small, v->dec_colour, UI_BLACK) + DEC_TAG_GAP;
     for (int i = 0; i < v->nlabels; i++) {
         const ui_dec_label_t *l = &v->labels[i];
         int x0 = UI_TRACE_X0 + l->x0, x1 = UI_TRACE_X0 + l->x1;
-        if (x0 < tx) continue;  // starts under the tag
+        bool cut = x0 < tx;
+        if (cut) x0 = tx;
         uint8_t c = l->error ? UI_RED : v->dec_colour;
         int w = x1 - x0 + 1;
-        if (w < 3) {
-            gfx_vline(x0, y + 2, h - 4, c);
+        if (w < 3) {  // a narrow frame's mark stands at its start: none for the last 2 px of one under the tag
+            if (!cut) gfx_vline(x0, y + 2, h - 4, c);
             continue;
         }
         gfx_fill(x0, y, w, h, UI_PANEL);
         gfx_rect(x0, y, w, h, c);
+        if (cut) gfx_vline(x0, y + 1, h - 2, UI_PANEL);
         if (gfx_text_width(l->text, &font_small) + 2 <= w) {
             gfx_text_box(x0, y + 1, w, h - 2, l->text, &font_small, l->error ? UI_RED : UI_TEXT, GFX_CENTRE);
         }
@@ -398,6 +407,8 @@ static void sjoin(char *o, size_t n, const char *a, const char *b, const char *c
 
 static bool fits_card(const char *v) { return gfx_text_width(v, &font_medium) <= UI_KEY_W - 6; }
 
+char *ui_scope_level_text(char *out, int64_t uv) { return ui_fmt_si_short(out, (float)uv / 1e6f, "V"); }
+
 void ui_scope_time_value(char *out, size_t n, const char *time) {
     scopy(out, n, time);
     for (char *p = out; *p; p++) {  // stock's "5.0ns": "5ns"
@@ -415,21 +426,39 @@ void ui_scope_input_value(char *out, size_t n, int ch, const char *coupling, con
     if (!fits_card(out)) scopy(out, n, t);  // the card's colour names the channel
 }
 
-static void milli_short(char *s) {  // "500mV": "0.5V", "200ms": "0.2s"; anything else stays
-    if (s[0] >= '1' && s[0] <= '9' && s[1] == '0' && s[2] == '0' && s[3] == 'm' && s[4] && !s[5]) {
-        s[5] = 0, s[3] = s[4], s[2] = s[0], s[1] = '.', s[0] = '0';
-        s[4] = 0;
+// To two digits, and from 100 m in the whole unit: "500mV" is "0.5V", "88.8mV" "89mV", "8.88ms" "8.9ms", "347us" "350us"
+SLOW static void two_digits(char *s) {
+    char unit[4];
+    unsigned v = 0, n = 0;
+    int dec = 0;  // digits after the point, below 0 zeros before it
+    bool point = false;
+    const char *p = s;
+    for (; (*p >= '0' && *p <= '9') || *p == '.'; p++) {
+        if (*p == '.') point = true;
+        else v = v * 10U + (unsigned)(*p - '0'), dec += point;
     }
+    scopy(unit, sizeof unit, p);
+    if (v >= 995U && !dec) v = 990U;  // no carry into the next unit: "999ms" is "0.99s"
+    for (; v >= 100U; dec--) v = (v + 5U) / 10U;
+    bool milli = dec < 0 && unit[0] == 'm' && unit[1];
+    if (milli) dec = 2;
+    if (dec > 0 && v % 10U == 0) v /= 10U, dec--;
+    if (milli) s[n++] = '0', s[n++] = '.';
+    if (v >= 10U) s[n++] = (char)('0' + v / 10U);
+    if (dec == 1 && !milli) s[n++] = '.';
+    s[n++] = (char)('0' + v % 10U);
+    if (dec < 0) s[n++] = '0';
+    scopy(s + n, sizeof unit, milli ? unit + 1 : unit);
 }
 
 void ui_scope_scale_value(char *out, size_t n, const char *vdiv, const char *time) {
     char v[16], t[16];
     scopy(v, sizeof v, vdiv);
     ui_scope_time_value(t, sizeof t, time);
-    for (int step = 0; step < 3; step++) {  // shortened only when too wide: the V/div first, then the timebase
-        if (step == 1) milli_short(v);
-        if (step == 2) milli_short(t);
-        sjoin(out, n, v, " ", t);
+    for (int step = 0; step < 4; step++) {  // shortened only when too wide: the V/div first, then the timebase
+        if (step == 1) two_digits(v);
+        if (step == 2) two_digits(t);
+        sjoin(out, n, v + (step == 3 && v[0] == '0'), " ", t);  // ".89V 890ns"
         if (gfx_text_width(out, &font_small) <= UI_KEY_W - 6) return;
     }
 }
@@ -448,7 +477,7 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
     // The sample rate and the record map left of the pills' reserved room: they never move as the pills come and go
     int mx = ui_scope_map_x(), rate_x = mx - 3 - (v->rate[0] ? gfx_text_width(v->rate, &font_small) : 0);
     ui_status_bar(&s);
-    int icons = rate_x - 3;
+    int icons = rate_x - 1;  // the widest level beside the widest rate; the others stay further apart
     if (v->rate[0]) gfx_text(rate_x, ui_readout_y(0), v->rate, &font_small, UI_TEXT);
     if (v->map_len) record_map(v);
     int x = UI_SCOPE_READOUT_X;  // test_readout_fit: the widest level fits

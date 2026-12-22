@@ -15,6 +15,7 @@
 #include "gw_model.h"
 #include "oscfmt.h"
 #include "scope.h"
+#include "timebase.h"
 #include "wav_calc.h"
 #include "scope_hw.h"
 #include "scope_priv.h"
@@ -193,8 +194,8 @@ static double item(enum oscfmt_item it, const struct scope_meas *m) {
 static void boot(void) {
     CHECK(gw_open(NULL));
     while (fpga_read(0x49) != 1) {}
-    sc.ch1.range = 4;  // 200 mV/div both: the attenuators stay as configured
-    sc.ch2.range = 4;
+    sc.ch1.range = 4, sc.ch1.uv = 200000;  // 200 mV/div both: the attenuators stay as configured
+    sc.ch2.range = 4, sc.ch2.uv = 200000;
     scope_init();
     scope_set_depth(8000);  // a set length: the timebases' own rates, which this test computes with
     CHECK(scope_hw == &scope_hw_fh && scope_can_autoset() && scope_can_selfcal());
@@ -381,7 +382,7 @@ static void auto_open(void) {
     sig[0].on = sig[1].on = false;
     scope_set_display(2, true);
     scope_set_range_ch(1, 6);
-    scope_set_range_ch(2, 6);
+    CHECK(scope_set_vdiv_uv(2, 830000));  // a fine one of 1 V/div
     scope_set_timebase(16);
     run_ms(ATT_MS);
     struct gw_pins p0, p;
@@ -395,7 +396,7 @@ static void auto_open(void) {
     printf("open input: \"%s\" after %u rounds, FE_ATT writes %u, lines %u -> %u\n", toast, rounds, n_att, p0.fe_att,
            p.fe_att);
     CHECK(strcmp(toast, "Auto Setup: no signal") == 0 && n_att <= 4 && p.fe_att == p0.fe_att && p0.fe_att == 3);
-    CHECK(sc.ch1.range == 6 && sc.ch2.range == 6 && i.timebase == 16);
+    CHECK(sc.ch1.range == 6 && sc.ch2.range == 6 && sc.ch1.uv == 1000000 && sc.ch2.uv == 830000 && i.timebase == 16);
     scope_trigger(&t);
     CHECK(t.kind == SCOPE_TK_PULSE && t.edge == SCOPE_EDGE_FALL);
     // Edge, rising while it runs; a cancel gives the kind and edge back. Either of Edge too, but Edge's falling stays
@@ -427,13 +428,14 @@ static void auto_sine(void) {
     CHECK(scope_set_trig_kind(SCOPE_TK_TIMEOUT) && scope_set_trig_time(false, 1000000));
     sig[0] = (struct sig){.period = 625, .amp = 0.8, .on = true, .volts = true};
     scope_set_display(2, false);
+    CHECK(scope_set_vdiv_uv(1, 470000));  // its range is the one found: a step all the same
     CHECK(autoset_run(toast, sizeof toast, &rounds));
     run_ms(ATT_MS);
     scope_info(&i);
     scope_trigger(&t);
     printf("sine: \"%s\" after %u rounds, CH1 range %d, timebase %u, kind %d, state %d\n", toast, rounds,
            sc.ch1.range, i.timebase, (int)t.kind, (int)i.state);
-    CHECK(strncmp(toast, "Auto CH1", 8) == 0 && strstr(toast, "200kHz") && sc.ch1.range == 5 && i.timebase == 7);
+    CHECK(strncmp(toast, "Auto CH1", 8) == 0 && strstr(toast, "500mV") && strstr(toast, "200kHz") && sc.ch1.range == 5 && sc.ch1.uv == 500000 && i.timebase == 7);
     CHECK(t.source == 1 && t.kind == SCOPE_TK_EDGE && t.edge == SCOPE_EDGE_RISE && i.state == SCOPE_TRIG);
     CHECK(scope_set_trig_time(false, SCOPE_TRIG_LOW_NS));
     sig[0].volts = false;
@@ -1012,8 +1014,42 @@ struct part {
     void (*run)(void);
 };
 
+// A fine timebase with a set record length: the rate is the written divider's, not the timebase's nominal
+static void fine_rate_at(uint64_t ns, double per_clocks, bool two) {
+    sig[0] = sig[1] = (struct sig){.period = per_clocks, .amp = 60, .duty = 0.3, .on = true};
+    scope_set_display(2, two);
+    scope_set_source(1);
+    CHECK(scope_set_vernier(true));
+    CHECK(scope_set_timebase(timebase_of_ns(ns)));
+    single();
+    two_passes();
+    struct scope_window w;
+    scope_window(&w);
+    struct scope_meas m;
+    scope_measure(1, &m);
+    uint32_t div = fpga_read(0x12) | (uint32_t)fpga_read(0x13) << 16;
+    double real = 125e6 * ((fpga_read(0x11) & 3U) == 2 ? 2 : 1) / div;
+    CHECK(fabs(w.rate_hz / real - 1) < 1e-4);
+    CHECK(fabs(item(OSCFMT_PWIDTH, &m) * 1e-6 / (0.3 * per_clocks * 8e-3) - 1) < 2e-3);
+}
+static void fine_rate(void) {
+    fine_rate_at(490000, 122 * 400, true);   // div 122
+    fine_rate_at(490000, 122 * 400, false);
+    fine_rate_at(4980000, 1245 * 400, true); // div 1245
+    fine_rate_at(500000, 125 * 400, true);   // the list's step: exact
+    fine_rate_at(5000000, 1250 * 400, true);
+    fine_rate_at(2000000, 500 * 400, true);
+    fine_rate_at(1000000, 250 * 400, false);
+    fine_rate_at(20000, 5 * 400, true);
+    fine_rate_at(13000, 3 * 400, true);    // fine, divider 3
+    fine_rate_at(30000, 7 * 400, true);    // fine, divider 7
+    scope_set_vernier(false);
+    scope_set_display(2, false);
+}
+
 static const struct part parts[] = {
     {"readings", readings},
+    {"fine_rate", fine_rate},
     {"amplitudes", amplitudes},
     {"counters", counters},
     {"auto_open", auto_open},

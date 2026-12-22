@@ -486,6 +486,18 @@ await assert.rejects(install(sw, img.subarray(0, 4096), UID_TEXT, quiet), /not a
   v1.set(loaderSlot(0x08019000, 9, 0xc000), 0x08019000 - STAGE0_BASE);
   await assert.rejects(install(sw, v1, UID_TEXT, quiet), /first layout/); check();
 }
+// A stage 0 never goes in without loader slots it can start (mcuflash.py write-stage0's rule; here stage 0 is written only
+// with both slots, by install): this layout's stage 0 over V2's 48 KB slots, over swapped slots, over none
+for (const [what, slots] of [
+  ['layout V2', [[0x08064800, loaderSlot(0x08064800, 20, 0xc000)], [0x08070800, loaderSlot(0x08070800, 20, 0xc000)]]],
+  ['swapped', [[SLOT_A_BASE, loaderSlot(SLOT_B_BASE, 17)], [SLOT_B_BASE, loaderSlot(SLOT_A_BASE, 17)]]],
+  ['none', []],
+] as [string, [number, Uint8Array][]][]) {
+  const other = img.slice();
+  other.fill(0xff, SLOT_A_BASE - STAGE0_BASE, COMMIT_PAGE - STAGE0_BASE);
+  for (const [base, s] of slots) other.set(s, base - STAGE0_BASE);
+  await assert.rejects(install(sw, other, UID_TEXT, quiet), /no valid loader slot: stage 0 would have nothing to start/, what); check();
+}
 // Another model's record (the 100 and 200 MHz boards have another ADC), or none
 for (const m of ['HDS2102S_LS', 'HDS2202S_LS', 'HDS2102S_1', 'HDS272SE_1', 'HDS272S', '']) {
   const o = 0x0807d83c - FLASH, old = t.flash.slice(o, o + 20);

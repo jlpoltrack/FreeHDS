@@ -12,6 +12,8 @@
 #include "logs_app.h"
 #include "meter.h"
 #include "meter_ui.h"
+#include "meteralarm.h"
+#include "meterclamp.h"
 #include "meterloop.h"
 #include "modes.h"
 #include "oscfmt.h"
@@ -45,6 +47,7 @@ _Static_assert(sizeof items / sizeof items[0] == UI_MEAS_AMP - UI_MEAS_COUNTER +
 
 static const struct row acq_type = {UI_ACQ_MODE, acq_types, 0, 3};
 static const struct row tb_tref = {UI_TB_TREF, trefs, 0, 2};
+static const struct row tb_fine = {UI_TB_FINE, NULL, 0, 1};  // Keysight's :TIMebase:VERNier
 static const struct row meas_source = {UI_MEAS_SOURCE, sources, 0, 2};
 static const struct row meas_display = {UI_DISP_READOUTS, NULL, 0, 1};
 static const struct row beeper = {UI_SYS_BEEP, NULL, 0, 1};
@@ -77,7 +80,27 @@ static int s_row(const scpi_req_t *req) {
         v = on;
     }
     scope_ui_set_setting(r->id, (int32_t)v);
-    return r == &acq_type && scope_ui_setting(r->id) != v ? ERR_HARDWARE : SCPI_OK;  // under stock's gateware
+    bool gated = r == &acq_type || r == &tb_fine;  // under stock's gateware some values aren't taken
+    return gated && scope_ui_setting(r->id) != v ? ERR_HARDWARE : SCPI_OK;
+}
+
+// CHAN<n>:VERNier, Keysight's: Channel > Fine; -241 under stock's gateware
+SLOW static int s_vern(const scpi_req_t *req) {
+    bool on;
+    int ch = req->nsuffix ? req->suffix[0] : 1;
+    if (ch != 1 && ch != 2) return SCPI_ERR_ILLEGAL_VALUE;
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    if (!scpi_param_bool(req->params, &on)) return SCPI_ERR_ILLEGAL_VALUE;
+    uint16_t id = ch == 2 ? UI_CH2_FINE : UI_CH1_FINE;
+    scope_ui_set_setting(id, on);
+    return scope_ui_setting(id) == on ? SCPI_OK : ERR_HARDWARE;
+}
+
+SLOW static int q_vern(const scpi_req_t *req, scpi_out_t *out) {
+    int ch = req->nsuffix ? req->suffix[0] : 1;
+    if (ch != 1 && ch != 2) return SCPI_ERR_ILLEGAL_VALUE;
+    scpi_out_int(out, scope_ui_setting(ch == 2 ? UI_CH2_FINE : UI_CH1_FINE));
+    return SCPI_OK;
 }
 
 // ACQ:COUNt, Keysight's: a number the gateware averages, else -222, so a host gets what it asked for or an error
@@ -278,6 +301,7 @@ static int q_show(const scpi_req_t *req, scpi_out_t *out) {
 // calibration runs -221, the menu of another screen -113 (as OpenOSC's other profile).
 
 enum { M_DISP, M_CHAN, M_ACQ, M_MEAS, M_DMM };
+enum { ROW_VIEW_SHIFT = 0xEF };  // DISP's POSITION<n>: no menu row (UI ids end below it), a fixed number
 enum { ROW_METER_REL = 0xF0, ROW_METER_RESET, ROW_METER_LOG, ROW_METER_LOGINT, ROW_METER_WARN, ROW_METER_WARNDC,
        ROW_METER_WARNAC, ROW_METER_WARNCOLOR, ROW_METER_DBM, ROW_METER_DIODE };  // the meter's rows, not the scope's menu
 #define CHAN_STEP (UI_CH2_ON - UI_CH1_ON)        // CHAN2's id is CHAN1's plus this
@@ -286,6 +310,7 @@ enum { ROW_METER_REL = 0xF0, ROW_METER_RESET, ROW_METER_LOG, ROW_METER_LOGINT, R
 static const char *const log_intervals[] = {"1 s", "2 s", "5 s", "10 s", "30 s", "1 min", "2 min", "5 min", "10 min", NULL};
 static const char *const off_on[] = {"Off", "On", NULL};
 static const char *const persists[] = {"Off", "Infinite", NULL};  // OpenOSC's 1-5 are times, its Infinite 6
+static const char *const interps[] = {"Linear", "Sinc", NULL};  // OpenOSC's 2 is Spline: none here
 static const char *const dbm_refs[] = {"Off", "50", "600", NULL};  // ui_dbm_refs' order, ohms without the UI glyph
 
 struct cont {
@@ -301,12 +326,17 @@ static const char *const loop_inputs[] = {"4-20 mA", "0-20 mA", NULL};
 static const char *const loop_xfers[] = {"Linear", "Square root", NULL};
 static const char *const loop_digits[] = {"mA", "Scaled", NULL};
 
+#define VIEW_SHIFT_NONE 500
 static const struct cont disp_rows[] = {
     {"GRID", UI_DISP_GRID, off_on, 0, 0},
     {"TIMECURSORS", UI_DISP_CURSORS, off_on, 0, 0},  // one Cursors row here shows both pairs of lines
     {"VOLTAGECURSORS", UI_DISP_CURSORS, off_on, 0, 0},
-    {"PERSISTENCE", UI_DISP_PERSIST, persists, 0, 0},  // both greyed (-221) under stock's gateware
+    {"PERSISTENCE", UI_DISP_PERSIST, persists, 0, 0},  // these three greyed (-221) under stock's gateware
+    {"INTERPOLATION", UI_DISP_INTERP, interps, 0, 0},  // and without FEATURES bit 9
     {"CLEAR", UI_DISP_CLEAR, NULL, 0, 0},
+    // OpenOSC's shift of a channel's drawn trace beside CHAN:OFFS, 1/1000 of the screen's height: we have none
+    {"POSITION1", ROW_VIEW_SHIFT, NULL, VIEW_SHIFT_NONE, VIEW_SHIFT_NONE},
+    {"POSITION2", ROW_VIEW_SHIFT, NULL, VIEW_SHIFT_NONE, VIEW_SHIFT_NONE},
     {NULL, 0, NULL, 0, 0},
 };
 static const struct cont chan_rows[] = {
@@ -344,6 +374,13 @@ static const struct cont dmm_rows[] = {
     {"LOOPNAMUR", UI_METER_LOOP_NAMUR, off_on, 0, 0},
     {"LOOPDIGITS", UI_METER_LOOP_DIGITS, loop_digits, 0, 0},
     {"LOOPRESET", UI_METER_LOOP_RESET, NULL, 0, 0},
+    {"CLAMP", UI_METER_CLAMP, off_on, 0, 0},  // a current clamp, ours: OpenOSC has none
+    {"CLAMPPRESET", UI_METER_CLAMP_PRESET, meterclamp_preset_names, 0, 0},
+    {"CLAMPFACTOR", UI_METER_CLAMP_FACTOR, NULL, METERCLAMP_MIN, METERCLAMP_MAX},  // hundredths of a mV/A
+    {"ALARM", UI_METER_ALARM, meteralarm_mode_names, 0, 0},  // the limit alarm, ours as well
+    {"ALARMUNIT", UI_METER_ALARM_UNIT, meteralarm_scpi_units, 0, 0},
+    {"ALARMHIGH", UI_METER_ALARM_HIGH, NULL, -METERALARM_MAX, METERALARM_MAX},  // thousandths of the unit
+    {"ALARMLOW", UI_METER_ALARM_LOW, NULL, -METERALARM_MAX, METERALARM_MAX},
     {NULL, 0, NULL, 0, 0},
 };
 static const struct cont *const menus[] = {disp_rows, chan_rows, acq_rows, meas_rows, dmm_rows};
@@ -394,7 +431,13 @@ static int reply_nan(scpi_out_t *out, int e) {
     return SCPI_OK;
 }
 
+// Rows meter_ui.c sets by their menu ids: the loop, the clamp and the limit alarm
+static bool meter_ui_row(uint16_t id) {
+    return (id >= UI_METER_LOOP_PRESET && id <= UI_METER_CLAMP_FACTOR) || (id >= UI_METER_ALARM && id <= UI_METER_ALARM_LOW);
+}
+
 static int32_t row_value(uint16_t id) {
+    if (id == ROW_VIEW_SHIFT) return VIEW_SHIFT_NONE;
     if (id == ROW_METER_REL) {
         struct meter_session s;
         meter_session(&s);
@@ -406,7 +449,7 @@ static int32_t row_value(uint16_t id) {
     if (id == ROW_METER_WARNCOLOR) return (int32_t)meter_ui_hv_colour();
     if (id == ROW_METER_DBM) return (int32_t)meter_ui_dbm_ref();
     if (id == ROW_METER_DIODE) return meter_diode_beep();
-    if (id >= UI_METER_LOOP_PRESET && id <= UI_METER_LOOP_RESET) return meter_ui_setting(id);
+    if (meter_ui_row(id)) return meter_ui_setting(id);
     return scope_ui_setting(id);
 }
 
@@ -461,7 +504,7 @@ static int s_cont(const scpi_req_t *req) {
     const char *rest;
     int e = find_row(req, &c, &id, &rest);
     if (e) return e;
-    bool loop_row = id >= UI_METER_LOOP_PRESET && id <= UI_METER_LOOP_RESET, meter_row = loop_row || id >= ROW_METER_REL;
+    bool ui_row = meter_ui_row(id), meter_row = ui_row || id >= ROW_METER_REL;
     if (!meter_row && scope_ui_busy()) return ERR_STATE;
     if (!c->names && !c->max) {
         if (rest) return SCPI_ERR_PARAM_NOT_ALLOWED;
@@ -471,7 +514,7 @@ static int s_cont(const scpi_req_t *req) {
             return SCPI_OK;
         }
         if (id == ROW_METER_RESET) meter_clear_stats();
-        else if (loop_row) meter_ui_set_setting(id, 0);  // LOOPRESET
+        else if (ui_row) meter_ui_set_setting(id, 0);  // LOOPRESET
         else if (!logs_app_set_meter_log(!logs_app_meter_log(), board_millis())) return ERR_STATE;  // no data flash
         return SCPI_OK;
     }
@@ -489,13 +532,14 @@ static int s_cont(const scpi_req_t *req) {
     }
     if (!c->names) {  // a number: whole, within its limits
         if (v < c->min || v > c->max) return ERR_RANGE;
-        if (loop_row) meter_ui_set_setting(id, (int32_t)v);  // with whole units, rounded to them
+        if (id == ROW_VIEW_SHIFT) return SCPI_OK;  // its one value
+        if (ui_row) meter_ui_set_setting(id, (int32_t)v);  // a loop's end with whole units is rounded to them
         else meter_ui_set_hv_volts(id == ROW_METER_WARNAC, (unsigned)v);
         return SCPI_OK;
     }
     if (v < 0 || v >= count_names(c->names)) return ERR_RANGE;
     if (v == row_value(id)) return SCPI_OK;  // as the keys: the choice in force commits nothing
-    if (loop_row) {
+    if (ui_row) {
         meter_ui_set_setting(id, (int32_t)v);
         return SCPI_OK;
     }
@@ -557,6 +601,8 @@ static const scpi_cmd_t cmds[] = {
     {":WAVeform:SEGMented:COUNt", NULL, q_seg, (void *)1},
     {":WAVeform:SEGMented:TTAG", NULL, q_seg_time, NULL},
     {":TIMebase:REFerence", s_row, q_row, (void *)&tb_tref},
+    {":TIMebase:VERNier", s_row, q_row, (void *)&tb_fine},
+    {":CHANnel#:VERNier", s_vern, q_vern, NULL},
     {":MEASure:SOURce", s_row, q_row, (void *)&meas_source},
     {":MEASure:DISPlay", s_row, q_row, (void *)&meas_display},
     {":MEASure:SHOW", s_show, q_show, NULL},

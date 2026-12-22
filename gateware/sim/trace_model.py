@@ -2,7 +2,12 @@
 written from the doc's rules (docs/gateware-registers.md "Traces", "Measurements"), not from the RTL. The graticule's
 rule fits stock's real screenshots."""
 import math
+import pathlib
 import random
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
+import sinc_coef  # noqa: E402
 
 AW = 10                                 # tb_trace's record: 1,024 words
 SIZE = 1 << AW
@@ -15,11 +20,14 @@ FINE = (1638, 3277, 6554, 3, 255)       # 5, 10, 20 ns/div's steps (0.025, 0.05,
 # after it (the view across the ring's end), many wraps later (START also whole rings away)
 ROLLS = {13: ("before", "two"), 14: ("after", "one"), 15: ("later", "two"), 16: ("before", "one"),
          17: ("after", "two"), 18: ("later", "one")}
+COEF = sinc_coef.table()
+CURVED = ("two", "one", "hires one", "hires two")       # the formats TRACE_INTERP's curve is drawn for
 
 
-def make(count, seed):
+def make(count, seed, curves=0):
     """First each format zoomed in, then out, inside the record from an odd point, both channels scaled; then roll's
-    (ROLLS) and any view, and five more of small high-resolution signals. Case 12's pass ends unshown, as some do."""
+    (ROLLS) and any view, and five more of small high-resolution signals. Case 12's pass ends unshown, as some do. Then
+    curves more with TRACE_INTERP (with_curve); those before are the same whatever their number."""
     rnd, cases, units = random.Random(seed), [], random.Random(seed + 1)      # units: the pictures stay as they were
     for i in range(count):
         roll, roll_fmt = ROLLS.get(i, (None, None))
@@ -95,8 +103,44 @@ def make(count, seed):
                           gain_b=1024, pos_a=5, pos_b=-5, show=3, grid=True, busy=True, cancel=False, wrap=False,
                           roll=None, rec=rec, unit=unit))
     for c in cases:
+        c["sinc"] = False
         order_peaks(c)
-    return cases
+    return cases + with_curve(cases, curves, random.Random(seed + 2))
+
+
+def with_curve(cases, count, rnd):
+    """Cases with TRACE_INTERP on other cases' records. The first eight: each format once from before the record's start
+    and once to past its end; then four that must be drawn as lines (peak, one and two channels, a wrapped ring, a step
+    just above a point), and one whose pass ends unshown; then any view."""
+    out = []
+    whole = [c for c in cases if c["len"] > 40 and not c["wrap"]]
+    for i in range(count):
+        fmt = CURVED[i % 4] if i < 8 or i > 12 else ("peak one", "peak two", "two", "one", "two")[i - 8]
+        c = dict(rnd.choice([c for c in cases if c["wrap"]] if i == 10 else [c for c in whole if c["fmt"] == fmt]))
+        npts = points_in(c["fmt"], c["len"])
+        step = rnd.choice((*FINE, 0, ONE_POINT, rnd.randint(1, ONE_POINT)))      # 0 counts as one point
+        if i == 10:
+            step = rnd.randint(ONE_POINT // 2, ONE_POINT)
+        elif i == 11:
+            step = ONE_POINT + 1
+        elif i < 8:
+            step = (FINE[0], FINE[1], FINE[2], ONE_POINT, ONE_POINT // 2, 0, 3, 40001)[i]
+        span = 300 * (step or ONE_POINT) // 256
+        ends = npts * 256 - span
+        start = rnd.choice((rnd.randint(-span, npts * 256), rnd.randint(min(0, ends), max(0, ends)),
+                            -rnd.randint(0, 2000), npts * 256 - rnd.randint(0, 4000)))
+        if i < 8:                                   # half the screen, or up to 8 points where that is more
+            start = -max(span // 2, rnd.randint(1, 8)) if i < 4 else (npts - 1) * 256 - span // 2
+        if c["wrap"]:
+            start = c["start"]
+        if i == count - 1 and count > 13:           # the lowest START, as in make: nothing to draw
+            start = -0x10000000
+        gone = i == 12 or 12 < i < count - 1 and not out[-1]["cancel"] and rnd.random() < 0.1
+        c.update(sinc=True, step=step, start=start, gain_a=rnd.randint(64, 512), gain_b=rnd.randint(64, 512),
+                 pos_a=rnd.randint(-30, 30), pos_b=rnd.randint(-30, 30), show=3, grid=rnd.random() < 0.5,
+                 busy=rnd.random() < 0.5, cancel=gone)
+        out.append(c)
+    return out
 
 
 def order_peaks(c):
@@ -122,6 +166,7 @@ def text(c):
             f"{c['step'] >> 8:x} {c['step'] & 255:x} {c['gain_a']:x} {c['gain_b']:x} {c['pos_a'] & 0xFFFF:x} "
             f"{c['pos_b'] & 0xFFFF:x} "
             f"{c['show']} {int(c['grid'])} {int(c['busy'])} {int(c['cancel'])} {int(c['wrap'])} {c['unit']} "
+            f"{int(c['sinc'])} "
             + " ".join(f"{w:04x}" for w in c["rec"]))
 
 
@@ -173,12 +218,43 @@ def at_edge(pts, e, ch, wrap):
     return tuple(a[i] + (b[i] - a[i]) * f // 256 for i in (0, 1))
 
 
+def curved(c):
+    """The gateware draws the curve: asked for, no peak record, no wrapped ring, a point a column at most."""
+    return c["sinc"] and c["fmt"] in CURVED and not c["wrap"] and c["step"] <= ONE_POINT
+
+
+def curve(c):
+    """The curve's 1,201 values, one a quarter column from START on, each as a point: {} outside the record. Its place
+    is rounded to 1/64 point; the record's first and last point stand for those past its ends."""
+    pts, step, out = points(c), c["step"] or ONE_POINT, []
+    for j in range(4 * COLS + 1):
+        place = (c["start"] * 1024 + j * step + 2048) >> 12         # START in 1/256, STEP in 1/65536 for four of them
+        t, phase = place >> 6, place & 63
+        out.append({})
+        if t < 0 or t > len(pts) - 1 or t == len(pts) - 1 and phase:
+            continue
+        near = [pts[min(max(t - 7 + i, 0), len(pts) - 1)] for i in range(sinc_coef.TAPS)]
+        for ch in pts[0]:
+            v = (sum(k * p[ch][0] for k, p in zip(COEF[phase], near)) + 256) >> 9
+            out[-1][ch] = (min(max(v, -32768), 32767),) * 2
+    return out
+
+
+def taken(c):
+    """(points, START, STEP) as a pass draws and measures them: the record's, or the curve's values in their place."""
+    if not curved(c):
+        return points(c), c["start"], c["step"] or ONE_POINT
+    if "curve" not in c:
+        c["curve"] = curve(c)
+    return c["curve"], 0, 4 * ONE_POINT
+
+
 def spans(c):
     """Each column's values for A and B: (lowest, highest) over its edges and the points inside, or None. Edges are
     placed to 1/65536 point and interpolated to 1/256."""
-    pts, step, out = points(c), c["step"] or ONE_POINT, []
+    (pts, start, step), out = taken(c), []
     for col in range(COLS):
-        e0, e1 = c["start"] * 256 + col * step, c["start"] * 256 + (col + 1) * step
+        e0, e1 = start * 256 + col * step, start * 256 + (col + 1) * step
         cols = []
         for ch in (0, 1):
             vals = [v for v in (at_edge(pts, e0 >> 8, ch, c["wrap"]), at_edge(pts, e1 >> 8, ch, c["wrap"]))
@@ -260,9 +336,9 @@ def screen_points(c):
 
 
 def in_view(c):
-    """The points a pass measures: those inside columns 0-299 (past START, up to its last edge), in the record."""
-    pts, step = points(c), c["step"] or ONE_POINT
-    ks = range((c["start"] >> 8) + 1, ((c["start"] * 256 + COLS * step) >> 16) + 1)
+    """The points a pass measures (the curve's values, where it is drawn): those inside columns 0-299 (past START, up to its last edge), in the record."""
+    pts, start, step = taken(c)
+    ks = range((start >> 8) + 1, ((start * 256 + COLS * step) >> 16) + 1)
     return [p for p in (at(pts, k, c["wrap"]) for k in ks) if p is not None]
 
 

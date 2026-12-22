@@ -6,6 +6,7 @@
 #include "ui/menu_scope.h"
 #include "ui/scope_screen.h"
 #include "ui/widgets.h"
+#include "vdiv.h"
 
 #define COUNTS_PER_DIV 25
 #define LEVEL_STEP 5       // Up/Down move the trigger level by 0.2 div (counts)
@@ -25,17 +26,18 @@ static struct {  // what the last F1-F4 tap changed, so that a hold can take it 
 } undo;
 
 int sk_probe_idx(const struct scope_channel *c) { return c->probe >= 1000 ? 3 : c->probe >= 100 ? 2 : c->probe >= 10 ? 1 : 0; }
-const char *sk_vdiv_name(const struct scope_channel *c) { return ui_vdiv_names[c->range + 3 * sk_probe_idx(c)]; }
-long sk_tip_mv(const struct scope_channel *c) { return (long)scope_range_mv(c->range) * c->probe; }
+bool sk_vdiv_fine(const struct scope_channel *c) { return c->uv != vdiv_step_uv(c->range); }
+const char *sk_vdiv_name(const struct scope_channel *c) {
+    return sk_vdiv_fine(c) ? vdiv_name(sk_tip_uv(c)) : ui_vdiv_names[c->range + 3 * sk_probe_idx(c)];
+}
+int64_t sk_tip_uv(const struct scope_channel *c) { return (int64_t)c->uv * c->probe; }
+long sk_range_tip_mv(const struct scope_channel *c) { return (long)scope_range_mv(c->range) * c->probe; }
 
-// A step to range `want` (0 = 10 mV ... 9 = 10 V); false if it is off the ladder, so the range did not change
-bool sk_range_to(int ch, int want) {
+SLOW bool sk_vdiv_step(int ch, bool up) {
     struct scope_channel c;
     scope_channel(ch, &c);
-    int old = c.range;
-    if (scope_range_settable(want)) scope_set_range_ch(ch, want);
-    scope_channel(ch, &c);
-    return c.range != old;
+    uint32_t want = scope_vdiv_next(ch, up);
+    return want != c.uv && scope_set_vdiv_uv(ch, want);
 }
 
 static bool ch2_on(void) {
@@ -172,7 +174,9 @@ static void level_key(int key, unsigned rep, char *t, size_t n) {
     }
     scope_channel(tr.source, &src);
     unsigned mult = sk_step(rep) > LEVEL_MULT_MAX ? LEVEL_MULT_MAX : sk_step(rep);
-    long long step = (long long)sk_tip_mv(&src) * 1000 * LEVEL_STEP / COUNTS_PER_DIV * (long long)mult;  // uV
+    // About 0.2 div of the V/div in whole counts of its range: LEVEL_STEP, fewer at a fine one, never under 2
+    uint32_t range_uv = vdiv_step_uv(src.range), counts = (LEVEL_STEP * src.uv + range_uv / 2U) / range_uv;
+    long long step = (long long)sk_range_tip_mv(&src) * 1000 * counts / COUNTS_PER_DIV * (long long)mult;  // uV
     if (step < 1) step = 1;
     // to the next multiple of the step, so levels stay on 0, 200 mV, 400 mV... (owner, 2026-11-30)
     long long v = tr.level_uv, k = v >= 0 ? v / step : -((-v + step - 1) / step);  // floor(v / step)
@@ -208,20 +212,27 @@ static void scale_key(int key, char *t, size_t n) {
     scope_channel(sel, &c);
     char ch[5] = {'C', 'H', (char)('0' + sel), ' ', 0};
     if (key == KEY_UP || key == KEY_DOWN) {
-        bool ok = sk_range_to(sel, c.range + (key == KEY_UP ? 1 : -1));
+        bool ok = sk_vdiv_step(sel, key == KEY_UP);
         scope_channel(sel, &c);
         if (!ok) cat(t, n, ch, sk_vdiv_name(&c), ", limit");  // F1 shows the V/div; only the limit is news
         return;
     }
     struct scope_info si;
     scope_info(&si);
-    unsigned i = si.timebase;
-    bool up = key == KEY_RIGHT;
-    bool ok = up ? i + 1 < scope_timebase_count() : i > 0;
-    ok = ok && scope_set_timebase(up ? i + 1 : i - 1);
+    unsigned want = scope_timebase_next(key == KEY_RIGHT);
+    bool ok = want != si.timebase && scope_set_timebase(want);
     scope_info(&si);
-    if (!ok) cat(t, n, "Timebase ", ui_timebase_names[si.timebase], ", limit");  // F1 shows it
-    else if (scope_timebase_waits()) cat(t, n, "Timebase ", ui_timebase_names[si.timebase], " at Run");
+    if (!ok) cat(t, n, "Timebase ", sk_timebase_name(si.timebase), ", limit");  // F1 shows it
+    else if (scope_timebase_waits()) cat(t, n, "Timebase ", sk_timebase_name(si.timebase), " at Run");
+}
+
+const char *sk_timebase_name(unsigned tb) {
+    if (tb < scope_timebase_count()) return ui_timebase_names[tb];
+    static char b[12];  // a fine one: "3.47us" -> "3.47µs"
+    size_t o = 0;
+    for (const char *s = scope_timebase_name_of(tb); *s && o + 1 < sizeof b; s++) b[o++] = *s == 'u' ? UI_MICRO[0] : *s;
+    b[o] = '\0';
+    return b;
 }
 
 // Time lines move with Left/Right, voltage lines with Up/Down; both of a pair move together at their distance
@@ -338,7 +349,7 @@ bool sk_back(char *t, size_t n) {
     return true;
 }
 
-// The middle of the extremes in uV (V/div at the tip in mV): within half a count (V/div / 50) of 0 V it is 0 V
+// The middle of the extremes in uV (the range's V/div at the tip in mV): within half a count (V/div / 50) of 0 V it is 0 V
 // exactly, else the level walks off the grid at 10 V/div (OpenOSC #55)
 int64_t sk_midpoint_uv(double mid_uv, long tip_mv) {
     double half = (double)tip_mv * 1000 / 50 + 0.5;  // half a count, 0.5 uV for rounding
@@ -362,7 +373,7 @@ static bool level_midpoint(void) {
     if (!m.on || !oscfmt_measure_value(OSCFMT_MAX, &m, &hi, &f) || !oscfmt_measure_value(OSCFMT_MIN, &m, &lo, &f)) return false;
     struct scope_channel c;
     scope_channel(tr.source, &c);
-    scope_set_trigger_uv(sk_midpoint_uv((hi + lo) / 2 * 1e6, sk_tip_mv(&c)));
+    scope_set_trigger_uv(sk_midpoint_uv((hi + lo) / 2 * 1e6, sk_range_tip_mv(&c)));
     return true;
 }
 

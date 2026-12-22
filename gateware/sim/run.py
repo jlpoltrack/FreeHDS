@@ -33,8 +33,10 @@ OUT = ROOT / "build" / "gateware-sim"
 BUILD_ID = 0x1234567E
 TIMEOUT = 2400                              # panel on Icarus: 920 s beside a TD build, over 1,200 s at a load of 20
 TRACE_PICTURES = 20        # tb_trace: random records drawn and compared pixel by pixel
+CURVE_PICTURES = 24        # and with TRACE_INTERP set
 QUICK_PICTURES = 16        # the fewest that hold every format zoomed in and out, case 12's cancelled pass and roll's
                            # three views (before the ring's first wrap, just after, many wraps later)
+QUICK_CURVES = 13          # the fewest with every kind trace_report wants of those
 AVERAGE_RUNS = 120         # tb_avg: runs of captures averaged, a setting each
 SEGMENT_RUNS = 60          # tb_seg: runs of segments, 20 in three with passes under way
 QUICK_CAPTURES = 300       # tb_acq: 9-11 refused over seeds 1-3, where acq_report wants more than 5 of each kind
@@ -119,9 +121,9 @@ def vl_build(name, jobs):
 
 
 # seconds alone, 2026-12-17: the longest start first
-SLOW = {"panel": 900, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "trace": 150,
+SLOW = {"panel": 900, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "trace": 600,
         "front": 28, "gen": 90, "freq": 45, "bustop": 20, "benchtop": 47, "acfilter": 146, "ref": 60, "start": 185,
-        "persist": 45}
+        "persist": 600, "live": 600, "curve": 140}
 
 
 TOPS = ("fh_top", "fh_bus_top", "fh_bench_top")     # the full image, stage 2's, the later stages' (tools/gw_build.py)
@@ -229,7 +231,7 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         args = [f"+writes={OUT}/panel.writes", f"+frame={OUT}/panel.frame", f"+want={OUT}/panel.want",
                 f"+out={OUT}/panel.hex"]
     if name == "trace":
-        pics = trace_model.make(pictures, seed)
+        pics = trace_model.make(pictures, seed, QUICK_CURVES if quick else CURVE_PICTURES)
         (OUT / "trace.txt").write_text("".join(trace_model.text(c) + "\n" for c in pics))
         (OUT / "trace.out").unlink(missing_ok=True)
         (OUT / "trace.meas").unlink(missing_ok=True)
@@ -264,7 +266,7 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
     if name == "start":
         (OUT / "start.regs").write_text("".join(f"{i:02x}\n" for i in start_model.plan()[0]))
         args = [f"+regs={OUT}/start.regs"]
-    if name == "acfilter" and (quick or sim == "icarus"):    # its full 57 M clocks take Icarus over 20 minutes
+    if name in ("acfilter", "live", "persist") and (quick or sim == "icarus"):  # whole, Icarus takes 20-40 minutes
         args = ["+short"]
     r = run([*cmd, *args], bench=f"tb_{name}")
     text = r.stdout
@@ -312,10 +314,15 @@ def trace_report(pics, lines, meas):
                          + str({k: v for k, v in c.items() if k != "rec"}) + "\n")
     drawn = {c["fmt"] for c in pics if not c["cancel"]}
     rolls = {c["roll"] for c in pics} >= {"before", "after", "later"}
-    cover = drawn == set(trace_model.FORMATS) and any(c["cancel"] for c in pics) and rolls
+    asked = [c for c in pics if c["sinc"] and not c["cancel"]]
+    curves = [c for c in asked if trace_model.curved(c)]
+    cover = (drawn == set(trace_model.FORMATS) and any(c["cancel"] for c in pics) and rolls
+             and {c["fmt"] for c in curves} == set(trace_model.CURVED) and any(c["cancel"] and c["sinc"] for c in pics)
+             and len(asked) - len(curves) >= 4)         # those that must stay lines
     bad = trace_model.meas_report(pics, meas)
     text = (f"pictures: {len(pics)}, {len(wrong)} differ"
-            + ("" if cover else "; a format, a cancelled pass or a roll view missing")
+            + f", {len(curves)} with the curve"
+            + ("" if cover else "; a format, a cancelled pass, a roll view or a kind with TRACE_INTERP missing")
             + f"; measurements and points: {len(bad)} wrong\n" + "".join(wrong[:8]) + "".join(bad[:8]))
     return not wrong and not bad and cover and len(lines) == 240 * len(pics), text
 
@@ -345,8 +352,8 @@ def main():
     ap.add_argument("--captures", type=int,
                     help="random captures for acq (default 1000, and half as many Nth-edge ones)")
     ap.add_argument("--quick", action="store_true",
-                    help=f"fewer cases: acq {QUICK_CAPTURES} captures, trace {QUICK_PICTURES} pictures, acfilter "
-                         "to 2^-20 only (as under Icarus)")
+                    help=f"fewer cases: acq {QUICK_CAPTURES} captures, trace {QUICK_PICTURES} pictures and "
+                         f"{QUICK_CURVES} with the curve, acfilter, live and persist short (as under Icarus)")
     ap.add_argument("--seed", type=int, default=1, help="what makes them random (default 1)")
     ap.add_argument("--sim", choices=("icarus", "verilator"), default="icarus",
                     help="the simulator (default icarus); Verilator's builds are kept in build/gateware-sim/verilator/")

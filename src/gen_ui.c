@@ -42,7 +42,7 @@ static int32_t sys_get(uint16_t id) {
 }
 static void sys_set(uint16_t id, int32_t v) { sysmenu_set(id, v); }
 static void sys_action(uint16_t id) { sysmenu_action(id); }
-static const ui_menu_ops_t menu_ops = {sys_get, sys_set, sys_action, NULL, NULL};
+static const ui_menu_ops_t menu_ops = {sys_get, sys_set, sys_action, NULL, NULL, NULL};
 static ui_menu_t menu;
 
 uint32_t gen_ui_state(void) { return ui_menu_state(&menu); }

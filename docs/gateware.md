@@ -1,6 +1,6 @@
 # Custom gateware for the EG4X20
 
-Status: 2026-12-19, branch `gateware`. The whole design runs in simulation and passed its seven bench stages on an HDS242S
+Status: released in 0.21.0 (2026-12-21; developed on branch `gateware`, deleted after 0.21.1). The design passed its seven bench stages on an HDS242S
 ([gateware-bench.md](gateware-bench.md), the log); what no scope has run yet is listed in [gateware-plan.md](gateware-plan.md)
 "Open after the bench stages". Built: [gateware-design.md](gateware-design.md#built-so-far), from stock's use of every ball
 ([gateware-tracing.md](gateware-tracing.md)). Released FreeHDS runs on Owon's bitstream (see [internals.md](internals.md)). Owner decisions (2026-12-16): the gateware need

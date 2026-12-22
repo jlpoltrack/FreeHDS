@@ -1288,10 +1288,9 @@ def segments(r):
 def wgen(r):
     if not r.has(F_TRGOUT, "the generator as source"):
         return
-    held = int(r.s.query(f":DEBug:FPGA? {TRG_GEN_DELAY}"))
     clock = 8e-9
 
-    def edge(near):
+    def edge():
         """Where CH1 shows the generator's rising edge, from the trigger: median and spread of twelve records."""
         r.sleep(0.4)
         at = []
@@ -1300,37 +1299,37 @@ def wgen(r):
             up = level_edges(t, v, 0)[0]
             if not len(up):
                 raise Bad("no edge of the generator's on CH1")
-            at.append(up[np.argmin(np.abs(up - near))])
+            at.append(up[np.argmin(np.abs(up))])
             r.sleep(0.02)
         return float(np.median(at)), float(np.ptp(at))
 
     try:
         # the level is above the signal, so nothing here can be CH1's trigger
         r.set("SOUR:FUNC PULS", "SOUR:PULS:DCYC 50", "TIM:SCAL 2e-7", "TRIG:EDGE:LEV 1.8", "TRIG:EDGE:SOUR WGEN")
-        r.set(f":DEBug:FPGA {TRG_GEN_DELAY},0")
         err = r.error()
         st = r.states()
         if err or st.count("TD") < 8:
             return r.check("the generator as source", False, err or f"doesn't trigger ({', '.join(sorted(set(st)))})")
-        need = []
+        # the firmware's own delay, which it writes with every setting: only read here
+        delay = int(r.s.query(f":DEBug:FPGA? {TRG_GEN_DELAY}"))
+        late = []
         for freq in (1e6, 312500):  # 125 and 400 clocks a period: no jitter of the generator's own
             r.set(f"SOUR:FREQ {freq:g}")
-            at, spread = edge(250e-9)  # later by the way through DAC and ADC, under half of 1 us
-            need.append(at / clock)
+            at, spread = edge()  # the way through DAC and ADC, some 170 ns without a delay, is under half of 1 us
+            late.append(at)
             r.check(
                 f"the generator as source at {freq / 1e3:g} kHz, its edge stands",
                 spread <= clock + 1e-9,
                 f"{1e9 * at:+.1f} ns from the trigger, {1e9 * spread:.1f} ns apart",
             )
-        put = round(np.mean(need))
-        ok = 0 <= put <= 63 and abs(need[0] - need[1]) <= 1
-        r.check("  the same at both", ok, f"{need[0]:.2f} and {need[1]:.2f} clocks: TRG_GEN_DELAY = {put}")
-        if ok:
-            r.set(f":DEBug:FPGA {TRG_GEN_DELAY},{put}")
-            at, _ = edge(0)
-            r.check(f"  with {put} in it the edge is at the trigger", abs(at) <= clock, f"{1e9 * at:+.1f} ns")
+        apart, at = abs(late[0] - late[1]), np.mean(late)
+        r.check("  the same at both", apart <= clock, f"{1e9 * apart:.1f} ns apart")
+        # whole clocks leave up to half a one, and one more for the unit and the probe (-5.4 ns on an HDS242S)
+        ok = max(np.abs(late)) <= 1.5 * clock
+        want = "" if ok else f"; this one wants TRG_GEN_DELAY = {round(delay + at / clock)}"
+        r.check(f"  and at the trigger, with the firmware's {delay} clocks", ok, f"{1e9 * at:+.1f} ns{want}")
     finally:
-        r.set(f":DEBug:FPGA {TRG_GEN_DELAY},{held}", "TRIG:EDGE:SOUR CHAN1")
+        r.set("TRIG:EDGE:SOUR CHAN1")
 
 
 CHECKS = {

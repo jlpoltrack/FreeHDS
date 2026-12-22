@@ -101,8 +101,8 @@ static void boot(void) {
     CHECK(gw_open(NULL));
     while (fpga_read(0x49) != 1) {}
     trigout_lost();  // a fresh model, as gwfault.c tells it after a reset: TRIG_OUT is 0 again
-    sc.ch1.range = 6;
-    sc.ch2.range = 3;
+    sc.ch1.range = 6, sc.ch1.uv = 1000000;
+    sc.ch2.range = 3, sc.ch2.uv = 100000;
     scope_init();
     gen_set_group(scope_gen_group());
     gen_init();

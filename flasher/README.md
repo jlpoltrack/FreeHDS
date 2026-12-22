@@ -1,6 +1,7 @@
 # FreeHDS flasher
 
-One browser page that puts FreeHDS onto an Owon HDS25S over WebUSB (Chrome or Edge on a desktop):
+One browser page that puts FreeHDS onto Owon's HDS25, HDS242 and HDS272
+(with or without the generator, S) over WebUSB (Chrome or Edge on a desktop):
 
 - **Update over USB**: `app.bin` through the scope's resident loader, and the FPGA image to the running firmware, which
   installs it by itself, as `tools/oscupdate.py` does over USB.

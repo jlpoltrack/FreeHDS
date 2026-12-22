@@ -1,7 +1,7 @@
 # OpenOSC and FreeHDS: UI and commands compared
 
 OpenOSC is the open firmware of the ZT703S/ZT706S (bve/OpenOSC, GPL-3.0). Goal (owner): follow its UI and its SCPI command
-set as closely as the HDS25S hardware allows; OpenOSC's command set is our only dialect. Part 1 compares the UI and keys,
+set as closely as our hardware allows; OpenOSC's command set is our only dialect. Part 1 compares the UI and keys,
 part 2 every command. Written 2026-11-30 from OpenOSC's sources, docs, wiki and screenshots (read, not copied) and ours;
 merged from two files on 2026-12-01. Statements marked **(guess)** are not checked against code or the scope. Our commands
 are in [scpi.md](scpi.md).
@@ -472,9 +472,9 @@ and its effort. A row's `Ours` text names our command and its differences.
 | B17 | `ACQ:SRAT?` | 1 | Planned sample rate | missing; derived from timebase and channels (the header's rate) | yes | usbdev | - |
 | B18 | `ACQ:ROLL` | 1 | Auto roll on or off | done 2026-12-01: ON Auto (from 100 ms/div), OFF Normal, FORCe Roll from 20 ms/div | yes | done | - |
 | B19 | `ACQ:FRAM?` | 1 | Sequence number of the newest frame | missing; a read restarts the acquisition, so a counter of our reads | yes | usbdev (as far as `WAV:FRAM?` needs it) | - |
-| B20 | `ACQ:PROG?` | 1 | Capture progress | missing | their DMA pipeline | n/a | - |
-| B21 | `ACQ:INT`, `ACQ:INT:STAT?`, `ACQ:INT:MATC?` | 3 | Interleave switch, state with blocker bits, gain profile match | missing; stock interleaves by rule, our trims are `:DEBug:ILV` | no switch | n/a | - |
-| B22 | `ACQ:STAT?`, `ACQ:SETT?` | 2 | Nine and twenty-six replies in one `\|` line | missing | yes | add (after the aliases) | S-M |
+| B20 | `ACQ:PROG?` | 1 | Capture progress | `NAN` on purpose ([panel.md](panel.md)) | our gateware only | n/a | - |
+| B21 | `ACQ:INT`, `ACQ:INT:STAT?`, `ACQ:INT:MATC?` | 3 | Interleave switch, state with blocker bits, gain profile match | queries built 2026-12-21, always `AUTO` and the state; `MATC?` missing, our trims are `:DEBug:ILV` | no switch | done | - |
+| B22 | `ACQ:STAT?`, `ACQ:SETT?` | 2 | Nine and twenty-six replies in one `\|` line | built 2026-12-21 | yes | done | S-M |
 | B23 | `TRIG:MODE`, `TRIG:POL`, `TRIG:WHEN`, `TRIG:TIME:LOW`, `TRIG:TIME:UPP`, `TRIG:LEV:LOW`, `TRIG:LEV:HIGH` | 7 | Trigger type (edge, pulse, runt, slope, video) and its qualifiers | same under our gateware but video (2026-12-19); edge only under stock's | ours only | n/a | - |
 | B24 | `TRIG:VID:STAN`, `TRIG:VID:SYNC`, `TRIG:VID:LINE` | 3 | Video trigger standard, sync, line | missing | no | n/a | - |
 | B25 | `MEAS:FCNT?` (`MEAS:COUN?`), `CHAN<n>:FCNT?` | 2 | The hardware counter's frequency for the trigger channel, and per channel | equiv: `:MEASurement:CHn:FREQuency?` (counter and screen merged, no quality) | yes (counter registers `41`-`48`) | add (zoyi_gui polls it) | S-M |

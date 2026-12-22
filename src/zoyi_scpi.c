@@ -15,6 +15,7 @@
 #include "scope.h"
 #include "scpi.h"
 #include "timebase.h"
+#include "vdiv.h"
 #include "trigout.h"
 #include "usb.h"
 #include "wav_calc.h"
@@ -40,10 +41,12 @@ static struct {
 static bool is_ch(int c) { return c == 1 || c == 2; }
 static int chan(const scpi_req_t *req) { return req->nsuffix && is_ch(req->suffix[0]) ? req->suffix[0] : 0; }
 
-// A query that has no answer: NAN and the error that says why, as OpenOSC
+static bool grouped;  // a field of ACQ:STAT? or ACQ:SETT? is being answered
+
+// A query that has no answer: NAN and the error that says why, as OpenOSC (in a grouped reply NAN alone)
 static int reply_nan(scpi_out_t *out, int err) {
     scpi_out_str(out, "NAN");
-    scpi_error_push(err);
+    if (!grouped) scpi_error_push(err);
     return SCPI_OK;
 }
 
@@ -88,9 +91,12 @@ static int q_cap(const scpi_req_t *req, scpi_out_t *out) {
 
 // OpenOSC's `wifi,ble,apClients` in dBm. No Wi-Fi; the BLE level comes from the bridge, which appends it to a host's line
 // (bridge/main/rssitag.h); without it (USB, an older bridge, no level) NAN, as OpenOSC with its module unavailable.
+// Any other parameter is -108, as OpenOSC gives for a query that takes none; still one reply line (replywait.h)
 static int q_rssi(const scpi_req_t *req, scpi_out_t *out) {
     long dbm;
-    bool ble = scpi_param_long(req->params, &dbm) && dbm <= 0 && dbm >= -127;
+    bool ble = req->params[0];
+    if (ble && (!scpi_param_long(req->params, &dbm) || dbm > 0 || dbm < -127))
+        return reply_nan(out, SCPI_ERR_PARAM_NOT_ALLOWED);
     scpi_out_str(out, "NAN,");
     if (ble) scpi_out_int(out, dbm);
     else scpi_out_str(out, "NAN");
@@ -277,6 +283,10 @@ SLOW static int s_tscal(const scpi_req_t *req) {
     double v;
     if (!oscfmt_parse(req->params, "s", &v)) return SCPI_ERR_DATA_TYPE;
     if (!(v > 0)) return ERR_RANGE;
+    if (scope_vernier()) {  // Timebase > Fine: the value itself, to 3 digits within 5 ns-10 s
+        double ns = v * 1e9 + 0.5;
+        return scope_set_timebase(timebase_of_ns(ns >= 2e10 ? TIMEBASE_NS_MAX : (uint64_t)ns)) ? SCPI_OK : ERR_STATE;
+    }
     unsigned best = 0;
     double bestr = 1e30;  // the nearest step by ratio, as OpenOSC rounds
     for (unsigned i = 0; i < scope_timebase_count(); i++) {
@@ -319,8 +329,11 @@ SLOW static int s_tpos(const scpi_req_t *req) {
 
 // --- channels ------------------------------------------------------------------------------------------------
 
-// Volts a division at the probe tip
-static double vdiv_of(const struct scope_channel *c) { return (double)scope_range_mv(c->range) * c->probe * 1e-3; }
+// Volts a division at the probe tip: 25 rows of the screen, and 25 counts of samples taken at RANGE (the same but at a
+// fine V/div)
+static double tip_volts(const struct scope_channel *c, uint32_t uv) { return (double)uv * c->probe / 1e6; }
+static double vdiv_of(const struct scope_channel *c) { return tip_volts(c, c->uv); }
+static double counts_vdiv(const struct scope_channel *c, unsigned range) { return tip_volts(c, vdiv_step_uv(range)); }
 
 static int q_disp(const scpi_req_t *req, scpi_out_t *out) {
     int ch = chan(req);
@@ -356,17 +369,10 @@ SLOW static int s_scal(const scpi_req_t *req) {
     if (!oscfmt_parse(req->params, "V", &v)) return SCPI_ERR_DATA_TYPE;
     if (!(v > 0)) return ERR_RANGE;
     scope_channel(ch, &c);
-    double mv = v * 1e3 / c.probe, bestr = 1e30;  // the nearest range by ratio
-    int best = -1;
-    for (unsigned r = 0; r < scope_range_count(); r++) {
-        if (!scope_range_settable((int)r)) continue;
-        double a = (double)scope_range_mv((int)r), q = a > mv ? a / mv : mv / a;
-        if (q < bestr) {
-            bestr = q;
-            best = (int)r;
-        }
-    }
-    return best >= 0 && scope_set_range_ch(ch, best) ? SCPI_OK : ERR_STATE;
+    double bnc = v * 1e6 / c.probe + 0.5;
+    uint32_t uv = vdiv_round(bnc >= VDIV_UV_MAX ? VDIV_UV_MAX : (uint32_t)bnc);  // Channel > Fine: to 3 digits within the limits
+    if (!scope_vdiv_vernier(ch)) uv = vdiv_step_uv(vdiv_nearest(uv));
+    return scope_set_vdiv_uv(ch, uv) ? SCPI_OK : ERR_STATE;
 }
 
 static int q_offs(const scpi_req_t *req, scpi_out_t *out) {
@@ -716,6 +722,28 @@ SLOW static int s_mdep(const scpi_req_t *req) {
     return SCPI_OK;
 }
 
+// OpenOSC's ACQ:INT? and ACQ:INT:STAT?: no choice here, CH1 alone interleaves by the timebase. The state is of the
+// settings: 1 or 0, then why not in OpenOSC's blocker bits (docs/scpi.md)
+enum { INT_TIMEBASE = 4, INT_CHANNELS = 8, INT_ROLLING = 16 };
+
+static int q_interleave(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_str(out, "AUTO");
+    return SCPI_OK;
+}
+
+SLOW static int q_interleave_state(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_channel c2;
+    scope_channel(2, &c2);
+    bool active = scope_trig_step_ns() == 4U;  // the trigger's samples: 4 ns only at 250 MS/s
+    int why = active ? 0 : c2.on ? INT_CHANNELS : INT_TIMEBASE;
+    if (!active && scope_hoff_rolling()) why |= INT_ROLLING | INT_TIMEBASE;
+    scpi_out_str(out, active ? "1," : "0,");
+    scpi_out_int(out, why);
+    return SCPI_OK;
+}
+
 // --- waveform ------------------------------------------------------------------------------------------------
 
 SLOW static int s_wsour(const scpi_req_t *req) {
@@ -773,39 +801,54 @@ static int q_wmode(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static bool running(void) {
+static bool running(void) {  // from RUN on: the state follows at the scope's next poll
     struct scope_info si;
     scope_info(&si);
-    return si.running && si.state != SCOPE_STOP;
+    return si.running;
 }
 
 // --- the record lease (OpenOSC's scpi/engine.cpp frame(), waveform.cpp; docs/scpi.md "One record") ------------------
 // The first read takes the newest record; PRE?, DATA?, SEQ?, MEAS? of either channel then read that one, until WAV:SNAP,
 // PRE? again on a channel, FRAM?/ENV?/VIEW?, a set command, a key or LEASE_IDLE_MS without a read. Running, the
 // acquisition is paused meanwhile (scope_pause), as OpenOSC's lease holds its capture. WAV:SEQ? numbers the records.
+// A key while a reply's later pieces are still to be read lets go after the last (ending): what restarts the capture
+// before then ends the pause itself (scope.c), and the pieces left go out as mid-scale with -230 (lease_same).
 #define LEASE_IDLE_MS 2000U  // OpenOSC's is 10 s; the scope's own trace stands still while one is held
 #define LEASE_FRAME_MS 10000U  // while a block is owed (a frame's second channel, a piece): a stalled host ends it too
 #define LEASE_WAIT_MS 1000U  // the longest a read waits for a record newer than the last restart, as OpenOSC's
 
 static struct {
     bool on, held;   // a record is leased; the acquisition paused for it (else the scope is stopped)
+    bool ending;     // let go once the reply going out has read it
     uint8_t pre;     // the channels whose PRE? answered under this lease (bit ch - 1)
     uint32_t at;     // the last read of it
     uint32_t stops;  // scope_info.stops of the stopped record last leased
     int32_t shift;   // samples WAV:FRAM?'s window of it lies past START (follow)
+    uint32_t setup, kept;  // scope_info.setup_ms as it was taken, and .stops with it as the stopped record
 } L;
 
 static void lease_drop(void) {
     if (L.on && L.held && modes_current() == MODE_SCOPE) deep_resume(true);  // off the scope screen: scope_resume's
-    L.on = L.held = false;
+    L.on = L.held = L.ending = false;
     L.pre = 0;
     L.shift = 0;
+}
+
+// Whether channel ch of the leased record can still be read: not after a restart, another Stop or segment, CH2 off
+SLOW static bool lease_same(int ch) {
+    struct scope_info si;
+    struct scope_channel c;
+    scope_info(&si);
+    scope_channel(ch, &c);
+    if (!L.on || !c.on || modes_current() != MODE_SCOPE || si.setup_ms != L.setup) return false;
+    return (L.held && scope_paused()) || (!si.running && si.stops == L.kept);
 }
 
 // The leased record, or the newest: 0, or the error the read answers NAN with. Running, the record must have begun
 // after the last restart (a full setup: a setting, a Run, the end of a lease), waited for here up to LEASE_WAIT_MS;
 // a key pressed meanwhile ends the wait, so the main loop sees it.
 static int lease_take(void) {
+    if (L.ending) lease_drop();  // its reply was dropped on the way
     if (L.on && (L.held ? scope_paused() : !running())) {  // else Run, Stop or a sweep change ended it meanwhile
         L.at = board_millis();
         return 0;
@@ -817,7 +860,7 @@ static int lease_take(void) {
     if (!res_acq_may_hold()) return ERR_STATE;
     struct scope_info si;
     scope_info(&si);
-    if (si.running && si.state != SCOPE_STOP) {
+    if (si.running) {
         if (si.stopping) return ERR_NO_DATA;  // no pause until the Stop's capture ends: nothing to wait for here
         uint32_t t0 = board_millis(), need = scope_fresh_ms(), gone = t0 - si.setup_ms;
         if (gone < need && need - gone > LEASE_WAIT_MS) return ERR_NO_DATA;
@@ -844,6 +887,8 @@ static int lease_take(void) {
         Z.seq++;
     }
     L.on = true;
+    L.setup = si.setup_ms;
+    L.kept = si.stops + L.held;  // the Run/Stop key's Stop keeps the held one
     L.at = board_millis();
     return 0;
 }
@@ -895,10 +940,10 @@ static bool rec_params(int ch, struct rec *r) {
     r->at = w.roll ? 0 : w.trig;  // at the offset the record was taken with
     if (r->at - (double)(int32_t)r->at == 0.5) r->at += 1.0 / 512;  // ours counts 1/256: never a tie for a host to round
     r->xorig = -r->at * r->xinc;
-    c.range = c.rec_range;  // the record's counts: its V/div, not a later one
-    r->vdiv = (float)vdiv_of(&c);
+    double vdiv = counts_vdiv(&c, c.rec_range);  // the record's counts: its range's, not the V/div shown
+    r->vdiv = (float)vdiv;
     r->pos = c.rec_pos;
-    r->yinc = vdiv_of(&c) * 3.0 / 80.0;
+    r->yinc = vdiv * 3.0 / 80.0;
     r->yorg = (double)c.rec_pos * 16.0 / 15.0;
     r->roll = w.roll;
     return true;
@@ -972,7 +1017,7 @@ static int q_pre(const scpi_req_t *req, scpi_out_t *out) {
 // A window past the record buffer (our gateware's records, to 65536 values) goes out in pieces: each piece's values
 // read from the FPGA behind the last, under the lease, and reduced in place. One channel after the other (WAV:FRAM?).
 static struct stream {
-    bool active, failed;  // failed: a piece went out as mid-scale (-230 queued once)
+    bool active, failed;  // active: pieces still to read; failed: one went out as mid-scale (-230 queued once)
     uint8_t mode;      // WAV_*, for every piece
     uint8_t nch, i;    // channels to send, the one being sent
     int chs[2];
@@ -980,44 +1025,47 @@ static struct stream {
     uint32_t k;         // chs[i]'s next point
 } S;
 
-// chs[i]'s next points into b (room bytes, at most a record buffer's values); 0 when all are out. A read that fails,
-// or a lease let go meanwhile, sends mid-scale for them, so the block keeps the length its header gave: *ok false.
+// chs[i]'s next points into b (room bytes, at most a record buffer's values); active ends with the last. A read that fails,
+// or a record gone meanwhile, sends mid-scale for them, so the block keeps the length its header gave: *ok false.
 static size_t piece(uint8_t *b, size_t room, bool *ok) {
     *ok = true;
-    while (S.i < S.nch && S.k >= S.s.sent) {
+    if (S.k >= S.s.sent) {
         S.i++;
         S.k = 0;
     }
-    if (S.i >= S.nch) return 0;
     uint32_t pts = (uint32_t)(room / S.s.stride), left = S.s.sent - S.k;
     pts = pts < left ? pts : left;
     uint32_t a = S.s.first + S.k * S.s.stride, e = a + pts * S.s.stride;
     e = e < S.s.end ? e : S.s.end;
     struct wav_span sub = {0, e - a, S.s.stride, pts, true};
     size_t bytes = pts << S.mode;
-    *ok = L.on && deep_read_at(S.chs[S.i], (int8_t *)b, a, e - a) == (int)(e - a);
+    *ok = lease_same(S.chs[S.i]) && deep_read_at(S.chs[S.i], (int8_t *)b, a, e - a) == (int)(e - a);
     if (!*ok) wav_blank(b, bytes, S.mode);
     else wav_extract((const int8_t *)b, b, &sub, S.mode);
     S.k += pts;
+    S.active = S.i + 1 < S.nch || S.k < S.s.sent;
     return bytes;
+}
+
+// The buffer's bytes behind rest_n unsent ones; after a key to the meter only those below its trend, already in there
+static size_t buf_room(size_t rest_n) {
+    return (modes_current() == MODE_SCOPE ? DEEP_BUF_LEN : DEEP_REPLY_CAP) - rest_n;
 }
 
 static size_t stream_more(const uint8_t *rest, size_t rest_n, const uint8_t **next) {
     uint8_t *b = (uint8_t *)deep_buffer();
     if (!next || !S.active) {  // dropped, or already done
         S.active = false;
+        if (L.ending) lease_drop();
         return rest_n;
     }
     L.at = board_millis();
     if (rest_n) memmove(b, rest, rest_n);
     bool ok;
-    size_t room = DEEP_BUF_LEN - rest_n, n = piece(b + rest_n, room < DEEP_LEN ? room : DEEP_LEN, &ok);
+    size_t room = buf_room(rest_n), n = piece(b + rest_n, room < DEEP_LEN ? room : DEEP_LEN, &ok);
     if (!ok && !S.failed) scpi_error_push(ERR_NO_DATA);  // the block's length stands: the error tells the host
     S.failed |= !ok;
-    if (!n) {
-        S.active = false;
-        return rest_n;
-    }
+    if (L.ending && !S.active) lease_drop();  // all read: the key's scope runs on
     *next = b;
     return rest_n + n;
 }
@@ -1038,7 +1086,7 @@ static bool stream_begin(const int *chs, int nch, const struct wav_span *s, int 
     S.chs[1] = nch > 1 ? chs[1] : 0;
     bool ok;
     *n = piece((uint8_t *)deep_buffer(), DEEP_LEN, &ok);
-    S.active = ok;
+    S.active &= ok;
     return ok;
 }
 
@@ -1081,11 +1129,11 @@ static int q_data(const scpi_req_t *req, scpi_out_t *out) {
 // end). One record buffer: the first channel goes out while the second is read behind it (usb.c stream_refill), from
 // the same record: the lease keeps it
 static struct {
-    bool active;
+    bool active, lost;  // lost: its record is gone, mid-scale goes out for it (-230 queued)
     uint8_t mode;
     int ch;  // the second channel
     struct wav_span s;
-    uint32_t bytes;
+    uint32_t bytes;  // still to come
 } F;
 
 _Static_assert(DEEP_BUF_LEN - DEEP_LEN >= UART_REFILL_AT, "USART0's unsent rest and a whole record fit the record buffer");
@@ -1094,23 +1142,26 @@ static size_t frame_more(const uint8_t *rest, size_t rest_n, const uint8_t **nex
     uint8_t *b = (uint8_t *)deep_buffer();
     if (!next || !F.active) {  // dropped, or already done
         F.active = false;
+        if (L.ending) lease_drop();
         return rest_n;
     }
-    F.active = false;
     L.at = board_millis();
     if (rest_n) memmove(b, rest, rest_n);
-    size_t room = DEEP_BUF_LEN - rest_n;
-    int n = room >= F.s.end ? deep_read(F.ch, (int8_t *)b + rest_n, F.s.end) : -1;
-    if (n < 0) {  // the record was lost (or no room, which the assert above rules out): mid-scale stands in, and -230
-        scpi_error_push(ERR_NO_DATA);
-        size_t fill = F.bytes < room ? F.bytes : room;
-        wav_blank(b + rest_n, fill, F.mode);
-        *next = b;
-        return rest_n + fill;
+    size_t room = buf_room(rest_n), n = F.bytes;
+    bool ok = !F.lost && room >= F.s.end && lease_same(F.ch) && deep_read(F.ch, (int8_t *)b + rest_n, F.s.end) == (int)F.s.end;
+    if (L.ending) lease_drop();  // all read: the key's scope runs on
+    if (ok) {
+        wav_extract((int8_t *)b + rest_n, b + rest_n, &F.s, F.mode);
+    } else {  // the record was lost: mid-scale stands in, and -230 once
+        if (!F.lost) scpi_error_push(ERR_NO_DATA);
+        F.lost = true;
+        n = n < room ? n : room & ~(size_t)3;  // whole points of any mode
+        wav_blank(b + rest_n, n, F.mode);
     }
-    wav_extract((int8_t *)b + rest_n, b + rest_n, &F.s, F.mode);
+    F.bytes -= n;
+    F.active = F.bytes != 0;
     *next = b;
-    return rest_n + F.bytes;
+    return rest_n + n;
 }
 
 // The nine digits of the reply's "#9000000000", once its length is known
@@ -1160,6 +1211,7 @@ static int frame_reply(scpi_out_t *out, uint32_t points, bool peak_forced) {  //
     out->ext_len = bytes;
     if (nch == 2) {
         F.active = true;
+        F.lost = false;
         F.ch = chs[1];
         F.s = s;
         F.mode = (uint8_t)mode;
@@ -1252,7 +1304,7 @@ static int q_view(const scpi_req_t *req, scpi_out_t *out) {
     scpi_out_int(out, (long)Z.seq);
     scpi_out_str(out, nch == 2 ? ",2\n" : ",1\n");
     for (int i = 0; i < nch; i++) {
-        r.yinc = vdiv_of(&c[i]) * 3.0 / 80.0;  // as drawn: the V/div and position now
+        r.yinc = counts_vdiv(&c[i], c[i].range) * 3.0 / 80.0;  // of the points' counts
         r.yorg = (double)c[i].pos * 16.0 / 15.0;
         scpi_out_str(out, chs[i] == 2 ? "CHAN2," : "CHAN1,");
         put_pre(out, &r, WAV_PEAK, s.sent, s.stride, s.first);
@@ -1296,6 +1348,45 @@ static int q_meas(const scpi_req_t *req, scpi_out_t *out) {
     }
     scpi_out_str(out, m.clipped ? ",1," : ",0,");
     scpi_out_str(out, m.edge ? "EDGE" : "NONE");
+    return SCPI_OK;
+}
+
+// --- grouped queries -----------------------------------------------------------------------------------------
+
+// OpenOSC's ACQ:STAT? and ACQ:SETT?: the single queries' replies in its order, '|' between them; what we don't have (its
+// capture progress) reads NAN. The order is the format: hosts split by position.
+struct field {
+    scpi_query_fn query;
+    uint8_t ch;   // CHANnel<n>, 0 for none
+    uint8_t ctx;  // the single query's in cmds[]
+};
+
+static const struct field stat_fields[] = {
+    {q_tstat, 0, 0}, {q_tswe, 0, 0}, {q_srat, 0, 0}, {q_interleave_state, 0, 0}, {q_nan, 0, 0},
+    {q_fcnt, 1, 0},  {q_fcnt, 2, 0}, {q_fcnt, 0, 1}, {q_int, 0, 0},
+};
+
+static const struct field sett_fields[] = {
+    {q_tscal, 0, 0}, {q_toffs, 0, 0}, {q_tsour, 0, 0}, {q_tslop, 0, 0}, {q_tlev, 0, 0},  {q_nrej, 0, 0},  {q_tpos, 0, 0},
+    {q_mdep, 0, 0},  {q_roll, 0, 0},  {q_interleave, 0, 0}, {q_disp, 1, 0},  {q_coup, 1, 0},  {q_prob, 1, 0},  {q_scal, 1, 0},
+    {q_offs, 1, 0},  {q_disp, 2, 0},  {q_coup, 2, 0},  {q_prob, 2, 0},  {q_scal, 2, 0},  {q_offs, 2, 0},  {q_tmode, 0, 0},
+    {q_twhen, 0, 0}, {q_ttime, 0, 0}, {q_ttime, 0, 1}, {q_tband, 0, 0}, {q_tband, 0, 1},
+};
+
+SLOW static int q_group(const scpi_req_t *req, scpi_out_t *out) {
+    const struct field *f = req->ctx ? sett_fields : stat_fields;
+    size_t n = req->ctx ? sizeof sett_fields / sizeof *f : sizeof stat_fields / sizeof *f;
+    grouped = true;
+    for (size_t i = 0; i < n; i++, f++) {
+        scpi_req_t one = {.suffix = {f->ch, 1, 1, 1}, .nsuffix = f->ch != 0, .params = "", .ctx = (void *)(uintptr_t)f->ctx};
+        if (i) scpi_out_str(out, "|");
+        size_t mark = out->len;
+        if (f->query(&one, out) != SCPI_OK) {
+            out->len = mark;
+            reply_nan(out, ERR_NO_DATA);
+        }
+    }
+    grouped = false;
     return SCPI_OK;
 }
 
@@ -1361,6 +1452,12 @@ static const scpi_cmd_t cmds[] = {
     {":ACQuire:SRATe", NULL, q_srat, NULL},
     {":ACQuire:MDEPth", s_mdep, q_mdep, NULL},
     {":ACQuire:ROLL", s_roll, q_roll, NULL},
+    {":ACQuire:INTerleave", s_only, q_interleave, (void *)"AUTO"},
+    {":ACQuire:INTerleave:STATe", NULL, q_interleave_state, NULL},
+    // NAN on purpose: stock's gateware doesn't tell, and under ours a record read restarts the capture (docs/panel.md)
+    {":ACQuire:PROGress", NULL, q_nan, NULL},
+    {":ACQuire:STATus", NULL, q_group, NULL},
+    {":ACQuire:SETTings", NULL, q_group, (void *)1},
     {":WAVeform:SOURce", s_wsour, q_wsour, NULL},
     {":WAVeform:MODE", s_only, q_text, (void *)"RAW"},
     {":WAVeform:FORMat", s_only, q_text, (void *)"BYTE"},
@@ -1389,8 +1486,15 @@ void zoyi_scpi_register(const char *version, volatile uint32_t *inject_key) {
     scpi_before_set(before_set);
 }
 
+static bool owed(void) { return F.active || S.active; }  // a block still going out
+
+SLOW void zoyi_scpi_key(void) {
+    if (L.on && owed()) L.ending = true;
+    else lease_drop();
+}
+
 void zoyi_scpi_poll(uint32_t now) {
     if (!L.on) return;
-    bool owed = F.active || S.active;  // a block still going out: a host reading it slowly keeps its record
-    if (now - L.at >= (owed ? LEASE_FRAME_MS : LEASE_IDLE_MS) || modes_current() != MODE_SCOPE) lease_drop();
+    bool slow = owed() && !L.ending;  // a host reading its block slowly keeps its record, until a key
+    if (now - L.at >= (slow ? LEASE_FRAME_MS : LEASE_IDLE_MS) || modes_current() != MODE_SCOPE) lease_drop();
 }

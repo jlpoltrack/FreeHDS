@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI for the Owon HDS25S (USB, or --ble for the internal bridge): status, capture, meter, generator, raw SCPI."""
+"""CLI for Owon's HDS25, HDS242 and HDS272 (USB, or --ble for the internal bridge): status, capture, meter, generator, raw SCPI."""
 from __future__ import annotations
 
 import argparse

@@ -1,4 +1,4 @@
-// The HDS25S's GD32F303 over SWD: tools/re/mcuflash.py's session, guards and install checks (backup, write-app,
+// The scope's GD32F303 over SWD: tools/re/mcuflash.py's session, guards and install checks (backup, write-app,
 // restore-app). Only FMC page erase and halfword program, only inside 0x0800C800-0x0807CFFF (docs/web-flasher.md).
 import { crc32, hex8 } from '../fw/update';
 import { Swd, SwdError, REG_PC, REG_SPECIAL, type Batch } from './adi';
@@ -195,7 +195,7 @@ export async function contact(sw: Swd, r: Report): Promise<'running' | 'resumed'
 export async function identify(sw: Swd): Promise<Target> {
   const idcode = await sw.read32(DBGMCU_IDCODE), kb = (await sw.read32(FLASH_KB)) & 0xffff;
   if ((idcode & 0xfff) !== 0x414 || kb !== 512)
-    throw new Refused(`not the HDS25S's GD32F303: device ID 0x${(idcode & 0xfff).toString(16)}, ${kb} KB flash (expected 0x414, 512 KB)`);
+    throw new Refused(`not the scope's GD32F303: device ID 0x${(idcode & 0xfff).toString(16)}, ${kb} KB flash (expected 0x414, 512 KB)`);
   return { dpidr: hex8(sw.dpidr), idcode: hex8(idcode), uid: await readUid(sw), app: describeApp(await sw.readBlock(STAGE0_BASE, STAGE0_SIZE)) };
 }
 

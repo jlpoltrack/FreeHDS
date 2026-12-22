@@ -316,7 +316,7 @@ static void stock_window(struct scope_window *w) {
     if (sc.pan.on) a.start = (uint32_t)sc.pan.start;
     // Readout column 0 in the deep record: 1C + 22 + 7 columns - 5, exact from 200 ns to 50 ms/div with 1E = 2-25
     // (Tools-Bench deepcheck.py window, 2026-11-30); 100 ns (one value a column) is 1C + 22 + 4, exact on the scope
-    // (2026-11-30); 50 ns and faster (interpolated) unchecked
+    // (2026-11-30). Interpolated timebases: col16 below
     w->start = (int32_t)a.start + a.shift + (a.step == 1 && a.interp == 1 ? 4 : 7 * (int32_t)a.step - 5);
     w->step = a.step;
     w->columns = 300;
@@ -325,8 +325,13 @@ static void stock_window(struct scope_window *w) {
     w->roll = a.roll != 0;
     w->shift = a.shift;
     struct acq c;  // the capture's own: stopped, the offset it ran at, not the pan's
-    acq_of(sc.tb_applied, !sc.running && sc.cap.valid ? sc.cap.h : sc.h_win, &c);
+    int32_t h = !sc.running && sc.cap.valid ? sc.cap.h : sc.h_win;
+    acq_of(sc.tb_applied, h, &c);
     w->trig = record_trigger(&c, w->rate_hz);
+    if (a.step == 1 && a.interp > 1) {  // the trigger is drawn at x 160 - h, column 148 - h; no pan here (pannable)
+        w->col16 = 65536U / a.interp;
+        w->start16 = (int64_t)((float)w->trig * 65536.0f) - (int64_t)(148 - h) * w->col16;
+    }
     w->pre = c.pre;
     w->post = c.post;
     w->comp = (int16_t)c.comp;

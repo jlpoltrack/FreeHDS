@@ -1,6 +1,7 @@
 // Captures that follow by themselves (ACQ_MODE's REPEAT) and their picture (TRACE_CTRL's LIVE), acquire, record_port and
 // traces together. Every record is whole when shown, through its pass and after a stop at any moment; ACQ_PLACE is its own
 // trigger's; each frame's picture spans every record drawn since the last, so one glitch in many shows, and only once.
+// All that with the sin(x)/x curve too, whose passes last longer than these short captures: every one waits for its pass.
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_live;
@@ -22,7 +23,8 @@ module tb_live;
     wire     [8:0]    r_unit;
     wire              m_go, m_take, m_ea, m_eb;
     wire     [AW-1:0] r_mask, r_base, w_mask, w_base, p_mask, p_base;
-    acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd_busy(1'b0),
+    acquire #(.AW(AW)) acq (.clk(clk), .gen_cycle(1'b0), .v_gnt(1'b0), .v_val(1'b0), .rdata(16'd0),
+                            .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd_busy(1'b0),
                             .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .rd(rd_acq), .s_a(s_a), .s_b(s_b),
                             .we(we), .waddr(waddr), .wdata(wdata), .first(first),
                             .rec_ok(r_ok), .rec_mask(r_mask), .rec_base(r_base), .rec_one(r_one),
@@ -31,7 +33,8 @@ module tb_live;
                             .rec_place(r_place), .rec_placed(r_placed), .rec_unit(r_unit),
                             .more_to_come(r_more));
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
-    record_port #(.AW(AW)) port_r (.clk(clk), .a_req(1'b0), .a_addr({AW{1'b0}}), .a_gnt(o_gnt), .a_val(o_val),
+    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+                                   .a_req(1'b0), .a_addr({AW{1'b0}}), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .a_mask(r_mask),
                                    .a_base(r_base), .b_mask(p_mask), .b_base(p_base), .raddr(raddr));
     wire integer      m_wrong, m_hits;        // words read unlike the memory's; reads at a word being written
@@ -50,6 +53,9 @@ module tb_live;
     meas mz (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd(rd_m), .go(m_go),
              .unit(r_unit), .take(m_take), .ea(m_ea), .eb(m_eb), .al(m_al), .ah(m_ah), .bl(m_bl), .bh(m_bh),
              .over(m_over), .with_prev(m_join), .done(m_done), .hyst(8'd12), .s_a(s_a), .s_b(s_b));
+    wire integer      lost, curves, longest;    // trace_sinc's values the engine missed; passes with it, in clocks
+    curve_watch cw (.clk(clk), .busy(trc.busy), .curve(trc.cols.f_sinc), .done(trc.done), .v(trc.cols.s_v),
+                    .hv(trc.cols.hv), .hpop(trc.cols.hpop), .lost(lost), .passes(curves), .longest(longest));
 
     integer errors = 0, seed = 11;
     // ---- the signal: noise that crosses the trigger level (flat 0), or one level a capture, a few with a glitch's
@@ -207,7 +213,7 @@ module tb_live;
     integer period = 4000, t = 0, p_id = -1, own_id = -1, own_n = 0, o0;
     reg     chk = 0, was_fin = 0;
     integer c_lo, c_hi, c_last, alone = 0;
-    reg     c_chk = 0;
+    reg     c_chk = 0, crv = 0;             // crv: TRACE_INTERP on
     reg [15:0] e;
     always @(negedge clk) begin
         if (c_chk && !trc.swap) begin                   // the clock after a swap
@@ -249,7 +255,8 @@ module tb_live;
         end
         if (trc.flip && flat) begin
             {c_lo, c_hi, c_chk, c_last} = {lo, hi, 1'b1, p_val};
-            if (t > (r_more ? 1500 : 1800)) bad("a swap past the blanking");   // stopped: a third pass may close it
+            // stopped: a third pass may close it
+            if (t > (crv ? 48000 : r_more ? 1500 : 1800)) bad("a swap past the blanking");
             flips = flips + 1;
             if (hold) bad("a swap while the picture is held");
             most = drawn_n > most ? drawn_n : most;
@@ -315,13 +322,37 @@ module tb_live;
         end
     endtask
     integer m, r, d, n0, p0, s0, g;
-    integer twice = 0, unowned = 0;
+    // 24 frames of p clocks, a glitch in one capture of each second one's: every record in its picture, at least least in one
+    task pictures(input integer p, input integer least);
+        begin
+            period = p;
+            repeat (3 * period) @(posedge clk);
+            {n0, p0, s0, o0} = {ready_n, passes, flips, own_n};
+            most = 0;
+            for (k = 0; k < 12; k = k + 1) begin
+                glitched = 0;
+                g = seen_glitch;
+                odd = 2 + k % (least / 2);
+                repeat (2 * period) @(posedge clk);
+                if (!glitched || seen_glitch != g + 1) bad("a glitch in one capture: not in one picture");
+            end
+            // a frame's records all in its picture: none completed without its pass
+            if (own_n - o0 < ready_n - n0 - 2 || flips - s0 < 23 || most < least) begin
+                $display("%0d records with a pass of their own of %0d, %0d pictures, %0d records in one at most", own_n - o0,
+                         ready_n - n0, flips - s0, most);
+                bad("records without their pass");
+            end
+            $display("%0d records drawn in %0d pictures (%0d passes), up to %0d in one", own_n - o0, flips - s0, passes - p0, most);
+        end
+    endtask
+    integer twice = 0, unowned = 0, stops;
     reg [15:0] mode;
     initial begin
-        #200000000 $display("FAIL live: still running at 200 ms: state %0d", acq.state);
+        #600000000 $display("FAIL live: still running at 600 ms: state %0d", acq.state);
         $finish;
     end
     initial begin
+        stops = $test$plusargs("short") ? 50 : 400;    // under Icarus
         repeat (4) @(posedge clk);
         #1 rst = 0;
         repeat (4) @(posedge clk);
@@ -336,7 +367,13 @@ module tb_live;
         // every format under noise, stopped at random moments; the last of each run counted, whole, its trigger its own
         write(`R_TRACE_STEP, 16'h01B5);
         write(`R_TRACE_CTRL, 16'h0083);
-        for (r = 0; r < 240; r = r + 1) begin
+        for (r = 0; r < 300; r = r + 1) begin
+            crv = r >= 240;
+            if (r == 240) begin                         // a point a column at most, or it would draw lines
+                write(`R_TRACE_INTERP, 16'd1);
+                write(`R_TRACE_STEP, 16'h0060);
+                write(`R_TRACE_CTRL, 16'h0083);
+            end
             m = r % 8;
             mode = m == 0 ? 16'h00 : m == 1 ? 16'h01 : m == 2 ? 16'h02 : m == 3 ? 16'h04 : m == 4 ? 16'h05 :
                    m == 5 ? 16'h20 : m == 6 ? 16'h21 : 16'h09;
@@ -348,12 +385,15 @@ module tb_live;
             write(`R_ACQ_DELAY0, r % 7 == 6 ? 16'd40 : 16'd0);
             n0 = ready_n;
             go(mode | 16'h0080 | (r % 2 ? 16'h10 : 16'h0), d, k, n - k, r % 6 == 1 ? 16'd0 : 16'd400);
-            g = 200 + $unsigned($random(seed)) % 6000;
+            g = 200 + $unsigned($random(seed)) % (crv ? 45000 : 6000);
             repeat (g) @(posedge clk);
-            if (g > 3000 && d < 4 && n < 200 && r % 2 && ready_n < n0 + 2) bad("no captures after the first");
+            if (g > (crv ? 40000 : 3000) && d < 4 && n < 200 && r % 2 && ready_n < n0 + 2) bad("no captures after the first");
             stop;
         end
         write(`R_ACQ_DELAY0, 16'd0);
+        write(`R_TRACE_INTERP, 16'd0);
+        write(`R_TRACE_CTRL, 16'h0083);
+        crv = 0;
         // a stop in each of the clocks around a completion: before the fraction and the last words are in, as the next
         // capture starts, and as the place comes
         for (k = 0; k < 96; k = k + 1) begin
@@ -371,23 +411,35 @@ module tb_live;
         write(`R_TRACE_CTRL, 16'h0083);
         flat = 1;
         go(16'h0090, 16'd1, 16'd100, 16'd156, 16'd0);
+        pictures(9000, 15);
+        // the same with the curve; then stops about a frame's last pass
+        write(`R_TRACE_INTERP, 16'd1);
+        write(`R_TRACE_CTRL, 16'h0083);
+        crv = 1;
+        pictures(60000, 4);
+        for (k = 0; k < 12; k = k + 1) begin
+            period = 50000;
+            repeat (period) @(posedge clk);
+            n0 = id;
+            while (t != period - 1) @(posedge clk);
+            repeat (k * 3900) @(posedge clk);
+            s0 = flips;
+            write(`R_ACQ_CMD, 16'd2);
+            repeat (2 * period) @(posedge clk);
+            if (flips > s0 + 1) bad("a second picture after a stop, with the curve");
+            for (g = n0 + 1; g < id; g = g + 1) if (done_at[g] && !owned[g]) bad("a record without its pass, with the curve");
+            if (drawn_n != 0) bad("a record in no picture after a stop, with the curve");
+            write(`R_TRACE_CTRL, 16'h0083);
+            go(16'h0090, k % 2 ? 16'd200 : 16'd1, 16'd100, 16'd156, 16'd0);
+        end
+        write(`R_ACQ_CMD, 16'd2);
+        repeat (50000) @(posedge clk);
+        write(`R_TRACE_INTERP, 16'd0);
+        write(`R_TRACE_CTRL, 16'h0083);
+        crv = 0;
+        go(16'h0090, 16'd1, 16'd100, 16'd156, 16'd0);
         period = 9000;
         repeat (3 * period) @(posedge clk);
-        {n0, p0, s0, o0} = {ready_n, passes, flips, own_n};
-        for (k = 0; k < 12; k = k + 1) begin
-            glitched = 0;
-            g = seen_glitch;
-            odd = 2 + k;
-            repeat (2 * period) @(posedge clk);
-            if (!glitched || seen_glitch != g + 1) bad("a glitch in one capture: not in one picture");
-        end
-        // a frame's records all in its picture: none completed without its pass, over 24 frames
-        if (own_n - o0 < ready_n - n0 - 2 || flips - s0 < 23 || most < 15) begin
-            $display("%0d records with a pass of their own of %0d, %0d pictures, %0d records in one at most", own_n - o0,
-                     ready_n - n0, flips - s0, most);
-            bad("records without their pass");
-        end
-        $display("%0d records drawn in %0d pictures (%0d passes), up to %0d in one", own_n - o0, flips - s0, passes - p0, most);
         // the view written at random moments: no picture mixes two (checked at each swap); held by the read-back
         for (k = 0; k < 40; k = k + 1) begin
             repeat ($unsigned($random(seed)) % 2000) @(posedge clk);
@@ -429,13 +481,13 @@ module tb_live;
         end
         // A stop at any moment about a frame's last pass: one picture at most follows it, with every record since the last
         // change; captures slower than a pass (the one drawn again) and faster (one waits behind it)
-        for (k = 0; k < 400; k = k + 1) begin
+        for (k = 0; k < stops; k = k + 1) begin
             write(`R_TRACE_CTRL, 16'h0083);
             go(16'h0090, k % 2 ? 16'd3 : 16'd1, 16'd100, 16'd156, 16'd0);
             repeat (2 * period) @(posedge clk);
             n0 = id;
             while (t != period - 1) @(posedge clk);
-            repeat (k * 4) @(posedge clk);
+            repeat (k * 1600 / stops) @(posedge clk);
             s0 = flips;
             write(`R_ACQ_CMD, 16'd2);
             repeat (3 * period) @(posedge clk);
@@ -443,8 +495,8 @@ module tb_live;
             for (g = n0 + 1; g < id; g = g + 1) unowned = unowned + (done_at[g] && !owned[g]);
             if (drawn_n != 0) bad("a record in no picture after a stop");
         end
-        $display("%0d of 400 stops with a second picture; %0d passes ended by a new record, %0d clocks' wait at most; %0d records without a pass of their own",
-                 twice, dropped, held_most, unowned);
+        $display("%0d of %0d stops with a second picture; %0d passes ended by a new record, %0d clocks' wait at most; %0d records without a pass of their own",
+                 twice, stops, dropped, held_most, unowned);
         if (twice != 0) bad("a second picture after a stop");
         if (unowned != 0) bad("records without their pass, about stops");
         if (held_most > 16 || dropped < 20) bad("a capture waited for a pass drawn again");
@@ -494,6 +546,8 @@ module tb_live;
         if (real_n < 200 || forced_n < 200) bad("too few triggered or timed records");
         $display("%0d words read as they were written, %0d words wrong", m_hits, m_wrong);
         if (m_wrong != 0) bad("a word read as it was written");
+        $display("%0d passes with the curve, %0d clocks the longest", curves, longest);
+        if (lost != 0 || curves < 150 || longest >= 16384) bad("the curve's values lost, or its passes too long");
         if (errors == 0) $display("PASS live (%0d records, %0d by a trigger, %0d pictures)", ready_n, real_n, flips);
         $finish;
     end

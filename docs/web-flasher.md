@@ -144,6 +144,10 @@ ST-Link are not supported. mLRS-Web-Flasher (ST-Link only) was read for structur
   passes: whole halfwords or pages inside `0x0800C800`-`0x0807CFFF`. Layout constants repeated from `layout.h`
   (`tools/check_layout.py` compares them). SWD at 2 MHz (`SWD_HZ`; `mcuflash.py` stays at 500 kHz): on the owner's
   unit 1-8 MHz all read cleanly once the probe's ground was a real GND pin (2026-12-07).
+- No stage-0-only write, as `mcuflash.py write-stage0` has: Install and Restore write the whole app range. So its check
+  that the scope holds a loader slot the new stage 0 can start has no counterpart here: `checkInstall` wants both slots
+  valid in the image that brings the stage 0, and a dump is put back as it was read, whatever its slots (a stage 0
+  without a valid slot still starts an intact main image). Should such a write be added, it takes `write-stage0`'s check too.
 - `src/swd/webusb.ts`: the probe chooser (2E8A:000C, or any vendor-class device, checked for a "CMSIS-DAP" interface
   after opening) and the bulk transport. `src/views/SwdInstall.tsx`: the dialog, state in its own store; it takes the
   release's `install.bin` (section 4) unless one's own is picked.
@@ -178,7 +182,7 @@ Checks: `npm run check:swd` runs all of it against a fake probe and a fake GD32 
 and PGERR, the debug registers, PA1, the watchdog) that throws on a write outside the app range, an erase before the
 session is complete, SYSRESETREQ, nRESET or a mass erase: backup equals the flash; install changes only the app range,
 in the session's order; a weak cell fails the verify and nothing runs; an erase that did nothing fails on PGERR; the
-refusals; restore; contact with a running core, one the probe stopped, and three unfinished writes. `npm run hw:swd -- info` and `-- backup <out.bin>` run the read-only part on a real probe (node-usb).
+refusals (a stage 0 over another layout's slots, swapped ones or none among them); restore; contact with a running core, one the probe stopped, and three unfinished writes. `npm run hw:swd -- info` and `-- backup <out.bin>` run the read-only part on a real probe (node-usb).
 
 To test on hardware, in this order (the owner's unit, debugprobe wired as the picture):
 

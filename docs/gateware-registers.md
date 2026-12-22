@@ -31,7 +31,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `0C` | UNLOCK | read, write | 0 | Writing `5A01` unlocks what drives hardware, any other value locks it; the low byte is VERSION's. Reads 1 when unlocked |
 | `0D` | OPEN | read, write (locked) | 0 | Opens the outputs group by group, after UNLOCK: bit 1 the ADC (shut, its clocks stop and its phase stays where it is), bit 2 the front end's lines, bit 3 the attenuators, bit 4 the generator (shutting it turns its output off and holds 0 V: GEN_ON 0, GEN_OFF 1, GEN_OFFSET GEN_ZERO's code). Locking closes all. The other groups of the plan come with their blocks |
 | `0E` | RESET_KEY | write | | `FA17` puts our reset on for 0.5 ms, as a lost PLL lock does: READY 0, then every register at its start value (but METER and the two a row below names), and locked. The FPGA loads nothing again. Any other value does nothing. Taken only while unlocked. For testing the firmware's recovery (`:DEBug:GATEware:FAULt RESet`). Reads 0 |
-| `0F` | FEATURES | read | `01FF` | What this image has beyond the first ones of VERSION `0001`, which read 0 here. Bit 0: GEN_ZERO (`57`), held while the generator's group is shut. Bit 1: RESET_KEY (`0E`). Bit 2: captures that follow by themselves (ACQ_MODE bit 7, ACQ_RECORDS, ACQ_PLACE, TRACE_CTRL bit 7). Bit 3: FMAX and FMIN among the measurements. Bit 4: TRACE_PERSIST (`DC`). Bit 5: segments (ACQ_MODE bit 8, `23`-`2B`, RD_POS bit 15, TRACE_CTRL bit 8). Bit 6: two levels of brightness in a LIVE picture ([below](#two-levels-of-brightness)); no register goes with it. Bit 7: averaging (ACQ_MODE bit 9, `28`, `29`). Bit 8: [trigger out](#trigger-out-and-the-generator-as-source) (`3C`-`3E`, TRG_MODE bit 3, engine 5). The firmware logs what it misses |
+| `0F` | FEATURES | read | `03FF` | What this image has beyond the first ones of VERSION `0001`, which read 0 here. Bit 0: GEN_ZERO (`57`), held while the generator's group is shut. Bit 1: RESET_KEY (`0E`). Bit 2: captures that follow by themselves (ACQ_MODE bit 7, ACQ_RECORDS, ACQ_PLACE, TRACE_CTRL bit 7). Bit 3: FMAX and FMIN among the measurements. Bit 4: TRACE_PERSIST (`DC`). Bit 5: segments (ACQ_MODE bit 8, `23`-`2B`, RD_POS bit 15, TRACE_CTRL bit 8). Bit 6: two levels of brightness in a LIVE picture ([below](#two-levels-of-brightness)); no register goes with it. Bit 7: averaging (ACQ_MODE bit 9, `28`, `29`). Bit 8: [trigger out](#trigger-out-and-the-generator-as-source) (`3C`-`3E`, TRG_MODE bit 3, engine 5). Bit 9: TRACE_INTERP (`DD`). The firmware logs what it misses |
 | `10` | ACQ_CMD | write | | Bit 0 starts a capture with the settings as they stand, also while one runs; bit 1 stops one; bit 2 triggers now, or as soon as the pre-trigger words are in |
 | `11` | ACQ_MODE | read, write | 0 | Bits 1:0: 0 two channels, 1 one channel, 2 one channel interleaved (250 MS/s at DIV 1). Bit 2: peak detect. Bit 3: the channel for 1 (0 is A). Bit 4: auto, so WAIT counts. Bit 5: high resolution. Bit 6: roll. Bit 7: REPEAT, each complete record starts the next capture ("Captures that repeat" below). Bit 8: [segments](#segments). Bit 9: [averaging](#averaging) |
 | `12`, `13` | ACQ_DIV | read, write | 1 | One sample every so many clocks of 8 ns, 24 bits |
@@ -110,7 +110,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `B8` | GEN_OFF | read, write (group 4) | 1 | Bit 0 on E6, as stock's (its firmware writes the complement of `90`): E6 is high whenever the output is off, as under stock, and from configuration on while the group is shut, locked or in reset, with or without a clock |
 | `C0`-`CC` | PALETTE | read, write | 0 | RGB565 of pixel values 3-15. Values 0 (what lies below shows through), 1 (white) and 2 (black) are fixed. The traces take C2 (CH1) and C3 (CH2), the graticule's border and ticks C7, as in stock; the reference slots CB, the MCU's violet |
 | `CD` | PALETTE_DOTS | read, write | 0 | RGB565 of the graticule's dots and centre axes, as stock's `CD` |
-| `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). A write also applies D1-D8 as written so far, from the next pass. Bit 4 reads 1 while a pass runs; bit 5 while a record is shown (below); bit 6 once a pass of the record shown now, with the view applied, is on the screen (a record completing, or a capture writing over the shown one, clears it). Bit 7: LIVE, every record that completes is drawn and a frame shows them all ("Captures that repeat" below); bit 6 then reads 1 from the first such picture on. Bit 8, with LIVE: passes go on joining, no frame swaps them in, and bit 4 also reads 1 while a record waits for its pass; the write that clears it only ends that and starts nothing again |
+| `D0` | TRACE_CTRL | read, write | 0 | Bit 0: CH1's trace shown; bit 1: CH2's; bit 2: the graticule; bit 3: hold the columns (no new pass). A write also applies D1-D8 and DD as written so far, from the next pass. Bit 4 reads 1 while a pass runs; bit 5 while a record is shown (below); bit 6 once a pass of the record shown now, with the view applied, is on the screen (a record completing, or a capture writing over the shown one, clears it). Bit 7: LIVE, every record that completes is drawn and a frame shows them all ("Captures that repeat" below); bit 6 then reads 1 from the first such picture on. Bit 8, with LIVE: passes go on joining, no frame swaps them in, and bit 4 also reads 1 while a record waits for its pass; the write that clears it only ends that and starts nothing again |
 | `D1` | TRACE_START0 | read, write | 0 | START bits 15:0: the edge before column 0, in 1/256 record points, signed; D3 holds bits 31:16, of which 28:0 count |
 | `D2` | TRACE_STEP | read, write | 0 | Points a column, 8.8 (`0100` one point); with D8 below it, 8.16. 0 in both counts as one point |
 | `D3` | TRACE_START1 | read, write | 0 | START bits 31:16 |
@@ -121,6 +121,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `DA` | REF_IDX | read, write | 0 | Bits 8:0 the column, bit 9 the slot: where REF_DATA writes next |
 | `DB` | REF_DATA | write | | That column's span: top row in bits 15:8, bottom row in 7:0; top below bottom (`FF00`, the contents after configuration) draws nothing. Each write moves on a column, from 299 to the other slot's 0. Reads 0 and move nothing |
 | `DC` | TRACE_PERSIST | read, write | 0 | Bit 0: [persistence](#persistence), the highest and lowest row each column has reached stay on the screen. Bit 1, written 1: forget them; it reads 1 until they are, so writing `3` starts again. Switching on forgets too |
+| `DD` | TRACE_INTERP | read, write | 0 | Bit 0: the traces follow the [sin(x)/x curve](#the-sinxx-curve) through the points instead of straight lines, applied by TRACE_CTRL as D1-D8 are. FEATURES bit 9; older images read 0 and ignore it |
 | `F8` | PANEL_RESET | read, write | | Any write resets the panel for 0.154 ms; it is also reset once by itself when the PLL has locked. Reads 1 when the panel is out of reset |
 | `FC` | PANEL_SETUP | read, write | 0 | A write sends 16 bits to the panel's setup registers, done 53 us after it ([The panel's timing](#the-panels-timing)). One more may wait; the next replaces it. A word waits while the panel is in reset (`F8`). Reads 1 while any is left |
 
@@ -143,9 +144,9 @@ is drawn whole (roll's screen holds 6,000). Before that first wrap, as for any r
 x 160 needs START = its point - 148.5 x STEP). The pen is 3 pixels square, *likely* as stock's (its two real
 screenshots fit it best but not exactly). A span reaching past rows 20-219 is cut there, and one wholly outside them
 is drawn along that edge row (our choice, to be compared with stock); x 11 and 12 get no pen from columns before 0.
-CH1 is drawn over CH2. To change the view: write D1-D8, then TRACE_CTRL; bit 6 tells when it shows. A pass takes a clock
+CH1 is drawn over CH2. To change the view: write D1-D8 and DD, then TRACE_CTRL; bit 6 tells when it shows. A pass takes a clock
 a point: up to about 270 us for two channels, 530 us for one channel and interleaved (65,536 points), all before
-the frame's first row (0.91 ms after its start).
+the frame's first row (0.91 ms after its start). With the curve it takes about 115 us whatever the view, 124 at most.
 
 A pass draws the record shown at its start, and goes on when the next record completes in the other half (that one is
 drawn from the next frame). A capture that would write the half it reads, or the whole ring (a long capture, roll),
@@ -376,6 +377,24 @@ a (0 the newest) is whole if at most N - 1 - a more completed since. The capture
 
 **Stopped, or N in:** SEG_FIRST, SEG_PLACE, then SEG_SHOW shows a slot. To show several as one picture: TRACE_CTRL with bits 7 and 8, then for each
 one SEG_SHOW and TRACE_CTRL read until bit 4 is 0, then TRACE_CTRL with bit 7 alone.
+
+### The sin(x)/x curve
+
+With TRACE_INTERP bit 0 a pass draws the band-limited curve through the points where the lines would run straight from one to the
+next: `trace_sinc.v` makes 1,201 values, one each quarter column from START on, and the pass takes these as its points, four to a
+column. **The gateware draws lines all the same** for a peak record, a ring written through (roll), and a STEP above one point.
+It doesn't know the rest: that a record is decimated (DIV above 1), where the curve would show ringing the signal hasn't, or that roll
+has not yet filled its ring, so the firmware leaves the bit off there.
+
+- **A value** at place x (in points, START + j x STEP / 4) is taken at the nearest 1/64 point: with p = x x 64 + 1/2 rounded down, t = p / 64
+  rounded down and phase p modulo 64, it is the sum over i = 0 to 15 of coefficient[phase][i] x point[t - 7 + i], plus 256, shifted right by 9, and
+  cut to 16 bits. The coefficients are `gateware/tools/sinc_coef.py`'s, the same in `src/sinc_coef.h` for the firmware. At a point itself
+  the value is the point.
+- **At the record's ends** the first and last points stand for those beyond. Nothing is drawn before the first point or after the last.
+- **All that comes from a pass comes from the curve:** the rows, persistence, the 600 screen points and the measurements. The curve goes past its
+  samples where the signal does, so maximum and minimum may too. **A point of the measurements is then a quarter column:** N, FIRST, LAST,
+  the widths and the rise and fall times count quarter columns, FIRST from column 0 even where the record begins later.
+- **The record doesn't change:** RD_DATA, the trigger and the frequency counters see the samples.
 
 ### Reference slots
 

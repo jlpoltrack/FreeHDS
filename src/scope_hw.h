@@ -42,6 +42,7 @@ struct scope_hw {
     // positions. NULL: a stopped record keeps the timebase and positions it was taken with (stock's)
     bool (*zooms)(unsigned tb);
     uint32_t depth_max;             // the most any capture holds (WAV: windows, ACQ:MDEP)
+    bool fine;                      // takes timebases between the list's steps (timebase.h), and V/div (vdiv.h)
     // What may run on it: Auto Setup needs measure()'s readings, self calibration a known ADC clock phase
     bool autoset;
     bool (*selfcal)(void);
@@ -52,6 +53,7 @@ struct scope_hw {
     void (*relay_poll)(void);       // ends an attenuator relay pulse when its time is up
     void (*relay_release)(void);    // ends it now
     void (*channel)(int ch);        // a channel's whole front end and its trigger levels (range, gain, position)
+    void (*rescale)(void);          // running, a V/div changed within its range: the display gain alone (with `fine`)
     void (*position)(int ch);       // a channel's position, then its trigger levels
     void (*ch2)(bool on);           // CH2 switched on or off: the front end for the new channel set
     void (*input)(void);            // the couplings
@@ -78,6 +80,8 @@ struct scope_hw {
     const struct scope_hw_seg *seg;  // the record memory in segments; NULL: never (stock's)
     bool (*can_persist)(void);      // scope_can_persist, and its setting; NULL: never (stock's)
     void (*persist)(bool on);
+    bool (*can_sinc)(void);         // scope_can_sinc, and its setting; NULL: never (stock's)
+    void (*sinc)(bool on);
     void (*clear)(void);            // scope_clear_display; NULL: nothing adds up on the screen (stock's)
     // the record length asked, taken at the next capture, depth_max: the whole memory; NULL: stock's only
     void (*set_depth)(uint32_t values);
@@ -128,7 +132,8 @@ extern const struct scope_hw *scope_hw;       // the one in use; stock's until s
 #define SCOPE_HW_F_AVERAGE 128U      // averaging: 28, 29, the mode's bit 9
 #define SCOPE_HW_F_SEGMENTS 32U      // the record memory in segments, a trigger each
 #define SCOPE_HW_F_TRGOUT 256U       // trigger out (3C, 3D) and the generator as the trigger's source
-#define SCOPE_HW_FEATURES_USED 511U  // this build's: the log names an image that lacks one
+#define SCOPE_HW_F_INTERP 512U       // DD, the sin(x)/x curve
+#define SCOPE_HW_FEATURES_USED 1023U  // this build's: the log names an image that lacks one
 bool scope_hw_ours(uint16_t id0, uint16_t id1, uint16_t ready);
 bool scope_hw_read_ours(void);  // reads the three in that order; gateware.c's check too
 void scope_hw_choose(void);     // once, at scope_init

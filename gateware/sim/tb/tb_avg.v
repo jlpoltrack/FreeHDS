@@ -19,7 +19,8 @@ module tb_avg;
                             .log2n(log2n), .first(first), .place(place[10:7]), .total(total), .req(req), .addr(addr),
                             .gnt(gnt), .val(val), .rdata(rdata), .we(we), .waddr(waddr), .wdata(wdata), .busy(busy),
                             .done(done), .count(count), .full(full));
-    record_port #(.AW(AW)) port_r (.clk(clk), .a_req(r_req || deny), .a_addr(r_addr), .a_gnt(r_gnt), .a_val(r_val),
+    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+                                   .a_req(r_req || deny), .a_addr(r_addr), .a_gnt(r_gnt), .a_val(r_val),
                                    .b_req(req), .b_addr(addr), .b_gnt(gnt), .b_val(val), .a_mask({AW{1'b1}}),
                                    .a_base({AW{1'b0}}), .b_mask({AW{1'b1}}), .b_base({AW{1'b0}}), .raddr(raddr));
     record_mem #(.AW(AW)) mem (.clk(clk), .we(load || we), .waddr(load ? l_addr : waddr),
@@ -41,6 +42,11 @@ module tb_avg;
         fo = $fopen(name, "w");
         repeat (4) @(posedge clk);
         #1 rst = 0;
+        for (i = 0; i < HALF; i = i + 1) begin                  // a first average takes the old word away again: known ones
+            {load, l_addr, l_data} = {1'b1, i[AW-1:0], 16'h5A5A};
+            @(posedge clk) #1;
+        end
+        load = 0;
         while ($fscanf(fi, "%d %d %d %d %d", t, n, i, k, caps) == 5) begin
             {two, total, log2n} = {t[0], n[AW-1:0], i[2:0]};
             runs = runs + 1;

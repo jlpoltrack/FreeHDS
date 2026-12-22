@@ -26,7 +26,8 @@ struct scope_info {
     uint32_t singles;  // Single captures that finished by themselves (the FPGA stopped on a trigger)
     bool running;
     bool stopping;  // a Stop waits for the capture under way, which becomes the record (scope_run); state READY
-    uint8_t timebase, range;  // index into scope.c's timebase list; CH1 range, 0 = 10 mV ... 9 = 10 V
+    uint16_t timebase;      // timebase.h's: the list's index, or a fine one
+    uint8_t range;          // CH1 range, 0 = 10 mV ... 9 = 10 V
     uint32_t fallbacks;
     uint32_t readouts, readout_timeouts, readout_wait_ms;  // screen readouts done, given up, last wait for 0x3B
     uint32_t setup_ms;  // board_millis() of the last full setup: a running acquisition started again then
@@ -37,13 +38,16 @@ enum scope_roll { SCOPE_ROLL_AUTO, SCOPE_ROLL_ON, SCOPE_ROLL_OFF };  // Timebase
 
 struct scope_channel {
     bool on;
-    uint8_t range;  // 0 = 10 mV ... 9 = 10 V per division
-    int16_t pos;    // counts, 25 per division: the OFFSET of stock's header
+    uint8_t range;  // 0 = 10 mV ... 9 = 10 V per division: the analog one, the next coarser step of a fine V/div
+    int16_t pos;    // rows, 25 per division: the OFFSET of stock's header, and the counts the samples are moved by
     uint16_t probe;  // 1, 10, 100 or 1000: software only, every voltage shown or replied is scaled by it
     uint8_t input;   // enum scope_input
     bool bwl;        // bandwidth limit (reg 2E; about 20 MHz, measured 2026-12-01)
     uint8_t rec_range;  // the stored record's range: the one at the stop while stopped (V/div changes rescale the view)
     int16_t rec_pos;    // and its position, which its samples hold: 0 V sits at this count
+    // V/div in microvolts at the BNC (vdiv.h): `range`'s, or with Fine one between the steps, which only the display
+    // gain makes. So rows go by `uv` (25 a division), every sample count by the range
+    uint32_t uv, rec_uv;
 };
 
 // Trigger kinds, our gateware's TRG_MODE kinds 0-6 (docs/gateware-registers.md); stock's gateware has Edge only
@@ -92,12 +96,12 @@ struct scope_meas {
     uint16_t swing;           // one capture's max - min (ours: the last one's), what tells a signal from noise
     uint16_t vamp;            // B0 (B1)
     int32_t avg_sum, rms_sum;  // 68/69 (6A/6B), F4/F5 (F6/F7)
-    int16_t periods, span;    // D4 (D5), DE (DF): whole periods and their span in samples
+    int16_t periods, span;    // D4 (D5), DE (DF): whole periods and their span in samples (at rate_hz)
     uint8_t ctr_reads, ctr_group;  // the reads the pair was picked from and the agreeing group's size (ctrfilter.h); 0: none
     int16_t pw_sum, pw_n, nw_sum, nw_n, rt_sum, rt_n, ft_sum, ft_n;  // E0-E7 (E9-F0): sum and count pairs
     int16_t pos;              // channel position, counts
     uint32_t mv;              // V/div in mV at the probe tip
-    double rate_hz;           // rate of the data the FPGA measures on: the sample rate times the interpolation
+    double rate_hz;           // rate of the data the FPGA measures on: the sample rate times the interpolation (ours: 4 a column)
     uint16_t values;          // values per screen readout (600, or 300 at one sample per column)
     double scr_hz;            // frequency from the screen readout's period (screenfreq.h); 0: none seen
     uint32_t gate_cycles, gate_ticks;  // 41/42 and 45/46 (CH2 43/44, 47/48): whole cycles over 125 MHz ticks, any timebase
@@ -123,6 +127,12 @@ bool scope_set_range(int r);         // CH1 range index 0 (10 mV) to 9 (10 V); f
 // Crossing 200 mV <-> 500 mV switches the attenuator relay as stock does: 0xAE/0x7F high, 100 ms (this call waits),
 // 0x2A and 0x58, the pulse ended by scope_poll or scope_relay_poll 400 ms later
 bool scope_set_range_ch(int ch, int r);
+// Channel > Fine (Keysight's vernier), our gateware's (scope_can_fine): the arrows and CHAN<n>:SCAL take V/div between
+// the steps. Off puts the nearest step back
+bool scope_vdiv_vernier(int ch);
+bool scope_set_vdiv_vernier(int ch, bool on);    // false: on under stock's gateware
+bool scope_set_vdiv_uv(int ch, uint32_t uv);     // a step's or a vdiv_round() value; false if invalid or a fine one refused
+uint32_t scope_vdiv_next(int ch, bool up);       // where an arrow goes: the next step, or the next fine one; the same at a limit
 void scope_relay_poll(void);         // ends the relay pulse when its time is up; every pass, in every screen
 void scope_relay_release(void);      // ends it now (before a hand-over to the loader)
 bool scope_set_display(int ch, bool on);  // CH2 only: CH1 stays on
@@ -148,6 +158,11 @@ unsigned scope_averages(void);  // log2
 bool scope_can_persist(void);
 bool scope_set_persist(bool on);
 bool scope_persist(void);
+// Display > Interpolation: at a sample a column or less, the sin(x)/x curve through the samples (on, the default) or
+// straight lines. Our gateware only, from FEATURES bit 9; set returns false without it
+bool scope_can_sinc(void);
+bool scope_set_sinc(bool on);
+bool scope_sinc(void);
 // Display > Clear display: drops what has added up on the screen (persistence, a picture kept after a Stop), the last
 // capture stays. What else accumulates later (averages, statistics) is dropped here too. False where nothing does
 bool scope_can_clear(void);
@@ -182,10 +197,16 @@ bool scope_hoff_rolling(void);        // rolling: the offset is ignored
 bool scope_hoff_pending(void);        // stopped and not yet on screen: it applies at Run
 void scope_hoff_restore(int32_t h);   // the settings record's value, at boot
 // Stopped, the shown record is drawn at the new timebase about the screen's centre (scope_can_zoom); else it applies at
-// Run, the position with it. The index into the timebase list; false if out of range
+// Run, the position with it. A timebase of timebase.h; false if invalid, or fine where scope_can_fine() isn't
 bool scope_set_timebase(unsigned i);
 bool scope_timebase_waits(void);     // ours: further in or out than the stopped record is drawn, so shown as it was taken
-void scope_timebase_step(void);      // the next timebase (wrapping)
+void scope_timebase_step(void);      // the next of the list (wrapping)
+// Timebase > Fine (Keysight's vernier): the arrows and TIM:SCAL take timebases between the list's steps. Our gateware
+// only; off puts the nearest step of the list back
+bool scope_can_fine(void);
+bool scope_vernier(void);
+bool scope_set_vernier(bool on);     // false: on under stock's gateware
+unsigned scope_timebase_next(bool up);  // where an arrow goes: the next step, or the next fine one; the same at a limit
 bool scope_can_zoom(void);           // stopped with a record that follows the timebase and the positions (ours)
 // The trigger point's place on the screen (Timebase > Trig point), 10, 50 or 90 % from the left: kept when the timebase
 // changes running (a stopped zoom keeps the screen's middle), when only the rest of the position is a time. Positions
@@ -240,7 +261,7 @@ bool scope_range_settable(int r);
 uint32_t scope_range_mv(int r);
 const char *scope_range_name(int r);  // "500mV", "1V": as stock's header writes V/div
 unsigned scope_timebase_count(void);
-uint64_t scope_timebase_ns(unsigned i);  // timebase.c's list, 5 ns ... 10 s
+uint64_t scope_timebase_ns(unsigned i);  // timebase.h's, 5 ns ... 10 s
 unsigned scope_timebase_applied(void);  // the timebase the FPGA runs (differs while stopped after a change)
 double scope_timebase_rate_hz(unsigned i);  // a record's Sa/s as set now; stock's nominal (50 at 10 s)
 const char *scope_timebase_name_of(unsigned i);
@@ -267,7 +288,7 @@ float scope_dac_per_count(int ch, int range);
 struct scope_window {
     int32_t start;     // deep-record sample at readout column 0: 0x1C + 0x22 + 7 x 0x1E - 5 (measured)
     uint32_t step;     // record samples per column (0x1E)
-    uint32_t columns;  // 300 (at 50 ns/div and faster a column is under one sample: step and columns then don't map)
+    uint32_t columns;  // 300 (where a column is under one sample, step and start don't map: col16 and start16 do)
     double rate_hz;    // record samples per second (stock's nominal rate)
     uint32_t len;      // record length (0x1A)
     bool roll;         // roll mode (100 ms/div and slower): the record's order is not known yet
@@ -275,7 +296,8 @@ struct scope_window {
     double trig;       // the trigger's record sample in the capture, as measured (not roll)
     uint32_t pre, post;  // the capture's pre- and post-trigger counts (0x15, 0x17)
     int16_t comp;      // and its fine trigger delay (0x24)
-    uint32_t col16;    // ours: values a column, 1/65536 (0: step holds), and column 0's left edge in the record as read
+    // Ours, and stock's interpolated timebases (its trigger known to about half a sample):
+    uint32_t col16;    // values a column, 1/65536 (0: step holds), and column 0's left edge in the record as read
     int64_t start16;
     bool peak;         // ours: the record holds (max, min) pairs, whatever mode is set now
     double col_s, trig_col;  // ours: seconds a readout column (0: not known), the column whose centre is the trigger
@@ -327,7 +349,8 @@ void scope_segs(struct scope_segs *s);
 bool scope_segment_show(unsigned i, bool all);  // stopped only: the record shown, measured, decoded and read from now on
 bool scope_segment_time(unsigned i, int64_t *t64);  // its trigger's time after segment 1's, 1/64 ns
 // Pause (true) a running acquisition for record reads, or end it (false): Stop's and Run's writes, the run state kept.
-// False if nothing was done: also while scope_busy_ms or a Stop waits. Run, Stop, Resume, a sweep change end a pause.
+// False if nothing was done: also while scope_busy_ms or a Stop waits. Run, Stop, Resume, a sweep change and any other
+// setting that restarts the capture end a pause.
 bool scope_pause(bool on);
 bool scope_paused(void);
 // Ms until the capture under way, which wrote over the shown record, is complete (after its trigger: the post-trigger

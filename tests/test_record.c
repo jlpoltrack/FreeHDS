@@ -10,7 +10,10 @@
 #include "gen.h"
 #include "ilv.h"
 #include "meterfmt.h"
+#include "meteralarm.h"
+#include "meterclamp.h"
 #include "meterloop.h"
+#include "powermgr.h"
 #include "scope.h"
 #include "settings_level.h"
 #include "settings_log.h"
@@ -56,6 +59,14 @@ static struct ilv_cal trims(void) {
     c.unit[1] = 0x3C;
     c.unit[2] = 0x99;
     return c;
+}
+
+// What a build before `ext` (0.20.0 to 0.21.1: 256 bytes, the same eleven blocks) takes from the stored record
+static int load_v0_21(const struct slog_flash *fl, struct settings *out, const struct settings *defaults) {
+    uint8_t raw[SETTINGS_V1K_LEN];
+    uint16_t len = 0;
+    if (!slog_read_any(fl, SETTINGS_VERSION, raw, sizeof raw, &len)) return -2;
+    return slog_merge(out, defaults, SETTINGS_V1K_LEN, settings_blocks, 11, raw, len);
 }
 
 // The modules' boot state: a valid core, zero trims and thermocouple settings, the default trend span and probes
@@ -143,11 +154,11 @@ int main(void) {
     const struct settings w = user_record();
     struct settings r;
     CHECK(ilv_valid(&defaults.ilv) && ilv_valid(&w.ilv));
-    CHECK(settings_block_count == 11 && settings_blocks[0].end == 48 && settings_blocks[1].end == 112 &&
+    CHECK(settings_block_count == 12 && settings_blocks[0].end == 48 && settings_blocks[1].end == 112 &&
           settings_blocks[2].end == 120 && settings_blocks[3].end == 128 && settings_blocks[4].end == 136 &&
           settings_blocks[5].end == 144 && settings_blocks[6].end == 168 && settings_blocks[7].end == 232 &&
           settings_blocks[8].end == 248 && settings_blocks[9].end == 252 &&
-          settings_blocks[10].end == sizeof(struct settings));
+          settings_blocks[10].end == 256 && settings_blocks[11].end == sizeof(struct settings));
 
     // This build's own record: every block
     CHECK(store(&fl, &w, sizeof w));
@@ -309,22 +320,110 @@ int main(void) {
     CHECK(store(&fl, &sw, sizeof sw) && load(&fl, &r, &defaults) == ALL - 1 && r.gen_tri == 0 && r.dec_ascii == 0);
     sw.dec_ascii = 1, sw.gen_tri = 2;
     CHECK(store(&fl, &sw, sizeof sw) && load(&fl, &r, &defaults) == ALL - 1 && r.gen_tri == 0 && memcmp(&r, &sw, 248) == 0);
-    sw.gen_tri = 0, sw.spare_e[1] = 0x77;  // the spare bytes: any content
+    // Interpolation in that block's first spare byte (2026-12-21), which 0.20.0 to 0.21.1 write as zero and accept with
+    // any content: zero, and what an older build leaves, is Sinc, and any value keeps the block
+    CHECK(offsetof(struct settings, interp) == 250 && defaults.interp == 0);
+    sw.gen_tri = 1;
+    for (unsigned v = 0; v < 256; v++) {
+        sw.interp = (uint8_t)v;
+        CHECK(store(&fl, &sw, sizeof sw) && load(&fl, &r, &defaults) == ALL && r.interp == v && r.gen_tri == 1 && r.dec_ascii == 1);
+    }
+    CHECK(store(&fl, &sw, 248) && load(&fl, &r, &defaults) == 9 && r.interp == 0);  // a shorter record: Sinc
+    sw.gen_tri = 0, sw.interp = 0, sw.spare_e = 0x77;  // the spare byte: any content
     CHECK(store(&fl, &sw, sizeof sw) && load(&fl, &r, &defaults) == ALL && r.dec_ascii == 1);
 
     // The trigger point's place at 252: its own block, so a 136-byte record (0.19.0's) or 252 bytes give the centre and a
-    // bad one nothing else; 0.19.0 reads this build's record (256 bytes, its SLOG_MAX)
-    CHECK(offsetof(struct settings, tref) == 252 && sizeof(struct settings) == 256 && defaults.tref == 0);
+    // bad one nothing else
+    CHECK(offsetof(struct settings, tref) == 252 && defaults.tref == 0);
     struct settings tp = w;
     tp.tref = 1 + SCOPE_TREF_RIGHT;
     CHECK(store(&fl, &tp, sizeof tp) && load(&fl, &r, &defaults) == ALL && r.tref == 1 + SCOPE_TREF_RIGHT);
     CHECK(store(&fl, &tp, 136) && load(&fl, &r, &defaults) == 5 && r.tref == 0 && memcmp(&r, &tp, 136) == 0);
-    CHECK(store(&fl, &tp, 252) && load(&fl, &r, &defaults) == ALL - 1 && r.tref == 0 && memcmp(&r, &tp, 252) == 0);
+    CHECK(store(&fl, &tp, 252) && load(&fl, &r, &defaults) == 10 && r.tref == 0 && memcmp(&r, &tp, 252) == 0);
     tp.tref = 2 + SCOPE_TREF_RIGHT;
     CHECK(store(&fl, &tp, sizeof tp) && load(&fl, &r, &defaults) == ALL - 1 && r.tref == 0 && memcmp(&r, &tp, 252) == 0);
-    tp.tref = 1, tp.spare_tref[2] = 0x55;  // the spare bytes: any content
+    struct settings vd = w;  // Channel > Fine: 12 bits a channel, each apart; anything unknown is off
+    memset(vd.vdiv, 0, sizeof vd.vdiv);
+    for (unsigned code = 0; code < 4096; code++) {
+        unsigned want = code <= 2700 || code == 4095 ? code : 0;
+        settings_set_vdiv(&vd, 1, code), settings_set_vdiv(&vd, 2, 4095 - code);
+        CHECK(settings_vdiv(&vd, 1) == want);
+        settings_set_vdiv(&vd, 2, code), settings_set_vdiv(&vd, 1, 7);
+        CHECK(settings_vdiv(&vd, 2) == want && settings_vdiv(&vd, 1) == 7);
+    }
+    tp.tref = 1, tp.tb_fine[1] = 0x55;  // the former spare bytes: any content
     CHECK(store(&fl, &tp, sizeof tp) && load(&fl, &r, &defaults) == ALL && r.tref == 1);
-    CHECK(slog_merge(&r, &defaults, 136, settings_blocks, 5, &tp, sizeof tp) == 5 && memcmp(&r, &tp, 136) == 0);  // 0.19.0 reads ours
+
+    // The block past 256 (2026-12-21), with its check over every byte of it
+    CHECK(offsetof(struct settings, ext) == 256 && sizeof(struct settings) == 288 && sizeof(struct settings) <= SLOG_MAX);
+    struct settings e = w;
+    e.tref = 1, e.interp = 1, e.vernier = 1;
+    CHECK(settings_ext_valid(&e.ext) && settings_clamp_factor(&e) == METERCLAMP_DEFAULT);  // zeros
+    settings_set_clamp_factor(&e, 6670);
+    settings_ext_seal(&e.ext);
+    CHECK(store(&fl, &e, sizeof e) && load(&fl, &r, &defaults) == ALL && memcmp(&r, &e, sizeof r) == 0 && settings_clamp_factor(&r) == 6670);
+    // 0.20.0 to 0.21.1 take all of the longer record they know; what they save then gives the new block's defaults here
+    CHECK(load_v0_21(&fl, &r, &defaults) == 11 && memcmp(&r, &e, SETTINGS_V1K_LEN) == 0);
+    CHECK(slog_write(&fl, SETTINGS_VERSION, &r, SETTINGS_V1K_LEN));  // after the longer one, in the same unit
+    CHECK(load(&fl, &r, &defaults) == 11 && memcmp(&r, &e, SETTINGS_V1K_LEN) == 0 && memcmp(&r.ext, &defaults.ext, sizeof r.ext) == 0);
+    CHECK(slog_write(&fl, SETTINGS_VERSION, &e, sizeof e) && load(&fl, &r, &defaults) == ALL && memcmp(&r, &e, sizeof r) == 0);
+    // Any byte of it damaged loses that block alone
+    for (unsigned i = 0; i < 8 * sizeof e.ext; i++) {
+        struct settings bad = e;
+        ((uint8_t *)&bad.ext)[i / 8] ^= (uint8_t)(1U << i % 8);
+        CHECK(store(&fl, &bad, sizeof bad) && load(&fl, &r, &defaults) == ALL - 1);
+        CHECK(memcmp(&r, &e, SETTINGS_V1K_LEN) == 0 && settings_clamp_factor(&r) == METERCLAMP_DEFAULT);
+    }
+    // Dim after's two longest: 5 min in the core, which the builds before take, and the choice here while the core says so
+    struct settings d = e;
+    for (unsigned c = 0; c < PM_DIM_CHOICES; c++) {
+        settings_set_dim(&d, c);
+        settings_ext_seal(&d.ext);
+        CHECK(d.dim == (c < 3 ? c : 3) && store(&fl, &d, sizeof d) && load(&fl, &r, &defaults) == ALL && settings_dim(&r) == c);
+        CHECK(load_v0_21(&fl, &r, &defaults) == 11 && r.dim == d.dim);
+    }
+    for (uint8_t core = 0; core < 3; core++) {  // a choice made since without dim_more wins
+        d.dim = core;
+        CHECK(settings_dim(&d) == core);
+    }
+    d.dim = 3, d.ext.dim_more = PM_DIM_CHOICES - 3;  // a later build's choice: 5 min
+    CHECK(settings_dim(&d) == 3);
+    d.ext.dim_more = 255;
+    CHECK(settings_dim(&d) == 3);
+    d.dim = 4;  // the core refuses what the older builds refuse
+    CHECK(store(&fl, &d, sizeof d) && load(&fl, &r, &defaults) == -1);
+    // The alarm: to the last digit, or not at all, limits and all, when any of it is unknown (a later build's unit)
+    struct meteralarm al = {99999999, -12345678, METERALARM_OUTSIDE, METERALARM_UNITS - 1}, back;
+    settings_alarm(&e, &back);
+    CHECK(back.mode == METERALARM_OFF && back.high == 0);
+    settings_set_alarm(&e, &al);
+    settings_ext_seal(&e.ext);
+    CHECK(store(&fl, &e, sizeof e) && load(&fl, &r, &defaults) == ALL);
+    settings_alarm(&r, &back);
+    CHECK(back.high == al.high && back.low == al.low && back.mode == al.mode && back.unit == al.unit);
+    CHECK(load_v0_21(&fl, &r, &defaults) == 11 && memcmp(&r, &e, SETTINGS_V1K_LEN) == 0);
+    e.ext.alarm_unit = METERALARM_UNITS;
+    settings_ext_seal(&e.ext);
+    CHECK(store(&fl, &e, sizeof e) && load(&fl, &r, &defaults) == ALL && settings_clamp_factor(&r) == 6670);
+    settings_alarm(&r, &back);
+    CHECK(back.mode == METERALARM_OFF && back.high == 0 && back.low == 0 && back.unit == 0);
+    settings_set_alarm(&e, &al);
+    // A later build's field in the spare bytes, and a record longer still: this build's own fields count
+    e.ext.spare[0] = 0x5A, e.ext.spare[sizeof e.ext.spare - 1] = 3;
+    settings_ext_seal(&e.ext);
+    uint8_t longer[sizeof e + 64];
+    memset(longer, 0xA5, sizeof longer);
+    memcpy(longer, &e, sizeof e);
+    memset(mem, 0xFF, sizeof mem);
+    CHECK(slog_write(&fl, SETTINGS_VERSION, longer, sizeof longer) && load(&fl, &r, &defaults) == ALL && memcmp(&r, &e, sizeof r) == 0);
+    CHECK(settings_clamp_factor(&r) == 6670);
+    // A factor out of range (a later build's): the default
+    static const int32_t odd[] = {-1, 1, METERCLAMP_MIN - 1, METERCLAMP_MAX + 1, INT32_MIN, INT32_MAX};
+    for (unsigned i = 0; i < sizeof odd / sizeof odd[0]; i++) {
+        e.ext.clamp_factor = odd[i];
+        settings_ext_seal(&e.ext);
+        CHECK(store(&fl, &e, sizeof e) && load(&fl, &r, &defaults) == ALL && settings_clamp_factor(&r) == METERCLAMP_DEFAULT);
+    }
 
     // The 120-byte record of the build before the trend span and the probes: they stay at their defaults
     CHECK(store(&fl, &w, 120));

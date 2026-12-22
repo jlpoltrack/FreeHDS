@@ -30,6 +30,7 @@ core in [gateware-capabilities.md](gateware-capabilities.md) (64K samples on one
 | `average.v` | Averaging's walk after each capture: the record's values a step nearer to it |
 | `record_mem.v`, `vendor/record_block.v`, `readout.v` | The record in all 16 ERAM32K blocks, each with its own output register, and the MCU's way through it at the bus's full pace |
 | `traces.v`, `trace_cols.v`, `trace_layer.v`, `trace_pixel.v` | The FPGA's own layer: each frame, 300 columns of each channel's span over a view of the shown record, or all of a frame's records joined (start in 1/256 point, step in 1/65536, interpolated at the column edges, gain and position for each channel, a 3-pixel pen; roll's across the ring's end once written through) into a double-buffered store (4 ERAM9K), drawn under the MCU's frame with stock's graticule and colours; its read port serves the panel first and the read-back between. Two reference slots beside it (1 ERAM9K each): 300 column spans each, written by the MCU, drawn over the traces. Persistence below them (1 ERAM9K a channel): the rows each column has reached |
+| `trace_sinc.v`, `trace_sinc_coef.vh` | With TRACE_INTERP, the [sin(x)/x curve](#the-sinxx-curve): 1,201 values in the points' place, by a 16-tap filter between the drawer's word queue and its column engine (four multipliers, no block RAM) |
 | `points.v` | The 600 screen points: each column's highest and lowest value's top byte per channel, taken where the column's span is formed, double-buffered as the column store (4 ERAM9K) so the MCU reads what the screen shows |
 | `meas.v`, `meas_chan.v` | The measurements of each shown pass over its points in view: extremes, sums, sums of squares, rising edges, widths, rise and fall times, with levels from the last shown pass (four multipliers for the squares); published at once with a sequence count in two banks of LUT memory, read by an index and a data port |
 | `freq.v` | A reciprocal frequency counter on each lane's live samples, at its FREQ_LEVEL with the trigger's hysteresis (12 counts at least), and a gate in milliseconds |
@@ -162,7 +163,7 @@ a glitch in one capture of a hundred shows. Before, the MCU started each one and
 at most.
 
 **Why it fits.** A trace pass takes a clock a point in view, a capture of half the ring at least 16,384 clocks. The view that needs most
-of it, 5 us/div on one channel, has 15,000 points: 120 us of the capture's 131. So each record can be drawn while the next is
+of it, 5 us/div on one channel, has 15,000 points: 120 us of the capture's 131. With the [curve](#the-sinxx-curve) a pass takes 115 us, 124 at most, whatever the view. So each record can be drawn while the next is
 taken, and no capture is lost to drawing. The merge needs the hidden bank read back as it is written, and that bank's read port was idle:
 each bank is an ERAM9K of its own, and the panel reads only the one shown. So no block RAM is added (3 of 64 were left).
 
@@ -259,6 +260,49 @@ of setup slack, against 12,035 (61.4 %), 61 and 0.108 without it: 259 LUTs, 161 
 A second build ID missed by 0.819 ns at seed 0, in the second channel's fall-time count (`meas_chan.v`, 73 % of the path
 routing), and met by 0.178 at seed 1.
 
+## The sin(x)/x curve
+
+Built and simulated 2026-12-21 (owner: a new image for it, tested on the HDS242S before anyone else gets it); not yet run on a scope.
+Zoomed in past a point a column the traces were straight lines from sample to sample; with TRACE_INTERP they follow the band-limited
+curve through the same samples ([registers](gateware-registers.md#the-sinxx-curve)). A 50 MHz sine of 100 counts, sampled at 250 MS/s, is off by 19
+counts at worst with lines and 1.7 with the curve (computed); at 125 MS/s, two channels, by 69 and 2.8.
+
+- **Where it sits:** between the drawer's word queue and its column engine. It hands the engine 1,201 values, four a column, as if they were the
+  record's points at a step of exactly 4. So the rows, LIVE's joining, both levels of brightness, persistence, the 600 points and the measurements
+  come from the curve with nothing changed behind it, and the engine's paths gain no logic but two choices at the head point's register.
+- **The filter:** 16 taps, a Kaiser window with beta 5, 64 phases, 9 fraction bits. Phase 0 is the sample itself, so the curve passes through every one;
+  each phase adds up to 512, so a flat record stays flat to the bit. Phases 33-63 are 31-1 turned round, which leaves 512 constants of ten bits. They
+  are in LUTs: no ERAM9K is free.
+- **Two multipliers a channel**, eight clocks of two products a value, twelve with its preparation. The last 16 points are held twice in LUT memory, for
+  two reads a clock.
+- **The time that matters is a capture's:** in LIVE every record gets its pass, and one of half the ring takes 16,384 clocks. A pass takes 14,400
+  clocks and three more a point it fetches: 15,426 at most in the benches, at a point a column with the port taken three clocks in four.
+  `curve_watch.v` fails a bench at 16,384, and if a value came before the engine took the last. **A capture shorter than that waits for the pass,** so with a
+  short record length set the captures a second are the passes', 8,600 at most, where lines let more through.
+- **Lines all the same** for peak records, a ring written through and more than a point a column. The firmware keeps it off for decimated records too
+  (DIV above 1), whose samples don't hold a band-limited signal: a step then rings by about 13 %.
+- **The trigger's place stays the straight line's crossing** (ACQ_FRAC), so records shift a little against the curve. The joined trace is as thin as with
+  lines at 10 MHz and thinner from 20 up (computed; one case of six, 40 MHz on two channels with the level off centre, was not). A crossing
+  found on the curve could follow.
+
+**Timing.** The multipliers' coefficients missed 125 MHz by 0.16 ns at one of three seeds when their lookup ended in the DSP's own input register, so it ends in
+a plain one, with a copy behind it for the DSP, as the span's `q_*` before. Registered bare, with the taps' order and phase 0 chosen a stage later, TD
+took the lookup for a ROM and put it into two ERAM9K, which pushed a bank of the frame store into LUT memory: 4,703 slices and -2.0 ns. The engine
+compared its place with the points' count less one and less two; it now keeps the last point's number (`nlast`), and no adder stands before the compare. With
+TRACE_INTERP 0 the drawer's outputs are the old one's on every clock: 150 M clocks of both side by side, the lowest START, empty records and passes
+cut short among them.
+
+**Cost**, TD builds of `fh_bench_top`, each image proven as any other (no ball more is driven, `pins.adc` unchanged):
+
+| | LUTs, of 19,600 | Slices, of 4,900 a kind | ERAM9K, ERAM32K | Multipliers, of 29 | Setup slack | Worst in the curve, in the engine |
+|---|---|---|---|---|---|---|
+| Released (0.21.0, 7c127ecd, seed 2) | 13,012 (66 %) | 3,886 (79 %) | 64, 16: all | 15 | 0.257 ns | |
+| 32ac5cae, seed 0 | 14,028 (72 %) | 4,095 (84 %) | 64, 16 | 19 | 0.133 | 0.44, 0.43 |
+| seed 1, released (0.22.0) | 14,092 (72 %) | 4,191 (86 %) | 64, 16 | 19 | 0.215 | 0.84, 0.33 |
+| seed 2 | 14,042 (72 %) | 4,078 (83 %) | 64, 16 | 19 | 0.103 | 0.32, 0.24 |
+
+The image's worst paths are now older ones: the bus's read address, the frame store's output, the trigger, the capture.
+
 ## Proposed: segments, averaging, trigger out
 
 **A design of 2026-12-20.** All three are in the sources since that day (FEATURES bits 5, 7 and 8), simulated only.
@@ -337,7 +381,7 @@ Holdoff, the AC mean and the Nth edge run on across segments, as in REPEAT.
 
 | Who reads | While it runs | Cost |
 |---|---|---|
-| A trace pass | It takes the newest complete segment, and the capture waits before that slot while the pass runs: today's rule for the halves (`clash`), comparing slots | N = 2 only: at worst 66 us a frame, 0.4 % of the time, at the highest trigger rate. From N = 6 down the table a pass (a clock a point) always ends before the ring is round, N - 1 captures being longer; so are the menu's 5 to 200 |
+| A trace pass | It takes the newest complete segment, and the capture waits before that slot while the pass runs: today's rule for the halves (`clash`), comparing slots | N = 2 only: at worst 66 us a frame, 0.4 % of the time, at the highest trigger rate. From N = 6 down the table a pass (a clock a point) always ends before the ring is round, N - 1 captures being longer; so are the menu's 5 to 200. A pass with the curve is longer (some 15,400 clocks at most): from N = 5 up it still ends in time in slots written full, else the capture waits for it |
 | The MCU (decoding, `WAV:*`, saves) | Nothing waits. It reads SEG_DONE, which holds SEG_COUNT, then raw (RD_POS bit 15), then SEG_DONE and SEG_COUNT again: the newest segment is whole if at most N - 1 more completed since, one of age a if at most N - 1 - a. Else it reads the newer one; after three tries, no data | No lost trigger. A read takes 0.15 us a word: 1.3 ms at N = 2, 40 us at 100. With triggers as fast as they can come the ring is round in 0.13-0.27 ms, so up to N = 10 reads fail then; with a segment a millisecond or slower only N = 2's can |
 | The live picture | LIVE as today, but a capture never waits for its turn: if they come faster than passes, the newest is drawn and the rest are only in memory | Segments not drawn are still held, if among the newest N |
 
@@ -548,7 +592,7 @@ While Gen Out is lent `OUTP` is the pulse's switch, so a host that wants the gen
 page in the scope's menu doesn't name the pulse, only the generator's screen does; level and polarity are refused, too, while the pulse is on at Gen Out.
 
 **For the bench, trigger out,** nothing on Gen Out but the scope's own CH1 (1X) until the first four are known. `tools/gw_bench.py trgout`
-checks 1 to 3 (open, not into 50 ohm), 5 and the delays of 6; `featcheck.py` measures TRG_GEN_DELAY; 4 needs another scope:
+checks 1 to 3 (open, not into 50 ohm), 5 and the delays of 6; `featcheck.py` checks TRG_GEN_DELAY; 4 needs another scope:
 
 1. GEN_OFFSET's filter: its time and whether it overshoots. `gen.c` allows for a first-order one of up to 200 ms (`RAMP_TAU_MS`); the time measured,
    three times over, can take its place and shorten the ramps. Then `OUTP ON` and `OUTP OFF` at each level: never below 0 V, the idle up to an eighth of it.
@@ -557,7 +601,8 @@ checks 1 to 3 (open, not into 50 ohm), 5 and the delays of 6; `featcheck.py` mea
 4. What is left on a power-off, the loader's hand-over, a reload and a reset by key (`:DEBug:GATEware:FAULt`): ramped, or the half level that decays.
 5. The terminal: its level, edges, the shortest pulse that comes through, the fastest generator cycle, and the 1 kHz back afterwards.
 6. The delay from crossing to pulse on both outputs, and TRG_GEN_DELAY: Gen Out on CH1, source Gen, a fast square; the value at which its
-   edge stands on the trigger point (`:DEBug:FPGA 0x3E,<clocks>`), at two frequencies.
+   edge stands on the trigger point, at two frequencies. The firmware writes its own value with every trigger setting, so one
+   written by `:DEBug:FPGA` doesn't last: `featcheck.py` works the right one out from where the edge is.
 
 ### Tests, and what only the bench shows
 
@@ -602,6 +647,7 @@ gateware/
   rtl/            our Verilog, one module per file
   rtl/vendor/     thin wrappers for Anlogic primitives (PLL, I/O delay, DDR), each with a simulation model
   sim/            run.py (lint and every testbench), tb/ (testbenches, the MCU bus), models/ (the vendor cells)
+  tools/          sinc_coef.py: the traces' sin(x)/x coefficients, for rtl/ and for src/sinc_coef.h
   constraints/    timing.sdc (timing_bus.sdc: fh_bus_top, timing_bench.sdc: fh_bench_top); pins.adc, the balls (README.md)
   build.tcl       TD batch flow (as in gateware.md)
 tools/gw_build.py runs Yosys, and TD here or on a build host; reports to build/gateware/ (--top fh_bus_top: stage 2's

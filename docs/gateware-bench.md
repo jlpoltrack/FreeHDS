@@ -22,7 +22,7 @@ change a tool to get past a refusal.
 - **A Claude session on the bench machine** runs the commands below in order, stops where a step says STOP and asks
   before every WRITE step.
 
-- **The hand-over is the pushed `gateware` branch.** Each machine pulls before it starts and commits what it found.
+- **The hand-over is the pushed working branch** (from `main`; `gateware` until 0.21.1). Each machine pulls before it starts and commits what it found.
   Push when the owner says so.
 - **Files not in git** move over the private network (scp), and only those in
   [development.md](development.md#gateware) "On another machine", each checked by its SHA-256 there
@@ -741,7 +741,7 @@ averaging and back, at step 6's second scene and back, and where a script first 
 4. **Gen Out as the generator again:** `.venv/bin/python tools/gw_bench.py genoff`: `SAME`. Over 1 V with the output off: STOP, **OWNER** takes the probe off Gen Out.
    `.venv/bin/python tools/gencheck.py`: failed forms or levels: output off, STOP. `.venv/bin/python tools/viewcheck.py`.
 5. `.venv/bin/python tools/featcheck.py` (about six minutes, no hands). A failure can do no harm: the failing group once more (`--only`), then go on and send the whole output. Into the report as numbers:
-   **`TRG_GEN_DELAY = n`**, which goes into the firmware; the noise at 2x and 32x; captures a second when averaging and at 1 and 2 ms/div; the median of `WAV:VIEW?` there.
+   **`TRG_GEN_DELAY = n`**, which goes into the firmware (since 0.22.0 printed only where the firmware's own value is off); the noise at 2x and 32x; captures a second when averaging and at 1 and 2 ms/div; the median of `WAV:VIEW?` there.
 6. **OWNER:** one look at three scenes. The Mac sets each one and asks before the next. Each `query` call ends with `"SYST:ERR?"`, which must give `0`.
    - **A live glitch:** `.venv/bin/python tools/featcheck.py --only live --hold 60`, from its line "left on the screen": a bright, steady square two divisions high, one rising edge in the
      middle; behind it, nearly all the time, **dim** solid blocks from the square out to a division higher and a division lower. Not: blocks as bright as the square (session 2's picture), or a square that is dim in places.

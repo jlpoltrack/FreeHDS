@@ -19,7 +19,7 @@ import mcuflash  # noqa: E402
 import meterlink  # noqa: E402
 import spiflash  # noqa: E402
 from test_backup import good  # noqa: E402
-from test_mcuflash import install, stage0_page  # noqa: E402
+from test_mcuflash import install, install_v1, loader, slot, stage0_page  # noqa: E402
 
 ENTRY = 0x08000144
 
@@ -75,10 +75,10 @@ class Sessions(unittest.TestCase):
         app = self.args(image=self.image(install()))
         same = self.args(image=self.image(bytes(self.flash)))
         page = 0x0806C000
-        cases = [(self.read_mcu, (), f) for f in ("dump_image:1", "dump_image:4", "read_memory:3")]
+        cases = [(self.read_mcu, (), f) for f in ("dump_image:1", "dump_image:4", "read_memory:5")]
         cases += [(mcuflash.restore_app, (restore,), "dump_image:1"), (mcuflash.restore_app, (same,), "dump_image:1")]
-        cases += [(mcuflash.write_app, (app,), "read_memory:3")]
-        cases += [(mcuflash.openocd, ("x", mcuflash.selftest_script(page, 500)), "read_memory:3")]
+        cases += [(mcuflash.write_app, (app,), "read_memory:5")]
+        cases += [(mcuflash.openocd, ("x", mcuflash.selftest_script(page, 500)), "read_memory:5")]
         for fn, a, fail in cases:
             for found in ({}, {"halted": 1}, {"halted": 1, "primask": 1}):
                 with self.subTest(fn.__name__, fail=fail, **found):
@@ -91,7 +91,7 @@ class Sessions(unittest.TestCase):
                     self.assertFalse({"erase", "write"} & set(runs[0][0]))
 
     def test_one_garbled_transfer_around_the_reads(self):
-        for fail in ("read_memory:1", "read_memory:2", "read_memory:4", "read_memory:5", "mww:1", "resume:1"):
+        for fail in ("read_memory:1", "read_memory:2", "read_memory:3", "read_memory:4", "read_memory:6", "read_memory:7", "mww:1", "resume:1"):
             for found in ({}, {"halted": 1}):
                 with self.subTest(fail, **found):
                     _, runs, _ = self.run_tool(self.read_mcu, fail=fail, **found)
@@ -125,7 +125,53 @@ class Sessions(unittest.TestCase):
             self.assertEqual((r, runs[0][1]["halted"]), (True, 0))
             self.assertEqual("halt" in runs[0][0] or "resume" in runs[0][0], bool(found))  # a running core isn't touched
 
+    def hold(self, app: bytes):
+        """The fake scope holds APP (from stage 0's page on) in the app range, the rest of it erased."""
+        self.flash[0xC800:0x7D000] = bytes(app).ljust(0x7D000 - 0xC800, b"\xff")
+
+    def test_stage0_needs_a_slot_it_can_start(self):
+        blank = b"\xff" * mcuflash.SLOT_SIZE
+        torn = bytearray(slot(loader(0)))
+        torn[200] ^= 1
+        gone = b"\xff" * mcuflash.STAGE0_SIZE  # stage 0 itself erased: the repair this command is for
+        write = ["hold", "halt", "pa1", "reset-halt", "pa1", "erase", "write", "dump", "reset-run"]
+        for what, app, names in (("both slots", install(), ("A: valid", "B: valid")),
+                                 ("stage 0 erased", gone + install()[len(gone):], ("A: valid", "B: valid")),
+                                 ("slot B erased", install(slot_b=blank), ("A: valid", "B: no slot header")),
+                                 ("slot A damaged", install(slot_a=bytes(torn)), ("A: damaged image", "B: valid"))):
+            self.hold(app)
+            for found in ({}, {"halted": 1}, {"halted": 1, "pc": hex(ENTRY), "primask": 1}):
+                with self.subTest(what, **found):
+                    r, runs, said = self.run_tool(mcuflash.write_stage0, self.args(image=self.image(stage0_page())), **found)
+                    self.assertEqual(r, 0, said)
+                    want = [e for e in write if not (e == "halt" and found)]
+                    self.assertEqual([e for e in runs[0][0] if e != "feed"], want)
+                    after = bytearray(self.flash)
+                    after[0xC800:0xD000] = stage0_page().ljust(0x800, b"\xff")
+                    self.assertEqual((self.dir / "flash.bin").read_bytes(), after)  # stage 0's page and nothing else
+                    self.assertTrue(all(f"loader slot {n}" in said for n in names), said)
+        for what, app, reason in (("no slots", install(slot_a=blank, slot_b=blank), "A at 0x0806c800: no slot header; B at 0x08074800: no slot header"),
+                                  ("layout V1", install_v1(), "no slot header"),
+                                  ("slots of other places", install(slot(loader(1)), slot(loader(0))), "vectors not for this slot"),
+                                  ("one torn, one erased", install(slot_a=bytes(torn), slot_b=blank), "A at 0x0806c800: damaged image")):
+            self.hold(app)
+            for found, state in (({}, "runs"), ({"halted": 1}, "runs"), ({"halted": 1, "pc": hex(ENTRY), "primask": 1}, "halted")):
+                with self.subTest(what, **found):
+                    r, runs, said = self.run_tool(mcuflash.write_stage0, self.args(image=self.image(stage0_page())), **found)
+                    self.assertEqual((r, len(runs)), (2, 1))
+                    self.assertFalse({"erase", "write", "reset-halt", "reset-run", "pa1"} & set(runs[0][0]), runs)
+                    self.assertEqual(runs[0][1]["halted"], state == "halted")  # as found: it ran, or an unfinished write
+                    self.assertEqual((self.dir / "flash.bin").read_bytes(), self.flash)
+                    self.assertIn(reason, said)
+                    self.assertIn("nothing was written", said)
+                    self.assertIn("install.bin with write-app", said)
+        self.hold(install())  # a read that fails in the check: nothing written, the core runs on
+        r, runs, said = self.run_tool(mcuflash.write_stage0, self.args(image=self.image(stage0_page())), fail="read_memory:11")
+        self.assertEqual((r, runs[0][1]["halted"], "erase" in runs[0][0]), (1, 0, False))
+        self.assertNotIn("holds another flash layout", said)
+
     def test_failed_write_stays_halted_with_power(self):
+        self.hold(install())  # write_stage0 wants a slot to start
         for fn, data in ((mcuflash.write_app, bytes(install())), (mcuflash.write_stage0, stage0_page())):
             for fail in (("erase:1", "write:3", "dump_image:1") if fn is mcuflash.write_app else ("mwh:2", "dump_image:1")):
                 with self.subTest(fn.__name__, fail=fail):
@@ -147,10 +193,38 @@ class Sessions(unittest.TestCase):
         self.assertEqual((r, runs[0][1]["halted"], runs[0][1]["pa1"]), (2, 0, 0))
         self.assertIn("nothing was written", said)
 
+    def test_a_1_mb_board_is_refused(self):
+        """Owon's newer board: every tool refuses it before a halt or a write, and a core the probe stopped runs on."""
+        self.hold(install())
+        image, dump = self.image(bytes(install())), self.dir / "dump"
+        dump.write_bytes(self.flash)
+        page = self.dir / "page"
+        page.write_bytes(stage0_page())
+        xd = {"chip": "0x25040430", "kb": 1024}
+        for what, fn, args in (
+                ("write-app", mcuflash.write_app, self.args(image=image)),
+                ("write-stage0", mcuflash.write_stage0, self.args(image=str(page))),
+                ("restore", mcuflash.restore_app, self.args(image=str(dump), force=True)),
+                ("restore, no precheck", mcuflash.restore_app, self.args(image=str(dump), force=True, no_precheck=True)),
+                ("SPI flash", lambda a: spiflash.dump(a, spiflash.BUSES["spi1"]), self.args()),
+                ("backup", backup.backup, self.args())):
+            for found in ({}, {"halted": 1, "pc": "0x08090000"}, {"halted": 1, "pc": hex(ENTRY), "primask": 1}):
+                with self.subTest(what, **found):
+                    r, runs, said = self.run_tool(fn, args, **xd, **found)
+                    self.assertEqual((r, len(runs), runs[0][1]["halted"]), (2, 1, 0), said)
+                    self.assertFalse({"erase", "write", "dump", "xfer", "reset-halt", "reset-run", "pa1"} & set(runs[0][0]), runs)
+                    self.assertEqual((self.dir / "flash.bin").read_bytes(), self.flash)
+                    self.assertIn("1024 KB of flash (device ID 0x430)", said)
+                    self.assertIn("nothing was written", said)
+        for odd in ({"kb": 1024}, {"chip": "0x25040430"}):  # either alone is enough
+            self.assertEqual(self.run_tool(mcuflash.write_app, self.args(image=image), **odd)[0], 2)
+        with self.subTest("resume starts any chip"):
+            self.assertTrue(self.run_tool(mcuflash.let_go, "x", 500, halted=1, **xd)[0])
+
     def test_spi_flash_ends_in_a_reset(self):
         """RAM is overwritten, so a failure resets the core too, PA1 high first."""
         for bus in spiflash.BUSES.values():
-            for fail in ("dump_image:1", "dump_image:70", "read_memory:9", "halt:1", None):
+            for fail in ("dump_image:1", "dump_image:70", "read_memory:11", "halt:1", None):
                 with self.subTest(bus["name"], fail=fail):
                     r, runs, _ = self.run_tool(spiflash.dump, self.args(), bus, **({"fail": fail} if fail else {}))
                     self.assertEqual(r, 1 if fail else 0)

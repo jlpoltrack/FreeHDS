@@ -1,6 +1,7 @@
 # What every OpenOCD session with this scope starts and ends with; mcuflash.py, backup.py, spiflash.py and meterlink.py
 # put it before `init`, the commands in docs/hardware/README.md load it with -f. flasher/src/swd/gd32.ts keeps the same rules.
 #   contact          right after init, before any halt
+#   right_chip       then, inside reading: refuses any MCU but the 512 KB GD32F303, before anything is halted or written
 #   reading {...}    read-only commands; a failure lets the core go before it ends the session
 #   let_go           at the end of a read-only session
 set found_halted 0
@@ -20,11 +21,24 @@ proc contact_once {} {
   if {$found_halted} { echo "the core was found halted; the watchdog is held" }
 }
 
+# Owon's newer HDS242S (V11) has the model string of the old one, but its MCU has 1 MB, with the app and the
+# calibration at other addresses (docs/models.md). Twice, as one garbled transfer must not refuse the right one
+set other_chip 0
+proc chip_id {} { return [list [expr {[rd32 0xE0042000] & 0xfff}] [expr {[lindex [read_memory 0x1FFFF7E0 16 1] 0] + 0}]] }
+proc right_chip {} {
+  global other_chip
+  if {![catch {chip_id} is] && $is eq {1044 512}} { return }
+  foreach {id kb} [chip_id] {}
+  if {$id == 0x414 && $kb == 512} { return }
+  set other_chip 1
+  error "refused: this MCU has $kb KB of flash (device ID [format 0x%x $id]); FreeHDS runs on the GD32F303 with 512 KB only"
+}
+
 # A core that ran at contact may run on. One found halted may not in an unfinished write (the bootloader's entry with
 # interrupts masked), in a tool's code in RAM, or without an app: the bootloader would then drop the power hold (PA1)
 proc may_run {} {
-  global found_halted
-  if {!$found_halted} { return 1 }
+  global found_halted other_chip
+  if {!$found_halted || $other_chip} { return 1 }  ;# nothing of ours was ever on another board
   set pc [core_reg 15]
   if {$pc < 0x08000000 || $pc >= 0x08080000} { return 0 }
   if {([core_reg 20] & 1) && $pc == ([rd32 0x08000004] & ~1)} { return 0 }

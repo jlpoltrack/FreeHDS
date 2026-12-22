@@ -6,6 +6,8 @@
 #include "decode_scpi.h"
 #include "gen.h"
 #include "genwave.h"
+#include "meteralarm.h"
+#include "meterclamp.h"
 #include "meterfmt.h"
 #include "meterloop.h"
 #include "modes.h"
@@ -13,6 +15,7 @@
 #include "scope.h"
 #include "scope_ui.h"
 #include "settings_level.h"
+#include "vdiv.h"
 
 _Static_assert(offsetof(struct settings, ilv) == SETTINGS_V1_LEN, "ilv follows the 48-byte record");
 _Static_assert(offsetof(struct settings, meas_both) == SETTINGS_V1B_LEN, "meas_both follows the 112-byte record");
@@ -26,7 +29,9 @@ _Static_assert(sizeof(struct settings_own_trims) == 64, "struct settings_own_tri
 _Static_assert(offsetof(struct settings, loop_low) == SETTINGS_V1H_LEN, "loop_low follows the 232-byte record");
 _Static_assert(offsetof(struct settings, gen_tri) == SETTINGS_V1I_LEN, "gen_tri follows the 248-byte record");
 _Static_assert(offsetof(struct settings, tref) == SETTINGS_V1J_LEN, "tref follows the 252-byte record");
-_Static_assert(sizeof(struct settings) == 256, "struct settings has padding");
+_Static_assert(offsetof(struct settings, ext) == SETTINGS_V1K_LEN, "ext follows the 256-byte record");
+_Static_assert(sizeof(struct settings_ext) == 32, "struct settings_ext has padding");
+_Static_assert(sizeof(struct settings) == 288, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
 
 // The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
@@ -38,7 +43,7 @@ static bool core_valid(const void *block) {
            (s->trig_source == 1 || (s->trig_source == 2 && s->ch2_on)) && s->trig_falling <= 1 &&
            s->trig_sweep <= SCOPE_SWEEP_SINGLE && s->trig_ac <= 1 && s->hoff >= -250000000 && s->hoff <= 250000000 && settings_level_valid(s->trig_mv) &&
            s->meas_on < (1U << SCOPE_UI_MEAS_ITEMS) && (s->meas_ch == 1 || s->meas_ch == 2) && s->readouts <= 1 &&
-           s->brightness >= 1 && s->brightness <= 10 && s->dim < PM_DIM_CHOICES && s->autooff < PM_OFF_CHOICES &&
+           s->brightness >= 1 && s->brightness <= 10 && s->dim < SETTINGS_DIMS_CORE && s->autooff < PM_OFF_CHOICES &&
            s->meter_func <= SETTINGS_METER_FUNC_TEMP && s->gen_shape <= GEN_PULSE && s->gen_duty >= 1 && s->gen_duty <= 99 &&
            s->gen_symmetry <= 100 && s->gen_freq_hz > 0 && s->gen_freq_hz <= GEN_FREQ_MAX_HZ &&  // NaN fails too
            s->gen_amp_mv >= GEN_AMP_MIN_MV && s->gen_amp_mv <= GEN_AMP_MAX_MV &&
@@ -135,6 +140,21 @@ unsigned settings_segs(const struct settings *s) {
     return s->segs && s->segs <= SCOPE_SEGS ? s->segs - 1U : SCOPE_SEGS_DEFAULT;
 }
 
+unsigned settings_vdiv(const struct settings *s, int ch) {
+    unsigned code = ch == 2 ? s->vdiv[1] >> 4 | (unsigned)s->vdiv[2] << 4 : s->vdiv[0] | (s->vdiv[1] & 0x0FU) << 8;
+    return code == VDIV_CODE_STEP || vdiv_of_code(code) ? code : 0U;
+}
+
+void settings_set_vdiv(struct settings *s, int ch, unsigned code) {
+    if (ch == 2) {
+        s->vdiv[1] = (uint8_t)((s->vdiv[1] & 0x0FU) | (code & 0x0FU) << 4);
+        s->vdiv[2] = (uint8_t)(code >> 4);
+    } else {
+        s->vdiv[0] = (uint8_t)code;
+        s->vdiv[1] = (uint8_t)((s->vdiv[1] & 0xF0U) | (code >> 8 & 0x0FU));
+    }
+}
+
 #define TRIG_CHECK 0x6BU
 
 // A byte over a block's fields before its check and spares; 0 when they are all zero, so zeros are the defaults
@@ -170,6 +190,47 @@ uint8_t settings_trig_more(const struct settings_trig *t) {
 void settings_trig_set_more(struct settings_trig *t, uint8_t v) {  // 0 is written as zeros, like the defaults
     t->more = v;
     t->more_check = v ? (uint8_t)(v ^ TRIG_MORE_CHECK) : 0U;
+}
+
+#define EXT_CHECK 0x4DU
+
+static uint8_t ext_check(const struct settings_ext *e) { return block_check(e, offsetof(struct settings_ext, check), EXT_CHECK); }
+bool settings_ext_valid(const struct settings_ext *e) { return e->check == ext_check(e); }
+void settings_ext_seal(struct settings_ext *e) { e->check = ext_check(e); }
+
+static bool ext_block_valid(const void *block) {
+    struct settings_ext e;
+    memcpy(&e, block, sizeof e);
+    return settings_ext_valid(&e);
+}
+
+unsigned settings_dim(const struct settings *s) {
+    unsigned c = s->dim + s->ext.dim_more;
+    return s->dim == SETTINGS_DIMS_CORE - 1U && c < PM_DIM_CHOICES ? c : s->dim;
+}
+
+void settings_set_dim(struct settings *s, unsigned c) {
+    s->dim = (uint8_t)(c < SETTINGS_DIMS_CORE ? c : SETTINGS_DIMS_CORE - 1U);
+    s->ext.dim_more = (uint8_t)(c - s->dim);
+}
+
+int32_t settings_clamp_factor(const struct settings *s) {
+    return meterclamp_valid(s->ext.clamp_factor) ? s->ext.clamp_factor : METERCLAMP_DEFAULT;
+}
+
+void settings_set_clamp_factor(struct settings *s, int32_t f) { s->ext.clamp_factor = f == METERCLAMP_DEFAULT ? 0 : f; }
+
+// All of it or none: an alarm never comes back with other limits than it was set with
+void settings_alarm(const struct settings *s, struct meteralarm *c) {
+    *c = (struct meteralarm){s->ext.alarm_high, s->ext.alarm_low, s->ext.alarm_mode, s->ext.alarm_unit};
+    if (!meteralarm_valid(c)) *c = (struct meteralarm){0};
+}
+
+void settings_set_alarm(struct settings *s, const struct meteralarm *c) {
+    s->ext.alarm_high = c->high;
+    s->ext.alarm_low = c->low;
+    s->ext.alarm_mode = c->mode;
+    s->ext.alarm_unit = c->unit;
 }
 
 static bool trig_block_valid(const void *block) {
@@ -272,6 +333,7 @@ const struct slog_block settings_blocks[] = {
     {SETTINGS_V1H_LEN, own_block_valid},
     {SETTINGS_V1I_LEN, loop_valid},
     {SETTINGS_V1J_LEN, switches_valid},
-    {sizeof(struct settings), tref_valid},
+    {SETTINGS_V1K_LEN, tref_valid},
+    {sizeof(struct settings), ext_block_valid},
 };
 const int settings_block_count = (int)(sizeof settings_blocks / sizeof settings_blocks[0]);

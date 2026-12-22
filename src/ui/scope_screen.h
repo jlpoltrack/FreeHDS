@@ -37,6 +37,9 @@ typedef struct {
     bool error;      // framing, parity or a missing ACK: drawn red
 } ui_dec_label_t;
 
+// The first readout column right of the strip's TAG; may be negative with an empty one
+int ui_scope_dec_first(const char *tag);
+
 #define UI_DEC_ROWS 14  // table view: frames shown at once
 #define UI_DEC_DATA_X 124  // its Data column, from the grid's left; UART's Char column at UI_DEC_CHAR_X (test_dec_table_fit)
 #define UI_DEC_CHAR_X 172
@@ -114,7 +117,7 @@ typedef struct {
     int16_t cur_x[2];        // time cursors, 0-UI_CURSOR_COLS: grid line to grid line, 150 the centre
     int16_t cur_y[2];        // voltage cursors, counts above the centre, -100..100
     float cur_s_per_col;     // seconds per column: timebase / 25
-    float cur_v_per_count;   // volts per count of CUR_CH at the probe tip
+    float cur_v_per_count;   // volts per row of CUR_CH at the probe tip
     uint8_t refs;            // bit n: reference Rn+1 drawn (its points from the reader set by ui_scope_ref_reader)
     float ref_gain[4];       // a reference's counts c are drawn at ref_to + (c - ref_from) * ref_gain (Follow scale)
     int16_t ref_from[4], ref_to[4];
@@ -137,8 +140,11 @@ void ui_scope_ref_reader(bool (*read)(unsigned n, unsigned off, int8_t *buf, uns
 bool ui_scope_ref_line(const ui_scope_view_t *v, unsigned n, void (*col)(void *user, int c, int y0, int y1), void *user,
                        int *mid);
 
+// The top bar's trigger level, microvolts at the probe tip ("-1.592kV"); fits trig_level (tests/test_ui.c)
+char *ui_scope_level_text(char *out, int64_t uv);
+
 // The timebase without stock's ".0" ("5.0ns": "5ns"); F1's value: the selected channel's V/div and it ("1V 5ns"),
-// "0.5V" for "500mV" and then "0.5s" for "500ms" where the pair is too wide for a key
+// to two digits where the pair is too wide for a key, the V/div first: "0.5V" for "500mV", "89mV 8.9ms" for 88.8 and 8.88
 // F2's: "CH2 DC 10X", without "CH2" when too wide
 void ui_scope_time_value(char *out, size_t n, const char *time);
 void ui_scope_scale_value(char *out, size_t n, const char *vdiv, const char *time);

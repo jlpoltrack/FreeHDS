@@ -10,6 +10,7 @@
 #include "scope_hw.h"
 #include "scope_priv.h"
 #include "timebase.h"
+#include "vdiv.h"
 
 #include <string.h>
 
@@ -55,8 +56,8 @@ static const uint16_t fb_pos_ch1[RANGE_COUNT] = {0x3AAF, 0x3AA5, 0x3A79, 0x3A43,
 // Stock's saved settings on this unit: CH1 1 V DC, trigger 480 mV rising auto (AC level 0); CH2 off at 100 mV, -2 div
 // (the probes are ours: 10X)
 struct scope_core sc = {
-    .ch1 = {6, 0, 480000, true, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 6, 0, 0, 0},
-    .ch2 = {3, -50, 0, false, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 3, 0, 0, -50},
+    .ch1 = {6, 0, 480000, true, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 6, 0, 0, 0, 1000000, 1000000},
+    .ch2 = {3, -50, 0, false, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 3, 0, 0, -50, 100000, 100000},
     .trig = {.source = 1, .sweep = SCOPE_SWEEP_AUTO, .nth = SCOPE_TRIG_NTH_DEFAULT, .low_ns = SCOPE_TRIG_LOW_NS,
              .up_ns = SCOPE_TRIG_UP_NS},
     .tb = TB_BOOT,
@@ -77,7 +78,7 @@ static bool seg_on;  // segments: each needs its trigger, as the other kinds
 static bool rolls(unsigned t) {
     if (sc.trig.kind != SCOPE_TK_EDGE || seg_on) return false;
     if (roll_mode == SCOPE_ROLL_AUTO) return timebase_roll(t);
-    return roll_mode == SCOPE_ROLL_ON && t >= TIMEBASE_ROLL_FORCE_FIRST && t < TB_COUNT;
+    return roll_mode == SCOPE_ROLL_ON && timebase_forced_roll(t);
 }
 static enum scope_acq acq;
 static int32_t hoff, roll_h;  // setting at tb; the value shown while rolling
@@ -189,8 +190,15 @@ void scope_priv_setup(uint16_t lay) {
     sc.info.setup_ms = board_millis();
 }
 
-// Trace layer off while Single waits for its capture, as stock (080413AE); on otherwise
-static void setup_current(void) { scope_priv_setup(sc.trig.sweep == SCOPE_SWEEP_SINGLE ? 1 : 3); }
+// Trace layer off while Single waits for its capture, as stock (080413AE); on otherwise. Under a pause (a key while a
+// host reads the held record) it ends the pause, as scope_pause(false) does: the record is gone
+static void setup_current(void) {
+    if (sc.paused) {
+        sc.paused = false;
+        if (!sc.paused_on) hw_run(true);
+    }
+    scope_priv_setup(sc.trig.sweep == SCOPE_SWEEP_SINGLE ? 1 : 3);
+}
 
 // ---- horizontal position ----
 
@@ -201,13 +209,19 @@ static bool roll_now(void) {
     return r;
 }
 
+SLOW static void rec_note(void) {
+    for (int ch = 1; ch <= 2; ch++) {
+        struct chan *c = scope_chan(ch);
+        c->rec_range = c->range;
+        c->rec_uv = c->uv;
+        c->rec_pos = c->pos;
+    }
+}
+
 // What the stopped record was taken with, for the pan
 static void capture_note(void) {
     sc.info.stops++;
-    sc.ch1.rec_range = sc.ch1.range;
-    sc.ch2.rec_range = sc.ch2.range;
-    sc.ch1.rec_pos = sc.ch1.pos;
-    sc.ch2.rec_pos = sc.ch2.pos;
+    rec_note();
     sc.cap.valid = true;
     sc.cap.one = !scope_two();
     sc.cap.tb = sc.tb_applied;
@@ -419,6 +433,7 @@ void scope_poll(void) {
 // One frame without a trigger; Single then completes (scope_poll stops). Stock writes nothing while stopped.
 bool scope_force_trigger(void) {
     if (!sc.running) return false;
+    if (sc.paused) scope_pause(false);  // a host's hold: nothing under way to force
     scope_hw->force();
     sc.info.forces++;
     return true;
@@ -489,24 +504,63 @@ void scope_resume(bool run) {
     log_printf("scope resumed (%s) at %s", run ? "run" : "stop", timebase_name(sc.tb_applied));
 }
 
-bool scope_set_range_ch(int ch, int r) {
+SLOW static void set_vdiv(int ch, uint8_t r, uint32_t uv) {
     struct chan *c = scope_chan(ch);
-    if (r < 0 || r >= RANGE_COUNT) {
-        log_printf("CH%d V/div stays %s: no such range", ch, ranges[c->range].name);
-        return false;
+    bool same = r == c->range && uv != c->uv;  // the samples stay as they are: no write to the front end, no restart
+    c->range = r;
+    c->uv = uv;
+    if (!same) {
+        bench(pos_bit(ch));
+        scope_hw->channel(ch);
     }
-    c->range = (uint8_t)r;
-    bench(pos_bit(ch));
-    scope_hw->channel(ch);
     if (!sc.running) {
         scope_deep_restore();  // the stored record redrawn at the new V/div (stock's 0804132C(1))
+    } else if (same) {
+        scope_hw->rescale();
     } else if (roll_now()) {
         roll_restart = true;
         roll_restart_at = board_millis() + 300U;
     }
-    log_printf("CH%d %s: 59=%04X 58=%04X 5%d=%04X", ch, ranges[r].name, trim(sc.ch1.range), scope_fe_gain(true),
-               ch == 1 ? 0 : 1, pos_dac(ch, c));
+    log_printf("CH%d %s (%s): 59=%04X 58=%04X 5%d=%04X", ch, vdiv_name(uv), ranges[r].name, trim(sc.ch1.range),
+               scope_fe_gain(true), ch == 1 ? 0 : 1, pos_dac(ch, c));
+}
+
+SLOW bool scope_set_range_ch(int ch, int r) {
+    if (r < 0 || r >= RANGE_COUNT) {
+        log_printf("CH%d V/div stays %s: no such range", ch, vdiv_name(scope_chan(ch)->uv));
+        return false;
+    }
+    set_vdiv(ch, (uint8_t)r, ranges[r].mv * 1000U);
     return true;
+}
+
+static bool vdiv_vernier[2];
+
+bool scope_vdiv_vernier(int ch) { return vdiv_vernier[ch == 2] && scope_can_fine(); }
+
+SLOW bool scope_set_vdiv_vernier(int ch, bool on) {
+    if (on && !scope_can_fine()) return false;
+    vdiv_vernier[ch == 2] = on;
+    uint32_t uv = scope_chan(ch)->uv;
+    unsigned r = vdiv_nearest(uv);
+    if (!on && vdiv_step_uv(r) != uv) scope_set_range_ch(ch, (int)r);
+    return true;
+}
+
+SLOW bool scope_set_vdiv_uv(int ch, uint32_t uv) {
+    unsigned r = vdiv_range(uv);
+    if ((ch != 1 && ch != 2) || vdiv_round(uv) != uv || (vdiv_step_uv(r) != uv && !scope_can_fine())) return false;
+    set_vdiv(ch, (uint8_t)r, uv);
+    return true;
+}
+
+SLOW uint32_t scope_vdiv_next(int ch, bool up) {
+    uint32_t uv = scope_chan(ch)->uv;
+    if (scope_vdiv_vernier(ch)) return vdiv_fine_step(uv, up);
+    unsigned r = vdiv_range(uv);  // the step at uv, or the one above a fine value set with the vernier off
+    if (up) r += vdiv_step_uv(r) == uv && r + 1U < RANGE_COUNT;
+    else r -= r > 0;
+    return vdiv_step_uv(r);
 }
 
 bool scope_set_range(int r) { return scope_set_range_ch(1, r); }
@@ -553,10 +607,10 @@ bool scope_set_acq(enum scope_acq m) {
     if (sc.info.stopping) {
         scope_stop_now();  // the waiting Stop's record isn't wanted in the old mode: stopped at once, not restarted
     } else if (sc.running) {
+        sc.paused = false;
         hw_run(false);
         hw_run(true);
         setup_current();
-        sc.paused = false;
     }
     return true;
 }
@@ -636,6 +690,15 @@ SLOW bool scope_set_persist(bool on) {
     if (scope_hw->persist) scope_hw->persist(on);
     return true;
 }
+static bool lines;  // Interpolation Linear
+bool scope_can_sinc(void) { return scope_hw->can_sinc && scope_hw->can_sinc(); }
+bool scope_sinc(void) { return !lines; }
+SLOW bool scope_set_sinc(bool on) {
+    if (!scope_can_sinc()) return false;
+    lines = !on;
+    scope_hw->sinc(on);
+    return true;
+}
 bool scope_can_clear(void) { return scope_hw->clear != 0; }
 SLOW bool scope_clear_display(void) {
     if (!scope_hw->clear) return false;
@@ -684,8 +747,29 @@ enum scope_roll scope_roll_mode(void) { return roll_mode; }
 
 bool scope_timebase_waits(void) { return scope_can_zoom() && !scope_hw->zooms(sc.tb); }
 
+static bool vernier;
+bool scope_can_fine(void) { return scope_hw->fine; }
+bool scope_vernier(void) { return vernier && scope_can_fine(); }
+
+SLOW bool scope_set_vernier(bool on) {
+    if (on && !scope_can_fine()) return false;
+    vernier = on;
+    if (!on && timebase_is_fine(sc.tb)) scope_set_timebase(timebase_nearest(sc.tb));
+    return true;
+}
+
+SLOW unsigned scope_timebase_next(bool up) {
+    if (scope_vernier()) return timebase_fine_step(sc.tb, up);
+    unsigned i = timebase_nearest(sc.tb);
+    if (i != sc.tb) {  // a fine one from before the vernier went off: the step beyond it
+        uint64_t at = timebase_ns(sc.tb), n = timebase_ns(i);
+        if (up ? n > at : n < at) return i;
+    }
+    return up ? i + 1U < TB_COUNT ? i + 1U : i : i ? i - 1U : i;
+}
+
 bool scope_set_timebase(unsigned i) {
-    if (i >= TB_COUNT) return false;
+    if (!timebase_valid(i) || (timebase_is_fine(i) && !scope_can_fine())) return false;
     int64_t d = (int64_t)tref_col * ((int64_t)timebase_col_ps(sc.tb) - (int64_t)timebase_col_ps(i));
     if (scope_can_zoom() && __builtin_add_overflow(hoff_ps, d, &hoff_ps))  // a stopped zoom keeps the middle (owner)
         hoff_ps = d > 0 ? INT64_MAX : -INT64_MAX;
@@ -697,7 +781,7 @@ bool scope_set_timebase(unsigned i) {
     return true;
 }
 
-void scope_timebase_step(void) { scope_set_timebase((sc.tb + 1) % TB_COUNT); }
+void scope_timebase_step(void) { scope_set_timebase((timebase_nearest(sc.tb) + 1) % TB_COUNT); }
 
 static bool kind_has_either(unsigned k) { return k == SCOPE_TK_EDGE || k == SCOPE_TK_RUNT; }
 
@@ -741,13 +825,13 @@ SLOW void scope_trgout(uint16_t mode, uint16_t width) {
 // Stock (sweep-trigger.txt): trigger word, 0x2D = 0, full setup
 void scope_set_sweep(enum scope_sweep s) {
     sc.trig.sweep = sc.trig.sweep_hw = s;
+    sc.paused = false;
     scope_hw->trigger();
     hw_run(true);
     sc.running = true;
     sc.info.running = true;
     hoff_run();
     setup_current();
-    sc.paused = false;
     log_printf("trigger sweep %s", s == SCOPE_SWEEP_AUTO ? "AUTO" : s == SCOPE_SWEEP_NORMAL ? "NORMAL" : "SINGLE");
 }
 
@@ -762,10 +846,11 @@ void scope_choose_sweep(enum scope_sweep s) {
     log_printf("trigger sweep %s, applies at run", s == SCOPE_SWEEP_AUTO ? "AUTO" : s == SCOPE_SWEEP_NORMAL ? "NORMAL" : "SINGLE");
 }
 
-static int level_clamp(int pos, int n) {
-    if (n + pos > 100) n = 100 - pos;
-    if (n + pos < -100) n = -100 - pos;
-    return n;
+// A level of n counts at the channel's range, kept on the screen: a count is range / V/div rows, more than 1 at a fine one
+static int level_clamp(const struct chan *c, int pos, int n) {
+    int range_uv = ranges[c->range].mv * 1000;
+    int lo = -(100 + pos) * (int)c->uv / range_uv, hi = (100 - pos) * (int)c->uv / range_uv;  // toward 0: within
+    return n < lo ? lo : n > hi ? hi : n;
 }
 
 // Microvolts of n counts at a range (25 per division): exact, 400 uV a count at 10 mV/div
@@ -777,7 +862,7 @@ void scope_set_trigger_uv(int64_t uv) {
     struct chan *c = scope_chan(sc.trig.source);
     long vdiv = ranges[c->range].mv;
     uv = uv > 50000000000LL ? 50000000000LL : uv < -50000000000LL ? -50000000000LL : uv;  // 50 kV: beyond 4 div at 10 kV/div
-    int n = level_clamp(scope_level_pos(c), cal_trig_counts(uv, vdiv * c->probe));
+    int n = level_clamp(c, scope_level_pos(c), cal_trig_counts(uv, vdiv * c->probe));
     *scope_level_of(c) = counts_uv(n, vdiv);
     scope_hw->levels(sc.trig.source);
     log_printf("trigger level CH%d %ld uV at the BNC (%d counts, %s)", sc.trig.source, (long)*scope_level_of(c), n,
@@ -880,7 +965,7 @@ SLOW int64_t scope_trig_level_round(int64_t uv) {
     struct chan *c = scope_chan(sc.trig.source);
     long vdiv = ranges[c->range].mv;
     uv = uv > 50000000000LL ? 50000000000LL : uv < -50000000000LL ? -50000000000LL : uv;
-    return (int64_t)counts_uv(level_clamp(scope_level_pos(c), cal_trig_counts(uv, vdiv * c->probe)), vdiv) * c->probe;
+    return (int64_t)counts_uv(level_clamp(c, scope_level_pos(c), cal_trig_counts(uv, vdiv * c->probe)), vdiv) * c->probe;
 }
 
 // As the first level: whole counts within +-4 div on screen, one per channel and coupling
@@ -889,7 +974,7 @@ SLOW bool scope_set_trigger2_uv(int64_t uv) {
     struct chan *c = scope_chan(sc.trig.source);
     long vdiv = ranges[c->range].mv;
     uv = uv > 50000000000LL ? 50000000000LL : uv < -50000000000LL ? -50000000000LL : uv;
-    int n = level_clamp(scope_level_pos(c), cal_trig_counts(uv, vdiv * c->probe));
+    int n = level_clamp(c, scope_level_pos(c), cal_trig_counts(uv, vdiv * c->probe));
     *scope_level2_of(c) = counts_uv(n, vdiv);
     scope_hw->levels(sc.trig.source);
     log_printf("trigger level 2 CH%d %ld uV at the BNC (%d counts)", sc.trig.source, (long)*scope_level2_of(c), n);
@@ -910,9 +995,9 @@ bool scope_set_pos(int ch, int counts) {
     if ((ch != 1 && ch != 2) || counts < -100 || counts > 100 || (!sc.running && !scope_can_zoom())) return false;
     c->pos = (int16_t)counts;
     long vdiv = ranges[c->range].mv;
-    int n = cal_trig_counts(c->trig_uv, vdiv), m = level_clamp(c->pos, n);
+    int n = cal_trig_counts(c->trig_uv, vdiv), m = level_clamp(c, c->pos, n);
     if (m != n) c->trig_uv = counts_uv(m, vdiv);
-    n = cal_trig_counts(c->trig2_uv, vdiv), m = level_clamp(c->pos, n);
+    n = cal_trig_counts(c->trig2_uv, vdiv), m = level_clamp(c, c->pos, n);
     if (m != n) c->trig2_uv = counts_uv(m, vdiv);
     bench(pos_bit(ch));
     scope_hw->position(ch);
@@ -983,10 +1068,10 @@ void scope_trigger(struct scope_trigger *t) {
 
 void scope_info(struct scope_info *s) {
     *s = sc.info;
-    s->timebase = (uint8_t)sc.tb;
+    s->timebase = (uint16_t)sc.tb;
     s->range = sc.ch1.range;
 }
-const char *scope_vdiv_name(void) { return ranges[sc.ch1.range].name; }
+const char *scope_vdiv_name(void) { return vdiv_name(sc.ch1.uv); }
 const char *scope_timebase_name(void) { return timebase_name(sc.tb); }
 int scope_trigger_mv(void) {
     struct scope_trigger t;
@@ -1011,6 +1096,8 @@ void scope_channel(int ch, struct scope_channel *c) {
     c->bwl = s->bwl;
     c->rec_range = scope_priv_rec_range(s);
     c->rec_pos = (int16_t)scope_priv_rec_pos(s);
+    c->uv = s->uv;
+    c->rec_uv = sc.running ? s->uv : s->rec_uv;
 }
 
 bool scope_set_input(int ch, enum scope_input in) {
@@ -1072,10 +1159,7 @@ bool scope_pause(bool on) {
         if (!sc.running || sc.paused || sc.info.stopping || scope_busy_ms()) return false;
         sc.paused_on = scope_hw->reads_on && scope_hw->reads_on();
         if (!sc.paused_on) hw_run(false);
-        sc.ch1.rec_range = sc.ch1.range;
-        sc.ch2.rec_range = sc.ch2.range;
-        sc.ch1.rec_pos = sc.ch1.pos;
-        sc.ch2.rec_pos = sc.ch2.pos;
+        rec_note();
         sc.paused = true;
         return true;
     }

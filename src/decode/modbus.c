@@ -16,7 +16,7 @@ void modbus_frames(struct dec_result *r, uint32_t n, float spb, const struct uar
     while (in < total) {
         unsigned a = in, b = in + 1;  // a frame: items a .. b-1, each less than 3.5 characters after the last
         while (b < total && (float)(it[b].start - it[b - 1].end) < t35) b++;
-        bool opened = (float)(it[a].start - prev_end) >= t35;
+        bool opened = (float)it[a].start - (float)prev_end >= t35;  // a fast sender's byte starts before PREV_END
         bool closed = (float)(n - 1 - it[b - 1].end) >= t35 || b < total;
         prev_end = it[b - 1].end;
         in = b;

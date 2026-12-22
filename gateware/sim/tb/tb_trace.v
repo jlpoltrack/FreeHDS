@@ -28,7 +28,8 @@ module tb_trace;
     reg      [AW-1:0] o_addr;
     wire     [AW-1:0] p_mask, p_base;
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
-    record_port #(.AW(AW)) port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
+    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+                                   .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .a_mask({AW{1'b1}}),
                                    .a_base({AW{1'b0}}), .b_mask(p_mask), .b_base(p_base), .raddr(raddr));
     traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd),
@@ -45,6 +46,9 @@ module tb_trace;
              .unit(m_go ? unit : junk[8:0]), .take(m_take), .ea(m_ea), .eb(m_eb), .al(m_al), .ah(m_ah), .bl(m_bl), .bh(m_bh),
              .over(m_over), .with_prev(m_join), .done(m_done),
              .hyst(8'd12), .s_a(8'sd0), .s_b(8'sd0));
+    wire integer lost, curves, longest;       // the curve's values, its passes
+    curve_watch cw (.clk(clk), .busy(trc.busy), .curve(trc.cols.f_sinc), .done(trc.done), .v(trc.cols.s_v),
+                    .hv(trc.cols.hv), .hpop(trc.cols.hpop), .lost(lost), .passes(curves), .longest(longest));
     integer dones = 0;                        // shown passes in this case
     always @(posedge clk) if (trc.done) dones <= dones + 1;
     // readout's side, asking at random when busy_on: the drawer waits
@@ -53,7 +57,7 @@ module tb_trace;
         o_addr <= $random;
     end
     integer fi, fo, fm, n, i, k, k2, xi, yi, w, waited, errors, ch, m;
-    integer v [0:18];
+    integer v [0:19];
     reg [31:0] r32;
     reg [15:0] c, sq0, sq1;
     task write(input [7:0] a, input [15:0] d);
@@ -125,9 +129,10 @@ module tb_trace;
         #1 rst = 0;
         n = 0;
         // format, the record's place and length, START, STEP and its fine bits, gains, positions, what is shown, ...,
-        // roll's ring written through, a count in the record's points
-        while ($fscanf(fi, "%d %d %d %d %h %h %h %h %h %h %h %h %h %d %d %d %d %d %d", v[0], v[1], v[2], v[3], v[4], v[5],
-                       v[6], v[7], v[16], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15], v[17], v[18]) == 19)
+        // roll's ring written through, a count in the record's points, the curve
+        while ($fscanf(fi, "%d %d %d %d %h %h %h %h %h %h %h %h %h %d %d %d %d %d %d %d", v[0], v[1], v[2], v[3], v[4], v[5],
+                       v[6], v[7], v[16], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15], v[17], v[18],
+                       v[19]) == 20)
         begin
             for (k = 0; k < (1 << AW); k = k + 1) begin
                 i = $fscanf(fi, "%h", w);
@@ -150,6 +155,7 @@ module tb_trace;
             write(`R_TRACE_START1, r32[31:16]);
             write(`R_TRACE_STEP, v[7]);
             write(`R_TRACE_STEP_FINE, v[16]);
+            write(`R_TRACE_INTERP, v[19]);
             write(`R_TRACE_GAIN_A, v[8]);
             write(`R_TRACE_GAIN_B, v[9]);
             write(`R_TRACE_POS_A, v[10]);
@@ -174,6 +180,11 @@ module tb_trace;
                 $display("FAIL trace: TRACE_STEP_FINE reads %h, not %h", c, r32[7:0]);
                 errors = errors + 1;
             end
+            read(`R_TRACE_INTERP, c);
+            if (c !== v[19]) begin
+                $display("FAIL trace: TRACE_INTERP reads %h, not %0d", c, v[19]);
+                errors = errors + 1;
+            end
             read(`R_TRACE_CTRL, c);
             if (c[6] !== 1'b0 || c[5] !== 1'b1) begin
                 $display("FAIL trace: TRACE_CTRL %h after a write, case %0d", c, n);
@@ -189,6 +200,7 @@ module tb_trace;
                 r32 = $urandom;
                 write(`R_TRACE_START0 + k, r32[15:0]);
                 if (k == 1) write(`R_TRACE_STEP_FINE, r32[31:16]);
+                if (k == 2) write(`R_TRACE_INTERP, v[19] == 0);
                 if (v[15] != 0 && k == 2) shown = 0;     // the record goes: the pass ends unshown
             end
             waited = 0;
@@ -261,6 +273,11 @@ module tb_trace;
                 errors = errors + k2;
             end
             n = n + 1;
+        end
+        $display("%0d passes with the curve, %0d clocks the longest", curves, longest);
+        if (lost != 0 || curves == 0 || longest >= 16384) begin
+            $display("FAIL trace: %0d values of the curve lost, or a pass longer than a capture", lost);
+            errors = errors + 1;
         end
         if (errors == 0) $display("PASS trace (%0d pictures drawn)", n);
         $finish;

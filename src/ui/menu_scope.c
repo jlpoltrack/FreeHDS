@@ -2,6 +2,8 @@
 
 #include "../genwave.h"
 #include "../hot.h"
+#include "../meteralarm.h"
+#include "../meterclamp.h"
 #include "../meterfmt.h"
 #include "../meterloop.h"
 
@@ -33,7 +35,8 @@ static const char *const segs[] = {"OFF", "2", "5", "10", "25", "50", "100", "20
 static const char *const seg_shows[] = {"One", "All", 0};
 const char *const ui_span_names[] = {"Screen", "Record", 0};
 static const char *const persists[] = {"OFF", "Infinite", 0};
-static const char *const dim[] = {"Never", "30s", "1min", "5min", 0};
+static const char *const interps[] = {"Linear", "Sinc", 0};  // OpenOSC's order
+static const char *const dim[] = {"Never", "30s", "1min", "5min", "10min", "30min", 0};
 static const char *const autooff[] = {"Never", "10min", "30min", "1h", 0};
 
 static const ui_num_t ch_pos = {-400, 400, 2, 3, "div", false};
@@ -54,7 +57,8 @@ static const ui_num_t brightness = {1, 10, 0, 2, 0, false};
     {"Coupling", UI_ITEM_CHOICE, base + 2, ui_input_names},           \
     {"Probe", UI_ITEM_CHOICE, base + 3, ui_probe_names},              \
     {"Position", UI_ITEM_NUMBER, base + 4, &ch_pos},                  \
-    {"BW limit", UI_ITEM_TOGGLE, base + 5, 0}
+    {"BW limit", UI_ITEM_TOGGLE, base + 5, 0},                        \
+    {"Fine", UI_ITEM_TOGGLE, base + 6, 0}
 
 // CH1 has no Display row: it is always on (owner, 2026-12-01: CH2 alone would need stock's CH2-only front end)
 static const ui_item_t ch1_items[] = {CHANNEL_ROWS(UI_CH1_ON)};
@@ -67,6 +71,7 @@ static const ui_item_t tb_items[] = {
     {"Position", UI_ITEM_NUMBER, UI_TB_POS, &tb_pos},
     {"Trig point", UI_ITEM_CHOICE, UI_TB_TREF, trig_points},
     {"Mode", UI_ITEM_CHOICE, UI_TB_MODE, tb_modes},
+    {"Fine", UI_ITEM_TOGGLE, UI_TB_FINE, 0},  // our gateware's: Scale and the arrows step between the list's
 };
 static PAGE(tb_page, "Timebase", tb_items);
 
@@ -262,13 +267,14 @@ static const ui_item_t disp_items[] = {
     {"Grid", UI_ITEM_TOGGLE, UI_DISP_GRID, 0},  // frame and dots together: one palette entry (CD)
     {"Readouts", UI_ITEM_TOGGLE, UI_DISP_READOUTS, 0},
     {"Cursors", UI_ITEM_TOGGLE, UI_DISP_CURSORS, 0},
-    {"Persistence", UI_ITEM_CHOICE, UI_DISP_PERSIST, persists},  // these two: ui_disp_offer
+    {"Persistence", UI_ITEM_CHOICE, UI_DISP_PERSIST, persists},  // from here on: ui_disp_offer
     {"Clear display", UI_ITEM_ACTION, UI_DISP_CLEAR, 0},
+    {"Interpolation", UI_ITEM_CHOICE, UI_DISP_INTERP, interps},
 };
-#define DISP_STOCK (COUNT(disp_items) - 2U)
+#define DISP_STOCK (COUNT(disp_items) - 3U)
 static ui_page_t disp_page = {"Display", disp_items, DISP_STOCK, 0};
 
-void ui_disp_offer(bool adds_up) { disp_page.count = (uint8_t)(adds_up ? COUNT(disp_items) : DISP_STOCK); }
+void ui_disp_offer(bool ours) { disp_page.count = (uint8_t)(ours ? COUNT(disp_items) : DISP_STOCK); }
 
 // Reference waveforms: Save stores the source's screen in the slot and shows it; R1-R4: Off, Fixed (where it was
 // seen) or Follow (at its channel's V/div and position now)
@@ -345,6 +351,25 @@ static const ui_item_t loop_items[] = {
 };
 static PAGE(loop_page, "4-20mA loop", loop_items);
 
+// A current clamp on the voltage inputs (meterclamp.h)
+static const ui_num_t clamp_factor = {METERCLAMP_MIN, METERCLAMP_MAX, 2, 7, "mV/A", false};
+static const ui_item_t clamp_items[] = {
+    {"Clamp", UI_ITEM_TOGGLE, UI_METER_CLAMP, 0},
+    {"Preset", UI_ITEM_CHOICE, UI_METER_CLAMP_PRESET, meterclamp_preset_names},
+    {"Factor", UI_ITEM_NUMBER, UI_METER_CLAMP_FACTOR, &clamp_factor},
+};
+static PAGE(clamp_page, "Current clamp", clamp_items);
+
+// The limit alarm (meteralarm.h): the limits in the Unit row's unit
+static const ui_num_t alarm_limit = {-METERALARM_MAX, METERALARM_MAX, 3, 8, 0, false};
+static const ui_item_t alarm_items[] = {
+    {"Alarm", UI_ITEM_CHOICE, UI_METER_ALARM, meteralarm_mode_names},
+    {"Unit", UI_ITEM_CHOICE, UI_METER_ALARM_UNIT, meteralarm_unit_names},
+    {"High limit", UI_ITEM_NUMBER, UI_METER_ALARM_HIGH, &alarm_limit},
+    {"Low limit", UI_ITEM_NUMBER, UI_METER_ALARM_LOW, &alarm_limit},
+};
+static PAGE(alarm_page, "Limit alarm", alarm_items);
+
 static const ui_item_t meter_items[] = {
     {"Log", UI_ITEM_TOGGLE, UI_METER_LOG, 0},
     {"Log interval", UI_ITEM_CHOICE, UI_METER_LOGINT, ui_log_intervals},
@@ -359,6 +384,8 @@ static const ui_item_t meter_items[] = {
     {"Warn at AC", UI_ITEM_NUMBER, UI_METER_HV_AC, &hv_volts},
     {"Warning color", UI_ITEM_CHOICE, UI_METER_HV_COLOUR, ui_warn_colours},
     {"Debug line", UI_ITEM_TOGGLE, UI_METER_DEBUG, 0},
+    {"Current clamp", UI_ITEM_MENU, 0, &clamp_page},
+    {"Limit alarm", UI_ITEM_MENU, 0, &alarm_page},
 };
 static PAGE(meter_page, "Meter", meter_items);
 static const ui_item_t meter_root_items[] = {

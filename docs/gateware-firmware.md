@@ -57,6 +57,7 @@ couplings, gain codes, attenuators, interleave offset and clip), in stock's unit
 | `trims(d0, z1, z2)` | the interleave and zero trims, with what moved |
 | `levels(ch)`, `trigger` | a channel's trigger levels; source, edge, sweep and coupling |
 | `can_persist`, `persist(on)`, `clear` | ours (NULL in stock's): persistence, and dropping what has added up on the screen |
+| `can_sinc`, `sinc(on)` | ours (NULL in stock's): the sin(x)/x curve or straight lines ([Interpolation](#interpolation)) |
 | `force`, `run(on)`, `peak(on)` | a trigger now; start or stop, the setup kept (never waits); peak detect or sample |
 | `stop_soon`, `busy_ms`, `has_record` | ours (NULL in stock's): a Stop that lets a capture writing over the shown record finish; that capture's time left; a record to show |
 | `capture` | a full acquisition setup at the timebase, position and layers set, started |
@@ -537,7 +538,7 @@ ACQ:MDEP; `test_record` the new settings block and what stock keeps of it; `test
 (which resets the whole core, `AA`'s write too) is not noticed. Gateware needs found: **TRACE_GAIN's 8.8 bits** (at
 most 255.996) can't scale a stopped high-resolution record zoomed in V/div more than `nsum / 2^shift` times, the
 samples a count holds: 3 at 10 us/div with one channel, 5 at 20 us/div, 13 at 50 us/div, 4, 6 and 14 with two; the trace is then drawn
-flattened (`view_write` clamps it). The gain wants more bits or a shift of its own.
+flattened (`look_of` clamps it). The gain wants more bits or a shift of its own.
 
 `test_topbase` runs the rule on synthetic screens: squares clean, under a count of noise, with 15 and 40 % overshoot and clipped, pulses of
 1, 10 and 99 % within a count of their levels; sine, triangle, DC and noise at their extremes. `test_gw_meas` `amplitudes`: the same forms
@@ -560,7 +561,7 @@ record at the new scale and a channel's position moves its trace; Run captures a
   centre stays there and a panned view keeps its middle. The view is always drawn at the timebase set (`view_of`), also the old
   record a Stop found before a new setup's first one; its length, rate and format stay the record's.
 - **How far:** from 1/256 of a trace point a column (TRACE_START's step) to just under 256 (TRACE_STEP's 8 whole bits);
-  between two samples the gateware draws the straight line, as running. Past that the timebase and the position wait for Run, as
+  between two samples the gateware draws the curve or the straight line, as running. Past that the timebase and the position wait for Run, as
   every timebase did before (a toast: `Timebase 50us at Run`), and the record shows as it was taken, the time cursors at its scale: so
   the next Single's timebase can always be set, by key or `TIM:SCAL`. A 64K Single of 5 us/div goes from 5 ns to 20 us/div; one taken
   where its memory spans 16 divisions shows whole at the next step out.
@@ -572,7 +573,7 @@ record at the new scale and a channel's position moves its trace; Run captures a
   takes a full ring's positions modulo the ring, so the screen never passes the newest value (the oldest would follow) nor
   starts further back than the ring, twice the record.
 - **Vertical:** the samples hold the position they were taken at (`rec_pos`, beside `rec_range`). TRACE_GAIN and TRACE_POS draw
-  (sample - `rec_pos`) x gain + position; readings, WAV:'s preamble, references, the decoder's CH1 - CH2 and saved records take volts from
+  (sample - `rec_pos`) x gain + position, the gain the record's range over the V/div now ([Fine V/div](#fine-vdiv)); readings, WAV:'s preamble, references, the decoder's CH1 - CH2 and saved records take volts from
   `rec_pos`. Clipping is judged on the samples, so a clipped trace moved to the middle still reads `>`.
 - **What follows the shown scale:** TIM:SCAL?, TIM:OFFS?, the trigger marker, record map, cursors, decode labels, the 600
   points (WAV:VIEW?, saved references) and the measurements, which are of the points in view. WAV:PRE?, FRAM?, DATA? and ENV?
@@ -585,6 +586,131 @@ with any position but 0.
 Tests (`test_gw_zoom`): window, the 600 points before and after the pass, and the panel against the record at eight scales
 from 5 ns to 50 us/div, interleaved, peak, high resolution and roll before and after the ring's end; limits, HOR, pans to both
 ends, Run; a trace moved and its V/div changed with max, min, mean and RMS kept; the clip marks.
+
+## Fine timebases
+
+Timebase > Fine (`:TIMebase:VERNier`, Keysight's name; 2026-12-21), under our gateware only: the arrows and the Scale row step
+on a grid of two digits (1.0, 1.1 ... 9.9 of each decade, whole ns below 100 ns) and `TIM:SCAL` takes its value to three digits
+and whole ns, 5 ns to 10 s. Off puts the list's nearest step (by ratio) back. Nothing in the gateware is new: the capture's rate
+comes from the timebase in ns as before (`layout_fill`: SPAN_DIVS divisions in the memory, `ACQ_DIV` any whole divider), and the
+view's TRACE_STEP and TRACE_STEP_FINE place a column to 1/65536 of a point, so a fine timebase is drawn, zoomed, panned and measured
+as a listed one. With a set record length (`ACQ:MDEP`) 8000 samples don't fill the screen's 12 divisions at 5.4 to 7.9 and 10.7 to
+11.9 us/div (8.1 at 7.9 us/div); the whole memory, the default, always does. Stock's gateware has a fixed set of setups: there the row is muted, `VERN ON` is `-241`, and a stored fine timebase
+loads as its nearest step.
+
+A timebase is a 16-bit value (`timebase.h`): the list's index, or `0x8000 | e << 10 | m` for m x 10^e / 100 ns (m 100-999), made only
+by `timebase_of_ns`, so each time has one value and the list's own times stay their indexes. `si.timebase` carries it; the status
+block, the settings' core byte and a reference's header byte keep the nearest step for older builds and tools, the exact one beside
+it.
+
+Checked on an HDS242S under our gateware (2026-12-21, commit `68ceb27`, Gen Out on CH1, a 2 Vpp sine): at 3.47 us, 3.5 us,
+1.3 us, 37 ns, 13 ns and 1.3 ms/div `TIM:SCAL?` gave the value back, frequency and period read the generator's to 0.00 %,
+`WAV:PRE?`'s xinc was 1 / `ACQ:SRAT?`, and the screen's period matched (100 kHz at 3.47 us/div: 2.86 div, 2.88 expected, within a
+column); 150 ms/div rolls (with Mode Auto). Stopped, 3.47 to 3.4 to 3.5 us/div redrew the record, its frequency unchanged. Fine off went
+to 5 us/div; Fine and 3.47 us/div survived a power cycle and a restart through the loader. The Scale row, F1's Left/Right (3.3 to
+3.6 us) and a reference's toast and `REF1:SET?` (`3.470e-06`) gave the fine values.
+
+Tests: `test_timebase` (rounding, names, the grid, a fine setup's window), `test_gw_zoom` `fine` (a Single at 3.47 us/div drawn
+against its record, its period, a fine step stopped, Fine off), `test_settings_acq` (stored and applied under both gateware).
+
+## Fine V/div
+
+Channel > Fine (`:CHANnel<n>:VERNier`, Keysight's name; 2026-12-21), a switch per channel, under our gateware only: Up/Down and the V/div
+row step 1.0, 1.1 ... 9.9 of each decade, and `CHAN<n>:SCAL` takes its value to three digits, within 10 mV to 10 V at the BNC. Off
+puts the nearest step (by ratio) back. Stock's gateware: the row is muted, `VERN ON` is `-241`, a stored fine value loads as its nearest step.
+
+Checked on an HDS242S (2026-12-21, commit `5fb3e17b`, a 1 kHz sine from Gen Out through a 1X probe): at 1.1, 0.72, 0.51, 0.35, 0.26 and 0.21 V/div the
+trace was as tall as it should be within 1 row (2.2 of 192 at 0.26), Pk-pk 2.02 to 2.16 V for 2 V and `WAV:DATA?` the same; stopped, one
+record redrew right at four V/div; across the relay (0.19 to 0.21 V/div) 0.50 to 0.53 V for 0.5 V; the switch, V/div and level
+survived a power cycle; two channels keep their own. The zero line and the level's marker are off by the same counts as at a 1-2-5
+step (up to 1.8 at -3 div, the position DAC's; the crossing 0.5 to 1.8 below the level's marker), so by more rows: 3.9 at 0.21 V/div. The least sine that
+triggers is 10 counts at the best level, at a step as at 0.21 V/div, where that is 0.95 division.
+
+There is no new analog range and nothing new in the gateware. A fine V/div is measured at the next coarser step, its *range*, so what
+fits the screen fits the ADC, and TRACE_GAIN (8.8 bits, rounded) magnifies it by range / V/div: up to 2.5 times, 10 to 25 counts a division
+instead of 25 (2.1 V/div: the 5 V range, x2.38, 10.5 counts). Owon's unused gain codes, which may be steps between, are not used.
+VRT_TRIM and the rest of the calibration are the range's. The attenuator moves where the range crosses 200 and 500 mV, as ever: with
+a fine V/div between 200 and 210 mV.
+
+Two scales follow, one for each kind of number, and every user of a V/div takes one of them:
+
+- **Samples count 25 to a division of the range** (`range`, `rec_range`): the readings, `WAV:`'s preambles and `WAV:VIEW?`, `WAV:MEAS?`,
+  Span Record, saved records and their CSV, the decoder's CH1 - CH2, a reference's points, clipping (`>`, `<`: the ADC's end, not the
+  screen's), the trigger's registers, its hysteresis, and Self calibration's trims.
+- **Rows are 25 to a division of the V/div shown** (`uv`, in microvolts at the BNC): its name, `CHAN<n>:SCAL?`, the position and
+  `CHAN<n>:OFFS`, the cursors, the trigger level's marker and its limit of +-4 divisions, and TRACE_GAIN.
+
+The position is in rows, and the DAC moves the samples by as many counts of the range; TRACE_POS takes the difference off (`look_of`), so 0 V is
+drawn at the position, and at any position the screen's 8 divisions stay within the ADC. The trigger level is whole counts of the range, so
+its steps on the screen are up to 2.5 rows; the arrows move it about 0.2 division, 2 to 5 counts. The hysteresis stays 12 counts, which is what
+the converter's noise is measured in, so on the screen it grows with the gain: a signal has to swing up to 1.2 divisions to trigger
+where at a step half a division does.
+
+Running, a V/div changed within its range writes the view alone (`fh_rescale`): no capture, average or roll starts again. Another
+range restarts the capture as before, and the gain goes with its first picture (`begin`). Between captures that the MCU starts itself
+(longer than 33 ms) the picture on the screen keeps the old scale until the next record, as after a change of step. Persistence
+starts again. Stopped, any V/div draws the stored record.
+
+High resolution: a sum of n samples takes 256 / n of TRACE_GAIN's 256, so at least three a value are taken with one channel (it was two
+at 8 us/div alone). With `ACQ:MDEP 4000` two remain at 8 to 11.9 us/div, and there more than 2 is drawn as 2 (the readings are right).
+
+Stored: the core's `ch<n>_range` is the nearest step, for older builds, and the level is kept in that step's counts, so they find the same volts
+within a count. The exact V/div and the switch take 12 bits a channel in Acquire's block (`vdiv.h` `vdiv_code`), and both trigger levels also
+their count of the range in the trigger's block, since +-4 divisions of a fine V/div reach past the nearest step's. A reference keeps its range,
+whose counts its points are, and the fine V/div in header bytes 26-27: *Fixed* draws it as tall as it was, an older build at the range's scale.
+
+Tests: `test_vdiv` (every value of three digits: range, nearest step, name, code; rounding, the grid), `test_scope_keys` (arrows, level
+steps and limits at five positions, Fine off), `test_scope_ui` (the row, marker, cursors, references), `test_settings_acq` under both gateware,
+`test_gw_zoom` `fine_vdiv` (running at nine V/div and positions: gain, rows, readings; a Single and its level against the panel, then at six other
+V/div; high resolution, averages, roll), `test_gw_scpi` `fine_vdiv` (readings, `WAV:VIEW?`, `WAV:DATA?` and the level agree, running and
+stopped), `test_gw_selfcal` and `test_gw_meas` (fine V/div given back), `test_gw_fast` (persistence).
+
+## Interpolation
+
+Display > Interpolation, Sinc or Linear (`DISP:CONT INTERPOLATION`, OpenOSC's name and order; owner, 2026-12-21: Sinc is the default on
+every model), with an image that has FEATURES bit 9. The gateware draws the sin(x)/x curve through the samples, 16 taps at 64 places
+between two of them, where it drew straight lines; `trace_sinc.v` puts out four values a column, and rows, brightness, persistence, the
+600 points and MEAS are of those.
+
+**Checked on an HDS242S** (2026-12-21, image 32AC5CA2, a 1X probe on Gen Out): sines of 1, 5 and 10 MHz at 100 to 5 ns/div with one channel and two:
+frequency and period exact in both modes, Pk-pk with Sinc never under Linear's (10 MHz: 1.12-1.14 V against 1.10), rise time 29.6 ns
+against 32.0 at 10 MHz. The gain shows most with two channels at 20 MHz (well past the 1X probe's bandwidth, so only the look counts there), where Linear's crests are flat or pointed and differ from one to the next. With **one** channel
+small bumps stay on fast slopes in both modes, *likely* the halves of the interleaved ADC not matching (self calibration's image step
+wasn't run first). A 1 MHz square's preshoot grew by one count of 100; the probe's edge, some 50 ns, was too slow to show the ringing computed for faster ones.
+`viewcheck.py` passes, `WAV:DATA?` is the same bytes in both modes, the choice survives a power cycle, and the panel ran at 33 frames a second.
+
+**The capture rate:** 7,575 a second in both modes with the whole memory. A shorter record waits for the pass, some 115 us: with `ACQ:MDEP 8000`
+8,600 a second with Sinc against 30,300 with Linear. So Linear is the choice for the most captures of short records.
+
+- **When** (`curved` in `scope_hw_fh.c`): at a sample a column or less, on a record of every sample (DIV 1), so to 100 ns/div with one
+  channel and 200 with two. A record the divider thinned holds what lies above half its rate folded back, and the curve would ring about
+  13 % at every edge however far it is zoomed, so it keeps its lines; so do peak's pairs and roll. Peak and high resolution are plain
+  samples at these timebases, so they take it; averages and segments too. The gateware by itself refuses pairs, a ring
+  written through and more than a sample a column, not a thinned record.
+- **TRACE_INTERP is part of the view** (`struct look`): written with it before TRACE_CTRL, so the setting acts at once, running
+  and stopped, and only where it changes the drawing; a picture kept after a Stop then gives way to the last capture. Persistence starts
+  again (`struct placed`). Without the bit the register is never written.
+- **Readings:** a point of MEAS is a quarter of a column then, so its rate is 100 over the s/div (`m->rate_hz`), in place of the
+  record's; periods, widths, rise and fall times and the screen's frequency count in that. After a change the set on the screen
+  is the old view's for a frame or two, in the old view's points: `set_note` keeps which it is (TRACE_CTRL bit 6 before each write that
+  clears it), so a reading then is late but not wrong. Period and widths no longer step by a sample. Maximum and minimum include what
+  the curve swings past the samples, as the picture does, so `>` can also come from that near the screen's edge.
+- **The readout before a pass** (`screen_curve`, `sinc.c`) works out the same 1,201 values from the record, to the bit, so `WAV:VIEW?`,
+  a reference saved and the amplitude's points don't depend on the moment. An average is read with its 16 bits for it. The
+  table (`sinc_coef.h`, 1 KB, generated with the gateware's) lies past the fast flash; some 5 ms a channel, estimated.
+- **On the samples stay** `WAV:DATA?`, `FRAM?`, `ENV?`, `PRE?` and `WAV:MEAS?`, saved waveforms, the decoders, Span Record, the trigger
+  and the counters. The trigger's crossing is still a straight line's between two samples (`ACQ_FRAC`), so a trace may cross the
+  level a little off the marker (in the model up to 0.6 ns at the foot of a 24 ns edge; `test_gw_scpi` `view_axis`).
+- **Stored** in the switches block's first spare byte (offset 250, 1 Linear), kept as it was under stock's gateware or an older image.
+
+Tests: `test_sinc` (the filter against sines to 100 MHz at 250 MS/s, flat records, its two halves, the ends of the range),
+`test_gw_curve` on the model: `exact` and `formats` (the 600 points before a pass, from it, and by the filter over the record read
+back, the same to the count, and the panel: 5 to 100 ns/div, one and two channels, past the record's ends, a fine V/div, Linear,
+averages, segments, peak and high resolution, a thinned record), `readings` (periods, widths, edges and swing of sines of 10 to
+50 MHz and of squares with 6, 11 and 22 ns edges), `setting` (running, stopped, with persistence, over an init, and the period
+read before the new picture), `without` (the bit read as 0: lines, 250 MS/s points, nothing written). `test_gw_scpi`
+`view_curve` (`WAV:VIEW?` against the screen's points, `WAV:DATA?` the same either way), `test_settings_acq` under both gateware,
+`test_record`, `test_menu_scpi`. `test_gw_zoom` and `test_gw_display` take the trace between two samples from the curve.
 
 ## Fault recovery
 
@@ -618,7 +744,7 @@ VERSION stays `0001` while registers are added, so a build can meet an image tha
 the boot's log names an image that lacks one this build uses (`SCOPE_HW_FEATURES_USED`), `:DEBug:GATEware:FAULt RESet` is refused
 without its bit, and `gen.c` reads GEN_ZERO back after writing it and logs a difference (the shut group then isn't at this unit's
 0 V). Without bit 2 the firmware starts each capture itself, as before; without bit 3 maximum and minimum are the last
-capture's; without bit 4 Persistence is greyed and refused. None of it stops the scope.
+capture's; without bit 4 Persistence is greyed and refused; without bit 9 Interpolation is, and the trace is lines. None of it stops the scope.
 
 ## Captures that follow by themselves
 

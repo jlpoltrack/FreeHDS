@@ -69,6 +69,7 @@ void dec_reset(struct dec_result *r) {
     r->n = 0;
     r->overflow = false;
     r->lost = 0;
+    r->good = 0;
 }
 
 bool dec_push(struct dec_result *r, uint32_t start, uint32_t end, uint32_t value, unsigned flags) {

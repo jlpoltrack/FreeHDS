@@ -6,6 +6,7 @@
 #include "scope_keys.h"
 #include "ui/menu_scope.h"
 #include "ui/widgets.h"
+#include "vdiv.h"
 
 #define MIN_PP_COUNTS 5     // less swing than this (0.2 div) is no signal: 1 V/div read 2-3 counts of noise on the scope
 #define SETTLE_MIN_MS 300U  // after a change: at least this, or the window's time twice over, at most 2.5 s
@@ -44,7 +45,8 @@ static struct {
     uint32_t round_start, ready_at, start, extra;  // extra: blocking time of this round's changes, not in `now`
     int progress;
     struct {
-        uint8_t tb, range[2];
+        uint16_t tb;
+        uint32_t uv[2];  // V/div
         enum scope_sweep sweep;
         bool running;
         enum scope_edge edge;
@@ -112,11 +114,11 @@ static void read_sig(int ch, struct sig *s) {
 }
 
 // True when it moved a channel (and the timebase back) to look again
-static void range_to(int ch, int r) {  // a V/div change, counting the relay's wait
+static void vdiv_to(int ch, uint32_t uv) {  // a V/div change, counting the relay's wait
     struct scope_channel c;
     scope_channel(ch, &c);
-    if ((c.range >= 5) != (r >= 5)) st.extra += RELAY_MS;
-    scope_set_range_ch(ch, r);
+    if ((c.range >= 5) != (vdiv_range(uv) >= 5)) st.extra += RELAY_MS;
+    scope_set_vdiv_uv(ch, uv);
 }
 
 static bool search_down(uint32_t now) {
@@ -126,7 +128,7 @@ static bool search_down(uint32_t now) {
             struct scope_channel c;
             scope_channel(ch, &c);
             if (c.on && c.range > search[st.search]) {
-                range_to(ch, search[st.search]);
+                vdiv_to(ch, vdiv_step_uv(search[st.search]));
                 moved = true;
             }
         }
@@ -151,7 +153,7 @@ static void restore(void) {
     for (int ch = 1; ch <= 2; ch++) {
         struct scope_channel c;
         scope_channel(ch, &c);
-        if (c.on && c.range != st.was.range[ch - 1]) scope_set_range_ch(ch, st.was.range[ch - 1]);
+        if (c.on && c.uv != st.was.uv[ch - 1]) scope_set_vdiv_uv(ch, st.was.uv[ch - 1]);
     }
     if (st.was.segs) scope_set_segments(true);
     scope_set_sweep(st.was.sweep);
@@ -180,7 +182,7 @@ void autoset_start(uint32_t now) {
     for (int ch = 1; ch <= 2; ch++) {
         struct scope_channel c;
         scope_channel(ch, &c);
-        st.was.range[ch - 1] = c.range;
+        st.was.uv[ch - 1] = c.uv;
     }
     scope_set_sweep(SCOPE_SWEEP_AUTO);  // also runs: a Normal or Single sweep without a trigger measures nothing
     scope_set_timebase(survey[0]);
@@ -234,7 +236,7 @@ static void finish(const struct sig sg[2], int lead, char *toast, size_t n) {
         ui_fmt_si_short(f + 1, sg[lead - 1].hz, "Hz");
     }
     char mid2[12];
-    cat(mid2, sizeof mid2, " ", ui_timebase_names[si.timebase], 0);
+    cat(mid2, sizeof mid2, " ", sk_timebase_name(si.timebase), 0);
     char tail[28];
     cat(tail, sizeof tail, mid2, f, 0);
     cat(toast, n, head, tail, 0);
@@ -248,16 +250,16 @@ static int step_ranges(const struct sig sg[2]) {  // returns the number of V/div
         struct scope_channel c;
         scope_channel(ch, &c);
         if (s->valid) st.seen |= (uint8_t)(1U << (ch - 1));
-        if (s->on && !s->valid && !(st.seen >> (ch - 1) & 1U) && c.range != st.was.range[ch - 1]) {
-            range_to(ch, st.was.range[ch - 1]);  // the search lowered it and found nothing here: back to what it was
+        if (s->on && !s->valid && !(st.seen >> (ch - 1) & 1U) && c.uv != st.was.uv[ch - 1]) {
+            vdiv_to(ch, st.was.uv[ch - 1]);  // the search lowered it and found nothing here: back to what it was
             changed++;
         }
         if (!s->on || !s->valid) continue;
         int want = autoset_pick_range(s->hi, s->lo, c.pos / 25.0, s->probe);
         if (s->clipped && want <= c.range) want = c.range + 1;  // the extremes are only lower bounds
         if (want > c.range && !scope_range_settable(want)) continue;
-        if (want != c.range && scope_range_settable(want)) {
-            range_to(ch, want);
+        if (scope_range_settable(want) && vdiv_step_uv((unsigned)want) != c.uv) {  // a fine V/div gives way to a step
+            vdiv_to(ch, vdiv_step_uv((unsigned)want));
             changed++;
         }
     }

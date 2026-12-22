@@ -32,15 +32,19 @@ static struct dec_cfg {
 #define BITS_MAX 65536U  // samples a whole record has: one channel's, or half of it for each of two
 static uint8_t bits[BITS_MAX / 8U];  // the decoded lines, thresholded; a short record's CH2 on its way to CH1 - CH2
 static struct dec_item items[DECODE_MAX];
-static struct dec_result res = {items, DECODE_MAX, 0, false, 0, 0};
+static struct dec_result res = {items, DECODE_MAX, 0, false, 0, 0, 0};
 static struct decode_status st;
 static bool (*gate)(void);  // false while deep_buffer() is lent to another screen (main.c: the meter's trend)
 static uint32_t done_key;   // the stop and the probes it was made with, and the settings
 static struct dec_cfg done_cfg;
+static enum decode_state done_state;  // and what it gave
 static bool fresh;          // res and st come from a decode with the present settings (DEC:DATA? replies them)
+static bool can_inv;        // CAN last read right the other way round only
+static uint8_t can_miss;    // running captures since a CAN frame read right
 
 static void stale(void) {  // a setting changed: the last result no longer answers for it
-    fresh = false;
+    fresh = can_inv = false;
+    can_miss = 0;
     st.state = DECODE_NONE;
 }
 
@@ -69,6 +73,12 @@ bool decode_rx(void) { return cfg.proto == DECODE_CAN ? !cfg.can_diff : cfg.rs48
 void decode_set_rx(bool rx) {
     if (cfg.proto == DECODE_CAN) cfg.can_diff = !rx;
     else cfg.rs485_rx = rx;
+    stale();
+}
+
+SLOW void decode_defaults(void) {
+    cfg.rs485_rx = cfg.can_diff = 0;
+    cfg.baud = cfg.can_rate = 0;
     stale();
 }
 
@@ -162,6 +172,35 @@ static enum decode_state grab(int ch, bool pair, int slot, bool invert, struct d
     return DECODE_OK;
 }
 
+#define CAN_LOOK 4U   // running captures (0.5 s each) between looks the other way round at a line that reads neither way
+#define CAN_KEEP 20U  // and without a frame until a line found the other way round is taken as the input has it again
+
+// CAN as the input has it; where no frame reads right so, the other way round if one does (CANH alone on a probe,
+// CANH - CANL with the leads swapped). Without one either way, the way last found stays, so the tag doesn't flicker.
+SLOW static void run_can(const struct dig *d, const struct can_cfg *c) {
+    can_decode(d, c, &res);
+    if (res.good) {
+        can_inv = false;
+        can_miss = 0;
+        return;
+    }
+    struct scope_info si;
+    scope_info(&si);
+    bool look = can_inv || !si.running || can_miss % CAN_LOOK == 0;
+    if (si.running) can_miss++;
+    if (!look) return;
+    for (uint32_t i = 0; i < (d->n + 7U) / 8U; i++) bits[i] = (uint8_t)~bits[i];  // D's
+    if (!can_inv) {
+        struct dec_result none = {0};  // no room for items: RES keeps the first reading's
+        can_decode(d, c, &none);
+        if (!none.good) return;
+    }
+    can_decode(d, c, &res);
+    st.inverted = true;
+    if (res.good) can_miss = 0;
+    can_inv = can_miss < CAN_KEEP;
+}
+
 // UART, RS-232, RS-485, LIN and CAN: one line (or CH1 - CH2) at the set or detected rate
 static enum decode_state run_serial(void) {
     struct dig d;
@@ -193,7 +232,7 @@ static enum decode_state run_serial(void) {
         struct can_cfg c = {spb, (float)cfg.can_sp / 1000.0f, (float)st.rate_hz / (float)cfg.can_drate,
                             (float)cfg.can_dsp / 1000.0f};
         if (c.dspb > spb) c.dspb = spb;  // never slower than the nominal rate (an AUTO one above the data rate)
-        can_decode(&d, &c, &res);
+        run_can(&d, &c);
     }
     else uart_decode(&d, spb, &cfg.fmt, &res);
     if (p == DECODE_MODBUS) modbus_frames(&res, d.n, spb, &cfg.fmt, st.baud, (float)st.rate_hz / 1e6f);
@@ -229,10 +268,6 @@ static enum decode_state run_pair(void) {
 }
 
 int decode_capture(void) {
-    if (usb_tx_busy() || closed()) {  // the reply may still be going out of deep_buffer(), or it is lent
-        st.state = DECODE_BUSY;
-        return -1;
-    }
     struct scope_window w;
     scope_window(&w);
     struct scope_info si;
@@ -242,10 +277,16 @@ int decode_capture(void) {
     scope_channel(2, &c[1]);
     // Stopped, a long record is decoded once, not twice a second (a whole one takes some 0.1 s)
     uint32_t key = si.stops << 12 ^ (uint32_t)c[0].probe << 1 ^ (uint32_t)c[1].probe;
-    key ^= (uint32_t)si.timebase << 27;  // zoomed: the list's room is in divisions
+    key ^= (uint32_t)si.timebase * 0x9E3779B1U;  // zoomed: the list's room is in divisions (a fine one's 16 bits mixed in)
     if (!si.running && fresh && w.len > DEEP_LEN && w.len == st.len && key == done_key &&
-        !memcmp(&cfg, &done_cfg, sizeof cfg))
+        !memcmp(&cfg, &done_cfg, sizeof cfg)) {
+        st.state = done_state;  // a try while a reply went out may have left Busy
         return st.state == DECODE_OK ? res.n : -1;
+    }
+    if (usb_tx_busy() || closed()) {  // the reply may still be going out of deep_buffer(), or it is lent
+        st.state = DECODE_BUSY;
+        return -1;
+    }
     done_key = key;
     memcpy(&done_cfg, &cfg, sizeof cfg);
     dec_reset(&res);
@@ -259,11 +300,13 @@ int decode_capture(void) {
     st.trig_known = !w.roll;
     st.trig = st.trig_known ? (int32_t)(w.trig < 0 ? w.trig - 0.5 : w.trig + 0.5) : 0;
     st.baud = 0;
+    st.inverted = false;
     memset(st.lv, 0, sizeof st.lv);  // a one-channel decode left the second channel's levels from an earlier pair
     st.captures++;
     st.state = cfg.proto == DECODE_OFF ? DECODE_NONE : decode_has_baud(cfg.proto) ? run_serial()
                : decode_single(cfg.proto) ? run_single()
                                           : run_pair();
+    done_state = st.state;
     fresh = cfg.proto != DECODE_OFF && st.state != DECODE_TIMEOUT;
     return st.state == DECODE_OK ? res.n : -1;
 }
@@ -470,15 +513,15 @@ static int q_data(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 // DEC:RES? -> status,protocol,events (OpenOSC's first three) then ours: rate Hz, baud, low, high, low2, high2 (levels in
-// counts), overflow (1: more items than DECODE_MAX). Status: OK, NONE (nothing captured yet), NOSIGNAL, SLOW (under 4
-// samples a bit), TIMEOUT, BUSY.
+// counts), overflow (1: more items than DECODE_MAX), inverted (1: CAN read the other way round, run_can). Status: OK,
+// NONE (nothing captured yet), NOSIGNAL, SLOW (under 4 samples a bit), TIMEOUT, BUSY.
 static int q_result(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_str(out, state_names[st.state]);
     scpi_out_bytes(out, ",", 1);
     scpi_out_str(out, proto_names[st.proto]);
     long v[] = {res.n, (long)(st.rate_hz + 0.5), (long)st.baud, st.lv[0].low, st.lv[0].high, st.lv[1].low, st.lv[1].high,
-                res.overflow};
+                res.overflow, st.inverted};
     for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
         scpi_out_bytes(out, ",", 1);
         scpi_out_int(out, v[i]);

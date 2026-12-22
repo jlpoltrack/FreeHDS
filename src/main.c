@@ -51,6 +51,7 @@
 #include "shots.h"
 #include "logs_app.h"
 #include "shots_scpi.h"
+#include "timebase.h"
 #include "refs.h"
 #include "refs_app.h"
 #include "ui/gfx.h"
@@ -149,7 +150,7 @@ static void scope_update_status(void) {
     status.scope_polls = si.polls;
     status.scope_trig_polls = si.trig_polls;
     status.scope_minmax = (uint16_t)si.max | ((uint32_t)(uint16_t)si.min << 16);
-    status.scope_setting = si.timebase | ((uint32_t)si.range << 8) | ((uint32_t)si.running << 16);
+    status.scope_setting = timebase_nearest(si.timebase) | ((uint32_t)si.range << 8) | ((uint32_t)si.running << 16);
     status.scope_fallbacks = si.fallbacks;
     status.readouts = si.readouts;
     status.readout_timeouts = si.readout_timeouts;
@@ -194,7 +195,7 @@ static void scope_log(void) {
 #else
 #define VERSION_L ""
 #endif
-#define VERSION "0.21.1" VERSION_E6 VERSION_G VERSION_L
+#define VERSION "0.22.0" VERSION_E6 VERSION_G VERSION_L
 
 static bool loader_requested, uart_loader_requested;
 
@@ -269,8 +270,9 @@ static void usb_start(void) {
 // One event from the key layer (keyev.c): a tap acts on press, a hold or repeat is another event after it.
 // A press that only woke the dimmed screen does nothing, and nor do its hold and repeats; an injected one acts.
 static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint32_t now) {
-    // A host's paused record: the key acts on the running scope; Play's Stop keeps that record (zoyi_scpi.c before_set)
-    if (ev->key != KEY_PLAY) zoyi_scpi_release();
+    // A host's paused record: the key acts on the running scope, or on the paused one while a reply still reads from it
+    // (scope.c ends the pause where it must); Play's Stop keeps that record (zoyi_scpi.c before_set)
+    if (ev->key != KEY_PLAY) zoyi_scpi_key();
     switch (ev->type) {
     case KEYEV_PRESS:
         if (ev->injected) {
@@ -471,8 +473,9 @@ int main(void) {
             power_off("power key", 0);
         }
 
-        // Auto-off waits while a host has configured USB or the generator drives its output
-        enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on() || selfcal_active() || logs_app_meter_log() || gateware_busy());
+        // Auto-off waits while a host has configured USB, the generator drives its output or the limit alarm watches
+        enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on() || selfcal_active() || logs_app_meter_log() ||
+                                                                meter_ui_alarm_watching() || gateware_busy());
         if (pe == PM_BATTERY_WARN) modes_toast("Battery low", now);
         else if (pe == PM_AUTO_OFF) power_off("auto off", "Powering off");
         else if (pe == PM_BATTERY_OFF) power_off("battery low", "Battery low");

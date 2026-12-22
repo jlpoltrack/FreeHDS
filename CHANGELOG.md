@@ -4,6 +4,87 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## 0.22.0 (2026-12-21)
+
+- **Current clamp on the meter:** Settings > Meter > Current clamp shows DC and AC mV and V in amperes by the clamp's factor (1, 10 or
+  100 mV/A, or any from 0.10 to 10000), in the big digits, the statistics, the trend and the meter log. The top bar then reads `CLAMP DC`
+  or `CLAMP AC`; no current function is ever selected, and the voltage warning still goes by the volts. SCPI: `SYST:DMM:CONT CLAMP`,
+  `CLAMPPRESET`, `CLAMPFACTOR`. Checked on an HDS242S with open leads (0.16 mV read as 0.0016 A at 100 mV/A), not yet with a clamp.
+- **Limit alarm on the meter:** Settings > Meter > Limit alarm turns the reading orange, shows `ALARM HI` or `ALARM LO` and beeps (at once,
+  then every 3 s) above a limit, below one or outside two, on the value in the big digits: relative, clamp and scaled loop included. It has
+  a unit and pauses, saying so, on readings of another quantity, held ones, and in continuity and the diode test. `OL` in volts and amperes is past the limit; in other units it never alarms. Kept over
+  power-off with its exact limits. SCPI: `SYST:DMM:CONT ALARM`, `ALARMUNIT`, `ALARMHIGH`, `ALARMLOW`. Watching, pausing and a power cycle
+  checked on an HDS242S; passing a limit and the beeps in host tests only.
+- **System > Dim after offers 10 and 30 minutes** too (`SYST:DISP:TIM 600` and `1800`, as OpenOSC). 0.20.0 to 0.21.1 dim after 5 minutes
+  with either.
+- **The settings record is longer than 256 bytes now** (288). Going back to 0.20.0 or later keeps every setting that version knows;
+  0.19.0 and older can't read the longer record and start from the last one an old version wrote, or from the defaults.
+- **Fine timebases** (FreeHDS's own FPGA design): Timebase > Fine (`:TIMebase:VERNier`) lets the arrows and the Scale row
+  step between the 1-2-5 steps (1.0, 1.1 ... 9.9 of each decade) and `TIM:SCAL` take any value to three digits, such as
+  3.47 us/div. Captured, drawn, zoomed and measured as the listed ones; kept in the settings and in saved references.
+  Checked on an HDS242S.
+
+- **Fine V/div** (FreeHDS's own FPGA design): Channel > Fine (`:CHANnel<n>:VERNier`), a switch per channel, lets Up/Down and the V/div
+  row step between the 1-2-5 steps (1.0, 1.1 ... 9.9 of each decade) and `CHAN<n>:SCAL` take any value to three digits, such as
+  2.35 V/div, from 10 mV to 10 V at the input. The next coarser step's samples are magnified on the screen, so readings, cursors, the
+  trigger level, `WAV:` replies, references and saved records stay right in volts; kept in the settings, which an older version reads as
+  the nearest step. Checked on an HDS242S.
+- **The trace at the fastest timebases is the sin(x)/x curve through the samples** (FreeHDS's own FPGA design, from the image that
+  comes with this version; 100 ns/div and faster with one channel, 200 with both), where straight lines joined them. The screen's
+  readings (Vpp, maximum, minimum, mean, RMS, period, widths, rise and fall time), `WAV:VIEW?` and new references are of the curve;
+  saved waveforms, `WAV:DATA?`, decoding, Span Record and the trigger stay on the samples. Settings > Display > Interpolation
+  (`DISP:CONT INTERPOLATION,0|1`) goes back to Linear, better for edges with fewer than about two samples in them, where the curve
+  rings before the edge. Kept in the settings; an older FPGA image draws lines as before. Checked on an HDS242S.
+- **F1's card fits a fine V/div beside a fine timebase:** where the pair is too wide, to two digits (`89mV 8.9ms`); three digits of a
+  fine timebase ran past the card's edge beside the wider V/div names.
+
+- **The OpenOSC Panel reads the scope's status and settings in two lines** (`ACQ:STAT?`, `ACQ:SETT?`, OpenOSC's grouped reads)
+  instead of 35 queries: over USB on an HDS242S, 5 ms instead of 74, and about twice the trace updates. Not yet tried over Bluetooth.
+
+- **The OpenOSC Panel sets and follows the meter:** the scope takes the meter's commands as OpenOSC's `DMM:<command>` too
+  (`DMM:CONF:VOLT:DC`, `DMM:FUNC?`, `DMM:AUTO`, `DMM:RANG`), the form the panel sends, where every click on a function was refused and
+  the panel always read "DC Voltage". `SYST:DMM:RANG:LIST?` gives mV, mA and A their own one range (mV listed all the volts
+  ranges, currents none), and `RANG?` in A is 1. Checked with the panel on an HDS242S.
+- `ACQ:INT?` and `ACQ:INT:STAT?` (interleaving: always by itself, and whether it runs) and `DISP:CONT? POSITION<n>` (no shift) are answered,
+  the first two in the panel's grouped reads as well.
+
+- **CAN decoding reads the signal either way round:** with CANH alone on a probe, or CANH and CANL swapped on the two channels, the
+  frames are shown all the same and the tag says so (`CAN 500k inv`); `DEC:RES?` has a new last field for it. The right way round comes
+  first and is unchanged; the other is kept only once a whole frame reads right (CRC and end). Checked on an HDS242S with a
+  125 kbit/s frame from its generator, both ways up: shown within 0.5 s. While running, a frame's box is as wide as its text: a CAN ID and
+  its CRC stood in empty boxes.
+- `tools/featcheck.py`'s `wgen` checks where the generator's edge lies with the firmware's own delay (within 12 ns of the trigger)
+  instead of writing another one, which the firmware took back. Passes on an HDS242S (edge 3 to 6 ns early).
+
+- The browser flasher, README and user guide name the family FreeHDS runs on (Owon's HDS25, HDS242 and HDS272,
+  with or without the generator, S) instead of the HDS25S alone, and say which models are tested.
+- **The widest trigger levels** in the top bar (`-159.2mV`) no longer lose their last pixels beside the widest sample rate.
+- **The decode strip shows a frame that starts under the protocol's tag**, from the tag's end on with its box open there; it was left
+  out. Running, the first frame of the list is no longer lost behind a long tag (`RS-232 115200`). Checked on an HDS242S.
+- **A stopped decode no longer stays "busy"** after a computer read from the scope at the wrong moment (long records of FreeHDS's own
+  FPGA design): the frames were gone from the strip until Run. Checked on an HDS242S.
+- **Decode boxes at 5-50 ns/div (100 with two channels) under Owon's FPGA design** sit under their frames when stopped; they were drawn
+  several times too narrow, in the wrong place. Not yet checked on a scope. FreeHDS's own FPGA design was right already.
+- **`SYST:WIRE:RSSI?` with a parameter other than a level** (a whole number from -127 to 0, as the BLE bridge appends it)
+  answers `NAN` with error `-108`, as OpenOSC refuses one, instead of `NAN,NAN,0`.
+- **MDIO decoding reads the data just before MDC's rising edge** instead of just after it, so a PHY that changes MDIO right
+  after a slow edge is read right. Host tests only, not yet tried on a bus.
+- **A key pressed while a computer reads both channels no longer mixes two records** (`WAV:FRAM?`, `WAV:ENV?`): the second channel
+  comes from the same record, or, when the key restarted the capture (timebase, Run, ...), arrives as 128s with error `-230`
+  queued; it was a newer record's under the same number, without an error. A long record's reply (over 8000 values) now
+  survives a key that leaves the capture alone. A frame asked right after `RUN` is one record's too. Checked on an HDS242S.
+- **The BLE bridge sleeps again after a query that never got its reply**, within 20 s; a host polling more often than every
+  10 s kept it awake for good. Host tests only; it takes a bridge update.
+- **Restore defaults resets CAN's decode input and bit rate** as well; they stayed as set, while RS-485's input and the baud went back.
+- **Modbus decoding of a long record with more than 200 bytes** no longer shows the middle of a frame as an address and a
+  function when the sender is slightly faster than the set baud. Found by random records; host tests only.
+- **The command-line probe tools refuse Owon's newer boards with a 1 MB MCU** (an HDS242S with V11, for one: [models](docs/models.md#the-1-mb-boards)) by
+  the chip itself, before anything is halted or written: installing, restoring, the SPI flashes and the backup. The browser
+  flasher did so already. Simulated only.
+- **`mcuflash.py write-stage0`** (SWD) refuses, before it erases anything, a scope without a loader slot the new stage 0 can
+  start (another flash layout, or both slots erased or damaged) and says to write `install.bin` with `write-app` instead;
+  one damaged slot is no obstacle. It also refuses a stage 0 of a later layout. Simulated only, not yet run on a scope.
+
 ## 0.21.1 (2026-12-21)
 
 - **The browser flasher follows the scope through its restart with the new FPGA image** and says done once the scope is back

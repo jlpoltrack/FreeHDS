@@ -18,7 +18,8 @@ module tb_acq;
     wire       [15:0] wdata, rdata, rd_acq, rd_rec;
     wire     [AW-1:0] r_mask, r_base;
     wire              r_split = !r_mask[AW-1], r_bank = r_base[AW-1];   // in a half, which
-    acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end),
+    acquire #(.AW(AW)) acq (.clk(clk), .gen_cycle(1'b0), .v_gnt(1'b0), .v_val(1'b0), .rdata(16'd0),
+                            .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end),
                             .rd_busy(rd_busy), .p_busy(1'b0), .p_mask({AW{1'b1}}), .p_base({AW{1'b0}}), .rd(rd_acq),
                             .s_a(s[7:0]),
                             .s_b(s[15:8]), .we(we), .waddr(waddr), .wdata(wdata), .first(first),
@@ -32,7 +33,8 @@ module tb_acq;
     readout #(.AW(AW)) out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end),
                             .rd(rd_rec), .first(first), .req(o_req), .addr(o_addr), .gnt(o_gnt), .val(o_val),
                             .rdata(rdata));
-    record_port #(.AW(AW)) port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
+    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+                                   .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(d_req), .b_addr(d_addr), .b_gnt(d_gnt), .b_val(d_val), .a_mask(r_mask),
                                    .a_base(r_base), .b_mask(r_mask), .b_base(r_base), .raddr(raddr));
     wire integer      m_wrong, m_hits;        // words read unlike the memory's; reads at a word being written

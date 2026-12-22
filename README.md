@@ -1,12 +1,14 @@
 # FreeHDS
 
-Open-source replacement firmware for the Owon HDS25S handheld oscilloscope, multimeter and signal generator
-(GD32F303VET6 MCU, Anlogic EG4X20 FPGA). It replaces Owon's application and leaves Owon's bootloader and the unit's
-calibration untouched. It also has its own FPGA design, [custom gateware](#custom-fpga-gateware) in place of Owon's (in development, not yet released). Its UI and SCPI commands follow [OpenOSC](https://github.com/bve/OpenOSC) (ZOYI ZT703S/ZT706S);
+Open-source replacement firmware for Owon's HDS25, HDS242 and HDS272 (with or without the generator, S): handheld
+oscilloscopes with a multimeter (GD32F303VET6 MCU, Anlogic EG4X20 FPGA). It replaces Owon's application and leaves Owon's bootloader and the unit's
+calibration untouched. It also has its own FPGA design, [custom gateware](#custom-fpga-gateware) in place of Owon's (in development, released since 0.21.0). Its UI and SCPI commands follow [OpenOSC](https://github.com/bve/OpenOSC) (ZOYI ZT703S/ZT706S);
 the hardware is too different to fork it.
 
-**Status:** the firmware is developed and tested on an HDS25S (board HDS200-MAIN-V3.3.2, stock V8.8.0), the gateware on an HDS242S. Open checks:
-[docs/todo.md](docs/todo.md).
+**Status:** the firmware is developed and tested on an HDS25S (board HDS200-MAIN-V3.3.2, stock V8.8.0) and runs on an HDS242S;
+the gateware is tested on the HDS242S only. The HDS272 and the models without the S share the firmware and
+the FPGA image and are prepared, untested. The 100 and 200 MHz models (HDS2102, HDS2202) have another ADC: FreeHDS
+refuses to install on them ([docs/models.md](docs/models.md)). Open checks: [docs/todo.md](docs/todo.md).
 
 > [!WARNING]
 > **FreeHDS is in active development.** Use the stock firmware if you need its established operation.
@@ -15,7 +17,8 @@ the hardware is too different to fork it.
 > at your own risk.
 
 > [!IMPORTANT]
-> **Going back to stock needs your own backup.** Owon publishes no firmware file for the HDS25S, so the only way back
+> **Going back to stock needs your own backup.** Owon publishes no firmware file for the HDS25S, and FreeHDS can't hand
+> Owon's packages for the other models to their updater ([docs/models.md](docs/models.md)), so the only way back
 > is the full flash backup you take over SWD before the first install (a debug probe and the case open; see
 > [Install, update, restore](#install-update-restore)). FreeHDS never writes Owon's bootloader or the unit's
 > per-unit record (serial, calibration).
@@ -29,8 +32,9 @@ the hardware is too different to fork it.
 
 ## Custom FPGA gateware
 
-Releases so far run on Owon's closed FPGA design. FreeHDS now has its own for the same chip, written from scratch in Verilog
-([`gateware/`](gateware/)). **Status: in development, in no release.** Run on an HDS242S on 2026-12-20:
+Releases up to 0.20 ran on Owon's closed FPGA design. FreeHDS now has its own for the same chip, written from scratch in Verilog
+([`gateware/`](gateware/)). **Status: in development, released since 0.21.0; tested on an HDS242S, untested on the
+HDS25S.** Run on an HDS242S on 2026-12-20:
 
 - **Records:** up to 65,536 samples with one channel and 32,768 each with two, against 8,000 each
 - **Triggers:** pulse width, runt, window, slope, timeout and Nth edge beside the edge (rising, falling or either), holdoff up to 1 s, noise reject and low-frequency reject
@@ -56,8 +60,8 @@ With Owon's FPGA design, as released:
   roll, cursors, measurements (a 7-digit hardware counter among them), Auto Setup, self calibration; UART, RS-232, RS-485, LIN, CAN and CAN FD, Modbus RTU, 1-Wire, I2C, SPI, MDIO, IR remotes (NEC, RC-5, RC-6) and WS2812 LEDs
   decode. OpenOSC's key scheme.
 - **Meter:** voltage, current, resistance, continuity, diode, capacitance, frequency; hold, auto hold, relative,
-  min/max/average, a trend from 10 s to 1 h, a 4-20 mA loop view. Current is never selected unasked.
-- **Generator:** sine to 25 MHz, square and pulse to 10 MHz, ramp and triangle to 1 MHz; the output always starts off.
+  min/max/average, a trend from 10 s to 1 h, a 4-20 mA loop view, amperes from a current clamp, a limit alarm. Current is never selected unasked.
+- **Generator** (the S models): sine to 25 MHz, square and pulse to 10 MHz, ramp and triangle to 1 MHz; the output always starts off.
 - **Connectivity:** OpenOSC's SCPI over USB (also a read-only drive with screenshots and a serial port, for zoyi_gui)
   and over BLE through an ESP32-C3 inside the case. Every setting has a command. Fyfar's
   [OpenOSC Panel](https://github.com/Fyfar/openosc-panel) works with it as built from the fork

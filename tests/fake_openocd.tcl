@@ -1,11 +1,13 @@
 #!/usr/bin/env tclsh
 # A stand-in for `openocd` in test_swd_guard.py: runs the -c scripts against a small GD32F303. FAKE_FLASH: its 512 KB;
-# FAKE_HALTED, FAKE_PC, FAKE_PRIMASK: the core as the probe finds it; FAKE_FAIL "<command>:<n>": that call fails.
-# Writes what happened and the state at the end to FAKE_LOG.
+# FAKE_CHIP, FAKE_KB: its device ID and flash size; FAKE_HALTED, FAKE_PC, FAKE_PRIMASK: the core as the probe finds it; FAKE_FAIL "<command>:<n>": that call fails.
+# Writes what happened and the state at the end to FAKE_LOG, and the flash back when the FMC changed it (page erases and
+# half-word programs, which only clear bits; `flash erase_address` and `write_bank` are noted, not stored).
 proc env_or {k d} { global env; return [expr {[info exists env($k)] ? $env($k) : $d}] }
 set f [open $env(FAKE_FLASH) rb]; set flash [read $f]; close $f
 set halted [env_or FAKE_HALTED 0]; set known 0; set pc [env_or FAKE_PC 0x08012344]; set primask [env_or FAKE_PRIMASK 0]
 array set mem {0xe0042004 0 0x40021018 0 0x40010800 0x44444444 0x40010c04 0x44444444 0x4002101c 0 0x4002200c 0 0x40022010 0x80}
+set mem(0xe0042000) [env_or FAKE_CHIP 0x25040414]; set mem(0x1ffff7e0) [env_or FAKE_KB 512]
 array set calls {}
 set events {}; set selected 0; set pa1 0
 proc note {e} { global events; if {[lindex $events end] ne $e} { lappend events $e } }
@@ -14,8 +16,22 @@ proc call {what} {
   set n [incr calls($what)]
   if {[env_or FAKE_FAIL ""] eq "$what:$n"} { error "$what: injected failure" }
 }
+array set programmed {}; set changed 0
+proc page_put {p bytes} { global flash changed; set flash [string replace $flash $p [expr {$p + 2047}] $bytes]; set changed 1 }
+proc settle {} {  ;# the half-words programmed since the last read, into FLASH
+  global flash programmed
+  foreach o [array names programmed] { lappend pages([expr {$o & ~2047}]) $o }
+  foreach p [array names pages] {
+    binary scan [string range $flash $p [expr {$p + 2047}]] su* h
+    foreach o $pages($p) { set i [expr {($o - $p) / 2}]; lset h $i [expr {[lindex $h $i] & $programmed($o)}] }
+    page_put $p [binary format s* $h]
+  }
+  array unset programmed
+}
 proc finish {code} {
-  global env events halted mem pa1
+  global env events halted mem pa1 flash changed
+  settle
+  if {$changed} { set f [open $env(FAKE_FLASH) wb]; puts -nonewline $f $flash; close $f }
   set f [open $env(FAKE_LOG) a]
   puts $f "events $events\nhalted $halted hold [expr {($mem(0xe0042004) >> 8) & 1}] pa1 $pa1"
   close $f
@@ -51,7 +67,13 @@ proc reset {how} {
   set primask 0; set pc 0x08000144; set halted [expr {$how eq "halt"}]; note reset-$how
 }
 proc reg args { global primask; if {[lindex $args 0] eq "primask" && [llength $args] > 1} { set primask [lindex $args 1] } }
-proc mwh {a v} { call mwh; note write }
+proc mwh {a v} {
+  global programmed
+  call mwh; note write
+  if {$a < 0x08000000 || $a >= 0x08080000 || $a & 1} { error "half-word write to [format 0x%x $a]" }
+  set o [expr {$a - 0x08000000}]
+  set programmed($o) [expr {[info exists programmed($o)] ? $programmed($o) & $v : $v}]
+}
 proc mww {a v} {
   global mem selected pa1 flash
   set a [format 0x%08x $a]; call mww
@@ -61,7 +83,8 @@ proc mww {a v} {
     0xe000edf0 { error "DHCSR written by hand" }
     0xe000edf4 { set selected $v; return }
     0x40010810 { if {$v & 2 && (($mem(0x40010800) >> 4) & 15) == 3 && $mem(0x40021018) & 4} { set pa1 1; note pa1 }; return }
-    0x40022010 { if {$v == 0x42} { note erase } elseif {$v == 0x80} { set v 0x80 } else { set v [expr {$v & ~0x80}] } }
+    0x4002200c { return }  ;# STAT0: ones clear its bits, and none is ever set here
+    0x40022010 { if {$v == 0x42} { note erase; settle; page_put [expr {($mem(0x40022014) - 0x08000000) & ~2047}] [string repeat \xff 2048] } elseif {$v == 0x80} { set v 0x80 } else { set v [expr {$v & ~0x80}] } }
     0x40022004 { set mem(0x40022010) 0; return }
   }
   set mem($a) [expr {$v}]
@@ -83,6 +106,7 @@ proc word {a w} {
 }
 proc read_memory {a w n} {
   call read_memory
+  settle
   if {$a == 0x20000400} { return [lrange [concat {0xc8 0x40 0x15} [lrepeat $n 0x0]] 0 [expr {$n - 1}]] }
   set out {}
   for {set i 0} {$i < $n} {incr i} { lappend out [word [expr {$a + $i * $w / 8}] $w] }
@@ -91,6 +115,7 @@ proc read_memory {a w n} {
 proc dump_image {file a n} {
   global flash
   note dump; call dump_image
+  settle
   set o [expr {$a - 0x08000000}]
   set f [open $file wb]
   puts -nonewline $f [expr {$o >= 0 && $o + $n <= 0x80000 ? [string range $flash $o [expr {$o + $n - 1}]] : [string repeat \xff [expr {$n}]]}]

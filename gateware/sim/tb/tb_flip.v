@@ -23,7 +23,8 @@ module tb_flip;
     reg      [AW-1:0] o_addr = 0;
     wire     [AW-1:0] r_mask, r_base, w_mask, w_base, p_mask, p_base;
     wire              r_split = !r_mask[AW-1], r_bank = r_base[AW-1], p_bank = p_base[AW-1];  // in a half, which
-    acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd_busy(1'b0),
+    acquire #(.AW(AW)) acq (.clk(clk), .gen_cycle(1'b0), .v_gnt(1'b0), .v_val(1'b0), .rdata(16'd0),
+                            .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd_busy(1'b0),
                             .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .rd(rd_acq), .s_a(s_a), .s_b(s_b),
                             .we(we), .waddr(waddr), .wdata(wdata), .first(first),
                             .rec_ok(r_ok), .rec_mask(r_mask), .rec_base(r_base), .rec_one(r_one),
@@ -31,7 +32,8 @@ module tb_flip;
                             .rec_wrap(r_wrap), .w_begin(w_begin), .w_mask(w_mask), .w_base(w_base), .rec_place(r_place),
                             .rec_placed(r_placed));
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
-    record_port #(.AW(AW)) port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
+    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+                                   .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .a_mask(r_mask),
                                    .a_base(r_base), .b_mask(p_mask), .b_base(p_base), .raddr(raddr));
     wire integer      m_wrong, m_hits;        // words read unlike the memory's; reads at a word being written

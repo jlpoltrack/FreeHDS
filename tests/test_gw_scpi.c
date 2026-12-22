@@ -3,7 +3,8 @@
 // lease takes after a timebase or length change; WAV:DATA? of a 64K record while captures follow each other; a lease
 // with no record to hold (Normal, the signal gone) answers NAN and leaves the scope running, and one during a waiting
 // Stop at once; WAV:POIN's STR, PEAK and MEAN points of long records, read in pieces, against the record. And the
-// trigger's coupling (osc_scpi.c), edge and noise reject in the trigger's registers. The parts
+// trigger's coupling (osc_scpi.c), edge and noise reject in the trigger's registers. WAV:FRAM?'s channels with a key
+// between their pieces: one record's, or 128s with -230 (also of averages and segments, read as they run). The parts
 // that wait out leases and settling run on the quick model (gw_model.h), the long captures on the design as built.
 #include <math.h>
 #include <stdarg.h>
@@ -20,6 +21,7 @@
 #include "modes.h"
 #include "osc_scpi.h"
 #include "res.h"
+#include "oscfmt.h"
 #include "scope.h"
 #include "scope_hw.h"
 #include "scope_priv.h"
@@ -185,6 +187,10 @@ static char tb[512];
 static uint8_t reply[2 * 65536 + 600];
 static size_t reply_len;
 
+// Between a reply's pieces: called before piece between_at (1: the second)
+static void (*between)(void);
+static int between_at;
+
 // A line through the parser, every streamed piece taken as a transport would
 static void run(const char *line) {
     static char lb[SCPI_LINE_MAX + 1];
@@ -196,11 +202,12 @@ static void run(const char *line) {
     reply_len = out.len;
     const uint8_t *p = out.ext;
     size_t n = out.ext_len;
-    while (p && n) {
+    for (int k = 1; p && n; k++) {
         CHECK(reply_len + n <= sizeof reply);
         memcpy(reply + reply_len, p, n);
         reply_len += n;
         if (!out.more) break;
+        if (between && k == between_at) between();
         const uint8_t *next = NULL;
         n = out.more(NULL, 0, &next);
         p = next;
@@ -259,7 +266,8 @@ static double view_crossing(double level) {
 }
 
 // The view's time axis: an edge crosses the trigger level at t = 0, at every timebase, position and level, whether the
-// record's pass has been drawn (the gateware's 600 points) or not yet (the record read for the view)
+// record's pass has been drawn (the gateware's 600 points) or not yet (the record read for the view). With the sin(x)/x
+// curve a little beside it: the trigger's own crossing (ACQ_FRAC) stays the straight line's between two samples
 static void view_axis(void) {
     static const struct {
         int tb, h;
@@ -270,7 +278,11 @@ static void view_axis(void) {
     sig[1].on = false;
     scope_set_display(2, false);
     run("ACQ:MDEP 8000");
-    for (unsigned k = 0; k < sizeof at / sizeof *at; k++) {
+    enum { TBS = sizeof at / sizeof *at };
+    for (unsigned r = 0; r < 2 * TBS; r++) {
+        unsigned k = r % TBS;
+        bool lines = r < TBS;
+        CHECK(scope_set_sinc(!lines));
         scope_set_timebase(at[k].tb);
         scope_set_hoff(at[k].h);
         double lo = 1e9, hi = -1e9;
@@ -292,10 +304,12 @@ static void view_axis(void) {
             lo = c < lo ? c : lo;
             hi = c > hi ? c : hi;
         }
-        printf("view at tb %d, position %d: the edge at %+.2f to %+.2f columns\n", at[k].tb, at[k].h, lo, hi);
+        printf("view at tb %d, position %d, %s: the edge at %+.2f to %+.2f columns\n", at[k].tb, at[k].h, lines ? "lines" : "curve", lo, hi);
         // A count of the edge is 0.24 ns: 1.2 columns at 5 ns, 0.3 at 20 (a half more for the sample grid); 1 us: the
         // whole edge lies within a column
         double most = at[k].tb == 0 ? 1.0 : at[k].tb == 2 ? 0.45 : at[k].tb == 7 ? 0.7 : 0.3;
+        // The curve is up to 0.6 ns from the line at the foot of this edge, whose corner it rounds
+        if (!lines && at[k].tb < 5) most += 0.4 / (0.04 * (double)scope_timebase_ns((unsigned)at[k].tb));
         CHECK(lo > -most && hi < most);
     }
     square = false;
@@ -304,8 +318,8 @@ static void view_axis(void) {
 static void boot(void) {
     CHECK(gw_open(NULL));
     while (fpga_read(0x49) != 1) {}
-    sc.ch1.range = 4;
-    sc.ch2.range = 4;
+    sc.ch1.range = 4, sc.ch1.uv = 200000;
+    sc.ch2.range = 4, sc.ch2.uv = 200000;
     scope_init();
     scope_set_depth(8000);  // a set length: the timebases' own rates, which this test computes with
     CHECK(scope_hw == &scope_hw_fh);
@@ -347,6 +361,34 @@ static void trigger_words(void) {
     CHECK(err() == -241);
     scope_hw = &scope_hw_fh;
     CHECK(!strcmp(q(":TRIG:COUP?"), "DC") && !strcmp(q("TRIG:EDGE:SLOP?"), "POS"));
+}
+
+// ACQ:INT:STAT? against ACQ_MODE's bits 1:0 (2 interleaved), running, whatever the length, mode and timebase
+static void interleave(void) {
+    static const char *const modes[] = {"8000 set", "whole memory", "peak", "high resolution", "averages"};
+    static const int tbs[] = {0, 8, 9, 10, 11, 13, 19, 24};  // 5 ns ... 100 ms/div, which rolls
+    unsigned ran = 0;
+    q("RUN");
+    for (unsigned m = 0; m < sizeof modes / sizeof *modes; m++) {
+        if (m == 0) scope_set_acq(SCOPE_ACQ_SAMPLE), scope_set_depth(8000);
+        else if (m == 1) scope_set_depth(65536);
+        else scope_set_acq(m == 2 ? SCOPE_ACQ_PEAK : m == 3 ? SCOPE_ACQ_HRES : SCOPE_ACQ_AVG);
+        for (unsigned k = 0; k < 2 * sizeof tbs / sizeof *tbs; k++) {
+            scope_set_display(2, k & 1);
+            scope_set_timebase(tbs[k / 2]);
+            uint16_t mode = fpga_read(0x11);
+            bool on = (mode & 3) == 2, roll = (mode & 0x40) != 0;
+            int active = -1, why = -1;
+            CHECK(sscanf(q("ACQ:INT:STAT?"), "%d,%d", &active, &why) == 2 && active == on);
+            CHECK(why == (on ? 0 : (k & 1 ? 8 : 4) | (roll ? 16 | 4 : 0)));
+            if (active != on) printf("%s, timebase %d: ACQ_MODE %04X, %d,%d\n", modes[m], tbs[k / 2], mode, active, why);
+            ran += on;
+        }
+    }
+    printf("interleaved in %u of 80 settings\n", ran);
+    CHECK(ran > 5);
+    scope_set_acq(SCOPE_ACQ_SAMPLE);
+    scope_set_depth(8000);
 }
 
 // ACQ:MDEP with a stored record shown: judged by the next capture's format, ? the shown record's length
@@ -706,6 +748,123 @@ static void view_window(void) {
     scope_set_hoff(0);
 }
 
+// The sin(x)/x curve: WAV:VIEW? gives the columns on the screen (test_gw_curve holds those to the filter and the panel),
+// before the pass that draws them too; with Linear others; WAV:DATA? and WAV:PRE? the same samples either way
+static void view_curve(void) {
+    static const unsigned tbs[] = {0, 2, 3};  // 5, 20, 50 ns/div
+    static uint8_t view[2][1200], data[2][16000];
+    static char pre[2][256];
+    sig[0] = (struct sig){.period = 7, .amp = 90, .on = true};
+    sig[1] = (struct sig){.period = 9, .amp = 60, .on = true};
+    scope_set_trigger_uv(0);
+    q("RUN;:TRIG:SWE NORM;:ACQ:MDEP 8000;:WAV:SNAP;:WAV:POIN 0;:WAV:SOUR CHAN1;:WAV:STAR 1;:WAV:STOP 8000");
+    for (unsigned k = 0; k < 6; k++) {
+        int nch = 1 + (k > 2);
+        CHECK(scope_set_sinc(true));
+        scope_set_display(2, nch == 2);
+        scope_set_timebase(tbs[k % 3]);
+        q("RUN");
+        run_ms(scope_fresh_ms() + 5);
+        q("STOP");
+        uint64_t stop_by = gw_time_ns() + 200000000U;
+        while (!stopped() && gw_time_ns() < stop_by) scope_poll();
+        CHECK(stopped());
+        unsigned off = 0;
+        for (int lines = 0; lines < 2; lines++) {
+            CHECK(scope_set_sinc(!lines) && fpga_read(0xDD) == !lines);
+            struct block b;
+            CHECK(block_of("WAV:VIEW? 300", &b) && b.points == 300 && b.nch == nch);
+            memcpy(view[lines], b.data, (size_t)nch * 600);
+            run_ms(40);
+            CHECK(fpga_read(0xD0) & 0x40);
+            CHECK(block_of("WAV:VIEW? 300", &b) && !memcmp(view[lines], b.data, (size_t)nch * 600));
+            for (int ch = 1; ch <= nch; ch++) {
+                int8_t pts[600];
+                CHECK(scope_read_screen(ch, pts, 600) == 600);
+                for (unsigned c = 0; c < 300; c++)
+                    off += view[lines][600 * (ch - 1) + 2 * c] != wav_byte(pts[2 * c + 1]) || view[lines][600 * (ch - 1) + 2 * c + 1] != wav_byte(pts[2 * c]);
+            }
+            run("WAV:PRE?");
+            CHECK(reply_len < sizeof pre[0]);
+            memcpy(pre[lines], reply, sizeof pre[0]);
+            run("WAV:DATA?");
+            CHECK(reply_len == 6 + 8000);
+            memcpy(data[lines], reply, reply_len);
+            q("WAV:SNAP");
+        }
+        unsigned other = 0;
+        for (int c = 0; c < nch * 600; c++) other += abs(view[0][c] - view[1][c]) > 4;
+        printf("tb %u, %d channels: %u columns not the screen's, %u bytes other than with Linear\n", tbs[k % 3], nch, off, other);
+        CHECK(off == 0 && other > 50 && !strcmp(pre[0], pre[1]) && !memcmp(data[0], data[1], 8006));
+    }
+    scope_set_sinc(true);
+    scope_set_display(2, false);
+    scope_set_timebase(9);
+}
+
+// CH1's volts in the block's last preamble, highest and lowest; b a value a byte or (min, max) pairs
+static void block_volts(const uint8_t *b, size_t n, double yinc, double yorg, double *lo, double *hi) {
+    *lo = 1e9, *hi = -1e9;
+    for (size_t i = 0; i < n; i++) {
+        double v = (b[i] - yorg - 128) * yinc;
+        *lo = fmin(*lo, v), *hi = fmax(*hi, v);
+    }
+}
+
+// Channel > Fine: the samples count in the range's volts, whatever the V/div shown, so WAV:'s preambles, the readings and
+// the level agree at a fine one with its position, running and stopped, also with another V/div set after the Stop
+static void fine_vdiv(void) {
+    sig[0] = (struct sig){.period = 2777, .amp = 60, .on = true};
+    scope_set_display(2, false);
+    scope_set_timebase(9);
+    q("TRIG:SWE NORM;:ACQ:MDEP 8000;:WAV:SNAP;:WAV:POIN 0;:WAV:SOUR CHAN1;:WAV:STAR 1;:WAV:STOP 8000");
+    CHECK(scope_set_vdiv_vernier(1, true));
+    q("CHAN1:SCAL 0.15;:CHAN1:OFFS 0.06");
+    CHECK(sc.ch1.uv == 150000 && sc.ch1.range == 4 && sc.ch1.pos == 10 && fabs(atof(q("CHAN1:SCAL?")) - 0.15) < 1e-9 &&
+          fabs(atof(q("CHAN1:OFFS?")) - 0.06) < 1e-9);
+    q("TRIG:EDGE:LEV 0.1");
+    double level = atof(q("TRIG:EDGE:LEV?"));
+    CHECK(fabs(level - 0.096) < 1e-9);  // whole counts of 200 mV/div, 8 mV
+    q("RUN");
+    for (int k = 0; k < 3; k++) {
+        run_ms(scope_fresh_ms() + 5);
+        if (k == 1) {
+            q("STOP");
+            uint64_t stop_by = gw_time_ns() + 200000000U;
+            while (!stopped() && gw_time_ns() < stop_by) scope_poll();
+            CHECK(stopped());
+        }
+        if (k == 2) q("CHAN1:SCAL 0.083;:CHAN1:OFFS 0");
+        run_ms(20);
+        struct scope_meas m;
+        double hi = 0, lo = 0, vhi, vlo, dhi, dlo, yinc = 0, yorg = 0, d[8];
+        char f;
+        scope_measure(1, &m);
+        CHECK(oscfmt_measure_value(OSCFMT_MAX, &m, &hi, &f) && oscfmt_measure_value(OSCFMT_MIN, &m, &lo, &f));
+        run("WAV:VIEW? 300");
+        const char *nl = strchr((const char *)reply + 11, '\n');
+        CHECK(nl && sscanf(nl + 1, "CHAN1,0,1,300,1,%lf,%lf,0,%lf,%lf", &d[0], &d[1], &yinc, &yorg) == 4);
+        block_volts((const uint8_t *)strchr(nl + 1, '\n') + 1, 600, yinc, yorg, &vlo, &vhi);
+        CHECK(fabs(yinc / (0.2 * 3 / 80) - 1) < 1e-6);
+        run("WAV:PRE?");
+        CHECK(sscanf((const char *)reply, "0,0,8000,1,%lf,%lf,0,%lf,%lf", &d[0], &d[1], &yinc, &yorg) == 4);
+        run("WAV:DATA?");
+        CHECK(reply_len == 6 + 8000);
+        block_volts(reply + 6, 8000, yinc, yorg, &dlo, &dhi);
+        size_t at = (size_t)lround(-d[1] / d[0]);  // the trigger's sample: the level, within a sample's slope and a code
+        double cross = (reply[6 + at] - yorg - 128) * yinc;
+        printf("%s: readings %.3f to %.3f V, WAV:VIEW? %.3f to %.3f, WAV:DATA? %.3f to %.3f, %.3f at the trigger of %.3f\n",
+               k == 0 ? "running" : k == 1 ? "stopped" : "stopped, at 83 mV/div", lo, hi, vlo, vhi, dlo, dhi, cross, level);
+        CHECK(fabs(vhi - hi) < 0.013 && fabs(vlo - lo) < 0.013 && fabs(dhi - hi) < 0.013 && fabs(dlo - lo) < 0.013 && hi - lo > 0.8);
+        CHECK(fabs(cross - level) < 0.02);
+        if (k) CHECK(fabs(view_crossing(level)) < 0.6);
+        q("WAV:SNAP");
+    }
+    CHECK(scope_set_vdiv_vernier(1, false));
+    q("CHAN1:SCAL 0.2");
+    clear_errors();
+}
+
 // Running, the trigger falls up to 2 samples apart from record to record: WAV:FRAM? and WAV:VIEW? keep the trigger's
 // whole sample WAV:PRE? told, as a panel reckons it, and WAV:FRAM?'s samples and axis stay the record's own
 static void steady_origin(void) {
@@ -925,6 +1084,135 @@ static void points_long(void) {
     scope_set_timebase(9);
 }
 
+// ---- a key between the pieces of a reply (review of v0.18.0..86d46ed) ----
+
+static void b_none(void) {}
+static void b_range(void) { scope_set_range_ch(1, 6); }
+static void b_far_range(void) { scope_set_range_ch(1, 4); }  // the attenuator's line moves: captures wait for it
+static void b_pos(void) { scope_set_pos(2, 20); }
+static void b_edge(void) { scope_set_edge(SCOPE_EDGE_FALL); }
+static void b_timebase(void) { scope_timebase_step(); }
+static void b_play(void) { scope_run(false); }
+static void b_play2(void) {
+    scope_run(false);
+    scope_run(true);
+}
+
+static const struct bkey {
+    const char *what;
+    void (*act)(void);
+    bool play;           // the Run/Stop key: the lease isn't told
+    bool kept, kept_on;  // one record all the same; also where it is read as the acquisition runs
+} bkeys[] = {{"no setting", b_none, false, true, true},      {"V/div", b_range, false, true, false},
+             {"V/div over the attenuator", b_far_range, false, true, true}, {"position", b_pos, false, true, false},
+             {"edge", b_edge, false, true, false},           {"timebase", b_timebase, false, false, false},
+             {"Stop", b_play, true, true, false},            {"Stop, Run", b_play2, true, false, false}};
+static const struct bkey *bkey;
+static uint32_t blen, bkeys_ms = 3;  // the record's length; the time passed after the key
+
+// The held record's CH2 read before the key acts, then time for later captures
+static void b_key(void) {
+    read_back(2, rec2, blen);
+    if (!bkey->play) zoyi_scpi_key();
+    bkey->act();
+    run_ms(bkeys_ms);
+    zoyi_scpi_poll(board_millis());
+}
+
+// WAV:FRAM? of both channels' whole records of LEN values at timebase TB with each key before piece AT; ON: segments
+// or an average, both read as they run (an average moves on between the channels: only its 128s and error are judged)
+static void b_frames(const char *what, unsigned tb_i, uint32_t len, int at, bool on) {
+    bool avg = scope_acq() == SCOPE_ACQ_AVG;
+    blen = len;
+    for (unsigned i = 0; i < sizeof bkeys / sizeof *bkeys; i++) {
+        bkey = &bkeys[i];
+        if (at > 2 && bkey->act != b_none && bkey->act != b_timebase) continue;  // in CH2's pieces: one kept, one not
+        scope_set_range_ch(1, 5);
+        scope_set_pos(2, 0);
+        scope_set_edge(SCOPE_EDGE_RISE);
+        scope_set_timebase(tb_i);
+        scope_run(true);
+        into_next_capture(0);  // a record is in, the attenuators' rest over
+        clear_errors();
+        between = b_key;
+        between_at = at;
+        run("WAV:FRAM?");
+        between = NULL;
+        bool sent = reply_len > 2 * len && reply_len < 2 * len + 400;
+        if (!sent) printf("%s, a key between (%s): %zu bytes, %.60s, error %d\n", what, bkey->what, reply_len, (const char *)reply, err());
+        CHECK(sent);
+        if (!sent) continue;
+        const uint8_t *two = reply + reply_len - len;
+        uint32_t good = 0, blank = 0, before = (uint32_t)at * DEEP_LEN > len ? (uint32_t)at * DEEP_LEN - len : 0;
+        while (good < len && two[good] == wav_byte(rec2[good])) good++;
+        while (blank < len && two[len - 1 - blank] == 128) blank++;
+        bool kept = on ? bkey->kept_on : bkey->kept;
+        int e = err();
+        struct scope_info si;
+        scope_info(&si);
+        bool same = kept ? good == len && e == 0 : blank >= len - before && e == -230;
+        if (avg) same = kept || bkey->act == b_play ? blank < 100 && e == 0 : blank == len && e == -230;
+        else if (on && bkey->act == b_play) same = good == len ? e == 0 : blank == len && e == -230;  // the last one may be it
+        bool runs = si.running == (bkey->act != b_play) && !scope_paused();
+        if (!same || !runs) printf("%s, a key between (%s): %u of CH2's %u its record's, %u blank, error %d\n", what, bkey->what, good, len, blank, e);
+        CHECK(same && runs && err() == 0);
+        q("WAV:SNAP");
+    }
+}
+
+static void between_channels(void) {
+    sig[0] = (struct sig){.period = 277, .amp = 100, .on = true};
+    sig[1] = (struct sig){.period = 361.7, .amp = 60, .on = true};  // against CH1's trigger another phase each record
+    scope_set_display(2, true);
+    q("WAV:SNAP;:WAV:STAR 1;:WAV:STOP 65536;:WAV:POIN 0;:WAV:POIN:MODE STR;:ACQ:MDEP 8000");
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);  // Auto's reads wait out its own trigger's 100 ms
+    b_frames("8000 values", 9, 8000, 1, false);
+    q("ACQ:MDEP 32768");
+    b_frames("the whole memory", 9, 16384, 2, false);  // in CH1's pieces, then in CH2's
+    b_frames("the whole memory", 9, 16384, 4, false);
+    q("ACQ:MDEP 8000");
+    CHECK(scope_set_acq(SCOPE_ACQ_AVG));
+    b_frames("an average", 9, 8000, 1, true);
+    scope_set_acq(SCOPE_ACQ_SAMPLE);
+    if (scope_can_segments()) {
+        scope_set_timebase(14);  // 200 us/div: a segment is read before the four others are in
+        bkeys_ms = 14;  // a segment or two more
+        scope_set_segments_n(1);
+        scope_set_segments(true);
+        struct scope_window w;
+        run_ms(20);
+        CHECK(deep_hold());
+        scope_window(&w);
+        deep_resume(true);
+        printf("segments of %u values\n", w.len);
+        b_frames("segments", 14, w.len, w.len > DEEP_LEN ? 2 : 1, true);
+        scope_set_segments(false);
+        bkeys_ms = 3;
+    }
+    CHECK(scope_can_segments());
+    // Right after RUN, no poll between: a running record, both channels its own
+    scope_set_timebase(9);
+    scope_run(true);
+    into_next_capture(0);
+    scope_run(false);
+    run_ms(1);
+    q("RUN");
+    clear_errors();
+    bkey = &bkeys[0];
+    blen = 8000;
+    between = b_key;
+    between_at = 1;
+    run("WAV:FRAM?");
+    between = NULL;
+    unsigned bad = 0;
+    for (unsigned i = 0; i < 8000 && reply_len > 16000; i++) bad += reply[reply_len - 8000 + i] != wav_byte(rec2[i]);
+    CHECK(reply_len > 16000 && bad == 0 && err() == 0);
+    q("WAV:SNAP");
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_set_display(2, false);
+    scope_set_timebase(9);
+}
+
 struct part {
     const char *name;
     void (*run)(void);
@@ -932,6 +1220,7 @@ struct part {
 
 static const struct part parts[] = {
     {"trigger_words", trigger_words},
+    {"interleave", interleave},
     {"mdep", mdep},
     {"mdep_told", mdep_told},
     {"after_change", after_change},
@@ -940,8 +1229,11 @@ static const struct part parts[] = {
     {"lease_no_record", lease_no_record},
     {"view_axis", view_axis},
     {"view_window", view_window},
+    {"view_curve", view_curve},
+    {"fine_vdiv", fine_vdiv},
     {"steady_origin", steady_origin},
     {"points_long", points_long},
+    {"between_channels", between_channels},
 };
 #define PARTS (sizeof parts / sizeof parts[0])
 

@@ -6,6 +6,8 @@
 #include "deepread.h"
 #include "log.h"
 #include "meter.h"
+#include "meter_ui.h"
+#include "meterclamp.h"
 #include "mlog.h"
 #include "res.h"
 #include "scope.h"
@@ -61,12 +63,17 @@ void logs_app_saved(bool scope, uint32_t now) {
 static void meter_sample(struct mlog_sample *s) {
     struct meter_reading r;
     memset(s, 0, sizeof *s);
-    s->func = meter_target();
+    s->func = (uint8_t)meter_target();
     if (!meter_latest(&r) || meter_link() != METER_LINK_OK || meter_busy()) return;
     s->have = true;
-    s->func = r.d.func;
+    s->func = (uint8_t)r.d.func;
     s->ol = r.d.count == 0xFFFFU;
     s->value = (float)r.d.value;
+    int32_t clamp = meter_ui_clamp_in(r.d.func);
+    if (clamp) {  // in amperes, as shown
+        s->func = r.d.ac ? METER_LOG_CLAMP_AC : METER_LOG_CLAMP_DC;
+        s->value *= (float)meterclamp_per_volt(clamp);
+    }
 }
 
 void logs_app_poll(uint32_t now, bool scope_shown, bool meter_shown) {

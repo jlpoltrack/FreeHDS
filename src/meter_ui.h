@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "meterfmt.h"
+
 struct meter_trend;
 void meter_ui_init(void);           // after lcd_init: the toolkit's palette and frame (else the first poll does it)
 // Entering the meter screen: the trend in STORAGE (held until the next enter), restarted; a full redraw
@@ -42,6 +44,16 @@ void meter_ui_set_loop(bool on);  // on only takes while mA DC is the target (CO
 struct meterloop;
 const struct meterloop *meter_ui_loop_settings(void);
 void meter_ui_set_loop_settings(const struct meterloop *c);  // an invalid one gives the defaults
+// A current clamp on the voltage inputs (meterclamp.h): V and mV shown in amperes. Off at power-on, the factor kept
+void meter_ui_set_clamp(bool on);
+int32_t meter_ui_clamp_factor(void);
+void meter_ui_set_clamp_factor(int32_t factor);  // an invalid one gives the default
+int32_t meter_ui_clamp_in(enum meter_func f);    // the factor F's readings are shown by, 0: as they are
+// The limit alarm (meteralarm.h) on the value in the big digits
+struct meteralarm;
+const struct meteralarm *meter_ui_alarm_settings(void);
+bool meter_ui_alarm_watching(void);  // on the meter screen, not paused: Auto off waits (main.c)
+void meter_ui_set_alarm_settings(const struct meteralarm *c);  // an invalid one gives the defaults: off
 // A Settings > Meter row's value and change by its menu id (menu_scope.h), as the menu makes it: SYST:DMM:CONT's rows
 int32_t meter_ui_setting(uint16_t id);
 void meter_ui_set_setting(uint16_t id, int32_t v);

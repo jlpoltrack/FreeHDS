@@ -169,7 +169,7 @@ static bool gen_rests(void) {
 }
 
 static void boot(void) {
-    sc.ch1.range = 5, sc.ch2.range = 4;  // CH1's attenuator on
+    sc.ch1.range = 5, sc.ch1.uv = 500000, sc.ch2.range = 4, sc.ch2.uv = 200000;  // CH1's attenuator on
     scope_init();
     gen_set_group(scope_gen_group());
     gen_init();

@@ -7,15 +7,18 @@
                           First checks what is there; --force writes even when it differs from IMAGE.
   write-app BIN:          erase the app range and write FreeHDS's install.bin (stage 0, loader slots A and B,
                           main image, commit record), verify it, reset. Anything else is refused, and so is a unit
-                          whose record names another board than the HDS25/242/252/272's (the 100 and 200 MHz ones).
+                          whose record names another board than the HDS25/242/272's (the 100 and 200 MHz ones).
   write-stage0 BIN:       erase and program only the stage 0 page (0x0800C800-0x0800CFFF) from build/stage0.bin (or a
                           page image), body first and the stack word last, verify it, reset: the only way to change
                           stage 0 (the migration images that rewrote it are gone: tags layout-v1-migration and
-                          layout-v2-migration).
+                          layout-v2-migration). Refused before anything is erased unless the scope holds a loader slot
+                          this stage 0 can start (slots.c's rules; one empty or damaged slot is no obstacle).
   hold-power:             with the power key held, halt the MCU and drive PA1 (power hold) high.
   resume:                 start a core found halted (a probe stops it on contact, a killed session leaves it so), where
                           that is safe (swd_guard.tcl).
 
+Every session but resume's refuses an MCU other than the GD32F303 with 512 KB: Owon's newer boards have 1 MB and other
+addresses (docs/models.md).
 Every session holds the watchdog before it halts the core (swd_guard.tcl). A read that fails lets the core run on; once a
 write has begun a failure leaves it halted, its power held: running half-written flash would switch the scope off.
 
@@ -25,6 +28,7 @@ only a V3 install.bin; the V1 constants (V1_*) stay only so an install.bin of th
 """
 import argparse
 import hashlib
+import re
 import struct
 import subprocess
 import sys
@@ -73,11 +77,13 @@ CHUNK = 0x8000  # programmed per algorithm run; the watchdog is fed between chun
 FMC = 0x40022000  # KEY0 +0x04, STAT0 +0x0C, CTL0 +0x10, ADDR0 +0x14
 PATTERN = [0x1234, 0x5678, 0x9ABC, 0xDEF0, 0x0F0F, 0xA55A, 0x0000, 0xFFFE]
 
-GUARD = (HERE / "swd_guard.tcl").read_text()  # rd32, feed, contact, reading, let_go
+GUARD = (HERE / "swd_guard.tcl").read_text()  # rd32, feed, contact, right_chip, reading, let_go
+WRONG_CHIP = r"refused: this MCU has \d+ KB of flash"  # right_chip's message, not the script's own text
 
 
-def connect(speed: int, target: str = "", more: str = "") -> str:
-    """The start of every session: the target (TARGET: more of its options, MORE: more set-up), then contact."""
+def connect(speed: int, target: str = "", more: str = "", any_chip: bool = False) -> str:
+    """The start of every session: the target (TARGET: more of its options, MORE: more set-up), then contact and, but
+    for ANY_CHIP (starting a halted core again), the refusal of another board's MCU."""
     return f"""transport select swd
 adapter speed {speed}
 swd newdap chip cpu -enable
@@ -88,7 +94,7 @@ tcl_port disabled
 telnet_port disabled
 {GUARD}init
 contact
-"""
+""" + ("" if any_chip else "reading { right_chip }\n")
 
 
 FMC_PROCS = """proc fmc_wait {} {
@@ -172,12 +178,20 @@ def openocd(interface: str, script: str) -> subprocess.CompletedProcess:
     proc = subprocess.run(["openocd", "-f", interface, "-c", script],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     print(proc.stdout)
+    not_wrong_chip(proc.stdout)
     return proc
+
+
+def not_wrong_chip(said: str) -> None:
+    """Ends the tool where right_chip refused."""
+    if re.search(WRONG_CHIP, said):
+        print("refused: a newer board, which FreeHDS does not run on (docs/models.md, The 1 MB boards); nothing was written")
+        raise SystemExit(2)
 
 
 def let_go(interface: str, speed: int) -> bool:
     """Start a core that was left halted, where swd_guard.tcl finds that safe; True when it runs."""
-    proc = openocd(interface, connect(speed) + "let_go\nif {![core_halted]} { echo RUNNING }\nshutdown\n")
+    proc = openocd(interface, connect(speed, any_chip=True) + "let_go\nif {![core_halted]} { echo RUNNING }\nshutdown\n")
     return proc.returncode == 0 and "RUNNING" in proc.stdout
 
 
@@ -315,18 +329,69 @@ def check_install(data: bytes) -> list[str]:
     return why
 
 
+# slots.c's scan_slot on the scope itself, in Tcl so that the check and the write share one halted session: slot_fault says
+# why stage 0 would not start the slot at BASE, "" if it would (test_mcuflash.py compares it with _slot_ok)
+SLOT_PROCS = f"""set crc_table {{}}
+for {{set i 0}} {{$i < 256}} {{incr i}} {{
+  set c $i
+  for {{set k 0}} {{$k < 8}} {{incr k}} {{ set c [expr {{($c & 1) ? (($c >> 1) ^ 0xEDB88320) : ($c >> 1)}}] }}
+  lappend crc_table $c
+}}
+proc flash_crc {{a n}} {{
+  global crc_table
+  set c 0xffffffff
+  while {{$n > 0}} {{
+    feed
+    foreach w [read_memory $a 32 512] {{
+      for {{set k 0}} {{$k < 4 && $n > 0}} {{incr k; incr n -1}} {{
+        set c [expr {{[lindex $crc_table [expr {{($c ^ $w) & 0xff}}]] ^ ($c >> 8)}}]
+        set w [expr {{$w >> 8}}]
+      }}
+    }}
+    incr a 2048
+  }}
+  return [expr {{$c ^ 0xffffffff}}]
+}}
+proc slot_fault {{base}} {{
+  set h [read_memory [expr {{$base + {SLOT_HEADER_OFF:#x}}}] 32 5]
+  foreach {{magic version length crc check}} $h {{}}
+  if {{$magic != {SLOT_MAGIC:#x}}} {{ return "no slot header" }}
+  if {{$check != (~($magic ^ $version ^ $length ^ $crc) & 0xffffffff)}} {{ return "damaged header" }}
+  if {{$version == 0 || $length < {LOADER_TAG_OFF + 8:#x} || $length > {SLOT_IMAGE_MAX:#x}}} {{ return "bad version or length" }}
+  foreach {{sp entry}} [read_memory $base 32 2] {{}}
+  if {{$sp <= 0x20000000 || $sp > 0x2000FFF0 || $sp % 8 || !($entry & 1) || $entry - 1 < $base || $entry - 1 >= $base + $length}} {{
+    return "vectors not for this slot"
+  }}
+  foreach {{tag tagged}} [read_memory [expr {{$base + {LOADER_TAG_OFF:#x}}}] 32 2] {{}}
+  if {{$tag != {LOADER_TAG_MAGIC:#x} || $tagged != $version}} {{ return "no matching loader tag" }}
+  if {{[flash_crc $base $length] != $crc}} {{ return "damaged image" }}
+  return ""
+}}
+"""
+NO_SLOT = "refused: no loader slot this stage 0 can start"
+# Inside reading, right after the halt: a refusal comes before power, reset or flash are touched
+CHECK_SLOTS = f"""set a [slot_fault {SLOT_A_BASE:#x}]
+set b [slot_fault {SLOT_B_BASE:#x}]
+if {{$a ne "" && $b ne ""}} {{ error "{NO_SLOT} (A at {SLOT_A_BASE:#010x}: $a; B at {SLOT_B_BASE:#010x}: $b)" }}
+foreach {{name why}} [list A $a B $b] {{ echo "loader slot $name: [expr {{$why eq "" ? "valid" : $why}}]" }}
+"""
+
+
 def write_stage0_script(page: bytes, speed: int, after: Path) -> str:
     """The OpenOCD script that rewrites only the stage 0 page, as the migration images did: erase, the body from
-    offset 8 up, the reset vector, then the stack word last (low half, then high half: the commit). Power is held
-    (PA1) and the core is reset-halted first; the watchdog is frozen while halted."""
+    offset 8 up, the reset vector, then the stack word last (low half, then high half: the commit). Refused first, with
+    nothing touched, when CHECK_SLOTS finds no slot it could start. Power is held (PA1) and the core is reset-halted
+    before the erase; the watchdog is frozen while halted."""
     page = page.ljust(STAGE0_SIZE, b"\xff")
     words = [struct.unpack_from("<H", page, o)[0] for o in range(0, STAGE0_SIZE, 2)]
     # half-word indexes: the body from offset 8 up, the reset vector (offset 4-7), the stack word's low half, then its
     # high half last: the commit
     order = list(range(4, STAGE0_SIZE // 2)) + [2, 3, 0, 1]
     body_lines = [f"mwh {STAGE0_BASE + 2 * i:#x} {words[i]:#06x}; fmc_wait" for i in order if words[i] != 0xFFFF]
-    return (session(speed) + FMC_PROCS + f"""
-reading {{ halt }}
+    return (session(speed) + FMC_PROCS + SLOT_PROCS + f"""
+reading {{
+halt
+{CHECK_SLOTS}}}
 hold_power
 reset halt
 hold_power
@@ -351,10 +416,20 @@ def write_stage0(args) -> int:
     if problems:
         print(f"refused: {args.image} is not a stage 0 of the current layout: " + "; ".join(problems))
         return 2
+    version = struct.unpack_from("<I", page, STAGE0_TAG_OFF + 4)[0]
+    if version > STAGE0_VERSION:  # it may look for the slots elsewhere: only its own tool knows where
+        print(f"refused: {args.image} is a stage 0 of a later layout (tag {version}, this tool knows {STAGE0_VERSION}): "
+              "use the mcuflash.py it came with")
+        return 2
     OUT.mkdir(parents=True, exist_ok=True)
     after = OUT / "stage0_after.bin"
     after.unlink(missing_ok=True)
     proc = openocd(args.interface, write_stage0_script(page, args.speed, after))
+    if re.search(re.escape(NO_SLOT) + r" \(A at \w+: \w", proc.stdout):  # the message, not the script's own text ($a)
+        print(f"{NO_SLOT}; nothing was written")
+        print("The scope holds another flash layout, or both of its loader slots are erased or damaged: write the whole "
+              "build/install.bin with write-app instead (stage 0, both loader slots and the main image together)")
+        return 2
     want = page.ljust(STAGE0_SIZE, b"\xff")
     if proc.returncode or not after.exists() or after.read_bytes() != want:
         print("FAIL: the stage 0 page does not match the image; rerun to retry (nothing else was written; the core may be "
@@ -414,6 +489,7 @@ def main() -> int:
     proc = subprocess.run(["openocd", "-f", args.interface, "-c", selftest_script(args.page, args.speed)],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     print(proc.stdout)
+    not_wrong_chip(proc.stdout)
     ok = proc.returncode == 0 and "SELFTEST PASS" in proc.stdout
     print("PASS" if ok else "FAIL")
     return 0 if ok else 1

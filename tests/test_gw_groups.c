@@ -57,8 +57,8 @@ int main(void) {
     const uint16_t mask = BENCH_GROUPS & 0x1E;
     CHECK(gw_open(NULL));
     while (fpga_read(0x49) != 1) {}
-    sc.ch1.range = 6;  // the compiled defaults, then the stored ranges (main.c): CH1 500 mV moves its line
-    sc.ch2.range = 3;
+    sc.ch1.range = 6, sc.ch1.uv = 1000000;  // the compiled defaults, then the stored ranges (main.c): CH1 500 mV moves its line
+    sc.ch2.range = 3, sc.ch2.uv = 100000;
     scope_init();
     gen_set_group(scope_gen_group());
     gen_init();

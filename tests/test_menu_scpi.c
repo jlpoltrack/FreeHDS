@@ -5,6 +5,8 @@
 #include "gen.h"
 #include "menu_scpi.h"
 #include "meter.h"
+#include "meteralarm.h"
+#include "meterclamp.h"
 #include "meterloop.h"
 #include "modes.h"
 #include "scope.h"
@@ -45,8 +47,18 @@ void meter_set_diode_beep(bool on) { diode_beep = on; }
 bool meter_diode_beep(void) { return diode_beep; }
 // meter_ui.c's loop rows, as its op_get/op_set make them
 static struct meterloop loop = METERLOOP_DEFAULT;
+static struct meteralarm alarm_cfg;
+static bool clamp_on;
+static int32_t clamp_factor = METERCLAMP_DEFAULT;
 int32_t meter_ui_setting(uint16_t id) {
     switch (id) {
+    case UI_METER_ALARM: return alarm_cfg.mode;
+    case UI_METER_ALARM_UNIT: return alarm_cfg.unit;
+    case UI_METER_ALARM_HIGH: return alarm_cfg.high;
+    case UI_METER_ALARM_LOW: return alarm_cfg.low;
+    case UI_METER_CLAMP: return clamp_on;
+    case UI_METER_CLAMP_PRESET: return meterclamp_preset(clamp_factor);
+    case UI_METER_CLAMP_FACTOR: return clamp_factor;
     case UI_METER_LOOP_PRESET: return meterloop_preset(&loop);
     case UI_METER_LOOP_LOW: return loop.low;
     case UI_METER_LOOP_HIGH: return loop.high;
@@ -58,6 +70,13 @@ int32_t meter_ui_setting(uint16_t id) {
 }
 void meter_ui_set_setting(uint16_t id, int32_t v) {
     switch (id) {
+    case UI_METER_ALARM: alarm_cfg.mode = (uint8_t)v; break;
+    case UI_METER_ALARM_UNIT: alarm_cfg.unit = (uint8_t)v; break;
+    case UI_METER_ALARM_HIGH: alarm_cfg.high = v; break;
+    case UI_METER_ALARM_LOW: alarm_cfg.low = v; break;
+    case UI_METER_CLAMP: clamp_on = v; break;
+    case UI_METER_CLAMP_PRESET: clamp_factor = meterclamp_preset_factor((int)v); break;
+    case UI_METER_CLAMP_FACTOR: clamp_factor = v; break;
     case UI_METER_LOOP_PRESET: meterloop_set_preset(&loop, (int)v); break;
     case UI_METER_LOOP_LOW: loop.low = meterloop_align(&loop, v); break;
     case UI_METER_LOOP_HIGH: loop.high = meterloop_align(&loop, v); break;
@@ -79,6 +98,7 @@ static bool refuse_vdiv, stock_gw = true;  // stock's gateware: Mode's Hi-res is
 void scope_ui_set_setting(uint16_t id, int32_t v) {
     if (refuse_vdiv && id == UI_CH2_VDIV) return;
     if (stock_gw && id == UI_ACQ_MODE && v >= 2) return;
+    if (stock_gw && (id == UI_TB_FINE || id == UI_CH1_FINE || id == UI_CH2_FINE) && v) return;  // Fine: our gateware only
     store[id & 0xFF] = v;
     sets++;
 }
@@ -213,7 +233,32 @@ int main(void) {
         q(none[i]);
         CHECK(err() == -241);
     }
+    q(":TIM:VERN ON");
+    CHECK(err() == -241 && store[UI_TB_FINE] == 0 && !strcmp(q(":TIM:VERN?"), "0"));
+    q(":TIM:VERN OFF");
+    CHECK(err() == 0);
+    q(":CHAN1:VERN ON");
+    CHECK(err() == -241 && store[UI_CH1_FINE] == 0 && !strcmp(q(":CHAN1:VERN?"), "0"));
+    q(":CHAN2:VERN OFF");
+    CHECK(err() == 0);
     stock_gw = false;
+    q(":CHANnel2:VERNier 1");
+    CHECK(err() == 0 && store[UI_CH2_FINE] == 1 && store[UI_CH1_FINE] == 0 && !strcmp(q(":CHAN2:VERN?"), "1") && !strcmp(q(":CHAN1:VERN?"), "0"));
+    q(":CHAN:VERN ON");  // no number: CHANnel1, as SCPI's default suffix
+    CHECK(err() == 0 && store[UI_CH1_FINE] == 1);
+    q(":CHAN3:VERN ON");
+    CHECK(err() == -224);
+    q(":CHAN1:VERN");
+    CHECK(err() == -109);
+    q(":CHAN1:VERN 2.1");
+    CHECK(err() == -224);
+    q(":CHAN1:VERN OFF");
+    q(":CHAN2:VERN 0");
+    CHECK(err() == 0 && store[UI_CH1_FINE] == 0 && store[UI_CH2_FINE] == 0);
+    q(":TIMebase:VERNier 1");
+    CHECK(err() == 0 && store[UI_TB_FINE] == 1 && !strcmp(q(":TIM:VERN?"), "1"));
+    q(":TIM:VERN OFF");
+    CHECK(err() == 0 && store[UI_TB_FINE] == 0);
     q(":ACQ:TYPE HRESolution");
     CHECK(err() == 0 && store[UI_ACQ_MODE] == 2 && !strcmp(q(":ACQ:TYPE?"), "HRES"));
     q(":ACQ:TYPE AVERage");
@@ -346,6 +391,17 @@ int main(void) {
     CHECK(err() == 0 && row_runs == 1 && last_row == UI_DISP_CLEAR && !strcmp(q("DISP:CONT? CLEAR"), "ACTION"));
     q("DISP:CONT CLEAR,1");
     CHECK(err() == SCPI_ERR_PARAM_NOT_ALLOWED && row_runs == 1);
+    // Interpolation in OpenOSC's order, without its Spline
+    CHECK(!strcmp(q("DISP:CONT:OPT? INTERPOLATION"), "2,2,\"Linear\",\"Sinc\""));
+    q("DISP:CONT INTERPOLATION,1");
+    CHECK(err() == 0 && store[UI_DISP_INTERP & 0xFF] == 1 && !strcmp(q("DISP:CONT? INTERPOLATION"), "1,\"Sinc\""));
+    q("DISP:CONT INTERPOLATION,2");
+    CHECK(err() == -222 && store[UI_DISP_INTERP & 0xFF] == 1);
+    q("DISP:CONT INTERPOLATION,0");
+    CHECK(err() == 0 && store[UI_DISP_INTERP & 0xFF] == 0 && !strcmp(q("DISP:CONT? INTERPOLATION"), "0,\"Linear\""));
+    greyed[UI_DISP_INTERP & 0xFF] = true;
+    q("DISP:CONT INTERPOLATION,1");
+    CHECK(err() == -221 && store[UI_DISP_INTERP & 0xFF] == 0 && !strcmp(q("DISP:CONT? INTERPOLATION"), "0,\"Linear\""));
     greyed[UI_DISP_PERSIST & 0xFF] = greyed[UI_DISP_CLEAR & 0xFF] = true;
     store[UI_DISP_PERSIST & 0xFF] = 0;
     q("DISP:CONT PERSISTENCE,1");
@@ -360,6 +416,20 @@ int main(void) {
     CHECK(err() == SCPI_ERR_MISSING_PARAM);
     q("DISP:CONT GRID,");
     CHECK(err() == SCPI_ERR_MISSING_PARAM);
+
+    // The panel's view shift: none (500 of 1000), and nothing to set; the panel reads it as parseFloat, (500 - v) x 8 / 1000 div
+    sets = 0;
+    CHECK(!strcmp(q("DISP:CONT? POSITION1"), "500") && !strcmp(q("DISP:CONT? position2"), "500") && err() == 0);
+    q("DISP:CONT POSITION1,500");
+    CHECK(err() == 0);
+    q("DISP:CONT POSITION2,501");
+    CHECK(err() == -222);
+    q("DISP:CONT POSITION1,ON");
+    CHECK(err() == -222);
+    CHECK(!strcmp(q("DISP:CONT:OPT? POSITION1"), "NAN") && err() == -221);  // a number has no choices
+    CHECK(!strcmp(q("DISP:CONT? POSITION"), "NAN") && err() == SCPI_ERR_ILLEGAL_VALUE);
+    CHECK(!strcmp(q("DISP:CONT? POSITION3"), "NAN") && err() == SCPI_ERR_ILLEGAL_VALUE);
+    CHECK(sets == 0 && hv_v[0] == 60 && hv_v[1] == 30);
 
     store[UI_CH2_VDIV] = 3;
     CHECK(!strcmp(q("CHAN2:CONT? SCALE"), "3,\"100mV\""));
@@ -473,6 +543,33 @@ int main(void) {
     CHECK(!strcmp(q("SYST:DMM:CONT? LOOPRESET"), "ACTION"));
     q("SYST:DMM:CONT LOOPRESET");
     CHECK(err() == 0 && loop.low == 0 && loop.high == 1000 && loop.flags == 0 && loop.unit == 0);
+    // the current clamp, ours: the factor in hundredths of a mV/A
+    CHECK(!strcmp(q("SYST:DMM:CONT? CLAMP"), "0,\"Off\"") && !strcmp(q("SYST:DMM:CONT? CLAMPFACTOR"), "1000"));
+    q("SYST:DMM:CONT CLAMP,ON");
+    CHECK(err() == 0 && clamp_on && !strcmp(q("SYST:DMM:CONT? CLAMP"), "1,\"On\""));
+    CHECK(!strcmp(q("SYST:DMM:CONT:OPT? CLAMPPRESET"), "4,4,\"Custom\",\"1mV/A\",\"10mV/A\",\"100mV/A\""));
+    q("SYST:DMM:CONT CLAMPPRESET,3");
+    CHECK(err() == 0 && clamp_factor == 10000 && !strcmp(q("SYST:DMM:CONT? CLAMPFACTOR"), "10000"));
+    q("SYST:DMM:CONT CLAMPFACTOR,6670");
+    CHECK(err() == 0 && clamp_factor == 6670 && !strcmp(q("SYST:DMM:CONT? CLAMPPRESET"), "0,\"Custom\""));
+    q("SYST:DMM:CONT CLAMPFACTOR,9");
+    CHECK(err() == -222 && clamp_factor == 6670);
+    q("SYST:DMM:CONT CLAMPFACTOR,1000001");
+    CHECK(err() == -222 && clamp_factor == 6670);
+    // the limit alarm, ours: limits in thousandths of its unit
+    CHECK(!strcmp(q("SYST:DMM:CONT? ALARM"), "0,\"Off\"") && !strcmp(q("SYST:DMM:CONT? ALARMHIGH"), "0"));
+    CHECK(!strcmp(q("SYST:DMM:CONT:OPT? ALARM"), "4,4,\"Off\",\"Above\",\"Below\",\"Outside\""));
+    CHECK(!strncmp(q("SYST:DMM:CONT:OPT? ALARMUNIT"), "12,12,\"V\",\"mV\",\"A\",\"mA\",\"Ohm\",\"kOhm\",", 37));
+    q("SYST:DMM:CONT ALARMUNIT,5");
+    q("SYST:DMM:CONT ALARMHIGH,99999999");
+    q("SYST:DMM:CONT ALARMLOW,-4700");
+    q("SYST:DMM:CONT ALARM,3");
+    CHECK(err() == 0 && alarm_cfg.mode == 3 && alarm_cfg.unit == 5 && alarm_cfg.high == 99999999 && alarm_cfg.low == -4700);
+    CHECK(!strcmp(q("SYST:DMM:CONT? ALARMLOW"), "-4700") && !strcmp(q("SYST:DMM:CONT? ALARMUNIT"), "5,\"kOhm\""));
+    q("SYST:DMM:CONT ALARMHIGH,100000000");
+    CHECK(err() == -222 && alarm_cfg.high == 99999999);
+    q("SYST:DMM:CONT ALARM,4");
+    CHECK(err() == -222 && alarm_cfg.mode == 3);
     q("ANAL:ACT RESETPAN");
     CHECK(err() == SCPI_ERR_UNDEFINED_HEADER && acts == 0);
     mode = MODE_SCOPE;

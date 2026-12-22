@@ -16,6 +16,7 @@
 #include "timebase.h"
 #include "trigout.h"
 #include "usb.h"
+#include "vdiv.h"
 #include "wav_calc.h"
 #include "zoyi_scpi.h"
 #include "replywait.h"  // the BLE bridge's (bridge/main)
@@ -40,7 +41,7 @@ static uint32_t next_len;
 static uint32_t win_len = 8000, depth_max = 8000, depth_set = 8000;  // stock's; test_long sets ours
 static unsigned reads_at;  // deep_read_at calls
 static int8_t buf[DEEP_BUF_LEN];
-static struct scope_channel ch[2] = {{true, 5, 0, 10, SCOPE_IN_DC, false, 5, 0}, {true, 5, 0, 10, SCOPE_IN_DC, false, 5, 0}};  // range 5 = 500 mV? the table below
+static struct scope_channel ch[2] = {{true, 5, 0, 10, SCOPE_IN_DC, false, 5, 0, 0, 0}, {true, 5, 0, 10, SCOPE_IN_DC, false, 5, 0, 0, 0}};  // range 5 = 500 mV? the table below
 static struct scope_trigger trig = {.source = 1, .sweep = SCOPE_SWEEP_AUTO, .nth = SCOPE_TRIG_NTH_DEFAULT,
                                     .low_ns = SCOPE_TRIG_LOW_NS, .up_ns = SCOPE_TRIG_UP_NS};
 static struct scope_info info = {.running = true, .state = SCOPE_AUTO, .timebase = 16};
@@ -80,6 +81,7 @@ int deep_read_at(int c, int8_t *dst, uint32_t first, unsigned n) {
     reads_at++;
     memcpy(dst, rec[c - 1] + first, n);
     read_capture[c - 1] = capture;
+    reads_running += info.running && !paused;
     return (int)n;
 }
 uint32_t scope_depth_max(void) { return depth_max; }
@@ -156,10 +158,14 @@ uint32_t scope_fresh_ms(void) {  // stock's (scope_hw_stock.c): the record's tim
 void scope_channel(int c, struct scope_channel *o) {
     *o = ch[c - 1];
     o->rec_range = o->range, o->rec_pos = o->pos;  // running
+    if (!o->uv) o->uv = range_mv[o->range] * 1000U;  // but for a fine one the range's
     if (zooms && !info.running) o->rec_range = 5, o->rec_pos = 12;
 }
 bool scope_can_zoom(void) { return zooms && !info.running; }
 void scope_trigger(struct scope_trigger *t) { *t = trig; }
+static uint32_t trig_step = 8;  // scope.c's: 4 ns interleaved
+uint32_t scope_trig_step_ns(void) { return trig_step; }
+bool scope_hoff_rolling(void) { return rolling; }
 static struct scope_meas meas[2];  // the counter: periods and span at rate_hz, the reads it was picked from
 void scope_measure(int c, struct scope_meas *m) { *m = meas[c - 1]; }
 void scope_info(struct scope_info *i) { *i = info; }
@@ -171,11 +177,25 @@ bool scope_set_hoff(int32_t h) {
     return true;
 }
 bool scope_set_timebase(unsigned i) {
-    info.timebase = (uint8_t)i;
-    return i < 35;
+    info.timebase = (uint16_t)i;
+    return i < 35 || i == TIMEBASE_FINE;
 }
 unsigned scope_timebase_count(void) { return 35; }
+static bool vernier, vdiv_vernier;
+bool scope_vdiv_vernier(int c) { return c == 1 && vdiv_vernier; }
+bool scope_set_vdiv_uv(int c, uint32_t uv) {
+    ch[c - 1].range = (uint8_t)vdiv_range(uv);
+    ch[c - 1].uv = uv == vdiv_step_uv(vdiv_range(uv)) ? 0 : uv;
+    return true;
+}
+static uint64_t fine_ns;  // the model's one fine timebase, TIMEBASE_FINE
+bool scope_vernier(void) { return vernier; }
+unsigned timebase_of_ns(uint64_t ns) {
+    fine_ns = ns;
+    return TIMEBASE_FINE;
+}
 double timebase_seconds(unsigned i) {  // 5 ns, 10 ns, 20 ns, 50 ns, ... 1000 s: 1-2-5 from 5 ns
+    if (i == TIMEBASE_FINE) return (double)fine_ns * 1e-9;
     static const double m[3] = {1, 2, 5};
     double base = 1e-9;
     unsigned k = i + 2;  // i = 0 -> 5 ns
@@ -186,6 +206,7 @@ unsigned scope_range_count(void) { return 10; }
 bool scope_range_settable(int r) { return r >= 0 && r < 10; }
 uint32_t scope_range_mv(int r) { return range_mv[r]; }
 bool scope_set_range_ch(int c, int r) {
+    ch[c - 1].uv = 0;
     ch[c - 1].range = (uint8_t)r;
     return true;
 }
@@ -334,6 +355,15 @@ static bool run(const char *line, size_t keep) {
     return true;
 }
 
+// Between a reply's pieces, as the main loop has them: before piece BETWEEN_AT (1: the second), then its lease poll
+static void (*between)(void);
+static int between_at;
+static void pieces_gap(int k) {
+    if (!between || k != between_at) return;
+    between();
+    zoyi_scpi_poll(now_ms);
+}
+
 // The same with every piece the producer gives (the transport keeps KEEP bytes of each as the next call's rest)
 static void run_all(const char *line, size_t keep, uint8_t *dst, size_t cap, size_t *len) {
     static char lb[SCPI_LINE_MAX + 1];
@@ -345,7 +375,7 @@ static void run_all(const char *line, size_t keep, uint8_t *dst, size_t cap, siz
     *len = out.len;
     const uint8_t *p = out.ext;
     size_t n = out.ext_len;
-    while (p) {
+    for (int k = 1; p; k++) {
         size_t cut = out.more && n > keep ? n - keep : n;
         CHECK(*len + cut <= cap);
         memcpy(dst + *len, p, cut);
@@ -353,6 +383,7 @@ static void run_all(const char *line, size_t keep, uint8_t *dst, size_t cap, siz
         if (!out.more) break;
         uint8_t rest[64];
         memcpy(rest, p + cut, n - cut);
+        pieces_gap(k);
         const uint8_t *next = NULL;
         size_t m = out.more(rest, n - cut, &next);
         if (m == n - cut) {  // done: the rest goes out as it is
@@ -600,10 +631,22 @@ static void test_long_mean(void) {
 
 static void test_rssi(void) {
     CHECK(!strcmp(q("SYST:WIRE:RSSI?"), "NAN,NAN,0") && err() == 0);  // USB: no level
-    CHECK(!strcmp(q("SYST:WIRE:RSSI? -67"), "NAN,-67,0"));
-    CHECK(!strcmp(q("SYST:WIRE:RSSI? 127"), "NAN,NAN,0") && !strcmp(q("SYST:WIRE:RSSI? x"), "NAN,NAN,0"));
     struct rssitag t = {0};
     char line[96];
+    for (int dbm = -140; dbm <= 127; dbm++) {  // every level the bridge may read: tagged or not, never an error
+        char want[24];
+        via_bridge(&t, "SYST:WIRE:RSSI?\n", dbm, line);
+        line[strlen(line) - 1] = 0;
+        if (dbm < -127 || dbm > 0) strcpy(want, "NAN,NAN,0");
+        else snprintf(want, sizeof want, "NAN,%d,0", dbm);
+        CHECK(!strcmp(q(line), want) && err() == 0);
+    }
+    CHECK(!strcmp(q("SYST:WIRE:RSSI?  -67 "), "NAN,-67,0") && err() == 0);  // the host's own blank, then the tag
+    static const char *const refused[] = {"127", "1", "-128", "x", "-67.5", "-67,1", "-67dBm", "-", "NAN", "-99999999999999999999"};
+    for (unsigned i = 0; i < sizeof refused / sizeof *refused; i++) {  // any other host's: -108 and one reply line
+        snprintf(line, sizeof line, "SYST:WIRE:RSSI? %s", refused[i]);
+        CHECK(!strcmp(q(line), "NAN") && err() == -108 && err() == 0);
+    }
     via_bridge(&t, "*IDN?\nsyst:wire:rssi?\r\n:SYSTem:WIRE:RSSI? \nSYST:WIRE:RSSI?;*IDN?\n", -71, line);
     CHECK(!strcmp(line, "*IDN?\nsyst:wire:rssi? -71\r\n:SYSTem:WIRE:RSSI?  -71\nSYST:WIRE:RSSI?;*IDN?\n"));
     t = (struct rssitag){0};
@@ -625,7 +668,7 @@ static void test_replywait(void) {
     static const char *const lines[] = {"*IDN?", "  :SYST:MODE?  ", "SYST:MODE SCOP", "SYST:MODE ?", "*IDN?;SYST:MODE?",
                                         "SYST:MODE SCOP;*IDN?", "*IDN?;SYST:MODE SCOP", "SYST:BOGUS?", "SYST:BOGUS",
                                         "SYST:MODE \"a;b?\"", "SYST:MODE?\"x\"", "SYST:MODE? \"a;b\"", "?", "", ";",
-                                        "SYST:MODE\t?", "SYST:MODE?\tx", "*ESE 1;*ESE?", "*ESE 0;", ";*IDN?"};
+                                        "SYST:MODE\t?", "SYST:MODE?\tx", "SYST:WIRE:RSSI? x", "SYST:WIRE:RSSI? -67", "*ESE 1;*ESE?", "*ESE 0;", ";*IDN?"};
     for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) {
         char l[300];
         snprintf(l, sizeof l, "%s\n", lines[i]);
@@ -897,6 +940,174 @@ static void test_lease(void) {
     clear_errors();
 }
 
+// What comes between two pieces of a reply (review of v0.18.0..86d46ed): main.c's key_event, then the key's own action
+static void key_only(void) { zoyi_scpi_key(); }  // a menu opened, a cursor moved: the scope isn't touched
+static void restart(void) {  // scope.c's full setup under a pause: it ends the pause, and the record is gone
+    paused = false;
+    capture++;
+    info.setup_ms = board_millis();
+}
+static void key_setting(void) {
+    zoyi_scpi_key();
+    restart();
+}
+static void play(void) { modes_scope_run(!info.running); }  // the Run/Stop key lets nothing go by itself
+static void setting_stop(void) {
+    key_setting();
+    play();
+}
+static void play_twice(void) {
+    play();
+    play();
+}
+static void key_segment(void) {  // stopped: another segment shown counts as another record
+    zoyi_scpi_key();
+    info.stops++;
+}
+static void key_ch2_off(void) {
+    zoyi_scpi_key();
+    ch[1].on = false;
+}
+static void key_meter(void) {  // the meter's trend moves into the buffer's end
+    zoyi_scpi_key();
+    mode = MODE_METER;
+    memset(buf + DEEP_REPLY_CAP, 0x5A, sizeof buf - DEEP_REPLY_CAP);
+}
+static bool trend_whole(void) {
+    for (unsigned i = DEEP_REPLY_CAP; i < sizeof buf; i++)
+        if (buf[i] != 0x5A) return false;
+    return true;
+}
+static void set_line(void) {  // no transport takes a line now; the lease must stand it all the same
+    static char tb2[64];
+    char line[] = "TRIG:EDGE:SLOP POS";
+    scpi_out_t out = {.buf = tb2, .cap = sizeof tb2};
+    scpi_execute(line, strlen(line), &out);
+}
+static void key_stall(void) {  // a host that stalls after a key: the scope runs on after 2 s, not 10
+    zoyi_scpi_key();
+    now_ms += 1500;
+    zoyi_scpi_poll(now_ms);
+    CHECK(paused);
+    now_ms += 600;
+}
+
+// A reply's channel bytes, HEAD behind its start: the record's to GOOD, 128s from there to END
+static bool good_then_blank(const uint8_t *b, size_t head, int c, size_t good, size_t end) {
+    for (size_t i = 0; i < end; i++)
+        if (b[head + i] != (i < good ? wav_byte(rec[c][i]) : 128)) return false;
+    return true;
+}
+
+// Both channels of one WAV:FRAM? are one record's whatever comes between them, or the second is the documented 128s with
+// -230. LEN values a channel: 8000 (each channel a piece) or longer (pieces of 8000)
+static void test_between(unsigned len) {
+    static uint8_t big[2 * LONG_LEN + 400];
+    static const struct {
+        const char *what;
+        void (*act)(void);
+        bool stopped, kept;  // from a stopped scope; the record stays the one read
+        bool runs;           // the acquisition runs on, not paused, once the reply is out
+    } cases[] = {
+        {"nothing", NULL, false, true, false},      {"a key", key_only, false, true, true},
+        {"a key's setting", key_setting, false, false, true}, {"Stop", play, false, true, false},
+        {"a setting, then Stop", setting_stop, false, false, false}, {"Stop, Run", play_twice, false, false, true},
+        {"a set command", set_line, false, false, true}, {"a stall after a key", key_stall, false, false, true},
+        {"stopped: a key", key_only, true, true, false}, {"stopped: Run", play, true, false, true},
+        {"stopped: Run, Stop", play_twice, true, false, false}, {"stopped: a segment", key_segment, true, false, false},
+        {"stopped: CH2 off", key_ch2_off, true, false, false}, {"a key to the meter", key_meter, false, false, false},
+    };
+    unsigned pieces = 2 * ((len + DEEP_LEN - 1) / DEEP_LEN);
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; i++) {
+        for (unsigned at = 1; at < pieces; at++) {
+            for (size_t keep = 0; keep <= 56; keep += 56) {
+                q("RUN;:WAV:SNAP;:WAV:STAR 1;:WAV:POIN 0;:WAV:POIN:MODE STR");
+                if (cases[i].stopped) q("STOP");
+                clear_errors();
+                reads_running = 0;
+                between = cases[i].act;
+                between_at = (int)at;
+                size_t n;
+                run_all("WAV:FRAM?", keep, big, sizeof big, &n);
+                between = NULL;
+                int e = err();
+                size_t good = 0;  // values read before it, over both channels in turn
+                for (unsigned k = 0; k < at; k++) {
+                    size_t left = len - good % len;
+                    good += left < DEEP_LEN ? left : DEEP_LEN;
+                }
+                if (cases[i].kept) good = 2 * (size_t)len;
+                size_t one = good < len ? good : len, two = good < len ? 0 : good - len;
+                // CH1 alone is the setting's own channel: its pieces stay readable while CH2 goes off
+                if (cases[i].act == key_ch2_off) one = len;
+                size_t head = n > 2 * (size_t)len ? n - 2 * (size_t)len : 0;
+                char digits[10] = {0};
+                memcpy(digits, big + 2, 9);  // "#9" and nine digits of length
+                bool ok = head && head < 400 && atol(digits) == (long)(n - 11);
+                ok = ok && good_then_blank(big, head, 0, one, len) && good_then_blank(big, head + len, 1, two, len);
+                ok = ok && e == (one + two == 2 * (size_t)len ? 0 : -230) && err() == 0 && reads_running == 0;
+                ok = ok && (mode == MODE_SCOPE || trend_whole());
+                ok = ok && (mode != MODE_SCOPE || (info.running && !paused) == cases[i].runs);
+                if (!ok) printf("  %u values, %s before piece %u, %zu bytes kept: error %d\n", len, cases[i].what, at + 1, keep, e);
+                CHECK(ok);
+                mode = MODE_SCOPE;
+                ch[1].on = true;
+                paused = false;
+                zoyi_scpi_release();
+            }
+        }
+    }
+    // One channel (WAV:DATA? in pieces, WAV:FRAM? with CH2 off): a key keeps its record, a setting doesn't
+    for (int k = 0; len > DEEP_LEN && k < 4; k++) {
+        q("RUN;:WAV:SNAP;:WAV:SOUR CHAN1");
+        clear_errors();
+        ch[1].on = k < 2;
+        between = k & 1 ? key_setting : key_only;
+        between_at = 2;
+        size_t n;
+        run_all(k < 2 ? "WAV:DATA?" : "WAV:FRAM?", 0, big, sizeof big, &n);
+        between = NULL;
+        CHECK(n > len && good_then_blank(big, n - len, 0, k & 1 ? 2 * DEEP_LEN : len, len));
+        CHECK(err() == (k & 1 ? -230 : 0) && err() == 0 && info.running && !paused);
+        ch[1].on = true;
+    }
+    // Once the last piece is read a key lets go at once, also where the window's end alone made it a reply in pieces
+    for (int k = 0; len > DEEP_LEN && k < 2; k++) {
+        q("RUN;:WAV:SNAP");
+        q(k ? "WAV:STAR 30001" : "WAV:STAR 1");
+        between = key_only;
+        between_at = k ? 1 : 5;
+        size_t n, sent = k ? len - 30000 : len;
+        run_all("WAV:DATA?", 0, big, sizeof big, &n);
+        between = NULL;
+        CHECK(n > sent && big[n - 1] == wav_byte(rec[0][len - 1]) && err() == 0 && info.running && !paused);
+    }
+    q("WAV:STAR 1");
+    // A reply dropped on the way (a USB reset) after a key: the scope runs on, and the next read takes a new record
+    q("RUN;:WAV:SNAP");
+    {
+        char line[] = "WAV:FRAM?";
+        scpi_out_t out = {.buf = tb, .cap = sizeof tb};
+        CHECK(scpi_execute(line, strlen(line), &out) && out.more && paused);
+        zoyi_scpi_key();
+        CHECK(paused);
+        out.more(NULL, 0, NULL);
+        CHECK(!paused);
+    }
+    unsigned s = seq_of("WAV:SEQ?");
+    zoyi_scpi_key();  // nothing owed: at once
+    CHECK(!paused && seq_of("WAV:SEQ?") == s + 1);
+    // Right after RUN, before the scope's poll has seen it run (state still STOP): a running record all the same
+    q("STOP;:RUN");
+    info.state = SCOPE_STOP;
+    size_t n;
+    reads_running = 0;
+    run_all("WAV:FRAM?", 0, big, sizeof big, &n);
+    CHECK(n > 2 * (size_t)len && good_then_blank(big, n - len, 1, len, len) && err() == 0 && reads_running == 0);
+    q("RUN;:WAV:SNAP");
+    clear_errors();
+}
+
 // Our gateware's records past the record buffer: WAV:DATA? and WAV:FRAM? in pieces, every byte the record's; ACQ:MDEP
 static void test_long(void) {
     static uint8_t big[2 * LONG_LEN + 400];
@@ -1006,11 +1217,96 @@ static void test_long(void) {
     for (unsigned i = 0; same && i < 32768; i++)
         same = big[head + i] == wav_byte(rec[0][i]) && big[head + 32768 + i] == wav_byte(rec[1][i]);
     CHECK(same);
+    test_between(32768);
     q("WAV:SNAP;:WAV:POIN 0;:WAV:STOP 8000");
     depth_max = win_len = depth_set = 8000;
     q("WAV:STOP 8001");  // stock's again: 8000 at most
     CHECK(err() == -222 && strstr(q("SYST:CAP?"), ",REC=8000,") != NULL);
     clear_errors();
+}
+
+// A grouped reply's fields, each its single query's reply; one that has no answer, NAN
+static void group_is(const char *group, const char *const *single, int n) {
+    char got[512];
+    CHECK(err() == 0);
+    const char *r = q(group);
+    size_t total = strlen(r);
+    CHECK(total < sizeof got);  // the links' reply buffer
+    if (total >= sizeof got) return;
+    memcpy(got, r, total + 1);
+    CHECK(err() == 0);  // a NAN field queues nothing
+    const char *p = got;
+    for (int i = 0; i < n; i++) {
+        size_t len = strcspn(p, "|");
+        const char *want = q(single[i]);
+        while (err()) {}
+        if (strlen(want) != len || memcmp(p, want, len) != 0) printf("%s field %d: %.*s, %s\n", group, i, (int)len, p, want);
+        CHECK(strlen(want) == len && memcmp(p, want, len) == 0);
+        p += len;
+        CHECK(*p == (i + 1 < n ? '|' : '\0'));
+        if (*p) p++;
+    }
+}
+
+// OpenOSC's interleave queries: always AUTO, and what runs with why not in its blocker bits (acquisition/interleave.hpp)
+static void test_interleave(void) {
+    while (err()) {}
+    CHECK(!strcmp(q("ACQ:INT?"), "AUTO") && !strcmp(q(":ACQUIRE:INTERLEAVE?"), "AUTO") && err() == 0);
+    q("ACQ:INT AUTO");  // its one value
+    CHECK(err() == 0);
+    q("ACQ:INT ON");
+    CHECK(err() == -224);
+    q("ACQ:INT OFF");
+    CHECK(err() == -224);
+    q("ACQ:INT");
+    CHECK(err() == -109);
+    q("ACQ:INT:STAT 1");
+    CHECK(err() == -113);
+    static const struct {
+        bool ch2, rolls;
+        uint32_t step;
+        const char *want;
+    } t[] = {{false, false, 4, "1,0"}, {false, false, 8, "0,4"}, {true, false, 8, "0,8"},
+             {false, true, 8, "0,20"}, {true, true, 8, "0,28"}};
+    bool was2 = ch[1].on, was_roll = rolling;
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        ch[1].on = t[i].ch2, rolling = t[i].rolls, trig_step = t[i].step;
+        CHECK(!strcmp(q("ACQ:INT:STAT?"), t[i].want) && err() == 0);
+        // the panel's interleaveState: two numbers, the first 0 or 1; and the same in the fourth grouped field
+        int active, why;
+        CHECK(sscanf(q("ACQ:INT:STATE?"), "%d,%d", &active, &why) == 2 && active == (t[i].step == 4) && !active == !!why);
+        char f[16];
+        CHECK(sscanf(q("ACQ:STAT?"), "%*[^|]|%*[^|]|%*[^|]|%15[^|]", f) == 1 && !strcmp(f, t[i].want));
+        CHECK(sscanf(q("ACQ:SETT?"), "%*[^|]|%*[^|]|%*[^|]|%*[^|]|%*[^|]|%*[^|]|%*[^|]|%*[^|]|%*[^|]|%15[^|]", f) == 1 &&
+              !strcmp(f, "AUTO"));
+    }
+    ch[1].on = was2, rolling = was_roll, trig_step = 8;
+    while (err()) {}
+    CHECK(!strcmp(q("ACQ:PROG?"), "NAN") && err() == -113 && err() == 0);  // not answered on purpose
+}
+
+static void test_grouped(void) {
+    // OpenOSC's docs/SCPI_DESKTOP.md "Grouped scope queries", in its order
+    static const char *const stat[] = {"TRIG:STAT?",  "TRIG:SWE?",   "ACQ:SRAT?",      "ACQ:INT:STAT?", "ACQ:PROG?",
+                                       "CHAN1:FCNT?", "CHAN2:FCNT?", "MEAS:FCNT:QUAL?", "SYST:REM?"};
+    static const char *const sett[] = {
+        "TIM:SCAL?",   "TIM:OFFS?",   "TRIG:EDGE:SOUR?", "TRIG:EDGE:SLOP?", "TRIG:EDGE:LEV?", "TRIG:EDGE:NREJ?", "TRIG:POS?",
+        "ACQ:MDEP?",   "ACQ:ROLL?",   "ACQ:INT?",        "CHAN1:DISP?",     "CHAN1:COUP?",    "CHAN1:PROB?",     "CHAN1:SCAL?",
+        "CHAN1:OFFS?", "CHAN2:DISP?", "CHAN2:COUP?",     "CHAN2:PROB?",     "CHAN2:SCAL?",    "CHAN2:OFFS?",     "TRIG:MODE?",
+        "TRIG:WHEN?",  "TRIG:TIME:LOW?", "TRIG:TIME:UPP?", "TRIG:LEV:LOW?", "TRIG:LEV:HIGH?"};
+    while (err()) {}
+    group_is("ACQ:STAT?", stat, 9);
+    group_is("ACQ:SETT?", sett, 26);
+    struct scope_trigger was = trig;
+    trig.low_ns = 123456789;  // unlike each other, so a swapped pair shows
+    trig.up_ns = 987654321;
+    trig.level_uv = -4800000000LL;
+    trig.level2_uv = 4700000000LL;
+    group_is(":ACQUIRE:SETTINGS?", sett, 26);
+    trig = was;
+    q("CHAN3:FCNT?");
+    CHECK(err() != 0);  // a single query queues its error again
+    while (err()) {}
 }
 
 int main(void) {
@@ -1145,6 +1441,12 @@ int main(void) {
     CHECK(fabs(timebase_seconds(info.timebase) - 1e-3) < 1e-12 && fabs(atof(q("TIM:SCAL?")) - 1e-3) < 1e-9);
     q("TIM:SCAL 0.0007");  // between 500 us and 1 ms: nearer 500 us by ratio? 1.4 against 1.43
     CHECK(fabs(timebase_seconds(info.timebase) - 5e-4) < 1e-12);
+    vernier = true;  // Timebase > Fine: the value itself, to whole ns (timebase.c rounds it to 3 digits)
+    q("TIM:SCAL 3.47e-6");
+    CHECK(info.timebase == TIMEBASE_FINE && fine_ns == 3470 && fabs(atof(q("TIM:SCAL?")) - 3.47e-6) < 1e-12);
+    q("TIM:SCAL 100");  // past 10 s: 10 s, which timebase.c's limit keeps
+    CHECK(fine_ns == TIMEBASE_NS_MAX && err() == 0);
+    vernier = false;
     q("TIM:SCAL 1e-3");
     q("TRIG:POS 40");
     CHECK(hoff == 30 && fabs(atof(q("TRIG:POS?")) - 40) < 1e-3);
@@ -1161,6 +1463,31 @@ int main(void) {
     CHECK(fabs(atof(q("CHAN1:SCAL?")) - 5.0) < 1e-9);  // 500 mV at 10X
     q("CHAN1:SCAL 2");
     CHECK(ch[0].range == 4);  // 200 mV x 10
+    vdiv_vernier = true;  // Channel > Fine: the value itself, to 3 digits within 10 mV-10 V at the BNC; CH2 has it off
+    static const char *const fine[][2] = {{"2.35", "2.35"}, {"21", "21"}, {"0.10149", "0.101"}, {"99.96", "100"}, {"1e6", "100"}, {"1e-3", "0.1"}, {"5", "5"}};
+    for (unsigned i = 0; i < sizeof fine / sizeof fine[0]; i++) {
+        char line[40];
+        snprintf(line, sizeof line, "CHAN1:SCAL %s", fine[i][0]);
+        q(line);
+        CHECK(err() == 0 && fabs(atof(q("CHAN1:SCAL?")) / atof(fine[i][1]) - 1) < 1e-9);
+    }
+    q("CHAN2:SCAL 2.35");
+    CHECK(fabs(atof(q("CHAN2:SCAL?")) - 2) < 1e-9);
+    q("CHAN2:SCAL 5");
+    q("CHAN1:SCAL 21");  // 2.1 V x 10: the trace rides in divisions of it, the samples count in those of the 5 V range
+    q("CHAN1:OFFS 8.4");
+    CHECK(err() == 0 && ch[0].pos == 10 && fabs(atof(q("CHAN1:OFFS?")) - 8.4) < 1e-9 && ch[0].range == 8);
+    q("WAV:SOUR CHAN1");
+    double pre[10];
+    static char pre_text[200];
+    strcpy(pre_text, q("WAV:PRE?"));
+    char *f = strtok(pre_text, ",");
+    for (int i = 0; f && i < 10; i++, f = strtok(NULL, ",")) pre[i] = atof(f);
+    CHECK(fabs(pre[7] / (50 * 3.0 / 80) - 1) < 1e-6 && fabs(pre[8] - 10 * 16.0 / 15) < 1e-6);
+    q("CHAN1:OFFS 0");
+    vdiv_vernier = false;
+    q("CHAN1:SCAL 2.35");
+    CHECK(ch[0].range == 4 && fabs(atof(q("CHAN1:SCAL?")) - 2) < 1e-9);
     q("CHAN1:SCAL 0.5");
     CHECK(ch[0].range == 2);  // 50 mV x 10
     ch[0].range = 5;
@@ -1401,7 +1728,7 @@ int main(void) {
     }
     hoff = 12;
     holds = resumes = 0;
-    uint8_t tb_was = info.timebase;
+    uint16_t tb_was = info.timebase;
     info.timebase = 16;  // 1 ms/div: the window's map, 20 samples a column at 500 kS/s, column 0 at sample 852
     CHECK(run("WAV:VIEW? 300", 0));  // the whole record, past the screen: the columns themselves
     {
@@ -1477,8 +1804,12 @@ int main(void) {
     clear_errors();
 
     test_lease();
+    q("WAV:STOP 8000");
+    test_between(8000);
     test_long();
     test_replywait();
+    test_interleave();
+    test_grouped();
     clear_errors();
     printf(fails ? "test_zoyi_scpi: %d failures\n" : "test_zoyi_scpi: all passed\n", fails);
     return fails ? 1 : 0;

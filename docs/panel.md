@@ -57,9 +57,9 @@ servo tester: it plays a 50 Hz square with a set duty, and the HDS25S's square i
 What the panel asks and FreeHDS doesn't answer yet (it copes: single queries, hidden or default controls). These are the
 work the upstream job's panel reviews port:
 
-- `ACQ:STAT?`, `ACQ:SETT?` (the 0.22 grouped reads; the panel falls back to single queries: some 45 lines instead of two each
-  time it reads the settings. Until after v0.20.0 that was with every frame, below)
-- `ACQ:INT?`, `ACQ:INT:STAT?`, `ACQ:PROG?`
+- `ACQ:PROG?` (`NAN`, which the panel takes as no capture under way, so it never shows "capturing" or "waiting" with the
+  seconds). Stock's gateware doesn't tell. Ours could (`ACQ_STATUS`, `ACQ_RECORDS`, `ACQ_COUNT`), but each record the panel asks
+  for restarts the capture, so its seconds may start again at every try: to be judged with the panel on the scope
 - the qualified trigger under stock's gateware: there `TRIG:MODE` answers `EDGE` and takes only it (since 2026-12-11:
   the Bode sweep stopped at its `TRIG:MODE EDGE` before), and `TRIG:WHEN`, `TRIG:TIME:LOW|UPP` and setting
   `TRIG:LEV:LOW|HIGH` are `-241`. Under our gateware all of them are answered, with pulse, runt, slope and ours
@@ -67,9 +67,39 @@ work the upstream job's panel reviews port:
   whatever `TRIG:WHEN` holds, and only a `TRIG:WHEN` other than `ANY` sent while Runt is set answers `-221`
 - either edge under our gateware (`TRIG:EDGE:SLOP?` answers `EITH`): the panel knows `POS` and `NEG` and takes any
   other word as `POS` (`src/io/scopeSettings.ts`), so it shows rising
-- the meter's `DMM:` forms (`DMM:FUNC?`, `DMM:AUTO?`), `SYST:DMM:TEMP:*`
-- `DISP:CONT? POSITION<n>` (answered `NAN`)
+- `SYST:DMM:TEMP:*` and `DMM:CONF:TEMP`: there is no thermocouple function (removed 2026-12-01). The panel still offers Temperature:
+  a click gives `-113` and it goes back to the function in force
+- `DMM:FUNC2 FREQ`, which the panel sends by itself with every read of the meter's settings, for OpenOSC's frequency beside
+  AC volts: refused (`-113`, not shown), as our `FUNC2` puts the frequency in the volts' place
 - an unknown query is answered `error`; OpenOSC raises `-113` and sends nothing
+
+**Answered since (after v0.21.1; checked with the panel fork on an HDS242S over USB, 2026-12-21: every function button, a range and Auto,
+the scope's own keys followed, and no `CONF:` command sent without a click, on connect or on entering the meter).**
+
+- *The meter's `DMM:` forms* ([scpi.md](scpi.md#meter)). From OpenOSC level 0.22.12 on the panel puts `DMM:` before `CONF:*`, `FUNC?`,
+  `AUTO`, `RANG` and `READ?`, so with FreeHDS up to 0.21.1 every click on a function or range ended in `-113`, and it called whatever
+  the meter measured "DC Voltage". Now both work, and it follows the scope's keys. It tells mV from V and mA from A only by
+  `SYST:DMM:RANG:LIST?` (`funcFromDevice`: every range under 1), so that lists the function's own range there. A range or Auto chosen in
+  A or mA is refused (`-221`), as each has one range.
+- *`ACQ:INT?`, `ACQ:INT:STAT?`*: the panel looks different in nothing, as its HDS25S model shows Auto, greyed, whatever they say.
+- *`DISP:CONT? POSITION<n>`* (`500`, no shift): the same picture as with `NAN`, but a shift kept from an OpenOSC meter
+  connected earlier in the same page is dropped.
+
+**Grouped reads** (after v0.21.1): `ACQ:STAT?` and `ACQ:SETT?` answer the status and the settings in two lines, where the panel sent
+35 single queries each time it read both. It asks for them first on every connection (`readGrouped`, from OpenOSC level 0.22.12) and
+went back to single queries at our `error`, so it needs no change. On an HDS242S over USB (2026-12-21, commit `b5219e2`, panel 0.45.0, `tools/openosc_panel_check.py` before and
+after): no fall-back, no command error, 1901 lines sent in some 92 s instead of 3476, and 760 `WAV:VIEW?` replies instead of 392. The pair
+takes 5 ms where the 35 queries took 74. Every `SETT` field equalled its single query in 18 scenes, and the panel's settings matched the
+scope. Then with a sine on CH1: state, counters and quality equal to the single queries at 1 kHz and 1 MHz, the panel's trace, period and
+Vpp (2.02 V) as on the scope's screen, 12.9 frames a second, and a V/div changed on the scope followed. Not tried over BLE.
+
+**Values between the 1-2-5 steps** (fine timebases, 2026-12-21): since the fork's commit `58fb39e` the panel keeps the time/div and V/div
+the scope reports, shows them, cuts its window by them and sends offsets by them; its arrows go to the next step. On an HDS242S over USB:
+11.9 frames a second at 347 us/div and 12 to 39 at 820 ns, 3.3 us, 240 us and 1.6 ms/div, the period right on each, no timebase written
+back; at 350 mV/div with 347 us/div 16 to 21 with one channel and 12 to 14 with two, the volts right, a trace moved by a division
+of 0.35 V. A panel without it (upstream's, or the fork's before) shows the nearest step with the time axis
+right, but falls to some 3 frames a second where that step is more than 1.2 times the value: its window, 10 divisions of the step, passes
+our screen's 12, `WAV:VIEW?` answers the 300 columns, and it drops them as a changed sample interval.
 
 **Frames a second.** Up to v0.20.0 the panel drew some 5 to 10 frames a second, and not for want of the grouped reads: it asks `WAV:VIEW?`
 for its window of the record, and FreeHDS sent the 300 screen columns whatever the window. The panel took the other sample interval for a

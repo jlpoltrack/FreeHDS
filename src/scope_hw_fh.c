@@ -12,6 +12,7 @@
 #include "log.h"
 #include "scope_priv.h"
 #include "screenfreq.h"
+#include "sinc.h"
 #include "timebase.h"
 #include "topbase.h"
 
@@ -87,6 +88,7 @@
 #define R_REF_IDX 0xDAU
 #define R_REF_DATA 0xDBU
 #define R_TRACE_PERSIST 0xDCU
+#define R_TRACE_INTERP 0xDDU
 
 #define MAP_VERSION 1U                   // the map this file drives: UNLOCK's key carries it
 #define OPEN_OURS 0x0EU                  // the ADC, the front end's lines, the attenuators
@@ -155,6 +157,7 @@
 #define READ_TRIES 3          // a readout that a completing record overtook is read again from it
 #define CENTRE2 297           // the trigger at x 160 - h: column 148 - h, whose centre is 148.5 columns in
 #define COLS 300U             // the screen's columns, and POINTS' a channel
+#define CURVE_VALUES 4U       // of the sin(x)/x curve a column: the gateware's points then
 #define POINTS_NONE 0x807FU   // a column without a span
 #define MEAS_WORDS 27U        // a channel's set: MAX to FMIN
 #define MEAS_FMAX 25U         // the maximum and minimum over the picture's captures: FMAX, FMIN
@@ -189,6 +192,7 @@ struct layout {
 // The view as TRACE_START0-POS_B and STEP_FINE hold it
 struct look {
     uint32_t start, step;
+    uint32_t curve;  // TRACE_INTERP: 0 lines, else the s/div the curve is drawn at, ns
     uint16_t gain[2], pos[2], ctrl;
 };
 
@@ -196,13 +200,15 @@ struct look {
 struct placed {
     uint32_t depth, tb, low_ns, up_ns, hold_ns;
     int32_t h_win, level, level2;
+    uint32_t uv[2];  // V/div, which names its range too
     uint16_t nth;
     int16_t pos[2];
-    uint8_t range[2], input[2], bwl[2];
+    uint8_t input[2], bwl[2];
     uint8_t ch2, source, edge, coupling, kind, when, peak, hres, trims, nrej, gen;  // hres: 1, or 2 + an average's log2 N
-    uint8_t zero;  // no padding: compared whole
+    uint8_t curve;    // drawn, not only set
+    uint8_t zero[2];  // no padding: compared whole
 };
-_Static_assert(sizeof(struct placed) == 56, "no padding");
+_Static_assert(sizeof(struct placed) == 64, "no padding");
 
 static struct {
     bool off;                 // the gateware's map is not this file's: nothing is written
@@ -229,6 +235,8 @@ static struct {
     bool can_repeat;          // the image has FEATURES' REPEAT
     bool can_extremes;        // and its EXTREMES: FMAX, FMIN
     bool can_persist;         // and TRACE_PERSIST
+    bool can_sinc, lines;     // and TRACE_INTERP; Interpolation Linear
+    uint32_t set_curve;       // `look`'s curve as the pass on the screen, so MEAS, has it (set_note)
     bool live;                // the setup's captures follow by themselves, a frame's drawn as one picture
     bool joined;              // a record came since the view was last written: LIVE's picture has one of it
     bool kept;                // stopped, and the last frame's picture still shows, LIVE: no record comes any more
@@ -296,7 +304,8 @@ static void layout_fill(struct layout *l) {
     bool sums = l->peak || l->hres;
     l->ilv = l->one && !sums && 2U * v <= l->len;
     l->div = (uint32_t)((v + l->len - 1U) / l->len);
-    if (sums && l->div < 2U) l->div = 2;
+    // A sum of two leaves TRACE_GAIN no room for a fine V/div (up to 2.5 rows a count): look_of
+    if (sums && l->div < 2U + (l->hres && l->one)) l->div = 2U + (l->hres && l->one);
 }
 
 // Values a column at a timebase: 125 MHz x mul / div x (s/div / 25), half that for two channels' sums; the gateware's
@@ -409,14 +418,25 @@ static void start(void);
 static void take_done(bool single_ends);
 static uint32_t fh_fresh_ms(void);
 static uint16_t ctrl_now(void);
+static void gain_now(void);
+static bool set_note(void);
+
+// Live only while running: stopped, each frame draws the last record alone
+static bool live(void) { return fh.live && fh.run; }
 
 // CMD_START. A capture past half the ring, or any after such a record, drops the shown one (acquire.v, and this file);
 // with no record (dropped, or out of roll) any capture counts so: a Stop waits for it, as there is nothing to keep
 static void begin(void) {
+    if (sc.paused) {  // held while it runs (fh_reads_on): what a host reads goes with this restart
+        sc.paused = false;
+        sc.info.setup_ms = board_millis();
+    }
+    if (live() || fh.cap.roll) gain_now();  // drawn as they come in; others by take_record
     if (fh.live || fh.cap.avg) fh.records = fpga_read(R_ACQ_RECORDS);  // what came before is another setup's, or taken
     if (fh.cap.seg) fh.rec.ok = false;  // the memory is theirs from now on
     if (fh.cap.avg) {  // averages are written over the shown record: its picture is held until the first is in
         fh.rec.ok = false;
+        set_note();
         put(R_TRACE_CTRL, ctrl_now());
     }
     put(R_ACQ_CMD, CMD_START);
@@ -445,9 +465,6 @@ static void fe_att(void) {
 
 // ---- trigger ----
 
-// Live only while running: stopped, each frame draws the last record alone
-static bool live(void) { return fh.live && fh.run; }
-
 static bool averaging(void) { return fh.cap.avg && fh.run; }  // each frame draws the average as it stands
 
 static bool segs_run(void) { return fh.cap.seg && fh.run; }  // read raw: the shown one may change at any moment
@@ -471,11 +488,12 @@ static void placed_now(struct placed *p) {
                          .source = sc.trig.source, .edge = sc.trig.edge, .coupling = sc.trig.coupling,
                          .kind = sc.trig.kind, .nrej = sc.trig.nrej, .gen = sc.trig.gen,
                          .when = sc.trig.when, .peak = fh.peak,
-                         .hres = fh.avg ? (uint8_t)(2U + fh.avg_log2) : fh.hres, .trims = fh.trims};
+                         .hres = fh.avg ? (uint8_t)(2U + fh.avg_log2) : fh.hres, .trims = fh.trims,
+                         .curve = fh.look.curve != 0};
     for (unsigned k = 0; k < (sc.ch2.on ? 2U : 1U); k++) {
         const struct chan *c = k ? &sc.ch2 : &sc.ch1;
         p->pos[k] = c->pos;
-        p->range[k] = c->range;
+        p->uv[k] = c->uv;
         p->input[k] = c->input;
         p->bwl[k] = c->bwl;
     }
@@ -499,6 +517,7 @@ static void persist_check(void) {
 
 // The frame's picture starts again, so none mixes two setups; nor does persistence
 static void picture_again(void) {
+    set_note();
     if (live() || fh.p_on) put(R_TRACE_CTRL, ctrl_now());
     fh.joined = false;
     persist_check();
@@ -743,6 +762,13 @@ static void view_plan(struct view *v) {
     if (v->l.num) centre(v);
 }
 
+// The gateware draws the curve at a point a column or less. Not on a decimated record: what the divider let through
+// above half its rate would ring around every edge
+static bool curved(const struct view *v) {
+    const struct layout *l = &v->l;
+    return fh.can_sinc && !fh.lines && l->num && l->div == 1 && !l->peak && !l->roll && l->step <= ONE_POINT;
+}
+
 // A stopped record drawn at the V/div and position now: (sample - its position) x gain + pos, as stock's 6C-71
 static void look_of(struct look *o) {
     struct view v;
@@ -757,10 +783,11 @@ static void look_of(struct look *o) {
     memset(o, 0, sizeof *o);  // compared whole
     o->start = (uint32_t)(int32_t)s;
     o->step = st;
+    o->curve = curved(&v) ? (uint32_t)timebase_ns(v.tb) : 0;
     for (int k = 0; k < 2; k++) {
         const struct chan *c = k ? &sc.ch2 : &sc.ch1;
-        uint32_t mv = scope_priv_range_mv(c->range), was = scope_priv_range_mv(scope_priv_rec_range(c));
-        uint32_t g = (was << 8) / mv;
+        uint32_t was = scope_priv_range_mv(scope_priv_rec_range(c)) * 1000U;  // running, its range: 1 but for a fine V/div
+        uint32_t g = ((was << 8) + c->uv / 2U) / c->uv;
         if (wide(&v.l)) g = (uint32_t)(((uint64_t)g << (8U + v.l.shift)) / v.l.nsum);  // a sum is nsum >> shift a count
         if (g > 0xFFFF) g = 0xFFFF;
         // The record's zero where the gain written draws it (nsum is 1 but for wide values), to the nearest row
@@ -777,6 +804,7 @@ static void view_write(void) {
     struct look o;
     look_of(&o);
     if ((fh.kept || (fh.seg.all && fh.seg.drawn)) && !memcmp(&o, &fh.look, sizeof o)) return;
+    set_note();
     fh.kept = fh.joined = fh.pass = false;
     put(R_TRACE_START0, (uint16_t)o.start);
     put(R_TRACE_START1, (uint16_t)(o.start >> 16));
@@ -786,11 +814,23 @@ static void view_write(void) {
         put((uint8_t)(R_TRACE_GAIN_A + k), o.gain[k]);
         put((uint8_t)(R_TRACE_POS_A + k), o.pos[k]);
     }
+    if (fh.can_sinc) put(R_TRACE_INTERP, o.curve != 0);
     fh.ctrl = o.ctrl;
     fh.look = o;
     if (!fh.run && fh.seg.all) segs_draw();
     else put(R_TRACE_CTRL, ctrl_now());
     persist_check();
+}
+
+// Running, a V/div or position changed: the view only where that moves its gains or rows (a fine V/div)
+SLOW static void gain_now(void) {
+    struct look o;
+    look_of(&o);
+    if (memcmp(o.gain, fh.look.gain, sizeof o.gain) || memcmp(o.pos, fh.look.pos, sizeof o.pos)) view_write();
+}
+
+static void fh_rescale(void) {
+    if (fh.run) gain_now();
 }
 
 // ---- acquisition ----
@@ -806,11 +846,21 @@ static bool drawn(void) {
     return fh.pass && fpga_read(R_MEAS_SEQ) == fh.pass_seq;
 }
 
+// Whether the view set is on the screen: MEAS is then of its curve or lines. Asked before each TRACE_CTRL write, which
+// clears the bit, so that until the next pass shows it is known what the set on the screen is of
+static bool set_note(void) {
+    if (!fh.can_sinc) return true;
+    if (!(fpga_read(R_TRACE_CTRL) & CTRL_DRAWN)) return false;
+    fh.set_curve = fh.look.curve;
+    return true;
+}
+
 // The record's pass is drawn before the next capture: with the columns held meanwhile, every record shows with its
 // own trigger's view (a view applied late would draw it a sample off)
 static void start(void) {
     if (fh.off || !fh.run || fh.started || fh.drawing || fh.att_wait || fh.refused) return;
     fh.started = true;
+    set_note();
     put(R_TRACE_CTRL, ctrl_now());
     persist_check();
     begin();
@@ -1070,6 +1120,7 @@ SLOW static void seg_stopped(void) {
     uint16_t s = fpga_read(R_ACQ_STATUS);  // a capture that waited for a pass: SEG_SHOW isn't taken before
     for (int k = 0; k < AVG_STOP_READS && (s & ST_STATE) != 0 && !(s & ST_READY); k++) s = fpga_read(R_ACQ_STATUS);
     fh.rec.ok = seg_done(&fh.seg.held, &fh.seg.newest, &count);
+    if (count != fh.seg.count) sc.info.setup_ms = board_millis();  // another than the one a host's pause held
     fh.seg.shown = fh.seg.held;
     if (!fh.rec.ok) {
         log_printf("FreeHDS gateware: stopped with no segment complete");
@@ -1250,6 +1301,14 @@ static void fh_persist(bool on) {
     persist_check();
 }
 
+static bool fh_can_sinc(void) { return fh.can_sinc; }
+SLOW static void fh_sinc(bool on) {
+    struct look o;
+    fh.lines = !on;
+    look_of(&o);
+    if (!o.curve != !fh.look.curve) view_write();  // else nothing on the screen changes
+}
+
 // Persistence takes the picture on screen alone; a picture kept after a Stop gives way to the last capture; an average
 // starts again
 static void fh_clear(void) {
@@ -1328,6 +1387,7 @@ struct reader {
     bool b, none;    // channel 2's byte; a channel the record doesn't hold (zeros)
     int32_t unit;    // the unit held
     int8_t v[2];
+    int16_t sum;     // a sum or an average as it stands (wide)
     int64_t from, to;  // the values it holds: the record's, or the ring's up to the newest
     bool raw;        // a segment while they run, by its address; its slot's mask
     uint32_t mask;
@@ -1364,7 +1424,8 @@ static int8_t rd_value(struct reader *r, int64_t at) {
         uint16_t w0 = fpga_read(R_RD_DATA), w1 = l->uw == 2 ? fpga_read(R_RD_DATA) : 0;
         int8_t lo0 = (int8_t)(uint8_t)w0, hi0 = (int8_t)(uint8_t)(w0 >> 8);
         if (wide(l)) {  // a sum or an average a word: two channels A's, then B's
-            r->v[0] = hres_count(r->b && l->uw == 2 ? w1 : w0, l);
+            r->sum = (int16_t)(r->b && l->uw == 2 ? w1 : w0);
+            r->v[0] = hres_count((uint16_t)r->sum, l);
         } else if (l->uw == 2) {  // a min word, B over A, then the max word: max first
             r->v[0] = r->b ? (int8_t)(uint8_t)(w1 >> 8) : (int8_t)(uint8_t)w1;
             r->v[1] = r->b ? hi0 : lo0;
@@ -1453,11 +1514,52 @@ static bool point_at(struct reader *r, int64_t k, int32_t v[2]) {
     return true;
 }
 
+// The curve as trace_sinc.v draws it: 1,201 values, four a column, each column spanning the four from its left edge on and
+// the next column's first; a value outside the record is none, its end points standing for those the filter wants past them
+SLOW static void screen_curve(const struct view *v, int ch, int8_t *dst, unsigned n) {
+    struct reader r;
+    rd_begin(&r, &v->l, ch);
+    int16_t p[SINC_POINTS];
+    int64_t at = v->start256 * 1024 + (1 << 11), last = r.to - 1, have = INT64_MIN;  // 1/2^18 point, half a step on
+    int mx = INT16_MIN, mn = INT16_MAX;
+    for (unsigned k = 0; k <= CURVE_VALUES * (n / 2U); k++, at += v->l.step) {
+        int64_t t = floor_div(at, 1 << 18);
+        unsigned step = (unsigned)((uint64_t)at >> 12) & (SINC_STEPS - 1U);
+        bool in = !r.none && t >= 0 && (t < last || (t == last && !step));
+        int y = 0;
+        if (in) {
+            unsigned i = 0;
+            if (t == have + 1) {
+                memmove(p, p + 1, sizeof p - sizeof p[0]);
+                i = SINC_POINTS - 1U;
+            }
+            for (; t != have && i < SINC_POINTS; i++) {
+                int64_t q = t - SINC_BEFORE + i;
+                int8_t c = rd_value(&r, q < 0 ? 0 : q > last ? last : q);
+                p[i] = wide(&v->l) ? r.sum : (int16_t)(c * 256);  // an average: 256 a count
+            }
+            have = t;
+            y = sinc_value(p, step);
+            mx = y > mx ? y : mx;
+            mn = y < mn ? y : mn;
+        }
+        if (k == 0 || k % CURVE_VALUES) continue;
+        dst[k / 2U - 2U] = mx < mn ? 0 : (int8_t)floor_div(mx, 256);
+        dst[k / 2U - 1U] = mx < mn ? 0 : (int8_t)floor_div(mn, 256);
+        mx = in ? y : INT16_MIN;
+        mn = in ? y : INT16_MAX;
+    }
+}
+
 // Each column spans its points and the trace's value at both edges, between two points in proportion, as trace_cols.v:
 // without the edges a view of under a sample a column was a staircase, every edge up to a sample late (2026-12-19).
 static void screen_once(int ch, int8_t *dst, unsigned n) {
     struct view v;
     view_of(&v);
+    if (curved(&v)) {
+        screen_curve(&v, ch, dst, n);
+        return;
+    }
     struct reader r;
     rd_begin(&r, &v.l, ch);
     if (v.l.roll && !stopped()) {  // no edges (the newest value has no next one), 20 samples a column or more
@@ -1535,10 +1637,10 @@ static bool fh_record(int ch, int8_t *dst, uint32_t first, unsigned n, uint32_t 
     return !segs_run();
 }
 
-// A record's values a second, which a Stop before a new setup's first record keeps: its own divider's, or with a set
-// length the timebase's nominal
+// A record's values a second, which a Stop before a new setup's first record keeps: its own divider's (a fine
+// timebase's isn't nominal), or with a set length the listed timebase's nominal
 static double value_rate(const struct layout *l) {
-    if (l->full) return 125e6 * (l->ilv ? 2 : 1) / clocks_per_value(l);
+    if (l->full || (l->num && timebase_is_fine(l->tb))) return 125e6 * (l->ilv ? 2 : 1) / clocks_per_value(l);
     return l->num ? timebase_rate(l->tb, l->one) / (l->hres && !l->one ? 2 : 1) : 0;
 }
 
@@ -1691,8 +1793,13 @@ static void fh_measure(int ch, struct scope_meas *m) {
     m->gate_ticks = fh.held_clocks[k];
     uint16_t w[MEAS_WORDS];
     uint32_t n = 0;
-    if (meas_read((uint8_t)(32 * k), w, MEAS_WORDS, false)) n = u32_of(w + 8);
-    float point_hz = (float)value_rate(&v.l) / (v.l.peak ? 2.0f : 1.0f);  // a peak point is a pair of values
+    bool noted;
+    do {  // once more if the view set came on the screen meanwhile
+        noted = set_note();
+        n = meas_read((uint8_t)(32 * k), w, MEAS_WORDS, false) ? u32_of(w + 8) : 0;
+    } while (!noted && set_note());
+    float value_hz = (float)value_rate(&v.l) / (v.l.peak ? 2.0f : 1.0f);  // a peak point is a pair of values
+    float point_hz = fh.set_curve ? CURVE_VALUES * 25e9f / (float)fh.set_curve : value_hz;
     m->rate_hz = (double)point_hz;  // float's 7 digits: the readings show 4 or 5
     m->avg_sum = 600 * pos;
     if (!n) return;  // no points in view (or CH2 in a one-channel record): 0 V, no edges
@@ -1717,14 +1824,15 @@ static void fh_measure(int ch, struct scope_meas *m) {
     float rate = point_hz / (float)(1U << j);
     m->rate_hz = (double)rate;
     // Edges as screenfreq.c takes the screen's: a swing of SF_MIN_SWING, a period of 2 points at least (the halves'
-    // mismatch can cross the level a few times at one crossing), on the screen 4.5 (pairs 8) to 150 columns
+    // mismatch can cross the level a few times at one crossing; of the curve, two samples'), on the screen 4.5 (pairs 8)
+    // to 150 columns
     uint32_t periods = w[10] >= 2 ? w[10] - 1U : 0U, pspan = (uint32_t)(uint16_t)(w[12] - w[11]) >> j;
-    if (periods && span >= SF_MIN_SWING && pspan >= 2U * periods) {
+    if (periods && span >= SF_MIN_SWING && (float)pspan >= 2.0f * point_hz / value_hz * (float)periods) {
         m->periods = (int16_t)(periods > 32767U ? 32767U : periods);
         m->span = (int16_t)pspan;
         m->ctr_reads = m->ctr_group = 1;  // one set, consistent in itself
-        float cols = (float)pspan / (float)periods * (float)(1U << j) * 65536.0f * (v.l.peak ? 2.0f : 1.0f) /
-                     (float)v.l.step;
+        float cols = (float)pspan / (float)periods * (float)(1U << j);
+        cols = fh.set_curve ? cols / CURVE_VALUES : cols * 65536.0f * (v.l.peak ? 2.0f : 1.0f) / (float)v.l.step;
         if (periods >= 2 && cols >= (v.l.peak ? SF_MIN_COLS_PAIRS : SF_MIN_COLS) && cols <= SF_MAX_COLS)
             m->scr_hz = (double)(rate * (float)periods / (float)pspan);
     }
@@ -1775,7 +1883,7 @@ static unsigned fh_ref_slots(void) { return fh.off ? 0U : REF_SLOTS; }  // anoth
 
 // UNLOCK carries the map's version: a gateware of another stays locked, its hardware groups shut
 static void fh_init(void) {
-    bool peak = fh.peak, hres = fh.hres, avg = fh.avg, persist = fh.persist;
+    bool peak = fh.peak, hres = fh.hres, avg = fh.avg, persist = fh.persist, lines = fh.lines;
     uint8_t avg_log2 = fh.avg_log2, segs = fh.segs;
     uint32_t depth = fh.depth;
     bool down = fh.down;
@@ -1785,6 +1893,7 @@ static void fh_init(void) {
     fh.avg = avg;
     fh.avg_log2 = avg_log2;
     fh.persist = persist;
+    fh.lines = lines;
     fh.depth = depth;
     fh.ref_idx = 0xFFFFU;  // a core-only reset may find REF_IDX anywhere
     uint16_t version = fpga_read(R_VERSION);
@@ -1817,6 +1926,7 @@ static void fh_init(void) {
     fh.can_repeat = (have & SCOPE_HW_F_REPEAT) != 0;
     fh.can_extremes = (have & SCOPE_HW_F_EXTREMES) != 0;
     fh.can_persist = (have & SCOPE_HW_F_PERSIST) != 0;
+    fh.can_sinc = (have & SCOPE_HW_F_INTERP) != 0;
     fh.can_trgout = (have & SCOPE_HW_F_TRGOUT) != 0;
     sc.trig.gen = sc.trig.gen && fh.can_trgout;
     fh.can_average = (have & SCOPE_HW_F_AVERAGE) != 0;
@@ -1953,6 +2063,7 @@ const struct scope_hw scope_hw_fh = {
     .trig_step_ns = fh_trig_step_ns,
     .zooms = fh_zooms,
     .depth_max = DEPTH_MAX,
+    .fine = true,
     .autoset = true,   // measure() reads the gateware's set since step 5 (docs/gateware-firmware.md)
     .selfcal = fh_selfcal,
     .own_trims = true,
@@ -1962,6 +2073,7 @@ const struct scope_hw scope_hw_fh = {
     .relay_poll = fh_relay_poll,
     .relay_release = fh_relay_release,
     .channel = fh_channel,
+    .rescale = fh_rescale,
     .position = fh_position,
     .ch2 = fh_ch2,
     .input = fh_lines,
@@ -1983,6 +2095,8 @@ const struct scope_hw scope_hw_fh = {
     .seg = &segments,
     .can_persist = fh_can_persist,
     .persist = fh_persist,
+    .can_sinc = fh_can_sinc,
+    .sinc = fh_sinc,
     .clear = fh_clear,
     .set_depth = fh_set_depth,
     .capture = fh_capture,

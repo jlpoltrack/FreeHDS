@@ -1,7 +1,8 @@
 # Agent guide: FreeHDS
 
-Open-source firmware for the Owon HDS25S handheld oscilloscope, meter and generator (GD32F303VET6 MCU, Anlogic EG4X20 FPGA),
-modelled on [OpenOSC](https://github.com/bve/OpenOSC) but independent of it. Our stage 0 sits at `0x0800C800`, the main image
+Open-source firmware for Owon's HDS25, HDS242 and HDS272 handheld oscilloscopes with a meter (with or without the
+generator, S; tested on the owner's HDS25S and an HDS242S, the others untested: `docs/models.md`; GD32F303VET6 MCU,
+Anlogic EG4X20 FPGA), modelled on [OpenOSC](https://github.com/bve/OpenOSC) but independent of it. Our stage 0 sits at `0x0800C800`, the main image
 at `0x0800D000`, the resident loader in two 32 KB slots A and B (layout V3 since 2026-12-10, `src/layout.h`); Owon's bootloader and the unit's
 calibration stay untouched. Users: `README.md`, `docs/user-guide.md`. Build, tests, tools, source layout and debugging:
 [docs/development.md](docs/development.md). A clone of OpenOSC for reference is in `../../SDKs/OpenOSC` (pull it before reading). Full code reviews are
@@ -66,8 +67,8 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   shares the USB IDs).
   Both SWD writers hold the watchdog before they halt the core (`tools/re/swd_guard.tcl`, `gd32.ts` `contact`), keep PA1 high, reset only the core (VECTRESET; never SYSRESETREQ or nRESET) and refuse any page
   outside `0x0800C800`-`0x0807CFFF`, and to install on a model outside `MODEL_RE` (the 100 and 200 MHz boards have
-  another ADC: `docs/models.md`); change them together. `write-app` takes only
-  a complete V3 `install.bin`, `write-stage0` rewrites only stage 0, `restore-app` writes a full 512 KB dump; halting stock and
+  another ADC: `docs/models.md`), or on any MCU but the GD32F303 with 512 KB (newer boards of the same model name have 1 MB); change them together. `write-app` takes only
+  a complete V3 `install.bin`, `write-stage0` rewrites only stage 0, and only where a loader slot it can start is installed, `restore-app` writes a full 512 KB dump; halting stock and
   erasing under it hung the algorithm and powered the scope off (2026-11-29). Never erase the loader slots or stage 0 by
   hand. Never build or publish an Owon `.upp`: Owon's bootloader erases stock first, so no backup is possible.
 - **The first install needs a probe; every later one goes over USB or BLE** (owner): plan updates and recovery without SWD,
@@ -91,7 +92,8 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
 - **Settings records only grow**: existing bytes keep their place and meaning; a new field takes spare bytes whose zero means
   the default, or a new block of `settings_blocks[]` with its own check, applied through its module's setter. A block that
   fails its check takes its defaults alone; a bad core (first 48 bytes) refuses the record. Anything else needs a new
-  `SETTINGS_VERSION`. Keep a downgrade in mind: older builds check the core and the blocks they know (0.6 refused a core field
+  `SETTINGS_VERSION`. A record may be up to 1024 bytes (`SLOG_MAX`), so new fields get a block of their own past byte 256: no squeezing.
+  Downgrades matter back to 0.20.0 (owner, 2026-12-21), which loads what it knows of a longer record; older ones skip it. Older builds check the core and the blocks they know (0.6 refused a core field
   holding new bits, 2026-12-01). A stored list index keeps its order once released.
 - **Settings are written only from `settings_poll`'s quiet moments, at power-off, or just before an FPGA reload** (`main.c`, after Auto Setup and self calibration are cancelled, as at power-off); the data-flash erase is started ahead
   and polled, never waited out in the main loop (power-off and Restore defaults wait, bounded).
@@ -153,7 +155,7 @@ Commands, UI and code:
   our own names only where OpenOSC has none (`docs/scpi.md`). Check zoyi_gui's parser before changing a reply.
 - **FreeHDS keeps its own identity and never impersonates OpenOSC** (owner, 2026-12-11): USB 1209:0002 for main image
   and loader (shared, so WebUSB's grant survives the hand-off), product string `FreeHDS`, `*IDN?`
-  `FreeHDS,HDS25S,<serial>,<version>` (a 242/252/272 its own name, `src/model.c`, `docs/models.md`; the loader's version `loader V<n> slot X`). Fyfar's OpenOSC Panel is used through
+  `FreeHDS,HDS25S,<serial>,<version>` (a 242/272 its own name, `src/model.c`, `docs/models.md`; the loader's version `loader V<n> slot X`). Fyfar's OpenOSC Panel is used through
   the owner's fork (jlpoltrack/openosc-panel, branch `hds25s-model`), which accepts FreeHDS (`docs/panel.md`).
   `SYST:CAP?` gives `MODEL=HDS25S` and `OPENOSC=<OPENOSC_LEVEL>` (`src/scpi.h`), the OpenOSC command level we answer,
   which the fork gates features on; raising it is the owner's call. Our tools, the flasher and the bridge know only
@@ -174,7 +176,8 @@ Commands, UI and code:
   from the User Manual. **GPL-3.0**: copied OpenOSC files keep their notices and source commit; CMSIS Core (Apache-2.0)
   is fetched into `third_party/`, never committed.
 - **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests); run
-  `tools/release_check.sh` once before anything but Markdown is merged into `main` or `gateware`, and before a release; a change confined to `flasher/` and its Pages workflow needs only
+  `tools/release_check.sh` once before anything but Markdown is merged into `main`, and before a release (work goes on short branches from `main`;
+  `gateware` was deleted after 0.21.1, owner 2026-12-21); a change confined to `flasher/` and its Pages workflow needs only
   `npm --prefix flasher ci`, `run build` and `run check` (Node 23.6 or newer), then goes to `main` at once, where the page deploys (owner,
   2026-12-21: web-only updates in minutes; the workflow runs the checks again); a commit gets the
   tests that cover its change. No commit hook, on any machine (owner, 2026-12-20; before that the check ran at every commit).

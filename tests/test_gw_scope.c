@@ -280,8 +280,8 @@ static void boot(int range) {
     while (fpga_read(0x49) != 1) {}  // fpga_wait_ready
     fpga_write(0x0C, 0x5A01);        // the generator's group opened as gen.c would: init keeps it
     fpga_write(0x0D, 0x10);
-    sc.ch1.range = 6;
-    sc.ch2.range = 3;
+    sc.ch1.range = 6, sc.ch1.uv = 1000000;
+    sc.ch2.range = 3, sc.ch2.uv = 100000;
     n_att = 0;
     scope_init();
     // A set length: the timebases' own rates, which this test computes with. It plans a format: other_version has none
@@ -842,8 +842,8 @@ static void boot_500mv(void) {
     for (int stored = 5; stored >= 4; stored--) {
         fpga_write(0x0C, 0);  // locked: every group shut, the attenuators' lines as they are
         poll_ms(1);
-        sc.ch1.range = 6;
-        sc.ch2.range = 3;
+        sc.ch1.range = 6, sc.ch1.uv = 1000000;
+        sc.ch2.range = 3, sc.ch2.uv = 100000;
         n_att = 0;
         scope_init();
         scope_set_depth(8000);  // a set length: the timebases' own rates, which this test computes with

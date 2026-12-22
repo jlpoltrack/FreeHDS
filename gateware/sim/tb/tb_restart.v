@@ -14,7 +14,8 @@ module tb_restart;
     wire       [AW-1:0] waddr;
     wire       [15:0] wdata, status;
     wire       [AW:0] r_len;
-    acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(`R_ACQ_STATUS), .rd_end(1'b0),
+    acquire #(.AW(AW)) acq (.clk(clk), .gen_cycle(1'b0), .v_gnt(1'b0), .v_val(1'b0), .rdata(16'd0),
+                            .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(`R_ACQ_STATUS), .rd_end(1'b0),
                             .rd_busy(1'b0), .p_busy(1'b0), .p_mask({AW{1'b1}}), .p_base({AW{1'b0}}), .rd(status), .s_a(s_a),
                             .s_b(s_b), .we(we), .waddr(waddr), .wdata(wdata), .rec_len(r_len), .rec_new(r_new));
     integer j, good, wrote = 0, news = 0, errors = 0, per, per2;

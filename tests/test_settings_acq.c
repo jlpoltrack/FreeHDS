@@ -5,17 +5,21 @@
 // scope.c's setters into its registers and collected back unchanged, then changes stored (review of 3b7d0776).
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "beep.h"
 #include "dataflash.h"
 #include "decode_scpi.h"
+#include "deepread.h"
 #include "dflash_report.h"
 #include "gen.h"
 #include "genwave.h"
 #include "logs_app.h"
 #include "meter.h"
 #include "meter_ui.h"
+#include "meteralarm.h"
+#include "meterclamp.h"
 #include "meterloop.h"
 #include "mlog.h"
 #include "modes.h"
@@ -32,8 +36,11 @@
 #include "spi_hw.h"
 #include "sysmenu.h"
 #include "textwin.h"
+#include "timebase.h"
 #include "trigout.h"
 #include "uart_scpi.h"
+#include "usb.h"
+#include "vdiv.h"
 #ifdef GW_HARNESS
 #include "gw_model.h"
 #endif
@@ -98,14 +105,6 @@ size_t dflash_report(char *buf, size_t cap, const char *store, uint32_t sck_hz) 
 void beep_set(bool on) { (void)on; }
 bool beep_enabled(void) { return false; }
 void beep_stop(void) {}
-enum decode_proto decode_proto(void) { return DECODE_OFF; }
-void decode_set_proto(enum decode_proto p) { (void)p; }
-uint32_t decode_baud(void) { return 0; }
-void decode_set_baud(uint32_t b) { (void)b; }
-int decode_source(void) { return 1; }
-void decode_set_source(int ch) { (void)ch; }
-bool decode_rx(void) { return false; }
-void decode_set_rx(bool rx) { (void)rx; }
 long gen_amplitude_mv(void) { return 1000; }
 int gen_arb(void) { return 0; }
 int gen_duty(void) { return 50; }
@@ -116,10 +115,7 @@ unsigned gen_load_ohm(void) { return 0; }
 long gen_offset_mv(void) { return 0; }
 void gen_output(bool on) { (void)on; }
 static enum gen_shape shape_now = GEN_SINE;
-static bool ascii;
 bool gen_select_shape(enum gen_shape s) { return shape_now = s, true; }
-bool decode_ascii(void) { return ascii; }
-void decode_set_ascii(bool on) { ascii = on; }
 bool gen_set_amplitude(long mv) { return (void)mv, true; }
 bool gen_set_arb(int w) { return (void)w, true; }
 bool gen_set_duty(int p) { return (void)p, true; }
@@ -144,6 +140,14 @@ unsigned meter_ui_hv_volts(bool ac) { return ac ? METER_HV_AC : METER_HV_DC; }
 static struct meterloop loop_cfg = METERLOOP_DEFAULT;
 const struct meterloop *meter_ui_loop_settings(void) { return &loop_cfg; }
 void meter_ui_set_loop_settings(const struct meterloop *c) { loop_cfg = *c; }
+static bool clamp_on;
+static int32_t clamp_factor = METERCLAMP_DEFAULT;
+void meter_ui_set_clamp(bool on) { clamp_on = on; }
+int32_t meter_ui_clamp_factor(void) { return clamp_factor; }
+void meter_ui_set_clamp_factor(int32_t f) { clamp_factor = f; }
+static struct meteralarm alarm_cfg;
+const struct meteralarm *meter_ui_alarm_settings(void) { return &alarm_cfg; }
+void meter_ui_set_alarm_settings(const struct meteralarm *c) { alarm_cfg = *c; }
 bool meter_ui_set_dbm_ref(unsigned r) { return (void)r, true; }
 bool meter_ui_set_hv_colour(unsigned c) { return (void)c, true; }
 void meter_ui_set_hv_on(bool on) { (void)on; }
@@ -155,10 +159,11 @@ enum app_mode modes_current(void) { return MODE_SCOPE; }
 const char *modes_name(enum app_mode m) { return (void)m, "OSC"; }
 int powermgr_autooff(void) { return 0; }
 int powermgr_brightness(void) { return 5; }
-int powermgr_dim(void) { return 0; }
+static int dim_now;
+int powermgr_dim(void) { return dim_now; }
 void powermgr_set_autooff(int c) { (void)c; }
 void powermgr_set_brightness(int l) { (void)l; }
-void powermgr_set_dim(int c) { (void)c; }
+void powermgr_set_dim(int c) { dim_now = c; }
 void powermgr_set_wake(int c) { (void)c; }
 int powermgr_wake(void) { return 0; }
 void refs_app_restore(uint16_t v) { (void)v; }
@@ -176,9 +181,16 @@ void scope_ui_set_single_save(bool on) { (void)on; }
 void scope_ui_set_span_record(bool on) { (void)on; }
 bool scope_ui_single_save(void) { return false; }
 bool scope_ui_span_record(void) { return false; }
-uint32_t scpi_lines(void) { return 0; }
 void sysmenu_set_scheme(bool c) { (void)c; }
 uint32_t uart_scpi_lines(void) { return 0; }
+
+// decode_scpi.c is the real one, never asked to decode here
+int8_t *deep_buffer(void) { return NULL; }
+int deep_read_at(int ch, int8_t *dst, uint32_t first, unsigned n) { return (void)ch, (void)dst, (void)first, (void)n, -1; }
+bool deep_hold(void) { return false; }
+void deep_resume(bool restart) { (void)restart; }
+bool usb_tx_busy(void) { return false; }
+void uart_link_poll(void) {}
 
 // A value of settings_text, KEY ending in '='
 static const char *text_value(const char *key) {
@@ -277,31 +289,243 @@ static void later_blocks(struct settings s) {
     static const struct settings zero;
     const size_t at = offsetof(struct settings, loop_low), n = sizeof s - at;
     loop_cfg = (struct meterloop){-400, 1250, 3, METERLOOP_F_NAMUR};
-    shape_now = GEN_TRI, ascii = true;  // stored as the ramp for older builds, with the switch
+    shape_now = GEN_TRI, decode_set_ascii(true);  // stored as the ramp for older builds, with the switch
     settle();
     struct settings got = stored_rec();
     CHECK(got.loop_low == -400 && got.loop_high == 250 && got.loop_unit == 3 && got.loop_flags == METERLOOP_F_NAMUR);
     CHECK(strcmp(text_value("meter_loop_high_tenths="), "1250") == 0);
     CHECK(got.gen_shape == GEN_RAMP && got.gen_tri == 1 && got.dec_ascii == 1);
     CHECK(strcmp(text_value("generator_shape="), "triangle") == 0 && strcmp(text_value("decode_format="), "ascii") == 0);
-    shape_now = GEN_SINE, ascii = false;
+    shape_now = GEN_SINE, decode_set_ascii(false);
     loop_cfg = (struct meterloop)METERLOOP_DEFAULT;  // a power-on: the module's boot state, then the record
     settings_init(MODE_SCOPE);
     CHECK(loop_cfg.low == -400 && loop_cfg.high == 1250 && loop_cfg.unit == 3 && loop_cfg.flags == METERLOOP_F_NAMUR);
-    CHECK(shape_now == GEN_TRI && ascii);
+    CHECK(shape_now == GEN_TRI && decode_ascii());
     settings_defaults();
     got = stored_rec();
     CHECK(loop_cfg.low == 0 && loop_cfg.high == 1000 && memcmp((char *)&got + at, (const char *)&zero + at, n) == 0);
-    CHECK(shape_now == GEN_SINE && !ascii);
+    CHECK(shape_now == GEN_SINE && !decode_ascii());
     s.gen_shape = GEN_RAMP, s.gen_tri = 1, s.dec_ascii = 1;  // past the 232 bytes written: the ramp, hex
     CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, 232));
     loop_cfg = (struct meterloop)METERLOOP_DEFAULT;
     settings_init(MODE_SCOPE);
-    CHECK(loop_cfg.low == 0 && loop_cfg.high == 1000 && shape_now == GEN_RAMP && !ascii);
+    CHECK(loop_cfg.low == 0 && loop_cfg.high == 1000 && shape_now == GEN_RAMP && !decode_ascii());
     scope_set_range_ch(1, 4);  // a change stores this build's length
     settle();
     got = stored_rec();
     CHECK(got.ch1_range == 4 && memcmp(&got.own, &s.own, sizeof s.own) == 0 && memcmp((char *)&got + at, (const char *)&zero + at, n) == 0);
+}
+
+// The block past 256: stored in full, loaded, and restored to its defaults; the clamp itself is off at every power-on.
+// A 256-byte record (0.20.0 to 0.21.1) gives its defaults and is written back at this build's length
+static void ext_block(void) {
+    static const struct settings_ext zero;
+    struct settings s;
+    settle();
+    s = stored_rec();
+    CHECK(memcmp(&s.ext, &zero, sizeof zero) == 0);  // the defaults are zeros
+    clamp_factor = 6670, clamp_on = true;
+    alarm_cfg = (struct meteralarm){99999999, -12345678, METERALARM_OUTSIDE, 5};  // every digit counts
+    settle();
+    s = stored_rec();
+    CHECK(s.ext.clamp_factor == 6670 && settings_ext_valid(&s.ext));
+    CHECK(strcmp(text_value("meter_clamp_uv_per_a="), "66700") == 0);
+    CHECK(strcmp(text_value("meter_alarm="), "outside") == 0 && strcmp(text_value("meter_alarm_unit="), "kOhm") == 0);
+    CHECK(strcmp(text_value("meter_alarm_high_thousandths="), "99999999") == 0 &&
+          strcmp(text_value("meter_alarm_low_thousandths="), "-12345678") == 0);
+    alarm_cfg = (struct meteralarm){0};
+    clamp_factor = METERCLAMP_DEFAULT;  // a power-on: the module's boot state, then the record
+    settings_init(MODE_SCOPE);
+    CHECK(clamp_factor == 6670 && !clamp_on);
+    CHECK(alarm_cfg.high == 99999999 && alarm_cfg.low == -12345678 && alarm_cfg.mode == METERALARM_OUTSIDE && alarm_cfg.unit == 5);
+    clamp_on = true;
+    settings_defaults();
+    s = stored_rec();
+    CHECK(clamp_factor == METERCLAMP_DEFAULT && !clamp_on && memcmp(&s.ext, &zero, sizeof zero) == 0);
+    CHECK(alarm_cfg.mode == METERALARM_OFF && alarm_cfg.high == 0 && alarm_cfg.low == 0 && alarm_cfg.unit == 0);
+    alarm_cfg = (struct meteralarm){5000, 0, METERALARM_ABOVE, 0};
+    clamp_factor = 6670;
+    settle();
+    s = stored_rec();
+    CHECK(s.ext.clamp_factor == 6670);
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, SETTINGS_V1K_LEN));  // an older build saved in between
+    clamp_factor = METERCLAMP_DEFAULT;
+    alarm_cfg = (struct meteralarm){0};
+    settings_init(MODE_SCOPE);
+    CHECK(clamp_factor == METERCLAMP_DEFAULT && alarm_cfg.mode == METERALARM_OFF && alarm_cfg.high == 0);
+}
+
+// Dim after 10 and 30 min over a power-off, an older build's save and Restore defaults
+static void dim_kept(void) {
+    static const char *const shown[] = {"0", "1", "2", "3", "4", "5"};
+    for (int c = 5; c >= 0; c--) {
+        dim_now = c;
+        settle();
+        struct settings s = stored_rec();
+        CHECK(s.dim == (c < 3 ? c : 3) && s.ext.dim_more == (c > 3 ? c - 3 : 0));  // what 0.20.0 to 0.21.1 accept
+        CHECK(strcmp(text_value("dim_choice="), shown[c]) == 0);
+        dim_now = 0;
+        settings_init(MODE_SCOPE);
+        CHECK(dim_now == c);
+    }
+    dim_now = 5;
+    settle();
+    struct settings s = stored_rec();
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, SETTINGS_V1K_LEN));  // an older build saved something else: 5 min
+    dim_now = 0;  // the boot state
+    settings_init(MODE_SCOPE);
+    CHECK(dim_now == 3);
+    dim_now = 5;
+    settings_defaults();
+    CHECK(dim_now == 0 && stored_rec().dim == 0 && stored_rec().ext.dim_more == 0);
+}
+
+// Restore defaults gives RS-485's and CAN's input and the baud and CAN's bit rate their power-on values, whichever
+// protocol was chosen: the record holds the chosen one's only, and its default (Off) reaches just the first of each
+static void decode_restored(void) {
+    static const enum decode_proto chosen[] = {DECODE_CAN, DECODE_RS485, DECODE_UART, DECODE_OFF};
+    decode_set_proto(DECODE_CAN);
+    const bool can_rx = decode_rx();  // the power-on values: nothing has set these yet
+    const uint32_t can_rate = decode_baud();
+    decode_set_proto(DECODE_RS485);
+    const bool rs485_rx = decode_rx();
+    const uint32_t baud = decode_baud();
+    CHECK(can_rx && !rs485_rx && can_rate == 0 && baud == 0);
+    for (unsigned i = 0; i < sizeof chosen / sizeof chosen[0]; i++) {
+        decode_set_proto(DECODE_CAN), decode_set_rx(!can_rx), decode_set_baud(250000);
+        decode_set_proto(DECODE_RS485), decode_set_rx(!rs485_rx), decode_set_baud(9600);
+        decode_set_proto(chosen[i]);
+        settings_defaults();
+        CHECK(decode_proto() == DECODE_OFF);
+        struct settings r = stored_rec();  // stored as ever: the core's own defaults
+        CHECK(settings_dec_proto(&r) == DECODE_OFF && !settings_dec_rx(&r) && r.dec_baud == 0);
+        decode_set_proto(DECODE_CAN);
+        CHECK(decode_rx() == can_rx && decode_baud() == can_rate);
+        decode_set_proto(DECODE_RS485);
+        CHECK(decode_rx() == rs485_rx && decode_baud() == baud);
+    }
+    decode_set_proto(DECODE_OFF);
+}
+
+// Timebase > Fine and a fine timebase in the Trig point block's former spare bytes: applied under ours and stored as
+// changed; under stock's the nearest step, Fine kept for ours
+static void fine_timebase(struct settings s, bool ours) {
+    unsigned t = timebase_of_ns(3470);
+    s.timebase = 9, s.hoff = 12, s.vernier = 1, s.tb_fine[0] = (uint8_t)t, s.tb_fine[1] = (uint8_t)(t >> 8);
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+    settings_init(MODE_SCOPE);
+    struct scope_info si;
+    scope_info(&si);
+    struct settings r;
+    if (ours) {
+        CHECK(scope_vernier() && si.timebase == t && scope_hoff_setting() == 12);
+        CHECK(strcmp(text_value("timebase="), "3.47us") == 0 && strcmp(text_value("timebase_fine="), "on") == 0);
+        CHECK(scope_set_timebase(timebase_of_ns(3500)));
+        settle();
+        r = stored_rec();
+        CHECK(r.timebase == 9 && r.vernier == 1 && (r.tb_fine[0] | r.tb_fine[1] << 8) == (int)timebase_of_ns(3500));
+        CHECK(scope_set_vernier(false));  // the nearest step: no fine one left
+        settle();
+        r = stored_rec();
+        CHECK(r.timebase == 9 && r.vernier == 0 && r.tb_fine[0] == 0 && r.tb_fine[1] == 0);
+        return;
+    }
+    CHECK(!scope_vernier() && !scope_set_vernier(true) && si.timebase == 9 && scope_hoff_setting() == 0);
+    CHECK(strcmp(text_value("timebase="), "5.0us") == 0 && strcmp(text_value("timebase_fine="), "on") == 0);
+    scope_set_range_ch(1, 5);  // a change stores
+    settle();
+    r = stored_rec();
+    CHECK(r.timebase == 9 && r.vernier == 1 && r.tb_fine[0] == 0 && r.tb_fine[1] == 0);
+}
+
+// Display > Interpolation in the switches block's former spare byte: 1 Linear, anything else the default, Sinc; under
+// ours applied and stored as changed, under stock's kept
+static void interpolation(struct settings s, bool ours) {
+    static const uint8_t held[] = {0, 1, 2, 0xFF};
+    for (unsigned k = 0; k < sizeof held; k++) {
+        s.interp = held[k];
+        bool lines = held[k] == 1;
+        CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+        settings_init(MODE_SCOPE);
+        CHECK(scope_can_sinc() == ours && scope_sinc() == !(ours && lines));
+        CHECK(strcmp(text_value("interpolation="), lines ? "linear" : "sinc") == 0);
+        scope_set_range_ch(1, k % 2 ? 5 : 6);  // a change stores
+        settle();
+        CHECK(stored_rec().ch1_range == (k % 2 ? 5 : 6) && stored_rec().interp == lines);
+    }
+    CHECK(scope_set_sinc(false) == ours);
+    settle();
+    CHECK(stored_rec().interp == ours && scope_set_sinc(true) == ours);
+    settle();
+    CHECK(stored_rec().interp == 0);
+}
+
+// Channel > Fine and a fine V/div in Acquire's former spare bytes, the levels in the trigger block's: under ours applied
+// and stored as changed, the level to the count also where the nearest step's 4 divisions don't reach; an older build
+// reads the nearest step and the same volts; under stock's that step, Fine kept for ours
+static void fine_vdiv(struct settings s, bool ours) {
+    struct scope_channel c, c2;
+    struct scope_trigger t;
+    struct settings r;
+    memset(&s.trig, 0, sizeof s.trig);
+    s.vernier = 0, s.trig_source = 1, s.trig_ac = 0;
+    s.ch1_range = 7, s.ch2_range = 2;  // 2.95 V: measured at 5 V, nearest 2 V; CH2 at a step with Fine on
+    s.trig_mv = SL_ZERO + 40;          // of the 2 V step: 3.2 V
+    s.trig.range_level = 16;           // the same of the 5 V range
+    settings_trig_seal(&s.trig);
+    settings_set_vdiv(&s, 1, vdiv_code(true, 2950000));
+    settings_set_vdiv(&s, 2, vdiv_code(true, 50000));
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+    settings_init(MODE_SCOPE);
+    scope_channel(1, &c), scope_channel(2, &c2), scope_trigger(&t);
+    if (!ours) {
+        CHECK(c.uv == 2000000 && c.range == 7 && c2.uv == 50000 && !scope_vdiv_vernier(1) && !scope_set_vdiv_vernier(1, true));
+        CHECK(t.level_uv == 3200000LL * c.probe && strcmp(text_value("ch1_vdiv="), "2V") == 0);
+        scope_set_range_ch(1, 5);  // a change stores
+        settle();
+        r = stored_rec();
+        CHECK(r.ch1_range == 5 && settings_vdiv(&r, 1) == VDIV_CODE_STEP && settings_vdiv(&r, 2) == VDIV_CODE_STEP);
+        return;
+    }
+    CHECK(c.uv == 2950000 && c.range == 8 && c2.uv == 50000 && scope_vdiv_vernier(1) && scope_vdiv_vernier(2));
+    CHECK(t.level_uv == 3200000LL * c.probe && strcmp(text_value("ch1_vdiv="), "2.95V") == 0 &&
+          strcmp(text_value("ch1_vdiv_fine="), "on") == 0 && strcmp(text_value("ch2_vdiv="), "50mV") == 0);
+    // Every count of the range on the screen, both levels, over a restart; the core's count is the step's nearest
+    static const uint32_t uvs[] = {2950000, 3150000, 3170000, 1010000, 11000};
+    CHECK(scope_set_trig_kind(SCOPE_TK_RUNT));
+    for (unsigned i = 0; i < sizeof uvs / sizeof uvs[0]; i++) {
+        CHECK(scope_set_vdiv_uv(1, uvs[i]));
+        unsigned step = vdiv_nearest(uvs[i]);
+        for (int n = 100; n > -100; n -= 33) {
+            scope_channel(1, &c);
+            int64_t count = (int64_t)scope_range_mv(c.range) * c.probe * 40;
+            scope_set_trigger_uv(n * count), scope_set_trigger2_uv(-n * count);
+            scope_trigger(&t);
+            int64_t l1 = t.level_uv, l2 = t.level2_uv;
+            CHECK(l1 % count == 0 && llabs(l1) <= 4LL * uvs[i] * c.probe && llabs(l1) > 4LL * uvs[i] * c.probe * abs(n) / 100 - 2 * count);
+            settle();
+            r = stored_rec();
+            int64_t old = settings_level_unpack(r.trig_mv, (long)scope_range_mv((int)step) * c.probe), err = llabs(old - l1);
+            bool reached = llabs(l1) <= 4LL * scope_range_mv((int)step) * 1000 * c.probe;
+            CHECK(r.ch1_range == step && settings_level_valid(r.trig_mv) && settings_trig_valid(&r.trig) &&
+                  (!reached || err <= (int64_t)scope_range_mv((int)step) * c.probe * 20 + 1));
+            CHECK(scope_set_range_ch(1, 0) && (scope_set_trigger_uv(0), scope_set_trigger2_uv(0)));
+            settings_init(MODE_SCOPE);
+            scope_channel(1, &c), scope_trigger(&t);
+            CHECK(c.uv == uvs[i] && t.level_uv == l1 && t.level2_uv == l2);
+        }
+    }
+    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE) && scope_set_vdiv_vernier(1, false) && scope_set_vdiv_vernier(2, false));
+    scope_set_trigger_uv(0), scope_set_trigger2_uv(0);
+    settle();
+    r = stored_rec();
+    static const uint8_t none[3];
+    CHECK(r.ch1_range == 0 && memcmp(r.vdiv, none, 3) == 0 && r.trig.range_level == 0 && r.trig.range_level2 == 0);
+    s.ch1_range = 5;  // an older build's change of the step alone: the value beside it no longer counts
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+    settings_init(MODE_SCOPE);
+    scope_channel(1, &c);
+    CHECK(c.uv == 500000 && scope_vdiv_vernier(1));
 }
 
 #ifdef GW_HARNESS
@@ -392,6 +616,12 @@ int main(void) {
     CHECK(memcmp(&got, &zero, sizeof got) == 0);
     trims_kept_apart(&s);
     later_blocks(s);
+    decode_restored();
+    ext_block();
+    dim_kept();
+    interpolation(s, true);
+    fine_timebase(s, true);
+    fine_vdiv(s, true);
     gw_close();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
@@ -484,6 +714,12 @@ int main(void) {
     average_kept(s);
     trims_kept_apart(&s);
     later_blocks(s);
+    decode_restored();
+    ext_block();
+    dim_kept();
+    interpolation(s, false);
+    fine_timebase(s, false);
+    fine_vdiv(s, false);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

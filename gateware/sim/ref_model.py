@@ -16,7 +16,8 @@ def live(rnd):
     rec = [(int(100 * math.sin(k / 37.0)) & 0xFF) | (int(60 * math.sin(k / 23.0 + 1)) & 0xFF) << 8
            for k in range(tm.SIZE)]
     return dict(fmt="two", src=0, first=0, len=tm.SIZE, start=rnd.randrange(256), step=tm.ONE_POINT, gain_a=256,
-                gain_b=256, pos_a=0, pos_b=0, show=3, grid=True, busy=False, cancel=False, wrap=False, roll=None,
+                gain_b=256, pos_a=0, pos_b=0, show=3, grid=True, busy=False, cancel=False, wrap=False,
+                sinc=False, roll=None,
                 rec=rec)
 
 

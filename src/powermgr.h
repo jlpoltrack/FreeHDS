@@ -19,7 +19,7 @@
 #define PM_BATT_SAVE_CLEAR_PCT 8  // back to the set level above this (charging, or a recovering reading)
 
 #define PM_DIM_DUTY 60U   // the dimmed backlight, of 1000: stock's formula at level 0; how dim it looks is unchecked
-#define PM_DIM_CHOICES 4  // "Dim after" (menu_scope.c): Never, 30 s, 1 min, 5 min
+#define PM_DIM_CHOICES 6  // "Dim after" (menu_scope.c): Never, 30 s, 1, 5, 10, 30 min; the core keeps four (settings_dim)
 #define PM_OFF_CHOICES 4  // "Auto off": Never, 10 min, 30 min, 1 h
 #define PM_HOLD_MS 1000U  // the power key held this long switches off (OpenOSC's hold_ms; the loader's is its own)
 

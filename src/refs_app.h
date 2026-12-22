@@ -24,7 +24,7 @@ uint8_t refs_app_mask(void);  // shown and holding a trace: bit n
 // Follow: drawn at its channel's V/div and position now (it was taken at its own); Fixed: where it was seen
 bool refs_app_follows(unsigned n);
 void refs_app_set_follow(unsigned n, bool on);
-// How to draw reference N's counts C: TO + (C - FROM) * GAIN (1, 0, 0 when fixed or empty)
+// How to draw reference N's counts C: TO + (C - FROM) * GAIN (1, 0, 0 when empty, or fixed and taken at a step's V/div)
 void refs_app_scale(unsigned n, float *gain, int16_t *from, int16_t *to);
 // The settings record's value: bits 0-3 shown, 4-7 follow, bit 8 source CH2
 uint16_t refs_app_state(void);

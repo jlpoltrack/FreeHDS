@@ -18,6 +18,7 @@
 #include "scope.h"
 #include "scope_hw.h"
 #include "scope_priv.h"
+#include "sinc.h"
 #include "ui/gfx.h"
 #include "ui/scope_screen.h"
 
@@ -187,10 +188,24 @@ static bool cursor_at(const uint16_t *px, int x) {
 
 static int8_t rec[DEEP_LEN];
 
+// Where the trace crosses 0 between values k and k + 1: a straight line, or at a value a column or less the curve
+static double cross_at(int k, bool curve) {
+    double a = rec[k], b = rec[k + 1], at = k, wide = 1;
+    for (unsigned s = 1; curve && s <= SINC_STEPS; s++) {
+        int16_t p[SINC_POINTS];
+        for (int i = 0; i < (int)SINC_POINTS; i++) p[i] = (int16_t)(256 * rec[k - SINC_BEFORE + i]);
+        b = s < SINC_STEPS ? sinc_value(p, s) / 256.0 : rec[k + 1];
+        at = k + (s - 1.0) / SINC_STEPS, wide = 1.0 / SINC_STEPS;
+        if (b >= 0) break;
+        a = b;
+    }
+    return at + wide * a / (a - b);
+}
+
 // The first rising crossing of 0 at or after value k0, fractional; -1 none
-static double rec_rise(double k0) {
+static double rec_rise(double k0, bool curve) {
     for (int k = k0 < 0 ? 1 : (int)ceil(k0) + 1; k < (int)DEEP_LEN; k++)
-        if (rec[k - 1] < 0 && rec[k] >= 0) return k - 1 + (double)-rec[k - 1] / (rec[k] - rec[k - 1]);
+        if (rec[k - 1] < 0 && rec[k] >= 0) return cross_at(k - 1, curve);
     return -1;
 }
 
@@ -220,8 +235,8 @@ static void lock_group(void) { fpga_write(0x0D, 0x0E); }
 static void boot(void) {
     CHECK(gw_open(NULL));
     while (fpga_read(0x49) != 1) {}  // fpga_wait_ready
-    sc.ch1.range = 4;  // 200 mV/div: no attenuator to move
-    sc.ch2.range = 4;
+    sc.ch1.range = 4, sc.ch1.uv = 200000;  // 200 mV/div: no attenuator to move
+    sc.ch2.range = 4, sc.ch2.uv = 200000;
     scope_init();
     scope_set_depth(8000);  // a set length: the timebases' own rates, which this test computes with
     CHECK(scope_hw == &scope_hw_fh);
@@ -262,7 +277,8 @@ static void case_run(unsigned tb, int32_t h, int32_t pan, double value_ns, const
     double per_col = d.s_per_col * 1e9 / value_ns;  // values a column
     double x_of_k0 = 160 + d.trig_x - w.trig / per_col;
     double per_period = period * 8 / value_ns;  // values a period of the sine
-    double k1 = rec_rise((60 - x_of_k0) * per_col), k2 = k1 >= 0 ? rec_rise(k1 + per_period / 2) : -1;
+    bool curve = scope_sinc() && per_col <= 1 && value_ns <= 8;
+    double k1 = rec_rise((60 - x_of_k0) * per_col, curve), k2 = k1 >= 0 ? rec_rise(k1 + per_period / 2, curve) : -1;
     double x1 = x_of_k0 + k1 / per_col, x2 = x_of_k0 + k2 / per_col;
     int c1 = (int)lround(x1) - UI_GRID_X, c2 = (int)lround(x2) - UI_GRID_X;
     bool on_screen = k1 >= 0 && k2 >= 0 && c1 >= 2 && c2 <= 298;

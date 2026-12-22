@@ -41,6 +41,7 @@ struct decode_status {
     int32_t trig;            // the trigger's record sample, when TRIG_KNOWN (not in roll mode)
     bool trig_known;
     uint32_t baud;           // UART baud used (detected or set)
+    bool inverted;           // CAN: read with the input the other way round (run_can)
     struct dig_level lv[2];  // per decoded channel, in the order the protocol takes them
     uint32_t captures;
 };
@@ -74,6 +75,8 @@ int decode_source(void);  // the protocol's own line: UART data, I2C SDA, SPI cl
 void decode_set_source(int ch);
 bool decode_rx(void);  // RS-485, CAN or Modbus from one channel (an RO or RXD pin, decode_source()); else CH1 - CH2
 void decode_set_rx(bool rx);
+// Both inputs and both rates as at power-on: the settings record, and so its defaults, holds the chosen protocol's only
+void decode_defaults(void);
 bool decode_ascii(void);  // UART, RS-232, RS-485: the strip's labels as characters (DEC:DATA? stays hex)
 void decode_set_ascii(bool on);
 

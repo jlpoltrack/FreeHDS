@@ -23,6 +23,8 @@ struct chan {
     uint8_t rec_range;   // the range the stored record was taken at (set at a stop)
     int32_t trig2_uv, trig2_ac_uv;  // the second level (our gateware's runt, window, slope), as trig_uv, trig_ac_uv
     int16_t rec_pos;     // and its position: the samples hold it
+    uint32_t uv;         // V/div as set, microvolts (vdiv.h): the range's, or a fine one the display magnifies to
+    uint32_t rec_uv;     // the one at the stop
 };
 
 struct scope_core {

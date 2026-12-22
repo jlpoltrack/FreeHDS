@@ -103,7 +103,7 @@ the trace scales about its position (checked 2026-12-02: a 1 Vpp sine at +1 div,
 and stayed at +1 div; without the shifts it scaled about the centre). The measurements, the record measurement, the
 waveform replies and a reference save convert the stored counts with the V/div at the stop (`rec_range` in
 `struct scope_channel`; the FPGA's measurement registers read the stored counts unscaled); the cursors measure the screen,
-so they use the V/div now. Run writes the gain back to 0x400. Rolling, a V/div change restarts the acquisition 300 ms
+so they use the V/div now (`uv` there; under our gateware it may lie between the ranges, [gateware-firmware.md](gateware-firmware.md#fine-vdiv)). Run writes the gain back to 0x400. Rolling, a V/div change restarts the acquisition 300 ms
 later, as stock (`080236B0`), so the screen holds no samples taken at the old V/div.
 
 **The trigger level is kept in microvolts**, as stock keeps it (`20001C70` + 0x58: 480000 at boot, 2800 for 3 mV
@@ -146,8 +146,8 @@ right at 5 ns to 100 ns: 4.8 periods in 12 divisions at 10 ns, 48 at 100 ns. At 
 FPGA's screen readout is 300 values, one per column, and the other 300 reads repeat them; read as 300 (max, min) pairs
 that shows half the columns, which is the "2x" seen with `deepcheck.screen` and a host taking 600 values over 12
 divisions. `scope_read_screen` sends each value twice, so the reply is 300 pairs at every timebase. Column 0 is record
-sample `1C` + `22` + 4 at 100 ns (exact; `1C` + `22` + 7 x `1E` - 5 from 200 ns); 50 ns and faster are not mapped
-(the phase of column 0 mod one period was 3.5, 4.6, 0.6 and 1.6 samples at 50, 20, 10 and 5 ns, no simple rule). The
+sample `1C` + `22` + 4 at 100 ns (exact; `1C` + `22` + 7 x `1E` - 5 from 200 ns); 50 ns and faster have no such rule, the trigger places them
+([below](#deep-read-and-decode-alignment); the phase of column 0 mod one period was 3.5, 4.6, 0.6 and 1.6 samples at 50, 20, 10 and 5 ns, no simple rule). The
 counter (`D4`, `DE`) counts the interpolated data at 100 ns and faster: the measurement's rate is the sample rate times
 `25` (our box read 8 MHz for 40 MHz at 20 ns without it), and the pair read at 5-200 ns flickers between two values
 (periods and span are read at different moments). So `scope_measure` also reads the screen's period (`screenfreq.c`:
@@ -207,7 +207,9 @@ record's pass was on the screen, which is most of the time while running, repeat
 of drawing the line between two: the crossing read 0-4 ns late, changing with the level and from one view to the next. Both are
 fixed: the backend gives the trigger's column and the column's time (`struct scope_window`), and the record is read exactly as the
 gateware spans its columns (in simulation, `test_gw_scpi` `view_axis`: equal byte for byte, the crossing within 0.3 column at 20-100 ns/div).
-Not yet rerun on the scope. `viewcheck.py` allows ours one column everywhere.
+`viewcheck.py` allows ours one column everywhere. Rerun with `--edge` on an HDS242S (1X probe, 2026-12-21): over the position within
+0.13 column at 20, 50 and 100 ns/div; over the level -0.58 to +1.16 at 20 ns/div (+1.16, 0.93 ns late, at one level, +148 mV, on the
+rising edge), -0.24 to +0.59 at 50 and -0.21 to +0.30 at 100. The 1.2 columns early at 50 ns/div are gone.
 
 ## Key events
 
@@ -233,7 +235,7 @@ twice over, 0.3-2.5 s), read max, min and frequency of each channel that is on, 
 For each channel the V/div is the smallest step (10 mV-10 V at the BNC, named at the probe tip) that shows the
 peak-peak in at most 6.4 of the 8 divisions and its top and bottom, with the channel's position added, at most 3.8 divisions
 from the centre (a trace moved within a division of the edge still gets a division of room); a clipped reading
-steps at least one range up. The timebase is the 1-2-5 step nearest to 2.5 periods in the 12 divisions of the lead
+steps at least one range up, and a fine V/div gives way to a step (a cancel or no signal brings it back). The timebase is the 1-2-5 step nearest to 2.5 periods in the 12 divisions of the lead
 channel's frequency, kept if the current one is within 15 % as good. It starts with a survey at 100 ns and 2 us/div:
 the first screen period seen there (`screenfreq.c`) fixes the frequency, since one counter value at 1 ms/div can be an
 alias that looks consistent (a 40 MHz signal read 416 Hz); a later reading within 25 % refines it. With no frequency to measure (below 2 Hz, noise, a
@@ -304,7 +306,7 @@ second at the same settings (at least three, taken 2 ms apart if need be, at mos
 largest group whose periods per sample agree within 3 % (`ctrfilter.c`, `tests/test_ctrfilter.c`, `test_scope_screen.c`).
 It cannot help if the bad reads are the majority or if the pair stays wrong for a whole second; check with `freqrep.py`.
 
-**The `~` mark** (OpenOSC's "not clean" mark, #25/#27). `scope_measure` also returns the reads' count and the winning group's size (`ctr_reads`, `ctr_group`); `oscfmt_freq_unsure` is true when the counter's frequency and the screen's period differ by more than 15 % (the screen's value is the one shown, `FREQ_AGREE`), or the group is at most half the reads (no majority) and the screen's period does not back the counter up. The Freq and Period readouts of the measurement strip then start with `~` (still four digits). It is a screen mark only: `:MEASure:CHANnel<n>:FREQuency?` and `PERiod?` give the plain number; `MEAS:FCNT:QUAL?` gives the doubt as OpenOSC's quality word. A readout from the screen's period alone (no counter value) is not marked.
+**The `~` mark** (OpenOSC's "not clean" mark, #25/#27). `scope_measure` also returns the reads' count and the winning group's size (`ctr_reads`, `ctr_group`); `oscfmt_freq_unsure` is true when the counter's frequency and the screen's period differ by more than 15 % (the screen's value is the one shown, `FREQ_AGREE`), or the group is at most half the reads (no majority) and the screen's period does not back the counter up. The Freq and Period readouts of the measurement strip then start with `~` (still four digits). It is a screen mark only: `:MEASure:CHANnel<n>:FREQuency?` and `PERiod?` give the plain number; `MEAS:FCNT:QUAL?` gives the doubt as OpenOSC's quality word. A readout from the screen's period alone (no counter value) is not marked. **Under our gateware the mark never shows:** the gate counter's value is never marked, and without one the counter's figure and `scr_hz` come from the same periods and span (`scope_hw_fh.c`), so they can't disagree. Seen on an HDS242S (2026-12-21, 1.0 and 1.2 MHz in turn): within some 10 ms of a step a reading may be the old frequency or one between the two, unmarked; every later one was right. Left so (owner, 2026-12-21).
 
 ## Self calibration
 
@@ -455,6 +457,7 @@ Where double stays, and why (call sites after the conversion; "hot" = every fram
 | `cal.c` (51), `timebase.c` (44) | stock's calibration formulas, window start | setup, setting change | bit-exact with stock (`cal_cases.h`, `hpos_cases.h`) |
 | `autoset.c` (44) | ratios, settle times | cold, a few times a second while running | cheap; it is a cold file |
 | `meterfmt.c` (28) | counts times scale, digit formatting, session sum and average | hot: every U15 frame (30 a second) | a sum of thousands of readings and six digits need more than float |
+| `meterclamp.c` | the same session's values by a current clamp's factor, only with it on | at each look at the reading (50 a second) | they are `meterfmt.c`'s doubles, formatted by it |
 | `scope_hw_stock.c` (17), `scope_hw_fh.c` (8), `scope_keys.c` (7), `decode_scpi.c`, `debug_scpi.c`, `settings.c`, `selfcal_hw.c`, `meter_scpi.c`, `gen_ui.c`, `genuser.c` | sample rate and frequency fields, trigger level in microvolts, the generator frequency and arbitrary sample rate; the trigger's place in `scope_window`, which a trigger delay puts past float's 2^24 | per measurement or key | the values come from, or feed, the double code above |
 
 Converted to float (the screens' arithmetic, 56 call sites, 344 B): `ui_fmt_si`/`ui_fmt_si_short` (four digits), the
@@ -664,7 +667,9 @@ Two-channel decodes stop a running acquisition for the two reads, so both come f
 Since 2026-12-11 that stop is a pause (`deep_hold`, `scope_pause`): Stop's and Run's FPGA writes (`2D` = 1, wait for
 `3E`; `2D` = 0, a full setup) without either's run state, so the screen and `TRIG:STAT?` keep reading running and it is
 no Stop (`scope_info.stops`). A host's waveform reads keep the pause between commands: OpenOSC's record lease
-([scpi.md](scpi.md#one-record)). Each full setup stamps `scope_info.setup_ms`, from which a fresh record is waited for.
+([scpi.md](scpi.md#one-record)). A setting that restarts the capture under a pause (a key while a host's reply still reads
+the held record) ends the pause itself (`setup_current`; our backend's `begin` for an average or segments, held while
+they run), and the reply sees it by `setup_ms`, `stops` and the pause (`zoyi_scpi.c` `lease_same`). Each full setup stamps `scope_info.setup_ms`, from which a fresh record is waited for.
 Measured on the loopback (the owner's bench script `hds25s/tools/deepcheck.py`, 2026-11-30):
 
 - The first two reads after `3B` are not samples (0 and a stale value); every later read is the next sample. Stock
@@ -672,8 +677,13 @@ Measured on the loopback (the owner's bench script `hds25s/tools/deepcheck.py`, 
   ours discards only at the start, and one sine fits the whole record (0.4 counts residual).
 - 8000 samples per channel at the header's rate, CH2 on or off (frequency within 0.01 %, 125 MS/s at 2 us).
 - The screen's readout column 0 is record sample `1C` + `22` + 7 x `1E` - 5, exact at every timebase from 200 ns to 50
-  ms/div (`1E` 2-25; `:DEBug:WINDow?`). The FPGA draws readout column c at x = 12 + c. Faster, interpolated timebases
-  are not checked.
+  ms/div (`1E` 2-25; `:DEBug:WINDow?`). The FPGA draws readout column c at x = 12 + c. At the interpolated timebases
+  (a column under a sample: 5-50 ns/div, 100 with two channels) that rule doesn't hold, and until 2026-12-21 the decode strip used it all
+  the same, a sample a column, so its boxes were too narrow and in the wrong place. Now the trigger places them (`start16`,
+  `col16`): it is drawn at x 160 - h, column 148 - h, and its record sample is known to about half a sample (above). The same rule
+  gives the measured starts at 100, 200 and 500 ns/div to 0.25 sample (3806.75 against 3807, 3658.75 against 3659, 3214.75
+  against 3215; `test_scope_screen`). Expected error: half a sample (10 columns at 5 ns/div, 1 at 50) and the trigger's own up to 2 columns at
+  50 ns/div; not yet checked on a scope. Our gateware's map was exact at every timebase already, fine ones too (`test_gw_zoom`: 50, 35 and 5 ns/div).
 - Roll mode (100-500 ms/div, stopped): the record is in time order, without a seam, and the window is as above.
 - Running, the record is not the one drawn. The window arithmetic is right in both states: a sawtooth's falling step
   sits at the same column (243-245) in the display, the screen readout and the record, running or stopped, and a sine
@@ -800,12 +810,24 @@ samples: 4 per UART bit (set or detected), 4 per I2C or SPI clock period, with s
 the tests; up to 200 frames per record (`dec_result.keep`: which, of a record past 8000 values). A longer record, our gateware's, is
 thresholded in pieces, its levels from a histogram of the whole.
 
+CAN's other polarity (`run_can`): the input's own way is decoded first and stands if one frame in it reads right to the end
+(`dec_result.good`: CRC, delimiters and the 7 recessive bits of EOF). Only without one are the thresholded bits inverted in place, no
+record read again, and decoded with a list of no items; if that has a good frame, the list is made from it. The rate found is
+the same either way (`uart_bit_samples` takes pulses of both levels). Upside down a CAN signal hardly ever starts a frame: that takes 7
+dominant bits, which only error flags have (`test_decode_fuzz`, a million random records, some 100,000 read as CAN, a tenth of
+those another protocol's signal: 19,945 good frames, none upside down). The way found stays while neither has a good frame, for 20 running captures (10 s), so that a record without one doesn't
+make the tag flicker. A pass over 65536 values is 0.4 to 1.9 million instructions for UART, up to 3.2 million for a busy bus at 4
+samples a bit (emulated), against some 0.1 s for reading the record; running, a line that reads neither way gets the second pass
+one capture in four, stopped always, as a long record is then decoded once.
+
 For the screen, `decode_capture()` runs the chosen protocol and `decode_labels()` returns the last capture's frames in
-the waveform's 300 columns (`src/decode_scpi.h`); `scope_ui.c` draws them as the strip above the soft keys.
+the waveform's 300 columns (`src/decode_scpi.h`); `scope_ui.c` draws them as the strip above the soft keys. A frame that
+starts under the tag is cut at its end (`ui_scope_dec_first`), the box open on that side; running, the list starts at
+column 80 or there, whichever is further right.
 
 ## Settings storage
 
-`src/settings.c` collects the modules' state into a 256-byte record in eleven blocks (a record may hold `SLOG_MAX` = 1024 bytes since 2026-12-17, 256 up to 0.19.0, 128 before 2026-12-04): 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims), at offset 112 the thermocouple's old eight bytes (until 2026-12-01): the first is Measure > Source Both since 2026-12-02 (0 or 1; more gives that block its defaults, one panel), the next two the generator's library shape (`settings_arb`, 2026-12-04: bits 0-6 the shape, bit 7 Arb chosen, a check byte `^ 0x5C`; `gen_shape` then holds sine, which older builds accept), then two of more switches (`settings_more`: bit 0 Trigger > Save on Single, bit 1 System > Colors High contrast, bit 2 Decode > View Table, all since 2026-12-03, bits 3-6 the meter's log interval, bit 7 the generator's 50 Ω load (2026-12-04), with a check byte `^ 0xC3`; old bytes, zeros or a failed check read as all off), then the references' three (below), any content accepted (a record whose meter function was the thermocouple starts in DC V) and at offset 120 the meter trend's span (1 byte, padded to 8; a record of 120 bytes or less gives the 1 min default), and at offset 128 the meter's voltage warning (2026-12-04: off, the DC and AC thresholds in volts, 0 the default, and the reading's colour; four spare bytes), at offset 136 Acquire's record length and Hi-res with a check, then Display > Persistence (2026-12-20: 1 Infinite, anything else Off), averaging (2026-12-20: bits 0-2 log2 of the number, 0 the default 8; bit 3 Average is the mode, which an older build shows as Sample; anything else reads as 0), Segments' number (2026-12-20: 0 the default 25, else 1 + its place in the list; whether they are on isn't kept) and three spare bytes (8 bytes, our gateware's: zeros are 8K, Sample and Off), and at offset 144 the trigger's type, condition, times, Nth edge, holdoff and second level with a check (24 bytes, `struct settings_trig`, our gateware's: zeros are Edge with OpenOSC's default times, holdoff off; since 2026-12-20 two of its spare bytes are switches, bit 0 Noise reject, bit 1 the edge Either (the core's edge byte then says rising), bit 2 the coupling LF reject (the core's then says AC), with a check byte `^ 0x39`, all off when it fails), and at offset 168 the trims found under our gateware with their unit tag and a check (64 bytes, `struct settings_own_trims`, 2026-12-19: zeros are none; `ilv` at 48 stays stock's, and the set of the gateware that isn't running is kept as stored, never applied), and at offset 232 the meter's 4-20 mA loop (16 bytes, 2026-12-20: its low value and its 20 mA value less 1000, both in tenths, unit and flags, so zeros are the default 0..100.0; `meterloop_valid` its check; six spare bytes), and at offset 248 two switches (2026-12-14: the triangle as the shape while `gen_shape` says ramp, which older builds play, and Decode > Format ASCII; each 0 or 1; two spare bytes), and at offset 252 the trigger point's place (2026-12-17: `tref`, 0 the centre, else 1 + `enum scope_tref`; three spare bytes). 0.19.0 reads 256 bytes at most, so the record stays within them while downgrades to it matter; past that it skips the record after a downgrade, as below (under stock's gateware the Acquire and trigger blocks are kept as stored too, [gateware-firmware.md](gateware-firmware.md)). Builds before 2026-12-04 read at most 128 bytes and skip a longer record as damaged: after a downgrade they load the last short record still in the ring, or their defaults. A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
+`src/settings.c` collects the modules' state into a 288-byte record in twelve blocks (a record may hold `SLOG_MAX` = 1024 bytes since 2026-12-17, 256 up to 0.19.0, 128 before 2026-12-04): 48 bytes of settings, the trims' 64 (offset 48: `d0`, the unit tag and per range `db3`, `5A` and the two zero trims), at offset 112 the thermocouple's old eight bytes (until 2026-12-01): the first is Measure > Source Both since 2026-12-02 (0 or 1; more gives that block its defaults, one panel), the next two the generator's library shape (`settings_arb`, 2026-12-04: bits 0-6 the shape, bit 7 Arb chosen, a check byte `^ 0x5C`; `gen_shape` then holds sine, which older builds accept), then two of more switches (`settings_more`: bit 0 Trigger > Save on Single, bit 1 System > Colors High contrast, bit 2 Decode > View Table, all since 2026-12-03, bits 3-6 the meter's log interval, bit 7 the generator's 50 Ω load (2026-12-04), with a check byte `^ 0xC3`; old bytes, zeros or a failed check read as all off), then the references' three (below), any content accepted (a record whose meter function was the thermocouple starts in DC V) and at offset 120 the meter trend's span (1 byte, padded to 8; a record of 120 bytes or less gives the 1 min default), and at offset 128 the meter's voltage warning (2026-12-04: off, the DC and AC thresholds in volts, 0 the default, and the reading's colour; four spare bytes), at offset 136 Acquire's record length and Hi-res with a check, then Display > Persistence (2026-12-20: 1 Infinite, anything else Off), averaging (2026-12-20: bits 0-2 log2 of the number, 0 the default 8; bit 3 Average is the mode, which an older build shows as Sample; anything else reads as 0), Segments' number (2026-12-20: 0 the default 25, else 1 + its place in the list; whether they are on isn't kept) and since 2026-12-21 in its three spare bytes, which older builds write as zeros, each channel's Fine and fine V/div (`vdiv`, 12 bits a channel, `vdiv_code`: 0 off, 1-2700 a value, `FFF` on at a step; a value taken only where the core's `ch1_range` or `ch2_range` is its nearest step, which older builds load) (8 bytes, our gateware's: zeros are 8K, Sample and Off), and at offset 144 the trigger's type, condition, times, Nth edge, holdoff and second level with a check (24 bytes, `struct settings_trig`, our gateware's: zeros are Edge with OpenOSC's default times, holdoff off; since 2026-12-20 two of its spare bytes are switches, bit 0 Noise reject, bit 1 the edge Either (the core's edge byte then says rising), bit 2 the coupling LF reject (the core's then says AC), with a check byte `^ 0x39`, all off when it fails; since 2026-12-21 two more are the levels of a source at a fine V/div in counts of its range, as the nearest step's +-100 counts, which `trig_mv` and `level2` keep, may not reach them), and at offset 168 the trims found under our gateware with their unit tag and a check (64 bytes, `struct settings_own_trims`, 2026-12-19: zeros are none; `ilv` at 48 stays stock's, and the set of the gateware that isn't running is kept as stored, never applied), and at offset 232 the meter's 4-20 mA loop (16 bytes, 2026-12-20: its low value and its 20 mA value less 1000, both in tenths, unit and flags, so zeros are the default 0..100.0; `meterloop_valid` its check; six spare bytes), and at offset 248 two switches (2026-12-14: the triangle as the shape while `gen_shape` says ramp, which older builds play, and Decode > Format ASCII; each 0 or 1; then since 2026-12-21, in the first of its two spare bytes, which 0.20.0 to 0.21.1 write as zero and take with any content, Display > Interpolation: 1 Linear, anything else the default, Sinc; one spare byte left), and at offset 252 the trigger point's place (2026-12-17: `tref`, 0 the centre, else 1 + `enum scope_tref`), then since 2026-12-21 in its three spare bytes, which older builds write as zeros, Timebase > Fine (`vernier`, 1 on) and a fine timebase (`tb_fine`, `timebase.h`'s 16 bits, 0 none; taken only where the core's `timebase` is its nearest step, which older builds load). At offset 256 is a block for later fields (32 bytes, `struct settings_ext`, 2026-12-21; owner: no more squeezing into spare bytes): the current clamp's factor (0 the default, 10 mV/A), the limit alarm's two limits in thousandths of its unit, mode and unit (all taken or, with any of them unknown, none: the alarm is off then), Dim after's 10 and 30 min (1 and 2, counting only while the core's `dim` is 3, 5 min, as 0.20.0 to 0.21.1 refuse a whole record with more there and dim after 5 min), 16 spare bytes written as zero and a check byte over all 31, 0 when they are all zero. A value a build doesn't know gives that field's default alone, so a later build puts new fields and choices in there without a new block. 0.20.0 to 0.21.1 load everything before it and drop it at their next save; downgrades matter back to 0.20.0 (owner). 0.19.0 reads 256 bytes at most and skips this record after a downgrade, as below (under stock's gateware the Acquire and trigger blocks and Interpolation are kept as stored too, [gateware-firmware.md](gateware-firmware.md)). 0.19.0 and older skip a record longer than they read (256 bytes; 128 before 2026-12-04) as damaged: after a downgrade they load the last short record still in the ring, or their defaults. A record of any length loads block by block (below), so trims set by hand before the tag (untagged) are adopted and tagged at the next save. At boot, after `scope_init`, `gen_init` and
 `usb_start`, the modules' state is taken as the defaults; then the stored record, if valid, is applied through the same
 setters the keys, menus and SCPI use, only where it differs (CH2 before its range and the trigger source, the source
 and coupling before the level), and the meter's function is set before `modes_init` enters a screen. The horizontal
@@ -825,7 +847,7 @@ hold another record the next unit is used, which was erased ahead of need (`slog
 next unit right after the write that fills the current one and returns at once; a save that finds a unit still
 erasing answers `SLOG_BUSY` and `settings_poll` tries again at its next pass, so the main loop never waits for a
 sector erase; power-off and Restore defaults use the blocking `slog_write`). The ring is its own wear leveling:
-a sector erases once per 15 saves (3 at the largest size), no unit is ever erased right after use. The boot scan reads the first 12 bytes of
+a sector erases once per 13 saves (3 at the largest size), no unit is ever erased right after use. The boot scan reads the first 12 bytes of
 every unit and walks only the two with the highest first sequence (about 5 ms at 15 MHz, half that at 30). A record is numbered past
 every header the scan saw, torn ones too, or it could tie with an older unit's first record and fall out of those two.
 
@@ -849,13 +871,13 @@ in the ring. The ring has one more sector of ours past it: `0x711000`, erased, p
 
 A record of another version gives the defaults. The payload is a run of **blocks**, each
 appended by a later build and never changed: the core (bytes 0-47: the scope, meter, generator, power and decode
-settings), `ilv` (48-111), `tc` (112-119), the trend span (120), the voltage warning (128), Acquire (136), the trigger kinds (144), our gateware's trims (168), the 4-20 mA loop (232), the switches (248) and the trigger point's place (252), `settings_blocks[]` in `settings_record.c`. A record of any length loads (`slog_read_any`,
+settings), `ilv` (48-111), `tc` (112-119), the trend span (120), the voltage warning (128), Acquire (136), the trigger kinds (144), our gateware's trims (168), the 4-20 mA loop (232), the switches (248), the trigger point's place (252) and the fields since 2026-12-21 (256), `settings_blocks[]` in `settings_record.c`. A record of any length loads (`slog_read_any`,
 `slog_merge`): the blocks lying whole inside it are copied over the boot defaults, the later ones keep the defaults
 (an older record), the bytes past the struct are ignored (a newer build's record; the next save rewrites it at this
 build's length), a block whose own check fails (`ilv_valid`) takes its defaults alone, and a bad
 core refuses the whole record. This replaced exact-length reads, which dropped a 120-byte record's trims in a build that
 knew 112 bytes. A record with a *foreign unit's* trims is handled after the load (`scope_ilv_foreign`, which
-refuses trims tagged with another unit and passes untagged and all-zero ones), whatever its length. A ring sector holds 15 records (272 bytes with header and CRC).
+refuses trims tagged with another unit and passes untagged and all-zero ones), whatever its length. A ring sector holds 13 records (304 bytes with header and CRC).
 
 Writing is lazy: the settings are compared every 250 ms, and written once nothing has changed for 3 s, no key is down,
 no USB reply is going out, no command line has come over USB or USART0 for 1 s, and the power box is not up (these
@@ -936,6 +958,7 @@ R1-R4 (`src/refs.c`, hardware-free over `dataflash.h`, `tests/test_refs.c` on th
 int8 counts above the screen's centre, 25 a division, the channel's position included (checked on the scope: an idle input reads
 +49.5 at +2 div, -25.2 at -1 div). So it is drawn where it was seen, whatever the V/div, position or timebase are now; it keeps the
 settings it was taken at (channel, range, probe, timebase, position, horizontal position: `:REFerence<n>:SETup?`, the Save toast).
+One taken at a fine V/div is magnified as it was then, by its range over that V/div (header bytes 26-27, `vdiv_code`).
 *Follow* redraws a count c at `pos_now + (c - pos_then) * gain`, gain the V/div at the tip then over now (`refs_app_scale`,
 `scope_screen.c` `ref_y`); a column the readout clipped at the save (127 or -128) is left out then. Checked on the scope
 (`refcheck.py`): saved at 0.5 V/div +2 div, drawn at 1 V/div -1 div within 0.5 px.
@@ -1003,7 +1026,7 @@ tag (magic `OSML`, the log's session, the sector's index in the log with the int
 (0: no time was set; the CSV header and the file's date), 8 spare bytes, a CRC-32 at 24; `OSMT` tags of 16 bytes, before the
 start time, are ignored: never released), then 339 rows of 12 bytes:
 the value (float, base units; `9.9e37` over range, `9.91e37` no reading), tenths of a second since the start (27 bits) with the
-function (5 bits), and a CRC-32 over both seeded with the session, programmed in a second step. A row whose check is blank was never
+function (5 bits; 30 and 31 are a current clamp's amperes, DC and AC, which versions to 0.21.1 show as `?`), and a CRC-32 over both seeded with the session, programmed in a second step. A row whose check is blank was never
 written; one whose check fails was torn by a power cut and ends the log. At boot every tag is read (1,175 reads of 28 bytes): the
 newest 20 sessions are the logs, each the chain of its sectors in ring order from its lowest index, the rows of the last found by
 a binary search; the next sector goes after the newest tag, and the next session after the highest (sessions are never reused). A

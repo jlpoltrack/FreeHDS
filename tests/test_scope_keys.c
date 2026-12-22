@@ -1,11 +1,14 @@
 // scope_keys.c on scope.c with a fake FPGA (zeroed record: the fallbacks): the F1-F3 modes, what the arrows do in
 // each, channel and sweep cycling, the speed-up of repeated arrows, and the holds that undo their tap.
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "keys.h"
+#include "scope_hw.h"
 #include "scope_keys.h"
+#include "vdiv.h"
 
 uint8_t rec_image[0x674];
 static uint16_t regs[256];
@@ -194,7 +197,7 @@ static void test_scale(void) {
     scope_set_range_ch(1, 0);
     press(KEY_DOWN);
     CHECK(strstr(toast, "CH1 10V, limit"), "1000X: the lowest is 10 V at the tip (%s)", toast);
-    CHECK(sk_tip_mv(&(struct scope_channel){.range = 9, .probe = 1000}) == 10000000L, "10 kV/div in mV at the tip");
+    CHECK(sk_range_tip_mv(&(struct scope_channel){.range = 9, .probe = 1000}) == 10000000L, "10 kV/div in mV at the tip");
     scope_set_probe(1, 1);
     scope_set_range_ch(1, 9);
 
@@ -480,6 +483,107 @@ static void test_cursors(void) {
     sk_cursors_set(false);
 }
 
+static unsigned rescaled;
+static void rescale(void) { rescaled++; }
+
+static uint32_t uv_of(int ch) {
+    struct scope_channel c;
+    scope_channel(ch, &c);
+    return c.uv;
+}
+
+// The trigger level in rows of the screen, its position on, and one count of the range more
+static double level_row(double *count) {
+    struct scope_trigger t;
+    struct scope_channel c;
+    scope_trigger(&t);
+    scope_channel(t.source, &c);
+    *count = (double)vdiv_step_uv(c.range) / c.uv;
+    return (double)t.level_uv / c.probe / c.uv * 25 + c.pos;
+}
+
+// Channel > Fine: none under stock's gateware; with one that takes it, the arrows, the range behind the V/div, the
+// level's steps, limits and 50 %, positions, and off again
+static void test_fine_vdiv(void) {
+    struct scope_channel c;
+    for (int r = 0; r < 10; r++) CHECK(scope_range_mv(r) * 1000U == vdiv_step_uv((unsigned)r), "vdiv.c's step %d is scope.c's", r);
+    scope_set_range_ch(1, 6);
+    CHECK(!scope_set_vdiv_vernier(1, true) && !scope_vdiv_vernier(1) && !scope_set_vdiv_uv(1, 2100000) && uv_of(1) == 1000000 &&
+              scope_set_vdiv_uv(1, 2000000) && range_of(1) == 7, "stock's: steps only");
+    const struct scope_hw *stock = scope_hw;
+    static struct scope_hw fine;
+    fine = *stock, fine.fine = true, fine.rescale = rescale;
+    scope_hw = &fine;
+    scope_set_range_ch(1, 6);
+    CHECK(scope_set_vdiv_vernier(1, true) && scope_vdiv_vernier(1) && !scope_vdiv_vernier(2), "CH1's alone");
+    sk_init();
+    press(KEY_F1);
+    press(KEY_UP);
+    CHECK(uv_of(1) == 1100000 && range_of(1) == 7 && !strcmp(vd(), "1.1V") && !toast[0], "Up from 1 V: %s", vd());
+    rescaled = 0;
+    memset(regs, 0, sizeof regs);
+    press(KEY_UP);
+    CHECK(uv_of(1) == 1200000 && rescaled == 1 && regs[0x58] == 0 && regs[0x50] == 0 && regs[0x2D] == 0,
+          "within a range only the display changes: %u", rescaled);
+    press(KEY_DOWN), press(KEY_DOWN);
+    CHECK(uv_of(1) == 1000000 && range_of(1) == 6 && !strcmp(vd(), "1V") && rescaled == 2, "Down: %s", vd());
+    press(KEY_DOWN);
+    CHECK(uv_of(1) == 990000 && range_of(1) == 6 && !strcmp(vd(), "990mV"), "Down: %s", vd());
+    scope_set_vdiv_uv(1, 11000), press(KEY_DOWN), press(KEY_DOWN);
+    CHECK(uv_of(1) == 10000 && strstr(toast, "CH1 10mV, limit"), "the smallest (%s)", toast);
+    scope_set_vdiv_uv(1, 9900000), press(KEY_UP), press(KEY_UP);
+    CHECK(uv_of(1) == 10000000 && strstr(toast, "CH1 10V, limit"), "the largest (%s)", toast);
+    CHECK(!scope_set_vdiv_uv(1, 2101000) && !scope_set_vdiv_uv(1, 9900) && !scope_set_vdiv_uv(1, 10100000) && !scope_set_vdiv_uv(3, 1000000),
+          "not three digits, or past the limits");
+    scope_set_probe(1, 10);
+    CHECK(scope_set_vdiv_uv(1, 2350000) && !strcmp(vd(), "23.5V") && range_of(1) == 8, "10X: %s", vd());
+    scope_channel(1, &c);
+    CHECK(sk_tip_uv(&c) == 23500000 && sk_range_tip_mv(&c) == 50000 && sk_vdiv_fine(&c), "V/div and its range at the tip");
+    scope_set_probe(1, 1);
+
+    // The trigger level: whole counts of the range, in steps of about 0.2 div, never off the screen
+    struct scope_trigger t;
+    scope_set_vdiv_uv(1, 2100000);  // 5 V's counts, 0.2 V each
+    scope_set_trigger_uv(0);
+    press(KEY_F3), press(KEY_UP);
+    scope_trigger(&t);
+    CHECK(t.level_uv == 400000, "Up at 2.1 V/div: %ld uV", (long)t.level_uv);
+    press(KEY_DOWN), press(KEY_DOWN);
+    scope_trigger(&t);
+    CHECK(t.level_uv == -400000, "Down: %ld uV", (long)t.level_uv);
+    static const uint32_t uvs[] = {1000000, 1100000, 2100000, 4990000, 83000, 10100, 9990000};
+    static const int at[] = {0, 20, -33, 100, -100};
+    for (unsigned i = 0; i < sizeof uvs / sizeof uvs[0]; i++) {
+        for (unsigned k = 0; k < sizeof at / sizeof at[0]; k++) {
+            double count;
+            CHECK(scope_set_vdiv_uv(1, uvs[i]) && scope_set_pos(1, at[k]), "%u uV", (unsigned)uvs[i]);
+            scope_set_trigger_uv(1000000000);
+            double top = level_row(&count);
+            CHECK(top <= 100.001 && top > 99.999 - count, "%u uV at %d: the highest level on row %.2f", (unsigned)uvs[i], at[k], top);
+            scope_set_trigger_uv(-1000000000);
+            double low = level_row(&count);
+            CHECK(low >= -100.001 && low < -99.999 + count, "%u uV at %d: the lowest on row %.2f", (unsigned)uvs[i], at[k], low);
+            CHECK(regs[0x33] == (uint16_t)(int16_t)lround((low - at[k]) / count + at[k]), "its count in the range: %d", (int16_t)regs[0x33]);
+            scope_set_pos(1, -100);  // the lowest level goes along no further than the screen
+            low = level_row(&count);
+            CHECK(low >= -100.001, "moved down: row %.2f", low);
+        }
+    }
+    scope_set_pos(1, 0);
+
+    // Off: the nearest step, by ratio; an arrow from a fine value left by a host goes to the step that way
+    static const uint32_t off[][2] = {{1400000, 1000000}, {1420000, 2000000}, {3160000, 2000000}, {3170000, 5000000}, {7000000, 5000000}, {10100, 10000}};
+    for (unsigned i = 0; i < sizeof off / sizeof off[0]; i++) {
+        scope_set_vdiv_vernier(1, true);
+        CHECK(scope_set_vdiv_uv(1, off[i][0]) && scope_set_vdiv_vernier(1, false) && uv_of(1) == off[i][1], "Fine off at %u: %u",
+              (unsigned)off[i][0], (unsigned)uv_of(1));
+    }
+    scope_set_vdiv_uv(1, 1400000);
+    CHECK(scope_vdiv_next(1, true) == 2000000 && scope_vdiv_next(1, false) == 1000000, "steps about 1.4 V");
+    scope_set_range_ch(1, 6);
+    scope_hw = stock;
+}
+
 int main(void) {
     test_boot_and_trigger();
     test_sweep_cycle();
@@ -488,6 +592,7 @@ int main(void) {
     test_holds();
     test_probe_hold();
     test_cursors();
+    test_fine_vdiv();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

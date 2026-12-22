@@ -62,7 +62,8 @@ main image `0x08025000`-`0x0807B7FF`, the settings, the commit record.
 ## Stage 0
 
 `src/stage0/stage0.c`, `src/slots.c`. Stage 0 has no USB and writes no flash; it changes only with a layout change, over
-SWD (`write-stage0`). It disables interrupts,
+SWD (`mcuflash.py write-stage0`, which refuses a scope without a loader slot this stage 0 can start, before it erases
+anything: use `write-app` there). It disables interrupts,
 sets the power hold (PA1) and feeds the watchdog, then judges both loader slots: a slot is valid when its header page
 has the magic, a check word, a version of 1 or more, a length that fits, the CRC-32 of the image matches, the image's
 vector table points inside the slot, and the loader tag at image offset `0x100` (magic and version) matches the

@@ -8,7 +8,7 @@
 #define OBJ(f) */f.c.obj
 #define OBJ_TEXT(f) */f.c.obj(.text*)
 #define COLD_FILES(X) X(trigout) X(settings) X(settings_record) X(settings_log) X(dataflash_policy) X(dflash_report) X(dflash_etest) \
-  X(settings_level) X(autoset) X(meter_scpi) X(meterloop) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update) \
+  X(settings_level) X(autoset) X(meter_scpi) X(meterloop) X(meterclamp) X(meteralarm) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update) \
   X(refs) X(refs_app) X(clock_scpi) X(genwave) X(gen_scpi) X(power_scpi) X(menu_scpi) X(selfcal_ui) X(usb_info) \
   X(gateware_scpi) X(gwinstall) X(gwstore) X(stockfat) X(gwauto) X(gateware_ui) X(fpgaflash) X(spi1_hw) \
   X(gen) X(gen_ui) X(meter_ui) X(meter_screen) X(meterfmt)
@@ -43,7 +43,7 @@ SECTIONS
     HOT_RODATA
     . = ALIGN(4);
     _hot_end = .;
-    *(EXCLUDE_FILE(*/loader_blobs.c.obj) .rodata*)
+    *(EXCLUDE_FILE(*/loader_blobs.c.obj */sinc.c.obj) .rodata*)  /* sinc: a 1 KB table, rarely read */
     . = ALIGN(4);
     _fast_end = .;  /* past here cold code, the loader copy and .data's initial values */
     COLD_FILES(OBJ_TEXT)

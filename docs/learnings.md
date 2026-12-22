@@ -28,6 +28,11 @@ reason no longer holds.
 - **TD never infers the ERAM32K's output register** (scope: any memory in `rtl/` read through a register, TD 2026.2 SP1; 2026-12-20):
   its log says the cell "cannot support initial value", and the record's 16 x 32 registers landed in slices. Instantiate
   `EG_PHY_BRAM32K` with `REGMODE_B("OUTREG")` (`rtl/vendor/record_block.v`): 126 slices of each kind less.
+- **TD makes a block RAM of a constant table read straight into a register** (scope: any lookup written as a `case` in `rtl/`, TD
+  2026.2 SP1; 2026-12-21): `trace_sinc.v`'s two of 256 x 10 took two ERAM9K when registered bare. With all 64 in use, TD then built a bank of
+  the frame store from LUT memory without a word: 4,703 slices instead of 4,140 and -2.0 ns, in the frame store, not where the change
+  was. `gw_build.py` failed that build on other grounds (undriven pins of the ROM's unused port). A choice between the lookup and the register keeps it in
+  LUTs. Reason: the ERAM9K count reads 64 of 64 either way, so look at the slices and at whose path is the worst.
 - **What feeds a hard multiplier is packed into the DSP, with the logic before it** (scope: gateware timing, any
   product in `rtl/`; 2026-12-19): TD takes the register in front of a multiplier as the DSP's input register, so the
   logic that computes it must reach the DSP column; `trace_cols.v`'s three-way span choice there read -1.44 ns, 77 %
@@ -39,6 +44,10 @@ reason no longer holds.
   each a carry chain: 400 adder bits in Yosys, 320 LUTs in TD, and seeds 0-2 fell from +0.17/+0.13/+0.20 ns to
   -1.35/-0.40/-2.06 in modules it didn't touch (reverted). Reason: compare a retime's LUT count (`gw_build.py` prints
   Yosys's adder bits and TD's LUTs) with the last build's before trusting its local gain.
+- **A seeded test draws one random number a statement, and names the failing case from a parent process** (scope: host tests
+  with random input, `test_decode_fuzz.c`; 2026-12-21): Clang and GCC evaluate arguments, operands and initialisers in
+  different orders, so `f(rnd(), rnd())` made other records with each and a failure of one passed with the other. And
+  GCC's UBSan ends the process without calling `__sanitizer_set_death_callback`, which then prints nothing.
 - **A host test that links C++ needs the C compiler's own C++ compiler** (scope: `tests/gw_model.cmake`, any future C++
   in `tests/`; 2026-12-18): the link runs through the C++ driver with `-fsanitize`, so a `gcc-16` test linked by
   `g++` 15 would mix two sanitizer runtimes, and a C++ compiler that can't link fails `enable_language(CXX)` and with
@@ -78,9 +87,10 @@ reason no longer holds.
   that feeds another its own moment (the player now runs at 0.5 ns). A bench's `$urandom` stream differs between the
   two as well, so a step it skips by chance under one may be hit under the other (a stop due during a detour).
 - **A new input port left unconnected in another bench passes under Verilator, not Icarus** (scope: `gateware/sim/tb/`,
-  any module a bench instantiates by itself; 2026-12-18): `run.py --sim verilator` builds benches with `-Wno-lint`, so
+  any module a bench instantiates by itself; 2026-12-18, again 2026-12-21: eleven benches had failed to build there since averaging's ports): `run.py --sim verilator` builds benches with `-Wno-lint`, so
   `tb_flip`'s `traces` without `rd_end` ran green there and failed only in the Icarus suite. After adding a port, grep the
-  benches for the module (`tb_trace`, `tb_flip` take `traces`) and connect it.
+  benches for the module (`tb_trace`, `tb_flip` take `traces`) and connect it, and run the suite once without `--sim verilator`. Only Icarus has x, too: `avg` and `avgrun` failed there on the memory's
+  unknown first words, which a first average adds and takes away again.
 - **OpenOSC's `WAV:SEQ?` names the record a session holds; it is no capture counter** (scope: `zoyi_scpi.c` waveform
   reads, any host that pairs channels; 2026-12-11): OpenOSC's panel finds a new record by a repeated `WAV:PRE?` on CH1
   (which lets its record go) and pairs CH1 and CH2 by equal numbers from two `WAV:DATA?` reads. Ours counted reads and
@@ -181,9 +191,9 @@ reason no longer holds.
   trims with it) after a flash of another branch. Now `slog_read_any` + `slog_merge` take what the record holds (48, 112,
   120, or longer from a newer build), block by block. `ilv` (record 48 to 112) and `tc` (112 to 120) are blocks; a branch
   that adds length adds a block, one that uses reserved bytes adds none (self-calibration's unit tag in `ilv`). `SLOG_MAX`
-  was 128 until 2026-12-04, 256 up to 0.19.0 and is 1024 since 2026-12-17 (keep a record within 256 while downgrades to
-  0.19.0 matter): a build skips a longer
-  record as damaged, so a downgrade loads the last record short enough for it still in the ring (or the defaults).
+  was 128 until 2026-12-04, 256 up to 0.19.0 and is 1024 since 2026-12-17. The record is longer than 256 bytes since
+  2026-12-21 (owner: downgrades matter back to 0.20.0, which loads all it knows of it): a build skips one longer than its
+  `SLOG_MAX` as damaged, so a downgrade loads the last record short enough for it still in the ring (or the defaults).
   They number their records past the short ones only: the scan takes a valid record in the newest unit before the
   other unit's (`ring_downgrade` in `test_settings_log`; review 2026-12-04). Not covered: a unit this build began with
   a long record is ignored by an older build, which numbers below it; back here that unit's stale settings win until
@@ -296,9 +306,12 @@ reason no longer holds.
   is 7 counts and 2.80 mV, which 20 mV/div turns into 3 counts). Stock's level text has three significant digits
   (`0.00mV`, `2.80mV`, `20.0mV`, `480mV`, `1.40V`, `12.0V`), emulated; tests: `test_scpi.c`, `test_scope_vdiv.c levels`.
   Negative levels reply garbage in stock below 1 V (`4295V` for -5 mV): not copied.
+- **A sample's count goes by the channel's range, a row of the screen by its V/div** (scope: anything that turns counts, rows or a
+  level into volts, `struct scope_channel` `range`/`rec_range` against `uv`; 2026-12-21): since fine V/div the two differ by up to 2.5 times,
+  and at a step they are equal, so a wrong choice passes every test at 1-2-5. Test new vertical code at a fine V/div with a position other than 0.
 - **The saved trigger level is a count, not mV** (scope: `settings_level.c`, `struct settings` `trig_mv`; 2026-11-30): the
   int16 of mV at the tip overflowed past 10 V and made the whole record invalid at the next boot. It now holds
-  `0x4000 + 128 + counts` of the source's V/div (exact, whatever the probe); older records (|mV| <= 10000, below
+  `0x4000 + 128 + counts` of the source's V/div (exact, whatever the probe; at a fine V/div of its nearest step, the exact count beside it); older records (|mV| <= 10000, below
   0x4000) still load. `tests/test_settings_level.c` round-trips every probe and range.
 - **Keep float steps in `cal.c` as written, and build its host test with `-ffp-contract=off`** (scope: `cal.c`,
   `tests/CMakeLists.txt`, `scope_boot_check.py`): the values must be bit-exact with stock's single-precision

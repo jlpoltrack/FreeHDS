@@ -1,4 +1,4 @@
-// The flasher's one page: the two ways FreeHDS gets onto an HDS25S, each opening its dialog (docs/web-flasher.md).
+// The flasher's one page: the two ways FreeHDS gets onto a scope, each opening its dialog (docs/web-flasher.md).
 import { Cable, Cpu } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { usbAvailable } from './fw/webusb';
@@ -21,7 +21,9 @@ export function App() {
       <header>
         <h1 className="text-lg font-semibold">FreeHDS flasher</h1>
         <p className="mt-1 text-sm text-muted">
-          Puts FreeHDS, open-source firmware for the Owon HDS25S, onto the scope from the browser. No drivers, no Python.
+          Puts FreeHDS, open-source firmware for Owon's HDS25, HDS242 and HDS272 handheld oscilloscopes (with or
+          without the generator, S), onto the scope from the browser. No drivers, no Python. Tested on the HDS25S and
+          HDS242S (its FPGA image on the HDS242S only); the 100 and 200 MHz models (HDS2102, HDS2202) are refused.
         </p>
       </header>
       {!usbAvailable() && (

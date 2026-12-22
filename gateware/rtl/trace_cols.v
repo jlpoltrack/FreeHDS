@@ -1,5 +1,6 @@
 // The traces' columns: at go, the view and the shown record are taken, and 300 entries written into the column store's
 // back bank. Positions count record points, 1/256 a point; the step 1/65536 (docs/gateware-registers.md "Traces").
+// With sinc trace_sinc's curve takes the points' place: 1,201 values, four a column, so START 0 and a step of 4.
 module trace_cols #(parameter AW = 15) (
     input               clk,
     input               rst,
@@ -13,6 +14,7 @@ module trace_cols #(parameter AW = 15) (
     input signed [28:0] start,          // the edge before column 0
     input signed [10:0] place,          // added to start in the clock after go: a live record's trigger
     input      [23:0]   step,           // points a column, 8.16; 0 counting as 1
+    input               sinc,           // the band-limited curve, where a column is a point or less; never peak, nor wrap
     input      [15:0]   gain_a,         // 8.8: an 8-bit sample times gain_a / 256 is its height in rows
     input      [15:0]   gain_b,
     input signed [15:0] pos_a,          // rows the trace is raised
@@ -63,10 +65,17 @@ module trace_cols #(parameter AW = 15) (
     reg  [AW:0] lw;
     reg         f_half, f_two, f_one, f_peak, f_hires, f_src;   // two points a word, two words a point; the format
     reg         f_wrap;                 // no ends: START's point modulo 2^(AW+1), whole rings; read on past the ring
-    reg  [16:0] npts;                   // points in the record
+    reg         f_sinc;                 // the engine's points are the curve's values
+    reg  [16:0] nraw;                   // points in the record
+    reg  signed [17:0] nlast;           // the last of those the engine sees, -1 for none: compared with no adder between
     reg  [1:0]  prep;
     reg  signed [20:0] kl;              // the first point fetched
     wire [16:0] lw17 = {{(16 - AW){1'b0}}, lw};
+    reg         s_go;                   // the curve starts: at START's place, with the step
+    reg  signed [36:0] s_at;
+    reg  [23:0] s_stp;
+    wire        s_room, s_v, s_ok;      // it takes a point; it has a value, one in the record
+    wire signed [15:0] s_qa, s_qb;
 
     // Fetch: words in order into an 8-word queue, never more asked than it can take
     reg  [15:0] fq [0:7];
@@ -89,9 +98,15 @@ module trace_cols #(parameter AW = 15) (
     wire [15:0] lo8 = {w0[7:0], 8'd0}, hi8 = {w0[15:8], 8'd0};
     wire        hpop;                   // the engine takes the head
     wire        can = f_two ? fcnt >= 4'd2 : fcnt >= 4'd1;
-    wire        load = (!hv || hpop) && can && hleft != 17'd0 && busy && prep == 2'd0;
+    wire        load = (f_sinc ? s_room : !hv || hpop) && can && hleft != 17'd0 && busy && prep == 2'd0;
     assign pop1 = load && !f_two && (!f_half || hsub || hleft == 17'd1);
     assign pop2 = load && f_two;
+    // The curve takes each point as the assembler has it, and its values the head's place: twelve clocks apart, so the
+    // engine has always taken the last one (three apart outside the record; curve_watch.v checks it)
+    wire [15:0] w8 = hsub ? hi8 : lo8;  // one channel's sample
+    trace_sinc curve (.clk(clk), .rst(rst), .stop(!busy), .start(s_go), .at(s_at), .step(s_stp), .points(nraw), .from(kl),
+                      .room(s_room), .we(load && f_sinc), .a(f_hires ? w0 : f_one ? w8 : lo8),
+                      .b(f_hires ? (f_two ? w1 : w0) : f_one ? w8 : hi8), .v(s_v), .ok(s_ok), .qa(s_qa), .qb(s_qb));
 
     // Engine: one point into the column, or one column out, a clock
     reg         run, pre;               // pre: the column before column 0, of which only its right edge is used
@@ -106,7 +121,7 @@ module trace_cols #(parameter AW = 15) (
     reg  signed [20:0] k1;              // k + 1, and e + stp: what k and e become next, kept beside them
     reg  signed [36:0] en;
     wire signed [20:0] tn = en[36:16];
-    wire signed [20:0] n21 = {4'd0, npts};
+    wire signed [20:0] n21 = {{3{nlast[17]}}, nlast};
     reg         k_neg, k_end;           // k + 1 lies before the record, past it
     reg         need;                   // k < t, decided a clock ahead: k and e never move in the same clock
     wire        hold = f != 8'd0 && c_ok && !k_end && !hv;    // the edge lies before a point not yet in
@@ -117,9 +132,9 @@ module trace_cols #(parameter AW = 15) (
     wire signed [20:0] k1_to = k_neg ? (t < 21'sd0 ? t + 21'sd1 : 21'sd0) : k_end ? t + 21'sd1 : k1 + 21'sd1;
     // k_neg and k_end for k_to, from each choice in parallel: no adder before the compares. k_neg is k < -1, so
     // without it k + 1 is never before the record
-    wire        kn_t = t < -21'sd1, ke_t = t >= n21 - 21'sd1;
+    wire        kn_t = t < -21'sd1, ke_t = t >= n21;
     wire        kn_to = (k_neg || k_end) && kn_t;
-    wire        ke_to = k_neg ? (t < 21'sd0 ? ke_t : npts == 17'd0) : k_end ? ke_t : k >= n21 - 21'sd2;
+    wire        ke_to = k_neg ? (t < 21'sd0 ? ke_t : nlast[17]) : k_end ? ke_t : k1 >= n21;
 
     // After the engine: A the column, B differences, C products, I the edge's value, D the span, Q its copy for the
     // multipliers' input registers, E heights, R each column's pen rows, G the pen joined with the two columns before
@@ -157,7 +172,8 @@ module trace_cols #(parameter AW = 15) (
     integer     i;
     initial begin
         {e, stp, g_a, g_b, p_a, p_b, fst, lw} = {37'd0, 88'd0, {(2 * AW + 1){1'b0}}};
-        {f_half, f_two, f_one, f_peak, f_hires, f_src, f_wrap, npts, prep, kl} = {7'd0, 17'd0, 2'd0, 21'd0};
+        {f_half, f_two, f_one, f_peak, f_hires, f_src, f_wrap, prep, kl} = {7'd0, 2'd0, 21'd0};
+        {f_sinc, nraw, nlast, s_go, s_at, s_stp} = {1'b0, 35'd0, 1'b0, 61'd0};
         for (i = 0; i < 8; i = i + 1) fq[i] = 16'd0;
         {fw, fr, fcnt, fly, left} = {13'd0, {(AW + 1){1'b0}}};
         {hv, hsub, hleft, h_al, h_ah, h_bl, h_bh, h_ea, h_eb} = {2'd0, 17'd0, 64'd0, 2'd0};
@@ -234,10 +250,17 @@ module trace_cols #(parameter AW = 15) (
         if (pop2) fr <= fr + 3'd2;
         // Assembler
         if (hpop) hv <= 1'b0;
+        if (s_v) begin                          // the curve's
+            hv <= 1'b1;
+            {h_al, h_ah, h_bl, h_bh} <= {s_qa, s_qa, s_qb, s_qb};
+            {h_ea, h_eb} <= {s_ok && !(f_one && f_src), s_ok && !(f_one && !f_src)};
+        end
         if (load) begin
-            hv    <= 1'b1;
             hsub  <= f_half && !hsub;
             hleft <= hleft - 17'd1;
+        end
+        if (load && !f_sinc) begin
+            hv <= 1'b1;
             if (f_two) begin                    // peak: {B min, A min}, {B max, A max}; high resolution: A, B
                 {h_al, h_bl} <= f_peak ? {lo8, hi8} : {w0, w1};
                 {h_ah, h_bh} <= f_peak ? {w1[7:0], 8'd0, w1[15:8], 8'd0} : {w0, w1};
@@ -351,12 +374,18 @@ module trace_cols #(parameter AW = 15) (
         // Prepare: START's place, then the record's points, the first one wanted and its word
         if (prep == 2'd3) begin
             e[36:8] <= e[36:8] + {{18{place[10]}}, place};
+            // wrapped: points up to 2^17 - 2 (START's below 2^16), so a view up to 65,533 points wide is drawn whole
+            nraw <= f_wrap ? 17'h1FFFF : f_half ? {lw17[15:0], 1'b0} : f_two ? {1'b0, lw17[16:1]} : lw17;
             prep <= 2'd2;
         end
-        if (prep == 2'd2) begin
-            // wrapped: points up to 2^17 - 2 (START's below 2^16), so a view up to 65,533 points wide is drawn whole
-            npts <= f_wrap ? 17'h1FFFF : f_half ? {lw17[15:0], 1'b0} : f_two ? {1'b0, lw17[16:1]} : lw17;
-            kl   <= t < 21'sd0 ? 21'sd0 : t;
+        s_go <= 1'b0;
+        if (prep == 2'd2 && f_sinc && !s_go) begin      // the view to the curve; the engine's own: point 4c is column c's
+            s_go <= 1'b1;                               // left edge
+            {s_at, s_stp, e, stp} <= {e, stp, 37'd0, 24'h040000};
+            kl   <= t < 21'sd7 ? 21'sd0 : t - 21'sd7;
+        end else if (prep == 2'd2) begin
+            nlast <= f_sinc ? 18'sd1200 : {1'b0, nraw} - 18'sd1;
+            if (!f_sinc) kl <= t < 21'sd0 ? 21'sd0 : t;
             prep <= 2'd1;
         end
         if (prep == 2'd1) begin
@@ -366,12 +395,12 @@ module trace_cols #(parameter AW = 15) (
             k1    <= t;
             need  <= t != {1'b1, 20'd0};       // t - 1 < t, but where t - 1 wraps
             k_neg <= t - 21'sd1 < -21'sd1;
-            k_end <= t - 21'sd1 >= n21 - 21'sd1;
+            k_end <= t - 21'sd1 >= n21;
             hsub <= f_half && kl[0];
-            if (kl < n21) begin
+            if (kl < {4'd0, nraw}) begin
                 addr  <= fst + (f_half ? kl[AW:1] : f_two ? {kl[AW-2:0], 1'b0} : kl[AW-1:0]);
                 left  <= lw - (f_half ? kl[AW+1:1] : f_two ? {kl[AW-1:0], 1'b0} : kl[AW:0]);
-                hleft <= npts - kl[16:0];
+                hleft <= nraw - kl[16:0];
             end
         end
         if (!keep || (w_begin && ((w_base ^ p_base) & ~w_mask & ~p_mask) == {AW{1'b0}})) {req, busy, run, prep} <= 5'd0;
@@ -383,6 +412,7 @@ module trace_cols #(parameter AW = 15) (
             {fst, lw, p_mask, p_base} <= {first, len, r_mask, r_base};
             {va, sa, vb, sb, vc, sc, vi, si, vd, vq, ve, vr, we} <= 13'd0;    // nothing of a cancelled pass written
             {f_one, f_hires, f_peak, f_src, f_wrap} <= {one, hires, peak, src, wrap};
+            f_sinc <= sinc && !peak && !wrap && (step[23:16] == 8'd0 || step == 24'h010000);
             f_half <= one && !peak && !hires;
             f_two  <= !one && (peak || hires);
             {req, run, pre, col, ocol, dcol, hv, fw, fr, fcnt} <= {3'b001, 27'd0, 1'b0, 10'd0};

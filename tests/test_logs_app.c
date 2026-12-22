@@ -12,6 +12,7 @@
 #include "log.h"
 #include "logs_app.h"
 #include "meter.h"
+#include "meter_ui.h"
 #include "mlog.h"
 #include "res.h"
 #include "scope.h"
@@ -74,10 +75,14 @@ void shots_request_id(uint32_t *seq, uint32_t *ms) {
     *ms = 1000U + shot_seq;
 }
 bool shots_has(uint32_t seq) { return shot_ok && seq == shot_seq; }
+static bool clamp_ac;
+static int32_t clamp;  // meter_ui.c's clamp on the volts, 0 none
+int32_t meter_ui_clamp_in(enum meter_func f) { return f == METER_DCV ? clamp : 0; }
 bool meter_latest(struct meter_reading *r) {
     memset(r, 0, sizeof *r);
     r->d.func = METER_DCV;
     r->d.value = 1.5;
+    r->d.ac = clamp_ac;
     return true;
 }
 enum meter_link meter_link(void) { return METER_LINK_OK; }
@@ -176,6 +181,19 @@ int main(void) {
     struct mlog_view v;
     mlog_view(&v);
     CHECK(v.rows >= 2U);
+    uint32_t tenths, rows = v.rows;
+    enum meter_func f;
+    float x;
+    CHECK(mlog_row(v.session, rows - 1U, &tenths, &f, &x) && f == METER_DCV && x == 1.5f);
+    for (int ac = 0; ac < 2; ac++) {  // a clamp: amperes, 1.5 V at 100 mV/A, with codes of their own
+        clamp = 10000, clamp_ac = ac;
+        run(1100, false, true);
+        mlog_view(&v);
+        CHECK(v.rows > rows && mlog_row(v.session, v.rows - 1U, &tenths, &f, &x) && x == 15.0f);
+        CHECK((unsigned)f == (ac ? METER_LOG_CLAMP_AC : METER_LOG_CLAMP_DC));
+        rows = v.rows;
+    }
+    clamp = 0;
     pass(true, false);
     CHECK(!logs_app_meter_log());
     CHECK(fd.violations == 0);

@@ -15,7 +15,8 @@
 
 // What a step changes, kept to put it back (the generator's too, as the screen and SCPI left it)
 static struct {
-    uint8_t range[2], trig_source;
+    uint32_t uv[2];  // V/div
+    uint8_t trig_source;
     bool ch2_on, running, gen_on;
     int16_t pos[2];
     uint8_t input[2];  // coupling and bandwidth limit: DC and none while measuring
@@ -77,8 +78,8 @@ static bool hw_begin(void *ctx, enum selfcal_step step, char *why, size_t cap) {
     scope_channel(2, &c2);
     scope_info(&si);
     scope_trigger(&t);
-    sv.range[0] = c1.range;
-    sv.range[1] = c2.range;
+    sv.uv[0] = c1.uv;
+    sv.uv[1] = c2.uv;
     sv.pos[0] = c1.pos;
     sv.pos[1] = c2.pos;
     sv.input[0] = c1.input;
@@ -157,8 +158,8 @@ static void hw_end(void *ctx) {
         gen_set_symmetry(sv.symmetry);
         if (sv.gen_on) gen_output(true);
     }
-    scope_set_range_ch(1, sv.range[0]);
-    scope_set_range_ch(2, sv.range[1]);
+    scope_set_vdiv_uv(1, sv.uv[0]);
+    scope_set_vdiv_uv(2, sv.uv[1]);
     scope_set_timebase(sv.tb);
     scope_set_display(2, sv.ch2_on);
     scope_set_sweep(sv.sweep);  // runs

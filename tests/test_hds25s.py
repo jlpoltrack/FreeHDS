@@ -122,6 +122,29 @@ class Tests(unittest.TestCase):
         self.assertEqual(FakeMeter('"VOLT"', "0", rang="1").dmm_range(), "200mV")
         self.assertEqual(FakeMeter('"RES"', "0", rang="2", ranges="7,200,2000,2e4,2e5,2e6,2e7,1e8").dmm_range(), "2kΩ")
         self.assertEqual(FakeMeter('"DIOD"', "0", rang="NAN", ranges="0").dmm_range(), "")
+        self.assertEqual(FakeMeter('"CURR"', "0", rang="1", ranges="1,10").dmm_range(), "10A")
+
+    def test_dmm_set_range(self):
+        """A label as RANG's index in the volts table, also from mV, which lists only its own range; current is never left
+        or entered by a range."""
+        class Meter(hds25s.HDS25S):
+            def __init__(self, func, ranges):
+                self.func, self.ranges, self.sent = func, ranges, []
+            def query(self, cmd):
+                return {"FUNC?": self.func, "FUNC2?": '"NONe"', "SYST:DMM:RANG:LIST?": self.ranges}[cmd]
+            def write(self, cmd):
+                self.sent.append(cmd)
+                if cmd == "CONF:VOLT:DC":
+                    self.ranges = "5,0.2,2,20,200,1000"
+        for start, rng, sent in (("5,0.2,2,20,200,1000", "20V", ["RANG 3"]), ("1,0.2", "200mV", ["RANG 1"]),
+                                 ("1,0.2", "20V", ["CONF:VOLT:DC", "RANG 3"])):
+            m = Meter('"VOLT"', start)
+            m.dmm_set_range(rng)
+            self.assertEqual(m.sent, sent)
+        m = Meter('"CURR"', "1,10")
+        with self.assertRaises(hds25s.HDS25SError):
+            m.dmm_set_range("200mA")
+        self.assertEqual(m.sent, [])
 
     def test_parse_si(self):
         for text, want in [("200mV", 0.2), ("20us", 20e-6), ("25MSa/s", 25e6), ("1.40V", 1.4),

@@ -1,6 +1,6 @@
 // TRACE_PERSIST: the rows each column has reached, under the traces and the graticule at half their brightness. Random
 // records, one a frame and several (LIVE), views moved, cleared, switched off and on and read back at random moments,
-// against a model fed from the bank shown: every pixel of the panel, and the read-back's. A clear takes the next picture
+// against a model fed from the bank shown: every pixel of the panel, and the read-back's; every second view with the curve. A clear takes the next picture
 // of the view applied alone: nothing of the view before it, nor of a wipe the read-back cut short.
 `timescale 1ns/1ps
 `include "fh_regs.vh"
@@ -20,7 +20,8 @@ module tb_persist;
     wire              t_req, t_gnt, t_val, o_gnt, o_val;
     wire     [AW-1:0] p_mask, p_base;
     record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
-    record_port #(.AW(AW)) port_r (.clk(clk), .a_req(1'b0), .a_addr({AW{1'b0}}), .a_gnt(o_gnt), .a_val(o_val),
+    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+                                   .a_req(1'b0), .a_addr({AW{1'b0}}), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .a_mask({AW{1'b1}}),
                                    .a_base({AW{1'b0}}), .b_mask(p_mask), .b_base(p_base), .raddr(raddr));
     traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd(rd),
@@ -32,7 +33,10 @@ module tb_persist;
                            .src(1'b0), .req(t_req), .addr(t_addr), .gnt(t_gnt), .val(t_val), .rdata(rdata),
                            .below(below));
 
-    integer errors = 0, seed = 5, frames = 0, checked = 0, banded = 0, dimmed = 0, wipes = 0, cut = 0, k, c, n;
+    wire integer      lost, curves, longest;    // trace_sinc's values the engine missed; passes with it, in clocks
+    curve_watch cw (.clk(clk), .busy(trc.busy), .curve(trc.cols.f_sinc), .done(trc.done), .v(trc.cols.s_v),
+                    .hv(trc.cols.hv), .hpop(trc.cols.hpop), .lost(lost), .passes(curves), .longest(longest));
+    integer errors = 0, lull = 0, views = 0, seed = 5, frames = 0, checked = 0, banded = 0, dimmed = 0, wipes = 0, cut = 0, k, c, n;
     task bad(input [8*60:1] what);
         begin
             errors = errors + 1;
@@ -78,7 +82,8 @@ module tb_persist;
     always @(posedge clk) if (go) begin
         #1;
         frame = 0;
-        if (ph == 5) begin
+        if (lull != 0) lull = lull - 1;
+        else if (ph == 5) begin
             if (y < 8'd240 && x < 9'd320) begin
                 if (!have_grat) grat[y * 320 + x] = below;
                 else if (!dirty) begin
@@ -122,7 +127,10 @@ module tb_persist;
                     if (!dirty) checked = checked + 1;
                 end
                 y = y == 8'd239 ? 8'd247 : y + 8'd1;
-                if (y == 8'd249) frame = 1;
+                if (y == 8'd249) begin                      // the blanking's true length, where the curve needs it
+                    frame = 1;
+                    lull = trc.sinc ? 60000 : 0;
+                end
                 if (y == 8'd0) dirty = !have_grat;
             end else x = x + 9'd1;
         end else ph = ph + 1;
@@ -176,11 +184,17 @@ module tb_persist;
             write(`R_TRACE_POS_A, $random(seed) % 20);
             write(`R_TRACE_POS_B, $random(seed) % 20);
             write(`R_TRACE_START0, $unsigned($random(seed)) % 4096);
+            views = views + 1;
+            write(`R_TRACE_INTERP, views % 2);              // it takes a point a column at most
+            write(`R_TRACE_STEP, views % 2 ? 16'h00D0 : 16'h0300);
             write(`R_TRACE_CTRL, {8'd0, live, 4'd0, grid, 2'b11});
         end
     endtask
     reg live = 0;
+    integer turns, part;                                    // all of them, or 40: a third is then enough to have seen
     initial begin
+        turns = $test$plusargs("short") ? 40 : 90;          // under Icarus
+        part = turns < 90 ? 3 : 1;
         for (k = 0; k < 300; k = k + 1) {m_a[k], m_b[k]} = {2{16'hFF00}};
         repeat (4) @(posedge clk);
         #2 rst = 0;
@@ -191,7 +205,7 @@ module tb_persist;
         have_grat = 1;
         record;
         view(0);
-        for (n = 0; n < 90; n = n + 1) begin
+        for (n = 0; n < turns; n = n + 1) begin
             rows(2, 30);
             // what a frame may meet, before row 200: a record or several, a view moved (with the clear it needs), a
             // clear, off and on, the graticule off, a read-back over a few rows or frames
@@ -246,7 +260,9 @@ module tb_persist;
             end
             rows(234, 238);
         end
-        if (checked < 45 || banded < 100000 || dimmed < 1000 || wipes < 12 || cut < 3) bad("too little seen");
+        if (checked < 45 / part || banded < 100000 / part || dimmed < 1000 / part || wipes < 12 / part || cut < 3 / part) bad("too little seen");
+        $display("%0d passes with the curve, %0d clocks the longest", curves, longest);
+        if (lost != 0 || curves < 20 / part || longest >= 16384) bad("the curve's values lost, or its passes too long");
         if (errors == 0) $display("PASS persist (%0d frames, %0d compared, %0d pixels of the band, %0d dim without it, %0d clears, %0d cut short)",
                                   frames, checked, banded, dimmed, wipes, cut);
         $finish;

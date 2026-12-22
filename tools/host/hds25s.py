@@ -1,4 +1,4 @@
-"""Owon HDS25S over USB (raw bulk SCPI, no USBTMC) or the internal BLE bridge. Commands: docs/scpi.md."""
+"""Owon's HDS25, HDS242 and HDS272 over USB (raw bulk SCPI, no USBTMC) or the internal BLE bridge. Commands: docs/scpi.md."""
 from __future__ import annotations
 
 import contextlib
@@ -73,7 +73,7 @@ def _lock():
         f.seek(0)
         who = f.read().strip() or "unknown"
         f.close()
-        raise BusyError(f"HDS25S in use by another process ({who})") from None
+        raise BusyError(f"the scope is in use by another process ({who})") from None
     f.truncate(0)
     f.write(f"pid {os.getpid()}")
     f.flush()
@@ -595,9 +595,12 @@ class HDS25S:
         if rng.isdigit():
             self.write(f"RANG {rng}")
             return
-        unit = DMM_UNITS.get(self.dmm_function(), "")
+        func = self.dmm_function()
+        unit, want = DMM_UNITS.get(func, ""), rng.upper().replace("Ω", "OHM")
         labels = [_range_label(v, unit).upper().replace("Ω", "OHM") for v in self.dmm_ranges()]
-        want = rng.upper().replace("Ω", "OHM")
+        if want not in labels and unit == "V" and len(labels) == 1:  # in mV, which lists its own range only
+            self.write(DMM_CONF[func])
+            labels = [_range_label(v, unit).upper() for v in self.dmm_ranges()]
         if want not in labels:
             raise HDS25SError(f"range {rng!r} not among {labels}")
         self.write(f"RANG {labels.index(want) + 1}")

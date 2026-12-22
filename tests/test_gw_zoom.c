@@ -15,7 +15,9 @@
 #include "scope.h"
 #include "scope_hw.h"
 #include "scope_priv.h"
+#include "sinc.h"
 #include "timebase.h"
+#include "vdiv.h"
 
 uint8_t rec_image[0x674];  // zeroed: scope.c's fallbacks
 static int failures, checks;
@@ -100,9 +102,26 @@ static unsigned tb_now(void) {
     return i.timebase;
 }
 
+// The same of the sin(x)/x curve, which replaces the lines at a sample a column or less (test_gw_curve has it exact)
+static bool curve_span(double x0, double x1, double *hi, double *lo) {
+    int n = (int)w.len;
+    if (x0 < 0 || x1 > n - 1) return false;
+    *hi = -999, *lo = 999;
+    for (int j = 0; j <= 4; j++) {
+        double x = x0 + (x1 - x0) * j / 4 + 1.0 / 128;
+        int t = (int)floor(x);
+        int16_t p[SINC_POINTS];
+        for (int i = 0; i < (int)SINC_POINTS; i++) p[i] = (int16_t)(256 * rec[t - 7 + i < 0 ? 0 : t - 7 + i > n - 1 ? n - 1 : t - 7 + i]);
+        double v = sinc_value(p, (unsigned)((x - t) * SINC_STEPS)) / 256.0;
+        *hi = fmax(*hi, v), *lo = fmin(*lo, v);
+    }
+    return true;
+}
+
 // The highest and lowest the trace takes from value x0 to x1 of the record, between two points in proportion; false
 // where that leaves the record
 static bool span_of(double x0, double x1, double *hi, double *lo) {
+    if (scope_can_sinc() && scope_sinc() && !w.peak && !w.roll && w.rate_hz >= 125e6 && w.col16 <= 65536) return curve_span(x0, x1, hi, lo);
     int vpp = w.peak ? 2 : 1, n = (int)w.len / vpp;
     double p0 = x0 / vpp, p1 = x1 / vpp;
     if (p0 < 0 || p1 > n - 1) return false;
@@ -168,7 +187,7 @@ static double item(enum oscfmt_item it) {
 static void boot(void) {
     CHECK(gw_open(NULL));
     while (fpga_read(0x49) != 1) {}
-    sc.ch1.range = sc.ch2.range = 4;  // 200 mV/div both: the attenuators stay as configured
+    sc.ch1.range = sc.ch2.range = 4, sc.ch1.uv = sc.ch2.uv = 200000;  // 200 mV/div both: the attenuators stay as configured
     scope_init();
     scope_settled();
     scope_set_probe(1, 1);
@@ -558,11 +577,182 @@ static void none_yet(void) {
     CHECK(!scope_can_zoom() && scope_set_timebase(9) && !scope_set_pos(1, 10));
 }
 
+// Timebase > Fine: a Single at 3.47 us/div (65536 values of 4 ns, 34.7 a column), drawn, measured, a fine step
+// stopped, and Fine off back on the list's nearest step
+static void fine(void) {
+    amp = 70, off = 0;
+    scope_set_depth(65536);
+    scope_set_tref(SCOPE_TREF_CENTER);
+    CHECK(scope_can_fine() && scope_set_vernier(true) && scope_vernier());
+    unsigned t = timebase_of_ns(3470);
+    CHECK(timebase_is_fine(t) && scope_set_timebase(t) && tb_now() == t && !strcmp(scope_timebase_name(), "3.47us"));
+    scope_run(true);
+    scope_set_hoff(0);
+    single();
+    read_record();
+    CHECK(w.len == 65536 && w.rate_hz == 250e6 && fabs(w.col_s / 138.8e-9 - 1) < 1e-9);
+    CHECK(shown(t, 34.7, w.trig, 1, 0, 0, "3.47 us/div, fine") == 299);
+    CHECK(fabs(item(OSCFMT_PERIOD) / (period * 8000) - 1) < 0.01);  // in ps: the signal's 277 clocks of 8 ns
+    unsigned up = scope_timebase_next(true);
+    CHECK(timebase_ns(up) == 3500 && scope_set_timebase(up));
+    CHECK(shown(up, 35, w.trig, 1, 0, 0, "3.5 us/div, a fine step stopped") == 299);
+    unsigned fast = timebase_of_ns(35);  // under a value a column: what the decode strip's boxes are placed by
+    CHECK(timebase_is_fine(fast) && scope_set_timebase(fast));
+    CHECK(shown(fast, 0.35, w.trig, 1, 0, 0, "35 ns/div, fine, zoomed") == 299);
+    CHECK(scope_set_timebase(up));
+    CHECK(scope_set_vernier(false) && tb_now() == 9 && !scope_vernier() && scope_timebase_next(true) == 10);
+    scope_run(true);
+}
+
+// The highest and lowest rows of CH1's trace on the panel, columns c0 to c1
+static void rows_of(unsigned c0, unsigned c1, int *top, int *bottom) {
+    const uint16_t *px = gw_panel_frame();
+    *top = 999, *bottom = -1;
+    for (int y = 20; y < 220; y++) {
+        for (unsigned c = c0; c <= c1; c++) {
+            if (px[y * 320 + 12 + (int)c] != 0xF800) continue;
+            *top = y < *top ? y : *top;
+            *bottom = y;
+        }
+    }
+}
+
+// CH1 a sine of `volts` peak at a V/div, 0 V at pos: what the ADC gets at the range it is measured at
+static double signal_at(uint32_t uv, double volts, int pos) {
+    double range = vdiv_step_uv(vdiv_range(uv)) * 1e-6;
+    amp = volts / range * 25, off = pos;
+    return range / (uv * 1e-6);  // rows a count
+}
+
+// The level's register, its marker's row (scope_ui.c's), and the trace there: the record's at its trigger, the panel's
+static void level_drawn(uint32_t uv, int pos, const char *what) {
+    struct scope_trigger t;
+    struct scope_channel c;
+    scope_trigger(&t), scope_channel(1, &c);
+    double count = c.range == c.rec_range ? scope_range_mv(c.range) * 40.0 : 0;
+    double marker = (double)t.level_uv / uv * 25 + pos;
+    if (count > 0) {
+        double n = (double)t.level_uv / count + c.rec_pos;
+        CHECK(fabs(n - lround(n)) < 1e-6);
+        if (c.rec_pos == pos) CHECK((int8_t)fpga_read(0x31) == lround(n));
+        CHECK(fabs(rec[(int)lround(w.trig)] - n) <= 2);
+    }
+    int top, bottom;
+    rows_of(148, 148, &top, &bottom);
+    printf("  level %.3f V: its marker on row %.1f, the trace at the trigger on %d-%d (%s)\n", (double)t.level_uv * 1e-6, 119 - marker,
+           top, bottom, what);
+    CHECK(119 - marker > top - 1.5 && 119 - marker < bottom + 1.5);
+}
+
+// Channel > Fine: running, a V/div between the steps is drawn by the display gain alone, with positions, readings and the
+// trigger level right; then stopped, over other V/div, fine and not; high resolution, averages and roll
+static void fine_vdiv(void) {
+    static const struct {
+        uint32_t uv;
+        int pos;
+    } at[] = {{200000, 0}, {190000, 0}, {150000, 0}, {150000, 30}, {101000, -25}, {90000, 0}, {51000, 10}, {21000, 0}, {21000, 40}, {200000, 20}};
+    scope_set_depth(65536);
+    scope_set_timebase(TB_5US);
+    scope_set_hoff(0);
+    CHECK(scope_set_vdiv_vernier(1, true) && scope_set_vdiv_uv(1, 200000) && scope_set_pos(1, 0));
+    scope_set_trigger_uv(0);
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    uint16_t lines = fpga_read(0x61), att = fpga_read(0x60);
+    for (unsigned i = 0; i < sizeof at / sizeof at[0]; i++) {
+        struct scope_channel was, c;
+        scope_channel(1, &was);
+        double volts = at[i].uv * 3e-6, g = signal_at(at[i].uv, volts, at[i].pos);  // 3 divisions up and down
+        uint16_t starts = fpga_read(0x19);
+        CHECK(scope_set_vdiv_uv(1, at[i].uv) && scope_set_pos(1, at[i].pos));
+        CHECK(fpga_read(0xD4) == lround(256 * g));
+        scope_channel(1, &c);
+        CHECK(c.uv == at[i].uv && c.range == vdiv_range(at[i].uv) && c.rec_range == c.range);
+        if (c.range == 4) CHECK(fpga_read(0x61) == lines);
+        CHECK(fpga_read(0x60) == att);
+        poll_ms(60);
+        CHECK(fpga_read(0x19) != starts);
+        int top, bottom;
+        rows_of(0, 298, &top, &bottom);
+        double hi = item(OSCFMT_MAX), lo = item(OSCFMT_MIN);
+        printf("running at %u uV, %d: gain %04X, rows %d-%d, %.4f to %.4f V of %.4f\n", (unsigned)at[i].uv, at[i].pos, fpga_read(0xD4),
+               top, bottom, lo, hi, volts);
+        double want_top = 119 - (hi / (at[i].uv * 1e-6) * 25 + at[i].pos), want_low = 119 - (lo / (at[i].uv * 1e-6) * 25 + at[i].pos);
+        CHECK(fabs(top - fmax(want_top, 20)) <= 2 + g / 2 && fabs(bottom - fmin(want_low, 219)) <= 2 + g / 2);
+        // The fallback trims' gain, on the position too, and their offset, some 4 counts of the range
+        CHECK(fabs((hi - lo) / (2 * volts) - 1) < 0.08 && fabs((hi + lo) / 2 / (scope_range_mv(c.range) * 4e-5)) < 5 + abs(at[i].pos) * 0.1);
+    }
+
+    // A Single at 150 mV/div and +20, the level half way up: the record in counts of 200 mV/div, drawn 1.33 times as tall
+    double g = signal_at(150000, 0.3, 20);
+    CHECK(scope_set_vdiv_uv(1, 150000) && scope_set_pos(1, 20) && scope_set_timebase(TB_1US));
+    scope_set_trigger_uv(151000);
+    single();
+    read_record();
+    CHECK(shown(TB_1US, (double)w.col16 / 65536, w.trig, g, 20, 20, "150 mV/div at +20") == 299);
+    level_drawn(150000, 20, "150 mV/div");
+    double pk = item(OSCFMT_PKPK), mx = item(OSCFMT_MAX), rms = item(OSCFMT_RMS);
+    static const uint32_t zoom[] = {130000, 200000, 199000, 101000, 83000, 100000, 500000, 730000};
+    for (unsigned i = 0; i < sizeof zoom / sizeof zoom[0]; i++) {
+        char what[32];
+        int pos = i % 2 ? -15 : 20;
+        if (vdiv_range(zoom[i]) >= 5) continue;  // the attenuators' own tests move them
+        CHECK(scope_set_vdiv_uv(1, zoom[i]) && scope_set_pos(1, pos));
+        snprintf(what, sizeof what, "stopped, %u mV/div", (unsigned)(zoom[i] / 1000));
+        CHECK(shown(TB_1US, (double)w.col16 / 65536, w.trig, 200000.0 / zoom[i], pos, 20, what) == 299);
+        level_drawn(zoom[i], pos, what);
+        CHECK(item(OSCFMT_PKPK) == pk && item(OSCFMT_MAX) == mx && item(OSCFMT_RMS) == rms);  // the record's volts
+    }
+    CHECK(scope_set_vdiv_uv(1, 130000) && scope_set_vdiv_vernier(1, false));  // off: the nearest step
+    struct scope_channel c;
+    scope_channel(1, &c);
+    CHECK(c.uv == 100000 && c.range == 3 && c.rec_range == 4 && c.rec_uv == 150000);
+    scope_set_vdiv_vernier(1, true);
+
+    // High resolution: a sum's gain leaves room for the most a fine V/div takes, 2.5, also at 8 us/div's fewest samples
+    static const uint64_t ns[] = {8000, 10000, 20000, 50000};
+    CHECK(scope_set_pos(1, 0) && scope_set_vdiv_uv(1, 21000));
+    scope_set_trigger_uv(0);
+    g = signal_at(21000, 0.06, 0);
+    period = 2770;
+    for (unsigned i = 0; i < 4; i++) {
+        scope_run(true);
+        CHECK(scope_set_acq(SCOPE_ACQ_HRES) && scope_set_timebase(timebase_of_ns(ns[i])));
+        single();
+        read_record();
+        CHECK(fpga_read(0xD4) < 0xFFFF && shown(timebase_of_ns(ns[i]), (double)w.col16 / 65536, w.trig, g, 0, 0, "high resolution, 21 mV/div") > 200);
+    }
+    // Averages: the picture there is, at the new V/div at once; no new average
+    scope_set_acq(SCOPE_ACQ_AVG);
+    CHECK(scope_set_timebase(TB_5US));
+    period = 277;
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    poll_ms(100);
+    CHECK(scope_set_vdiv_uv(1, 30000) && fpga_read(0xD4) == lround(256 * 50 / 30.0));
+    signal_at(30000, 0.06, 0);
+    poll_ms(100);
+    int top, bottom;
+    rows_of(0, 298, &top, &bottom);
+    printf("averages at 30 mV/div: rows %d-%d\n", top, bottom);
+    CHECK(abs(top - (119 - 50)) <= 6 && abs(bottom - (119 + 50)) <= 6);
+    // Roll: redrawn at the new gain, the ring goes on
+    scope_set_acq(SCOPE_ACQ_SAMPLE);
+    CHECK(scope_set_timebase(22));
+    poll_ms(400);
+    uint32_t words = fpga_read(0x1E) | (uint32_t)fpga_read(0x1F) << 16;
+    CHECK(scope_set_vdiv_uv(1, 40000) && fpga_read(0xD4) == 320);
+    poll_ms(20);
+    CHECK((fpga_read(0x1E) | (uint32_t)fpga_read(0x1F) << 16) >= words && words > 0);
+    CHECK(scope_set_vdiv_vernier(1, false) && scope_set_range_ch(1, 4));
+    scope_set_timebase(TB_5US);
+    amp = 70, off = 0;
+    poll_ms(400);
+}
+
 struct part {
     const char *name;
     void (*run)(void);
 };
-static const struct part parts[] = {{"zoom", zoom}, {"tref", tref}, {"move", move}, {"clipped", clipped}, {"formats", formats}, {"roll", roll}, {"sweep", sweep}, {"none_yet", none_yet}};
+static const struct part parts[] = {{"zoom", zoom}, {"tref", tref}, {"move", move}, {"clipped", clipped}, {"formats", formats}, {"roll", roll}, {"sweep", sweep}, {"fine", fine}, {"fine_vdiv", fine_vdiv}, {"none_yet", none_yet}};
 #define PARTS (sizeof parts / sizeof parts[0])
 
 int main(int argc, char **argv) {

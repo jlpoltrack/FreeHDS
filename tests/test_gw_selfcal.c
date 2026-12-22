@@ -135,9 +135,9 @@ static bool same(const struct snap *a, const struct snap *b) {
     bool ok = a->tb == b->tb && a->running == b->running && a->gen_on == b->gen_on && a->acq == b->acq &&
               a->depth == b->depth && a->shape == b->shape && a->freq == b->freq && a->amp == b->amp &&
               a->off == b->off && a->load == b->load && a->t.kind == b->t.kind && a->t.hold_ns == b->t.hold_ns &&
-              a->t.sweep == b->t.sweep && a->t.source == b->t.source;
+              a->t.sweep == b->t.sweep && a->t.source == b->t.source && a->t.level_uv == b->t.level_uv;
     for (int k = 0; k < 2; k++) {
-        ok = ok && a->c[k].range == b->c[k].range && a->c[k].pos == b->c[k].pos && a->c[k].on == b->c[k].on &&
+        ok = ok && a->c[k].range == b->c[k].range && a->c[k].uv == b->c[k].uv && a->c[k].pos == b->c[k].pos && a->c[k].on == b->c[k].on &&
              a->c[k].input == b->c[k].input && a->c[k].bwl == b->c[k].bwl;
     }
     return ok;
@@ -161,7 +161,7 @@ static void run_until(bool (*done)(void)) {
 }
 
 static void user_state(void) {
-    scope_set_range_ch(1, 3), scope_set_range_ch(2, 4);
+    CHECK(scope_set_vdiv_uv(1, 83000) && scope_set_vdiv_uv(2, 150000));  // fine ones, of 100 and 200 mV/div
     scope_set_timebase(12);
     scope_set_pos(1, 25), scope_set_pos(2, -50);
     CHECK(scope_set_acq(SCOPE_ACQ_HRES) && scope_set_depth(32768));
@@ -285,7 +285,7 @@ int main(int argc, char **argv) {
     CHECK(gw_open(NULL));
     while (fpga_read(0x49) != 1) {}
     gw_adc_source(adc, NULL);
-    sc.ch1.range = 3, sc.ch2.range = 4;
+    sc.ch1.range = 3, sc.ch1.uv = 100000, sc.ch2.range = 4, sc.ch2.uv = 200000;
     scope_init();
     CHECK(scope_hw == &scope_hw_fh && scope_own_trims() && scope_can_selfcal());
     gen_set_group(scope_gen_group());

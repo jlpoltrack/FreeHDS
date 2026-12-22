@@ -72,8 +72,8 @@ static double trig_level(void) { return 10 * fpga_read(0x64) / 1024.0; }  // the
 static void boot(void) {
     CHECK(gw_open(NULL));
     while (fpga_read(0x49) != 1) {}  // fpga_wait_ready
-    sc.ch1.range = 6;
-    sc.ch2.range = 3;
+    sc.ch1.range = 6, sc.ch1.uv = 1000000;
+    sc.ch2.range = 3, sc.ch2.uv = 100000;
     scope_init();
     CHECK(scope_hw == &scope_hw_fh);
     scope_set_range_ch(1, 4);

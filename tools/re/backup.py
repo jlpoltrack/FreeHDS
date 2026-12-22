@@ -39,6 +39,9 @@ def openocd(args, script: str) -> str:
         ran = mcuflash.let_go(args.interface, args.speed)
         raise SystemExit("FAIL: stopped before the end; the scope " + ("runs again" if ran else "may be halted: switch it off and on"))
     if p.returncode:
+        if re.search(mcuflash.WRONG_CHIP, p.stdout):
+            print(p.stdout)
+            mcuflash.not_wrong_chip(p.stdout)
         raise SystemExit(p.stdout + "\nFAIL: OpenOCD (scope on? probe wired? docs/hardware/README.md)")
     return p.stdout
 

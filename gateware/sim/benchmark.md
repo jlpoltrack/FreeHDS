@@ -37,7 +37,7 @@ wall clock, 5 min 9 s of CPU over the cores.
 
 ## How to compare
 
-On branch `gateware`, from the repository's root, with OSS CAD Suite installed (set `OSS_CAD_SUITE` to its folder if it
+From the repository's root, with OSS CAD Suite installed (set `OSS_CAD_SUITE` to its folder if it
 is not in `SDKs/oss-cad-suite` beside the `Repos` folder):
 
 1. Note the machine: `lscpu | grep -E "Model name|^CPU\(s\)|Thread"` and `free -g`.

@@ -21,7 +21,8 @@ module tb_rdq;
     readout #(.AW(AW)) out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd),
                             .first(first), .req(o_req), .addr(o_addr), .gnt(o_gnt), .val(o_val), .rdata(rdata));
     wire p_req = o_req && !stall;       // a stall: the port sees no request, readout no grant
-    record_port #(.AW(AW)) port_r (.clk(clk), .a_req(p_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
+    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+                                   .a_req(p_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(d_req), .b_addr(d_addr), .b_gnt(d_gnt), .b_val(d_val), .a_mask({AW{1'b1}}),
                                    .a_base({AW{1'b0}}), .b_mask({AW{1'b1}}), .b_base({AW{1'b0}}), .raddr(raddr));
 

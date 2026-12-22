@@ -1,4 +1,4 @@
-# HDS25S: installing the open firmware without a probe, and returning to stock
+# Installing the open firmware without a probe, and returning to stock
 
 Status: sections 1 (the stock bootloader) and 3 (return to stock, **not built yet**) are current. Sections 2 and 4
 (the recovery design with drive `1:`, `.osm` files and the `0x0800D000` range) are **superseded** by section 6, which
@@ -461,7 +461,7 @@ What a power cut (or a flash fault) does at each point:
 | Step 5 before the window (the slot writes) | The first erase invalidates V2's B'; A' lasts until slot A's image reaches its header. The V2 stage 0 starts A' (which starts M3) or, with no V2 slot left, M3 directly: a working scope, without a loader meanwhile | Steps 4-5 again: M3 finishes the slots and goes on |
 | Step 5, a slot write fails without a cut | Toast "Layout update failed", `last=loader slot write failed: run it again`; no window | Step 5 again |
 | Step 5, the window fails without a cut | Three tries, then the V2 page is written back the same way (`last=stage 0 write failed, the V2 stage 0 is back`): M3 runs on through the V2 stage 0 | Step 5 again |
-| Step 5, **cut inside the window** | The bootloader refuses the page (the board switches off) or junk runs: dead until the probe | Probe on the MCU header: `python tools/re/mcuflash.py write-stage0 build/stage0.bin` (the same order as the window). Stage 0 V3 then starts the V3 loader A, which holds the valid slots; then step 6 |
+| Step 5, **cut inside the window** | The bootloader refuses the page (the board switches off) or junk runs: dead until the probe | Probe on the MCU header: `python tools/re/mcuflash.py write-stage0 build/stage0.bin` (the same order as the window). It refuses, with nothing written, a scope without a loader slot this stage 0 can start (slot writes come before the window, so here both are valid). Stage 0 V3 then starts the V3 loader A; then step 6 |
 | Step 5, the window and the V2 restore both fail | `last=FAILED: stage 0 needs SWD`; M3 halts with the power held and the watchdog fed | Leave it on, attach the probe, `write-stage0` as above |
 | After the window, before step 6 | The V3 stage 0 starts loader A, which starts M3 (still committed; M3 under a V3 stage 0 is a normal main image) | Step 6 |
 | Step 6 | The V3 loader stays in charge | Step 6 again |

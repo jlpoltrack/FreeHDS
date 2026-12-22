@@ -17,7 +17,8 @@ module tb_avgrun;
     wire     [AW-1:0] waddr, first, raddr, r_mask, r_base, w_mask, w_base, v_addr;
     wire     [15:0]   wdata, rdata, rd;
     reg      [AW-1:0] b_addr = 0;
-    acquire #(.AW(AW)) acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd_busy(1'b0),
+    acquire #(.AW(AW)) acq (.clk(clk), .gen_cycle(1'b0),
+                            .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd_busy(1'b0),
                             .p_busy(p_busy), .p_mask({1'b0, {(AW - 1){1'b1}}}), .p_base({AW{1'b0}}), .rd(rd), .s_a(s_a),
                             .s_b(s_b), .we(we), .waddr(waddr), .wdata(wdata), .first(first), .rec_ok(r_ok),
                             .rec_mask(r_mask), .rec_base(r_base), .rec_one(r_one), .rec_hires(r_hires), .rec_len(r_len),
@@ -137,6 +138,13 @@ module tb_avgrun;
         repeat (4) @(posedge clk);
         #2 rst = 0;
         write(`R_TRG_HYST, 16'd6);
+        // the whole memory written once: a first average takes the old word away again, which an x doesn't survive
+        {two, div, ilv} = {32'd0, 32'd1, 32'd0};
+        write(`R_ACQ_MODE, 16'h0011);
+        write(`R_ACQ_DIV0, 16'd1);
+        write(`R_ACQ_POST, SIZE);
+        write(`R_ACQ_CMD, 16'd1);
+        while (!acq.ready) @(posedge clk);
         for (r = 0; r < 150; r = r + 1) begin
             two = r % 3 == 0;
             ilv = r % 3 == 1;

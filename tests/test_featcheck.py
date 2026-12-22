@@ -103,7 +103,7 @@ class Scope(hds25s.HDS25S):
         self.refs, self.now, self.count, self.frozen = {}, 0.0, 0.0, None
         self.told, self.cache = 0, {}
         self.persist, self.band = False, None
-        self.averaged, self.lag, self.segs, self.burst = 0.0, 0, [], []  # TRG_GEN_DELAY; (time, table) a segment
+        self.averaged, self.lag, self.segs, self.burst = 0.0, 22, [], []  # the firmware's TRG_GEN_DELAY; (time, table) a segment
         self.link = types.SimpleNamespace(write=self.block, drain=lambda: None)
 
     def block(self, data, _timeout):
@@ -210,9 +210,7 @@ class Scope(hds25s.HDS25S):
         elif k == "ACQ:SEGM:ANAL":
             self.together()
         elif k == ":DEBug:FPGA":
-            r, x = (int(y) for y in a.split(","))
-            assert r == fc.TRG_GEN_DELAY
-            self.lag = x
+            raise AssertionError(f"{cmd}: the firmware writes its own back")
         elif cmd == "DISP:CONT CLEAR":
             self.band = self.band if self.broken == "clear" else None
             self.averaged = 0.0
@@ -690,12 +688,17 @@ class FeatCheck(unittest.TestCase):
         self.assertEqual(out.count("has none"), 2)
         self.assertEqual(run(Scope("oldest"), "segments", "dim")[0], fc.ASK)
 
-    def test_delay_number(self):
-        s = Scope()
-        s.lag = 5
-        v, out = run(s, "wgen")
-        self.assertIn("TRG_GEN_DELAY = 21", out)  # 171 ns
-        self.assertEqual((v, s.lag), (fc.SAME, 5))
+    def test_generator_delay(self):
+        """The firmware's delay is judged, never written: 171 ns of way in clocks of 8."""
+        for lag, right in ((22, True), (21, True), (0, False), (18, False), (24, False), (63, False)):
+            with self.subTest(lag=lag):
+                s = Scope()
+                s.lag = lag
+                v, out = run(s, "wgen")
+                self.assertEqual(v, fc.SAME if right else fc.STOP, out)
+                self.assertEqual("TRG_GEN_DELAY = 21" in out, not right, out)
+                self.assertIn(f"the firmware's {lag} clocks", out)
+                self.assertEqual(s.k["TRIG:EDGE:SOUR"], DEFAULTS["TRIG:EDGE:SOUR"])
 
     def test_segments_return(self):
         """Segments and trigger out that were on are out of the way meanwhile, and on again."""

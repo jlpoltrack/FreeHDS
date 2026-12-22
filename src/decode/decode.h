@@ -65,6 +65,7 @@ struct dec_result {
     bool overflow;  // more frames than cap: the rest were dropped
     uint32_t lost;  // the last dropped item's end (0: none)
     uint32_t keep;  // the caller's, kept by dec_reset: a full list first drops its items that end before this sample
+    uint32_t good;  // CAN: frames read right to the end of their EOF, listed or dropped
 };
 
 void dec_reset(struct dec_result *r);
@@ -133,7 +134,7 @@ uint8_t onewire_crc(uint8_t crc, uint8_t b);
 
 // --- MDIO ----------------------------------------------------------------------------------------------
 
-// Clause 22 frames on MDC and MDIO (latched on MDC's rising edge; idle high): a 0 after at least one idle 1 starts one.
+// Clause 22 frames on MDC and MDIO (read at the sample before MDC's rising edge; idle high): a 0 after at least one idle 1 starts one.
 // Two items a frame: the header (value PHY | register << 8 | op << 16; DEC_F_ADDR; DEC_F_READ: op 1x; DEC_F_EXT: start
 // bits 00, a clause 45 frame read by position) and the 16 data bits (DEC_F_STOP; DEC_F_ACK: a read's turnaround
 // answered by the PHY, always on a write; DEC_F_FRAMING: op 00/11 or a write's turnaround not 10). A frame cut by the
@@ -178,7 +179,8 @@ int ws2812_decode(const struct dig *d, float spus, struct dec_result *r);
 // DEC_F_BRS; the DLC in DEC_F_DLC), the data bytes, and the CRC (DEC_F_STOP; DEC_F_FD; DEC_F_PARITY: it or FD's stuff
 // count doesn't match; DEC_F_ACK: acknowledged). DEC_F_FRAMING: a stuff or form error, or a data phase under
 // CAN_MIN_SPB (the frame ends there). A frame starts only after 7 recessive bits, so one cut by the record's start
-// is skipped.
+// is skipped. dec_result.good counts the frames without an error whose EOF (7 recessive bits) is there too: a list of
+// cap 0 asks whether a line reads as CAN at all.
 #define CAN_MIN_SPB 4.0f
 struct can_cfg {
     float spb, sp, dspb, dsp;
@@ -209,7 +211,7 @@ struct dec_label {
 // Frames overlapping the window: column c shows samples start + c * step .. + step - 1
 unsigned dec_visible(const struct dec_result *r, int32_t start, uint32_t step, uint32_t columns,
                      struct dec_label *out, unsigned max);
-// The same with both in 1/65536 sample: our gateware's columns aren't whole samples
+// The same with both in 1/65536 sample: our gateware's columns, and interpolated ones, aren't whole samples
 unsigned dec_visible16(const struct dec_result *r, int64_t start, uint32_t step, uint32_t columns,
                        struct dec_label *out, unsigned max);
 

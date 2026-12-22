@@ -14,7 +14,7 @@ BLE bridge (`bridge/`, ESP-IDF on the ESP32-C3 inside the scope; `docs/bridge-ot
   binary replies as USB gives them (owner, 2026-12-11: so Fyfar's OpenOSC Panel reads them as over USB; `bridge/main/b64rx.h`,
   "Binary replies"), and the reply wait (`bridge/main/replywait.h`, "Slow replies"). It forwards scope output only as a
   reply: it light-sleeps between BLE events with no UART wake, a write keeps it awake 2 s, a line the scope answers (a
-  header ending in `?`) until its reply line is in, at most 10 s; with nothing owed, reply data cuts the wait to 30 ms
+  header ending in `?`) until its reply line is in, at most 10 s (20 s from the oldest owed line once replies come); with nothing owed, reply data cuts the wait to 30 ms
   after the last line end (250 ms if mid-line). So unsolicited bytes are lost.
 - **XON/XOFF from its FIFO's level, never a dropped byte** (`bridge/main/flow.h`, `fifo.h`, `main.c` `flow_check`): XOFF at
   `high`, repeated every 250 ms while holding (the scope ends a pause 1 s after the last XOFF), XON at `low` and twice more;

@@ -35,6 +35,7 @@
 #include "ui/scope_screen.h"
 #include "ui_time.h"
 #include "usb.h"
+#include "vdiv.h"
 #include "wav_calc.h"
 
 static int failures, checks;
@@ -135,6 +136,8 @@ void gateware_ui_key(int key, uint32_t now) { (void)key, (void)now, fpga_keys++;
 void gateware_ui_poll(void) {}
 
 static uint32_t stat_baud;  // the last decode's rate, for the tag
+static bool stat_inv;       // and that CAN read the other way round
+static unsigned nlabels;    // and its frames in view, 10 columns each from 0
 enum decode_proto decode_proto(void) { return proto; }
 void decode_set_proto(enum decode_proto p) { proto = p; }
 static unsigned decodes;  // decode_capture calls
@@ -146,15 +149,22 @@ void decode_status(struct decode_status *s) {
     memset(s, 0, sizeof *s);
     s->proto = proto;
     s->baud = stat_baud;
+    s->inverted = stat_inv;
+    if (nlabels) s->state = DECODE_OK;
 }
 unsigned decode_items(const struct dec_item **items) { return *items = 0, 0; }
 void decode_item_text(char *out, size_t cap, const struct dec_item *it, enum decode_proto p) {
     (void)cap, (void)it, (void)p, out[0] = 0;
 }
 void decode_label_text(char *out, size_t cap, const struct dec_label *l, enum decode_proto p) {
-    (void)cap, (void)l, (void)p, out[0] = 0;
+    (void)cap;
+    strcpy(out, p != DECODE_CAN ? "4F" : l->value % 4 == 0 ? "ID123" : l->value % 4 == 3 ? "CK62E2" : "48");
 }
-unsigned decode_labels(struct dec_label *out, unsigned max) { return (void)out, (void)max, 0; }
+unsigned decode_labels(struct dec_label *out, unsigned max) {
+    unsigned n = nlabels < max ? nlabels : max;
+    for (unsigned i = 0; i < n; i++) out[i] = (struct dec_label){.x0 = (uint16_t)(i * 12), .x1 = (uint16_t)(i * 12 + 9), .value = i};
+    return n;
+}
 uint32_t decode_baud(void) { return 0; }
 void decode_set_baud(uint32_t baud) { (void)baud; }
 int decode_source(void) { return 1; }
@@ -299,14 +309,45 @@ static void test_tag(void) {
         enum decode_proto p;
         uint32_t baud;
         const char *tag;
-    } t[] = {{DECODE_UART, 115200, "UART 115200"}, {DECODE_CAN, 500000, "CAN 500k"}, {DECODE_CAN, 83333, "CAN 83.333k"},
-             {DECODE_CAN, 1000000, "CAN 1M"}, {DECODE_CAN, 1250000, "CAN 1.25M"}, {DECODE_CAN, 0, "CAN"}};
+        bool inv;
+    } t[] = {{DECODE_UART, 115200, "UART 115200", false}, {DECODE_CAN, 500000, "CAN 500k", false},
+             {DECODE_CAN, 83333, "CAN 83.333k", false}, {DECODE_CAN, 1000000, "CAN 1M", false},
+             {DECODE_CAN, 1250000, "CAN 1.25M", false}, {DECODE_CAN, 0, "CAN", false},
+             {DECODE_CAN, 500000, "CAN 500k inv", true}, {DECODE_CAN, 123456, "CAN 123.456k inv", true}};
     for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
-        proto = t[i].p, stat_baud = t[i].baud;
+        proto = t[i].p, stat_baud = t[i].baud, stat_inv = t[i].inv;
         frame();
         CHECK(!strcmp(drawn.decode, t[i].tag), "tag \"%s\", want \"%s\"", drawn.decode, t[i].tag);
     }
-    proto = DECODE_OFF, stat_baud = 0;
+    proto = DECODE_OFF, stat_baud = 0, stat_inv = false;
+}
+
+// Running, the frames are listed from column 80, or from the end of a longer tag: the first one never lies under it
+static void test_list(void) {
+    static const struct {
+        enum decode_proto p;
+        uint32_t baud;
+    } t[] = {{DECODE_IR, 0}, {DECODE_UART, 9600}, {DECODE_RS232, 921600}, {DECODE_MODBUS, 115200}, {DECODE_CAN, 83333}};
+    struct scope_info si;
+    scope_info(&si);
+    CHECK(si.running, "running");
+    nlabels = 20;
+    unsigned longer = 0;
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        proto = t[i].p, stat_baud = t[i].baud;
+        frame();
+        int first = ui_scope_dec_first(drawn.decode), want = first > 80 ? first : 80, n = drawn.nlabels;
+        longer += first > 80;
+        CHECK(n >= (proto == DECODE_CAN ? 5 : 8) && n < 20 && drawn.labels[0].x0 == want, "%s: %d frames from %d", drawn.decode, n, drawn.labels[0].x0);
+        CHECK(drawn.labels[n - 1].x1 <= 299 && drawn.labels[n - 1].x1 + (proto == DECODE_CAN ? 45 : 23) > 299, "%s: to %d", drawn.decode, drawn.labels[n - 1].x1);
+        for (int k = 0; k < n; k++) {  // every text fits its box, and no box runs into the next
+            const ui_dec_label_t *l = &drawn.labels[k];
+            CHECK(gfx_text_width(l->text, &font_small) + 2 <= l->x1 - l->x0 + 1, "%s: %s in %d-%d", drawn.decode, l->text, l->x0, l->x1);
+            CHECK(!k || l->x0 == l[-1].x1 + 3, "%s: box %d at %d", drawn.decode, k, l->x0);
+        }
+    }
+    CHECK(longer > 0, "a tag past column 80");
+    proto = DECODE_OFF, stat_baud = 0, nlabels = 0;
 }
 
 // The cards: 4 s after an F-key or arrow, on whatever the clock reads, never after 2^31 ms without a key
@@ -436,7 +477,7 @@ static void test_refs_ours(void) {
     for (unsigned n = 0; n < 3; n++) {
         int8_t pts[REF_POINTS];
         memset(pts, (int)(20 * n) - 20, sizeof pts);
-        struct ref_info i = {0, 1, 4, 0, 9, 0, 0};
+        struct ref_info i = {0, 1, 4, 0, 9, 0, 0, 0, 0};
         CHECK(refs_save(n, &i, pts) == REF_OK, "R%u saved", n + 1);
         refs_app_show(n, true);
     }
@@ -720,12 +761,86 @@ static void test_trig_key(void) {
     ours = false;
 }
 
+static uint32_t uv1(void) {
+    struct scope_channel c;
+    scope_channel(1, &c);
+    return c.uv;
+}
+
+// Channel > Fine: muted under stock's; under ours the V/div row steps and names it, F1 and the cursors follow, the level's
+// marker sits where the trace is drawn, a host's CHAN1:CONT SCALE names a step, and a fixed reference is as it was seen
+static void test_fine_vdiv(void) {
+    ours = false;
+    scope_init();
+    CHECK(!scope_ui_setting_enabled(UI_CH1_FINE) && !scope_ui_setting_enabled(UI_CH2_FINE), "stock's: muted");
+    ours = true;
+    scope_init();
+    scope_ui_init("test");
+    scope_set_probe(1, 1);
+    scope_set_range_ch(1, 6);
+    CHECK(scope_ui_setting_enabled(UI_CH1_FINE), "ours has it");
+    scope_ui_set_setting(UI_CH1_FINE, 1);
+    CHECK(scope_ui_setting(UI_CH1_FINE) == 1 && scope_ui_setting(UI_CH2_FINE) == 0, "CH1's switch");
+    key(KEY_SYSTEM), key(KEY_F1);  // Settings, Channel 1: its first row is V/div
+    key(KEY_RIGHT), key(KEY_RIGHT);
+    CHECK(uv1() == 1200000 && scope_ui_setting(UI_CH1_VDIV) == 6, "the row steps: %u uV", (unsigned)uv1());
+    key(KEY_LEFT), key(KEY_LEFT), key(KEY_LEFT);
+    CHECK(uv1() == 990000, "and back: %u uV", (unsigned)uv1());
+    scope_set_vdiv_uv(1, 10500);
+    key(KEY_LEFT), key(KEY_LEFT);  // the list's first name: Left there is its last
+    CHECK(uv1() == 10000, "10.5 mV, Left twice: %u uV", (unsigned)uv1());
+    key(KEY_BACK), key(KEY_BACK);
+    scope_ui_set_setting(UI_CH1_VDIV, 7);  // the neighbour of the name shown, all the same a step
+    CHECK(uv1() == 2000000, "a host's step: %u uV", (unsigned)uv1());
+
+    CHECK(scope_set_vdiv_uv(1, 2100000) && scope_set_pos(1, 10), "2.1 V/div");
+    scope_set_trigger_uv(4200000);  // 2 div over 0 V
+    key(KEY_F1);
+    frame();
+    CHECK(strstr(drawn.key_value[0], "2.1V") && drawn.trig_y == 60 && drawn.ch[0].pos == 10, "F1 %s, the level's marker at %d",
+          drawn.key_value[0], drawn.trig_y);
+    sk_cursors_set(true);
+    frame();
+    CHECK(drawn.cursors && drawn.cur_v_per_count > 0.0839f && drawn.cur_v_per_count < 0.0841f, "a row is %g V", (double)drawn.cur_v_per_count);
+    sk_cursors_set(false);
+
+    // R1 taken at 2.1 V/div from the 5 V range at +10: fixed, magnified about its 0 V; following, by the volts
+    struct ref_info i = {0, 1, 8, 0, 9, 10, 0, 0, (uint16_t)vdiv_code(true, 2100000)};
+    int8_t pts[REF_POINTS] = {0};
+    CHECK(refs_save(0, &i, pts) == REF_OK, "R1");
+    float gain;
+    int16_t from, to;
+    refs_app_set_follow(0, false);
+    refs_app_scale(0, &gain, &from, &to);
+    CHECK(gain > 2.380f && gain < 2.382f && from == 10 && to == 10, "fixed: %g, %d to %d", (double)gain, from, to);
+    refs_app_set_follow(0, true);
+    scope_set_vdiv_uv(1, 4000000), scope_set_pos(1, -5);
+    refs_app_scale(0, &gain, &from, &to);
+    CHECK(gain == 1.25f && from == 10 && to == -5, "following at 4 V/div: %g, %d to %d", (double)gain, from, to);
+    char text[32];
+    refs_app_text(text, 0, REF_OK, true);
+    CHECK(!strncmp(text, "Saved R1: CH1 2.1V ", 19), "%s", text);
+    i.v_fine = (uint16_t)vdiv_code(true, 1100000);  // not of its range: as an older build's
+    refs_save(0, &i, pts);
+    refs_app_set_follow(0, false);
+    refs_app_scale(0, &gain, &from, &to);
+    CHECK(gain == 1 && from == 0 && to == 0, "another range's value isn't used");
+    refs_app_show(0, false);
+    scope_ui_set_setting(UI_CH1_FINE, 0);
+    CHECK(uv1() == 5000000, "off at 4 V: %u uV", (unsigned)uv1());
+    scope_set_pos(1, 0);
+    scope_set_trigger_uv(0);
+    scope_set_range_ch(1, 6);
+    ours = false;
+}
+
 int main(void) {
     scope_init();
     scope_ui_init("test");
     frame();
     test_back_table();
     test_tag();
+    test_list();
     test_cards_timer();
     test_cards_boxes();
     test_fpga_install();
@@ -740,6 +855,7 @@ int main(void) {
     test_trigger_out();
     test_trig_rows_editing();
     test_trig_key();
+    test_fine_vdiv();
     CHECK(bands_differ == 0, "%u bands drew another view than their frame's first", bands_differ);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

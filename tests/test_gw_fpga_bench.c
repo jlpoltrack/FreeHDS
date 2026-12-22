@@ -229,7 +229,7 @@ int main(void) {
     while (fpga_read(0x49) != 1) {
     }
     scpi_register_table(cmds, sizeof cmds / sizeof cmds[0]);
-    sc.ch1.range = sc.ch2.range = 4;  // 200 mV/div: no attenuator to move at boot
+    sc.ch1.range = sc.ch2.range = 4, sc.ch1.uv = sc.ch2.uv = 200000;  // 200 mV/div: no attenuator to move at boot
     struct fpga_bus_result r;
     CHECK(fpga_bench_bus(100, 0, &r) == FB_NOT_OURS);  // stock's backend until scope_init chose ours
     CHECK(strcmp(run(":DEBug:FPGA:BUS? 100", NULL), "error") == 0);

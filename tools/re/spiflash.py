@@ -95,6 +95,7 @@ def run(interface: str, script: str) -> subprocess.CompletedProcess:
     proc = subprocess.run(["openocd", "-f", interface, "-c", script],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     print(proc.stdout)
+    mcuflash.not_wrong_chip(proc.stdout)
     return proc
 
 
