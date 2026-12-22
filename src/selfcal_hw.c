@@ -27,7 +27,7 @@ static struct {
     uint32_t depth;
     enum scope_trig_kind kind;  // Edge, no holdoff: Auto then waits for no limit of theirs
     uint32_t hold_ns;
-    int32_t level[2];  // DC trigger levels: setting the positions to 0 clamps them to +-4 div of 0
+    int32_t level[2], level2[2];  // DC trigger levels: setting the positions to 0 clamps them to +-4 div of 0
     unsigned tb;
     enum scope_sweep sweep;
     enum gen_shape shape;
@@ -93,6 +93,8 @@ static bool hw_begin(void *ctx, enum selfcal_step step, char *why, size_t cap) {
     sv.hold_ns = t.hold_ns;
     sv.level[0] = scope_level_dc_uv(1);
     sv.level[1] = scope_level_dc_uv(2);
+    sv.level2[0] = scope_level2_dc_uv(1);
+    sv.level2[1] = scope_level2_dc_uv(2);
     sv.ch2_on = c2.on;
     sv.running = si.running && !si.stopping;
     sv.tb = si.timebase;
@@ -178,6 +180,8 @@ static void hw_end(void *ctx) {
     if (sv.kind != SCOPE_TK_EDGE) scope_set_trig_kind(sv.kind);
     scope_level_dc_restore(1, sv.level[0]);  // after the positions: valid only at those
     scope_level_dc_restore(2, sv.level[1]);
+    scope_level2_dc_restore(1, sv.level2[0]);
+    scope_level2_dc_restore(2, sv.level2[1]);
     if (!sv.running) scope_stop_now();  // stopped (or stopping) before: at once, no fresh record awaited
     log_printf("self calibration: settings restored");
 }

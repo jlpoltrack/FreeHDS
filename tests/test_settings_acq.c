@@ -41,6 +41,7 @@
 #include "uart_scpi.h"
 #include "usb.h"
 #include "vdiv.h"
+#include "vfat.h"
 #ifdef GW_HARNESS
 #include "gw_model.h"
 #endif
@@ -460,6 +461,74 @@ static void interpolation(struct settings s, bool ours) {
     CHECK(stored_rec().interp == 0);
 }
 
+// Both traces' positions over a restart, and with them levels past 4 divisions from 0 V, to the count at a step and at a
+// fine V/div, while an older build's fields hold 4 divisions; without them the trace is centred
+static void positions(bool ours) {
+    struct settings old = stored_rec();  // as 0.22.0 writes it, nothing in the positions' bytes: the power-on ones
+    memset(old.ext.pos, 0, sizeof old.ext.pos);
+    settings_ext_seal(&old.ext);
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &old, sizeof old));
+    scope_set_pos(1, 9), scope_set_pos(2, 9);
+    settings_init(MODE_SCOPE);
+    struct scope_channel c, c2;
+    struct scope_trigger t;
+    scope_channel(1, &c), scope_channel(2, &c2);
+    CHECK(c.pos == 0 && c2.pos == -50);
+    scope_set_source(1), scope_set_coupling(SCOPE_TC_DC);  // an AC level doesn't move with the position
+    CHECK(scope_set_trig_kind(SCOPE_TK_RUNT) == ours);
+    for (int k = 0; k < (ours ? 4 : 2); k++) {
+        int dir = k & 1 ? -1 : 1;
+        scope_set_range_ch(1, 5);
+        if (k >= 2) CHECK(scope_set_vdiv_vernier(1, true) && scope_set_vdiv_uv(1, 470000));
+        CHECK(scope_set_pos(1, -100 * dir) && scope_set_pos(2, 37 * dir));
+        scope_channel(1, &c);
+        int64_t div = (int64_t)c.uv * c.probe;
+        scope_set_trigger_uv(dir * 6 * div);
+        if (ours) scope_set_trigger2_uv(dir * 7 * div);
+        scope_trigger(&t);
+        int64_t l1 = t.level_uv, l2 = t.level2_uv;
+        CHECK(llabs(l1) > 5 * div && (!ours || llabs(l2) > 6 * div));
+        settle();
+        struct settings r = stored_rec();
+        CHECK(settings_level_valid(r.trig_mv) && settings_trig_valid(&r.trig) && settings_ext_valid(&r.ext) && r.ext.level);
+        CHECK(settings_level_unpack(r.trig_mv, (long)scope_range_mv(r.ch1_range) * c.probe) ==
+              dir * 4LL * scope_range_mv(r.ch1_range) * 1000 * c.probe);
+        scope_set_trigger_uv(0), scope_set_trigger2_uv(0);
+        scope_set_pos(1, 0), scope_set_pos(2, 0);  // as at power-on
+        settings_init(MODE_SCOPE);
+        scope_channel(1, &c), scope_channel(2, &c2), scope_trigger(&t);
+        CHECK(c.pos == -100 * dir && c2.pos == 37 * dir && t.level_uv == l1 && t.level2_uv == l2);
+        CHECK(atoi(text_value("ch1_position_counts=")) == c.pos && atoi(text_value("ch2_position_counts=")) == c2.pos);
+    }
+    if (ours) scope_set_vdiv_vernier(1, false);
+    scope_set_trigger_uv(0), scope_set_trigger2_uv(0);
+    scope_set_pos(1, 0), scope_set_pos(2, -50);
+    scope_set_trig_kind(SCOPE_TK_EDGE);
+    settle();
+    struct settings r = stored_rec();
+    CHECK(!r.ext.level && !r.ext.level2 && !r.ext.pos[0] && !r.ext.pos[1]);
+    settings_init(MODE_SCOPE);  // its defaults are the state it finds: the positions' as at power-on
+    CHECK(scope_set_pos(1, 90) && scope_set_pos(2, 30));
+    scope_stop_now();
+    settings_defaults();  // stopped as well, as from the meter's screen
+    scope_channel(1, &c), scope_channel(2, &c2);
+    CHECK(c.pos == 0 && c2.pos == -50 && settings_pos(&(struct settings){0}, 2) == -50);
+    r = stored_rec();
+    CHECK(!r.ext.pos[0] && !r.ext.pos[1]);
+    scope_run(true);
+    for (int n = -100; n <= 100; n++) {
+        settings_set_pos(&r, 1, n), settings_set_pos(&r, 2, -n);
+        CHECK(settings_pos(&r, 1) == n && settings_pos(&r, 2) == -n);
+    }
+    settings_set_pos(&r, 1, 101), settings_set_pos(&r, 2, -128);  // off the screen: the defaults
+    CHECK(settings_pos(&r, 1) == 0 && settings_pos(&r, 2) == -50);
+    uint8_t text[VFAT_SETTINGS_SIZE + 1];
+    struct tw w;
+    tw_init(&w, text, 0, sizeof text);
+    settings_text(&w);
+    CHECK(w.pos < VFAT_SETTINGS_SIZE - 200U);  // SETTINGS.TXT holds it whole, longer values too
+}
+
 // Channel > Fine and a fine V/div in Acquire's former spare bytes, the levels in the trigger block's: under ours applied
 // and stored as changed, the level to the count also where the nearest step's 4 divisions don't reach; an older build
 // reads the nearest step and the same volts; under stock's that step, Fine kept for ours
@@ -621,6 +690,7 @@ int main(void) {
     dim_kept();
     interpolation(s, true);
     fine_timebase(s, true);
+    positions(true);
     fine_vdiv(s, true);
     gw_close();
     printf("%d checks, %d failures\n", checks, failures);
@@ -719,6 +789,7 @@ int main(void) {
     dim_kept();
     interpolation(s, false);
     fine_timebase(s, false);
+    positions(false);
     fine_vdiv(s, false);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

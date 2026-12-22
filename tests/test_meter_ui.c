@@ -364,7 +364,16 @@ int main(int argc, char **argv) {
     folder = argc > 1 ? argv[1] : NULL;
     gfx_init(frame);
     meterfmt_session_reset(&ses, METER_FUNC_COUNT);
-    meter_ui_enter(&trend_store, now);
+    meter_ui_enter(now);
+    meter_ui_show_trend(true);  // its place not free yet: the screen is drawn, the trend empty, its keys harmless
+    pass(100);
+    meter_ui_key(KEY_LEFT, now), meter_ui_key(KEY_RIGHT, now), meter_ui_key(KEY_BACK, now);
+    pass(100);
+    CHECK(view.trend.n == 0 && !view.trend.lo && view.trend.slots == METER_TREND_N);
+    meter_ui_lend(&trend_store);
+    pass(100);
+    CHECK(view.trend.lo == trend_store.lo);
+    meter_ui_show_trend(false);
     clamp();
     alarm();
     printf("meter_ui: %d checks, %d failures\n", checks, fails);

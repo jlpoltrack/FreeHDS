@@ -66,6 +66,7 @@ struct dec_result {
     uint32_t lost;  // the last dropped item's end (0: none)
     uint32_t keep;  // the caller's, kept by dec_reset: a full list first drops its items that end before this sample
     uint32_t good;  // CAN: frames read right to the end of their EOF, listed or dropped
+    uint32_t cut;   // the first item's start a full list refused (0: none): it and all after it are missing
 };
 
 void dec_reset(struct dec_result *r);
@@ -117,7 +118,7 @@ int i2c_decode(const struct dig *sda, const struct dig *scl, struct dec_result *
 // UART bytes (uart_decode's, in place) grouped into frames by 3.5 characters of silence (1750 us above 19200 baud):
 // the address (DEC_F_ADDR), the function (DEC_F_CMD), the data, and the CRC-16 as one item (DEC_F_STOP, value low
 // byte first as sent; DEC_F_PARITY: wrong). A frame needs the silence before it (the record's start counts); bytes
-// after less are dropped. One cut by the record's end has no CRC item. spus: samples per microsecond.
+// after less are dropped. One cut by the record's end, or by a full list's, has no CRC item. spus: samples per microsecond.
 void modbus_frames(struct dec_result *r, uint32_t n, float spb, const struct uart_fmt *f, uint32_t baud, float spus);
 uint16_t modbus_crc(uint16_t crc, uint8_t b);
 

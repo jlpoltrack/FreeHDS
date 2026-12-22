@@ -135,7 +135,8 @@ static bool same(const struct snap *a, const struct snap *b) {
     bool ok = a->tb == b->tb && a->running == b->running && a->gen_on == b->gen_on && a->acq == b->acq &&
               a->depth == b->depth && a->shape == b->shape && a->freq == b->freq && a->amp == b->amp &&
               a->off == b->off && a->load == b->load && a->t.kind == b->t.kind && a->t.hold_ns == b->t.hold_ns &&
-              a->t.sweep == b->t.sweep && a->t.source == b->t.source && a->t.level_uv == b->t.level_uv;
+              a->t.sweep == b->t.sweep && a->t.source == b->t.source && a->t.level_uv == b->t.level_uv &&
+              a->t.level2_uv == b->t.level2_uv;
     for (int k = 0; k < 2; k++) {
         ok = ok && a->c[k].range == b->c[k].range && a->c[k].uv == b->c[k].uv && a->c[k].pos == b->c[k].pos && a->c[k].on == b->c[k].on &&
              a->c[k].input == b->c[k].input && a->c[k].bwl == b->c[k].bwl;
@@ -165,6 +166,7 @@ static void user_state(void) {
     scope_set_timebase(12);
     scope_set_pos(1, 25), scope_set_pos(2, -50);
     CHECK(scope_set_acq(SCOPE_ACQ_HRES) && scope_set_depth(32768));
+    scope_set_trigger2_uv(-1000000000);  // the bottom: over 4 div below 0 V, past what a centred trace allows
     scope_set_trigger_uv(0);  // inside the tone, so that it triggers: else each record waits for Auto
     CHECK(scope_set_trig_kind(SCOPE_TK_PULSE) && scope_set_holdoff(1000000));
     CHECK(gen_set_load(50) && gen_set_amplitude(700) && gen_set_offset(200) && gen_set_freq(50000));

@@ -204,6 +204,18 @@ static bool ext_block_valid(const void *block) {
     return settings_ext_valid(&e);
 }
 
+int settings_pos(const struct settings *s, int ch) {
+    int n = (int8_t)(uint8_t)(s->ext.pos[ch == 2] + SCOPE_POS_DEFAULT(ch));
+    return n >= -100 && n <= 100 ? n : SCOPE_POS_DEFAULT(ch);
+}
+
+void settings_set_pos(struct settings *s, int ch, int counts) { s->ext.pos[ch == 2] = (uint8_t)(counts - SCOPE_POS_DEFAULT(ch)); }
+
+int64_t settings_far_level(int16_t v, long tip_range_mv, int64_t within_uv) {
+    bool far = (v > 100 && v <= 200) || (v < -100 && v >= -200);
+    return far ? (int64_t)v * tip_range_mv * 1000 / 25 : within_uv;  // not settings_level_unpack: it takes -129 on for mV
+}
+
 unsigned settings_dim(const struct settings *s) {
     unsigned c = s->dim + s->ext.dim_more;
     return s->dim == SETTINGS_DIMS_CORE - 1U && c < PM_DIM_CHOICES ? c : s->dim;

@@ -44,7 +44,7 @@ static uint32_t last_draw, last_check;
 static ui_menu_t menu;  // Settings (System key)
 static const ui_menu_ops_t menu_ops;
 
-static struct meter_trend *trend;  // lent by meter_ui_enter() for the time on the meter screen
+static struct meter_trend *trend;  // meter_ui_lend()'s, NULL off the meter screen and until its place is free
 static uint32_t trend_at, trend_n;
 static enum meter_func trend_func = METER_FUNC_COUNT;
 static bool trend_rel;
@@ -64,15 +64,19 @@ static int32_t shown_session(struct meter_session *s) {
     return clamp;
 }
 
+static void trend_reset(void) {
+    if (trend) meterfmt_trend_reset(trend);
+}
+
 // The reading shown joins the trend every SAMPLE_MS (+inf for OL, NaN without a live reading), nothing while held; a
 // column of the span's slice of time keeps its lowest and highest. A new function, clamp or factor, relative or
 // cleared statistics start the trend again.
 static void trend_tick(uint32_t now) {
-    if (now - trend_at < SAMPLE_MS) return;
+    if (!trend || now - trend_at < SAMPLE_MS) return;
     trend_at = now;
     struct meter_session s;
     int32_t clamp = shown_session(&s);
-    if (s.func != trend_func || s.rel != trend_rel || s.n < trend_n || clamp != trend_clamp) meterfmt_trend_reset(trend);
+    if (s.func != trend_func || s.rel != trend_rel || s.n < trend_n || clamp != trend_clamp) trend_reset();
     trend_clamp = clamp;
     trend_func = s.func;
     trend_rel = s.rel;
@@ -318,9 +322,13 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     if (debug) v->frames = st.frames;  // only then: it would redraw the screen on every frame
     const char *const base_units[] = {"V", "A", UI_OHM, "F", "Hz"};
     if (!big) {  // else not drawn: a trend change mustn't cause a redraw
-        v->trend = (ui_trend_t){trend->lo, trend->hi, METER_TREND_N, trend->first, trend->n, METER_TREND_N,
+        v->trend = (ui_trend_t){NULL, NULL, METER_TREND_N, 0, 0, METER_TREND_N,
                                 trend_min_span(&s), base_units[base], meterfmt_span_name(span), UI_CH2};
-        v->trend_seq = trend->seq;
+        if (trend) {
+            v->trend.lo = trend->lo, v->trend.hi = trend->hi;
+            v->trend.first = trend->first, v->trend.n = trend->n;
+            v->trend_seq = trend->seq;
+        }
     }
 
     // OpenOSC's groups (meterfmt_f_key): the unit over the group; the top bar names the function (owner, 2026-12-05)
@@ -342,9 +350,13 @@ void meter_ui_init(void) {
     force = true;
 }
 
-void meter_ui_enter(struct meter_trend *storage, uint32_t now) {
+void meter_ui_lend(struct meter_trend *storage) {
     trend = storage;
-    meterfmt_trend_reset(trend);
+    trend_reset();
+}
+
+void meter_ui_enter(uint32_t now) {
+    trend = NULL;
     trend_func = METER_FUNC_COUNT;
     trend_n = 0;
     trend_at = now;
@@ -360,7 +372,6 @@ static void paint(void) {
 }
 
 bool meter_ui_poll(uint32_t now) {
-    if (!trend) return false;  // not entered yet
     if (!inited) meter_ui_init();
     trend_tick(now);
     if (sysmenu_msg_tick()) force = true;  // About's clock
@@ -449,7 +460,7 @@ static void trend_key(int key, uint32_t now) {
         copy(msg + strlen(msg), sizeof msg - strlen(msg), ", limit");
     } else {
         span = (uint8_t)(span + (key == KEY_RIGHT ? 1 : -1));
-        meterfmt_trend_reset(trend);
+        trend_reset();
         copy(msg + 11, sizeof msg - 11, meterfmt_span_name(span));
         if (!big) return;  // the trend's label shows it; the big view has none
     }
@@ -497,7 +508,7 @@ bool meter_ui_set_dbm_ref(unsigned r) {
 uint8_t meter_ui_trend_span(void) { return span; }
 void meter_ui_set_trend_span(uint8_t s) {
     span = s < METER_SPANS ? s : METER_SPAN_DEFAULT;
-    if (trend) meterfmt_trend_reset(trend);
+    trend_reset();
 }
 
 bool meter_ui_trend_shown(void) { return !big; }
@@ -647,7 +658,7 @@ static void on_key(int key, uint32_t now) {
             else meter_ui_toast("Auto hold: no steady reading", now);
             break;
         case KEY_TRIG: autohold_toggle(&s, now); break;  // stock's relative key (key 17): REL is its hold here
-        case KEY_BACK: meter_clear_stats(); meterfmt_trend_reset(trend); break;
+        case KEY_BACK: meter_clear_stats(); trend_reset(); break;
         default: break;
     }
 }

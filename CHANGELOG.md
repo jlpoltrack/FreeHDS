@@ -4,6 +4,24 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## Unreleased
+
+## 0.23.0 (2026-12-22)
+
+- **The traces' vertical positions are kept over power-off** (Restore defaults: CH1 centred, CH2 at -2 div), and with them a trigger level more than 4 div
+  from 0 V, which came back at 4. 0.20.0 to 0.22.0 still read the settings: the traces at those defaults, the level at 4 div. Checked on an HDS242S.
+- **Fixed: the Mode key during a long reply** could put bytes of the meter's trend into the end of what was still being sent
+  (`WAV:DATA?`, `WAV:FRAM?`) without an error. The trend now starts once that is out. Checked on an
+  HDS242S: 10 of 10 replies damaged before, none of 10 after.
+- **Fixed:** `SETTINGS.TXT` on the USB drive was cut off at 1 KB, without the generator's, meter's and decoder's settings; Self calibration left
+  Level 2 at 4 div where it was further from 0 V.
+- **Fixed: Modbus with more bytes than the list holds:** the frame the full list cut off was shown as complete with a wrong CRC; it now has no CRC,
+  as one cut by the record's end. Host-tested.
+- The generator screen's text and layout code runs from the slower flash, for room: about 2 ms more a frame on an HDS242S (from the main loop's rate), still 17.6 frames a second.
+- **SCPI:** `WAV:SPEC:DIST?` (OpenOSC 0.24.3's THD+N and SINAD line of its FFT) answers `NAN` and `-113`, as `WAV:SPEC?` does: no FFT here.
+- **SCPI docs and test:** OpenOSC 0.24's new decoders `DEC:PROT CJTAG` and `I3C` and its `DEC:CRSF:BAUD` are answered as its other decoders we have
+  not built: the protocols `-224`, the node `-113`. No firmware change.
+
 ## 0.22.0 (2026-12-21)
 
 - **Current clamp on the meter:** Settings > Meter > Current clamp shows DC and AC mV and V in amperes by the clamp's factor (1, 10 or

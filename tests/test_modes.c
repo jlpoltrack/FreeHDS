@@ -72,7 +72,11 @@ void meter_poll(void) {}
 void meter_suspend(void) {}
 void meter_resume(void) {}
 void meter_stats(struct meter_stats *s) { memset(s, 0, sizeof *s); }
-void meter_ui_enter(struct meter_trend *t, uint32_t now) { (void)t, (void)now; }
+static bool buffer_free = true;
+static struct meter_trend *lent;
+void meter_ui_enter(uint32_t now) { (void)now, lent = NULL; }
+void meter_ui_lend(struct meter_trend *t) { lent = t; }
+bool res_record_may_read(void) { return buffer_free; }
 void meter_ui_tick(uint32_t now) { (void)now; }
 bool meter_ui_poll(uint32_t now) { return (void)now, false; }
 void meter_ui_key(int key, uint32_t now) { (void)key, (void)now; }
@@ -158,6 +162,23 @@ int main(void) {
     scope_run(true);
     CHECK(modes_set(MODE_METER, clock_ms) && !running());
     CHECK(modes_set(MODE_SCOPE, clock_ms) && running());
+    // The meter's trend gets its place in the record buffer only once no reply or save is read out of it
+    buffer_free = false;
+    CHECK(modes_set(MODE_METER, clock_ms));
+    modes_poll(clock_ms);
+    CHECK(!lent);
+    buffer_free = true;
+    CHECK(!lent);
+    modes_poll(clock_ms);
+    CHECK(lent);
+    buffer_free = false;  // a short reply on the meter screen ends below it
+    modes_poll(clock_ms);
+    CHECK(lent);
+    CHECK(modes_set(MODE_SCOPE, clock_ms) && !lent);  // and back: the scope's again
+    CHECK(modes_set(MODE_METER, clock_ms) && modes_set(MODE_GEN, clock_ms));  // left before it was free
+    buffer_free = true;
+    modes_poll(clock_ms);
+    CHECK(!lent);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

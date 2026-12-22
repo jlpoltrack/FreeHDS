@@ -21,7 +21,8 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
    time, the meter's volts, and our volts and percent (the log's `battery:` line), from full until our power-off at 3.61 V, then on the
    charger to full. To settle: our volts against the meter's, discharging and charging (`BATTERY_CHARGE_OFFSET_MV`); `battery.c`'s
    curve, whose points between 0 and 100 % are unverified, set so percent falls evenly with time at a steady load; what 100 % is at
-   the end of the charge; the thresholds above. Keep the screen's brightness and mode fixed, and dim and auto-off off.
+   the end of the charge, and what to show while charging (an HDS242S went from 3922 mV, 47 %, to 4218 mV, 100 %, within 4 minutes of
+   plugging in, 2026-12-22, the 90 mV already taken off; its cell may be worn); the thresholds above. Keep the screen's brightness and mode fixed, and dim and auto-off off.
 3. **The power key during an update:** whether holding it can cut power in hardware (the loader ignores it).
 4. **Meter extras built and host-tested only:** the current jack hint's red band (the owner's second HOR press with the
    leads off: current is never selected unasked); trend spans 10 s-1 h with a moving signal, and the span kept over a power
@@ -34,9 +35,7 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
    over USB). Left: an OpenOSC Panel session over BLE without lost lines (`blelog.py`); loader V20 (`-Os`: written to the spare slot at boot, then an update over USB and one over BLE through it, F1 held at
    power-on for its screen, F2 back to the previous loader if it misbehaves); the meter's and generator's frame times from the `ui:` lines
    after a power cycle (`tools/respcheck.py --screen meter|gen --log`).
-7. **Save on Single** (2026-12-03): checked over BLE with Force trigger (`tools/singlesave_check.py`: one shot on, none
-   off; the shot shows STOP and the captured trace), and on an HDS242S 2026-12-21: a real trigger saves one shot, a second capture
-   0.3 s after the first none, and the setting stays over a power cycle. Nothing left.
+7. (Save on Single: done, 2026-12-21.)
 8. **Decode > View Table** (2026-12-03): host-tested; on the scope with a real UART, I2C and SPI signal: rows, times from
    the trigger against the strip's boxes when stopped, scrolling while running.
 9. **High contrast** (System > Colors, 2026-12-03): the owner found it readable. Left: kept over
@@ -75,16 +74,14 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 - **zoyi_gui's overview strip** is flat until clicked: the scope's side is checked (`zoyiconnect.py`); next its console at
   connect, over USB.
 - **Code:** the RAM candidates marked not done in `internals.md` "Static RAM" (about 31 KB of static RAM is free above the stack reservation since the bands).
-- **Found in the batch of 2026-12-21, by reading:**
-  - A Mode key while a `WAV:` channel is still going out starts the meter's trend in the same buffer: the unsent end of that channel can
-    carry trend bytes, without an error. Hold the screen change or the trend until the reply is out.
-  - Modbus: with more than 200 bytes behind the point where the list may drop items, the newest are dropped, and the last frame
-    kept may be shown as complete with a wrong CRC (`modbus.c`; not reproduced).
-  - The settings keep the trigger level within 100 counts (4 div) of 0 V: with the trace moved down, one up to 8 div above it can be set, and
-    comes back at 4 after a power cycle (`settings_level_pack`).
-- **Room in the fast flash, after 0.22.0** (owner, 2026-12-21): 1.7 KB of the 208 KB is left. Candidates for past `0x08040000` (sizes in bytes, from
+- **From the review of 2026-12-22, by reading:** a WebUSB host that stops reading in the middle of a reply has no timeout (the serial port's has), so
+  settings aren't saved and the meter's trend stays empty until it reads on or the cable is pulled; and a Mode key during a two-channel
+  `WAV:FRAM?` still blanks its second channel (`-230`), which the trend's wait may have made needless.
+- **Room in the fast flash, after 0.22.0** (owner, 2026-12-21): 1.7 KB of the 208 KB was left, 3.5 KB since 2026-12-22. Candidates for past `0x08040000` (sizes in bytes, from
   that day's build), each with `tools/flash_zones.py` before and after and the time it costs on the scope (`tools/respcheck.py`):
-  - **The generator screen's drawing:** `ui_gen_draw` 2648. The meter's (`meter_screen.c`) has been past it since 2026-12-03, so this is the safest.
+  - **The generator screen's drawing:** done 2026-12-22 but for its wave loops ([development.md](development.md), "Flash zones"); about 2 ms
+    more a frame on an HDS242S where the emulator said 0.25, so `zoneprof.py --steps` guesses low: time the next ones on the scope. `respcheck.py`'s
+    "last frame" is the scope screen's alone (`status.flush_us`): on the generator and the meter it prints an old one.
   - **The tables of rare commands:** debug 336, gen 336, gateware 288, selfcal 192, refs 128, power, shots, clock and loader 256 in all, with their
     pattern strings about twice that; then the menu rows' (`menu_scpi.c`) 1400. Tables are searched in order, so what comes before `WAV:` and `ACQ:` in
     registration costs every line: measure a reply. The rule in AGENTS.md keeps command tables hot, so it changes with this.

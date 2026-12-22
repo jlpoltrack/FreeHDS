@@ -659,14 +659,13 @@ Commands for the meter are in [scpi.md](scpi.md#meter).
 
 ## Settings kept over power-off
 
-Kept: the screen last shown, timebase, CH1 and CH2 V/div, both with their Fine switches, CH2 on, trigger source, edge, coupling, level (of the
+Kept: the screen last shown, timebase, CH1 and CH2 V/div, both with their Fine switches and vertical positions, CH2 on, trigger source, edge, coupling, level (of the
 coupling in use) and sweep, Acquire's mode, averages, number of segments (not whether they are on) and record length (Hi-res, Average, segments and lengths other than 8K only with FreeHDS's FPGA design), the trigger type, its times, Level 2, Count, Noise reject and Holdoff (only with FreeHDS's FPGA design), Save on Single, the measurement strip's items and channel, Readouts, brightness, Dim after, Auto off, Wake on, the
 meter's function (never a current one), the colour scheme, the trend's span, the diode beep, the dBm reference, the current clamp's factor (not whether it is on), the limit alarm with its limits, the meter log's interval (a log itself stops at power-off), Persistence and Interpolation (only with FreeHDS's FPGA design), the voltage warning's settings, the generator's shape (and Arb's Wave), frequency, amplitude, offset, load, duty and symmetry (its
 output always starts off), the decode protocol with its source, input, baud (CAN: bit rate) and format (the chosen protocol's; Restore defaults resets the others' input and rate too), the horizontal position, Trig point, and which reference waveforms show
 (the references themselves are kept apart, [below](#reference-waveforms)). Also kept, and not touched by
 Restore defaults: the unit's trims, the interleave trims (`:DEBug:ILV`, [internals.md](internals.md#interleave-correction)),
-the zero and `5A` trims of Self calibration (a set for each FPGA design). Channel positions
-are not settable yet, so they are not kept. Settings are written a few seconds after the last change and before every
+the zero and `5A` trims of Self calibration (a set for each FPGA design). Settings are written a few seconds after the last change and before every
 power-off; Settings > System > Restore defaults asks first, then writes the boot defaults at once. They are kept in the scope's data flash (the settings from before are copied there once, at the first start of this build), so
 neither an update over USB or BLE nor a first install by probe resets them. Record format and write rules:
 [internals.md](internals.md#settings-storage).
@@ -736,7 +735,8 @@ above 8 %.
 Battery (thresholds in `src/powermgr.h`). The reading is the cell voltage within about 6 mV from 3.66 to 4.17 V,
 checked with the scope's own meter wired to the cell terminals during a run-down; it runs about 0.1 V high while
 charging. Stock warns at about 3.73 V and switches off at about 3.51 V on this scale (its table for this model; the
-board's own cut-out is not measured). The percentage runs from 0 % at 3.61 V under load (3.80 V is 20 %). While the charger is charging (PB0 low) the icon carries a white bolt and the reading is corrected by 90 mV. The icon is
+board's own cut-out is not measured). The percentage runs from 0 % at 3.61 V under load (3.80 V is 20 %), and is right only off the charger: charging can lift the reading
+much further than the 90 mV taken off (47 % read 100 % minutes after plugging in, on an HDS242S). While the charger is charging (PB0 low) the icon carries a white bolt and the reading is corrected by 90 mV. The icon is
 green, yellow below 40 %, red below 3.75 V (back above 3.80 V); a one-time "Battery low" toast shows on the screen in
 use (again only after the reading has been above 3.85 V); below 3.61 V for 10 s (a reading back above 3.625 V cancels
 the count) a "Battery low" box shows and the scope powers off cleanly, settings written first. While the charger is

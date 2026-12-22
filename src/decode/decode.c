@@ -70,6 +70,7 @@ void dec_reset(struct dec_result *r) {
     r->overflow = false;
     r->lost = 0;
     r->good = 0;
+    r->cut = 0;
 }
 
 bool dec_push(struct dec_result *r, uint32_t start, uint32_t end, uint32_t value, unsigned flags) {
@@ -77,7 +78,10 @@ bool dec_push(struct dec_result *r, uint32_t start, uint32_t end, uint32_t value
         r->overflow = true;
         unsigned k = 0;
         while (k < r->n && r->item[k].end < r->keep) k++;
-        if (!k) return false;
+        if (!k) {
+            if (!r->cut) r->cut = start;
+            return false;
+        }
         r->lost = r->item[k - 1U].end;
         r->n = (uint16_t)(r->n - k);
         memmove(r->item, r->item + k, r->n * sizeof r->item[0]);

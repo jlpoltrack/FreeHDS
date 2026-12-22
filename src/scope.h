@@ -181,9 +181,13 @@ bool scope_set_roll(enum scope_roll m);  // Auto from 100 ms/div (stock), Roll f
 enum scope_roll scope_roll_mode(void);
 // Counts, within +-100 (4 div): stock's position writes. Stopped, the shown record moves (scope_can_zoom), else refused.
 bool scope_set_pos(int ch, int counts);
+#define SCOPE_POS_DEFAULT(ch) ((ch) == 2 ? -50 : 0)  // at power-on without settings: CH2 at -2 div, as stock's
+void scope_pos_restore(int ch, int counts);  // the settings' (Restore defaults too): stopped as well, where stock's record stays put
 // A channel's DC trigger level (uV at the BNC, whatever the source or coupling). A position change clamps it to +-4 div
 // of the new position, so a caller that moves positions and puts them back saves and restores the levels too.
 int32_t scope_level_dc_uv(int ch);
+int32_t scope_level2_dc_uv(int ch);  // and Level 2's
+void scope_level2_dc_restore(int ch, int32_t uv);
 void scope_level_dc_restore(int ch, int32_t uv);  // after the position is back; writes the registers only if it moved
 // Horizontal position h, columns (25 per div), + = trigger point left of centre (docs/internals.md "Horizontal position").
 // Running: sets 15/17; stopped: pans the record; rolling: only stored; pending: it waits for Run.

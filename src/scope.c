@@ -57,7 +57,7 @@ static const uint16_t fb_pos_ch1[RANGE_COUNT] = {0x3AAF, 0x3AA5, 0x3A79, 0x3A43,
 // (the probes are ours: 10X)
 struct scope_core sc = {
     .ch1 = {6, 0, 480000, true, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 6, 0, 0, 0, 1000000, 1000000},
-    .ch2 = {3, -50, 0, false, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 3, 0, 0, -50, 100000, 100000},
+    .ch2 = {3, SCOPE_POS_DEFAULT(2), 0, false, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 3, 0, 0, SCOPE_POS_DEFAULT(2), 100000, 100000},
     .trig = {.source = 1, .sweep = SCOPE_SWEEP_AUTO, .nth = SCOPE_TRIG_NTH_DEFAULT, .low_ns = SCOPE_TRIG_LOW_NS,
              .up_ns = SCOPE_TRIG_UP_NS},
     .tb = TB_BOOT,
@@ -990,9 +990,9 @@ bool scope_set_probe(int ch, int factor) {
 
 // Stock's position change (fpga-registers.md "Vertical"): 37/38, 29, 50 or 51 (with B2-B7), levels. The level
 // keeps its volts unless the new position pushes it past +-4 div. The AC level ignores the position.
-bool scope_set_pos(int ch, int counts) {
+void scope_pos_restore(int ch, int counts) {
     struct chan *c = scope_chan(ch);
-    if ((ch != 1 && ch != 2) || counts < -100 || counts > 100 || (!sc.running && !scope_can_zoom())) return false;
+    if ((ch != 1 && ch != 2) || counts < -100 || counts > 100) return;
     c->pos = (int16_t)counts;
     long vdiv = ranges[c->range].mv;
     int n = cal_trig_counts(c->trig_uv, vdiv), m = level_clamp(c, c->pos, n);
@@ -1003,6 +1003,11 @@ bool scope_set_pos(int ch, int counts) {
     scope_hw->position(ch);
     if (!sc.running) scope_deep_restore();  // the stored record at the new position
     log_printf("CH%d position %d counts: 5%d=%04X", ch, counts, ch == 1 ? 0 : 1, pos_dac(ch, c));
+}
+
+bool scope_set_pos(int ch, int counts) {
+    if ((ch != 1 && ch != 2) || counts < -100 || counts > 100 || (!sc.running && !scope_can_zoom())) return false;
+    scope_pos_restore(ch, counts);
     return true;
 }
 
@@ -1014,6 +1019,16 @@ void scope_level_dc_restore(int ch, int32_t uv) {
     if (c->trig_uv == uv) return;
     c->trig_uv = uv;
     if (!sc.trig.coupling) scope_hw->levels(ch);  // the AC level is what the registers carry in AC
+}
+
+int32_t scope_level2_dc_uv(int ch) { return (ch == 1 || ch == 2) ? scope_chan(ch)->trig2_uv : 0; }
+
+void scope_level2_dc_restore(int ch, int32_t uv) {
+    if (ch != 1 && ch != 2) return;
+    struct chan *c = scope_chan(ch);
+    if (c->trig2_uv == uv) return;
+    c->trig2_uv = uv;
+    if (!sc.trig.coupling) scope_hw->levels(ch);
 }
 
 const struct ilv_cal *scope_ilv(void) { return &ilv; }

@@ -43,7 +43,14 @@ struct settings_ext {
     int32_t alarm_high, alarm_low;  // Meter > Limit alarm: thousandths of its unit (meteralarm.h)
     uint8_t alarm_mode, alarm_unit;
     uint8_t dim_more;          // System > Dim after past the core's four: 1 10 min, 2 30 min; settings_dim()
-    uint8_t spare[16];         // zero
+    // Spare until 2026-12-22, zero: CH1's and CH2's vertical positions in counts (25 a division) from their defaults,
+    // modulo 256: settings_pos()
+    uint8_t pos[2];
+    uint8_t spare0;            // zero
+    // The trigger's levels past 4 divisions from 0 V (a trace moved off the middle), in counts of the source's range; 0:
+    // within them, so trig_mv, level2 or their range_ fields hold it. Those hold the 4 divisions for older builds
+    int16_t level, level2;     // settings_far_level()
+    uint8_t spare[9];          // zero
     uint8_t check;             // settings_ext_seal's: 0 with every byte zero
 };
 
@@ -142,6 +149,9 @@ bool settings_own_trims(const struct settings *s, struct ilv_cal *c);
 void settings_set_own_trims(struct settings *s, const struct ilv_cal *c);
 
 // The block at 256: its check right (zeros pass); seal writes the check
+int settings_pos(const struct settings *s, int ch);  // the default for one off the screen
+void settings_set_pos(struct settings *s, int ch, int counts);
+int64_t settings_far_level(int16_t v, long tip_range_mv, int64_t within_uv);  // ext.level's or level2's uV, else WITHIN_UV
 bool settings_ext_valid(const struct settings_ext *e);
 void settings_ext_seal(struct settings_ext *e);
 // Dim after's choice (powermgr.h). 0.20.0 to 0.21.1 refuse a whole record whose core `dim` is past 3 (5 min), so that

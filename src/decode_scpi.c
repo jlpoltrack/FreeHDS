@@ -32,7 +32,7 @@ static struct dec_cfg {
 #define BITS_MAX 65536U  // samples a whole record has: one channel's, or half of it for each of two
 static uint8_t bits[BITS_MAX / 8U];  // the decoded lines, thresholded; a short record's CH2 on its way to CH1 - CH2
 static struct dec_item items[DECODE_MAX];
-static struct dec_result res = {items, DECODE_MAX, 0, false, 0, 0, 0};
+static struct dec_result res = {items, DECODE_MAX, 0, false, 0, 0, 0, 0};
 static struct decode_status st;
 static bool (*gate)(void);  // false while deep_buffer() is lent to another screen (main.c: the meter's trend)
 static uint32_t done_key;   // the stop and the probes it was made with, and the settings

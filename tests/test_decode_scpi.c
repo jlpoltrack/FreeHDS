@@ -966,8 +966,9 @@ int main(void) {
     decode_scpi_gate(NULL);
     CHECK_Q(":DECode:PROTocol?", "UART");  // settings still answer
 
-    // OpenOSC's protocols we have not built (MAVLINK, SBUS, CRSF, DSHOT since OpenOSC b71adb15): -224, the protocol stays
-    static const char *const unbuilt[] = {"MAVLINK", "SBUS", "CRSF", "DSHOT", "DMX512"};
+    // OpenOSC's protocols we have not built (MAVLINK, SBUS, CRSF, DSHOT since OpenOSC b71adb15, CJTAG and I3C since
+    // OpenOSC f05af46a): -224, the protocol stays
+    static const char *const unbuilt[] = {"MAVLINK", "SBUS", "CRSF", "DSHOT", "DMX512", "CJTAG", "I3C"};
     for (unsigned i = 0; i < sizeof unbuilt / sizeof unbuilt[0]; i++) {
         char line[48];
         snprintf(line, sizeof line, ":DECode:PROTocol %s", unbuilt[i]);
@@ -975,6 +976,8 @@ int main(void) {
         CHECK(scpi_error_pop() == -224);
         CHECK_Q(":DECode:PROTocol?", "UART");
     }
+    q(":DECode:CRSF:BAUD 420000");  // OpenOSC 003eec10's CRSF rate: no CRSF decoder here, so no node
+    CHECK(scpi_error_pop() == -113);
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

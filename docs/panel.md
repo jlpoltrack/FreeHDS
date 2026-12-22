@@ -54,6 +54,13 @@ over SCPI, as the panel sends it, read back equal on the scope).
 Repeated on 2026-12-12 with panel 0.45.0 (merged into the fork): every view, no command error. The fork hides 0.45.0's
 servo tester: it plays a 50 Hz square with a set duty, and the HDS25S's square is always 50 %.
 
+**Panel 0.55.1** (the fork since 2026-12-22): upstream keeps what a device can do in one capability record, so FreeHDS is an adapter of its own,
+`src/caps/freehds.ts`, that takes nothing from the `OPENOSC=` level: steps, limits, decoders and what is off are listed there, by our own
+version where it matters (the triangle from 0.20.0). The profile comes from `SYST:PROF?`, before 0.20.0 from `SYST:MODE?`. On an HDS242S over USB with
+0.22.0: every view, no command error, 22 to 35 frames a second by its own footer (one channel, no signal), 3.47 us/div and 350 mV/div kept
+and stepped from, scope to meter and back in place. Not tried: with a signal, a Bode sweep, over BLE. The meter's 4-20 mA loop and `WAV:POIN:MODE MEAN` are ours too but
+off in the adapter: the panel's HD mean also wants the Display menu's `REDUCTION` row, which we lack, and the loop is untried.
+
 What the panel asks and FreeHDS doesn't answer yet (it copes: single queries, hidden or default controls). These are the
 work the upstream job's panel reviews port:
 

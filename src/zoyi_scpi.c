@@ -1414,6 +1414,7 @@ static const scpi_cmd_t cmds[] = {
     {":SYSTem:MEMory", NULL, q_nan, NULL},
     {":SYSTem:CLOCk:MODE", NULL, q_nan, NULL},
     {":WAVeform:SPECtrum", NULL, q_nan, NULL},
+    {":WAVeform:SPECtrum:DISTortion", NULL, q_nan, NULL},  // OpenOSC e9f1539f: THD+N, SINAD of its FFT; none here
     {":BODE:STATe", NULL, q_nan, NULL},
     {":MEASure:FCNT", NULL, q_fcnt, NULL},
     {":MEASure:FCNT:QUALity", NULL, q_fcnt, (void *)1},

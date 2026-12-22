@@ -45,6 +45,7 @@
 static enum app_mode mode;
 static bool scope_wish = true;  // run state to return to (scope_init leaves it running)
 static bool led_on;
+static bool trend_due;  // the meter's trend waits for its place in the record buffer
 static const char *ver;
 static uint32_t last_poll, frames;
 
@@ -105,7 +106,11 @@ static void leave(enum app_mode m) {
         scope_wish = scope_runs_on();
         if (scope_running()) scope_stop_now();  // stock stops the acquisition for the other screens
         break;
-    case MODE_METER: meter_suspend(); break;
+    case MODE_METER:
+        meter_suspend();
+        meter_ui_lend(NULL);
+        trend_due = false;
+        break;
     default: break;
     }
 }
@@ -118,7 +123,8 @@ static void enter(enum app_mode m, uint32_t now) {
         break;
     case MODE_METER:
         meter_resume();
-        meter_ui_enter(meter_trend_storage(), now);
+        meter_ui_enter(now);
+        trend_due = true;
         break;
     case MODE_GEN: gen_ui_enter(); break;
     default: break;
@@ -207,6 +213,11 @@ void modes_poll(uint32_t now) {
             last_poll = now;
         }
         single_save_poll(now);
+    }
+    // A reply to a host begun on the scope screen may still be read out of the trend's place
+    if (trend_due && res_record_may_read()) {
+        meter_ui_lend(meter_trend_storage());
+        trend_due = false;
     }
     key_light(now);
     if (measured()) powermgr_activity(now);
