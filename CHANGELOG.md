@@ -7,6 +7,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 ## Unreleased
 
 - **SCPI:** `WAV:SPEC:DIST?` (OpenOSC 0.24.3's THD+N and SINAD line of its FFT) answers `NAN` and `-113`, as `WAV:SPEC?` does: no FFT here.
+- **SCPI docs and test:** OpenOSC 0.24's new decoders `DEC:PROT CJTAG` and `I3C` and its `DEC:CRSF:BAUD` are answered as its other decoders we have
+  not built: the protocols `-224`, the node `-113`. No firmware change.
 
 ## 0.22.0 (2026-12-21)
 
