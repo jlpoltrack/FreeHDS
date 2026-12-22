@@ -1340,6 +1340,7 @@ int main(void) {
     CHECK(err() == 0);
     CHECK(strcmp(q("SYST:STAL?"), "NAN") == 0 && err() == -113);  // probes: NAN and -113, so the app hides what needs them
     CHECK(strcmp(q("SYST:BOOT?"), "NAN") == 0 && strcmp(q("WAV:SPEC?"), "NAN") == 0 && strcmp(q("MEAS:FCNT?"), "NAN") == 0);
+    CHECK(strcmp(q("WAV:SPEC:DIST?"), "NAN") == 0 && err() == -113);  // OpenOSC's THD+N and SINAD line: no FFT here, as WAV:SPEC?
     clear_errors();
     CHECK(strcmp(q("*ESR?"), "48") == 0 && strcmp(q("*ESR?"), "0") == 0);  // -113s (32) and -221 (16) above, read once
     q("*ESE 171");  // the client's resync token

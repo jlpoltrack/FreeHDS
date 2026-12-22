@@ -4,6 +4,10 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## Unreleased
+
+- **SCPI:** `WAV:SPEC:DIST?` (OpenOSC 0.24.3's THD+N and SINAD line of its FFT) answers `NAN` and `-113`, as `WAV:SPEC?` does: no FFT here.
+
 ## 0.22.0 (2026-12-21)
 
 - **Current clamp on the meter:** Settings > Meter > Current clamp shows DC and AC mV and V in amperes by the clamp's factor (1, 10 or
