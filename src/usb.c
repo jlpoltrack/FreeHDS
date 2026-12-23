@@ -8,6 +8,7 @@
 #include "board.h"
 #include "hw.h"
 #include "scpi.h"
+#include "usb_desc.h"
 
 // USBD registers (GD32F30x User Manual Rev 3.4, 24.7)
 #define UREG(off) (*(volatile uint32_t *)(USBD_BASE + (off)))
@@ -52,11 +53,6 @@ enum { ST_DISABLED = 0, ST_STALL = 1, ST_NAK = 2, ST_VALID = 3 };
 #define ATTACH_DELAY_MS 20U
 
 // --- descriptors -----------------------------------------------------------------------------------------
-
-static const uint8_t dev_desc[18] = {
-    18, 1, 0x00, 0x02, 0, 0, 0, MPS, USB_VID & 0xFF, USB_VID >> 8, USB_PID & 0xFF, USB_PID >> 8,
-    0x00, 0x01, 1, 2, 3, 1,
-};
 
 // One vendor-specific interface; endpoints as stock's SCPI interface (which declared class 5).
 static const uint8_t cfg_desc[32] = {
@@ -279,7 +275,7 @@ static void ep1_reset_state(bool on) {
 static bool get_descriptor(uint16_t wvalue, uint16_t wlength) {
     uint8_t type = (uint8_t)(wvalue >> 8), idx = (uint8_t)wvalue;
     if (type == 1) {
-        ctl_send(dev_desc, sizeof dev_desc, wlength);
+        ctl_send(usbl_device_desc, sizeof usbl_device_desc, wlength);
     } else if (type == 2 && idx == 0) {
         ctl_send(cfg_desc, sizeof cfg_desc, wlength);
     } else if (type == 3 && idx <= 3) {
@@ -298,6 +294,8 @@ static bool get_descriptor(uint16_t wvalue, uint16_t wlength) {
         ctl_buf[0] = (uint8_t)(2 + 2 * n);
         ctl_buf[1] = 3;
         ctl_send(ctl_buf, ctl_buf[0], wlength);
+    } else if (type == 15) {  // BOS: Windows finds the vendor request below through it
+        ctl_send(usbl_bos_desc, sizeof usbl_bos_desc, wlength);
     } else {
         return false;  // device qualifier (full-speed only) and anything else
     }
@@ -339,7 +337,9 @@ static void handle_setup(const uint8_t *s) {
     bool ok = true;
     ctl_left = 0;
     ctl_zlp = false;
-    if ((rt & 0x60U) != 0) {  // class and vendor requests: none
+    if (rt == 0xC0 && req == USBD_MS_VENDOR_CODE && windex == USBD_MS_DESC_INDEX) {  // Windows only: WinUSB by itself
+        ctl_send(usbl_msos_desc, sizeof usbl_msos_desc, wlength);
+    } else if ((rt & 0x60U) != 0) {  // other class and vendor requests: none
         ok = false;
     } else if (req == 0) {  // GET_STATUS
         ctl_buf[0] = ctl_buf[1] = 0;

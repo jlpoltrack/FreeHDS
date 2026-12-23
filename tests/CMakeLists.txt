@@ -907,7 +907,7 @@ else()
 endif()
 
 # The composite USB device (docs/internals.md "Composite USB"): descriptors, FAT image, mass-storage state machine
-add_executable(test_usb_desc test_usb_desc.c ../src/usb_desc.c)
+add_executable(test_usb_desc test_usb_desc.c ../src/usb_desc.c ../src/usb_desc_loader.c)
 add_executable(test_vfat test_vfat.c ../src/vfat.c ../src/clock.c)
 add_executable(test_msc test_msc.c ../src/msc.c)
 add_executable(test_usb_files test_usb_files.c ../src/usb_files.c ../src/vfat.c ../src/msc.c ../src/textwin.c ../src/log.c ../src/shots.c ../src/scrpng.c
