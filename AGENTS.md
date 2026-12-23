@@ -51,7 +51,10 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   their shut lock bits (the generator's, since the image after stage 7, at stock's off: 0 V), and the firmware's `BENCH_GROUPS` still opens one group at a time. **Users get that image** (owner, 2026-12-21): every group passed its stage on an HDS242S, so `fh_bench_top`, built from a release's
   commit at a fixed seed and packed, is published as a file of that GitHub release (never in git), and the release firmware opens every group.
   The HDS25S is untested under it: the release notes and `docs/gateware.md` say so. It reaches the scope only through our MCU firmware
-  (`oscupdate.py`, the browser flasher: both store it in the data flash, and `gwinstall.c` installs it); no tool writes it to the FPGA's flash for a user. The other exception, agreed by the owner on 2026-12-17: the pin mapping gateware
+  (`oscupdate.py`, the browser flasher: both store it in the data flash, and `gwinstall.c` installs it); no tool writes it to the FPGA's flash for a user. **The HDS2202S's image** (`hds2202s_top`,
+  PR #7; owner, 2026-12-23) may drive every group without our bench stages, marked experimental: its contributor's results on one HDS2202S stand for
+  them, once what it can drive is proven against that board's own stock image. Reason: we have no such scope; its balls and ADC are others than the
+  HDS25's, so our stages prove nothing for it. The other exception, agreed by the owner on 2026-12-17: the pin mapping gateware
   (`gateware/pinmap/`, `docs/gateware-pinmap.md`), built on *likely* pins, may be made into a bitstream
   (`run.py --bitstream`, to `out/`, never in git); it drives only data balls it has found, while NE and NOE are low.
   `rtl/fh_regs.vh` and `docs/gateware-registers.md` change together.
