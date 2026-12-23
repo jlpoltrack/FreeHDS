@@ -1,7 +1,7 @@
 # The HDS200 family: which models FreeHDS can run on
 
 What Owon's firmware packages, their emulation and the EEVblog HDS200 thread say about the HDS25's sister models
-(2026-12-12). **FreeHDS runs on the owner's HDS25S and, since 2026-12-19, on an HDS242S;** nothing here has been tried on another model. The packages (V1.4.1 to V8.8.2)
+(2026-12-12). **FreeHDS runs on the owner's HDS25S and, since 2026-12-19, on an HDS242S, and ran on one HDS2202S on 2026-12-23 ([hds2202s.md](hds2202s.md));** nothing here has been tried on another model. The packages (V1.4.1 to V8.8.2)
 are in `out/firmware/upp/` on the Mac they were fetched on; Owon code and bitstreams stay out of git.
 
 ## Summary
@@ -12,10 +12,10 @@ The HDS252 (50 MHz) is known only from Owon's firmware, which has limits for a "
 | | HDS25, 242, 272 (with or without S) | 100 MHz, early (`HDS2102x_1`) | 100 MHz (`HDS2102x_LS`) | 200 MHz (`HDS2202x_LS`) |
 |---|---|---|---|---|
 | ADC | MXT2088 | HMCAD1511 | LS08D1500 | LS08D1500, clocked by an IDT 8V97051 (OpenHDS) |
-| Top rate, one channel | 250 MS/s | 500 MS/s | 500 MS/s | 1 GS/s |
+| Top rate, one channel | 250 MS/s | 500 MS/s | 500 MS/s | 1 GS/s, also with two |
 | ADC and clock setup at boot (`FE`/`FF` writes) | none | 34 | 44 | 44 |
-| FPGA | EG4X20, the same image on all with V8 firmware | same chip ID, another image | same chip ID, another image | same chip ID (OpenHDS), not seen by us |
-| FreeHDS | HDS25S, HDS242S; the others prepared, untested | no | no | no |
+| FPGA | EG4X20, the same image on all with V8 firmware | same chip ID, another image | same chip ID, another image | EG4X20, another image |
+| FreeHDS | HDS25S, HDS242S; the others prepared, untested | no | no | HDS2202S: runs with its own FPGA image, no installer yet ([hds2202s.md](hds2202s.md)); without the S untested |
 
 The S is the generator. Every package carries the same FPGA IDCODE (`00014C35`), so the chip type is one; the images are
 not interchangeable, as the pins may be wired differently.
@@ -107,12 +107,19 @@ The 242/272 differ from the HDS25S in one point of that decision: Owon's downloa
 
 ## The 100 and 200 MHz models
 
-One port for the LS08D1500 boards, with the 200 MHz model as a step on top: the same CPU program (V4.7.1 for the
-HDS2102S_LS is byte-identical to V8.8.2) drives both. It would need:
+The LS08D1500 boards share much: the same CPU program (V4.7.1 for the HDS2102S_LS is byte-identical to V8.8.2) drives both. What they need
+beyond the other models:
 
 - the ADC and clock setup over `FE`/`FF`, and gain set in the ADC instead of by `59`/`5A`/`D0`
 - its own V/div codes in `2A`/`58` with the channels swapped, `2E` inverted, the ADC re-aligned when the scope screen opens
 - window, trigger-delay and rate tables for 4 samples per FPGA clock, and for 8 on the 200 MHz model
 - on the 200 MHz model, its clock chip and its faster front end (BUF802)
+
+**The 200 MHz one is ported** ([hds2202s.md](hds2202s.md), 2026-12-22): its own image from the same gateware, `src/adc_ls.c` for the converter and its
+clock chip, the front end and the rates; checked against stock's emulated writes, in simulation and on one HDS2202S. The channels are swapped in its pin
+file, not in the firmware. Missing: an installer that takes the board, its bandwidth measured, other units.
+
+The 100 MHz LS board isn't: `src/model.c` doesn't know its string, so everything is refused on it as before. The converter is the same, so `adc_ls.c` and the image are where a port
+would start, with four samples a clock.
 
 The early HMCAD1511 board is a third variant: the HDS25's V/div codes, but its own ADC setup. Each needs a unit to test on.
