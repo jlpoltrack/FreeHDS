@@ -37,7 +37,7 @@ int main(int argc, char **argv) {
     fd_stock_volume(4096, 1);
     df_init(&fd_bus);
     if (df_open() != DF_READY) return 2;
-    gwi_init(blocked, GWI_STOCK_CRC);
+    gwi_init(blocked, GWI_STOCK_CRC, GWI_MAP_VERSION);
     scpi_init("1", "test");
     gateware_scpi_register(&hw);
     char line[SCPI_LINE_MAX + 2], text[512];

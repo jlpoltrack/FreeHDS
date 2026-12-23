@@ -8,10 +8,12 @@
 #define REC_MODEL 0x3CU
 #define REC_MODEL_LEN 20U
 
-// What follows "HDS2" on each board, before the optional S and the "_1" ("HDS2-25-2S_1", "HDS242S_1")
+// What follows "HDS2" on each, before the optional S and the end ("HDS2-25-2S_1", "HDS242S_1", "HDS2202S_LS")
 static const struct {
-    const char *tail, *digits;
-} boards[] = {{"-25-2", "25"}, {"-25", "25"}, {"42", "242"}, {"52", "252"}, {"72", "272"}};
+    const char *tail, *digits, *end;
+    enum model_board board;
+} boards[] = {{"-25-2", "25", "_1", BOARD_HDS25}, {"-25", "25", "_1", BOARD_HDS25}, {"42", "242", "_1", BOARD_HDS25},
+              {"52", "252", "_1", BOARD_HDS25},   {"72", "272", "_1", BOARD_HDS25}, {"202", "2202", "_LS", BOARD_LS200}};
 
 static void set_name(struct model *m, const char *digits) {
     char *p = m->name;
@@ -32,14 +34,16 @@ SLOW void model_parse(const uint8_t *rec, struct model *m) {
             if (strncmp(s + 4, boards[i].tail, n) != 0) continue;
             const char *rest = s + 4 + n;
             bool gen = *rest == 'S';
-            if (strcmp(rest + gen, "_1") != 0) continue;
+            if (strcmp(rest + gen, boards[i].end) != 0) continue;
             m->known = true;
+            m->board = boards[i].board;
             m->gen = gen;
             set_name(m, boards[i].digits);
             return;
         }
     }
     m->known = false;
+    m->board = BOARD_HDS25;
     m->gen = true;
     set_name(m, "25");
 }

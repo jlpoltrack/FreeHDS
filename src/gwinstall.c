@@ -21,7 +21,7 @@ static const uint16_t ends[P_N] = {30, 60, 90, 300, 540, 560, 90, 750, 970, 1000
 
 static struct {
     const char *(*blocked)(void);
-    uint32_t stock_crc;
+    uint32_t stock_crc, map;
     struct gwi_status st;
     enum phase phase;
     int from;  // permille at the phase's start
@@ -29,11 +29,14 @@ static struct {
     uint32_t at, sum;
 } G;
 
-void gwi_init(const char *(*blocked)(void), uint32_t stock_crc) {
+void gwi_init(const char *(*blocked)(void), uint32_t stock_crc, uint32_t map) {
     G.blocked = blocked;
     G.stock_crc = stock_crc;
+    G.map = map;
     G.st = (struct gwi_status){.msg = ""};
 }
+
+bool gwi_fits(const struct gws_info *i) { return i->version == G.map; }
 
 bool gwi_active(void) { return G.st.state == GWI_BUSY; }
 void gwi_status(struct gwi_status *st) { *st = G.st; }
@@ -60,7 +63,7 @@ const char *gwi_start(enum gwi_target t) {
     if (why) return why;
     if (t == GWI_FREEHDS) {
         if (!gws_info(&G.img)) return "No FPGA image stored";
-        if (G.img.version != GWI_MAP_VERSION) return "Image needs other firmware";
+        if (!gwi_fits(&G.img)) return "Image needs other firmware";
     }
     G.st = (struct gwi_status){.state = GWI_BUSY, .target = t, .msg = ""};
     G.at = G.sum = 0;

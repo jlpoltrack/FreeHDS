@@ -9,7 +9,7 @@ static struct {
     unsigned bad, tries;     // bad readings, recoveries, in a row
     uint32_t polled, since;  // the last reading; when the fault was seen, or the last recovery
     uint32_t recovered;
-    bool shown;
+    bool shown, adc_shown;
     const char *why;
 } g;
 
@@ -18,6 +18,9 @@ static const char text_again[] = "The FPGA keeps losing its setup.\nOutputs are 
                                  "load stock's:\ngateware.py reload golden";
 static const char text_gone[] = "The FPGA stopped or runs another\ngateware: its outputs can't be set.\n"
                                 "Disconnect Gen Out, then switch\noff and on.";
+
+static const char text_adc[] = "The scope's ADC gives no clock:\nno trace can be taken. Meter and\ngenerator still work.\n"
+                               "Switch off and on.";
 
 void gwfault_init(const struct gwfault_ops *o) {
     ops = o;
@@ -57,9 +60,17 @@ SLOW static void wait_up(uint32_t now, enum scope_fpga_state s) {
     }
 }
 
+// Said once a failure: a new try, or the clock back, ends it
+SLOW static void adc_poll(void) {
+    bool dead = ops->adc_dead();
+    if (dead && !g.adc_shown) ops->adc_show(text_adc);
+    g.adc_shown = dead;
+}
+
 void gwfault_poll(uint32_t now) {
     if (!ops || now - g.polled < GWFAULT_POLL_MS) return;
     g.polled = now;
+    if (g.phase == GWFAULT_OK && ops->adc_dead) adc_poll();
     enum scope_fpga_state s = ops->state();
     if (g.phase == GWFAULT_OK) {
         if (s == SCOPE_FPGA_OK) g.bad = 0;

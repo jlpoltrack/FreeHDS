@@ -115,7 +115,7 @@ One model a process:
 | `gw_open(cfg)`, `gw_close()` | start (reset held fh_top's 65,538 clocks, registers random from a seed) and end |
 | `gw_write(i, v)`, `gw_read(i)` | one bus access, pin by pin; a test's `fpga_write` and `fpga_read` call them |
 | `gw_run_clocks(n)`, `gw_run_us(us)` | time passes; `gw_clocks()`, `gw_time_ns()` since the start |
-| `gw_millis()`, `gw_ms_ns()` | the MCU's milliseconds since the start, for `board_millis`, and the model's ns in each: 1,000,000, in the quick model 289,000 |
+| `gw_millis()`, `gw_ms_ns()` | the MCU's milliseconds since the start, for `board_millis`, and the model's ns in each: 1,000,000, in the quick model 331,000 |
 | `gw_adc_source(fn, user)` | `fn` gives each clock's four ADC bytes, as the pads' DDR registers take them (else 0) |
 | `gw_get_pins(&p)` | the pins: ADC clock and phase steps, front end, DAC, generator, backlight, buzzer, reloads asked |
 | `gw_panel_frames()`, `gw_panel_frame()` | complete frames, and the last (320 x 240 RGB565) from the panel's pins |

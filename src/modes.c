@@ -105,6 +105,7 @@ static void leave(enum app_mode m) {
         scope_ui_single_save_clear();  // a save not yet started would show another screen
         scope_wish = scope_runs_on();
         if (scope_running()) scope_stop_now();  // stock stops the acquisition for the other screens
+        scope_away();
         break;
     case MODE_METER:
         meter_suspend();
