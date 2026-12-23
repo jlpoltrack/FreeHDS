@@ -141,7 +141,7 @@ SLOW = {"panel": 900, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34,
         "persist": 600, "live": 600, "curve": 140}
 
 
-TOPS = ("fh_top", "fh_bus_top", "fh_bench_top")     # the full image, stage 2's, the later stages' (tools/gw_build.py)
+TOPS = ("fh_top", "fh_bus_top", "fh_bench_top", "hds2202s_top")     # the full image, stage 2's, the later stages' (tools/gw_build.py)
 
 
 def lint():
