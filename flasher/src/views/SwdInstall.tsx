@@ -8,9 +8,11 @@ import wiring from '../assets/swd-wiring.jpg';
 import { Swd } from '../swd/adi';
 import { Dap, type Transport } from '../swd/dap';
 import {
-  backup, backupName, checkDump, checkInstall, checkRestore, contact, identify, install, restore, sha256, SWD_HZ,
+  backupName, checkDump, checkInstall, checkRestore, contact, identify, install, restore, sha256, SWD_HZ,
   type Report, type RestoreCheck, type Target,
 } from '../swd/gd32';
+import { pageBackup } from '../swd/spiflash';
+import { zip } from '../zip';
 import { fetchRelease, fetchReleaseFile, releaseEntry } from '../fw/release';
 import { openProbe, pickProbe } from '../swd/webusb';
 import { Btn, download } from '../ui';
@@ -20,7 +22,7 @@ type Picked = { name: string; data: Uint8Array; sha: string };
 type Image = Picked & { problems: string[] };
 type SwdState = {
   open: boolean; busy: Busy; probe: string; target: Target | null;
-  saved: { uid: string; sha: string } | null; // the backup of this session
+  saved: { uid: string; sha: string; why: string } | null; // the backup of this session; why it has the MCU's flash alone
   image: Image | null;
   rel: { version: string; image: Image } | null; relNote: string; // the release's install.bin, kept across a close
   dump: (Picked & { problem: string | null; check: RestoreCheck | null }) | null;
@@ -110,12 +112,26 @@ async function connect() {
   }
 }
 
+const stay = (e: BeforeUnloadEvent) => e.preventDefault(); // a closed page would leave the scope stopped
+
 const runBackup = () => step('backup', async (sw) => {
-  const { flash, meta } = await backup(sw, report);
-  download(backupName(meta.uid, 'bin'), new Blob([flash as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
-  download(backupName(meta.uid, 'json'), new Blob([JSON.stringify(meta, null, 2) + '\n'], { type: 'application/json' }));
-  put({ saved: { uid: meta.uid, sha: meta.sha256 } });
-  say(`saved ${backupName(meta.uid, 'bin')} and .json`);
+  window.addEventListener('beforeunload', stay);
+  try {
+    const { flash, meta, full, why } = await pageBackup(sw, report);
+    if (full) {
+      const name = backupName(meta, 'backup.zip');
+      download(name, new Blob([zip(name.replace(/\.zip$/, ''), full.files) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
+      say(`saved ${name}`);
+    } else {
+      download(backupName(meta, 'flash.bin'), new Blob([flash as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
+      download(backupName(meta, 'flash.json'), new Blob([JSON.stringify(meta, null, 2) + '\n'], { type: 'application/json' }));
+      say(`the rest failed: ${why}`);
+      say(`saved the MCU's flash alone: ${backupName(meta, 'flash.bin')} and .json`);
+    }
+    put({ saved: { uid: meta.uid, sha: meta.sha256, why } });
+  } finally {
+    window.removeEventListener('beforeunload', stay);
+  }
 });
 
 const finish = async (done: 'install' | 'restore') => {
@@ -190,7 +206,9 @@ function FilePick({ label, file, disabled, onPick }: { label: string; file: Pick
   );
 }
 
-const PHASE: Record<string, string> = { read: 'Reading', erase: 'Erasing', program: 'Programming', verify: 'Verifying' };
+const PHASE: Record<string, string> = {
+  read: 'Reading the MCU', dataflash: 'Reading the data flash', fpgaflash: "Reading the FPGA's flash", erase: 'Erasing', program: 'Programming', verify: 'Verifying',
+};
 
 export function SwdInstallDialog() {
   const s = useSwd();
@@ -239,12 +257,16 @@ export function SwdInstallDialog() {
               )}
             </Section>
             <Section n={2} title="Back up this unit">
-              <p className="mt-1 text-sm text-muted">Reads all 512 KB twice and saves <span className="font-mono">hds25s-&lt;unit ID&gt;-flash.bin</span> and
-                {' '}<span className="font-mono">.json</span>. Keep both: they are the only way back to stock. About 15 seconds.</p>
+              <p className="mt-1 text-sm text-muted">Saves Owon's firmware, this scope's calibration, its data flash and the FPGA's flash in
+                {' '}one file, <span className="font-mono">&lt;model&gt;-&lt;unit ID&gt;-backup.zip</span>. Keep it: it is the only way back to stock.</p>
+              <p className="mt-1 text-sm text-muted">Takes about 5 minutes. The scope stops during it and restarts by itself: don't press its
+                {' '}keys, close this page or unplug the probe.</p>
               <Btn className="mt-2" onClick={() => void runBackup()} disabled={!live}>
                 {busy === 'backup' ? <><Loader2 size={13} className="animate-spin" /> Reading…</> : <><HardDriveDownload size={13} /> Back up</>}
               </Btn>
-              {backedUp && <p className="mt-2 overflow-x-auto whitespace-nowrap font-mono text-xs text-success">Saved: sha256 {saved.sha}</p>}
+              {backedUp && saved.why && <p className="mt-2 text-sm text-amber">Only the MCU's flash was saved: {saved.why}. That is
+                {' '}the part an install changes, so you can go on, or back up again for the rest.</p>}
+              {backedUp && <p className="mt-2 overflow-x-auto whitespace-nowrap font-mono text-xs text-success">Saved: MCU flash sha256 {saved.sha}</p>}
             </Section>
             <Section n={3} title="Install FreeHDS">
               {fromRel ? (
@@ -270,8 +292,8 @@ export function SwdInstallDialog() {
               </div>
             </Section>
             <Section n={4} title="Restore stock firmware">
-              <p className="mt-1 text-sm text-muted">From this unit's backup: writes the dump's app range back, with the same checks.</p>
-              <FilePick label="Choose hds25s-…-flash.bin…" file={dump} disabled={!!busy}
+              <p className="mt-1 text-sm text-muted">From this unit's backup, unzipped: writes the dump's app range back, with the same checks.</p>
+              <FilePick label="Choose gd32f303-flash-a.bin, or …-flash.bin…" file={dump} disabled={!!busy}
                 onPick={(f) => void pick(f).then((p) => p && put({ dump: { ...p, problem: checkDump(p.data), check: null }, confirm: false }))} />
               {dump?.problem && <p className="mt-2 text-sm text-amber">{dump.problem}</p>}
               {dump?.check && (
