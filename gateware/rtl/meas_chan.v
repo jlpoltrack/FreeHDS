@@ -1,13 +1,13 @@
 // One channel's measurements over a trace pass's points in view, published when the pass is shown, and the levels its
 // next pass uses, from the last published set with points (docs/gateware-registers.md "Measurements"). Sums are as wide
 // as they can get: a pass has under 300 x 256 = 76,800 points in view, and the widths and times it sums never overlap.
-module meas_chan (
+module meas_chan #(parameter WIDE = 1) (       // 0: lo_in and hi_in have 0 in their low bytes
     input                    clk,
     input                    rst,
     input                    clr,       // a pass begins; in step with the points, never with one
     input                    v,         // a point of this channel
-    input      signed [15:0] lo,
-    input      signed [15:0] hi,
+    input             [15:0] lo_in,
+    input             [15:0] hi_in,
     input             [15:0] idx,       // its place among the points in view
     input              [8:0] unit,      // a count in the pass's points: the hysteresis's least
     input                    over,      // the pass is over, at least 4 clocks after its last point
@@ -19,6 +19,7 @@ module meas_chan (
     output            [63:0] r_set      // its words, the first in bits 15:0
 );
     localparam signed [15:0] MAX16 = 16'sh7FFF, MIN16 = -16'sh8000;
+    wire signed [15:0] lo = {lo_in[15:8], WIDE != 0 ? lo_in[7:0] : 8'd0}, hi = {hi_in[15:8], WIDE != 0 ? hi_in[7:0] : 8'd0};
     localparam [1:0] UNK = 2'd0, LOW = 2'd1, HIGH = 2'd2;
 
     // Levels: from the last published MAX and MIN with points, five clocks on
@@ -48,6 +49,8 @@ module meas_chan (
     reg         [15:0] last_r, last_f, st_r, st_f, i2;
     reg                e_rise, e_pw, e_nw, e_rt, e_ft;
     reg         [15:0] d_pw, d_nw, d_rt, d_ft;
+    wire        [16:0] mx_d = {mx[15], mx} - {hi1[15], hi1};    // below 0: a new highest. Subtracted, the carry is quicker than
+    wire        [16:0] mn_d = {lo1[15], lo1} - {mn[15], mn};    // TD's compare; and a new lowest
     // S3: the sums of squares, edges, widths and times
     reg         [47:0] sumsq;
     reg         [15:0] r_cnt, r_first, r_last, pw_cnt, nw_cnt, rt_cnt, ft_cnt;
@@ -62,10 +65,19 @@ module meas_chan (
     reg         [63:0] set [0:15];
     integer            j;
     assign r_set = set[r_at];
+    reg         [63:0] row_l, row_h, row;       // picked in two clocks, of rows 0-3 and 4-6, written in the next (timing)
+    reg         [3:0]  row_at, row_to;
+    reg                row_we, row_go;
+    initial {row_l, row_h, row, row_at, row_we, row_to, row_go} = 202'd0;
     always @(posedge clk) begin
-        if (c_we) set[c_at] <= all[{c_at[2:0], 6'd0} +: 64];
+        row_l <= all[{1'b0, c_at[1:0], 6'd0} +: 64];
+        row_h <= all[{1'b1, c_at[1:0], 6'd0} +: 64];
+        {row_at, row_we} <= {c_at, c_we};
+        row   <= row_at[2] ? row_h : row_l;
+        {row_to, row_go} <= {row_at, row_we};
+        if (row_go) set[row_to] <= row;
     end
-    wire unused = &{1'b0, dqa[5:0], dq[24:23], dq[10:0], ql1[31], qh1[31], lv_sum[0]};
+    wire unused = &{1'b0, dqa[5:0], dq[24:23], dq[10:0], ql1[31], qh1[31], lv_sum[0], mx_d[15:0], mn_d[15:0]};
     initial begin
         {lv_max, lv_min, mid, p10, p90, dif, q, hy, upper, lower, dqa, dqb, dq5} = {80'd0, 17'd0, 26'd0, 36'd0, 67'd0};
         lv_unit = 9'd256;
@@ -84,6 +96,8 @@ module meas_chan (
         up = !(&c[15:1] && (c[0] || e));
     endfunction
     reg                rt_up, ft_up;
+    reg                some_n;          // n isn't 0, a clock late: it stands still long before pub
+    initial some_n = 1'b0;
     initial {rt_up, ft_up} = 2'b11;
     always @(posedge clk) begin
         // Levels: mid = (MAX + MIN) / 2, hysteresis the larger of 1/8 the range and a count, 10 % at 205 / 2048
@@ -112,8 +126,8 @@ module meas_chan (
         {e_rise, e_pw, e_nw, e_rt, e_ft} <= 5'd0;
         sq2 <= {1'b0, ql1[30:0]} + {1'b0, qh1[30:0]};
         if (v1) begin
-            if (hi1 > mx) mx <= hi1;
-            if (lo1 < mn) mn <= lo1;
+            if (mx_d[16]) mx <= hi1;
+            if (mn_d[16]) mn <= lo1;
             n   <= n + 17'd1;
             sum <= sum + {{17{s1[16]}}, s1};
             // a rise when high passes the upper level, a fall when low passes the lower; unknown until either
@@ -157,7 +171,8 @@ module meas_chan (
             if (!with_prev || mx > f_mx) f_mx <= mx;
             if (!with_prev || mn < f_mn) f_mn <= mn;
         end
-        if (pub && n != 17'd0) {lv_max, lv_min, lv_unit} <= {mx, mn, unit};
+        some_n <= n != 17'd0;
+        if (pub && some_n) {lv_max, lv_min, lv_unit} <= {mx, mn, unit};
         if (rst) begin
             {v1, c1, v2, c2, c3, c4, e_rise, e_pw, e_nw, e_rt, e_ft} <= 11'd0;
             {lv_max, lv_min, lv_unit} <= {32'd0, 9'd256};

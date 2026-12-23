@@ -1,14 +1,19 @@
 // trig_place alone against its formula at full width: every DIV, both lanes, the place 14 clocks after go, and a go
-// that comes before the last one's end
+// that comes before the last one's end. Half of them with the place told in samples of 1 ns (eight)
 `timescale 1ns/1ps
 module tb_place;
     reg clk = 0, rst = 1, go = 0, lane = 0;
     always #4 clk = !clk;
     reg         [24:0] sub = 0, per = 1;
     reg         [7:0]  back = 0;
+    reg                eight = 0;
+    reg signed  [11:0] fine = 0;
+    reg         [1:0]  fast = 0;
+    integer            wide = 0;
     wire signed [10:0] place;
     wire               ok;
-    trig_place dut (.clk(clk), .rst(rst), .go(go), .sub(sub), .lane(lane), .back(back), .per(per), .place(place),
+    trig_place dut (.clk(clk), .rst(rst), .go(go), .sub(sub), .lane(lane), .back(back), .per(per), .eight(eight),
+                    .fine(fine), .fast(fast), .place(place),
                     .ok(ok));
     integer i, n, bits, errors = 0, big = 0;
     reg signed [39:0] num, want;
@@ -26,6 +31,18 @@ module tb_place;
             back = $random;
             num  = $signed({15'd0, sub}) * 256 + (lane ? 256 : 0) - $signed({32'd0, back});
             want = num / $signed({15'd0, per});     // towards 0
+            eight = $random;
+            if (eight) begin
+                wide = wide + 1;
+                fine = $signed($unsigned($random) % 3841) - 2048;
+                fast = $random;
+                if (fast != 0) begin                // every clock a window: sub is 0, the place inside a word's samples
+                    sub  = 0;
+                    fine = $signed($unsigned($random) % (511 * (8 >> fast))) - 255;
+                end
+                num  = $signed({15'd0, sub}) * 2048 + fine;
+                want = num / (fast == 0 ? $signed({15'd0, per}) * 8 : 8 >> fast);
+            end
             @(posedge clk) #1 go = 1;
             @(posedge clk) #1 go = 0;
         end
@@ -48,8 +65,8 @@ module tb_place;
                                           place, n, want, sub, lane, back, per);
             end
         end
-        if (errors != 0 || big < 5000) $display("FAIL place: %0d wrong, %0d past the old width", errors, big);
-        else $display("PASS place (%0d at more than 510 clocks a point)", big);
+        if (errors != 0 || big < 5000 || wide < 5000) $display("FAIL place: %0d wrong, %0d past the old width", errors, big);
+        else $display("PASS place (%0d at more than 510 clocks a point, %0d told in samples of 1 ns)", big, wide);
         $finish;
     end
 endmodule

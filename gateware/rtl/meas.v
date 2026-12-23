@@ -1,7 +1,10 @@
 // Measurements of each shown trace pass and the two frequency counters, read through MEAS_IDX and MEAS_DATA
 // (docs/gateware-registers.md "Measurements"). Counter CH1 takes lane A, CH2 lane B, with that channel's levels.
 `include "fh_regs.vh"
-module meas #(parameter [16:0] MS = 17'd125000) (      // clocks a millisecond
+module meas #(
+    parameter [16:0] MS = 17'd125000,   // clocks a millisecond
+    parameter WIDE = 1                  // 0: a point's low byte is always 0
+) (
     input               clk,
     input               rst,
     input               wr,
@@ -27,35 +30,41 @@ module meas #(parameter [16:0] MS = 17'd125000) (      // clocks a millisecond
     input signed [7:0]  s_b
 );
     // S0: the point; its index among those in view is cnt, which counts the points S0 held (off take's long path)
-    reg         c0, t0, va0, vb0;
+    reg         c00, c0, t0, va0, vb0;  // a pass's first point comes 8 clocks after go at the least: its clearing waits one
     reg  [15:0] al0, ah0, bl0, bh0, cnt;
     reg  [8:0]  unit0;                  // the pass's, till the next begins
     wire [63:0] w_a, w_b;
+    initial c00 = 1'b0;
     initial {c0, t0, va0, vb0, al0, ah0, bl0, bh0, cnt, unit0} = {4'd0, 80'd0, 9'd256};
     always @(posedge clk) begin
-        {c0, t0, va0, vb0} <= {go, take, take && ea, take && eb};
+        c00 <= go && !rst;
+        {c0, t0, va0, vb0} <= {c00, take, take && ea, take && eb};
         {al0, ah0, bl0, bh0} <= {al, ah, bl, bh};
         cnt <= c0 ? 16'd0 : cnt + {15'd0, t0};
         if (go) unit0 <= unit;
         if (rst) {c0, t0, va0, vb0} <= 4'd0;
     end
     // Published in two banks of LUT memory: at done the hidden one shows and takes the pass's seven rows, one a clock.
-    // So row k follows SEQ by k clocks, far sooner than a read of SEQ, a write of MEAS_IDX and a read can reach it
+    // So row k follows SEQ by k + 4 clocks, far sooner than a read of SEQ, a write of MEAS_IDX and a read can reach it
     reg  [6:0]  idx;                    // MEAS_IDX
     reg  [2:0]  c_row;
     reg         bank, some;             // some: a set was published since the reset
-    wire        c_we = done || c_row != 3'd0;
-    wire [3:0]  c_at = {bank ^ done, c_row}, r_at = {bank, idx[4:2]};
+    reg         c_we;                   // a clock on: they choose among the sums in both channels (timing)
+    reg  [3:0]  c_at;
+    initial {c_we, c_at} = 5'd0;
+    wire        c_go = done || c_row != 3'd0;
+    wire [3:0]  r_at = {bank, idx[4:2]};
     initial {c_row, bank, some} = 5'd0;
     always @(posedge clk) begin
-        if (c_we) c_row <= c_row == 3'd6 ? 3'd0 : c_row + 3'd1;
+        {c_we, c_at} <= {c_go && !rst, bank ^ done, c_row};
+        if (c_go) c_row <= c_row == 3'd6 ? 3'd0 : c_row + 3'd1;
         if (done) {bank, some} <= {!bank, 1'b1};
         if (rst) {c_row, bank, some} <= 5'd0;
     end
-    meas_chan ch_a (.clk(clk), .rst(rst), .clr(c0), .v(va0), .lo(al0), .hi(ah0), .idx(cnt), .unit(unit0),
+    meas_chan #(.WIDE(WIDE)) ch_a (.clk(clk), .rst(rst), .clr(c0), .v(va0), .lo_in(al0), .hi_in(ah0), .idx(cnt), .unit(unit0),
                     .over(over), .with_prev(with_prev), .pub(done), .c_we(c_we), .c_at(c_at), .r_at(r_at),
                     .r_set(w_a));
-    meas_chan ch_b (.clk(clk), .rst(rst), .clr(c0), .v(vb0), .lo(bl0), .hi(bh0), .idx(cnt), .unit(unit0),
+    meas_chan #(.WIDE(WIDE)) ch_b (.clk(clk), .rst(rst), .clr(c0), .v(vb0), .lo_in(bl0), .hi_in(bh0), .idx(cnt), .unit(unit0),
                     .over(over), .with_prev(with_prev), .pub(done), .c_we(c_we), .c_at(c_at), .r_at(r_at),
                     .r_set(w_b));
 
@@ -64,6 +73,10 @@ module meas #(parameter [16:0] MS = 17'd125000) (      // clocks a millisecond
     reg  [7:0]  f_gap;
     reg  [16:0] pre;
     reg         g_end;
+    reg  [15:0] ms_1, gate_1;           // ms and one, the gate's length, and whether the first is the second or past it: found in
+    reg         hi_gt, hi_eq, lo_ge;    // halves over four clocks (timing), as both stand still for the rest of the millisecond
+    reg         ms_n;
+    initial {ms_1, gate_1, hi_gt, hi_eq, lo_ge, ms_n} = {16'd1, 16'd100, 4'd0};
     wire        tick = pre == MS - 17'd1;
     wire [15:0] g_seq_a, g_seq_b;
     wire [31:0] g_edges_a, g_edges_b;
@@ -72,8 +85,14 @@ module meas #(parameter [16:0] MS = 17'd125000) (      // clocks a millisecond
     always @(posedge clk) begin
         f_gap <= hyst < 8'd12 ? 8'd12 : hyst;
         pre   <= tick ? 17'd0 : pre + 17'd1;
-        g_end <= tick && ms + 16'd1 >= (gate == 16'd0 ? 16'd1 : gate);
-        if (tick) ms <= ms + 16'd1 >= (gate == 16'd0 ? 16'd1 : gate) ? 16'd0 : ms + 16'd1;
+        ms_1   <= ms + 16'd1;
+        gate_1 <= gate == 16'd0 ? 16'd1 : gate;
+        hi_gt  <= ms_1[15:8] > gate_1[15:8];
+        hi_eq  <= ms_1[15:8] == gate_1[15:8];
+        lo_ge  <= ms_1[7:0] >= gate_1[7:0];
+        ms_n   <= hi_gt || (hi_eq && lo_ge);
+        g_end <= tick && ms_n;
+        if (tick) ms <= ms_n ? 16'd0 : ms_1;
         if (done) seq <= seq + 16'd1;
         if (wr && wa == `R_FREQ_GATE) gate <= wd;
         if (wr && wa == `R_FREQ_LEVEL) f_lvl <= wd;

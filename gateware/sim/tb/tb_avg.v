@@ -19,12 +19,13 @@ module tb_avg;
                             .log2n(log2n), .first(first), .place(place[10:7]), .total(total), .req(req), .addr(addr),
                             .gnt(gnt), .val(val), .rdata(rdata), .we(we), .waddr(waddr), .wdata(wdata), .busy(busy),
                             .done(done), .count(count), .full(full));
-    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+    wire [AW-2:3] raddr_h;
+    record_port #(.AW(AW)) port_r (.clk(clk), .rst(rst), .c_req(1'b0), .c_addr({AW{1'b0}}),
                                    .a_req(r_req || deny), .a_addr(r_addr), .a_gnt(r_gnt), .a_val(r_val),
                                    .b_req(req), .b_addr(addr), .b_gnt(gnt), .b_val(val), .a_mask({AW{1'b1}}),
-                                   .a_base({AW{1'b0}}), .b_mask({AW{1'b1}}), .b_base({AW{1'b0}}), .raddr(raddr));
-    record_mem #(.AW(AW)) mem (.clk(clk), .we(load || we), .waddr(load ? l_addr : waddr),
-                               .wdata(load ? l_data : wdata), .raddr(raddr), .rdata(rdata));
+                                   .a_base({AW{1'b0}}), .b_mask({AW{1'b1}}), .b_base({AW{1'b0}}), .raddr(raddr), .raddr_h(raddr_h));
+    record_mem #(.AW(AW)) mem (.clk(clk), .wlg(2'd0), .wwide(128'd0), .we(load || we), .waddr(load ? l_addr : waddr),
+                               .wdata(load ? l_data : wdata), .raddr(raddr), .raddr_h(raddr_h), .rdata(rdata));
     integer fi, fo, got, t, n, caps, words, stalls, cut, i, j, k, errors = 0, at, p, rl, writes = 0, runs = 0;
     reg [15:0] w;
     reg [1023:0] name;
@@ -74,8 +75,8 @@ module tb_avg;
                     #1 if (busy || req || writes != 0 || count != 0 || full) errors = errors + 1;
                     $fwrite(fo, "cut\n");
                 end else begin
-                    // 3 clocks for 2 averages, and the pipeline's 12
-                    if (k == 0 && i > (3 * n + 1) / 2 + 12) begin
+                    // 3 clocks for 2 averages, and the pipeline's 14
+                    if (k == 0 && i > (3 * n + 1) / 2 + 14) begin
                         errors = errors + 1;
                         if (errors < 10) $display("%0d averages took %0d clocks", n, i);
                     end
@@ -87,7 +88,7 @@ module tb_avg;
                     for (i = 0; i < n; i = i + 1) begin
                         #1 {r_req, r_addr} = {1'b1, i[AW-1:0]};
                         @(posedge clk) #1 r_req = 0;
-                        repeat (2) @(posedge clk);
+                        repeat (4) @(posedge clk);
                         #1 if (!r_val) errors = errors + 1;
                         $fwrite(fo, " %h", rdata);
                         @(posedge clk);

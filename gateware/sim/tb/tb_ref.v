@@ -18,11 +18,12 @@ module tb_ref;
     wire     [15:0]   rdata, rd, below, s_below;
     wire              t_req, t_gnt, t_val, o_gnt, o_val;
     wire     [AW-1:0] p_mask, p_base;
-    record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
-    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+    wire [AW-2:3] raddr_h;
+    record_mem #(.AW(AW)) mem (.clk(clk), .wlg(2'd0), .wwide(128'd0), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .raddr_h(raddr_h), .rdata(rdata));
+    record_port #(.AW(AW)) port_r (.clk(clk), .rst(rst), .c_req(1'b0), .c_addr({AW{1'b0}}),
                                    .a_req(1'b0), .a_addr({AW{1'b0}}), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .a_mask({AW{1'b1}}),
-                                   .a_base({AW{1'b0}}), .b_mask(p_mask), .b_base(p_base), .raddr(raddr));
+                                   .a_base({AW{1'b0}}), .b_mask(p_mask), .b_base(p_base), .raddr(raddr), .raddr_h(raddr_h));
     traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd),
                            .frame(frame), .x(x), .y(y), .on(1'b1), .sx(sx), .sy(sy), .s_below(s_below), .hold(1'b0),
                            .c_ch1(16'd1), .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3), .c_ref(16'd5),
@@ -106,7 +107,7 @@ module tb_ref;
                 for (yi = 0; yi < 240; yi = yi + 1) begin
                     for (xi = 0; xi < 320; xi = xi + 1) begin
                         {x, y} = {xi[8:0], yi[7:0]};
-                        repeat (5) @(posedge clk);
+                        repeat (6) @(posedge clk);
                         #1 line[(320 - xi) * 8 -: 8] = "0" + below[7:0];
                         pan[yi * 320 + xi] = below;
                     end

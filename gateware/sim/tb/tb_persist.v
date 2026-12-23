@@ -19,11 +19,12 @@ module tb_persist;
     wire     [15:0]   rdata, rd, below, s_below;
     wire              t_req, t_gnt, t_val, o_gnt, o_val;
     wire     [AW-1:0] p_mask, p_base;
-    record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
-    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+    wire [AW-2:3] raddr_h;
+    record_mem #(.AW(AW)) mem (.clk(clk), .wlg(2'd0), .wwide(128'd0), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .raddr_h(raddr_h), .rdata(rdata));
+    record_port #(.AW(AW)) port_r (.clk(clk), .rst(rst), .c_req(1'b0), .c_addr({AW{1'b0}}),
                                    .a_req(1'b0), .a_addr({AW{1'b0}}), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .a_mask({AW{1'b1}}),
-                                   .a_base({AW{1'b0}}), .b_mask(p_mask), .b_base(p_base), .raddr(raddr));
+                                   .a_base({AW{1'b0}}), .b_mask(p_mask), .b_base(p_base), .raddr(raddr), .raddr_h(raddr_h));
     traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd(rd),
                            .frame(frame), .x(x), .y(y), .on(1'b1), .sx(sx), .sy(sy), .s_below(s_below), .hold(hold),
                            .c_ch1(C1), .c_ch2(C2), .c_dot(16'd4), .c_edge(16'd3), .c_ref(16'd5), .first({AW{1'b0}}),
@@ -62,12 +63,12 @@ module tb_persist;
             i = px - 11;
             want = grid ? grat[py * 320 + px] : 16'd0;
             if (i >= 0 && i < 300 && py >= 20 && py < 220) begin
-                qa = trc.layer.front ? trc.layer.a1[i] : trc.layer.a0[i];
-                qb = trc.layer.front ? trc.layer.b1[i] : trc.layer.b0[i];
+                qa = trc.layer.front ? trc.layer.a1.ram.word(i) : trc.layer.a0.ram.word(i);
+                qb = trc.layer.front ? trc.layer.b1.ram.word(i) : trc.layer.b0.ram.word(i);
                 l = trc.l_ok;                           // the last capture's rows bright, the joined ones dim behind
-                la = l ? trc.layer.la[i] : qa;
-                lb = !l ? qb : i < 212 ? (trc.layer.front ? trc.pts.b0[511 - i] : trc.pts.b1[511 - i]) :
-                                         (trc.layer.front ? trc.pts.a0[i + 128] : trc.pts.a1[i + 128]);
+                la = l ? trc.layer.la.ram.word(i) : qa;
+                lb = !l ? qb : i < 212 ? (trc.layer.front ? trc.pts.b0.ram.word(511 - i) : trc.pts.b1.ram.word(511 - i)) :
+                                         (trc.layer.front ? trc.pts.a0.ram.word(i + 128) : trc.pts.a1.ram.word(i + 128));
                 if (in_span(la, py)) want = C1;
                 else if (in_span(lb, py)) want = C2;
                 else if (want == 16'd0 && (band && in_span(m_a[i], py) || l && in_span(qa, py))) want = C1D;
@@ -76,14 +77,14 @@ module tb_persist;
         end
     endfunction
 
-    // ---- the panel: rows 240-247, the frame's start, 248-255, the picture; a move every 6 clocks ----
+    // ---- the panel: rows 240-247, the frame's start, 248-255, the picture; a move every 7 clocks ----
     reg go = 0;
     integer ph = 0;
     always @(posedge clk) if (go) begin
         #1;
         frame = 0;
         if (lull != 0) lull = lull - 1;
-        else if (ph == 5) begin
+        else if (ph == 6) begin
             if (y < 8'd240 && x < 9'd320) begin
                 if (!have_grat) grat[y * 320 + x] = below;
                 else if (!dirty) begin
@@ -108,8 +109,8 @@ module tb_persist;
                     cut = cut + 1;
                 end else if (m_on && !row_held && (m_wipe || !m_clr))
                     for (c = 0; c < 300; c = c + 1) begin
-                        sa = trc.layer.front ? trc.layer.a1[c] : trc.layer.a0[c];
-                        sb = trc.layer.front ? trc.layer.b1[c] : trc.layer.b0[c];
+                        sa = trc.layer.front ? trc.layer.a1.ram.word(c) : trc.layer.a0.ram.word(c);
+                        sb = trc.layer.front ? trc.layer.b1.ram.word(c) : trc.layer.b0.ram.word(c);
                         m_a[c] = m_wipe ? sa : both(m_a[c], sa);
                         m_b[c] = m_wipe ? sb : both(m_b[c], sb);
                     end

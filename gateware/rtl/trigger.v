@@ -1,6 +1,9 @@
 // Triggers on the undecimated samples (docs/gateware-registers.md "Triggers"). Two levels with hysteresis: crossings;
 // a sequencer (trig_step.v) makes the kinds of them. fire comes 5 clocks after its sample; back 10 clocks after accept.
-module trigger (
+module trigger #(
+    parameter ILV = 1,          // 0: ilv is never on, and lane b's half of it all is left out
+    parameter EIGHT = 0         // 0: nor is eight, and w_1, w_5 and w_6 aren't looked at
+) (
     input                   clk,
     input                   clear,      // forget what the signal did before
     input             [1:0] edge_sel,
@@ -20,20 +23,30 @@ module trigger (
     input            [15:0] count,
     input signed      [7:0] s_a,
     input signed      [7:0] s_b,
+    // With eight: the trigger's place among the clock's eight samples (1 GSa/s), and plain edges looked for in all eight
+    input                   eight,
+    input            [63:0] w_1,        // the watched lane's eight, a clock after s_a
+    input            [63:0] w_5,        // and in fire's clock those of its clock, and of the clock before
+    input            [63:0] w_6,
+    output                  fine_busy,
+    output                  fine_done,  // one clock: fine is the last trigger's
+    output signed    [11:0] fine,       // its place past the clock's first sample, 1/256 sample
     output reg              fire,
     output reg              fire_b,     // with fire: the sample is lane b's
     input                   accept,
     output reg        [7:0] back,
     output                  busy
 );
+    wire two = ILV != 0 && ilv;
+
     // 1: the lanes
     reg signed [7:0] a1, b1, in;
     wire signed [8:0] sum = {s_a[7], s_a} + {s_b[7], s_b};
     wire unused_sum = sum[0];
     always @(posedge clk) begin
-        a1 <= gen_src ? {!gen_high, 7'h40} : (src && !ilv) ? s_b : s_a;
+        a1 <= gen_src ? {!gen_high, 7'h40} : (src && !two) ? s_b : s_a;
         b1 <= gen_src ? {!gen_high, 7'h40} : s_b;
-        in <= ilv ? sum[8:1] : src ? s_b : s_a;   // the filter's input, formed at a1's clock for timing
+        in <= two ? sum[8:1] : src ? s_b : s_a;   // the filter's input, formed at a1's clock for timing
     end
 
     // 2: AC coupling, minus a running mean kept with 24 bits of fraction; its step uses the last clock's distance. From
@@ -41,20 +54,24 @@ module trigger (
     reg signed [33:0] acc, d;
     reg        [24:0] age, pm1;                 // samples since the start; when age reaches pm1, the step halves
     reg        [4:0]  g, gc;                   // gc: g + 1, at most 24
-    reg        [1:0]  she;                     // she_n's low bits, a clock on
+    reg        [1:0]  she, she_h;              // she_n's low bits, a clock on, for d's low half and its high one: 0 at a clear,
+                                               // where it is all the same, so that they stay two (timing)
     reg signed [7:0]  ya, yb;
     wire signed [33:0] in_hi = {{2{in[7]}}, in, 24'd0};
     wire signed [9:0] mean = acc[33:24];
     // d is kept shifted by she's top bits, from the value she takes with it: one shift is split over two clocks
-    wire        [4:0] she_n = clear ? 5'd0 : gc > ac ? ac : gc;     // the step's shift, AC 25-31 as 24
+    wire        [4:0] she_n = gc > ac ? ac : gc;    // the step's shift, AC 25-31 as 24. At a clear d is 0 whatever it is
     wire signed [33:0] d_n = in_hi - acc;
+    wire signed [33:0] d_h = d >>> she_h, d_l = d >>> she, d_s = {d_h[33:17], d_l[16:0]};
+    wire unused_d = &{1'b0, d_h[16:0], d_l[33:17]};
     function signed [7:0] clip(input signed [10:0] x);
         clip = x > 11'sd127 ? 8'sd127 : x < -11'sd128 ? -8'sd128 : x[7:0];
     endfunction
     always @(posedge clk) begin
         d   <= d_n >>> {she_n[4:2], 2'd0};
-        acc <= acc + (d >>> she);
+        acc <= acc + d_s;
         she <= she_n[1:0];
+        she_h <= clear ? 2'd0 : she_n[1:0];
         if (age != 25'h1FFFFFF) age <= age + 25'd1;
         if (age == pm1 && g != 5'd24) begin
             pm1 <= {pm1[23:0], 1'b1};
@@ -108,19 +125,32 @@ module trigger (
     wire up2a = ca2[1] || (up2 && !ca2[3]), dn2a = ca2[0] || (dn2 && !ca2[2]);
     wire up1b = cb1[1] || (up1a && !cb1[3]), dn1b = cb1[0] || (dn1a && !cb1[2]);
     wire up2b = cb2[1] || (up2a && !cb2[3]), dn2b = cb2[0] || (dn2a && !cb2[2]);
+    reg        upper2;
     // {rise 1, fall 1, rise upper, fall upper, rise lower, fall lower} at sample a, b: registered in the sequencer
-    wire       u2 = level2 > level;         // level 2 is the upper one
-    wire [5:0] ea_n = order(u2, up1 && ca1[3], dn1 && ca1[2], up2 && ca2[3], dn2 && ca2[2]);     // but none at a clear
-    wire [5:0] eb_n = !ilv ? 6'd0 : order(u2, up1a && cb1[3], dn1a && cb1[2], up2a && cb2[3], dn2a && cb2[2]);
+    wire       u2 = upper2;                 // level 2 is the upper one: they change clocks before the end of clear
+    wire       rise8, fall8, down8;
+    wire [2:0] lane8;
+    reg        edge8;                       // the plain edge, on every sample; the settings come 8 clocks before the end of clear
+    initial edge8 = 1'b0;
+    always @(posedge clk) edge8 <= EIGHT != 0 && eight && kind == 3'd0 && ac == 5'd0 && !gen_src;
+    generate if (EIGHT != 0) begin : edges
+        trig_edge8 all8 (.clk(clk), .clear(clear), .s(w_1), .level(level), .lo(lo1), .hi(hi1), .rok(edge_sel != 2'd1),
+                         .fok(edge_sel != 2'd0), .rise(rise8), .fall(fall8), .lane(lane8), .down(down8));
+    end else begin : no_edges
+        assign {rise8, fall8, lane8, down8} = 6'd0;
+    end endgenerate
+    wire [5:0] ea_n = edge8 ? {rise8, fall8, 4'd0} :                                            // but none at a clear
+                      order(u2, up1 && ca1[3], dn1 && ca1[2], up2 && ca2[3], dn2 && ca2[2]);
+    wire [5:0] eb_n = !two ? 6'd0 : order(u2, up1a && cb1[3], dn1a && cb1[2], up2a && cb2[3], dn2a && cb2[2]);
     reg signed [7:0] ya4, yb4, p4;          // p4: the sample before ya4
     always @(posedge clk) begin
-        up1 <= !clear && (ilv ? up1b : up1a);
-        dn1 <= !clear && (ilv ? dn1b : dn1a);
-        up2 <= !clear && (ilv ? up2b : up2a);
-        dn2 <= !clear && (ilv ? dn2b : dn2a);
+        up1 <= !clear && (two ? up1b : up1a);
+        dn1 <= !clear && (two ? dn1b : dn1a);
+        up2 <= !clear && (two ? up2b : up2a);
+        dn2 <= !clear && (two ? dn2b : dn2a);
         ya4 <= ya3;
         yb4 <= yb3;
-        p4  <= ilv ? yb4 : ya4;
+        p4  <= two ? yb4 : ya4;
     end
 
     // 5: the sequencer, sample a then sample b. el and elh count samples from the mark and the hold's mark to sample a;
@@ -134,7 +164,7 @@ module trigger (
     reg  [4:0]  st;
     reg  [15:0] c, nm1, nm2;
     reg  [1:0]  inc;
-    reg         z1, z2, upper2, n1, n2;
+    reg         z1, z2, n1, n2;
     reg  [15:0] cn;                                 // N, 0 counting as 1
     reg  [2:0]  f, f_one, f_two, f_top, f_clr;      // c == {cn, nm1, nm2}, now; for c 1, 2, FFFF, at a clear
     reg  [15:0] p1n, p1a, p1b, p2n, p2a, p2b;       // cn, nm1, nm2 less 1 and 2: c + 1 or 2 equals them
@@ -149,6 +179,7 @@ module trigger (
         g = 0;
         gc = 1;
         she = 0;
+        she_h = 0;
         ya = 0;
         yb = 0;
         lo1 = 0;
@@ -206,7 +237,7 @@ module trigger (
         c = 16'd0;
     end
     always @(posedge clk) begin
-        inc <= ilv ? 2'd2 : 2'd1;
+        inc <= two ? 2'd2 : 2'd1;
         t1i <= less(t1, {1'b0, inc});
         t1j <= less(t1, {1'b0, inc} + 3'd1);
         t2i <= less(t2, {1'b0, inc});
@@ -229,12 +260,15 @@ module trigger (
         f_top <= {cn == 16'hFFFF, nm1 == 16'hFFFF, nm2 == 16'hFFFF};
         f_clr <= z1 ? {1'b1, cn == nm1, cn == nm2} : f_top;
     end
-    trig_step seq (.clk(clk), .clear(clear), .ea_n(ea_n), .eb_n(eb_n), .rok_n(edge_sel != 2'd1),
-                   .fok_n(edge_sel != 2'd0), .z1_n(t1_0), .o1_n(t1_1), .kind(kind), .cond(cond), .ga(ga[2:1]),
+    reg  [2:0]  kind_q;                         // its own, beside it: the settings come clocks before the end of clear
+    initial kind_q = 3'd0;
+    always @(posedge clk) kind_q <= kind;
+    trig_step #(.ILV(ILV)) seq (.clk(clk), .clear(clear), .ea_n(ea_n), .eb_n(eb_n), .rok_n(edge_sel != 2'd1),
+                   .fok_n(edge_sel != 2'd0), .z1_n(t1_0), .o1_n(t1_1), .kind(kind_q), .cond(cond), .ga(ga[2:1]),
                    .gb(gb[2:1]), .f(f), .n1(n1), .n2(n2), .z1(z1), .z2(z2), .o1(le1[0]), .o2(le2[0]), .st(st),
                    .st_a(st_a), .st_b(st_b), .cand_a(cand_a), .cand_b(cand_b), .mk_a(mk_a), .mk_b(mk_b),
                    .edge_a(edge_a), .idle_a(idle_a), .edge_b(edge_b), .idle_b(idle_b), .lev_a(lev_a), .lev_b(lev_b));
-    wire        use_b = ilv;
+    wire        use_b = two;
     wire        mb = use_b && mk_b;
     wire [31:0] el  = mb_r ? 32'd1 : ma_r ? {30'd0, inc} : elr;
     wire [31:0] elh = fb_r ? 32'd1 : fa_r ? {30'd0, inc} : elhr;
@@ -242,17 +276,29 @@ module trigger (
     // their carries out, without the adder's chain: only elr and elhr can be near FAR (timing, 2026-12-18)
     wire        el_sat = !mb_r && !ma_r && &elr[31:2] && {1'b0, elr[1:0]} + {1'b0, inc} > 3'd3;
     wire        elh_sat = !fb_r && !fa_r && &elhr[31:2] && {1'b0, elhr[1:0]} + {1'b0, inc} > 3'd3;
-    wire [16:0] c1 = {1'b0, c} + 17'd1, c2 = {1'b0, c} + 17'd2;
-    wire [15:0] c1s = c1[16] ? 16'hFFFF : c1[15:0], c2s = c2[16] ? 16'hFFFF : c2[15:0];
-    wire [2:0]  f1s = c1[16] ? f_top : {c == p1n, c == p1a, c == p1b};    // f for c1s, c2s
-    wire [2:0]  f2s = c2[16] ? f_top : {c == p2n, c == p2a, c == p2b};
+    // Near FFFF is a clock late: up from below it takes c longer than that to the end, and what c starts again from ends in 0 to 2
+    reg         c_top;
+    initial c_top = 1'b0;
+    always @(posedge clk) c_top <= &c[15:3];
+    wire        c1_o = c_top && &c[2:0], c2_o = c_top && &c[2:1];
+    wire [15:0] c1s = c1_o ? 16'hFFFF : c + 16'd1, c2s = c2_o ? 16'hFFFF : c + 16'd2;
+    wire [2:0]  f1s = c1_o ? f_top : {c == p1n, c == p1a, c == p1b};    // f for c1s, c2s
+    wire [2:0]  f2s = c2_o ? f_top : {c == p2n, c == p2a, c == p2b};
     // {at sample a, at sample b}: after a mark at sample b the count is 1 at the next sample a, after one at a, inc
     wire [1:0]  at_one_1 = {le1[0], le1[1]}, at_inc_1 = inc == 2'd2 ? {le1[1], le1[2]} : {le1[0], le1[1]};
     wire [1:0]  at_one_2 = {le2[0], le2[1]}, at_inc_2 = inc == 2'd2 ? {le2[1], le2[2]} : {le2[0], le2[1]};
     wire [1:0]  at_one_h = {leh[0], leh[1]}, at_inc_h = inc == 2'd2 ? {leh[1], leh[2]} : {leh[0], leh[1]};
     // holdoff, last: fire_a and hb (hold marks), and the hold's reached bits picked by the candidates (timing)
     wire        fire_a = cand_a && ga[0], hb = use_b && cand_b && (fire_a ? leh[0] : gb[0]);
-    wire [1:0]  h00 = {elh >= hi_, elh >= hj_}, h01 = use_b && gb[0] ? at_one_h : h00;
+    // the time so far against each: with last clock's mark in it against the settings alone, known ahead, so the marks come last
+    reg  [5:0]  one_ge, inc_ge;
+    initial {one_ge, inc_ge} = 12'd0;
+    always @(posedge clk) begin
+        one_ge <= {t1i <= 32'd1, t1j <= 32'd1, t2i <= 32'd1, t2j <= 32'd1, hi_ <= 32'd1, hj_ <= 32'd1};
+        inc_ge <= {t1i <= {30'd0, inc}, t1j <= {30'd0, inc}, t2i <= {30'd0, inc}, t2j <= {30'd0, inc}, hi_ <= {30'd0, inc}, hj_ <= {30'd0, inc}};
+    end
+    wire [3:0]  el_ge = mb_r ? one_ge[5:2] : ma_r ? inc_ge[5:2] : {elr >= t1i, elr >= t1j, elr >= t2i, elr >= t2j};
+    wire [1:0]  h00 = fb_r ? one_ge[1:0] : fa_r ? inc_ge[1:0] : {elhr >= hi_, elhr >= hj_}, h01 = use_b && gb[0] ? at_one_h : h00;
     wire [1:0]  h10 = ga[0] ? at_inc_h : h00, h11 = ga[0] ? (use_b && leh[0] ? at_one_h : at_inc_h) : h01;
 
     reg signed [7:0] prev, cur;
@@ -260,24 +306,25 @@ module trigger (
     wire signed [7:0] at = lv == 2'd0 ? level : lv == 2'd1 ? (upper2 ? level2 : level) :
                            lv == 2'd2 ? (upper2 ? level : level2) : 8'sd0;
     reg              frac;
+    wire             at_a = ILV == 0 || fire_a;
     always @(posedge clk) begin
         st  <= use_b ? st_b : st_a;
         elr  <= el_sat ? FAR : el_up;
         elhr <= elh_sat ? FAR : elh_up;
         {ma_r, mb_r, fa_r, fb_r} <= {mk_a, mb, fire_a, hb};
-        {ga[2], gb[2]} <= mb ? at_one_1 : mk_a ? at_inc_1 : {el >= t1i, el >= t1j};
-        {ga[1], gb[1]} <= mb ? at_one_2 : mk_a ? at_inc_2 : {el >= t2i, el >= t2j};
+        {ga[2], gb[2]} <= mb ? at_one_1 : mk_a ? at_inc_1 : el_ge[3:2];
+        {ga[1], gb[1]} <= mb ? at_one_2 : mk_a ? at_inc_2 : el_ge[1:0];
         {ga[0], gb[0]} <= cand_b ? (cand_a ? h11 : h01) : cand_a ? h10 : h00;
         c <= use_b && edge_b && idle_b ? 16'd1 : edge_a && idle_a ? (use_b && edge_b ? 16'd2 : 16'd1) :
              edge_a && use_b && edge_b ? c2s : edge_a || (use_b && edge_b) ? c1s : c;
         f <= use_b && edge_b && idle_b ? f_one : edge_a && idle_a ? (use_b && edge_b ? f_two : f_one) :
              edge_a && use_b && edge_b ? f2s : edge_a || (use_b && edge_b) ? f1s : f;
         fire   <= !clear && (fire_a || (use_b && cand_b && gb[0]));
-        fire_b <= !fire_a;
-        prev   <= fire_a ? p4 : ya4;
-        cur    <= fire_a ? ya4 : yb4;
-        lv     <= fire_a ? lev_a : lev_b;
-        frac <= (fire_a ? lev_a : lev_b) != 2'd3;
+        fire_b <= ILV != 0 && !fire_a;
+        prev   <= at_a ? p4 : ya4;
+        cur    <= at_a ? ya4 : yb4;
+        lv     <= at_a ? lev_a : lev_b;
+        frac <= (at_a ? lev_a : lev_b) != 2'd3;
         if (clear) begin            // as if a crossing had just been seen: the Nth edge's T1 counts from the start
             st  <= 5'd1;
             c   <= z1 ? cn : 16'hFFFF;
@@ -340,5 +387,13 @@ module trigger (
             back <= 8'd0;
         end
     end
+    generate if (EIGHT != 0) begin : places
+        trig_fine place8 (.clk(clk), .rst(clear), .go(accept && eight && !clear), .real_trg(fire), .level_ok(frac), .gen(gen_src),
+                          .wide(edge8), .lane(lane8), .down_w(down8), .prev(prev), .cur(cur), .at(at), .now(w_5), .last(w_6),
+                          .busy(fine_busy), .done(fine_done), .place(fine));
+    end else begin : no_places
+        assign {fine_busy, fine_done, fine} = 14'd0;
+        wire unused8 = &{1'b0, eight, w_1, w_5, w_6, lane8, down8};
+    end endgenerate
     wire unused = &{1'b0, over[8], dif[8], unused_sum};
 endmodule

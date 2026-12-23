@@ -31,7 +31,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `0C` | UNLOCK | read, write | 0 | Writing `5A01` unlocks what drives hardware, any other value locks it; the low byte is VERSION's. Reads 1 when unlocked |
 | `0D` | OPEN | read, write (locked) | 0 | Opens the outputs group by group, after UNLOCK: bit 1 the ADC (shut, its clocks stop and its phase stays where it is), bit 2 the front end's lines, bit 3 the attenuators, bit 4 the generator (shutting it turns its output off and holds 0 V: GEN_ON 0, GEN_OFF 1, GEN_OFFSET GEN_ZERO's code). Locking closes all. The other groups of the plan come with their blocks |
 | `0E` | RESET_KEY | write | | `FA17` puts our reset on for 0.5 ms, as a lost PLL lock does: READY 0, then every register at its start value (but METER and the two a row below names), and locked. The FPGA loads nothing again. Any other value does nothing. Taken only while unlocked. For testing the firmware's recovery (`:DEBug:GATEware:FAULt RESet`). Reads 0 |
-| `0F` | FEATURES | read | `03FF` | What this image has beyond the first ones of VERSION `0001`, which read 0 here. Bit 0: GEN_ZERO (`57`), held while the generator's group is shut. Bit 1: RESET_KEY (`0E`). Bit 2: captures that follow by themselves (ACQ_MODE bit 7, ACQ_RECORDS, ACQ_PLACE, TRACE_CTRL bit 7). Bit 3: FMAX and FMIN among the measurements. Bit 4: TRACE_PERSIST (`DC`). Bit 5: segments (ACQ_MODE bit 8, `23`-`2B`, RD_POS bit 15, TRACE_CTRL bit 8). Bit 6: two levels of brightness in a LIVE picture ([below](#two-levels-of-brightness)); no register goes with it. Bit 7: averaging (ACQ_MODE bit 9, `28`, `29`). Bit 8: [trigger out](#trigger-out-and-the-generator-as-source) (`3C`-`3E`, TRG_MODE bit 3, engine 5). Bit 9: TRACE_INTERP (`DD`). The firmware logs what it misses |
+| `0F` | FEATURES | read | `03FF` | What this image has beyond the first ones of VERSION `0001`, which read 0 here. Bit 0: GEN_ZERO (`57`), held while the generator's group is shut. Bit 1: RESET_KEY (`0E`). Bit 2: captures that follow by themselves (ACQ_MODE bit 7, ACQ_RECORDS, ACQ_PLACE, TRACE_CTRL bit 7). Bit 3: FMAX and FMIN among the measurements. Bit 4: TRACE_PERSIST (`DC`). Bit 5: segments (ACQ_MODE bit 8, `23`-`2B`, RD_POS bit 15, TRACE_CTRL bit 8). Bit 6: two levels of brightness in a LIVE picture ([below](#two-levels-of-brightness)); no register goes with it. Bit 7: averaging (ACQ_MODE bit 9, `28`, `29`). Bit 8: [trigger out](#trigger-out-and-the-generator-as-source) (`3C`-`3E`, TRG_MODE bit 3, engine 5). Bit 9: TRACE_INTERP (`DD`). Bit 10: the HDS2202S's image ([hds2202s.md](hds2202s.md)), which has neither bit 7 nor bit 9 and reads `057F`. The firmware logs what it misses |
 | `10` | ACQ_CMD | write | | Bit 0 starts a capture with the settings as they stand, also while one runs; bit 1 stops one; bit 2 triggers now, or as soon as the pre-trigger words are in |
 | `11` | ACQ_MODE | read, write | 0 | Bits 1:0: 0 two channels, 1 one channel, 2 one channel interleaved (250 MS/s at DIV 1). Bit 2: peak detect. Bit 3: the channel for 1 (0 is A). Bit 4: auto, so WAIT counts. Bit 5: high resolution. Bit 6: roll. Bit 7: REPEAT, each complete record starts the next capture ("Captures that repeat" below). Bit 8: [segments](#segments). Bit 9: [averaging](#averaging) |
 | `12`, `13` | ACQ_DIV | read, write | 1 | One sample every so many clocks of 8 ns, 24 bits |
@@ -53,6 +53,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `28` | AVG_SHIFT | read, write | 0 | [Averaging](#averaging): bits 2:0 log2 N, 1 to 5; bit 8: stop with N captures in, for Single |
 | `29` | AVG_COUNT | read | 0 | Captures in the average since the start, or since one without a trigger; stays at `FFFF` |
 | `2A`, `2B` | SEG_COUNT | read | 0 | Segments completed since the start, 32 bits, as at the end of the last read of SEG_DONE |
+| `2C` | ACQ_FAST | read, write | 0 | For eight samples a clock ([hds2202s.md](hds2202s.md)): bits 1:0 the rate, 0 as DIV says, 1 to 3 for 250, 500 and 1000 MSa/s with DIV 1 and no averaging, hires or roll. Bit 2: the trigger's place is counted in those samples at 125 MSa/s and below too. The other images don't have it: 0, whatever is written |
 | `30` | TRG_MODE | read, write | 0 | Bits 1:0: the direction, 0 rising, 1 falling, 2 or 3 either (for each kind below). Bit 2: the channel (interleaved: both lanes). Bit 3: the generator's cycle instead of a channel ([below](#trigger-out-and-the-generator-as-source)). Bits 6:4: the kind, below. Bits 12:8: 0 DC; 1 to 24 AC coupling, the mean taken over about 2^n clocks (25 to 31 act as 24). From a start the mean begins again, its step 1/2 and halving each time the samples since double: a capture that arms within a few periods of the start sees the trigger point move (a sine started at the worst phase, level at its middle: 4 % of a period after one period, 1 % after ten) |
 | `31` | TRG_LEVEL | read, write | 0 | ADC counts, signed |
 | `32` | TRG_HYST | read, write | 12 | Counts the signal must have been on the other side of a level since the start; 0 counts as 1. Past the ADC's range it never triggers. For both levels |
@@ -65,13 +66,16 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `3C` | TRIG_OUT | read, write (locked) | 0 | [Trigger out](#trigger-out-and-the-generator-as-source): the compensation terminal, bits 1:0: 0 or 3 1 kHz, 1 the trigger's pulse, 2 the generator's cycle, both at the terminal (E4 gives them inverted, below). Bit 2: both inverted, the pulse on Gen Out too. Bit 3: the cycle by the phase, for the source too. Written only while unlocked; a lock or a reset puts 0 back |
 | `3D` | TRIG_OUT_WIDTH | read, write (locked) | 125 | The pulse, in clocks; 0 counts as 1. Put back as `3C` |
 | `3E` | TRG_GEN_DELAY | read, write | 0 | Bits 5:0: the generator's cycle reaches the trigger so many clocks later |
-| `50` | ADC_CLOCK | read, write (group 1) | 0 | Bit 0: the ADC's clocks on, while OPEN bit 1 is set. Bit 1: half B's half a period late, for interleaving; taken only while the clocks are off (a write may change it and turn them on). Bits 2, 3: half A, B taken on our falling edge, 4 ns later, instead of the rising one. Bits 5:4: the routing balls, 01 J4 high (CH2 to both halves), 10 G3 high (CH1 to both), 11 taken as 00; low from configuration on, while group 1 is shut and without the PLL's lock. Bit 6: half A's sample taken a clock later, should half B's come 4 ns before it when interleaved. Shutting group 1 clears all but bit 1. Images before stage 5's have no bits 4 to 6: they read 0 |
+| `50` | ADC_CLOCK | read, write (group 1) | 0 | Bit 0: the ADC's clocks on, while OPEN bit 1 is set. Bit 1: half B's half a period late, for interleaving; taken only while the clocks are off (a write may change it and turn them on). Bits 2, 3: half A, B taken on our falling edge, 4 ns later, instead of the rising one. Bits 5:4: the routing balls, 01 J4 high (CH2 to both halves), 10 G3 high (CH1 to both), 11 taken as 00; low from configuration on, while group 1 is shut and without the PLL's lock. Bit 6: half A's sample taken a clock later, should half B's come 4 ns before it when interleaved. Shutting group 1 clears all but bit 1. Images before stage 5's have no bits 4 to 6: they read 0. The HDS2202S has other bits here ([hds2202s.md](hds2202s.md)) |
 | `51` | ADC_DATA | read, write | 0 | Bit 0: the ADC gives offset binary, not two's complement. Bit 1: the test pattern instead of the ADC: a 16-bit clock count, A its low byte, B its high one |
 | `52` | ADC_LIVE | read | | The sample of the moment: B in bits 15:8, A in 7:0 |
-| `53` | ADC_PHASE | read, write (group 1) | 0 | Bits 5:0: how late the ADC's clocks run against ours, in 125 ps, 64 to the period. The firmware writes 3 ([ADC timing](#adc-timing)). How it maps to stock's `D0` is not known. It is reached the shorter way, a step every 136 ns. Reads: bits 5:0 where it is, bit 15 still moving. Kept through resets; a reload starts at 0 |
+| `53` | ADC_PHASE | read, write (group 1) | 0 | Bits 5:0: how late the ADC's clocks run against ours, in 125 ps, 64 to the period. The firmware writes 3 ([ADC timing](#adc-timing)). How it maps to stock's `D0` is not known. It is reached the shorter way, a step every 136 ns. Reads: bits 5:0 where it is, bit 15 still moving. Kept through resets; a reload starts at 0. The HDS2202S has other bits here ([hds2202s.md](hds2202s.md)) |
 | `54` | GEN_RANGE | read, write (group 4) | `0A8C` | Stock's `54`: C5 is high for this many clocks of 12,500 (10 kHz), taken over at a period's start; 12,500 and more: always high. Kept while the group is shut, as stock's off keeps it, and by our reset; from configuration on stock's value at 1 Vpp |
 | `56` | GEN_OFFSET | read, write (group 4) | `1B0B` | Stock's `56`: the same on D5. Shutting the group, locking and our reset put GEN_ZERO's code here, so reopening puts no old offset back |
 | `57` | GEN_ZERO | read, write (group 4) | `1B0B` | Ours: `56`'s code for 0 V at Gen Out, which the shut group holds. Set once by configuration (`FH_GEN_ZERO`, nominal) and then only by the firmware, which gives this unit's own: no lock, reset or lost clock moves it |
+| `58` | LS_LOW | read as 0, write | 0 | HDS2202S only: the low half of the next serial word (`59`, `5A`) |
+| `59` | LS_ADC | read as 0, write (group 1) | 0 | HDS2202S only: sends LS_LOW's 16 bits to the ADC's register bits 7:0; bit 8 picks CH1's half. Dropped while a word is on its way (`53` bit 15) |
+| `5A` | LS_CHIP | read as 0, write (group 1) | 0 | HDS2202S only: sends this and LS_LOW, 32 bits, to the sample clock's chip |
 | `5B` | GEN_AMP | read, write (group 4) | 0 | Stock's `5B`: the samples' factor, 65536 for one, about mid-scale (below) |
 | `60` | FE_ATT | read, write (group 3) | 0 | Attenuators, 1 for 500 mV/div and up: bit 0 CH1, bit 1 CH2, each taken only with its select bit 8 or 9 set. Two changes are at least 100 ms apart: a later request waits, the latest counts. Reads: bits 1:0 the lines as they are, bit 8 a request waits |
 | `61` | FE_LINES | read, write (group 2) | 0 | Bits 2:0, 5:3: gain codes of CH1, CH2 (stock's `58`). Bits 9:8, 11:10: coupling, 1 DC, 0 AC, 2 GND (stock's `29`). Bits 12, 13: bandwidth limits |
@@ -121,7 +125,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `DA` | REF_IDX | read, write | 0 | Bits 8:0 the column, bit 9 the slot: where REF_DATA writes next |
 | `DB` | REF_DATA | write | | That column's span: top row in bits 15:8, bottom row in 7:0; top below bottom (`FF00`, the contents after configuration) draws nothing. Each write moves on a column, from 299 to the other slot's 0. Reads 0 and move nothing |
 | `DC` | TRACE_PERSIST | read, write | 0 | Bit 0: [persistence](#persistence), the highest and lowest row each column has reached stay on the screen. Bit 1, written 1: forget them; it reads 1 until they are, so writing `3` starts again. Switching on forgets too |
-| `DD` | TRACE_INTERP | read, write | 0 | Bit 0: the traces follow the [sin(x)/x curve](#the-sinxx-curve) through the points instead of straight lines, applied by TRACE_CTRL as D1-D8 are. FEATURES bit 9; older images read 0 and ignore it |
+| `DD` | TRACE_INTERP | read, write | 0 | Bit 0: the traces follow the [sin(x)/x curve](#the-sinxx-curve) through the points instead of straight lines, applied by TRACE_CTRL as D1-D8 are. FEATURES bit 9; an image without it (an older one, the HDS2202S's) reads 0 and draws lines |
 | `F8` | PANEL_RESET | read, write | | Any write resets the panel for 0.154 ms; it is also reset once by itself when the PLL has locked. Reads 1 when the panel is out of reset |
 | `FC` | PANEL_SETUP | read, write | 0 | A write sends 16 bits to the panel's setup registers, done 53 us after it ([The panel's timing](#the-panels-timing)). One more may wait; the next replaces it. A word waits while the panel is in reset (`F8`). Reads 1 while any is left |
 
@@ -526,7 +530,7 @@ Measured on the HDS242S at stage 4 (2026-12-19), both halves clocked together, t
   one, so the pair belongs together.
 - **Every setting reads back** as written; commands (REBOOT_KEY) read 0.
 - A block gives its answer at most two clocks after the read address, and 0 for indexes that aren't its own: `fh_core.v`
-  merges them with one more register.
+  merges them with two more registers.
 
 **Screenshots:** write 0 to LCD_WRITE, read LCD_DATA 19,200 times (about 3 ms), check the position, read the palette.
 That is the MCU's own layer while it goes on being shown. The screen as shown, traces and graticule included, comes
@@ -547,17 +551,17 @@ together with NE, and the access mode A that stock also asks for has no effect.
 | Write: address before NWE falls | 41.7 ns (5 HCLK) | 0 ns |
 | Write: NWE low, data valid throughout | 75.0 ns (9 HCLK) | 17 ns |
 | Write: address and data held after NWE rises | 8.3 ns (1 HCLK), at least 7.3 | 0 ns |
-| Read: NE and NOE low | 141.7 ns (17 HCLK) | 112 ns, a value that changes every clock too |
+| Read: NE and NOE low | 141.7 ns (17 HCLK) | 120 ns, a value that changes every clock too |
 | NE high between accesses | 16.7 ns (2 HCLK), not measured | 8 ns; 11 ns with every edge up to 4 ns late |
 
 Each was shortened alone, the others staying at the firmware's values. Every bus line's edges arriving up to 4 ns
 late, each on its own, gave no error in 20,000 accesses. Counted in: 15 ns from our register or NOE to the data pads
 (the limit in `constraints/timing.sdc`, which TD meets on every path), and the data valid 32.2 ns before NE and NOE
 rise (GD32F303xx datasheet Rev 3.5, table 4-40; given for the shortest data setup, *likely* the same for longer ones).
-**A read has 29 ns to spare**, with the three clocks of read latency `fh_core.v` gives every block (RAM, its output
-register, the merge); the simulation reads a value that changes every clock, as ADC_LIVE or a status, and fails if it
+**A read has 21 ns to spare**, with the four clocks of read latency `fh_core.v` gives every block (RAM, its output
+register, the merge in two steps); the simulation reads a value that changes every clock, as ADC_LIVE or a status, and fails if it
 still moves when the MCU takes it. LCD_DATA's word is fetched ahead, the frame store's port being shared with the
-panel, so it stands ready as a register (`tb_frame` reads it at the shortest timing beside the panel's reads). RD_DATA's answer, which stands still in a read, follows one clock longer (21 ns to
+panel, so it stands ready as a register (`tb_frame` reads it at the shortest timing beside the panel's reads). RD_DATA's answer, which stands still in a read, follows one clock longer (13 ns to
 spare), so the first after an RD_POS write gets its new word with NOE falling 16 ns after NWE rises (20 ns with the
 edges 4 ns late; `tb_margin`); the firmware gives 25 (24 at the shortest hold). MEAS_DATA's next word is ready three
 clocks after a read ends, POINTS_DATA's two: in time for back-to-back reads at the shortest timing above (`tb_freq`; one

@@ -12,7 +12,7 @@ module shot (
     output reg [15:0] rd,
     output reg        on,               // the frame store's MCU port is ours, and no trace pass starts
     input             mcu_on,           // LAYERS bit 0: the MCU's frame shown
-    output reg [14:0] f_addr,           // the frame store: f_rdata 3 clocks after f_addr, more if the panel reads
+    output reg [14:0] f_addr,           // the frame store: f_rdata 5 clocks after f_addr, more if the panel reads
     input      [15:0] f_rdata,
     output reg [3:0]  value,            // the palette: rgb for value, at once
     input      [15:0] rgb,
@@ -53,7 +53,7 @@ module shot (
             end else st <= WALK_X;
             WALK_X: if (sx != rem[8:0]) sx <= sx + 9'd1;
                     else {st, n} <= {MAKE, 4'd0};
-            MAKE: if (n != 4'd10) n <= n + 4'd1;     // the column port may go to the panel twice
+            MAKE: if (n != 4'd12) n <= n + 4'd1;     // the column port may go to the panel twice
                   else if (!ready) begin
                       {cur, ready} <= {pixel, 1'b1};
                       step;

@@ -17,19 +17,21 @@ module tb_avgrun;
     wire     [AW-1:0] waddr, first, raddr, r_mask, r_base, w_mask, w_base, v_addr;
     wire     [15:0]   wdata, rdata, rd;
     reg      [AW-1:0] b_addr = 0;
-    acquire #(.AW(AW)) acq (.clk(clk), .gen_cycle(1'b0),
-                            .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd_busy(1'b0),
-                            .p_busy(p_busy), .p_mask({1'b0, {(AW - 1){1'b1}}}), .p_base({AW{1'b0}}), .rd(rd), .s_a(s_a),
-                            .s_b(s_b), .we(we), .waddr(waddr), .wdata(wdata), .first(first), .rec_ok(r_ok),
+    wire [1:0]        wlg;               // more words a clock: tb_fast's; none here
+    wire [127:0]      wwide;
+    acquire #(.AW(AW)) acq (.clk(clk), .gen_cycle(1'b0), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd_busy(1'b0),
+                            .p_busy(p_busy), .p_mask({1'b0, {(AW - 1){1'b1}}}), .p_base({AW{1'b0}}), .rd(rd), .w_a({8{s_a}}),
+                            .w_b({8{s_b}}), .we(we), .waddr(waddr), .wlg(wlg), .wwide(wwide), .wdata(wdata), .first(first), .rec_ok(r_ok),
                             .rec_mask(r_mask), .rec_base(r_base), .rec_one(r_one), .rec_hires(r_hires), .rec_len(r_len),
                             .rec_new(r_new), .w_begin(w_begin), .w_mask(w_mask), .w_base(w_base), .rec_place(r_place),
                             .rec_placed(r_placed), .v_req(v_req), .v_addr(v_addr), .v_gnt(v_gnt), .v_val(v_val),
                             .rdata(rdata));
-    record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
-    record_port #(.AW(AW)) port_r (.clk(clk), .a_req(1'b0), .a_addr({AW{1'b0}}), .a_mask({AW{1'b1}}),
+    wire [AW-2:3] raddr_h;
+    record_mem #(.AW(AW)) mem (.clk(clk), .wlg(wlg), .wwide(wwide), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .raddr_h(raddr_h), .rdata(rdata));
+    record_port #(.AW(AW)) port_r (.clk(clk), .rst(rst), .a_req(1'b0), .a_addr({AW{1'b0}}), .a_mask({AW{1'b1}}),
                                    .a_base({AW{1'b0}}), .b_mask({AW{1'b1}}), .b_base({AW{1'b0}}), .b_req(b_req),
                                    .b_addr(b_addr), .c_req(v_req), .c_addr(v_addr), .c_gnt(v_gnt), .c_val(v_val),
-                                   .raddr(raddr));
+                                   .raddr(raddr), .raddr_h(raddr_h));
     wire integer      m_wrong, m_hits;        // words read unlike the memory's; reads at a word being written
     record_watch #(.AW(AW)) watch (.clk(clk), .asked(b_req || v_gnt), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr),
                                    .rdata(rdata), .wrong(m_wrong), .hits(m_hits));

@@ -76,7 +76,7 @@ module tb_frame;
                 end
             end
             if (n != 76800) errors = errors + 1;
-            if (stutter == 0 && clocks > 76800 + 8) errors = errors + 1;   // a pixel every clock
+            if (stutter == 0 && clocks > 6 * 19200 + 8) errors = errors + 1;   // a word every 6 clocks
             repeat (10) @(posedge clk) if (valid) errors = errors + 1;     // and nothing after the last
         end
     endtask
@@ -168,7 +168,7 @@ module tb_frame;
             repeat (6) take(0);
         join
         mcu.gap_ns = 8.4;                         // reads as close and as short as the bus slave allows, beside the
-        mcu.read_ns = 115;                        // panel's reads of the store
+        mcu.read_ns = 122;                        // panel's reads of the store
         bands_done = 0;
         fork
             begin

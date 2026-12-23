@@ -31,6 +31,13 @@ struct Model {
     uint32_t wait = 2500000;        // ACQ_WAIT as written
     gw_adc_fn adc = nullptr;
     void *adc_user = nullptr;
+    gw_ls_fn ls = nullptr;          // the HDS2202S's lanes
+    void *ls_user = nullptr;
+    bool ls_clock = true, ls_taken = false;
+    uint32_t ls_locked = 0;         // clocks its PLL has run on the ADC's clock
+    uint32_t ls_pins = 0, ls_shift = 0;
+    int ls_bits = 0;
+    std::vector<std::pair<int, uint32_t>> ls_words;
     bool clk_was = false, hs_was = false, vs_was = false, synced = false;
     uint32_t shown = 0, frames = 0;
     std::vector<uint16_t> picture, last;
@@ -62,6 +69,40 @@ void panel(const Vfh_host &t) {
     gw->vs_was = t.lcd_vsync;
 }
 
+// The HDS2202S's converter: its PLL locks 1000 clocks after its reset ends, the clock is good 1000 later; the core is on
+// it 30 clocks after it asks, and off it at once when it stops (clock_pick.v). The serial words from the pins
+void ls_tick(Vfh_host &t) {
+    gw->ls_locked = t.ls_run && gw->ls_clock ? gw->ls_locked + 1 : 0;
+    bool good = gw->ls_locked > 2000;
+    gw->ls_taken = good && t.ls_want && (gw->ls_taken || gw->ls_locked % 30 == 0);
+    t.ls_state = static_cast<uint16_t>((gw->ls_taken ? 12 : 0) | (good ? 2 : 0) | (gw->ls_locked > 1000 ? 1 : 0));
+    uint32_t p = t.ls_pins, up = p & ~gw->ls_pins;
+    for (int k = 0; k < 3; k++) {
+        static const struct { uint32_t select, data, clock; int bits; } port[3] = {{4, 2, 1, 32}, {64, 16, 8, 24}, {32, 16, 8, 24}};
+        if (!(p & port[k].select) && (up & port[k].clock)) {
+            gw->ls_shift = gw->ls_shift << 1 | ((p & port[k].data) ? 1U : 0U);
+            gw->ls_bits++;
+        }
+        if ((up & port[k].select) && gw->ls_bits) {
+            gw->ls_words.emplace_back(gw->ls_bits == port[k].bits ? k : GW_LS_BAD,
+                                      port[k].bits == 32 ? gw->ls_shift : gw->ls_shift & 0xFFFFFFU);
+            gw->ls_bits = 0;
+        }
+    }
+    gw->ls_pins = p;
+    gw_ls s{};
+    if (gw->ls) gw->ls(gw->ls_user, gw->clocks, &s);
+    for (int i = 0; i < 4; i++) {
+        uint32_t lane[2];
+        for (int c = 0; c < 2; c++) {
+            const int8_t *x = &s.ch[c][4 * (i & 1)];
+            lane[c] = 0;
+            for (int b = 3; b >= 0; b--) lane[c] = lane[c] << 8 | (static_cast<uint8_t>(x[b]) ^ 0x80U);
+        }
+        t.ls_lines[i] = lane[i < 2 ? 1 : 0];
+    }
+}
+
 void tick() {
     Vfh_host &t = *gw->top;
     gw_adc s{};
@@ -70,6 +111,7 @@ void tick() {
     t.adc_a_fall = s.a_fall;
     t.adc_b_rise = s.b_rise;
     t.adc_b_fall = s.b_fall;
+    ls_tick(t);
     t.rst = gw->clocks < gw->reset_clocks;
     t.lock = gw->clocks >= gw->lock_at;
     t.clk = 1;
@@ -189,6 +231,22 @@ uint32_t gw_millis(void) { return static_cast<uint32_t>(gw_time_ns() / gw_ms_ns(
 void gw_adc_source(gw_adc_fn fn, void *user) {
     gw->adc = fn;
     gw->adc_user = user;
+}
+
+void gw_ls_source(gw_ls_fn fn, void *user) {
+    gw->ls = fn;
+    gw->ls_user = user;
+}
+
+void gw_ls_clock(bool there) { gw->ls_clock = there; }
+
+bool gw_ls_on_clock(void) { return gw->ls_taken; }
+
+bool gw_ls_word(uint32_t i, int *to, uint32_t *word) {
+    if (i >= gw->ls_words.size()) return false;
+    *to = gw->ls_words[i].first;
+    *word = gw->ls_words[i].second;
+    return true;
 }
 
 void gw_get_pins(struct gw_pins *p) {

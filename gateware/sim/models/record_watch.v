@@ -13,12 +13,12 @@ module record_watch #(parameter AW = 10) (
 );
     reg [15:0] copy [0:(1 << AW) - 1];
     reg        known [0:(1 << AW) - 1];
-    reg [15:0] want1, want2;
-    reg        on1, on2, asked1;
+    reg [15:0] want1, want2, want3, want4;
+    reg        on1, on2, on3, on4, asked1;
     integer    i;
     initial begin
         for (i = 0; i < (1 << AW); i = i + 1) known[i] = 1'b0;
-        {want1, want2, on1, on2, asked1} = 35'd0;
+        {want1, want2, want3, want4, on1, on2, on3, on4, asked1} = 69'd0;
         wrong = 0;
         hits = 0;
     end
@@ -27,8 +27,10 @@ module record_watch #(parameter AW = 10) (
         if (we) {copy[waddr], known[waddr]} <= {wdata, 1'b1};
         {want1, on1} <= same ? {wdata, 1'b1} : {copy[raddr], known[raddr]};
         {want2, on2} <= {want1, on1};
+        {want3, on3} <= {want2, on2};
+        {want4, on4} <= {want3, on3};
         asked1 <= asked;
-        if (on2 && rdata !== want2) wrong <= wrong + 1;
+        if (on4 && rdata !== want4) wrong <= wrong + 1;
         if (asked1 && same) hits <= hits + 1;
     end
 endmodule
