@@ -22,6 +22,7 @@ import zlib
 
 import acq_model
 import avg_model
+import fast_model
 import gen_model
 import ref_model
 import start_model
@@ -42,6 +43,18 @@ SEGMENT_RUNS = 60          # tb_seg: runs of segments, 20 in three with passes u
 QUICK_CAPTURES = 300       # tb_acq: 9-11 refused over seeds 1-3, where acq_report wants more than 5 of each kind
 
 
+# The same benches on the HDS2202S's blocks (acquire.v ILV and WIDE 0 and EIGHT 1, traces.v and meas.v WIDE 0), without the
+# cases those refuse: high resolution, and two lanes that are one signal
+SLIM = ("acq_slim", "fast_slim", "seg_slim", "trace_slim")
+
+
+def slim_cases(name, cases):
+    """The cases a bench plays: all of them, or for a slim one those its blocks take."""
+    if name not in SLIM:
+        return cases
+    return [c for c in cases if not str(c["fmt"]).startswith("hires") and not c.get("hires") and c["fmt"] != acq_model.ILV]
+
+
 def tool(name):
     """Full path of a tool from OSS CAD Suite, or exit."""
     for place in (os.environ.get("OSS_CAD_SUITE"), ROOT.parent.parent / "SDKs" / "oss-cad-suite"):
@@ -54,7 +67,7 @@ def tool(name):
 
 
 def sources():
-    return sorted(str(p) for p in (GW / "rtl").glob("*.v")), sorted(str(p) for p in (GW / "rtl/vendor").glob("*.v"))
+    return sorted(str(p) for p in [*(GW / "rtl").glob("*.v"), *(GW / "rtl/hds2202s").glob("*.v")]), sorted(str(p) for p in (GW / "rtl/vendor").glob("*.v"))
 
 
 def bench_files(name):
@@ -62,6 +75,7 @@ def bench_files(name):
     rtl, vendor = sources()
     models = sorted(str(p) for p in (GW / "sim/models").glob("*.v"))
     shared = [str(GW / "sim/tb/tb_top.v")] if name == "benchtop" else []
+    name = name.removesuffix("_slim")
     return [str(GW / f"sim/tb/tb_{name}.v"), *shared, str(GW / "sim/tb/mcu_bus.v"), *rtl, *vendor, *models]
 
 
@@ -93,22 +107,23 @@ ICARUS_ONLY = {"benchtop": "it checks that the shut groups' balls float",
 
 def vl_build(name, jobs):
     """(binary or None, text): the bench built by Verilator, or the one built before from the same sources."""
+    base, slim = name.removesuffix("_slim"), ["-GSLIM=1"] if name in SLIM else []
     files = bench_files(name) + sorted(str(p) for p in (GW / "rtl").glob("*.vh")) + [str(OUT / "build_id.vh")]
     version = run([tool("verilator"), "--version"])
     if version.returncode:                      # else its error text would key the build
         return None, version.stdout + "verilator --version FAILED\n"
-    key = hashlib.sha256(version.stdout.encode() + "\0".join(VL_FLAGS).encode())
+    key = hashlib.sha256(version.stdout.encode() + "\0".join(VL_FLAGS + slim).encode())
     for f in files:
         key.update(f"\0{os.path.relpath(f, ROOT)}\0".encode() + pathlib.Path(f).read_bytes())
     home = OUT / "verilator"
     done = home / f"{name}-{key.hexdigest()[:16]}"
-    if (done / f"Vtb_{name}").exists():
-        return done / f"Vtb_{name}", ""
+    if (done / f"Vtb_{base}").exists():
+        return done / f"Vtb_{base}", ""
     tmp = home / f"{done.name}.tmp"
     shutil.rmtree(tmp, ignore_errors=True)
     home.mkdir(exist_ok=True)
-    r = run([tool("verilator"), *VL_FLAGS, "-j", str(jobs), "-I" + str(GW / "rtl"), "-I" + str(OUT), "--top-module",
-             f"tb_{name}", "-Mdir", str(tmp), *bench_files(name)], bench=f"tb_{name}")
+    r = run([tool("verilator"), *VL_FLAGS, *slim, "-j", str(jobs), "-I" + str(GW / "rtl"), "-I" + str(OUT), "--top-module",
+             f"tb_{base}", "-Mdir", str(tmp), *bench_files(name)], bench=f"tb_{name}")
     if r.timed_out:                             # its last lines and the timeout, not only the % lines among them
         return None, r.stdout
     if r.returncode or "%Warning" in r.stdout:
@@ -117,7 +132,7 @@ def vl_build(name, jobs):
         if old != tmp:
             shutil.rmtree(old, ignore_errors=True)
     tmp.rename(done)
-    return done / f"Vtb_{name}", ""
+    return done / f"Vtb_{base}", ""
 
 
 # seconds alone, 2026-12-17: the longest start first
@@ -126,7 +141,7 @@ SLOW = {"panel": 900, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34,
         "persist": 600, "live": 600, "curve": 140}
 
 
-TOPS = ("fh_top", "fh_bus_top", "fh_bench_top")     # the full image, stage 2's, the later stages' (tools/gw_build.py)
+TOPS = ("fh_top", "fh_bus_top", "fh_bench_top", "hds2202s_top")     # the full image, stage 2's, the later stages' (tools/gw_build.py)
 
 
 def lint():
@@ -209,12 +224,14 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         cmd = [str(binary), "+verilator+quiet", "+verilator+rand+reset+2", "+verilator+seed+7"]
     else:
         vvp = OUT / f"{name}.vvp"
-        r = run([tool("iverilog"), "-g2012", "-Wall", "-Wno-timescale", "-o", str(vvp), "-s", f"tb_{name}",
+        base = name.removesuffix("_slim")
+        r = run([tool("iverilog"), "-g2012", "-Wall", "-Wno-timescale", "-o", str(vvp), "-s", f"tb_{base}",
+                 *([f"-Ptb_{base}.SLIM=1"] if name in SLIM else []),
                  "-I" + str(GW / "rtl"), "-I" + str(OUT), *bench_files(name)], bench=f"tb_{name}")
         if r.returncode or r.stdout.strip():           # a warning fails too
             return False, r.stdout
         cmd = [tool("vvp"), "-n", str(vvp)]
-    args = []
+    args, base = [], name.removesuffix("_slim")
     if name == "frame":
         pal, words, rgb = test_picture()
         (OUT / "frame.hex").write_text("".join(f"{w:04x}\n" for w in words))
@@ -230,12 +247,13 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         (OUT / "panel.hex").unlink(missing_ok=True)
         args = [f"+writes={OUT}/panel.writes", f"+frame={OUT}/panel.frame", f"+want={OUT}/panel.want",
                 f"+out={OUT}/panel.hex"]
-    if name == "trace":
-        pics = trace_model.make(pictures, seed, QUICK_CURVES if quick else CURVE_PICTURES)
-        (OUT / "trace.txt").write_text("".join(trace_model.text(c) + "\n" for c in pics))
-        (OUT / "trace.out").unlink(missing_ok=True)
-        (OUT / "trace.meas").unlink(missing_ok=True)
-        args = [f"+cases={OUT}/trace.txt", f"+out={OUT}/trace.out", f"+meas={OUT}/trace.meas"]
+    if base == "trace":         # a slim one is asked for the curve too, and draws lines
+        pics = slim_cases(name, trace_model.make(pictures * (2 if name in SLIM else 1), seed,
+                                                 QUICK_CURVES if quick or name in SLIM else CURVE_PICTURES))
+        (OUT / f"{name}.txt").write_text("".join(trace_model.text(c) + "\n" for c in pics))
+        (OUT / f"{name}.out").unlink(missing_ok=True)
+        (OUT / f"{name}.meas").unlink(missing_ok=True)
+        args = [f"+cases={OUT}/{name}.txt", f"+out={OUT}/{name}.out", f"+meas={OUT}/{name}.meas"]
     if name == "ref":
         ref_base, ref_cases = ref_model.make(seed)
         (OUT / "ref.txt").write_text(ref_model.record_text(ref_base) + "\n"
@@ -247,22 +265,27 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         (OUT / "gen.txt").write_text("\n".join(script) + "\n")
         (OUT / "gen.out").unlink(missing_ok=True)
         args = [f"+cases={OUT}/gen.txt", f"+out={OUT}/gen.out"]
-    if name == "acq":
-        cases = acq_model.make(captures, seed)
-        (OUT / "acq.txt").write_text("".join(acq_model.text(c) + "\n" for c in cases))
-        (OUT / "acq.out").unlink(missing_ok=True)
+    if base == "acq":
+        cases = slim_cases(name, acq_model.make(captures * (2 if name in SLIM else 1), seed))
+        (OUT / f"{name}.txt").write_text("".join(acq_model.text(c) + "\n" for c in cases))
+        (OUT / f"{name}.out").unlink(missing_ok=True)
         # About one capture in six reads the record kept from the last: ask for one in ten
-        args = [f"+cases={OUT}/acq.txt", f"+out={OUT}/acq.out", f"+kept={captures // 10}"]
+        args = [f"+cases={OUT}/{name}.txt", f"+out={OUT}/{name}.out", f"+kept={captures // (30 if name in SLIM else 10)}"]
+    if base == "fast":
+        fast_cases = slim_cases(name, fast_model.make(max(captures // 2, 500), seed))    # 2 in 100 are refused, its report wants more than 5
+        (OUT / f"{name}.txt").write_text("".join(fast_model.text(c) + "\n" for c in fast_cases))
+        (OUT / f"{name}.out").unlink(missing_ok=True)
+        args = [f"+cases={OUT}/{name}.txt", f"+out={OUT}/{name}.out"]
     if name == "avg":
         avg_runs = avg_model.make(AVERAGE_RUNS, seed)
         (OUT / "avg.txt").write_text("".join(avg_model.text(r) + "\n" for r in avg_runs))
         (OUT / "avg.out").unlink(missing_ok=True)
         args = [f"+cases={OUT}/avg.txt", f"+out={OUT}/avg.out"]
-    if name == "seg":
-        seg_runs = acq_model.segments(SEGMENT_RUNS // 2 if quick else SEGMENT_RUNS, seed)
-        (OUT / "seg.txt").write_text("".join(acq_model.segment_text(c) + "\n" for c in seg_runs))
-        (OUT / "seg.out").unlink(missing_ok=True)
-        args = [f"+cases={OUT}/seg.txt", f"+out={OUT}/seg.out"]
+    if base == "seg":
+        seg_runs = slim_cases(name, acq_model.segments(SEGMENT_RUNS // 2 if quick else SEGMENT_RUNS, seed))
+        (OUT / f"{name}.txt").write_text("".join(acq_model.segment_text(c) + "\n" for c in seg_runs))
+        (OUT / f"{name}.out").unlink(missing_ok=True)
+        args = [f"+cases={OUT}/{name}.txt", f"+out={OUT}/{name}.out"]
     if name == "start":
         (OUT / "start.regs").write_text("".join(f"{i:02x}\n" for i in start_model.plan()[0]))
         args = [f"+regs={OUT}/start.regs"]
@@ -270,7 +293,7 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         args = ["+short"]
     r = run([*cmd, *args], bench=f"tb_{name}")
     text = r.stdout
-    ok = r.returncode == 0 and f"PASS {name}" in r.stdout and "FAIL" not in r.stdout
+    ok = r.returncode == 0 and f"PASS {base}" in r.stdout and "FAIL" not in r.stdout
     if name == "frame" and ok:
         got = [int(line, 16) for line in (OUT / "pixels.hex").read_text().split()]
         write_png(OUT / "frame.png", got)
@@ -278,14 +301,17 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         text += f"picture: {'as drawn' if ok else 'DIFFERS from the one drawn'}, {OUT / 'frame.png'}\n"
     if name == "panel" and ok:
         write_png(OUT / "panel.png", [int(line, 16) for line in (OUT / "panel.hex").read_text().split()])
-    if name == "acq" and ok:
-        ok, more = acq_report(cases, (OUT / "acq.out").read_text().splitlines())
+    if base == "acq" and ok:
+        ok, more = acq_report(cases, (OUT / f"{name}.out").read_text().splitlines())
+        text += more
+    if base == "fast" and ok:
+        ok, more = fast_model.report(fast_cases, (OUT / f"{name}.out").read_text().splitlines())
         text += more
     if name == "avg" and ok:
         ok, more = avg_model.report(avg_runs, (OUT / "avg.out").read_text().splitlines())
         text += more
-    if name == "seg" and ok:
-        ok, more = acq_model.segment_report(seg_runs, (OUT / "seg.out").read_text().splitlines())
+    if base == "seg" and ok:
+        ok, more = acq_model.segment_report(seg_runs, (OUT / f"{name}.out").read_text().splitlines())
         text += more
     if name == "gen" and ok:
         ok, more = gen_model.report(caps, (OUT / "gen.out").read_text().splitlines())
@@ -296,16 +322,24 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
     if name == "start" and ok:
         ok, more = start_model.report(r.stdout.splitlines())
         text = "".join(line + "\n" for line in text.splitlines() if not line.startswith(("reg ", "pad "))) + more
-    if name == "trace" and ok:
-        ok, more = trace_report(pics, (OUT / "trace.out").read_text().splitlines(),
-                                (OUT / "trace.meas").read_text().splitlines())
+    if base == "trace" and ok:
+        ok, more = trace_report(pics, (OUT / f"{name}.out").read_text().splitlines(),
+                                (OUT / f"{name}.meas").read_text().splitlines(),
+                                name in SLIM)
         text += more
     return ok, text
 
 
-def trace_report(pics, lines, meas):
+def trace_report(pics, lines, meas, slim=False):
     """Each picture pixel by pixel against the model's, and its measurements and screen points."""
     wrong = []
+    formats = [f for f in trace_model.FORMATS if not (slim and f.startswith("hires"))]
+    asked = [c for c in pics if c["sinc"] and not c["cancel"]]
+    stopped = any(c["cancel"] and c["sinc"] for c in pics)
+    if slim:                                    # these blocks have no curve
+        for c in pics:
+            c["sinc"] = False
+    curves = [c for c in asked if trace_model.curved(c)]
     for i, (c, want) in enumerate(zip(pics, trace_model.pictures(pics))):
         got = lines[i * 240:(i + 1) * 240]
         bad = [(x, y) for y in range(240) for x in range(320) if y >= len(got) or got[y][x:x + 1] != want[y][x]]
@@ -314,12 +348,10 @@ def trace_report(pics, lines, meas):
                          + str({k: v for k, v in c.items() if k != "rec"}) + "\n")
     drawn = {c["fmt"] for c in pics if not c["cancel"]}
     rolls = {c["roll"] for c in pics} >= {"before", "after", "later"}
-    asked = [c for c in pics if c["sinc"] and not c["cancel"]]
-    curves = [c for c in asked if trace_model.curved(c)]
-    cover = (drawn == set(trace_model.FORMATS) and any(c["cancel"] for c in pics) and rolls
-             and {c["fmt"] for c in curves} == set(trace_model.CURVED) and any(c["cancel"] and c["sinc"] for c in pics)
-             and len(asked) - len(curves) >= 4)         # those that must stay lines
-    bad = trace_model.meas_report(pics, meas)
+    some = len(asked) >= 4 if slim else ({c["fmt"] for c in curves} == set(trace_model.CURVED)
+                                         and len(asked) - len(curves) >= 4)     # those that must stay lines
+    cover = drawn == set(formats) and any(c["cancel"] for c in pics) and rolls and stopped and some
+    bad = trace_model.meas_report(pics, meas, not slim)
     text = (f"pictures: {len(pics)}, {len(wrong)} differ"
             + f", {len(curves)} with the curve"
             + ("" if cover else "; a format, a cancelled pass, a roll view or a kind with TRACE_INTERP missing")
@@ -345,7 +377,7 @@ def acq_report(cases, lines):
 
 
 def main():
-    tests = sorted(p.stem[3:] for p in (GW / "sim/tb").glob("tb_*.v"))
+    tests = sorted([*(p.stem[3:] for p in (GW / "sim/tb").glob("tb_*.v")), *SLIM])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tests", nargs="*", help=f"any of {', '.join(tests)} (default: all)")
     ap.add_argument("--no-lint", action="store_true")

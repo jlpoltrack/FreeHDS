@@ -23,20 +23,23 @@ module tb_live;
     wire     [8:0]    r_unit;
     wire              m_go, m_take, m_ea, m_eb;
     wire     [AW-1:0] r_mask, r_base, w_mask, w_base, p_mask, p_base;
+    wire [1:0]        wlg;               // more words a clock: tb_fast's; none here
+    wire [127:0]      wwide;
     acquire #(.AW(AW)) acq (.clk(clk), .gen_cycle(1'b0), .v_gnt(1'b0), .v_val(1'b0), .rdata(16'd0),
                             .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd_busy(1'b0),
-                            .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .rd(rd_acq), .s_a(s_a), .s_b(s_b),
-                            .we(we), .waddr(waddr), .wdata(wdata), .first(first),
+                            .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .rd(rd_acq), .w_a({8{s_a}}), .w_b({8{s_b}}),
+                            .we(we), .waddr(waddr), .wlg(wlg), .wwide(wwide), .wdata(wdata), .first(first),
                             .rec_ok(r_ok), .rec_mask(r_mask), .rec_base(r_base), .rec_one(r_one),
                             .rec_hires(r_hires), .rec_src(r_src), .rec_peak(r_peak), .rec_len(r_len), .rec_new(r_new),
                             .rec_wrap(r_wrap), .w_begin(w_begin), .w_mask(w_mask), .w_base(w_base),
                             .rec_place(r_place), .rec_placed(r_placed), .rec_unit(r_unit),
                             .more_to_come(r_more));
-    record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
-    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+    wire [AW-2:3] raddr_h;
+    record_mem #(.AW(AW)) mem (.clk(clk), .wlg(wlg), .wwide(wwide), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .raddr_h(raddr_h), .rdata(rdata));
+    record_port #(.AW(AW)) port_r (.clk(clk), .rst(rst), .c_req(1'b0), .c_addr({AW{1'b0}}),
                                    .a_req(1'b0), .a_addr({AW{1'b0}}), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .a_mask(r_mask),
-                                   .a_base(r_base), .b_mask(p_mask), .b_base(p_base), .raddr(raddr));
+                                   .a_base(r_base), .b_mask(p_mask), .b_base(p_base), .raddr(raddr), .raddr_h(raddr_h));
     wire integer      m_wrong, m_hits;        // words read unlike the memory's; reads at a word being written
     record_watch #(.AW(AW)) watch (.clk(clk), .asked(t_gnt), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr),
                                    .rdata(rdata), .wrong(m_wrong), .hits(m_hits));
@@ -193,7 +196,7 @@ module tb_live;
             if ({x_a[15:0], x_a[31:16], x_b[15:0], x_b[31:16]} !== x_want) bad("a picture's extremes");
             if (x_a[31:0] != x_a[63:32]) x_more = x_more + 1;
         end
-        x_chk = trc.swap ? 8 : x_chk > 0 ? x_chk - 1 : 0;
+        x_chk = trc.swap ? 10 : x_chk > 0 ? x_chk - 1 : 0;
         if (trc.fin && (trc.fresh || !trc.p_live)) begin
             if (!trc.p_live) x_n = 0;
             x_join(0, mz.ch_a.mx, mz.ch_a.mn);
@@ -218,7 +221,7 @@ module tb_live;
     always @(negedge clk) begin
         if (c_chk && !trc.swap) begin                   // the clock after a swap
             for (i = 0; i < 300; i = i + 1) begin
-                e = trc.layer.front ? trc.layer.a1[i] : trc.layer.a0[i];
+                e = trc.layer.front ? trc.layer.a1.ram.word(i) : trc.layer.a0.ram.word(i);
                 if (e !== {8'd118 - c_hi[7:0], 8'd120 - c_lo[7:0]}) begin
                     if (errors < 4) $display("column %0d rows %0d-%0d, levels %0d to %0d", i, e[15:8], e[7:0], c_lo, c_hi);
                     bad("a frame's picture");
@@ -226,10 +229,10 @@ module tb_live;
                 end
             end
             for (i = 0; i < 300; i = i + 1) begin       // the last capture's rows alone, CH2's in the points' spare words
-                e = i < 212 ? (trc.layer.front ? trc.pts.b0[511 - i] : trc.pts.b1[511 - i]) :
-                              (trc.layer.front ? trc.pts.a0[i + 128] : trc.pts.a1[i + 128]);
-                if (!trc.l_ok || trc.layer.la[i] !== {8'd118 - c_last[7:0], 8'd120 - c_last[7:0]} ||
-                    e !== trc.layer.la[i]) begin
+                e = i < 212 ? (trc.layer.front ? trc.pts.b0.ram.word(511 - i) : trc.pts.b1.ram.word(511 - i)) :
+                              (trc.layer.front ? trc.pts.a0.ram.word(i + 128) : trc.pts.a1.ram.word(i + 128));
+                if (!trc.l_ok || trc.layer.la.ram.word(i) !== {8'd118 - c_last[7:0], 8'd120 - c_last[7:0]} ||
+                    e !== trc.layer.la.ram.word(i)) begin
                     bad("the last capture's rows");
                     i = 300;
                 end
@@ -474,7 +477,7 @@ module tb_live;
             if (flips != s0 || trc.busy) bad("a kept picture changed");
             write(`R_TRACE_CTRL, 16'h0003);
             repeat (2 * period) @(posedge clk);
-            e = trc.layer.front ? trc.layer.a1[200] : trc.layer.a0[200];
+            e = trc.layer.front ? trc.layer.a1.ram.word(200) : trc.layer.a0.ram.word(200);
             p_val = $signed(mem_at(first));
             read(`R_TRACE_CTRL, v);
             if (!v[6] || e !== {8'd118 - p_val[7:0], 8'd120 - p_val[7:0]}) bad("the stopped picture");

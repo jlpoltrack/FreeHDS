@@ -37,7 +37,7 @@ endwhile()
 
 # The main image's sources. Host-tested ones: see tests/CMakeLists.txt.
 set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/frame.c src/scheme.c src/ui_time.c src/keys.c src/led.c
-  src/meter.c src/scope.c src/scope_hw.c src/scope_hw_fh.c src/scope_hw_stock.c src/gen.c src/trigout.c src/genwave.c src/genuser.c src/scope_ui.c src/selfcal_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/fpga_bench.c src/fpga_bench_scpi.c src/handoff.c
+  src/meter.c src/scope.c src/scope_hw.c src/scope_hw_fh.c src/adc_ls.c src/scope_hw_stock.c src/gen.c src/trigout.c src/genwave.c src/genuser.c src/scope_ui.c src/selfcal_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/fpga_bench.c src/fpga_bench_scpi.c src/handoff.c
   src/powermgr.c src/power_scpi.c src/clock.c src/clock_scpi.c src/settings.c src/settings_record.c src/settings_level.c src/flash.c
   src/flash_policy.c src/slots.c src/loader_update.c src/loader_mgr.c
   src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c src/reply_rd.c src/uart_baud.c src/uart_rx.c src/uart_dma.c src/uart_flow.c
@@ -107,7 +107,7 @@ add_custom_command(TARGET stage0 POST_BUILD
 function(add_loader name slot)
   preprocess_ld(loader.ld.in ${name}.ld DEFS -DLOADER_SLOT=${slot})
   add_executable(${name} src/loader/loader.c src/loader/update.c src/line_rx.c src/uart_baud.c src/uart_rx.c src/uart_dma.c src/loader/log_stub.c src/startup.c src/board.c
-    src/hw.c src/keys.c src/usb.c src/scpi.c src/flash.c src/flash_policy.c src/crc32.c src/handoff.c src/lcd.c
+    src/hw.c src/keys.c src/usb.c src/usb_desc_loader.c src/scpi.c src/flash.c src/flash_policy.c src/crc32.c src/handoff.c src/lcd.c
     src/fpga.c src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/loader_screen.c)
   add_dependencies(${name} ${name}.ld_target)
   target_include_directories(${name} PRIVATE src)

@@ -23,19 +23,22 @@ module tb_flip;
     reg      [AW-1:0] o_addr = 0;
     wire     [AW-1:0] r_mask, r_base, w_mask, w_base, p_mask, p_base;
     wire              r_split = !r_mask[AW-1], r_bank = r_base[AW-1], p_bank = p_base[AW-1];  // in a half, which
+    wire [1:0]        wlg;               // more words a clock: tb_fast's; none here
+    wire [127:0]      wwide;
     acquire #(.AW(AW)) acq (.clk(clk), .gen_cycle(1'b0), .v_gnt(1'b0), .v_val(1'b0), .rdata(16'd0),
                             .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd_busy(1'b0),
-                            .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .rd(rd_acq), .s_a(s_a), .s_b(s_b),
-                            .we(we), .waddr(waddr), .wdata(wdata), .first(first),
+                            .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .rd(rd_acq), .w_a({8{s_a}}), .w_b({8{s_b}}),
+                            .we(we), .waddr(waddr), .wlg(wlg), .wwide(wwide), .wdata(wdata), .first(first),
                             .rec_ok(r_ok), .rec_mask(r_mask), .rec_base(r_base), .rec_one(r_one),
                             .rec_hires(r_hires), .rec_src(r_src), .rec_peak(r_peak), .rec_len(r_len), .rec_new(r_new),
                             .rec_wrap(r_wrap), .w_begin(w_begin), .w_mask(w_mask), .w_base(w_base), .rec_place(r_place),
                             .rec_placed(r_placed));
-    record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
-    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+    wire [AW-2:3] raddr_h;
+    record_mem #(.AW(AW)) mem (.clk(clk), .wlg(wlg), .wwide(wwide), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .raddr_h(raddr_h), .rdata(rdata));
+    record_port #(.AW(AW)) port_r (.clk(clk), .rst(rst), .c_req(1'b0), .c_addr({AW{1'b0}}),
                                    .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .a_mask(r_mask),
-                                   .a_base(r_base), .b_mask(p_mask), .b_base(p_base), .raddr(raddr));
+                                   .a_base(r_base), .b_mask(p_mask), .b_base(p_base), .raddr(raddr), .raddr_h(raddr_h));
     wire integer      m_wrong, m_hits;        // words read unlike the memory's; reads at a word being written
     record_watch #(.AW(AW)) watch (.clk(clk), .asked(o_gnt || t_gnt), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr),
                                    .rdata(rdata), .wrong(m_wrong), .hits(m_hits));
@@ -52,10 +55,11 @@ module tb_flip;
                            .addr(t_addr), .gnt(t_gnt), .val(t_val), .rdata(rdata), .below(below));
 
     integer errors = 0, dones = 0, news = 0, begins = 0, begins_busy = 0, waited = 0;
-    reg     waiting_d = 0;
+    reg     waiting_d = 0, waiting_e = 0;   // a begin during any pass waits a clock, to learn whether it may: not counted
     always @(posedge clk) begin
         if (trc.swap) dones <= dones + 1;
-        if (acq.waiting && !waiting_d) waited <= waited + 1;
+        if (acq.waiting && waiting_d && !waiting_e) waited <= waited + 1;
+        waiting_e <= waiting_d;
         waiting_d <= acq.waiting;
         if (r_new) news <= news + 1;
         if (w_begin) begins <= begins + 1;
@@ -104,7 +108,7 @@ module tb_flip;
         begin
             bad = 0;
             for (i = 0; i < 300; i = i + 1) begin
-                e = trc.layer.front ? trc.layer.a1[i] : trc.layer.a0[i];
+                e = trc.layer.front ? trc.layer.a1.ram.word(i) : trc.layer.a0.ram.word(i);
                 if (e !== {row - 8'd1, row + 8'd1}) begin
                     if (bad == 0) $display("FAIL flip: %0s: x %0d rows %0d-%0d, not %0d-%0d", what, 11 + i, e[15:8],
                                            e[7:0], row - 1, row + 1);

@@ -5,6 +5,7 @@
 
 #include <string.h>
 
+#include "adc_ls.h"
 #include "board.h"
 #include "cal.h"
 #include "fpga.h"
@@ -43,6 +44,9 @@
 #define R_SEG_SHOW 0x27U
 #define R_AVG_SHIFT 0x28U
 #define R_SEG_COUNT 0x2AU
+#define R_ACQ_FAST 0x2CU     // the HDS2202S's: bits 1:0 the rate, 125 MSa/s << n with DIV 1; bit 2 as below
+#define FAST_PLACE 4U        // the trigger's place told in 1/256 ns at every rate (ACQ_FRAC signed)
+#define FAST_SPARE 32U       // words a record above 125 MSa/s leaves free (acquire.v)
 #define R_TRG_MODE 0x30U
 #define TRG_GEN 8U                       // its bit 3: the generator's cycle, +-64 counts about 0
 #define R_TRG_LEVEL 0x31U
@@ -143,6 +147,7 @@
 #define HRES_LEN 8000U  // values a channel of a high-resolution record and of an average, running and Single
 #define AVG_STOP_READS 4000  // of ACQ_STATUS, 0.1 us or more each: an average under way at a stop ends within 0.2 ms
 #define HYST 12               // stock's (cal_trig), counts
+#define TRIM_ONE 1024U        // VRT_TRIM: samples as they come
 #define HYST_NREJ 24          // with noise reject: about a division
 #define AC_SHIFT 21U          // AC trigger coupling: a mean over 2^21 clocks, a corner of 125 MHz / 2 pi 2^21 = 9.5 Hz
 #define LFR_SHIFT 9U          // LF reject: 2^9 clocks, 38.9 kHz (Keysight's 4000X: 10 Hz and 50 kHz)
@@ -183,6 +188,7 @@ struct layout {
     uint16_t mode;          // ACQ_MODE without the auto bit
     uint8_t uv, uw;         // values and words in a unit
     uint8_t shift;
+    uint8_t lg;             // values a clock at DIV 1, 1 << lg: 1 interleaved, to 3 on the HDS2202S
     bool one, ilv, peak, hres, roll;
     uint8_t seg, slot;      // of N segments, 0 none; each in a slot of 128 << slot words
     bool avg;               // an average: as high resolution a value a word (wide), of one sample each
@@ -212,6 +218,9 @@ _Static_assert(sizeof(struct placed) == 64, "no padding");
 
 static struct {
     bool off;                 // the gateware's map is not this file's: nothing is written
+    bool ls;                  // the HDS2202S's image: another ADC, whose gain adc_ls.c sets (docs/hds2202s.md)
+    bool away;                // another screen is shown
+    uint32_t used_at;         // the ADC last had a use: the scope's screen, or a run
     bool down;                // off until the next init: the gateware lost its registers (gwfault.c)
     bool run;                 // the acquisition runs: captures follow one another (Single: one)
     bool pass;                // the trace pass numbered pass_seq drew the shown record with the view set
@@ -291,15 +300,38 @@ static uint32_t full_len(const struct layout *l) { return RING_WORDS * l->uv / l
 // resolution gives up length for samples a value, so for less noise: HRES_LEN always (owner, both 2026-12-19)
 static bool wide(const struct layout *l) { return l->hres || l->avg; }  // a value a 16-bit word
 
+static uint32_t spare_of(const struct layout *l) { return fh.ls && l->lg ? FAST_SPARE : 0U; }  // words
+
 static uint32_t whole_len(const struct layout *l, bool running) {
-    if (l->seg) return (128U << l->slot) * l->uv / l->uw;
-    return wide(l) ? HRES_LEN : full_len(l) / (running ? 2U : 1U);
+    uint32_t spare = spare_of(l) * l->uv / l->uw;
+    if (l->seg) return (128U << l->slot) * l->uv / l->uw - spare;
+    return wide(l) ? HRES_LEN : full_len(l) / (running ? 2U : 1U) - spare;
 }
+
+// The HDS2202S: at the fastest rate, to 1 GSa/s, at which the record holds the span, a set length too
+static void layout_fast(struct layout *l, uint64_t v, bool running) {
+    uint32_t asked = fh.depth < whole_len(l, false) ? fh.depth : 0U;
+    for (l->lg = l->peak || l->roll ? 0U : 3U;; l->lg--) {
+        uint32_t most = whole_len(l, running && asked <= full_len(l) / 2U);
+        l->len = asked && asked < most ? asked : most;
+        if (!l->lg || v << l->lg <= l->len) break;
+    }
+    l->div = l->lg ? 1U : (uint32_t)((v + l->len - 1U) / l->len);
+    if (l->peak && l->div < 2U) l->div = 2;
+}
+
+// Values the span takes at 125 MS/s
+static uint64_t span_values(unsigned tb) { return SPAN_DIVS * timebase_ns(tb) / 8U; }
 
 // The record by default: DIV is the smallest whose SPAN_DIVS divisions fit, 250 MS/s where one channel's do
 static void layout_fill(struct layout *l) {
-    l->len = whole_len(l, sc.trig.sweep != SCOPE_SWEEP_SINGLE || l->roll);
-    uint64_t v = SPAN_DIVS * timebase_ns(l->tb) / 8U;  // values the span takes at 125 MS/s
+    bool running = sc.trig.sweep != SCOPE_SWEEP_SINGLE || l->roll;
+    uint64_t v = span_values(l->tb);
+    if (fh.ls) {
+        layout_fast(l, v, running);
+        return;
+    }
+    l->len = whole_len(l, running);
     if (l->hres && !l->one) v = (v + 1U) / 2U;
     bool sums = l->peak || l->hres;
     l->ilv = l->one && !sums && 2U * v <= l->len;
@@ -308,12 +340,23 @@ static void layout_fill(struct layout *l) {
     if (sums && l->div < 2U + (l->hres && l->one)) l->div = 2U + (l->hres && l->one);
 }
 
-// Values a column at a timebase: 125 MHz x mul / div x (s/div / 25), half that for two channels' sums; the gateware's
+// Values a column at a timebase: 125 MHz x 2^lg / div x (s/div / 25), half that for two channels' sums; the gateware's
 // step 0.025 at 5 ns/div is 1638, 0.02 % short, so positions far from the record take the exact one
-static uint64_t num_at(const struct layout *l, unsigned t) { return (l->ilv ? 64ULL : 32ULL) * timebase_ns(t); }
+static uint64_t num_at(const struct layout *l, unsigned t) { return (32ULL << l->lg) * timebase_ns(t); }
 static void set_step(struct layout *l, unsigned t) {
     l->num = num_at(l, t);
     l->step = (uint32_t)((l->num * 256U + l->den / 2U) / l->den);
+}
+
+// The units, the length and the rate
+static void layout_size(struct layout *l) {
+    l->uv = wide(l) ? 1 : l->one || l->peak ? 2 : 1;
+    l->uw = (l->peak || wide(l)) && !l->one ? 2 : 1;
+    l->len = fh.depth;
+    l->lg = 0;
+    l->full = fh.ls || !fh.depth || fh.depth >= whole_len(l, false);
+    if (l->full) layout_fill(l);
+    if (l->ilv) l->lg = 1;
 }
 
 // Peak and high resolution only with a divider: at DIV 1 every sample is kept (peak's pairs would only halve the
@@ -323,20 +366,20 @@ static void layout_of(unsigned t, struct layout *l) {
     l->one = !scope_two();
     timebase_acq_roll(t, l->one, scope_priv_rolls(t), &a);
     l->tb = t;
-    l->ilv = a.mul == 2;
+    l->ilv = a.mul == 2 && !fh.ls;
     l->div = a.div;
     l->roll = a.roll;
-    l->peak = fh.peak && a.div >= 2;
+    l->peak = fh.peak && a.div >= 2 && !fh.ls;
     l->hres = fh.hres && a.div >= 2;
     l->avg = fh.avg && !a.roll;
     l->seg = a.roll ? 0 : fh.segs;
     // The longest slot that fits N + 1 of them and the table, 8 words each (docs/gateware-registers.md "Segments")
     for (l->slot = 6; l->seg && (l->seg + 1U) * ((128U << l->slot) + 8U) > RING_WORDS; l->slot--) {}
-    l->uv = wide(l) ? 1 : l->one || l->peak ? 2 : 1;
-    l->uw = (l->peak || wide(l)) && !l->one ? 2 : 1;
-    l->len = fh.depth;
-    l->full = !fh.depth || fh.depth >= whole_len(l, false);
-    if (l->full) layout_fill(l);
+    layout_size(l);
+    if (fh.ls && fh.peak && l->lg < 3U) {  // it samples at 1 GSa/s: peak where not all of that is kept
+        l->peak = true;
+        layout_size(l);
+    }
     l->mode = (uint16_t)((l->ilv ? MODE_ILV : l->one ? MODE_ONE : 0U) | (l->peak ? MODE_PEAK : 0U) |
                          (l->hres ? MODE_HRES : 0U) | (l->roll ? MODE_ROLL : 0U) | (l->avg ? MODE_AVG : 0U) | (l->seg ? MODE_SEG : 0U));
     // A sum of up to 256 x 128 fits 16 bits: shifted so it counts 128-256 a sample (docs/gateware-registers.md)
@@ -347,6 +390,7 @@ static void layout_of(unsigned t, struct layout *l) {
 }
 
 static uint32_t words_of(const struct layout *l) { return l->len * l->uw / l->uv; }
+static bool in_half(const struct layout *l) { return words_of(l) + spare_of(l) <= RING_WORDS / 2U; }
 
 // Clocks a value covers (not interleaved): two channels' sums take 2 x DIV for one value each
 static uint32_t clocks_per_value(const struct layout *l) { return l->hres && !l->one ? 2U * l->div : l->div; }
@@ -386,9 +430,10 @@ static void place_trigger(const struct layout *l, int32_t h, uint32_t *pre, uint
 }
 
 // From the trigger word's start: SUB clocks, lane B's 4 ns, less FRAC of a trigger sample (8 ns, interleaved 4). The
-// trigger's word is number PRE - DELAY of the record.
+// trigger's word is number PRE - DELAY of the record. The HDS2202S gives FRAC signed and in 1/256 ns, from that word on.
 static int64_t trig_of(const struct layout *l, uint32_t pre, uint32_t delay, uint32_t sub, uint16_t frac) {
     int64_t base = ((int64_t)pre - delay) * l->uv / l->uw * 256, f = frac & 0xFFU;
+    if (fh.ls) return base + ((int64_t)sub * 2048 + (int16_t)frac) / (int64_t)((8U >> l->lg) * clocks_per_value(l));
     if (l->ilv) return base + (int64_t)sub * 512 + ((frac & 0x100U) ? 256 : 0) - f;  // two values a clock
     return base + ((int64_t)sub * 256 - f) / clocks_per_value(l);
 }
@@ -397,16 +442,27 @@ static int64_t trig_of(const struct layout *l, uint32_t pre, uint32_t delay, uin
 
 static void fe_lines(void) {
     uint16_t bwl = (uint16_t)(sc.ch1.bwl | sc.ch2.bwl << 1);
+    if (fh.ls) bwl ^= 3U;  // its lines are high without the limit
     put(R_FE_LINES, (uint16_t)(scope_fe_gain(true) | scope_fe_input() << 8 | bwl << 12));
 }
+
+static void break_off(void);
+
+// The HDS2202S's samples come from an ADC that is up and has the gains set: until then no capture
+static bool adc_ready(void) { return !fh.ls || (adc_ls_state() == ADC_LS_ON && !adc_ls_busy()); }
 
 // Half A is CH1; half B CH2, or CH1 again with one channel on (stock's B2-B7, 37/38 as one register each)
 static void fe_vertical(void) {
     int32_t off, m;
     scope_fe_interleave(&off, &m);
-    int16_t pos_b = scope_two() ? sc.ch2.pos : sc.ch1.pos;
-    put(R_VRT_TRIM_A, scope_fe_trim(sc.ch1.range));
-    put(R_VRT_TRIM_B, scope_fe_trim_b());
+    int16_t pos_b = scope_two() || fh.ls ? sc.ch2.pos : sc.ch1.pos;
+    if (fh.ls) {  // the trims are the ADC's own gain, a few words each
+        adc_ls_gain(1, scope_fe_trim(sc.ch1.range));
+        adc_ls_gain(2, scope_fe_trim_b());
+        if (!adc_ready()) break_off();
+    }
+    put(R_VRT_TRIM_A, fh.ls ? TRIM_ONE : scope_fe_trim(sc.ch1.range));
+    put(R_VRT_TRIM_B, fh.ls ? TRIM_ONE : scope_fe_trim_b());
     put(R_VRT_OFFSET, (uint16_t)((uint8_t)off << 8));
     put(R_VRT_CLIP, (uint16_t)(m << 8 | m));
     put(R_VRT_POS, (uint16_t)((uint8_t)pos_b << 8 | (uint8_t)sc.ch1.pos));
@@ -442,9 +498,27 @@ static void begin(void) {
     put(R_ACQ_CMD, CMD_START);
     fh.armed_seen = fh.trig_seen = false;
     fh.start_at = board_millis();
-    fh.over = !fh.cap.roll && (!fh.rec.ok || words_of(&fh.cap) > RING_WORDS / 2U ||
-                               words_of(&fh.rec.l) > RING_WORDS / 2U);
+    fh.over = !fh.cap.roll && (!fh.rec.ok || !in_half(&fh.cap) || !in_half(&fh.rec.l));
     if (fh.over) fh.rec.ok = false;
+}
+
+// The capture under way stops; one it completed is shown, but a Single waits for one with the front end as it is now
+static void break_off(void) {
+    if (fh.started) put(R_ACQ_CMD, CMD_STOP);
+    take_done(false);
+    fh.started = false;
+    fh.joined = false;
+    if (fh.ls && fh.run && !fh.cap.roll) {  // the record before isn't one of the gain now set: a read or a Stop waits for the next
+        fh.rec.ok = false;
+        fh.drawing = false;
+    }
+}
+
+// A run whose capture waits for the ADC or the attenuator, with no record meanwhile: it starts by itself
+static bool held_up(void) {
+    enum adc_ls_state s = adc_ls_state();
+    return fh.ls && fh.run && !fh.started && !fh.rec.ok && !fh.refused && !fh.cap.roll && !fh.cap.seg &&
+           (fh.att_wait || s == ADC_LS_ON || s == ADC_LS_STARTING);
 }
 
 // FE_ATT names only the channel whose line moves, and only when it moves; the gateware keeps 100 ms between changes.
@@ -457,10 +531,7 @@ static void fe_att(void) {
     fh.att_wait = true;
     fh.att_moved = false;
     fh.att_since = board_millis();
-    if (fh.started) put(R_ACQ_CMD, CMD_STOP);
-    take_done(false);  // taken at the old range: shown, but a Single waits for one at the new
-    fh.started = false;
-    fh.joined = false;
+    break_off();
 }
 
 // ---- trigger ----
@@ -541,9 +612,9 @@ static uint8_t counter_level(struct chan *c) {
     return (uint8_t)(int8_t)up;
 }
 
-// The counters' levels: lane A CH1's, lane B CH2's or, with one channel, CH1's again
+// The counters' levels: lane A CH1's, lane B CH2's or, with one channel, CH1's again (on the HDS2202S it stays CH2's)
 static void write_counter_levels(void) {
-    put(R_FREQ_LEVEL, (uint16_t)(counter_level(&sc.ch1) | counter_level(scope_two() ? &sc.ch2 : &sc.ch1) << 8));
+    put(R_FREQ_LEVEL, (uint16_t)(counter_level(&sc.ch1) | counter_level(scope_two() || fh.ls ? &sc.ch2 : &sc.ch1) << 8));
 }
 
 // TRG_HYST, also the frequency counters' (docs/gateware-registers.md): noise reject's wider band as far as the samples
@@ -553,7 +624,7 @@ SLOW static uint16_t trig_hyst(int level, int level2) {
     if (!sc.trig.nrej) return HYST;
     int32_t off, reach;
     scope_fe_interleave(&off, &reach);
-    uint16_t a = scope_fe_trim(sc.ch1.range), b = scope_fe_trim_b();
+    uint16_t a = fh.ls ? TRIM_ONE : scope_fe_trim(sc.ch1.range), b = fh.ls ? TRIM_ONE : scope_fe_trim_b();
     reach = sc.trig.coupling ? 127 : reach * (a < b ? a : b) / 1024;
     int lo = level, hi = level, room = HYST_NREJ;  // a rise is armed below lo, a fall above hi
     if (scope_trig_two_levels()) {
@@ -858,7 +929,7 @@ static bool set_note(void) {
 // The record's pass is drawn before the next capture: with the columns held meanwhile, every record shows with its
 // own trigger's view (a view applied late would draw it a sample off)
 static void start(void) {
-    if (fh.off || !fh.run || fh.started || fh.drawing || fh.att_wait || fh.refused) return;
+    if (fh.off || !fh.run || fh.started || fh.drawing || fh.att_wait || fh.refused || !adc_ready()) return;
     fh.started = true;
     set_note();
     put(R_TRACE_CTRL, ctrl_now());
@@ -869,6 +940,7 @@ static void start(void) {
 // The ADC's clocks on, half B's late for interleaving, each half's data on its clean edge, and with CH1 alone its input
 // on both halves at every timebase (G3 high), as stock's `27` = 1 gives
 static void adc_clock(bool late) {
+    if (fh.ls) return;  // its registers there are another ADC's: adc_ls.c
     uint16_t v = (uint16_t)((late ? 3U : 1U) | (scope_chan_mask() == 1U ? 0x20U : 0U));
     v |= FH_ADC_EDGES(v);
     if (v == fh.clock) return;
@@ -883,7 +955,7 @@ SLOW static bool live_fits(const struct layout *l) {
     if (l->seg) return true;  // each re-arms by itself, at any length
     if (!fh.can_repeat || l->roll || l->avg || sc.trig.sweep == SCOPE_SWEEP_SINGLE || l->div > 255U) return false;
     float values = (float)l->len + (float)fh.delay * (float)l->uv / (float)l->uw;
-    return words_of(l) <= RING_WORDS / 2U && values_ms(l, values) <= LIVE_MAX_MS;
+    return in_half(l) && values_ms(l, values) <= LIVE_MAX_MS;
 }
 
 static void fh_capture(void) {
@@ -896,6 +968,7 @@ static void fh_capture(void) {
     fh.pre = fh.delay = 0;
     if (!l->roll) place_trigger(l, sc.h_win, &fh.pre, &fh.delay);
     wr32(R_ACQ_DIV, l->div);
+    if (fh.ls) put(R_ACQ_FAST, FAST_PLACE | l->lg);
     put(R_ACQ_SHIFT, l->shift);
     if (fh.can_segment)
         put(R_SEG_SETUP, (uint16_t)(l->seg | l->slot << 8 | (sc.trig.sweep == SCOPE_SWEEP_SINGLE ? 0U : SEG_RING)));
@@ -1110,6 +1183,12 @@ SLOW static bool fh_seg_time(unsigned i, int64_t *t64) {
     if (!segs_stored() || i < 1 || i > fh.seg.held) return false;
     seg_entry(seg_slot(i), e);
     int64_t stamp = (int64_t)(e[1] | (uint64_t)e[2] << 16 | (uint64_t)e[3] << 32);
+    if (fh.ls) {  // FRAC from the trigger word on, which is one of those its clock wrote
+        unsigned lg = fh.rec.l.lg && fh.rec.l.one ? fh.rec.l.lg - 1U : fh.rec.l.lg;  // of a clock's words
+        uint32_t word = (e[0] + fh.pre - fh.delay) & ((1U << lg) - 1U);
+        *t64 = stamp * 512 + (int64_t)word * (512 >> lg) + (int16_t)e[6] / 4;
+        return true;
+    }
     *t64 = stamp * 512 + ((e[6] & 0x100U) ? 256 : 0) - (e[6] & 0xFFU) * (fh.rec.l.ilv ? 1 : 2);
     return true;
 }
@@ -1135,15 +1214,53 @@ SLOW static void seg_stopped(void) {
 static void meas_poll(struct scope_hw_status *st);
 static void fh_run(bool run);
 
+static void att_poll(uint32_t now) {
+    if (!fh.att_wait) return;
+    if (now - fh.att_since >= ATT_LIMIT_MS) {
+        log_printf("FreeHDS gateware: the attenuator lines did not move in %u ms (FE_ATT %04X): captures go on",
+                   ATT_LIMIT_MS, fpga_read(R_FE_ATT));
+        fh.att_wait = false;
+    } else if (fpga_read(R_FE_ATT) & ATT_BUSY) {
+        fh.att_moved = false;
+    } else if (!fh.att_moved) {
+        fh.att_moved = true;
+        fh.att_at = now;
+    } else if (now - fh.att_at >= RELAY_SETTLE_MS) {
+        fh.att_wait = false;
+    }
+}
+
+// The ADC takes some 2 W (the ADC08D1500's figure, which it copies): off five minutes after the scope's last
+// use, as stock switches it off, and awake for the next one (0.7 s)
+#define ADC_REST_MS 300000U
+static void adc_rest(void) {
+    if (!fh.away || fh.run) {
+        fh.used_at = board_millis();
+        if (adc_ls_state() == ADC_LS_OFF) adc_ls_start();
+    } else if (board_millis() - fh.used_at >= ADC_REST_MS) {
+        adc_ls_sleep();
+    }
+}
+SLOW static void fh_away(bool on) {
+    fh.away = on;
+    if (!on && fh.ls && !fh.off && adc_ls_state() == ADC_LS_FAILED) adc_ls_start();
+}
+static bool fh_adc_failed(void) { return fh.ls && !fh.off && adc_ls_state() == ADC_LS_FAILED; }
+
 static void fh_poll(struct scope_hw_status *st) {
     if (fh.off) {
         *st = (struct scope_hw_status){.r3e = !fh.down, .stopped = !fh.down};  // down: the run state is kept
         return;
     }
+    if (fh.ls) {
+        adc_rest();
+        adc_ls_poll();
+        if (fh.started && !adc_ready()) break_off();  // its clock stopped, or a gain was changed
+    }
     uint16_t s = fpga_read(R_ACQ_STATUS);
     uint32_t now = board_millis();
     // A Stop waits for a capture: none under way (refused, an attenuator change, a setup that rolls) stops now
-    if (fh.stop_pending && (fh.cap.roll || !fh.started)) fh_run(false);
+    if (fh.stop_pending && (fh.cap.roll || (!fh.started && !held_up()))) fh_run(false);
     if (fh.run && fh.cap.roll) {
         uint32_t c = roll_count();
         if (c != fh.rec.count) {
@@ -1174,21 +1291,7 @@ static void fh_poll(struct scope_hw_status *st) {
     // signed: take_record above may set draw_at after `now` was read (review of 3b7d0776)
     if (fh.drawing && (drawn() || (int32_t)(now - fh.draw_at) >= (int32_t)DRAW_WAIT_MS))
         fh.drawing = false;
-    if (fh.att_wait && now - fh.att_since >= ATT_LIMIT_MS) {
-        log_printf("FreeHDS gateware: the attenuator lines did not move in %u ms (FE_ATT %04X): captures go on",
-                   ATT_LIMIT_MS, fpga_read(R_FE_ATT));
-        fh.att_wait = false;
-    }
-    if (fh.att_wait) {
-        if (fpga_read(R_FE_ATT) & ATT_BUSY) {
-            fh.att_moved = false;
-        } else if (!fh.att_moved) {
-            fh.att_moved = true;
-            fh.att_at = now;
-        } else if (now - fh.att_at >= RELAY_SETTLE_MS) {
-            fh.att_wait = false;
-        }
-    }
+    att_poll(now);
     start();
     if (fh.p_again && now - fh.p_at >= PERSIST_SETTLE_MS) {
         fh.p_again = false;
@@ -1216,6 +1319,7 @@ static bool busy(uint16_t *s) {
 // time); else fresh_ms's from its start. Armed past that, not known (Normal or Single waiting for a trigger).
 static uint32_t fh_busy_ms(void) {
     uint16_t s;
+    if (held_up()) return fh_fresh_ms();
     if (!busy(&s)) return 0;
     uint32_t now = board_millis(), need = fh_fresh_ms(), gone = now - fh.start_at;
     if ((s & ST_STATE) == ST_AFTER) {
@@ -1231,7 +1335,7 @@ static uint32_t fh_busy_ms(void) {
 // A Stop lets such a capture finish: its record ends the run (take_record), however long it takes (no wait here)
 static bool fh_stop_soon(void) {
     uint16_t s;
-    if (!busy(&s)) return false;
+    if (!held_up() && !busy(&s)) return false;
     fh.stop_pending = true;
     return true;
 }
@@ -1337,6 +1441,7 @@ static void moved(int ch) {
 }
 
 static void fh_channel(int ch) {
+    if (fh.ls) break_off();
     fe_vertical();
     fe_att();
     fe_lines();
@@ -1377,7 +1482,13 @@ static void fh_trims(bool d0, bool zero1, bool zero2) {
 }
 
 // No relay pulse in ours. Before a hand-over the lock shuts every group, as docs/gateware-plan.md "Safety" asks.
-static void fh_relay_poll(void) {}
+// A read that waits without fh_poll calls it: the HDS2202S's gain goes out and its next capture starts all the same.
+static void fh_relay_poll(void) {
+    if (!fh.ls || fh.off || !held_up()) return;
+    adc_ls_poll();
+    att_poll(board_millis());
+    start();
+}
 static void fh_relay_release(void) { put(R_UNLOCK, 0); }
 
 // ---- readings ----
@@ -1640,7 +1751,7 @@ static bool fh_record(int ch, int8_t *dst, uint32_t first, unsigned n, uint32_t 
 // A record's values a second, which a Stop before a new setup's first record keeps: its own divider's (a fine
 // timebase's isn't nominal), or with a set length the listed timebase's nominal
 static double value_rate(const struct layout *l) {
-    if (l->full || (l->num && timebase_is_fine(l->tb))) return 125e6 * (l->ilv ? 2 : 1) / clocks_per_value(l);
+    if (l->full || (l->num && timebase_is_fine(l->tb))) return 125e6 * (1U << l->lg) / clocks_per_value(l);
     return l->num ? timebase_rate(l->tb, l->one) / (l->hres && !l->one ? 2 : 1) : 0;
 }
 
@@ -1886,8 +1997,10 @@ static void fh_init(void) {
     bool peak = fh.peak, hres = fh.hres, avg = fh.avg, persist = fh.persist, lines = fh.lines;
     uint8_t avg_log2 = fh.avg_log2, segs = fh.segs;
     uint32_t depth = fh.depth;
-    bool down = fh.down;
+    bool down = fh.down, away = fh.away;
     memset(&fh, 0, sizeof fh);  // a reloaded gateware holds no record and runs nothing
+    fh.away = away;
+    fh.used_at = board_millis();
     fh.peak = peak;  // scope.c's settings stand
     fh.hres = hres;
     fh.avg = avg;
@@ -1896,10 +2009,13 @@ static void fh_init(void) {
     fh.lines = lines;
     fh.depth = depth;
     fh.ref_idx = 0xFFFFU;  // a core-only reset may find REF_IDX anywhere
-    uint16_t version = fpga_read(R_VERSION);
-    fh.off = version != MAP_VERSION || BENCH_LOCKED;
+    uint16_t version = fpga_read(R_VERSION), have = fpga_read(SCOPE_HW_FEATURES);
+    fh.ls = (have & SCOPE_HW_F_LS) != 0;
+    bool kin = fh.ls == sc.ls200 && (!fh.ls || scope_hw_read_ours());  // the HDS2202S comes here under any image
+    fh.off = version != MAP_VERSION || BENCH_LOCKED || !kin;
     if (fh.off) {
         fh.down = down;  // the clock lost again meanwhile: not up yet, so gwfault.c goes on
+        if (!kin) log_printf("the FPGA has no gateware of ours for this board: features %04X, HDS2202S board %u", have, sc.ls200);
         log_printf("FreeHDS gateware map %u, this build drives %u: left locked, nothing written", version,
                    MAP_VERSION);
         return;
@@ -1907,10 +2023,15 @@ static void fh_init(void) {
     put(R_UNLOCK, (uint16_t)(0x5A00U | MAP_VERSION));
     put(R_OPEN, (uint16_t)(((fpga_read(R_OPEN) & OPEN_GEN) | OPEN_OURS) & GROUPS));
     put(R_ADC_DATA, 0);  // two's complement (docs/gateware-tracing.md)
-    put(R_ADC_CLOCK, 0);  // half B's lateness (bit 1) is taken only with the clocks off: a core reset may leave them on
-    put(R_ADC_PHASE, FH_ADC_PHASE);
-    fh.clock = 0;
-    adc_clock(false);
+    if (fh.ls) {
+        fh.hres = false;
+        adc_ls_start();
+    } else {
+        put(R_ADC_CLOCK, 0);  // half B's lateness (bit 1) is taken only with the clocks off: a core reset may leave them on
+        put(R_ADC_PHASE, FH_ADC_PHASE);
+        fh.clock = 0;
+        adc_clock(false);
+    }
     fe_vertical();
     fe_lines();
     fe_pos(1);
@@ -1922,7 +2043,6 @@ static void fh_init(void) {
     fh.att_wait = (att & ATT_BUSY) != 0;  // a request still waits: captures wait for it
     fh.att_moved = false;
     fh.att_since = board_millis();
-    uint16_t have = fpga_read(SCOPE_HW_FEATURES);
     fh.can_repeat = (have & SCOPE_HW_F_REPEAT) != 0;
     fh.can_extremes = (have & SCOPE_HW_F_EXTREMES) != 0;
     fh.can_persist = (have & SCOPE_HW_F_PERSIST) != 0;
@@ -1939,7 +2059,8 @@ static void fh_init(void) {
     scope_priv_setup(3);
     log_printf("FreeHDS gateware: version %u, build %04X%04X, unlocked %u, open %02X", version, fpga_read(0x07),
                fpga_read(0x06), fpga_read(R_UNLOCK), fpga_read(R_OPEN));
-    if ((have & SCOPE_HW_FEATURES_USED) != SCOPE_HW_FEATURES_USED)
+    uint16_t used = fh.ls ? SCOPE_HW_FEATURES_LS : SCOPE_HW_FEATURES_USED;
+    if ((have & used) != used)
         log_printf("FreeHDS gateware: an older image than this build expects, features %04X", have);
 }
 
@@ -1967,7 +2088,8 @@ static void fh_down(void) {
 
 // Both steps go through every range, so need the ADC's, the front end's and the attenuators' groups; the image step
 // the generator's too (selfcal_hw.c)
-static bool fh_selfcal(void) { return !fh.off && (GROUPS & 0x0EU) == 0x0EU; }
+static bool fh_selfcal(void) { return !fh.off && !fh.ls && (GROUPS & 0x0EU) == 0x0EU; }
+static bool fh_can_hires(void) { return !fh.ls; }
 
 // A record begun after a setup is in by: its time (the delay's too) and an eighth, Auto's own trigger's wait, 5 ms
 static uint32_t fh_fresh_ms(void) {
@@ -1975,7 +2097,8 @@ static uint32_t fh_fresh_ms(void) {
     if (l->roll || !l->num) return 0;
     float values = (float)l->len + (float)fh.delay * (float)l->uv / (float)l->uw;
     uint32_t wait = sc.trig.sweep == SCOPE_SWEEP_AUTO ? fh.wait_ms : 0U;
-    return (uint32_t)(values_ms(l, values) * 1.125f) + wait + 5U;
+    uint32_t adc = !fh.ls ? 0U : adc_ls_state() == ADC_LS_ON ? 10U : 1000U;  // for a gain's words; for its start
+    return (uint32_t)(values_ms(l, values) * 1.125f) + wait + 5U + adc;
 }
 
 static uint32_t fh_whole_depth(bool running) {
@@ -2088,6 +2211,7 @@ const struct scope_hw scope_hw_fh = {
     .has_record = fh_has_record,
     .peak = fh_peak,
     .hires = fh_hires,
+    .can_hires = fh_can_hires,
     .can_average = fh_can_average,
     .trgout = &trgout,
     .average = fh_average,
@@ -2109,6 +2233,8 @@ const struct scope_hw scope_hw_fh = {
     .settled = fh_settled,
     .fpga = fh_fpga,
     .down = fh_down,
+    .away = fh_away,
+    .adc_failed = fh_adc_failed,
     .fresh_ms = fh_fresh_ms,
     .measure = fh_measure,
     .screen = fh_screen,

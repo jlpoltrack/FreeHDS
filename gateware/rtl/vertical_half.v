@@ -1,5 +1,5 @@
 // One half of the ADC through vertical.v's arithmetic.
-module vertical_half (
+module vertical_half #(parameter PLAIN = 0) (
     input                    clk,
     input      signed [7:0]  in,
     input      signed [7:0]  offset,
@@ -21,8 +21,8 @@ module vertical_half (
         out     = 8'sd0;
     end
     always @(posedge clk) begin
-        sum     <= {in[7], in} + {offset[7], offset};
-        cut     <= sum > top ? top : sum < -top ? -top : sum;
+        sum     <= PLAIN != 0 ? {in[7], in} : {in[7], in} + {offset[7], offset};
+        cut     <= PLAIN != 0 ? sum : sum > top ? top : sum < -top ? -top : sum;
         product <= cut * trim;
         held    <= product;
         out     <= gnd ? pos : scaled > 11'sd127 ? 8'sd127 : scaled < -11'sd128 ? -8'sd128 : scaled[7:0];

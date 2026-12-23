@@ -67,8 +67,11 @@ bool timebase_is_fine(unsigned t) { return (t & TIMEBASE_FINE) != 0; }
 
 bool timebase_valid(unsigned t) { return t < TIMEBASE_COUNT || (timebase_is_fine(t) && timebase_of_ns(fine_ns(t)) == t); }
 
+static unsigned ns_min = TIMEBASE_NS_MIN;
+SLOW void timebase_fastest(unsigned ns) { ns_min = ns; }
+
 SLOW unsigned timebase_of_ns(uint64_t ns) {
-    if (ns < TIMEBASE_NS_MIN) ns = TIMEBASE_NS_MIN;
+    if (ns < ns_min) ns = ns_min;
     if (ns > TIMEBASE_NS_MAX) ns = TIMEBASE_NS_MAX;
     unsigned e = 0;  // ns = m x 10^e / 100, m 100-999, rounded half up
     while (ns >= pow10u(e + 1U)) e++;

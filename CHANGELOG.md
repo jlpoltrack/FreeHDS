@@ -6,6 +6,16 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- **HDS2202S (200 MHz): a port, for building yourself.** Its own FPGA image from the same gateware records 1 GSa/s on both channels, 32K samples each or 64K with one;
+  the firmware starts its converter and clock chip as stock does and knows its front end, 1 and 2 ns/div and its own stock image. Not on this board: high resolution,
+  averaging, the sin(x)/x trace and Self calibration. Run on one HDS2202S on 2026-12-23; its analog bandwidth isn't measured, the installers still refuse
+  the board, and no image of it is published ([docs/hds2202s.md](docs/hds2202s.md)).
+- **FPGA design, every model:** shorter paths, for that image. A register read takes one clock (8 ns) more inside and a word of the record two; the registers and
+  what is recorded and drawn are the same. An image already installed goes on working with this firmware. A new image for the other models is tested in simulation only,
+  and its timing hasn't been checked in the TD they are built with.
+- **SCPI:** `:DEBug:ADC:PATTern`, `DELays`, `LANes?` and `STATe?` check the HDS2202S's sample wires; the other models refuse them.
+- **Loader V28: Windows gives it the WinUSB driver by itself,** as it does the main image. Checked on Windows 10 with the loader run from RAM and after a cold start.
+
 ## 0.23.0 (2026-12-22)
 
 - **The traces' vertical positions are kept over power-off** (Restore defaults: CH1 centred, CH2 at -2 div), and with them a trigger level more than 4 div

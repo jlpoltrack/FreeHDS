@@ -1,14 +1,18 @@
 // Which scope of the family this is, from the model string in the unit's record (+0x3C). Hardware-free.
-// The boards that share the HDS25S's FPGA image and ADC: HDS25, HDS242, HDS252, HDS272, each with or without
-// the S (generator). The 100 and 200 MHz models have another ADC and are not among them (docs/models.md).
+// Two boards: the HDS25S's, whose FPGA image and ADC the HDS25, HDS242, HDS252 and HDS272 share, each with or without the S
+// (generator); and the 200 MHz one, HDS2202 "_LS", with another ADC, a clock chip and another front end (docs/hds2202s.md).
+// The 100 MHz models are neither (docs/models.md).
 #ifndef MODEL_H
 #define MODEL_H
 
 #include <stdbool.h>
 #include <stdint.h>
 
+enum model_board { BOARD_HDS25, BOARD_LS200 };
+
 struct model {
-    char name[8];  // as in *IDN?: "HDS25S", "HDS242", ...
+    char name[12];           // as in *IDN?: "HDS25S", "HDS242", "HDS2202S", ...
+    enum model_board board;  // what drives the FPGA, the ADC and the front end goes by this, never by the name
     bool known;    // the string is one of ours; else the rest is the HDS25S's
     bool gen;      // the generator is fitted
 };

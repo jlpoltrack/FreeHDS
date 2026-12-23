@@ -4,7 +4,8 @@
 `include "fh_regs.vh"
 module sys_regs #(
     parameter [15:0] VERSION = 16'h0001,
-    parameter [31:0] BUILD   = 32'h0
+    parameter [31:0] BUILD   = 32'h0,
+    parameter [15:0] FEATURES = `FH_FEATURES
 ) (
     input             clk,
     input             rst,
@@ -46,7 +47,7 @@ module sys_regs #(
             `R_REBOOT_ADDR: rd <= {8'd0, reboot_addr};
             `R_UNLOCK:      rd <= {15'd0, unlocked};
             `R_OPEN:        rd <= {11'd0, open, 1'b0};
-            `R_FEATURES:    rd <= `FH_FEATURES;
+            `R_FEATURES:    rd <= FEATURES;
             `R_READY:       rd <= {15'd0, !rst};  // writes in reset are lost
             default:        rd <= 16'd0;
         endcase

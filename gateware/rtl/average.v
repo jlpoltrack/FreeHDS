@@ -14,7 +14,7 @@ module average #(parameter AW = 15) (
     output reg           req,           // record_port's third side
     output reg [AW-1:0]  addr,
     input                gnt,
-    input                val,           // 3 clocks after its grant
+    input                val,           // 5 clocks after its grant
     input      [15:0]    rdata,
     output reg           we,
     output reg [AW-1:0]  waddr,
@@ -37,7 +37,7 @@ module average #(parameter AW = 15) (
     reg  [AW-2:0] cap, sum;             // the next address of each
     reg  [AW-1:0] left;                 // averages to ask for, the one asked included
     reg           is_cap, high;         // what is asked: a capture word, or the average of its high byte
-    reg  [2:0]    f_cap, f_high;        // the same for the words on the way
+    reg  [4:0]    f_cap, f_high;        // the same for the words on the way
     reg           was_real;
     // Arithmetic: avg += (256 x sample - avg + half) >> g, 4 clocks from the average's word to its write
     reg  [15:0]   word, old1, old2, old3;
@@ -52,7 +52,7 @@ module average #(parameter AW = 15) (
     assign busy = todo != {AW{1'b0}};
     initial begin
         {req, addr, we, waddr, wdata, done, count, full} = {1'b0, {AW{1'b0}}, 1'b0, {AW{1'b0}}, 34'd0};
-        {g, cap, sum, left, is_cap, high, f_cap, f_high, was_real} = {3'd0, {(3 * AW - 2){1'b0}}, 9'd0};
+        {g, cap, sum, left, is_cap, high, f_cap, f_high, was_real} = {3'd0, {(3 * AW - 2){1'b0}}, 13'd0};
         {word, old1, old2, old3, smp, dif, rounded, v, half} = 115'd0;
         {todo, wr_at} = {(2 * AW - 1){1'b0}};
     end
@@ -69,12 +69,12 @@ module average #(parameter AW = 15) (
                 if (left == {{(AW - 1){1'b0}}, 1'b1}) req <= 1'b0;
             end
         end
-        f_cap  <= {f_cap[1:0], is_cap};
-        f_high <= {f_high[1:0], high};
-        if (val && f_cap[2]) word <= rdata;
-        v    <= {v[1:0], val && !f_cap[2] && busy};    // not what a restart left on the way
+        f_cap  <= {f_cap[3:0], is_cap};
+        f_high <= {f_high[3:0], high};
+        if (val && f_cap[4]) word <= rdata;
+        v    <= {v[1:0], val && !f_cap[4] && busy};    // not what a restart left on the way
         old1 <= rdata;
-        smp  <= f_high[2] ? word[15:8] : word[7:0];
+        smp  <= f_high[4] ? word[15:8] : word[7:0];
         {old2, old3} <= {old1, old2};
         dif  <= $signed({smp[7], smp, 8'd0}) - $signed({old1[15], old1});
         rounded <= dif + $signed({11'd0, half});        // at most half a step past 256 x sample: no overflow

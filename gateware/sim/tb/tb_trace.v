@@ -4,6 +4,7 @@
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_trace;
+    parameter SLIM = 0;                      // 1: the HDS2202S's leaner blocks
     localparam AW = 10;
     reg               clk = 0, rst = 1;
     always #4 clk = !clk;
@@ -27,12 +28,13 @@ module tb_trace;
     reg               o_req;
     reg      [AW-1:0] o_addr;
     wire     [AW-1:0] p_mask, p_base;
-    record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
-    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+    wire [AW-2:3] raddr_h;
+    record_mem #(.AW(AW)) mem (.clk(clk), .wlg(2'd0), .wwide(128'd0), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .raddr_h(raddr_h), .rdata(rdata));
+    record_port #(.AW(AW)) port_r (.clk(clk), .rst(rst), .c_req(1'b0), .c_addr({AW{1'b0}}),
                                    .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .a_mask({AW{1'b1}}),
-                                   .a_base({AW{1'b0}}), .b_mask(p_mask), .b_base(p_base), .raddr(raddr));
-    traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd),
+                                   .a_base({AW{1'b0}}), .b_mask(p_mask), .b_base(p_base), .raddr(raddr), .raddr_h(raddr_h));
+    traces #(.AW(AW), .WIDE(SLIM == 0), .SINC(SLIM == 0)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd),
                            .frame(frame), .x(x),
                            .y(y), .on(1'b1), .sx(sx), .sy(sy), .s_below(s_below), .hold(1'b0), .c_ch1(16'd1),
                            .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3), .c_ref(16'd5),
@@ -42,7 +44,7 @@ module tb_trace;
                            .req(t_req), .addr(t_addr), .gnt(t_gnt), .val(t_val), .rdata(rdata), .below(below),
                            .m_go(m_go), .m_take(m_take), .m_ea(m_ea), .m_eb(m_eb), .m_al(m_al), .m_ah(m_ah),
                            .m_bl(m_bl), .m_bh(m_bh), .m_over(m_over), .m_join(m_join), .m_done(m_done));
-    meas mz (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_m), .go(m_go),
+    meas #(.WIDE(SLIM == 0)) mz (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_m), .go(m_go),
              .unit(m_go ? unit : junk[8:0]), .take(m_take), .ea(m_ea), .eb(m_eb), .al(m_al), .ah(m_ah), .bl(m_bl), .bh(m_bh),
              .over(m_over), .with_prev(m_join), .done(m_done),
              .hyst(8'd12), .s_a(8'sd0), .s_b(8'sd0));
@@ -181,7 +183,7 @@ module tb_trace;
                 errors = errors + 1;
             end
             read(`R_TRACE_INTERP, c);
-            if (c !== v[19]) begin
+            if (c !== (v[19] && SLIM == 0)) begin          // a slim one has no such register
                 $display("FAIL trace: TRACE_INTERP reads %h, not %0d", c, v[19]);
                 errors = errors + 1;
             end
@@ -249,7 +251,7 @@ module tb_trace;
                 for (yi = 0; yi < 240; yi = yi + 1) begin
                     for (xi = 0; xi < 320; xi = xi + 1) begin
                         {x, y} = {xi[8:0], yi[7:0]};
-                        repeat (5) @(posedge clk);
+                        repeat (6) @(posedge clk);
                         #1 line[(320 - xi) * 8 -: 8] = "0" + below[7:0];
                         pan[yi * 320 + xi] = below;
                     end
@@ -275,7 +277,7 @@ module tb_trace;
             n = n + 1;
         end
         $display("%0d passes with the curve, %0d clocks the longest", curves, longest);
-        if (lost != 0 || curves == 0 || longest >= 16384) begin
+        if (lost != 0 || (curves == 0) != (SLIM != 0) || longest >= 16384) begin
             $display("FAIL trace: %0d values of the curve lost, or a pass longer than a capture", lost);
             errors = errors + 1;
         end

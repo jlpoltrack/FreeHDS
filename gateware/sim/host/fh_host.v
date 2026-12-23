@@ -2,9 +2,10 @@
 // one 125 MHz clock, without pads, PLL or vendor cells. Reset, the bus pins and the ADC's bytes come from C++.
 // QUICK_MS, 17 bits of clocks a millisecond of the MCU's, makes the quick model (gw_model.h): the panel's frame, the attenuators'
 // rest and the counters' gate take their usual milliseconds, shorter ones; captures, trace passes and the bus keep their
-// clocks. Its pixel is 6 clocks, the least trace_layer.v takes, its blanking 36 lines of 326 pixels (70,416 clocks): a
+// clocks. Its pixel is 7 clocks, the least trace_layer.v takes, its blanking 31 lines of 326 pixels (70,742 clocks): a
 // trace pass, 66,000 at most, is still in before the picture. Without it every count is the design's own.
-module fh_host #(parameter [31:0] BUILD = 32'h0) (
+// LS = 1: the HDS2202S's core (docs/hds2202s.md), its lanes' eight samples a clock and its clock's state from C++ too.
+module fh_host #(parameter [31:0] BUILD = 32'h0, parameter LS = 0) (
     input         clk,
     input         rst,          // high for fh_top's 0.5 ms after the lock, driven by the harness
     // The PLL's lock, which the harness can drop: as in the tops read through two registers, and presetting E6 directly
@@ -22,6 +23,11 @@ module fh_host #(parameter [31:0] BUILD = 32'h0) (
     input  [7:0]  adc_a_fall,
     input  [7:0]  adc_b_rise,
     input  [7:0]  adc_b_fall,
+    input  [127:0] ls_lines,    // {CH1's lane, CH2's}, offset binary, the oldest sample lowest
+    input  [15:0] ls_state,     // {slips, 0, steady; taken, good, locked}
+    output        ls_run,
+    output        ls_want,
+    output [9:0]  ls_pins,      // {P7, R7, R5; T5, P6 selects, T4 data, P5 clock; E7 select, E8 data, D8 clock}
     output        adc_clk_on,
     output        adc_clk_late,
     output [1:0]  adc_route,    // bit 0 J4 (CH2 to both halves), bit 1 G3 (CH1)
@@ -76,13 +82,13 @@ module fh_host #(parameter [31:0] BUILD = 32'h0) (
     wire [15:0] rgb, below;
     wire [8:0]  px_x;
     wire [7:0]  px_y;
-    fh_core #(.BUILD(BUILD)) core (
+    fh_core #(.BUILD(BUILD), .LS(LS)) core (
         .clk(clk), .rst(rst), .pll_lock(lock_s[1]), .bus_a(bus_a), .bus_d(bus_d), .bus_ne(bus_ne), .bus_noe(bus_noe),
         .bus_nwe(bus_nwe), .bus_q(bus_q), .bus_oe(bus_oe), .restart(restart), .reboot(reboot), .reboot_addr(reboot_addr),
         .adc_a_rise(adc_a_rise), .adc_a_fall(adc_a_fall), .adc_b_rise(adc_b_rise), .adc_b_fall(adc_b_fall),
         .adc_clk_on(adc_clk_on), .adc_clk_late(adc_clk_late), .adc_route(adc_route),
         .adc_step(step), .adc_earlier(earlier),
-        .adc_step_done(busy == 2'd0),
+        .adc_step_done(busy == 2'd0), .ls_lines(ls_lines), .ls_state(ls_state), .ls_run(ls_run), .ls_want(ls_want), .ls_pins(ls_pins),
         .alive(lock), .live(live), .fe_att(fe_att), .fe_gain(fe_gain), .fe_dc(fe_dc), .fe_bwl(fe_bwl),
         .fe_pos(fe_pos), .dac(dac), .gen_off(gen_off), .gen_range(gen_range), .gen_offset(gen_offset),
         .lcd_reset(lcd_reset), .lcd_cs(lcd_cs), .lcd_scl(lcd_scl), .lcd_sda(lcd_sda), .backlight(backlight),
@@ -96,8 +102,8 @@ module fh_host #(parameter [31:0] BUILD = 32'h0) (
     defparam core.mz.MS = `QUICK_MS;
     defparam core.front.REST_CLKS = 24'd100 * {7'd0, `QUICK_MS};
     // verilator lint_on DEFPARAM
-    panel #(.CLKS(5'd6), .RISE(5'd2), .FALL(5'd5), .H_TOTAL(9'd326), .H_FIRST(9'd5), .V_TOTAL(9'd278),
-            .V_FIRST(9'd36)) lcd (
+    panel #(.CLKS(5'd7), .RISE(5'd2), .FALL(5'd5), .H_TOTAL(9'd326), .H_FIRST(9'd5), .V_TOTAL(9'd273),
+            .V_FIRST(9'd31)) lcd (
 `else
     panel lcd (
 `endif

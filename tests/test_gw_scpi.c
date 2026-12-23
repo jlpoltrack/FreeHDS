@@ -1109,10 +1109,12 @@ static const struct bkey {
              {"Stop", b_play, true, true, false},            {"Stop, Run", b_play2, true, false, false}};
 static const struct bkey *bkey;
 static uint32_t blen, bkeys_ms = 3;  // the record's length; the time passed after the key
+static bool bheld;                   // the acquisition stood still for the read as the key came
 
 // The held record's CH2 read before the key acts, then time for later captures
 static void b_key(void) {
     read_back(2, rec2, blen);
+    bheld = (fpga_read(0x1A) & 7U) == 0;
     if (!bkey->play) zoyi_scpi_key();
     bkey->act();
     run_ms(bkeys_ms);
@@ -1120,7 +1122,8 @@ static void b_key(void) {
 }
 
 // WAV:FRAM? of both channels' whole records of LEN values at timebase TB with each key before piece AT; ON: segments
-// or an average, both read as they run (an average moves on between the channels: only its 128s and error are judged)
+// or an average, both read as they run (an average moves on between the channels: only its 128s and error are judged).
+// A read that comes before a new average's first record waits for that and holds it, as any other record
 static void b_frames(const char *what, unsigned tb_i, uint32_t len, int at, bool on) {
     bool avg = scope_acq() == SCOPE_ACQ_AVG;
     blen = len;
@@ -1146,13 +1149,13 @@ static void b_frames(const char *what, unsigned tb_i, uint32_t len, int at, bool
         uint32_t good = 0, blank = 0, before = (uint32_t)at * DEEP_LEN > len ? (uint32_t)at * DEEP_LEN - len : 0;
         while (good < len && two[good] == wav_byte(rec2[good])) good++;
         while (blank < len && two[len - 1 - blank] == 128) blank++;
-        bool kept = on ? bkey->kept_on : bkey->kept;
+        bool moves = on && !bheld, kept = moves ? bkey->kept_on : bkey->kept;
         int e = err();
         struct scope_info si;
         scope_info(&si);
         bool same = kept ? good == len && e == 0 : blank >= len - before && e == -230;
-        if (avg) same = kept || bkey->act == b_play ? blank < 100 && e == 0 : blank == len && e == -230;
-        else if (on && bkey->act == b_play) same = good == len ? e == 0 : blank == len && e == -230;  // the last one may be it
+        if (avg && moves) same = kept || bkey->act == b_play ? blank < 100 && e == 0 : blank == len && e == -230;
+        else if (moves && bkey->act == b_play) same = good == len ? e == 0 : blank == len && e == -230;  // the last one may be it
         bool runs = si.running == (bkey->act != b_play) && !scope_paused();
         if (!same || !runs) printf("%s, a key between (%s): %u of CH2's %u its record's, %u blank, error %d\n", what, bkey->what, good, len, blank, e);
         CHECK(same && runs && err() == 0);

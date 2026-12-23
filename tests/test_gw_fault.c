@@ -90,6 +90,7 @@ void powermgr_light_again(void) { fpga_write(0xAD, 500); }
 void refs_app_layer_forget(void) { n_layer++; }
 void meter_gateware_again(void) { fpga_write(0xAA, 3); }
 void modes_toast(const char *text, uint32_t now) { (void)now, snprintf(toast, sizeof toast, "%s", text); }
+enum app_mode modes_current(void) { return MODE_SCOPE; }
 bool modes_set(enum app_mode m, uint32_t now) { return (void)now, m == MODE_SCOPE; }
 void scope_ui_msg(const char *title, const char *text, const ui_key_t *keys) {
     (void)title, (void)keys;

@@ -54,4 +54,11 @@ extern const uint8_t usbd_config_desc[121];
 extern const uint8_t usbd_bos_desc[33];
 extern const uint8_t usbd_msos_desc[178];  // WinUSB on the vendor interface (function subset of interface 0)
 
+// The loader's own (usb_desc_loader.c, usb.c): one interface, so no subsets. Another release number (bcdDevice) than the main
+// image's under the same IDs, as Windows keeps what it learned about a device by the three together
+#define USBL_MSOS_LEN 162
+extern const uint8_t usbl_device_desc[18];
+extern const uint8_t usbl_bos_desc[33];
+extern const uint8_t usbl_msos_desc[USBL_MSOS_LEN];
+
 #endif

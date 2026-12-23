@@ -33,13 +33,16 @@ static bool is_10(const uint8_t *r) { return r[0x40] == '1' && r[0x41] == '0'; }
 
 // Front end (fpga-registers.md, "Calibration record"): 2 bytes per range, range 0 = 10 mV ... 9 = 10 V
 static bool front_ok(const uint8_t *r) {
+    bool ls = has_ls(r) && is_20(r);  // the HDS2202S: trims of its ADC's own gain (adc_ls.h), no interleaved halves
     for (uint32_t k = 0; k < 10; k++) {
-        if (!in(u16(r, 0x282 + 2 * k), 0x300, 0x480)) return false;
+        if (ls ? !in(u16(r, 0x282 + 2 * k), 0, 127) || !in(u16(r, 0x2A2 + 2 * k), 0, 127)
+               : !in(u16(r, 0x282 + 2 * k), 0x300, 0x480)) return false;
         uint16_t a1 = u16(r, 0x202 + 2 * k), b1 = u16(r, 0x242 + 2 * k);
         uint16_t a2 = u16(r, 0x222 + 2 * k), b2 = u16(r, 0x262 + 2 * k);
         if (!in(a1, 0x2000, 0x6000) || !in(b1, 0x2000, 0x6000) || a1 <= b1) return false;
         if (!in(a2, 0x2000, 0x6000) || !in(b2, 0x2000, 0x6000) || a2 <= b2) return false;
     }
+    if (ls) return r[0x1EA] < 64;  // the ADC's clock delays
     return in(s16(r, 0x668), -64, 64) && in(s16(r, 0x4B0), -64, 64) && in(s16(r, 0x4B8), -64, 64) &&
            r[0x1EA] != 0xFF;
 }

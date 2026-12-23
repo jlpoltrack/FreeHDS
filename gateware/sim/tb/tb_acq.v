@@ -3,6 +3,7 @@
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_acq;
+    parameter SLIM = 0;                      // 1: the HDS2202S's leaner blocks
     localparam AW = 8;
     reg clk, rst;
     initial clk = 0;
@@ -15,28 +16,31 @@ module tb_acq;
     wire       [AW-1:0] waddr, first, raddr;
     wire       [8:0]  r_unit;
     wire              r_new;
-    wire       [15:0] wdata, rdata, rd_acq, rd_rec;
+    wire       [15:0] wdata, rdata, rd_acq, rd_pos, rd_word, rd_rec = rd_pos | rd_word;
     wire     [AW-1:0] r_mask, r_base;
     wire              r_split = !r_mask[AW-1], r_bank = r_base[AW-1];   // in a half, which
-    acquire #(.AW(AW)) acq (.clk(clk), .gen_cycle(1'b0), .v_gnt(1'b0), .v_val(1'b0), .rdata(16'd0),
+    wire [1:0]        wlg;               // more words a clock: tb_fast's; none here
+    wire [127:0]      wwide;
+    acquire #(.AW(AW), .ILV(SLIM == 0), .WIDE(SLIM == 0), .EIGHT(SLIM)) acq (.clk(clk), .gen_cycle(1'b0), .v_gnt(1'b0), .v_val(1'b0), .rdata(16'd0),
                             .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end),
                             .rd_busy(rd_busy), .p_busy(1'b0), .p_mask({AW{1'b1}}), .p_base({AW{1'b0}}), .rd(rd_acq),
-                            .s_a(s[7:0]),
-                            .s_b(s[15:8]), .we(we), .waddr(waddr), .wdata(wdata), .first(first),
+                            .w_a({8{s[7:0]}}),
+                            .w_b({8{s[15:8]}}), .we(we), .waddr(waddr), .wlg(wlg), .wwide(wwide), .wdata(wdata), .first(first),
                             .rec_ok(r_ok), .rec_mask(r_mask), .rec_base(r_base), .rec_wrap(r_wrap),
                             .rec_unit(r_unit), .rec_new(r_new));
-    record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
+    wire [AW-2:3] raddr_h;
+    record_mem #(.AW(AW), .EIGHT(SLIM)) mem (.clk(clk), .wlg(wlg), .wwide(wwide), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .raddr_h(raddr_h), .rdata(rdata));
     wire              o_req, o_gnt, o_val, d_gnt, d_val;
     wire     [AW-1:0] o_addr;
     reg               d_req;
     reg      [AW-1:0] d_addr;
     readout #(.AW(AW)) out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end),
-                            .rd(rd_rec), .first(first), .req(o_req), .addr(o_addr), .gnt(o_gnt), .val(o_val),
+                            .rd(rd_pos), .word(rd_word), .first(first), .req(o_req), .addr(o_addr), .gnt(o_gnt), .val(o_val),
                             .rdata(rdata));
-    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+    record_port #(.AW(AW)) port_r (.clk(clk), .rst(rst), .c_req(1'b0), .c_addr({AW{1'b0}}),
                                    .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(d_req), .b_addr(d_addr), .b_gnt(d_gnt), .b_val(d_val), .a_mask(r_mask),
-                                   .a_base(r_base), .b_mask(r_mask), .b_base(r_base), .raddr(raddr));
+                                   .a_base(r_base), .b_mask(r_mask), .b_base(r_base), .raddr(raddr), .raddr_h(raddr_h));
     wire integer      m_wrong, m_hits;        // words read unlike the memory's; reads at a word being written
     record_watch #(.AW(AW)) watch (.clk(clk), .asked(o_gnt || d_gnt), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr),
                                    .rdata(rdata), .wrong(m_wrong), .hits(m_hits));
@@ -44,8 +48,8 @@ module tb_acq;
     // A second reader in the drawer's place, asking most clocks: each word must be the memory's, unless written lately
     reg  [15:0]   shadow [0:(1 << AW) - 1];
     integer       wtime [0:(1 << AW) - 1];
-    integer       clk_n = 0, d_bad = 0, d_seen = 0, d_i, d_at [0:3], d_gnts = 0, d_vals = 0, d_held = 0;
-    reg  [AW-1:0] d_q [0:3];
+    integer       clk_n = 0, d_bad = 0, d_seen = 0, d_i, d_at [0:4], d_gnts = 0, d_vals = 0, d_held = 0;
+    reg  [AW-1:0] d_q [0:4];
     initial begin
         for (d_i = 0; d_i < (1 << AW); d_i = d_i + 1) wtime[d_i] = 0;
         d_req = 0;
@@ -64,11 +68,11 @@ module tb_acq;
             d_q[0] <= r_split ? {r_bank, d_addr[AW-2:0]} : d_addr;     // as the port wraps it
             d_at[0] <= clk_n;
         end
-        {d_q[1], d_q[2]} <= {d_q[0], d_q[1]};
-        {d_at[1], d_at[2]} <= {d_at[0], d_at[1]};
-        if (d_val && wtime[d_q[2]] != 0 && wtime[d_q[2]] + 4 < d_at[2]) begin
+        {d_q[1], d_q[2], d_q[3], d_q[4]} <= {d_q[0], d_q[1], d_q[2], d_q[3]};
+        {d_at[1], d_at[2], d_at[3], d_at[4]} <= {d_at[0], d_at[1], d_at[2], d_at[3]};
+        if (d_val && wtime[d_q[4]] != 0 && wtime[d_q[4]] + 4 < d_at[4]) begin
             d_seen <= d_seen + 1;
-            if (rdata !== shadow[d_q[2]]) d_bad <= d_bad + 1;
+            if (rdata !== shadow[d_q[4]]) d_bad <= d_bad + 1;
         end
         if (!d_req || d_gnt) begin
             d_req  <= ($random & 7) != 0;
@@ -276,13 +280,13 @@ module tb_acq;
         $fclose(fo);
         if (f_bad != 0)
             $display("FAIL acq: the Nth count's compares wrong in %0d clocks", f_bad);
-        else if (u_bad != 0 || u_small == 0)
+        else if (u_bad != 0 || (u_small == 0) != (SLIM != 0))    // only high resolution has them
             $display("FAIL acq: rec_unit wrong for %0d records, %0d below 256", u_bad, u_small);
         else if (p_bad != 0 || p_seen < p_min)
             $display("FAIL acq: the kept record: %0d words wrong in %0d reads", p_bad, p_seen);
         else if (m_wrong != 0 || m_hits < 100)
             $display("FAIL acq: %0d words read unlike the memory's, %0d reads at a word being written", m_wrong, m_hits);
-        else if (d_bad != 0 || d_seen < 1000 || d_held != 0 || d_vals + 4 < d_gnts || d_vals > d_gnts)
+        else if (d_bad != 0 || d_seen < 1000 || d_held != 0 || d_vals + 5 < d_gnts || d_vals > d_gnts)
             $display("FAIL acq: second reader: %0d of %0d words wrong; %0d grants, %0d words, %0d free clocks held",
                      d_bad, d_seen, d_gnts, d_vals, d_held);
         else $display("PASS acq (%0d words read as they were written, %0d captures played, the second reader checked %0d words, %0d reads of a kept record)",

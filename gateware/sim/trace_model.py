@@ -398,7 +398,7 @@ def measure(view, ch, lv):
             + times(high_w) + times(low_w) + times(rise_t) + times(fall_t) + words(big, 1) + words(small, 1))
 
 
-def meas_report(cases, lines):
+def meas_report(cases, lines, floor=True):
     """tb_trace's reads (F after the first wait, E at the end, P the points) against the model: (wrong, text)."""
     wrong, lv, last, seq, shown_pts = [], [(0, 0, 256)] * 2, [0] * 54, None, [0x807F] * 600
     floored = {0: 0, 256: 0}                    # sets a floor of this, not the record's unit, would have made another
@@ -441,6 +441,6 @@ def meas_report(cases, lines):
             k = next(j for j in range(600) if j >= len(got_p) or got_p[j] != shown_pts[j])
             got = pl[k + 1] if k < len(got_p) else None
             wrong.append(f"  picture {i}: point {k} {got}, model {shown_pts[k]:04x}\n")
-    if not all(floored.values()):
+    if floor and not all(floored.values()):     # only small signals in sums show it
         wrong.append(f"  no set that shows the hysteresis's floor: {floored} sets differ with another\n")
     return wrong

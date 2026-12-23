@@ -4,6 +4,7 @@
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_seg;
+    parameter SLIM = 0;                      // 1: the HDS2202S's leaner blocks
     localparam AW = 15;
     localparam [AW-1:0] ALL = {AW{1'b1}};
     reg clk = 0, rst = 1;
@@ -17,19 +18,22 @@ module tb_seg;
     wire     [AW:0]   r_len;
     wire     [15:0]   wdata, rdata, rd;
     wire signed [10:0] place;
-    acquire #(.AW(AW)) acq (.clk(clk), .gen_cycle(1'b0), .v_gnt(1'b0), .v_val(1'b0), .rdata(16'd0),
+    wire [1:0]        wlg;               // more words a clock: tb_fast's; none here
+    wire [127:0]      wwide;
+    acquire #(.AW(AW), .ILV(SLIM == 0), .WIDE(SLIM == 0), .EIGHT(SLIM)) acq (.clk(clk), .gen_cycle(1'b0), .v_gnt(1'b0), .v_val(1'b0), .rdata(16'd0),
                             .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy),
-                            .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .rd(rd), .s_a(s[7:0]), .s_b(s[15:8]),
-                            .we(we), .waddr(waddr), .wdata(wdata), .first(first), .rec_ok(r_ok), .rec_mask(rec_mask),
+                            .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .rd(rd), .w_a({8{s[7:0]}}), .w_b({8{s[15:8]}}),
+                            .we(we), .waddr(waddr), .wlg(wlg), .wwide(wwide), .wdata(wdata), .first(first), .rec_ok(r_ok), .rec_mask(rec_mask),
                             .rec_base(rec_base), .rec_len(r_len), .rec_new(r_new), .w_begin(w_begin), .w_mask(w_mask),
                             .w_base(w_base), .rec_place(place), .rec_placed(placed));
-    record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
+    wire [AW-2:3] raddr_h;
+    record_mem #(.AW(AW), .EIGHT(SLIM)) mem (.clk(clk), .wlg(wlg), .wwide(wwide), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .raddr_h(raddr_h), .rdata(rdata));
     // Readout's side reads raw addresses, or the shown record's
-    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+    record_port #(.AW(AW)) port_r (.clk(clk), .rst(rst), .c_req(1'b0), .c_addr({AW{1'b0}}),
                                    .a_req(x_req), .a_addr(x_addr), .a_gnt(x_gnt), .a_val(x_val),
                                    .b_req(1'b0), .b_addr({AW{1'b0}}), .b_gnt(b_gnt), .b_val(b_val),
                                    .a_mask(x_rec ? rec_mask : ALL), .a_base(x_rec ? rec_base : {AW{1'b0}}),
-                                   .b_mask(ALL), .b_base({AW{1'b0}}), .raddr(raddr));
+                                   .b_mask(ALL), .b_base({AW{1'b0}}), .raddr(raddr), .raddr_h(raddr_h));
     wire integer      m_wrong, m_hits;        // words read unlike the memory's; reads at a word being written
     record_watch #(.AW(AW)) watch (.clk(clk), .asked(x_gnt), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr),
                                    .rdata(rdata), .wrong(m_wrong), .hits(m_hits));

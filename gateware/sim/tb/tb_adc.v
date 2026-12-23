@@ -29,12 +29,12 @@ module tb_adc;
     integer  bad, errors, i, edges;
     reg [7:0] last, last_b;
     always @(posedge dut.clk) begin
-        if (^dut.core.adc.s_a === 1'bx || dut.core.adc.s_a !== last + 8'd2 || ^dut.core.adc.s_b === 1'bx ||
-            dut.core.adc.s_b !== last_b + 8'd2 ||
-            (dut.core.adc.clk_late && dut.core.adc.s_b !== dut.core.adc.s_a + 8'd1))
+        if (^dut.core.side.adc.s_a === 1'bx || dut.core.side.adc.s_a !== last + 8'd2 || ^dut.core.side.adc.s_b === 1'bx ||
+            dut.core.side.adc.s_b !== last_b + 8'd2 ||
+            (dut.core.side.adc.clk_late && dut.core.side.adc.s_b !== dut.core.side.adc.s_a + 8'd1))
             bad = bad + 1;
-        last = dut.core.adc.s_a;
-        last_b = dut.core.adc.s_b;
+        last = dut.core.side.adc.s_a;
+        last_b = dut.core.side.adc.s_b;
     end
     always @(posedge adc_clk_a) edges = edges + 1;
     realtime ours, lag;
@@ -107,7 +107,7 @@ module tb_adc;
         wait (dut.rst === 1'b0);
         #100 mcu.write(`R_ADC_CLOCK, 16'd1);      // locked: nothing happens
         mcu.write(`R_ADC_PHASE, 16'd9);
-        #2000 if (adc_clk_a !== 1'b0 || dut.core.phase.want !== 6'd0) errors = errors + 1;
+        #2000 if (adc_clk_a !== 1'b0 || dut.core.side.phase.want !== 6'd0) errors = errors + 1;
         mcu.write(`R_UNLOCK, 16'h5A01);
         mcu.write(`R_ADC_CLOCK, 16'h7F);          // the ADC group still shut: nothing taken, late neither
         #200 if (adc_clk_a !== 1'b0) errors = errors + 1;
@@ -152,9 +152,9 @@ module tb_adc;
         // Half A a clock later: b is then 3 codes ahead instead of 1
         mcu.write(`R_ADC_CLOCK, 16'h4B);
         repeat (20) @(posedge dut.clk);
-        @(negedge dut.clk) if (dut.core.adc.s_b !== dut.core.adc.s_a + 8'd3) begin
+        @(negedge dut.clk) if (dut.core.side.adc.s_b !== dut.core.side.adc.s_a + 8'd3) begin
             errors = errors + 1;
-            $display("A later: a %h, b %h", dut.core.adc.s_a, dut.core.adc.s_b);
+            $display("A later: a %h, b %h", dut.core.side.adc.s_a, dut.core.side.adc.s_b);
         end
 
         // The routing balls: one of them or none, never both; low at once with the group shut and without the lock

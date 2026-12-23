@@ -10,13 +10,13 @@ module tb_freq;
     wire [7:0]  a, wa, ra;
     wire [15:0] d, q, wd, rd_m;
     wire        ne, noe, nwe, oe, wr, rd_end;
-    reg  [15:0] rd = 0;
+    reg  [15:0] rd = 0, rd_0 = 0;
     assign d = oe ? q : 16'hzzzz;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
-    bus_slave #(.RD_LATENCY(3), .LONG(`R_RD_DATA)) bus (
+    bus_slave #(.RD_LATENCY(4), .LONG(`R_RD_DATA)) bus (
         .clk(clk), .rst(rst), .pin_a(a), .pin_d(d), .pin_ne(ne), .pin_noe(noe), .pin_nwe(nwe), .pin_q(q), .pin_oe(oe),
         .wr(wr), .wr_addr(wa), .wr_data(wd), .rd_addr(ra), .rd_data(rd), .rd_end(rd_end), .rd_busy());
-    always @(posedge clk) rd <= rd_m;           // fh_core's merge
+    always @(posedge clk) {rd, rd_0} <= {rd_0, rd_m};       // fh_core's merge
     reg               go = 0, take = 0, ea = 0, eb = 0, done = 0;
     reg        [7:0]  hyst = 8'd12;         // acquire.v's TRG_HYST
     reg        [15:0] al = 0, bl = 0;

@@ -1,6 +1,6 @@
 // The trigger's sequencer for one clock's two samples, a then b: crossings of both levels in, each kind's state and a
 // candidate out, before holdoff. Crossings in one sample go upwards from the lower level, downwards from the upper one.
-module trig_step (
+module trig_step #(parameter ILV = 1) (      // 0: eb_n is always 0
     input             clk,
     input             clear,        // next clock's crossings are none
     input      [5:0]  ea_n, eb_n,   // else these: {rise 1, fall 1, rise upper, fall upper, rise lower, fall lower}
@@ -97,7 +97,7 @@ module trig_step (
     wire [W-1:0] pv0 = pre(6'd0, 6'd0, 1'b0, 1'b0, 1'b0, 1'b0);      // no crossings: the rest doesn't matter
     // clear last (timing). A wire, so a simulator works it out only when a crossing changes: called in the clocked
     // block, it made Icarus run the trigger 1.5 x slower
-    wire [W-1:0] pv_n = clear ? pv0 : pre(ea_n, eb_n, rok_n, fok_n, z1_n, o1_n);
+    wire [W-1:0] pv_n = clear ? pv0 : pre(ea_n, ILV != 0 ? eb_n : 6'd0, rok_n, fok_n, z1_n, o1_n);
     always @(posedge clk) pv <= pv_n;
     wire ex, ey, mx, my, r1a, k1, k0u, k0d, mxy, uxy, pxu, pxd;     // edge, pulse
     wire ra0, ran, rap, pa0, pap, na0, c0, l10, cbp, cbn, sp0, spp, sn0, snn, l20;     // runt

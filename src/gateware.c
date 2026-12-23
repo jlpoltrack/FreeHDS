@@ -121,10 +121,12 @@ static size_t map(void *dst, size_t cap) {
 
 // --- the module ---
 
+// Another board's FPGA is wired differently (docs/models.md): an image's header names its board (gwi_fits), and each has
+// its own stock image. Of the 200 MHz board's only the HDS2202S is known
 SLOW static const char *unfit(void) {
     struct model m;
     model_parse(CAL_REC, &m);
-    return m.known ? NULL : "Not for this model";  // another board's FPGA is wired differently (docs/models.md)
+    return m.known ? NULL : "Not for this model";
 }
 
 SLOW static const char *blocked(void) {
@@ -165,7 +167,10 @@ static const struct gwa_hw auto_hw = {unfit, blocked, calm, may_reload, running,
 
 void gateware_init(bool power_on) {
     ff_init(&spi1_hw_bus, spi1_hw_hold);
-    gwi_init(blocked, GWI_STOCK_CRC);
+    struct model m;
+    model_parse(CAL_REC, &m);
+    if (m.board == BOARD_LS200) gwi_init(blocked, GWI_STOCK_CRC_LS, GWI_MAP_VERSION | GWI_BOARD_LS);
+    else gwi_init(blocked, GWI_STOCK_CRC, GWI_MAP_VERSION);
     gateware_scpi_register(&hw);
     gwauto_init(&auto_hw, power_on);
     log_printf(GWI_MAP_TEXT);  // oscupdate.py finds it in app.bin, to check an FPGA image against

@@ -54,9 +54,9 @@ module tb_bus;
         d_p = 0;
     end
 
-    // A register file as fh_core builds it: the answer three clocks after the address
+    // A register file as fh_core builds it: the answer four clocks after the address
     reg [15:0] mem [0:255];
-    reg [15:0] rd, rd1, rd2;
+    reg [15:0] rd, rd1, rd2, rd3;
     reg [15:0] port_n;                            // index FF is a data port: every read moves it on by one
     reg [15:0] tick = 0;                          // index FE moves every clock, as ADC_LIVE or a status does
     integer    writes, ends, moved = 0;
@@ -70,7 +70,8 @@ module tb_bus;
         tick <= tick + 16'd1;
         rd1 <= ra == 8'hFF ? port_n : ra == 8'hFE ? tick : mem[ra];
         rd2 <= rd1;
-        rd <= rd2;
+        rd3 <= rd2;
+        rd <= rd3;
         if (wr) begin
             mem[wa] <= wd;
             writes = writes + 1;
@@ -80,7 +81,7 @@ module tb_bus;
             if (ra == 8'hFF) port_n <= port_n + 16'd1;
         end
     end
-    bus_slave #(.RD_LATENCY(3)) dut (.clk(clk), .rst(rst), .pin_a(a_p), .pin_d(d_p), .pin_ne(ne_p), .pin_noe(noe_p),
+    bus_slave #(.RD_LATENCY(4)) dut (.clk(clk), .rst(rst), .pin_a(a_p), .pin_d(d_p), .pin_ne(ne_p), .pin_noe(noe_p),
                 .pin_nwe(nwe_p), .pin_q(q),
                    .pin_oe(oe), .wr(wr), .wr_addr(wa), .wr_data(wd), .rd_addr(ra), .rd_data(rd), .rd_end(rd_end));
 
@@ -246,7 +247,7 @@ module tb_bus;
                             best);
                 7: $display("shortest NE high, NOE with NE, every edge up to 4 ns late: %0.0f ns", best);
             endcase
-            if (best < 0 || (kind == 0 && best > 30) || (kind == 2 && best > 115) ||
+            if (best < 0 || (kind == 0 && best > 30) || (kind == 2 && best > 122) ||
                 ((kind == 4 || kind == 5 || kind == 7) && best > 15))
                 errors = errors + 1;
             #200;

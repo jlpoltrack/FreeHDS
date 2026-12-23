@@ -22,31 +22,36 @@ module points (
     input      [8:0]  l_wcol,
     input      [15:0] l_wd,
     input      [8:0]  l_col,
-    output     [15:0] l_q               // a clock after l_col
+    output reg [15:0] l_q               // two clocks after l_col
 );
     // Each channel's two banks, 512 x 16, one ERAM9K each
-    reg  [15:0] a0 [0:511], a1 [0:511], b0 [0:511], b1 [0:511];
-    reg  [15:0] qa0, qa1, qb0, qb1;
-    reg         front, ch, past, was_front, was_hi;
-    wire        w_hi = l_wcol >= 9'd212;
-    wire [8:0]  w_at = w_hi ? l_wcol + 9'd128 : ~l_wcol, r_lo = ~l_col, r_hi = l_col + 9'd128;
-    assign l_q = was_hi ? (was_front ? qa0 : qa1) : (was_front ? qb0 : qb1);
+    wire [15:0] qa0, qa1, qb0, qb1;
+    reg         front, ch, past, past1, was_front, was_hi;
+    reg  [15:0] q1a, q1b;               // the memories' words, a clock on, the channel's chosen after: their output is slow
+    reg         w_we, w_hi;             // l_we's write a clock on: its place looked up (timing)
+    reg  [8:0]  w_at;
+    reg  [15:0] w_d;
+    wire [8:0]  r_lo = ~l_col, r_hi = l_col + 9'd128;
     reg  [8:0]  col;
-    wire [15:0] q = ch ? (front ? qb1 : qb0) : (front ? qa1 : qa0);
-    integer     i;
+    ram9k #(.FILL(16'h807F)) a0 (.clk(clk), .we(front ? we : w_we && w_hi), .waddr(front ? wcol : w_at),
+                                 .wdata(front ? wd_a : w_d), .raddr(front ? r_hi : col), .rdata(qa0));
+    ram9k #(.FILL(16'h807F)) b0 (.clk(clk), .we(front ? we : w_we && !w_hi), .waddr(front ? wcol : w_at),
+                                 .wdata(front ? wd_b : w_d), .raddr(front ? r_lo : col), .rdata(qb0));
+    ram9k #(.FILL(16'h807F)) a1 (.clk(clk), .we(front ? w_we && w_hi : we), .waddr(front ? w_at : wcol),
+                                 .wdata(front ? w_d : wd_a), .raddr(front ? col : r_hi), .rdata(qa1));
+    ram9k #(.FILL(16'h807F)) b1 (.clk(clk), .we(front ? w_we && !w_hi : we), .waddr(front ? w_at : wcol),
+                                 .wdata(front ? w_d : wd_b), .raddr(front ? col : r_lo), .rdata(qb1));
     initial begin
-        for (i = 0; i < 512; i = i + 1) {a0[i], a1[i], b0[i], b1[i]} = {4{16'h807F}};
-        {qa0, qa1, qb0, qb1, rd, front, ch, col} = {80'd0, 2'b00, 9'd0};
-        {past, was_front, was_hi} = 3'd0;
+        {rd, front, ch, col} = {16'd0, 2'b00, 9'd0};
+        {past, past1, was_front, was_hi, l_q, q1a, q1b} = 52'd0;
+        {w_we, w_hi, w_at, w_d} = 27'd0;
     end
     always @(posedge clk) begin
-        if (front ? we : l_we && w_hi)  a0[front ? wcol : w_at] <= front ? wd_a : l_wd;
-        if (front ? we : l_we && !w_hi) b0[front ? wcol : w_at] <= front ? wd_b : l_wd;
-        if (front ? l_we && w_hi : we)  a1[front ? w_at : wcol] <= front ? l_wd : wd_a;
-        if (front ? l_we && !w_hi : we) b1[front ? w_at : wcol] <= front ? l_wd : wd_b;
-        {qa0, qb0} <= {a0[front ? r_hi : col], b0[front ? r_lo : col]};
-        {qa1, qb1} <= {a1[front ? col : r_hi], b1[front ? col : r_lo]};
+        {w_we, w_hi, w_d} <= {l_we && !rst, l_wcol >= 9'd212, l_wd};
+        w_at <= l_wcol >= 9'd212 ? l_wcol + 9'd128 : ~l_wcol;
         {past, was_front, was_hi} <= {col >= 9'd300, front, l_col >= 9'd212};
+        l_q <= was_hi ? (was_front ? qa0 : qa1) : (was_front ? qb0 : qb1);
+        {q1a, q1b, past1} <= {front ? qa1 : qa0, front ? qb1 : qb0, past};
         if (swap) front <= !front;
         if (wr && wa == `R_POINTS_IDX) {ch, col} <= wd;
         else if (rd_end && ra == `R_POINTS_DATA) begin      // column 299 goes on to the other channel's 0
@@ -55,7 +60,7 @@ module points (
         end
         case (ra)
             `R_POINTS_IDX:  rd <= {6'd0, ch, col};
-            `R_POINTS_DATA: rd <= past ? 16'h807F : q;      // no span past the last column
+            `R_POINTS_DATA: rd <= past1 ? 16'h807F : ch ? q1b : q1a;      // no span past the last column
             default:        rd <= 16'd0;
         endcase
         if (rst) {front, ch, col} <= 11'd0;

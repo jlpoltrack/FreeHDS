@@ -99,6 +99,15 @@ int main(void) {
     CHECK(u16(m + 54 + 42) == 80);  // the GUID: 38 characters, a terminator and the list's
     CHECK(m[98] == '{' && m[98 + 2 * 37] == '}' && 98 + 80 == sizeof usbd_msos_desc);
 
+    // The loader's: the same IDs with another release number, no class of its own, and the features straight behind the set's header
+    const uint8_t *l = usbl_device_desc, *o = usbl_bos_desc, *s = usbl_msos_desc;
+    CHECK(l[0] == 18 && l[1] == 1 && u16(l + 2) == 0x0201 && !l[4] && !l[5] && !l[6] && l[7] == USBD_MPS0 && l[17] == 1);
+    CHECK(memcmp(l + 8, d + 8, 4) == 0 && u16(l + 12) != u16(d + 12) && memcmp(l + 14, d + 14, 4) == 0);
+    CHECK(memcmp(o, b, 29) == 0 && u16(o + 29) == sizeof usbl_msos_desc && o[31] == USBD_MS_VENDOR_CODE && o[32] == 0);
+    CHECK(u16(s) == 10 && u16(s + 2) == 0 && u16(s + 8) == sizeof usbl_msos_desc && memcmp(s + 4, m + 4, 4) == 0);
+    CHECK(sizeof usbl_msos_desc == 10 + 20 + 132 && memcmp(s + 10, m + 26, 152) == 0);  // compatible ID and GUID as above
+    CHECK(sizeof usbl_msos_desc % USBD_MPS0 != 0);
+
     printf(fails ? "test_usb_desc: %d failures\n" : "test_usb_desc: all passed\n", fails);
     return fails ? 1 : 0;
 }

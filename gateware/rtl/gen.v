@@ -17,14 +17,16 @@ module gen #(
     input             pulse,        // trigger out's, engine 5's samples
     input             by_phase,     // cycle is the phase's first half, not where the sample is above its middle
     output reg        cycle,        // high once a period while it plays, low else
-    output reg [15:0] rd,
+    output     [15:0] rd,
     output reg [13:0] pin_dac,
     output reg        pin_off,      // E6: B8's bit 0
     output reg        pin_range,    // C5: 54's PWM
     output reg        pin_offset    // D5: 56's PWM
 );
     localparam [13:0] MID = 14'h2000;
-    wire take = wr && open;
+    reg  take;                      // a write, a clock on (timing): its address and data stand till the next
+    initial take = 1'b0;
+    always @(posedge clk) take <= wr && open && !rst;
 
     // Settings. A 48-bit value is taken whole with its high word
     reg [15:0] s0, s1, s2, h0, h1, h2, l0, l1, l2, duty, amp, range, offset;
@@ -52,7 +54,14 @@ module gen #(
     always @(posedge clk or negedge alive)
         if (!alive) live <= 1'b0;
         else live <= open && !rst;
-    wire run = live && on;
+    reg  run;                           // live and on, from what makes both, so no gate follows it on its long ways (timing)
+    initial run = 1'b0;
+    always @(posedge clk or negedge alive)
+        if (!alive) run <= 1'b0;
+        else run <= open && !rst && (take && wa == `R_GEN_ON ? wd[0] : on);
+    reg  idle;                          // !run, a clock on: for the table's read
+    initial idle = 1'b1;
+    always @(posedge clk) idle <= !run;
 
     // The table: written at pos through its own port; read by the DDS while playing, else at pos for the bus
     reg  [12:0] pos, waddr, addr;
@@ -176,30 +185,24 @@ module gen #(
         else pin_dac <= play[6] && live ? m2[29:16] + {1'b0, o3} : MID;
     wire unused = &{1'b0, m2[15:0], less[2:0]};         // the product's fraction, the eighths dropped
 
-    genvar i;
-    generate
-        for (i = 0; i < 14; i = i + 1) begin : bit_
-`ifdef YOSYS
-            (* ram_style = "block" *)               // TD's own names for its blocks are unknown to Yosys
-`else
-            (* ram_style = "bram" *)
-`endif
-            reg mem [0:8191];
-            reg r, o;
-            initial {r, o} = 2'b00;
-            always @(posedge clk) begin
-                if (we) mem[waddr] <= wdata[i];
-                r <= mem[addr];
-                o <= r;
-            end
-            assign q[i] = o;
-        end
-    endgenerate
+    // One memory of 14 bits: TD 4.6.4 makes 13 ERAM9K of it, and registers of fourteen of one bit each in a loop
+    reg [13:0] mem [0:8191];
+    reg [13:0] r, o;
+    initial {r, o} = 28'd0;
+    always @(posedge clk) begin
+        if (we) mem[waddr] <= wdata;
+        r <= mem[addr];
+        o <= r;
+    end
+    assign q = o;
 
     // 54 and 56: high while the count is below the value, taken over at a period's start, as stock's
     reg [13:0] count;
     reg [15:0] run54, run56;
     reg [1:0]  pwm;
+    // count - value, below 0 where the count is the smaller: the carry is quicker than a compare's gates (timing)
+    wire [16:0] less54 = {3'd0, count} - {1'b0, run54}, less56 = {3'd0, count} - {1'b0, run56};
+    wire        unused_less = &{1'b0, less54[15:0], less56[15:0]};
     initial {count, run54, run56, pwm} = {14'd0, `FH_GEN_RANGE, `FH_GEN_ZERO, 2'b00};
     always @(posedge clk) begin
         count <= count == PWM_CLKS - 14'd1 ? 14'd0 : count + 14'd1;
@@ -207,7 +210,7 @@ module gen #(
             run54 <= range;
             run56 <= offset;
         end
-        pwm <= {{2'b00, count} < run56, {2'b00, count} < run54};
+        pwm <= {less56[16], less54[16]};
     end
     // The PWMs run on whatever clock there is, locked or not: a share of a period is the same voltage at any rate.
     // With no clock at all they stand as they were; E6 goes high by itself
@@ -217,27 +220,55 @@ module gen #(
         if (!alive) pin_off <= 1'b1;
         else pin_off <= !live || off;
 
-    always @(posedge clk)
-        case (ra)
-            `R_GEN_STEP0:     rd <= s0;
-            `R_GEN_STEP1:     rd <= s1;
-            `R_GEN_STEP2:     rd <= s2;
-            `R_GEN_TABLE_RST: rd <= {wrap, 2'd0, pos};
-            `R_GEN_TABLE:     rd <= run ? 16'd0 : {2'd0, q};
-            `R_GEN_HIGH0:     rd <= h0;
-            `R_GEN_HIGH1:     rd <= h1;
-            `R_GEN_HIGH2:     rd <= h2;
-            `R_GEN_LOW0:      rd <= l0;
-            `R_GEN_LOW1:      rd <= l1;
-            `R_GEN_LOW2:      rd <= l2;
-            `R_GEN_ENGINE:    rd <= {12'd0, engine};
-            `R_GEN_DUTY:      rd <= duty;
-            `R_GEN_ON:        rd <= {15'd0, on};
-            `R_GEN_OFF:       rd <= {15'd0, off};
-            `R_GEN_RANGE:     rd <= range;
-            `R_GEN_AMP:       rd <= amp;
-            `R_GEN_OFFSET:    rd <= offset;
-            `R_GEN_ZERO:      rd <= zero;
-            default:          rd <= 16'd0;
+    // The read-out: every four neighbouring registers' choice by the address's low bits, then which four by the rest, on the way
+    // out (timing)
+    reg  [15:0] rd4 [0:5];
+    reg  [5:0]  in4;
+    reg         rd_on;                      // the single bits of 90 and B8
+    wire [16*6-1:0] rd_g;                   // each four's, 0 unless asked
+    genvar      rg;
+    generate for (rg = 0; rg < 6; rg = rg + 1) begin : four
+        assign rd_g[16*rg +: 16] = rd4[rg] & {16{in4[rg]}};
+    end endgenerate
+    integer     g;
+    reg  [15:0] join4;
+    always @* begin
+        join4 = {15'd0, rd_on};
+        for (g = 0; g < 6; g = g + 1) join4 = join4 | rd_g[16*g +: 16];
+    end
+    assign rd = join4;
+    initial begin
+        for (g = 0; g < 6; g = g + 1) rd4[g] = 16'd0;
+        {in4, rd_on} = 7'd0;
+    end
+    always @(posedge clk) begin
+        in4 <= {ra[7:2] == 6'h23, ra[7:2] == 6'h22, ra[7:2] == 6'h21, ra[7:2] == 6'h20, ra[7:2] == 6'h16, ra[7:2] == 6'h15};
+        case (ra[1:0])
+            2'd0:    rd4[0] <= range;                   // GEN_RANGE
+            2'd2:    rd4[0] <= offset;                  // GEN_OFFSET
+            2'd3:    rd4[0] <= zero;                    // GEN_ZERO
+            default: rd4[0] <= 16'd0;
         endcase
+        rd4[1] <= ra[1:0] == 2'd3 ? amp : 16'd0;        // GEN_AMP
+        case (ra[1:0])
+            2'd0:    rd4[2] <= s0;                      // GEN_STEP0
+            2'd1:    rd4[2] <= s1;                      // GEN_STEP1
+            2'd2:    rd4[2] <= s2;                      // GEN_STEP2
+            default: rd4[2] <= {wrap, 2'd0, pos};       // GEN_TABLE_RST
+        endcase
+        case (ra[1:0])
+            2'd0:    rd4[3] <= idle ? {2'd0, q} : 16'd0;    // GEN_TABLE
+            2'd1:    rd4[3] <= h0;                      // GEN_HIGH0
+            2'd2:    rd4[3] <= h1;                      // GEN_HIGH1
+            default: rd4[3] <= h2;                      // GEN_HIGH2
+        endcase
+        case (ra[1:0])
+            2'd0:    rd4[4] <= l0;                      // GEN_LOW0
+            2'd1:    rd4[4] <= l1;                      // GEN_LOW1
+            2'd2:    rd4[4] <= l2;                      // GEN_LOW2
+            default: rd4[4] <= {12'd0, engine};         // GEN_ENGINE
+        endcase
+        rd4[5] <= ra[1:0] == 2'd3 ? duty : 16'd0;       // GEN_DUTY
+        rd_on  <= ra == `R_GEN_ON ? on : ra == `R_GEN_OFF && off;
+    end
 endmodule

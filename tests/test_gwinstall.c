@@ -44,7 +44,7 @@ static void boot(void) {  // power back on, both chips
     ff_init(&bus, hold);
     df_init(&fd_bus);
     CHECK(df_open() == DF_READY);
-    gwi_init(blocked, stock_crc);
+    gwi_init(blocked, stock_crc, GWI_MAP_VERSION);
     why_not = NULL;
 }
 
@@ -280,8 +280,12 @@ static void test_refusals(void) {
     fresh();
     info.version = GWI_MAP_VERSION + 1U;
     CHECK(store() && gwi_start(GWI_FREEHDS) && c.ops == 0);
+    info.version = GWI_MAP_VERSION | GWI_BOARD_LS;                    // another board's image, both ways round
+    CHECK(store() && gwi_start(GWI_FREEHDS) && c.ops == 0);
+    gwi_init(blocked, stock_crc, GWI_MAP_VERSION | GWI_BOARD_LS);
     info.version = GWI_MAP_VERSION;
-    CHECK(store());
+    CHECK(store() && gwi_start(GWI_FREEHDS) && c.ops == 0);
+    gwi_init(blocked, stock_crc, GWI_MAP_VERSION);
     mem[0x1000] ^= 1U;                                                // an image we don't know
     CHECK(!gwi_start(GWI_FREEHDS) && run().state == GWI_FAILED && c.ops == 0);
     CHECK(!gwi_start(GWI_STOCK) && run().state == GWI_FAILED && c.ops == 0);

@@ -74,6 +74,7 @@ module fh_top (
     wire        live, reboot, start, valid, ready, hole, first, last;
     wire [7:0]  reboot_addr;
     wire [15:0] rgb, below;
+    wire [11:0] ls_none;            // the HDS2202S's
     wire [8:0]  px_x;
     wire [7:0]  px_y;
     fh_core #(.BUILD(`FH_BUILD_ID)) core (
@@ -84,6 +85,7 @@ module fh_top (
         .adc_b_fall(b_fall), .adc_clk_on(adc_on), .adc_clk_late(adc_late), .adc_route(adc_route),
         .adc_step(step), .adc_earlier(earlier),
         .adc_step_done(step_done),
+        .ls_lines(128'd0), .ls_state(16'd0), .ls_run(ls_none[0]), .ls_want(ls_none[1]), .ls_pins(ls_none[11:2]),
         .alive(lock), .live(live), .fe_att(fe_att), .fe_gain(fe_gain), .fe_dc(fe_dc), .fe_bwl(fe_bwl), .fe_pos(fe_pos),
         .dac(dac_d), .gen_off(gen_off), .gen_range(gen_range), .gen_offset(gen_offset),
         .lcd_reset(lcd_reset), .lcd_cs(lcd_cs), .lcd_scl(lcd_scl), .lcd_sda(lcd_sda), .backlight(backlight),
@@ -96,5 +98,5 @@ module fh_top (
     panel lcd (.clk(clk), .rst(rst), .live(live), .start(start), .valid(valid), .ready(ready), .rgb(hole ? below : rgb),
                .pin_clk(lcd_clk), .pin_hsync(lcd_hsync), .pin_vsync(lcd_vsync), .pin_de(lcd_de), .pin_rgb(lcd_rgb),
                .x(px_x), .y(px_y));
-    wire unused = &{1'b0, first, last};
+    wire unused = &{1'b0, first, last, ls_none};
 endmodule

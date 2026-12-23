@@ -1,9 +1,13 @@
 // The bench commands on fpga_bench.c (docs/scpi.md "Debug commands"). Each refuses (-200) unless our gateware runs.
 #include "fpga_bench_scpi.h"
 
+#include "adc_ls.h"
+#include "board.h"
 #include "fpga.h"
 #include "fpga_bench.h"
 #include "hot.h"
+#include "scope.h"
+#include "scope_hw.h"
 
 #define R_ADC_CLOCK 0x50U
 #define R_ADC_PHASE 0x53U
@@ -99,9 +103,73 @@ SLOW int fpga_bench_q_pos(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// The HDS2202S's converter (adc_ls.c); -200 unless it is on. :DEBug:ADC:PATTern ON|OFF: its own pattern instead of samples
+SLOW int fpga_bench_s_pattern(const scpi_req_t *req) {
+    static const char *const names[] = {"OFF", "ON", NULL};
+    int k = scpi_param_choice(req->params, names);
+    if (k < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    return adc_ls_pattern(k != 0) ? SCPI_OK : SCPI_ERR_EXEC;
+}
+
+SLOW int fpga_bench_q_pattern(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, adc_ls_pattern_on());
+    return SCPI_OK;
+}
+
+// :DEBug:ADC:DELays <CH1>,<CH2>, each 0-63: bits 6:1 of the converter's register 29, two delays of three bits
+SLOW int fpga_bench_s_delays(const scpi_req_t *req) {
+    long v[2];
+    if (numbers(req->params, v, 2) != 2) return SCPI_ERR_MISSING_PARAM;
+    if (v[0] < 0 || v[0] > 63 || v[1] < 0 || v[1] > 63) return SCPI_ERR_ILLEGAL_VALUE;
+    return adc_ls_delays((unsigned)v[0], (unsigned)v[1]) ? SCPI_OK : SCPI_ERR_EXEC;
+}
+
+SLOW int fpga_bench_q_delays(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    const long o[] = {(long)adc_ls_delay(1), (long)adc_ls_delay(2)};
+    out_list(out, o, 2);
+    return SCPI_OK;
+}
+
+// :DEBug:ADC:LANes? <ch>, of the stopped record of the pattern: <its values>,<bit 0 wrong>,...,<bit 7 wrong> (adc_ls_lanes)
+SLOW int fpga_bench_q_lanes(const scpi_req_t *req, scpi_out_t *out) {
+    long ch, o[9] = {0};
+    uint32_t wrong[8] = {0};
+    int8_t v[128];
+    if (numbers(req->params, &ch, 1) != 1) return SCPI_ERR_MISSING_PARAM;
+    if (ch != 1 && ch != 2) return SCPI_ERR_ILLEGAL_VALUE;
+    struct scope_info i;
+    struct scope_window w;
+    scope_info(&i);
+    if (!adc_ls_pattern_on() || i.running || !scope_has_record()) return SCPI_ERR_EXEC;
+    scope_window(&w);
+    struct deep_info d = {0};
+    for (uint32_t at = 0; at < w.len; at += sizeof v) {
+        unsigned n = w.len - at < sizeof v ? (unsigned)(w.len - at) : (unsigned)sizeof v;
+        if (!scope_hw->record((int)ch, v, at, n, w.len, &d)) return SCPI_ERR_EXEC;
+        adc_ls_lanes(v, n, at, wrong);
+        board_watchdog_feed();
+    }
+    o[0] = (long)w.len;
+    for (unsigned b = 0; b < 8; b++) o[b + 1U] = (long)wrong[b];
+    out_list(out, o, 9);
+    return SCPI_OK;
+}
+
+// :DEBug:ADC:STATe?: <0 off, 1 starting, 2 on, 3 given up>,<words still to go: 0 or 1>,<LS_CLOCK>
+SLOW int fpga_bench_q_adc(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    enum adc_ls_state s = adc_ls_state();
+    const long o[] = {(long)s, adc_ls_busy(), s == ADC_LS_OFF ? 0L : (long)fpga_read(R_ADC_CLOCK)};
+    out_list(out, o, 3);
+    return SCPI_OK;
+}
+
 // :DEBug:ADC:END: every hold back to the scope's value (also when nothing is held, and under any gateware)
 SLOW int fpga_bench_s_end(const scpi_req_t *req) {
     (void)req;
     fpga_bench_end();
+    adc_ls_bench_end();
     return SCPI_OK;
 }

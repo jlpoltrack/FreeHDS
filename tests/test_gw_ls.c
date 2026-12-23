@@ -1,0 +1,627 @@
+// The HDS2202S whole: scope.c, scope_hw_fh.c and adc_ls.c on its gateware's Verilated core (gw_model_ls), eight samples of
+// each channel a clock from known streams. The converter's start on the pins; records at every rate, one and two channels,
+// Single and running, value by value against the stream with the trigger on its level; the traces on the panel, the
+// readings, segments and their times, peak's 1 ns glitch, and the ADC's clock lost and back. Its milliseconds are the
+// quick model's; while the converter starts, the test's clock runs ahead.
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "adc_ls.h"
+#include "deepread.h"
+#include "fpga_bench_scpi.h"
+#include "gw_model.h"
+#include "ls_stock.h"
+#include "scope.h"
+#include "scope_hw.h"
+#include "scope_priv.h"
+#include "timebase.h"
+#include "vdiv.h"
+
+uint8_t rec_image[0x674];
+static int failures, checks;
+#define CHECK(cond)                                                         \
+    do {                                                                    \
+        checks++;                                                           \
+        if (!(cond)) {                                                      \
+            failures++;                                                     \
+            printf("%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond); \
+        }                                                                   \
+    } while (0)
+
+static uint32_t skip;  // milliseconds the clock is ahead of the model's
+static struct { int to; uint32_t word; } sent[400];
+static unsigned n_sent;
+static uint16_t low;
+uint16_t fpga_read(uint8_t index) { return gw_read(index); }
+void fpga_write(uint8_t index, uint16_t value) {
+    if (index == 0x58) low = value;
+    if ((index == 0x59 || index == 0x5A) && n_sent < 400) {
+        sent[n_sent].to = index == 0x5A ? GW_LS_CHIP : value & 0x100 ? GW_LS_CH1 : GW_LS_CH2;
+        sent[n_sent++].word = (uint32_t)(index == 0x5A ? value : value & 0xFFU) << 16 | low;
+    }
+    gw_write(index, value);
+}
+uint32_t board_millis(void) { return gw_millis() + skip; }
+void board_watchdog_feed(void) {}
+void trigout_relocked(void) {}
+void log_printf(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    printf("  log: ");
+    vprintf(fmt, ap);
+    printf("\n");
+    va_end(ap);
+}
+
+// ---- the streams: a sample every ns, sine or a pulse train ----
+
+static struct sig {
+    double period, amp, phase;  // ns; counts
+    double width;               // > 0: a pulse this long, from phase on, else a sine
+} sig[2];
+
+static int8_t sample(int k, int64_t n) {
+    const struct sig *s = &sig[k];
+    if (s->amp == 0) return 0;
+    double t = fmod((double)n + s->phase, s->period);
+    if (s->width > 0) return (int8_t)(t < s->width ? s->amp : -s->amp);
+    return (int8_t)lround(s->amp * sin(2 * M_PI * t / s->period));
+}
+static int8_t memo[2][65536];
+static unsigned memo_n[2];  // samples of a whole period
+static void streams(struct sig a, struct sig b) {
+    sig[0] = a, sig[1] = b;
+    for (int k = 0; k < 2; k++) {
+        memo_n[k] = sig[k].amp != 0 ? (unsigned)sig[k].period : 1U;
+        for (unsigned i = 0; i < memo_n[k]; i++) memo[k][i] = sample(k, i);
+    }
+}
+static int8_t at(int k, int64_t n) { return memo[k][(uint64_t)(n + 1000000LL * memo_n[k]) % memo_n[k]]; }
+static void lanes(void *user, uint64_t clock, struct gw_ls *s) {
+    (void)user;
+    for (int k = 0; k < 2; k++)
+        for (int i = 0; i < 8; i++) s->ch[k][i] = at(k, (int64_t)clock * 8 + i);
+}
+
+// ---- helpers ----
+
+static bool stopped(void) {
+    struct scope_info i;
+    scope_info(&i);
+    return i.state == SCOPE_STOP && !i.running;
+}
+static bool up(void) { return adc_ls_state() == ADC_LS_ON; }
+static bool until(bool (*done)(void), uint32_t ms) {
+    uint64_t end = gw_time_ns() + (uint64_t)ms * gw_ms_ns();
+    while (!done() && gw_time_ns() < end) scope_poll();
+    return done();
+}
+static void start_up(void) {  // the converter's pauses only on the clock
+    for (int k = 0; k < 20000 && adc_ls_state() == ADC_LS_STARTING; k++) {
+        if (!(k & 3)) skip++;
+        scope_poll();
+    }
+}
+static void run_ms(uint32_t ms) {
+    uint64_t end = gw_time_ns() + (uint64_t)ms * gw_ms_ns();
+    while (gw_time_ns() < end) scope_poll();
+}
+static unsigned tb_of(const char *name) {
+    if (strcmp(name, "1.0ns") == 0 || strcmp(name, "2.0ns") == 0) return timebase_of_ns((uint64_t)(name[0] - '0'));  // below the list
+    for (unsigned i = 0; i < scope_timebase_count(); i++)
+        if (strcmp(scope_timebase_name_of(i), name) == 0) return i;
+    CHECK(!"a timebase");
+    return 0;
+}
+static int level_now(void) { return (int8_t)(fpga_read(0x31) & 0xFF); }
+
+static int8_t rec[2][65536];
+static bool read_all(int ch, uint32_t len) {
+    for (uint32_t i = 0; i < len; i += DEEP_LEN) {
+        unsigned n = len - i < DEEP_LEN ? len - i : DEEP_LEN;
+        if (deep_read_at(ch, rec[ch - 1] + i, i, n) != (int)n) return false;
+    }
+    return true;
+}
+
+// The ns of value 0 for which every value is the stream's; the values that differ at the best
+static uint32_t match(int k, uint32_t len, unsigned step, int64_t *t0) {
+    uint32_t best = len + 1;
+    for (int64_t o = 0; o < memo_n[k] && best; o++) {
+        uint32_t bad = 0;
+        for (uint32_t i = 0; i < len && bad < best; i++) bad += rec[k][i] != at(k, o + (int64_t)i * step);
+        if (bad < best) best = bad, *t0 = o;
+    }
+    return best;
+}
+
+// The record held: both channels the stream's at the rate told, of one moment, and the trigger where the stream has it
+static void record_check(const char *what, double rate, bool two, int source, bool falling) {
+    struct scope_window w;
+    scope_window(&w);
+    unsigned step = (unsigned)lround(1e9 / w.rate_hz);
+    int64_t t0 = 0, t1 = 0;
+    bool read = read_all(1, w.len) && (!two || read_all(2, w.len));
+    uint32_t bad = read ? match(0, w.len, step, &t0) : w.len, bad2 = two && read ? match(1, w.len, step, &t1) : 0;
+    double t = (double)(source == 2 ? t1 : t0) + w.trig * step, b = ceil(t), a = b - 1;
+    int k = source - 1;
+    double x0 = at(k, (int64_t)a), x1 = at(k, (int64_t)b), v = x0 + (x1 - x0) * (t - a);
+    printf("%s: %lu values at %g MSa/s, %lu and %lu differ; the trigger at value %.3f, the stream there %.2f, level %d, slope %.0f a ns\n", what,
+           (unsigned long)w.len, w.rate_hz / 1e6, (unsigned long)bad, (unsigned long)bad2, w.trig, v, level_now(), x1 - x0);
+    CHECK(read && bad == 0 && bad2 == 0);
+    CHECK(fabs(w.rate_hz - rate) < 1);
+    // Where the level falls on a plain sample both its neighbours may equal it: a count is let go
+    CHECK(fabs(v - level_now()) <= 0.6 + fabs(x1 - x0) / 128 && (falling ? at(k, (int64_t)b + 2) < at(k, (int64_t)a - 2)
+                                                                       : at(k, (int64_t)b + 2) > at(k, (int64_t)a - 2)));
+    if (two && read) {  // one moment: both channels' value 0 the same ns
+        bool same = false;
+        for (int64_t n = t0; n < t0 + (int64_t)memo_n[0] * memo_n[1] && !same; n += memo_n[0]) same = (n - t1) % memo_n[1] == 0;
+        CHECK(same);
+    }
+}
+
+static const struct sig NONE = {.period = 1};
+static void slow_signals(void) {
+    streams((struct sig){.period = 2777, .amp = 100, .phase = 13}, (struct sig){.period = 1511, .amp = 60});
+}
+
+static void single(void) {
+    scope_set_sweep(SCOPE_SWEEP_SINGLE);
+    CHECK(until(stopped, 200));
+}
+
+static void boot(void) {
+    CHECK(gw_open(NULL));
+    while (fpga_read(0x49) != 1) {}
+    memcpy(rec_image, stock_record, sizeof rec_image);
+    sc.ch1.range = 3, sc.ch2.range = 3, sc.ch1.uv = sc.ch2.uv = 100000, sc.ch1.pos = sc.ch2.pos = 0;
+    gw_ls_source(lanes, NULL);
+    slow_signals();
+    scope_init();
+    scope_settled();
+    CHECK(scope_hw == &scope_hw_fh && fpga_read(0x0F) == SCOPE_HW_FEATURES_LS);
+    start_up();
+    CHECK(up() && gw_ls_on_clock());
+    scope_set_probe(1, 1), scope_set_probe(2, 1);
+    scope_set_trigger_uv(80000);  // 20 counts at 100 mV/div
+    CHECK(level_now() == 20);
+    fpga_write(0x02, 1);  // the MCU's layer clear, the palette as the UI sets it
+    for (unsigned k = 0; k < 19200; k++) fpga_write(0x01, 0);
+    fpga_write(0x02, 0);
+    fpga_write(0xC2, 0xF800), fpga_write(0xC3, 0x07E0), fpga_write(0xC7, 0x001F), fpga_write(0xCD, 0x0841);
+}
+
+// ---- tests ----
+
+static void start(void) {
+    CHECK(n_sent == 16 + 32 + 4 + 12);
+    unsigned bad = 0;
+    int to;
+    uint32_t w;
+    for (unsigned i = 0; i < n_sent; i++) bad += !gw_ls_word(i, &to, &w) || to != sent[i].to || w != sent[i].word;
+    CHECK(bad == 0 && !gw_ls_word(n_sent, &to, &w));
+}
+
+static void rates(void) {
+    // The fastest at which a record holds 16 divisions: 32736 values each of two channels, 65472 of one
+    static const struct { const char *tb; double two, one; } want[] = {
+        {"5.0ns", 1e9, 1e9}, {"1.0us", 1e9, 1e9}, {"2.0us", 1e9, 1e9}, {"5.0us", 250e6, 500e6}, {"10us", 125e6, 250e6}, {"20us", 125e6 / 2, 125e6}, {"50us", 125e6 / 4, 125e6 / 2}};
+    for (unsigned k = 0; k < sizeof want / sizeof want[0]; k++) {
+        for (int two = 1; two >= 0; two--) {
+            char what[80];
+            scope_set_display(2, two);
+            scope_set_timebase(tb_of(want[k].tb));
+            scope_set_edge(k & 1U ? SCOPE_EDGE_FALL : SCOPE_EDGE_RISE);
+            single();
+            snprintf(what, sizeof what, "%s, %s", want[k].tb, two ? "two channels" : "one channel");
+            record_check(what, two ? want[k].two : want[k].one, two, 1, k & 1U);
+        }
+    }
+    scope_set_edge(SCOPE_EDGE_RISE);
+}
+
+// CH2 the source; fast signals, a crossing every few ns; positions within the record and past it
+static void triggers(void) {
+    scope_set_display(2, true);
+    scope_set_timebase(tb_of("100ns"));
+    CHECK(scope_set_source(2));
+    scope_set_trigger_uv(40000);
+    single();
+    record_check("CH2 the source", 1e9, true, 2, false);
+    CHECK(scope_set_source(1));
+    streams((struct sig){.period = 37, .amp = 100}, (struct sig){.period = 53, .amp = 90});
+    for (int e = 0; e < 2; e++) {
+        scope_set_edge(e ? SCOPE_EDGE_FALL : SCOPE_EDGE_RISE);
+        single();
+        record_check(e ? "27 MHz, falling" : "27 MHz, rising", 1e9, true, 1, e);
+    }
+    scope_set_edge(SCOPE_EDGE_RISE);
+    slow_signals();
+    static const int32_t hs[] = {-100, 1777, -5000, 30001, -200003};  // columns: 4 ns each at 100 ns/div
+    for (unsigned k = 0; k < sizeof hs / sizeof hs[0]; k++) {
+        scope_set_hoff(hs[k]);
+        char what[60];
+        snprintf(what, sizeof what, "position %ld columns", (long)hs[k]);
+        single();
+        record_check(what, 1e9, true, 1, false);
+    }
+    scope_set_hoff(0);
+}
+
+// Running, records follow by themselves (LIVE), and a Stop keeps the last
+static void running(void) {
+    for (int two = 1; two >= 0; two--) {
+        scope_set_display(2, two);
+        scope_set_timebase(tb_of("1.0us"));
+        scope_set_sweep(SCOPE_SWEEP_NORMAL);
+        scope_run(true);
+        CHECK(fpga_read(0x11) & 0x80);
+        uint16_t n0 = fpga_read(0x19);
+        run_ms(20);
+        unsigned n = (uint16_t)(fpga_read(0x19) - n0);
+        printf("running, %s: %u records in 20 of its ms\n", two ? "two channels" : "one", n);
+        CHECK(n > 50);
+        scope_run(false);
+        CHECK(until(stopped, 50));
+        record_check(two ? "stopped, two channels" : "stopped, one", 1e9, two, 1, false);
+    }
+}
+
+// The panel's trace of a channel against the record: the columns checked, *bad those without it or with pixels astray
+static unsigned panel_check(int ch, double per_col, double start, uint32_t len, unsigned *bad) {
+    const uint16_t *px = gw_panel_frame(), colour = ch == 2 ? 0x07E0 : 0xF800;
+    const int8_t *r = rec[ch - 1];
+    unsigned n = 0;
+    *bad = 0;
+    for (unsigned c = 0; c < 299; c++) {
+        int mx = -200, mn = 200, k0 = (int)ceil(start + (c - 1.0) * per_col) - 1, k1 = (int)floor(start + (c + 2.0) * per_col) + 1;
+        if (k0 < 0 || k1 >= (int)len) continue;
+        for (int k = k0; k <= k1; k++) mx = r[k] > mx ? r[k] : mx, mn = r[k] < mn ? r[k] : mn;
+        bool seen = false, stray = false;
+        for (int y = 20; y < 220; y++) {
+            if (px[y * 320 + 12 + c] != colour) continue;
+            bool in = y >= 119 - mx - 2 && y <= 119 - mn + 2;
+            seen = seen || in, stray = stray || (!in && (y > 119 - mn + 4 || y < 119 - mx - 4));
+        }
+        n++, *bad += !seen || stray;
+    }
+    return n;
+}
+static void wait_drawn(void) {
+    scope_poll();
+    uint32_t f0 = gw_panel_frames();
+    uint64_t end = gw_time_ns() + 500000000U;
+    while ((!(fpga_read(0xD0) & 0x40) || gw_panel_frames() < f0 + 2) && gw_time_ns() < end) gw_run_us(200);
+    CHECK(gw_time_ns() < end);
+}
+static void traces(void) {
+    static const char *const tbs[] = {"5.0ns", "20ns", "200ns", "1.0us", "5.0us", "2.0ns", "1.0ns"};
+    scope_set_display(2, true);
+    streams((struct sig){.period = 437, .amp = 80}, NONE);
+    for (unsigned k = 0; k < sizeof tbs / sizeof tbs[0]; k++) {
+        scope_set_timebase(tb_of(tbs[k]));
+        single();
+        struct scope_window w;
+        scope_window(&w);
+        CHECK(read_all(1, w.len));
+        wait_drawn();
+        double per_col = (double)scope_timebase_ns(tb_of(tbs[k])) / 25 * w.rate_hz / 1e9;
+        unsigned wrong, cols = panel_check(1, per_col, w.trig - 148.5 * per_col, w.len, &wrong);
+        printf("traces at %s: %u columns, %u wrong\n", tbs[k], cols, wrong);
+        CHECK(cols == 299 && wrong == 0);
+        struct scope_meas m;
+        if (k == 1 || k >= 4) continue;  // no whole period, or too many for the readings
+        scope_measure(1, &m);
+        double hz = m.span ? m.rate_hz * m.periods / m.span : 0;
+        printf("  max %d min %d, %d periods: %.4g MHz\n", m.max, m.min, m.periods, hz / 1e6);
+        if (k >= 2) CHECK(m.max == 80 && m.min == -80 && fabs(hz / (1e9 / 437) - 1) < 0.01);
+    }
+    slow_signals();
+}
+
+// Timebase > Fine and Channel > Fine: records at the fastest rate that holds 16 divisions of any timebase, drawn there; a
+// V/div between the steps drawn by the display's gain, with nothing sent to the converter, running and stopped. The
+// sin(x)/x curve is refused: its image draws lines
+static void rows_of(int *top, int *bottom) {
+    const uint16_t *px = gw_panel_frame();
+    *top = 999, *bottom = -1;
+    for (int y = 20; y < 220; y++)
+        for (int x = 12; x < 311; x++)
+            if (px[y * 320 + x] == 0xF800) *top = y < *top ? y : *top, *bottom = y;
+}
+static void fine(void) {
+    static const struct { unsigned ns; double two, one; } want[] = {
+        {13, 1e9, 1e9}, {1100, 1e9, 1e9}, {2350, 500e6, 1e9}, {3470, 500e6, 1e9}, {7300, 250e6, 500e6}, {13000, 125e6, 250e6}, {47000, 125e6 / 3, 125e6 / 2}};
+    CHECK(scope_can_fine() && scope_set_vernier(true) && scope_vernier());
+    for (unsigned k = 0; k < sizeof want / sizeof want[0]; k++) {
+        for (int two = 1; two >= 0; two--) {
+            unsigned t = timebase_of_ns(want[k].ns);
+            char what[80];
+            scope_set_display(2, two);
+            CHECK(timebase_is_fine(t) && scope_set_timebase(t));
+            single();
+            snprintf(what, sizeof what, "%s, %s", scope_timebase_name(), two ? "two channels" : "one channel");
+            record_check(what, two ? want[k].two : want[k].one, two, 1, false);
+            struct scope_window w;
+            scope_window(&w);
+            double per_col = want[k].ns / 25.0 * w.rate_hz / 1e9;
+            wait_drawn();
+            unsigned wrong, cols = panel_check(1, per_col, w.trig - 148.5 * per_col, w.len, &wrong);
+            printf("  drawn: %u columns, %u wrong\n", cols, wrong);
+            CHECK(cols == 299 && wrong == 0);
+        }
+    }
+    // The grid's ends, below the list's 5 ns/div too
+    CHECK(scope_set_timebase(timebase_of_ns(6)) && timebase_ns(scope_timebase_next(false)) == 5);
+    CHECK(scope_set_timebase(0) && timebase_ns(scope_timebase_next(false)) == 4);
+    CHECK(scope_set_timebase(timebase_of_ns(1)) && timebase_ns(scope_timebase_next(false)) == 1 && timebase_ns(scope_timebase_next(true)) == 2);
+    CHECK(scope_set_timebase(timebase_of_ns(1100)) && scope_set_vernier(false) && scope_timebase_next(true) == 8);
+
+    // 200 mV/div is measured, 60 counts drawn as many rows times the ratio
+    streams((struct sig){.period = 437, .amp = 60}, NONE);
+    CHECK(scope_set_range_ch(1, 4) && scope_set_vdiv_vernier(1, true));
+    scope_set_trigger_uv(0);
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_run(true);
+    run_ms(250);  // the front end's words, and the attenuators where they moved
+    static const uint32_t uv[] = {200000, 190000, 150000, 125000, 101000};
+    unsigned sent0 = n_sent;
+    uint16_t lines = fpga_read(0x61);
+    for (int run = 1; run >= 0; run--) {
+        if (!run) {
+            CHECK(scope_set_vdiv_uv(1, 150000));
+            run_ms(20);
+            scope_run(false);
+            CHECK(until(stopped, 100));
+        }
+        for (unsigned k = 0; k < sizeof uv / sizeof uv[0]; k++) {
+            uint16_t records = fpga_read(0x19);
+            CHECK(scope_set_vdiv_uv(1, uv[k]) && sc.ch1.range == 4 && fpga_read(0xD4) == lround(256 * 200000.0 / uv[k]));
+            if (run) run_ms(40);
+            else wait_drawn();
+            CHECK(!run || fpga_read(0x19) != records);
+            int top, bottom;
+            struct scope_meas m;
+            rows_of(&top, &bottom);
+            scope_measure(1, &m);
+            double rows = 60 * 200000.0 / uv[k];
+            printf("%s at %s: gain %04X, rows %d to %d of %.1f to %.1f, max %d min %d\n", run ? "running" : "stopped", vdiv_name(uv[k]),
+                   fpga_read(0xD4), top, bottom, 119 - rows, 119 + rows, m.max, m.min);
+            CHECK(fabs(top - fmax(119 - rows, 20)) <= 2 && fabs(bottom - fmin(119 + rows, 219)) <= 2 && m.max == 60 && m.min == -60);
+        }
+    }
+    CHECK(n_sent == sent0 && fpga_read(0x61) == lines);
+    CHECK(scope_set_vdiv_vernier(1, false) && sc.ch1.uv == 100000 && scope_set_range_ch(1, 3));
+
+    CHECK(!scope_can_sinc() && !scope_set_sinc(true));
+    fpga_write(0xDD, 1);
+    CHECK(fpga_read(0xDD) == 0);
+    scope_set_trigger_uv(80000);
+    slow_signals();
+}
+
+// Segments: every record the stream's, and their times whole periods apart
+static void segments(void) {
+    streams((struct sig){.period = 2777, .amp = 100, .phase = 13}, NONE);
+    for (int one = 0; one < 2; one++) {
+        scope_set_display(2, !one);
+        scope_set_timebase(tb_of("50ns"));
+        CHECK(scope_set_segments_n(2) && scope_set_segments(true));
+        single();
+        struct scope_segs s;
+        scope_segs(&s);
+        CHECK(s.held == 10);
+        double worst = 0;
+        int64_t t, last = 0;
+        for (unsigned i = 1; i <= s.held; i++) {
+            CHECK(scope_segment_show(i, false) && scope_segment_time(i, &t));
+            double ns = (double)(t - last) / 64, off = remainder(ns, 2777);
+            if (i > 1) CHECK(ns > 1000);
+            worst = fabs(off) > worst ? fabs(off) : worst;
+            last = t;
+            if (i == 1 || i == 5) record_check("a segment", 1e9, false, 1, false);
+        }
+        printf("segments, %s: times off whole periods by %.3f ns at most\n", one ? "one channel" : "two", worst);
+        CHECK(worst < 0.1);
+        CHECK(scope_set_segments(false));
+    }
+    slow_signals();
+}
+
+// A pulse of one ns every 40 us: peak at 1 ms/div has it in every column it falls in
+static void peak(void) {
+    scope_set_display(2, true);
+    streams((struct sig){.period = 40000, .amp = 90, .width = 1}, NONE);
+    scope_set_timebase(tb_of("100us"));
+    scope_set_acq(SCOPE_ACQ_PEAK);
+    single();
+    struct scope_window w;
+    scope_window(&w);
+    CHECK(w.peak && read_all(1, w.len));
+    unsigned n = 0, plain = 0;
+    for (uint32_t i = 0; i < w.len; i += 2) n += rec[0][i] == 90, plain += rec[0][i + 1] == -90;
+    double span = w.len / w.rate_hz * 1e9;
+    printf("peak: %g MSa/s, %u glitches of 1 ns in %.0f us\n", w.rate_hz / 1e6, n, span / 1000);
+    CHECK(fabs(n - span / 40000) <= 1 && plain == w.len / 2);
+    scope_set_acq(SCOPE_ACQ_SAMPLE);
+    slow_signals();
+}
+
+// A host's read right after a change of V/div (zoyi_scpi.c's lease: no scope_poll while it waits): a record with the new
+// gain or none, never the one before under the new scale. The signal is another from the change on
+static bool lease(void) {
+    struct scope_info si;
+    scope_info(&si);
+    uint32_t need = scope_fresh_ms();
+    uint64_t end = gw_time_ns() + 200ULL * gw_ms_ns();
+    while (board_millis() - si.setup_ms < need || scope_busy_ms()) {
+        if (gw_time_ns() > end) return false;
+        scope_relay_poll();
+        gw_run_us(2);
+    }
+    if (!scope_pause(true)) return false;
+    scope_hw->wait_stop();
+    return scope_has_record();
+}
+static void ranges(void) {
+    static const struct { const char *tb; int range; } t[] = {{"1.0us", 4}, {"1.0us", 2}, {"20us", 3}, {"1.0us", 6}, {"20us", 5}, {"50us", 3}};
+    scope_set_display(2, true);
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_run(true);
+    for (unsigned k = 0; k < sizeof t / sizeof t[0]; k++) {
+        scope_set_timebase(tb_of(t[k].tb));
+        run_ms(20);
+        CHECK(scope_has_record());
+        CHECK(scope_set_range_ch(1, t[k].range));
+        streams((struct sig){.period = 1013 + 100 * k, .amp = 70}, (struct sig){.period = 1511, .amp = 60});
+        bool have = lease();
+        struct scope_window w;
+        scope_window(&w);
+        int64_t t0 = 0;
+        CHECK(have && read_all(1, w.len));
+        uint32_t bad = have ? match(0, w.len, (unsigned)lround(1e9 / w.rate_hz), &t0) : w.len;
+        printf("%s, to range %d, read at once: %s, %lu of %lu values not the new signal's\n", t[k].tb, t[k].range, have ? "a record" : "none",
+               (unsigned long)bad, (unsigned long)w.len);
+        CHECK(bad == 0);
+        scope_pause(false);
+        // And a Stop at once: the record kept is of the new gain too
+        CHECK(scope_set_range_ch(1, t[k].range ^ 1));
+        streams((struct sig){.period = 2003 + 100 * k, .amp = 55}, (struct sig){.period = 1511, .amp = 60});
+        scope_run(false);
+        CHECK(until(stopped, 500));  // the attenuator: 100 ms between two changes, and its settling
+        scope_window(&w);
+        CHECK(scope_has_record() && read_all(1, w.len));
+        bad = match(0, w.len, (unsigned)lround(1e9 / w.rate_hz), &t0);
+        printf("  stopped at once: %lu of %lu values not the new signal's\n", (unsigned long)bad, (unsigned long)w.len);
+        CHECK(bad == 0);
+        scope_run(true);
+    }
+    CHECK(scope_set_range_ch(1, 3));
+    slow_signals();
+}
+
+// Its clock stops: the core goes on without it, no record comes; back, the converter is set up again
+static void lost(void) {
+    scope_set_display(2, true);
+    scope_set_timebase(tb_of("1.0us"));
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
+    scope_run(true);
+    run_ms(5);
+    unsigned before = n_sent;
+    gw_ls_clock(false);
+    run_ms(25);
+    CHECK(!up() && !gw_ls_on_clock() && (fpga_read(0x1A) & 7) != 3);
+    gw_ls_clock(true);
+    start_up();
+    CHECK(up() && n_sent >= before + 64);
+    single();
+    record_check("the clock back", 1e9, true, 1, false);
+}
+
+// The scope left stopped for five minutes: the converter goes off (its words on the pins), the core back on its own clock,
+// and the record held stays, read and drawn; back on the scope's screen the ADC is set up again and records come
+static void rest(void) {
+    static int8_t kept[65536];
+    struct scope_window w;
+    scope_set_display(2, false);
+    streams((struct sig){.period = 437, .amp = 80}, NONE);
+    scope_set_timebase(tb_of("200ns"));
+    single();
+    scope_window(&w);
+    CHECK(w.len > 60000 && read_all(1, w.len));
+    memcpy(kept, rec[0], w.len);
+    scope_away();
+    run_ms(2);
+    CHECK(up());
+    unsigned before = n_sent;
+    skip += 300000;
+    for (int k = 0; k < 2000 && n_sent < before + 8U; k++) scope_poll(), skip += !(k & 3);
+    for (int k = 0; k < 400; k++) scope_poll(), skip += !(k & 3);  // LS_CTL's steps after the words
+    CHECK(adc_ls_state() == ADC_LS_OFF && !gw_ls_on_clock() && n_sent == before + 8U);
+    int to;
+    uint32_t word;
+    CHECK(gw_ls_word(before + 5U, &to, &word) && to == GW_LS_CHIP && word == 0x0006B362U);
+    streams((struct sig){.period = 1013, .amp = 30}, NONE);
+    memset(rec, 0, sizeof rec);
+    scope_window(&w);
+    CHECK(read_all(1, w.len) && memcmp(kept, rec[0], w.len) == 0);
+    scope_resume(false);
+    scope_poll();  // which starts it
+    start_up();
+    CHECK(up() && gw_ls_on_clock() && read_all(1, w.len) && memcmp(kept, rec[0], w.len) == 0);
+    wait_drawn();
+    double per_col = 8 * w.rate_hz / 1e9;
+    unsigned wrong, cols = panel_check(1, per_col, w.trig - 148.5 * per_col, w.len, &wrong);
+    printf("after the rest: %lu values kept, %u columns drawn, %u wrong\n", (unsigned long)w.len, cols, wrong);
+    CHECK(cols == 299 && wrong == 0);
+    single();
+    record_check("and a new one", 1e9, false, 1, false);
+    slow_signals();
+}
+
+// The bench's lane check: the pattern's words, then a record of it, each wire counted. One wire a sample late, one with an
+// error now and then, the other channel clean
+static int64_t slip_at = 997;
+static void lanes_pattern(void *user, uint64_t clock, struct gw_ls *s) {
+    (void)user;
+    for (int i = 0; i < 8; i++) {
+        int64_t n = (int64_t)clock * 8 + i;
+        uint8_t v = n / 5 & 1 ? 0x7D : 0x82, late = (n + 9) / 5 & 1 ? 0x7D : 0x82;
+        s->ch[1][i] = (int8_t)(v ^ 0x80);
+        v = (uint8_t)((v & ~8U) | (late & 8U));
+        if (n % slip_at == 0) v ^= 0x40;
+        s->ch[0][i] = (int8_t)(v ^ 0x80);
+    }
+}
+static char *answer(int (*q)(const scpi_req_t *, scpi_out_t *), const char *params) {
+    static char buf[200];
+    scpi_out_t out = {.buf = buf, .cap = sizeof buf};
+    scpi_req_t req = {.params = params};
+    int r = q(&req, &out);
+    if (r != SCPI_OK) snprintf(buf, sizeof buf, "error %d", r);
+    else buf[out.len] = 0;
+    return buf;
+}
+static void bench(void) {
+    scpi_req_t on = {.params = "ON"};
+    scope_set_display(2, true);
+    scope_set_timebase(tb_of("1.0us"));
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    CHECK(strncmp(answer(fpga_bench_q_lanes, "1"), "error", 5) == 0);
+    unsigned before = n_sent;
+    CHECK(fpga_bench_s_pattern(&on) == SCPI_OK);
+    gw_ls_source(lanes_pattern, NULL);
+    for (int k = 0; k < 2000 && adc_ls_busy(); k++) skip += !(k & 3), scope_poll();
+    CHECK(!adc_ls_busy() && n_sent == before + 6U);
+    scope_run(true);
+    run_ms(20);
+    scope_run(false);
+    CHECK(until(stopped, 100));
+    long v[9];
+    CHECK(sscanf(answer(fpga_bench_q_lanes, "2"), "%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld", v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7, v + 8) == 9);
+    for (int b = 1; b < 9; b++) CHECK(v[b] == 0);
+    char *a = answer(fpga_bench_q_lanes, "1");
+    printf("lanes of CH1: %s\n", a);
+    CHECK(sscanf(a, "%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld", v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7, v + 8) == 9);
+    for (int b = 1; b < 9; b++) CHECK(b == 4 ? labs(v[b] - v[0] / 5) <= 1 : b == 7 ? labs(v[b] - v[0] / slip_at) <= 1 && v[b] > 0 : v[b] == 0);
+    gw_ls_source(lanes, NULL);
+}
+
+static const struct { const char *name; void (*fn)(void); } parts[] = {
+    {"start", start}, {"rates", rates}, {"triggers", triggers}, {"running", running}, {"traces", traces}, {"fine", fine}, {"segments", segments}, {"peak", peak}, {"ranges", ranges}, {"lost", lost}, {"rest", rest}, {"bench", bench}};
+
+int main(int argc, char **argv) {
+    boot();
+    for (unsigned k = 0; k < sizeof parts / sizeof parts[0]; k++) {
+        bool on = argc < 2;
+        for (int a = 1; a < argc; a++) on = on || strcmp(argv[a], parts[k].name) == 0;
+        if (on) parts[k].fn();
+    }
+    CHECK(gw_bus_errors() == 0);
+    printf("test_gw_ls: %d checks, %d failures, %.0f ms of the model's\n", checks, failures, (double)gw_time_ns() / 1e6);
+    gw_close();
+    return failures != 0;
+}

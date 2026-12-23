@@ -18,19 +18,23 @@ module tb_curve;
     wire      [AW:0]   r_len;
     wire      [AW-1:0] waddr, first, raddr, t_addr, v_addr, r_mask, r_base, w_mask, w_base, p_mask, p_base;
     wire      [15:0]   wdata, rdata, rd_acq, rd_trc;
+    wire [1:0]        wlg;               // more words a clock: tb_fast's; none here
+    wire [127:0]      wwide;
     acquire #(.AW(AW)) acq (.clk(clk), .gen_cycle(1'b0),
                             .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd_busy(1'b0),
-                            .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .rd(rd_acq), .s_a(s_a), .s_b(s_b),
-                            .we(we), .waddr(waddr), .wdata(wdata), .first(first), .rec_ok(r_ok), .rec_mask(r_mask),
+                            .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .rd(rd_acq), .w_a({8{s_a}}), .w_b({8{s_b}}),
+                            .we(we), .waddr(waddr), .wlg(wlg), .wwide(wwide), .wdata(wdata), .first(first), .rec_ok(r_ok), .rec_mask(r_mask),
                             .rec_base(r_base), .rec_one(r_one), .rec_hires(r_hires), .rec_src(r_src), .rec_peak(r_peak),
                             .rec_len(r_len), .rec_new(r_new), .rec_wrap(r_wrap), .w_begin(w_begin), .w_mask(w_mask),
                             .w_base(w_base), .rec_place(r_place), .rec_placed(r_placed), .more_to_come(r_more),
                             .v_req(v_req), .v_addr(v_addr), .v_gnt(v_gnt), .v_val(v_val), .rdata(rdata));
-    record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
-    record_port #(.AW(AW)) port_r (.clk(clk), .a_req(a_req), .a_addr(a_addr), .a_gnt(a_gnt), .a_mask(r_mask), .a_base(r_base),
+    wire [AW-2:3] raddr_h;
+    record_mem #(.AW(AW)) mem (.clk(clk), .wlg(wlg), .wwide(wwide), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .raddr_h(raddr_h),
+                               .rdata(rdata));
+    record_port #(.AW(AW)) port_r (.clk(clk), .rst(rst), .a_req(a_req), .a_addr(a_addr), .a_gnt(a_gnt), .a_mask(r_mask), .a_base(r_base),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .b_mask(p_mask),
                                    .b_base(p_base), .c_req(v_req), .c_addr(v_addr), .c_gnt(v_gnt), .c_val(v_val),
-                                   .raddr(raddr));
+                                   .raddr(raddr), .raddr_h(raddr_h));
     traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd(rd_trc),
                            .frame(frame), .x(9'd0), .y(8'd0), .on(1'b1), .sx(9'd0), .sy(8'd0), .hold(1'b0),
                            .c_ch1(16'd1), .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3), .c_ref(16'd5), .first(first),
@@ -83,7 +87,7 @@ module tb_curve;
     reg [31:0] rows [0:299], got;
     task columns(input integer keep);                       // what the shown bank holds: kept, or compared with that
         for (k = 0; k < 300; k = k + 1) begin
-            got = trc.layer.front ? {trc.layer.a1[k], trc.layer.b1[k]} : {trc.layer.a0[k], trc.layer.b0[k]};
+            got = trc.layer.front ? {trc.layer.a1.ram.word(k), trc.layer.b1.ram.word(k)} : {trc.layer.a0.ram.word(k), trc.layer.b0.ram.word(k)};
             if (keep) begin
                 if (k > 2 && got !== rows[k - 1]) shapes = shapes + 1;
                 rows[k] = got;

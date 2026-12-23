@@ -13,25 +13,26 @@ module tb_rdq;
     reg  [15:0]       wd = 0;
     reg  [15:0]       wdata = 0;
     wire [AW-1:0]     raddr, o_addr;
-    wire [15:0]       rdata, rd;
+    wire [15:0]       rdata, rd_pos, rd;
     wire              o_req, o_gnt, o_val, d_gnt, d_val;
     reg               stall = 0, d_req = 0;
     reg  [AW-1:0]     d_addr = 0;
-    record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .rdata(rdata));
-    readout #(.AW(AW)) out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd),
+    wire [AW-2:3] raddr_h;
+    record_mem #(.AW(AW)) mem (.clk(clk), .wlg(2'd0), .wwide(128'd0), .we(we), .waddr(waddr), .wdata(wdata), .raddr(raddr), .raddr_h(raddr_h), .rdata(rdata));
+    readout #(.AW(AW)) out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_pos), .word(rd),
                             .first(first), .req(o_req), .addr(o_addr), .gnt(o_gnt), .val(o_val), .rdata(rdata));
     wire p_req = o_req && !stall;       // a stall: the port sees no request, readout no grant
-    record_port #(.AW(AW)) port_r (.clk(clk), .c_req(1'b0), .c_addr({AW{1'b0}}),
+    record_port #(.AW(AW)) port_r (.clk(clk), .rst(rst), .c_req(1'b0), .c_addr({AW{1'b0}}),
                                    .a_req(p_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(d_req), .b_addr(d_addr), .b_gnt(d_gnt), .b_val(d_val), .a_mask({AW{1'b1}}),
-                                   .a_base({AW{1'b0}}), .b_mask({AW{1'b1}}), .b_base({AW{1'b0}}), .raddr(raddr));
+                                   .a_base({AW{1'b0}}), .b_mask({AW{1'b1}}), .b_base({AW{1'b0}}), .raddr(raddr), .raddr_h(raddr_h));
 
     reg               h_we = 0;                 // a memory of its own for the last part
     reg  [AW-1:0]     h_wa = 0, h_ra = 0;
-    reg  [15:0]       h_wd = 0, h_copy [0:(1 << AW) - 1], h_want;
+    reg  [15:0]       h_wd = 0, h_copy [0:(1 << AW) - 1], h_want, h_next, h_later;
     wire [15:0]       h_out;
     integer           h_bad = 0, h_hits = 0;
-    record_mem #(.AW(AW)) mem2 (.clk(clk), .we(h_we), .waddr(h_wa), .wdata(h_wd), .raddr(h_ra), .rdata(h_out));
+    record_mem #(.AW(AW)) mem2 (.clk(clk), .wlg(2'd0), .wwide(128'd0), .we(h_we), .waddr(h_wa), .wdata(h_wd), .raddr(h_ra), .raddr_h(h_ra[AW-2:3]), .rdata(h_out));
 
     reg  [15:0]   shadow [0:(1 << AW) - 1];
     reg  [AW-1:0] head, base, mpos, i0, i1;
@@ -54,7 +55,7 @@ module tb_rdq;
         if (have && out.cnt >= 1 && out.e0 !== shadow[i0]) bad0 = bad0 + 1;
         if (have && out.cnt == 2 && out.e1 !== shadow[i1]) bad1 = bad1 + 1;
         if (have && (out.pos !== mpos || out.raw !== mraw)) badpos = badpos + 1;
-        if (out.val && out.g3 != out.gen) drops = drops + 1;
+        if (out.val && out.g5 != out.gen) drops = drops + 1;
         a_run = o_gnt ? a_run + 1 : 0;
         if (a_run > a_runmax) a_runmax = a_run;
         if (have) begin
@@ -162,8 +163,8 @@ module tb_rdq;
         {p_set, p_move, spacing, stall_pct} = {32'd15, 32'd60, 32'd14, 32'd0};
         run(100000);
         report("bus pace, no stall", 0);
-        // At the bus's pace: first word 5 clocks after RD_POS, both by 6, never two grants in a row more, never empty
-        if (lat1max > 5 || lat2max > 6 || a_runmax > 2 || m0 != 0) begin
+        // At the bus's pace: first word 7 clocks after RD_POS, both by 8, never two grants in a row more, never empty
+        if (lat1max > 7 || lat2max > 8 || a_runmax > 2 || m0 != 0) begin
             $display("FAIL rdq: bus pace: first word after %0d clocks, both after %0d, %0d grants in a row, %0d empty",
                      lat1max, lat2max, a_runmax, m0);
             errors = errors + 1;
@@ -217,7 +218,9 @@ module tb_rdq;
             if (k >= 1000 && h_out !== h_want) h_bad = h_bad + 1;
             if (h_we && h_wa == h_ra) h_hits = h_hits + 1;
             if (h_we) h_copy[h_wa] = h_wd;
-            h_want = h_copy[h_ra];
+            h_want = h_next;
+            h_next = h_later;
+            h_later = h_copy[h_ra];
             h_we = $urandom % 4 != 0;
             {h_wa, h_ra} = {2'd0, 2'($urandom % 3), 2'd0, 2'($urandom), 2'd0, 2'($urandom % 3), 2'd0, 2'($urandom)};
             h_wd = $urandom;
