@@ -164,6 +164,27 @@ foreach(t deepread scope_hw)
   add_test(NAME ${t} COMMAND test_${t})
 endforeach()
 
+# The HDS2202S's converter brought up (adc_ls.c), and its front end through scope.c, against stock's emulated writes with a
+# made-up calibration record (ls_stock.h)
+add_executable(test_adc_ls test_adc_ls.c ../src/adc_ls.c)
+add_executable(test_ls_front test_ls_front.c ../src/gwfault.c ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c ${SCOPE_SOURCES})
+foreach(t adc_ls ls_front)
+  target_include_directories(test_${t} PRIVATE ../src)
+  target_compile_options(test_${t} PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+    "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+  target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
+  set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
+  add_test(NAME ${t} COMMAND test_${t})
+endforeach()
+# Its generator: gen.c on a fake FPGA, against stock's levels and tables (ls_stock_gen.h)
+add_executable(test_gen_ls test_gen_ls.c ../src/gen.c ../src/genwave.c ../src/genuser.c ../src/cal.c ../src/model.c)
+target_include_directories(test_gen_ls PRIVATE ../src)
+target_compile_options(test_gen_ls PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+target_link_options(test_gen_ls PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_gen_ls PROPERTIES C_STANDARD 11)
+add_test(NAME gen_ls COMMAND test_gen_ls)
+
 # WAV:VIEW?'s window from the drawn columns: zoyi_scpi.c over scope.c and stock's backend, a fake FPGA drawing a picture
 add_executable(test_view test_view.c ../src/deepread.c fake_link.c ../src/zoyi_scpi.c ../src/wav_calc.c ../src/scpi.c ../src/oscfmt.c
   ${SCOPE_SOURCES})
@@ -278,6 +299,17 @@ foreach(t gw_harness gw_scope gw_fast gw_zoom gw_curve gw_fpga_bench gw_display 
     endforeach()
   endforeach()
 endforeach()
+# The HDS2202S whole, on its own gateware's model
+if(TARGET gw_model)
+  gw_executable(test_gw_ls gw_model_ls test_gw_ls.c ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c)
+  foreach(p start rates triggers running traces fine segments peak ranges lost rest bench)
+    add_test(NAME gw_ls_${p} COMMAND test_gw_ls ${p})
+    list(APPEND GW_TESTS gw_ls_${p})
+  endforeach()
+else()
+  add_test(NAME gw_ls COMMAND ${CMAKE_COMMAND} -E echo "gw_ls skipped: ${GW_MODEL_SKIP}")
+  set_tests_properties(gw_ls PROPERTIES SKIP_REGULAR_EXPRESSION "skipped")
+endif()
 # test_gw_groups_<mask>: a bench build's BENCH_GROUPS (gateware-bench.md stages 3-5): only those groups opened
 foreach(g 0x00 0x02 0x06 0x0E 0x1E)
   set(t gw_groups_${g})
