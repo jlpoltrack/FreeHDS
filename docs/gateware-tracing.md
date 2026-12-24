@@ -4,8 +4,9 @@ Found by reading the routing and logic out of Owon's images, offline: V6.1.0's (
 2026-12-19 **stock's V8 image, the reference since then** (owner). The HDS25S, HDS242S and HDS272S on V8 firmware run the
 same V8 image byte for byte. V6.1.0 is the second witness; [V8 against V6.1.0](#v8-against-v610) lists where they differ,
 and everything else here holds for both. **Nothing here is checked on the board yet.** Seven older images for the 242 and
-272, up to V6.1.0, use every ball below for the same thing where the trace reaches (R14 is constant 0 or unused in all
-but V6.1.0 and V8). The three for the 100 MHz models share only part of it. It doesn't replace the confirmed pin map that a pin file needs (AGENTS.md).
+272, up to V6.1.0, use every ball below for the same thing where the trace reaches, but for the panel's timing: R14 is constant 0 or unused in all
+but V6.1.0 and V8, and V1.7.0, V3.3.3, V4.6.1, V4.6.2 and V7.1.1 (read 2026-12-24) have the pixel clock on P16 and HSYNC on N16, for
+[the older board's panel](models.md#the-older-board-hw20). The three for the 100 MHz models share only part of it. It doesn't replace the confirmed pin map that a pin file needs (AGENTS.md).
 
 ## The balls
 

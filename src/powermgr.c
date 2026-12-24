@@ -8,7 +8,7 @@
 #include "uart_scpi.h"
 #include "scpi.h"
 
-#define DIM_DUTY PM_DIM_DUTY
+#define DIM_DUTY ((uint16_t)(PM_DIM_DUTY + lcd_backlight_extra()))
 
 static const uint32_t dim_ms[PM_DIM_CHOICES] = {0, 30000U, 60000U, 300000U, 600000U, 1800000U};
 static const uint32_t off_ms[PM_OFF_CHOICES] = {0, 600000U, 1800000U, 3600000U};
@@ -18,16 +18,16 @@ static int dim_i, off_i, wake_i;  // wake_i: enum wake_on (modes.c counts the me
 static bool dimmed, low, warned, crit, saving, blanked, shown;  // shown: the first frame is on the panel
 static uint32_t active_at, idle_since, crit_since, lines_seen;
 
-// Stock's 08031F24 with b = 10 x the level: b * (b / 10) + 60, at most 1000
+// Stock's 08031F24 with b = 10 x the level: b * (b / 10) + 60, 130 more on the older board's panel, at most 1000
 static uint16_t duty(int l) {
-    uint32_t b = (uint32_t)l * 10U, d = b * (b / 10U) + 60U;
+    uint32_t b = (uint32_t)l * 10U, d = b * (b / 10U) + 60U + lcd_backlight_extra();
     return (uint16_t)(d > 1000U ? 1000U : d);
 }
 
 // The set level's duty, halved while the battery is nearly flat (never below the dim duty)
 static uint16_t bright(void) {
     uint16_t d = duty(level);
-    if (saving) d = d / 2U > DIM_DUTY ? (uint16_t)(d / 2U) : (uint16_t)DIM_DUTY;
+    if (saving) d = d / 2U > DIM_DUTY ? (uint16_t)(d / 2U) : DIM_DUTY;
     return d;
 }
 

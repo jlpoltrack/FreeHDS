@@ -77,6 +77,16 @@ target_link_options(test_led PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_led PROPERTIES C_STANDARD 11)
 add_test(NAME led COMMAND test_led)
 
+# lcd.c's panel setup for each unit record, as the main image builds it
+add_executable(test_lcd test_lcd.c ../src/lcd.c)
+target_include_directories(test_lcd PRIVATE ../src)
+target_compile_options(test_lcd PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/lcd_record.h")
+target_compile_definitions(test_lcd PRIVATE FLASH_FOR_APP)
+target_link_options(test_lcd PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_lcd PROPERTIES C_STANDARD 11)
+add_test(NAME lcd COMMAND test_lcd)
+
 # beep.c on a fake buzzer register
 add_executable(test_beep test_beep.c ../src/beep.c)
 target_include_directories(test_beep PRIVATE ../src)

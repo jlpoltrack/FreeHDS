@@ -196,7 +196,7 @@ reg `0xAD` = 100, reg `0x03` = 1, then the frame write** (upgrade path `08004318
   |---|---|---|
   | `+0x7C` = 1 (**this unit**: `01`) | `080410A0(0)` | 48: `10`=`09`, `11`=`40`, `12`=`40`, `13`=`7F`, `14`=`41`, `15`=`40`, `16`=`40`, `17`=`2B`, `18`=`0C`, `19`=`E0`, `1B`=`0C`, `1C`=`38` (twice), `40`=`41`, `41`=`00`, `44`=`40`, `45`-`47`=`00`, `49`=`04`, `4A`=`00`, `20`-`29`=`00`, `30`-`39`=`00`, `01`-`03`=`00`, `04`=`78`, `05`=`64`, `60`=`44`, `65`=`00` |
   | else `+0x7D` = 1 | `080410A0(1)` | the same, except `11`=`60`, `15`=`20`, `16`=`30` (`08040FE4`) |
-  | neither | `0803B494` | another driver chip: 32-bit writes `70 00 rr` (register) then `72 hh ll` (value), 10 ms apart: `0E`=`2CC0`, `0D`=`322D`, then `1E` = record `+0x1E8`; or one write `3A` = that byte if record `+0x1E7` is `55`; nothing if it is `5A`. Not run on this unit |
+  | neither | `0803B494` | another driver chip: 32-bit writes `70 00 rr` (register) then `72 hh ll` (value), 10 ms apart: `0E`=`2CC0`, `0D`=`322D`, then `1E` = record `+0x1E8`; or one write `3A` = that byte if record `+0x1E7` is `55`; nothing if it is `5A`. Not run on this unit; an HDS272S on V7.1.1 takes the one write, `3A66` (emulated with its record, 2026-12-24), and `lcd_panel_late()` sends it: [models.md](../models.md#the-older-board-hw20). The 32-bit writes *likely* can't work on the images we know, whose port sends the 16 bits of `FC` |
 
   The values at `11`-`16` (`40` = unity) read like contrast and brightness, `17`/`18` like blanking, and the third
   path's `0D`/`0E`/`1E` with a per-unit byte like the power and VCOM registers of an RGB panel driver, set per

@@ -7,7 +7,7 @@ the hardware is too different to fork it.
 
 **Status:** the firmware is developed and tested on an HDS25S (board HDS200-MAIN-V3.3.2, stock V8.8.0) and runs on an HDS242S;
 the gateware is tested on the HDS242S only. The HDS272 and the models without the S share the firmware and
-the FPGA image and are prepared, untested. The 100 and 200 MHz models (HDS2102, HDS2202) have another ADC: FreeHDS
+the FPGA image and are prepared, untested. So is an older HDS242/272 board with another display (Owon's V3, V4 and V7 firmware), which keeps Owon's FPGA image. The 100 and 200 MHz models (HDS2102, HDS2202) have another ADC: FreeHDS
 refuses to install on them ([docs/models.md](docs/models.md)). Open checks: [docs/todo.md](docs/todo.md).
 
 > [!WARNING]

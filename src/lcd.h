@@ -10,6 +10,9 @@
 #define LCD_H 240
 
 void lcd_init(void);  // backlight (off in the main image), layers, the panel driver's setup (about 0.3 s), stock's palette
+// The main image, after scope_init(): the older board's panel gets its one setup word; others nothing
+void lcd_panel_late(void);
+uint16_t lcd_backlight_extra(void);  // that panel's backlight runs 130 higher, as stock's (0 on the others)
 void lcd_palette(const uint16_t *rgb565, int n);  // regs 0xC0.. from RGB565[0..n-1]
 void lcd_backlight(uint16_t duty);                // reg 0xAD, clamped to 1000
 // A frame to the FPGA: LCD_WRITE = 1, the 19,200 half-words of the 4-bpp picture from the top row down (two pixels a

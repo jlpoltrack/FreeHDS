@@ -368,6 +368,7 @@ int main(void) {
     frame_start();
     log_printf("lcd up");
     scope_init();  // the scope's setup at every boot, as stock's (boot_check); running in Auto
+    lcd_panel_late();
     gen_set_group(scope_gen_group());
     gen_init();
     selfcal_hw_init();

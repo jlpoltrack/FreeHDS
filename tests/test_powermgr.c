@@ -24,6 +24,8 @@ static int fails;
 
 static int duty_now = -1;
 void lcd_backlight(uint16_t duty) { duty_now = duty; }
+static uint16_t extra;  // the older board's panel: 130
+uint16_t lcd_backlight_extra(void) { return extra; }
 void log_printf(const char *fmt, ...) { (void)fmt; }
 uint32_t uart_scpi_lines(void) { return 0; }
 static bool charging;
@@ -54,6 +56,12 @@ int main(void) {
     CHECK(powermgr_poll(29000, 4000, false) == PM_NONE && duty_now == 310);
     CHECK(powermgr_poll(30000, 4000, false) == PM_NONE && duty_now == 60);
     CHECK(powermgr_key(31000) && duty_now == 310);  // the key only woke the screen
+    extra = 130;  // the older board's panel: 130 higher
+    powermgr_light_again();
+    CHECK(duty_now == 440);
+    extra = 0;
+    powermgr_light_again();
+    CHECK(duty_now == 310);
 
     // The display timeout counts only keys (owner, 2026-11-30): command lines keep the scope from switching off, but
     // neither hold the dim back nor wake a dimmed screen

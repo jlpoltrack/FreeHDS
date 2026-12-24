@@ -134,6 +134,9 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 A portable scope: Bode, X-Y, math, masks and the pulse-width or runt trigger are of little use here (owner). Logging on
 the USB drive is built (item 10 above).
 
+- **The older 242/272 board** (Owon's V7.1.1, [models.md](models.md#the-older-board-hw20)): the panel setup is in, from a dump. Left: a run on such a unit (the
+  picture and its contrast, brightness, the meter, V/div against a known voltage), and our gateware for its display: N16 and P16 swapped, R14 left alone, its timing, and an
+  installer that knows its stock image and never mixes the two.
 - **The HDS242S with a 1 MB MCU** (owner, 2026-12-21; firmware V11, [models.md](models.md#the-1-mb-boards)): should be possible, as Owon's program
   there is of the same family and OpenHDS runs on one. Our tools refuse it until then. In this order:
   1. A unit, or an owner willing to back one up (MCU 1 MB, option bytes, data flash, FPGA flash; `tools/re/backup.py` has to learn 1 MB, read

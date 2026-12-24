@@ -26,10 +26,27 @@ static const uint8_t panel_setup[][2] = {
     {0x39, 0x00}, {0x01, 0x00}, {0x02, 0x00}, {0x03, 0x00}, {0x04, 0x78}, {0x05, 0x64}, {0x60, 0x44}, {0x65, 0x00},
 };
 
+#ifdef FLASH_FOR_APP  // the loader does without, as Owon's bootloader does
+// The older board's panel (docs/models.md): record +0x1E7 = 55, its one setup word 3A <+0x1E8>, *likely* VCOM
+static bool panel_vcom(void) { return CAL_REC[0x1E7] == 0x55; }
+
+// After scope_init(): its F8 may reset the panel, and stock sends the word after F8 too
+void lcd_panel_late(void) {
+    if (CAL_REC[0x7C] == 1 || CAL_REC[0x7D] == 1 || !panel_vcom()) return;
+    fpga_write(FPGA_PANEL, (uint16_t)(0x3A00U | CAL_REC[0x1E8]));
+    log_printf("lcd: older board's panel, setup 3A%02X sent", CAL_REC[0x1E8]);
+}
+
+uint16_t lcd_backlight_extra(void) { return panel_vcom() ? 130 : 0; }
+#endif
+
 // The unit record names the panel: +0x7C = 1 this list, else +0x7D = 1 the same with three other values
-// (08040FE4). Any other panel has another driver chip (0803B494): not sent, never seen by us.
+// (08040FE4). Any other panel has another driver chip (0803B494): lcd_panel_late().
 static void panel_init(void) {
     int type = CAL_REC[0x7C] == 1 ? 0 : CAL_REC[0x7D] == 1 ? 1 : -1;
+#ifdef FLASH_FOR_APP
+    if (type < 0 && panel_vcom()) return;
+#endif
     if (type < 0) {
         log_printf("lcd: panel type not known (record 7C %02X, 7D %02X), setup not sent", CAL_REC[0x7C],
                    CAL_REC[0x7D]);

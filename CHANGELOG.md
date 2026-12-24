@@ -4,6 +4,11 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## Unreleased
+
+- **The older HDS242/272 board** (Owon's V3, V4 and V7 firmware, another display): its panel gets its setup word and stock's brighter backlight. Worked out
+  from an HDS272S's V7.1.1 dump, **not yet run on such a unit**. It keeps Owon's FPGA image; ours doesn't fit its display ([docs/models.md](docs/models.md#the-older-board-hw20)).
+
 ## 0.24.0 (2026-12-23)
 
 - **UART trigger** (FreeHDS's own FPGA design, with this release's image; run on an HDS242S on the scope's own generator, 115,200 baud to 10 Mbaud): Trigger > Type UART triggers on a

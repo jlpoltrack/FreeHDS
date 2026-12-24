@@ -35,6 +35,34 @@ Owon sells a newer board under the same names, and FreeHDS can't run on it (from
   read half of such an MCU.
 - Its FPGA image and the wiring behind it are unknown: a port would start with a unit and its backup.
 
+## The older board (HW2.0)
+
+Owon built the 242 and 272 with two displays. The names of owners' firmware files call the boards HW2.0 and HW3.0. FreeHDS has the older one's display setup
+since 2026-12-24, **not yet tried on such a unit**. From an HDS272S's MCU dump and its package (V7.1.1zz, 2026-12-24), traced and emulated:
+
+| | Older board | Newer board (the HDS25S and HDS242S we run on) |
+|---|---|---|
+| Owon's firmware, by the FPGA image's balls | V1.7.0, V3.3.3, V4.6.x, V7.1.1 | V5.6.2 to V6.1.0, V8 |
+| Pixel clock, HSYNC | P16, N16 | N16, P16 |
+| Data enable (R14) | not used | V6.1.0 and V8; constant 0 in V5.x |
+| Line, frame (V7.1.1 against V8) | 409 clocks, 257 lines; HSYNC low for 30 clocks, VSYNC low for 3 lines | 375 clocks, 264 lines; HSYNC high for 4, VSYNC high for 4 lines |
+| Panel setup | one word, `FC` = `3A66` (record +0x1E7 = `55`, +0x1E8 the value), after `F8` | 48 words (record +0x7C or +0x7D = 1) |
+| Backlight | stock's formula + 130 | stock's formula |
+
+- **The version number doesn't order them**: V7.1.1 is for the older board, V6.1.0 for the newer. Owon's image of one board gives the other
+  *likely* no picture, so an older unit must not get a V5, V6 or V8 package.
+- **The same as on the newer board:** 512 KB MCU, app at `0x0800C800`, the hand-over from Owon's bootloader, record and calibration at `0x0807D800` with
+  the same layout (this record passes `cal_check`), all 63 registers the FPGA answers reads at, and every MCU pin but PC3 (an input with
+  pull-up there, the board temperature here: `:DEBug:PC3?` means nothing on it).
+- **FreeHDS runs there on Owon's own FPGA image.** The main image sends the setup word (`lcd_panel_late`) and adds the 130 (`lcd_backlight_extra`).
+  The loader sends no setup, as Owon's bootloader doesn't.
+- **Our gateware must not go on it**: it drives the pixel clock and HSYNC on each other's balls, with the newer panel's timing. The scope's own install refuses, as
+  the unit's image isn't the stock image it knows ("No known stock image to keep"). `tools/gateware.py` is for the owner's units only.
+- A record with neither flag and another byte at +0x1E7 (stock's third setup, [bringup-notes.md](re/bringup-notes.md)) gets no setup and a line in the boot log.
+
+To tell the board before an install: stock's About page (V1.7, V3, V4 or V7), or in a backup of the MCU record byte +0x1E7 (`0x0807D9E7`) = `55` with +0x7C and +0x7D 0.
+Whether every V3 and V4 unit has that byte is not known.
+
 ## Why the 242/272 should work
 
 - The FPGA image of the HDS272S V8.8.2 package, padded with `FF` to 2 MB, has the SHA-256 of the owner's FPGA flash
@@ -46,7 +74,7 @@ Owon sells a newer board under the same names, and FreeHDS can't run on it (from
 - Stock's limits by model: counter 1.2 times the bandwidth (30, 48, 60, 84 MHz; halved with both channels on, but not on
   the HDS25), sine 10 MHz on the HDS25 and 25 on the others, square 2 and 5 MHz.
 - Firmware V3.3.3 to V6.1.0 writes and reads the same registers at boot as V8.8.2, with one first value different (`29`:
-  0, not 5), but has other FPGA images: FreeHDS never writes the FPGA flash, so these units are likely candidates too.
+  0, not 5), but has other FPGA images. These units are likely candidates too, on their own image; V3 and V4 are for [the older board](#the-older-board-hw20).
   V1.7.0 lacks 13 of the registers.
 
 The front end differs: the HDS25S is -3 dB at 30-34 MHz (the owner's bench notes, `hds25s/results/generator.md`), while an HDS242
@@ -84,7 +112,8 @@ Open on it:
 
 On the next model (272, or one without the S), first:
 
-0. The version on its About page: V11 is a [1 MB board](#the-1-mb-boards), stop there. The tools check the MCU themselves.
+0. The version on its About page: V11 is a [1 MB board](#the-1-mb-boards), stop there. The tools check the MCU themselves. V3, V4 or V7 is
+   [the older board](#the-older-board-hw20): the picture is the first thing to look at, and our gateware stays off it.
 1. Back up everything (`tools/re/backup.py`, or the browser flasher's **Back up**, [web-flasher.md](web-flasher.md)), and note the record's model and version strings. V1.7 lacks 13 of the
    FPGA's registers: stop there.
 2. `:DEBug:DFLASH?`: the chip's ID and `state=ready`. `region not ours` means stock's files reach into our region: look in stock's FAT
