@@ -83,9 +83,9 @@ work the upstream job's panel reviews port:
   since 0.56.0; before, a click gave `-113` and it went back to the function in force
 - `DMM:FUNC2 FREQ`, which the panel sends by itself with every read of the meter's settings, for OpenOSC's frequency beside
   AC volts: refused (`-113`, not shown), as our `FUNC2` puts the frequency in the volts' place
-- decoder settings we don't have, which the panel shows and sends: `DEC:UART:BITO`, `DEC:RS232:THR`, `DEC:RS485:THR`, `DEC:CAN:THR`,
-  `DEC:SPI:BITS|WORD|PAUS|POIN`, `DEC:THR:CHAN<n>`, `DEC:HYST*`: refused with a message, but the control keeps the value clicked. The
-  fork could hide them as it does the protocols (found 2026-12-24, by reading)
+- decoder settings we don't have: `DEC:UART:BITO`, `DEC:RS232:THR`, `DEC:RS485:THR`, `DEC:CAN:THR`, `DEC:SPI:BITS|WORD|PAUS|POIN`,
+  `DEC:THR:CHAN<n>`, `DEC:HYST*`, and 9 data bits, Mark or Space parity and 1.5 stop bits. The fork's adapter lists them (`decoder.lacks`)
+  since 2026-12-24, so they are neither shown nor sent; a decoder command added here comes off that list
 - an unknown query is answered `error`; OpenOSC raises `-113` and sends nothing
 
 **Answered since (after v0.21.1; checked with the panel fork on an HDS242S over USB, 2026-12-21: every function button, a range and Auto,
