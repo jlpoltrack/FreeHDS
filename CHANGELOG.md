@@ -4,6 +4,11 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## Unreleased
+
+- **Gateware: a trace pen of one pixel** beside the one of three (TRACE_INTERP bit 1, FEATURES bit 11): only in the Verilog and its simulation,
+  **no image built and not run on a scope**. The firmware doesn't set it yet, so nothing changes on the screen.
+
 ## 0.24.0 (2026-12-23)
 
 - **UART trigger** (FreeHDS's own FPGA design, with this release's image; run on an HDS242S on the scope's own generator, 115,200 baud to 10 Mbaud): Trigger > Type UART triggers on a
