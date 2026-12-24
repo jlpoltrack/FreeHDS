@@ -15,6 +15,7 @@ headers into `third_party/` (each file checked against its SHA-256). The microco
     cmake -S . -B build
     cmake --build build        # build/app.bin (main image, layout V3), stage0.bin, loader_a.bin, loader_b.bin, install.bin
     cmake -S . -B build -DLOADER_VERSION=7 && cmake --build build   # a loader version other than layout.h's default (hardware tests)
+    cmake -S . -B build-1mb -DFREEHDS_BOARD=HDS242S_V12 && cmake --build build-1mb   # the HDS242S with a 1 MB MCU (docs/models.md)
     cmake -S . -B build-meter -DBOOT_MODE=MODE_METER && cmake --build build-meter   # boots into the meter
 
 Three features are on by default and can be compiled out: `-DMETER_FREQ=OFF` (U15 command `05`, frequency on AC V),

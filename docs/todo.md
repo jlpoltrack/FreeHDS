@@ -134,17 +134,9 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 A portable scope: Bode, X-Y, math, masks and the pulse-width or runt trigger are of little use here (owner). Logging on
 the USB drive is built (item 10 above).
 
-- **The HDS242S with a 1 MB MCU** (owner, 2026-12-21; firmware V11, [models.md](models.md#the-1-mb-boards)): should be possible, as Owon's program
-  there is of the same family and OpenHDS runs on one. Our tools refuse it until then. In this order:
-  1. A unit, or an owner willing to back one up (MCU 1 MB, option bytes, data flash, FPGA flash; `tools/re/backup.py` has to learn 1 MB, read
-     only). The first question is its FPGA image: is it the HDS25S's (SHA-256 in `hardware/README.md`)? If not, the registers and pins
-     may differ, and with them stock's backend and our gateware.
-  2. From the dump: where its bootloader jumps (the app is at `0x0800D000`, ours at `0x0800C800`), what it erases (to `0x080ECFFF` by
-     OpenHDS's notes), the record and calibration at `0x080FD000` (the same layout?), the panel type, and stock's FPGA writes in the emulator against ours.
-  3. A second layout: stage 0 at `0x0800D000`, the pages never written `0x08000000`-`0x0800CFFF` and `0x080ED000` up. `layout.h` is one layout for
-     all today, repeated in the tools and checked by `check_layout.py`: either a build per board, told apart by the installer and the updater, or
-     everything kept in the first 512 KB with only the base and the record's address differing. The second bank has its own FMC registers.
-  4. The browser flasher and `mcuflash.py` choose by the chip, never by the model name, which is the same.
+- **The HDS242S with a 1 MB MCU** ([models.md](models.md#the-1-mb-boards)): a build of its own, run on one unit. Open: its image in releases and in
+  the browser flasher (chosen by the chip, never by the model name); the scope's own gateware install (`GWI_STOCK_CRC` knows one stock image); the value of
+  its flash size register; under our gateware the fast timebases, the ADC's phase (another ADC marking) and self calibration.
 - **No FFT on the scope** (owner, 2026-12-17; it was "to try" since 2026-12-05): the panel has one.
 - **sin(x)/x interpolation** (owner, 2026-12-21): built and checked on an HDS242S ([gateware-firmware.md](gateware-firmware.md#interpolation)). Left:
   - The bumps on fast slopes with one channel, in both modes: run Self calibration under our gateware (its image step matches the ADC's halves) and look again.

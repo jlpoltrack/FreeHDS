@@ -57,6 +57,11 @@ static ui_scope_view_t view;
 static uint64_t shown;  // gfx_view_hash of the view last drawn
 static bool force = true;
 static uint32_t last_draw, last_check, last_meas, last_decode, toast_until;
+#ifdef BOARD_HDS242S_V12
+static uint32_t decode_gap = DECODE_MS;  // between decode captures: grows with the time they take
+#else
+#define decode_gap DECODE_MS
+#endif
 static uint32_t cards_start;  // the F-key or arrow that brought the cards up
 static bool cards_on;         // a latch, not a deadline (no wrap); fill() copies it into the view it clears
 #define CARDS_MS 4000U
@@ -1417,9 +1422,18 @@ bool scope_ui_poll(uint32_t now) {
     }
     // Not while a capture over the shown record runs or a Stop waits for it, nor before a record newer than the last
     // setup can be in (the lease's wait): a read's restore restarts the capture, which then never completes
-    if (decode_proto() != DECODE_OFF && (now - last_decode >= DECODE_MS || last_decode == 0) && !si.stopping &&
+    if (decode_proto() != DECODE_OFF && (now - last_decode >= decode_gap || last_decode == 0) && !si.stopping &&
         !scope_busy_ms() && (!si.running || board_millis() - si.setup_ms >= scope_fresh_ms())) {
+#ifdef BOARD_HDS242S_V12
+        uint32_t t0 = board_millis();
+#endif
         decode_capture();  // the result (or why none) shows in the next fill
+#ifdef BOARD_HDS242S_V12
+        // Under stock's FPGA image a read there waits about a record's length: at least twice that free before the next
+        // (the gap counts from its start), so that the keys and the screen keep most of the time on slow timebases
+        uint32_t took = board_millis() - t0;
+        decode_gap = DECODE_MS > 3U * took ? DECODE_MS : 3U * took;
+#endif
         last_decode = now ? now : 1;
     }
     if (view.toast[0] && (int32_t)(now - toast_until) >= 0) {

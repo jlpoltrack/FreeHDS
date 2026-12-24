@@ -338,9 +338,9 @@ SLOW void scope_init(void) {
     sc.cal.d0 = sc.cal.ok ? CAL_REC[REC_D0] : FB_D0;
     sc.info.fallbacks = (sc.cal.tdelay_ok ? 0U : SCOPE_FB_SHIFT) | (sc.cal.ok ? 0U : SCOPE_FB_RECORD);
     if (bad) {
-        log_printf("cal record 0x0807D800: check %X, FALLBACK to stock's values on this unit for those parts", bad);
+        log_printf("cal record " REC_TEXT ": check %X, FALLBACK to stock's values on this unit for those parts", bad);
     } else {
-        log_printf("cal record 0x0807D800 plausible: values from it");
+        log_printf("cal record " REC_TEXT " plausible: values from it");
     }
     scope_hw->init();  // stock's boot order, its two full setups included; it leaves the trace layer on
     sc.layers = 3;

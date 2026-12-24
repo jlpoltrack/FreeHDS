@@ -121,13 +121,17 @@ static void test_states(void) {
 
     v.state = UI_LOADER_RECEIVING;
     v.length = APP_MAX;  // the longest caption
-    draw(&v, "0 / 391168 bytes", NULL);
+    char none[40], half[40], all[40];
+    snprintf(none, sizeof none, "0 / %u bytes", (unsigned)APP_MAX);
+    snprintf(half, sizeof half, "%u / %u bytes", (unsigned)(APP_MAX / 2), (unsigned)APP_MAX);
+    snprintf(all, sizeof all, "%u / %u bytes", (unsigned)APP_MAX, (unsigned)APP_MAX);
+    draw(&v, none, NULL);
     CHECK(bar_fill() == 0);
     v.received = APP_MAX / 2;
-    draw(&v, "195584 / 391168 bytes", "loader-updating");
+    draw(&v, half, "loader-updating");
     CHECK(bar_fill() == (UI_PROGRESS_W - 36) / 2 * 8);  // the same bar as the power-off box
     v.received = v.length;
-    draw(&v, "391168 / 391168 bytes", NULL);
+    draw(&v, all, NULL);
     CHECK(bar_fill() == (UI_PROGRESS_W - 36) * 8);
     v.length = 0;  // an update not yet announced: no division by zero
     draw(&v, NULL, NULL);

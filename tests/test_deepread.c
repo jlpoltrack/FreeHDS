@@ -19,6 +19,12 @@ static int failures, checks;
         }                                                                   \
     } while (0)
 
+#ifdef BOARD_HDS242S_V12
+#define V12 3  // 11 = 1 repeated until 4E (scope_hw_stock.c wait_mode); the fake takes the third: every later write three places on
+#else
+#define V12 0
+#endif
+
 // --- fakes ---------------------------------------------------------------------------------------------
 
 static uint32_t now_ms;
@@ -34,18 +40,20 @@ void log_printf(const char *fmt, ...) {
 
 static bool never_4e, never_3b;
 static uint16_t regs[256];
-static uint32_t writes[1024], nwrites;
+static uint32_t writes[2048], nwrites;
+static unsigned pokes;  // 11 = 1 written in deep-read mode
 static uint32_t stream[2];  // next value index of 0x4B, 0x4C
 
 void fpga_write(uint8_t r, uint16_t v) {
     regs[r] = v;
     if (nwrites < sizeof writes / sizeof writes[0]) writes[nwrites++] = (uint32_t)r << 16 | v;
+    if (r == 0x11 && v == 1 && regs[0x39] == 1) pokes++;
     if (r == 0x3A) stream[0] = stream[1] = 0;  // a readout starts the streams at the record's start
 }
 
 uint16_t fpga_read(uint8_t r) {
     switch (r) {
-    case 0x4E: return !never_4e && regs[0x39] == 1;
+    case 0x4E: return !never_4e && regs[0x39] == 1 && (!V12 || pokes >= 3);  // V12: the first pokes are ignored
     case 0x3B: return !never_3b && regs[0x3A] == 1;
     case 0x3E: return regs[0x2D] == 1;  // stopped once 2D = 1
     case 0x4B:
@@ -63,6 +71,7 @@ static int8_t value(int ch, uint32_t k) { return (int8_t)(uint8_t)(k * 7 + (ch =
 static void reset(void) {
     nwrites = 0;
     never_4e = never_3b = false;
+    pokes = 0;
 }
 
 static bool running(void) {
@@ -103,7 +112,11 @@ static void test_sequence(void) {
     CHECK(deep_read(1, out, DEEP_LEN) == (int)DEEP_LEN);
     // Running: paused for the read (2D = 1, so 11 = 1 as when stopped), restarted after. 39 = 1, window 22-25,
     // 11 = 1, 3A = 1; after the blocks 39 = 0, 4D = 1
-    static const uint32_t want[] = {0x390001, 0x220000, 0x230000, 0x1C0000, 0x1D0000, 0x1E0001, 0x1F0000,
+    static const uint32_t want[] = {0x390001,
+#if V12
+                                    0x110001, 0x110001, 0x110001,
+#endif
+                                    0x220000, 0x230000, 0x1C0000, 0x1D0000, 0x1E0001, 0x1F0000,
                                     0x201F40, 0x210000, 0x250001, 0x110001, 0x3A0001, 0x390000, 0x4D0001};
     uint32_t n, after;
     const uint32_t *w = record_writes(&n, &after);
@@ -120,7 +133,7 @@ static void test_sequence(void) {
     reset();
     CHECK(deep_read(2, out, 100) == 100);
     w = record_writes(&n, &after);
-    CHECK(w == writes && n == 14 && w[9] == 0x250001 && w[10] == 0x110001 && w[11] == 0x3A0001);
+    CHECK(w == writes && n == 14 + V12 && w[9 + V12] == 0x250001 && w[10 + V12] == 0x110001 && w[11 + V12] == 0x3A0001);
     CHECK(out[0] == value(2, 0) && out[99] == value(2, 99));
     CHECK(restored_after(after) && count(0x2D0000) == 0 && !running());
 }
@@ -131,12 +144,14 @@ static void test_timeouts(void) {
     CHECK(deep_read(1, out, 10) == -1);
     uint32_t n, after;
     const uint32_t *w = record_writes(&n, &after);
-    CHECK(n == 3 && w[0] == 0x390001 && w[1] == 0x390000 && w[2] == 0x4D0001 && restored_after(after));
+    // V12 writes 11 = 1 every ms while it waits for 4E
+    CHECK(w[0] == 0x390001 && w[n - 2] == 0x390000 && w[n - 1] == 0x4D0001 && restored_after(after));
+    CHECK(V12 ? n > 100 && w[1] == 0x110001 && w[n - 3] == 0x110001 : n == 3);
     reset();
     never_3b = true;
     CHECK(deep_read(1, out, 10) == -1);
     w = record_writes(&n, &after);
-    CHECK(n == 14 && w[n - 1] == 0x4D0001 && restored_after(after));
+    CHECK(n == 14 + V12 && w[n - 1] == 0x4D0001 && restored_after(after));
 }
 
 static void test_hold(void) {
@@ -148,7 +163,7 @@ static void test_hold(void) {
     CHECK(deep_read(1, out, 10) == 10 && count(0x2D0001) == 1 && count(0x2D0000) == 0 && scope_paused());  // left paused
     uint32_t n, after;
     record_writes(&n, &after);
-    CHECK(n == 14 && restored_after(after));
+    CHECK(n == 14 + V12 && restored_after(after));
     deep_resume(held);
     CHECK(count(0x2D0000) == 1 && running() && !scope_paused());
     scope_run(false);

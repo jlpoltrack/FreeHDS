@@ -15,25 +15,54 @@ The HDS252 (50 MHz) is known only from Owon's firmware, which has limits for a "
 | Top rate, one channel | 250 MS/s | 500 MS/s | 500 MS/s | 1 GS/s |
 | ADC and clock setup at boot (`FE`/`FF` writes) | none | 34 | 44 | 44 |
 | FPGA | EG4X20, the same image on all with V8 firmware | same chip ID, another image | same chip ID, another image | same chip ID (OpenHDS), not seen by us |
-| FreeHDS | HDS25S, HDS242S; the others prepared, untested | no | no | no |
+| FreeHDS | HDS25S, HDS242S (the newer one with 1 MB in [its own build](#the-1-mb-boards)); the others prepared, untested | no | no | no |
 
 The S is the generator. Every package carries the same FPGA IDCODE (`00014C35`), so the chip type is one; the images are
 not interchangeable, as the pins may be wired differently.
 
 ## The 1 MB boards
 
-Owon sells a newer board under the same names, and FreeHDS can't run on it (from [OpenHDS](https://github.com/FromAtotheZ/OpenHDS),
-2026-12-21, whose author read one owner's flash backup; none seen by us):
+Owon sells a newer board under the same names. Known with it: HDS242S units whose About page says V11.0.0
+([OpenHDS](https://github.com/FromAtotheZ/OpenHDS), 2026-12-21) or V12.1.0, and the HDS320S on V6.1.0. Known with 512 KB: V2.5.1, V4.7.1
+and V8.8.2. The version alone doesn't tell: the HDS242's V6.1.0 is for the 512 KB board, and OpenHDS's notes differ on the HDS272S with V7.
 
-- Known with it: an HDS242S whose About page says V11.0.0, and the HDS320S on V6.1.0. Known with 512 KB: V2.5.1, V4.7.1 and V8.8.2. The
-  version alone doesn't tell: the HDS242's V6.1.0 is for the 512 KB board, and OpenHDS's notes differ on the HDS272S with V7.
-- The MCU has 1 MB of flash and 96 KB of RAM. Owon's app starts at `0x0800D000`, not `0x0800C800`, and the settings and the calibration are at
-  `0x080FC000` and `0x080FD000`, not `0x0807D000`. So FreeHDS's stage 0 would land in the bootloader's room, and no record would be found.
-- **The model string is the same**, `HDS242S_1`, so it can't tell them apart: the flash size (`0x1FFFF7E0`) and the device ID do. Both SWD
-  installers refuse any MCU but device ID `0x414` with 512 KB before anything is halted or written: the browser flasher (`identify`) and every session of
-  the command-line tools but `resume`'s (`swd_guard.tcl` `right_chip`), `restore-app`, the SPI flashes and the backup included, which would have
-  read half of such an MCU.
-- Its FPGA image and the wiring behind it are unknown: a port would start with a unit and its backup.
+FreeHDS has a build for it, **`-DFREEHDS_BOARD=HDS242S_V12`**, run on one HDS242S (PCB V2.0, GD32F303VGT6, stock V12.1.0; from 2026-12-19). No other
+1 MB board has been tried. The released images are the 512 KB build and must not go on it. What was found on that unit, from its
+backup, stock's program in the emulator and the hardware:
+
+| | 512 KB boards | HDS242S, 1 MB |
+|---|---|---|
+| MCU | GD32F303VET6, device ID `0x414`, 64 KB of RAM | GD32F303VGT6, device ID `0x430`, 96 KB (ours uses the first 64) |
+| Owon's bootloader jumps to | `0x0800C800` | `0x0800D000` |
+| Upgrade flag; unit record and calibration | `0x0807D000`; `0x0807D800` | `0x080FC000`; `0x080FD000` (the same record layout) |
+| Our stage 0, main image | `0x0800C800`, `0x0800D000` | `0x0800D000`, `0x0800D800` |
+| Loader slots A and B, commit page | `0x0806C800`, `0x08074800`, `0x0807C800` | `0x0806F800`, `0x08077800`, `0x0807F800` |
+| Panel setup register, stock's FPGA image | `FC` | `FD` (under our gateware `FC` on both) |
+| Deep read, stock's FPGA image | `4E` rises after `39` = 1 | only once `11` = 1 is taken too: written every ms until it does (`scope_hw_stock.c` `wait_mode`) |
+
+- Everything of ours stays in the first flash bank (512 KB), the only one `flash.c` drives: Owon's pages are in the second, which nothing of ours writes.
+  Stock's program reaches into the second bank and its tail stays there, so `restore-app` brings stock back from the 1 MB dump by writing the first
+  bank alone, after checking that the second still matches the dump.
+- FPGA bus, register map, the other MCU pins, the panel's setup values and the boot's register writes are the 512 KB board's. The ADC is marked MXT2144, not MXT2088.
+- Its FPGA image is another one (CRC-32 of the first `0xC0000` bytes `01DF5F91`), so the scope's own install of our gateware (`GWI_STOCK_CRC`), and with it
+  Restore Stock and the way back by itself, refuse it: left so on purpose. Our gateware itself, `freehds-fpga-0.24.0.fpga` written with
+  `tools/gateware.py`, runs on that unit: picture, both channels, generator, UART trigger. Its fast timebases, the ADC's phase and self calibration under it are unchecked.
+- On slow timebases a deep read under stock's image waits about a record's length (0.8 s at 50 ms/div; from 100 ms/div it gives up after 1 s), so the decoder
+  leaves at least twice that free between its reads there (`scope_ui.c` `decode_gap`).
+- **The model string is the same**, `HDS242S_1`, so it can't tell the boards apart: the device ID does. The command-line tools serve the board that
+  `FREEHDS_BOARD` names (default `HDS25S`), and every session but `resume`'s refuses the other's MCU before anything is halted or written
+  (`swd_guard.tcl` `right_chip`). The 1 MB board goes by its ID alone: the size register (`0x1FFFF7E0`) hasn't been read on it. `oscupdate.py` compares the
+  loader's address (`:LOADer:LAYout?`) with the image's, so neither board's loader is given the other's image.
+- The browser flasher still refuses the 1 MB board (`identify`).
+
+Build, tests, install (the backup comes first; the probe's interface as in [install-recovery.md](install-recovery.md)):
+
+    cmake -S . -B build-1mb -DFREEHDS_BOARD=HDS242S_V12 && cmake --build build-1mb
+    cmake -S tests -B build-host-1mb -DFREEHDS_BOARD=HDS242S_V12
+    export FREEHDS_BOARD=HDS242S_V12      # every tool below reads it
+    python3 tools/re/backup.py
+    python3 tools/re/mcuflash.py write-app build-1mb/install.bin
+    python3 tools/oscupdate.py build-1mb/app.bin      # later updates, over USB
 
 ## Why the 242/272 should work
 

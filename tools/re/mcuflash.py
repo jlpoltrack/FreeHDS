@@ -17,10 +17,14 @@
   resume:                 start a core found halted (a probe stops it on contact, a killed session leaves it so), where
                           that is safe (swd_guard.tcl).
 
-Every session but resume's refuses an MCU other than the GD32F303 with 512 KB: Owon's newer boards have 1 MB and other
-addresses (docs/models.md).
+Every session but resume's refuses an MCU other than the board's: by default the GD32F303 with 512 KB. Owon's newer
+boards have 1 MB and other addresses (docs/models.md, and FREEHDS_BOARD below).
 Every session holds the watchdog before it halts the core (swd_guard.tcl). A read that fails lets the core run on; once a
 write has begun a failure leaves it halted, its power held: running half-written flash would switch the scope off.
+
+FREEHDS_BOARD=HDS242S_V12 selects the newer HDS242S board: app range 0x0800D000-0x0807FFFF (flash bank 0), the
+unit record at 0x080FD000, restore-app takes the full 1 MB dump and writes bank 0's app range only, after checking that
+bank 1 (stock's application tail, up to 0x080FBFFF) still matches it.
 
 Refuses any page outside 0x0800C800-0x0807CFFF: the Owon bootloader and the per-unit pages
 (0x0807D000-0x0807FFFF) are never written (docs/install-recovery.md). Layout V3 (src/layout.h): write-app takes
@@ -28,6 +32,7 @@ only a V3 install.bin; the V1 constants (V1_*) stay only so an install.bin of th
 """
 import argparse
 import hashlib
+import os
 import re
 import struct
 import subprocess
@@ -45,6 +50,21 @@ STAGE0_BASE = 0x0800C800
 STAGE0_SIZE = 0x800
 SLOT_SIZE = 0x8000
 COMMIT_PAGE = 0x0807C800
+REC_MODEL = 0x0807D83C
+CHIP_ID, CHIP_KB = 0x414, 512  # the MCU: device ID, flash size (swd_guard.tcl right_chip)
+FLASH_SIZE = 0x80000
+OWON_PAGES = 0x0807D000
+BOARD = os.environ.get("FREEHDS_BOARD", "HDS25S")
+if BOARD == "HDS242S_V12":  # the newer HDS242S board (src/layout.h): its bootloader jumps to 0x0800D000, ours ends
+    APP_START, APP_END = 0x0800D000, 0x08080000  # with flash bank 0; Owon's pages from 0x080FC000 are never written
+    STAGE0_BASE = 0x0800D000
+    COMMIT_PAGE = 0x0807F800
+    REC_MODEL = 0x080FD03C
+    CHIP_ID, CHIP_KB = 0x430, 0  # the size register was never read there: not compared (docs/models.md)
+    FLASH_SIZE = 0x100000
+    OWON_PAGES = 0x080FC000  # flag page, unit record, calibration: never written
+elif BOARD != "HDS25S":
+    raise SystemExit(f"FREEHDS_BOARD={BOARD}: HDS25S or HDS242S_V12")
 SLOT_B_BASE = COMMIT_PAGE - SLOT_SIZE
 SLOT_A_BASE = SLOT_B_BASE - SLOT_SIZE
 SLOT_IMAGE_MAX = SLOT_SIZE - 0x800
@@ -70,14 +90,15 @@ V1_APP_MAX = V1_SETTINGS_BASE - V1_APP_BASE
 # slot B, so write-app and selftest's page below erase them: a unit that never ran C1 starts at defaults
 # The boards FreeHDS runs on, by the model string in the unit's record (the same rule as src/model.c; repeated in
 # flasher/src/swd/gd32.ts, tools/check_layout.py compares them)
-REC_MODEL = 0x0807D83C
 MODEL_RE = "^HDS2(-25-2|-25|42|52|72)S?_1$"
 PAGE = 0x800
 CHUNK = 0x8000  # programmed per algorithm run; the watchdog is fed between chunks (19 s timeout)
 FMC = 0x40022000  # KEY0 +0x04, STAT0 +0x0C, CTL0 +0x10, ADDR0 +0x14
 PATTERN = [0x1234, 0x5678, 0x9ABC, 0xDEF0, 0x0F0F, 0xA55A, 0x0000, 0xFFFE]
 
-GUARD = (HERE / "swd_guard.tcl").read_text()  # rd32, feed, contact, right_chip, reading, let_go
+GUARD = f"""set board_name {BOARD}; set board_id {CHIP_ID}; set board_kb {CHIP_KB}
+set board_app {STAGE0_BASE:#x}; set board_end {FLASH + FLASH_SIZE:#x}
+""" + (HERE / "swd_guard.tcl").read_text()  # rd32, feed, contact, right_chip, reading, let_go
 WRONG_CHIP = r"refused: this MCU has \d+ KB of flash"  # right_chip's message, not the script's own text
 
 
@@ -185,7 +206,7 @@ def openocd(interface: str, script: str) -> subprocess.CompletedProcess:
 def not_wrong_chip(said: str) -> None:
     """Ends the tool where right_chip refused."""
     if re.search(WRONG_CHIP, said):
-        print("refused: a newer board, which FreeHDS does not run on (docs/models.md, The 1 MB boards); nothing was written")
+        print(f"refused: not the board of FREEHDS_BOARD={BOARD} (docs/models.md, The 1 MB boards); nothing was written")
         raise SystemExit(2)
 
 
@@ -197,8 +218,8 @@ def let_go(interface: str, speed: int) -> bool:
 
 def restore_app(args) -> int:
     full = Path(args.image).read_bytes()
-    if len(full) != 0x80000:
-        print(f"refused: {args.image} is {len(full)} bytes, expected a full 512 KB dump")
+    if len(full) != FLASH_SIZE:
+        print(f"refused: {args.image} is {len(full)} bytes, expected a full {FLASH_SIZE // 1024} KB dump")
         return 2
     app = full[APP_START - FLASH:APP_END - FLASH]
     OUT.mkdir(parents=True, exist_ok=True)
@@ -207,13 +228,23 @@ def restore_app(args) -> int:
 
     # 1. Read what is there now; resume the firmware untouched. Skipped with --no-precheck (app known broken:
     # resuming it would run the bootloader, which drops the power hold).
+    # HDS242S V12: stock's application runs on into flash bank 1 (0x08080000 up), which this tool never writes, so
+    # its tail must still be the dump's: the precheck reads bank 1 up to Owon's pages and refuses when it differs.
+    rest = OUT / "bank1_before.bin"
+    rest_lo, rest_hi = APP_END, OWON_PAGES
     if not args.no_precheck:
+        extra = f"dump_image {{{rest}}} {rest_lo:#x} {rest_hi - rest_lo:#x}\n" if rest_hi > rest_lo else ""
+        rest.unlink(missing_ok=True)
         proc = openocd(args.interface,
-                       session(args.speed) + f"reading {{ halt; dump_image {{{before}}} {APP_START:#x} {size:#x} }}\n"
+                       session(args.speed) + f"reading {{ halt; dump_image {{{before}}} {APP_START:#x} {size:#x}\n{extra}}}\n"
                        "let_go\nshutdown\n")
-        if proc.returncode or not before.exists():
+        if proc.returncode or not before.exists() or (extra and not rest.exists()):
             print("FAIL: could not read the app range")
             return 1
+        if extra and rest.read_bytes() != full[rest_lo - FLASH:rest_hi - FLASH]:
+            print(f"refused: {rest_lo:#010x}-{rest_hi - 1:#010x} (flash bank 1, never written by this tool) differs "
+                  f"from {args.image}: not the dump of this unit, or bank 1 was changed by other means")
+            return 2
         same = before.read_bytes() == app
         print(f"app range now {'matches' if same else 'DIFFERS FROM'} {args.image}")
         if not same and not args.force:
@@ -221,6 +252,9 @@ def restore_app(args) -> int:
             return 1
     elif not args.force:
         print("refused: --no-precheck needs --force")
+        return 2
+    elif rest_hi > rest_lo:
+        print("refused on the HDS242S V12 board: bank 1 must be checked against the dump first (no --no-precheck)")
         return 2
 
     return program_app(args, app)

@@ -21,7 +21,7 @@ measuring scripts and the power results; its `hds25s.py` and the others only for
 Flash and storage (no Owon firmware file exists to recover from; no plan to go back to stock, though `mcuflash.py restore-app` stays for it):
 
 - **Never write MCU flash `0x08000000`-`0x0800C7FF` (Owon's bootloader) or `0x0807D000`-`0x0807FFFF` (upgrade flag,
-  identity, calibration: the only copy)**, and never the data flash below `0x100000` (stock's FAT volume: its boot
+  identity, calibration: the only copy)**, on the 1 MB HDS242S (`BOARD_HDS242S_V12`, `docs/models.md`) `0x08000000`-`0x0800CFFF` or `0x08080000` up, and never the data flash below `0x100000` (stock's FAT volume: its boot
   sector at `0x3F000`, FAT, root and `SYSTEM/table.bin`; stock reformats it if mounting fails)
   (owner, 2026-11-29/30). Stock's volume nominally spans the whole chip but holds 8 KB, all below `0x48000`. Everything of
   ours fits `0x0800C800`-`0x0807CFFF` and the data flash's `0x100000`-`0x7FFFFF` (clusters stock's FAT marks free; the
@@ -67,7 +67,7 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   shares the USB IDs).
   Both SWD writers hold the watchdog before they halt the core (`tools/re/swd_guard.tcl`, `gd32.ts` `contact`), keep PA1 high, reset only the core (VECTRESET; never SYSRESETREQ or nRESET) and refuse any page
   outside `0x0800C800`-`0x0807CFFF`, and to install on a model outside `MODEL_RE` (the 100 and 200 MHz boards have
-  another ADC: `docs/models.md`), or on any MCU but the GD32F303 with 512 KB (newer boards of the same model name have 1 MB); change them together. `write-app` takes only
+  another ADC: `docs/models.md`), or on any MCU but the board's (the GD32F303 with 512 KB; `mcuflash.py` with `FREEHDS_BOARD=HDS242S_V12` the 1 MB one alone, which the flasher refuses); change them together. `write-app` takes only
   a complete V3 `install.bin`, `write-stage0` rewrites only stage 0, and only where a loader slot it can start is installed, `restore-app` writes a full 512 KB dump; halting stock and
   erasing under it hung the algorithm and powered the scope off (2026-11-29). Never erase the loader slots or stage 0 by
   hand. Never build or publish an Owon `.upp`: Owon's bootloader erases stock first, so no backup is possible.
