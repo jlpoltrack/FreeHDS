@@ -33,6 +33,9 @@ static bool panel_vcom(void) { return CAL_REC[0x1E7] == 0x55; }
 // After scope_init(): its F8 may reset the panel, and stock sends the word after F8 too
 void lcd_panel_late(void) {
     if (CAL_REC[0x7C] == 1 || CAL_REC[0x7D] == 1 || !panel_vcom()) return;
+    for (uint32_t t0 = board_millis(); board_millis() - t0 <= 20U;) {  // stock leaves far longer after its F8
+        board_watchdog_feed();
+    }
     fpga_write(FPGA_PANEL, (uint16_t)(0x3A00U | CAL_REC[0x1E8]));
     log_printf("lcd: older board's panel, setup 3A%02X sent", CAL_REC[0x1E8]);
 }

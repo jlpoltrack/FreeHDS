@@ -52,8 +52,8 @@ since 2026-12-24, **not yet tried on such a unit**. From an HDS272S's MCU dump a
 - **The version number doesn't order them**: V7.1.1 is for the older board, V6.1.0 for the newer. Owon's image of one board gives the other
   *likely* no picture, so an older unit must not get a V5, V6 or V8 package.
 - **The same as on the newer board:** 512 KB MCU, app at `0x0800C800`, the hand-over from Owon's bootloader, record and calibration at `0x0807D800` with
-  the same layout (this record passes `cal_check`), all 63 registers the FPGA answers reads at, and every MCU pin but PC3 (an input with
-  pull-up there, the board temperature here: `:DEBug:PC3?` means nothing on it).
+  the same layout (this record passes `cal_check`), all 63 registers the FPGA answers reads at, and every MCU pin but PC3: V7.1.1, like V3.3.3 and
+  V6.1.0, makes it an input with pull-up, V8 the analog input of the board temperature. So that is the firmware's generation, not the board; whether `:DEBug:PC3?` means anything there is unknown.
 - **FreeHDS runs there on Owon's own FPGA image.** The main image sends the setup word (`lcd_panel_late`) and adds the 130 (`lcd_backlight_extra`).
   The loader sends no setup, as Owon's bootloader doesn't.
 - **Our gateware must not go on it**: it drives the pixel clock and HSYNC on each other's balls, with the newer panel's timing. The scope's own install refuses, as
