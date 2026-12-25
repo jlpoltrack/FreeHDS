@@ -132,7 +132,7 @@ def stage(ident, seed=0):
     work = OUT / "work"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    shutil.copytree(GW / "rtl", work / "rtl")
+    shutil.copytree(GW / "rtl", work / "rtl", ignore=shutil.ignore_patterns("hds2202s"))    # another board's image
     shutil.copytree(GW / "constraints", work / "constraints")
     shutil.copy(GW / "build.tcl", work)
     real = work / "constraints/pins.adc"
