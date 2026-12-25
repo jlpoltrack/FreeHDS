@@ -112,6 +112,8 @@ We have none ([hds2202s.md](hds2202s.md)): these need a contributor's scope.
 - **An install by probe** is refused; what would open it: [models.md](models.md#the-100-and-200-mhz-models).
 - **The loader's WinUSB descriptor** (PR #7): so that Windows gives the loader to WebUSB without a driver. Left out here, as it changes the loader for every scope: for a later loader version. PR #7
   called its loader V28, which since is the number of another one; a scope with that loader keeps it until a V29 (equal versions are never rewritten).
+- **A unit whose record isn't known calls itself HDS25S** in `*IDN?` (`model_parse`, `src/model.c`), so `gateware.py write` can't tell an HDS2202S with such a record from an HDS25S. Only the
+  firmware's own route for a host's image (`:SYSTem:GATEware:*`) could refuse there. Not built.
 - Bandwidth, the measured rates' accuracy, and any second unit.
 
 ## BLE bridge (`bridge/`)
