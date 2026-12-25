@@ -95,6 +95,11 @@ module tb_acq;
         if (playing) n = n + 1;
     end
     // A count in the shown record's points: the samples a high-resolution sum takes, below 256
+`ifdef LS_FORMS
+    localparam no_sums = 1;                 // the HDS2202S's has no high resolution
+`else
+    localparam no_sums = 0;
+`endif
     integer    u_want, u_bad = 0, u_small = 0;
     always @(negedge clk) if (r_new && !rst) begin
         u_want = settings[1] * ((settings[0] & 3) == 1 ? 1 : 2);
@@ -276,7 +281,7 @@ module tb_acq;
         $fclose(fo);
         if (f_bad != 0)
             $display("FAIL acq: the Nth count's compares wrong in %0d clocks", f_bad);
-        else if (u_bad != 0 || u_small == 0)
+        else if (u_bad != 0 || (u_small == 0) != no_sums)
             $display("FAIL acq: rec_unit wrong for %0d records, %0d below 256", u_bad, u_small);
         else if (p_bad != 0 || p_seen < p_min)
             $display("FAIL acq: the kept record: %0d words wrong in %0d reads", p_bad, p_seen);

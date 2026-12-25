@@ -51,6 +51,10 @@ module tb_ls;
     wire [1:0]  asel;
     wire [2:0]  ctl;
     wire [18:0] fe;
+    wire [13:0] dac;
+    integer     dac_edges;
+    initial dac_edges = 0;
+    always @(dac_clk) dac_edges = dac_edges + 1;
     mcu_bus mcu (.a(a), .d(d), .ne(ne), .noe(noe), .nwe(nwe));
 
     // The ADC: 500 MHz when it runs, a sample of each channel at both edges, each channel its own pattern
@@ -80,7 +84,7 @@ module tb_ls;
     hds2202s_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
         .adc_ck(ck), .adc_la(la), .adc_lb(lb), .adc_sclk(asclk), .adc_sdat(asdat), .adc_sel_n(asel), .chip_sclk(csclk),
         .chip_sdat(csdat), .chip_sel_n(csel), .adc_ctl(ctl), .fe_att(fe[1:0]), .fe_gain(fe[7:2]), .fe_dc(fe[9:8]),
-        .fe_bwl(fe[11:10]), .fe_pos(fe[13:12]), .dac_d(), .dac_clk(dac_clk), .gen_off(fe[14]), .gen_range(fe[15]), .gen_offset(fe[16]),
+        .fe_bwl(fe[11:10]), .fe_pos(fe[13:12]), .dac_d(dac), .dac_clk(dac_clk), .gen_off(fe[14]), .gen_range(fe[15]), .gen_offset(fe[16]),
         .lcd_clk(), .lcd_hsync(), .lcd_vsync(), .lcd_de(), .lcd_rgb(), .lcd_reset(), .lcd_cs(), .lcd_scl(), .lcd_sda(),
         .backlight(), .buzzer(), .probe_comp(), .meter(fe[18:17]));
     wire [23:0] got1, got2;
@@ -148,6 +152,8 @@ module tb_ls;
         end
     endtask
     integer bad;
+    reg [7:0]       idx;
+    reg [8*256-1:0] regs;
     task record(input [15:0] mode, input [15:0] rate, input integer step, input integer total);
         begin
             mcu.write(`R_ACQ_MODE, mode);
@@ -182,13 +188,28 @@ module tb_ls;
     endtask
 
     initial begin
+        #60000000 $display("FAIL ls: no end");
+        $finish;
+    end
+    initial begin
         errors = 0;
         // Before anything is asked for: the ports at rest, F9's lines as after stock's configuration
         #1000 check({asclk, asdat, asel, csclk, csdat, csel, ctl} === 10'b0011001001, "the lines at power-up");
         wait (dut.rst === 1'b0);
         #100;
         mcu.read(`R_FEATURES, v);
-        check(v === 16'h117F, "FEATURES");      // no averaging (bit 7), no curve (bit 9)
+        check(v === `LS_FEATURES && v === 16'h1D7F, "FEATURES");     // no averaging (bit 7), no curve (bit 9)
+        // Every index's start value, for start_model.py to hold against docs/gateware-registers.md
+        while (v !== 16'h0001) mcu.read(`R_READY, v);
+        #100000;
+        if ($value$plusargs("regs=%s", regs)) begin
+            j = $fopen(regs, "r");
+            while ($fscanf(j, "%h\n", idx) == 1) begin
+                mcu.read(idx, v);
+                $display("reg %h %h", idx, v);
+            end
+            $fclose(j);
+        end
         // Locked, nothing moves
         mcu.write(`R_LS_CTL, 16'h0007);
         mcu.write(`R_LS_CLOCK, 16'h0003);
@@ -285,6 +306,28 @@ module tb_ls;
             check((v & 16'h002F) === 16'h0020, "a mode it lacks taken");
         end
         record(16'h0000, 16'd3, 1, 5000);
+        mcu.read(`R_LS_CLOCK, v);
+        check((v & 16'h00F3) === 16'h00F3, "still on the ADC's clock");
+        check(shorts == 0, "short halves of the core's clock");
+        // The generator on, and the core's clock gone altogether, its PLL stuck at a level: it is off by itself, and
+        // back with the clock, which the PLL's reset gives
+        mcu.write(`R_OPEN, 16'h0012);
+        mcu.write(`R_GEN_OFF, 16'd0);
+        mcu.write(`R_GEN_ON, 16'd1);
+        #1000 check(fe[14] === 1'b0, "the generator on");
+        i = dac_edges;
+        #1000 check(dac_edges > i + 200, "the DAC's clock");
+        wait (dut.pick.t == 10'd5);             // its reset is 50 us away: half the time it would come at once
+        dut.front.pll.stuck = 1'b1;
+        #1500 check(fe[14] === 1'b1 && dac === 14'h2000, "the generator without a clock");
+        i = dac_edges;
+        #1000 check(dac_edges === i, "the DAC's clock without one");
+        #120000 shorts = 0;                     // the PLL's first pulse ends the stop: one edge, whatever its length
+        check(fe[14] === 1'b0, "the generator with the clock again");
+        mcu.read(`R_LS_CLOCK, v);
+        check((v & 16'h0042) === 16'h0000, "the ADC's clock after it");
+        mcu.read(`R_SCRATCH, v);
+        check(v === 16'h1357, "the core after it");
         // The lock closed under it: first the core off the ADC's clock, then its PLL
         mcu.write(`R_UNLOCK, 16'h0000);
         #3000 mcu.read(`R_LS_CLOCK, v);

@@ -35,6 +35,11 @@ module tb_vertical;
         s8 = v[7] ? v - 256 : v;
     endfunction
 
+`ifdef LS_FORMS
+    localparam plain = 1;               // neither an offset nor a clip: their registers do nothing and read 0
+`else
+    localparam plain = 0;
+`endif
     integer errors, round, i, seed, ta, tb, clipped, scaled, grounds;
     reg [15:0] off, clip, pos;
     task set(input [7:0] idx, input [15:0] v);
@@ -46,7 +51,7 @@ module tb_vertical;
             @(negedge clk) wr = 0;
             ra = idx;
             @(negedge clk);
-            if (rd !== v) begin
+            if (rd !== (plain && (idx == `R_VRT_OFFSET || idx == `R_VRT_CLIP) ? 16'd0 : v)) begin
                 errors = errors + 1;
                 $display("%h reads %h, written %h", idx, rd, v);
             end
@@ -100,9 +105,10 @@ module tb_vertical;
             set(`R_VRT_OFFSET, off);
             set(`R_VRT_CLIP, clip);
             set(`R_VRT_POS, pos);
+            if (plain) {off, clip} = 32'h00008080;
             run(600);
         end
-        if (clipped < 500) errors = errors + 1;     // or the clip was never tried
+        if (clipped < 500 && !plain) errors = errors + 1;     // or the clip was never tried
         if (grounds < 5) begin                     // the random rounds must vary, ground among them
             $display("FAIL vertical: ground set in only %0d rounds", grounds);
             errors = errors + 1;

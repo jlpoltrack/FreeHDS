@@ -13,6 +13,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DOC = ROOT / "docs/gateware-registers.md"
 REGS = ROOT / "gateware/rtl/fh_regs.vh"
+LS_REGS = ROOT / "gateware/rtl/hds2202s/ls_regs.vh"
 LEVELS = ROOT / "out/fabric/stock-levels.csv"
 CLOCK_NS = 8
 
@@ -51,10 +52,10 @@ def _value(text):
     raise ValueError(f"start value {text!r} not understood")
 
 
-def doc_starts(text=None):
+def doc_starts(text=None, section="## Registers"):
     """{index: (name, start value or None)} of the doc's register table."""
     text = DOC.read_text() if text is None else text
-    table = text[text.index("## Registers"):]
+    table = text[text.index(section + "\n"):]
     table = table[:table.index("\n## ", 1)]
     out = {}
     for line in table.splitlines():
@@ -84,18 +85,35 @@ def doc_starts(text=None):
     return out
 
 
+def ls_starts(doc=None):
+    """The same for the HDS2202S's image: the table's, but where its own section says otherwise."""
+    return {**doc_starts(doc), **doc_starts(doc, "## On the HDS2202S")}
+
+
+def ls_plan(doc=None, vh=None):
+    """plan() for that image: its section's indexes are ls_regs.vh's and the shared ones."""
+    starts, own = ls_starts(doc), vh_indexes(LS_REGS.read_text() if vh is None else vh)
+    told = doc_starts(doc, "## On the HDS2202S")
+    bad = [f"{i:02X} R_{n}: in ls_regs.vh, not in the doc's HDS2202S table" for i, n in sorted(own.items())
+           if i not in told]
+    return _order(starts), bad
+
+
+def _order(starts):
+    return sorted(i for i in starts if starts[i][1] is not None) + sorted(i for i in starts if starts[i][1] is None)
+
+
 def plan(doc=None, vh=None):
     """(indexes in read order, faults): those with a start value first, so a read that moves something (LCD_DATA,
     RD_DATA, MEAS_DATA ...) comes after every register it could move."""
     starts, regs = doc_starts(doc), vh_indexes(vh)
     bad = [f"{i:02X} R_{n}: in fh_regs.vh, not in the doc's table" for i, n in sorted(regs.items()) if i not in starts]
-    order = sorted(i for i in starts if starts[i][1] is not None) + sorted(i for i in starts if starts[i][1] is None)
-    return order, bad
+    return _order(starts), bad
 
 
-def check_regs(lines, doc=None):
-    """(faults, text) of tb_start's "reg II VVVV" lines against the doc."""
-    starts = doc_starts(doc)
+def check_regs(lines, doc=None, starts=None):
+    """(faults, text) of tb_start's "reg II VVVV" lines against the doc, or against starts (ls_starts)."""
+    starts = starts or doc_starts(doc)
     got = {int(i, 16): v for i, v in re.findall(r"^reg ([0-9a-f]{2}) (\S{4})$", "\n".join(lines), re.M)}
     bad = [f"{i:02X} {n}: not read" for i, (n, _) in sorted(starts.items()) if i not in got]
     for i, (n, want) in sorted(starts.items()):

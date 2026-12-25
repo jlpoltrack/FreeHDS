@@ -54,25 +54,40 @@ def tool(name):
     return found
 
 
-LS_BENCHES = ("fast", "ls", "pick")        # the benches of the HDS2202S's own files (rtl/hds2202s, docs/hds2202s.md)
+# The HDS2202S (rtl/hds2202s, docs/hds2202s.md): the benches of what only it has, and the others' that run once more on its
+# own blocks, as NAME_ls, through sim/ls_forms.v, which stands in for the files named here
+LS_BENCHES = ("fast", "ls", "lsuart", "pick")
+LS_FORMS = ("acfilter", "acq", "flip", "live", "persist", "place", "rdq", "ref", "restart", "seg", "trace", "vertical")
+LS_STANDS_FOR = ("acquire.v", "record_mem.v", "trigger.v", "trig_place.v", "vertical.v")
+
+
+def bench_of(name):
+    """(the bench file's name, whether it runs on the HDS2202S's own blocks)"""
+    return name.removesuffix("_ls"), name.endswith("_ls")
 
 
 def sources(ls=False):
-    """The design's files and the vendor cells'; the HDS2202S's own only where they are what is built."""
-    rtl = [*(GW / "rtl").glob("*.v"), *((GW / "rtl/hds2202s").glob("*.v") if ls else ())]
-    return sorted(str(p) for p in rtl), sorted(str(p) for p in (GW / "rtl/vendor").glob("*.v"))
+    """The design's files and the vendor cells'; with ls the HDS2202S's own too, each in place of a shared one of its
+    name."""
+    rtl = {p.name: str(p) for p in [*(GW / "rtl").glob("*.v"), *((GW / "rtl/hds2202s").glob("*.v") if ls else ())]}
+    return sorted(rtl.values()), sorted(str(p) for p in (GW / "rtl/vendor").glob("*.v"))
 
 
-def includes(ls=False):
-    return ["-I" + str(GW / "rtl"), *(["-I" + str(GW / "rtl/hds2202s")] if ls else []), "-I" + str(OUT)]
+def includes(ls=False, forms=False):
+    return [*(["-DLS_FORMS"] if forms else []), "-I" + str(GW / "rtl"),
+            *(["-I" + str(GW / "rtl/hds2202s")] if ls else []), "-I" + str(OUT)]
 
 
 def bench_files(name):
     """Everything a bench is built from, in the order the simulators take it."""
-    rtl, vendor = sources(name in LS_BENCHES)
+    base, forms = bench_of(name)
+    rtl, vendor = sources(forms or name in LS_BENCHES)
     models = sorted(str(p) for p in (GW / "sim/models").glob("*.v"))
+    if forms:                                   # without the tops and cores: they hold the blocks with all their ports
+        rtl = [f for f in rtl if not re.search(r"(^fh_.*|_top\.v|_core\.v)$", pathlib.Path(f).name)
+               and pathlib.Path(f).name not in LS_STANDS_FOR] + [str(GW / "sim/ls_forms.v")]
     shared = [str(GW / "sim/tb/tb_top.v")] if name == "benchtop" else []
-    return [str(GW / f"sim/tb/tb_{name}.v"), *shared, str(GW / "sim/tb/mcu_bus.v"), *rtl, *vendor, *models]
+    return [str(GW / f"sim/tb/tb_{base}.v"), *shared, str(GW / "sim/tb/mcu_bus.v"), *rtl, *vendor, *models]
 
 
 def run(cmd, bench=None, **kw):
@@ -103,22 +118,23 @@ ICARUS_ONLY = {"benchtop": "it checks that the shut groups' balls float",
 
 def vl_build(name, jobs):
     """(binary or None, text): the bench built by Verilator, or the one built before from the same sources."""
+    base, forms = bench_of(name)
     files = bench_files(name) + sorted(str(p) for p in (GW / "rtl").rglob("*.vh")) + [str(OUT / "build_id.vh")]
     version = run([tool("verilator"), "--version"])
     if version.returncode:                      # else its error text would key the build
         return None, version.stdout + "verilator --version FAILED\n"
-    key = hashlib.sha256(version.stdout.encode() + "\0".join(VL_FLAGS).encode())
+    key = hashlib.sha256(version.stdout.encode() + "\0".join([*VL_FLAGS, *includes(forms=forms)]).encode())
     for f in files:
         key.update(f"\0{os.path.relpath(f, ROOT)}\0".encode() + pathlib.Path(f).read_bytes())
     home = OUT / "verilator"
     done = home / f"{name}-{key.hexdigest()[:16]}"
-    if (done / f"Vtb_{name}").exists():
-        return done / f"Vtb_{name}", ""
+    if (done / f"Vtb_{base}").exists():
+        return done / f"Vtb_{base}", ""
     tmp = home / f"{done.name}.tmp"
     shutil.rmtree(tmp, ignore_errors=True)
     home.mkdir(exist_ok=True)
-    r = run([tool("verilator"), *VL_FLAGS, "-j", str(jobs), *includes(name in LS_BENCHES), "--top-module",
-             f"tb_{name}", "-Mdir", str(tmp), *bench_files(name)], bench=f"tb_{name}")
+    r = run([tool("verilator"), *VL_FLAGS, "-j", str(jobs), *includes(forms or name in LS_BENCHES, forms),
+             "--top-module", f"tb_{base}", "-Mdir", str(tmp), *bench_files(name)], bench=f"tb_{name}")
     if r.timed_out:                             # its last lines and the timeout, not only the % lines among them
         return None, r.stdout
     if r.returncode or "%Warning" in r.stdout:
@@ -127,7 +143,7 @@ def vl_build(name, jobs):
         if old != tmp:
             shutil.rmtree(old, ignore_errors=True)
     tmp.rename(done)
-    return done / f"Vtb_{name}", ""
+    return done / f"Vtb_{base}", ""
 
 
 # seconds alone, 2026-12-17: the longest start first
@@ -208,8 +224,17 @@ def loader_writes():
     return writes + [(0xFC, int(r + v, 16)) for r, v in pairs], pal
 
 
+def ls_cases(forms, cases):
+    """The cases a bench plays: on the HDS2202S's blocks without high resolution and two lanes that are one signal."""
+    return [c for c in cases if not c.get("hires") and not str(c["fmt"]).startswith("hires")
+            and c["fmt"] != acq_model.ILV] if forms else cases
+
+
 def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES, quick=False):
     """(passed, text to print)"""
+    base, forms = bench_of(name)
+    out = OUT / name if forms else OUT
+    out.mkdir(exist_ok=True)
     if sim == "verilator" and name in ICARUS_ONLY:
         ok, text = simulate(name, captures, seed, "icarus", jobs, pictures, quick)
         return ok, f"{name}: on Icarus: {ICARUS_ONLY[name]}\n" + text
@@ -221,109 +246,118 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         cmd = [str(binary), "+verilator+quiet", "+verilator+rand+reset+2", "+verilator+seed+7"]
     else:
         vvp = OUT / f"{name}.vvp"
-        r = run([tool("iverilog"), "-g2012", "-Wall", "-Wno-timescale", "-o", str(vvp), "-s", f"tb_{name}",
-                 *includes(name in LS_BENCHES), *bench_files(name)], bench=f"tb_{name}")
+        r = run([tool("iverilog"), "-g2012", "-Wall", "-Wno-timescale", "-o", str(vvp), "-s", f"tb_{base}",
+                 *includes(forms or name in LS_BENCHES, forms), *bench_files(name)], bench=f"tb_{name}")
         if r.returncode or r.stdout.strip():           # a warning fails too
             return False, r.stdout
         cmd = [tool("vvp"), "-n", str(vvp)]
     args = []
-    if name == "frame":
+    if base == "frame":
         pal, words, rgb = test_picture()
-        (OUT / "frame.hex").write_text("".join(f"{w:04x}\n" for w in words))
-        (OUT / "palette.hex").write_text("".join(f"{c:04x}\n" for c in pal))
-        (OUT / "pixels.hex").unlink(missing_ok=True)
-        args = [f"+frame={OUT}/frame.hex", f"+palette={OUT}/palette.hex", f"+out={OUT}/pixels.hex"]
-    if name == "panel":
+        (out / "frame.hex").write_text("".join(f"{w:04x}\n" for w in words))
+        (out / "palette.hex").write_text("".join(f"{c:04x}\n" for c in pal))
+        (out / "pixels.hex").unlink(missing_ok=True)
+        args = [f"+frame={out}/frame.hex", f"+palette={out}/palette.hex", f"+out={out}/pixels.hex"]
+    if base == "panel":
         writes, pal = loader_writes()
         _, words, rgb = test_picture(pal[:13])
         for file, lines in (("panel.writes", [f"{i:02x}{v:04x}" for i, v in writes] + ["ffffff"] * (128 - len(writes))),
                             ("panel.frame", [f"{w:04x}" for w in words]), ("panel.want", [f"{c:04x}" for c in rgb])):
-            (OUT / file).write_text("\n".join(lines) + "\n")
-        (OUT / "panel.hex").unlink(missing_ok=True)
-        args = [f"+writes={OUT}/panel.writes", f"+frame={OUT}/panel.frame", f"+want={OUT}/panel.want",
-                f"+out={OUT}/panel.hex"]
-    if name == "trace":
-        pics = trace_model.make(pictures, seed, QUICK_CURVES if quick else CURVE_PICTURES)
-        (OUT / "trace.txt").write_text("".join(trace_model.text(c) + "\n" for c in pics))
-        (OUT / "trace.out").unlink(missing_ok=True)
-        (OUT / "trace.meas").unlink(missing_ok=True)
-        args = [f"+cases={OUT}/trace.txt", f"+out={OUT}/trace.out", f"+meas={OUT}/trace.meas"]
-    if name == "ref":
+            (out / file).write_text("\n".join(lines) + "\n")
+        (out / "panel.hex").unlink(missing_ok=True)
+        args = [f"+writes={out}/panel.writes", f"+frame={out}/panel.frame", f"+want={out}/panel.want",
+                f"+out={out}/panel.hex"]
+    if base == "trace":
+        pics = trace_model.make(pictures, seed, 0 if forms else QUICK_CURVES if quick else CURVE_PICTURES)
+        (out / "trace.txt").write_text("".join(trace_model.text(c) + "\n" for c in pics))
+        (out / "trace.out").unlink(missing_ok=True)
+        (out / "trace.meas").unlink(missing_ok=True)
+        args = [f"+cases={out}/trace.txt", f"+out={out}/trace.out", f"+meas={out}/trace.meas"]
+    if base == "ref":
         ref_base, ref_cases = ref_model.make(seed)
-        (OUT / "ref.txt").write_text(ref_model.record_text(ref_base) + "\n"
+        (out / "ref.txt").write_text(ref_model.record_text(ref_base) + "\n"
                                      + "".join(ref_model.text(ref_base, c) + "\n" for c in ref_cases))
-        (OUT / "ref.out").unlink(missing_ok=True)
-        args = [f"+cases={OUT}/ref.txt", f"+out={OUT}/ref.out"]
-    if name == "gen":
+        (out / "ref.out").unlink(missing_ok=True)
+        args = [f"+cases={out}/ref.txt", f"+out={out}/ref.out"]
+    if base == "gen":
         script, caps = gen_model.make(seed)
-        (OUT / "gen.txt").write_text("\n".join(script) + "\n")
-        (OUT / "gen.out").unlink(missing_ok=True)
-        args = [f"+cases={OUT}/gen.txt", f"+out={OUT}/gen.out"]
-    if name == "acq":
-        cases = acq_model.make(captures, seed)
-        (OUT / "acq.txt").write_text("".join(acq_model.text(c) + "\n" for c in cases))
-        (OUT / "acq.out").unlink(missing_ok=True)
+        (out / "gen.txt").write_text("\n".join(script) + "\n")
+        (out / "gen.out").unlink(missing_ok=True)
+        args = [f"+cases={out}/gen.txt", f"+out={out}/gen.out"]
+    if base == "acq":
+        cases = ls_cases(forms, acq_model.make(captures * (2 if forms else 1), seed))
+        (out / "acq.txt").write_text("".join(acq_model.text(c) + "\n" for c in cases))
+        (out / "acq.out").unlink(missing_ok=True)
         # About one capture in six reads the record kept from the last: ask for one in ten
-        args = [f"+cases={OUT}/acq.txt", f"+out={OUT}/acq.out", f"+kept={captures // 10}"]
-    if name == "fast":          # 2 in 100 are refused, and its report wants more than 5 of those
+        args = [f"+cases={out}/acq.txt", f"+out={out}/acq.out", f"+kept={captures // (30 if forms else 10)}"]
+    if base == "fast":          # 2 in 100 are refused, and its report wants more than 5 of those
         fast_cases = fast_model.make(max(captures // 2, 500), seed)
-        (OUT / "fast.txt").write_text("".join(fast_model.text(c) + "\n" for c in fast_cases))
-        (OUT / "fast.out").unlink(missing_ok=True)
-        args = [f"+cases={OUT}/fast.txt", f"+out={OUT}/fast.out"]
-    if name == "avg":
+        (out / "fast.txt").write_text("".join(fast_model.text(c) + "\n" for c in fast_cases))
+        (out / "fast.out").unlink(missing_ok=True)
+        args = [f"+cases={out}/fast.txt", f"+out={out}/fast.out"]
+    if base == "avg":
         avg_runs = avg_model.make(AVERAGE_RUNS, seed)
-        (OUT / "avg.txt").write_text("".join(avg_model.text(r) + "\n" for r in avg_runs))
-        (OUT / "avg.out").unlink(missing_ok=True)
-        args = [f"+cases={OUT}/avg.txt", f"+out={OUT}/avg.out"]
-    if name == "seg":
-        seg_runs = acq_model.segments(SEGMENT_RUNS // 2 if quick else SEGMENT_RUNS, seed)
-        (OUT / "seg.txt").write_text("".join(acq_model.segment_text(c) + "\n" for c in seg_runs))
-        (OUT / "seg.out").unlink(missing_ok=True)
-        args = [f"+cases={OUT}/seg.txt", f"+out={OUT}/seg.out"]
-    if name == "start":
-        (OUT / "start.regs").write_text("".join(f"{i:02x}\n" for i in start_model.plan()[0]))
-        args = [f"+regs={OUT}/start.regs"]
-    if name in ("acfilter", "live", "persist") and (quick or sim == "icarus"):  # whole, Icarus takes 20-40 minutes
+        (out / "avg.txt").write_text("".join(avg_model.text(r) + "\n" for r in avg_runs))
+        (out / "avg.out").unlink(missing_ok=True)
+        args = [f"+cases={out}/avg.txt", f"+out={out}/avg.out"]
+    if base == "seg":
+        seg_runs = ls_cases(forms, acq_model.segments(SEGMENT_RUNS // 2 if quick else SEGMENT_RUNS, seed))
+        (out / "seg.txt").write_text("".join(acq_model.segment_text(c) + "\n" for c in seg_runs))
+        (out / "seg.out").unlink(missing_ok=True)
+        args = [f"+cases={out}/seg.txt", f"+out={out}/seg.out"]
+    if base == "start":
+        (out / "start.regs").write_text("".join(f"{i:02x}\n" for i in start_model.plan()[0]))
+        args = [f"+regs={out}/start.regs"]
+    if base == "ls":
+        (out / "ls.regs").write_text("".join(f"{i:02x}\n" for i in start_model.ls_plan()[0]))
+        args = [f"+regs={out}/ls.regs"]
+    if base in ("acfilter", "live", "persist") and (quick or sim == "icarus"):  # whole, Icarus takes 20-40 minutes
         args = ["+short"]
     r = run([*cmd, *args], bench=f"tb_{name}")
     text = r.stdout
-    ok = r.returncode == 0 and f"PASS {name}" in r.stdout and "FAIL" not in r.stdout
-    if name == "frame" and ok:
-        got = [int(line, 16) for line in (OUT / "pixels.hex").read_text().split()]
-        write_png(OUT / "frame.png", got)
+    ok = r.returncode == 0 and f"PASS {base}" in r.stdout and "FAIL" not in r.stdout
+    if base == "frame" and ok:
+        got = [int(line, 16) for line in (out / "pixels.hex").read_text().split()]
+        write_png(out / "frame.png", got)
         ok = got == rgb
-        text += f"picture: {'as drawn' if ok else 'DIFFERS from the one drawn'}, {OUT / 'frame.png'}\n"
-    if name == "panel" and ok:
-        write_png(OUT / "panel.png", [int(line, 16) for line in (OUT / "panel.hex").read_text().split()])
-    if name == "acq" and ok:
-        ok, more = acq_report(cases, (OUT / "acq.out").read_text().splitlines())
+        text += f"picture: {'as drawn' if ok else 'DIFFERS from the one drawn'}, {out / 'frame.png'}\n"
+    if base == "panel" and ok:
+        write_png(out / "panel.png", [int(line, 16) for line in (out / "panel.hex").read_text().split()])
+    if base == "acq" and ok:
+        ok, more = acq_report(cases, (out / "acq.out").read_text().splitlines())
         text += more
-    if name == "fast" and ok:
-        ok, more = fast_model.report(fast_cases, (OUT / "fast.out").read_text().splitlines())
+    if base == "fast" and ok:
+        ok, more = fast_model.report(fast_cases, (out / "fast.out").read_text().splitlines())
         text += more
-    if name == "avg" and ok:
-        ok, more = avg_model.report(avg_runs, (OUT / "avg.out").read_text().splitlines())
+    if base == "avg" and ok:
+        ok, more = avg_model.report(avg_runs, (out / "avg.out").read_text().splitlines())
         text += more
-    if name == "seg" and ok:
-        ok, more = acq_model.segment_report(seg_runs, (OUT / "seg.out").read_text().splitlines())
+    if base == "seg" and ok:
+        ok, more = acq_model.segment_report(seg_runs, (out / "seg.out").read_text().splitlines())
         text += more
-    if name == "gen" and ok:
-        ok, more = gen_model.report(caps, (OUT / "gen.out").read_text().splitlines())
+    if base == "gen" and ok:
+        ok, more = gen_model.report(caps, (out / "gen.out").read_text().splitlines())
         text += more
-    if name == "ref" and ok:
-        ok, more = ref_model.report(ref_base, ref_cases, (OUT / "ref.out").read_text().splitlines())
+    if base == "ref" and ok:
+        ok, more = ref_model.report(ref_base, ref_cases, (out / "ref.out").read_text().splitlines())
         text += more
-    if name == "start" and ok:
+    if base == "start" and ok:
         ok, more = start_model.report(r.stdout.splitlines())
         text = "".join(line + "\n" for line in text.splitlines() if not line.startswith(("reg ", "pad "))) + more
-    if name == "trace" and ok:
-        ok, more = trace_report(pics, (OUT / "trace.out").read_text().splitlines(),
-                                (OUT / "trace.meas").read_text().splitlines())
+    if base == "ls" and ok:
+        bad, more = start_model.check_regs(r.stdout.splitlines(), starts=start_model.ls_starts())
+        bad += start_model.ls_plan()[1]
+        ok = not bad
+        text = "".join(line + "\n" for line in text.splitlines() if not line.startswith("reg "))
+        text += more + "\n" + "".join(f"  {b}\n" for b in bad)
+    if base == "trace" and ok:
+        ok, more = trace_report(pics, (out / "trace.out").read_text().splitlines(),
+                                (out / "trace.meas").read_text().splitlines(), not forms)
         text += more
     return ok, text
 
 
-def trace_report(pics, lines, meas):
+def trace_report(pics, lines, meas, sinc=True):
     """Each picture pixel by pixel against the model's, and its measurements and screen points."""
     wrong = []
     for i, (c, want) in enumerate(zip(pics, trace_model.pictures(pics))):
@@ -336,9 +370,10 @@ def trace_report(pics, lines, meas):
     rolls = {c["roll"] for c in pics} >= {"before", "after", "later"}
     asked = [c for c in pics if c["sinc"] and not c["cancel"]]
     curves = [c for c in asked if trace_model.curved(c)]
-    cover = (drawn == set(trace_model.FORMATS) and any(c["cancel"] for c in pics) and rolls
-             and {c["fmt"] for c in curves} == set(trace_model.CURVED) and any(c["cancel"] and c["sinc"] for c in pics)
-             and len(asked) - len(curves) >= 4)         # those that must stay lines
+    cover = drawn == set(trace_model.FORMATS) and any(c["cancel"] for c in pics) and rolls
+    if sinc:                    # the HDS2202S's image has no curve; and those that must stay lines
+        cover = (cover and {c["fmt"] for c in curves} == set(trace_model.CURVED)
+                 and any(c["cancel"] and c["sinc"] for c in pics) and len(asked) - len(curves) >= 4)
     bad = trace_model.meas_report(pics, meas)
     text = (f"pictures: {len(pics)}, {len(wrong)} differ"
             + f", {len(curves)} with the curve"
@@ -365,7 +400,7 @@ def acq_report(cases, lines):
 
 
 def main():
-    tests = sorted(p.stem[3:] for p in (GW / "sim/tb").glob("tb_*.v"))
+    tests = sorted([*(p.stem[3:] for p in (GW / "sim/tb").glob("tb_*.v")), *(f"{n}_ls" for n in LS_FORMS)])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tests", nargs="*", help=f"any of {', '.join(tests)} (default: all)")
     ap.add_argument("--no-lint", action="store_true")
@@ -390,7 +425,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(cores) as pool:
         linted = None if a.no_lint else pool.submit(lint)
         jobs = {n: pool.submit(simulate, n, captures, a.seed, a.sim, max(1, cores // len(names)), pictures, a.quick)
-                for n in sorted(names, key=lambda n: -SLOW.get(n, 0))}
+                for n in sorted(names, key=lambda n: -SLOW.get(bench_of(n)[0], 0))}
         failed = [] if linted is None or linted.result() else ["lint"]
         for name in names:
             ok, text = jobs[name].result()

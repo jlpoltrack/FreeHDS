@@ -1,6 +1,6 @@
-// The plain edge trigger over all eight samples of a clock (1 GSa/s): what trigger.v's stages 2 to 4 are for one sample.
-// s comes a clock after the ADC's (as trigger.v's a1); rise and fall say, for trigger.v's sequencer, that the clock had
-// a crossing, in step with its ea_n; a clock and a bit later lane and down: the first that counts, with trigger.v's fire.
+// The plain edge trigger over all eight samples of a clock (1 GSa/s): what ls_trigger.v's stages 2 to 4 are for one sample.
+// s comes a clock after the ADC's (as ls_trigger.v's a1); rise and fall say, for ls_trigger.v's sequencer, that the clock had
+// a crossing, in step with its ea_n; a clock and a bit later lane and down: the first that counts, with ls_trigger.v's fire.
 // Up: at level - gap or below arms, the next sample at level or above crosses. Down the other way round.
 module trig_edge8 (
     input                   clk,

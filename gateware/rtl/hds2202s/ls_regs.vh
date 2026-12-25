@@ -12,6 +12,6 @@
 `define R_LS_LOW      8'h58     // the low half of a serial word
 `define R_LS_ADC      8'h59     // and its high half: sent to the ADC, bit 8 CH1's half, 7:0 the ADC's register
 `define R_LS_CHIP     8'h5A     // or to the sample clock's chip
-// FEATURES here: bit 12 says it is the HDS2202S's image; none of bits 7 (high resolution), 9 (TRACE_INTERP), 10 and 11
-`define LS_FEATURES   16'h117F
+// FEATURES here: bit 12 says it is the HDS2202S's image; it has neither bit 7 (averaging) nor 9 (the sin(x)/x curve)
+`define LS_FEATURES   16'h1D7F
 `endif

@@ -1,11 +1,11 @@
-// Where the trigger sits past the start of its word, in 1/256 trace point: (256 sub + 256 lane - back) / clocks a point,
-// towards 0 as the firmware's own trig_of. A serial division, 14 clocks after go; the place before holds until then.
+// trig_place.v's counterpart for the HDS2202S: where the trigger sits past the start of its word, in 1/256 trace point:
+// (256 sub - back) / clocks a point, or with eight (2048 sub + fine) / samples a point, towards 0 as the firmware's own
+// trig_of. A serial division, 14 clocks after go; the place before holds until then.
 module ls_trig_place (
     input                    clk,
     input                    rst,
     input                    go,        // a record is complete, the rest in step with it
     input             [24:0] sub,       // clocks into the word's window
-    input                    lane,      // interleaved: half B's sample, half a clock on
     input              [7:0] back,
     input             [24:0] per,       // clocks a point, DIV or twice it
     input                    eight,     // the eight samples of a clock count: 256 x 8 sub + fine, and
@@ -28,7 +28,7 @@ module ls_trig_place (
         {s1, s2} <= {go, s1};
         if (go) begin
             num <= eight ? $signed({1'b0, sub, 11'd0}) + $signed({{25{fine[11]}}, fine}) :
-                   $signed({4'd0, sub, 8'd0}) + $signed({28'd0, lane, 8'd0}) - $signed({29'd0, back});
+                   $signed({4'd0, sub, 8'd0}) - $signed({29'd0, back});
             d   <= !eight ? {3'd0, per} : fast == 2'd0 ? {per, 3'd0} : 28'd8 >> fast;
         end
         if (s1) begin
