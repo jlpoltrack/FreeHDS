@@ -18,7 +18,8 @@
 
 Run with this repo's .venv. --backup names the FPGA flash dump that tools/re/backup.py made over SWD: the stock image is
 known by it, and nothing is written without it. The steps marked once go in this order; write refuses anything but stock's
-image until prove has succeeded for this dump, and any image that drives a ball it must not. Stock's gateware can't load another image by itself: after a first write, switch the scope off and on.
+image until prove has succeeded for this dump, any image that drives a ball it must not, and one for another board than
+the scope's (its *IDN?; a model unknown here gets none). Stock's gateware can't load another image by itself: after a first write, switch the scope off and on.
 How it works and what is untested: docs/gateware.md "Gateware store".
 """
 import argparse
@@ -48,6 +49,7 @@ TRIES = 8                    # lines in a row that got no further
 BACK_S = 25.0                # after a reload: how long the scope may take to answer again
 PEEK = 0x10000               # of a slot: enough to tell its image from another
 LS_BOARD = 0x100             # in an HDS2202S image's map version (src/gwinstall.h GWI_BOARD_LS)
+BOARDS = ("the HDS25, HDS242 and HDS272", "the HDS2202S")     # by whether it is the HDS2202S's
 PINMAP = ROOT / "out/pinmap/pinmap.bin"
 ERR = hds25s.HDS25SError
 
@@ -82,14 +84,42 @@ def map_needed():
         raise ERR(f"{drivers.MAP} is missing, so what the image can drive can't be proven (docs/development.md)")
 
 
+def ls_balls(used: dict) -> bool:
+    """An HDS2202S's image by its balls: K3 takes its converter's clock, a pair; the other boards' drive a relay there."""
+    k3 = used.get("K3")
+    return bool(k3 and k3["direction"] == "in" and k3["diff"])
+
+
 def is_ls(img: bytes) -> bool:
-    """An image for the HDS2202S: K3 takes its converter's clock, a pair; the other boards' images drive a relay there.
-    One that can't be read is none: balls_refused says so."""
+    """An image for the HDS2202S. One that can't be read is none: balls_refused says so."""
     try:
-        k3 = used_balls(img).get("K3")
+        return ls_balls(used_balls(img))
     except ERR:
         return False
-    return bool(k3 and k3["direction"] == "in" and k3["diff"])
+
+
+def stock_crc(ls: bool) -> int | None:
+    """The CRC by which the firmware knows a board's stock image, None if src/ has none."""
+    m = re.search(r"#define GWI_STOCK_CRC%s 0x(\w{8})U" % ("_LS" if ls else ""), (ROOT / "src/gwinstall.h").read_text())
+    return int(m[1], 16) if m else None
+
+
+def image_board(img: bytes, b) -> bool:
+    """Whether an image to be written is the HDS2202S's: the backup B's own by its slot's CRC, else by its balls."""
+    for ls in (False, True):
+        if img == b.slot[:len(img)] and b.crc == stock_crc(ls):
+            return ls
+    return ls_balls(used_balls(img))    # one that can't be read raises: it is for no board
+
+
+def scope_board(idn: str) -> bool:
+    """Whether the scope that answers IDN is an HDS2202S; a model not known here (src/model.c) is refused."""
+    f = (idn.split(",") + ["", ""])[:2]
+    if f[0] == "FreeHDS" and re.fullmatch(r"HDS(25|242|252|272)S?", f[1]):
+        return False
+    if f[0] == "FreeHDS" and re.fullmatch(r"HDS2202S?", f[1]):
+        return True
+    raise ERR(f"the scope says it is {idn!r}, a model whose balls aren't known here: nothing written")
 
 
 def ls_stock(dump) -> dict:
@@ -101,13 +131,13 @@ def ls_stock(dump) -> dict:
     data = Path(dump).read_bytes()
     if len(data) != SIZE:
         raise ERR(f"{dump}: {len(data)} bytes, the FPGA's flash has {SIZE}")
-    known = re.search(r"GWI_STOCK_CRC_LS 0x(\w{8})U", (ROOT / "src/gwinstall.h").read_text())
-    if not known:
+    known = stock_crc(True)
+    if known is None:
         raise ERR("src/gwinstall.h doesn't know the HDS2202S's stock image (GWI_STOCK_CRC_LS), so none can be told from another")
     for at in (0, GOLDEN):
-        if zlib.crc32(data[at:at + SLOT]) == int(known[1], 16):
+        if zlib.crc32(data[at:at + SLOT]) == known:
             return used_balls(data[at:at + SLOT], "stock's")
-    raise ERR(f"{dump}: neither slot holds the stock image the firmware knows for the HDS2202S (CRC {known[1]})")
+    raise ERR(f"{dump}: neither slot holds the stock image the firmware knows for the HDS2202S (CRC {known:08X})")
 
 
 def ls_refused(used: dict, stock: dict, path: Path, say=print) -> list[str]:
@@ -275,7 +305,15 @@ class Gateware:
         self.order(f":SYST:GATE:REST {b.crc:08X}")
         self.wait("copying the golden image back")
 
+    def right_board(self, img: bytes, b: Backup):
+        """The balls differ, and the firmware's write by a host doesn't look at them: refused before anything is erased."""
+        idn = self.s.query("*IDN?")
+        ours = image_board(img, b)
+        if scope_board(idn) != ours:
+            raise ERR(f"the image is for {BOARDS[ours]}, this scope is an {idn.split(',')[1]}: nothing written")
+
     def begin(self, img: bytes, b: Backup):
+        self.right_board(img, b)
         self.order(f":SYST:GATE:BEG {len(img)},{zlib.crc32(img):08X},{b.crc:08X}")
         self.wait("checking golden, erasing the primary slot", "receiving")
 
@@ -478,6 +516,7 @@ def command(a, connect, say=print) -> int:
     elif a.cmd == "test-golden":
         if g.slots(b.crc) != (True, True):
             raise ERR("both slots must hold stock's image: keep first, or restore")
+        g.right_board(b.slot, b)    # before the note, which says that the slot was emptied
         b.note("emptied")
         g.begin(b.slot, b)
         say("the primary slot is empty. Switch the scope off and on, then run status: 'stock' means the fallback works, "

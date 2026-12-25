@@ -74,6 +74,8 @@ a simulated chip on 2026-12-17 (`src/fpgaflash.c`, `src/gateware.c`, `tools/gate
   the sync word as the very last command, and a wrong CRC at the end erases it again. No staging area is needed, as golden and the backup are both there.
 - **`write` reads an image's balls first** (`fpgaio.py`) and refuses one that can drive any but the 16 data and 11 other bus balls.
   Our full gateware gets its list with `pins.adc`.
+- **`write`, `prove` and `test-golden` ask the scope's model first** (`*IDN?`) and refuse an image for the other board, told by its stock CRC or its balls, and any image
+  on a model unknown here: the HDS2202S has other balls, and the firmware doesn't look at what a host writes. `keep` and `restore` copy only what the FPGA's flash holds.
 - **The scope does not need the FPGA for USB:** every wait for it in the loader and the main image has a time limit (found
   by reading the code, not tried). So with a bad image in both slots the screen stays dark, but after about 6 s the
   scope answers over USB and `write` or `restore` works. Owon's bootloader waits for the FPGA without limit only in its
