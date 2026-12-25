@@ -143,7 +143,7 @@ extern const struct scope_hw *scope_hw;       // the one in use; stock's until s
 #define SCOPE_HW_F_THIN 2048U        // DD bit 1, a pen of one pixel
 #define SCOPE_HW_FEATURES_USED 4095U  // this build's: the log names an image that lacks one
 #define SCOPE_HW_F_LS 4096U          // the HDS2202S's image: its ADC's registers at 50-5A, eight samples a clock (docs/hds2202s.md)
-#define SCOPE_HW_FEATURES_LS 0x117FU  // and what it has: no averaging, no curve, no UART trigger
+#define SCOPE_HW_FEATURES_LS 0x1D7FU  // and what it has: no averaging, no curve
 bool scope_hw_ours(uint16_t id0, uint16_t id1, uint16_t ready);
 bool scope_hw_read_ls(void);    // and of the HDS2202S, whose ADC's registers are others
 bool scope_hw_read_ours(void);  // reads the three in that order; gateware.c's check too

@@ -302,6 +302,17 @@ foreach(t gw_harness gw_scope gw_fast gw_zoom gw_curve gw_fpga_bench gw_display 
     endforeach()
   endforeach()
 endforeach()
+# The HDS2202S whole, on its own gateware's model
+if(TARGET gw_model)
+  gw_executable(test_gw_ls gw_model_ls test_gw_ls.c ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c)
+  foreach(p start rates triggers running traces thin uart fine segments peak ranges lost rest bench)
+    add_test(NAME gw_ls_${p} COMMAND test_gw_ls ${p})
+    list(APPEND GW_TESTS gw_ls_${p})
+  endforeach()
+else()
+  add_test(NAME gw_ls COMMAND ${CMAKE_COMMAND} -E echo "gw_ls skipped: ${GW_MODEL_SKIP}")
+  set_tests_properties(gw_ls PROPERTIES SKIP_REGULAR_EXPRESSION "skipped")
+endif()
 # test_gw_groups_<mask>: a bench build's BENCH_GROUPS (gateware-bench.md stages 3-5): only those groups opened
 foreach(g 0x00 0x02 0x06 0x0E 0x1E)
   set(t gw_groups_${g})

@@ -74,21 +74,32 @@ endif()
 # Verilator's generated code and runtime build with Verilator's own flags (verilate() adds its -Wno-* list), not
 # HOST_FLAGS, and without sanitizers; only our wrapper takes -Wall -Wextra -Werror, Verilator's headers being system
 # ones for it (-isystem wins over verilate()'s -I of the same folder). -Wall lints fh_host.v and the rtl/ it uses.
-# Two of it (gw_model.h): the design as built, and gw_model_quick, whose MCU milliseconds and panel frame are shorter.
+# Three of it (gw_model.h): the design as built, gw_model_quick, whose MCU milliseconds and panel frame are shorter, and
+# gw_model_ls, as quick, the HDS2202S's (ls_host.v).
 set(GW_QUICK_MS 36125)  # clocks a millisecond: its frame of 326 x 278 pixels of 6 clocks is then the real one's 15.05 ms
 set_source_files_properties(${GW_HOST}/gw_model.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
-foreach(m gw_model gw_model_quick)
+foreach(m gw_model gw_model_quick gw_model_ls)
   set(gw_ms 125000)
   set(gw_define "")
-  if(m STREQUAL gw_model_quick)
+  set(gw_top fh_host)
+  set(gw_dirs ${GW_RTL} ${GW_RTL}/vendor)
+  if(NOT m STREQUAL gw_model)
     set(gw_ms ${GW_QUICK_MS})
     set(gw_define "-DQUICK_MS=17'd${gw_ms}")
   endif()
+  if(m STREQUAL gw_model_ls)
+    set(gw_top ls_host)
+    list(PREPEND gw_dirs ${GW_RTL}/hds2202s)  # first: its trace_sinc.v stands in for the shared one
+  endif()
+  list(TRANSFORM gw_dirs PREPEND "-y;" OUTPUT_VARIABLE gw_dirs)
   add_library(${m} STATIC ${GW_HOST}/gw_model.cpp)
   target_compile_definitions(${m} PRIVATE GW_MS_CLOCKS=${gw_ms})
+  if(m STREQUAL gw_model_ls)
+    target_compile_definitions(${m} PRIVATE GW_LS)
+  endif()
   target_include_directories(${m} PUBLIC ${GW_HOST})
   target_include_directories(${m} SYSTEM PRIVATE ${VERILATOR_ROOT}/include ${VERILATOR_ROOT}/include/vltstd)
-  verilate(${m} SOURCES ${GW_HOST}/fh_host.v ${GW_HOST}/../models/eg_phy_bram32k.v TOP_MODULE fh_host PREFIX Vfh_host
-    VERILATOR_ARGS -Wall --quiet -y ${GW_RTL} -y ${GW_RTL}/vendor -I${GW_RTL}
+  verilate(${m} SOURCES ${GW_HOST}/${gw_top}.v ${GW_HOST}/../models/eg_phy_bram32k.v TOP_MODULE ${gw_top} PREFIX Vfh_host
+    VERILATOR_ARGS -Wall --quiet ${gw_dirs} -I${GW_RTL}
     -GBUILD=${GW_BUILD_ID} ${gw_define})
 endforeach()

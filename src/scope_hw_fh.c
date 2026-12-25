@@ -46,7 +46,7 @@
 #define R_SEG_COUNT 0x2AU
 #define R_ACQ_FAST 0x2CU     // the HDS2202S's: bits 1:0 the rate, 125 MSa/s << n with DIV 1; bit 2 as below
 #define FAST_PLACE 4U        // the trigger's place told in 1/256 ns at every rate (ACQ_FRAC signed)
-#define FAST_SPARE 32U       // words a record above 125 MSa/s leaves free (acquire.v)
+#define FAST_SPARE 32U       // words a record above 125 MSa/s leaves free (ls_acquire.v)
 #define R_TRG_MODE 0x30U
 #define TRG_GEN 8U                       // its bit 3: the generator's cycle, +-64 counts about 0
 #define R_TRG_LEVEL 0x31U
@@ -949,7 +949,7 @@ static void view_write(void) {
         put((uint8_t)(R_TRACE_GAIN_A + k), o.gain[k]);
         put((uint8_t)(R_TRACE_POS_A + k), o.pos[k]);
     }
-    if (fh.can_sinc) put(R_TRACE_INTERP, (uint16_t)((o.curve != 0) | o.thin << 1));
+    if (fh.can_sinc || fh.can_thin) put(R_TRACE_INTERP, (uint16_t)((o.curve != 0) | o.thin << 1));
     fh.ctrl = o.ctrl;
     fh.look = o;
     if (!fh.run && fh.seg.all) segs_draw();
@@ -1302,7 +1302,7 @@ static void att_poll(uint32_t now) {
 }
 
 // The ADC takes some 2 W (the ADC08D1500's figure, which it copies): off five minutes after the scope's last
-// use, as stock switches it off, and awake for the next one (0.7 s)
+// use, as stock switches it off, and awake for the next one (0.85 s)
 #define ADC_REST_MS 300000U
 SLOW static void adc_rest(void) {
     if (!fh.away || fh.run) {
@@ -2133,7 +2133,7 @@ SLOW static void fh_init(void) {
     fh.can_extremes = (have & SCOPE_HW_F_EXTREMES) != 0;
     fh.can_persist = (have & SCOPE_HW_F_PERSIST) != 0;
     fh.can_sinc = (have & SCOPE_HW_F_INTERP) != 0;
-    fh.can_thin = fh.can_sinc && (have & SCOPE_HW_F_THIN);
+    fh.can_thin = (have & SCOPE_HW_F_THIN) != 0;  // the HDS2202S's image has it without the curve
     fh.can_trgout = (have & SCOPE_HW_F_TRGOUT) != 0;
     sc.trig.gen = sc.trig.gen && fh.can_trgout;
     fh.can_serial = (have & SCOPE_HW_F_SERIAL) != 0;

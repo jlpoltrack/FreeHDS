@@ -99,7 +99,9 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
   loop 953 passes/s against 996 at 10 Hz, U15 and USB unchanged). Left: on the scope, `tools/respcheck.py` (frame time
   with `gfx.c` at `-Os`, frames a second, mid-frame replies) and the battery current (PPK2).
 
-## HDS2202S ([hds2202s.md](hds2202s.md); we have none: these need a contributor's scope)
+## HDS2202S
+
+We have none ([hds2202s.md](hds2202s.md)): these need a contributor's scope.
 
 - **This firmware and image on the scope at all:** the start (`:DEBug:ADC:STATe?`), the test pattern's margins cold and warm (a sweep of `:DEBug:ADC:DELays` with `LANes?`), five minutes on the
   meter and back, the generator's output going off with the converter's clock.

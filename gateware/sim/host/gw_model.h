@@ -1,9 +1,10 @@
 // Our gateware's core as a C++ model built by Verilator (fh_host.v: fh_core and the panel's timing), for host tests:
 // its bus run pin by pin with the firmware's EXMC timing, time in clocks of 8 ns (docs/gateware-firmware.md step 2).
 // One model per process. A test's fpga_read and fpga_write call gw_read and gw_write; its board_millis gw_millis.
-// The library comes twice (tests/gw_model.cmake). gw_model: the design as built. gw_model_quick, for tests that wait for
+// The library comes three times (tests/gw_model.cmake). gw_model: the design as built. gw_model_quick, for tests that wait for
 // frames and milliseconds rather than measure them: the panel's frame, the attenuators' rest, the counters' gate, Auto's
 // wait and gw_millis all run 3.46 times faster against the captures, so the firmware sees each in its usual time.
+// gw_model_ls: as quick, the HDS2202S's core (ls_host.v) with its converter's side from gw_ls_source.
 #ifndef GW_MODEL_H
 #define GW_MODEL_H
 
@@ -27,7 +28,7 @@ typedef void (*gw_adc_fn)(void *user, uint64_t clock, struct gw_adc *s);
 
 // The pins the core drives, as they stand after the last clock
 struct gw_pins {
-    bool adc_clk_on, adc_clk_late;
+    bool adc_clk_on, adc_clk_late;  // these four not in gw_model_ls
     uint8_t adc_route;  // bit 0 J4 (CH2 to both halves), bit 1 G3 (CH1)
     uint8_t adc_steps;  // the PLL's phase steps taken, modulo 64
     uint8_t fe_att, fe_gain, fe_dc, fe_bwl, fe_pos;
@@ -58,6 +59,19 @@ uint32_t gw_ms_ns(void);   // the model's time a millisecond of the MCU takes: 1
 uint32_t gw_millis(void);  // those since gw_open, for board_millis
 
 void gw_adc_source(gw_adc_fn fn, void *user);  // called before every clock's edge; NULL: every byte 0
+
+// gw_model_ls: each channel's eight samples of a clock, signed, the oldest first
+struct gw_ls {
+    int8_t ch[2][8];
+};
+typedef void (*gw_ls_fn)(void *user, uint64_t clock, struct gw_ls *s);
+void gw_ls_source(gw_ls_fn fn, void *user);  // NULL: 0
+void gw_ls_clock(bool there);                // the ADC sends its clock (it does from gw_open on)
+bool gw_ls_on_clock(void);                   // the core runs on it
+// The serial words seen on the pins since gw_open, first first: false past the last
+enum { GW_LS_CHIP, GW_LS_CH2, GW_LS_CH1, GW_LS_BAD };  // the select that was low: the clock's chip (32 bits), an ADC half (24)
+bool gw_ls_word(uint32_t i, int *to, uint32_t *word);
+
 void gw_get_pins(struct gw_pins *p);
 
 // The panel's picture, rebuilt from its pins as sim/models/panel_model.v does: 320 x 240 RGB565 from the top left
