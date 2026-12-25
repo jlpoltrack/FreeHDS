@@ -275,7 +275,11 @@ module tb_trace;
             n = n + 1;
         end
         $display("%0d passes with the curve, %0d clocks the longest", curves, longest);
+`ifdef LS_FORMS
+        if (curves != 0) begin              // not in the HDS2202S's image
+`else
         if (lost != 0 || curves == 0 || longest >= 16384) begin
+`endif
             $display("FAIL trace: %0d values of the curve lost, or a pass longer than a capture", lost);
             errors = errors + 1;
         end

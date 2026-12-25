@@ -14,31 +14,28 @@ def make(count, seed):
     for i in range(count):
         fast = rnd.choice((0, 1, 2, 3, 3))
         fmt, src = rnd.choice((TWO, ONE)), rnd.randrange(2)
-        peak = hires = False
-        div, shift = 1, 0
+        peak, div, extra = False, 1, 0
         limit = SIZE - FREE if fast else SIZE
         if fast == 0:
-            kind = rnd.randrange(3)
-            peak, hires = kind == 1, kind == 2
+            peak = rnd.random() < 0.4
             div = rnd.choice((1, 1, 2, 3, 5, 9))
-            shift = rnd.choice((0, 0, 1, 2, 4))
         total = rnd.choice((limit, limit, rnd.randint(2, limit), rnd.randint(1, 20)))
         pre = rnd.choice((0, total // 2, rnd.randint(0, total - 1), total - 1))
         post = total - pre
         delay = rnd.choice((0, 0, 0, rnd.randint(1, 40), rnd.randint(1, 500), pre, max(0, pre - 1)))
-        if fmt == TWO and (peak or hires):
+        if fmt == TWO and peak:
             pre, post, delay = pre & ~1, max(post & ~1, 2), delay & ~1
         bad = None
         if i % 40 == 39:                    # what it must refuse
-            bad = rnd.randrange(5)
+            bad = rnd.randrange(6)
             if bad == 0:
-                fast, post, peak, hires, div = rnd.randint(1, 3), limit + 1 - pre + FREE, False, False, 1
+                fast, post, peak, div = rnd.randint(1, 3), limit + 1 - pre + FREE, False, 1
             elif bad == 1:
-                fast, div, peak, hires = rnd.randint(1, 3), 2, False, False
+                fast, div, peak = rnd.randint(1, 3), 2, False
             elif bad == 2:
-                fast, peak, hires, div, pre, post, delay = rnd.randint(1, 3), True, False, 1, 4, 4, 0
-            elif bad == 3:
-                fast, peak, hires, div, pre, post, delay = rnd.randint(1, 3), False, True, 1, 4, 4, 0
+                fast, peak, div, pre, post, delay = rnd.randint(1, 3), True, 1, 4, 4, 0
+            elif bad < 5:
+                extra = 1 << 5 if bad == 3 else 1 << 9  # high resolution, averaging: not in this image
             else:
                 fmt = am.ILV
         kind = rnd.choice((EDGE, EDGE, EDGE, EDGE, PULSE, am.RUNT, am.WINDOW, am.SLOPE, TIMEOUT, NTH))
@@ -49,7 +46,7 @@ def make(count, seed):
         level = rnd.choice((0, rnd.randint(-100, 100), rnd.choice(some), rnd.choice(some)))
         auto = rnd.random() < 0.3
         act, at = rnd.choice(((0, 0),) * 6 + ((1, rnd.randint(40, 400)), (2, rnd.randint(40, 400))))
-        cases.append(dict(fmt=fmt, src=src, peak=peak, hires=hires, roll=False, auto=auto, div=div, shift=shift, fast=fast,
+        cases.append(dict(fmt=fmt, src=src, peak=peak, hires=False, extra=extra, roll=False, auto=auto, div=div, fast=fast,
                           eight=1 if fast == 0 else rnd.randrange(2), pre=pre, post=post, delay=delay,
                           wait=rnd.choice((0, 1, 50, 300)), edge=rnd.randrange(4), tsrc=tsrc, kind=kind,
                           ac=rnd.choice((0, 0, 0, 0, 3, 8)), level=level, level2=rnd.choice(some),
@@ -71,10 +68,10 @@ def signal(rnd, n):
 
 
 def text(c):
-    mode = c["fmt"] | c["peak"] << 2 | c["src"] << 3 | c["auto"] << 4 | c["hires"] << 5
+    mode = c["fmt"] | c["peak"] << 2 | c["src"] << 3 | c["auto"] << 4 | c["extra"]
     trg = c["edge"] | c["tsrc"] << 2 | c["kind"] << 4 | c["ac"] << 8
     head = (mode, c["div"], c["pre"], c["post"], c["wait"], trg, c["level"], c["hyst"], c["act"], c["at"], c["until"],
-            c["level2"], c["cond"], c["t1"], c["t2"], c["hold"], c["count"], c["shift"], c["fast"] | c["eight"] << 2,
+            c["level2"], c["cond"], c["t1"], c["t2"], c["hold"], c["count"], c["fast"] | c["eight"] << 2,
             c["delay"])
     rows = []
     for k in range(c["until"]):
@@ -185,7 +182,7 @@ def check(c, line):
             record = [(x[k * long + step] & 255) << 8 | x[k * long] & 255 for k in range(first, first + words)]
     else:
         frac_want, sub_want = 256 * (j - 8 * at) - back, phase
-        point = c["div"] * (2 if (c["peak"] or c["hires"]) and (two or c["peak"]) else 1)
+        point = c["div"] * (2 if c["peak"] else 1)
         place_want = towards_0(2048 * phase + frac_want, 8 * point)
         count_want = (at - FIRST) // clocks * per + c["delay"] + c["post"]
         begin = at - phase + (c["delay"] - c["pre"]) // per * clocks
@@ -206,18 +203,12 @@ def check(c, line):
 
 
 def slow_window(c, start, n):
-    """A window's words below 125 MSa/s: extremes and sums over every sample of 1 GSa/s, else the clocks' first ones."""
+    """A window's words below 125 MSa/s: extremes over every sample of 1 GSa/s, else the clocks' first ones."""
     two, a, b = c["fmt"] == TWO, c["A"], c["B"]
     x = b if c["src"] and not two else a
 
     def word(high, low):
         return (high & 255) << 8 | low & 255
-
-    def high(values):
-        s = c["shift"] + 3
-        return max(-32768, min(32767, (sum(values) + (1 << s - 1)) >> s)) & 0xFFFF
-    if c["hires"]:
-        return [high(a[start:start + n]), high(b[start:start + n])] if two else [high(x[start:start + n])]
     if c["peak"]:
         if two:
             return [word(min(b[start:start + n]), min(a[start:start + n])),

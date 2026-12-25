@@ -179,13 +179,18 @@ module tb_persist;
             @(posedge clk) #2 rec_new = 0;
         end
     endtask
+`ifdef LS_FORMS
+    localparam curve = 0;                                   // not in the HDS2202S's image
+`else
+    localparam curve = 1;
+`endif
     task view(input live);                                  // applied by the write; D6, D7: the rows raised
         begin
             write(`R_TRACE_POS_A, $random(seed) % 20);
             write(`R_TRACE_POS_B, $random(seed) % 20);
             write(`R_TRACE_START0, $unsigned($random(seed)) % 4096);
             views = views + 1;
-            write(`R_TRACE_INTERP, views % 2);              // it takes a point a column at most
+            write(`R_TRACE_INTERP, curve ? views % 2 : 0);  // it takes a point a column at most
             write(`R_TRACE_STEP, views % 2 ? 16'h00D0 : 16'h0300);
             write(`R_TRACE_CTRL, {8'd0, live, 4'd0, grid, 2'b11});
         end
@@ -262,7 +267,7 @@ module tb_persist;
         end
         if (checked < 45 / part || banded < 100000 / part || dimmed < 1000 / part || wipes < 12 / part || cut < 3 / part) bad("too little seen");
         $display("%0d passes with the curve, %0d clocks the longest", curves, longest);
-        if (lost != 0 || curves < 20 / part || longest >= 16384) bad("the curve's values lost, or its passes too long");
+        if (lost != 0 || (curve ? curves < 20 / part : curves != 0) || longest >= 16384) bad("the curve's values lost, or its passes too long");
         if (errors == 0) $display("PASS persist (%0d frames, %0d compared, %0d pixels of the band, %0d dim without it, %0d clears, %0d cut short)",
                                   frames, checked, banded, dimmed, wipes, cut);
         $finish;

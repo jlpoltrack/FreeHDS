@@ -97,6 +97,12 @@ module EG_PHY_PLL #(
             @(posedge locked or negedge reset);
         end
     end
-    assign clkc = EXT ? {2'b00, e} : {3'b000, CLKC1_ENABLE == "ENABLE" ? c1 : 1'b0, c0};
+    // A bench sets stuck: those outputs stand still at the level they have, until the reset
+    reg       stuck;
+    reg [2:0] held;
+    initial {stuck, held} = 4'd0;
+    always @(posedge stuck) held = e;
+    always @(posedge reset) stuck = 1'b0;
+    assign clkc = EXT ? {2'b00, reset ? 3'd0 : stuck ? held : e} : {3'b000, CLKC1_ENABLE == "ENABLE" ? c1 : 1'b0, c0};
     assign psdone = busy == 0;
 endmodule

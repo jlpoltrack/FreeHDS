@@ -5,7 +5,7 @@ of the display, the ADC's port, the front end, the capture, the traces and the t
 the frequency counters, the generator and the meter's lines. Simulated, placed and
 routed; what has run on a scope is in [gateware-bench.md](gateware-bench.md)'s log. Stock's map is [re/fpga-registers.md](re/fpga-registers.md); the plan is in [gateware.md](gateware.md),
 the structure in [gateware-design.md](gateware-design.md). The indexes are in `gateware/rtl/fh_regs.vh`: change both
-together.
+together. The HDS2202S's image differs in [some of them](#on-the-hds2202s).
 
 Index i is the 16-bit word at `0x60000000 + (i << 17)`, as with stock.
 
@@ -525,6 +525,35 @@ would stay at the level it stopped at, and a converter's drive must not stay hig
 an older FreeHDS means here what it meant there, which is what the lock guards against; stock drives them from
 configuration; meter.c writes `AA` and nothing unlocks for it. Neither line reaches a current path: current is chosen
 only by the MCU's own pins (`meter.c` `apply_pattern`). `:DEBug:FPGA` refuses `AA` under both gateware.
+
+## On the HDS2202S
+
+That model's own image ([hds2202s.md](hds2202s.md)) has the same map, VERSION included, but for the rows below: a read there gives
+the start value here, not the table's above (`ls` in `gateware/sim` reads every index and compares). The indexes only it has are
+in `gateware/rtl/hds2202s/ls_regs.vh`, not in `fh_regs.vh`, which goes into the other models' image: change it together with this
+section. A sample here is 1 ns, so eight come in a clock.
+
+| Index | Name | Access | Reset | Meaning |
+|---|---|---|---|---|
+| `0F` | FEATURES | read | `1D7F` | Bits as above, and bit 12: this is the HDS2202S's image, set in no other. Clear are bit 7 (averaging) and bit 9 (the sin(x)/x curve); high resolution and interleaving have no bit and go with bit 12 |
+| `11` | ACQ_MODE | read, write | 0 | As above, but a start with mode 2 or 3 in bits 1:0, bit 5 (high resolution) or bit 9 (averaging) is refused (ACQ_STATUS bit 5) |
+| `18` | ACQ_SHIFT | read | 0 | Not here: reads 0, a write does nothing |
+| `1B` | ACQ_FRAC | read | 0 | With ACQ_FAST bit 2 or a rate above 125 MSa/s: bits 11:0, signed, the trigger's place past the first of its clock's eight samples in 1/256 sample, bits 15:12 its sign. Otherwise bits 7:0 as above |
+| `28`, `29` | AVG_SHIFT, AVG_COUNT | read | 0 each | Not here: as ACQ_SHIFT |
+| `2C` | ACQ_FAST | read, write | 0 | Bits 1:0 the rate: 0 as DIV says, 1 to 3 for 250, 500 and 1000 MSa/s, with DIV 1, neither peak detect nor roll, and PRE + POST at most 32,736 (16,352 repeating), or the start is refused. Bit 2: the trigger looks at all eight samples of a clock, and its place is counted in them, at 125 MSa/s and below too (above it always) |
+| `50` | LS_CLOCK | read, write (group 1) | 0 | In place of ADC_CLOCK. Bit 0: the ADC's PLL runs. Bit 1: the core on the ADC's clock, taken only with bit 0. Reads both, and bit 4: that PLL has locked; bit 5: its clock is right against the 10 MHz; bit 6: the core is on it; bit 7: the two sides of the samples' memory keep their distance; bits 15:8 count the times they didn't. While the core's clock stands still both bits go back to 0 |
+| `51` | ADC_DATA | read, write (group 1) | 0 | Bit 1: the samples are counted instead of taken, CH1 the count's low byte, CH2 the next. The other bits read 0 |
+| `53` | LS_CTL | read, write (group 1) | 0 | In place of ADC_PHASE. Bits 2:0 as stock's `F9`: bits 2 and 1 are P7 and R7, bit 0 R5 turned over. Reads: bit 15 a serial word is on its way |
+| `58` | LS_LOW | write | 0 | The low half of the next serial word. Reads 0 |
+| `59` | LS_ADC | write (group 1) | 0 | Sends LS_LOW to the converter's register bits 7:0; bit 8 picks CH1's half. Dropped while a word is on its way. Reads 0 |
+| `5A` | LS_CHIP | write (group 1) | 0 | The same: sends itself and LS_LOW, 32 bits, to the sample clock's chip |
+| `66`, `67` | VRT_OFFSET, VRT_CLIP | read | 0 each | Not here: as ACQ_SHIFT. The samples are neither moved nor clipped before the trim, as under stock's image for this model |
+| `DD` | TRACE_INTERP | read, write | 0 | Bit 1, the thin pen, alone; bit 0 reads 0 and the traces stay lines |
+
+**Without a clock.** The core can run on the ADC's clock (LS_CLOCK bit 1). Should it stop, the core goes back to the 10 MHz clock's within 2 us
+and stays there until bit 1 is written anew. If the ADC's PLL stands still, so that the core can't even change over, whatever goes safe
+without the PLL's lock on the other models does so 1 us after the last edge: GEN_OFF's pin high, the DAC at its middle and its clock still,
+T13 low. They come back with the clock, which the PLL's reset gives after 0.1 ms at most.
 
 ## ADC timing
 

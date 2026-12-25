@@ -213,6 +213,11 @@ module tb_live;
     integer period = 4000, t = 0, p_id = -1, own_id = -1, own_n = 0, o0;
     reg     chk = 0, was_fin = 0;
     integer c_lo, c_hi, c_last, alone = 0;
+`ifdef LS_FORMS
+    localparam [0:0] curve = 0;             // the HDS2202S's image has neither the curve nor high resolution
+`else
+    localparam [0:0] curve = 1;
+`endif
     reg     c_chk = 0, crv = 0;             // crv: TRACE_INTERP on
     reg [15:0] e;
     always @(negedge clk) begin
@@ -368,15 +373,15 @@ module tb_live;
         write(`R_TRACE_STEP, 16'h01B5);
         write(`R_TRACE_CTRL, 16'h0083);
         for (r = 0; r < 300; r = r + 1) begin
-            crv = r >= 240;
+            crv = curve && r >= 240;
             if (r == 240) begin                         // a point a column at most, or it would draw lines
-                write(`R_TRACE_INTERP, 16'd1);
+                write(`R_TRACE_INTERP, {15'd0, curve});
                 write(`R_TRACE_STEP, 16'h0060);
                 write(`R_TRACE_CTRL, 16'h0083);
             end
             m = r % 8;
             mode = m == 0 ? 16'h00 : m == 1 ? 16'h01 : m == 2 ? 16'h02 : m == 3 ? 16'h04 : m == 4 ? 16'h05 :
-                   m == 5 ? 16'h20 : m == 6 ? 16'h21 : 16'h09;
+                   m == 5 ? {10'd0, curve, 5'h00} : m == 6 ? {10'd0, curve, 5'h01} : 16'h09;
             d = m == 2 ? 1 : r % 5 == 4 ? 200 + $unsigned($random(seed)) % 56 : 1 + $unsigned($random(seed)) % 9;
             n = d > 9 ? 16 : r % 3 == 0 ? 512 : 64 + 2 * ($unsigned($random(seed)) % 200);
             k = 2 * ($unsigned($random(seed)) % (n / 2));
@@ -397,7 +402,7 @@ module tb_live;
         // a stop in each of the clocks around a completion: before the fraction and the last words are in, as the next
         // capture starts, and as the place comes
         for (k = 0; k < 96; k = k + 1) begin
-            go(k < 48 ? 16'h0080 : 16'h00A0, 16'd1, 16'd10, 16'd2, 16'd0);
+            go(k < 48 || !curve ? 16'h0080 : 16'h00A0, 16'd1, 16'd10, 16'd2, 16'd0);
             for (g = 0; g < 2; g = g + 1) begin
                 while (acq.state == 3'd5) @(posedge clk);
                 while (acq.state != 3'd5) @(posedge clk);
@@ -413,9 +418,9 @@ module tb_live;
         go(16'h0090, 16'd1, 16'd100, 16'd156, 16'd0);
         pictures(9000, 15);
         // the same with the curve; then stops about a frame's last pass
-        write(`R_TRACE_INTERP, 16'd1);
+        write(`R_TRACE_INTERP, {15'd0, curve});
         write(`R_TRACE_CTRL, 16'h0083);
-        crv = 1;
+        crv = curve;
         pictures(60000, 4);
         for (k = 0; k < 12; k = k + 1) begin
             period = 50000;
@@ -538,7 +543,7 @@ module tb_live;
         if (x_more < 100) bad("too few pictures with wider extremes");
         $display("%0d clocks at least from a set to the next point", u_least);
         if (u_least < 8) bad("a point came before its levels");
-        if (u_sets < 100 || u_changes < 20) begin
+        if (u_sets < 100 || (curve && u_changes < 20)) begin   // the unit is high resolution's
             $display("%0d sets, the unit changed %0d times", u_sets, u_changes);
             bad("too few sets to judge the unit by");
         end
@@ -547,7 +552,7 @@ module tb_live;
         $display("%0d words read as they were written, %0d words wrong", m_hits, m_wrong);
         if (m_wrong != 0) bad("a word read as it was written");
         $display("%0d passes with the curve, %0d clocks the longest", curves, longest);
-        if (lost != 0 || curves < 150 || longest >= 16384) bad("the curve's values lost, or its passes too long");
+        if (lost != 0 || (curve ? curves < 150 : curves != 0) || longest >= 16384) bad("the curve's values lost, or its passes too long");
         if (errors == 0) $display("PASS live (%0d records, %0d by a trigger, %0d pictures)", ready_n, real_n, flips);
         $finish;
     end

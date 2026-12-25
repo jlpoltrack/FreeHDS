@@ -57,13 +57,18 @@ module tb_acfilter;
 
     // Stimulus and comparison at each falling edge. The signal: a slow ramp while the step shrinks, then a step up to
     // 110 and one down to -110 (each a quarter of the mean's time or more), noise of +-16 on top
+`ifdef LS_FORMS
+    localparam pair = 0;                // the HDS2202S has neither lane b's output nor ilv
+`else
+    localparam pair = 1;
+`endif
     integer seed = 5, errors = 0, wrong = 0, t = 0, t1 = 0, t2 = 0, n = 0, rs = 0, m1 = 0, m2 = 0, m3 = 0;
     integer clip_hi = 0, clip_lo = 0, base, noise, k;
     integer moves [0:24];
     reg [24:0] seen = 0;
     reg armed = 0, running = 0;
     always @(negedge clk) begin
-        if (armed && (dut.acc !== r_acc || dut.ya !== r_ya || dut.yb !== r_yb)) begin
+        if (armed && (dut.acc !== r_acc || dut.ya !== r_ya || (pair && dut.yb !== r_yb))) begin
             wrong = wrong + 1;
             if (wrong <= 6)
                 $display("FAIL acfilter: ac %0d ilv %0d src %0d, clock %0d after the clear: acc %h ya %0d yb %0d,",
@@ -132,11 +137,13 @@ module tb_acfilter;
     initial begin
         run(5'd20, 1'b0, 1'b0, 1'b0);
         run(5'd20, 1'b0, 1'b1, 1'b0);
-        run(5'd20, 1'b1, 1'b0, 1'b0);
-        run(5'd20, 1'b1, 1'b1, 1'b0);
+        if (pair) begin
+            run(5'd20, 1'b1, 1'b0, 1'b0);
+            run(5'd20, 1'b1, 1'b1, 1'b0);
+        end
         if (!$test$plusargs("short")) begin        // run.py gives +short to Icarus and with --quick
             run(5'd24, 1'b0, 1'b1, 1'b0);
-            run(5'd31, 1'b1, 1'b0, 1'b1);
+            run(5'd31, pair, 1'b0, 1'b1);
         end
         if (clip_hi == 0 || clip_lo == 0) begin
             $display("FAIL acfilter: no output clipped (%0d high, %0d low)", clip_hi, clip_lo);

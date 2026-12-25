@@ -52,11 +52,16 @@ module tb_flip;
                            .addr(t_addr), .gnt(t_gnt), .val(t_val), .rdata(rdata), .below(below));
 
     integer errors = 0, dones = 0, news = 0, begins = 0, begins_busy = 0, waited = 0;
-    reg     waiting_d = 0;
+`ifdef LS_FORMS
+    localparam late = 1;                    // the HDS2202S's looks for a clock whether a pass is in its way: no wait yet
+`else
+    localparam late = 0;
+`endif
+    reg [1:0] waiting_d = 0;
     always @(posedge clk) begin
         if (trc.swap) dones <= dones + 1;
-        if (acq.waiting && !waiting_d) waited <= waited + 1;
-        waiting_d <= acq.waiting;
+        if (acq.waiting && (late ? waiting_d == 2'b01 : !waiting_d[0])) waited <= waited + 1;
+        waiting_d <= {waiting_d[0], acq.waiting};
         if (r_new) news <= news + 1;
         if (w_begin) begins <= begins + 1;
         if (w_begin && trc.busy) begins_busy <= begins_busy + 1;

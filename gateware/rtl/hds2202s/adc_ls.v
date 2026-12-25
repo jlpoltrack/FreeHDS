@@ -6,7 +6,7 @@
 module adc_ls #(parameter [7:0] HALF = 8'd200) (
     input              clk,
     input              rst,
-    input              alive,       // the system PLL's lock, straight from it
+    input              alive,       // the system PLL's lock and edges on clk: straight from hds2202s_top.v
     input              open,        // the lock's ADC group: shut, the lines rest and the core goes back to its own clock
     input              wr,
     input              wr_hw,
@@ -15,7 +15,7 @@ module adc_ls #(parameter [7:0] HALF = 8'd200) (
     input      [7:0]   ra,
     output     [15:0]  rd,
     input      [127:0] lines,       // {CH1's lane, CH2's}
-    input      [15:0]  state,       // {slips, 0, steady; taken, good, locked: from other clocks}
+    input      [11:0]  state,       // {slips, steady; taken, good, locked: from other clocks}
     output reg         run,         // the ADC's PLL out of reset
     output reg         want,        // the core onto the ADC's clock
     output     [2:0]   pin_ctl,     // {P7, R7, R5}: stock's F9, R5 its bit 0 turned
@@ -41,6 +41,7 @@ module adc_ls #(parameter [7:0] HALF = 8'd200) (
     reg [15:0] rd4;                 // 50 to 53, by the address's low bits; whether it is one of them
     reg        in4;
     initial {rd4, in4} = 17'd0;
+    initial {s_a, s_b} = 128'd0;
     // The writes, a clock on: the bus's registers stand far from the converter's pads (timing)
     reg        w_ctl, w_clock, w_data, w_low, w_adc, w_chip;
     reg [15:0] w_d;
@@ -115,11 +116,10 @@ module adc_ls #(parameter [7:0] HALF = 8'd200) (
         end
         if (rst) test <= 1'b0;
 
-        rd4 <= ra[1:0] == 2'd0 ? {state[15:8], state[3], s2, 2'b00, want, run} :    // LS_CLOCK
+        rd4 <= ra[1:0] == 2'd0 ? {state[11:4], state[3], s2, 2'b00, want, run} :    // LS_CLOCK
                ra[1:0] == 2'd1 ? {14'd0, test, 1'b0} :                              // ADC_DATA
                ra[1:0] == 2'd2 ? {s_b[7:0], s_a[7:0]} : {busy, 12'd0, ctl};         // ADC_LIVE, LS_CTL
         in4 <= ra[7:2] == 6'h14;
     end
     assign rd = rd4 & {16{in4}};
-    wire unused = &{1'b0, state[7:4]};
 endmodule

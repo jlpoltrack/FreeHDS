@@ -23,6 +23,9 @@ module tb_place;
             if (i % 5 == 0) sub = per - 1;
             if (i % 7 == 0) sub = 0;
             lane = $random;
+`ifdef LS_FORMS
+            lane = 0;                               // no interleaving there
+`endif
             back = $random;
             num  = $signed({15'd0, sub}) * 256 + (lane ? 256 : 0) - $signed({32'd0, back});
             want = num / $signed({15'd0, per});     // towards 0
