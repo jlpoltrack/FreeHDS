@@ -1,13 +1,15 @@
 // Simulation model of Anlogic's EG_PHY_PLL, the parts pll_125.v uses: feedback from the VCO, outputs 0 and 1 at the
 // frequency the dividers give for the measured reference, lock 1 us after the reference starts and gone when it stops,
-// and output 1 moved by 1/8 of the VCO's period at each rising psstep (psdown: earlier). Not Anlogic's code.
+// and output 1 moved by 1/8 of the VCO's period at each rising psstep (psdown: earlier). And adc_front.v's: feedback from output 0,
+// outputs 1 and 2 at their own dividers and phases, no output in reset, a reference that comes and goes. Not Anlogic's code.
 `timescale 1ns/1ps
 module EG_PHY_PLL #(
     parameter FIN = "", parameter REFCLK_DIV = 1, parameter FBCLK_DIV = 1, parameter FEEDBK_MODE = "",
     parameter FEEDBK_PATH = "",
     parameter CLKC0_ENABLE = "", parameter CLKC0_DIV = 1, parameter CLKC0_CPHASE = 0, parameter CLKC0_FPHASE = 0,
     parameter CLKC1_ENABLE = "DISABLE", parameter CLKC1_DIV = 1, parameter CLKC1_CPHASE = 0, parameter CLKC1_FPHASE = 0,
-    parameter DPHASE_SOURCE = "DISABLE",
+    parameter CLKC2_ENABLE = "DISABLE", parameter CLKC2_DIV = 1, parameter CLKC2_CPHASE = 0, parameter CLKC2_FPHASE = 0,
+    parameter DPHASE_SOURCE = "DISABLE", parameter GMC_TEST = 0,
     parameter STDBY_ENABLE = "", parameter PLLRST_ENA = "", parameter SYNC_ENABLE = "",
     parameter GMC_GAIN = 0, parameter ICP_CURRENT = 0, parameter KVCO = 0, parameter LPF_CAPACITOR = 0,
     parameter LPF_RESISTOR = 0
@@ -19,6 +21,7 @@ module EG_PHY_PLL #(
     output extlock, psdone,
     output [4:0] clkc
 );
+    localparam EXT = FEEDBK_PATH == "CLKC0_EXT";
     real was, ref_ns, vco_ns;
     reg c0, locked;
     integer edges;
@@ -29,21 +32,23 @@ module EG_PHY_PLL #(
         c0 = 0;
         locked = 0;
         edges = 0;
-        if (FEEDBK_PATH != "VCO_PHASE_0") $fatal(1, "PLL model: only feedback from the VCO");
+        if (FEEDBK_PATH != "VCO_PHASE_0" && FEEDBK_PATH != "CLKC0_EXT") $fatal(1, "PLL model: feedback from elsewhere");
     end
     always @(posedge refclk) begin
         ref_ns = $realtime - was;
         was = $realtime;
         // Feedback: refclk / REFCLK_DIV = VCO / FBCLK_DIV
-        vco_ns = ref_ns * REFCLK_DIV / FBCLK_DIV;
-        edges = edges + 1;
+        vco_ns = ref_ns * REFCLK_DIV / FBCLK_DIV / (EXT ? CLKC0_DIV : 1);
+        edges = reset ? 0 : edges + 1;
+        if (reset || ref_ns > 1000) locked = 0;
+        if (edges > 10) locked = 1;
         if (edges == 10) begin
             if (vco_ns < 0.833 || vco_ns > 3.334) $fatal(1, "PLL model: VCO outside 300-1200 MHz");
             locked = 1;
         end
     end
     always begin
-        if (locked) #(vco_ns * CLKC0_DIV / 2.0) c0 = !c0;
+        if (locked && !EXT) #(vco_ns * CLKC0_DIV / 2.0) c0 = !c0;
         else @(posedge locked);
     end
     reg present;
@@ -59,7 +64,7 @@ module EG_PHY_PLL #(
         step_was = 0;
         busy = 0;
         steps = 0;
-        if (CLKC1_ENABLE == "ENABLE" && (CLKC1_DIV != CLKC0_DIV || CLKC1_CPHASE != CLKC0_CPHASE || CLKC1_FPHASE != 0))
+        if (!EXT && CLKC1_ENABLE == "ENABLE" && (CLKC1_DIV != CLKC0_DIV || CLKC1_CPHASE != CLKC0_CPHASE || CLKC1_FPHASE != 0))
             $fatal(1, "PLL model: output 1 only as output 0");
     end
     always @(c0) c1 <= #(vco_ns / 8.0 * (((steps % (8 * CLKC1_DIV)) + 8 * CLKC1_DIV) % (8 * CLKC1_DIV))) c0;
@@ -72,6 +77,26 @@ module EG_PHY_PLL #(
         if (busy == 3'd2) steps = steps + (psdown ? -1 : 1);
         step_was <= psstep;
     end
-    assign clkc = {3'b000, CLKC1_ENABLE == "ENABLE" ? c1 : 1'b0, c0};
+    // With feedback from output 0: the VCO's eight phases counted from the reference's rise, each output high for the first half of
+    // its division, from its phase on. When the reference stops they go on, until the reset
+    integer n;
+    reg [2:0] e;
+    initial begin
+        n = 0;
+        e = 3'd0;
+    end
+    always begin
+        if (locked && EXT && !reset) begin
+            #(vco_ns / 8.0);
+            n = (n + 1) % (8 * CLKC0_DIV * CLKC1_DIV * CLKC2_DIV);
+            e[0] = ((n + 8 * CLKC0_DIV * 8 - 8 * (CLKC0_CPHASE + 1) - CLKC0_FPHASE) % (8 * CLKC0_DIV)) < 4 * CLKC0_DIV;
+            e[1] = ((n + 8 * CLKC1_DIV * 8 - 8 * (CLKC1_CPHASE + 1) - CLKC1_FPHASE) % (8 * CLKC1_DIV)) < 4 * CLKC1_DIV;
+            e[2] = ((n + 8 * CLKC2_DIV * 8 - 8 * (CLKC2_CPHASE + 1) - CLKC2_FPHASE) % (8 * CLKC2_DIV)) < 4 * CLKC2_DIV;
+        end else begin
+            e = 3'd0;
+            @(posedge locked or negedge reset);
+        end
+    end
+    assign clkc = EXT ? {2'b00, e} : {3'b000, CLKC1_ENABLE == "ENABLE" ? c1 : 1'b0, c0};
     assign psdone = busy == 0;
 endmodule

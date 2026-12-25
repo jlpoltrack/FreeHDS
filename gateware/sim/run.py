@@ -22,6 +22,7 @@ import zlib
 
 import acq_model
 import avg_model
+import fast_model
 import gen_model
 import ref_model
 import start_model
@@ -53,13 +54,22 @@ def tool(name):
     return found
 
 
-def sources():
-    return sorted(str(p) for p in (GW / "rtl").glob("*.v")), sorted(str(p) for p in (GW / "rtl/vendor").glob("*.v"))
+LS_BENCHES = ("fast", "ls", "pick")        # the benches of the HDS2202S's own files (rtl/hds2202s, docs/hds2202s.md)
+
+
+def sources(ls=False):
+    """The design's files and the vendor cells'; the HDS2202S's own only where they are what is built."""
+    rtl = [*(GW / "rtl").glob("*.v"), *((GW / "rtl/hds2202s").glob("*.v") if ls else ())]
+    return sorted(str(p) for p in rtl), sorted(str(p) for p in (GW / "rtl/vendor").glob("*.v"))
+
+
+def includes(ls=False):
+    return ["-I" + str(GW / "rtl"), *(["-I" + str(GW / "rtl/hds2202s")] if ls else []), "-I" + str(OUT)]
 
 
 def bench_files(name):
     """Everything a bench is built from, in the order the simulators take it."""
-    rtl, vendor = sources()
+    rtl, vendor = sources(name in LS_BENCHES)
     models = sorted(str(p) for p in (GW / "sim/models").glob("*.v"))
     shared = [str(GW / "sim/tb/tb_top.v")] if name == "benchtop" else []
     return [str(GW / f"sim/tb/tb_{name}.v"), *shared, str(GW / "sim/tb/mcu_bus.v"), *rtl, *vendor, *models]
@@ -93,7 +103,7 @@ ICARUS_ONLY = {"benchtop": "it checks that the shut groups' balls float",
 
 def vl_build(name, jobs):
     """(binary or None, text): the bench built by Verilator, or the one built before from the same sources."""
-    files = bench_files(name) + sorted(str(p) for p in (GW / "rtl").glob("*.vh")) + [str(OUT / "build_id.vh")]
+    files = bench_files(name) + sorted(str(p) for p in (GW / "rtl").rglob("*.vh")) + [str(OUT / "build_id.vh")]
     version = run([tool("verilator"), "--version"])
     if version.returncode:                      # else its error text would key the build
         return None, version.stdout + "verilator --version FAILED\n"
@@ -107,7 +117,7 @@ def vl_build(name, jobs):
     tmp = home / f"{done.name}.tmp"
     shutil.rmtree(tmp, ignore_errors=True)
     home.mkdir(exist_ok=True)
-    r = run([tool("verilator"), *VL_FLAGS, "-j", str(jobs), "-I" + str(GW / "rtl"), "-I" + str(OUT), "--top-module",
+    r = run([tool("verilator"), *VL_FLAGS, "-j", str(jobs), *includes(name in LS_BENCHES), "--top-module",
              f"tb_{name}", "-Mdir", str(tmp), *bench_files(name)], bench=f"tb_{name}")
     if r.timed_out:                             # its last lines and the timeout, not only the % lines among them
         return None, r.stdout
@@ -126,19 +136,21 @@ SLOW = {"panel": 900, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34,
         "persist": 600, "live": 600, "curve": 140}
 
 
-TOPS = ("fh_top", "fh_bus_top", "fh_bench_top")     # the full image, stage 2's, the later stages' (tools/gw_build.py)
+# The full image, stage 2's, the later stages', the HDS2202S's (tools/gw_build.py)
+TOPS = ("fh_top", "fh_bus_top", "fh_bench_top", "hds2202s_top")
 
 
 def lint():
     """Verilator on the design with the primitives' models, each top; every warning is an error."""
-    rtl, vendor = sources()
     models = sorted(str(p) for p in (GW / "sim/models").glob("*.v"))
     waiver = OUT / "models.vlt"                 # the models are simulation code, not design: only they are waived
     waiver.write_text("`verilator_config\n" + "".join(f'lint_off -file "{m}"\n' for m in models))
     ok = True
     for top in TOPS:
+        ls = top == "hds2202s_top"
+        rtl, vendor = sources(ls)
         r = run([tool("verilator"), "--lint-only", "--timing", "--timescale", "1ns/1ps", "-Wall",
-                 "-I" + str(GW / "rtl"), "-I" + str(OUT), "--top-module", top, str(waiver), *rtl, *vendor, *models],
+                 *includes(ls), "--top-module", top, str(waiver), *rtl, *vendor, *models],
                 bench=top)
         clean = r.returncode == 0 and "%Warning" not in r.stdout
         ok = ok and clean
@@ -210,7 +222,7 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
     else:
         vvp = OUT / f"{name}.vvp"
         r = run([tool("iverilog"), "-g2012", "-Wall", "-Wno-timescale", "-o", str(vvp), "-s", f"tb_{name}",
-                 "-I" + str(GW / "rtl"), "-I" + str(OUT), *bench_files(name)], bench=f"tb_{name}")
+                 *includes(name in LS_BENCHES), *bench_files(name)], bench=f"tb_{name}")
         if r.returncode or r.stdout.strip():           # a warning fails too
             return False, r.stdout
         cmd = [tool("vvp"), "-n", str(vvp)]
@@ -253,6 +265,11 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         (OUT / "acq.out").unlink(missing_ok=True)
         # About one capture in six reads the record kept from the last: ask for one in ten
         args = [f"+cases={OUT}/acq.txt", f"+out={OUT}/acq.out", f"+kept={captures // 10}"]
+    if name == "fast":          # 2 in 100 are refused, and its report wants more than 5 of those
+        fast_cases = fast_model.make(max(captures // 2, 500), seed)
+        (OUT / "fast.txt").write_text("".join(fast_model.text(c) + "\n" for c in fast_cases))
+        (OUT / "fast.out").unlink(missing_ok=True)
+        args = [f"+cases={OUT}/fast.txt", f"+out={OUT}/fast.out"]
     if name == "avg":
         avg_runs = avg_model.make(AVERAGE_RUNS, seed)
         (OUT / "avg.txt").write_text("".join(avg_model.text(r) + "\n" for r in avg_runs))
@@ -280,6 +297,9 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         write_png(OUT / "panel.png", [int(line, 16) for line in (OUT / "panel.hex").read_text().split()])
     if name == "acq" and ok:
         ok, more = acq_report(cases, (OUT / "acq.out").read_text().splitlines())
+        text += more
+    if name == "fast" and ok:
+        ok, more = fast_model.report(fast_cases, (OUT / "fast.out").read_text().splitlines())
         text += more
     if name == "avg" and ok:
         ok, more = avg_model.report(avg_runs, (OUT / "avg.out").read_text().splitlines())

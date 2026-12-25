@@ -283,6 +283,8 @@ def crossings(c):
                 at = fires[0]
                 if i not in seen:
                     seen[i] = (lane, 0 if at is None else 256 * abs(v - at) // abs(v - prev))
+                    if c.get("detail"):       # fast_model.py works the place out among the clock's eight samples
+                        seen[i] = (at, v, prev)
         prev = v
     return seen
 
