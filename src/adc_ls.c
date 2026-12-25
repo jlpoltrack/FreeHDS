@@ -19,6 +19,7 @@
 #define R_LS_CHIP 0x5AU
 
 #define CLOCK_WAIT_MS 500U  // for the ADC's clock after its set-up, and for the core on it
+#define TAKE_MS 2U
 #define WATCH_MS 10U
 #define R_ADC_LIVE 0x52U    // CH2's newest first sample in 15:8, CH1's in 7:0, signed
 #define LOOKS 32U           // main-loop passes, 1 ms apart, that look at the pattern, and samples in each
@@ -118,6 +119,13 @@ SLOW void adc_ls_sleep(void) {
     ls.state = ADC_LS_OFF;
     ls.step = DOWN;
     ls.next = board_millis();
+}
+
+SLOW void adc_ls_forget(void) {
+    ls.state = ADC_LS_OFF;
+    ls.step = CHIP;
+    ls.pattern = ls.bench = false;
+    ls.more_n = 0;
 }
 
 enum adc_ls_state adc_ls_state(void) { return ls.state; }
@@ -335,7 +343,9 @@ void adc_ls_poll(void) {
             break;
         case CORE:
             c = fpga_read(R_LS_CLOCK);
-            if ((c & (LS_TAKEN | LS_STEADY)) == (LS_TAKEN | LS_STEADY)) {
+            if (!(c & LS_TAKEN)) {  // a good clock is taken within 1 us (clock_pick.v), so this one stopped since
+                if (now - ls.since >= TAKE_MS) stopped(c);
+            } else if (c & LS_STEADY) {
                 ls.next = now;
                 if (ls.bench) {
                     on(now);
@@ -345,7 +355,7 @@ void adc_ls_poll(void) {
                 (void)queue_pattern(true);
                 ls.step = LOOK;
             } else if (now - ls.since >= CLOCK_WAIT_MS) {
-                give_up(ADC_LS_NO_CLOCK, "its clock wasn't taken, LS_CLOCK", c);
+                give_up(ADC_LS_NO_CLOCK, "its samples aren't steady, LS_CLOCK", c);
             }
             break;
         case LOOK:

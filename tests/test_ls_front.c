@@ -397,6 +397,41 @@ static void test_bench(void) {
     CHECK(ask(fpga_bench_q_pattern, "") == SCPI_OK && strcmp(answer, "0") == 0, "%s", answer);
 }
 
+// The gateware lost (gwfault.c), or another image found after it: the bench's commands write nothing, whatever the converter was at
+static void refused(const char *when) {
+    unsigned w = g.writes;
+    CHECK(tell(fpga_bench_s_delays, "5,41") == SCPI_ERR_EXEC && tell(fpga_bench_s_delays, "STOC") == SCPI_ERR_EXEC, "%s", when);
+    CHECK(tell(fpga_bench_s_pattern, "ON") == SCPI_ERR_EXEC && tell(fpga_bench_s_end, "") == SCPI_OK, "%s", when);
+    CHECK(ask(fpga_bench_q_adc, "") == SCPI_OK && strncmp(answer, "0,0,0,", 6) == 0, "%s: %s", when, answer);
+    CHECK(g.writes == w && adc_ls_state() == ADC_LS_OFF, "%s: %u writes, 50 is %X", when, g.writes - w, g.reg[0x50]);
+}
+static void test_gone(void) {
+    boot(stock_record, OURS, LS);
+    run(1200);
+    CHECK(tell(fpga_bench_s_delays, "5,41") == SCPI_OK, "a hold");
+    run(1200);
+    scope_down();
+    refused("on");
+    scope_restore();
+    run(1200);
+    CHECK(g.running && adc_ls_state() == ADC_LS_ON && adc_ls_delay(1) == 27U, "again, with our delays");
+    g.has_clock = false;
+    run(6000);
+    CHECK(adc_ls_state() == ADC_LS_FAILED, "given up");
+    scope_down();
+    refused("given up");
+    g.has_clock = true;
+    scope_restore();
+    run(1200);
+    unsigned was, is;
+    (void)scope_adc_fault(&was);
+    g.id0 = 0x1234, g.features = 0;  // stock's, after a reload: no fault said it went
+    scope_restore();
+    refused("stock's image");
+    (void)scope_adc_fault(&is);
+    CHECK(was > 0 && is == was, "stops %u, then %u: told as one more", was, is);
+}
+
 // Rolling, the ring is the record, whatever is set: a new gain and the ADC's clock lost and back leave it one
 static void test_roll(void) {
     boot(stock_record, OURS, LS);
@@ -480,6 +515,7 @@ int main(void) {
     test_away();
     test_roll();
     test_bench();
+    test_gone();
     test_said();
     test_kinds();
     test_fallback();

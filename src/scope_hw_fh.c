@@ -1317,9 +1317,8 @@ SLOW static void fh_away(bool on) {
     if (!on && fh.ls && !fh.off && adc_ls_state() == ADC_LS_FAILED) adc_ls_start();
 }
 SLOW static enum scope_adc_fault fh_adc_fault(unsigned *stops) {
-    if (!fh.ls) return SCOPE_ADC_OK;
-    *stops = adc_ls_stops();
-    if (fh.off || adc_ls_state() != ADC_LS_FAILED) return SCOPE_ADC_OK;
+    *stops = adc_ls_stops();  // under any image: a count that fell would be told as a stop
+    if (!fh.ls || fh.off || adc_ls_state() != ADC_LS_FAILED) return SCOPE_ADC_OK;
     return adc_ls_fault() == ADC_LS_BAD_DATA ? SCOPE_ADC_BAD_DATA : SCOPE_ADC_NO_CLOCK;
 }
 
@@ -2100,6 +2099,7 @@ SLOW static void fh_init(void) {
     bool kin = fh.ls == sc.ls200 && (!fh.ls || scope_hw_read_ours());  // the HDS2202S comes here under any image
     fh.off = version != MAP_VERSION || BENCH_LOCKED || !kin;
     if (fh.off) {
+        adc_ls_forget();
         fh.down = down;  // the clock lost again meanwhile: not up yet, so gwfault.c goes on
         if (!kin) log_printf("the FPGA has no gateware of ours for this board: features %04X, HDS2202S board %u", have, sc.ls200);
         log_printf("FreeHDS gateware map %u, this build drives %u: left locked, nothing written", version,
@@ -2171,6 +2171,7 @@ static enum scope_fpga_state fh_fpga(void) {
 
 static void fh_down(void) {
     fh.off = fh.down = true;
+    adc_ls_forget();
     fh.rec.ok = false;
     fh.started = fh.drawing = fh.stop_pending = fh.att_wait = false;
 }

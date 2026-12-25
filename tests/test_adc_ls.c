@@ -20,6 +20,9 @@ static uint16_t low, ctl, ls_clock;
 static uint32_t busy_until;
 static bool has_clock = true, clobbered;  // the ADC's clock comes; a word was sent while one was on its way
 static uint32_t core_at;                  // since when the core has been asked onto it
+static unsigned blinks;                   // so many asks that find the clock gone for a moment 10 us later, and good again
+static bool fell;                         // then the core stays off it until asked anew
+static bool steady = true;
 
 static void add(int to, uint32_t word) {
     if (n < sizeof got / sizeof got[0]) got[n].at = now, got[n].to = to, got[n++].word = word;
@@ -33,7 +36,7 @@ void fpga_write(uint8_t r, uint16_t v) {
         if (r == 0x59) ls_adc_word((uint32_t)v << 16 | low);
     } else if (r == 0x53) ctl = v, add(STOCK_CTL, v);
     else if (r == 0x50) {
-        if ((v & 3U) == 3U && (ls_clock & 3U) != 3U) core_at = us;
+        if ((v & 3U) == 3U && (ls_clock & 3U) != 3U) core_at = us, fell = blinks > 0, blinks -= fell;
         ls_clock = v;
     } else CHECK(!"a register that isn't the converter's");
 }
@@ -44,7 +47,7 @@ uint16_t fpga_read(uint8_t r) {
     if (r != 0x50) return 0xFFFFU;
     uint16_t v = ls_clock & 3U;
     if (has_clock && (v & 1U)) v |= 0x30U;                                       // locked, good
-    if (has_clock && (v & 2U) && us - core_at > 3U) v |= 0xC0U;                  // taken, steady
+    if (has_clock && (v & 2U) && us - core_at > 3U && !(fell && us - core_at > 10U)) v |= steady ? 0xC0U : 0x40U;  // taken, steady
     return v;
 }
 uint32_t board_millis(void) { return now; }
@@ -209,6 +212,25 @@ static void test_clock_lost(void) {
     bool gain = false;  // and the gains, lost with the reset
     for (unsigned i = before; i < n; i++) gain = gain || got[i].word == 0x01020639U;
     CHECK(gain);
+}
+
+// It stops right after the core went onto it: counted like any other stop, so the generator's end is told, though the clock
+// is good again at the next look; samples that never line up are no stop
+static void test_lost_at_once(void) {
+    unsigned stops = adc_ls_stops();
+    begin();
+    blinks = 1;
+    run(1000);
+    CHECK(adc_ls_stops() == stops + 1U && strstr(logged, "stopped") && adc_ls_state() == ADC_LS_STARTING);
+    run(1000);
+    CHECK(adc_ls_stops() == stops + 1U && adc_ls_state() == ADC_LS_ON);
+    steady = false;
+    begin();
+    run(5000);
+    CHECK(adc_ls_stops() == stops + 1U && adc_ls_state() == ADC_LS_FAILED && adc_ls_fault() == ADC_LS_NO_CLOCK && strstr(logged, "steady"));
+    steady = true;
+    begin();
+    run(1500);
 }
 
 static unsigned count(int to, uint32_t word) {
@@ -456,6 +478,7 @@ int main(void) {
     test_gains();
     test_no_clock();
     test_clock_lost();
+    test_lost_at_once();
     test_wires();
     test_stock_words();
     test_delays();

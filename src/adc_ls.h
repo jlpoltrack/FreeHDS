@@ -14,6 +14,7 @@ enum adc_ls_fault { ADC_LS_FINE, ADC_LS_NO_CLOCK, ADC_LS_BAD_DATA };  // what th
 
 void adc_ls_start(void);                   // from the beginning, with the ADC's group open
 void adc_ls_sleep(void);                   // off, as stock does it, from ON only; adc_ls_start() wakes it
+void adc_ls_forget(void);                  // the gateware is gone: OFF with nothing written, the bench's commands refused
 void adc_ls_poll(void);                    // every main-loop pass
 enum adc_ls_state adc_ls_state(void);
 enum adc_ls_fault adc_ls_fault(void);
