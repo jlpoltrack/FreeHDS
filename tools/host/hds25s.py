@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime
-import fcntl
 import math
 import os
 import pathlib
@@ -14,6 +13,12 @@ import numpy as np
 import usb.backend.libusb1
 import usb.core
 import usb.util
+
+try:
+    import fcntl
+except ImportError:  # Windows (untested there)
+    import msvcrt
+    fcntl = None
 
 if __package__:
     from .memdepth import depth_back
@@ -63,12 +68,24 @@ class BusyError(HDS25SError):
     pass
 
 
+def _lock_file(f):
+    """The whole file on Linux and macOS. Windows keeps others from reading a locked byte, so there one far behind the text."""
+    if fcntl:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return
+    os.lseek(f.fileno(), 1 << 20, os.SEEK_SET)
+    try:
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError as e:
+        raise BlockingIOError(e.errno, e.strerror) from None
+
+
 def _lock():
     """One session at a time, over USB or BLE: two would interleave commands and replies."""
     LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
     f = open(LOCK_PATH, "a+")
     try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _lock_file(f)
     except BlockingIOError:
         f.seek(0)
         who = f.read().strip() or "unknown"

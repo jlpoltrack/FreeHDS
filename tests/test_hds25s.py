@@ -2,6 +2,7 @@
 import datetime
 import math
 import struct
+import subprocess
 import sys
 import time
 import unittest
@@ -416,6 +417,36 @@ class Tests(unittest.TestCase):
                 hds25s.HDS25S(link=FakeLink(lambda c: b""))
             first.close()
             hds25s.HDS25S(link=FakeLink(lambda c: b"")).close()   # free again after close
+
+    def test_without_fcntl(self):
+        """As on Windows: the tools import, and the lock takes one byte behind the text (a stand-in for msvcrt, not Windows)."""
+        code = """if 1:
+            import multiprocessing, os, pathlib, subprocess, sys, tempfile, types  # these look for msvcrt themselves
+            import numpy, usb.backend.libusb1, usb.core
+            held = []
+            def locking(fd, mode, n):
+                assert (mode, n, os.lseek(fd, 0, os.SEEK_CUR)) == (2, 1, 1 << 20)
+                if held:
+                    raise PermissionError(13, "Permission denied")
+                held.append(fd)
+            sys.modules["fcntl"] = None
+            sys.modules["msvcrt"] = types.SimpleNamespace(locking=locking, LK_NBLCK=2)
+            sys.path[:0] = sys.argv[1:]
+            import gateware, hds25s, oscupdate
+            with tempfile.TemporaryDirectory() as d:
+                hds25s.LOCK_PATH = pathlib.Path(d) / "cache" / "lock"
+                f = hds25s._lock()
+                assert hds25s.LOCK_PATH.read_text() == f"pid {os.getpid()}"
+                try:
+                    hds25s._lock()
+                except hds25s.BusyError as e:
+                    print(e)
+                f.close()
+            """
+        tools = Path(hds25s.__file__).resolve().parents[1]
+        r = subprocess.run([sys.executable, "-c", code, str(tools), str(tools / "host")], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, r"in use by another process \(pid \d+\)")
 
     def test_busy_closes_the_callers_link(self):
         import tempfile
