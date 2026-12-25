@@ -11,6 +11,7 @@ docs/gateware-bench.md rule 5). tools/gw_build.py runs it on each stage's image 
 tools/gateware.py write runs it again.
 """
 import csv
+import hashlib
 import pathlib
 import sys
 
@@ -19,6 +20,7 @@ import trace
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 MAP = ROOT / "out/fabric/fabric-map.json"
+MAP_SHA = "04f77a3f60798d8a4f4d3cabef76544ee8e2567732209f54b293179e2a9f6506"    # ours (docs/development.md), as in gw_bench.py
 NE, NOE = "D14", "E15"
 # Outputs an image may drive beside the bus's data: the groups that passed their bench stage and the one under test
 # (owner, 2026-12-19; AGENTS.md). Grows by one group a stage, with gateware/rtl/fh_bench_top.v.
@@ -28,6 +30,16 @@ OPENED = ("lcd_clk", "lcd_hsync", "lcd_vsync", "lcd_de", "lcd_rgb", "lcd_reset",
           "backlight", "buzzer", "probe_comp", "meter", "adc_clk_a", "adc_clk_b",
           "fe_gain", "fe_dc", "fe_bwl", "fe_pos", "fe_att", "adc_route",
           "dac_d", "dac_clk", "gen_off", "gen_range", "gen_offset")
+
+
+def map_warning():
+    """What to tell of a chip map that isn't ours, or None. Not a refusal: one made anew with TD, from other designs or by
+    another release, is another file and may be as good."""
+    sha = hashlib.sha256(MAP.read_bytes()).hexdigest()
+    if sha == MAP_SHA:
+        return None
+    return (f"WARNING: {MAP.name} isn't the chip map this check was tested with (SHA-256 {sha[:16]}..., ours {MAP_SHA[:16]}...). "
+            "If you made it yourself with TD, say so with the result; if it is a copy, it is damaged or old: fetch it again")
 
 
 def signal_balls(names):

@@ -74,6 +74,8 @@ a simulated chip on 2026-12-17 (`src/fpgaflash.c`, `src/gateware.c`, `tools/gate
   the sync word as the very last command, and a wrong CRC at the end erases it again. No staging area is needed, as golden and the backup are both there.
 - **`write` reads an image's balls first** (`fpgaio.py`) and refuses one that can drive any but the 16 data and 11 other bus balls.
   Our full gateware gets its list with `pins.adc`.
+- **`write`, `prove` and `test-golden` ask the scope's model first** (`*IDN?`) and refuse an image for the other board, told by its stock CRC or its balls, and any image
+  on a model unknown here: the HDS2202S has other balls, and the firmware doesn't look at what a host writes. `keep` and `restore` copy only what the FPGA's flash holds.
 - **The scope does not need the FPGA for USB:** every wait for it in the loader and the main image has a time limit (found
   by reading the code, not tried). So with a bad image in both slots the screen stays dark, but after about 6 s the
   scope answers over USB and `write` or `restore` works. Owon's bootloader waits for the FPGA without limit only in its
@@ -138,7 +140,7 @@ What an install does, in order, each step only if the one before was good:
 
 1. Sums the stored image. A wrong CRC: the header is erased and nothing is written to the FPGA's flash.
 2. Sums golden. If it isn't stock's, the primary slot must be: then it is copied to golden and compared. Stock's image is known by the
-   CRC-32 of its slot (`GWI_STOCK_CRC`: V8, the same on the owner's HDS25S and HDS242S; `tools/gateware.py check-crc` compares it with a backup file;
+   CRC-32 of its slot (`GWI_STOCK_CRC`: V8, the same on the owner's HDS25S and HDS242S; `tools/gateware.py check-crc` compares a backup file with either board's;
    the HDS2202S's board has its own, `GWI_STOCK_CRC_LS`: [hds2202s.md](hds2202s.md#installing-it)); any other image is refused.
 3. **On a unit's first install, proves the way back** (AGENTS.md's rule, as `gateware.py prove`): stock's image is written to the
    primary slot from golden, every sector erased and programmed although it was equal (`ff_prove`), compared, and its CRC checked

@@ -16,9 +16,10 @@
                                                # proven against stock's image in that scope's own dump (docs/hds2202s.md)
     python tools/gateware.py check-crc         # no scope: is the backup's stock image the one the firmware knows?
 
-Run with this repo's .venv. --backup names the FPGA flash dump that tools/re/backup.py made over SWD: the stock image is
-known by it, and nothing is written without it. The steps marked once go in this order; write refuses anything but stock's
-image until prove has succeeded for this dump, and any image that drives a ball it must not. Stock's gateware can't load another image by itself: after a first write, switch the scope off and on.
+Run with this repo's .venv. --backup names the FPGA flash dump that tools/re/backup.py made over SWD (it refuses an
+HDS2202S: read makes that one's): the stock image is known by it, and nothing is written without it. The steps marked
+once go in this order; write refuses anything but stock's image until prove has succeeded for this dump, any image that drives a ball it must not, and one for another board than
+the scope's (its *IDN?; a model unknown here gets none). Stock's gateware can't load another image by itself: after a first write, switch the scope off and on.
 How it works and what is untested: docs/gateware.md "Gateware store".
 """
 import argparse
@@ -48,6 +49,7 @@ TRIES = 8                    # lines in a row that got no further
 BACK_S = 25.0                # after a reload: how long the scope may take to answer again
 PEEK = 0x10000               # of a slot: enough to tell its image from another
 LS_BOARD = 0x100             # in an HDS2202S image's map version (src/gwinstall.h GWI_BOARD_LS)
+BOARDS = ("the HDS25, HDS242 and HDS272", "the HDS2202S")     # by whether it is the HDS2202S's
 PINMAP = ROOT / "out/pinmap/pinmap.bin"
 ERR = hds25s.HDS25SError
 
@@ -65,31 +67,66 @@ def image_ok(img: bytes) -> str | None:
     return None
 
 
-def used_balls(img: bytes, what: str = "its") -> dict:
-    """{ball: fpgaio's reading} of every ball the image uses."""
+def all_balls(img: bytes, what: str = "its") -> dict:
+    """{ball: fpgaio's reading} of every ball, those the image doesn't use too."""
     try:
         bits, _ = fpgaio.parse(img, None)
     except (ValueError, IndexError) as e:
         raise ERR(f"{what} balls can't be read: {e}") from None
-    used = {b: r for b, r in fpgaio.decode(bits, fpgaio.load_db()).items() if r["direction"] != "unused"}
-    if not used:
+    read = fpgaio.decode(bits, fpgaio.load_db())
+    if all(r["direction"] == "unused" for r in read.values()):
         raise ERR(f"no ball is used in {'it' if what == 'its' else what[:-2]}: not a design for this board, or it can't be read")
-    return used
+    return read
 
 
-def map_needed():
+def used_balls(img: bytes) -> dict:
+    """{ball: fpgaio's reading} of every ball the image uses."""
+    return {b: r for b, r in all_balls(img).items() if r["direction"] != "unused"}
+
+
+def map_needed(say=print):
     if not drivers.MAP.exists():
         raise ERR(f"{drivers.MAP} is missing, so what the image can drive can't be proven (docs/development.md)")
+    if drivers.map_warning():
+        say(drivers.map_warning())
+
+
+def ls_balls(used: dict) -> bool:
+    """An HDS2202S's image by its balls: K3 takes its converter's clock, a pair; the other boards' drive a relay there."""
+    k3 = used.get("K3")
+    return bool(k3 and k3["direction"] == "in" and k3["diff"])
 
 
 def is_ls(img: bytes) -> bool:
-    """An image for the HDS2202S: K3 takes its converter's clock, a pair; the other boards' images drive a relay there.
-    One that can't be read is none: balls_refused says so."""
+    """An image for the HDS2202S. One that can't be read is none: balls_refused says so."""
     try:
-        k3 = used_balls(img).get("K3")
+        return ls_balls(used_balls(img))
     except ERR:
         return False
-    return bool(k3 and k3["direction"] == "in" and k3["diff"])
+
+
+def stock_crc(ls: bool) -> int | None:
+    """The CRC by which the firmware knows a board's stock image, None if src/ has none."""
+    m = re.search(r"#define GWI_STOCK_CRC%s 0x(\w{8})U" % ("_LS" if ls else ""), (ROOT / "src/gwinstall.h").read_text())
+    return int(m[1], 16) if m else None
+
+
+def image_board(img: bytes, b) -> bool:
+    """Whether an image to be written is the HDS2202S's: the backup B's own by its slot's CRC, else by its balls."""
+    for ls in (False, True):
+        if img == b.slot[:len(img)] and b.crc == stock_crc(ls):
+            return ls
+    return ls_balls(used_balls(img))    # one that can't be read raises: it is for no board
+
+
+def scope_board(idn: str) -> bool:
+    """Whether the scope that answers IDN is an HDS2202S; a model not known here (src/model.c) is refused."""
+    f = (idn.split(",") + ["", ""])[:2]
+    if f[0] == "FreeHDS" and re.fullmatch(r"HDS(25|242|252|272)S?", f[1]):
+        return False
+    if f[0] == "FreeHDS" and re.fullmatch(r"HDS2202S?", f[1]):
+        return True
+    raise ERR(f"the scope says it is {idn!r}, a model whose balls aren't known here: nothing written")
 
 
 def ls_stock(dump) -> dict:
@@ -101,36 +138,68 @@ def ls_stock(dump) -> dict:
     data = Path(dump).read_bytes()
     if len(data) != SIZE:
         raise ERR(f"{dump}: {len(data)} bytes, the FPGA's flash has {SIZE}")
-    known = re.search(r"GWI_STOCK_CRC_LS 0x(\w{8})U", (ROOT / "src/gwinstall.h").read_text())
-    if not known:
+    known = stock_crc(True)
+    if known is None:
         raise ERR("src/gwinstall.h doesn't know the HDS2202S's stock image (GWI_STOCK_CRC_LS), so none can be told from another")
     for at in (0, GOLDEN):
-        if zlib.crc32(data[at:at + SLOT]) == int(known[1], 16):
-            return used_balls(data[at:at + SLOT], "stock's")
-    raise ERR(f"{dump}: neither slot holds the stock image the firmware knows for the HDS2202S (CRC {known[1]})")
+        if zlib.crc32(data[at:at + SLOT]) == known:
+            return all_balls(data[at:at + SLOT], "stock's")
+    raise ERR(f"{dump}: neither slot holds the stock image the firmware knows for the HDS2202S (CRC {known:08X})")
 
 
-def ls_refused(used: dict, stock: dict, path: Path, say=print) -> list[str]:
-    """What an HDS2202S's image could drive that stock's doesn't, or drives otherwise: a ball out only where stock drives it
-    out, both ways only the bus's data, each with stock's standard, strength, slew and pull, the data in reads alone."""
-    bad = []
-    for b, r in used.items():
-        if r["direction"] == "in":
+def ls_differences(ours: dict, stock: dict) -> tuple[list[str], list[str]]:
+    """Where an HDS2202S's image has a ball otherwise than stock's, and the balls stock drives and it doesn't. A ball goes out
+    only where stock's does, both ways only the bus's data, each with stock's standard, strength, slew and pull. An input
+    of stock's has stock's standard and pull, or if ours doesn't use it that pull. What only ours reads is no matter."""
+    bad, left = [], []
+    for b, r in sorted(ours.items()):
+        have, way = stock[b], r["direction"]
+        its = have["direction"]
+        if way not in ("in", "unused"):
+            if way != its or way != ("in/out" if b in drivers.trace.DATA else "out"):
+                bad.append(f"{b} ({way}, stock's {its})")
+                continue
+            keys = ("standard", "drive", "slew", "pull")
+        elif its == "in":
+            keys = ("diff", "standard", "pull") if way == "in" else ("pull",)
+        else:
+            if its != "unused":
+                left.append(b)
             continue
-        have = stock.get(b, {"direction": "unused"})
-        if r["direction"] != have["direction"] or r["direction"] != ("in/out" if b in drivers.trace.DATA else "out"):
-            bad.append(f"{b} ({r['direction']}, stock's {have['direction']})")
-            continue
-        bad += [f"{b} ({k} {r[k]}, stock's {have[k]})" for k in ("standard", "drive", "slew", "pull") if r[k] != have[k]]
-    if bad:
-        return bad
-    map_needed()
+        bad += [f"{b} ({way}, {k} {told(r[k])}, stock's {its}, {told(have[k])})" for k in keys if r[k] != have[k]]
+    return bad, left
+
+
+def told(v) -> str:
+    return "/".join(v) or "?" if isinstance(v, list) else v or "single"
+
+
+def ls_refused(img: bytes, stock: dict, path: Path, not_driven: str, say=print):
+    """Raises unless an HDS2202S's image can be held for stock's (ls_differences), its data balls drive in reads alone, and
+    NOT_DRIVEN names exactly the balls that stock drives and it doesn't. Everything found is told at once."""
+    ours = all_balls(img)
+    bad, left = ls_differences(ours, stock)
+    named = set(not_driven.replace(",", " ").split())
     out = {b for b, r in stock.items() if r["direction"] == "out"}
-    bad = drivers.faults(str(path), out=out)
-    left = sorted(b for b in out if used.get(b, {"direction": "unused"})["direction"] != "out")
-    if left and not bad:
-        say(f"note: stock drives {', '.join(left)} and this image doesn't")
-    return bad
+    if not bad:
+        map_needed(say)
+        bad = drivers.faults(str(path), out=out)
+    why = [f"not as stock's image for the HDS2202S has them: {', '.join(bad)}"] if bad else []
+    if set(left) - named:
+        why.append("stock's image drives balls that this one leaves alone, and nothing but a pull holds what hangs on them then: " + ", ".join(
+            f"{b} (stock's {stock[b]['direction']}, {told(stock[b]['standard'])}, drive {told(stock[b]['drive'])}, here "
+            f"{ours[b]['direction']}, {ours[b]['pull']})" for b in left if b not in named)
+            + f". Once each is known to do no harm: --not-driven {','.join(left)}")
+    if named - set(left):
+        why.append(f"--not-driven names {', '.join(sorted(named - set(left)))}, which stock doesn't drive or this image does")
+    if why:
+        raise ERR(f"{path}: " + "\n  ".join(why) + "\nNothing packed. Please send us this whole message (PR #7): it says nothing "
+                  "of your scope but how Owon's image uses these balls")
+    only = sorted(b for b, r in ours.items() if r["direction"] == "in" and stock[b]["direction"] == "unused")
+    if only:
+        say(f"note: this image reads {', '.join(only)}, which stock's doesn't use")
+    if left:
+        say(f"note: stock drives {', '.join(left)} and this image doesn't, as --not-driven allows")
 
 
 def balls_refused(img: bytes, path: Path) -> list[str]:
@@ -275,7 +344,15 @@ class Gateware:
         self.order(f":SYST:GATE:REST {b.crc:08X}")
         self.wait("copying the golden image back")
 
+    def right_board(self, img: bytes, b: Backup):
+        """The balls differ, and the firmware's write by a host doesn't look at them: refused before anything is erased."""
+        idn = self.s.query("*IDN?")
+        ours = image_board(img, b)
+        if scope_board(idn) != ours:
+            raise ERR(f"the image is for {BOARDS[ours]}, this scope is an {idn.split(',')[1]}: nothing written")
+
     def begin(self, img: bytes, b: Backup):
+        self.right_board(img, b)
         self.order(f":SYST:GATE:BEG {len(img)},{zlib.crc32(img):08X},{b.crc:08X}")
         self.wait("checking golden, erasing the primary slot", "receiving")
 
@@ -373,11 +450,17 @@ def back(connect, sent: float, gone: str = "", say=print, seconds: float = BACK_
 
 
 def check_crc(path: Path, say=print) -> int:
-    """Is the backup's stock image the one the firmware knows (GWI_STOCK_CRC)? Reads the file, says match or no match."""
-    known = re.search(r"#define GWI_STOCK_CRC 0x([0-9A-F]{8})U", (ROOT / "src/gwinstall.h").read_text())
-    same = int(known[1], 16) == Backup(path).crc
-    say("match" if same else "no match")
-    return 0 if same else 1
+    """Is the backup's stock image one the firmware knows, either board's (GWI_STOCK_CRC, _LS)? Reads the file, says
+    match, and for which board if it is the HDS2202S's, or no match."""
+    crc = Backup(path).crc
+    if crc == stock_crc(False):
+        say("match")
+    elif crc == stock_crc(True):
+        say(f"match, for {BOARDS[True]}")
+    else:
+        say("no match")
+        return 1
+    return 0
 
 
 def pack(a, say=print) -> int:
@@ -393,10 +476,10 @@ def pack(a, say=print) -> int:
         raise ERR("the mapping gateware is for the bench: write it")
     ls, version = is_ls(img), a.map_version
     if ls:
-        bad = ls_refused(used_balls(img), ls_stock(getattr(a, "backup", None)), Path(a.file), say)
-        if bad:
-            raise ERR(f"{a.file}: not as stock's image for the HDS2202S has them: {', '.join(bad)}")
+        ls_refused(img, ls_stock(getattr(a, "backup", None)), Path(a.file), a.not_driven or "", say)
         version |= LS_BOARD
+    elif getattr(a, "not_driven", None):
+        raise ERR(f"{a.file}: --not-driven is for an HDS2202S's image, and this isn't one")
     elif version & LS_BOARD:
         raise ERR(f"{a.file}: map version {version} is an HDS2202S's, the image isn't")
     bad = [] if ls else balls_refused(img, Path(a.file))
@@ -478,6 +561,7 @@ def command(a, connect, say=print) -> int:
     elif a.cmd == "test-golden":
         if g.slots(b.crc) != (True, True):
             raise ERR("both slots must hold stock's image: keep first, or restore")
+        g.right_board(b.slot, b)    # before the note, which says that the slot was emptied
         b.note("emptied")
         g.begin(b.slot, b)
         say("the primary slot is empty. Switch the scope off and on, then run status: 'stock' means the fallback works, "
@@ -515,6 +599,8 @@ def main(argv=None) -> int:
     ap.add_argument("--map-version", type=int, default=1, help="pack: its VERSION register (default 1; an HDS2202S's gets 256 more)")
     ap.add_argument("--backup", help="the FPGA flash's dump (default: the only out/backup/*/fpgaflash.bin, else out/firmware/'s;"
                                     " pack needs it for an HDS2202S's image, and has no default)")
+    ap.add_argument("--not-driven", metavar="BALL,BALL", help="pack, an HDS2202S's image: the balls that stock's image drives and "
+                                                              "this one may leave alone, each named (the refusal lists them)")
     ap.add_argument("--ble", nargs="?", const="HDS25S", help="over the BLE bridge (its name)")
     a = ap.parse_args(argv)
     if a.cmd == "pack":

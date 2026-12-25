@@ -25,7 +25,7 @@ import oscupdate  # noqa: E402
 SERVER = sys.argv.pop(1) if len(sys.argv) > 1 else None
 gateware.time.sleep = lambda s: None  # nothing to wait for: the fake scope's clock moves with each line
 NONE, STOCK, FREEHDS = "0", "1", "2"
-REAL_CHECK = gateware.balls_refused
+REAL_CHECK, REAL_BOARD = gateware.balls_refused, gateware.image_board
 MADE = gateware.ROOT / "out"
 
 
@@ -34,9 +34,29 @@ def image(n, seed):
     return (b"\xff" * 32 + gateware.START + r.randbytes(n))[:n]
 
 
+def forge(slot, name="GWI_STOCK_CRC"):
+    """The slot with its last four bytes chosen so that its CRC is the one of src/gwinstall.h's NAME"""
+    want = int(re.search(name + r" 0x(\w{8})U", (gateware.ROOT / "src/gwinstall.h").read_text())[1], 16)
+    step = []
+    for i in range(256):
+        v = i
+        for _ in range(8):
+            v = v >> 1 ^ (0xEDB88320 if v & 1 else 0)
+        step.append(v)
+    back = {v >> 24: i for i, v in enumerate(step)}
+    reg = want ^ 0xFFFFFFFF
+    for _ in range(4):
+        i = back[reg >> 24]
+        reg = (reg ^ step[i]) << 8 & 0xFFFFFFFF | i
+    now = zlib.crc32(slot[:-4]) ^ 0xFFFFFFFF
+    out = slot[:-4] + (reg ^ now).to_bytes(4, "little")
+    assert zlib.crc32(out) == want
+    return out
+
+
 class Link:
     """The server as a USB link; every LOSE-th reply is lost and every DAMAGE-th line of the image arrives wrong."""
-    binary = True
+    binary, model = True, b"HDS25S"
 
     def __init__(self, chip, what, cut=-1, lose=0, damage=0):
         self.p = subprocess.Popen([SERVER, str(chip), what, str(cut)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -60,7 +80,7 @@ class Link:
         self.asked = False
         if len(head) < 4:
             raise TimeoutError
-        data = self.p.stdout.read(struct.unpack("<I", head)[0])
+        data = self.p.stdout.read(struct.unpack("<I", head)[0]).replace(b"FreeHDS,HDS25S,", b"FreeHDS,%s," % self.model)
         self.n += 1
         if self.lose and self.n % self.lose == 0:
             raise TimeoutError
@@ -82,7 +102,10 @@ class Link:
 
 class ScopeTest(unittest.TestCase):
     def setUp(self):
-        gateware.balls_refused = lambda img, path: []  # the images here are random bytes; test_balls has the real check
+        # the images here are random bytes; test_balls and test_boards have the real checks
+        gateware.balls_refused = lambda img, path: []
+        gateware.image_board = lambda img, b: False
+        self.model = b"HDS25S"
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         d = Path(self.dir.name)
@@ -99,6 +122,7 @@ class ScopeTest(unittest.TestCase):
 
         def connect():
             links.append(Link(self.chip, what, **kw))
+            links[-1].model = self.model
             return hds25s.HDS25S(link=links[-1], lock=False)
         try:
             return gateware.command(a, connect, self.said.append)
@@ -169,6 +193,37 @@ class GatewareTest(ScopeTest):
         self.assertEqual(self.slot(0), before)
         self.ours.write_bytes(self.stock[:0xB5425])
         self.run_tool("write", self.ours)                   # stock's own may drive what it drives
+
+    def test_boards(self):
+        """One board's image never goes to the other, nor any to a model unknown here: nothing is erased or noted."""
+        def nothing_written(text, cmd, file=None):
+            chip, notes = self.chip.read_bytes(), gateware.Backup(self.backup).notes()
+            self.refused(text, cmd, file)
+            self.assertEqual((self.chip.read_bytes(), gateware.Backup(self.backup).notes()), (chip, notes))
+        self.ready()
+        for its, model, name in ((False, b"HDS2202S", "HDS25, HDS242"), (False, b"HDS2202", "HDS25, HDS242"),
+                                 (True, b"HDS25S", "HDS2202S"), (True, b"HDS242", "HDS2202S")):
+            self.model = model
+            with mock.patch.object(gateware, "image_board", lambda img, b: its):
+                for cmd in (("write", self.ours), ("prove",), ("test-golden",)):
+                    nothing_written(f"image is for the {name}.*this scope is an {model.decode()}:", *cmd)
+        for self.model in (b"HDS2102S", b"HDS2202SX", b"HDS", b""):
+            nothing_written("aren't known here", "write", self.ours)
+        self.model = b"HDS2202S"
+        with mock.patch.object(gateware, "image_board", lambda img, b: True):
+            self.run_tool("write", self.ours)
+        self.assertEqual(self.slot(0, 50000), self.ours.read_bytes())
+
+    def test_board_of_an_image(self):
+        for name, ls in (("GWI_STOCK_CRC", False), ("GWI_STOCK_CRC_LS", True)):     # stock's by its CRC, unread
+            self.backup.write_bytes(forge(self.stock, name).ljust(gateware.SIZE, b"\xff"))
+            b = gateware.Backup(self.backup)
+            self.assertIs(REAL_BOARD(b.slot, b), ls)
+            with self.assertRaisesRegex(hds25s.HDS25SError, "can't be read"):
+                REAL_BOARD(self.ours.read_bytes(), b)
+        for k3, ls in (({"direction": "in", "diff": "P"}, True), ({"direction": "out", "diff": ""}, False)):
+            with mock.patch.object(gateware, "used_balls", lambda img, what="": {"K3": k3}):
+                self.assertIs(REAL_BOARD(self.ours.read_bytes(), b), ls)
 
     @unittest.skipUnless((MADE / "pinmap/pinmap.bin").exists(), "no pinmap.bin: gateware/pinmap/run.py --bitstream")
     def test_balls_of_real_images(self):
@@ -260,39 +315,21 @@ class StoreTest(ScopeTest):
             gateware.SIZE - gateware.GOLDEN, b"\xff"))
         with self.assertRaisesRegex(SystemExit, "No good copy of stock's image"):
             self.stock_back(what=NONE)
-        patched = self.forge(self.stock)
+        patched = forge(self.stock)
         self.chip.write_bytes(self.ours.read_bytes().ljust(gateware.GOLDEN, b"\xff") + patched.ljust(
             gateware.SIZE - gateware.GOLDEN, b"\xff"))
         self.stock_back(what=NONE)
         self.assertIn("Stock's FPGA image is back. Switch the scope off and on", self.said)
         self.assertEqual(self.slot(0), patched)
 
-    @staticmethod
-    def forge(slot):
-        """The slot with its last four bytes chosen so that its CRC is WANT (GWI_STOCK_CRC)"""
-        want = int(re.search(r"GWI_STOCK_CRC 0x(\w{8})U", (gateware.ROOT / "src/gwinstall.h").read_text())[1], 16)
-        step = []
-        for i in range(256):
-            v = i
-            for _ in range(8):
-                v = v >> 1 ^ (0xEDB88320 if v & 1 else 0)
-            step.append(v)
-        back = {v >> 24: i for i, v in enumerate(step)}
-        reg = want ^ 0xFFFFFFFF
-        for _ in range(4):
-            i = back[reg >> 24]
-            reg = (reg ^ step[i]) << 8 & 0xFFFFFFFF | i
-        now = zlib.crc32(slot[:-4]) ^ 0xFFFFFFFF
-        out = slot[:-4] + (reg ^ now).to_bytes(4, "little")
-        assert zlib.crc32(out) == want
-        return out
-
     def test_check_crc(self):
         with contextlib.redirect_stdout(io.StringIO()) as said:
             self.assertEqual(gateware.main(["check-crc", "--backup", str(self.backup)]), 1)
-            self.backup.write_bytes(self.forge(self.stock).ljust(gateware.SIZE, b"\xff"))
+            self.backup.write_bytes(forge(self.stock).ljust(gateware.SIZE, b"\xff"))
             self.assertEqual(gateware.main(["check-crc", "--backup", str(self.backup)]), 0)
-        self.assertEqual(said.getvalue(), "no match\nmatch\n")
+            self.backup.write_bytes(forge(self.stock, "GWI_STOCK_CRC_LS").ljust(gateware.SIZE, b"\xff"))
+            self.assertEqual(gateware.main(["check-crc", "--backup", str(self.backup)]), 0)
+        self.assertEqual(said.getvalue(), "no match\nmatch\nmatch, for the HDS2202S\n")
 
     def test_damaged_file(self):
         data = bytearray(self.file.read_bytes())
