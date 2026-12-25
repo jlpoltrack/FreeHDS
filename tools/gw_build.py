@@ -6,6 +6,7 @@
     python3 tools/gw_build.py --commit HASH   # in a git archive copy: the commit it was made from
     python3 tools/gw_build.py --top fh_bus_top   # stage 2's image: every traced ball an input but the bus's data
     python3 tools/gw_build.py --seed 2   # TD's place seed 2 only, instead of trying 0-3 until timing is met
+    python3 tools/gw_build.py --top hds2202s_top   # the HDS2202S's image: its bitstream is marked as not proven
 
 TD runs where the environment says, and nowhere else:
     FREEHDS_TD_DIR    TD's folder on the build host (the one holding bin/td.sh)
@@ -21,6 +22,10 @@ TD places with seed 0 first and, if only the timing failed, again with seeds 1, 
 meets it. A routed build that misses timing or fails another check keeps its timing report as route-seed<n>.timing
 beside the other reports, until the next run. The seed goes into BUILD's bits 3-1 (a seed-0 build's BUILD is the
 commit's alone), so the scope's BUILD and --commit --seed rebuild that bitstream exactly.
+
+hds2202s_top is another board's (docs/hds2202s.md): its own files and pin file, and balls that balls.csv doesn't know. Its
+bitstream is held against its pin file here, not against stock's image for that board, which we don't have: so it is called
+hds2202s_top-unproven.bin, and gateware.py pack makes no image of it without that proof.
 """
 import argparse
 import collections
@@ -55,9 +60,10 @@ TD_VERSION = "Release_2026.2_SP1"
 # Each port's register that must sit in its pad (route.area's column), by name: the bus, the ADC, the panel, the DAC
 PADS = {"bus_a": "IREG", "bus_ne": "IREG", "bus_noe": "IREG", "bus_nwe": "IREG", "bus_d": "IREG;OREG",
         "adc_a": "DDRX1", "adc_b": "DDRX1", "adc_clk_a": "DDRX1", "adc_clk_b": "DDRX1", "dac_clk": "DDRX1",
+        "adc_la": "DDRX2", "adc_lb": "DDRX2",
         "dac_d": "OREG", "lcd_clk": "OREG", "lcd_hsync": "OREG", "lcd_vsync": "OREG", "lcd_de": "OREG",
         "lcd_rgb": "OREG", "lcd_reset": "OREG", "lcd_cs": "OREG", "lcd_scl": "OREG", "lcd_sda": "OREG"}
-PAD_COUNT = {"bus_a": 8, "bus_d": 16, "adc_a": 8, "adc_b": 8, "dac_d": 14, "lcd_rgb": 16}
+PAD_COUNT = {"bus_a": 8, "bus_d": 16, "adc_a": 8, "adc_b": 8, "adc_la": 8, "adc_lb": 8, "dac_d": 14, "lcd_rgb": 16}
 MUST_STAY = ("EG_PHY_PLL", "EG_LOGIC_MBOOT")
 # The tops: their timing constraints, which ports may drive a ball (None: any that stock drives), whether the balls
 # it only listens to take stock's levels as pulls (but the bus's and the clock's, which keep pins.adc's), and the ports
@@ -78,7 +84,16 @@ TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": Fals
                          "drive": ("bus_d", *PANEL, *SOUND, *ADC, *FRONT, *RELAYS, *ROUTE, *GEN),
                          "pulls": True, "stage": 5,
                          "uses": ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m", "adc_a", "adc_b",
-                                  *PANEL, *SOUND, *ADC, *FRONT, *RELAYS, *ROUTE, *GEN)}}
+                                  *PANEL, *SOUND, *ADC, *FRONT, *RELAYS, *ROUTE, *GEN)},
+        # Another board: its files are rtl/<board>/ over the shared ones, its pins constraints/<board>.adc, the reference
+        # here too; what TD may warn of there: the empty trace_sinc.v, the ADC's PLL as stock has it (three outputs, one
+        # its own feedback), and T6, an output in stock's image for it as well
+        "hds2202s_top": {"sdc": "constraints/hds2202s.sdc", "board": "hds2202s", "pulls": False, "uses": None, "stage": 7,
+                         "drive": ("bus_d", *PANEL, *SOUND, *FRONT, *RELAYS, *GEN, "adc_sclk", "adc_sdat", "adc_sel_n",
+                                   "adc_ctl", "chip_sclk", "chip_sdat", "chip_sel_n"),
+                         "expected": re.compile(r'SYN-5014 WARNING: Port "\w+(\[\d+\])?" in model trace_sinc is |'
+                                                r'SYN-5121 CRITICAL-WARNING: The pll "front/pll" uses 3 clkc bits \[0,1,2\] |'
+                                                r'SYN-6021 CRITICAL-WARNING: .*"fe_dc\[0\]"\(location T6\)')}}
 TOP = "fh_top"
 OWN_PULL = ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m")
 LEVELS = ROOT / "out/fabric/stock-levels.csv"
@@ -134,10 +149,15 @@ def stage(ident, seed=0):
     work.mkdir(parents=True)
     shutil.copytree(GW / "rtl", work / "rtl", ignore=shutil.ignore_patterns("hds2202s"))    # another board's image
     shutil.copytree(GW / "constraints", work / "constraints")
+    if board():     # its own files, each in place of a shared one of its name (gateware/sim/run.py too)
+        shutil.copytree(GW / "rtl" / board(), work / "rtl", dirs_exist_ok=True)
     shutil.copy(GW / "build.tcl", work)
     real = work / "constraints/pins.adc"
     if not real.exists():
         pins, text = "pins-traced.adc", pin_file()
+    elif board():
+        pins = f"constraints/{board()}.adc"
+        text = (work / pins).read_text()
     elif TOP == "fh_top":
         pins, text = "constraints/pins.adc", real.read_text()
     else:
@@ -152,7 +172,7 @@ def stage(ident, seed=0):
         sys.exit("pin file refused:\n  " + "\n  ".join(bad))
     global PIN_TEXT, PIN_NAME
     PIN_TEXT, PIN_NAME = text, pins
-    if pins != "constraints/pins.adc":
+    if not pins.startswith("constraints/"):
         (work / pins).write_text(text)
     (work / "rtl/build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{ident:08X}\n")
     files = [p.relative_to(work).as_posix() for p in sorted(work.glob("rtl/**/*.v")) ]
@@ -161,6 +181,11 @@ def stage(ident, seed=0):
                                       f"set seed {seed}\nset loadable {int(TOPS[TOP]['stage'] is not None)}\n"
                                       "set sources {" + " ".join(files) + "}\n")
     return work, files
+
+
+def board():
+    """The folder of a top that isn't for the HDS25's board (and the 242's and 272's), or None."""
+    return TOPS[TOP].get("board")
 
 
 def own_lines(text):
@@ -258,8 +283,18 @@ def pin_attrs(text):
             for m in re.finditer(r"^\s*set_pin_assignment\s*\{\s*(\S+)\s*\}\s*\{([^}]*)\}", text, re.M)}
 
 
+def board_pins():
+    """{port: {setting: value}} of another board's pin file."""
+    return pin_attrs((GW / f"constraints/{board()}.adc").read_text())
+
+
 def stock_io(ball, way):
-    """Stock's settings for a ball used this way: the ball's own where fpgaio reads them so, else its direction's."""
+    """Stock's settings for a ball used this way: the ball's own where fpgaio reads them so, else its direction's. For
+    another board what its pin file says."""
+    if board():
+        a = next((a for a in board_pins().values() if a["LOCATION"] == ball), {})
+        names = {"standard": "IOSTANDARD", "drive": "DRIVESTRENGTH", "slew": "SLEWRATE"}
+        return {k: {a[n]} if n in a else None for k, n in names.items()} | {"pull": a.get("PULLTYPE", "NONE")}
     if ball in STOCK_IO_BALL and {r["ball"]: r["direction"] for r in traced()}.get(ball) == way:
         return STOCK_IO_BALL[ball]
     return STOCK_IO[way]
@@ -322,7 +357,7 @@ def image_io(balls, pin_text):
 
 def ports():
     """{port bit: direction} of the top being built."""
-    text = re.sub(r"//.*", "", (GW / f"rtl/{TOP}.v").read_text())
+    text = re.sub(r"//.*", "", (GW / "rtl" / (board() or "") / f"{TOP}.v").read_text())
     found = {}
     ports = text.split(");")[0]
     for way, width, name in re.findall(r"^\s*(input|output|inout)\s+(?:\[(\d+):0\]\s+)?(\w+)", ports, re.M):
@@ -331,7 +366,10 @@ def ports():
 
 
 def traced():
-    """Rows of balls.csv: what stock does with each ball."""
+    """Rows of balls.csv: what stock does with each ball. For another board its pin file's, all there is here."""
+    if board():
+        way = ports()
+        return [{"ball": a["LOCATION"], "signal": p, "direction": way.get(p, "")} for p, a in board_pins().items()]
     return list(csv.DictReader((GW / "constraints/balls.csv").read_text().splitlines()))
 
 
@@ -470,6 +508,7 @@ def td(work, host, folder):
     r = td_run(work, host, folder)
     log = r.stdout + r.stderr
     (OUT / "td.log").write_text(log)
+    (OUT / f"{TOP}-unproven.bin").unlink(missing_ok=True)
     for name in ("rtl.area", "gate.area", "route.area", "route.timing", "check.timing", "exception.timing",
                  f"{TOP}.bit", f"{TOP}.bin"):
         (OUT / name).unlink(missing_ok=True)
@@ -488,6 +527,9 @@ def td(work, host, folder):
     if ok and (OUT / f"{TOP}.bin").exists():
         bad = bit_checks(OUT / f"{TOP}.bin", PIN_TEXT, TOPS[TOP]["drive"])
         bad += image_io(read_image(OUT / f"{TOP}.bin"), PIN_TEXT)
+        if board():
+            print(f"TD: NOT PROVEN against stock's image for this board, which isn't here: only against {PIN_NAME}. "
+                  "tools/gateware.py pack proves it on the scope's own backup (docs/hds2202s.md)")
         if TOPS[TOP]["drive"]:
             drives = driver_faults(OUT / f"{TOP}.bin")
             bad += drives
@@ -502,6 +544,11 @@ def td(work, host, folder):
         ok = not bad
     if not ok:
         drop_bitstream(work)
+    elif board() and (OUT / f"{TOP}.bin").exists():
+        (OUT / f"{TOP}.bin").rename(OUT / f"{TOP}-unproven.bin")
+        for left in (OUT / f"{TOP}.bit", work / f"{TOP}.bit", work / f"{TOP}.bin"):
+            left.unlink(missing_ok=True)
+        print(f"TD: kept as {OUT / f'{TOP}-unproven.bin'}")
     return ("met" if ok else "timing" if not met and not warn else "failed"), slack
 
 
@@ -514,12 +561,12 @@ def bit_checks(image, pin_text, drive):
 
 def bit_checks_balls(balls, pin_text, drive):
     """bit_checks on fpgaio.decode's reading."""
-    lines =re.findall(r"^\s*set_pin_assignment\s*\{\s*(\S+)\s*\}\s*\{[^}]*?LOCATION\s*=\s*(\w+);[^}]*?"
-                       r"PULLTYPE\s*=\s*(\w+)", pin_text, re.M)
-    want = {ball: (port, pull) for port, ball, pull in lines}
+    want = {a["LOCATION"]: (port, a.get("PULLTYPE", "NONE")) for port, a in pin_attrs(pin_text).items()}
     bad = []
     for ball, r in sorted(balls.items()):
         port, pull = want.get(ball, (None, "PULLUP"))
+        if port is None and r.get("diff") == "N" and r["direction"] == "in":
+            continue                            # a pair's other half, which no pin file names: an input
         if port is None and r["direction"] != "unused":
             bad.append(f"{ball}: {r['direction']}, though the pin file doesn't name it")
         if r["pull"] != pull:
@@ -535,7 +582,9 @@ def driver_faults(image):
     import drivers
     if not drivers.MAP.exists():
         return [f"{drivers.MAP} missing: what the image can drive isn't proven (docs/development.md)"]
-    return drivers.faults(str(image), out=drivers.signal_balls(TOPS[TOP]["drive"]))
+    out = {r["ball"] for r in traced() if r["direction"] == "out"} if board() else \
+        drivers.signal_balls(TOPS[TOP]["drive"])
+    return drivers.faults(str(image), out=out)
 
 
 def read_image(image):
@@ -585,13 +634,15 @@ def td_report(log):
     print(f"TD: {fmax} MHz after routing, worst slack {setup} ns setup, {hold} ns hold: timing "
           + ("met at 125 MHz" if met else "NOT MET"))
     io = io_checks(area, PIN_TEXT)
-    print(f"TD: I/O after routing ({PIN_NAME}): {len(area_pads(area))} pads against stock's balls, directions, "
+    whose = "its" if board() else "stock's"
+    print(f"TD: I/O after routing ({PIN_NAME}): {len(area_pads(area))} pads against {whose} balls, directions, "
           f"standards, drives, pulls and slews, none on configuration or JTAG balls: {len(io) or 'none'} differ")
     LAST.update(luts=used("lut"), slices=slices(log), registers=used("reg"), eram9k=used("bram9k"),
                 eram32k=used("bram32k"), multipliers=used("dsp"), setup_slack_ns=setup, hold_slack_ns=hold,
                 fmax_mhz=float(fmax), io_faults=len(io))
     warn = sorted({w for w in re.findall(r"\b[A-Z]+-\d+ (?:CRITICAL-)?WARNING: .*", log)
-                   if not TD_EXPECTED.search(w) and not held_port(w)})
+                   if not TD_EXPECTED.search(w) and not held_port(w)
+                   and not ("expected" in TOPS[TOP] and TOPS[TOP]["expected"].search(w))})
     warn += td_checks(log, used) + io
     for w in warn:
         print("  " + w[:200])
@@ -640,6 +691,13 @@ def td_checks(log, used):
     # The PLL's step clock is its own output 0, which only local routing reaches: adc_phase.v holds its inputs still
     check = (OUT / "check.timing").read_text()
     local = re.search(r"^2\.4 There (?:is|are) (\d+) local clocks?\..*?\n\n(.*?)\n\n", check, re.M | re.S)
+    # Another board's core runs on either of two clocks through a switch, constrained as never both: nothing else may be
+    # severe
+    both = re.search(r"^2\.1 There are (\d+) leaf clock pins driven by multiple clocks\..*?\n\n(.*?)\n\n", check,
+                     re.M | re.S)
+    pairs = set(re.findall(r"Driven by: ([^)]*?) *\)", both[2])) if both else set()
+    if board() and pairs - {"front/pll.clkc[2] pll/pll.clkc[0]"}:
+        bad.append("clock pins driven by more than the switch's two clocks (check.timing 2.1)")
     if local and int(local[1]) and local[2].split() != ["pll/pll.clkc[0]"]:
         bad.append("local clocks: " + " ".join(local[2].split()))
     severe = re.findall(r"TMST-7700 CRITICAL-WARNING: (\d+) SEVERE", log)
@@ -647,7 +705,10 @@ def td_checks(log, used):
         bad.append("a TMST-7700 line in a form not known here")
     if not re.search(r"^2\.4 There (?:is|are) \d+ local clocks?\.", check, re.M):
         bad.append("check.timing has no section 2.4 (local clocks): its format changed")
-    if severe and (severe != ["1"] or not local or local[2].split() != ["pll/pll.clkc[0]"]):
+    if board():
+        if severe and (not both or set(severe) != {both[1]}):     # TD says it before and after the bitstream
+            bad.append(f"{severe[0]} severe timing constraint issues besides the clock switch's (check.timing)")
+    elif severe and (severe != ["1"] or not local or local[2].split() != ["pll/pll.clkc[0]"]):
         bad.append(f"{severe[0]} severe timing constraint issues besides the step clock (check.timing)")
     bad += check_pulls(pin_pulls(PIN_TEXT), pad_pulls(area))
     if not re.search(r"^FREEHDS: rebootn reaches: .*config_inst", log, re.M):
@@ -667,8 +728,9 @@ def summary(ident, commit, tried, figures, bitstream):
     """The record of a build: the kept seed's figures ({seed: td_report's}), every seed tried, the build's ID."""
     seed, outcome, _ = tried[-1]
     got = figures.get(seed, {})
-    return {"format": 1, "top": TOP, "build": f"{with_seed(ident, seed):08X}", "commit": commit,
-            "dirty": bool(ident & 1), "seed": seed, "outcome": outcome,
+    return {"format": 1, "top": TOP, **({"proven": False} if board() else {}),
+            "build": f"{with_seed(ident, seed):08X}", "commit": commit, "dirty": bool(ident & 1),
+            "seed": seed, "outcome": outcome,
             "tried": [{"seed": s, "outcome": o, "setup_slack_ns": v} for s, o, v in tried],
             **{k: got.get(k) for k in FIGURES}, "bitstream": bitstream, "td": TD_VERSION if got else None}
 
@@ -676,10 +738,13 @@ def summary(ident, commit, tried, figures, bitstream):
 def check_summary(rec):
     """What is wrong with a summary's form: its keys, their types, and a met build's figures all there."""
     keys = ["format", "top", "build", "commit", "dirty", "seed", "outcome", "tried", *FIGURES, "bitstream", "td"]
+    if isinstance(rec, dict) and "board" in TOPS.get(rec.get("top"), {}):
+        keys.insert(2, "proven")
     if not isinstance(rec, dict) or list(rec) != keys:
         return [f"keys {list(rec) if isinstance(rec, dict) else type(rec).__name__}, not {keys}"]
     bad = [f"{k}: {rec[k]!r}" for k, ok in (
         ("format", rec["format"] == 1), ("top", rec["top"] in TOPS),
+        ("proven", not rec.get("proven", False)),
         ("build", isinstance(rec["build"], str) and re.fullmatch(r"[0-9A-F]{8}", rec["build"])),
         ("commit", isinstance(rec["commit"], str) and re.fullmatch(r"[0-9a-f]{7,40}", rec["commit"])),
         ("dirty", isinstance(rec["dirty"], bool)), ("seed", rec["seed"] in range(8)),
@@ -774,7 +839,8 @@ def main():
         return not ok
     tried = sweep(seeds, attempt)
     seed, outcome, _ = tried[-1]
-    write_summary(summary(ident, commit, tried, figures, (OUT / f"{TOP}.bin").exists()))
+    wrote = any((OUT / f"{TOP}{x}.bin").exists() for x in ("", "-unproven"))
+    write_summary(summary(ident, commit, tried, figures, wrote))
     slacks = ", ".join(f"seed {s} {'failed' if v is None else f'{v:+.3f} ns'}" for s, _, v in tried)
     if outcome == "met":
         print(f"TD: timing met with place seed {seed} ({slacks}); its outputs are in {OUT}; rebuild it with "

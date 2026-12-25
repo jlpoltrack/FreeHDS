@@ -12,6 +12,8 @@
     python tools/gateware.py read OUT.bin      # the whole flash, 2 MB
     python tools/gateware.py pack IMAGE.bin fpga.bin --build 8D942482   # no scope: for tools/oscupdate.py and the scope's
                                                # own installer (docs/gateware.md "Install from the scope")
+    python tools/gateware.py pack hds2202s_top-unproven.bin fpga.bin --build 8D942482 --backup DUMP.bin   # an HDS2202S's:
+                                               # proven against stock's image in that scope's own dump (docs/hds2202s.md)
     python tools/gateware.py check-crc         # no scope: is the backup's stock image the one the firmware knows?
 
 Run with this repo's .venv. --backup names the FPGA flash dump that tools/re/backup.py made over SWD: the stock image is
@@ -45,6 +47,7 @@ JOB_S = 300.0                # the longest job: 192 sectors at 300 ms, and readi
 TRIES = 8                    # lines in a row that got no further
 BACK_S = 25.0                # after a reload: how long the scope may take to answer again
 PEEK = 0x10000               # of a slot: enough to tell its image from another
+LS_BOARD = 0x100             # in an HDS2202S image's map version (src/gwinstall.h GWI_BOARD_LS)
 PINMAP = ROOT / "out/pinmap/pinmap.bin"
 ERR = hds25s.HDS25SError
 
@@ -62,26 +65,87 @@ def image_ok(img: bytes) -> str | None:
     return None
 
 
+def used_balls(img: bytes, what: str = "its") -> dict:
+    """{ball: fpgaio's reading} of every ball the image uses."""
+    try:
+        bits, _ = fpgaio.parse(img, None)
+    except (ValueError, IndexError) as e:
+        raise ERR(f"{what} balls can't be read: {e}") from None
+    used = {b: r for b, r in fpgaio.decode(bits, fpgaio.load_db()).items() if r["direction"] != "unused"}
+    if not used:
+        raise ERR(f"no ball is used in {'it' if what == 'its' else what[:-2]}: not a design for this board, or it can't be read")
+    return used
+
+
+def map_needed():
+    if not drivers.MAP.exists():
+        raise ERR(f"{drivers.MAP} is missing, so what the image can drive can't be proven (docs/development.md)")
+
+
+def is_ls(img: bytes) -> bool:
+    """An image for the HDS2202S: K3 takes its converter's clock, a pair; the other boards' images drive a relay there.
+    One that can't be read is none: balls_refused says so."""
+    try:
+        k3 = used_balls(img).get("K3")
+    except ERR:
+        return False
+    return bool(k3 and k3["direction"] == "in" and k3["diff"])
+
+
+def ls_stock(dump) -> dict:
+    """The balls of stock's image for the HDS2202S, from the dump of such a scope's FPGA flash: the primary slot's or the
+    golden one's, whichever has the CRC the firmware knows. So no other image can stand in for it."""
+    if not dump:
+        raise ERR("this image is for the HDS2202S. What it can drive has to be proven against stock's image for that board, "
+                  "which isn't in this repo: name the dump of that scope's FPGA flash with --backup (docs/hds2202s.md)")
+    data = Path(dump).read_bytes()
+    if len(data) != SIZE:
+        raise ERR(f"{dump}: {len(data)} bytes, the FPGA's flash has {SIZE}")
+    known = re.search(r"GWI_STOCK_CRC_LS 0x(\w{8})U", (ROOT / "src/gwinstall.h").read_text())
+    if not known:
+        raise ERR("src/gwinstall.h doesn't know the HDS2202S's stock image (GWI_STOCK_CRC_LS), so none can be told from another")
+    for at in (0, GOLDEN):
+        if zlib.crc32(data[at:at + SLOT]) == int(known[1], 16):
+            return used_balls(data[at:at + SLOT], "stock's")
+    raise ERR(f"{dump}: neither slot holds the stock image the firmware knows for the HDS2202S (CRC {known[1]})")
+
+
+def ls_refused(used: dict, stock: dict, path: Path, say=print) -> list[str]:
+    """What an HDS2202S's image could drive that stock's doesn't, or drives otherwise: a ball out only where stock drives it
+    out, both ways only the bus's data, each with stock's standard, strength, slew and pull, the data in reads alone."""
+    bad = []
+    for b, r in used.items():
+        if r["direction"] == "in":
+            continue
+        have = stock.get(b, {"direction": "unused"})
+        if r["direction"] != have["direction"] or r["direction"] != ("in/out" if b in drivers.trace.DATA else "out"):
+            bad.append(f"{b} ({r['direction']}, stock's {have['direction']})")
+            continue
+        bad += [f"{b} ({k} {r[k]}, stock's {have[k]})" for k in ("standard", "drive", "slew", "pull") if r[k] != have[k]]
+    if bad:
+        return bad
+    map_needed()
+    out = {b for b, r in stock.items() if r["direction"] == "out"}
+    bad = drivers.faults(str(path), out=out)
+    left = sorted(b for b in out if used.get(b, {"direction": "unused"})["direction"] != "out")
+    if left and not bad:
+        say(f"note: stock drives {', '.join(left)} and this image doesn't")
+    return bad
+
+
 def balls_refused(img: bytes, path: Path) -> list[str]:
     """The balls an image could drive beside the bus's data and the groups open so far (tools/re/fabric/drivers.py
     OPENED), and the data balls it could drive outside a read. The mapping gateware drives what it has found."""
     mapping = hashlib.sha256(img).hexdigest() == PINMAP_SHA
     allowed = set(balls.TWO_WAY if mapping else drivers.trace.DATA)
     out = set() if mapping else drivers.signal_balls(drivers.OPENED)
-    try:
-        bits, _ = fpgaio.parse(img, None)
-    except (ValueError, IndexError) as e:
-        raise ERR(f"its balls can't be read: {e}") from None
-    used = {b: r for b, r in fpgaio.decode(bits, fpgaio.load_db()).items() if r["direction"] != "unused"}
-    if not used:
-        raise ERR("no ball is used in it: not a design for this board, or it can't be read")
+    used = used_balls(img)
     bad = [f"{b} ({r['direction']})" for b, r in used.items()
            if r["direction"] != "in" and not (b in allowed and r["direction"] == "in/out")
            and not (b in out and r["direction"] == "out")]
     if bad or mapping:
         return bad
-    if not drivers.MAP.exists():
-        raise ERR(f"{drivers.MAP} is missing, so what the image can drive can't be proven (docs/development.md)")
+    map_needed()
     return drivers.faults(str(path), out=out)
 
 
@@ -327,7 +391,15 @@ def pack(a, say=print) -> int:
         raise ERR(f"{a.file}: its start lies past the first {HEAD:#x} bytes ({pad} bytes of FF before it)")
     if hashlib.sha256(img).hexdigest() == PINMAP_SHA:
         raise ERR("the mapping gateware is for the bench: write it")
-    bad = balls_refused(img, Path(a.file))
+    ls, version = is_ls(img), a.map_version
+    if ls:
+        bad = ls_refused(used_balls(img), ls_stock(getattr(a, "backup", None)), Path(a.file), say)
+        if bad:
+            raise ERR(f"{a.file}: not as stock's image for the HDS2202S has them: {', '.join(bad)}")
+        version |= LS_BOARD
+    elif version & LS_BOARD:
+        raise ERR(f"{a.file}: map version {version} is an HDS2202S's, the image isn't")
+    bad = [] if ls else balls_refused(img, Path(a.file))
     if bad:
         raise ERR(f"{a.file}: it can drive balls that nothing of ours may drive: {', '.join(bad)}")
     for rec in (Path(a.file).with_suffix(".json"), Path(a.file).with_name("summary.json")):  # gw_build.py's, a copy or its own
@@ -336,11 +408,12 @@ def pack(a, say=print) -> int:
             if int(built, 16) != int(a.build, 16):
                 raise ERR(f"{a.file}: {rec.name} says BUILD {built}, not {a.build.upper()}: the scope would wait for an ID that never comes")
             break
-    words = (int.from_bytes(b"OSGW", "little"), 1, len(img), zlib.crc32(img), int(a.build, 16), a.map_version)
+    words = (int.from_bytes(b"OSGW", "little"), 1, len(img), zlib.crc32(img), int(a.build, 16), version)
     head = b"".join(w.to_bytes(4, "little") for w in words).ljust(60, b"\0")
     data = head + zlib.crc32(head).to_bytes(4, "little") + img
     Path(a.out).write_bytes(data)
-    say(f"{a.out}: BUILD {a.build.upper()}, {len(data)} bytes, SHA-256 {hashlib.sha256(data).hexdigest()}")
+    say(f"{a.out}: BUILD {a.build.upper()}, {len(data)} bytes, SHA-256 {hashlib.sha256(data).hexdigest()}"
+        + (f"; map version {version}, proven against the dump's stock image" if ls else ""))
     return 0
 
 
@@ -439,8 +512,9 @@ def main(argv=None) -> int:
     ap.add_argument("file", nargs="?", help="write: the image; read, map: where to put it; reload: golden; pack: the image")
     ap.add_argument("out", nargs="?", help="pack: the file to make")
     ap.add_argument("--build", help="pack: the image's build ID, 8 hex digits (tools/gw_build.py; docs/development.md)")
-    ap.add_argument("--map-version", type=int, default=1, help="pack: its VERSION register (default 1)")
-    ap.add_argument("--backup", help="the FPGA flash's dump (default: the only out/backup/*/fpgaflash.bin, else out/firmware/'s)")
+    ap.add_argument("--map-version", type=int, default=1, help="pack: its VERSION register (default 1; an HDS2202S's gets 256 more)")
+    ap.add_argument("--backup", help="the FPGA flash's dump (default: the only out/backup/*/fpgaflash.bin, else out/firmware/'s;"
+                                    " pack needs it for an HDS2202S's image, and has no default)")
     ap.add_argument("--ble", nargs="?", const="HDS25S", help="over the BLE bridge (its name)")
     a = ap.parse_args(argv)
     if a.cmd == "pack":

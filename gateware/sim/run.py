@@ -3,6 +3,7 @@
 
     python3 gateware/sim/run.py [--no-lint] [--sim verilator] [--quick] [acq|adc|bus|capture|count|frame|gen|...]
 
+NAME_ls runs a bench on the HDS2202S's own blocks (LS_FORMS; docs/hds2202s.md "The files").
 Needs iverilog, vvp and verilator: on PATH, or in $OSS_CAD_SUITE/bin, or in SDKs/oss-cad-suite beside the Repos folder.
 Outputs go to build/gateware-sim/ (frame.png: the picture that came out of the pixel stream, panel.png: the one the
 panel's model showed). With --sim verilator each bench is built once per change of its sources, into
