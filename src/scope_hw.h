@@ -100,7 +100,7 @@ struct scope_hw {
     int (*gen_group)(bool open);  // scope_gen_group: NULL with no generator group
     void (*settled)(void);          // scope_settled: the stored settings are in
     void (*away)(bool on);          // another screen is shown, or the scope's again; NULL: all the same
-    bool (*adc_failed)(void);       // scope_adc_failed; NULL: never
+    enum scope_adc_fault (*adc_fault)(unsigned *stops);  // scope_adc_fault; NULL: never
     // scope_fpga, and scope_down's half: nothing written or read until init. Both NULL: not watched (stock's)
     enum scope_fpga_state (*fpga)(void);
     void (*down)(void);

@@ -112,11 +112,15 @@ static uint16_t d0_value(void) {
 // Position DAC units per count of a range, where the record isn't plausible
 static const float fb_dac_per_count[RANGE_COUNT] = {1.86f, 3.71f, 9.28f, 18.45f, 36.67f, 1.87f, 3.71f, 7.44f, 18.55f, 37.61f};
 
+SLOW static uint16_t ls_pos_fallback(const struct chan *c, int32_t zero) {
+    return (uint16_t)(FB_LS_POS - c->pos * fb_dac_per_count[c->range] + zero);
+}
+
 // Linear between the record's DAC values at -75 and +75 counts; truncation as stock (matches every logged value).
 // The unit's zero trim (Self calibration) is added last: zero = stock's value.
 static uint16_t pos_dac(int ch, const struct chan *c) {
     int32_t zero = ilv.r[c->range < ILV_RANGES ? c->range : ILV_RANGES - 1].zero[ch - 1];
-    if (!sc.cal.ok && sc.ls200) return (uint16_t)(FB_LS_POS - c->pos * fb_dac_per_count[c->range] + zero);
+    if (!sc.cal.ok && sc.ls200) return ls_pos_fallback(c, zero);
     if (!sc.cal.ok) return (uint16_t)((ch == 1 ? fb_pos_ch1[c->range] : FB_POS_CH2) + zero);
     int32_t a = rec16((ch == 1 ? REC_POS_A_CH1 : REC_POS_A_CH2) + 2U * c->range);
     int32_t b = rec16((ch == 1 ? REC_POS_B_CH1 : REC_POS_B_CH2) + 2U * c->range);
@@ -504,7 +508,10 @@ void scope_stop_now(void) { run_now(false); }
 SLOW void scope_away(void) {
     if (scope_hw->away) scope_hw->away(true);
 }
-bool scope_adc_failed(void) { return scope_hw->adc_failed && scope_hw->adc_failed(); }
+SLOW enum scope_adc_fault scope_adc_fault(unsigned *stops) {
+    *stops = 0;
+    return scope_hw->adc_fault ? scope_hw->adc_fault(stops) : SCOPE_ADC_OK;
+}
 
 // Back from another screen: both front ends, the trigger and its levels as set, then the acquisition running
 // (stock's 0801050C(0) on :MODe OSC) or, stopped, the screen's window over the record kept

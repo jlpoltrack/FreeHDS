@@ -1,17 +1,21 @@
 // modes.c on the real scope.c and our backend (scope_hw_fh.c) with a fake ACQ_STATUS, its other neighbours stubbed:
 // leaving the scope screen during a Stop that waits for a 64K capture stops it, and the scope comes back stopped,
-// by the Mode key and by SCPI's mode change alike (review of 316c12f7).
+// by the Mode key and by SCPI's mode change alike (review of 316c12f7). On an HDS2202S its converter goes off five minutes
+// after the scope's screen was left, on the meter's and the generator's alike, by the main loop's own calls.
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "adc_ls.h"
 #include "autoset.h"
+#include "fake_ls_adc.h"
 #include "decode_scpi.h"
 #include "gen.h"
 #include "gen_ui.h"
 #include "keys.h"
 #include "lcd.h"
 #include "logs_app.h"
+#include "ls_stock.h"
 #include "meter.h"
 #include "meter_ui.h"
 #include "modes.h"
@@ -45,8 +49,18 @@ static uint16_t acq_status;
 uint32_t board_millis(void) { return clock_ms++; }
 void board_watchdog_feed(void) {}
 void log_printf(const char *fmt, ...) { (void)fmt; }
-void fpga_write(uint8_t r, uint16_t v) { (void)r, (void)v; }
+static bool ls;  // the HDS2202S's gateware: its converter's clock and pattern come
+static uint16_t ls_clock, ls_low;
+void fpga_write(uint8_t r, uint16_t v) {
+    if (r == 0x50) ls_clock = v;
+    if (r == 0x58) ls_low = v;
+    if (r == 0x59) ls_adc_word((uint32_t)v << 16 | ls_low);
+}
 uint16_t fpga_read(uint8_t r) {
+    if (ls && r == 0x08) return 3;
+    if (ls && r == 0x0F) return SCOPE_HW_FEATURES_LS;
+    if (ls && r == 0x50) return (uint16_t)(ls_clock | ((ls_clock & 1U) ? 0x30U : 0U) | ((ls_clock & 2U) ? 0xC0U : 0U));
+    if (ls && r == 0x52) return ls_adc_live();
     return r == 0x00 ? 0x4648 : r == 0x04 ? 0x4453 : r == 0x49 || r == 0x05 ? 1 : r == 0x1A ? acq_status : 0;
 }
 void board_run_led_init(bool running) { (void)running; }
@@ -135,6 +149,42 @@ static void stop_waiting(void) {
     CHECK(i.running && i.stopping);
 }
 
+// The main loop's part of it (main.c calls modes_poll on every pass), until MS more have gone
+static void pass(uint32_t ms) {
+    for (uint32_t end = clock_ms + ms; (int32_t)(end - clock_ms) > 0; clock_ms++) modes_poll(clock_ms);
+}
+
+static void converter_rests(void) {
+    ls = true;
+    memcpy(rec_image, stock_record, sizeof rec_image);
+    modes_set(MODE_SCOPE, clock_ms);
+    scope_init();
+    scope_settled();
+    static const enum app_mode others[] = {MODE_METER, MODE_GEN};
+    for (unsigned k = 0; k < 2; k++) {
+        scope_run(true);
+        pass(3000);
+        CHECK(adc_ls_state() == ADC_LS_ON && running());
+        CHECK(modes_set(others[k], clock_ms));
+        pass(299000);
+        CHECK(adc_ls_state() == ADC_LS_ON);
+        pass(2000);
+        CHECK(adc_ls_state() == ADC_LS_OFF && ls_clock == 0);
+        pass(400000);
+        CHECK(adc_ls_state() == ADC_LS_OFF);
+        CHECK(modes_set(MODE_SCOPE, clock_ms));
+        pass(3000);
+        CHECK(adc_ls_state() == ADC_LS_ON && running());
+    }
+    // A host's run on the meter's screen wakes it, and starts its capture there
+    modes_set(MODE_METER, clock_ms);
+    pass(302000);
+    CHECK(adc_ls_state() == ADC_LS_OFF);
+    scope_run(true);
+    pass(3000);
+    CHECK(adc_ls_state() == ADC_LS_ON);
+}
+
 int main(void) {
     scope_init();
     CHECK(scope_hw == &scope_hw_fh);
@@ -179,6 +229,7 @@ int main(void) {
     buffer_free = true;
     modes_poll(clock_ms);
     CHECK(!lent);
+    converter_rests();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

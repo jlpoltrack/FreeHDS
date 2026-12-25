@@ -20,6 +20,9 @@
 
 #define CLOCK_WAIT_MS 500U  // for the ADC's clock after its set-up, and for the core on it
 #define WATCH_MS 10U
+#define R_ADC_LIVE 0x52U    // CH2's newest first sample in 15:8, CH1's in 7:0, signed
+#define LOOKS 32U           // main-loop passes, 1 ms apart, that look at the pattern, and samples in each
+#define LOOK_READS 16U
 #define CALM_MS 60000U      // on this long, a stopped clock counts as the first again
 
 // The clock chip's eight words as stock sends them, register 7 first: 1 GSa/s
@@ -55,13 +58,18 @@ static const uint8_t gains[128] = {
 static const uint8_t gain_regs[6] = {0x02, 0x05, 0x08, 0x0B, 0x0E, 0x11};
 
 enum step { CHIP, CTL = CHIP + 16, LIMITS = CTL + 3, SETUP = LIMITS + 2, LAST = SETUP + 2 * SETUP_N, GAINS = LAST + 4,
-            PLL, CORE, UP, DOWN, ASLEEP = DOWN + 12 };
+            PLL, CORE, LOOK, SAMPLES, UP, DOWN, ASLEEP = DOWN + 12 };
 
 static struct {
     enum adc_ls_state state;
     enum step step;
     uint32_t next, since;   // the next step's time; when this one, or being on, began
     uint8_t tries;
+    uint8_t fault;          // enum adc_ls_fault
+    uint8_t looks;          // at the pattern, so far
+    uint16_t wires, seen;   // those that came wrong; the pattern's two halves seen: bits 1:0 CH1's, 3:2 CH2's
+    uint16_t stops;
+    bool bench;             // the delays are the bench's: whatever comes is what it asked for
     uint8_t phase;          // of the pattern at a record's first sample
     uint8_t trim[2];        // of half 0, CH2's, and half 1, CH1's
     uint8_t left[2];        // of their six words
@@ -90,13 +98,15 @@ SLOW static void restart(void) {
     ls.state = ADC_LS_STARTING;
     ls.step = CHIP;
     ls.next = board_millis();
+    ls.wires = 0;
     for (unsigned h = 0; h < 2; h++) ls.left[h] = ls.known[h] ? 6U : 0U;
     ls.more_n = 0;
 }
 
 SLOW void adc_ls_start(void) {
     ls.tries = 0;
-    ls.pattern = false;
+    ls.fault = ADC_LS_FINE;
+    ls.pattern = ls.bench = false;
     ls.delay[0] = ls.delay[1] = DELAYS;
     restart();
 }
@@ -111,6 +121,9 @@ SLOW void adc_ls_sleep(void) {
 }
 
 enum adc_ls_state adc_ls_state(void) { return ls.state; }
+SLOW enum adc_ls_fault adc_ls_fault(void) { return (enum adc_ls_fault)ls.fault; }
+SLOW uint16_t adc_ls_wires(void) { return ls.wires; }
+SLOW unsigned adc_ls_stops(void) { return ls.stops; }
 
 void adc_ls_gain(int ch, uint16_t trim) {
     unsigned h = ch == 1 ? 1U : 0U;
@@ -125,15 +138,17 @@ bool adc_ls_busy(void) { return ls.state == ADC_LS_STARTING || ls.left[0] || ls.
 
 // Its words, one a WORD_MS as stock paces them
 #define WORD_MS 9U
-SLOW static bool queue(const uint32_t *w, unsigned count) {
-    if (ls.state != ADC_LS_ON || ls.more_n + count > sizeof ls.more / sizeof ls.more[0]) return false;
+SLOW static bool queue_pattern(bool on) {
+    static const uint32_t words[2][6] = {{0x006C0000U, 0x016C0000U, 0x001E0127U, 0x011E0127U},
+                                         {0x006C0004U, 0x0070827DU, 0x001E8127U, 0x016C0004U, 0x0170827DU, 0x011E8127U}};
+    const uint32_t *w = words[on];
+    unsigned count = on ? 6U : 4U;
+    if (ls.more_n + count > sizeof ls.more / sizeof ls.more[0]) return false;
     for (unsigned i = 0; i < count; i++) ls.more[ls.more_n++] = w[i];
     return true;
 }
 SLOW bool adc_ls_pattern(bool on) {
-    static const uint32_t words[2][6] = {{0x006C0000U, 0x016C0000U, 0x001E0127U, 0x011E0127U},
-                                         {0x006C0004U, 0x0070827DU, 0x001E8127U, 0x016C0004U, 0x0170827DU, 0x011E8127U}};
-    if (!queue(words[on], on ? 6U : 4U)) return false;
+    if (ls.state != ADC_LS_ON || !queue_pattern(on)) return false;
     ls.pattern = on;
     ls.pattern_at = board_millis();
     return true;
@@ -141,21 +156,38 @@ SLOW bool adc_ls_pattern(bool on) {
 bool adc_ls_pattern_on(void) { return ls.pattern; }
 // By a start of its own: changed while the converter runs, its clock jumps, and now and then some of its eight wires then run a
 // sample or more off the others until its next reset (measured, docs/hds2202s.md)
-SLOW bool adc_ls_delays(unsigned ch1, unsigned ch2) {
-    if (ch1 > 0x3FU || ch2 > 0x3FU || ls.state != ADC_LS_ON || ls.more_n) return false;
-    ls.delay[1] = (uint16_t)((DELAYS & ~0x7EU) | ch1 << 1), ls.delay[0] = (uint16_t)((DELAYS & ~0x7EU) | ch2 << 1);
+SLOW bool adc_ls_words(uint16_t ch1, uint16_t ch2) {
+    if ((ls.state != ADC_LS_ON && ls.state != ADC_LS_FAILED) || ls.more_n) return false;
+    ls.delay[1] = ch1, ls.delay[0] = ch2;
+    ls.bench = true;
+    ls.tries = 0;
+    ls.fault = ADC_LS_FINE;
     restart();
     return true;
 }
+SLOW bool adc_ls_delays(unsigned ch1, unsigned ch2) {
+    if (ch1 > 0x3FU || ch2 > 0x3FU) return false;
+    return adc_ls_words((uint16_t)((DELAYS & ~0x7EU) | ch1 << 1), (uint16_t)((DELAYS & ~0x7EU) | ch2 << 1));
+}
+// Read from stock V8.6.4's code (08039C84; docs/hds2202s.md): the record's 1EA holds two fields of three bits, its word at
+// 670 says which of two forms. The channels' bit 13 differs in the usual one; what that bit does isn't known
+SLOW void adc_ls_stock_words(const uint8_t *rec, uint16_t *ch1, uint16_t *ch2) {
+    uint32_t first = rec[0x1EA] >> 3 & 7U, second = rec[0x1EA] & 7U;
+    bool other = rec[0x670] == 0x55U && !rec[0x671] && !rec[0x672] && !rec[0x673];
+    *ch1 = (uint16_t)(other ? 0xD101U | first << 4 | second << 1 : 0xF101U | second << 4);
+    *ch2 = (uint16_t)(0xD101U | (other ? first : second) << 4);
+}
+SLOW uint16_t adc_ls_word(int ch) { return ls.delay[ch == 1]; }
 SLOW unsigned adc_ls_delay(int ch) { return ls.delay[ch == 1] >> 1 & 0x3FU; }
 // The pattern as the board sends it: 82 five times, 7D five times. The bits a sample has off, i samples from an 82's first
 #define PERIOD 10U
-static unsigned pattern_off(int8_t v, uint32_t i) { return (uint8_t)v ^ 0x80U ^ (i % PERIOD < PERIOD / 2U ? 0x82U : 0x7DU); }
+SLOW static unsigned pattern_off(int8_t v, uint32_t i) { return (uint8_t)v ^ 0x80U ^ (i % PERIOD < PERIOD / 2U ? 0x82U : 0x7DU); }
 SLOW void adc_ls_lanes(const int8_t *v, unsigned n, uint32_t first, uint32_t wrong[8]) {
     unsigned least = ~0U;
     for (unsigned p = 0; first == 0 && p < PERIOD; p++) {
         unsigned off = 0;
-        for (unsigned i = 0; i < n; i++) off += (unsigned)__builtin_popcount(pattern_off(v[i], i + p));
+        for (unsigned i = 0; i < n; i++)
+            for (unsigned x = pattern_off(v[i], i + p); x; x &= x - 1U) off++;
         if (off < least) least = off, ls.phase = (uint8_t)p;
     }
     for (unsigned i = 0; i < n; i++) {
@@ -164,8 +196,8 @@ SLOW void adc_ls_lanes(const int8_t *v, unsigned n, uint32_t first, uint32_t wro
     }
 }
 SLOW void adc_ls_bench_end(void) {
-    if (ls.state != ADC_LS_ON && ls.state != ADC_LS_STARTING) return;
-    if (adc_ls_delay(1) != DELAY || adc_ls_delay(2) != DELAY) adc_ls_start();
+    if (ls.state == ADC_LS_OFF) return;
+    if (ls.bench) adc_ls_start();
     else if (ls.state == ADC_LS_STARTING) ls.pattern = false;  // it isn't sent yet
     else if (ls.pattern) (void)adc_ls_pattern(false);
 }
@@ -173,8 +205,28 @@ SLOW static void more_word(uint32_t now) {
     if (now - ls.more_at < WORD_MS) return;
     ls.more_at = now;
     send(R_LS_ADC, ls.more[0]);
-    ls.more_n--;
+    if (--ls.more_n == 0) ls.next = now + WORD_MS;  // what it asks for has come before a look, or samples
     for (unsigned i = 0; i < ls.more_n; i++) ls.more[i] = ls.more[i + 1U];
+}
+
+// A sample of the pattern is its 82 or its 7D, each the other turned over: SEEN gets which, WRONG what differs from the
+// nearer one. A stuck wire is wrong in one of them, one a sample late where they change
+SLOW static void look_at(uint8_t code, unsigned ch, uint16_t *seen, uint16_t *wrong) {
+    unsigned x = code ^ 0x80U ^ 0x82U, bits = 0;
+    for (unsigned y = x; y; y &= y - 1U) bits++;
+    if (bits > 4U) x ^= 0xFFU;
+    *seen |= (uint16_t)((bits > 4U ? 2U : 1U) << 2U * ch);
+    *wrong |= (uint16_t)(x << 8U * ch);
+}
+// The pauses differ so the samples fall on every place of the pattern, whose five clocks a steady loop could keep step with
+SLOW static void look(void) {
+    for (unsigned i = 0; i < LOOK_READS; i++) {
+        for (unsigned k = (ls.looks + i) % 5U; k; k--) (void)fpga_read(R_LS_CTL);
+        uint16_t v = fpga_read(R_ADC_LIVE);
+        look_at((uint8_t)v, 0, &ls.seen, &ls.wires);
+        look_at((uint8_t)(v >> 8), 1, &ls.seen, &ls.wires);
+    }
+    ls.looks++;
 }
 
 unsigned adc_ls_slips(void) { return fpga_read(R_LS_CLOCK) >> 8; }
@@ -224,23 +276,38 @@ SLOW static uint32_t step(void) {
     return 14;
 }
 
-// No clock, or not the core's: again from the beginning, at most ADC_LS_TRIES times
-SLOW static void give_up(const char *what, uint16_t state) {
+// No clock, not the core's, or a wrong pattern: again from the beginning, at most ADC_LS_TRIES times
+SLOW static void give_up(enum adc_ls_fault fault, const char *what, uint16_t state) {
     ls.tries++;
-    log_printf("the ADC: %s (LS_CLOCK %04X), start %u of %u", what, state, ls.tries, ADC_LS_TRIES);
+    log_printf("the ADC: %s (%04X), start %u of %u", what, state, ls.tries, ADC_LS_TRIES);
     if (ls.tries < ADC_LS_TRIES) {
         restart();
         return;
     }
     fpga_write(R_LS_CLOCK, 0);
+    ls.fault = (uint8_t)fault;
     ls.state = ADC_LS_FAILED;
+    ls.left[0] = ls.left[1] = ls.more_n = 0;
+}
+
+// The gateware is back on its own clock by itself, and holds the generator's output off meanwhile
+SLOW static void stopped(uint16_t c) {
+    ls.stops++;
+    give_up(ADC_LS_NO_CLOCK, "its clock stopped, LS_CLOCK", c);
+}
+
+SLOW static void on(uint32_t now) {
+    ls.since = ls.next = now;
+    ls.step = UP;
+    ls.state = ADC_LS_ON;
+    if (ls.pattern) (void)adc_ls_pattern(true);  // new delays, asked for while it ran
 }
 
 void adc_ls_poll(void) {
     if (ls.state != ADC_LS_STARTING && ls.state != ADC_LS_ON && (ls.step < DOWN || ls.step >= ASLEEP)) return;
     uint32_t now = board_millis();
     if ((int32_t)(now - ls.next) < 0 && ls.step != UP) return;
-    if (ls.step == UP || ls.step == GAINS) {
+    if (ls.step == UP || ls.step == GAINS || ls.step == LOOK || ls.step == SAMPLES) {
         if (fpga_read(R_LS_CTL) & LS_SENDING) return;
         if (gain_word()) return;
         if (ls.more_n) {
@@ -263,19 +330,43 @@ void adc_ls_poll(void) {
                 ls.since = now;
                 ls.step = CORE;
             } else if (now - ls.since >= CLOCK_WAIT_MS) {
-                give_up("no clock from it", c);
+                give_up(ADC_LS_NO_CLOCK, "no clock from it, LS_CLOCK", c);
             }
             break;
         case CORE:
             c = fpga_read(R_LS_CLOCK);
             if ((c & (LS_TAKEN | LS_STEADY)) == (LS_TAKEN | LS_STEADY)) {
-                ls.since = ls.next = now;
-                ls.step = UP;
-                ls.state = ADC_LS_ON;
-                if (ls.pattern) (void)adc_ls_pattern(true);  // new delays, asked for while it ran
+                ls.next = now;
+                if (ls.bench) {
+                    on(now);
+                    break;
+                }
+                ls.looks = 0, ls.seen = 0;
+                (void)queue_pattern(true);
+                ls.step = LOOK;
             } else if (now - ls.since >= CLOCK_WAIT_MS) {
-                give_up("its clock wasn't taken", c);
+                give_up(ADC_LS_NO_CLOCK, "its clock wasn't taken, LS_CLOCK", c);
             }
+            break;
+        case LOOK:
+            c = fpga_read(R_LS_CLOCK);
+            if (!(c & LS_TAKEN)) {
+                stopped(c);
+                break;
+            }
+            ls.next = now + 1U;
+            look();
+            if (ls.looks < LOOKS) break;
+            if (ls.seen != 0xFU) ls.wires |= (uint16_t)(((ls.seen & 3U) != 3U ? 0xFFU : 0U) | (ls.seen >> 2 != 3U ? 0xFF00U : 0U));
+            if (ls.wires) {
+                give_up(ADC_LS_BAD_DATA, "its test pattern came wrong, wires", ls.wires);
+                break;
+            }
+            (void)queue_pattern(false);
+            ls.step = SAMPLES;
+            break;
+        case SAMPLES:
+            on(now);
             break;
         case UP:
             if ((int32_t)(now - ls.next) < 0) return;
@@ -283,7 +374,7 @@ void adc_ls_poll(void) {
             c = fpga_read(R_LS_CLOCK);
             if (c & LS_TAKEN) break;
             if (now - ls.since >= CALM_MS) ls.tries = 0;
-            give_up("its clock stopped", c);  // the gateware is back on its own clock by itself
+            stopped(c);
             break;
         default:
             if (fpga_read(R_LS_CTL) & LS_SENDING) return;

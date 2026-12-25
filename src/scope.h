@@ -357,7 +357,10 @@ uint32_t scope_fresh_ms(void);
 // lost it (the PLL's lock, a reset); WAIT: it doesn't answer; OTHER: another gateware answers
 enum scope_fpga_state { SCOPE_FPGA_OK, SCOPE_FPGA_RESET, SCOPE_FPGA_WAIT, SCOPE_FPGA_OTHER };
 enum scope_fpga_state scope_fpga(void);
-bool scope_adc_failed(void);  // the ADC doesn't start (the HDS2202S's): no records; scope_resume tries again
+// The HDS2202S's ADC doesn't start: no records, and scope_resume tries again. STOPS: times its clock stopped under the
+// running gateware since power-on, which then held the generator's output off
+enum scope_adc_fault { SCOPE_ADC_OK, SCOPE_ADC_NO_CLOCK, SCOPE_ADC_BAD_DATA };
+enum scope_adc_fault scope_adc_fault(unsigned *stops);
 void scope_down(void);     // nothing more to the FPGA until scope_restore; the settings and the run state are kept
 void scope_restore(void);  // SCOPE_FPGA_RESET: everything written again, running as before; the record is gone
 bool scope_own_trims(void);  // our gateware: its trims (scope_ilv) are its own, apart from those found under stock's

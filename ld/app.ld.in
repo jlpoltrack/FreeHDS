@@ -12,8 +12,9 @@
   X(gateware_scpi) X(gwinstall) X(gwstore) X(stockfat) X(gwauto) X(gateware_ui) X(fpgaflash) X(spi1_hw) \
   X(gen) X(gen_ui) X(meter_ui) X(meter_screen) X(meterfmt) \
   X(sysmenu) X(shots_scpi) X(debug_scpi) X(slots) X(boardmap) X(adc_ls)
-/* Constants read rarely: sinc's 1 KB table, the HDS2202S's converter's, the fault texts (string literals are merged with the fast ones) */
-#define COLD_RODATA(X) X(sinc) X(adc_ls) X(gwfault)
+/* Constants only rarely run code reads: sinc's 1 KB table, the HDS2202S's converter's, the texts and tables of faults and installs, the models'
+   (string literals stay fast: they are merged with the others') */
+#define COLD_RODATA(X) X(sinc) X(adc_ls) X(gwfault) X(gwinstall) X(gwauto) X(gateware) X(loader_mgr) X(model) X(fpga_bench_scpi)
 /* Constants the hot code reads per frame, poll or sample: the UI files' own, the fonts, and the timebase, V/div,
    calibration, CRC, decoder, trim and meter tables (string literals are merged across files: every constant is fast) */
 #define UI_FILES(X) X(widgets) X(scope_screen) X(meter_screen) X(gen_screen) X(menu) X(scope_ui) X(meter_ui) X(gen_ui) \

@@ -8,6 +8,7 @@
 
 #include "adc_ls.h"
 #include "fpga_bench_scpi.h"
+#include "fake_ls_adc.h"
 #include "gwfault.h"
 #include "ls_stock.h"
 #include "scope.h"
@@ -46,6 +47,7 @@ void fpga_write(uint8_t r, uint16_t v) {
     if (r == 0x59) {
         uint32_t w = (uint32_t)v << 16 | g.low, *to = g.word[w >> 24 & 1U];
         if (gain_reg(w)) memmove(to, to + 1, 5 * sizeof *to), to[5] = w;
+        ls_adc_word(w);
         g.busy_until = g.us + 83U;
     }
     if (r == 0x5A) g.busy_until = g.us + 109U;
@@ -71,6 +73,7 @@ uint16_t fpga_read(uint8_t r) {
         case 0x53: return (uint16_t)(g.us < g.busy_until ? 0x8000U : 0U);
         case 0x50: return (uint16_t)((g.reg[0x50] & 3U) | (g.has_clock && (g.reg[0x50] & 1U) ? 0x30U : 0U) |
                                      (g.has_clock && (g.reg[0x50] & 2U) ? 0xC0U : 0U));
+        case 0x52: return ls_adc_live();
         case 0x60: return g.att;
         default: return r >= 0x60 && r < 0x70 ? g.reg[r] : 0;
     }
@@ -382,7 +385,10 @@ static void test_bench(void) {
     run(1200);
     CHECK(g.running && g.starts == starts + 1U && !g.during, "one after it");
     CHECK(ask(fpga_bench_q_pattern, "") == SCPI_OK && strcmp(answer, "1") == 0, "%s", answer);
-    CHECK(ask(fpga_bench_q_delays, "") == SCPI_OK && strcmp(answer, "5,41") == 0, "%s", answer);
+    CHECK(ask(fpga_bench_q_delays, "") == SCPI_OK && strcmp(answer, "5,41,D10B,D153") == 0, "%s", answer);
+    CHECK(tell(fpga_bench_s_delays, "STOC") == SCPI_OK && tell(fpga_bench_s_delays, "STOC") == SCPI_ERR_EXEC, "stock's, once");
+    run(1300);
+    CHECK(ask(fpga_bench_q_delays, "") == SCPI_OK && strcmp(answer, "40,40,F151,D151") == 0, "%s", answer);
     CHECK(tell(fpga_bench_s_end, "") == SCPI_OK, "ends");
     run(100);
     CHECK(!g.running && adc_ls_state() == ADC_LS_STARTING, "ours again by a start too");
@@ -418,33 +424,48 @@ static bool on_screen;
 static void show(const char *text) { shows++, snprintf(shown, sizeof shown, "%s", text); }
 static void nothing(void) {}
 static enum scope_fpga_state fine(void) { return SCOPE_FPGA_OK; }
-static bool dead(void) { return on_screen && scope_adc_failed(); }
+static bool seen(void) { return on_screen; }
+static unsigned stops;
+static void stopped(void) { stops++; }
+static enum scope_adc_fault fault(void) {
+    unsigned k;
+    return scope_adc_fault(&k);
+}
 static void run_watched(unsigned ms) {
     while (ms--) run(1), gwfault_poll(now);
 }
 static void test_said(void) {
-    static const struct gwfault_ops ops = {fine, nothing, nothing, show, dead, show};
+    static const struct gwfault_ops ops = {fine, nothing, nothing, show, scope_adc_fault, seen, show, stopped};
     gwfault_init(&ops);
     boot(stock_record, OURS, LS);
     run_watched(1200);
-    CHECK(!scope_adc_failed() && shows == 0, "nothing to say");
+    CHECK(fault() == SCOPE_ADC_OK && shows == 0, "nothing to say");
+    unsigned before = stops;  // those of the tests before
     g.has_clock = false;
     run_watched(6000);
-    CHECK(scope_adc_failed() && shows == 0, "another screen is on");
+    CHECK(fault() == SCOPE_ADC_NO_CLOCK && shows == 0, "another screen is on");
+    CHECK(stops == before + 1U, "the clock that stopped is told at once, on any screen: %u", stops - before);
     on_screen = true;
     run_watched(2000);
     CHECK(shows == 1 && strstr(shown, "ADC"), "%u times: %s", shows, shown);
     scope_away();
     scope_resume(true);
     run_watched(1);
-    CHECK(!scope_adc_failed(), "a new try");
+    CHECK(fault() == SCOPE_ADC_OK, "a new try");
     run_watched(6000);
-    CHECK(scope_adc_failed() && shows == 2, "%u times", shows);
+    CHECK(fault() == SCOPE_ADC_NO_CLOCK && shows == 2 && stops == before + 1U, "%u times", shows);
     scope_away();
     g.has_clock = true;
     scope_resume(true);
     run_watched(1200);
     CHECK(g.running && shows == 2, "and it runs");
+    ls_adc.late = 0x0400;  // its data wrong: another text, and no capture
+    scope_away();
+    boot(stock_record, OURS, LS);
+    run_watched(6000);
+    CHECK(fault() == SCOPE_ADC_BAD_DATA && shows == 3 && strstr(shown, "pattern") && !g.starts, "%u times: %s", shows, shown);
+    CHECK(ask(fpga_bench_q_adc, "") == SCPI_OK && strncmp(answer, "3,0,", 4) == 0 && strstr(answer, ",2,1024,"), "%s", answer);
+    ls_adc.late = 0;
 }
 
 int main(void) {

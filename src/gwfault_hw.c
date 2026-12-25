@@ -64,10 +64,19 @@ SLOW static void hw_show(const char *text) {
     scope_ui_msg("FPGA fault", text, 0);
 }
 
-static bool hw_adc_dead(void) { return modes_current() == MODE_SCOPE && scope_adc_failed(); }
+SLOW static bool hw_adc_seen(void) { return modes_current() == MODE_SCOPE; }
 SLOW static void hw_adc_show(const char *text) { scope_ui_msg("ADC fault", text, 0); }
 
-static const struct gwfault_ops hw = {scope_fpga, hw_down, hw_restore, hw_show, hw_adc_dead, hw_adc_show};
+// The generator runs on that clock. The gateware held its output off while there was none; it stays off, as after hw_down
+SLOW static void hw_adc_stopped(void) {
+    if (trigout() == TRIGOUT_GEN) trigout_lost();
+    bool gen = gen_lost();
+    gen_recover();
+    modes_toast(gen ? "ADC clock lost: output turned off" : "ADC clock lost: started again", board_millis());
+}
+
+static const struct gwfault_ops hw = {scope_fpga, hw_down, hw_restore, hw_show,
+                                        scope_adc_fault, hw_adc_seen, hw_adc_show, hw_adc_stopped};
 
 void gwfault_hw_init(void) { gwfault_init(&hw); }
 

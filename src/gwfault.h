@@ -19,8 +19,11 @@ struct gwfault_ops {
     void (*down)(void);     // nothing more to the FPGA: what borrowed its settings ends
     void (*restore)(void);  // it answers: every register written again
     void (*show)(const char *text);  // given up: our gateware locked, the screen set up, TEXT on it
-    bool (*adc_dead)(void);          // the scope's screen is on, and its ADC doesn't start (the HDS2202S's)
+    // The HDS2202S's converter; NULL: none of these. Whether the scope's screen is on, for adc_show's box
+    enum scope_adc_fault (*adc_fault)(unsigned *stops);
+    bool (*adc_seen)(void);
     void (*adc_show)(const char *text);  // TEXT on it, nothing else: the rest works
+    void (*adc_stopped)(void);       // its clock stopped, under the generator too: that goes off, and it is said
 };
 
 enum gwfault_phase { GWFAULT_OK, GWFAULT_DOWN, GWFAULT_FAILED };

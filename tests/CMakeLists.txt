@@ -708,7 +708,7 @@ set_target_properties(test_scope_ui PROPERTIES C_STANDARD 11)
 add_test(NAME scope_ui COMMAND test_scope_ui)
 
 # modes.c on scope.c and our backend with a fake ACQ_STATUS, its other neighbours stubbed: a screen change during a
-# waiting Stop leaves the scope stopped
+# waiting Stop leaves the scope stopped; the HDS2202S's converter rests while another screen is shown
 add_executable(test_modes test_modes.c ../src/modes.c ../src/deepread.c fake_link.c ../src/wav_calc.c ../src/led.c ${SCOPE_SOURCES})
 target_include_directories(test_modes PRIVATE ../src)
 target_compile_options(test_modes PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"

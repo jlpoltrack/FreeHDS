@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "adc_ls.h"
+#include "fake_ls_adc.h"
 #include "ls_stock.h"
 
 static int failures, checks;
@@ -29,6 +30,7 @@ void fpga_write(uint8_t r, uint16_t v) {
         clobbered = clobbered || us < busy_until;
         busy_until = us + (r == 0x5A ? 109U : 83U);
         add(r == 0x5A ? STOCK_CHIP : STOCK_ADC, (uint32_t)v << 16 | low);
+        if (r == 0x59) ls_adc_word((uint32_t)v << 16 | low);
     } else if (r == 0x53) ctl = v, add(STOCK_CTL, v);
     else if (r == 0x50) {
         if ((v & 3U) == 3U && (ls_clock & 3U) != 3U) core_at = us;
@@ -38,6 +40,7 @@ void fpga_write(uint8_t r, uint16_t v) {
 uint16_t fpga_read(uint8_t r) {
     us += 1;
     if (r == 0x53) return (uint16_t)((us < busy_until ? 0x8000U : 0U) | ctl);
+    if (r == 0x52) return ls_adc_live();
     if (r != 0x50) return 0xFFFFU;
     uint16_t v = ls_clock & 3U;
     if (has_clock && (v & 1U)) v |= 0x30U;                                       // locked, good
@@ -82,6 +85,17 @@ static unsigned stock_list(uint32_t (*out)[3]) {
     return k;
 }
 
+// Stock's words that switch the pattern on, and off
+static const uint32_t pattern_ends[4] = {0x006C0000U, 0x016C0000U, 0x001E0127U, 0x011E0127U};
+static unsigned pattern_words(uint32_t to[6]) {
+    unsigned m = 0;
+    for (unsigned i = 0; i < sizeof stock_boot / sizeof stock_boot[0] && m < 6; i++) {
+        uint32_t w = stock_boot[i].word, reg = w >> 16 & 0xFFU;
+        if (stock_boot[i].to == STOCK_ADC && ((reg == 0x6CU && (w & 0xFFFFU)) || reg == 0x70U || (reg == 0x1EU && (w & 0x8000U)))) to[m++] = w;
+    }
+    return m;
+}
+
 // The record's gain of a channel at a range
 static uint16_t trim_at(int ch, unsigned range) {
     const uint8_t *p = stock_record + (ch == 1 ? 0x282U : 0x2A2U) + 2U * range;
@@ -102,7 +116,11 @@ static void test_start(void) {
     CHECK((ls_clock & 3U) == 3U && ctl == 0U);
     printf("up after %u ms, %u words\n", (unsigned)(now - t0), n);
     CHECK(now - t0 < 1100U);
-    CHECK(n == m);
+    // Stock's, then a look at the pattern once the core has the ADC's clock: on and off in stock's words
+    CHECK(n == m + 10U && adc_ls_fault() == ADC_LS_FINE && adc_ls_wires() == 0U && ls_adc.on == 0U);
+    uint32_t on[6];
+    CHECK(pattern_words(on) == 6U);
+    for (unsigned i = 0; i < 10 && m + i < n; i++) CHECK(got[m + i].to == STOCK_ADC && got[m + i].word == (i < 6 ? on[i] : pattern_ends[i - 6U]));
     for (unsigned i = 0; i < n && i < m; i++) {
         if (got[i].to != (int)want[i][1] || got[i].word != want[i][2]) {
             printf("  %u: %d %08X, stock's %u %08X\n", i, got[i].to, (unsigned)got[i].word, (unsigned)want[i][1], (unsigned)want[i][2]);
@@ -193,6 +211,90 @@ static void test_clock_lost(void) {
     CHECK(gain);
 }
 
+static unsigned count(int to, uint32_t word) {
+    unsigned k = 0;
+    for (unsigned i = 0; i < n; i++) k += got[i].to == to && got[i].word == word;
+    return k;
+}
+
+// The look at the converter's pattern: a wire stuck, or a sample behind the others, on either channel fails the start, at
+// whatever clocks of the pattern the reads fall; three starts, then given up, saying which; one good look is enough
+static void test_wires(void) {
+    for (unsigned k = 0; k < 32; k++) {
+        ls_adc.stuck = (uint16_t)(k < 16 ? 1U << k : 0U), ls_adc.late = (uint16_t)(k < 16 ? 0U : 1U << (k - 16U));
+        ls_adc.step = 1U + k;
+        if (ls_adc.step % 5U == 0) ls_adc.step++;  // a read's time that is a whole pattern: the passes' own times differ
+        begin();
+        unsigned stops = adc_ls_stops();
+        run(6000);
+        CHECK(adc_ls_state() == ADC_LS_FAILED && adc_ls_fault() == ADC_LS_BAD_DATA && !adc_ls_busy() && ls_clock == 0U);
+        CHECK(adc_ls_wires() == 1U << (k & 15U) && adc_ls_stops() == stops && strstr(logged, "pattern") != NULL);
+        CHECK(count(STOCK_CTL, 6U) == 3U && !clobbered);
+        unsigned all = n;
+        run(3000);
+        CHECK(n == all);
+    }
+    ls_adc.step = 0, ls_adc.late = 0;
+    ls_adc.stuck = 0xFFFFU;  // nothing comes at all: every wire
+    begin();
+    run(6000);
+    CHECK(adc_ls_state() == ADC_LS_FAILED && adc_ls_wires() == 0xFFFFU);
+    // The bench's delays are taken all the same, and not looked at: a sweep starts from here. Ours again: looked at
+    CHECK(!adc_ls_pattern(true) && adc_ls_delays(5, 41));
+    n = 0;
+    run(1500);
+    CHECK(adc_ls_state() == ADC_LS_ON && adc_ls_fault() == ADC_LS_FINE && count(STOCK_ADC, 0x001E8127U) == 0U);
+    CHECK(count(STOCK_ADC, 0x0129D10BU) == 1U && count(STOCK_ADC, 0x0029D153U) == 1U);
+    adc_ls_bench_end();
+    run(6000);
+    CHECK(adc_ls_state() == ADC_LS_FAILED && adc_ls_fault() == ADC_LS_BAD_DATA);
+    // Good at the second start: up, and nothing of it left
+    begin();
+    run(1000);
+    CHECK(adc_ls_state() == ADC_LS_STARTING && strstr(logged, "pattern") != NULL);
+    ls_adc.stuck = 0;
+    run(1500);
+    CHECK(adc_ls_state() == ADC_LS_ON && adc_ls_wires() == 0U && adc_ls_fault() == ADC_LS_FINE && !adc_ls_busy());
+    // The clock stops during the look
+    begin();
+    while (ls_adc.on != 3U) run(1);
+    unsigned stops = adc_ls_stops();
+    has_clock = false;
+    run(30);
+    has_clock = true;
+    CHECK(adc_ls_stops() == stops + 1U && adc_ls_state() == ADC_LS_STARTING);
+    run(1500);
+    CHECK(adc_ls_state() == ADC_LS_ON);
+}
+
+// Register 29 as stock makes it of a record (its code run in an emulator with these, V8.6.4 as an HDS2202S; the usual form's
+// first is what V2.5.1 sent for ls_stock.h's record), sent whole by a start, ours back at the bench's end
+static void test_stock_words(void) {
+    static const struct { uint8_t ea, form; uint16_t ch2, ch1; } want[] = {
+        {0x15, 0, 0xD151, 0xF151}, {0x2B, 0, 0xD131, 0xF131}, {0x28, 0, 0xD101, 0xF101}, {0x07, 0, 0xD171, 0xF171},
+        {0x1D, 0x55, 0xD131, 0xD13B}, {0x05, 0x55, 0xD101, 0xD10B}, {0x2B, 0x55, 0xD151, 0xD157}, {0x28, 0x55, 0xD151, 0xD151}};
+    uint8_t rec[0x674];
+    memcpy(rec, stock_record, sizeof rec);
+    CHECK(rec[0x1EA] == want[0].ea);
+    uint16_t a, b;
+    for (unsigned i = 0; i < sizeof want / sizeof want[0]; i++) {
+        rec[0x1EA] = want[i].ea, rec[0x670] = want[i].form;
+        adc_ls_stock_words(rec, &a, &b);
+        CHECK(a == want[i].ch1 && b == want[i].ch2);
+    }
+    begin();
+    run(1500);
+    adc_ls_stock_words(stock_record, &a, &b);
+    CHECK(count(STOCK_ADC, 0x01290000U | a) == 0U);
+    CHECK(adc_ls_words(a, b));
+    run(1500);
+    CHECK(adc_ls_state() == ADC_LS_ON && count(STOCK_ADC, 0x0129F151U) == 1U && count(STOCK_ADC, 0x0029D151U) == 1U);
+    CHECK(adc_ls_word(1) == 0xF151U && adc_ls_word(2) == 0xD151U);
+    adc_ls_bench_end();
+    run(1500);
+    CHECK(adc_ls_state() == ADC_LS_ON && adc_ls_word(1) == 0xD137U && adc_ls_word(2) == 0xD137U);
+}
+
 // Register 29 takes setting 27 on both halves, the middle of what our image reads cleanly (measured), whatever the record has
 static void test_delays(void) {
     begin();
@@ -274,11 +376,7 @@ static void test_bench(void) {
     CHECK(adc_ls_pattern(true) && adc_ls_pattern_on() && adc_ls_busy());
     run(100);
     CHECK(!adc_ls_busy() && !clobbered);
-    uint32_t want[12], m = 0;
-    for (unsigned i = 0; i < sizeof stock_boot / sizeof stock_boot[0] && m < 6; i++) {
-        uint32_t w = stock_boot[i].word, reg = w >> 16 & 0xFFU;
-        if (stock_boot[i].to == STOCK_ADC && ((reg == 0x6CU && (w & 0xFFFFU)) || reg == 0x70U || (reg == 0x1EU && (w & 0x8000U)))) want[m++] = w;
-    }
+    uint32_t want[6], m = pattern_words(want);
     CHECK(m == 6 && n == 6);
     for (unsigned i = 0; i < m && i < n; i++) CHECK(got[i].to == STOCK_ADC && got[i].word == want[i]);
     // New delays by a start of their own, or a wire can stay a sample off the others (measured); the pattern goes on after it
@@ -300,7 +398,7 @@ static void test_bench(void) {
     n = 0;
     CHECK(adc_ls_pattern(false) && !adc_ls_pattern_on());
     run(100);
-    static const uint32_t off[4] = {0x006C0000U, 0x016C0000U, 0x001E0127U, 0x011E0127U};
+    const uint32_t *off = pattern_ends;
     unsigned k = 0, gain = 0;
     for (unsigned i = 0; i < n; i++) {
         if (k < 4 && got[i].word == off[k]) k++;
@@ -358,6 +456,8 @@ int main(void) {
     test_gains();
     test_no_clock();
     test_clock_lost();
+    test_wires();
+    test_stock_words();
     test_delays();
     test_lanes();
     printf("%d checks, %d failures\n", checks, failures);

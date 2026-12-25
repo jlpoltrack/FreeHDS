@@ -3,6 +3,7 @@
 
 #include "adc_ls.h"
 #include "board.h"
+#include "cal.h"
 #include "fpga.h"
 #include "fpga_bench.h"
 #include "hot.h"
@@ -117,8 +118,15 @@ SLOW int fpga_bench_q_pattern(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// :DEBug:ADC:DELays <CH1>,<CH2>, each 0-63: bits 6:1 of the converter's register 29, two delays of three bits
+// :DEBug:ADC:DELays <CH1>,<CH2>, each 0-63: bits 6:1 of the converter's register 29, two delays of three bits. STOCk:
+// both channels' whole register as stock sets it from this unit's record. ? gives <CH1>,<CH2>,<their registers, hex>
 SLOW int fpga_bench_s_delays(const scpi_req_t *req) {
+    static const char *const names[] = {"STOCk", NULL};
+    if (scpi_param_choice(req->params, names) == 0) {
+        uint16_t w1, w2;
+        adc_ls_stock_words(CAL_REC, &w1, &w2);
+        return adc_ls_words(w1, w2) ? SCPI_OK : SCPI_ERR_EXEC;
+    }
     long v[2];
     if (numbers(req->params, v, 2) != 2) return SCPI_ERR_MISSING_PARAM;
     if (v[0] < 0 || v[0] > 63 || v[1] < 0 || v[1] > 63) return SCPI_ERR_ILLEGAL_VALUE;
@@ -129,6 +137,11 @@ SLOW int fpga_bench_q_delays(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     const long o[] = {(long)adc_ls_delay(1), (long)adc_ls_delay(2)};
     out_list(out, o, 2);
+    for (int ch = 1; ch <= 2; ch++) {
+        char hex[6] = ",";
+        for (unsigned k = 0; k < 4; k++) hex[k + 1U] = "0123456789ABCDEF"[adc_ls_word(ch) >> (12U - 4U * k) & 15U];
+        scpi_out_str(out, hex);
+    }
     return SCPI_OK;
 }
 
@@ -157,12 +170,14 @@ SLOW int fpga_bench_q_lanes(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// :DEBug:ADC:STATe?: <0 off, 1 starting, 2 on, 3 given up>,<words still to go: 0 or 1>,<LS_CLOCK>
+// :DEBug:ADC:STATe?: <0 off, 1 starting, 2 on, 3 given up>,<words still to go: 0 or 1>,<LS_CLOCK>,<given up for: 1 no
+// clock, 2 a wrong test pattern>,<the wires it was wrong on: CH2's x 256 + CH1's>,<times the clock stopped>
 SLOW int fpga_bench_q_adc(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     enum adc_ls_state s = adc_ls_state();
-    const long o[] = {(long)s, adc_ls_busy(), s == ADC_LS_OFF ? 0L : (long)fpga_read(R_ADC_CLOCK)};
-    out_list(out, o, 3);
+    const long o[] = {(long)s, adc_ls_busy(), s == ADC_LS_OFF ? 0L : (long)fpga_read(R_ADC_CLOCK), (long)adc_ls_fault(),
+                      adc_ls_wires(), (long)adc_ls_stops()};
+    out_list(out, o, sizeof o / sizeof o[0]);
     return SCPI_OK;
 }
 
