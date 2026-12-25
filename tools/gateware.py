@@ -16,9 +16,9 @@
                                                # proven against stock's image in that scope's own dump (docs/hds2202s.md)
     python tools/gateware.py check-crc         # no scope: is the backup's stock image the one the firmware knows?
 
-Run with this repo's .venv. --backup names the FPGA flash dump that tools/re/backup.py made over SWD: the stock image is
-known by it, and nothing is written without it. The steps marked once go in this order; write refuses anything but stock's
-image until prove has succeeded for this dump, any image that drives a ball it must not, and one for another board than
+Run with this repo's .venv. --backup names the FPGA flash dump that tools/re/backup.py made over SWD (it refuses an
+HDS2202S: read makes that one's): the stock image is known by it, and nothing is written without it. The steps marked
+once go in this order; write refuses anything but stock's image until prove has succeeded for this dump, any image that drives a ball it must not, and one for another board than
 the scope's (its *IDN?; a model unknown here gets none). Stock's gateware can't load another image by itself: after a first write, switch the scope off and on.
 How it works and what is untested: docs/gateware.md "Gateware store".
 """
