@@ -327,7 +327,9 @@ class StoreTest(ScopeTest):
             self.assertEqual(gateware.main(["check-crc", "--backup", str(self.backup)]), 1)
             self.backup.write_bytes(forge(self.stock).ljust(gateware.SIZE, b"\xff"))
             self.assertEqual(gateware.main(["check-crc", "--backup", str(self.backup)]), 0)
-        self.assertEqual(said.getvalue(), "no match\nmatch\n")
+            self.backup.write_bytes(forge(self.stock, "GWI_STOCK_CRC_LS").ljust(gateware.SIZE, b"\xff"))
+            self.assertEqual(gateware.main(["check-crc", "--backup", str(self.backup)]), 0)
+        self.assertEqual(said.getvalue(), "no match\nmatch\nmatch, for the HDS2202S\n")
 
     def test_damaged_file(self):
         data = bytearray(self.file.read_bytes())

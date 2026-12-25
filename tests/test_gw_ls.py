@@ -23,14 +23,25 @@ import gw_build  # noqa: E402
 ERR = gateware.ERR
 
 
+HALF = {"a": "b", "c": "d"}     # the site beside a pair's P half: its N half
+
+
 def readings():
-    """fpgaio.decode's reading of an image that uses each ball as the pin file says."""
+    """fpgaio.decode's reading of an image that uses each ball as the pin file says: its pairs' other halves are inputs
+    too, the rest unused."""
     with mock.patch.object(gw_build, "TOP", "hds2202s_top"):
         ways, pins = gw_build.ports(), gw_build.board_pins()
     way = {"in": "in", "out": "out", "inout": "in/out", "in/out": "in/out"}
-    return {a["LOCATION"]: {"direction": way[ways[p]], "diff": "P" if "LVDS" in a["IOSTANDARD"] else "",
-                            "standard": [a["IOSTANDARD"]], "drive": [a.get("DRIVESTRENGTH", "")],
-                            "slew": [a.get("SLEWRATE", "")], "pull": a.get("PULLTYPE", "NONE")} for p, a in pins.items()}
+    sites = {b: e["site"] for b, e in gateware.fpgaio.load_db()["balls"].items()}
+    got = {b: {"direction": "unused", "diff": "", "standard": [], "drive": [], "slew": [], "pull": "PULLUP"} for b in sites}
+    for p, a in pins.items():
+        got[a["LOCATION"]] = {"direction": way[ways[p]], "diff": "P" if "LVDS" in a["IOSTANDARD"] else "",
+                              "standard": [a["IOSTANDARD"]], "drive": [a["DRIVESTRENGTH"]] if "DRIVESTRENGTH" in a else [],
+                              "slew": [a["SLEWRATE"]] if "SLEWRATE" in a else [], "pull": a.get("PULLTYPE", "NONE")}
+    ball = {s: b for b, s in sites.items()}
+    for p in [b for b, r in got.items() if r["diff"]]:
+        got[ball[sites[p][:-1] + HALF[sites[p][-1]]]] = dict(got[p], diff="N")
+    return {b: dict(r, site=sites[b]) for b, r in got.items()}
 
 
 class Pack(unittest.TestCase):
@@ -45,7 +56,8 @@ class Pack(unittest.TestCase):
         self.faults, self.asked = [], []
         (self.dir / "src").mkdir()
         self.header(zlib.crc32(self.stock))
-        for name, what in (("used_balls", lambda img, what="": self.ours if img == self.image else self.theirs),
+        self.idle = next(b for b, r in self.ours.items() if r["direction"] == "unused")
+        for name, what in (("all_balls", lambda img, what="": self.ours if img == self.image else self.theirs),
                            ("ROOT", self.dir), ("map_needed", lambda: None)):
             p = mock.patch.object(gateware, name, what)
             p.start()
@@ -62,16 +74,16 @@ class Pack(unittest.TestCase):
         path.write_bytes((primary.ljust(gateware.GOLDEN, b"\xff") + golden).ljust(gateware.SIZE, b"\xff"))
         return str(path)
 
-    def pack(self, backup=None, version=1):
+    def pack(self, backup=None, version=1, not_driven=None):
         self.said = []
         a = argparse.Namespace(file=str(self.dir / "ours.bin"), out=str(self.dir / "ls.fpga"), build="8d942482",
-                               map_version=version, backup=backup)
+                               map_version=version, backup=backup, not_driven=not_driven)
         self.assertEqual(gateware.pack(a, self.said.append), 0)
         return (self.dir / "ls.fpga").read_bytes()
 
-    def refused(self, why, backup=None, version=1):
+    def refused(self, why, backup=None, version=1, not_driven=None):
         with self.assertRaisesRegex(ERR, why):
-            self.pack(backup, version)
+            self.pack(backup, version, not_driven)
         self.assertFalse((self.dir / "ls.fpga").exists())
 
     def test_proven_from_either_slot(self):
@@ -93,18 +105,19 @@ class Pack(unittest.TestCase):
 
     def test_differences(self):
         good, dump = copy.deepcopy(self.theirs), self.dump(self.stock, b"")
-        for ball, change, why in (("K1", None, r"K1 \(out, stock's unused"), ("P5", {"direction": "in"}, r"P5 \(out, stock's in"),
-                                  ("P5", {"drive": ["8"]}, "P5 .drive"), ("P5", {"pull": "PULLUP"}, "P5 .pull"),
-                                  ("C15", {"slew": ["FAST"]}, "C15 .slew"),
+        for ball, change, why in ((self.idle, None, rf"{self.idle} \(out, stock's unused"),
+                                  ("P5", {"direction": "in"}, r"P5 \(out, stock's in"),
+                                  ("P5", {"drive": ["99"]}, "P5 .out, drive"), ("P5", {"pull": "PULLUP"}, "P5 .out, pull"),
+                                  ("C15", {"slew": ["?"]}, "C15 .in/out, slew"),
                                   ("C15", {"direction": "out"}, r"C15 \(in/out, stock's out")):
             self.theirs = copy.deepcopy(good)
+            was = self.ours[ball]
             if change is None:
                 self.ours[ball] = dict(good["P5"])
             else:
                 self.theirs[ball].update(change)
             self.refused(why, dump)
-            if change is None:
-                del self.ours[ball]
+            self.ours[ball] = was
         self.theirs = good
         self.ours["P5"] = dict(self.ours["P5"], direction="in/out")     # nothing but the bus's data goes both ways
         self.theirs["P5"] = dict(self.ours["P5"])
@@ -114,14 +127,43 @@ class Pack(unittest.TestCase):
         self.faults = ["C15: its enable drives at 0"]
         self.refused("C15: its enable", self.dump(self.stock, b""))
 
+    def test_inputs(self):
+        """An input of stock's: the same standard, pull and half of a pair, and its pull where ours doesn't use the ball."""
+        good, dump = copy.deepcopy(self.theirs), self.dump(self.stock, b"")
+        for ball, change, why in (("D14", {"pull": "NONE"}, "D14 .in, pull PULLUP, stock's in, NONE"),
+                                  ("D14", {"standard": ["PCI33"]}, "D14 .in, standard"),
+                                  ("K3", {"diff": "", "standard": ["LVCMOS33"]}, "K3 .in, diff P, stock's in, single"),
+                                  ("K2", {"pull": "PULLUP"}, "K2 .in, pull"), ("K1", {"pull": "PULLUP"}, "K1 .in, pull"),
+                                  (self.idle, {"direction": "in", "pull": "NONE"}, f"{self.idle} .unused, pull PULLUP, stock's in")):
+            self.theirs = copy.deepcopy(good)
+            self.theirs[ball].update(change)
+            self.refused(why, dump, not_driven=ball)
+        self.theirs = copy.deepcopy(good)
+        self.theirs[self.idle].update(direction="in")       # unused here with the pull it has in stock's
+        self.theirs["D14"].update(direction="unused")       # read here alone
+        self.pack(dump)
+        self.assertIn("reads D14, which stock's doesn't use", " ".join(self.said))
+
     def test_left_alone(self):
+        """A ball that stock drives and ours doesn't: refused, all of them told, until each is named, and no other."""
+        dump = self.dump(self.stock, b"")
+        self.theirs[self.idle] = dict(self.theirs["P5"])
         self.theirs["K1"] = dict(self.theirs["P5"])
-        self.pack(self.dump(self.stock, b""))
-        self.assertIn("stock drives K1 and this image doesn't", " ".join(self.said))
+        both = sorted((self.idle, "K1"))
+        for named in (None, "K1", self.idle, "P5"):
+            self.refused(f"--not-driven {','.join(both)}(.|\n)*send us this whole message", dump, not_driven=named)
+        self.refused("P5, which stock doesn't drive or this image does", dump, not_driven=",".join(both + ["P5"]))
+        self.pack(dump, not_driven=", ".join(both))
+        self.assertIn(f"stock drives {', '.join(both)} and this image doesn't", " ".join(self.said))
+        (self.dir / "ls.fpga").unlink()
+        self.theirs["P5"]["drive"] = ["99"]     # naming them lets nothing else pass
+        self.refused("P5 .out, drive", dump, not_driven=",".join(both))
+        self.theirs = readings()
+        self.refused("K1, which stock doesn't drive", dump, not_driven="K1")
 
     def test_the_other_boards(self):
         """An image without the converter's pair on K3 goes the old way, whatever --backup says, and gets no HDS2202S number."""
-        self.ours = {"K3": dict(self.ours["P5"])}
+        self.ours["K3"] = dict(self.ours["P5"])
         with mock.patch.object(gateware, "balls_refused", lambda img, path: ["K3 (out)"]):
             self.refused("nothing of ours may drive", self.dump(self.stock, b""))
         with mock.patch.object(gateware, "balls_refused", lambda img, path: []):
