@@ -2,12 +2,13 @@
 // the main image) against a fake scope that hands over between main image and loader as FreeHDS src/loader/update.c
 // does, and stores and installs an FPGA image as src/gateware_scpi.c, gwstore.c and gwauto.c. Run: `npm run check`.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   APP_BASE_1M, APP_BASE_512K, APP_MAX_1M, APP_MAX_512K, checkImage, crc32, hex8, parseLayout, update, UpdateError, vectorsOk, type Opener, type Pipe, type Report,
 } from '../src/fw/update.ts';
-import { firmwareMap, fpgaPackage, sendAll, sortFiles, timing } from '../src/fw/fpga.ts';
+import { firmwareMap, fpgaPackage, scopeBoard, sendAll, sortFiles, storeFpga, timing } from '../src/fw/fpga.ts';
 import {
-  fetchRelease, parseRelease, planUpdate, RELEASE_DIR, releaseEntry, releaseUpdateFiles, type Fetch,
+  fetchRelease, parseRelease, planUpdate, RELEASE_DIR, releaseEntry, releaseImages, releaseUpdateFiles, type Fetch,
 } from '../src/fw/release.ts';
 import { check, passed } from './count.mts';
 
@@ -401,6 +402,8 @@ function preload(s: FakeScope, file: Uint8Array) {
 const storedOf =(s: FakeScope) => s.stored?.data ?? null;
 const gateLines = (s: FakeScope) => s.lines.filter((l) => /GATE/i.test(l));
 const fpga = packed(20_011), fpgaImg = fpga.subarray(64); // not a multiple of the 160-byte line
+const lsFpga = packed(9_001, 0x101, 0x5678); // the HDS2202S's
+const LS_IDN = 'FreeHDS,HDS2202S,0123456789ABCDEF01234567,0.21.0';
 
 // --- the pure parts
 {
@@ -414,7 +417,13 @@ const fpga = packed(20_011), fpgaImg = fpga.subarray(64); // not a multiple of t
   assert.equal(firmwareMap(firmware(7)), 7); check();
   assert.equal(firmwareMap(firmware(null)), null); check();
   const app = firmware(1);
-  assert.deepEqual(sortFiles([fpga, app]), { app, fpga }); check(); // the firmware first, whatever the order picked
+  assert.deepEqual(sortFiles([fpga, app]), { app, fpga: [fpga] }); check(); // the firmware first, whatever the order picked
+  assert.deepEqual(sortFiles([lsFpga, fpga, app]), { app, fpga: [lsFpga, fpga] }); check(); // an image a board
+  assert.throws(() => sortFiles([fpga, packed(100)]), /one of each/); check();
+  assert.throws(() => sortFiles([app, packed(100, 0x102)]), /drives FPGA map 1, the FPGA image has map 2/); check();
+  // the same boards as oscupdate.py's, from the firmware's header
+  assert.match(readFileSync(new URL('../../src/gwinstall.h', import.meta.url), 'utf8'), /#define GWI_BOARD_LS 0x100U/); check();
+  assert.deepEqual(['HDS25S', 'HDS242', 'HDS2102S', 'HDS2202S', 'HDS2202'].map((m) => scopeBoard(`FreeHDS,${m},0,0.26.0`)), [0, 0, 0, 1, 1]); check();
   assert.throws(() => sortFiles([app, packed(100, 2)]), /drives FPGA map 1, the FPGA image has map 2/); check();
   assert.throws(() => sortFiles([firmware(null), fpga]), /takes no FPGA image/); check();
   assert.throws(() => sortFiles([app, app]), /one of each/); check();
@@ -583,6 +592,32 @@ const fpga = packed(20_011), fpgaImg = fpga.subarray(64); // not a multiple of t
   MAIN_IDN = ours;
 }
 
+// --- one board's image never goes to the other's scope, either way, and stops a firmware sent with it; of two its own goes
+{
+  const ours = MAIN_IDN;
+  for (const [idn, mine, other] of [[ours, fpga, lsFpga], [LS_IDN, lsFpga, fpga]] as const) {
+    MAIN_IDN = idn;
+    for (const files of [[other], [firmware(1), other]]) {
+      const s = new FakeScope();
+      await assert.rejects(sendAll(files, s.opener, quiet), /the FPGA image is for .*, this scope is HDS2.*: nothing sent/); check();
+      assert.deepEqual([gateLines(s), s.stored, s.lines.some((l) => /LOAD/i.test(l))], [[], null, false]); check();
+      await assert.rejects(s.opener(1000).then((p) => storeFpga(other, p, quiet)), /nothing sent/); check();
+      assert.deepEqual(gateLines(s), []); check();
+    }
+    const s = new FakeScope();
+    if (idn === LS_IDN) s.mapVersion = 0x101;
+    const res = await sendAll([lsFpga, fpga, firmware(1)], s.opener, quiet);
+    assert.deepEqual([res.image?.done, s.stored?.data], [true, mine.subarray(64)]); check();
+  }
+  // From the loader, which doesn't tell the board: the firmware goes, then only its own image, or none
+  const s = new FakeScope(), app = firmware(1, 8192);
+  s.side = 'loader';
+  const res = await sendAll([app, fpga], s.opener, quiet);
+  assert.deepEqual([s.flash, s.stored, res.image?.done], [app, null, false]); check();
+  assert.match(res.image!.text, /this scope is HDS2202S: not sent/); check();
+  MAIN_IDN = ours;
+}
+
 // --- firmware and image: a failure before the image is sent comes after the firmware is reported running
 {
   const s = new FakeScope(), { out, r } = reporter();
@@ -704,7 +739,9 @@ const relApp = firmware(1, 6000);
   const { json, fetchFn } = await site('0.21.0', { 'app.bin': relApp, 'freehds-fpga-0.21.0.fpga': fpga, 'install.bin': install });
   const rel = (await fetchRelease(RELEASE_DIR, fetchFn))!;
   assert.deepEqual([rel.tag, rel.version, rel.files.length], ['v0.21.0', '0.21.0', 3]); check();
-  assert.equal(releaseEntry(rel, 'fpga')?.name, 'freehds-fpga-0.21.0.fpga'); check();
+  assert.deepEqual(releaseImages(rel).map((f) => f.name), ['freehds-fpga-0.21.0.fpga']); check();
+  const both = parseRelease({ ...json, files: [...json.files, { ...json.files[1], name: 'freehds-fpga-hds2202s-0.21.0.fpga' }] });
+  assert.equal(releaseImages(both).length, 2); check();
   assert.equal(releaseEntry(rel, 'install.bin')?.size, install.length); check();
   const f0 = json.files[0];
   for (const [bad, why] of [
@@ -757,12 +794,31 @@ const relApp = firmware(1, 6000);
   MAIN_IDN = ours;
 }
 
+// --- a release with both boards' images, or without this scope's: only its own is planned
+{
+  const ours = MAIN_IDN;
+  const { fetchFn } = await site('0.21.0', { 'app.bin': relApp, 'freehds-fpga-0.21.0.fpga': fpga, 'freehds-fpga-hds2202s-0.21.0.fpga': lsFpga });
+  const files = await releaseUpdateFiles((await fetchRelease(RELEASE_DIR, fetchFn))!, RELEASE_DIR, fetchFn);
+  assert.equal(files.fpga.length, 2); check();
+  for (const [idn, mine] of [[ours.replace(/[^,]*$/, '0.21.0'), fpga], [LS_IDN, lsFpga]] as const) {
+    MAIN_IDN = idn;
+    const s = new FakeScope();
+    const plan = await planUpdate(files, '0.21.0', s.opener);
+    assert.deepEqual([plan.hasImage, plan.send], [true, [mine]]); check();
+    s.build = fpgaPackage(mine).build;
+    assert.deepEqual((await planUpdate(files, '0.21.0', s.opener)).send, []); check();
+  }
+  const none = await planUpdate({ app: relApp, fpga: [fpga] }, '0.22.0', new FakeScope().opener); // the HDS2202S still
+  assert.deepEqual([none.hasImage, none.send], [false, [relApp]]); check();
+  MAIN_IDN = ours;
+}
+
 // --- a release without an FPGA image: the firmware alone; a scope in its loader gets it whatever it ran
 {
   const { fetchFn } = await site('0.21.0', { 'app.bin': relApp, 'install.bin': install });
   const rel = (await fetchRelease(RELEASE_DIR, fetchFn))!;
   const files = await releaseUpdateFiles(rel, RELEASE_DIR, fetchFn);
-  assert.equal(files.fpga, undefined); check();
+  assert.deepEqual(files.fpga, []); check();
   const s = new FakeScope();
   const plan = await planUpdate(files, rel.version, s.opener);
   assert.deepEqual(plan.send, [relApp]); check();

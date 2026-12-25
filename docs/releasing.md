@@ -13,6 +13,8 @@ file short. Paths are from the repo's root.
   (the first seed that meets timing and passes `drivers.py`), then `tools/gateware.py pack ... --build <ID>`, published as
   `freehds-fpga-<version>.fpga` with its SHA-256, the seed and the build ID in the notes, never in git. A release whose gateware is
   unchanged may carry the last one's image again. The notes say on which models it ran (so far the HDS242S; the HDS25S untested).
+  The HDS2202S's image (`hds2202s_top`, [hds2202s.md](hds2202s.md)), when a release carries one, is packed for its board and named `freehds-fpga-hds2202s-<version>.fpga`, marked experimental: the tools pick by the
+  board in the file's header, the page allows one of each name.
   **Then the page:** `gh workflow run flasher-pages.yml --ref main`, once the GitHub release is published, so the browser flasher
   carries its files (only `main` may deploy; a release's own event runs on the tag and would be refused); check
   `https://jlpoltrack.github.io/FreeHDS/release/release.json` shows the new version. Other tags only mark archives (`pre-squash-*`,

@@ -29,6 +29,13 @@ const PASSING = ['Waits for a quiet moment', 'Switch the generator off first', '
 const FINISH = 'Switch off and on to finish'; // gwauto.c finish_text: in the FPGA's flash, loaded at the next power-on
 const RELOAD = ['Loads once nothing is saving', 'Loads when the scope is idle']; // gwauto.c run_step: installed, about to load (0.21.0's text second)
 
+// VERSION's high byte: the board an image is for (src/gwinstall.h GWI_BOARD_LS); the low one is the register map
+const BOARDS = ['the HDS25, HDS242 and HDS272', 'the HDS2202S'];
+export const boardName = (version: number) => BOARDS[version >> 8] ?? 'a board unknown here';
+const modelOf = (idn: string) => idn.split(',')[1] ?? '?';
+// The board whose FPGA image a scope takes, by its main image's *IDN? (oscupdate.py scope_board)
+export const scopeBoard = (idn: string) => (modelOf(idn).startsWith('HDS2202') ? 1 : 0);
+
 export type FpgaPackage = { img: Uint8Array; build: number; version: number };
 
 const u32 = (b: Uint8Array, o: number) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
@@ -49,21 +56,27 @@ export function firmwareMap(app: Uint8Array): number | null {
   return m ? Number(m[1]) : null;
 }
 
-export type Files = { app?: Uint8Array; fpga?: Uint8Array };
+export type Files = { app?: Uint8Array; fpga: Uint8Array[] }; // an image for each board, at most
 
-// One firmware, one FPGA image, or one of each, sorted; refused unless they belong together (oscupdate.py sort_files)
+// The image of IMAGES for the scope that answers IDN; one board's never goes to the other, whose balls differ
+export const imageFor = (images: Uint8Array[], idn: string) =>
+  images.find((d) => fpgaPackage(d).version >> 8 === scopeBoard(idn));
+const wrongBoard = (images: Uint8Array[], idn: string) =>
+  `the FPGA image is for ${images.map((d) => boardName(fpgaPackage(d).version)).join(' and ')}, this scope is ${modelOf(idn)}`;
+
+// One firmware, one FPGA image a board, or both, sorted; refused unless they belong together (oscupdate.py sort_files)
 export function sortFiles(files: Uint8Array[]): Files {
   const fpga = files.filter(isFpgaFile), app = files.filter((f) => !isFpgaFile(f));
-  if (!files.length || fpga.length > 1 || app.length > 1)
+  const versions = fpga.map((f) => fpgaPackage(f).version);
+  if (!files.length || new Set(versions.map((v) => v >> 8)).size !== versions.length || app.length > 1)
     throw new UpdateError('give one firmware (app.bin), one FPGA image (fpga.bin), or one of each');
-  if (fpga.length) {
-    const { version } = fpgaPackage(fpga[0]);
-    const drives = app.length ? firmwareMap(app[0]) : version;
+  for (const version of versions) {
+    const drives = app.length ? firmwareMap(app[0]) : version & 0xff;
     if (drives === null) throw new UpdateError('this firmware takes no FPGA image: nothing sent');
-    if (drives !== version)
-      throw new UpdateError(`the firmware drives FPGA map ${drives}, the FPGA image has map ${version}: nothing sent. Take both from the same release`);
+    if (drives !== (version & 0xff))
+      throw new UpdateError(`the firmware drives FPGA map ${drives}, the FPGA image has map ${version & 0xff}: nothing sent. Take both from the same release`);
   }
-  return { app: app[0], fpga: fpga[0] };
+  return { app: app[0], fpga };
 }
 
 // Python's str.split(sep, n): the last part keeps the rest
@@ -78,11 +91,12 @@ export const putLine = (img: Uint8Array, off: number, n: number) => {
   return `${PUT}? ${off},${b64(part)},${hex8(crc32(part))}`;
 };
 
-// FreeHDS's main image on P, or refused
+// FreeHDS's main image on P, or refused; its *IDN?
 async function mainImage(p: Pipe) {
   const idn = await query(p, '*IDN?');
   if (isLoader(idn)) throw new UpdateError('the loader runs: the FPGA image goes to the main image, start that first (power off and on)');
   if (!isFreeHds(idn)) throw new UpdateError(`not a FreeHDS scope: ${idn}`);
+  return idn;
 }
 
 // Sends the packed image to the main image on P; false: the scope holds it already
@@ -90,7 +104,8 @@ export async function storeFpga(data: Uint8Array, p: Pipe, r: Report): Promise<b
   const { img, build, version } = fpgaPackage(data);
   const crc = crc32(img);
   r.stage?.('Asking the scope about its FPGA image');
-  await mainImage(p);
+  const idn = await mainImage(p);
+  if (!imageFor([data], idn)) throw new UpdateError(`${wrongBoard([data], idn)}: nothing sent`);
   const held = await query(p, ':SYST:GATE:STOR?').catch(() => 'error');
   if (held === 'error') throw new UpdateError('this firmware takes no FPGA image: update it first (app.bin)');
   if (held === `${img.length},${hex8(crc)},${hex8(build)},${version}`) {
@@ -268,19 +283,37 @@ export type Result = { idn: string | null; image: Installed | null };
 
 // Firmware first (through the loader), then the FPGA image to the new main image, then its install followed. Both files
 // are checked, and against each other, before anything is sent. A scope holding Owon's design by a lasting choice
-// (Restore Stock) gets no image unless ANYWAY: storing one with another CRC would end that choice (gwauto.c)
+// (Restore Stock) gets no image unless ANYWAY: storing one with another CRC would end that choice (gwauto.c).
+// Of two boards' images the scope's own goes. Without one nothing does; a loader, or a firmware that doesn't know the
+// board, can't tell it: then the firmware goes, which does
 export async function sendAll(picked: Uint8Array[], open: Opener, r: Report, anyway = false): Promise<Result> {
   const files = sortFiles(picked);
   const res: Result = { idn: null, image: null };
+  if (files.app && files.fpga.length) {
+    const p = await open(10000);
+    try {
+      const idn = await query(p, '*IDN?');
+      if (isFreeHds(idn) && !isLoader(idn) && !imageFor(files.fpga, idn))
+        throw new UpdateError(`${wrongBoard(files.fpga, idn)}: nothing sent`);
+    } finally {
+      await p.close();
+    }
+  }
   if (files.app) {
     r.stage?.('Updating the firmware');
     res.idn = await update(files.app, open, r);
   }
-  if (!files.fpga) return res;
+  if (!files.fpga.length) return res;
   if (res.idn) r.firmware?.(res.idn);
   const link: Link = { p: await open(10000) };
   try {
-    await mainImage(link.p);
+    const idn = await mainImage(link.p), image = imageFor(files.fpga, idn);
+    if (!image) {
+      if (!files.app) throw new UpdateError(`${wrongBoard(files.fpga, idn)}: nothing sent`);
+      res.image = { done: false, text: `${wrongBoard(files.fpga, idn)}: not sent.` };
+      r.log(res.image.text);
+      return res;
+    }
     const a = await autoState(link.p);
     if (a.held && !anyway) {
       res.image = { done: false, held: true, text: `Owon's FPGA design was chosen on the scope (Restore Stock${a.text ? `; ${a.text}` : ''}): our image isn't sent.` };
@@ -288,8 +321,8 @@ export async function sendAll(picked: Uint8Array[], open: Opener, r: Report, any
       return res;
     }
     // Already stored (a run after Stop watching or a lost link): its install is followed all the same
-    await storeFpga(files.fpga, link.p, r);
-    res.image = await followInstall(link, open, r, fpgaPackage(files.fpga).build).catch((e: Error) => ({
+    await storeFpga(image, link.p, r);
+    res.image = await followInstall(link, open, r, fpgaPackage(image).build).catch((e: Error) => ({
       done: false, text: `No answer while it installs (${e.message}): the scope goes on by itself and says on its screen when it is done. Leave it on.`,
     }));
     r.log(res.image.text);

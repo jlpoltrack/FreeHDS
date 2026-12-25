@@ -128,7 +128,7 @@ waits in the data flash:
 | Step | Where | What |
 |---|---|---|
 | 1 | build host | `python tools/gateware.py pack IMAGE.bin fpga.bin --build <ID>`: the proof of what the image can drive, then a 64-byte header (length, CRC, BUILD, VERSION) and the image. With `gw_build.py`'s `summary.json` beside the image (or `IMAGE.json`) an ID other than the build's is refused |
-| 2 | any computer, USB or BLE | `python tools/oscupdate.py [--ble] [app.bin] fpga.bin` (the firmware first, if given; both must be for the same register map), or over USB from the browser flasher's Update over USB, which does the same and shows the install that follows, except that after Restore Stock it sends the image only when asked ([web-flasher.md](web-flasher.md)): into the data flash, `0x100000`-`0x1C4FFF` (`src/gwstore.c`), if stock's FAT allows it (below). Nothing is written to the FPGA |
+| 2 | any computer, USB or BLE | `python tools/oscupdate.py [--ble] [app.bin] fpga.bin` (the firmware first, if given; both must be for the same register map, the image for this scope's board: the HDS2202S has its own), or over USB from the browser flasher's Update over USB, which does the same and shows the install that follows, except that after Restore Stock it sends the image only when asked ([web-flasher.md](web-flasher.md)): into the data flash, `0x100000`-`0x1C4FFF` (`src/gwstore.c`), if stock's FAT allows it (below). Nothing is written to the FPGA |
 | 3 | the scope alone | by itself ([below](#by-itself)), or Settings > System > FPGA image > Install, and a question (`src/gwinstall.c`, `gateware_ui.c`; over SCPI `:SYST:GATE:INST FREE`) |
 | 4 | the scope | switched off and on: stock's gateware can't load another image. From ours, "Load now" does it |
 
@@ -138,7 +138,8 @@ What an install does, in order, each step only if the one before was good:
 
 1. Sums the stored image. A wrong CRC: the header is erased and nothing is written to the FPGA's flash.
 2. Sums golden. If it isn't stock's, the primary slot must be: then it is copied to golden and compared. Stock's image is known by the
-   CRC-32 of its slot (`GWI_STOCK_CRC`: V8, the same on the owner's HDS25S and HDS242S; `tools/gateware.py check-crc` compares it with a backup file); any other image is refused.
+   CRC-32 of its slot (`GWI_STOCK_CRC`: V8, the same on the owner's HDS25S and HDS242S; `tools/gateware.py check-crc` compares it with a backup file;
+   the HDS2202S's board has its own, `GWI_STOCK_CRC_LS`: [hds2202s.md](hds2202s.md#installing-it)); any other image is refused.
 3. **On a unit's first install, proves the way back** (AGENTS.md's rule, as `gateware.py prove`): stock's image is written to the
    primary slot from golden, every sector erased and programmed although it was equal (`ff_prove`), compared, and its CRC checked
    against `GWI_STOCK_CRC`, which stands for the verified backup. Then a mark goes into the data flash (`GWS_PROVEN`, with that CRC)
@@ -147,7 +148,7 @@ What an install does, in order, each step only if the one before was good:
    "Proof failed, stock still runs".
 4. The same image is in the primary slot already: done. Else the slot is written by `fpgaflash.c`'s rules above and its CRC checked.
 
-It refuses a model `model.c` doesn't know, the generator switched on, under 3750 mV without USB, and an image for another register map.
+It refuses a model `model.c` doesn't know, the generator switched on, under 3750 mV without USB, and an image for another register map or board (`gwi_fits`).
 Nothing cancels it; switching off at any point leaves stock's image whole in a slot and no half image that the FPGA could take, and the same install
 run again ends well (`test_gwinstall` cuts the power in both flashes, also in the second try).
 

@@ -3,7 +3,8 @@
 
     python tools/oscupdate.py build/app.bin
     python tools/oscupdate.py --ble build/app.bin   # through the C3 bridge
-    python tools/oscupdate.py [--ble] build/app.bin fpga.bin   # both, the firmware first
+    python tools/oscupdate.py [--ble] build/app.bin fpga.bin   # both, the firmware first; with the images of both boards,
+                                                                 # the HDS2202S's too, the one for this scope goes
     python tools/oscupdate.py [--ble] fpga.bin      # the FPGA image alone, which the scope then installs by itself
     python tools/oscupdate.py [--ble] --fpga-stock  # stock's FPGA image back from the scope's own copy, and it stays
     python tools/oscupdate.py --status [--ble]      # which side answers (main image or loader) and the loader's state
@@ -18,7 +19,8 @@ tools/re/mcuflash.py write-app build/install.bin. BLE needs loader 0.2 or later 
 
 An FPGA image (packed by tools/gateware.py pack) goes to the running main image, which keeps it in its data flash and
 installs it by itself once that is safe (docs/gateware.md "By itself"). It is sent in windows of lines as below; cut short, the
-scope holds no image and this is run again. --fpga-stock needs no screen: it is the way back if one of ours leaves it dark. Given with a firmware, both must be for the same FPGA register map, or nothing is sent.
+scope holds no image and this is run again. An image is for one board, the HDS2202S's or the others': the scope's *IDN? says which it is, and the wrong one
+is never sent. --fpga-stock needs no screen: it is the way back if one of ours leaves it dark. Given with a firmware, both must be for the same FPGA register map, or nothing is sent.
 
 The loader says where the main image goes with :LOADer:LAYout? (layout V3, loader V21 and later), and the image is
 checked against it before anything is sent. One app.bin suits every board: a scope with a 512 KB MCU takes it whole at
@@ -266,6 +268,7 @@ def to_send(img: bytes, layout: Layout) -> bytes:
 
 
 FPGA_MAGIC, FPGA_FORMAT, FPGA_HEAD = b"OSGW", 1, 64   # src/gwstore.h: the header, then the image
+FPGA_BOARDS = {0: "the HDS25, HDS242 and HDS272", 1: "the HDS2202S"}  # VERSION's high byte (src/gwinstall.h GWI_BOARD_LS)
 FPGA_PUT = ":SYST:GATE:STOR:PUT"
 FPGA_LINE = 160           # image bytes a line
 FPGA_INSTALL_S = 600.0    # the scope's own install of an earlier image, waited for
@@ -288,30 +291,85 @@ def firmware_map(app: bytes) -> int | None:
     return int(m[1]) if m else None
 
 
+def scope_board(idn: str) -> int:
+    """The board whose FPGA image the scope takes, a key of FPGA_BOARDS, by its main image's *IDN?."""
+    return 1 if (idn.split(",") + [""])[1].startswith("HDS2202") else 0
+
+
+def check_board(version: int, idn: str):
+    """SystemExit unless an image of VERSION is for the scope that answers IDN: the balls differ, its FPGA too."""
+    if version >> 8 != scope_board(idn):
+        raise SystemExit(f"the FPGA image is for {FPGA_BOARDS.get(version >> 8, 'a board unknown here')}, this scope is "
+                         f"{(idn.split(',') + ['?'])[1]}: nothing sent")
+
+
+def is_fpga(path: Path) -> bool:
+    return path.read_bytes().startswith(FPGA_MAGIC)
+
+
 def sort_files(paths: list[Path]) -> list[Path]:
-    """The files in the order they are sent, the firmware first; SystemExit unless they belong together."""
-    if len(paths) < 2:
-        return paths
-    data = [p.read_bytes() for p in paths]
-    fpga = [d.startswith(FPGA_MAGIC) for d in data]
-    if len(paths) > 2 or sum(fpga) != 1:
+    """The files in the order they are sent, the firmware first; SystemExit unless they belong together: at most one
+    firmware, and one FPGA image for each board."""
+    apps, fpga = [p for p in paths if not is_fpga(p)], [p for p in paths if is_fpga(p)]
+    versions = [fpga_package(p.read_bytes())[2] for p in fpga]
+    if len(apps) > 1 or len({v >> 8 for v in versions}) != len(versions):
         raise SystemExit("give one firmware (app.bin), one FPGA image (fpga.bin), or one of each")
-    app, image = data[fpga.index(False)], data[fpga.index(True)]
-    drives, version = firmware_map(app), fpga_package(image)[2]
-    if drives is None:
+    if not apps:
+        return fpga
+    drives = firmware_map(apps[0].read_bytes())
+    if fpga and drives is None:
         raise SystemExit("this firmware takes no FPGA image: nothing sent")
-    if drives != version:
-        raise SystemExit(f"the firmware drives FPGA map {drives}, the FPGA image has map {version}: nothing sent. "
-                         "Take both from the same release")
-    return [paths[fpga.index(False)], paths[fpga.index(True)]]
+    for version in versions:
+        if drives != version & 0xFF:
+            raise SystemExit(f"the firmware drives FPGA map {drives}, the FPGA image has map {version & 0xFF}: nothing sent. "
+                             "Take both from the same release")
+    return apps + fpga
+
+
+def for_scope(fpga: list[Path], idn: str) -> list[Path]:
+    """Of the images FPGA the one for the scope that answers IDN; SystemExit when it isn't among them."""
+    mine = [p for p in fpga if fpga_package(p.read_bytes())[2] >> 8 == scope_board(idn)]
+    if not mine:
+        check_board(fpga_package(fpga[0].read_bytes())[2], idn)
+    return mine
+
+
+def running_idn(ble: str | None) -> str:
+    s = hds25s.HDS25S(ble=ble, timeout_ms=BLE_REPLY_MS) if ble else connect()
+    try:
+        return idn_retry(s)
+    finally:
+        s.close()
+
+
+def send_files(paths: list[Path], send, idn):
+    """SEND(path) for each file of PATHS that this scope takes. IDN() asks who answers: before anything is sent, so a
+    wrong image stops the firmware too, and again after the firmware, as neither a loader nor a firmware that doesn't
+    know the board tells it."""
+    paths = sort_files(paths)
+    fpga = [p for p in paths if is_fpga(p)]
+    apps = [p for p in paths if p not in fpga]
+    if fpga:
+        name = idn()
+        if not idn_is_loader(name):
+            mine = for_scope(fpga, name)
+        elif not apps:
+            raise SystemExit("the loader runs: the FPGA image goes to the main image, start that first (power off and on)")
+    for path in apps:
+        send(path)
+    if fpga:
+        for path in for_scope(fpga, idn()) if apps else mine:
+            send(path)
 
 
 def store_fpga(s, data: bytes, window: int = WINDOW, say=print, sleep=time.sleep):
     """Sends a packed FPGA image to the main image S is connected to."""
     img, build, version = fpga_package(data)
     crc = zlib.crc32(img)
-    if idn_is_loader(idn_retry(s)):
+    idn = idn_retry(s)
+    if idn_is_loader(idn):
         raise SystemExit("the loader runs: the FPGA image goes to the main image, start that first (power off and on)")
+    check_board(version, idn)
     try:
         held = s.query(":SYST:GATE:STOR?")
     except hds25s.HDS25SError:
@@ -640,7 +698,7 @@ def status(ble: str | None = None):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("image", nargs="*", type=Path, help="build/app.bin of FreeHDS, a packed FPGA image, or both (the "
-                    "firmware goes first)")
+                    "firmware goes first; of two images the one for this scope's board)")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--fpga-stock", action="store_true", help="put stock's FPGA image back (no file)")
     ap.add_argument("--ble", action="store_true", help="through the BLE bridge inside the scope")
@@ -661,8 +719,7 @@ def main() -> int:
     elif args.status or not args.image:
         status(ble)
     else:
-        for path in sort_files(args.image):
-            update(path, ble, args.window, args.hex)
+        send_files(args.image, lambda path: update(path, ble, args.window, args.hex), lambda: running_idn(ble))
     return 0
 
 

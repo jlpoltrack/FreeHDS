@@ -63,7 +63,10 @@ spare slot*. The same path finds a scope already in the loader (a cut-short upda
   `oscupdate.py` `store_fpga` over USB. It only stores the image: the scope's firmware installs it (`gwinstall.c`,
   `gwauto.c`); nothing here writes the FPGA's flash, and no Restore, `KEEP`, `BEGin` or `INST`/`AUTO` setting is sent.
   Before anything is opened: the file's header and both CRCs (`fpga_package`), and with a firmware picked too, its
-  `FPGA-MAP:<n>` against the image's VERSION (`firmware_map`, `sort_files`); the firmware then goes first. To the main
+  `FPGA-MAP:<n>` against the image's VERSION (its low byte: `firmware_map`, `sort_files`); the firmware then goes first.
+  **An image is for one board** (VERSION's high byte, `gwinstall.h` `GWI_BOARD_LS`: 0 the HDS25, 242 and 272, 1 the HDS2202S), the scope's told by its `*IDN?`
+  (`scopeBoard`; a firmware from before the board was known calls an HDS2202S an HDS25S and installs nothing on it). Of two boards' images the scope's own goes. With only the other's nothing is sent, the
+  firmware neither; from the loader, which answers alike on every board, the firmware goes first and the board is asked after it. `oscupdate.py` (`send_files`) does the same. To the main
   image: `*IDN?` (the loader is refused), `:SYST:GATE:STOR?` (the same image already there: nothing sent, its install
   followed as below; `error`: a firmware that takes none), `AUTO?` (below), `INST?` while an earlier install is busy, `STOR:BEG`, `STOR:STAT?` until erased, one
   answered `:SYST:GATE:STOR:PUT? <offset>,<base64>,<CRC-32>` line of 160 bytes at a time (a damaged line or a lost
@@ -99,7 +102,7 @@ spare slot*. The same path finds a scope already in the loader (a cut-short upda
   (`useFwUpdate`), which the landing page opens.
 - Checks: `npm run check:fwupdate` runs both, and the release's part, against a fake scope: a fake loader (the image arrives intact; refusals; a
   failed END) and the main image's store and install as `gateware_scpi.c`, `gwstore.c` and `gwauto.c` answer (a good
-  image stored and installed, and no question after its end; a damaged file or another register map refused before a
+  image stored and installed, and no question after its end; one board's image never sent to the other, either way; a damaged file or another register map refused before a
   connection opens; firmware and image picked in either order, the firmware first; a transfer cut short keeps nothing
   and the next run stores it; a damaged line and a lost reply; the loader, a firmware without the store, a refused,
   failed or held install, an earlier install running, Stop watching; an image already stored, pending, refused, held
@@ -224,7 +227,7 @@ Not yet tried from the standalone page on hardware (2026-12-11): the code is the
 ## 4. The release's files with the page (built 2026-12-21)
 
 Owner, 2026-12-21: no download step; it is all handled in the browser. The Pages build copies the latest GitHub
-release's `app.bin`, `install.bin` and FPGA image (`freehds-fpga-*.fpga`; a release may carry none) into
+release's `app.bin`, `install.bin` and FPGA images (`freehds-fpga-*.fpga`: at most one for the HDS25, 242 and 272 and one, `freehds-fpga-hds2202s-*`, for the HDS2202S; a release may carry none) into
 `dist/release/` (`gh release download` with the workflow's token, `contents: read`), and `npm run release:files`
 (`scripts/release-files.mts`) writes `release.json` beside them: tag, version (the tag without its `v`), and each file's
 name, size and SHA-256. The page fetches them from its own origin (release downloads send no CORS headers), with

@@ -339,7 +339,7 @@ Day to day, over USB or BLE through the loader (no probe), with this repo's .ven
 
     python tools/oscupdate.py build/app.bin                  # USB, about 4 s
     python tools/oscupdate.py --ble build/app.bin            # no cable, through the BLE bridge
-    python tools/oscupdate.py build/app.bin fpga.bin         # and the FPGA image (tools/gateware.py pack; alone too): the scope installs it by itself
+    python tools/oscupdate.py build/app.bin fpga.bin         # and the FPGA image (tools/gateware.py pack; alone too): the scope installs it by itself. Of both boards' images the scope's own goes
     python tools/oscupdate.py --fpga-stock                  # stock's FPGA image back, also with a dark screen
     tools/idf.sh bridge build                                # the BLE bridge (ESP-IDF 6.1.1)
     python tools/c3update.py bridge/build/ble_bridge.bin     # the bridge's image over BLE; --version, --stats

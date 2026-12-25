@@ -3,8 +3,8 @@
 // the page (fw/release.ts); picking files stays for builds of one's own. Its own WebUSB connection to the scope.
 import { Cpu, FileUp, Loader2, X } from 'lucide-react';
 import { create } from 'zustand';
-import { firmwareMap, fpgaPackage, isFpgaFile, sendAll, sortFiles, type Files, type Installed } from '../fw/fpga';
-import { fetchRelease, planUpdate, releaseEntry, releaseUpdateFiles, sha256, type Release } from '../fw/release';
+import { boardName, firmwareMap, fpgaPackage, isFpgaFile, sendAll, sortFiles, type Files, type Installed } from '../fw/fpga';
+import { fetchRelease, planUpdate, releaseEntry, releaseImages, releaseUpdateFiles, sha256, type Release } from '../fw/release';
 import { crc32, hex8, vectorsOk, type Opener } from '../fw/update';
 import { pickScope, usbAvailable, usbOpener } from '../fw/webusb';
 import { Btn } from '../ui';
@@ -17,12 +17,13 @@ type FwState = {
   part: 'firmware' | 'image'; version: string; image: Installed | null;
   own: boolean; // the user's own files instead of the release's
   rel: Release | null; relFiles: Files | null; relState: RelState; relError: string;
-  running: string; upToDate: boolean; sentApp: boolean; // what the scope ran before, and what this run sent
+  running: string; upToDate: boolean; hasImage: boolean; // the release has an FPGA image for this scope
+  sentApp: boolean; // what the scope ran before, and what this run sent
 };
 
 const idle = {
   phase: 'pick' as Phase, log: [], pct: 0, stage: '', watching: false, stop: false, version: '', image: null,
-  running: '', upToDate: false, sentApp: false,
+  running: '', upToDate: false, sentApp: false, hasImage: false,
 };
 // Its own store, as the SWD dialog's: the landing page opens it (openFwUpdate)
 export const useFwUpdate = create<FwState>(() => ({
@@ -54,7 +55,7 @@ function describe(d: Uint8Array): string {
   if (isFpgaFile(d)) {
     try {
       const p = fpgaPackage(d);
-      return `FPGA image, BUILD ${hex8(p.build)}, register map ${p.version}`;
+      return `FPGA image, BUILD ${hex8(p.build)}, register map ${p.version & 0xff}, for ${boardName(p.version)}`;
     } catch (e) {
       return (e as Error).message;
     }
@@ -105,9 +106,10 @@ async function run(own: boolean, anyway = false) {
     // anyway: the second run after the firmware went, so the image alone
     if (own) return await send(s.files.map((f) => f.data).filter((d) => !anyway || isFpgaFile(d)), open, anyway);
     const plan = await planUpdate(s.relFiles!, s.rel!.version, open);
-    put({ running: plan.running });
+    put({ running: plan.running, hasImage: plan.hasImage });
     say(plan.running ? `the scope runs FreeHDS ${plan.running}; the release is ${s.rel!.version}` : 'the scope is in its loader: it gets the whole release');
-    if (plan.running && plan.fpgaRuns && s.relFiles!.fpga) say("its FPGA runs the release's image");
+    if (plan.running && plan.fpgaRuns && plan.hasImage) say("its FPGA runs the release's image");
+    if (plan.running && !plan.hasImage && s.relFiles!.fpga.length) say('the release has no FPGA image for this scope: the firmware alone');
     if (!plan.send.length) return put({ phase: 'done', upToDate: true, stage: '' });
     await send(plan.send, open, anyway);
   } catch (e) {
@@ -119,12 +121,12 @@ async function run(own: boolean, anyway = false) {
 const Mono = ({ children }: { children: React.ReactNode }) => <span className="font-mono text-xs">{children}</span>;
 
 function ReleaseBox({ rel, running }: { rel: Release; running: string }) {
-  const fpga = releaseEntry(rel, 'fpga');
-  const shown = [releaseEntry(rel, 'app.bin'), fpga].filter((f) => f !== undefined);
+  const images = releaseImages(rel);
+  const shown = [releaseEntry(rel, 'app.bin'), ...images].filter((f) => f !== undefined);
   return (
     <div className="mt-4 rounded-md border border-border p-3 text-sm">
       <p>
-        Latest release: <b>FreeHDS {rel.version}</b>, firmware{fpga ? ' and FPGA image' : ' only (this release has no FPGA image)'}
+        Latest release: <b>FreeHDS {rel.version}</b>, firmware{images.length > 1 ? ' and FPGA images (this scope gets its own)' : images.length ? ' and FPGA image' : ' only (this release has no FPGA image)'}
         {running && <>; this scope runs <b>{running}</b></>}.
       </p>
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
@@ -135,7 +137,7 @@ function ReleaseBox({ rel, running }: { rel: Release; running: string }) {
           </div>
         ))}
       </dl>
-      <p className="mt-1 text-xs text-muted">Both come with this page and were checked against the release's SHA-256.</p>
+      <p className="mt-1 text-xs text-muted">They come with this page and were checked against the release's SHA-256.</p>
     </div>
   );
 }
@@ -149,7 +151,7 @@ export function FwUpdateDialog() {
 
   const choose = async (list: FileList | null) => {
     if (!list?.length) return;
-    const picked = await Promise.all(Array.from(list).slice(0, 2).map(async (f) => {
+    const picked = await Promise.all(Array.from(list).slice(0, 3).map(async (f) => {
       const data = new Uint8Array(await f.arrayBuffer());
       return { name: f.name, data, crc: hex8(crc32(data)), sha: await sha256(data), what: describe(data) };
     }));
@@ -219,7 +221,7 @@ export function FwUpdateDialog() {
               <div className="mt-3 space-y-1 text-sm">
                 {upToDate && (
                   <p className="font-semibold text-success">
-                    Up to date: the scope runs FreeHDS {running}{s.relFiles?.fpga ? " and the release's FPGA image" : ''}. Nothing was sent.
+                    Up to date: the scope runs FreeHDS {running}{s.hasImage ? " and the release's FPGA image" : ''}. Nothing was sent.
                   </p>
                 )}
                 {sentApp && <p className="font-semibold text-success">Done: FreeHDS {version || '(new version)'} is running.</p>}

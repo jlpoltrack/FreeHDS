@@ -1,7 +1,7 @@
 // The latest FreeHDS release's files, which the Pages build puts beside the page (release/, written by
 // scripts/release-files.mts; docs/web-flasher.md): release.json gives each file's size and SHA-256, checked before
 // any connection. Then what the scope needs of them, from its *IDN? and the build its FPGA runs.
-import { fpgaPackage, runs, sortFiles, type Files } from './fpga';
+import { fpgaPackage, imageFor, runs, sortFiles, type Files } from './fpga';
 import { isFreeHds, isLoader, query, UpdateError, type Opener } from './update';
 
 export type ReleaseFile = { name: string; size: number; sha256: string };
@@ -10,6 +10,7 @@ export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 export const RELEASE_DIR = './release/';
 export const FPGA_NAME = /^freehds-fpga-[\w.+-]+\.fpga$/; // tools/gateware.py pack, as docs/releasing.md names it
+const LS_NAME = /^freehds-fpga-hds2202s-/; // the HDS2202S's own; the file's header is what decides (fpga.ts imageFor)
 const NAME = /^[\w.+-]+$/; // a file beside release.json, never a path
 
 // release.json, refused unless every field is there and well formed
@@ -26,12 +27,13 @@ export function parseRelease(json: unknown): Release {
     if (typeof f.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(f.sha256)) bad(`${f.name}: SHA-256 ${f.sha256}`);
     return { name: f.name!, size: f.size!, sha256: f.sha256! };
   });
-  if (files.filter((f) => FPGA_NAME.test(f.name)).length > 1) bad('more than one FPGA image');
+  for (const ls of [false, true])
+    if (files.filter((f) => FPGA_NAME.test(f.name) && LS_NAME.test(f.name) === ls).length > 1) bad('more than one FPGA image for a board');
   return { tag: o!.tag!, version: o!.version!, files };
 }
 
-export const releaseEntry = (rel: Release, what: 'app.bin' | 'install.bin' | 'fpga') =>
-  rel.files.find((f) => (what === 'fpga' ? FPGA_NAME.test(f.name) : f.name === what));
+export const releaseEntry = (rel: Release, what: 'app.bin' | 'install.bin') => rel.files.find((f) => f.name === what);
+export const releaseImages = (rel: Release) => rel.files.filter((f) => FPGA_NAME.test(f.name)); // one a board
 
 export async function sha256(b: Uint8Array) {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', b as Uint8Array<ArrayBuffer>));
@@ -59,30 +61,33 @@ export async function fetchReleaseFile(entry: ReleaseFile, base = RELEASE_DIR, f
   return data;
 }
 
-// The update's files: app.bin and the FPGA image if the release has one, checked and checked against each other
+// The update's files: app.bin and the FPGA images the release has, checked and checked against each other
 export async function releaseUpdateFiles(rel: Release, base = RELEASE_DIR, fetchFn: Fetch = fetch): Promise<Files> {
-  const app = releaseEntry(rel, 'app.bin'), fpga = releaseEntry(rel, 'fpga');
+  const app = releaseEntry(rel, 'app.bin');
   if (!app) throw new UpdateError(`release ${rel.tag} has no app.bin`);
   const data = [await fetchReleaseFile(app, base, fetchFn)];
-  if (fpga) data.push(await fetchReleaseFile(fpga, base, fetchFn));
+  for (const f of releaseImages(rel)) data.push(await fetchReleaseFile(f, base, fetchFn));
   return sortFiles(data);
 }
 
-export type Plan = { idn: string; running: string; fpgaRuns: boolean; send: Uint8Array[] };
+export type Plan = { idn: string; running: string; hasImage: boolean; fpgaRuns: boolean; send: Uint8Array[] };
 
 // What the scope needs of FILES (release VERSION): the firmware unless *IDN? names that version, the FPGA image unless
-// the FPGA runs its build. Nothing to send: up to date. A scope in its loader gets everything
+// the FPGA runs its build; of the images the one for its board, if the release has it. Nothing to send: up to date. A
+// scope in its loader, or one the new firmware may name otherwise, gets all of them planned: sendAll picks then
 export async function planUpdate(files: Files, version: string, open: Opener): Promise<Plan> {
   const p = await open(10000);
   try {
     const idn = await query(p, '*IDN?');
-    const all = [files.app, files.fpga].filter((f) => f !== undefined);
-    if (isLoader(idn)) return { idn, running: '', fpgaRuns: false, send: all };
+    const all = [...(files.app ? [files.app] : []), ...files.fpga];
+    if (isLoader(idn)) return { idn, running: '', hasImage: files.fpga.length > 0, fpgaRuns: false, send: all };
     if (!isFreeHds(idn)) throw new UpdateError(`not a FreeHDS scope: ${idn}`);
     const running = idn.split(',')[3] ?? '';
-    const fpgaRuns = files.fpga ? await runs(p, fpgaPackage(files.fpga).build) : true;
-    const send = [...(files.app && running !== version ? [files.app] : []), ...(files.fpga && !fpgaRuns ? [files.fpga] : [])];
-    return { idn, running, fpgaRuns, send };
+    const image = imageFor(files.fpga, idn);
+    const fpgaRuns = image ? await runs(p, fpgaPackage(image).build) : true;
+    const app = files.app && running !== version ? [files.app] : [];
+    const send = [...app, ...(!image || fpgaRuns ? [] : app.length ? files.fpga : [image])];
+    return { idn, running, hasImage: image !== undefined, fpgaRuns, send };
   } finally {
     await p.close();
   }

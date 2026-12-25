@@ -555,9 +555,10 @@ class Pair(unittest.TestCase):
         self.addCleanup(self.dir.cleanup)
         d = Path(self.dir.name)
         self.app, self.old, self.fpga, self.bad = d / "app.bin", d / "old.bin", d / "fpga.bin", d / "fpga2.bin"
+        self.ls, self.ls2 = d / "fpga-ls.bin", d / "fpga-ls2.bin"  # the HDS2202S's, and of another map
         self.app.write_bytes(bytes(100) + b"FPGA-MAP:1\0" + bytes(9))
         self.old.write_bytes(bytes(100))
-        for path, version in ((self.fpga, 1), (self.bad, 2)):
+        for path, version in ((self.fpga, 1), (self.bad, 2), (self.ls, 0x101), (self.ls2, 0x102)):
             img = bytes(range(256))
             w = [int.from_bytes(b"OSGW", "little"), 1, len(img), zlib.crc32(img), 7, version]
             head = b"".join(v.to_bytes(4, "little") for v in w).ljust(60, b"\0")
@@ -568,11 +569,68 @@ class Pair(unittest.TestCase):
             self.assertEqual(oscupdate.sort_files(given), [self.app, self.fpga])
             sent = []
             with mock.patch.object(oscupdate, "update", lambda p, *a: sent.append(p)), \
+                    mock.patch.object(oscupdate, "running_idn", lambda ble: self.HDS25), \
                     mock.patch.object(sys, "argv", ["oscupdate.py", *map(str, given)]):
                 self.assertEqual(oscupdate.main(), 0)
             self.assertEqual(sent, [self.app, self.fpga])
         for one in (self.app, self.fpga, self.old):
             self.assertEqual(oscupdate.sort_files([one]), [one])
+
+    HDS25, LS = "FreeHDS,HDS25S,0,0.26.0", "FreeHDS,HDS2202S,0,0.26.0"
+    LOADER = "FreeHDS,HDS25S,0,loader V28 slot A"
+
+    def sent(self, files, *names):
+        """What goes to a scope that answers NAMES in turn"""
+        out, names = [], list(names)
+        try:
+            oscupdate.send_files(files, out.append, lambda: names.pop(0))
+        except SystemExit as e:
+            return out, str(e)
+        self.assertEqual(names, [])
+        return out, None
+
+    def test_the_scopes_own_image(self):
+        """One board's image never goes to the other, alone or with a firmware, in either direction"""
+        both = [self.ls, self.app, self.fpga]
+        self.assertEqual(self.sent(both, self.HDS25, self.HDS25), ([self.app, self.fpga], None))
+        self.assertEqual(self.sent(both, self.LS, self.LS), ([self.app, self.ls], None))
+        self.assertEqual(self.sent([self.app, self.ls], self.LS, self.LS), ([self.app, self.ls], None))
+        self.assertEqual(self.sent([self.ls], self.LS), ([self.ls], None))
+        for files, idn, why in (([self.app, self.fpga], self.LS, "for the HDS25.*this scope is HDS2202S: nothing sent"),
+                                ([self.fpga], self.LS, "nothing sent"),
+                                ([self.app, self.ls], self.HDS25, "for the HDS2202S, this scope is HDS25S: nothing sent"),
+                                ([self.ls], "FreeHDS,HDS242S,0,0.26.0", "nothing sent")):
+            out, said = self.sent(files, idn)
+            self.assertEqual(out, [])
+            self.assertRegex(said, why)
+
+    def test_from_the_loader(self):
+        """A loader doesn't tell the board: the firmware goes, which does, then only the right image"""
+        both = [self.app, self.fpga, self.ls]
+        self.assertEqual(self.sent(both, self.LOADER, self.LS), ([self.app, self.ls], None))
+        self.assertEqual(self.sent(both, self.LOADER, self.HDS25), ([self.app, self.fpga], None))
+        # A firmware from before this board was known calls it an HDS25S: the new one tells
+        self.assertEqual(self.sent(both, self.HDS25, self.LS), ([self.app, self.ls], None))
+        out, said = self.sent([self.app, self.fpga], self.LOADER, self.LS)
+        self.assertEqual(out, [self.app])
+        self.assertIn("nothing sent", said)
+        self.assertIn("the loader runs", self.sent([self.ls], self.LOADER)[1])
+        self.assertEqual(self.sent([self.app]), ([self.app], None))  # a firmware alone asks nothing
+
+    def test_store_asks_the_scope(self):
+        """The last guard, whoever calls it: nothing but *IDN? goes to the wrong board"""
+        for path, idn in ((self.fpga, self.LS), (self.ls, self.HDS25)):
+            s = mock.Mock(**{"idn.return_value": idn})
+            with self.assertRaisesRegex(SystemExit, "nothing sent"):
+                oscupdate.store_fpga(s, path.read_bytes())
+            self.assertEqual([c[0] for c in s.method_calls], ["idn"])
+
+    def test_boards_as_the_firmware(self):
+        head = (Path(oscupdate.__file__).resolve().parent.parent / "src/gwinstall.h").read_text()
+        self.assertEqual(int(re.search(r"#define GWI_BOARD_LS (0x\w+)U", head)[1], 16) >> 8, oscupdate.scope_board(self.LS))
+        self.assertEqual(oscupdate.scope_board("FreeHDS,HDS2202,0,0.26.0"), 1)
+        for name in ("HDS25", "HDS242S", "HDS272", "HDS2102S"):
+            self.assertEqual(oscupdate.scope_board(f"FreeHDS,{name},0,0.26.0"), 0)
 
     def test_stock_goes_alone(self):
         for more in (["--status"], [str(self.app)]):
@@ -583,7 +641,8 @@ class Pair(unittest.TestCase):
     def test_refused(self):
         for given, why in (([self.app, self.bad], "map 2"), ([self.old, self.fpga], "takes no FPGA image"),
                            ([self.app, self.app], "one of each"), ([self.fpga, self.fpga], "one of each"),
-                           ([self.app, self.fpga, self.fpga], "one of each")):
+                           ([self.app, self.fpga, self.fpga], "one of each"), ([self.app, self.ls2], "map 2"),
+                           ([self.ls, self.ls2], "one of each")):
             with self.assertRaisesRegex(SystemExit, why):
                 oscupdate.sort_files(given)
 
