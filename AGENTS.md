@@ -70,7 +70,7 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   shares the USB IDs).
   Both SWD writers hold the watchdog before they halt the core (`tools/re/swd_guard.tcl`, `gd32.ts` `contact`), keep PA1 high, reset only the core (VECTRESET; never SYSRESETREQ or nRESET) and refuse any page
   outside `0x0800C800`-`0x0807CFFF` (1 MB, `mcuflash.py` alone: `0x0800D000`-`0x0807CFFF`, and to `0x0807FFFF` when it restores stock there), and to install on a model outside `MODEL_RE` (the 100 and 200 MHz boards have
-  another ADC, and nobody has tried a probe on one, the HDS2202S included: `docs/models.md` says what would open it), or on any MCU but the file's board's (device ID `0x414` with 512 KB, `0x430` with 1024 KB; the flasher's SWD install takes the first alone); change them together. `write-app` takes only
+  another ADC, and none of our tools has met one by probe, the HDS2202S included: `docs/models.md` says what would open it), or on any MCU but the file's board's (device ID `0x414` with 512 KB, `0x430` with 1024 KB; the flasher's SWD install takes the first alone); change them together. `write-app` takes only
   a complete V3 `install.bin` or `install-1mb.bin`, `write-stage0` rewrites only stage 0, and only where a loader slot it can start is installed, `restore-app` writes a full dump (512 KB or 1 MB); halting stock and
   erasing under it hung the algorithm and powered the scope off (2026-11-29). Never erase the loader slots or stage 0 by
   hand. Never build or publish an Owon `.upp`: Owon's bootloader erases stock first, so no backup is possible.

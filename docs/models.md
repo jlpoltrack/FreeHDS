@@ -159,7 +159,7 @@ clock chip, the front end and the rates; checked against stock's emulated writes
 file, not in the firmware. Missing: an installer that takes the board, its bandwidth measured, other units.
 
 **What the probe installers would need to take it** (they refuse it: `MODEL_RE` in `mcuflash.py` and `gd32.ts`, `faults()` in `backup.py`). By PR #7 it is a 512 KB board: `0x0800C800`, the record at
-`0x0807D800`, Owon's bootloader as on the others, so `install.bin` fits. That is one scope whose firmware went in through Owon's updater; nobody has halted one by a probe. First, reads alone on
+`0x0807D800`, Owon's bootloader as on the others, so `install.bin` fits. That is one scope whose firmware went in through Owon's updater. Its owner has used a probe on it (PR #7, 2026-12-25), with what result we don't know yet; none of our tools has been tried so. First, reads alone on
 such a scope: the device ID (`0x414`) and flash size (512), the pads, PA1 and the watchdog under a halt as `swd_guard.tcl` expects them, and a whole `backup.py` run, read twice alike. If they hold,
 the change is one alternative, `^HDS2(-25-2|-25|42|52|72)S?_1$|^HDS2202S_LS$`, in both `MODEL_RE`, with their tests; `backup.py` could take it earlier, as it writes nothing.
 

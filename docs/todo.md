@@ -107,9 +107,8 @@ We have none ([hds2202s.md](hds2202s.md)): these need a contributor's scope.
   meter and back, the generator's output going off with the converter's clock.
 - **The converter's register 29 (its sample wires' delays):** we keep PR #7's `D137` on both halves; stock makes other words for each half from the unit's record
   (`:DEBug:ADC:DELays STOCk` tries them). What bit 13 does is unknown. Wanted: the sweep, and which words have the wider margin.
-- **The generator scripts of `tests/ls_stock.h` and `tests/ls_stock_gen.h`** (PR #7's emulator of stock V2.5.1) aren't in the repo, so nobody but their author can make or check these tables again. Wanted:
-  the scripts, without Owon's code or a unit's record, for `tools/re/`, and the firmware file's name and SHA-256.
-- **An install by probe** is refused; what would open it: [models.md](models.md#the-100-and-200-mhz-models).
+- **The pin check** ([hds2202s.md](hds2202s.md#pins)): refused the first image for H4 and H3, now as stock has them; to be run on the next. What hangs on that pair is unknown.
+- **An install by probe** is refused; what would open it: [models.md](models.md#the-100-and-200-mhz-models). The tester has a probe and has used it on this scope: ask what it read.
 - **The loader's WinUSB descriptor** (PR #7): so that Windows gives the loader to WebUSB without a driver. Left out here, as it changes the loader for every scope: for a later loader version. PR #7
   called its loader V28, which since is the number of another one; a scope with that loader keeps it until a V29 (equal versions are never rewritten).
 - **A unit whose record isn't known calls itself HDS25S** in `*IDN?` (`model_parse`, `src/model.c`), so `gateware.py write` can't tell an HDS2202S with such a record from an HDS25S. Only the
