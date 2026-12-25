@@ -138,6 +138,7 @@ OSS CAD Suite (2026-12-17 used; on PATH, in `$OSS_CAD_SUITE`, or in
     python3 tools/gw_build.py --top fh_bus_top   # stage 2's image: bus, clock, ADC balls; to build/gateware/fh_bus_top/
     python3 tools/gw_build.py --top fh_bench_top # stage 3's on: the full design, only the open groups driven
                                                  # its other balls pulled as stock holds them: needs --levels (below)
+    python3 tools/gw_build.py --top hds2202s_top # the HDS2202S's image, not proven against stock's (hds2202s.md)
 
 The testbenches: `bus` (the bus slave against an EXMC model with drifting phase and late lines, the data lines'
 direction, the shortest timings), `frame` (a drawn picture through frame port, store and palette, compared pixel by
@@ -192,7 +193,10 @@ PLL's lock; METER and T14 as `meter.c` writes them, never unlocked, held through
 index of `fh_regs.vh` read against the Reset column of [gateware-registers.md](gateware-registers.md), and every output
 ball's levels over 5 ms, judged as `stocklevels.py` judges stock's, against `out/fabric/stock-levels.csv`; without that
 file the levels are only shown, with a note. The differences it accepts, each with its reason, are in
-`gateware/sim/start_model.py` and printed on every run). `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No
+`gateware/sim/start_model.py` and printed on every run), `store` (the frame's store read one to four clocks behind a write to the same place). For the HDS2202S's
+image ([hds2202s.md](hds2202s.md#the-files)): `ls` (the whole of it with a model of the converter: every register's start value, records at each rate on both clocks, the generator safe
+with the clock stopped), `pick` (its clock switch: stops, a lost lock, a strayed clock), `fast` (random captures up to 1 GSa/s against `fast_model.py`), `lsuart` (serial triggers), and
+twelve of the benches above on its own blocks, as `acq_ls`. `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No
 bitstream is written before the pin
 map exists (`gateware/constraints/README.md`), except the pin mapping's own: `python3 gateware/pinmap/run.py
 --bitstream`.

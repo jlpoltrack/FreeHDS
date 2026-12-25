@@ -146,7 +146,7 @@ module ls_acquire #(parameter AW = 15) (
     wire       fire, busy;
     wire       unused_trg = &{1'b0, trg[7]};            // TRG_MODE's free bit
     // The generator's cycle, later by TRG_GEN_DELAY clocks, so that it comes with its own signal through the ADC
-    // its last 64 clocks, the next one's place cyc_w: four of 16, which TD 4.6.4 puts in LUT memory (64 x 1 took an ERAM9K)
+    // its last 64 clocks, the next one's place cyc_w: four of 16, which TD puts in LUT memory (64 x 1 took an ERAM9K)
     reg        cy0 [0:15], cy1 [0:15], cy2 [0:15], cy3 [0:15];
     reg [5:0]  cyc_at, cyc_w;
     wire [5:0] cyc_r = cyc_w + ~cyc_at; // cyc_at 0: the clock before
