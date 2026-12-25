@@ -561,12 +561,20 @@ def bit_checks(image, pin_text, drive):
 
 def bit_checks_balls(balls, pin_text, drive):
     """bit_checks on fpgaio.decode's reading."""
-    want = {a["LOCATION"]: (port, a.get("PULLTYPE", "NONE")) for port, a in pin_attrs(pin_text).items()}
+    attrs = pin_attrs(pin_text)
+    want = {a["LOCATION"]: (port, a.get("PULLTYPE", "NONE")) for port, a in attrs.items()}
+    # The other half of each pair, which no pin file names: at site ..b beside ..a, ..d beside ..c, an input with its pull
+    site = {r["site"]: b for b, r in balls.items() if "site" in r}
+    half = {}
+    for port, a in attrs.items():
+        if "LVDS" in a.get("IOSTANDARD", ""):
+            at = balls[a["LOCATION"]]["site"]
+            half[site[at[:-1] + {"a": "b", "c": "d"}[at[-1]]]] = (f"{port}'s other half", a.get("PULLTYPE", "NONE"))
     bad = []
     for ball, r in sorted(balls.items()):
-        port, pull = want.get(ball, (None, "PULLUP"))
-        if port is None and r.get("diff") == "N" and r["direction"] == "in":
-            continue                            # a pair's other half, which no pin file names: an input
+        port, pull = want.get(ball) or half.get(ball, (None, "PULLUP"))
+        if ball in half and ball not in want and (r["direction"], r["diff"]) != ("in", "N"):
+            bad.append(f"{ball} ({port}): {r['direction']}, not a pair's second input")
         if port is None and r["direction"] != "unused":
             bad.append(f"{ball}: {r['direction']}, though the pin file doesn't name it")
         if r["pull"] != pull:
@@ -582,6 +590,8 @@ def driver_faults(image):
     import drivers
     if not drivers.MAP.exists():
         return [f"{drivers.MAP} missing: what the image can drive isn't proven (docs/development.md)"]
+    if drivers.map_warning():
+        print(drivers.map_warning())
     out = {r["ball"] for r in traced() if r["direction"] == "out"} if board() else \
         drivers.signal_balls(TOPS[TOP]["drive"])
     return drivers.faults(str(image), out=out)
