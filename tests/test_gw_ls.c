@@ -668,6 +668,15 @@ static void bench(void) {
     printf("lanes of CH1: %s\n", a);
     CHECK(sscanf(a, "%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld", v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7, v + 8) == 9);
     for (int b = 1; b < 9; b++) CHECK(b == 4 ? labs(v[b] - v[0] / 5) <= 1 : b == 7 ? labs(v[b] - v[0] / slip_at) <= 1 && v[b] > 0 : v[b] == 0);
+    // As tools/host/adcsweep.py takes one: a Single that the pattern can't trigger, forced until it stops
+    CHECK(scope_set_source(2));  // CH1's bad wires here could
+    scope_set_trigger_uv(240000);
+    scope_set_sweep(SCOPE_SWEEP_SINGLE);
+    CHECK(!until(stopped, 20) && strncmp(answer(fpga_bench_q_lanes, "2"), "error", 5) == 0);
+    int k = 0;
+    while (!until(stopped, 1) && k++ < 50) CHECK(scope_force_trigger());
+    CHECK(stopped() && sscanf(answer(fpga_bench_q_lanes, "2"), "%ld,%ld", v, v + 1) == 2 && v[0] >= 1000 && v[1] == 0);
+    printf("forced %d times, %ld values\n", k, v[0]);
     gw_ls_source(lanes, NULL);
 }
 

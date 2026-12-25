@@ -103,7 +103,7 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 
 We have none ([hds2202s.md](hds2202s.md)): these need a contributor's scope.
 
-- **This firmware and image on the scope at all:** the start (`:DEBug:ADC:STATe?`), the test pattern's margins cold and warm (a sweep of `:DEBug:ADC:DELays` with `LANes?`), five minutes on the
+- **This firmware and image on the scope at all:** the start (`:DEBug:ADC:STATe?`), the test pattern's margins cold and warm (`tools/host/adcsweep.py`, about 1.5 minutes each; its file goes to the PR), five minutes on the
   meter and back, the generator's output going off with the converter's clock.
 - **The converter's register 29 (its sample wires' delays):** we keep PR #7's `D137` on both halves; stock makes other words for each half from the unit's record
   (`:DEBug:ADC:DELays STOCk` tries them). What bit 13 does is unknown. Wanted: the sweep, and which words have the wider margin.
