@@ -7,8 +7,9 @@ the hardware is too different to fork it.
 
 **Status:** the firmware is developed and tested on an HDS25S (board HDS200-MAIN-V3.3.2, stock V8.8.0) and runs on an HDS242S;
 the gateware is tested on the HDS242S only. The HDS272 and the models without the S share the firmware and
-the FPGA image and are prepared, untested. The 100 and 200 MHz models (HDS2102, HDS2202) have another ADC: FreeHDS
-refuses to install on them ([docs/models.md](docs/models.md)). Open checks: [docs/todo.md](docs/todo.md).
+the FPGA image and are prepared, untested. The 100 and 200 MHz models (HDS2102, HDS2202) have another ADC, and the installers
+refuse them ([docs/models.md](docs/models.md)). A port to the HDS2202S by FromAtotheZ, with an FPGA image of its own (1 GSa/s on both channels), is experimental: it ran
+on its author's scope, never on ours, and has no installer yet ([docs/hds2202s.md](docs/hds2202s.md)). Open checks: [docs/todo.md](docs/todo.md).
 
 > [!WARNING]
 > **FreeHDS is in active development.** Use the stock firmware if you need its established operation.

@@ -1,7 +1,7 @@
 # Agent guide: FreeHDS
 
 Open-source firmware for Owon's HDS25, HDS242 and HDS272 handheld oscilloscopes with a meter (with or without the
-generator, S; tested on the owner's HDS25S and an HDS242S, the others untested: `docs/models.md`; GD32F303VET6 MCU,
+generator, S; tested on the owner's HDS25S and an HDS242S, the others untested: `docs/models.md`; the HDS2202S experimental, not run by us: `docs/hds2202s.md`; GD32F303VET6 MCU,
 Anlogic EG4X20 FPGA), modelled on [OpenOSC](https://github.com/bve/OpenOSC) but independent of it. Our stage 0 sits at `0x0800C800`, the main image (`app.bin`)
 at `0x0800D000` (an HDS242S with a 1 MB MCU: `0x0800D000` and `0x0800D800`), the resident loader in two 32 KB slots A and B (layout V3 since 2026-12-10, `src/layout.h`); Owon's bootloader and the unit's
 calibration stay untouched. Users: `README.md`, `docs/user-guide.md`. Build, tests, tools, source layout and debugging:
@@ -51,7 +51,7 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   their shut lock bits (the generator's, since the image after stage 7, at stock's off: 0 V), and the firmware's `BENCH_GROUPS` still opens one group at a time. **Users get that image** (owner, 2026-12-21): every group passed its stage on an HDS242S, so `fh_bench_top`, built from a release's
   commit at a fixed seed and packed, is published as a file of that GitHub release (never in git), and the release firmware opens every group.
   The HDS25S is untested under it: the release notes and `docs/gateware.md` say so. It reaches the scope only through our MCU firmware
-  (`oscupdate.py`, the browser flasher: both store it in the data flash, and `gwinstall.c` installs it); no tool writes it to the FPGA's flash for a user. **The HDS2202S's image** (`hds2202s_top`,
+  (`oscupdate.py`, the browser flasher: both store it in the data flash, and `gwinstall.c` installs it); no tool writes it to the FPGA's flash for a user. An image's header names its board, and neither the tools nor the firmware put one board's on the other (`gwi_fits`, `oscupdate.py` `check_board`). **The HDS2202S's image** (`hds2202s_top`,
   PR #7; owner, 2026-12-23) may drive every group without our bench stages, marked experimental: its contributor's results on one HDS2202S stand for
   them, once what it can drive is proven against that board's own stock image. Reason: we have no such scope; its balls and ADC are others than the
   HDS25's, so our stages prove nothing for it. The other exception, agreed by the owner on 2026-12-17: the pin mapping gateware
@@ -70,7 +70,7 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   shares the USB IDs).
   Both SWD writers hold the watchdog before they halt the core (`tools/re/swd_guard.tcl`, `gd32.ts` `contact`), keep PA1 high, reset only the core (VECTRESET; never SYSRESETREQ or nRESET) and refuse any page
   outside `0x0800C800`-`0x0807CFFF` (1 MB, `mcuflash.py` alone: `0x0800D000`-`0x0807CFFF`, and to `0x0807FFFF` when it restores stock there), and to install on a model outside `MODEL_RE` (the 100 and 200 MHz boards have
-  another ADC: `docs/models.md`), or on any MCU but the file's board's (device ID `0x414` with 512 KB, `0x430` with 1024 KB; the flasher's SWD install takes the first alone); change them together. `write-app` takes only
+  another ADC, and nobody has tried a probe on one, the HDS2202S included: `docs/models.md` says what would open it), or on any MCU but the file's board's (device ID `0x414` with 512 KB, `0x430` with 1024 KB; the flasher's SWD install takes the first alone); change them together. `write-app` takes only
   a complete V3 `install.bin` or `install-1mb.bin`, `write-stage0` rewrites only stage 0, and only where a loader slot it can start is installed, `restore-app` writes a full dump (512 KB or 1 MB); halting stock and
   erasing under it hung the algorithm and powered the scope off (2026-11-29). Never erase the loader slots or stage 0 by
   hand. Never build or publish an Owon `.upp`: Owon's bootloader erases stock first, so no backup is possible.
@@ -132,8 +132,8 @@ Startup, hand-over and hardware:
 - **Keep `:DEBug:FPGA`'s write guard** (`debug_scpi.c` `write_allowed`): it refuses the relays, U15's power, the generator
   output and the panel driver, and under our gateware its reload, lock, ADC clock and front end; add a register there
   before driving it from a script.
-- **Keep the hot code and every constant below `0x08040000`** (the zero-wait flash; the link asserts `_fast_end`). Rarely
-  run files go in `COLD_FILES`, linked after them, and may run past it (owner, 2026-12-03), as may single rarely run
+- **Keep the hot code and its constants below `0x08040000`** (the zero-wait flash; the link asserts `_fast_end`). Constants only rarely run
+  code reads may go in `COLD_RODATA`, by file. Rarely run files go in `COLD_FILES`, linked after them, and may run past it (owner, 2026-12-03), as may single rarely run
   functions marked `SLOW` (`src/hot.h`, 2026-12-10); code on a data path, command tables and decoder loops stay hot.
 - **Use float; double only where `docs/internals.md` "Floating point" lists it** (single-precision FPU; `-Wdouble-promotion`).
 

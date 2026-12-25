@@ -99,6 +99,19 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
   loop 953 passes/s against 996 at 10 Hz, U15 and USB unchanged). Left: on the scope, `tools/respcheck.py` (frame time
   with `gfx.c` at `-Os`, frames a second, mid-frame replies) and the battery current (PPK2).
 
+## HDS2202S ([hds2202s.md](hds2202s.md); we have none: these need a contributor's scope)
+
+- **This firmware and image on the scope at all:** the start (`:DEBug:ADC:STATe?`), the test pattern's margins cold and warm (a sweep of `:DEBug:ADC:DELays` with `LANes?`), five minutes on the
+  meter and back, the generator's output going off with the converter's clock.
+- **The converter's register 29 (its sample wires' delays):** we keep PR #7's `D137` on both halves; stock makes other words for each half from the unit's record
+  (`:DEBug:ADC:DELays STOCk` tries them). What bit 13 does is unknown. Wanted: the sweep, and which words have the wider margin.
+- **The generator scripts of `tests/ls_stock.h` and `tests/ls_stock_gen.h`** (PR #7's emulator of stock V2.5.1) aren't in the repo, so nobody but their author can make or check these tables again. Wanted:
+  the scripts, without Owon's code or a unit's record, for `tools/re/`, and the firmware file's name and SHA-256.
+- **An install by probe** is refused; what would open it: [models.md](models.md#the-100-and-200-mhz-models).
+- **The loader's WinUSB descriptor** (PR #7): so that Windows gives the loader to WebUSB without a driver. Left out here, as it changes the loader for every scope: for a later loader version. PR #7
+  called its loader V28, which since is the number of another one; a scope with that loader keeps it until a V29 (equal versions are never rewritten).
+- Bandwidth, the measured rates' accuracy, and any second unit.
+
 ## BLE bridge (`bridge/`)
 
 - **Clock drift while off** (2026-12-04, [bridge-ota.md](bridge-ota.md) "Clock"): the 17.5 MHz RC / 256 and the learned

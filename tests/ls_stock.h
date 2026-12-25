@@ -1,5 +1,6 @@
 // What stock's firmware (V2.5.1) writes to an HDS2202S's converter, sample clock and front end, from an emulator, with a
-// made-up calibration record (stock_record, no unit's values): registers and times only. Generated: don't edit.
+// made-up calibration record (stock_record, no unit's values): registers and times only.
+// From PR #7 (FromAtotheZ), whose emulator scripts and firmware file we lack: we can't make it again (docs/todo.md). Don't edit.
 #include <stdint.h>
 enum { STOCK_CHIP, STOCK_CTL, STOCK_ADC };
 // The start: ms, the port (the clock's chip, F9, the converter), the word

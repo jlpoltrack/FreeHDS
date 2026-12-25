@@ -1,5 +1,5 @@
 // What stock's firmware (V2.5.1) writes to an HDS2202S's generator, from an emulator, with ls_stock.h's made-up calibration
-// record (no unit's values). Generated: don't edit.
+// record (no unit's values). From PR #7 (FromAtotheZ), whose emulator scripts we lack: docs/todo.md. Don't edit.
 #include <stdint.h>
 // The levels: amplitude and offset as set (at the load), the sine's frequency, the load (0 open), then 54, 5B, 56
 static const struct { int amp, off; long hz; unsigned load; uint16_t r54, r5b, r56; } stock_gen[] = {

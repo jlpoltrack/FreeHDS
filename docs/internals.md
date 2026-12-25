@@ -407,7 +407,8 @@ Our layout (V2, and V3 since 2026-12-10): stage 0 ends at `0x0800CFFF` and the m
 only 7 KB were left, so the rule changed (owner): the link asserts that the hot code and every constant are fast
 (`_fast_end`), and the cold files come after them and may run past the boundary. Since 2026-12-24 the image is linked at
 `0x0800D800`, behind the lead page (one link for both boards, `loader-and-updates.md`): 2 KB less, for which `sysmenu.c`, `shots_scpi.c`, `debug_scpi.c` and `slots.c`
-went cold; 1.3 KB are left.
+went cold; 1.3 KB were left. The HDS2202S's port (2026-12-25) left 1.1 KB: what only that board runs is `SLOW` or in the cold `adc_ls.c`, and the constants that only rare code reads (`COLD_RODATA`: sinc's
+table, until then named by itself, and those of the faults, the FPGA's install, the loader's update and the models) went past the boundary too.
 Only the loader slots A and B (`0x0806C800`-`0x0807C7FF`; V2's A' and B' started at `0x08064800`) and the commit and calibration pages lie in the slow area,
 and stage 0 reads both slots at every boot. In layout V1 the image started at `0x08025000` and only its first 108 KB were
 fast. The migration image measured the slow area on this unit: a word read costs about 19 cycles more beyond
