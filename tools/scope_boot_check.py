@@ -85,9 +85,9 @@ def main() -> int:
         for name, text in STUBS.items():
             (t / name).write_text(text)
         srcs = ("scope.c", "scope_hw.c", "scope_hw_fh.c", "scope_hw_stock.c", "cal.c", "boardmap.c", "timebase.c", "vdiv.c", "screenfreq.c",
-                "ilv.c", "ctrfilter.c", "topbase.c", "sinc.c")
+                "ilv.c", "ctrfilter.c", "topbase.c", "sinc.c", "adc_ls.c", "model.c")
         for name in srcs + ("scope.h", "scope_priv.h", "scope_hw.h", "deepread.h", "cal.h", "boardmap.h", "layout.h", "fpga_regs.h", "timebase.h", "vdiv.h", "screenfreq.h",
-                            "ilv.h", "ctrfilter.h", "topbase.h", "sinc.h", "sinc_coef.h", "hot.h"):
+                            "ilv.h", "ctrfilter.h", "topbase.h", "sinc.h", "sinc_coef.h", "hot.h", "adc_ls.h", "model.h"):
             (t / name).write_text((ROOT / "src" / name).read_text())
         (t / "rec.h").write_text("#include <stdint.h>\nextern uint8_t rec_image[];\n")
         exe = t / "host"
