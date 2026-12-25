@@ -140,6 +140,13 @@ class Pack(unittest.TestCase):
             self.theirs[ball].update(change)
             self.refused(why, dump, not_driven=ball)
         self.theirs = copy.deepcopy(good)
+        self.theirs[self.idle].update(pull="NONE")          # used in neither, so nothing says what holds it but the pull
+        self.refused(f"{self.idle} .unused, pull PULLUP, stock's unused, NONE", dump)
+        self.theirs = copy.deepcopy(good)
+        self.ours["H4"].update(direction="unused", diff="", pull="PULLUP")      # as test1's image had them (PR #7)
+        self.ours["H3"].update(direction="unused", diff="", pull="PULLUP")
+        self.refused(r"H3 \(unused, pull PULLUP, stock's in, NONE\), H4 \(unused, pull PULLUP, stock's in, NONE\)", dump)
+        self.ours = readings()
         self.theirs[self.idle].update(direction="in")       # unused here with the pull it has in stock's
         self.theirs["D14"].update(direction="unused")       # read here alone
         self.pack(dump)
@@ -190,6 +197,29 @@ class PinFile(unittest.TestCase):
         balls = [a["LOCATION"] for a in gw_build.board_pins().values()]
         self.assertEqual(len(balls), len(set(balls)))
 
+    def test_no_ball_left_to_the_pull_up(self):
+        """A ball stock uses has a port or the build stops, before TD runs: H4 and H3 had none in test1's image (PR #7)."""
+        text = (gw_build.GW / "constraints/hds2202s.adc").read_text()
+        self.assertEqual(gw_build.check_pins(text), [])
+        self.assertEqual(gw_build.pin_attrs(text)["pair_h4"], {"LOCATION": "H4", "IOSTANDARD": "LVDS33", "PULLTYPE": "NONE"})
+        self.assertEqual({b for b, r in readings().items() if r["direction"] == "unused"}, set(gw_build.LS_IDLE))
+        for port, lost in (("pair_h4", {"H3", "H4"}), ("buzzer", {"R12"}), ("bus_a[0]", {"E11"})):
+            attrs = gw_build.pin_attrs(text)
+            del attrs[port]
+            said = gw_build.idle_faults(attrs)
+            self.assertEqual({s.split(":")[0] for s in said}, lost)
+            self.assertIn("TD's pull-up would hold it", said[0])
+            self.assertIn(said[0], gw_build.check_pins("".join(x for x in text.splitlines(True) if f"{{ {port} }}" not in x)))
+        moved = gw_build.pin_attrs(text)
+        moved["buzzer"]["LOCATION"] = "T12"
+        self.assertEqual([s.split(":")[0] for s in gw_build.idle_faults(moved)], ["R12", "buzzer on T12"])
+
+    def test_held(self):
+        """TD may say that nothing reads the held pair, and of no other port."""
+        say = 'SYN-5014 WARNING: Port "%s" in model hds2202s_top is either unconnected or has no load'
+        self.assertTrue(gw_build.held_port(say % "pair_h4"))
+        self.assertFalse(gw_build.held_port(say % "adc_la[0]"))
+
     def test_read_back(self):
         """bit_checks_balls on a reading made from the pin file, and with a ball turned."""
         drive = gw_build.TOPS["hds2202s_top"]["drive"]
@@ -199,7 +229,7 @@ class PinFile(unittest.TestCase):
         idle = next(b for b, r in got.items() if r["direction"] == "unused")
         pair = {"direction": "in", "diff": "N", "pull": "PULLUP"}
         for ball, change in (("D14", {"direction": "out"}), ("P5", {"pull": "PULLUP"}), ("K1", {"pull": "PULLUP"}),
-                             ("K1", {"diff": ""}), (idle, pair)):
+                             ("K1", {"diff": ""}), ("H4", {"pull": "PULLUP"}), ("H3", {"pull": "PULLUP"}), (idle, pair)):
             bad = gw_build.bit_checks_balls(got | {ball: got[ball] | change}, text, drive)
             self.assertEqual(len(bad), 1, bad)
         self.assertTrue(gw_build.bit_checks_balls(got | {"H1": got["P5"] | {"site": got["H1"]["site"]}}, text, drive))

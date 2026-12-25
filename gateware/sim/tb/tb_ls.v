@@ -82,7 +82,7 @@ module tb_ls;
     end
 
     hds2202s_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
-        .adc_ck(ck), .adc_la(la), .adc_lb(lb), .adc_sclk(asclk), .adc_sdat(asdat), .adc_sel_n(asel), .chip_sclk(csclk),
+        .adc_ck(ck), .adc_la(la), .adc_lb(lb), .pair_h4(1'b0), .adc_sclk(asclk), .adc_sdat(asdat), .adc_sel_n(asel), .chip_sclk(csclk),
         .chip_sdat(csdat), .chip_sel_n(csel), .adc_ctl(ctl), .fe_att(fe[1:0]), .fe_gain(fe[7:2]), .fe_dc(fe[9:8]),
         .fe_bwl(fe[11:10]), .fe_pos(fe[13:12]), .dac_d(dac), .dac_clk(dac_clk), .gen_off(fe[14]), .gen_range(fe[15]), .gen_offset(fe[16]),
         .lcd_clk(), .lcd_hsync(), .lcd_vsync(), .lcd_de(), .lcd_rgb(), .lcd_reset(), .lcd_cs(), .lcd_scl(), .lcd_sda(),

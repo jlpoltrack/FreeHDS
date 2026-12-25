@@ -23,7 +23,7 @@ module tb_lsuart;
         #0.5 {lb, la} = {high ? 8'd158 : 8'd98, high ? 8'd168 : 8'd228};    // CH2 upside down about 70 counts
     end
     hds2202s_top dut (.clk_10m(clk10), .bus_a(a), .bus_d(d), .bus_ne(ne), .bus_noe(noe), .bus_nwe(nwe),
-        .adc_ck(ck), .adc_la(la), .adc_lb(lb), .adc_sclk(), .adc_sdat(), .adc_sel_n(), .chip_sclk(),
+        .adc_ck(ck), .adc_la(la), .adc_lb(lb), .pair_h4(1'b0), .adc_sclk(), .adc_sdat(), .adc_sel_n(), .chip_sclk(),
         .chip_sdat(), .chip_sel_n(), .adc_ctl(), .fe_att(), .fe_gain(), .fe_dc(),
         .fe_bwl(), .fe_pos(), .dac_d(), .dac_clk(), .gen_off(), .gen_range(), .gen_offset(),
         .lcd_clk(), .lcd_hsync(), .lcd_vsync(), .lcd_de(), .lcd_rgb(), .lcd_reset(), .lcd_cs(), .lcd_scl(), .lcd_sda(),

@@ -11,6 +11,7 @@ module hds2202s_top (
     input         adc_ck,
     input  [7:0]  adc_la,       // CH2
     input  [7:0]  adc_lb,       // CH1
+    input         pair_h4,      // read by stock's image, not by us: it has a port so that its balls get no pull-up
     output        adc_sclk,     // P5
     output        adc_sdat,     // T4
     output [1:0]  adc_sel_n,    // P6 CH1's half, T5 CH2's
@@ -102,5 +103,5 @@ module hds2202s_top (
     panel lcd (.clk(clk), .rst(rst), .live(live), .start(start), .valid(valid), .ready(ready), .rgb(hole ? below : rgb),
                .pin_clk(lcd_clk), .pin_hsync(lcd_hsync), .pin_vsync(lcd_vsync), .pin_de(lcd_de), .pin_rgb(lcd_rgb),
                .x(px_x), .y(px_y));
-    wire unused = &{1'b0, first, last};
+    wire unused = &{1'b0, first, last, pair_h4};
 endmodule

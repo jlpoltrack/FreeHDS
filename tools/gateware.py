@@ -150,7 +150,8 @@ def ls_stock(dump) -> dict:
 def ls_differences(ours: dict, stock: dict) -> tuple[list[str], list[str]]:
     """Where an HDS2202S's image has a ball otherwise than stock's, and the balls stock drives and it doesn't. A ball goes out
     only where stock's does, both ways only the bus's data, each with stock's standard, strength, slew and pull. An input
-    of stock's has stock's standard and pull, or if ours doesn't use it that pull. What only ours reads is no matter."""
+    of stock's has stock's standard and pull, or if ours doesn't use it that pull, as a ball neither uses. What only ours
+    reads is no matter."""
     bad, left = [], []
     for b, r in sorted(ours.items()):
         have, way = stock[b], r["direction"]
@@ -160,7 +161,7 @@ def ls_differences(ours: dict, stock: dict) -> tuple[list[str], list[str]]:
                 bad.append(f"{b} ({way}, stock's {its})")
                 continue
             keys = ("standard", "drive", "slew", "pull")
-        elif its == "in":
+        elif its == "in" or way == its:
             keys = ("diff", "standard", "pull") if way == "in" else ("pull",)
         else:
             if its != "unused":

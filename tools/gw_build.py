@@ -77,6 +77,10 @@ FRONT = ("fe_gain", "fe_dc", "fe_bwl", "fe_pos")     # stage 4's second: the rel
 RELAYS = ("fe_att",)                          # stage 5, with:
 ROUTE = ("adc_route",)                        # J4, G3: what the ADC's halves listen to
 GEN = ("dac_d", "dac_clk", "gen_off", "gen_range", "gen_offset")     # stage 7, in the same image
+# The HDS2202S's balls that may go without a port: gateware.py pack found them in Owon's image for it pulled up or unused
+# (PR #7, 2026-12-25). Any other needs one with stock's settings: H4 and H3 had none once, and got TD's pull-up
+LS_IDLE = ("D9 E3 E12 F3 F4 F5 F6 F9 F12 G5 G6 G11 G12 H5 H11 J6 J11 K5 K6 K11 L5 L7 L8 L10 M6 M7 M9 M10 M11 M12 N6 N8 N9 N11 N12 "
+           "P8 P9 P10 P11 P12 P13 P14 P15 R3 R11 R15 R16 T3 T8 T10 T11 T12 T15").split()
 TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": False, "uses": None, "stage": None},
         "fh_bus_top": {"sdc": "constraints/timing_bus.sdc", "drive": ("bus_d",), "pulls": True, "stage": 2,
                        "uses": ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m", "adc_a", "adc_b")},
@@ -86,11 +90,13 @@ TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": Fals
                          "uses": ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m", "adc_a", "adc_b",
                                   *PANEL, *SOUND, *ADC, *FRONT, *RELAYS, *ROUTE, *GEN)},
         # Another board: its files are rtl/<board>/ over the shared ones, its pins constraints/<board>.adc, the reference
-        # here too; what TD may warn of there: the empty trace_sinc.v, the ADC's PLL as stock has it (three outputs, one
+        # here too; "held": ports its logic doesn't use, which only keep stock's settings on their balls; "idle": the balls
+        # without one; what TD may warn of there: the empty trace_sinc.v, the ADC's PLL as stock has it (three outputs, one
         # its own feedback), and T6, an output in stock's image for it as well
         "hds2202s_top": {"sdc": "constraints/hds2202s.sdc", "board": "hds2202s", "pulls": False, "uses": None, "stage": 7,
                          "drive": ("bus_d", *PANEL, *SOUND, *FRONT, *RELAYS, *GEN, "adc_sclk", "adc_sdat", "adc_sel_n",
                                    "adc_ctl", "chip_sclk", "chip_sdat", "chip_sel_n"),
+                         "held": ("pair_h4",), "idle": LS_IDLE,
                          "expected": re.compile(r'SYN-5014 WARNING: Port "\w+(\[\d+\])?" in model trace_sinc is |'
                                                 r'SYN-5121 CRITICAL-WARNING: The pll "front/pll" uses 3 clkc bits \[0,1,2\] |'
                                                 r'SYN-6021 CRITICAL-WARNING: .*"fe_dc\[0\]"\(location T6\)')}}
@@ -409,7 +415,30 @@ def check_pins(text):
                 if way != "in" and p.split("[")[0] not in drive]
     if len(given) != text.count("set_pin_assignment"):
         bad.append("a line that isn't understood")
-    return bad + bus_pulls(text)
+    return bad + idle_faults(pin_attrs(text)) + bus_pulls(text)
+
+
+def other_halves(attrs, sites):
+    """{ball: port} of each pair's second input, which no pin file names: at site ..b beside ..a, ..d beside ..c."""
+    ball = {s: b for b, s in sites.items()}
+    return {ball[sites[a["LOCATION"]][:-1] + {"a": "b", "c": "d"}[sites[a["LOCATION"]][-1]]]: port
+            for port, a in attrs.items() if "LVDS" in a.get("IOSTANDARD", "") and sites[a["LOCATION"]][-1] in "ac"}
+
+
+def idle_faults(attrs):
+    """For a board with a list of idle balls: the balls neither on it nor under a port, which TD would pull up though
+    stock's image does otherwise, and the ports on a ball of the list."""
+    idle = TOPS[TOP].get("idle")
+    if idle is None:
+        return []
+    sys.path.insert(0, str(ROOT / "tools/re"))
+    import fpgaio
+    sites = {b: e["site"] for b, e in fpgaio.load_db()["balls"].items()}
+    used = {a["LOCATION"]: port for port, a in attrs.items() if a.get("LOCATION") in sites}
+    used |= other_halves({p: attrs[p] for p in used.values()}, sites)
+    return ([f"{b}: used in stock's image, but no port of {TOP} is on it, so TD's pull-up would hold it"
+             for b in sorted(set(sites) - set(used) - set(idle))]
+            + [f"{used[b]} on {b}: a ball stock's image isn't known to use" for b in sorted(set(used) & set(idle))])
 
 
 def bus_pulls(text):
@@ -563,13 +592,8 @@ def bit_checks_balls(balls, pin_text, drive):
     """bit_checks on fpgaio.decode's reading."""
     attrs = pin_attrs(pin_text)
     want = {a["LOCATION"]: (port, a.get("PULLTYPE", "NONE")) for port, a in attrs.items()}
-    # The other half of each pair, which no pin file names: at site ..b beside ..a, ..d beside ..c, an input with its pull
-    site = {r["site"]: b for b, r in balls.items() if "site" in r}
-    half = {}
-    for port, a in attrs.items():
-        if "LVDS" in a.get("IOSTANDARD", ""):
-            at = balls[a["LOCATION"]]["site"]
-            half[site[at[:-1] + {"a": "b", "c": "d"}[at[-1]]]] = (f"{port}'s other half", a.get("PULLTYPE", "NONE"))
+    half = {b: (f"{port}'s other half", attrs[port].get("PULLTYPE", "NONE")) for b, port in
+            other_halves(attrs, {b: r["site"] for b, r in balls.items() if "site" in r}).items()}     # inputs with its pull
     bad = []
     for ball, r in sorted(balls.items()):
         port, pull = want.get(ball) or half.get(ball, (None, "PULLUP"))
@@ -668,7 +692,8 @@ def held_port(warning):
     m = re.match(rf'SYN-5014 WARNING: Port "(\w+)(\[\d+\])?" in model {TOP} is either unconnected or has no load',
                  warning)
     uses = TOPS[TOP]["uses"]
-    return bool(m and uses is not None and m[1] in {p.split("[")[0] for p in ports()} and m[1] not in uses)
+    return bool(m and (m[1] in TOPS[TOP].get("held", ()) or
+                       uses is not None and m[1] in {p.split("[")[0] for p in ports()} and m[1] not in uses))
 
 
 def td_checks(log, used):

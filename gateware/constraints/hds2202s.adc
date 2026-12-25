@@ -112,6 +112,8 @@ set_pin_assignment { fe_bwl[0] } { LOCATION = M3; IOSTANDARD = LVCMOS33; PULLTYP
 set_pin_assignment { fe_bwl[1] } { LOCATION = F7; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 4; SLEWRATE = SLOW; }
 set_pin_assignment { fe_pos[0] } { LOCATION = N5; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
 set_pin_assignment { fe_pos[1] } { LOCATION = P4; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+# H4 and H3, a pair stock's image reads without a pull (told by gateware.py pack on the scope, PR #7); what hangs on it isn't known
+set_pin_assignment { pair_h4 } { LOCATION = H4; IOSTANDARD = LVDS33; PULLTYPE = NONE; }
 set_pin_assignment { gen_off } { LOCATION = F10; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
 set_pin_assignment { gen_range } { LOCATION = T9; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
 set_pin_assignment { gen_offset } { LOCATION = R9; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
