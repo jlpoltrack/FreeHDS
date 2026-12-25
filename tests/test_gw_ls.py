@@ -3,6 +3,7 @@ readings here are made up from the pin file (gateware/constraints/hds2202s.adc):
 import argparse
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import os
@@ -58,7 +59,7 @@ class Pack(unittest.TestCase):
         self.header(zlib.crc32(self.stock))
         self.idle = next(b for b, r in self.ours.items() if r["direction"] == "unused")
         for name, what in (("all_balls", lambda img, what="": self.ours if img == self.image else self.theirs),
-                           ("ROOT", self.dir), ("map_needed", lambda: None)):
+                           ("ROOT", self.dir), ("map_needed", lambda say=print: None)):
             p = mock.patch.object(gateware, name, what)
             p.start()
             self.addCleanup(p.stop)
@@ -195,10 +196,38 @@ class PinFile(unittest.TestCase):
         text = (gw_build.GW / "constraints/hds2202s.adc").read_text()
         got = readings()
         self.assertEqual(gw_build.bit_checks_balls(got, text, drive), [])
-        for ball, change in (("D14", {"direction": "out"}), ("P5", {"pull": "PULLUP"})):
+        idle = next(b for b, r in got.items() if r["direction"] == "unused")
+        pair = {"direction": "in", "diff": "N", "pull": "PULLUP"}
+        for ball, change in (("D14", {"direction": "out"}), ("P5", {"pull": "PULLUP"}), ("K1", {"pull": "PULLUP"}),
+                             ("K1", {"diff": ""}), (idle, pair)):
             bad = gw_build.bit_checks_balls(got | {ball: got[ball] | change}, text, drive)
             self.assertEqual(len(bad), 1, bad)
-        self.assertTrue(gw_build.bit_checks_balls(got | {"H1": got["P5"]}, text, drive))
+        self.assertTrue(gw_build.bit_checks_balls(got | {"H1": got["P5"] | {"site": got["H1"]["site"]}}, text, drive))
+        # another board's pin file names no pair, so none is let through
+        one = "set_pin_assignment { adc_sclk } { LOCATION = P5; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; }"
+        only = {"P5": got["P5"], idle: got[idle] | pair}
+        self.assertEqual(gw_build.bit_checks_balls(only, one, None), [f"{idle}: in, though the pin file doesn't name it"])
+
+
+class Map(unittest.TestCase):
+    """The chip map: ours is known by its SHA-256, another is taken with a warning."""
+
+    def test_warning(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        path, said = Path(d.name) / "fabric-map.json", []
+        with mock.patch.object(gateware.drivers, "MAP", path):
+            self.assertRaisesRegex(ERR, "missing", gateware.map_needed, said.append)
+            path.write_text("{}")
+            gateware.map_needed(said.append)
+            self.assertRegex(" ".join(said), "^WARNING: fabric-map.json isn't the chip map")
+            with mock.patch.object(gateware.drivers, "MAP_SHA", hashlib.sha256(b"{}").hexdigest()):
+                gateware.map_needed(said.append)
+        self.assertEqual(len(said), 1)
+
+    def test_one_number(self):
+        for name in ("tools/gw_bench.py", "docs/development.md"):
+            self.assertIn(gateware.drivers.MAP_SHA, (ROOT / name).read_text())
 
 
 class Build(unittest.TestCase):

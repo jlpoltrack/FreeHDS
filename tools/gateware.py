@@ -84,9 +84,11 @@ def used_balls(img: bytes) -> dict:
     return {b: r for b, r in all_balls(img).items() if r["direction"] != "unused"}
 
 
-def map_needed():
+def map_needed(say=print):
     if not drivers.MAP.exists():
         raise ERR(f"{drivers.MAP} is missing, so what the image can drive can't be proven (docs/development.md)")
+    if drivers.map_warning():
+        say(drivers.map_warning())
 
 
 def ls_balls(used: dict) -> bool:
@@ -180,7 +182,7 @@ def ls_refused(img: bytes, stock: dict, path: Path, not_driven: str, say=print):
     named = set(not_driven.replace(",", " ").split())
     out = {b for b, r in stock.items() if r["direction"] == "out"}
     if not bad:
-        map_needed()
+        map_needed(say)
         bad = drivers.faults(str(path), out=out)
     why = [f"not as stock's image for the HDS2202S has them: {', '.join(bad)}"] if bad else []
     if set(left) - named:
