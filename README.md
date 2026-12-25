@@ -28,7 +28,7 @@ refuses to install on them ([docs/models.md](docs/models.md)). Open checks: [doc
 | ![Scope with UART decode](docs/images/scope-decode.png) | ![Meter](docs/images/meter.png) |
 | ![Generator](docs/images/gen.png) | ![Settings menu](docs/images/menu-root.png) |
 
-*(Rendered by the host build from mock data.)*
+*(Screenshots of an HDS242S with FreeHDS 0.25.0; the scope screen with Thin trace on.)*
 
 ## Custom FPGA gateware
 
@@ -45,6 +45,7 @@ HDS25S.** Run on an HDS242S on 2026-12-20:
 
 - **Averaging** (2x to 32x) and **segmented memory** (2 to 200 records of one trigger each)
 - **UART trigger** (from 0.24.0): on a byte, the Nth after a pause, a start or stop bit, a parity or framing error
+- **Thin trace** (from 0.25.0): one pixel instead of three
 
 Planned: an I2C trigger.
 
@@ -79,9 +80,11 @@ one runs, drives its registers and draws everything else into the 320x240 frame.
 |---|---|
 | `0x08000000` | Owon's bootloader (never written) |
 | `0x0800C800` | Stage 0 (1.3 KB) |
-| `0x0800D000` | Main image (313 KB of 382 KB) |
+| `0x0800D000` | Main image (336 KB of 382 KB) |
 | `0x0806C800` | Loader slots A and B (32 KB each, the loader 23 KB), then the commit record |
 | `0x0807D000` | Owon's per-unit pages: serial, calibration (never written) |
+
+(A newer HDS242S with a 1 MB MCU has [other addresses](docs/models.md#the-1-mb-boards); the same `app.bin` serves it.)
 
 Settings and screenshots live in the SPI data flash, above stock's 7 MB volume.
 
@@ -91,7 +94,7 @@ The first install needs a debug probe (an RP2040 with debugprobe, or a J-Link) o
 install image ([wiring and backups](docs/hardware/README.md)):
 
     cmake -S . -B build && cmake --build build         # CMake 3.25+, Arm GNU Toolchain 15.3.Rel2
-    tools/re/mcuflash.py write-app build/install.bin
+    tools/re/mcuflash.py write-app build/install.bin   # install-1mb.bin on a 1 MB MCU
 
 Or from Chrome or Edge without Python or downloads: the browser flasher (https://jlpoltrack.github.io/FreeHDS/;
 `flasher/`, [docs/web-flasher.md](docs/web-flasher.md)) carries the latest release, installs it with a CMSIS-DAP probe

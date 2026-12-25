@@ -44,8 +44,7 @@ read takes 64K samples in about 5 ms at the frame writes' pace, so decoding and 
 record stay quick.
 
 Beyond block RAM, slow captures can go to the data flash: several MB at up to *likely* about 100 kS/s (bounded by
-sector erase), as a long-record or logger mode. Streaming to a PC over USB is good for about 500 kS/s on one channel,
-endlessly.
+sector erase), as a long-record or logger mode. Continuous streaming to a PC is not wanted (owner, 2026-12-25).
 
 ## Acquisition modes
 
@@ -56,7 +55,7 @@ endlessly.
 | Average over N captures | No | Yes, in the FPGA (16-bit accumulators halve the depth while on) |
 | Envelope (min/max over captures) | No | Yes |
 | Segmented memory | No | Yes: e.g. 64 segments of 1K, re-armed in microseconds, each with an 8 ns timestamp |
-| Roll | From 100 ms/div by itself | Yes, plus endless streaming to a PC |
+| Roll | From 100 ms/div by itself | Yes |
 | Interleave correction | Offset only in the FPGA (`B2`/`B3`); the rest in FreeHDS's code | Gain, offset and timing per ADC half in hardware (fractional-delay filter for the timing skew) |
 | Digital bandwidth limit | None on this model | Selectable filters (20, 10, 5, 1 MHz) using the multipliers |
 | Equivalent-time sampling | No | Possible for repeating signals, but of little use with 32 MHz bandwidth at 250 MS/s |
@@ -147,7 +146,7 @@ and likely past the LUTs. Ways out, in order of preference:
 ## Several images
 
 The 2 MB configuration flash holds two full images in the dual-boot layout (the golden one stock's), with about
-480 KB free after them; bitgen's compression may make room for a third. Multi boot reloads in a fraction of a second (*likely*;
+450 KB free after them: no room for a third, as TD can't compress for this chip (2026-12-23; [plan for several images](gateware-images.md)). Multi boot reloads in a fraction of a second (*likely*;
 configuration time not measured), so modes could get their own images: a deep-memory scope, a persistence
 scope, or a tiny image for the meter screen that saves battery. Only if one image can't do it all.
 

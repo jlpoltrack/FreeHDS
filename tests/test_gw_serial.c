@@ -102,6 +102,7 @@ static int bit_of(const struct frame *f, unsigned k) {
 }
 
 static int level_at(double clock) {
+    if (!line.n) return 1;  // before the first set_line: idle
     unsigned total = 0, frame_bits = line.bits + 2 + (line.parity != 0);
     for (unsigned i = 0; i < line.n; i++) total += frame_bits + line.f[i].gap;
     unsigned k = (unsigned)(uint64_t)(fmod(clock, total * line.bit) / line.bit);

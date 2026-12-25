@@ -2,7 +2,7 @@
 
 How the main image drives our gateware ([gateware-plan.md](gateware-plan.md) row F) while it keeps driving stock's
 exactly as today. Written 2026-12-18; steps 1 (the cut), 2 (the host harness) and 3 (our backend) are built, the rest
-not yet. No unit runs our gateware yet, so nothing a user sees has changed.
+not yet. Released since 0.21.0; stock's FPGA image runs as before.
 
 ## One image, chosen at boot
 
@@ -58,6 +58,7 @@ couplings, gain codes, attenuators, interleave offset and clip), in stock's unit
 | `levels(ch)`, `trigger` | a channel's trigger levels; source, edge, sweep and coupling |
 | `can_persist`, `persist(on)`, `clear` | ours (NULL in stock's): persistence, and dropping what has added up on the screen |
 | `can_sinc`, `sinc(on)` | ours (NULL in stock's): the sin(x)/x curve or straight lines ([Interpolation](#interpolation)) |
+| `can_thin`, `thin(on)` | ours (NULL in stock's): the pen of one pixel ([Thin trace](#thin-trace)) |
 | `force`, `run(on)`, `peak(on)` | a trigger now; start or stop, the setup kept (never waits); peak detect or sample |
 | `stop_soon`, `busy_ms`, `has_record` | ours (NULL in stock's): a Stop that lets a capture writing over the shown record finish; that capture's time left; a record to show |
 | `capture` | a full acquisition setup at the timebase, position and layers set, started |
@@ -162,7 +163,7 @@ runs it through `scope.h` on the harness. What it does, and what it leaves:
   stops, and the next starts once FE_ATT's bit 8 is clear and 100 ms more have passed (stock's settle time); a bit 8
   still set after 1 s is logged and captures go on. The ADC's
   phase and edges are fixed, from stage 4's sweep ([gateware-registers.md](gateware-registers.md#adc-timing)); stock's `D0` is not used.
-  With CH1 alone ADC_CLOCK bit 5 (G3) sends it to both halves; an image without that bit ignores it, and interleaved shows CH1 and CH2 in turn.
+  Only while it interleaves does ADC_CLOCK bit 5 (G3) send CH1 to both halves ([why](gateware-registers.md#adc-timing)); an image without that bit ignores it, and interleaved shows CH1 and CH2 in turn.
 - **Acquisition:** the whole record memory (since 2026-12-19, "Record length" below; 8000 values before and with
   `ACQ:MDEP 8000`): two channels one value a word, one channel two, interleaved at 250 MS/s (half B half a clock late)
   where that spans 16 divisions. Peak detect only from a divider of 2 (at 1 every sample is kept): a (max, min) pair
@@ -712,6 +713,21 @@ read before the new picture), `without` (the bit read as 0: lines, 250 MS/s poin
 `view_curve` (`WAV:VIEW?` against the screen's points, `WAV:DATA?` the same either way), `test_settings_acq` under both gateware,
 `test_record`, `test_menu_scpi`. `test_gw_zoom` and `test_gw_display` take the trace between two samples from the curve.
 
+## Thin trace
+
+Display > Thin trace (`DISP:CONT THINTRACE`, our own name: OpenOSC has none), off by default, with an image that has FEATURES bit 11
+(issue #10, whose author measured 4.2 px with ours and 1.3 with stock V12's on a quiet line). TRACE_INTERP bit 1:
+each column draws its own span, not a row wider each way nor joined with its neighbours'. So noise keeps its height, and a line gets
+thinner by two rows or a little more. It is part of the view (`struct look`) and of what places the trace (`struct placed`), as the curve
+is: applied at once, running and stopped, and persistence starts again. Readings, `WAV:VIEW?` and the 600 points don't depend on it, and
+references are one pixel thick anyway. Stored in the switches block's last spare byte (offset 251, 1 on).
+
+**Checked on an HDS242S** (2026-12-24, image 3F13C152), rows lit a column, off and on: a quiet line 3.1 and 1.0 with both channels, 4.6 and
+2.6 with CH1 alone; a 1 kHz sine 9.1 and 3.8, a square 9.7 and 4.1. No empty column, edges joined, no band left with Persistence, kept over a
+restart. The owner: looks good, off stays the default.
+
+Tests: `tb_trace` (half its pictures thin), `test_gw_curve` `thin`, `test_settings_acq`, `test_record`, `test_menu_scpi`.
+
 ## Fault recovery
 
 A lost PLL lock resets our gateware: every register back to its start, locked, so the ADC's clocks stop, the generator is off at
@@ -744,7 +760,7 @@ VERSION stays `0001` while registers are added, so a build can meet an image tha
 the boot's log names an image that lacks one this build uses (`SCOPE_HW_FEATURES_USED`), `:DEBug:GATEware:FAULt RESet` is refused
 without its bit, and `gen.c` reads GEN_ZERO back after writing it and logs a difference (the shut group then isn't at this unit's
 0 V). Without bit 2 the firmware starts each capture itself, as before; without bit 3 maximum and minimum are the last
-capture's; without bit 4 Persistence is greyed and refused; without bit 9 Interpolation is, and the trace is lines; without bit 10 there is no UART trigger. None of it stops the scope.
+capture's; without bit 4 Persistence is greyed and refused; without bit 9 Interpolation is, and the trace is lines; without bit 11 Thin trace is, and the pen is three pixels; without bit 10 there is no UART trigger. None of it stops the scope.
 
 ## Captures that follow by themselves
 

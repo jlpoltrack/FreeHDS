@@ -448,7 +448,7 @@ After stage 7: Gen Out looped to CH1 and CH2, a sine at the highest rate, the sa
 **J4, G3** choose what the ADC's halves listen to; they are not its power-down. Stage 4's step 3 (2026-12-19): with both low and CH1 alone,
 every other sample is CH2's input. Stock raises G3 with CH1 alone and J4 with CH2 alone, *likely* sending the lone channel to both halves.
 - Before stage 5's image, one channel at 2 us/div and faster shows CH1 and CH2 in turn.
-- Ours drives them as stock does: low from configuration on and with both channels on, G3 high only with CH1 alone. No other level
+- Ours drives them as stock does: low from configuration on and with both channels on, G3 high only with CH1 alone (since 2026-12-24 only while it interleaves). No other level
   is ever given. Check: `gw_bench.py adc order` (stage 5 step 1). Anything but both halves on CH1: golden, STOP.
 
 **The relays**, done in stage 5 step 2 (K3, C3; stock writes plain levels, no pulse, and every load of the FPGA starts them low, stock's too):

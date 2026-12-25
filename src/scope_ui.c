@@ -6,6 +6,7 @@
 #include "battery.h"
 #include "beep.h"
 #include "board.h"
+#include "boardmap.h"
 #include "decode_scpi.h"
 #include "res.h"
 #include "deepread.h"
@@ -57,6 +58,7 @@ static ui_scope_view_t view;
 static uint64_t shown;  // gfx_view_hash of the view last drawn
 static bool force = true;
 static uint32_t last_draw, last_check, last_meas, last_decode, toast_until;
+static uint32_t decode_gap = DECODE_MS;  // between decode captures: on the 1 MB board it grows with the time they take
 static uint32_t cards_start;  // the F-key or arrow that brought the cards up
 static bool cards_on;         // a latch, not a deadline (no wrap); fill() copies it into the view it clears
 #define CARDS_MS 4000U
@@ -339,6 +341,7 @@ static int32_t op_get(uint16_t id) {
     case UI_DISP_CURSORS: return sk_cursors()->on;
     case UI_DISP_PERSIST: return scope_persist() && scope_can_persist();
     case UI_DISP_INTERP: return scope_sinc() && scope_can_sinc();  // Linear, Sinc
+    case UI_DISP_THIN: return scope_thin() && scope_can_thin();
     case UI_TB_SCALE: return (int32_t)timebase_nearest(si.timebase);  // the list's index (test_timebase checks the lists)
     case UI_TB_FINE: return scope_vernier();
     case UI_TB_POS: {  // hundredths of a division, saturated; past the editor's range the row is read-only (menu.c)
@@ -476,6 +479,7 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_DISP_CURSORS: sk_cursors_set(v != 0); break;  // on: the arrows move them
     case UI_DISP_PERSIST: scope_set_persist(v != 0); break;
     case UI_DISP_INTERP: scope_set_sinc(v != 0); break;
+    case UI_DISP_THIN: scope_set_thin(v != 0); break;
     case UI_TB_SCALE: {
         struct scope_info si;
         scope_info(&si);
@@ -606,6 +610,7 @@ static bool op_enabled(uint16_t id) {
     if (id == UI_CH1_FINE || id == UI_CH2_FINE) return scope_can_fine();
     if (ser_row(id)) return ser_enabled(id);
     if (id == UI_DISP_INTERP) return scope_can_sinc();  // a case more made the switch a table, 0.3 KB larger
+    if (id == UI_DISP_THIN) return scope_can_thin();
     switch (id) {
     case UI_TRIG_LEVEL: case UI_TRIG_COUPLING: return op_get(UI_TRIG_SOURCE) != 2;  // Gen has neither
     case UI_TRGOUT: case UI_TRGOUT_INVERT: return true;
@@ -1417,9 +1422,14 @@ bool scope_ui_poll(uint32_t now) {
     }
     // Not while a capture over the shown record runs or a Stop waits for it, nor before a record newer than the last
     // setup can be in (the lease's wait): a read's restore restarts the capture, which then never completes
-    if (decode_proto() != DECODE_OFF && (now - last_decode >= DECODE_MS || last_decode == 0) && !si.stopping &&
+    if (decode_proto() != DECODE_OFF && (now - last_decode >= decode_gap || last_decode == 0) && !si.stopping &&
         !scope_busy_ms() && (!si.running || board_millis() - si.setup_ms >= scope_fresh_ms())) {
+        uint32_t t0 = board_millis();
         decode_capture();  // the result (or why none) shows in the next fill
+        // The 1 MB board: under stock's FPGA image a read waits about a record's length, so at least twice that stays free
+        // before the next (the gap counts from its start) for the keys and the screen on slow timebases
+        uint32_t took = board_millis() - t0;
+        if (boardmap()->is_1m) decode_gap = DECODE_MS > 3U * took ? DECODE_MS : 3U * took;
         last_decode = now ? now : 1;
     }
     if (view.toast[0] && (int32_t)(now - toast_until) >= 0) {

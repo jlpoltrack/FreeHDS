@@ -7,6 +7,7 @@
 #include "battery.h"
 #include "beep.h"
 #include "board.h"
+#include "boardmap.h"
 #include "cal.h"
 #include "debug_scpi.h"
 #include "deepread.h"
@@ -49,6 +50,7 @@
 #include "selfcal_scpi.h"
 #include "settings.h"
 #include "shots.h"
+#include "slots.h"
 #include "logs_app.h"
 #include "shots_scpi.h"
 #include "timebase.h"
@@ -196,7 +198,7 @@ static void scope_log(void) {
 #else
 #define VERSION_L ""
 #endif
-#define VERSION "0.24.0" VERSION_E6 VERSION_G VERSION_L
+#define VERSION "0.25.0" VERSION_E6 VERSION_G VERSION_L
 
 static bool loader_requested, uart_loader_requested;
 
@@ -258,8 +260,8 @@ static void usb_start(void) {
     gwfault_scpi_register();  // :DEBug:GATEware:FAULt
 #ifdef USB_COMPOSITE  // the drive and the serial port: usb_comp.c, docs/internals.md "Composite USB"
     usb_info_init(model.name, VERSION);
-    _Static_assert(FLASH_END + 12288U == 0x08080000U, "CAL.BIN is the per-unit pages up to the end of flash");
-    struct usbfs_cfg drive = {.cal = (const uint8_t *)FLASH_END, .info = usb_info_text, .settings = settings_text,
+    _Static_assert(CALBIN_SIZE == 12288U, "CAL.BIN's size (vfat.h VFAT_CAL_SIZE)");
+    struct usbfs_cfg drive = {.cal = (const uint8_t *)(uintptr_t)boardmap()->calbin, .info = usb_info_text, .settings = settings_text,
                               .refresh = usb_info_refresh, .volume_id = 2166136261U};
     for (const char *c = usb_serial(); *c; c++) drive.volume_id = (drive.volume_id ^ (uint8_t)*c) * 16777619U;  // FNV-1a of the serial
     usb_composite_files(&drive);
@@ -343,6 +345,15 @@ static void frame_start(void) {
     frame_init(&frame_hw);
 }
 
+// The board as boardmap.c found it. The MCU's flash size in KB (0x1FFFF7E0: 512 and 1024 on units of the two) is only told
+static void log_board(void) {
+    const struct boardmap *b = boardmap();
+    unsigned kb = *(const volatile uint16_t *)0x1FFFF7E0U;
+    log_printf("%s board: stage 0 V%lu at 0x%08lX, MCU with %u KB%s", b->is_1m ? "1 MB" : "512 KB",
+               (unsigned long)boardmap_stage0_version(SLOTS_MEM, b), (unsigned long)b->stage0_base, kb,
+               kb == (b->is_1m ? 1024U : 512U) ? "" : ": NOT this board's");
+}
+
 int main(void) {
     board_power_hold();
     board_watchdog_feed();
@@ -356,6 +367,7 @@ int main(void) {
     status.sysclk = rcu_ck_sys();
     log_printf("FreeHDS %s (scope, meter, generator), boot mode %s, sysclk %lu Hz, apb1 %lu Hz", VERSION,
                modes_name(BOOT_MODE), status.sysclk, rcu_ck_apb1());
+    log_board();
     log_reset_cause();
     battery_init();
     status.battery_raw = status.battery_mv = -1;
@@ -402,7 +414,7 @@ int main(void) {
         }
         if ((loader_requested && !usb_tx_busy()) || (uart_loader_requested && !uart_scpi_busy())) {
             log_printf("into the loader (%s)", loader_requested ? "USB" : "UART");
-            leave_for_loader(STAGE0_BASE, loader_requested ? MAILBOX_LOADER : MAILBOX_LOADER_UART);
+            leave_for_loader(boardmap()->stage0_base, loader_requested ? MAILBOX_LOADER : MAILBOX_LOADER_UART);
         }
         if (!res_replying() && gateware_reload_due()) {
             log_printf("the FPGA loads again, then we start over");
@@ -410,7 +422,7 @@ int main(void) {
             selfcal_cancel();
             scope_relay_release();  // no relay pulse held through the write
             settings_flush();       // nothing changed just before is lost: the reload no longer waits for a quiet moment
-            leave_for_loader(STAGE0_BASE, 0);
+            leave_for_loader(boardmap()->stage0_base, 0);
         }
         gateware_poll();
         gen_poll();

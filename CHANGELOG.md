@@ -4,6 +4,26 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## Unreleased
+
+## 0.25.0 (2026-12-25)
+
+- **Thin trace** (FreeHDS's own FPGA design, with this release's image; by Korneliusz, issue #10; checked on an HDS242S): Settings > Display > Thin trace, or
+  `DISP:CONT THINTRACE,ON`, draws the traces with a pen of one pixel instead of three. Off by default, kept over power-off;
+  muted with an older FPGA image.
+
+- **A little less noise near 0 V with CH1 alone** at 10 us/div and slower while running (FreeHDS's own FPGA design, no new image needed; measured on an HDS242S): its input goes to the ADC's second
+  half only while interleaving (250 MS/s). The trace may sit 0.2-0.3 of an ADC step higher or lower there than before.
+
+- **The newer HDS242S with a 1 MB MCU** (stock V11 or V12), by korneliuszm, PR #11 ([models](docs/models.md#the-1-mb-boards)): the same `app.bin` now serves it and the 512 KB scopes, and
+  finds out by itself which one it runs on. Its first install takes `install-1mb.bin` and a probe; updates go over USB or BLE with `oscupdate.py` or the browser flasher (whose install by probe still
+  refuses it). Checked on one HDS242S of each board, the 1 MB one with FreeHDS's FPGA image and
+  `oscupdate.py`. **Untried there:** this firmware under Owon's FPGA image, which a first install starts with, the browser flasher, and going back to stock with `restore-app`. A scope with the PR's own build needs `install-1mb.bin` once.
+- **`app.bin` starts with a 2 KB lead page.** On the 512 KB scopes nothing changes: any V3 loader and older tools take it, and older files still go on. Loader V28, which the scope takes from the
+  new firmware by itself, refuses an image made for the other board.
+- **Fixed:** `backup.py` ended in `FAIL` on a scope that had our FPGA image installed, over Owon's kept as the fallback in the FPGA's flash.
+- **The SWD tools tell the board themselves**, from the file and from the MCU, and refuse a mismatch before anything is halted or written.
+
 ## 0.24.0 (2026-12-23)
 
 - **UART trigger** (FreeHDS's own FPGA design, with this release's image; run on an HDS242S on the scope's own generator, 115,200 baud to 10 Mbaud): Trigger > Type UART triggers on a

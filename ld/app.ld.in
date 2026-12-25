@@ -1,6 +1,5 @@
-/* Main image for the HDS25S GD32F303VE, started by our loader (src/layout.h: APP_LINK_BASE up to the loader slot
-   A). 0x08000000-0x0800C7FF bootloader and
-   0x0807D000-0x0807FFFF per-unit pages are never ours. Preprocessed with layout.h. */
+/* Main image, one for every board, started by our loader (src/layout.h: linked at APP_LINK_BASE, up to the loader slot
+   A), with app.bin's lead page in front of it (lead.c). Preprocessed with layout.h. */
 #include "layout.h"
 /* Cold code (rare or on user action: self calibration, loader updater, thermocouples, meter, generator, menu and power
    SCPI, Auto Setup, settings, the generator and the meter but for what docs/development.md keeps fast; single SLOW functions) comes after every constant, the least rare first, and may run past the fast flash. Code on a data path stays hot:
@@ -11,7 +10,8 @@
   X(settings_level) X(autoset) X(meter_scpi) X(meterloop) X(meterclamp) X(meteralarm) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update) \
   X(refs) X(refs_app) X(clock_scpi) X(genwave) X(gen_scpi) X(power_scpi) X(menu_scpi) X(selfcal_ui) X(usb_info) \
   X(gateware_scpi) X(gwinstall) X(gwstore) X(stockfat) X(gwauto) X(gateware_ui) X(fpgaflash) X(spi1_hw) \
-  X(gen) X(gen_ui) X(meter_ui) X(meter_screen) X(meterfmt)
+  X(gen) X(gen_ui) X(meter_ui) X(meter_screen) X(meterfmt) \
+  X(sysmenu) X(shots_scpi) X(debug_scpi) X(slots) X(boardmap)
 /* Constants the hot code reads per frame, poll or sample: the UI files' own, the fonts, and the timebase, V/div,
    calibration, CRC, decoder, trim and meter tables (string literals are merged across files: every constant is fast) */
 #define UI_FILES(X) X(widgets) X(scope_screen) X(meter_screen) X(gen_screen) X(menu) X(scope_ui) X(meter_ui) X(gen_ui) \
@@ -24,6 +24,7 @@
 
 MEMORY
 {
+  LEAD (r)    : ORIGIN = APP_LINK_BASE - LEAD_SIZE, LENGTH = LEAD_SIZE
   FLASH (rx)  : ORIGIN = APP_LINK_BASE, LENGTH = APP_LINK_END - APP_LINK_BASE
   RAM   (rwx) : ORIGIN = RAM_BASE, LENGTH = MAILBOX_ADDR - RAM_BASE
 }
@@ -33,13 +34,16 @@ _estack = ORIGIN(RAM) + LENGTH(RAM);  /* the top 16 bytes are the mailbox (layou
 
 SECTIONS
 {
-  .vectors : { KEEP(*(.vectors)) } > FLASH
+  .lead : { KEEP(*(.lead)) . = LEAD_SIZE; } > LEAD =0xFFFFFFFF  /* FF to the page's end: never stage 0's tag in it */
+  .vectors : { KEEP(*(.vectors)) . = APP_TAG_OFF; KEEP(*(.app_tag)) } > FLASH =0xFFFFFFFF
+  ASSERT(SIZEOF(.vectors) == APP_TAG_OFF + 8, "the image's tag is not in its place")
   /* The first 256 KB of flash run at full speed, the rest costs a long delay per read (FLASH_ZERO_WAIT_END). So the
      hot code comes first, then the constants it reads every frame or poll, then the other constants (strings,
      tables); all of these must be fast. The cold code follows and may run past the boundary (owner, 2026-12-03), the
      loader blobs last. Lists: docs/development.md "Flash zones". */
   .text : {
     *(EXCLUDE_FILE(COLD_FILES(OBJ)) .text*)
+    *(.fast.text*)  /* single functions of cold files marked FAST (src/hot.h) */
     HOT_RODATA
     . = ALIGN(4);
     _hot_end = .;

@@ -338,9 +338,10 @@ SLOW void scope_init(void) {
     sc.cal.d0 = sc.cal.ok ? CAL_REC[REC_D0] : FB_D0;
     sc.info.fallbacks = (sc.cal.tdelay_ok ? 0U : SCOPE_FB_SHIFT) | (sc.cal.ok ? 0U : SCOPE_FB_RECORD);
     if (bad) {
-        log_printf("cal record 0x0807D800: check %X, FALLBACK to stock's values on this unit for those parts", bad);
+        log_printf("cal record 0x%08lX: check %X, FALLBACK to stock's values on this unit for those parts",
+                   (unsigned long)boardmap()->rec, bad);
     } else {
-        log_printf("cal record 0x0807D800 plausible: values from it");
+        log_printf("cal record 0x%08lX plausible: values from it", (unsigned long)boardmap()->rec);
     }
     scope_hw->init();  // stock's boot order, its two full setups included; it leaves the trace layer on
     sc.layers = 3;
@@ -697,6 +698,15 @@ SLOW bool scope_set_sinc(bool on) {
     if (!scope_can_sinc()) return false;
     lines = !on;
     scope_hw->sinc(on);
+    return true;
+}
+static bool thin;
+bool scope_can_thin(void) { return scope_hw->can_thin && scope_hw->can_thin(); }
+bool scope_thin(void) { return thin; }
+SLOW bool scope_set_thin(bool on) {
+    if (!scope_can_thin()) return false;
+    thin = on;
+    scope_hw->thin(on);
     return true;
 }
 bool scope_can_clear(void) { return scope_hw->clear != 0; }

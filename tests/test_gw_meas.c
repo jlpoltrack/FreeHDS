@@ -483,6 +483,7 @@ static void deep(void) {
     printf("a save of the panned 64K record: every 5th from %lu, %u differ\n", (unsigned long)c.first, bad);
     CHECK(bad == 0);
     struct wav_meas whole, pieces;  // a long record measured in pieces is the record measured at once
+    memset(&whole, 0, sizeof whole), memset(&pieces, 0, sizeof pieces);  // compared whole, padding too
     wav_measure(rec[0], 100, w.len, 62.5e6f, 0.2f, 0, &whole);
     unsigned polls = link_polls;
     CHECK(deep_measure(1, 100, w.len, 62.5e6f, 0.2f, 0, &pieces) && memcmp(&whole, &pieces, sizeof whole) == 0);

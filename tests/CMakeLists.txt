@@ -110,7 +110,7 @@ add_test(NAME decode_fuzz_full COMMAND test_decode_fuzz 230000 2)
 # Calibration formulas against this unit's record from the flash dump (out/firmware, git-ignored; skipped without it)
 set(FLASH_DUMP ${CMAKE_CURRENT_SOURCE_DIR}/../out/firmware/gd32f303-flash-a.bin
   CACHE FILEPATH "MCU flash dump holding the calibration record at 0x7D800")
-add_executable(test_cal test_cal.c ../src/cal.c)
+add_executable(test_cal test_cal.c ../src/cal.c ../src/boardmap.c)
 target_include_directories(test_cal PRIVATE ../src)
 target_compile_options(test_cal PRIVATE ${HOST_FLAGS})
 target_compile_definitions(test_cal PRIVATE FLASH_DUMP="${FLASH_DUMP}")
@@ -128,7 +128,7 @@ set_target_properties(test_vdiv PROPERTIES C_STANDARD 11)
 add_test(NAME vdiv COMMAND test_vdiv)
 
 # Timebase list and windows against stock's sweep; the trigger-delay part needs the record, as test_cal
-add_executable(test_timebase test_timebase.c stock_fmt.c ../src/timebase.c ../src/vdiv.c ../src/oscfmt.c ../src/scpi.c ../src/cal.c
+add_executable(test_timebase test_timebase.c stock_fmt.c ../src/timebase.c ../src/vdiv.c ../src/oscfmt.c ../src/scpi.c ../src/cal.c ../src/boardmap.c
   ../src/ui/menu_scope.c ../src/genwave.c ../src/meterloop.c ../src/meterclamp.c ../src/meteralarm.c ../src/meterfmt.c)
 target_include_directories(test_timebase PRIVATE ../src)
 target_compile_options(test_timebase PRIVATE ${HOST_FLAGS})
@@ -151,7 +151,7 @@ set_target_properties(test_meter_ui PROPERTIES C_STANDARD 11)
 add_test(NAME meter_ui COMMAND test_meter_ui)
 
 # deepread.c through scope.c and the stock backend on a fake FPGA; the backend's choice by the ID registers
-set(SCOPE_SOURCES ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c
+set(SCOPE_SOURCES ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/boardmap.c ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c
   ../src/ilv.c ../src/ctrfilter.c)
 add_executable(test_deepread test_deepread.c ../src/deepread.c fake_link.c ../src/wav_calc.c ${SCOPE_SOURCES})
 add_executable(test_scope_hw test_scope_hw.c ../src/deepread.c fake_link.c ../src/wav_calc.c ${SCOPE_SOURCES})
@@ -231,7 +231,7 @@ set(gw_parts_gw_meas deep fine_rate mid_capture reads_mid_capture roll_long)
 set(gw_parts_gw_scope captures roll peak_two ch2_source delayed fine_step other_version older+captures)
 set(gw_quick_gw_display all)
 set(gw_quick_gw_refs all)
-set(gw_quick_gw_curve exact formats readings setting without)
+set(gw_quick_gw_curve exact formats readings setting thin without)
 set(gw_quick_gw_fault all)
 set(gw_quick_gw_selfcal image zero waits refused)
 set(gw_quick_gw_fast glitch kept kept_edges spacing persist persist_moves persist_settings older_glitch place stop_waits stop_place slow slow_persist)
@@ -296,7 +296,7 @@ foreach(g 0x00 0x02 0x06 0x0E 0x1E)
 endforeach()
 
 # scope.c's trigger coupling on a fake FPGA, board and log (zeroed record: its fallbacks)
-add_executable(test_scope_trig test_scope_trig.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
+add_executable(test_scope_trig test_scope_trig.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/boardmap.c ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_scope_trig PRIVATE ../src)
 target_compile_options(test_scope_trig PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
@@ -305,7 +305,7 @@ set_target_properties(test_scope_trig PROPERTIES C_STANDARD 11)
 add_test(NAME scope_trig COMMAND test_scope_trig)
 
 # scope.c's horizontal position: 15/17 running, the time over timebase changes, roll, the stopped pan
-add_executable(test_scope_hoff test_scope_hoff.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
+add_executable(test_scope_hoff test_scope_hoff.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/boardmap.c ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_scope_hoff PRIVATE ../src)
 target_compile_options(test_scope_hoff PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
@@ -315,7 +315,7 @@ add_test(NAME scope_hoff COMMAND test_scope_hoff)
 
 # scope.c's V/div ladder, attenuator relay pulse and trigger levels against stock's emulated steps (vdiv_cases.h) with
 # this unit's record from the flash dump (skipped without it); one process per scenario, scope.c keeps its state
-add_executable(test_scope_vdiv test_scope_vdiv.c stock_fmt.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c
+add_executable(test_scope_vdiv test_scope_vdiv.c stock_fmt.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/boardmap.c ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c
   ../src/oscfmt.c ../src/scpi.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_scope_vdiv PRIVATE ../src)
 target_compile_options(test_scope_vdiv PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
@@ -329,7 +329,7 @@ foreach(i 0 1 2 3 4 5 levels)
 endforeach()
 
 # The trigger level in the settings record: every level round-trips at every probe and range, old records load
-add_executable(test_settings_level test_settings_level.c ../src/settings_level.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c
+add_executable(test_settings_level test_settings_level.c ../src/settings_level.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/boardmap.c
   ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_settings_level PRIVATE ../src)
 target_compile_options(test_settings_level PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
@@ -339,7 +339,7 @@ set_target_properties(test_settings_level PROPERTIES C_STANDARD 11)
 add_test(NAME settings_level COMMAND test_settings_level)
 
 # scope.c's screen readout (pairs at one value per column) and the fast timebases' frequency measurements
-add_executable(test_scope_screen test_scope_screen.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
+add_executable(test_scope_screen test_scope_screen.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/boardmap.c ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_scope_screen PRIVATE ../src)
 target_compile_options(test_scope_screen PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
@@ -410,7 +410,7 @@ foreach(t uart_baud uart_rx uart_flow)
   add_test(NAME ${t} COMMAND test_${t})
 endforeach()
 
-add_executable(test_update test_update.c ../src/loader/update.c ../src/line_rx.c ../src/scpi.c ../src/crc32.c)  # fake flash
+add_executable(test_update test_update.c ../src/loader/update.c ../src/boardmap.c ../src/line_rx.c ../src/scpi.c ../src/crc32.c)  # fake flash
 target_include_directories(test_update PRIVATE ../src ../src/loader)
 target_compile_options(test_update PRIVATE ${HOST_FLAGS})
 target_link_options(test_update PRIVATE -fsanitize=address,undefined)
@@ -486,16 +486,18 @@ set_tests_properties(png_enc PROPERTIES FIXTURES_SETUP png_images)
 set_tests_properties(png_enc_read PROPERTIES FIXTURES_REQUIRED png_images)
 
 # The loader slots: stage 0's choice, the main image's slot writer with a power cut at every step, the flash ranges
-foreach(t slots loader_update flash_policy model)
+foreach(t slots boardmap loader_update flash_policy model)
   set(extra "")
   if(t STREQUAL slots)
-    set(extra ../src/slots.c ../src/crc32.c)
+    set(extra ../src/slots.c ../src/boardmap.c ../src/crc32.c)
   elseif(t STREQUAL model)  # the model string of the unit's record
     set(extra ../src/model.c)
   elseif(t STREQUAL loader_update)
-    set(extra ../src/loader_update.c ../src/slots.c ../src/crc32.c ../src/flash_policy.c)
+    set(extra ../src/loader_update.c ../src/slots.c ../src/crc32.c ../src/flash_policy.c ../src/boardmap.c)
+  elseif(t STREQUAL boardmap)  # the board told by stage 0's place
+    set(extra ../src/boardmap.c ../src/slots.c ../src/crc32.c)
   else()
-    set(extra ../src/flash_policy.c ../src/slots.c ../src/crc32.c)
+    set(extra ../src/flash_policy.c ../src/boardmap.c ../src/slots.c ../src/crc32.c)
   endif()
   add_executable(test_${t} test_${t}.c ${extra})
   target_include_directories(test_${t} PRIVATE ../src)
@@ -513,7 +515,7 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c ${CMAKE_CURRE
 add_custom_target(fake_blobs_gen DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c ${CMAKE_CURRENT_BINARY_DIR}/fake_b.bin)
 set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c PROPERTIES GENERATED TRUE)
 add_executable(test_loader_mgr test_loader_mgr.c ../src/loader_mgr.c ../src/loader_update.c ../src/slots.c
-  ../src/flash_policy.c ../src/crc32.c ../src/scpi.c ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c)
+  ../src/flash_policy.c ../src/boardmap.c ../src/crc32.c ../src/scpi.c ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c)
 target_include_directories(test_loader_mgr PRIVATE ../src)
 target_compile_definitions(test_loader_mgr PRIVATE FAKE_B_BIN="${CMAKE_CURRENT_BINARY_DIR}/fake_b.bin")
 target_compile_options(test_loader_mgr PRIVATE ${HOST_FLAGS})
@@ -522,18 +524,26 @@ set_target_properties(test_loader_mgr PROPERTIES C_STANDARD 11)
 add_dependencies(test_loader_mgr fake_blobs_gen)
 add_test(NAME loader_mgr COMMAND test_loader_mgr)
 
-# mkinstall.py's image, read back by slots.c
-add_executable(test_install_image test_install_image.c ../src/slots.c ../src/crc32.c)
-target_include_directories(test_install_image PRIVATE ../src)
-target_compile_options(test_install_image PRIVATE ${HOST_FLAGS})
-target_link_options(test_install_image PRIVATE -fsanitize=address,undefined)
-set_target_properties(test_install_image PROPERTIES C_STANDARD 11)
+# stage 0's choice as the 1 MB board's stage 0 is built, and mkinstall.py's image for each board, read back by slots.c
+add_executable(test_slots_1m test_slots.c ../src/slots.c ../src/boardmap.c ../src/crc32.c)
+add_executable(test_install_image test_install_image.c ../src/slots.c ../src/boardmap.c ../src/crc32.c)
+add_executable(test_install_image_1m test_install_image.c ../src/slots.c ../src/boardmap.c ../src/crc32.c)
+foreach(t slots_1m install_image install_image_1m)
+  target_include_directories(test_${t} PRIVATE ../src)
+  target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
+  target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
+  set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
+endforeach()
+target_compile_definitions(test_slots_1m PRIVATE STAGE0_1M)
+target_compile_definitions(test_install_image_1m PRIVATE STAGE0_1M)
+add_test(NAME slots_1m COMMAND test_slots_1m)
 add_test(NAME mkinstall COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_mkinstall.py)
 add_test(NAME install_image_write COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_mkinstall.py
-  --write ${CMAKE_CURRENT_BINARY_DIR}/fake_install.bin)
+  --write ${CMAKE_CURRENT_BINARY_DIR}/fake_install.bin ${CMAKE_CURRENT_BINARY_DIR}/fake_install_1mb.bin)
 add_test(NAME install_image COMMAND test_install_image ${CMAKE_CURRENT_BINARY_DIR}/fake_install.bin)
+add_test(NAME install_image_1m COMMAND test_install_image_1m ${CMAKE_CURRENT_BINARY_DIR}/fake_install_1mb.bin)
 set_tests_properties(install_image_write PROPERTIES FIXTURES_SETUP fake_install)
-set_tests_properties(install_image PROPERTIES FIXTURES_REQUIRED fake_install)
+set_tests_properties(install_image install_image_1m PROPERTIES FIXTURES_REQUIRED fake_install)
 
 # The layout lives in src/layout.h only: linker scripts, tools/re/mcuflash.py and tools/oscupdate.py are checked
 # against it, and the scope's link rate against the bridge's
@@ -648,7 +658,7 @@ set_target_properties(test_power_ui PROPERTIES C_STANDARD 11)
 add_test(NAME power_ui COMMAND test_power_ui)
 
 # scope_keys.c (F1-F3 modes, arrows, holds) on scope.c with a fake FPGA; the UI sources give the names and number formats
-add_executable(test_scope_keys test_scope_keys.c ../src/scope_keys.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/vdiv.c
+add_executable(test_scope_keys test_scope_keys.c ../src/scope_keys.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/boardmap.c ../src/timebase.c ../src/vdiv.c
   ../src/oscfmt.c ../src/scpi.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c ${UI_SOURCES})
 target_include_directories(test_scope_keys PRIVATE ../src)
 target_compile_options(test_scope_keys PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
@@ -662,7 +672,7 @@ add_test(NAME scope_keys COMMAND test_scope_keys)
 # refs_app.c's slots
 add_library(scope_ui_spy OBJECT ../src/scope_ui.c)
 add_executable(test_scope_ui test_scope_ui.c $<TARGET_OBJECTS:scope_ui_spy> ../src/scope_keys.c ../src/scope.c
-  ../src/trigout.c ../src/refs_app.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/vdiv.c
+  ../src/trigout.c ../src/refs_app.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/boardmap.c ../src/timebase.c ../src/vdiv.c
   ../src/oscfmt.c ../src/scpi.c ../src/screenfreq.c ../src/ilv.c
   ../src/ctrfilter.c ../src/frame.c ${UI_SOURCES})
 target_compile_definitions(scope_ui_spy PRIVATE ui_scope_draw=spy_scope_draw)
@@ -720,7 +730,7 @@ set_target_properties(test_screenfreq PROPERTIES C_STANDARD 11)
 add_test(NAME screenfreq COMMAND test_screenfreq)
 
 # autoset.c on scope.c with a fake FPGA reporting a synthetic signal
-add_executable(test_autoset test_autoset.c ../src/autoset.c ../src/scope_keys.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/vdiv.c
+add_executable(test_autoset test_autoset.c ../src/autoset.c ../src/scope_keys.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/boardmap.c ../src/timebase.c ../src/vdiv.c
   ../src/oscfmt.c ../src/scpi.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c ${UI_SOURCES})
 target_include_directories(test_autoset PRIVATE ../src)
 target_compile_options(test_autoset PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
@@ -786,7 +796,7 @@ else()
 endif()
 
 # scope.c's interleave trims (B3, B4-B7, 5A, D0) on a fake FPGA
-add_executable(test_scope_ilv test_scope_ilv.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
+add_executable(test_scope_ilv test_scope_ilv.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/cal.c ../src/boardmap.c ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_scope_ilv PRIVATE ../src)
 target_compile_options(test_scope_ilv PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
@@ -813,7 +823,7 @@ add_test(NAME selfcal_scpi COMMAND test_selfcal_scpi)
 # The same with the real scope.c, deepread.c and gen.c on a fake FPGA and this unit's record (skipped without the dump):
 # every setting back after a run, a refusal and a cancel
 add_executable(test_selfcal_hw test_selfcal_hw.c ../src/selfcal_hw.c ../src/selfcal.c ../src/scope.c ../src/scope_hw.c ../src/scope_hw_fh.c ../src/topbase.c ../src/sinc.c ../src/scope_hw_stock.c ../src/deepread.c fake_link.c ../src/wav_calc.c
-  ../src/trigout.c ../src/gen.c ../src/genwave.c ../src/genuser.c ../src/cal.c ../src/model.c ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
+  ../src/trigout.c ../src/gen.c ../src/genwave.c ../src/genuser.c ../src/cal.c ../src/boardmap.c ../src/model.c ../src/timebase.c ../src/vdiv.c ../src/screenfreq.c ../src/ilv.c ../src/ctrfilter.c)
 target_include_directories(test_selfcal_hw PRIVATE ../src)
 target_compile_options(test_selfcal_hw PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
@@ -824,11 +834,11 @@ add_test(NAME selfcal_hw COMMAND test_selfcal_hw)
 set_tests_properties(selfcal_hw PROPERTIES SKIP_RETURN_CODE 77)
 
 # gen.c's square: stock's engine below 10 kHz, the pulse table from there up, on a fake FPGA
-add_executable(test_gen_square test_gen_square.c ../src/gen.c ../src/genwave.c ../src/genuser.c ../src/cal.c ../src/model.c)
+add_executable(test_gen_square test_gen_square.c ../src/gen.c ../src/genwave.c ../src/genuser.c ../src/cal.c ../src/boardmap.c ../src/model.c)
 # gen.c with the host's arbitrary table: played at rate / points, kept across shapes
-add_executable(test_gen_user test_gen_user.c ../src/gen.c ../src/genwave.c ../src/genuser.c ../src/cal.c ../src/model.c)
+add_executable(test_gen_user test_gen_user.c ../src/gen.c ../src/genwave.c ../src/genuser.c ../src/cal.c ../src/boardmap.c ../src/model.c)
 # trigout.c with it: Gen Out lent to the trigger's pulse, its level never below 0 V
-add_executable(test_trigout test_trigout.c ../src/trigout.c ../src/gen.c ../src/genwave.c ../src/genuser.c ../src/cal.c ../src/model.c)
+add_executable(test_trigout test_trigout.c ../src/trigout.c ../src/gen.c ../src/genwave.c ../src/genuser.c ../src/cal.c ../src/boardmap.c ../src/model.c)
 target_link_libraries(test_trigout PRIVATE m)
 foreach(t gen_square gen_user trigout)
   target_include_directories(test_${t} PRIVATE ../src)
