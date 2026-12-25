@@ -210,8 +210,9 @@ _Static_assert(SCRBMP_BYTES >= 10000U && SCRBMP_BYTES < 100000U, "the block's le
 
 static bool write_allowed(uint32_t reg, uint32_t v) {
     // Ours (gateware-registers.md): reload, the lock, our reset, the ADC clock and phase, the generator's 0 V code, the
-    // front end's lines, the panel's reset. The ADC phase, edges and positions only through :DEBug:ADC (fpga_bench.c), which gives them back
-    if (scope_hw == &scope_hw_fh && ((reg >= 0x0BU && reg <= 0x0EU) || reg == 0x50U || reg == 0x53U || reg == 0x57U ||
+    // HDS2202S's serial words (58-5A), the front end's lines, the panel's reset. The ADC phase, edges and positions only
+    // through :DEBug:ADC (fpga_bench.c), which gives them back
+    if (scope_hw == &scope_hw_fh && ((reg >= 0x0BU && reg <= 0x0EU) || reg == 0x50U || reg == 0x53U || (reg >= 0x57U && reg <= 0x5AU) ||
                                      (reg >= 0x60U && reg <= 0x63U) || reg == 0xF8U)) return false;
 #if BENCH_E6
     if (reg == 0xB8U) return v <= 1U;  // bench build only: E6 alone, for gateware-bench.md's E6 test

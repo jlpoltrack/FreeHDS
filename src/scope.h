@@ -143,6 +143,7 @@ bool scope_force_trigger(void);  // reg 30: a frame now without a trigger (Singl
 // second Stop meanwhile stops at once
 void scope_run(bool run);
 void scope_stop_now(void);   // a Stop whose record isn't wanted (another screen): never waits for a capture
+void scope_away(void);        // another screen is shown, until scope_resume: what only the scope needs may rest
 void scope_resume(bool run);  // back from the meter or generator: front ends, trigger, then run or stopped window
 bool scope_set_range(int r);         // CH1 range index 0 (10 mV) to 9 (10 V); false outside
 // Crossing 200 mV <-> 500 mV switches the attenuator relay as stock does: 0xAE/0x7F high, 100 ms (this call waits),
@@ -356,6 +357,7 @@ uint32_t scope_fresh_ms(void);
 // lost it (the PLL's lock, a reset); WAIT: it doesn't answer; OTHER: another gateware answers
 enum scope_fpga_state { SCOPE_FPGA_OK, SCOPE_FPGA_RESET, SCOPE_FPGA_WAIT, SCOPE_FPGA_OTHER };
 enum scope_fpga_state scope_fpga(void);
+bool scope_adc_failed(void);  // the ADC doesn't start (the HDS2202S's): no records; scope_resume tries again
 void scope_down(void);     // nothing more to the FPGA until scope_restore; the settings and the run state are kept
 void scope_restore(void);  // SCOPE_FPGA_RESET: everything written again, running as before; the record is gone
 bool scope_own_trims(void);  // our gateware: its trims (scope_ilv) are its own, apart from those found under stock's

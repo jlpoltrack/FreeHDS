@@ -64,7 +64,10 @@ SLOW static void hw_show(const char *text) {
     scope_ui_msg("FPGA fault", text, 0);
 }
 
-static const struct gwfault_ops hw = {scope_fpga, hw_down, hw_restore, hw_show};
+static bool hw_adc_dead(void) { return modes_current() == MODE_SCOPE && scope_adc_failed(); }
+SLOW static void hw_adc_show(const char *text) { scope_ui_msg("ADC fault", text, 0); }
+
+static const struct gwfault_ops hw = {scope_fpga, hw_down, hw_restore, hw_show, hw_adc_dead, hw_adc_show};
 
 void gwfault_hw_init(void) { gwfault_init(&hw); }
 

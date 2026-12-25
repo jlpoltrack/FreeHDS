@@ -19,6 +19,8 @@ struct gwfault_ops {
     void (*down)(void);     // nothing more to the FPGA: what borrowed its settings ends
     void (*restore)(void);  // it answers: every register written again
     void (*show)(const char *text);  // given up: our gateware locked, the screen set up, TEXT on it
+    bool (*adc_dead)(void);          // the scope's screen is on, and its ADC doesn't start (the HDS2202S's)
+    void (*adc_show)(const char *text);  // TEXT on it, nothing else: the rest works
 };
 
 enum gwfault_phase { GWFAULT_OK, GWFAULT_DOWN, GWFAULT_FAILED };

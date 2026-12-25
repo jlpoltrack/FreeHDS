@@ -48,6 +48,7 @@ struct scope_core {
         int16_t trim_half, il_a, il_b;
         uint8_t d0;
     } cal;
+    bool ls200;               // the HDS2202S's board (model.h): another ADC and front end, only our own gateware for it
     unsigned tb, tb_applied;  // the timebase set; the one the acquisition runs
     bool running, paused;     // paused: stopped for a host's record reads, the run state kept (scope_pause)
     bool paused_on;           // paused without stopping the backend, whose record is read as it runs (reads_on)
@@ -87,6 +88,7 @@ void scope_priv_setup(uint16_t lay);  // a full setup at the timebase set, layer
 
 // The front end's values from the calibration record and the trims, in stock's register units, which our gateware
 // takes as they are (docs/gateware-registers.md: VRT_TRIM, FE_LINES, FE_POS, VRT_OFFSET, VRT_CLIP)
+// On the HDS2202S the trims are its ADC's gain, 0 to 127 (adc_ls.h), and CH2's is always its own
 uint16_t scope_fe_trim(uint8_t range);  // CH1's ADC half A at a range (59)
 uint16_t scope_fe_trim_b(void);         // half B: CH2's own with two channels, else CH1's plus the trims (5A)
 uint16_t scope_fe_pos_dac(int ch);      // a channel's position DAC (50, 51)

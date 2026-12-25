@@ -7,6 +7,7 @@
 #include "hot.h"
 #include "ilv.h"
 #include "log.h"
+#include "model.h"
 #include "scope_hw.h"
 #include "scope_priv.h"
 #include "timebase.h"
@@ -35,9 +36,10 @@ static const struct {
     const char *name;
     uint16_t mv;
     uint8_t gain;  // reg 0x58 code at the BNC (fpga-registers.md, channel front end), same for CH2
+    uint8_t gain_ls;  // the HDS2202S's (docs/hds2202s.md)
 } ranges[RANGE_COUNT] = {
-    {"10mV", 10, 3},   {"20mV", 20, 0}, {"50mV", 50, 2}, {"100mV", 100, 6}, {"200mV", 200, 4},
-    {"500mV", 500, 3}, {"1V", 1000, 0}, {"2V", 2000, 1}, {"5V", 5000, 6},   {"10V", 10000, 4},
+    {"10mV", 10, 3, 0},   {"20mV", 20, 0, 1}, {"50mV", 50, 2, 7}, {"100mV", 100, 6, 6}, {"200mV", 200, 4, 4},
+    {"500mV", 500, 3, 0}, {"1V", 1000, 0, 1}, {"2V", 2000, 1, 2}, {"5V", 5000, 6, 6},   {"10V", 10000, 4, 4},
 };
 
 // Stock's values on this unit (swd-boot.log, sweep-vdiv.txt), used only if the record looks wrong
@@ -49,6 +51,8 @@ static const uint16_t fb_pos_ch1[RANGE_COUNT] = {0x3AAF, 0x3AA5, 0x3A79, 0x3A43,
 #define FB_POS_CH2 0x3E7BU  // at CH2's boot setting, 100 mV and -50 counts
 #define FB_IL (-9)
 #define FB_D0 0x12U
+#define FB_LS_TRIM 80U  // the HDS2202S: round values, near enough for a trace
+#define FB_LS_POS 0x3AC0U
 
 #define TB_COUNT TIMEBASE_COUNT
 #define TB_BOOT TIMEBASE_BOOT
@@ -90,8 +94,12 @@ static uint32_t roll_restart_at;
 
 // ---- the front end's values (scope_priv.h) ----
 
-static uint16_t trim(uint8_t range) { return sc.cal.ok ? rec16(REC_TRIM_CH1 + 2U * range) : fb_trim[range]; }
-static uint16_t trim_ch2(uint8_t range) { return sc.cal.ok ? rec16(REC_TRIM_CH2 + 2U * range) : fb_trim_ch2[range]; }
+static uint16_t trim(uint8_t range) {
+    return sc.cal.ok ? rec16(REC_TRIM_CH1 + 2U * range) : sc.ls200 ? FB_LS_TRIM : fb_trim[range];
+}
+static uint16_t trim_ch2(uint8_t range) {
+    return sc.cal.ok ? rec16(REC_TRIM_CH2 + 2U * range) : sc.ls200 ? FB_LS_TRIM : fb_trim_ch2[range];
+}
 
 static const struct ilv_trim *ilv_now(void) { return &ilv.r[sc.ch1.range < ILV_RANGES ? sc.ch1.range : ILV_RANGES - 1]; }
 // Reg D0 as stock's: the record's phase byte, signed and kept within +-64 (the factory menu's limit), plus the trim
@@ -101,19 +109,21 @@ static uint16_t d0_value(void) {
     return (uint8_t)(v > 64 ? 64 : v < -64 ? -64 : v);
 }
 
+// Position DAC units per count of a range, where the record isn't plausible
+static const float fb_dac_per_count[RANGE_COUNT] = {1.86f, 3.71f, 9.28f, 18.45f, 36.67f, 1.87f, 3.71f, 7.44f, 18.55f, 37.61f};
+
 // Linear between the record's DAC values at -75 and +75 counts; truncation as stock (matches every logged value).
 // The unit's zero trim (Self calibration) is added last: zero = stock's value.
 static uint16_t pos_dac(int ch, const struct chan *c) {
     int32_t zero = ilv.r[c->range < ILV_RANGES ? c->range : ILV_RANGES - 1].zero[ch - 1];
+    if (!sc.cal.ok && sc.ls200) return (uint16_t)(FB_LS_POS - c->pos * fb_dac_per_count[c->range] + zero);
     if (!sc.cal.ok) return (uint16_t)((ch == 1 ? fb_pos_ch1[c->range] : FB_POS_CH2) + zero);
     int32_t a = rec16((ch == 1 ? REC_POS_A_CH1 : REC_POS_A_CH2) + 2U * c->range);
     int32_t b = rec16((ch == 1 ? REC_POS_B_CH1 : REC_POS_B_CH2) + 2U * c->range);
     return (uint16_t)(a + (c->pos + 3 * COUNTS_PER_DIV) * (b - a) / (6 * COUNTS_PER_DIV) + zero);
 }
 
-// Position DAC units per count of the channel's range (the record's two points; this unit's values when it is
-// implausible): how far a zero trim moves the trace
-static const float fb_dac_per_count[RANGE_COUNT] = {1.86f, 3.71f, 9.28f, 18.45f, 36.67f, 1.87f, 3.71f, 7.44f, 18.55f, 37.61f};
+// How far a zero trim moves the trace: position DAC units per count of the channel's range, from the record's two points
 float scope_dac_per_count(int ch, int range) {
     if (range < 0 || range >= RANGE_COUNT) return 0;
     if (!sc.cal.ok) return fb_dac_per_count[range];
@@ -124,6 +134,7 @@ float scope_dac_per_count(int ch, int range) {
 
 uint16_t scope_fe_trim(uint8_t range) { return trim(range); }
 uint16_t scope_fe_trim_b(void) {
+    if (sc.ls200) return trim_ch2(sc.ch2.range);
     uint16_t t = trim(sc.ch1.range);
     return scope_two() ? trim_ch2(sc.ch2.range) : (uint16_t)(t + sc.cal.trim_half + ilv_now()->d5a);
 }
@@ -131,14 +142,16 @@ uint16_t scope_fe_pos_dac(int ch) { return pos_dac(ch, scope_chan(ch)); }
 uint16_t scope_fe_d0(void) { return d0_value(); }
 
 // Reg 29, 2 bits a channel (CH1 low): 1 DC, 0 AC, 2 GND. With CH2 off both fields carry CH1's, as stock (08012714):
-// at 250 MS/s both ADC halves sample CH1 (review 2026-12-01)
+// at 250 MS/s both ADC halves sample CH1 (review 2026-12-01). The HDS2202S's halves never do
 uint16_t scope_fe_input(void) {
     static const uint8_t code[3] = {1, 0, 2};
-    return (uint16_t)(code[sc.ch1.input] | code[scope_two() ? sc.ch2.input : sc.ch1.input] << 2);
+    return (uint16_t)(code[sc.ch1.input] | code[scope_two() || sc.ls200 ? sc.ch2.input : sc.ch1.input] << 2);
 }
 
+static unsigned gain_code(const struct chan *c) { return sc.ls200 ? ranges[c->range].gain_ls : ranges[c->range].gain; }
+
 uint16_t scope_fe_gain(bool with_ch2) {
-    return (uint16_t)(ranges[sc.ch1.range].gain | (with_ch2 ? ranges[sc.ch2.range].gain << 3 : 0));
+    return (uint16_t)(gain_code(&sc.ch1) | (with_ch2 ? gain_code(&sc.ch2) << 3 : 0U));
 }
 
 uint16_t scope_fe_att(void) {
@@ -149,7 +162,7 @@ uint16_t scope_fe_att(void) {
 // full clip range (stock's CH2 on, sweep-channel.txt).
 void scope_fe_interleave(int32_t *off_out, int32_t *clip) {
     int32_t off = 0, m = 0x7F;
-    if (!scope_two()) {
+    if (!scope_two() && !sc.ls200) {
         int32_t p = sc.ch1.pos + 3 * COUNTS_PER_DIV;
         if (p < 0) p = -p;
         off = sc.cal.il_a + (p * (sc.cal.il_b - sc.cal.il_a) / 2) / (3 * COUNTS_PER_DIV) + ilv_now()->db3;
@@ -327,10 +340,15 @@ static void compute_unit_tag(void) {
 }
 
 SLOW void scope_init(void) {
-    scope_hw_choose();
+    struct model m;
+    model_parse(CAL_REC, &m);
+    sc.ls200 = m.board == BOARD_LS200;
+    timebase_fastest(sc.ls200 ? 1U : TIMEBASE_NS_MIN);
+    scope_hw_choose(sc.ls200);
     compute_unit_tag();
     unsigned bad = cal_check(CAL_REC);
     sc.cal.ok = !(bad & CAL_BAD_FRONT);
+    if (sc.ls200) bad &= ~(unsigned)CAL_BAD_TDELAY;  // for stock's gateware only, which isn't driven on this board
     sc.cal.tdelay_ok = !(bad & CAL_BAD_TDELAY);
     sc.cal.trim_half = sc.cal.ok ? rec_s16(REC_TRIM_HALF) : FB_TRIM_HALF;
     sc.cal.il_a = sc.cal.ok ? rec_s16(REC_IL_A) : FB_IL;
@@ -482,9 +500,16 @@ void scope_run(bool run) {
 
 void scope_stop_now(void) { run_now(false); }
 
+// To another screen: stopped first, but a host may run it meanwhile
+SLOW void scope_away(void) {
+    if (scope_hw->away) scope_hw->away(true);
+}
+bool scope_adc_failed(void) { return scope_hw->adc_failed && scope_hw->adc_failed(); }
+
 // Back from another screen: both front ends, the trigger and its levels as set, then the acquisition running
 // (stock's 0801050C(0) on :MODe OSC) or, stopped, the screen's window over the record kept
 void scope_resume(bool run) {
+    if (scope_hw->away) scope_hw->away(false);
     bench(SCOPE_FE_POS1 | SCOPE_FE_POS2);
     scope_hw->channel(1);
     scope_hw->channel(2);
@@ -594,7 +619,7 @@ unsigned scope_averages(void) { return avg_log2; }
 
 // A new mode takes effect only from a restarted acquisition (2026-12-01: 2B alone changed nothing): Stop, Run, setup
 bool scope_set_acq(enum scope_acq m) {
-    if (m > SCOPE_ACQ_AVG || (m == SCOPE_ACQ_HRES && !scope_hw->hires) || (m == SCOPE_ACQ_AVG && !scope_can_average()))
+    if (m > SCOPE_ACQ_AVG || (m == SCOPE_ACQ_HRES && !scope_can_hires()) || (m == SCOPE_ACQ_AVG && !scope_can_average()))
         return false;
     acq = m;
     if (m == SCOPE_ACQ_AVG && seg_on) {  // the last one chosen
@@ -680,7 +705,7 @@ SLOW bool scope_segment_time(unsigned i, int64_t *t64) {
     *t64 -= first;
     return true;
 }
-bool scope_can_hires(void) { return scope_hw->hires != 0; }
+bool scope_can_hires(void) { return scope_hw->can_hires ? scope_hw->can_hires() : scope_hw->hires != 0; }
 
 static bool persist;
 bool scope_can_persist(void) { return scope_hw->can_persist && scope_hw->can_persist(); }
@@ -770,6 +795,11 @@ SLOW bool scope_set_vernier(bool on) {
 
 SLOW unsigned scope_timebase_next(bool up) {
     if (scope_vernier()) return timebase_fine_step(sc.tb, up);
+    uint64_t now = timebase_ns(sc.tb);
+    if (sc.ls200 && now <= (up ? 4U : 5U)) {  // 2 and 1 ns, below the list: its indexes are in stored settings
+        if (up) return now < 2U ? timebase_of_ns(2) : 0U;
+        return timebase_of_ns(now > 2U ? 2 : 1);
+    }
     unsigned i = timebase_nearest(sc.tb);
     if (i != sc.tb) {  // a fine one from before the vernier went off: the step beyond it
         uint64_t at = timebase_ns(sc.tb), n = timebase_ns(i);

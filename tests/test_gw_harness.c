@@ -230,7 +230,7 @@ int main(void) {
 
     // scope_hw.c on what the model answers: ours told by ID0, ID1 and READY, our backend chosen and said so
     CHECK(scope_hw_read_ours());
-    scope_hw_choose();
+    scope_hw_choose(false);
     CHECK(scope_hw == &scope_hw_fh && logged_ours);
 
     CHECK(gw_bus_errors() == 0);

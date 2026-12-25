@@ -17,9 +17,10 @@ struct timebase_acq {
 };
 
 // A timebase t is an index of the list, or (our gateware only) a fine one: TIMEBASE_FINE | e << 10 | m, m 100-999,
-// m x 10^e / 100 whole ns per division, 5 ns to 10 s, made only by timebase_of_ns, so a value has one t
+// m x 10^e / 100 whole ns per division, 5 ns (the HDS2202S 1) to 10 s, made only by timebase_of_ns, so a value has one t
 #define TIMEBASE_FINE 0x8000U
 #define TIMEBASE_NS_MIN 5U
+void timebase_fastest(unsigned ns);           // the board's fastest; TIMEBASE_NS_MIN until told
 #define TIMEBASE_NS_MAX 10000000000ULL
 bool timebase_valid(unsigned t);
 bool timebase_is_fine(unsigned t);

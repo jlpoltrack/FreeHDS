@@ -157,7 +157,7 @@ SLOW static void hold(unsigned bit) {
 
 SLOW enum fpga_bench_r fpga_bench_phase(unsigned phase) {
     if (phase > PHASE_MASK) return FB_BAD;
-    if (!fpga_bench_full_map()) return FB_NOT_OURS;
+    if (!fpga_bench_full_map() || scope_hw_read_ls()) return FB_NOT_OURS;
     if (!(B.held & FB_HELD_PHASE)) B.phase0 = (uint16_t)(fpga_read(R_ADC_PHASE) & PHASE_MASK);
     fpga_write(R_ADC_PHASE, (uint16_t)phase);
     hold(FB_HELD_PHASE);
@@ -166,7 +166,7 @@ SLOW enum fpga_bench_r fpga_bench_phase(unsigned phase) {
 
 SLOW enum fpga_bench_r fpga_bench_edges(unsigned a, unsigned b) {
     if (a > 1U || b > 1U) return FB_BAD;
-    if (!fpga_bench_full_map()) return FB_NOT_OURS;
+    if (!fpga_bench_full_map() || scope_hw_read_ls()) return FB_NOT_OURS;
     B.edges = (uint16_t)(a << 2 | b << 3);
     fpga_write(R_ADC_CLOCK, (uint16_t)((fpga_read(R_ADC_CLOCK) & CLOCK_KEEP) | B.edges));
     hold(FB_HELD_EDGES);

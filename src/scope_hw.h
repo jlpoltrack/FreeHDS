@@ -70,6 +70,7 @@ struct scope_hw {
     bool (*has_record)(void);       // scope_has_record; NULL: always one
     void (*peak)(bool on);          // peak detect or sample, taken at the next capture
     void (*hires)(bool on);         // high resolution, taken at the next capture; NULL: none (stock)
+    bool (*can_hires)(void);        // NULL: it can where hires is
     // Averaging of 2^log2n captures, taken at the next capture; can_average NULL or false: none (stock's)
     bool (*can_average)(void);
     void (*average)(bool on, unsigned log2n);
@@ -98,6 +99,8 @@ struct scope_hw {
     void (*shown)(unsigned *tb, bool *one);
     int (*gen_group)(bool open);  // scope_gen_group: NULL with no generator group
     void (*settled)(void);          // scope_settled: the stored settings are in
+    void (*away)(bool on);          // another screen is shown, or the scope's again; NULL: all the same
+    bool (*adc_failed)(void);       // scope_adc_failed; NULL: never
     // scope_fpga, and scope_down's half: nothing written or read until init. Both NULL: not watched (stock's)
     enum scope_fpga_state (*fpga)(void);
     void (*down)(void);
@@ -139,8 +142,13 @@ extern const struct scope_hw *scope_hw;       // the one in use; stock's until s
 #define SCOPE_HW_F_SERIAL 1024U      // 3F, trigger kind 7: UART
 #define SCOPE_HW_F_THIN 2048U        // DD bit 1, a pen of one pixel
 #define SCOPE_HW_FEATURES_USED 4095U  // this build's: the log names an image that lacks one
+#define SCOPE_HW_F_LS 4096U          // the HDS2202S's image: its ADC's registers at 50-5A, eight samples a clock (docs/hds2202s.md)
+#define SCOPE_HW_FEATURES_LS 0x117FU  // and what it has: no averaging, no curve, no UART trigger
 bool scope_hw_ours(uint16_t id0, uint16_t id1, uint16_t ready);
+bool scope_hw_read_ls(void);    // and of the HDS2202S, whose ADC's registers are others
 bool scope_hw_read_ours(void);  // reads the three in that order; gateware.c's check too
-void scope_hw_choose(void);     // once, at scope_init
+// Once, at scope_init. On the HDS2202S's board ours whatever answers, which writes nothing under another image: the stock
+// backend is for the HDS25's
+void scope_hw_choose(bool ls200);
 
 #endif

@@ -10,9 +10,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "gwstore.h"
+
 // CRC-32 of the whole slot (FF_SLOT) with stock's V8 image: the owner's HDS25S and HDS242S, and the HDS272S V8.8.2 package
 #define GWI_STOCK_CRC 0xE9967213U
+// The HDS2202S board's: the V2.5.1 package's image, and the one HDS2202S's read back (docs/hds2202s.md)
+#define GWI_STOCK_CRC_LS 0x8DFE9E1DU
 #define GWI_MAP_VERSION 1  // the register map this firmware drives (scope_hw_fh.c MAP_VERSION)
+// An image's header says for which board it is, beside the map: the balls differ, so one board's never goes into the other
+#define GWI_BOARD_LS 0x100U
 #define GWI_STR_(x) #x
 #define GWI_STR(x) GWI_STR_(x)
 #define GWI_MAP_TEXT "FPGA-MAP:" GWI_STR(GWI_MAP_VERSION)  // in the firmware's file: tools/oscupdate.py
@@ -28,8 +34,10 @@ struct gwi_status {
     const char *msg;  // DONE, FAILED: one line of the box (30 characters at most); else ""
 };
 
-// BLOCKED: why nothing may be written now (battery, generator, model), NULL if it may. STOCK_CRC: GWI_STOCK_CRC
-void gwi_init(const char *(*blocked)(void), uint32_t stock_crc);
+// BLOCKED: why nothing may be written now (battery, generator, model), NULL if it may. STOCK_CRC: this board's, above.
+// MAP: what an image's header must say (gws_info.version), GWI_MAP_VERSION and the board
+void gwi_init(const char *(*blocked)(void), uint32_t stock_crc, uint32_t map);
+bool gwi_fits(const struct gws_info *i);   // the stored image is for this board and this firmware's map
 const char *gwi_start(enum gwi_target t);  // NULL: started; else why not
 bool gwi_active(void);
 void gwi_status(struct gwi_status *st);

@@ -95,7 +95,7 @@ static void refuse(enum gws_note n, const char *text) {
 
 static void look(void) {
     if (!gws_info(&A.img)) return off("");
-    const char *why = A.img.version != GWI_MAP_VERSION ? "Image needs other firmware" : A.hw->unfit();
+    const char *why = !gwi_fits(&A.img) ? "Image needs other firmware" : A.hw->unfit();
     if (why) return refuse(GWS_TOLD, why);
     A.at = A.sum = 0;
     A.phase = A_SUM;
@@ -193,7 +193,7 @@ static bool watch_step(uint32_t now) {
         return A.watch = false;
     }
     if (!A.summing) {
-        if (!gws_info(&A.img) || A.img.version != GWI_MAP_VERSION) return A.watch = false;
+        if (!gws_info(&A.img) || !gwi_fits(&A.img)) return A.watch = false;
         A.at = A.sum = 0;
         A.summing = true;
     }

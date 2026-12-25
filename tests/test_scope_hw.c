@@ -466,7 +466,7 @@ int main(int argc, char **argv) {
 
     ids[2] = 1;  // all three: ours (its boot on the model: test_gw_scope.c)
     nreads = 0;
-    scope_hw_choose();
+    scope_hw_choose(false);
     CHECK(nreads == 3 && reads[0] == 0x00 && reads[1] == 0x04 && reads[2] == 0x49);
     CHECK(scope_hw == &scope_hw_fh && logged_ours);
     CHECK(scope_can_hires() && scope_can_depth() && scope_depth_max() == 65536);

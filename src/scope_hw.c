@@ -15,8 +15,10 @@ bool scope_hw_read_ours(void) {
     return scope_hw_ours(id0, id1, fpga_read(FPGA_READY));
 }
 
-void scope_hw_choose(void) {
+bool scope_hw_read_ls(void) { return scope_hw_read_ours() && (fpga_read(SCOPE_HW_FEATURES) & SCOPE_HW_F_LS); }
+
+void scope_hw_choose(bool ls200) {
     bool ours = scope_hw_read_ours();
-    scope_hw = ours ? &scope_hw_fh : &scope_hw_stock;
+    scope_hw = ours || ls200 ? &scope_hw_fh : &scope_hw_stock;
     if (ours) log_printf("FreeHDS gateware: its own scope driver");
 }
