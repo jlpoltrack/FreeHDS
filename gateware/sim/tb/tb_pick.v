@@ -5,7 +5,8 @@ module tb_pick;
     reg clk10, sys, adc, on, locked, want;
     real half;
     integer beats, errors, shorts, edges, i;
-    realtime at, t0;
+    realtime at;
+    realtime since;                         // of the edges as they come now, without a gap of 200 ns
     wire clk, good, taken, runs;
     initial begin
         {clk10, sys, adc, on, locked, want} = 0;
@@ -28,17 +29,16 @@ module tb_pick;
                     .good(good), .taken(taken), .kick(kick), .runs(runs));
     always @(clk) begin
         if (at > 0 && $realtime - at < 3.7) shorts = shorts + 1;
+        if ($realtime - at > 200) since = $realtime;
         at = $realtime;
         edges = edges + 1;
     end
     // runs, against the edges themselves: gone by 1.2 us after the last, there while they come, and back 0.7 us after they do
-    realtime since;                         // of the edges as they come now, without a gap of 200 ns
     integer  stalls, wrong_runs;
     initial begin
         since = 0;
         {stalls, wrong_runs} = 0;
     end
-    always @(clk) if ($realtime - at > 200) since = $realtime;
     always #10 if ($realtime > 2000) begin
         if (runs && $realtime - at > 1200) wrong_runs = wrong_runs + 1;
         if (!runs && $realtime - at < 100 && $realtime - since > 700) wrong_runs = wrong_runs + 1;
