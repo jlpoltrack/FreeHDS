@@ -6,6 +6,7 @@ import random
 
 import cic_model
 
+ORDERS = 1              # high resolution's filters in the design (fh_regs.vh FH_HIRES_ORDERS), set by run.py
 SIZE = 256              # words, as tb_acq's record
 DELAY_MAX = 2 ** 24 - 1 # ACQ_DELAY's widest
 TWO, ONE, ILV = 0, 1, 2
@@ -59,24 +60,18 @@ def nth_case(rnd, t1_zero):
     return c
 
 
-def plain(hires, orders):
-    """The filter where nothing else is asked for: the sum, or CIC2 in a design without it."""
-    return 2 if hires and orders == 2 else 1
-
-
-def with_order(rnd, fmt, div, hires, orders):
+def with_order(rnd, fmt, div, hires):
     """(the filter's order, DIV): mostly one the design has and takes, now and then one it must refuse. Its own random
     numbers, so a design with the plain sum alone gets the cases it always got."""
-    order = rnd.choice((1, 2, 2, 3, 3)) if orders > 1 and hires and div else 1
+    order = rnd.choice((1, 2, 2, 3, 3)) if ORDERS > 1 and hires and div else 1
     if rnd.random() < 0.95:
-        order = order if orders >> order - 1 & 1 and fmt != ILV else plain(hires, orders)
+        order = order if ORDERS >> order - 1 & 1 and fmt != ILV else 1
         while order > 1 and div * (2 if fmt == TWO else 1) < cic_model.SHORTEST[order]:
             div += 1
     return order, div
 
 
-def make(count, seed, orders):
-    """ORDERS: high resolution's filters in the design (fh_regs.vh FH_HIRES_ORDERS; on the HDS2202S CIC2 alone, 2)."""
+def make(count, seed):
     rnd, cases, own = random.Random(seed), [], random.Random(seed + 1000)
     for i in range(count):
         dense = i % 3 == 2                  # short times, holdoff and busy signals, mostly interleaved
@@ -109,7 +104,7 @@ def make(count, seed, orders):
                 hires = not peak
             else:
                 fmt, peak, hires, pre, post = TWO, True, False, 3, 6
-        order, div = with_order(own, fmt, div, hires, orders)
+        order, div = with_order(own, fmt, div, hires)
         auto = rnd.random() < 0.4
         wait = rnd.choice((0, 1, 50, 700))
         act, at = rnd.choice(((0, 0),) * 4 + ((3, 0),) * 2 + ((1, rnd.randint(60, 1500)), (2, rnd.randint(60, 900))))
@@ -156,11 +151,10 @@ def make(count, seed, orders):
                           hires=hires, roll=roll, shift=shift, mid=mid, delay=delay, until=n, order=order))
         if nth:
             cases[-1].update(kind=6, t1=rnd.randint(0, 12), hyst=rnd.randint(0, 5))
-    cases += [nth_case(rnd, k % 2 == 0) for k in range(count // 2)] + long_delays(rnd, count >= 1000, orders)
-    return [{**c, "orders": orders} for c in cases]
+    return cases + [nth_case(rnd, k % 2 == 0) for k in range(count // 2)] + long_delays(rnd, count >= 1000)
 
 
-def long_delays(rnd, widest, orders):
+def long_delays(rnd, widest):
     """A sine's first rise, then DELAY words past 2^16, its widest at DIV 1 (full runs only: 33 M clocks), and one at a
     long DIV; the signal held at its last sample while they run."""
     out = []
@@ -168,12 +162,12 @@ def long_delays(rnd, widest, orders):
                                                    (ONE, True, False, 3, 2, 30, 70001),
                                                    (TWO, False, True, 255, 4, 8, 300),
                                                    (ILV, False, False, 1, 0, 8, DELAY_MAX))[:4 if widest else 3]:
-        n, order = 3000, plain(hires, orders)
+        n = 3000
         a = [round(90 * math.sin(2 * math.pi * k / 97)) for k in range(n)]
         b = [round(70 * math.sin(2 * math.pi * k / 61)) for k in range(n)]
         out.append(dict(fmt=fmt, peak=peak, src=0, auto=False, div=div, pre=pre, post=post, wait=0, edge=RISE, tsrc=0,
                         level=10, hyst=12, act=0, at=0, a=a, b=b, kind=EDGE, ac=0, level2=0, cond=0, t1=0, t2=0,
-                        count=1, hold=0, hires=hires, roll=False, shift=(8 if order == 1 else 10) if hires else 0, mid=0, delay=delay, order=order,
+                        count=1, hold=0, hires=hires, roll=False, shift=8 if hires else 0, mid=0, delay=delay, order=1,
                         until=FIRST + 2 * (pre + post + delay + 300) * div + 400))
     return out
 
@@ -320,8 +314,8 @@ def crossings(c):
 def refused(c):
     if c["div"] == 0 or (c["peak"] and c["hires"]) or c["kind"] == 7:
         return True
-    if c["hires"] and (not c["orders"] >> c["order"] - 1 & 1 or
-                       (c["order"] > 1 and (c["fmt"] == ILV or clocks_of(c)[0] < cic_model.SHORTEST[c["order"]]))):
+    if c["hires"] and c["order"] > 1 and (c["fmt"] == ILV or not ORDERS >> c["order"] - 1 & 1 or
+                                          clocks_of(c)[0] < cic_model.SHORTEST[c["order"]]):
         return True
     pair = c["fmt"] == TWO and (c["peak"] or c["hires"])
     return not c["roll"] and (c["pre"] + c["post"] > SIZE or c["post"] == 0 or
@@ -410,7 +404,7 @@ def check(c, line):
         if end is not None and end < c["at"] + 8:
             return ""                       # done or stopped, within the command's own delay
         return "" if status & 0x0F == 0 else f"not stopped: status {status:x}"
-    if at is not None and abs(end - c["until"]) < (16 if c["orders"] < 2 else 40):
+    if at is not None and abs(end - c["until"]) < (16 if ORDERS == 1 else 40):
         return ""                           # the signal ended with the capture
     if at is None or end > c["until"]:
         return "" if not status & 8 else f"a trigger from nothing: status {status:x}"
@@ -468,7 +462,7 @@ def rolled(c, status, count, mid, read, clocks, per):
     if c["mid"]:
         # the pipeline: a word is counted 8 samples after its last (11 in high resolution, more with cic.v), a pair's
         # second one more
-        d = 8 if not c["hires"] else 11 if c["orders"] < 2 else 13 + 3 * c["order"]
+        d = 8 if not c["hires"] else 11 if ORDERS == 1 else 13 + 3 * c["order"]
         when = [written_at(c, k, clocks) for k in range(len(c["a"]))]
         want = sum((t <= c["mid"] - d) + (per == 2 and t <= c["mid"] - d - 1) for t in when)
         if seen != want:
@@ -488,14 +482,14 @@ BEGINS = 2                                  # from the clock a capture begins (w
 NEXT_LONGEST = 24                           # clocks from a segment's last sample to the next begin, at most
 
 
-def next_longest(c):
-    return NEXT_LONGEST + (0 if c["orders"] < 2 else 14)        # cic.v's clocks from a sample to its word
+def next_longest():
+    return NEXT_LONGEST + (0 if ORDERS == 1 else 14)        # cic.v's clocks from a sample to its word
 
 
-def segments(count, seed, orders):
+def segments(count, seed):
     """Runs for tb_seg: Single and rings, lapped many times with short slots; every format; reads while they run."""
     rnd, runs, own = random.Random(seed), [], random.Random(seed + 1000)
-    for i in range(count + (count // 2 if orders > 1 else 0)):  # CIC's filters in runs of their own, after the others
+    for i in range(count + (count // 2 if ORDERS > 1 else 0)):  # a trial's filters in runs of their own, after the others
         k = rnd.choice((0, 0, 0, 1, 1, 2, 3, 4, 5, 6)) if i >= 7 else i
         n = rnd.choice((2, min(3, SEG_MAX[k]), SEG_MAX[k], rnd.randint(2, SEG_MAX[k]), min(5, SEG_MAX[k]))) if i >= 7 else SEG_MAX[i]
         slot = 128 << k
@@ -514,11 +508,10 @@ def segments(count, seed, orders):
         div = rnd.choice((1, 1, 1, 2, 3, 5)) if total * want < 20000 else 1
         if i % 11 == 5:                     # past the 8 bits REPEAT allows
             k, slot, div, pre, post, delay, n = 0, 128, rnd.randint(256, 700), 4, 8, 0, rnd.randint(2, 6)
-        order, div = with_order(own, fmt, div, hires, orders) if i >= count else (plain(hires, orders), div)
-        if refused(dict(fmt=fmt, peak=peak, hires=hires, div=div, order=order, orders=orders, kind=EDGE, roll=True)):
-            order = plain(hires, orders)    # tb_seg wants runs that start
-            div = max(div, 3) if order > 1 else div
-        c = dict(fmt=fmt, peak=peak, src=rnd.randrange(2), auto=rnd.random() < 0.3, div=div, pre=pre, post=post, order=order, orders=orders,
+        order, div = with_order(own, fmt, div, hires) if i >= count else (1, div)
+        if refused(dict(fmt=fmt, peak=peak, hires=hires, div=div, order=order, kind=EDGE, roll=True)):
+            order = 1                       # tb_seg wants runs that start
+        c = dict(fmt=fmt, peak=peak, src=rnd.randrange(2), auto=rnd.random() < 0.3, div=div, pre=pre, post=post, order=order,
                  delay=delay, hires=hires, roll=False, shift=rnd.choice((0, 1, 4)), edge=rnd.randrange(3),
                  tsrc=rnd.randrange(2), kind=rnd.choice((EDGE, EDGE, NTH, PULSE)), ac=0, level=rnd.randint(-30, 30),
                  level2=0, hyst=rnd.choice((1, 5, 12)), cond=0, t1=rnd.choice((0, 3, 40)), t2=0,
@@ -603,13 +596,13 @@ def segment_check(c, lines, stats):
         return f"Single: {total} segments, {len(begins)} begins, N {n}"
     # complete by the stop: sure before it, sure after it
     ends = [cap["end"] if cap else 10 ** 9 for cap in caps]
-    if sum(e < stop - (30 if c["orders"] < 2 else 45) for e in ends) > total or sum(e < stop + 10 for e in ends) < total:
+    if sum(e < stop - (30 if ORDERS == 1 else 45) for e in ends) > total or sum(e < stop + 10 for e in ends) < total:
         return f"{total} segments by the stop at {stop}, ends {ends[-3:]}"
     if not c["ring"] and total < n or c["ring"]:    # it must not have hung
-        if len(begins) == total and not c["passes"] and stop > ends[-1] + next_longest(c) + 20:
+        if len(begins) == total and not c["passes"] and stop > ends[-1] + next_longest() + 20:
             return "no capture after the last"
     for e, b in zip(ends, begins[1:]):
-        if not 0 < b - e < next_longest(c) and not c["passes"]:
+        if not 0 < b - e < next_longest() and not c["passes"]:
             return f"a segment ended at {e}, the next began at {b}"
     if total and (held != min(total, n) or newest != (total - 1) % slots):
         return f"held {held}, newest {newest} after {total} of {n}"

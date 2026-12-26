@@ -98,7 +98,7 @@ module tb_acq;
     // to the filter's order
     integer    u_want, u_n, u_bad = 0, u_small = 0;
 `ifdef LS_FORMS
-    localparam no_sums = (`FH_HIRES_ORDERS & 2) == 0;     // the HDS2202S's then has no high resolution
+    localparam no_sums = `FH_HIRES_ORDERS == 1;     // the HDS2202S's then has no high resolution
 `else
     localparam no_sums = 0;
 `endif

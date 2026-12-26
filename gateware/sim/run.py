@@ -239,7 +239,7 @@ def loader_writes():
 
 def ls_cases(forms, cases):
     """The cases a bench plays: on the HDS2202S's blocks without two lanes that are one signal, and with high resolution
-    only where CIC2 is built (they were made for it alone)."""
+    only where CIC2 is built."""
     if not forms:
         return cases
     cases = [c for c in cases if (ORDERS & 2 or not c.get("hires")) and c["fmt"] != acq_model.ILV]
@@ -301,7 +301,7 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         (out / "gen.out").unlink(missing_ok=True)
         args = [f"+cases={out}/gen.txt", f"+out={out}/gen.out"]
     if base == "acq":
-        cases = ls_cases(forms, acq_model.make(captures * (2 if forms else 1), seed, ORDERS & 2 if forms else ORDERS))
+        cases = ls_cases(forms, acq_model.make(captures * (2 if forms else 1), seed))
         (out / "acq.txt").write_text("".join(acq_model.text(c) + "\n" for c in cases))
         (out / "acq.out").unlink(missing_ok=True)
         # About one capture in six reads the record kept from the last: ask for one in ten
@@ -317,7 +317,7 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         (out / "avg.out").unlink(missing_ok=True)
         args = [f"+cases={out}/avg.txt", f"+out={out}/avg.out"]
     if base == "seg":
-        seg_runs = ls_cases(forms, acq_model.segments(SEGMENT_RUNS // 2 if quick else SEGMENT_RUNS, seed, ORDERS & 2 if forms else ORDERS))
+        seg_runs = ls_cases(forms, acq_model.segments(SEGMENT_RUNS // 2 if quick else SEGMENT_RUNS, seed))
         (out / "seg.txt").write_text("".join(acq_model.segment_text(c) + "\n" for c in seg_runs))
         (out / "seg.out").unlink(missing_ok=True)
         args = [f"+cases={out}/seg.txt", f"+out={out}/seg.out"]
@@ -445,7 +445,7 @@ def main():
                     help="serial triggers: 2 UART and I2C (the image's), or a trial form: 1 without the data byte "
                          "before, 0 UART alone")
     a = ap.parse_args()
-    ORDERS = a.orders
+    ORDERS = acq_model.ORDERS = a.orders
     I2C = a.i2c
     if set(a.tests) - set(tests):
         ap.error(f"unknown test; there are {', '.join(tests)}")

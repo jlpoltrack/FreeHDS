@@ -410,10 +410,6 @@ static void layout_of(unsigned t, struct layout *l) {
         l->peak = true;
         layout_size(l);
     }
-    if (fh.ls && l->hres && l->div * (l->one ? 1U : 2U) > CIC2_LONGEST) {  // its only filter: past 2 s/div samples
-        l->hres = false;
-        layout_size(l);
-    }
     l->mode = (uint16_t)((l->ilv ? MODE_ILV : l->one ? MODE_ONE : 0U) | (l->peak ? MODE_PEAK : 0U) |
                          (l->hres ? MODE_HRES : 0U) | (l->roll ? MODE_ROLL : 0U) | (l->avg ? MODE_AVG : 0U) | (l->seg ? MODE_SEG : 0U));
     // A sum of up to 256 x 128 fits 16 bits: shifted so it counts 128-256 a sample (docs/gateware-registers.md)
@@ -1120,7 +1116,7 @@ static void fh_capture(void) {
     if (fh.started) put(R_ACQ_CMD, CMD_STOP);  // a record completed during the writes below isn't lost
     take_done(false);  // before the setup it was taken with changes
     struct layout *l = &fh.cap;
-    fh.mean = fh.hres && fh.can_cic2 && !fh.ls && fpga_read(R_SCRATCH) == HRES_MEAN;
+    fh.mean = fh.hres && fh.can_cic2 && fpga_read(R_SCRATCH) == HRES_MEAN;
     layout_of(sc.tb, l);
     adc_clock(l->ilv);
     put(R_LAYERS, sc.layers);
@@ -2235,7 +2231,7 @@ SLOW static void fh_init(void) {
     fh.can_i2c = (have & SCOPE_HW_F_I2C) != 0;
     if ((sc.trig.kind == SCOPE_TK_SERIAL && !fh.can_serial) || (sc.trig.kind == SCOPE_TK_I2C && !fh.can_i2c)) sc.trig.kind = SCOPE_TK_EDGE;
     fh.can_cic2 = (have & SCOPE_HW_F_CIC2) != 0;
-    fh.hres = fh.hres && (!fh.ls || fh.can_cic2);  // on the HDS2202S CIC2 is its only filter
+    fh.hres = fh.hres && (!fh.ls || fh.can_cic2);  // on the HDS2202S they come together
     fh.can_average = (have & SCOPE_HW_F_AVERAGE) != 0;
     fh.avg = fh.avg && fh.can_average;
     fh.can_segment = (have & SCOPE_HW_F_SEGMENTS) != 0;

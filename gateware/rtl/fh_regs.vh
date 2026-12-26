@@ -3,7 +3,7 @@
 `ifndef FH_REGS_VH
 `define FH_REGS_VH
 
-// High resolution's filters (docs/gateware-cic.md): 3 the plain sum and CIC2 (the HDS2202S: CIC2 alone). Trial forms, by run.py's and gw_build.py's
+// High resolution's filters (docs/gateware-cic.md): 3 the plain sum and CIC2. Trial forms, by run.py's and gw_build.py's
 // --orders: 1 the sum alone, 5 CIC3 in CIC2's place, 7 all
 `ifndef FH_HIRES_ORDERS
 `define FH_HIRES_ORDERS 3'd3

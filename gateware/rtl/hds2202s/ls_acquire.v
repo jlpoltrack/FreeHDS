@@ -4,8 +4,8 @@
 // acquire.v's counterpart for the HDS2202S: a clock brings eight samples of each lane, with ACQ_FAST a record keeps up to
 // all of them. Without averaging and interleaved lanes: a start that asks for one is refused.
 `include "ls_regs.vh"
-// High resolution is by CIC2 alone, without the others' plain sum, and only where FH_HIRES_ORDERS has it
-module ls_acquire #(parameter AW = 15) (
+// ORDERS as acquire.v's, 1 or 3: high resolution is here only with CIC2, and its plain sum then comes from cic.v too
+module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS) (
     input                   clk,
     input                   rst,
     input                   wr,
@@ -60,11 +60,11 @@ module ls_acquire #(parameter AW = 15) (
     reg        eight_w, eight;
     reg [1:0]  fast_w, fast;
     wire       eight_n = eight_w || fast_w != 2'd0;
-    localparam CIC = (`FH_HIRES_ORDERS & 2) != 0;
+    localparam CIC = ORDERS != 3'b001;
     reg [5:0]  shift_w, shift;
-    reg [1:0]  order_w;                     // the filter: 1, CIC2, or refused
-    reg        hires, cic_bad;
-    reg        settle;                      // a window fills CIC2 before the first word
+    reg [1:0]  order_w;                     // the filter: 0 the plain sum, 1 CIC2
+    reg        hires, cic2, cic_bad;
+    reg        settles, settle;             // CIC2: a window fills it before the first word
     reg [23:0] div_w, div;
     reg [15:0] pre_w, post_w;
     reg [23:0] delay_w;
@@ -320,7 +320,7 @@ module ls_acquire #(parameter AW = 15) (
     reg           pre_n_0;                  // pre_n is 0
     wire          filled  = s_fill && win_end && !roll && (settle ? pre_n_0 : need_last);
     wire          ends    = (accept && dw0 && after0) || (s_post && !dly && after0);
-    wire          pre_0   = pre_n_0 && !roll && !hires;
+    wire          pre_0   = pre_n_0 && !roll && !settles;
     wire          to_armed = !idles && !begin_now && (filled || (prepped && pre_0) || (s_armed && !accept));
     wire          to_fill  = !idles && !begin_now && ((s_fill && !filled) || (prepped && !pre_0));
     wire          to_post  = !idles && !begin_now && !ends && (accept || s_post);
@@ -380,18 +380,19 @@ module ls_acquire #(parameter AW = 15) (
     reg  [AW-1:0] cpos;
     wire [AW-1:0] cpos_next = cpos + 1'b1;
     generate if (CIC) begin : filter
-        cic #(.W(48), .ORDERS(3'b010)) cic_i (
+        cic #(.W(48), .ORDERS(ORDERS)) cic_i (
             .clk(clk), .kill(goes), .a({a[7], a}), .b(b), .strobe(hires && ((run && win_end) || prepped)),
-            .take(run && !settle), .two(!one), .order(2'b01), .shift(shift), .we(c_we), .q(c_q), .busy(c_busy));
+            .take(run && !settle), .two(!one), .order({1'b0, cic2}), .shift(shift), .we(c_we), .q(c_q), .busy(c_busy));
     end else begin : no_filter
         assign {c_we, c_q, c_busy} = 18'd0;
-        wire unused_c = &{1'b0, shift};
+        wire unused_c = &{1'b0, shift, cic2};
     end endgenerate
     // CIC2 takes windows from 3 clocks, its differences' time, to below 2^20, what its sums hold. unit_w: N^2 of a window of N, below 256
     wire [24:0]   win_w = mode_w[0] ? {1'b0, div_w} : {div_w, 1'b0};
     reg  [8:0]    unit_w;
     always @(*)
         if (!CIC || !mode_w[5]) unit_w = 9'd256;
+        else if (!order_w[0]) unit_w = win_w[24:8] == 17'd0 ? {1'b0, win_w[7:0]} : 9'd256;
         else if (win_w[24:4] != 21'd0) unit_w = 9'd256;
         else case (win_w[3:0])
             4'd3:    unit_w = 9'd9;
@@ -411,7 +412,7 @@ module ls_acquire #(parameter AW = 15) (
         endcase
     reg  [8:0]    unit;
     initial begin
-        {shift_w, shift, order_w, hires, cic_bad, settle, cpos} = {17'd0, {AW{1'b0}}};
+        {shift_w, shift, order_w, hires, cic2, cic_bad, settles, settle, cpos} = {19'd0, {AW{1'b0}}};
         {unit, rec_unit, rec_hires} = {9'd256, 9'd256, 1'b0};
     end
 
@@ -508,7 +509,7 @@ module ls_acquire #(parameter AW = 15) (
         // repeated: within half the ring, DIV below 256
         rep_bad <= mode_w[6] || total > SIZE >> 1 || div_w[23:8] != 16'd0;
 
-        cic_bad <= order_w != 2'd1 || win_w < 25'd3 || win_w[24:20] != 5'd0;
+        cic_bad <= order_w[1] || (order_w[0] && (win_w < 25'd3 || win_w[24:20] != 5'd0));
         bad[0] <= div_w == 24'd0 || mode_w[1] || (mode_w[5] && (!CIC || mode_w[2] || cic_bad));     // no interleaved lanes here
         bad[1] <= fast_w != 2'd0 && (div_w != 24'd1 || mode_w[2] || mode_w[5] || mode_w[6]);
         bad[2] <= (ser_kind && ser_bad) || (trg_w[3] && ((trg_w[6:4] != 3'd0 && trg_w[6:4] != 3'd6) || trg_w[12:8] != 5'd0));
@@ -580,7 +581,7 @@ module ls_acquire #(parameter AW = 15) (
             win_end <= div_1 && !twice_n;
             {left, left_16} <= {div_l, div_16};
             sub   <= 25'd0;
-            settle <= hires;
+            settle <= settles;
             need  <= pre_n;
             need_last <= pre_n[15:4] == 12'd0 && pre_n[3:0] <= words;
             at_last   <= remain[15:4] == 12'd0 && remain[3:0] <= words;
@@ -633,6 +634,7 @@ module ls_acquire #(parameter AW = 15) (
             {eight, fast, lgw} <= {eight_n, fast_w, fast_w == 2'd0 ? 2'd0 : lgw_w};
             {auto_on, src, peak} <= {mode_w[4] && !mode_w[8], mode_w[3] && mode_w[0], mode_w[2]};
             {roll, hires} <= {mode_w[6], mode_w[5] && CIC};
+            {settles, cic2} <= {2{mode_w[5] && CIC && order_w[0]}};
             {unit, shift} <= {unit_w, shift_w};
             n_split <= !mode_w[6] && !mode_w[8] && total <= SIZE >> 1;
             n_mask  <= mode_w[8] ? smask[AW-1:0] :
