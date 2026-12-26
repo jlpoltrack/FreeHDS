@@ -576,9 +576,129 @@ static void uart(void) {
         uint32_t bad = match(0, w.len, (unsigned)lround(1e9 / w.rate_hz), &t0);
         double t = fmod((double)t0 + w.trig * 1e9 / w.rate_hz, 4000);
         printf("UART at %s: %lu values differ, the trigger %.0f ns after the start of 'A'\n", tbs[k], (unsigned long)bad, t - 2000);
-        CHECK(bad == 0 && t - 2000 > 940 && t - 2000 < 1040);
+        CHECK(bad == 0 && fabs(t - 2950) <= 14);
     }
     CHECK(scope_set_trig_kind(SCOPE_TK_EDGE));
+    slow_signals();
+}
+
+// The I2C trigger: 1 MHz, SDA on CH1 and SCL on CH2 and the other way round, at 1 GSa/s and below: the byte asked for, at
+// SCL's rise of its acknowledge, and a STOP at SDA's; a byte that isn't there never triggers
+#define I2C_QUARTER 250  // ns
+static int i2c_n;
+static void i2c_cell(int sda, int scl) {
+    for (int n = 0; n < I2C_QUARTER; n++, i2c_n++) memo[0][i2c_n] = sda ? 60 : -60, memo[1][i2c_n] = scl ? 60 : -60;
+}
+static int i2c_byte(unsigned v) {  // acknowledged; when its ninth clock rises
+    for (int b = 8; b >= 0; b--) {
+        int sda = b ? (int)(v >> (b - 1) & 1U) : 0;
+        i2c_cell(sda, 0), i2c_cell(sda, 1), i2c_cell(sda, 1), i2c_cell(sda, 0);
+    }
+    return i2c_n - 3 * I2C_QUARTER;
+}
+static void i2c(void) {
+    static const char *const tbs[] = {"5.0us", "20us"};
+    int ack = 0;
+    CHECK(scope_can_i2c());
+    scope_set_display(2, true);
+    CHECK(scope_set_source(2));
+    scope_set_trigger_uv(0);
+    CHECK(scope_set_source(1));
+    scope_set_trigger_uv(0);
+    for (int swap = 0; swap < 2; swap++) {
+        streams((struct sig){.period = 48000, .amp = 1}, (struct sig){.period = 48000, .amp = 1});
+        static const uint8_t sends[2][2] = {{0xA0, 0xC3}, {0xA0, 0x37}};
+        int stop = 0;
+        i2c_n = 0;
+        for (int m = 0; m < 2; m++) {
+            i2c_cell(1, 1), i2c_cell(0, 1), i2c_cell(0, 0);
+            for (int b = 0; b < 2; b++) ack = i2c_byte(sends[m][b]);
+            i2c_cell(0, 0), i2c_cell(0, 1);
+            stop = i2c_n;
+            while (i2c_n < 24000 * (m + 1)) i2c_cell(1, 1);
+        }
+        for (int n = 0; n < i2c_n && swap; n++) {
+            int8_t v = memo[0][n];
+            memo[0][n] = memo[1][n], memo[1][n] = v;
+        }
+        scope_set_i2c_sda(swap ? 2 : 1);
+        CHECK(scope_set_trig_kind(SCOPE_TK_I2C));
+        for (unsigned k = 0; k < 2 * sizeof tbs / sizeof tbs[0]; k++) {
+            bool data = k < 2;
+            CHECK(scope_set_i2c(data ? &(struct scope_i2c){.event = SCOPE_IE_DATA, .addr = 0x50, .addr_mask = 0x7F, .value = 0x37, .mask = 0xFF}
+                                     : &(struct scope_i2c){.event = SCOPE_IE_STOP}));
+            scope_set_timebase(tb_of(tbs[k & 1U]));
+            single();
+            struct scope_window w;
+            scope_window(&w);
+            int64_t t0 = 0;
+            CHECK(read_all(swap + 1, w.len));  // SDA's: SCL is the same in both messages
+            uint32_t bad = match(swap, w.len, (unsigned)lround(1e9 / w.rate_hz), &t0);
+            double t = fmod((double)t0 + w.trig * 1e9 / w.rate_hz, 48000), want = data ? ack : stop;
+            if (!data) t = fmod(t, 24000), want -= 24000;  // either message's
+            printf("I2C at %s, SDA on CH%d: %lu values differ, the trigger %.0f ns after %s\n", tbs[k & 1U], swap + 1, (unsigned long)bad,
+                   t - want, data ? "the acknowledge's clock" : "the STOP");
+            CHECK(bad == 0 && fabs(t - want) <= 1000 / (w.rate_hz / 1e6) + 8);
+        }
+        CHECK(scope_set_i2c(&(struct scope_i2c){.event = SCOPE_IE_DATA, .addr = 0x50, .addr_mask = 0x7F, .value = 0x38, .mask = 0xFF}));
+        scope_set_sweep(SCOPE_SWEEP_SINGLE);
+        CHECK(!until(stopped, 3));
+        scope_run(false);
+    }
+    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE));
+    scope_set_i2c_sda(1);
+    scope_set_trigger_uv(80000);
+    slow_signals();
+}
+
+// High resolution: every word is CIC2's sum over the stream, one sample in eight, and the trigger stands on its level
+static double cic2_of(int k, int64_t n, int win) {
+    double sum = 0;
+    for (int m = 1 - win; m < win; m++) sum += (win - abs(m)) * (double)at(k, n + 8 * m);
+    return sum;
+}
+static void hires(void) {
+    static const char *const tbs[] = {"20us", "100us", "1.0ms"};
+    CHECK(scope_can_hires());
+    streams((struct sig){.period = 40000, .amp = 100, .phase = 13}, (struct sig){.period = 25000, .amp = 60});
+    for (unsigned k = 0; k < sizeof tbs / sizeof tbs[0]; k++)
+        for (int two = 1; two >= 0; two--) {
+            scope_set_display(2, two);
+            scope_set_timebase(tb_of(tbs[k]));
+            CHECK(scope_set_acq(SCOPE_ACQ_HRES));
+            single();
+            struct scope_window w;
+            scope_window(&w);
+            uint16_t mode = fpga_read(0x11), shift = fpga_read(0x18);
+            int win = (int)(fpga_read(0x12) | (uint32_t)fpga_read(0x13) << 16) * (two ? 2 : 1);
+            CHECK((mode & 0x20) && (shift >> 8) == 1 && fabs(w.rate_hz - 125e6 / win) < 1);
+            double scale = ldexp(1, -(shift & 63));
+            fpga_write(0x70, 0);
+            uint32_t len = w.len < 600 ? w.len : 600, best = len + 1;
+            static int16_t got[2][600];
+            for (uint32_t i = 0; i < len; i++)
+                for (int c = 0; c <= two; c++) got[c][i] = (int16_t)fpga_read(0x71);
+            int64_t t0 = 0;
+            for (int64_t o = 0; o < memo_n[0] && best; o++) {
+                uint32_t bad = 0;
+                for (uint32_t i = 0; i < len && bad < best; i++) bad += fabs(got[0][i] - cic2_of(0, o + 8LL * win * i, win) * scale) > 0.5001;
+                if (bad < best) best = bad, t0 = o;
+            }
+            double t = (double)t0 + w.trig * 8 * win, v = at(0, (int64_t)floor(t));
+            uint32_t other = two ? len : 0;  // CH2 of the same moment: one of its periods' offsets
+            for (int64_t o = t0; two && other && o < t0 + 5LL * 40000; o += 40000) {
+                uint32_t bad = 0;
+                for (uint32_t i = 0; i < len && bad < other; i++) bad += fabs(got[1][i] - cic2_of(1, o + 8LL * win * i, win) * scale) > 0.5001;
+                if (bad < other) other = bad;
+            }
+            printf("high resolution at %s, %d channels: windows of %d, %lu and %lu words of %lu differ, %.1f counts at the trigger\n",
+                   tbs[k], two + 1, win, (unsigned long)best, (unsigned long)other, (unsigned long)len, v);
+            CHECK(best == 0 && other == 0 && fabs(v - level_now()) <= 1.1);
+        }
+    scope_set_timebase(tb_of("1.0us"));  // every sample of a clock kept: no sums there
+    single();
+    record_check("high resolution at 1 us", 1e9, false, 1, false);
+    CHECK(scope_set_acq(SCOPE_ACQ_SAMPLE));
     slow_signals();
 }
 
@@ -681,7 +801,7 @@ static void bench(void) {
 }
 
 static const struct { const char *name; void (*fn)(void); } parts[] = {
-    {"start", start}, {"rates", rates}, {"triggers", triggers}, {"running", running}, {"traces", traces}, {"thin", thin}, {"uart", uart}, {"fine", fine}, {"segments", segments}, {"peak", peak}, {"ranges", ranges}, {"lost", lost}, {"rest", rest}, {"bench", bench}};
+    {"start", start}, {"rates", rates}, {"triggers", triggers}, {"running", running}, {"traces", traces}, {"thin", thin}, {"uart", uart}, {"i2c", i2c}, {"hires", hires}, {"fine", fine}, {"segments", segments}, {"peak", peak}, {"ranges", ranges}, {"lost", lost}, {"rest", rest}, {"bench", bench}};
 
 int main(int argc, char **argv) {
     boot();

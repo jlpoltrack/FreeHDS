@@ -198,7 +198,7 @@ module tb_ls;
         wait (dut.rst === 1'b0);
         #100;
         mcu.read(`R_FEATURES, v);
-        check(v === `LS_FEATURES && v === 16'h1D7F, "FEATURES");     // no averaging (bit 7), no curve (bit 9)
+        check(v === `LS_FEATURES && (v | 16'h6000) === 16'h7D7F, "FEATURES");  // no averaging (bit 7), no curve (bit 9)
         // Every index's start value, for start_model.py to hold against docs/gateware-registers.md
         while (v !== 16'h0001) mcu.read(`R_READY, v);
         #100000;

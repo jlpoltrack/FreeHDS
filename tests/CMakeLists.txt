@@ -324,7 +324,7 @@ endforeach()
 # The HDS2202S whole, on its own gateware's model
 if(TARGET gw_model)
   gw_executable(test_gw_ls gw_model_ls test_gw_ls.c ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c)
-  foreach(p start rates triggers running traces thin uart fine segments peak ranges lost rest bench)
+  foreach(p start rates triggers running traces thin uart i2c hires fine segments peak ranges lost rest bench)
     add_test(NAME gw_ls_${p} COMMAND test_gw_ls ${p})
     list(APPEND GW_TESTS gw_ls_${p})
   endforeach()

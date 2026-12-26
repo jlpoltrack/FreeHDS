@@ -327,14 +327,15 @@ static uint32_t whole_len(const struct layout *l, bool running) {
 
 // The HDS2202S: at the fastest rate, to 1 GSa/s, at which the record holds the span, a set length too
 SLOW static void layout_fast(struct layout *l, uint64_t v, bool running) {
+    if (l->hres && !l->one) v = (v + 1U) / 2U;
     uint32_t asked = fh.depth < whole_len(l, false) ? fh.depth : 0U;
-    for (l->lg = l->peak || l->roll ? 0U : 3U;; l->lg--) {
+    for (l->lg = l->peak || l->hres || l->roll ? 0U : 3U;; l->lg--) {
         uint32_t most = whole_len(l, running && asked <= full_len(l) / 2U);
         l->len = asked && asked < most ? asked : most;
         if (!l->lg || v << l->lg <= l->len) break;
     }
     l->div = l->lg ? 1U : (uint32_t)((v + l->len - 1U) / l->len);
-    if (l->peak && l->div < 2U) l->div = 2;
+    if ((l->peak || l->hres) && l->div < 2U + (l->hres && l->one)) l->div = 2U + (l->hres && l->one);
 }
 
 // Values the span takes at 125 MS/s
@@ -446,7 +447,7 @@ static float meas_unit(const struct layout *l) {
 
 // The UART and I2C receivers say so some clocks after the sample that is the event's: a bit's middle, a line's edge
 static int64_t late256(const struct layout *l) {
-    return l->ilv ? (int64_t)fh.late * 512 : (int64_t)fh.late * 256 / clocks_per_value(l);
+    return ((int64_t)fh.late * 256 << l->lg) / clocks_per_value(l);
 }
 
 // The trigger's value: the screen's centre on the record's at h 0, as far as the record reaches. Before the record
@@ -2201,7 +2202,6 @@ SLOW static void fh_init(void) {
     put(R_OPEN, (uint16_t)(((fpga_read(R_OPEN) & OPEN_GEN) | OPEN_OURS) & GROUPS));
     put(R_ADC_DATA, 0);  // two's complement (docs/gateware-tracing.md)
     if (fh.ls) {
-        fh.hres = false;
         adc_ls_start();
     } else {
         put(R_ADC_CLOCK, 0);  // half B's lateness (bit 1) is taken only with the clocks off: a core reset may leave them on
@@ -2231,6 +2231,7 @@ SLOW static void fh_init(void) {
     fh.can_i2c = (have & SCOPE_HW_F_I2C) != 0;
     if ((sc.trig.kind == SCOPE_TK_SERIAL && !fh.can_serial) || (sc.trig.kind == SCOPE_TK_I2C && !fh.can_i2c)) sc.trig.kind = SCOPE_TK_EDGE;
     fh.can_cic2 = (have & SCOPE_HW_F_CIC2) != 0;
+    fh.hres = fh.hres && (!fh.ls || fh.can_cic2);  // on the HDS2202S they come together
     fh.can_average = (have & SCOPE_HW_F_AVERAGE) != 0;
     fh.avg = fh.avg && fh.can_average;
     fh.can_segment = (have & SCOPE_HW_F_SEGMENTS) != 0;
@@ -2272,7 +2273,7 @@ static void fh_down(void) {
 // Both steps go through every range, so need the ADC's, the front end's and the attenuators' groups; the image step
 // the generator's too (selfcal_hw.c)
 static bool fh_selfcal(void) { return !fh.off && !fh.ls && (GROUPS & 0x0EU) == 0x0EU; }
-static bool fh_can_hires(void) { return !fh.ls; }
+static bool fh_can_hires(void) { return !fh.ls || fh.can_cic2; }
 
 // A record begun after a setup is in by: its time (the delay's too) and an eighth, Auto's own trigger's wait, 5 ms
 static uint32_t fh_fresh_ms(void) {

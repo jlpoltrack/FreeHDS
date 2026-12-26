@@ -16,7 +16,7 @@ RARE = {  # file: constants only its rare code reads
     "fpga_bench": ("names",),  # log lines of a bench hold
     "shots": ("ph", "text"),  # SHOT:STATus?, the toast after a save
     "gateware": ("auto_hw", "hw"),  # handed over by pointer: gwauto's steps and :SYSTem:GATEware:*
-    "gwfault": ("text_gone", "text_again"),  # the box after a lost FPGA
+    "gwfault": ("text_gone", "text_again", "text_adc", "text_wires"),  # the boxes after a lost FPGA or ADC
     "model": ("boards",),  # at boot
     "sinc": ("sinc_coef",),  # only where no pass shows the view yet (sinc.c)
 }
