@@ -224,7 +224,10 @@ def main() -> int:
             for ch in (1, 2):
                 for cmd in ("PROB 1", "SCAL 0.2", "OFFS 0", "COUP DC"):
                     s.write(f"CHAN{ch}:{cmd}")
+            rows = {r: s.query(f"DISP:CONT? {r}").split(",")[0] for r in ("INTERPOLATION", "PERSISTENCE")}
             try:
+                s.write("DISP:CONT INTERPOLATION,1")    # Sinc; Linear would have no curve to compare
+                s.write("DISP:CONT PERSISTENCE,0")
                 for two in (False, True)[:1 if a.ch1 else 2]:
                     same(s, two, a.quick, trace)
                 trigger(s, a.quick)
@@ -232,6 +235,8 @@ def main() -> int:
                 refs(s, trace)
             finally:
                 s.write(":DEBug:CURVe AUTO")
+                for r, v in rows.items():
+                    s.write(f"DISP:CONT {r},{v}")
     print("all checks passed" if not fails else f"{fails} failed")
     return 1 if fails else 0
 
