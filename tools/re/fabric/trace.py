@@ -20,12 +20,14 @@ from fabric import fpgaio
 REGISTERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../docs/re/fpga-registers.md")
 READS = {"D14": 0, "E15": 0}                          # NE and NOE low: the strobes of a decoder that acts on a read
 DATA = "C15 C16 E16 F15 C11 A11 B12 A12 C13 A13 B14 C10 E10 A14 B15 B16".split()  # D0 to D15
-# vtk wire of the clock network by the bits a ctmux sets for one clock, from our designs with clocks and strobes.
-VTK = {"": 0, "S0S1": 1, "S0S2": 2, "S0S3": 3, "S0S4": 4, "Z0Z1": 6, "S0S2Z0Z1": 8, "S0S3Z0Z1": 9, "S0S4Z0Z1": 10,
-       "S0S5Z0Z1": 11, "Z0Z2": 12, "S0S2Z0Z2": 14, "S0S4Z0Z2": 16, "S0S5Z0Z2": 17, "Z0Z3": 18, "S0S1Z0Z3": 19,
-       "S0S2Z0Z3": 20, "S0S4Z0Z3": 22, "Z0Z4": 24, "S0S1Z0Z4": 25, "S0S2Z0Z4": 26, "S0S3Z0Z4": 27, "Z0Z5": 30}
 # Where logic enters the clock network: tiles whose clk0 and clk1 lead there.
 ENTRIES = ((0, 36), (0, 37), (40, 36), (40, 37), (19, 0), (20, 0), (19, 71), (20, 71))
+
+
+def vtk(bits):
+    """The clock network's vtk wire by the bits a ctmux sets for one clock ("S0S4Z0Z2"): 6 Z + S, as all 23 seen in our designs."""
+    m = re.fullmatch(r"(?:S0S([1-5]))?(?:Z0Z([1-5]))?", bits)
+    return str(6 * int(m[2] or 0) + int(m[1] or 0)) if m else "? (%s)" % bits
 
 
 def pad_tile(site):
@@ -247,7 +249,7 @@ class Trace:
             for m in range(8):
                 s = "".join("%s%d" % (a, i - 6 * m) for a, i in bits if 6 * m <= i < 6 * m + 6)
                 if base + m in used:
-                    row.append("gclk%d = vtk%s" % (base + m, VTK.get(s, "? (%s)" % s)))
+                    row.append("gclk%d = vtk%s" % (base + m, vtk(s)))
             yield k + ": " + ", ".join(row)
         for xy in ENTRIES:
             for w in ("clk0", "clk1"):
