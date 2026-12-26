@@ -1,4 +1,4 @@
-// The UART trigger and the thin pen's bit in the HDS2202S's image, through its pads: traffic on the ADC's lines at 1 GSa/s,
+// The UART trigger, I2C's refusals and the thin pen's bit in the HDS2202S's image, through its pads: traffic on the ADC's lines at 1 GSa/s,
 // "FreeHDS " at 20 clocks a bit without a gap; the byte asked for triggers, alone, at 125 MSa/s and at 1 GSa/s.
 `timescale 1ns/1ps
 `include "ls_regs.vh"
@@ -107,6 +107,17 @@ module tb_lsuart;
         mcu.write(`R_ACQ_CMD, 16'd1);
         #500 mcu.read(`R_ACQ_STATUS, v);
         if (v[5] !== 1'b1) fail("a bit below 8 clocks was taken");
+        // I2C: a type there is, bytes of 8 bits, neither AC coupling nor the generator; or none in this image
+        for (i = 0; i < 6; i = i + 1) begin
+            mcu.write(`R_TRG_MODE, i == 3 ? 16'h0170 : i == 4 ? 16'h0078 : 16'h0070);
+            mcu.write(`R_TRG_SERIAL, i == 0 ? 16'h9800 : i == 1 ? 16'h9F00 : i == 2 ? 16'h9100 : 16'h9900);
+            mcu.write(`R_ACQ_CMD, 16'd1);
+            #500 mcu.read(`R_ACQ_STATUS, v);
+            if (v[5] !== (i < 5 || `FH_I2C == 0)) fail("an I2C setup's refusal");
+            mcu.write(`R_ACQ_CMD, 16'd2);
+        end
+        mcu.write(`R_TRG_MODE, 16'h0070);
+        mcu.write(`R_TRG_SERIAL, 16'h1B53);
         mcu.write(`R_TRG_T2_0, 16'd5120);
         mcu.write(`R_TRG_COUNT, 16'd0);
         mcu.write(`R_ACQ_CMD, 16'd1);

@@ -297,10 +297,12 @@ module tb_ls;
         check((v & 16'h0073) === 16'h0000, "off");
         mcu.write(`R_LS_CLOCK, 16'h0003);
         until_bits(`R_LS_CLOCK, 16'h00F3, 16'h00F3, 6000);
-        // What this image leaves out is refused: high resolution, averaging, two lanes as one signal
-        for (i = 0; i < 4; i = i + 1) begin
-            mcu.write(`R_ACQ_FAST, 16'd0);
-            mcu.write(`R_ACQ_MODE, i == 0 ? 16'h0021 : i == 1 ? 16'h0020 : i == 2 ? 16'h0201 : 16'h0002);
+        // What this image leaves out is refused: high resolution above 125 MSa/s, as peak too, or where CIC2 isn't built,
+        // averaging, two lanes as one signal
+        for (i = 0; i < 5; i = i + 1) begin
+            mcu.write(`R_ACQ_FAST, i == 0 ? 16'd1 : 16'd0);
+            mcu.write(`R_ACQ_MODE, i == 0 || (i == 1 && `FH_HIRES_ORDERS == 1) ? 16'h0021 : i == 1 ? 16'h0025 : i == 2 ? 16'h0201 :
+                                   i == 3 ? 16'h0002 : 16'h0200);
             mcu.write(`R_ACQ_CMD, 16'd1);
             #1000 mcu.read(`R_ACQ_STATUS, v);
             check((v & 16'h002F) === 16'h0020, "a mode it lacks taken");
