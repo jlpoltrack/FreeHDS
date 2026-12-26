@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The host tests GitHub's check spreads over several runners (.github/workflows/ci.yml): split, then add up.
 
-  ci_tests.py programs <build>             the targets that the split tests run, for cmake --build --target
+  ci_tests.py programs <build> [<regex>]   the targets that the split tests run, or those with such a name, for
+                                           cmake --build --target (release_check.sh --gen, too)
   ci_tests.py split <build> <n> <out>      <out>/part-1.txt ... part-<n>.txt for ctest --tests-from-file, and tests.json
   ci_tests.py check <tests.json> <dir>     <dir>'s JUnit files: every test ran once and passed, or fails naming them
 
@@ -36,15 +37,17 @@ def chosen(found):
     return {name: t for name, t in found.items() if SPLIT & set(t["labels"])}
 
 
-def programs(build):
+def programs(build, only=None):
     # ctest's JSON has no command for a program not built yet; CMake's list has, names in [=[ ]=] or, from 4.5 on, quoted
     text = (Path(build) / "CTestTestfile.cmake").read_text()
     listed = dict(re.findall(r'^add_test\((?:\[=*\[|")(.*?)(?:\]=*\]|") "([^"]*)"', text, re.M))
-    unread = chosen(tests(build)).keys() - listed.keys()
+    found = tests(build)
+    wanted = [name for name in found if re.match(only, name)] if only else list(chosen(found))
+    unread = set(wanted) - listed.keys()
     if unread:
         sys.exit(f"{build}/CTestTestfile.cmake: no program read for {', '.join(sorted(unread))}")
-    names = {Path(listed[name]) for name in chosen(tests(build))}
-    print(*sorted(p.name for p in names if p.parent == Path(build).resolve()))
+    paths = {Path(listed[name]) for name in wanted}
+    print(*sorted(p.name for p in paths if p.parent.resolve() == Path(build).resolve()))
 
 
 def split(build, n, out):
@@ -92,8 +95,8 @@ def check(listing, results):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    if args[:1] == ["programs"] and len(args) == 2:
-        programs(args[1])
+    if args[:1] == ["programs"] and len(args) in (2, 3):
+        programs(*args[1:])
     elif args[:1] == ["split"] and len(args) == 4:
         split(args[1], int(args[2]), args[3])
     elif args[:1] == ["check"] and len(args) == 3:

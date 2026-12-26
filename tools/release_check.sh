@@ -136,8 +136,8 @@ elif [[ $part == gen ]]; then
   print "== the gateware model's tests that run the generator"
   dir=$work/host-$first
   runs='gw_(gen|display|fault|groups|selfcal|settings|trgout|ls_zero)'
-  # Only their programs are built: CMake's list of tests names them (ctest itself leaves out one not built yet)
-  programs=(${(fu)"$(sed -nE 's%^add_test\(\[=*\['$runs'[^]]*\]=*\] "[^"]*/(test_gw_[^"/]*)".*%\2%p' "$dir/CTestTestfile.cmake")"})
+  # Only their programs are built (ctest itself leaves out one not built yet)
+  programs=($(python3 "$root/tools/ci_tests.py" programs "$dir" "$runs"))
   if (( ! $#programs )) || ! cmake --build "$dir" --parallel $cores --target $programs > "$dir.gen.log" 2>&1 \
      || grep -i "warning" "$dir.gen.log" \
      || ! ctest --test-dir "$dir" -R "^$runs" --parallel 8 --output-on-failure --no-tests=error >> "$dir.gen.log" 2>&1; then
