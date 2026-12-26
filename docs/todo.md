@@ -102,6 +102,8 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 
 ## HDS2202S
 
+- **Tests to add** (review, 2026-12-25; run once by hand, all passed): `test_gw_ls` with high resolution running, in segments, rolling, with the forced mean, after a mode change in mid-capture and with
+  a serial trigger; I2C at 1 GSa/s (1 and 2 us/div); and a steeper signal for part `hires`, whose sine lets some 70 ns of trigger error pass.
 We have none ([hds2202s.md](hds2202s.md)): these need a contributor's scope.
 
 - **This firmware and image on the scope at all:** the start (`:DEBug:ADC:STATe?`), the test pattern's margins cold and warm (`tools/host/adcsweep.py`, about 1.5 minutes each; its file goes to the PR), five minutes on the
