@@ -178,8 +178,9 @@ Commands, UI and code:
 - **No GigaDevice library code** (its licence forbids open-source combination): registers go into `src/gd32f303.h`
   from the User Manual. **GPL-3.0**: copied OpenOSC files keep their notices and source commit; CMSIS Core (Apache-2.0)
   is fetched into `third_party/`, never committed.
-- **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests); run
-  `tools/release_check.sh` once before anything but Markdown is merged into `main`, and before a release (work goes on short branches from `main`;
+- **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests). Before
+  anything but Markdown is merged into `main`, either GitHub's check passes on the pushed branch (`gh workflow run ci.yml --ref <branch>`) or
+  `tools/release_check.sh` runs once here; a release always gets `release_check.sh`, with the dump (work goes on short branches from `main`;
   `gateware` was deleted after 0.21.1, owner 2026-12-21); a change confined to `flasher/` and its Pages workflow needs only
   `npm --prefix flasher ci`, `run build` and `run check` (Node 23.6 or newer), then goes to `main` at once, where the page deploys (owner,
   2026-12-21: web-only updates in minutes; the workflow runs the checks again); one confined to the meter's or the generator's files takes

@@ -139,9 +139,11 @@ every core busy: run one suite at a time.
 Build on the disk (`build/`, `build-host/`), not in `/tmp` where that is in RAM (as on Ubuntu): a build takes hundreds of MB of it, and a
 full `/tmp` fails other programs.
 
-**GitHub's check** (`.github/workflows/ci.yml`) runs on `main`, on pull requests and for any other branch by
+**GitHub's check** (`.github/workflows/ci.yml`) runs on `main` and on pull requests, but not when only Markdown changed (except
+`docs/scpi.md` and `docs/hardware/README.md`, which tests read), and for any other branch by
 `gh workflow run ci.yml --ref <branch>`; a newer run stops the older one of its branch, except on `main`. It takes
-4 to 5.5 minutes, `host-tests` the longest; the model's part 4.5 without caches and 3 with them (2026-12-26):
+3 to 4.5 minutes, up to 5.5 without caches (2026-12-26). Passed on the pushed branch, it stands
+for `release_check.sh` before a merge into `main`, not before a release:
 
 - `host-tests` builds every host test with GCC 16 and runs those not labelled `full` (`ctest -LE full`); `firmware` is the ARM build.
 - `model-build` builds the gateware model's tests and the `full` ones with clang 21 and the model's profile, and `model-tests`
@@ -151,13 +153,15 @@ full `/tmp` fails other programs.
 - `tools/ci_tests.py` makes the parts from the labels and COSTs in `tests/CMakeLists.txt`, so a new test or model needs no change
   to the workflow; `MODEL_PARTS` there is their number. The last job, `all-tests-ran`, adds up the parts and `host-tests`: it fails
   naming each test that ran in none or in two, failed, or skipped itself without the label `dump` (the nine that need the unit's dump).
+- `flasher` runs the browser flasher's `npm ci`, `build` and `check`; `bridge` builds the BLE bridge with the ESP-IDF version of
+  `tools/idf.sh`, installed once and cached (1.4 GB), and fails on a warning in our own code.
 
-It leaves out the stock boot comparison and the `dump` tests, the BLE bridge, the browser flasher, and the gateware's own
-benches and build. All but those last two run locally before a release:
+It leaves out the stock boot comparison and the `dump` tests, and the gateware's own benches and build. The first two run
+locally, before a release:
 `tools/release_check.sh [work_dir]` (default `build/release-check`, kept, so reruns are incremental; 12 min from scratch on 8 cores, 2026-12-26, most of it the model tests) does the ARM build (warning-free), every host test with clang and GCC-16 side by side (those labelled `model`, on the gateware's model, run with clang alone, with its profile, and are built by both; where clang links no C++, `cc` takes its place, which the script says),
 `scope_boot_check.py`, the BLE bridge's build and the browser flasher's checks and build (`flasher/`, npm).
 
-Run it before a merge into `main` and before a release. With `--allow-no-dump`, a machine without the HDS25S dump skips only the
+Run it before a release, and before a merge into `main` that GitHub's check hasn't passed. With `--allow-no-dump`, a machine without the HDS25S dump skips only the
 stock boot comparison, and says so. With `--meter`, a branch that changes only the meter's own files, their tests and docs leaves out the
 gateware model's tests, which take most of the time and can't be touched by it, the boot comparison, the bridge and the flasher. `--gen` does the same for the
 generator, but keeps the model's tests that run it and the boot comparison (skipped, and said, without the dump). The script refuses any other branch for either. Neither builds

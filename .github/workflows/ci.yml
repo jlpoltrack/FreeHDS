@@ -3,7 +3,13 @@ name: CI
 on:
   push:
     branches: [main]
+    paths: &paths  # not for Markdown alone, but for the two files that tests read
+      - '**'
+      - '!**.md'
+      - docs/scpi.md
+      - docs/hardware/README.md
   pull_request:
+    paths: *paths
   workflow_dispatch:  # any other branch: gh workflow run ci.yml --ref <branch>
 
 permissions:
@@ -26,8 +32,14 @@ jobs:
         with:
           python-version: '3.14'
       - run: python -m venv .venv && .venv/bin/pip install -r tools/requirements.txt  # the host tools' tests
-      - run: sudo apt-get update -q && sudo apt-get install -y -q gcc-16
-      - run: cmake -S tests -B build-host -DCMAKE_C_COMPILER=gcc-16
+      - run: sudo apt-get update -q && sudo apt-get install -y -q gcc-16 ccache
+      - name: Cache ccache's objects  # the newest of the branch, else main's
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-host-${{ github.sha }}
+          restore-keys: ccache-host-
+      - run: cmake -S tests -B build-host -DCMAKE_C_COMPILER=gcc-16 -DCMAKE_C_COMPILER_LAUNCHER=ccache
       - run: cmake --build build-host --parallel 4
       - run: ctest --test-dir build-host --output-on-failure --parallel 4 --label-exclude full --output-junit host-tests.xml
       - uses: actions/upload-artifact@v7
@@ -192,3 +204,57 @@ jobs:
           key: cmsis-5.9.0
       - run: cmake -S . -B build
       - run: cmake --build build --parallel 4
+
+  # The browser flasher, as release_check.sh and flasher-pages.yml check it, with that workflow's Node
+  flasher:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: flasher
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: flasher/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm run check
+
+  # The BLE bridge, its own code warning-free (release_check.sh's rule), with the ESP-IDF version of tools/idf.sh. An
+  # installed ESP-IDF from the cache is ready in 20 s, Espressif's container in 50.
+  bridge:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 15
+    env:
+      IDF_PATH: /home/runner/esp-idf
+    steps:
+      - uses: actions/checkout@v7
+      - id: idf
+        run: |
+          version=$(sed -n 's/^IDF_VERSION=//p' tools/idf.sh)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "python=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" >> "$GITHUB_OUTPUT"
+      - name: Cache ESP-IDF
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/esp-idf
+            ~/.espressif
+          key: esp-idf-${{ steps.idf.outputs.version }}-esp32c3-arm64-py${{ steps.idf.outputs.python }}
+      - name: Install ESP-IDF
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --depth 1 --branch "${{ steps.idf.outputs.version }}" --recursive --shallow-submodules \
+            https://github.com/espressif/esp-idf "$IDF_PATH"
+          "$IDF_PATH/install.sh" esp32c3
+      - name: Build
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py -C bridge -B "$PWD/build/bridge" build > bridge.log 2>&1 || { tail -60 bridge.log; exit 1; }
+          grep "ble_bridge.bin binary size" bridge.log
+          if grep -E "bridge/(main|test)/.*(warning|error)" bridge.log; then exit 1; fi
