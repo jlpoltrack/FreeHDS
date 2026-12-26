@@ -13,20 +13,28 @@ static enum sc_ui scu;
 static bool scu_ui_run;  // the run was started from the menu: it goes on to the next step and shows the results
 static char sc_text[420];
 static const ui_key_t keys_zero[4] = {{"Start", "Zero", 0, true}, {"Skip", "Step 1", 0, true}, {0}, {"Back", "Quit", 0, true}};
+static const ui_key_t keys_only[4] = {{"Start", "Zero", 0, true}, {0}, {0}, {"Back", "Quit", 0, true}};  // no image step
 static const ui_key_t keys_image[4] = {{"Start", "Image", 0, true}, {"Skip", "Step 2", 0, true}, {0}, {"Back", "Quit", 0, true}};
 static const ui_key_t keys_reset[4] = {{"Reset", "Trims", UI_RED, true}, {0}, {0}, {"Dialog", "Cancel", 0, true}};
 static const char zero_text[] = "Disconnect both inputs. No cable\nfrom Gen Out (its off level is\nnot 0 V). Best: a 50 ohm\nterminator on each BNC, or each\nprobe tip on its ground clip.";
 static const char image_text[] = "Connect Gen Out to CH1 with a\nBNC cable (a 50 ohm feed-\nthrough on the cable is fine).";
 static const char reset_text[] = "The zero and image trims go\nback to zero (stock's values).";
+static const char reset_zero_text[] = "The zero trims go back to zero\n(stock's values).";
 
 static void sc_show(const char *title, const char *text, enum sc_ui kind, const ui_key_t *keys) {
     scope_ui_msg(title, text, keys);
     scu = kind;
 }
 
-void selfcal_ui_ask(void) { sc_show("Self calibration 1/2", zero_text, SCU_ASK_ZERO, keys_zero); }
+// The HDS2202S has the zero step alone: no second prompt, no columns for the image
+void selfcal_ui_ask(void) {
+    bool two = scope_interleaves();
+    sc_show(two ? "Self calibration 1/2" : "Self calibration", zero_text, SCU_ASK_ZERO, two ? keys_zero : keys_only);
+}
 static void sc_ask_image(void) { sc_show("Self calibration 2/2", image_text, SCU_ASK_IMAGE, keys_image); }
-void selfcal_ui_reset_ask(void) { sc_show("Reset trims?", reset_text, SCU_ASK_RESET, keys_reset); }
+void selfcal_ui_reset_ask(void) {
+    sc_show("Reset trims?", scope_interleaves() ? reset_text : reset_zero_text, SCU_ASK_RESET, keys_reset);
+}
 
 static void sc_put(size_t *n, const char *s) {
     for (; *s && *n + 1 < sizeof sc_text; s++) sc_text[(*n)++] = *s;
@@ -42,13 +50,16 @@ static void sc_cell(size_t *n, const char *s, bool first) {  // ui_msgbox's tabl
 void selfcal_ui_results(void) {
     const struct ilv_cal *t = scope_ilv();
     const struct selfcal_report *rp = selfcal_report();
+    bool image = scope_interleaves();
     size_t n = 0;
     sc_text[0] = 0;
     sc_cell(&n, "Range", true);
     sc_cell(&n, "CH1mV", false);
     sc_cell(&n, "CH2mV", false);
-    sc_cell(&n, "5A", false);
-    sc_cell(&n, "dB", false);
+    if (image) {
+        sc_cell(&n, "5A", false);
+        sc_cell(&n, "dB", false);
+    }
     for (int r = 0; r < ILV_RANGES; r++) {
         char cell[14];
         sc_put(&n, "\n");
@@ -58,6 +69,7 @@ void selfcal_ui_results(void) {
             long uv = dpc > 0 ? selfcal_offset_uv(t->r[r].zero[ch - 1], dpc, scope_range_mv(r)) : 0;
             sc_cell(&n, ui_fmt_fixed(cell, (int32_t)(uv / 100), 1), false);
         }
+        if (!image) continue;
         char *o = ui_fmt_fixed(cell, t->r[r].d5a, 0);
         while (*o) o++;
         if (rp->r[r].flags & SCR_COPIED) *o++ = 'c';
@@ -88,7 +100,7 @@ static void ask_key(int key, uint32_t now) {
     scu = SCU_NONE;
     if (s == SCU_ASK_ZERO) {
         if (key == KEY_F1) selfcal_ui_start(SELFCAL_ZERO, now, true);
-        else if (key == KEY_F2) sc_ask_image();
+        else if (key == KEY_F2 && scope_interleaves()) sc_ask_image();
     } else if (s == SCU_ASK_IMAGE) {
         if (key == KEY_F1) selfcal_ui_start(SELFCAL_IMAGE, now, true);
         else if (key == KEY_F2) selfcal_ui_results();
@@ -106,7 +118,7 @@ void selfcal_ui_finished(uint32_t now) {
         scope_ui_toast(ok ? "Self calibration done" : "Self calibration failed", now);
     } else if (!ok) {
         sc_failed("Self calibration stopped");
-    } else if (zero) {
+    } else if (zero && scope_interleaves()) {
         sc_ask_image();
     } else {
         selfcal_ui_results();

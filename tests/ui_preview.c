@@ -1266,6 +1266,10 @@ int main(int argc, char **argv) {
                     "10V\t20.0\t100.0\t24c\t--";  // as selfcal_ui.c: tab-separated cells
     scope_screen();
     save(argv[1], "selfcal-results");
+    view.msg_text = "Range\tCH1mV\tCH2mV\n10mV\t1.0\t-7.0\n20mV\t1.2\t-6.0\n50mV\t-2.0\t-5.0\n100mV\t8.0\t-6.0\n200mV\t-16.0\t-8.0\n"
+                    "500mV\t50.0\t-50.0\n1V\t40.0\t80.0\n2V\t-120.0\t80.0\n5V\t400.0\t-400.0\n10V\t-1000.0\t600.0";  // HDS2202S: the zero step alone
+    scope_screen();
+    save(argv[1], "selfcal-results-zero");
     view.msg_title = view.msg_text = 0;
     view.cards = true;
 

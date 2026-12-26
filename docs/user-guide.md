@@ -353,6 +353,8 @@ a power-on the source is the channel again.
 Trims found with stock's FPGA design and with FreeHDS's own are kept apart, and each is used only with its own: after a change of
 design run both steps once.
 
+On an HDS2202S there is the zero step alone: no second prompt, no `5A` and `dB` columns in the results, and more offset (30 counts, 1.2 divisions) and noise (30 counts at every range) pass than below.
+
 Settings > System > **Self calibration** trims this unit's own errors, in two steps, each with a prompt (F1 starts it, F2
 skips it, Back or any other key quits). It needs no terminators and sends nothing stock's factory calibration does
 (AGENTS.md); about 30 s a step by the waits it makes (not timed on the scope). Not run on the scope yet (todo.md has the test plan).

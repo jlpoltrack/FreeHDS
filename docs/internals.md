@@ -315,7 +315,7 @@ Written for stock's gateware; what differs under ours, whose trims are stored ap
 
 `src/selfcal.c` (a stepped state machine, hardware-free over `struct selfcal_ops`, host-tested on a model of the unit in
 `tests/test_selfcal.c`), `selfcal_hw.c` (the ops on `scope.c` and its backend, `deepread.c`, `gen.c`;
-`tests/test_selfcal_hw.c` runs both on a fake FPGA with this unit's record), `selfcal_scpi.c` (`:SYSTem:TRIM`), the prompts and results in `selfcal_ui.c`.
+`tests/test_selfcal_hw.c` runs both on a fake FPGA with this unit's record), `selfcal_scpi.c` (`:SYSTem:TRIM`), the prompts and results in `selfcal_ui.c` (`tests/test_selfcal_ui.c`).
 `selfcal_poll` is called from the scope screen's poll; it never waits: each call makes one change (a range, a trim) and sets
 a time to wait, or reads and analyses one record (about the deep read's time, blocking), and the record buffer is only
 used when no reply is going out (`ready`). Back, a screen change, power-off and the loader's request cancel it; every end
@@ -362,7 +362,7 @@ the nearest measured one's trim. The model test (gain steps of 0.14 %, 0.07 % at
 of noise, a half offset, a DAC image of 0.025 % at a fixed phase) lands within one step of the true vertex on every range.
 
 **On the HDS2202S** the zero step alone is offered (`scope_interleaves()` false; `tests/test_ls_selfcal.c`, `test_gw_ls zero`). Its converter samples each channel on
-its own half at every rate, so there is nothing for the image step to match: it is refused before anything is touched, and
+its own half at every rate, so there is nothing for the image step to match: it is refused before anything is touched, the menu goes from the zero step straight to the results, and
 `scope_set_ilv` takes no `B3` or `5A` trim there. The position DACs, the record's two points and the counts per division are the other boards', so the trim is too. What differs, all in `selfcal_hw.c` but the limits:
 
 - **A range change drops the record**, and the converter's gain words go out one a pass of the main loop. A read before a record of the new gain is in would end the step ("No record from the

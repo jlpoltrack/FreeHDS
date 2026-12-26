@@ -892,6 +892,14 @@ target_link_options(test_selfcal PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_selfcal PROPERTIES C_STANDARD 11)
 add_test(NAME selfcal COMMAND test_selfcal)
 
+# selfcal_ui.c's prompts and results, with both steps and with the zero step alone (HDS2202S)
+add_executable(test_selfcal_ui test_selfcal_ui.c ../src/selfcal_ui.c)
+target_include_directories(test_selfcal_ui PRIVATE ../src)
+target_compile_options(test_selfcal_ui PRIVATE ${HOST_FLAGS})
+target_link_options(test_selfcal_ui PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_selfcal_ui PROPERTIES C_STANDARD 11)
+add_test(NAME selfcal_ui COMMAND test_selfcal_ui)
+
 # :SYSTem:TRIM through scpi.c over selfcal.c on a flat 0 V model
 add_executable(test_selfcal_scpi test_selfcal_scpi.c ../src/selfcal_scpi.c ../src/selfcal.c ../src/scpi.c ../src/ilv.c ../src/oscfmt.c)
 target_include_directories(test_selfcal_scpi PRIVATE ../src)
