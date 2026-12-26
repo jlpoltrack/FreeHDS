@@ -29,12 +29,12 @@ const PASSING = ['Waits for a quiet moment', 'Switch the generator off first', '
 const FINISH = 'Switch off and on to finish'; // gwauto.c finish_text: in the FPGA's flash, loaded at the next power-on
 const RELOAD = ['Loads once nothing is saving', 'Loads when the scope is idle']; // gwauto.c run_step: installed, about to load (0.21.0's text second)
 
-// VERSION's high byte: the board an image is for (src/gwinstall.h GWI_BOARD_LS); the low one is the register map
-const BOARDS = ['the HDS25, HDS242 and HDS272', 'the HDS2202S'];
+// VERSION's high byte: the board an image is for (src/gwinstall.h GWI_BOARD_*); the low one is the register map
+const BOARDS = ['the HDS25, HDS242 and HDS272', 'the HDS2202S', 'the HDS2102'];
 export const boardName = (version: number) => BOARDS[version >> 8] ?? 'a board unknown here';
 const modelOf = (idn: string) => idn.split(',')[1] ?? '?';
 // The board whose FPGA image a scope takes, by its main image's *IDN? (oscupdate.py scope_board)
-export const scopeBoard = (idn: string) => (modelOf(idn).startsWith('HDS2202') ? 1 : 0);
+export const scopeBoard = (idn: string) => (modelOf(idn).startsWith('HDS2202') ? 1 : modelOf(idn).startsWith('HDS2102') ? 2 : 0);
 
 export type FpgaPackage = { img: Uint8Array; build: number; version: number };
 

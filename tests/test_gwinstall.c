@@ -280,11 +280,17 @@ static void test_refusals(void) {
     fresh();
     info.version = GWI_MAP_VERSION + 1U;
     CHECK(store() && gwi_start(GWI_FREEHDS) && c.ops == 0);
-    info.version = GWI_MAP_VERSION | GWI_BOARD_LS;                    // another board's image, both ways round
-    CHECK(store() && gwi_start(GWI_FREEHDS) && c.ops == 0);
-    gwi_init(blocked, stock_crc, GWI_MAP_VERSION | GWI_BOARD_LS);
+    static const uint32_t boards[] = {0, GWI_BOARD_LS, GWI_BOARD_LS100};  // another board's image, each way round
+    for (unsigned scope = 0; scope < 3; scope++) {
+        gwi_init(blocked, stock_crc, GWI_MAP_VERSION | boards[scope]);
+        for (unsigned image = 0; image < 3; image++) {
+            if (image == scope) continue;
+            info.version = GWI_MAP_VERSION | boards[image];
+            CHECK(store() && gwi_start(GWI_FREEHDS) && c.ops == 0);
+        }
+    }
     info.version = GWI_MAP_VERSION;
-    CHECK(store() && gwi_start(GWI_FREEHDS) && c.ops == 0);
+    CHECK(store());
     gwi_init(blocked, stock_crc, GWI_MAP_VERSION);
     mem[0x1000] ^= 1U;                                                // an image we don't know
     CHECK(!gwi_start(GWI_FREEHDS) && run().state == GWI_FAILED && c.ops == 0);

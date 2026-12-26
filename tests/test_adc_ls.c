@@ -7,7 +7,21 @@
 
 #include "adc_ls.h"
 #include "fake_ls_adc.h"
+#ifdef LS100  // the HDS2102's (docs/hds2102.md): its clock from our gateware first, no chip's words, stock's delays from the record
+#include "ls100_stock.h"
+#define CHIP_WORDS 0U
+#define OURS_1 0xF151U
+#define OURS_2 0xF151U
+#define FIRST 6U         // the control lines, once its clock runs
+#define SAME_REC 0x2000U  // register 29's bit 13 on CH2's half too
+#else
 #include "ls_stock.h"
+#define CHIP_WORDS 16U
+#define OURS_1 0xD137U
+#define OURS_2 0xD137U
+#define FIRST stock_boot[0].word
+#define SAME_REC 0U
+#endif
 
 static int failures, checks;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; printf("%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
@@ -20,6 +34,7 @@ static uint16_t low, ctl, ls_clock;
 static uint32_t busy_until;
 static bool has_clock = true, clobbered;  // the ADC's clock comes; a word was sent while one was on its way
 static uint32_t core_at;                  // since when the core has been asked onto it
+static bool early;                        // the converter told something with no clock of ours: the HDS2102's alone
 static unsigned blinks;                   // so many asks that find the clock gone for a moment 10 us later, and good again
 static bool fell;                         // then the core stays off it until asked anew
 static bool steady = true;
@@ -28,6 +43,7 @@ static void add(int to, uint32_t word) {
     if (n < sizeof got / sizeof got[0]) got[n].at = now, got[n].to = to, got[n++].word = word;
 }
 void fpga_write(uint8_t r, uint16_t v) {
+    early = early || (!CHIP_WORDS && r >= 0x53 && !(ls_clock & 1U));
     if (r == 0x58) low = v;
     else if (r == 0x59 || r == 0x5A) {
         clobbered = clobbered || us < busy_until;
@@ -68,7 +84,7 @@ static void run(unsigned ms) {  // main-loop passes, four a millisecond
 }
 
 static void begin(void) {
-    n = 0, clobbered = false, logged[0] = 0;
+    n = 0, clobbered = early = false, logged[0] = 0;
     ls_clock = 0;
     adc_ls_start();
 }
@@ -82,7 +98,7 @@ static unsigned stock_list(uint32_t (*out)[3]) {
         uint32_t w = stock_boot[i].word, reg = stock_boot[i].to == STOCK_ADC ? w >> 16 & 0xFFU : 0U;
         // The pattern stock checks its FPGA's lanes with, on: ours is started without it (both its register pairs go off again)
         if ((reg == 0x6CU && (w & 0xFFFFU)) || reg == 0x70U || (reg == 0x1EU && (w & 0x8000U))) continue;
-        if (reg == 0x29U) w = (w & 0xFFFF0000U) | 0xD137U;  // the clock's delays: ours, for our image's paths (test_delays)
+        if (reg == 0x29U) w = (w & 0xFFFF0000U) | (w >> 24 ? OURS_1 : OURS_2);  // the clock's delays: ours, for our image's paths (test_delays)
         out[k][0] = i + 1U < m ? stock_boot[i + 1U].at - stock_boot[i].at : 0U, out[k][1] = (uint32_t)stock_boot[i].to, out[k++][2] = w;
     }
     return k;
@@ -108,14 +124,14 @@ static uint16_t trim_at(int ch, unsigned range) {
 static void test_start(void) {
     uint32_t want[200][3];
     unsigned m = stock_list(want);
-    CHECK(m == 16 + 3 + 32 + 4 + 12);
+    CHECK(m == CHIP_WORDS + 3 + 32 + 4 + 12);
     begin();
     adc_ls_gain(1, trim_at(1, 3));  // both at their boot range, 100 mV: before the start, so sent at its end
     adc_ls_gain(2, trim_at(2, 3));
     CHECK(adc_ls_state() == ADC_LS_STARTING && adc_ls_busy());
     uint32_t t0 = now;
     while (adc_ls_state() == ADC_LS_STARTING && now - t0 < 3000U) run(1);
-    CHECK(adc_ls_state() == ADC_LS_ON && !adc_ls_busy() && !clobbered);
+    CHECK(adc_ls_state() == ADC_LS_ON && !adc_ls_busy() && !clobbered && !early);
     CHECK((ls_clock & 3U) == 3U && ctl == 0U);
     printf("up after %u ms, %u words\n", (unsigned)(now - t0), n);
     CHECK(now - t0 < 1100U);
@@ -133,7 +149,7 @@ static void test_start(void) {
     }
     // Each pause as long as stock's, up to the gains (they need none: registers of a converter that runs). The last of
     // those before is not stock's: it takes a picture's time to look at the pattern
-    for (unsigned i = 1; i < n && i < 16 + 3 + 32; i++)
+    for (unsigned i = 1; i < n && i < CHIP_WORDS + 3 + 32; i++)
         if (got[i].at - got[i - 1].at < want[i - 1][0]) {
             printf("  %u: %u ms after the last, stock %u\n", i, (unsigned)(got[i].at - got[i - 1].at), (unsigned)want[i - 1][0]);
             CHECK(!"stock's pauses");
@@ -181,6 +197,12 @@ static void test_gains(void) {
     CHECK(last[1][17] == 0x210EU && last[0][17] == 0x270EU);
 }
 
+static unsigned count(int to, uint32_t word) {
+    unsigned k = 0;
+    for (unsigned i = 0; i < n; i++) k += got[i].to == to && got[i].word == word;
+    return k;
+}
+
 static void test_no_clock(void) {
     has_clock = false;
     begin();
@@ -189,7 +211,7 @@ static void test_no_clock(void) {
     CHECK((ls_clock & 2U) == 0);  // the core was never asked onto a clock that isn't there
     unsigned chips = 0, all = n;
     for (unsigned i = 0; i < n; i++) chips += got[i].to == STOCK_CHIP;
-    CHECK(chips == 3 * 16);
+    CHECK(chips == 3 * CHIP_WORDS && count(STOCK_CTL, 6U) == 3U);
     run(3000);
     CHECK(n == all);
     has_clock = true;
@@ -208,7 +230,7 @@ static void test_clock_lost(void) {
     has_clock = true;
     run(1500);
     CHECK(adc_ls_state() == ADC_LS_ON && !adc_ls_busy() && !clobbered);
-    CHECK(n > before + 60U);
+    CHECK(n > before + 44U + CHIP_WORDS);
     bool gain = false;  // and the gains, lost with the reset
     for (unsigned i = before; i < n; i++) gain = gain || got[i].word == 0x01020639U;
     CHECK(gain);
@@ -231,12 +253,6 @@ static void test_lost_at_once(void) {
     steady = true;
     begin();
     run(1500);
-}
-
-static unsigned count(int to, uint32_t word) {
-    unsigned k = 0;
-    for (unsigned i = 0; i < n; i++) k += got[i].to == to && got[i].word == word;
-    return k;
 }
 
 // The look at the converter's pattern: a wire stuck, or a sample behind the others, on either channel fails the start, at
@@ -266,7 +282,7 @@ static void test_wires(void) {
     n = 0;
     run(1500);
     CHECK(adc_ls_state() == ADC_LS_ON && adc_ls_fault() == ADC_LS_FINE && count(STOCK_ADC, 0x001E8127U) == 0U);
-    CHECK(count(STOCK_ADC, 0x0129D10BU) == 1U && count(STOCK_ADC, 0x0029D153U) == 1U);
+    CHECK(count(STOCK_ADC, 0x01290000U | (OURS_1 & ~0x7EU) | 5U << 1) == 1U && count(STOCK_ADC, 0x00290000U | (OURS_2 & ~0x7EU) | 41U << 1) == 1U);
     adc_ls_bench_end();
     run(6000);
     CHECK(adc_ls_state() == ADC_LS_FAILED && adc_ls_fault() == ADC_LS_BAD_DATA);
@@ -302,28 +318,30 @@ static void test_stock_words(void) {
     for (unsigned i = 0; i < sizeof want / sizeof want[0]; i++) {
         rec[0x1EA] = want[i].ea, rec[0x670] = want[i].form;
         adc_ls_stock_words(rec, &a, &b);
-        CHECK(a == want[i].ch1 && b == want[i].ch2);
+        CHECK(a == want[i].ch1 && b == (want[i].ch2 | SAME_REC));
     }
     begin();
     run(1500);
     adc_ls_stock_words(stock_record, &a, &b);
-    CHECK(count(STOCK_ADC, 0x01290000U | a) == 0U);
+    CHECK(count(STOCK_ADC, 0x01290000U | a) == (a == OURS_1));
+    n = 0;
     CHECK(adc_ls_words(a, b));
     run(1500);
-    CHECK(adc_ls_state() == ADC_LS_ON && count(STOCK_ADC, 0x0129F151U) == 1U && count(STOCK_ADC, 0x0029D151U) == 1U);
-    CHECK(adc_ls_word(1) == 0xF151U && adc_ls_word(2) == 0xD151U);
+    CHECK(adc_ls_state() == ADC_LS_ON && count(STOCK_ADC, 0x0129F151U) == 1U && count(STOCK_ADC, 0x0029D151U | SAME_REC) == 1U);
+    CHECK(adc_ls_word(1) == 0xF151U && adc_ls_word(2) == (0xD151U | SAME_REC));
     adc_ls_bench_end();
     run(1500);
-    CHECK(adc_ls_state() == ADC_LS_ON && adc_ls_word(1) == 0xD137U && adc_ls_word(2) == 0xD137U);
+    CHECK(adc_ls_state() == ADC_LS_ON && adc_ls_word(1) == OURS_1 && adc_ls_word(2) == OURS_2);
 }
 
-// Register 29 takes setting 27 on both halves, the middle of what our image reads cleanly (measured), whatever the record has
+// Register 29 takes setting 27 on both halves, the middle of what our image reads cleanly (measured), whatever the record has;
+// on the HDS2102, where nothing was measured, the record's
 static void test_delays(void) {
     begin();
     run(1500);
     unsigned seen = 0;
-    for (unsigned k = 0; k < n; k++) seen += got[k].word == 0x0029D137U || got[k].word == 0x0129D137U;
-    CHECK(seen == 2 && adc_ls_state() == ADC_LS_ON && adc_ls_delay(1) == 27U && adc_ls_delay(2) == 27U);
+    for (unsigned k = 0; k < n; k++) seen += got[k].word == (0x00290000U | OURS_2) || got[k].word == (0x01290000U | OURS_1);
+    CHECK(seen == 2 && adc_ls_state() == ADC_LS_ON && adc_ls_delay(1) == (OURS_1 >> 1 & 63U) && adc_ls_delay(2) == (OURS_2 >> 1 & 63U));
 }
 
 // The pattern is 82 five times, then 7D five times, from any phase, a record's pieces one behind the other
@@ -350,13 +368,14 @@ static void test_sleep(void) {
     CHECK(adc_ls_state() == ADC_LS_ON);
     n = 0, logged[0] = 0;
     adc_ls_sleep();
-    CHECK(adc_ls_state() == ADC_LS_OFF && ls_clock == 0U);
+    CHECK(adc_ls_state() == ADC_LS_OFF && ls_clock == !CHIP_WORDS);  // a clock of ours runs until the converter is off
     run(400);
-    unsigned m = sizeof stock_down / sizeof stock_down[0];
+    unsigned from = CHIP_WORDS ? 0U : 8U, m = sizeof stock_down / sizeof stock_down[0] - from;  // ours sends the HDS2102's chip nothing
+    CHECK(!early);
     CHECK(n == m && !clobbered && adc_ls_state() == ADC_LS_OFF && ls_clock == 0U && !logged[0]);
     for (unsigned i = 0; i < n && i < m; i++)
-        if (got[i].to != stock_down[i].to || got[i].word != stock_down[i].word ||
-            (i && got[i].at - got[i - 1].at < stock_down[i].at - stock_down[i - 1].at)) {
+        if (got[i].to != stock_down[from + i].to || got[i].word != stock_down[from + i].word ||
+            (i && got[i].at - got[i - 1].at < stock_down[from + i].at - stock_down[from + i - 1U].at)) {
             printf("  %u: %d %08X after %u ms\n", i, got[i].to, (unsigned)got[i].word, i ? (unsigned)(got[i].at - got[i - 1].at) : 0U);
             CHECK(!"stock's words to switch it off");
         }
@@ -369,7 +388,7 @@ static void test_sleep(void) {
     CHECK(adc_ls_state() == ADC_LS_ON && !adc_ls_busy() && !clobbered && ls_clock == 3U && ctl == 0U);
     bool gain = false;
     for (unsigned i = 0; i < n; i++) gain = gain || got[i].word == 0x00020619U;
-    CHECK(gain && got[0].word == stock_boot[0].word);
+    CHECK(gain && got[0].word == FIRST);
     adc_ls_sleep();
     run(40);
     n = 0;
@@ -377,7 +396,7 @@ static void test_sleep(void) {
     run(1500);
     unsigned chips = 0;
     for (unsigned i = 0; i < n; i++) chips += got[i].to == STOCK_CHIP;
-    CHECK(chips == 16 && adc_ls_state() == ADC_LS_ON && ls_clock == 3U);
+    CHECK(chips == CHIP_WORDS && adc_ls_state() == ADC_LS_ON && ls_clock == 3U);
 }
 
 // The bench's: the converter's own pattern instead of samples, in stock's words, and register 29's delays, each busy until
@@ -406,7 +425,7 @@ static void test_bench(void) {
     CHECK(adc_ls_delays(0x2A, 0x15) && adc_ls_busy() && adc_ls_state() == ADC_LS_STARTING && ls_clock == 0U);
     run(1500);
     CHECK(adc_ls_state() == ADC_LS_ON && !adc_ls_busy() && !clobbered && adc_ls_pattern_on());
-    CHECK(n > 60U && got[0].word == stock_boot[0].word);
+    CHECK(n > 44U + CHIP_WORDS && got[0].word == FIRST);
     unsigned one = 0, two = 0, resets = 0;
     for (unsigned i = 0; i < n; i++) {
         if (got[i].to == STOCK_CTL) resets++;
@@ -471,6 +490,7 @@ static void test_bench(void) {
 }
 
 int main(void) {
+    adc_ls_board(!CHIP_WORDS, stock_record);
     test_bench();
     test_start();
     test_sleep();

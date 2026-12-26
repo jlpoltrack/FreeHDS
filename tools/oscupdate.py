@@ -268,7 +268,7 @@ def to_send(img: bytes, layout: Layout) -> bytes:
 
 
 FPGA_MAGIC, FPGA_FORMAT, FPGA_HEAD = b"OSGW", 1, 64   # src/gwstore.h: the header, then the image
-FPGA_BOARDS = {0: "the HDS25, HDS242 and HDS272", 1: "the HDS2202S"}  # VERSION's high byte (src/gwinstall.h GWI_BOARD_LS)
+FPGA_BOARDS = {0: "the HDS25, HDS242 and HDS272", 1: "the HDS2202S", 2: "the HDS2102"}  # VERSION's high byte (src/gwinstall.h GWI_BOARD_*)
 FPGA_PUT = ":SYST:GATE:STOR:PUT"
 FPGA_LINE = 160           # image bytes a line
 FPGA_INSTALL_S = 600.0    # the scope's own install of an earlier image, waited for
@@ -293,7 +293,8 @@ def firmware_map(app: bytes) -> int | None:
 
 def scope_board(idn: str) -> int:
     """The board whose FPGA image the scope takes, a key of FPGA_BOARDS, by its main image's *IDN?."""
-    return 1 if (idn.split(",") + [""])[1].startswith("HDS2202") else 0
+    model = (idn.split(",") + [""])[1]
+    return 1 if model.startswith("HDS2202") else 2 if model.startswith("HDS2102") else 0
 
 
 def check_board(version: int, idn: str):

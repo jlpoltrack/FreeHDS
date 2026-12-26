@@ -33,7 +33,7 @@ static bool is_10(const uint8_t *r) { return r[0x40] == '1' && r[0x41] == '0'; }
 
 // Front end (fpga-registers.md, "Calibration record"): 2 bytes per range, range 0 = 10 mV ... 9 = 10 V
 static bool front_ok(const uint8_t *r) {
-    bool ls = has_ls(r) && is_20(r);  // the HDS2202S: trims of its ADC's own gain (adc_ls.h), no interleaved halves
+    bool ls = has_ls(r) && (is_20(r) || is_10(r));  // the HDS2202S and the HDS2102: trims of its ADC's own gain (adc_ls.h), no interleaved halves
     for (uint32_t k = 0; k < 10; k++) {
         if (ls ? !in(u16(r, 0x282 + 2 * k), 0, 127) || !in(u16(r, 0x2A2 + 2 * k), 0, 127)
                : !in(u16(r, 0x282 + 2 * k), 0x300, 0x480)) return false;

@@ -439,6 +439,7 @@ uint32_t scope_busy_ms(void);
 bool scope_has_record(void);  // a record to show and read (ours: none from boot or a capture over it until one ends)
 bool scope_can_autoset(void);  // the gateware's backend allows Auto Setup
 bool scope_can_selfcal(void);  // and self calibration, now: not with the HDS2202S's ADC sending its test pattern
+double scope_rate_most(void);  // the board's fastest, samples a second a channel
 bool scope_interleaves(void);  // CH1 alone samples on both ADC halves, which the image step matches; not on the HDS2202S
 void scope_deep_restore(void);   // after a deep read: running, a full setup; stopped, the screen's window
 

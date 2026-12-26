@@ -12,6 +12,9 @@ enum adc_ls_state { ADC_LS_OFF, ADC_LS_STARTING, ADC_LS_ON, ADC_LS_FAILED };
 enum adc_ls_fault { ADC_LS_FINE, ADC_LS_NO_CLOCK, ADC_LS_BAD_DATA };  // what the last start ended with
 #define ADC_LS_TRIES 3U
 
+// Which board, before the first start: FPGA_CLOCK is the HDS2102's (docs/hds2102.md), whose ADC gets its clock from our gateware
+// with LS_CLOCK's bit 0 and starts with stock's register 29 from the record REC: none was measured there
+void adc_ls_board(bool fpga_clock, const uint8_t *rec);
 void adc_ls_start(void);                   // from the beginning, with the ADC's group open
 void adc_ls_sleep(void);                   // off, as stock does it, from ON only; adc_ls_start() wakes it
 void adc_ls_forget(void);                  // the gateware is gone: OFF with nothing written, the bench's commands refused

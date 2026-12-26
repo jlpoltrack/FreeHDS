@@ -366,11 +366,14 @@ static uint32_t whole_len(const struct layout *l, bool running) {
     return wide(l) ? HRES_LEN : full_len(l) / (running ? 2U : 1U) - spare;
 }
 
+// The HDS2102's gateware makes 8 samples a clock of the ADC's 4, so at 1 GSa/s half a record would be means: never asked
+static uint32_t lg_most(void) { return sc.ls100 ? 2U : 3U; }
+
 // The HDS2202S: at the fastest rate, to 1 GSa/s, at which the record holds the span, a set length too
 SLOW static void layout_fast(struct layout *l, uint64_t v, bool running) {
     if (l->hres && !l->one) v = (v + 1U) / 2U;
     uint32_t asked = fh.depth < whole_len(l, false) ? fh.depth : 0U;
-    for (l->lg = l->peak || l->hres || l->roll ? 0U : 3U;; l->lg--) {
+    for (l->lg = l->peak || l->hres || l->roll ? 0U : lg_most();; l->lg--) {
         uint32_t most = whole_len(l, running && asked <= full_len(l) / 2U);
         l->len = asked && asked < most ? asked : most;
         if (!l->lg || v << l->lg <= l->len) break;
@@ -447,7 +450,7 @@ static void layout_of(unsigned t, struct layout *l) {
     // The longest slot that fits N + 1 of them and the table, 8 words each (docs/gateware-registers.md "Segments")
     for (l->slot = 6; l->seg && (l->seg + 1U) * ((128U << l->slot) + 8U) > RING_WORDS; l->slot--) {}
     layout_size(l);
-    if (fh.ls && fh.peak && l->lg < 3U) {  // it samples at 1 GSa/s: peak where not all of that is kept
+    if (fh.ls && fh.peak && l->lg < lg_most()) {  // peak where not every sample of the ADC is kept
         l->peak = true;
         layout_size(l);
     }
@@ -2460,14 +2463,14 @@ SLOW static void fh_init(void) {
     fh.ref_idx = 0xFFFFU;  // a core-only reset may find REF_IDX anywhere
     uint16_t version = fpga_read(R_VERSION), have = fpga_read(SCOPE_HW_FEATURES);
     fh.ls = (have & SCOPE_HW_F_LS) != 0;
-    bool kin = fh.ls == sc.ls200 && (!fh.ls || scope_hw_read_ours());  // the HDS2202S comes here under any image
+    bool kin = fh.ls == sc.ls && (!fh.ls || scope_hw_read_ours());  // the HDS2202S comes here under any image
     fh.off = version != MAP_VERSION || BENCH_LOCKED || !kin;
     cv.want = cv.used = false;  // the gateware shows no slot: refs_app.c loads them anew
     cv.refs = 0;
     if (fh.off) {
         adc_ls_forget();
         fh.down = down;  // the clock lost again meanwhile: not up yet, so gwfault.c goes on
-        if (!kin) log_printf("the FPGA has no gateware of ours for this board: features %04X, HDS2202S board %u", have, sc.ls200);
+        if (!kin) log_printf("the FPGA has no gateware of ours for this board: features %04X, HDS2202S's or HDS2102's board %u", have, sc.ls);
         log_printf("FreeHDS gateware map %u, this build drives %u: left locked, nothing written", version,
                    MAP_VERSION);
         return;

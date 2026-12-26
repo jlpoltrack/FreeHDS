@@ -145,7 +145,7 @@ SLOW int fpga_bench_q_delays(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// :DEBug:ADC:LANes? <ch>, of the stopped record of the pattern, at 1 GSa/s or refused (of a slower one half would count
+// :DEBug:ADC:LANes? <ch>, of the stopped record of the pattern, at the ADC's own rate or refused (of a slower one half would count
 // as wrong): <its values>,<bit 0 wrong>,...,<bit 7 wrong> (adc_ls_lanes)
 SLOW int fpga_bench_q_lanes(const scpi_req_t *req, scpi_out_t *out) {
     long ch, o[9] = {0};
@@ -158,7 +158,7 @@ SLOW int fpga_bench_q_lanes(const scpi_req_t *req, scpi_out_t *out) {
     scope_info(&i);
     if (!adc_ls_pattern_on() || i.running || !scope_has_record()) return SCPI_ERR_EXEC;
     scope_window(&w);
-    if (w.rate_hz < 0.99e9) return SCPI_ERR_EXEC;
+    if (w.rate_hz < 0.99 * scope_rate_most()) return SCPI_ERR_EXEC;
     struct deep_info d = {0};
     for (uint32_t at = 0; at < w.len; at += sizeof v) {
         unsigned n = w.len - at < sizeof v ? (unsigned)(w.len - at) : (unsigned)sizeof v;

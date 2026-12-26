@@ -153,8 +153,8 @@ extern const struct scope_hw *scope_hw;       // the one in use; stock's until s
 bool scope_hw_ours(uint16_t id0, uint16_t id1, uint16_t ready);
 bool scope_hw_read_ls(void);    // and of the HDS2202S, whose ADC's registers are others
 bool scope_hw_read_ours(void);  // reads the three in that order; gateware.c's check too
-// Once, at scope_init. On the HDS2202S's board ours whatever answers, which writes nothing under another image: the stock
+// Once, at scope_init. On the HDS2202S's board and the HDS2102's ours whatever answers, which writes nothing under another image: the stock
 // backend is for the HDS25's
-void scope_hw_choose(bool ls200);
+void scope_hw_choose(bool ls);
 
 #endif

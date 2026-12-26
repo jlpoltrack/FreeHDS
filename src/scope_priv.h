@@ -50,7 +50,8 @@ struct scope_core {
         int16_t trim_half, il_a, il_b;
         uint8_t d0;
     } cal;
-    bool ls200;               // the HDS2202S's board (model.h): another ADC and front end, only our own gateware for it
+    bool ls;                  // the HDS2202S's board or the HDS2102's (model.h): another ADC and front end, only our own gateware for it
+    bool ls100;               // the HDS2102's: 500 MSa/s, the HDS25's gain codes, the ADC's clock from the FPGA (docs/hds2102.md)
     unsigned tb, tb_applied;  // the timebase set; the one the acquisition runs
     bool running, paused;     // paused: stopped for a host's record reads, the run state kept (scope_pause)
     bool paused_on;           // paused without stopping the backend, whose record is read as it runs (reads_on)

@@ -16,9 +16,12 @@
 #define GWI_STOCK_CRC 0xE9967213U
 // The HDS2202S board's: the V2.5.1 package's image, and the one HDS2202S's read back (docs/hds2202s.md)
 #define GWI_STOCK_CRC_LS 0x8DFE9E1DU
+// The HDS2102's, board "_LS": the V4.7.1 package's image, never read from a scope (docs/hds2102.md)
+#define GWI_STOCK_CRC_LS100 0x0CCF1CFCU
 #define GWI_MAP_VERSION 1  // the register map this firmware drives (scope_hw_fh.c MAP_VERSION)
 // An image's header says for which board it is, beside the map: the balls differ, so one board's never goes into the other
 #define GWI_BOARD_LS 0x100U
+#define GWI_BOARD_LS100 0x200U  // the HDS2102's: no such image is built, and gateware.c refuses all there
 #define GWI_STR_(x) #x
 #define GWI_STR(x) GWI_STR_(x)
 #define GWI_MAP_TEXT "FPGA-MAP:" GWI_STR(GWI_MAP_VERSION)  // in the firmware's file: tools/oscupdate.py

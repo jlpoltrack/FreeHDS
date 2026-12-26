@@ -133,7 +133,7 @@ We have none ([hds2202s.md](hds2202s.md)): these need a contributor's scope.
 
 ## HDS2102
 
-- **A 100 MHz scope, or its owner:** the `_LS` board's gateware is written, simulated and meets timing at some seeds, and has met no scope. What Owon's files say, the design and the open questions: [hds2102.md](hds2102.md). Wanted first: the converter's data sheet (LS08D1500), a full backup of
+- **A 100 MHz scope, or its owner:** the `_LS` board's gateware is written, simulated and meets timing at some seeds, the firmware knows the board, and none of it has met a scope. What Owon's files say, the design and the open questions: [hds2102.md](hds2102.md). Wanted first: the converter's data sheet (LS08D1500), a full backup of
   such a scope, and the owner's word on an image for a board without bench stages (AGENTS.md has no exception for it).
 
 ## BLE bridge (`bridge/`)

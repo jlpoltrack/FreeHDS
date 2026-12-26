@@ -163,7 +163,7 @@ file, not in the firmware. Missing: an installer that takes the board, its bandw
 such a scope: the device ID (`0x414`) and flash size (512), the pads, PA1 and the watchdog under a halt as `swd_guard.tcl` expects them, and a whole `backup.py` run, read twice alike. If they hold,
 the change is one alternative, `^HDS2(-25-2|-25|42|52|72)S?_1$|^HDS2202S_LS$`, in both `MODEL_RE`, with their tests; `backup.py` could take it earlier, as it writes nothing.
 
-The 100 MHz LS board isn't ported: `src/model.c` doesn't know its string, so the installers refuse it, and a firmware that got there all the same would treat it as an HDS25 but install no FPGA image.
-The converter is the same, so a port would start from `adc_ls.c` and the HDS2202S's image, with four samples a clock: what is known and the design, [hds2102.md](hds2102.md).
+The 100 MHz LS board is prepared and has met no scope: `src/model.c` knows its string and the firmware its start and front end, its gateware exists for simulation, fit and timing. The installers refuse it, and the firmware
+writes no FPGA image there. What is known, the design and what rests on reading alone: [hds2102.md](hds2102.md).
 
 The early HMCAD1511 board is a third variant: the HDS25's V/div codes, but its own ADC setup and balls ([hds2102.md](hds2102.md#the-early-board)). Each needs a unit to test on.

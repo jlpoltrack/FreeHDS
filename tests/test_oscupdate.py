@@ -629,7 +629,11 @@ class Pair(unittest.TestCase):
         head = (Path(oscupdate.__file__).resolve().parent.parent / "src/gwinstall.h").read_text()
         self.assertEqual(int(re.search(r"#define GWI_BOARD_LS (0x\w+)U", head)[1], 16) >> 8, oscupdate.scope_board(self.LS))
         self.assertEqual(oscupdate.scope_board("FreeHDS,HDS2202,0,0.26.0"), 1)
-        for name in ("HDS25", "HDS242S", "HDS272", "HDS2102S"):
+        self.assertEqual(int(re.search(r"#define GWI_BOARD_LS100 (0x\w+)U", head)[1], 16) >> 8, oscupdate.scope_board("FreeHDS,HDS2102S,0,0.26.0"))
+        for path in (self.fpga, self.ls):  # and an HDS2102 takes neither of the others' images
+            with self.assertRaisesRegex(SystemExit, "nothing sent"):
+                oscupdate.check_board(oscupdate.fpga_package(path.read_bytes())[2], "FreeHDS,HDS2102S,0,0.26.0")
+        for name in ("HDS25", "HDS242S", "HDS272"):
             self.assertEqual(oscupdate.scope_board(f"FreeHDS,{name},0,0.26.0"), 0)
 
     def test_stock_goes_alone(self):

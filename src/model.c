@@ -13,7 +13,8 @@ static const struct {
     const char *tail, *digits, *end;
     enum model_board board;
 } boards[] = {{"-25-2", "25", "_1", BOARD_HDS25}, {"-25", "25", "_1", BOARD_HDS25}, {"42", "242", "_1", BOARD_HDS25},
-              {"52", "252", "_1", BOARD_HDS25},   {"72", "272", "_1", BOARD_HDS25}, {"202", "2202", "_LS", BOARD_LS200}};
+              {"52", "252", "_1", BOARD_HDS25},   {"72", "272", "_1", BOARD_HDS25}, {"202", "2202", "_LS", BOARD_LS200},
+              {"102", "2102", "_LS", BOARD_LS100}};
 
 static void set_name(struct model *m, const char *digits) {
     char *p = m->name;
@@ -47,3 +48,5 @@ SLOW void model_parse(const uint8_t *rec, struct model *m) {
     m->gen = true;
     set_name(m, "25");
 }
+
+SLOW bool model_takes_image(const struct model *m) { return m->known && m->board != BOARD_LS100; }

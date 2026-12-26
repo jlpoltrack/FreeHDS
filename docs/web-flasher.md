@@ -64,7 +64,7 @@ spare slot*. The same path finds a scope already in the loader (a cut-short upda
   `gwauto.c`); nothing here writes the FPGA's flash, and no Restore, `KEEP`, `BEGin` or `INST`/`AUTO` setting is sent.
   Before anything is opened: the file's header and both CRCs (`fpga_package`), and with a firmware picked too, its
   `FPGA-MAP:<n>` against the image's VERSION (its low byte: `firmware_map`, `sort_files`); the firmware then goes first.
-  **An image is for one board** (VERSION's high byte, `gwinstall.h` `GWI_BOARD_LS`: 0 the HDS25, 242 and 272, 1 the HDS2202S), the scope's told by its `*IDN?`
+  **An image is for one board** (VERSION's high byte, `gwinstall.h` `GWI_BOARD_LS`: 0 the HDS25, 242 and 272, 1 the HDS2202S, 2 the HDS2102, for which none is made), the scope's told by its `*IDN?`
   (`scopeBoard`; a firmware from before the board was known calls an HDS2202S an HDS25S and installs nothing on it). Of two boards' images the scope's own goes. With only the other's nothing is sent, the
   firmware neither; from the loader, which answers alike on every board, the firmware goes first and the board is asked after it. `oscupdate.py` (`send_files`) does the same. To the main
   image: `*IDN?` (the loader is refused), `:SYST:GATE:STOR?` (the same image already there: nothing sent, its install

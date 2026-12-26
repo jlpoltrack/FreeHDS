@@ -422,8 +422,8 @@ const LS_IDN = 'FreeHDS,HDS2202S,0123456789ABCDEF01234567,0.21.0';
   assert.throws(() => sortFiles([fpga, packed(100)]), /one of each/); check();
   assert.throws(() => sortFiles([app, packed(100, 0x102)]), /drives FPGA map 1, the FPGA image has map 2/); check();
   // the same boards as oscupdate.py's, from the firmware's header
-  assert.match(readFileSync(new URL('../../src/gwinstall.h', import.meta.url), 'utf8'), /#define GWI_BOARD_LS 0x100U/); check();
-  assert.deepEqual(['HDS25S', 'HDS242', 'HDS2102S', 'HDS2202S', 'HDS2202'].map((m) => scopeBoard(`FreeHDS,${m},0,0.26.0`)), [0, 0, 0, 1, 1]); check();
+  assert.match(readFileSync(new URL('../../src/gwinstall.h', import.meta.url), 'utf8'), /#define GWI_BOARD_LS 0x100U[\s\S]*#define GWI_BOARD_LS100 0x200U/); check();
+  assert.deepEqual(['HDS25S', 'HDS242', 'HDS2102S', 'HDS2202S', 'HDS2202'].map((m) => scopeBoard(`FreeHDS,${m},0,0.26.0`)), [0, 0, 2, 1, 1]); check();
   assert.throws(() => sortFiles([app, packed(100, 2)]), /drives FPGA map 1, the FPGA image has map 2/); check();
   assert.throws(() => sortFiles([firmware(null), fpga]), /takes no FPGA image/); check();
   assert.throws(() => sortFiles([app, app]), /one of each/); check();

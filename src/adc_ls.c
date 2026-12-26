@@ -61,6 +61,15 @@ static const uint8_t gain_regs[6] = {0x02, 0x05, 0x08, 0x0B, 0x0E, 0x11};
 enum step { CHIP, CTL = CHIP + 16, LIMITS = CTL + 3, SETUP = LIMITS + 2, LAST = SETUP + 2 * SETUP_N, GAINS = LAST + 4,
             PLL, CORE, LOOK, SAMPLES, UP, DOWN, ASLEEP = DOWN + 12 };
 
+// Register 29's bits 6:1, two delays of three bits of the converter's clock against its data. Measured with our image on one
+// HDS2202S (2026-12-23, docs/hds2202s.md): 3 and 3 is the middle of what both channels read without an error. The record's
+// value (1EA) is what stock's calibration found for its own image's paths, so it isn't used
+#define DELAY (3U << 3 | 3U)
+#define DELAYS (uint16_t)(0xD101U | DELAY << 1)
+
+static bool fed;           // the HDS2102's: the FPGA gives the ADC its clock, and no chip's words go out
+static uint16_t own[2] = {DELAYS, DELAYS};  // register 29 without the bench, by half
+
 static struct {
     enum adc_ls_state state;
     enum step step;
@@ -88,16 +97,10 @@ static void send(uint8_t reg, uint32_t word) {
 }
 static void adc(unsigned half, uint8_t reg, uint16_t value) { send(R_LS_ADC, half << 24 | (uint32_t)reg << 16 | value); }
 
-// Register 29's bits 6:1, two delays of three bits of the converter's clock against its data. Measured with our image on one
-// HDS2202S (2026-12-23, docs/hds2202s.md): 3 and 3 is the middle of what both channels read without an error. The record's
-// value (1EA) is what stock's calibration found for its own image's paths, so it isn't used
-#define DELAY (3U << 3 | 3U)
-#define DELAYS (uint16_t)(0xD101U | DELAY << 1)
-
 SLOW static void restart(void) {
     fpga_write(R_LS_CLOCK, 0);
     ls.state = ADC_LS_STARTING;
-    ls.step = CHIP;
+    ls.step = fed ? CTL - 1 : CHIP;  // its clock in the place of the chip's last word, with the same pause
     ls.next = board_millis();
     ls.wires = 0;
     for (unsigned h = 0; h < 2; h++) ls.left[h] = ls.known[h] ? 6U : 0U;
@@ -108,16 +111,16 @@ SLOW void adc_ls_start(void) {
     ls.tries = 0;
     ls.fault = ADC_LS_FINE;
     ls.pattern = ls.bench = false;
-    ls.delay[0] = ls.delay[1] = DELAYS;
+    ls.delay[0] = own[0], ls.delay[1] = own[1];
     restart();
 }
 
 // The core back on its own clock first; a record in memory stays
 SLOW void adc_ls_sleep(void) {
     if (ls.state != ADC_LS_ON) return;
-    fpga_write(R_LS_CLOCK, 0);
+    fpga_write(R_LS_CLOCK, fed ? LS_PLL : 0);  // a clock of ours goes on until the converter is off
     ls.state = ADC_LS_OFF;
-    ls.step = DOWN;
+    ls.step = fed ? DOWN + 8 : DOWN;
     ls.next = board_millis();
 }
 
@@ -176,15 +179,21 @@ SLOW bool adc_ls_words(uint16_t ch1, uint16_t ch2) {
 }
 SLOW bool adc_ls_delays(unsigned ch1, unsigned ch2) {
     if (ch1 > 0x3FU || ch2 > 0x3FU) return false;
-    return adc_ls_words((uint16_t)((DELAYS & ~0x7EU) | ch1 << 1), (uint16_t)((DELAYS & ~0x7EU) | ch2 << 1));
+    return adc_ls_words((uint16_t)((own[1] & ~0x7EU) | ch1 << 1), (uint16_t)((own[0] & ~0x7EU) | ch2 << 1));
 }
 // Read from stock V8.6.4's code (08039C84; docs/hds2202s.md): the record's 1EA holds two fields of three bits, its word at
-// 670 says which of two forms. The channels' bit 13 differs in the usual one; what that bit does isn't known
+// 670 says which of two forms. The channels' bit 13 differs in the usual one (not on the HDS2102, both forms seen in the
+// emulator); what that bit does isn't known
 SLOW void adc_ls_stock_words(const uint8_t *rec, uint16_t *ch1, uint16_t *ch2) {
     uint32_t first = rec[0x1EA] >> 3 & 7U, second = rec[0x1EA] & 7U;
     bool other = rec[0x670] == 0x55U && !rec[0x671] && !rec[0x672] && !rec[0x673];
     *ch1 = (uint16_t)(other ? 0xD101U | first << 4 | second << 1 : 0xF101U | second << 4);
-    *ch2 = (uint16_t)(0xD101U | (other ? first : second) << 4);
+    *ch2 = (uint16_t)((fed ? 0xF101U : 0xD101U) | (other ? first : second) << 4);
+}
+SLOW void adc_ls_board(bool fpga_clock, const uint8_t *rec) {
+    fed = fpga_clock;
+    own[0] = own[1] = DELAYS;
+    if (fed) adc_ls_stock_words(rec, &own[1], &own[0]);
 }
 SLOW uint16_t adc_ls_word(int ch) { return ls.delay[ch == 1]; }
 SLOW unsigned adc_ls_delay(int ch) { return ls.delay[ch == 1] >> 1 & 0x3FU; }
@@ -256,6 +265,7 @@ SLOW static uint32_t step(void) {
     unsigned s = ls.step;
     if (s >= DOWN + 8U) {
         fpga_write(R_LS_CTL, ctl_off[(s - DOWN - 8U) & 3U]);
+        if (fed && s == ASLEEP - 1U) fpga_write(R_LS_CLOCK, 0);
         return 10;
     }
     if (s >= DOWN) {
@@ -264,6 +274,10 @@ SLOW static uint32_t step(void) {
         return s == DOWN + 7U ? 16U : 11U;
     }
     if (s < CTL) {
+        if (fed) {
+            fpga_write(R_LS_CLOCK, LS_PLL);
+            return 38;
+        }
         send(R_LS_CHIP, chip[(s - CHIP) & 7U]);
         return s == CTL - 1U ? 38U : 11U;  // the last pause longer: its PLL settles
     }
@@ -277,7 +291,8 @@ SLOW static uint32_t step(void) {
     }
     if (s < LAST) {
         unsigned half = (s - SETUP) / SETUP_N, k = (s - SETUP) % SETUP_N;
-        adc(half, setup[k].reg, setup[k].reg == 0x29U ? ls.delay[half] : setup[k].value);
+        uint16_t v = setup[k].reg == 0x29U ? ls.delay[half] : setup[k].reg == 0x2AU && fed ? 0xCC26U : setup[k].value;
+        adc(half, setup[k].reg, v);
         return s == LAST - 1U ? 150U : 9U;
     }
     unsigned k = s - LAST;  // the pattern it can send instead of samples: off

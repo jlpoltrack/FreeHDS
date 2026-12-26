@@ -1,8 +1,9 @@
-"""tests/ls_stock.h and tests/ls_stock_gen.h: what stock's firmware V2.5.1 writes on an HDS2202S (converter, sample clock, front end,
+"""tests/ls_stock.h, tests/ls_stock_gen.h and tests/ls100_stock.h: what stock's firmware V2.5.1 writes on an HDS2202S (converter, sample clock, front end,
 generator), taken from an emulator, for a MADE-UP calibration record (made_up() below). No scope is needed and no unit's data goes in.
 
     ls_stock_tables.py OPENHDS MCU_APP OUT ls       writes OUT/ls_stock.h       (about a minute)
     ls_stock_tables.py OPENHDS MCU_APP OUT gen      writes OUT/ls_stock_gen.h   (about a minute)
+    ls_stock_tables.py OPENHDS MCU_APP OUT ls100    writes OUT/ls100_stock.h, the same on an HDS2102S, board _LS, whose V4.7.1 is this program
 
 OPENHDS   a clone of https://github.com/FromAtotheZ/OpenHDS: its emulator, tools/emu, runs the program (needs the package unicorn)
 MCU_APP   the program out of Owon's update file for the HDS2202S V2.5.1: python OPENHDS/tools/upp_tool.py unpack Scope.upp FOLDER
@@ -10,8 +11,9 @@ MCU_APP   the program out of Owon's update file for the HDS2202S V2.5.1: python 
           Scope.upp    SHA-256 b9e43a92cac33164d4affb9817406eafe28b4de599d1bfce6d4484150a42d0d7
           mcu_app.bin  SHA-256 23f322cc4e8a143450fb2d9317530d2cc31cbee430ed073ee417b1fd859151c8"""
 import hashlib, os, struct, sys
-if len(sys.argv) != 5 or sys.argv[4] not in ("ls", "gen"): sys.exit(__doc__)
+if len(sys.argv) != 5 or sys.argv[4] not in ("ls", "gen", "ls100"): sys.exit(__doc__)
 OPENHDS, IMAGE, OUT, WHAT = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3]), sys.argv[4]
+MODEL = "HDS2102S" if WHAT == "ls100" else "HDS2202S"
 if hashlib.sha256(open(IMAGE, "rb").read()).hexdigest() != "23f322cc4e8a143450fb2d9317530d2cc31cbee430ed073ee417b1fd859151c8": sys.exit(IMAGE + " isn't V2.5.1's program")
 sys.path.insert(0, OPENHDS); os.chdir(OPENHDS)
 from tools.emu import hardware as H, Machine
@@ -22,7 +24,7 @@ def made_up():
     def text(o, s): r[o:o + len(s)] = s.encode()
     def u16(o, *v):
         for k, x in enumerate(v): struct.pack_into("<H", r, o + 2 * k, x & 0xFFFF)
-    text(0, "HDS200 "); text(0x14, "V2.5.1"); text(0x28, "00000000"); text(0x3C, "HDS2202S_LS"); text(0x50, "HDS2202S"); text(0x64, "OWON"); text(0x119, "V2")
+    text(0, "HDS200 "); text(0x14, "V2.5.1"); text(0x28, "00000000"); text(0x3C, MODEL + "_LS"); text(0x50, MODEL); text(0x64, "OWON"); text(0x119, "V2")
     for o in (0x7B, 0x7C, 0x7E, 0x8C, 0x118): r[o] = 1
     r[0xC8:0xD0] = b"\x01" * 8
     r[0x1EA] = 21                                                  # the converter's clock delays
@@ -45,7 +47,7 @@ REC = made_up()
 M.uc.mem_write(FACTORY, REC)
 M.boot(12000, cache=False)
 assert bytes(M.uc.mem_read(FACTORY, LEN)) == REC, "the program wrote the record"
-if WHAT == "ls":
+if WHAT != "gen":
     boot = []
     def pairs(rows):
         out = []
@@ -79,8 +81,8 @@ if WHAT == "ls":
     print("mode", M.scpi(":MODe?"), "timer", struct.unpack("<I", bytes(M.uc.mem_read(TIMER, 4)))[0])
     M.uc.mem_write(TIMER, struct.pack("<I", 200)); LOG.clear(); M.wait_ms(700)
     asleep = pairs(r for r in LOG if r[1] not in (0xFE, 0xFF))[:12]; asleep = [(t - asleep[0][0], k, v) for t, k, v in asleep]
-    with open(os.path.join(OUT, "ls_stock.h"), "w", newline="\n") as f:
-        f.write("// What stock's firmware (V2.5.1) writes to an HDS2202S's converter, sample clock and front end, from an emulator, with a\n"
+    with open(os.path.join(OUT, "ls_stock.h" if WHAT == "ls" else "ls100_stock.h"), "w", newline="\n") as f:
+        f.write(f"// What stock's firmware ({'V2.5.1' if WHAT == 'ls' else 'V4.7.1'}) writes to an {MODEL}'s converter, sample clock and front end, from an emulator, with a\n"
                 "// made-up calibration record (stock_record, no unit's values): registers and times only. Generated: don't edit.\n#include <stdint.h>\n"
                 "enum { STOCK_CHIP, STOCK_CTL, STOCK_ADC };\n// The start: ms, the port (the clock's chip, F9, the converter), the word\n"
                 "static const struct { uint32_t at; int to; uint32_t word; } stock_boot[] = {\n")

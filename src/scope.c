@@ -2,6 +2,7 @@
 // position, the front end's values from the calibration record. Registers are the backend's (scope_hw.h).
 #include "scope.h"
 
+#include "adc_ls.h"
 #include "board.h"
 #include "cal.h"
 #include "hot.h"
@@ -96,10 +97,10 @@ static uint32_t roll_restart_at;
 // ---- the front end's values (scope_priv.h) ----
 
 static uint16_t trim(uint8_t range) {
-    return sc.cal.ok ? rec16(REC_TRIM_CH1 + 2U * range) : sc.ls200 ? FB_LS_TRIM : fb_trim[range];
+    return sc.cal.ok ? rec16(REC_TRIM_CH1 + 2U * range) : sc.ls ? FB_LS_TRIM : fb_trim[range];
 }
 static uint16_t trim_ch2(uint8_t range) {
-    return sc.cal.ok ? rec16(REC_TRIM_CH2 + 2U * range) : sc.ls200 ? FB_LS_TRIM : fb_trim_ch2[range];
+    return sc.cal.ok ? rec16(REC_TRIM_CH2 + 2U * range) : sc.ls ? FB_LS_TRIM : fb_trim_ch2[range];
 }
 
 static const struct ilv_trim *ilv_now(void) { return &ilv.r[sc.ch1.range < ILV_RANGES ? sc.ch1.range : ILV_RANGES - 1]; }
@@ -121,7 +122,7 @@ SLOW static uint16_t ls_pos_fallback(const struct chan *c, int32_t zero) {
 // The unit's zero trim (Self calibration) is added last: zero = stock's value.
 static uint16_t pos_dac(int ch, const struct chan *c) {
     int32_t zero = ilv.r[c->range < ILV_RANGES ? c->range : ILV_RANGES - 1].zero[ch - 1];
-    if (!sc.cal.ok && sc.ls200) return ls_pos_fallback(c, zero);
+    if (!sc.cal.ok && sc.ls) return ls_pos_fallback(c, zero);
     if (!sc.cal.ok) return (uint16_t)((ch == 1 ? fb_pos_ch1[c->range] : FB_POS_CH2) + zero);
     int32_t a = rec16((ch == 1 ? REC_POS_A_CH1 : REC_POS_A_CH2) + 2U * c->range);
     int32_t b = rec16((ch == 1 ? REC_POS_B_CH1 : REC_POS_B_CH2) + 2U * c->range);
@@ -139,7 +140,7 @@ float scope_dac_per_count(int ch, int range) {
 
 uint16_t scope_fe_trim(uint8_t range) { return trim(range); }
 uint16_t scope_fe_trim_b(void) {
-    if (sc.ls200) return trim_ch2(sc.ch2.range);
+    if (sc.ls) return trim_ch2(sc.ch2.range);
     uint16_t t = trim(sc.ch1.range);
     return scope_two() ? trim_ch2(sc.ch2.range) : (uint16_t)(t + sc.cal.trim_half + ilv_now()->d5a);
 }
@@ -150,10 +151,13 @@ uint16_t scope_fe_d0(void) { return d0_value(); }
 // at 250 MS/s both ADC halves sample CH1 (review 2026-12-01). The HDS2202S's halves never do
 uint16_t scope_fe_input(void) {
     static const uint8_t code[3] = {1, 0, 2};
-    return (uint16_t)(code[sc.ch1.input] | code[scope_two() || sc.ls200 ? sc.ch2.input : sc.ch1.input] << 2);
+    return (uint16_t)(code[sc.ch1.input] | code[scope_two() || sc.ls ? sc.ch2.input : sc.ch1.input] << 2);
 }
 
-static unsigned gain_code(const struct chan *c) { return sc.ls200 ? ranges[c->range].gain_ls : ranges[c->range].gain; }
+// The HDS2102's front end takes the HDS25's codes (docs/hds2102.md, from stock's writes)
+static unsigned gain_code(const struct chan *c) {
+    return sc.ls && !sc.ls100 ? ranges[c->range].gain_ls : ranges[c->range].gain;
+}
 
 uint16_t scope_fe_gain(bool with_ch2) {
     return (uint16_t)(gain_code(&sc.ch1) | (with_ch2 ? gain_code(&sc.ch2) << 3 : 0U));
@@ -167,7 +171,7 @@ uint16_t scope_fe_att(void) {
 // full clip range (stock's CH2 on, sweep-channel.txt).
 void scope_fe_interleave(int32_t *off_out, int32_t *clip) {
     int32_t off = 0, m = 0x7F;
-    if (!scope_two() && !sc.ls200) {
+    if (!scope_two() && !sc.ls) {
         int32_t p = sc.ch1.pos + 3 * COUNTS_PER_DIV;
         if (p < 0) p = -p;
         off = sc.cal.il_a + (p * (sc.cal.il_b - sc.cal.il_a) / 2) / (3 * COUNTS_PER_DIV) + ilv_now()->db3;
@@ -347,13 +351,15 @@ static void compute_unit_tag(void) {
 SLOW void scope_init(void) {
     struct model m;
     model_parse(CAL_REC, &m);
-    sc.ls200 = m.board == BOARD_LS200;
-    timebase_fastest(sc.ls200 ? 1U : TIMEBASE_NS_MIN);
-    scope_hw_choose(sc.ls200);
+    sc.ls100 = m.board == BOARD_LS100;
+    sc.ls = sc.ls100 || m.board == BOARD_LS200;
+    timebase_fastest(sc.ls100 ? 2U : sc.ls ? 1U : TIMEBASE_NS_MIN);
+    scope_hw_choose(sc.ls);
+    adc_ls_board(sc.ls100, CAL_REC);
     compute_unit_tag();
     unsigned bad = cal_check(CAL_REC);
     sc.cal.ok = !(bad & CAL_BAD_FRONT);
-    if (sc.ls200) bad &= ~(unsigned)CAL_BAD_TDELAY;  // for stock's gateware only, which isn't driven on this board
+    if (sc.ls) bad &= ~(unsigned)CAL_BAD_TDELAY;  // for stock's gateware only, which isn't driven on this board
     sc.cal.tdelay_ok = !(bad & CAL_BAD_TDELAY);
     sc.cal.trim_half = sc.cal.ok ? rec_s16(REC_TRIM_HALF) : FB_TRIM_HALF;
     sc.cal.il_a = sc.cal.ok ? rec_s16(REC_IL_A) : FB_IL;
@@ -814,9 +820,9 @@ SLOW bool scope_set_vernier(bool on) {
 SLOW unsigned scope_timebase_next(bool up) {
     if (scope_vernier()) return timebase_fine_step(sc.tb, up);
     uint64_t now = timebase_ns(sc.tb);
-    if (sc.ls200 && now <= (up ? 4U : 5U)) {  // 2 and 1 ns, below the list: its indexes are in stored settings
+    if (sc.ls && now <= (up ? 4U : 5U)) {  // 2 and 1 ns (the HDS2102 2), below the list: its indexes are in stored settings
         if (up) return now < 2U ? timebase_of_ns(2) : 0U;
-        return timebase_of_ns(now > 2U ? 2 : 1);
+        return timebase_of_ns(now > 2U || sc.ls100 ? 2 : 1);
     }
     unsigned i = timebase_nearest(sc.tb);
     if (i != sc.tb) {  // a fine one from before the vernier went off: the step beyond it
@@ -1190,7 +1196,7 @@ SLOW static bool halves_trimmed(const struct ilv_cal *c) {
 // A bad record is refused, and what the gateware or the board hasn't: ours no D0, the HDS2202S no halves
 SLOW bool scope_set_ilv(const struct ilv_cal *c) {
     if (!ilv_valid(c) || scope_ilv_foreign(c) || (scope_hw->own_trims && c->d0)) return false;
-    if (sc.ls200 && halves_trimmed(c)) return false;
+    if (sc.ls && halves_trimmed(c)) return false;
     bool d0_moved = c->d0 != ilv.d0;
     bool zero_moved[2];
     for (int k = 0; k < 2; k++) {
@@ -1363,7 +1369,8 @@ bool scope_priv_rolls(unsigned t) { return rolls(t); }
 int32_t scope_hoff(void) { return roll_now() ? roll_h : hoff; }
 bool scope_can_autoset(void) { return scope_hw->autoset; }
 bool scope_can_selfcal(void) { return scope_hw->selfcal(); }
-SLOW bool scope_interleaves(void) { return !sc.ls200; }
+SLOW bool scope_interleaves(void) { return !sc.ls; }
+SLOW double scope_rate_most(void) { return sc.ls100 ? 500e6 : sc.ls ? 1e9 : 250e6; }
 int32_t scope_hoff_setting(void) { return hoff; }
 bool scope_hoff_rolling(void) { return roll_now(); }
 int32_t scope_hoff_shown(void) { return sc.h_win; }

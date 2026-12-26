@@ -10,7 +10,19 @@
 #include "fpga_bench_scpi.h"
 #include "fake_ls_adc.h"
 #include "gwfault.h"
+#ifdef LS100  // the HDS2102's board (docs/hds2102.md): the same but for the rate, the gain codes, 2 ns/div, the start
+#include "ls100_stock.h"
+#define MOST 2U
+#define RATE 0.5e9
+#define CHIPS 0U
+#define NS_MIN 2U
+#else
 #include "ls_stock.h"
+#define MOST 3U
+#define RATE 1e9
+#define CHIPS 8U
+#define NS_MIN 1U
+#endif
 #include "scope.h"
 #include "scope_hw.h"
 #include "timebase.h"
@@ -205,7 +217,7 @@ static void test_rates(void) {
             uint32_t most = (mode & 0x40U) ? 32768U : single || depth ? 32768U : 16384U;
             bool roll = mode & 0x40U, fits = (double)len * step >= span * 0.99999, whole = words + (lg ? 32U : 0U) <= most;
             bool faster = false;  // a faster one would have held it too
-            if (!roll && lg < 3 && !(mode & 4U)) {
+            if (!roll && lg < MOST && !(mode & 4U)) {
                 uint32_t can = (most - 32U) * per;
                 can = depth && depth < can ? depth : can;
                 faster = (double)can * (div == 1 ? 4.0 / (1U << lg) : 4.0) >= span;
@@ -214,8 +226,9 @@ static void test_rates(void) {
             double rate = scope_timebase_rate_hz(tb);
             bool rated = rate > 0.9999e9 / step && rate < 1.0001e9 / step;
             bool ok = roll ? known && lg == 0 : fits && whole && !faster && known && rated && (depth == 0 || len <= depth);
-            if (peak && !(mode & 4U) && !roll) ok = ok && lg == 3;
-            cases++, at_1g += lg == 3;
+            if (peak && !(mode & 4U) && !roll) ok = ok && lg == MOST;
+            ok = ok && lg <= MOST && rate < 1.0001 * RATE;
+            cases++, at_1g += lg == MOST;
             if (!ok && bad++ < 12)
                 printf("%s, %s%s%s, %lu asked: lg %u, DIV %lu, %lu words, mode %04X, %g ns a value (%g Sa/s told): fits %d whole %d faster %d known %d\n",
                        scope_timebase_name_of(tb), two ? "two" : "one", single ? ", Single" : "", peak ? ", peak" : "", (unsigned long)depth, lg,
@@ -223,7 +236,8 @@ static void test_rates(void) {
         }
     }
     CHECK(bad == 0, "%u of %u setups wrong", bad, cases);
-    CHECK(at_1g > 100, "%u of %u at 1 GSa/s", at_1g, cases);
+    CHECK(at_1g > 100, "%u of %u at the fastest rate", at_1g, cases);
+    CHECK(scope_rate_most() == RATE, "which the bench's look at the wires asks for");
     CHECK(!scope_can_sinc() && !scope_interleaves() && !scope_set_sinc(true), "what this gateware lacks isn't offered, nor taken");
     CHECK(scope_can_selfcal(), "self calibration's zero step");
     scope_set_acq(SCOPE_ACQ_SAMPLE), scope_set_depth(65536), scope_set_sweep(SCOPE_SWEEP_AUTO);
@@ -281,7 +295,7 @@ static void test_average(void) {
         unsigned lg = g.reg[0x2C] & 3U;
         uint32_t div = g.reg[0x12] | (uint32_t)g.reg[0x13] << 16, words = (uint32_t)g.reg[0x14] + g.reg[0x15];
         double span = 16.0 * (double)scope_timebase_ns(k / 4U), holds = 8000.0 * 8 * div / (1U << lg);
-        bool fastest = lg == 3 || holds / 2 < span || (div > 1 && holds * (div - 1) / div < span);
+        bool fastest = lg == MOST || holds / 2 < span || (div > 1 && holds * (div - 1) / div < span);
         bool ok = (mode & 0x3E7U) == (two ? 0x200U : 0x201U) && !(mode & 0x10U) == single && words == (two ? 16000U : 8000U) &&
                   !(g.reg[0x14] & 1U) && !(g.reg[0x15] & 1U) && !(g.reg[0x20] & 1U) && (lg == 0 || div == 1) && holds >= span * 0.99999 && fastest &&
                   g.reg[0x28] == (log2n | (single ? 0x100U : 0U));
@@ -314,7 +328,8 @@ static void test_older(void) {
 
 // 2 and 1 ns a division below the list's 5, as stock has on this scope; the other models end at 5
 static void test_fastest(void) {
-    static const char *const down[] = {"5.0ns", "2.0ns", "1.0ns", "1.0ns"}, *const up[] = {"2.0ns", "5.0ns", "10ns"};
+    static const char *const down[] = {"5.0ns", "2.0ns", NS_MIN == 1 ? "1.0ns" : "2.0ns", NS_MIN == 1 ? "1.0ns" : "2.0ns"};
+    static const char *const up[] = {"2.0ns", "5.0ns", "10ns"};
     scope_set_timebase(1);
     for (unsigned i = 0; i < 4; i++) {
         CHECK(scope_set_timebase(scope_timebase_next(false)), "a step down");
@@ -322,9 +337,9 @@ static void test_fastest(void) {
         scope_info(&s);
         CHECK(strcmp(timebase_name(s.timebase), down[i]) == 0, "%s for %s", timebase_name(s.timebase), down[i]);
         scope_run(true);
-        CHECK((g.reg[0x2C] & 3U) == 3U && scope_timebase_rate_hz(s.timebase) == 1e9, "1 GSa/s at %s", down[i]);
+        CHECK((g.reg[0x2C] & 3U) == MOST && scope_timebase_rate_hz(s.timebase) == RATE, "the fastest rate at %s", down[i]);
     }
-    for (unsigned i = 0; i < 3; i++) {
+    for (unsigned i = NS_MIN - 1U; i < 3; i++) {
         scope_set_timebase(scope_timebase_next(true));
         struct scope_info s;
         scope_info(&s);
@@ -335,7 +350,7 @@ static void test_fastest(void) {
     for (unsigned i = 0; i < 6; i++) scope_set_timebase(scope_timebase_next(false));
     struct scope_info s;
     scope_info(&s);
-    CHECK(timebase_ns(s.timebase) == 1, "fine steps end there too: %s", timebase_name(s.timebase));
+    CHECK(timebase_ns(s.timebase) == NS_MIN, "fine steps end there too: %s", timebase_name(s.timebase));
     CHECK(scope_set_vernier(false), "off");
     boot(stock_record, OURS, LS);
 }
@@ -406,11 +421,11 @@ static void test_away(void) {
     CHECK(adc_ls_state() == ADC_LS_ON, "on for five minutes");
     g.chips = 0;
     run(2000);
-    CHECK(adc_ls_state() == ADC_LS_OFF && g.chips == 8 && g.reg[0x50] == 0 && g.reg[0x53] == 6, "then off: %u words, %u", g.chips, g.reg[0x53]);
+    CHECK(adc_ls_state() == ADC_LS_OFF && g.chips == CHIPS && g.reg[0x50] == 0 && g.reg[0x53] == 6, "then off: %u words, %u", g.chips, g.reg[0x53]);
     unsigned starts = g.starts;
     scope_set_range_ch(1, 6);
     run(1000);
-    CHECK(adc_ls_state() == ADC_LS_OFF && g.starts == starts && g.chips == 8, "a setting doesn't wake it");
+    CHECK(adc_ls_state() == ADC_LS_OFF && g.starts == starts && g.chips == CHIPS, "a setting doesn't wake it");
     scope_run(true);
     run(1200);
     CHECK(adc_ls_state() == ADC_LS_ON && g.running && !g.early && !g.during && g.word[1][0] == stock_range[6].adc[0], "a run does, with the gain set");
@@ -468,10 +483,10 @@ static void test_bench(void) {
     run(1200);
     CHECK(g.running && g.starts == starts + 1U && !g.during, "one after it");
     CHECK(ask(fpga_bench_q_pattern, "") == SCPI_OK && strcmp(answer, "1") == 0, "%s", answer);
-    CHECK(ask(fpga_bench_q_delays, "") == SCPI_OK && strcmp(answer, "5,41,D10B,D153") == 0, "%s", answer);
+    CHECK(ask(fpga_bench_q_delays, "") == SCPI_OK && strcmp(answer, CHIPS ? "5,41,D10B,D153" : "5,41,F10B,F153") == 0, "%s", answer);
     CHECK(tell(fpga_bench_s_delays, "STOC") == SCPI_OK && tell(fpga_bench_s_delays, "STOC") == SCPI_ERR_EXEC, "stock's, once");
     run(1300);
-    CHECK(ask(fpga_bench_q_delays, "") == SCPI_OK && strcmp(answer, "40,40,F151,D151") == 0, "%s", answer);
+    CHECK(ask(fpga_bench_q_delays, "") == SCPI_OK && strcmp(answer, CHIPS ? "40,40,F151,D151" : "40,40,F151,F151") == 0, "%s", answer);
     CHECK(tell(fpga_bench_s_end, "") == SCPI_OK, "ends");
     run(100);
     CHECK(!g.running && adc_ls_state() == ADC_LS_STARTING, "ours again by a start too");
@@ -497,7 +512,7 @@ static void test_gone(void) {
     refused("on");
     scope_restore();
     run(1200);
-    CHECK(g.running && adc_ls_state() == ADC_LS_ON && adc_ls_delay(1) == 27U, "again, with our delays");
+    CHECK(g.running && adc_ls_state() == ADC_LS_ON && adc_ls_delay(1) == (CHIPS ? 27U : 40U), "again, with our delays");
     g.has_clock = false;
     run(6000);
     CHECK(adc_ls_state() == ADC_LS_FAILED, "given up");

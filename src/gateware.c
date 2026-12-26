@@ -122,11 +122,11 @@ static size_t map(void *dst, size_t cap) {
 // --- the module ---
 
 // Another board's FPGA is wired differently (docs/models.md): an image's header names its board (gwi_fits), and each has
-// its own stock image. Of the 200 MHz board's only the HDS2202S is known
+// its own stock image. Of the 200 MHz board's only the HDS2202S is known. The HDS2102 takes none yet (model.c)
 SLOW static const char *unfit(void) {
     struct model m;
     model_parse(CAL_REC, &m);
-    return m.known ? NULL : "Not for this model";
+    return model_takes_image(&m) ? NULL : "Not for this model";
 }
 
 SLOW static const char *blocked(void) {
@@ -170,6 +170,7 @@ SLOW void gateware_init(bool power_on) {
     struct model m;
     model_parse(CAL_REC, &m);
     if (m.board == BOARD_LS200) gwi_init(blocked, GWI_STOCK_CRC_LS, GWI_MAP_VERSION | GWI_BOARD_LS);
+    else if (m.board == BOARD_LS100) gwi_init(blocked, GWI_STOCK_CRC_LS100, GWI_MAP_VERSION | GWI_BOARD_LS100);
     else gwi_init(blocked, GWI_STOCK_CRC, GWI_MAP_VERSION);
     gateware_scpi_register(&hw);
     gwauto_init(&auto_hw, power_on);
