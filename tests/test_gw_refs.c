@@ -250,7 +250,46 @@ static void report(const char *what, unsigned bad, int fx) {
     if (bad) printf(", the first at x %d\n", fx);
 }
 
-int main(void) {
+// The MCU's curve in the slots (docs/hds2202s-curve.md; an image that can show it): R1 and R3 go to the MCU's frame before
+// a slot is written, and are back in the slots after it, loaded again
+static void curve(void) {
+    int fx, lx;
+    unsigned bad;
+    CHECK(fpga_read(R_REF_SHOW) == 3);
+    uint32_t w0 = ref_data_writes;
+    CHECK(scope_set_timebase(0));  // 5 ns/div: a view of the curve
+    CHECK(scope_curve_force(true) && scope_ref_slots() == 0);
+    scope_set_trigger_uv(0);
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    for (uint64_t end = gw_time_ns() + 60ULL * gw_ms_ns(); gw_time_ns() < end;) scope_poll();
+    CHECK(ref_data_writes == w0);  // it waits for the next fill
+    draw(-1);
+    bad = compare(5, &fx, &lx, false);
+    report("R1 and R3 before the curve", bad, fx);
+    CHECK(bad == 0 && view.ref_below == 0);
+    for (uint64_t end = gw_time_ns() + 60ULL * gw_ms_ns(); gw_time_ns() < end;) scope_poll();
+    draw(-1);
+    struct scope_curve c;
+    CHECK(scope_curve(&c) && c.on && fpga_read(R_REF_SHOW) == 5 && ref_data_writes > w0);
+    bad = compare(5, &fx, &lx, false);
+    report("under the curve", bad, fx);
+    CHECK(bad == 0 && view.ref_below == 0);
+    CHECK(scope_set_timebase(9));  // 5 us/div: lines
+    scope_poll();
+    CHECK(scope_ref_slots() == 2 && fpga_read(R_REF_SHOW) == 0);
+    for (uint64_t end = gw_time_ns() + 60ULL * gw_ms_ns(); gw_time_ns() < end;) scope_poll();
+    w0 = ref_data_writes;
+    draw(-1);
+    bad = compare(5, &fx, &lx, false);
+    report("in the slots again", bad, fx);
+    CHECK(bad == 0 && fpga_read(R_REF_SHOW) == 3 && view.ref_below == 5 && ref_data_writes - w0 == 600);
+    CHECK(scope_curve_force(false));
+    draw(-1);
+    draw(-1);
+    CHECK(compare(5, &fx, &lx, false) == 0 && fpga_read(R_REF_SHOW) == 3);
+}
+
+int main(int argc, char **argv) {  // "curve": that part too
     boot();
     unsigned bad;
     int fx, lx;
@@ -395,6 +434,7 @@ int main(void) {
     report("read again after the erase", bad, fx);
     CHECK(bad == 0 && fpga_read(R_REF_SHOW) == 3 && view.ref_below == 5 && ref_data_writes - w0 == 600);
 
+    if (argc == 2 && !strcmp(argv[1], "curve")) curve();
     CHECK(gw_bus_errors() == 0);
     printf("%llu clocks (%.2f ms model time)\n", (unsigned long long)gw_clocks(), (double)gw_time_ns() / 1e6);
     gw_close();

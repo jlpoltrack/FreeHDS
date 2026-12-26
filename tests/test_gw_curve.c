@@ -505,11 +505,169 @@ static void without(void) {
     back();
 }
 
+// ---- the curve worked out by the MCU (docs/hds2202s-curve.md) ----
+
+#define CB_RGB 0x4B5FU
+static bool colours(void) {  // the image has REF_SHOW's bit 2 (gw_build.py --mcu-curve)
+    struct scope_curve c;
+    CHECK(scope_curve(&c));
+    return c.colours;
+}
+
+static void settled(uint16_t *to) {
+    scope_poll(), scope_poll();
+    wait_drawn();
+    memcpy(to, gw_panel_frame(), 320 * 240 * sizeof *to);
+}
+
+static const struct sight {
+    uint32_t ns;
+    int32_t hoff;
+    int uv, pos;
+    bool thin, lines;
+} sights[] = {{100, 0, 200000, 0, false, false}, {50, 33, 200000, 20, true, false}, {20, -100, 200000, -7, false, false}, {13, 5, 130000, 20, false, false},
+              {7, 0, 130000, -31, true, false},  {5, 0, 333000, 0, false, false},  {5, 0, 333000, 0, false, true},     {5, 1000000, 200000, 0, false, false},
+              {5, -1000000, 200000, 0, true, false}, {500, 0, 200000, 0, false, false}, {20, 0, 90000, 40, false, false}, {10, 11, 200000, 0, true, false}};
+#define SIGHTS (sizeof sights / sizeof sights[0])
+static void look(const struct sight *v) {
+    CHECK(at_ns(v->ns) && scope_set_vdiv_uv(1, v->uv) && scope_set_sinc(!v->lines) && scope_set_thin(v->thin));
+    scope_set_hoff(v->hoff);  // 1,000,000: to its limit, past the record's end
+    scope_set_pos(1, (int16_t)v->pos);
+}
+
+// A stopped record through every view, drawn by the gateware, then by the MCU: the same picture pixel for pixel, the
+// same 600 points. Without the bit its place and shape are the same, in CB's colour
+static void views(const char *what) {
+    static uint16_t shot[SIGHTS][320 * 240], now[320 * 240];
+    static int8_t pts[SIGHTS][2][POINTS];
+    int chs = sc.ch2.on ? 2 : 1;
+    unsigned bad = 0, off = 0, curves = 0, violet = 0;
+    for (unsigned k = 0; k < SIGHTS; k++) {
+        look(&sights[k]);
+        settled(shot[k]);
+        for (int ch = 1; ch <= chs; ch++) CHECK(scope_read_screen(ch, pts[k][ch - 1], POINTS) == (int)POINTS);
+        for (int i = 0; i < 320 * 240; i++) violet += shot[k][i] == CB_RGB;
+    }
+    CHECK(violet == 0 && scope_curve_force(true));
+    bool own = colours();
+    for (unsigned k = 0; k < SIGHTS; k++) {
+        look(&sights[k]);
+        settled(now);
+        struct scope_curve c;
+        CHECK(scope_curve(&c) && c.forced && c.mcu && !(fpga_read(0xDD) & 1));
+        bool curve = sights[k].ns <= 100 && !sights[k].lines;
+        CHECK(c.on == curve && (fpga_read(0xD0) & 3) == (curve ? 0 : chs == 2 ? 3 : 1));
+        curves += c.on;
+        for (int i = 0; i < 320 * 240; i++) {
+            uint16_t want = shot[k][i];
+            if (c.on && !own && (want == 0xF800 || want == 0x07E0)) want = CB_RGB;
+            bad += now[i] != want;
+        }
+        int8_t p[POINTS];
+        for (int ch = 1; ch <= chs; ch++) {
+            CHECK(scope_read_screen(ch, p, POINTS) == (int)POINTS);
+            for (unsigned i = 0; i < POINTS; i++) off += p[i] != pts[k][ch - 1][i];
+        }
+    }
+    printf("%s, %s: %u curves by the MCU, %u pixels and %u points not the gateware's\n", what, own ? "in the channels' colours" : "as a reference",
+           curves, bad, off);
+    CHECK(bad == 0 && off == 0 && curves == SIGHTS - 2);
+    CHECK(scope_curve_force(false));
+    settled(now);
+    CHECK(fpga_read(0xD9) == 0 && (fpga_read(0xDD) & 1) && !memcmp(now, shot[SIGHTS - 1], sizeof now));
+    look(&sights[0]);
+}
+
+static void mcu(void) {
+    fpga_write(0xCB, CB_RGB);
+    scope_set_vernier(true);
+    scope_set_vdiv_vernier(1, true);
+    for (int two = 0; two < 2; two++) {
+        period = 47;
+        scope_set_display(2, two);
+        scope_set_sweep(SCOPE_SWEEP_AUTO);
+        CHECK(at_ns(100));
+        single();
+        views(two ? "two channels" : "one channel");
+        CHECK(scope_set_acq(SCOPE_ACQ_AVG) && at_ns(50));
+        run();
+        poll_ms(40);
+        scope_run(false);
+        until_stopped();
+        views(two ? "an average of two channels" : "an average");
+        CHECK(scope_set_acq(SCOPE_ACQ_SAMPLE));
+    }
+    CHECK(scope_set_acq(SCOPE_ACQ_HRES) && at_ns(100));
+    single();
+    views("high resolution");
+    CHECK(scope_set_acq(SCOPE_ACQ_SAMPLE) && scope_set_segments_n(2) && scope_set_segments(true) && at_ns(50));
+    single();
+    CHECK(scope_segment_show(4, false));
+    views("a segment");
+    CHECK(scope_curve_force(true) && scope_segment_show(5, true));  // all of them: the FPGA's lines
+    poll_ms(2);
+    CHECK(fpga_read(0xD9) == 0 && (fpga_read(0xD0) & 3) == 3 && scope_segment_show(5, false));
+    poll_ms(2);
+    CHECK(fpga_read(0xD9) == (colours() ? 7 : 3) && scope_curve_force(false));
+    scope_set_segments(false);
+    scope_set_vdiv_vernier(1, false);
+    back();
+}
+
+// Running: 20 pictures a second, captures no fewer than without; each capture's lines dim behind where the image can;
+// averages; and its end puts everything back
+static void mcu_running(void) {
+    fpga_write(0xCB, CB_RGB);
+    scope_set_display(2, true);
+    period = 47;
+    CHECK(at_ns(20));
+    run();
+    poll_ms(60);
+    uint16_t n0 = fpga_read(0x19);
+    poll_ms(300);
+    unsigned plain = (uint16_t)(fpga_read(0x19) - n0);
+    CHECK(scope_curve_force(true));
+    poll_ms(60);
+    bool own = colours();
+    struct scope_curve a, b;
+    scope_curve(&a);
+    n0 = fpga_read(0x19);
+    poll_ms(300);
+    unsigned with = (uint16_t)(fpga_read(0x19) - n0);
+    scope_curve(&b);
+    printf("running: %u pictures in 300 ms, %u reads again, %u stops; %u captures, %u without\n", (unsigned)(b.pictures - a.pictures),
+           (unsigned)(b.again - a.again), (unsigned)(b.stops - a.stops), with, plain);
+    CHECK(b.pictures - a.pictures >= 5 && b.pictures - a.pictures <= 7 && with * 100 > plain * 97);
+    CHECK(b.on && fpga_read(0xD9) == (own ? 7 : 3) && (fpga_read(0xD0) & 0x83) == (own ? 0x83 : 0x80));
+    CHECK(!own || b.stops == 0);
+    unsigned dim = 0, bright = 0, violet = 0;
+    const uint16_t *px = gw_panel_frame();
+    for (int i = 0; i < 320 * 240; i++) dim += px[i] == 0x7800, bright += px[i] == 0xF800, violet += px[i] == CB_RGB;
+    printf("  %u pixels bright, %u dim, %u violet\n", bright, dim, violet);
+    CHECK(own ? bright > 1000 && dim > 0 && violet == 0 : bright == 0 && dim == 0 && violet > 1000);
+    double t = period_read();
+    CHECK(fabs(t - 47) < 1.5);  // of the lines, in the record's samples
+    CHECK(scope_set_persist(true));
+    poll_ms(400);
+    CHECK((fpga_read(0xD0) & 3) == (own ? 3 : 0) && scope_set_persist(false));
+    CHECK(scope_set_acq(SCOPE_ACQ_AVG));
+    poll_ms(100);
+    scope_curve(&b);
+    CHECK(b.on && (fpga_read(0xD0) & 3) == 0);
+    CHECK(scope_set_acq(SCOPE_ACQ_SAMPLE) && scope_curve_force(false));
+    poll_ms(60);
+    printf("  back: REF_SHOW %u, TRACE_CTRL %04X, TRACE_INTERP %u, %u slots\n", fpga_read(0xD9), fpga_read(0xD0), fpga_read(0xDD), scope_ref_slots());
+    CHECK(fpga_read(0xD9) == 0 && (fpga_read(0xD0) & 3) == 3 && fpga_read(0xDD) == 1 && scope_ref_slots() == 0);
+    scope_ref_left();  // refs_app.c's next fill
+    CHECK(scope_ref_slots() == 2);
+    back();
+}
+
 struct part {
     const char *name;
     void (*run)(void);
 };
-static const struct part parts[] = {{"exact", exact}, {"formats", formats}, {"readings", readings}, {"setting", setting}, {"thin", thin}, {"without", without}};
+static const struct part parts[] = {{"exact", exact}, {"formats", formats}, {"readings", readings}, {"setting", setting}, {"thin", thin}, {"mcu", mcu}, {"mcu_running", mcu_running}, {"without", without}};
 #define PARTS (sizeof parts / sizeof parts[0])
 
 int main(int argc, char **argv) {  // the parts named, "without" alone; all but that one without a name

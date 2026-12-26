@@ -112,6 +112,9 @@ struct scope_hw {
     unsigned (*ref_slots)(void);
     void (*ref_column)(unsigned slot, int x, int top, int bottom);
     void (*ref_show)(unsigned mask);
+    void (*ref_left)(void);         // scope_ref_left; NULL: nothing to tell
+    void (*curve_force)(bool on);   // scope_curve_force, scope_curve; NULL: no curve
+    void (*curve)(struct scope_curve *c);
     // n values from value first of the record of length len (stock: first 0 only); false if the gateware didn't
     // answer (logged, d's waits filled)
     bool (*record)(int ch, int8_t *dst, uint32_t first, unsigned n, uint32_t len, struct deep_info *d);

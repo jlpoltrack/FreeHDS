@@ -8,16 +8,19 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 - **HDS2202S (200 MHz), experimental,** by FromAtotheZ, PR #7 ([docs/hds2202s.md](docs/hds2202s.md)): the same `app.bin` with an FPGA image of its own records 1 GSa/s on both channels, 32K samples
   each or 64K with one; the firmware starts its converter and clock chip as stock does and knows its front end, 1 and 2 ns/div and its own stock image. With it come the I2C trigger,
-  high resolution and averaging (at up to 1 GSa/s), in simulation only so far. Not on this board: the sin(x)/x trace and Self calibration's image step. An earlier form ran on its author's scope on 2026-12-23; this one has run on none, and we have no such scope. The probe installers
+  high resolution and averaging (at up to 1 GSa/s), in simulation only so far. Not on this board: Self calibration's image step. An earlier form ran on its author's scope on 2026-12-23; this one has run on none, and we have no such scope. The probe installers
   still refuse the board.
   - Each start of its converter ends with a look at its test pattern: after three wrong ones, or without its clock, the scope says "ADC fault"; the meter and the generator go on.
   - Its converter rests after five minutes on the meter or the generator. A converter clock that stops switches the generator's output off and says so.
   - Self calibration's zero step runs there, in simulation only so far: it moves each channel's zero line to 0 V per range, up to 1.2 divisions, and keeps that for this unit.
   - `:DEBug:ADC:PATTern`, `DELays`, `LANes?` and `STATe?` check its sample wires; the other models refuse them.
+  - Its sin(x)/x trace is worked out by the MCU, 20 times a second from 1 to 25 ns/div, as its FPGA has no room for it; measurements and persistence stay on straight lines there. In simulation only so far
+    ([how](docs/hds2202s-curve.md)). It needs the board's next FPGA image; with an older one the trace is lines.
+- **`WAV:VIEW?` and a saved reference at fast timebases take 2 to 3 ms of the scope's time a channel** where the curve wasn't on the screen yet, 20 before (computed).
 - **`oscupdate.py` and the browser flasher pick the FPGA image for the scope's model:** given both boards' images they send the right one, and never one board's to the other.
 - **A wrong frequency on a slow signal**, from a single false edge in the counter's gate (2 Hz read as 7.8 to 947 Hz on the HDS2202S), gives way to the screen's period or to no value, with FreeHDS's FPGA image on every model. On the HDS2202S signals above 62.5 MHz read right at 1 us/div and faster; at slow timebases they still read too low ([docs/hds2202s.md](docs/hds2202s.md#frequencies-above-625-mhz)).
 - **The host tools find libusb on Windows** where none is on the `PATH`, from the package `libusb-package`, which `tools/requirements.txt` installs there; without it they say what is missing.
-- Nothing changes on the other models: the same register writes in the same order, the same loader (V28).
+- Nothing else changes on the other models: the same register writes in the same order, the same loader (V28).
 
 ## 0.26.0 (2026-12-25)
 

@@ -200,10 +200,19 @@ bool scope_can_persist(void);
 bool scope_set_persist(bool on);
 bool scope_persist(void);
 // Display > Interpolation: at a sample a column or less, the sin(x)/x curve through the samples (on, the default) or
-// straight lines. Our gateware only, from FEATURES bit 9; set returns false without it
+// straight lines. Our gateware only, from FEATURES bit 9, and the HDS2202S's that can show the MCU's; set returns false without it
 bool scope_can_sinc(void);
 bool scope_set_sinc(bool on);
 bool scope_sinc(void);
+// The curve worked out by the MCU and shown through the reference slots (docs/hds2202s-curve.md): the HDS2202S's way;
+// forced, also in place of the FPGA's own, to compare them (:DEBug:CURVe; not stored)
+struct scope_curve {
+    bool forced, mcu, colours, on;  // the MCU's is in use; the image can show it in the channels' colours; it is on the screen
+    uint32_t pictures, again, stops;  // drawn; reads a new record overtook; captures stopped for one (an image without the pause)
+    uint32_t ticks, ticks_max;  // of a picture, the last one's and the longest, CPU clocks
+};
+bool scope_curve_force(bool on);  // false under stock's gateware
+bool scope_curve(struct scope_curve *c);
 // Display > Thin trace: a pen of one pixel instead of three (off, the default). Our gateware only, from FEATURES bit 11;
 // set returns false without it
 bool scope_can_thin(void);
@@ -318,6 +327,9 @@ int scope_read_screen(int ch, int8_t *dst, unsigned n);
 unsigned scope_ref_slots(void);
 void scope_ref_column(unsigned slot, int x, int top, int bottom);
 void scope_ref_show(unsigned mask);
+// With no slots given (scope_ref_slots 0: the MCU's curve may have them), said at each fill: the caller draws every
+// reference itself and takes nothing in a slot for its own any more
+void scope_ref_left(void);
 bool scope_trace_layer(void);  // the gateware's layer (LAYERS bit 1, its traces and slots) is shown
 void scope_channel(int ch, struct scope_channel *c);
 unsigned scope_range_count(void);

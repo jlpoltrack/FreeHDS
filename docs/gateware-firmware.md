@@ -690,6 +690,8 @@ wasn't run first). A 1 MHz square's preshoot grew by one count of 100; the probe
   13 % at every edge however far it is zoomed, so it keeps its lines; so do peak's pairs and roll. Peak and high resolution are plain
   samples at these timebases, so they take it; averages and segments too. The gateware by itself refuses pairs, a ring
   written through and more than a sample a column, not a thinned record.
+- **Whose curve:** the FPGA's where FEATURES has bit 9. Without it the MCU's, 20 times a second, where REF_SHOW takes bit 2 (the HDS2202S), else lines; `:DEBug:CURVe MCU` takes
+  the MCU's on the other boards too, for comparing ([hds2202s-curve.md](hds2202s-curve.md)). TRACE_INTERP bit 0 is 0 then, and the readings are of lines.
 - **TRACE_INTERP is part of the view** (`struct look`): written with it before TRACE_CTRL, so the setting acts at once, running
   and stopped, and only where it changes the drawing; a picture kept after a Stop then gives way to the last capture. Persistence starts
   again (`struct placed`). Without the bit the register is never written.
@@ -700,13 +702,14 @@ wasn't run first). A 1 MHz square's preshoot grew by one count of 100; the probe
   the curve swings past the samples, as the picture does, so `>` can also come from that near the screen's edge.
 - **The readout before a pass** (`screen_curve`, `sinc.c`) works out the same 1,201 values from the record, to the bit, so `WAV:VIEW?`,
   a reference saved and the amplitude's points don't depend on the moment. An average is read with its 16 bits for it. The
-  table (`sinc_coef.h`, 1 KB, generated with the gateware's) lies past the fast flash; some 5 ms a channel, estimated.
+  table (`sinc_coef.h`, 1 KB, generated with the gateware's) lies in the fast flash since the MCU also [draws the curve](hds2202s-curve.md): 2.3 to 2.6 ms a channel
+  (computed, `tools/curvemodel.py`). Up to 0.26.0 it took 19 to 21, not the 5 this said, most of it waiting for the slow flash.
 - **On the samples stay** `WAV:DATA?`, `FRAM?`, `ENV?`, `PRE?` and `WAV:MEAS?`, saved waveforms, the decoders, Span Record, the trigger
   and the counters. The trigger's crossing is still a straight line's between two samples (`ACQ_FRAC`), so a trace may cross the
   level a little off the marker (in the model up to 0.6 ns at the foot of a 24 ns edge; `test_gw_scpi` `view_axis`).
 - **Stored** in the switches block's first spare byte (offset 250, 1 Linear), kept as it was under stock's gateware or an older image.
 
-Tests: `test_sinc` (the filter against sines to 100 MHz at 250 MS/s, flat records, its two halves, the ends of the range),
+Tests (the MCU's own: [hds2202s-curve.md](hds2202s-curve.md#tests)): `test_sinc` (the filter against sines to 100 MHz at 250 MS/s, flat records, its two halves, the ends of the range),
 `test_gw_curve` on the model: `exact` and `formats` (the 600 points before a pass, from it, and by the filter over the record read
 back, the same to the count, and the panel: 5 to 100 ns/div, one and two channels, past the record's ends, a fine V/div, Linear,
 averages, segments, peak and high resolution, a thinned record), `readings` (periods, widths, edges and swing of sines of 10 to
@@ -762,7 +765,7 @@ VERSION stays `0001` while registers are added, so a build can meet an image tha
 the boot's log names an image that lacks one this build uses (`SCOPE_HW_FEATURES_USED`), `:DEBug:GATEware:FAULt RESet` is refused
 without its bit, and `gen.c` reads GEN_ZERO back after writing it and logs a difference (the shut group then isn't at this unit's
 0 V). Without bit 2 the firmware starts each capture itself, as before; without bit 3 maximum and minimum are the last
-capture's; without bit 4 Persistence is greyed and refused; without bit 9 Interpolation is, and the trace is lines; without bit 11 Thin trace is, and the pen is three pixels; without bit 10 there is no UART trigger, without bit 13 no I2C trigger. None of it stops the scope.
+capture's; without bit 4 Persistence is greyed and refused; without bit 9 Interpolation is, and the trace is lines (unless the MCU can draw the curve: REF_SHOW bit 2); without bit 11 Thin trace is, and the pen is three pixels; without bit 10 there is no UART trigger, without bit 13 no I2C trigger. None of it stops the scope.
 
 ## Captures that follow by themselves
 

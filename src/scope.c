@@ -733,6 +733,16 @@ SLOW bool scope_set_sinc(bool on) {
     scope_hw->sinc(on);
     return true;
 }
+SLOW bool scope_curve_force(bool on) {
+    if (!scope_hw->curve_force) return false;
+    scope_hw->curve_force(on);
+    return true;
+}
+SLOW bool scope_curve(struct scope_curve *c) {
+    if (!scope_hw->curve) return false;
+    scope_hw->curve(c);
+    return true;
+}
 static bool thin;
 bool scope_can_thin(void) { return scope_hw->can_thin && scope_hw->can_thin(); }
 bool scope_thin(void) { return thin; }
@@ -1292,6 +1302,9 @@ void scope_ref_column(unsigned slot, int x, int top, int bottom) {
 
 void scope_ref_show(unsigned mask) {
     if (scope_ref_slots()) scope_hw->ref_show(mask);
+}
+void scope_ref_left(void) {
+    if (scope_hw->ref_left) scope_hw->ref_left();
 }
 bool scope_trace_layer(void) { return (sc.layers & 2U) != 0; }
 void scope_window(struct scope_window *w) {

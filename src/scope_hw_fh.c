@@ -16,6 +16,9 @@
 #include "sinc.h"
 #include "timebase.h"
 #include "topbase.h"
+#ifdef __arm__
+#include "gd32f303.h"
+#endif
 
 // Indexes (gateware/rtl/fh_regs.vh)
 #define R_LAYERS 0x03U
@@ -76,6 +79,7 @@
 #define R_VRT_POS 0x68U
 #define R_RD_POS 0x70U
 #define R_RD_DATA 0x71U
+#define R_SHOT_ON 0xA5U
 #define R_TRACE_CTRL 0xD0U
 #define R_TRACE_START0 0xD1U
 #define R_TRACE_STEP 0xD2U
@@ -110,6 +114,7 @@
 #define CMD_START 1U
 #define CMD_STOP 2U
 #define CMD_FORCE 4U
+#define CMD_PAUSE 8U         // the next capture of a run waits, the trigger running on; any other write ends it (REF_CURVE's images)
 #define ST_STATE 7U
 #define ST_ARMED 3U
 #define ST_AFTER 4U
@@ -172,6 +177,8 @@
 #define CENTRE2 297           // the trigger at x 160 - h: column 148 - h, whose centre is 148.5 columns in
 #define COLS 300U             // the screen's columns, and POINTS' a channel
 #define CURVE_VALUES 4U       // of the sin(x)/x curve a column: the gateware's points then
+#define CURVE_MS 50U          // the MCU's curve: a picture at most this often while running, as its frame
+#define CURVE_POINTS (COLS + 2U + SINC_POINTS)  // a picture's: a point a column at most
 #define POINTS_NONE 0x807FU   // a column without a span
 #define MEAS_WORDS 27U        // a channel's set: MAX to FMIN
 #define MEAS_FMAX 25U         // the maximum and minimum over the picture's captures: FMAX, FMIN
@@ -182,6 +189,7 @@
 #define GW_MS_CLOCKS 125000U  // the gate's millisecond; the tests' quick model has a shorter one
 #endif
 #define WIDTH_N_MAX 40        // oscfmt's limit on a width's count
+#define REF_CURVE 4U          // REF_SHOW: the slots are CH1's and CH2's bright rows, in their colours (docs/hds2202s-curve.md)
 #define REF_SLOTS 2U          // the reference slots: a slot's column c at screen x 11 + c, rows 20-219 drawn
 #define REF_X0 11
 #define REF_TOP 20
@@ -262,6 +270,7 @@ static struct {
     bool can_extremes;        // and its EXTREMES: FMAX, FMIN
     bool can_persist;         // and TRACE_PERSIST
     bool can_sinc, lines;     // and TRACE_INTERP; Interpolation Linear
+    bool can_mcu, mcu;        // and REF_SHOW's REF_CURVE; the MCU draws the curve (struct cv)
     bool can_thin, thin;      // and its bit 1; Thin trace
     uint32_t set_curve;       // `look`'s curve as the pass on the screen, so MEAS, has it (set_note)
     bool live;                // the setup's captures follow by themselves, a frame's drawn as one picture
@@ -287,7 +296,7 @@ static struct {
     bool waited;              // `waits` went past wait_ms, and no record since
     uint16_t clock;           // ADC_CLOCK as written
     uint16_t att;             // FE_ATT's lines as asked
-    uint16_t ctrl;            // TRACE_CTRL's channel and graticule bits
+    uint16_t ctrl, ctrl_put;  // TRACE_CTRL's channel and graticule bits; all of it as written
     uint16_t ref_idx;         // where REF_DATA writes next, as REF_IDX moves on (0xFFFF: not known)
     uint32_t draw_at, att_at, att_since, armed_at, trig_at, wait_ms, start_at;
     uint32_t waits;           // ms armed since the last record, over all its captures: a decoder's read restarts them
@@ -301,9 +310,34 @@ static struct {
     } rec;
 } fh;
 
+// The curve drawn by the MCU in the reference slots, where the image has none of its own, or on trial (docs/hds2202s-curve.md)
+static struct {
+    bool forced;         // :DEBug:CURVe MCU: also where the FPGA has it
+    bool want;           // the view is one of the curve: the slots are, or will be, its own
+    bool used;           // they hold a curve the references' side hasn't been told of (fh_ref_slots)
+    bool stale;          // the picture isn't of the newest record and view
+    uint8_t refs;        // the slots that show a reference
+    uint8_t have, show;  // the slots holding the curve; REF_SHOW as written for it, 0 off
+    uint32_t at;         // of the last picture
+    uint32_t pictures, again, stops, ticks, ticks_max;  // for :DEBug:CURVe?
+} cv;
+
+static uint32_t ticks(void) {
+#ifdef __arm__
+    return DWT->CYCCNT;  // main.c has it run
+#else
+    return 0;
+#endif
+}
+
 // Every write of this backend: none under another map's gateware, whose registers mean something else
 static void put(uint8_t reg, uint16_t v) {
     if (!fh.off) fpga_write(reg, v);
+}
+
+static void ctrl_put(uint16_t v) {
+    put(R_TRACE_CTRL, v);
+    fh.ctrl_put = v;
 }
 
 static uint32_t rd32(uint8_t reg) { return fpga_read(reg) | (uint32_t)fpga_read((uint8_t)(reg + 1)) << 16; }
@@ -555,7 +589,7 @@ static void begin(void) {
     if (fh.cap.avg) {  // averages are written over the shown record: its picture is held until the first is in
         fh.rec.ok = false;
         set_note();
-        put(R_TRACE_CTRL, ctrl_now());
+        ctrl_put(ctrl_now());
     }
     put(R_ACQ_CMD, CMD_START);
     fh.armed_seen = fh.trig_seen = false;
@@ -608,9 +642,14 @@ static bool segs_run(void) { return fh.cap.seg && fh.run; }  // read raw: the sh
 // Paused with one segment picked (fh_reads_on): it stays the record read while the others go on
 static bool seg_held(void) { return segs_run() && sc.paused && sc.paused_on; }
 
+// With the MCU's curve on, the FPGA's rows are lines: only what lies dim below the last capture's stays, and only an image
+// with REF_CURVE can show that alone
+static bool dims(void) { return fh.can_mcu && (live() || fh.kept || fh.p_on); }
+
 static uint16_t ctrl_now(void) {
     bool hold = fh.run && fh.started && !fh.cap.roll && !(fh.cap.avg && fh.rec.ok);
-    return (uint16_t)(fh.ctrl | (live() || (!fh.run && fh.seg.all) ? CTRL_LIVE : hold ? CTRL_HOLD : 0U));
+    unsigned shown = cv.show && !dims() ? fh.ctrl & ~(CTRL_CH1 | CTRL_CH2) : fh.ctrl;
+    return (uint16_t)(shown | (live() || (!fh.run && fh.seg.all) ? CTRL_LIVE : hold ? CTRL_HOLD : 0U));
 }
 
 // ---- persistence (TRACE_PERSIST): cleared after TRACE_CTRL is written, so it waits for a picture of the new view ----
@@ -704,7 +743,7 @@ static void persist_check(void) {
 // The frame's picture starts again, so none mixes two setups; nor does persistence
 static void picture_again(void) {
     set_note();
-    if (live() || fh.p_on) put(R_TRACE_CTRL, ctrl_now());
+    if (live() || fh.p_on) ctrl_put(ctrl_now());
     fh.joined = false;
     persist_check();
 }
@@ -1001,11 +1040,11 @@ static void view_plan(struct view *v) {
     if (v->l.num) centre(v);
 }
 
-// The gateware draws the curve at a point a column or less. Not on a decimated record: what the divider let through
+// The gateware, or the MCU, draws the curve at a point a column or less. Not on a decimated record: what the divider let through
 // above half its rate would ring around every edge
 static bool curved(const struct view *v) {
     const struct layout *l = &v->l;
-    return fh.can_sinc && !fh.lines && l->num && l->div == 1 && !l->peak && !l->roll && l->step <= ONE_POINT;
+    return (fh.can_sinc || fh.mcu) && !fh.lines && l->num && l->div == 1 && !l->peak && !l->roll && l->step <= ONE_POINT;
 }
 
 // A stopped record drawn at the V/div and position now: (sample - its position) x gain + pos, as stock's 6C-71
@@ -1022,7 +1061,7 @@ static void look_of(struct look *o) {
     memset(o, 0, sizeof *o);  // compared whole
     o->start = (uint32_t)(int32_t)s;
     o->step = st;
-    o->curve = curved(&v) ? (uint32_t)timebase_ns(v.tb) : 0;
+    o->curve = curved(&v) && !fh.mcu ? (uint32_t)timebase_ns(v.tb) : 0;
     o->thin = fh.can_thin && fh.thin;
     for (int k = 0; k < 2; k++) {
         const struct chan *c = k ? &sc.ch2 : &sc.ch1;
@@ -1045,6 +1084,7 @@ static void view_write(void) {
     look_of(&o);
     if ((fh.kept || (fh.seg.all && fh.seg.drawn)) && !memcmp(&o, &fh.look, sizeof o)) return;
     set_note();
+    cv.stale = true;
     fh.kept = fh.joined = fh.pass = false;
     put(R_TRACE_START0, (uint16_t)o.start);
     put(R_TRACE_START1, (uint16_t)(o.start >> 16));
@@ -1058,7 +1098,7 @@ static void view_write(void) {
     fh.ctrl = o.ctrl;
     fh.look = o;
     if (!fh.run && fh.seg.all) segs_draw();
-    else put(R_TRACE_CTRL, ctrl_now());
+    else ctrl_put(ctrl_now());
     persist_check();
 }
 
@@ -1101,7 +1141,7 @@ static void start(void) {
     if (fh.off || !fh.run || fh.started || fh.drawing || fh.att_wait || fh.refused || !adc_ready()) return;
     fh.started = true;
     set_note();
-    put(R_TRACE_CTRL, ctrl_now());
+    ctrl_put(ctrl_now());
     persist_check();
     begin();
 }
@@ -1197,7 +1237,7 @@ static bool take_live(void) {
     fh.rec.l = fh.cap;
     fh.rec.trig256 = planned_trig() + at * (fh.cap.peak ? 2 : 1);
     fh.over = false;
-    fh.joined = true;
+    fh.joined = cv.stale = true;
     fh.armed_seen = false;  // the next fills before it arms, 16 ms at 2 ms/div
     return true;
 }
@@ -1307,14 +1347,14 @@ SLOW static void seg_show(unsigned i) {
 
 // All of them as one picture, the shown one last, so it is the bright one; TRACE_CTRL bit 8 holds the picture until then
 SLOW static void segs_draw(void) {
-    put(R_TRACE_CTRL, (uint16_t)(ctrl_now() | CTRL_GATHER));
+    ctrl_put((uint16_t)(ctrl_now() | CTRL_GATHER));
     for (unsigned k = 1; k <= fh.seg.held; k++) {
         seg_show(k == fh.seg.held ? fh.seg.shown : k < fh.seg.shown ? k : k + 1U);
         uint32_t at = board_millis();
         while ((fpga_read(R_TRACE_CTRL) & CTRL_PASS) && board_millis() - at < SEG_PASS_MS) {}
         board_watchdog_feed();
     }
-    put(R_TRACE_CTRL, ctrl_now());
+    ctrl_put(ctrl_now());
     fh.seg.drawn = true;
     fh.kept_at = board_millis();
 }
@@ -1389,6 +1429,7 @@ SLOW static void seg_stopped(void) {
 }
 
 static void meas_poll(struct scope_hw_status *st);
+static void curve_poll(uint32_t now);
 static void fh_run(bool run);
 
 static void att_poll(uint32_t now) {
@@ -1480,6 +1521,7 @@ static void fh_poll(struct scope_hw_status *st) {
     fh.armed_seen = armed;
     fh.armed_at = now;
     if (fh.waits > fh.wait_ms) fh.waited = true;
+    curve_poll(board_millis());
     *st = (struct scope_hw_status){.r3e = !fh.run, .r3c = s, .stopped = !fh.run, .triggered = fh.rec.real && !fh.waited};
     meas_poll(st);
 }
@@ -1585,12 +1627,15 @@ static void fh_persist(bool on) {
     persist_check();
 }
 
-static bool fh_can_sinc(void) { return fh.can_sinc; }
-SLOW static void fh_sinc(bool on) {
+static bool fh_can_sinc(void) { return fh.can_sinc || fh.mcu; }
+SLOW static void sinc_again(void) {
     struct look o;
-    fh.lines = !on;
     look_of(&o);
-    if (!o.curve != !fh.look.curve) view_write();  // else nothing on the screen changes
+    if (!o.curve != !fh.look.curve) view_write();  // else nothing the FPGA draws changes
+}
+SLOW static void fh_sinc(bool on) {
+    fh.lines = !on;
+    sinc_again();
 }
 
 static bool fh_can_thin(void) { return fh.can_thin; }
@@ -1755,6 +1800,8 @@ static bool overtaken(void) {
 }
 
 static void screen_once(int ch, int8_t *dst, unsigned n);
+static void captures_wait(void);
+static void captures_go(void);
 
 // The 600 screen points as the shown pass drew them (POINTS_DATA's top bytes, before gain and position), read between
 // two equal MEAS_SEQ: 300 reads, against a record readout's up to thousands. False if no pass of the record shows.
@@ -1783,7 +1830,7 @@ static int fh_screen(int ch, int8_t *dst, unsigned n) {
     if (!fh.rec.ok) return -1;
     struct view v;
     view_of(&v);
-    bool points = n == 2 * COLS && !v.l.roll && (!v.l.hres || meas_unit(&v.l) == 256.0f);
+    bool points = n == 2 * COLS && !v.l.roll && !(fh.mcu && curved(&v)) && (!v.l.hres || meas_unit(&v.l) == 256.0f);
     if ((!points || !screen_points(ch, dst)) && segs_run()) {  // nothing is halted: it would empty the memory
         int k = 0;
         do {
@@ -1791,17 +1838,16 @@ static int fh_screen(int ch, int8_t *dst, unsigned n) {
             screen_once(ch, dst, n);
         } while (!seg_whole());
     } else if (!points || !screen_points(ch, dst)) {
-        bool halted = false;
+        bool waiting = false;
         for (int k = 0; k < READ_TRIES; k++) {
             screen_once(ch, dst, n);
             if (!overtaken()) break;
-            if (live() && !halted) {  // they complete faster than one is read: halted for the new one's read
-                put(R_ACQ_CMD, CMD_STOP);
-                take_done(false);
-                halted = true;
+            if (live() && !waiting) {
+                captures_wait();
+                waiting = true;
             }
         }
-        if (halted) begin();
+        if (waiting) captures_go();
     }
     sc.info.readouts++;
     return (int)n;
@@ -1816,41 +1862,219 @@ static bool point_at(struct reader *r, int64_t k, int32_t v[2]) {
     return true;
 }
 
-// The curve as trace_sinc.v draws it: 1,201 values, four a column, each column spanning the four from its left edge on and
-// the next column's first; a value outside the record is none, its end points standing for those the filter wants past them
-SLOW static void screen_curve(const struct view *v, int ch, int8_t *dst, unsigned n) {
-    struct reader r;
-    rd_begin(&r, &v->l, ch);
-    int16_t p[SINC_POINTS];
-    int64_t at = v->start256 * 1024 + (1 << 11), last = r.to - 1, have = INT64_MIN;  // 1/2^18 point, half a step on
-    int mx = INT16_MIN, mn = INT16_MAX;
-    for (unsigned k = 0; k <= CURVE_VALUES * (n / 2U); k++, at += v->l.step) {
-        int64_t t = floor_div(at, 1 << 18);
-        unsigned step = (unsigned)((uint64_t)at >> 12) & (SINC_STEPS - 1U);
-        bool in = !r.none && t >= 0 && (t < last || (t == last && !step));
-        int y = 0;
-        if (in) {
-            unsigned i = 0;
-            if (t == have + 1) {
-                memmove(p, p + 1, sizeof p - sizeof p[0]);
-                i = SINC_POINTS - 1U;
-            }
-            for (; t != have && i < SINC_POINTS; i++) {
-                int64_t q = t - SINC_BEFORE + i;
-                int8_t c = rd_value(&r, q < 0 ? 0 : q > last ? last : q);
-                p[i] = wide(&v->l) ? r.sum : (int16_t)(c * 256);  // an average: 256 a count
-            }
-            have = t;
-            y = sinc_value(p, step);
-            mx = y > mx ? y : mx;
-            mn = y < mn ? y : mn;
+// ---- the curve worked out here (docs/hds2202s-curve.md) ----
+
+// A picture's points, each channel's from SINC_BEFORE before column 0's left edge on, and the places in them
+static int16_t pts[2][CURVE_POINTS];
+struct places {
+    int32_t at, from, to;  // sinc_columns takes them: the first, and the record's
+};
+
+// The record's words one after another: 8 bits a sample, both channels of one or two samples of the only one
+static void points_fast(const struct layout *l, int32_t a, int32_t b, int16_t *pa, int16_t *pb) {
+    int32_t n = b - a + 1;
+    if (l->uv == 1) {
+        put(R_RD_POS, (uint16_t)a);
+        for (; n > 0; n--) {
+            uint32_t w = fpga_read(R_RD_DATA);
+            *pa++ = (int16_t)(uint16_t)(w << 8);
+            *pb++ = (int16_t)(uint16_t)(w & 0xFF00U);
         }
-        if (k == 0 || k % CURVE_VALUES) continue;
-        dst[k / 2U - 2U] = mx < mn ? 0 : (int8_t)floor_div(mx, 256);
-        dst[k / 2U - 1U] = mx < mn ? 0 : (int8_t)floor_div(mn, 256);
-        mx = in ? y : INT16_MIN;
-        mn = in ? y : INT16_MAX;
+        return;
     }
+    put(R_RD_POS, (uint16_t)(a >> 1));
+    if (a & 1) *pa++ = (int16_t)(uint16_t)(fpga_read(R_RD_DATA) & 0xFF00U), n--;
+    for (; n > 0; n -= 2) {
+        uint32_t w = fpga_read(R_RD_DATA);
+        *pa++ = (int16_t)(uint16_t)(w << 8);
+        if (n > 1) *pa++ = (int16_t)(uint16_t)(w & 0xFF00U);
+    }
+}
+
+// The points of channel ch, or of both (0); the record's first and last stand for those past its ends. No place (from and
+// to 0) where the view lies outside the record, or the record hasn't the channel
+static void points_read(const struct view *v, int ch, struct places *p) {
+    const struct layout *l = &v->l;
+    *p = (struct places){0};
+    int64_t t0 = floor_div(v->start256, 256), last = (int64_t)l->len - 1;
+    int64_t far = t0 - SINC_BEFORE + ((l->step * COLS) >> 16) + 1 + SINC_POINTS;  // the last read
+    if (t0 > last || far < 0 || (ch == 2 && l->one)) return;
+    int32_t first = (int32_t)t0 - SINC_BEFORE, end = (int32_t)far;
+    int32_t a = first < 0 ? 0 : first, b = far > last ? (int32_t)last : end;
+    p->at = (int32_t)(v->start256 - t0 * 256) * 1024 + (1 << 11);  // half a step on
+    p->from = t0 < 0 ? (int32_t)-t0 * SINC_ONE : 0;
+    p->to = (last - t0 > 1000 ? 1000 : (int32_t)(last - t0)) * SINC_ONE + (1 << 12);  // to the last point itself
+    if (l->uw == 1 && !wide(l) && !segs_run()) {
+        points_fast(l, a, b, pts[0] + (a - first), pts[1] + (a - first));
+    } else {
+        for (int k = 0; k < (l->one ? 1 : 2); k++) {
+            struct reader r;
+            if (ch && ch != k + 1) continue;
+            rd_begin(&r, l, k + 1);
+            for (int32_t i = a; i <= b; i++) {
+                int8_t c = rd_value(&r, i);
+                pts[k][i - first] = wide(l) ? r.sum : (int16_t)(c * 256);  // an average: its 16 bits
+            }
+        }
+    }
+    for (int k = 0; k < 2; k++) {
+        for (int32_t i = first; i < a; i++) pts[k][i - first] = pts[k][a - first];
+        for (int32_t i = b + 1; i <= end; i++) pts[k][i - first] = pts[k][b - first];
+    }
+}
+
+#define CURVE_PART 25U  // columns worked out at a time: one more value each
+
+// The 300 columns as (max, min) of the curve trace_sinc.v draws, 1,201 values; 0 without one
+SLOW static void screen_curve(const struct view *v, int ch, int8_t *dst, unsigned n) {
+    struct places p;
+    n = n > 2U * COLS ? 2U * COLS : n;  // the screen's columns are all there is
+    points_read(v, ch, &p);
+    struct sinc_span s[CURVE_PART];
+    for (unsigned c = 0; c < n / 2U; c += CURVE_PART) {
+        unsigned some = n / 2U - c < CURVE_PART ? n / 2U - c : CURVE_PART;
+        sinc_columns(pts[ch == 2], p.at + (int32_t)(c * SINC_VALUES * v->l.step), v->l.step, p.from, p.to, s, some);
+        for (unsigned i = 0; i < some; i++, dst += 2) {
+            bool none = s[i].hi < s[i].lo;
+            dst[0] = none ? 0 : (int8_t)floor_div(s[i].hi, 256);
+            dst[1] = none ? 0 : (int8_t)floor_div(s[i].lo, 256);
+        }
+    }
+}
+
+// Captures that follow by themselves come faster than one is read: the next one waits, and the trigger runs on. An image
+// without that has to stop them, which starts holdoff and the AC mean anew; begin() is their way on
+static void captures_wait(void) {
+    if (fh.can_mcu) {
+        put(R_ACQ_CMD, CMD_PAUSE);
+        return;
+    }
+    cv.stops++;
+    put(R_ACQ_CMD, CMD_STOP);
+    take_done(false);
+}
+static void captures_go(void) {
+    if (fh.can_mcu) put(R_ACQ_CMD, 0);
+    else begin();
+}
+
+// The points of one record: the newest, or with segments the one picked
+static bool curve_read(struct view *v, struct places *p) {
+    bool waiting = false, ok = false;
+    for (int k = 0; k < READ_TRIES && !ok; k++) {
+        if (segs_run() ? !seg_held() && !seg_pick() : !fh.rec.ok) break;
+        view_of(v);
+        if (!curved(v)) break;
+        points_read(v, 0, p);
+        if (segs_run()) {
+            ok = seg_whole();
+            continue;
+        }
+        (void)fpga_read(R_ACQ_STATUS);  // a new record is read some 20 clocks before ACQ_RECORDS counts it
+        ok = !overtaken();
+        if (ok) break;
+        cv.again++;
+        if (live() && !waiting) {
+            captures_wait();
+            waiting = true;
+        }
+    }
+    if (waiting) captures_go();
+    return ok;
+}
+
+// Channel k's rows into slot k: worked out first, so that the panel sees them change at once
+static void curve_slot(unsigned k, const struct view *v, const struct places *p) {
+    uint16_t rows[COLS];
+    struct sinc_span s[CURVE_PART];
+    struct sinc_pen pen = {.gain = fh.look.gain[k], .pos = (int16_t)fh.look.pos[k], .thin = fh.look.thin};
+    sinc_pen_up(&pen);
+    for (unsigned c = 0; c < COLS; c += CURVE_PART) {
+        sinc_columns(pts[k], p->at + (int32_t)(c * SINC_VALUES * v->l.step), v->l.step, p->from, p->to, s, CURVE_PART);
+        sinc_rows(&pen, s, CURVE_PART, rows + c);
+    }
+    put(R_REF_IDX, (uint16_t)(k << 9));
+    for (unsigned c = 0; c < COLS; c++) put(R_REF_DATA, rows[c]);
+    fh.ref_idx = (uint16_t)((k ^ 1U) << 9);
+}
+
+static bool curve_draw(void) {
+    struct view v;
+    struct places p;
+    uint32_t t0 = ticks();
+    if (!curve_read(&v, &p)) return false;
+    cv.used = true;
+    cv.have = CTRL_CH1 | (v.l.one ? 0U : fh.ctrl & CTRL_CH2);
+    for (unsigned k = 0; k < REF_SLOTS; k++)
+        if (cv.have >> k & 1U) curve_slot(k, &v, &p);
+    cv.pictures++;
+    cv.ticks = ticks() - t0;
+    cv.ticks_max = cv.ticks > cv.ticks_max ? cv.ticks : cv.ticks_max;
+    return true;
+}
+
+// REF_SHOW, and the channels' own rows shown or not, as the curve is
+static void curve_show(void) {
+    uint8_t show = cv.want && cv.have ? (uint8_t)(REF_CURVE | (cv.have & fh.ctrl)) : 0U;
+    if (show != cv.show) put(R_REF_SHOW, fh.can_mcu ? show : show & 3U);
+    cv.show = show;
+    if (!((ctrl_now() ^ fh.ctrl_put) & (CTRL_CH1 | CTRL_CH2))) return;
+    set_note();
+    ctrl_put(ctrl_now());
+}
+
+static bool curve_wanted(void) {
+    struct view v;
+    if (!fh.mcu || fh.lines || (fh.seg.all && !fh.run)) return false;
+    view_of(&v);
+    return curved(&v);
+}
+
+// Each poll: the slots taken as the view needs them, once the references are out of them (refs_app.c has the MCU draw all
+// four), and a picture of the newest record: 20 a second while running, one for each change while stopped
+static void curve_poll(uint32_t now) {
+    if (!fh.mcu && !cv.want) return;
+    bool want = curve_wanted();
+    if (want != cv.want) cv.have = 0, cv.stale = true;
+    cv.want = want;
+    if (fh.cap.avg && fh.run) cv.stale = true;  // it goes on changing
+    bool due = want && cv.stale && !cv.refs && !sc.paused && (!live() || fh.joined) && (!fh.run || !cv.have || now - cv.at >= CURVE_MS);
+    if (due && (segs_run() || fh.rec.ok) && !(fpga_read(R_SHOT_ON) & 1U)) {
+        cv.stale = false;  // a record may come meanwhile
+        cv.at = now;
+        if (!curve_draw()) cv.stale = true;
+    }
+    curve_show();
+}
+
+SLOW static void curve_setup(void) {
+    fh.can_mcu = false;
+    if (!fh.can_sinc || cv.forced) {  // the images of the other models have it only for a trial
+        put(R_REF_SHOW, REF_CURVE);
+        fh.can_mcu = (fpga_read(R_REF_SHOW) & REF_CURVE) != 0;
+        put(R_REF_SHOW, 0);
+    }
+    fh.mcu = cv.forced || (!fh.can_sinc && fh.can_mcu);
+    cv.have = cv.show = 0;
+}
+
+// The references go back into the slots with the next frame's fill
+SLOW static void fh_curve_force(bool on) {
+    if (on == cv.forced) return;
+    cv.forced = on;
+    cv.again = cv.stops = cv.pictures = cv.ticks_max = 0;
+    if (fh.off) return;
+    cv.used = true;  // REF_SHOW is written: the references' side has to again
+    put(R_REF_SHOW, 0);
+    curve_setup();
+    cv.want = false;
+    curve_show();
+    sinc_again();
+}
+
+SLOW static void fh_curve(struct scope_curve *c) {
+    *c = (struct scope_curve){.forced = cv.forced, .mcu = fh.mcu, .colours = fh.can_mcu, .on = cv.show != 0, .pictures = cv.pictures,
+                              .again = cv.again, .stops = cv.stops, .ticks = cv.ticks, .ticks_max = cv.ticks_max};
 }
 
 // Each column spans its points and the trace's value at both edges, between two points in proportion, as trace_cols.v:
@@ -2189,8 +2413,16 @@ static void fh_ref_column(unsigned slot, int x, int top, int bottom) {
     fh.ref_idx = c == (int)COLS - 1 ? (uint16_t)((slot ^ 1U) << 9) : (uint16_t)(idx + 1U);
 }
 
-static void fh_ref_show(unsigned mask) { put(R_REF_SHOW, (uint16_t)(mask & 3U)); }
-static unsigned fh_ref_slots(void) { return fh.off ? 0U : REF_SLOTS; }  // another map's: the MCU draws them all
+static void fh_ref_show(unsigned mask) {
+    put(R_REF_SHOW, (uint16_t)(mask & 3U));
+    cv.refs = (uint8_t)(mask & 3U);
+}
+// None under another map's, nor while the MCU's curve has them and until fh_ref_left said that what they held is forgotten
+static unsigned fh_ref_slots(void) { return fh.off || cv.want || cv.used ? 0U : REF_SLOTS; }
+static void fh_ref_left(void) {
+    cv.refs = 0;
+    cv.used = false;
+}
 
 // ---- boot ----
 
@@ -2216,6 +2448,8 @@ SLOW static void fh_init(void) {
     fh.ls = (have & SCOPE_HW_F_LS) != 0;
     bool kin = fh.ls == sc.ls200 && (!fh.ls || scope_hw_read_ours());  // the HDS2202S comes here under any image
     fh.off = version != MAP_VERSION || BENCH_LOCKED || !kin;
+    cv.want = cv.used = false;  // the gateware shows no slot: refs_app.c loads them anew
+    cv.refs = 0;
     if (fh.off) {
         adc_ls_forget();
         fh.down = down;  // the clock lost again meanwhile: not up yet, so gwfault.c goes on
@@ -2250,6 +2484,7 @@ SLOW static void fh_init(void) {
     fh.can_extremes = (have & SCOPE_HW_F_EXTREMES) != 0;
     fh.can_persist = (have & SCOPE_HW_F_PERSIST) != 0;
     fh.can_sinc = (have & SCOPE_HW_F_INTERP) != 0;
+    curve_setup();
     fh.can_thin = (have & SCOPE_HW_F_THIN) != 0;  // the HDS2202S's image has it without the curve
     fh.can_trgout = (have & SCOPE_HW_F_TRGOUT) != 0;
     sc.trig.gen = sc.trig.gen && fh.can_trgout;
@@ -2271,6 +2506,7 @@ SLOW static void fh_init(void) {
     uint16_t used = fh.ls ? SCOPE_HW_FEATURES_LS : SCOPE_HW_FEATURES_USED;
     if ((have & used) != used)
         log_printf("FreeHDS gateware: an older image than this build expects, features %04X", have);
+    if (fh.ls && !fh.can_mcu) log_printf("FreeHDS gateware: this image can't show the MCU's sin(x)/x curve: straight lines");
 }
 
 // The stored settings are in: FE_ATT once, naming only a channel whose line differs from the lines found at boot
@@ -2455,6 +2691,9 @@ const struct scope_hw scope_hw_fh = {
     .ref_slots = fh_ref_slots,
     .ref_column = fh_ref_column,
     .ref_show = fh_ref_show,
+    .ref_left = fh_ref_left,
+    .curve_force = fh_curve_force,
+    .curve = fh_curve,
     .record = fh_record,
     .wait_stop = fh_wait_stop,
     .trace = fh_trace,

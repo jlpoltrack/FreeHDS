@@ -42,6 +42,8 @@ static unsigned n_sent;
 static uint16_t low, pos_dac[2];
 static unsigned shorter = 1;  // zero(): its 160 ms records taken this many times faster behind the backend
 static bool older;  // FEATURES reads as the image before averaging
+static bool no_show;  // an image without REF_SHOW's bit 2
+static unsigned n_start, n_stop, n_pause;  // ACQ_CMD's
 uint16_t fpga_read(uint8_t index) { return index == 0x0F && older ? gw_read(index) & (uint16_t)~SCOPE_HW_F_AVERAGE : gw_read(index); }
 void fpga_write(uint8_t index, uint16_t value) {
     if (older) CHECK(index != 0x28 && !(index == 0x11 && (value & 0x200)));
@@ -52,6 +54,8 @@ void fpga_write(uint8_t index, uint16_t value) {
         sent[n_sent++].word = (uint32_t)(index == 0x5A ? value : value & 0xFFU) << 16 | low;
     }
     if (index == 0x62 || index == 0x63) pos_dac[index - 0x62] = value;
+    if (index == 0x10) n_start += value & 1, n_stop += value >> 1 & 1, n_pause += value >> 3 & 1;
+    if (index == 0xD9 && no_show) value &= 3;
     gw_write(index, index == 0x12 && value >= 100 ? (uint16_t)(value / shorter) : value);
 }
 uint32_t board_millis(void) { return gw_millis() + skip; }
@@ -323,9 +327,9 @@ static unsigned lit(void) {  // CH1's pixels
     for (unsigned i = 0; i < 320 * 240; i++) n += px[i] == 0xF800;
     return n;
 }
-// The thin pen without the curve, which this image hasn't
+// The thin pen, of lines
 static void thin(void) {
-    CHECK(scope_can_thin() && !scope_can_sinc() && !scope_set_sinc(true));
+    CHECK(scope_can_thin() && scope_can_sinc() && scope_set_sinc(false));
     scope_set_display(2, false);
     streams((struct sig){.period = 437, .amp = 80}, NONE);
     scope_set_timebase(tb_of("100ns"));
@@ -337,7 +341,258 @@ static void thin(void) {
     unsigned slim = lit();
     printf("CH1's pixels: %u wide, %u thin\n", wide, slim);
     CHECK(slim >= 298 && slim + 2 * 290 < wide);
-    CHECK(scope_set_thin(false) && fpga_read(0xDD) == 0);
+    CHECK(scope_set_thin(false) && fpga_read(0xDD) == 0 && scope_set_sinc(true));
+    slow_signals();
+}
+
+// ---- the sin(x)/x curve, which the MCU works out (docs/hds2202s-curve.md) ----
+
+static void rows_of(int *top, int *bottom) {
+    const uint16_t *px = gw_panel_frame();
+    *top = 999, *bottom = -1;
+    for (int y = 20; y < 220; y++)
+        for (int x = 12; x < 311; x++)
+            if (px[y * 320 + x] == 0xF800) *top = y < *top ? y : *top, *bottom = y;
+}
+
+// Columns of a channel whose thin trace isn't the sine's own, `most` rows off or missing; the trigger is CH1's, rising
+static unsigned off_sine(int ch, double most) {
+    const uint16_t *px = gw_panel_frame(), colour = ch == 2 ? 0x07E0 : 0xF800;
+    struct scope_window w;
+    scope_window(&w);
+    const struct sig *a = &sig[0], *s = &sig[ch - 1];
+    double t0 = asin(level_now() / a->amp) / (2 * M_PI) * a->period - a->phase + s->phase;  // of the trigger, in its period
+    unsigned bad = 0;
+    for (int c = 0; c < 299; c++) {
+        double hi = -999, lo = 999;
+        for (int k = -8; k <= 8; k++) {
+            double v = s->amp * sin(2 * M_PI * (t0 + (c - w.trig_col + k / 16.0) * w.col_s * 1e9) / s->period);
+            hi = fmax(hi, v), lo = fmin(lo, v);
+        }
+        bool seen = false, stray = false;
+        for (int y = 20; y < 220; y++) {
+            uint16_t is = px[y * 320 + 12 + c];
+            bool near = y >= 119 - hi - most && y <= 119 - lo + most;
+            seen = seen || (near && (is == colour || is == 0xF800));  // CH1's is drawn over CH2's
+            stray = stray || (is == colour && !near);
+        }
+        bad += stray || !seen;
+    }
+    return bad;
+}
+static void fast_signals(void) {  // 143 MHz: seven samples a period
+    streams((struct sig){.period = 7, .amp = 90}, (struct sig){.period = 7, .amp = 60, .phase = 2});
+}
+static struct scope_curve curve_now(void) {
+    struct scope_curve c;
+    CHECK(scope_curve(&c) && !c.forced && c.stops == 0);
+    return c;
+}
+
+// Stopped: at every timebase to a sample a column, one channel and two, with lines the crests are missed; one picture a change
+static void curve(void) {
+    static const unsigned ns[] = {1, 2, 5, 10, 20, 25};
+    CHECK(scope_can_sinc() && scope_sinc() && scope_set_vernier(true) && scope_set_thin(true));
+    fast_signals();
+    for (int two = 1; two >= 0; two--) {
+        scope_set_display(2, two);
+        scope_set_trigger_uv(0);
+        scope_set_timebase(timebase_of_ns(2));
+        single();
+        for (unsigned k = 0; k < 6; k++) {
+            CHECK(scope_set_timebase(timebase_of_ns(ns[k])));
+            wait_drawn();
+            unsigned n = curve_now().pictures, a = off_sine(1, 4), b = two ? off_sine(2, 4) : 0;
+            CHECK(curve_now().on && fpga_read(0xD9) == (two ? 7 : 5) && (fpga_read(0xD0) & 3) == 0 && fpga_read(0xDD) == 2);
+            run_ms(100);
+            CHECK(curve_now().pictures == n);  // no more of them until something changes
+            CHECK(scope_set_sinc(false) && !scope_sinc());
+            wait_drawn();
+            unsigned l = off_sine(1, 4);
+            CHECK(fpga_read(0xD9) == 0 && (fpga_read(0xD0) & 3) == (two ? 3 : 1) && scope_set_sinc(true));
+            printf("%u ns/div, %s: %u and %u columns off the sine, %u as lines\n", ns[k], two ? "two channels" : "one", a, b, l);
+            CHECK(a == 0 && b == 0 && l > 50);
+        }
+        CHECK(scope_set_timebase(timebase_of_ns(50)));  // two samples a column: lines
+        wait_drawn();
+        CHECK(!curve_now().on && fpga_read(0xD9) == 0 && (fpga_read(0xD0) & 3) == (two ? 3 : 1));
+        CHECK(scope_set_timebase(timebase_of_ns(5)) && scope_set_hoff(50));
+        wait_drawn();
+        CHECK(curve_now().on && off_sine(1, 4) == 0 && scope_set_hoff(0));
+        if (two) {  // a channel off, and back
+            scope_set_display(2, false);
+            scope_poll();
+            CHECK(fpga_read(0xD9) == 5);
+            scope_set_display(2, true);
+        }
+    }
+    // The pen of three; what a host reads is the curve's too: past the samples' highest
+    CHECK(scope_set_thin(false) && scope_set_timebase(timebase_of_ns(5)));
+    wait_drawn();
+    int8_t pts[600];
+    CHECK(curve_now().on && scope_read_screen(1, pts, 600) == 600);
+    int hi = -200, of = -200;
+    for (int k = 0; k < 600; k++) hi = pts[k] > hi ? pts[k] : hi;
+    CHECK(scope_set_sinc(false) && scope_read_screen(1, pts, 600) == 600 && scope_set_sinc(true));
+    for (int k = 0; k < 600; k++) of = pts[k] > of ? pts[k] : of;
+    printf("the points' highest: %d, of lines %d\n", hi, of);
+    CHECK(hi >= 89 && hi <= 91 && of < hi);
+    scope_set_vernier(false);
+    scope_set_trigger_uv(80000);
+    slow_signals();
+}
+
+// Running: 20 pictures a second, each of one record, and never a capture stopped for it; the dim band of lines behind;
+// position, V/div and timebase; Stop, Single, persistence, segments
+static void curve_running(void) {
+    fast_signals();
+    scope_set_display(2, true);
+    scope_set_trigger_uv(0);
+    scope_set_thin(true);
+    scope_set_timebase(tb_of("5.0ns"));
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_run(true);
+    run_ms(300);  // the trigger's place still moves with the gains until then
+    CHECK(curve_now().on && fpga_read(0xD9) == 7 && (fpga_read(0xD0) & 0x83) == 0x83);
+    unsigned starts = n_start, stops = n_stop, waits = n_pause;
+    struct scope_curve a = curve_now();
+    uint16_t n0 = fpga_read(0x19);
+    unsigned wrong = 0;
+    for (int k = 0; k < 10; k++) {
+        run_ms(100);
+        wrong += off_sine(1, 5) + off_sine(2, 5);
+    }
+    struct scope_curve b = curve_now();
+    printf("running: %u pictures in a second, %u reads again, %u waits, %u starts, %u stops, %u captures; %u columns off the sines\n",
+           (unsigned)(b.pictures - a.pictures), (unsigned)(b.again - a.again), n_pause - waits, n_start - starts, n_stop - stops,
+           (uint16_t)(fpga_read(0x19) - n0), wrong);
+    CHECK(b.pictures - a.pictures >= 18 && b.pictures - a.pictures <= 20 && wrong == 0);
+    CHECK(n_start == starts && n_stop == stops && b.again > a.again);
+    // Longer reads, one channel: overtaken more often
+    CHECK(scope_set_timebase(tb_of("20ns")));
+    run_ms(200);
+    starts = n_start, stops = n_stop, waits = n_pause;
+    run_ms(500);
+    CHECK(n_start == starts && n_stop == stops && n_pause > waits && curve_now().on);
+    CHECK(scope_set_timebase(tb_of("5.0ns")) && scope_set_vdiv_vernier(1, true) && scope_set_vdiv_uv(1, 190000));  // of 200 mV's gain
+    run_ms(100);
+    int top, bottom;
+    rows_of(&top, &bottom);
+    printf("190 mV/div: rows %d to %d\n", top, bottom);
+    CHECK(abs(top - (119 - 90 * 200 / 190)) <= 2 && abs(bottom - (119 + 90 * 200 / 190)) <= 2);
+    CHECK(scope_set_vdiv_vernier(1, false));
+    CHECK(scope_set_timebase(tb_of("1.0us")));
+    run_ms(60);
+    CHECK(!curve_now().on && fpga_read(0xD9) == 0 && (fpga_read(0xD0) & 3) == 3);
+    CHECK(scope_set_timebase(tb_of("5.0ns")));
+    run_ms(100);
+    CHECK(curve_now().on);
+
+    scope_run(false);  // the frame's captures stay dim, the last one's curve bright
+    CHECK(until(stopped, 100));
+    run_ms(40);
+    CHECK(curve_now().on && (fpga_read(0xD0) & 3) == 3 && off_sine(1, 5) == 0);
+    CHECK(scope_set_hoff(20));
+    wait_drawn();
+    CHECK((fpga_read(0xD0) & 3) == 0 && off_sine(1, 5) == 0 && scope_set_hoff(0));
+    single();
+    wait_drawn();
+    CHECK(curve_now().on && off_sine(1, 5) == 0 && off_sine(2, 5) == 0);
+
+    CHECK(scope_set_persist(true));
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_run(true);
+    run_ms(400);
+    CHECK(curve_now().on && fpga_read(0xDC) == 1);
+    scope_run(false);
+    CHECK(until(stopped, 100));
+    run_ms(40);
+    CHECK(scope_set_persist(false));
+    run_ms(40);
+
+    CHECK(scope_set_segments_n(1) && scope_set_segments(true));
+    single();
+    wait_drawn();
+    struct scope_segs s;
+    scope_segs(&s);
+    CHECK(curve_now().on && s.held > 1 && off_sine(1, 5) == 0 && scope_segment_show(1, false));
+    wait_drawn();
+    CHECK(curve_now().on && off_sine(1, 5) == 0 && scope_segment_show(1, true));
+    run_ms(2);
+    CHECK(!curve_now().on && fpga_read(0xD9) == 0 && scope_set_segments(false));
+    scope_set_thin(false);
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_set_trigger_uv(80000);
+    slow_signals();
+}
+
+// An image without the bit: straight lines as before, the setting refused but kept, no slot written
+static void curve_older(void) {
+    no_show = true;
+    scope_init();
+    start_up();
+    CHECK(up() && !scope_can_sinc() && !scope_set_sinc(false) && scope_sinc());
+    fast_signals();
+    scope_set_display(2, true);
+    scope_set_trigger_uv(0);
+    scope_set_timebase(tb_of("5.0ns"));
+    scope_run(true);
+    run_ms(200);
+    CHECK(!curve_now().mcu && !curve_now().on && fpga_read(0xD9) == 0 && (fpga_read(0xD0) & 3) == 3 && scope_ref_slots() == 2 && n_pause == 0);
+    no_show = false;
+    scope_init();
+    start_up();
+    scope_run(true);
+    run_ms(200);
+    CHECK(scope_can_sinc() && scope_sinc() && curve_now().on);
+    scope_set_trigger_uv(80000);
+    slow_signals();
+}
+
+// Why captures wait for a read and aren't stopped: a start begins the AC mean and holdoff anew. The value at the trigger of
+// the first record after each, on a 1 MHz sine that rides on 15 kHz (AC), and in bursts with a holdoff to the next one
+static int first_after(int how) {
+    gw_run_us(100 + (uint32_t)(rand() % 200));
+    if (how) {
+        fpga_write(0x10, how);
+        gw_run_clocks(20 + (uint64_t)(rand() % 6000));
+    }
+    uint16_t n = fpga_read(0x19);
+    if (how) fpga_write(0x10, how == 2 ? 1 : 0);
+    for (uint64_t end = gw_time_ns() + 3000000; fpga_read(0x19) == n && gw_time_ns() < end;) {}
+    fpga_write(0x70, fpga_read(0x14));
+    return (int8_t)(fpga_read(0x71) & 0xFF);
+}
+static int spread(const char *what, int how) {
+    int mn = 999, mx = -999;
+    for (int k = 0; k < 40; k++) {
+        int v = first_after(how);
+        mn = v < mn ? v : mn, mx = v > mx ? v : mx;
+    }
+    printf("%s, %s: %d to %d at the trigger\n", what, how == 2 ? "after a stop and a start" : how ? "after a wait" : "left alone", mn, mx);
+    return mx - mn;
+}
+static void waiting(void) {
+    scope_set_display(2, true);
+    scope_set_trigger_uv(0);
+    scope_set_timebase(tb_of("5.0ns"));
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
+    CHECK(scope_set_sinc(false));
+    streams((struct sig){.period = 40000, .amp = 1}, NONE);  // ten pulses 1 us apart, each a count lower, every 40 us
+    for (int n = 0; n < 40000; n++) memo[0][n] = n < 10000 && n % 1000 < 500 ? (int8_t)(60 - n / 1000 * 4) : -60;
+    CHECK(scope_set_holdoff(39000));
+    scope_run(true);
+    run_ms(30);
+    CHECK(spread("bursts, holdoff", 0) == 0 && spread("bursts, holdoff", 8) == 0 && spread("bursts, holdoff", 2) >= 4);
+    CHECK(scope_set_holdoff(0));
+    streams((struct sig){.period = 65000, .amp = 1}, NONE);
+    for (int n = 0; n < 65000; n++) memo[0][n] = (int8_t)lround(50 * sin(2 * M_PI * n / 1000) + 50 * sin(2 * M_PI * n / 65000));
+    CHECK(scope_set_coupling(SCOPE_TC_AC));
+    scope_run(true);
+    run_ms(60);
+    CHECK(spread("AC", 0) <= 6 && spread("AC", 8) <= 6 && spread("AC", 2) > 20);
+    CHECK(scope_set_coupling(SCOPE_TC_DC) && scope_set_sinc(true));
+    scope_set_trigger_uv(80000);
     slow_signals();
 }
 static void traces(void) {
@@ -367,14 +622,7 @@ static void traces(void) {
 
 // Timebase > Fine and Channel > Fine: records at the fastest rate that holds 16 divisions of any timebase, drawn there; a
 // V/div between the steps drawn by the display's gain, with nothing sent to the converter, running and stopped. The
-// sin(x)/x curve is refused: its image draws lines
-static void rows_of(int *top, int *bottom) {
-    const uint16_t *px = gw_panel_frame();
-    *top = 999, *bottom = -1;
-    for (int y = 20; y < 220; y++)
-        for (int x = 12; x < 311; x++)
-            if (px[y * 320 + x] == 0xF800) *top = y < *top ? y : *top, *bottom = y;
-}
+// image's own curve stays off: TRACE_INTERP bit 0 isn't taken
 static void fine(void) {
     static const struct { unsigned ns; double two, one; } want[] = {
         {13, 1e9, 1e9}, {1100, 1e9, 1e9}, {2350, 500e6, 1e9}, {3470, 500e6, 1e9}, {7300, 250e6, 500e6}, {13000, 125e6, 250e6}, {47000, 125e6 / 3, 125e6 / 2}};
@@ -439,7 +687,6 @@ static void fine(void) {
     CHECK(n_sent == sent0 && fpga_read(0x61) == lines);
     CHECK(scope_set_vdiv_vernier(1, false) && sc.ch1.uv == 100000 && scope_set_range_ch(1, 3));
 
-    CHECK(!scope_can_sinc() && !scope_set_sinc(true));
     fpga_write(0xDD, 1);
     CHECK(fpga_read(0xDD) == 0);
     scope_set_trigger_uv(80000);
@@ -1276,6 +1523,7 @@ static void bench(void) {
 
 static const struct { const char *name; void (*fn)(void); } parts[] = {
     {"start", start}, {"rates", rates}, {"triggers", triggers}, {"running", running}, {"traces", traces}, {"thin", thin}, {"uart", uart},
+    {"pause", waiting}, {"curve", curve}, {"curve_running", curve_running}, {"curve_older", curve_older},
     {"i2c", i2c}, {"i2c_fast", i2c_fast}, {"hires", hires}, {"hires_running", hires_running}, {"hires_segments", hires_segments},
     {"hires_roll", hires_roll}, {"hires_changes", hires_changes}, {"hires_mean", hires_mean}, {"hires_i2c", hires_i2c},
     {"averages", averages}, {"no_average", no_average}, {"fine", fine}, {"segments", segments}, {"peak", peak}, {"ranges", ranges},
