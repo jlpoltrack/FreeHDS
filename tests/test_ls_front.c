@@ -68,6 +68,7 @@ uint16_t fpga_read(uint8_t r) {
         case 0x04: return SCOPE_HW_ID1_IS;
         case 0x05: case 0x49: return 1;
         case 0x08: return 3;
+        case 0x09: return g.reg[0x09];
         case 0x0F: return g.features;
         case 0x1A: return g.running ? 3 : 0;  // armed: no record comes
         case 0x53: return (uint16_t)(g.us < g.busy_until ? 0x8000U : 0U);
@@ -228,11 +229,12 @@ static void test_rates(void) {
     CHECK(scope_trig_step_ns() == 8, "the timed kinds' step");
 }
 
-// High resolution by CIC2, the image's only filter, wherever its window may be (3 to 2^20 - 1 clocks), else Sample's setup
-static void test_hires(void) {
+// High resolution from 10 us/div: CIC2 where its window may be (3 to 2^20 - 1 clocks), past it the mean, which SCRATCH's word
+// (MEAN) asks for everywhere; faster, Sample's setup
+static void test_hires(bool mean) {
     unsigned bad = 0, summed = 0, slow = 0;
     CHECK(scope_can_hires() && scope_can_i2c() && scope_set_acq(SCOPE_ACQ_HRES), "offered with CIC2");
-    g.reg[0x09] = 0x4D4E;  // SCRATCH's wish for the mean, which this image lacks
+    g.reg[0x09] = mean ? 0x4D4E : 0;
     for (unsigned k = 0; k < 2 * 2 * scope_timebase_count(); k++) {
         bool two = k & 1U;
         scope_set_display(2, two);
@@ -242,16 +244,16 @@ static void test_hires(void) {
         uint16_t mode = g.reg[0x11], shift = g.reg[0x18];
         unsigned lg = g.reg[0x2C] & 3U;
         uint32_t win = (g.reg[0x12] | (uint32_t)g.reg[0x13] << 16) * (two ? 2U : 1U), words = (uint32_t)g.reg[0x14] + g.reg[0x15];
-        double count = (double)win * ((shift & 0x300U) == 0x100U ? win : 1) / (double)(1ULL << (shift & 63U));
-        bool sums = mode & 0x20U, far = scope_timebase_ns(k / 4U) > 2000000000ULL, wants = scope_timebase_ns(k / 4U) >= 10000 && !far;
-        bool ok = sums == wants && (!sums ? shift == 0 : lg == 0 && !(mode & 4U) && (shift >> 8) == 1 && win >= 3 && win < 1048576 && count > (shift & 63U ? 128 : 0) && count <= 256 && words <= 32768U);
+        double count = (double)win * (shift >> 8 ? win : 1) / (double)(1ULL << (shift & 63U));
+        bool sums = mode & 0x20U, far = scope_timebase_ns(k / 4U) > 2000000000ULL, wants = scope_timebase_ns(k / 4U) >= 10000;
+        bool ok = sums == wants && (!sums ? shift == 0 : lg == 0 && !(mode & 4U) && (shift >> 8) == (mean || far ? 0 : 1) && (win >= 3 && win < 1048576) == !far && count > (shift & 63U ? 128 : 0) && count <= 256 && words <= 32768U);
         if (sums && !(mode & 0x40U)) ok = ok && (double)words / (two ? 2 : 1) * win * 8 >= 16.0 * (double)scope_timebase_ns(k / 4U) * 0.99999;
         summed += sums, slow += far;
         if (!ok && bad++ < 12)
             printf("%s, %s: mode %04X, shift %04X, window %lu, %lu words, rate %u, %g a count\n", scope_timebase_name_of(k / 4U),
                    two ? "two" : "one", mode, shift, (unsigned long)win, (unsigned long)words, lg, count);
     }
-    CHECK(bad == 0 && summed > 40 && slow >= 8, "%u setups wrong, %u of high resolution, %u too slow for it", bad, summed, slow);
+    CHECK(bad == 0 && summed > 40 && slow >= 8, "%u setups wrong, %u of high resolution, %u too slow for CIC2", bad, summed, slow);
     g.reg[0x09] = 0;
     scope_set_acq(SCOPE_ACQ_SAMPLE), scope_set_sweep(SCOPE_SWEEP_AUTO), scope_set_display(2, true);
 }
@@ -545,7 +547,8 @@ int main(void) {
     test_one();
     test_lines();
     test_rates();
-    test_hires();
+    test_hires(false);
+    test_hires(true);
     test_fastest();
     run(1200);
     test_lost();
