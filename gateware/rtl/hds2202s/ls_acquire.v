@@ -296,6 +296,7 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
     reg  [15:0]   pre_n, post_n;
     reg  [15:0]   tot_n;                      // the record's words: at most SIZE, more is refused
     reg           waiting;                    // a begun capture waits in PREP for the pass reading where it would write
+    reg           paused;                     // ACQ_CMD bit 3: the next capture of a run waits, nothing cleared
     reg           n_split;                    // the capture fits half the ring: set at its start, off the bus's path
     wire          n_bank  = n_split && rec_ok && rec_split && !rec_bank;
     reg  [AW-1:0] n_mask;                     // the region it will write
@@ -306,7 +307,7 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
     reg           meet;
     initial meet = 1'b1;
     always @(posedge clk) meet <= !p_busy || ((n_base ^ p_base) & ~n_mask & ~p_mask) == {AW{1'b0}};
-    wire          clash   = p_busy && (empties || begin_now || meet);
+    wire          clash   = paused || (p_busy && (empties || begin_now || meet));
     // the shown record is written over, or all of the memory given up
     wire          loses   = empties || (!seg && !avg && (!n_split || !rec_ok || !rec_split));
     // a waiting begin goes when the pass is done; a new start or a stop drops it
@@ -480,7 +481,7 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
         {first, cfirst, rec_ok, rec_split, rec_bank, rec_one, rec_src, rec_peak} = {{(2 * AW){1'b0}}, 6'd0};
         rec_len = {(AW + 1){1'b0}};
         {rec_new, w_begin, waiting, n_split, rec_wrap} = 5'b00000;
-        {wsplit, wbank, wall, ready_d} = 4'd0;
+        {wsplit, wbank, wall, ready_d, paused} = 5'd0;
         {cnt, cnt_hi} = 48'd0;
         {start, stop, goes, started, begin_now} = 5'd0;
         {repeats, cont, rec_real, placed_d, records} = 20'd0;
@@ -505,6 +506,7 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
         v_go     <= walking && t_ok && !placed_d && !v_go;
         if (v_done || (begin_now && !cont)) walking <= 1'b0;
         else if (avg && rise) walking <= 1'b1;
+        if (wr && wa == `R_ACQ_CMD) paused <= wd[3];     // so a start or a stop ends it
         if (wr) case (wa)
             `R_ACQ_CMD: if (wd[2]) force_now <= 1'b1;
             `R_ACQ_MODE:  mode_w <= wd[9:0];
@@ -839,7 +841,7 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
 
         if (rst) begin
             {ser_w, ser_on, ser_rst} <= 18'd0;
-            waiting <= 1'b0;
+            {waiting, paused} <= 2'd0;
             mode_w <= 10'd0;
             {order_w, shift_w} <= 8'd0;
             {a1_w, al_w, avg_r, walking, v_go, v_done_d} <= 8'd0;

@@ -2,7 +2,7 @@
 // one picture a frame) and the pixels below the MCU's frame; the 600 screen points (POINTS_*), the two reference slots
 // (REF_*) and, for meas.v, the points each pass takes.
 `include "fh_regs.vh"
-module traces #(parameter AW = 15) (
+module traces #(parameter AW = 15, parameter MCU_CURVE = `FH_MCU_CURVE) (
     input               clk,
     input               rst,
     input               wr,
@@ -96,6 +96,7 @@ module traces #(parameter AW = 15) (
     wire [15:0] s_a, s_b, rd_pts;
     reg  [15:0] rd_reg;
     reg  [1:0]  r_show;                 // REF_SHOW
+    reg         r_curve;                // its bit 2, with MCU_CURVE
     reg         r_slot;                 // REF_IDX: where REF_DATA writes next
     reg  [8:0]  r_col;
     // TRACE_PERSIST: on; to be forgotten, as row 0 of a frame that shows the view applied takes the picture alone
@@ -114,6 +115,7 @@ module traces #(parameter AW = 15) (
         {r_show, r_slot, r_col, gather, w_sinc, sinc} = 15'd0;
         {p_on, p_clr, p_wipe, p_row0, p_lead} = 5'd0;
         {w_thin, thin} = 2'b00;
+        r_curve = 1'b0;
     end
     trace_cols #(.AW(AW)) cols (.clk(clk), .rst(rst), .go(go), .keep(shown && !drop), .r_mask(r_mask), .r_base(r_base),
                                 .w_begin(w_begin), .w_mask(w_mask), .w_base(w_base), .p_mask(p_mask),
@@ -125,9 +127,9 @@ module traces #(parameter AW = 15) (
                                 .busy(busy), .done(done), .t_go(begins), .t_take(m_take), .t_ea(m_ea), .t_eb(m_eb),
                                 .t_al(m_al), .t_ah(m_ah), .t_bl(m_bl), .t_bh(m_bh), .s_we(s_we), .s_col(s_col),
                                 .s_a(s_a), .s_b(s_b));
-    trace_layer layer (.clk(clk), .rst(rst), .x(x), .y(y), .show(ctrl[1:0]), .grid(ctrl[2]), .c_ch1(c_ch1),
+    trace_layer #(.MCU_CURVE(MCU_CURVE)) layer (.clk(clk), .rst(rst), .x(x), .y(y), .show(ctrl[1:0]), .grid(ctrl[2]), .c_ch1(c_ch1),
                        .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .merge(p_join), .we(we), .wa(wa_c),
-                       .wd_a(wd_a), .wd_b(wd_b), .swap(swap), .below(lay), .sx(sx), .sy(sy), .s_below(s_lay), .r_show(r_show),
+                       .wd_a(wd_a), .wd_b(wd_b), .swap(swap), .below(lay), .sx(sx), .sy(sy), .s_below(s_lay), .r_show(r_show), .curve(r_curve),
                        .c_ref(c_ref), .r_we(r_we), .r_wa({r_slot, r_col}), .r_wd(wd),
                        .p_join(p_on && !hold && (p_wipe || !p_clr)), .p_wipe(p_wipe), .p_show(p_on && !p_clr),
                        .last(p_last), .l_ok(l_ok), .l_col(l_col), .l_q(l_q));
@@ -187,7 +189,7 @@ module traces #(parameter AW = 15) (
             p_on <= wd[0];
             if (wd[1] || !p_on) p_clr <= 1'b1;
         end
-        if (wr && wa == `R_REF_SHOW) r_show <= wd[1:0];
+        if (wr && wa == `R_REF_SHOW) {r_curve, r_show} <= {wd[2] && MCU_CURVE != 0, wd[1:0]};
         if (wr && wa == `R_REF_IDX) {r_slot, r_col} <= wd[9:0];
         else if (r_we) begin                         // column 299 goes on to the other slot's 0
             r_col <= r_col == 9'd299 ? 9'd0 : r_col + 9'd1;
@@ -203,7 +205,7 @@ module traces #(parameter AW = 15) (
             `R_TRACE_GAIN_B: rd_reg <= w_gb;
             `R_TRACE_POS_A:  rd_reg <= w_pa;
             `R_TRACE_POS_B:  rd_reg <= w_pb;
-            `R_REF_SHOW:     rd_reg <= {14'd0, r_show};
+            `R_REF_SHOW:     rd_reg <= {13'd0, r_curve, r_show};
             `R_TRACE_PERSIST: rd_reg <= {14'd0, p_clr || p_wipe, p_on};
             `R_TRACE_INTERP: rd_reg <= {14'd0, w_thin, w_sinc};
             `R_REF_IDX:      rd_reg <= {6'd0, r_slot, r_col};
@@ -219,6 +221,7 @@ module traces #(parameter AW = 15) (
             {p_last, l_ok, p_again, new_d} <= 4'd0;
             {r_show, r_slot, r_col, gather} <= 13'd0;
             {p_on, p_clr, p_wipe} <= 3'd0;
+            r_curve <= 1'b0;
         end
     end
 endmodule

@@ -32,7 +32,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `0D` | OPEN | read, write (locked) | 0 | Opens the outputs group by group, after UNLOCK: bit 1 the ADC (shut, its clocks stop and its phase stays where it is), bit 2 the front end's lines, bit 3 the attenuators, bit 4 the generator (shutting it turns its output off and holds 0 V: GEN_ON 0, GEN_OFF 1, GEN_OFFSET GEN_ZERO's code). Locking closes all. The other groups of the plan come with their blocks |
 | `0E` | RESET_KEY | write | | `FA17` puts our reset on for 0.5 ms, as a lost PLL lock does: READY 0, then every register at its start value (but METER and the two a row below names), and locked. The FPGA loads nothing again. Any other value does nothing. Taken only while unlocked. For testing the firmware's recovery (`:DEBug:GATEware:FAULt RESet`). Reads 0 |
 | `0F` | FEATURES | read | `6FFF` | What this image has beyond the first ones of VERSION `0001`, which read 0 here. Bit 0: GEN_ZERO (`57`), held while the generator's group is shut. Bit 1: RESET_KEY (`0E`). Bit 2: captures that follow by themselves (ACQ_MODE bit 7, ACQ_RECORDS, ACQ_PLACE, TRACE_CTRL bit 7). Bit 3: FMAX and FMIN among the measurements. Bit 4: TRACE_PERSIST (`DC`). Bit 5: segments (ACQ_MODE bit 8, `23`-`2B`, RD_POS bit 15, TRACE_CTRL bit 8). Bit 6: two levels of brightness in a LIVE picture ([below](#two-levels-of-brightness)); no register goes with it. Bit 7: averaging (ACQ_MODE bit 9, `28`, `29`). Bit 8: [trigger out](#trigger-out-and-the-generator-as-source) (`3C`-`3E`, TRG_MODE bit 3, engine 5). Bit 9: TRACE_INTERP (`DD`). Bit 10: [serial triggers](#serial-triggers), UART (`3F`, trigger kind 7). Bit 11: TRACE_INTERP's thin pen (`DD` bit 1). Bit 12 is taken: the HDS2202S's image. Bit 13: [I2C](#serial-triggers-i2c) for the serial triggers. Bit 14: high resolution's second filter, CIC2 (ACQ_SHIFT bits 9:8). The firmware logs what it misses |
-| `10` | ACQ_CMD | write | | Bit 0 starts a capture with the settings as they stand, also while one runs; bit 1 stops one; bit 2 triggers now, or as soon as the pre-trigger words are in |
+| `10` | ACQ_CMD | write | | Bit 0 starts a capture with the settings as they stand, also while one runs; bit 1 stops one; bit 2 triggers now, or as soon as the pre-trigger words are in. Bit 3 (the HDS2202S's image, and one built with `--mcu-curve`): the next capture of a repeating run waits until the next write here, any value ("Captures that repeat" below) |
 | `11` | ACQ_MODE | read, write | 0 | Bits 1:0: 0 two channels, 1 one channel, 2 one channel interleaved (250 MS/s at DIV 1). Bit 2: peak detect. Bit 3: the channel for 1 (0 is A). Bit 4: auto, so WAIT counts. Bit 5: high resolution. Bit 6: roll. Bit 7: REPEAT, each complete record starts the next capture ("Captures that repeat" below). Bit 8: [segments](#segments). Bit 9: [averaging](#averaging) |
 | `12`, `13` | ACQ_DIV | read, write | 1 | One sample every so many clocks of 8 ns, 24 bits |
 | `14`, `15` | ACQ_PRE, ACQ_POST | read, write | 0, `8000` | Words before the trigger's, and from it on (1 or more). Together at most 32,768 |
@@ -118,7 +118,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `D4`, `D5` | TRACE_GAIN_A, _B | read, write | `0100` each | Rows a channel's 8-bit sample count, 8.8: `0100` one row a count; a high-resolution sum counts as 1/256 of a sample |
 | `D6`, `D7` | TRACE_POS_A, _B | read, write | 0 | Rows a channel's 0 is raised, signed |
 | `D8` | TRACE_STEP_FINE | read, write | 0 | Bits 7:0: the step's 8 bits below TRACE_STEP's, so a step of 0.025 point (5 ns/div) is `0006` `66` (0.02 % short) where `0006` alone was 6 % short. 0, its reset, leaves TRACE_STEP's meaning as it was |
-| `D9` | REF_SHOW | read, write | 0 | Bit 0: reference slot 0 shown; bit 1: slot 1 ([Reference slots](#reference-slots)) |
+| `D9` | REF_SHOW | read, write | 0 | Bit 0: reference slot 0 shown; bit 1: slot 1. Bit 2 (the HDS2202S's image, and one built with `--mcu-curve`; reads 0 in the others): the slots are the channels' traces ([Reference slots](#reference-slots)) |
 | `DA` | REF_IDX | read, write | 0 | Bits 8:0 the column, bit 9 the slot: where REF_DATA writes next |
 | `DB` | REF_DATA | write | | That column's span: top row in bits 15:8, bottom row in 7:0; top below bottom (`FF00`, the contents after configuration) draws nothing. Each write moves on a column, from 299 to the other slot's 0. Reads 0 and move nothing |
 | `DC` | TRACE_PERSIST | read, write | 0 | Bit 0: [persistence](#persistence), the highest and lowest row each column has reached stay on the screen. Bit 1, written 1: forget them; it reads 1 until they are, so writing `3` starts again. Switching on forgets too |
@@ -292,7 +292,9 @@ check bit 3's rise in between.
 settings the start took; ACQ_WAIT alone is read again. A start takes new settings, a stop ends it at any moment and
 leaves the last complete record, with its values in ACQ_RECORDS and ACQ_PLACE. The trigger is not cleared between two
 captures: holdoff, the AC mean and the Nth edge run on. ACQ_STATUS bit 3 is set only for the clocks between a record and
-the next capture, so count records with ACQ_RECORDS.
+the next capture, so count records with ACQ_RECORDS. **ACQ_CMD bit 3** holds the run between two captures, for a read of the last record that
+nothing may overtake: a capture under way still completes, the next one waits in its filling, and holdoff, mean and count run on as between any
+two. The next write of ACQ_CMD ends it: 0 does nothing else, a start or a stop does its own work.
 
 With TRACE_CTRL bit 7 (LIVE) a pass draws every record that completes, with ACQ_PLACE added to START (so START is
 written as if every trigger sat at its word's start), and each has its own trigger on the same x. The passes since the
@@ -470,6 +472,10 @@ keeps its span until written. To load one: REF_IDX at its column 0, 300 words to
 slot 0's), then REF_SHOW. A slot is one memory, read by the panel as the MCU writes it, so a frame can show it half
 written; the firmware writes only while no screenshot reads back (`A5`). Each slot is one ERAM9K.
 
+**REF_SHOW bit 2** makes them the traces: slot 0, if shown, is CH1's bright rows in C2, slot 1 CH2's in C3, under and over each other as the
+traces are, and TRACE_CTRL bits 0 and 1 then show the channels' dim rows alone. Passes, measurements and the 600 points don't change. For the
+[curve the MCU works out](hds2202s-curve.md); in the other models' image only with `gw_build.py --mcu-curve` (`FH_MCU_CURVE`), where bit 3 of ACQ_CMD comes with it.
+
 ### Averaging
 
 With ACQ_MODE bit 9 each capture is added to a running average and the next one starts by itself, until a stop, or with AVG_SHIFT bit 8 until N are in.
@@ -564,6 +570,7 @@ section. A sample here is 1 ns, so eight come in a clock.
 | `0F` | FEATURES | read | `7DFF` | Bits as above, and bit 12: this is the HDS2202S's image, set in no other. Clear is bit 9 (the sin(x)/x curve); interleaving has no bit and goes with bit 12. Bit 7, averaging, came last: the image before it reads `7D7F`. **High resolution is here only with bit 14:** the images before it read `1D7F` and refuse it |
 | `11` | ACQ_MODE | read, write | 0 | As above, but a start with mode 2 or 3 in bits 1:0 is refused (ACQ_STATUS bit 5), as one with bit 9 is by an image without averaging. High resolution (bit 5) takes one sample in eight, the first of each clock, so DIV and both filters count as above; it goes with ACQ_FAST's rate 0 alone |
 | `1B` | ACQ_FRAC | read | 0 | With ACQ_FAST bit 2 or a rate above 125 MSa/s: bits 11:0, signed, the trigger's place past the first of its clock's eight samples in 1/256 sample, bits 15:12 its sign; `FC00`, four samples before that first one, for each trigger of the serial kind or on the generator's cycle, which are known to a clock only. Otherwise bits 7:0 as above |
+| `10` | ACQ_CMD | write | | As above, with bit 3; the images before 2026-12-26 lack it and `D9` bit 2 |
 | `2C` | ACQ_FAST | read, write | 0 | Bits 1:0 the rate: 0 as DIV says, 1 to 3 for 250, 500 and 1000 MSa/s, with DIV 1, neither peak detect, high resolution nor roll, and PRE + POST at most 32,736 (16,352 repeating or averaging), or the start is refused. Bit 2: the trigger looks at all eight samples of a clock, and its place is counted in them, at 125 MSa/s and below too (above it always) |
 | `50` | LS_CLOCK | read, write (group 1) | 0 | In place of ADC_CLOCK. Bit 0: the ADC's PLL runs. Bit 1: the core on the ADC's clock, taken only with bit 0. Reads both, and bit 4: that PLL has locked; bit 5: its clock is right against the 10 MHz; bit 6: the core is on it; bit 7: the two sides of the samples' memory keep their distance; bits 15:8 count the times they didn't. If the core's clock stands still for 1 us, bit 1 and LS_CTL's bits go back to 0; bit 0 stays |
 | `51` | ADC_DATA | read, write | 0 | Taken without the lock, as above. Bit 1: the samples are counted instead of taken, CH1 the count's low byte, CH2 the next. The other bits read 0 |
@@ -572,7 +579,8 @@ section. A sample here is 1 ns, so eight come in a clock.
 | `59` | LS_ADC | write (group 1) | 0 | Sends LS_LOW to the converter's register bits 7:0; bit 8 picks CH1's half. Dropped while a word is on its way. Reads 0 |
 | `5A` | LS_CHIP | write (group 1) | 0 | The same: sends itself and LS_LOW, 32 bits, to the sample clock's chip |
 | `66`, `67` | VRT_OFFSET, VRT_CLIP | read | 0 each | Not here: read 0, a write does nothing. The samples are neither moved nor clipped before the trim, as under stock's image for this model |
-| `DD` | TRACE_INTERP | read, write | 0 | Bit 1, the thin pen, alone; bit 0 reads 0 and the traces stay lines |
+| `D9` | REF_SHOW | read, write | 0 | As above, with bit 2 |
+| `DD` | TRACE_INTERP | read, write | 0 | Bit 1, the thin pen, alone; bit 0 reads 0 and the passes draw lines |
 
 **Without a clock.** The core can run on the ADC's clock (LS_CLOCK bit 1). Should it stop, the core goes back to the 10 MHz clock's within 2 us
 and stays there until bit 1 has been written 0 and 1 again. If the ADC's PLL stands still, so that the core can't even change over, whatever goes safe

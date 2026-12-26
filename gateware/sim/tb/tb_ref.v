@@ -23,9 +23,14 @@ module tb_ref;
                                    .a_req(1'b0), .a_addr({AW{1'b0}}), .a_gnt(o_gnt), .a_val(o_val),
                                    .b_req(t_req), .b_addr(t_addr), .b_gnt(t_gnt), .b_val(t_val), .a_mask({AW{1'b1}}),
                                    .a_base({AW{1'b0}}), .b_mask(p_mask), .b_base(p_base), .raddr(raddr));
-    traces #(.AW(AW)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd),
+`ifdef LS_FORMS
+    localparam        CURVE = 1;            // the HDS2202S's image: REF_SHOW has its bit 2
+`else
+    localparam        CURVE = 0;
+`endif
+    traces #(.AW(AW), .MCU_CURVE(CURVE)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd),
                            .frame(frame), .x(x), .y(y), .on(1'b1), .sx(sx), .sy(sy), .s_below(s_below), .hold(1'b0),
-                           .c_ch1(16'd1), .c_ch2(16'd2), .c_dot(16'd4), .c_edge(16'd3), .c_ref(16'd5),
+                           .c_ch1(16'd14), .c_ch2(16'd12), .c_dot(16'd4), .c_edge(16'd3), .c_ref(16'd5),
                            .first({AW{1'b0}}), .shown(1'b1), .r_mask({AW{1'b1}}), .r_base({AW{1'b0}}), .rec_new(1'b0), .rec_place(11'sd0), .rec_placed(1'b1), .more(1'b1),
                            .w_begin(1'b0), .w_mask({AW{1'b1}}), .w_base({AW{1'b0}}), .p_mask(p_mask), .p_base(p_base),
                            .len(11'd1024), .wrap(1'b0), .one(1'b0), .hires(1'b0), .peak(1'b0), .src(1'b0),
@@ -100,7 +105,7 @@ module tb_ref;
                 if (k == 7) check_reg(`R_REF_DATA, 16'd0);    // reads 0, and move nothing
             end
             check_reg(`R_REF_IDX, v[5]);
-            write(`R_REF_SHOW, v[2] | 16'hFFFC);
+            write(`R_REF_SHOW, v[2] | (CURVE != 0 ? 16'hFFF8 : 16'hFFFC));
             check_reg(`R_REF_SHOW, v[2]);
             fork
                 for (yi = 0; yi < 240; yi = yi + 1) begin

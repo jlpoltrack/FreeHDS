@@ -1,6 +1,6 @@
 // What lies below the MCU's frame, at the panel's position and at the screen read-back's (shot.v): the column store,
 // the two reference slots and a trace_pixel for each. The panel's colour is ready 5 clocks after x, y move; the read-back's within 9.
-module trace_layer (
+module trace_layer #(parameter MCU_CURVE = 0) (
     input             clk,
     input             rst,
     input      [8:0]  x,                // the panel's pixel, held at least 6 clocks
@@ -25,6 +25,7 @@ module trace_layer (
     output     [15:0] s_below,
     // the reference slots: {top row, bottom row} a column, written by the MCU (REF_DATA), one bank
     input      [1:0]  r_show,
+    input             curve,            // MCU_CURVE: the slots are the bright traces
     input      [15:0] c_ref,
     input             r_we,
     input      [9:0]  r_wa,             // the slot, the column
@@ -113,14 +114,14 @@ module trace_layer (
         if (rst) {front, m_we, n_we, b_we, j0, j1, j2} <= 7'd0;
     end
     // the panel's spans from the held copy, a clock after the read: off the memory's output path
-    trace_pixel panel (.clk(clk), .x(x), .y(y), .col(col), .qa(ha), .qb(hb),
+    trace_pixel #(.MCU_CURVE(MCU_CURVE)) panel (.clk(clk), .x(x), .y(y), .col(col), .qa(ha), .qb(hb),
                        .show(show), .grid(grid), .c_ch1(c_ch1), .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge),
-                       .qr0(hr0), .qr1(hr1), .r_show(r_show), .c_ref(c_ref), .qpa(hpa), .qpb(hpb), .p_show(p_show),
+                       .qr0(hr0), .qr1(hr1), .r_show(r_show), .curve(curve), .c_ref(c_ref), .qpa(hpa), .qpb(hpb), .p_show(p_show),
                        .qla(hla), .qlb(hlb), .l_ok(l_ok),
                        .below(below));
-    trace_pixel shot (.clk(clk), .x(sx1), .y(sy1), .col(s_col), .qa(sa), .qb(sb),
+    trace_pixel #(.MCU_CURVE(MCU_CURVE)) shot (.clk(clk), .x(sx1), .y(sy1), .col(s_col), .qa(sa), .qb(sb),
                       .show(show), .grid(grid), .c_ch1(c_ch1), .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge),
-                      .qr0(sr0), .qr1(sr1), .r_show(r_show), .c_ref(c_ref), .qpa(spa), .qpb(spb), .p_show(p_show),
+                      .qr0(sr0), .qr1(sr1), .r_show(r_show), .curve(curve), .c_ref(c_ref), .qpa(spa), .qpb(spb), .p_show(p_show),
                       .qla(sla), .qlb(slb), .l_ok(l_ok),
                       .below(s_below));
 endmodule

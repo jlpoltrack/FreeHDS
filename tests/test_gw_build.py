@@ -110,9 +110,10 @@ class Main(unittest.TestCase):
             seen.append((re.search(r"^set loadable (\d)$", (work / "sources.tcl").read_text(), re.M)[1],
                          (work / "rtl/fh_regs.vh").read_text().removesuffix(regs)))
             return "failed", None
+        self.addCleanup(setattr, gw_build, "MCU_CURVE", False)
         bench = dict(gw_build.TOPS, fh_bench_top=dict(gw_build.TOPS["fh_bench_top"], pulls=False))
         ls = ("--top", "hds2202s_top")
-        for args in ((), ("--orders", "1"), ("--i2c", "1"), ("--orders", "1", "--i2c", "0"), ls, (*ls, "--average", "0")):
+        for args in ((), ("--orders", "1"), ("--i2c", "1"), ("--orders", "1", "--i2c", "0"), ("--mcu-curve",), ls, (*ls, "--average", "0")):
             with tempfile.TemporaryDirectory() as tmp, mock.patch.object(gw_build, "BUILD", Path(tmp)), \
                     mock.patch.object(gw_build, "TOPS", bench), mock.patch.object(gw_build, "td", fake_td), \
                     mock.patch.object(gw_build, "yosys", lambda work, files: True), \
@@ -122,11 +123,22 @@ class Main(unittest.TestCase):
                 gw_build.main()
         orders = "`define FH_HIRES_ORDERS 3'd"
         self.assertEqual(seen, [("1", ""), ("0", orders + "1\n`define FH_I2C 2'd2\n"),
-                                ("0", orders + "3\n`define FH_I2C 2'd1\n"), ("0", orders + "1\n`define FH_NO_I2C\n"),
+                                ("0", orders + "3\n`define FH_I2C 2'd1\n"), ("0", orders + "1\n`define FH_NO_I2C\n"), ("1", "`define FH_MCU_CURVE 1\n"),
                                 ("1", ""), ("0", orders + "3\n`define FH_I2C 2'd2\n`define LS_AVERAGE 0\n")])
         with mock.patch.object(sys, "argv", ["gw_build.py", "--no-td", "--average", "0"]), \
                 contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             gw_build.main()             # fh_top always has it
+
+    def test_curve_image_is_told_apart(self):
+        """BUILD's bit 0 and a folder of its own; not for the HDS2202S, whose image always has the bits"""
+        self.addCleanup(setattr, gw_build, "MCU_CURVE", False)
+        bench = dict(gw_build.TOPS, fh_bench_top=dict(gw_build.TOPS["fh_bench_top"], pulls=False))
+        with mock.patch.object(gw_build, "TOPS", bench):
+            code, seen, _ = self.run_main({0: "met"}, "--top", "fh_bench_top", "--mcu-curve")
+        self.assertFalse(code)
+        self.assertEqual((seen, gw_build.OUT.name), ([(0, 0xABCDEF11)], "fh_bench_top-mcu-curve"))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.run_main({}, "--top", "hds2202s_top", "--mcu-curve")
 
     def test_bus_top_sweeps_too(self):
         with mock.patch.object(gw_build, "TOPS", dict(gw_build.TOPS, fh_bus_top=dict(gw_build.TOPS["fh_bus_top"],

@@ -7,6 +7,7 @@
     python3 tools/gw_build.py --top fh_bus_top   # stage 2's image: every traced ball an input but the bus's data
     python3 tools/gw_build.py --seed 2   # TD's place seed 2 only, instead of trying 0-3 until timing is met
     python3 tools/gw_build.py --top hds2202s_top   # the HDS2202S's image: its bitstream is marked as not proven
+    python3 tools/gw_build.py --top fh_bench_top --mcu-curve   # a test image that can show the MCU's curve too
 
 TD runs where the environment says, and nowhere else:
     FREEHDS_TD_DIR    TD's folder on the build host (the one holding bin/td.sh)
@@ -22,6 +23,10 @@ TD places with seed 0 first and, if only the timing failed, again with seeds 1, 
 meets it. A routed build that misses timing or fails another check keeps its timing report as route-seed<n>.timing
 beside the other reports, until the next run. The seed goes into BUILD's bits 3-1 (a seed-0 build's BUILD is the
 commit's alone), so the scope's BUILD and --commit --seed rebuild that bitstream exactly.
+
+--mcu-curve gives a main board's image what the HDS2202S's always has: REF_SHOW's bit 2 and ACQ_CMD's bit 3
+(docs/hds2202s-curve.md). It is a test image, never a release's: reports and bitstream in build/gateware/<top>-mcu-curve/,
+and BUILD's bit 0 set, as its commit's own build is another image.
 
 hds2202s_top is another board's (docs/hds2202s.md): its own files and pin file, and balls that balls.csv doesn't know. Its
 bitstream is held against its pin file here, not against stock's image for that board, which we don't have: so it is called
@@ -104,6 +109,7 @@ TOP = "fh_top"
 NORMAL = (3, 2)     # rtl/fh_regs.vh's own FH_HIRES_ORDERS and FH_I2C: any other form is a trial, never a bitstream
 ORDERS, I2C = NORMAL
 AVERAGE = 1         # the HDS2202S's image has averaging (rtl/hds2202s/ls_regs.vh LS_AVERAGE): without it a trial too
+MCU_CURVE = False   # --mcu-curve
 OWN_PULL = ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m")
 LEVELS = ROOT / "out/fabric/stock-levels.csv"
 REF_SHA = "1dc9e1ecdb9c3d46814ec2c7bfb5fd6d077f6924db2ef7db631b8184500695b6"  # stock's V8, gw_bench.py's reference
@@ -144,6 +150,11 @@ def build_id(commit):
         sys.exit("not a git work tree: give the commit with --commit")
     dirty = bool(git("status", "--porcelain", "--", "gateware"))
     return int(git("rev-parse", "HEAD")[:7], 16) << 4 | dirty
+
+
+def unclean(ident):
+    """What BUILD's bit 0 stands for, to print."""
+    return " (--mcu-curve)" if MCU_CURVE else " (uncommitted changes)" if ident & 1 else ""
 
 
 def with_seed(ident, seed):
@@ -194,6 +205,8 @@ def stage(ident, seed=0):
         i2c = f"FH_I2C 2'd{I2C}" if I2C else "FH_NO_I2C"
         regs.write_text(f"`define FH_HIRES_ORDERS 3'd{ORDERS}\n`define {i2c}\n"
                         + ("" if AVERAGE else "`define LS_AVERAGE 0\n") + regs.read_text())
+    if MCU_CURVE:
+        regs.write_text("`define FH_MCU_CURVE 1\n" + regs.read_text())
     files = [p.relative_to(work).as_posix() for p in sorted(work.glob("rtl/**/*.v")) ]
     # build.tcl takes these; it writes a bitstream only with pins.adc there and a stage's top
     (work / "sources.tcl").write_text(f"set top {TOP}\nset pin_file {pins}\nset sdc {TOPS[TOP]['sdc']}\n"
@@ -836,7 +849,7 @@ def sweep(seeds, attempt):
 
 
 def main():
-    global TOP, OUT, LEVELS, ORDERS, I2C, AVERAGE
+    global TOP, OUT, LEVELS, ORDERS, I2C, AVERAGE, MCU_CURVE
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--no-td", action="store_true", help="Yosys only")
     ap.add_argument("--commit", help="the commit of a copy without .git")
@@ -854,14 +867,18 @@ def main():
                     "0 UART alone (docs/gateware-i2c.md)")
     ap.add_argument("--average", type=int, choices=(0, 1), default=1,
                     help="hds2202s_top's averaging: 1 with it, or a trial without a bitstream: 0 without (docs/hds2202s.md)")
+    ap.add_argument("--mcu-curve", action="store_true",
+                    help="a test image that can show the MCU's curve (docs/hds2202s-curve.md); hds2202s_top always can")
     a = ap.parse_args()
     if not a.average and a.top != "hds2202s_top":
         ap.error("--average 0 is a form of hds2202s_top: the others always have it")
-    ORDERS, I2C, AVERAGE = a.orders, a.i2c, a.average
+    ORDERS, I2C, AVERAGE, MCU_CURVE = a.orders, a.i2c, a.average, a.mcu_curve
     TOP, LEVELS = a.top, pathlib.Path(a.levels)
-    OUT = BUILD if TOP == "fh_top" else BUILD / TOP
+    if MCU_CURVE and TOP != "fh_bench_top":
+        ap.error("--mcu-curve is for fh_bench_top")
+    OUT = BUILD if TOP == "fh_top" else BUILD / (TOP + "-mcu-curve" * MCU_CURVE)
     OUT.mkdir(parents=True, exist_ok=True)
-    ident = build_id(a.commit)
+    ident = build_id(a.commit) | MCU_CURVE
     host, folder = os.environ.get("FREEHDS_TD_HOST"), os.environ.get("FREEHDS_TD_DIR")
     use_td = bool(host and folder) and not a.no_td
     seeds = SEEDS if a.seed is None else (a.seed,)
@@ -873,7 +890,7 @@ def main():
 
     def attempt(seed):
         ident_s = with_seed(ident, seed)
-        print(f"build {ident_s:08X}, place seed {seed}" + (" (uncommitted changes)" if ident & 1 else ""))
+        print(f"build {ident_s:08X}, place seed {seed}" + unclean(ident))
         work, files = stage(ident_s, seed)
         LAST.clear()
         if synth:
@@ -890,7 +907,7 @@ def main():
 
     if not use_td:
         ident_s = with_seed(ident, seeds[0])
-        print(f"build {ident_s:08X}" + (" (uncommitted changes)" if ident & 1 else ""))
+        print(f"build {ident_s:08X}" + unclean(ident))
         ok = yosys(*stage(ident_s, seeds[0]))
         if not a.no_td:
             print("TD: not run (FREEHDS_TD_HOST and FREEHDS_TD_DIR not set), so no timing")
@@ -903,8 +920,8 @@ def main():
     slacks = ", ".join(f"seed {s} {'failed' if v is None else f'{v:+.3f} ns'}" for s, _, v in tried)
     if outcome == "met":
         print(f"TD: timing met with place seed {seed} ({slacks}); its outputs are in {OUT}; rebuild it with "
-              f"--commit {ident >> 4:07x} --seed {seed}" + (", but gateware/ had uncommitted changes" if ident & 1
-                                                            else ""))
+              f"--commit {ident >> 4:07x} --seed {seed}" + (" --mcu-curve" if MCU_CURVE else ", but gateware/ had uncommitted "
+                                                            "changes" if ident & 1 else ""))
     else:
         print(f"TD: no build met timing and its checks ({slacks}); {OUT} has place seed {seed}'s")
     return not (outcome == "met" and synth[0])

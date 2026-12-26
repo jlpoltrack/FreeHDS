@@ -190,7 +190,7 @@ module ls_core #(
     wire [15:0] m_al, m_ah, m_bl, m_bh;
     // TRACE_INTERP's bit 0, the sin(x)/x curve, never gets there: trace_sinc.v here is empty
     wire        no_sinc = wa == `R_TRACE_INTERP;
-    traces trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd({wd[15:1], wd[0] && !no_sinc}), .ra(ra), .rd_end(rd_end), .rd(rd_trc),
+    traces #(.MCU_CURVE(1)) trc (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd({wd[15:1], wd[0] && !no_sinc}), .ra(ra), .rd_end(rd_end), .rd(rd_trc),
                 .frame(px_start), .x(px_x), .y(px_y), .sx(s_x), .sy(s_y), .s_below(s_below), .hold(s_on),
                 .on(layers[1]), .c_ch1(c_ch1),
                 .c_ch2(c_ch2), .c_dot(c_dot), .c_edge(c_edge), .c_ref(c_ref), .first(m_first),
