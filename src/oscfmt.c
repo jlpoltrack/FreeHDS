@@ -59,10 +59,11 @@ static double sqrt_d(double x) {  // Newton, so no libm: x >= 0
 #define FREQ_AGREE 0.15   // the counter and the screen's period may differ by this much before the screen wins
 // Judging the gate counter (judge below)
 #define GATE_ENDS 2.25f   // a steady signal's gate has under two periods outside its first and last edge, and some for jitter
+#define GATE_CLOCKS 8      // and the edges' own clocks, and edges lost at up to 61 MHz
 #define GATE_FEW 4U       // one false edge among up to so many moves the reading by more than FREQ_AGREE
-#define VIEW_POINTS 5.0f  // points a period from which the view shows a signal of the counter's frequency
+#define VIEW_POINTS 12.0f  // points a period from which the view shows the counter's signal, down to pulses or gaps of a twelfth
 #define VIEW_PERIODS 3.0f  // and the periods of it that must have fitted: two rises then, wherever they lie
-#define VIEW_WIDTH 0.6f   // of its period: a steady signal has pulses or gaps of half of it at most
+#define VIEW_WIDTH 0.6f   // of its period: a steady signal has pulses or gaps of half of it at most, a burst perhaps neither
 #define VIEW_SWING 8      // counts, as SF_MIN_SWING; the counter itself needs FOLD_SWING
 #define FOLD_SWING 12
 #define FOLD_LOSES 0.7f   // of the frequency it folds at: from here on it loses edges, more the smaller the signal,
@@ -155,6 +156,11 @@ static enum gate_verdict folded(const struct scope_meas *m, float hz, float scr,
     return GATE_WRONG;
 }
 
+// The view's pulses and its gaps, each on average, at least so many points wide
+static bool wider(const struct scope_meas *m, float points) {
+    return (float)m->pw_sum >= points * (float)m->pw_n && (float)m->nw_sum >= points * (float)m->nw_n;
+}
+
 // The gate counter's reading judged, and the frequency to show for it: 0 none
 static enum gate_verdict judge(const struct scope_meas *m, double *right) {
     *right = gate_hz(m);
@@ -165,16 +171,16 @@ static enum gate_verdict judge(const struct scope_meas *m, double *right) {
         if (v != GATE_GOOD) return v;
     }
     float period = (float)m->gate_ticks / (float)m->gate_cycles;
-    bool bunched = (float)m->gate_len - (float)m->gate_ticks > GATE_ENDS * period;
+    bool bunched = (float)(int32_t)(m->gate_len - m->gate_ticks) > GATE_ENDS * period + GATE_CLOCKS;
     bool again = m->before_ticks && near(hz, 125e6f * (float)m->before_cycles / (float)m->before_ticks);
     if (!bunched && (m->gate_cycles > GATE_FEW || again)) return GATE_GOOD;
     if (scr > 0 && near(hz, scr)) return GATE_GOOD;  // a burst that the view shows too
-    // The view refutes it: long enough and fine enough for that frequency, and its pulses and gaps are all too wide
-    float width = VIEW_WIDTH * rate / hz;
-    bool refuted = m->swing >= VIEW_SWING && m->pw_n + m->nw_n > 0 && rate >= VIEW_POINTS * hz && (float)m->points * hz >= VIEW_PERIODS * rate &&
-                   (float)m->pw_sum >= width * (float)m->pw_n && (float)m->nw_sum >= width * (float)m->nw_n;
-    if (!refuted) return bunched ? GATE_DOUBT : GATE_GOOD;
-    if (!bunched && hz < scr) return GATE_GOOD;  // fewer edges than the view shows: the level is a high one
+    // The view refutes it: long enough and fine enough for that frequency, and both its pulses and its gaps are on average a
+    // whole period of it or wider. In a burst of any duty one of the two is shorter, whatever lies between the bursts
+    float width = rate / hz;
+    bool fine = m->swing >= VIEW_SWING && m->pw_n + m->nw_n > 0 && rate >= VIEW_POINTS * hz && (float)m->points * hz >= VIEW_PERIODS * rate;
+    if (!bunched && (!fine || hz < scr)) return GATE_GOOD;  // fewer edges than the view shows: the level is a high one
+    if (!fine || !wider(m, width)) return bunched || wider(m, VIEW_WIDTH * width) ? GATE_DOUBT : GATE_GOOD;
     *right = screen_hz(m);
     return GATE_WRONG;
 }

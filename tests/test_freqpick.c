@@ -31,7 +31,7 @@ struct signal {
     double truth[2];
     double spike;         // wrong samples a second, seen by the counter alone
 };
-static double phase, change_at;
+static double phase, change_at, burst_duty;  // burst_duty: bursts of pulses with it, 0 of sines
 static double hash(double t) {  // noise that depends on the time alone
     uint64_t k = (uint64_t)(int64_t)llround((t + 1000) * 1e10) * 0x9E3779B97F4A7C15ULL;
     k ^= k >> 29, k *= 0xBF58476D1CE4E5B9ULL, k ^= k >> 32;
@@ -44,6 +44,7 @@ static double sig(const struct signal *g, double t) {
     case PULSE: return u < g->x ? g->amp : -g->amp;
     case BURST: {
         double in = fmod(t + phase * g->x + 100 * g->x, g->x);
+        if (burst_duty > 0) return in * g->f < g->y && in * g->f - floor(in * g->f) < burst_duty ? g->amp : -g->amp;
         return in * g->f < g->y ? g->amp * sin(2 * M_PI * in * g->f) : 0;
     }
     case AM: return g->amp * (1 + g->x * sin(2 * M_PI * g->y * t)) / (1 + g->x) * sin(w);
@@ -231,6 +232,27 @@ static void no_worse(void) {
     }
 }
 
+// Bursts of pulses, whose gaps the view may be too coarse for, up and down: what was right may be marked, never another value or none
+static void pulse_bursts(void) {
+    static const double duty[] = {0.3, 0.5, 0.62, 0.7, 0.8, 0.9};
+    static const struct { double f, apart, cycles; } b[] = {{1000, 0.6, 10}, {100, 0.1, 3}, {100, 0.7, 3}, {1000, 0.6, 2}, {1000, 0.09, 4}, {300, 0.25, 6}, {2500, 0.4, 25},
+                                                                     {10, 0.7, 4}, {12, 0.6, 5}};
+    struct tally sum = {0};
+    for (unsigned k = 0; k < sizeof b / sizeof b[0]; k++)
+        for (unsigned d = 0; d < 2 * sizeof duty / sizeof duty[0]; d++) {
+            char name[120];
+            double part = duty[d / 2];
+            snprintf(name, sizeof name, "%g pulses of %g Hz, %g %%, %g ms, %s", b[k].cycles, b[k].f, part * 100, b[k].apart * 1e3, d & 1 ? "down" : "up");
+            struct signal g = {name, BURST, b[k].f, d & 1 ? -60 : 60, b[k].apart, b[k].cycles, 0, {b[k].f, 1 / b[k].apart}, 0};
+            burst_duty = part;
+            struct tally t = all_of(&g, 2);
+            CHECK(t.worse == 0 && t.wrong <= t.was_wrong);
+            sum.gates += t.gates, sum.was_right += t.was_right, sum.right += t.right, sum.worse += t.worse;
+        }
+    burst_duty = 0;
+    printf("bursts of pulses: %u gates, right %u -> %u, worse %u\n", sum.gates, sum.was_right, sum.right, sum.worse);
+}
+
 // False edges at a slow signal: wrong samples, noise and hum past the hysteresis (the HDS2202S's tester, 2026-12-26)
 static void false_edges(void) {
     static const struct signal g[] = {
@@ -267,10 +289,12 @@ static void simulated(void) {
         double raw;
         const char *quality;
         unsigned group;
-        CHECK(fabs(reading(&m) - 2.001) < 0.002 && !oscfmt_freq_unsure(&m) && oscfmt_gate_unsure(&m));
+        // Kept, with the ~: a view too coarse for it, and one whose half periods are under one of its periods
+        bool kept = 12 * k[i].hz > m.rate_hz || k[i].hz < 4;
+        CHECK(fabs(reading(&m) / (kept ? k[i].hz : 2.001) - 1) < 0.001 && oscfmt_freq_unsure(&m) == kept && oscfmt_gate_unsure(&m));
         CHECK(oscfmt_counter(&m, &raw, &quality, &group) && fabs(raw / k[i].hz - 1) < 1e-3 && !strcmp(quality, "UNCERTAIN"));
         m.periods = m.span = 0, m.scr_hz = 0, m.points = 8000, m.rate_hz = 8000 / 0.6;  // 50 ms/div: not two rises in view
-        if (k[i].hz > 6) CHECK(reading(&m) == 0);
+        if (k[i].hz > 8.1) CHECK(reading(&m) == 0);
         m.rate_hz = 8000 / 12e-3;  // 1 ms/div: a flat stretch or part of a period says nothing against up to 250 Hz
         if (k[i].hz < 240 && k[i].hz > 7.8 && k[i].edges < 4) CHECK(fabs(reading(&m) / k[i].hz - 1) < 1e-3 && oscfmt_freq_unsure(&m));
         m.gate_len = 0;  // stock's gateware: as ever
@@ -350,8 +374,58 @@ static void folds(void) {
     }
 }
 
+// Steady signals over whole gates: the ends simulated, the periods between them counted. Never doubted
+static void steady(void) {
+    static const uint32_t len[] = {12500000, 36000000, 62500000};
+    unsigned doubted = 0, n = 0;
+    for (double f = 1e6; f < 46e6; f *= 1.013)
+        for (unsigned l = 0; l < 3; l++)
+            for (unsigned r = 0; r < 20; r++) {
+                enum { END = 400 };
+                struct counter a = {0}, b = {0};
+                double p = rnd(), noise = 3;
+                for (int32_t i = -END; i < END; i++) {
+                    if (!i) a.seen = false, a.cnt = 0;
+                    count(&a, adc(100 * sin(2 * M_PI * (f * i / 125e6 + p)) + noise * (2 * rnd() - 1)), 0, (uint32_t)i);
+                }
+                for (uint32_t i = len[l] - END; i < len[l]; i++) count(&b, adc(100 * sin(2 * M_PI * fmod(f * i / 125e6 + p, 1)) + noise * (2 * rnd() - 1)), 0, i);
+                struct scope_meas m = {.on = true, .gate_len = len[l], .gate_ticks = b.last - a.first};
+                m.gate_cycles = (uint32_t)lrint(f * m.gate_ticks / 125e6);
+                n++, doubted += oscfmt_freq_unsure(&m);
+                CHECK(fabs(reading(&m) / f - 1) < 1e-4);
+            }
+    printf("steady signals of 1 to 46 MHz: %u of %u gates doubted\n", doubted, n);
+    CHECK(!doubted);
+}
+
+// Near 62.5 MHz edges get lost, also at a gate's ends: every sample of 10 ms gates
+static void steady_near(void) {
+    static const double f[] = {25e6, 41.7e6, 50e6, 55e6, 58e6, 60e6};
+    static double wave[4096];
+    unsigned doubted = 0, n = 0;
+    for (unsigned i = 0; i < 4096; i++) wave[i] = sin(2 * M_PI * i / 4096);
+    for (unsigned k = 0; k < sizeof f / sizeof f[0]; k++)
+        for (unsigned a = 0; a < 2; a++) {
+            struct counter c = {0};
+            uint32_t at = test_rand(), step = (uint32_t)lrint(f[k] / 125e6 * 4294967296.0), was = 0;
+            for (uint32_t i = 0; i < 60 * 1250000U; i++, at += step) {
+                if (i - was == 1250000U || !i) {
+                    struct scope_meas m = {.on = true, .gate_len = 1250000, .gate_cycles = c.cnt, .gate_ticks = c.last - c.first};
+                    if (i) n++, doubted += oscfmt_freq_unsure(&m);
+                    was = i, c.cnt = 0, c.seen = false;
+                }
+                count(&c, (int)lrint((a ? 30 : 100) * wave[at >> 20]), 0, i);
+            }
+        }
+    printf("steady signals of 25 to 60 MHz, edges lost: %u of %u gates doubted\n", doubted, n);
+    CHECK(!doubted);
+}
+
 int main(void) {
     simulated();
+    steady();
+    steady_near();
+    pulse_bursts();
     no_worse();
     false_edges();
     folds();

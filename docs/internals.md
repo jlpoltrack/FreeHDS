@@ -231,21 +231,24 @@ Under our gateware (`oscfmt.c` `judge`, since 2026-12-26; stock's gate gives no 
   (`freq.v` simulated). Noise and hum past the 12 counts of hysteresis do the same at each crossing: 50 Hz hum of 25 counts on 2 Hz read 7.7 Hz.
 - **Folding, on the HDS2202S:** its counter takes one sample in eight, so 100 and 150 MHz both count as 25 MHz ([hds2202s.md](hds2202s.md#frequencies-above-625-mhz)).
 
-**When the count is suspect.** A steady signal's edges fill the gate: less than two periods lie outside the first and the last. A count with more than 2.25 outside (one edge pair 37 ms apart in 500 ms) is no steady signal's.
+**When the count is suspect.** A steady signal's edges fill the gate: less than two periods lie outside the first and the last. A count with more than 2.25 outside (one edge pair 37 ms apart in 500 ms) is no steady signal's; 8 clocks on top allow for the edges' own and for edges lost near 62.5 MHz.
 A count of 4 edges or fewer that differs from the gate before by more than 15 % is suspect too, as one false edge weighs so much there. Every other count stands, whatever the screen says.
 
-**When the view decides.** A suspect count stands where the view's periods agree with it within 15 %: a burst. It is refuted only by a view that would have shown that frequency and doesn't: a swing of 8 counts, at least 5 points a
-period of it, 3 of its periods long, and pulses and gaps on average wider than 0.6 of its period (a steady signal has one of half or less). So a view with too few points, a flat one or one shorter than the signal refutes
-nothing, and neither do high resolution, averages or peak detect where they flatten a fast signal. Folding of the record itself doesn't matter here: a steady frequency above what it can hold gives far more than 4 edges a gate, spread over it, which stand. Refuted, the
-view's own period is shown, or no value where it holds under two rises. A count bunched up in the gate that the view can neither back nor refute keeps its value with the `~`. Where the view has *more* edges than the count the
-count stands: the trigger level is above some of the pulses.
+**When the view decides.** A suspect count stands where the view's periods agree with it within 15 %: a burst. It is refuted only by a view that would have shown that frequency and doesn't: a swing of 8 counts, at least 12 points a
+period of it, 3 of its periods long, and both its pulses and its gaps on average a whole period or wider. In a burst one of the two is always shorter, whatever its duty and whatever lies between the bursts; 12 points a period
+show pulses and gaps down to a twelfth of it. (With 5 points and 0.6 of a period, as first built, ten 1 kHz pulses of 70 % duty every 600 ms read 15.85 or 31.2 Hz: found in review, 2026-12-26.) So a view with too few points, a flat one or one shorter
+than the signal refutes nothing, and neither do high resolution, averages or peak detect where they flatten a fast signal. Folding of the record itself doesn't matter here: a steady frequency above what it can hold gives far more than 4 edges
+a gate, spread over it, which stand. Refuted, the view's own period is shown, or no value where it holds under two rises.
 
-**What it was checked on** (`test_freqpick`: copies of `freq.v` and of the view's measurements on the same signals, 200 us to 1 s/div, random phases, old reading against new): sines, pulses down to 50 us, bursts, AM, FM, noise,
+A count bunched up in the gate that the view can neither back nor refute keeps its value with the `~`: a false edge under a millisecond from a true one often does, as 947 Hz has 7 points a period at 100 ms/div. So does one of 4 edges or fewer that fills the gate while
+pulses and gaps are both wider than 0.6 of its period, which no steady signal's are. Where the view has *more* edges than such a count the count stands: the trigger level is above some of the pulses.
+
+**What it was checked on** (`test_freqpick`: copies of `freq.v` and of the view's measurements on the same signals, 200 us to 1 s/div, random phases, old reading against new): sines, pulses down to 50 us, bursts of sines and of pulses of 30 to 90 % duty, AM, FM, noise,
 uneven pulses, a change of frequency. Nothing read right before is wrong or missing now, but for one case: a slow signal whose frequency has just changed (4 edges a gate or fewer) may show the old one, or none, one gate longer,
 0.5 s at most. Of the wrong readings from false edges two thirds are gone.
 
 **What stays wrong:** false edges at fast timebases, where the view is shorter than three periods of the wrong frequency (at 20 ms/div over half of them remain, at 100 ms/div and slower a quarter); hum that
-keeps its place against the signal and fills the gate, so that gate after gate agrees; edges lost near 62.5 MHz (60 MHz reads 55 to 58 MHz on the other models, less when small). `MEAS:FCNT?` and `CHAN<n>:FCNT?` give the raw count,
+keeps its place against the signal and fills the gate, so that gate after gate agrees; edges lost near 62.5 MHz (60 MHz reads 55 to 58 MHz on the other models, less when small; from about 61 MHz with the `~`). `MEAS:FCNT?` and `CHAN<n>:FCNT?` give the raw count,
 `MEAS:FCNT:QUAL?` says `UNCERTAIN` for one refuted or doubted.
 
 The hold takes back what its tap changed (F1 and F2's channel change, F3's sweep step, F4's cursor line, Play's
