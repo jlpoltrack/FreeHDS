@@ -4,6 +4,12 @@ Lessons from building and testing the firmware, each with its scope and reason; 
 keep that file short. Read the entries whose scope covers the code you change; record new ones here and delete those whose
 reason no longer holds.
 
+- **A compiler option that looks faster emulated can be slower on the scope** (scope: options, hot loops on the FPGA bus; 2026-12-25): `-fno-move-loop-invariants` cost 3 to 6 % of a frame,
+  where the cycle count said 3 % faster. Reason: after a write to the bus the next load waits for it, so one more load in `lcd_frame_rows`'s loop costs its full time, and the estimate had left that loop out. Time a
+  build on the scope (`tools/buildbench.py`, each build twice) before merging a change of options.
+- **An emulated count that contradicts a host test may be Unicorn's** (scope: profiling with `UC_HOOK_MEM_READ`, as `tools/zoneprof.py`; 2026-12-25): a memory-read hook over the
+  slow flash, where `meter_ui.c` runs, left stale IT state: `Invalid instruction` at a plain `beq`, a `cbz` with its register 0 not taken, and a meter screen
+  redrawn 20 times a second that wasn't. Without the hook both were gone. Reason: *likely* the hook's state sync inside an IT block. Count calls and frames without memory-read hooks.
 - **One TD build's slack is one sample, not the design's** (scope: gateware timing, `tools/gw_build.py`, TD 2026.2
   SP1; 2026-12-18): place seeds 0-2 of one design spread up to 0.4 ns, and the build ID alone (a constant in the
   design, `--commit`) moved it as much: 1ae19d28 gave +0.19, +0.14 and +0.12 ns with ID 0000000, +0.34, +0.11 and
@@ -228,8 +234,8 @@ reason no longer holds.
   and a rollback key, so batch such changes into one version rather than fork the code with ifdefs (the `GFX_FAST` and
   `LCD_DMA` forks were dropped in V11). Check `loader_a.bin`'s hash when a change should leave the loaders alone.
 - **RAM: check `arm-none-eabi-size` before adding buffers** (scope: all statics). Since the screen is drawn in bands
-  (2026-12-03, `frame.c`: a 7,680-byte band instead of the 38,400-byte frame) about 31 KB are free above the stack
-  reservation; the deep read's 8000-byte record is the largest buffer. The history below is from the 38.4 KB frame. Worst stack case by call graph: 1,060 B in main
+  (2026-12-03, `frame.c`: a 7,680-byte band instead of the 38,400-byte frame) about 31 KB were free above the stack
+  reservation, 9.2 KB in 0.25.0 (the reservation is 4 KB since); the deep read's 8000-byte record is the largest buffer. The history below is from the 38.4 KB frame. Worst stack case by call graph: 1,060 B in main
   (a decode query) plus 352 B for SysTick and one peripheral IRQ (equal priorities, `IRQ_PRIO`: they no longer
   nest; 608 B if they did), so `ld/app.ld` asserts 2 KB stays free (2026-11-30; since C1 the settings paths through the data flash,
   the boot copy and a save, are about 1.1 KB by the frame list (`tools/stack_depth.py` does not follow function pointers),

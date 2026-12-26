@@ -32,7 +32,7 @@
 <text x="30" y="347" font-size="15" fill="#1c2733">Types</text>
 <text x="400" y="347" font-size="15" fill="#5b6875">Edge</text>
 <text x="580" y="347" font-size="15" fill="#0b7285">Edge, pulse width, runt, window, slope,</text>
-<text x="580" y="365" font-size="15" fill="#0b7285">timeout, Nth edge, UART</text>
+<text x="580" y="365" font-size="15" fill="#0b7285">timeout, Nth edge, UART, I2C</text>
 <path d="M20 374H880" stroke="#d5dce2"/>
 <text x="30" y="393" font-size="15" fill="#1c2733">Edge</text>
 <text x="400" y="393" font-size="15" fill="#5b6875">Rising, falling</text>
@@ -76,13 +76,13 @@
 <text x="30" y="737" font-size="15" fill="#1c2733" font-weight="bold">FPGA use</text>
 <text x="30" y="765" font-size="15" fill="#1c2733">Logic</text>
 <text x="400" y="765" font-size="15" fill="#5b6875">Not known</text>
-<text x="580" y="765" font-size="15" fill="#0b7285">74 %</text>
+<text x="580" y="765" font-size="15" fill="#0b7285">76 %</text>
 <path d="M20 774H880" stroke="#d5dce2"/>
 <text x="30" y="793" font-size="15" fill="#1c2733">Block memory</text>
 <text x="400" y="793" font-size="15" fill="#5b6875">Not known</text>
 <text x="580" y="793" font-size="15" fill="#0b7285">100 %</text>
 <path d="M20 802H880" stroke="#d5dce2"/>
-<text x="30" y="828" font-size="13" fill="#5b6875">Both run with FreeHDS firmware. FreeHDS’s design as released with 0.24.0 (2026-12-23).</text>
+<text x="30" y="828" font-size="13" fill="#5b6875">Both run with FreeHDS firmware. FreeHDS’s design as released with 0.26.0 (2026-12-25).</text>
 <text x="30" y="847" font-size="13" fill="#5b6875">Everything in the FreeHDS column has run on an HDS242S.</text>
 <text x="30" y="866" font-size="13" fill="#5b6875">¹ Measured through screen read-back, which may miss captures.</text>
 <text x="30" y="885" font-size="13" fill="#5b6875">² Generator output: its pulse was measured with forced triggers only.</text>

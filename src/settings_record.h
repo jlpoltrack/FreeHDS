@@ -67,6 +67,18 @@ struct settings_serial {
     uint8_t check;             // settings_serial_seal's
 };
 
+// The I2C trigger, in a block of its own the same way: struct scope_i2c's values, whose zeros are its defaults
+struct settings_i2c {
+    uint8_t on, ac;            // as settings_serial's
+    uint8_t event, dir, ack, qual, addr, addr_mask, value, mask, value2, mask2;
+    uint16_t nth;
+    uint8_t sda;               // 0 CH1, 1 CH2
+    uint8_t spare;             // zero
+    int32_t other;             // while `on`: the level of the channel that isn't trig_source, DC, counts of its range
+    uint8_t spare2[3];
+    uint8_t check;
+};
+
 // Laid out without padding, so two copies compare with memcmp
 struct settings {
     double gen_freq_hz;
@@ -91,7 +103,7 @@ struct settings {
     uint8_t input[2];        // CH1, CH2: enum scope_input; the spare bytes' place, 0 (DC) in older records
     uint8_t flags;           // SETTINGS_F_*: 0 in older records (no limit, grid shown, no beep)
     uint8_t disp;            // SETTINGS_D_*: 0 in older records (screen span; persistence off)
-    uint8_t meas_more;       // panel items from row 9 on (Ctr, Duty), apart from meas_on so 0.6 keeps the record
+    uint8_t meas_more;       // panel items from row 9 on (Counter, Duty), apart from meas_on so 0.6 keeps the record
     // Offset 128 (2026-12-04, with SLOG_MAX 256): the meter's voltage warning; zeros are the defaults
     uint8_t hv_off;          // 1: the warning off
     uint8_t hv_dc, hv_ac;    // thresholds in volts, 10-250; 0: the default (METER_HV_DC, METER_HV_AC)
@@ -120,7 +132,7 @@ struct settings {
     uint8_t dec_ascii;       // 1: Decode > Format ASCII
     // Zero and any content accepted until 2026-12-21: Display > Interpolation, 1 Linear, anything else Sinc
     uint8_t interp;
-    uint8_t thin;            // the same until 2026-12-24: Display > Thin trace, 1 on, anything else off
+    uint8_t thin;            // the same until 2026-12-24: Display > Thin trace, 1 on (the default since 0.26.0), anything else off
     // Offset 252 (2026-12-17, here since 2026-12-20): Timebase > Trig point, a block of its own; zeros are the defaults.
     // It ends at 256, the most 0.19.0 read: it skips what this build writes as damaged (learnings.md)
     uint8_t tref;            // 0 the centre, else 1 + enum scope_tref
@@ -130,6 +142,7 @@ struct settings {
     uint8_t tb_fine[2];
     struct settings_ext ext;  // offset 256 (2026-12-21); 0.20.0 to 0.21.1 leave it out and load all before it
     struct settings_serial ser;  // offset 288 (2026-12-23)
+    struct settings_i2c i2c;     // offset 312 (2026-12-25)
 };
 #define SETTINGS_MEAS_CORE 9U  // panel rows meas_on keeps: 0.6 refuses a record with more
 #define SETTINGS_METER_FUNC_TEMP 13U  // the removed thermocouple function: a record with it starts in DC V
@@ -157,6 +170,7 @@ struct settings {
 #define SETTINGS_V1J_LEN 252U // the record before `tref`
 #define SETTINGS_V1K_LEN 256U // the record before `ext`: 0.20.0's to 0.21.1's
 #define SETTINGS_V1L_LEN 288U // the record before `ser`
+#define SETTINGS_V1M_LEN 312U // the record before `i2c`: 0.25.0's
 #define SETTINGS_LOOP_HIGH 1000  // loop_high is kept less this, meterloop.h's default
 
 // Our gateware's trims as scope.c takes them: none (false) if the block fails its check
@@ -172,6 +186,9 @@ void settings_ext_seal(struct settings_ext *e);
 struct scope_serial;
 bool settings_serial(const struct settings_serial *b, struct scope_serial *v);  // its settings; true: UART is the type
 void settings_set_serial(struct settings_serial *b, const struct scope_serial *v, bool on, bool ac);  // sealed
+struct scope_i2c;
+bool settings_i2c(const struct settings_i2c *b, struct scope_i2c *v);  // the same for I2C
+void settings_set_i2c(struct settings_i2c *b, const struct scope_i2c *v, int sda, bool on, bool ac, int32_t other);
 // Dim after's choice (powermgr.h). 0.20.0 to 0.21.1 refuse a whole record whose core `dim` is past 3 (5 min), so that
 // stands for the longer ones, and dim_more counts only while it does: a choice an older build made wins
 #define SETTINGS_DIMS_CORE 4U

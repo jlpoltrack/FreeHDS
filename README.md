@@ -29,7 +29,7 @@ on its author's scope, never on ours, and has no installer yet ([docs/hds2202s.m
 | ![Scope with UART decode](docs/images/scope-decode.png) | ![Meter](docs/images/meter.png) |
 | ![Generator](docs/images/gen.png) | ![Settings menu](docs/images/menu-root.png) |
 
-*(Screenshots of an HDS242S with FreeHDS 0.25.0; the scope screen with Thin trace on.)*
+*(Screenshots of an HDS242S with FreeHDS 0.26.0; the scope screen with Thin trace on.)*
 
 ## Custom FPGA gateware
 
@@ -39,16 +39,15 @@ HDS25S.** Run on an HDS242S on 2026-12-20:
 
 - **Records:** up to 65,536 samples with one channel and 32,768 each with two, against 8,000 each
 - **Triggers:** pulse width, runt, window, slope, timeout and Nth edge beside the edge (rising, falling or either), holdoff up to 1 s, noise reject and low-frequency reject
-- **High resolution:** averages neighbouring samples for less noise
+- **High resolution:** averages neighbouring samples for less noise, and since 0.26.0 filters out most of the false signals that sampling makes of faster ones
 - **Captures:** up to 7,500 a second, all of them on the screen; persistence keeps what the trace has reached until you clear it
 - **Install:** by the scope itself, without opening the case again. Owon's design stays in the FPGA's flash as a fallback, and
   Settings > System > FPGA image > Restore Stock brings it back
 
 - **Averaging** (2x to 32x) and **segmented memory** (2 to 200 records of one trigger each)
 - **UART trigger** (from 0.24.0): on a byte, the Nth after a pause, a start or stop bit, a parity or framing error
-- **Thin trace** (from 0.25.0): one pixel instead of three
-
-Planned: an I2C trigger.
+- **I2C trigger** (from 0.26.0): on a START or STOP, an address, a data byte or a missing acknowledge
+- **Thin trace** (from 0.25.0): one pixel instead of three, the default since 0.26.0
 
 ![Owon's FPGA design and FreeHDS's compared](docs/images/gateware-vs-stock.svg)
 

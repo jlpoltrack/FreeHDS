@@ -97,6 +97,20 @@ foreach(t decode decode_scpi)
   add_test(NAME ${t} COMMAND test_${t})
 endforeach()
 
+# The bench's I2C source (bench/i2c-source/): its scripts read back by i2c.c, its times, its commands; and the check that
+# its image keeps out of the flash
+add_executable(test_i2c_source test_i2c_source.c ../bench/i2c-source/command.c ../bench/i2c-source/pattern.c ${DECODE_SOURCES})
+# The source as a program on this machine: commands in, replies and the pattern out, for test_i2cbench.py
+add_executable(i2c_source_host i2c_source_host.c ../bench/i2c-source/command.c ../bench/i2c-source/pattern.c)
+foreach(t test_i2c_source i2c_source_host)
+  target_include_directories(${t} PRIVATE ../src)
+  target_compile_options(${t} PRIVATE ${HOST_FLAGS})
+  target_link_options(${t} PRIVATE -fsanitize=address,undefined)
+  set_target_properties(${t} PROPERTIES C_STANDARD 11)
+endforeach()
+add_test(NAME i2c_source COMMAND test_i2c_source)
+add_test(NAME i2c_source_ram COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_i2c_source_ram.py)
+
 # Random records into every decoder: 20,000 in every run, 230,000 others (as the review's of 2026-12-10) under "full". Seeds
 # are fixed; a failure prints its seed and record. float-cast-overflow: "undefined" leaves it out
 add_executable(test_decode_fuzz test_decode_fuzz.c ${DECODE_SOURCES})
@@ -211,6 +225,8 @@ add_test(NAME view COMMAND test_view)
 # test_gw_fault: gwfault.c's recovery from a lost PLL lock, a reset and a shut lock, and its bounds.
 # test_gw_selfcal: both steps of self calibration with trims of our gateware's own, and every setting back.
 # test_gw_serial: the UART trigger on frames into the ADC, checked against the decoder's reading of the record.
+# test_gw_i2c: the I2C trigger on a bus into the ADC, the byte found against the decoder's.
+# test_gw_hires: high resolution's CIC2 filter: levels, edges, false signals and noise against Sample mode and the mean.
 # test_gw_gen: gen.c's tables fill every entry; the triangle after a pulse has no sample out of step.
 # Each runs on the design as built (gw_model) or, where it waits for frames and milliseconds more than it measures them,
 # on the quick model (gw_model.h); a part named in both lists on both, the second as <name>_quick.
@@ -239,6 +255,7 @@ set(gw_sources_gw_selfcal ../src/selfcal.c ../src/selfcal_hw.c ../src/trigout.c 
 set(gw_sources_gw_trgout ../src/trigout.c ../src/gen.c ../src/genuser.c ../src/genwave.c ../src/model.c ../src/gen_scpi.c
   ../src/zoyi_scpi.c ../src/osc_scpi.c ../src/scpi.c ../src/oscfmt.c)
 set(gw_sources_gw_serial ../src/sertrig.c ../src/decode_scpi.c ../src/zoyi_scpi.c ../src/osc_scpi.c ../src/scpi.c ../src/oscfmt.c ${DECODE_SOURCES})
+set(gw_sources_gw_i2c ${gw_sources_gw_serial} ../src/autoset.c ../src/scope_keys.c ${UI_SOURCES})
 set(gw_sources_gw_gen ../src/gen.c ../src/genuser.c ../src/genwave.c ../src/model.c)
 set(gw_sources_gw_refs ../src/refs_app.c ../src/frame.c ../src/scope_keys.c ../src/oscfmt.c ../src/scpi.c ${UI_SOURCES})
 # The long ones in parts that run side by side, each a run of its own: every function the test's table names, a+b two in
@@ -259,6 +276,8 @@ set(gw_quick_gw_fast glitch kept kept_edges spacing persist persist_moves persis
 set(gw_quick_gw_avg run+older single stops changes auto edges timebases)
 set(gw_quick_gw_trgout terminal gen_out source+older bench)
 set(gw_quick_gw_serial data errors automatic interleaved refused words)
+set(gw_quick_gw_hires levels edges tones noise limits without)
+set(gw_quick_gw_i2c events patterns lines settings idle refused words)
 set(gw_quick_gw_gen tables triangle)
 set(gw_quick_gw_seg single ring reads shown+older modes)
 set(gw_quick_gw_scpi interleave mdep_told after_change view_window view_curve fine_vdiv steady_origin points_long between_channels)
@@ -267,7 +286,7 @@ set(gw_quick_gw_meas counters readings amplitudes auto_open auto_sine whole_runn
 # readout alone, at 5 ms/div, is by hand: a second of model time for the path older+readout takes at 1 ms/div
 set(gw_quick_gw_scope front_end unseen older+readout boot_500mv older+unseen)
 set(GW_TESTS "")
-foreach(t gw_harness gw_scope gw_fast gw_zoom gw_curve gw_fpga_bench gw_display gw_meas gw_scpi gw_refs gw_trig gw_fault gw_selfcal gw_avg gw_seg gw_trgout gw_serial gw_gen)
+foreach(t gw_harness gw_scope gw_fast gw_zoom gw_curve gw_fpga_bench gw_display gw_meas gw_scpi gw_refs gw_trig gw_fault gw_selfcal gw_avg gw_seg gw_trgout gw_serial gw_i2c gw_hires gw_gen)
   if(NOT TARGET gw_model)
     add_test(NAME ${t} COMMAND ${CMAKE_COMMAND} -E echo "${t} skipped: ${GW_MODEL_SKIP}")
     set_tests_properties(${t} PROPERTIES SKIP_REGULAR_EXPRESSION "skipped")
@@ -284,7 +303,7 @@ foreach(t gw_harness gw_scope gw_fast gw_zoom gw_curve gw_fpga_bench gw_display 
       set(gw_lib gw_model_quick)
     endif()
     gw_executable(${gw_exe} ${gw_lib} test_${t}.c ${gw_sources_${t}})
-    if(t STREQUAL gw_scpi OR t STREQUAL gw_trgout OR t STREQUAL gw_serial)
+    if(t STREQUAL gw_scpi OR t STREQUAL gw_trgout OR t STREQUAL gw_serial OR t STREQUAL gw_i2c)
       target_compile_definitions(${gw_exe} PRIVATE FLASH_FOR_APP)  # scpi.c's set hook, as the main image builds it
     endif()
     foreach(p ${gw_${kind}_${t}})
@@ -581,6 +600,9 @@ set_tests_properties(install_image install_image_1m PROPERTIES FIXTURES_REQUIRED
 # against it, and the scope's link rate against the bridge's
 add_test(NAME layout COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_layout.py)
 
+# The check of constants past the fast flash, which every link of the main image runs, on a small map
+add_test(NAME cold_rodata COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_cold_rodata.py)
+
 add_executable(test_layout_c test_layout.c)
 target_include_directories(test_layout_c PRIVATE ../src)
 target_compile_options(test_layout_c PRIVATE ${HOST_FLAGS})
@@ -810,18 +832,21 @@ target_link_options(test_settings_acq PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_settings_acq PROPERTIES C_STANDARD 11)
 add_test(NAME settings_acq COMMAND test_settings_acq)
 # The same file under our gateware's core (gw_model.cmake): the trigger block applied, collected and changed
-if(TARGET gw_model)
-  add_executable(test_gw_settings test_settings_acq.c ../src/settings.c ../src/decode_scpi.c ../src/scpi.c ${DECODE_SOURCES} ${SCOPE_SOURCES} ../src/settings_record.c
+function(gw_settings_test t model)
+  add_executable(test_${t} test_settings_acq.c ../src/settings.c ../src/decode_scpi.c ../src/scpi.c ${DECODE_SOURCES} ${SCOPE_SOURCES} ../src/settings_record.c
     ../src/settings_level.c ../src/settings_log.c ../src/crc32.c ../src/meterfmt.c ../src/meterloop.c ../src/meterclamp.c ../src/meteralarm.c ../src/battery.c ../src/textwin.c)
-  target_include_directories(test_gw_settings PRIVATE ../src)
-  target_compile_options(test_gw_settings PRIVATE ${HOST_FLAGS}
+  target_include_directories(test_${t} PRIVATE ../src)
+  target_compile_options(test_${t} PRIVATE ${HOST_FLAGS}
     "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_gd32.h" "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
     "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
-  target_compile_definitions(test_gw_settings PRIVATE BATTERY_HOST_TEST GW_HARNESS GW_BUILD_ID=${GW_BUILD_ID}U)
-  target_link_libraries(test_gw_settings PRIVATE gw_model)
-  target_link_options(test_gw_settings PRIVATE -fsanitize=address,undefined)
-  set_target_properties(test_gw_settings PROPERTIES C_STANDARD 11)
-  add_test(NAME gw_settings COMMAND test_gw_settings)
+  target_compile_definitions(test_${t} PRIVATE BATTERY_HOST_TEST GW_HARNESS GW_BUILD_ID=${GW_BUILD_ID}U ${ARGN})
+  target_link_libraries(test_${t} PRIVATE ${model})
+  target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
+  set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
+  add_test(NAME ${t} COMMAND test_${t})
+endfunction()
+if(TARGET gw_model)
+  gw_settings_test(gw_settings gw_model_quick)
 else()
   add_test(NAME gw_settings COMMAND ${CMAKE_COMMAND} -E echo "gw_settings skipped: ${GW_MODEL_SKIP}")
   set_tests_properties(gw_settings PROPERTIES SKIP_REGULAR_EXPRESSION "skipped")
@@ -945,7 +970,8 @@ if(EXISTS ${TOOLS_PYTHON})
   add_test(NAME gw_ls COMMAND ${TOOLS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_gw_ls.py)
   add_test(NAME gw_bench COMMAND ${TOOLS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_gw_bench.py)
   add_test(NAME gateware COMMAND ${TOOLS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_gateware.py $<TARGET_FILE:test_gateware_server>)
-  foreach(t oscupdate c3update hds25s adcsweep open_idn givenback viewcheck featcheck gencheck)
+  add_test(NAME i2cbench COMMAND ${TOOLS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_i2cbench.py $<TARGET_FILE:i2c_source_host>)
+  foreach(t oscupdate c3update hds25s adcsweep adctiming open_idn givenback viewcheck featcheck gencheck)
     add_test(NAME ${t} COMMAND ${TOOLS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_${t}.py)
   endforeach()
 else()
@@ -999,11 +1025,12 @@ set(LONG_TESTS
   gw_fast_stops 37 gw_meas_mid_capture 34 gw_selfcal_image 34 gw_fast_persist 33 gw_fault 33
   gw_scope_older_unseen 33 gw_meas_auto_sine 32 gw_trig 32 gw_scope_unseen 31 gw_meas_amplitudes 30
   gw_fast_glitch 28 gwinstall 27 gw_scpi_read_while_stopping_lease_no_record 26 gw_scope_delayed 25 gw_display 24
-  gw_scpi_points_long 18 gw_scpi_between_channels 60
+  gw_scpi_points_long 18 gw_scpi_between_channels 60 i2cbench 25
   gw_fast_older_glitch 24 gw_meas_whole_running 23 gw_refs 22 gw_fast_glitch_quick 21 gw_scpi_data_running 21
   gw_scope_boot_500mv 20 mlog 20 gw_fast_place 19 fpgaflash_full 16 gw_meas_hires_small 16 gw_scope_captures 16
   gw_scpi_trigger_words_mdep_view_axis 16 gw_harness 15 gw_meas_counters 15 gw_meas_hires 15
-  gw_scope_older_captures 15 gw_scpi_after_change 15 gw_meas_hires_live 14 gw_zoom_zoom 14)
+  gw_scope_older_captures 15 gw_scpi_after_change 15 gw_meas_hires_live 14 gw_zoom_zoom 14
+  gw_hires_edges 70 gw_hires_levels 70 gw_hires_tones 60 gw_hires_limits 20 gw_hires_noise 15)
 set(long "")
 while(LONG_TESTS)
   list(POP_FRONT LONG_TESTS name seconds)

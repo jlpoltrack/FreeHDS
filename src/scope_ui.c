@@ -112,7 +112,7 @@ static const struct {
     {UI_MEAS_MIN, "Min", OSCFMT_MIN, "V"},       {UI_MEAS_MEAN, "Mean", OSCFMT_AVERAGE, "V"},
     {UI_MEAS_RMS, "RMS", OSCFMT_RMS, "V"},       {UI_MEAS_RISE, "Rise", OSCFMT_RTIME, "s"},
     {UI_MEAS_FALL, "Fall", OSCFMT_FTIME, "s"},
-    {UI_MEAS_COUNTER, "Ctr", OSCFMT_FREQ, "Hz"},  {UI_MEAS_DUTY, "Duty", OSCFMT_DUTY, "%"},  // 2026-12-01
+    {UI_MEAS_COUNTER, "Counter", OSCFMT_FREQ, "Hz"}, {UI_MEAS_DUTY, "Duty", OSCFMT_DUTY, "%"},  // 2026-12-01
     {UI_MEAS_AMP, "Amp", OSCFMT_VAMP, "V"},  // 2026-12-04
 };
 #define MEAS_N (sizeof MEAS / sizeof MEAS[0])
@@ -133,7 +133,7 @@ void scope_ui_prefs(uint16_t *on, uint8_t *ch, bool *shown_panel) {
     *shown_panel = readouts;
 }
 
-void scope_ui_set_prefs(uint16_t on, uint8_t ch, bool shown_panel) {
+SLOW void scope_ui_set_prefs(uint16_t on, uint8_t ch, bool shown_panel) {
     meas_on = (uint16_t)(on & ((1U << MEAS_N) - 1U));
     meas_ch = ch == 2 ? 2 : 1;
     readouts = shown_panel;
@@ -214,6 +214,8 @@ static uint8_t ref_slot;  // Reference > Slot: where Save and Clear go, 0-3
 
 static int ch_of(uint16_t id) { return id >= UI_CH2_ON && id <= UI_CH2_FINE ? 2 : 1; }
 
+static int32_t op_get(uint16_t id);
+
 // Trigger, Type UART: its own rows
 static bool ser_row(uint16_t id) { return id >= UI_SER_EVENT && id <= UI_SER_IDLE; }
 SLOW static int32_t ser_get(uint16_t id) {
@@ -261,7 +263,102 @@ SLOW static const char *ser_text(uint16_t id) {
     return s.ascii && s.value > ' ' && s.value < 0x7F ? t : NULL;
 }
 
-// The top bar's words in place of the level while the UART trigger can't do its work, and the toast that says why
+// Type I2C's
+static bool i2c_row(uint16_t id) { return id >= UI_I2C_SDA && id <= UI_I2C_ACK; }
+SLOW static int32_t i2c_get(uint16_t id) {
+    struct scope_i2c s;
+    scope_i2c(&s);
+    switch (id) {
+    case UI_I2C_SDA: return decode_sda() - 1;
+    case UI_I2C_EVENT: return s.event;
+    case UI_I2C_ADDR: return s.addr_mask ? s.addr : UI_I2C_ADDR_ANY;
+    case UI_I2C_DIR: return s.dir;
+    case UI_I2C_QUAL: return s.mask || s.mask2 ? s.qual + 1 : 0;
+    case UI_I2C_DATA: return s.mask2 ? s.value2 : s.value;
+    case UI_I2C_BYTE: return s.nth;
+    default: return s.ack;
+    }
+}
+
+// A value set here is a whole one, and alone: a host's masks and its second byte go with it
+SLOW static void i2c_set(uint16_t id, int32_t v) {
+    struct scope_i2c s;
+    if (v == i2c_get(id)) return;
+    scope_i2c(&s);
+    switch (id) {
+    case UI_I2C_SDA: decode_set_sda((int)v + 1); return;  // the decoder's and the trigger's (sertrig.c)
+    case UI_I2C_EVENT: s.event = (uint8_t)v; break;
+    case UI_I2C_ADDR:
+        s.addr_mask = v < UI_I2C_ADDR_ANY ? 0x7FU : 0U;
+        s.addr = (uint8_t)(v & s.addr_mask);
+        break;
+    case UI_I2C_DIR: s.dir = (uint8_t)v; break;
+    case UI_I2C_QUAL:
+        if (!v) s.mask = s.mask2 = 0;
+        else if (!s.mask && !s.mask2) s.mask = 0xFFU;
+        s.qual = (uint8_t)(v ? v - 1 : 0);
+        break;
+    case UI_I2C_DATA:
+        s.value = (uint8_t)v, s.mask = 0xFFU;
+        s.value2 = s.mask2 = 0;
+        break;
+    case UI_I2C_BYTE: s.nth = (uint16_t)v; break;
+    default: s.ack = (uint8_t)v; break;
+    }
+    scope_set_i2c(&s);
+}
+
+SLOW static bool i2c_enabled(uint16_t id) {
+    struct scope_i2c s;
+    scope_i2c(&s);
+    if (id == UI_I2C_SDA || id == UI_I2C_EVENT) return true;
+    if (id == UI_I2C_ADDR || id == UI_I2C_DIR) return s.event >= SCOPE_IE_ADDRESS;
+    if (id == UI_I2C_ACK) return s.event == SCOPE_IE_ADDRESS || s.event == SCOPE_IE_DATA;
+    return s.event == SCOPE_IE_DATA && (id != UI_I2C_DATA || s.mask || s.mask2);
+}
+
+// A value in hex, or where some of its bits don't matter in binary with x for those: 7 or 8 of them
+SLOW static char *masked(char *o, uint8_t v, uint8_t mask, unsigned bits) {
+    if (mask == (1U << bits) - 1U) {
+        *o++ = "0123456789ABCDEF"[v >> 4];
+        *o++ = "0123456789ABCDEF"[v & 15U];
+    } else {
+        while (bits--) *o++ = mask >> bits & 1U ? (char)('0' + (v >> bits & 1U)) : 'x';
+    }
+    *o = 0;
+    return o;
+}
+
+// Any, and what a host set that the digits can't show
+SLOW static const char *i2c_text(uint16_t id) {
+    static char t[20];
+    struct scope_i2c s;
+    scope_i2c(&s);
+    if (id == UI_I2C_BYTE) return s.nth ? NULL : "Any";
+    if (id == UI_I2C_ADDR) {
+        if (!s.addr_mask) return "Any";
+        if (s.addr_mask == 0x7FU) return NULL;
+        masked(t, s.addr, s.addr_mask, 7);
+        return t;
+    }
+    if (id != UI_I2C_DATA) return NULL;
+    if (!s.mask2 && !s.mask) return "Any";
+    if (!s.mask2 && s.mask == 0xFFU) return NULL;
+    char *e = masked(t, s.value, s.mask, 8);
+    if (!s.mask2) return t;
+    *e++ = ' ';
+    masked(e, s.value2, s.mask2, 8);
+    return t;
+}
+
+// Type's step past I2C while CH2, its second line, is off
+SLOW static int32_t i2c_step(int32_t v) {
+    if (v != SCOPE_TK_I2C || !scope_can_i2c() || scope_i2c_both()) return v;
+    toast("I2C needs CH2 on", "", board_millis());
+    return op_get(UI_TRIG_KIND) == SCOPE_TK_SERIAL ? SCOPE_TK_EDGE : SCOPE_TK_SERIAL;
+}
+
+// The top bar's words in place of the level while the UART or I2C trigger can't do its work, and the toast that says why
 SLOW static const char *ser_warning(const char **why) {
     static const char *const words[SCOPE_SER_STATES] = {NULL, "No baud", "Too fast", "No parity"};
     static const char *const whys[SCOPE_SER_STATES] = {NULL, "No baud rate yet: start edge triggers",
@@ -269,6 +366,10 @@ SLOW static const char *ser_warning(const char **why) {
                                                        "No parity set in Decode: no triggers"};
     struct scope_trigger t;
     scope_trigger(&t);
+    if (t.kind == SCOPE_TK_I2C && !scope_i2c_both()) {
+        if (why) *why = "CH2 is off: CH1's falling edge triggers";
+        return "CH2 off";
+    }
     enum scope_serial_state st = t.kind == SCOPE_TK_SERIAL ? scope_serial_state(NULL) : SCOPE_SER_OK;
     if (why) *why = whys[st];
     return words[st];
@@ -302,6 +403,7 @@ SLOW static void ser_warn(uint32_t now) {
 }
 
 static int32_t op_get(uint16_t id) {
+    if (i2c_row(id)) return i2c_get(id);
     struct scope_channel c;
     struct scope_trigger t;
     struct scope_info si;
@@ -446,6 +548,10 @@ SLOW static void op_set(uint16_t id, int32_t v) {
         ser_set(id, v);
         return;
     }
+    if (i2c_row(id)) {
+        i2c_set(id, v);
+        return;
+    }
     switch (id) {
     case UI_CH2_ON: scope_set_display(2, v != 0); break;
     case UI_CH1_VDIV: case UI_CH2_VDIV: vdiv_row(id, v); break;
@@ -504,7 +610,9 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_TRIG_KIND:  // refused under stock's gateware, which shows no Type row
         if (op_get(UI_TRIG_SOURCE) == 2 && v != SCOPE_TK_EDGE && v != SCOPE_TK_NTH)  // Gen's two: each the other's neighbour
             v = op_get(id) == SCOPE_TK_EDGE ? SCOPE_TK_NTH : SCOPE_TK_EDGE;
-        scope_set_trig_kind((enum scope_trig_kind)v);
+        v = i2c_step(v);
+        if (v == SCOPE_TK_I2C) scope_pick_i2c();
+        else scope_set_trig_kind((enum scope_trig_kind)v);
         trig_rows();
         break;
     case UI_TRIG_LEVEL2: scope_set_trigger2_uv((int64_t)v * 1000); break;
@@ -550,7 +658,7 @@ SLOW static void op_set(uint16_t id, int32_t v) {
 // A menu row read or set from elsewhere (menu_scpi.c): the same path as the menu, then a redraw
 int32_t scope_ui_setting(uint16_t id) { return op_get(id); }
 
-void scope_ui_set_setting(uint16_t id, int32_t v) {
+SLOW void scope_ui_set_setting(uint16_t id, int32_t v) {
     if (id == UI_CH1_VDIV || id == UI_CH2_VDIV) vdiv_named(ch_of(id), v);  // a host names the step, never a fine one
     else op_set(id, v);
     force = true;
@@ -609,6 +717,7 @@ static bool op_enabled(uint16_t id) {
     if (meas_row(id) >= 0) return true;
     if (id == UI_CH1_FINE || id == UI_CH2_FINE) return scope_can_fine();
     if (ser_row(id)) return ser_enabled(id);
+    if (i2c_row(id)) return i2c_enabled(id);
     if (id == UI_DISP_INTERP) return scope_can_sinc();  // a case more made the switch a table, 0.3 KB larger
     if (id == UI_DISP_THIN) return scope_can_thin();
     switch (id) {
@@ -697,6 +806,7 @@ static const char *op_text(uint16_t id) {
         return sk_vdiv_fine(&c) ? sk_vdiv_name(&c) : NULL;
     }
     if (ser_row(id)) return ser_text(id);
+    if (i2c_row(id)) return i2c_text(id);
     if (id != UI_TB_SCALE) return NULL;
     scope_info(&si);
     return timebase_is_fine(si.timebase) ? sk_timebase_name(si.timebase) : NULL;
@@ -728,7 +838,7 @@ static void counter_text(char *o, const struct scope_meas *m) {
 
 bool scope_ui_span_record(void) { return span_record; }
 
-void scope_ui_set_span_record(bool on) {
+SLOW void scope_ui_set_span_record(bool on) {
     span_record = on;
     rec.ok = false;
     last_meas = 0;
@@ -883,6 +993,8 @@ static void fill_decode(ui_scope_view_t *v, bool live) {
         } else {
             d->x0 = (int16_t)l[i].x0;
             d->x1 = (int16_t)l[i].x1;
+            // An I2C address in a box too narrow for its R or W: the address alone
+            if (p == DECODE_I2C && gfx_text_width(d->text, &font_small) + 2 > d->x1 - d->x0 + 1) d->text[2] = 0;
         }
         nl++;
         d->error = (l[i].flags & (DEC_F_FRAMING | DEC_F_PARITY)) != 0;
@@ -1102,7 +1214,7 @@ static void fill(ui_scope_view_t *v) {
     v->trig_edge = t.edge;
     if (t.gen) copy(v->trig_level, sizeof v->trig_level, "Gen");
     else ui_scope_level_text(v->trig_level, t.level_uv);
-    const char *warn = t.kind == SCOPE_TK_SERIAL ? ser_warning(NULL) : NULL;
+    const char *warn = scope_kind_bus(t.kind) ? ser_warning(NULL) : NULL;
     if (warn) copy(v->trig_level, sizeof v->trig_level, warn);
     v->key_colour[0] = v->key_colour[1] = sk_channel() == 2 ? UI_CH2 : UI_CH1;
     v->key_colour[2] = t.gen ? UI_ACCENT : t.source == 2 ? UI_CH2 : UI_CH1;
@@ -1168,12 +1280,12 @@ void scope_ui_set_grid(bool on) {
     force = true;
 }
 
-void scope_ui_init(const char *version) {
+SLOW void scope_ui_init(const char *version) {
     static bool keys_ready;  // the mode and the cursors stay as they were over a trip to the meter
     if (!keys_ready) sk_init();
     keys_ready = true;
     ui_trigout_offer(scope_can_trgout());
-    ui_serial_offer(scope_can_serial());
+    ui_serial_offer(scope_can_serial(), scope_can_i2c());
     trig_rows_kind = 0xFE;
     ui_acq_offer(scope_can_hires(), scope_can_average(), scope_can_segments());
     ui_disp_offer(scope_can_clear());
@@ -1189,7 +1301,7 @@ void scope_ui_init(const char *version) {
 
 // ---- the message box and toast, for selfcal_ui.c ----
 
-void scope_ui_msg(const char *title, const char *text, const ui_key_t *keys) {
+SLOW void scope_ui_msg(const char *title, const char *text, const ui_key_t *keys) {
     view.msg_title = title;
     about_text = text;
     view.msg_keys = keys;
@@ -1214,7 +1326,7 @@ void scope_ui_run_row(uint16_t id) { op_action(id); }
 bool scope_ui_busy(void) { return autoset_active() || selfcal_active() || gateware_ui_writing(); }
 
 // ANAL:ACT: Home view in its two halves (sk_home_view), Trigger 50 % and Single, each refused where the panel can't do it
-bool scope_ui_analyze(enum scope_ui_action a) {
+SLOW bool scope_ui_analyze(enum scope_ui_action a) {
     struct scope_info si;
     char buf[40];
     scope_info(&si);
@@ -1236,7 +1348,7 @@ bool scope_ui_analyze(enum scope_ui_action a) {
 }
 
 // :SYSTem:TRIM:RUN: not under a prompt or Auto Setup; the menu closes
-bool scope_ui_trim_start(enum selfcal_step step, uint32_t now) {
+SLOW bool scope_ui_trim_start(enum selfcal_step step, uint32_t now) {
     if (box_open()) return false;
     menu.depth = 0;
     return selfcal_ui_start(step, now, false);
@@ -1245,7 +1357,7 @@ bool scope_ui_trim_start(enum selfcal_step step, uint32_t now) {
 // ---- keys ----
 
 // AUTO: starts Auto Setup, or cancels it while it runs (settings back as they were)
-static void auto_toggle(uint32_t now) {
+SLOW static void auto_toggle(uint32_t now) {
     if (autoset_active()) {
         autoset_cancel();
         toast("Auto Setup canceled", "", now);
@@ -1366,7 +1478,7 @@ void scope_ui_repeat(int key, unsigned n, uint32_t now) {
 }
 
 // F1-F4 or Play held (main.c): the tap that began the hold has already acted, and the hold takes it back
-void scope_ui_hold(int key, uint32_t now) {
+SLOW void scope_ui_hold(int key, uint32_t now) {
     char buf[40];
     if (ui_menu_is_open(&menu) || box_open()) return;
     if (sk_hold(key, now, buf, sizeof buf)) {

@@ -25,6 +25,7 @@
 #include "gen_scpi.h"
 #include "gwfault.h"
 #include "gwfault_hw.h"
+#include "hot.h"
 #include "hw.h"
 #include "keyev.h"
 #include "keys.h"
@@ -182,7 +183,7 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (OpenOSC's command names; tools/host/hds25s.py) ----
 
-// A bench build says so in *IDN? (CMakeLists.txt BENCH_E6, BENCH_GROUPS: the groups' mask in hex, BENCH_LOCKED)
+// A bench build says so in *IDN? (CMakeLists.txt BENCH_E6, BENCH_GROUPS: the groups' mask in hex, BENCH_LOCKED, BENCH_COLD_SLOW)
 #if BENCH_E6
 #define VERSION_E6 "+bench-e6"
 #else
@@ -198,13 +199,18 @@ static void scope_log(void) {
 #else
 #define VERSION_L ""
 #endif
-#define VERSION "0.25.0" VERSION_E6 VERSION_G VERSION_L
+#if BENCH_COLD_SLOW
+#define VERSION_C "+bench-cold"
+#else
+#define VERSION_C ""
+#endif
+#define VERSION "0.26.0" VERSION_E6 VERSION_G VERSION_L VERSION_C
 
 static bool loader_requested, uart_loader_requested;
 
 // Into a loader through a jump: every output and DMA off first, since the loader drives nothing, and the self
 // calibration's settings and trims back
-static __attribute__((noreturn)) void leave_for_loader(uint32_t base, uint32_t mailbox) {
+SLOW static __attribute__((noreturn)) void leave_for_loader(uint32_t base, uint32_t mailbox) {
     selfcal_cancel();
     beep_stop();                         // beep_poll ends a sound only in this loop
     trigout_end();                       // Gen Out lent to the trigger's pulse: ramped down and given back
@@ -233,7 +239,7 @@ static struct model model;  // kept: *IDN? and INFO.TXT point at its name
 static bool power_on;  // this start was the scope being switched on, not a jump from the loader
 
 // Every command set in every mode, as stock's table; meter changes are refused off the meter screen (meter.c)
-static void usb_start(void) {
+SLOW static void usb_start(void) {
     scpi_init(usb_serial(), VERSION);
     model_parse(CAL_REC, &model);
     scpi_set_model(model.name);
@@ -253,7 +259,7 @@ static void usb_start(void) {
     selfcal_scpi_register();  // :SYSTem:TRIM:*
     shots_scpi_register();    // :SAVe:SHOT:*
     refs_scpi_register();     // :REFerence*
-    sertrig_scpi_register();  // :SBUS1:UART:TRIGger:*
+    sertrig_scpi_register();  // :TRIGger:UART:*, :TRIGger:I2C:*
     SCPI_REGISTER(loader_cmd);
     loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
     gateware_init(power_on);  // :SYSTem:GATEware:*
@@ -273,7 +279,8 @@ static void usb_start(void) {
 
 // One event from the key layer (keyev.c): a tap acts on press, a hold or repeat is another event after it.
 // A press that only woke the dimmed screen does nothing, and nor do its hold and repeats; an injected one acts.
-static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint32_t now) {
+// FAST, though main.c is hot: a function of its own, so its log lines stay in the .rodata.str* that HOT_PINS keeps fast
+FAST static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint32_t now) {
     // A host's paused record: the key acts on the running scope, or on the paused one while a reply still reads from it
     // (scope.c ends the pause where it must); Play's Stop keeps that record (zoyi_scpi.c before_set)
     if (ev->key != KEY_PLAY) zoyi_scpi_key();
@@ -311,7 +318,7 @@ static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint
 
 // Every way off ends here: the last frame (none if TITLE is null), a pending settings change written, then the power
 // hold released
-static void power_off(const char *why, const char *title) {
+SLOW static void power_off(const char *why, const char *title) {
     log_printf("power off: %s", why);  // only read if a poll lands before the rail drops
     autoset_cancel();  // else the settings written below would be their temporary ones
     selfcal_cancel();
@@ -323,7 +330,7 @@ static void power_off(const char *why, const char *title) {
 }
 
 // Reset flags as the bootloader left them (it doesn't clear them, likely); cleared so the next boot shows its own.
-static void log_reset_cause(void) {
+SLOW static void log_reset_cause(void) {
     uint32_t r = RCU_RSTSCK;
     power_on = r & RCU_RSTSCK_PORRSTF;
     log_printf("reset flags 0x%08lX:%s%s%s%s%s%s", r, r & RCU_RSTSCK_PORRSTF ? " power" : "",
@@ -338,7 +345,7 @@ static void log_reset_cause(void) {
 static uint32_t cycles(void) { return DWT->CYCCNT; }
 static struct frame_hw frame_hw = {uart_link_poll, cycles, 1};
 
-static void frame_start(void) {
+SLOW static void frame_start(void) {
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
     frame_hw.cycles_per_us = rcu_ck_sys() / 1000000U;
@@ -346,7 +353,7 @@ static void frame_start(void) {
 }
 
 // The board as boardmap.c found it. The MCU's flash size in KB (0x1FFFF7E0: 512 and 1024 on units of the two) is only told
-static void log_board(void) {
+SLOW static void log_board(void) {
     const struct boardmap *b = boardmap();
     unsigned kb = *(const volatile uint16_t *)0x1FFFF7E0U;
     log_printf("%s board: stage 0 V%lu at 0x%08lX, MCU with %u KB%s", b->is_1m ? "1 MB" : "512 KB",
