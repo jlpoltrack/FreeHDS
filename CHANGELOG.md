@@ -15,6 +15,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   - Self calibration's zero step runs there, in simulation only so far: it moves each channel's zero line to 0 V per range, up to 1.2 divisions, and keeps that for this unit.
   - `:DEBug:ADC:PATTern`, `DELays`, `LANes?` and `STATe?` check its sample wires; the other models refuse them.
 - **`oscupdate.py` and the browser flasher pick the FPGA image for the scope's model:** given both boards' images they send the right one, and never one board's to the other.
+- **The host tools find libusb on Windows** where none is on the `PATH`, from the package `libusb-package`, which `tools/requirements.txt` installs there; without it they say what is missing.
 - Nothing changes on the other models: the same register writes in the same order, the same loader (V28).
 
 ## 0.26.0 (2026-12-25)

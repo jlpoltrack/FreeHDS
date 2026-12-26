@@ -101,7 +101,7 @@ Or from Chrome or Edge without Python or downloads: the browser flasher (https:/
 (backup first, restore from it) and updates over USB, the FPGA image too.
 
 Later updates go over USB (about 4 s) or BLE (about 15 s), with Python
-(`uv venv && uv pip install -r tools/requirements.txt`, and libusb from Homebrew or your distribution):
+(`uv venv && uv pip install -r tools/requirements.txt`, and libusb from Homebrew or your distribution; on Windows that line installs it too):
 
     .venv/bin/python tools/oscupdate.py [--ble] build/app.bin
 

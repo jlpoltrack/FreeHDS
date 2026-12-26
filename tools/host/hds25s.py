@@ -7,6 +7,7 @@ import math
 import os
 import pathlib
 import re
+import sys
 import time
 
 import numpy as np
@@ -128,8 +129,16 @@ def _num(x: float) -> str:
 
 def _backend():
     lib = next((p for p in LIBUSB if os.path.exists(p)), None)
-    # None lets pyusb search the system paths (Linux)
-    return usb.backend.libusb1.get_backend(find_library=lambda _: lib) if lib else None
+    if lib:
+        return usb.backend.libusb1.get_backend(find_library=lambda _: lib)
+    if sys.platform != "win32":
+        return None  # pyusb searches the system paths (Linux)
+    found = usb.backend.libusb1.get_backend()  # a libusb on the PATH; else the one in the package libusb-package
+    if found is None:
+        with contextlib.suppress(ImportError):
+            import libusb_package
+            found = libusb_package.get_libusb1_backend()
+    return found
 
 
 def _find(backend):
@@ -153,10 +162,18 @@ class UsbLink:
     binary = True  # binary block replies (waveforms, header) arrive whole
 
     def __init__(self):
-        self.dev = _find(_backend())
+        backend, no_libusb = _backend(), ""
+        if sys.platform == "win32" and backend is None:
+            no_libusb = " Python has no libusb here, which it needs for USB: uv pip install libusb-package"
+        try:
+            self.dev = _find(backend)
+        except usb.core.NoBackendError:
+            if not no_libusb:
+                raise
+            self.dev = None
         if self.dev is None:
             raise HDS25SError("HDS25S not found (5345:1234, or the open firmware's 1209:0002); "
-                              "is USB connected?")
+                              "is USB connected?" + no_libusb)
         self._configure()
         intf = self.dev.get_active_configuration()[(0, 0)]
         is_out = lambda e: usb.util.endpoint_direction(e.bEndpointAddress) == usb.util.ENDPOINT_OUT

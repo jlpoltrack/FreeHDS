@@ -486,6 +486,40 @@ class Tests(unittest.TestCase):
             with mock.patch.object(hds25s.usb.core, "find", finder(None, [other, new])):
                 self.assertIs(hds25s._find(None), new)
 
+    def test_libusb(self):
+        """Homebrew's first, then pyusb's own search; on Windows libusb-package's where that finds none, else a hint."""
+        from types import SimpleNamespace
+        from unittest import mock
+        import sys
+        package = SimpleNamespace(get_libusb1_backend=lambda: "package's")
+
+        def backend(platform, known, on_path, have):
+            asked = []
+
+            def get_backend(find_library=None):
+                asked.append(find_library and find_library(""))
+                return "known" if find_library else on_path
+            with mock.patch.object(hds25s.sys, "platform", platform), mock.patch.object(hds25s, "LIBUSB", ["/x/libusb"]), \
+                    mock.patch.object(hds25s.os.path, "exists", lambda p: known), \
+                    mock.patch.object(hds25s.usb.backend.libusb1, "get_backend", get_backend), \
+                    mock.patch.dict(sys.modules, {"libusb_package": package if have else None}):
+                return hds25s._backend(), asked
+        for platform in ("linux", "darwin"):
+            self.assertEqual(backend(platform, True, None, True), ("known", ["/x/libusb"]))
+            self.assertEqual(backend(platform, False, None, True), (None, []))     # as before: pyusb's search, no package
+        self.assertEqual(backend("win32", False, "path", True)[0], "path")
+        self.assertEqual(backend("win32", False, None, True)[0], "package's")
+        self.assertIsNone(backend("win32", False, None, False)[0])
+
+        for platform, got, error, hint in (("win32", None, hds25s.HDS25SError, True), ("win32", "path", hds25s.HDS25SError, False),
+                                           ("linux", None, hds25s.usb.core.NoBackendError, False)):
+            fault = hds25s.usb.core.NoBackendError("No backend available") if got is None else None
+            with mock.patch.object(hds25s.sys, "platform", platform), mock.patch.object(hds25s, "_backend", lambda: got), \
+                    mock.patch.object(hds25s, "_find", mock.Mock(side_effect=fault, return_value=None)), \
+                    self.assertRaises(error) as e:
+                hds25s.UsbLink()
+            self.assertEqual("libusb-package" in str(e.exception), hint)
+
 
 if __name__ == "__main__":
     unittest.main()
