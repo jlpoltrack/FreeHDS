@@ -187,6 +187,41 @@ module tb_ls;
         end
     endtask
 
+    // Averages through the whole image: Auto's captures replace the average, so it is one capture's samples x 256
+    task averages(input two);
+        begin
+            mcu.write(`R_TRG_MODE, 16'h0008);       // the generator's cycle, which is off: never
+            mcu.write(`R_ACQ_WAIT0, 16'd2000);
+            mcu.write(`R_ACQ_WAIT1, 16'd0);
+            mcu.write(`R_AVG_SHIFT, 16'd5);
+            mcu.write(`R_ACQ_MODE, two ? 16'h0210 : 16'h0211);
+            mcu.write(`R_ACQ_FAST, 16'd3);
+            mcu.write(`R_ACQ_PRE, 16'd8000);
+            mcu.write(`R_ACQ_POST, 16'd8000);
+            mcu.write(`R_ACQ_CMD, 16'd1);
+            #900000 mcu.write(`R_ACQ_CMD, 16'd2);
+            v = 16'd1;                              // a capture was dropped, or the walk under way ends
+            for (tries = 0; v[3:0] !== 4'h0 && v[3:0] !== 4'hD && tries < 2000; tries = tries + 1) mcu.read(`R_ACQ_STATUS, v);
+            check(tries < 2000 && !v[5], "averages that don't stop");
+            mcu.write(`R_RD_POS, 16'd0);
+            for (j = 0; j < 400; j = j + 1) begin
+                mcu.read(`R_RD_DATA, w);
+                check(w[7:0] === 8'd0, "an average of one capture");
+                byte_[j] = w[15:8] ^ 8'h80;
+            end
+            bad = 0;
+            at = two ? place(1, byte_[0], byte_[2], byte_[4], byte_[6], byte_[8], byte_[10], 1) :
+                       place(1, byte_[0], byte_[1], byte_[2], byte_[3], byte_[4], byte_[5], 1);
+            for (i = 0; i < 400; i = i + 1)
+                if (byte_[i] !== (!two ? ch1(at + i) : i % 2 ? ch2(at + i / 2) : ch1(at + i / 2))) bad = bad + 1;
+            v = bad;
+            check(bad == 0 && at >= 0, "averages out of place");
+            $display("averages, %0d channels at 1 GSa/s: 400 read, %0d wrong", 1 + two, bad);
+            mcu.write(`R_TRG_MODE, 16'h0000);
+            mcu.write(`R_AVG_SHIFT, 16'd0);
+        end
+    endtask
+
     initial begin
         #60000000 $display("FAIL ls: no end");
         $finish;
@@ -198,7 +233,7 @@ module tb_ls;
         wait (dut.rst === 1'b0);
         #100;
         mcu.read(`R_FEATURES, v);
-        check(v === `LS_FEATURES && (v | 16'h6000) === 16'h7D7F, "FEATURES");  // no averaging (bit 7), no curve (bit 9)
+        check(v === `LS_FEATURES && (v | 16'h6000) === (`LS_AVERAGE != 0 ? 16'h7DFF : 16'h7D7F), "FEATURES");  // no curve (bit 9)
         // Every index's start value, for start_model.py to hold against docs/gateware-registers.md
         while (v !== 16'h0001) mcu.read(`R_READY, v);
         #100000;
@@ -298,7 +333,7 @@ module tb_ls;
         mcu.write(`R_LS_CLOCK, 16'h0003);
         until_bits(`R_LS_CLOCK, 16'h00F3, 16'h00F3, 6000);
         // What this image leaves out is refused: high resolution above 125 MSa/s, as peak too, or where CIC2 isn't built,
-        // averaging, two lanes as one signal
+        // averaging (built in: with no N), two lanes as one signal
         for (i = 0; i < 5; i = i + 1) begin
             mcu.write(`R_ACQ_FAST, i == 0 ? 16'd1 : 16'd0);
             mcu.write(`R_ACQ_MODE, i == 0 || (i == 1 && `FH_HIRES_ORDERS == 1) ? 16'h0021 : i == 1 ? 16'h0025 : i == 2 ? 16'h0201 :
@@ -306,6 +341,10 @@ module tb_ls;
             mcu.write(`R_ACQ_CMD, 16'd1);
             #1000 mcu.read(`R_ACQ_STATUS, v);
             check((v & 16'h002F) === 16'h0020, "a mode it lacks taken");
+        end
+        if (`LS_AVERAGE != 0) begin
+            averages(1'b0);
+            averages(1'b1);
         end
         record(16'h0000, 16'd3, 1, 5000);
         mcu.read(`R_LS_CLOCK, v);

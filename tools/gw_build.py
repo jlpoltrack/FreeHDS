@@ -103,6 +103,7 @@ TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": Fals
 TOP = "fh_top"
 NORMAL = (3, 2)     # rtl/fh_regs.vh's own FH_HIRES_ORDERS and FH_I2C: any other form is a trial, never a bitstream
 ORDERS, I2C = NORMAL
+AVERAGE = False     # the HDS2202S's image with averaging (rtl/hds2202s/ls_regs.vh LS_AVERAGE): a trial too
 OWN_PULL = ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m")
 LEVELS = ROOT / "out/fabric/stock-levels.csv"
 REF_SHA = "1dc9e1ecdb9c3d46814ec2c7bfb5fd6d077f6924db2ef7db631b8184500695b6"  # stock's V8, gw_bench.py's reference
@@ -152,7 +153,7 @@ def with_seed(ident, seed):
 
 def trial():
     """Forms for simulation and TD's numbers only: never a bitstream."""
-    return (ORDERS, I2C) != NORMAL
+    return (ORDERS, I2C) != NORMAL or AVERAGE
 
 
 def stage(ident, seed=0):
@@ -191,7 +192,8 @@ def stage(ident, seed=0):
     regs = work / "rtl/fh_regs.vh"
     if trial():
         i2c = f"FH_I2C 2'd{I2C}" if I2C else "FH_NO_I2C"
-        regs.write_text(f"`define FH_HIRES_ORDERS 3'd{ORDERS}\n`define {i2c}\n" + regs.read_text())
+        regs.write_text(f"`define FH_HIRES_ORDERS 3'd{ORDERS}\n`define {i2c}\n"
+                        + ("`define LS_AVERAGE 1\n" if AVERAGE else "") + regs.read_text())
     files = [p.relative_to(work).as_posix() for p in sorted(work.glob("rtl/**/*.v")) ]
     # build.tcl takes these; it writes a bitstream only with pins.adc there and a stage's top
     (work / "sources.tcl").write_text(f"set top {TOP}\nset pin_file {pins}\nset sdc {TOPS[TOP]['sdc']}\n"
@@ -692,7 +694,7 @@ def td_report(log):
     for w in warn:
         print("  " + w[:200])
     print("TD: bitstream " + (f"{OUT / (TOP + '.bin')}" if (OUT / f"{TOP}.bin").exists() else
-                              "not written: " + ("a trial (--orders, --i2c)" if trial() else "no pin map" if TOPS[TOP]["stage"] else
+                              "not written: " + ("a trial (--orders, --i2c, --average)" if trial() else "no pin map" if TOPS[TOP]["stage"] else
                               f"{TOP} drives every group, more than any stage allows")
                               + " (gateware/constraints/README.md)"))
     return met, warn, setup
@@ -834,7 +836,7 @@ def sweep(seeds, attempt):
 
 
 def main():
-    global TOP, OUT, LEVELS, ORDERS, I2C
+    global TOP, OUT, LEVELS, ORDERS, I2C, AVERAGE
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--no-td", action="store_true", help="Yosys only")
     ap.add_argument("--commit", help="the commit of a copy without .git")
@@ -850,8 +852,12 @@ def main():
     ap.add_argument("--i2c", type=int, choices=(0, 1, 2), default=NORMAL[1],
                     help="serial triggers: 2 UART and I2C, or a trial without a bitstream: 1 without the data byte before, "
                     "0 UART alone (docs/gateware-i2c.md)")
+    ap.add_argument("--average", action="store_true",
+                    help="hds2202s_top with averaging: a trial without a bitstream (docs/hds2202s.md)")
     a = ap.parse_args()
-    ORDERS, I2C = a.orders, a.i2c
+    if a.average and a.top != "hds2202s_top":
+        ap.error("--average is a form of hds2202s_top: the others have it")
+    ORDERS, I2C, AVERAGE = a.orders, a.i2c, a.average
     TOP, LEVELS = a.top, pathlib.Path(a.levels)
     OUT = BUILD if TOP == "fh_top" else BUILD / TOP
     OUT.mkdir(parents=True, exist_ok=True)

@@ -47,6 +47,7 @@ QUICK_CAPTURES = 300       # tb_acq: 9-11 refused over seeds 1-3, where acq_repo
 
 ORDERS = 3                 # high resolution's filters the design is built with (rtl/fh_regs.vh), --orders
 I2C = 2                    # serial triggers with I2C, --i2c
+AVERAGE = False            # the HDS2202S's blocks with averaging, --average
 
 
 def tool(name):
@@ -62,8 +63,9 @@ def tool(name):
 
 # The HDS2202S (rtl/hds2202s, docs/hds2202s.md): the benches of what only it has, and the others' that run once more on its
 # own blocks, as NAME_ls, through sim/ls_forms.v, which stands in for the files named here
-LS_BENCHES = ("fast", "ls", "lsuart", "pick")
-LS_FORMS = ("acfilter", "acq", "flip", "live", "persist", "place", "rdq", "ref", "restart", "seg", "trace", "vertical")
+LS_BENCHES = ("fast", "ls", "lsavg", "lsuart", "pick")
+LS_AVERAGE = ("avgrun_ls", "lsavg")      # of these, what always has averaging
+LS_FORMS = ("acfilter", "acq", "avgrun", "flip", "live", "persist", "place", "rdq", "ref", "restart", "seg", "trace", "vertical")
 LS_STANDS_FOR = ("acquire.v", "record_mem.v", "trigger.v", "trig_place.v", "vertical.v")
 
 
@@ -122,10 +124,11 @@ ICARUS_ONLY = {"benchtop": "it checks that the shut groups' balls float",
                "bus": "its pad's delay is a register that holds z, so Verilator's reads never wait for it"}
 
 
-def i2c_form(define, name=""):
-    """The define of the I2C form; I2C's own bench always has it."""
+def trial_form(define, name=""):
+    """The defines of the I2C form and of averaging on the HDS2202S; the benches of one alone always have it."""
     form = I2C or (2 if name == "i2c" else 0)
-    return [f"{define}FH_I2C={form}" if form else f"{define}FH_NO_I2C"]
+    return [f"{define}FH_I2C={form}" if form else f"{define}FH_NO_I2C",
+            *([f"{define}LS_AVERAGE=1"] if AVERAGE or name in LS_AVERAGE else [])]
 
 
 def vl_build(name, jobs):
@@ -135,7 +138,7 @@ def vl_build(name, jobs):
     version = run([tool("verilator"), "--version"])
     if version.returncode:                      # else its error text would key the build
         return None, version.stdout + "verilator --version FAILED\n"
-    flags = [*VL_FLAGS, f"+define+FH_HIRES_ORDERS={ORDERS}", *i2c_form("+define+", base)]
+    flags = [*VL_FLAGS, f"+define+FH_HIRES_ORDERS={ORDERS}", *trial_form("+define+", name)]
     key = hashlib.sha256(version.stdout.encode() + "\0".join([*flags, *includes(forms=forms)]).encode())
     for f in files:
         key.update(f"\0{os.path.relpath(f, ROOT)}\0".encode() + pathlib.Path(f).read_bytes())
@@ -179,7 +182,7 @@ def lint():
         ls = top == "hds2202s_top"
         rtl, vendor = sources(ls)
         r = run([tool("verilator"), "--lint-only", "--timing", "--timescale", "1ns/1ps", "-Wall",
-                 f"+define+FH_HIRES_ORDERS={ORDERS}", *i2c_form("+define+"), *includes(ls), "--top-module", top, str(waiver), *rtl, *vendor, *models],
+                 f"+define+FH_HIRES_ORDERS={ORDERS}", *trial_form("+define+"), *includes(ls), "--top-module", top, str(waiver), *rtl, *vendor, *models],
                 bench=top)
         clean = r.returncode == 0 and "%Warning" not in r.stdout
         ok = ok and clean
@@ -263,7 +266,7 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
     else:
         vvp = OUT / f"{name}.vvp"
         r = run([tool("iverilog"), "-g2012", "-Wall", "-Wno-timescale", "-o", str(vvp), "-s", f"tb_{base}",
-                 f"-DFH_HIRES_ORDERS={ORDERS}", *i2c_form("-D", base), *includes(forms or name in LS_BENCHES, forms), *bench_files(name)], bench=f"tb_{name}")
+                 f"-DFH_HIRES_ORDERS={ORDERS}", *trial_form("-D", name), *includes(forms or name in LS_BENCHES, forms), *bench_files(name)], bench=f"tb_{name}")
         if r.returncode or r.stdout.strip():           # a warning fails too
             return False, r.stdout
         cmd = [tool("vvp"), "-n", str(vvp)]
@@ -365,6 +368,7 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
     if base == "ref" and ok:
         ok, more = ref_model.report(ref_base, ref_cases, (out / "ref.out").read_text().splitlines())
         text += more
+    start_model.FEATURES_MORE = 0x80 if AVERAGE and base == "ls" else 0
     start_model.FEATURES_LESS = (0 if I2C else 0x2000) | (0 if ORDERS & 2 else 0x4000)
     if base == "start" and ok:
         ok, more = start_model.report(r.stdout.splitlines())
@@ -425,7 +429,7 @@ def acq_report(cases, lines):
 
 
 def main():
-    global ORDERS, I2C
+    global ORDERS, I2C, AVERAGE
     tests = sorted([*(p.stem[3:] for p in (GW / "sim/tb").glob("tb_*.v")), *(f"{n}_ls" for n in LS_FORMS)])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tests", nargs="*", help=f"any of {', '.join(tests)} (default: all)")
@@ -444,9 +448,10 @@ def main():
     ap.add_argument("--i2c", type=int, choices=(0, 1, 2), default=I2C,
                     help="serial triggers: 2 UART and I2C (the image's), or a trial form: 1 without the data byte "
                          "before, 0 UART alone")
+    ap.add_argument("--average", action="store_true", help="the HDS2202S's blocks with averaging, a trial form")
     a = ap.parse_args()
     ORDERS = acq_model.ORDERS = a.orders
-    I2C = a.i2c
+    I2C, AVERAGE = a.i2c, a.average
     if set(a.tests) - set(tests):
         ap.error(f"unknown test; there are {', '.join(tests)}")
     OUT.mkdir(parents=True, exist_ok=True)

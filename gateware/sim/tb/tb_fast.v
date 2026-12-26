@@ -21,7 +21,7 @@ module tb_fast;
                                .rd_busy(rd_busy), .gen_cycle(1'b0), .p_busy(1'b0), .p_mask({AW{1'b1}}),
                                .p_base({AW{1'b0}}), .rd(rd_acq), .s_a(s[63:0]), .s_b(s[127:64]), .we(we), .wlg(wlg),
                                .waddr(waddr), .wdata(wdata), .wwide(wwide), .first(first), .rec_mask(r_mask),
-                               .rec_base(r_base));
+                               .rec_base(r_base), .v_gnt(1'b0), .v_val(1'b0), .rdata(16'd0));
     ls_record_mem #(.AW(AW)) mem (.clk(clk), .we(we), .wlg(wlg), .waddr(waddr), .wdata(wdata), .wwide(wwide),
                                   .raddr(raddr), .rdata(rdata));
     wire              o_req, o_gnt, o_val;
