@@ -4,7 +4,8 @@
 // acquire.v's counterpart for the HDS2202S: a clock brings eight samples of each lane, with ACQ_FAST a record keeps up to
 // all of them. Without high resolution, averaging and interleaved lanes: a start that asks for one is refused.
 `include "ls_regs.vh"
-module ls_acquire #(parameter AW = 15) (
+// ORDERS as acquire.v's, 1 or 3: high resolution is here only with CIC2, and its plain sum then comes from cic.v too
+module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS) (
     input                   clk,
     input                   rst,
     input                   wr,
@@ -32,8 +33,10 @@ module ls_acquire #(parameter AW = 15) (
     output reg     [AW-1:0] rec_mask,   // readers' addresses wrap inside its region
     output reg     [AW-1:0] rec_base,
     output reg              rec_one,    // its format, for the traces
+    output reg              rec_hires,
     output reg              rec_src,
     output reg              rec_peak,
+    output reg        [8:0] rec_unit,   // a count in its points: 256, or the samples a high-resolution value takes if fewer
     output           [7:0]  hyst_now,   // TRG_HYST as written, for the frequency counters
     output reg       [AW:0] rec_len,    // its words (roll: the ring's)
     output reg              rec_wrap,   // roll, the ring written through: its words run on across its end
@@ -57,6 +60,11 @@ module ls_acquire #(parameter AW = 15) (
     reg        eight_w, eight;
     reg [1:0]  fast_w, fast;
     wire       eight_n = eight_w || fast_w != 2'd0;
+    localparam CIC = ORDERS != 3'b001;
+    reg [5:0]  shift_w, shift;
+    reg [1:0]  order_w;                     // the filter: 0 the plain sum, 1 CIC2
+    reg        hires, cic2, cic_bad;
+    reg        settles, settle;             // CIC2: a window fills it before the first word
     reg [23:0] div_w, div;
     reg [15:0] pre_w, post_w;
     reg [23:0] delay_w;
@@ -141,6 +149,9 @@ module ls_acquire #(parameter AW = 15) (
     initial {ser_w, ser, ser_lev, ser_hyst, ser_on, ser_inv, ser_diff, ser_bad, ser_rst} = 53'd0;
     trig_uart uart_i (.clk(clk), .rst(rst || !ser_on || ser_rst), .s(trg[2] ? s_b[7:0] : s_a[7:0]), .inv(ser_inv),
                       .level(ser_lev), .hyst(ser_hyst), .setup(ser), .cond(cond), .bit_time(t2), .idle(t1),
+`ifdef FH_I2C_LINES
+                      .s2(trg[2] ? s_a[7:0] : s_b[7:0]), .level2(level2),
+`endif
                       .nth(count), .hit(ser_hit));
 
     wire       fire, busy;
@@ -250,12 +261,12 @@ module ls_acquire #(parameter AW = 15) (
     initial {div_l, div_1, div_16, left_16} = 27'd3;
     reg           last, half, fresh, twice;   // last clock of a half window; fresh: the half's first
     reg  [AW-1:0] win;                      // the ring address of this window's first word
-    wire          pair = peak && !one;   // two words a window
+    wire          pair = (peak || hires) && !one;   // two words a window
     // It ends a window: last && (half || !twice), found with them a clock ahead, as much hangs on it (timing)
     reg           win_end;
     initial win_end = 1'b0;
     wire          last_n = last ? div_1 : left_16 && left[3:0] == 4'd1, half_n = last ? twice && !half : half;
-    wire          twice_n = (one && fast == 2'd0) || peak;
+    wire          twice_n = hires ? !one : (one && fast == 2'd0) || peak;
     reg  [1:0]    lgw;                      // fast: a window's words, 2^lgw
     reg  [3:0]    words;                    // a window's, from the settings: known long before the first
     initial words = 4'd1;
@@ -284,7 +295,7 @@ module ls_acquire #(parameter AW = 15) (
     reg  [23:0]   dwin, dleft;
     reg           dw0, dw1, d1, dly;        // dwin is 0, 1; dleft is 1
     reg  [AW-1:0] back_n;                   // PRE less DELAY: the trigger's word less the record's first
-    wire          pair_w = mode_w[2] && mode_w[1:0] == 2'd0;
+    wire          pair_w = (mode_w[2] || mode_w[5]) && mode_w[1:0] == 2'd0;
     // From the settings as written, a clock on (timing): a start is written three clocks after one at the least. One
     // lane's words hold two of its samples
     reg  [1:0]    lgw_w;
@@ -306,10 +317,10 @@ module ls_acquire #(parameter AW = 15) (
     // The states. A stop leaves DONE alone; a start goes through IDLE, a capture that follows from DONE to PREP
     wire          idles   = rst || start || (stop && !s_done);
     wire          prepped = s_prep && prep == 3'd0;             // fast: pre_n is never 0
-    wire          filled  = s_fill && win_end && !roll && need_last;
-    wire          ends    = (accept && dw0 && after0) || (s_post && !dly && after0);
     reg           pre_n_0;                  // pre_n is 0
-    wire          pre_0   = pre_n_0 && !roll;
+    wire          filled  = s_fill && win_end && !roll && (settle ? pre_n_0 : need_last);
+    wire          ends    = (accept && dw0 && after0) || (s_post && !dly && after0);
+    wire          pre_0   = pre_n_0 && !roll && !settles;
     wire          to_armed = !idles && !begin_now && (filled || (prepped && pre_0) || (s_armed && !accept));
     wire          to_fill  = !idles && !begin_now && ((s_fill && !filled) || (prepped && !pre_0));
     wire          to_post  = !idles && !begin_now && !ends && (accept || s_post);
@@ -363,9 +374,51 @@ module ls_acquire #(parameter AW = 15) (
     initial {w_peak, w_two} = 17'd0;
     assign wdata = w_two ? w_peak : wdata1;
 
+    // High resolution, a sample in eight as the triggers have them: cic.v's values, in the ring's order from cpos on
+    wire          c_we, c_busy;
+    wire [15:0]   c_q;
+    reg  [AW-1:0] cpos;
+    wire [AW-1:0] cpos_next = cpos + 1'b1;
+    generate if (CIC) begin : filter
+        cic #(.W(48), .ORDERS(ORDERS)) cic_i (
+            .clk(clk), .kill(goes), .a({a[7], a}), .b(b), .strobe(hires && ((run && win_end) || prepped)),
+            .take(run && !settle), .two(!one), .order({1'b0, cic2}), .shift(shift), .we(c_we), .q(c_q), .busy(c_busy));
+    end else begin : no_filter
+        assign {c_we, c_q, c_busy} = 18'd0;
+        wire unused_c = &{1'b0, shift, cic2};
+    end endgenerate
+    // CIC2 takes windows of 3 clocks, its differences' time, to 2^20, what its sums hold. unit_w: N^2 of a window of N, below 256
+    wire [24:0]   win_w = mode_w[0] ? {1'b0, div_w} : {div_w, 1'b0};
+    reg  [8:0]    unit_w;
+    always @(*)
+        if (!CIC || !mode_w[5]) unit_w = 9'd256;
+        else if (!order_w[0]) unit_w = win_w[24:8] == 17'd0 ? {1'b0, win_w[7:0]} : 9'd256;
+        else if (win_w[24:4] != 21'd0) unit_w = 9'd256;
+        else case (win_w[3:0])
+            4'd3:    unit_w = 9'd9;
+            4'd4:    unit_w = 9'd16;
+            4'd5:    unit_w = 9'd25;
+            4'd6:    unit_w = 9'd36;
+            4'd7:    unit_w = 9'd49;
+            4'd8:    unit_w = 9'd64;
+            4'd9:    unit_w = 9'd81;
+            4'd10:   unit_w = 9'd100;
+            4'd11:   unit_w = 9'd121;
+            4'd12:   unit_w = 9'd144;
+            4'd13:   unit_w = 9'd169;
+            4'd14:   unit_w = 9'd196;
+            4'd15:   unit_w = 9'd225;
+            default: unit_w = 9'd256;
+        endcase
+    reg  [8:0]    unit;
+    initial begin
+        {shift_w, shift, order_w, hires, cic2, cic_bad, settles, settle, cpos} = {19'd0, {AW{1'b0}}};
+        {unit, rec_unit, rec_hires} = {9'd256, 9'd256, 1'b0};
+    end
+
     // Every word written, and a clock more; rise in its first clock. A reset ends s_done, and with it this (timing)
     reg           ready, rise;
-    wire          ready_n = s_done && !(eight ? fine_busy || fine_done || fine_d : busy) && !more &&
+    wire          ready_n = s_done && !(eight ? fine_busy || fine_done || fine_d : busy) && !more && !c_busy &&
                             !start && !begin_now;
     initial {ready, rise} = 2'b00;
     always @(posedge clk) begin
@@ -383,7 +436,7 @@ module ls_acquire #(parameter AW = 15) (
     assign rec_placed = placed_q;
     // The trigger's place in the record just completed; a point takes DIV clocks, or peak detect's with one channel 2 DIV
     ls_trig_place trg_at (.clk(clk), .rst(rst), .go(rise), .sub(trg_sub), .back(back),
-                      .per(peak && twice ? {div, 1'b0} : {1'b0, div}), .eight(eight),
+                      .per((peak || hires) && twice ? {div, 1'b0} : {1'b0, div}), .eight(eight),
                       .fine(fine_at), .fast(fast), .place(t_place),
                       .ok(t_ok));
     initial begin
@@ -421,6 +474,7 @@ module ls_acquire #(parameter AW = 15) (
             `R_SEG_SETUP: {ring_w, k_w, n_w} <= wd[11:0];
             `R_SEG_FIRST: show_first <= wd[AW-1:0];
             `R_SEG_PLACE: {show_real, show_place} <= {wd[15], wd[10:0]};
+            `R_ACQ_SHIFT: if (CIC) {order_w, shift_w} <= {wd[9:8], wd[5:0]};
             `R_ACQ_DIV0:  div_w[15:0] <= wd;
             `R_ACQ_DIV1:  div_w[23:16] <= wd[7:0];
             `R_ACQ_PRE:   pre_w <= wd;
@@ -444,9 +498,10 @@ module ls_acquire #(parameter AW = 15) (
             `R_TRG_HYST:  hyst_w <= wd[7:0];
             default: ;
         endcase
-        // serial: a protocol and a type there are, bits of 8 clocks or more, no AC coupling and no generator
-        ser_bad <= ser_w[15] || ser_w[10:8] == 3'd0 || ser_w[10:8] > 3'd5 || t2_w[31:11] == 21'd0 || trg_w[3] ||
-                   trg_w[12:8] != 5'd0;
+        // serial: a protocol and a type there are, bits of 8 clocks or more (I2C: bytes of 8 bits), no AC coupling and no generator
+        ser_bad <= ser_w[10:8] == 3'd0 || trg_w[3] || trg_w[12:8] != 5'd0 ||
+                   (ser_w[15] ? `FH_I2C == 0 || ser_w[10:8] == 3'd7 || ser_w[12:11] != 2'd3
+                              : ser_w[10:8] > 3'd5 || t2_w[31:11] == 21'd0);
         ser_diff <= {t2_w, ser_w[15:11], trg_w[2], trg_w[0]} != {t2, ser[15:11], trg[2], ser_inv};
         // Fast records start and end within windows of up to 8 words, and may start a window early: 32 words are kept free
         total <= {1'b0, pre_w} + {1'b0, post_w} + (fast_w != 2'd0 ? 17'd32 : 17'd0);
@@ -454,8 +509,9 @@ module ls_acquire #(parameter AW = 15) (
         // repeated: within half the ring, DIV below 256
         rep_bad <= mode_w[6] || total > SIZE >> 1 || div_w[23:8] != 16'd0;
 
-        bad[0] <= div_w == 24'd0 || mode_w[1] || mode_w[5];     // interleaved lanes, high resolution: not on this board
-        bad[1] <= fast_w != 2'd0 && (div_w != 24'd1 || mode_w[2] || mode_w[6]);
+        cic_bad <= order_w[1] || (order_w[0] && (win_w < 25'd3 || win_w[24:20] != 5'd0));
+        bad[0] <= div_w == 24'd0 || mode_w[1] || (mode_w[5] && (!CIC || mode_w[2] || cic_bad));     // no interleaved lanes here
+        bad[1] <= fast_w != 2'd0 && (div_w != 24'd1 || mode_w[2] || mode_w[5] || mode_w[6]);
         bad[2] <= (ser_kind && ser_bad) || (trg_w[3] && ((trg_w[6:4] != 3'd0 && trg_w[6:4] != 3'd6) || trg_w[12:8] != 5'd0));
         bad[3] <= !mode_w[6] && (total > SIZE || post_w == 16'd0 ||     // roll uses no PRE, POST and DELAY
                                  (pair_w && (pre_w[0] || post_w[0] || delay_w[0])));
@@ -475,6 +531,12 @@ module ls_acquire #(parameter AW = 15) (
             wpos  <= {wpos[AW-1:1], 1'b1};          // a pair starts at an even address
             wdata1 <= second;
         end
+        if (c_we) begin
+            we     <= 1'b1;
+            wpos   <= cpos;
+            wdata1 <= c_q;
+            cpos   <= (cpos_next & wmask) | (cpos & ~wmask);
+        end
         if (we && !ent_we) written <= written + {28'd0, 4'd1 << wlg};
         if (roll && written[AW]) rec_wrap <= 1'b1;      // every address written; cleared as a capture writes over
         if (!(rd_busy && ra == `R_ACQ_COUNT0) || rd_end) cnt <= written;    // held only through 1E's own read
@@ -484,7 +546,7 @@ module ls_acquire #(parameter AW = 15) (
         w_two  <= 1'b0;
         if (run) begin
             if (fresh && !half) held <= a;
-            if (peak ? win_end : (fresh && (half || !twice))) begin
+            if (!hires && (peak ? win_end : (fresh && (half || !twice)))) begin
                 we    <= 1'b1;
                 wpos  <= win;
                 wlg   <= lgw;
@@ -505,7 +567,8 @@ module ls_acquire #(parameter AW = 15) (
             left_16 <= last ? div_16 : left[23:4] == 20'd0;
             half  <= half_n;
             sub   <= win_end ? 25'd0 : sub + 25'd1;
-            if (win_end) win <= (win_next & wmask) | (win & ~wmask);
+            if (win_end && !settle) win <= (win_next & wmask) | (win & ~wmask);
+            if (win_end) settle <= 1'b0;
         end
 
         if (s_prep) begin                           // the trigger's limits and the samples settle
@@ -518,12 +581,13 @@ module ls_acquire #(parameter AW = 15) (
             win_end <= div_1 && !twice_n;
             {left, left_16} <= {div_l, div_16};
             sub   <= 25'd0;
+            settle <= settles;
             need  <= pre_n;
             need_last <= pre_n[15:4] == 12'd0 && pre_n[3:0] <= words;
             at_last   <= remain[15:4] == 12'd0 && remain[3:0] <= words;
             {dleft, d1, dly} <= {dwin, dw1, 1'b0};
         end
-        if (s_fill && win_end && !roll) begin
+        if (s_fill && win_end && !roll && !settle) begin
             need <= need - {12'd0, words};
             need_last <= need[15:5] == 11'd0 && need[4:0] <= twice_w;
         end
@@ -569,7 +633,9 @@ module ls_acquire #(parameter AW = 15) (
             tot_n  <= pre_w + post_w;
             {eight, fast, lgw} <= {eight_n, fast_w, fast_w == 2'd0 ? 2'd0 : lgw_w};
             {auto_on, src, peak} <= {mode_w[4] && !mode_w[8], mode_w[3] && mode_w[0], mode_w[2]};
-            roll    <= mode_w[6];
+            {roll, hires} <= {mode_w[6], mode_w[5] && CIC};
+            {settles, cic2} <= {2{mode_w[5] && CIC && order_w[0]}};
+            {unit, shift} <= {unit_w, shift_w};
             n_split <= !mode_w[6] && !mode_w[8] && total <= SIZE >> 1;
             n_mask  <= mode_w[8] ? smask[AW-1:0] :
                        !mode_w[6] && total <= SIZE >> 1 ? HALF : ALL;
@@ -604,11 +670,12 @@ module ls_acquire #(parameter AW = 15) (
             wsplit <= n_split;
             wbank  <= n_bank;
             {wmask, wbase, win, wall} <= {n_mask, n_base, n_base, empties};
+            cpos <= n_base;
             if (loses) begin
                 rec_ok <= roll;                                             // roll shows the ring as it fills
                 {rec_seg, rec_mask, rec_base, placed_show} <= {1'b0, ALL, {AW{1'b0}}, 1'b0};
                 {first, rec_split, rec_bank, rec_wrap} <= {{AW{1'b0}}, 3'b000};
-                {rec_one, rec_src, rec_peak} <= {one, src, peak};
+                {rec_one, rec_hires, rec_src, rec_peak, rec_unit} <= {one, hires, src, peak, unit};
                 rec_len <= SIZE[AW:0];
             end
         end
@@ -622,7 +689,7 @@ module ls_acquire #(parameter AW = 15) (
             first <= wbase | (cfirst & wmask);
             {rec_seg, rec_k, rec_mask, rec_base, placed_show} <= {seg, k, wmask, wbase, 1'b0};
             {rec_ok, rec_split, rec_bank} <= {1'b1, wsplit, wbank};
-            {rec_one, rec_src, rec_peak} <= {one, src, peak};
+            {rec_one, rec_hires, rec_src, rec_peak, rec_unit} <= {one, hires, src, peak, unit};
             rec_len <= tot_n[AW:0];
         end
         if (rise) rec_real <= real_trg;
@@ -687,6 +754,7 @@ module ls_acquire #(parameter AW = 15) (
             `R_ACQ_PLACE:  rd <= {rec_real, 4'd0, rec_place};
             `R_ACQ_COUNT0: rd <= cnt[15:0];
             `R_ACQ_COUNT1: rd <= cnt_hi;
+            `R_ACQ_SHIFT:  rd <= {6'd0, order_w, 2'd0, shift_w};
             `R_ACQ_DIV0:   rd <= div_w[15:0];
             `R_ACQ_DIV1:   rd <= {8'd0, div_w[23:16]};
             `R_ACQ_PRE:    rd <= pre_w;
@@ -721,6 +789,7 @@ module ls_acquire #(parameter AW = 15) (
             {ser_w, ser_on, ser_rst} <= 18'd0;
             waiting <= 1'b0;
             mode_w <= 10'd0;
+            {order_w, shift_w} <= 8'd0;
             {eight_w, fast_w, eight, fast} <= 6'd0;
             {ring_w, k_w, n_w, ring, seg, rec_seg} <= 15'd0;
             {kept, newest, segs, kept_s, newest_s, segs_s, segs_rd} <= 128'd0;

@@ -1,6 +1,6 @@
 // The HDS2202S's blocks under the names and ports of the ones they stand in for, so that the same benches run on them
 // (run.py, LS_FORMS): each clock's eight samples are one value, and a clock writes one word. tb_fast.v has the rest.
-module acquire #(parameter AW = 15) (
+module acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS) (
     input                   clk, rst, wr,
     input             [7:0] wa,
     input            [15:0] wd,
@@ -31,15 +31,15 @@ module acquire #(parameter AW = 15) (
 );
     wire [1:0]   wlg;
     wire [127:0] wwide;
-    ls_acquire #(.AW(AW)) ls (
+    ls_acquire #(.AW(AW), .ORDERS(ORDERS)) ls (
         .clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy),
         .gen_cycle(gen_cycle), .trg_out(trg_out), .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .rd(rd),
         .s_a({8{s_a}}), .s_b({8{s_b}}), .we(we), .wlg(wlg), .waddr(waddr), .wdata(wdata), .wwide(wwide), .first(first),
-        .rec_ok(rec_ok), .rec_mask(rec_mask), .rec_base(rec_base), .rec_one(rec_one), .rec_src(rec_src),
+        .rec_ok(rec_ok), .rec_mask(rec_mask), .rec_base(rec_base), .rec_one(rec_one), .rec_hires(rec_hires), .rec_unit(rec_unit), .rec_src(rec_src),
         .rec_peak(rec_peak), .hyst_now(hyst_now), .rec_len(rec_len), .rec_wrap(rec_wrap), .rec_new(rec_new),
         .w_begin(w_begin), .w_mask(w_mask), .w_base(w_base), .rec_place(rec_place), .rec_placed(rec_placed),
         .more_to_come(more_to_come));
-    assign rec_hires = 1'b0, rec_unit = 9'd256, v_req = 1'b0, v_addr = {AW{1'b0}};
+    assign v_req = 1'b0, v_addr = {AW{1'b0}};
     always @(posedge clk) if (we && wlg != 2'd0) $display("FAIL ls_forms: %0d words in a clock", 1 << wlg);
     // What the benches look at inside, by its name there
     localparam  IDLE = 0;
@@ -50,7 +50,7 @@ module acquire #(parameter AW = 15) (
     wire        run = ls.run, ready = ls.ready, ready_d = ls.ready_d, waiting = ls.waiting, start = ls.start;
     wire        cont = ls.cont, begin_now = ls.begin_now, showing = ls.showing, one = ls.one, peak = ls.peak;
     wire        real_trg = ls.real_trg, rec_real = ls.rec_real, ring = ls.ring, seg = ls.seg;
-    wire        hires = 1'b0, lane_b = 1'b0;
+    wire        hires = ls.hires, lane_b = 1'b0;
     wire [7:0]  back = ls.back;
     wire [31:0] trg_sub = {{(32 - $bits(ls.trg_sub)){1'b0}}, ls.trg_sub}, div = {{(32 - $bits(ls.div)){1'b0}}, ls.div};
     wire [31:0] state = {{(32 - $bits(ls.state)){1'b0}}, ls.state}, prep = {{(32 - $bits(ls.prep)){1'b0}}, ls.prep};
@@ -117,13 +117,13 @@ endmodule
 
 module trig_place (
     input                    clk, rst, go,
-    input             [24:0] sub,
+    input             [25:0] sub2,
     input                    lane,
     input              [7:0] back,
     input             [24:0] per,
     output signed     [10:0] place,
     output                   ok
 );
-    ls_trig_place ls (.clk(clk), .rst(rst), .go(go), .sub(sub), .back(back), .per(per), .eight(1'b0), .fine(12'd0),
+    ls_trig_place ls (.clk(clk), .rst(rst), .go(go), .sub(sub2[25:1]), .back(back), .per(per), .eight(1'b0), .fine(12'd0),
                       .fast(2'd0), .place(place), .ok(ok));
 endmodule

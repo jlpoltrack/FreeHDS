@@ -97,6 +97,11 @@ module tb_acq;
     // A count in the shown record's points: the samples a high-resolution sum takes, below 256
     // to the filter's order
     integer    u_want, u_n, u_bad = 0, u_small = 0;
+`ifdef LS_FORMS
+    localparam no_sums = `FH_HIRES_ORDERS == 1;     // the HDS2202S's then has no high resolution
+`else
+    localparam no_sums = 0;
+`endif
     always @(negedge clk) if (r_new && !rst) begin
         u_n = settings[1] * ((settings[0] & 3) == 1 ? 1 : 2);
         u_want = u_n;

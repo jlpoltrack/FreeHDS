@@ -238,9 +238,9 @@ def loader_writes():
 
 
 def ls_cases(forms, cases):
-    """The cases a bench plays: on the HDS2202S's blocks without high resolution and two lanes that are one signal."""
-    return [c for c in cases if not c.get("hires") and not str(c["fmt"]).startswith("hires")
-            and c["fmt"] != acq_model.ILV] if forms else cases
+    """The cases a bench plays: on the HDS2202S's blocks without two lanes that are one signal, and with high resolution
+    only where CIC2 is built."""
+    return [c for c in cases if (ORDERS & 2 or not c.get("hires")) and c["fmt"] != acq_model.ILV] if forms else cases
 
 
 def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES, quick=False):

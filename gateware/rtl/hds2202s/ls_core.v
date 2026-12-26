@@ -157,7 +157,7 @@ module ls_core #(
     wire [15:0] m_wd, m_rd;
     wire [1:0]  m_wl;
     wire [127:0] m_ww;
-    wire        d_req, d_gnt, d_val, r_one, r_src;   // the drawer's side of the port; the record's format
+    wire        d_req, d_gnt, d_val, r_one, r_src, r_hires;   // the drawer's side of the port; the record's format
     wire        r_ok, r_peak, r_wrap;        // the record shown: there is one; a ring run through
     wire signed [10:0] r_place;         // the shown record's trigger, once r_placed
     wire        r_placed, r_more;       // and captures go on after it
@@ -165,12 +165,13 @@ module ls_core #(
     wire [14:0] r_mask, r_base, w_mask, w_base, p_mask, p_base;     // the regions of each
     wire [15:0] r_len;
     wire [7:0]  t_hyst;
+    wire [8:0]  r_unit;
     wire [14:0] d_addr;
     ls_acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy),
                  .gen_cycle(g_cycle), .trg_out(trg_out), .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .rd(rd_acq), .s_a(v_a), .s_b(v_b), .we(m_we),
                  .wlg(m_wl), .waddr(m_wa), .wdata(m_wd), .wwide(m_ww), .first(m_first),
                  .rec_ok(r_ok), .rec_mask(r_mask), .rec_base(r_base), .rec_one(r_one),
-                 .rec_src(r_src), .rec_peak(r_peak), .hyst_now(t_hyst), .rec_len(r_len),
+                 .rec_hires(r_hires), .rec_unit(r_unit), .rec_src(r_src), .rec_peak(r_peak), .hyst_now(t_hyst), .rec_len(r_len),
                  .rec_new(r_new), .rec_wrap(r_wrap), .w_begin(w_begin), .w_mask(w_mask), .w_base(w_base),
                  .rec_place(r_place),
                  .rec_placed(r_placed), .more_to_come(r_more));
@@ -196,15 +197,16 @@ module ls_core #(
                 .shown(r_ok), .r_mask(r_mask), .r_base(r_base), .rec_new(r_new), .rec_place(r_place),
                 .rec_placed(r_placed), .more(r_more), .w_begin(w_begin), .w_mask(w_mask),
                 .w_base(w_base), .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .len(r_len), .wrap(r_wrap),
-                .one(r_one), .hires(1'b0), .peak(r_peak), .src(r_src), .req(d_req), .addr(d_addr), .gnt(d_gnt),
+                .one(r_one), .hires(r_hires), .peak(r_peak), .src(r_src), .req(d_req), .addr(d_addr), .gnt(d_gnt),
                 .val(d_val), .rdata(m_rd), .below(px_below), .m_go(m_go), .m_take(m_take), .m_ea(m_ea), .m_eb(m_eb),
                 .m_al(m_al), .m_ah(m_ah), .m_bl(m_bl), .m_bh(m_bh), .m_over(m_over), .m_join(m_join), .m_done(m_done));
     // Without high resolution a point is 8 bits: said here, or the measurements would be built 16 wide
+    localparam [15:0] POINT = (`FH_HIRES_ORDERS & 2) != 0 ? 16'hFFFF : 16'hFF00;
     wire        unused_m = &{1'b0, m_al[7:0], m_ah[7:0], m_bl[7:0], m_bh[7:0]};
     meas mz (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_meas), .go(m_go),
-             .unit(9'd256),
-             .take(m_take), .ea(m_ea), .eb(m_eb), .al({m_al[15:8], 8'd0}), .ah({m_ah[15:8], 8'd0}),
-             .bl({m_bl[15:8], 8'd0}), .bh({m_bh[15:8], 8'd0}), .over(m_over),
+             .unit(r_unit),
+             .take(m_take), .ea(m_ea), .eb(m_eb), .al(m_al & POINT), .ah(m_ah & POINT),
+             .bl(m_bl & POINT), .bh(m_bh & POINT), .over(m_over),
              .with_prev(m_join), .done(m_done),
              .hyst(t_hyst), .s_a(v_a[7:0]), .s_b(v_b[7:0]));       // the counters take one sample in eight
 endmodule
