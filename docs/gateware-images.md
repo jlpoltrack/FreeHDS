@@ -1,5 +1,7 @@
 # Several FPGA images: plan
 
+**Deferred** (owner, 2026-12-25): a second image frees too little for what it costs. Wished for next: a CAN trigger; SPI less, with two channels only.
+
 Proposed 2026-12-23, nothing built. Today one image of ours holds every feature ([gateware-design.md](gateware-design.md)); this is how a second one would
 be stored, switched to and filled, and when it is worth it.
 
@@ -43,11 +45,11 @@ already hides what it lacks and keeps its settings.
 | Image | Beside the base | Left out | Why |
 |---|---|---|---|
 | **Scope**, loaded at power-on | sin(x)/x curve, averaging, segments, UART and I2C triggers, CIC2 for high resolution: with the base all of today's | | nobody loses anything |
-| **Serial** | SPI and CAN triggers beside UART and I2C | sin(x)/x (about 1,080 LUTs, 4 multipliers), segments and averaging (610-810 LUTs) | frees some 1,700-1,900 LUTs, about 9 %; UART took 400, I2C 125, the others are not designed yet |
+| **Serial** | a CAN trigger beside UART and I2C, SPI if wanted | sin(x)/x (about 1,080 LUTs, 4 multipliers), averaging (290-380 LUTs), CIC2 (about 130) | frees some 1,500-1,600 LUTs, about 8 %. Segments stay: a packet each is what they are for (owner, 2026-12-25). UART took 400, I2C 125, CAN and SPI are not designed yet |
 | **Intensity**, an idea | brightness by how often a point is hit (about 30 memory blocks) | half the record memory or more, persistence | the only wish that memory, not logic, rules out. A third image, so a slow switch or instead of Serial |
 
 **A second image isn't needed yet.** An I2C trigger fits the one image: about 125 LUTs and 30 slices, 87.2 % of them, timing met in 4 builds of 4
-([gateware-i2c.md](gateware-i2c.md), 2026-12-25; with CIC2 as well 88.1 %, 5 of 6 with the timing remedy). SPI and CAN on top *likely* won't.
+([gateware-i2c.md](gateware-i2c.md), 2026-12-25; with CIC2 as well 88.1 %, 5 of 6 with the timing remedy). SPI and CAN on top *likely* won't both; CAN alone is not tried.
 
 ## Switching, as the user sees it
 
@@ -67,4 +69,4 @@ already hides what it lacks and keeps its settings.
 ## For the owner to decide
 
 - May Owon's image leave the FPGA's flash once its copy in the data flash is proven (step 6)?
-- What comes second: the serial triggers or intensity?
+- What comes second, if anything: the serial triggers (CAN first) or intensity?
