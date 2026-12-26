@@ -240,7 +240,10 @@ def loader_writes():
 def ls_cases(forms, cases):
     """The cases a bench plays: on the HDS2202S's blocks without two lanes that are one signal, and with high resolution
     only where CIC2 is built."""
-    return [c for c in cases if (ORDERS & 2 or not c.get("hires")) and c["fmt"] != acq_model.ILV] if forms else cases
+    if not forms:
+        return cases
+    cases = [c for c in cases if (ORDERS & 2 or not c.get("hires")) and c["fmt"] != acq_model.ILV]
+    return [{**c, "passes": i % 3 == 0} if "passes" in c else c for i, c in enumerate(cases)]   # as tb_seg.v counts them
 
 
 def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES, quick=False):
@@ -362,8 +365,8 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
     if base == "ref" and ok:
         ok, more = ref_model.report(ref_base, ref_cases, (out / "ref.out").read_text().splitlines())
         text += more
+    start_model.FEATURES_LESS = (0 if I2C else 0x2000) | (0 if ORDERS & 2 else 0x4000)
     if base == "start" and ok:
-        start_model.FEATURES_LESS = (0 if I2C else 0x2000) | (0 if ORDERS & 2 else 0x4000)
         ok, more = start_model.report(r.stdout.splitlines())
         text = "".join(line + "\n" for line in text.splitlines() if not line.startswith(("reg ", "pad "))) + more
     if base == "ls" and ok:
