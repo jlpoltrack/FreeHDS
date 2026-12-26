@@ -2420,6 +2420,7 @@ static void fh_ref_show(unsigned mask) {
 // None under another map's, nor while the MCU's curve has them and until fh_ref_left said that what they held is forgotten
 static unsigned fh_ref_slots(void) { return fh.off || cv.want || cv.used ? 0U : REF_SLOTS; }
 static void fh_ref_left(void) {
+    if (cv.refs && !fh.off) put(R_REF_SHOW, 0);  // the curve's first picture may be long in coming
     cv.refs = 0;
     cv.used = false;
 }

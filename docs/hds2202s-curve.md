@@ -31,7 +31,7 @@ What reads the screen's points (`WAV:VIEW?`, a saved reference, the amplitude) g
 - **Running:** the newest record at most every 50 ms, and only if a new one came; an average as it stands. **Stopped, a Single, zoom, position, V/div:** one picture a change, then nothing. No picture is made while a screenshot reads
   the FPGA back.
 - **The straight lines are hidden** by TRACE_CTRL's channel bits, which only decide what is painted: passes, measurements and the 600 points go on. In a running picture they stay on, for the dim band.
-- **References are never lost:** they are kept outside the slots. Going in, the curve waits until `refs_app.c` has let go of the slots (its next frame), so no reference shows as a trace; going out, REF_SHOW is 0 before the slots are theirs, and they are loaded again.
+- **References are never lost:** they are kept outside the slots. Going in, the curve waits until `refs_app.c` has let go of the slots (its next frame, which sets REF_SHOW to 0), so no reference shows as a trace, or stays while no trigger comes; going out, REF_SHOW is 0 before the slots are theirs, and they are loaded again.
 - **The setting is the one there is:** Display > Interpolation, `DISP:CONT INTERPOLATION`. An image that can't show the curve greys it, keeps it, and the log says so once.
 
 ### Captures wait for a read, they aren't stopped
@@ -95,6 +95,6 @@ It compares points and pixels of a stopped sine at seven views and lines at an e
 - `test_sinc`: the filter against the plain sum, every phase; 120,000 columns and rows against `trace_cols.v`'s rules written out.
 - `test_gw_curve` `mcu`: the MCU's picture and points are the FPGA's, pixel for pixel, in twelve views (5 to 500 ns/div, moved, past the record's ends, fine V/div, both pens, Linear), one channel and two, records, averages, high resolution and a segment; on an image without the bit
   the same in violet. `mcu_running`: 20 a second, no fewer captures, the bits, and everything back at the end. Both also on `gw_model_curve` (`--mcu-curve`).
-- `test_gw_refs` `curve`: two references into the frame, the curve, and back into the slots, against the reference drawing.
+- `test_gw_refs` `curve`: two references into the frame, the curve, and back into the slots, against the reference drawing; also in by the timebase alone, with a trigger and without one.
 - `test_gw_ls` `curve`, `curve_running`, `curve_older`, `pause`: a 143 MHz sine from 1 to 25 ns/div, Stop, Single, zoom, V/div, persistence, segments, Linear; no capture started or stopped for it; an image without the bit; the table above.
 - `tb_ref` (`ref`, `ref_ls`) for the slots' colours, `tb_restart` (`restart`, `restart_ls`) for the wait.

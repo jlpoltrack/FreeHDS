@@ -283,6 +283,27 @@ static void curve(void) {
     bad = compare(5, &fx, &lx, false);
     report("in the slots again", bad, fx);
     CHECK(bad == 0 && fpga_read(R_REF_SHOW) == 3 && view.ref_below == 5 && ref_data_writes - w0 == 600);
+    // As the HDS2202S gets there, by the timebase alone: with no trigger no picture comes to hide what the slots held
+    for (int triggered = 0; triggered < 2; triggered++) {
+        scope_set_trigger_uv(triggered ? 0 : 700000);
+        scope_set_sweep(SCOPE_SWEEP_NORMAL);
+        CHECK(scope_set_timebase(0));
+        for (int k = 0; k < 3; k++) {
+            for (uint64_t end = gw_time_ns() + 60ULL * gw_ms_ns(); gw_time_ns() < end;) scope_poll();
+            refs_app_show(2, k < 2);  // hidden meanwhile: no slot shows it still
+            draw(-1);
+            CHECK(scope_curve(&c) && c.on == (triggered && k > 0) && fpga_read(R_REF_SHOW) == (c.on ? 5 : 0));
+            bad = compare(k < 2 ? 5 : 1, &fx, &lx, false);
+            report(triggered ? "into the curve, triggered" : "into the curve, no trigger", bad, fx);
+            CHECK(bad == 0 && view.ref_below == 0);
+        }
+        CHECK(scope_set_timebase(9));
+        refs_app_show(2, true);
+        scope_poll();
+        draw(-1);
+        draw(-1);
+        CHECK(compare(5, &fx, &lx, false) == 0 && fpga_read(R_REF_SHOW) == 3 && view.ref_below == 5);
+    }
     CHECK(scope_curve_force(false));
     draw(-1);
     draw(-1);
