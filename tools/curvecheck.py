@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The sin(x)/x curve drawn by the MCU against the FPGA's own, on a scope whose FPGA has one (docs/hds2202s-curve.md).
 
-    .venv/bin/python tools/curvecheck.py [--ch1] [--quick]      # USB, some 4 minutes; Gen Out to CH1 and CH2 (--ch1: CH1 alone)
+    .venv/bin/python tools/curvecheck.py [--ch1] [--quick] [--probe 10]      # USB, some 4 minutes; Gen Out to CH1 and CH2 (--ch1: CH1 alone)
 
 :DEBug:CURVe switches one build between the two, so each check is the same scope, probe and signal both ways:
   same       a stopped Single of a sine, zoomed and moved: the 600 points and the trace's pixels equal, one channel and two
@@ -210,6 +210,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ch1", action="store_true", help="Gen Out goes to CH1 alone")
     ap.add_argument("--quick", action="store_true", help="fewer sines and reads")
+    ap.add_argument("--probe", type=int, choices=(1, 10), default=1, help="the probes' switch (1); 10 for sines above some 5 MHz")
     a = ap.parse_args()
     with hds25s.HDS25S() as s:
         print(s.idn())
@@ -222,7 +223,7 @@ def main() -> int:
                         "TRIG:EDGE:SLOP POS", "MEAS:DISP OFF"):   # the readings differ: the FPGA's are of the curve
                 s.write(cmd)
             for ch in (1, 2):
-                for cmd in ("PROB 1", "SCAL 0.2", "OFFS 0", "COUP DC"):
+                for cmd in (f"PROB {a.probe}", "SCAL 0.2", "OFFS 0", "COUP DC"):
                     s.write(f"CHAN{ch}:{cmd}")
             rows = {r: s.query(f"DISP:CONT? {r}").split(",")[0] for r in ("INTERPOLATION", "PERSISTENCE")}
             try:
