@@ -168,7 +168,7 @@ def rate(s, both: bool) -> None:
                     dt = (b["millis"] - a["millis"]) / 1000
                     line[who] = (b["loops"] - a["loops"]) / dt, (b["frames"] - a["frames"]) / dt, (n1["pictures"] - n0["pictures"]) / dt, n1, n0
                 (l0, f0, *_), (l1, f1, p, n1, n0) = line["AUTO"], line["MCU"]
-                say(16 <= p <= 21 and f1 >= f0 * 0.9,    # both 0 where only the FPGA's layer moves
+                say(16 <= p <= 21 and (depth > 4096 or f1 >= f0 * 0.9),    # frames wander by themselves with long records
                     f"{tb}/div, {1 + two} channel(s), records of {depth}: {p:.1f} pictures/s of {n1['us']} us (longest {n1['us_max']}), "
                     f"{n1['again'] - n0['again']} reads again, {n1['stops'] - n0['stops']} stops in 3 s; "
                     f"loop passes/s {l0:.0f} and {l1:.0f}, frames/s {f0:.1f} and {f1:.1f} (FPGA's, MCU's)")

@@ -64,7 +64,7 @@ always did). It stands for one read of at most 70 us. `:DEBug:CURVe?` counts sto
 So 2 to 5 % of the MCU's time at 20 a second; a key waits no longer than for a frame (6 to 11 ms). A readout of 600 points takes 2.3 to 2.6 ms, where the old filter took 19 to 21 ms, on every board. The same tool runs
 the ARM instructions against the table one product at a time: 4,800 columns of five values, none different.
 
-`app.bin` grows by 2.5 KB, the fast flash by 3.2 KB (the table's 1 KB with it), RAM by 1.3 KB. The FPGA: some ten LUTs and 11 registers by Yosys, within what one mapping differs from the next. **Its timing is not known:** TD hasn't run on it.
+`app.bin` grows by 2.5 KB, the fast flash by 3.2 KB (the table's 1 KB with it), RAM by 1.3 KB. The FPGA: some ten LUTs and 11 registers by Yosys, within what one mapping differs from the next. **With TD** (2026-12-26, commit `7324a34`, averaging in the HDS2202S's): [its image](hds2202s.md#size-and-timing) and the others' `--mcu-curve` test image (`7324A341`, seed 0: 89.2 %, 0.105 ns) meet 125 MHz.
 
 ## On the other boards: comparing the two
 
@@ -73,7 +73,7 @@ Their FPGA keeps its own curve; nothing changes there. `:DEBug:CURVe MCU` gives 
 
 | FPGA image | With `:DEBug:CURVe MCU` |
 |---|---|
-| 0.26.0's (88F7B640) and older | The curve in the right place and shape, both channels in the references' violet; no lines, no dim band and no persistence under it; captures are stopped for an overtaken read, so AC coupling and a long holdoff can jump |
+| 0.26.0's (88F7B640) and older | The curve in the right place and shape, both channels in the references' violet; no lines, no dim band and no persistence under it; captures are stopped for an overtaken read, so the trace of a burst can jump, DC or AC coupled (HDS242S, 2026-12-26: 15 to 20 of 20 reads on another cycle, none with the FPGA's curve) |
 | Built with `tools/gw_build.py --top fh_bench_top --mcu-curve` | The channels' colours, the dim band, the wait: as on the HDS2202S |
 
 That option sets `FH_MCU_CURVE`, 0 in `fh_regs.vh`: without it the two bits are not in these boards' image. Yosys proves `traces` and `acquire` then the same as before the change (`equiv_status -assert`).
@@ -84,6 +84,9 @@ That option sets `FH_MCU_CURVE`, 0 in `fh_regs.vh`: without it the two bits are 
 
 It compares points and pixels of a stopped sine at seven views and lines at an eighth, the trigger with bursts and a holdoff, pictures a second, main-loop passes and frames, and two references before, under and after. **To look at by hand**, with a 10 MHz sine at
 20 ns/div and `:DEBug:CURVe` going from `AUTO` to `MCU`: is 20 a second smooth, does the tear show, and do keys answer as fast.
+
+**Measured on an HDS242S, 2026-12-26,** with `7324A341`, one channel: 24 of 24 views without a point or pixel of difference at 1, 10 and 25 MHz; no read of 240 on another cycle (bursts, DC and AC, long and short records) and no capture
+stopped; 17 to 18 pictures a second of 1.2 to 1.5 ms; up to 22 % fewer main-loop passes with records of 4096; the references as before. Two channels weren't measured.
 
 **What an HDS242S can't show about the HDS2202S:**
 
