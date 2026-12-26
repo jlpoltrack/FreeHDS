@@ -1,22 +1,25 @@
 #!/bin/zsh
 # Everything CI leaves out, before a release: the ARM build, every host test (labelled "full" included) with clang and
 # GCC, the stock boot comparison, the BLE bridge's build (ESP-IDF, tools/idf.sh) and the browser flasher's checks (npm). Needs out/firmware/ (the unit's dump), .venv (tools/requirements.txt) and Verilator (OSS_CAD_SUITE): it fails without the last two.
-# Usage: tools/release_check.sh [--allow-no-dump | --meter] [work_dir]   (default build/release-check, kept so reruns only rebuild what changed)
+# Usage: tools/release_check.sh [--allow-no-dump | --meter | --gen] [work_dir]   (default build/release-check, kept so reruns only rebuild what changed)
 # --allow-no-dump (before a merge): without the HDS25S dump, skip the stock boot comparison and say so. Never for a release.
-# --meter (before a merge): the ARM build and every host test but the gateware model's, for a branch that changes the
-# meter's own files, their tests and docs alone; it refuses any other. Never for a release.
+# --meter, --gen (before a merge): for a branch that changes the meter's or the generator's own files, their tests and docs
+# alone (any other is refused): the ARM build and every host test but the gateware model's, of which --gen keeps those
+# that run the generator, and the boot comparison where the dump is. Never for a release.
 set -e
 allow_no_dump=0
-meter=0
+part=
 if [[ $1 == --allow-no-dump ]]; then allow_no_dump=1; shift; fi
-if [[ $1 == --meter ]]; then meter=1; shift; fi
+if [[ $1 == --meter || $1 == --gen ]]; then part=${1#--}; shift; fi
 root=${0:A:h:h}
-if (( meter )); then
+typeset -A own=(meter 'src/meter[a-z_]*\.[ch]|src/ui/meter_screen\.[ch]|tests/test_meter[a-z_]*\.c'
+  gen 'src/gen[a-z_]*\.[ch]|src/ui/gen_screen\.[ch]|tests/test_(gw_)?gen[a-z_]*\.(c|py)')
+if [[ -n $part ]]; then
   base=$(git -C "$root" merge-base main HEAD)
   files=$(git -C "$root" diff --name-only --no-renames "$base"; git -C "$root" ls-files --others --exclude-standard)
-  other=$(print -r -- "$files" | grep -vE '^(src/meter[a-z_]*\.[ch]|src/ui/meter_screen\.[ch]|tests/test_meter[a-z_]*\.c|tests/test_ui\.c|tests/ui_preview\.c|docs/.*\.md|[A-Z]+\.md)$' || true)
+  other=$(print -r -- "$files" | grep -vE "^(${own[$part]}|tests/test_ui\.c|tests/ui_preview\.c|docs/.*\.md|[A-Z]+\.md)$" || true)
   if [[ -z $files || -n $other ]]; then
-    print -- "--meter is for a branch that changes the meter's files alone, not:\n${other:-(nothing changed since main)}"
+    print -- "--$part is for a branch that changes its own files alone, not:\n${other:-(nothing changed since main)}"
     exit 1
   fi
 fi
@@ -47,10 +50,11 @@ host() {
   cmake --build "$dir" --parallel > "$dir.build.log" 2>&1
   ctest --test-dir "$dir" --parallel 8 --output-on-failure "$@" > "$dir.test.log" 2>&1
 }
-print "== host tests, ${${meter:#0}:+all but the gateware model's}${${meter:#1}:+all labels}, clang and ${gcc:t} side by side"
-skip_model=()
-if (( meter )); then skip_model=(--label-exclude model); fi
-host cc "${skip_model[@]}" &
+labels="all labels"
+some=()
+if [[ -n $part ]]; then labels="without the gateware model's"; some=(--label-exclude model); fi
+print "== host tests, $labels, clang and ${gcc:t} side by side"
+host cc "${some[@]}" &
 p1=$!
 host "$gcc" --label-exclude model &
 p2=$!
@@ -76,9 +80,19 @@ if grep -q -i "warning" "$work"/host-*.build.log; then
   print "host build has warnings: see $work/host-*.build.log"
   exit 1
 fi
-if (( meter )); then
-  print "release check --meter: ok (left out: the gateware model's tests, the stock boot comparison, the bridge, the flasher)"
+left="left out: the bridge, the flasher and gateware model tests"
+if [[ $part == meter ]]; then
+  print "release check --meter: ok ($left, the stock boot comparison)"
   exit 0
+elif [[ $part == gen ]]; then
+  print "== the gateware model's tests that run the generator"
+  if ! ctest --test-dir "$work/host-cc" --parallel 8 --output-on-failure --no-tests=error \
+       -R '^gw_(gen|display|fault|groups|selfcal|settings|trgout|ls_zero)' > "$work/host-cc.gen.log" 2>&1; then
+    print "failed: see $work/host-cc.gen.log"
+    exit 1
+  fi
+  grep -E "tests passed|Total Test time" "$work/host-cc.gen.log"
+  allow_no_dump=1
 fi
 
 print "== stock boot comparison"
@@ -88,6 +102,11 @@ if (( allow_no_dump )) && [[ ! -e $root/out/firmware/gd32f303-flash-a.bin ]]; th
   print "SKIPPED: no HDS25S dump in out/firmware"
 else
   python3 "$root/tools/scope_boot_check.py"
+fi
+
+if [[ $part == gen ]]; then
+  print "release check --gen: ok$skipped ($left without the generator)"
+  exit 0
 fi
 
 print "== BLE bridge (ESP-IDF; its own code warning-free)"

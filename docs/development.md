@@ -128,8 +128,9 @@ CI is minimal on purpose (owner, 2026-11-30): it builds every host test with GCC
 
 Run it before a merge into `main` and before a release. With `--allow-no-dump`, a machine without the HDS25S dump skips only the
 stock boot comparison, and says so. With `--meter`, a branch that changes only the meter's own files, their tests and docs leaves out the
-gateware model's tests, which take most of the time and can't be touched by it, the boot comparison, the bridge and the flasher; the script refuses
-any other branch. A release needs the full check, without either option.
+gateware model's tests, which take most of the time and can't be touched by it, the boot comparison, the bridge and the flasher. `--gen` does the same for the
+generator, but keeps the model's tests that run it and the boot comparison (skipped, and said, without the dump). The script refuses any other branch for either.
+A release needs the full check, without these options.
 
 ### Gateware
 
