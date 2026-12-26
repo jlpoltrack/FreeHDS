@@ -662,10 +662,11 @@ another image: the rest doesn't need it.
 gateware/
   rtl/            our Verilog, one module per file
   rtl/hds2202s/   the HDS2202S's image: its own files, over rtl/'s (docs/hds2202s.md)
+  rtl/hds2102/    the HDS2102's: its own files, over the HDS2202S's (docs/hds2102.md); no bitstream
   rtl/vendor/     thin wrappers for Anlogic primitives (PLL, I/O delay, DDR), each with a simulation model
   sim/            run.py (lint and every testbench), tb/ (testbenches, the MCU bus), models/ (the vendor cells)
   tools/          sinc_coef.py: the traces' sin(x)/x coefficients, for rtl/ and for src/sinc_coef.h
-  constraints/    timing.sdc (timing_bus.sdc: fh_bus_top, timing_bench.sdc: fh_bench_top); pins.adc, the balls (README.md); hds2202s.*
+  constraints/    timing.sdc (timing_bus.sdc: fh_bus_top, timing_bench.sdc: fh_bench_top); pins.adc, the balls (README.md); hds2202s.*, hds2102.*
   build.tcl       TD batch flow (as in gateware.md)
 tools/gw_build.py runs Yosys, and TD here or on a build host; reports to build/gateware/ (--top fh_bus_top: stage 2's
   bus-and-clock image, rtl/fh_bus_top.v and fh_bus_core.v, to build/gateware/fh_bus_top/)

@@ -3,7 +3,8 @@
 
     python3 gateware/sim/run.py [--no-lint] [--sim verilator] [--quick] [acq|adc|bus|capture|count|frame|gen|...]
 
-NAME_ls runs a bench on the HDS2202S's own blocks (LS_FORMS; docs/hds2202s.md "The files").
+NAME_ls runs a bench on the HDS2202S's own blocks (LS_FORMS; docs/hds2202s.md "The files"); ls100 and fast100 are the
+HDS2102's (docs/hds2102.md).
 Needs iverilog, vvp and verilator: on PATH, or in $OSS_CAD_SUITE/bin, or in SDKs/oss-cad-suite beside the Repos folder.
 Outputs go to build/gateware-sim/ (frame.png: the picture that came out of the pixel stream, panel.png: the one the
 panel's model showed). With --sim verilator each bench is built once per change of its sources, into
@@ -63,21 +64,25 @@ def tool(name):
 
 # The HDS2202S (rtl/hds2202s, docs/hds2202s.md): the benches of what only it has, and the others' that run once more on its
 # own blocks, as NAME_ls, through sim/ls_forms.v, which stands in for the files named here
-LS_BENCHES = ("fast", "ls", "lsavg", "lsuart", "pick")
+LS_BENCHES = ("fast", "fast100", "ls", "ls100", "lsavg", "lsuart", "pick")
 LS_AVERAGE = ("avgrun_ls", "lsavg")      # of these, what always has averaging
 LS_FORMS = ("acfilter", "acq", "avgrun", "flip", "live", "persist", "place", "rdq", "ref", "restart", "seg", "trace", "vertical")
 LS_STANDS_FOR = ("acquire.v", "record_mem.v", "trigger.v", "trig_place.v", "vertical.v")
 
 
 def bench_of(name):
-    """(the bench file's name, whether it runs on the HDS2202S's own blocks)"""
-    return name.removesuffix("_ls"), name.endswith("_ls")
+    """(the bench file's name, whether it runs on the HDS2202S's own blocks); fast100 is tb_fast with the HDS2102's samples"""
+    return "fast" if name == "fast100" else name.removesuffix("_ls"), name.endswith("_ls")
 
 
-def sources(ls=False):
+LS100_BENCHES = ("ls100",)               # of these, what needs the HDS2102's files (rtl/hds2102, docs/hds2102.md) too
+
+
+def sources(ls=False, ls100=False):
     """The design's files and the vendor cells'; with ls the HDS2202S's own too, each in place of a shared one of its
-    name."""
-    rtl = {p.name: str(p) for p in [*(GW / "rtl").glob("*.v"), *((GW / "rtl/hds2202s").glob("*.v") if ls else ())]}
+    name; with ls100 the HDS2102's as well."""
+    folders = ["rtl", *(["rtl/hds2202s"] if ls else []), *(["rtl/hds2102"] if ls100 else [])]
+    rtl = {p.name: str(p) for folder in folders for p in (GW / folder).glob("*.v")}
     return sorted(rtl.values()), sorted(str(p) for p in (GW / "rtl/vendor").glob("*.v"))
 
 
@@ -89,7 +94,7 @@ def includes(ls=False, forms=False):
 def bench_files(name):
     """Everything a bench is built from, in the order the simulators take it."""
     base, forms = bench_of(name)
-    rtl, vendor = sources(forms or name in LS_BENCHES)
+    rtl, vendor = sources(forms or name in LS_BENCHES, name in LS100_BENCHES)
     models = sorted(str(p) for p in (GW / "sim/models").glob("*.v"))
     if forms:                                   # without the tops and cores: they hold the blocks with all their ports
         rtl = [f for f in rtl if not re.search(r"(^fh_.*|_top\.v|_core\.v)$", pathlib.Path(f).name)
@@ -168,8 +173,8 @@ SLOW = {"panel": 900, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34,
         "persist": 600, "live": 600, "curve": 140}
 
 
-# The full image, stage 2's, the later stages', the HDS2202S's (tools/gw_build.py)
-TOPS = ("fh_top", "fh_bus_top", "fh_bench_top", "hds2202s_top")
+# The full image, stage 2's, the later stages', the HDS2202S's, the HDS2102's (tools/gw_build.py)
+TOPS = ("fh_top", "fh_bus_top", "fh_bench_top", "hds2202s_top", "hds2102_top")
 
 
 def lint():
@@ -180,8 +185,8 @@ def lint():
     waiver.write_text("`verilator_config\n" + "".join(f'lint_off -file "{m}"\n' for m in models))
     ok = True
     for top, more in [*((t, []) for t in TOPS), ("fh_bench_top", ["+define+FH_MCU_CURVE=1"])]:
-        ls = top == "hds2202s_top"
-        rtl, vendor = sources(ls)
+        ls = top in ("hds2202s_top", "hds2102_top")
+        rtl, vendor = sources(ls, top == "hds2102_top")
         r = run([tool("verilator"), "--lint-only", "--timing", "--timescale", "1ns/1ps", "-Wall",
                  f"+define+FH_HIRES_ORDERS={ORDERS}", *trial_form("+define+"), *more, *includes(ls), "--top-module", top, str(waiver), *rtl, *vendor, *models],
                 bench=top)
@@ -254,7 +259,7 @@ def ls_cases(forms, cases):
 def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES, quick=False):
     """(passed, text to print)"""
     base, forms = bench_of(name)
-    out = OUT / name if forms else OUT
+    out = OUT / name if name != base else OUT
     out.mkdir(exist_ok=True)
     if sim == "verilator" and name in ICARUS_ONLY:
         ok, text = simulate(name, captures, seed, "icarus", jobs, pictures, quick)
@@ -312,7 +317,7 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         # About one capture in six reads the record kept from the last: ask for one in ten
         args = [f"+cases={out}/acq.txt", f"+out={out}/acq.out", f"+kept={captures // (30 if forms else 10)}"]
     if base == "fast":          # 2 in 100 are refused, and its report wants more than 5 of those
-        fast_cases = fast_model.make(max(captures // 2, 500), seed)
+        fast_cases = fast_model.make(max(captures // 2, 500), seed, name == "fast100")
         (out / "fast.txt").write_text("".join(fast_model.text(c) + "\n" for c in fast_cases))
         (out / "fast.out").unlink(missing_ok=True)
         args = [f"+cases={out}/fast.txt", f"+out={out}/fast.out"]
@@ -431,7 +436,7 @@ def acq_report(cases, lines):
 
 def main():
     global ORDERS, I2C, AVERAGE
-    tests = sorted([*(p.stem[3:] for p in (GW / "sim/tb").glob("tb_*.v")), *(f"{n}_ls" for n in LS_FORMS)])
+    tests = sorted([*(p.stem[3:] for p in (GW / "sim/tb").glob("tb_*.v")), "fast100", *(f"{n}_ls" for n in LS_FORMS)])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tests", nargs="*", help=f"any of {', '.join(tests)} (default: all)")
     ap.add_argument("--no-lint", action="store_true")

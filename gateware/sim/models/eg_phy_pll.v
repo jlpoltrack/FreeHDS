@@ -1,7 +1,8 @@
 // Simulation model of Anlogic's EG_PHY_PLL, the parts pll_125.v uses: feedback from the VCO, outputs 0 and 1 at the
 // frequency the dividers give for the measured reference, lock 1 us after the reference starts and gone when it stops,
 // and output 1 moved by 1/8 of the VCO's period at each rising psstep (psdown: earlier). And adc_front.v's: feedback from output 0,
-// outputs 1 and 2 at their own dividers and phases, no output in reset, a reference that comes and goes. Not Anlogic's code.
+// outputs 1 and 2 at their own dividers and phases, no output in reset, a reference that comes and goes. And pll_ls100.v's: feedback
+// from the VCO, output 1 at a divider of its own, both rising together. Not Anlogic's code.
 `timescale 1ns/1ps
 module EG_PHY_PLL #(
     parameter FIN = "", parameter REFCLK_DIV = 1, parameter FBCLK_DIV = 1, parameter FEEDBK_MODE = "",
@@ -22,6 +23,7 @@ module EG_PHY_PLL #(
     output [4:0] clkc
 );
     localparam EXT = FEEDBK_PATH == "CLKC0_EXT";
+    localparam OWN = !EXT && CLKC1_ENABLE == "ENABLE" && CLKC1_DIV != CLKC0_DIV;     // output 1 at a divider of its own
     real was, ref_ns, vco_ns;
     reg c0, locked;
     integer edges;
@@ -51,6 +53,12 @@ module EG_PHY_PLL #(
         if (locked && !EXT) #(vco_ns * CLKC0_DIV / 2.0) c0 = !c0;
         else @(posedge locked);
     end
+    reg own;
+    initial own = 0;
+    always begin
+        if (locked && OWN) #(vco_ns * CLKC1_DIV / 2.0) own = !own;
+        else @(posedge locked);
+    end
     reg present;
     initial present = 0;
     always #50 present = locked && ($realtime - was < 3 * ref_ns);
@@ -64,8 +72,9 @@ module EG_PHY_PLL #(
         step_was = 0;
         busy = 0;
         steps = 0;
-        if (!EXT && CLKC1_ENABLE == "ENABLE" && (CLKC1_DIV != CLKC0_DIV || CLKC1_CPHASE != CLKC0_CPHASE || CLKC1_FPHASE != 0))
-            $fatal(1, "PLL model: output 1 only as output 0");
+        if (!EXT && CLKC1_ENABLE == "ENABLE" && (OWN ? DPHASE_SOURCE == "ENABLE" || CLKC0_CPHASE != CLKC0_DIV - 1 || CLKC1_CPHASE != CLKC1_DIV - 1
+                                                     : CLKC1_CPHASE != CLKC0_CPHASE) || (!EXT && CLKC1_FPHASE != 0))
+            $fatal(1, "PLL model: output 1 only as output 0, or at its own divider without a phase");
     end
     always @(c0) c1 <= #(vco_ns / 8.0 * (((steps % (8 * CLKC1_DIV)) + 8 * CLKC1_DIV) % (8 * CLKC1_DIV))) c0;
     always @(posedge psclk) begin
@@ -103,6 +112,6 @@ module EG_PHY_PLL #(
     initial {stuck, held} = 4'd0;
     always @(posedge stuck) held = e;
     always @(posedge reset) stuck = 1'b0;
-    assign clkc = EXT ? {2'b00, reset ? 3'd0 : stuck ? held : e} : {3'b000, CLKC1_ENABLE == "ENABLE" ? c1 : 1'b0, c0};
+    assign clkc = EXT ? {2'b00, reset ? 3'd0 : stuck ? held : e} : {3'b000, OWN ? own : CLKC1_ENABLE == "ENABLE" ? c1 : 1'b0, c0};
     assign psdone = busy == 0;
 endmodule

@@ -582,6 +582,9 @@ section. A sample here is 1 ns, so eight come in a clock.
 | `D9` | REF_SHOW | read, write | 0 | As above, with bit 2 |
 | `DD` | TRACE_INTERP | read, write | 0 | Bit 1, the thin pen, alone; bit 0 reads 0 and the passes draw lines |
 
+The HDS2102's image ([hds2102.md](hds2102.md)) has this one's core and so all its registers, FEATURES too: no register tells the two apart. Two mean something else there: LS_CLOCK's bit 0
+also sends the converter its 500 MHz, and ACQ_FAST's rate 3 would show means between samples, as four of the eight are; 2 is that board's fastest.
+
 **Without a clock.** The core can run on the ADC's clock (LS_CLOCK bit 1). Should it stop, the core goes back to the 10 MHz clock's within 2 us
 and stays there until bit 1 has been written 0 and 1 again. If the ADC's PLL stands still, so that the core can't even change over, whatever goes safe
 without the PLL's lock on the other models does so 1 us after the last edge: GEN_OFF's pin high, the DAC at its middle and its clock still,

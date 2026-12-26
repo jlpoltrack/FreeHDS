@@ -239,6 +239,60 @@ class PinFile(unittest.TestCase):
         self.assertEqual(gw_build.bit_checks_balls(only, one, None), [f"{idle}: in, though the pin file doesn't name it"])
 
 
+class Hds2102(unittest.TestCase):
+    """The HDS2102's top (docs/hds2102.md): the HDS2202S's files and balls but for what stock's image for it has otherwise, and never
+    a bitstream."""
+
+    def setUp(self):
+        p = mock.patch.object(gw_build, "TOP", "hds2102_top")
+        p.start()
+        self.addCleanup(p.stop)
+        self.text = (gw_build.GW / "constraints/hds2102.adc").read_text()
+
+    def test_balls(self):
+        self.assertEqual(gw_build.check_pins(self.text), [])
+        ours, theirs = gw_build.pin_attrs(self.text), gw_build.pin_attrs((gw_build.GW / "constraints/hds2202s.adc").read_text())
+        self.assertEqual({p: a["LOCATION"] for p, a in ours.items() if p not in theirs}, {"adc_clk[0]": "J6", "adc_clk[1]": "K5"})
+        self.assertEqual({p for p, a in theirs.items() if ours[p] != a}, {"adc_ctl[0]"})
+        self.assertEqual((ours["adc_ctl[0]"]["LOCATION"], ours["adc_ctl[0]"]["DRIVESTRENGTH"]), ("R5", "8"))
+        self.assertEqual(set(gw_build.LS_IDLE) - set(gw_build.TOPS["hds2102_top"]["idle"]), {"H5", "J6", "K5", "K6"})
+
+    def test_never_a_bitstream(self):
+        """No stage, so TD is told to write none; and one that is there all the same is gone after the run."""
+        top = gw_build.TOPS["hds2102_top"]
+        self.assertEqual((top["stage"], top["fit_only"]), (None, True))
+        seen = []
+
+        def run(work, host, folder):
+            seen.append(re.search(r"^set loadable (\d)$", (work / "sources.tcl").read_text(), re.M)[1])
+            seen.append({p.name for p in (work / "rtl").glob("*.v")})
+            for name in ("route.area", "route.timing", "check.timing", "hds2102_top.bit", "hds2102_top.bin"):
+                (work / name).write_text("x")
+            return subprocess.CompletedProcess([], 0, "FREEHDS: build finished\n", "")
+
+        def report(log):
+            gw_build.LAST.update(luts=1, slices=1, registers=1, eram9k=1, eram32k=1, multipliers=1, hold_slack_ns=0.1,
+                                 setup_slack_ns=0.1, fmax_mhz=126.0, io_faults=0)
+            return True, [], 0.1
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(
+                gw_build, BUILD=Path(tmp), td_run=run, td_report=report, yosys=lambda work, files: True), \
+                mock.patch.dict(os.environ, {"FREEHDS_TD_HOST": "localhost", "FREEHDS_TD_DIR": "/nowhere"}), \
+                mock.patch.object(sys, "argv", ["gw_build.py", "--commit", "abcdef1", "--top", "hds2102_top", "--seed", "1"]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(gw_build.main())
+            summary = json.loads((gw_build.OUT / gw_build.SUMMARY).read_text())
+            left = sorted(p.name for p in gw_build.OUT.rglob("*.bi[nt]"))
+        self.assertEqual((seen[0], left, summary["bitstream"]), ("0", [], False))
+        self.assertLessEqual({"hds2102_top.v", "ls_double.v", "ls_core.v", "fh_core.v"}, seen[1])
+
+    def test_not_among_the_others(self):
+        """The others' images are built without its files."""
+        for top in ("hds2202s_top", "fh_top"):
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(gw_build, OUT=Path(tmp), TOP=top):
+                _, files = gw_build.stage(0x12345670)
+            self.assertFalse({"rtl/hds2102_top.v", "rtl/ls_double.v", "rtl/adc_front4.v", "rtl/pll_ls100.v"} & set(files))
+
+
 class Map(unittest.TestCase):
     """The chip map: ours is known by its SHA-256, another is taken with a warning."""
 

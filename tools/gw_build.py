@@ -7,6 +7,7 @@
     python3 tools/gw_build.py --top fh_bus_top   # stage 2's image: every traced ball an input but the bus's data
     python3 tools/gw_build.py --seed 2   # TD's place seed 2 only, instead of trying 0-3 until timing is met
     python3 tools/gw_build.py --top hds2202s_top   # the HDS2202S's image: its bitstream is marked as not proven
+    python3 tools/gw_build.py --top hds2102_top    # the HDS2102's, fit and timing only: never a bitstream (docs/hds2102.md)
     python3 tools/gw_build.py --top fh_bench_top --mcu-curve   # a test image that can show the MCU's curve too
 
 TD runs where the environment says, and nowhere else:
@@ -30,7 +31,8 @@ and BUILD's bit 0 set, as its commit's own build is another image.
 
 hds2202s_top is another board's (docs/hds2202s.md): its own files and pin file, and balls that balls.csv doesn't know. Its
 bitstream is held against its pin file here, not against stock's image for that board, which we don't have: so it is called
-hds2202s_top-unproven.bin, and gateware.py pack makes no image of it without that proof.
+hds2202s_top-unproven.bin, and gateware.py pack makes no image of it without that proof. hds2102_top is a third board's, on
+the HDS2202S's files with its own over them. We have no such scope and no rule lets an image drive one: no bitstream.
 """
 import argparse
 import collections
@@ -65,10 +67,10 @@ TD_VERSION = "Release_2026.2_SP1"
 # Each port's register that must sit in its pad (route.area's column), by name: the bus, the ADC, the panel, the DAC
 PADS = {"bus_a": "IREG", "bus_ne": "IREG", "bus_noe": "IREG", "bus_nwe": "IREG", "bus_d": "IREG;OREG",
         "adc_a": "DDRX1", "adc_b": "DDRX1", "adc_clk_a": "DDRX1", "adc_clk_b": "DDRX1", "dac_clk": "DDRX1",
-        "adc_la": "DDRX2", "adc_lb": "DDRX2",
+        "adc_la": "DDRX2", "adc_lb": "DDRX2", "adc_clk": "DDRX1",
         "dac_d": "OREG", "lcd_clk": "OREG", "lcd_hsync": "OREG", "lcd_vsync": "OREG", "lcd_de": "OREG",
         "lcd_rgb": "OREG", "lcd_reset": "OREG", "lcd_cs": "OREG", "lcd_scl": "OREG", "lcd_sda": "OREG"}
-PAD_COUNT = {"bus_a": 8, "bus_d": 16, "adc_a": 8, "adc_b": 8, "adc_la": 8, "adc_lb": 8, "dac_d": 14, "lcd_rgb": 16}
+PAD_COUNT = {"bus_a": 8, "bus_d": 16, "adc_a": 8, "adc_b": 8, "adc_la": 8, "adc_lb": 8, "adc_clk": 2, "dac_d": 14, "lcd_rgb": 16}
 MUST_STAY = ("EG_PHY_PLL", "EG_LOGIC_MBOOT")
 # The tops: their timing constraints, which ports may drive a ball (None: any that stock drives), whether the balls
 # it only listens to take stock's levels as pulls (but the bus's and the clock's, which keep pins.adc's), and the ports
@@ -86,6 +88,7 @@ GEN = ("dac_d", "dac_clk", "gen_off", "gen_range", "gen_offset")     # stage 7, 
 # (PR #7, 2026-12-25). Any other needs one with stock's settings: H4 and H3 had none once, and got TD's pull-up
 LS_IDLE = ("D9 E3 E12 F3 F4 F5 F6 F9 F12 G5 G6 G11 G12 H5 H11 J6 J11 K5 K6 K11 L5 L7 L8 L10 M6 M7 M9 M10 M11 M12 N6 N8 N9 N11 N12 "
            "P8 P9 P10 P11 P12 P13 P14 P15 R3 R11 R15 R16 T3 T8 T10 T11 T12 T15").split()
+LS100_IDLE = [b for b in LS_IDLE if b not in ("H5", "J6", "K5", "K6")]     # the HDS2102's two clocks for its ADC
 TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": False, "uses": None, "stage": None},
         "fh_bus_top": {"sdc": "constraints/timing_bus.sdc", "drive": ("bus_d",), "pulls": True, "stage": 2,
                        "uses": ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m", "adc_a", "adc_b")},
@@ -105,6 +108,11 @@ TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": Fals
                          "expected": re.compile(r'SYN-5014 WARNING: Port "\w+(\[\d+\])?" in model trace_sinc is |'
                                                 r'SYN-5121 CRITICAL-WARNING: The pll "front/pll" uses 3 clkc bits \[0,1,2\] |'
                                                 r'SYN-6021 CRITICAL-WARNING: .*"fe_dc\[0\]"\(location T6\)')}}
+# The HDS2102's (docs/hds2102.md): the HDS2202S's with what "over" names under its own files. "fit_only", without a "stage": no
+# bitstream comes of it, as AGENTS.md lets no image drive that board
+TOPS["hds2102_top"] = dict(TOPS["hds2202s_top"], sdc="constraints/hds2102.sdc", board="hds2102", over=("hds2202s",), stage=None, fit_only=True,
+                           drive=(*TOPS["hds2202s_top"]["drive"], "adc_clk"), idle=LS100_IDLE)
+BOARDS = ("hds2202s", "hds2102")    # their folders under rtl/
 TOP = "fh_top"
 NORMAL = (3, 2)     # rtl/fh_regs.vh's own FH_HIRES_ORDERS and FH_I2C: any other form is a trial, never a bitstream
 ORDERS, I2C = NORMAL
@@ -172,10 +180,11 @@ def stage(ident, seed=0):
     work = OUT / "work"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    shutil.copytree(GW / "rtl", work / "rtl", ignore=shutil.ignore_patterns("hds2202s"))    # another board's image
+    shutil.copytree(GW / "rtl", work / "rtl", ignore=shutil.ignore_patterns(*BOARDS))    # other boards' images
     shutil.copytree(GW / "constraints", work / "constraints")
     if board():     # its own files, each in place of a shared one of its name (gateware/sim/run.py too)
-        shutil.copytree(GW / "rtl" / board(), work / "rtl", dirs_exist_ok=True)
+        for folder in (*TOPS[TOP].get("over", ()), board()):
+            shutil.copytree(GW / "rtl" / folder, work / "rtl", dirs_exist_ok=True)
     shutil.copy(GW / "build.tcl", work)
     real = work / "constraints/pins.adc"
     if not real.exists():
@@ -577,6 +586,8 @@ def td(work, host, folder):
             print(slices_line(LAST["slices"]))
         drop_bitstream(work)
         return "failed", None
+    if TOPS[TOP].get("fit_only"):       # sources.tcl told TD to write none; should one be there all the same, it goes
+        drop_bitstream(work)
     met, warn, slack = td_report(log)
     ok = met and not warn
     if ok and (OUT / f"{TOP}.bin").exists():
@@ -870,8 +881,8 @@ def main():
     ap.add_argument("--mcu-curve", action="store_true",
                     help="a test image that can show the MCU's curve (docs/hds2202s-curve.md); hds2202s_top always can")
     a = ap.parse_args()
-    if not a.average and a.top != "hds2202s_top":
-        ap.error("--average 0 is a form of hds2202s_top: the others always have it")
+    if not a.average and "board" not in TOPS[a.top]:
+        ap.error("--average 0 is a form of hds2202s_top and hds2102_top: the others always have it")
     ORDERS, I2C, AVERAGE, MCU_CURVE = a.orders, a.i2c, a.average, a.mcu_curve
     TOP, LEVELS = a.top, pathlib.Path(a.levels)
     if MCU_CURVE and TOP != "fh_bench_top":

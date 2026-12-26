@@ -30,7 +30,7 @@ class Pins(unittest.TestCase):
     def test_only_a_stage_gets_a_bitstream(self):
         """pins.adc names every ball, so what may be loaded hangs on the top: one that may drive any group never is."""
         for top, t in gw_build.TOPS.items():
-            self.assertEqual(t["stage"] is None, t["drive"] is None, f"{top}: a stage's top names the ports it drives")
+            self.assertEqual(t["stage"] is None, t["drive"] is None or t.get("fit_only", False), f"{top}: a stage's top names the ports it drives")
         tcl = (gw_build.GW / "build.tcl").read_text()
         self.assertIn("set pins [expr {[file exists constraints/pins.adc] && $loadable}]", tcl)
         self.assertIn("if {$pins} {\n    bitgen ", tcl)

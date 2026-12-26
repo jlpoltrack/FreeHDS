@@ -12,6 +12,8 @@
   [docs/gateware-bench.md](../../docs/gateware-bench.md) stage 2).
 - **The HDS2202S** ([docs/hds2202s.md](../../docs/hds2202s.md)): `hds2202s.adc` and `hds2202s.sdc`, for `hds2202s_top` alone. Its balls aren't `balls.csv`'s and its pin file came with PR #7, from
   stock's image for that board, which we don't have. `gw_build.py` holds the image against this file only and calls it `-unproven`; a ball that has no port there must be on its list of those stock's image has pulled up or unused (`LS_IDLE`). `gateware.py pack` proves it on the image in a scope's own dump.
+- **The HDS2102** ([docs/hds2102.md](../../docs/hds2102.md)): `hds2102.adc` and `hds2102.sdc`, for `hds2102_top` alone, read from stock's image for
+  that board. For fit and timing: `gw_build.py` makes no bitstream of it.
 - `balls.csv`: what stock's gateware does with each ball ([docs/gateware-tracing.md](../../docs/gateware-tracing.md)):
   traced; the bus and the clock also confirmed on the board. Its signal names are `fh_top.v`'s port names: `fh_top` has a port, in stock's
   direction, on each of its balls, and `tests/test_gw_pins.py` fails on a ball without one unless its `NO_PORT`

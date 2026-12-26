@@ -9,10 +9,16 @@ from acq_model import EDGE, FIRST, FORCE, NTH, ONE, PULSE, SIZE, TIMEOUT, TWO
 FREE = 32               # words a fast record leaves free
 
 
-def make(count, seed):
+def double(x):
+    """rtl/hds2102/ls_double.v: between each two samples their mean, rounded down."""
+    return [v for a, b in zip(x, x[1:] + x[-1:]) for v in (a, (a + b) >> 1)]
+
+
+def make(count, seed, doubled=False):
+    """doubled: the HDS2102's, four samples a clock with their means between, never at 1 GSa/s (docs/hds2102.md)."""
     rnd, cases = random.Random(seed), []
     for i in range(count):
-        fast = rnd.choice((0, 1, 2, 3, 3))
+        fast = rnd.choice((0, 1, 2, 2, 2) if doubled else (0, 1, 2, 3, 3))
         fmt, src = rnd.choice((TWO, ONE)), rnd.randrange(2)
         peak, div, extra = False, 1, 0
         limit = SIZE - FREE if fast else SIZE
@@ -40,7 +46,8 @@ def make(count, seed):
                 fmt = am.ILV
         kind = rnd.choice((EDGE, EDGE, EDGE, EDGE, PULSE, am.RUNT, am.WINDOW, am.SLOPE, TIMEOUT, NTH))
         clocks = 700 + (pre + post + delay + 60) * div * 2 // (1 << max(0, fast - 1))
-        lanes = [signal(rnd, 8 * clocks) for _ in range(2)]
+        real = [signal(rnd, 4 * clocks) for _ in range(2)] if doubled else None
+        lanes = [double(x) for x in real] if doubled else [signal(rnd, 8 * clocks) for _ in range(2)]
         tsrc = rnd.randrange(2)
         some = lanes[tsrc]
         level = rnd.choice((0, rnd.randint(-100, 100), rnd.choice(some), rnd.choice(some)))
@@ -52,8 +59,51 @@ def make(count, seed):
                           ac=rnd.choice((0, 0, 0, 0, 3, 8)), level=level, level2=rnd.choice(some),
                           hyst=rnd.choice((0, 1, 5, 12, 40)), cond=rnd.randrange(4), t1=rnd.randint(0, 12),
                           t2=rnd.randint(0, 30), hold=rnd.choice((0, 0, 0, 1, 2, 9, 60)), count=rnd.choice((1, 2, 3)),
-                          act=act, at=at, A=lanes[0], B=lanes[1], until=clocks, bad=bad, detail=True))
+                          act=act, at=at, A=lanes[0], B=lanes[1], until=clocks, bad=bad, detail=True, real=real))
     return cases
+
+
+def crossings(x, gap, level):
+    """[(way, place)] of a plain edge over samples x: where the line between two of them crosses the level."""
+    out, up, down = [], x[0] <= level - gap, x[0] >= level + gap
+    for i in range(1, len(x)):
+        v, p = x[i], x[i - 1]
+        if (up and v >= level) or (down and v <= level):
+            out.append((up, i - abs(v - level) / abs(v - p)))
+        up, down = v <= level - gap or (up and v < level), v >= level + gap or (down and v > level)
+    return out
+
+
+def doubled_report(cases, lines):
+    """(ok, text) of the HDS2102's: no record holds a mean but for peak detect's, whose extremes stay between its samples and
+    the next, and the plain edge finds the same crossings in the doubled samples as in the samples alone, in the same places."""
+    wrong = means = whole = 0
+    for c, line in zip(cases, lines):
+        got = line.split()[1:]
+        if not int(got[0], 16) & 8 or c["bad"] is not None:
+            continue
+        there = [set(v & 255 for v in x) for x in c["real"]]
+        lanes = ("low", "high") if c["fmt"] == TWO else (("low", "low"), ("high", "high"))[c["src"]]
+        for w in got[7:]:
+            for v, lane in ((int(w, 16) & 255, lanes[0]), (int(w, 16) >> 8, lanes[1])):
+                if v not in there[lane == "high"]:
+                    means += 1
+                    wrong += not c["peak"]
+        whole += 1
+    found = missed = 0
+    far = []
+    for c in cases:
+        x = c["real"][c["tsrc"]]
+        gap = max(c["hyst"], 1)
+        a, b = crossings(x, gap, c["level"]), crossings(double(x), gap, c["level"])
+        found += len(a)
+        missed += len(a) != len(b) or any(p[0] != q[0] for p, q in zip(a, b))
+        far += [(abs(2 * p - q), abs(x[int(-(-p // 1))] - x[int(-(-p // 1)) - 1])) for (_, p), (_, q) in zip(a, b)]
+    steep = [e for e, rise in far if rise >= 10]
+    text = (f"doubled: {whole} records without a mean but {means} of peak detect's points, {wrong} elsewhere; {found} plain crossings, "
+            f"{missed} signals with others than their samples alone; places off by at most {max(e for e, _ in far):.2f} ns, "
+            f"{max(steep):.2f} where the signal moves 10 counts or more a sample, {sum(steep) / len(steep):.3f} on average there\n")
+    return not wrong and not missed and found > 1000 and max(steep) < 0.2, text
 
 
 def signal(rnd, n):
@@ -227,6 +277,10 @@ def report(cases, lines):
     text = ("fast captures: " + ", ".join(f"{n} {k}" for k, n in kinds.items()) + "; finished at DIV, 250, 500, 1000 MSa/s: "
             + ", ".join(map(str, rates.values())) + f"; {len(wrong)} wrong\n")
     for i, why in wrong[:10]:
-        text += f"  {i}: {why}; {({k: v for k, v in cases[i].items() if k not in 'AB'})}\n"
+        text += f"  {i}: {why}; {({k: v for k, v in cases[i].items() if k not in ('A', 'B', 'real')})}\n"
+    if cases[0]["real"]:
+        del rates[3]
+        same, more = doubled_report(cases, lines)
+        wrong, text = wrong or not same, text + more
     ok = len(lines) == len(cases) and not wrong and all(n > 3 for n in kinds.values()) and min(rates.values()) > 10
     return ok, text

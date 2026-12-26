@@ -177,6 +177,7 @@ OSS CAD Suite (2026-12-17 used; on PATH, in `$OSS_CAD_SUITE`, or in
 
     python3 tools/gw_build.py --top fh_bench_top --mcu-curve   # with the bits for the MCU's curve (hds2202s-curve.md), to build/gateware/fh_bench_top-mcu-curve/
     python3 tools/gw_build.py --top hds2202s_top # the HDS2202S's image, not proven against stock's (hds2202s.md)
+    python3 tools/gw_build.py --top hds2102_top  # the HDS2102's: fit and timing only, never a bitstream (hds2102.md)
     python3 tools/gw_build.py --top fh_bench_top --orders 1 --i2c 0   # a trial form (any but 3 and 2), never a bitstream
     python3 tools/gw_build.py --top hds2202s_top --average 0          # a trial too: the HDS2202S's without averaging (run.py has the same switch)
 
@@ -237,7 +238,8 @@ file the levels are only shown, with a note. The differences it accepts, each wi
 `gateware/sim/start_model.py` and printed on every run), `store` (the frame's store read one to four clocks behind a write to the same place). For the HDS2202S's
 image ([hds2202s.md](hds2202s.md#the-files)): `ls` (the whole of it with a model of the converter: every register's start value, records at each rate on both clocks, the generator safe
 with the clock stopped), `pick` (its clock switch: stops, a lost lock, a strayed clock), `fast` (random captures up to 1 GSa/s against `fast_model.py`), `lsuart` (serial triggers), `lsavg` (averaging
-at every rate; averaging is in it and in `avgrun_ls` even with `--average 0`), and thirteen of the benches above on its own blocks, as `acq_ls`. `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No
+at every rate; averaging is in it and in `avgrun_ls` even with `--average 0`), and thirteen of the benches above on its own blocks, as `acq_ls`. For the HDS2102's ([hds2102.md](hds2102.md#simulated)): `ls100` (the clock it gives its converter, four samples
+a clock made eight, what the means between them touch) and `fast100` (`fast` with such samples). `FREEHDS_TD_HOST` is an ssh name, or `localhost`. No
 bitstream is written before the pin
 map exists (`gateware/constraints/README.md`), except the pin mapping's own: `python3 gateware/pinmap/run.py
 --bitstream`.
