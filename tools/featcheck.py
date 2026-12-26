@@ -682,7 +682,7 @@ def noise(v, n=25):
 
 
 def hires(r):
-    vdiv, vpp = 0.01, 0.05
+    vdiv, vpp = 0.01 * r.probe, 0.05 * r.probe  # the same at the input with either probe
     r.set(
         f"SOUR:VOLT {vpp:g}",
         f"CHAN1:SCAL {vdiv:g}",
@@ -1252,8 +1252,8 @@ def average(r):
         return
     was = r.s.query("ACQ:COUN?")
     try:
-        vdiv = 0.01
-        r.set("SOUR:FUNC SIN", "SOUR:FREQ 10000", "SOUR:VOLT 0.05", f"CHAN1:SCAL {vdiv:g}")
+        vdiv = 0.01 * r.probe  # the same at the input with either probe
+        r.set("SOUR:FUNC SIN", "SOUR:FREQ 10000", f"SOUR:VOLT {0.05 * r.probe:g}", f"CHAN1:SCAL {vdiv:g}")
         r.sleep(0.6)
         one = []
         for _ in range(4):

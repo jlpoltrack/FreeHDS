@@ -168,7 +168,7 @@ def rate(s, both: bool) -> None:
                     dt = (b["millis"] - a["millis"]) / 1000
                     line[who] = (b["loops"] - a["loops"]) / dt, (b["frames"] - a["frames"]) / dt, (n1["pictures"] - n0["pictures"]) / dt, n1, n0
                 (l0, f0, *_), (l1, f1, p, n1, n0) = line["AUTO"], line["MCU"]
-                say(16 <= p <= 21 and f1 > f0 * 0.9,
+                say(16 <= p <= 21 and f1 >= f0 * 0.9,    # both 0 where only the FPGA's layer moves
                     f"{tb}/div, {1 + two} channel(s), records of {depth}: {p:.1f} pictures/s of {n1['us']} us (longest {n1['us_max']}), "
                     f"{n1['again'] - n0['again']} reads again, {n1['stops'] - n0['stops']} stops in 3 s; "
                     f"loop passes/s {l0:.0f} and {l1:.0f}, frames/s {f0:.1f} and {f1:.1f} (FPGA's, MCU's)")
@@ -204,7 +204,12 @@ def refs(s, trace: tuple[int, int, int]) -> None:
     finally:
         by(s, "AUTO")
         for n in free:
-            s.write(f"REF{n}:CLEar")
+            end = time.time() + 3    # refused (-221) while the last one's spare sector is being erased
+            while int(s.query("REF:STAT?").split(",")[1]) >> (n - 1) & 1 and time.time() < end:
+                s.write(f"REF{n}:CLEar")
+                time.sleep(0.2)
+            if int(s.query("REF:STAT?").split(",")[1]) >> (n - 1) & 1:
+                say(False, f"reference {n} is still held: clear it by hand")
         for n in (1, 2, 3, 4):
             if shown >> (n - 1) & 1:
                 s.write(f"REF{n}:DISP ON")
