@@ -85,6 +85,7 @@ only in the parts that leave the decision standing.
 | 2026-12-24 | FreeHDS stays on the fork, not on upstream's device contract (panel 0.55.2, its `COMMANDS.md`), which takes other firmware under its own identity. Look again when the contract is no longer a draft and has decoders | Owner, PR #9: it needs more `SYST:CAP?` fields and a longer `WAV:FRAM?` header, and has no decoders, arbitrary waveform, `WAV:VIEW?`, vernier or files |
 | 2026-12-25 | The serial triggers are `TRIG:MODE UART` and `I2C` with `TRIG:UART:*` and `TRIG:I2C:*`, as `DEC:UART` and `DEC:I2C`; Keysight's `SBUS1` (0.24.0, 0.25.0) is gone, no alias kept | Owner: there is one bus only, and SBUS is a radio-control protocol's name in the panel |
 | 2026-12-26 | Min/Avg/Max in one font at the same places in every meter function | Owner: the row shrank in mA against A |
+| 2026-12-26 | The meter's current clamp (OpenOSC 9fe22c87): FreeHDS has had one since 0.22.0, which the 2026-12-26 review missed. Its `CLAMP` values and replies in amperes are OpenOSC's now; ours stay: any factor (`4` Custom, `CLAMPFACTOR`), our menu, and off at power-on | Owner, PR #13: one command set. Volts must not read as amperes after a power-off |
 
 ## The OpenOSC Panel (Fyfar/openosc-panel)
 

@@ -51,6 +51,7 @@ void meter_ui_set_clamp(bool on);
 int32_t meter_ui_clamp_factor(void);
 void meter_ui_set_clamp_factor(int32_t factor);  // an invalid one gives the default
 int32_t meter_ui_clamp_in(enum meter_func f);    // the factor F's readings are shown by, 0: as they are
+int32_t meter_ui_session(struct meter_session *s);  // the session as shown, in amperes with a clamp; its factor, 0 none
 // The limit alarm (meteralarm.h) on the value in the big digits
 struct meteralarm;
 const struct meteralarm *meter_ui_alarm_settings(void);

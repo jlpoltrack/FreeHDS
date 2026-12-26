@@ -548,15 +548,27 @@ int main(void) {
     CHECK(!strcmp(q("SYST:DMM:CONT? LOOPRESET"), "ACTION"));
     q("SYST:DMM:CONT LOOPRESET");
     CHECK(err() == 0 && loop.low == 0 && loop.high == 1000 && loop.flags == 0 && loop.unit == 0);
-    // the current clamp, ours: the factor in hundredths of a mV/A
+    // the current clamp: OpenOSC's scales, then ours by the factor, in hundredths of a mV/A
     CHECK(!strcmp(q("SYST:DMM:CONT? CLAMP"), "0,\"Off\"") && !strcmp(q("SYST:DMM:CONT? CLAMPFACTOR"), "1000"));
     q("SYST:DMM:CONT CLAMP,ON");
-    CHECK(err() == 0 && clamp_on && !strcmp(q("SYST:DMM:CONT? CLAMP"), "1,\"On\""));
+    CHECK(err() == 0 && clamp_on && clamp_factor == 10000 && !strcmp(q("SYST:DMM:CONT? CLAMP"), "1,\"100 mV/A\""));
+    CHECK(!strcmp(q("SYST:DMM:CONT:OPT? CLAMP"), "5,5,\"Off\",\"100 mV/A\",\"10 mV/A\",\"1 mV/A\",\"Custom\""));
+    q("SYST:DMM:CONT CLAMP,2");
+    CHECK(err() == 0 && clamp_on && clamp_factor == 1000 && !strcmp(q("SYST:DMM:CONT? CLAMP"), "2,\"10 mV/A\""));
+    q("SYST:DMM:CONT CLAMP,3");
+    CHECK(err() == 0 && clamp_on && clamp_factor == 100 && !strcmp(q("SYST:DMM:CONT? CLAMP"), "3,\"1 mV/A\""));
+    q("SYST:DMM:CONT CLAMP,5");
+    CHECK(err() == -222 && clamp_on && clamp_factor == 100);
+    q("SYST:DMM:CONT CLAMP,0");  // the factor stays
+    CHECK(err() == 0 && !clamp_on && clamp_factor == 100 && !strcmp(q("SYST:DMM:CONT? CLAMP"), "0,\"Off\""));
     CHECK(!strcmp(q("SYST:DMM:CONT:OPT? CLAMPPRESET"), "4,4,\"Custom\",\"1mV/A\",\"10mV/A\",\"100mV/A\""));
     q("SYST:DMM:CONT CLAMPPRESET,3");
     CHECK(err() == 0 && clamp_factor == 10000 && !strcmp(q("SYST:DMM:CONT? CLAMPFACTOR"), "10000"));
     q("SYST:DMM:CONT CLAMPFACTOR,6670");
     CHECK(err() == 0 && clamp_factor == 6670 && !strcmp(q("SYST:DMM:CONT? CLAMPPRESET"), "0,\"Custom\""));
+    CHECK(!clamp_on);  // a factor switches nothing on
+    q("SYST:DMM:CONT CLAMP,4");
+    CHECK(err() == 0 && clamp_on && clamp_factor == 6670 && !strcmp(q("SYST:DMM:CONT? CLAMP"), "4,\"Custom\""));
     q("SYST:DMM:CONT CLAMPFACTOR,9");
     CHECK(err() == -222 && clamp_factor == 6670);
     q("SYST:DMM:CONT CLAMPFACTOR,1000001");

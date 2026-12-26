@@ -28,7 +28,7 @@ set_target_properties(test_handoff PROPERTIES C_STANDARD 11)
 add_test(NAME handoff COMMAND test_handoff)
 
 # meterfmt.c and meter_scpi.c, the latter against a fake meter.c (fake_meter in test_meter.c)
-add_executable(test_meter test_meter.c ../src/meterfmt.c ../src/meter_scpi.c ../src/scpi.c
+add_executable(test_meter test_meter.c ../src/meterfmt.c ../src/meterclamp.c ../src/meter_scpi.c ../src/scpi.c
   ../src/battery.c)
 target_include_directories(test_meter PRIVATE ../src)
 target_compile_options(test_meter PRIVATE -Wall -Wextra -Werror -fsanitize=address,undefined)

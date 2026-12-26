@@ -657,7 +657,7 @@ then reads `CLAMP DC` or `CLAMP AC` in yellow (the red bar and `CURRENT` are for
 factor stands at the right of the state row. The big digits, Min, Avg, Max, the trend, relative and the meter log are all in amperes (mA where a
 digit is less than 0.1 mA); the voltage warning still judges the volts on the leads, and dBm is left out. Set relative with the clamp closed on
 nothing to take its offset away. The factor is kept over power-off; Clamp On is not, so a scope just switched on shows
-volts as volts. Over SCPI: `SYST:DMM:CONT CLAMP...` ([SCPI](scpi.md)), and the readings asked for there stay in volts, as the loop's stay in amperes.
+volts as volts. Over SCPI: `SYST:DMM:CONT CLAMP...` ([SCPI](scpi.md)), and the readings asked for there are in amperes too.
 
 <a id="limit-alarm"></a>**Limit alarm** (not yet checked on a scope): Settings > Meter > **Limit alarm** watches the value in the big digits. Alarm: Off, Above
 (the High limit), Below (the Low limit) or Outside (either; the two may be in any order). Unit is what the limits are in: V, mV, A, mA, Ω,
