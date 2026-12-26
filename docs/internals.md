@@ -315,7 +315,7 @@ Written for stock's gateware; what differs under ours, whose trims are stored ap
 
 `src/selfcal.c` (a stepped state machine, hardware-free over `struct selfcal_ops`, host-tested on a model of the unit in
 `tests/test_selfcal.c`), `selfcal_hw.c` (the ops on `scope.c` and its backend, `deepread.c`, `gen.c`;
-`tests/test_selfcal_hw.c` runs both on a fake FPGA with this unit's record), `selfcal_scpi.c` (`:SYSTem:TRIM`), the prompts and results in `scope_ui.c`.
+`tests/test_selfcal_hw.c` runs both on a fake FPGA with this unit's record), `selfcal_scpi.c` (`:SYSTem:TRIM`), the prompts and results in `selfcal_ui.c`.
 `selfcal_poll` is called from the scope screen's poll; it never waits: each call makes one change (a range, a trim) and sets
 a time to wait, or reads and analyses one record (about the deep read's time, blocking), and the record buffer is only
 used when no reply is going out (`ready`). Back, a screen change, power-off and the loader's request cancel it; every end
@@ -360,6 +360,18 @@ clipped sample, and "no signal" when the tone is under 15 % of what was asked fo
 asked; a tone under 20 counts has no usable image (5 V and 10 V from 5 Vpp; 2 V with a feed-through), and that range takes
 the nearest measured one's trim. The model test (gain steps of 0.14 %, 0.07 % at 2 V, halves starting either way, 0.8 count
 of noise, a half offset, a DAC image of 0.025 % at a fixed phase) lands within one step of the true vertex on every range.
+
+**On the HDS2202S** the zero step alone is offered (`scope_interleaves()` false; `tests/test_ls_selfcal.c`, `test_gw_ls zero`). Its converter samples each channel on
+its own half at every rate, so there is nothing for the image step to match: it is refused before anything is touched, and
+`scope_set_ilv` takes no `B3` or `5A` trim there. The position DACs, the record's two points and the counts per division are the other boards', so the trim is too. What differs, all in `selfcal_hw.c` but the limits:
+
+- **A range change drops the record**, and the converter's gain words go out one a pass of the main loop. A read before a record of the new gain is in would end the step ("No record from the
+  scope"), so `hw_ready` waits for one there, 5 s at most, on top of the waits above. Elsewhere it asks what it always did.
+- **A converter that stops**, for a moment too, ends the step at once with that message, everything given back: its restart takes 0.85 s, and what was read around it isn't trusted. The step doesn't start while
+  the converter has no clock or bad data, nor while it sends its test pattern, which reads as a quiet input half a count off (`fh_selfcal`).
+- **Wider limits** (`ops->wide`): an offset of up to 30 counts (1.2 div) and noise of up to 30 counts peak-peak at every range, with the three agreeing means. The one unit measured had 17.5 counts at 10 mV/div,
+  2.5 short of the other boards' limit, and its front end passes 200 MHz of noise with the amplifier of 10 mV/div in use at 500 mV/div too. The price: a small steady signal at 100 mV/div and up isn't told from noise; at 10 mV/div,
+  read first, it is ten times as large and refused.
 
 **Unit tag.** The trims are one unit's: `struct ilv_cal`'s last three bytes hold a 24-bit FNV-1a of the calibration record
 (`scope.c` `compute_unit_tag`; the record is per-unit calibration, and read anyway). `scope_set_ilv` stamps it whenever a trim

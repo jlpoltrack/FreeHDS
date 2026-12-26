@@ -38,7 +38,7 @@ static struct model {
     struct ilv_cal trims;
     int begins, ends, set_trims, reads, step_seen;
     int gen_mv;
-    bool allow_begin, ready;
+    bool allow_begin, ready, wide;
     unsigned long long rng;
     double hum_mv_pp, hum_hz, slow_pp, sig_hz_pp;  // zero step: mains hum (mV pp), a 3 Hz signal, a 1 kHz one (counts pp)
     uint32_t t, changed_at, last_read;  // the model's clock: a record taken too soon after a change or a read is stale
@@ -160,8 +160,9 @@ static const int8_t *op_read(void *c, int ch) {
 }
 
 static uint32_t op_settle(void *c, uint32_t ms) { return (void)c, ms; }
+static bool op_wide(void *c) { return (void)c, M.wide; }
 static const struct selfcal_ops OPS = {NULL, op_begin, op_end, op_mv, op_name, op_set_range, op_ready, op_read, op_trims,
-                                       op_set_trims, op_dpc, op_gen, op_settle};
+                                       op_set_trims, op_dpc, op_gen, op_settle, op_wide};
 
 // this unit's measured offsets at 0 V (mV at the BNC) as counts, and gain trims 13/13/13/12/14/10/8/30/30/30
 static void model_reset(unsigned long long seed) {
@@ -332,6 +333,13 @@ static void test_hum(void) {
     CHECK(selfcal_state() == SELFCAL_FAILED, "signal: %s", selfcal_message());
     // up to 30 counts at 10-50 mV/div pass as hum when the mean is steady: a 1 kHz signal that small is not told apart there
     CHECK(strstr(selfcal_message(), "CH1 100mV") != NULL, "refused where only 10 counts pass: %s", selfcal_message());
+    model_reset(7779ULL);  // a board known from one unit: taken for noise there too, and a div off for its offset
+    M.wide = true, M.sig_hz_pp = 20, M.off[1][0] = -25;
+    zero_ok("wide: 20 counts of noise at every range, 25 counts off");
+    model_reset(7779ULL);  // not without bounds
+    M.wide = true, M.dc_ext[0] = 33;
+    run(SELFCAL_ZERO, &ms, &pok);
+    CHECK(selfcal_state() == SELFCAL_FAILED && strstr(selfcal_message(), "0 V"), "wide, a level: %s", selfcal_message());
     model_reset(7780ULL);  // an earlier, wrong trim must not make the run refuse: it starts from stock's registers
     M.trims.r[0].zero[0] = 300;
     M.trims.r[5].zero[1] = -400;

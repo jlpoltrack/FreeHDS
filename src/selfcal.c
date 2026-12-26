@@ -14,6 +14,7 @@
 #define ZERO_HUM_RANGES 3     // ranges 0-2
 #define ZERO_HUM_SPREAD 0.3f  // counts: the means of those three records may differ this much
 #define ZERO_MAX_OFF 20.0f    // counts: a mean further from 0 is not an open input
+#define ZERO_MAX_OFF_WIDE 30.0f  // ops->wide: the one HDS2202S measured had 17.5 (docs/hds2202s.md)
 #define ZERO_MAX_ITER 4       // corrections per range
 #define RANGE_MS 1000U        // after a range change (the relay's 100 ms and 400 ms hold included)
 #define TRIM_MS 500U          // after a position DAC change: a full 10 ms/div record is 160 ms
@@ -120,7 +121,7 @@ static struct {
     int r;
     uint32_t wait_until;
     struct ilv_cal saved, work;
-    bool began;
+    bool began, wide;
     char msg[112], title[24];
     int progress;
     // zero
@@ -311,6 +312,7 @@ bool selfcal_start(enum selfcal_step step, uint32_t now) {
         }
     }
     st.began = true;
+    st.wide = ops->wide(ops->ctx);
     if (step == SELFCAL_ZERO) {  // measured from stock's registers: an earlier, wrong trim cannot make it refuse
         for (int i = 0; i < ILV_RANGES; i++) st.work.r[i].zero[0] = st.work.r[i].zero[1] = 0;
         ops->set_trims(ops->ctx, &st.work);
@@ -350,7 +352,7 @@ static bool zero_channel(int k, const struct selfcal_rec *rec, float spread, boo
     int r = st.r;
     struct selfcal_range *o = &run.r[r];
     float m = rec->mean100;
-    int max_pp = r < ZERO_HUM_RANGES ? ZERO_HUM_PP : ZERO_QUIET_PP;
+    int max_pp = r < ZERO_HUM_RANGES || st.wide ? ZERO_HUM_PP : ZERO_QUIET_PP;
     o->noise_pp[k] = (uint8_t)(rec->pp > 255 ? 255 : rec->pp);
     if (rec->clip || rec->pp > max_pp || spread > ZERO_HUM_SPREAD) {
         chan_head(k + 1, r);
@@ -363,7 +365,7 @@ static bool zero_channel(int k, const struct selfcal_rec *rec, float spread, boo
         failed(SELFCAL_R_INPUT);
         return false;
     }
-    if (absf(m) > ZERO_MAX_OFF) {
+    if (absf(m) > (st.wide ? ZERO_MAX_OFF_WIDE : ZERO_MAX_OFF)) {
         chan_head(k + 1, r);
         put("input is not at 0 V\n(reads ");
         put_fixed(m, 1);

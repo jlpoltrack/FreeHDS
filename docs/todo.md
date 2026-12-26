@@ -122,6 +122,8 @@ We have none ([hds2202s.md](hds2202s.md)): these need a contributor's scope.
   called its loader V28, which since is the number of another one; a scope with that loader keeps it until a V29 (equal versions are never rewritten).
 - **A unit whose record isn't known calls itself HDS25S** in `*IDN?` (`model_parse`, `src/model.c`), so `gateware.py write` can't tell an HDS2202S with such a record from an HDS25S. Only the
   firmware's own route for a host's image (`:SYSTem:GATEware:*`) could refuse there. Not built.
+- **Self calibration's zero step** ([the tester's step](hds2202s.md#testing-it)): simulated only. Open: whether the offsets (about 6 to 7 mV at the input from 10 to 50 mV/div on CH2) are the scope's or a level on the open
+  input (DC against GND coupling tells), the noise of an open input at 100 mV/div and up against the limit of 30 counts, and the largest offset of other units against 30. Tighten both limits (`selfcal.c`) once known.
 - Bandwidth, the measured rates' accuracy, and any second unit.
 
 ## BLE bridge (`bridge/`)

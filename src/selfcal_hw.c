@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "board.h"
 #include "deepread.h"
 #include "gen.h"
 #include "log.h"
@@ -36,11 +37,15 @@ static struct {
     int duty, symmetry;
     unsigned load;  // the image step's figures are at High-Z
     bool gen_changed;
+    unsigned stops;       // of the HDS2202S's ADC clock before the step
 } sv;
 
 static enum selfcal_step step_now;
 static double want_hz;  // the records' rate
 static int noted;       // the range whose halves' offset is logged
+#define RECORD_MS 5000U  // the longest wait for a record held back; a start of the ADC takes 0.85 s
+static bool waiting;     // for one, since this time
+static uint32_t waiting_at;
 
 static void note_text(char *why, size_t cap, const char *text) {
     size_t n = 0;
@@ -52,10 +57,20 @@ static void hw_end(void *ctx);
 
 static bool hw_begin(void *ctx, enum selfcal_step step, char *why, size_t cap) {
     (void)ctx;
-    if (!scope_can_selfcal()) {  // nothing changed yet: no hw_end
-        note_text(why, cap, "Not in this build: the ADC's or\nthe front end's lines are shut");
+    if (step == SELFCAL_IMAGE && !scope_interleaves()) {  // nothing changed yet: no hw_end
+        note_text(why, cap, "Not on this scope: its ADC has no\nhalves to match. The zero step\nis all it needs");
         return false;
     }
+    if (!scope_can_selfcal()) {
+        note_text(why, cap, scope_interleaves() ? "Not in this build: the ADC's or\nthe front end's lines are shut"
+                                                : "Needs FreeHDS's FPGA image\nand the ADC's test pattern off");
+        return false;
+    }
+    if (scope_adc_fault(&sv.stops) != SCOPE_ADC_OK) {
+        note_text(why, cap, "The scope's ADC doesn't run:\nswitch off and on");
+        return false;
+    }
+    waiting = false;
     step_now = step;
     struct scope_channel c1, c2;
     struct scope_info si;
@@ -200,10 +215,24 @@ static bool hw_set_range(void *ctx, int r) {
     return (step_now == SELFCAL_IMAGE || scope_set_range_ch(2, r)) && ok;  // the zero step moves both channels
 }
 
+// The HDS2202S's ADC clock stopped since the step began, it was given up, or it sends its test pattern
+static bool adc_lost(void) {
+    unsigned stops;
+    return !scope_interleaves() && (scope_adc_fault(&stops) != SCOPE_ADC_OK || stops != sv.stops || !scope_can_selfcal());
+}
+
+// The HDS2202S drops its record with each gain, whose words go out one a pass: the next one is waited for, as a read
+// without one ends the step. That read also ends it where none is to come
+static bool record_due(void) {
+    if (scope_interleaves() || adc_lost() || !scope_busy_ms()) return waiting = false;
+    if (!waiting) waiting = true, waiting_at = board_millis();
+    return board_millis() - waiting_at < RECORD_MS;
+}
+
 // The record buffer is lent to a USB or USART0 reply while one is going out
 static bool hw_ready(void *ctx) {
     (void)ctx;
-    return !res_replying();
+    return !res_replying() && !record_due();
 }
 
 // Our gateware's record starts with half A: how far half B's mean is off, once a range. Nothing trims it (a DB3 trim is
@@ -221,6 +250,7 @@ static void note_halves(const int8_t *x) {
 
 static const int8_t *hw_read(void *ctx, int ch) {
     (void)ctx;
+    if (adc_lost()) return NULL;
     struct scope_window w;
     scope_window(&w);  // of the record there is: ours keeps the last setup's until a new one is complete
     if (w.rate_hz != want_hz || w.len != SELFCAL_N) return NULL;
@@ -250,6 +280,12 @@ static float hw_dac_per_count(void *ctx, int ch, int r) {
     return scope_dac_per_count(ch, r);
 }
 
+// The HDS2202S was measured on one unit, by its owner
+static bool hw_wide(void *ctx) {
+    (void)ctx;
+    return !scope_interleaves();
+}
+
 // The sine's amplitude; the first call loads it and turns the output on (Gen Out is connected by then)
 static bool hw_gen_amp(void *ctx, int mv) {
     (void)ctx;
@@ -260,6 +296,6 @@ static bool hw_gen_amp(void *ctx, int mv) {
 
 static const struct selfcal_ops ops = {NULL,         hw_begin,    hw_end,      hw_range_mv,  hw_range_name, hw_set_range,
                                        hw_ready,     hw_read,     hw_trims,    hw_set_trims, hw_dac_per_count, hw_gen_amp,
-                                       hw_settle};
+                                       hw_settle,    hw_wide};
 
 void selfcal_hw_init(void) { selfcal_init(&ops); }

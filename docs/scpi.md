@@ -389,7 +389,8 @@ is fine), runs the step, polls the state and reads the trims. The zero step and 
 is another procedure, owner 2026-12-03). Neither shares anything with stock's factory calibration commands, which are never
 sent. Only on the scope screen; nothing needs a terminator.
 Under FreeHDS's gateware the same commands work on trims of its own, stored apart from those found under stock's; there `5A` is
-the gain of ADC half B in 1/1024 and a `D0` trim is refused (2026-12-19).
+the gain of ADC half B in 1/1024 and a `D0` trim is refused (2026-12-19). On an HDS2202S the zero step alone runs: `RUN IMAGe` is `-200` with the reason in `MESSage?`,
+`RESults?` has 0 and `32767` in the image's fields, and `:DEBug:ILV` refuses any trim but 0.
 
 | Command | Reply / effect |
 |---|---|

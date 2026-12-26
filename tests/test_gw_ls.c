@@ -13,11 +13,14 @@
 #include "deepread.h"
 #include "fake_ls_adc.h"
 #include "fpga_bench_scpi.h"
+#include "gen.h"
 #include "gw_model.h"
 #include "ls_stock.h"
 #include "scope.h"
 #include "scope_hw.h"
 #include "scope_priv.h"
+#include "selfcal.h"
+#include "selfcal_hw.h"
 #include "timebase.h"
 #include "vdiv.h"
 
@@ -35,7 +38,8 @@ static int failures, checks;
 static uint32_t skip;  // milliseconds the clock is ahead of the model's
 static struct { int to; uint32_t word; } sent[400];
 static unsigned n_sent;
-static uint16_t low;
+static uint16_t low, pos_dac[2];
+static unsigned shorter = 1;  // zero(): its 160 ms records taken this many times faster behind the backend
 uint16_t fpga_read(uint8_t index) { return gw_read(index); }
 void fpga_write(uint8_t index, uint16_t value) {
     if (index == 0x58) low = value;
@@ -44,11 +48,12 @@ void fpga_write(uint8_t index, uint16_t value) {
         sent[n_sent].to = index == 0x5A ? GW_LS_CHIP : value & 0x100 ? GW_LS_CH1 : GW_LS_CH2;
         sent[n_sent++].word = (uint32_t)(index == 0x5A ? value : value & 0xFFU) << 16 | low;
     }
-    gw_write(index, value);
+    if (index == 0x62 || index == 0x63) pos_dac[index - 0x62] = value;
+    gw_write(index, index == 0x12 && value >= 100 ? (uint16_t)(value / shorter) : value);
 }
 uint32_t board_millis(void) { return gw_millis() + skip; }
 void board_watchdog_feed(void) {}
-void trigout_relocked(void) {}
+bool res_replying(void) { return false; }
 void log_printf(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -551,6 +556,55 @@ static void lost(void) {
     record_check("the clock back", 1e9, true, 1, false);
 }
 
+// Self calibration's zero step on the core: at 10 mV/div with CH2 0.7 div low, as measured on one unit. Both channels'
+// first corrections land on their own DAC and read near 0; then a cancel, which gives all back. Waits are skipped
+static double zero_off[2];
+static void lanes_zero(void *user, uint64_t clock, struct gw_ls *s) {
+    static uint32_t x = 2463534242U;
+    lanes(user, clock, s);
+    for (int k = 0; k < 2; k++) {
+        if (ls_adc.on & (k ? 1U : 2U)) continue;
+        unsigned at = k ? 0x222U : 0x202U;  // the record's place of the middle, as test_ls_selfcal
+        double mid = (rec_image[at] + 256 * rec_image[at + 1] + rec_image[at + 64] + 256 * rec_image[at + 65]) / 2.0;
+        double v = zero_off[k] - (pos_dac[k] - mid) / (double)scope_dac_per_count(k + 1, 0);
+        for (int i = 0; i < 8; i++) {
+            x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+            s->ch[k][i] = (int8_t)floor(v + (double)(x & 0xFFFF) / 65536.0);
+        }
+    }
+}
+static void zero(void) {
+    selfcal_hw_init();
+    CHECK(scope_set_display(2, true) && scope_set_vdiv_uv(1, 83000) && scope_set_pos(2, -50));
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_run(true);
+    run_ms(5);
+    struct scope_channel was[2], is[2];
+    scope_channel(1, &was[0]), scope_channel(2, &was[1]);
+    uint16_t dac[2] = {pos_dac[0], pos_dac[1]};
+    zero_off[0] = 2.5, zero_off[1] = -17.5, shorter = 20;
+    gw_ls_source(lanes_zero, NULL);
+    CHECK(!selfcal_start(SELFCAL_IMAGE, board_millis()) && scope_can_selfcal() && selfcal_start(SELFCAL_ZERO, board_millis()));
+    unsigned pass = 0;
+    for (; selfcal_active() && scope_ilv()->r[0].zero[1] == 0 && pass < 60; pass++) {
+        run_ms(20);
+        skip += 500;
+        selfcal_poll(board_millis());
+    }
+    const struct ilv_trim z = scope_ilv()->r[0];
+    double left[2];
+    for (int k = 0; k < 2; k++) left[k] = zero_off[k] - z.zero[k] / (double)scope_dac_per_count(k + 1, 0);
+    printf("zero trims %d and %d after %u passes, %.2f and %.2f counts left: %s\n", z.zero[0], z.zero[1], pass, left[0], left[1], selfcal_message());
+    CHECK(selfcal_active() && fabs(left[0]) < 1 && fabs(left[1]) < 1);
+    selfcal_cancel();
+    scope_channel(1, &is[0]), scope_channel(2, &is[1]);
+    CHECK(ilv_is_zero(scope_ilv()) && pos_dac[0] == dac[0] && pos_dac[1] == dac[1]);
+    for (int k = 0; k < 2; k++) CHECK(is[k].uv == was[k].uv && is[k].range == was[k].range && is[k].pos == was[k].pos && is[k].on == was[k].on);
+    shorter = 1;
+    gw_ls_source(lanes, NULL);
+    slow_signals();
+}
+
 // The UART trigger: 'A' at 10 Mbaud, found among other letters at 1 GSa/s and below, in the middle of its stop bit
 static void uart(void) {
     CHECK(scope_can_serial());
@@ -810,7 +864,7 @@ static void bench(void) {
 }
 
 static const struct { const char *name; void (*fn)(void); } parts[] = {
-    {"start", start}, {"rates", rates}, {"triggers", triggers}, {"running", running}, {"traces", traces}, {"thin", thin}, {"uart", uart}, {"i2c", i2c}, {"hires", hires}, {"fine", fine}, {"segments", segments}, {"peak", peak}, {"ranges", ranges}, {"lost", lost}, {"rest", rest}, {"bench", bench}};
+    {"start", start}, {"rates", rates}, {"triggers", triggers}, {"running", running}, {"traces", traces}, {"thin", thin}, {"uart", uart}, {"i2c", i2c}, {"hires", hires}, {"fine", fine}, {"segments", segments}, {"peak", peak}, {"ranges", ranges}, {"lost", lost}, {"zero", zero}, {"rest", rest}, {"bench", bench}};
 
 int main(int argc, char **argv) {
     boot();

@@ -91,8 +91,9 @@ static bool o_gen(void *c, int mv) {
     return true;
 }
 static uint32_t o_settle(void *c, uint32_t ms) { return (void)c, ms; }
+static bool o_wide(void *c) { return (void)c, false; }
 static const struct selfcal_ops OPS = {NULL,    o_begin, o_end, o_mv,  o_name, o_range, o_ready,
-                                       o_read,  o_trims, o_set, o_dpc, o_gen,  o_settle};
+                                       o_read,  o_trims, o_set, o_dpc, o_gen,  o_settle, o_wide};
 
 static char buf[512];
 static scpi_out_t out = {.buf = buf, .cap = sizeof buf};

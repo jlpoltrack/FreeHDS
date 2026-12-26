@@ -1170,10 +1170,17 @@ SLOW bool scope_ilv_foreign(const struct ilv_cal *c) {
     return !ilv_is_zero(c) && (c->unit[0] | c->unit[1] | c->unit[2]) && memcmp(c->unit, unit_tag, sizeof unit_tag) != 0;
 }
 
+SLOW static bool halves_trimmed(const struct ilv_cal *c) {
+    int any = 0;
+    for (int r = 0; r < ILV_RANGES; r++) any |= c->r[r].db3 | c->r[r].d5a;
+    return any != 0;
+}
+
 // The trims go to the front end again for CH1's range (no relay, no attenuator), the ADC phase when it moved.
-// A bad record is refused.
+// A bad record is refused, and what the gateware or the board hasn't: ours no D0, the HDS2202S no halves
 SLOW bool scope_set_ilv(const struct ilv_cal *c) {
-    if (!ilv_valid(c) || scope_ilv_foreign(c) || (scope_hw->own_trims && c->d0)) return false;  // ours: no D0
+    if (!ilv_valid(c) || scope_ilv_foreign(c) || (scope_hw->own_trims && c->d0)) return false;
+    if (sc.ls200 && halves_trimmed(c)) return false;
     bool d0_moved = c->d0 != ilv.d0;
     bool zero_moved[2];
     for (int k = 0; k < 2; k++) {
@@ -1340,6 +1347,7 @@ bool scope_priv_rolls(unsigned t) { return rolls(t); }
 int32_t scope_hoff(void) { return roll_now() ? roll_h : hoff; }
 bool scope_can_autoset(void) { return scope_hw->autoset; }
 bool scope_can_selfcal(void) { return scope_hw->selfcal(); }
+SLOW bool scope_interleaves(void) { return !sc.ls200; }
 int32_t scope_hoff_setting(void) { return hoff; }
 bool scope_hoff_rolling(void) { return roll_now(); }
 int32_t scope_hoff_shown(void) { return sc.h_win; }

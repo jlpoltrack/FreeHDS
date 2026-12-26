@@ -3,6 +3,7 @@
 // Sample, Peak, Sample stores Sample (review of 87afb7f9: Hi-res came back). The other modules are stubbed.
 // Built with GW_HARNESS (ctest gw_settings): the trigger block under our gateware's Verilated core, applied through
 // scope.c's setters into its registers and collected back unchanged, then changes stored (review of 3b7d0776).
+// Built with LS_BOARD (ctest ls_settings): the HDS2202S's zero trims over a restart, on a fake of its registers.
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,6 +45,9 @@
 #include "vfat.h"
 #ifdef GW_HARNESS
 #include "gw_model.h"
+#elif defined LS_BOARD
+#include "ls_stock.h"
+#include "scope_hw.h"
 #endif
 
 static int failures, checks;
@@ -69,6 +73,20 @@ uint32_t board_millis(void) { return gw_millis(); }
 void fpga_write(uint8_t r, uint16_t v) { gw_write(r, v); }
 static uint16_t features = 0xFFFF;  // as an image without some of them has it
 uint16_t fpga_read(uint8_t r) { return r == 0x0F ? gw_read(r) & features : gw_read(r); }
+#elif defined LS_BOARD
+static uint16_t regs[256], id0;
+uint32_t board_millis(void) { return now++; }
+void fpga_write(uint8_t r, uint16_t v) { regs[r] = v; }
+uint16_t fpga_read(uint8_t r) {
+    switch (r) {
+        case 0x00: return id0;
+        case 0x04: return SCOPE_HW_ID1_IS;
+        case 0x05: case 0x3B: case 0x49: case 0x4E: return 1;
+        case 0x08: return 3;
+        case 0x0F: return SCOPE_HW_FEATURES_LS;
+        default: return r >= 0x60 && r < 0x70 ? regs[r] : 0;
+    }
+}
 #else
 // The board and stock's gateware as test_scope_hw's fake answers: ready flags set, no IDs
 uint32_t board_millis(void) { return now++; }  // a millisecond a call: stock's waits end
@@ -209,7 +227,9 @@ static const char *text_value(const char *key) {
     return v;
 }
 
+#ifndef LS_BOARD
 static const char *mode_text(void) { return text_value("acquire_mode="); }
+#endif
 
 // The newest record in the ring, its Acquire byte and its trigger block
 static struct settings stored_rec(void) {
@@ -219,11 +239,13 @@ static struct settings stored_rec(void) {
     CHECK(slog_read_any(&ring_fl, SETTINGS_VERSION, &s, sizeof s, &len) && len == sizeof s);
     return s;
 }
+#ifndef LS_BOARD
 static uint8_t stored_acq(void) {
     struct settings s = stored_rec();
     return settings_acq(&s);
 }
 static struct settings_trig stored_trig(void) { return stored_rec().trig; }
+#endif
 
 // Self calibration's trims of the newest record in the ring: found under stock's gateware, and under ours
 static void stored_trims(struct ilv_cal *stock, struct ilv_cal *ours) {
@@ -262,6 +284,69 @@ static void base_record(struct settings *s) {
     settings_set_own_trims(s, &ours);
 }
 
+#ifdef LS_BOARD
+static void power_on(const uint8_t *unit, uint16_t image) {
+    static const struct ilv_cal none;
+    CHECK(scope_set_ilv(&none));  // the module's boot state
+    memset(regs, 0, sizeof regs);
+    memcpy(rec_image, unit, sizeof rec_image);
+    id0 = image;
+    scope_init();
+    settings_init(MODE_SCOPE);
+}
+
+int main(void) {
+    memset(ring, 0xFF, sizeof ring);
+    memcpy(rec_image, stock_record, sizeof rec_image);
+    id0 = SCOPE_HW_ID0_IS;
+    scope_init();
+    struct settings s;
+    base_record(&s);
+    memset(&s.ilv, 0, sizeof s.ilv), memset(&s.own, 0, sizeof s.own);
+    s.ch2_range = 0;  // 10 mV/div
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+    now = 1000;
+    power_on(stock_record, SCOPE_HW_ID0_IS);
+    scope_set_display(2, true), scope_set_pos(2, 0);
+    uint16_t bare = regs[0x63];
+    struct ilv_cal c = *scope_ilv(), stock, ours;
+    c.r[0].zero[1] = -33, c.r[1].zero[1] = -28;  // what a run finds (test_ls_selfcal)
+    uint32_t tag = scope_unit_tag();
+    for (int i = 0; i < 3; i++) c.unit[i] = (uint8_t)(tag >> 8 * i);
+    CHECK(scope_own_trims() && scope_set_ilv(&c) && regs[0x63] == (uint16_t)(bare - 33));
+    settle();
+    stored_trims(&stock, &ours);
+    CHECK(memcmp(&ours, &c, sizeof c) == 0 && ilv_is_zero(&stock));
+    CHECK(stored_rec().ch2_range == 0 && strcmp(text_value("ch2_vdiv="), "10mV") == 0);
+    power_on(stock_record, SCOPE_HW_ID0_IS);  // applied at the start
+    CHECK(memcmp(scope_ilv(), &c, sizeof c) == 0 && regs[0x63] == (uint16_t)(bare - 33) && regs[0x64] == 1024 && regs[0x65] == 1024);
+    settings_defaults();  // kept, as they are the unit's
+    stored_trims(&stock, &ours);
+    CHECK(memcmp(scope_ilv(), &c, sizeof c) == 0 && memcmp(&ours, &c, sizeof c) == 0);
+    power_on(stock_record, 0x1234);  // another image: nothing written, and what is stored stays
+    CHECK(regs[0x63] == 0 && !scope_can_selfcal());
+    scope_set_range_ch(1, 5);
+    settle();
+    stored_trims(&stock, &ours);
+    CHECK(memcmp(&ours, &c, sizeof c) == 0);
+    struct ilv_cal halves = c;  // a trim of ADC halves, which this board hasn't: the record's trims aren't taken
+    halves.r[0].d5a = 3;
+    s = stored_rec();
+    settings_set_own_trims(&s, &halves);
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+    power_on(stock_record, SCOPE_HW_ID0_IS);
+    CHECK(scope_can_selfcal() && ilv_is_zero(scope_ilv()));
+    settings_set_own_trims(&s, &c);
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+    static uint8_t other[0x674];  // another unit
+    memcpy(other, stock_record, sizeof other);
+    other[0x300] ^= 1;
+    power_on(other, SCOPE_HW_ID0_IS);
+    CHECK(scope_unit_tag() != tag && ilv_is_zero(scope_ilv()));
+    printf("%d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}
+#else
 // The running gateware's trims applied, changed, stored; the other's never applied and stored as they were, over a
 // save and Restore defaults
 static void trims_kept_apart(const struct settings *was) {
@@ -1004,4 +1089,5 @@ int main(void) {
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
+#endif
 #endif

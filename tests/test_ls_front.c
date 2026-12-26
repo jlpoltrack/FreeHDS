@@ -224,7 +224,8 @@ static void test_rates(void) {
     }
     CHECK(bad == 0, "%u of %u setups wrong", bad, cases);
     CHECK(at_1g > 100, "%u of %u at 1 GSa/s", at_1g, cases);
-    CHECK(!scope_can_average() && !scope_can_selfcal() && !scope_set_acq(SCOPE_ACQ_AVG), "what this gateware lacks isn't offered, nor taken");
+    CHECK(!scope_can_average() && !scope_interleaves() && !scope_set_acq(SCOPE_ACQ_AVG), "what this gateware lacks isn't offered, nor taken");
+    CHECK(scope_can_selfcal(), "self calibration's zero step");
     scope_set_acq(SCOPE_ACQ_SAMPLE), scope_set_depth(65536), scope_set_sweep(SCOPE_SWEEP_AUTO);
     CHECK(scope_trig_step_ns() == 8, "the timed kinds' step");
 }

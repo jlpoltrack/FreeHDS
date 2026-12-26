@@ -190,6 +190,17 @@ foreach(t adc_ls ls_front)
   set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
   add_test(NAME ${t} COMMAND test_${t})
 endforeach()
+# Self calibration's zero step on that board, with the offsets measured on one
+add_executable(test_ls_selfcal test_ls_selfcal.c ../src/selfcal.c ../src/selfcal_hw.c ../src/deepread.c fake_link.c ../src/wav_calc.c ../src/trigout.c ../src/gen.c
+  ../src/genwave.c ../src/genuser.c ../src/settings_record.c ../src/settings_level.c ../src/settings_log.c ../src/crc32.c ../src/meterfmt.c ../src/meterloop.c
+  ../src/meterclamp.c ../src/meteralarm.c ../src/battery.c ${SCOPE_SOURCES})
+target_include_directories(test_ls_selfcal PRIVATE ../src)
+target_compile_options(test_ls_selfcal PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+target_compile_definitions(test_ls_selfcal PRIVATE BATTERY_HOST_TEST)
+target_link_options(test_ls_selfcal PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_ls_selfcal PROPERTIES C_STANDARD 11)
+add_test(NAME ls_selfcal COMMAND test_ls_selfcal)
 # Its generator: gen.c on a fake FPGA, against stock's levels and tables (ls_stock_gen.h)
 add_executable(test_gen_ls test_gen_ls.c ../src/gen.c ../src/genwave.c ../src/genuser.c ../src/cal.c ../src/model.c)
 target_include_directories(test_gen_ls PRIVATE ../src)
@@ -323,8 +334,9 @@ foreach(t gw_harness gw_scope gw_fast gw_zoom gw_curve gw_fpga_bench gw_display 
 endforeach()
 # The HDS2202S whole, on its own gateware's model
 if(TARGET gw_model)
-  gw_executable(test_gw_ls gw_model_ls test_gw_ls.c ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c)
-  foreach(p start rates triggers running traces thin uart i2c hires fine segments peak ranges lost rest bench)
+  gw_executable(test_gw_ls gw_model_ls test_gw_ls.c ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c ../src/selfcal.c ../src/selfcal_hw.c
+    ../src/trigout.c ../src/gen.c ../src/genuser.c ../src/genwave.c)
+  foreach(p start rates triggers running traces thin uart i2c hires fine segments peak ranges lost zero rest bench)
     add_test(NAME gw_ls_${p} COMMAND test_gw_ls ${p})
     list(APPEND GW_TESTS gw_ls_${p})
   endforeach()
@@ -831,6 +843,17 @@ target_compile_definitions(test_settings_acq PRIVATE BATTERY_HOST_TEST)
 target_link_options(test_settings_acq PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_settings_acq PROPERTIES C_STANDARD 11)
 add_test(NAME settings_acq COMMAND test_settings_acq)
+# The same file on the HDS2202S: the zero trims applied at power-on, kept by Restore defaults, never another unit's
+add_executable(test_ls_settings test_settings_acq.c ../src/settings.c ../src/decode_scpi.c ../src/scpi.c ${DECODE_SOURCES} ${SCOPE_SOURCES} ../src/settings_record.c
+  ../src/settings_level.c ../src/settings_log.c ../src/crc32.c ../src/meterfmt.c ../src/meterloop.c ../src/meterclamp.c ../src/meteralarm.c ../src/battery.c ../src/textwin.c)
+target_include_directories(test_ls_settings PRIVATE ../src)
+target_compile_options(test_ls_settings PRIVATE ${HOST_FLAGS}
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_gd32.h" "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
+  "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
+target_compile_definitions(test_ls_settings PRIVATE BATTERY_HOST_TEST LS_BOARD)
+target_link_options(test_ls_settings PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_ls_settings PROPERTIES C_STANDARD 11)
+add_test(NAME ls_settings COMMAND test_ls_settings)
 # The same file under our gateware's core (gw_model.cmake): the trigger block applied, collected and changed
 function(gw_settings_test t model)
   add_executable(test_${t} test_settings_acq.c ../src/settings.c ../src/decode_scpi.c ../src/scpi.c ${DECODE_SOURCES} ${SCOPE_SOURCES} ../src/settings_record.c
