@@ -15,6 +15,7 @@
 #include "deepread.h"
 #include "frame.h"
 #include "gw_memo.h"
+#include "gw_mcu_time.h"
 #include "gw_model.h"
 #include "lcd.h"
 #include "refs.h"
@@ -112,11 +113,14 @@ static int8_t sample_at(int k, double t) {
     return (int8_t)lround(amp * sin(2 * M_PI * fmod(t, period) / period));
 }
 
+static bool both;   // CH2 the same, or interleaved half a clock on
+static int half_b;  // whose zero is then as the trims expect it
 static void adc(void *user, uint64_t clock, struct gw_adc *s) {
-    static struct gw_memo memo;
+    static struct gw_memo memo, memo_b;
     (void)user;
     s->a_rise = s->a_fall = (uint8_t)gw_memo_at(&memo, period, amp, 0, 0, sample_at, 0, (double)clock);
     s->b_rise = s->b_fall = 0;
+    if (both) s->b_rise = s->b_fall = (uint8_t)(gw_memo_at(&memo_b, period, amp, 0, 0, sample_at, 0, (double)clock + (sc.ch2.on ? 0 : 0.5)) + half_b);
 }
 
 // ---- the screen ----
@@ -310,6 +314,31 @@ static void curve(void) {
     CHECK(compare(5, &fx, &lx, false) == 0 && fpga_read(R_REF_SHOW) == 3);
 }
 
+// Saved from segments that run, a trigger every 100 ns, under the MCU's curve: written over within one read, and yet kept
+static void curve_segments(void) {
+    both = true;
+    amp = 60;
+    period = 12.5;
+    mcu_time = true;
+    CHECK(scope_curve_force(true) && scope_set_timebase(2) && scope_set_segments(true));  // 20 ns/div
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    for (unsigned i = 0; i < 4; i++) {
+        bool two = i & 1;
+        scope_set_display(2, two);
+        half_b = two ? 0 : -(int8_t)(fpga_read(0x66) >> 8);
+        CHECK(scope_set_segments_n(i & 2 ? 2 : 0));  // 10 or 2 of them
+        scope_run(true);
+        for (uint64_t end = gw_time_ns() + 60ULL * gw_ms_ns(); gw_time_ns() < end;) scope_poll();
+        unsigned saved = 0;
+        for (unsigned k = 0; k < 4; k++)
+            for (int ch = 1; ch <= 1 + two; ch++) saved += refs_app_save(3, ch) == REF_OK && store_info[3].ch == ch;
+        printf("%u segments, %s: %u references saved\n", i & 2 ? 10 : 2, two ? "two channels" : "one", saved);
+        CHECK(saved == (two ? 8 : 4) && spans_sine(3));
+    }
+    mcu_time = false;
+    CHECK(scope_set_segments(false) && scope_curve_force(false));
+}
+
 int main(int argc, char **argv) {  // "curve": that part too
     boot();
     unsigned bad;
@@ -455,7 +484,7 @@ int main(int argc, char **argv) {  // "curve": that part too
     report("read again after the erase", bad, fx);
     CHECK(bad == 0 && fpga_read(R_REF_SHOW) == 3 && view.ref_below == 5 && ref_data_writes - w0 == 600);
 
-    if (argc == 2 && !strcmp(argv[1], "curve")) curve();
+    if (argc == 2 && !strcmp(argv[1], "curve")) curve(), curve_segments();
     CHECK(gw_bus_errors() == 0);
     printf("%llu clocks (%.2f ms model time)\n", (unsigned long long)gw_clocks(), (double)gw_time_ns() / 1e6);
     gw_close();

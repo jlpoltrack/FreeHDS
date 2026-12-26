@@ -324,7 +324,12 @@ static double fold_case(double f, double amp, double rate, double div_s, double 
     *quality = "none";
     oscfmt_counter(&m, raw, quality, &group);
     *unsure = oscfmt_freq_unsure(&m);
-    return reading(&m);
+    double hz = reading(&m), raw0 = 0;
+    const char *q0 = "none";
+    m.gate_len = 0;  // not known for a while after two changes of the timebase: the fold needs none
+    oscfmt_counter(&m, &raw0, &q0, &group);
+    if (f > 65e6 && div_s >= 5e-9) CHECK(reading(&m) == hz && oscfmt_freq_unsure(&m) == *unsure && raw0 == *raw && !strcmp(q0, *quality));
+    return hz;
 }
 
 static void folds(void) {

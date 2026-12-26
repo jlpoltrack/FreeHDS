@@ -15,6 +15,7 @@
 #include "decode_scpi.h"
 #include "deepread.h"
 #include "gw_memo.h"
+#include "gw_mcu_time.h"
 #include "gw_model.h"
 #include "keyev.h"
 #include "keys.h"
@@ -750,6 +751,36 @@ static void view_window(void) {
     scope_set_hoff(0);
 }
 
+// Segments running, a trigger every 14 clocks, under the MCU's curve: WAV:VIEW? and :DEBug:WAVe:SCReen? answer each time
+static void view_segments(void) {
+    sig[0] = (struct sig){.period = 14, .amp = 90, .on = true};
+    sig[1] = (struct sig){.period = 14, .amp = 60, .on = true};
+    scope_set_trigger_uv(0);
+    mcu_time = true;
+    CHECK(scope_curve_force(true) && scope_set_segments(true) && scope_set_timebase(2));  // 20 ns/div
+    q("RUN;:TRIG:SWE AUTO");
+    for (unsigned i = 0; i < 4; i++) {
+        bool two = i & 1;
+        scope_set_display(2, two);
+        CHECK(scope_set_segments_n(i & 2 ? 2 : 0));  // 10 or 2 of them
+        q("RUN");
+        run_ms(60);
+        clear_errors();
+        unsigned views = 0, reads = 0;
+        for (unsigned k = 0; k < 4; k++) {
+            struct block b;
+            run_ms(3);
+            views += block_of("WAV:VIEW? 300", &b) && b.points == 300 && b.nch == 1 + two;
+            run(two ? ":DEB:WAV:SCR2?" : ":DEB:WAV:SCR1?");
+            reads += reply_len >= 600 && reply[0] == '#';
+        }
+        printf("%u segments, %s: %u views and %u screens of 4, error %d\n", i & 2 ? 10 : 2, two ? "two channels" : "one", views, reads, err());
+        CHECK(views == 4 && reads == 4);
+    }
+    mcu_time = false;
+    CHECK(scope_set_segments(false) && scope_curve_force(false));
+}
+
 // The sin(x)/x curve: WAV:VIEW? gives the columns on the screen (test_gw_curve holds those to the filter and the panel),
 // before the pass that draws them too; with Linear others; WAV:DATA? and WAV:PRE? the same samples either way
 static void view_curve(void) {
@@ -1232,6 +1263,7 @@ static const struct part parts[] = {
     {"view_axis", view_axis},
     {"view_window", view_window},
     {"view_curve", view_curve},
+    {"view_segments", view_segments},
     {"fine_vdiv", fine_vdiv},
     {"steady_origin", steady_origin},
     {"points_long", points_long},

@@ -113,6 +113,7 @@ We have none ([hds2202s.md](hds2202s.md)): these need a contributor's scope.
 - **The converter's register 29 (its sample wires' delays):** we keep PR #7's `D137` on both halves; stock makes other words for each half from the unit's record
   (`:DEBug:ADC:DELays STOCk` tries them). What bit 13 does is unknown. Wanted: the sweep, and which words have the wider margin.
 - **The pin check** ([hds2202s.md](hds2202s.md#pins)): refused the first image for H4 and H3, now as stock has them; to be run on the next. What hangs on that pair is unknown.
+- **Amplitude in high resolution with 2 segments running** at 10 and 20 us/div falls back to the swing (160 counts where the stopped reading is 120, simulated 2026-12-26; right with 10 segments): `counts_seen` tries once. Waiting would hold captures at every refresh.
 - **The image with I2C and high resolution** ([hds2202s.md](hds2202s.md#i2c-and-high-resolution)): simulated only; reviewed and checked in full on 2026-12-25. Open: its proof against stock's image, which needs the
   tester's own dump, and every step on the scope.
 - **If its timing gets tight:** the longest path of the build that missed (`6B65F640`, by 1.0 ns) was `meas_chan.v`'s comparison of a pass's MIN with the picture's (`mn < f_mn`), which opens that register's clock enable in

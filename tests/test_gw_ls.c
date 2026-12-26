@@ -14,9 +14,12 @@
 #include "fake_ls_adc.h"
 #include "fpga_bench_scpi.h"
 #include "gen.h"
+#include "gw_mcu_time.h"
 #include "gw_model.h"
 #include "ls_stock.h"
 #include "oscfmt.h"
+#include "refs.h"
+#include "refs_app.h"
 #include "scope.h"
 #include "scope_hw.h"
 #include "scope_priv.h"
@@ -45,6 +48,7 @@ static bool older;  // FEATURES reads as the image before averaging
 static bool no_show;  // an image without REF_SHOW's bit 2
 static unsigned n_start, n_stop, n_pause;  // ACQ_CMD's
 static unsigned n_data;  // values read from the record
+static uint64_t wait_at, wait_ns;  // captures waiting since, and the longest wait
 uint16_t fpga_read(uint8_t index) {
     n_data += index == 0x71;
     return index == 0x0F && older ? gw_read(index) & (uint16_t)~SCOPE_HW_F_AVERAGE : gw_read(index);
@@ -59,6 +63,11 @@ void fpga_write(uint8_t index, uint16_t value) {
     }
     if (index == 0x62 || index == 0x63) pos_dac[index - 0x62] = value;
     if (index == 0x10) n_start += value & 1, n_stop += value >> 1 & 1, n_pause += value >> 3 & 1;
+    if (index == 0x10) {
+        uint64_t now = gw_time_ns();
+        if (wait_at && now - wait_at > wait_ns) wait_ns = now - wait_at;
+        wait_at = value == 8 ? now : 0;
+    }
     if (index == 0xD9 && no_show) value &= 3;
     gw_write(index, index == 0x12 && value >= 100 ? (uint16_t)(value / shorter) : value);
 }
@@ -73,6 +82,19 @@ void log_printf(const char *fmt, ...) {
     printf("\n");
     va_end(ap);
 }
+
+// ---- refs.h: the points of the last save ----
+
+static int8_t ref_pts[REF_POINTS];
+bool refs_valid(unsigned n) { return n == 5; }
+bool refs_info(unsigned n, struct ref_info *i) { return n == 5 && i; }
+enum ref_result refs_save(unsigned n, const struct ref_info *i, const int8_t *pts) {
+    memcpy(ref_pts, pts, sizeof ref_pts);
+    return n == 0 && i ? REF_OK : REF_FAILED;
+}
+enum ref_result refs_clear(unsigned n) { return n ? REF_FAILED : REF_OK; }
+bool refs_read(unsigned n, unsigned off, int8_t *buf, unsigned len) { return n == 5 && off && buf && len; }
+uint32_t refs_signature(void) { return 1; }
 
 // ---- the streams: a sample every ns, sine, a pulse train or a square with straight edges ----
 
@@ -384,6 +406,23 @@ static unsigned off_sine(int ch, double most) {
     }
     return bad;
 }
+// Of 300 columns read as a host does (max, min), those that aren't the sine's
+static unsigned off_points(int ch, const int8_t *pts, double most) {
+    struct scope_window w;
+    scope_window(&w);
+    const struct sig *a = &sig[0], *s = &sig[ch - 1];
+    double t0 = asin(level_now() / a->amp) / (2 * M_PI) * a->period - a->phase + s->phase;
+    unsigned bad = 0;
+    for (int c = 0; c < 300; c++) {
+        double hi = -999, lo = 999;
+        for (int k = -8; k <= 8; k++) {
+            double v = s->amp * sin(2 * M_PI * (t0 + (c - w.trig_col + k / 16.0) * w.col_s * 1e9) / s->period);
+            hi = fmax(hi, v), lo = fmin(lo, v);
+        }
+        bad += fabs(pts[2 * c] - hi) > most || fabs(pts[2 * c + 1] - lo) > most;
+    }
+    return bad;
+}
 static void fast_signals(void) {  // 143 MHz: seven samples a period
     streams((struct sig){.period = 7, .amp = 90}, (struct sig){.period = 7, .amp = 60, .phase = 2});
 }
@@ -548,20 +587,62 @@ static void curve_segments(void) {
         run_ms(70);
         struct scope_segs s, t;
         scope_segs(&s);
-        unsigned reads = n_data, stops = n_stop, starts = n_start;
+        unsigned reads = n_data, stops = n_stop, starts = n_start, waits = n_pause;
+        wait_ns = 0;
         struct scope_curve a = curve_now();
         run_ms(150);
         struct scope_curve b = curve_now();
         scope_segs(&t);
         unsigned bad = off_sine(1, 5) + off_sine(2, 5), n = b.pictures - a.pictures;
         double each = 150 * (double)gw_ms_ns() / 1e3 / (t.total - s.total), per = (n_data - reads) / 150.0;
-        printf("%u segments, %s/div: %.2f us each, %u pictures in 0.15 s, %u read again, %.1f values read a ms, %u columns off\n", t.n,
-               k ? "20 ns" : "5 ns", each, n, (unsigned)(b.again - a.again), per, bad);
+        printf("%u segments, %s/div: %.2f us each, %u pictures in 0.15 s, %u read again, %.1f values read a ms, %u waits of %.0f us at most, %u columns off\n", t.n,
+               k ? "20 ns" : "5 ns", each, n, (unsigned)(b.again - a.again), per, n_pause - waits, (double)wait_ns / 1e3, bad);
         CHECK(b.on && n >= 2 && n <= 4 && bad == 0 && per < 40);
         CHECK(n_stop == stops && n_start == starts && t.total > s.total + 1000);
     }
     CHECK(scope_set_segments(false));
     scope_set_thin(false);
+    scope_set_trigger_uv(80000);
+    slow_signals();
+}
+
+// The same rings as a host's screen read and a reference's save find them: every one answers, with one segment's points
+static void segment_reads(void) {
+    fast_signals();
+    scope_set_trigger_uv(0);
+    mcu_time = true;
+    CHECK(scope_set_segments(true));
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    for (unsigned i = 0; i < 8; i++) {
+        bool two = i & 1, slow = i & 2;
+        scope_set_display(2, two);
+        CHECK(scope_set_segments_n(i & 4 ? 2 : 0));  // 10 or 2 of them
+        scope_set_timebase(tb_of(slow ? "20ns" : "5.0ns"));
+        scope_run(true);
+        run_ms(60);
+        struct scope_segs s, t;
+        scope_segs(&s);
+        unsigned stops = n_stop, starts = n_start, waits = n_pause, lost = 0, bad = 0, saves = 0;
+        wait_ns = 0;
+        for (unsigned k = 0; k < 2; k++) {
+            run_ms(3);
+            for (int ch = 1; ch <= 1 + two; ch++) {
+                int8_t pts[SCOPE_SCREEN_POINTS];
+                if (scope_read_screen(ch, pts, sizeof pts) == (int)sizeof pts) bad += off_points(ch, pts, 6);
+                else lost++;
+                if (k) continue;
+                if (refs_app_save(0, ch) == REF_OK) bad += off_points(ch, ref_pts, 6);
+                else saves++;
+            }
+        }
+        scope_segs(&t);
+        printf("%u segments, %s, %s/div: %u reads and %u saves without points, %u columns off, %u waits of %.0f us at most\n", t.n, two ? "two channels" : "one",
+               slow ? "20 ns" : "5 ns", lost, saves, bad, n_pause - waits, (double)wait_ns / 1e3);
+        CHECK(lost == 0 && saves == 0 && bad == 0);
+        CHECK(n_stop == stops && n_start == starts && t.total > s.total + 100 && !wait_at);
+    }
+    mcu_time = false;
+    CHECK(scope_set_segments(false));
     scope_set_trigger_uv(80000);
     slow_signals();
 }
@@ -1544,6 +1625,34 @@ static void counter_folds(void) {
     }
 }
 
+// Two changes of the timebase within one long gate: its length isn't known for a while, the fold is seen without it
+static void counter_steps(void) {
+    struct scope_meas m;
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_run(true);
+    streams((struct sig){.period = 10, .amp = 90}, NONE);  // 100 MHz
+    scope_set_timebase(tb_of("10ms"));
+    do run_ms(2), scope_measure(1, &m);
+    while (m.gate_ticks < 200 * (gw_ms_ns() / 8));  // a gate of 240 ms has ended just now
+    run_ms(130);  // longer into the next one than the two set below
+    scope_set_timebase(tb_of("5.0ms"));
+    scope_set_timebase(tb_of("10ns"));
+    unsigned unknown = 0, wrong = 0;
+    for (int i = 0; i < 8; i++) {
+        run_ms(15);
+        double hz = 0, raw = 0;
+        const char *quality = "none";
+        unsigned group;
+        char flag;
+        scope_measure(1, &m);
+        bool read = oscfmt_measure_value(OSCFMT_FREQ, &m, &hz, &flag) && oscfmt_counter(&m, &raw, &quality, &group);
+        unknown += !m.gate_len && m.gate_cycles;
+        wrong += read && (fabs(hz / 100e6 - 1) > 1e-3 || !strcmp(quality, "CLEAN"));
+    }
+    printf("10 ms, 5 ms and 10 ns/div in a row: %u of 8 readings of a gate of unknown length, %u wrong\n", unknown, wrong);
+    CHECK(unknown > 0 && wrong == 0);
+}
+
 static char *answer(int (*q)(const scpi_req_t *, scpi_out_t *), const char *params) {
     static char buf[200];
     scpi_out_t out = {.buf = buf, .cap = sizeof buf};
@@ -1598,11 +1707,11 @@ static void bench(void) {
 
 static const struct { const char *name; void (*fn)(void); } parts[] = {
     {"start", start}, {"rates", rates}, {"triggers", triggers}, {"running", running}, {"traces", traces}, {"thin", thin}, {"uart", uart},
-    {"pause", waiting}, {"curve", curve}, {"curve_running", curve_running}, {"curve_older", curve_older}, {"curve_segments", curve_segments}, {"curve_average", curve_average},
+    {"pause", waiting}, {"curve", curve}, {"curve_running", curve_running}, {"curve_older", curve_older}, {"curve_segments", curve_segments}, {"segment_reads", segment_reads}, {"curve_average", curve_average},
     {"i2c", i2c}, {"i2c_fast", i2c_fast}, {"hires", hires}, {"hires_running", hires_running}, {"hires_segments", hires_segments},
     {"hires_roll", hires_roll}, {"hires_changes", hires_changes}, {"hires_mean", hires_mean}, {"hires_i2c", hires_i2c},
     {"averages", averages}, {"no_average", no_average}, {"fine", fine}, {"segments", segments}, {"peak", peak}, {"ranges", ranges},
-    {"lost", lost}, {"zero", zero}, {"rest", rest}, {"bench", bench}, {"counter_folds", counter_folds}};
+    {"lost", lost}, {"zero", zero}, {"rest", rest}, {"bench", bench}, {"counter_folds", counter_folds}, {"counter_steps", counter_steps}};
 
 int main(int argc, char **argv) {
     boot();

@@ -6,7 +6,8 @@
 First sinc.c's filter against its table one product at a time (gateware/tools/sinc_coef.py), every phase, points at even and
 odd addresses, random and at the range's ends: exit 1 on any difference. Then the scope's own backend on made-up registers of
 an image of ours, a stopped record at several scales: what the poll that draws the curve takes more than an idle one, by
-cyclemodel.py's cycle counts (some per cent low: its docstring). docs/hds2202s-curve.md has the figures.
+cyclemodel.py's cycle counts (some per cent low: its docstring). Last, captures that write over the record during its read:
+how long the next one is made to wait (ACQ_CMD 8 to its next write). docs/hds2202s-curve.md has the figures.
 """
 import math
 import pathlib
@@ -29,6 +30,7 @@ class Scope(cm.Timed):
     def __init__(self, elf: pathlib.Path):
         super().__init__(elf)
         self.regs, self.rec, self.pos, self.writes, self.un = dict(ID), [0] * 32768, 0, 0, 0
+        self.records, self.since, self.waits = None, None, []  # captures done, when set each look finds more; the waits, us
         self.uc.hook_add(UC_HOOK_MEM_READ, self._read, begin=0x60000000, end=0x61FFFFFF)
         self.uc.hook_add(UC_HOOK_MEM_WRITE, self._reg, begin=0x60000000, end=0x61FFFFFF)
         self.uc.hook_add(UC_HOOK_MEM_READ, self._unaligned, begin=0x20000000, end=0x2000FFFF)
@@ -41,11 +43,19 @@ class Scope(cm.Timed):
             v = 5 | 8 | 0x10 if self.regs.get(0x10, 0) & 1 else 0
         else:
             v = self.regs.get(r, 0)
+        if self.records is not None:
+            if r in (0x19, 0x24) and self.since is None:
+                self.records += 50
+            v = {0x19: self.records, 0x1A: 1, 0x24: 0x102, 0x2A: self.records, 0x2B: self.records >> 16}.get(r, v)
         uc.mem_write(addr, struct.pack("<H", v & 0xFFFF))
 
     def _reg(self, _uc, _access, addr, _size, value, _data):
         r = (addr - 0x60000000) >> 17
         self.writes += r == 0xDB
+        if r == 0x10 and self.since is not None:
+            self.waits.append(self.us() - self.since)
+        if r == 0x10:
+            self.since = self.us() if value & 8 else None
         if r == 0x70:
             self.pos = value & 0x7FFF
         elif r not in ID:
@@ -54,13 +64,16 @@ class Scope(cm.Timed):
     def _unaligned(self, _uc, _access, addr, size, _value, _data):
         self.un += self.on and size == 4 and addr & 3 != 0
 
+    def us(self) -> float:
+        return (self.code + self.taken * cm.REFILL + self.slow * cm.SLOW_WORD + self.bus * cm.BUS_HALF + self.un) / cm.MHZ
+
     def timed(self, fn: str, *args) -> float:
         """fn's time in ms."""
         self.clear()
         self.un, self.on, self.writes = 0, True, 0
         self.call(fn, 5_000_000, args)
         self.on = False
-        return (self.code + self.taken * cm.REFILL + self.slow * cm.SLOW_WORD + self.bus * cm.BUS_HALF + self.un) / cm.MHZ / 1000
+        return self.us() / 1000
 
 
 def filter_check(m: Scope) -> int:
@@ -142,12 +155,40 @@ def times(m: Scope) -> None:
         print(f"{points:12.2f} {line[0]:18.2f} {line[2]:18.2f} {line[1]:18.2f} {line[3]:.2f}")
 
 
+def waits(m: Scope) -> None:
+    for i, v in enumerate((0, 0, 0, 0, 0, 0, 0x40, 0)):  # a segment's entry: its first word 0, its trigger where planned
+        m.rec[0x7FF0 + i] = v
+    m.records = 0
+    print("the next capture's wait, us: running, then 2 segments; a picture, a readout of one channel")
+    for two, ns in ((0, 20), (0, 100), (1, 20), (1, 200)):  # as the HDS2202S's 5 and 25 ns/div: 0.2 and 1 point a column
+        line = []
+        for segs in (0, 1):
+            m.call("scope_set_display", 1_000_000, (2, two))
+            m.call("scope_set_timebase", 1_000_000, (m.call("timebase_of_ns", 100000, (ns, 0)),))
+            m.call("scope_set_sweep", 1_000_000, (0,))
+            m.call("scope_set_segments_n", 1_000_000, (0,))
+            m.call("scope_set_segments", 1_000_000, (segs,))
+            m.call("scope_run", 5_000_000, (1,), tick=20000)
+            for _ in range(6):
+                m.ms(m.millis() + 200)
+                m.call("scope_poll", 5_000_000, tick=20000)
+            for fn, args in (("scope_poll", ()), ("scope_read_screen", (1, 0x2000F800, 600))):
+                m.ms(m.millis() + 200)
+                m.waits.clear()
+                took = m.timed(fn, *args)
+                if len(m.waits) != 1:
+                    sys.exit(f"{fn}: {len(m.waits)} waits, not one")
+                line.append(f"{m.waits[0]:5.0f} of {1000 * took:5.0f}")
+        print(f"{two + 1} channels, {ns:3} ns/div: " + "   ".join(line))
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     m = Scope(pathlib.Path(sys.argv[1]))
     bad = filter_check(m)
     times(m)
+    waits(m)
     return bad != 0
 
 

@@ -1807,8 +1807,14 @@ static bool overtaken(void) {
     return true;
 }
 
+// The places in the points read for a curve: sinc_columns takes them
+struct places {
+    int32_t at, from, to;  // the first, and the record's
+};
 static void screen_once(int ch, int8_t *dst, unsigned n);
-static void captures_wait(void);
+static void screen_curve(const struct view *v, const struct places *p, int ch, int8_t *dst, unsigned n);
+static bool curve_read(struct view *v, int ch, struct places *p);
+static void next_waits(bool segs, bool *waiting);
 static void captures_go(void);
 
 // The 600 screen points as the shown pass drew them (POINTS_DATA's top bytes, before gain and position), read between
@@ -1831,32 +1837,30 @@ static bool screen_points(int ch, int8_t *dst) {
     return false;
 }
 
-// 300 columns of the view as (max, min), all from one record: the screen's points, else (no pass shown yet, sums not
-// counting 256 a sample) the record read as the gateware's columns span it
+// 300 columns of the view as (max, min), all from one record: the MCU's curve, the screen's points, else (no pass shown yet,
+// sums not counting 256 a sample) the record read as the gateware's columns span it
 static int fh_screen(int ch, int8_t *dst, unsigned n) {
     overtaken();
     if (!fh.rec.ok) return -1;
     struct view v;
+    struct places p;
     view_of(&v);
-    bool points = n == 2 * COLS && !v.l.roll && !(fh.mcu && curved(&v)) && (!v.l.hres || meas_unit(&v.l) == 256.0f);
-    if ((!points || !screen_points(ch, dst)) && segs_run()) {  // nothing is halted: it would empty the memory
-        int k = 0;
-        do {
-            if (k++ == READ_TRIES || (!seg_held() && !seg_pick())) return -1;
-            screen_once(ch, dst, n);
-        } while (!seg_whole());
-    } else if (!points || !screen_points(ch, dst)) {
-        bool waiting = false;
-        for (int k = 0; k < READ_TRIES; k++) {
-            screen_once(ch, dst, n);
-            if (!overtaken()) break;
-            if (live() && !waiting) {
-                captures_wait();
-                waiting = true;
-            }
-        }
-        if (waiting) captures_go();
+    bool curve = fh.mcu && curved(&v), segs = segs_run(), waiting = false, ok = false;
+    if (curve) {  // checked once its points are read: working it out takes the time of many captures
+        ok = curve_read(&v, ch, &p);
+        if (ok) screen_curve(&v, &p, ch, dst, n);
+    } else if (n == 2 * COLS && !v.l.roll && (!v.l.hres || meas_unit(&v.l) == 256.0f)) {
+        ok = screen_points(ch, dst);
     }
+    bool last = !ok && !segs;  // read as it is then, if captures go on through every try
+    for (int k = 0; k < READ_TRIES && !ok; k++) {
+        if (segs && !seg_held() && !seg_pick()) break;
+        screen_once(ch, dst, n);
+        ok = segs ? seg_whole() : !overtaken();
+        if (!ok) next_waits(segs, &waiting);
+    }
+    if (waiting) captures_go();
+    if (!ok && !last) return -1;
     sc.info.readouts++;
     return (int)n;
 }
@@ -1872,11 +1876,8 @@ static bool point_at(struct reader *r, int64_t k, int32_t v[2]) {
 
 // ---- the curve worked out here (docs/hds2202s-curve.md) ----
 
-// A picture's points, each channel's from SINC_BEFORE before column 0's left edge on, and the places in them
+// A picture's points, each channel's from SINC_BEFORE before column 0's left edge on
 static int16_t pts[2][CURVE_POINTS];
-struct places {
-    int32_t at, from, to;  // sinc_columns takes them: the first, and the record's
-};
 
 // The record's words one after another: 8 bits a sample, both channels of one or two samples of the only one
 static void points_fast(const struct layout *l, int32_t a, int32_t b, int16_t *pa, int16_t *pb) {
@@ -1933,15 +1934,13 @@ static void points_read(const struct view *v, int ch, struct places *p) {
 
 #define CURVE_PART 25U  // columns worked out at a time: one more value each
 
-// The 300 columns as (max, min) of the curve trace_sinc.v draws, 1,201 values; 0 without one
-SLOW static void screen_curve(const struct view *v, int ch, int8_t *dst, unsigned n) {
-    struct places p;
+// The 300 columns as (max, min) of the curve trace_sinc.v draws, 1,201 values, from the points read; 0 without one
+SLOW static void screen_curve(const struct view *v, const struct places *p, int ch, int8_t *dst, unsigned n) {
     n = n > 2U * COLS ? 2U * COLS : n;  // the screen's columns are all there is
-    points_read(v, ch, &p);
     struct sinc_span s[CURVE_PART];
     for (unsigned c = 0; c < n / 2U; c += CURVE_PART) {
         unsigned some = n / 2U - c < CURVE_PART ? n / 2U - c : CURVE_PART;
-        sinc_columns(pts[ch == 2], p.at + (int32_t)(c * SINC_VALUES * v->l.step), v->l.step, p.from, p.to, s, some);
+        sinc_columns(pts[ch == 2], p->at + (int32_t)(c * SINC_VALUES * v->l.step), v->l.step, p->from, p->to, s, some);
         for (unsigned i = 0; i < some; i++, dst += 2) {
             bool none = s[i].hi < s[i].lo;
             dst[0] = none ? 0 : (int8_t)floor_div(s[i].hi, 256);
@@ -1966,15 +1965,22 @@ static void captures_go(void) {
     else begin();
 }
 
-// The points of one record: the newest, or with segments the newest of those. A ring of few can be written over within
-// one read, so it waits too, but only where the image has the wait: a stop would empty it
-static bool curve_read(struct view *v, struct places *p) {
+// A record was written over within its read: the next capture waits until captures_go, once a read. A ring of few segments
+// is too, but it waits only for the MCU's curve on an image that can: a stop would empty it
+static void next_waits(bool segs, bool *waiting) {
+    if (*waiting || !(segs ? fh.mcu && fh.can_mcu : live())) return;
+    captures_wait();
+    *waiting = true;
+}
+
+// The points of channel ch, or of both (0), all of one record: the newest, or with segments the newest of those
+static bool curve_read(struct view *v, int ch, struct places *p) {
     bool segs = segs_run(), waiting = false, ok = false;
     for (int k = 0; k < READ_TRIES; k++) {
         if (segs ? seg_held() || seg_pick() : fh.rec.ok) {
             view_of(v);
             if (!curved(v)) break;
-            points_read(v, 0, p);
+            points_read(v, ch, p);
             if (!segs) (void)fpga_read(R_ACQ_STATUS);  // a new record is read some 20 clocks before ACQ_RECORDS counts it
             ok = segs ? seg_whole() : !overtaken();
             if (ok) break;
@@ -1982,10 +1988,7 @@ static bool curve_read(struct view *v, struct places *p) {
             break;  // there is none yet
         }
         cv.again++;
-        if (!waiting && (segs ? fh.can_mcu : live())) {
-            captures_wait();
-            waiting = true;
-        }
+        next_waits(segs, &waiting);
     }
     if (waiting) captures_go();
     return ok;
@@ -2010,7 +2013,7 @@ static bool curve_draw(void) {
     struct view v;
     struct places p;
     uint32_t t0 = ticks();
-    if (!curve_read(&v, &p)) return false;
+    if (!curve_read(&v, 0, &p)) return false;
     cv.used = true;
     cv.have = CTRL_CH1 | (v.l.one ? 0U : fh.ctrl & CTRL_CH2);
     for (unsigned k = 0; k < REF_SLOTS; k++)
@@ -2091,7 +2094,9 @@ static void screen_once(int ch, int8_t *dst, unsigned n) {
     struct view v;
     view_of(&v);
     if (curved(&v)) {
-        screen_curve(&v, ch, dst, n);
+        struct places p;
+        points_read(&v, ch, &p);
+        screen_curve(&v, &p, ch, dst, n);
         return;
     }
     struct reader r;
