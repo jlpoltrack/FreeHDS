@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Everything CI leaves out, before a release: the ARM build, every host test (labelled "full" included) with clang and
+# The whole check, before a release: the ARM build, every host test (labelled "full" included) with clang and
 # GCC, the stock boot comparison, the BLE bridge's build (ESP-IDF, tools/idf.sh) and the browser flasher's checks (npm). Needs out/firmware/ (the unit's dump), .venv (tools/requirements.txt) and Verilator (OSS_CAD_SUITE): it fails without the last two.
 # Usage: tools/release_check.sh [--allow-no-dump | --meter | --gen] [work_dir]   (default build/release-check, kept so reruns only rebuild what changed)
 # The first compiler is clang where it links C++ (else cc); the gateware model's tests run with it alone, on a model built

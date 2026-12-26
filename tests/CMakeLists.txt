@@ -977,7 +977,7 @@ add_test(NAME vfat_read COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}
 set_tests_properties(vfat_image PROPERTIES FIXTURES_SETUP vfat_images)
 set_tests_properties(vfat_read PROPERTIES FIXTURES_REQUIRED vfat_images)
 
-# Label "full": slow, or needing the unit's flash dump. CI runs `ctest -LE full`;
+# Label "full": slow, or needing the unit's flash dump. GitHub's host-tests job runs `ctest -LE full`, its model jobs these;
 # tools/release_check.sh runs everything before a release (owner, 2026-11-30).
 set(FULL_TESTS keys_svg cal layout selfcal_hw dataflash_store_full decode_fuzz_full)  # shots and loader_update run in CI: the only power-cut checks of their kind
 foreach(i 0 1 2 3 4 5 levels)
@@ -987,6 +987,10 @@ if(TARGET ui_preview)
   list(APPEND FULL_TESTS ui_preview ui_preview_png ui_bands)
 endif()
 set_tests_properties(${FULL_TESTS} PROPERTIES LABELS full)
+# "dump": the only ones that may skip themselves in GitHub's check (tools/ci_tests.py), for want of the unit's dump
+foreach(t cal selfcal_hw scope_vdiv_0 scope_vdiv_1 scope_vdiv_2 scope_vdiv_3 scope_vdiv_4 scope_vdiv_5 scope_vdiv_levels)
+  set_property(TEST ${t} APPEND PROPERTY LABELS dump)
+endforeach()
 
 # The long ones and their seconds (the model's: clang with its profile, 4 at a time, 2026-12-26): ctest starts them
 # first, longest first, so that none is left running alone at the end. All the others are labelled "quick": `ctest -L

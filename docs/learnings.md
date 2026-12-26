@@ -224,9 +224,9 @@ reason no longer holds.
 - **Host tests must build warning-free with GCC as well as Apple clang** (scope: `tests/`): CI builds them with
   GCC on Linux, which flags sign comparisons and possible `snprintf` truncation that clang accepts (first CI run,
   2026-11-30). Check before pushing: `cmake -S tests -B <dir> -DCMAKE_C_COMPILER=/opt/homebrew/bin/gcc-16`, build.
-- **CI stays minimal; the full checks run locally before a release** (owner, 2026-11-30): CI only builds the host
-  tests and runs those not labelled `full`. Label a new test `full` (in `tests/CMakeLists.txt`) when it is slow or
-  needs the dump, and run `tools/release_check.sh` before tagging a release.
+- **The full checks run locally before a release** (owner, 2026-11-30; GitHub's check runs the gateware model's and the `full`
+  tests too since 2026-12-26): label a new test `full` (in `tests/CMakeLists.txt`) when it is slow, and `dump` as well when it
+  needs the dump, or GitHub's check fails on its skip; run `tools/release_check.sh` before tagging a release.
 
 - **newlib-nano's `memset` and `memcpy` are byte loops** (scope: the main image; 2026-11-30): 4 instructions a byte made `gfx_clear` and
   the grid fill about 4 ms of the 6.6 ms first redraw (and why `-O3` on the widgets changed nothing). `fastmem.c` overrides
