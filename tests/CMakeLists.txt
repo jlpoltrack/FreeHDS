@@ -263,6 +263,9 @@ function(gw_executable target model main)
   target_link_options(${target} PRIVATE -fsanitize=address,undefined)
   set_target_properties(${target} PROPERTIES C_STANDARD 11)
 endfunction()
+function(gw_mcu_time target)  # gw_mcu_time.h
+  target_link_options(${target} PRIVATE -Wl,--wrap=sinc_columns)
+endfunction()
 
 set(gw_sources_gw_fpga_bench ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c)
 set(gw_sources_gw_display ../src/frame.c ../src/gen.c ../src/genuser.c ../src/model.c ${UI_SOURCES})
@@ -291,8 +294,9 @@ set(gw_parts_gw_scope captures roll peak_two ch2_source delayed fine_step other_
 set(gw_quick_gw_display all)
 set(gw_quick_gw_refs all)
 set(gw_quick_gw_curve exact formats readings setting thin without mcu mcu_running)
-set(gw_curve_gw_curve mcu mcu_running)   # on an image that shows the MCU's curve in the channels' colours
+set(gw_curve_gw_curve mcu mcu_running mcu_segments)   # on an image that shows the MCU's curve in the channels' colours
 set(gw_curve_gw_refs curve)
+set(gw_curve_gw_scpi view_segments)
 set(gw_quick_gw_fault all)
 set(gw_quick_gw_selfcal image zero waits refused)
 set(gw_quick_gw_fast glitch kept kept_edges spacing persist persist_moves persist_settings older_glitch place stop_waits stop_place slow slow_persist)
@@ -332,6 +336,9 @@ foreach(t gw_harness gw_scope gw_fast gw_zoom gw_curve gw_fpga_bench gw_display 
     if(t STREQUAL gw_scpi OR t STREQUAL gw_trgout OR t STREQUAL gw_serial OR t STREQUAL gw_i2c)
       target_compile_definitions(${gw_exe} PRIVATE FLASH_FOR_APP)  # scpi.c's set hook, as the main image builds it
     endif()
+    if(t STREQUAL gw_curve OR t STREQUAL gw_refs OR t STREQUAL gw_scpi)
+      gw_mcu_time(${gw_exe})
+    endif()
     foreach(p ${gw_${kind}_${t}})
       set(gw_name ${t})
       set(gw_args "")
@@ -350,8 +357,9 @@ endforeach()
 # The HDS2202S whole, on its own gateware's model
 if(TARGET gw_model)
   gw_executable(test_gw_ls gw_model_ls test_gw_ls.c ../src/oscfmt.c ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c ../src/selfcal.c ../src/selfcal_hw.c
-    ../src/trigout.c ../src/gen.c ../src/genuser.c ../src/genwave.c)
-  foreach(p start rates triggers running traces thin pause curve curve_running curve_older curve_segments curve_average uart i2c i2c_fast hires hires_running hires_segments hires_roll hires_changes hires_mean hires_i2c averages
+    ../src/trigout.c ../src/gen.c ../src/genuser.c ../src/genwave.c ../src/refs_app.c ../src/scope_keys.c ${UI_SOURCES})
+  gw_mcu_time(test_gw_ls)
+  foreach(p start rates triggers running traces thin pause curve curve_running curve_older curve_segments segment_reads curve_average uart i2c i2c_fast hires hires_running hires_segments hires_roll hires_changes hires_mean hires_i2c averages
       no_average fine segments peak ranges lost zero rest bench counter_folds counter_steps)
     add_test(NAME gw_ls_${p} COMMAND test_gw_ls ${p})
     list(APPEND GW_TESTS gw_ls_${p})
@@ -1079,7 +1087,8 @@ set(LONG_TESTS
   gw_scope_older_captures 15 gw_scpi_after_change 15 gw_meas_hires_live 14 gw_zoom_zoom 14
   gw_hires_edges 70 gw_hires_levels 70 gw_hires_tones 60 gw_hires_limits 20 gw_hires_noise 15
   gw_ls_averages 30 gw_ls_hires_roll 26 gw_ls_i2c 25 gw_ls_hires 14 gw_ls_counter_folds 65
-  gw_ls_curve_running 100 gw_ls_curve_segments 50 gw_ls_curve_average 50 gw_meas_gates 100)
+  gw_ls_curve_running 100 gw_ls_curve_segments 50 gw_ls_curve_average 50 gw_meas_gates 100
+  gw_refs_curve 100 gw_curve_mcu_segments 75 gw_ls_segment_reads 70 gw_scpi_view_segments 50 gw_ls_counter_steps 38)
 set(long "")
 while(LONG_TESTS)
   list(POP_FRONT LONG_TESTS name seconds)

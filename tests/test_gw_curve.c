@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "deepread.h"
+#include "gw_mcu_time.h"
 #include "gw_model.h"
 #include "scope.h"
 #include "scope_hw.h"
@@ -29,6 +30,7 @@ static int failures, checks;
     } while (0)
 
 static uint16_t lacks;  // the FEATURES bits an older image reads without: 0x800 the thin pen, 0xA00 INTERP too
+static unsigned n_cmd;  // ACQ_CMD's
 static unsigned n_interp, n_ctrl, n_persist;  // writes of TRACE_INTERP, TRACE_CTRL, TRACE_PERSIST
 static int interp = -1;                       // the last to TRACE_INTERP
 
@@ -36,6 +38,7 @@ uint16_t fpga_read(uint8_t index) { return index == 0x0F ? gw_read(index) & (uin
 void fpga_write(uint8_t index, uint16_t value) {
     if (index == 0xDD) n_interp++, interp = value;
     n_ctrl += index == 0xD0;
+    n_cmd += index == 0x10;
     n_persist += index == 0xDC;
     gw_write(index, value);
 }
@@ -663,11 +666,53 @@ static void mcu_running(void) {
     back();
 }
 
+// Segments running, a trigger every 100 ns: a host's screen read answers each time, with one segment's points, and none stops
+// or starts a capture. With the FPGA's curve nothing is even held up: its points come from the pass
+static void mcu_segments(void) {
+    period = 100;
+    mcu_time = true;
+    CHECK(scope_set_thin(true) && scope_set_segments(true));
+    for (unsigned i = 0; i < 8; i++) {
+        bool two = i & 1, own = i & 4;
+        scope_set_display(2, two);
+        half_b = two ? 0 : -(int8_t)(fpga_read(0x66) >> 8);
+        CHECK(scope_curve_force(own) == true && scope_set_segments_n(i & 2 ? 2 : 0) && at_ns(20));  // 10 or 2 of them
+        run();
+        poll_ms(60);
+        struct scope_segs s, t;
+        struct scope_curve c;
+        scope_segs(&s);
+        unsigned cmds = n_cmd, lost = 0, bad = 0;
+        for (unsigned k = 0; k < 6; k++) {
+            poll_ms(3);
+            for (int ch = 1; ch <= 1 + two; ch++) {
+                int8_t pts[SCOPE_SCREEN_POINTS];
+                if (scope_read_screen(ch, pts, sizeof pts) != (int)sizeof pts) {
+                    lost++;
+                    continue;
+                }
+                scope_window(&w);
+                double a = amp / ch * fpga_read(ch == 2 ? 0x65 : 0x64) / 1024;
+                for (int x = 0; x < 300; x++)
+                    bad += fabs((pts[2 * x] + pts[2 * x + 1]) / 2.0 - a * sin(2 * M_PI * (x + 0.5 - w.trig_col) * w.col_s * 1e9 / period)) > 6;
+            }
+        }
+        scope_segs(&t);
+        CHECK(scope_curve(&c) && c.on == own && c.stops == 0);
+        printf("%u segments, %s, the %s curve: %u reads without points, %u columns off, %u writes of ACQ_CMD\n", t.n, two ? "two channels" : "one",
+               own ? "MCU's" : "FPGA's", lost, bad, n_cmd - cmds);
+        CHECK(lost == 0 && bad == 0 && t.total > s.total + 20 && (own || n_cmd == cmds));
+    }
+    mcu_time = false;
+    CHECK(scope_curve_force(false) && scope_set_segments(false));
+    back();
+}
+
 struct part {
     const char *name;
     void (*run)(void);
 };
-static const struct part parts[] = {{"exact", exact}, {"formats", formats}, {"readings", readings}, {"setting", setting}, {"thin", thin}, {"mcu", mcu}, {"mcu_running", mcu_running}, {"without", without}};
+static const struct part parts[] = {{"exact", exact}, {"formats", formats}, {"readings", readings}, {"setting", setting}, {"thin", thin}, {"mcu", mcu}, {"mcu_running", mcu_running}, {"mcu_segments", mcu_segments}, {"without", without}};
 #define PARTS (sizeof parts / sizeof parts[0])
 
 int main(int argc, char **argv) {  // the parts named, "without" alone; all but that one without a name

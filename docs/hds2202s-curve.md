@@ -48,7 +48,8 @@ trigger, as a start begins the AC mean and the holdoff anew (`clear`). Simulated
 | DC coupling, short holdoff | steady | steady |
 
 So the image has a third way: **ACQ_CMD bit 3 makes the next capture of a run wait in its filling, with the trigger, holdoff and mean running on**, until the next write of ACQ_CMD (0 lets it go, a start or a stop does what it
-always did). It stands for one read of at most 70 us. `:DEBug:CURVe?` counts stops: 0 with such an image. A host's readout and `WAV:VIEW?` wait the same way there.
+always did). It stands for one read of at most 70 us. `:DEBug:CURVe?` counts stops: 0 with such an image. A host's readout, `WAV:VIEW?` and a reference's save read the same way (`scope_hw_fh.c` `curve_read`).
+Until 2026-12-26 they looked for a newer record only once the curve was worked out: captures stood 2.6 ms for each, and with segments running none came.
 
 ## Time and size
 
@@ -100,6 +101,8 @@ stopped; 17 to 18 pictures a second of 1.2 to 1.5 ms; up to 22 % fewer main-loop
 - `test_sinc`: the filter against the plain sum, every phase; 120,000 columns and rows against `trace_cols.v`'s rules written out.
 - `test_gw_curve` `mcu`: the MCU's picture and points are the FPGA's, pixel for pixel, in twelve views (5 to 500 ns/div, moved, past the record's ends, fine V/div, both pens, Linear), one channel and two, records, averages, high resolution and a segment; on an image without the bit
   the same in violet. `mcu_running`: 20 a second, no fewer captures, the bits, and everything back at the end. Both also on `gw_model_curve` (`--mcu-curve`).
-- `test_gw_refs` `curve`: two references into the frame, the curve, and back into the slots, against the reference drawing; also in by the timebase alone, with a trigger and without one.
+- `test_gw_refs` `curve`: two references into the frame, the curve, and back into the slots, against the reference drawing; also in by the timebase alone, with a trigger and without one; references saved from 2 and 10 running segments.
+- `test_gw_curve` `mcu_segments`, `test_gw_scpi` `view_segments` (on `gw_model_curve`), `test_gw_ls` `segment_reads`: 2 and 10 segments running, one channel and two: each screen read, `WAV:VIEW?` and reference has one segment's points, no capture stopped or
+  started, and with the FPGA's curve no write of ACQ_CMD. They charge the MCU's own time for the curve (`gw_mcu_time.h`), which the core's clock hasn't.
 - `test_gw_ls` `curve`, `curve_running`, `curve_segments`, `curve_average`, `curve_older`, `pause`: a 143 MHz sine from 1 to 25 ns/div, Stop, Single, zoom, V/div, persistence, segments (stopped, and running at 2, 10 and 200), a running average, Linear; no capture started or stopped for it; an image without the bit; the table above.
 - `tb_ref` (`ref`, `ref_ls`) for the slots' colours, `tb_restart` (`restart`, `restart_ls`) for the wait.
