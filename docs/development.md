@@ -133,7 +133,7 @@ At 5 ms/div and slower (1 ms with an older image) persistence's wipe needs about
 
 **Labels.** `ctest -L quick` is the everyday run (under a minute; all of them 3.5 minutes on 8 threads, 2026-12-20): all
 but `full` and the `LONG_TESTS` of `tests/CMakeLists.txt`, which gives those a COST too, so ctest starts the longest
-first; `model` marks the tests on the gateware's model. A new test of 14 s or more goes into that list. ctest -j8 keeps
+first (without one a test starts last on a fresh build folder, and later by its last time); `model` marks the tests on the gateware's model. A new test of 14 s or more goes into that list. ctest -j8 keeps
 every core busy: run one suite at a time.
 
 Build on the disk (`build/`, `build-host/`), not in `/tmp` where that is in RAM (as on Ubuntu): a build takes hundreds of MB of it, and a
