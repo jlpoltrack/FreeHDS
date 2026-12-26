@@ -170,20 +170,22 @@ TOPS = ("fh_top", "fh_bus_top", "fh_bench_top", "hds2202s_top")
 
 
 def lint():
-    """Verilator on the design with the primitives' models, each top; every warning is an error."""
+    """Verilator on the design with the primitives' models, each top, and the bench's with the MCU's curve (gw_build.py
+    --mcu-curve); every warning is an error."""
     models = sorted(str(p) for p in (GW / "sim/models").glob("*.v"))
     waiver = OUT / "models.vlt"                 # the models are simulation code, not design: only they are waived
     waiver.write_text("`verilator_config\n" + "".join(f'lint_off -file "{m}"\n' for m in models))
     ok = True
-    for top in TOPS:
+    for top, more in [*((t, []) for t in TOPS), ("fh_bench_top", ["+define+FH_MCU_CURVE=1"])]:
         ls = top == "hds2202s_top"
         rtl, vendor = sources(ls)
         r = run([tool("verilator"), "--lint-only", "--timing", "--timescale", "1ns/1ps", "-Wall",
-                 f"+define+FH_HIRES_ORDERS={ORDERS}", *i2c_form("+define+"), *includes(ls), "--top-module", top, str(waiver), *rtl, *vendor, *models],
+                 f"+define+FH_HIRES_ORDERS={ORDERS}", *i2c_form("+define+"), *more, *includes(ls), "--top-module", top, str(waiver), *rtl, *vendor, *models],
                 bench=top)
         clean = r.returncode == 0 and "%Warning" not in r.stdout
         ok = ok and clean
-        print(f"lint {top}: clean" if clean else r.stdout + f"lint {top}: FAILED")
+        name = top + (" with the MCU's curve" if more else "")
+        print(f"lint {name}: clean" if clean else r.stdout + f"lint {name}: FAILED")
     return ok
 
 
@@ -290,7 +292,7 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         (out / "trace.meas").unlink(missing_ok=True)
         args = [f"+cases={out}/trace.txt", f"+out={out}/trace.out", f"+meas={out}/trace.meas"]
     if base == "ref":
-        ref_base, ref_cases = ref_model.make(seed)
+        ref_base, ref_cases = ref_model.make(seed, forms)
         (out / "ref.txt").write_text(ref_model.record_text(ref_base) + "\n"
                                      + "".join(ref_model.text(ref_base, c) + "\n" for c in ref_cases))
         (out / "ref.out").unlink(missing_ok=True)

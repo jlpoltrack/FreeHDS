@@ -3,7 +3,8 @@
 // Segments: each record in a slot of its own, with a table entry. A region is (mask, base): addresses wrap in the mask.
 `include "fh_regs.vh"
 // ORDERS: the filters high resolution has, bit 0 the plain sum, bit 1 CIC2, bit 2 CIC3 (docs/gateware-cic.md)
-module acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS, parameter CIC_W = 48) (
+module acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS, parameter CIC_W = 48,
+                 parameter MCU_CURVE = `FH_MCU_CURVE) (
     input                   clk,
     input                   rst,
     input                   wr,
@@ -219,19 +220,20 @@ module acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS, p
     reg  [15:0]   pre_n, post_n;
     reg  [15:0]   tot_n;                      // the record's words: at most SIZE, more is refused
     reg           waiting;                    // a begun capture waits in PREP for the pass reading where it would write
+    reg           paused;                     // ACQ_CMD bit 3, with MCU_CURVE: the next capture of a run waits, nothing cleared
     reg           n_split;                    // the capture fits half the ring: set at its start, off the bus's path
     wire          n_bank  = n_split && rec_ok && rec_split && !rec_bank;
     reg  [AW-1:0] n_mask;                     // the region it will write
     wire [AW-1:0] n_base  = seg ? sbase : {n_bank || avg, {(AW - 1){1'b0}}};
     wire          empties = (seg || avg) && !cont;    // a run of segments or averages begins
-    wire          clash   = p_busy && (empties || ((n_base ^ p_base) & ~n_mask & ~p_mask) == {AW{1'b0}});
+    wire          clash   = paused || (p_busy && (empties || ((n_base ^ p_base) & ~n_mask & ~p_mask) == {AW{1'b0}}));
     // the shown record is written over, or all of the memory given up
     wire          loses   = empties || (!seg && !avg && (!n_split || !rec_ok || !rec_split));
     // a waiting begin goes when the pass is done; a new start or a stop drops it
     wire          wants   = begin_now || (waiting && !start && !(stop && state != DONE));
     wire          go_w    = wants && !clash;
     // go_w && loses, without n_base's way through clash: where loses holds and nothing empties, n_base is 0
-    wire          gives   = wants && loses && !(p_busy && (empties || (p_base & ~n_mask & ~p_mask) == {AW{1'b0}}));
+    wire          gives   = wants && loses && !(paused || (p_busy && (empties || (p_base & ~n_mask & ~p_mask) == {AW{1'b0}})));
     reg  [15:0]   need, remain;             // words still to come before arming, and from the trigger's window on
     // The delay, in windows: DELAY words before POST's count begins; dly while they run (state POST)
     reg  [23:0]   dwin, dleft;
@@ -343,7 +345,7 @@ module acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS, p
         {first, cfirst, rec_ok, rec_split, rec_bank, rec_one, rec_hires, rec_src, rec_peak} = {{(2 * AW){1'b0}}, 7'd0};
         rec_len = {(AW + 1){1'b0}};
         {rec_new, w_begin, waiting, n_split, rec_wrap} = 5'b00000;
-        {wsplit, wbank, wall, ready_d} = 4'd0;
+        {wsplit, wbank, wall, ready_d, paused} = 5'd0;
         {cnt, cnt_hi} = 48'd0;
         {repeats, again, cont, rec_real, placed_d, records} = 21'd0;
         {unit, rec_unit} = {2{9'd256}};
@@ -368,6 +370,7 @@ module acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS, p
         v_go     <= walking && t_ok && !placed_d && !v_go;
         if (v_done || (begin_now && !cont)) walking <= 1'b0;
         else if (avg && ready && !ready_d) walking <= 1'b1;
+        if (wr && wa == `R_ACQ_CMD) paused <= wd[3] && MCU_CURVE != 0;     // so a start or a stop ends it
         if (wr) case (wa)
             `R_ACQ_CMD: begin
                 start <= wd[0];
@@ -730,6 +733,7 @@ module acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS, p
 
         if (rst) begin
             state  <= IDLE;
+            paused <= 1'b0;
             {ser_w, ser_on, ser_rst} <= 18'd0;
             waiting <= 1'b0;
             mode_w <= 10'd0;

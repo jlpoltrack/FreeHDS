@@ -20,6 +20,12 @@
 `endif
 `endif
 
+// The MCU's curve (docs/hds2202s-curve.md): 1 gives REF_SHOW its bit 2 and ACQ_CMD its bit 3. The HDS2202S's image has them
+// always; here only a test image for another scope, by gw_build.py's --mcu-curve
+`ifndef FH_MCU_CURVE
+`define FH_MCU_CURVE 0
+`endif
+
 // System
 `define R_ID0         8'h00
 `define R_ID1         8'h04
@@ -60,7 +66,7 @@
 `define R_TRACE_POS_A 8'hD6
 `define R_TRACE_POS_B 8'hD7
 `define R_TRACE_STEP_FINE 8'hD8   // the step's 8 bits below TRACE_STEP's
-`define R_REF_SHOW    8'hD9   // bits 1:0: the two reference slots shown
+`define R_REF_SHOW    8'hD9   // bits 1:0: the two reference slots shown; bit 2 as CH1's and CH2's traces (FH_MCU_CURVE)
 `define R_REF_IDX     8'hDA   // bits 8:0 the column, bit 9 the slot: where REF_DATA writes next
 `define R_REF_DATA    8'hDB   // {top row, bottom row} of that column; then the next column
 `define R_TRACE_PERSIST 8'hDC // bit 0: keep each column's highest and lowest row; bit 1: forget them

@@ -1,5 +1,6 @@
 // A start written in each clock from 8 before to 7 after the end of a repeated capture, where the next one starts by itself: a refused one
-// leaves the capture idle, one with good settings runs with those
+// leaves the capture idle, one with good settings runs with those. Then ACQ_CMD's bit 3 on an image that has it: the next
+// capture waits before it begins, with nothing cleared, until the bit or a stop ends that; the released main image ignores it
 `timescale 1ns/1ps
 `include "fh_regs.vh"
 module tb_restart;
@@ -18,6 +19,18 @@ module tb_restart;
                             .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(`R_ACQ_STATUS), .rd_end(1'b0),
                             .rd_busy(1'b0), .p_busy(1'b0), .p_mask({AW{1'b1}}), .p_base({AW{1'b0}}), .rd(status), .s_a(s_a),
                             .s_b(s_b), .we(we), .waddr(waddr), .wdata(wdata), .rec_len(r_len), .rec_new(r_new));
+    // the same with the bit, whatever the build
+    wire              p_we;
+    acquire #(.AW(AW), .MCU_CURVE(1)) can (.clk(clk), .gen_cycle(1'b0), .v_gnt(1'b0), .v_val(1'b0), .rdata(16'd0),
+                            .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(`R_ACQ_RECORDS), .rd_end(1'b0),
+                            .rd_busy(1'b0), .p_busy(1'b0), .p_mask({AW{1'b1}}), .p_base({AW{1'b0}}), .s_a(s_a),
+                            .s_b(s_b), .we(p_we));
+    integer p_wrote = 0, clears = 0, p_news = 0;
+    always @(posedge clk) begin
+        if (p_we) p_wrote = p_wrote + 1;
+        if (can.rec_new) p_news = p_news + 1;
+        if (can.begin_now && !can.cont) clears = clears + 1;       // a capture that begins with its trigger cleared
+    end
     integer j, good, wrote = 0, news = 0, errors = 0, per, per2;
     wire    ends = acq.ready && !acq.ready_d;
     always @(posedge clk) begin
@@ -77,6 +90,46 @@ module tb_restart;
                 write(`R_ACQ_CMD, 16'd2);
                 repeat (20) @(posedge clk);
             end
+        write(`R_ACQ_CMD, 16'd1);
+        repeat (300) @(posedge clk);
+        for (j = 0; j < 60; j = j + 1) begin        // paused in each clock of a capture, the first over by then
+            write(`R_ACQ_CMD, 16'd8);
+            repeat (100) @(posedge clk);            // the one that ran ends, and no other begins
+            #1 {p_wrote, p_news, clears, wrote} = 128'd0;
+            repeat (200) @(posedge clk);
+            if (p_wrote != 0 || p_news != 0 || !can.waiting || can.run) begin
+                $display("FAIL restart: paused at %0d, %0d words and %0d records", j, p_wrote, p_news);
+                errors = errors + 1;
+            end
+`ifndef LS_FORMS
+            if (wrote < 100) begin
+                $display("FAIL restart: a pause of %0d words on the image without it", wrote);
+                errors = errors + 1;
+            end
+`endif
+            write(`R_ACQ_CMD, 16'd0);
+            repeat (300) @(posedge clk);
+            if (p_wrote < 100 || p_news < 2 || clears != 0) begin
+                $display("FAIL restart: after a pause %0d words, %0d records, %0d cleared", p_wrote, p_news, clears);
+                errors = errors + 1;
+            end
+            repeat (j) @(posedge clk);
+        end
+        write(`R_ACQ_CMD, 16'd8);                   // a start ends it, and so does a stop
+        repeat (100) @(posedge clk);
+        write(`R_ACQ_CMD, 16'd1);
+        repeat (20) @(posedge clk);
+        if (can.paused || !can.run) begin
+            $display("FAIL restart: paused %0d after a start", can.paused);
+            errors = errors + 1;
+        end
+        write(`R_ACQ_CMD, 16'd8);
+        write(`R_ACQ_CMD, 16'd2);
+        repeat (20) @(posedge clk);
+        if (can.paused || can.waiting || can.run) begin
+            $display("FAIL restart: paused %0d, waiting %0d after a stop", can.paused, can.waiting);
+            errors = errors + 1;
+        end
         if (errors == 0) $display("PASS restart");
         $finish;
     end

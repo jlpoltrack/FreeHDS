@@ -1,12 +1,15 @@
 """The two reference slots for tb_ref, written from the doc's rules (docs/gateware-registers.md "Reference slots"), not
 from the RTL: over trace_model's live traces of one record, both slots shown, one, none, rewritten, a column's span
-cut at the area's edges; and a last case whose words carry one wrong word, so its picture must differ there."""
+cut at the area's edges; and a last case whose words carry one wrong word, so its picture must differ there. With
+curve (the HDS2202S's image) also REF_SHOW's bit 2: the slots as CH1's and CH2's bright rows, the traces' own dim."""
 import math
 import random
 
 import trace_model as tm
 
 REF = 5                                 # the bench's colour code for the slots (tm: BLACK, CH1, CH2, EDGE, DOT)
+BRIGHT = {str(tm.CH1): ">", str(tm.CH2): "<"}       # the bench's codes 14 and 12, whose halves are its own too
+DIM = ("7", "6")
 NONE = 0xFF00                           # top below bottom: no span
 COLS = 300
 
@@ -36,7 +39,7 @@ def span(rnd, kind="any"):
     return top << 8 | min(255, top + rnd.choice((0, 1, rnd.randrange(30), rnd.randrange(120))))
 
 
-def make(seed):
+def make(seed, curve=False):
     rnd = random.Random(seed)
     base = live(rnd)
     cases = []
@@ -57,6 +60,11 @@ def make(seed):
     words = [span(rnd, "long") for _ in range(2 * COLS)]
     words[k], words[COLS + k] = 100 << 8 | 140, NONE        # the wrong top row 108: rows 100-107 must show it
     case(3, True, 3, 0, words, fault=k)                   # a wrong word in slot 0's column k
+    if curve:                                               # before the faulty case, which stays the last
+        last = cases.pop()
+        for show, grid, r_show in ((3, True, 7), (0, True, 7), (3, False, 5), (1, True, 6), (3, True, 4), (3, True, 3)):
+            case(show, grid, r_show, 0, [span(rnd) for _ in range(2 * COLS)])
+        cases.append(last)
     return base, cases
 
 
@@ -87,14 +95,19 @@ def pictures(base, cases):
         for w in c["words"]:
             slots[slot][col] = w
             col, slot = (0, slot ^ 1) if col == 299 else (col + 1, slot)
-        rows = tm.picture(dict(base, show=c["show"], grid=c["grid"]), cols)
+        curve = c["r_show"] >> 2 & 1                        # then the traces of the record lie dim below everything
+        rows = tm.picture(dict(base, show=0 if curve else c["show"], grid=c["grid"]), cols)
         for y in range(20, 220):
-            line = list(rows[y])
+            line = [BRIGHT.get(p, p) for p in rows[y]]
             for x in range(11, 311):
-                for s in (0, 1):
+                for s in (1, 0):
+                    sp = cols[x - 11][s]
+                    if curve and c["show"] >> s & 1 and sp and sp[0] <= y <= sp[1] and line[x] in (str(tm.BLACK), DIM[1]):
+                        line[x] = DIM[s]
+                for s in (1, 0):
                     w = slots[s][x - 11]
                     if c["r_show"] >> s & 1 and w >> 8 <= y <= w & 255:
-                        line[x] = str(REF)
+                        line[x] = (">", "<")[s] if curve else str(REF)
             rows[y] = "".join(line)
         out.append(rows)
     return out

@@ -2,7 +2,7 @@
 // traces have reached and the picture's other captures (half as bright) over black (stock's screenshots; the references as FreeHDS draws them under
 // stock, over its traces). x, y pass through every place in order (the pattern counts steps); colour 5 clocks on, with
 // q up to 3 on.
-module trace_pixel (
+module trace_pixel #(parameter MCU_CURVE = 0) (
     input             clk,
     input      [8:0]  x,
     input      [7:0]  y,
@@ -18,6 +18,7 @@ module trace_pixel (
     input      [15:0] qr0,              // the reference slots' {top, bottom} rows, as qa
     input      [15:0] qr1,
     input      [1:0]  r_show,
+    input             curve,            // MCU_CURVE: they are the bright rows of CH1 and CH2, in their colours
     input      [15:0] c_ref,
     input      [15:0] qpa,              // the rows CH1 and CH2 have reached, as qa; shown
     input      [15:0] qpb,
@@ -45,9 +46,23 @@ module trace_pixel (
         {in1, on4, was4, ref4, edge4, dot4, below} = {1'b0, 7'd0, 16'd0};
     end
     assign col = px - 9'd11;
+    // What a span counts as: a bright trace (the last capture's rows, the joined ones, a slot's), a dim one, a reference
+    wire [1:0]  use_l, use_q, use_r, as_ref;
+    wire        dim_q;
+    generate if (MCU_CURVE != 0) begin : slots      // a clock late, off the compares' path (timing)
+        reg [8:0] u;
+        initial u = 9'd0;
+        always @(posedge clk) u <= {show & {2{l_ok && !curve}}, show & {2{!l_ok && !curve}}, r_show & {2{curve}},
+                                    r_show & {2{!curve}}, l_ok || curve};
+        assign {use_l, use_q, use_r, as_ref, dim_q} = u;
+    end else begin : no_slots
+        assign {use_l, use_q, use_r, as_ref, dim_q} = {show & {2{l_ok}}, show & {2{!l_ok}}, 2'd0, r_show, l_ok};
+        wire   unused_c = &{1'b0, curve};
+    end endgenerate
     wire        in_a  = py >= qa[15:8]  && py <= qa[7:0],  in_b  = py >= qb[15:8]  && py <= qb[7:0];
     wire        in_pa = py >= qpa[15:8] && py <= qpa[7:0], in_pb = py >= qpb[15:8] && py <= qpb[7:0];
     wire        in_la = py >= qla[15:8] && py <= qla[7:0], in_lb = py >= qlb[15:8] && py <= qlb[7:0];
+    wire        in_r0 = py >= qr0[15:8] && py <= qr0[7:0], in_r1 = py >= qr1[15:8] && py <= qr1[7:0];
     always @(posedge clk) begin
         // 1: the position; 2: where it sits in the graticule's pattern
         {px, py, x10, y19} <= {x, y, x == 9'd10, y == 8'd19};
@@ -77,10 +92,10 @@ module trace_pixel (
         // 4: the graticule; within a span
         edge4 <= grid && ((bx && sy) || (by && sx) || (in1 && ((ty && x0) || (tx && y0))));
         dot4  <= grid && in1 && ((dx && y0) || (dy && x0));
-        on4   <= {in1 && show[1] && (l_ok ? in_lb : in_b), in1 && show[0] && (l_ok ? in_la : in_a)};
-        was4  <= {in1 && show[1] && (p_show && in_pb || l_ok && in_b), in1 && show[0] && (p_show && in_pa || l_ok && in_a)};
-        ref4  <= in1 && ((r_show[0] && py >= qr0[15:8] && py <= qr0[7:0]) ||
-                         (r_show[1] && py >= qr1[15:8] && py <= qr1[7:0]));
+        on4   <= {in1 && ((use_l[1] && in_lb) || (use_q[1] && in_b) || (use_r[1] && in_r1)),
+                  in1 && ((use_l[0] && in_la) || (use_q[0] && in_a) || (use_r[0] && in_r0))};
+        was4  <= {in1 && show[1] && (p_show && in_pb || dim_q && in_b), in1 && show[0] && (p_show && in_pa || dim_q && in_a)};
+        ref4  <= in1 && ((as_ref[0] && in_r0) || (as_ref[1] && in_r1));
         // 5: the colour
         below <= ref4 ? c_ref : on4[0] ? c_ch1 : on4[1] ? c_ch2 : edge4 ? c_edge : dot4 ? c_dot :
                  was4[0] ? {1'b0, c_ch1[15:1]} & 16'h7BEF : was4[1] ? {1'b0, c_ch2[15:1]} & 16'h7BEF : 16'h0000;
