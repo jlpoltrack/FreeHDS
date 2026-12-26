@@ -20,7 +20,7 @@ struct model {
 
 // The installers apply the same rule before they write (MODEL_RE in tools/re/mcuflash.py and flasher/src/swd/gd32.ts)
 void model_parse(const uint8_t *rec, struct model *m);
-// Whether an FPGA image, ours or stock's, may be written on it: not on the HDS2102 until the owner allows one (AGENTS.md)
+// Whether the scope may install an FPGA image on it, ours or stock's: not on the HDS2102 until the owner allows one (AGENTS.md)
 bool model_takes_image(const struct model *m);
 
 #endif

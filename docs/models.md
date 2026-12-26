@@ -164,6 +164,6 @@ such a scope: the device ID (`0x414`) and flash size (512), the pads, PA1 and th
 the change is one alternative, `^HDS2(-25-2|-25|42|52|72)S?_1$|^HDS2202S_LS$`, in both `MODEL_RE`, with their tests; `backup.py` could take it earlier, as it writes nothing.
 
 The 100 MHz LS board is prepared and has met no scope: `src/model.c` knows its string and the firmware its start and front end, its gateware exists for simulation, fit and timing. The installers refuse it, and the firmware
-writes no FPGA image there. What is known, the design and what rests on reading alone: [hds2102.md](hds2102.md).
+installs no FPGA image there. What is known, the design and what rests on reading alone: [hds2102.md](hds2102.md).
 
 The early HMCAD1511 board is a third variant: the HDS25's V/div codes, but its own ADC setup and balls ([hds2102.md](hds2102.md#the-early-board)). Each needs a unit to test on.
