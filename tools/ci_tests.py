@@ -37,8 +37,12 @@ def chosen(found):
 
 
 def programs(build):
-    # ctest's JSON has no command for a program not built yet; CMake's own list of tests has
-    listed = dict(re.findall(r'^add_test\(\[=*\[(.*?)\]=*\] "([^"]*)"', (Path(build) / "CTestTestfile.cmake").read_text(), re.M))
+    # ctest's JSON has no command for a program not built yet; CMake's list has, names in [=[ ]=] or, from 4.5 on, quoted
+    text = (Path(build) / "CTestTestfile.cmake").read_text()
+    listed = dict(re.findall(r'^add_test\((?:\[=*\[|")(.*?)(?:\]=*\]|") "([^"]*)"', text, re.M))
+    unread = chosen(tests(build)).keys() - listed.keys()
+    if unread:
+        sys.exit(f"{build}/CTestTestfile.cmake: no program read for {', '.join(sorted(unread))}")
     names = {Path(listed[name]) for name in chosen(tests(build))}
     print(*sorted(p.name for p in names if p.parent == Path(build).resolve()))
 
