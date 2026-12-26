@@ -429,6 +429,149 @@ static void test_meter_alarm(void) {
     for (int i = 0; i < 2; i++) CHECK(strlen(toasts[i]) < sizeof ((ui_meter_view_t *)0)->toast && gfx_text_width(toasts[i], &font_medium) < GFX_W - 16);
 }
 
+// Pixels of C in the state row (rows 21-36) from X0 on
+static int in_row(uint8_t c, int x0) {
+    int n = 0;
+    for (int y = 21; y < 37; y++) {
+        for (int x = x0; x < GFX_W; x++) n += gfx_get(x, y) == c;
+    }
+    return n;
+}
+
+// The state row: the tags in the current modes too, what is added only where it has room, never into the right-hand
+// items or past the margin
+static void test_meter_state_row(void) {
+    ui_meter_view_t v;
+    memset(&v, 0, sizeof v);
+    v.big = v.have = true;
+    v.battery = 72;
+    strcpy(v.reading, "0.512");
+    for (int mode = 0; mode < 3; mode++) {  // volts, A, mA
+        v.current = mode > 0;
+        v.jack = mode == 2 ? "mA jack" : mode ? "A jack" : 0;
+        ui_meter_draw(&v);
+        int red = in_row(UI_RED, 0), violet = in_row(UI_VIOLET, 0), text = in_row(UI_TEXT, 0), muted = in_row(UI_MUTED, 0);
+        v.autohold = true;  // armed
+        ui_meter_draw(&v);
+        CHECK(in_row(UI_MUTED, 0) > muted + 50 && in_row(UI_RED, 0) == red);
+        v.held = true;
+        ui_meter_draw(&v);
+        CHECK(in_row(UI_RED, 0) > red + 400 && in_row(UI_TEXT, 0) == text);
+        v.autohold = v.held = false, v.hold = true;
+        ui_meter_draw(&v);
+        CHECK(in_row(UI_RED, 0) > red + 200);
+        v.rel = true;
+        ui_meter_draw(&v);
+        CHECK(in_row(UI_VIOLET, 0) > violet + 150 && gfx_get(GFX_W - 1, 10) == (mode ? UI_RED : UI_BG));
+
+        // LIVE, muted, and its value beside every tag; REL's reference gives way
+        strcpy(v.live, "0.515");
+        strcpy(v.rel_ref, "888.888mV");
+        for (int tags = 0; tags < 4; tags++) {
+            v.hold = tags < 2, v.held = v.autohold = tags >= 2, v.rel = tags & 1;
+            CHECK(ui_meter_shows_live(&v));
+            ui_meter_draw(&v);
+            CHECK(in_row(UI_MUTED, 0) > muted + 20 && in_row(UI_TEXT, GFX_W - 8) == 0);
+        }
+        strcpy(v.live, "-188888.888mV");  // no room for the value: no word either, and the reference is back
+        CHECK(!mode || !ui_meter_shows_live(&v));
+        ui_meter_draw(&v);
+        CHECK(!mode || in_row(UI_MUTED, 0) == muted);
+        v.hold = v.held = v.autohold = v.rel = false;
+        v.live[0] = 0;
+        CHECK(!ui_meter_shows_live(&v));
+    }
+    // In mA with auto hold, the loop's widest text: nothing past the margin, its state always; a percentage leaves room for LIVE with Hold
+    v.autohold = v.held = true;
+    strcpy(v.loop, "-40.0" UI_DEGREE "C -5.0% FAULT LO");
+    ui_meter_draw(&v);
+    CHECK(in_row(UI_TEXT, GFX_W - 60) > 60 && in_row(UI_TEXT, GFX_W - 8) == 0);
+    v.held = v.autohold = false, v.hold = true;
+    strcpy(v.loop, "50.0%"), strcpy(v.live, "12.016");
+    CHECK(ui_meter_shows_live(&v));
+    v.live[0] = v.loop[0] = 0, v.hold = v.current = false, v.jack = 0;
+
+    // The limits with room, and without: the row as it is without them. In the alarm's colour
+    v.alarm = METERALARM_WATCH;
+    strcpy(v.dbm, "-88.8dBm 600" UI_OHM);
+    v.autohold = true;
+    ui_meter_draw(&v);
+    int text = in_row(UI_TEXT, 0);
+    strcpy(v.limits, "<90.125 >110.25V");
+    ui_meter_draw(&v);
+    CHECK(in_row(UI_TEXT, 0) == text);
+    v.dbm[0] = 0;
+    ui_meter_draw(&v);
+    CHECK(in_row(UI_TEXT, GFX_W / 2) > 100 && in_row(UI_ACCENT, 0) == 0);
+    v.alarm = METERALARM_HIGH;
+    ui_meter_draw(&v);
+    CHECK(in_row(UI_TEXT, 0) == 0 && in_row(UI_ACCENT, GFX_W / 2) > 100);
+    v.big = false;  // over the trend only alone: the colour runs
+    ui_meter_draw(&v);
+    CHECK(in_row(UI_ACCENT, GFX_W / 2) > 100);
+    v.rel = true;
+    ui_meter_draw(&v);
+    CHECK(in_row(UI_ACCENT, 0) == 0);
+}
+
+// The low battery on current's red bar: its red icon on the usual bar's colour, and only then
+static void test_meter_low_battery(void) {
+    ui_meter_view_t v;
+    memset(&v, 0, sizeof v);
+    v.current = true;
+    v.battery = 12;
+    for (int low = 0; low < 2; low++) {
+        v.battery_low = low;
+        ui_meter_draw(&v);
+        int ground = 0;
+        for (int y = 0; y < UI_STATUS_H - 1; y++) {
+            for (int x = GFX_W - 21; x < GFX_W; x++) ground += gfx_get(x, y) == UI_BG;
+        }
+        CHECK(low ? ground > 80 : ground == 0);
+        CHECK(!low || (gfx_get(GFX_W - 19, 5) == UI_RED && gfx_get(GFX_W - 20, 5) == UI_BG));  // the icon's corner
+    }
+}
+
+// Min, Avg, Max (and N over the trend) stand at the same places in the same font whatever the unit and the values, clear
+// of the unit, of each other and of the soft keys
+static void test_meter_stats(void) {
+    static const char *const units[] = {"V", "mV", "A", "mA", UI_OHM, "k" UI_OHM, "M" UI_OHM, "nF", UI_MICRO "F", "mF", "Hz", "kHz", "MHz", UI_DEGREE "F", "%RH", "psi"};
+    static const char *const values[] = {"-188.88", "0.00", "8.88MHz", "-880kHz", ("-88M" UI_OHM), "12.345", "----"};
+    static uint8_t first[240][GFX_W];
+    for (int big = 0; big < 2; big++) {
+        int top = big ? 190 : 116, rows = big ? 16 : 15;  // the row's text, descenders and all
+        for (unsigned i = 0; i < sizeof units / sizeof units[0]; i++) {
+            for (unsigned k = 0; k < sizeof values / sizeof values[0]; k++) {
+                ui_meter_view_t v;
+                memset(&v, 0, sizeof v);
+                v.big = big, v.have = true, v.current = i & 1;
+                strcpy(v.reading, "-188.88"), strcpy(v.unit, units[i]);
+                v.n = k & 1 ? 7 : 888888;
+                strcpy(v.min, values[k]), strcpy(v.avg, values[k]), strcpy(v.max, values[k]);
+                ui_meter_draw(&v);
+                int moved = 0, others = 0, gap = 0, least = GFX_W;
+                bool value = false;
+                for (int x = 0; x < GFX_W; x++) {
+                    bool label = false, text = false;
+                    for (int y = top; y < top + rows; y++) {
+                        uint8_t c = gfx_get(x, y);
+                        if (!i && !k) first[y][x] = c;
+                        moved += (c == UI_MUTED) != (first[y][x] == UI_MUTED);
+                        label |= c == UI_MUTED, text |= c == UI_TEXT;
+                        others += c == UI_RED;  // the unit's, in a current function
+                    }
+                    if (label && value && gap < least) least = gap;
+                    if (label) value = false;
+                    if (text) value = true;
+                    gap = label || text ? 0 : gap + 1;
+                }
+                CHECK(moved == 0 && others == 0 && least >= 5);
+                if (moved || others || least < 5) printf("  big %d %s %s: moved %d, unit %d, gap %d\n", big, units[i], values[k], moved, others, least);
+            }
+        }
+    }
+}
+
 static void test_meter_screen(void) {
     char b[16];
     ui_meter_text(b, sizeof b, "kOHM");
@@ -1350,6 +1493,9 @@ int main(void) {
     test_meter_units();
     test_meter_screen();
     test_meter_alarm();
+    test_meter_low_battery();
+    test_meter_state_row();
+    test_meter_stats();
     test_gen_screen();
     test_softkey_fit();
     test_readout_fit();

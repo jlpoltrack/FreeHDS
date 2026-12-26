@@ -129,14 +129,30 @@ static void eng(char *out, size_t n, double v, enum meter_base base) {
     ui_meter_text(out, (int)n, buf);
 }
 
-// A statistic in the reading's unit and decimals (shown beside the digits, not repeated): the readings since a manual
-// range change share one range, and after an autorange step they stay comparable at a glance
-static void stat(char *out, size_t n, double value, const struct meter_session *s) {
+static const char *const base_units[] = {"V", "A", UI_OHM, "F", "Hz"};
+
+static int digits_in(const char *t) {
+    int n = 0;
+    for (; *t; t++) n += *t >= '0' && *t <= '9';
+    return n;
+}
+
+// A statistic in the reading's unit (not repeated) and decimals. Its place on the screen is fixed, so one from a much higher
+// range gets fewer decimals, to five digits, then its own unit and three digits (two and a sign)
+static void stat(char *out, size_t n, double value, const struct meter_session *s, enum meter_base base) {
     if (!s->n || !s->have || s->last.scale <= 0 || value != value) {
         copy(out, n, "----");
         return;
     }
-    meterfmt_fixed(out, (int)n, value / s->last.scale, s->last.decimals);
+    double v = value / s->last.scale, a = v < 0 ? -v : v;
+    int decimals = s->last.decimals;
+    do meterfmt_fixed(out, (int)n, v, decimals);
+    while (digits_in(out) > 5 && decimals-- > 0);
+    if (digits_in(out) <= 5) return;
+    double step = 1;
+    while (a / step >= (v < 0 ? 99.5 : 999.5)) step *= 10;
+    a = (double)(int)(a / step + 0.5) * step * s->last.scale;
+    ui_fmt_si_short(out, (float)(v < 0 ? -a : a), base_units[base]);
 }
 
 // The voltage warning: its settings (Settings > Meter, SYST:DMM:CONT WARNING...) and its state, moved per U15 frame
@@ -175,6 +191,28 @@ static void loop_fill(ui_meter_view_t *v, const struct meter_session *s) {
     }
 }
 
+// While S is held: the live reading as the digits would show it, with its unit if that isn't theirs
+static void live_fill(ui_meter_view_t *v, const struct meter_session *s) {
+    struct meter_decoded d;
+    if (!meter_fed(&d) || !d.valid || d.func != s->func || !s->have || meter_link() != METER_LINK_OK) return;
+    struct meter_session l;
+    meter_session(&l);
+    l.hold = false;
+    meterfmt_session_feed(&l, &d);
+    int32_t clamp = meter_ui_clamp_in(l.func);
+    if (clamp) meterclamp_session(&l, clamp);
+    char b[24];
+    copy(b, sizeof b, l.text);
+    bool unit = !l.ol && strcmp(l.last.unit, s->last.unit);
+    struct meterloop_out o;
+    if (meter_ui_loop() && loop_eval(s, &o) && loop_in_digits(&o) && loop_eval(&l, &o)) {
+        unit = !loop_in_digits(&o);  // OPEN has no value: its mA
+        if (!unit) meterloop_value(b, sizeof b, &loop_cfg, &o);
+    }
+    if (unit) copy(b + strlen(b), sizeof b - strlen(b), l.last.unit);
+    ui_meter_text(v->live, sizeof v->live, b);
+}
+
 // The limit alarm: judged every CHECK_MS on the meter screen, on what the big digits show
 static struct meteralarm alarm_cfg;
 static enum meteralarm_state alarm_state;
@@ -204,6 +242,29 @@ static void alarm_input(struct meteralarm_in *in, const struct meter_session *s)
         in->value = o.value;
         in->digit = loop_cfg.flags & METERLOOP_F_WHOLE ? 1.0f : 0.1f;
     }
+}
+
+// MARK and thousandths V without the zeros at its end: ">5", "<-0.25"
+static size_t limit(char *out, char mark, int32_t v) {
+    *out = mark;
+    ui_fmt_fixed(out + 1, v, 3);
+    size_t n = strlen(out);
+    while (out[n - 1] == '0') n--;
+    if (out[n - 1] == '.') n--;
+    out[n] = 0;
+    return n;
+}
+
+// What sets it off: "<" below the low limit, ">" above the high one, the unit once
+static void limits_fill(ui_meter_view_t *v) {
+    int32_t low = alarm_cfg.low, high = alarm_cfg.high;
+    if (alarm_cfg.mode == METERALARM_OUTSIDE && low > high) low = alarm_cfg.high, high = alarm_cfg.low;
+    char *p = v->limits;
+    if (alarm_cfg.mode != METERALARM_ABOVE) p += limit(p, '<', low);
+    if (alarm_cfg.mode == METERALARM_OUTSIDE) *p++ = ' ';
+    if (alarm_cfg.mode != METERALARM_BELOW) p += limit(p, '>', high);
+    bool loop = meteralarm_qty(&alarm_cfg) == METERALARM_LOOP;
+    copy(p, sizeof v->limits - (size_t)(p - v->limits), loop ? meterloop_unit(&loop_cfg) : meteralarm_unit_names[alarm_cfg.unit]);
 }
 
 static void alarm_judge(uint32_t now) {
@@ -241,11 +302,10 @@ static void hv_update(uint32_t now) {
     if (meter_link() == METER_LINK_OK) meterfmt_hv_update(&hv_state, &d, hv_dc, hv_ac);  // stale: kept
 }
 
-// N for the view, V's other fields filled: every frame from U15 raises it, so it moves twice a second and not while its
-// row has no room for it; at once from 0 or when it starts again
-static uint32_t shown_count(const ui_meter_view_t *v, uint32_t n, uint32_t now) {
-    if (n < count || (n && !count) ||
-        (n != count && now - count_at >= COUNT_MS && (ui_meter_shows_n(v, n) || ui_meter_shows_n(v, count)))) {
+// N for the view: every frame from U15 raises it, so it moves twice a second and not while the big view hides it; at once
+// from 0 or when it starts again
+static uint32_t shown_count(uint32_t n, uint32_t now) {
+    if (n < count || (n && !count) || (!big && n != count && now - count_at >= COUNT_MS)) {
         count = n;
         count_at = now;
     }
@@ -316,6 +376,10 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     }
     if (s.rel) eng(v->rel_ref, sizeof v->rel_ref, s.rel_ref, base);
     if (meter_ui_loop()) loop_fill(v, &s);
+    // The limits (not while held: the alarm watches neither value then) and the live reading: no colour runs are left for
+    // them beside the debug line, nor for the live one over the trend (docs/internals.md)
+    bool held = s.hold || s.held;
+    if (!debug && !held && alarm_state != METERALARM_IDLE) limits_fill(v);
 #if METER_NOTES
     if (meter_failed()) {
         v->note = "FAILED";
@@ -326,14 +390,15 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
         v->note = "MISMATCH";
     }
 #endif
-    stat(v->min, sizeof v->min, s.min, &s);
-    stat(v->max, sizeof v->max, s.max, &s);
-    stat(v->avg, sizeof v->avg, meterfmt_session_avg(&s), &s);
-    v->n = shown_count(v, s.n, now);
+    if (!debug && big && have && held) live_fill(v, &s);
+    if (!ui_meter_shows_live(v)) memset(v->live, 0, sizeof v->live);  // not drawn: all of it out of the view's hash
+    stat(v->min, sizeof v->min, s.min, &s, base);
+    stat(v->max, sizeof v->max, s.max, &s, base);
+    stat(v->avg, sizeof v->avg, meterfmt_session_avg(&s), &s, base);
+    v->n = shown_count(s.n, now);
     v->bad = st.bad;
     v->debug = debug;
     if (debug) v->frames = st.frames;  // only then: it would redraw the screen on every frame
-    const char *const base_units[] = {"V", "A", UI_OHM, "F", "Hz"};
     if (!big) {  // else not drawn: a trend change mustn't cause a redraw
         v->trend = (ui_trend_t){NULL, NULL, METER_TREND_N, 0, 0, METER_TREND_N,
                                 trend_min_span(&s), base_units[base], meterfmt_span_name(span), UI_CH2};

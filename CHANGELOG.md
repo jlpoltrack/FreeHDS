@@ -8,7 +8,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 - **HDS2202S (200 MHz), experimental,** by FromAtotheZ, PR #7 ([docs/hds2202s.md](docs/hds2202s.md)): the same `app.bin` with an FPGA image of its own records 1 GSa/s on both channels, 32K samples
   each or 64K with one; the firmware starts its converter and clock chip as stock does and knows its front end, 1 and 2 ns/div and its own stock image. With it come the I2C trigger,
-  high resolution and averaging (at up to 1 GSa/s), in simulation only so far. Not on this board: Self calibration's image step. An earlier form ran on its author's scope on 2026-12-23; this one has run on none, and we have no such scope. The probe installers
+  high resolution and averaging (at up to 1 GSa/s). Not on this board: Self calibration's image step. The form before averaging and the curve ran on its author's scope on 2026-12-26, high resolution and the UART trigger among them;
+  I2C and what came since only in simulation, and we have no such scope. The probe installers
   still refuse the board.
   - Each start of its converter ends with a look at its test pattern: after three wrong ones, or without its clock, the scope says "ADC fault"; the meter and the generator go on.
   - Its converter rests after five minutes on the meter or the generator. A converter clock that stops switches the generator's output off and says so.
@@ -20,6 +21,13 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - **`oscupdate.py` and the browser flasher pick the FPGA image for the scope's model:** given both boards' images they send the right one, and never one board's to the other.
 - **A wrong frequency on a slow signal**, from a single false edge in the counter's gate (2 Hz read as 7.8 to 947 Hz on the HDS2202S), gives way to the screen's period or to no value, or is marked `~` where the screen can't tell, with FreeHDS's FPGA image on every model. On the HDS2202S signals above 62.5 MHz read right at 1 us/div and faster; at slow timebases they still read too low ([docs/hds2202s.md](docs/hds2202s.md#frequencies-above-625-mhz)).
 - **The host tools find libusb on Windows** where none is on the `PATH`, from the package `libusb-package`, which `tools/requirements.txt` installs there; without it they say what is missing.
+- **The meter's HOLD, AUTO HOLD and REL show in the current functions too**, after `CURRENT` and the jack: a held or relative current looked live before.
+- **What the leads read while a reading is held:** beside HOLD and AUTO HOLD, `LIVE` with the live reading (`LIVE 12.351`), in the big view
+  ([user guide](docs/user-guide.md#live-beside-hold)).
+- **The limit alarm's limits stand on the meter screen** while it watches and the row has room: `<11.5 >12.6V`.
+- **Min, Avg and Max stand at the same places in the same font in every meter function:** the row shrank and moved where the unit is wide (mA against A). In the big view the unit is now above the
+  row and N is gone; the trend view keeps N, `123k` from 100,000. A value from a much higher range than the reading's is shortened (`4.71MΩ`).
+- **Fixed:** a low battery's red icon couldn't be seen on the red bar of the current functions.
 - Nothing else changes on the other models: the same register writes in the same order, the same loader (V28).
 
 ## 0.26.0 (2026-12-25)

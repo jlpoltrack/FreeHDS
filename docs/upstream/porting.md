@@ -84,6 +84,7 @@ only in the parts that leave the decision standing.
 | 2026-12-24 | The fork takes panel 0.56.0 at once and hides the decoders FreeHDS doesn't have (DMX512, the drone ones, DCF77, SDI-12, SMBus, SWD, cJTAG, I3C) | Owner, PR #9: 0.56.0 offers every protocol to every device and blames an old OpenOSC when one is refused |
 | 2026-12-24 | FreeHDS stays on the fork, not on upstream's device contract (panel 0.55.2, its `COMMANDS.md`), which takes other firmware under its own identity. Look again when the contract is no longer a draft and has decoders | Owner, PR #9: it needs more `SYST:CAP?` fields and a longer `WAV:FRAM?` header, and has no decoders, arbitrary waveform, `WAV:VIEW?`, vernier or files |
 | 2026-12-25 | The serial triggers are `TRIG:MODE UART` and `I2C` with `TRIG:UART:*` and `TRIG:I2C:*`, as `DEC:UART` and `DEC:I2C`; Keysight's `SBUS1` (0.24.0, 0.25.0) is gone, no alias kept | Owner: there is one bus only, and SBUS is a radio-control protocol's name in the panel |
+| 2026-12-26 | Min/Avg/Max in one font at the same places in every meter function | Owner: the row shrank in mA against A |
 
 ## The OpenOSC Panel (Fyfar/openosc-panel)
 

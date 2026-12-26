@@ -556,12 +556,15 @@ the dotted strips of then gave the default screen 9,100-9,900 runs, the 8,192nd 
 probe compensation's readings, runs going on over a row's end and no longest run, at pixel 66051, as first worked out. So the coding
 fits, but its rules are inferred. `ui_preview` (`tests/lcd_runs.h`) fails when a screen passes 8,192, with
 a new run at each row's start to be safe (at most 239 more): all previews, every menu page, and `full-*`, the widest texts
-with everything on (the Trigger page with our gateware's rows, up to 8,249, is only counted: stock's never shows it). The fullest are 8,126 (generator), 8,088 (meter with its debug line) and 8,081 (Meter menu). What keeps them there:
+with everything on (the Trigger page with our gateware's rows, up to 8,249, is only counted: stock's never shows it). The fullest are 8,181 (the 4-20mA loop menu over the meter with long limits), 8,171 (meter with a clamp, REL and its debug line) and 8,126 (generator). What keeps them there:
 
 - The strips' texts stand on solid black patches, one an item, the trace showing all round them (since 2026-12-25; before, outlined text over panel colour on every other row, a loud stripe pattern over a dense
   trace, and past 5 rows' worth a solid panel). That costs at most about 700 runs a row, near the solid panel's. `strip_load` counts strips, decode strip, toast and, as one row, references the MCU draws (they show between the patches): past 7 rows' worth the measurements give way to the cursors'
   readout, the decode strip and the toast. None under a message box.
 - A toast over a menu takes its cards' place. The trim results are in the 12 px font.
+- Over the trend the meter's state row leaves out what is new since 2026-12-26: the live reading beside a held one, and the alarm's
+  limits beside REL, a clamp, the loop or dBm. With the debug line both are left out of the big view too. `full-meter-*` draw the fullest of what is left.
+  **Still past the limit, and older than that:** the 4-20mA loop menu under the fullest top bars ([todo.md](todo.md), "Colour runs under the meter's menus"); `ui_preview` leaves those menus out.
 - The meter's trend is drawn as bars of 1-32 readings, the fewest that keep it under its share (`ui_trend`'s MOST).
 
 **Not bounded:** lines that follow the signal. A saved reference drawn by the MCU takes two runs a row for each edge: a
@@ -575,7 +578,7 @@ the FPGA's own and come faster (the owner's bench script `fpgarate.py`, 2026-12-
 119 a second at 5 us and 100 us/div (the read-back waits about 7 ms for the next one), 61 at 1 ms/div, then one capture per
 about 1.33 screen spans (16 divisions of time: 79 ms at 5 ms/div, 160 ms at 10 ms/div, 804 ms at 50 ms/div). Whether the
 panel shows every one depends on its own refresh, not measured. The meter's N, which each of U15's 20 frames a second raises, is taken into the view at most
-twice a second and not at all while its row has no room for it (`shown_count` in `meter_ui.c`; the big view mostly hasn't); to 0 and from it at once. So a steady
+twice a second and not at all in the big view, which doesn't show it (`shown_count` in `meter_ui.c`); to 0 and from it at once. So a steady
 reading redraws nothing there; before 2026-12-25 it drew the same picture 20 times a second. The log reports the first frame of
 each screen once (`ui: scope draw N us = clear a + fill b + text c + rest d`, `ui_time.c`: DWT cycles, split by `gfx.c`;
 since the bands N covers painting all five bands and sending them, and rest includes the send);
@@ -658,6 +661,10 @@ taken. While nothing is held the display follows the live reading without statis
 and returns true, on which `meter.c` pulses the FPGA buzzer register `0xAB` for `BEEP_MS` (stock's beep routine `0802E084`: 1, a
 delay, 0; the duration is ours and the effect on this unit not yet heard). `autohold` is a mode: `meterfmt_session_restart` (a new function) keeps it. The tap of Play in
 the meter does what it did (the manual hold) and `meter_ui_hold` takes it back when the key is held, so the hold toggles the mode only; the trend stops while a reading is held.
+
+**The state row** (`meter_screen.c`): `row_fit` lays it out from the measured widths and `state_row` draws that; after `CURRENT` and the jack it is in 12 px, and wholly so with a hold tag and REL or the loop.
+The live reading (`meter_ui.c` `live_fill`) is the last frame the session was offered (`meter_fed`) fed to a copy of the held session, so range, relative, clamp and loop treat it as they do the digits, and the
+session itself isn't touched. Where it has no room (`ui_meter_shows_live`) it isn't in the view either, so it redraws nothing.
 
 **Trend** (`meterfmt_trend_*`, `meter_ui.c`): a ring of 240 columns, each the lowest and highest reading in its slice of the span
 (42 ms, 250 ms, 2.5 s or 15 s for 10 s, 1 min, 10 min, 1 h), so the memory is the same for every span (1,960 bytes, in the record buffer's
