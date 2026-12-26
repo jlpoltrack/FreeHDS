@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "board.h"
+#include "boardmap.h"
 #include "lcd.h"
 #include "log.h"
 
@@ -17,11 +18,14 @@ static int fails;
         }                                                         \
     } while (0)
 
+static struct boardmap board = {.panel_port = FPGA_PANEL};
+const struct boardmap *boardmap_now = &board;
 static uint16_t fc[64];
-static int n;
+static int n, port_seen;
 void fpga_write(uint8_t index, uint16_t value) {
-    if (index == FPGA_PANEL && n < 64) fc[n++] = value;
+    if ((index == FPGA_PANEL || index == board.panel_port) && n < 64) fc[n++] = value, port_seen = index;
 }
+uint16_t fpga_read(uint8_t index) { (void)index; return 0; }  // stock's gateware: no ID
 static uint16_t port;
 volatile uint16_t *fpga_reg(uint8_t index) { (void)index; return &port; }
 uint32_t board_millis(void) { static uint32_t t; return t++; }
@@ -40,6 +44,13 @@ int main(void) {
     CHECK(n == 48 && fc[0] == 0x1009 && fc[1] == 0x1140 && fc[5] == 0x1540 && fc[47] == 0x6500);
     lcd_panel_late();
     CHECK(n == 48 && lcd_backlight_extra() == 0);
+
+    CHECK(port_seen == FPGA_PANEL);
+    board.panel_port = 0xFD;  // the 1 MB board under stock's image
+    n = 0;
+    lcd_init();
+    CHECK(n == 48 && port_seen == 0xFD);
+    board.panel_port = FPGA_PANEL;
 
     record(0, 1, 0, 0);  // the second list: three other values
     lcd_init();
