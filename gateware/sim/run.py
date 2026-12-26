@@ -93,7 +93,7 @@ def bench_files(name):
     models = sorted(str(p) for p in (GW / "sim/models").glob("*.v"))
     if forms:                                   # without the tops and cores: they hold the blocks with all their ports
         rtl = [f for f in rtl if not re.search(r"(^fh_.*|_top\.v|_core\.v)$", pathlib.Path(f).name)
-               and pathlib.Path(f).name not in LS_STANDS_FOR] + [str(GW / "sim/ls_forms.v")]
+               and pathlib.Path(f).name not in LS_STANDS_FOR] + [str(GW / "sim/ls_forms.v"), str(OUT / "meas_chan_shared.v")]
     shared = [str(GW / "sim/tb/tb_top.v")] if name == "benchtop" else []
     return [str(GW / f"sim/tb/tb_{base}.v"), *shared, str(GW / "sim/tb/mcu_bus.v"), *rtl, *vendor, *models]
 
@@ -456,6 +456,7 @@ def main():
         ap.error(f"unknown test; there are {', '.join(tests)}")
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{BUILD_ID:08X}\n")
+    (OUT / "meas_chan_shared.v").write_text((GW / "rtl/meas_chan.v").read_text().replace("module meas_chan ", "module meas_chan_shared "))
     names = a.tests or tests
     captures = a.captures or (QUICK_CAPTURES if a.quick else 1000)
     pictures = QUICK_PICTURES if a.quick else TRACE_PICTURES
