@@ -11,8 +11,8 @@ The HDS252 (50 MHz) is known only from Owon's firmware, which has limits for a "
 
 | | HDS25, 242, 272 (with or without S) | 100 MHz, early (`HDS2102x_1`) | 100 MHz (`HDS2102x_LS`) | 200 MHz (`HDS2202x_LS`) |
 |---|---|---|---|---|
-| ADC | MXT2088 | HMCAD1511 | LS08D1500 | LS08D1500, clocked by an IDT 8V97051 (OpenHDS) |
-| Top rate, one channel | 250 MS/s | 500 MS/s | 500 MS/s | 1 GS/s, also with two |
+| ADC | MXT2088 | HMCAD1511 | LS08D1500, clocked by the FPGA ([hds2102.md](hds2102.md#clocks)) | LS08D1500, clocked by an IDT 8V97051 (OpenHDS) |
+| Top rate, one channel | 250 MS/s | 500 MS/s (250 with two) | 500 MS/s, also with two | 1 GS/s, also with two |
 | ADC and clock setup at boot (`FE`/`FF` writes) | none | 34 | 44 | 44 |
 | FPGA | EG4X20, the same image on all with V8 firmware | same chip ID, another image | same chip ID, another image | EG4X20, another image |
 | FreeHDS | HDS25S, HDS242S (the newer one with 1 MB [too](#the-1-mb-boards)); the others prepared, untested | no | no | HDS2202S: experimental, with its own FPGA image, not run by us, no installer ([hds2202s.md](hds2202s.md)); without the S untested |
@@ -150,7 +150,7 @@ The LS08D1500 boards share much: the same CPU program (V4.7.1 for the HDS2102S_L
 beyond the other models:
 
 - the ADC and clock setup over `FE`/`FF`, and gain set in the ADC instead of by `59`/`5A`/`D0`
-- its own V/div codes in `2A`/`58` with the channels swapped, `2E` inverted, the ADC re-aligned when the scope screen opens
+- the channels swapped in `2A`/`58`, with V/div codes of its own on the 200 MHz model, `2E` inverted, the ADC re-aligned when the scope screen opens
 - window, trigger-delay and rate tables for 4 samples per FPGA clock, and for 8 on the 200 MHz model
 - on the 200 MHz model, its clock chip and its faster front end (BUF802)
 
@@ -164,6 +164,6 @@ such a scope: the device ID (`0x414`) and flash size (512), the pads, PA1 and th
 the change is one alternative, `^HDS2(-25-2|-25|42|52|72)S?_1$|^HDS2202S_LS$`, in both `MODEL_RE`, with their tests; `backup.py` could take it earlier, as it writes nothing.
 
 The 100 MHz LS board isn't ported: `src/model.c` doesn't know its string, so the installers refuse it, and a firmware that got there all the same would treat it as an HDS25 but install no FPGA image.
-The converter is the same, so `adc_ls.c` and the image are where a port would start, with four samples a clock.
+The converter is the same, so a port would start from `adc_ls.c` and the HDS2202S's image, with four samples a clock: what is known and the design, [hds2102.md](hds2102.md).
 
-The early HMCAD1511 board is a third variant: the HDS25's V/div codes, but its own ADC setup. Each needs a unit to test on.
+The early HMCAD1511 board is a third variant: the HDS25's V/div codes, but its own ADC setup and balls ([hds2102.md](hds2102.md#the-early-board)). Each needs a unit to test on.

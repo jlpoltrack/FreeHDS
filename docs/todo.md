@@ -131,6 +131,11 @@ We have none ([hds2202s.md](hds2202s.md)): these need a contributor's scope.
   input (DC against GND coupling tells), the noise of an open input at 100 mV/div and up against the limit of 30 counts, and the largest offset of other units against 30. Tighten both limits (`selfcal.c`) once known.
 - Bandwidth, the measured rates' accuracy, and any second unit.
 
+## HDS2102
+
+- **A 100 MHz scope, or its owner:** nothing of ours runs on one. What Owon's files say, the design and the open questions: [hds2102.md](hds2102.md). Wanted first: the converter's data sheet (LS08D1500), a full backup of
+  such a scope, and the owner's word on an image for a board without bench stages (AGENTS.md has no exception for it).
+
 ## BLE bridge (`bridge/`)
 
 - **Clock drift while off** (2026-12-04, [bridge-ota.md](bridge-ota.md) "Clock"): the 17.5 MHz RC / 256 and the learned
