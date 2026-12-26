@@ -1,6 +1,7 @@
 # Several FPGA images: plan
 
-**Deferred** (owner, 2026-12-25): a second image frees too little for what it costs. Wished for next: a CAN trigger; SPI less, with two channels only.
+**Deferred** (owner, 2026-12-25): a second image frees too little for what it costs. No CAN trigger either (the same day): **the boards should have the same features, whatever their ADC**, so a new one
+goes in only where the fullest image takes it too, and the HDS2202S's, at 91 % of the slices with I2C and CIC2, is full. SPI is wanted less still, with two channels only.
 
 Proposed 2026-12-23, nothing built. Today one image of ours holds every feature ([gateware-design.md](gateware-design.md)); this is how a second one would
 be stored, switched to and filled, and when it is worth it.
@@ -69,4 +70,4 @@ already hides what it lacks and keeps its settings.
 ## For the owner to decide
 
 - May Owon's image leave the FPGA's flash once its copy in the data flash is proven (step 6)?
-- What comes second, if anything: the serial triggers (CAN first) or intensity?
+- What comes second, if that is taken up again: the serial triggers (CAN before SPI) or intensity?
