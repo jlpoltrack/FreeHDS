@@ -3,7 +3,7 @@
 // Sample, Peak, Sample stores Sample (review of 87afb7f9: Hi-res came back). The other modules are stubbed.
 // Built with GW_HARNESS (ctest gw_settings): the trigger block under our gateware's Verilated core, applied through
 // scope.c's setters into its registers and collected back unchanged, then changes stored (review of 3b7d0776).
-// Built with LS_BOARD (ctest ls_settings): the HDS2202S's zero trims over a restart, on a fake of its registers.
+// Built with LS_BOARD (ctest ls_settings): the HDS2202S's zero trims and averaging over a restart, on a fake of its registers.
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,7 +74,7 @@ void fpga_write(uint8_t r, uint16_t v) { gw_write(r, v); }
 static uint16_t features = 0xFFFF;  // as an image without some of them has it
 uint16_t fpga_read(uint8_t r) { return r == 0x0F ? gw_read(r) & features : gw_read(r); }
 #elif defined LS_BOARD
-static uint16_t regs[256], id0;
+static uint16_t regs[256], id0, features = SCOPE_HW_FEATURES_LS;
 uint32_t board_millis(void) { return now++; }
 void fpga_write(uint8_t r, uint16_t v) { regs[r] = v; }
 uint16_t fpga_read(uint8_t r) {
@@ -83,7 +83,7 @@ uint16_t fpga_read(uint8_t r) {
         case 0x04: return SCOPE_HW_ID1_IS;
         case 0x05: case 0x3B: case 0x49: case 0x4E: return 1;
         case 0x08: return 3;
-        case 0x0F: return SCOPE_HW_FEATURES_LS;
+        case 0x0F: return features;
         default: return r >= 0x60 && r < 0x70 ? regs[r] : 0;
     }
 }
@@ -338,6 +338,19 @@ int main(void) {
     CHECK(scope_can_selfcal() && ilv_is_zero(scope_ilv()));
     settings_set_own_trims(&s, &c);
     CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+    // Averaging, 2 of them: taken up again; under the image before it Sample, what is stored kept for the next one with it
+    CHECK(scope_set_acq(SCOPE_ACQ_AVG) && scope_set_averages(1));
+    settle();
+    for (int k = 0; k < 3; k++) {
+        features = k == 1 ? SCOPE_HW_FEATURES_LS & ~SCOPE_HW_F_AVERAGE : SCOPE_HW_FEATURES_LS;
+        scope_set_acq(SCOPE_ACQ_SAMPLE);  // scope.c's boot state
+        power_on(stock_record, SCOPE_HW_ID0_IS);
+        CHECK(scope_acq() == (k == 1 ? SCOPE_ACQ_SAMPLE : SCOPE_ACQ_AVG) && scope_can_average() == (k != 1) && (k == 1 || scope_averages() == 1));
+        scope_set_range_ch(1, k + 2);
+        settle();
+        CHECK(stored_rec().ch1_range == k + 2 && stored_rec().avg == (SETTINGS_V_ON | 1) && strcmp(text_value("acquire_mode="), "average") == 0);
+    }
+    CHECK(scope_set_acq(SCOPE_ACQ_SAMPLE));
     static uint8_t other[0x674];  // another unit
     memcpy(other, stock_record, sizeof other);
     other[0x300] ^= 1;

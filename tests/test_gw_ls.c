@@ -1,8 +1,8 @@
 // The HDS2202S whole: scope.c, scope_hw_fh.c and adc_ls.c on its gateware's Verilated core (gw_model_ls), eight samples of
 // each channel a clock from known streams. The converter's start on the pins; records at every rate, one and two channels,
 // Single and running, value by value against the stream with the trigger on its level; the traces on the panel, the
-// readings, segments and their times, peak's 1 ns glitch, and the ADC's clock lost and back. Its milliseconds are the
-// quick model's; while the converter starts, the test's clock runs ahead.
+// readings, segments and their times, averages, high resolution's words in every mode, peak's 1 ns glitch, and the ADC's
+// clock lost and back. Its milliseconds are the quick model's; while the converter starts, the test's clock runs ahead.
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -40,8 +40,10 @@ static struct { int to; uint32_t word; } sent[400];
 static unsigned n_sent;
 static uint16_t low, pos_dac[2];
 static unsigned shorter = 1;  // zero(): its 160 ms records taken this many times faster behind the backend
-uint16_t fpga_read(uint8_t index) { return gw_read(index); }
+static bool older;  // FEATURES reads as the image before averaging
+uint16_t fpga_read(uint8_t index) { return index == 0x0F && older ? gw_read(index) & (uint16_t)~SCOPE_HW_F_AVERAGE : gw_read(index); }
 void fpga_write(uint8_t index, uint16_t value) {
+    if (older) CHECK(index != 0x28 && !(index == 0x11 && (value & 0x200)));
     if (index == 0x58) low = value;
     if (index == 0x59) ls_adc_word((uint32_t)value << 16 | low);
     if ((index == 0x59 || index == 0x5A) && n_sent < 400) {
@@ -63,11 +65,12 @@ void log_printf(const char *fmt, ...) {
     va_end(ap);
 }
 
-// ---- the streams: a sample every ns, sine or a pulse train ----
+// ---- the streams: a sample every ns, sine, a pulse train or a square with straight edges ----
 
 static struct sig {
     double period, amp, phase;  // ns; counts
     double width;               // > 0: a pulse this long, from phase on, else a sine
+    double edge;                // > 0: a square whose edges take so long
 } sig[2];
 
 static int8_t sample(int k, int64_t n) {
@@ -75,6 +78,10 @@ static int8_t sample(int k, int64_t n) {
     if (s->amp == 0) return 0;
     double t = fmod((double)n + s->phase, s->period);
     if (s->width > 0) return (int8_t)(t < s->width ? s->amp : -s->amp);
+    if (s->edge > 0) {
+        double half = s->period / 2, u = fmod(t, half), v = u < s->edge ? s->amp * (2 * u / s->edge - 1) : s->amp;
+        return (int8_t)lround(t < half ? v : -v);
+    }
     return (int8_t)lround(s->amp * sin(2 * M_PI * t / s->period));
 }
 static int8_t memo[2][65536];
@@ -438,6 +445,176 @@ static void fine(void) {
     slow_signals();
 }
 
+// A host's read right after a change of V/div (zoyi_scpi.c's lease: no scope_poll while it waits): a record with the new
+// gain or none, never the one before under the new scale. The signal is another from the change on
+static bool lease(void) {
+    struct scope_info si;
+    scope_info(&si);
+    uint32_t need = scope_fresh_ms();
+    uint64_t end = gw_time_ns() + 200ULL * gw_ms_ns();
+    while (board_millis() - si.setup_ms < need || scope_busy_ms()) {
+        if (gw_time_ns() > end) return false;
+        scope_relay_poll();
+        gw_run_us(2);
+    }
+    if (!scope_pause(true)) return false;
+    scope_hw->wait_stop();
+    return scope_has_record();
+}
+
+// ---- averages ----
+
+// The record held is an average: each word the stream's sample x 256 but for tol counts, rms of what is left in *rms; both
+// channels of one moment (CH2's period divides CH1's), the trigger within a value of the stream's crossing
+static double crossing(void) {  // where CH1 rises through the level, ns
+    int lev = level_now();
+    for (unsigned n = 0; n < memo_n[0]; n++) {
+        double a = at(0, n), b = at(0, n + 1);
+        if (a < lev && b >= lev) return n + (lev - a) / (b - a);
+    }
+    CHECK(!"a crossing");
+    return 0;
+}
+static double from_crossing(double t) { return remainder(t - crossing(), memo_n[0]); }  // ns
+static void average_check(const char *what, double rate, bool two, double tol, double *rms) {
+    static int16_t got[2][8000];
+    struct scope_window w;
+    scope_window(&w);
+    CHECK(w.len == 8000 && !w.peak && fabs(w.rate_hz - rate) < 1);
+    unsigned step = (unsigned)lround(1e9 / w.rate_hz);
+    fpga_write(0x70, 0);
+    for (uint32_t i = 0; i < w.len; i++)
+        for (int k = 0; k <= two; k++) got[k][i] = (int16_t)fpga_read(0x71);
+    double least = 1e30, worst = 0, sum = 0;
+    int64_t t0 = 0;
+    for (int64_t o = 0; o < memo_n[0]; o++) {
+        double e = 0;
+        for (uint32_t i = 0; i < w.len && e < least; i++) e += fabs(got[0][i] / 256.0 - at(0, o + (int64_t)i * step));
+        if (e < least) least = e, t0 = o;
+    }
+    for (int k = 0; k <= two; k++)
+        for (uint32_t i = 0; i < w.len; i++) {
+            double e = got[k][i] / 256.0 - at(k, t0 + (int64_t)i * step);
+            worst = fabs(e) > worst ? fabs(e) : worst, sum += e * e;
+        }
+    double off = from_crossing((double)t0 + w.trig * step), left = sqrt(sum / (w.len * (1U + two)));
+    printf("%s: %u in, %g MSa/s, %.2f counts off at most, %.2f rms, the trigger %.1f ns off\n", what, fpga_read(0x29), w.rate_hz / 1e6, worst, left, off);
+    CHECK(worst <= tol && fabs(off) <= step);
+    if (rms) *rms = left;
+}
+
+static void lanes_noisy(void *user, uint64_t clock, struct gw_ls *s) {  // +-8 counts, all as likely, where the trigger doesn't look
+    static uint32_t x = 2463534242U;
+    lanes(user, clock, s);
+    for (int k = 0; k < 2; k++)
+        for (int i = 0; i < 8; i++) {
+            x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+            if (abs(s->ch[k][i]) >= 50 && !(ls_adc.on & (k ? 1U : 2U))) s->ch[k][i] = (int8_t)(s->ch[k][i] + (int)((x >> 8) % 17U) - 8);
+        }
+}
+
+static void averages(void) {
+    // Odd periods: a trigger falls on any of a clock's eight samples, yet at 1 GSa/s every capture lies on the one before.
+    // Below that the samples taken differ by up to a value: a sample of slope there
+    static const struct { const char *tb; double rate; } want[] = {{"5.0ns", 1e9}, {"200ns", 1e9}, {"1.0us", 500e6}, {"2.0us", 250e6}, {"5.0us", 125e6 / 2}, {"20us", 125e6 / 5}};
+    CHECK(scope_can_average() && scope_set_acq(SCOPE_ACQ_AVG));
+    for (unsigned k = 0; k < sizeof want / sizeof want[0]; k++)
+        for (int two = 1; two >= 0; two--) {
+            unsigned log2n = 1 + (2 * k + (unsigned)two) % 5;
+            double period = k < 3 ? 2769 : 27690;
+            streams((struct sig){.period = period, .amp = 100, .phase = 13}, (struct sig){.period = period / 3, .amp = 60});
+            scope_set_display(2, two);
+            scope_set_timebase(tb_of(want[k].tb));
+            CHECK(scope_set_averages(log2n));
+            single();
+            CHECK(fpga_read(0x28) == (0x100U | log2n) && (fpga_read(0x11) & 0x3E7) == (two ? 0x200 : 0x201) && fpga_read(0x29) == 1U << log2n);
+            char what[60];
+            snprintf(what, sizeof what, "average of %u at %s, %s", 1U << log2n, want[k].tb, two ? "two channels" : "one");
+            average_check(what, want[k].rate, two, want[k].rate > 9e8 ? 0 : 1 + 2 * M_PI * 100 / period * 1e9 / want[k].rate, NULL);
+        }
+    // Drawn and read as counts, then the noise: N of a Single take it down by the root of N, running by that of 2N - 1
+    scope_set_display(2, false);
+    streams((struct sig){.period = 437, .amp = 80}, NONE);
+    scope_set_timebase(tb_of("200ns"));
+    single();
+    struct scope_window w;
+    scope_window(&w);
+    CHECK(read_all(1, w.len));
+    wait_drawn();
+    unsigned wrong, cols = panel_check(1, 8, w.trig - 148.5 * 8, w.len, &wrong);
+    struct scope_meas m;
+    scope_measure(1, &m);
+    printf("drawn: %u columns, %u wrong, max %d min %d\n", cols, wrong, m.max, m.min);
+    CHECK(cols == 299 && wrong == 0 && m.max == 80 && m.min == -80);
+    streams((struct sig){.period = 2769, .amp = 100, .phase = 13}, (struct sig){.period = 923, .amp = 60});
+    gw_ls_source(lanes_noisy, NULL);
+    scope_set_display(2, true);
+    double plain = 0;
+    for (unsigned i = 0; i < 2769; i++) plain += ((abs(at(0, i)) >= 50) + (abs(at(1, i)) >= 50)) * 24.0;  // 17 levels: 8 x 9 / 3
+    plain = sqrt(plain / 2 / 2769);
+    for (int run = 0; run < 2; run++) {
+        for (unsigned log2n = 2; log2n <= 5; log2n += 3 - (unsigned)run) {
+            CHECK(scope_set_averages(log2n));
+            if (run) {
+                scope_set_sweep(SCOPE_SWEEP_NORMAL);
+                scope_run(true);
+                run_ms(4U << log2n);
+                CHECK((fpga_read(0x11) & 0x280) == 0x200 && fpga_read(0x29) >= 4U << log2n && scope_has_record());
+                scope_run(false);
+                CHECK(until(stopped, 50));
+            } else {
+                single();
+            }
+            double left, root = sqrt((run ? 2U << log2n : 1U << log2n) - (unsigned)run);
+            average_check(run ? "noisy, running" : "noisy, a Single", 1e9, true, 9, &left);
+            printf("  %u of them: %.2f counts of noise, %.1f times less, the root is %.1f\n", 1U << log2n, left, plain / left, root);
+            CHECK(plain / left > 0.85 * root && plain / left < 1.15 * root);
+        }
+    }
+    gw_ls_source(lanes, NULL);
+    // A new V/div while it runs, read at once: no capture of the old gain in the average
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_run(true);
+    run_ms(20);
+    CHECK(scope_has_record() && scope_set_range_ch(1, 2));
+    streams((struct sig){.period = 1539, .amp = 70}, (struct sig){.period = 513, .amp = 60});
+    CHECK(lease());
+    average_check("a new gain, read at once", 1e9, true, 0, NULL);
+    scope_pause(false);
+    CHECK(scope_set_range_ch(1, 3));
+    scope_run(false);
+    CHECK(until(stopped, 500) && scope_has_record());
+    // The mode left, and rolling: plain captures again
+    CHECK(scope_set_acq(SCOPE_ACQ_SAMPLE));
+    slow_signals();
+    scope_set_timebase(tb_of("1.0us"));
+    single();
+    record_check("Sample after it", 1e9, true, 1, false);
+    CHECK(scope_set_averages(SCOPE_AVG_LOG2));
+}
+
+// The image before averaging, loaded while it runs: Sample from then on, the mode not taken, nothing of it written
+static void no_average(void) {
+    CHECK(scope_set_acq(SCOPE_ACQ_AVG));
+    scope_set_display(2, true);
+    scope_set_timebase(tb_of("1.0us"));
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
+    scope_run(true);
+    run_ms(5);
+    gw_write(0x11, 0), gw_write(0x28, 0);  // what an image loaded starts with
+    older = true;
+    scope_restore();
+    start_up();
+    CHECK(up() && !scope_can_average() && scope_acq() == SCOPE_ACQ_SAMPLE);
+    CHECK(!scope_set_acq(SCOPE_ACQ_AVG) && !scope_set_averages(3) && scope_acq() == SCOPE_ACQ_SAMPLE);
+    single();
+    record_check("without averaging", 1e9, true, 1, false);
+    older = false;
+    scope_restore();
+    start_up();
+    CHECK(up() && scope_can_average());
+}
+
 // Segments: every record the stream's, and their times whole periods apart
 static void segments(void) {
     streams((struct sig){.period = 2777, .amp = 100, .phase = 13}, NONE);
@@ -485,22 +662,7 @@ static void peak(void) {
     slow_signals();
 }
 
-// A host's read right after a change of V/div (zoyi_scpi.c's lease: no scope_poll while it waits): a record with the new
-// gain or none, never the one before under the new scale. The signal is another from the change on
-static bool lease(void) {
-    struct scope_info si;
-    scope_info(&si);
-    uint32_t need = scope_fresh_ms();
-    uint64_t end = gw_time_ns() + 200ULL * gw_ms_ns();
-    while (board_millis() - si.setup_ms < need || scope_busy_ms()) {
-        if (gw_time_ns() > end) return false;
-        scope_relay_poll();
-        gw_run_us(2);
-    }
-    if (!scope_pause(true)) return false;
-    scope_hw->wait_stop();
-    return scope_has_record();
-}
+// So V/div after V/div, running and with a Stop at once
 static void ranges(void) {
     static const struct { const char *tb; int range; } t[] = {{"1.0us", 4}, {"1.0us", 2}, {"20us", 3}, {"1.0us", 6}, {"20us", 5}, {"50us", 3}};
     scope_set_display(2, true);
@@ -650,27 +812,38 @@ static int i2c_byte(unsigned v) {  // acknowledged; when its ninth clock rises
     }
     return i2c_n - 3 * I2C_QUARTER;
 }
-static void i2c(void) {
-    static const char *const tbs[] = {"5.0us", "20us"};
+// Two messages 24 us apart, both levels in the middle; the second's last acknowledge, and its STOP
+static const struct scope_i2c i2c_wanted = {.event = SCOPE_IE_DATA, .addr = 0x50, .addr_mask = 0x7F, .value = 0x37, .mask = 0xFF};
+static int i2c_bus(int *stop) {
+    static const uint8_t sends[2][2] = {{0xA0, 0xC3}, {0xA0, 0x37}};
     int ack = 0;
-    CHECK(scope_can_i2c());
     scope_set_display(2, true);
     CHECK(scope_set_source(2));
     scope_set_trigger_uv(0);
     CHECK(scope_set_source(1));
     scope_set_trigger_uv(0);
+    streams((struct sig){.period = 48000, .amp = 1}, (struct sig){.period = 48000, .amp = 1});
+    i2c_n = 0;
+    for (int m = 0; m < 2; m++) {
+        i2c_cell(1, 1), i2c_cell(0, 1), i2c_cell(0, 0);
+        for (int b = 0; b < 2; b++) ack = i2c_byte(sends[m][b]);
+        i2c_cell(0, 0), i2c_cell(0, 1);
+        *stop = i2c_n;
+        while (i2c_n < 24000 * (m + 1)) i2c_cell(1, 1);
+    }
+    return ack;
+}
+static void i2c_done(void) {
+    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE));
+    scope_set_i2c_sda(1);
+    scope_set_trigger_uv(80000);
+    slow_signals();
+}
+static void i2c(void) {
+    static const char *const tbs[] = {"5.0us", "20us"};
+    CHECK(scope_can_i2c());
     for (int swap = 0; swap < 2; swap++) {
-        streams((struct sig){.period = 48000, .amp = 1}, (struct sig){.period = 48000, .amp = 1});
-        static const uint8_t sends[2][2] = {{0xA0, 0xC3}, {0xA0, 0x37}};
-        int stop = 0;
-        i2c_n = 0;
-        for (int m = 0; m < 2; m++) {
-            i2c_cell(1, 1), i2c_cell(0, 1), i2c_cell(0, 0);
-            for (int b = 0; b < 2; b++) ack = i2c_byte(sends[m][b]);
-            i2c_cell(0, 0), i2c_cell(0, 1);
-            stop = i2c_n;
-            while (i2c_n < 24000 * (m + 1)) i2c_cell(1, 1);
-        }
+        int stop, ack = i2c_bus(&stop);
         for (int n = 0; n < i2c_n && swap; n++) {
             int8_t v = memo[0][n];
             memo[0][n] = memo[1][n], memo[1][n] = v;
@@ -679,8 +852,7 @@ static void i2c(void) {
         CHECK(scope_set_trig_kind(SCOPE_TK_I2C));
         for (unsigned k = 0; k < 2 * sizeof tbs / sizeof tbs[0]; k++) {
             bool data = k < 2;
-            CHECK(scope_set_i2c(data ? &(struct scope_i2c){.event = SCOPE_IE_DATA, .addr = 0x50, .addr_mask = 0x7F, .value = 0x37, .mask = 0xFF}
-                                     : &(struct scope_i2c){.event = SCOPE_IE_STOP}));
+            CHECK(scope_set_i2c(data ? &i2c_wanted : &(struct scope_i2c){.event = SCOPE_IE_STOP}));
             scope_set_timebase(tb_of(tbs[k & 1U]));
             single();
             struct scope_window w;
@@ -699,55 +871,109 @@ static void i2c(void) {
         CHECK(!until(stopped, 3));
         scope_run(false);
     }
-    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE));
+    i2c_done();
+}
+// At 1 GSa/s and 250 MSa/s two channels hold 32 us: the trigger within its clock
+static void i2c_fast(void) {
+    static const char *const tbs[] = {"1.0us", "2.0us", "5.0us"};
+    int stop, ack = i2c_bus(&stop);
     scope_set_i2c_sda(1);
-    scope_set_trigger_uv(80000);
-    slow_signals();
+    CHECK(scope_set_trig_kind(SCOPE_TK_I2C) && scope_set_i2c(&i2c_wanted));
+    for (unsigned k = 0; k < sizeof tbs / sizeof tbs[0]; k++) {
+        scope_set_timebase(tb_of(tbs[k]));
+        single();
+        struct scope_window w;
+        scope_window(&w);
+        int64_t t0 = 0;
+        CHECK(fabs(w.rate_hz - (k < 2 ? 1e9 : 250e6)) < 1 && read_all(1, w.len));
+        uint32_t bad = match(0, w.len, (unsigned)lround(1e9 / w.rate_hz), &t0);
+        double t = fmod((double)t0 + w.trig * 1e9 / w.rate_hz, 48000);
+        printf("I2C at %s, %g MSa/s: %lu values differ, the trigger %.1f ns after the acknowledge's clock\n", tbs[k], w.rate_hz / 1e6, (unsigned long)bad, t - ack);
+        CHECK(bad == 0 && fabs(t - ack) <= 8);
+    }
+    i2c_done();
 }
 
-// High resolution: every word is CIC2's sum over the stream, one sample in eight, and the trigger stands on its level
+// ---- high resolution: every word CIC2's sum over the stream, or the plain one, of one sample in eight ----
+
 static double cic2_of(int k, int64_t n, int win) {
     double sum = 0;
     for (int m = 1 - win; m < win; m++) sum += (win - abs(m)) * (double)at(k, n + 8 * m);
     return sum;
 }
+static double sum_of(int k, int64_t n, int win) {
+    double sum = 0;
+    for (int m = 0; m < win; m++) sum += (double)at(k, n + 8 * m);
+    return sum;
+}
+static int window_now(int two) {  // clocks
+    return (int)(fpga_read(0x12) | (uint32_t)fpga_read(0x13) << 16) * (two ? 2 : 1);
+}
+static int16_t words[2][1200];
+static void read_words(int two, uint32_t len) {
+    fpga_write(0x70, 0);
+    for (uint32_t i = 0; i < len; i++)
+        for (int k = 0; k <= two; k++) words[k][i] = (int16_t)fpga_read(0x71);
+}
+// The ns of word 0, from t0 on by step, for which every word is right; the words that differ at the best, 9 for more
+static uint32_t place_words(int k, uint32_t len, int64_t end, int64_t step, bool cic, int win, int64_t *t0) {
+    double scale = ldexp(1, -(fpga_read(0x18) & 63));
+    uint32_t best = 9;
+    for (int64_t o = *t0; o < end && best; o += step) {
+        uint32_t bad = 0;
+        for (uint32_t i = 0; i < len && bad < best; i++) {
+            int64_t n = o + 8LL * win * i;
+            bad += fabs(words[k][i] - (cic ? cic2_of(k, n, win) : sum_of(k, n, win)) * scale) > 0.5001;
+        }
+        if (bad < best) best = bad, *t0 = o;
+    }
+    return best;
+}
+// The shown record's first words, both channels of one moment; where its trigger lies in the stream, ns. grid: ns between
+// the places tried
+static double hires_check(const char *what, int two, bool cic, uint32_t most, int grid) {
+    struct scope_window w;
+    scope_window(&w);
+    int win = window_now(two);
+    uint16_t mode = fpga_read(0x11), shift = fpga_read(0x18);
+    CHECK((mode & 0x20) && shift >> 8 == cic && fabs(w.rate_hz - 125e6 / win) < 1);
+    uint32_t len = w.len < most ? w.len : most;
+    read_words(two, len);
+    int64_t t0 = 0, t1;
+    uint32_t best = place_words(0, len, memo_n[0], grid, cic, win, &t0);
+    t1 = t0;
+    uint32_t other = two ? place_words(1, len, t0 + (int64_t)memo_n[0] * memo_n[1], memo_n[0], cic, win, &t1) : 0;
+    printf("%s, %d channels: windows of %d, %lu and %lu words of %lu differ\n", what, two + 1, win, (unsigned long)best, (unsigned long)other, (unsigned long)len);
+    CHECK(best == 0 && other == 0);
+    return (double)t0 + w.trig * 8 * win;
+}
+// The same with the trigger on CH1's edge, to 1/256 of a value and 1 ns
+static void hires_edge(const char *what, int two, bool cic) {
+    double off = from_crossing(hires_check(what, two, cic, 600, 1));
+    printf("  the trigger %.2f ns off\n", off);
+    CHECK(fabs(off) <= window_now(two) / 32.0 + 1);
+}
+static void hires_signals(void) {  // CH1's edge: 2 counts a ns
+    streams((struct sig){.period = 40000, .amp = 100, .phase = 13, .edge = 100}, (struct sig){.period = 25000, .amp = 60});
+}
+static void hires_done(void) {
+    CHECK(scope_set_acq(SCOPE_ACQ_SAMPLE));
+    slow_signals();
+}
+
 static void hires(void) {
     static const char *const tbs[] = {"20us", "100us", "1.0ms"};
     CHECK(scope_can_hires());
-    streams((struct sig){.period = 40000, .amp = 100, .phase = 13}, (struct sig){.period = 25000, .amp = 60});
+    hires_signals();
     for (unsigned k = 0; k < sizeof tbs / sizeof tbs[0]; k++)
         for (int two = 1; two >= 0; two--) {
             scope_set_display(2, two);
             scope_set_timebase(tb_of(tbs[k]));
             CHECK(scope_set_acq(SCOPE_ACQ_HRES));
             single();
-            struct scope_window w;
-            scope_window(&w);
-            uint16_t mode = fpga_read(0x11), shift = fpga_read(0x18);
-            int win = (int)(fpga_read(0x12) | (uint32_t)fpga_read(0x13) << 16) * (two ? 2 : 1);
-            CHECK((mode & 0x20) && (shift >> 8) == 1 && fabs(w.rate_hz - 125e6 / win) < 1);
-            double scale = ldexp(1, -(shift & 63));
-            fpga_write(0x70, 0);
-            uint32_t len = w.len < 600 ? w.len : 600, best = len + 1;
-            static int16_t got[2][600];
-            for (uint32_t i = 0; i < len; i++)
-                for (int c = 0; c <= two; c++) got[c][i] = (int16_t)fpga_read(0x71);
-            int64_t t0 = 0;
-            for (int64_t o = 0; o < memo_n[0] && best; o++) {
-                uint32_t bad = 0;
-                for (uint32_t i = 0; i < len && bad < best; i++) bad += fabs(got[0][i] - cic2_of(0, o + 8LL * win * i, win) * scale) > 0.5001;
-                if (bad < best) best = bad, t0 = o;
-            }
-            double t = (double)t0 + w.trig * 8 * win, v = at(0, (int64_t)floor(t));
-            uint32_t other = two ? len : 0;  // CH2 of the same moment: one of its periods' offsets
-            for (int64_t o = t0; two && other && o < t0 + 5LL * 40000; o += 40000) {
-                uint32_t bad = 0;
-                for (uint32_t i = 0; i < len && bad < other; i++) bad += fabs(got[1][i] - cic2_of(1, o + 8LL * win * i, win) * scale) > 0.5001;
-                if (bad < other) other = bad;
-            }
-            printf("high resolution at %s, %d channels: windows of %d, %lu and %lu words of %lu differ, %.1f counts at the trigger\n",
-                   tbs[k], two + 1, win, (unsigned long)best, (unsigned long)other, (unsigned long)len, v);
-            CHECK(best == 0 && other == 0 && fabs(v - level_now()) <= 1.1);
+            char what[60];
+            snprintf(what, sizeof what, "high resolution at %s", tbs[k]);
+            hires_edge(what, two, true);
         }
     scope_set_timebase(tb_of("5.0s"));  // past CIC2's windows: the mean, and not a start refused
     scope_run(true);
@@ -761,8 +987,159 @@ static void hires(void) {
     scope_set_timebase(tb_of("1.0us"));  // every sample of a clock kept: no sums there
     single();
     record_check("high resolution at 1 us", 1e9, false, 1, false);
+    hires_done();
+}
+
+// Running by itself (REPEAT), the record a Stop keeps
+static void hires_running(void) {
+    static const char *const tbs[] = {"20us", "100us"};
+    hires_signals();
+    CHECK(scope_set_acq(SCOPE_ACQ_HRES));
+    for (unsigned k = 0; k < 2; k++)
+        for (int two = 1; two >= 0; two--) {
+            scope_set_display(2, two);
+            scope_set_timebase(tb_of(tbs[k]));
+            scope_set_sweep(SCOPE_SWEEP_NORMAL);
+            scope_run(true);
+            uint16_t n0 = fpga_read(0x19);
+            CHECK(fpga_read(0x11) & 0x80);
+            run_ms(k ? 30 : 10);
+            unsigned n = (uint16_t)(fpga_read(0x19) - n0);
+            scope_run(false);
+            CHECK(until(stopped, 50) && n >= 2);
+            char what[60];
+            snprintf(what, sizeof what, "running at %s, %u records", tbs[k], n);
+            hires_edge(what, two, true);
+        }
+    hires_done();
+}
+
+// In segments: each one's words and trigger, whole periods between them
+static void hires_segments(void) {
+    hires_signals();
+    CHECK(scope_set_acq(SCOPE_ACQ_HRES));
+    for (int two = 1; two >= 0; two--) {
+        scope_set_display(2, two);
+        scope_set_timebase(tb_of("20us"));
+        CHECK(scope_set_segments_n(1) && scope_set_segments(true));
+        scope_set_sweep(SCOPE_SWEEP_SINGLE);
+        CHECK(until(stopped, 400));
+        struct scope_segs s;
+        scope_segs(&s);
+        CHECK(s.held == 5);
+        double worst = 0;
+        int64_t t, last = 0;
+        for (unsigned i = 1; i <= s.held; i++) {
+            CHECK(scope_segment_show(i, false) && scope_segment_time(i, &t));
+            double off = remainder((double)(t - last) / 64, 40000);
+            if (i > 1) worst = fabs(off) > worst ? fabs(off) : worst;
+            last = t;
+            hires_edge("a segment", two, true);
+        }
+        printf("segments, %d channels: times off whole periods by %.3f ns at most\n", two + 1, worst);
+        CHECK(worst < 0.1);
+        CHECK(scope_set_segments(false));
+    }
+    hires_done();
+}
+
+// Rolling: the ring's words from its start, at a window that isn't CH1's edge's
+static void hires_roll(void) {
+    streams((struct sig){.period = 65536, .amp = 100, .phase = 13}, (struct sig){.period = 50000, .amp = 60});
+    CHECK(scope_set_acq(SCOPE_ACQ_HRES) && scope_set_roll(SCOPE_ROLL_ON));
+    for (int two = 1; two >= 0; two--) {
+        scope_set_display(2, two);
+        scope_set_timebase(tb_of("20ms"));
+        scope_set_sweep(SCOPE_SWEEP_AUTO);
+        scope_run(true);
+        run_ms(two ? 14 : 8);
+        CHECK((fpga_read(0x11) & 0x60) == 0x60 && fpga_read(0x18) >> 8 == 1);
+        uint32_t count = fpga_read(0x1E) | (uint32_t)fpga_read(0x1F) << 16, len = count / (two ? 2U : 1U);
+        int win = window_now(two);
+        scope_run(false);
+        run_ms(1);
+        len = len > 122 ? 120 : len > 2 ? len - 2 : 0;
+        read_words(two, len);
+        uint32_t bad[2] = {0, 0};
+        for (int k = 0; k <= two; k++) {
+            int64_t t0 = 0;
+            bad[k] = place_words(k, len, memo_n[k], 1, true, win, &t0);
+        }
+        printf("rolling, %d channels: windows of %d, %lu and %lu words of %lu differ\n", two + 1, win, (unsigned long)bad[0], (unsigned long)bad[1], (unsigned long)len);
+        CHECK(len >= 20 && bad[0] == 0 && bad[1] == 0);
+    }
+    CHECK(scope_set_roll(SCOPE_ROLL_AUTO));
+    hires_done();
+}
+
+// The mode, the timebase and CH2 changed in the middle of captures: what is held after is the last setup's, whole
+static void hires_changes(void) {
+    hires_signals();
+    scope_set_display(2, true);
+    scope_set_timebase(tb_of("100us"));
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
     CHECK(scope_set_acq(SCOPE_ACQ_SAMPLE));
-    slow_signals();
+    scope_run(true);
+    for (int k = 0; k < 14; k++) {
+        for (int j = 0; j < 23 * (k + 1) + (k * 7) % 5; j++) scope_poll();
+        if (k % 3 == 2) scope_set_timebase(tb_of(k & 1 ? "20us" : "1.0us"));
+        else CHECK(scope_set_acq(k & 1 ? SCOPE_ACQ_SAMPLE : k & 2 ? SCOPE_ACQ_PEAK : SCOPE_ACQ_HRES));
+        if (k % 5 == 4) scope_set_display(2, !(k & 1));
+    }
+    scope_set_display(2, true);
+    scope_set_timebase(tb_of("100us"));
+    CHECK(scope_set_acq(SCOPE_ACQ_HRES));
+    run_ms(25);
+    scope_run(false);
+    CHECK(until(stopped, 80));
+    hires_edge("after the changes", 1, true);
+    scope_run(true);  // from a running capture to Sample at 1 GSa/s and back
+    run_ms(2);
+    CHECK(scope_set_acq(SCOPE_ACQ_SAMPLE));
+    slow_signals();  // the edge comes too rarely for a record of 32 us to be placed by
+    scope_set_timebase(tb_of("1.0us"));
+    single();
+    record_check("Sample at 1 us after it", 1e9, true, 1, false);
+    hires_signals();
+    CHECK(scope_set_acq(SCOPE_ACQ_HRES));
+    scope_set_timebase(tb_of("20us"));
+    single();
+    hires_edge("and back", 1, true);
+    hires_done();
+}
+
+// The mean forced by SCRATCH: cic.v's plain sum here
+static void hires_mean(void) {
+    static const char *const tbs[] = {"20us", "1.0ms"};
+    hires_signals();
+    fpga_write(0x09, 0x4D4E);
+    CHECK(scope_set_acq(SCOPE_ACQ_HRES));
+    for (unsigned k = 0; k < 2; k++)
+        for (int two = 1; two >= 0; two--) {
+            scope_set_display(2, two);
+            scope_set_timebase(tb_of(tbs[k]));
+            single();
+            hires_edge(k ? "the mean at 1 ms" : "the mean at 20 us", two, false);
+        }
+    fpga_write(0x09, 0);
+    hires_done();
+}
+
+// The I2C trigger in high resolution: the event's place among the filter's values, to two clocks
+static void hires_i2c(void) {
+    static const char *const tbs[] = {"20us", "100us"};
+    int stop, ack = i2c_bus(&stop);
+    scope_set_i2c_sda(1);
+    CHECK(scope_set_trig_kind(SCOPE_TK_I2C) && scope_set_i2c(&i2c_wanted) && scope_set_acq(SCOPE_ACQ_HRES));
+    for (unsigned k = 0; k < 2; k++) {
+        scope_set_timebase(tb_of(tbs[k]));
+        single();
+        double t = fmod(hires_check(k ? "I2C at 100 us" : "I2C at 20 us", 1, true, 1200, 8), 48000);
+        printf("  the trigger %.1f ns after the acknowledge's clock\n", t - ack);
+        CHECK(fabs(t - ack) <= 16);
+    }
+    CHECK(scope_set_acq(SCOPE_ACQ_SAMPLE));
+    i2c_done();
 }
 
 // The scope left stopped for five minutes: the converter goes off (its words on the pins), the core back on its own clock,
@@ -864,7 +1241,11 @@ static void bench(void) {
 }
 
 static const struct { const char *name; void (*fn)(void); } parts[] = {
-    {"start", start}, {"rates", rates}, {"triggers", triggers}, {"running", running}, {"traces", traces}, {"thin", thin}, {"uart", uart}, {"i2c", i2c}, {"hires", hires}, {"fine", fine}, {"segments", segments}, {"peak", peak}, {"ranges", ranges}, {"lost", lost}, {"zero", zero}, {"rest", rest}, {"bench", bench}};
+    {"start", start}, {"rates", rates}, {"triggers", triggers}, {"running", running}, {"traces", traces}, {"thin", thin}, {"uart", uart},
+    {"i2c", i2c}, {"i2c_fast", i2c_fast}, {"hires", hires}, {"hires_running", hires_running}, {"hires_segments", hires_segments},
+    {"hires_roll", hires_roll}, {"hires_changes", hires_changes}, {"hires_mean", hires_mean}, {"hires_i2c", hires_i2c},
+    {"averages", averages}, {"no_average", no_average}, {"fine", fine}, {"segments", segments}, {"peak", peak}, {"ranges", ranges},
+    {"lost", lost}, {"zero", zero}, {"rest", rest}, {"bench", bench}};
 
 int main(int argc, char **argv) {
     boot();

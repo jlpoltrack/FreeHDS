@@ -47,7 +47,7 @@ QUICK_CAPTURES = 300       # tb_acq: 9-11 refused over seeds 1-3, where acq_repo
 
 ORDERS = 3                 # high resolution's filters the design is built with (rtl/fh_regs.vh), --orders
 I2C = 2                    # serial triggers with I2C, --i2c
-AVERAGE = False            # the HDS2202S's blocks with averaging, --average
+AVERAGE = 1                # the HDS2202S's blocks with averaging, --average
 
 
 def tool(name):
@@ -128,7 +128,7 @@ def trial_form(define, name=""):
     """The defines of the I2C form and of averaging on the HDS2202S; the benches of one alone always have it."""
     form = I2C or (2 if name == "i2c" else 0)
     return [f"{define}FH_I2C={form}" if form else f"{define}FH_NO_I2C",
-            *([f"{define}LS_AVERAGE=1"] if AVERAGE or name in LS_AVERAGE else [])]
+            f"{define}LS_AVERAGE={int(bool(AVERAGE or name in LS_AVERAGE))}"]
 
 
 def vl_build(name, jobs):
@@ -368,8 +368,7 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
     if base == "ref" and ok:
         ok, more = ref_model.report(ref_base, ref_cases, (out / "ref.out").read_text().splitlines())
         text += more
-    start_model.FEATURES_MORE = 0x80 if AVERAGE and base == "ls" else 0
-    start_model.FEATURES_LESS = (0 if I2C else 0x2000) | (0 if ORDERS & 2 else 0x4000)
+    start_model.FEATURES_LESS = (0 if I2C else 0x2000) | (0 if ORDERS & 2 else 0x4000) | (0x80 if base == "ls" and not AVERAGE else 0)
     if base == "start" and ok:
         ok, more = start_model.report(r.stdout.splitlines())
         text = "".join(line + "\n" for line in text.splitlines() if not line.startswith(("reg ", "pad "))) + more
@@ -448,7 +447,8 @@ def main():
     ap.add_argument("--i2c", type=int, choices=(0, 1, 2), default=I2C,
                     help="serial triggers: 2 UART and I2C (the image's), or a trial form: 1 without the data byte "
                          "before, 0 UART alone")
-    ap.add_argument("--average", action="store_true", help="the HDS2202S's blocks with averaging, a trial form")
+    ap.add_argument("--average", type=int, choices=(0, 1), default=AVERAGE,
+                    help="the HDS2202S's blocks: 1 with averaging (its image's), or a trial form: 0 without")
     a = ap.parse_args()
     ORDERS = acq_model.ORDERS = a.orders
     I2C, AVERAGE = a.i2c, a.average

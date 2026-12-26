@@ -336,7 +336,8 @@ endforeach()
 if(TARGET gw_model)
   gw_executable(test_gw_ls gw_model_ls test_gw_ls.c ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c ../src/selfcal.c ../src/selfcal_hw.c
     ../src/trigout.c ../src/gen.c ../src/genuser.c ../src/genwave.c)
-  foreach(p start rates triggers running traces thin uart i2c hires fine segments peak ranges lost zero rest bench)
+  foreach(p start rates triggers running traces thin uart i2c i2c_fast hires hires_running hires_segments hires_roll hires_changes hires_mean hires_i2c averages
+      no_average fine segments peak ranges lost zero rest bench)
     add_test(NAME gw_ls_${p} COMMAND test_gw_ls ${p})
     list(APPEND GW_TESTS gw_ls_${p})
   endforeach()
@@ -1061,7 +1062,8 @@ set(LONG_TESTS
   gw_scope_boot_500mv 20 mlog 20 gw_fast_place 19 fpgaflash_full 16 gw_meas_hires_small 16 gw_scope_captures 16
   gw_scpi_trigger_words_mdep_view_axis 16 gw_harness 15 gw_meas_counters 15 gw_meas_hires 15
   gw_scope_older_captures 15 gw_scpi_after_change 15 gw_meas_hires_live 14 gw_zoom_zoom 14
-  gw_hires_edges 70 gw_hires_levels 70 gw_hires_tones 60 gw_hires_limits 20 gw_hires_noise 15)
+  gw_hires_edges 70 gw_hires_levels 70 gw_hires_tones 60 gw_hires_limits 20 gw_hires_noise 15
+  gw_ls_averages 30 gw_ls_hires_roll 26 gw_ls_i2c 25 gw_ls_hires 14)
 set(long "")
 while(LONG_TESTS)
   list(POP_FRONT LONG_TESTS name seconds)

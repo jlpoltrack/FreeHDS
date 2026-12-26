@@ -41,8 +41,7 @@ def _indexes(cell):
     return out
 
 
-FEATURES_LESS = 0           # the doc's bits a trial form lacks (run.py --i2c, --orders)
-FEATURES_MORE = 0           # and one's it has beyond them (--average)
+FEATURES_LESS = 0           # the doc's bits a trial form lacks (run.py --i2c, --orders, --average)
 
 
 def _value(text):
@@ -118,8 +117,8 @@ def plan(doc=None, vh=None):
 def check_regs(lines, doc=None, starts=None):
     """(faults, text) of tb_start's "reg II VVVV" lines against the doc, or against starts (ls_starts)."""
     starts = starts or doc_starts(doc)
-    if (FEATURES_LESS or FEATURES_MORE) and 0x0F in starts:
-        starts = {**starts, 0x0F: (starts[0x0F][0], starts[0x0F][1] & ~FEATURES_LESS | FEATURES_MORE)}
+    if FEATURES_LESS and 0x0F in starts:
+        starts = {**starts, 0x0F: (starts[0x0F][0], starts[0x0F][1] & ~FEATURES_LESS)}
     got = {int(i, 16): v for i, v in re.findall(r"^reg ([0-9a-f]{2}) (\S{4})$", "\n".join(lines), re.M)}
     bad = [f"{i:02X} {n}: not read" for i, (n, _) in sorted(starts.items()) if i not in got]
     for i, (n, want) in sorted(starts.items()):

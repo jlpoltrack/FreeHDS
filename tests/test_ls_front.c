@@ -224,7 +224,7 @@ static void test_rates(void) {
     }
     CHECK(bad == 0, "%u of %u setups wrong", bad, cases);
     CHECK(at_1g > 100, "%u of %u at 1 GSa/s", at_1g, cases);
-    CHECK(!scope_can_average() && !scope_interleaves() && !scope_set_acq(SCOPE_ACQ_AVG), "what this gateware lacks isn't offered, nor taken");
+    CHECK(!scope_can_sinc() && !scope_interleaves() && !scope_set_sinc(true), "what this gateware lacks isn't offered, nor taken");
     CHECK(scope_can_selfcal(), "self calibration's zero step");
     scope_set_acq(SCOPE_ACQ_SAMPLE), scope_set_depth(65536), scope_set_sweep(SCOPE_SWEEP_AUTO);
     CHECK(scope_trig_step_ns() == 8, "the timed kinds' step");
@@ -259,13 +259,57 @@ static void test_hires(bool mean) {
     scope_set_acq(SCOPE_ACQ_SAMPLE), scope_set_sweep(SCOPE_SWEEP_AUTO), scope_set_display(2, true);
 }
 
-// The images up to test 2 have neither CIC2, so no high resolution, nor I2C
+// Averages: 8000 values at the fastest rate that holds 16 divisions, never more than the half they may write, in even numbers;
+// each start says how many, and whether it stops with them; none while rolling
+static void test_average(void) {
+    unsigned bad = 0, averaged = 0, delayed = 0;
+    CHECK(scope_can_average() && scope_set_acq(SCOPE_ACQ_AVG), "offered");
+    for (unsigned k = 0; k < 2 * 2 * scope_timebase_count(); k++) {
+        bool two = k & 1U, single = k & 2U;
+        unsigned log2n = 1U + k % 5U;
+        scope_set_display(2, two);
+        scope_set_sweep(single ? SCOPE_SWEEP_SINGLE : SCOPE_SWEEP_AUTO);
+        scope_set_timebase(k / 4U);
+        scope_set_hoff(k % 3U ? (int32_t)(k * 37U % 301U) - 150 : 40000 + (int32_t)k);  // columns; past the record too
+        CHECK(scope_set_averages(log2n), "%u of them", 1U << log2n);
+        scope_run(true);
+        uint16_t mode = g.reg[0x11];
+        if (mode & 0x40U) {
+            bad += (mode & 0x200U) != 0;
+            continue;
+        }
+        unsigned lg = g.reg[0x2C] & 3U;
+        uint32_t div = g.reg[0x12] | (uint32_t)g.reg[0x13] << 16, words = (uint32_t)g.reg[0x14] + g.reg[0x15];
+        double span = 16.0 * (double)scope_timebase_ns(k / 4U), holds = 8000.0 * 8 * div / (1U << lg);
+        bool fastest = lg == 3 || holds / 2 < span || (div > 1 && holds * (div - 1) / div < span);
+        bool ok = (mode & 0x3E7U) == (two ? 0x200U : 0x201U) && !(mode & 0x10U) == single && words == (two ? 16000U : 8000U) &&
+                  !(g.reg[0x14] & 1U) && !(g.reg[0x15] & 1U) && !(g.reg[0x20] & 1U) && (lg == 0 || div == 1) && holds >= span * 0.99999 && fastest &&
+                  g.reg[0x28] == (log2n | (single ? 0x100U : 0U));
+        averaged++, delayed += (g.reg[0x20] | g.reg[0x21]) != 0;
+        if (!ok && bad++ < 12)
+            printf("%s, %s%s: mode %04X, rate %u, DIV %lu, PRE %u POST %u DELAY %u, AVG_SHIFT %04X\n", scope_timebase_name_of(k / 4U), two ? "two" : "one",
+                   single ? ", Single" : "", mode, lg, (unsigned long)div, g.reg[0x14], g.reg[0x15], g.reg[0x20], g.reg[0x28]);
+    }
+    CHECK(bad == 0 && averaged > 60 && delayed > 20, "%u setups wrong of %u, %u with a delay", bad, averaged, delayed);
+    scope_set_hoff(0), scope_set_averages(SCOPE_AVG_LOG2);
+    scope_set_acq(SCOPE_ACQ_SAMPLE), scope_set_sweep(SCOPE_SWEEP_AUTO), scope_set_display(2, true);
+}
+
+// The images up to test 2 have neither CIC2, so no high resolution, nor I2C; none before averaging takes that
 static void test_older(void) {
     scope_set_acq(SCOPE_ACQ_HRES);
     boot(stock_record, OURS, LS & ~(SCOPE_HW_F_CIC2 | SCOPE_HW_F_I2C));
     run(1200);
     CHECK(!scope_can_hires() && !scope_can_i2c() && scope_acq() == SCOPE_ACQ_SAMPLE, "not offered, and gone after the start");
     CHECK(!scope_set_acq(SCOPE_ACQ_HRES) && !scope_set_trig_kind(SCOPE_TK_I2C), "nor taken");
+    boot(stock_record, OURS, LS);
+    CHECK(scope_set_acq(SCOPE_ACQ_AVG) && scope_set_averages(4), "averaging, then an image without it loaded");
+    g.features = LS & ~SCOPE_HW_F_AVERAGE, g.reg[0x28] = 0, logged[0] = 0;
+    scope_restore();
+    run(1200);
+    CHECK(!scope_can_average() && scope_acq() == SCOPE_ACQ_SAMPLE && !scope_set_acq(SCOPE_ACQ_AVG) && !scope_set_averages(3), "gone, nor taken");
+    CHECK(g.running && !(g.reg[0x11] & 0x200U) && g.reg[0x28] == 0 && strstr(logged, "an older image"), "Sample runs: mode %04X, %s", g.reg[0x11], logged);
+    scope_set_averages(SCOPE_AVG_LOG2);
 }
 
 // 2 and 1 ns a division below the list's 5, as stock has on this scope; the other models end at 5
@@ -550,6 +594,7 @@ int main(void) {
     test_rates();
     test_hires(false);
     test_hires(true);
+    test_average();
     test_fastest();
     run(1200);
     test_lost();

@@ -2,7 +2,7 @@
 // one a start, or with REPEAT one after another, every setting taken at the start. docs/gateware-registers.md: formats.
 // Segments: each record in a slot of its own, with a table entry. A region is (mask, base): addresses wrap in the mask.
 // acquire.v's counterpart for the HDS2202S: a clock brings eight samples of each lane, with ACQ_FAST a record keeps up to
-// all of them. Without interleaved lanes, and averaging only with LS_AVERAGE: a start that asks for one is refused.
+// all of them. Without interleaved lanes (nor averaging where LS_AVERAGE is 0): a start that asks for one is refused.
 `include "ls_regs.vh"
 // ORDERS as acquire.v's, 1 or 3: high resolution is here only with CIC2, and its plain sum then comes from cic.v too
 module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS, parameter AVERAGE = `LS_AVERAGE) (

@@ -103,6 +103,7 @@ class Main(unittest.TestCase):
         own = [int(re.search(rf"^`define {n} \d'd(\d)$", regs[regs.index("`ifndef " + n):], re.M)[1])
                for n in ("FH_HIRES_ORDERS", "FH_I2C")]
         self.assertEqual(tuple(own), gw_build.NORMAL)
+        self.assertRegex((gw_build.GW / "rtl/hds2202s/ls_regs.vh").read_text(), r"(?m)^`define LS_AVERAGE +1$")
         seen = []
 
         def fake_td(work, host, folder):
@@ -110,7 +111,8 @@ class Main(unittest.TestCase):
                          (work / "rtl/fh_regs.vh").read_text().removesuffix(regs)))
             return "failed", None
         bench = dict(gw_build.TOPS, fh_bench_top=dict(gw_build.TOPS["fh_bench_top"], pulls=False))
-        for args in ((), ("--orders", "1"), ("--i2c", "1"), ("--orders", "1", "--i2c", "0")):
+        ls = ("--top", "hds2202s_top")
+        for args in ((), ("--orders", "1"), ("--i2c", "1"), ("--orders", "1", "--i2c", "0"), ls, (*ls, "--average", "0")):
             with tempfile.TemporaryDirectory() as tmp, mock.patch.object(gw_build, "BUILD", Path(tmp)), \
                     mock.patch.object(gw_build, "TOPS", bench), mock.patch.object(gw_build, "td", fake_td), \
                     mock.patch.object(gw_build, "yosys", lambda work, files: True), \
@@ -120,7 +122,11 @@ class Main(unittest.TestCase):
                 gw_build.main()
         orders = "`define FH_HIRES_ORDERS 3'd"
         self.assertEqual(seen, [("1", ""), ("0", orders + "1\n`define FH_I2C 2'd2\n"),
-                                ("0", orders + "3\n`define FH_I2C 2'd1\n"), ("0", orders + "1\n`define FH_NO_I2C\n")])
+                                ("0", orders + "3\n`define FH_I2C 2'd1\n"), ("0", orders + "1\n`define FH_NO_I2C\n"),
+                                ("1", ""), ("0", orders + "3\n`define FH_I2C 2'd2\n`define LS_AVERAGE 0\n")])
+        with mock.patch.object(sys, "argv", ["gw_build.py", "--no-td", "--average", "0"]), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            gw_build.main()             # fh_top always has it
 
     def test_bus_top_sweeps_too(self):
         with mock.patch.object(gw_build, "TOPS", dict(gw_build.TOPS, fh_bus_top=dict(gw_build.TOPS["fh_bus_top"],
