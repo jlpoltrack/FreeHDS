@@ -1231,12 +1231,20 @@ static void bench(void) {
     // As tools/host/adcsweep.py takes one: a Single that the pattern can't trigger, forced until it stops
     CHECK(scope_set_source(2));  // CH1's bad wires here could
     scope_set_trigger_uv(240000);
-    scope_set_sweep(SCOPE_SWEEP_SINGLE);
-    CHECK(!until(stopped, 20) && strncmp(answer(fpga_bench_q_lanes, "2"), "error", 5) == 0);
-    int k = 0;
-    while (!until(stopped, 1) && k++ < 50) CHECK(scope_force_trigger());
-    CHECK(stopped() && sscanf(answer(fpga_bench_q_lanes, "2"), "%ld,%ld", v, v + 1) == 2 && v[0] >= 1000 && v[1] == 0);
-    printf("forced %d times, %ld values\n", k, v[0]);
+    static const struct { const char *tb; uint32_t depth; bool every; } rec[] = {
+        {"1.0us", 32768, true}, {"100ns", 32768, true}, {"100ns", 8000, true}, {"1.0us", 8000, false}, {"10us", 32768, false}};
+    for (unsigned n = 0; n < sizeof rec / sizeof rec[0]; n++) {  // every: the record holds every sample
+        CHECK(scope_set_depth(rec[n].depth));
+        scope_set_timebase(tb_of(rec[n].tb));
+        scope_set_sweep(SCOPE_SWEEP_SINGLE);
+        scope_run(true);
+        CHECK(!until(stopped, 20) && strncmp(answer(fpga_bench_q_lanes, "2"), "error", 5) == 0);
+        int k = 0;
+        while (!until(stopped, 1) && k++ < 50) CHECK(scope_force_trigger());
+        CHECK(stopped() && sscanf(answer(fpga_bench_q_lanes, "2"), "%ld,%ld", v, v + 1) == 2 && v[0] >= 1000);
+        CHECK(rec[n].every ? v[1] == 0 : v[1] > v[0] / 4);
+        printf("%s/div, %lu values set: forced %d times, %ld values, %ld wrong on CH2's bit 0\n", rec[n].tb, (unsigned long)scope_depth(), k, v[0], v[1]);
+    }
     gw_ls_source(lanes, NULL);
 }
 
