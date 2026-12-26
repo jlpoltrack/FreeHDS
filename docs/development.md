@@ -145,6 +145,7 @@ OSS CAD Suite (2026-12-17 used; on PATH, in `$OSS_CAD_SUITE`, or in
     python3 gateware/sim/run.py --quick --sim verilator acq trace   # acq 300 captures, trace 16 pictures and 13 with the curve
     python3 gateware/sim/run.py --orders 1 --sim verilator acq seg       # a trial form: high resolution's sum alone, without cic.v (3 is the image's; 5: CIC3 instead of CIC2, 7: both)
     python3 gateware/sim/cic_model.py      # the filters' figures (gateware-cic.md)
+    python3 gateware/sim/meas_equiv.py     # the HDS2202S's meas_chan.v proven the same as the shared one (Yosys, seconds)
     python3 gateware/sim/run.py --i2c 0 --sim verilator i2ccap uart uartcap       # a trial form: UART alone, without I2C (2 is the image's; 1: without the data byte before)
     python3 tools/gw_build.py              # Yosys, and TD if FREEHDS_TD_HOST and FREEHDS_TD_DIR are set
     python3 tools/gw_build.py --seed 2     # TD's place seed 2 only (by default 0, then 1-3 while timing fails)
