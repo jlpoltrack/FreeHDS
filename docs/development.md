@@ -144,8 +144,9 @@ full `/tmp` fails other programs.
 
 - `host-tests` builds every host test with GCC and runs those not labelled `full` (`ctest -LE full`); `firmware` is the ARM build.
 - `model-build` builds the gateware model's tests and the `full` ones with clang 21 and the model's profile, and `model-tests`
-  runs them on six runners. Verilator is cut out of the pinned OSS CAD Suite (25 MB of 2.3 GB); it and the profile, by the key
-  above, are kept in GitHub's cache.
+  runs them on six arm64 runners (free for a public repo; a part took 115 s there, 300 to 500 s on x64, 2026-12-26). Verilator is
+  cut out of the pinned OSS CAD Suite (25 MB of 2.3 GB). It, the profile (by the key above) and ccache's objects are kept in
+  GitHub's cache; the programs share most of their sources, so ccache saves half the build even when empty.
 - `tools/ci_tests.py` makes the parts from the labels and COSTs in `tests/CMakeLists.txt`, so a new test or model needs no change
   to the workflow; `MODEL_PARTS` there is their number. The last job, `all-tests-ran`, adds up the parts and `host-tests`: it fails
   naming each test that ran in none or in two, failed, or skipped itself without the label `dump` (the nine that need the unit's dump).

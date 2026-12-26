@@ -37,35 +37,50 @@ jobs:
           retention-days: 7
 
   # The gateware model's tests and those labelled "full" (docs/development.md "GitHub's check"): built once by clang with
-  # the model's profile, then spread over MODEL_PARTS runners by tools/ci_tests.py.
+  # the model's profile, then spread over MODEL_PARTS runners by tools/ci_tests.py. On arm64: 2.5 to 4 times faster than x64.
   model-build:
-    runs-on: ubuntu-26.04  # clang-21
+    runs-on: ubuntu-26.04-arm  # with clang-21
     timeout-minutes: 15
     env:
       MODEL_PARTS: 6
-      OSS_CAD_SUITE: ${{ github.workspace }}/build/oss-cad-suite
-      CONFIGURE: cmake -S tests -DCMAKE_C_COMPILER=clang-21 -DGW_PROFILE_DIR=${{ github.workspace }}/build/gw-profile
+      OSS_CAD_SUITE: ${{ github.workspace }}/build/ci-tools
+      CONFIGURE: >-
+        cmake -S tests -DCMAKE_C_COMPILER=clang-21 -DGW_PROFILE_DIR=${{ github.workspace }}/build/gw-profile
+        -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      CCACHE_DIR: ${{ github.workspace }}/build/ccache
+      CCACHE_MAXSIZE: 100M
     outputs:
       parts: ${{ steps.split.outputs.parts }}
     steps:
       - uses: actions/checkout@v7
-      - name: Cache Verilator
+      - name: Cache Verilator and ccache
         uses: actions/cache@v6
         with:
-          path: build/oss-cad-suite
-          key: verilator-oss-cad-suite-20261217-x64
-      # The version the tests are known to pass with (its -Wall is fatal). Only Verilator is kept: 25 MB of 2.3 GB.
-      - name: Fetch Verilator
+          path: build/ci-tools
+          key: ci-tools-oss-cad-suite-20261217-ccache-4.12.3-arm64
+      # Verilator in the version the tests are known to pass with (its -Wall is fatal), without the suite's other 2.3 GB
+      - name: Fetch Verilator and ccache
         run: |
-          if [ ! -x build/oss-cad-suite/bin/verilator ]; then
-            curl -sfL -o /tmp/oss.tgz "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-17/oss-cad-suite-linux-x64-20261217.tgz"
-            echo "a48b60a2752d74f87cca7369001ab3971df047d15a77b5320ff328db7abd9d0c  /tmp/oss.tgz" | sha256sum -c
-            mkdir -p build
-            tar -xzf /tmp/oss.tgz -C build oss-cad-suite/bin/verilator oss-cad-suite/bin/verilator_bin \
+          if [ ! -d build/ci-tools ]; then
+            curl -sfL -o /tmp/oss.tgz "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-17/oss-cad-suite-linux-arm64-20261217.tgz"
+            echo "d43b0f4cb9162713f55211ac9b3aad4c482b3ef83c91ed5cad93968da5a827ff  /tmp/oss.tgz" | sha256sum -c
+            curl -sfL -o /tmp/ccache.tar.xz "https://github.com/ccache/ccache/releases/download/v4.12.3/ccache-4.12.3-linux-aarch64.tar.xz"
+            echo "3ac9c7dc17414aa3b731a8c3bf9a3f785153048efbb597656e2827edb5eac936  /tmp/ccache.tar.xz" | sha256sum -c
+            mkdir -p build/new
+            tar -xzf /tmp/oss.tgz -C build/new --strip-components=1 oss-cad-suite/bin/verilator oss-cad-suite/bin/verilator_bin \
               oss-cad-suite/libexec/verilator_bin oss-cad-suite/share/verilator \
-              oss-cad-suite/lib/ld-linux-x86-64.so.2 oss-cad-suite/lib/libc.so.6 oss-cad-suite/lib/libm.so.6
+              oss-cad-suite/lib/ld-linux-aarch64.so.1 oss-cad-suite/lib/libc.so.6 oss-cad-suite/lib/libm.so.6
+            tar -xJf /tmp/ccache.tar.xz -C build/new/bin --strip-components=1 ccache-4.12.3-linux-aarch64/ccache
+            mv build/new build/ci-tools
           fi
-          build/oss-cad-suite/bin/verilator --version
+          build/ci-tools/bin/verilator --version
+          echo "$PWD/build/ci-tools/bin" >> "$GITHUB_PATH"
+      - name: Cache ccache's objects  # the newest of the branch, else main's
+        uses: actions/cache@v6
+        with:
+          path: build/ccache
+          key: ccache-model-${{ github.sha }}
+          restore-keys: ccache-model-
       - name: Configure
         id: configure
         run: |
@@ -88,6 +103,7 @@ jobs:
       - name: Build
         run: |
           cmake --build build-model --parallel 4 --target $(tools/ci_tests.py programs build-model)
+          ccache -s
           tar -c --exclude=CMakeFiles --exclude='*.a' build-model | zstd -T0 -o programs.tar.zst
       - name: Split
         id: split
@@ -105,7 +121,7 @@ jobs:
 
   model-tests:
     needs: model-build
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 20
     strategy:
       fail-fast: false
