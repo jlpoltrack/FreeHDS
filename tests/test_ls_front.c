@@ -228,10 +228,11 @@ static void test_rates(void) {
     CHECK(scope_trig_step_ns() == 8, "the timed kinds' step");
 }
 
-// High resolution from the timebases that divide 125 MSa/s, else every sample at up to 1 GSa/s
+// High resolution by CIC2, the image's only filter, wherever its window may be (3 to 2^20 - 1 clocks), else Sample's setup
 static void test_hires(void) {
-    unsigned bad = 0, summed = 0, cic2 = 0;
+    unsigned bad = 0, summed = 0, slow = 0;
     CHECK(scope_can_hires() && scope_can_i2c() && scope_set_acq(SCOPE_ACQ_HRES), "offered with CIC2");
+    g.reg[0x09] = 0x4D4E;  // SCRATCH's wish for the mean, which this image lacks
     for (unsigned k = 0; k < 2 * 2 * scope_timebase_count(); k++) {
         bool two = k & 1U;
         scope_set_display(2, two);
@@ -242,15 +243,16 @@ static void test_hires(void) {
         unsigned lg = g.reg[0x2C] & 3U;
         uint32_t win = (g.reg[0x12] | (uint32_t)g.reg[0x13] << 16) * (two ? 2U : 1U), words = (uint32_t)g.reg[0x14] + g.reg[0x15];
         double count = (double)win * ((shift & 0x300U) == 0x100U ? win : 1) / (double)(1ULL << (shift & 63U));
-        bool sums = mode & 0x20U, takes = win >= 3 && win <= 1048576;
-        bool ok = !sums ? shift == 0 : lg == 0 && !(mode & 4U) && (shift >> 8) == takes && count > 0 && count <= 256 && words <= 32768U;
+        bool sums = mode & 0x20U, far = scope_timebase_ns(k / 4U) > 2000000000ULL, wants = scope_timebase_ns(k / 4U) >= 10000 && !far;
+        bool ok = sums == wants && (!sums ? shift == 0 : lg == 0 && !(mode & 4U) && (shift >> 8) == 1 && win >= 3 && win < 1048576 && count > (shift & 63U ? 128 : 0) && count <= 256 && words <= 32768U);
         if (sums && !(mode & 0x40U)) ok = ok && (double)words / (two ? 2 : 1) * win * 8 >= 16.0 * (double)scope_timebase_ns(k / 4U) * 0.99999;
-        summed += sums, cic2 += (shift >> 8) == 1;
+        summed += sums, slow += far;
         if (!ok && bad++ < 12)
             printf("%s, %s: mode %04X, shift %04X, window %lu, %lu words, rate %u, %g a count\n", scope_timebase_name_of(k / 4U),
                    two ? "two" : "one", mode, shift, (unsigned long)win, (unsigned long)words, lg, count);
     }
-    CHECK(bad == 0 && summed > 40 && cic2 > 40, "%u setups wrong, %u of high resolution, %u with CIC2", bad, summed, cic2);
+    CHECK(bad == 0 && summed > 40 && slow >= 8, "%u setups wrong, %u of high resolution, %u too slow for it", bad, summed, slow);
+    g.reg[0x09] = 0;
     scope_set_acq(SCOPE_ACQ_SAMPLE), scope_set_sweep(SCOPE_SWEEP_AUTO), scope_set_display(2, true);
 }
 

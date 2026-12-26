@@ -143,10 +143,10 @@ extern const struct scope_hw *scope_hw;       // the one in use; stock's until s
 #define SCOPE_HW_F_SERIAL 1024U      // 3F, trigger kind 7: UART
 #define SCOPE_HW_F_THIN 2048U        // DD bit 1, a pen of one pixel
 #define SCOPE_HW_F_I2C 8192U         // 3F bit 15: I2C (bit 12: below)
-#define SCOPE_HW_F_CIC2 16384U       // 18 bits 9:8, high resolution's second filter
+#define SCOPE_HW_F_CIC2 16384U       // 18 bits 9:8, high resolution's second filter, with bit 12 its only one
 #define SCOPE_HW_FEATURES_USED 28671U  // this build's: the log names an image that lacks one
 #define SCOPE_HW_F_LS 4096U          // the HDS2202S's image: its ADC's registers at 50-5A, eight samples a clock (docs/hds2202s.md)
-#define SCOPE_HW_FEATURES_LS 0x7D7FU  // and what it has: no averaging, no curve; high resolution only with CIC2
+#define SCOPE_HW_FEATURES_LS 0x7D7FU  // and what it has: no averaging, no curve; high resolution by CIC2 alone
 bool scope_hw_ours(uint16_t id0, uint16_t id1, uint16_t ready);
 bool scope_hw_read_ls(void);    // and of the HDS2202S, whose ADC's registers are others
 bool scope_hw_read_ours(void);  // reads the three in that order; gateware.c's check too

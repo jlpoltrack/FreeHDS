@@ -660,6 +660,7 @@ static double cic2_of(int k, int64_t n, int win) {
 static void hires(void) {
     static const char *const tbs[] = {"20us", "100us", "1.0ms"};
     CHECK(scope_can_hires());
+    fpga_write(0x09, 0x4D4E);  // SCRATCH's wish for the mean: not in this image, so nothing
     streams((struct sig){.period = 40000, .amp = 100, .phase = 13}, (struct sig){.period = 25000, .amp = 60});
     for (unsigned k = 0; k < sizeof tbs / sizeof tbs[0]; k++)
         for (int two = 1; two >= 0; two--) {
@@ -695,6 +696,16 @@ static void hires(void) {
                    tbs[k], two + 1, win, (unsigned long)best, (unsigned long)other, (unsigned long)len, v);
             CHECK(best == 0 && other == 0 && fabs(v - level_now()) <= 1.1);
         }
+    scope_set_timebase(tb_of("5.0s"));  // past CIC2's windows: Sample's values, taken, and not a start refused
+    scope_run(true);
+    run_ms(1);
+    CHECK(!(fpga_read(0x11) & 0x20) && fpga_read(0x18) == 0 && !(fpga_read(0x1A) & 0x20) && (fpga_read(0x1A) & 7));
+    scope_set_timebase(tb_of("2.0s"));
+    scope_run(true);
+    run_ms(1);
+    CHECK((fpga_read(0x11) & 0x20) && fpga_read(0x18) >> 8 == 1 && !(fpga_read(0x1A) & 0x20) && (fpga_read(0x1A) & 7));
+    scope_run(false);
+    fpga_write(0x09, 0);
     scope_set_timebase(tb_of("1.0us"));  // every sample of a clock kept: no sums there
     single();
     record_check("high resolution at 1 us", 1e9, false, 1, false);

@@ -162,7 +162,7 @@ def i2c():
 
 
 # FEATURES (0F) bits, and registers no command reads (docs/gateware-registers.md)
-F_SEGMENTS, F_BRIGHT, F_AVERAGE, F_TRGOUT, F_SERIAL, F_I2C, F_CIC2 = 32, 64, 128, 256, 1024, 8192, 16384
+F_SEGMENTS, F_BRIGHT, F_AVERAGE, F_TRGOUT, F_SERIAL, F_LS, F_I2C, F_CIC2 = 32, 64, 128, 256, 1024, 4096, 8192, 16384
 SCRATCH, ACQ_SHIFT, AVG_COUNT, TRG_GEN_DELAY = 9, 24, 41, 62
 HRES_MEAN = 0x4D4E  # in SCRATCH: high resolution stays the mean (scope_hw_fh.c)
 
@@ -733,15 +733,18 @@ def passes(cycles, n, order):
 
 
 def filters(r):
-    """CIC2 against the mean, which HRES_MEAN brings back: tones too fast for the record, and an edge's place."""
+    """CIC2 against the mean, which HRES_MEAN brings back (not on the HDS2202S, whose image has CIC2 alone): tones too fast for the record, and an edge's place."""
     if not r.has(F_CIC2, "high resolution's filter against false signals"):
         return
     n, value = 250, 2e-6  # a value at 1 ms/div: samples and seconds
     kinds = (("NORM", 0, "sample mode"), ("HRES", HRES_MEAN, "the mean"), ("HRES", 0, "CIC2"))
     amp, edge = {}, {}
+    mean = not int(r.s.query(":DEBug:FPGA? 15")) & F_LS
     try:
         r.set(f"CHAN1:SCAL {VDIV:g}", "SOUR:FUNC SIN", "SOUR:VOLT 3", "TIM:SCAL 1e-3")  # the range first: 3 V is far past the one before
         for order, (kind, word, name) in enumerate(kinds):
+            if order == 1 and not mean:
+                continue
             r.set("ACQ:TYPE NORM", f":DEBug:FPGA {SCRATCH},{word}", f"ACQ:TYPE {kind}")  # read at a change of setup
             r.set("SOUR:FUNC SIN")
             for cycles in (0.77, 1.23):
@@ -765,19 +768,21 @@ def filters(r):
     finally:
         r.set(f":DEBug:FPGA {SCRATCH},0", "ACQ:TYPE NORM")
     for cycles in (0.77, 1.23):
-        got = [amp[k, cycles] / amp[0, cycles] for k in (1, 2)]
-        want = [passes(cycles, n, k) for k in (1, 2)]
+        orders = (1, 2) if mean else (2,)
+        got = [amp[k, cycles] / amp[0, cycles] for k in orders]
+        want = [passes(cycles, n, k) for k in orders]
         db = [f"{-20 * np.log10(max(g, 1e-4)):.1f} dB ({-20 * np.log10(w):.1f})" for g, w in zip(got, want)]
         r.check(
             f"high resolution, a false signal of {cycles / value / 1e3:.0f} kHz at 500 kS/s",
             all(abs(g - w) < 0.1 * w + 0.002 for g, w in zip(got, want)),
-            f"{db[1]} weaker, by the mean {db[0]}",
+            f"{db[-1]} weaker" + (f", by the mean {db[0]}" if mean else ""),
         )
     r.check(
         "high resolution, an edge where sample mode has it",
         np.max(np.abs(edge[2])) < 0.15 and np.max(np.abs(edge[0])) < 1.1,
-        f"{np.mean(edge[2]) * value / US:+.2f} us from the trigger, by the mean {np.mean(edge[1]) * value / US:+.2f}, "
-        f"in sample mode {np.min(edge[0]) * value / US:+.2f} to {np.max(edge[0]) * value / US:+.2f}",
+        f"{np.mean(edge[2]) * value / US:+.2f} us from the trigger, "
+        + (f"by the mean {np.mean(edge[1]) * value / US:+.2f}, " if mean else "")
+        + f"in sample mode {np.min(edge[0]) * value / US:+.2f} to {np.max(edge[0]) * value / US:+.2f}",
     )
 
 

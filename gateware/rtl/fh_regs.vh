@@ -3,7 +3,7 @@
 `ifndef FH_REGS_VH
 `define FH_REGS_VH
 
-// High resolution's filters (docs/gateware-cic.md): 3 the plain sum and CIC2. Trial forms, by run.py's and gw_build.py's
+// High resolution's filters (docs/gateware-cic.md): 3 the plain sum and CIC2 (the HDS2202S: CIC2 alone). Trial forms, by run.py's and gw_build.py's
 // --orders: 1 the sum alone, 5 CIC3 in CIC2's place, 7 all
 `ifndef FH_HIRES_ORDERS
 `define FH_HIRES_ORDERS 3'd3
@@ -170,8 +170,8 @@
 // the measurements; bit 4 TRACE_PERSIST; bit 5 the segments; bit 6 a
 // frame's last capture bright, its others dim; bit 7 averaging;
 // bit 8 trigger out, the generator as the trigger's source; bit 9 TRACE_INTERP; bit 10 serial
-// triggers, UART; bit 11 TRACE_INTERP's thin pen; bit 13 I2C; bit 14 CIC2 (12 is the HDS2202S's image, on
-// its branch). The firmware logs what it misses (src/scope_hw_fh.c)
+// triggers, UART; bit 11 TRACE_INTERP's thin pen; bit 13 I2C; bit 14 CIC2 (12 is the HDS2202S's image).
+// The firmware logs what it misses (src/scope_hw_fh.c)
 `define FH_FEATURES   (16'h0FFF | (`FH_I2C != 0 ? 16'h2000 : 16'h0000) | ((`FH_HIRES_ORDERS & 2) != 0 ? 16'h4000 : 16'h0000))
 `define FH_UNLOCK_HIGH 8'h5A  // the unlock key's high byte; the low one is the map's version
 
