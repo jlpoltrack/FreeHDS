@@ -1,5 +1,6 @@
-// Reset and vector table, shared by the loader at 0x0800C800 (Owon's bootloader jumps there) and the main image.
+// Reset and vector table, shared by the loader and the main image.
 #include <stdint.h>
+#include "boardmap.h"
 #include "gd32f303.h"
 
 extern uint32_t _estack, _sidata, _sdata, _edata, _sbss, _ebss;
@@ -50,6 +51,7 @@ void reset_handler(void) {
     SCB->CPACR |= (3UL << 20) | (3UL << 22);  // FPU on
     for (uint32_t *s = &_sidata, *d = &_sdata; d < &_edata;) *d++ = *s++;
     for (uint32_t *d = &_sbss; d < &_ebss;) *d++ = 0;
+    boardmap_init((const uint8_t *)OURS_BASE);  // before anything reads the unit's record or may write flash
     main();
     for (;;) {
     }

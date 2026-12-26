@@ -4,6 +4,7 @@
 #include "scope_hw.h"
 
 #include "board.h"
+#include "boardmap.h"
 #include "cal.h"
 #include "ctrfilter.h"
 #include "fpga.h"
@@ -100,7 +101,7 @@ static void relay_release(void) {
     relay.pulsing = false;
 }
 
-// Stock's main loop ends the pulse (08015E1C mode 2); in every screen, so a switch away does not hold the coils on
+// Stock's main loop ends the pulse (08015E1C mode 2); in every screen, so a switch away does not leave AE/7F high
 static void relay_poll(void) {
     if (relay.pulsing && (int32_t)(board_millis() - relay.off_at) >= 0) relay_release();
 }
@@ -170,7 +171,7 @@ static void stock_position(int ch) {
 
 // Stock's :CH2:DISPlay ON/OFF (emulated, sweep-channel.txt). OFF also rewrites B2-B7 for one channel, which stock
 // leaves at the two-channel values.
-static void stock_ch2(bool on) {
+SLOW static void stock_ch2(bool on) {
     if (on) {
         fe_link();
         fe_trim();
@@ -194,7 +195,7 @@ static void stock_bwl(void) { wr(0x2E, (uint16_t)(sc.ch1.bwl | sc.ch2.bwl << 1))
 
 // The trims reach the FPGA through the registers stock writes them to: 5A and B3 again for CH1's range (no relay,
 // no attenuator), D0 with its strobe when it moved
-static void stock_trims(bool d0, bool zero1, bool zero2) {
+SLOW static void stock_trims(bool d0, bool zero1, bool zero2) {
     if (d0) {
         wr(0xD0, scope_fe_d0());
         wait_ms(2);
@@ -609,6 +610,25 @@ static bool wait_flag(uint8_t reg, uint32_t *waited) {
     return ok;
 }
 
+// 4E after 39 = 1. The 1 MB board's FPGA image raises it only after 11 = 1, written once the paused acquisition lets it
+// take: one write at a fixed delay missed at some timebases, 11 = 1 every ms brought 4E in 7 of 7 tries, after 1-14 ms
+// (500 us/div 7-9 ms; 2026-12-20). On slow timebases it takes about a record's length, so an attenuator pulse ends here too.
+static bool wait_mode(uint32_t *waited) {
+    if (!boardmap()->is_1m) return wait_flag(0x4E, waited);
+    uint32_t t0 = board_millis(), poked = t0 - 1U;
+    bool ok;
+    while (!(ok = fpga_read(0x4E) == 1) && board_millis() - t0 < DEEP_TIMEOUT_MS) {
+        if (board_millis() != poked) {
+            poked = board_millis();
+            fpga_write(0x11, 1);
+        }
+        board_watchdog_feed();
+        relay_poll();
+    }
+    *waited = board_millis() - t0;
+    return ok;
+}
+
 // Stock's whole-record read (08023F00, window 0804160C, blocks 0803EFCC), our code; past the trace, as the screen
 // readout's. scope_deep_restore() puts the acquisition setup back.
 static bool stock_record(int ch, int8_t *dst, uint32_t first, unsigned n, uint32_t len, struct deep_info *d) {
@@ -617,7 +637,7 @@ static bool stock_record(int ch, int8_t *dst, uint32_t first, unsigned n, uint32
     bool ok = false;
     const char *what = "4E";
     fpga_write(0x39, 1);  // deep-read mode
-    if (wait_flag(0x4E, &d->mode_wait_ms)) {
+    if (wait_mode(&d->mode_wait_ms)) {
         what = "3B";
         put32(0x22, 0);  // window: no shift, from sample 0, one sample per value, the whole record
         put32(0x1C, 0);

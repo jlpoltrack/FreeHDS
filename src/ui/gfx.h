@@ -51,10 +51,18 @@ typedef struct {
     uint8_t spacing;        // columns added after each glyph
     uint8_t ascent;         // baseline row from the top
     uint8_t extra;          // glyphs after 0x20-0x7E, coded 0x80 upwards (chars == NULL)
+    uint8_t classes;        // if set: a font without its repeats (font_large), glyph rows found through map
     const char *chars;      // if set: the only characters, glyph i is chars[i]
     const uint8_t *widths;  // if set: per-glyph advance (before spacing)
-    const uint8_t *bits;    // glyph g starts at g * height * row_bytes
+    const uint8_t *bits;    // glyph g starts at g * height * row_bytes; with classes: each different row once
+#ifndef FLASH_FOR_LOADER    // the loaders' bytes stay as they are
+    const uint8_t *map;     // with classes: each row's class k (height bytes), then per glyph its row of bits for each k
+    const uint16_t *place;  // if set: no blank rows above or below the ink, (width + 7) / 8 bytes a row; glyph g is
+                            // bits[GFX_PLACE_AT(place[g])] up to place[g + 1]'s, its first row GFX_PLACE_TOP(place[g])
+#endif
 } gfx_font_t;
+#define GFX_PLACE_AT(p) ((p) & 0x7FFU)
+#define GFX_PLACE_TOP(p) ((p) >> 11)
 
 typedef struct {
     int16_t x0, y0, x1, y1;  // inclusive
@@ -90,7 +98,8 @@ int gfx_text_scaled(int x, int y, const char *s, const gfx_font_t *f, uint8_t c,
 int gfx_text_zoom(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int num, int den);
 int gfx_text_zoom_xy(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int xn, int xd, int yn, int yd);
 int gfx_text_width(const char *s, const gfx_font_t *f);
-int gfx_text_halo(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, uint8_t halo);  // over a 1 px outline
+// Over a 1 px outline. Unused since 2026-12-25 and not linked: take it out with the next LOADER_VERSION (the loaders' bytes change)
+int gfx_text_halo(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, uint8_t halo);
 int gfx_char_width(char ch, const gfx_font_t *f);
 enum { GFX_LEFT, GFX_CENTRE, GFX_RIGHT };
 // Text aligned in the box x..x+w, centred vertically in h; clipped to the box

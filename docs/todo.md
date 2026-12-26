@@ -68,6 +68,10 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
   record's: nothing of ours sets it.
 - **UI:** at -3.5 to -4 div the trace hides under the soft keys (the FPGA's layer shows only where the MCU draws 0; the
   ground and trigger markers are drawn over the keys since 2026-12-02).
+- **Colour runs under the meter's menus** (stock's FPGA holds 8,192 a frame: [internals.md](internals.md#run-limit); counted on the host 2026-12-26, older than that, not seen on a scope): with a manual
+  range, REC, a paused alarm `(AL)` and auto hold holding in the top bar and state row, the 4-20mA loop page takes up to 8,245 and the Meter page 8,197 (AC mV), the loop page 8,203 with a clamp and REL; the
+  screen's last rows would show its top again. 0.26.0 also passed it with a clamp, REL and the debug line over a noisy trend (8,250; 8,299 under the Limit alarm page): 8,171 since the Min/Avg/Max row's fixed
+  places, and that page fits. To do: fewer runs in the bars under a menu, then let `ui_preview` draw the menus over `full-meter-live` and `full-meter-clamp*`.
 - **BLE:** an update on battery without USB.
 - **USB:** Windows (drive letter, COM port, WinUSB on interface 0). The CDC serial port works on macOS (2026-12-02: `*IDN?`,
   the screen readout and a 38,518-byte `DISP:DATA?` in 0.8 s over `/dev/cu.usbmodem*`).
@@ -80,7 +84,8 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 - **From the review of 2026-12-23:** Normal with averaging shows WAIT on and off although it triggers (simulated at a trigger every 20 ms: about a tenth of
   the readings; older than 0.23.0): `take_average` should also take a rise of the average's count as a record.
 - **The trigger level of the coupling not in use isn't stored** (HDS242S, 2026-12-23): with UART the type at power-off, Edge's AC level comes back as 0 V.
-- **Room in the fast flash, after 0.22.0** (owner, 2026-12-21): 1.7 KB of the 208 KB was left, 3.5 KB since 2026-12-22. Candidates for past `0x08040000` (sizes in bytes, from
+- **Room in the fast flash, after 0.22.0** (owner, 2026-12-21): 1.7 KB of the 208 KB was left, 3.5 KB since 2026-12-22, 1.3 KB in 0.25.0, 31.3 KB on 2026-12-26 (32,036 B)
+  (smaller fonts, rare constants and what runs once per action: [development.md](development.md), "Flash zones"; not yet timed on the scope). Candidates for past `0x08040000` (sizes in bytes, from
   that day's build), each with `tools/flash_zones.py` before and after and the time it costs on the scope (`tools/respcheck.py`):
   - **The generator screen's drawing:** done 2026-12-22 but for its wave loops ([development.md](development.md), "Flash zones"); about 2 ms
     more a frame on an HDS242S where the emulator said 0.25, so `zoneprof.py --steps` guesses low: time the next ones on the scope. `respcheck.py`'s
@@ -90,9 +95,9 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
     registration costs every line: measure a reply. The rule in AGENTS.md keeps command tables hot, so it changes with this.
   - **Rarely chosen decoders:** IR 1700, CAN 1228, LIN 990, 1-Wire 636, WS2812 580, Modbus 528, MDIO 442: about 6 KB. Their loops run over every sample
     (the rule keeps them hot too): time a stopped 64K record and the 0.5 s decode while running first.
-  - **Work done once in a while:** the PNG writer 660 and `scrpng_step` 564 (a screenshot takes 0.3 s anyway), `fh_init` 472, the drive's `msc_poll` 1102 and
+  - **Work done once in a while:** the PNG writer 660 and `scrpng_step` 564 (a screenshot takes 0.3 s anyway), the drive's `msc_poll` 1102 and
     `vfat_read_sector` 808 (the drive's speed), `shots_poll` 868 and `waves_poll` 736 split into an idle test and the rest.
-  - **The seven-segment font**, 5760: only the big digits of the meter and generator read it, 20 frames a second: the biggest piece, and the one to time most carefully.
+  - **The menus' rows and names** (`menu_scope.c`), 6.5 KB: read by every frame with a menu open; and the meter loop's, alarm's and clamp's names, 1 KB.
   - Left alone: `scope_ui_poll`, `ui_scope_draw`, `fh_measure` and `fh_poll`, USB's interrupt, Helvetica.
 - **UI refresh rate:** at most 20 frames a second since 2026-12-10 (owner: the FPGA draws the trace itself; `DRAW_MS` 50 on
   all three screens, `CHECK_MS` 10), 30 from 2026-12-02 (measured then: 28.7 frames/s with the readouts changing, the
@@ -137,24 +142,29 @@ the USB drive is built (item 10 above).
 - **The older 242/272 board** (Owon's V7.1.1, [models.md](models.md#the-older-board-hw20)): the panel setup is in, from a dump. Left: a run on such a unit (the
   picture and its contrast, brightness, the meter, V/div against a known voltage), and our gateware for its display: N16 and P16 swapped, R14 left alone, its timing, and an
   installer that knows its stock image and never mixes the two.
-- **The HDS242S with a 1 MB MCU** (owner, 2026-12-21; firmware V11, [models.md](models.md#the-1-mb-boards)): should be possible, as Owon's program
-  there is of the same family and OpenHDS runs on one. Our tools refuse it until then. In this order:
-  1. A unit, or an owner willing to back one up (MCU 1 MB, option bytes, data flash, FPGA flash; `tools/re/backup.py` has to learn 1 MB, read
-     only). The first question is its FPGA image: is it the HDS25S's (SHA-256 in `hardware/README.md`)? If not, the registers and pins
-     may differ, and with them stock's backend and our gateware.
-  2. From the dump: where its bootloader jumps (the app is at `0x0800D000`, ours at `0x0800C800`), what it erases (to `0x080ECFFF` by
-     OpenHDS's notes), the record and calibration at `0x080FD000` (the same layout?), the panel type, and stock's FPGA writes in the emulator against ours.
-  3. A second layout: stage 0 at `0x0800D000`, the pages never written `0x08000000`-`0x0800CFFF` and `0x080ED000` up. `layout.h` is one layout for
-     all today, repeated in the tools and checked by `check_layout.py`: either a build per board, told apart by the installer and the updater, or
-     everything kept in the first 512 KB with only the base and the record's address differing. The second bank has its own FMC registers.
-  4. The browser flasher and `mcuflash.py` choose by the chip, never by the model name, which is the same.
+- **The HDS242S with a 1 MB MCU** ([models.md](models.md#the-1-mb-boards)): one image for both boards since 2026-12-24, passed on one of each. Untried on the
+  1 MB one: `restore-app`, a deep read under stock's FPGA image, a loader slot written by the main image. Open after that: the browser flasher's install by probe (chosen by the chip, never by the model name); the scope's own gateware install (`GWI_STOCK_CRC` knows one stock
+  image); under our gateware the fast timebases, the ADC's phase (another ADC marking) and self calibration.
+- **ADC timing check** (owner, 2026-12-25): the ADC's sampling phase is fixed (`FH_ADC_PHASE`), measured on one HDS242S. The first step is built, a tool that only reports a unit's
+  window and margin, normal and interleaved: `tools/host/adctiming.py` ([gateware-bench.md](gateware-bench.md#a-units-adc-timing)), GOOD on the HDS242S, warm, in four runs (2026-12-25, margins 3,250 ps and more: [gateware-registers.md](gateware-registers.md#adc-timing)). Left:
+  - A cold run on that HDS242S (its window came about 125 ps earlier between 9 and 30 minutes on: how far it moves with heat, whether 1,000 ps is the right limit).
+  - An HDS25S, and the 1 MB HDS242S (its ADC marked MXT2144).
+  - Half A noisier than half B when interleaved (that HDS242S, 2026-12-25; cause open, no investigation for now; the `references` in a run's file would tell). Standard deviation in codes: half A on its own step
+    0.94 and 0.73 at code 0, 0.81 and 0.76 at 64, 0.49 at -64, 0.05 at -32, never over 2 codes; beside its step, where the level was set for half B, 1.64 and 1.22 near -6, 1.15 and 1.11 near 26,
+    0.89 and 0.84 near -37, 1.3 near 57, 0.87 and 1.12 near -67, there over 5-6 codes (-9 to -4, say). Half B 0.43-0.51. With two channels CH1 0.73-0.78 at 0 and 0.70 at 64, CH2 0.69-0.76 at 64 and -64.
+  - Open until units have been measured (owner): whether Self calibration does this check, and whether a unit gets a stored phase of its own instead of the fixed one.
+- **CIC2 or CIC3 for High resolution** (owner, 2026-12-25): better alias rejection than the mean. CIC2 is in the gateware (FEATURES bit 14, the image with the I2C trigger) and the firmware uses it
+  ([gateware-cic.md](gateware-cic.md#the-firmwares-part)); passed on an HDS242S on 2026-12-25. Open: the measurements' hysteresis in Hi-res at 100 us to 1 ms/div (`acquire.v`'s `unit`, for a later image). CIC3 stays a trial.
+- **I2C trigger** (owner, 2026-12-25: "Go for I2C Trigger"): the gateware is in the design and [its image](gateware-i2c.md#the-image) packed; passed with the firmware on an HDS242S (2026-12-25, a bus played by an RP2040).
+  Open: a bus with real devices.
 - **No FFT on the scope** (owner, 2026-12-17; it was "to try" since 2026-12-05): the panel has one.
+- **A rare pulse bright instead of dim** for up to 2 s after Persistence is switched on, now and then (HDS242S, 2026-12-24: 2 of 55 tries with image 0D95FD02, 6 of 78
+  with 3F13C152, 4 pictures each): cause not found. `featcheck.py`'s `dim` can fail by it on a good image.
 - **sin(x)/x interpolation** (owner, 2026-12-21): built and checked on an HDS242S ([gateware-firmware.md](gateware-firmware.md#interpolation)). Left:
   - The bumps on fast slopes with one channel, in both modes: run Self calibration under our gateware (its image step matches the ADC's halves) and look again.
   - A fast edge without the probe (5 ns, one and two channels): the ringing against the computed 4 and 12 %.
   - The trigger's own crossing is a straight line's, so joined captures of a fast signal spread a little (computed: 4 rows at 40 MHz, 9 with
     lines); a crossing found on the curve could follow. Short records wait for the pass (8,600 a second instead of 30,300 at 8000 points).
-- **`featcheck.py` `average`** stops with some 45 mV of pickup at a loose ground clip.
 - **Fine V/div** (owner, 2026-12-21): built and checked ([gateware-firmware.md](gateware-firmware.md#fine-vdiv)), as is fine time/div. Left: the zero
   line is up to 1.8 counts off its marker at -3 div, and the crossing 0.5 to 1.8 counts below the level's, at the steps too; a fine V/div magnifies that.
   Owon's unused gain codes (`58` 5 and 7; 1 and 2 seem to be 40 mV and 2.5 V-like steps) may add analog steps, for more than 10 counts

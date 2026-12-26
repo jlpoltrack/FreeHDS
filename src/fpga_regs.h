@@ -13,6 +13,7 @@ enum {
     FPGA_BACKLIGHT = 0xAD,  // duty, at most 1000
     FPGA_PALETTE = 0xC0,    // 0xC0 + n: RGB565 colour of pixel value n + 3 (0xCD: FPGA layer only)
     FPGA_PANEL = 0xFC,      // serial bridge to the LCD panel's driver (likely): (register << 8) | value
+    FPGA_PANEL_1M = 0xFD,   // the same under the 1 MB board's stock FPGA image (its index table entry 0xC6)
 };
 
 #endif

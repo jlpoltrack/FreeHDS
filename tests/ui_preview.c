@@ -604,6 +604,139 @@ static void meter_screens(const char *dir) {
     save(dir, "meter-nolink");
 }
 
+static void state_shot(const char *dir, const char *name) {
+    ui_meter_draw(&mv);
+    save(dir, name);
+}
+
+// The state row (meter_ui.c live_fill, limits_fill): Hold, auto hold and REL in volts and current, the live reading
+// beside a held one, the limit alarm's limits with and without room
+static void state_rows(const char *dir) {
+    meter_view("DC V", 0, "20V", "12.345", "V");
+    mv.big = mv.hold = true;
+    strcpy(mv.live, "12.351");
+    state_shot(dir, "state-hold-volts");
+    mv.rel = true;
+    strcpy(mv.reading, "-0.055"), strcpy(mv.rel_ref, "12.400V"), strcpy(mv.live, "-0.049");
+    state_shot(dir, "state-hold-rel-volts");
+    mv.hold = false, mv.autohold = mv.held = true;
+    state_shot(dir, "state-autohold-rel-volts");
+    mv.rel = false;
+    strcpy(mv.reading, "12.345"), strcpy(mv.live, "0.012");
+    state_shot(dir, "state-autohold-volts");
+    mv.held = mv.autohold = false, mv.rel = true;
+    mv.live[0] = 0;
+    strcpy(mv.reading, "-0.055");
+    state_shot(dir, "state-rel-volts");
+    mv.alarm = 2, strcpy(mv.limits, "<-0.1 >0.1V");
+    state_shot(dir, "state-rel-limits");
+    meter_view("RES", 2, "2M" UI_OHM, "986.2", "k" UI_OHM);
+    mv.big = mv.hold = true;
+    strcpy(mv.live, "1.234M" UI_OHM);
+    state_shot(dir, "state-hold-other-unit");
+
+    meter_view("AC V", 1, "200V", "100.02", "V");
+    mv.big = mv.hold = mv.hv = true;
+    mv.hv_colour = UI_RED;
+    strcpy(mv.dbm, "42.2dBm 600" UI_OHM), strcpy(mv.live, "100.15");
+    state_shot(dir, "state-hold-dbm-hv");
+
+    meter_view("CLAMP DC", 0, "200mV", "12.345", "A");
+    mv.big = mv.autohold = mv.held = true;
+    strcpy(mv.clamp, "66.7mV/A"), strcpy(mv.live, "12.351");
+    state_shot(dir, "state-autohold-clamp");
+
+    for (int ma = 0; ma < 2; ma++) {  // the current functions: the A jack, then mA with the wider texts
+        char name[48];
+        meter_view(ma ? "DC mA" : "DC A", 0, ma ? "200mA" : "10A", ma ? "151.23" : "0.512", ma ? "mA" : "A");
+        mv.big = mv.current = true;
+        mv.jack = ma ? "mA jack" : "A jack";
+#define CURRENT_SHOT(what) snprintf(name, sizeof name, "state-%s-%s", what, ma ? "ma" : "a"), state_shot(dir, name)
+        strcpy(mv.live, ma ? "151.25" : "0.515");
+        mv.hold = true;
+        CURRENT_SHOT("hold");
+        mv.hold = false, mv.autohold = mv.held = true;
+        CURRENT_SHOT("autohold");
+        mv.rel = true;
+        strcpy(mv.reading, ma ? "0.23" : "0.012"), strcpy(mv.live, ma ? "0.25" : "0.015");
+        strcpy(mv.rel_ref, ma ? "151.00mA" : "500.0mA");
+        CURRENT_SHOT("autohold-rel");
+        mv.held = mv.autohold = false, mv.hold = true;
+        CURRENT_SHOT("hold-rel");
+        mv.hold = false, mv.live[0] = 0;
+        CURRENT_SHOT("rel");
+        mv.rel = false, mv.autohold = true;
+        CURRENT_SHOT("autohold-armed");
+        mv.autohold = false;
+        strcpy(mv.reading, ma ? "151.23" : "0.512");
+        mv.battery = 12, mv.battery_low = true;
+        CURRENT_SHOT("battery-low");
+        mv.battery_charging = true;
+        CURRENT_SHOT("battery-low-charging");
+        mv.battery = 72, mv.battery_low = mv.battery_charging = false;
+        mv.alarm = 3, strcpy(mv.limits, ma ? "<4 >150mA" : "<0.1 >0.5A");
+        CURRENT_SHOT("limits");
+#undef CURRENT_SHOT
+    }
+    meter_view("4-20mA", 3, "", "12.000", "mA");
+    mv.jack = "mA jack";
+    mv.big = mv.current = mv.hold = true;
+    strcpy(mv.loop, "50.0%"), strcpy(mv.live, "12.016");
+    state_shot(dir, "state-hold-loop");
+    mv.hold = false, mv.autohold = mv.held = true;
+    state_shot(dir, "state-autohold-loop");
+    mv.hold = true, mv.autohold = mv.held = false;
+    strcpy(mv.loop, "30.0" UI_DEGREE "C 50.0%");
+    state_shot(dir, "state-hold-loop-units");
+    strcpy(mv.reading, "3.200"), strcpy(mv.loop, "-40.0" UI_DEGREE "C -5.0% FAULT LO"), strcpy(mv.live, "3.208");
+    state_shot(dir, "state-hold-loop-fault");
+
+    meter_view("DC V", 0, "20V", "12.345", "V");
+    mv.big = true, mv.alarm = 2;
+    strcpy(mv.limits, "<11.5 >12.6V");
+    state_shot(dir, "state-limits-room");
+    mv.alarm = 3, strcpy(mv.limits, ">12V");
+    state_shot(dir, "state-limits-alarm");
+    meter_view("AC V", 1, "200V", "100.02", "V");
+    mv.big = mv.autohold = mv.hv = true, mv.alarm = 2;
+    mv.hv_colour = UI_RED;
+    strcpy(mv.dbm, "42.2dBm 600" UI_OHM), strcpy(mv.limits, "<90.125 >110.25V");
+    state_shot(dir, "state-limits-no-room");
+
+    meter_view("DC V", 0, "20V", "-0.055", "V");  // the trend view
+    mv.alarm = 2, strcpy(mv.limits, "<-0.1 >0.1V");
+    history(TREND_SLOTS, -0.05f, 0.03f, 0.006f, 1);
+    state_shot(dir, "state-trend-limits");
+    mv.hold = mv.rel = true, mv.alarm = 1, mv.limits[0] = 0;
+    strcpy(mv.rel_ref, "12.400V");
+    state_shot(dir, "state-trend-hold-rel");
+}
+
+// Min, Avg and Max in every function, side by side the same: usual values, then the widest meter_ui.c stat gives
+static void stats_rows(const char *dir) {
+    static const struct { const char *name, *func, *range, *reading, *unit, *min, *avg, *max; } f[] = {
+        {"volts", "DC V", "20V", "12.345", "V", "12.301", "12.344", "12.377"}, {"millivolts", "DC mV", "200mV", "-199.99", "mV", "-199.99", "-190.47", "-185.02"},
+        {"amps", "DC A", "10A", "0.512", "A", "0.498", "0.511", "0.530"}, {"milliamps", "DC mA", "200mA", "151.23", "mA", "149.80", "151.10", "153.00"},
+        {"ohms", "RES", "200" UI_OHM, "100.0", UI_OHM, "99.8", "4.71M" UI_OHM, "20.1M" UI_OHM}, {"megohms", "RES", "20M" UI_OHM, "OL", "M" UI_OHM, "4.708", "4.711", "4.716"},
+        {"farads", "CAP", "20" UI_MICRO "F", "10.885", UI_MICRO "F", "10.870", "10.882", "10.891"}, {"hertz", "AC Hz", "", "1.4998", "MHz", "1.4991", "1.4997", "1.5002"},
+        {"none", "DC V", "20V", "", "", "----", "----", "----"},
+        {"widest", "AC Hz", "", "-50.00", "Hz", "-88MHz", "-880kHz", "8.88MHz"}};
+    for (unsigned i = 0; i < 2 * sizeof f / sizeof f[0]; i++) {
+        unsigned k = i / 2;
+        char name[48];
+        meter_view(f[k].func, 0, f[k].range, f[k].reading, f[k].unit);
+        mv.current = f[k].func[strlen(f[k].func) - 1] == 'A';
+        mv.jack = !mv.current ? 0 : f[k].unit[0] == 'm' ? "mA jack" : "A jack";
+        mv.have = f[k].reading[0] != 0;
+        strcpy(mv.min, f[k].min), strcpy(mv.avg, f[k].avg), strcpy(mv.max, f[k].max);
+        mv.n = !mv.have ? 0 : k % 2 ? 1873 : 123456;
+        mv.big = !(i % 2);
+        if (!mv.big) history(TREND_SLOTS, 0.0f, 1.0f, 0.2f, 9);
+        snprintf(name, sizeof name, "stats-%s-%s", mv.big ? "big" : "trend", f[k].name);
+        state_shot(dir, name);
+    }
+}
+
 // The generator screen (src/ui/gen_screen.c) as gen_ui.c fills it
 static void gen_screens(const char *dir) {
     ui_gen_view_t g;
@@ -760,6 +893,7 @@ static void palette_screen(void) {
     gfx_text(8, 186, "-0.123 OL 45:E", &font_large, UI_ACCENT);
 }
 
+static uint8_t ref_load;  // full_scope's references
 // The fullest screens: the widest texts, and everything that can be on at once (the colour runs' worst cases)
 static void full_scope(const char *dir, const char *name, int nmeas, bool both, bool cursors, bool decode, const char *toast) {
     static const char *const names[] = {"Pk-pk", "Mean", "Period", "Min", "Freq", "Rise", "Duty", "Amp"};
@@ -795,10 +929,13 @@ static void full_scope(const char *dir, const char *name, int nmeas, bool both, 
         }
     }
     strcpy(view.toast, toast);
+    view.refs = ref_load;
+    for (int n = 0; ref_load && n < UI_SCOPE_REFS; n++) view.ref_gain[n] = 1.0f;
     scope_screen();
     save(dir, name);
 }
 
+static int full_row;  // 0 HOLD, REL and dBm; 1 the longest limits; 2 the same in the big view; 3 big, live and dBm; 4 a clamp, REL and auto hold
 static void full_meter(const char *dir, const char *name, int kind, bool debug) {  // KIND 0 noise, 1 spikes, 2 a square
     meter_view("DC mV", 0, "200mV", "-188.88", "mV");
     strcpy(mv.min, "-188.88");
@@ -811,6 +948,17 @@ static void full_meter(const char *dir, const char *name, int kind, bool debug) 
     strcpy(mv.toast, "Auto hold: holds steady values");
     mv.debug = debug;
     mv.bad = debug;
+    if (full_row) {
+        mv.rel = mv.hold = mv.hv = mv.autorange = false;
+        mv.alarm = 1;  // (AL): the widest top bar
+        mv.autohold = true, mv.held = full_row > 2;
+        mv.big = full_row == 2 || full_row == 3 || (full_row == 4 && kind == 3);
+        strcpy(mv.func, full_row < 3 ? "RES" : full_row == 3 ? "AC mV" : "CLAMP DC");
+        if (full_row != 3) mv.dbm[0] = 0;
+        if (full_row < 3) strcpy(mv.range, "200k" UI_OHM), strcpy(mv.limits, "<-88888.888 >88888.888k" UI_OHM);
+        if (full_row == 3) strcpy(mv.live, "-188.88mV");
+        if (full_row == 4) mv.rel = true, strcpy(mv.unit, "A"), strcpy(mv.clamp, "8888.88mV/A"), strcpy(mv.rel_ref, "-188.88mA");
+    }
     history(TREND_SLOTS, 0.0f, 0.0f, 1.0f, 7);
     for (int i = 0; kind && i < TREND_SLOTS; i++) {
         if (kind == 2) hist[i] = i / 8 % 2 ? 0.5f : -0.5f;
@@ -890,6 +1038,21 @@ static void full_screens(const char *dir) {
     for (int n = 0; n < UI_SCOPE_REFS; n++) view.ref_gain[n] = 1.0f;
     scope_screen();
     save(dir, "full-everything-refs");
+    // Every load of strips with one reference and with two
+    static const struct { int n; bool both, cursors, decode; } loads[] = {
+        {4, true, true, false}, {8, false, true, false}, {6, false, true, false}, {3, true, true, false}, {2, true, true, false},
+        {4, false, true, true}, {2, false, true, true}, {2, true, true, true}, {8, false, false, true}, {4, true, false, true}, {4, true, false, false},
+    };
+    for (unsigned i = 0; i < 2 * sizeof loads / sizeof loads[0]; i++) {
+        char name[40];
+        snprintf(name, sizeof name, "full-refs-%u", i);
+        ref_load = i % 2 ? 0x05 : 0x01;
+        full_scope(dir, name, loads[i / 2].n, loads[i / 2].both, loads[i / 2].cursors, loads[i / 2].decode, "");
+    }
+    ref_load = 0;
+    full_scope(dir, "full-everything", 4, true, true, true, longest);
+    view.refs = 0x05;
+    for (int n = 0; n < UI_SCOPE_REFS; n++) view.ref_gain[n] = 1.0f;
 
     ui_menu_t m;  // a long menu page over the cursors and references
     ui_menu_open(&m, &ui_settings_menu, &ops);
@@ -926,8 +1089,18 @@ static void full_screens(const char *dir) {
     full_meter(dir, "full-meter-spikes", 1, false);
     full_meter(dir, "full-meter-square", 2, false);
     full_meter(dir, "full-meter-debug", 0, true);
-    nwalked = 0;
-    menu_pages(&ui_meter_settings, menu_on_meter);
+    // Each other row, over each trend (one is enough in the big view), and the menus over its fullest
+    static const struct { const char *name; int row, kind; bool debug; } full[] = {
+        {"full-meter-limits", 1, 0, false}, {"full-meter-big-limits", 2, 0, false}, {"full-meter-live", 3, 0, false},
+        {"full-meter-clamp", 4, 0, false}, {"full-meter-clamp-debug", 4, 0, true}, {"full-meter-big-clamp-debug", 4, 3, true},
+        {"full-meter-debug", 0, 0, true}};
+    for (unsigned i = 0; i < sizeof full / sizeof full[0]; i++) {
+        full_row = full[i].row;
+        for (int kind = 2; kind >= 0 && !full[i].kind; kind--) full_meter(dir, full[i].name, kind, full[i].debug);
+        if (full[i].kind) full_meter(dir, full[i].name, full[i].kind, full[i].debug);
+        nwalked = 0;
+        if (full_row < 3) menu_pages(&ui_meter_settings, menu_on_meter);  // under 3's and 4's top bars the loop's page passes it: docs/todo.md
+    }
 
     ui_gen_view_t g;
     memset(&g, 0, sizeof g);
@@ -1006,7 +1179,7 @@ int main(int argc, char **argv) {
     save(argv[1], "scope-segment-long");
     view.cal_fb = false;
     view.seg[0] = 0;
-    for (unsigned ours = 0; ours < 2; ours++) {  // Display: stock's rows, then ours with three more
+    for (unsigned ours = 0; ours < 2; ours++) {  // Display: stock's rows, then ours with four more
         ui_disp_offer(ours);
         store[UI_DISP_PERSIST & 0xFF] = store[UI_DISP_INTERP & 0xFF] = 1;
         ui_menu_open(&m, &ui_settings_menu, &ops);
@@ -1019,6 +1192,9 @@ int main(int argc, char **argv) {
         press(&m, (const int[]){KEY_DOWN, KEY_DOWN}, 2);
         ui_scope_draw(&view, &m);
         save(argv[1], "menu-display-interpolation");
+        press(&m, (const int[]){KEY_DOWN}, 1);
+        ui_scope_draw(&view, &m);
+        save(argv[1], "menu-display-thin");
     }
     ui_disp_offer(false);
     ui_acq_offer(false, false, false);
@@ -1049,7 +1225,7 @@ int main(int argc, char **argv) {
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-trigger-nth");
     // UART: its rows with a value in hex, that value's editor, and a burst on a character
-    ui_serial_offer(true);
+    ui_serial_offer(true, true);
     store[UI_TRIG_KIND & 0xFF] = 7;
     store[UI_SER_EVENT & 0xFF] = 2;
     store[UI_SER_VALUE & 0xFF] = 0x41;
@@ -1062,7 +1238,30 @@ int main(int argc, char **argv) {
     press(&m, (const int[]){KEY_RIGHT, KEY_LEFT}, 2);
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-trigger-uart-value");
-    ui_serial_offer(false);
+    // I2C: an address and a byte, the first rows and the value's editor; then any address and the last rows
+    store[UI_TRIG_KIND & 0xFF] = 8;
+    store[UI_I2C_SDA & 0xFF] = 0;
+    store[UI_I2C_EVENT & 0xFF] = 4;
+    store[UI_I2C_ADDR & 0xFF] = 0x50;
+    store[UI_I2C_DIR & 0xFF] = 1;
+    store[UI_I2C_QUAL & 0xFF] = 1;
+    store[UI_I2C_DATA & 0xFF] = 0x3C;
+    store[UI_I2C_BYTE & 0xFF] = 2;
+    store[UI_I2C_ACK & 0xFF] = 0;
+    view.trig_kind = 8;
+    ui_trig_rows(true, 8);
+    ui_menu_open(&m, &ui_settings_menu, &ops);
+    press(&m, (const int[]){KEY_DOWN, KEY_DOWN, KEY_RIGHT, KEY_DOWN, KEY_DOWN, KEY_DOWN}, 6);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-trigger-i2c");
+    press(&m, (const int[]){KEY_RIGHT, KEY_LEFT}, 2);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-trigger-i2c-address");
+    press(&m, (const int[]){KEY_BACK, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN}, 8);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-trigger-i2c-level");
+    view.trig_kind = 0;
+    ui_serial_offer(false, false);
     // Trigger out's page, and the generator's cycle as the source
     ui_trigout_offer(true);
     ui_trig_rows(true, 0);
@@ -1544,14 +1743,14 @@ int main(int argc, char **argv) {
     strcpy(view.meas_value[0], "~250.0 Hz");  // the counter and the screen's period disagree: `~` before the frequency
     scope_screen();
     save(argv[1], "scope-freq-unsure");
-    view.meas_name[2] = "Ctr";  // the gate counter at 5 digits, and Duty (2026-12-01)
+    view.meas_name[2] = "Counter";  // the gate counter at 5 digits, and Duty (2026-12-01)
     strcpy(view.meas_value[2], "25.000 MHz");
     view.meas_name[3] = "Duty";
     strcpy(view.meas_value[3], "37.5 %");
     scope_screen();
     save(argv[1], "scope-counter-duty");
     {  // the widest values, a space before each unit (2026-12-02)
-        static const char *const mn[] = {"Freq", "Pk-pk", "Ctr", "Rise", "Mean", "Duty"};
+        static const char *const mn[] = {"Freq", "Pk-pk", "Counter", "Rise", "Mean", "Duty"};
         static const char *const mv6[] = {"~999.9 kHz", ">20.00 V", "25.000 MHz", "12.34 ns", "-1.234 mV", "37.5 %"};
         for (int i = 0; i < 6; i++) {
             view.meas_name[i] = mn[i];
@@ -1603,6 +1802,8 @@ int main(int argc, char **argv) {
     store[UI_DEC_PROTO] = 1;
 
     meter_screens(argv[1]);
+    state_rows(argv[1]);
+    stats_rows(argv[1]);
     gen_screens(argv[1]);
 
     full_screens(argv[1]);

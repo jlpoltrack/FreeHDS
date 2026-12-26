@@ -1,6 +1,5 @@
-/* Stage 0: the page Owon's bootloader jumps to (src/layout.h STAGE0_BASE, one page). Preprocessed with layout.h.
-   0x08000000-0x0800C7FF bootloader and 0x0807D000-0x0807FFFF per-unit pages are never ours. */
-#include "layout.h"
+/* Stage 0: the page Owon's bootloader jumps to (one page; src/stage0/stage0_board.h: built once per board). */
+#include "stage0/stage0_board.h"
 MEMORY
 {
   FLASH (rx)  : ORIGIN = STAGE0_BASE, LENGTH = STAGE0_SIZE

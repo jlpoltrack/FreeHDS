@@ -1,5 +1,5 @@
 /* The resident loader, linked once per slot (LOADER_SLOT 0 = A, 1 = B; src/layout.h). Preprocessed with layout.h.
-   0x08000000-0x0800C7FF bootloader and 0x0807D000-0x0807FFFF per-unit pages are never ours. */
+   One pair serves both boards. */
 #include "layout.h"
 #if LOADER_SLOT == 0
 #define SLOT_ORIGIN SLOT_A_BASE

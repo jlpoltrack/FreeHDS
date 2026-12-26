@@ -73,6 +73,8 @@ uint32_t decode_baud(void);  // 0: detect; CAN's bit rate while CAN is chosen, e
 void decode_set_baud(uint32_t baud);
 int decode_source(void);  // the protocol's own line: UART data, I2C SDA, SPI clock (the other line on the other channel)
 void decode_set_source(int ch);
+int decode_sda(void);     // I2C's, whatever the protocol: the I2C trigger's too (sertrig.c)
+void decode_set_sda(int ch);
 bool decode_rx(void);  // RS-485, CAN or Modbus from one channel (an RO or RXD pin, decode_source()); else CH1 - CH2
 void decode_set_rx(bool rx);
 // Both inputs and both rates as at power-on: the settings record, and so its defaults, holds the chosen protocol's only
