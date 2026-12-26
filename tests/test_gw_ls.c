@@ -1544,6 +1544,34 @@ static void counter_folds(void) {
     }
 }
 
+// Two changes of the timebase within one long gate: its length isn't known for a while, the fold is seen without it
+static void counter_steps(void) {
+    struct scope_meas m;
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_run(true);
+    streams((struct sig){.period = 10, .amp = 90}, NONE);  // 100 MHz
+    scope_set_timebase(tb_of("10ms"));
+    do run_ms(2), scope_measure(1, &m);
+    while (m.gate_ticks < 200 * (gw_ms_ns() / 8));  // a gate of 240 ms has ended just now
+    run_ms(130);  // longer into the next one than the two set below
+    scope_set_timebase(tb_of("5.0ms"));
+    scope_set_timebase(tb_of("10ns"));
+    unsigned unknown = 0, wrong = 0;
+    for (int i = 0; i < 8; i++) {
+        run_ms(15);
+        double hz = 0, raw = 0;
+        const char *quality = "none";
+        unsigned group;
+        char flag;
+        scope_measure(1, &m);
+        bool read = oscfmt_measure_value(OSCFMT_FREQ, &m, &hz, &flag) && oscfmt_counter(&m, &raw, &quality, &group);
+        unknown += !m.gate_len && m.gate_cycles;
+        wrong += read && (fabs(hz / 100e6 - 1) > 1e-3 || !strcmp(quality, "CLEAN"));
+    }
+    printf("10 ms, 5 ms and 10 ns/div in a row: %u of 8 readings of a gate of unknown length, %u wrong\n", unknown, wrong);
+    CHECK(unknown > 0 && wrong == 0);
+}
+
 static char *answer(int (*q)(const scpi_req_t *, scpi_out_t *), const char *params) {
     static char buf[200];
     scpi_out_t out = {.buf = buf, .cap = sizeof buf};
@@ -1602,7 +1630,7 @@ static const struct { const char *name; void (*fn)(void); } parts[] = {
     {"i2c", i2c}, {"i2c_fast", i2c_fast}, {"hires", hires}, {"hires_running", hires_running}, {"hires_segments", hires_segments},
     {"hires_roll", hires_roll}, {"hires_changes", hires_changes}, {"hires_mean", hires_mean}, {"hires_i2c", hires_i2c},
     {"averages", averages}, {"no_average", no_average}, {"fine", fine}, {"segments", segments}, {"peak", peak}, {"ranges", ranges},
-    {"lost", lost}, {"zero", zero}, {"rest", rest}, {"bench", bench}, {"counter_folds", counter_folds}};
+    {"lost", lost}, {"zero", zero}, {"rest", rest}, {"bench", bench}, {"counter_folds", counter_folds}, {"counter_steps", counter_steps}};
 
 int main(int argc, char **argv) {
     boot();

@@ -352,7 +352,7 @@ if(TARGET gw_model)
   gw_executable(test_gw_ls gw_model_ls test_gw_ls.c ../src/oscfmt.c ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c ../src/selfcal.c ../src/selfcal_hw.c
     ../src/trigout.c ../src/gen.c ../src/genuser.c ../src/genwave.c)
   foreach(p start rates triggers running traces thin pause curve curve_running curve_older curve_segments curve_average uart i2c i2c_fast hires hires_running hires_segments hires_roll hires_changes hires_mean hires_i2c averages
-      no_average fine segments peak ranges lost zero rest bench counter_folds)
+      no_average fine segments peak ranges lost zero rest bench counter_folds counter_steps)
     add_test(NAME gw_ls_${p} COMMAND test_gw_ls ${p})
     list(APPEND GW_TESTS gw_ls_${p})
   endforeach()

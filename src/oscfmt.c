@@ -164,12 +164,12 @@ static bool wider(const struct scope_meas *m, float points) {
 // The gate counter's reading judged, and the frequency to show for it: 0 none
 static enum gate_verdict judge(const struct scope_meas *m, double *right) {
     *right = gate_hz(m);
-    if (!m->gate_len) return GATE_GOOD;  // stock's gateware
     float hz = (float)*right, scr = (float)period_hz(m), rate = (float)m->rate_hz;
     if (m->fold_hz > 0 && scr > 0) {
         enum gate_verdict v = folded(m, hz, scr, right);
         if (v != GATE_GOOD) return v;
     }
+    if (!m->gate_len) return GATE_GOOD;  // not known (yet), or stock's gateware
     float period = (float)m->gate_ticks / (float)m->gate_cycles;
     bool bunched = (float)(int32_t)(m->gate_len - m->gate_ticks) > GATE_ENDS * period + GATE_CLOCKS;
     bool again = m->before_ticks && near(hz, 125e6f * (float)m->before_cycles / (float)m->before_ticks);
