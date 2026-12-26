@@ -30,15 +30,16 @@ What reads the screen's points (`WAV:VIEW?`, a saved reference, the amplitude) g
 
 - **Running:** the newest record at most every 50 ms, and only if a new one came; an average as it stands. **Stopped, a Single, zoom, position, V/div:** one picture a change, then nothing. No picture is made while a screenshot reads
   the FPGA back.
-- **Segments, running:** the newest of them. A ring of few with two channels (2 to 10 of 2 to 8 us each, simulated) is written over within one read, so the second try lets the next one wait, as below: a trigger in those 10 to 70 us
-  passes unrecorded, 20 times a second at most. An image without the wait can't stop them, as that would empty the ring: it shows lines and tries again after 50 ms.
+- **Segments, running:** the newest of them. A ring of few (2 to 10 of 2 to 17 us each, simulated) is written over within one read, so the second try lets the next one wait, as below. Segments are read by raw addresses, value by value,
+  so it waits longer: 0.1 to 0.4 ms for one channel, 0.2 to 1.1 ms for two (5 to 25 ns/div; the table below). A trigger in that time passes unrecorded: once a picture, 20 times a second at most, so up to 2 % of the time, and once more
+  for each channel that a host reads (`WAV:VIEW?`, `:DEBug:WAVe:SCReen<n>?`) or a reference saves, up to 0.55 ms each. An image without the wait can't stop them, as that would empty the ring: it shows lines and tries again after 50 ms.
 - **The straight lines are hidden** by TRACE_CTRL's channel bits, which only decide what is painted: passes, measurements and the 600 points go on. In a running picture they stay on, for the dim band.
 - **References are never lost:** they are kept outside the slots. Going in, the curve waits until `refs_app.c` has let go of the slots (its next frame, which sets REF_SHOW to 0), so no reference shows as a trace, or stays while no trigger comes; going out, REF_SHOW is 0 before the slots are theirs, and they are loaded again.
 - **The setting is the one there is:** Display > Interpolation, `DISP:CONT INTERPOLATION`. An image that can't show the curve greys it, keeps it, and the log says so once.
 
 ### Captures wait for a read, they aren't stopped
 
-Captures follow each other every 16 to 33 us on the HDS2202S, so one can overtake the read of the last (6 to 70 us). The readout of a host used to stop them for the second try. Twenty times a second that would unsettle the
+Captures follow each other every 16 to 33 us on the HDS2202S, so one can overtake the read of the last (22 to 94 us, below). The readout of a host used to stop them for the second try. Twenty times a second that would unsettle the
 trigger, as a start begins the AC mean and the holdoff anew (`clear`). Simulated on the HDS2202S's model at 5 ns/div:
 
 | | Left alone, or after a wait | First record after a stop and a start |
@@ -48,7 +49,7 @@ trigger, as a start begins the AC mean and the holdoff anew (`clear`). Simulated
 | DC coupling, short holdoff | steady | steady |
 
 So the image has a third way: **ACQ_CMD bit 3 makes the next capture of a run wait in its filling, with the trigger, holdoff and mean running on**, until the next write of ACQ_CMD (0 lets it go, a start or a stop does what it
-always did). It stands for one read of at most 70 us. `:DEBug:CURVe?` counts stops: 0 with such an image. A host's readout, `WAV:VIEW?` and a reference's save read the same way (`scope_hw_fh.c` `curve_read`).
+always did). It stands for one read of the points; they are worked out after it. `:DEBug:CURVe?` counts stops: 0 with such an image. A host's readout, `WAV:VIEW?` and a reference's save read the same way (`scope_hw_fh.c` `curve_read`).
 Until 2026-12-26 they looked for a newer record only once the curve was worked out: captures stood 2.6 ms for each, and with segments running none came.
 
 ## Time and size
@@ -64,6 +65,16 @@ Until 2026-12-26 they looked for a newer record only once the curve was worked o
 
 So 2 to 5 % of the MCU's time at 20 a second; a key waits no longer than for a frame (6 to 11 ms). A readout of 600 points takes 2.3 to 2.6 ms, where the old filter took 19 to 21 ms, on every board. The same tool runs
 the ARM instructions against the table one product at a time: 4,800 columns of five values, none different.
+
+**How long the next capture waits,** by the same tool: the instructions of the read in the built image, 20 clocks for each access to the FPGA (the tests on the Verilated core count these alone: 85 us for two channels at 0.8 points a column, where the instructions make it some 850), and an FPGA that says the record was written over until
+it is told to wait. Microseconds, a picture and then a readout of one channel; not measured on a scope. The points a column are the HDS2202S's at 5 and 25 ns/div:
+
+| Points a column | Channels | Running | Segments |
+|---|---|---|---|
+| 0.2 | 1 | 22, 22 | 117, 117 |
+| 1 | 1 | 62, 62 | 428, 428 |
+| 0.2 | 2 | 22, 22 | 178, 97 |
+| 1 | 2 | 94, 94 | 1069, 540 |
 
 `app.bin` grows by 2.5 KB, the fast flash by 3.2 KB (the table's 1 KB with it), RAM by 1.3 KB. The FPGA: some ten LUTs and 11 registers by Yosys, within what one mapping differs from the next. **With TD** (2026-12-26, commit `7324a34`, averaging in the HDS2202S's): [its image](hds2202s.md#size-and-timing) and the others' `--mcu-curve` test image (`7324A341`, seed 0: 89.2 %, 0.105 ns) meet 125 MHz.
 
