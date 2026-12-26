@@ -361,6 +361,137 @@ static void alarm(void) {
     CHECK(view.alarm == METERALARM_IDLE && beeps_in(5000) == 0 && current_selects == 0);
 }
 
+// --- the live reading beside a held one, the alarm's limits --------------------------------------------------------
+static bool live_is(const char *s) { return !strcmp(view.live, s); }
+
+static void state_row_texts(void) {
+    set_alarm(METERALARM_OFF, 0, 0, 0);
+    meter_ui_show_trend(false);
+    volts(12345);
+    CHECK(live_is("") && !view.limits[0]);  // nothing held or watched
+
+    // Hold: the digits stay, the live reading goes on, in their unit
+    meter_hold(true);
+    volts(12351);
+    CHECK(!strcmp(view.reading, "12.345") && live_is("12.351"));
+    volts(-1);
+    CHECK(live_is("-0.001"));
+    feed_as(METER_DCV, "V", 1, 1234, 1, false);  // a coarser range
+    CHECK(live_is("123.4"));
+    feed_as(METER_DCV, "V", 1, 0, 3, true);
+    CHECK(live_is("OL"));
+    volts(12351);
+    newest.valid = false;  // a frame that is no reading
+    pass(100);
+    CHECK(live_is(""));
+    newest.valid = true;
+    link = METER_LINK_DOWN;
+    pass(100);
+    CHECK(live_is("") && view.hold);
+    link = METER_LINK_OK;
+    newest.func = METER_ACV;  // another function's
+    pass(100);
+    CHECK(live_is(""));
+    newest.func = METER_DCV;
+    meter_ui_show_trend(true);  // no colour runs for it there
+    pass(100);
+    CHECK(live_is("") && view.hold);
+    meter_ui_show_trend(false);
+    pass(100);
+    CHECK(live_is("12.351"));
+    draws = 0;
+    pass(1000);
+    CHECK(draws == 0);  // the same frame again: nothing to draw
+    struct meter_session kept = ses;
+    pass(100);
+    CHECK(!memcmp(&kept, &ses, sizeof ses));  // the session itself isn't fed
+
+    // With relative: as the digits have it
+    meter_hold(false);
+    volts(12000);
+    meter_rel(true);
+    volts(12060);
+    CHECK(!strcmp(view.reading, "0.060") && live_is(""));
+    meter_hold(true);
+    volts(11940);
+    CHECK(!strcmp(view.reading, "0.060") && live_is("-0.060") && !strcmp(view.rel_ref, "12.00V"));
+    meter_rel(false);
+    meter_hold(false);
+
+    // Ohms: another prefix, so its unit
+    feed_as(METER_OHM, "kOHM", 1e3, 9862, 1, false);
+    meter_hold(true);
+    feed_as(METER_OHM, "MOHM", 1e6, 1234, 3, false);
+    CHECK(live_is("1.234M" UI_OHM));
+    feed_as(METER_OHM, "OHM", 1, 1000, 1, false);
+    CHECK(live_is("100.0" UI_OHM));
+
+    // The clamp's amperes
+    meter_ui_set_clamp(true);  // 10 mV/A
+    mv(12345);
+    meter_hold(true);
+    mv(12445);
+    CHECK(!strcmp(view.reading, "12.345") && live_is("12.445"));
+    meter_ui_set_clamp(false);
+
+    // Auto hold in current: no selection of ours, no jack or band lost
+    feed_as(METER_DCMA, "mA", 1e-3, 5120, 2, false);
+    meter_autohold(true);
+    for (int i = 0; i < 12 && !ses.held; i++) meterfmt_session_feed_auto(&ses, &newest, now), pass(100);
+    CHECK(ses.held && view.held && view.current && view.jack);
+    newest.value = 51.23e-3, strcpy(newest.text, "51.23"), seq++;
+    meterfmt_session_feed_auto(&ses, &newest, now);
+    pass(100);
+    CHECK(!strcmp(view.reading, "51.20") && live_is("51.23"));
+    meter_autohold(false);
+    pass(100);
+    CHECK(live_is(""));
+
+    // The loop with its value in the digits
+    struct meterloop lp = METERLOOP_DEFAULT;
+    lp.flags = METERLOOP_F_SCALED;
+    meter_ui_set_loop_settings(&lp);
+    meter_ui_set_loop(true);
+    feed_as(METER_DCMA, "mA", 1e-3, 1200, 2, false);
+    meter_hold(true);
+    feed_as(METER_DCMA, "mA", 1e-3, 1208, 2, false);
+    CHECK(!strcmp(view.reading, "50.0") && live_is("50.5"));
+    feed_as(METER_DCMA, "mA", 1e-3, 2, 2, false);  // OPEN: no value
+    CHECK(live_is("0.02mA"));
+
+    // A row without room for it (auto hold beside the loop's text): not in the view, so nothing is drawn for it
+    ses.hold = false, ses.autohold = ses.held = true;
+    lp.flags = 0;
+    meter_ui_set_loop_settings(&lp);
+    for (int i = 0; i < 10; i++) {
+        if (i == 1) draws = 0;  // the value before the first was short enough
+        newest.value = (12 + i) * 1e-3, meterfmt_fixed(newest.text, sizeof newest.text, 12 + i, 2), seq++;
+        pass(100);
+    }
+    CHECK(draws == 0 && live_is("") && view.held && view.loop[0]);
+    ses.held = ses.autohold = false;
+    meter_ui_set_loop(false);
+
+    // The limits: trimmed, in order, the unit once; none while held
+    static const struct { int mode, unit; int32_t high, low; const char *text; } al[] = {
+        {METERALARM_ABOVE, 0, 5000, 1, ">5V"}, {METERALARM_BELOW, 1, 1, -250, "<-0.25mV"}, {METERALARM_OUTSIDE, 0, 12600, 11500, "<11.5 >12.6V"},
+        {METERALARM_OUTSIDE, 0, 0, 10000, "<0 >10V"}, {METERALARM_OUTSIDE, 5, METERALARM_MAX, -METERALARM_MAX, "<-99999.999 >99999.999k" UI_OHM},
+        {METERALARM_ABOVE, 11, 80000, 0, ">80%"}};
+    volts(12000);
+    for (unsigned i = 0; i < sizeof al / sizeof al[0]; i++) {
+        set_alarm(al[i].mode, al[i].unit, al[i].high, al[i].low);
+        pass(100);
+        CHECK(!strcmp(view.limits, al[i].text));
+        meter_hold(true);
+        pass(100);
+        CHECK(!view.limits[0] && view.alarm == METERALARM_PAUSED);
+        meter_hold(false);
+    }
+    set_alarm(METERALARM_OFF, 0, 0, 0);
+    pass(3000);
+    CHECK(!view.limits[0] && current_selects == 0);
+}
+
 // --- redraws -----------------------------------------------------------------------------------------------------
 // Frames of COUNT thousandths of a volt every 50 ms, as U15 sends them, for MS; returns the screens drawn
 static int stream(int count_, uint32_t ms) {
@@ -467,6 +598,7 @@ int main(int argc, char **argv) {
     meter_ui_show_trend(false);
     clamp();
     alarm();
+    state_row_texts();
     redraws();
     printf("meter_ui: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

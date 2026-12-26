@@ -35,7 +35,9 @@ typedef struct {
     bool ol;
     char reading[14];      // "-2.948", "OL"
     char unit[10];         // "mV", "k" UI_OHM
-    char rel_ref[16];      // reference while REL is on, e.g. "1.234 V"
+    char rel_ref[16];      // reference while REL is on, e.g. "1.234V"
+    char live[20];         // big view, while a reading is held: the live one, with its unit only if another; "" for none
+    char limits[32];       // the limit alarm's: ">5V", "<0.5 >5V"; "" for none
     char dbm[20];          // AC V and AC mV with Meter > dBm on: "-12.3dBm", "-12.3dBm 600" UI_OHM; "" for none
     char loop[32];         // the 4-20 mA loop: "122.0" UI_DEGREE "F 50.0%", "50.0% LOW", "OPEN"; "" for none
     char clamp[16];        // a current clamp's factor, "100mV/A"; "" for none
@@ -56,6 +58,8 @@ typedef struct {
 
 void ui_meter_draw(const ui_meter_view_t *v);
 bool ui_meter_shows_n(const ui_meter_view_t *v, uint32_t n);  // whether N as its count has room in V's row
+
+bool ui_meter_shows_live(const ui_meter_view_t *v);  // whether V's state row has room for its live reading
 
 // Meter text in the UI fonts: "OHM" and the UTF-8 ohm sign become UI_OHM, a 'u' prefix UI_MICRO
 void ui_meter_text(char *out, int cap, const char *in);

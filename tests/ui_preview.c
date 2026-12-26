@@ -153,6 +153,7 @@ static void check_runs(const char *name) {
 
 static void save(const char *dir, const char *name) {
     check_runs(name);
+    if (getenv("ALLRUNS")) { int e; printf("RUN %s %d\n", name, lcd_runs(gfx_frame(), &e)); }
     save_fw(dir, name);
     int w = GFX_W * scale, h = GFX_H * scale;
     size_t raw_len = (size_t)h * (1 + 3 * (size_t)w);
@@ -604,6 +605,114 @@ static void meter_screens(const char *dir) {
     save(dir, "meter-nolink");
 }
 
+static void state_shot(const char *dir, const char *name) {
+    ui_meter_draw(&mv);
+    save(dir, name);
+}
+
+// The state row (meter_ui.c live_fill, limits_fill): Hold, auto hold and REL in volts and current, the live reading
+// beside a held one, the limit alarm's limits with and without room
+static void state_rows(const char *dir) {
+    meter_view("DC V", 0, "20V", "12.345", "V");
+    mv.big = mv.hold = true;
+    strcpy(mv.live, "12.351");
+    state_shot(dir, "state-hold-volts");
+    mv.rel = true;
+    strcpy(mv.reading, "-0.055"), strcpy(mv.rel_ref, "12.400V"), strcpy(mv.live, "-0.049");
+    state_shot(dir, "state-hold-rel-volts");
+    mv.hold = false, mv.autohold = mv.held = true;
+    state_shot(dir, "state-autohold-rel-volts");
+    mv.rel = false;
+    strcpy(mv.reading, "12.345"), strcpy(mv.live, "0.012");
+    state_shot(dir, "state-autohold-volts");
+    mv.held = mv.autohold = false, mv.rel = true;
+    mv.live[0] = 0;
+    strcpy(mv.reading, "-0.055");
+    state_shot(dir, "state-rel-volts");
+    mv.alarm = 2, strcpy(mv.limits, "<-0.1 >0.1V");
+    state_shot(dir, "state-rel-limits");
+    meter_view("RES", 2, "2M" UI_OHM, "986.2", "k" UI_OHM);
+    mv.big = mv.hold = true;
+    strcpy(mv.live, "1.234M" UI_OHM);
+    state_shot(dir, "state-hold-other-unit");
+
+    meter_view("AC V", 1, "200V", "100.02", "V");
+    mv.big = mv.hold = mv.hv = true;
+    mv.hv_colour = UI_RED;
+    strcpy(mv.dbm, "42.2dBm 600" UI_OHM), strcpy(mv.live, "100.15");
+    state_shot(dir, "state-hold-dbm-hv");
+
+    meter_view("CLAMP DC", 0, "200mV", "12.345", "A");
+    mv.big = mv.autohold = mv.held = true;
+    strcpy(mv.clamp, "66.7mV/A"), strcpy(mv.live, "12.351");
+    state_shot(dir, "state-autohold-clamp");
+
+    for (int ma = 0; ma < 2; ma++) {  // the current functions: the A jack, then mA with the wider texts
+        char name[48];
+        meter_view(ma ? "DC mA" : "DC A", 0, ma ? "200mA" : "10A", ma ? "151.23" : "0.512", ma ? "mA" : "A");
+        mv.big = mv.current = true;
+        mv.jack = ma ? "mA jack" : "A jack";
+#define CURRENT_SHOT(what) snprintf(name, sizeof name, "state-%s-%s", what, ma ? "ma" : "a"), state_shot(dir, name)
+        strcpy(mv.live, ma ? "151.25" : "0.515");
+        mv.hold = true;
+        CURRENT_SHOT("hold");
+        mv.hold = false, mv.autohold = mv.held = true;
+        CURRENT_SHOT("autohold");
+        mv.rel = true;
+        strcpy(mv.reading, ma ? "0.23" : "0.012"), strcpy(mv.live, ma ? "0.25" : "0.015");
+        strcpy(mv.rel_ref, ma ? "151.00mA" : "500.0mA");
+        CURRENT_SHOT("autohold-rel");
+        mv.held = mv.autohold = false, mv.hold = true;
+        CURRENT_SHOT("hold-rel");
+        mv.hold = false, mv.live[0] = 0;
+        CURRENT_SHOT("rel");
+        mv.rel = false, mv.autohold = true;
+        CURRENT_SHOT("autohold-armed");
+        mv.autohold = false;
+        strcpy(mv.reading, ma ? "151.23" : "0.512");
+        mv.battery = 12, mv.battery_low = true;
+        CURRENT_SHOT("battery-low");
+        mv.battery_charging = true;
+        CURRENT_SHOT("battery-low-charging");
+        mv.battery = 72, mv.battery_low = mv.battery_charging = false;
+        mv.alarm = 3, strcpy(mv.limits, ma ? "<4 >150mA" : "<0.1 >0.5A");
+        CURRENT_SHOT("limits");
+#undef CURRENT_SHOT
+    }
+    meter_view("4-20mA", 3, "", "12.000", "mA");
+    mv.jack = "mA jack";
+    mv.big = mv.current = mv.hold = true;
+    strcpy(mv.loop, "50.0%"), strcpy(mv.live, "12.016");
+    state_shot(dir, "state-hold-loop");
+    mv.hold = false, mv.autohold = mv.held = true;
+    state_shot(dir, "state-autohold-loop");
+    mv.hold = true, mv.autohold = mv.held = false;
+    strcpy(mv.loop, "30.0" UI_DEGREE "C 50.0%");
+    state_shot(dir, "state-hold-loop-units");
+    strcpy(mv.reading, "3.200"), strcpy(mv.loop, "-40.0" UI_DEGREE "C -5.0% FAULT LO"), strcpy(mv.live, "3.208");
+    state_shot(dir, "state-hold-loop-fault");
+
+    meter_view("DC V", 0, "20V", "12.345", "V");
+    mv.big = true, mv.alarm = 2;
+    strcpy(mv.limits, "<11.5 >12.6V");
+    state_shot(dir, "state-limits-room");
+    mv.alarm = 3, strcpy(mv.limits, ">12V");
+    state_shot(dir, "state-limits-alarm");
+    meter_view("AC V", 1, "200V", "100.02", "V");
+    mv.big = mv.autohold = mv.hv = true, mv.alarm = 2;
+    mv.hv_colour = UI_RED;
+    strcpy(mv.dbm, "42.2dBm 600" UI_OHM), strcpy(mv.limits, "<90.125 >110.25V");
+    state_shot(dir, "state-limits-no-room");
+
+    meter_view("DC V", 0, "20V", "-0.055", "V");  // the trend view
+    mv.alarm = 2, strcpy(mv.limits, "<-0.1 >0.1V");
+    history(TREND_SLOTS, -0.05f, 0.03f, 0.006f, 1);
+    state_shot(dir, "state-trend-limits");
+    mv.hold = mv.rel = true, mv.alarm = 1, mv.limits[0] = 0;
+    strcpy(mv.rel_ref, "12.400V");
+    state_shot(dir, "state-trend-hold-rel");
+}
+
 // The generator screen (src/ui/gen_screen.c) as gen_ui.c fills it
 static void gen_screens(const char *dir) {
     ui_gen_view_t g;
@@ -802,6 +911,7 @@ static void full_scope(const char *dir, const char *name, int nmeas, bool both, 
     save(dir, name);
 }
 
+static int full_row;  // 0 HOLD, REL and dBm; 1 the longest limits; 2 the big view with the live reading and dBm
 static void full_meter(const char *dir, const char *name, int kind, bool debug) {  // KIND 0 noise, 1 spikes, 2 a square
     meter_view("DC mV", 0, "200mV", "-188.88", "mV");
     strcpy(mv.min, "-188.88");
@@ -814,6 +924,16 @@ static void full_meter(const char *dir, const char *name, int kind, bool debug) 
     strcpy(mv.toast, "Auto hold: holds steady values");
     mv.debug = debug;
     mv.bad = debug;
+    if (full_row) {
+        mv.rel = mv.hold = mv.hv = mv.autorange = false;
+        mv.alarm = 1;  // (AL): the widest top bar
+        if (full_row == 1) {
+            strcpy(mv.func, "RES"), strcpy(mv.range, "200k" UI_OHM), mv.autohold = true;
+            mv.dbm[0] = 0, strcpy(mv.limits, "<-88888.888 >88888.888k" UI_OHM);
+        } else {
+            strcpy(mv.func, "AC mV"), mv.big = mv.held = true, strcpy(mv.live, "-188.88mV");
+        }
+    }
     history(TREND_SLOTS, 0.0f, 0.0f, 1.0f, 7);
     for (int i = 0; kind && i < TREND_SLOTS; i++) {
         if (kind == 2) hist[i] = i / 8 % 2 ? 0.5f : -0.5f;
@@ -944,6 +1064,14 @@ static void full_screens(const char *dir) {
     full_meter(dir, "full-meter-spikes", 1, false);
     full_meter(dir, "full-meter-square", 2, false);
     full_meter(dir, "full-meter-debug", 0, true);
+    full_row = 1;
+    for (int i = 0; i < 3; i++) full_meter(dir, "full-meter-limits", i, false);
+    menu_pages(&ui_meter_settings, menu_on_meter);
+    full_row = 2;
+    full_meter(dir, "full-meter-live", 0, false);
+    full_meter(dir, "full-meter-live-debug", 0, true);
+    full_row = 0;
+    full_meter(dir, "full-meter-debug", 0, true);  // what the menus below are drawn over
     nwalked = 0;
     menu_pages(&ui_meter_settings, menu_on_meter);
 
@@ -1647,6 +1775,7 @@ int main(int argc, char **argv) {
     store[UI_DEC_PROTO] = 1;
 
     meter_screens(argv[1]);
+    state_rows(argv[1]);
     gen_screens(argv[1]);
 
     full_screens(argv[1]);

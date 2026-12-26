@@ -4,7 +4,7 @@
 
 #include "../meteralarm.h"
 
-// Rows below the status bar: the state row (HOLD, REL, auto hold; CURRENT and its jack), the digits with the unit
+// Rows below the status bar: the state row (CURRENT and its jack; HOLD, REL, auto hold, live), the digits with the unit
 // column at their right, Min/Avg/Max, the trend when shown, the soft keys
 #define STATE_Y 21
 #define STATE_H 16
@@ -115,44 +115,101 @@ static void status_bar(const ui_meter_view_t *v) {
     alarm_tag(v, x, r);
 }
 
-// What changes the reading's meaning, next to it: HOLD or auto hold, REL and its reference; in current mode the
-// jack to use instead (the status bar is red)
+// The state row's layout. Fitted before it is drawn, so meter_ui.c can ask what it shows
+typedef struct {
+    const gfx_font_t *f, *head, *loop_f, *live_f;  // the tags and what follows; CURRENT and the jack; the loop's text; LIVE
+    const char *tag, *loop;               // HOLD or AUTO HOLD, NULL for none; the loop's text, or its end that fits
+    int head_gap, gap, x, right;          // X: after the tags; RIGHT: where the items at the right begin
+    bool ref, live;
+} row_t;
+
+static void row_fit(const ui_meter_view_t *v, row_t *r) {
+    memset(r, 0, sizeof *r);
+    r->tag = v->hold ? "HOLD" : v->held || v->autohold ? "AUTO HOLD" : NULL;
+    bool tight = v->current && r->tag && (v->rel || v->loop[0]);  // all in 12 px, closer together
+    r->f = v->current ? &font_small : &font_medium;
+    r->head = tight ? &font_small : &font_medium;
+    r->gap = tight ? 4 : v->current ? 6 : 8;
+    r->head_gap = tight ? 6 : 8;
+    int x = MARGIN, right = GFX_W - MARGIN;
+    if (v->current) x += gfx_text_width("CURRENT", r->head) + r->head_gap;
+    if (v->current && v->jack) x += gfx_text_width(v->jack, r->head) + r->gap;
+    if (r->tag) x += gfx_text_width(r->tag, r->f) + (v->hold || v->held ? 6 : 0) + r->gap;
+    if (v->rel) x += gfx_text_width("REL", r->f) + 6 + (tight ? 4 : 6);
+    r->x = x;
+
+    if (v->hv) right -= STATE_H + STATE_H / 4 + 6;
+    if (v->clamp[0]) right -= gfx_text_width(v->clamp, &font_medium) + 8;
+    r->loop_f = r->tag || v->rel ? &font_small : &font_medium;
+    for (r->loop = v->loop; gfx_text_width(r->loop, r->loop_f) > right - x;) {  // too wide: without its first parts (the state stays)
+        const char *next = strchr(r->loop, ' ');
+        r->loop = next ? next + 1 : "";
+    }
+    if (r->loop[0]) right -= gfx_text_width(r->loop, r->loop_f) + 8;
+    const char *last = v->note ? v->note : v->dbm;
+    if (last[0]) right -= gfx_text_width(last, &font_medium) + 8;
+    r->right = right;
+
+    int w = 0;
+    r->live_f = r->f;
+    for (int i = 0; v->live[0] && !r->live && i < 2; i++) {  // else in the small font
+        if (i) r->live_f = &font_small;
+        // Room for a sign it may get: noise about zero doesn't make it come and go
+        w = gfx_text_width("LIVE", r->live_f) + 5 + gfx_text_width(v->live, r->live_f) + (v->live[0] == '-' ? 0 : gfx_text_width("-", r->live_f));
+        r->live = x + w <= right;
+    }
+    // The reference goes before the live reading: it is known, and the tag stays
+    r->ref = v->rel && x + gfx_text_width(v->rel_ref, r->f) + (r->live ? r->gap + w : 0) <= right;
+}
+
+bool ui_meter_shows_live(const ui_meter_view_t *v) {
+    row_t r;
+    row_fit(v, &r);
+    return r.live;
+}
+
+static int text_right(int right, int y, const char *s, const gfx_font_t *f, uint8_t c) {  // returns its left end
+    right -= gfx_text_width(s, f);
+    gfx_text(right, y, s, f, c);
+    return right;
+}
+
+// What changes the reading's meaning, next to it: CURRENT and the jack to use, HOLD or auto hold, REL and its reference,
+// the live reading beside a held one. At the right the clamp, loop or dBm, and the alarm's limits where there is room
 static void state_row(const ui_meter_view_t *v) {
-    int ty = gfx_text_top(STATE_Y, STATE_H, &font_medium);
+    row_t r;
+    row_fit(v, &r);
+    const gfx_font_t *f = r.f;
+    int ty = gfx_text_top(STATE_Y, STATE_H, &font_medium), fy = gfx_text_top(STATE_Y, STATE_H, f), hy = gfx_text_top(STATE_Y, STATE_H, r.head);
     int x = MARGIN, right = GFX_W - MARGIN;
     if (v->hv) {  // the high-voltage mark at the right, before anything else: the leads carry it in any state
         right -= STATE_H + STATE_H / 4;
         ui_hv_mark(right, STATE_Y, STATE_H);
         right -= 6;
     }
+    if (v->clamp[0]) right = text_right(right, ty, v->clamp, &font_medium, UI_CH1) - 8;  // the pill's yellow: CLAMP DC and it belong together
+    if (r.loop[0]) right = text_right(right, gfx_text_top(STATE_Y, STATE_H, r.loop_f), r.loop, r.loop_f, UI_TEXT) - 8;
+    if (v->note) text_right(right, ty, v->note, &font_medium, v->note_colour ? v->note_colour : UI_ACCENT);
+    else if (v->dbm[0]) text_right(right, ty, v->dbm, &font_medium, UI_TEXT);  // AC volts as power (OpenOSC's dBm line; Meter > dBm)
+
     if (v->current) {
-        x = gfx_text(x, ty, "CURRENT", &font_medium, UI_RED) + 8;
-        if (v->jack) gfx_text(x, ty, v->jack, &font_medium, UI_TEXT);
-        if (v->loop[0]) gfx_text(right - gfx_text_width(v->loop, &font_medium), ty, v->loop, &font_medium, UI_TEXT);
-        return;
+        x = gfx_text(x, hy, "CURRENT", r.head, UI_RED) + r.head_gap;
+        if (v->jack) x = gfx_text(x, hy, v->jack, r.head, UI_TEXT) + r.gap;
     }
-    if (v->hold) {
-        x = ui_tag(x, STATE_Y, STATE_H, "HOLD", &font_medium, UI_RED, UI_WHITE) + 8;  // as the scope's STOP
-    } else if (v->held) {
-        x = ui_tag(x, STATE_Y, STATE_H, "AUTO HOLD", &font_medium, UI_RED, UI_WHITE) + 8;
-    } else if (v->autohold) {
-        x = gfx_text(x, ty, "AUTO HOLD", &font_medium, UI_MUTED) + 8;  // armed: waiting for a steady reading
+    if (v->hold || v->held) x = ui_tag(x, STATE_Y, STATE_H, r.tag, f, UI_RED, UI_WHITE) + r.gap;  // as the scope's STOP
+    else if (r.tag) x = gfx_text(x, fy, r.tag, f, UI_MUTED) + r.gap;  // armed: waiting for a steady reading
+    if (v->rel) ui_tag(x, STATE_Y, STATE_H, "REL", f, UI_VIOLET, UI_BLACK);
+    x = r.x;
+    if (r.ref) x = gfx_text(x, fy, v->rel_ref, f, UI_TEXT) + r.gap;
+    if (r.live) {
+        int ly = gfx_text_top(STATE_Y, STATE_H, r.live_f);
+        x = gfx_text(x, ly, "LIVE", r.live_f, UI_MUTED) + 5;
+        x = gfx_text(x, ly, v->live, r.live_f, UI_TEXT) + r.gap;
     }
-    if (v->clamp[0]) {  // a clamp's factor, right-aligned
-        right -= gfx_text_width(v->clamp, &font_medium);
-        gfx_text(right, ty, v->clamp, &font_medium, UI_CH1);  // the pill's yellow: CLAMP DC and it belong together
-        right -= 8;
-    }
-    if (v->rel) {
-        x = ui_tag(x, STATE_Y, STATE_H, "REL", &font_medium, UI_VIOLET, UI_BLACK) + 6;
-        if (!v->clamp[0] || x + gfx_text_width(v->rel_ref, &font_medium) <= right) gfx_text(x, ty, v->rel_ref, &font_medium, UI_TEXT);
-    }
-    if (v->note) {  // right-aligned
-        int w = gfx_text_width(v->note, &font_medium);
-        gfx_text(right - w, ty, v->note, &font_medium, v->note_colour ? v->note_colour : UI_ACCENT);
-    } else if (v->dbm[0]) {  // AC volts as power (OpenOSC's dBm line; Meter > dBm), right-aligned
-        int w = gfx_text_width(v->dbm, &font_medium);
-        gfx_text(right - w, ty, v->dbm, &font_medium, UI_TEXT);
+    // Over the trend not beside another value nor with the raw frame: the colour runs
+    bool runs = v->big || (!v->debug && !v->rel && !v->clamp[0] && !v->loop[0] && !v->dbm[0]);
+    if (v->limits[0] && runs && x + gfx_text_width(v->limits, f) <= r.right) {
+        text_right(r.right, fy, v->limits, f, in_alarm(v) ? UI_ACCENT : v->alarm == METERALARM_PAUSED ? UI_MUTED : UI_TEXT);
     }
 }
 

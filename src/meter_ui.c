@@ -175,6 +175,28 @@ static void loop_fill(ui_meter_view_t *v, const struct meter_session *s) {
     }
 }
 
+// While S is held: the live reading as the digits would show it, with its unit if that isn't theirs
+static void live_fill(ui_meter_view_t *v, const struct meter_session *s) {
+    struct meter_decoded d;
+    if (!meter_fed(&d) || !d.valid || d.func != s->func || !s->have || meter_link() != METER_LINK_OK) return;
+    struct meter_session l;
+    meter_session(&l);
+    l.hold = false;
+    meterfmt_session_feed(&l, &d);
+    int32_t clamp = meter_ui_clamp_in(l.func);
+    if (clamp) meterclamp_session(&l, clamp);
+    char b[24];
+    copy(b, sizeof b, l.text);
+    bool unit = !l.ol && strcmp(l.last.unit, s->last.unit);
+    struct meterloop_out o;
+    if (meter_ui_loop() && loop_eval(s, &o) && loop_in_digits(&o) && loop_eval(&l, &o)) {
+        unit = !loop_in_digits(&o);  // OPEN has no value: its mA
+        if (!unit) meterloop_value(b, sizeof b, &loop_cfg, &o);
+    }
+    if (unit) copy(b + strlen(b), sizeof b - strlen(b), l.last.unit);
+    ui_meter_text(v->live, sizeof v->live, b);
+}
+
 // The limit alarm: judged every CHECK_MS on the meter screen, on what the big digits show
 static struct meteralarm alarm_cfg;
 static enum meteralarm_state alarm_state;
@@ -204,6 +226,29 @@ static void alarm_input(struct meteralarm_in *in, const struct meter_session *s)
         in->value = o.value;
         in->digit = loop_cfg.flags & METERLOOP_F_WHOLE ? 1.0f : 0.1f;
     }
+}
+
+// MARK and thousandths V without the zeros at its end: ">5", "<-0.25"
+static size_t limit(char *out, char mark, int32_t v) {
+    *out = mark;
+    ui_fmt_fixed(out + 1, v, 3);
+    size_t n = strlen(out);
+    while (out[n - 1] == '0') n--;
+    if (out[n - 1] == '.') n--;
+    out[n] = 0;
+    return n;
+}
+
+// What sets it off: "<" below the low limit, ">" above the high one, the unit once
+static void limits_fill(ui_meter_view_t *v) {
+    int32_t low = alarm_cfg.low, high = alarm_cfg.high;
+    if (alarm_cfg.mode == METERALARM_OUTSIDE && low > high) low = alarm_cfg.high, high = alarm_cfg.low;
+    char *p = v->limits;
+    if (alarm_cfg.mode != METERALARM_ABOVE) p += limit(p, '<', low);
+    if (alarm_cfg.mode == METERALARM_OUTSIDE) *p++ = ' ';
+    if (alarm_cfg.mode != METERALARM_BELOW) p += limit(p, '>', high);
+    bool loop = meteralarm_qty(&alarm_cfg) == METERALARM_LOOP;
+    copy(p, sizeof v->limits - (size_t)(p - v->limits), loop ? meterloop_unit(&loop_cfg) : meteralarm_unit_names[alarm_cfg.unit]);
 }
 
 static void alarm_judge(uint32_t now) {
@@ -316,6 +361,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     }
     if (s.rel) eng(v->rel_ref, sizeof v->rel_ref, s.rel_ref, base);
     if (meter_ui_loop()) loop_fill(v, &s);
+    if (!s.hold && !s.held && alarm_state != METERALARM_IDLE) limits_fill(v);  // held: the alarm watches neither value
 #if METER_NOTES
     if (meter_failed()) {
         v->note = "FAILED";
@@ -326,6 +372,8 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
         v->note = "MISMATCH";
     }
 #endif
+    if (big && have && (s.hold || s.held)) live_fill(v, &s);  // not over the trend: the colour runs (docs/internals.md)
+    if (!ui_meter_shows_live(v)) memset(v->live, 0, sizeof v->live);  // not drawn: all of it out of the view's hash
     stat(v->min, sizeof v->min, s.min, &s);
     stat(v->max, sizeof v->max, s.max, &s);
     stat(v->avg, sizeof v->avg, meterfmt_session_avg(&s), &s);

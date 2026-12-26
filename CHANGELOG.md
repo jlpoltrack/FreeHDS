@@ -6,6 +6,10 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- **The meter's HOLD, AUTO HOLD and REL show in the current functions too**, after `CURRENT` and the jack: a held or relative current looked live before.
+- **What the leads read while a reading is held:** beside HOLD and AUTO HOLD, `LIVE` with the live reading (`LIVE 12.351`), in the big view
+  ([user guide](docs/user-guide.md#live-beside-hold)).
+- **The limit alarm's limits stand on the meter screen** while it watches and the row has room: `<11.5 >12.6V`.
 - **Fixed:** a low battery's red icon couldn't be seen on the red bar of the current functions.
 
 ## 0.26.0 (2026-12-25)
