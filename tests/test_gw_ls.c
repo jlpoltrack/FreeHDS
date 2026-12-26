@@ -44,7 +44,11 @@ static unsigned shorter = 1;  // zero(): its 160 ms records taken this many time
 static bool older;  // FEATURES reads as the image before averaging
 static bool no_show;  // an image without REF_SHOW's bit 2
 static unsigned n_start, n_stop, n_pause;  // ACQ_CMD's
-uint16_t fpga_read(uint8_t index) { return index == 0x0F && older ? gw_read(index) & (uint16_t)~SCOPE_HW_F_AVERAGE : gw_read(index); }
+static unsigned n_data;  // values read from the record
+uint16_t fpga_read(uint8_t index) {
+    n_data += index == 0x71;
+    return index == 0x0F && older ? gw_read(index) & (uint16_t)~SCOPE_HW_F_AVERAGE : gw_read(index);
+}
 void fpga_write(uint8_t index, uint16_t value) {
     if (older) CHECK(index != 0x28 && !(index == 0x11 && (value & 0x200)));
     if (index == 0x58) low = value;
@@ -522,6 +526,77 @@ static void curve_running(void) {
     CHECK(!curve_now().on && fpga_read(0xD9) == 0 && scope_set_segments(false));
     scope_set_thin(false);
     scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_set_trigger_uv(80000);
+    slow_signals();
+}
+
+// Segments running, the trigger as fast as it comes: few with two channels, or many, are all written over within one read.
+// The next one waits for it, so there are pictures, 20 a second at most, and of the view set
+static void curve_segments(void) {
+    static const unsigned which[] = {0, 2, 6};  // 2, 10 and 200 of them
+    fast_signals();
+    scope_set_trigger_uv(0);
+    scope_set_thin(true);
+    scope_set_display(2, true);
+    CHECK(scope_set_segments(true));
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    for (unsigned i = 0; i < 3; i++) {
+        CHECK(scope_set_segments_n(which[i]));
+        bool k = i == 1;  // 200 are shorter than the view of 20 ns/div
+        scope_set_timebase(tb_of(k ? "20ns" : "5.0ns"));
+        scope_run(true);
+        run_ms(70);
+        struct scope_segs s, t;
+        scope_segs(&s);
+        unsigned reads = n_data, stops = n_stop, starts = n_start;
+        struct scope_curve a = curve_now();
+        run_ms(150);
+        struct scope_curve b = curve_now();
+        scope_segs(&t);
+        unsigned bad = off_sine(1, 5) + off_sine(2, 5), n = b.pictures - a.pictures;
+        double each = 150 * (double)gw_ms_ns() / 1e3 / (t.total - s.total), per = (n_data - reads) / 150.0;
+        printf("%u segments, %s/div: %.2f us each, %u pictures in 0.15 s, %u read again, %.1f values read a ms, %u columns off\n", t.n,
+               k ? "20 ns" : "5 ns", each, n, (unsigned)(b.again - a.again), per, bad);
+        CHECK(b.on && n >= 2 && n <= 4 && bad == 0 && per < 40);
+        CHECK(n_stop == stops && n_start == starts && t.total > s.total + 1000);
+    }
+    CHECK(scope_set_segments(false));
+    scope_set_thin(false);
+    scope_set_trigger_uv(80000);
+    slow_signals();
+}
+
+// Averaging: the running average as it stands, its 16 bits, 20 times a second too, and the finished one
+static void curve_average(void) {
+    fast_signals();
+    scope_set_trigger_uv(0);
+    scope_set_thin(true);
+    CHECK(scope_set_acq(SCOPE_ACQ_AVG));
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    for (int two = 1; two >= 0; two--) {
+        scope_set_display(2, two);
+        bool k = !two;
+        scope_set_timebase(tb_of(k ? "20ns" : "5.0ns"));
+        scope_run(true);
+        run_ms(100);
+        struct scope_curve a = curve_now();
+        unsigned stops = n_stop, starts = n_start, bad = 0;
+        for (int i = 0; i < 3; i++) {
+            run_ms(50);
+            bad += off_sine(1, 5) + (two ? off_sine(2, 5) : 0);
+        }
+        struct scope_curve b = curve_now();
+        unsigned n = b.pictures - a.pictures;
+        printf("a running average, %s, %s: %u pictures in 0.15 s, %u read again, %u columns off\n", k ? "20 ns/div" : "5 ns/div", two ? "two channels" : "one",
+               n, (unsigned)(b.again - a.again), bad);
+        CHECK(b.on && n >= 2 && n <= 4 && bad == 0 && fpga_read(0xD9) == (two ? 7 : 5) && n_stop == stops && n_start == starts);
+    }
+    single();
+    wait_drawn();
+    CHECK(curve_now().on && off_sine(1, 4) == 0);
+    CHECK(scope_set_acq(SCOPE_ACQ_SAMPLE));
+    scope_set_thin(false);
+    scope_set_display(2, true);
     scope_set_trigger_uv(80000);
     slow_signals();
 }
@@ -1523,7 +1598,7 @@ static void bench(void) {
 
 static const struct { const char *name; void (*fn)(void); } parts[] = {
     {"start", start}, {"rates", rates}, {"triggers", triggers}, {"running", running}, {"traces", traces}, {"thin", thin}, {"uart", uart},
-    {"pause", waiting}, {"curve", curve}, {"curve_running", curve_running}, {"curve_older", curve_older},
+    {"pause", waiting}, {"curve", curve}, {"curve_running", curve_running}, {"curve_older", curve_older}, {"curve_segments", curve_segments}, {"curve_average", curve_average},
     {"i2c", i2c}, {"i2c_fast", i2c_fast}, {"hires", hires}, {"hires_running", hires_running}, {"hires_segments", hires_segments},
     {"hires_roll", hires_roll}, {"hires_changes", hires_changes}, {"hires_mean", hires_mean}, {"hires_i2c", hires_i2c},
     {"averages", averages}, {"no_average", no_average}, {"fine", fine}, {"segments", segments}, {"peak", peak}, {"ranges", ranges},

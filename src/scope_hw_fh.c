@@ -1966,23 +1966,23 @@ static void captures_go(void) {
     else begin();
 }
 
-// The points of one record: the newest, or with segments the one picked
+// The points of one record: the newest, or with segments the newest of those. A ring of few can be written over within
+// one read, so it waits too, but only where the image has the wait: a stop would empty it
 static bool curve_read(struct view *v, struct places *p) {
-    bool waiting = false, ok = false;
-    for (int k = 0; k < READ_TRIES && !ok; k++) {
-        if (segs_run() ? !seg_held() && !seg_pick() : !fh.rec.ok) break;
-        view_of(v);
-        if (!curved(v)) break;
-        points_read(v, 0, p);
-        if (segs_run()) {
-            ok = seg_whole();
-            continue;
+    bool segs = segs_run(), waiting = false, ok = false;
+    for (int k = 0; k < READ_TRIES; k++) {
+        if (segs ? seg_held() || seg_pick() : fh.rec.ok) {
+            view_of(v);
+            if (!curved(v)) break;
+            points_read(v, 0, p);
+            if (!segs) (void)fpga_read(R_ACQ_STATUS);  // a new record is read some 20 clocks before ACQ_RECORDS counts it
+            ok = segs ? seg_whole() : !overtaken();
+            if (ok) break;
+        } else if (!segs || waiting) {
+            break;  // there is none yet
         }
-        (void)fpga_read(R_ACQ_STATUS);  // a new record is read some 20 clocks before ACQ_RECORDS counts it
-        ok = !overtaken();
-        if (ok) break;
         cv.again++;
-        if (live() && !waiting) {
+        if (!waiting && (segs ? fh.can_mcu : live())) {
             captures_wait();
             waiting = true;
         }
@@ -2043,14 +2043,14 @@ static bool curve_wanted(void) {
 static void curve_poll(uint32_t now) {
     if (!fh.mcu && !cv.want) return;
     bool want = curve_wanted();
-    if (want != cv.want) cv.have = 0, cv.stale = true;
+    if (want != cv.want) cv.have = 0, cv.stale = true, cv.at = now - CURVE_MS;
     cv.want = want;
     if (fh.cap.avg && fh.run) cv.stale = true;  // it goes on changing
-    bool due = want && cv.stale && !cv.refs && !sc.paused && (!live() || fh.joined) && (!fh.run || !cv.have || now - cv.at >= CURVE_MS);
+    bool due = want && cv.stale && !cv.refs && !sc.paused && (!live() || fh.joined) && (!fh.run || now - cv.at >= CURVE_MS);
     if (due && (segs_run() || fh.rec.ok) && !(fpga_read(R_SHOT_ON) & 1U)) {
         cv.stale = false;  // a record may come meanwhile
         cv.at = now;
-        if (!curve_draw()) cv.stale = true;
+        if (!curve_draw()) cv.stale = true, cv.have = 0;  // lines until one succeeds, not a picture of before
     }
     curve_show();
 }
