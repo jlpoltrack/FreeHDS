@@ -38,8 +38,7 @@ module acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS) (
         .rec_ok(rec_ok), .rec_mask(rec_mask), .rec_base(rec_base), .rec_one(rec_one), .rec_hires(rec_hires), .rec_unit(rec_unit), .rec_src(rec_src),
         .rec_peak(rec_peak), .hyst_now(hyst_now), .rec_len(rec_len), .rec_wrap(rec_wrap), .rec_new(rec_new),
         .w_begin(w_begin), .w_mask(w_mask), .w_base(w_base), .rec_place(rec_place), .rec_placed(rec_placed),
-        .more_to_come(more_to_come));
-    assign v_req = 1'b0, v_addr = {AW{1'b0}};
+        .more_to_come(more_to_come), .v_req(v_req), .v_addr(v_addr), .v_gnt(v_gnt), .v_val(v_val), .rdata(rdata));
     always @(posedge clk) if (we && wlg != 2'd0) $display("FAIL ls_forms: %0d words in a clock", 1 << wlg);
     // What the benches look at inside, by its name there
     localparam  IDLE = 0;
@@ -51,6 +50,11 @@ module acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS) (
     wire        cont = ls.cont, begin_now = ls.begin_now, showing = ls.showing, one = ls.one, peak = ls.peak;
     wire        real_trg = ls.real_trg, rec_real = ls.rec_real, ring = ls.ring, seg = ls.seg;
     wire        hires = ls.hires, lane_b = 1'b0;
+    wire        accept = ls.accept, repeats = ls.repeats, walking = ls.walking, v_go = ls.v_go, v_done = ls.v_done;
+    wire signed [7:0]  a = ls.a, b = ls.b;
+    wire signed [10:0] t_place = ls.t_place;
+    wire [15:0] v_count = ls.v_count;
+    wire [31:0] sub = {{(32 - $bits(ls.sub)){1'b0}}, ls.sub};
     wire [7:0]  back = ls.back;
     wire [31:0] trg_sub = {{(32 - $bits(ls.trg_sub)){1'b0}}, ls.trg_sub}, div = {{(32 - $bits(ls.div)){1'b0}}, ls.div};
     wire [31:0] state = {{(32 - $bits(ls.state)){1'b0}}, ls.state}, prep = {{(32 - $bits(ls.prep)){1'b0}}, ls.prep};

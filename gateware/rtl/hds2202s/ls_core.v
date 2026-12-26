@@ -167,6 +167,8 @@ module ls_core #(
     wire [7:0]  t_hyst;
     wire [8:0]  r_unit;
     wire [14:0] d_addr;
+    wire        v_req, v_gnt, v_val;    // averaging's side of the port
+    wire [14:0] v_addr;
     ls_acquire acq (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy),
                  .gen_cycle(g_cycle), .trg_out(trg_out), .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .rd(rd_acq), .s_a(v_a), .s_b(v_b), .we(m_we),
                  .wlg(m_wl), .waddr(m_wa), .wdata(m_wd), .wwide(m_ww), .first(m_first),
@@ -174,18 +176,16 @@ module ls_core #(
                  .rec_hires(r_hires), .rec_unit(r_unit), .rec_src(r_src), .rec_peak(r_peak), .hyst_now(t_hyst), .rec_len(r_len),
                  .rec_new(r_new), .rec_wrap(r_wrap), .w_begin(w_begin), .w_mask(w_mask), .w_base(w_base),
                  .rec_place(r_place),
-                 .rec_placed(r_placed), .more_to_come(r_more));
+                 .rec_placed(r_placed), .more_to_come(r_more), .v_req(v_req), .v_addr(v_addr), .v_gnt(v_gnt), .v_val(v_val), .rdata(m_rd));
     ls_record_mem record (.clk(clk), .we(m_we), .wlg(m_wl), .waddr(m_wa), .wdata(m_wd), .wwide(m_ww), .raddr(m_ra), .rdata(m_rd));
     wire        o_req, o_gnt, o_val, o_raw;
     wire [14:0] o_addr;
     readout out (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_rec),
                  .first(m_first), .raw(o_raw), .req(o_req), .addr(o_addr), .gnt(o_gnt), .val(o_val), .rdata(m_rd));
-    wire [1:0]  no_c;                   // averaging's side of the port
-    wire        unused_c = &{1'b0, no_c};
     record_port port_r (.clk(clk), .a_req(o_req), .a_addr(o_addr), .a_gnt(o_gnt), .a_val(o_val),
                         .b_req(d_req), .b_addr(d_addr), .b_gnt(d_gnt), .b_val(d_val),
                         .a_mask(r_mask | {15{o_raw}}), .a_base(r_base & ~{15{o_raw}}), .b_mask(p_mask), .b_base(p_base),
-                        .c_req(1'b0), .c_addr(15'd0), .c_gnt(no_c[0]), .c_val(no_c[1]), .raddr(m_ra));
+                        .c_req(v_req), .c_addr(v_addr), .c_gnt(v_gnt), .c_val(v_val), .raddr(m_ra));
     wire        m_go, m_take, m_ea, m_eb, m_over, m_join, m_done;
     wire [15:0] m_al, m_ah, m_bl, m_bh;
     // TRACE_INTERP's bit 0, the sin(x)/x curve, never gets there: trace_sinc.v here is empty
@@ -200,8 +200,8 @@ module ls_core #(
                 .one(r_one), .hires(r_hires), .peak(r_peak), .src(r_src), .req(d_req), .addr(d_addr), .gnt(d_gnt),
                 .val(d_val), .rdata(m_rd), .below(px_below), .m_go(m_go), .m_take(m_take), .m_ea(m_ea), .m_eb(m_eb),
                 .m_al(m_al), .m_ah(m_ah), .m_bl(m_bl), .m_bh(m_bh), .m_over(m_over), .m_join(m_join), .m_done(m_done));
-    // Without high resolution a point is 8 bits: said here, or the measurements would be built 16 wide
-    localparam [15:0] POINT = (`FH_HIRES_ORDERS & 2) != 0 ? 16'hFFFF : 16'hFF00;
+    // Without high resolution and averages a point is 8 bits: said here, or the measurements would be built 16 wide
+    localparam [15:0] POINT = (`FH_HIRES_ORDERS & 2) != 0 || `LS_AVERAGE != 0 ? 16'hFFFF : 16'hFF00;
     wire        unused_m = &{1'b0, m_al[7:0], m_ah[7:0], m_bl[7:0], m_bh[7:0]};
     meas mz (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd(rd_meas), .go(m_go),
              .unit(r_unit),

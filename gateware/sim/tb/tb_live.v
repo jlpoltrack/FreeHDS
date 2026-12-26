@@ -53,6 +53,14 @@ module tb_live;
     meas mz (.clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(1'b0), .rd(rd_m), .go(m_go),
              .unit(r_unit), .take(m_take), .ea(m_ea), .eb(m_eb), .al(m_al), .ah(m_ah), .bl(m_bl), .bh(m_bh),
              .over(m_over), .with_prev(m_join), .done(m_done), .hyst(8'd12), .s_a(s_a), .s_b(s_b));
+`ifdef LS_FORMS
+    meas_watch w_a (.clk(clk), .rst(rst), .clr(mz.c0), .v(mz.va0), .lo(mz.al0), .hi(mz.ah0), .idx(mz.cnt), .unit(mz.unit0),
+                    .over(m_over), .with_prev(m_join), .pub(m_done), .c_we(mz.c_we), .c_at(mz.c_at), .r_at(mz.r_at),
+                    .r_set(mz.w_a), .all(mz.ch_a.all), .lv({mz.ch_a.lv_max, mz.ch_a.lv_min, mz.ch_a.lv_unit}));
+    meas_watch w_b (.clk(clk), .rst(rst), .clr(mz.c0), .v(mz.vb0), .lo(mz.bl0), .hi(mz.bh0), .idx(mz.cnt), .unit(mz.unit0),
+                    .over(m_over), .with_prev(m_join), .pub(m_done), .c_we(mz.c_we), .c_at(mz.c_at), .r_at(mz.r_at),
+                    .r_set(mz.w_b), .all(mz.ch_b.all), .lv({mz.ch_b.lv_max, mz.ch_b.lv_min, mz.ch_b.lv_unit}));
+`endif
     wire integer      lost, curves, longest;    // trace_sinc's values the engine missed; passes with it, in clocks
     curve_watch cw (.clk(clk), .busy(trc.busy), .curve(trc.cols.f_sinc), .done(trc.done), .v(trc.cols.s_v),
                     .hv(trc.cols.hv), .hpop(trc.cols.hpop), .lost(lost), .passes(curves), .longest(longest));
@@ -553,6 +561,10 @@ module tb_live;
         if (m_wrong != 0) bad("a word read as it was written");
         $display("%0d passes with the curve, %0d clocks the longest", curves, longest);
         if (lost != 0 || (curve ? curves < 150 : curves != 0) || longest >= 16384) bad("the curve's values lost, or its passes too long");
+`ifdef LS_FORMS
+        w_a.report;
+        w_b.report;
+`endif
         if (errors == 0) $display("PASS live (%0d records, %0d by a trigger, %0d pictures)", ready_n, real_n, flips);
         $finish;
     end

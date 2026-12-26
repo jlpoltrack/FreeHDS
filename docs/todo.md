@@ -115,7 +115,8 @@ We have none ([hds2202s.md](hds2202s.md)): these need a contributor's scope.
   tester's own dump, and every step on the scope.
 - **If its timing gets tight:** the longest path of the build that missed (`6B65F640`, by 1.0 ns) was `meas_chan.v`'s comparison of a pass's MIN with the picture's (`mn < f_mn`), which opens that register's clock enable in
   the same clock: 8.4 ns, 78 % of it wire. Remedy: compare all the time into two registers (MAX's likewise) and use them at the pass's end. The result stays the same only if MAX, MIN and the picture's extremes have
-  stood for a clock by then, which looks so but has to be shown (`trace`, `live`). The file is `fh_bench_top`'s too, so its builds and its bench would be due again: not done (2026-12-25).
+  stood for a clock by then, which looks so but has to be shown (`trace`, `live`). The file is `fh_bench_top`'s too, so its builds and its bench would be due again: not done there (2026-12-25).
+  This board has a copy with it, proven the same (`gateware/sim/meas_equiv.py`); [with averaging](hds2202s.md#averaging-a-trial) it moved the misses elsewhere and ended none.
   It wouldn't cure all: seed 3 (`6B65F646`) missed by 0.4 ns in `trace_cols.v`, 72 % wire too. The chip is that full, and each seed spreads another path.
 - **An install by probe** is refused; what would open it: [models.md](models.md#the-100-and-200-mhz-models). The tester has a probe and has used it on this scope: ask what it read.
 - **The loader's WinUSB descriptor** (PR #7): so that Windows gives the loader to WebUSB without a driver. Left out here, as it changes the loader for every scope: for a later loader version. PR #7

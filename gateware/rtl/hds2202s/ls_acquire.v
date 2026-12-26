@@ -2,10 +2,10 @@
 // one a start, or with REPEAT one after another, every setting taken at the start. docs/gateware-registers.md: formats.
 // Segments: each record in a slot of its own, with a table entry. A region is (mask, base): addresses wrap in the mask.
 // acquire.v's counterpart for the HDS2202S: a clock brings eight samples of each lane, with ACQ_FAST a record keeps up to
-// all of them. Without averaging and interleaved lanes: a start that asks for one is refused.
+// all of them. Without interleaved lanes, and averaging only with LS_AVERAGE: a start that asks for one is refused.
 `include "ls_regs.vh"
 // ORDERS as acquire.v's, 1 or 3: high resolution is here only with CIC2, and its plain sum then comes from cic.v too
-module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS) (
+module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS, parameter AVERAGE = `LS_AVERAGE) (
     input                   clk,
     input                   rst,
     input                   wr,
@@ -46,7 +46,12 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
     output         [AW-1:0] w_base,
     output signed    [10:0] rec_place,  // the shown record's trigger past its word's start, 1/256 point (ls_trig_place.v)
     output                  rec_placed, // it is: a few clocks after the record completed
-    output                  more_to_come    // captures repeat: the shown record isn't the last
+    output                  more_to_come,   // captures repeat: the shown record isn't the last
+    output                  v_req,      // averaging's reads: record_port's third side
+    output         [AW-1:0] v_addr,
+    input                   v_gnt,
+    input                   v_val,
+    input            [15:0] rdata
 );
     localparam IDLE = 3'd0, PREP = 3'd1, FILL = 3'd2, ARMED = 3'd3, POST = 3'd4, DONE = 3'd5;
     localparam [16:0] SIZE = 17'd1 << AW;
@@ -54,7 +59,7 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
     reg  rec_split, rec_bank;               // it sits in half rec_bank
 
     // As written, and as the running capture uses them
-    reg [9:0]  mode_w;                      // bit 8: segments
+    reg [9:0]  mode_w;                      // bit 8: segments, 9: averaging
     // Faster than DIV 1: 250, 500 or 1000 MSa/s (1-3), every clock a window of 1 to 8 words (docs/hds2202s.md). With
     // eight the trigger's place is told among the clock's eight samples, and plain edges are looked for in all of them
     reg        eight_w, eight;
@@ -120,6 +125,22 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
     wire [22:0] show_at = {15'd0, wd[7:0]} << ({1'b0, rec_k} + 4'd7);
     wire [AW+10:0] entry = {ALL, ~slot, 3'd0};
     wire        unused_seg = &{1'b0, smask[16:AW], show_at[22:AW], entry[AW+10:AW]};
+
+    // Averaging, as acquire.v's: captures into the upper half, two samples a word; after each, average.v brings the record,
+    // in the lower, nearer to it. Without it avg_w and avg are 0, and all that hangs on them goes
+    wire       avg_w = AVERAGE != 0 && mode_w[9];
+    reg [2:0]  al_w, al;                    // log2 N
+    reg        a1_w, a1_n, avg_r, avg_bad;  // stop with N in; the running capture is averaged
+    wire       avg = AVERAGE != 0 && avg_r;
+    reg        walking, v_go, v_done_d;     // from a capture's end to its walk's; the walk starts; a clock after its end
+    reg [15:0] pre_h;                       // the capture's PRE: half the record's words, and 4 points for the walk's start
+    wire [15:0] pre_c = avg_w ? pre_h : pre_w;
+    wire [2:0] margin = !avg_w ? 3'd0 : mode_w[0] ? 3'd2 : 3'd4;     // those points' words
+    wire [23:0] delay_c = avg_w ? {1'b0, delay_w[23:1]} : delay_w;
+    wire       v_we, v_done, v_full;
+    wire [AW-1:0] v_waddr;
+    wire [15:0] v_wdata, v_count;
+    initial {al_w, al, a1_w, a1_n, avg_r, avg_bad, walking, v_go, v_done_d, pre_h} = 29'd0;
 
     reg [31:0] written;                     // words since the start
     reg [31:0] cnt;                         // written, still while COUNT0 is read
@@ -278,8 +299,8 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
     reg           n_split;                    // the capture fits half the ring: set at its start, off the bus's path
     wire          n_bank  = n_split && rec_ok && rec_split && !rec_bank;
     reg  [AW-1:0] n_mask;                     // the region it will write
-    wire [AW-1:0] n_base  = seg ? sbase : {n_bank, {(AW - 1){1'b0}}};
-    wire          empties = seg && !cont;             // a run of segments begins
+    wire [AW-1:0] n_base  = seg ? sbase : {n_bank || avg, {(AW - 1){1'b0}}};
+    wire          empties = (seg || avg) && !cont;    // a run of segments or averages begins
     // whether the regions meet is a clock late (timing): in a pass's first clock and a begin's own they are taken to, and
     // the begin waits the clock it takes to know
     reg           meet;
@@ -287,7 +308,7 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
     always @(posedge clk) meet <= !p_busy || ((n_base ^ p_base) & ~n_mask & ~p_mask) == {AW{1'b0}};
     wire          clash   = p_busy && (empties || begin_now || meet);
     // the shown record is written over, or all of the memory given up
-    wire          loses   = empties || (!seg && (!n_split || !rec_ok || !rec_split));
+    wire          loses   = empties || (!seg && !avg && (!n_split || !rec_ok || !rec_split));
     // a waiting begin goes when the pass is done; a new start or a stop drops it
     wire          go_w    = (begin_now || (waiting && !start && !(stop && !s_done))) && !clash;
     reg  [15:0]   need, remain;             // words still to come before arming, and from the trigger's window on
@@ -301,13 +322,13 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
     reg  [1:0]    lgw_w;
     initial lgw_w = 2'd0;
     always @(posedge clk) lgw_w <= mode_w[0] ? fast_w - 2'd1 : fast_w;
-    wire [23:0]   dwin_w = fast_w != 2'd0 ? delay_w >> lgw_w : pair_w ? {1'b0, delay_w[23:1]} : delay_w;
+    wire [23:0]   dwin_w = fast_w != 2'd0 ? delay_c >> lgw_w : pair_w ? {1'b0, delay_w[23:1]} : delay_c;
     // Fast: POST windows from the trigger's on that hold POST words wherever in its window the trigger's word is, the
-    // delay's rest past whole windows with them
+    // delay's rest past whole windows with them; averaging's margin too
     wire [2:0]    lgm_w = fast_w == 2'd0 ? 3'd0 : (3'd1 << (fast_w - {1'b0, mode_w[0]})) - 3'd1;   // 1 << 3 is 0: 7
-    reg  [3:0]    extra;                        // these two, a clock after their settings
-    initial extra = 4'd0;
-    always @(posedge clk) extra <= {1'b0, lgm_w} + {1'b0, delay_w[2:0] & lgm_w};
+    reg  [4:0]    extra;                        // these two, a clock after their settings
+    initial extra = 5'd0;
+    always @(posedge clk) extra <= {2'b0, lgm_w} + {2'b0, delay_c[2:0] & lgm_w} + {2'b0, margin};
     reg  [15:0]   post_x;
     // need counts down in FILL, remain from the trigger's window on; one window more ends them: found a clock ahead
     reg           need_last, at_last;
@@ -429,10 +450,23 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
     wire          t_ok;
     assign rec_place  = placed_show ? show_place : t_place;
     assign more_to_come = repeats;
+    // Averaging's walk; and a record is complete: a capture, or a run's first average (later ones change the same record)
+    generate if (AVERAGE != 0) begin : averaging
+        wire unused_v;
+        average #(.AW(AW)) avg_i (.clk(clk), .rst(rst), .restart(begin_now && !cont), .go(v_go), .real_trg(real_trg), .two(!one),
+                                  .log2n(al), .first(cfirst[AW-2:0]), .place(t_place[10:7]), .total(tot_n[AW-1:0]), .req(v_req),
+                                  .addr(v_addr), .gnt(v_gnt), .val(v_val), .rdata(rdata), .we(v_we), .waddr(v_waddr),
+                                  .wdata(v_wdata), .busy(unused_v), .done(v_done), .count(v_count), .full(v_full));
+        wire unused_avg = &{1'b0, unused_v};
+    end else begin : no_average
+        assign {v_req, v_addr, v_we, v_waddr, v_wdata, v_done, v_count, v_full} = {(2 * AW + 36){1'b0}};
+        wire unused_v = &{1'b0, v_gnt, v_val, rdata, al, a1_n, pre_h, avg_bad};
+    end endgenerate
+    wire          whole = avg ? v_done && !rec_ok : rise;
     // placed_show || t_ok, a clock late as it comes true but not as it ends: a record in, or the shown one given up (timing)
     reg           placed_q;
     initial placed_q = 1'b0;
-    always @(posedge clk) placed_q <= !rst && ((t_ok && !rise) || (placed_show && !rise && !(go_w && loses)));
+    always @(posedge clk) placed_q <= !rst && ((t_ok && !rise) || (placed_show && !whole && !(go_w && loses)));
     assign rec_placed = placed_q;
     // The trigger's place in the record just completed; a point takes DIV clocks, or peak detect's with one channel 2 DIV
     ls_trig_place trg_at (.clk(clk), .rst(rst), .go(rise), .sub(trg_sub), .back(back),
@@ -459,17 +493,22 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
         tot_n = 16'd0;
     end
     wire start_n = wr && wa == `R_ACQ_CMD && wd[0] && !rst, stop_n = wr && wa == `R_ACQ_CMD && wd[1] && !rst;
-    assign refuses = bad != 4'd0 || (mode_w[7] && rep_bad) || (mode_w[8] && seg_bad) || mode_w[9];
-    wire again_n = rise && !last_one && repeats && !start && !stop && !rst;
+    assign refuses = bad != 4'd0 || (mode_w[7] && rep_bad) || (mode_w[8] && seg_bad) || (mode_w[9] && (AVERAGE == 0 || avg_bad));
+    wire again_n = (avg ? v_done_d && !(a1_n && v_full) : rise && !last_one) && repeats && !start && !stop && !rst;
     always @(posedge clk) begin
         start   <= start_n;
         stop    <= stop_n;
         goes    <= start_n || (again_n && !stop_n);
         started <= goes && !rst;
         begin_now <= goes && !rst && !(start ? refuses : refused) && !stop_n && !start_n;
+        v_done_d <= v_done;
+        v_go     <= walking && t_ok && !placed_d && !v_go;
+        if (v_done || (begin_now && !cont)) walking <= 1'b0;
+        else if (avg && rise) walking <= 1'b1;
         if (wr) case (wa)
             `R_ACQ_CMD: if (wd[2]) force_now <= 1'b1;
             `R_ACQ_MODE:  mode_w <= wd[9:0];
+            `R_AVG_SHIFT: {a1_w, al_w} <= {wd[8], wd[2:0]};
             `R_ACQ_FAST:  {eight_w, fast_w} <= wd[2:0];
             `R_SEG_SETUP: {ring_w, k_w, n_w} <= wd[11:0];
             `R_SEG_FIRST: show_first <= wd[AW-1:0];
@@ -505,16 +544,20 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
         ser_diff <= {t2_w, ser_w[15:11], trg_w[2], trg_w[0]} != {t2, ser[15:11], trg[2], ser_inv};
         // Fast records start and end within windows of up to 8 words, and may start a window early: 32 words are kept free
         total <= {1'b0, pre_w} + {1'b0, post_w} + (fast_w != 2'd0 ? 17'd32 : 17'd0);
-        post_x <= post_w + {12'd0, extra};
+        post_x <= (avg_w ? {1'b0, post_w[15:1]} : post_w) + {11'd0, extra};
+        pre_h  <= {1'b0, pre_w[15:1]} + {13'd0, margin};
         // repeated: within half the ring, DIV below 256
         rep_bad <= mode_w[6] || total > SIZE >> 1 || div_w[23:8] != 16'd0;
+
+        // averaged: a plain sample mode, within half the ring
+        avg_bad <= mode_w[2] || mode_w[8:5] != 4'd0 || total > SIZE >> 1 || al_w == 3'd0 || al_w > 3'd5;
 
         cic_bad <= order_w[1] || (order_w[0] && (win_w < 25'd3 || win_w[24:20] != 5'd0));
         bad[0] <= div_w == 24'd0 || mode_w[1] || (mode_w[5] && (!CIC || mode_w[2] || cic_bad));     // no interleaved lanes here
         bad[1] <= fast_w != 2'd0 && (div_w != 24'd1 || mode_w[2] || mode_w[5] || mode_w[6]);
         bad[2] <= (ser_kind && ser_bad) || (trg_w[3] && ((trg_w[6:4] != 3'd0 && trg_w[6:4] != 3'd6) || trg_w[12:8] != 5'd0));
         bad[3] <= !mode_w[6] && (total > SIZE || post_w == 16'd0 ||     // roll uses no PRE, POST and DELAY
-                                 (pair_w && (pre_w[0] || post_w[0] || delay_w[0])));
+                                 ((pair_w || avg_w) && (pre_w[0] || post_w[0] || delay_w[0])));
 
         // segments: N in its limit, the record in a slot; neither roll nor repeat
         seg_bad <= mode_w[6] || mode_w[7] || n_w < 8'd2 || n_w > n_lim || total > slot_c;
@@ -628,7 +671,8 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
             force_now <= 1'b0;
         end
         if (start) begin
-            repeats <= mode_w[8:7] != 2'd0;
+            repeats <= mode_w[8:7] != 2'd0 || avg_w;
+            {avg_r, a1_n, al} <= {mode_w[9], a1_w, al_w};
             refused <= refuses;
             tot_n  <= pre_w + post_w;
             {eight, fast, lgw} <= {eight_n, fast_w, fast_w == 2'd0 ? 2'd0 : lgw_w};
@@ -643,9 +687,9 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
             {slot, sbase} <= {8'd0, {AW{1'b0}}};
             one    <= mode_w[1:0] != 2'd0;
             div    <= div_w;
-            pre_n  <= pre_w + (fast_w != 2'd0 ? 16'd8 : 16'd0);     // a trigger may be up to a window early
+            pre_n  <= pre_c + (fast_w != 2'd0 ? 16'd8 : 16'd0);     // a trigger may be up to a window early
             post_n <= post_x;
-            back_n <= pre_w[AW-1:0] - delay_w[AW-1:0];
+            back_n <= pre_c[AW-1:0] - delay_c[AW-1:0];
             dwin   <= dwin_w;
             trg    <= ser_kind ? {9'd0, 1'b1, trg_w[2], 2'd0} : trg_w;
             level  <= ser_kind ? 8'd64 : level_w;
@@ -665,6 +709,7 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
         {fine_e, fine_wr} <= {fine_d && fast_on && !start, fine_w};
         if (fine_e) cfirst <= cfirst + {{(AW - 4){fine_wr[3]}}, fine_wr};
         w_begin <= go_w;
+        if (go_w && avg) {show_place, show_real} <= 12'd0;                  // an average's own place
         if (begin_now || waiting) waiting <= clash && !start && !(stop && !s_done);
         if (go_w) begin
             wsplit <= n_split;
@@ -680,19 +725,20 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
             end
         end
         ready_d <= ready;
-        rec_new <= rise || (go_w && loses) || showing;
+        rec_new <= whole || (go_w && loses) || showing;
         if (showing) begin
             first <= show_base | (show_first & rec_mask);
             {rec_base, rec_real, placed_show} <= {show_base, show_real, 1'b1};
         end
-        if (rise) begin                                                    // complete: shown and read from now
+        if (v_go) {cfirst, wbase, wbank} <= {(2 * AW + 1){1'b0}};           // the record is in the lower half
+        if (whole) begin                                                   // complete: shown and read from now
             first <= wbase | (cfirst & wmask);
-            {rec_seg, rec_k, rec_mask, rec_base, placed_show} <= {seg, k, wmask, wbase, 1'b0};
+            {rec_seg, rec_k, rec_mask, rec_base, placed_show} <= {seg, k, wmask, wbase, avg};
             {rec_ok, rec_split, rec_bank} <= {1'b1, wsplit, wbank};
-            {rec_one, rec_hires, rec_src, rec_peak, rec_unit} <= {one, hires, src, peak, unit};
+            {rec_one, rec_hires, rec_src, rec_peak, rec_unit} <= {one, hires || avg, src, peak, unit};
             rec_len <= tot_n[AW:0];
         end
-        if (rise) rec_real <= real_trg;
+        if (avg ? v_done : rise) rec_real <= real_trg;
         // Segments: the stamp, and each one's entry in the 8 clocks after its last word; the next capture's first word is
         // 12 after it. SEG_DONE's three numbers change together between the two
         forced  <= force_now;
@@ -732,7 +778,11 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
         end
         if (!(rd_busy && ra == `R_SEG_DONE) || rd_end) {kept_s, newest_s, segs_s} <= {kept, newest, segs};
         if (ra == `R_SEG_DONE && rd_end) segs_rd <= segs_s;
-        if (rise && last_one) repeats <= 1'b0;     // N are in
+        if ((rise && last_one) || (avg && v_done_d && a1_n && v_full)) repeats <= 1'b0;     // N are in
+        if (AVERAGE != 0 && v_we) begin
+            {ent_we, we} <= 2'b11;              // not one of the capture's words
+            {wpos, wdata1} <= {v_waddr, v_wdata};
+        end
         // a refused start leaves what is held, and stays refused
         if (started && refused) repeats <= 1'b0;
         if (start) {ent, ent_end} <= 2'b00;
@@ -742,10 +792,12 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
         show_base <= show_at[AW-1:0];
 
         placed_d <= t_ok;
-        if (t_ok && !placed_d) records <= records + 16'd1;
+        if (avg ? whole : t_ok && !placed_d) records <= records + 16'd1;
 
         case (ra)
             `R_ACQ_MODE:   rd <= {6'd0, mode_w};
+            `R_AVG_SHIFT:  rd <= AVERAGE != 0 ? {7'd0, a1_w, 5'd0, al_w} : 16'd0;
+            `R_AVG_COUNT:  rd <= v_count;
             `R_SEG_SETUP:  rd <= {4'd0, ring_w, k_w, n_w};
             `R_SEG_DONE:   rd <= {newest_s, kept_s};
             `R_SEG_COUNT0: rd <= segs_rd[15:0];
@@ -763,7 +815,7 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
             `R_ACQ_DELAY1: rd <= {8'd0, delay_w[23:16]};
             `R_ACQ_WAIT0:  rd <= wait_w[15:0];
             `R_ACQ_WAIT1:  rd <= wait_w[31:16];
-            `R_ACQ_STATUS: rd <= {10'd0, refused, real_trg, ready, state};
+            `R_ACQ_STATUS: rd <= {10'd0, refused, real_trg, ready && (!avg || (ready_d && !walking && !repeats)), state};
             `R_ACQ_FRAC:   rd <= eight ? {{4{fine_at[11]}}, fine_at} : {8'd0, back};
             `R_ACQ_FAST:   rd <= {13'd0, eight_w, fast_w};
             `R_ACQ_SUB0:   rd <= trg_sub[15:0];
@@ -790,6 +842,7 @@ module ls_acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS
             waiting <= 1'b0;
             mode_w <= 10'd0;
             {order_w, shift_w} <= 8'd0;
+            {a1_w, al_w, avg_r, walking, v_go, v_done_d} <= 8'd0;
             {eight_w, fast_w, eight, fast} <= 6'd0;
             {ring_w, k_w, n_w, ring, seg, rec_seg} <= 15'd0;
             {kept, newest, segs, kept_s, newest_s, segs_s, segs_rd} <= 128'd0;

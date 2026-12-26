@@ -148,6 +148,9 @@ module tb_avgrun;
         for (r = 0; r < 150; r = r + 1) begin
             two = r % 3 == 0;
             ilv = r % 3 == 1;
+`ifdef LS_FORMS
+            ilv = 0;                                        // the HDS2202S has no two lanes as one signal
+`endif
             period = 60 + $unsigned($random(seed)) % 200;
             amp = r % 5 == 0 ? 1 : 1 + $unsigned($random(seed)) % 12;
             div = ilv ? 1 : 1 + $unsigned($random(seed)) % (r % 7 == 0 ? 300 : 6);
