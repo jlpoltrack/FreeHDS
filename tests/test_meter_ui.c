@@ -399,6 +399,12 @@ static void state_row_texts(void) {
     meter_ui_show_trend(false);
     pass(100);
     CHECK(live_is("12.351"));
+    meter_ui_set_debug(true);  // nor with the debug line
+    pass(100);
+    CHECK(live_is(""));
+    meter_ui_set_debug(false);
+    pass(100);
+    CHECK(live_is("12.351"));
     draws = 0;
     pass(1000);
     CHECK(draws == 0);  // the same frame again: nothing to draw
@@ -482,6 +488,10 @@ static void state_row_texts(void) {
         set_alarm(al[i].mode, al[i].unit, al[i].high, al[i].low);
         pass(100);
         CHECK(!strcmp(view.limits, al[i].text));
+        meter_ui_set_debug(true);
+        pass(100);
+        CHECK(!view.limits[0]);
+        meter_ui_set_debug(false);
         meter_hold(true);
         pass(100);
         CHECK(!view.limits[0] && view.alarm == METERALARM_PAUSED);
@@ -490,6 +500,37 @@ static void state_row_texts(void) {
     set_alarm(METERALARM_OFF, 0, 0, 0);
     pass(3000);
     CHECK(!view.limits[0] && current_selects == 0);
+}
+
+// --- the statistics' texts ---------------------------------------------------------------------------------------
+static void stat_texts(void) {
+    static const struct { double value, scale; int decimals; enum meter_base base; const char *text; } t[] = {
+        {12.345, 1, 3, BASE_V, "12.345"}, {-0.1888, 1, 4, BASE_V, "-0.1888"}, {0, 1e-3, 2, BASE_V, "0.00"}, {230, 1, 3, BASE_V, "230.00"},
+        {-1000, 1, 4, BASE_V, "-1000.0"}, {99999.6, 1, 1, BASE_OHM, "100k" UI_OHM}, {4.709e6, 1, 1, BASE_OHM, "4.71M" UI_OHM},
+        {-20e6, 1, 1, BASE_OHM, "-20M" UI_OHM}, {-88.8e6, 1, 1, BASE_OHM, "-89M" UI_OHM}, {1.4998e6, 1, 2, BASE_HZ, "1.5MHz"},
+        {2.13e-3, 1e-9, 3, BASE_F, "2.13mF"}, {19.6e6, 1e3, 1, BASE_OHM, "19600"}};
+    struct meter_session s = {.n = 1, .have = true};
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        char b[16];
+        s.last.scale = t[i].scale, s.last.decimals = (uint8_t)t[i].decimals;
+        stat(b, sizeof b, t[i].value, &s, t[i].base);
+        CHECK(!strcmp(b, t[i].text));
+        if (strcmp(b, t[i].text)) printf("  %s, not %s\n", b, t[i].text);
+    }
+    // The widest any value from 1e-12 to 1e9 gets in any unit, against the places meter_screen.c stats has
+    for (int base = BASE_V; base <= BASE_HZ; base++) {
+        for (int e = -9; e <= 6; e += 3) {
+            for (int k = 0; k < 2 * 21 * 9; k++) {
+                char b[16];
+                double v = (k % 9 + 1) * 1.111 * pow(10, k / 9 % 21 - 12);
+                s.last.scale = pow(10, e), s.last.decimals = (uint8_t)(k % 4 + 1);
+                if (v / s.last.scale > 2.2e9 || (base == BASE_HZ && v > 9e7)) continue;  // no such frequency
+                stat(b, sizeof b, k / 189 ? -v : v, &s, (enum meter_base)base);
+                CHECK(gfx_text_width(b, &font_medium) <= 56 && gfx_text_width(b, &font_small) <= 50);
+                if (gfx_text_width(b, &font_medium) > 56 || gfx_text_width(b, &font_small) > 50) printf("  %s: %d, %d\n", b, gfx_text_width(b, &font_medium), gfx_text_width(b, &font_small));
+            }
+        }
+    }
 }
 
 // --- redraws -----------------------------------------------------------------------------------------------------
@@ -513,7 +554,6 @@ static void redraws(void) {
     meter_clear_stats();
     volts(1234);
     pass(3000);  // no toast left
-    CHECK(ui_meter_shows_n(&view, 999999));
     stream(1234, 1000);
     int n = stream(1234, 10000);  // 200 frames of one reading: N alone, twice a second
     CHECK(n >= 18 && n <= 20);
@@ -536,22 +576,17 @@ static void redraws(void) {
     pass(60);
     CHECK(draws == 1 && view.n == 1);
 
-    // The big view at 12.345 V has no room for N: no redraw at all, and N back at once with the room
+    // The big view has no N: no redraw at all, and N back at once with the trend
     meter_ui_show_trend(false);
     meter_clear_stats();
     stream(12345, 1000);
-    CHECK(!ui_meter_shows_n(&view, 1));
-    CHECK(stream(12345, 10000) == 0 && view.n != ses.n);
+    CHECK(stream(12345, 10000) == 0 && view.n && view.n != ses.n);
     draws = 0;
     meter_ui_show_trend(true);
     pass(60);
-    CHECK(draws == 1 && ui_meter_shows_n(&view, view.n) && view.n == ses.n);
+    CHECK(draws == 1 && view.n == ses.n);
     meter_ui_show_trend(false);
     meter_clear_stats();
-    stream(1234, 4900);  // two digits have room, three don't: N goes with one redraw
-    CHECK(view.n < 100 && ui_meter_shows_n(&view, view.n));
-    stream(1234, 1000);
-    CHECK(!ui_meter_shows_n(&view, view.n) && stream(1234, 10000) == 0);
 
     // What the screen says otherwise is drawn with the frame that changes it
     stream(1234, 1000);
@@ -599,6 +634,7 @@ int main(int argc, char **argv) {
     clamp();
     alarm();
     state_row_texts();
+    stat_texts();
     redraws();
     printf("meter_ui: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

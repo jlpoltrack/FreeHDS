@@ -153,7 +153,6 @@ static void check_runs(const char *name) {
 
 static void save(const char *dir, const char *name) {
     check_runs(name);
-    if (getenv("ALLRUNS")) { int e; printf("RUN %s %d\n", name, lcd_runs(gfx_frame(), &e)); }
     save_fw(dir, name);
     int w = GFX_W * scale, h = GFX_H * scale;
     size_t raw_len = (size_t)h * (1 + 3 * (size_t)w);
@@ -713,6 +712,31 @@ static void state_rows(const char *dir) {
     state_shot(dir, "state-trend-hold-rel");
 }
 
+// Min, Avg and Max in every function, side by side the same: usual values, then the widest meter_ui.c stat gives
+static void stats_rows(const char *dir) {
+    static const struct { const char *name, *func, *range, *reading, *unit, *min, *avg, *max; } f[] = {
+        {"volts", "DC V", "20V", "12.345", "V", "12.301", "12.344", "12.377"}, {"millivolts", "DC mV", "200mV", "-199.99", "mV", "-199.99", "-190.47", "-185.02"},
+        {"amps", "DC A", "10A", "0.512", "A", "0.498", "0.511", "0.530"}, {"milliamps", "DC mA", "200mA", "151.23", "mA", "149.80", "151.10", "153.00"},
+        {"ohms", "RES", "200" UI_OHM, "100.0", UI_OHM, "99.8", "4.71M" UI_OHM, "20.1M" UI_OHM}, {"megohms", "RES", "20M" UI_OHM, "OL", "M" UI_OHM, "4.708", "4.711", "4.716"},
+        {"farads", "CAP", "20" UI_MICRO "F", "10.885", UI_MICRO "F", "10.870", "10.882", "10.891"}, {"hertz", "AC Hz", "", "1.4998", "MHz", "1.4991", "1.4997", "1.5002"},
+        {"none", "DC V", "20V", "", "", "----", "----", "----"},
+        {"widest", "AC Hz", "", "-50.00", "Hz", "-88MHz", "-880kHz", "8.88MHz"}};
+    for (unsigned i = 0; i < 2 * sizeof f / sizeof f[0]; i++) {
+        unsigned k = i / 2;
+        char name[48];
+        meter_view(f[k].func, 0, f[k].range, f[k].reading, f[k].unit);
+        mv.current = f[k].func[strlen(f[k].func) - 1] == 'A';
+        mv.jack = !mv.current ? 0 : f[k].unit[0] == 'm' ? "mA jack" : "A jack";
+        mv.have = f[k].reading[0] != 0;
+        strcpy(mv.min, f[k].min), strcpy(mv.avg, f[k].avg), strcpy(mv.max, f[k].max);
+        mv.n = !mv.have ? 0 : k % 2 ? 1873 : 123456;
+        mv.big = !(i % 2);
+        if (!mv.big) history(TREND_SLOTS, 0.0f, 1.0f, 0.2f, 9);
+        snprintf(name, sizeof name, "stats-%s-%s", mv.big ? "big" : "trend", f[k].name);
+        state_shot(dir, name);
+    }
+}
+
 // The generator screen (src/ui/gen_screen.c) as gen_ui.c fills it
 static void gen_screens(const char *dir) {
     ui_gen_view_t g;
@@ -911,7 +935,7 @@ static void full_scope(const char *dir, const char *name, int nmeas, bool both, 
     save(dir, name);
 }
 
-static int full_row;  // 0 HOLD, REL and dBm; 1 the longest limits; 2 the big view with the live reading and dBm
+static int full_row;  // 0 HOLD, REL and dBm; 1 the longest limits; 2 the same in the big view; 3 big, live and dBm; 4 a clamp, REL and auto hold
 static void full_meter(const char *dir, const char *name, int kind, bool debug) {  // KIND 0 noise, 1 spikes, 2 a square
     meter_view("DC mV", 0, "200mV", "-188.88", "mV");
     strcpy(mv.min, "-188.88");
@@ -927,12 +951,13 @@ static void full_meter(const char *dir, const char *name, int kind, bool debug) 
     if (full_row) {
         mv.rel = mv.hold = mv.hv = mv.autorange = false;
         mv.alarm = 1;  // (AL): the widest top bar
-        if (full_row == 1) {
-            strcpy(mv.func, "RES"), strcpy(mv.range, "200k" UI_OHM), mv.autohold = true;
-            mv.dbm[0] = 0, strcpy(mv.limits, "<-88888.888 >88888.888k" UI_OHM);
-        } else {
-            strcpy(mv.func, "AC mV"), mv.big = mv.held = true, strcpy(mv.live, "-188.88mV");
-        }
+        mv.autohold = true, mv.held = full_row > 2;
+        mv.big = full_row == 2 || full_row == 3 || (full_row == 4 && kind == 3);
+        strcpy(mv.func, full_row < 3 ? "RES" : full_row == 3 ? "AC mV" : "CLAMP DC");
+        if (full_row != 3) mv.dbm[0] = 0;
+        if (full_row < 3) strcpy(mv.range, "200k" UI_OHM), strcpy(mv.limits, "<-88888.888 >88888.888k" UI_OHM);
+        if (full_row == 3) strcpy(mv.live, "-188.88mV");
+        if (full_row == 4) mv.rel = true, strcpy(mv.unit, "A"), strcpy(mv.clamp, "8888.88mV/A"), strcpy(mv.rel_ref, "-188.88mA");
     }
     history(TREND_SLOTS, 0.0f, 0.0f, 1.0f, 7);
     for (int i = 0; kind && i < TREND_SLOTS; i++) {
@@ -1064,16 +1089,18 @@ static void full_screens(const char *dir) {
     full_meter(dir, "full-meter-spikes", 1, false);
     full_meter(dir, "full-meter-square", 2, false);
     full_meter(dir, "full-meter-debug", 0, true);
-    full_row = 1;
-    for (int i = 0; i < 3; i++) full_meter(dir, "full-meter-limits", i, false);
-    menu_pages(&ui_meter_settings, menu_on_meter);
-    full_row = 2;
-    full_meter(dir, "full-meter-live", 0, false);
-    full_meter(dir, "full-meter-live-debug", 0, true);
-    full_row = 0;
-    full_meter(dir, "full-meter-debug", 0, true);  // what the menus below are drawn over
-    nwalked = 0;
-    menu_pages(&ui_meter_settings, menu_on_meter);
+    // Each other row, over each trend (one is enough in the big view), and the menus over its fullest
+    static const struct { const char *name; int row, kind; bool debug; } full[] = {
+        {"full-meter-limits", 1, 0, false}, {"full-meter-big-limits", 2, 0, false}, {"full-meter-live", 3, 0, false},
+        {"full-meter-clamp", 4, 0, false}, {"full-meter-clamp-debug", 4, 0, true}, {"full-meter-big-clamp-debug", 4, 3, true},
+        {"full-meter-debug", 0, 0, true}};
+    for (unsigned i = 0; i < sizeof full / sizeof full[0]; i++) {
+        full_row = full[i].row;
+        for (int kind = 2; kind >= 0 && !full[i].kind; kind--) full_meter(dir, full[i].name, kind, full[i].debug);
+        if (full[i].kind) full_meter(dir, full[i].name, full[i].kind, full[i].debug);
+        nwalked = 0;
+        if (full_row < 3) menu_pages(&ui_meter_settings, menu_on_meter);  // under 3's and 4's top bars the loop's page passes it: docs/todo.md
+    }
 
     ui_gen_view_t g;
     memset(&g, 0, sizeof g);
@@ -1776,6 +1803,7 @@ int main(int argc, char **argv) {
 
     meter_screens(argv[1]);
     state_rows(argv[1]);
+    stats_rows(argv[1]);
     gen_screens(argv[1]);
 
     full_screens(argv[1]);

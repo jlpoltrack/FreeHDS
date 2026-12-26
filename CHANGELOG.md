@@ -10,6 +10,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - **What the leads read while a reading is held:** beside HOLD and AUTO HOLD, `LIVE` with the live reading (`LIVE 12.351`), in the big view
   ([user guide](docs/user-guide.md#live-beside-hold)).
 - **The limit alarm's limits stand on the meter screen** while it watches and the row has room: `<11.5 >12.6V`.
+- **Min, Avg and Max stand at the same places in the same font in every meter function:** the row shrank and moved where the unit is wide (mA against A). In the big view the unit is now above the
+  row and N is gone; the trend view keeps N, `123k` from 100,000. A value from a much higher range than the reading's is shortened (`4.71MΩ`).
 - **Fixed:** a low battery's red icon couldn't be seen on the red bar of the current functions.
 
 ## 0.26.0 (2026-12-25)

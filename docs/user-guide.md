@@ -580,8 +580,9 @@ Settings > Meter > dBm on, the reading as power into 50 Ω or 600 Ω to 0.1 dB, 
 for 1 V into 50 Ω, the usual reference, `2.2dBm 600Ω` into 600 Ω; not while relative, as OpenOSC); the reading (`OL` over range) in large
 seven-segment digits across the width, at one height for every function (the widest reading's, right-aligned as on an
 LCD; a 5-digit reading's leading 1 is a narrow half digit, as on a 19999-count meter, and the few readings too wide for
-the usual shape, such as `-0.1234`, are drawn a little narrower); and a row with Min, Avg and Max in the reading's unit and decimals, then N, the readings counted (when it fits; brought up to date twice a second), and, at its right, that
-unit with its prefix in a larger font of its own (IBM Plex Sans Medium, 30 px). The notes `SETTLING`, `FAILED` and `MISMATCH` are not shown:
+the usual shape, such as `-0.1234`, are drawn a little narrower); under their right end that unit with its prefix in a larger font of its own (IBM Plex Sans Medium, 30 px); and under both a row with Min, Avg and Max
+in the reading's unit and decimals, at the same places in the same font in every function. One from a much higher range than the reading's has fewer decimals or its own unit
+(`4.71MΩ` beside a reading in Ω). The trend view's row, in a smaller font, ends with N, the readings counted (brought up to date twice a second; `123k` from 100,000). The notes `SETTLING`, `FAILED` and `MISMATCH` are not shown:
 build with `-DMETER_NOTES=ON` to see them in the state row; the readings they flag stay out of the statistics either way.
 In any current mode the status bar turns red, the state row reads `CURRENT` and the jack to use (`A jack` for A,
 `mA jack` for mA: the case marks the jacks `A` and `mA`, owner 2026-11-30), then `HOLD`, `AUTO HOLD` and `REL` as elsewhere, and the reading turns red. The default
@@ -622,7 +623,7 @@ and it stays on over a change of function, so a row of parts can be measured one
 
 <a id="live-beside-hold"></a>**Live beside a held reading.** While Hold or auto hold keeps the digits, the state row shows what the leads read now: `LIVE 12.351`, in the unit
 beside the digits, or with its own where that is another (`LIVE 1.234MΩ`); with relative on it is relative, as the digits are. It is in the big view only:
-the trend view has no room for it on the FPGA. Where the row is full REL's reference gives way to it (mA with a hold and REL, A with auto hold and REL). It is left out without a
+the trend view has no room for it on the FPGA, nor has the Debug line. Where the row is full REL's reference gives way to it (mA with a hold and REL, A with auto hold and REL). It is left out without a
 reading, and beside the 4-20 mA loop's text where only that fits (a value in units, a fault, or auto hold).
 
 **Diode beep** (Settings > Meter, off by default; OpenOSC's diode tones): in the diode test the buzzer tells what the
@@ -664,9 +665,9 @@ kΩ, MΩ, nF, µF, Hz, kHz, or Loop for the 4-20 mA loop's value while Big digit
 changing the unit leaves the figures as they are. Past a limit the digits turn orange, the top bar shows `ALARM HI` or `ALARM LO`, and three short beeps
 sound at once and then every 3 s, whether Key beep is on or not; another sound is let finish first. It ends 5 steps of the reading's last digit back
 inside the limit, so noise doesn't make it chatter. A reading equal to the limit is inside.
-The limits stand at the right of the state row, `>5V`, `<0.5V` or `<11.5 >12.6V` for Outside, orange past one and muted while the alarm is paused; they give way to dBm, the
+The limits stand at the right of the state row (with the Debug line off), `>5V`, `<0.5V` or `<11.5 >12.6V` for Outside, orange past one and muted while the alarm is paused; they give way to dBm, the
 clamp, the loop and REL where the row is full, and don't show while a reading is held (the alarm watches neither value then). In the trend view they
-show only with none of those in the row and the Debug line off.
+show only with none of those in the row.
 
 It judges what the digits show: the difference with relative on, amperes with a [current clamp](#current-clamp), units with the loop's Big digits Scaled.
 It belongs to the quantity of its unit (volts and millivolts are one) and pauses in every other: a message says so (`Alarm paused: set in V`)

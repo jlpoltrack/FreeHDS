@@ -129,14 +129,30 @@ static void eng(char *out, size_t n, double v, enum meter_base base) {
     ui_meter_text(out, (int)n, buf);
 }
 
-// A statistic in the reading's unit and decimals (shown beside the digits, not repeated): the readings since a manual
-// range change share one range, and after an autorange step they stay comparable at a glance
-static void stat(char *out, size_t n, double value, const struct meter_session *s) {
+static const char *const base_units[] = {"V", "A", UI_OHM, "F", "Hz"};
+
+static int digits_in(const char *t) {
+    int n = 0;
+    for (; *t; t++) n += *t >= '0' && *t <= '9';
+    return n;
+}
+
+// A statistic in the reading's unit (not repeated) and decimals. Its place on the screen is fixed, so one from a much higher
+// range gets fewer decimals, to five digits, then its own unit and three digits (two and a sign)
+static void stat(char *out, size_t n, double value, const struct meter_session *s, enum meter_base base) {
     if (!s->n || !s->have || s->last.scale <= 0 || value != value) {
         copy(out, n, "----");
         return;
     }
-    meterfmt_fixed(out, (int)n, value / s->last.scale, s->last.decimals);
+    double v = value / s->last.scale, a = v < 0 ? -v : v;
+    int decimals = s->last.decimals;
+    do meterfmt_fixed(out, (int)n, v, decimals);
+    while (digits_in(out) > 5 && decimals-- > 0);
+    if (digits_in(out) <= 5) return;
+    double step = 1;
+    while (a / step >= (v < 0 ? 99.5 : 999.5)) step *= 10;
+    a = (double)(int)(a / step + 0.5) * step * s->last.scale;
+    ui_fmt_si_short(out, (float)(v < 0 ? -a : a), base_units[base]);
 }
 
 // The voltage warning: its settings (Settings > Meter, SYST:DMM:CONT WARNING...) and its state, moved per U15 frame
@@ -286,11 +302,10 @@ static void hv_update(uint32_t now) {
     if (meter_link() == METER_LINK_OK) meterfmt_hv_update(&hv_state, &d, hv_dc, hv_ac);  // stale: kept
 }
 
-// N for the view, V's other fields filled: every frame from U15 raises it, so it moves twice a second and not while its
-// row has no room for it; at once from 0 or when it starts again
-static uint32_t shown_count(const ui_meter_view_t *v, uint32_t n, uint32_t now) {
-    if (n < count || (n && !count) ||
-        (n != count && now - count_at >= COUNT_MS && (ui_meter_shows_n(v, n) || ui_meter_shows_n(v, count)))) {
+// N for the view: every frame from U15 raises it, so it moves twice a second and not while the big view hides it; at once
+// from 0 or when it starts again
+static uint32_t shown_count(uint32_t n, uint32_t now) {
+    if (n < count || (n && !count) || (!big && n != count && now - count_at >= COUNT_MS)) {
         count = n;
         count_at = now;
     }
@@ -361,7 +376,10 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     }
     if (s.rel) eng(v->rel_ref, sizeof v->rel_ref, s.rel_ref, base);
     if (meter_ui_loop()) loop_fill(v, &s);
-    if (!s.hold && !s.held && alarm_state != METERALARM_IDLE) limits_fill(v);  // held: the alarm watches neither value
+    // The limits (not while held: the alarm watches neither value then) and the live reading: no colour runs are left for
+    // them beside the debug line, nor for the live one over the trend (docs/internals.md)
+    bool held = s.hold || s.held;
+    if (!debug && !held && alarm_state != METERALARM_IDLE) limits_fill(v);
 #if METER_NOTES
     if (meter_failed()) {
         v->note = "FAILED";
@@ -372,16 +390,15 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
         v->note = "MISMATCH";
     }
 #endif
-    if (big && have && (s.hold || s.held)) live_fill(v, &s);  // not over the trend: the colour runs (docs/internals.md)
+    if (!debug && big && have && held) live_fill(v, &s);
     if (!ui_meter_shows_live(v)) memset(v->live, 0, sizeof v->live);  // not drawn: all of it out of the view's hash
-    stat(v->min, sizeof v->min, s.min, &s);
-    stat(v->max, sizeof v->max, s.max, &s);
-    stat(v->avg, sizeof v->avg, meterfmt_session_avg(&s), &s);
-    v->n = shown_count(v, s.n, now);
+    stat(v->min, sizeof v->min, s.min, &s, base);
+    stat(v->max, sizeof v->max, s.max, &s, base);
+    stat(v->avg, sizeof v->avg, meterfmt_session_avg(&s), &s, base);
+    v->n = shown_count(s.n, now);
     v->bad = st.bad;
     v->debug = debug;
     if (debug) v->frames = st.frames;  // only then: it would redraw the screen on every frame
-    const char *const base_units[] = {"V", "A", UI_OHM, "F", "Hz"};
     if (!big) {  // else not drawn: a trend change mustn't cause a redraw
         v->trend = (ui_trend_t){NULL, NULL, METER_TREND_N, 0, 0, METER_TREND_N,
                                 trend_min_span(&s), base_units[base], meterfmt_span_name(span), UI_CH2};

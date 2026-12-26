@@ -43,8 +43,8 @@ typedef struct {
     char clamp[16];        // a current clamp's factor, "100mV/A"; "" for none
     const char *note;      // a note under the reading: "SETTLING", "FAILED", "MISMATCH" (only with -DMETER_NOTES); NULL for none
     uint8_t note_colour;
-    char min[16], max[16], avg[16];  // in the reading's unit and decimals, the unit left out
-    uint32_t n;            // readings counted: N, where the Min/Avg/Max row has room (ui_meter_shows_n)
+    char min[16], max[16], avg[16];  // in the reading's unit, left out, and decimals, up to five digits (meter_ui.c stat)
+    uint32_t n;            // readings counted: N in the trend view; 0 mutes Min, Avg and Max
     uint32_t frames, bad;  // frame counts: shown in the debug line only
     ui_trend_t trend;      // recent readings (trend.n == 0: none yet)
     uint32_t trend_seq;    // changes with the trend's contents, so the view hash sees them
@@ -57,7 +57,6 @@ typedef struct {
 } ui_meter_view_t;
 
 void ui_meter_draw(const ui_meter_view_t *v);
-bool ui_meter_shows_n(const ui_meter_view_t *v, uint32_t n);  // whether N as its count has room in V's row
 
 bool ui_meter_shows_live(const ui_meter_view_t *v);  // whether V's state row has room for its live reading
 

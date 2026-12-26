@@ -68,6 +68,10 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
   record's: nothing of ours sets it.
 - **UI:** at -3.5 to -4 div the trace hides under the soft keys (the FPGA's layer shows only where the MCU draws 0; the
   ground and trigger markers are drawn over the keys since 2026-12-02).
+- **Colour runs under the meter's menus** (stock's FPGA holds 8,192 a frame: [internals.md](internals.md#run-limit); counted on the host 2026-12-26, older than that, not seen on a scope): with a manual
+  range, REC, a paused alarm `(AL)` and auto hold holding in the top bar and state row, the 4-20mA loop page takes up to 8,245 and the Meter page 8,197 (AC mV), the loop page 8,203 with a clamp and REL; the
+  screen's last rows would show its top again. 0.26.0 also passed it with a clamp, REL and the debug line over a noisy trend (8,250; 8,299 under the Limit alarm page): 8,171 since the Min/Avg/Max row's fixed
+  places, and that page fits. To do: fewer runs in the bars under a menu, then let `ui_preview` draw the menus over `full-meter-live` and `full-meter-clamp*`.
 - **BLE:** an update on battery without USB.
 - **USB:** Windows (drive letter, COM port, WinUSB on interface 0). The CDC serial port works on macOS (2026-12-02: `*IDN?`,
   the screen readout and a 38,518-byte `DISP:DATA?` in 0.8 s over `/dev/cu.usbmodem*`).
@@ -80,7 +84,7 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 - **From the review of 2026-12-23:** Normal with averaging shows WAIT on and off although it triggers (simulated at a trigger every 20 ms: about a tenth of
   the readings; older than 0.23.0): `take_average` should also take a rise of the average's count as a record.
 - **The trigger level of the coupling not in use isn't stored** (HDS242S, 2026-12-23): with UART the type at power-off, Edge's AC level comes back as 0 V.
-- **Room in the fast flash, after 0.22.0** (owner, 2026-12-21): 1.7 KB of the 208 KB was left, 3.5 KB since 2026-12-22, 1.3 KB in 0.25.0, 31.3 KB on 2026-12-26 (32,052 B)
+- **Room in the fast flash, after 0.22.0** (owner, 2026-12-21): 1.7 KB of the 208 KB was left, 3.5 KB since 2026-12-22, 1.3 KB in 0.25.0, 31.3 KB on 2026-12-26 (32,036 B)
   (smaller fonts, rare constants and what runs once per action: [development.md](development.md), "Flash zones"; not yet timed on the scope). Candidates for past `0x08040000` (sizes in bytes, from
   that day's build), each with `tools/flash_zones.py` before and after and the time it costs on the scope (`tools/respcheck.py`):
   - **The generator screen's drawing:** done 2026-12-22 but for its wave loops ([development.md](development.md), "Flash zones"); about 2 ms
