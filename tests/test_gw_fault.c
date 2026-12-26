@@ -25,6 +25,7 @@
 #include "scope_ui.h"
 #include "scpi.h"
 #include "selfcal.h"
+#include "selfcal_hw.h"
 #include "synth_record.h"
 #include "zoyi_scpi.h"
 
@@ -78,6 +79,7 @@ static bool lost_in_lcd;  // the clock goes again while the panel is set up, for
 static char toast[64], message[160];
 void autoset_cancel(void) { n_cancel++; }
 void selfcal_cancel(void) { n_cancel++; }
+bool selfcal_hw_gen_lost(void) { return false; }
 void zoyi_scpi_release(void) { n_cancel++; }
 void lcd_init(void) {
     n_lcd++;

@@ -9,13 +9,26 @@
 
 #include "adc_ls.h"
 #include "fake_ls_adc.h"
+#include "autoset.h"
+#include "fpga_bench.h"
 #include "gen.h"
+#include "gwfault.h"
+#include "gwfault_hw.h"
+#include "lcd.h"
 #include "ls_stock.h"
+#include "meter.h"
+#include "modes.h"
+#include "powermgr.h"
+#include "refs_app.h"
 #include "scope.h"
 #include "scope_hw.h"
+#include "scope_ui.h"
+#include "scpi.h"
 #include "selfcal.h"
 #include "selfcal_hw.h"
 #include "settings_record.h"
+#include "trigout.h"
+#include "zoyi_scpi.h"
 
 uint8_t rec_image[0x674];
 static int failures, checks;
@@ -146,15 +159,36 @@ void board_watchdog_feed(void) {}
 bool res_replying(void) { return false; }
 void log_printf(const char *fmt, ...) { (void)fmt; }
 
+// ---- what gwfault_hw.c asks of the others ----
+
+static char toast[64];
+void modes_toast(const char *text, uint32_t at) { (void)at, snprintf(toast, sizeof toast, "%s", text); }
+enum app_mode modes_current(void) { return MODE_SCOPE; }
+bool modes_set(enum app_mode m, uint32_t at) { return (void)at, m == MODE_SCOPE; }
+uint16_t modes_palette_cd(void) { return 0; }
+void modes_send_palette(uint16_t cd) { (void)cd; }
+void autoset_cancel(void) {}
+void fpga_bench_end(void) {}
+bool fpga_bench_full_map(void) { return false; }
+void zoyi_scpi_release(void) {}
+void lcd_init(void) {}
+void powermgr_light_again(void) {}
+void refs_app_layer_forget(void) {}
+void meter_gateware_again(void) {}
+void scope_ui_msg(const char *title, const char *text, const ui_key_t *keys) { (void)title, (void)text, (void)keys; }
+
 // ---- the main loop: a pass each PASS ms ----
 
 static unsigned pass = 5;
+static bool cal_first;
 static void one(void) {
     now += pass;
     g.us += 1000U * pass;
+    if (cal_first) selfcal_poll(now);  // either may be the first to see a fault
+    gwfault_poll(now);
     gen_poll();
     scope_poll();
-    selfcal_poll(now);
+    if (!cal_first) selfcal_poll(now);
 }
 static void run(unsigned ms) {
     for (uint32_t t0 = now; now - t0 < ms;) one();
@@ -172,6 +206,7 @@ static void boot(const uint8_t *rec, uint16_t id0, uint16_t features) {
     gen_set_group(scope_gen_group());
     gen_init();
     selfcal_hw_init();
+    gwfault_hw_init();
     scope_settled();
 }
 static void power_on(void) {
@@ -337,27 +372,35 @@ static void cancels(void) {
     CHECK(n > 30 && bad == 0, "%u of %u cancels", bad, n);
 }
 
-// The converter's clock stops within the step, for a moment and for good: the step ends, nothing kept
+// The converter's clock stops within the step, for a moment and for good: the step ends, nothing kept. All is back with the
+// clock but the generator, which stays off and is said to be, whichever of gwfault.c and the step sees it first
 static void clock_stops(void) {
     power_on();
     unit();
     run(1200);
     const struct ilv_cal found = *scope_ilv();
     static const uint32_t at[] = {30, 600, 1100, 1700, 9000};
-    for (unsigned k = 0; k < 2 * sizeof at / sizeof at[0]; k++) {
-        bool for_good = k & 1U;
+    for (unsigned k = 0; k < 6 * sizeof at / sizeof at[0]; k++) {
+        bool for_good = k & 1U, played = k / 10 != 2;
+        cal_first = k / 10 == 1;
         user_state(k % 3);
+        if (!played) gen_output(false), run(50);
         struct snap before = take();
-        CHECK(start(), "%s", selfcal_message());
-        run(at[k / 2]);
+        CHECK(before.gen_on == played && start(), "%s", selfcal_message());
+        run(at[k / 2 % 5]);
         CHECK(selfcal_active(), "under way");
         uint32_t t0 = now;
         g.has_clock = false;
+        toast[0] = 0;
+        unsigned was, stops;
+        (void)scope_adc_fault(&was), stops = was;
+        for (unsigned n = 0; stops == was && n < 100; n++) one(), (void)scope_adc_fault(&stops);  // not while a range's words go out
         run(20);
         g.has_clock = !for_good;
         CHECK(finish() && selfcal_state() == SELFCAL_FAILED && selfcal_result() == SELFCAL_R_TIMEOUT && now - t0 < 2500,
-              "stopped after %lu ms: %s, %lu ms later", (unsigned long)at[k / 2], selfcal_message(), (unsigned long)(now - t0));
+              "stopped after %lu ms: %s, %lu ms later", (unsigned long)at[k / 2 % 5], selfcal_message(), (unsigned long)(now - t0));
         run(6000);
+        CHECK(!gen_is_on() && strcmp(toast, played ? "ADC clock lost: output turned off" : "ADC clock lost: started again") == 0, "case %u: %s", k, toast);
         if (for_good) {
             unsigned n;
             CHECK(scope_adc_fault(&n) == SCOPE_ADC_NO_CLOCK && !start() && strstr(selfcal_message(), "ADC"), "%s", selfcal_message());
@@ -367,9 +410,16 @@ static void clock_stops(void) {
             run(2500);
         }
         CHECK(memcmp(scope_ilv(), &found, sizeof found) == 0, "no trims");
+        before.gen_on = false;
         struct snap after = take();
-        CHECK(adc_ls_state() == ADC_LS_ON && same(&before, &after, true), "all back with the clock, case %u", k);
+        CHECK(adc_ls_state() == ADC_LS_ON && same(&before, &after, true), "all else back with the clock, case %u", k);
     }
+    cal_first = false;
+    user_state(0);  // the next step gives a generator turned on again back
+    CHECK(start(), "%s", selfcal_message());
+    run(300);
+    selfcal_cancel();
+    CHECK(gen_is_on(), "back after a cancel");
 }
 
 // Its test pattern reads as a quiet input half a count off
@@ -441,7 +491,8 @@ static void restart(void) {
     static const struct { uint16_t id0, features; } img[] = {{0x1234, 0}, {SCOPE_HW_ID0_IS, 0x01FF}};  // stock's, the HDS25's
     for (unsigned k = 0; k < 2; k++) {
         boot(stock_record, img[k].id0, img[k].features);
-        unsigned w = g.writes;  // the generator's own at its start
+        run(20);  // the generator's own at its start, and gwfault.c's: the count of stops goes on here over a start
+        unsigned w = g.writes;
         CHECK(scope_set_ilv(&c) && memcmp(scope_ilv(), &found, sizeof found) == 0, "kept to be stored");
         run(100);
         CHECK(!scope_can_selfcal() && !start() && strstr(selfcal_message(), "FPGA image") && g.writes == w, "%u writes: %s", g.writes - w,

@@ -5,6 +5,7 @@
 #include "board.h"
 #include "deepread.h"
 #include "gen.h"
+#include "hot.h"
 #include "log.h"
 #include "scope.h"
 #include "selfcal.h"
@@ -173,7 +174,12 @@ static void hw_end(void *ctx) {
         gen_set_offset(sv.off_mv);
         gen_set_duty(sv.duty);
         gen_set_symmetry(sv.symmetry);
-        if (sv.gen_on) gen_output(true);
+        unsigned stops;
+        (void)scope_adc_fault(&stops);
+        if (stops == sv.stops) {  // else its clock stopped: off until the user wants it, which gwfault_hw.c says
+            if (sv.gen_on) gen_output(true);
+            sv.gen_on = false;
+        }
     }
     scope_set_vdiv_uv(1, sv.uv[0]);
     scope_set_vdiv_uv(2, sv.uv[1]);
@@ -199,6 +205,12 @@ static void hw_end(void *ctx) {
     scope_level2_dc_restore(2, sv.level2[1]);
     if (!sv.running) scope_stop_now();  // stopped (or stopping) before: at once, no fresh record awaited
     log_printf("self calibration: settings restored");
+}
+
+SLOW bool selfcal_hw_gen_lost(void) {
+    bool was = sv.gen_on;
+    sv.gen_on = false;
+    return was;
 }
 
 static unsigned hw_range_mv(void *ctx, int r) {

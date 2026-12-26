@@ -198,7 +198,7 @@ foreach(t adc_ls ls_front)
   add_test(NAME ${t} COMMAND test_${t})
 endforeach()
 # Self calibration's zero step on that board, with the offsets measured on one
-add_executable(test_ls_selfcal test_ls_selfcal.c ../src/selfcal.c ../src/selfcal_hw.c ../src/deepread.c fake_link.c ../src/wav_calc.c ../src/trigout.c ../src/gen.c
+add_executable(test_ls_selfcal test_ls_selfcal.c ../src/selfcal.c ../src/selfcal_hw.c ../src/gwfault.c ../src/gwfault_hw.c ../src/scpi.c ../src/deepread.c fake_link.c ../src/wav_calc.c ../src/trigout.c ../src/gen.c
   ../src/genwave.c ../src/genuser.c ../src/settings_record.c ../src/settings_level.c ../src/settings_log.c ../src/crc32.c ../src/meterfmt.c ../src/meterloop.c
   ../src/meterclamp.c ../src/meteralarm.c ../src/battery.c ${SCOPE_SOURCES})
 target_include_directories(test_ls_selfcal PRIVATE ../src)

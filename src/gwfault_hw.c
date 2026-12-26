@@ -18,6 +18,7 @@
 #include "trigout.h"
 #include "scpi.h"
 #include "selfcal.h"
+#include "selfcal_hw.h"
 #include "zoyi_scpi.h"
 
 #define R_STATUS 0x08U
@@ -32,6 +33,7 @@ static bool was_on;  // the generator's output when the fault came, until a reco
 SLOW static void hw_down(void) {
     scope_down();
     was_on |= gen_lost();
+    was_on |= selfcal_hw_gen_lost();
     trigout_lost();
     autoset_cancel();
     selfcal_cancel();
@@ -71,6 +73,7 @@ SLOW static void hw_adc_show(const char *text) { scope_ui_msg("ADC fault", text,
 SLOW static void hw_adc_stopped(void) {
     if (trigout() == TRIGOUT_GEN) trigout_lost();
     bool gen = gen_lost();
+    gen |= selfcal_hw_gen_lost();
     gen_recover();
     modes_toast(gen ? "ADC clock lost: output turned off" : "ADC clock lost: started again", board_millis());
 }
