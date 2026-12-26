@@ -83,13 +83,31 @@ what each covers. They must also build warning-free with GCC, as CI does on Linu
 `$OSS_CAD_SUITE`, `SDKs/oss-cad-suite` beside the `Repos` folder, or PATH, as `run.py` finds it) turn
 `gateware/sim/host/fh_host.v` and the `rtl/` modules it uses into the C++ library `gw_model`, which the tests'
 `fpga_read` and `fpga_write` call. It is a target of the host test folder like any other, so it is built once and
-again only when a file it came from changes (about 5 s; a fresh configure runs Verilator too, 3 s). Verilator's code
+again only when a file it came from changes (a fresh configure runs Verilator too, 3 s). Verilator's code
 and runtime build with its own flags (its list of `-Wno-*`) and without sanitizers; our wrapper `gw_model.cpp` with
 `-Wall -Wextra -Werror` and Verilator's headers as system ones; the test with `HOST_FLAGS`. The C++ compiler must be
 the C one's (`gcc-16` takes `g++-16`, `clang` `clang++`, `cc` `c++`; `-DCMAKE_CXX_COMPILER=` names another), of the
 same kind and version, and must link with the sanitizers, whose runtimes would otherwise differ. Without it, or
 without Verilator (as in CI), ctest reports the model tests (`gw_*`) Skipped and the configure says why (`gateware
-model tests skipped: ...`). `gw_harness` takes about 2.6 s alone (5.7 million clocks at 2.2 million a second).
+model tests skipped: ...`). `gw_harness` simulates 12.8 million clocks: 24 s built by GCC 15, 16 s by clang 21, 10 s by clang
+with a profile (yoga, 2026-12-26; `-O3 -march=native` gained nothing more).
+
+**A clang without libstdc++ (Ubuntu).** `clang++` takes the newest GCC folder, and where that one has no `libstdc++` nothing links and the
+model tests skip themselves. Name one that has it, in both languages:
+`F=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/15; cmake -S tests -B build-host -DCMAKE_C_COMPILER=clang -DCMAKE_C_FLAGS=$F -DCMAKE_CXX_FLAGS=$F`.
+`release_check.sh` finds the folder by itself.
+
+**The model's profile.** clang builds Verilator's code (only that, not the wrapper or the tests) with a profile of an earlier run, which
+makes the model tests about 1.5 times faster and changes no result. `release_check.sh` records what is missing before it builds the tests, in
+`<work_dir>/gw-profile/<key>/<model>.profdata`; the key is taken over the gateware's sources, Verilator's and clang's
+versions and `tests/gw_model.cmake`, so a changed design never gets an old profile. By hand, with the options above (and `-DGW_PROFILE_DIR=<dir>` on both):
+
+    cmake -S tests -B build-record -DGW_PROFILE_DIR=$PWD/build/gw-profile -DGW_PROFILE_RECORD=ON && cmake --build build-record --target gw_profile
+    cmake -S tests -B build-host -DGW_PROFILE_DIR=$PWD/build/gw-profile
+
+Each model has a profile of its own and one line in `gw_model.cmake`, `gw_train_<model>`: the test program and part it is trained on. A new model needs that line (without it:
+no profile). A few seconds are enough: for the quick model, two short parts came within 5 % of five of the longest tests. With GCC, or without `llvm-profdata`, the tests run without a profile.
+
 `gw_scope`, `gw_fast`, `gw_zoom`, `gw_meas`, `gw_scpi` and `gw_selfcal` are in parts: ctest runs each part as a test of its own
 (`gw_meas_deep` is `test_gw_meas deep`; without a name the program runs all of them in one boot). A new part goes into the
 program's table and a list in `tests/CMakeLists.txt`.
@@ -123,13 +141,14 @@ full `/tmp` fails other programs.
 
 CI is minimal on purpose (owner, 2026-11-30): it builds every host test with GCC on Linux and runs those not labelled
 `full` (`ctest -LE full`). The `full` ones (slow, or needing the dump) run locally before a release:
-`tools/release_check.sh [work_dir]` (default `build/release-check`, kept, so reruns are incremental; about 1 min from scratch) does the ARM build (warning-free), every host test with clang and GCC-16 side by side (those labelled `model`, on the gateware's model, run with clang alone and are built by both),
+`tools/release_check.sh [work_dir]` (default `build/release-check`, kept, so reruns are incremental; 12 min from scratch on 8 cores, 2026-12-26, most of it the model tests) does the ARM build (warning-free), every host test with clang and GCC-16 side by side (those labelled `model`, on the gateware's model, run with clang alone, with its profile, and are built by both; where clang links no C++, `cc` takes its place, which the script says),
 `scope_boot_check.py`, the BLE bridge's build and the browser flasher's checks and build (`flasher/`, npm).
 
 Run it before a merge into `main` and before a release. With `--allow-no-dump`, a machine without the HDS25S dump skips only the
 stock boot comparison, and says so. With `--meter`, a branch that changes only the meter's own files, their tests and docs leaves out the
 gateware model's tests, which take most of the time and can't be touched by it, the boot comparison, the bridge and the flasher. `--gen` does the same for the
-generator, but keeps the model's tests that run it and the boot comparison (skipped, and said, without the dump). The script refuses any other branch for either.
+generator, but keeps the model's tests that run it and the boot comparison (skipped, and said, without the dump). The script refuses any other branch for either. Neither builds
+the model programs it doesn't run (`-DGW_MODEL_ALL=OFF`: only by name), nor records a profile; `--gen` uses one that is there.
 A release needs the full check, without these options.
 
 ### Gateware
