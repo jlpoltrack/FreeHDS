@@ -13,6 +13,6 @@
 `define R_LS_ADC      8'h59     // and its high half: sent to the ADC, bit 8 CH1's half, 7:0 the ADC's register
 `define R_LS_CHIP     8'h5A     // or to the sample clock's chip
 // FEATURES here: bit 12 says it is the HDS2202S's image; it has neither bit 7 (averaging) nor 9 (the sin(x)/x curve).
-// Without bit 14 it has no high resolution at all
+// Bit 14 says here that high resolution is there, by CIC2 alone: a start that asks for the plain sum is refused
 `define LS_FEATURES   ((`FH_FEATURES | 16'h1000) & ~16'h0280)
 `endif

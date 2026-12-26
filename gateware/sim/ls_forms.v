@@ -1,6 +1,6 @@
 // The HDS2202S's blocks under the names and ports of the ones they stand in for, so that the same benches run on them
 // (run.py, LS_FORMS): each clock's eight samples are one value, and a clock writes one word. tb_fast.v has the rest.
-module acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS) (
+module acquire #(parameter AW = 15) (
     input                   clk, rst, wr,
     input             [7:0] wa,
     input            [15:0] wd,
@@ -31,7 +31,7 @@ module acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS) (
 );
     wire [1:0]   wlg;
     wire [127:0] wwide;
-    ls_acquire #(.AW(AW), .ORDERS(ORDERS)) ls (
+    ls_acquire #(.AW(AW)) ls (
         .clk(clk), .rst(rst), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd_end(rd_end), .rd_busy(rd_busy),
         .gen_cycle(gen_cycle), .trg_out(trg_out), .p_busy(p_busy), .p_mask(p_mask), .p_base(p_base), .rd(rd),
         .s_a({8{s_a}}), .s_b({8{s_b}}), .we(we), .wlg(wlg), .waddr(waddr), .wdata(wdata), .wwide(wwide), .first(first),
