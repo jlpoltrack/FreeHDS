@@ -9,16 +9,16 @@ on:
 permissions:
   contents: read
 
-# A newer push stops the older run of its branch or pull request; on main every run is a group of its own
+# A newer run stops the older one of its branch or pull request; on main every run is a group of its own
 concurrency:
   group: ci-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # Every host test builds warning-free with GCC; run are those without the label "full" and not on the gateware's model,
-  # which the model jobs run. What needs the unit's flash dump runs locally alone: tools/release_check.sh.
+  # Every host test builds warning-free with GCC 16; run are those without the label "full" and not on the gateware's
+  # model, which the model jobs run. What needs the unit's flash dump runs only locally: tools/release_check.sh.
   host-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -26,7 +26,8 @@ jobs:
         with:
           python-version: '3.14'
       - run: python -m venv .venv && .venv/bin/pip install -r tools/requirements.txt  # the host tools' tests
-      - run: cmake -S tests -B build-host
+      - run: sudo apt-get update -q && sudo apt-get install -y -q gcc-16
+      - run: cmake -S tests -B build-host -DCMAKE_C_COMPILER=gcc-16
       - run: cmake --build build-host --parallel 4
       - run: ctest --test-dir build-host --output-on-failure --parallel 4 --label-exclude full --output-junit host-tests.xml
       - uses: actions/upload-artifact@v7

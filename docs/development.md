@@ -73,7 +73,7 @@ each image: run it on a `git archive HEAD` copy and on the working tree after a 
     cmake -S tests -B build-host && cmake --build build-host && ctest --test-dir build-host   # host tests, no ARM
 
 The host tests are their own CMake project for the host compiler; the `tests/` row of the layout table below lists
-what each covers. They must also build warning-free with GCC, as CI does on Linux:
+what each covers. They must also build warning-free with GCC, as GitHub's check does on Linux:
 `cmake -S tests -B <dir> -DCMAKE_C_COMPILER=/opt/homebrew/bin/gcc-16`. Some tests skip without the stock flash dump in
 `out/firmware/` (`test_cal`, the trigger-delay part of `test_timebase`, the `scope_vdiv_*` ones), and the host tools' tests (`hds25s`,
 `open_idn`, `oscupdate`, `c3update`) skip without `.venv`: `uv venv && uv pip install -r tools/requirements.txt`.
@@ -140,9 +140,10 @@ Build on the disk (`build/`, `build-host/`), not in `/tmp` where that is in RAM 
 full `/tmp` fails other programs.
 
 **GitHub's check** (`.github/workflows/ci.yml`) runs on `main`, on pull requests and for any other branch by
-`gh workflow run ci.yml --ref <branch>`; a newer push stops the older run, except on `main`:
+`gh workflow run ci.yml --ref <branch>`; a newer run stops the older one of its branch, except on `main`. It takes
+4 to 5.5 minutes, `host-tests` the longest; the model's part 4.5 without caches and 3 with them (2026-12-26):
 
-- `host-tests` builds every host test with GCC and runs those not labelled `full` (`ctest -LE full`); `firmware` is the ARM build.
+- `host-tests` builds every host test with GCC 16 and runs those not labelled `full` (`ctest -LE full`); `firmware` is the ARM build.
 - `model-build` builds the gateware model's tests and the `full` ones with clang 21 and the model's profile, and `model-tests`
   runs them on six arm64 runners (free for a public repo; a part took 115 s there, 300 to 500 s on x64, 2026-12-26). Verilator is
   cut out of the pinned OSS CAD Suite (25 MB of 2.3 GB). It, the profile (by the key above) and ccache's objects are kept in
@@ -151,7 +152,7 @@ full `/tmp` fails other programs.
   to the workflow; `MODEL_PARTS` there is their number. The last job, `all-tests-ran`, adds up the parts and `host-tests`: it fails
   naming each test that ran in none or in two, failed, or skipped itself without the label `dump` (the nine that need the unit's dump).
 
-It leaves out the stock boot comparison and the `dump` tests, GCC-16, the BLE bridge, the browser flasher, and the gateware's own
+It leaves out the stock boot comparison and the `dump` tests, the BLE bridge, the browser flasher, and the gateware's own
 benches and build. All but those last two run locally before a release:
 `tools/release_check.sh [work_dir]` (default `build/release-check`, kept, so reruns are incremental; 12 min from scratch on 8 cores, 2026-12-26, most of it the model tests) does the ARM build (warning-free), every host test with clang and GCC-16 side by side (those labelled `model`, on the gateware's model, run with clang alone, with its profile, and are built by both; where clang links no C++, `cc` takes its place, which the script says),
 `scope_boot_check.py`, the BLE bridge's build and the browser flasher's checks and build (`flasher/`, npm).
