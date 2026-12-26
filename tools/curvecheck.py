@@ -72,8 +72,9 @@ def reg(s, r: int) -> int:
 
 
 def setup(s, two: bool, freq: str, tb: str) -> None:
-    for c in ("RUN", f"CHAN2:DISP {'ON' if two else 'OFF'}", "SOUR:FUNC SIN", f"SOUR:FREQ {freq}", "TRIG:COUP DC", "TRIG:HOLD 0",
-              "TRIG:EDGE:LEV 0", "TRIG:SWE AUTO", f"TIM:SCAL {tb}", "TIM:OFFS 0"):
+    # after a Single the sweep stays Single and RUN takes only one more record: Auto first
+    for c in ("TRIG:SWE AUTO", "RUN", f"CHAN2:DISP {'ON' if two else 'OFF'}", "SOUR:FUNC SIN", f"SOUR:FREQ {freq}", "TRIG:COUP DC", "TRIG:HOLD 0",
+              "TRIG:EDGE:LEV 0", f"TIM:SCAL {tb}", "TIM:OFFS 0"):
         s.write(c)
     time.sleep(0.5)
 
@@ -130,6 +131,9 @@ def trigger(s, quick: bool) -> None:
             s.write(f"TRIG:COUP {coup}")
             s.write(f"ACQ:MDEP {depth}")
             time.sleep(0.5)
+            if s.query("TRIG:STAT?") == "STOP":
+                say(False, f"trigger {coup}, records of {depth}: the scope is stopped, nothing to judge")
+                continue
             spread = {}
             for who in ("AUTO", "MCU"):
                 a = by(s, who)
