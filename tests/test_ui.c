@@ -429,6 +429,24 @@ static void test_meter_alarm(void) {
     for (int i = 0; i < 2; i++) CHECK(strlen(toasts[i]) < sizeof ((ui_meter_view_t *)0)->toast && gfx_text_width(toasts[i], &font_medium) < GFX_W - 16);
 }
 
+// The low battery on current's red bar: its red icon on the usual bar's colour, and only then
+static void test_meter_low_battery(void) {
+    ui_meter_view_t v;
+    memset(&v, 0, sizeof v);
+    v.current = true;
+    v.battery = 12;
+    for (int low = 0; low < 2; low++) {
+        v.battery_low = low;
+        ui_meter_draw(&v);
+        int ground = 0;
+        for (int y = 0; y < UI_STATUS_H - 1; y++) {
+            for (int x = GFX_W - 21; x < GFX_W; x++) ground += gfx_get(x, y) == UI_BG;
+        }
+        CHECK(low ? ground > 80 : ground == 0);
+        CHECK(!low || (gfx_get(GFX_W - 19, 5) == UI_RED && gfx_get(GFX_W - 20, 5) == UI_BG));  // the icon's corner
+    }
+}
+
 static void test_meter_screen(void) {
     char b[16];
     ui_meter_text(b, sizeof b, "kOHM");
@@ -1350,6 +1368,7 @@ int main(void) {
     test_meter_units();
     test_meter_screen();
     test_meter_alarm();
+    test_meter_low_battery();
     test_gen_screen();
     test_softkey_fit();
     test_readout_fit();

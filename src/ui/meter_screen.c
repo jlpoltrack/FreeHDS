@@ -99,6 +99,7 @@ static void status_bar(const ui_meter_view_t *v) {
     if (v->rec) x = ui_tag(x, 1, 17, "REC", &font_small, v->current ? UI_WHITE : UI_RED, v->current ? UI_RED : UI_WHITE) + 4;
 
     int r = GFX_W - 2 - 17, sy = ui_readout_y(0);
+    if (v->current && v->battery_low) gfx_round_fill(r - 2, 3, 21, 13, UI_BG);  // the red icon on the bar's usual colour
     ui_battery(r, 5, v->battery, v->battery_low, v->battery_charging);
     r = ui_link_marks(ui_battery_text(r, v->battery, text), v->usb, v->ble) - 2;
     // The meter chip's link only when it is not up (owner: an OK link says nothing)

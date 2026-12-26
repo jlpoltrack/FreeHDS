@@ -4,6 +4,10 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
+## Unreleased
+
+- **Fixed:** a low battery's red icon couldn't be seen on the red bar of the current functions.
+
 ## 0.26.0 (2026-12-25)
 
 - **I2C trigger** (FreeHDS's own FPGA design; with this release's image, with 0.25.0's the menu doesn't offer it; checked on an HDS242S from 100 kHz to 3.4 MHz): Trigger > Type I2C, with SDA and SCL on CH1 and
