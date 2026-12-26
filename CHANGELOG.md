@@ -7,8 +7,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 ## Unreleased
 
 - **HDS2202S (200 MHz), experimental,** by FromAtotheZ, PR #7 ([docs/hds2202s.md](docs/hds2202s.md)): the same `app.bin` with an FPGA image of its own records 1 GSa/s on both channels, 32K samples
-  each or 64K with one; the firmware starts its converter and clock chip as stock does and knows its front end, 1 and 2 ns/div and its own stock image. Not on this board: high resolution,
-  averaging, the sin(x)/x trace and Self calibration. An earlier form ran on its author's scope on 2026-12-23; this one has run on none, and we have no such scope. The probe installers
+  each or 64K with one; the firmware starts its converter and clock chip as stock does and knows its front end, 1 and 2 ns/div and its own stock image. With it come the I2C trigger and
+  high resolution, in simulation only so far. Not on this board: averaging, the sin(x)/x trace and Self calibration. An earlier form ran on its author's scope on 2026-12-23; this one has run on none, and we have no such scope. The probe installers
   still refuse the board.
   - Each start of its converter ends with a look at its test pattern: after three wrong ones, or without its clock, the scope says "ADC fault"; the meter and the generator go on.
   - Its converter rests after five minutes on the meter or the generator. A converter clock that stops switches the generator's output off and says so.
