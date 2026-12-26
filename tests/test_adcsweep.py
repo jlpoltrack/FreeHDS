@@ -19,7 +19,7 @@ CH1 = ["...33...", "....33..", ".....33.", "......33", "3......3", "33......", "
 CH2 = ["...233..", "....242.", ".....242", "2.....23", "32.....2", "143.....", ".132....", "..143..."]
 SETTINGS = {"ACQ:MODE": "SEGM", "ACQ:TYPE": "PEAK", "CHAN1:DISP": "0", "CHAN2:DISP": "1", "TIM:SCAL": "0.0002", "TIM:OFFS": "0.001",
             "TRIG:SWE": "NORM"}
-NEEDED = {"ACQ:MODE": "RTIM", "ACQ:TYPE": "NORM", "CHAN1:DISP": "ON", "CHAN2:DISP": "ON", "TIM:SCAL": "1e-6", "TIM:OFFS": "0"}
+NEEDED = {"ACQ:MODE": "RTIM", "ACQ:TYPE": "NORM", "CHAN1:DISP": "ON", "CHAN2:DISP": "ON", "TIM:SCAL": "1e-7", "TIM:OFFS": "0"}
 
 
 class Scope:

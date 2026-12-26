@@ -137,7 +137,8 @@ def bench(s):
         do(s, ":DEBug:ADC:END")  # whatever an earlier run left
         was_up, was = ready(s), s.query(":DEBug:ADC:DELays?")
         try:
-            for cmd in ("ACQ:MODE RTIM", "ACQ:TYPE NORM", "CHAN1:DISP ON", "CHAN2:DISP ON", "TIM:SCAL 1e-6", "TIM:OFFS 0"):
+            # LANes? needs every sample: at 100 ns/div the record is at 1 GSa/s whatever length ACQ:MDEP has set
+            for cmd in ("ACQ:MODE RTIM", "ACQ:TYPE NORM", "CHAN1:DISP ON", "CHAN2:DISP ON", "TIM:SCAL 1e-7", "TIM:OFFS 0"):
                 do(s, cmd)
             yield
         except BaseException:
