@@ -262,6 +262,9 @@ function(gw_executable target model main)
   target_link_libraries(${target} PRIVATE ${model})
   target_link_options(${target} PRIVATE -fsanitize=address,undefined)
   set_target_properties(${target} PROPERTIES C_STANDARD 11)
+  if(NOT GW_MODEL_ALL)
+    set_target_properties(${target} PROPERTIES EXCLUDE_FROM_ALL ON)
+  endif()
 endfunction()
 
 set(gw_sources_gw_fpga_bench ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c)
@@ -882,6 +885,9 @@ function(gw_settings_test t model)
   target_link_libraries(test_${t} PRIVATE ${model})
   target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
   set_target_properties(test_${t} PROPERTIES C_STANDARD 11)
+  if(NOT GW_MODEL_ALL)
+    set_target_properties(test_${t} PROPERTIES EXCLUDE_FROM_ALL ON)
+  endif()
   add_test(NAME ${t} COMMAND test_${t})
 endfunction()
 if(TARGET gw_model)
@@ -1062,24 +1068,29 @@ if(TARGET ui_preview)
 endif()
 set_tests_properties(${FULL_TESTS} PROPERTIES LABELS full)
 
-# The long ones and their seconds (a full run on 8 threads, 2026-12-20): ctest starts them first, longest first, so that
-# none is left running alone at the end. All the others are labelled "quick": `ctest -L quick` is the everyday run. A new
-# test of 14 s or more goes in here; the numbers only order them.
+# The long ones and their seconds (the model's: clang with its profile, 4 at a time, 2026-12-26): ctest starts them
+# first, longest first, so that none is left running alone at the end. All the others are labelled "quick": `ctest -L
+# quick` is the everyday run. A new test of 14 s or more goes in here; the numbers only order them.
 set(LONG_TESTS
-  gw_fast_slow 79 gw_meas_fine_rate 74 gw_fast_slow_persist 24 gw_scope_older_readout 22
-  gw_fast_persist_settings 62 gwinstall_full_auto 54 gwinstall_full_install 54 gw_fast_rate 48 gw_scpi_mdep_told 43
-  gw_fast_persist_moves 42 gw_scpi_steady_origin 39 gw_selfcal_zero 39 gw_meas_auto_open 38 gw_fast_kept 37
-  gw_fast_stops 37 gw_meas_mid_capture 34 gw_selfcal_image 34 gw_fast_persist 33 gw_fault 33
-  gw_scope_older_unseen 33 gw_meas_auto_sine 32 gw_trig 32 gw_scope_unseen 31 gw_meas_amplitudes 30
-  gw_fast_glitch 28 gwinstall 27 gw_scpi_read_while_stopping_lease_no_record 26 gw_scope_delayed 25 gw_display 24
-  gw_scpi_points_long 18 gw_scpi_between_channels 60 i2cbench 25
-  gw_fast_older_glitch 24 gw_meas_whole_running 23 gw_refs 22 gw_fast_glitch_quick 21 gw_scpi_data_running 21
-  gw_scope_boot_500mv 20 mlog 20 gw_fast_place 19 fpgaflash_full 16 gw_meas_hires_small 16 gw_scope_captures 16
-  gw_scpi_trigger_words_mdep_view_axis 16 gw_harness 15 gw_meas_counters 15 gw_meas_hires 15
-  gw_scope_older_captures 15 gw_scpi_after_change 15 gw_meas_hires_live 14 gw_zoom_zoom 14
-  gw_hires_edges 70 gw_hires_levels 70 gw_hires_tones 60 gw_hires_limits 20 gw_hires_noise 15
-  gw_ls_averages 30 gw_ls_hires_roll 26 gw_ls_i2c 25 gw_ls_hires 14 gw_ls_counter_folds 65
-  gw_ls_curve_running 100 gw_ls_curve_segments 50 gw_ls_curve_average 50 gw_meas_gates 100)
+  gw_fast_slow 89 gw_i2c_patterns 86 gw_meas_fine_rate 83 gw_hires_edges 82 gw_serial_automatic 81
+  gw_hires_levels 78 gw_scpi_between_channels 75 gw_zoom_fine_vdiv 71 gw_fast_persist_settings 68 gw_hires_tones 64
+  gw_i2c_events 63 adctiming 27 gw_i2c_settings 56 gw_fast_kept_edges 55 gwinstall_full_auto 54
+  gwinstall_full_install 54 gw_i2c_lines 54 gw_fast_rate 47 gw_scpi_mdep_told 47 gw_curve_setting 44 gw_fast_kept 42
+  gw_meas_auto_open 39 gw_fast_persist_moves 36 gw_scpi_steady_origin 36 gw_meas_amplitudes 36 gw_fast_persist 34
+  gw_seg_modes 34 gw_selfcal_image 32 gw_curve_thin 32 gw_scope_older_readout 31 gw_fault 31 gw_curve_readings 31
+  gw_fast_stops 30 gw_serial_data 30 gw_scope_unseen 29 gw_curve_exact 29 gw_selfcal_zero 27 gwinstall 27
+  gw_fast_spacing 27 gw_meas_mid_capture 26 gw_scope_older_unseen 26 gw_scpi_read_while_stopping_lease_no_record 26
+  gw_trig 25 i2cbench 25 gw_seg_shown_older 25 gw_i2c_idle 25 gw_fast_slow_persist 24 gw_fast_glitch 24
+  gw_scpi_trigger_words_mdep_view_axis 24 gw_meas_auto_sine 23 gw_scope_delayed 23 gw_scpi_data_running 22
+  gw_avg_stops 22 gw_scpi_view_curve 21 gw_meas_whole_running 20 mlog 20 gw_fast_older_glitch 19 gw_refs 19
+  gw_scope_boot_500mv 18 gw_avg_timebases 18 gw_display 17 gw_scpi_points_long 16 gw_fast_glitch_quick 16
+  fpgaflash_full 16 gw_hires_limits 16 gw_curve_formats 15 gw_seg_reads 15 gw_fast_place 14 gw_serial_errors 14
+  gw_meas_hires_small 13 gw_meas_hires 13 gw_scpi_after_change 13 gw_zoom_zoom 13 gw_scope_captures 12
+  gw_scope_older_captures 12 gw_hires_noise 12 gw_harness 11 gw_meas_counters 10 gw_meas_hires_live 10
+  gw_ls_averages 30 gw_ls_hires_roll 26 gw_ls_i2c 25 gw_ls_hires 14 gw_ls_counter_folds 65 gw_ls_curve_running 100
+  gw_ls_curve_segments 50 gw_ls_curve_average 50 gw_meas_gates 120
+  gw_curve_mcu 160 gw_curve_mcu_curve 160 gw_ls_curve 85 gw_curve_mcu_running 50 gw_curve_mcu_running_curve 50
+  gw_refs_curve 45 gw_ls_fine 35 gw_ls_ranges 28 gw_ls_curve_older 24)
 set(long "")
 while(LONG_TESTS)
   list(POP_FRONT LONG_TESTS name seconds)

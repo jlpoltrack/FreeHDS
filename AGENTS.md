@@ -185,7 +185,8 @@ Commands, UI and code:
   `tools/release_check.sh` once before anything but Markdown is merged into `main`, and before a release (work goes on short branches from `main`;
   `gateware` was deleted after 0.21.1, owner 2026-12-21); a change confined to `flasher/` and its Pages workflow needs only
   `npm --prefix flasher ci`, `run build` and `run check` (Node 23.6 or newer), then goes to `main` at once, where the page deploys (owner,
-  2026-12-21: web-only updates in minutes; the workflow runs the checks again); a commit gets the
+  2026-12-21: web-only updates in minutes; the workflow runs the checks again); one confined to the meter's or the generator's files takes
+  `release_check.sh --meter` or `--gen` (owner, 2026-12-26; each refuses any other change); a commit gets the
   tests that cover its change. No commit hook, on any machine (owner, 2026-12-20; before that the check ran at every commit).
 - **One ARM compiler: Arm GNU Toolchain 15.3.Rel2** for releases, CI (`ci.yml` pins it) and the upstream job;
   `CMakeLists.txt` refuses another (owner, 2026-12-05). Change all three together. Reason: Ubuntu's 14.2 built a 1.5 %

@@ -58,8 +58,11 @@ reason no longer holds.
   in `tests/`; 2026-12-18): the link runs through the C++ driver with `-fsanitize`, so a `gcc-16` test linked by
   `g++` 15 would mix two sanitizer runtimes, and a C++ compiler that can't link fails `enable_language(CXX)` and with
   it the whole configure. On the Linux build machine `clang++` finds no `libstdc++` (it picks GCC 16's install, which
-  has none) and there is no `g++-16`, so only `cc` (GCC 15) runs `gw_harness` there; clang and GCC-16 report it
-  Skipped. `gw_model.cmake` probes the pair in a throwaway project first.
+  has none) unless `--gcc-install-dir` names GCC 15's (`release_check.sh` does), and there is no `g++-16`, so GCC-16
+  reports `gw_harness` Skipped. `gw_model.cmake` probes the pair in a throwaway project first.
+- **A clang profile fits one Verilated model, and only its generated code** (scope: `tests/gw_model.cmake`; 2026-12-26):
+  `gw_model`'s profile given to `gw_model_quick` stopped the wrapper's `-Werror` build (another `GW_MS_CLOCKS`, so another
+  control flow: "hash mismatch"). So each model records its own, and the key keeps a changed design from an old one.
 
 - **On the gateware model the ADC's codes pass the trims before the trigger** (scope: `tests/test_gw_*.c` that compute a
   level or a decay; 2026-12-20): with no calibration record 108 counts in are 100 at the trigger and in the record, and a
