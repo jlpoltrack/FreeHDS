@@ -84,6 +84,8 @@ option(BENCH_E6 "Bench build: let :DEBug:FPGA write B8 alone (gateware-bench.md,
 set(BENCH_GROUPS "" CACHE STRING "Bench build: OPEN mask of the groups to open, e.g. 0x02 (empty: all)")
 # Bench-only rescue: our gateware left locked and unused, so the main image always reaches USB for gateware.py restore
 option(BENCH_LOCKED "Bench build: leave our gateware locked, as another map's (gateware-bench.md stage 3)" OFF)
+# Bench-only: every cold function and constant past the zero-wait flash, as it will be once that flash is full (development.md "Flash zones")
+option(BENCH_COLD_SLOW "Bench build: start .cold at FLASH_ZERO_WAIT_END, for timing" OFF)
 # SPI0 (data flash) clock divider: 4 = 30 MHz (default), 8 = 15 MHz, the fallback (src/spi_hw.h)
 set(DATAFLASH_SCK_DIV 4 CACHE STRING "SPI0 prescaler of the data flash: 4 (30 MHz) or 8 (15 MHz)")
 # Linker scripts are preprocessed with src/layout.h, the one place the flash addresses live
@@ -197,7 +199,11 @@ function(add_app name)
   if(NOT BATTERY_PB0)
     target_compile_definitions(${name} PRIVATE BATTERY_PB0_ENABLE=0)
   endif()
-  preprocess_ld(app.ld.in ${name}.ld)
+  if(BENCH_COLD_SLOW)
+    target_compile_definitions(${name} PRIVATE BENCH_COLD_SLOW=1)
+    set(ld_defs DEFS -DBENCH_COLD_SLOW)
+  endif()
+  preprocess_ld(app.ld.in ${name}.ld ${ld_defs})
   add_dependencies(${name} ${name}.ld_target)
   target_include_directories(${name} PRIVATE src)
   target_compile_options(${name} PRIVATE -fstack-usage)  # .su files beside the objects, for the stack check
@@ -205,11 +211,17 @@ function(add_app name)
   target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -Wdouble-promotion)
   # Every file -Os (CMake's own -O3 comes first; docs/development.md "Build"): -O2 only for a measured miss
   target_compile_options(${name} PRIVATE -Os)
+  # 3.5 KB smaller with the pinned compiler (docs/development.md "Build"); not the loaders. Not -fno-move-loop-invariants:
+  # it put a load into lcd_frame_rows's loop, frames 3 to 6 % slower on an HDS242S
+  target_compile_options(${name} PRIVATE -fno-reorder-blocks -fno-jump-tables -fno-schedule-insns2
+    -fno-optimize-sibling-calls -fno-tree-tail-merge -fno-if-conversion
+    -fno-inline-small-functions -fipa-pta)
   target_link_options(${name} PRIVATE -T${CMAKE_BINARY_DIR}/${name}.ld -Wl,-Map=${name}.map -Wl,--gc-sections
     -nostartfiles --specs=nano.specs --specs=nosys.specs)
   set_target_properties(${name} PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_BINARY_DIR}/${name}.ld)
   add_custom_command(TARGET ${name} POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O binary ${name}.elf ${name}.bin
+    COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/check_cold_rodata.py ${name}.map
     COMMAND ${CMAKE_SIZE} ${name}.elf)
 endfunction()
 # Our own memset (newlib-nano's is a byte loop): not to be turned back into a call to itself

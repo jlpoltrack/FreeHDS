@@ -31,7 +31,7 @@ enum {
 };
 
 #define VFAT_INFO_SIZE 1024U
-#define VFAT_SETTINGS_SIZE 2048U
+#define VFAT_SETTINGS_SIZE 4096U
 #define VFAT_LOG_SIZE 2048U
 #define VFAT_CAL_SIZE 12288U  // CALBIN_SIZE (layout.h): Owon's pages at the end of flash
 

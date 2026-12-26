@@ -4,7 +4,33 @@ Versions are the main image's (`*IDN?`'s last field, System > About): X.Y.Z from
 `vX.Y.Z`), X.Y up to 0.14. The loader has its own number (`loader V<n>`).
 History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tags `pre-squash-20261130`, `pre-squash-20261201`).
 
-## Unreleased
+## 0.26.0 (2026-12-25)
+
+- **I2C trigger** (FreeHDS's own FPGA design; with this release's image, with 0.25.0's the menu doesn't offer it; checked on an HDS242S from 100 kHz to 3.4 MHz): Trigger > Type I2C, with SDA and SCL on CH1 and
+  CH2, triggers on a START, a STOP, a repeated START, an address, a data byte or a byte nobody acknowledged ([user guide](docs/user-guide.md#i2c-trigger)). Address, read or write, the byte's value
+  and comparison, its place after the address and the acknowledge can be asked for; SDA's channel is the decoder's. SCPI: `TRIG:MODE I2C` and `:TRIGger:I2C:*`
+  ([scpi.md](docs/scpi.md#i2c-trigger)).
+- **For hosts: the UART trigger's commands of 0.24.0 and 0.25.0 have new names**, and the old ones are gone: `TRIG:MODE SBUS1` is `TRIG:MODE UART`, `:SBUS1:UART:TRIGger:*` is `:TRIGger:UART:*`.
+- **High resolution shows far fewer false signals** (FreeHDS's own FPGA design; with this release's image; checked on an HDS242S: 385 kHz at 1 ms/div 22 dB weaker, 11 dB before): Acquire > Mode Hi-res now filters where it took a plain mean, to
+  2 s/div. A signal too fast for the record used to appear as a slow one that isn't there; it is now weaker by twice the dB (0.9 of the sample rate: 37 dB instead of 19). Noise falls by a further fifth, and an
+  edge stands exactly where Sample mode has it. A signal at a quarter of the sample rate reads 19 % low (10 % before). No new setting; with 0.25.0's image all is as it was.
+- **Thin trace is on by default** (FreeHDS's own FPGA design): on a new install and after Restore defaults. An updated scope keeps its setting, which was off unless you turned it on: Settings > Display > Thin trace.
+- **An I2C address shows in a narrow box:** where `50W` doesn't fit the decode strip's box, it shows `50` instead of nothing.
+- **The UART trigger is in the middle of its bit:** the FPGA's own delay of 56 ns is taken off, so its place in the record is that much earlier.
+- **The settings record is 336 bytes** (312 before). Going back to 0.20.0 or later keeps every setting that version knows; the I2C trigger is Edge there. `SETTINGS.TXT` on the USB drive is 4 KB long
+  (2 before).
+- **About 30 KB more room in the fast flash:** the fonts are stored without their repeated and blank rows, and texts and code that are rarely used sit in the slow part.
+  Every picture is the same, and drawing takes less time (on an HDS242S a plain scope frame 6.1 ms instead of 6.5, a full one 11.1 instead of 12.8).
+- **The firmware is 3.5 KB smaller** through compiler options alone.
+- **Auto finds a signal from any timebase:** from a fast one, such as 5 ns/div, it missed a slow square wave like the probe compensation signal. With no signal at all it now takes about 6 s to say so, not 4.
+- **A check of a scope's own ADC timing**, for a computer on USB: `tools/host/adctiming.py` measures how much margin FreeHDS's fixed sampling moment has on this unit and says good, thin or bad. It works with
+  0.25.0 and its FPGA image, changes nothing for good and needs nothing connected ([how to read it](docs/gateware-bench.md#a-units-adc-timing)). An HDS242S, warm, came out good.
+- **Less drawing for nothing:** the meter screen is no longer redrawn 20 times a second for a steady reading; the count N now moves at most twice a second, and everything else still
+  shows at once. The scope's full measurement strips are drawn about a quarter faster (on an HDS242S 8.5 ms a frame instead of 11.1), with the same text but for a few pixels.
+- **Auto Setup on an idle bus leaves the UART or I2C trigger as it was**, its level too: with no signal found, that went to 0 V, and the trigger missed the bus when it woke.
+- **No more stripes behind the measurements and the cursors' readout:** each text stands on a black patch and the trace shows all round it, on a crowded screen too. Four measurements draw 13 % faster, eight 20 % (HDS242S).
+- **The cursors' readout has its times on one line and its voltages on the next:** dT and 1/dT, then V1, V2 and dV; V1 stood behind the times.
+- **The hardware counter is called Counter in the measurement strip**, as in the menu; it was `Ctr`.
 
 ## 0.25.0 (2026-12-25)
 
