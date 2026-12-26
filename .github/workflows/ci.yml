@@ -87,9 +87,8 @@ jobs:
           fi
       - name: Build
         run: |
-          programs=$(tools/ci_tests.py programs build-model)
-          cmake --build build-model --parallel 4 --target $programs
-          tar -c -C build-model $programs CTestTestfile.cmake | zstd -T0 -o programs.tar.zst
+          cmake --build build-model --parallel 4 --target $(tools/ci_tests.py programs build-model)
+          tar -c --exclude=CMakeFiles --exclude='*.a' build-model | zstd -T0 -o programs.tar.zst
       - name: Split
         id: split
         run: |
@@ -117,7 +116,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: model-programs
-      - run: mkdir build-model && tar -x --zstd -f programs.tar.zst -C build-model
+      - run: tar -x --zstd -f programs.tar.zst
       - run: >
           ctest --test-dir build-model --tests-from-file "$PWD/parts/part-${{ matrix.part }}.txt" --no-tests=error
           --parallel 4 --timeout 600 --output-on-failure --output-junit "part-${{ matrix.part }}.xml"
