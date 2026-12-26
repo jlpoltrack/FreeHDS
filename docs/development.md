@@ -127,7 +127,9 @@ CI is minimal on purpose (owner, 2026-11-30): it builds every host test with GCC
 `scope_boot_check.py`, the BLE bridge's build and the browser flasher's checks and build (`flasher/`, npm).
 
 Run it before a merge into `main` and before a release. With `--allow-no-dump`, a machine without the HDS25S dump skips only the
-stock boot comparison, and says so. A release needs the full check, without that option.
+stock boot comparison, and says so. With `--meter`, a branch that changes only the meter's own files, their tests and docs leaves out the
+gateware model's tests, which take most of the time and can't be touched by it, the boot comparison, the bridge and the flasher; the script refuses
+any other branch. A release needs the full check, without either option.
 
 ### Gateware
 

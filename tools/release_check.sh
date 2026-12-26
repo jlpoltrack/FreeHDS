@@ -1,12 +1,25 @@
 #!/bin/zsh
 # Everything CI leaves out, before a release: the ARM build, every host test (labelled "full" included) with clang and
 # GCC, the stock boot comparison, the BLE bridge's build (ESP-IDF, tools/idf.sh) and the browser flasher's checks (npm). Needs out/firmware/ (the unit's dump), .venv (tools/requirements.txt) and Verilator (OSS_CAD_SUITE): it fails without the last two.
-# Usage: tools/release_check.sh [--allow-no-dump] [work_dir]   (default build/release-check, kept so reruns only rebuild what changed)
+# Usage: tools/release_check.sh [--allow-no-dump | --meter] [work_dir]   (default build/release-check, kept so reruns only rebuild what changed)
 # --allow-no-dump (before a merge): without the HDS25S dump, skip the stock boot comparison and say so. Never for a release.
+# --meter (before a merge): the ARM build and every host test but the gateware model's, for a branch that changes the
+# meter's own files, their tests and docs alone; it refuses any other. Never for a release.
 set -e
 allow_no_dump=0
+meter=0
 if [[ $1 == --allow-no-dump ]]; then allow_no_dump=1; shift; fi
+if [[ $1 == --meter ]]; then meter=1; shift; fi
 root=${0:A:h:h}
+if (( meter )); then
+  base=$(git -C "$root" merge-base main HEAD)
+  files=$(git -C "$root" diff --name-only --no-renames "$base"; git -C "$root" ls-files --others --exclude-standard)
+  other=$(print -r -- "$files" | grep -vE '^(src/meter[a-z_]*\.[ch]|src/ui/meter_screen\.[ch]|tests/test_meter[a-z_]*\.c|tests/test_ui\.c|tests/ui_preview\.c|docs/.*\.md|[A-Z]+\.md)$' || true)
+  if [[ -z $files || -n $other ]]; then
+    print -- "--meter is for a branch that changes the meter's files alone, not:\n${other:-(nothing changed since main)}"
+    exit 1
+  fi
+fi
 work=${1:-$root/build/release-check}
 gcc=${GCC:-/opt/homebrew/bin/gcc-16}
 mkdir -p "$work"
@@ -34,8 +47,10 @@ host() {
   cmake --build "$dir" --parallel > "$dir.build.log" 2>&1
   ctest --test-dir "$dir" --parallel 8 --output-on-failure "$@" > "$dir.test.log" 2>&1
 }
-print "== host tests, all labels, clang and ${gcc:t} side by side"
-host cc &
+print "== host tests, ${${meter:#0}:+all but the gateware model's}${${meter:#1}:+all labels}, clang and ${gcc:t} side by side"
+skip_model=()
+if (( meter )); then skip_model=(--label-exclude model); fi
+host cc "${skip_model[@]}" &
 p1=$!
 host "$gcc" --label-exclude model &
 p2=$!
@@ -60,6 +75,10 @@ fi
 if grep -q -i "warning" "$work"/host-*.build.log; then
   print "host build has warnings: see $work/host-*.build.log"
   exit 1
+fi
+if (( meter )); then
+  print "release check --meter: ok (left out: the gateware model's tests, the stock boot comparison, the bridge, the flasher)"
+  exit 0
 fi
 
 print "== stock boot comparison"
