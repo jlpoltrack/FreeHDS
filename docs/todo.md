@@ -182,6 +182,8 @@ the USB drive is built (item 10 above).
   - A fast edge without the probe (5 ns, one and two channels): the ringing against the computed 4 and 12 %.
   - The trigger's own crossing is a straight line's, so joined captures of a fast signal spread a little (computed: 4 rows at 40 MHz, 9 with
     lines); a crossing found on the curve could follow. Short records wait for the pass (8,600 a second instead of 30,300 at 8000 points).
+- **The curve drawn by the MCU** ([hds2202s-curve.md](hds2202s-curve.md), 2026-12-26; simulation only): `tools/curvecheck.py` on the HDS242S (owner: before it is shared), with the image it has and with one built
+  with `--mcu-curve`; the HDS2202S's next image with REF_SHOW bit 2 and ACQ_CMD bit 3, whose timing is not known.
 - **Fine V/div** (owner, 2026-12-21): built and checked ([gateware-firmware.md](gateware-firmware.md#fine-vdiv)), as is fine time/div. Left: the zero
   line is up to 1.8 counts off its marker at -3 div, and the crossing 0.5 to 1.8 counts below the level's, at the steps too; a fine V/div magnifies that.
   Owon's unused gain codes (`58` 5 and 7; 1 and 2 seem to be 40 mV and 2.5 V-like steps) may add analog steps, for more than 10 counts

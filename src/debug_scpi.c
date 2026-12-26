@@ -14,6 +14,7 @@
 #include "fpga_bench_scpi.h"
 #include "gen.h"
 #include "hot.h"
+#include "hw.h"
 #include "ilv.h"
 #include "keyev.h"
 #include "log.h"
@@ -356,6 +357,30 @@ static int q_etest(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// :DEBug:CURVe MCU|AUTO: the sin(x)/x curve worked out by the MCU also where the FPGA has it, to compare the two; AUTO, the
+// start, as the image has it. Neither stored nor in a menu. Its query: scpi.md "Debug commands"
+SLOW static int s_curve(const scpi_req_t *req) {
+    static const char *const names[] = {"AUTO", "MCU", NULL};
+    int k = scpi_param_choice(req->params, names);
+    if (k < 0) return SCPI_ERR_ILLEGAL_VALUE;
+    return scope_curve_force(k == 1) ? SCPI_OK : SCPI_ERR_EXEC;
+}
+
+SLOW static int q_curve(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct scope_curve c;
+    if (!scope_curve(&c)) return SCPI_ERR_EXEC;
+    uint32_t mhz = rcu_ck_sys() / 1000000U;
+    const uint32_t v[] = {c.on, c.colours, c.pictures, c.again, c.stops, c.ticks / mhz, c.ticks_max / mhz};
+    scpi_out_str(out, c.forced ? "MCU" : "AUTO");
+    scpi_out_str(out, c.mcu ? ",MCU" : scope_can_sinc() ? ",FPGA" : ",NONE");
+    for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
+        scpi_out_str(out, ",");
+        scpi_out_int(out, (long)v[i]);
+    }
+    return SCPI_OK;
+}
+
 // :DEBug:PC3?: PC3's average, "<counts>,<mV>" (mV on a 3.3 V VDDA): a board temperature, raw (battery.h)
 SLOW static int q_pc3(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
@@ -405,6 +430,7 @@ static const scpi_cmd_t cmds[] = {
     {":DEBug:ILV:D0", s_ilv_d0, q_ilv_d0, NULL},
     {":DEBug:ILV:CLEar", s_ilv_clear, NULL, NULL},
     {":DEBug:ILV", s_ilv, q_ilv, NULL},
+    {":DEBug:CURVe", s_curve, q_curve, NULL},
     {":DEBug:PC3", NULL, q_pc3, NULL},
     {":DEBug:TEMPerature", NULL, q_temp, NULL},
 };

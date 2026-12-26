@@ -162,6 +162,10 @@ static void load_column(void *user, int c, int y0, int y1) {
 void refs_app_layer(ui_scope_view_t *v) {
     unsigned slots = scope_ref_slots(), s = 0, mask = 0, layer = scope_trace_layer() ? slots : 0U;
     if (layer > GW_SLOTS) layer = GW_SLOTS;
+    if (!slots) {  // none, or the MCU's curve has them: the MCU draws them all, and loads the slots again after
+        refs_app_layer_forget();
+        scope_ref_left();
+    }
     for (unsigned n = 0; n < UI_SCOPE_REFS && s < layer; n++) {
         if (!(v->refs >> n & 1U)) continue;
         struct slot_ref *r = &slot_ref[s];
