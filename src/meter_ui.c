@@ -58,8 +58,7 @@ static int32_t clamp_factor = METERCLAMP_DEFAULT;
 
 int32_t meter_ui_clamp_in(enum meter_func f) { return clamp_on && meterclamp_takes(f) ? clamp_factor : 0; }
 
-// The session as the screen shows it, in amperes with a clamp; returns its factor, 0 none
-static int32_t shown_session(struct meter_session *s) {
+int32_t meter_ui_session(struct meter_session *s) {
     meter_session(s);
     int32_t clamp = meter_ui_clamp_in(s->func);
     if (clamp) meterclamp_session(s, clamp);
@@ -77,7 +76,7 @@ static void trend_tick(uint32_t now) {
     if (!trend || now - trend_at < SAMPLE_MS) return;
     trend_at = now;
     struct meter_session s;
-    int32_t clamp = shown_session(&s);
+    int32_t clamp = meter_ui_session(&s);
     if (s.func != trend_func || s.rel != trend_rel || s.n < trend_n || clamp != trend_clamp) trend_reset();
     trend_clamp = clamp;
     trend_func = s.func;
@@ -317,7 +316,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     struct meter_session s;
     struct meter_stats st;
     bool have = meter_latest(&r);
-    int32_t clamp = shown_session(&s);
+    int32_t clamp = meter_ui_session(&s);
     meter_stats(&st);
     enum meter_func t = meter_target();
     memset(v, 0, sizeof *v);

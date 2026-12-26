@@ -35,7 +35,7 @@ Decided (owner, 2026-12-07):
 The page: a landing with **Update over USB** and **First install with a debug probe**, each opening its dialog. The
 build's name in the footer is the last commit that changed `flasher/`. Vite's `base` is `./`, so one build works at
 `/` and under a project page; `npm run build -- --base /FreeHDS/` gives absolute URLs.
-`tools/release_check.sh` runs `npm ci`, `build` and `check`; CI does not.
+`tools/release_check.sh` and GitHub's check (`ci.yml`) run `npm ci`, `build` and `check`.
 
 **Hosting:** GitHub Pages (https://jlpoltrack.github.io/FreeHDS/), by `.github/workflows/flasher-pages.yml` (pushes
 to `main` that touch `flasher/`, and by hand: after each release, `gh workflow run flasher-pages.yml --ref main`, as only `main` may deploy), which runs only while the repository is public

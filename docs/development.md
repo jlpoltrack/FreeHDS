@@ -73,7 +73,7 @@ each image: run it on a `git archive HEAD` copy and on the working tree after a 
     cmake -S tests -B build-host && cmake --build build-host && ctest --test-dir build-host   # host tests, no ARM
 
 The host tests are their own CMake project for the host compiler; the `tests/` row of the layout table below lists
-what each covers. They must also build warning-free with GCC, as CI does on Linux:
+what each covers. They must also build warning-free with GCC, as GitHub's check does on Linux:
 `cmake -S tests -B <dir> -DCMAKE_C_COMPILER=/opt/homebrew/bin/gcc-16`. Some tests skip without the stock flash dump in
 `out/firmware/` (`test_cal`, the trigger-delay part of `test_timebase`, the `scope_vdiv_*` ones), and the host tools' tests (`hds25s`,
 `open_idn`, `oscupdate`, `c3update`) skip without `.venv`: `uv venv && uv pip install -r tools/requirements.txt`.
@@ -88,7 +88,7 @@ and runtime build with its own flags (its list of `-Wno-*`) and without sanitize
 `-Wall -Wextra -Werror` and Verilator's headers as system ones; the test with `HOST_FLAGS`. The C++ compiler must be
 the C one's (`gcc-16` takes `g++-16`, `clang` `clang++`, `cc` `c++`; `-DCMAKE_CXX_COMPILER=` names another), of the
 same kind and version, and must link with the sanitizers, whose runtimes would otherwise differ. Without it, or
-without Verilator (as in CI), ctest reports the model tests (`gw_*`) Skipped and the configure says why (`gateware
+without Verilator (as in GitHub's `host-tests` job), ctest reports the model tests (`gw_*`) Skipped and the configure says why (`gateware
 model tests skipped: ...`). `gw_harness` simulates 12.8 million clocks: 24 s built by GCC 15, 16 s by clang 21, 10 s by clang
 with a profile (yoga, 2026-12-26; `-O3 -march=native` gained nothing more).
 
@@ -141,12 +141,29 @@ every core busy: run one suite at a time.
 Build on the disk (`build/`, `build-host/`), not in `/tmp` where that is in RAM (as on Ubuntu): a build takes hundreds of MB of it, and a
 full `/tmp` fails other programs.
 
-CI is minimal on purpose (owner, 2026-11-30): it builds every host test with GCC on Linux and runs those not labelled
-`full` (`ctest -LE full`). The `full` ones (slow, or needing the dump) run locally before a release:
+**GitHub's check** (`.github/workflows/ci.yml`) runs on `main` and on pull requests, but not when only Markdown changed (except
+`docs/scpi.md` and `docs/hardware/README.md`, which tests read), and for any other branch by
+`gh workflow run ci.yml --ref <branch>`; a newer run stops the older one of its branch, except on `main`. It takes
+3 to 4.5 minutes, up to 5.5 without caches (2026-12-26). Passed on the pushed branch, it stands
+for `release_check.sh` before a merge into `main`, not before a release:
+
+- `host-tests` builds every host test with GCC 16 and runs those not labelled `full` (`ctest -LE full`); `firmware` is the ARM build.
+- `model-build` builds the gateware model's tests and the `full` ones with clang 21 and the model's profile, and `model-tests`
+  runs them on six arm64 runners (free for a public repo; a part took 115 s there, 300 to 500 s on x64, 2026-12-26). Verilator is
+  cut out of the pinned OSS CAD Suite (25 MB of 2.3 GB). It, the profile (by the key above) and ccache's objects are kept in
+  GitHub's cache; the programs share most of their sources, so ccache saves half the build even when empty.
+- `tools/ci_tests.py` makes the parts from the labels and COSTs in `tests/CMakeLists.txt`, so a new test or model needs no change
+  to the workflow; `MODEL_PARTS` there is their number. The last job, `all-tests-ran`, adds up the parts and `host-tests`: it fails
+  naming each test that ran in none or in two, failed, or skipped itself without the label `dump` (the nine that need the unit's dump).
+- `flasher` runs the browser flasher's `npm ci`, `build` and `check`; `bridge` builds the BLE bridge with the ESP-IDF version of
+  `tools/idf.sh`, installed once and cached (1.4 GB), and fails on a warning in our own code.
+
+It leaves out the stock boot comparison and the `dump` tests, and the gateware's own benches and build. The first two run
+locally, before a release:
 `tools/release_check.sh [work_dir]` (default `build/release-check`, kept, so reruns are incremental; 12 min from scratch on 8 cores, 2026-12-26, most of it the model tests) does the ARM build (warning-free), every host test with clang and GCC-16 side by side (those labelled `model`, on the gateware's model, run with clang alone, with its profile, and are built by both; where clang links no C++, `cc` takes its place, which the script says),
 `scope_boot_check.py`, the BLE bridge's build and the browser flasher's checks and build (`flasher/`, npm).
 
-Run it before a merge into `main` and before a release. With `--allow-no-dump`, a machine without the HDS25S dump skips only the
+Run it before a release, and before a merge into `main` that GitHub's check hasn't passed. With `--allow-no-dump`, a machine without the HDS25S dump skips only the
 stock boot comparison, and says so. With `--meter`, a branch that changes only the meter's own files, their tests and docs leaves out the
 gateware model's tests, which take most of the time and can't be touched by it, the boot comparison, the bridge and the flasher. `--gen` does the same for the
 generator, but keeps the model's tests that run it and the boot comparison (skipped, and said, without the dump). The script refuses any other branch for either. Neither builds
@@ -337,6 +354,7 @@ ssh. Nine things are not in git:
 
 | Tool | Does |
 |---|---|
+| `tools/ci_tests.py` | Spreads the model's and the `full` tests over GitHub's runners and checks that every test ran ("GitHub's check" above) |
 | `tools/build_hashes.sh` | Clean build, SHA-256 of each image |
 | `tools/stage_text.py` | Stages a file with some of its edits taken back (text pairs), to split a working tree into several commits without touching it |
 | `tools/scope_boot_check.py` | Host run of `scope_init()` against stock's boot log (needs `out/firmware/swd-boot.log`); must report 0 differences |

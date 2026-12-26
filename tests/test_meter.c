@@ -8,6 +8,7 @@
 #include "board.h"
 #include "meter.h"
 #include "meter_scpi.h"
+#include "meterclamp.h"
 #include "scpi.h"
 
 static int failures, checks;
@@ -608,6 +609,14 @@ enum meter_func meter_target(void) { return target; }
 static bool loop_view;  // meter_ui.c's loop view: on only with mA DC the target
 bool meter_ui_loop(void) { return loop_view && target == METER_DCMA; }
 void meter_ui_set_loop(bool on) { loop_view = on && target == METER_DCMA; }
+static int32_t clamp;  // meter_ui.c's current clamp: its factor, 0 off
+int32_t meter_ui_clamp_in(enum meter_func f) { return clamp && meterclamp_takes(f) ? clamp : 0; }
+int32_t meter_ui_session(struct meter_session *s) {
+    meter_session(s);
+    int32_t k = meter_ui_clamp_in(s->func);
+    if (k) meterclamp_session(s, k);
+    return k;
+}
 uint32_t board_millis(void) { return now_ms += 100; }
 void board_watchdog_feed(void) {}
 
@@ -776,6 +785,23 @@ static void test_scpi(void) {
     EXPECT_PREFIX("SYST:DMM:RES?", "0,2.948000e+00,0,NAN,0,3,");
     EXPECT("SYST:DMM:RANG:LIST?", "5,2.000000e-01,2.000000e+00,2.000000e+01,2.000000e+02,1.000000e+03\n");
     CHECK(strlen(run("SYST:DMM:PACK?")) == 2 * METER_FRAME_LEN + 1);  // the frame in hex
+    // a current clamp: everything in amperes, as OpenOSC (its docs/SCPI_DESKTOP.md "Multimeter current clamp")
+    EXPECT_PREFIX("SYST:DMM:STAT?", "1,2.948000e+00,2.948000e+00,2.948000e+00,1,");
+    clamp = 10000;  // 100 mV/A
+    EXPECT("MEAS?", "2.948000e+01\n");
+    EXPECT("FUNC?", "\"CURR\"\n");
+    EXPECT("RANG?", "3\n");
+    EXPECT_PREFIX("SYST:DMM:RES?", "6,2.948000e+01,0,NAN,0,3,");
+    EXPECT_PREFIX("SYST:DMM:STAT?", "1,2.948000e+01,2.948000e+01,2.948000e+01,2,");
+    EXPECT("SYST:DMM:RANG:LIST?", "5,2.000000e+00,2.000000e+01,2.000000e+02,2.000000e+03,1.000000e+04\n");
+    target = METER_ACMV;
+    EXPECT("FUNC?", "\"CURR AC\"\n");
+    EXPECT("SYST:DMM:RANG:LIST?", "1,2.000000e+00\n");
+    target = METER_OHM;  // no other function takes it
+    EXPECT("FUNC?", "\"RES\"\n");
+    target = METER_DCV;
+    clamp = 0;
+    EXPECT("MEAS?", "2.948000e+00\n");
     link_state = METER_LINK_STALLED;
     EXPECT_ERR("MEAS?", -230);
     EXPECT_PREFIX("SYST:DMM:RES?", "0,NAN,7,");

@@ -9,6 +9,7 @@
 #include "board.h"
 #include "meter.h"
 #include "meter_ui.h"
+#include "meterclamp.h"
 #include "scpi.h"
 
 #define ERR_STATE -221
@@ -69,6 +70,7 @@ static int func_code(enum meter_func f) {
         [METER_FREQ] = 1,
     };
     if (f == METER_DCMA && meter_ui_loop()) return 14;  // OpenOSC's code for the loop
+    if (meter_ui_clamp_in(f)) return f == METER_ACV || f == METER_ACMV ? 7 : 6;  // a current clamp reads as DC or AC A
     return f < METER_FUNC_COUNT ? code[f] : 13;
 }
 
@@ -177,17 +179,19 @@ static double full_scale(const char *label) {
 }
 
 // SYST:DMM:RANG:LIST? -> <count>,<full scale 1>,... of the present function's ranges, SI. As OpenOSC's, mV, mA and A list
-// their own only: its panel knows mV from V and mA from A by it, as FUNC? names both alike
+// their own only: its panel knows mV from V and mA from A by it, as FUNC? names both alike. In amperes with a clamp
 static int q_rang_list(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     enum meter_func t = meter_target(), tab = range_table(t);
     unsigned n = 0;
+    int32_t clamp = meter_ui_clamp_in(t);
+    double k = clamp ? meterclamp_per_volt(clamp) : 1.0;
     if (one_range(t)) tab = t, n = 1;
     else while (has_ranges(t) && n < 8U && meterfmt_range_label(tab, (uint8_t)n)) n++;
     scpi_out_int(out, (long)n);
     for (unsigned i = 0; i < n; i++) {
         scpi_out_str(out, ",");
-        num(out, full_scale(meterfmt_range_label(tab, (uint8_t)i)));
+        num(out, k * full_scale(meterfmt_range_label(tab, (uint8_t)i)));
     }
     return SCPI_OK;
 }
@@ -203,7 +207,7 @@ static int s_rate(const scpi_req_t *req) {
 static int q_meas(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct meter_session s;
-    meter_session(&s);
+    meter_ui_session(&s);
     if (!s.have || meter_link() != METER_LINK_OK) return nan_reply(out, ERR_NO_DATA);
     if (s.func == METER_FREQ) return nan_reply(out, ERR_NO_DATA);  // the volts are not read meanwhile: MEAS2?
     if (s.ol) {
@@ -218,7 +222,7 @@ static int q_meas(const scpi_req_t *req, scpi_out_t *out) {
 static int q_meas2(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct meter_session s;
-    meter_session(&s);
+    meter_ui_session(&s);
     if (s.func != METER_FREQ || !s.have || s.ol) {
         scpi_out_str(out, "NON");
         return SCPI_OK;
@@ -230,7 +234,7 @@ static int q_meas2(const scpi_req_t *req, scpi_out_t *out) {
 // READ?: the next frame's reading, up to 2 s (the loop's meter work runs meanwhile; a frame comes about every 33 ms)
 static int q_read(const scpi_req_t *req, scpi_out_t *out) {
     struct meter_session s;
-    meter_session(&s);
+    meter_ui_session(&s);
     if (s.hold || s.held) return nan_reply(out, ERR_STATE);
     struct meter_reading r;
     bool had = meter_latest(&r);
@@ -261,6 +265,7 @@ static int q_packet(const scpi_req_t *req, scpi_out_t *out) {
 
 static int quantity(enum meter_func f) {  // OpenOSC's Quantity: 1 V, 2 A, 3 ohm, 4 F, 5 Hz (6 degC: no thermocouple here)
     static const uint8_t q[] = {[BASE_V] = 1, [BASE_A] = 2, [BASE_OHM] = 3, [BASE_F] = 4, [BASE_HZ] = 5};
+    if (meter_ui_clamp_in(f)) return q[BASE_A];
     return f < METER_FUNC_COUNT ? q[meterfmt_func_base(f)] : 0;
 }
 
@@ -270,7 +275,7 @@ static int q_result(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct meter_session s;
     struct meter_reading r;
-    meter_session(&s);
+    meter_ui_session(&s);
     bool have = meter_latest(&r);
     enum meter_func f = s.have ? s.func : meter_target();
     bool freq = f == METER_FREQ, stale = meter_link() != METER_LINK_OK;
@@ -308,7 +313,7 @@ static int s_hold(const scpi_req_t *req) {
 
 static int q_hold(const scpi_req_t *req, scpi_out_t *out) {
     struct meter_session s;
-    meter_session(&s);
+    meter_ui_session(&s);
     scpi_out_int(out, req->ctx ? s.rel : (s.hold || s.held));
     return SCPI_OK;
 }
@@ -326,7 +331,7 @@ static int s_hold_mode(const scpi_req_t *req) {
 static int q_hold_mode(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct meter_session s;
-    meter_session(&s);
+    meter_ui_session(&s);
     scpi_out_str(out, s.autohold ? "AUTO" : "MAN");
     return SCPI_OK;
 }
@@ -336,7 +341,7 @@ static int q_stats(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct meter_session s;
     struct meter_reading r;
-    meter_session(&s);
+    meter_ui_session(&s);
     double nan = __builtin_nan("");
     scpi_out_int(out, (long)s.n);
     scpi_out_str(out, ",");
