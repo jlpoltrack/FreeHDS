@@ -30,6 +30,7 @@ bool adc_ls_busy(void);                    // starting, or a gain is still on it
 #define ADC_LS_BENCH_MS 60000U
 bool adc_ls_pattern(bool on);
 bool adc_ls_pattern_on(void);
+bool adc_ls_delays_on(void);               // the bench's in force, also while it starts with them
 bool adc_ls_delays(unsigned ch1, unsigned ch2);
 bool adc_ls_words(uint16_t ch1, uint16_t ch2);
 uint16_t adc_ls_word(int ch);

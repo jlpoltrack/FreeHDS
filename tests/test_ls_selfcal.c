@@ -438,6 +438,22 @@ static void pattern(void) {
     CHECK(finish() && selfcal_state() == SELFCAL_FAILED && ilv_is_zero(scope_ilv()), "%s", selfcal_message());
 }
 
+// The bench's delays, which no start looks at: refused while they are in force, and the step under way ends
+static void delays(void) {
+    power_on();
+    unit();
+    run(1200);
+    CHECK(adc_ls_delays(3, 3) && adc_ls_delays_on() && !scope_can_selfcal(), "set");
+    for (unsigned k = 0; k < 2; k++, run(1500)) CHECK(!start() && strstr(selfcal_message(), "delays"), "%s", selfcal_message());
+    CHECK(adc_ls_state() == ADC_LS_ON, "up with them");
+    adc_ls_bench_end();
+    run(1500);
+    CHECK(!adc_ls_delays_on() && scope_can_selfcal() && start(), "%s", selfcal_message());
+    run(300);
+    CHECK(adc_ls_delays(27, 27), "within the step");
+    CHECK(finish() && selfcal_state() == SELFCAL_FAILED && ilv_is_zero(scope_ilv()), "%s", selfcal_message());
+}
+
 // The image step has nothing to match here: refused before anything is touched, as are trims of halves
 static void no_image(void) {
     power_on();
@@ -507,6 +523,7 @@ int main(void) {
     cancels();
     clock_stops();
     pattern();
+    delays();
     no_image();
     restart();
     printf("test_ls_selfcal: %d checks, %d failures\n", checks, failures);

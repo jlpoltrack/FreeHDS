@@ -64,7 +64,7 @@ static bool hw_begin(void *ctx, enum selfcal_step step, char *why, size_t cap) {
     }
     if (!scope_can_selfcal()) {
         note_text(why, cap, scope_interleaves() ? "Not in this build: the ADC's or\nthe front end's lines are shut"
-                                                : "Needs FreeHDS's FPGA image\nand the ADC's test pattern off");
+                                                : "Needs FreeHDS's FPGA image, the\nADC's test pattern off and its\ndelays our own");
         return false;
     }
     if (scope_adc_fault(&sv.stops) != SCOPE_ADC_OK) {

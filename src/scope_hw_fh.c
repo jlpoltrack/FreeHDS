@@ -2534,8 +2534,11 @@ static void fh_down(void) {
 }
 
 // Both steps go through every range, so need the ADC's, the front end's and the attenuators' groups; the image step
-// the generator's too (selfcal_hw.c). The HDS2202S's ADC sending its test pattern would pass for a quiet input
-SLOW static bool fh_selfcal(void) { return !fh.off && (GROUPS & 0x0EU) == 0x0EU && !(fh.ls && adc_ls_pattern_on()); }
+// the generator's too (selfcal_hw.c). The HDS2202S's ADC sending its test pattern would pass for a quiet input, and wires
+// read wrong under the bench's delays, which nothing has looked at, for an offset
+SLOW static bool fh_selfcal(void) {
+    return !fh.off && (GROUPS & 0x0EU) == 0x0EU && !(fh.ls && (adc_ls_pattern_on() || adc_ls_delays_on()));
+}
 static bool fh_can_hires(void) { return !fh.ls || fh.can_cic2; }
 
 // A record begun after a setup is in by: its time (the delay's too) and an eighth, Auto's own trigger's wait, 5 ms

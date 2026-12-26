@@ -162,6 +162,7 @@ SLOW bool adc_ls_pattern(bool on) {
     return true;
 }
 bool adc_ls_pattern_on(void) { return ls.pattern; }
+SLOW bool adc_ls_delays_on(void) { return ls.bench; }
 // By a start of its own: changed while the converter runs, its clock jumps, and now and then some of its eight wires then run a
 // sample or more off the others until its next reset (measured, docs/hds2202s.md)
 SLOW bool adc_ls_words(uint16_t ch1, uint16_t ch2) {
