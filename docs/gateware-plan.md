@@ -37,7 +37,7 @@ half, so readout and the traces never see one half-written. Since 2026-12-19 in 
 every capture no longer than a frame, joined as minimum and maximum
 ([gateware-design.md](gateware-design.md#captures-that-follow-by-themselves)).
 
-**Budget:** slices run out before LUTs: 4,078-4,191 of 4,900 of each kind (83-86 %) with the sin(x)/x curve, at 72 % of the LUTs, 85-87 % and 74 % with UART triggers (3,858-3,886, 79 %, before it, at 66 %; 89-90 % until wide holding registers went into LUT memory, 2026-12-20). Below 90 % of the LUTs (owner, 2026-12-20; 75 % before: timing decides, at 125 MHz, not a slower clock), 125 MHz with 0.3 ns for jitter, all 16 ERAM32K for the record. ERAM9K is the tight one:
+**Budget:** slices run out before LUTs: 4,078-4,191 of 4,900 of each kind (83-86 %) with the sin(x)/x curve, at 72 % of the LUTs, 85-87 % and 74 % with UART triggers (3,858-3,886, 79 %, before it, at 66 %; 89-90 % until wide holding registers went into LUT memory, 2026-12-20). Below 90 % of the LUTs (owner, 2026-12-20; 75 % before: timing decides, at 125 MHz, not a slower clock; the HDS2202S's image alone may go over it, owner, 2026-12-25: [there](hds2202s.md#size-and-timing)), 125 MHz with 0.3 ns for jitter, all 16 ERAM32K for the record. ERAM9K is the tight one:
 
 | ERAM9K, of 64 | Blocks |
 |---|---|

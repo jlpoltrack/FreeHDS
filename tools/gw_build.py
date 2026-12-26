@@ -47,7 +47,7 @@ OUT = BUILD
 # EG4X20BG256 (DS303): what the figures are measured against
 LUTS, REGS, M9K, M32K = 19600, 19600, 64, 16
 SLICES = 4900       # of each kind, MSLICE and LSLICE; a slice holds two LUTs and two registers of one enable and reset
-FIT = 0.90          # the owner's limit (2026-12-20; 0.75 before); timing at 125 MHz decides (docs/gateware-plan.md)
+FIT = 0.90          # the owner's limit (2026-12-20; 0.75 before); timing at 125 MHz decides (docs/gateware-plan.md; hds2202s_top may go over it, 2026-12-25)
 TD_TIMEOUT = 1800
 SEEDS = (0, 1, 2, 3)    # TD's place seeds tried in turn: one build's slack moves +-0.4 ns with placement
 # Block RAMs whose start contents nothing needs (frame store, the MCU-loaded generator table), panel balls and

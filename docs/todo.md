@@ -109,6 +109,12 @@ We have none ([hds2202s.md](hds2202s.md)): these need a contributor's scope.
 - **The converter's register 29 (its sample wires' delays):** we keep PR #7's `D137` on both halves; stock makes other words for each half from the unit's record
   (`:DEBug:ADC:DELays STOCk` tries them). What bit 13 does is unknown. Wanted: the sweep, and which words have the wider margin.
 - **The pin check** ([hds2202s.md](hds2202s.md#pins)): refused the first image for H4 and H3, now as stock has them; to be run on the next. What hangs on that pair is unknown.
+- **The image with I2C and high resolution** ([hds2202s.md](hds2202s.md#i2c-and-high-resolution)): simulated only. Before it goes out as a third test: its review, the full check, and its proof against stock's image,
+  which needs the tester's dump.
+- **If its timing gets tight:** the longest path of the build that missed (`6B65F640`, by 1.0 ns) was `meas_chan.v`'s comparison of a pass's MIN with the picture's (`mn < f_mn`), which opens that register's clock enable in
+  the same clock: 8.4 ns, 78 % of it wire. Remedy: compare all the time into two registers (MAX's likewise) and use them at the pass's end. The result stays the same only if MAX, MIN and the picture's extremes have
+  stood for a clock by then, which looks so but has to be shown (`trace`, `live`). The file is `fh_bench_top`'s too, so its builds and its bench would be due again: not done (2026-12-25).
+  It wouldn't cure all: seed 3 (`6B65F646`) missed by 0.4 ns in `trace_cols.v`, 72 % wire too. The chip is that full, and each seed spreads another path.
 - **An install by probe** is refused; what would open it: [models.md](models.md#the-100-and-200-mhz-models). The tester has a probe and has used it on this scope: ask what it read.
 - **The loader's WinUSB descriptor** (PR #7): so that Windows gives the loader to WebUSB without a driver. Left out here, as it changes the loader for every scope: for a later loader version. PR #7
   called its loader V28, which since is the number of another one; a scope with that loader keeps it until a V29 (equal versions are never rewritten).
