@@ -332,6 +332,19 @@ static void counters(void) {
         CHECK(oscfmt_gate_hz(&m, &hz) && fabs(hz / want - 1) < 1e-6 && fabs(item(OSCFMT_FREQ, &m) / want - 1) < 1e-6);
         CHECK(m.gate_ticks > 96U * (gw_ms_ns() / 8U) && m.gate_ticks < 100U * (gw_ms_ns() / 8U));  // one gate
     }
+    // The gate's length goes with its count, also while a longer or shorter one takes over: a steady signal is never doubted
+    static const unsigned moves[] = {20, 9};  // gates of 480 and 100 ms
+    for (unsigned k = 0; k < sizeof moves / sizeof moves[0]; k++) {
+        scope_set_timebase(moves[k]);
+        for (int at = 0; at < (k ? 160 : 520); at += 40) {
+            struct scope_meas m;
+            run_ms(40);
+            scope_measure(1, &m);
+            CHECK(!oscfmt_gate_unsure(&m) && !oscfmt_freq_unsure(&m) && fabs(item(OSCFMT_FREQ, &m) * 277 / 125e6 - 1) < 1e-5);
+            CHECK(m.gate_len >= m.gate_ticks && m.gate_len - m.gate_ticks < 1000 && (m.before_cycles || (!k && at < 500)) && m.fold_hz == 0);
+        }
+    }
+    run_ms(120);
     scope_run(false);
     sig[0].period = 500;
     run_ms(5);

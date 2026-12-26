@@ -69,7 +69,7 @@ no screen's pattern repeats those.
   (triangle at the grid's edge when it is beyond it); none while rolling.
 - Measurement strip (along the grid's bottom, each text on a black patch, the traces showing all round it; Display > Readouts): the Measure menu's items for one
   channel after its numbered tag, in even columns over as few rows as fit them (with Source Both a strip per channel), refreshed at 2 Hz;
-  `----` when the FPGA has no value, `>`/`<` when clipped at the screen's edge, `~` before Freq and Period when the value is uncertain (the counter and the screen's own period disagree, or the counter's reads had no majority: the digits are still four, but the last ones may be wrong; the SCPI replies carry no mark; under FreeHDS's own FPGA design it never shows). Default: Freq, Pk-pk, Max, Min of CH1.
+  `----` when the FPGA has no value, `>`/`<` when clipped at the screen's edge, `~` before Freq and Period when the value is uncertain (the counter and the screen's own period disagree, or the counter's reads had no majority: the digits are still four, but the last ones may be wrong; the SCPI replies carry no mark; with FreeHDS's own FPGA design: the count is no steady signal's and the screen can't tell, as with a burst shorter than the gate; Counter gets it also where Freq shows another value). Default: Freq, Pk-pk, Max, Min of CH1.
 - `CAL` at the grid's top right when the calibration record looked wrong.
 - V/div (Channel menu, F1 Up/Down, `CHAN<n>:SCAL`): stock's ten ranges, 10, 20, 50, 100, 200, 500 mV, 1, 2, 5 and 10 V
   per division at the BNC, for both channels. Crossing between 200 mV and 500 mV switches the input attenuator relay (a click, about
@@ -249,7 +249,9 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 Frequency and period come from the FPGA's **gate counter** (whole cycles of the input over a 125 MHz clock, gated about
 67 ms), whatever the timebase: 25 MHz reads right at 1 ms/div, 20 Hz at 1 us/div (measured 2026-12-01). Below about 4 Hz,
 or with no signal, it has no count and the period counter on the samples is used, with the screen's period as a check
-(`~` marks a value they disagree on; Owon's FPGA design only). Stopped, they keep the count taken with the frozen trace.
+(`~` marks a value they disagree on; Owon's FPGA design). With FreeHDS's design the gate is 100 to 500 ms, by the timebase, and a count that
+can't be the signal's, from a false edge on a slow signal, gives way to the screen's period, or to `----`: for signals of a few Hz
+pick a timebase that shows two periods or more. Stopped, they keep the count taken with the frozen trace.
 
 Trigger page row moves (for `:SYSTem:KEY` sequences): Trigger 50 % is row 4, after Level, so Sweep and Coupling are
 one row lower than before; it is still in Analyze as well. Scripts need no row walks for Trigger 50 %, Home view and

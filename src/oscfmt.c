@@ -57,6 +57,16 @@ static double sqrt_d(double x) {  // Newton, so no libm: x >= 0
 #define SCREEN_LIMIT 100  // likely: +-4 div of counts on screen (stock 0801345C: half of two settings' product)
 #define FREQ_MIN 2.0      // stock's lower limit for the period counter (08018458)
 #define FREQ_AGREE 0.15   // the counter and the screen's period may differ by this much before the screen wins
+// Judging the gate counter (judge below)
+#define GATE_ENDS 2.25f   // a steady signal's gate has under two periods outside its first and last edge, and some for jitter
+#define GATE_FEW 4U       // one false edge among up to so many moves the reading by more than FREQ_AGREE
+#define VIEW_POINTS 5.0f  // points a period from which the view shows a signal of the counter's frequency
+#define VIEW_PERIODS 3.0f  // and the periods of it that must have fitted: two rises then, wherever they lie
+#define VIEW_WIDTH 0.6f   // of its period: a steady signal has pulses or gaps of half of it at most
+#define VIEW_SWING 8      // counts, as SF_MIN_SWING; the counter itself needs FOLD_SWING
+#define FOLD_SWING 12
+#define FOLD_LOSES 0.7f   // of the frequency it folds at: from here on it loses edges, more the smaller the signal,
+#define FOLD_LOST 0.25f   // and reads as low as this (freq.v simulated at 25 and 100 counts of amplitude)
 
 static void sci_prefixed(scpi_out_t *out, char prefix, double v) {
     if (prefix) scpi_out_bytes(out, &prefix, 1);
@@ -83,6 +93,8 @@ static bool width_ps(int16_t sum, int16_t n, double rate_hz, double *ps) {
     return true;
 }
 
+static bool near(float hz, float ref) { return hz >= ref * (1 - (float)FREQ_AGREE) && hz <= ref * (1 + (float)FREQ_AGREE); }
+
 // The gate counter's frequency (reciprocal: whole cycles over 125 MHz ticks), 0 when it has no count
 static double gate_hz(const struct scope_meas *m) {
     if (m->gate_cycles < 1 || m->gate_ticks < 1 || m->gate_ticks >= SCOPE_GATE_TIMEOUT) return 0;
@@ -94,10 +106,8 @@ bool oscfmt_gate_hz(const struct scope_meas *m, double *hz) {
     return *hz > 0;
 }
 
-// The frequency: the gate counter's, else the period counter's from its periods and span at the sample rate (0: none)
-static double counter_hz(const struct scope_meas *m) {
-    double g = gate_hz(m);
-    if (g > 0) return g;
+// The period counter's frequency, from its periods and span at the sample rate (0: none)
+static double period_hz(const struct scope_meas *m) {
     if (m->periods < 1 || m->span < 1 || m->rate_hz <= 0) return 0;
     float per = (float)m->span / (float)m->periods;  // samples per period
     return m->rate_hz / (double)per;
@@ -108,13 +118,93 @@ static bool countable(double hz, double rate_hz) { return hz > FREQ_MIN && hz <=
 
 static bool agrees(double hz, double scr_hz) { return hz >= scr_hz * (1 - FREQ_AGREE) && hz <= scr_hz * (1 + FREQ_AGREE); }
 
+// The frequency without the gate counter, 0 for none. The period counter's periods and span are read at different moments:
+// at 200 ns/div and faster they flickered between two values, so the screen's own period decides when the two disagree
+static double screen_hz(const struct scope_meas *m) {
+    double hz = period_hz(m);
+    if (m->scr_hz > 0 && !agrees(hz, m->scr_hz)) hz = m->scr_hz;
+    return countable(hz, m->rate_hz) ? hz : 0;
+}
+
+// ---- is the gate counter right? (docs/internals.md "Frequency reading") ----
+
+enum gate_verdict { GATE_GOOD, GATE_DOUBT, GATE_WRONG };  // DOUBT: not a steady signal's count, and the view can't tell
+
+// The counter samples at FULL = 2 x fold_hz, so it takes a frequency above half of that for one below: HZ. SCR is what a
+// faster record shows. GOOD if it says nothing against HZ; WRONG sets *RIGHT, exact where only one frequency fits, 0 where
+// it can't be told
+static enum gate_verdict folded(const struct scope_meas *m, float hz, float scr, double *right) {
+    float full = 2 * m->fold_hz, part = 1.5f / (float)m->span, off = scr * (0.01f + part), rate = (float)m->rate_hz;
+    if (rate < 2 * full || part > 0.2f || m->swing < FOLD_SWING) return GATE_GOOD;
+    if (scr <= m->fold_hz && (scr < FOLD_LOSES * m->fold_hz || (hz > scr - off && hz < scr + off))) return GATE_GOOD;
+    int k = (int)(scr / full + 0.5f);  // it folds about this many times the rate
+    float d = scr - full * (float)k;
+    d = d < 0 ? -d : d;
+    bool loses = d > FOLD_LOSES * m->fold_hz && hz > FOLD_LOST * m->fold_hz;
+    if (!loses && (hz <= off || hz > d + off || hz < d - off)) return GATE_DOUBT;  // or noise in the view of a slow signal
+    *right = 0;
+    if (rate < 4 * full || rate < 4 * scr) return GATE_WRONG;  // this record folds as well, or with so few points loses edges
+    int fits = 0;
+    if (!loses) {
+        for (int c = 2 * k - 1; c <= 2 * k + 2; c++) {  // full - hz, full + hz, 2 full - hz ... about it
+            double at = (double)(full * (float)(c / 2)) + (c & 1 ? 1 : -1) * gate_hz(m);
+            if (at > (double)(scr - off) && at < (double)(scr + off)) fits++, *right = at;
+        }
+    }
+    if (fits != 1) *right = part <= 0.03f ? (double)scr : 0;
+    return GATE_WRONG;
+}
+
+// The gate counter's reading judged, and the frequency to show for it: 0 none
+static enum gate_verdict judge(const struct scope_meas *m, double *right) {
+    *right = gate_hz(m);
+    if (!m->gate_len) return GATE_GOOD;  // stock's gateware
+    float hz = (float)*right, scr = (float)period_hz(m), rate = (float)m->rate_hz;
+    if (m->fold_hz > 0 && scr > 0) {
+        enum gate_verdict v = folded(m, hz, scr, right);
+        if (v != GATE_GOOD) return v;
+    }
+    float period = (float)m->gate_ticks / (float)m->gate_cycles;
+    bool bunched = (float)m->gate_len - (float)m->gate_ticks > GATE_ENDS * period;
+    bool again = m->before_ticks && near(hz, 125e6f * (float)m->before_cycles / (float)m->before_ticks);
+    if (!bunched && (m->gate_cycles > GATE_FEW || again)) return GATE_GOOD;
+    if (scr > 0 && near(hz, scr)) return GATE_GOOD;  // a burst that the view shows too
+    // The view refutes it: long enough and fine enough for that frequency, and its pulses and gaps are all too wide
+    float width = VIEW_WIDTH * rate / hz;
+    bool refuted = m->swing >= VIEW_SWING && m->pw_n + m->nw_n > 0 && rate >= VIEW_POINTS * hz && (float)m->points * hz >= VIEW_PERIODS * rate &&
+                   (float)m->pw_sum >= width * (float)m->pw_n && (float)m->nw_sum >= width * (float)m->nw_n;
+    if (!refuted) return bunched ? GATE_DOUBT : GATE_GOOD;
+    if (!bunched && hz < scr) return GATE_GOOD;  // fewer edges than the view shows: the level is a high one
+    *right = screen_hz(m);
+    return GATE_WRONG;
+}
+
+// A record too slow to show a frequency the counter folds, or a view too short for it
+static bool fold_unseen(const struct scope_meas *m) {
+    return m->fold_hz > 0 && (m->rate_hz < 4 * (double)m->fold_hz || (float)m->points * m->fold_hz < VIEW_PERIODS * (float)m->rate_hz);
+}
+
+// The frequency shown: the gate counter's as judged, else the screen's; 0: none
+static double shown_hz(const struct scope_meas *m) {
+    double hz;
+    if (gate_hz(m) <= 0) return screen_hz(m);
+    (void)judge(m, &hz);
+    return hz;
+}
+
 // Uncertain: the counter and the screen's period disagree (the screen's value is shown), or the counter's reads had no
-// majority (at most half in the agreeing group) and the screen's period does not back the value up
+// majority (at most half in the agreeing group) and the screen's period does not back the value up; the gate counter's: judge
 bool oscfmt_freq_unsure(const struct scope_meas *m) {
-    if (gate_hz(m) > 0) return false;  // counted on the input itself: no aliasing, no flicker
-    double hz = counter_hz(m);
+    double hz;
+    if (gate_hz(m) > 0) return judge(m, &hz) == GATE_DOUBT;
+    hz = period_hz(m);
     if (m->scr_hz > 0 && hz > 0) return !agrees(hz, m->scr_hz);
     return hz > 0 && m->ctr_reads && (unsigned)m->ctr_group * 2U <= m->ctr_reads;
+}
+
+bool oscfmt_gate_unsure(const struct scope_meas *m) {
+    double hz;
+    return gate_hz(m) > 0 && judge(m, &hz) != GATE_GOOD;
 }
 
 // The hardware counter alone (MEAS:FCNT?): no screen fallback, so a script sees what the counter says and how sure it is
@@ -123,10 +213,10 @@ bool oscfmt_counter(const struct scope_meas *m, double *hz, const char **quality
     if (f > 0) {
         *hz = f;
         *group = 1;
-        *quality = "CLEAN";  // one gate, exact to a tick
+        *quality = oscfmt_gate_unsure(m) ? "UNCERTAIN" : fold_unseen(m) ? "UNVERIFIED" : "CLEAN";  // one gate, exact to a tick
         return true;
     }
-    f = counter_hz(m);
+    f = period_hz(m);
     if (!countable(f, m->rate_hz)) return false;
     *hz = f;
     *group = m->ctr_group;
@@ -164,14 +254,8 @@ bool oscfmt_measure_value(enum oscfmt_item item, const struct scope_meas *m, dou
         return true;
     case OSCFMT_FREQ:
     case OSCFMT_PERIOD: {
-        // The counter's periods and span are read at different moments: at 200 ns/div and faster they flickered
-        // between two values, so the screen's own period decides when the two disagree
-        double hz = gate_hz(m);
-        if (hz <= 0) {
-            hz = counter_hz(m);
-            if (m->scr_hz > 0 && !agrees(hz, m->scr_hz)) hz = m->scr_hz;
-            if (!countable(hz, m->rate_hz)) return false;
-        }
+        double hz = shown_hz(m);
+        if (hz <= 0) return false;
         *v = item == OSCFMT_FREQ ? hz : 1e12 / hz;
         return true;
     }
@@ -183,7 +267,7 @@ bool oscfmt_measure_value(enum oscfmt_item item, const struct scope_meas *m, dou
         double pw, nw, hz;
         if (!width_ps(m->pw_sum, m->pw_n, m->rate_hz, &pw)) return false;
         if (width_ps(m->nw_sum, m->nw_n, m->rate_hz, &nw)) *v = 100.0 * pw / (pw + nw);
-        else if ((hz = counter_hz(m)) > 0) *v = pw * hz * 1e-10;  // ps x Hz x 100 / 1e12
+        else if ((hz = gate_hz(m) > 0 ? shown_hz(m) : period_hz(m)) > 0) *v = pw * hz * 1e-10;  // ps x Hz x 100 / 1e12
         else return false;
         return *v > 0 && *v < 100;
     }

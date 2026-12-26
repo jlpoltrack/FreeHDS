@@ -1600,7 +1600,7 @@ int main(int argc, char **argv) {
     save(argv[1], "scope-counter-duty");
     {  // the widest values, a space before each unit (2026-12-02)
         static const char *const mn[] = {"Freq", "Pk-pk", "Counter", "Rise", "Mean", "Duty"};
-        static const char *const mv6[] = {"~999.9 kHz", ">20.00 V", "25.000 MHz", "12.34 ns", "-1.234 mV", "37.5 %"};
+        static const char *const mv6[] = {"~999.9 kHz", ">20.00 V", "~25.000 MHz", "12.34 ns", "-1.234 mV", "37.5 %"};
         for (int i = 0; i < 6; i++) {
             view.meas_name[i] = mn[i];
             strcpy(view.meas_value[i], mv6[i]);

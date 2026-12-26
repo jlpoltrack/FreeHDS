@@ -140,6 +140,11 @@ struct scope_meas {
     uint16_t values;          // values per screen readout (600, or 300 at one sample per column)
     double scr_hz;            // frequency from the screen readout's period (screenfreq.h); 0: none seen
     uint32_t gate_cycles, gate_ticks;  // 41/42 and 45/46 (CH2 43/44, 47/48): whole cycles over 125 MHz ticks, any timebase
+    // Our gateware's only, 0 under stock's: what oscfmt.c judges the gate counter by
+    uint32_t gate_len;        // that gate's whole length in ticks
+    uint32_t before_cycles, before_ticks;  // the count of a gate before it
+    uint32_t points;          // points in view, at rate_hz
+    float fold_hz;            // the counter takes a frequency above this for a lower one, and a record can be faster; 0: not so
 };
 #define SCOPE_GATE_CLOCK_HZ 125e6
 #define SCOPE_GATE_TIMEOUT 0x4000000U  // ticks when no cycle came: the gate gave up (2 cycles reported, 537 ms)

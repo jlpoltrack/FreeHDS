@@ -16,6 +16,7 @@
 #include "gen.h"
 #include "gw_model.h"
 #include "ls_stock.h"
+#include "oscfmt.h"
 #include "scope.h"
 #include "scope_hw.h"
 #include "scope_priv.h"
@@ -1197,6 +1198,30 @@ static void lanes_pattern(void *user, uint64_t clock, struct gw_ls *s) {
         s->ch[0][i] = (int8_t)(v ^ 0x80);
     }
 }
+// The counter takes one sample in eight, so it folds what is above 62.5 MHz: the reading against a record that shows it
+static void counter_folds(void) {
+    static const struct { unsigned period; const char *tb; double shown, counted; const char *quality; } k[] = {
+        {10, "10ns", 100e6, 25e6, "UNCERTAIN"}, {40, "100ns", 25e6, 25e6, "CLEAN"}, {5, "10ns", 200e6, 50e6, "UNCERTAIN"},
+        {10, "20us", 25e6, 25e6, "UNVERIFIED"}};  // the limit: a record as slow as the counter folds the same way
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    scope_run(true);
+    for (unsigned n = 0; n < sizeof k / sizeof k[0]; n++) {
+        streams((struct sig){.period = k[n].period, .amp = 90}, NONE);
+        scope_set_timebase(tb_of(k[n].tb));
+        run_ms(230);  // two gates
+        struct scope_meas m;
+        double hz = 0, raw = 0;
+        const char *quality = "none";
+        unsigned group;
+        char flag;
+        scope_measure(1, &m);
+        CHECK(oscfmt_measure_value(OSCFMT_FREQ, &m, &hz, &flag) && oscfmt_counter(&m, &raw, &quality, &group));
+        printf("%.4g Hz at %s/div: shown %.6g, counter %.6g %s\n", 1e9 / k[n].period, k[n].tb, hz, raw, quality);
+        CHECK(fabs(hz / k[n].shown - 1) < (k[n].period == 5 ? 0.03 : 1e-4) && fabs(raw / k[n].counted - 1) < 1e-3 && !strcmp(quality, k[n].quality));
+        CHECK(!oscfmt_freq_unsure(&m));
+    }
+}
+
 static char *answer(int (*q)(const scpi_req_t *, scpi_out_t *), const char *params) {
     static char buf[200];
     scpi_out_t out = {.buf = buf, .cap = sizeof buf};
@@ -1254,7 +1279,7 @@ static const struct { const char *name; void (*fn)(void); } parts[] = {
     {"i2c", i2c}, {"i2c_fast", i2c_fast}, {"hires", hires}, {"hires_running", hires_running}, {"hires_segments", hires_segments},
     {"hires_roll", hires_roll}, {"hires_changes", hires_changes}, {"hires_mean", hires_mean}, {"hires_i2c", hires_i2c},
     {"averages", averages}, {"no_average", no_average}, {"fine", fine}, {"segments", segments}, {"peak", peak}, {"ranges", ranges},
-    {"lost", lost}, {"zero", zero}, {"rest", rest}, {"bench", bench}};
+    {"lost", lost}, {"zero", zero}, {"rest", rest}, {"bench", bench}, {"counter_folds", counter_folds}};
 
 int main(int argc, char **argv) {
     boot();

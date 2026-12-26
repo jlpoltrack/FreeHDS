@@ -178,6 +178,9 @@
 #define MEAS_CTR 64U          // CH1's counters (CH2's 8 on): SEQ, EDGES, CLOCKS
 #define GATE_MIN_MS 100U      // the counters' gate: two screens' time within these (gate_ms)
 #define GATE_MAX_MS 500U      // its clocks then stay below oscfmt's SCOPE_GATE_TIMEOUT
+#ifndef GW_MS_CLOCKS
+#define GW_MS_CLOCKS 125000U  // the gate's millisecond; the tests' quick model has a shorter one
+#endif
 #define WIDTH_N_MAX 40        // oscfmt's limit on a width's count
 #define REF_SLOTS 2U          // the reference slots: a slot's column c at screen x 11 + c, rows 20-219 drawn
 #define REF_X0 11
@@ -273,8 +276,11 @@ static struct {
     struct placed placed;     // as persistence was last cleared
     uint16_t records;         // ACQ_RECORDS as last taken
     uint32_t depth;           // values a channel asked (scope_set_depth); 0, or all its format holds: the full memory
-    uint16_t gate;            // FREQ_GATE as written
+    uint16_t gate, gate_was;  // FREQ_GATE as written, and the least a gate published so far may have had
+    uint32_t gate_at;         // when it was written
     uint32_t held_edges[2], held_clocks[2];  // the counters' last running count, kept with a stopped record
+    uint32_t held_len[2], before_edges[2], before_clocks[2];  // that gate's clocks (0: unknown), and the count before it
+    uint16_t held_seq[2];
     bool att_wait, att_moved;  // an attenuator change: no capture until the lines moved and settled
     bool att_hold;            // from boot until the stored settings are in: the lines stay as found
     bool armed_seen, trig_seen;  // the capture under way armed at the last poll (armed_at), and seen after its trigger
@@ -879,12 +885,21 @@ SLOW static void write_trigger(void) {
     if (fh.can_average) put(R_AVG_SHIFT, (uint16_t)(fh.avg_log2 | once));
 }
 
+// The least length of the gate published last: once the one set has passed, none of before is left
+static uint16_t gate_least(void) {
+    return board_millis() - fh.gate_at > fh.gate || fh.gate < fh.gate_was ? fh.gate : fh.gate_was;
+}
+
 // The counters' gate: two screens' time, so a period the screen shows is counted, within 100-500 ms
 static void write_gate(void) {
     uint64_t ms = timebase_ns(sc.tb) * 24U / 1000000U;
     uint16_t g = (uint16_t)(ms < GATE_MIN_MS ? GATE_MIN_MS : ms > GATE_MAX_MS ? GATE_MAX_MS : ms);
-    if (g != fh.gate) put(R_FREQ_GATE, g);
+    if (g == fh.gate) return;
+    put(R_FREQ_GATE, g);
+    uint16_t least = gate_least();
+    fh.gate_was = least;
     fh.gate = g;
+    fh.gate_at = board_millis();
 }
 
 static void fh_trigger(void) {
@@ -1985,14 +2000,14 @@ static int fh_gen_group(bool open) {
 
 // ---- measurements: the gateware's set of the shown pass, in stock's units (scope.h struct scope_meas) ----
 
-// n words from idx between two equal SEQ reads (MEAS_SEQ, or a counter's own SEQ at idx): one set's
+// n words from idx between two equal SEQ reads (MEAS_SEQ, or a counter's own SEQ at idx, which follows as w[n]): one set's
 static bool meas_read(uint8_t idx, uint16_t *w, unsigned n, bool counter) {
     if (fh.off) return false;
     for (int k = 0; k < READ_TRIES; k++) {
         put(R_MEAS_IDX, idx);
         uint16_t seq = counter ? fpga_read(R_MEAS_DATA) : fpga_read(R_MEAS_SEQ);
         for (unsigned i = 0; i < n; i++) w[i] = fpga_read(R_MEAS_DATA);
-        if (counter) put(R_MEAS_IDX, idx);
+        if (counter) w[n] = seq, put(R_MEAS_IDX, idx);
         if ((counter ? fpga_read(R_MEAS_DATA) : fpga_read(R_MEAS_SEQ)) == seq) return true;
     }
     return false;
@@ -2071,13 +2086,23 @@ static void fh_measure(int ch, struct scope_meas *m) {
     m->mv = scope_priv_range_mv(scope_priv_rec_range(c)) * c->probe;
     if (!v.l.num) return;  // no format: nothing measured
     if (segs_stored()) seg_wait();
-    uint16_t ctr[5];
+    uint16_t ctr[6];
     if (sc.running && !sc.paused && meas_read((uint8_t)(MEAS_CTR + 8 * k), ctr, 5, true)) {
+        if (ctr[5] != fh.held_seq[k] || !fh.held_len[k]) {  // another gate than the last one read
+            fh.before_edges[k] = fh.held_edges[k];
+            fh.before_clocks[k] = fh.held_clocks[k];
+            fh.held_seq[k] = ctr[5];
+            fh.held_len[k] = (u32_of(ctr + 2) > gate_least() * GW_MS_CLOCKS ? fh.gate : gate_least()) * GW_MS_CLOCKS;
+        }
         fh.held_edges[k] = u32_of(ctr);
         fh.held_clocks[k] = u32_of(ctr + 2) | (ctr[4] ? 0x80000000U : 0U);  // past 32 bits: oscfmt gives none
     }
     m->gate_cycles = fh.held_edges[k];
     m->gate_ticks = fh.held_clocks[k];
+    m->gate_len = fh.held_len[k];
+    m->before_cycles = fh.before_edges[k];
+    m->before_ticks = fh.before_clocks[k];
+    m->fold_hz = fh.ls ? 62.5e6f : 0;  // the others' record is no faster than the counter, or twice (no such test)
     uint16_t w[MEAS_WORDS];
     uint32_t n = 0;
     bool noted;
@@ -2110,6 +2135,7 @@ static void fh_measure(int ch, struct scope_meas *m) {
     while ((n >> j) > 32767U) j++;
     float rate = point_hz / (float)(1U << j);
     m->rate_hz = (double)rate;
+    m->points = n >> j;
     // Edges as screenfreq.c takes the screen's: a swing of SF_MIN_SWING, a period of 2 points at least (the halves'
     // mismatch can cross the level a few times at one crossing; of the curve, two samples'), on the screen 4.5 (pairs 8)
     // to 150 columns

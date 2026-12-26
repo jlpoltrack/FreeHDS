@@ -223,6 +223,31 @@ every scan, idle in between, so a release is seen; `keyev` turns that into event
 | Repeat | an arrow down 0.4 s, then every 80 ms | the arrows: the same step again, doubling every 4 repeats (1, 2, 4, 8, 16, then 25 = a division) |
 | Release | the key not seen for 30 ms (one missed scan is not a release), or another key | nothing yet; ends hold and repeat |
 
+### Frequency reading
+
+Under our gateware (`oscfmt.c` `judge`, since 2026-12-26; stock's gate gives no length, so nothing changes there). The gate counter's value stood whatever the screen showed, and was wrong in two cases:
+
+- **False edges on a slow signal.** A 2 Hz sine has about one rise in the longest gate, 500 ms. One wrong sample adds an edge, and the reading is 1 over the time between the two: 27 Hz for 37 ms, 947 Hz for 1 ms
+  (`freq.v` simulated). Noise and hum past the 12 counts of hysteresis do the same at each crossing: 50 Hz hum of 25 counts on 2 Hz read 7.7 Hz.
+- **Folding, on the HDS2202S:** its counter takes one sample in eight, so 100 and 150 MHz both count as 25 MHz ([hds2202s.md](hds2202s.md#frequencies-above-625-mhz)).
+
+**When the count is suspect.** A steady signal's edges fill the gate: less than two periods lie outside the first and the last. A count with more than 2.25 outside (one edge pair 37 ms apart in 500 ms) is no steady signal's.
+A count of 4 edges or fewer that differs from the gate before by more than 15 % is suspect too, as one false edge weighs so much there. Every other count stands, whatever the screen says.
+
+**When the view decides.** A suspect count stands where the view's periods agree with it within 15 %: a burst. It is refuted only by a view that would have shown that frequency and doesn't: a swing of 8 counts, at least 5 points a
+period of it, 3 of its periods long, and pulses and gaps on average wider than 0.6 of its period (a steady signal has one of half or less). So a view with too few points, a flat one or one shorter than the signal refutes
+nothing, and neither do high resolution, averages or peak detect where they flatten a fast signal. Folding of the record itself doesn't matter here: a steady frequency above what it can hold gives far more than 4 edges a gate, spread over it, which stand. Refuted, the
+view's own period is shown, or no value where it holds under two rises. A count bunched up in the gate that the view can neither back nor refute keeps its value with the `~`. Where the view has *more* edges than the count the
+count stands: the trigger level is above some of the pulses.
+
+**What it was checked on** (`test_freqpick`: copies of `freq.v` and of the view's measurements on the same signals, 200 us to 1 s/div, random phases, old reading against new): sines, pulses down to 50 us, bursts, AM, FM, noise,
+uneven pulses, a change of frequency. Nothing read right before is wrong or missing now, but for one case: a slow signal whose frequency has just changed (4 edges a gate or fewer) may show the old one, or none, one gate longer,
+0.5 s at most. Of the wrong readings from false edges two thirds are gone.
+
+**What stays wrong:** false edges at fast timebases, where the view is shorter than three periods of the wrong frequency (at 20 ms/div over half of them remain, at 100 ms/div and slower a quarter); hum that
+keeps its place against the signal and fills the gate, so that gate after gate agrees; edges lost near 62.5 MHz (60 MHz reads 55 to 58 MHz on the other models, less when small). `MEAS:FCNT?` and `CHAN<n>:FCNT?` give the raw count,
+`MEAS:FCNT:QUAL?` says `UNCERTAIN` for one refuted or doubted.
+
 The hold takes back what its tap changed (F1 and F2's channel change, F3's sweep step, F4's cursor line, Play's
 Run/Stop) before doing its own work (`scope_keys.c` `sk_hold`). `:SYSTem:KEY <name>[,<ms>]` and `:KEY <n>[,<ms>]` press
 a key through this path (`-200` while the last injected press is still down).
@@ -306,7 +331,7 @@ second at the same settings (at least three, taken 2 ms apart if need be, at mos
 largest group whose periods per sample agree within 3 % (`ctrfilter.c`, `tests/test_ctrfilter.c`, `test_scope_screen.c`).
 It cannot help if the bad reads are the majority or if the pair stays wrong for a whole second; check with `freqrep.py`.
 
-**The `~` mark** (OpenOSC's "not clean" mark, #25/#27). `scope_measure` also returns the reads' count and the winning group's size (`ctr_reads`, `ctr_group`); `oscfmt_freq_unsure` is true when the counter's frequency and the screen's period differ by more than 15 % (the screen's value is the one shown, `FREQ_AGREE`), or the group is at most half the reads (no majority) and the screen's period does not back the counter up. The Freq and Period readouts of the measurement strip then start with `~` (still four digits). It is a screen mark only: `:MEASure:CHANnel<n>:FREQuency?` and `PERiod?` give the plain number; `MEAS:FCNT:QUAL?` gives the doubt as OpenOSC's quality word. A readout from the screen's period alone (no counter value) is not marked. **Under our gateware the mark never shows:** the gate counter's value is never marked, and without one the counter's figure and `scr_hz` come from the same periods and span (`scope_hw_fh.c`), so they can't disagree. Seen on an HDS242S (2026-12-21, 1.0 and 1.2 MHz in turn): within some 10 ms of a step a reading may be the old frequency or one between the two, unmarked; every later one was right. Left so (owner, 2026-12-21).
+**The `~` mark** (OpenOSC's "not clean" mark, #25/#27). `scope_measure` also returns the reads' count and the winning group's size (`ctr_reads`, `ctr_group`); `oscfmt_freq_unsure` is true when the counter's frequency and the screen's period differ by more than 15 % (the screen's value is the one shown, `FREQ_AGREE`), or the group is at most half the reads (no majority) and the screen's period does not back the counter up. The Freq and Period readouts of the measurement strip then start with `~` (still four digits). It is a screen mark only: `:MEASure:CHANnel<n>:FREQuency?` and `PERiod?` give the plain number; `MEAS:FCNT:QUAL?` gives the doubt as OpenOSC's quality word. A readout from the screen's period alone (no counter value) is not marked. **Under our gateware** it marks a gate counter's value that [the next section](#frequency-reading) doubts; without a gate count the counter's figure and `scr_hz` come from the same periods and span (`scope_hw_fh.c`), so they can't disagree. Seen on an HDS242S (2026-12-21, 1.0 and 1.2 MHz in turn): within some 10 ms of a step a reading may be the old frequency or one between the two, unmarked; every later one was right. Left so (owner, 2026-12-21).
 
 ## Self calibration
 

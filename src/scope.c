@@ -1279,7 +1279,10 @@ const char *scope_state_name(enum scope_state s) {
 
 const volatile uint32_t *scope_trace(uint32_t *count) { return scope_hw->trace(count); }
 
-void scope_measure(int ch, struct scope_meas *m) { scope_hw->measure(ch, m); }
+void scope_measure(int ch, struct scope_meas *m) {
+    *m = (struct scope_meas){0};  // stock's backend doesn't fill all of it
+    scope_hw->measure(ch, m);
+}
 int scope_read_screen(int ch, int8_t *dst, unsigned n) { return scope_hw->screen(ch, dst, n); }
 unsigned scope_ref_slots(void) { return scope_hw->ref_slots ? scope_hw->ref_slots() : 0U; }
 

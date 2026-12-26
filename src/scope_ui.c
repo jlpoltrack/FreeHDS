@@ -894,6 +894,7 @@ static void measure_channel(int ch, char text[MEAS_N][14], bool from_record) {
         char flag, *o = text[i];
         if (!(meas_on >> i & 1U)) continue;
         if (MEAS[i].id == UI_MEAS_COUNTER) {  // the gate counter at 5 digits, or nothing
+            if (oscfmt_gate_unsure(&m)) *o++ = '~';
             counter_text(o, &m);
         } else if (MEAS[i].item == OSCFMT_DUTY) {
             if (oscfmt_measure_value(OSCFMT_DUTY, &m, &v, &flag)) strcat(ui_fmt_fixed(o, (int32_t)(v * 10 + 0.5), 1), "%");

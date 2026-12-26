@@ -18,6 +18,13 @@ target_compile_options(test_scpi PRIVATE ${HOST_FLAGS})
 target_link_options(test_scpi PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_scpi PROPERTIES C_STANDARD 11)
 add_test(NAME scpi COMMAND test_scpi)
+# Which frequency is shown: oscfmt.c on copies of the counter and the view's measurements
+add_executable(test_freqpick test_freqpick.c ../src/scpi.c ../src/oscfmt.c)
+target_include_directories(test_freqpick PRIVATE ../src)
+target_compile_options(test_freqpick PRIVATE ${HOST_FLAGS})
+target_link_options(test_freqpick PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_freqpick PROPERTIES C_STANDARD 11)
+add_test(NAME freqpick COMMAND test_freqpick)
 
 # handoff.c, included by the test: the vector check, the detach wait and its cap on a fake cycle counter
 add_executable(test_handoff test_handoff.c)
@@ -249,6 +256,9 @@ function(gw_executable target model main)
   target_compile_options(${target} PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h"
     "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_scope_env.h")
   target_compile_definitions(${target} PRIVATE GW_BUILD_ID=${GW_BUILD_ID}U)
+  get_target_property(gw_defs ${model} COMPILE_DEFINITIONS)  # scope_hw_fh.c: the clocks of the model's millisecond
+  list(FILTER gw_defs INCLUDE REGEX "^GW_MS_CLOCKS=")
+  target_compile_definitions(${target} PRIVATE ${gw_defs}U)
   target_link_libraries(${target} PRIVATE ${model})
   target_link_options(${target} PRIVATE -fsanitize=address,undefined)
   set_target_properties(${target} PROPERTIES C_STANDARD 11)
@@ -334,10 +344,10 @@ foreach(t gw_harness gw_scope gw_fast gw_zoom gw_curve gw_fpga_bench gw_display 
 endforeach()
 # The HDS2202S whole, on its own gateware's model
 if(TARGET gw_model)
-  gw_executable(test_gw_ls gw_model_ls test_gw_ls.c ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c ../src/selfcal.c ../src/selfcal_hw.c
+  gw_executable(test_gw_ls gw_model_ls test_gw_ls.c ../src/oscfmt.c ../src/fpga_bench.c ../src/fpga_bench_scpi.c ../src/scpi.c ../src/selfcal.c ../src/selfcal_hw.c
     ../src/trigout.c ../src/gen.c ../src/genuser.c ../src/genwave.c)
   foreach(p start rates triggers running traces thin uart i2c i2c_fast hires hires_running hires_segments hires_roll hires_changes hires_mean hires_i2c averages
-      no_average fine segments peak ranges lost zero rest bench)
+      no_average fine segments peak ranges lost zero rest bench counter_folds)
     add_test(NAME gw_ls_${p} COMMAND test_gw_ls ${p})
     list(APPEND GW_TESTS gw_ls_${p})
   endforeach()
@@ -1063,7 +1073,7 @@ set(LONG_TESTS
   gw_scpi_trigger_words_mdep_view_axis 16 gw_harness 15 gw_meas_counters 15 gw_meas_hires 15
   gw_scope_older_captures 15 gw_scpi_after_change 15 gw_meas_hires_live 14 gw_zoom_zoom 14
   gw_hires_edges 70 gw_hires_levels 70 gw_hires_tones 60 gw_hires_limits 20 gw_hires_noise 15
-  gw_ls_averages 30 gw_ls_hires_roll 26 gw_ls_i2c 25 gw_ls_hires 14)
+  gw_ls_averages 30 gw_ls_hires_roll 26 gw_ls_i2c 25 gw_ls_hires 14 gw_ls_counter_folds 65)
 set(long "")
 while(LONG_TESTS)
   list(POP_FRONT LONG_TESTS name seconds)
