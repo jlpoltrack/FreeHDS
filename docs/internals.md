@@ -233,6 +233,8 @@ Under our gateware (`oscfmt.c` `judge`, since 2026-12-26; stock's gate gives no 
 
 **When the count is suspect.** A steady signal's edges fill the gate: less than two periods lie outside the first and the last. A count with more than 2.25 outside (one edge pair 37 ms apart in 500 ms) is no steady signal's; 8 clocks on top allow for the edges' own and for edges lost near 62.5 MHz.
 A count of 4 edges or fewer that differs from the gate before by more than 15 % is suspect too, as one false edge weighs so much there. Every other count stands, whatever the screen says.
+The gate's length is what the firmware set (`gate_clocks`): FREQ_GATE's own 100 ms from a start, and after a timebase step the old length until the new one has passed. After two steps within one gate a count longer than the old length isn't judged, as the
+gate between may be the one that gave it.
 
 **When the view decides.** A suspect count stands where the view's periods agree with it within 15 %: a burst. It is refuted only by a view that would have shown that frequency and doesn't: a swing of 8 counts, at least 12 points a
 period of it, 3 of its periods long, and both its pulses and its gaps on average a whole period or wider. In a burst one of the two is always shorter, whatever its duty and whatever lies between the bursts; 12 points a period

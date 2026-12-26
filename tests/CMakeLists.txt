@@ -305,7 +305,7 @@ set(gw_quick_gw_gen tables triangle)
 set(gw_quick_gw_seg single ring reads shown+older modes)
 set(gw_quick_gw_scpi interleave mdep_told after_change view_window view_curve fine_vdiv steady_origin points_long between_channels)
 set(gw_quick_gw_zoom zoom tref move clipped formats roll sweep fine fine_vdiv none_yet)
-set(gw_quick_gw_meas counters readings amplitudes auto_open auto_sine whole_running whole_single hires hires_small hires_live)
+set(gw_quick_gw_meas counters gates readings amplitudes auto_open auto_sine whole_running whole_single hires hires_small hires_live)
 # readout alone, at 5 ms/div, is by hand: a second of model time for the path older+readout takes at 1 ms/div
 set(gw_quick_gw_scope front_end unseen older+readout boot_500mv older+unseen)
 set(GW_TESTS "")

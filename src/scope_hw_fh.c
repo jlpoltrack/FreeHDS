@@ -287,6 +287,7 @@ static struct {
     uint32_t depth;           // values a channel asked (scope_set_depth); 0, or all its format holds: the full memory
     uint16_t gate, gate_was;  // FREQ_GATE as written, and the least a gate published so far may have had
     uint32_t gate_at;         // when it was written
+    bool gate_mixed;          // within the gate written before it
     uint32_t held_edges[2], held_clocks[2];  // the counters' last running count, kept with a stopped record
     uint32_t held_len[2], before_edges[2], before_clocks[2];  // that gate's clocks (0: unknown), and the count before it
     uint16_t held_seq[2];
@@ -925,8 +926,15 @@ SLOW static void write_trigger(void) {
 }
 
 // The least length of the gate published last: once the one set has passed, none of before is left
-static uint16_t gate_least(void) {
-    return board_millis() - fh.gate_at > fh.gate || fh.gate < fh.gate_was ? fh.gate : fh.gate_was;
+static bool gate_passed(void) { return board_millis() - fh.gate_at > fh.gate; }
+static uint16_t gate_least(void) { return gate_passed() || fh.gate < fh.gate_was ? fh.gate : fh.gate_was; }
+
+// The clocks of the gate that counted this many: a longer count than the least has the one set, unless another was set
+// just before it, whose gate may have ended between the two. 0: not known, and the count isn't judged
+static uint32_t gate_clocks(uint32_t counted) {
+    uint32_t least = gate_least() * GW_MS_CLOCKS;
+    if (counted <= least) return least;
+    return fh.gate_mixed && !gate_passed() ? 0 : fh.gate * GW_MS_CLOCKS;
 }
 
 // The counters' gate: two screens' time, so a period the screen shows is counted, within 100-500 ms
@@ -935,8 +943,8 @@ static void write_gate(void) {
     uint16_t g = (uint16_t)(ms < GATE_MIN_MS ? GATE_MIN_MS : ms > GATE_MAX_MS ? GATE_MAX_MS : ms);
     if (g == fh.gate) return;
     put(R_FREQ_GATE, g);
-    uint16_t least = gate_least();
-    fh.gate_was = least;
+    fh.gate_was = gate_least();
+    fh.gate_mixed = !gate_passed();
     fh.gate = g;
     fh.gate_at = board_millis();
 }
@@ -2312,11 +2320,11 @@ static void fh_measure(int ch, struct scope_meas *m) {
     if (segs_stored()) seg_wait();
     uint16_t ctr[6];
     if (sc.running && !sc.paused && meas_read((uint8_t)(MEAS_CTR + 8 * k), ctr, 5, true)) {
-        if (ctr[5] != fh.held_seq[k] || !fh.held_len[k]) {  // another gate than the last one read
+        if (ctr[5] != fh.held_seq[k]) {  // another gate than the last one read
             fh.before_edges[k] = fh.held_edges[k];
             fh.before_clocks[k] = fh.held_clocks[k];
             fh.held_seq[k] = ctr[5];
-            fh.held_len[k] = (u32_of(ctr + 2) > gate_least() * GW_MS_CLOCKS ? fh.gate : gate_least()) * GW_MS_CLOCKS;
+            fh.held_len[k] = gate_clocks(u32_of(ctr + 2));
         }
         fh.held_edges[k] = u32_of(ctr);
         fh.held_clocks[k] = u32_of(ctr + 2) | (ctr[4] ? 0x80000000U : 0U);  // past 32 bits: oscfmt gives none
@@ -2481,6 +2489,7 @@ SLOW static void fh_init(void) {
     fh.att_wait = (att & ATT_BUSY) != 0;  // a request still waits: captures wait for it
     fh.att_moved = false;
     fh.att_since = board_millis();
+    fh.gate = fh.gate_was = fpga_read(R_FREQ_GATE);  // 100 ms of its own, or the last one written where the MCU alone started
     fh.can_repeat = (have & SCOPE_HW_F_REPEAT) != 0;
     fh.can_extremes = (have & SCOPE_HW_F_EXTREMES) != 0;
     fh.can_persist = (have & SCOPE_HW_F_PERSIST) != 0;

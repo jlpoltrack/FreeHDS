@@ -363,6 +363,50 @@ static void counters(void) {
     scope_set_display(2, false);
 }
 
+// A steady signal is never doubted for the gate's length: from a start with a slow timebase set, the gateware's own 100 ms
+// before it, and over two timebase steps within one gate, where a gate of the length between may be the last one published
+static void gates_steady(const char *what, unsigned ms) {
+    unsigned doubted = 0;
+    for (unsigned at = 0; at < ms; at += 20) {
+        struct scope_meas m;
+        run_ms(20);
+        scope_measure(1, &m);
+        if (!m.gate_cycles) continue;
+        bool odd = oscfmt_freq_unsure(&m) || oscfmt_gate_unsure(&m) || fabs(item(OSCFMT_FREQ, &m) * 277 / 125e6 - 1) > 1e-5;
+        if (odd && !doubted++) printf("  %s, %u ms on: %lu clocks of %lu\n", what, at + 20, (unsigned long)m.gate_ticks, (unsigned long)m.gate_len);
+    }
+    printf("%s: %u readings doubted\n", what, doubted);
+    CHECK(!doubted);
+}
+static uint16_t gate_number(void) {
+    fpga_write(0x92, 64);  // MEAS_IDX: CH1's counter, its SEQ first
+    return fpga_read(0x93);
+}
+static void gates(void) {
+    sig[0] = (struct sig){.period = 277, .amp = 100, .on = true};
+    scope_set_trigger_uv(0);
+    run_ms(250);
+    scope_init();
+    scope_settled();
+    scope_set_trigger_uv(0);
+    scope_set_timebase(21);
+    scope_run(true);
+    gates_steady("a start at 50 ms/div", 600);
+    static const unsigned after[] = {190, 40};  // gates of 240 ms, then 500: one of 240 ends between the two writes, or none
+    for (unsigned k = 0; k < sizeof after / sizeof after[0]; k++) {
+        char what[60];
+        scope_set_timebase(16);  // 1 ms/div: the view doesn't show the signal's period, which would back the count
+        gates_steady("back to 100 ms", 220);
+        for (uint16_t n = gate_number(); n == gate_number();) run_ms(5);
+        run_ms(70);
+        scope_set_timebase(19);
+        run_ms(after[k]);
+        scope_set_timebase(21);
+        snprintf(what, sizeof what, "a second step %u ms after the first", after[k]);
+        gates_steady(what, 540);
+    }
+}
+
 #define ATT_MS 210U  // the lines' rest and their settling, 100 ms each, before the next capture
 
 // Auto Setup on the model, the test's clock jumping over its settling waits (the model runs a round's records)
@@ -1068,7 +1112,7 @@ static const struct part parts[] = {
     {"readings", readings},
     {"fine_rate", fine_rate},
     {"amplitudes", amplitudes},
-    {"counters", counters},
+    {"counters", counters}, {"gates", gates},
     {"auto_open", auto_open},
     {"auto_sine", auto_sine},
     {"deep", deep},
