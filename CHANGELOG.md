@@ -15,6 +15,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - **For hosts: the current clamp's command is OpenOSC's now.** `SYST:DMM:CONT CLAMP` takes `1` 100 mV/A, `2` 10 mV/A, `3` 1 mV/A (`1` was On with the factor set, which is `4` now), and while it is on `MEAS?`, `READ?`,
   `FUNC?` and `SYST:DMM:RES?`, `STAT?` and `RANG:LIST?` answer in amperes, not volts ([scpi.md](docs/scpi.md#meter)). The menu is unchanged.
 - **Fixed:** a low battery's red icon couldn't be seen on the red bar of the current functions.
+- **After a finished Single, Auto or Normal chosen in the Trigger menu's Sweep starts capturing at once**, as OpenOSC; F3 and `TRIG:SWE` still keep the record until Run.
 - **For hosts: `CHAN<n>:UNIT`**, OpenOSC's probe type: `VOLT` here (`AMP` is `-241`), and `ACQ:SETT?` ends with the two channels' ([scpi.md](docs/scpi.md)).
 
 ## 0.26.0 (2026-12-25)

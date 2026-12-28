@@ -170,9 +170,12 @@ static void bench(unsigned what) {
     if (scope_fe_bench) scope_fe_bench(what);
 }
 
+static bool single_done;  // stopped by a Single's completion, nothing run since
+
 // Every start or stop of the backend: it ends a Stop that waits for the capture under way
 static void hw_run(bool run) {
     sc.info.stopping = false;
+    if (run) single_done = false;
     scope_hw->run(run);
 }
 
@@ -406,6 +409,7 @@ void scope_poll(void) {
             scope_hw->layers();
             capture_note();
             if (single) {
+                single_done = true;
                 sc.info.singles++;
                 log_printf("single capture done (3E=1, 3C=%04X)", st.r3c);
             } else {
@@ -856,6 +860,12 @@ void scope_choose_sweep(enum scope_sweep s) {
     }
     sc.trig.sweep = s;
     log_printf("trigger sweep %s, applies at run", s == SCOPE_SWEEP_AUTO ? "AUTO" : s == SCOPE_SWEEP_NORMAL ? "NORMAL" : "SINGLE");
+}
+
+// The Trigger menu's Sweep row (OpenOSC c4a3617f): after a finished Single, Auto or Normal starts capturing at once
+SLOW void scope_menu_sweep(enum scope_sweep s) {
+    if (single_done && s != SCOPE_SWEEP_SINGLE) scope_set_sweep(s);
+    else scope_choose_sweep(s);
 }
 
 // A level of n counts at the channel's range, kept on the screen: a count is range / V/div rows, more than 1 at a fine one

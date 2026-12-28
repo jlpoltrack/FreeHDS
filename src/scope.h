@@ -270,6 +270,7 @@ bool scope_can_trgout(void);         // trigger out and that source: our gatewar
 void scope_trgout(uint16_t mode, uint16_t width);  // trigout.c's
 void scope_set_sweep(enum scope_sweep s);  // also starts the acquisition, as stock does
 void scope_choose_sweep(enum scope_sweep s);  // running, the same; stopped it waits for Run, the record kept
+void scope_menu_sweep(enum scope_sweep s);    // the menu's: the same, but Auto or Normal after a finished Single starts it
 void scope_set_trigger_mv(int mv);   // source channel, at the probe tip; whole counts, clamped to +-4 div on screen
 void scope_set_trigger_uv(int64_t uv);  // the same in microvolts: a count is 0.4 mV at 10 mV/div
 // Stock's 08041C6C: 0x2F and the levels. Each channel keeps one level per coupling; AC's excludes the position.
