@@ -17,10 +17,21 @@ calibration are unchanged. The version must have the unit's major number and not
 | The record's erase and first page | 0.25 s | FreeHDS starts without calibration | a copy, if one was saved |
 
 - The times are the datasheet's typical ones without file reading. An Owon update runs the same erase.
-- A loader placed in the first chunks would cut the 5.1 s to about 0.6 s; the erase stays.
+- **The erase is always the whole app area** (225 pages, also for a 2 KB package: `small.py`), so an installer of our own can't shorten it. Written first, it would cut the 5.1 s to about
+  0.6 s, at the price of new code that rewrites stage 0. `install.bin` as it is needs no new code on the scope.
 - The protection stays on, and doesn't hinder FreeHDS: code in the main flash keeps full access above the first 4 KB (User Manual Rev3.5, 2.3.11).
 - Our FPGA design would not install: V3.3.3's FPGA image has CRC `877BCA32`, not `GWI_STOCK_CRC`. FreeHDS has never run on that image.
 - Back to stock: stock's package installs again in the emulator, but arming it means writing `0x0807D008` and stock's FAT volume, which AGENTS.md forbids.
+
+### Plan for way 1 (owner, 2026-12-28: proceed; not built yet)
+
+1. **The package is `install.bin` in an OS section alone**, one file for each model string (another model's is refused with stock intact). A version ending in `z` is taken over V3.3.3, V5.7.1
+   and V7.1.1 (`ver.py`). It must be the unit's own version plus `z`: any other text replaces the version in the unit's record.
+2. **First Owon's V7.1.1 package**, on a scope that has V3.3.3: Owon marked it `V7.1.1zz`, so it goes over any version, and it brings the FPGA image (CRC `885C92B0`) that the older board's
+   display support was made from. The lock stays on. Then the version for step 1 is `V7.1.1z`. We never pass Owon's files on.
+3. **Before arming:** `SYSTEM/TABLE.BIN` copied off the scope's drive, battery full, the scope's USB cable in.
+4. A tool builds the file and checks it by taking it apart again; each release candidate goes through the emulated bootloader, power cuts included.
+5. Later: the record read from `TABLE.BIN` when the one in flash is damaged (reading stock's volume is allowed), which closes the 0.25 s window; the way back to Owon's firmware.
 
 ## Way 2: unlock, with a bootloader of our own (owner's idea)
 
