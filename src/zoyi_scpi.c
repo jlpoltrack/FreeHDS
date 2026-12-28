@@ -587,7 +587,8 @@ SLOW static int s_ttime(const scpi_req_t *req) {
     return scope_set_trig_time(req->ctx != NULL, (uint32_t)ns) ? SCPI_OK : ERR_HARDWARE;
 }
 
-// Rigol's :TRIGger:HOLDoff (OpenOSC has none): 0 (off) to 1 s; stock's gateware takes only 0
+// OpenOSC's :TRIGger:HOLDoff (bfae637a; ours first, under Rigol's name): 0 (off) to 1 s, in the trigger's samples, where
+// OpenOSC takes 100 us to 10 s; stock's gateware takes only 0
 SLOW static int q_thold(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct scope_trigger t;

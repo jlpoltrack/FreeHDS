@@ -447,7 +447,7 @@ static size_t via_bridge(struct rssitag *t, const char *in, int dbm, char *out) 
     return n;
 }
 
-// The trigger kinds over SCPI: OpenOSC's TRIG:MODE, :POL, :WHEN, :TIME:*, :LEV:LOW|HIGH, Rigol's :HOLD and
+// The trigger kinds over SCPI: OpenOSC's TRIG:MODE, :POL, :WHEN, :TIME:*, :LEV:LOW|HIGH and :HOLD, Rigol's
 // :NEDG:EDGE for ours; under stock's gateware only what it has (EDGE, holdoff 0), the rest -241, the values kept
 static void clear_errors(void);
 static void test_trig_kinds(void) {

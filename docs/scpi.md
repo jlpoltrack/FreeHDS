@@ -28,7 +28,7 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 | Command | Reply / effect |
 |---|---|
 | `:TRIGger:COUPling DC\|AC\|LFReject`, `?` | Trigger coupling, as the menu; reply `DC`, `AC`, `LFR`. `LFReject` (Keysight's word) takes what is slower than about 39 kHz out of the trigger: our gateware only, `-241` under stock's ([gateware-firmware.md](gateware-firmware.md#trigger-coupling)) |
-| `:TRIGger:HOLDoff <time>`, `?` | Trigger > Holdoff (our gateware only; after Rigol's naming, OpenOSC has none: see the note below the table): a trigger counts only that long after the last that counted, 0 (off) to 1 s, in the trigger's samples (8 ns, interleaved 4, rounded up); reply in seconds, 10 significant digits. Past the range `-222`; other than 0 under stock's gateware `-241` |
+| `:TRIGger:HOLDoff <time>`, `?` | Trigger > Holdoff (our gateware only; OpenOSC's `TRIG:HOLD` since its bfae637a, ours first): a trigger counts only that long after the last that counted, 0 (off) to 1 s, in the trigger's samples (8 ns, interleaved 4, rounded up; OpenOSC takes 0 or 100 µs to 10 s, so here shorter ones are taken and longer than 1 s are not); reply in seconds, 10 significant digits. Past the range `-222`; other than 0 under stock's gateware `-241` |
 | `:TRIGger:NEDGe:EDGE <n>`, `?` | Trigger > Count (our gateware only; after Rigol's naming, see the note below the table): the Nth edge's N, 1-65535 (default 2); outside `-222`, under stock `-241` |
 | `:ACQuire:TYPE NORMal\|PEAK\|HRESolution\|AVERage`, `?` | Acquire > Mode: sample, peak detect or (our gateware only) high resolution or averaging (Rigol's and Keysight's names: OpenOSC has none; high resolution is a CIC2 filter where the FPGA image has it, else the mean: [gateware-cic.md](gateware-cic.md#the-firmwares-part); reply `NORM`, `PEAK`, `HRES` or `AVER`; the last two `-241` under a gateware without them; `src/menu_scpi.c`, as are the rows below) |
 | `:ACQuire:COUNt <n>`, `?` | Acquire > Averages, Keysight's name: 2, 4, 8, 16 or 32 captures (8 at first), in any mode; another number `-222`, a gateware without averaging `-241`. After `SING` with `AVER` the scope stops with that many in |
@@ -54,7 +54,7 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 | `:DEBug:WAVe:SCReen<n>?` | Debug: the FPGA's screen readout as an IEEE block of 600 signed bytes, 300 (max, min) pairs (`0x3A`, `0x3B` up to 300 ms, `0x4B`/`0x4C`, `0x4D`; one value a column at 100 ns/div and faster, sent twice), for comparing with the record (the owner's bench script `deepcheck.py`). The record itself: `WAV:DATA?` |
 
 **Rigol's names, unverified** (2026-12-19): where OpenOSC has no command, ours follow Rigol's naming as remembered
-(`TRIG:MODE WIND|TIM|NEDG`, `:TRIGger:HOLDoff`, `:TRIGger:NEDGe:EDGE`, `ACQ:TYPE HRES`). No Rigol programming guide
+(`TRIG:MODE WIND|TIM|NEDG`, `:TRIGger:NEDGe:EDGE`, `ACQ:TYPE HRES`). No Rigol programming guide
 (DS1000Z, MSO5000) is in this repository or OpenOSC's, so these spellings have not been checked against one; a client
 written for a Rigol scope may need others (such as a long form `WINDows`).
 
