@@ -415,6 +415,22 @@ SLOW static int s_prob(const scpi_req_t *req) {
     return scope_set_probe(ch, (int)v) ? SCPI_OK : ERR_STATE;
 }
 
+// OpenOSC's probe type (c7c0159a): VOLTage only, the scope has no current probe (AMPere -241)
+static int q_unit(const scpi_req_t *req, scpi_out_t *out) {
+    if (!chan(req)) return SCPI_ERR_ILLEGAL_VALUE;
+    scpi_out_str(out, "VOLT");
+    return SCPI_OK;
+}
+
+SLOW static int s_unit(const scpi_req_t *req) {
+    static const char *const units[] = {"VOLTage", "AMPere", NULL};
+    if (!chan(req)) return SCPI_ERR_ILLEGAL_VALUE;
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    int u = scpi_param_choice(req->params, units);
+    if (u < 0) return SCPI_ERR_ILLEGAL_VALUE;
+    return u ? ERR_HARDWARE : SCPI_OK;
+}
+
 // OpenOSC's DC and AC, and GND (the front end has it: reg 29 code 2)
 static const char *const couplings[] = {"DC", "AC", "GND", NULL};
 
@@ -1374,6 +1390,7 @@ static const struct field sett_fields[] = {
     {q_mdep, 0, 0},  {q_roll, 0, 0},  {q_interleave, 0, 0}, {q_disp, 1, 0},  {q_coup, 1, 0},  {q_prob, 1, 0},  {q_scal, 1, 0},
     {q_offs, 1, 0},  {q_disp, 2, 0},  {q_coup, 2, 0},  {q_prob, 2, 0},  {q_scal, 2, 0},  {q_offs, 2, 0},  {q_tmode, 0, 0},
     {q_twhen, 0, 0}, {q_ttime, 0, 0}, {q_ttime, 0, 1}, {q_tband, 0, 0}, {q_tband, 0, 1},
+    {q_unit, 1, 0},  {q_unit, 2, 0},  // last: hosts that split by position keep their fields
 };
 
 SLOW static int q_group(const scpi_req_t *req, scpi_out_t *out) {
@@ -1453,6 +1470,7 @@ static const scpi_cmd_t cmds[] = {
     {":CHANnel#:PROBe", s_prob, q_prob, NULL},
     {":CHANnel#:SCALe", s_scal, q_scal, NULL},
     {":CHANnel#:OFFSet", s_offs, q_offs, NULL},
+    {":CHANnel#:UNITs", s_unit, q_unit, NULL},
     {":ACQuire:SRATe", NULL, q_srat, NULL},
     {":ACQuire:MDEPth", s_mdep, q_mdep, NULL},
     {":ACQuire:ROLL", s_roll, q_roll, NULL},
