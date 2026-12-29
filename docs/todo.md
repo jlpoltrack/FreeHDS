@@ -139,7 +139,7 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 A portable scope: Bode, X-Y, math, masks and the pulse-width or runt trigger are of little use here (owner). Logging on
 the USB drive is built (item 10 above).
 
-- **The older 242/272 board** (Owon's V7.1.1, [models.md](models.md#the-older-board-hw20)): the panel setup is in, from a dump. Left: a run on such a unit (the
+- **The older 242/272 board** (Owon's V7.1.1 and V3.3.3, [models.md](models.md#the-older-board-hw20)): the setup of both its panels is in, from a dump and from stock's code. Left: a run on such a unit (the
   picture and its contrast, brightness, the meter, V/div against a known voltage), and our gateware for its display: N16 and P16 swapped, R14 left alone, its timing, and an
   installer that knows its stock image and never mixes the two.
 - **The HDS242S with a 1 MB MCU** ([models.md](models.md#the-1-mb-boards)): one image for both boards since 2026-12-24, passed on one of each. Untried on the

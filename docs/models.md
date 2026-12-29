@@ -85,22 +85,25 @@ since 2026-12-24, **not yet tried on such a unit**. From an HDS272S's MCU dump a
 | Pixel clock, HSYNC | P16, N16 | N16, P16 |
 | Data enable (R14) | not used | V6.1.0 and V8; constant 0 in V5.x |
 | Line, frame (V7.1.1 against V8) | 409 clocks, 257 lines; HSYNC low for 30 clocks, VSYNC low for 3 lines | 375 clocks, 264 lines; HSYNC high for 4, VSYNC high for 4 lines |
-| Panel setup | one word, `FC` = `3A66` (record +0x1E7 = `55`, +0x1E8 the value), after `F8` | 48 words (record +0x7C or +0x7D = 1) |
-| Backlight | stock's formula + 130 | stock's formula |
+| Panel setup, after `F8` | by record +0x1E7: `55` one word, `FC` = `3A66` (+0x1E8 the value); `5A` none; any other byte three registers (below) | 48 words (record +0x7C or +0x7D = 1) |
+| Backlight | stock's formula, + 130 where +0x1E7 is `55` | stock's formula |
 
 - **The version number doesn't order them**: V7.1.1 is for the older board, V6.1.0 for the newer. Owon's image of one board gives the other
   *likely* no picture, so an older unit must not get a V5, V6 or V8 package.
 - **The same as on the newer board:** 512 KB MCU, app at `0x0800C800`, the hand-over from Owon's bootloader, record and calibration at `0x0807D800` with
   the same layout (this record passes `cal_check`), all 63 registers the FPGA answers reads at, and every MCU pin but PC3: V7.1.1, like V3.3.3 and
   V6.1.0, makes it an input with pull-up, V8 the analog input of the board temperature. So that is the firmware's generation, not the board; whether `:DEBug:PC3?` means anything there is unknown.
-- **FreeHDS runs there on Owon's own FPGA image.** The main image sends the setup word (`lcd_panel_late`) and adds the 130 (`lcd_backlight_extra`).
+- **FreeHDS runs there on Owon's own FPGA image.** The main image sends the setup (`lcd_panel_late`) and adds the 130 (`lcd_backlight_extra`).
   The loader sends no setup, as Owon's bootloader doesn't.
 - **Our gateware must not go on it**: it drives the pixel clock and HSYNC on each other's balls, with the newer panel's timing. The scope's own install refuses, as
   the unit's image isn't the stock image it knows ("No known stock image to keep"). `tools/gateware.py` is for the owner's units only.
-- A record with neither flag and another byte at +0x1E7 (stock's third setup, [bringup-notes.md](re/bringup-notes.md)) gets no setup and a line in the boot log.
+- **A third panel, on an older board too:** an HDS272S on V3.3.3 (issue #15, board dated 2021-03-24) has `00 00` at +0x1E7 and +0x1E8. V3.3.3 writes it word pairs through `FC` and `FD`:
+  `0E` = `2CC0`, `0D` = `322D`, `1E` = the byte at +0x1E8 ([bringup-notes.md](re/bringup-notes.md)). FreeHDS sends them since 2026-12-29 (`panel_long`): the same writes, order and waits as V3.3.3's own code
+  (`08036634`) makes in the emulator, **never tried on a scope**.
+  Whether that FPGA image passes the 24 bits on to the panel isn't known (its setup port isn't traced); if not, the panel runs on its power-on values under Owon's firmware too. Our gateware's port sends 16 bits.
 
-To tell the board before an install: stock's About page (V1.7, V3, V4 or V7), or in a backup of the MCU record byte +0x1E7 (`0x0807D9E7`) = `55` with +0x7C and +0x7D 0.
-Whether every V3 and V4 unit has that byte is not known.
+To tell the board before an install: stock's About page (V1.7, V3, V4 or V7), or in a backup of the MCU record byte +0x7C and +0x7D (`0x0807D87C`) both 0; +0x1E7 (`0x0807D9E7`)
+then says which of the older panels it is.
 
 ## Why the 242/272 should work
 

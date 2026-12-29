@@ -6,8 +6,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
-- **The older HDS242/272 board** (Owon's V3, V4 and V7 firmware, another display): its panel gets its setup word and stock's brighter backlight. Worked out
-  from an HDS272S's V7.1.1 dump, **not yet run on such a unit**. It keeps Owon's FPGA image; ours doesn't fit its display ([docs/models.md](docs/models.md#the-older-board-hw20)).
+- **The older HDS242/272 board** (Owon's V3, V4 and V7 firmware, another display): its panel gets its setup and stock's backlight, for both kinds of it seen. Worked out
+  from an HDS272S's V7.1.1 dump and V3.3.3's code (issue #15's scope), **not yet run on such a unit**. It keeps Owon's FPGA image; ours doesn't fit its display ([docs/models.md](docs/models.md#the-older-board-hw20)).
 - **The meter's HOLD, AUTO HOLD and REL show in the current functions too**, after `CURRENT` and the jack: a held or relative current looked live before.
 - **What the leads read while a reading is held:** beside HOLD and AUTO HOLD, `LIVE` with the live reading (`LIVE 12.351`), in the big view
   ([user guide](docs/user-guide.md#live-beside-hold)).

@@ -31,25 +31,47 @@ static const uint8_t panel_setup[][2] = {
 // The older board's panel (docs/models.md): record +0x1E7 = 55, its one setup word 3A <+0x1E8>, *likely* VCOM
 static bool panel_vcom(void) { return CAL_REC[0x1E7] == 0x55; }
 
-// After scope_init(): its F8 may reset the panel, and stock sends the word after F8 too
-void lcd_panel_late(void) {
-    if (CAL_REC[0x7C] == 1 || CAL_REC[0x7D] == 1 || !panel_vcom()) return;
-    for (uint32_t t0 = board_millis(); board_millis() - t0 <= 20U;) {  // stock leaves far longer after its F8
-        board_watchdog_feed();
+// Any byte but 5A there has a setup of its own (FF at the record's start: no record)
+static bool older_panel(void) { return CAL_REC[0] != 0xFF && CAL_REC[0x1E7] != 0x5A; }
+
+static void wait_ms(uint32_t ms) {
+    for (uint32_t t0 = board_millis(); board_millis() - t0 <= ms;) board_watchdog_feed();
+}
+
+// The third panel's words, as stock writes them (0803B494): 70 and a register, then 72 and its value
+static void panel_long(uint8_t reg, uint16_t value) {
+    for (int i = 0; i < 2; i++) {
+        fpga_write(FPGA_PANEL, i ? value : reg);
+        fpga_write(FPGA_PANEL + 1, i ? 0x72 : 0x70);
+        wait_ms(10);
     }
-    fpga_write(FPGA_PANEL, (uint16_t)(0x3A00U | CAL_REC[0x1E8]));
-    log_printf("lcd: older board's panel, setup 3A%02X sent", CAL_REC[0x1E8]);
+}
+
+// After scope_init(): its F8 may reset the panel, and stock sends either setup after F8 too
+void lcd_panel_late(void) {
+    if (!older_panel() || CAL_REC[0x7C] == 1 || CAL_REC[0x7D] == 1) return;
+    if (!panel_vcom() && boardmap()->is_1m) return;  // FPGA_PANEL is another register there
+    wait_ms(20);  // stock leaves far longer after its F8
+    if (panel_vcom()) {
+        fpga_write(FPGA_PANEL, (uint16_t)(0x3A00U | CAL_REC[0x1E8]));
+    } else {
+        panel_long(0x0E, 0x2CC0);
+        panel_long(0x0D, 0x322D);
+        panel_long(0x1E, CAL_REC[0x1E8]);
+    }
+    log_printf("lcd: older board's panel, setup %s sent (record %02X %02X)", panel_vcom() ? "3A" : "0E 0D 1E",
+               CAL_REC[0x1E7], CAL_REC[0x1E8]);
 }
 
 uint16_t lcd_backlight_extra(void) { return panel_vcom() ? 130 : 0; }
 #endif
 
 // The unit record names the panel: +0x7C = 1 this list, else +0x7D = 1 the same with three other values
-// (08040FE4). Any other panel has another driver chip (0803B494): lcd_panel_late().
+// (08040FE4). The older boards' panels (0803B494) get theirs in lcd_panel_late().
 static void panel_init(void) {
     int type = CAL_REC[0x7C] == 1 ? 0 : CAL_REC[0x7D] == 1 ? 1 : -1;
 #ifdef FLASH_FOR_APP
-    if (type < 0 && panel_vcom()) return;
+    if (type < 0 && older_panel()) return;
 #endif
     if (type < 0) {
         log_printf("lcd: panel type not known (record 7C %02X, 7D %02X), setup not sent", CAL_REC[0x7C],

@@ -22,19 +22,24 @@ static struct boardmap board = {.panel_port = FPGA_PANEL};
 const struct boardmap *boardmap_now = &board;
 static uint16_t fc[64];
 static int n, port_seen;
+static uint16_t hi[64];  // the register after it: the high half of a 24-bit word, with the write before it
+static uint32_t at[64], now_ms;
 void fpga_write(uint8_t index, uint16_t value) {
-    if ((index == FPGA_PANEL || index == board.panel_port) && n < 64) fc[n++] = value, port_seen = index;
+    if (index == FPGA_PANEL + 1 && !board.is_1m && n) hi[n - 1] = value;
+    if ((index == FPGA_PANEL || index == board.panel_port) && n < 64) at[n] = now_ms, fc[n++] = value, port_seen = index;
 }
 uint16_t fpga_read(uint8_t index) { (void)index; return 0; }  // stock's gateware: no ID
 static uint16_t port;
 volatile uint16_t *fpga_reg(uint8_t index) { (void)index; return &port; }
-uint32_t board_millis(void) { static uint32_t t; return t++; }
+uint32_t board_millis(void) { return now_ms++; }
 void board_watchdog_feed(void) {}
 void log_printf(const char *fmt, ...) { (void)fmt; }
 
 static void record(uint8_t a, uint8_t b, uint8_t kind, uint8_t vcom) {
     memset(rec_image, 0, sizeof rec_image);
+    rec_image[0] = 'H';
     rec_image[0x7C] = a, rec_image[0x7D] = b, rec_image[0x1E7] = kind, rec_image[0x1E8] = vcom;
+    memset(hi, 0, sizeof hi);
     n = 0;
 }
 
@@ -61,6 +66,26 @@ int main(void) {
     CHECK(n == 0);
     lcd_panel_late();
     CHECK(n == 1 && fc[0] == 0x3A66 && lcd_backlight_extra() == 130);
+
+    // An HDS272S on V3.3.3 (issue #15: 00 00), and a byte that shows: three registers, as V3.3.3's own code writes them
+    for (int vcom = 0; vcom <= 0xA5; vcom += 0xA5) {
+        record(0, 0, 0, (uint8_t)vcom);
+        lcd_init();
+        CHECK(n == 0);
+        uint32_t t0 = now_ms;
+        lcd_panel_late();
+        const uint16_t low[6] = {0x0E, 0x2CC0, 0x0D, 0x322D, 0x1E, (uint16_t)vcom};
+        CHECK(n == 6 && at[0] - t0 >= 20 && lcd_backlight_extra() == 0);
+        for (int i = 0; i < 6; i++) {
+            CHECK(fc[i] == low[i] && hi[i] == (i & 1 ? 0x72 : 0x70));
+            CHECK(!i || at[i] - at[i - 1] >= 10);
+        }
+    }
+    board.is_1m = true;  // no such unit known, and the port is another register there
+    n = 0;
+    lcd_panel_late();
+    CHECK(n == 0);
+    board.is_1m = false;
 
     record(1, 0, 0x55, 0x66);  // the flags go first, as in stock; the backlight goes by the byte alone
     lcd_init();
