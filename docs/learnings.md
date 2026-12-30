@@ -405,5 +405,7 @@ reason no longer holds.
 - **A vector check doesn't tell where an image is linked** (scope: anything that starts or sends an image, `update.c` `linked_here`, `oscupdate.py`; 2026-12-24): two boards' images lie 2 KB
   apart, so an image linked for one, written at the other's address, still has a stack in RAM and a reset handler inside the image, and passes. Ask for a positive tag naming the address
   (`struct app_tag`); accept a missing one only where the untagged images belong.
+- **On a read-protected GD32F303 the flash size (`0x1FFFF7E0`) faults as the flash does; `FMC_OBSTAT` and the device ID read** (scope: anything that identifies the MCU over SWD; issue #15, 2026-12-28):
+  the size, asked first, ended the tools with a read error in place of the refusal. The fakes fault there too now.
 - **`tools/re/swd_guard.tcl` must work when sourced alone** (scope: that script; 2026-12-24): `docs/hardware/README.md` uses it without our tools, and a variable only they set stopped `let_go` with the
   core still halted. New settings get a default in the script and a case in `test_swd_guard.py` `GuardAlone`.

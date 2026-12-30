@@ -335,7 +335,8 @@ void settings_text(struct tw *w) {
     tw_kv(w, "timebase", scope_timebase_name_of(stored_timebase(&s)));
     tw_kv(w, "timebase_fine", s.vernier == 1 ? "on" : "off");
     tw_kvi(w, "horizontal_offset_columns", s.hoff);
-    tw_kvu(w, "trigger_point_percent", s.tref ? 10U + 40U * (s.tref - 1U) : 50U);
+    static const char *const places[] = {"center", "left", "center", "right"};  // 0: the default, else 1 + enum scope_tref
+    tw_kv(w, "trigger_point", places[s.tref & 3U]);
     for (unsigned c = 0; c < 2; c++) {
         char k[24] = "ch1_";
         k[2] = (char)('1' + c);
@@ -506,6 +507,8 @@ static void apply(const struct settings *s) {
     enum scope_tref tref = s->tref ? (enum scope_tref)(s->tref - 1) : SCOPE_TREF_CENTER;
     if (tref != scope_tref()) scope_set_tref(tref);  // before the position, which counts its time from there
     if (tb != si.timebase) scope_set_timebase(tb);
+    int32_t was = tref == SCOPE_TREF_LEFT ? SCOPE_TREF_COLUMNS_OLD : tref == SCOPE_TREF_RIGHT ? -SCOPE_TREF_COLUMNS_OLD : 0;
+    if (was && hoff == was) hoff = was > 0 ? SCOPE_TREF_COLUMNS : -SCOPE_TREF_COLUMNS;  // saved at its place by 0.26.0 or before
     if (hoff != scope_hoff_setting()) scope_hoff_restore(hoff);  // after the timebase: columns at that one
     scope_trigger(&t);
     if (t.gen || s->trig_source != t.source) scope_set_source(s->trig_source);

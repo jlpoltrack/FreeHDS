@@ -322,8 +322,10 @@ static int strip_rows(const char *tag, const ui_meas_t *m, int n) {
 
 // The trace shows all round the texts, each on a black patch: over the empty grid nothing but the text is seen. Text
 // straight on the trace, or over a pattern of rows, was hard to read where the trace is dense.
-static void strip_draw(int top, int rows, const char *tag, uint8_t tag_bg, const ui_meas_t *m, int n) {
-    int x0 = strip_x0(tag), per = (n + rows - 1) / rows, colw = (STRIP_X1 - 2 - x0) / (per ? per : 1);
+// COLW: the columns' width, 0 even ones over the strip
+static void strip_draw(int top, int rows, const char *tag, uint8_t tag_bg, const ui_meas_t *m, int n, int colw) {
+    int x0 = strip_x0(tag), per = (n + rows - 1) / rows;
+    if (!colw) colw = (STRIP_X1 - 2 - x0) / (per ? per : 1);
     for (int i = 0; i < n; i++) {
         int x = x0 + i % per * colw, y = top + i / per * UI_STRIP_H, px = i ? x - 3 : STRIP_X0;  // the first with the tag
         if (!m[i].name[0] || !gfx_rows_visible(y, UI_STRIP_H)) continue;
@@ -341,29 +343,30 @@ static void strip_draw(int top, int rows, const char *tag, uint8_t tag_bg, const
 static void strip(int *bottom, const char *tag, uint8_t tag_bg, const ui_meas_t *m, int n) {
     int rows = strip_rows(tag, m, n);
     *bottom -= rows * UI_STRIP_H;
-    if (gfx_rows_visible(*bottom - 1, rows * UI_STRIP_H + 2)) strip_draw(*bottom, rows, tag, tag_bg, m, n);
+    if (gfx_rows_visible(*bottom - 1, rows * UI_STRIP_H + 2)) strip_draw(*bottom, rows, tag, tag_bg, m, n, 0);
 }
 
-// The cursors' readout: dT = T2 - T1, 1/dT, V1 and V2 from the channel's 0 V, dV = V2 - V1
+// The cursors' readout, always two rows: the time from the trigger of the time line the arrows move (T1 but for T2: all
+// four times don't fit), dT = T2 - T1, 1/dT; under them V1 and V2 from the channel's 0 V and dV = V2 - V1, in its
+// colour. Three digits (owner, 2026-12-28): a cursor's step is 1/300 of the screen
+#define CUR_COL_W 83  // the widest V and a gap; the last column has the rest, for the widest 1/dT
 static void cursor_strip(const ui_scope_view_t *v, int *bottom) {
-    char t[5][20];
-    float dt = (float)(v->cur_x[1] - v->cur_x[0]) * v->cur_s_per_col;
-    int pos = v->ch[v->cur_ch == 2 ? 1 : 0].pos;
-    float vpc = v->cur_v_per_count, v1 = (float)(v->cur_y[0] - pos) * vpc, v2 = (float)(v->cur_y[1] - pos) * vpc;
-    ui_fmt_si(t[0], dt, "s");
-    const char *inv = dt != 0 ? ui_fmt_si(t[1], 1.0f / (dt < 0 ? -dt : dt), "Hz") : "----";
-    ui_fmt_si(t[2], v1, "V");
-    ui_fmt_si(t[3], v2, "V");
-    ui_fmt_si(t[4], v2 - v1, "V");
+    char t[6][20];
+    int k = v->cur_axis == 0 && v->cur_sel == 1 ? 1 : 0, pos = v->ch[v->cur_ch == 2 ? 1 : 0].pos;
+    float dt = (float)(v->cur_x[1] - v->cur_x[0]) * v->cur_s_per_col, vpc = v->cur_v_per_count;
+    float v1 = (float)(v->cur_y[0] - pos) * vpc, v2 = (float)(v->cur_y[1] - pos) * vpc;
+    ui_fmt_si3(t[0], (float)(v->cur_x[k] - UI_CURSOR_COLS / 2 - v->cur_trig_x) * v->cur_s_per_col, "s");
+    ui_fmt_si3(t[1], dt, "s");
+    const char *inv = dt != 0 ? ui_fmt_si3(t[2], 1.0f / (dt < 0 ? -dt : dt), "Hz") : "----";
+    ui_fmt_si3(t[3], v1, "V");
+    ui_fmt_si3(t[4], v2, "V");
+    ui_fmt_si3(t[5], v2 - v1, "V");
     uint8_t c = ui_channel_colour(v->cur_ch);
-    ui_meas_t m[6] = {{"dT", t[0], 0}, {"1/dT", inv, 0}, {"V1", t[2], c}, {"V2", t[3], c}, {"dV", t[4], c}};
-    int n = 5;  // V1, V2 and dV in the channel's colour
-    if (strip_rows("Cur", m, n) == 2) {  // the times on one row, the voltages on the next: the times' third place stays empty
-        for (; n > 2; n--) m[n] = m[n - 1];
-        m[2] = (ui_meas_t){"", "", 0};
-        n = 6;
-    }
-    strip(bottom, "Cur", UI_PINK, m, n);
+    // Rolling there is no trigger to count from
+    const ui_meas_t m[6] = {{k ? "T2" : "T1", v->trig_hidden ? "----" : t[0], 0}, {"dT", t[1], 0}, {"1/dT", inv, 0},
+                            {"V1", t[3], c}, {"V2", t[4], c}, {"dV", t[5], c}};
+    *bottom -= 2 * UI_STRIP_H;
+    if (gfx_rows_visible(*bottom - 1, 2 * UI_STRIP_H + 2)) strip_draw(*bottom, 2, "Cur", UI_PINK, m, 6, CUR_COL_W);
 }
 
 // The measurement strip(s): one channel's items, or CH1's row and CH2's with Source Both

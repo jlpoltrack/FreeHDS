@@ -84,6 +84,13 @@ bool meter_select(enum meter_func f, bool allow) {
 }
 bool meter_range_step(void) { return true; }
 bool meter_autorange(void) { return true; }
+static enum meter_nudge nudge_reply;
+static int nudges;  // up counts 1, down 100
+enum meter_nudge meter_range_nudge(bool up, const char **label) {
+    nudges += up ? 1 : 100;
+    *label = nudge_reply == METER_NUDGE_SENT ? "200k\xCE\xA9" : NULL;
+    return nudge_reply;
+}
 void meter_hold(bool on) { meterfmt_session_hold(&ses, on); }
 bool meter_rel(bool on) { return meterfmt_session_rel(&ses, on); }
 void meter_clear_stats(void) { meterfmt_session_clear_stats(&ses); }
@@ -361,6 +368,19 @@ static void alarm(void) {
     CHECK(view.alarm == METERALARM_IDLE && beeps_in(5000) == 0 && current_selects == 0);
 }
 
+// --- the soft keys' texts -----------------------------------------------------------------------------------------
+static void key_texts(void) {  // each fits its card, in every function
+    static const struct { enum meter_func f; const char *unit; } t[] = {{METER_DCV, "V"}, {METER_OHM, UI_OHM}, {METER_DCA, "A"}, {METER_DCMA, "mA"}};
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        feed_as(t[i].f, t[i].unit, 1, 1000, 3, false);
+        for (int k = 0; k < 4; k++) {
+            const char *v = view.key_value[k];
+            CHECK(gfx_text_width(v, ui_card_value_font(v)) <= UI_KEY_W - 6);
+            if (gfx_text_width(v, ui_card_value_font(v)) > UI_KEY_W - 6) printf("  %s: %d\n", v, gfx_text_width(v, ui_card_value_font(v)));
+        }
+    }
+}
+
 // --- the live reading beside a held one, the alarm's limits --------------------------------------------------------
 static bool live_is(const char *s) { return !strcmp(view.live, s); }
 
@@ -617,6 +637,70 @@ static void redraws(void) {
     CHECK(current_selects == 0);
 }
 
+// HOR changes the view, Up and Down the range, Left and Right the trend's span and only where the trend shows
+static void view_keys(void) {
+    pass(3000);
+    meter_ui_show_trend(false);
+    meter_ui_set_trend_span(METER_SPAN_1MIN);
+    volts(1234);
+    for (int in_trend = 0; in_trend < 2; in_trend++) {
+        CHECK(meter_ui_trend_shown() == in_trend);
+        nudges = 0;
+        nudge_reply = METER_NUDGE_SENT;
+        meter_ui_key(KEY_UP, now), pass(100);
+        CHECK(nudges == 1 && !strcmp(view.toast, "Range 200k" UI_OHM));
+        shot(in_trend ? "range-trend" : "range-big");
+        meter_ui_key(KEY_DOWN, now), pass(100);
+        CHECK(nudges == 101 && meter_ui_trend_shown() == in_trend);
+        nudge_reply = METER_NUDGE_END;
+        meter_ui_key(KEY_UP, now), pass(100);
+        CHECK(!strcmp(view.toast, "Highest range"));
+        meter_ui_key(KEY_DOWN, now), pass(100);
+        CHECK(!strcmp(view.toast, "Lowest range"));
+        nudge_reply = METER_NUDGE_NONE;
+        meter_ui_key(KEY_UP, now), pass(100);
+        CHECK(!strcmp(view.toast, "No ranges here"));
+        pass(3000);
+        nudge_reply = METER_NUDGE_BUSY;
+        meter_ui_key(KEY_UP, now), pass(100);
+        CHECK(!view.toast[0]);
+        meter_ui_key(KEY_HOR, now), pass(100);
+        CHECK(meter_ui_trend_shown() == !in_trend && !view.toast[0]);
+        if (!in_trend) continue;
+        meter_ui_key(KEY_LEFT, now), meter_ui_key(KEY_RIGHT, now), meter_ui_key(KEY_RIGHT, now), pass(100);  // the big view
+        CHECK(!view.toast[0] && meter_ui_trend_span() == METER_SPAN_1MIN);
+    }
+    meter_ui_key(KEY_HOR, now);
+    meter_ui_key(KEY_RIGHT, now), pass(100);
+    CHECK(meter_ui_trend_span() == METER_SPAN_10MIN && !strcmp(view.toast, "Trend span 10min"));
+    shot("span-trend");
+    meter_ui_key(KEY_RIGHT, now), meter_ui_key(KEY_RIGHT, now), pass(100);
+    CHECK(meter_ui_trend_span() == METER_SPAN_1H && !strcmp(view.toast, "Trend span 1h, limit"));
+
+    // A range chosen by hand clears the statistics, not the trend; Clear, Back and a function change do both
+    meter_ui_set_trend_span(METER_SPAN_10S);
+    for (int i = 0; i < 20; i++) volts(1234);
+    uint32_t n = trend_store.n;
+    CHECK(n > 20);
+    meterfmt_session_clear_range(&ses);
+    pass(100);
+    CHECK(ses.n == 0 && trend_store.n >= n);
+    volts(1300);
+    CHECK(ses.n == 1 && trend_store.n >= n);
+    meter_clear_stats();
+    pass(60);
+    CHECK(trend_store.n < 5);
+    for (int i = 0; i < 20; i++) volts(1234);
+    meterfmt_session_clear_range(&ses);
+    pass(100);
+    mv(1234);
+    CHECK(trend_store.n < 10);
+    for (int i = 0; i < 20; i++) mv(1234);
+    meter_ui_key(KEY_BACK, now), pass(60);
+    CHECK(trend_store.n < 5);
+    meter_ui_show_trend(false);
+}
+
 int main(int argc, char **argv) {
     folder = argc > 1 ? argv[1] : NULL;
     gfx_init(frame);
@@ -633,9 +717,11 @@ int main(int argc, char **argv) {
     meter_ui_show_trend(false);
     clamp();
     alarm();
+    key_texts();
     state_row_texts();
     stat_texts();
     redraws();
+    view_keys();
     printf("meter_ui: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

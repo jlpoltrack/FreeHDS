@@ -1051,8 +1051,8 @@ int main(void) {
     CHECK_Q(":DECode:PROTocol?", "UART");  // settings still answer
 
     // OpenOSC's protocols we have not built (MAVLINK, SBUS, CRSF, DSHOT since OpenOSC b71adb15, CJTAG and I3C since
-    // OpenOSC f05af46a): -224, the protocol stays
-    static const char *const unbuilt[] = {"MAVLINK", "SBUS", "CRSF", "DSHOT", "DMX512", "CJTAG", "I3C"};
+    // OpenOSC f05af46a, MIDI since OpenOSC 1f329fd2): -224, the protocol stays
+    static const char *const unbuilt[] = {"MAVLINK", "SBUS", "CRSF", "DSHOT", "DMX512", "CJTAG", "I3C", "MIDI"};
     for (unsigned i = 0; i < sizeof unbuilt / sizeof unbuilt[0]; i++) {
         char line[48];
         snprintf(line, sizeof line, ":DECode:PROTocol %s", unbuilt[i]);

@@ -423,8 +423,9 @@ and the debug commands:
 First install, a layout change (stage 0, slot sizes) and restore need the debugprobe on the MCU's SWD pads, from this
 repo's root:
 
-    tools/re/mcuflash.py write-app build/install.bin      # install-1mb.bin on a 1 MB MCU
-    tools/re/mcuflash.py restore-app out/firmware/gd32f303-flash-a.bin --force      # back to stock
+    tools/re/backup.py                                    # everything, to out/backup/<unit ID>/
+    tools/re/mcuflash.py write-app build/install.bin      # install-1mb.bin on a 1 MB MCU; wants that backup, or --backup PATH, or --no-backup
+    tools/re/mcuflash.py restore-app out/firmware/gd32f303-flash-a.bin --force      # back to stock, from this scope's own dump only
     tools/re/swdlog.py                                                              # the log over SWD with the case open, to out/swdlog/
 
 The browser flasher (`flasher/`, [web-flasher.md](web-flasher.md)) does the first install, backup and restore from

@@ -120,7 +120,8 @@ static bool one_range(enum meter_func f) { return f == METER_DCMV || f == METER_
 static int s_auto(const scpi_req_t *req) {
     bool on = true;
     if (req->params[0] && !scpi_param_bool(req->params, &on)) return SCPI_ERR_DATA_TYPE;
-    if (!has_ranges(meter_target())) return ERR_STATE;
+    enum meter_func t = meter_target();
+    if (!has_ranges(t) && !(on && t == METER_CAP)) return ERR_STATE;  // capacitance is always in autorange
     return (on ? meter_autorange() : meter_manual()) ? SCPI_OK : ERR_STATE;
 }
 
@@ -368,7 +369,7 @@ static int number(const scpi_req_t *req, double *v) {
     return scpi_param_number(req->params, v, NULL) ? SCPI_OK : SCPI_ERR_DATA_TYPE;
 }
 
-// Ours: the meter trend's span in seconds, 10, 60, 600 or 3600 (the screen's Up/Down)
+// Ours: the meter trend's span in seconds, 10, 60, 600 or 3600 (the trend view's Left/Right)
 static const long span_s[METER_SPANS] = {10, 60, 600, 3600};
 
 static int s_trend_span(const scpi_req_t *req) {

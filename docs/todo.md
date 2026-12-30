@@ -12,8 +12,7 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
    agree): DC V 2.497 V and -2.496 V swapped; 1 kOhm 997.5 Ohm on 2 k and 20 k, OL on 200 Ohm; continuity 0.07 Ohm with the
    beep, none at 1 kOhm; a Schottky diode 0.369 V, OL reversed; 470 uF read 422-430 uF (settles in about 10 s); DC mA
    2.45 mA from 2.497 V through 1 kOhm. A range change downward steps up through every range (about 4 s, as the Range key).
-   `SYST:DMM:RANG:LIST?` in capacitance repeats 20 nF and 2 mF (stock's labels for chip ranges 0 and 1, and the 2 mF cap):
-   find what range 0 really is, then list each range once.
+   Capacitance: stock labels chip ranges 0 and 1 both 20 nF and caps at 2 mF: find what range 0 really is (the top bar's label).
 2. **Battery off USB** at low charge (the owner's bench script `battlog.py` over BLE): linearity below 3.9 V and the `powermgr.h`
    thresholds. PB0 never went high at full charge (2026-11-30): identify the charger IC and watch PB0 with the load low; until
    then the bolt stays on with USB and the -90 mV correction reads about 20 mV low near full. Judge the 5x5 bolt by eye.
@@ -46,9 +45,10 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
     sector edge (6 min at 1 s) and its REC mark (done 2026-12-03 over BLE); a second log beside the first;
     a Save while stopped gives the CSV with the right volts and times (against `WAV:DATA?`), and Save right after says
     Busy until it is stored; a long log (hours) with the screen dimmed and auto off set.
-11. **Meter keys** (2026-12-03): F1/F2 taps checked over BLE; Down/Up showing and hiding the trend and Left/Right its
-    span not yet. Left for the owner (a current function puts a shunt across the leads): holding F1 for DC A and F2 for
-    AC A, F1/F2 taps between A and mA, F1/F2 held again, F3 and F4 leaving current, and a tap never selecting current.
+11. **Meter keys** (2026-12-03): F1/F2 taps checked over BLE; HOR, Left/Right and Up/Down checked on an HDS242S over USB (2026-12-30: each range up
+    and down in V and ohms, [internals.md](internals.md)). Open: U15 ignored the range command in capacitance with open leads, so it has no ranges to choose now; try `03` once with a
+    capacitor connected (a bench build: the keys and `RANG` no longer send it).
+    Left for the owner (a current function puts a shunt across the leads): F3 between DC A and AC A, F4 from there to DC mA, AC mA and the loop, F1 and F2 leaving current.
 
 ## Open, without the owner (Gen Out on CH1, USB, SWD)
 

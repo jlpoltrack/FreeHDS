@@ -120,10 +120,10 @@ static int32_t tref_columns(void) {
     return r == SCOPE_TREF_LEFT ? SCOPE_TREF_COLUMNS : r == SCOPE_TREF_RIGHT ? -SCOPE_TREF_COLUMNS : 0;
 }
 
-// "centered", or "at 10%" / "at 90%": where scope_hoff_home() puts the trigger point
+// "centered", "at left" or "at right": where scope_hoff_home() puts the trigger point
 static const char *home_text(void) {
     enum scope_tref r = scope_tref();
-    return r == SCOPE_TREF_LEFT ? "at 10%" : r == SCOPE_TREF_RIGHT ? "at 90%" : "centered";
+    return r == SCOPE_TREF_LEFT ? "at left" : r == SCOPE_TREF_RIGHT ? "at right" : "centered";
 }
 
 // Left moves the trigger point left of the centre (more of the record after it), Right right

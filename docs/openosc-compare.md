@@ -31,7 +31,7 @@ The study was written before the key work; the tables below describe "Ours" as i
 2026-11-30** (current behaviour: [user-guide.md](user-guide.md)): the arrow modes with cards (F1 Scale, F2 Position,
 F3 Trigger, F4 Analyze/Cursor), the key event layer (hold, repeat, release) and `:SYSTem:KEY`, long-press actions,
 Auto Setup on AUTO, System = Settings, the horizontal position, the shared progress bar. These are top-10 items 1, 2
-and 5 and most of 6; item 3 (per-channel readouts) is not built, 9 in part (the table view, Decode > View, 2026-12-03; no split view or decoder cards), 4 (meter panel) is done as Settings with a Meter page (System on the meter), 8 in part (auto hold, the jack hint, trend span on Up/Down), 10 in part (battery percent in the header), 7 in part ("Run first" and similar toasts).
+and 5 and most of 6; item 3 (per-channel readouts) is not built, 9 in part (the table view, Decode > View, 2026-12-03; no split view or decoder cards), 4 (meter panel) is done as Settings with a Meter page (System on the meter), 8 in part (auto hold, the jack hint, trend span on Left/Right), 10 in part (battery percent in the header), 7 in part ("Run first" and similar toasts).
 
 ### Decided already (not up for change here)
 
@@ -40,8 +40,8 @@ and 5 and most of 6; item 3 (per-channel readouts) is not built, 9 in part (the 
   with it: press the same F-key again to switch channel (F1, F2) or cycle Auto/Normal/Single (F3), cards that show
   what the arrows do, F4 Analyze/Cursor, long-press actions.
 - **Meter**: big reading is the default view; F1-F4 are OpenOSC's groups (owner, 2026-12-05): V, Res/Cap, A, mV or mA.
-  OpenOSC's CH1/2 for the trend was replaced (owner, 2026-12-03): Down/Up show and hide the trend, Left/Right set its
-  span, HOR does nothing; the key hint line is gone.
+  OpenOSC's CH1/2 for the trend was replaced: HOR changes between the big and the trend view, Up/Down step the range,
+  Left/Right set the trend's span in its view (owner, 2026-12-29; Down/Up were the trend's from 2026-12-03); the key hint line is gone.
 
 ### Top 10 changes to make first
 
@@ -91,7 +91,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | HOLD/SAVE (scope Run/Stop, meter Hold, generator output; hold: screenshot) | Play/Pause (and Save) | Ours: Play/Pause = Run/Stop, meter Hold, generator output. Save takes a screenshot into the scope's data flash (20 PNGs, 2026-11-30), on any screen |
 | AUTO/RANGE (scope Auto Setup or Zoom&Pan hold; meter range step, hold: autorange) | Auto (scope/generator), Measure (meter range step), Auto (meter autorange) | Our Auto is the generator toggle on the scope today |
 | REL (scope footer pages, meter REL; hold: power) | Trig on the meter (REL); Power | No footer pages needed if readouts fit (item 3) |
-| none | CH1/2 | Scope: CH2 on/off today; meter: none (the trend moved to Down/Up, 2026-12-03; HOR too has none) |
+| none | CH1/2 | Scope: CH2 on/off today; meter: none (the trend is on HOR, 2026-12-29) |
 | none | HOR | Scope: next timebase today (duplicates F1 Left/Right once Scale mode exists); meter: current guard (decided) |
 | none | Trig | Scope: edge toggle today; meter: REL |
 | none | Back | Scope: cursor select today; menus: leave. With F4 cycling the cursor line, Back is free again |
@@ -109,7 +109,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Plot area | Own renderer, full control of grid (full/major/axes/none, brightness), square grid | FPGA grid and trace, MCU overlays only | No | Keep ours (hardware) | - | - |
 | Channel readouts | Per channel, two measurements in a channel-coloured strip under the status bar (frequency and Vpp by default; REL cycles pages to 3-4) | See-through strip along the grid's bottom (up to 8 items in even columns; Source Both a strip per channel), the trace showing through; V/div, coupling, probe per channel in the top bar (2026-12-04) | Yes: FPGA registers for each channel, refreshed at 2 Hz (reading both channels doubles the reads, **guess**: cheap) | Adapt: put two readouts per channel in our footer row (x 0-159 CH1, 160-319 CH2, 7x13 font fits about 22 chars per channel), channel-coloured; drop the overlay box; show V/div on the F1 card instead. Measure key keeps choosing the items | M | P1 |
 | Soft keys | Four two-line cards at the bottom: title and value (`Scale CH1` / `2V 20us`), selected card outlined and tinted with the channel colour; in menus the cards show what the key does now | One-line keys as the footer, values alone (timebase, trigger point, edge and level; channels in the top bar, 2026-12-04); menus use two-line 30 px cards over the footer | Yes (cards are overlay pixels). A 30 px card from y 210 covers only the grid's bottom 10 px | Adapt: keep our strip height but use OpenOSC's card semantics (title + value, selected state, channel tint); consider two-line cards if the footer readouts move into them; reopened 2026-12-05 in [ui-look.md](ui-look.md) | M | P1 (with decided arrow modes) |
-| Cursors readout | Small strip at the plot's bottom left: `dT 500ns 1/dT 2MHz`; markers labelled A, B (a, b for level) | Strip above the measurements with dT, 1/dT, V1, V2, dV; markers tagged T1, T2, V1, V2 (2026-12-04) | Yes | Keep ours (more information); adopt A/B labels only if wanted | S | P4 |
+| Cursors readout | Small strip at the plot's bottom left: `dT 500ns 1/dT 2MHz`; markers labelled A, B (a, b for level) | Strip above the measurements with T1 or T2 (from the trigger), dT, 1/dT, V1, V2, dV; markers tagged T1, T2, V1, V2 (2026-12-04) | Yes | Keep ours (more information); adopt A/B labels only if wanted | S | P4 |
 | Fonts | IBM Plex Sans (proportional, antialiased) 11-24 px, mono and 7-segment faces for digits | X11 misc-fixed 6x10, 7x13 bold, own 36x64 seven-segment | 4 bpp: no antialiasing | Superseded 2026-12-05: Plex at 1 bit looks almost the same at 12 px ([ui-look.md](ui-look.md)) | - | - |
 | Frame rate counter | Optional "Top bar counter" (Off, FPS, Sample rate) | Sample rate shown always | Yes | Keep ours | - | - |
 | Battery in status bar | Icon with 5 bars, optional volts or percent, red when low, `+` when charging | Icon, green, yellow under 40 %, red under 3.80 V; percent on the scope and meter | Charging detection unknown (VBUS sense not checked, **guess**) | Adopt the Icon/Volts/Percent choice (item 10); charging mark only if VBUS can be read | S | P3 |

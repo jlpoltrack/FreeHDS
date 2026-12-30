@@ -44,6 +44,14 @@ target_link_options(test_meter PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_meter PROPERTIES C_STANDARD 11)
 add_test(NAME meter COMMAND test_meter)
 
+# meter.c, included by the test, on a model of U15: the range steps of Up and Down
+add_executable(test_meter_range test_meter_range.c ../src/meterfmt.c)
+target_include_directories(test_meter_range PRIVATE ../src)
+target_compile_options(test_meter_range PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h")
+target_link_options(test_meter_range PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_meter_range PROPERTIES C_STANDARD 11)
+add_test(NAME meter_range COMMAND test_meter_range)
+
 # The meter's 4-20 mA loop (meterloop.c) against OpenOSC's documented examples
 add_executable(test_meterloop test_meterloop.c ../src/meterloop.c ../src/meterfmt.c)
 target_include_directories(test_meterloop PRIVATE ../src)

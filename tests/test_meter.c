@@ -254,7 +254,8 @@ static void test_jack(void) {
     CHECK_STR(meterfmt_jack(METER_DCMA), "mA jack");
     CHECK_STR(meterfmt_jack(METER_ACMA), "mA jack");
     for (int f = 0; f < METER_FUNC_COUNT; f++) CHECK((meterfmt_jack((enum meter_func)f) != 0) == meterfmt_is_current((enum meter_func)f));
-    CHECK(meterfmt_has_ranges(METER_DCV) && meterfmt_has_ranges(METER_OHM) && meterfmt_has_ranges(METER_CAP));
+    CHECK(meterfmt_has_ranges(METER_DCV) && meterfmt_has_ranges(METER_OHM));
+    CHECK(!meterfmt_has_ranges(METER_CAP));  // U15 ignores 0x03 there
     CHECK(!meterfmt_has_ranges(METER_DIODE) && !meterfmt_has_ranges(METER_CONT) && !meterfmt_has_ranges(METER_DCA) && !meterfmt_has_ranges(METER_FREQ));
 }
 
@@ -894,6 +895,12 @@ static void test_scpi(void) {
     CHECK(target == METER_CAP);
     receive(F_MF);
     EXPECT("FUNC?", "\"CAP\"\n");
+    seek_range = -1;
+    EXPECT_ERR("RANG 2", -221);  // at once: always in autorange
+    CHECK(seek_range == -1);
+    EXPECT_ERR("AUTO OFF", -221);
+    EXPECT_ERR("AUTO ON", 0);
+    EXPECT("SYST:DMM:RANG:LIST?", "0\n");
     EXPECT("MEAS?", "4.297000e-04\n");
 
     // hold and relative, MCU-side

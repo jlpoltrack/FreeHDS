@@ -163,7 +163,10 @@ The steps, as `mcuflash.py`:
    is halted. First the watchdog is held for a halted core (`DBGMCU_CTL` `|= 0x100`) and filled up: a probe can stop the
    core on contact (yapicoprobe, 2026-12-19), and the scope switched off 19 s later. A core found halted is started
    again, unless it stands in an unfinished write (the bootloader's entry with PRIMASK set, code in RAM, or an erased app
-   range), where running it would drop the power hold: the log then says to install or restore.
+   range), where running it would drop the power hold: the log then says to install or restore. On another MCU, the 1 MB HDS242S's too, it is
+   started again by that board's addresses (since 2026-12-28), and the install refused. Before that look, a read-protected MCU (`FMC_OBSTAT`
+   `0x4002201C` bit 1) is refused by name (2026-12-28; stock V3.3.3 to V5.7.1 sets it: [models.md](models.md#stock-firmware-that-read-protects-the-mcu)): its flash can't be read, so there is no backup and no install, and taking the
+   protection off erases the whole MCU with the calibration. A core the probe stopped there runs on, as with the SWD tools. Without the check such a scope, its core stopped, was taken for one in an unfinished write.
 2. Backup: everything (owner, 2026-12-23; before that the MCU's flash alone was the default). First the whole 512 KB read twice and compared,
    the firmware left running, with a sidecar (unit ID, SHA-256, CRC-32, date, the 16 param bytes at `0x0807D000`, the record's model and version at
    `0x0807D83C`/`0x0807D814`, and the two bytes that name the display type, `0x0807D87C`: [re/bringup-notes.md](re/bringup-notes.md)). Install and Restore stay disabled until a backup of the connected unit was saved in this
@@ -189,13 +192,16 @@ The steps, as `mcuflash.py`:
 Differences from `mcuflash.py`: it verifies before the reset, not after (`mcuflash.py` resets first and compares the
 dump afterwards); it releases the halt after VECTRESET, where OpenOCD resumes first (ARMv7-M defines VECTRESET only while
 halted); restore's check reads without halting; the backup reads twice. The debug logic stays enabled after the run, as
-OpenOCD leaves it.
+OpenOCD leaves it. "This scope's backup" is the one saved in this session, known by the unit ID, and Restore needs it too;
+`mcuflash.py` takes any complete one it finds, known by its record's page, asks `restore-app` for none, and has
+`--no-backup`. A scope stopped in a full backup cut short is started again at contact; there the next `spiflash.py` or
+`backup.py` run takes it up.
 
 Checks: `npm run check:swd` runs all of it against a fake probe and a fake GD32 (DP/AP, the FMC's lock, erase, program
 and PGERR, the debug registers, PA1, the watchdog) that throws on a write outside the app range, an erase before the
 session is complete, SYSRESETREQ, nRESET or a mass erase: backup equals the flash; install changes only the app range,
 in the session's order; a weak cell fails the verify and nothing runs; an erase that did nothing fails on PGERR; the
-refusals (a stage 0 over another layout's slots, swapped ones or none among them); restore; contact with a running core, one the probe stopped, and three unfinished writes; the full backup, its failures, the MCU's flash alone after one and an install on it, and one cut
+refusals (a stage 0 over another layout's slots, swapped ones or none among them); restore; contact with a running core, one the probe stopped, three unfinished writes and a read-protected MCU; the full backup, its failures, the MCU's flash alone after one and an install on it, and one cut
 short (where the tools are there, its zip is unpacked by Python and `spi_xfer.S` assembled again and compared). `npm run hw:swd -- info`, `-- backup <out.bin>` and `-- full <folder>` run the reading part on a real probe (node-usb).
 
 To test on hardware, in this order (the owner's unit, debugprobe wired as the picture):
