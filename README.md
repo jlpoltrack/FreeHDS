@@ -21,7 +21,7 @@ refuses to install on them ([docs/models.md](docs/models.md)). Open checks: [doc
 > Owon's packages for the other models to their updater ([docs/models.md](docs/models.md)), so the only way back
 > is the full flash backup you take over SWD before the first install (a debug probe and the case open; see
 > [Install, update, restore](#install-update-restore)). FreeHDS never writes Owon's bootloader or the unit's
-> per-unit record (serial, calibration).
+> per-unit record (serial, calibration); [keep a copy of it](docs/user-guide.md#keep-a-copy-of-the-calibration) too.
 
 | | |
 |---|---|
@@ -93,6 +93,7 @@ The first install needs a debug probe (an RP2040 with debugprobe, or a J-Link) o
 install image ([wiring and backups](docs/hardware/README.md)):
 
     cmake -S . -B build && cmake --build build         # CMake 3.25+, Arm GNU Toolchain 15.3.Rel2
+    python3 tools/re/backup.py                         # to out/backup/<unit ID>/: write-app wants it
     tools/re/mcuflash.py write-app build/install.bin   # install-1mb.bin on a 1 MB MCU
 
 Or from Chrome or Edge without Python or downloads: the browser flasher (https://jlpoltrack.github.io/FreeHDS/;
@@ -108,7 +109,7 @@ The same environment runs the everyday tools in `tools/host/`: `hds.py` (status,
 command) and `oscm.py` (screenshots, keys, log).
 
 Hold F1 at power-on to stay in the loader. Back to stock from your own backup (Owon's code is never in this repository):
-`tools/re/mcuflash.py restore-app out/firmware/gd32f303-flash-a.bin --force`.
+`tools/re/mcuflash.py restore-app out/backup/<unit ID>/gd32f303-flash-a.bin --force`.
 
 ## Documentation
 

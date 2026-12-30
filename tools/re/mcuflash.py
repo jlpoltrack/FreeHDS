@@ -4,11 +4,12 @@
   selftest [--page ADDR]: on a blank page, program a pattern, verify, erase, verify blank. Drives the FMC
                           registers directly (no code on the target), so the stock firmware resumes afterwards.
   restore-app IMAGE:      write the app range from a full dump of this unit (512 KB, or 1 MB), verify it, reset.
-                          First checks what is there; --force writes even when it differs from IMAGE.
+                          First checks what is there; --force writes even when it differs from IMAGE. A dump whose
+                          bootloader isn't this scope's is refused, --force or not.
   write-app BIN:          erase the app range and write FreeHDS's install.bin, or install-1mb.bin on the 1 MB board
                           (stage 0, loader slots A and B, main image, commit record), verify it, reset. Anything else
                           is refused, and so is a unit whose record names another board than the HDS25/242/272's (the
-                          100 and 200 MHz ones).
+                          100 and 200 MHz ones). Needs a backup of this scope (backup.py; --backup, --no-backup).
   write-stage0 BIN:       erase and program only the stage 0 page from build/stage0.bin, or stage0-1mb.bin (or a
                           page image), body first and the stack word last, verify it, reset: the only way to change
                           stage 0 (the migration images that rewrote it are gone: tags layout-v1-migration and
@@ -115,7 +116,7 @@ FMC = 0x40022000  # KEY0 +0x04, STAT0 +0x0C, CTL0 +0x10, ADDR0 +0x14
 PATTERN = [0x1234, 0x5678, 0x9ABC, 0xDEF0, 0x0F0F, 0xA55A, 0x0000, 0xFFFE]
 
 GUARD = (HERE / "swd_guard.tcl").read_text()  # rd32, feed, contact, right_chip, reading, let_go
-WRONG_CHIP = r"refused: this MCU has \d+ KB of flash"  # right_chip's message, not the script's own text
+WRONG_CHIP = r"refused: this MCU (has \d+ KB of flash|is read-protected \(FMC_OBSTAT 0x)"  # right_chip's messages, not the script's own text
 
 
 def connect(speed: int, target: str = "", more: str = "", any_chip: bool = False, board: Board | None = None) -> str:
@@ -201,16 +202,36 @@ def session(speed: int, board: Board | None = None) -> str:
                    "cortex_m reset_config vectreset\nflash bank gd32 stm32f1x 0x08000000 0 0 0 chip.cpu\n", board=board) + HOLD_POWER
 
 
-# Right after the halt, before power, reset or flash are touched: another model runs on as it was
+# The checks before a write, each inside `reading`, right after the halt: a refusal comes before power, reset or flash are
+# touched, and the scope runs on as it was
 def check_model(board: Board) -> str:
-    return f"""reading {{
-halt
-set model ""
+    return f"""set model ""
 foreach b [read_memory {board.rec_model:#x} 8 20] {{ if {{$b == 0}} break; append model [format %c $b] }}
 if {{![regexp {{{MODEL_RE}}} $model]}} {{ error "refused: FreeHDS does not run on this model: $model" }}
 echo "model $model"
-}}
 """
+
+
+def check_backup(board: Board, dumps: list[bytes]) -> str:
+    """One of DUMPS, whole flash dumps, is this scope's: its record's page (serial number, calibration) is the scope's now."""
+    at = board.rec_model - 0x3C - FLASH
+    crcs = " ".join(str(zlib.crc32(d[at:at + PAGE])) for d in dumps)
+    return CRC_PROCS + f"""set crc [flash_crc {FLASH + at:#x} {PAGE:#x}]
+if {{[lsearch {{{crcs}}} $crc] < 0}} {{ error "refused: no backup of this scope [format (%08x) $crc]" }}
+"""
+
+
+def check_boot(board: Board, dump: bytes) -> str:
+    """DUMP's bootloader is the scope's: one of another scope or board generation doesn't go on it."""
+    n = board.stage0_base - FLASH
+    return CRC_PROCS + f"""set crc [flash_crc {FLASH:#x} {n:#x}]
+if {{$crc != {zlib.crc32(dump[:n])}}} {{ error "refused: the dump's bootloader differs from this scope's [format (%08x) $crc]" }}
+"""
+
+
+# With the CRC the scope gave: the message, not the script's own text
+NO_BACKUP = r"refused: no backup of this scope \([0-9a-f]{8}\)"
+OTHER_BOOT = r"refused: the dump's bootloader differs from this scope's \([0-9a-f]{8}\)"
 
 
 def openocd(interface: str, script: str) -> subprocess.CompletedProcess:
@@ -223,7 +244,14 @@ def openocd(interface: str, script: str) -> subprocess.CompletedProcess:
 
 def not_wrong_chip(said: str) -> None:
     """Ends the tool where right_chip refused."""
-    if re.search(WRONG_CHIP, said):
+    why = re.search(WRONG_CHIP, said)
+    if why and "read-protected" in why[0]:
+        print("refused: this MCU is read-protected: its flash can't be read, so it can't be backed up and FreeHDS can't be installed; "
+              "nothing was written.\nDon't let any tool unlock it or remove the protection: that erases the whole MCU, with the only "
+              "copy of the scope's calibration.\nUnplug the probe, then switch the scope off and on; if it stays frozen, "
+              "unplug its USB cable and disconnect the battery briefly.")
+        raise SystemExit(2)
+    if why:
         print("refused: the MCU is not the one this file or command is for (docs/models.md, The 1 MB boards); "
               "nothing was written")
         raise SystemExit(2)
@@ -253,8 +281,10 @@ def restore_app(args) -> int:
         extra = f"dump_image {{{rest}}} {hi:#x} {top - hi:#x}\n" if top > hi else ""
         before.unlink(missing_ok=True)
         rest.unlink(missing_ok=True)
-        proc = openocd(args.interface, session(args.speed, board) + f"reading {{ halt; dump_image {{{before}}} {lo:#x} {hi - lo:#x}\n"
+        proc = openocd(args.interface, session(args.speed, board) + f"reading {{\nhalt\n{check_boot(board, full)}dump_image {{{before}}} {lo:#x} {hi - lo:#x}\n"
                        f"{extra}}}\nlet_go\nshutdown\n")
+        if re.search(OTHER_BOOT, proc.stdout):
+            return other_boot(args)
         if proc.returncode or not before.exists() or (extra and not rest.exists()):
             print("FAIL: could not read the app range")
             return 1
@@ -274,11 +304,16 @@ def restore_app(args) -> int:
         print("refused on the 1 MB board: bank 1 must be checked against the dump first (no --no-precheck)")
         return 2
 
-    return program_app(args, board, app, hi)
+    return program_app(args, board, app, hi, check_boot(board, full))
+
+
+def other_boot(args) -> int:
+    print(f"refused: {args.image} holds another bootloader than this scope: not a dump of it; nothing was written")
+    return 2
 
 
 def program_app(args, board: Board, data: bytes, end: int, check: str = "") -> int:
-    """Erase BOARD's app range up to END, program DATA at its start, verify, reset. CHECK runs first and may refuse."""
+    """Erase BOARD's app range up to END, program DATA at its start, verify, reset. CHECK (Tcl) runs right after the halt and may refuse."""
     start = board.stage0_base
     assert start + len(data) <= end <= board.owon_pages and end <= BANK0_END
     data += b"\xff" * (len(data) % 2)
@@ -287,7 +322,7 @@ def program_app(args, board: Board, data: bytes, end: int, check: str = "") -> i
     # Erase the app pages in groups and program in chunks, feeding the watchdog in between. A core-only
     # reset (vectreset) clears firmware interrupts (an IRQ into erased flash hung the flash algorithm,
     # 2026-11-29) but leaves GPIO alone, and PA1 is driven high anyway so the board stays powered.
-    lines = [session(args.speed, board) + (check or "reading { halt }"), "hold_power", "reset halt", "hold_power", "reg primask 1",
+    lines = [session(args.speed, board) + f"reading {{\nhalt\n{check}}}", "hold_power", "reset halt", "hold_power", "reg primask 1",
              "flash probe 0"]
     # By address, not OpenOCD's sector numbers (right only while it reports 2 KB sectors, review P11): without
     # "pad", a range that does not start and end on its sectors is refused, never widened into the per-unit pages
@@ -300,6 +335,13 @@ def program_app(args, board: Board, data: bytes, end: int, check: str = "") -> i
     lines += ["feed", f"dump_image {{{after}}} {start:#x} {len(data):#x}", "reset run", "shutdown"]
     after.unlink(missing_ok=True)
     proc = openocd(args.interface, "\n".join(lines) + "\n")
+    if re.search(OTHER_BOOT, proc.stdout):
+        return other_boot(args)
+    if re.search(NO_BACKUP, proc.stdout):
+        print("refused: no complete backup of this scope was found; nothing was written.\nMake one with tools/re/backup.py, or name one with "
+              "--backup (its folder, or a dump of the MCU's flash). --no-backup installs without: then there is no way back.\n"
+              "On a scope in an unfinished write backup.py keeps the MCU's flash alone and says how to go on with it")
+        return 2
     if check and "refused: FreeHDS does not run" in proc.stdout:
         print("refused: not a model FreeHDS runs on; nothing was written")
         return 2
@@ -406,30 +448,32 @@ def linked_here(app: bytes, board: Board) -> bool:
     return link == board.app_base if magic == APP_TAG_MAGIC else board is B512K
 
 
-# slots.c's scan_slot on the scope itself, in Tcl so that the check and the write share one halted session: slot_fault says
-# why stage 0 would not start the slot at BASE, "" if it would (test_mcuflash.py compares it with _slot_ok)
-SLOT_PROCS = f"""set crc_table {{}}
-for {{set i 0}} {{$i < 256}} {{incr i}} {{
+# CRC-32 as zlib's over the scope's flash, from a page's start
+CRC_PROCS = """set crc_table {}
+for {set i 0} {$i < 256} {incr i} {
   set c $i
-  for {{set k 0}} {{$k < 8}} {{incr k}} {{ set c [expr {{($c & 1) ? (($c >> 1) ^ 0xEDB88320) : ($c >> 1)}}] }}
+  for {set k 0} {$k < 8} {incr k} { set c [expr {($c & 1) ? (($c >> 1) ^ 0xEDB88320) : ($c >> 1)}] }
   lappend crc_table $c
-}}
-proc flash_crc {{a n}} {{
+}
+proc flash_crc {a n} {
   global crc_table
   set c 0xffffffff
-  while {{$n > 0}} {{
+  while {$n > 0} {
     feed
-    foreach w [read_memory $a 32 512] {{
-      for {{set k 0}} {{$k < 4 && $n > 0}} {{incr k; incr n -1}} {{
-        set c [expr {{[lindex $crc_table [expr {{($c ^ $w) & 0xff}}]] ^ ($c >> 8)}}]
-        set w [expr {{$w >> 8}}]
-      }}
-    }}
+    foreach w [read_memory $a 32 512] {
+      for {set k 0} {$k < 4 && $n > 0} {incr k; incr n -1} {
+        set c [expr {[lindex $crc_table [expr {($c ^ $w) & 0xff}]] ^ ($c >> 8)}]
+        set w [expr {$w >> 8}]
+      }
+    }
     incr a 2048
-  }}
-  return [expr {{$c ^ 0xffffffff}}]
-}}
-proc slot_fault {{base}} {{
+  }
+  return [expr {$c ^ 0xffffffff}]
+}
+"""
+# slots.c's scan_slot on the scope itself, in Tcl so that the check and the write share one halted session: slot_fault says
+# why stage 0 would not start the slot at BASE, "" if it would (test_mcuflash.py compares it with _slot_ok)
+SLOT_PROCS = CRC_PROCS + f"""proc slot_fault {{base}} {{
   set h [read_memory [expr {{$base + {SLOT_HEADER_OFF:#x}}}] 32 5]
   foreach {{magic version length crc check}} $h {{}}
   if {{$magic != {SLOT_MAGIC:#x}}} {{ return "no slot header" }}
@@ -519,6 +563,23 @@ def write_stage0(args) -> int:
     return 0
 
 
+def backups(board: Board, named: str | None) -> list[bytes]:
+    """The MCU's flash from every complete backup there is for BOARD: backup.py's folders, or the one NAMED (a folder, or
+    a dump of the MCU's flash alone, as the browser flasher saves where the rest can't be read)."""
+    import backup  # it imports this module
+    size, out = board.flash_top - FLASH, []
+    if named and Path(named).is_file():
+        out = [Path(named).read_bytes()]
+    else:
+        for d in [Path(named)] if named else sorted((backup.ROOT / "out" / "backup").glob("*/")):
+            why = backup.problems(d)
+            if not why:
+                out.append((d / "gd32f303-flash-a.bin").read_bytes())
+            elif named:
+                print(f"{d} is not a complete backup: " + "; ".join(why))
+    return [d for d in out if len(d) == size]
+
+
 def write_app(args) -> int:
     data = Path(args.image).read_bytes()
     problems = check_install(data)
@@ -529,7 +590,10 @@ def write_app(args) -> int:
               "tools/oscupdate.py")
         return 2
     board = install_board(data)
-    return program_app(args, board, data, FLASH_END, check_model(board))
+    check = check_model(board)
+    if not args.no_backup:
+        check += check_backup(board, backups(board, args.backup))
+    return program_app(args, board, data, FLASH_END, check)
 
 
 def main() -> int:
@@ -550,6 +614,9 @@ def main() -> int:
     sub.add_parser("resume", help="start a core that a probe or a killed session left halted, where that is safe")
     wa = sub.add_parser("write-app", help="erase the app range and write FreeHDS's install image")
     wa.add_argument("image", help="FreeHDS build/install.bin, or install-1mb.bin")
+    wa.add_argument("--backup", metavar="PATH", help="this scope's backup: backup.py's folder (default: those in out/backup) "
+                    "or a dump of the MCU's flash")
+    wa.add_argument("--no-backup", action="store_true", help="install without one: there is no way back then")
     args = ap.parse_args()
     if args.cmd == "restore-app":
         return restore_app(args)

@@ -252,11 +252,12 @@ bool scope_vernier(void);
 bool scope_set_vernier(bool on);     // false: on under stock's gateware
 unsigned scope_timebase_next(bool up);  // where an arrow goes: the next step, or the next fine one; the same at a limit
 bool scope_can_zoom(void);           // stopped with a record that follows the timebase and the positions (ours)
-// The trigger point's place on the screen (Timebase > Trig point), 10, 50 or 90 % from the left: kept when the timebase
+// The trigger point's place on the screen (Timebase > Trig point), the centre or a division in from either side: kept when the timebase
 // changes running (a stopped zoom keeps the screen's middle), when only the rest of the position is a time. Positions
 // still count from the centre.
 enum scope_tref { SCOPE_TREF_LEFT, SCOPE_TREF_CENTER, SCOPE_TREF_RIGHT };
-#define SCOPE_TREF_COLUMNS 120  // 40 % of the 300 columns
+#define SCOPE_TREF_COLUMNS 125  // 5 of the 12 divisions from the centre: on a grid line
+#define SCOPE_TREF_COLUMNS_OLD 120  // up to 0.26.0, 10 and 90 % of the screen: between two lines
 void scope_set_tref(enum scope_tref r);  // also moves the trigger point there
 enum scope_tref scope_tref(void);
 void scope_hoff_home(void);              // the trigger point back to that place
@@ -270,6 +271,7 @@ bool scope_can_trgout(void);         // trigger out and that source: our gatewar
 void scope_trgout(uint16_t mode, uint16_t width);  // trigout.c's
 void scope_set_sweep(enum scope_sweep s);  // also starts the acquisition, as stock does
 void scope_choose_sweep(enum scope_sweep s);  // running, the same; stopped it waits for Run, the record kept
+void scope_menu_sweep(enum scope_sweep s);    // the menu's: the same, but Auto or Normal after a finished Single starts it
 void scope_set_trigger_mv(int mv);   // source channel, at the probe tip; whole counts, clamped to +-4 div on screen
 void scope_set_trigger_uv(int64_t uv);  // the same in microvolts: a count is 0.4 mV at 10 mV/div
 // Stock's 08041C6C: 0x2F and the levels. Each channel keeps one level per coupling; AC's excludes the position.

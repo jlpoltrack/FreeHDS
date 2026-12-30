@@ -11,7 +11,7 @@ small loader that makes later updates safe. The design record and the stock boot
   `tools/re/mcuflash.py write-app build/install.bin`. `install.bin` holds stage 0, the main image, both loader slots
   and the commit record (layout V3); the newer HDS242S with a 1 MB MCU takes `install-1mb.bin` instead
   ([models.md](models.md#the-1-mb-boards)). Only the application area `0x0800C800`-`0x0807CFFF` (1 MB: from `0x0800D000`) is touched; the settings live in
-  the data flash and survive. `mcuflash.py` refuses anything but a complete V3 `install.bin` (V1 and V2 images too). Steps and
+  the data flash and survive. `mcuflash.py` refuses anything but a complete V3 `install.bin` (V1 and V2 images too), and a scope without a complete backup in `out/backup` (or `--backup PATH`; `--no-backup` goes without). Steps and
   checks: [install-recovery.md](install-recovery.md#6-as-built-2026-11-30-stage-0-two-loader-slots-loader-updated-from-the-main-image).
   The browser flasher does the same from Chrome with a CMSIS-DAP probe (First install with a debug probe;
   [web-flasher.md](web-flasher.md#3-first-install-with-a-probe-built-and-tried-2026-12-07)).
@@ -25,14 +25,14 @@ small loader that makes later updates safe. The design record and the stock boot
   `python tools/oscupdate.py build/app.bin` over USB (about 10 s for the 258 KB image: the flash writes set the pace, 2026-12-07), or `--ble` through the
   BLE bridge (no cable; about 37 s for the 220 KB image, scope on). Settings are kept. `oscupdate.py` asks the loader
   for its layout (`:LOADer:LAYout?`) and refuses a loader that does not answer it (V6 or older), a loader of layout V2, or
-  an image not linked for V3.
+  an image not linked for V3. A scope whose `*IDN?` isn't FreeHDS's gets nothing else from it.
   The browser flasher does the same over USB without Python: Update over USB (WebUSB, Chrome or Edge;
   [web-flasher.md](web-flasher.md)).
 - **Loader recovery:** hold F1 at power-on to stay in the loader (Play/Pause light blinking); an update that was cut
   short leaves the loader in charge, and rerunning `oscupdate.py` (or the browser flasher's update) finishes it. A loader that boots but misbehaves:
   hold F2 at power-on to start the other slot, then update the main image.
 - **Back to stock:** `tools/re/mcuflash.py restore-app <your own dump>` over SWD, from the backup made before the
-  first install (Owon publishes no firmware file). A return through the loader is not built
+  first install (Owon publishes no firmware file); a dump whose bootloader isn't the scope's is refused. A return through the loader is not built
   ([install-recovery.md](install-recovery.md#3-return-to-stock)). Never build an Owon `.upp` package: Owon's bootloader
   erases stock before our code runs, so no backup would be possible.
 

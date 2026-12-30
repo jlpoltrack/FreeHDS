@@ -1,8 +1,8 @@
 # What every OpenOCD session with this scope starts and ends with; mcuflash.py, backup.py, spiflash.py and meterlink.py
 # put it before `init`, the commands in docs/hardware/README.md load it with -f. flasher/src/swd/gd32.ts keeps the same rules.
 #   contact          right after init, before any halt
-#   right_chip       then, inside reading: tells the board by its MCU, and refuses any other, before anything is halted or
-#                    written (left out by the commands in docs/hardware/README.md: they only read)
+#   right_chip       then, inside reading: tells the board by its MCU, and refuses any other and a read-protected one, before
+#                    anything is halted or written (left out by the commands in docs/hardware/README.md: they only read)
 #   reading {...}    read-only commands; a failure lets the core go before it ends the session
 #   let_go           at the end of a read-only session
 set found_halted 0
@@ -38,9 +38,15 @@ proc chip_board {id kb} {
   if {$id == 0x430 && $kb == 1024} { return 1024 }
   return 0
 }
+proc obstat {} { if {[catch {rd32 0x4002201C} ob]} { set ob [rd32 0x4002201C] }; return $ob }
+# Only when two reads agree: one garbled transfer must not start an unfinished write
+proc read_protected {} { return [expr {([obstat] & 2) != 0 && ([obstat] & 2) != 0}] }
 # The MCU is read twice where it does not fit at first, as one garbled transfer must not refuse the right one
 proc right_chip {} {
   global other_chip board_want
+  # First, as on such an MCU the flash size can't be read either (an HDS272S, issue #15). FMC_OBSTAT's SPC: a debugger
+  # can't read the flash, and taking the protection off wipes all of it
+  if {[read_protected]} { set other_chip 1; error "refused: this MCU is read-protected (FMC_OBSTAT [format 0x%08x [rd32 0x4002201C]])" }
   if {[catch {chip_id} is] || [chip_board [lindex $is 0] [lindex $is 1]] == 0} { set is [chip_id] }
   set id [lindex $is 0]; set kb [lindex $is 1]; set board [chip_board $id $kb]
   if {$board != 0 && $board_want != 0 && $board != $board_want} { set is [chip_id]; set id [lindex $is 0]; set kb [lindex $is 1]; set board [chip_board $id $kb] }
@@ -54,7 +60,8 @@ proc right_chip {} {
 # interrupts masked), in a tool's code in RAM, or without an app: the bootloader would then drop the power hold (PA1)
 proc may_run {} {
   global found_halted other_chip board_known board_app board_end
-  if {!$found_halted || $other_chip} { return 1 }  ;# nothing of ours was ever on another board
+  if {!$found_halted || $other_chip} { return 1 }  ;# nothing of ours was ever on another board, or on a read-protected one
+  if {[read_protected]} { return 1 }  ;# mcuflash.py resume, which asks nothing else first
   if {!$board_known} { catch { set is [chip_id]; set b [chip_board [lindex $is 0] [lindex $is 1]]; if {$b != 0} { board_is $b } } }
   set pc [core_reg 15]
   if {$pc < 0x08000000 || $pc >= $board_end} { return 0 }
@@ -72,7 +79,7 @@ proc let_go {} {
 proc let_go_once {} {
   if {![core_halted]} { return }
   halt
-  if {[may_run]} { resume } else { echo "left halted, as found: an unfinished write; write-app or restore-app finishes it" }
+  if {[may_run]} { resume } else { echo "left halted, as found: an unfinished write; write-app or restore-app finishes it (a cut-short spiflash.py or backup.py: run it again)" }
 }
 
 proc reading {body} {

@@ -20,7 +20,6 @@ static int16_t rec_s16(uint32_t off) { return (int16_t)rec16(off); }
 // Record offsets (fpga-registers.md, "Calibration record"); 2 bytes per range, range 0 = 10 mV ... 9 = 10 V
 #define REC_TRIM_CH1 0x282U   // reg 0x59, used as stored
 #define REC_TRIM_CH2 0x2A2U   // reg 0x5A with both channels on
-#define REC_TRIM_HALF 0x668U  // signed: reg 0x5A = 0x59 + this with CH1 alone (stock 0802317E)
 #define REC_POS_A_CH1 0x202U  // position DAC at -3 div (pos -75 counts); 0x242: at +3 div
 #define REC_POS_B_CH1 0x242U
 #define REC_POS_A_CH2 0x222U
@@ -170,9 +169,12 @@ static void bench(unsigned what) {
     if (scope_fe_bench) scope_fe_bench(what);
 }
 
+static bool single_done;  // stopped by a Single's completion, nothing run since
+
 // Every start or stop of the backend: it ends a Stop that waits for the capture under way
 static void hw_run(bool run) {
     sc.info.stopping = false;
+    if (run) single_done = false;
     scope_hw->run(run);
 }
 
@@ -333,7 +335,7 @@ SLOW void scope_init(void) {
     unsigned bad = cal_check(CAL_REC);
     sc.cal.ok = !(bad & CAL_BAD_FRONT);
     sc.cal.tdelay_ok = !(bad & CAL_BAD_TDELAY);
-    sc.cal.trim_half = sc.cal.ok ? rec_s16(REC_TRIM_HALF) : FB_TRIM_HALF;
+    sc.cal.trim_half = !sc.cal.ok ? FB_TRIM_HALF : cal_half_trim(CAL_REC);
     sc.cal.il_a = sc.cal.ok ? rec_s16(REC_IL_A) : FB_IL;
     sc.cal.il_b = sc.cal.ok ? rec_s16(REC_IL_B) : FB_IL;
     sc.cal.d0 = sc.cal.ok ? CAL_REC[REC_D0] : FB_D0;
@@ -406,6 +408,7 @@ void scope_poll(void) {
             scope_hw->layers();
             capture_note();
             if (single) {
+                single_done = true;
                 sc.info.singles++;
                 log_printf("single capture done (3E=1, 3C=%04X)", st.r3c);
             } else {
@@ -856,6 +859,12 @@ void scope_choose_sweep(enum scope_sweep s) {
     }
     sc.trig.sweep = s;
     log_printf("trigger sweep %s, applies at run", s == SCOPE_SWEEP_AUTO ? "AUTO" : s == SCOPE_SWEEP_NORMAL ? "NORMAL" : "SINGLE");
+}
+
+// The Trigger menu's Sweep row (OpenOSC c4a3617f): after a finished Single, Auto or Normal starts capturing at once
+SLOW void scope_menu_sweep(enum scope_sweep s) {
+    if (single_done && s != SCOPE_SWEEP_SINGLE) scope_set_sweep(s);
+    else scope_choose_sweep(s);
 }
 
 // A level of n counts at the channel's range, kept on the screen: a count is range / V/div rows, more than 1 at a fine one
@@ -1342,7 +1351,7 @@ SLOW void scope_set_tref(enum scope_tref r) {
     hoff_ps = 0;
     hoff_recompute();
     if (!roll_now()) hoff_commit();  // rolling: at the roll's end
-    log_printf("trigger point at %d %%", 50 - (int)tref_col / 3);
+    log_printf("trigger point at division %d of 12", 6 - (int)tref_col / COUNTS_PER_DIV);
 }
 
 void scope_hoff_home(void) { scope_set_hoff(tref_col); }

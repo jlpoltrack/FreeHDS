@@ -604,7 +604,7 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_TRIG_SOURCE: set_trig_source((int)v); break;
     case UI_TRIG_EDGE: scope_set_edge((enum scope_edge)v); break;
     case UI_TRIG_LEVEL: scope_set_trigger_mv((int)v); break;
-    case UI_TRIG_SWEEP: scope_choose_sweep((enum scope_sweep)v); break;
+    case UI_TRIG_SWEEP: scope_menu_sweep((enum scope_sweep)v); break;
     case UI_TRIG_COUPLING: scope_set_coupling((enum scope_trig_coupling)v); break;
     case UI_TRIG_SAVE: scope_ui_set_single_save(v != 0); break;
     case UI_TRIG_KIND:  // refused under stock's gateware, which shows no Type row
@@ -1237,6 +1237,7 @@ static void fill(ui_scope_view_t *v) {
         v->cur_ch = (uint8_t)(k + 1);
         memcpy(v->cur_x, cu->x, sizeof cu->x);
         memcpy(v->cur_y, cu->y, sizeof cu->y);
+        v->cur_trig_x = d.trig_x;
         v->cur_s_per_col = d.s_per_col;
         v->cur_v_per_count = (float)sk_tip_uv(&c[k]) / (1e6f * COUNTS_PER_DIV);
     }

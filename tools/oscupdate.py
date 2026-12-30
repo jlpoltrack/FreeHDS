@@ -18,7 +18,7 @@ tools/re/mcuflash.py write-app build/install.bin. BLE needs loader 0.2 or later 
 
 An FPGA image (packed by tools/gateware.py pack) goes to the running main image, which keeps it in its data flash and
 installs it by itself once that is safe (docs/gateware.md "By itself"). It is sent in windows of lines as below; cut short, the
-scope holds no image and this is run again. --fpga-stock needs no screen: it is the way back if one of ours leaves it dark. Given with a firmware, both must be for the same FPGA register map, or nothing is sent.
+scope holds no image and this is run again. A scope where Owon's image was chosen (Restore Stock) gets none without --anyway. --fpga-stock needs no screen: it is the way back if one of ours leaves it dark. Given with a firmware, both must be for the same FPGA register map, or nothing is sent.
 
 The loader says where the main image goes with :LOADer:LAYout? (layout V3, loader V21 and later), and the image is
 checked against it before anything is sent. One app.bin suits every board: a scope with a 512 KB MCU takes it whole at
@@ -94,11 +94,13 @@ def connect(timeout_s: float = 10.0) -> hds25s.HDS25S:
 
 def idn_retry(s: hds25s.HDS25S, tries: int = 4) -> str:
     """*IDN? over BLE, where a hand-off may cost the first line (the USART restarts), and a cut-short
-    run's last reply can arrive first (a bare byte count): only a reply with commas is an identity."""
+    run's last reply can arrive first (a byte count, an error with its text): only a name of ours is taken at
+    once. Anything else with a comma is given back only if it stays."""
+    idn = ""
     for i in range(tries):
         try:
             idn = s.idn()
-            if "," in idn:
+            if idn_is_loader(idn) or hds25s.is_open_idn(idn) or ("," in idn and i == tries - 1):
                 return idn
         except hds25s.HDS25SError:
             if i == tries - 1:
@@ -152,11 +154,23 @@ def clear_errors(s: hds25s.HDS25S):
             break
 
 
+def only_freehds(idn: str):
+    """Ends the tool on a scope that isn't FreeHDS's (stock, OpenOSC): it gets no command of ours. A loader is ours."""
+    if not idn_is_loader(idn) and not hds25s.is_open_idn(idn):
+        raise SystemExit(f"not a FreeHDS scope: {idn}. Nothing sent; the first install needs a probe (tools/re/mcuflash.py)")
+
+
 def into_loader() -> hds25s.HDS25S:
     s = connect()
-    if is_loader(s):
+    idn = s.idn()
+    if idn_is_loader(idn):
         return s
-    print(f"main image: {s.idn()}; into the loader")
+    try:
+        only_freehds(idn)
+    except SystemExit:
+        s.close()
+        raise
+    print(f"main image: {idn}; into the loader")
     s.write(":SYSTem:LOADer")
     s.close()
     time.sleep(1.0)
@@ -171,6 +185,7 @@ def into_loader_ble(s: hds25s.HDS25S) -> str:
     idn = idn_retry(s)
     if "loader" in idn:
         return idn
+    only_freehds(idn)
     print(f"main image: {idn}; into the loader")
     s.write(":SYSTem:LOADer")  # no reply, as over USB
     time.sleep(1.0)
@@ -306,19 +321,39 @@ def sort_files(paths: list[Path]) -> list[Path]:
     return [paths[fpga.index(False)], paths[fpga.index(True)]]
 
 
-def store_fpga(s, data: bytes, window: int = WINDOW, say=print, sleep=time.sleep):
-    """Sends a packed FPGA image to the main image S is connected to."""
+def stock_chosen(s) -> str | None:
+    """What AUTO? says while a lasting choice keeps our image off (docs/gateware.md); None: no such choice, or a firmware
+    without the command."""
+    try:
+        on, _, text = s.query(":SYST:GATE:AUTO?").partition(",")
+    except hds25s.HDS25SError:
+        return None
+    return text if on == "0" else None
+
+
+def store_fpga(s, data: bytes, window: int = WINDOW, say=print, sleep=time.sleep, anyway: bool = False):
+    """Sends a packed FPGA image to the main image S is connected to; not against a lasting choice of what is there
+    (Restore Stock), which a new image would end, unless ANYWAY."""
     img, build, version = fpga_package(data)
     crc = zlib.crc32(img)
-    if idn_is_loader(idn_retry(s)):
+    idn = idn_retry(s)
+    if idn_is_loader(idn):
         raise SystemExit("the loader runs: the FPGA image goes to the main image, start that first (power off and on)")
+    only_freehds(idn)
+    held_back = stock_chosen(s)
+    chosen = "the scope keeps the FPGA image it has, by an earlier choice (Restore Stock, or a computer wrote its FPGA flash)" \
+        + (f": {held_back}" if held_back not in (None, "", "-") else "")
     try:
         held = s.query(":SYST:GATE:STOR?")
     except hds25s.HDS25SError:
         raise SystemExit("this firmware takes no FPGA image: update it first (app.bin)") from None
     if held == f"{len(img)},{crc:08X},{build:08X},{version}":
+        if held_back is not None:  # sending the same one again would not end the choice (gwauto.c)
+            raise SystemExit(f"{chosen}. Image {build:08X} is stored on it already; to install it: System > FPGA image > Install FreeHDS")
         say(f"FPGA image {build:08X} is on the scope already")
         return
+    if held_back is not None and not anyway:
+        raise SystemExit(f"{chosen}. Our image isn't sent; --anyway sends it and ends that choice")
     end = time.monotonic() + FPGA_INSTALL_S
     while s.query(":SYST:GATE:INST?").startswith("busy"):
         if time.monotonic() > end:
@@ -370,8 +405,10 @@ def store_fpga(s, data: bytes, window: int = WINDOW, say=print, sleep=time.sleep
 
 def fpga_stock(s, say=print, sleep=time.sleep):
     """Has the main image S is connected to put stock's FPGA image back, and waits for it."""
-    if idn_is_loader(idn_retry(s)):
+    idn = idn_retry(s)
+    if idn_is_loader(idn):
         raise SystemExit("the loader runs: the main image does this, start that first (power off and on)")
+    only_freehds(idn)
 
     def state() -> list[str]:
         return s.query(":SYST:GATE:INST?").split(",", 3)
@@ -572,12 +609,12 @@ def update_ble(img: bytes, name: str, window: int = WINDOW, hex_mode: bool = Fal
         s.close()
 
 
-def update(path: Path, ble: str | None = None, window: int = WINDOW, hex_mode: bool = False):
+def update(path: Path, ble: str | None = None, window: int = WINDOW, hex_mode: bool = False, anyway: bool = False):
     img = path.read_bytes()
     if img.startswith(FPGA_MAGIC):
         s = hds25s.HDS25S(ble=ble, timeout_ms=BLE_REPLY_MS) if ble else connect()
         try:  # over USB a line at a time, each answered
-            store_fpga(s, img, effective_window(window, WINDOW) if ble else FPGA_LINE)
+            store_fpga(s, img, effective_window(window, WINDOW) if ble else FPGA_LINE, anyway=anyway)
         finally:
             s.close()
         return
@@ -643,6 +680,7 @@ def main() -> int:
                     "firmware goes first)")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--fpga-stock", action="store_true", help="put stock's FPGA image back (no file)")
+    ap.add_argument("--anyway", action="store_true", help="send the FPGA image although Owon's was chosen on the scope (Restore Stock)")
     ap.add_argument("--ble", action="store_true", help="through the BLE bridge inside the scope")
     ap.add_argument("--ble-name", default=BLE_NAME, help=f"the bridge's BLE name (default {BLE_NAME})")
     ap.add_argument("--window", type=int, default=WINDOW, help=f"BLE: image bytes between acks (default {WINDOW}, "
@@ -661,8 +699,13 @@ def main() -> int:
     elif args.status or not args.image:
         status(ble)
     else:
-        for path in sort_files(args.image):
-            update(path, ble, args.window, args.hex)
+        for i, path in enumerate(sort_files(args.image)):
+            try:
+                update(path, ble, args.window, args.hex, args.anyway)
+            except (SystemExit, hds25s.HDS25SError):
+                if i:
+                    print("The firmware is updated; the FPGA image was not sent:")
+                raise
     return 0
 
 

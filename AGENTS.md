@@ -67,7 +67,7 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   shares the USB IDs).
   Both SWD writers hold the watchdog before they halt the core (`tools/re/swd_guard.tcl`, `gd32.ts` `contact`), keep PA1 high, reset only the core (VECTRESET; never SYSRESETREQ or nRESET) and refuse any page
   outside `0x0800C800`-`0x0807CFFF` (1 MB, `mcuflash.py` alone: `0x0800D000`-`0x0807CFFF`, and to `0x0807FFFF` when it restores stock there), and to install on a model outside `MODEL_RE` (the 100 and 200 MHz boards have
-  another ADC: `docs/models.md`), or on any MCU but the file's board's (device ID `0x414` with 512 KB, `0x430` with 1024 KB; the flasher's SWD install takes the first alone); change them together. `write-app` takes only
+  another ADC: `docs/models.md`), or on any MCU but the file's board's (device ID `0x414` with 512 KB, `0x430` with 1024 KB; the flasher's SWD install takes the first alone). Both install only with a backup of that scope (`write-app` `--no-backup` aside) and restore only a dump with its bootloader; change them together, with a test on each side (`test_swd_guard.py`, `check-swd.mts`). `write-app` takes only
   a complete V3 `install.bin` or `install-1mb.bin`, `write-stage0` rewrites only stage 0, and only where a loader slot it can start is installed, `restore-app` writes a full dump (512 KB or 1 MB); halting stock and
   erasing under it hung the algorithm and powered the scope off (2026-11-29). Never erase the loader slots or stage 0 by
   hand. Never build or publish an Owon `.upp`: Owon's bootloader erases stock first, so no backup is possible.
@@ -178,8 +178,9 @@ Commands, UI and code:
 - **No GigaDevice library code** (its licence forbids open-source combination): registers go into `src/gd32f303.h`
   from the User Manual. **GPL-3.0**: copied OpenOSC files keep their notices and source commit; CMSIS Core (Apache-2.0)
   is fetched into `third_party/`, never committed.
-- **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests); run
-  `tools/release_check.sh` once before anything but Markdown is merged into `main`, and before a release (work goes on short branches from `main`;
+- **Our code builds warning-free** (`-Wall -Wextra -Werror`, clang and gcc-16 for the host tests). Before
+  anything but Markdown is merged into `main`, either GitHub's check passes on the pushed branch (`gh workflow run ci.yml --ref <branch>`) or
+  `tools/release_check.sh` runs once here; a release always gets `release_check.sh`, with the dump (work goes on short branches from `main`;
   `gateware` was deleted after 0.21.1, owner 2026-12-21); a change confined to `flasher/` and its Pages workflow needs only
   `npm --prefix flasher ci`, `run build` and `run check` (Node 23.6 or newer), then goes to `main` at once, where the page deploys (owner,
   2026-12-21: web-only updates in minutes; the workflow runs the checks again); one confined to the meter's or the generator's files takes

@@ -440,6 +440,24 @@ static void fine_timebase(struct settings s, bool ours) {
     CHECK(r.timebase == 9 && r.vernier == 1 && r.tb_fine[0] == 0 && r.tb_fine[1] == 0);
 }
 
+// Trig point Left and Right stood at 120 columns up to 0.26.0: a position saved there goes to the new place, any other stays
+static void trig_place(struct settings s) {
+    static const struct { uint8_t tref; int32_t hoff, want; const char *name; } at[] = {
+        {1 + SCOPE_TREF_LEFT, 120, 125, "left"}, {1 + SCOPE_TREF_RIGHT, -120, -125, "right"}, {1 + SCOPE_TREF_LEFT, 119, 119, "left"},
+        {1 + SCOPE_TREF_LEFT, -120, -120, "left"}, {0, 120, 120, "center"}, {1 + SCOPE_TREF_LEFT, 125, 125, "left"},
+    };
+    s.vernier = 0, s.tb_fine[0] = s.tb_fine[1] = 0, s.timebase = 9;
+    for (unsigned i = 0; i < sizeof at / sizeof at[0]; i++) {
+        s.tref = at[i].tref, s.hoff = at[i].hoff;
+        CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+        settings_init(MODE_SCOPE);
+        CHECK(scope_hoff_setting() == at[i].want && strcmp(text_value("trigger_point="), at[i].name) == 0);
+    }
+    s.tref = 0, s.hoff = 0;
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+    settings_init(MODE_SCOPE);
+}
+
 // Display > Interpolation in the switches block's former spare byte: 1 Linear, anything else the default, Sinc; under
 // ours applied and stored as changed, under stock's kept
 static void interpolation(struct settings s, bool ours) {
@@ -895,6 +913,7 @@ int main(void) {
     interpolation(s, true);
     thin_trace(s, true);
     fine_timebase(s, true);
+    trig_place(s);
     positions(true);
     fine_vdiv(s, true);
     uart_trigger(s);
@@ -999,6 +1018,7 @@ int main(void) {
     interpolation(s, false);
     thin_trace(s, false);
     fine_timebase(s, false);
+    trig_place(s);
     positions(false);
     fine_vdiv(s, false);
     printf("%d checks, %d failures\n", checks, failures);

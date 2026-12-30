@@ -137,8 +137,8 @@ step's width. The footer's former `EMU` tag (values only from the emulator) is g
 `cal.c` makes it negative (5 ns-100 ns, depending on the position) the FPGA puts the trigger up to 255 samples later,
 -6 giving 250 (fitted on 66 positions within half a sample). With `24` that large the record's first ~190 samples
 are from before this capture (older samples, then a flat stretch); the screen and the rest of the record are right.
-Stopped, it is the capture's position that counts, not a pan's. The position is `tref_col` (Timebase > Trig point: 120,
-0 or -120 columns) plus a time: only the time is rescaled when the timebase changes (`hoff_recompute`), except in a stopped zoom of our gateware, which keeps the screen's middle: `scope_set_timebase` then moves the time by the reference's columns at the two timebases (owner, 2026-12-20). `TIM:OFFS` is in seconds at 25 columns a
+Stopped, it is the capture's position that counts, not a pan's. The position is `tref_col` (Timebase > Trig point: 125,
+0 or -125 columns, 120 up to 0.26.0) plus a time: only the time is rescaled when the timebase changes (`hoff_recompute`), except in a stopped zoom of our gateware, which keeps the screen's middle: `scope_set_timebase` then moves the time by the reference's columns at the two timebases (owner, 2026-12-20). `TIM:OFFS` is in seconds at 25 columns a
 division (0.10 used 30, which moved the trace 1.2 times as far).
 
 **Fast timebases, screen readout and frequency** (checked on the scope with a 40 MHz sine, 2026-11-30). The display is
@@ -260,7 +260,8 @@ the datasheet allows +-1.5 % FS gain and +-15 mV offset match.
 alone; `B2` with CH2 alone) is an offset correction for the second half, computed by `08023338` from two record words
 (+0x4B0 at -75 counts position, +0x4B8 at +75, linear between; -9 and -9 here): a function of position only, not of
 V/div, whole counts, with the clip limits `B4`-`B7` symmetric around it. `5A` is the second half's trim: CH1's per-range
-value (`59`) plus one record word (+0x668, -15 here), also not per range. `D0` is the "clock phase" item of the factory
+value (`59`) plus one record word (+0x668, -15 here), also not per range, and only where the record's byte +0x1E6 is `55`: without it both halves get `59`
+(V3.3.3 `080162E8`, V8.6.4 `080167BE`; `cal_half_trim`). `D0` is the "clock phase" item of the factory
 menu (`08011C10`): a signed byte, +-64, record +0x1EA (+0x12 here), written with the `D1` strobe.
 
 **What it leaves** (loopback, 8 records a case, the owner's bench notes, `results/interleave.md`): a gain difference of 1.2-1.5 % on every
@@ -627,7 +628,14 @@ session itself isn't touched. Where it has no room (`ui_meter_shows_live`) it is
 top as before). `trend_tick` samples the reading shown every 20 ms (U15 converts about twice a second; the frames repeat the
 conversion), and `meterfmt_trend_step` closes a column when its time is up: numbers give the bar, only OL an OL mark, only gaps a gap.
 A hold stops the sampling, and the first sample after it closes one column and starts a fresh one (no catching up). A change of
-span, function, relative, Back or Clear restarts the ring. The span is saved (settings block at offset 120).
+span, function, relative, Back or Clear restarts the ring; a range chosen by hand clears the statistics alone (`by_range`; owner, 2026-12-29). The span is saved (settings block at offset 120).
+
+**Range steps by Up and Down** (`meter_range_nudge`, `meterfmt_range_next`): U15 knows only `03` (from autorange: manual in the same range; then the next range, round after the last) and `06`. So a step sends `03`
+until the frames show the range sought in manual, 500 ms and two frames apart as the seek of `RANG`, but without its `06` first, which would start from the signal's range. Down is all the way round: in the model
+(`test_meter_range.c`) 3.5 s at most in ohms. A press during a step moves the goal on. A range U15 turns out not to have ends the step once it is back at the first. Measured on an HDS242S, leads open
+(2026-12-30): U15 goes round in DC V and AC V (ranges 1-2-3-4-1) and ohms (0 to 6, then 0); Up takes 0.5 s (1.0 s from autorange), Down 1.5 s in volts and 3.0 s in ohms
+(3.5 s from autorange). **In capacitance it ignores `03`**: it stays in range 0 on autorange. So capacitance counts as a function
+without ranges to choose (`meterfmt_has_ranges`; owner, 2026-12-30): no key or `RANG` sends `03` there, while the top bar still shows AUTO and U15's range. Not tried with a capacitor connected.
 
 **Range changes by U15 itself** (OpenOSC #151: the first frame after an autorange switch can be 0 or the old digits at the new
 scale). `meterfmt_rangewatch` compares each frame's range index (and, for two numbers, its decimals) with the frame before and

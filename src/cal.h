@@ -22,6 +22,7 @@ enum {
     CAL_BAD_GEN = 1U << 2,     // generator ranges, amplitude and offset points, flatness
     CAL_BAD_TDELAY = 1U << 3,  // trigger-delay table rows 0-2, or a model whose branches aren't modelled
 };
+int16_t cal_half_trim(const uint8_t *r);  // reg 5A less 59 with one channel on; 0 where the unit has none
 unsigned cal_check(const uint8_t *rec);
 
 struct cal_gen {

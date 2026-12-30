@@ -116,6 +116,7 @@ typedef struct {
     uint8_t cur_ch;          // channel the voltage cursors read: 1 or 2
     int16_t cur_x[2];        // time cursors, 0-UI_CURSOR_COLS: grid line to grid line, 150 the centre
     int16_t cur_y[2];        // voltage cursors, counts above the centre, -100..100
+    int32_t cur_trig_x;      // the time cursors' zero: TRIG_X, not limited to near the screen
     float cur_s_per_col;     // seconds per column: timebase / 25
     float cur_v_per_count;   // volts per row of CUR_CH at the probe tip
     uint8_t refs;            // bit n: reference Rn+1 drawn (its points from the reader set by ui_scope_ref_reader)

@@ -303,7 +303,7 @@ static int q_show(const scpi_req_t *req, scpi_out_t *out) {
 enum { M_DISP, M_CHAN, M_ACQ, M_MEAS, M_DMM };
 enum { ROW_VIEW_SHIFT = 0xEF };  // DISP's POSITION<n>: no menu row (UI ids end below it), a fixed number
 enum { ROW_METER_REL = 0xF0, ROW_METER_RESET, ROW_METER_LOG, ROW_METER_LOGINT, ROW_METER_WARN, ROW_METER_WARNDC,
-       ROW_METER_WARNAC, ROW_METER_WARNCOLOR, ROW_METER_DBM, ROW_METER_DIODE };  // the meter's rows, not the scope's menu
+       ROW_METER_WARNAC, ROW_METER_WARNCOLOR, ROW_METER_DBM, ROW_METER_DIODE, ROW_METER_CLAMP };  // the meter's rows, not the scope's menu
 #define CHAN_STEP (UI_CH2_ON - UI_CH1_ON)        // CHAN2's id is CHAN1's plus this
 
 // LOGINTERVAL's reply names, as released (the menu writes them without the space: ui_log_intervals)
@@ -354,6 +354,10 @@ static const struct cont meas_rows[] = {
     {"BASIS", UI_MEAS_SPAN, ui_span_names, 0, 0},
     {NULL, 0, NULL, 0, 0},
 };
+// OpenOSC's scales (9fe22c87); ours after them: the factor of CLAMPFACTOR, when it is none of these
+static const char *const clamp_scales[] = {"Off", "100 mV/A", "10 mV/A", "1 mV/A", "Custom", NULL};
+enum { CLAMP_CUSTOM = 4 };  // less a preset's index (meterclamp.h) gives its scale, and back
+
 static const struct cont dmm_rows[] = {
     {"RELATIVE", ROW_METER_REL, off_on, 0, 0},
     {"RESETSTATISTICS", ROW_METER_RESET, NULL, 0, 0},
@@ -375,8 +379,8 @@ static const struct cont dmm_rows[] = {
     {"LOOPNAMUR", UI_METER_LOOP_NAMUR, off_on, 0, 0},
     {"LOOPDIGITS", UI_METER_LOOP_DIGITS, loop_digits, 0, 0},
     {"LOOPRESET", UI_METER_LOOP_RESET, NULL, 0, 0},
-    {"CLAMP", UI_METER_CLAMP, off_on, 0, 0},  // a current clamp, ours: OpenOSC has none
-    {"CLAMPPRESET", UI_METER_CLAMP_PRESET, meterclamp_preset_names, 0, 0},
+    {"CLAMP", ROW_METER_CLAMP, clamp_scales, 0, 0},
+    {"CLAMPPRESET", UI_METER_CLAMP_PRESET, meterclamp_preset_names, 0, 0},  // ours: the factor alone, on or off
     {"CLAMPFACTOR", UI_METER_CLAMP_FACTOR, NULL, METERCLAMP_MIN, METERCLAMP_MAX},  // hundredths of a mV/A
     {"ALARM", UI_METER_ALARM, meteralarm_mode_names, 0, 0},  // the limit alarm, ours as well
     {"ALARMUNIT", UI_METER_ALARM_UNIT, meteralarm_scpi_units, 0, 0},
@@ -450,6 +454,9 @@ static int32_t row_value(uint16_t id) {
     if (id == ROW_METER_WARNCOLOR) return (int32_t)meter_ui_hv_colour();
     if (id == ROW_METER_DBM) return (int32_t)meter_ui_dbm_ref();
     if (id == ROW_METER_DIODE) return meter_diode_beep();
+    if (id == ROW_METER_CLAMP) {
+        return meter_ui_setting(UI_METER_CLAMP) ? CLAMP_CUSTOM - meter_ui_setting(UI_METER_CLAMP_PRESET) : 0;
+    }
     if (meter_ui_row(id)) return meter_ui_setting(id);
     return scope_ui_setting(id);
 }
@@ -555,6 +562,11 @@ static int s_cont(const scpi_req_t *req) {
     }
     if (id == ROW_METER_WARNCOLOR) return meter_ui_set_hv_colour((unsigned)v) ? SCPI_OK : ERR_RANGE;
     if (id == ROW_METER_DBM) return meter_ui_set_dbm_ref((unsigned)v) ? SCPI_OK : ERR_RANGE;
+    if (id == ROW_METER_CLAMP) {
+        if (v > 0 && v < CLAMP_CUSTOM) meter_ui_set_setting(UI_METER_CLAMP_PRESET, (int32_t)(CLAMP_CUSTOM - v));
+        meter_ui_set_setting(UI_METER_CLAMP, v != 0);
+        return SCPI_OK;
+    }
     if (id == ROW_METER_DIODE) {
         meter_set_diode_beep(v != 0);
         return SCPI_OK;
