@@ -475,7 +475,7 @@ static void meter_screens(const char *dir) {
     meter_view("4-20mA", 3, "", "12.000", "mA");
     mv.jack = "mA jack";
     mv.current = mv.big = true;
-    mv.key_value[3] = "DC/AC/Loop";
+    mv.key_value[3] = "DC/AC/4-20";
     strcpy(mv.loop, "30.0" UI_DEGREE "C 50.0%");
     ui_meter_draw(&mv);
     save(dir, "meter-loop");
@@ -1584,6 +1584,25 @@ int main(int argc, char **argv) {
     view.cur_v_per_count = 0.04f;
     scope_screen();
     save(argv[1], "scope-cursors");
+    view.cur_sel = 1;  // T2's time instead, from a trigger 2 div left of the centre
+    view.trig_x = -50, view.cur_trig_x = -50;
+    strcpy(view.key_value[3], "T2");
+    scope_screen();
+    save(argv[1], "scope-cursors-t2");
+    view.trig_hidden = true;  // rolling
+    scope_screen();
+    save(argv[1], "scope-cursors-roll");
+    view.trig_hidden = false;
+    view.cur_x[0] = 299, view.cur_x[1] = 0;  // the widest texts
+    view.cur_y[0] = -100, view.cur_y[1] = 100;
+    view.cur_trig_x = 400;
+    view.cur_s_per_col = 88.8e-9f, view.cur_v_per_count = 0.4e-3f;
+    scope_screen();
+    save(argv[1], "scope-cursors-wide");
+    view.cur_x[0] = 75, view.cur_x[1] = 175;
+    view.cur_y[0] = 95, view.cur_y[1] = 5;
+    view.cur_s_per_col = 1e-3f / 25, view.cur_v_per_count = 0.04f;
+    view.trig_x = 0, view.cur_trig_x = 0;
     view.cur_sel = 2;
     strcpy(view.key_value[3], "T1+2");
     view.key_title[3] = "Cursor";  // as scope_ui.c titles F4 with the cursors on

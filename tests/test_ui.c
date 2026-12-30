@@ -238,6 +238,9 @@ static void test_fmt(void) {
     CHECK(!strcmp(ui_fmt_si(s, 10000, "V"), "10.00kV") && !strcmp(ui_fmt_si(s, -40000, "V"), "-40.00kV"));  // 1000X probes
     CHECK(!strcmp(ui_fmt_si_short(s, 10000, "V"), "10kV") && !strcmp(ui_fmt_si_short(s, 2500, "V"), "2.5kV"));
     CHECK(!strcmp(ui_fmt_si(s, 2.5e-3, "s"), "2.500ms"));
+    CHECK(!strcmp(ui_fmt_si3(s, -3e-3f, "s"), "-3.00ms") && !strcmp(ui_fmt_si3(s, 250, "Hz"), "250Hz"));
+    CHECK(!strcmp(ui_fmt_si3(s, 888.8e-6f, "s"), "889" UI_MICRO "s") && !strcmp(ui_fmt_si3(s, 0, "V"), "0.00V"));
+    CHECK(!strcmp(ui_fmt_si3(s, 999.6f, "Hz"), "1.00kHz") && !strcmp(ui_fmt_si3(s, 11.96e-3f, "s"), "12.0ms"));
     CHECK(!strcmp(ui_fmt_si(s, 1e-6, "s"), "1.000" UI_MICRO "s"));
     CHECK(!strcmp(ui_fmt_si(s, 4e-7, "s"), "400.0ns"));
     CHECK(!strcmp(ui_fmt_si(s, 125e6, "S/s"), "125.0MS/s"));
@@ -851,10 +854,10 @@ static void test_strips_patches(void) {
             }
             CHECK(uneven == 0 && black > 60 && clear > 60 && black + clear == UI_GRID_W - 3);
             CHECK(gfx_get(UI_GRID_X + UI_GRID_W - 2, y0 + 5) == UI_CLEAR);
-            if ((two & 2) && r < 2) {  // the cursors' third column: empty beside the times, dV below
+            if ((two & 2) && r < 2) {  // the cursors' third column: 1/dT, dV below
                 int third = 0;
                 for (int x = 215; x < UI_GRID_X + UI_GRID_W - 1; x++) third += gfx_get(x, y0) == UI_BLACK;
-                CHECK((third > 0) == (r == 1));
+                CHECK(third > 0);
             }
         }
     }

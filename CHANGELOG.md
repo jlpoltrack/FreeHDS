@@ -21,13 +21,38 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - **`oscupdate.py` and the browser flasher pick the FPGA image for the scope's model:** given both boards' images they send the right one, and never one board's to the other.
 - **A wrong frequency on a slow signal**, from a single false edge in the counter's gate (2 Hz read as 7.8 to 947 Hz on the HDS2202S), gives way to the screen's period or to no value, or is marked `~` where the screen can't tell, with FreeHDS's FPGA image on every model. On the HDS2202S signals above 62.5 MHz read right at 1 us/div and faster; at slow timebases they still read too low ([docs/hds2202s.md](docs/hds2202s.md#frequencies-above-625-mhz)).
 - **The host tools find libusb on Windows** where none is on the `PATH`, from the package `libusb-package`, which `tools/requirements.txt` installs there; without it they say what is missing.
+- **New arrow keys on the meter screen:** HOR changes between the big and the trend view; Up and Down take the next higher or lower range (Measure still steps, Auto goes back to autorange); Left and Right set the
+  trend's span in the trend view only, with a toast ([user guide](docs/user-guide.md)). Down and Up showed and hid the trend before.
+- **Capacitance has no ranges to choose any more:** the meter chip ignores the command there. Measure does nothing, and for hosts `RANG` and `AUTO OFF` answer `-221` at once, not after 4 s in vain; `SYST:DMM:RANG:LIST?` is `0`.
+- **The meter's trend goes on when the range is changed by hand**; it was started again. Min, Avg and Max still start again.
+- **For hosts: `DEC:PROT MIDI`**, OpenOSC's new decoder, is named among those not built: `-224`. Its bytes read as UART at 31250 baud, 8N1 ([scpi.md](docs/scpi.md)).
 - **The meter's HOLD, AUTO HOLD and REL show in the current functions too**, after `CURRENT` and the jack: a held or relative current looked live before.
 - **What the leads read while a reading is held:** beside HOLD and AUTO HOLD, `LIVE` with the live reading (`LIVE 12.351`), in the big view
   ([user guide](docs/user-guide.md#live-beside-hold)).
 - **The limit alarm's limits stand on the meter screen** while it watches and the row has room: `<11.5 >12.6V`.
 - **Min, Avg and Max stand at the same places in the same font in every meter function:** the row shrank and moved where the unit is wide (mA against A). In the big view the unit is now above the
   row and N is gone; the trend view keeps N, `123k` from 100,000. A value from a much higher range than the reading's is shortened (`4.71MΩ`).
+- **For hosts: the current clamp's command is OpenOSC's now.** `SYST:DMM:CONT CLAMP` takes `1` 100 mV/A, `2` 10 mV/A, `3` 1 mV/A (`1` was On with the factor set, which is `4` now), and while it is on `MEAS?`, `READ?`,
+  `FUNC?` and `SYST:DMM:RES?`, `STAT?` and `RANG:LIST?` answer in amperes, not volts ([scpi.md](docs/scpi.md#meter)). The menu is unchanged.
 - **Fixed:** a low battery's red icon couldn't be seen on the red bar of the current functions.
+- **Fixed:** F4's label in the current functions was cut off at its right edge: it reads `DC/AC/4-20` now, not `DC/AC/Loop`.
+- **After a finished Single, Auto or Normal chosen in the Trigger menu's Sweep starts capturing at once**, as OpenOSC; F3 and `TRIG:SWE` still keep the record until Run.
+- **Cursors: the time of T1 or T2 from the trigger** stands beside dT, after OpenOSC's a84db4ca: T2's while the arrows move T2, else T1's. The cursors' values have three digits, not four (a line's step is 1/25 of a division), and always two rows.
+- **For hosts: `CHAN<n>:UNIT`**, OpenOSC's probe type: `VOLT` here (`AMP` is `-241`), and `ACQ:SETT?` ends with the two channels' ([scpi.md](docs/scpi.md)).
+- **For hosts: `TRIG:HOLD` is OpenOSC's command too now**; ours is unchanged, 0 to 1 s where OpenOSC takes 100 µs to 10 s ([scpi.md](docs/scpi.md#scope)).
+- **Trig point Left and Right stand on a grid line**, one of the 12 divisions in from the side; as 10 % and 90 % they fell between two lines (Timebase > Trig point; `TIM:REF` keeps its words, `TIM:OFFS` there is 5 divisions,
+  not 4.8).
+- **Fixed: a scope whose factory never set the trim for one channel alone lost its whole front-end calibration** to our stand-in values: what lies in that trim's place was taken for a damaged record. As Owon's firmware,
+  FreeHDS now looks at it only where the record says it is set (from an owner's HDS272S record, issue #15).
+- **The browser flasher and the SWD tools say when a scope's MCU is read-protected**, and stop before anything is written: it can't be backed up, so FreeHDS can't be installed. Such a scope could be
+  taken for one in an unfinished write, with the advice to install or restore. Owon's V3.3.3 to V5.7.1 switch that
+  protection on by themselves ([models.md](docs/models.md#stock-firmware-that-read-protects-the-mcu)). Confirmed on an owner's HDS272S with V3.3.3 (issue #15), where
+  the flash's size can't be read either, so the command-line tools stopped with a read error instead: fixed.
+- **The command-line tools check what the browser flasher does:** `mcuflash.py write-app` wants a backup of the connected scope (those in `out/backup`, or `--backup`; `--no-backup` goes without);
+  `restore-app` refuses a dump with another bootloader, `--force` too; the SPI flash read refuses a scope with no firmware to start again; `oscupdate.py` sends nothing but `*IDN?` to a scope that isn't
+  FreeHDS's, and no FPGA image after Restore Stock without `--anyway` (one that is stored already is installed from the scope's menu).
+- **An install by probe that was cut short, without a backup from before, can be finished:** `backup.py` keeps the MCU's flash alone there and prints the command that goes on with it.
+- **The browser flasher starts a scope again that the probe stopped on contact** also when it is a newer HDS242S (1 MB MCU) or read-protected. It still refuses to install on either.
 - Nothing else changes on the other models: the same register writes in the same order, the same loader (V28).
 
 ## 0.26.0 (2026-12-25)

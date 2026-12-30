@@ -8,6 +8,7 @@
 #include "board.h"
 #include "meter.h"
 #include "meter_scpi.h"
+#include "meterclamp.h"
 #include "scpi.h"
 
 static int failures, checks;
@@ -253,7 +254,8 @@ static void test_jack(void) {
     CHECK_STR(meterfmt_jack(METER_DCMA), "mA jack");
     CHECK_STR(meterfmt_jack(METER_ACMA), "mA jack");
     for (int f = 0; f < METER_FUNC_COUNT; f++) CHECK((meterfmt_jack((enum meter_func)f) != 0) == meterfmt_is_current((enum meter_func)f));
-    CHECK(meterfmt_has_ranges(METER_DCV) && meterfmt_has_ranges(METER_OHM) && meterfmt_has_ranges(METER_CAP));
+    CHECK(meterfmt_has_ranges(METER_DCV) && meterfmt_has_ranges(METER_OHM));
+    CHECK(!meterfmt_has_ranges(METER_CAP));  // U15 ignores 0x03 there
     CHECK(!meterfmt_has_ranges(METER_DIODE) && !meterfmt_has_ranges(METER_CONT) && !meterfmt_has_ranges(METER_DCA) && !meterfmt_has_ranges(METER_FREQ));
 }
 
@@ -608,6 +610,14 @@ enum meter_func meter_target(void) { return target; }
 static bool loop_view;  // meter_ui.c's loop view: on only with mA DC the target
 bool meter_ui_loop(void) { return loop_view && target == METER_DCMA; }
 void meter_ui_set_loop(bool on) { loop_view = on && target == METER_DCMA; }
+static int32_t clamp;  // meter_ui.c's current clamp: its factor, 0 off
+int32_t meter_ui_clamp_in(enum meter_func f) { return clamp && meterclamp_takes(f) ? clamp : 0; }
+int32_t meter_ui_session(struct meter_session *s) {
+    meter_session(s);
+    int32_t k = meter_ui_clamp_in(s->func);
+    if (k) meterclamp_session(s, k);
+    return k;
+}
 uint32_t board_millis(void) { return now_ms += 100; }
 void board_watchdog_feed(void) {}
 
@@ -776,6 +786,23 @@ static void test_scpi(void) {
     EXPECT_PREFIX("SYST:DMM:RES?", "0,2.948000e+00,0,NAN,0,3,");
     EXPECT("SYST:DMM:RANG:LIST?", "5,2.000000e-01,2.000000e+00,2.000000e+01,2.000000e+02,1.000000e+03\n");
     CHECK(strlen(run("SYST:DMM:PACK?")) == 2 * METER_FRAME_LEN + 1);  // the frame in hex
+    // a current clamp: everything in amperes, as OpenOSC (its docs/SCPI_DESKTOP.md "Multimeter current clamp")
+    EXPECT_PREFIX("SYST:DMM:STAT?", "1,2.948000e+00,2.948000e+00,2.948000e+00,1,");
+    clamp = 10000;  // 100 mV/A
+    EXPECT("MEAS?", "2.948000e+01\n");
+    EXPECT("FUNC?", "\"CURR\"\n");
+    EXPECT("RANG?", "3\n");
+    EXPECT_PREFIX("SYST:DMM:RES?", "6,2.948000e+01,0,NAN,0,3,");
+    EXPECT_PREFIX("SYST:DMM:STAT?", "1,2.948000e+01,2.948000e+01,2.948000e+01,2,");
+    EXPECT("SYST:DMM:RANG:LIST?", "5,2.000000e+00,2.000000e+01,2.000000e+02,2.000000e+03,1.000000e+04\n");
+    target = METER_ACMV;
+    EXPECT("FUNC?", "\"CURR AC\"\n");
+    EXPECT("SYST:DMM:RANG:LIST?", "1,2.000000e+00\n");
+    target = METER_OHM;  // no other function takes it
+    EXPECT("FUNC?", "\"RES\"\n");
+    target = METER_DCV;
+    clamp = 0;
+    EXPECT("MEAS?", "2.948000e+00\n");
     link_state = METER_LINK_STALLED;
     EXPECT_ERR("MEAS?", -230);
     EXPECT_PREFIX("SYST:DMM:RES?", "0,NAN,7,");
@@ -868,6 +895,12 @@ static void test_scpi(void) {
     CHECK(target == METER_CAP);
     receive(F_MF);
     EXPECT("FUNC?", "\"CAP\"\n");
+    seek_range = -1;
+    EXPECT_ERR("RANG 2", -221);  // at once: always in autorange
+    CHECK(seek_range == -1);
+    EXPECT_ERR("AUTO OFF", -221);
+    EXPECT_ERR("AUTO ON", 0);
+    EXPECT("SYST:DMM:RANG:LIST?", "0\n");
     EXPECT("MEAS?", "4.297000e-04\n");
 
     // hold and relative, MCU-side

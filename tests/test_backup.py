@@ -75,6 +75,11 @@ class BackupTest(unittest.TestCase):
                 self.run_backup(root, good(), {**good(), "gd32f303-optbytes.bin": b"\x00" * 16})
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(backup.check(out), 0)
+                sums = (out / backup.SUMS).read_bytes()
+                for odd in (b"\n" + sums, sums.replace(b"  ", b" *"), b"\xff\xfe" + sums):  # another tool's list: no traceback
+                    (out / backup.SUMS).write_bytes(odd)
+                    self.assertEqual(backup.problems(out), ["SHA256SUMS: unreadable"])
+                (out / backup.SUMS).write_bytes(sums)
                 (out / "fpgaflash.bin").write_bytes(b"\xff" * 0x200000)
                 self.assertEqual(backup.check(out), 1)
 

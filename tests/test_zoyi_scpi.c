@@ -447,7 +447,7 @@ static size_t via_bridge(struct rssitag *t, const char *in, int dbm, char *out) 
     return n;
 }
 
-// The trigger kinds over SCPI: OpenOSC's TRIG:MODE, :POL, :WHEN, :TIME:*, :LEV:LOW|HIGH, Rigol's :HOLD and
+// The trigger kinds over SCPI: OpenOSC's TRIG:MODE, :POL, :WHEN, :TIME:*, :LEV:LOW|HIGH and :HOLD, Rigol's
 // :NEDG:EDGE for ours; under stock's gateware only what it has (EDGE, holdoff 0), the rest -241, the values kept
 static void clear_errors(void);
 static void test_trig_kinds(void) {
@@ -1310,16 +1310,33 @@ static void test_grouped(void) {
         "TIM:SCAL?",   "TIM:OFFS?",   "TRIG:EDGE:SOUR?", "TRIG:EDGE:SLOP?", "TRIG:EDGE:LEV?", "TRIG:EDGE:NREJ?", "TRIG:POS?",
         "ACQ:MDEP?",   "ACQ:ROLL?",   "ACQ:INT?",        "CHAN1:DISP?",     "CHAN1:COUP?",    "CHAN1:PROB?",     "CHAN1:SCAL?",
         "CHAN1:OFFS?", "CHAN2:DISP?", "CHAN2:COUP?",     "CHAN2:PROB?",     "CHAN2:SCAL?",    "CHAN2:OFFS?",     "TRIG:MODE?",
-        "TRIG:WHEN?",  "TRIG:TIME:LOW?", "TRIG:TIME:UPP?", "TRIG:LEV:LOW?", "TRIG:LEV:HIGH?"};
+        "TRIG:WHEN?",  "TRIG:TIME:LOW?", "TRIG:TIME:UPP?", "TRIG:LEV:LOW?", "TRIG:LEV:HIGH?",
+        "CHAN1:UNIT?", "CHAN2:UNIT?"};
+    while (err()) {}
+    // OpenOSC c7c0159a's probe type: volts only here
+    CHECK(!strcmp(q("CHAN1:UNIT?"), "VOLT") && !strcmp(q(":CHANNEL2:UNITS?"), "VOLT") && err() == 0);
+    q("CHAN1:UNIT VOLT");
+    q("CHAN2:UNIT voltage");
+    CHECK(err() == 0);
+    q("CHAN1:UNIT AMP");
+    CHECK(err() == -241 && !strcmp(q("CHAN1:UNIT?"), "VOLT"));
+    q("CHAN2:UNIT AMPere");
+    CHECK(err() == -241);
+    q("CHAN1:UNIT OHM");
+    CHECK(err() == -224);
+    q("CHAN1:UNIT");
+    CHECK(err() == -109);
+    q("CHAN3:UNIT?");
+    CHECK(err() == -224);
     while (err()) {}
     group_is("ACQ:STAT?", stat, 9);
-    group_is("ACQ:SETT?", sett, 26);
+    group_is("ACQ:SETT?", sett, 28);
     struct scope_trigger was = trig;
     trig.low_ns = 123456789;  // unlike each other, so a swapped pair shows
     trig.up_ns = 987654321;
     trig.level_uv = -4800000000LL;
     trig.level2_uv = 4700000000LL;
-    group_is(":ACQUIRE:SETTINGS?", sett, 26);
+    group_is(":ACQUIRE:SETTINGS?", sett, 28);
     trig = was;
     q("CHAN3:FCNT?");
     CHECK(err() != 0);  // a single query queues its error again

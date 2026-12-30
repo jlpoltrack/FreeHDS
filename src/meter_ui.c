@@ -40,7 +40,7 @@ static uint32_t toast_until;
 static char toast[sizeof((ui_meter_view_t *)0)->toast];
 static ui_meter_view_t view;
 static uint64_t shown;  // gfx_view_hash of the view last drawn
-static bool inited, force = true, debug, big = true;  // big: the view without the trend (default; CH1/2)
+static bool inited, force = true, debug, big = true;  // big: the view without the trend (default; HOR)
 static uint32_t last_draw, last_check;
 static uint32_t count, count_at;  // the N in the view, and since when
 static ui_menu_t menu;  // Settings (System key)
@@ -58,8 +58,7 @@ static int32_t clamp_factor = METERCLAMP_DEFAULT;
 
 int32_t meter_ui_clamp_in(enum meter_func f) { return clamp_on && meterclamp_takes(f) ? clamp_factor : 0; }
 
-// The session as the screen shows it, in amperes with a clamp; returns its factor, 0 none
-static int32_t shown_session(struct meter_session *s) {
+int32_t meter_ui_session(struct meter_session *s) {
     meter_session(s);
     int32_t clamp = meter_ui_clamp_in(s->func);
     if (clamp) meterclamp_session(s, clamp);
@@ -71,14 +70,14 @@ static void trend_reset(void) {
 }
 
 // The reading shown joins the trend every SAMPLE_MS (+inf for OL, NaN without a live reading), nothing while held; a
-// column of the span's slice of time keeps its lowest and highest. A new function, clamp or factor, relative or
-// cleared statistics start the trend again.
+// column of the span's slice of time keeps its lowest and highest. A new function, clamp or factor, relative or cleared
+// statistics start the trend again, but not a range chosen by hand: its values are in base units (owner, 2026-12-29).
 static void trend_tick(uint32_t now) {
     if (!trend || now - trend_at < SAMPLE_MS) return;
     trend_at = now;
     struct meter_session s;
-    int32_t clamp = shown_session(&s);
-    if (s.func != trend_func || s.rel != trend_rel || s.n < trend_n || clamp != trend_clamp) trend_reset();
+    int32_t clamp = meter_ui_session(&s);
+    if (s.func != trend_func || s.rel != trend_rel || (s.n < trend_n && !s.by_range) || clamp != trend_clamp) trend_reset();
     trend_clamp = clamp;
     trend_func = s.func;
     trend_rel = s.rel;
@@ -317,7 +316,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     struct meter_session s;
     struct meter_stats st;
     bool have = meter_latest(&r);
-    int32_t clamp = shown_session(&s);
+    int32_t clamp = meter_ui_session(&s);
     meter_stats(&st);
     enum meter_func t = meter_target();
     memset(v, 0, sizeof *v);
@@ -337,7 +336,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     v->hv_colour = ui_warn_colour_ids[hv_colour < METER_HV_COLOURS ? hv_colour : 0];  // 0: red
     if (have) {
         v->autorange = r.d.autorange;
-        v->ranged = meterfmt_has_ranges(r.d.func);
+        v->ranged = meterfmt_has_ranges(r.d.func) || r.d.func == METER_CAP;  // capacitance: always AUTO, its range shown
         if (r.d.range_label && r.d.range_label[0] != ' ') {
             ui_meter_text(v->range, sizeof v->range, r.d.range_label);
         }
@@ -415,7 +414,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     v->key_value[0] = fq ? "DC/AC/Hz" : "DC/AC";
     v->key_value[1] = UI_OHM_WIDE UI_SPEAKER UI_DIODE " F";
     v->key_value[2] = v->key_value[3] = "DC/AC";
-    if (cur) v->key_value[3] = "DC/AC/Loop";  // F4 in current: mA DC, mA AC, the 4-20 mA loop
+    if (cur) v->key_value[3] = "DC/AC/4-20";  // F4 in current: mA DC, mA AC, the 4-20 mA loop
     v->key_sel = (int8_t)(t == METER_DCV || t == METER_ACV || t == METER_FREQ ? 0
                           : t == METER_OHM || t == METER_CONT || t == METER_DIODE || t == METER_CAP ? 1
                           : t == METER_DCA || t == METER_ACA ? 2
@@ -525,13 +524,23 @@ void meter_ui_hold(int key, uint32_t now) {
     force = true;
 }
 
-// Down shows the trend, Up hides it; Left and Right make its span shorter or longer (10 s, 1 min, 10 min, 1 h), which
-// restarts it, in either view.
-static void trend_key(int key, uint32_t now) {
-    if (key == KEY_DOWN || key == KEY_UP) {
-        big = key == KEY_UP;
-        return;
+// Up and Down: the next higher or lower range, manual from then on (owner, 2026-12-29)
+static void range_key(bool up, uint32_t now) {
+    char msg[32] = "Range ";
+    const char *label;
+    switch (meter_range_nudge(up, &label)) {
+        case METER_NUDGE_SENT: ui_meter_text(msg + 6, sizeof msg - 6, label); break;
+        case METER_NUDGE_END: copy(msg, sizeof msg, up ? "Highest range" : "Lowest range"); break;
+        case METER_NUDGE_NONE: copy(msg, sizeof msg, "No ranges here"); break;
+        default: return;  // the function is still switching
     }
+    meter_ui_toast(msg, now);
+}
+
+// Left and Right make the trend's span shorter or longer (10 s, 1 min, 10 min, 1 h), which restarts it; nothing in the
+// big view.
+static void span_key(int key, uint32_t now) {
+    if (big) return;
     char msg[32] = "Trend span ";
     if ((key == KEY_RIGHT && span + 1 >= METER_SPANS) || (key == KEY_LEFT && span == 0)) {
         copy(msg + 11, sizeof msg - 11, meterfmt_span_name(span));
@@ -540,7 +549,6 @@ static void trend_key(int key, uint32_t now) {
         span = (uint8_t)(span + (key == KEY_RIGHT ? 1 : -1));
         trend_reset();
         copy(msg + 11, sizeof msg - 11, meterfmt_span_name(span));
-        if (!big) return;  // the trend's label shows it; the big view has none
     }
     meter_ui_toast(msg, now);
 }
@@ -729,7 +737,9 @@ static void on_key(int key, uint32_t now) {
         case KEY_AUTO:
             meter_autorange();
             break;
-        case KEY_UP: case KEY_DOWN: case KEY_LEFT: case KEY_RIGHT: trend_key(key, now); break;
+        case KEY_HOR: big = !big; break;
+        case KEY_UP: case KEY_DOWN: range_key(key == KEY_UP, now); break;
+        case KEY_LEFT: case KEY_RIGHT: span_key(key, now); break;
         case KEY_PLAY:  // stock's hold key (080350A8, key 18); in auto hold it lets go of the held reading
             if (!s.autohold) meter_hold(!s.hold);
             else if (s.held) meter_autohold_release();
