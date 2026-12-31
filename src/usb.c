@@ -8,6 +8,7 @@
 #include "board.h"
 #include "hw.h"
 #include "scpi.h"
+#include "usb_desc.h"
 
 // USBD registers (GD32F30x User Manual Rev 3.4, 24.7)
 #define UREG(off) (*(volatile uint32_t *)(USBD_BASE + (off)))
@@ -52,19 +53,6 @@ enum { ST_DISABLED = 0, ST_STALL = 1, ST_NAK = 2, ST_VALID = 3 };
 #define ATTACH_DELAY_MS 20U
 
 // --- descriptors -----------------------------------------------------------------------------------------
-
-static const uint8_t dev_desc[18] = {
-    18, 1, 0x00, 0x02, 0, 0, 0, MPS, USB_VID & 0xFF, USB_VID >> 8, USB_PID & 0xFF, USB_PID >> 8,
-    0x00, 0x01, 1, 2, 3, 1,
-};
-
-// One vendor-specific interface; endpoints as stock's SCPI interface (which declared class 5).
-static const uint8_t cfg_desc[32] = {
-    9, 2, 32, 0, 1, 1, 0, 0x80, 50,           // bus-powered, 100 mA, as stock
-    9, 4, 0, 0, 2, 0xFF, 0, 0, 0,             // interface 0, vendor class
-    7, 5, 0x81, 2, MPS & 0xFF, MPS >> 8, 0,   // bulk IN 0x81
-    7, 5, 0x01, 2, MPS & 0xFF, MPS >> 8, 0,   // bulk OUT 0x01
-};
 
 static const char *const strings[] = {"FreeHDS", "FreeHDS"};
 static char serial[25];
@@ -279,9 +267,11 @@ static void ep1_reset_state(bool on) {
 static bool get_descriptor(uint16_t wvalue, uint16_t wlength) {
     uint8_t type = (uint8_t)(wvalue >> 8), idx = (uint8_t)wvalue;
     if (type == 1) {
-        ctl_send(dev_desc, sizeof dev_desc, wlength);
+        ctl_send(usbd_loader_device_desc, sizeof usbd_loader_device_desc, wlength);
     } else if (type == 2 && idx == 0) {
-        ctl_send(cfg_desc, sizeof cfg_desc, wlength);
+        ctl_send(usbd_loader_config_desc, sizeof usbd_loader_config_desc, wlength);
+    } else if (type == 0x0F) {
+        ctl_send(usbd_bos_desc, sizeof usbd_bos_desc, wlength);
     } else if (type == 3 && idx <= 3) {
         size_t n = 0;
         if (idx == 0) {
@@ -339,8 +329,9 @@ static void handle_setup(const uint8_t *s) {
     bool ok = true;
     ctl_left = 0;
     ctl_zlp = false;
-    if ((rt & 0x60U) != 0) {  // class and vendor requests: none
-        ok = false;
+    if ((rt & 0x60U) != 0) {  // class and vendor requests: the MS OS 2.0 descriptor set alone, for Windows
+        ok = rt == 0xC0 && req == USBD_MS_VENDOR_CODE && windex == USBD_MS_DESC_INDEX;
+        if (ok) ctl_send(usbd_msos_desc, sizeof usbd_msos_desc, wlength);
     } else if (req == 0) {  // GET_STATUS
         ctl_buf[0] = ctl_buf[1] = 0;
         if (recip == 2) {
@@ -368,7 +359,7 @@ static void handle_setup(const uint8_t *s) {
     } else if (req == 10 && recip == 1 && config) {  // GET_INTERFACE
         ctl_buf[0] = 0;
         ctl_send(ctl_buf, 1, wlength);
-    } else if (req == 11 && recip == 1 && config && wvalue == 0 && windex == 0) {  // SET_INTERFACE
+    } else if (req == 11 && recip == 1 && config && wvalue == 0 && windex < 2) {  // SET_INTERFACE
         ctl_send(NULL, 0, 0);
     } else {
         ok = false;

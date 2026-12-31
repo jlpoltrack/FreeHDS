@@ -52,6 +52,8 @@ _Static_assert(PMA_END <= PMA_SIZE, "the endpoints fit the 512-byte packet memor
 extern const uint8_t usbd_device_desc[18];
 extern const uint8_t usbd_config_desc[121];
 extern const uint8_t usbd_bos_desc[33];
+extern const uint8_t usbd_loader_device_desc[18];  // the loader's (usb.c), with the same BOS and MS OS 2.0 set
+extern const uint8_t usbd_loader_config_desc[49];
 extern const uint8_t usbd_msos_desc[178];  // WinUSB on the vendor interface (function subset of interface 0)
 
 #endif

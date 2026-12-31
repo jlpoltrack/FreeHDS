@@ -81,6 +81,15 @@ int main(void) {
     // bulk OUT max packet holds a CBW (31 bytes)
     CHECK(USBD_MPS_MSC_OUT >= 31);
 
+    // The loader's: composite as well (Windows: class EF/02/01 and more than one interface), one function of interfaces 0 and 1,
+    // the endpoints on interface 0 as the main image's, another bcdDevice than any loader before
+    const uint8_t *ld = usbd_loader_device_desc, *lc = usbd_loader_config_desc;
+    CHECK(memcmp(ld, d, 12) == 0 && u16(ld + 12) == 0x0101 && memcmp(ld + 14, d + 14, 4) == 0);
+    CHECK(lc[0] == 9 && lc[1] == 2 && u16(lc + 2) == sizeof usbd_loader_config_desc && lc[4] == 2 && lc[5] == 1);
+    CHECK(lc[9] == 8 && lc[10] == 11 && lc[11] == USBD_IF_VENDOR && lc[12] == 2 && lc[13] == 0xFF);
+    CHECK(memcmp(lc + 17, c + 9, 23) == 0);
+    CHECK(lc[40] == 9 && lc[41] == 4 && lc[42] == 1 && lc[44] == 0 && lc[45] == 0xFF && 40 + 9 == sizeof usbd_loader_config_desc);
+
     const uint8_t *b = usbd_bos_desc;
     CHECK(b[0] == 5 && b[1] == 0x0F && u16(b + 2) == sizeof usbd_bos_desc && b[4] == 1);
     CHECK(b[5] == 28 && b[6] == 0x10 && b[7] == 5 && 5 + b[5] == sizeof usbd_bos_desc);
