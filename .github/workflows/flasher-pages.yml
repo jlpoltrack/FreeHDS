@@ -11,6 +11,9 @@ on:
       - '.github/workflows/flasher-pages.yml'
   workflow_dispatch: # after a release: `gh workflow run flasher-pages.yml --ref main` (docs/releasing.md); only main may deploy
 
+env:
+  TEST_BRANCH: flasher-1mb # served at <page>/test/ until its test is done; '' for none. A push to it needs a run by hand
+
 permissions:
   contents: read
   pages: write
@@ -49,6 +52,23 @@ jobs:
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir dist/release \
             --pattern app.bin --pattern install.bin --pattern 'freehds-fpga-*.fpga'
           npm run release:files -- dist/release "$tag"
+      # A branch's page to try, at <page>/test/ with the same release's files; its failure never holds up the page itself
+      - name: The test page
+        if: env.TEST_BRANCH != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/test" "origin/$TEST_BRANCH"
+          cd "$RUNNER_TEMP/test/flasher"
+          npm ci --no-audit --no-fund
+          npm run check
+          npm run build -- --base "/${GITHUB_REPOSITORY#*/}/test/"
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir dist/release \
+            --pattern app.bin --pattern 'install*.bin' --pattern 'freehds-fpga-*.fpga'
+          npm run release:files -- dist/release "$tag"
+          cp -r dist "$GITHUB_WORKSPACE/flasher/dist/test"
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
