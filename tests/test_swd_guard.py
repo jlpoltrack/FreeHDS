@@ -49,6 +49,8 @@ class Sessions(unittest.TestCase):
         (self.dir / "bin").mkdir()
         shutil.copy(HERE / "fake_openocd.tcl", self.dir / "bin/openocd")
         (self.dir / "bin/openocd").chmod(0o755)
+        for t in ("as", "objcopy"):  # looked for, not run: assemble is replaced below
+            (self.dir / f"bin/arm-none-eabi-{t}").touch(0o755)
         self.flash = bytearray(good(self.board)["gd32f303-flash-a.bin"])
         struct.pack_into("<I", self.flash, 4, ENTRY | 1)
         (self.dir / "x.bin").write_bytes(struct.pack("<4I", *SPI_WORDS))
