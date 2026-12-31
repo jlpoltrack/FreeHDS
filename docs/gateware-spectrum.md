@@ -24,9 +24,26 @@ Started 2026-12-30 (owner), on the branch `spectrum`. **Nothing of it is in an i
 
 `python3 gateware/sim/run.py --sim verilator fft` checks every level bit for bit against `fft_model.py`, and that against the exact transform.
 
+## Trial: the whole image with it
+
+A trial of 2026-12-30 for size and timing only: `fh_bench_top` with the transform and a draft of what joins it to the design. **The draft was never simulated**, and the build made no bitstream.
+
+- **Out:** the sin(x)/x curve, averaging, the UART and I2C triggers, CIC2, persistence, and reference traces: the draft draws the spectrum through their two slots, so the drawing takes no new memory.
+- **In:** the shown record's samples copied into the low half of the record's memory (captures would keep to the high half), the transform, the highest bin of each of 300 columns, its level as a row.
+
+| | LUTs | Slices of a kind | ERAM9K | Multipliers | Setup slack |
+|---|---|---|---|---|---|
+| The last build here of today's image, seed 1 | 14,127 | 4,141 (84.5 %) | 64 of 64 | 19 | +0.07 ns |
+| The trial, seeds 0 to 3 | 14,559-14,605 | 4,399-4,413 (89.8-90.1 %) | 64 of 64 | 21 | +0.12 to +0.15 ns |
+
+**It meets 125 MHz with every seed, but has no room left:** the limit is 90 % of the slices (4,410), which seed 1 passes by three, and no memory block is free. Dropping five features
+didn't pay for the transform and the draft around it. A zoom, a max hold or a second channel's spectrum needs something more to go.
+
 ## Open
 
 1. How long the FPGA takes to load on the scope (`tools/gateware.py reload`). Over 2 s, stop.
-2. The whole image with it: what has to go, whether it fits under 90 % of the slices and meets timing.
-3. The record's memory shared with the capture, the highest bin of each screen column, the drawing.
-4. Zoom: a mixer and a decimator before the memory.
+2. Room: what else goes, or what gets smaller.
+3. TD warns of undriven pins at the cosine table: *likely* only the unused second port of the memory it makes of the `case`. `gw_build.py` refuses a build with a warning it
+   doesn't know, so this has to be settled first. The table as an initialized array warns of a missing driver instead and costs 1 ns.
+4. The draft written properly, with a bench of its own, and captures kept to one half.
+5. Zoom: a mixer and a decimator before the memory.
