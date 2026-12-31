@@ -22,6 +22,35 @@ A trial since 2026-12-30 (owner), on the branch `mcu-fft`: the transform and one
 A screen of its own, not an overlay on the scope's, without a waveform strip: the spectrum over the whole grid, 80 dB at 10 dB/div. Mock-ups only. Proposed with it: "Clipped" in
 the top bar, F1 to F3 Span, Center and Level, a peak list that can be turned off, two cursors. Under our gateware it can be drawn through the reference slots.
 
+## The bench run (planned for 2026-12-31, the HDS242S on the bench Mac)
+
+The branch isn't pushed: the firmware is `out/mcu-fft-trial/app.bin` in the build host's clone (yoga; never in git), built from commit 67b7e1ae, SHA-256
+`f86e40ad964ac9b21230524b257299176931d0683c5a9ceacba1d64eaa1a153a`. It calls itself 0.26.0 as other builds since that release do, so tell it by the command answering.
+
+By hand first: a BNC cable from Gen Out to CH1, nothing else on Gen Out, the scope on USB. Then, in a FreeHDS clone on the Mac with its `.venv`:
+
+    scp yoga:Projects/Repos/FreeHDS/out/mcu-fft-trial/app.bin /tmp/mcu-fft-app.bin && shasum -a 256 /tmp/mcu-fft-app.bin
+    python tools/oscupdate.py --status
+    python tools/oscupdate.py /tmp/mcu-fft-app.bin
+    python tools/host/hds.py query "CHAN1:PROB 1" "CHAN1:COUP DC" "CHAN1:SCAL 0.5" "CHAN1:OFFS 0" "ACQ:TYPE NORM" "TRIG:SWE AUTO"
+    python tools/host/hds.py query "OUTP:LOAD INF" "SOUR:FUNC SIN" "SOUR:FREQ 10007" "SOUR:VOLT 2" "SOUR:VOLT:OFFS 0" "OUTP ON"
+    python tools/host/hds.py query "TIM:SCAL 0.0005" ":DEBug:SPECtrum? 1"
+
+The scope screen has to be up. Check with `SYST:ERR?` that the settings were taken. Note the gateware (`python tools/gateware.py` or System > About), then:
+
+| Run | Expect |
+|---|---|
+| `:DEBug:SPECtrum? 1` ten times running, then ten times stopped (`:STOP`) | the transform's time, the second figure, about 11,300 us (more with interrupts). Write down the read's too, the first: not estimated |
+| The same reply's rate, frequency and level | 10,007 Hz within a tenth of a step (the rate / 4,096) and the generator's own error, against the scope's frequency counter; level -8.2 dB, give or take 0.5 (1 V is 50 of 128 counts) |
+| 100,007 Hz at `TIM:SCAL 0.00005`, 1,000,007 Hz at `0.000005` | the same |
+| CH2 on, both channels, `? 1` | the same at its rate; `? 2` answers for CH2 |
+| Peak detect (`ACQ:TYPE PEAK`); the meter screen; CH2 off and `? 2` | `NAN` or nothing, and `-230` in `SYST:ERR?` |
+| UART decode on, one spectrum, then a new decode | the strip comes back right with the next capture |
+| The screen and the keys during the ten runs | no visible stall, no `timeout` line in `:DEBug:LOG?` |
+
+Afterwards `OUTP OFF`, back to `ACQ:TYPE NORM`, and the scope's usual firmware with `oscupdate.py`. Results go into the table at the top, with the date and the unit; **over about 25 ms for read and
+transform together, or a visible stall, look at that before the screen is built.**
+
 ## Open
 
 1. The times on a scope, and the peak against the generator's frequency.
