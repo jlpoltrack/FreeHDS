@@ -74,6 +74,24 @@ First install (the backup comes first; the probe's interface as in [install-reco
     python3 tools/re/mcuflash.py write-app build/install-1mb.bin
     python3 tools/oscupdate.py build/app.bin
 
+### Our FPGA image on a 1 MB board
+
+The scope's own install, `oscupdate.py` and the browser flasher can't do it there (above), so it goes in with `tools/gateware.py`, over USB, in the
+repo's `.venv`. No TD is needed. A second HDS242S (stock V12.1.0) got 0.26.0's image with the same commands, but without step 1's map: its owner
+skipped that check for this one image (TheGiolly, issue #19, 2026-12-31). The image passes it (run here, 2026-12-31).
+
+1. Unzip [fabric-map.zip](https://github.com/user-attachments/files/37058399/fabric-map.zip) and put `fabric-map.json` in `out/fabric/`: `write` proves with it what an image can
+   drive, and refuses without it. Its SHA-256 is in [development.md](development.md).
+2. A release's `.fpga` file is a 64-byte header, then the image. Take the header off:
+
+       python -c "open('fpga.bin','wb').write(open('freehds-fpga-0.26.0.fpga','rb').read()[64:])"
+
+3. Once for each scope, with its backup in `out/backup/`: `keep`, `test-golden`, `restore` and `prove`, with the steps between them as in
+   [gateware.md](gateware.md#when-the-hardware-arrives), rows 4, 5, 7 and 8.
+4. `python tools/gateware.py write fpga.bin`, then switch the scope off and on. Where an image of ours runs already, `python tools/gateware.py reload` does instead.
+
+Back to Owon's image: `python tools/gateware.py restore`, then `reload` or off and on. Restore Stock in the menu refuses on this board.
+
 ## Why the 242/272 should work
 
 - The FPGA image of the HDS272S V8.8.2 package, padded with `FF` to 2 MB, has the SHA-256 of the owner's FPGA flash

@@ -57,8 +57,20 @@ class BackupTest(unittest.TestCase):
             return 0
         args = argparse.Namespace(out=None, interface="x", speed=500)
         with mock.patch.object(backup, "ROOT", root), mock.patch.object(backup, "openocd", openocd), \
-                mock.patch.object(backup.spiflash, "dump", dump), contextlib.redirect_stdout(io.StringIO()):
+                mock.patch.object(backup.spiflash, "dump", dump), mock.patch("shutil.which", return_value="there"), \
+                contextlib.redirect_stdout(io.StringIO()):
             return backup.backup(args)
+
+    def test_missing_tools(self):
+        """Said before the scope is touched and before anything is written."""
+        def which(tool):
+            return None if tool == "arm-none-eabi-objcopy" else "there"
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(backup, "ROOT", Path(d)), \
+                mock.patch.object(backup, "openocd") as openocd, mock.patch("shutil.which", which):
+            with self.assertRaisesRegex(SystemExit, "FAIL: not found on PATH: arm-none-eabi-objcopy\\. .*Arm GNU Toolchain"):
+                backup.backup(argparse.Namespace(out=None, interface="x", speed=500))
+            openocd.assert_not_called()
+            self.assertEqual(list(Path(d).iterdir()), [])
 
     def test_backup(self):
         with tempfile.TemporaryDirectory() as d:

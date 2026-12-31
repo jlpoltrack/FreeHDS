@@ -6,7 +6,7 @@
 
 Reads everything twice and compares: the MCU's flash (512 KB, or 1 MB: as its MCU says), its option
 bytes, the data flash (8 MB) and the FPGA's configuration flash (2 MB), then writes SHA256SUMS. Reads only; a file already there is never replaced. Takes about
-15 minutes at 500 kHz. The scope must be on; it starts again after each SPI flash. If those
+15 minutes at 500 kHz. Needs OpenOCD and the Arm GNU Toolchain (arm-none-eabi-as and -objcopy) on PATH. The scope must be on; it starts again after each SPI flash. If those
 can't be read, the MCU's part alone is kept in out/backup/<ID>-mcu-<CRC>/ (whatever --out says). Afterwards: docs/gateware.md "When
 the hardware arrives".
 """
@@ -110,6 +110,7 @@ def keep_mcu(uid: str, files: dict[str, bytes]):
 
 
 def backup(args) -> int:
+    spiflash.need_tools()
     tmp = ROOT / "out" / "backup" / "reading"
     tmp.mkdir(parents=True, exist_ok=True)
     print("MCU flash and option bytes, twice ...", flush=True)

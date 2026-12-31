@@ -15,6 +15,7 @@ with PA1 (power hold) driven high: RAM is overwritten, so the stock firmware can
 import argparse
 import hashlib
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -104,6 +105,13 @@ shutdown
 """)
 
 
+def need_tools():
+    """Said before the scope is touched: spi_xfer.S is assembled for each run, also where no firmware is built."""
+    if missing := [t for t in ("openocd", "arm-none-eabi-as", "arm-none-eabi-objcopy") if not shutil.which(t)]:
+        raise SystemExit(f"FAIL: not found on PATH: {', '.join(missing)}. Reading the scope needs OpenOCD and the Arm GNU Toolchain, "
+                         "also to install a release's image (README.md, Install). Nothing was read or written")
+
+
 def assemble(bus: dict) -> Path:
     obj, binf = OUT / "spi_xfer.o", OUT / "spi_xfer.bin"
     syms = [f"--defsym={k.upper()}={bus[k]:#x}" for k in ("spi", "gpio", "csmask")]
@@ -185,6 +193,7 @@ def main() -> int:
     st = sub.add_parser("selftest", help="program and erase one blank sector of the data flash")
     st.add_argument("--sector", type=lambda s: int(s, 0), default=0x7FF000)
     args = ap.parse_args()
+    need_tools()
     OUT.mkdir(parents=True, exist_ok=True)
     if args.cmd == "dump":
         return dump(args, BUSES[args.bus])

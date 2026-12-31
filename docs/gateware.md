@@ -99,7 +99,7 @@ command, its expected output, the stop conditions and the measurements around th
 
 | # | Do | Expect |
 |---|---|---|
-| 1 | Scope on, probe wired ([hardware/README.md](hardware/README.md)): `python3 tools/re/backup.py` | `PASS` after about 15 minutes. Copy the folder to a second place |
+| 1 | Scope on, probe wired ([hardware/README.md](hardware/README.md)): `python3 tools/re/backup.py` (OpenOCD and the Arm GNU Toolchain on PATH) | `PASS` after about 15 minutes. Copy the folder to a second place |
 | 2 | `python3 tools/re/mcuflash.py write-app build/install.bin` (or the browser flasher), then the probe off | FreeHDS runs |
 | 3 | `python3 tools/re/fpgaio.py out/backup/<id>/fpgaflash.bin` | the traced balls and directions (`gateware/constraints/balls.csv`; `tools/gw_bench.py image` compares). **If not, stop**: the mapping gateware is built for those. Then `python3 tools/re/fabric/trace.py out/backup/<id>/fpgaflash.bin out/fabric/fabric-map.json` (20 s): the same table as [gateware-tracing.md](gateware-tracing.md#the-balls)'s. **A ball that differs: stop**, its package changes first |
 | 4 | `python tools/gateware.py status` | flash `C84015`, gateware `stock`, primary is the backup's image |

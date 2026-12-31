@@ -39,6 +39,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   FreeHDS's, and no FPGA image after Restore Stock without `--anyway` (one that is stored already is installed from the scope's menu).
 - **An install by probe that was cut short, without a backup from before, can be finished:** `backup.py` keeps the MCU's flash alone there and prints the command that goes on with it.
 - **The browser flasher starts a scope again that the probe stopped on contact** also when it is a newer HDS242S (1 MB MCU) or read-protected. It still refuses to install on either.
+- **`backup.py` says at once when the Arm GNU Toolchain or OpenOCD is missing**, before it reads anything; it ended in a traceback halfway. The README names the toolchain for an install without a build too, and
+  [models.md](docs/models.md#our-fpga-image-on-a-1-mb-board) has the steps for our FPGA image on a 1 MB board. Reported by TheGiolly (#19).
 
 ## 0.26.0 (2026-12-25)
 
