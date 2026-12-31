@@ -30,7 +30,9 @@ small loader that makes later updates safe. The design record and the stock boot
   [web-flasher.md](web-flasher.md)).
 - **Loader recovery:** hold F1 at power-on to stay in the loader (Play/Pause light blinking); an update that was cut
   short leaves the loader in charge, and rerunning `oscupdate.py` (or the browser flasher's update) finishes it. A loader that boots but misbehaves:
-  hold F2 at power-on to start the other slot, then update the main image.
+  hold F2 at power-on to start the other slot (it goes straight on to FreeHDS: nothing on the screen tells), then start
+  the update and hold F2 again until the loader's screen shows, with the older version in its corner. Without the second
+  F2 the update goes through the newer loader (below, *Rollback*).
 - **Back to stock:** `tools/re/mcuflash.py restore-app <your own dump>` over SWD, from the backup made before the
   first install (Owon publishes no firmware file); a dump whose bootloader isn't the scope's is refused. A return through the loader is not built
   ([install-recovery.md](install-recovery.md#3-return-to-stock)). Never build an Owon `.upp` package: Owon's bootloader
@@ -163,7 +165,10 @@ Rules:
   power cut or a failed erase at any point leaves the other slot as it was, so a loader that stage 0 can start always
   exists; the next boot's update (or a rerun of the command) completes it.
 - *Rollback:* the previous loader stays in the other slot until the next update overwrites it. Hold F2 at power-on to
-  start it. Then update the main image over USB: a main image carrying a fixed loader with a higher version writes it
+  start it; it stays only when asked (F1 isn't recognised while F2 is down), else it starts the main image, and `SLOTs?`
+  names its slot last. Then update the main image over USB, **with F2 held again from the start of the update until the
+  loader's screen shows**: `:SYSTem:LOADer` goes through stage 0, which picks the newer loader unless F2 is down at that
+  moment (both presses tried on the HDS242S, V28 under V29, 2026-12-31). A main image carrying a fixed loader with a higher version writes it
   over the bad slot (with a V11 or later loader in the good slot; an older one passes no word, and the good slot would
   be overwritten: install the fix over SWD then).
 - *Loader V24 in a spare slot* (2026-12-11): V24 alone answered on OpenOSC's USB IDs 0483:572A, which our tools and

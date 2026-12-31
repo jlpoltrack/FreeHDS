@@ -393,8 +393,8 @@ V5, 0.4 s). Steps 3-8 are not recorded as done.
    `oscm.py slots`: the booting slot unchanged, the other slot's version 0, last write `CUT`. Power-cycle (and F1):
    the same loader runs. Then `oscm.py loader-update` completes it (`DONE`). (If the write already ran, build the
    next version and try again.) A real cut: pull USB and the cell tap during the toast only if a spare scope exists.
-4. **Rollback:** both slots valid and different, hold F2 at power-on, then F1 (or `:SYSTem:LOADer`): the loader names
-   the older slot. A main image with a higher loader version then writes the bad slot.
+4. **Rollback:** both slots valid and different, hold F2 at power-on, then again while `:SYSTem:LOADer` is sent: the loader names
+   the older slot (F1 isn't recognised while F2 is down). A main image with a higher loader version then writes the bad slot.
 5. **USB and BLE updates in either slot:** from the loader in slot A and in slot B (force one with F2),
    `oscupdate.py build/app.bin` and `oscupdate.py --ble build/app.bin`; the loader screen shows the progress box
    moving without errors in the transfer (`0 resent` as before), and the same box as the power-off hold.

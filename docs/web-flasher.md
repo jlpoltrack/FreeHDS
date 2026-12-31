@@ -41,7 +41,8 @@ build's name in the footer is the last commit that changed `flasher/`. Vite's `b
 to `main` that touch `flasher/`, and by hand: after each release, `gh workflow run flasher-pages.yml --ref main`, as only `main` may deploy), which runs only while the repository is public
 (`github.event.repository.visibility == 'public'`). It runs the checks, builds `main` with `--base /<repository name>/`,
 puts the latest release's files into `dist/release/` (section 4) and deploys `flasher/dist`. Pages is set to "GitHub
-Actions" in the repository's settings. No service worker: the page needs the network only to load.
+Actions" in the repository's settings. While the workflow's `TEST_BRANCH` names a branch, that branch's page is
+served too, at https://jlpoltrack.github.io/FreeHDS/test/, for a tester without a build of their own (after a push to it, run the workflow by hand). No service worker: the page needs the network only to load.
 
 **Licence:** GPL-3.0 as the repository, except the files whose first line says they come from Fyfar's OpenOSC Panel
 (the check runner, `ts-resolve.mjs`, `check-asserts.mjs`, the check counter, `Btn` and `download`, the colours): MIT,
