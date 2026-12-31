@@ -3,17 +3,22 @@ from __future__ import annotations
 
 import contextlib
 import datetime
-import fcntl
 import math
 import os
 import pathlib
 import re
+import sys
 import time
 
 import numpy as np
 import usb.backend.libusb1
 import usb.core
 import usb.util
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 
 if __package__:
     from .memdepth import depth_back
@@ -48,6 +53,7 @@ GIVE_BACK = {"PROB": 0, "LOAD": 0, "SCAL": 1, "FUNC": 1, "SOUR": 1, "SLOP": 3, "
 
 
 LOCK_PATH = pathlib.Path.home() / ".cache" / "hds25s.lock"
+LOCK_BYTE = 1 << 30  # Windows locks are mandatory: lock a byte far past the owner's name, so others can read it
 
 
 def is_open_idn(idn: str) -> bool:
@@ -63,13 +69,24 @@ class BusyError(HDS25SError):
     pass
 
 
+def _try_lock(f) -> bool:
+    """An exclusive lock on the open file, without waiting; closing the file (or the process ending) frees it."""
+    try:
+        if sys.platform == "win32":
+            os.lseek(f.fileno(), LOCK_BYTE, os.SEEK_SET)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, PermissionError):
+        return False
+    return True
+
+
 def _lock():
     """One session at a time, over USB or BLE: two would interleave commands and replies."""
     LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
     f = open(LOCK_PATH, "a+")
-    try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    if not _try_lock(f):
         f.seek(0)
         who = f.read().strip() or "unknown"
         f.close()
