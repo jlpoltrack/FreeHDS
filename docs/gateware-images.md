@@ -3,6 +3,8 @@
 **Deferred** (owner, 2026-12-25): a second image frees too little for what it costs. No CAN trigger either (the same day): **the boards should have the same features, whatever their ADC**, so a new one
 goes in only where the fullest image takes it too, and the HDS2202S's, at 91 % of the slices with I2C and CIC2, is full. SPI is wanted less still, with two channels only.
 
+A spectrum image is being tried since 2026-12-30: [gateware-spectrum.md](gateware-spectrum.md).
+
 Proposed 2026-12-23, nothing built. Today one image of ours holds every feature ([gateware-design.md](gateware-design.md)); this is how a second one would
 be stored, switched to and filled, and when it is worth it.
 

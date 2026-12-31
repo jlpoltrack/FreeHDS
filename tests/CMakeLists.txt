@@ -596,6 +596,8 @@ add_test(NAME backup COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/te
 add_test(NAME swd_guard COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_swd_guard.py)
 # gateware/tools/sinc_coef.py's two tables, the gateware's and the firmware's, as it writes them
 add_test(NAME sinc_coef COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../gateware/tools/sinc_coef.py --check)
+# gateware/tools/fft_sine.py's table, as it writes it
+add_test(NAME fft_sine COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../gateware/tools/fft_sine.py --check)
 # gateware/sim/run.py's tool runs with a fake Verilator: a timeout's message and tail, --version checked
 add_test(NAME gw_run COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_gw_run.py)
 add_test(NAME fabric COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_fabric.py)

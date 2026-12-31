@@ -23,6 +23,7 @@ import zlib
 import acq_model
 import avg_model
 import cic_model
+import fft_model
 import gen_model
 import ref_model
 import start_model
@@ -282,6 +283,11 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         (OUT / "cic.txt").write_text("".join(cic_model.text(c) + "\n" for c in cic_runs))
         (OUT / "cic.out").unlink(missing_ok=True)
         args = [f"+cases={OUT}/cic.txt", f"+out={OUT}/cic.out"]
+    if name == "fft":
+        for i, (_, values) in enumerate(fft_model.records()):
+            (OUT / f"fft-in{i}.hex").write_text(fft_model.text(values))
+        (OUT / "fft-out.txt").unlink(missing_ok=True)
+        args = [f"+dir={OUT}", f"+runs={len(fft_model.records())}"]
     if name == "start":
         (OUT / "start.regs").write_text("".join(f"{i:02x}\n" for i in start_model.plan()[0]))
         args = [f"+regs={OUT}/start.regs"]
@@ -305,6 +311,9 @@ def simulate(name, captures, seed, sim="icarus", jobs=1, pictures=TRACE_PICTURES
         text += more
     if name == "cic" and ok:
         ok, more = cic_model.report(cic_runs, (OUT / "cic.out").read_text().splitlines())
+        text += more
+    if name == "fft" and ok:
+        ok, more = fft_model.report([int(line) for line in (OUT / "fft-out.txt").read_text().split()])
         text += more
     if name == "seg" and ok:
         ok, more = acq_model.segment_report(seg_runs, (OUT / "seg.out").read_text().splitlines())
