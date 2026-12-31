@@ -58,9 +58,10 @@ emulator and the hardware:
   Stock's program reaches into the second bank and its tail stays there, so `restore-app` brings stock back from the 1 MB dump by writing the first
   bank alone, after checking that the second still matches the dump.
 - FPGA bus, register map, the other MCU pins, the panel's setup values and the boot's register writes are the 512 KB board's. The ADC is marked MXT2144, not MXT2088.
-- Its FPGA image is another one (CRC-32 of the first `0xC0000` bytes `01DF5F91`), so the scope's own install of our gateware (`GWI_STOCK_CRC`), and with it
-  Restore Stock and the way back by itself, refuse it: left so on purpose. Our gateware itself, `freehds-fpga-0.24.0.fpga` written with
-  `tools/gateware.py`, runs on that unit: picture, both channels, generator, UART trigger. Its fast timebases, the ADC's phase and self calibration under it are unchecked.
+- Its FPGA image is another one: CRC-32 of the first `0xC0000` bytes `01DF5F91`, the same on both units whose owners read it (stock V12.1.0; PR #11, issue #19). So the scope's own install of
+  our gateware, Restore Stock and the way back by itself know it by `GWI_STOCK_CRC_1M` (`gwinstall.h`; owner, 2026-12-31). Firmware up to 0.26.0 refuses there, and a 1 MB scope with yet
+  another stock image is still refused. **Tested on simulated chips only, not yet on a 1 MB board.** Our gateware itself, written with `tools/gateware.py`, runs on two of them: 0.23.0's to
+  0.25.0's images (korneliuszm: picture, both channels, generator, triggers, decoding), 0.26.0's (TheGiolly: basic use). Its fast timebases, the ADC's phase and self calibration there are unchecked.
 - On slow timebases a deep read under stock's image waits about a record's length (0.8 s at 50 ms/div; from 100 ms/div it gives up after 1 s), so the decoder
   leaves at least twice that free between its reads there (`scope_ui.c` `decode_gap`).
 - **The model string is the same**, `HDS242S_1`, so it can't tell the boards apart. The command-line tools go by the file (an install image or a stage 0 by where it is linked, a dump by its
@@ -76,8 +77,8 @@ First install (the backup comes first; the probe's interface as in [install-reco
 
 ### Our FPGA image on a 1 MB board
 
-The scope's own install, `oscupdate.py` and the browser flasher can't do it there (above), so it goes in with `tools/gateware.py`, over USB, in the
-repo's `.venv`. No TD is needed. A second HDS242S (stock V12.1.0) got 0.26.0's image with the same commands, but without step 1's map: its owner
+With firmware after 0.26.0 the image goes in as on the other scopes: `oscupdate.py` or the browser flasher's Update over USB, and the scope installs it
+([gateware.md](gateware.md#install-from-the-scope)). Up to 0.26.0 the scope refuses, so it goes in with `tools/gateware.py`, over USB, in the repo's `.venv`. No TD is needed. A second HDS242S (stock V12.1.0) got 0.26.0's image with the same commands, but without step 1's map: its owner
 skipped that check for this one image (TheGiolly, issue #19, 2026-12-31). The image passes it (run here, 2026-12-31).
 
 1. Unzip [fabric-map.zip](https://github.com/user-attachments/files/37058399/fabric-map.zip) and put `fabric-map.json` in `out/fabric/`: `write` proves with it what an image can
@@ -90,7 +91,7 @@ skipped that check for this one image (TheGiolly, issue #19, 2026-12-31). The im
    [gateware.md](gateware.md#when-the-hardware-arrives), rows 4, 5, 7 and 8.
 4. `python tools/gateware.py write fpga.bin`, then switch the scope off and on. Where an image of ours runs already, `python tools/gateware.py reload` does instead.
 
-Back to Owon's image: `python tools/gateware.py restore`, then `reload` or off and on. Restore Stock in the menu refuses on this board.
+Back to Owon's image: `python tools/gateware.py restore`, then `reload` or off and on. Restore Stock in the menu refuses on this board up to 0.26.0.
 
 ## Why the 242/272 should work
 

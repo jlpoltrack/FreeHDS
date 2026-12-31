@@ -138,10 +138,10 @@ What an install does, in order, each step only if the one before was good:
 
 1. Sums the stored image. A wrong CRC: the header is erased and nothing is written to the FPGA's flash.
 2. Sums golden. If it isn't stock's, the primary slot must be: then it is copied to golden and compared. Stock's image is known by the
-   CRC-32 of its slot (`GWI_STOCK_CRC`: V8, the same on the owner's HDS25S and HDS242S; `tools/gateware.py check-crc` compares it with a backup file); any other image is refused.
+   CRC-32 of its slot (`GWI_STOCK_CRC`: V8, the same on the owner's HDS25S and HDS242S; on the 1 MB board `GWI_STOCK_CRC_1M`: V12.1.0; `tools/gateware.py check-crc` compares it with a backup file); any other image is refused.
 3. **On a unit's first install, proves the way back** (AGENTS.md's rule, as `gateware.py prove`): stock's image is written to the
    primary slot from golden, every sector erased and programmed although it was equal (`ff_prove`), compared, and its CRC checked
-   against `GWI_STOCK_CRC`, which stands for the verified backup. Then a mark goes into the data flash (`GWS_PROVEN`, with that CRC)
+   against the board's, which stands for the verified backup. Then a mark goes into the data flash (`GWS_PROVEN`, with that CRC)
    and later installs skip this. No mark, a damaged one or a golden copy made anew: proven again. If the proof fails, it stops
    there: nothing of ours is written, the primary slot holds no startable image unless it is stock's, golden is whole, and the box says
    "Proof failed, stock still runs".

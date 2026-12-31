@@ -309,11 +309,12 @@ def back(connect, sent: float, gone: str = "", say=print, seconds: float = BACK_
 
 
 def check_crc(path: Path, say=print) -> int:
-    """Is the backup's stock image the one the firmware knows (GWI_STOCK_CRC)? Reads the file, says match or no match."""
-    known = re.search(r"#define GWI_STOCK_CRC 0x([0-9A-F]{8})U", (ROOT / "src/gwinstall.h").read_text())
-    same = int(known[1], 16) == Backup(path).crc
-    say("match" if same else "no match")
-    return 0 if same else 1
+    """Is the backup's stock image one the firmware knows (GWI_STOCK_CRC, _1M)? Reads the file, says match and the board, or no match."""
+    known = {int(c, 16): "1 MB" if one else "512 KB" for one, c in
+             re.findall(r"#define GWI_STOCK_CRC(_1M)? 0x([0-9A-F]{8})U", (ROOT / "src/gwinstall.h").read_text())}
+    board = known.get(Backup(path).crc)
+    say(f"match: the {board} boards' image" if board else "no match")
+    return 0 if board else 1
 
 
 def pack(a, say=print) -> int:
