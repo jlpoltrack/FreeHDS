@@ -51,6 +51,8 @@ struct decode_status {
 void decode_scpi_register(void);  // from osc_scpi_register()
 // ALLOWED false: deep_buffer() is lent out, so captures fail (BUSY) and DEC:DATA? answers NAN
 void decode_scpi_gate(bool (*allowed)(void));
+// The buffer of the decoded lines, 8 KB, for something else (spectrum.c): the last decode's result is dropped
+int16_t *decode_lend(void);
 bool decode_scpi_ready(void);  // the record buffer may be used now (zoyi_scpi.c's waveform commands ask the same)
 
 // Captures and decodes with the protocol last chosen (:DECode:PROTocol or a :DECode:<proto>? query).

@@ -30,7 +30,7 @@ static struct dec_cfg {
          .can_sp = 750, .can_drate = 2000000, .can_dsp = 750};  // OpenOSC's defaults
 
 #define BITS_MAX 65536U  // samples a whole record has: one channel's, or half of it for each of two
-static uint8_t bits[BITS_MAX / 8U];  // the decoded lines, thresholded; a short record's CH2 on its way to CH1 - CH2
+static uint8_t bits[BITS_MAX / 8U] __attribute__((aligned(4)));  // the decoded lines, thresholded; a short record's CH2 on its way to CH1 - CH2
 static struct dec_item items[DECODE_MAX];
 static struct dec_result res = {items, DECODE_MAX, 0, false, 0, 0, 0, 0};
 static struct decode_status st;
@@ -47,6 +47,11 @@ static void stale(void) {  // a setting changed: the last result no longer answe
     fresh = can_inv = false;
     can_miss = 0;
     st.state = DECODE_NONE;
+}
+
+int16_t *decode_lend(void) {
+    stale();
+    return (int16_t *)(void *)bits;
 }
 
 void decode_scpi_gate(bool (*allowed)(void)) { gate = allowed; }

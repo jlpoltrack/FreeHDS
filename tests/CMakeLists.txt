@@ -754,6 +754,14 @@ target_link_options(test_topbase PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_topbase PROPERTIES C_STANDARD 11)
 add_test(NAME topbase COMMAND test_topbase)
 
+# fft.c against an exact transform
+add_executable(test_fft test_fft.c ../src/fft.c)
+target_include_directories(test_fft PRIVATE ../src)
+target_compile_options(test_fft PRIVATE ${HOST_FLAGS})
+target_link_options(test_fft PRIVATE -fsanitize=address,undefined)
+target_link_libraries(test_fft PRIVATE m)
+set_target_properties(test_fft PROPERTIES C_STANDARD 11)
+add_test(NAME fft COMMAND test_fft)
 # screenfreq.c: the period of synthetic screens
 add_executable(test_screenfreq test_screenfreq.c ../src/screenfreq.c)
 target_include_directories(test_screenfreq PRIVATE ../src)

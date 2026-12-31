@@ -40,6 +40,7 @@
 #include "modes.h"
 #include "osc_scpi.h"
 #include "power_scpi.h"
+#include "spectrum.h"
 #include "clock.h"
 #include "clock_scpi.h"
 #include "powermgr.h"
@@ -254,6 +255,7 @@ SLOW static void usb_start(void) {
     osc_scpi_register();
     menu_scpi_register();   // menu settings OpenOSC has no command for
     debug_scpi_register(&status, sizeof status, &status.inject_key);  // :KEY, :DEBug:*, DISP:DATA?
+    spectrum_scpi_register();  // :DEBug:SPECtrum?
     power_scpi_register();  // SYST:POW:TIM, SYST:DISP:TIM, SYST:DISP:DIM
     clock_scpi_register();  // SYST:DATE, SYST:TIME, SYST:TZON, SYST:CLOC:SYNC?
     selfcal_scpi_register();  // :SYSTem:TRIM:*
