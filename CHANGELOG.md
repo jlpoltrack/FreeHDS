@@ -43,7 +43,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - **`backup.py` says at once when the Arm GNU Toolchain or OpenOCD is missing**, before it reads anything; it ended in a traceback halfway. The README names the toolchain for an install without a build too, and
   [models.md](docs/models.md#our-fpga-image-on-a-1-mb-board) has the steps for our FPGA image on a 1 MB board. Reported by TheGiolly (#19).
 - **The newer HDS242S with a 1 MB MCU installs our FPGA image by itself** too, and Restore Stock works there: the firmware knows that board's stock FPGA image now (V12.1.0's). Send it with `oscupdate.py` or the browser flasher, as
-  on the other scopes ([models.md](docs/models.md#our-fpga-image-on-a-1-mb-board)). Any other stock image is still refused. Not yet tried on that board.
+  on the other scopes ([models.md](docs/models.md#our-fpga-image-on-a-1-mb-board)). Any other stock image is still refused. Tested by TheGiolly (#19) on a 1 MB HDS242S:
+  the install, Restore Stock, the ADC's timing (GOOD), timebases down to 5 ns/div and self calibration.
 
 ## 0.26.0 (2026-12-25)
 

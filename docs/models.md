@@ -31,7 +31,7 @@ GD32F303VGT6, stock V12.1.0; from 2026-12-19). The present form, one image that 
 0.24.0 and the new tool, one cut short, down to 0.24.0 and up, the loader's move to V28, a start from either slot, the feature checks). **On the 1 MB HDS242S it passed
 too** (korneliuszm, 2026-12-24, `one-image-test1`, our FPGA image with it): `install-1mb.bin` by J-Link at 200 kHz, the board and its calibration record found, a power cycle, a start from either slot,
 an update over USB, one cut at 58 % and recovered without the probe, keys, meter, generator, trigger, deep read, UART and Modbus decoding. **`restore-app` has not been tried there**, nor this form under
-stock's FPGA image. OpenOCD's own probe calls that flash 512 KiB: no harm, as we write only the first bank. No other 1 MB board has been tried. What was found on that unit, from its backup, stock's program in the
+stock's FPGA image. OpenOCD's own probe calls that flash 512 KiB: no harm, as we write only the first bank. A second 1 MB HDS242S (TheGiolly, issue #19, 2026-12-31, stock V12.1.0) runs FreeHDS too; no other has been tried. What was found on korneliuszm's unit, from its backup, stock's program in the
 emulator and the hardware:
 
 | | 512 KB boards | HDS242S, 1 MB |
@@ -60,8 +60,11 @@ emulator and the hardware:
 - FPGA bus, register map, the other MCU pins, the panel's setup values and the boot's register writes are the 512 KB board's. The ADC is marked MXT2144, not MXT2088.
 - Its FPGA image is another one: CRC-32 of the first `0xC0000` bytes `01DF5F91`, the same on both units whose owners read it (stock V12.1.0; PR #11, issue #19). So the scope's own install of
   our gateware, Restore Stock and the way back by itself know it by `GWI_STOCK_CRC_1M` (`gwinstall.h`; owner, 2026-12-31). Firmware up to 0.26.0 refuses there, and a 1 MB scope with yet
-  another stock image is still refused. **Tested on simulated chips only, not yet on a 1 MB board.** Our gateware itself, written with `tools/gateware.py`, runs on two of them: 0.23.0's to
-  0.25.0's images (korneliuszm: picture, both channels, generator, triggers, decoding), 0.26.0's (TheGiolly: basic use). Its fast timebases, the ADC's phase and self calibration there are unchecked.
+  another stock image is still refused. **Tested on one 1 MB HDS242S** (TheGiolly, issue #19,
+  2026-12-31, test build `gwinstall-1mb-test1`): Restore Stock from the menu, then the scope's own install of 0.26.0's image. Our gateware itself, written with `tools/gateware.py`, had run on two of them: 0.23.0's to
+  0.25.0's images (korneliuszm: picture, both channels, generator, triggers, decoding), 0.26.0's (TheGiolly: basic use).
+- The ADC's fixed phase suits TheGiolly's unit: `adctiming.py` says GOOD, at least 2,875 ps to spare on both sides on each channel and ADC half (same day and build, 0.26.0's image). Fast timebases down to 5 ns/div
+  looked clean on the probe compensation signal, and both steps of self calibration completed.
 - On slow timebases a deep read under stock's image waits about a record's length (0.8 s at 50 ms/div; from 100 ms/div it gives up after 1 s), so the decoder
   leaves at least twice that free between its reads there (`scope_ui.c` `decode_gap`).
 - **The model string is the same**, `HDS242S_1`, so it can't tell the boards apart. The command-line tools go by the file (an install image or a stage 0 by where it is linked, a dump by its

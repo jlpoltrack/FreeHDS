@@ -140,12 +140,12 @@ A portable scope: Bode, X-Y, math, masks and the pulse-width or runt trigger are
 the USB drive is built (item 10 above).
 
 - **The HDS242S with a 1 MB MCU** ([models.md](models.md#the-1-mb-boards)): one image for both boards since 2026-12-24, passed on one of each. Untried on the
-  1 MB one: `restore-app`, a deep read under stock's FPGA image, a loader slot written by the main image. Open after that: the browser flasher's install by probe (chosen by the chip, never by the model name); the scope's own gateware install and Restore Stock (built 2026-12-31, `GWI_STOCK_CRC_1M`,
-  untried on the board); under our gateware the fast timebases, the ADC's phase (another ADC marking) and self calibration.
+  1 MB one: `restore-app`, a deep read under stock's FPGA image, a loader slot written by the main image. Open after that: the browser flasher's install by probe (chosen by the chip, never by the model name).
+  The scope's own gateware install, Restore Stock, the fast timebases, the ADC's phase and self calibration passed on TheGiolly's (issue #19, 2026-12-31).
 - **ADC timing check** (owner, 2026-12-25): the ADC's sampling phase is fixed (`FH_ADC_PHASE`), measured on one HDS242S. The first step is built, a tool that only reports a unit's
   window and margin, normal and interleaved: `tools/host/adctiming.py` ([gateware-bench.md](gateware-bench.md#a-units-adc-timing)), GOOD on the HDS242S, warm, in four runs (2026-12-25, margins 3,250 ps and more: [gateware-registers.md](gateware-registers.md#adc-timing)). Left:
   - A cold run on that HDS242S (its window came about 125 ps earlier between 9 and 30 minutes on: how far it moves with heat, whether 1,000 ps is the right limit).
-  - An HDS25S, and the 1 MB HDS242S (its ADC marked MXT2144).
+  - An HDS25S. (One 1 MB HDS242S, whose ADC should be the MXT2144: GOOD, at least 2,875 ps, TheGiolly, issue #19, 2026-12-31.)
   - Half A noisier than half B when interleaved (that HDS242S, 2026-12-25; cause open, no investigation for now; the `references` in a run's file would tell). Standard deviation in codes: half A on its own step
     0.94 and 0.73 at code 0, 0.81 and 0.76 at 64, 0.49 at -64, 0.05 at -32, never over 2 codes; beside its step, where the level was set for half B, 1.64 and 1.22 near -6, 1.15 and 1.11 near 26,
     0.89 and 0.84 near -37, 1.3 near 57, 0.87 and 1.12 near -67, there over 5-6 codes (-9 to -4, say). Half B 0.43-0.51. With two channels CH1 0.73-0.78 at 0 and 0.70 at 64, CH2 0.69-0.76 at 64 and -64.
