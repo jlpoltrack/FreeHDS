@@ -1,5 +1,5 @@
 // The scope for test_gateware.py: the real commands (gateware_scpi.c, fpgaflash.c) on the fake chip, a line in on stdin,
-// the reply as it would go over USB out, after four bytes of its length. Arguments: the chip's file, what runs, [power cut]
+// the reply as it would go over USB out, after four bytes of its length. Arguments: the chip's file, what runs, [power cut]; BOARD_1M set: the 1 MB board
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,7 +37,7 @@ int main(int argc, char **argv) {
     fd_stock_volume(4096, 1);
     df_init(&fd_bus);
     if (df_open() != DF_READY) return 2;
-    gwi_init(blocked, GWI_STOCK_CRC);
+    gwi_init(blocked, gwi_stock_crc(getenv("BOARD_1M") != NULL));
     scpi_init("1", "test");
     gateware_scpi_register(&hw);
     char line[SCPI_LINE_MAX + 2], text[512];

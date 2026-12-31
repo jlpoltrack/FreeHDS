@@ -140,8 +140,8 @@ A portable scope: Bode, X-Y, math, masks and the pulse-width or runt trigger are
 the USB drive is built (item 10 above).
 
 - **The HDS242S with a 1 MB MCU** ([models.md](models.md#the-1-mb-boards)): one image for both boards since 2026-12-24, passed on one of each. Untried on the
-  1 MB one: `restore-app`, a deep read under stock's FPGA image, a loader slot written by the main image. Open after that: the browser flasher's install by probe (chosen by the chip, never by the model name); the scope's own gateware install (`GWI_STOCK_CRC` knows one stock
-  image); under our gateware the fast timebases, the ADC's phase (another ADC marking) and self calibration.
+  1 MB one: `restore-app`, a deep read under stock's FPGA image, a loader slot written by the main image. Open after that: the browser flasher's install by probe (chosen by the chip, never by the model name); the scope's own gateware install and Restore Stock (built 2026-12-31, `GWI_STOCK_CRC_1M`,
+  untried on the board); under our gateware the fast timebases, the ADC's phase (another ADC marking) and self calibration.
 - **ADC timing check** (owner, 2026-12-25): the ADC's sampling phase is fixed (`FH_ADC_PHASE`), measured on one HDS242S. The first step is built, a tool that only reports a unit's
   window and margin, normal and interleaved: `tools/host/adctiming.py` ([gateware-bench.md](gateware-bench.md#a-units-adc-timing)), GOOD on the HDS242S, warm, in four runs (2026-12-25, margins 3,250 ps and more: [gateware-registers.md](gateware-registers.md#adc-timing)). Left:
   - A cold run on that HDS242S (its window came about 125 ps earlier between 9 and 30 minutes on: how far it moves with heat, whether 1,000 ps is the right limit).

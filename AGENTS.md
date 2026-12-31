@@ -34,7 +34,7 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   only while golden has the CRC the host knows, and a slot's first sector is erased first and programmed last
   (`test_fpgaflash`). Over USB or BLE, not SWD (owner, 2026-12-17: one SWD backup, then everything over USB). **The scope's own install**
   (`gwinstall.c`; owner, 2026-12-19: part of the firmware, in slow flash) does that proof itself, once per unit, before the first image
-  of ours: stock's image, known by `GWI_STOCK_CRC` (which stands for the verified backup), kept in golden, written back from it and
+  of ours: stock's image, known by `GWI_STOCK_CRC`, on the 1 MB board `GWI_STOCK_CRC_1M` (owner, 2026-12-31; each stands for the verified backup, and a board takes its own alone), kept in golden, written back from it and
   checked (`test_gwinstall`). The image waits in the data flash (`gwstore.c`, `DF_GW_*`), where nothing is erased unless stock's FAT
   marks its clusters free (`stockfat.c`). **What it may drive is proven by `gateware.py pack`, not by the firmware**, which takes any image
   with the right CRCs and an EG4X20's start: send only packed files. **It starts by itself** (`gwauto.c`; owner, 2026-12-19) for a stored image the firmware's map knows, under the same refusals, at most 3 times an

@@ -12,6 +12,8 @@
 
 // CRC-32 of the whole slot (FF_SLOT) with stock's V8 image: the owner's HDS25S and HDS242S, and the HDS272S V8.8.2 package
 #define GWI_STOCK_CRC 0xE9967213U
+// The same of the 1 MB board's: stock V12.1.0 on two HDS242S, as their owners read it (PR #11, issue #19)
+#define GWI_STOCK_CRC_1M 0x01DF5F91U
 #define GWI_MAP_VERSION 1  // the register map this firmware drives (scope_hw_fh.c MAP_VERSION)
 #define GWI_STR_(x) #x
 #define GWI_STR(x) GWI_STR_(x)
@@ -28,7 +30,9 @@ struct gwi_status {
     const char *msg;  // DONE, FAILED: one line of the box (30 characters at most); else ""
 };
 
-// BLOCKED: why nothing may be written now (battery, generator, model), NULL if it may. STOCK_CRC: GWI_STOCK_CRC
+// BLOCKED: why nothing may be written now (battery, generator, model), NULL if it may. STOCK_CRC: gwi_stock_crc()
+// A board takes its own stock image alone: another board's is refused as any unknown one
+static inline uint32_t gwi_stock_crc(bool is_1m) { return is_1m ? GWI_STOCK_CRC_1M : GWI_STOCK_CRC; }
 void gwi_init(const char *(*blocked)(void), uint32_t stock_crc);
 const char *gwi_start(enum gwi_target t);  // NULL: started; else why not
 bool gwi_active(void);

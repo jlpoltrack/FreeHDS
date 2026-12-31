@@ -5,6 +5,7 @@ Usage: test_gateware.py <gateware_server>
 import argparse
 import contextlib
 import io
+import os
 import random
 import re
 import struct
@@ -38,8 +39,9 @@ class Link:
     """The server as a USB link; every LOSE-th reply is lost and every DAMAGE-th line of the image arrives wrong."""
     binary = True
 
-    def __init__(self, chip, what, cut=-1, lose=0, damage=0):
-        self.p = subprocess.Popen([SERVER, str(chip), what, str(cut)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    def __init__(self, chip, what, cut=-1, lose=0, damage=0, one_m=False):
+        self.p = subprocess.Popen([SERVER, str(chip), what, str(cut)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  env=os.environ | ({"BOARD_1M": "1"} if one_m else {}))
         self.asked, self.lose, self.n = False, lose, 0
         self.damage, self.lines = damage, 0
 
@@ -275,22 +277,27 @@ class StoreTest(ScopeTest):
 
     def test_fpga_stock(self):
         """Nothing answers on the FPGA's bus, the screen is dark: stock's image back over the link alone. The server knows
-        the owner's stock image by GWI_STOCK_CRC, so the random one here is refused and the tool has to say so"""
-        self.chip.write_bytes(self.ours.read_bytes().ljust(gateware.GOLDEN, b"\xff") + self.stock.ljust(
-            gateware.SIZE - gateware.GOLDEN, b"\xff"))
-        with self.assertRaisesRegex(SystemExit, "No good copy of stock's image"):
-            self.stock_back(what=NONE)
-        patched = self.forge(self.stock)
-        self.chip.write_bytes(self.ours.read_bytes().ljust(gateware.GOLDEN, b"\xff") + patched.ljust(
-            gateware.SIZE - gateware.GOLDEN, b"\xff"))
-        self.stock_back(what=NONE)
-        self.assertIn("Stock's FPGA image is back. Switch the scope off and on", self.said)
-        self.assertEqual(self.slot(0), patched)
+        a board's stock image by its CRC, so a random one and the other board's are refused and the tool has to say so"""
+        for one_m in (False, True):
+            own, other = (self.forge(self.stock, "_1M" if m else "") for m in (one_m, not one_m))
+            for golden in (self.stock, other, own):
+                self.chip.write_bytes(self.ours.read_bytes().ljust(gateware.GOLDEN, b"\xff") + golden.ljust(
+                    gateware.SIZE - gateware.GOLDEN, b"\xff"))
+                self.said.clear()
+                if golden is own:
+                    self.stock_back(what=NONE, one_m=one_m)
+                    self.assertIn("Stock's FPGA image is back. Switch the scope off and on", self.said)
+                    self.assertEqual(self.slot(0), own)
+                    continue
+                before = self.chip.read_bytes()
+                with self.assertRaisesRegex(SystemExit, "No good copy of stock's image"):
+                    self.stock_back(what=NONE, one_m=one_m)
+                self.assertEqual(self.chip.read_bytes(), before)
 
     @staticmethod
-    def forge(slot):
-        """The slot with its last four bytes chosen so that its CRC is WANT (GWI_STOCK_CRC)"""
-        want = int(re.search(r"GWI_STOCK_CRC 0x(\w{8})U", (gateware.ROOT / "src/gwinstall.h").read_text())[1], 16)
+    def forge(slot, board=""):
+        """The slot with its last four bytes chosen so that its CRC is WANT (GWI_STOCK_CRC, or with BOARD "_1M")"""
+        want = int(re.search(rf"GWI_STOCK_CRC{board} 0x(\w{{8}})U", (gateware.ROOT / "src/gwinstall.h").read_text())[1], 16)
         step = []
         for i in range(256):
             v = i
@@ -310,9 +317,10 @@ class StoreTest(ScopeTest):
     def test_check_crc(self):
         with contextlib.redirect_stdout(io.StringIO()) as said:
             self.assertEqual(gateware.main(["check-crc", "--backup", str(self.backup)]), 1)
-            self.backup.write_bytes(self.forge(self.stock).ljust(gateware.SIZE, b"\xff"))
-            self.assertEqual(gateware.main(["check-crc", "--backup", str(self.backup)]), 0)
-        self.assertEqual(said.getvalue(), "no match\nmatch\n")
+            for board in ("", "_1M"):
+                self.backup.write_bytes(self.forge(self.stock, board).ljust(gateware.SIZE, b"\xff"))
+                self.assertEqual(gateware.main(["check-crc", "--backup", str(self.backup)]), 0)
+        self.assertEqual(said.getvalue(), "no match\nmatch: the 512 KB boards' image\nmatch: the 1 MB boards' image\n")
 
     def test_damaged_file(self):
         data = bytearray(self.file.read_bytes())

@@ -3,6 +3,7 @@
 #include "autoset.h"
 #include "battery.h"
 #include "board.h"
+#include "boardmap.h"
 #include "cal.h"
 #include "fpga.h"
 #include "fpgaflash.h"
@@ -165,7 +166,7 @@ static const struct gwa_hw auto_hw = {unfit, blocked, calm, may_reload, running,
 
 SLOW void gateware_init(bool power_on) {
     ff_init(&spi1_hw_bus, spi1_hw_hold);
-    gwi_init(blocked, GWI_STOCK_CRC);
+    gwi_init(blocked, gwi_stock_crc(boardmap()->is_1m));
     gateware_scpi_register(&hw);
     gwauto_init(&auto_hw, power_on);
     log_printf(GWI_MAP_TEXT);  // oscupdate.py finds it in app.bin, to check an FPGA image against

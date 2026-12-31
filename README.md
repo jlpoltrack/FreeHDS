@@ -101,8 +101,8 @@ still needs the Arm GNU Toolchain on PATH: it assembles the small program that r
 
 Or from Chrome or Edge without Python or downloads: the browser flasher (https://jlpoltrack.github.io/FreeHDS/;
 `flasher/`, [docs/web-flasher.md](docs/web-flasher.md)) carries the latest release, installs it with a CMSIS-DAP probe
-(backup first, restore from it) and updates over USB, the FPGA image too. Not on a 1 MB MCU: there it only updates the
-firmware, and [our FPGA image goes in by hand](docs/models.md#our-fpga-image-on-a-1-mb-board).
+(backup first, restore from it) and updates over USB, the FPGA image too. Not all of it on a 1 MB MCU: the first install
+needs the commands above, and up to 0.26.0 [our FPGA image goes in by hand](docs/models.md#our-fpga-image-on-a-1-mb-board).
 
 Later updates go over USB (about 4 s) or BLE (about 15 s), with Python
 (`uv venv && uv pip install -r tools/requirements.txt`, and libusb from Homebrew or your distribution):
