@@ -36,17 +36,17 @@ By hand first: a BNC cable from Gen Out to CH1, nothing else on Gen Out, the sco
     python tools/host/hds.py query "OUTP:LOAD INF" "SOUR:FUNC SIN" "SOUR:FREQ 10007" "SOUR:VOLT 2" "SOUR:VOLT:OFFS 0" "OUTP ON"
     python tools/host/hds.py query "TIM:SCAL 0.0005" ":DEBug:SPECtrum? 1"
 
-The scope screen has to be up. Check with `SYST:ERR?` that the settings were taken. Note the gateware (`python tools/gateware.py` or System > About), then:
+The scope screen has to be up. Check with `SYST:ERR?` that the settings were taken. Note which gateware runs (`:SYSTem:GATEware:INFO?`), then:
 
 | Run | Expect |
 |---|---|
-| `:DEBug:SPECtrum? 1` ten times running, then ten times stopped (`:STOP`) | the transform's time, the second figure, about 11,300 us (more with interrupts). Write down the read's too, the first: not estimated |
+| `:DEBug:SPECtrum? 1` ten times running, then ten times stopped (`STOP`, then `RUN`) | the transform's time, the second figure, about 11,300 us (more with interrupts). Write down the read's too, the first: not estimated |
 | The same reply's rate, frequency and level | 10,007 Hz within a tenth of a step (the rate / 4,096) and the generator's own error, against the scope's frequency counter; level -8.2 dB, give or take 0.5 (1 V is 50 of 128 counts) |
 | 100,007 Hz at `TIM:SCAL 0.00005`, 1,000,007 Hz at `0.000005` | the same |
 | CH2 on, both channels, `? 1` | the same at its rate; `? 2` answers for CH2 |
-| Peak detect (`ACQ:TYPE PEAK`); the meter screen; CH2 off and `? 2` | `NAN` or nothing, and `-230` in `SYST:ERR?` |
+| Peak detect (`ACQ:TYPE PEAK`); the meter screen; CH2 off and `? 2` | no figures, and `-230` in `SYST:ERR?` (the query may end in a timeout) |
 | UART decode on, one spectrum, then a new decode | the strip comes back right with the next capture |
-| The screen and the keys during the ten runs | no visible stall, no `timeout` line in `:DEBug:LOG?` |
+| The screen and the keys during the ten runs | no visible stall, nothing new and unexpected in `:DEBug:LOG?` (read it before and after) |
 
 Afterwards `OUTP OFF`, back to `ACQ:TYPE NORM`, and the scope's usual firmware with `oscupdate.py`. Results go into the table at the top, with the date and the unit; **over about 25 ms for read and
 transform together, or a visible stall, look at that before the screen is built.**
