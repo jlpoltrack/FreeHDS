@@ -39,6 +39,12 @@ A trial of 2026-12-30 for size and timing only: `fh_bench_top` with the transfor
 **It meets 125 MHz with every seed, but has no room left:** the limit is 90 % of the slices (4,410), which seed 1 passes by three, and no memory block is free. Dropping five features
 didn't pay for the transform and the draft around it. A zoom, a max hold or a second channel's spectrum needs something more to go.
 
+## The view (owner, 2026-12-30)
+
+A screen of its own, not an overlay on the scope's: the spectrum over the whole grid, 80 dB at 10 dB/div, no waveform strip (it takes two divisions, and the noise floor with them).
+Mock-ups only so far. Proposed with it: "Clipped" in the top bar, since a clipped signal's spectrum misleads; F1 to F3 Span, Center and Level; a peak list that can be turned off; two cursors.
+A peak's exact frequency and level need a readout the draft doesn't have: it gives rows only.
+
 ## Open
 
 1. How long the FPGA takes to load on the scope (`tools/gateware.py reload`). Over 2 s, stop.
