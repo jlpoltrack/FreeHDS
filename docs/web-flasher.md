@@ -118,14 +118,15 @@ spare slot*. The same path finds a scope already in the loader (a cut-short upda
   `oscupdate.py`; the loader's flash writes set the pace, not the USB round trips (16 lines a transfer changed nothing).
 - In Chrome on macOS (owner, 2026-12-07, in the panel): it claims the vendor interface while the OS holds the drive and
   the serial port. The first update asks once for WebUSB access; later ones reuse it.
-- Linux needs a udev rule giving the user 1209:0002; Windows needs the loader
-  descriptors (below).
+- Linux needs a udev rule giving the user 1209:0002; Windows needs loader V29 or later on the scope
+  (below).
 
-## 2. Loader WinUSB descriptors (to do)
+## 2. Windows: the loader's WinUSB descriptors (built 2026-12-31, *not yet run on Windows*)
 
-`src/usb.c`: device descriptor `bcdUSB` 0x0201, a BOS with the Microsoft OS 2.0 platform capability, and the MS OS 2.0
-descriptor set for the one interface, copied from `usb_comp.c`. Bump `LOADER_VERSION`; the main image installs the new
-loader into the other slot by itself. Test on Windows before release.
+Loaders up to V28 name no driver to Windows, so neither Chrome nor `oscupdate.py` over USB can open one there: a firmware update stops once the scope is in its loader
+(nothing is erased; off and on starts FreeHDS again). Loader V29 (`usb.c`, its descriptors in `usb_desc.c`) carries the main image's BOS and MS OS 2.0 set. Main image and loader share the USB IDs and
+the serial number, which to Windows are one device, so the loader is composite too (an empty second interface): the parent driver and WinUSB on interface 0 stay what they were.
+**A scope with an older loader gets V29 with the next firmware**, by the first install with a probe, or an update from macOS, Linux or over BLE (`oscupdate.py --ble`); after that Windows can update it.
 
 ## 3. First install with a probe (built and tried 2026-12-07)
 

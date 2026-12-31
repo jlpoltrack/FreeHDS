@@ -6,6 +6,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- **Loader V29: firmware updates over USB from Windows**, by `oscupdate.py` and the browser flasher, without another driver. Not yet run on Windows. A scope with an older loader gets it with the first update from
+  macOS, Linux or over BLE, or by probe ([web-flasher.md](docs/web-flasher.md)).
 - **The host tools run on Windows:** `tools/host/hds25s.py` imported `fcntl`; its one-session lock uses `msvcrt.locking` there (TheGiolly, PR #20, from issue #19).
 - **New arrow keys on the meter screen:** HOR changes between the big and the trend view; Up and Down take the next higher or lower range (Measure still steps, Auto goes back to autorange); Left and Right set the
   trend's span in the trend view only, with a toast ([user guide](docs/user-guide.md)). Down and Up showed and hid the trend before.

@@ -35,6 +35,21 @@ const uint8_t usbd_config_desc[121] = {
     7, 5, USBD_EP_CDC, 2, U16(USBD_MPS_CDC_OUT), 0,
 };
 
+// The loader's: the vendor link alone, but composite too. Main image and loader share IDs and serial number, so Windows takes them for
+// one device: it keeps its parent driver, and WinUSB on interface 0. That takes two interfaces: the second is empty, in one function with the first
+const uint8_t usbd_loader_device_desc[18] = {
+    18, 1, U16(0x0201), 0xEF, 0x02, 0x01, USBD_MPS0, U16(USB_VID), U16(USB_PID), U16(0x0101), 1, 2, 3, 1,
+};
+
+const uint8_t usbd_loader_config_desc[49] = {
+    9, 2, U16(49), 2, 1, 0, 0x80, 50,
+    8, 11, USBD_IF_VENDOR, 2, 0xFF, 0, 0, 0,
+    9, 4, USBD_IF_VENDOR, 0, 2, 0xFF, 0, 0, 0,
+    7, 5, 0x81, 2, U16(64), 0,
+    7, 5, 0x01, 2, U16(64), 0,
+    9, 4, 1, 0, 0, 0xFF, 0, 0, 0,
+};
+
 // Platform capability for MS OS 2.0 (UUID D8DD60DF-4589-4CC7-9CD2-659D9E648A9F), Windows 8.1 and later
 const uint8_t usbd_bos_desc[33] = {
     5, 0x0F, U16(33), 1,

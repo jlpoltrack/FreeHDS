@@ -757,8 +757,8 @@ RAM headroom above the 2 KB stack reservation is 180 bytes after this work (`_ed
 *Windows.* The device is class 0xEF/2/1 with an interface association, bcdUSB 2.01 with a BOS descriptor carrying the MS OS 2.0
 platform capability (vendor code `0x4D`): a function subset for interface 0 with compatible ID `WINUSB` and the
 `DeviceInterfaceGUIDs` property `{be32dab6-f05a-44b6-9884-cc6583ddb514}`, so libusb/pyusb find the vendor interface; the drive and
-the serial port keep Windows' class drivers. bcdDevice is 0x0200 (the loader's 0x0100), so Windows treats the composite as a new
-device. Untested on Windows.
+the serial port keep Windows' class drivers. bcdDevice is 0x0200 (the loader's 0x0101, up to V28 0x0100).
+The loader has the same set since V29 ([web-flasher.md](web-flasher.md), section 2). `gateware.py` reached the main image on Windows (TheGiolly, issue #19, 2026-12-31).
 
 *The drive* (`msc.c`, `vfat.c`, `usb_files.c`; host tests `test_msc`, `test_vfat` + `test_vfat.py`, `test_usb_files`). Bulk-only
 transport with INQUIRY, TEST UNIT READY, REQUEST SENSE, READ CAPACITY(10), READ FORMAT CAPACITIES, READ(6) and READ(10), MODE SENSE
