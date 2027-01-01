@@ -12,6 +12,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - **Capacitance has no ranges to choose any more:** the meter chip ignores the command there. Measure does nothing, and for hosts `RANG` and `AUTO OFF` answer `-221` at once, not after 4 s in vain; `SYST:DMM:RANG:LIST?` is `0`.
 - **The meter's trend goes on when the range is changed by hand**; it was started again. Min, Avg and Max still start again.
 - **For hosts: `DEC:PROT MIDI`**, OpenOSC's new decoder, is named among those not built: `-224`. Its bytes read as UART at 31250 baud, 8N1 ([scpi.md](docs/scpi.md)).
+- **For hosts: `SYST:SET "generator.keep_powered"`**, OpenOSC's new setting for its ZT706S's generator module, is an unknown path here: `-224`, as on its ZT703S ([scpi.md](docs/scpi.md#settings-paths)).
 - **The meter's HOLD, AUTO HOLD and REL show in the current functions too**, after `CURRENT` and the jack: a held or relative current looked live before.
 - **What the leads read while a reading is held:** beside HOLD and AUTO HOLD, `LIVE` with the live reading (`LIVE 12.351`), in the big view
   ([user guide](docs/user-guide.md#live-beside-hold)).

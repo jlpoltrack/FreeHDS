@@ -107,6 +107,9 @@ every path, for a group (`"power"`) the paths under it, for a path its offered v
 | `scope.appearance.scheme` | `"current"`, `"high_contrast"` (System > Colors; OpenOSC's daylight and amber `-224`) |
 | `scope.decoder.view` | `"annotations"` (the strip), `"table"` (Decode > View; OpenOSC's split `-224`) |
 
+OpenOSC's `generator.keep_powered` (f94a8f8f: its ZT706S's generator module) is an unknown path here, `-224`, as on
+its ZT703S. The same commit turns `generator.reference_output` off by default on the ZT706S only; ours stays `true`.
+
 Errors, as OpenOSC's: an unknown path or a name not offered `-224`, a number not offered `-222`, a value of the wrong kind
 (a quoted number, a bare name) or a path without quotes `-104`; a failed query replies `NAN`. `SYST:POW:WAKE` became
 `SYST:SET "power.wake"` and `:SYSTem:DISPlay:BRIGhtness` `SYST:SET "display.brightness"` on 2026-12-03.

@@ -134,6 +134,9 @@ int main(void) {
         {"SYST:SET? \"scope.keys.keep_offset\"", "true"},
         {"SYST:SET? \"generator.reference_output\"", "true"},
         {"SYST:SET \"generator.reference_output\",false;:SYST:ERR?", "-224,\"Illegal parameter value\""},
+        // OpenOSC f94a8f8f's ZT706S module supply: an unknown path here, as on OpenOSC's ZT703S
+        {"SYST:SET? \"generator.keep_powered\"", "NAN"}, {"SYST:ERR?", "-224,\"Illegal parameter value\""},
+        {"SYST:SET \"generator.keep_powered\",ON;:SYST:ERR?", "-224,\"Illegal parameter value\""},
         {"SYST:SET? \"display.language\"", "NAN"}, {"SYST:ERR?", "-224,\"Illegal parameter value\""},
         {"SYST:SET? display.brightness", "NAN"}, {"SYST:ERR?", "-104,\"Data type error\""},
         {"SYST:SET:KEYS? \"power.wake\"", "4,4,\"off\",\"dmm\",\"scope\",\"both\""},
