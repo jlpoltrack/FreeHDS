@@ -102,6 +102,7 @@ typedef struct {
     uint8_t dec_nrows;
     ui_dec_row_t dec_rows[UI_DEC_ROWS];
     bool trig_gen;        // the generator's cycle is the source: no level, its own colour
+    char volts[20];       // live meter voltage, empty when off
     char seg[48];         // segments: which one, of how many, and its times; "" none
     char toast[40];
     const char *msg_title, *msg_text;  // message box over everything when MSG_TITLE is set

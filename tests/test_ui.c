@@ -1056,6 +1056,19 @@ static void test_scope_cursors(void) {
     v.cur_axis = 1;
     ui_scope_draw(&v, NULL);
     CHECK(gfx_get(150, UI_SCOPE_CY - 100) == UI_PINK && gfx_get(150, UI_SCOPE_CY - 101) != UI_PINK);  // top line
+
+    // Both voltage labels at the top edge, with the time labels under the meter reading.
+    strcpy(v.volts, "DMM DC 3.310V");
+    v.cur_x[0] = 18, v.cur_x[1] = 48;
+    v.cur_y[0] = 95, v.cur_y[1] = 95;
+    for (int seg = 0; seg < 2; seg++) {
+        if (seg) strcpy(v.seg, "1/4");
+        ui_scope_draw(&v, NULL);
+        int x = UI_GRID_X + 3 + gfx_text_width(v.volts, &font_small) + 6 + 2;
+        int top = UI_GRID_Y + (seg ? 33 : 19);
+        CHECK(gfx_get(UI_GRID_X + 19, top) == UI_PINK && gfx_get(UI_GRID_X + 49, top) == UI_PINK);
+        CHECK(gfx_get(x, UI_GRID_Y + 6) == UI_PINK && gfx_get(x + 16, UI_GRID_Y + 6) == UI_PINK);
+    }
 }
 
 // Soft keys: the card of the F key that owns the arrows has the accent border; none lit when the cursors have them
@@ -1145,7 +1158,7 @@ static void test_menu(void) {
     }
     ui_menu_key(&m, KEY_RIGHT);
     ui_menu_key(&m, KEY_UP);  // wraps to the last row
-    CHECK(!strcmp(ui_menu_item(&m)->name, "Duty") && m.stack[1].top > 0);
+    CHECK(!strcmp(ui_menu_item(&m)->name, "Meter volts") && m.stack[1].top > 0);
     CHECK(m.stack[1].sel - m.stack[1].top < (UI_MENU_H - 18) / UI_MENU_ROW);
     ui_menu_key(&m, KEY_DOWN);
     CHECK(m.stack[1].sel == 0 && m.stack[1].top == 0);

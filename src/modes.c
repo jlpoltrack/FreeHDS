@@ -101,6 +101,7 @@ static bool scope_runs_on(void) {
 static void leave(enum app_mode m) {
     switch (m) {
     case MODE_SCOPE:
+        meter_scope_volts(0);
         autoset_cancel();  // its measurements would stop with this screen
         selfcal_cancel();
         scope_ui_single_save_clear();  // a save not yet started would show another screen
@@ -206,6 +207,7 @@ static void single_save_poll(uint32_t now) {
 }
 
 void modes_poll(uint32_t now) {
+    if (mode == MODE_SCOPE) meter_scope_volts(scope_ui_volts());
     meter_poll();  // also in the other modes: U15's keep-alive
     scope_relay_poll();  // and the attenuator pulse's end (stock's loop does it in every screen)
     if (mode == MODE_SCOPE) {

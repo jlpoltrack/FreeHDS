@@ -69,6 +69,9 @@ void autoset_cancel(void) {}
 void selfcal_cancel(void) {}
 void meter_init(bool on) { (void)on; }
 void meter_poll(void) {}
+static unsigned wanted, active;
+unsigned scope_ui_volts(void) { return wanted; }
+void meter_scope_volts(unsigned choice) { active = choice; }
 void meter_suspend(void) {}
 void meter_resume(void) {}
 void meter_stats(struct meter_stats *s) { memset(s, 0, sizeof *s); }
@@ -140,6 +143,9 @@ int main(void) {
     CHECK(scope_hw == &scope_hw_fh);
     scope_settled();
     modes_init(MODE_SCOPE, "test");
+    wanted = 1;
+    modes_poll(clock_ms);
+    CHECK(active == 1);
     unsigned tb = 0;
     while (tb < scope_timebase_count() && strcmp(scope_timebase_name_of(tb), "100ms") != 0) tb++;
     scope_set_display(2, false);
@@ -151,7 +157,8 @@ int main(void) {
     // the Mode key: to the meter and back
     stop_waiting();
     modes_key_release(KEY_MODE, 0, clock_ms);
-    CHECK(modes_current() == MODE_METER && !running());
+    CHECK(modes_current() == MODE_METER && !running() && !active);
+    wanted = 0;
     modes_key_release(KEY_MODE, 0, clock_ms);
     CHECK(modes_current() == MODE_SCOPE && !running() && resumes == 2);
     // SCPI's :MODe (modes_set): the same

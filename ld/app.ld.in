@@ -23,7 +23,7 @@
   */main.c.obj(.rodata.str* .rodata.loader_cmd*) */loader_mgr.c.obj(.rodata.str* .rodata.cmds*) \
   */sertrig.c.obj(.rodata.str* .rodata.commands*) \
   */scope_hw_fh.c.obj(.rodata.scope_hw_fh* .rodata.segments* .rodata.trgout* .rodata.none*) */scope_hw_stock.c.obj(.rodata.scope_hw_stock*) \
-  */meter.c.obj(.rodata.patterns* .rodata.func_pattern* .rodata.diode_* .rodata.autohold_beep*) \
+  */meter.c.obj(.rodata.patterns* .rodata.func_pattern* .rodata.diode_* .rodata.autohold_beep* .rodata.volts*) \
   */battery.c.obj(.rodata.curve_*) */powermgr.c.obj(.rodata.off_ms* .rodata.dim_ms*)
 /* Constants the hot code reads per frame, poll or sample: the UI files' own, the fonts, and the timebase, V/div,
    calibration, CRC, decoder, trim and meter tables */

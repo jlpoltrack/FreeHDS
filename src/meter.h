@@ -34,6 +34,9 @@ void meter_poll(void);     // every main-loop pass, in every mode; never blocks 
 void meter_gateware_again(void);  // reg 0xAA as last written, after the FPGA lost its registers
 void meter_suspend(void);  // leaving the meter screen: volts, receive off; U15 off after stock's 300 s
 void meter_resume(void);   // entering it: restart U15 if it was switched off, else the function it left in (current too)
+// Scope-only voltage selection: 0 off, then DC V, AC V, DC mV, AC mV. Keeps the meter screen's function.
+void meter_scope_volts(unsigned choice);
+const struct meter_decoded *meter_scope_reading(void);
 // The function meter_resume() comes back to: the stored setting at boot. Current functions give DC V instead.
 void meter_set_resume(enum meter_func f);
 enum meter_func meter_saved_func(void);  // the function in use, or the one the meter screen comes back to

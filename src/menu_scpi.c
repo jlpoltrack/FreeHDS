@@ -352,6 +352,7 @@ static const struct cont acq_rows[] = {  // OpenOSC's rows (TIMEBASE, MEMORY, ..
 };
 static const struct cont meas_rows[] = {
     {"BASIS", UI_MEAS_SPAN, ui_span_names, 0, 0},
+    {"VOLTS", UI_MEAS_VOLTS, ui_volts_names, 0, 0},
     {NULL, 0, NULL, 0, 0},
 };
 // OpenOSC's scales (9fe22c87); ours after them: the factor of CLAMPFACTOR, when it is none of these

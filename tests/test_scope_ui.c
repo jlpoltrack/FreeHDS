@@ -25,6 +25,7 @@
 #include "scope.h"
 #include "scope_keys.h"
 #include "scope_ui.h"
+#include "meter.h"
 #include "selfcal.h"
 #include "selfcal_ui.h"
 #include "settings.h"
@@ -583,6 +584,25 @@ static void test_toast_free(void) {
     CHECK(scope_ui_toast_free(102100), "its own notice may be replaced");
 }
 
+static struct meter_decoded volts_frame;
+const struct meter_decoded *meter_scope_reading(void) { return volts_frame.valid ? &volts_frame : NULL; }
+
+static void test_volts(void) {
+    CHECK(!drawn.volts[0], "off at boot");
+    scope_ui_set_setting(UI_MEAS_VOLTS, 1);
+    frame();
+    CHECK(!strcmp(drawn.volts, "DMM DC ---"), "no reading");
+    volts_frame = (struct meter_decoded){.valid = true, .text = "-3.310", .unit = "V"};
+    frame();
+    CHECK(!strcmp(drawn.volts, "DMM DC -3.310V"), "volts");
+    volts_frame = (struct meter_decoded){.valid = true, .ol = true, .text = "OL", .unit = "V"};
+    frame();
+    CHECK(!strcmp(drawn.volts, "DMM DC OL"), "overload");
+    scope_ui_set_setting(UI_MEAS_VOLTS, 0);
+    frame();
+    CHECK(!drawn.volts[0], "off");
+}
+
 static void test_rate_shown(void) {
     ours = true;
     scope_init();
@@ -1042,6 +1062,7 @@ int main(void) {
     scope_init();
     scope_ui_init("test");
     frame();
+    test_volts();
     test_back_table();
     test_tag();
     test_list();

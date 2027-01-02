@@ -899,6 +899,7 @@ static void full_scope(const char *dir, const char *name, int nmeas, bool both, 
     static const char *const names[] = {"Pk-pk", "Mean", "Period", "Min", "Freq", "Rise", "Duty", "Amp"};
     static const char *const values[] = {"-888.8 mV", "-888.8 mV", "888.8 ms", "-888.8 mV", "~888.8 kHz", ">888.8 us", "88.8 %", "-888.8 mV"};
     mock_view();
+    strcpy(view.volts, "DMM DC -188.88mV");
     for (int i = 0; i < nmeas; i++) {
         view.meas_name[i] = names[i];
         strcpy(view.meas_value[i], values[i]);
@@ -1135,6 +1136,10 @@ int main(int argc, char **argv) {
     view.cards = false;
     scope_screen();
     save(argv[1], "scope-quiet");
+    strcpy(view.volts, "DMM DC 3.310V");
+    scope_screen();
+    save(argv[1], "scope-volts");
+    view.volts[0] = 0;
     view.cards = true;
 
     ui_menu_t m;
@@ -1155,6 +1160,11 @@ int main(int argc, char **argv) {
     press(&m, to_meas, 9);
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-measure");
+    ui_menu_key(&m, KEY_DOWN);
+    ui_menu_key(&m, KEY_DOWN);
+    ui_menu_key(&m, KEY_RIGHT);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-volts");
 
     ui_menu_open(&m, &ui_settings_menu, &ops);
     ui_scope_draw(&view, &m);
@@ -1586,6 +1596,12 @@ int main(int argc, char **argv) {
     view.cur_v_per_count = 0.04f;
     scope_screen();
     save(argv[1], "scope-cursors");
+    strcpy(view.volts, "DMM DC 3.310V");
+    view.cur_x[0] = 18, view.cur_x[1] = 48;
+    scope_screen();
+    save(argv[1], "scope-volts-cursors");
+    view.volts[0] = 0;
+    view.cur_x[0] = 75, view.cur_x[1] = 175;
     view.cur_sel = 1;  // T2's time instead, from a trigger 2 div left of the centre
     view.trig_x = -50, view.cur_trig_x = -50;
     strcpy(view.key_value[3], "T2");

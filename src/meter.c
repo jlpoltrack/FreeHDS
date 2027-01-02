@@ -128,6 +128,7 @@ static uint8_t seek_from = FROM_ANY;  // a nudge's first range: back there after
 static bool seek_left;
 static enum meter_func target, resume_func = METER_DCV;
 static bool failed, suspended, freq_sent;
+static unsigned scope_volts;
 static struct meter_session session;
 static uint16_t aa;  // reg 0xAA as last written (stock's shadow 2000194C+0x44): bit 0 U15 on, bit 1 function line
 static uint32_t suspended_at, link_since;
@@ -417,8 +418,10 @@ static void update_session(uint32_t now) {
         log_printf("meter: range now %u (%s), frame left out", d.range, d.range_label);
         return;
     }
-    feed(&d, now);
-    diode_frame(&d, now);
+    if (!scope_volts) {
+        feed(&d, now);
+        diode_frame(&d, now);
+    }
     fed = d;
     fed_seq = seq;
 }
@@ -485,6 +488,8 @@ SLOW void meter_init(bool start) {
     gpio_config(GPIOA, GPIO_PIN_2, GPIO_AF_PP | GPIO_50MHZ);
     gpio_config(GPIOA, GPIO_PIN_3, GPIO_IN_FLOATING);
 
+    scope_volts = 0;
+    suspended = !start;
     target = METER_DCV;
     meterfmt_session_reset(&session, METER_FUNC_COUNT);
     meterfmt_rangewatch_reset(&rangewatch);
@@ -506,7 +511,8 @@ static enum meter_func resume_of(enum meter_func f) { return f == METER_FREQ ? M
 // receiving, as stock's :MODe disables the USART1 RX interrupt (0801C3D0). U15 stays on for KEEPALIVE_MS.
 SLOW void meter_suspend(void) {
     if (suspended) return;
-    resume_func = resume_of(target);
+    if (!scope_volts) resume_func = resume_of(target);
+    scope_volts = 0;
     bool unstarted = state == ST_STARTING;  // EE not sent yet; begin_switch changes the state
     if (target != METER_DCV || cur_pattern != PAT_V) {
         target = METER_DCV;
@@ -524,12 +530,13 @@ SLOW void meter_suspend(void) {
 
 // Back to the meter: U15 restarted if the keep-alive ran out, else the last function again (current only if it was
 // selected when the meter screen was left; never from the stored setting)
-SLOW void meter_resume(void) {
+SLOW static void resume_in(enum meter_func f) {
     if (!suspended) return;
     suspended = false;
     rx_state = RX_IDLE;
     latest_stale = true;
-    target = resume_func;
+    target = f;
+    fed_seq = 0;
     meterfmt_session_restart(&session, METER_FUNC_COUNT);
     meterfmt_rangewatch_reset(&rangewatch);
     NVIC_SetPriority(USART1_IRQn, IRQ_PRIO);
@@ -543,19 +550,35 @@ SLOW void meter_resume(void) {
     begin_switch();  // checks the frames and steps the sub-mode back if needed
 }
 
+void meter_resume(void) { resume_in(resume_func); }
+
+void meter_scope_volts(unsigned choice) {
+    static const enum meter_func volts[] = {METER_DCV, METER_ACV, METER_DCMV, METER_ACMV};
+    if (choice > sizeof volts / sizeof volts[0]) choice = 0;
+    if (choice == scope_volts) return;
+    meter_suspend();
+    scope_volts = choice;
+    if (choice) resume_in(volts[choice - 1]);
+}
+
+const struct meter_decoded *meter_scope_reading(void) {
+    if (!scope_volts || !fed_seq || meter_busy() || meter_failed() || meter_link() != METER_LINK_OK) return NULL;
+    return fed.valid && fed.func == target ? &fed : NULL;
+}
+
 // The stored setting (settings.c): a current function is never taken up again, DC V instead (owner, 2026-11-30)
 void meter_set_resume(enum meter_func f) {
     resume_func = f >= METER_FUNC_COUNT || meterfmt_is_current(f) ? METER_DCV : resume_of(f);
 }
 
-enum meter_func meter_saved_func(void) { return suspended ? resume_func : target; }
+enum meter_func meter_saved_func(void) { return suspended || scope_volts ? resume_func : target; }
 
 bool meter_is_current(enum meter_func f) { return meterfmt_is_current(f); }
 bool meter_freq_enabled(void) { return METER_FREQ_ENABLE; }
 
 SLOW bool meter_select(enum meter_func f, bool allow_current) {
     if (f >= METER_FUNC_COUNT) return false;
-    if (suspended) {  // the screen must show what is selected, current above all
+    if (suspended || scope_volts) {  // the screen must show what is selected, current above all
         log_printf("meter: refused %s outside the meter screen", meter_func_name(f));
         return false;
     }
@@ -577,7 +600,7 @@ SLOW bool meter_select(enum meter_func f, bool allow_current) {
 }
 
 static bool queue(int req) {
-    if (suspended) return false;
+    if (suspended || scope_volts) return false;
     if (target == METER_FREQ) {  // no range in frequency; U15's reply to 03 or 06 there is unknown
         log_printf("meter: no range request in %s", meter_func_name(target));
         return false;
@@ -606,7 +629,7 @@ enum meter_nudge meter_range_nudge(bool up, const char **label) {
     if (meterfmt_range_next(target, 1, true) == METER_RANGE_NONE) return METER_NUDGE_NONE;
     struct meter_reading r;
     bool seeking = state == ST_SEEK || request == REQ_SEEK || request == REQ_NUDGE;
-    if (suspended || (state != ST_IDLE && state != ST_SEEK) || !meter_latest(&r) || r.d.func != target) return METER_NUDGE_BUSY;
+    if (suspended || scope_volts || (state != ST_IDLE && state != ST_SEEK) || !meter_latest(&r) || r.d.func != target) return METER_NUDGE_BUSY;
     int next = meterfmt_range_next(target, seeking ? seek_want : r.d.range, up);
     if (next < 0) return METER_NUDGE_END;
     seek_want = (uint8_t)next;

@@ -14,7 +14,7 @@ enum {
     UI_TRIG_SAVE, UI_TRIG_KIND, UI_TRIG_LEVEL2, UI_TRIG_WHEN, UI_TRIG_TLOW, UI_TRIG_TUP, UI_TRIG_HOLD, UI_TRIG_NTH,
     UI_ACQ_MODE = 0x50, UI_ACQ_AVG, UI_ACQ_SEGS, UI_ACQ_SEG_SHOW,  // Averages: our gateware's (the MCU has no RAM for them; owner, 2026-12-01)
     UI_MEAS_SOURCE = 0x60, UI_MEAS_SPAN, UI_MEAS_COUNTER, UI_MEAS_FREQ, UI_MEAS_PERIOD, UI_MEAS_PKPK,
-    UI_MEAS_MAX, UI_MEAS_MIN, UI_MEAS_MEAN, UI_MEAS_RMS, UI_MEAS_RISE, UI_MEAS_FALL, UI_MEAS_DUTY, UI_MEAS_AMP,
+    UI_MEAS_MAX, UI_MEAS_MIN, UI_MEAS_MEAN, UI_MEAS_RMS, UI_MEAS_RISE, UI_MEAS_FALL, UI_MEAS_DUTY, UI_MEAS_AMP, UI_MEAS_VOLTS,
     UI_DISP_GRID = 0x71, UI_DISP_READOUTS, UI_DISP_CURSORS, UI_DISP_PERSIST, UI_DISP_CLEAR, UI_DISP_INTERP, UI_DISP_THIN,
     UI_SYS_BRIGHTNESS = 0x80, UI_SYS_DIM, UI_SYS_AUTOOFF, UI_SYS_BEEP, UI_SYS_DEFAULTS,
     UI_SYS_ABOUT, UI_SYS_SELFCAL, UI_SYS_TRIMS, UI_SYS_TRIMRESET, UI_SYS_WAKE, UI_SYS_SCHEME,
@@ -67,6 +67,7 @@ extern const uint8_t ui_warn_colour_ids[];     // their gfx colours (Default: 0,
 extern const char *const ui_dbm_refs[];        // Meter > dBm: OFF, 50 ohm, 600 ohm (meterfmt_dbm_ohms' order)
 extern const char *const ui_shape_names[];     // Sine, Square, Ramp, Pulse, Triangle, Arb (a library shape)
 extern const char *const ui_avg_names[];       // 2x ... 32x: row i is 2^(i + 1) captures
+extern const char *const ui_volts_names[];
 extern const char *const ui_span_names[];      // Screen, Record (Measure > Span)
 extern const char *const ui_scheme_names[];    // Standard, High contrast (System > Colours)
 

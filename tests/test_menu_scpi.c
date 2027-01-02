@@ -29,6 +29,7 @@ const char *const ui_input_names[] = {"DC", "AC", "GND", 0};
 const char *const ui_probe_names[] = {"1X", "10X", "100X", "1000X", 0};
 const char *const ui_vdiv_names[] = {"10mV", "20mV", "50mV", "100mV", "200mV", "500mV", "1V", "2V", "5V", "10V", 0};
 const char *const ui_avg_names[] = {"2x", "4x", "8x", "16x", "32x", 0};
+const char *const ui_volts_names[] = {"Off", "DC V", "AC V", "DC mV", "AC mV", 0};
 const char *const ui_span_names[] = {"Screen", "Record", 0};
 const char *const ui_warn_colours[] = {"Red", "Orange", "Yellow", "Pink", "Violet", "Blue", "Green", "White", 0};
 static bool hv_on = true;
@@ -457,6 +458,10 @@ int main(void) {
     q("CHAN3:CONT? SCALE");
     CHECK(err() != 0);
     CHECK(!strcmp(q("ACQ:CONT? TIMEBASE"), "NAN") && err() == SCPI_ERR_ILLEGAL_VALUE);
+    q("MEAS:CONT VOLTS,1");
+    CHECK(err() == 0 && !strcmp(q("MEAS:CONT? VOLTS"), "1,\"DC V\""));
+    q("MEAS:CONT VOLTS,5");
+    CHECK(err() == -222 && store[UI_MEAS_VOLTS] == 1);
     q("MEAS:CONT BASIS,1");
     CHECK(err() == 0 && store[UI_MEAS_SPAN] == 1 && !strcmp(q("MEAS:CONT? BASIS"), "1,\"Record\""));
     busy = true;  // Auto Setup or Self calibration: writes refused, reads answer

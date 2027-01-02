@@ -33,6 +33,7 @@ static const char *acq_modes[] = {"Sample", "Peak", 0, 0, 0};  // Hi-res, Averag
 const char *const ui_avg_names[] = {"2x", "4x", "8x", "16x", "32x", 0};
 static const char *const segs[] = {"OFF", "2", "5", "10", "25", "50", "100", "200", 0};  // scope_segments_value's
 static const char *const seg_shows[] = {"One", "All", 0};
+const char *const ui_volts_names[] = {"Off", "DC V", "AC V", "DC mV", "AC mV", 0};
 const char *const ui_span_names[] = {"Screen", "Record", 0};
 static const char *const persists[] = {"OFF", "Infinite", 0};
 static const char *const interps[] = {"Linear", "Sinc", 0};  // OpenOSC's order
@@ -246,6 +247,7 @@ static const ui_item_t meas_items[] = {
     {"Rise time", UI_ITEM_TOGGLE, UI_MEAS_RISE, 0},
     {"Fall time", UI_ITEM_TOGGLE, UI_MEAS_FALL, 0},
     {"Duty", UI_ITEM_TOGGLE, UI_MEAS_DUTY, 0},
+    {"Meter volts", UI_ITEM_CHOICE, UI_MEAS_VOLTS, ui_volts_names},
 };
 PAGE(ui_measure_menu, "Measure", meas_items);
 

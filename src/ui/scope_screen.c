@@ -272,10 +272,9 @@ static void cursor_lines(const ui_scope_view_t *v) {
     }
 }
 
-// Names drawn last: time cursors' at the top (a row lower under CAL), voltage cursors' at the left edge. Two that would
-// overlap are stacked: T2 a row lower, V2 beside V1.
-static void cursor_tags(const ui_scope_view_t *v) {
-    int tx[2], vy[2], ty = CUR_Y0 + 6 + (v->cal_fb || v->seg[0] ? 13 : 0);
+// Keep time labels below the top tags and voltage labels beside them, at the cursor height.
+static void cursor_tags(const ui_scope_view_t *v, int right, int bottom) {
+    int tx[2], vy[2], ty = bottom ? bottom + 3 : CUR_Y0 + (v->cal_fb ? 19 : 6);
     for (int i = 0; i < 2; i++) {
         int x = cur_px(v, i), y = cur_py(v, i);
         tx[i] = x + CUR_TAG_W + 1 > CUR_X0 + CUR_W ? x - CUR_TAG_W : x + 1;
@@ -284,7 +283,8 @@ static void cursor_tags(const ui_scope_view_t *v) {
     bool tclash = tx[1] - tx[0] <= CUR_TAG_W && tx[0] - tx[1] <= CUR_TAG_W, vclash = vy[1] - vy[0] <= 11 && vy[0] - vy[1] <= 11;
     for (int i = 0; i < 2; i++) {
         cursor_tag(tx[i], ty + (i && tclash ? 12 : 0), 'T', i + 1, cur_selected(v, 0, i));
-        cursor_tag(CUR_X0 + 1 + (i && vclash ? CUR_TAG_W + 2 : 0), vy[i], 'V', i + 1, cur_selected(v, 1, i));
+        int vx = vy[i] < bottom ? right + 2 : CUR_X0 + 1;
+        cursor_tag(vx + (i && vclash ? CUR_TAG_W + 2 : 0), vy[i], 'V', i + 1, cur_selected(v, 1, i));
     }
 }
 
@@ -395,7 +395,7 @@ static void meas_strips(const ui_scope_view_t *v, int *bottom) {
 static int strip_load(const ui_scope_view_t *v) {
     int refs = ref_read && (v->refs & ~v->ref_below) ? 1 : 0;  // drawn by us, not by our gateware: they show round the texts
     int meas = !v->readouts ? 0 : v->meas_both ? 2 * ((v->nmeas + 1) / 2) : (v->nmeas + 1) / 2;
-    return meas + (v->cursors ? 3 : 0) + (v->decode[0] ? 2 : 0) + (v->toast[0] ? 2 : 0) + refs;
+    return meas + (v->cursors ? 3 : 0) + (v->decode[0] ? 2 : 0) + (v->toast[0] ? 2 : 0) + (v->volts[0] ? 1 : 0) + refs;
 }
 
 static void scopy(char *o, size_t n, const char *s) {
@@ -513,15 +513,25 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
     bool menu_open = menu && ui_menu_is_open(menu);
     bool strips = !menu_open && !v->msg_title && !(v->decode[0] && v->dec_table);
     if (v->readouts && v->nmeas && strips && strip_load(v) <= LOAD_MOST) meas_strips(v, &bottom);
+    int tag_right = 0, tag_bottom = 0;
+    if (v->seg[0]) {
+        tag_right = ui_tag(UI_GRID_X + 3, UI_GRID_Y + 3, 11, v->seg, &font_small, UI_PANEL, UI_TEXT);
+        tag_bottom = UI_GRID_Y + 14;
+    }
+    if (strips && v->volts[0]) {
+        int y = UI_GRID_Y + (v->seg[0] ? 17 : 3);
+        int right = ui_tag(UI_GRID_X + 3, y, 13, v->volts, &font_small, UI_BG, UI_GREEN);
+        if (right > tag_right) tag_right = right;
+        tag_bottom = y + 13;
+    }
     if (v->cursors) {
         if (strips) cursor_strip(v, &bottom);
-        cursor_tags(v);
+        cursor_tags(v, tag_right, tag_bottom);
     }
     if (v->cal_fb) {  // the record looked wrong: the grid's top right, clear of the V tags (the T tags move down)
         ui_tag(UI_GRID_X + UI_GRID_W - 3 - (gfx_text_width("CAL", &font_small) + 6), UI_GRID_Y + 3, 11, "CAL", &font_small,
                UI_RED, UI_WHITE);
     }
-    if (v->seg[0]) ui_tag(UI_GRID_X + 3, UI_GRID_Y + 3, 11, v->seg, &font_small, UI_PANEL, UI_TEXT);
     if (v->decode[0] && v->dec_table) decode_table(v);
     else if (v->decode[0]) decode_strip(v, dec_y);
 

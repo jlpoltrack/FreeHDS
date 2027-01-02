@@ -39,6 +39,8 @@ bool scope_ui_busy(void);  // Auto Setup or Self calibration runs: remote menu w
 enum scope_ui_action { SCOPE_UI_CENTER, SCOPE_UI_RESET_PAN, SCOPE_UI_LEVEL50, SCOPE_UI_SINGLE };
 bool scope_ui_analyze(enum scope_ui_action a);
 bool scope_ui_grid(void);           // Display > Grid: the frame and grid dots shown
+unsigned scope_ui_volts(void);
+void scope_ui_set_volts(unsigned choice);
 bool scope_ui_meas_both(void);      // Measure > Source Both: CH1 and CH2 panels (with CH2 on), first 4 items
 void scope_ui_set_meas_both(bool on);
 bool scope_ui_span_record(void);    // Measure > Span: Record (the stopped record), else Screen

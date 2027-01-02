@@ -6,6 +6,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- **Meter volts on the scope screen:** Measure > Meter volts can show the live DC V, AC V, DC mV or AC mV reading beside the trace. It is off by default, has no current ranges or trend, and the meter screen keeps its previously selected function when the overlay is disabled.
 - **Fixed:** on a model without the generator, Self calibration asked for a cable from Gen Out, for a second step those models can't do. It is the zero step alone there. Reported by MarenB (#22).
 
 ## 0.27.0 (2027-01-01)

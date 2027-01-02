@@ -164,6 +164,23 @@ int main(void) {
     USART_STAT0(USART1) = USART_STAT0_TBE;
     test_left_while_starting(METER_DCV);
     test_left_while_starting(METER_OHM);
+    CHECK(meter_select(METER_DCA, true));
+    meter_suspend();
+    meter_scope_volts(1);
+    CHECK(cur_pattern == PAT_V && meter_target() == METER_DCV && meter_saved_func() == METER_DCA);
+    CHECK(!meter_select(METER_DCMA, true) && !meter_range_step() && !meter_autorange());
+    CHECK(!meter_scope_reading());
+    u15.fn = meterfmt_func_fn(METER_DCV), u15.range = 2;
+    pass(3000);
+    CHECK(meter_scope_reading() && meter_scope_reading()->func == METER_DCV);
+    now += LINK_DOWN_MS + 1;
+    CHECK(!meter_scope_reading());
+    meter_scope_volts(4);
+    CHECK(cur_pattern == PAT_MV && meter_target() == METER_ACMV && !meter_scope_reading());
+    meter_scope_volts(5);  // invalid choices turn the overlay off
+    CHECK(suspended && cur_pattern == PAT_V && meter_saved_func() == METER_DCA);
+    meter_resume();
+    CHECK(meter_target() == METER_DCA);
     memset(&u15, 0, sizeof u15);
     meter_init(true);
     u15.fn = 0x3, u15.lo = 1, u15.hi = 4, u15.range = u15.natural = 2, u15.automatic = true;

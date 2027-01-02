@@ -237,6 +237,7 @@ static void collect(struct settings *s) {
     s->loop_flags = lp->flags;
     settings_set_clamp_factor(s, meter_ui_clamp_factor());
     settings_set_alarm(s, meter_ui_alarm_settings());
+    s->ext.scope_volts = (uint8_t)scope_ui_volts();
     settings_ext_seal(&s->ext);
     s->probe[0] = (uint8_t)(1 + probe_idx(c1.probe));
     s->probe[1] = (uint8_t)(1 + probe_idx(c2.probe));
@@ -389,6 +390,7 @@ void settings_text(struct tw *w) {
     tw_kvu(w, "measure_panel_bits", s.meas_on | (unsigned)s.meas_more << SETTINGS_MEAS_CORE);
     tw_kvu(w, "measure_channel", s.meas_ch);
     tw_kvu(w, "measure_both", s.meas_both);
+    tw_kvu(w, "scope_volts", s.ext.scope_volts);
     tw_kvu(w, "references", settings_refs(&s));
     tw_kvu(w, "readouts", s.readouts);
     uint8_t arb = settings_arb(&s);
@@ -535,6 +537,7 @@ static void apply(const struct settings *s) {
     if (s->trig_sweep != t.sweep) scope_set_sweep((enum scope_sweep)s->trig_sweep);
     scope_ui_set_prefs((uint16_t)(s->meas_on | s->meas_more << SETTINGS_MEAS_CORE), s->meas_ch, s->readouts);
     scope_ui_set_meas_both(s->meas_both != 0);
+    scope_ui_set_volts(s->ext.scope_volts);
     refs_app_restore(settings_refs(s));
 
     powermgr_set_brightness(s->brightness);

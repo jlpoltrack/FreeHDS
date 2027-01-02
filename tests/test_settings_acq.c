@@ -173,6 +173,9 @@ uint16_t refs_app_state(void) { return 0; }
 bool scheme_contrast(void) { return false; }
 bool scope_ui_dec_table(void) { return false; }
 bool scope_ui_grid(void) { return true; }
+static unsigned volts;
+unsigned scope_ui_volts(void) { return volts; }
+void scope_ui_set_volts(unsigned choice) { volts = choice; }
 bool scope_ui_meas_both(void) { return false; }
 void scope_ui_prefs(uint16_t *m, uint8_t *ch, bool *r) { *m = 0, *ch = 1, *r = false; }
 void scope_ui_set_dec_table(bool on) { (void)on; }
@@ -290,16 +293,19 @@ static void trims_kept_apart(const struct settings *was) {
 static void later_blocks(struct settings s) {
     static const struct settings zero = {.thin = 1};  // but Thin trace, on since 0.26.0
     const size_t at = offsetof(struct settings, loop_low), n = sizeof s - at;
+    volts = 3;
     loop_cfg = (struct meterloop){-400, 1250, 3, METERLOOP_F_NAMUR};
     shape_now = GEN_TRI, decode_set_ascii(true);  // stored as the ramp for older builds, with the switch
     settle();
     struct settings got = stored_rec();
+    CHECK(got.ext.scope_volts == 3);
     CHECK(got.loop_low == -400 && got.loop_high == 250 && got.loop_unit == 3 && got.loop_flags == METERLOOP_F_NAMUR);
     CHECK(strcmp(text_value("meter_loop_high_tenths="), "1250") == 0);
     CHECK(got.gen_shape == GEN_RAMP && got.gen_tri == 1 && got.dec_ascii == 1);
     CHECK(strcmp(text_value("generator_shape="), "triangle") == 0 && strcmp(text_value("decode_format="), "ascii") == 0);
     shape_now = GEN_SINE, decode_set_ascii(false);
     loop_cfg = (struct meterloop)METERLOOP_DEFAULT;  // a power-on: the module's boot state, then the record
+    volts = 0;  // model a fresh boot before loading the saved record
     settings_init(MODE_SCOPE);
     CHECK(loop_cfg.low == -400 && loop_cfg.high == 1250 && loop_cfg.unit == 3 && loop_cfg.flags == METERLOOP_F_NAMUR);
     CHECK(shape_now == GEN_TRI && decode_ascii());

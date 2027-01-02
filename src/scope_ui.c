@@ -26,6 +26,7 @@
 #include "powermgr.h"
 #include "refs.h"
 #include "refs_app.h"
+#include "meter.h"
 #include "scope.h"
 #include "scope_keys.h"
 #include "selfcal.h"
@@ -86,6 +87,7 @@ static bool readouts = true;
 static bool grid = true;  // the FPGA's frame and grid dots
 // Measure > Span = Record: stopped, the voltage items come from the stored record, read once per stop and setting
 static bool span_record;
+static uint8_t volts;
 // Trigger > Save on Single: a finished Single (scope_info.singles moved) makes a save due this long after, once the
 // stopped trace, STOP and a panel refresh from it are on the screen
 #define SINGLE_SAVE_MS 700U
@@ -118,6 +120,9 @@ static const struct {
 #define MEAS_N (sizeof MEAS / sizeof MEAS[0])
 _Static_assert(MEAS_N == SCOPE_UI_MEAS_ITEMS, "settings.c checks the panel's bits against SCOPE_UI_MEAS_ITEMS");
 static char meas_text[2][MEAS_N][14];  // [0]: the one panel's channel, or CH1 with Both; [1]: CH2 with Both
+
+unsigned scope_ui_volts(void) { return volts; }
+void scope_ui_set_volts(unsigned choice) { volts = choice <= 4 ? (uint8_t)choice : 0; }
 
 bool scope_ui_meas_both(void) { return meas_both; }
 
@@ -438,6 +443,7 @@ static int32_t op_get(uint16_t id) {
         scope_segs(&s);
         return s.all;
     }
+    case UI_MEAS_VOLTS: return volts;
     case UI_MEAS_SPAN: return span_record;
     case UI_CH1_POS: case UI_CH2_POS: return c.pos * 4;  // hundredths of a division
     case UI_DISP_CURSORS: return sk_cursors()->on;
@@ -580,6 +586,7 @@ SLOW static void op_set(uint16_t id, int32_t v) {
         scope_segment_show(s.shown, v != 0);
         break;
     }
+    case UI_MEAS_VOLTS: scope_ui_set_volts((unsigned)v); break;
     case UI_MEAS_SPAN: scope_ui_set_span_record(v != 0); break;
     case UI_CH1_POS: case UI_CH2_POS: scope_set_pos(ch_of(id), (int)((v + (v < 0 ? -2 : 2)) / 4)); break;
     case UI_DISP_CURSORS: sk_cursors_set(v != 0); break;  // on: the arrows move them
@@ -744,7 +751,7 @@ static bool op_enabled(uint16_t id) {
     case UI_CH1_PROBE: case UI_CH2_PROBE: case UI_DISP_CURSORS: case UI_AN_HOME: case UI_AN_LEVEL50: case UI_AN_AUTOSET:
     case UI_SYS_SELFCAL: case UI_SYS_TRIMS: case UI_SYS_TRIMRESET: case UI_SYS_FPGA: return true;
     case UI_CH1_COUPLING: case UI_CH2_COUPLING: case UI_CH1_BWLIMIT: case UI_CH2_BWLIMIT: case UI_DISP_GRID:
-    case UI_SYS_BEEP: case UI_TB_MODE: case UI_TB_TREF: case UI_ACQ_MODE: case UI_MEAS_SPAN: return true;
+    case UI_SYS_BEEP: case UI_TB_MODE: case UI_TB_TREF: case UI_ACQ_MODE: case UI_MEAS_SPAN: case UI_MEAS_VOLTS: return true;
     case UI_TB_POS: return !scope_hoff_rolling();  // stock ignores the offset while rolling
     case UI_TB_FINE: return scope_can_fine();
     case UI_TRIG_KIND: case UI_TRIG_LEVEL2: case UI_TRIG_WHEN: case UI_TRIG_HOLD: case UI_TRIG_NTH:
@@ -1225,6 +1232,11 @@ static void fill(ui_scope_view_t *v) {
     v->gen_offset_mv = (int32_t)gen_offset_mv();
     fill_decode(v, si.running);
     if (scope_can_segments()) fill_segments(v);
+    if (volts) {
+        const struct meter_decoded *d = meter_scope_reading();
+        cat3(v->volts, sizeof v->volts, volts == 1 || volts == 3 ? "DMM DC " : "DMM AC ",
+             d ? d->text : "---", d && !d->ol ? d->unit : "");
+    }
     v->refs = refs_app_mask();
     v->ref_sig = refs_signature();
     for (unsigned n = 0; n < UI_SCOPE_REFS; n++) refs_app_scale(n, &v->ref_gain[n], &v->ref_from[n], &v->ref_to[n]);
